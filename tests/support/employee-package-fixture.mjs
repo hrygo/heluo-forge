@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 import { writeBundleTarball } from '../../scripts/lib/bundle-write.mjs';
 import { GITEE_VALIDATOR_MODULES } from '../../scripts/lib/private-bundle.mjs';
+import { RELEASE_CONFIG_SECRET, releaseDocumentText } from '../../scripts/lib/release-config.mjs';
 
 export const TOOL_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -20,60 +21,68 @@ export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('he
 // Every value is unique and unlike anything a manifest or a note could hold
 // for its own reasons, so "the value is absent" is a real statement.
 export const VALUES = Object.freeze({
-  HELUO_IAM_AUTH_MODE: 'confidential',
-  HELUO_IAM_DISCOVERY_URL: 'https://idp-7f3a.corp.example/.well-known/openid-configuration',
-  HELUO_IAM_REVOCATION_ENDPOINT: 'https://idp-7f3a.corp.example/oauth/revoke-9c1d',
-  HELUO_IAM_CLIENT_ID: 'client-5b2e-8d7f',
-  HELUO_IAM_SCOPES: 'openid profile-4a6c',
-  HELUO_IAM_CALLBACK_PORT: '17321',
-  HELUO_IAM_CALLBACK_ADDRESS: '127.0.0.1',
-  HELUO_IAM_MANAGED_MODELS_BASE_URL: 'https://gw-3e9b.corp.example/v1',
-  HELUO_IAM_DEFAULT_PROVIDER: 'route-6f1d-2a8c',
-  HELUO_IAM_ALLOW_INSECURE_HTTP: 'true',
-  HELUO_IAM_CLIENT_AUTH_METHOD: 'client_secret_post',
-  HELUO_IAM_CLIENT_SECRET_REF: 'desktop-ref-4d7a',
-  HELUO_IAM_CLIENT_SECRET: 'synthetic-client-secret-9e2f-7b4c',
-  HELUO_NACOS_SERVER_URL: 'http://nacos-7f3a.corp.example/nacos',
-  HELUO_NACOS_NAMESPACE_ID: 'skills-7f3a',
-  HELUO_NACOS_USERNAME: 'svc-ci',
-  HELUO_NACOS_PASSWORD: 'synthetic-nacos-password-7f3a',
-  HELUO_NACOS_TIMEOUT_MS: '20000',
+  'plugin.iam.authMode': 'confidential',
+  'plugin.iam.discoveryUrl': 'https://idp-7f3a.corp.example/.well-known/openid-configuration',
+  'plugin.iam.revocationEndpoint': 'https://idp-7f3a.corp.example/oauth/revoke-9c1d',
+  'plugin.iam.clientId': 'client-5b2e-8d7f',
+  'plugin.iam.scopes': 'openid profile-4a6c',
+  'plugin.iam.callbackPort': '17321',
+  'plugin.iam.callbackAddress': '127.0.0.1',
+  'plugin.iam.managedModels.baseURL': 'https://gw-3e9b.corp.example/v1',
+  'plugin.iam.defaultProvider': 'route-6f1d-2a8c',
+  'plugin.iam.allowInsecureHttp': 'true',
+  'plugin.iam.clientAuthMethod': 'client_secret_post',
+  'plugin.iam.clientSecretRef': 'desktop-ref-4d7a',
+  'plugin.iam.secrets.clientSecret': 'synthetic-client-secret-9e2f-7b4c',
+  'plugin.nacos.serverUrl': 'http://nacos-7f3a.corp.example/nacos',
+  'plugin.nacos.namespaceId': 'skills-7f3a',
+  'plugin.nacos.username': 'svc-ci',
+  'plugin.nacos.password': 'synthetic-nacos-password-7f3a',
+  'plugin.nacos.timeoutMs': '20000',
 });
+
+/**
+ * The release configuration document of these values, as text. A document gives the license
+ * itself; a `KEY=VALUE` file does not carry it, and a rehearsal passes it as an option.
+ */
+export const documentTextOf = (values) => releaseDocumentText({ 'common.build.publicLicense': 'Apache-2.0', ...values });
+/** The environment of a rehearsal that hands the document over: the one variable the staging step reads. */
+export const documentEnv = (values) => ({ [RELEASE_CONFIG_SECRET]: documentTextOf(values) });
 
 // Free-form values: the ones whose presence elsewhere would be a disclosure.
 export const FREE_FORM = Object.freeze(
   [
-    'HELUO_IAM_DISCOVERY_URL',
-    'HELUO_IAM_REVOCATION_ENDPOINT',
-    'HELUO_IAM_CLIENT_ID',
-    'HELUO_IAM_SCOPES',
-    'HELUO_IAM_MANAGED_MODELS_BASE_URL',
-    'HELUO_IAM_DEFAULT_PROVIDER',
-    'HELUO_IAM_CLIENT_SECRET_REF',
-    'HELUO_IAM_CLIENT_SECRET',
-    'HELUO_NACOS_SERVER_URL',
-    'HELUO_NACOS_NAMESPACE_ID',
-    'HELUO_NACOS_USERNAME',
-    'HELUO_NACOS_PASSWORD',
+    'plugin.iam.discoveryUrl',
+    'plugin.iam.revocationEndpoint',
+    'plugin.iam.clientId',
+    'plugin.iam.scopes',
+    'plugin.iam.managedModels.baseURL',
+    'plugin.iam.defaultProvider',
+    'plugin.iam.clientSecretRef',
+    'plugin.iam.secrets.clientSecret',
+    'plugin.nacos.serverUrl',
+    'plugin.nacos.namespaceId',
+    'plugin.nacos.username',
+    'plugin.nacos.password',
   ].map((key) => VALUES[key]),
 );
 
 /** The nine Xiaoyuan keys as an administrator saves them: seven that are not secrets and two tokens. */
 export const XIAOYUAN = Object.freeze({
-  HELUO_XIAOYUAN_DEV_API_BASE_URL: 'https://bind-dev.corp.example',
-  HELUO_XIAOYUAN_DEV_BROKER_URL: 'pulsar://dev.corp.example:6650',
-  HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE: 'dev-only',
-  HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: 'synthetic-dev-credential',
-  HELUO_XIAOYUAN_OFFICE_API_BASE_URL: 'https://bind-oa.corp.example/gateway/aim-yai',
-  HELUO_XIAOYUAN_OFFICE_BROKER_URL: 'pulsar+ssl://oa.corp.example:6651',
-  HELUO_XIAOYUAN_OFFICE_PULSAR_NAMESPACE: 'oa-only',
-  HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN: 'synthetic-oa-credential',
-  HELUO_XIAOYUAN_BOT_NAME: '企业助手',
+  'plugin.xiaoyuan.dev.apiBaseUrl': 'https://bind-dev.corp.example',
+  'plugin.xiaoyuan.dev.brokerUrl': 'pulsar://dev.corp.example:6650',
+  'plugin.xiaoyuan.dev.pulsarNamespace': 'dev-only',
+  'plugin.xiaoyuan.dev.secrets.pulsarToken': 'synthetic-dev-credential',
+  'plugin.xiaoyuan.office.apiBaseUrl': 'https://bind-oa.corp.example/gateway/aim-yai',
+  'plugin.xiaoyuan.office.brokerUrl': 'pulsar+ssl://oa.corp.example:6651',
+  'plugin.xiaoyuan.office.pulsarNamespace': 'oa-only',
+  'plugin.xiaoyuan.office.secrets.pulsarToken': 'synthetic-oa-credential',
+  'plugin.xiaoyuan.botName': '企业助手',
 });
-export const XIAOYUAN_TOKENS = Object.freeze(['HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN']);
+export const XIAOYUAN_TOKENS = Object.freeze(['plugin.xiaoyuan.dev.secrets.pulsarToken', 'plugin.xiaoyuan.office.secrets.pulsarToken']);
 /** The configuration that lists Xiaoyuan and gives the seven keys that are not tokens. */
 export const XIAOYUAN_LISTED = Object.freeze({
-  HELUO_DESKTOP_EXTENSIONS: 'xiaoyuan',
+  'common.build.desktopExtensions': 'xiaoyuan',
   ...Object.fromEntries(Object.entries(XIAOYUAN).filter(([key]) => !XIAOYUAN_TOKENS.includes(key))),
 });
 

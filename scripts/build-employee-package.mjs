@@ -50,8 +50,10 @@
  * It is the one source that also gives the build's own inputs — the license, the extensions
  * (hence the engineering suite) and the companion registry — in the `common.build` section of
  * the document
- * (`scripts/lib/release-config.mjs`). A local rehearsal passes the same keys through the
- * environment or a `KEY=VALUE` file.
+ * (`scripts/lib/release-config.mjs`). A local rehearsal passes the same document through the
+ * environment (`--config-from-env` reads the `HELUO_RELEASE_CONFIG` variable, as the staging step
+ * does) or writes the same keys as `path=value` lines in a file (`--config <file>`), and gives
+ * the license and the companion registry as options.
  *
  * `--remove-config-json` goes with a document the workflow staged: the file holds every value
  * of the configuration, so the build deletes it the moment it has read it, before the document
@@ -99,9 +101,7 @@ import {
 import { readDshVersion } from './lib/dsh-version.mjs';
 import {
   buildConfig,
-  GITEE_ENV_MAP,
   injectPatchConfig,
-  NACOS_ENV_MAP,
   parseEnvConfig,
   planDigest,
   readConfigFile,
@@ -110,21 +110,20 @@ import {
   SUPPORTED_PLATFORMS,
 } from './lib/private-bundle.mjs';
 import {
-  configTextFromEnv,
+  BUILD_INPUT_PATHS,
   DECLARED_RELEASE_KEYS,
-  deliveredSecretsFromEnv,
-  desktopExtensionsConfigFromEnv,
-  desktopExtensionZonesKey,
-  desktopPresentationConfigFromEnv,
-  desktopUpdateConfigFromEnv,
-  DESKTOP_RELEASE_KEYS,
-  NETWORK_ZONE_CONFIG_KEYS,
-  nameReleaseDocumentPaths,
-  networkZonesConfigFromEnv,
+  deliveredSecretsOf,
+  desktopExtensionsOf,
+  desktopExtensionZonesPath,
+  desktopPresentationOf,
+  desktopUpdateOf,
+  DESKTOP_EXTENSIONS_PATH,
+  IAM_RELEASE_KEYS,
+  networkZonesOf,
+  RELEASE_CONFIG_SECRET,
   registeredExtension,
   releaseConfigFromJsonText,
   releaseSectionOf,
-  unknownReleaseEnvKeys,
 } from './lib/release-config.mjs';
 import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
 
@@ -270,7 +269,7 @@ function validateCompanionSources({ withEngineering, companionsFrom, companionsN
   }
 }
 
-const XIAOYUAN_KEYS = DECLARED_RELEASE_KEYS.filter(({ module }) => module === 'XIAOYUAN');
+const XIAOYUAN_KEYS = DECLARED_RELEASE_KEYS.filter(({ namespace }) => namespace === 'xiaoyuan');
 /**
  * Problems of the Xiaoyuan keys of a declaration. A key that names a field the plugin's
  * enterprise namespace does not accept would be written nowhere, and a token the plugin
@@ -278,13 +277,14 @@ const XIAOYUAN_KEYS = DECLARED_RELEASE_KEYS.filter(({ module }) => module === 'X
  * where the declaration is aggregated; this one here, because only this build reads it
  * and so only it loads that plugin's validator.
  *
- * @param {Array<{key: string, field?: string, ref?: string}>} entries the declared Xiaoyuan keys
+ * @param {Array<{path: string, sectionPath?: string, sensitivity?: string, ref?: string}>} entries the declared Xiaoyuan keys
  * @returns {string[]}
  */
 export function xiaoyuanDeclarationProblems(entries, fields = ENTERPRISE_FIELDS, tokenRefs = Object.values(ENVIRONMENT_TOKEN_REFS)) {
   return [
-    ...entries.filter(({ field }) => !fields.includes(field.split('.')[0]))
-      .map(({ key, field }) => `${key} declares a field the Xiaoyuan configuration does not accept: ${field}`),
+    ...entries.filter(({ sensitivity }) => sensitivity !== 'secret')
+      .filter(({ sectionPath }) => !fields.includes(sectionPath.split('.')[0]))
+      .map(({ path, sectionPath }) => `${path} declares a field the Xiaoyuan configuration does not accept: ${sectionPath}`),
     ...tokenRefs.filter((ref) => !entries.some((entry) => entry.ref === ref))
       .map((ref) => `no declared key delivers the Pulsar token read under ${ref}`),
   ];
@@ -310,73 +310,74 @@ if (xiaoyuanProblems.length > 0) throw new Error(`release configuration declarat
  * `secrets` are the delivered secrets a caller hands over beside the keys. A token among them fills
  * its key's field, and is under the same rule: it needs the list to name Xiaoyuan.
  *
- * @param {Record<string, string>} inputs the release keys that were set
+ * @param {Record<string, string>} record the release keys that were set, each under its path
  * @param {{listed?: boolean, secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>}} [options]
  */
-export function xiaoyuanConfigFromEnv(inputs = {}, { listed = false, secrets = [] } = {}) {
+export function xiaoyuanConfigOf(record = {}, { listed = false, secrets = [] } = {}) {
   const handed = Array.isArray(secrets) ? secrets : [];
   // Whether a key is given, by its own value or by a handed-over secret that fills its field.
-  const given = ({ key, field }) => (typeof inputs[key] === 'string' && inputs[key].trim() !== '')
+  const given = ({ path, field }) => (typeof record[path] === 'string' && record[path].trim() !== '')
     || handed.some((secret) => secret?.namespace === 'xiaoyuan' && secret?.field === field);
   if (!listed) {
     // No key and no handed-over secret of Xiaoyuan has a row to reach.
     const stray = XIAOYUAN_KEYS.find(given);
-    if (stray !== undefined) fail('CONFIG_INVALID', `${stray.key} is set, but HELUO_DESKTOP_EXTENSIONS does not list xiaoyuan`);
+    if (stray !== undefined) fail('CONFIG_INVALID', `${stray.path} is set, but ${DESKTOP_EXTENSIONS_PATH} does not list xiaoyuan`);
     return null;
   }
-  const missing = XIAOYUAN_KEYS.filter((entry) => !given(entry)).map(({ key }) => key);
+  const missing = XIAOYUAN_KEYS.filter((entry) => !given(entry)).map(({ path }) => path);
   if (missing.length > 0) {
-    fail('CONFIG_INVALID', `HELUO_DESKTOP_EXTENSIONS lists xiaoyuan, so its nine keys are required; not set: ${missing.join(', ')}`);
+    fail('CONFIG_INVALID', `${DESKTOP_EXTENSIONS_PATH} lists xiaoyuan, so its nine keys are required; not set: ${missing.join(', ')}`);
   }
-  const namespace = releaseSectionOf(inputs, 'xiaoyuan');
+  const namespace = releaseSectionOf(record, 'xiaoyuan');
   const checked = validateXiaoyuanEnterprise(namespace);
   if (checked.issues) fail('CONFIG_INVALID', `invalid Xiaoyuan configuration: ${checked.issues.map(({ path }) => path.join('.')).join(', ')}`);
   return checked.value;
 }
 
-/**
- * The validated configuration, from a snapshot, a mode-600 file or the mapped
- * environment. Validation is the maker's: a value the plugins would refuse at
- * load time is refused here, by key name, before anything is built.
- *
- * The file and the environment accept the same keys, and both refuse a key no
- * declaration knows. Five groups stay out of the maker's configuration: the
- * desktop keys and the network zone keys, which `packageInputsOf` reads for the
- * package's unified configuration file; the Xiaoyuan keys, which fill that file's
- * `xiaoyuan` namespace and the secrets manifest; the Nacos keys, which belong to the standalone Skill
- * Manager package; and the Gitee keys, which only a bundle with a Gitee row can
- * carry while the employee package ships the engineering suite
- * configuration-neutral. The last two groups are not read by this build from
- * either source.
- */
-export function resolveEmployeeConfig({ config, configPath, env } = {}) {
-  if (config !== undefined) return resolveBundleConfig({ config, allowSecret: true });
-  if (env !== undefined) {
-    // The environment used to be filtered by list, so a mistyped key was dropped
-    // without a word while the file parser refused it.
-    const unknown = unknownReleaseEnvKeys(env);
-    if (unknown.length > 0) {
-      fail('CONFIG_UNKNOWN_KEY', `unknown configuration key in the environment: ${unknown.join(', ')} (refusing to guess where it belongs)`);
-    }
-    return buildConfig(parseEnvConfig(configTextFromEnv(env), { allowSecret: true }));
-  }
-  const entries = parseEnvConfig(readConfigFile(resolve(configPath)), { allowSecret: true });
-  return buildConfig(entries.filter(({ key }) => !DESKTOP_RELEASE_KEYS.includes(key) && !NETWORK_ZONE_CONFIG_KEYS.includes(key)
-    && !Object.hasOwn(NACOS_ENV_MAP, key) && !Object.hasOwn(GITEE_ENV_MAP, key)));
+/** The part of a record that lies under the given paths. */
+function pick(record, paths) {
+  return Object.fromEntries(paths.filter((path) => Object.hasOwn(record, path)).map((path) => [path, record[path]]));
 }
 
 /**
- * The release keys of the file or the environment, for the desktop and the
- * install sections of the package's unified configuration file. A configuration
- * snapshot carries none: it is already plugin configuration. With neither source
- * the package gets no such section.
+ * The validated configuration, from a snapshot or from a source of release keys. Validation is the
+ * maker's: a value the plugin would refuse at load time is refused here, by path, before anything
+ * is built.
+ *
+ * The record holds every key of the source alike. The maker judges the IAM keys and only those:
+ * the desktop keys and the network zone keys go to the package's unified configuration file, the
+ * Xiaoyuan keys to that file's `xiaoyuan` namespace and the secrets manifest, and the Nacos and
+ * the Gitee keys belong to the standalone makers, which this build does not run.
+ *
+ * @param {{config?: object, record?: Record<string, string>, document?: Record<string, string>,
+ *   configPath?: string, env?: object}} [source] a snapshot, a record already read, or a source to read
  */
-function packageInputsOf({ configPath, env }) {
-  if (env !== undefined) return env;
-  if (configPath === undefined) return {};
-  return Object.fromEntries(
-    parseEnvConfig(readConfigFile(resolve(configPath)), { allowSecret: true }).map(({ key, value }) => [key, value]),
-  );
+export function resolveEmployeeConfig({ config, record, ...source } = {}) {
+  if (config !== undefined) return resolveBundleConfig({ config, allowSecret: true });
+  return buildConfig(pick(record ?? recordOf(source), IAM_RELEASE_KEYS));
+}
+
+/**
+ * The record of a source: a document already parsed, a `KEY=VALUE` file, or the environment. The
+ * environment holds the document itself, in the one variable named after the Secret, which is
+ * what the workflow's staging step reads; a file is the same document written flat, one
+ * `path=value` a line.
+ */
+function recordOf({ configPath, env, document }) {
+  if (document !== undefined) return document;
+  if (env !== undefined) {
+    const text = env[RELEASE_CONFIG_SECRET];
+    if (typeof text !== 'string' || text.trim() === '') {
+      fail('CONFIG_UNREADABLE', `${RELEASE_CONFIG_SECRET} is not set: it holds the release configuration document, as the workflow's staging step reads it`);
+    }
+    return releaseConfigFromJsonText(text);
+  }
+  return recordOfEntries(parseEnvConfig(readConfigFile(resolve(configPath)), { allowSecret: true }));
+}
+
+/** The record of parsed entries: each value under its path. */
+function recordOfEntries(entries) {
+  return Object.fromEntries(entries.map(({ key, value }) => [key, value]));
 }
 
 /**
@@ -385,16 +386,13 @@ function packageInputsOf({ configPath, env }) {
  * validators. Nothing here builds, writes or prints a value, so `env-contract.mjs` judges a
  * document with it before the build starts.
  *
- * A document is the value of the `HELUO_RELEASE_CONFIG` Secret. The build reads it from a
- * mode-600 file (`configJson`); `env-contract.mjs` hands the same keys over already parsed
- * (`document`), to judge them without a build. Either way they reach the readers as the same
- * record of keys and strings as the environment does. The document is also the one source that
+ * Every source becomes the same record of paths and strings, and a refusal names the path the
+ * administrator wrote. A document is the value of the `HELUO_RELEASE_CONFIG` Secret: the build
+ * reads it from a mode-600 file (`configJson`), from that variable of the environment (`env`), or
+ * gets it already parsed (`document`), which is how `env-contract.mjs` judges it without a build.
+ * A `KEY=VALUE` file (`configPath`) carries the same keys. A document is also the one source that
  * gives the build its license and companion registry; they are returned under `inputs`, with
  * whether the engineering suite ships, which every source states the same way: the list names it.
- *
- * The readers name the keys of the environment. A document is written in two parts, common and
- * plugin, with a section per namespace and a path for each key, so a refusal of a document names the paths instead: that is what the
- * administrator who wrote it can find. The environment and the file keep their key names.
  *
  * A staged document is removed the moment it has been read when `removeConfigJson` is set:
  * the file holds every value of the configuration, so it is gone before the document is judged,
@@ -411,12 +409,7 @@ function packageInputsOf({ configPath, env }) {
 export function readReleaseConfiguration(source = {}) {
   const { configJson, document: parsed, removeConfigJson = false } = source;
   const document = configJson === undefined ? parsed : releaseConfigFromJsonText(stagedDocument(configJson, removeConfigJson));
-  try {
-    return judgeConfiguration({ ...source, document });
-  } catch (error) {
-    if (document !== undefined && error instanceof Error) error.message = nameReleaseDocumentPaths(error.message);
-    throw error;
-  }
+  return judgeConfiguration({ ...source, document });
 }
 
 /** The text of the document a file holds, the file removed once read when the caller staged it. */
@@ -428,23 +421,23 @@ function stagedDocument(file, remove) {
 }
 
 function judgeConfiguration({ config, configPath, env, document, secrets = [] }) {
-  const source = document === undefined ? { config, configPath, env } : { env: document };
-  const pluginConfig = resolveEmployeeConfig(source);
-  const packageInputs = packageInputsOf(source);
-  const desktopUpdate = desktopUpdateConfigFromEnv(packageInputs);
-  const desktopPresentation = desktopPresentationConfigFromEnv(packageInputs);
-  const networkZones = networkZonesConfigFromEnv(packageInputs);
+  // A snapshot was judged when it was made: it carries no record of keys, and nothing else is read.
+  const record = config !== undefined ? {} : recordOf({ configPath, env, document });
+  const pluginConfig = resolveEmployeeConfig(config !== undefined ? { config } : { record });
+  const desktopUpdate = desktopUpdateOf(record);
+  const desktopPresentation = desktopPresentationOf(record);
+  const networkZones = networkZonesOf(record);
   // Which extensions ship besides the enterprise base, and in which networks, is the enterprise's
   // choice: one list for all of them. The engineering suite and Xiaoyuan are two of its roles.
-  const desktopExtensions = desktopExtensionsConfigFromEnv(packageInputs);
+  const desktopExtensions = desktopExtensionsOf(record);
   const lists = (role) => desktopExtensions?.some(({ role: listed }) => listed === role) ?? false;
-  const xiaoyuan = xiaoyuanConfigFromEnv(packageInputs, { listed: lists('xiaoyuan'), secrets });
-  const tokens = deliveredSecretsFromEnv(packageInputs);
+  const xiaoyuan = xiaoyuanConfigOf(record, { listed: lists('xiaoyuan'), secrets });
+  const tokens = deliveredSecretsOf(record);
   // networkZones 声明扩展只运行在哪个网络（issue #776）：区域要靠包内的判定规则才能确定，
   // 配置里没有判定入口时区域永远定不下来，在这里拒绝。
   const zoned = desktopExtensions?.find(({ networkZones: zones }) => zones !== undefined);
   if (zoned !== undefined && networkZones === null) {
-    fail('DESKTOP_CONFIG_INVALID', `${desktopExtensionZonesKey(zoned.role)} limits ${zoned.role} to networks, but the configuration gives no network zone entries`);
+    fail('DESKTOP_CONFIG_INVALID', `${desktopExtensionZonesPath(zoned.role)} limits ${zoned.role} to networks, but the configuration gives no network zone entries`);
   }
   return {
     config: pluginConfig, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, tokens,
@@ -460,22 +453,23 @@ export function judgeReleaseConfiguration(source) {
 /**
  * The build's own inputs: whether the engineering suite ships comes from the extension list of
  * every source alike; the license and the companion registry come from the document alone, and
- * a rehearsal passes them as options. Each refusal names the key, never the value.
+ * a rehearsal passes them as options. Each refusal names the path, never the value.
  */
 function buildInputsOfDocument(document, withEngineering) {
   if (document === undefined) return { withEngineering };
-  const license = document.HELUO_PUBLIC_LICENSE;
-  if (license === undefined) fail('CONFIG_INVALID', 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision');
-  const registry = document.HELUO_COMPANION_NPM_REGISTRY;
+  const { publicLicense, companionNpmRegistry: registryPath } = BUILD_INPUT_PATHS;
+  const license = document[publicLicense];
+  if (license === undefined) fail('CONFIG_INVALID', `${publicLicense} is not set; the build needs an explicit license decision`);
+  const registry = document[registryPath];
   if (registry !== undefined) {
     let parsed = null;
     try {
       parsed = new URL(registry);
     } catch {
-      // Refused below by the key's name: the parser's error carries the value.
+      // Refused below by the key's path: the parser's error carries the value.
     }
-    if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) fail('CONFIG_INVALID', 'HELUO_COMPANION_NPM_REGISTRY must be an http(s) URL');
-    if (!withEngineering) fail('CONFIG_INVALID', 'HELUO_COMPANION_NPM_REGISTRY is set, but HELUO_DESKTOP_EXTENSIONS does not list engineering');
+    if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) fail('CONFIG_INVALID', `${registryPath} must be an http(s) URL`);
+    if (!withEngineering) fail('CONFIG_INVALID', `${registryPath} is set, but ${DESKTOP_EXTENSIONS_PATH} does not list engineering`);
   }
   return {
     license,
@@ -770,7 +764,7 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
  *   as well (the Xiaoyuan Pulsar tokens). A document also gives the license and the
  *   companion registry, at their paths in the document's `common.build` section. Which extensions ship, the
  *   engineering suite included, comes from the extension list whatever the source: the
- *   `desktopExtensions` key of a document, `HELUO_DESKTOP_EXTENSIONS` in the environment or a file.
+ *   `common.build.desktopExtensions` key of a document, of the environment or of a file.
  *   `removeConfigJson` deletes the document's file the moment it has been read: the workflow
  *   stages the Secret as that file, and no value of it is to stay on the runner's disk.
  */
@@ -1017,8 +1011,8 @@ function main() {
     configJson: options.configJson,
     removeConfigJson: options.removeConfigJson,
     env: options.configFromEnv ? process.env : undefined,
-    // A document gives the license under its own key; the other sources leave it to the option or the environment.
-    license: options.license ?? (options.configJson === undefined ? process.env.HELUO_PUBLIC_LICENSE : undefined),
+    // A document gives the license under its own path; a file leaves it to the option.
+    license: options.license,
     companionsFrom: options.companionsFrom,
     companionsNpmRegistry: options.companionsNpmRegistry,
     previousIssuers: options.previousIssuers,

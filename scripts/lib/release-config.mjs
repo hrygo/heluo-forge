@@ -3,47 +3,47 @@
  *
  * Every key is declared once, in `services/forge-desktop/enterprise-config.mjs`. This
  * module aggregates that declaration for the maker, `check:repo` and the contract
- * report, and checks the declaration when it loads. No key name and no hand-written
- * key table lives anywhere else.
+ * report, and checks the declaration when it loads. A key has one name only: its path
+ * in the release configuration document, as `plugin.iam.clientId`. No environment
+ * variable name and no hand-written key table lives anywhere else.
  *
- * The values reach the employee build from one of three sources: the mapped environment
- * of a local rehearsal, a `KEY=VALUE` file, or the release configuration document, which
- * is the value of the `HELUO_RELEASE_CONFIG` Secret and the only source the workflow
- * uses. All three become the same record of keys and strings, so every rule below judges
- * them alike.
+ * The values reach the employee build from one of three sources: the release configuration
+ * document, which is the value of the `HELUO_RELEASE_CONFIG` Secret and the only source the
+ * workflow uses, given as a file or through that one variable of the environment; a
+ * `KEY=VALUE` file of a local rehearsal, keyed by the same paths; or a configuration snapshot
+ * that was already judged. All three become the same record of paths and strings, so every
+ * rule below judges them alike.
  *
  * The document alone is grouped (CORP-DSH-ENG-005 §4.3): two parts, `common` for what belongs
  * to no plugin and `plugin` for the plugins' own values, a section per namespace under its part,
- * and under it each key at the path its declaration names, the field it fills as a rule. A secret
- * sits in no field: it is written in the `secrets` group of the block it belongs to and delivered
- * under a reference that follows from its place. The parser lays the sections out into the record
- * of keys; `releaseDocumentOf` lays the record back into parts and sections, which is what the
- * skeleton and the staged file are written as. A refusal of a document names the path; a refusal
- * of the environment still names the key.
+ * and under it each key at the path its declaration names. A secret sits in no field: it is
+ * written in the `secrets` group of the block it belongs to and delivered under a reference
+ * that follows from its place. The parser lays the sections out into the record of paths;
+ * `releaseDocumentOf` lays the record back into parts and sections, which is what the skeleton
+ * and the staged file are written as. A refusal names the path.
  *
- * `HELUO_IAM_CLIENT_SECRET` never enters the patch layer: it travels beside the plugin
- * tarball for first-run provisioning. The desktop keys and the network zone keys never
- * enter a patch layer either: the employee build writes them into the package's unified
- * configuration file, which the shell and the installer read.
+ * `plugin.iam.secrets.clientSecret` never enters the patch layer: it travels beside the plugin
+ * tarball for first-run provisioning. The desktop keys and the network zone keys never enter a
+ * patch layer either: the employee build writes them into the package's unified configuration
+ * file, which the shell and the installer read.
  *
- * The Nacos keys are read from the skill manager's own configuration file: they are
- * declared with a `legacy` marker and are listed apart from the declared keys. The Xiaoyuan
- * keys are declared like the others; its validator is run by the employee build, which is
- * the only build that reads them (`scripts/build-employee-package.mjs`), so this module
- * and the standalone toolchain that carries it do not load that plugin.
+ * The Nacos keys are read from the skill manager's own configuration file: they are declared
+ * with a `legacy` marker and are listed apart from the declared keys. The Xiaoyuan keys are
+ * declared like the others; its validator is run by the employee build, which is the only
+ * build that reads them (`scripts/build-employee-package.mjs`), so this module and the
+ * standalone toolchain that carries it do not load that plugin.
  */
 import { createPublicKey } from 'node:crypto';
 
 import { CONFIG_FIELDS } from '../../packages/forge-core-iam/src/config.mjs';
 import { CONFIG_KEYS as GITEE_CONFIG_KEYS } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
-import { desktopExtensionZonesKey, ENTERPRISE_CONFIG } from '../../services/forge-desktop/enterprise-config.mjs';
+import { ENTERPRISE_CONFIG, extensionZonesPath } from '../../services/forge-desktop/enterprise-config.mjs';
 
-/** The name of an extension's zone key: `skills-manager` gives `HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES`. */
-export { desktopExtensionZonesKey };
+/** An extension's zone key where it sits in the `build` section: `skills-manager` gives `extensionZones.skills-manager`. */
+export { extensionZonesPath };
 
-/** Namespaces that hold declared keys, in the order every list below is built. */
+/** Namespaces that hold keys, in the order every list below is built. */
 const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'desktop', 'network', 'nacos', 'build']);
-const MODULE_OF = Object.freeze({ iam: 'IAM', gitee: 'GITEE', desktop: 'DESKTOP', network: 'NETWORK_ZONE', xiaoyuan: 'XIAOYUAN', nacos: 'NACOS', build: 'BUILD' });
 
 // `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
 // is a maker-side switch kept in the configuration snapshot and written into the patch
@@ -52,7 +52,6 @@ const IAM_MAKER_FIELDS = new Set(['allowInsecureHttp']);
 
 const SENSITIVITIES = ['public', 'private', 'secret'];
 const KINDS = ['url', 'host', 'path', 'integer', 'boolean', 'enum', 'list', 'mapping', 'text'];
-const KEY_NAME = /^HELUO_(?!FORGE_)[A-Z0-9_]+$/u;
 const NAMESPACE_NAME = /^[a-z][A-Za-z0-9]*$/u;
 /** A section of the document: lower case, a dash between words, the way a role is named. */
 const SECTION_NAME = /^[a-z][A-Za-z0-9]*(?:-[a-z0-9]+)*$/u;
@@ -83,10 +82,33 @@ export const deliveredSecretFileOf = (namespace, field) => `${credentialRefOf(na
  */
 export const RELEASE_SECRETS = 'secrets';
 
-/** The key that lists the desktop extensions an employee package carries. */
-export const DESKTOP_EXTENSIONS_KEY = 'HELUO_DESKTOP_EXTENSIONS';
 const ROLE_NAME = /^[a-z0-9][a-z0-9-]*$/u;
-const EXTENSION_ZONE_KEY = /^HELUO_DESKTOP_EXTENSION_[A-Z0-9_]+_ZONES$/u;
+const EXTENSION_ZONE_PATH = /^extensionZones\.[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+
+/** The name a namespace's section has in the document: the namespace's own, unless it says otherwise. */
+const sectionNameOf = (namespace) => ENTERPRISE_CONFIG[namespace].section ?? namespace;
+
+/**
+ * The path of a key in the document: the part its namespace sits under, its section, and
+ * the key's own path in that section.
+ */
+export const releasePathOf = (namespace, sectionPath) => `${ENTERPRISE_CONFIG[namespace].under}.${sectionNameOf(namespace)}.${sectionPath}`;
+/** The place a namespace's section has in the document, as a refusal of the section names it. */
+export const releaseSectionPath = (namespace) => `${ENTERPRISE_CONFIG[namespace].under}.${sectionNameOf(namespace)}`;
+
+/**
+ * The document paths of a namespace's keys, each under the path it has in its section:
+ * `IAM.authMode` is `plugin.iam.authMode`. The readers name a key through these, so a
+ * path is written in the declaration and nowhere else.
+ */
+export function releasePathsOf(namespace) {
+  const keys = Object.keys(ENTERPRISE_CONFIG[namespace]?.keys ?? {});
+  return Object.freeze(Object.fromEntries(keys.map((sectionPath) => [sectionPath, releasePathOf(namespace, sectionPath)])));
+}
+
+const BUILD_PATHS = releasePathsOf('build');
+/** The path that lists the desktop extensions an employee package carries. */
+export const DESKTOP_EXTENSIONS_PATH = BUILD_PATHS.desktopExtensions;
 
 /**
  * Problems of the extension registry: an extension is a role with the package that implements it, one
@@ -97,7 +119,7 @@ function extensionProblems(group) {
   const extensions = group.extensions;
   if (!Array.isArray(extensions) || extensions.length === 0) return ['build.extensions must list the extensions an employee package can carry besides the enterprise base'];
   const problems = [];
-  if (!keys.includes(DESKTOP_EXTENSIONS_KEY)) problems.push(`build.keys must declare ${DESKTOP_EXTENSIONS_KEY}`);
+  if (!keys.includes('desktopExtensions')) problems.push('build.keys must declare desktopExtensions');
   const roles = new Set();
   const packages = new Set();
   for (const entry of extensions) {
@@ -114,15 +136,15 @@ function extensionProblems(group) {
     roles.add(entry.role);
     packages.add(entry.package);
     if (entry.zoneKey !== undefined && typeof entry.zoneKey !== 'boolean') problems.push(`build.extensions: ${entry.role} has a zoneKey that is not true or false`);
-    const zoneKey = desktopExtensionZonesKey(entry.role);
+    const zonePath = extensionZonesPath(entry.role);
     if (entry.zoneKey === false) {
-      if (keys.includes(zoneKey)) problems.push(`build.${zoneKey}: ${entry.role} is not limited to networks and takes no zone key`);
-    } else if (!keys.includes(zoneKey)) {
-      problems.push(`build.extensions: ${entry.role} has no ${zoneKey}`);
+      if (keys.includes(zonePath)) problems.push(`build.${zonePath}: ${entry.role} is not limited to networks and takes no zone key`);
+    } else if (!keys.includes(zonePath)) {
+      problems.push(`build.extensions: ${entry.role} has no ${zonePath}`);
     }
   }
-  for (const key of keys.filter((name) => EXTENSION_ZONE_KEY.test(name))) {
-    if (![...roles].some((role) => desktopExtensionZonesKey(role) === key)) problems.push(`build.${key}: no registered extension has this role`);
+  for (const key of keys.filter((name) => EXTENSION_ZONE_PATH.test(name))) {
+    if (![...roles].some((role) => extensionZonesPath(role) === key)) problems.push(`build.${key}: no registered extension has this role`);
   }
   return problems;
 }
@@ -133,7 +155,6 @@ function extensionProblems(group) {
  */
 export function declarationProblems(config = ENTERPRISE_CONFIG) {
   const problems = [];
-  const seen = new Set();
   const sections = new Map();
   for (const [namespace, group] of Object.entries(config)) {
     if (!NAMESPACE_NAME.test(namespace)) problems.push(`namespace ${namespace} must be lower camel case`);
@@ -144,7 +165,7 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
     // The document has two parts, common and plugin, and one section per namespace under the part the
     // namespace names, called after the namespace unless it says otherwise.
     if (!RELEASE_DOCUMENT_PARTS.includes(group.under)) problems.push(`namespace ${namespace}: say whether its section sits under common or plugin`);
-    // The type declaration shows it above a section, so it is a line of text or nothing.
+    // The schema and the report show it above a section, so it is a line of text or nothing.
     if (group.description !== undefined && (typeof group.description !== 'string' || group.description.trim() === '')) {
       problems.push(`namespace ${namespace}: the description of its section is a line of text`);
     }
@@ -159,11 +180,12 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
     }
     const places = new Map();
     const delivered = new Map();
-    for (const [key, entry] of keys) {
-      const at = `${namespace}.${key}`;
-      if (!KEY_NAME.test(key)) problems.push(`${at}: the key name must be HELUO_<MODULE>_<KEY>, without the FORGE_ prefix`);
-      if (seen.has(key)) problems.push(`${key} is declared twice`);
-      seen.add(key);
+    for (const [path, entry] of keys) {
+      const at = `${namespace}.${path}`;
+      // The key is the path the value has in its section, a declared key or a legacy one: a name
+      // has no second spelling, and the spelling of an environment variable is not one.
+      const steps = pathSteps(path);
+      if (steps === undefined) problems.push(`${at}: the key is the dot-separated path of the value in its section`);
       // Everything below reads the entry's attributes.
       if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
         problems.push(`${at}: the entry must be an object`);
@@ -172,12 +194,7 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
       // The report is the administrator's only guidance: every key says what it means,
       // in a legacy shape or not.
       if (typeof entry.description !== 'string' || entry.description.trim() === '') problems.push(`${at}: description is required`);
-      // Where the key sits in its section: its own path, or else the field it fills. A key
-      // without either has no place in the document; one the document carries must have one.
-      const steps = entry.path === undefined ? pathSteps(entry.field) : pathSteps(entry.path);
-      if (entry.path !== undefined && steps === undefined) problems.push(`${at}: the document path is dot-separated names`);
-      if (entry.legacy === undefined && entry.ci !== false && steps === undefined) problems.push(`${at}: a key the document carries names its path or its field`);
-      if (steps !== undefined) places.set(key, steps);
+      if (steps !== undefined) places.set(path, steps);
       // A key in a legacy shape is listed apart: its value is not a scalar yet, or its
       // delivery does not go through a credential reference.
       if (entry.legacy !== undefined) continue;
@@ -208,28 +225,26 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
           // reference, and the second would overwrite the first in the credential store.
           const name = steps.filter((step) => step !== RELEASE_SECRETS).join('.');
           if (delivered.has(name)) problems.push(`${at}: two secrets are delivered under ${credentialRefOf(namespace, name)}, the other is ${delivered.get(name)}`);
-          delivered.set(name, key);
+          delivered.set(name, at);
         }
       } else {
         if (steps?.includes(RELEASE_SECRETS)) problems.push(`${at}: only a secret sits under secrets`);
         if (entry.refField !== undefined) problems.push(`${at}: only a secret lands in a credential reference`);
+        // A value lands in the configuration field of its own name, unless `field` says it
+        // lands elsewhere. The build's own inputs land nowhere.
         if (namespace === 'build') {
           if (entry.field !== undefined) problems.push(`${at}: the build's own inputs have no field`);
-        } else if (entry.field === undefined) {
-          problems.push(`${at}: a key that is not a secret names the field it fills`);
+        } else if (entry.field !== undefined) {
+          if (pathSteps(entry.field) === undefined) problems.push(`${at}: the field is dot-separated names`);
+          if (entry.field === path) problems.push(`${at}: field is written only when the value lands somewhere else than its path`);
         }
       }
     }
-    // Two keys at one path of the document would write one value twice; a path that is a value
-    // and a group of values at once could be read neither way.
-    const paths = new Set([...places.values()].map((steps) => steps.join('.')));
-    const first = new Map();
-    for (const [key, steps] of places) {
-      const path = steps.join('.');
-      if (first.has(path)) problems.push(`${namespace}.${key}: two keys sit at ${section}.${path}, the other is ${first.get(path)}`);
-      first.set(path, key);
+    // A path that is a value and a group of values at once could be read neither way.
+    const paths = [...places.keys()];
+    for (const path of paths) {
       for (let cut = path.lastIndexOf('.'); cut > 0; cut = path.lastIndexOf('.', cut - 1)) {
-        if (paths.has(path.slice(0, cut))) {
+        if (paths.includes(path.slice(0, cut))) {
           problems.push(`${namespace}: ${section}.${path.slice(0, cut)} is a value and a group of values at once`);
           break;
         }
@@ -240,23 +255,27 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
   return problems;
 }
 
-/** A key that names a field its owner's configuration does not accept would be written nowhere. */
+/**
+ * A key that is not a field its owner's configuration accepts would be written nowhere. A value
+ * lands in the configuration field of its own path unless `field` says it lands elsewhere; either
+ * way the owner's configuration must accept where it lands. A secret and a key in a legacy shape
+ * fill none. The Xiaoyuan fields are checked where that plugin's validator is loaded, in the
+ * employee build: it is the only one that reads them.
+ */
 export function fieldProblems(config = ENTERPRISE_CONFIG) {
   const problems = [];
-  // The Xiaoyuan fields are checked where that plugin's validator is loaded, in the employee
-  // build: it is the only one that reads them.
   // An entry that is not an object is left to the declaration check, which names it.
-  const entries = (namespace) => Object.entries(config[namespace]?.keys ?? {}).filter(([, entry]) => entry !== null && typeof entry === 'object');
-  for (const [key, entry] of entries('iam')) {
-    const root = entry.field?.split('.')[0];
-    if (root !== undefined && !CONFIG_FIELDS.includes(root) && !IAM_MAKER_FIELDS.has(root)) {
-      problems.push(`${key} declares a field the IAM configuration does not accept: ${entry.field}`);
+  const landings = (namespace) => Object.entries(config[namespace]?.keys ?? {})
+    .filter(([, entry]) => entry !== null && typeof entry === 'object' && entry.legacy === undefined && entry.sensitivity !== 'secret')
+    .map(([path, entry]) => entry.field ?? path);
+  for (const landing of landings('iam')) {
+    const root = landing.split('.')[0];
+    if (!CONFIG_FIELDS.includes(root) && !IAM_MAKER_FIELDS.has(root)) {
+      problems.push(`iam.${landing} is not a field the IAM configuration accepts`);
     }
   }
-  for (const [key, entry] of entries('gitee')) {
-    if (entry.field !== undefined && !GITEE_CONFIG_KEYS.includes(entry.field)) {
-      problems.push(`${key} declares a field the Gitee configuration does not accept: ${entry.field}`);
-    }
+  for (const landing of landings('gitee')) {
+    if (!GITEE_CONFIG_KEYS.includes(landing)) problems.push(`gitee.${landing} is not a field the Gitee configuration accepts`);
   }
   return problems;
 }
@@ -264,112 +283,91 @@ export function fieldProblems(config = ENTERPRISE_CONFIG) {
 const loadProblems = [...declarationProblems(), ...fieldProblems()];
 if (loadProblems.length > 0) throw new Error(`release configuration declaration:\n- ${loadProblems.join('\n- ')}`);
 
-const declared = NAMESPACE_ORDER.flatMap((namespace) => Object.entries(ENTERPRISE_CONFIG[namespace]?.keys ?? {})
-  .filter(([, entry]) => entry.legacy === undefined)
-  .map(([key, entry]) => ({ key, namespace, module: MODULE_OF[namespace], ci: true, ...entry, ...deliveredAs(namespace, entry) })));
+const declared = NAMESPACE_ORDER.flatMap((namespace) => {
+  const group = ENTERPRISE_CONFIG[namespace];
+  return Object.entries(group.keys ?? {})
+    .filter(([, entry]) => entry?.legacy === undefined)
+    .map(([sectionPath, entry]) => Object.freeze({
+      path: releasePathOf(namespace, sectionPath), sectionPath, namespace,
+      sensitivity: entry.sensitivity, kind: entry.kind, required: entry.required, ci: entry.ci ?? true,
+      ...(entry.reason === undefined ? {} : { reason: entry.reason }), description: entry.description,
+      ...(entry.field === undefined ? {} : { field: entry.field }),
+      ...(entry.refField === undefined ? {} : { refField: entry.refField }),
+      ...deliveredAs(namespace, sectionPath, entry),
+    }));
+});
 
 /**
  * What a secret is delivered as when the reference is its own: the name it is reported under, its
  * place in the section with `secrets` left out, and the reference that follows from it,
  * `<namespace>_<name>`. The declaration writes neither; the readers of the secrets manifest take
  * both from here as they always did. A secret whose reference the plugin's own configuration
- * names in a field is delivered under what that field holds, and has neither.
+ * names in a field (`refField`) is delivered under what that field holds, and has neither.
  */
-function deliveredAs(namespace, entry) {
-  if (entry.sensitivity !== 'secret' || entry.refField !== undefined) return {};
-  const steps = pathSteps(entry.path ?? entry.field);
+function deliveredAs(namespace, sectionPath, entry) {
+  if (entry?.sensitivity !== 'secret' || entry.refField !== undefined) return {};
+  const steps = pathSteps(sectionPath);
   if (steps === undefined || !steps.includes(RELEASE_SECRETS)) return {};
   const field = steps.filter((step) => step !== RELEASE_SECRETS).join('.');
   return { field, ref: credentialRefOf(namespace, field) };
 }
 
-/** One record per declared key, in declaration order. */
+/** One record per declared key, in declaration order, each named by its path in the document. */
 export const DECLARED_RELEASE_KEYS = Object.freeze(declared.map((entry) => Object.freeze(entry)));
 
 /**
- * Keys still in a legacy shape, declared with a `legacy` marker. The Nacos keys are read
- * from the skill manager's own configuration file. The workflow guard and the contract
- * report see them next to the declared keys.
+ * Keys still in a legacy shape, declared with a `legacy` marker, each under its path. The Nacos
+ * keys are read from the skill manager's own configuration file. The workflow guard and the
+ * contract report see them next to the declared keys.
  */
-export const LEGACY_RELEASE_KEYS = Object.freeze(Object.fromEntries(Object.entries(ENTERPRISE_CONFIG)
-  .flatMap(([namespace, group]) => Object.entries(group.keys ?? {}).map(([key, entry]) => ({ namespace, key, entry })))
-  .filter(({ entry }) => entry.legacy !== undefined)
-  .map(({ namespace, key, entry }) => [key, Object.freeze({
-    module: MODULE_OF[namespace], ci: entry.ci ?? true, sensitivity: entry.sensitivity, description: entry.description,
-  })])));
+export const LEGACY_RELEASE_KEYS = Object.freeze(Object.fromEntries(NAMESPACE_ORDER.flatMap((namespace) => {
+  const group = ENTERPRISE_CONFIG[namespace];
+  return Object.entries(group.keys ?? {})
+    .filter(([, entry]) => entry?.legacy !== undefined)
+    .map(([sectionPath, entry]) => [releasePathOf(namespace, sectionPath), Object.freeze({
+      namespace, ci: entry.ci ?? true, sensitivity: entry.sensitivity, description: entry.description,
+    })]);
+})));
+/** Why a key in a legacy shape cannot come from the document. */
+const LEGACY_REASON = 'the employee build does not read it';
 
-const keysOf = (predicate) => Object.freeze(DECLARED_RELEASE_KEYS.filter(predicate).map(({ key }) => key));
+const pathsOf = (predicate) => Object.freeze(DECLARED_RELEASE_KEYS.filter(predicate).map(({ path }) => path));
+const pathsOfNamespace = (namespace) => pathsOf((entry) => entry.namespace === namespace);
 
-/** IAM keys the employee build reads from the environment: every field key plus the client secret. */
-export const RELEASE_CONFIG_KEYS = keysOf(({ module, field, refField, ci }) => module === 'IAM' && (field !== undefined || refField !== undefined) && ci);
+/** Every IAM key the employee build hands the maker: each field of its configuration and the client secret, those the document carries. */
+export const IAM_RELEASE_KEYS = pathsOf(({ namespace, ci }) => namespace === 'iam' && ci);
+/** Every Gitee key, for the standalone maker alone: the employee package ships the suite configuration-neutral. */
+export const GITEE_RELEASE_KEYS = pathsOfNamespace('gitee');
 
 /**
- * Desktop shell update feed keys (not part of the IAM plugin patch layer).
- *
- * `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP` is the packager's explicit decision
- * that the intranet update feed may be plain `http://`. It is a separate switch
- * from `HELUO_IAM_ALLOW_INSECURE_HTTP`: the installers travel on a different
- * chain than IAM credentials, so accepting one in the clear does not accept the
- * other. The switch never reaches the patch layer; it is recorded in the update
- * section of the packaged `enterprise-config.json` as `allowInsecureHttp: true`,
- * which is what the shell reads at run time.
+ * The secrets the maker reads, by path: the IAM client secret, and the file a local rehearsal
+ * keeps it in. Either is carried beside the plugin tarball for first-run provisioning and never
+ * enters the patch layer.
  */
-export const DESKTOP_UPDATE_CONFIG_KEYS = keysOf(({ key }) => key.startsWith('HELUO_DESKTOP_UPDATE_'));
+export const SECRET_RELEASE_PATHS = pathsOf(({ namespace, sensitivity }) => namespace === 'iam' && sensitivity === 'secret');
 
 /**
- * Desktop sign-in presentation keys (not part of the IAM plugin patch layer).
- *
- * The toolbar names the sign-in site: the product default is the built-in
- * name, and an enterprise that runs a differently branded identity platform can
- * rename it here without a code change. The value travels in the presentation
- * section of the packaged `enterprise-config.json`; the shell reads it and the
- * IAM plugin never sees the key.
+ * The Xiaoyuan connection keys: the seven that are not tokens. They fill the package's unified configuration file.
  */
-export const DESKTOP_PRESENTATION_CONFIG_KEYS = keysOf(({ key }) => key === 'HELUO_IAM_DISPLAY_NAME');
-
-/**
- * The extensions an employee package can carry besides the enterprise base: each role with the
- * package that implements it, and whether it can be limited to networks.
- */
-export const DESKTOP_EXTENSION_REGISTRY = Object.freeze(ENTERPRISE_CONFIG.build.extensions.map((entry) => Object.freeze({ zoneKey: true, ...entry })));
-/**
- * The keys that decide which extensions an employee package carries: the list, then a zone key per
- * registered extension that can be limited to networks.
- */
-export const DESKTOP_EXTENSION_CONFIG_KEYS = Object.freeze([DESKTOP_EXTENSIONS_KEY,
-  ...DESKTOP_EXTENSION_REGISTRY.filter(({ zoneKey }) => zoneKey).map(({ role }) => desktopExtensionZonesKey(role))]);
-
-/** Every desktop key: read from the configuration file as well as from the environment. */
-export const DESKTOP_RELEASE_KEYS = Object.freeze([...DESKTOP_UPDATE_CONFIG_KEYS, ...DESKTOP_PRESENTATION_CONFIG_KEYS, ...DESKTOP_EXTENSION_CONFIG_KEYS]);
-
-/**
- * Network zone keys (issue #776): the DOP entries of the development/test network
- * and of the office network. They travel in the install section of the packaged
- * `enterprise-config.json`, which the installer reads before any plugin is
- * installed; no plugin sees them.
- */
-export const NETWORK_ZONE_CONFIG_KEYS = keysOf(({ module }) => module === 'NETWORK_ZONE');
-
-/** The Xiaoyuan connection keys: the seven that are not tokens. They fill the package's unified configuration file. */
-export const XIAOYUAN_CONFIG_KEYS = keysOf(({ module, sensitivity }) => module === 'XIAOYUAN' && sensitivity !== 'secret');
+export const XIAOYUAN_CONFIG_KEYS = pathsOf(({ namespace, sensitivity }) => namespace === 'xiaoyuan' && sensitivity !== 'secret');
 
 /**
  * Keys that are secrets of an extension other than IAM, each delivered under the reference that
  * follows from its place in the document: the employee package lists them in its secrets
  * manifest, one encrypted file each (CORP-DSH-ARCH-009 §7.3).
  */
-export const DELIVERED_SECRET_KEYS = keysOf(({ ci, sensitivity, ref }) => ci && sensitivity === 'secret' && ref !== undefined);
+export const DELIVERED_SECRET_KEYS = pathsOf(({ ci, sensitivity, ref }) => ci && sensitivity === 'secret' && ref !== undefined);
 
 /**
- * The delivered secrets the environment gives, each as the manifest lists it: the owning
- * package, the namespace, the name it is reported under and the value, as written. A key that is
- * unset or blank is left out: a secret reaches a terminal only as the package delivers it.
+ * The delivered secrets the record gives, each as the manifest lists it: the owning package,
+ * the namespace, the name it is reported under and the value, as written. A key that is unset
+ * or blank is left out: a secret reaches a terminal only as the package delivers it.
  */
-export function deliveredSecretsFromEnv(env = {}) {
+export function deliveredSecretsOf(record = {}) {
   return DECLARED_RELEASE_KEYS
-    .filter(({ key, ci, sensitivity, ref }) => ci && sensitivity === 'secret' && ref !== undefined
-      && typeof env[key] === 'string' && env[key].trim() !== '')
-    .map(({ key, namespace, field }) => ({ plugin: ENTERPRISE_CONFIG[namespace].owner, namespace, field, value: env[key] }));
+    .filter(({ path, ci, sensitivity, ref }) => ci && sensitivity === 'secret' && ref !== undefined
+      && typeof record[path] === 'string' && record[path].trim() !== '')
+    .map(({ path, namespace, field }) => ({ plugin: ENTERPRISE_CONFIG[namespace].owner, namespace, field, value: record[path] }));
 }
 
 /** The runner token: the only secret the workflow may map that is not configuration. */
@@ -383,33 +381,46 @@ export const RELEASE_CONFIG_SECRET = 'HELUO_RELEASE_CONFIG';
  * keys are declared but never carried: the employee package ships the engineering suite
  * configuration-neutral, so there is no Gitee row for their values to reach.
  */
-export const RELEASE_DOCUMENT_KEYS = keysOf(({ ci }) => ci);
+export const RELEASE_DOCUMENT_KEYS = pathsOf(({ ci }) => ci);
+
+/**
+ * The build's own inputs, which no file carries: a rehearsal gives the license and the companion
+ * registry as options, and the workflow reads them from the document.
+ */
+export const BUILD_INPUT_PATHS = Object.freeze({ publicLicense: BUILD_PATHS.publicLicense, companionNpmRegistry: BUILD_PATHS.companionNpmRegistry });
+/**
+ * Every key a `KEY=VALUE` file may hold, each under its path: every key but the build's own
+ * inputs, the legacy Nacos keys included. The Gitee and the Nacos keys are read from such a
+ * file by the standalone makers, not by the employee build.
+ */
+export const FILE_RELEASE_KEYS = Object.freeze([...DECLARED_RELEASE_KEYS.map(({ path }) => path), ...Object.keys(LEGACY_RELEASE_KEYS)]
+  .filter((path) => !Object.values(BUILD_INPUT_PATHS).includes(path)));
 
 /** The entry a key was declared with, declared or legacy. */
-export function releaseEntryOf(key) {
-  return DECLARED_RELEASE_KEYS.find((entry) => entry.key === key) ?? LEGACY_RELEASE_KEYS[key];
+export function releaseEntryOf(path) {
+  return DECLARED_RELEASE_KEYS.find((entry) => entry.path === path) ?? LEGACY_RELEASE_KEYS[path];
 }
 
 /**
  * The document's sections, in declaration order: the part of the document each sits under, the
- * name the namespace has there, what it is, and the keys under it, each with the path it is
- * written at. A key the document cannot carry is listed too, so that a document which names it
- * is refused with the declaration's own reason and not as unknown. A key without a path has no
- * section.
+ * name the namespace has there, what it is, and the keys under it, each at its path. A key the
+ * document cannot carry is listed too, so that a document which names it is refused with the
+ * declaration's own reason and not as unknown.
  */
 export const RELEASE_DOCUMENT_SECTIONS = Object.freeze(NAMESPACE_ORDER.map((namespace) => {
   const group = ENTERPRISE_CONFIG[namespace];
   const under = group.under;
-  const name = group.section ?? namespace;
+  const name = sectionNameOf(namespace);
   const listed = Object.entries(group.keys ?? {})
-    .map(([key, entry]) => ({ key, entry }))
+    .map(([sectionPath, entry]) => ({ sectionPath, entry }))
     .filter(({ entry }) => entry !== null && typeof entry === 'object')
-    .map(({ key, entry }) => ({ key, steps: pathSteps(entry.path ?? entry.field) }))
+    .map(({ sectionPath, entry }) => ({ sectionPath, steps: pathSteps(sectionPath) }))
     .filter(({ steps }) => steps !== undefined);
-  const leaves = inWritingOrder(listed).map(({ key, steps }) => {
-    const reason = Object.hasOwn(LEGACY_RELEASE_KEYS, key) ? 'the employee build does not read it' : releaseEntryOf(key).reason;
+  const leaves = inWritingOrder(listed).map(({ sectionPath, steps }) => {
+    const legacy = Object.hasOwn(LEGACY_RELEASE_KEYS, releasePathOf(namespace, sectionPath));
+    const reason = legacy ? LEGACY_REASON : releaseEntryOf(releasePathOf(namespace, sectionPath)).reason;
     return Object.freeze({
-      key, steps: Object.freeze(steps), path: `${under}.${name}.${steps.join('.')}`,
+      path: releasePathOf(namespace, sectionPath), steps: Object.freeze(steps),
       ci: reason === undefined, ...(reason === undefined ? {} : { reason }),
     });
   });
@@ -448,12 +459,8 @@ function inWritingOrder(listed) {
   return ordered;
 }
 
-const DOCUMENT_LEAVES = new Map(RELEASE_DOCUMENT_SECTIONS.flatMap((section) => section.leaves.map((leaf) => [leaf.key, leaf])));
 const SECTION_TREES = new Map(RELEASE_DOCUMENT_PARTS.map((part) => [part,
   new Map(RELEASE_DOCUMENT_SECTIONS.filter((section) => section.under === part).map((section) => [section.name, treeOf(section)]))]));
-
-/** Where a key sits in the document, as a refusal names it: `plugin.xiaoyuan.dev.secrets.pulsarToken`. */
-export const releaseDocumentPathOf = (key) => DOCUMENT_LEAVES.get(key)?.path;
 
 /** A section's leaves as a tree of groups, one level per step of a path after the section. */
 function treeOf(section) {
@@ -474,7 +481,7 @@ function treeOf(section) {
 }
 
 /**
- * The document a record of keys is written as: two parts, common first, with a section per
+ * The document a record of paths is written as: two parts, common first, with a section per
  * namespace under its part and each key at its path. A key the record does not hold is left out,
  * and so is one the document cannot carry; a part with nothing left is left out too. Parts,
  * sections and leaves follow the declaration, so the same record is always the same text.
@@ -483,8 +490,8 @@ export function releaseDocumentOf(record = {}) {
   const parts = {};
   for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
     for (const leaf of leaves) {
-      if (leaf.ci === false || !Object.hasOwn(record, leaf.key)) continue;
-      placeLeaf((parts[under] ??= {})[name] ??= {}, leaf.steps, record[leaf.key]);
+      if (leaf.ci === false || !Object.hasOwn(record, leaf.path)) continue;
+      placeLeaf((parts[under] ??= {})[name] ??= {}, leaf.steps, record[leaf.path]);
     }
   }
   return Object.fromEntries(RELEASE_DOCUMENT_PARTS.filter((part) => Object.hasOwn(parts, part)).map((part) => [part, parts[part]]));
@@ -508,7 +515,7 @@ function placeLeaf(body, steps, value) {
  * namespace as the plugin's own configuration names it: nothing is assembled key by key, so the
  * two cannot disagree.
  *
- * @param {Record<string, string>} record the release keys that were set
+ * @param {Record<string, string>} record the release keys that were set, each under its path
  * @param {string} namespace a namespace of the declaration
  * @returns {object|undefined} undefined when the record sets no key of the section
  */
@@ -517,45 +524,38 @@ export function releaseSectionOf(record = {}, namespace) {
   if (section === undefined) return undefined;
   const body = {};
   for (const leaf of section.leaves) {
-    const value = record[leaf.key];
+    const value = record[leaf.path];
     if (leaf.ci === false || leaf.steps.includes(RELEASE_SECRETS) || typeof value !== 'string' || value.trim() === '') continue;
     placeLeaf(body, leaf.steps, value.trim());
   }
   return Object.keys(body).length === 0 ? undefined : body;
 }
 
-const declaredDeclarations = (module) => Object.freeze(Object.fromEntries(
-  DECLARED_RELEASE_KEYS.filter((entry) => entry.module === module).map(({ key, ...entry }) => [key, entry]),
+/** The declared entries of one namespace as the makers read them: path -> entry. */
+const entriesOf = (namespace) => Object.freeze(Object.fromEntries(
+  DECLARED_RELEASE_KEYS.filter((entry) => entry.namespace === namespace).map((entry) => [entry.path, entry]),
 ));
-/** The declared entries of one module as the makers read them: key -> entry. */
-export const IAM_DECLARATIONS = declaredDeclarations('IAM');
-export const GITEE_DECLARATIONS = declaredDeclarations('GITEE');
-export const DESKTOP_DECLARATIONS = declaredDeclarations('DESKTOP');
-
-/** Every key a declaration knows, whatever entry it arrives through. */
-const KNOWN_RELEASE_KEYS = new Set([...DECLARED_RELEASE_KEYS.map(({ key }) => key), ...Object.keys(LEGACY_RELEASE_KEYS)]);
-const ENV_READ = /(?:process\.env(?:\.|\[\s*['"])|os\.(?:Getenv|LookupEnv)\(\s*['"])(HELUO_[A-Z0-9_]+)/gu;
-const DECLARED_KEY_NAMES = new Set(DECLARED_RELEASE_KEYS.map(({ key }) => key));
-
-/**
- * Release keys reach a terminal as configuration and credential references, never
- * as environment variables: they are read by the build tools alone. This is a
- * static scan of the read forms a regular expression can see.
- */
-export function runtimeReadsOfReleaseKeys(text) {
-  return [...new Set([...text.matchAll(ENV_READ)].map((match) => match[1]).filter((key) => DECLARED_KEY_NAMES.has(key)))];
-}
-
-const RELEASE_KEY = /^HELUO_(?!FORGE_)[A-Z0-9_]+$/u;
+export const IAM_ENTRIES = entriesOf('iam');
+export const GITEE_ENTRIES = entriesOf('gitee');
+/** The document paths of the IAM and the Gitee keys, by the path they have in their section. */
+export const IAM_PATHS = releasePathsOf('iam');
+export const GITEE_PATHS = releasePathsOf('gitee');
+export const XIAOYUAN_PATHS = releasePathsOf('xiaoyuan');
+/** The document paths of the desktop keys and of the network zone entries, by the name each has in its section. */
+export const DESKTOP_PATHS = releasePathsOf('desktop');
+export const NETWORK_ZONE_PATHS = releasePathsOf('network');
 
 /**
- * `HELUO_` variables the mapped environment carries but no declaration knows. The
- * configuration-file parser refuses an unknown key; the environment source used to
- * filter by list instead, so a mistyped key was dropped without a word.
+ * The extensions an employee package can carry besides the enterprise base: each role with the
+ * package that implements it, and whether it can be limited to networks.
  */
-export function unknownReleaseEnvKeys(env = {}) {
-  return Object.keys(env).filter((key) => RELEASE_KEY.test(key) && !KNOWN_RELEASE_KEYS.has(key)).sort();
-}
+export const DESKTOP_EXTENSION_REGISTRY = Object.freeze(ENTERPRISE_CONFIG.build.extensions.map((entry) => Object.freeze({ zoneKey: true, ...entry })));
+/**
+ * The paths that decide which extensions an employee package carries: the list, then a zone path per
+ * registered extension that can be limited to networks.
+ */
+export const DESKTOP_EXTENSION_CONFIG_PATHS = Object.freeze([DESKTOP_EXTENSIONS_PATH,
+  ...DESKTOP_EXTENSION_REGISTRY.filter(({ zoneKey }) => zoneKey).map(({ role }) => BUILD_PATHS[extensionZonesPath(role)])]);
 
 const configInvalid = (message, code = 'CONFIG_INVALID') => Object.assign(new Error(message), { code });
 
@@ -564,13 +564,12 @@ const configInvalid = (message, code = 'CONFIG_INVALID') => Object.assign(new Er
  *
  * A JSON object with two parts, `common` and `plugin`, a section per namespace under its part,
  * each key at the path its declaration names and a string for its value, a secret in the `secrets`
- * group of the block it belongs to. A blank value is left out, as an unset variable was. Another
- * shape, an unknown part, section or path, a section put under the wrong part, a key the document
- * cannot carry or a value that is not a string is refused by its path. A malformed document is
- * reported by its position alone: the parser's own message quotes the text around the fault, and
- * that text holds credentials.
+ * group of the block it belongs to. A blank value is left out. Another shape, an unknown part,
+ * section or path, a section put under the wrong part, a key the document cannot carry or a value
+ * that is not a string is refused by its path. A malformed document is reported by its position
+ * alone: the parser's own message quotes the text around the fault, and that text holds credentials.
  *
- * @returns {Record<string, string>} the keys that are set, in declaration order.
+ * @returns {Record<string, string>} the keys that are set, each under its path, in declaration order.
  */
 export function releaseConfigFromJsonText(text) {
   let document;
@@ -601,7 +600,7 @@ export function releaseConfigFromJsonText(text) {
       readGroup(tree, `${part}.${name}`, group, found);
     }
   }
-  return Object.fromEntries(RELEASE_DOCUMENT_KEYS.filter((key) => found.has(key)).map((key) => [key, found.get(key)]));
+  return Object.fromEntries(RELEASE_DOCUMENT_KEYS.filter((path) => found.has(path)).map((path) => [path, found.get(path)]));
 }
 
 /** Read a section or one group of it: every property is a key at its path, or a group of keys. */
@@ -621,31 +620,21 @@ function readGroup(tree, prefix, body, found) {
     if (leaf.ci === false) throw configInvalid(`${path} cannot come from the release configuration: ${leaf.reason}`);
     if (typeof value !== 'string') throw configInvalid(`${path} must be a string`);
     if (/[\r\n\0]/u.test(value)) throw configInvalid(`${path} must be a single line`);
-    if (value.trim() !== '') found.set(leaf.key, value);
+    if (value.trim() !== '') found.set(leaf.path, value);
   }
 }
 
-const RELEASE_KEY_IN_TEXT = /\bHELUO_(?!FORGE_)[A-Z0-9_]+\b/gu;
-
-/**
- * The same refusal with every key named as the document names it. The readers were written for
- * the environment, where a value is `HELUO_XIAOYUAN_DEV_API_BASE_URL`; in a document the same
- * value is `plugin.xiaoyuan.dev.apiBaseUrl`, and that is what the administrator wrote.
- */
-export function nameReleaseDocumentPaths(message) {
-  if (typeof message !== 'string') return message;
-  return message.replace(RELEASE_KEY_IN_TEXT, (key) => DOCUMENT_LEAVES.get(key)?.path ?? key);
-}
-
 const NETWORKS = Object.freeze(['dev', 'office']);
-
 const splitList = (text) => text.split(',').map((item) => item.trim()).filter((item) => item !== '');
 
+/** The zone entries in the order of the record the package carries: `dev` first. */
+const NETWORK_ZONE_ORDER = Object.freeze(['dev', 'office']);
+
 /** `dev, office` in the network order, or a refusal that names the key. */
-function networkZonesOf(key, raw) {
+function extensionZonesOf(path, raw) {
   const zones = splitList(raw);
   if (zones.some((zone) => !NETWORKS.includes(zone)) || new Set(zones).size !== zones.length) {
-    throw configInvalid(`${key} must list dev, office or both, at most once each`);
+    throw configInvalid(`${path} must list dev, office or both, at most once each`);
   }
   return NETWORKS.filter((network) => zones.includes(network));
 }
@@ -656,32 +645,37 @@ function networkZonesOf(key, raw) {
  * order of the list. A zone key counts only for an extension the list names: one set for another
  * role is a configuration error, not a value to keep. An extension that is not limited to networks
  * has no zone key and always runs in both.
+ *
+ * @param {Record<string, string>} record the release keys that were set, each under its path
  */
-export function desktopExtensionsConfigFromEnv(source = {}) {
+export function desktopExtensionsOf(record = {}) {
   const enabled = [];
-  const raw = source[DESKTOP_EXTENSIONS_KEY];
+  const raw = record[DESKTOP_EXTENSIONS_PATH];
   for (const role of typeof raw === 'string' ? splitList(raw) : []) {
     if (!DESKTOP_EXTENSION_REGISTRY.some((entry) => entry.role === role)) {
-      throw configInvalid(`${DESKTOP_EXTENSIONS_KEY} lists ${role}, which is not a registered desktop extension (registered: ${DESKTOP_EXTENSION_REGISTRY.map(({ role: name }) => name).join(', ')})`);
+      throw configInvalid(`${DESKTOP_EXTENSIONS_PATH} lists ${role}, which is not a registered desktop extension (registered: ${DESKTOP_EXTENSION_REGISTRY.map(({ role: name }) => name).join(', ')})`);
     }
-    if (enabled.includes(role)) throw configInvalid(`${DESKTOP_EXTENSIONS_KEY} lists ${role} twice`);
+    if (enabled.includes(role)) throw configInvalid(`${DESKTOP_EXTENSIONS_PATH} lists ${role} twice`);
     enabled.push(role);
   }
   const extensions = [];
   for (const { role, zoneKey } of DESKTOP_EXTENSION_REGISTRY) {
-    const key = desktopExtensionZonesKey(role);
-    const zones = zoneKey ? source[key] : undefined;
+    const path = desktopExtensionZonesPath(role);
+    const zones = zoneKey ? record[path] : undefined;
     if (typeof zones !== 'string' || zones.trim() === '') {
       if (enabled.includes(role)) extensions.push({ role });
       continue;
     }
-    if (!enabled.includes(role)) throw configInvalid(`${key} is set, but ${DESKTOP_EXTENSIONS_KEY} does not list ${role}`);
-    extensions.push({ role, networkZones: networkZonesOf(key, zones) });
+    if (!enabled.includes(role)) throw configInvalid(`${path} is set, but ${DESKTOP_EXTENSIONS_PATH} does not list ${role}`);
+    extensions.push({ role, networkZones: extensionZonesOf(path, zones) });
   }
   // The list's order is the package's: an extension's zone key does not move it.
   extensions.sort((left, right) => enabled.indexOf(left.role) - enabled.indexOf(right.role));
   return enabled.length === 0 ? null : extensions;
 }
+
+/** The path of an extension's zone key in the document: `skills-manager` gives `common.build.extensionZones.skills-manager`. */
+export const desktopExtensionZonesPath = (role) => BUILD_PATHS[extensionZonesPath(role)];
 
 /** The package that implements a role of the registry. The role was judged where the list was read. */
 export const registeredExtension = (role) => DESKTOP_EXTENSION_REGISTRY.find((entry) => entry.role === role)?.package;
@@ -693,30 +687,27 @@ export const DISPLAY_NAME_MAX_LENGTH = 40;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/u;
 
 /**
- * The desktop sign-in toolbar's name for the identity platform, or null when
- * the packager left the built-in default. A name that would break the toolbar
- * is a configuration error, not something to trim silently.
+ * The desktop sign-in toolbar's name for the identity platform, or null when the packager left
+ * the built-in default. A name that would break the toolbar is a configuration error, not
+ * something to trim silently.
+ *
+ * @param {Record<string, string>} record the release keys that were set, each under its path
  */
-export function desktopPresentationConfigFromEnv(env = {}) {
-  const raw = env.HELUO_IAM_DISPLAY_NAME;
+export function desktopPresentationOf(record = {}) {
+  const path = DESKTOP_PATHS.iamDisplayName;
+  const raw = record[path];
   if (typeof raw !== 'string' || raw.trim() === '') return null;
   const iamDisplayName = raw.trim();
   if (iamDisplayName.length > DISPLAY_NAME_MAX_LENGTH) {
-    const error = new Error(`HELUO_IAM_DISPLAY_NAME must be at most ${DISPLAY_NAME_MAX_LENGTH} characters`);
-    error.code = 'CONFIG_INVALID';
-    throw error;
+    throw configInvalid(`${path} must be at most ${DISPLAY_NAME_MAX_LENGTH} characters`);
   }
-  if (CONTROL_CHARS.test(iamDisplayName)) {
-    const error = new Error('HELUO_IAM_DISPLAY_NAME must not contain control characters');
-    error.code = 'CONFIG_INVALID';
-    throw error;
-  }
+  if (CONTROL_CHARS.test(iamDisplayName)) throw configInvalid(`${path} must not contain control characters`);
   return { iamDisplayName };
 }
 
 /** An entry is an origin only: an absolute http(s) URL without credentials, path, query or fragment. */
-function networkZoneOrigin(raw, key) {
-  const invalid = (detail) => Object.assign(new Error(`${key} ${detail}`), { code: 'CONFIG_INVALID' });
+function networkZoneOrigin(raw, path) {
+  const invalid = (detail) => configInvalid(`${path} ${detail}`);
   let parsed;
   try {
     parsed = new URL(raw);
@@ -730,20 +721,22 @@ function networkZoneOrigin(raw, key) {
 }
 
 /**
- * Extract the network zone rules from environment variables, or null when both
- * keys are unset. The zone is decided by which of the two DOP entries answers,
- * so both must be given and they must differ; one alone is a configuration
- * error rather than a package that can never decide.
+ * Extract the network zone rules from the record, or null when both keys are unset. The zone is
+ * decided by which of the two DOP entries answers, so both must be given and they must differ;
+ * one alone is a configuration error rather than a package that can never decide.
+ *
+ * @param {Record<string, string>} record the release keys that were set, each under its path
  */
-export function networkZonesConfigFromEnv(env = {}) {
-  const given = NETWORK_ZONE_CONFIG_KEYS.filter((key) => typeof env[key] === 'string' && env[key].trim() !== '');
+export function networkZonesOf(record = {}) {
+  const given = NETWORK_ZONE_ORDER.filter((zone) => typeof record[NETWORK_ZONE_PATHS[zone]] === 'string' && record[NETWORK_ZONE_PATHS[zone]].trim() !== '');
   if (given.length === 0) return null;
-  if (given.length !== NETWORK_ZONE_CONFIG_KEYS.length) {
-    throw Object.assign(new Error(`${given[0]} needs ${NETWORK_ZONE_CONFIG_KEYS.filter((key) => !given.includes(key)).join(' and ')}`), { code: 'CONFIG_INVALID' });
+  if (given.length !== NETWORK_ZONE_ORDER.length) {
+    const missing = NETWORK_ZONE_ORDER.filter((zone) => !given.includes(zone));
+    throw configInvalid(`${NETWORK_ZONE_PATHS[given[0]]} needs ${missing.map((zone) => NETWORK_ZONE_PATHS[zone]).join(' and ')}`);
   }
-  const [dev, office] = NETWORK_ZONE_CONFIG_KEYS.map((key) => networkZoneOrigin(env[key].trim(), key));
+  const [dev, office] = NETWORK_ZONE_ORDER.map((zone) => networkZoneOrigin(record[NETWORK_ZONE_PATHS[zone]].trim(), NETWORK_ZONE_PATHS[zone]));
   if (dev === office) {
-    throw Object.assign(new Error('HELUO_NETWORK_ZONE_DEV_DOP and HELUO_NETWORK_ZONE_OFFICE_DOP must be different entries'), { code: 'CONFIG_INVALID' });
+    throw configInvalid(`${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office} must be different entries`);
   }
   return { dev, office };
 }
@@ -751,12 +744,12 @@ export function networkZonesConfigFromEnv(env = {}) {
 /**
  * The update public key the way the shell verifies with it: an Ed25519 key in a standard SPKI
  * PEM. A value of the document is one line, so the key is written there without its line breaks,
- * with or without the BEGIN and END lines; the environment may hold the PEM as it is. Whatever
- * comes in is read as a key and written back in the standard form: what is not an Ed25519 public
- * key is refused here, by name, and not by the first update check on a terminal.
+ * with or without the BEGIN and END lines; a file of a local rehearsal may hold the PEM as it is.
+ * Whatever comes in is read as a key and written back in the standard form: what is not an Ed25519
+ * public key is refused here, by name, and not by the first update check on a terminal.
  */
 export function updatePublicKeyPem(text) {
-  const refused = (message) => configInvalid(`HELUO_DESKTOP_UPDATE_PUBLIC_KEY ${message}`);
+  const refused = (message) => configInvalid(`${DESKTOP_PATHS.publicKey} ${message}`);
   const body = text.replace(/-----[A-Z ]+-----/gu, '').replace(/\s+/gu, '');
   let key;
   try {
@@ -770,52 +763,35 @@ export function updatePublicKeyPem(text) {
 }
 
 /**
- * Extract validated desktop update configuration from environment variables.
- * Returns null when `HELUO_DESKTOP_UPDATE_URL` is unset or empty.
+ * Extract validated desktop update configuration from the record. Returns null when the update
+ * feed is unset or empty.
  *
- * The feed is `https://` unless the packager has explicitly accepted an intranet
- * `http://` feed. Only the literal `true` counts as that acceptance.
+ * The feed is `https://` unless the packager has explicitly accepted an intranet `http://` feed.
+ * Only the literal `true` counts as that acceptance.
+ *
+ * @param {Record<string, string>} record the release keys that were set, each under its path
  */
-export function desktopUpdateConfigFromEnv(env = {}) {
-  const rawUrl = env.HELUO_DESKTOP_UPDATE_URL;
+export function desktopUpdateOf(record = {}) {
+  const { feedUrl, channel: channelPath, publicKey: publicKeyPath, allowInsecureHttp } = DESKTOP_PATHS;
+  const rawUrl = record[feedUrl];
   if (typeof rawUrl !== 'string' || rawUrl.trim() === '') return null;
   let parsed;
   try {
     parsed = new URL(rawUrl.trim());
   } catch {
-    const error = new Error('HELUO_DESKTOP_UPDATE_URL must be a valid absolute URL');
-    error.code = 'CONFIG_INVALID';
-    throw error;
+    throw configInvalid(`${feedUrl} must be a valid absolute URL`);
   }
-  const allowInsecureHttp = env.HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP === 'true';
-  const schemeAllowed = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && allowInsecureHttp);
+  const insecureAllowed = record[allowInsecureHttp] === 'true';
+  const schemeAllowed = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && insecureAllowed);
   if (!schemeAllowed) {
-    const error = new Error(
-      allowInsecureHttp
-        ? 'HELUO_DESKTOP_UPDATE_URL must use https:// or http://'
-        : 'HELUO_DESKTOP_UPDATE_URL must use https://, or http:// with HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP=true',
-    );
-    error.code = 'CONFIG_INVALID';
-    throw error;
+    throw configInvalid(insecureAllowed ? `${feedUrl} must use https:// or http://` : `${feedUrl} must use https://, or http:// with ${allowInsecureHttp}=true`);
   }
-  if (parsed.username !== '' || parsed.password !== '') {
-    const error = new Error('HELUO_DESKTOP_UPDATE_URL must not contain embedded credentials');
-    error.code = 'CONFIG_INVALID';
-    throw error;
-  }
-  if (parsed.search || parsed.hash) {
-    const error = new Error('HELUO_DESKTOP_UPDATE_URL must not contain query or hash');
-    error.code = 'CONFIG_INVALID';
-    throw error;
-  }
-  const rawChannel = env.HELUO_DESKTOP_UPDATE_CHANNEL;
+  if (parsed.username !== '' || parsed.password !== '') throw configInvalid(`${feedUrl} must not contain embedded credentials`);
+  if (parsed.search || parsed.hash) throw configInvalid(`${feedUrl} must not contain query or hash`);
+  const rawChannel = record[channelPath];
   const channel = typeof rawChannel === 'string' && rawChannel.trim() !== '' ? rawChannel.trim() : 'stable';
-  if (!CHANNEL_RE.test(channel)) {
-    const error = new Error('HELUO_DESKTOP_UPDATE_CHANNEL must match ^[a-z0-9][a-z0-9-]*$');
-    error.code = 'CONFIG_INVALID';
-    throw error;
-  }
-  const rawPublicKey = env.HELUO_DESKTOP_UPDATE_PUBLIC_KEY;
+  if (!CHANNEL_RE.test(channel)) throw configInvalid(`${channelPath} must match ^[a-z0-9][a-z0-9-]*$`);
+  const rawPublicKey = record[publicKeyPath];
   const publicKey = typeof rawPublicKey === 'string' && rawPublicKey.trim() !== '' ? updatePublicKeyPem(rawPublicKey) : undefined;
   return {
     feedUrl: parsed.href.replace(/\/+$/u, ''),
@@ -825,24 +801,4 @@ export function desktopUpdateConfigFromEnv(env = {}) {
     // because the packaged configuration says so, never by its own judgement.
     ...(parsed.protocol === 'http:' ? { allowInsecureHttp: true } : {}),
   };
-}
-
-/**
- * Render the mapped environment in the `.env` text format the maker parses.
- *
- * Unset and empty variables are skipped, so a packager who has not configured
- * an optional key needs no placeholder. Only the declared IAM keys are rendered:
- * the desktop and network zone keys go straight into the package's unified
- * configuration file, the Gitee and Nacos keys are not read by this build, and
- * an unknown `HELUO_` key is refused by the caller before this runs. A value with a line break becomes a second, malformed line
- * and is refused by the maker's parser under the key's name, never with the value.
- */
-export function configTextFromEnv(env) {
-  const lines = [];
-  for (const key of RELEASE_CONFIG_KEYS) {
-    const value = env[key];
-    if (typeof value !== 'string' || value === '') continue;
-    lines.push(`${key}=${value}`);
-  }
-  return lines.length === 0 ? '' : `${lines.join('\n')}\n`;
 }

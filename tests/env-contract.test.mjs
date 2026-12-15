@@ -1,6 +1,7 @@
 /**
- * Release configuration contract (CORP-DSH-ENG-005): one declaration is the source of every key
- * name, and the one Secret that carries the values is a document with one section per plugin.
+ * Release configuration contract (CORP-DSH-ENG-005): one declaration is the source of every key,
+ * a key's one name being its path in the document, and the one Secret that carries the values is
+ * that document, with one section per plugin.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -23,43 +24,47 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { desktopExtensionZonesKey, ENTERPRISE_CONFIG, ENTERPRISE_CONFIG_SCHEMA } from '../services/forge-desktop/enterprise-config.mjs';
+import { ENTERPRISE_CONFIG, ENTERPRISE_CONFIG_SCHEMA, extensionZonesPath } from '../services/forge-desktop/enterprise-config.mjs';
 import {
+  BUILD_INPUT_PATHS,
   DECLARED_RELEASE_KEYS,
   DELIVERED_SECRET_KEYS,
-  DESKTOP_DECLARATIONS,
-  DESKTOP_EXTENSION_CONFIG_KEYS,
+  DESKTOP_EXTENSION_CONFIG_PATHS,
   DESKTOP_EXTENSION_REGISTRY,
-  GITEE_DECLARATIONS,
-  IAM_DECLARATIONS,
+  DESKTOP_PATHS,
+  GITEE_ENTRIES,
+  IAM_ENTRIES,
   LEGACY_RELEASE_KEYS,
-  NETWORK_ZONE_CONFIG_KEYS,
+  NETWORK_ZONE_PATHS,
   RELEASE_CONFIG_SECRET,
   RELEASE_DOCUMENT_KEYS,
   RELEASE_DOCUMENT_PARTS,
   RELEASE_DOCUMENT_SECTIONS,
+  RELEASE_SECRETS,
   XIAOYUAN_CONFIG_KEYS,
+  XIAOYUAN_PATHS,
   credentialRefOf,
   declarationProblems,
-  deliveredSecretsFromEnv,
-  desktopExtensionsConfigFromEnv,
-  desktopPresentationConfigFromEnv,
-  desktopUpdateConfigFromEnv,
+  deliveredSecretsOf,
+  desktopExtensionZonesPath,
+  desktopExtensionsOf,
+  desktopPresentationOf,
+  desktopUpdateOf,
   fieldProblems,
-  nameReleaseDocumentPaths,
-  networkZonesConfigFromEnv,
+  networkZonesOf,
   releaseConfigFromJsonText,
   releaseDocumentOf,
-  releaseDocumentPathOf,
   releaseDocumentText,
+  releaseEntryOf,
+  releasePathOf,
   releaseSectionOf,
-  runtimeReadsOfReleaseKeys,
-  unknownReleaseEnvKeys,
 } from '../scripts/lib/release-config.mjs';
-import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
+import { NACOS_KEYS as DECLARED_NACOS_KEYS } from '../scripts/lib/nacos-release.mjs';
 import { GITEE_VALIDATOR_MODULES, IAM_VALIDATOR_MODULES, RELEASE_SUPPORT_FILES, parseEnvConfig } from '../scripts/lib/private-bundle.mjs';
+import { RELEASE_CONFIG_READ } from '../scripts/lib/repo-rules.mjs';
 import { TYPES_PATH, contract, template, types } from '../scripts/env-contract.mjs';
 import { ENVIRONMENT_TOKEN_REFS } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
+import { CONFIG_FIELDS } from '../packages/forge-core-iam/src/config.mjs';
 import { VALUES, XIAOYUAN, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
 
 const REPO = fileURLToPath(new URL('../', import.meta.url));
@@ -73,7 +78,7 @@ const KINDS = ['url', 'host', 'path', 'integer', 'boolean', 'enum', 'list', 'map
 /** The three keys that are always required, where the administrator writes them. */
 const REQUIRED_PATHS = ['plugin.iam.authMode', 'plugin.iam.clientId', 'common.build.publicLicense'];
 const ROLES = new Set(DESKTOP_EXTENSION_REGISTRY.map(({ role }) => role));
-const NACOS_KEYS = Object.keys(NACOS_ENV_MAP);
+const NACOS_KEYS = Object.keys(DECLARED_NACOS_KEYS);
 /** An update signing key made for the tests: the public key as a PEM, as the document carries it (one line), and without its BEGIN and END lines. */
 const UPDATE_KEY = (() => {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -86,7 +91,7 @@ const UPDATE_KEY = (() => {
 })();
 
 /** The fixture's values as every source carries them, without the Nacos keys a document cannot carry. */
-const flatOf = (extra = {}) => ({ ...Object.fromEntries(Object.entries(VALUES).filter(([key]) => !NACOS_KEYS.includes(key))), HELUO_PUBLIC_LICENSE: 'UNLICENSED', ...extra });
+const flatOf = (extra = {}) => ({ ...Object.fromEntries(Object.entries(VALUES).filter(([key]) => !NACOS_KEYS.includes(key))), 'common.build.publicLicense': 'UNLICENSED', ...extra });
 
 /** A document the build accepts: the same values, in the two parts of the document the way the Secret is written. */
 function documentOf(extra = {}) {
@@ -149,89 +154,101 @@ function declarationWith(namespace, key, patch) {
   return { ...ENTERPRISE_CONFIG, [namespace]: { ...ENTERPRISE_CONFIG[namespace], keys: { ...keys, [key]: { ...keys[key], ...patch } } } };
 }
 
+/** The real declaration with one entry moved to another path in its section, and replaced: the key is the path. */
+function declarationMoving(namespace, from, to, patch = {}) {
+  const keys = ENTERPRISE_CONFIG[namespace].keys;
+  const { [from]: entry, ...rest } = keys;
+  return { ...ENTERPRISE_CONFIG, [namespace]: { ...ENTERPRISE_CONFIG[namespace], keys: { ...rest, [to]: { ...entry, ...patch } } } };
+}
+
 /** The real declaration with the build namespace's registry or keys replaced. */
 function declarationWithBuild(patch) {
   return { ...ENTERPRISE_CONFIG, build: { ...ENTERPRISE_CONFIG.build, ...patch } };
 }
 
+
 test('the declaration passes its own check, and the check refuses each malformation', () => {
   assert.deepEqual(declarationProblems(), []);
   assert.deepEqual(fieldProblems(), []);
   const rejected = (config, expected) => assert.match(declarationProblems(config).join('\n'), expected);
-  // A value that is not a secret fills a field of its owner's configuration and lands in no
-  // credential reference. Written under `secrets`, it would be lifted out of the section as a
-  // secret and never reach the plugin.
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { field: undefined, path: 'issuer' }), /HELUO_IAM_ISSUER: a key that is not a secret names the field it fills/u);
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { path: 'secrets.issuer' }), /HELUO_IAM_ISSUER: only a secret sits under secrets/u);
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { refField: 'issuerRef' }), /HELUO_IAM_ISSUER: only a secret lands in a credential reference/u);
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { ref: 'iam-issuer' }), /HELUO_IAM_ISSUER: only a secret lands in a credential reference/u);
+  // A key is the path the value has in its section, a declared key or a legacy one: a name has
+  // no second spelling.
+  for (const to of ['issuer..extra', '.issuer', 'issuer extra', 'issuer.']) {
+    rejected(declarationMoving('iam', 'issuer', to), new RegExp(`iam\\.${to.replaceAll('.', '\\.')}: the key is the dot-separated path of the value in its section`, 'u'));
+  }
+  rejected(declarationMoving('nacos', 'serverUrl', 'NACOS SERVER_URL'), /nacos\.NACOS SERVER_URL: the key is the dot-separated path of the value in its section/u);
+  // A value that is not a secret lands in the configuration field of its own path. Written under
+  // `secrets`, it would be lifted out of the section as a secret and never reach the plugin; a
+  // `field` is written only when the value lands somewhere else, and then as a path.
+  rejected(declarationMoving('iam', 'issuer', 'secrets.issuer'), /iam\.secrets\.issuer: only a secret sits under secrets/u);
+  rejected(declarationWith('iam', 'issuer', { field: 'issuer' }), /iam\.issuer: field is written only when the value lands somewhere else than its path/u);
+  rejected(declarationWith('iam', 'issuer', { field: 'issuer..url' }), /iam\.issuer: the field is dot-separated names/u);
+  rejected(declarationWith('iam', 'issuer', { refField: 'issuerRef' }), /iam\.issuer: only a secret lands in a credential reference/u);
+  rejected(declarationWith('iam', 'issuer', { ref: 'iam-issuer' }), /iam\.issuer: only a secret lands in a credential reference/u);
   // A secret fills no field and writes no reference: both follow from where it sits. It sits in the
   // `secrets` group of the block it belongs to — nowhere else, under `secrets` exactly once and
   // with a name after it — or the token would be lifted out of the section at one place and
   // written to the credential store under another.
-  const token = 'HELUO_XIAOYUAN_DEV_PULSAR_TOKEN';
-  rejected(declarationWith('xiaoyuan', token, { path: 'dev.pulsarToken' }), new RegExp(`${token}: a secret sits under secrets in the block it belongs to`, 'u'));
-  rejected(declarationWith('iam', 'HELUO_IAM_CLIENT_SECRET', { path: 'clientSecret' }), /HELUO_IAM_CLIENT_SECRET: a secret sits under secrets in the block it belongs to/u);
-  rejected(declarationWith('xiaoyuan', token, { path: 'dev.secrets' }), new RegExp(`${token}: a secret sits under secrets in the block it belongs to`, 'u'));
-  rejected(declarationWith('xiaoyuan', token, { path: 'dev.secrets.secrets.pulsarToken' }), new RegExp(`${token}: a secret sits under secrets in the block it belongs to`, 'u'));
-  rejected(declarationWith('xiaoyuan', token, { field: 'dev.pulsarToken' }), new RegExp(`${token}: a secret fills no field`, 'u'));
-  rejected(declarationWith('xiaoyuan', token, { ref: 'dev_token' }), new RegExp(`${token}: a secret's reference follows from its place under secrets`, 'u'));
+  const token = 'dev.secrets.pulsarToken';
+  const under = 'a secret sits under secrets in the block it belongs to, as secrets.<name>';
+  rejected(declarationMoving('xiaoyuan', token, 'dev.pulsarToken'), new RegExp(`xiaoyuan\\.dev\\.pulsarToken: ${under}`, 'u'));
+  rejected(declarationMoving('iam', 'secrets.clientSecret', 'clientSecret'), new RegExp(`iam\\.clientSecret: ${under}`, 'u'));
+  rejected(declarationMoving('xiaoyuan', token, 'dev.secrets'), new RegExp(`xiaoyuan\\.dev\\.secrets: ${under}`, 'u'));
+  rejected(declarationMoving('xiaoyuan', token, 'dev.secrets.secrets.pulsarToken'), new RegExp(`xiaoyuan\\.dev\\.secrets\\.secrets\\.pulsarToken: ${under}`, 'u'));
+  rejected(declarationWith('xiaoyuan', token, { field: 'dev.pulsarToken' }), new RegExp(`xiaoyuan\\.${token}: a secret fills no field`, 'u'));
+  rejected(declarationWith('xiaoyuan', token, { ref: 'dev_token' }), new RegExp(`xiaoyuan\\.${token}: a secret's reference follows from its place under secrets`, 'u'));
   // Two secrets whose places differ only by `secrets` are delivered under one reference: one in
   // the section's own group and one in a network's is fine, two that read the same are not.
-  assert.deepEqual(declarationProblems(declarationWith('xiaoyuan', 'HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN', { path: 'secrets.office.pulsarToken' })), []);
-  rejected(declarationWith('xiaoyuan', 'HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN', { path: 'secrets.dev.pulsarToken' }),
-    /xiaoyuan\.HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN: two secrets are delivered under xiaoyuan_dev_pulsar_token, the other is HELUO_XIAOYUAN_DEV_PULSAR_TOKEN/u);
+  assert.deepEqual(declarationProblems(declarationMoving('xiaoyuan', 'office.secrets.pulsarToken', 'secrets.office.pulsarToken')), []);
+  rejected(declarationMoving('xiaoyuan', 'office.secrets.pulsarToken', 'secrets.dev.pulsarToken'),
+    /xiaoyuan\.secrets\.dev\.pulsarToken: two secrets are delivered under xiaoyuan_dev_pulsar_token, the other is xiaoyuan\.dev\.secrets\.pulsarToken/u);
   // A secret that belongs to the plugin as a whole sits in the `secrets` of its section; the
   // reference still follows from its name.
-  assert.deepEqual(declarationProblems(declarationWith('xiaoyuan', token, { path: 'secrets.devToken' })), []);
+  assert.deepEqual(declarationProblems(declarationMoving('xiaoyuan', token, 'secrets.devToken')), []);
   // The build's own inputs have no configuration field: one would land nowhere.
-  rejected(declarationWith('build', 'HELUO_COMPANION_NPM_REGISTRY', { field: 'registry' }), /build.HELUO_COMPANION_NPM_REGISTRY: the build's own inputs have no field/u);
+  rejected(declarationWith('build', 'companionNpmRegistry', { field: 'registry' }), /build\.companionNpmRegistry: the build's own inputs have no field/u);
   // A secret without a validator would be written without being checked, and one whose reference a
   // field of its owner's configuration names must say which field.
-  rejected(declarationWith('iam', 'HELUO_IAM_CLIENT_SECRET', { validate: undefined }), /HELUO_IAM_CLIENT_SECRET: a secret validates its value/u);
-  rejected(declarationWith('iam', 'HELUO_IAM_CLIENT_SECRET', { refField: '' }), /HELUO_IAM_CLIENT_SECRET: refField names the field that holds the credential reference/u);
+  rejected(declarationWith('iam', 'secrets.clientSecret', { validate: undefined }), /iam\.secrets\.clientSecret: a secret validates its value/u);
+  rejected(declarationWith('iam', 'secrets.clientSecret', { refField: '' }), /iam\.secrets\.clientSecret: refField names the field that holds the credential reference/u);
   // What a section is, shown above it in the type declaration, is a line of text or nothing.
   rejected({ ...ENTERPRISE_CONFIG, iam: { ...ENTERPRISE_CONFIG.iam, description: '  ' } }, /namespace iam: the description of its section is a line of text/u);
   rejected({ ...ENTERPRISE_CONFIG, iam: { ...ENTERPRISE_CONFIG.iam, description: ['身份'] } }, /namespace iam: the description of its section is a line of text/u);
   assert.deepEqual(declarationProblems({ ...ENTERPRISE_CONFIG, iam: { ...ENTERPRISE_CONFIG.iam, description: undefined } }), []);
   // A key the document cannot carry says why: otherwise nobody can tell an omission from a decision.
-  rejected(declarationWith('gitee', 'HELUO_GITEE_HOST', { reason: undefined }), /HELUO_GITEE_HOST: a key the document cannot carry says why/u);
+  rejected(declarationWith('gitee', 'host', { reason: undefined }), /gitee\.host: a key the document cannot carry says why/u);
   // The report is the administrator's only guidance: a key without a description would
   // leave a blank line in it, in a legacy shape or not.
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { description: '  ' }), /HELUO_IAM_ISSUER: description is required/u);
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { description: undefined }), /HELUO_IAM_ISSUER: description is required/u);
-  rejected(declarationWith('xiaoyuan', 'HELUO_XIAOYUAN_BOT_NAME', { description: undefined }), /xiaoyuan.HELUO_XIAOYUAN_BOT_NAME: description is required/u);
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { sensitivity: 'internal' }), /HELUO_IAM_ISSUER: sensitivity/u);
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { kind: 'object' }), /HELUO_IAM_ISSUER: kind object/u);
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { required: 'no' }), /HELUO_IAM_ISSUER: required must be a boolean/u);
-  // The FORGE_ prefix belongs to run-time environment variables.
-  rejected(declarationWith('iam', 'HELUO_FORGE_ISSUER', ENTERPRISE_CONFIG.iam.keys.HELUO_IAM_ISSUER), /iam.HELUO_FORGE_ISSUER: the key name must be/u);
-  // The same key under a second namespace would be listed twice and written twice.
-  const copied = { ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, keys: { ...ENTERPRISE_CONFIG.desktop.keys, HELUO_IAM_ISSUER: ENTERPRISE_CONFIG.iam.keys.HELUO_IAM_ISSUER } } };
-  rejected(copied, /HELUO_IAM_ISSUER is declared twice/u);
+  rejected(declarationWith('iam', 'issuer', { description: '  ' }), /iam\.issuer: description is required/u);
+  rejected(declarationWith('iam', 'issuer', { description: undefined }), /iam\.issuer: description is required/u);
+  rejected(declarationWith('xiaoyuan', 'botName', { description: undefined }), /xiaoyuan\.botName: description is required/u);
+  rejected(declarationWith('iam', 'issuer', { sensitivity: 'internal' }), /iam\.issuer: sensitivity/u);
+  rejected(declarationWith('iam', 'issuer', { kind: 'object' }), /iam\.issuer: kind object/u);
+  rejected(declarationWith('iam', 'issuer', { required: 'no' }), /iam\.issuer: required must be a boolean/u);
   // A namespace outside the order would drop its keys from every list without a word.
-  const added = { ...ENTERPRISE_CONFIG, extra: { owner: null, keys: { HELUO_EXTRA_URL: { field: 'url', sensitivity: 'private', kind: 'url', required: false } } } };
+  const added = { ...ENTERPRISE_CONFIG, extra: { owner: null, under: 'common', keys: { url: { sensitivity: 'private', kind: 'url', required: false, description: 'an entry that is in no list' } } } };
   rejected(added, /namespace extra holds declared keys but is not in the declaration order/u);
   // A namespace that is not an object, and an entry that is not an object, are named as
   // such instead of failing further on with a type error.
   rejected({ ...ENTERPRISE_CONFIG, extra: null }, /namespace extra must be an object with an owner and its keys/u);
-  const brokenEntry = (value) => ({ ...ENTERPRISE_CONFIG, iam: { ...ENTERPRISE_CONFIG.iam, keys: { ...ENTERPRISE_CONFIG.iam.keys, HELUO_IAM_ISSUER: value } } });
-  rejected(brokenEntry(undefined), /iam.HELUO_IAM_ISSUER: the entry must be an object/u);
-  rejected(brokenEntry(['issuer']), /iam.HELUO_IAM_ISSUER: the entry must be an object/u);
+  const brokenEntry = (value) => ({ ...ENTERPRISE_CONFIG, iam: { ...ENTERPRISE_CONFIG.iam, keys: { ...ENTERPRISE_CONFIG.iam.keys, issuer: value } } });
+  rejected(brokenEntry(undefined), /iam\.issuer: the entry must be an object/u);
+  rejected(brokenEntry(['issuer']), /iam\.issuer: the entry must be an object/u);
   // The field check leaves such an entry to the declaration check instead of failing on it.
   assert.deepEqual(fieldProblems(brokenEntry(undefined)), []);
-  // A field its owner's configuration does not accept would be written nowhere.
-  assert.match(fieldProblems(declarationWith('iam', 'HELUO_IAM_ISSUER', { field: 'issuerUrl' })).join('\n'), /HELUO_IAM_ISSUER declares a field the IAM configuration does not accept: issuerUrl/u);
-  assert.match(fieldProblems(declarationWith('gitee', 'HELUO_GITEE_HOST', { field: 'hostname' })).join('\n'), /HELUO_GITEE_HOST declares a field the Gitee configuration does not accept: hostname/u);
-  // The one maker-side IAM field is not in the plugin's configuration on purpose.
-  assert.deepEqual(fieldProblems(declarationWith('iam', 'HELUO_IAM_ISSUER', { field: 'allowInsecureHttp' })), []);
-  // The document is grouped: a key the document carries has a place in its namespace's section,
-  // its own path or else the field it fills, and no two keys share one place.
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { field: undefined }), /HELUO_IAM_ISSUER: a key the document carries names its path or its field/u);
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { path: 'issuer..extra' }), /HELUO_IAM_ISSUER: the document path is dot-separated names/u);
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { path: '.issuer' }), /HELUO_IAM_ISSUER: the document path is dot-separated names/u);
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { path: 'authMode' }), /iam\.HELUO_IAM_ISSUER: two keys sit at iam\.authMode, the other is HELUO_IAM_AUTH_MODE/u);
-  rejected(declarationWith('xiaoyuan', 'HELUO_XIAOYUAN_BOT_NAME', { field: 'dev' }), /xiaoyuan: xiaoyuan\.dev is a value and a group of values at once/u);
+  // A key whose path, or whose landing, is not a field its owner's configuration accepts would be
+  // written nowhere.
+  assert.match(fieldProblems(declarationMoving('iam', 'issuer', 'issuerUrl')).join('\n'), /iam\.issuerUrl is not a field the IAM configuration accepts/u);
+  assert.match(fieldProblems(declarationMoving('gitee', 'host', 'hostname')).join('\n'), /gitee\.hostname is not a field the Gitee configuration accepts/u);
+  assert.match(fieldProblems(declarationWith('iam', 'issuer', { field: 'issuerUrl' })).join('\n'), /iam\.issuerUrl is not a field the IAM configuration accepts/u);
+  // The spelling of an environment variable names no field the plugin's configuration accepts.
+  assert.match(fieldProblems(declarationMoving('iam', 'issuer', 'HELUO_IAM_ISSUER')).join('\n'), /iam\.HELUO_IAM_ISSUER is not a field the IAM configuration accepts/u);
+  assert.deepEqual(fieldProblems(declarationWith('iam', 'issuer', { field: 'discoveryUrl' })), [], 'a landing the configuration accepts is accepted');
+  // The one maker-side IAM field is not in the plugin's configuration on purpose, and the check knows it.
+  assert.equal(CONFIG_FIELDS.includes('allowInsecureHttp'), false);
+  // A path that is a value and a group of values at once could be read neither way.
+  rejected(declarationMoving('xiaoyuan', 'botName', 'dev'), /xiaoyuan: xiaoyuan\.dev is a value and a group of values at once/u);
+  rejected(declarationMoving('iam', 'clientId', 'managedModels'), /iam: iam\.managedModels is a value and a group of values at once/u);
   // A section is named once: two namespaces under one name would read as one plugin.
   rejected({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, section: 'iam' } }, /namespace desktop: the section iam is already the section of iam/u);
   rejected({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, section: 'Network Zones' } }, /namespace desktop: the section name is lower case, with a dash between words/u);
@@ -240,9 +257,10 @@ test('the declaration passes its own check, and the check refuses each malformat
   // A namespace says which part of the document holds its section, and names one of the two.
   rejected({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, under: undefined } }, /namespace desktop: say whether its section sits under common or plugin/u);
   rejected({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, under: 'plugins' } }, /namespace desktop: say whether its section sits under common or plugin/u);
-  // The build's own inputs fill no field: their place in the document is a path of their own.
-  assert.equal(releaseDocumentPathOf('HELUO_PUBLIC_LICENSE'), 'common.build.publicLicense');
-  assert.equal(releaseDocumentPathOf('HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES'), 'common.build.extensionZones.experts');
+  // A key's path in the document is built from its section and its own path, and from nothing else.
+  assert.equal(releasePathOf('build', 'publicLicense'), 'common.build.publicLicense');
+  assert.equal(releasePathOf('build', extensionZonesPath('experts')), 'common.build.extensionZones.experts');
+  assert.equal(releasePathOf('network', 'office'), 'common.networkZones.office');
 });
 
 test('the desktop extension registry is well formed: every plugin besides the enterprise base is one role, with its two keys', () => {
@@ -258,12 +276,12 @@ test('the desktop extension registry is well formed: every plugin besides the en
   assert.match(one([...registered, { role: 'other', package: '@heluo/forge-plugin-experts', zoneKey: true }]), /build\.extensions: @heluo\/forge-plugin-experts implements two roles/u);
   assert.match(one([...registered, { role: 'tools', package: '@heluo/forge-plugin-tools', zoneKey: 'yes' }]), /build\.extensions: tools has a zoneKey that is not true or false/u);
   // An extension that can be limited to a network needs its zone key; one that cannot takes none.
-  assert.match(one([...registered, { role: 'tools', package: '@heluo/forge-plugin-tools', zoneKey: true }]), /build\.extensions: tools has no HELUO_DESKTOP_EXTENSION_TOOLS_ZONES/u);
-  assert.match(one(registered.map((entry) => (entry.role === 'experts' ? { ...entry, zoneKey: false } : entry))), /build\.HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES: experts is not limited to networks and takes no zone key/u);
+  assert.match(one([...registered, { role: 'tools', package: '@heluo/forge-plugin-tools', zoneKey: true }]), /build\.extensions: tools has no extensionZones\.tools/u);
+  assert.match(one(registered.map((entry) => (entry.role === 'experts' ? { ...entry, zoneKey: false } : entry))), /build\.extensionZones\.experts: experts is not limited to networks and takes no zone key/u);
   // A zone key without its extension in the registry names a role the package could never carry.
-  assert.match(one(registered.slice(0, 2)), /build\.HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES: no registered extension has this role/u);
-  const withoutList = Object.fromEntries(Object.entries(ENTERPRISE_CONFIG.build.keys).filter(([key]) => key !== 'HELUO_DESKTOP_EXTENSIONS'));
-  assert.match(declarationProblems(declarationWithBuild({ keys: withoutList })).join('\n'), /build\.keys must declare HELUO_DESKTOP_EXTENSIONS/u);
+  assert.match(one(registered.slice(0, 2)), /build\.extensionZones\.skills-manager: no registered extension has this role/u);
+  const withoutList = Object.fromEntries(Object.entries(ENTERPRISE_CONFIG.build.keys).filter(([key]) => key !== 'desktopExtensions'));
+  assert.match(declarationProblems(declarationWithBuild({ keys: withoutList })).join('\n'), /build\.keys must declare desktopExtensions/u);
   // The real registry: everything the package can carry besides the enterprise base, each a workspace
   // package, and a zone key for each one that can be limited to networks.
   assert.deepEqual(DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName, zoneKey }) => [role, packageName, zoneKey]), [
@@ -272,26 +290,33 @@ test('the desktop extension registry is well formed: every plugin besides the en
     ['skills-manager', '@heluo/forge-plugin-skills-manager', true],
     ['experts', '@heluo/forge-plugin-experts', true],
   ]);
-  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_KEYS, ['HELUO_DESKTOP_EXTENSIONS', ...registered.filter(({ zoneKey }) => zoneKey).map(({ role }) => desktopExtensionZonesKey(role))]);
+  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_PATHS, ['common.build.desktopExtensions', ...registered.filter(({ zoneKey }) => zoneKey).map(({ role }) => desktopExtensionZonesPath(role))]);
   for (const { role, package: packageName } of registered) {
     const manifest = join(REPO, 'packages', packageName.slice('@heluo/'.length), 'package.json');
     assert.equal(existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).name === packageName, true, `${packageName} is a workspace package`);
   }
-  assert.equal(desktopExtensionZonesKey('skills-manager'), 'HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES');
+  assert.equal(desktopExtensionZonesPath('skills-manager'), 'common.build.extensionZones.skills-manager');
 });
+
 
 test('the makers read the declaration: no key table is kept a second time', () => {
   // The declaration is data: the standalone toolchain carries it without any import closure.
   assert.doesNotMatch(readFileSync(join(REPO, DECLARATION_PATH), 'utf8'), /^\s*import\s/mu);
   assert.equal(ENTERPRISE_CONFIG_SCHEMA, 'heluo-enterprise-config/1');
-  for (const [namespace, declarations, module] of [['iam', IAM_DECLARATIONS, 'IAM'], ['gitee', GITEE_DECLARATIONS, 'GITEE'], ['desktop', DESKTOP_DECLARATIONS, 'DESKTOP']]) {
-    const declared = DECLARED_RELEASE_KEYS.filter((entry) => entry.module === module);
-    assert.deepEqual(Object.keys(declarations), declared.map(({ key }) => key));
-    for (const [key, entry] of Object.entries(ENTERPRISE_CONFIG[namespace].keys)) {
-      assert.equal(declarations[key].field, entry.field, key);
-      assert.equal(declarations[key].kind, entry.kind, key);
+  // The entries the makers read are the declaration's own keys, each with the document path built
+  // from its section and its own path.
+  for (const [namespace, entries] of [['iam', IAM_ENTRIES], ['gitee', GITEE_ENTRIES]]) {
+    assert.deepEqual(Object.keys(entries), Object.keys(ENTERPRISE_CONFIG[namespace].keys).map((key) => releasePathOf(namespace, key)));
+    for (const [key, declared] of Object.entries(ENTERPRISE_CONFIG[namespace].keys)) {
+      const entry = entries[releasePathOf(namespace, key)];
+      assert.equal(entry.sectionPath, key, key);
+      assert.equal(entry.field, declared.field, key);
+      assert.equal(entry.kind, declared.kind, key);
+      assert.equal(entry.sensitivity, declared.sensitivity, key);
     }
   }
+  // The Nacos path -> field table of the standalone package is the declaration too.
+  assert.deepEqual({ ...DECLARED_NACOS_KEYS }, Object.fromEntries(Object.keys(ENTERPRISE_CONFIG.nacos.keys).map((key) => [releasePathOf('nacos', key), key])));
   // Every owner named by a namespace is a workspace package.
   for (const owner of Object.values(ENTERPRISE_CONFIG).map((group) => group.owner).filter((owner) => owner !== null)) {
     const name = owner.slice('@heluo/'.length);
@@ -302,48 +327,57 @@ test('the makers read the declaration: no key table is kept a second time', () =
   }
 });
 
+
 test('the report is the administrator\'s only guidance: every key says what it means and whether the document carries it', () => {
-  const entries = [...DECLARED_RELEASE_KEYS, ...Object.entries(LEGACY_RELEASE_KEYS).map(([key, entry]) => ({ key, ...entry }))];
+  const entries = [...DECLARED_RELEASE_KEYS, ...Object.entries(LEGACY_RELEASE_KEYS).map(([path, entry]) => ({ path, ...entry }))];
   for (const entry of entries) {
-    assert.equal(typeof entry.description, 'string', entry.key);
-    assert.ok(entry.description.trim().length > 0, `${entry.key} has no description`);
+    assert.equal(typeof entry.description, 'string', entry.path);
+    assert.ok(entry.description.trim().length > 0, `${entry.path} has no description`);
   }
   // A key the document cannot carry needs no administrator, and says why it cannot.
   for (const entry of DECLARED_RELEASE_KEYS.filter(({ ci }) => ci === false)) {
-    assert.equal(typeof entry.reason, 'string', entry.key);
-    assert.equal(RELEASE_DOCUMENT_KEYS.includes(entry.key), false, entry.key);
+    assert.equal(typeof entry.reason, 'string', entry.path);
+    assert.equal(RELEASE_DOCUMENT_KEYS.includes(entry.path), false, entry.path);
   }
   // The client secret reaches CI in the document; the file variant is the standalone maker's alone.
-  assert.equal(RELEASE_DOCUMENT_KEYS.includes('HELUO_IAM_CLIENT_SECRET'), true);
-  assert.equal(RELEASE_DOCUMENT_KEYS.includes('HELUO_IAM_CLIENT_SECRET_FILE'), false);
-  assert.match(ENTERPRISE_CONFIG.iam.keys.HELUO_IAM_CLIENT_SECRET_FILE.reason, /只供独立制包器/u);
+  assert.equal(RELEASE_DOCUMENT_KEYS.includes('plugin.iam.secrets.clientSecret'), true);
+  assert.equal(RELEASE_DOCUMENT_KEYS.includes('plugin.iam.secrets.clientSecretFile'), false);
+  assert.match(ENTERPRISE_CONFIG.iam.keys['secrets.clientSecretFile'].reason, /只供独立制包器/u);
 });
 
+
 test('the keys still in a legacy shape carry the marker and are listed apart from the declared keys', () => {
-  assert.deepEqual(Object.keys(LEGACY_RELEASE_KEYS), NACOS_KEYS);
-  for (const key of Object.keys(LEGACY_RELEASE_KEYS)) {
-    const [, group] = Object.entries(ENTERPRISE_CONFIG).find(([, namespace]) => Object.hasOwn(namespace.keys, key));
-    assert.equal(typeof group.keys[key].legacy, 'string', key);
-    assert.equal(LEGACY_RELEASE_KEYS[key].sensitivity, group.keys[key].sensitivity, key);
-    assert.equal(LEGACY_RELEASE_KEYS[key].ci, group.keys[key].ci ?? true, key);
-    assert.equal(DECLARED_RELEASE_KEYS.some(({ key: declared }) => declared === key), false, `${key} is not a declared key`);
-    assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), false, `${key} does not come from the document`);
+  const legacy = ENTERPRISE_CONFIG.nacos.keys;
+  const paths = Object.keys(LEGACY_RELEASE_KEYS);
+  assert.deepEqual(paths, NACOS_KEYS);
+  assert.deepEqual(paths.map((path) => path.slice('plugin.nacos.'.length)), Object.keys(legacy));
+  for (const path of paths) {
+    const field = path.slice('plugin.nacos.'.length);
+    assert.equal(typeof legacy[field].legacy, 'string', path);
+    assert.equal(LEGACY_RELEASE_KEYS[path].sensitivity, legacy[field].sensitivity, path);
+    assert.equal(LEGACY_RELEASE_KEYS[path].ci, legacy[field].ci ?? true, path);
+    assert.equal(DECLARED_RELEASE_KEYS.some(({ path: declared }) => declared === path), false, `${path} is not a declared key`);
+    assert.equal(RELEASE_DOCUMENT_KEYS.includes(path), false, `${path} does not come from the document`);
   }
   // Only the Nacos keys carry a legacy marker: the two Xiaoyuan JSON documents are nine scalar keys.
   const marked = Object.values(ENTERPRISE_CONFIG).flatMap((group) => Object.entries(group.keys).filter(([, entry]) => entry.legacy !== undefined).map(([key]) => key));
-  assert.deepEqual(marked, NACOS_KEYS);
-  // The Nacos key -> field table of the standalone package is the declaration.
-  assert.deepEqual({ ...NACOS_ENV_MAP }, {
-    HELUO_NACOS_SERVER_URL: 'serverUrl', HELUO_NACOS_NAMESPACE_ID: 'namespaceId', HELUO_NACOS_USERNAME: 'username',
-    HELUO_NACOS_PASSWORD: 'password', HELUO_NACOS_TIMEOUT_MS: 'timeoutMs',
+  assert.deepEqual(marked, paths.map((path) => path.slice('plugin.nacos.'.length)));
+  // The Nacos path -> field table of the standalone package is the declaration.
+  assert.deepEqual({ ...DECLARED_NACOS_KEYS }, {
+    'plugin.nacos.serverUrl': 'serverUrl', 'plugin.nacos.namespaceId': 'namespaceId', 'plugin.nacos.username': 'username',
+    'plugin.nacos.password': 'password', 'plugin.nacos.timeoutMs': 'timeoutMs',
   });
 });
 
-test('every declared key is well formed and has exactly one landing place', () => {
+
+test('every declared key is well formed, is a path, and lands in exactly one place', () => {
   const seen = new Set();
-  for (const { key, namespace, module, sensitivity, kind, required, ci, reason } of DECLARED_RELEASE_KEYS) {
-    assert.match(key, /^HELUO_[A-Z0-9_]+$/u, key);
-    assert.equal(key.startsWith('HELUO_FORGE_'), false, `${key}: the FORGE_ prefix belongs to run-time environment variables`);
+  for (const entry of DECLARED_RELEASE_KEYS) {
+    const { path: key, sectionPath, namespace, sensitivity, kind, required, ci, reason } = entry;
+    // The one name of a key is its path: no key is spelled as an environment variable.
+    assert.match(key, /^[a-z]+(?:\.[A-Za-z0-9_-]+)+$/u, key);
+    assert.equal(key.startsWith('HELUO_'), false, `${key}: no key is named as an environment variable`);
+    assert.equal(key, releasePathOf(namespace, sectionPath), `${key} is its section's path with its own`);
     assert.equal(seen.has(key), false, `${key} is declared twice`);
     seen.add(key);
     assert.ok(['public', 'private', 'secret'].includes(sensitivity), `${key}: sensitivity`);
@@ -351,15 +385,17 @@ test('every declared key is well formed and has exactly one landing place', () =
     assert.equal(typeof required, 'boolean', `${key}: required`);
     if (ci === false) assert.equal(typeof reason, 'string', `${key}: a key the document cannot carry says why`);
     // What the declaration itself states, beside the attributes every key has.
-    const { field, ref, refField, validate } = ENTERPRISE_CONFIG[namespace].keys[key];
-    const steps = releaseDocumentPathOf(key)?.split('.').slice(2);
-    const secrets = steps?.filter((step) => step === 'secrets').length ?? 0;
-    if (module === 'BUILD') {
+    const { field, ref, refField, validate } = ENTERPRISE_CONFIG[namespace].keys[sectionPath];
+    const steps = sectionPath.split('.');
+    const secrets = steps.filter((step) => step === RELEASE_SECRETS).length;
+    if (namespace === 'build') {
       assert.equal(field, undefined, `${key}: the build's own inputs have no field`);
     } else if (sensitivity !== 'secret') {
-      assert.equal(typeof field, 'string', `${key}: a key that is not a secret names the field it fills`);
+      // A value lands in the configuration field of its own path, unless `field` says it lands
+      // elsewhere; it sits under `secrets` nowhere and in no credential reference.
       assert.equal(secrets, 0, `${key}: only a secret sits under secrets`);
       assert.equal([ref, refField].filter((value) => value !== undefined).length, 0, `${key}: only a secret lands in a credential reference`);
+      if (field !== undefined) assert.notEqual(field, sectionPath, `${key}: field is written only when the value lands somewhere else than its path`);
     } else {
       // A secret sits under `secrets` once, with a name after it, fills no field and writes no
       // reference. It is delivered under the reference that follows from its place — which the
@@ -370,32 +406,33 @@ test('every declared key is well formed and has exactly one landing place', () =
       assert.equal(field, undefined, `${key}: a secret fills no field`);
       assert.equal(ref, undefined, `${key}: a secret's reference is not written`);
       assert.equal(typeof validate, 'function', `${key}: a secret validates its value`);
-      const delivered = DECLARED_RELEASE_KEYS.find((entry) => entry.key === key);
       if (refField === undefined) {
         const name = steps.filter((step) => step !== 'secrets').join('.');
-        assert.deepEqual([delivered.field, delivered.ref], [name, credentialRefOf(namespace, name)], `${key}: delivered under the reference its place gives`);
+        assert.deepEqual([entry.field, entry.ref], [name, credentialRefOf(namespace, name)], `${key}: delivered under the reference its place gives`);
       } else {
         assert.equal(typeof refField, 'string', `${key}: refField names the field that holds the credential reference`);
-        assert.deepEqual([delivered.field, delivered.ref], [undefined, undefined], `${key}: delivered under what the field holds`);
+        // The aggregated entry says which field holds the reference: the maker reads it from there.
+        assert.equal(entry.refField, refField, `${key}: the entry says which field holds the credential reference`);
+        assert.deepEqual([entry.field, entry.ref], [undefined, undefined], `${key}: delivered under what the field holds`);
       }
     }
   }
   // The document is the one entry, so it carries the build's own inputs, public or private: the
   // license, the extension list (which stands for the engineering suite too) and the companion registry.
-  for (const key of ['HELUO_PUBLIC_LICENSE', 'HELUO_DESKTOP_EXTENSIONS', 'HELUO_COMPANION_NPM_REGISTRY', 'HELUO_IAM_CLIENT_SECRET']) {
+  for (const key of ['common.build.publicLicense', 'common.build.desktopExtensions', 'common.build.companionNpmRegistry', 'plugin.iam.secrets.clientSecret']) {
     assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), true, key);
   }
-  // The engineering suite has no switch of its own any more: it is one role of the extension list.
-  assert.equal(RELEASE_DOCUMENT_KEYS.includes('HELUO_WITH_ENGINEERING'), false);
+  // The engineering suite has no switch of its own: it is one role of the extension list.
+  assert.equal(RELEASE_DOCUMENT_KEYS.includes('common.build.withEngineering'), false);
   // The Gitee keys have no row in the employee package to reach, the file variant of the
   // client secret and the Nacos keys are the standalone tools' alone: none comes from the document.
-  for (const key of [...Object.keys(GITEE_DECLARATIONS), 'HELUO_IAM_CLIENT_SECRET_FILE', 'HELUO_NACOS_PASSWORD']) {
+  for (const key of [...Object.keys(GITEE_ENTRIES), 'plugin.iam.secrets.clientSecretFile', 'plugin.nacos.password']) {
     assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), false, key);
   }
   // The document has one section per namespace, and every key sits at exactly one path of its
   // section: carried by the document exactly when the declaration says it may be.
   assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'gitee', 'xiaoyuan', 'desktop', 'networkZones', 'nacos', 'build']);
-  const placed = new Map();
+  const placed = new Set();
   // Each namespace says which part of the document holds its section: the plugins' own values
   // under `plugin`, what belongs to no plugin under `common`, which is written first.
   assert.deepEqual(RELEASE_DOCUMENT_PARTS, ['common', 'plugin']);
@@ -403,32 +440,34 @@ test('every declared key is well formed and has exactly one landing place', () =
     iam: 'plugin', gitee: 'plugin', xiaoyuan: 'plugin', desktop: 'common', network: 'common', nacos: 'plugin', build: 'common',
   });
   for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
-    for (const { key, path, ci } of leaves) {
-      assert.equal(path.startsWith(`${under}.${name}.`), true, `${key} sits under ${under}, in its section`);
-      assert.equal(placed.has(path), false, `${path} is the path of ${placed.get(path)} and of ${key}`);
-      placed.set(path, key);
-      assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), ci, `${key} is carried by the document exactly when the declaration says it`);
+    for (const { path, steps, ci } of leaves) {
+      assert.equal(path, `${under}.${name}.${steps.join('.')}`, `${path} sits under ${under}, in its section`);
+      assert.equal(placed.has(path), false, `${path} is the path of two keys`);
+      placed.add(path);
+      assert.equal(RELEASE_DOCUMENT_KEYS.includes(path), ci, `${path} is carried by the document exactly when the declaration says it`);
     }
   }
-  for (const key of RELEASE_DOCUMENT_KEYS) assert.equal(placed.has(releaseDocumentPathOf(key)), true, `${key} has a path`);
-  // A key is written where the plugin reads it: its field, grouped the way the plugin groups it.
-  assert.deepEqual([
-    'HELUO_IAM_AUTH_MODE', 'HELUO_IAM_MANAGED_MODELS_BASE_URL', 'HELUO_IAM_CLIENT_SECRET', 'HELUO_IAM_DISPLAY_NAME',
-    'HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OFFICE_API_BASE_URL', 'HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN', 'HELUO_XIAOYUAN_BOT_NAME', 'HELUO_DESKTOP_UPDATE_URL', 'HELUO_NETWORK_ZONE_OFFICE_DOP',
-    'HELUO_PUBLIC_LICENSE', 'HELUO_DESKTOP_EXTENSIONS', 'HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES', 'HELUO_COMPANION_NPM_REGISTRY', 'HELUO_NACOS_PASSWORD',
-  ].map(releaseDocumentPathOf), [
-    'plugin.iam.authMode', 'plugin.iam.managedModels.baseURL', 'plugin.iam.secrets.clientSecret', 'common.desktop.iamDisplayName',
-    'plugin.xiaoyuan.dev.secrets.pulsarToken', 'plugin.xiaoyuan.office.apiBaseUrl', 'plugin.xiaoyuan.office.secrets.pulsarToken', 'plugin.xiaoyuan.botName', 'common.desktop.feedUrl', 'common.networkZones.office',
-    'common.build.publicLicense', 'common.build.desktopExtensions', 'common.build.extensionZones.skills-manager', 'common.build.companionNpmRegistry', 'plugin.nacos.password',
-  ]);
+  for (const key of RELEASE_DOCUMENT_KEYS) assert.equal(placed.has(key), true, `${key} has a path`);
+  // A key is written where the plugin reads it: the field of its path, grouped the way the plugin
+  // groups it. Only the network entries land elsewhere, in the install section of the packaged file.
+  assert.deepEqual(DESKTOP_PATHS, {
+    feedUrl: 'common.desktop.feedUrl', channel: 'common.desktop.channel', publicKey: 'common.desktop.publicKey',
+    allowInsecureHttp: 'common.desktop.allowInsecureHttp', iamDisplayName: 'common.desktop.iamDisplayName',
+  });
+  assert.deepEqual(NETWORK_ZONE_PATHS, { dev: 'common.networkZones.dev', office: 'common.networkZones.office' });
+  for (const { path, field } of DECLARED_RELEASE_KEYS.filter(({ namespace, sensitivity }) => !['network', 'build'].includes(namespace) && sensitivity !== 'secret')) {
+    assert.equal(field, undefined, `${path} lands in the field of its own path`);
+  }
   assert.equal(RELEASE_CONFIG_SECRET, 'HELUO_RELEASE_CONFIG');
   assert.equal(RELEASE_DOCUMENT_KEYS.includes(RELEASE_CONFIG_SECRET), false, 'the name of the Secret is not a key of the document');
 });
 
+
 test('the configuration file a local drill still uses accepts what the declaration knows, and nothing else', () => {
-  // CI is the only entry for a value. The file parser remains for local drills and for
-  // the standalone toolchain, so what it accepts is held to the declaration here, by
-  // calling it: no second list of file keys is kept.
+  // CI is the only entry for a value. The file parser remains for local drills and for the
+  // standalone toolchain, so what it accepts is held to the declaration here, by calling it: no
+  // second list of file keys is kept. A line of the file is a path and its value, as a document
+  // is; the build's own inputs are the exception, which a rehearsal gives as options.
   const accepted = (key) => {
     try {
       parseEnvConfig(`${key}=value`, { allowSecret: true });
@@ -438,17 +477,18 @@ test('the configuration file a local drill still uses accepts what the declarati
       throw error;
     }
   };
-  const entries = [...DECLARED_RELEASE_KEYS, ...Object.entries(LEGACY_RELEASE_KEYS).map(([key, entry]) => ({ key, ...entry }))];
-  for (const { key, module } of entries) {
-    // Every key that configures a package is read from a file, the Xiaoyuan keys included.
-    // The build's own inputs are command-line options, except the extension list and its zone keys:
-    // they decide what the package carries, so a local drill gives them like any package key.
-    assert.equal(accepted(key), module !== 'BUILD' || DESKTOP_EXTENSION_CONFIG_KEYS.includes(key), key);
+  const entries = [...DECLARED_RELEASE_KEYS, ...Object.entries(LEGACY_RELEASE_KEYS).map(([path, entry]) => ({ path, ...entry }))];
+  for (const { path } of entries) {
+    // Every key that configures a package is read from a file, the Xiaoyuan keys included; only the
+    // license and the companion registry are not, and they are not paths of a file key either.
+    assert.equal(accepted(path), !Object.values(BUILD_INPUT_PATHS).includes(path), path);
   }
-  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_KEYS.filter((key) => DECLARED_RELEASE_KEYS.find((entry) => entry.key === key)?.module === 'BUILD'),
-    DESKTOP_EXTENSION_CONFIG_KEYS, 'the extension list and its zone keys are the build\'s own keys');
-  // A mistyped name is refused by name.
-  assert.throws(() => parseEnvConfig('HELUO_IAM_ISSUER_URL=value'), { code: 'CONFIG_UNKNOWN_KEY', message: /unknown key "HELUO_IAM_ISSUER_URL"/u });
+  // The extension list and its zone keys decide what the package carries: a local drill gives
+  // them like any package key.
+  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_PATHS.filter(accepted), DESKTOP_EXTENSION_CONFIG_PATHS);
+  // A mistyped path is refused by name, and so is the spelling of an environment variable.
+  assert.throws(() => parseEnvConfig('plugin.iam.issuerUrl=value'), { code: 'CONFIG_UNKNOWN_KEY', message: /unknown key "plugin\.iam\.issuerUrl"/u });
+  assert.throws(() => parseEnvConfig('HELUO_IAM_ISSUER_URL=value'), { code: 'CONFIG_INVALID', message: /\.env line 1: a key is the path of its value in the release configuration, as plugin\.iam\.clientId/u });
 });
 
 test('the release workflow carries the configuration as one document and hands the build a file', () => {
@@ -465,18 +505,7 @@ test('the release workflow carries the configuration as one document and hands t
   assert.match(builds[0], /--config-json "\$RUNNER_TEMP\/release-config\.json"/u);
   assert.doesNotMatch(LIVE_WORKFLOW, /--config-from-env|--config\s(?!-json)|--config=|source\s+\S*\.env|env-file/u);
   // No key is mapped or named in a step of its own any more.
-  assert.equal(LIVE_WORKFLOW.includes('HELUO_IAM_CLIENT_SECRET:'), false);
-});
-
-test('an environment variable no declaration knows is reported by name', () => {
-  assert.deepEqual(unknownReleaseEnvKeys({ HELUO_IAM_CLIENT_ID: 'c', HELUO_GITEE_HOST: 'h', HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN: 't', HELUO_NACOS_TIMEOUT_MS: '1', HELUO_NETWORK_ZONE_DEV_DOP: 'http://d' }), []);
-  // The two JSON documents are gone with their key names: one is reported like any typo.
-  assert.deepEqual(unknownReleaseEnvKeys({ HELUO_XIAOYUAN_DEV_CONFIG: '{}', HELUO_XIAOYUAN_OFFICE_CONFIG: '{}' }), ['HELUO_XIAOYUAN_DEV_CONFIG', 'HELUO_XIAOYUAN_OFFICE_CONFIG']);
-  assert.deepEqual(unknownReleaseEnvKeys({ PATH: '/bin', HOME: '/h', GITHUB_TOKEN: 't', CI: 'true' }), []);
-  // A run-time variable is not a release key, in either direction.
-  assert.deepEqual(unknownReleaseEnvKeys({ HELUO_FORGE_STORE_DIRECTORY: '/s', HELUO_PROFILE: 'p' }), ['HELUO_PROFILE']);
-  assert.deepEqual(unknownReleaseEnvKeys({ HELUO_IAM_DISCOVERY_UR: 'x', HELUO_DESKTOP_UPDATE_URLS: 'y', GITEE_TOKEN: 'z' }), ['HELUO_DESKTOP_UPDATE_URLS', 'HELUO_IAM_DISCOVERY_UR']);
-  assert.deepEqual(unknownReleaseEnvKeys({}), []);
+  assert.equal(LIVE_WORKFLOW.includes('plugin.iam.secrets.clientSecret:'), false);
 });
 
 test('a plugin\'s section of the document is handed on as it was written, without the secrets the package delivers by a reference', () => {
@@ -486,11 +515,11 @@ test('a plugin\'s section of the document is handed on as it was written, withou
   const values = releaseConfigFromJsonText(JSON.stringify(documentOf(XIAOYUAN_LISTED)));
   const section = releaseSectionOf(values, 'xiaoyuan');
   const { dev, office, ...named } = section;
-  assert.deepEqual([Object.keys(section), named], [['dev', 'office', 'botName'], { botName: XIAOYUAN.HELUO_XIAOYUAN_BOT_NAME }]);
-  for (const [group, prefix] of [['dev', 'HELUO_XIAOYUAN_DEV_'], ['office', 'HELUO_XIAOYUAN_OFFICE_']]) {
+  assert.deepEqual([Object.keys(section), named], [['dev', 'office', 'botName'], { botName: XIAOYUAN['plugin.xiaoyuan.botName'] }]);
+  for (const group of ['dev', 'office']) {
     assert.deepEqual(Object.keys(section[group]), ['apiBaseUrl', 'brokerUrl', 'pulsarNamespace']);
-    for (const [field, suffix] of [['apiBaseUrl', 'API_BASE_URL'], ['brokerUrl', 'BROKER_URL'], ['pulsarNamespace', 'PULSAR_NAMESPACE']]) {
-      assert.equal(section[group][field], XIAOYUAN[`${prefix}${suffix}`], `${group}.${field}`);
+    for (const field of ['apiBaseUrl', 'brokerUrl', 'pulsarNamespace']) {
+      assert.equal(section[group][field], XIAOYUAN[`plugin.xiaoyuan.${group}.${field}`], `${group}.${field}`);
     }
   }
   // A token is not in it: it travels in the secrets manifest, by its reference.
@@ -500,14 +529,14 @@ test('a plugin\'s section of the document is handed on as it was written, withou
   }
   // A value is written trimmed, as the readers read it; a blank key is not set; a key of another
   // namespace is not part of the section.
-  assert.deepEqual(releaseSectionOf({ HELUO_XIAOYUAN_BOT_NAME: '  企业助手  ', HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE: '   ', HELUO_IAM_AUTH_MODE: 'public' }, 'xiaoyuan'), { botName: '企业助手' });
-  assert.equal(releaseSectionOf({ HELUO_IAM_AUTH_MODE: 'public', HELUO_PUBLIC_LICENSE: 'MIT' }, 'xiaoyuan'), undefined);
+  assert.deepEqual(releaseSectionOf({ 'plugin.xiaoyuan.botName': '  企业助手  ', 'plugin.xiaoyuan.dev.pulsarNamespace': '   ', 'plugin.iam.authMode': 'public' }, 'xiaoyuan'), { botName: '企业助手' });
+  assert.equal(releaseSectionOf({ 'plugin.iam.authMode': 'public', 'common.build.publicLicense': 'MIT' }, 'xiaoyuan'), undefined);
   assert.equal(releaseSectionOf({}, 'xiaoyuan'), undefined);
   // Any namespace of the declaration reads the same way; one it does not know has no section.
-  assert.deepEqual(releaseSectionOf({ HELUO_PUBLIC_LICENSE: ' MIT ' }, 'build'), { publicLicense: 'MIT' });
-  assert.deepEqual(releaseSectionOf({ HELUO_NETWORK_ZONE_OFFICE_DOP: 'http://devopsbg.corp.example' }, 'network'), { office: 'http://devopsbg.corp.example' });
-  assert.equal(releaseSectionOf({ HELUO_PUBLIC_LICENSE: 'MIT' }, 'nope'), undefined);
-  assert.equal(releaseSectionOf({ HELUO_XIAOYUAN_BOT_NAME: '企业助手' }, 'nope'), undefined, 'a namespace the declaration does not know never has a section');
+  assert.deepEqual(releaseSectionOf({ 'common.build.publicLicense': ' MIT ' }, 'build'), { publicLicense: 'MIT' });
+  assert.deepEqual(releaseSectionOf({ 'common.networkZones.office': 'http://devopsbg.corp.example' }, 'network'), { office: 'http://devopsbg.corp.example' });
+  assert.equal(releaseSectionOf({ 'common.build.publicLicense': 'MIT' }, 'nope'), undefined);
+  assert.equal(releaseSectionOf({ 'plugin.xiaoyuan.botName': '企业助手' }, 'nope'), undefined, 'a namespace the declaration does not know never has a section');
 });
 
 test('the document has two parts, common and plugin, a section per namespace under its part and a string per key at the path of the field it fills; a blank value is not set', () => {
@@ -532,21 +561,21 @@ test('the document has two parts, common and plugin, a section per namespace und
   const values = releaseConfigFromJsonText(JSON.stringify(source));
   // The record of keys the readers know, and no key whose value is blank: the readers never see one.
   assert.deepEqual(values, {
-    HELUO_IAM_AUTH_MODE: 'confidential', HELUO_IAM_CLIENT_SECRET_REF: 'desktop-ref-4d7a', HELUO_IAM_CLIENT_SECRET: 'synthetic-client-secret-9e2f-7b4c',
-    HELUO_IAM_CLIENT_ID: 'client-5b2e-8d7f', HELUO_IAM_MANAGED_MODELS_BASE_URL: 'https://gw-3e9b.corp.example/v1',
-    HELUO_XIAOYUAN_DEV_API_BASE_URL: 'https://bind-dev.corp.example', HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: 'synthetic-dev-credential', HELUO_XIAOYUAN_BOT_NAME: '企业助手',
-    HELUO_XIAOYUAN_OFFICE_API_BASE_URL: 'https://bind-oa-3f51.corp.example',
-    HELUO_DESKTOP_UPDATE_URL: 'https://update-5e2b.corp.example/feed/', HELUO_IAM_DISPLAY_NAME: '集团统一认证',
-    HELUO_NETWORK_ZONE_DEV_DOP: 'http://devops-4c8e.corp.example', HELUO_NETWORK_ZONE_OFFICE_DOP: 'http://devopsbg-4c8e.corp.example',
-    HELUO_PUBLIC_LICENSE: 'Apache-2.0', HELUO_DESKTOP_EXTENSIONS: 'xiaoyuan, experts', HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES: 'office',
+    'plugin.iam.authMode': 'confidential', 'plugin.iam.clientSecretRef': 'desktop-ref-4d7a', 'plugin.iam.secrets.clientSecret': 'synthetic-client-secret-9e2f-7b4c',
+    'plugin.iam.clientId': 'client-5b2e-8d7f', 'plugin.iam.managedModels.baseURL': 'https://gw-3e9b.corp.example/v1',
+    'plugin.xiaoyuan.dev.apiBaseUrl': 'https://bind-dev.corp.example', 'plugin.xiaoyuan.dev.secrets.pulsarToken': 'synthetic-dev-credential', 'plugin.xiaoyuan.botName': '企业助手',
+    'plugin.xiaoyuan.office.apiBaseUrl': 'https://bind-oa-3f51.corp.example',
+    'common.desktop.feedUrl': 'https://update-5e2b.corp.example/feed/', 'common.desktop.iamDisplayName': '集团统一认证',
+    'common.networkZones.dev': 'http://devops-4c8e.corp.example', 'common.networkZones.office': 'http://devopsbg-4c8e.corp.example',
+    'common.build.publicLicense': 'Apache-2.0', 'common.build.desktopExtensions': 'xiaoyuan, experts', 'common.build.extensionZones.experts': 'office',
   });
   // In declaration order, whatever order the document was written in.
   assert.deepEqual(Object.keys(values), RELEASE_DOCUMENT_KEYS.filter((key) => Object.hasOwn(values, key)));
-  assert.equal(Object.hasOwn(values, 'HELUO_IAM_ISSUER'), false);
+  assert.equal(Object.hasOwn(values, 'plugin.iam.issuer'), false);
   assert.deepEqual(releaseConfigFromJsonText('{}'), {});
   assert.deepEqual(releaseConfigFromJsonText(JSON.stringify({ plugin: { iam: {}, xiaoyuan: { dev: {} } }, common: {} })), {});
   // A part with nothing set is not written at all.
-  assert.deepEqual(releaseDocumentOf({ HELUO_PUBLIC_LICENSE: 'MIT' }), { common: { build: { publicLicense: 'MIT' } } });
+  assert.deepEqual(releaseDocumentOf({ 'common.build.publicLicense': 'MIT' }), { common: { build: { publicLicense: 'MIT' } } });
   // Laid back out, the record is the document without its blank leaves: the staged file is
   // written this way, and the same record is always the same text.
   const { issuer, ...iam } = source.plugin.iam;
@@ -555,15 +584,9 @@ test('the document has two parts, common and plugin, a section per namespace und
   assert.deepEqual(Object.keys(releaseDocumentOf(values)), ['common', 'plugin']);
   assert.equal(releaseDocumentText(values), releaseDocumentText(values));
   // The skeleton is written from a record that holds blanks: one is kept, not dropped.
-  assert.deepEqual(releaseDocumentOf({ HELUO_IAM_ISSUER: '' }), { plugin: { iam: { issuer: '' } } });
+  assert.deepEqual(releaseDocumentOf({ 'plugin.iam.issuer': '' }), { plugin: { iam: { issuer: '' } } });
   // A key the document cannot carry is never written into one.
-  assert.deepEqual(releaseDocumentOf({ HELUO_GITEE_HOST: 'git.corp.example', HELUO_NACOS_PASSWORD: 'synthetic', HELUO_IAM_CLIENT_SECRET_FILE: '/run/secrets/x' }), {});
-  // A refusal of the environment names keys; of a document, paths. A name that is not a declared
-  // key is left as it is, a look-alike with a suffix included.
-  assert.equal(nameReleaseDocumentPaths(
-    'HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES limits experts, but HELUO_XIAOYUAN_DEV_API_BASE_URL is set; HELUO_NACOS_PASSWORD; HELUO_IAM_CLIENT_ID_SUFFIX HELUO_FORGE_STORE_DIRECTORY',
-  ), 'common.build.extensionZones.experts limits experts, but plugin.xiaoyuan.dev.apiBaseUrl is set; plugin.nacos.password; HELUO_IAM_CLIENT_ID_SUFFIX HELUO_FORGE_STORE_DIRECTORY');
-  assert.equal(nameReleaseDocumentPaths(undefined), undefined);
+  assert.deepEqual(releaseDocumentOf({ 'plugin.gitee.host': 'git.corp.example', 'plugin.nacos.password': 'synthetic', 'plugin.iam.secrets.clientSecretFile': '/run/secrets/x' }), {});
 });
 
 test('a key the document cannot carry is refused by its path, and never with a value', () => {
@@ -587,7 +610,7 @@ test('a key the document cannot carry is refused by its path, and never with a v
   refused({ HELUO_XIAOYUAN_DEV_CONFIG: '{"pulsarToken": "synthetic-old-shape-77ce"}' }, 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: HELUO_XIAOYUAN_DEV_CONFIG/u);
   refused({ HELUO_RELEASE_CONFIG: '{}' }, 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: HELUO_RELEASE_CONFIG/u);
   // The flat document is refused as a whole: its keys are not sections, and nothing of it is read.
-  refused(flatOf(), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: HELUO_IAM_AUTH_MODE/u);
+  refused(flatOf(), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.iam\.authMode/u);
   // A key nobody declared, under a section: named with its section and its group.
   refused(leaf('plugin.iam.discoveryUr', 'synthetic-typo-sentinel-30bc'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.iam\.discoveryUr/u);
   refused(leaf('plugin.xiaoyuan.dev.apiBaseUrlTypo', 'https://xiaoyuan-1c4f.corp.example'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.xiaoyuan\.dev\.apiBaseUrlTypo/u);
@@ -650,26 +673,28 @@ test('a malformed document is reported by its position alone: the parser quotes 
   assert.equal(onLine.message.includes('confidential'), false);
 });
 
-test('desktop declarations name the fields of the sections the shell reads', () => {
-  const update = desktopUpdateConfigFromEnv({
-    HELUO_DESKTOP_UPDATE_URL: 'http://update-5e2b.corp.example/feed/',
-    HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true',
-    HELUO_DESKTOP_UPDATE_CHANNEL: 'canary',
-    HELUO_DESKTOP_UPDATE_PUBLIC_KEY: UPDATE_KEY.oneLine,
+
+test('the desktop keys name the fields of the sections the shell reads', () => {
+  const update = desktopUpdateOf({
+    'common.desktop.feedUrl': 'http://update-5e2b.corp.example/feed/',
+    'common.desktop.allowInsecureHttp': 'true',
+    'common.desktop.channel': 'canary',
+    'common.desktop.publicKey': UPDATE_KEY.oneLine,
   });
-  const presentation = desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: '集团统一认证' });
-  // The shell's own settings land in the desktop section of the same file.
+  const presentation = desktopPresentationOf({ 'common.desktop.iamDisplayName': '集团统一认证' });
+  // The shell's own settings land in the desktop section of the same file, each in the field its
+  // path names.
   const sectionFields = new Set([...Object.keys(update), ...Object.keys(presentation)]);
-  for (const [key, entry] of Object.entries(DESKTOP_DECLARATIONS)) {
-    assert.equal(sectionFields.has(entry.field), true, `${key} names a field no desktop section carries`);
+  for (const [field, path] of Object.entries(DESKTOP_PATHS)) {
+    assert.equal(sectionFields.has(field), true, `${path} names a field no desktop section carries`);
   }
 });
 
 test('the update public key is written on one line and reaches the shell as the PEM it verifies with', () => {
   const payload = Buffer.from('latest.yml');
   const signature = sign(null, payload, UPDATE_KEY.privateKey);
-  const ofFeed = (publicKey) => desktopUpdateConfigFromEnv({
-    HELUO_DESKTOP_UPDATE_URL: 'https://update-5e2b.corp.example/feed/', HELUO_DESKTOP_UPDATE_PUBLIC_KEY: publicKey,
+  const ofFeed = (publicKey) => desktopUpdateOf({
+    'common.desktop.feedUrl': 'https://update-5e2b.corp.example/feed/', 'common.desktop.publicKey': publicKey,
   });
   // Without its line breaks, with or without the BEGIN and END lines, or held in the environment as a PEM:
   // the shell always gets the key in its standard form, and it verifies with it.
@@ -683,122 +708,125 @@ test('the update public key is written on one line and reaches the shell as the 
   const document = withLeaf(documentOf(), 'common.desktop.publicKey', UPDATE_KEY.pem);
   assert.equal(refusalOf(document).message, 'common.desktop.publicKey must be a single line');
   // What is not an Ed25519 public key is refused by name, before any terminal looks at it.
-  assert.throws(() => ofFeed(UPDATE_KEY.body.slice(0, 40)), { code: 'CONFIG_INVALID', message: /^HELUO_DESKTOP_UPDATE_PUBLIC_KEY must be/u });
+  assert.throws(() => ofFeed(UPDATE_KEY.body.slice(0, 40)), { code: 'CONFIG_INVALID', message: /^common\.desktop\.publicKey must be/u });
   const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey;
   assert.throws(() => ofFeed(rsa.export({ type: 'spki', format: 'pem' })),
-    { code: 'CONFIG_INVALID', message: /^HELUO_DESKTOP_UPDATE_PUBLIC_KEY must be an Ed25519 public key$/u });
+    { code: 'CONFIG_INVALID', message: /^common\.desktop\.publicKey must be an Ed25519 public key$/u });
   // Unset, the key is simply not configured.
-  assert.equal(Object.hasOwn(desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'https://update-5e2b.corp.example/feed/' }), 'publicKey'), false);
+  assert.equal(Object.hasOwn(desktopUpdateOf({ 'common.desktop.feedUrl': 'https://update-5e2b.corp.example/feed/' }), 'publicKey'), false);
 });
 
+
 test('network zone declarations name the entries of the packaged rules', () => {
-  const declared = DECLARED_RELEASE_KEYS.filter(({ module }) => module === 'NETWORK_ZONE');
   // The list the build reads is the declaration, not a second hand-written one.
-  assert.deepEqual(declared.map(({ key }) => key), [...NETWORK_ZONE_CONFIG_KEYS]);
-  const origins = { dev: 'http://devops-4c8e.corp.example', office: 'http://devopsbg-4c8e.corp.example' };
-  const env = Object.fromEntries(declared.map(({ key, field }) => [key, origins[field.split('.')[1]]]));
-  const zones = networkZonesConfigFromEnv(env);
-  assert.equal(Object.keys(zones).length, declared.length);
-  // `networkZones.<id>` is where a value lands in the install section of the packaged file.
-  for (const { key, field } of declared) {
-    assert.equal(zones[field.split('.')[1]], env[key], `${key} does not reach ${field}`);
+  assert.deepEqual(Object.values(NETWORK_ZONE_PATHS), DECLARED_RELEASE_KEYS.filter(({ namespace }) => namespace === 'network').map(({ path }) => path));
+  const origins = { dev: 'http://devops-4c8e.corp.example', office: 'http://devopsbg.corp.example' };
+  const record = Object.fromEntries(Object.entries(NETWORK_ZONE_PATHS).map(([zone, path]) => [path, origins[zone]]));
+  const zones = networkZonesOf(record);
+  assert.equal(Object.keys(zones).length, 2);
+  // `networkZones.<id>` is where a value lands in the install section of the packaged file; that
+  // landing is the one place a key's field is written in the declaration.
+  for (const [zone, path] of Object.entries(NETWORK_ZONE_PATHS)) {
+    assert.equal(zones[zone], record[path], `${path} does not reach networkZones.${zone}`);
+    assert.equal(ENTERPRISE_CONFIG.network.keys[zone].field, `networkZones.${zone}`);
+    assert.equal(releasePathOf('network', zone), path);
   }
 });
 
 test('which desktop extensions ship, and in which networks, is the enterprise\'s choice in the document', () => {
-  const list = 'HELUO_DESKTOP_EXTENSIONS';
-  const skills = desktopExtensionZonesKey('skills-manager');
-  const experts = desktopExtensionZonesKey('experts');
+  const list = 'common.build.desktopExtensions';
+  const skills = desktopExtensionZonesPath('skills-manager');
+  const experts = desktopExtensionZonesPath('experts');
   // Nothing listed: the package carries no desktop extension, and the build's input is null.
-  assert.equal(desktopExtensionsConfigFromEnv({}), null);
-  assert.equal(desktopExtensionsConfigFromEnv({ [list]: '  ', [skills]: '' }), null);
+  assert.equal(desktopExtensionsOf({}), null);
+  assert.equal(desktopExtensionsOf({ [list]: '  ', [skills]: '' }), null);
   // The list's order is kept; an extension without a zone key runs in both networks.
-  assert.deepEqual(desktopExtensionsConfigFromEnv({ [list]: ' experts , skills-manager ' }), [{ role: 'experts' }, { role: 'skills-manager' }]);
+  assert.deepEqual(desktopExtensionsOf({ [list]: ' experts , skills-manager ' }), [{ role: 'experts' }, { role: 'skills-manager' }]);
   // Zones are written in the network order, whichever way round they were listed.
-  assert.deepEqual(desktopExtensionsConfigFromEnv({ [list]: 'experts, skills-manager', [skills]: 'office, dev', [experts]: 'office' }),
+  assert.deepEqual(desktopExtensionsOf({ [list]: 'experts, skills-manager', [skills]: 'office, dev', [experts]: 'office' }),
     [{ role: 'experts', networkZones: ['office'] }, { role: 'skills-manager', networkZones: ['dev', 'office'] }]);
-  const refused = (source, expected) => assert.throws(() => desktopExtensionsConfigFromEnv(source), (caught) => caught.code === 'CONFIG_INVALID' && expected.test(caught.message));
-  refused({ [list]: 'skills-manager, tools' }, /HELUO_DESKTOP_EXTENSIONS lists tools, which is not a registered desktop extension \(registered: engineering, xiaoyuan, skills-manager, experts\)/u);
-  refused({ [list]: 'skills-manager,skills-manager' }, /HELUO_DESKTOP_EXTENSIONS lists skills-manager twice/u);
+  const refused = (source, expected) => assert.throws(() => desktopExtensionsOf(source), (caught) => caught.code === 'CONFIG_INVALID' && expected.test(caught.message));
+  refused({ [list]: 'skills-manager, tools' }, /common\.build\.desktopExtensions lists tools, which is not a registered desktop extension \(registered: engineering, xiaoyuan, skills-manager, experts\)/u);
+  refused({ [list]: 'skills-manager,skills-manager' }, /common\.build\.desktopExtensions lists skills-manager twice/u);
   // A zone key counts only for an extension the list names.
-  refused({ [list]: 'skills-manager', [experts]: 'dev' }, /HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES is set, but HELUO_DESKTOP_EXTENSIONS does not list experts/u);
-  refused({ [experts]: 'dev' }, /HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES is set, but HELUO_DESKTOP_EXTENSIONS does not list experts/u);
-  refused({ [list]: 'skills-manager', [skills]: 'dev, intranet' }, /HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES must list dev, office or both, at most once each/u);
-  refused({ [list]: 'skills-manager', [skills]: 'dev,dev' }, /HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES must list dev, office or both/u);
+  refused({ [list]: 'skills-manager', [experts]: 'dev' }, /common\.build\.extensionZones\.experts is set, but common\.build\.desktopExtensions does not list experts/u);
+  refused({ [experts]: 'dev' }, /common\.build\.extensionZones\.experts is set, but common\.build\.desktopExtensions does not list experts/u);
+  refused({ [list]: 'skills-manager', [skills]: 'dev, intranet' }, /common\.build\.extensionZones\.skills-manager must list dev, office or both, at most once each/u);
+  refused({ [list]: 'skills-manager', [skills]: 'dev,dev' }, /common\.build\.extensionZones\.skills-manager must list dev, office or both/u);
   // The engineering suite and Xiaoyuan are roles like the others, and are never limited to a network.
-  assert.deepEqual(desktopExtensionsConfigFromEnv({ [list]: 'engineering, xiaoyuan' }), [{ role: 'engineering' }, { role: 'xiaoyuan' }]);
-  assert.equal(desktopExtensionZonesKey('engineering') in ENTERPRISE_CONFIG.build.keys, false);
-  assert.equal(desktopExtensionZonesKey('xiaoyuan') in ENTERPRISE_CONFIG.build.keys, false);
+  assert.deepEqual(desktopExtensionsOf({ [list]: 'engineering, xiaoyuan' }), [{ role: 'engineering' }, { role: 'xiaoyuan' }]);
+  assert.equal(desktopExtensionZonesPath('engineering') in ENTERPRISE_CONFIG.build.keys, false);
+  assert.equal(desktopExtensionZonesPath('xiaoyuan') in ENTERPRISE_CONFIG.build.keys, false);
 });
 
 test('the Xiaoyuan namespace is nine scalar keys: seven land in the unified file, the two tokens are delivered by a reference of their own', () => {
   const xiaoyuan = ENTERPRISE_CONFIG.xiaoyuan;
   assert.equal(xiaoyuan.owner, '@heluo/forge-plugin-xiaoyuan');
   assert.deepEqual(Object.keys(xiaoyuan.keys), [
-    'HELUO_XIAOYUAN_DEV_API_BASE_URL', 'HELUO_XIAOYUAN_DEV_BROKER_URL', 'HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE', 'HELUO_XIAOYUAN_DEV_PULSAR_TOKEN',
-    'HELUO_XIAOYUAN_OFFICE_API_BASE_URL', 'HELUO_XIAOYUAN_OFFICE_BROKER_URL', 'HELUO_XIAOYUAN_OFFICE_PULSAR_NAMESPACE', 'HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN',
-    'HELUO_XIAOYUAN_BOT_NAME',
+    'dev.apiBaseUrl', 'dev.brokerUrl', 'dev.pulsarNamespace', 'dev.secrets.pulsarToken',
+    'office.apiBaseUrl', 'office.brokerUrl', 'office.pulsarNamespace', 'office.secrets.pulsarToken',
+    'botName',
   ]);
   // Every key comes from the document: the employee package is built once, with the plugin.
   for (const [key, entry] of Object.entries(xiaoyuan.keys)) {
     assert.equal(entry.legacy, undefined, key);
     assert.equal(entry.required, false, key);
     assert.equal(entry.ci ?? true, true, key);
-    assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), true, key);
-    assert.equal(entry.sensitivity, key.endsWith('_PULSAR_TOKEN') ? 'secret' : 'private', key);
+    assert.equal(RELEASE_DOCUMENT_KEYS.includes(releasePathOf('xiaoyuan', key)), true, key);
+    assert.equal(entry.sensitivity, key.endsWith('.pulsarToken') ? 'secret' : 'private', key);
   }
   // The two connections and the bot name: the fields of the namespace the base publishes, named
   // as the plugin's own configuration names them, the office network `office`. Which connection
   // is in use is not a key: the plugin takes it from the network zone.
-  assert.deepEqual(XIAOYUAN_CONFIG_KEYS.map((key) => xiaoyuan.keys[key].field), [
+  assert.deepEqual(XIAOYUAN_CONFIG_KEYS.map((path) => path.slice('plugin.xiaoyuan.'.length)), [
     'dev.apiBaseUrl', 'dev.brokerUrl', 'dev.pulsarNamespace', 'office.apiBaseUrl', 'office.brokerUrl', 'office.pulsarNamespace', 'botName',
   ]);
-  // A key's path in the document is its field: the section is passed on as it is written, so
-  // the two cannot disagree. Both networks travel in one package, and the plugin picks its
+  // A key's path in the section is its field: the section is passed on as it is written, so the
+  // two cannot disagree. Both networks travel in one package, and the plugin picks its
   // environment at run time. A token sits in the `secrets` group of its own network: the block
   // it belongs to is that network's connection, and nowhere else is it written.
-  for (const [key, entry] of Object.entries(xiaoyuan.keys)) {
-    assert.equal(releaseDocumentPathOf(key), `plugin.xiaoyuan.${entry.field ?? entry.path}`, key);
-  }
-  assert.deepEqual([...XIAOYUAN_CONFIG_KEYS, ...DELIVERED_SECRET_KEYS].map(releaseDocumentPathOf), [
-    'plugin.xiaoyuan.dev.apiBaseUrl', 'plugin.xiaoyuan.dev.brokerUrl', 'plugin.xiaoyuan.dev.pulsarNamespace',
-    'plugin.xiaoyuan.office.apiBaseUrl', 'plugin.xiaoyuan.office.brokerUrl', 'plugin.xiaoyuan.office.pulsarNamespace', 'plugin.xiaoyuan.botName',
-    'plugin.xiaoyuan.dev.secrets.pulsarToken', 'plugin.xiaoyuan.office.secrets.pulsarToken',
-  ]);
+  assert.deepEqual([...XIAOYUAN_CONFIG_KEYS, ...DELIVERED_SECRET_KEYS].sort(), Object.values(XIAOYUAN_PATHS).sort());
   // The tokens are the secrets the employee build delivers by a reference of its own. The
   // declaration writes neither a field nor a reference for them: both follow from the place under
   // `secrets`, and are what the secrets manifest has always listed them under.
-  assert.deepEqual(DELIVERED_SECRET_KEYS, ['HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN']);
-  const delivered = DELIVERED_SECRET_KEYS.map((key) => DECLARED_RELEASE_KEYS.find((entry) => entry.key === key));
-  assert.deepEqual(DELIVERED_SECRET_KEYS.map((key) => xiaoyuan.keys[key].ref), [undefined, undefined]);
+  assert.deepEqual(DELIVERED_SECRET_KEYS, ['plugin.xiaoyuan.dev.secrets.pulsarToken', 'plugin.xiaoyuan.office.secrets.pulsarToken']);
+  const delivered = DELIVERED_SECRET_KEYS.map((path) => releaseEntryOf(path));
+  assert.deepEqual(DELIVERED_SECRET_KEYS.map((path) => xiaoyuan.keys[path.slice('plugin.xiaoyuan.'.length)].ref), [undefined, undefined]);
   assert.deepEqual(delivered.map(({ field }) => field), ['dev.pulsarToken', 'office.pulsarToken']);
   assert.deepEqual(delivered.map(({ ref }) => ref), ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_office_pulsar_token']);
   assert.deepEqual(delivered.map(({ ref }) => ref), Object.values(ENVIRONMENT_TOKEN_REFS));
   // What the build hands the secrets manifest: a key that is set, with its value as written. A blank
   // key is not set; a Xiaoyuan plugin the list names is then refused by the employee build, key by key.
-  assert.deepEqual(deliveredSecretsFromEnv({
-    HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: 'synthetic-dev-token',
-    HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN: '   ',
-    HELUO_IAM_CLIENT_SECRET: 'synthetic-client-secret',
-    HELUO_XIAOYUAN_BOT_NAME: 'corp-helper',
+  assert.deepEqual(deliveredSecretsOf({
+    'plugin.xiaoyuan.dev.secrets.pulsarToken': 'synthetic-dev-token',
+    'plugin.xiaoyuan.office.secrets.pulsarToken': '   ',
+    'plugin.iam.secrets.clientSecret': 'synthetic-client-secret',
+    'plugin.xiaoyuan.botName': 'corp-helper',
   }), [{ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field: 'dev.pulsarToken', value: 'synthetic-dev-token' }]);
-  assert.deepEqual(deliveredSecretsFromEnv({}), []);
+  assert.deepEqual(deliveredSecretsOf({}), []);
 });
 
-test('no run-time source reads a release configuration key from the environment', () => {
-  // Release keys are read by the build tools alone: a terminal receives configuration
-  // and credential references. This is a static scan, so it proves only the read
-  // forms a regular expression can see.
-  const offenders = runtimeSources().flatMap((file) => runtimeReadsOfReleaseKeys(readFileSync(file, 'utf8')).map((key) => `${file}: ${key}`));
+
+test('no run-time source reads the release configuration document from the environment', () => {
+  // The document is read by the build tools alone: a terminal receives configuration and
+  // credential references, never the document. This is a static scan, so it proves only the read
+  // forms a regular expression can see; `check:repo` runs the same one over the tracked files.
+  const offenders = runtimeSources().filter((file) => RELEASE_CONFIG_READ.test(readFileSync(file, 'utf8')));
   assert.deepEqual(offenders, []);
   // The scanner sees the read forms it claims to.
-  assert.deepEqual(runtimeReadsOfReleaseKeys('process.env.HELUO_IAM_CLIENT_ID'), ['HELUO_IAM_CLIENT_ID']);
-  assert.deepEqual(runtimeReadsOfReleaseKeys("process.env['HELUO_DESKTOP_UPDATE_URL']"), ['HELUO_DESKTOP_UPDATE_URL']);
-  assert.deepEqual(runtimeReadsOfReleaseKeys('os.LookupEnv("HELUO_GITEE_HOST")'), ['HELUO_GITEE_HOST']);
-  // A look-alike name, a run-time variable and an undeclared key are not release keys.
-  assert.deepEqual(runtimeReadsOfReleaseKeys('process.env.HELUO_IAM_CLIENT_ID_SUFFIX ?? process.env.HELUO_FORGE_STORE_DIRECTORY ?? process.env.HELUO_MARKET_TOKEN'), []);
-  // The name of the configuration Secret is a build-tool variable, never a run-time one.
-  assert.deepEqual(runtimeReadsOfReleaseKeys('process.env.HELUO_RELEASE_CONFIG'), []);
+  for (const source of [
+    'process.env.HELUO_RELEASE_CONFIG', "process.env['HELUO_RELEASE_CONFIG']", 'process.env["HELUO_RELEASE_CONFIG"]',
+    'os.Getenv("HELUO_RELEASE_CONFIG")', "os.LookupEnv('HELUO_RELEASE_CONFIG')",
+  ]) {
+    assert.equal(RELEASE_CONFIG_READ.test(source), true, source);
+  }
+  // A look-alike name, a run-time variable and the spelling of a per-key Secret of the retired
+  // model are other variables: none of them is the document.
+  for (const source of [
+    'process.env.HELUO_RELEASE_CONFIG_PATH', 'process.env.HELUO_IAM_CLIENT_ID', 'process.env.HELUO_FORGE_STORE_DIRECTORY', 'process.env.XIAOYUAN_PULSAR_TOKEN',
+  ]) {
+    assert.equal(RELEASE_CONFIG_READ.test(source), false, source);
+  }
 });
 
 test('the standalone toolchain carries every validator and the declaration the maker loads', () => {
@@ -833,10 +861,9 @@ test('the command lists every key and prints the skeleton of the document', () =
   assert.match(report.stdout, /^  common\.desktop — @heluo\/forge-desktop$/mu);
   assert.match(report.stdout, /^  common\.networkZones — /mu);
   assert.match(report.stdout, /^  common\.build — /mu);
-  for (const entry of [...DECLARED_RELEASE_KEYS, ...Object.entries(LEGACY_RELEASE_KEYS).map(([key, value]) => ({ key, ...value }))]) {
-    assert.equal(report.stdout.includes(`    ${releaseDocumentPathOf(entry.key)} `), true, `${entry.key} is listed at its path`);
-    assert.equal(report.stdout.includes(`key ${entry.key}`), true, entry.key);
-    assert.ok(report.stdout.includes(entry.description), `${entry.key} does not show its description`);
+  for (const entry of [...DECLARED_RELEASE_KEYS, ...Object.entries(LEGACY_RELEASE_KEYS).map(([path, value]) => ({ path, ...value }))]) {
+    assert.equal(report.stdout.includes(`    ${entry.path} `), true, `${entry.path} is listed at its path`);
+    assert.ok(report.stdout.includes(entry.description), `${entry.path} does not show its description`);
   }
   // A key the document cannot carry says so, so that nobody puts it in the document.
   assert.match(report.stdout, /plugin\.iam\.secrets\.clientSecretFile\s+secret\s+path\s+optional\s+not in document: /u);
@@ -860,7 +887,7 @@ test('the command lists every key and prints the skeleton of the document', () =
   // The order is the document's: common before plugin, and under a part the declaration's order.
   const documentOrder = RELEASE_DOCUMENT_PARTS.flatMap((part) => RELEASE_DOCUMENT_SECTIONS.filter((section) => section.under === part)
     .flatMap(({ leaves }) => leaves.filter(({ ci }) => ci).map(({ path }) => path)));
-  assert.deepEqual([...documentOrder].sort(), RELEASE_DOCUMENT_KEYS.map(releaseDocumentPathOf).sort());
+  assert.deepEqual([...documentOrder].sort(), [...RELEASE_DOCUMENT_KEYS].sort());
   assert.deepEqual(leavesOf(skeleton).map(([path]) => path), documentOrder);
   // In every block the `secrets` group is written last, whatever order its key was declared in: a
   // network's token after that network's connection, and before the next network's.
@@ -881,9 +908,8 @@ test('the command lists every key and prints the skeleton of the document', () =
   assert.deepEqual([skeleton.plugin.xiaoyuan.dev.secrets, skeleton.plugin.xiaoyuan.office.secrets], [{ pulsarToken: '' }, { pulsarToken: '' }]);
   // The client secret belongs to the IAM section as a whole: its group is the section's last key,
   // though the key is declared fourth, and holds the one key the document may carry.
-  const declaredOf = (key) => DECLARED_RELEASE_KEYS.find((entry) => entry.key === key);
-  const iamGroups = [...new Set(RELEASE_DOCUMENT_KEYS.filter((key) => declaredOf(key).namespace === 'iam' && declaredOf(key).sensitivity !== 'secret')
-    .map((key) => releaseDocumentPathOf(key).split('.')[2]))];
+  const iamGroups = [...new Set(RELEASE_DOCUMENT_KEYS.filter((key) => releaseEntryOf(key).namespace === 'iam' && releaseEntryOf(key).sensitivity !== 'secret')
+    .map((key) => key.split('.')[2]))];
   assert.deepEqual(Object.keys(skeleton.plugin.iam), [...iamGroups, 'secrets']);
   assert.deepEqual(skeleton.plugin.iam.secrets, { clientSecret: '' });
   assert.equal(skeleton.plugin.iam.clientSecret, undefined);
@@ -897,7 +923,7 @@ test('the command lists every key and prints the skeleton of the document', () =
   });
   assert.deepEqual(template({ required: true }), run('template', '--required').stdout);
   // The whole skeleton is the record of every key, blank, with the three required ones marked.
-  const marked = Object.fromEntries(RELEASE_DOCUMENT_KEYS.map((key) => [key, REQUIRED_PATHS.includes(releaseDocumentPathOf(key)) ? '<required>' : '']));
+  const marked = Object.fromEntries(RELEASE_DOCUMENT_KEYS.map((key) => [key, REQUIRED_PATHS.includes(key) ? '<required>' : '']));
   assert.equal(template(), releaseDocumentText(marked));
 });
 
@@ -908,7 +934,7 @@ test('the command judges a document with the build\'s own rules and prints no va
   const document = join(root, 'release-config.json');
   const write = (source) => writeFileSync(document, JSON.stringify(source, null, 2), { mode: 0o600 });
   // A document the build accepts.
-  write(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'skills-manager' }));
+  write(documentOf({ 'common.build.desktopExtensions': 'skills-manager' }));
   const accepted = run('validate', document);
   assert.equal(accepted.status, 0, accepted.stderr);
   assert.match(accepted.stdout, /^release configuration: \d+ of \d+ keys set, none refused\n$/u);
@@ -937,16 +963,16 @@ test('the command judges a document with the build\'s own rules and prints no va
   refused({ ...documentOf(), HELUO_WITH_ENGINEERING: 'true' }, /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: HELUO_WITH_ENGINEERING/u);
   refused(withLeaf(documentOf(), 'common.build.companionNpmRegistry', 'registry-4d1e.corp.example'), /CONFIG_INVALID: common\.build\.companionNpmRegistry must be an http\(s\) URL/u);
   refused(withLeaf(documentOf(), 'common.build.companionNpmRegistry', 'https://registry-4d1e.corp.example/'), /CONFIG_INVALID: common\.build\.companionNpmRegistry is set, but common\.build\.desktopExtensions does not list engineering/u);
-  refused(withLeaf(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'skills-manager' }), 'common.build.companionNpmRegistry', 'https://registry-4d1e.corp.example/'),
+  refused(withLeaf(documentOf({ 'common.build.desktopExtensions': 'skills-manager' }), 'common.build.companionNpmRegistry', 'https://registry-4d1e.corp.example/'),
     /CONFIG_INVALID: common\.build\.companionNpmRegistry is set, but common\.build\.desktopExtensions does not list engineering/u);
   // Xiaoyuan is listed, or its keys are set: one without the other is refused, naming the paths:
   // both networks, each under its own name.
-  refused(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'xiaoyuan' }), /CONFIG_INVALID: common\.build\.desktopExtensions lists xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl, plugin\.xiaoyuan\.dev\.brokerUrl, plugin\.xiaoyuan\.dev\.pulsarNamespace, plugin\.xiaoyuan\.dev\.secrets\.pulsarToken, plugin\.xiaoyuan\.office\.apiBaseUrl, plugin\.xiaoyuan\.office\.brokerUrl, plugin\.xiaoyuan\.office\.pulsarNamespace, plugin\.xiaoyuan\.office\.secrets\.pulsarToken, plugin\.xiaoyuan\.botName\n$/u);
-  refused(documentOf({ HELUO_XIAOYUAN_BOT_NAME: 'corp-helper' }), /CONFIG_INVALID: plugin\.xiaoyuan\.botName is set, but common\.build\.desktopExtensions does not list xiaoyuan/u);
-  refused(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'tools' }), /CONFIG_INVALID: common\.build\.desktopExtensions lists tools, which is not a registered desktop extension/u);
-  refused(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'experts', HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES: 'dev' }),
+  refused(documentOf({ 'common.build.desktopExtensions': 'xiaoyuan' }), /CONFIG_INVALID: common\.build\.desktopExtensions lists xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl, plugin\.xiaoyuan\.dev\.brokerUrl, plugin\.xiaoyuan\.dev\.pulsarNamespace, plugin\.xiaoyuan\.dev\.secrets\.pulsarToken, plugin\.xiaoyuan\.office\.apiBaseUrl, plugin\.xiaoyuan\.office\.brokerUrl, plugin\.xiaoyuan\.office\.pulsarNamespace, plugin\.xiaoyuan\.office\.secrets\.pulsarToken, plugin\.xiaoyuan\.botName\n$/u);
+  refused(documentOf({ 'plugin.xiaoyuan.botName': 'corp-helper' }), /CONFIG_INVALID: plugin\.xiaoyuan\.botName is set, but common\.build\.desktopExtensions does not list xiaoyuan/u);
+  refused(documentOf({ 'common.build.desktopExtensions': 'tools' }), /CONFIG_INVALID: common\.build\.desktopExtensions lists tools, which is not a registered desktop extension/u);
+  refused(documentOf({ 'common.build.desktopExtensions': 'experts', 'common.build.extensionZones.experts': 'dev' }),
     /DESKTOP_CONFIG_INVALID: common\.build\.extensionZones\.experts limits experts to networks, but the configuration gives no network zone entries/u);
-  refused(documentOf({ HELUO_DESKTOP_UPDATE_URL: 'ftp://update-7c2a.corp.example/feed' }), /CONFIG_INVALID: common\.desktop\.feedUrl must use https/u);
+  refused(documentOf({ 'common.desktop.feedUrl': 'ftp://update-7c2a.corp.example/feed' }), /CONFIG_INVALID: common\.desktop\.feedUrl must use https/u);
   // The update public key is written on one line and judged as a key; the refusal names the path and keeps the value out.
   const feed = withLeaf(documentOf(), 'common.desktop.feedUrl', 'https://update-7c2a.corp.example/feed');
   write(withLeaf(feed, 'common.desktop.publicKey', UPDATE_KEY.body));
@@ -984,7 +1010,7 @@ test('staging reads the Secret, masks each value and writes the document for the
   const output = join(root, 'staged', 'release-config.json');
   mkdirSync(dirname(output));
   const summary = join(root, 'summary.md');
-  const source = documentOf({ HELUO_DESKTOP_EXTENSIONS: 'engineering, skills-manager' });
+  const source = documentOf({ 'common.build.desktopExtensions': 'engineering, skills-manager' });
   const run = (document, extra = {}) => spawnSync(process.execPath, [COMMAND, 'stage', '--output', output], {
     cwd: REPO, encoding: 'utf8', env: { ...process.env, [RELEASE_CONFIG_SECRET]: document, ...extra },
   });
@@ -1063,33 +1089,32 @@ test('the command runs from a path with a space and non-ASCII characters in it',
   assert.match(usage.stderr, /^usage: node scripts\/env-contract\.mjs report \[--json\] \| template \[--required\] \| types \| validate <file> \| stage --output <file>/u);
 });
 
+
 test('the contract report lists every section, key and path, and no value', () => {
   const reported = contract();
-  assert.equal(reported.schema, 'heluo-release-config-contract/3');
+  assert.equal(reported.schema, 'heluo-release-config-contract/4');
   assert.equal(reported.secret, 'HELUO_RELEASE_CONFIG');
-  assert.deepEqual(reported.declared.map(({ key }) => key), DECLARED_RELEASE_KEYS.map(({ key }) => key));
-  assert.deepEqual(reported.legacy.map(({ key }) => key), Object.keys(LEGACY_RELEASE_KEYS));
+  assert.deepEqual(reported.declared.map(({ path }) => path), DECLARED_RELEASE_KEYS.map(({ path }) => path));
+  assert.deepEqual(reported.legacy.map(({ path }) => path), Object.keys(LEGACY_RELEASE_KEYS));
   assert.deepEqual(reported.document, [...RELEASE_DOCUMENT_KEYS]);
   assert.deepEqual(reported.parts, ['common', 'plugin']);
   assert.deepEqual(reported.desktopExtensions, DESKTOP_EXTENSION_REGISTRY);
-  // Every key with the path it is written at, and every section with what owns it.
-  for (const entry of [...reported.declared, ...reported.legacy]) assert.equal(entry.path, releaseDocumentPathOf(entry.key), entry.key);
+  // Every section with what owns it, and every key the document carries listed in its section.
   assert.deepEqual(reported.sections.map(({ under, name, namespace, owner }) => [under, name, namespace, owner]), [
     ['plugin', 'iam', 'iam', '@heluo/forge-core-iam'], ['plugin', 'gitee', 'gitee', '@heluo/forge-plugin-gitee'], ['plugin', 'xiaoyuan', 'xiaoyuan', '@heluo/forge-plugin-xiaoyuan'],
     ['common', 'desktop', 'desktop', '@heluo/forge-desktop'], ['common', 'networkZones', 'network', null], ['plugin', 'nacos', 'nacos', '@heluo/forge-plugin-skills-manager'], ['common', 'build', 'build', null],
   ]);
-  // Every key the document carries is listed in its section.
-  assert.deepEqual(reported.sections.flatMap(({ leaves }) => leaves.filter(({ ci }) => ci).map(({ key }) => key)).sort(), [...RELEASE_DOCUMENT_KEYS].sort());
+  assert.deepEqual(reported.sections.flatMap(({ leaves }) => leaves.filter(({ ci }) => ci).map(({ path }) => path)).sort(), [...RELEASE_DOCUMENT_KEYS].sort());
   for (const { leaves } of reported.sections) {
-    for (const { key, path, ci, reason } of leaves) {
-      assert.equal(ci, RELEASE_DOCUMENT_KEYS.includes(key), key);
-      assert.equal(typeof reason, ci ? 'undefined' : 'string', `${key} says why the document cannot carry it`);
+    for (const { path, ci, reason } of leaves) {
+      assert.equal(ci, RELEASE_DOCUMENT_KEYS.includes(path), path);
+      assert.equal(typeof reason, ci ? 'undefined' : 'string', `${path} says why the document cannot carry it`);
     }
   }
   const text = JSON.stringify(reported);
-  for (const { key } of reported.declared) assert.equal(text.includes(key), true);
-  // Names, paths, kinds and routing only.
-  assert.doesNotMatch(text, /corp\.example|synthetic-|password=|secret=/u);
+  for (const { path } of reported.declared) assert.equal(text.includes(path), true);
+  // Names, paths, kinds and routing only: no value, and no spelling of an environment variable.
+  assert.doesNotMatch(text, /corp\.example|synthetic-|password=|secret=|HEL[A-Z]_[A-Z0-9_]+/u);
 });
 
 /** Every leaf a type declaration states, with its path and the comment above it, read back from the text. */
@@ -1137,9 +1162,9 @@ test('the shape of the document is one TypeScript declaration, generated from th
   // document cannot carry is not in its shape. A required key has no question mark, and the
   // comment above each is the description the report prints, which is all the guidance there is.
   const leaves = leavesOfTypes(text);
-  assert.deepEqual(leaves.map(({ path }) => path).sort(), RELEASE_DOCUMENT_KEYS.map(releaseDocumentPathOf).sort());
+  assert.deepEqual(leaves.map(({ path }) => path).sort(), [...RELEASE_DOCUMENT_KEYS].sort());
   for (const { path, optional, comment } of leaves) {
-    const entry = DECLARED_RELEASE_KEYS.find(({ key }) => releaseDocumentPathOf(key) === path);
+    const entry = releaseEntryOf(path);
     assert.equal(optional, !entry.required, `${path} is required as declared`);
     assert.equal(comment, `${entry.description}${entry.required ? '（必填）' : ''}`);
   }

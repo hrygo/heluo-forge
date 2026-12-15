@@ -192,27 +192,27 @@ function writeConfig(root, lines) {
 }
 
 const IAM_ENV = [
-  'HELUO_IAM_AUTH_MODE=public',
-  'HELUO_IAM_ISSUER=https://iam.corp.example',
-  'HELUO_IAM_CLIENT_ID=forge-console',
-  'HELUO_IAM_AUTHORIZATION_ENDPOINT=https://iam.corp.example/authorize',
-  'HELUO_IAM_TOKEN_ENDPOINT=https://iam.corp.example/token',
-  'HELUO_IAM_JWKS_URI=https://iam.corp.example/jwks',
-  'HELUO_IAM_SCOPES=openid profile',
-  'HELUO_IAM_CALLBACK_PORT=53682',
-  'HELUO_IAM_CALLBACK_ADDRESS=127.0.0.1',
-  'HELUO_GITEE_HOST=gitee.corp.example',
-  'HELUO_GITEE_TIMEOUT_MS=15000',
+  'plugin.iam.authMode=public',
+  'plugin.iam.issuer=https://iam.corp.example',
+  'plugin.iam.clientId=forge-console',
+  'plugin.iam.authorizationEndpoint=https://iam.corp.example/authorize',
+  'plugin.iam.tokenEndpoint=https://iam.corp.example/token',
+  'plugin.iam.jwksUri=https://iam.corp.example/jwks',
+  'plugin.iam.scopes=openid profile',
+  'plugin.iam.callbackPort=53682',
+  'plugin.iam.callbackAddress=127.0.0.1',
+  'plugin.gitee.host=gitee.corp.example',
+  'plugin.gitee.timeoutMs=15000',
 ];
 // The base states public; a test that needs another mode replaces the line instead of adding a second one.
-const WITHOUT_MODE = (lines) => lines.filter((line) => !line.startsWith('HELUO_IAM_AUTH_MODE='));
+const WITHOUT_MODE = (lines) => lines.filter((line) => !line.startsWith('plugin.iam.authMode='));
 
 const NACOS_ENV = [
-  'HELUO_NACOS_SERVER_URL=http://nacos.corp.example/nacos',
-  'HELUO_NACOS_NAMESPACE_ID=skills-prod',
-  'HELUO_NACOS_USERNAME=svc-ci',
-  'HELUO_NACOS_PASSWORD=synthetic-password',
-  'HELUO_NACOS_TIMEOUT_MS=20000',
+  'plugin.nacos.serverUrl=http://nacos.corp.example/nacos',
+  'plugin.nacos.namespaceId=skills-prod',
+  'plugin.nacos.username=svc-ci',
+  'plugin.nacos.password=synthetic-password',
+  'plugin.nacos.timeoutMs=20000',
 ];
 const ENV = [...IAM_ENV, ...NACOS_ENV];
 
@@ -232,7 +232,7 @@ test('Nacos configuration is optional and its defaults are left to the plugin', 
   assert.deepEqual(minimal.nacos, { serverUrl: 'http://nacos.corp.example/nacos' });
   assert.deepEqual(minimal.keys.filter((key) => key.startsWith('nacos.')), ['nacos.serverUrl']);
   for (const timeout of [100, 120000]) {
-    const config = buildConfig(parseEnvConfig([...IAM_ENV, NACOS_ENV[0], `HELUO_NACOS_TIMEOUT_MS=${timeout}`].join('\n')));
+    const config = buildConfig(parseEnvConfig([...IAM_ENV, NACOS_ENV[0], `plugin.nacos.timeoutMs=${timeout}`].join('\n')));
     assert.match(createNacosClient(config.nacos).identity({ skillName: 'example-skill', version: '1.0.0' }), /^nacos:[a-f0-9]{64}$/u);
   }
 });
@@ -287,25 +287,25 @@ test('Nacos fields reject invalid deployment settings without exposing values', 
   const credentialUrl = new URL('https://nacos.corp.example/nacos');
   credentialUrl.username = 'svc-ci';
   credentialUrl.password = 'example-secret';
-  for (const [key, value] of [
-    ['SERVER_URL', ''], ['SERVER_URL', 'ftp://nacos.corp.example'],
-    ['SERVER_URL', credentialUrl.href],
-    ['SERVER_URL', 'https://nacos.corp.example/nacos?token=example-secret'],
-    ['SERVER_URL', 'https://nacos.corp.example/nacos#example-secret'],
-    ['NAMESPACE_ID', ''], ['NAMESPACE_ID', 'bad/namespace'], ['NAMESPACE_ID', 'a'.repeat(129)],
-    ['USERNAME', ''], ['PASSWORD', '"   "'],
-    ['TIMEOUT_MS', '99'], ['TIMEOUT_MS', '120001'], ['TIMEOUT_MS', '100.5'],
+  for (const [field, value] of [
+    ['serverUrl', ''], ['serverUrl', 'ftp://nacos.corp.example'],
+    ['serverUrl', credentialUrl.href],
+    ['serverUrl', 'https://nacos.corp.example/nacos?token=example-secret'],
+    ['serverUrl', 'https://nacos.corp.example/nacos#example-secret'],
+    ['namespaceId', ''], ['namespaceId', 'bad/namespace'], ['namespaceId', 'a'.repeat(129)],
+    ['username', ''], ['password', '"   "'],
+    ['timeoutMs', '99'], ['timeoutMs', '120001'], ['timeoutMs', '100.5'],
   ]) {
-    const lines = NACOS_ENV.filter((line) => !line.startsWith(`HELUO_NACOS_${key}=`));
-    assert.throws(() => buildConfig(parseEnvConfig([...IAM_ENV, ...lines, `HELUO_NACOS_${key}=${value}`].join('\n'))), (error) => {
+    const lines = NACOS_ENV.filter((line) => !line.startsWith(`plugin.nacos.${field}=`));
+    assert.throws(() => buildConfig(parseEnvConfig([...IAM_ENV, ...lines, `plugin.nacos.${field}=${value}`].join('\n'))), (error) => {
       assert.equal(error.code, 'CONFIG_INVALID');
       assert.doesNotMatch(error.message, /example-secret/u);
       return true;
     });
   }
-  expectCode(() => buildConfig(parseEnvConfig([...IAM_ENV, 'HELUO_NACOS_NAMESPACE_ID=public'].join('\n'))), 'CONFIG_INVALID');
-  for (const key of ['USERNAME_ENV', 'PASSWORD_ENV', 'ALLOW_INSECURE_HTTP', 'TOKEN']) {
-    assert.throws(() => parseEnvConfig([...IAM_ENV, `HELUO_NACOS_${key}=example-secret`].join('\n')), (error) => {
+  expectCode(() => buildConfig(parseEnvConfig([...IAM_ENV, 'plugin.nacos.namespaceId=public'].join('\n'))), 'CONFIG_INVALID');
+  for (const field of ['usernameEnv', 'passwordEnv', 'allowInsecureHttp', 'token']) {
+    assert.throws(() => parseEnvConfig([...IAM_ENV, `plugin.nacos.${field}=example-secret`].join('\n')), (error) => {
       assert.equal(error.code, 'CONFIG_UNKNOWN_KEY');
       assert.doesNotMatch(error.message, /example-secret/u);
       return true;
@@ -317,11 +317,11 @@ test('formal Nacos configuration requires all four fields and accepts HTTP witho
   const full = buildConfig(parseEnvConfig([...IAM_ENV, ...NACOS_ENV].join('\n')));
   assertNacosReleaseConfig(full);
   assert.equal(full.nacos.serverUrl, 'http://nacos.corp.example/nacos');
-  for (const key of ['SERVER_URL', 'NAMESPACE_ID', 'USERNAME', 'PASSWORD']) {
-    const lines = NACOS_ENV.filter(line => !line.startsWith(`HELUO_NACOS_${key}=`));
+  for (const field of ['serverUrl', 'namespaceId', 'username', 'password']) {
+    const lines = NACOS_ENV.filter(line => !line.startsWith(`plugin.nacos.${field}=`));
     expectCode(() => assertNacosReleaseConfig(buildConfig(parseEnvConfig([...IAM_ENV, ...lines].join('\n')))), 'CONFIG_INVALID');
     const incomplete = { ...full, nacos: { ...full.nacos } };
-    delete incomplete.nacos[{ SERVER_URL: 'serverUrl', NAMESPACE_ID: 'namespaceId', USERNAME: 'username', PASSWORD: 'password' }[key]];
+    delete incomplete.nacos[field];
     expectCode(() => buildPrivateTarball({ entries: readBundleEntries(publicTarball(), { withContent: true }), version: '0.1.0-corp.1', config: incomplete, baseSha256: 'a'.repeat(64) }), 'CONFIG_INVALID');
   }
   expectCode(() => assertNacosReleaseConfig(buildConfig(parseEnvConfig(IAM_ENV.join('\n')))), 'CONFIG_INVALID');
@@ -461,7 +461,7 @@ test('callback port 0 asks the plugin for an OS-assigned port', (t) => {
   const root = temp(t);
   const publicPath = join(root, 'public.tgz');
   writeFileSync(publicPath, publicTarball());
-  const configPath = writeConfig(root, ENV.map((line) => (line.startsWith('HELUO_IAM_CALLBACK_PORT=') ? 'HELUO_IAM_CALLBACK_PORT=0' : line)));
+  const configPath = writeConfig(root, ENV.map((line) => (line.startsWith('plugin.iam.callbackPort=') ? 'plugin.iam.callbackPort=0' : line)));
   const result = makePrivateBundle({
     publicPath,
     expectedSha256: inspectPublicTarball(publicPath).sha256,
@@ -476,18 +476,18 @@ test('callback port 0 asks the plugin for an OS-assigned port', (t) => {
 
 test('callback address only accepts auto or a bare loopback literal', () => {
   for (const address of ['localhost', '[::1]', '0.0.0.0', '127.0.0.2']) {
-    const entries = parseEnvConfig(ENV.map((line) => (line.startsWith('HELUO_IAM_CALLBACK_ADDRESS=') ? `HELUO_IAM_CALLBACK_ADDRESS=${address}` : line)).join('\n'));
+    const entries = parseEnvConfig(ENV.map((line) => (line.startsWith('plugin.iam.callbackAddress=') ? `plugin.iam.callbackAddress=${address}` : line)).join('\n'));
     expectCode(() => buildConfig(entries), 'CONFIG_INVALID');
   }
   for (const address of ['auto', '::1']) {
-    const entries = parseEnvConfig(ENV.map((line) => (line.startsWith('HELUO_IAM_CALLBACK_ADDRESS=') ? `HELUO_IAM_CALLBACK_ADDRESS=${address}` : line)).join('\n'));
+    const entries = parseEnvConfig(ENV.map((line) => (line.startsWith('plugin.iam.callbackAddress=') ? `plugin.iam.callbackAddress=${address}` : line)).join('\n'));
     assert.equal(buildConfig(entries).iam.callbackAddress, address);
   }
 });
 
 test('callback port outside 0 or 1024-65535 is refused', () => {
   for (const port of ['1023', '65536']) {
-    const entries = parseEnvConfig(ENV.map((line) => (line.startsWith('HELUO_IAM_CALLBACK_PORT=') ? `HELUO_IAM_CALLBACK_PORT=${port}` : line)).join('\n'));
+    const entries = parseEnvConfig(ENV.map((line) => (line.startsWith('plugin.iam.callbackPort=') ? `plugin.iam.callbackPort=${port}` : line)).join('\n'));
     expectCode(() => buildConfig(entries), 'CONFIG_INVALID');
   }
 });
@@ -495,13 +495,13 @@ test('callback port outside 0 or 1024-65535 is refused', () => {
 test('maker rejects representative configuration rejected by the IAM runtime', () => {
   const baseline = buildConfig(parseEnvConfig(ENV.join('\n'))).iam;
   const cases = [
-    ['HELUO_IAM_SCOPES', 'profile offline_access', 'scopes', ['profile', 'offline_access']],
-    ['HELUO_IAM_REDIRECT_PATH', '/api/forge-iam/test', 'redirectPath', '/api/forge-iam/test'],
-    ['HELUO_IAM_REDIRECT_PATH', '/', 'redirectPath', '/'],
-    ['HELUO_IAM_REDIRECT_PATH', '/callback/', 'redirectPath', '/callback/'],
-    ['HELUO_IAM_REDIRECT_PATH', '/callback?secret=example', 'redirectPath', '/callback?secret=example'],
-    ['HELUO_IAM_REDIRECT_PATH', '/x/../callback', 'redirectPath', '/x/../callback'],
-    ['HELUO_IAM_POST_LOGOUT_REDIRECT_URI', 'invalid-url', 'postLogoutRedirectUri', 'invalid-url'],
+    ['plugin.iam.scopes', 'profile offline_access', 'scopes', ['profile', 'offline_access']],
+    ['plugin.iam.redirectPath', '/api/forge-iam/test', 'redirectPath', '/api/forge-iam/test'],
+    ['plugin.iam.redirectPath', '/', 'redirectPath', '/'],
+    ['plugin.iam.redirectPath', '/callback/', 'redirectPath', '/callback/'],
+    ['plugin.iam.redirectPath', '/callback?secret=example', 'redirectPath', '/callback?secret=example'],
+    ['plugin.iam.redirectPath', '/x/../callback', 'redirectPath', '/x/../callback'],
+    ['plugin.iam.postLogoutRedirectUri', 'invalid-url', 'postLogoutRedirectUri', 'invalid-url'],
   ];
   for (const [envKey, input, field, runtimeValue] of cases) {
     const runtime = validateConfig({ ...baseline, [field]: runtimeValue });
@@ -510,7 +510,7 @@ test('maker rejects representative configuration rejected by the IAM runtime', (
     expectCode(() => buildConfig(parseEnvConfig([...lines, `${envKey}=${input}`].join('\n'))), 'CONFIG_INVALID');
   }
   for (const path of ['/iam/callback', '/valid-callback']) {
-    const built = buildConfig(parseEnvConfig([...ENV, `HELUO_IAM_REDIRECT_PATH=${path}`].join('\n')));
+    const built = buildConfig(parseEnvConfig([...ENV, `plugin.iam.redirectPath=${path}`].join('\n')));
     assert.equal(validateConfig(built.iam).issues, undefined);
   }
 });
@@ -577,11 +577,13 @@ test('maker refuses an existing non-empty output', (t) => {
 });
 
 for (const [label, lines, code] of [
-  ['an exported assignment', ['export HELUO_IAM_ISSUER=https://iam.corp.example'], 'CONFIG_INVALID'],
-  ['a duplicate key', [...ENV, 'HELUO_IAM_ISSUER=https://other.corp.example'], 'CONFIG_INVALID'],
-  ['an unknown key', [...ENV, 'HELUO_IAM_UNKNOWN=1'], 'CONFIG_UNKNOWN_KEY'],
-  ['a secret value', [...ENV, 'HELUO_IAM_CLIENT_SECRET=super-secret-value'], 'BUNDLE_SECRET_EMBED_UNSUPPORTED'],
-  ['a command substitution', ['HELUO_IAM_ISSUER=$(cat /etc/hostname)'], 'CONFIG_INVALID'],
+  ['an exported assignment', ['export plugin.iam.issuer=https://iam.corp.example'], 'CONFIG_INVALID'],
+  ['a duplicate key', [...ENV, 'plugin.iam.issuer=https://other.corp.example'], 'CONFIG_INVALID'],
+  ['an unknown key', [...ENV, 'plugin.iam.unknown=1'], 'CONFIG_UNKNOWN_KEY'],
+  // A key has one name, its path: the spelling of the environment variables of the per-key Secrets is not one.
+  ['a key spelled as an environment variable', [...ENV, 'HELUO_IAM_CLIENT_ID=1'], 'CONFIG_INVALID'],
+  ['a secret value', [...ENV, 'plugin.iam.secrets.clientSecret=super-secret-value'], 'BUNDLE_SECRET_EMBED_UNSUPPORTED'],
+  ['a command substitution', ['plugin.iam.issuer=$(cat /etc/hostname)'], 'CONFIG_INVALID'],
 ]) {
   test(`config parser refuses ${label}`, (t) => {
     const root = temp(t);
@@ -617,9 +619,9 @@ test('the maker accepts only immutable snapshots issued by configuration validat
   writeFileSync(publicPath, bytes);
   const configPath = writeConfig(root, [
     ...ENV,
-    'HELUO_IAM_MANAGED_MODELS_BASE_URL=https://gateway.corp.example/v1',
-    'HELUO_IAM_DEFAULT_PROVIDER=route-1',
-    'HELUO_GITEE_AUTH_ENV=FORGE_GITEE_TOKEN',
+    'plugin.iam.managedModels.baseURL=https://gateway.corp.example/v1',
+    'plugin.iam.defaultProvider=route-1',
+    'plugin.gitee.authEnv=FORGE_GITEE_TOKEN',
   ]);
   const config = buildConfig(parseEnvConfig(readFileSync(configPath, 'utf8')));
   const unvalidated = { ...config, iam: { ...config.iam, allowInsecureClientAuthHttp: true } };
@@ -642,9 +644,9 @@ test('a confidential private bundle carries only the declared IAM method and ref
   writeFileSync(publicPath, publicTarball());
   const configPath = writeConfig(root, [
     ...WITHOUT_MODE(ENV),
-    'HELUO_IAM_AUTH_MODE=confidential',
-    'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
-    'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
+    'plugin.iam.authMode=confidential',
+    'plugin.iam.clientAuthMethod=client_secret_post',
+    'plugin.iam.clientSecretRef=enterprise-oidc',
   ]);
   const result = makePrivateBundle({
     publicPath,
@@ -668,36 +670,36 @@ test('a confidential private bundle carries only the declared IAM method and ref
 });
 
 test('a confidential configuration requires an explicit supported method and record selector', () => {
-  const mode = [...WITHOUT_MODE(ENV), 'HELUO_IAM_AUTH_MODE=confidential'];
-  const method = 'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_basic';
-  const ref = 'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc';
-  for (const additions of [[method], [ref], [method, 'HELUO_IAM_CLIENT_SECRET_REF=file:iam-secret']]) {
+  const mode = [...WITHOUT_MODE(ENV), 'plugin.iam.authMode=confidential'];
+  const method = 'plugin.iam.clientAuthMethod=client_secret_basic';
+  const ref = 'plugin.iam.clientSecretRef=enterprise-oidc';
+  for (const additions of [[method], [ref], [method, 'plugin.iam.clientSecretRef=file:iam-secret']]) {
     expectCode(() => buildConfig(parseEnvConfig([...mode, ...additions].join('\n'))), 'CONFIG_INVALID');
   }
   for (const value of ['', '"   "']) {
-    const input = [...mode, method, `HELUO_IAM_CLIENT_SECRET_REF=${value}`];
+    const input = [...mode, method, `plugin.iam.clientSecretRef=${value}`];
     expectCode(() => buildConfig(parseEnvConfig(input.join('\n'))), 'CONFIG_INVALID');
   }
 });
 
 test('enterprise HTTP endpoints require an explicit insecure opt-in', () => {
   const entries = (extra = []) => parseEnvConfig([
-    'HELUO_IAM_AUTH_MODE=public',
-    'HELUO_IAM_DISCOVERY_URL=http://iam.corp.example/esc-sso/oidc/.well-known/openid-configuration',
-    'HELUO_IAM_CLIENT_ID=DSH',
-    'HELUO_IAM_SCOPES=openid profile offline_access',
-    'HELUO_IAM_CALLBACK_PORT=17321',
-    'HELUO_IAM_CALLBACK_ADDRESS=127.0.0.1',
-    'HELUO_IAM_MANAGED_MODELS_BASE_URL=http://gateway.corp.example:9080/aig-coding/v1',
-    'HELUO_IAM_DEFAULT_PROVIDER=zy-coding',
+    'plugin.iam.authMode=public',
+    'plugin.iam.discoveryUrl=http://iam.corp.example/esc-sso/oidc/.well-known/openid-configuration',
+    'plugin.iam.clientId=DSH',
+    'plugin.iam.scopes=openid profile offline_access',
+    'plugin.iam.callbackPort=17321',
+    'plugin.iam.callbackAddress=127.0.0.1',
+    'plugin.iam.managedModels.baseURL=http://gateway.corp.example:9080/aig-coding/v1',
+    'plugin.iam.defaultProvider=zy-coding',
     ...NACOS_ENV,
     ...extra,
   ].join('\n'));
   assert.throws(
     () => buildConfig(entries()),
-    (error) => error.code === 'CONFIG_INVALID' && /HELUO_IAM_ALLOW_INSECURE_HTTP=true/u.test(error.message),
+    (error) => error.code === 'CONFIG_INVALID' && /plugin\.iam\.allowInsecureHttp=true/u.test(error.message),
   );
-  const config = buildConfig(entries(['HELUO_IAM_ALLOW_INSECURE_HTTP=true']));
+  const config = buildConfig(entries(['plugin.iam.allowInsecureHttp=true']));
   assert.equal(config.iam.discoveryUrl, 'http://iam.corp.example/esc-sso/oidc/.well-known/openid-configuration');
   assert.equal('issuer' in config.iam, false, 'discovery mode must not emit a pinned issuer');
   assert.equal(config.iam.managedModels.baseURL, 'http://gateway.corp.example:9080/aig-coding/v1');
@@ -712,12 +714,12 @@ test('retired accepted stream maker option cannot enter a private patch', () => 
   const built = buildPrivateTarball({ entries, version: '0.2.0', config: buildConfig(parseEnvConfig(ENV.join('\n'))), baseSha256: 'a'.repeat(64) });
   assert.doesNotMatch(built.patch, /retryAcceptedStream/u);
   for (const value of ['true', 'false']) {
-    expectCode(() => parseEnvConfig([...ENV, `HELUO_IAM_RETRY_ACCEPTED_STREAM=${value}`].join('\n')), 'CONFIG_UNKNOWN_KEY');
+    expectCode(() => parseEnvConfig([...ENV, `plugin.iam.retryAcceptedStream=${value}`].join('\n')), 'CONFIG_UNKNOWN_KEY');
   }
 });
 
 test('private patches carry enterprise stream recovery settings as numbers', () => {
-  const input = [...ENV, 'HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS=610000', 'HELUO_IAM_MODEL_STREAM_MAX_RETRIES=0'];
+  const input = [...ENV, 'plugin.iam.modelStreamIdleTimeoutMs=610000', 'plugin.iam.modelStreamMaxRetries=0'];
   const config = buildConfig(parseEnvConfig(input.join('\n')));
   const entries = readBundleEntries(publicTarball(), { withContent: true });
   const built = buildPrivateTarball({ entries, version: '0.2.0', config, baseSha256: 'a'.repeat(64) });
@@ -728,16 +730,16 @@ test('private patches carry enterprise stream recovery settings as numbers', () 
 
 test('confidential private patches carry the explicit HTTP opt-in for either Discovery protocol', () => {
   const env = [
-    ...WITHOUT_MODE(ENV).filter((line) => !line.startsWith('HELUO_IAM_ISSUER=')),
-    'HELUO_IAM_DISCOVERY_URL=https://iam.corp.example/.well-known/openid-configuration',
-    'HELUO_IAM_AUTH_MODE=confidential',
-    'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
-    'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
+    ...WITHOUT_MODE(ENV).filter((line) => !line.startsWith('plugin.iam.issuer=')),
+    'plugin.iam.discoveryUrl=https://iam.corp.example/.well-known/openid-configuration',
+    'plugin.iam.authMode=confidential',
+    'plugin.iam.clientAuthMethod=client_secret_post',
+    'plugin.iam.clientSecretRef=enterprise-oidc',
   ];
   const entries = readBundleEntries(publicTarball(), { withContent: true });
   const httpEnv = env.map((line) => line.replace('https://iam.corp.example/', 'http://iam.corp.example/'));
   for (const [endpoints, optIn] of [[env, undefined], [env, 'false'], [env, 'true'], [httpEnv, 'true']]) {
-    const input = optIn === undefined ? endpoints : [...endpoints, `HELUO_IAM_ALLOW_INSECURE_HTTP=${optIn}`];
+    const input = optIn === undefined ? endpoints : [...endpoints, `plugin.iam.allowInsecureHttp=${optIn}`];
     const config = buildConfig(parseEnvConfig(input.join('\n')));
     const { patch } = buildPrivateTarball({ entries, version: '0.2.0', config, baseSha256: 'a'.repeat(64) });
     assert.ok(patch.includes(`discoveryUrl: "${config.iam.discoveryUrl}"`));
@@ -749,18 +751,18 @@ test('confidential private patches carry the explicit HTTP opt-in for either Dis
 
 test('discovery is sufficient for login; an issuer without endpoints is incomplete', () => {
   const entries = parseEnvConfig([
-    'HELUO_IAM_AUTH_MODE=public',
-    'HELUO_IAM_ISSUER=https://iam.corp.example',
-    'HELUO_IAM_CLIENT_ID=test-client',
+    'plugin.iam.authMode=public',
+    'plugin.iam.issuer=https://iam.corp.example',
+    'plugin.iam.clientId=test-client',
   ].join('\n'));
   assert.throws(
     () => buildConfig(entries),
     (error) => error.code === 'CONFIG_INVALID' && /IAM login is incomplete/u.test(error.message),
   );
   const complete = parseEnvConfig([
-    'HELUO_IAM_AUTH_MODE=public',
-    'HELUO_IAM_DISCOVERY_URL=https://iam.corp.example/.well-known/openid-configuration',
-    'HELUO_IAM_CLIENT_ID=test-client',
+    'plugin.iam.authMode=public',
+    'plugin.iam.discoveryUrl=https://iam.corp.example/.well-known/openid-configuration',
+    'plugin.iam.clientId=test-client',
   ].join('\n'));
   const config = buildConfig(complete);
   assert.equal(config.iam.discoveryUrl, 'https://iam.corp.example/.well-known/openid-configuration');
@@ -780,7 +782,7 @@ test('the credentials row carries no adapter config: the platform store is the d
   assert.equal(/allowUnvettedPlatformAdapter|platformAdapter/u.test(built.patch), false, 'no adapter opt-in may leak into the bundle');
   // The retired key must fail loudly instead of silently changing nothing.
   assert.throws(
-    () => parseEnvConfig([...ENV, 'HELUO_KEYCHAIN_ALLOW_UNVETTED_ADAPTER=true'].join('\n')),
+    () => parseEnvConfig([...ENV, 'plugin.iam.keychain.allowUnvettedAdapter=true'].join('\n')),
     (error) => error.code === 'CONFIG_UNKNOWN_KEY',
   );
 });
@@ -990,7 +992,7 @@ test('layer-aware gate: a two-layer bundle is neutral and gets its config inject
 test('universal base tarball succeeds with IAM-only config and refuses Gitee config mismatch', () => {
   const baseOnlyPatch = layeredPatchText().base;
   const universalBytes = publicTarball({ patches: { 'cordis.patch.yml': baseOnlyPatch } });
-  const iamOnlyEnv = ENV.filter((line) => !line.startsWith('HELUO_GITEE_'));
+  const iamOnlyEnv = ENV.filter((line) => !line.startsWith('plugin.gitee.'));
   const iamOnly = buildConfig(parseEnvConfig(iamOnlyEnv.join('\n')));
   const built = buildPrivateTarball({
     entries: readBundleEntries(universalBytes, { withContent: true }),
@@ -1015,14 +1017,14 @@ test('客户端密钥：默认拒绝，显式允许时只作为交付侧材料�
   const secretFile = join(root, 'client-secret.txt');
   writeFileSync(secretFile, 'file-secret-value\n');
   const base = [
-    'HELUO_IAM_AUTH_MODE=confidential',
-    'HELUO_IAM_DISCOVERY_URL=https://iam.corp.example/.well-known/openid-configuration',
-    'HELUO_IAM_CLIENT_ID=test-client',
-    'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
-    'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
-    'HELUO_IAM_SCOPES=openid profile',
+    'plugin.iam.authMode=confidential',
+    'plugin.iam.discoveryUrl=https://iam.corp.example/.well-known/openid-configuration',
+    'plugin.iam.clientId=test-client',
+    'plugin.iam.clientAuthMethod=client_secret_post',
+    'plugin.iam.clientSecretRef=enterprise-oidc',
+    'plugin.iam.scopes=openid profile',
   ];
-  const inline = [...base, 'HELUO_IAM_CLIENT_SECRET=corp-secret-value', ''].join('\n');
+  const inline = [...base, 'plugin.iam.secrets.clientSecret=corp-secret-value', ''].join('\n');
   assert.throws(
     () => parseEnvConfig(inline),
     (error) => error instanceof PrivateBundleError && error.code === 'BUNDLE_SECRET_EMBED_UNSUPPORTED',
@@ -1036,11 +1038,11 @@ test('客户端密钥：默认拒绝，显式允许时只作为交付侧材料�
   assert.equal(config.keys.some((key) => /clientSecret$/u.test(key)), false, '配置键清单会被打印，不能含密钥');
   assert.equal(config.keys.includes('iam.clientSecretRef'), true);
 
-  const fromFile = buildConfig(parseEnvConfig([...base, `HELUO_IAM_CLIENT_SECRET_FILE=${secretFile}`, ''].join('\n'), { allowSecret: true }));
+  const fromFile = buildConfig(parseEnvConfig([...base, `plugin.iam.secrets.clientSecretFile=${secretFile}`, ''].join('\n'), { allowSecret: true }));
   assert.equal(fromFile.secret.clientSecret, 'file-secret-value', '文件形式读到内容并去掉行尾换行');
 
   assert.throws(
-    () => buildConfig(parseEnvConfig([...base, 'HELUO_IAM_CLIENT_SECRET=a', `HELUO_IAM_CLIENT_SECRET_FILE=${secretFile}`, ''].join('\n'), { allowSecret: true })),
+    () => buildConfig(parseEnvConfig([...base, 'plugin.iam.secrets.clientSecret=a', `plugin.iam.secrets.clientSecretFile=${secretFile}`, ''].join('\n'), { allowSecret: true })),
     (error) => error instanceof PrivateBundleError && error.code === 'CONFIG_INVALID' && /set only one of/u.test(error.message),
     '两个密钥键同时出现时整体拒绝',
   );
@@ -1048,11 +1050,11 @@ test('客户端密钥：默认拒绝，显式允许时只作为交付侧材料�
 
 test('客户端密钥只允许与 confidential 搭配', () => {
   const text = [
-    'HELUO_IAM_AUTH_MODE=public',
-    'HELUO_IAM_DISCOVERY_URL=https://iam.corp.example/.well-known/openid-configuration',
-    'HELUO_IAM_CLIENT_ID=test-client',
-    'HELUO_IAM_SCOPES=openid profile',
-    'HELUO_IAM_CLIENT_SECRET=corp-secret-value',
+    'plugin.iam.authMode=public',
+    'plugin.iam.discoveryUrl=https://iam.corp.example/.well-known/openid-configuration',
+    'plugin.iam.clientId=test-client',
+    'plugin.iam.scopes=openid profile',
+    'plugin.iam.secrets.clientSecret=corp-secret-value',
     '',
   ].join('\n');
   assert.throws(
@@ -1062,13 +1064,13 @@ test('客户端密钥只允许与 confidential 搭配', () => {
 });
 
 test('profile fields map claim names into the iam config', () => {
-  const entries = parseEnvConfig([...ENV, 'HELUO_IAM_PROFILE_FIELDS=workNo=work_no,name=pinyin,email=mail'].join('\n'));
+  const entries = parseEnvConfig([...ENV, 'plugin.iam.profileFields=workNo=work_no,name=pinyin,email=mail'].join('\n'));
   assert.deepEqual(buildConfig(entries).iam.profileFields, { workNo: 'work_no', name: 'pinyin', email: 'mail' });
 });
 
 test('profile fields refuse unknown keys, missing pairs and non-token claims', () => {
   for (const value of ['dept=department', 'workNo', 'workNo=work no', 'name=pinyin=extra', '=work_no']) {
-    const entries = parseEnvConfig([...ENV, `HELUO_IAM_PROFILE_FIELDS=${value}`].join('\n'));
+    const entries = parseEnvConfig([...ENV, `plugin.iam.profileFields=${value}`].join('\n'));
     expectCode(() => buildConfig(entries), 'CONFIG_INVALID');
   }
 });
@@ -1077,13 +1079,13 @@ test('a repeated profile key is refused instead of shipping an empty mapping', (
   // Dropping the mapping would leave the account panel blank with a green build,
   // which is exactly what this key is meant to prevent.
   for (const value of ['workNo=work_no,workNo=pinyin', 'name=pinyin,workNo=work_no,name=work_no', 'email=mail,email=email']) {
-    const entries = parseEnvConfig([...ENV, `HELUO_IAM_PROFILE_FIELDS=${value}`].join('\n'));
+    const entries = parseEnvConfig([...ENV, `plugin.iam.profileFields=${value}`].join('\n'));
     expectCode(() => buildConfig(entries), 'CONFIG_INVALID');
   }
 });
 
 test('the shipped profile mapping passes the plugin schema', () => {
-  const entries = parseEnvConfig([...ENV, 'HELUO_IAM_PROFILE_FIELDS=name=pinyin,workNo=work_no,email=mail'].join('\n'));
+  const entries = parseEnvConfig([...ENV, 'plugin.iam.profileFields=name=pinyin,workNo=work_no,email=mail'].join('\n'));
   const { iam } = buildConfig(entries);
   const result = validateConfig({ ...iam });
   assert.equal('issues' in result, false, JSON.stringify(result.issues ?? []));
@@ -1096,10 +1098,10 @@ test('private metadata distinguishes Nacos and IAM client secrets in every combi
       const config = buildConfig(parseEnvConfig([
         ...WITHOUT_MODE(IAM_ENV),
         ...(withNacos ? NACOS_ENV : []),
-        'HELUO_IAM_AUTH_MODE=confidential',
-        'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
-        'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
-        ...(withClientSecret ? ['HELUO_IAM_CLIENT_SECRET=synthetic-client-secret'] : []),
+        'plugin.iam.authMode=confidential',
+        'plugin.iam.clientAuthMethod=client_secret_post',
+        'plugin.iam.clientSecretRef=enterprise-oidc',
+        ...(withClientSecret ? ['plugin.iam.secrets.clientSecret=synthetic-client-secret'] : []),
       ].join('\n'), { allowSecret: true }));
       const bytes = publicTarball({ patch: patchText({ skills: withNacos }) });
       const built = buildPrivateTarball({ entries: readBundleEntries(bytes, { withContent: true }),

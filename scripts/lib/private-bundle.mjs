@@ -24,14 +24,14 @@ import { isConfigured, validateConfig } from '../../packages/forge-core-iam/src/
 import { validateGiteeConfig } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
-import { NACOS_ENV_MAP, parseNacosConfig, checkNacosRelease, assertNacosReleaseConfig as assertNacosConfig } from './nacos-release.mjs';
+import { NACOS_KEYS, parseNacosConfig, checkNacosRelease, assertNacosReleaseConfig as assertNacosConfig } from './nacos-release.mjs';
 import {
-  DELIVERED_SECRET_KEYS,
-  DESKTOP_RELEASE_KEYS,
-  GITEE_DECLARATIONS,
-  IAM_DECLARATIONS,
-  NETWORK_ZONE_CONFIG_KEYS,
-  XIAOYUAN_CONFIG_KEYS,
+  FILE_RELEASE_KEYS,
+  GITEE_ENTRIES,
+  GITEE_PATHS,
+  IAM_ENTRIES,
+  IAM_PATHS,
+  SECRET_RELEASE_PATHS,
 } from './release-config.mjs';
 import { readBundleEntries } from './bundle-archive.mjs';
 import { createBundleManifest, serializeBundleManifest, serializeSha256Sums } from './bundle-manifest.mjs';
@@ -57,7 +57,7 @@ export const RELEASE_SUPPORT_FILES = Object.freeze([
   ...GITEE_VALIDATOR_MODULES.map((name) => `packages/forge-plugin-gitee/src/${name}`),
   'services/forge-desktop/enterprise-config.mjs',
 ]);
-export { NACOS_ENV_MAP, NACOS_RUNTIME_FILE } from './nacos-release.mjs';
+export { NACOS_KEYS, NACOS_RUNTIME_FILE } from './nacos-release.mjs';
 
 export class PrivateBundleError extends Error {
   constructor(code, message, details = undefined) {
@@ -72,37 +72,22 @@ const fail = (code, message, details) => {
   throw new PrivateBundleError(code, message, details);
 };
 
-const fieldMapOf = (declarations) => Object.freeze(Object.fromEntries(
-  Object.entries(declarations).filter(([, entry]) => entry.field !== undefined).map(([key, entry]) => [key, entry.field]),
-));
+/** The document paths of the IAM and the Gitee keys, by the name each has in its section. */
+const IAM = IAM_PATHS;
+const GITEE = GITEE_PATHS;
 
 /**
- * Enterprise `.env` keys -> IAM patch config keys, derived from the release
- * configuration declaration (`services/forge-desktop/enterprise-config.mjs`).
+ * The keys of a `KEY=VALUE` file are the paths of the release configuration
+ * (`services/forge-desktop/enterprise-config.mjs`): a file is the document written flat.
  *
- * The table is the schema: an unknown `HELUO_` key is an error, not something
- * silently ignored, because a typo would otherwise ship a bundle that looks
- * configured but runs with public-auth defaults.
+ * The declaration is the schema: an unknown key is an error, not something silently
+ * ignored, because a typo would otherwise ship a bundle that looks configured but
+ * runs with public-auth defaults.
  */
-export const IAM_ENV_MAP = fieldMapOf(IAM_DECLARATIONS);
-
-export const GITEE_ENV_MAP = fieldMapOf(GITEE_DECLARATIONS);
-
-/** Secret-bearing names are recognized so the maker can refuse them explicitly. */
-export const SECRET_ENV_KEYS = Object.freeze(Object.keys(IAM_DECLARATIONS).filter((key) => IAM_DECLARATIONS[key].sensitivity === 'secret'));
-
-const ALL_KEYS = new Set([
-  ...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS,
-  // Read from the same configuration file by the employee build: for the package's unified
-  // configuration file, its secrets manifest, and the extensions it carries.
-  ...DESKTOP_RELEASE_KEYS, ...NETWORK_ZONE_CONFIG_KEYS, ...XIAOYUAN_CONFIG_KEYS, ...DELIVERED_SECRET_KEYS,
-]);
-// A key the file parser accepts but this maker writes nowhere belongs to another build step.
-const MAKER_KEYS = new Set([...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS]);
-const INTEGER_KEYS = new Set(
-  [IAM_DECLARATIONS, GITEE_DECLARATIONS].flatMap((declarations) => Object.keys(declarations).filter((key) => declarations[key].kind === 'integer')),
-);
-const BOOLEAN_KEYS = new Set(Object.keys(IAM_DECLARATIONS).filter((key) => IAM_DECLARATIONS[key].kind === 'boolean'));
+const FILE_KEYS = new Set(FILE_RELEASE_KEYS);
+// A key of the file this maker writes nowhere belongs to another build step: it writes
+// IAM, Gitee and Nacos, the client secret included.
+const MAKER_KEYS = new Set([...Object.keys(IAM_ENTRIES), ...Object.keys(GITEE_ENTRIES), ...Object.keys(NACOS_KEYS)]);
 const PROFILE_FIELD_KEYS = new Set(['workNo', 'name', 'email']);
 const validatedConfigs = new WeakSet();
 // Mirror the plugin's callbackAddress enum. `auto` tries 127.0.0.1 first and
@@ -127,6 +112,7 @@ export function isLoginConfigured(iam) {
 
 /**
  * Parse one `.env` file strictly. No `export`, no escapes, no continuation lines.
+ * Each key is the path of its value in the release configuration document.
  *
  * Secret-bearing keys stay refused by default. `allowSecret` is the explicit,
  * per-run opt-in of the unified employee build that carries one client secret
@@ -148,7 +134,10 @@ export function parseEnvConfig(text, { allowSecret = false } = {}) {
     if (equals <= 0) fail('CONFIG_INVALID', `.env line ${index + 1}: expected KEY=VALUE`);
     const key = trimmed.slice(0, equals).trim();
     let value = trimmed.slice(equals + 1).trim();
-    if (!/^[A-Z][A-Z0-9_]*$/u.test(key)) fail('CONFIG_INVALID', `.env line ${index + 1}: invalid key name`);
+    // The part, the section, and the path of the value in it: `plugin.iam.clientId`.
+    if (!/^[a-z]+(?:-[a-z0-9]+)*(?:\.[A-Za-z0-9_-]+)+$/u.test(key)) {
+      fail('CONFIG_INVALID', `.env line ${index + 1}: a key is the path of its value in the release configuration, as plugin.iam.clientId`);
+    }
     if (seen.has(key)) fail('CONFIG_INVALID', `.env line ${index + 1}: duplicate key "${key}"`);
     seen.add(key);
     if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
@@ -162,10 +151,10 @@ export function parseEnvConfig(text, { allowSecret = false } = {}) {
   }
   if (entries.length === 0) fail('CONFIG_EMPTY', 'configuration contains no KEY=VALUE entries');
   for (const entry of entries) {
-    if (!ALL_KEYS.has(entry.key)) {
+    if (!FILE_KEYS.has(entry.key)) {
       fail('CONFIG_UNKNOWN_KEY', `.env line ${entry.line}: unknown key "${entry.key}" (refusing to guess where it belongs)`);
     }
-    if (SECRET_ENV_KEYS.includes(entry.key) && !allowSecret) {
+    if (SECRET_RELEASE_PATHS.includes(entry.key) && !allowSecret) {
       fail(
         'BUNDLE_SECRET_EMBED_UNSUPPORTED',
         `${entry.key} is read only by the employee package build, which opts into embedding it. Without it, provision the client's secret separately in the target credential store.`,
@@ -173,6 +162,11 @@ export function parseEnvConfig(text, { allowSecret = false } = {}) {
     }
   }
   return entries;
+}
+
+/** The record of release keys that parsed entries hold: each value under its path. */
+export function recordOf(entries) {
+  return Object.fromEntries(entries.map(({ key, value }) => [key, value]));
 }
 
 function isHttpUrl(value, { allowInsecureHttp = false } = {}) {
@@ -193,65 +187,82 @@ function isHttpUrl(value, { allowInsecureHttp = false } = {}) {
  * shape the plugin rejects must never reach a private bundle.
  */
 function redirectPathProblem(value) {
-  if (typeof value !== 'string' || !value.startsWith('/')) return 'HELUO_IAM_REDIRECT_PATH must start with /';
+  const path = IAM.redirectPath;
+  if (typeof value !== 'string' || !value.startsWith('/')) return `${path} must start with /`;
   let parsed;
   try {
     parsed = new URL(value, 'https://callback.invalid');
   } catch {
-    return 'HELUO_IAM_REDIRECT_PATH must be an absolute path without query or fragment';
+    return `${path} must be an absolute path without query or fragment`;
   }
   if (parsed.pathname !== value || parsed.search !== '' || parsed.hash !== '') {
-    return 'HELUO_IAM_REDIRECT_PATH must be an absolute path without query or fragment';
+    return `${path} must be an absolute path without query or fragment`;
   }
-  if (value !== '/' && value.endsWith('/')) return 'HELUO_IAM_REDIRECT_PATH must not end with /';
-  if (value === '/') return 'HELUO_IAM_REDIRECT_PATH must not be the site root';
-  if (value === '/api/forge-iam' || value.startsWith('/api/forge-iam/')) return 'HELUO_IAM_REDIRECT_PATH must not overlap /api/forge-iam';
+  if (value !== '/' && value.endsWith('/')) return `${path} must not end with /`;
+  if (value === '/') return `${path} must not be the site root`;
+  if (value === '/api/forge-iam' || value.startsWith('/api/forge-iam/')) return `${path} must not overlap /api/forge-iam`;
   return null;
 }
 
 /**
- * Convert parsed entries into plugin config objects, applying the same
- * constraints the plugins apply at load time. The maker validates *before*
- * writing, so an invalid private bundle never reaches a delivery directory.
+ * Put a value at a dotted path of a configuration object, the groups along it made as needed.
  */
-export function buildConfig(entries) {
-  const byKey = new Map(entries.map((entry) => [entry.key, entry.value]));
-  const allowInsecureHttp = byKey.get('HELUO_IAM_ALLOW_INSECURE_HTTP') === 'true';
+function putAt(target, path, value) {
+  const steps = path.split('.');
+  let at = target;
+  for (const step of steps.slice(0, -1)) at = at[step] ??= {};
+  at[steps.at(-1)] = value;
+}
+const put = (target, path, value) => {
+  if (value !== undefined && value !== '') putAt(target, path, value);
+};
+
+/**
+ * Judge a record of release keys and turn it into plugin config objects, applying the
+ * same constraints the plugins apply at load time. The maker validates *before*
+ * writing, so an invalid private bundle never reaches a delivery directory. Each key
+ * is read under its path and lands in the configuration field of the same name, so a
+ * refusal names the path and never the value.
+ *
+ * @param {Record<string, string>|Array<{key: string, value: string}>} source the release keys
+ *   that were set, each under its path, as a record or as parsed entries
+ */
+export function buildConfig(source) {
+  const record = Array.isArray(source) ? recordOf(source) : source;
+  const allowInsecureHttp = record[IAM.allowInsecureHttp] === 'true';
   // The client secret never joins `iam`, so it cannot reach the patch layer: the
   // Host plugin refuses an inline secret. It is carried beside the configuration
   // and only the installer writes it into the target credential store.
-  const secretKeys = entries.filter((entry) => SECRET_ENV_KEYS.includes(entry.key));
+  const secretKeys = SECRET_RELEASE_PATHS.filter((path) => record[path] !== undefined);
   let clientSecret;
   const iam = {};
   const gitee = {};
   const nacos = {};
   const problems = [];
-  const put = (target, key, value) => {
-    if (value !== undefined && value !== '') target[key] = value;
-  };
-  for (const [envKey, field] of Object.entries(IAM_ENV_MAP)) {
-    const raw = byKey.get(envKey);
+  for (const { path, sectionPath, kind, sensitivity } of Object.values(IAM_ENTRIES)) {
+    if (sensitivity === 'secret') continue;
+    const raw = record[path];
     if (raw === undefined) continue;
-    if (INTEGER_KEYS.has(envKey)) {
-      if (!/^\d+$/u.test(raw)) problems.push(`${envKey} must be a non-negative integer`);
-      else put(iam, field, Number(raw));
+    if (kind === 'integer') {
+      if (!/^\d+$/u.test(raw)) problems.push(`${path} must be a non-negative integer`);
+      else put(iam, sectionPath, Number(raw));
       continue;
     }
-    if (BOOLEAN_KEYS.has(envKey)) {
-      if (raw !== 'true' && raw !== 'false') problems.push(`${envKey} must be true or false`);
-      else put(iam, field, raw === 'true');
+    if (kind === 'boolean') {
+      if (raw !== 'true' && raw !== 'false') problems.push(`${path} must be true or false`);
+      else put(iam, sectionPath, raw === 'true');
       continue;
     }
-    if (envKey === 'HELUO_IAM_SCOPES') {
+    if (path === IAM.scopes) {
       const scopes = raw.split(/[,\s]+/u).filter(Boolean);
       // The plugin refuses a scope list without `openid` (the flow verifies an
       // ID token), so shipping one would make the IAM capability fail to load.
-      if (scopes.length === 0) problems.push('HELUO_IAM_SCOPES must list at least one scope');
-      else if (!scopes.includes('openid')) problems.push('HELUO_IAM_SCOPES must include openid');
-      else put(iam, field, scopes);
+      if (scopes.length === 0) problems.push(`${path} must list at least one scope`);
+      else if (!scopes.includes('openid')) problems.push(`${path} must include openid`);
+      else put(iam, sectionPath, scopes);
       continue;
     }
-    if (envKey === 'HELUO_IAM_PROFILE_FIELDS') {
+    if (path === IAM.profileFields) {
       // `workNo=work_no,name=pinyin,email=mail`. Claim names are tokens, and only
       // known profile keys are accepted, so a typo fails the build instead of
       // silently showing nothing on the account panel. A repeated key is also a
@@ -262,103 +273,102 @@ export function buildConfig(entries) {
       for (const pair of pairs) {
         const at = pair.indexOf('=');
         if (at <= 0 || at === pair.length - 1) {
-          problems.push('HELUO_IAM_PROFILE_FIELDS must use key=claim pairs (workNo=...,name=...,email=...)');
+          problems.push(`${path} must use key=claim pairs (workNo=...,name=...,email=...)`);
           break;
         }
         const key = pair.slice(0, at);
         const claim = pair.slice(at + 1);
         if (!PROFILE_FIELD_KEYS.has(key)) {
-          problems.push(`HELUO_IAM_PROFILE_FIELDS key ${key} must be workNo, name or email`);
+          problems.push(`${path} key ${key} must be workNo, name or email`);
           break;
         }
         if (Object.hasOwn(mapping, key)) {
-          problems.push(`HELUO_IAM_PROFILE_FIELDS lists ${key} more than once`);
+          problems.push(`${path} lists ${key} more than once`);
           break;
         }
         if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u.test(claim)) {
-          problems.push(`HELUO_IAM_PROFILE_FIELDS claim ${claim} must be a claim-name token`);
+          problems.push(`${path} claim ${claim} must be a claim-name token`);
           break;
         }
         mapping[key] = claim;
       }
-      if (pairs.length === 0) problems.push('HELUO_IAM_PROFILE_FIELDS must map at least one key');
-      else if (Object.keys(mapping).length === pairs.length) put(iam, field, mapping);
+      if (pairs.length === 0) problems.push(`${path} must map at least one key`);
+      else if (Object.keys(mapping).length === pairs.length) put(iam, sectionPath, mapping);
       continue;
     }
-
-    if (envKey === 'HELUO_IAM_MANAGED_MODELS_BASE_URL') {
-      if (!isHttpUrl(raw, { allowInsecureHttp })) problems.push(`${envKey} must be an https URL, or http with HELUO_IAM_ALLOW_INSECURE_HTTP=true`);
-      else iam.managedModels = { baseURL: raw.replace(/\/+$/u, '') };
+    if (path === IAM['managedModels.baseURL']) {
+      if (!isHttpUrl(raw, { allowInsecureHttp })) problems.push(`${path} must be an https URL, or http with ${IAM.allowInsecureHttp}=true`);
+      else put(iam, sectionPath, raw.replace(/\/+$/u, ''));
       continue;
     }
-    put(iam, field, raw);
+    put(iam, sectionPath, raw);
   }
   // The Gitee plugin's own validator decides: a value it refuses at load time is
-  // refused here, under the key's name, with the plugin's reason. The maker bakes
+  // refused here, under its path, with the plugin's reason. The maker bakes
   // these values into `cordis.patch.yml`, and it used to keep a mirror of the
   // rules that could disagree with the plugin.
   const giteeCandidate = {};
-  for (const [envKey, field] of Object.entries(GITEE_ENV_MAP)) {
-    const raw = byKey.get(envKey);
+  for (const { path, sectionPath, kind } of Object.values(GITEE_ENTRIES)) {
+    const raw = record[path];
     if (raw === undefined) continue;
-    giteeCandidate[field] = GITEE_DECLARATIONS[envKey].kind === 'list' ? raw.split(/[,\s]+/u).filter(Boolean) : raw;
+    giteeCandidate[sectionPath] = kind === 'list' ? raw.split(/[,\s]+/u).filter(Boolean) : raw;
   }
   const verifiedGitee = validateGiteeConfig(giteeCandidate);
   if (verifiedGitee.issues) {
     for (const { message, path } of verifiedGitee.issues) {
-      const envKey = Object.keys(GITEE_ENV_MAP).find((key) => GITEE_ENV_MAP[key] === path?.[0]);
-      problems.push(`${envKey ?? 'HELUO_GITEE configuration'} is rejected by the Gitee plugin: ${message}`);
+      const at = GITEE[path?.[0]] ?? 'plugin.gitee configuration';
+      problems.push(`${at} is rejected by the Gitee plugin: ${message}`);
     }
   } else {
     Object.assign(gitee, verifiedGitee.value);
   }
 
-  Object.assign(nacos, parseNacosConfig(byKey, problems));
+  Object.assign(nacos, parseNacosConfig(record, problems));
   if (secretKeys.length > 1) {
-    problems.push('set only one of HELUO_IAM_CLIENT_SECRET and HELUO_IAM_CLIENT_SECRET_FILE');
+    problems.push(`set only one of ${SECRET_RELEASE_PATHS.join(' and ')}`);
   } else if (secretKeys.length === 1) {
-    const [entry] = secretKeys;
-    let value = entry.value;
-    if (entry.key === 'HELUO_IAM_CLIENT_SECRET_FILE') {
-      const path = resolve(value);
+    const path = secretKeys[0];
+    let value = record[path];
+    if (path === IAM['secrets.clientSecretFile']) {
+      const file = resolve(value);
       try {
-        value = readFileSync(path, 'utf8').replace(/\r?\n$/u, '');
+        value = readFileSync(file, 'utf8').replace(/\r?\n$/u, '');
       } catch {
-        problems.push('HELUO_IAM_CLIENT_SECRET_FILE must point at a readable file');
+        problems.push(`${path} must point at a readable file`);
         value = '';
       }
     }
-    if (value === '') problems.push(`${entry.key} must contain the client secret`);
-    else if (value.includes('\0')) problems.push(`${entry.key} must not contain a NUL byte`);
+    if (value === '') problems.push(`${path} must contain the client secret`);
+    else if (value.includes('\0')) problems.push(`${path} must not contain a NUL byte`);
     else clientSecret = value;
   }
 
   // No default on purpose: a missing mode used to build a public-auth bundle in silence.
   const mode = iam.authMode;
-  if (mode === undefined) problems.push('HELUO_IAM_AUTH_MODE is required: public or confidential');
-  else if (!['public', 'confidential'].includes(mode)) problems.push('HELUO_IAM_AUTH_MODE must be public or confidential');
+  if (mode === undefined) problems.push(`${IAM.authMode} is required: public or confidential`);
+  else if (!['public', 'confidential'].includes(mode)) problems.push(`${IAM.authMode} must be public or confidential`);
   // A public deployment now states its mode explicitly. The patch carries no
   // authMode line for it, exactly as before the key became required: public is
   // the plugin's own default.
   if (mode === 'public') delete iam.authMode;
   if (mode === 'public') {
-    if (iam.clientAuthMethod !== undefined && iam.clientAuthMethod !== 'none') problems.push('public authentication only permits clientAuthMethod=none');
-    if (iam.clientSecretRef !== undefined) problems.push('public authentication must not contain HELUO_IAM_CLIENT_SECRET_REF');
+    if (iam.clientAuthMethod !== undefined && iam.clientAuthMethod !== 'none') problems.push(`public authentication only permits ${IAM.clientAuthMethod}=none`);
+    if (iam.clientSecretRef !== undefined) problems.push(`public authentication must not contain ${IAM.clientSecretRef}`);
   } else if (mode === 'confidential') {
-    if (!['client_secret_basic', 'client_secret_post'].includes(iam.clientAuthMethod)) problems.push('confidential authentication requires HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_basic|client_secret_post');
-    if (iam.clientSecretRef === undefined) problems.push('confidential authentication requires HELUO_IAM_CLIENT_SECRET_REF');
+    if (!['client_secret_basic', 'client_secret_post'].includes(iam.clientAuthMethod)) problems.push(`confidential authentication requires ${IAM.clientAuthMethod}=client_secret_basic|client_secret_post`);
+    if (iam.clientSecretRef === undefined) problems.push(`confidential authentication requires ${IAM.clientSecretRef}`);
   }
   if (clientSecret !== undefined && mode !== 'confidential') {
-    problems.push('HELUO_IAM_CLIENT_SECRET(_FILE) is only valid with HELUO_IAM_AUTH_MODE=confidential');
+    problems.push(`${secretKeys[0]} is only valid with ${IAM.authMode}=confidential`);
   }
   for (const field of ['issuer', 'discoveryUrl', 'authorizationEndpoint', 'tokenEndpoint', 'jwksUri', 'revocationEndpoint', 'endSessionEndpoint', 'userInfoEndpoint', 'gatewayConsoleUrl']) {
     const value = iam[field];
     if (value === undefined) continue;
-    // The declaration names the key; deriving it from the field spelled userInfoEndpoint wrong.
-    const envKey = Object.keys(IAM_ENV_MAP).find((key) => IAM_ENV_MAP[key] === field);
-    if (!isHttpUrl(value, { allowInsecureHttp })) problems.push(`${envKey} must be an https URL (or http with HELUO_IAM_ALLOW_INSECURE_HTTP=true) without userinfo/query/hash`);
+    // The declaration names the path: deriving it from the field spelled userInfoEndpoint wrong.
+    const path = IAM[field];
+    if (!isHttpUrl(value, { allowInsecureHttp })) problems.push(`${path} must be an https URL (or http with ${IAM.allowInsecureHttp}=true) without userinfo/query/hash`);
   }
-  if (iam.gatewayResource !== undefined && (typeof iam.gatewayResource !== 'string' || iam.gatewayResource.trim() === '')) problems.push('HELUO_IAM_GATEWAY_RESOURCE must be a non-empty string');
+  if (iam.gatewayResource !== undefined && (typeof iam.gatewayResource !== 'string' || iam.gatewayResource.trim() === '')) problems.push(`${IAM.gatewayResource} must be a non-empty string`);
   if (iam.redirectPath !== undefined) {
     const problem = redirectPathProblem(iam.redirectPath);
     if (problem !== null) problems.push(problem);
@@ -367,47 +377,45 @@ export function buildConfig(entries) {
   // creates the contradiction that broke enterprise login. Explicit-endpoint
   // mode has no discovery document, so there the issuer stays mandatory.
   if (iam.issuer !== undefined && iam.discoveryUrl !== undefined) {
-    problems.push('HELUO_IAM_ISSUER must not be set together with HELUO_IAM_DISCOVERY_URL: the discovery document supplies the issuer, and a second pinned issuer breaks login when the values differ');
+    problems.push(`${IAM.issuer} must not be set together with ${IAM.discoveryUrl}: the discovery document supplies the issuer, and a second pinned issuer breaks login when the values differ`);
   }
   if (iam.discoveryUrl === undefined && (typeof iam.issuer !== 'string' || iam.issuer.trim() === '')) {
-    problems.push('HELUO_IAM_ISSUER is required when HELUO_IAM_DISCOVERY_URL is not set: explicit endpoints need the trusted issuer');
+    problems.push(`${IAM.issuer} is required when ${IAM.discoveryUrl} is not set: explicit endpoints need the trusted issuer`);
   }
   if (iam.callbackAddress !== undefined && !CALLBACK_ADDRESSES.has(iam.callbackAddress)) {
-    problems.push('HELUO_IAM_CALLBACK_ADDRESS must be auto, 127.0.0.1 or ::1 (localhost and [::1] are not accepted)');
+    problems.push(`${IAM.callbackAddress} must be auto, 127.0.0.1 or ::1 (localhost and [::1] are not accepted)`);
   }
   // 0 asks the plugin for an OS-assigned loopback port, which is the production
   // form: IAM registers the `http://127.0.0.1:` prefix and accepts any port. A
   // pinned port is only for an authorisation server that demands an exact
   // registered URI, so the maker must accept both and keep the plugin's floor.
   if (iam.callbackPort !== undefined && iam.callbackPort !== 0 && (iam.callbackPort < 1024 || iam.callbackPort > 65535)) {
-    problems.push('HELUO_IAM_CALLBACK_PORT must be 0 (OS-assigned) or between 1024 and 65535');
+    problems.push(`${IAM.callbackPort} must be 0 (OS-assigned) or between 1024 and 65535`);
   }
   if (iam.managedModels !== undefined && (typeof iam.defaultProvider !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(iam.defaultProvider))) {
-    problems.push('HELUO_IAM_DEFAULT_PROVIDER must be an exact route ID when managed models are configured');
+    problems.push(`${IAM.defaultProvider} must be an exact route ID when managed models are configured`);
   }
   // Run the actual IAM schema shipped with this toolchain; do not mirror its
   // evolving scopes, callback and managed-model constraints in a second schema.
-  // Report only known field names, never issue messages that may contain values.
+  // Report only known paths, never issue messages that may contain values.
   // A key declared as required has no default: a blank or missing value is refused
   // by name instead of producing a bundle that quietly runs without it.
-  for (const declarations of [IAM_DECLARATIONS, GITEE_DECLARATIONS]) {
-    for (const [key, entry] of Object.entries(declarations)) {
-      if (entry.required === true && byKey.get(key) === undefined) problems.push(`${key} is required`);
-    }
+  for (const { path, required } of [...Object.values(IAM_ENTRIES), ...Object.values(GITEE_ENTRIES)]) {
+    if (required === true && record[path] === undefined) problems.push(`${path} is required`);
   }
   const runtime = validateConfig(iam);
   if (runtime.issues) {
-    const fields = new Set(runtime.issues.map((item) => item.path?.[0]).filter((field) => Object.values(IAM_ENV_MAP).includes(field)));
+    const fields = new Set(runtime.issues.map((item) => item.path?.[0]).filter((field) => Object.values(IAM_ENTRIES).some((entry) => entry.sectionPath === field)));
     problems.push(`IAM runtime validation rejected ${fields.size > 0 ? [...fields].sort().join(', ') : 'configuration'}`);
   }
   // The file parser also accepts the desktop keys, which only the employee build
   // reads. Here they would be dropped without a word, so they are refused by name.
-  for (const entry of entries) {
-    if (!MAKER_KEYS.has(entry.key)) problems.push(`${entry.key} is not written by this build step; only the employee package build reads it`);
+  for (const path of Object.keys(record)) {
+    if (!MAKER_KEYS.has(path)) problems.push(`${path} is not written by this build step; only the employee package build reads it`);
   }
   if (problems.length > 0) fail('CONFIG_INVALID', `configuration is invalid:\n- ${problems.join('\n- ')}`);
   if (!isLoginConfigured(iam)) {
-    fail('CONFIG_INVALID', 'configuration is invalid:\n- IAM login is incomplete: set HELUO_IAM_DISCOVERY_URL (preferred) or HELUO_IAM_ISSUER plus HELUO_IAM_AUTHORIZATION_ENDPOINT, HELUO_IAM_TOKEN_ENDPOINT and HELUO_IAM_JWKS_URI');
+    fail('CONFIG_INVALID', `configuration is invalid:\n- IAM login is incomplete: set ${IAM.discoveryUrl} (preferred) or ${IAM.issuer} plus ${IAM.authorizationEndpoint}, ${IAM.tokenEndpoint} and ${IAM.jwksUri}`);
   }
 
   const config = freezeConfig({

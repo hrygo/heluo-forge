@@ -87,9 +87,9 @@ test('MOCK_IAM_PRINT_CONFIG 输出制作期配置块且不启动监听', { timeo
     timeout: 5000,
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /HELUO_IAM_AUTH_MODE=confidential/u);
-  assert.match(result.stdout, /HELUO_IAM_DISCOVERY_URL=http:\/\/iam\.forge\.test:19599\/\.well-known\/openid-configuration/u);
-  assert.match(result.stdout, /HELUO_IAM_MANAGED_MODELS_BASE_URL=http:\/\/127\.0\.0\.1:19600\/v1/u);
+  assert.match(result.stdout, /plugin\.iam\.authMode=confidential/u);
+  assert.match(result.stdout, /plugin\.iam\.discoveryUrl=http:\/\/iam\.forge\.test:19599\/\.well-known\/openid-configuration/u);
+  assert.match(result.stdout, /plugin\.iam\.managedModels\.baseURL=http:\/\/127\.0\.0\.1:19600\/v1/u);
   assert.match(result.stdout, /已打包交付包：包内显式值优先于运行时环境变量/u);
   assert.doesNotMatch(result.stdout, /mock IAM\s+http/u);
 });
@@ -151,8 +151,8 @@ test('模拟网关按自定义地址、路径前缀与模型清单发布', { tim
     timeout: 5000,
   });
   assert.equal(printed.status, 0, printed.stderr);
-  assert.match(printed.stdout, new RegExp(`HELUO_IAM_MANAGED_MODELS_BASE_URL=http://gw\.forge\.test:${gatewayPort}/gateway/v1`, 'u'));
-  assert.match(printed.stdout, /HELUO_IAM_DEFAULT_MODEL=mock-chat-1/u);
+  assert.match(printed.stdout, new RegExp(`plugin\\.iam\\.managedModels\\.baseURL=http://gw\\.forge\.test:${gatewayPort}/gateway/v1`, 'u'));
+  assert.match(printed.stdout, /plugin\.iam\.defaultModel=mock-chat-1/u);
 });
 
 test('模拟网关拒绝非法地址、路径前缀与模型清单', { timeout: 15_000 }, () => {

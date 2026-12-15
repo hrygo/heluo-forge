@@ -35,7 +35,7 @@ import {
 } from '../services/forge-desktop/src/first-run.mjs';
 import { readDiagnosisTarget } from '../services/forge-desktop/src/diagnostic.mjs';
 import { embeddedExec, embeddedScriptExec } from '../services/forge-desktop/src/process.mjs';
-import { copyExtensionSources, fakeCliLaunchers, fakePublicBuilder, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
+import { copyExtensionSources, documentEnv, fakeCliLaunchers, fakePublicBuilder, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
 
 const TAG = 'v1.2.3';
 const IAM_SECRET_PLUGIN = '@heluo/forge-core-iam';
@@ -61,11 +61,12 @@ function builtPackage(t, { extensions = [] } = {}) {
     repoRoot: root,
     tag: TAG,
     output: join(out, 'heluo-forge-employee-1.2.3-assets'),
-    env: {
+    // The document through the environment, the way the staging step hands it to the build.
+    env: documentEnv({
       ...VALUES,
-      ...(extensions.length === 0 ? {} : { HELUO_DESKTOP_EXTENSIONS: extensions.join(', ') }),
+      ...(extensions.length === 0 ? {} : { 'common.build.desktopExtensions': extensions.join(', ') }),
       ...(xiaoyuan ? XIAOYUAN_LISTED : {}),
-    },
+    }),
     ...(xiaoyuan ? { secrets: [...PULSAR_SECRETS] } : {}),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }),
     buildCliLaunchersImpl: fakeCliLaunchers,
@@ -128,7 +129,7 @@ test('the shell accepts the finished employee package and matches its first-run 
     // file, and the shell has verified the manifest against the digest list.
     const [iam] = deliveredSecretFiles(built.output);
     assert.equal(iam.plugin, IAM_SECRET_PLUGIN);
-    assert.equal(iam.ref, VALUES.HELUO_IAM_CLIENT_SECRET_REF);
+    assert.equal(iam.ref, VALUES['plugin.iam.clientSecretRef']);
     assert.equal(iam.path, join(built.output, SHELL_SECRETS_DIRECTORY, 'iam-client-secret.txt'));
     assert.deepEqual(inspected.secretFiles, [`${SHELL_SECRETS_DIRECTORY}/iam-client-secret.txt`]);
     assert.equal(typeof inspected.secretDeliveryDigest, 'string');
@@ -505,7 +506,7 @@ test('a secret of another extension reaches the plugin CLI by its reference, aft
     [cli, '--deliver-secret', '--ref', 'xiaoyuan_office_pulsar_token'],
   ]);
   for (const witness of witnesses.slice(1)) assert.ok(witness.argv.includes('--if-unchanged'));
-  assert.deepEqual(witnesses.map(({ stdin }) => stdin), [VALUES.HELUO_IAM_CLIENT_SECRET, ...PULSAR_SECRETS.map(({ value }) => value)]);
+  assert.deepEqual(witnesses.map(({ stdin }) => stdin), [VALUES['plugin.iam.secrets.clientSecret'], ...PULSAR_SECRETS.map(({ value }) => value)]);
   // One credential store for all of them, the one the caller named.
   assert.deepEqual([...new Set(witnesses.map(({ store: at }) => at))], [store]);
   assert.equal(files.some(existsSync), false, 'the file of every stored secret is removed');

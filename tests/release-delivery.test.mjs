@@ -84,17 +84,17 @@ function fixture(t) {
   writeFileSync(
     configPath,
     [
-      'HELUO_IAM_AUTH_MODE=public',
-      'HELUO_IAM_DISCOVERY_URL=https://iam.corp.example/.well-known/openid-configuration',
-      'HELUO_IAM_CLIENT_ID=test-client',
-      'HELUO_IAM_SCOPES=openid profile',
-      'HELUO_IAM_CALLBACK_PORT=17321',
-      'HELUO_IAM_MANAGED_MODELS_BASE_URL=https://gateway.corp.example/v1',
-      'HELUO_IAM_DEFAULT_PROVIDER=route-1',
-      'HELUO_NACOS_SERVER_URL=http://nacos.corp.example/nacos',
-      'HELUO_NACOS_NAMESPACE_ID=public',
-      'HELUO_NACOS_USERNAME=svc-ci',
-      'HELUO_NACOS_PASSWORD=synthetic-password',
+      'plugin.iam.authMode=public',
+      'plugin.iam.discoveryUrl=https://iam.corp.example/.well-known/openid-configuration',
+      'plugin.iam.clientId=test-client',
+      'plugin.iam.scopes=openid profile',
+      'plugin.iam.callbackPort=17321',
+      'plugin.iam.managedModels.baseURL=https://gateway.corp.example/v1',
+      'plugin.iam.defaultProvider=route-1',
+      'plugin.nacos.serverUrl=http://nacos.corp.example/nacos',
+      'plugin.nacos.namespaceId=public',
+      'plugin.nacos.username=svc-ci',
+      'plugin.nacos.password=synthetic-password',
       '',
     ].join('\n'),
   );
@@ -116,15 +116,15 @@ function expectCode(fn, code) {
 
 test('delivery plan distinguishes Nacos password from an explicitly embedded IAM client secret', t => {
   const { root, publicPath, configPath, sha256 } = fixture(t);
-  const baseEnv = readFileSync(configPath, 'utf8').split('\n').filter(line => !line.startsWith('HELUO_IAM_AUTH_MODE='));
+  const baseEnv = readFileSync(configPath, 'utf8').split('\n').filter(line => !line.startsWith('plugin.iam.authMode='));
   for (const withClientSecret of [false, true]) {
     const config = buildConfig(parseEnvConfig([
       ...baseEnv,
-      `HELUO_IAM_AUTH_MODE=${withClientSecret ? 'confidential' : 'public'}`,
+      `plugin.iam.authMode=${withClientSecret ? 'confidential' : 'public'}`,
       ...(withClientSecret ? [
-        'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
-        'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
-        'HELUO_IAM_CLIENT_SECRET=synthetic-client-secret',
+        'plugin.iam.clientAuthMethod=client_secret_post',
+        'plugin.iam.clientSecretRef=enterprise-oidc',
+        'plugin.iam.secrets.clientSecret=synthetic-client-secret',
       ] : []),
     ].join('\n'), { allowSecret: true }));
     const result = buildDelivery({ publicPath, publicSha256: sha256, config,
@@ -177,7 +177,7 @@ test('delivery rejects unvalidated snapshots and preserves the preview digest fo
 test('a login-only plan reports that gateway and revocation are not configured', (t) => {
   const { root, publicPath, configPath, sha256 } = fixture(t);
   const config = readFileSync(configPath, 'utf8').split('\n')
-    .filter((line) => !line.startsWith('HELUO_IAM_MANAGED_MODELS_BASE_URL=') && !line.startsWith('HELUO_IAM_DEFAULT_PROVIDER='));
+    .filter((line) => !line.startsWith('plugin.iam.managedModels.baseURL=') && !line.startsWith('plugin.iam.defaultProvider='));
   writeFileSync(configPath, config.join('\n'));
   const result = buildDelivery({ publicPath, publicSha256: sha256, configPath, version: '0.1.0-corp.1', output: join(root, 'delivery'), toolRoot: TOOL_ROOT, dryRun: true });
   assert.equal(result.plan.loginReady, true);
@@ -200,7 +200,7 @@ test('Nacos preflight runs before confirmation: a bad Nacos pairing is refused b
     const bytes = writeBundleTarball(entries.map(entry => ({ path: entry.path, body: entry.content })));
     writeFileSync(publicPath, bytes);
     writeFileSync(configPath, ['missing-config', 'without-plugin'].includes(scenario)
-      ? fullConfig.split('\n').filter(line => !line.startsWith('HELUO_NACOS_')).join('\n') : fullConfig);
+      ? fullConfig.split('\n').filter(line => !line.startsWith('plugin.nacos.')).join('\n') : fullConfig);
     const output = join(root, scenario);
     const input = { publicPath, publicSha256: sha256Of(bytes), configPath, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT };
     const code = scenario.endsWith('runtime') ? 'NACOS_RUNTIME_MISMATCH' : scenario === 'missing-config' ? 'CONFIG_INVALID' : 'CONFIRM_MISMATCH';
@@ -247,7 +247,7 @@ test('a configuration changed between preview and confirmation is refused', (t) 
   const output = join(root, 'delivery');
   const input = { publicPath, publicSha256: sha256, configPath, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT };
   const { digest } = buildDelivery({ ...input, dryRun: true });
-  writeFileSync(configPath, readFileSync(configPath, 'utf8').replace('HELUO_IAM_CLIENT_ID=test-client', 'HELUO_IAM_CLIENT_ID=other-client'));
+  writeFileSync(configPath, readFileSync(configPath, 'utf8').replace('plugin.iam.clientId=test-client', 'plugin.iam.clientId=other-client'));
   expectCode(() => buildDelivery({ ...input, confirm: digest.slice(0, 16) }), 'CONFIRM_MISMATCH');
   assert.equal(existsSync(output), false);
   assert.equal(existsSync(`${output}.zip`), false);
@@ -269,9 +269,9 @@ test('a package without complete IAM login config is refused before writing', (t
   writeFileSync(
     configPath,
     [
-      'HELUO_IAM_AUTH_MODE=public',
-      'HELUO_IAM_ISSUER=https://iam.corp.example',
-      'HELUO_IAM_CLIENT_ID=test-client',
+      'plugin.iam.authMode=public',
+      'plugin.iam.issuer=https://iam.corp.example',
+      'plugin.iam.clientId=test-client',
       '',
     ].join('\n'),
   );
@@ -407,7 +407,7 @@ test('a world-readable configuration is refused before any write', (t) => {
 
 test('a secret in the configuration cannot become part of the delivery', (t) => {
   const { root, publicPath, configPath, sha256 } = fixture(t);
-  writeFileSync(configPath, 'HELUO_IAM_CLIENT_SECRET=leaked-value\n');
+  writeFileSync(configPath, 'plugin.iam.secrets.clientSecret=leaked-value\n');
   chmodSync(configPath, 0o600);
   expectCode(
     () => buildDelivery({
@@ -749,21 +749,21 @@ test('内嵌客户端密钥：写进交付目录，但不进插件包、不进 p
   const secret = 'corp-secret-value-abcdef';
   const configPath = join(root, 'confidential.env');
   writeFileSync(configPath, [
-    'HELUO_NACOS_SERVER_URL=http://nacos.corp.example/nacos',
-    'HELUO_NACOS_NAMESPACE_ID=public',
-    'HELUO_NACOS_USERNAME=svc-ci',
-    'HELUO_NACOS_PASSWORD=synthetic-password',
-    'HELUO_IAM_AUTH_MODE=confidential',
-    'HELUO_IAM_DISCOVERY_URL=https://iam.corp.example/.well-known/openid-configuration',
-    'HELUO_IAM_CLIENT_ID=DSH',
-    'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
-    'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
-    'HELUO_IAM_SCOPES=openid profile offline_access',
+    'plugin.nacos.serverUrl=http://nacos.corp.example/nacos',
+    'plugin.nacos.namespaceId=public',
+    'plugin.nacos.username=svc-ci',
+    'plugin.nacos.password=synthetic-password',
+    'plugin.iam.authMode=confidential',
+    'plugin.iam.discoveryUrl=https://iam.corp.example/.well-known/openid-configuration',
+    'plugin.iam.clientId=DSH',
+    'plugin.iam.clientAuthMethod=client_secret_post',
+    'plugin.iam.clientSecretRef=enterprise-oidc',
+    'plugin.iam.scopes=openid profile offline_access',
     '',
   ].join('\n'));
   chmodSync(configPath, 0o600);
   const withSecret = `${configPath}.secret`;
-  writeFileSync(withSecret, `${readFileSync(configPath, 'utf8')}HELUO_IAM_CLIENT_SECRET=${secret}\n`);
+  writeFileSync(withSecret, `${readFileSync(configPath, 'utf8')}plugin.iam.secrets.clientSecret=${secret}\n`);
   chmodSync(withSecret, 0o600);
   const output = join(root, 'delivery');
   const base = { publicPath, publicSha256: sha256, configPath: withSecret, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT };
@@ -829,7 +829,7 @@ test('内嵌客户端密钥：写进交付目录，但不进插件包、不进 p
   // 认证方法按包写入，不写死。
   const basicConfig = `${configPath}.basic`;
   writeFileSync(basicConfig, readFileSync(withSecret, 'utf8')
-    .replace('HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post', 'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_basic'));
+    .replace('plugin.iam.clientAuthMethod=client_secret_post', 'plugin.iam.clientAuthMethod=client_secret_basic'));
   chmodSync(basicConfig, 0o600);
   const basicOutput = join(root, 'delivery-basic');
   const basicPlan = buildDelivery({ ...base, configPath: basicConfig, output: basicOutput, embedClientSecret: true, dryRun: true });
@@ -845,17 +845,17 @@ test('历史 issuer 写进 client-secret.json，供安装器在换环境后更�
   const { root, publicPath, sha256 } = fixture(t);
   const configPath = join(root, 'confidential.env');
   writeFileSync(configPath, [
-    'HELUO_NACOS_SERVER_URL=http://nacos.corp.example/nacos',
-    'HELUO_NACOS_NAMESPACE_ID=public',
-    'HELUO_NACOS_USERNAME=svc-ci',
-    'HELUO_NACOS_PASSWORD=synthetic-password',
-    'HELUO_IAM_AUTH_MODE=confidential',
-    'HELUO_IAM_DISCOVERY_URL=https://iam.corp.example/.well-known/openid-configuration',
-    'HELUO_IAM_CLIENT_ID=DSH',
-    'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
-    'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
-    'HELUO_IAM_SCOPES=openid profile offline_access',
-    'HELUO_IAM_CLIENT_SECRET=corp-secret-value-abcdef',
+    'plugin.nacos.serverUrl=http://nacos.corp.example/nacos',
+    'plugin.nacos.namespaceId=public',
+    'plugin.nacos.username=svc-ci',
+    'plugin.nacos.password=synthetic-password',
+    'plugin.iam.authMode=confidential',
+    'plugin.iam.discoveryUrl=https://iam.corp.example/.well-known/openid-configuration',
+    'plugin.iam.clientId=DSH',
+    'plugin.iam.clientAuthMethod=client_secret_post',
+    'plugin.iam.clientSecretRef=enterprise-oidc',
+    'plugin.iam.scopes=openid profile offline_access',
+    'plugin.iam.secrets.clientSecret=corp-secret-value-abcdef',
     '',
   ].join('\n'));
   chmodSync(configPath, 0o600);

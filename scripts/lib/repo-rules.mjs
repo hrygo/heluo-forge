@@ -3,11 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, dirname, sep } from 'node:path';
 
 import { checkBundleClosure } from './bundle-rules.mjs';
-import {
-  RELEASE_CONFIG_SECRET,
-  RELEASE_TOKEN_SECRET,
-  runtimeReadsOfReleaseKeys,
-} from './release-config.mjs';
+import { RELEASE_CONFIG_SECRET, RELEASE_TOKEN_SECRET } from './release-config.mjs';
 import { HOST_PATH, SECRETS } from './sensitive-patterns.mjs';
 
 const REQUIRED = [
@@ -45,8 +41,6 @@ const ALLOW_MARKER = 'security-scan: allow';
 const TEXT_EXTENSIONS = /\.(?:md|mjs|cjs|js|json|yaml|yml|txt|html|css|ts|tsx|sh|toml|ini|cfg)$/iu;
 // The run-time sources of a shipped package: its whole `src/` tree, nested directories
 // included. Generated and vendored directories inside that tree are not its own code.
-const RUNTIME_SOURCE = /^(?:packages|services)\/[^/]+\/src\/(?:[^/]+\/)*[^/]+\.(?:mjs|js|ts|go)$/u;
-const VENDORED_DIRECTORY = /\/(?:node_modules|lib|pulsar-sdk)\//u;
 
 // The root is a closed entry surface: the audience-split entry documents, the
 // workspace configuration and the top-level areas below. Reports, audits,
@@ -176,6 +170,15 @@ const SECRET_REFERENCE = /\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}/gu;
 // A whole line that is one `NAME: ${{ secrets.SECRET }}` mapping and nothing else.
 const SECRET_MAPPING = /^\s*([A-Za-z_][A-Za-z0-9_]*):\s*\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}\s*$/u;
 const VARIABLE_REFERENCE = /\bvars\.([A-Za-z0-9_]+)/gu;
+
+// The release configuration reaches a terminal as configuration and credential references,
+// never as the document. The document is in exactly one variable at build time, the name of
+// the Secret the staging step maps, so that read is what no run-time source may make. That
+// no run-time source imports the declaration or the module which reads the document is
+// guarded by a test of the same sources.
+const RUNTIME_SOURCE = /^(?:packages|services)\/[^/]+\/src\/(?:[^/]+\/)*[^/]+\.(?:mjs|js|ts|go)$/u;
+const VENDORED_DIRECTORY = /\/(?:node_modules|lib|pulsar-sdk)\//u;
+export const RELEASE_CONFIG_READ = new RegExp(String.raw`(?:process\.env(?:\.|\[\s*['"])|os\.(?:Getenv|LookupEnv)\(\s*['"])${RELEASE_CONFIG_SECRET}\b`, 'u');
 
 const indentOf = (line) => line.length - line.trimStart().length;
 const isComment = (line) => line.trim().startsWith('#');
@@ -559,10 +562,8 @@ export function checkRepo(root) {
     if (size > 5 * 1024 * 1024) errors.push(`repo: ${path} exceeds 5 MiB`);
     if (!TEXT_EXTENSIONS.test(path)) continue;
     const text = readFileSync(full, 'utf8');
-    if (RUNTIME_SOURCE.test(path) && !VENDORED_DIRECTORY.test(path)) {
-      for (const key of runtimeReadsOfReleaseKeys(text)) {
-        errors.push(`repo: ${path} reads the release configuration key ${key} at run time; only the build tools read it`);
-      }
+    if (RUNTIME_SOURCE.test(path) && !VENDORED_DIRECTORY.test(path) && RELEASE_CONFIG_READ.test(text)) {
+      errors.push(`repo: ${path} reads the release configuration document at run time; only the build tools read it`);
     }
     text.split('\n').forEach((line, index) => {
       if (line.includes(ALLOW_MARKER)) return;

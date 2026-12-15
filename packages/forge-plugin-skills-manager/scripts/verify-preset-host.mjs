@@ -62,8 +62,8 @@ try {
   await new Promise(accept => nacos.listen(0, '127.0.0.1', accept));
   const base = buildBundle({ entry: ENTERPRISE_BASE, destination: join(directory, 'base'), version: '0.1.0-preset-probe.test' });
   const made = packageSkillsManager({ configText: [
-    `HELUO_NACOS_SERVER_URL=http://127.0.0.1:${nacos.address().port}/nacos`, 'HELUO_NACOS_NAMESPACE_ID=public',
-    `HELUO_NACOS_USERNAME=${secrets.username}`, `HELUO_NACOS_PASSWORD=${JSON.stringify(secrets.password)}`,
+    `plugin.nacos.serverUrl=http://127.0.0.1:${nacos.address().port}/nacos`, 'plugin.nacos.namespaceId=public',
+    `plugin.nacos.username=${secrets.username}`, `plugin.nacos.password=${JSON.stringify(secrets.password)}`,
   ].join('\n'), output: join(directory, 'package'), version: '0.1.0-diagnostic.test', enterpriseBaseVersion: base.manifest.version });
   noSecrets(JSON.stringify(made)); evidence.sha256 = made.sha256;
   const manager = JSON.parse(readBundleEntries(made.tarball, { withContent: true }).find(({ path }) => path === 'package.json').content);

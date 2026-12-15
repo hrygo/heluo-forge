@@ -22,8 +22,9 @@ import { fileURLToPath } from 'node:url';
 
 import {
   DECLARED_RELEASE_KEYS,
-  DESKTOP_EXTENSION_CONFIG_KEYS,
+  DESKTOP_EXTENSION_CONFIG_PATHS,
   DESKTOP_EXTENSION_REGISTRY,
+  desktopExtensionZonesPath,
   LEGACY_RELEASE_KEYS,
   RELEASE_CONFIG_SECRET,
   RELEASE_DOCUMENT_KEYS,
@@ -31,7 +32,6 @@ import {
   RELEASE_DOCUMENT_SECTIONS,
   RELEASE_SECRETS,
   releaseConfigFromJsonText,
-  releaseDocumentPathOf,
   releaseDocumentText,
   releaseEntryOf,
 } from './lib/release-config.mjs';
@@ -52,36 +52,35 @@ export const TYPES_PATH = 'docs/contracts/release-config.d.ts';
  */
 const MASK_MIN_LENGTH = 8;
 
-const declaredOrLegacy = (key) => DECLARED_RELEASE_KEYS.find((entry) => entry.key === key) ?? LEGACY_RELEASE_KEYS[key];
-const isLegacy = (key) => DECLARED_RELEASE_KEYS.every(({ key: declared }) => declared !== key);
+const declaredOrLegacy = (path) => DECLARED_RELEASE_KEYS.find((entry) => entry.path === path) ?? LEGACY_RELEASE_KEYS[path];
+const isLegacy = (path) => Object.hasOwn(LEGACY_RELEASE_KEYS, path);
 const carried = (section) => section.leaves.filter(({ ci }) => ci);
 
-/** The contract as data: names, paths, kinds and descriptions, for a tool that reads it. */
+/** The contract as data: paths, kinds and descriptions, for a tool that reads it. */
 export function contract() {
-  const withPath = ({ key, ...entry }) => ({ key, ...(releaseDocumentPathOf(key) === undefined ? {} : { path: releaseDocumentPathOf(key) }), ...entry });
   return {
-    schema: 'heluo-release-config-contract/3',
+    schema: 'heluo-release-config-contract/4',
     secret: RELEASE_CONFIG_SECRET,
-    declared: DECLARED_RELEASE_KEYS.map(({ key, module, sensitivity, kind, required, ci, reason }) => withPath({
-      key, module, sensitivity, kind, required, ci, ...(reason === undefined ? {} : { reason }),
+    declared: DECLARED_RELEASE_KEYS.map(({ path, namespace, sensitivity, kind, required, ci, reason }) => ({
+      path, namespace, sensitivity, kind, required, ci, ...(reason === undefined ? {} : { reason }),
     })),
-    legacy: Object.entries(LEGACY_RELEASE_KEYS).map(([key, { module, ci, sensitivity }]) => withPath({ key, module, ci, sensitivity })),
+    legacy: Object.entries(LEGACY_RELEASE_KEYS).map(([path, { namespace, ci, sensitivity }]) => ({ path, namespace, ci, sensitivity })),
     document: [...RELEASE_DOCUMENT_KEYS],
     parts: [...RELEASE_DOCUMENT_PARTS],
     sections: RELEASE_DOCUMENT_SECTIONS.map(({ under, name, namespace, owner, leaves }) => ({
       under, name, namespace, owner,
-      leaves: leaves.map(({ key, path, ci, reason }) => ({ key, path, ci, ...(reason === undefined ? {} : { reason }) })),
+      leaves: leaves.map(({ path, ci, reason }) => ({ path, ci, ...(reason === undefined ? {} : { reason }) })),
     })),
     desktopExtensions: DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName, zoneKey }) => ({ role, package: packageName, zoneKey })),
   };
 }
 
-const requiredKey = (key) => DECLARED_RELEASE_KEYS.find((entry) => entry.key === key)?.required === true;
+const requiredKey = (path) => DECLARED_RELEASE_KEYS.find((entry) => entry.path === path)?.required === true;
 
 /** The document's skeleton: every key the document may carry, with an empty value for the optional ones. */
 export function template({ required = false } = {}) {
-  const keys = RELEASE_DOCUMENT_KEYS.filter((key) => !required || requiredKey(key));
-  return releaseDocumentText(Object.fromEntries(keys.map((key) => [key, requiredKey(key) ? '<required>' : ''])));
+  const keys = RELEASE_DOCUMENT_KEYS.filter((path) => !required || requiredKey(path));
+  return releaseDocumentText(Object.fromEntries(keys.map((path) => [path, requiredKey(path) ? '<required>' : ''])));
 }
 
 /** A property as TypeScript writes it: an identifier as it is, any other name in quotes. */
@@ -131,7 +130,7 @@ export function types({ sections = RELEASE_DOCUMENT_SECTIONS } = {}) {
       const here = leaves.filter((candidate) => candidate.steps[from] === step);
       const name = propertyName(step);
       if (leaf.steps.length === from + 1) {
-        const { description, required } = releaseEntryOf(leaf.key);
+        const { description, required } = releaseEntryOf(leaf.path);
         lines.push(`${pad}${comment(`${description}${required ? '（必填）' : ''}`)}`, `${pad}${name}${required ? '' : '?'}: string;`);
       } else {
         // Of the groups only `secrets` says what it is: a section does, below, where it opens.
@@ -171,8 +170,8 @@ function report() {
     'A value that differs by network is written under its network, dev or office: the package carries both, and the plugin uses the one for the network the installer found.',
     `The shape of the document with every description is ${TYPES_PATH}, printed by: node scripts/env-contract.mjs types`,
     `declared keys: ${DECLARED_RELEASE_KEYS.length}   legacy keys: ${Object.keys(LEGACY_RELEASE_KEYS).length}   keys the document may carry: ${RELEASE_DOCUMENT_KEYS.length}`,
-    'Each row is the key at its path in the document, then its sensitivity, kind, whether it is required and where it may come from;',
-    'the last line of a row names the HELUO_ key the environment and the KEY=VALUE file of a local drill still use.',
+    'Each row is the key at its path in the document, then its sensitivity, kind, whether it is required and where it may come from.',
+    'A key has this one name: the document, a KEY=VALUE file of a local drill and every refusal name it by the same path.',
   ];
   for (const part of RELEASE_DOCUMENT_PARTS) {
     lines.push('', `${part} — ${PART_TITLES[part]}`);
@@ -182,21 +181,19 @@ function report() {
       const title = namespace === 'build' ? BUILD_TITLE : owner ?? UNOWNED_TITLE;
       lines.push(...(first ? [] : ['']), `  ${under}.${name} — ${title}`);
       first = false;
-      if (leaves.every(({ key }) => isLegacy(key))) {
+      if (leaves.every(({ path }) => isLegacy(path))) {
         lines.push('    legacy keys — declared with a legacy marker: the value is not a scalar yet, or it is not delivered through a credential reference');
       }
-      for (const { key, path, ci, reason } of leaves) {
-        const entry = declaredOrLegacy(key);
+      for (const { path, ci, reason } of leaves) {
+        const entry = declaredOrLegacy(path);
         lines.push(`    ${path.padEnd(44)} ${entry.sensitivity.padEnd(7)} ${String(entry.kind ?? '-').padEnd(8)} ${(entry.required ? 'required' : 'optional').padEnd(8)} ${ci ? 'document' : `not in document: ${reason}`}`);
         lines.push(`        ${entry.description}`);
-        lines.push(`        key ${key}`);
       }
     }
   }
-  const zonePath = (role) => releaseDocumentPathOf(DESKTOP_EXTENSION_CONFIG_KEYS.find((key) => key.endsWith(`_${role.replaceAll('-', '_').toUpperCase()}_ZONES`)));
-  lines.push('', `desktop extension registry — the roles ${releaseDocumentPathOf(DESKTOP_EXTENSION_CONFIG_KEYS[0])} may list. Everything the package carries besides the enterprise base is one of these; the employee package builds it and no desktop job builds it again.`);
+  lines.push('', `desktop extension registry — the roles ${DESKTOP_EXTENSION_CONFIG_PATHS[0]} may list. Everything the package carries besides the enterprise base is one of these; the employee package builds it and no desktop job builds it again.`);
   for (const { role, package: packageName, zoneKey } of DESKTOP_EXTENSION_REGISTRY) {
-    lines.push(`  ${role.padEnd(16)} ${packageName.padEnd(40)} ${zoneKey ? `zones: ${zonePath(role)}` : 'runs in both networks'}`);
+    lines.push(`  ${role.padEnd(16)} ${packageName.padEnd(40)} ${zoneKey ? `zones: ${desktopExtensionZonesPath(role)}` : 'runs in both networks'}`);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -236,7 +233,7 @@ function summaryOf(values) {
   for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
     const keys = carried({ leaves });
     if (keys.length === 0) continue;
-    const set = keys.filter(({ key }) => Object.hasOwn(values, key));
+    const set = keys.filter(({ path }) => Object.hasOwn(values, path));
     const paths = (list) => (list.length === 0 ? '—' : list.map(({ path }) => path).join(', '));
     lines.push(`| ${under}.${name} | ${paths(set)} | ${paths(keys.filter((leaf) => !set.includes(leaf)))} |`);
   }

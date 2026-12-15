@@ -939,6 +939,7 @@ test('站点作业读取同次构建的专用准入状态，布尔配置脱敏�
     writeFileSync(output, '');
     writeFileSync(summary, '');
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', program, manifest], {
+      // A variable set to the value a mask would strike: the runner drops an output that would change when masked.
       env: { GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: maskedValue },
       encoding: 'utf8',
     });

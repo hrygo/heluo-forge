@@ -15,18 +15,18 @@ import { verifyBundle } from '../scripts/verify-enterprise-bundle.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 const configuration = (url = 'http://nacos.corp.example/nacos') => [
-  `HELUO_NACOS_SERVER_URL=${url}`, 'HELUO_NACOS_NAMESPACE_ID=public',
-  'HELUO_NACOS_USERNAME=svc-preset-fixture', 'HELUO_NACOS_PASSWORD=" synthetic password "',
+  `plugin.nacos.serverUrl=${url}`, 'plugin.nacos.namespaceId=public',
+  'plugin.nacos.username=svc-preset-fixture', 'plugin.nacos.password=" synthetic password "',
 ].join('\n');
 const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
 const readPreset = text => ({ nacos: Object.fromEntries([...text.matchAll(/^\s+(serverUrl|namespaceId|username|password|credentialsRef|timeoutMs): (.+)$/gmu)].map(([, key, value]) => [key, JSON.parse(value)])) });
 
 test('standalone preset requires all four Nacos fields and rejects unrelated inputs without values in errors', () => {
   assert.equal(parsePackageConfig(configuration()).nacos.password, ' synthetic password ');
-  for (const key of ['SERVER_URL', 'NAMESPACE_ID', 'USERNAME', 'PASSWORD']) {
-    assert.throws(() => parsePackageConfig(configuration().split('\n').filter(line => !line.startsWith(`HELUO_NACOS_${key}=`)).join('\n')), { code: 'CONFIG_INVALID' });
+  for (const field of ['serverUrl', 'namespaceId', 'username', 'password']) {
+    assert.throws(() => parsePackageConfig(configuration().split('\n').filter(line => !line.startsWith(`plugin.nacos.${field}=`)).join('\n')), { code: 'CONFIG_INVALID' });
   }
-  for (const line of ['HELUO_IAM_CLIENT_ID=synthetic-hidden-value', 'HELUO_IAM_CLIENT_SECRET=synthetic-hidden-value', 'HELUO_NACOS_USERNAME_ENV=synthetic-hidden-value', 'HELUO_NACOS_TIMEOUT_MS=synthetic-hidden-value', 'HELUO_NACOS_PASSWORD=synthetic-hidden-value']) {
+  for (const line of ['plugin.iam.clientId=synthetic-hidden-value', 'plugin.iam.secrets.clientSecret=synthetic-hidden-value', 'HELUO_NACOS_USERNAME_ENV=synthetic-hidden-value', 'plugin.nacos.timeoutMs=synthetic-hidden-value', 'plugin.nacos.password=synthetic-hidden-value']) {
     assert.throws(() => parsePackageConfig(configuration() + '\n' + line), error => !error.message.includes('synthetic-hidden-value'));
   }
   const withUserInfo = new URL('http://nacos.corp.example');

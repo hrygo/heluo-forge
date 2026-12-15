@@ -404,8 +404,9 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     // `with:` inputs are expression expansion, not environment variables.
     rejected(RELEASE_BUNDLE.replace('        env:\n          HELUO_RELEASE_CONFIG', '        with:\n          HELUO_RELEASE_CONFIG'), /through an env: block/);
 
-    // The configuration is one Secret. A key mapped on its own, declared or not, would be a
-    // second entry beside the document: the Nacos keys, which no employee job may read, included.
+    // The configuration is one Secret. Any other Secret mapped on its own would be a second entry
+    // beside the document: the per-key Secrets of the earlier scheme are still saved in the
+    // environment under their names, declared or not, and none of them may be read.
     for (const key of [
       'HELUO_IAM_CLIENT_SECRET', 'HELUO_IAM_AUTH_MODE', 'HELUO_NETWORK_ZONE_DEV_DOP', 'HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_DESKTOP_EXTENSIONS', 'HELUO_NOT_DECLARED',
       'HELUO_NACOS_SERVER_URL', 'HELUO_NACOS_NAMESPACE_ID', 'HELUO_NACOS_USERNAME', 'HELUO_NACOS_PASSWORD', 'HELUO_NACOS_TIMEOUT_MS',
@@ -481,7 +482,7 @@ test('a comment line maps and reads nothing', () => {
       [
         'name: release-bundle',
         '# Never expand the Secret into script text, as in echo ${{ secrets.HELUO_RELEASE_CONFIG }}.',
-        '# A key mapped on its own, as in HELUO_DESKTOP_EXTENSIONS: ${{ secrets.HELUO_DESKTOP_EXTENSIONS }}, is a second entry.',
+        '# A Secret mapped on its own, as in HELUO_DESKTOP_EXTENSIONS: ${{ secrets.HELUO_DESKTOP_EXTENSIONS }}, is a second entry.',
         '# Nor may a step read a variable, as in WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING }}.',
         '',
       ].join('\n'),
@@ -499,7 +500,7 @@ test('a comment line maps and reads nothing', () => {
   }
 });
 
-test('run-time sources do not read a declared release key, in nested directories too', () => {
+test('run-time sources do not read the release configuration document, in nested directories too', () => {
   const root = fixture();
   // The rule covers the whole `src/` tree of a shipped package, not only its top level.
   const reading = [
@@ -508,23 +509,31 @@ test('run-time sources do not read a declared release key, in nested directories
     'services/devops-mcp/src/domains/overview/panel.mjs',
     'services/devops-mcp/src/domains/requirement/detail/query.ts',
   ];
-  // Vendored and generated code is not the package's own run time; the runtime's own
-  // variables are not release keys; a test is not run time.
+  // Vendored and generated code is not the package's own run time; a variable of the runtime's
+  // own, or one that merely begins like the Secret, is not the document; a test is not run time.
   const excluded = [
     'services/devops-mcp/src/pulsar-sdk/client.mjs',
     'services/devops-mcp/src/domains/lib/bundle.js',
     'packages/forge-core-iam/src/runtime.mjs',
     'packages/forge-core-iam/test/service.test.mjs',
+    'packages/forge-core-iam/src/look-alike.mjs',
+  ];
+  const reads = [
+    (key) => `export const value = process.env[${JSON.stringify(key)}];\n`,
+    (key) => `export const value = process.env.${key};\n`,
+    (key) => `export const value = os.LookupEnv(${JSON.stringify(key)});\n`,
+    () => "export const value = process.env['HELUO_RELEASE_CONFIG'];\n",
   ];
   try {
-    for (const file of [...reading, ...excluded]) {
-      const key = file.endsWith('runtime.mjs') ? 'HELUO_FORGE_IAM_MODE' : 'HELUO_IAM_AUTH_MODE';
-      write(root, file, `export const value = process.env[${JSON.stringify(key)}];\n`);
+    for (const [index, file] of [...reading, ...excluded].entries()) {
+      // The one excluded source under `src/` that is not vendored reads a look-alike of the name.
+      const key = file.endsWith('runtime.mjs') ? 'HELUO_FORGE_IAM_MODE' : file.endsWith('look-alike.mjs') ? 'HELUO_RELEASE_CONFIG_PATH' : 'HELUO_RELEASE_CONFIG';
+      write(root, file, reads[index % reads.length](key));
     }
     const { errors } = checkRepo(root);
-    const reported = errors.filter((error) => error.includes('reads the release configuration key'));
+    const reported = errors.filter((error) => error.includes('reads the release configuration document'));
     assert.deepEqual(reported, reading.map(
-      (file) => `repo: ${file} reads the release configuration key HELUO_IAM_AUTH_MODE at run time; only the build tools read it`,
+      (file) => `repo: ${file} reads the release configuration document at run time; only the build tools read it`,
     ));
   } finally {
     rmSync(root, { recursive: true, force: true });

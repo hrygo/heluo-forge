@@ -76,13 +76,13 @@ if (process.env.MOCK_IAM_PRINT_CONFIG === '1' || process.argv.includes('--print-
   process.stdout.write([
     '# 单机模拟配置（制作期输入，随包烘焙进 cordis.patch.yml）。',
     '# 已打包交付包：包内显式值优先于运行时环境变量，改指向见《IAM 本地模拟验收指南》。',
-    `HELUO_IAM_AUTH_MODE=${authMode}`,
-    `HELUO_IAM_CLIENT_ID=${CLIENT_ID}`,
-    `HELUO_IAM_DISCOVERY_URL=${ISSUER}${WELL_KNOWN}`,
-    'HELUO_IAM_ALLOW_INSECURE_HTTP=true',
-    `HELUO_IAM_MANAGED_MODELS_BASE_URL=${GATEWAY_BASE}`,
-    'HELUO_IAM_DEFAULT_PROVIDER=enterprise',
-    `HELUO_IAM_DEFAULT_MODEL=${GW_MODELS[0]}`,
+    `plugin.iam.authMode=${authMode}`,
+    `plugin.iam.clientId=${CLIENT_ID}`,
+    `plugin.iam.discoveryUrl=${ISSUER}${WELL_KNOWN}`,
+    'plugin.iam.allowInsecureHttp=true',
+    `plugin.iam.managedModels.baseURL=${GATEWAY_BASE}`,
+    'plugin.iam.defaultProvider=enterprise',
+    `plugin.iam.defaultModel=${GW_MODELS[0]}`,
     '',
   ].join('\n'));
   process.exit(0);
