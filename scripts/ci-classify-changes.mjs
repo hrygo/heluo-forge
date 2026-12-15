@@ -446,10 +446,10 @@ function main() {
 
 export function formatRoutingSummary(result) {
   const skipped = [];
-  if (result.test_suite === 'docs') skipped.push('verify-shard-1', 'verify-shard-2');
-  else skipped.push('verify-docs');
+  if (result.test_suite === 'docs') skipped.push('run-unit-tests-shard-1', 'run-static-and-tests-shard-2');
+  else skipped.push('check-docs-and-repo');
   if (!result.run_platforms) {
-    skipped.push('native-linux-x64', 'native-linux-arm64', 'native-win32-x64');
+    skipped.push('verify-linux-x64-platform-and-bundle', 'verify-linux-arm64-platform-and-cli', 'require-windows-x64-results');
   } else {
     if (!result.run_dsh_host_probe) {
       skipped.push('DSH host probe');

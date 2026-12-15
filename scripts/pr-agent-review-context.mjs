@@ -6,7 +6,8 @@ export const reviewFindingLimit = 10;
 export const reviewMarker = '<!-- pr-agent:review:full -->';
 const receiptPattern = /^<!-- heluo-forge-pr-agent-review-run:v1 ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([a-f0-9]{40}) ([a-f0-9]{40}) (\S+) (initial|retry) -->$/u;
 const reviewWorkflowPath = '.github/workflows/pr-agent.yml';
-export const reviewJobName = '洛神评审 (ubuntu-x64)';
+export const reviewJobName = '洛神 PR 评审与命令处理 (ubuntu-x64)';
+const reviewJobNames = new Set([reviewJobName, '洛神评审 (ubuntu-x64)']);
 const threadQuery = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -45,7 +46,7 @@ async function reviewJob(github, runId, runAttempt) {
   const { jobs } = await github.get(`/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=100`,
     'Cannot verify a review attempt');
   if (!Array.isArray(jobs)) throw new Error('Invalid review attempt jobs');
-  const matching = jobs.filter((job) => job?.name === reviewJobName && job.run_id === Number(runId) &&
+  const matching = jobs.filter((job) => reviewJobNames.has(job?.name) && job.run_id === Number(runId) &&
     job.run_attempt === Number(runAttempt));
   if (matching.length === 1) return matching[0];
 }

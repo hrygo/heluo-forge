@@ -20,10 +20,10 @@ concurrency:
   # Cancel stale PR runs, but never cancel a main-branch run mid-flight.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Platform check names are stable contexts used by branch protection.
+# Required jobs keep stable names because branch protection matches their check contexts.
 jobs:
-  changes:
-    name: classify changes (ubuntu-x64)
+  classify-and-route:
+    name: classify changes, enforce changelog policy, and route verification (ubuntu-x64)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -105,9 +105,9 @@ jobs:
             *) echo 'Invalid verification routing decisions.' >&2; exit 1 ;;
           esac
 
-  verify:
-    name: verify (ubuntu-x64)
-    needs: [changes, verify-docs, verify-shard-1, verify-shard-2]
+  verification-gate:
+    name: require selected documentation or test lane to pass (ubuntu-x64)
+    needs: [classify-and-route, check-docs-and-repo, run-unit-tests-shard-1, run-static-and-tests-shard-2]
     # Report failure for unsuccessful prerequisites even when the other lane is skipped.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
@@ -115,15 +115,15 @@ jobs:
     steps:
       - name: Require the selected verification lane
         env:
-          CLASSIFICATION_RESULT: ${{ needs.changes.result }}
-          CHANGELOG_POLICY_OK: ${{ needs.changes.outputs.changelog_policy_ok }}
-          TEST_SUITE: ${{ needs.changes.outputs.test_suite }}
-          DOCS_RESULT: ${{ needs.verify-docs.result }}
-          SHARD_1_RESULT: ${{ needs.verify-shard-1.result }}
-          SHARD_2_RESULT: ${{ needs.verify-shard-2.result }}
+          CLASSIFICATION_RESULT: ${{ needs.classify-and-route.result }}
+          CHANGELOG_POLICY_OK: ${{ needs.classify-and-route.outputs.changelog_policy_ok }}
+          TEST_SUITE: ${{ needs.classify-and-route.outputs.test_suite }}
+          DOCS_RESULT: ${{ needs.check-docs-and-repo.result }}
+          SHARD_1_RESULT: ${{ needs.run-unit-tests-shard-1.result }}
+          SHARD_2_RESULT: ${{ needs.run-static-and-tests-shard-2.result }}
         run: |
           if [ "$CHANGELOG_POLICY_OK" != "true" ]; then
-            printf 'PR changelog policy check failed (changelog_policy_ok=%s). See the changes job log for details.\n' "$CHANGELOG_POLICY_OK" >&2
+            printf 'PR changelog policy check failed (changelog_policy_ok=%s). See the classify-and-route job log for details.\n' "$CHANGELOG_POLICY_OK" >&2
             exit 1
           fi
           case "$CLASSIFICATION_RESULT:$TEST_SUITE:$DOCS_RESULT:$SHARD_1_RESULT:$SHARD_2_RESULT" in
@@ -131,10 +131,10 @@ jobs:
             *) printf 'Verification did not complete as required (classification=%s, lane=%s, docs=%s, shards=%s/%s).\n' "$CLASSIFICATION_RESULT" "$TEST_SUITE" "$DOCS_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" >&2; exit 1 ;;
           esac
 
-  verify-docs:
-    name: verify documentation (ubuntu-x64)
-    needs: changes
-    if: needs.changes.outputs.changelog_policy_ok != 'false' && needs.changes.outputs.test_suite == 'docs'
+  check-docs-and-repo:
+    name: check documentation, repository metadata, versions, changelog, and skills (ubuntu-x64)
+    needs: classify-and-route
+    if: needs.classify-and-route.outputs.changelog_policy_ok != 'false' && needs.classify-and-route.outputs.test_suite == 'docs'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -160,10 +160,10 @@ jobs:
           node scripts/check-skills.mjs
           node --test tests/register-consistency.test.mjs
 
-  verify-shard-1:
-    name: verify workload (ubuntu-x64, shard 1/2)
-    needs: changes
-    if: &run_full needs.changes.outputs.changelog_policy_ok != 'false' && needs.changes.outputs.test_suite == 'full'
+  run-unit-tests-shard-1:
+    name: run unit and integration tests (ubuntu-x64, shard 1/2)
+    needs: classify-and-route
+    if: &run_full needs.classify-and-route.outputs.changelog_policy_ok != 'false' && needs.classify-and-route.outputs.test_suite == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -178,9 +178,9 @@ jobs:
       - name: Run unit and integration tests (1/2)
         run: node scripts/run-unit-shard.mjs --shard=1/2
 
-  verify-shard-2:
-    name: verify workload (ubuntu-x64, shard 2/2)
-    needs: changes
+  run-static-and-tests-shard-2:
+    name: run static checks, PR-Agent coverage, and tests (ubuntu-x64, shard 2/2)
+    needs: classify-and-route
     if: *run_full
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -197,10 +197,10 @@ jobs:
         run: node scripts/run-unit-shard.mjs --shard=2/2
 
   # Keep the required platform contexts stable even when their jobs skip.
-  native-linux-x64:
-    name: SQLite and IAM (linux-x64, ubuntu-24.04)
-    needs: changes
-    if: &run_platforms ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.changes.result != 'success' || (needs.changes.outputs.changelog_policy_ok != 'false' && needs.changes.outputs.run_platforms != 'false')) }}
+  verify-linux-x64-platform-and-bundle:
+    name: run Linux x64 platform, CLI launcher, enterprise bundle install, and DSH host checks (ubuntu-24.04)
+    needs: classify-and-route
+    if: &run_platforms ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.classify-and-route.result != 'success' || (needs.classify-and-route.outputs.changelog_policy_ok != 'false' && needs.classify-and-route.outputs.run_platforms != 'false')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -239,15 +239,15 @@ jobs:
           node --input-type=module -e "import { execNpm } from './scripts/lib/bundle-rules.mjs'; execNpm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', 'node_modules/.forge-ci/install', ...process.argv.slice(1)], { stdio: 'inherit' });" node_modules/.forge-ci/bundle/*.tgz
           node scripts/probe/installed-credential-smoke.mjs node_modules/.forge-ci/install/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-credentials-keychain
       - name: Cache locked DSH and pnpm packages
-        if: needs.changes.result != 'success' || needs.changes.outputs.run_dsh_host_probe != 'false'
+        if: needs.classify-and-route.result != 'success' || needs.classify-and-route.outputs.run_dsh_host_probe != 'false'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/dsh-npm-cache
           key: dsh-probe-npm-${{ runner.os }}-${{ hashFiles('.dsh-version', 'services/forge-desktop/runtime-lock.json') }}
       - name: Run the locked DSH host probe
-        if: needs.changes.result != 'success' || needs.changes.outputs.run_dsh_host_probe != 'false'
+        if: needs.classify-and-route.result != 'success' || needs.classify-and-route.outputs.run_dsh_host_probe != 'false'
         env:
-          RUN_DSH_REHEARSAL: ${{ needs.changes.result != 'success' || needs.changes.outputs.run_dsh_rehearsal != 'false' }}
+          RUN_DSH_REHEARSAL: ${{ needs.classify-and-route.result != 'success' || needs.classify-and-route.outputs.run_dsh_rehearsal != 'false' }}
         run: |
           set -euo pipefail
           dsh_version=$(node --input-type=module -e 'import { readDshVersion } from "./scripts/lib/dsh-version.mjs"; console.log(readDshVersion())')
@@ -285,9 +285,9 @@ jobs:
             echo '[dsh-probe timing] L2 install rehearsal skipped (L1-only PR; add ci:full-dsh label to force L2)'
           fi
 
-  native-linux-arm64:
-    name: SQLite and IAM (linux-arm64, ubuntu-24.04-arm)
-    needs: changes
+  verify-linux-arm64-platform-and-cli:
+    name: run Linux arm64 SQLite, credential, and CLI installation checks (ubuntu-24.04-arm)
+    needs: classify-and-route
     if: *run_platforms
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
@@ -301,22 +301,22 @@ jobs:
       - name: Test user CLI PATH registration
         run: node --test tests/iam-cli-registration.test.mjs
 
-  native-win32-x64:
-    name: SQLite and IAM (win32-x64, windows-2025)
-    needs: [changes, native-win32-x64-credentials, native-win32-x64-iam]
+  require-windows-x64-results:
+    name: require Windows x64 SQLite, credential, and IAM test results (ubuntu-x64)
+    needs: [classify-and-route, test-windows-x64-credentials, test-windows-x64-iam]
     if: *run_platforms
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require both Windows test jobs
         env:
-          CREDENTIALS_RESULT: ${{ needs.native-win32-x64-credentials.result }}
-          IAM_RESULT: ${{ needs.native-win32-x64-iam.result }}
+          CREDENTIALS_RESULT: ${{ needs.test-windows-x64-credentials.result }}
+          IAM_RESULT: ${{ needs.test-windows-x64-iam.result }}
         run: test "$CREDENTIALS_RESULT" = success && test "$IAM_RESULT" = success
 
-  native-win32-x64-credentials:
-    name: SQLite credentials (win32-x64, windows-2025)
-    needs: changes
+  test-windows-x64-credentials:
+    name: run Windows x64 SQLite credential storage and CLI binding tests (windows-2025)
+    needs: classify-and-route
     if: *run_platforms
     runs-on: windows-2025
     timeout-minutes: 15
@@ -326,9 +326,9 @@ jobs:
       - name: Test windows-x64-credentials compatibility
         run: node scripts/run-ci-platform.mjs --suite windows-x64-credentials
 
-  native-win32-x64-iam:
-    name: IAM (win32-x64, windows-2025)
-    needs: changes
+  test-windows-x64-iam:
+    name: run Windows x64 IAM, CLI launcher, and Git path compatibility tests (windows-2025)
+    needs: classify-and-route
     if: *run_platforms
     runs-on: windows-2025
     timeout-minutes: 15
@@ -342,7 +342,7 @@ jobs:
       - name: Test user CLI Path registration
         run: node --test tests/iam-cli-registration.test.mjs
       - name: Check Git for Windows paths and hooks
-        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_windows_git != 'false') }}
+        if: ${{ !cancelled() && (needs.classify-and-route.result != 'success' || needs.classify-and-route.outputs.run_windows_git != 'false') }}
         continue-on-error: true
         timeout-minutes: 4
         run: node scripts/run-ci-platform.mjs --suite windows-git

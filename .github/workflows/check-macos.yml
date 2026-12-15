@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  document-macos-15:
-    name: SQLite and IAM (darwin-arm64, macos-15)
+  check-macos-15-arm64:
+    name: run macOS 15 arm64 SQLite, credential, and IAM compatibility tests (macos-15)
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:macos' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: macos-15
     timeout-minutes: 15

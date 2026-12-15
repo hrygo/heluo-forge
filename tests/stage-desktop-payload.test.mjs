@@ -1429,17 +1429,17 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   };
   const receiptPath = '--source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json"';
   const checkDraftSource = (block, command, id) => {
-    assert.match(block, /^    needs: employee$/mu, id);
+    assert.match(block, /^    needs: build-employee-bundle$/mu, id);
     const downloads = [...block.matchAll(/      - name: Download the employee source receipt\n        uses: actions\/download-artifact@[^\n]+\n        with:\n          name: employee-source-receipt\n          path: \$\{\{ runner\.temp \}\}\/employee-handoff\n/gu)];
     assert.equal(downloads.length, 1, id);
     assert.ok(command?.includes(receiptPath) && downloads[0].index < block.indexOf(command), id);
   };
   const checkDesktopJobs = (text) => {
     const expectedJobs = [
-      { id: 'desktop-mac', runner: 'macos-15', target: 'mac-arm64', installerTarget: 'mac', installerArch: 'arm64', debArch: null, artifactPattern: /heluo-forge-enterprise-\*-arm64\.dmg/u },
-      { id: 'desktop-windows', runner: 'windows-2025', target: 'win-x64', installerTarget: 'win', installerArch: null, debArch: null, artifactPattern: /heluo-forge-enterprise-\*-setup-\*\.exe/u },
-      { id: 'desktop-linux-x64', runner: 'ubuntu-24.04', target: 'linux-x64', installerTarget: 'linux', installerArch: 'x64', debArch: 'amd64', artifactPattern: /heluo-forge-enterprise-\*\.deb/u },
-      { id: 'desktop-linux-arm64', runner: 'ubuntu-24.04', target: 'linux-arm64', installerTarget: 'linux', installerArch: 'arm64', debArch: 'arm64', artifactPattern: /heluo-forge-enterprise-\*\.deb/u },
+      { id: 'build-desktop-macos-arm64', runner: 'macos-15', target: 'mac-arm64', installerTarget: 'mac', installerArch: 'arm64', debArch: null, artifactPattern: /heluo-forge-enterprise-\*-arm64\.dmg/u },
+      { id: 'build-desktop-windows-x64', runner: 'windows-2025', target: 'win-x64', installerTarget: 'win', installerArch: null, debArch: null, artifactPattern: /heluo-forge-enterprise-\*-setup-\*\.exe/u },
+      { id: 'build-desktop-linux-x64-deb', runner: 'ubuntu-24.04', target: 'linux-x64', installerTarget: 'linux', installerArch: 'x64', debArch: 'amd64', artifactPattern: /heluo-forge-enterprise-\*\.deb/u },
+      { id: 'build-desktop-linux-arm64-deb', runner: 'ubuntu-24.04', target: 'linux-arm64', installerTarget: 'linux', installerArch: 'arm64', debArch: 'arm64', artifactPattern: /heluo-forge-enterprise-\*\.deb/u },
     ];
     for (const job of expectedJobs) {
       const block = jobBlock(text, job.id);
@@ -1503,10 +1503,10 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   checkDesktopJobs(workflow);
   assert.throws(() => checkDesktopJobs(workflow.replace('prepare-pulsar-sdk.mjs linux-arm64', 'prepare-pulsar-sdk.mjs linux-x64')),
-    /desktop-linux-arm64 uses the target SDK/u);
+    /build-desktop-linux-arm64-deb uses the target SDK/u);
   const smokeStep = 'name: Run macOS release smoke tests\n        run: node scripts/run-ci-platform.mjs --suite macos-arm64';
   const checkMacReleaseSmoke = (text) => {
-    const [header, ...steps] = jobBlock(text, 'desktop-mac').split(/^      - /mu);
+    const [header, ...steps] = jobBlock(text, 'build-desktop-macos-arm64').split(/^      - /mu);
     assert.doesNotMatch(header, /^    continue-on-error:/mu, 'the Mac release job must fail on smoke test failure');
     const nodeSetup = steps.findIndex((step) => step.includes('node-version-file: .node-version'));
     const toolchain = steps.findIndex((step) => step.includes('pnpm install --frozen-lockfile'));
@@ -1516,7 +1516,7 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
     assert.ok(nodeSetup >= 0 && nodeSetup < toolchain && toolchain < smoke && smoke < installer, 'run the Mac release smoke suite with the pinned toolchain before building the installer');
   };
   checkMacReleaseSmoke(workflow);
-  const mac = jobBlock(workflow, 'desktop-mac');
+  const mac = jobBlock(workflow, 'build-desktop-macos-arm64');
   for (const replacement of [
     '',
     smokeStep.replace('\n', '\n        if: false\n'),
@@ -1531,25 +1531,26 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   assert.throws(() => checkMacReleaseSmoke(workflow.replace(mac, earlySmoke)), /with the pinned toolchain/u);
   const toleratedMac = mac.replace('    environment: release-bundle\n', '    environment: release-bundle\n    continue-on-error: true\n');
   assert.throws(() => checkMacReleaseSmoke(workflow.replace(mac, toleratedMac)), /must fail on smoke test failure/u);
-  const finalGate = jobBlock(workflow, 'verify-draft');
-  const requiredJobs = ['employee', 'plugin', 'desktop-mac', 'desktop-windows', 'desktop-linux-x64', 'desktop-linux-arm64'];
-  assert.ok(finalGate.includes(`    needs: [${requiredJobs.join(', ')}, site]`));
+  const finalGate = jobBlock(workflow, 'verify-draft-assets');
+  const requiredJobs = ['build-employee-bundle', 'attach-standalone-plugin-assets', 'build-desktop-macos-arm64',
+    'build-desktop-windows-x64', 'build-desktop-linux-x64-deb', 'build-desktop-linux-arm64-deb'];
+  assert.ok(finalGate.includes(`    needs: [${requiredJobs.join(', ')}, build-download-site]`));
   assert.ok(finalGate.includes('    if: ${{ !cancelled() }}'));
   const refuseIncomplete = finalGate.split(/^      - /mu).find((step) => step.startsWith('name: Refuse an incomplete release workflow\n'));
   assert.ok(refuseIncomplete);
   for (const id of requiredJobs) assert.ok(refuseIncomplete.includes(`needs.${id}.result != 'success'`));
-  assert.ok(refuseIncomplete.includes("needs.site.result != 'success'"));
+  assert.ok(refuseIncomplete.includes("needs.build-download-site.result != 'success'"));
   assert.doesNotMatch(refuseIncomplete, /^        continue-on-error:/mu);
   assert.match(refuseIncomplete, /^          exit 1$/mu);
   assert.ok(finalGate.includes('name: employee-source-receipt'));
-  assert.ok(finalGate.includes('SITE_RESULT: ${{ needs.site.result }}'));
+  assert.ok(finalGate.includes('SITE_RESULT: ${{ needs.build-download-site.result }}'));
   const verification = commands(finalGate, 'verify-draft-release');
   assert.equal(verification.length, 1);
   assert.ok(verification[0].includes(receiptPath));
   assert.ok(verification[0].includes('--commit "$(git rev-parse HEAD)"'));
   assert.ok(verification[0].includes('--site-result "$SITE_RESULT"'));
   assert.equal(commands(workflow, 'build-employee-package').length, 1);
-  const employee = jobBlock(workflow, 'employee');
+  const employee = jobBlock(workflow, 'build-employee-bundle');
   const uploads = [...workflow.matchAll(/      - name: Upload the employee source receipt\n        uses: actions\/upload-artifact@[^\n]+\n        with:\n          name: employee-source-receipt\n          path: \$\{\{ runner\.temp \}\}\/employee-source-receipt\.json\n          if-no-files-found: error\n          retention-days: 7\n          overwrite: true\n/gu)];
   assert.equal(count(workflow, /uses: actions\/upload-artifact@/gu), 2, 'uploads the receipt and the bound Release note');
   assert.equal(uploads.length, 1, 'uploads the one receipt file');
@@ -1575,11 +1576,11 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   writeFileSync(buildResult, JSON.stringify({ archiveSha256: archiveSha256.toUpperCase() }));
   assert.throws(writeReceipt, { status: 1 });
   assert.equal(existsSync(handoff), false);
-  const plugin = jobBlock(workflow, 'plugin');
+  const plugin = jobBlock(workflow, 'attach-standalone-plugin-assets');
   const extract = commands(plugin, 'extract-plugin-assets');
   assert.equal(extract.length, 1);
   checkDraftSource(plugin, extract[0], 'plugin');
-  const fromDesktop = workflow.indexOf('  desktop-mac:');
+  const fromDesktop = workflow.indexOf('  build-desktop-macos-arm64:');
   const missingDesktopDigest = workflow.slice(0, fromDesktop) + workflow.slice(fromDesktop).replace(receiptPath, '--sha256 "$UNVERIFIED"');
   assert.throws(() => checkDesktopJobs(missingDesktopDigest), { name: 'AssertionError' });
 
@@ -1610,13 +1611,13 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
     .replace('--target linux \\\n            --arch x64', '--target linux \\\n            --arch __TMP_ARCH__')
     .replace('--target linux \\\n            --arch arm64', '--target linux \\\n            --arch x64')
     .replace('--target linux \\\n            --arch __TMP_ARCH__', '--target linux \\\n            --arch arm64');
-  assert.throws(() => checkDesktopJobs(swappedArch), /desktop-linux-x64 installer arch/u);
-  const linuxJob = jobBlock(workflow, 'desktop-linux-x64');
+  assert.throws(() => checkDesktopJobs(swappedArch), /build-desktop-linux-x64-deb installer arch/u);
+  const linuxJob = jobBlock(workflow, 'build-desktop-linux-x64-deb');
   const linuxUpload = commands(linuxJob, 'upload-draft-release')[0];
   const missingUpload = workflow.replace(linuxJob, linuxJob.replace(linuxUpload, ''));
-  assert.throws(() => checkDesktopJobs(missingUpload), /desktop-linux-x64 must attach its artifact/u);
-  const wrongRunner = workflow.replace('  desktop-linux-x64:\n    name: desktop installer (linux-x64, deb)\n    needs: employee\n    runs-on: ubuntu-24.04\n', '  desktop-linux-x64:\n    name: desktop installer (linux-x64, deb)\n    needs: employee\n    runs-on: ubuntu-24.04-arm\n');
-  assert.throws(() => checkDesktopJobs(wrongRunner), /desktop-linux-x64 runner/u);
+  assert.throws(() => checkDesktopJobs(missingUpload), /build-desktop-linux-x64-deb must attach its artifact/u);
+  const wrongRunner = workflow.replace('  build-desktop-linux-x64-deb:\n    name: build and upload Linux x64 desktop .deb to draft Release (ubuntu-24.04)\n    needs: build-employee-bundle\n    runs-on: ubuntu-24.04\n', '  build-desktop-linux-x64-deb:\n    name: build and upload Linux x64 desktop .deb to draft Release (ubuntu-24.04)\n    needs: build-employee-bundle\n    runs-on: ubuntu-24.04-arm\n');
+  assert.throws(() => checkDesktopJobs(wrongRunner), /build-desktop-linux-x64-deb runner/u);
 });
 
 /** Kept pure so the mutation below proves the agreement check fails. */

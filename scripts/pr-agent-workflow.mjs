@@ -15,6 +15,8 @@ import { hasCurrentCommandComment, isBranch, isCurrent, isSha, listReviews, page
 const allowedAssociations = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const pauseLabel = 'luoshen:pause';
 const signalPath = '.github/workflows/pr-agent-signal.yml';
+export const reviewSignalJobName = 'signal that a pull request is ready for review processing (ubuntu-x64)';
+const reviewSignalJobNames = new Set([reviewSignalJobName, 'signal']);
 const summaryMarker = '<!-- pr-agent:describe:persistent -->';
 const scopeOnlyMarker = '<!-- heluo-forge-pr-agent-review-scope-only:v1 -->';
 const diffMediaType = 'application/vnd.github.diff';
@@ -292,7 +294,7 @@ async function capture(github, env, scope, event) {
     const { jobs } = await github.get(`/actions/runs/${scope.signalId}/jobs?per_page=100`, 'Cannot read PR review signal');
     if (!Array.isArray(jobs)) throw new Error('Invalid PR review signal jobs');
     // A workflow with only skipped jobs can still have a successful conclusion.
-    if (!jobs.some((job) => job.name === 'signal' && job.conclusion === 'success')) return;
+    if (!jobs.some((job) => reviewSignalJobNames.has(job.name) && job.conclusion === 'success')) return;
   }
   const pr = await github.get(`/pulls/${prNumber}`, 'Cannot read PR revision');
   if (pr.head?.repo?.full_name !== github.repository) {

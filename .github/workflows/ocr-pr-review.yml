@@ -35,7 +35,8 @@ defaults:
     shell: bash
 
 jobs:
-  review:
+  run-ocr-review:
+    name: run OCR pull request review (ubuntu-x64)
     if: >-
       vars.OCR_ENABLED != 'false' &&
       github.event.label.name == 'ocr:review' &&
@@ -172,9 +173,10 @@ jobs:
           path: ${{ runner.temp }}/result.json
           if-no-files-found: ignore
 
-  publish:
-    needs: review
-    if: ${{ !cancelled() && needs.review.outputs.ready == 'true' }}
+  publish-ocr-review:
+    name: publish OCR review comment (ubuntu-x64)
+    needs: run-ocr-review
+    if: ${{ !cancelled() && needs.run-ocr-review.outputs.ready == 'true' }}
     permissions:
       contents: read
       pull-requests: write
@@ -195,10 +197,10 @@ jobs:
           package-manager-cache: false
 
       - name: Download OCR report
-        if: needs.review.outputs.report-id != ''
+        if: needs.run-ocr-review.outputs.report-id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.review.outputs.report-id }}
+          artifact-ids: ${{ needs.run-ocr-review.outputs.report-id }}
           path: ${{ runner.temp }}/ocr-report
 
       - name: Update PR comment

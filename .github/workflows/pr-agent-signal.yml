@@ -8,7 +8,8 @@ permissions:
   contents: read
 
 jobs:
-  signal:
+  signal-review-ready:
+    name: signal that a pull request is ready for review processing (ubuntu-x64)
     if: >-
       vars.PR_AGENT_ENABLED == 'true' &&
       github.event.pull_request.head.repo.full_name == github.repository &&

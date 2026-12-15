@@ -101,11 +101,11 @@ flowchart LR
 
 | 作业 | 做什么 | 读取的取值 |
 |---|---|---|
-| `employee` | 暂存发布配置文档，运行统一构建：产出员工包，列出的每个扩展各构建一次，与归档摘要 | 一个 Secret `HELUO_RELEASE_CONFIG`，整份文档 |
-| `plugin` | 从员工包取出企业底座，作为唯一独立的插件资产挂回草稿；其余扩展只随员工包交付 | 下游，读草稿里的员工包 |
-| `desktop-windows`、`desktop-mac`、`desktop-linux-x64`、`desktop-linux-arm64` | 逐端构建桌面安装包，员工包带小原插件时取对应目标的 Pulsar SDK | 下游，读草稿里的员工包 |
-| `site` | 构建内网下载站包 | 下游 |
-| `verify-draft` | 终检草稿上的每一项资产 | 下游 |
+| `build-employee-bundle` | 暂存发布配置文档，运行统一构建：产出员工包，列出的每个扩展各构建一次，与归档摘要 | 一个 Secret `HELUO_RELEASE_CONFIG`，整份文档 |
+| `attach-standalone-plugin-assets` | 从员工包取出企业底座，作为唯一独立的插件资产挂回草稿；其余扩展只随员工包交付 | 下游，读草稿里的员工包 |
+| `build-desktop-windows-x64`、`build-desktop-macos-arm64`、`build-desktop-linux-x64-deb`、`build-desktop-linux-arm64-deb` | 逐端构建桌面安装包，员工包带小原插件时取对应目标的 Pulsar SDK | 下游，读草稿里的员工包 |
+| `build-download-site` | 构建内网下载站包 | 下游 |
+| `verify-draft-assets` | 终检草稿上的每一项资产 | 下游 |
 
 - 八个作业都声明 `environment: release-bundle`，只有进入该环境的作业能读到环境的 Secret；工作流只在员工包作业映射它。
 - 员工包作业先暂存再构建。暂存步骤在 `env:` 下映射这一个 Secret，运行 `node scripts/env-contract.mjs stage --output "$RUNNER_TEMP/release-config.json"`：解析文档，用构建自己的规则校验，为每个取值登记遮盖，写出 `0600` 的文件，并把各部分与段里写出的路径写进步骤摘要。构建步骤带 `--config-json` 与 `--remove-config-json` 读这个文件，读完即删，不读环境，也不读自带的文件；作业的最后一步无论成败都再删一次，覆盖没走到构建的运行。`check:repo` 核对这几步的形态。

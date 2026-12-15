@@ -11,7 +11,7 @@ const kylinWorkflow = readFileSync(new URL('../.github/workflows/check-kylin.yml
 
 test('ordinary PRs and main pushes do not start the optional Mac workflow', () => {
   assert.match(macosWorkflow, /^on:\n  workflow_dispatch:\n  pull_request:\n    types: \[labeled\]\n/mu);
-  const mac = jobsOf(macosWorkflow).get('document-macos-15');
+  const mac = jobsOf(macosWorkflow).get('check-macos-15-arm64');
   assert.equal(field(mac, 'runs-on'), 'macos-15');
   assert.deepEqual(dependencies(mac), []);
   const condition = resolveIf(macosWorkflow, mac);
@@ -36,16 +36,16 @@ test('ordinary PRs and main pushes do not start the optional Mac workflow', () =
 
 test('the required Ubuntu summary fails closed unless exactly the chosen lane passes', { skip: process.platform === 'win32' }, () => {
   const jobs = jobsOf(workflow);
-  const verify = jobs.get('verify');
-  assert.equal(field(verify, 'name'), 'verify (ubuntu-x64)');
-  const fullLanes = ['verify-shard-1', 'verify-shard-2'];
-  assert.deepEqual(dependencies(verify).sort(), ['changes', 'verify-docs', ...fullLanes]);
+  const verify = jobs.get('verification-gate');
+  assert.equal(field(verify, 'name'), 'require selected documentation or test lane to pass (ubuntu-x64)');
+  const fullLanes = ['run-unit-tests-shard-1', 'run-static-and-tests-shard-2'];
+  assert.deepEqual(dependencies(verify).sort(), ['classify-and-route', 'check-docs-and-repo', ...fullLanes].sort());
   const steps = stepBlocks(stepsOf(workflow, verify));
   for (const testSuite of ['docs', 'full']) {
-    for (const id of ['verify-docs', ...fullLanes]) {
-      assert.deepEqual(dependencies(jobs.get(id)), ['changes']);
+    for (const id of ['check-docs-and-repo', ...fullLanes]) {
+      assert.deepEqual(dependencies(jobs.get(id)), ['classify-and-route']);
       const condition = resolveIf(workflow, jobs.get(id));
-      assert.equal(runsAfterNeeds(condition, { testSuite, result: 'success' }), testSuite === 'docs' ? id === 'verify-docs' : fullLanes.includes(id));
+      assert.equal(runsAfterNeeds(condition, { testSuite, result: 'success' }), testSuite === 'docs' ? id === 'check-docs-and-repo' : fullLanes.includes(id));
       assert.equal(runsAfterNeeds(condition, { testSuite, result: 'success', changelogPolicyOk: 'false' }), false);
       assert.equal(runsAfterNeeds(condition, { testSuite, result: 'failure' }), false);
     }
@@ -53,7 +53,7 @@ test('the required Ubuntu summary fails closed unless exactly the chosen lane pa
   const alwaysReport = resolveIf(workflow, verify);
   assert.equal(runsAfterNeeds(alwaysReport, { result: 'failure', cancelled: false }), true);
   assert.equal(runsAfterNeeds(alwaysReport, { result: 'success', cancelled: true }), false);
-  const docs = jobs.get('verify-docs');
+  const docs = jobs.get('check-docs-and-repo');
   assert.doesNotMatch(docs, /pnpm install|npm exec/u);
   const docsCommands = bashScript(stepBlocks(stepsOf(workflow, docs)).find((step) => stepField(step, 'run') === '|'));
   assert.deepEqual(docsCommands.trim().split(/\s*\n\s*/u), [
@@ -105,31 +105,31 @@ test('the required Ubuntu summary fails closed unless exactly the chosen lane pa
 test('native jobs run the selected platform suites and reuse the Windows IAM runner for optional Git checks', () => {
   const jobs = jobsOf(workflow);
   for (const [id, suite] of [
-    ['native-linux-x64', 'linux-x64'], ['native-linux-arm64', 'linux-arm64'],
-    ['native-win32-x64-credentials', 'windows-x64-credentials'], ['native-win32-x64-iam', 'windows-x64-iam'],
+    ['verify-linux-x64-platform-and-bundle', 'linux-x64'], ['verify-linux-arm64-platform-and-cli', 'linux-arm64'],
+    ['test-windows-x64-credentials', 'windows-x64-credentials'], ['test-windows-x64-iam', 'windows-x64-iam'],
   ]) {
     const steps = stepBlocks(stepsOf(workflow, jobs.get(id)));
     const selected = steps.find((step) => stepField(step, 'run') === `node scripts/run-ci-platform.mjs --suite ${suite}`);
     assert.ok(selected && unconditionalStep(selected), id);
   }
-  for (const id of ['native-linux-arm64', 'native-win32-x64-iam']) {
+  for (const id of ['verify-linux-arm64-platform-and-cli', 'test-windows-x64-iam']) {
     const steps = stepBlocks(stepsOf(workflow, jobs.get(id)));
     const registration = steps.find((step) => stepField(step, 'run') === 'node --test tests/iam-cli-registration.test.mjs');
     assert.ok(registration && unconditionalStep(registration), id);
   }
-  const iam = stepBlocks(stepsOf(workflow, jobs.get('native-win32-x64-iam')));
+  const iam = stepBlocks(stepsOf(workflow, jobs.get('test-windows-x64-iam')));
   const windowsGit = iam.find((step) => stepField(step, 'run') === 'node scripts/run-ci-platform.mjs --suite windows-git');
   assert.equal(stepField(windowsGit, 'continue-on-error'), 'true');
-  assert.match(stepField(windowsGit, 'if') ?? '', /needs\.changes\.outputs\.run_windows_git/u);
+  assert.match(stepField(windowsGit, 'if') ?? '', /needs\.classify-and-route\.outputs\.run_windows_git/u);
   for (const id of ['native-win32-arm64', 'native-linux-x64-next', 'sensitive-scan']) assert.equal(jobs.has(id), false);
 });
 
 test('native conditions keep three required context names and skip same-repo non-platform diffs before runner allocation', () => {
   const jobs = jobsOf(workflow);
   for (const [id, name] of [
-    ['native-linux-x64', 'SQLite and IAM (linux-x64, ubuntu-24.04)'],
-    ['native-linux-arm64', 'SQLite and IAM (linux-arm64, ubuntu-24.04-arm)'],
-    ['native-win32-x64', 'SQLite and IAM (win32-x64, windows-2025)'],
+    ['verify-linux-x64-platform-and-bundle', 'run Linux x64 platform, CLI launcher, enterprise bundle install, and DSH host checks (ubuntu-24.04)'],
+    ['verify-linux-arm64-platform-and-cli', 'run Linux arm64 SQLite, credential, and CLI installation checks (ubuntu-24.04-arm)'],
+    ['require-windows-x64-results', 'require Windows x64 SQLite, credential, and IAM test results (ubuntu-x64)'],
   ]) {
     assert.equal(field(jobs.get(id), 'name'), name);
     const condition = resolveIf(workflow, jobs.get(id));
@@ -141,8 +141,8 @@ test('native conditions keep three required context names and skip same-repo non
     assert.equal(runsAfterNeeds(condition, { ...sameRepo, headRepo: 'fork/repo', result: 'failure' }), false, id);
     assert.equal(runsAfterNeeds(condition, { ...sameRepo, cancelled: true }), false, id);
   }
-  const aggregate = jobs.get('native-win32-x64');
-  assert.deepEqual(dependencies(aggregate), ['changes', 'native-win32-x64-credentials', 'native-win32-x64-iam']);
+  const aggregate = jobs.get('require-windows-x64-results');
+  assert.deepEqual(dependencies(aggregate), ['classify-and-route', 'test-windows-x64-credentials', 'test-windows-x64-iam']);
   assert.match(aggregate, /run: test "\$CREDENTIALS_RESULT" = success && test "\$IAM_RESULT" = success/u);
 });
 
@@ -151,7 +151,7 @@ test('openKylin accepts only manual requests on the selected architecture', () =
   assert.deepEqual(events.match(/^  [\w-]+:/gmu), ['  workflow_dispatch:']);
   assert.equal(jobsOf(kylinWorkflow).size, 2);
   for (const architecture of ['x64', 'arm64']) {
-    const id = `kylin-linux-${architecture}`;
+    const id = `check-openkylin-${architecture}`;
     const job = jobsOf(kylinWorkflow).get(id);
     assert.equal(field(job, 'runs-on'), architecture === 'x64' ? 'ubuntu-24.04' : 'ubuntu-24.04-arm');
     assert.match(job, /image: openkylin\/openkylin@sha256:[0-9a-f]{64}\b/u);
@@ -180,7 +180,7 @@ test('v* tags, main, merge groups and manual verification select full coverage',
   assert.match(workflow, /^  pull_request:\n(?:    #[^\n]*\n)*    types: \[opened, synchronize, reopened, labeled, unlabeled\]/mu);
   assert.match(workflow, /^  merge_group:\n    types: \[checks_requested\]/mu);
   assert.match(workflow, /^  workflow_dispatch:/mu);
-  const changes = jobsOf(workflow).get('changes');
+  const changes = jobsOf(workflow).get('classify-and-route');
   const full = stepBlocks(stepsOf(workflow, changes)).find((step) => stepField(step, 'id') === 'full');
   for (const event of ['push', 'merge_group', 'workflow_dispatch', 'pull_request']) {
     assert.equal(expressionValue(expressionBody(stepField(full, 'if')), { event }), event !== 'pull_request');
@@ -222,7 +222,7 @@ function dependencies(job) {
 }
 
 function needsChanges(job) {
-  return dependencies(job).includes('changes');
+  return dependencies(job).includes('classify-and-route');
 }
 
 function resolveIf(source, job) {
@@ -270,7 +270,7 @@ function expressionValue(expression, scenario, { caseInsensitive = true } = {}) 
   while (remaining) {
     const space = /^\s+/u.exec(remaining);
     if (space) { remaining = remaining.slice(space[0].length); continue; }
-    const token = /^(?:&&|\|\||!=|==|[!()]|'(?:''|[^'])*'|"[^"]*"|[A-Za-z_][A-Za-z0-9_.]*)/u.exec(remaining);
+    const token = /^(?:&&|\|\||!=|==|[!()]|'(?:''|[^'])*'|"[^"]*"|[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)/u.exec(remaining);
     if (!token) throw new Error(`unsupported expression near ${remaining.slice(0, 30)}`);
     tokens.push(token[0]);
     remaining = remaining.slice(token[0].length);
@@ -290,13 +290,13 @@ function expressionValue(expression, scenario, { caseInsensitive = true } = {}) 
     if (token.startsWith('"')) return token.slice(1, -1);
     if (token === 'true') return true;
     if (token === 'false') return false;
-    if (token === 'needs.changes.result') return scenario.result;
-    if (token === 'needs.changes.outputs.run_platforms') return scenario.output;
-    if (token === 'needs.changes.outputs.test_suite') return scenario.testSuite;
-    if (token === 'needs.changes.outputs.changelog_policy_ok') return scenario.changelogPolicyOk ?? 'true';
-    if (token === 'needs.changes.outputs.run_windows_git') return scenario.windowsGit;
+    if (token === 'needs.classify-and-route.result') return scenario.result;
+    if (token === 'needs.classify-and-route.outputs.run_platforms') return scenario.output;
+    if (token === 'needs.classify-and-route.outputs.test_suite') return scenario.testSuite;
+    if (token === 'needs.classify-and-route.outputs.changelog_policy_ok') return scenario.changelogPolicyOk ?? 'true';
+    if (token === 'needs.classify-and-route.outputs.run_windows_git') return scenario.windowsGit;
     if (token === 'inputs.architecture') return scenario.architecture;
-    if (token === 'needs.changes.outputs.run_dsh_host_probe') return scenario.hostProbe;
+    if (token === 'needs.classify-and-route.outputs.run_dsh_host_probe') return scenario.hostProbe;
     if (token === 'github.event_name') return scenario.event;
     if (token === 'github.event.action') return scenario.action;
     if (token === 'github.event.label.name') return scenario.label;
@@ -391,12 +391,12 @@ export function replaceJob(source, id, transform) {
 
 test('the required Linux x64 check runs the locked DSH host probe only when needed', () => {
   const jobs = jobsOf(workflow);
-  const changes = jobs.get('changes');
+  const changes = jobs.get('classify-and-route');
   const output = '$' + '{{ steps.classify.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}';
   assert.ok(changes.includes('      run_dsh_host_probe: ' + output));
   assert.match(changes, /run_dsh_host_probe=true/u);
 
-  const linux = jobs.get('native-linux-x64');
+  const linux = jobs.get('verify-linux-x64-platform-and-bundle');
   assert.ok(needsChanges(linux));
   const linuxSteps = stepBlocks(stepsOf(workflow, linux));
   const isProbe = (step) => step.startsWith('      - name: Run the locked DSH host probe\n');
@@ -422,14 +422,14 @@ test('the required Linux x64 check runs the locked DSH host probe only when need
         ['failure', 'false', true],
       ]) {
         const actual = expressionValue(expressionBody(stepField(step, 'if')), { job, result, hostProbe });
-        assert.equal(actual, job === 'native-linux-x64' && required, [job, result, hostProbe].join('/'));
+        assert.equal(actual, job === 'verify-linux-x64-platform-and-bundle' && required, [job, result, hostProbe].join('/'));
       }
     }
   }
 });
 
 test('the required Linux x64 probe fails when the test cannot query DSH after preflight', { skip: process.platform === 'win32' }, (t) => {
-  const steps = stepBlocks(stepsOf(workflow, jobsOf(workflow).get('native-linux-x64')));
+  const steps = stepBlocks(stepsOf(workflow, jobsOf(workflow).get('verify-linux-x64-platform-and-bundle')));
   const script = bashScript(steps.find((step) => step.startsWith('      - name: Run the locked DSH host probe\n')));
   assert.ok(script, 'the probe must have a shell entry point');
   const fixture = mkdtempSync(join(tmpdir(), 'ci-dsh-host-probe-'));
@@ -468,34 +468,34 @@ cat .dsh-version
 });
 
 test('verify rejects a pull request whose head is another repository', () => {
-  const steps = stepBlocks(stepsOf(workflow, jobsOf(workflow).get('changes')));
+  const steps = stepBlocks(stepsOf(workflow, jobsOf(workflow).get('classify-and-route')));
   const step = steps.find((candidate) => candidate.startsWith('      - name: Reject fork pull requests\n'));
   assert.ok(step, 'verify must reject fork pull requests');
   assert.deepEqual(forkGuardProblems(steps), []);
 
   // Removing the step would accept a head outside the repository's branch surface.
-  const removed = replaceJob(workflow, 'changes', (job) => job.replace(step, ''));
-  assert.match(forkGuardProblems(stepBlocks(stepsOf(removed, jobsOf(removed).get('changes')))).join('\n'), /verify: missing fork pull request rejection/u);
+  const removed = replaceJob(workflow, 'classify-and-route', (job) => job.replace(step, ''));
+  assert.match(forkGuardProblems(stepBlocks(stepsOf(removed, jobsOf(removed).get('classify-and-route')))).join('\n'), /verify: missing fork pull request rejection/u);
 
   // Comparing against anything but the repository name would also reject same-repository PRs.
-  const widened = replaceJob(workflow, 'changes', (job) => job.replace(
+  const widened = replaceJob(workflow, 'classify-and-route', (job) => job.replace(
     'github.event.pull_request.head.repo.full_name != github.repository',
     "github.event.pull_request.head.repo.full_name != ''",
   ));
-  assert.match(forkGuardProblems(stepBlocks(stepsOf(widened, jobsOf(widened).get('changes')))).join('\n'), /verify: fork rejection is wrong for pull_request\/owner\/repo/u);
+  assert.match(forkGuardProblems(stepBlocks(stepsOf(widened, jobsOf(widened).get('classify-and-route')))).join('\n'), /verify: fork rejection is wrong for pull_request\/owner\/repo/u);
 
   // continue-on-error would turn the rejection into a passing required check.
-  const tolerated = replaceJob(workflow, 'changes', (job) => job.replace(
+  const tolerated = replaceJob(workflow, 'classify-and-route', (job) => job.replace(
     '      - name: Reject fork pull requests\n',
     '      - name: Reject fork pull requests\n        continue-on-error: true\n',
   ));
-  assert.match(forkGuardProblems(stepBlocks(stepsOf(tolerated, jobsOf(tolerated).get('changes')))).join('\n'), /verify: fork rejection must not tolerate failure/u);
+  assert.match(forkGuardProblems(stepBlocks(stepsOf(tolerated, jobsOf(tolerated).get('classify-and-route')))).join('\n'), /verify: fork rejection must not tolerate failure/u);
 
-  const late = replaceJob(workflow, 'changes', (job) => job.replace(step, '').replace(
+  const late = replaceJob(workflow, 'classify-and-route', (job) => job.replace(step, '').replace(
     '      - name: Classify changed paths\n',
     step + '      - name: Classify changed paths\n',
   ));
-  assert.match(forkGuardProblems(stepBlocks(stepsOf(late, jobsOf(late).get('changes')))).join('\n'), /verify: fork rejection must precede the checkout/u);
+  assert.match(forkGuardProblems(stepBlocks(stepsOf(late, jobsOf(late).get('classify-and-route')))).join('\n'), /verify: fork rejection must precede the checkout/u);
 });
 
 test('repository checks do not depend on macOS runner availability', () => {

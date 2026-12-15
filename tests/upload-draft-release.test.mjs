@@ -424,7 +424,7 @@ test('a draft body changed after the note update fails the readback', async (t) 
 
 test('the standalone plugin job attaches the guide beside the TGZ on the same draft', { skip: process.platform === 'win32' }, async (t) => {
   const workflow = readFileSync(new URL('../.github/workflows/release-bundle.yml', import.meta.url), 'utf8');
-  const pluginJob = /^  plugin:\n([\s\S]*?)(?=^  [\w-]+:\n)/mu.exec(workflow)?.[1];
+  const pluginJob = /^  attach-standalone-plugin-assets:\n([\s\S]*?)(?=^  [\w-]+:\n)/mu.exec(workflow)?.[1];
   assert.ok(pluginJob);
   const stage = /^      - name: Stage the developer integration guide\n        run: \|\n((?: {10}[^\n]+\n)+)/mu.exec(pluginJob);
   assert.ok(stage);

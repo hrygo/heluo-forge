@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { publishApproval, readApprovalReceipt, reconcileMainApprovals } from '../scripts/pr-agent-approval.mjs';
+import { approvalJobName, publishApproval, readApprovalReceipt, reconcileMainApprovals } from '../scripts/pr-agent-approval.mjs';
 
 const repository = 'corp/example';
 const owner = { id: 107, login: 'maintainer', type: 'User' };
@@ -50,6 +50,7 @@ function fakeGitHub() {
     nextReviewId: 300,
     timeline: [],
     approvalSteps: new Map(),
+    approvalJobName,
     calls: [],
     writes: [],
   };
@@ -75,7 +76,7 @@ function fakeGitHub() {
       if (execution) {
         const step = state.approvalSteps.get(path) ?? { status: 'completed', conclusion: 'success' };
         return { jobs: [{
-          name: '洛神批准判定 (ubuntu-x64)',
+          name: state.approvalJobName,
           run_id: Number(execution[1]),
           run_attempt: Number(execution[2]),
           status: step.status,
@@ -555,32 +556,38 @@ test('cleanup withdraws an already accepted approval after a lost write response
   }
 });
 
-test('cleanup withdraws an unverified approval after a lost response without a revision or protection change', async () => {
-  const { state, run, reconcile } = fakeGitHub();
-  const human = priorApproval({ id: 101, author: owner });
-  state.reviews.push(human);
-  state.afterPost = () => {
-    state.beforeGet = (path) => {
-      if (path.startsWith(`${reviewPath}?`)) throw new Error('Review history unavailable');
-    };
-    throw new Error('Response lost after creation');
-  };
+test('cleanup withdraws an unverified approval after a lost response without a revision or protection change', async (t) => {
+  // Runs published before the job rename still carry the historical name.
+  for (const jobName of [approvalJobName, '洛神批准判定 (ubuntu-x64)']) {
+    await t.test(jobName, async () => {
+      const { state, run, reconcile } = fakeGitHub();
+      state.approvalJobName = jobName;
+      const human = priorApproval({ id: 101, author: owner });
+      state.reviews.push(human);
+      state.afterPost = () => {
+        state.beforeGet = (path) => {
+          if (path.startsWith(`${reviewPath}?`)) throw new Error('Review history unavailable');
+        };
+        throw new Error('Response lost after creation');
+      };
 
-  await assert.rejects(run(), /review history unavailable/iu);
-  assert.deepEqual(state.reviews.map(({ state }) => state), ['APPROVED', 'APPROVED']);
-  state.beforeGet = undefined;
-  state.afterPost = undefined;
-  state.approvalSteps.set(executionPath, { status: 'in_progress', conclusion: null });
-  assert.equal(await reconcile(), 0);
-  assert.deepEqual(state.writes.map(({ method }) => method), ['POST']);
+      await assert.rejects(run(), /review history unavailable/iu);
+      assert.deepEqual(state.reviews.map(({ state }) => state), ['APPROVED', 'APPROVED']);
+      state.beforeGet = undefined;
+      state.afterPost = undefined;
+      state.approvalSteps.set(executionPath, { status: 'in_progress', conclusion: null });
+      assert.equal(await reconcile(), 0);
+      assert.deepEqual(state.writes.map(({ method }) => method), ['POST']);
 
-  state.approvalSteps.set(executionPath, { status: 'completed', conclusion: 'failure' });
-  assert.equal(await reconcile(), 1);
-  assert.deepEqual(state.reviews.map(({ state }) => state), ['APPROVED', 'DISMISSED']);
-  assert.deepEqual(state.writes.map(({ path }) => path), [reviewPath, `${reviewPath}/300/dismissals`]);
-  assert.ok(state.calls.includes(executionPath));
-  assert.ok(!state.calls.some((path) => path.includes('/actions/runs/1234/attempts/2/')));
-  assert.equal(await reconcile(), 0);
+      state.approvalSteps.set(executionPath, { status: 'completed', conclusion: 'failure' });
+      assert.equal(await reconcile(), 1);
+      assert.deepEqual(state.reviews.map(({ state }) => state), ['APPROVED', 'DISMISSED']);
+      assert.deepEqual(state.writes.map(({ path }) => path), [reviewPath, `${reviewPath}/300/dismissals`]);
+      assert.ok(state.calls.includes(executionPath));
+      assert.ok(!state.calls.some((path) => path.includes('/actions/runs/1234/attempts/2/')));
+      assert.equal(await reconcile(), 0);
+    });
+  }
 });
 
 test('a new review may replace an unverified approval from a failed attempt on the same revision', async () => {

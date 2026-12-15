@@ -860,8 +860,8 @@ test('CLI：--json 把回执写到标准输出；失败时退出码为 1、原�
 });
 
 /** Kept pure so the mutations below prove each agreement fails on its own. */
-const DESKTOP_LANES = ['desktop-mac', 'desktop-windows', 'desktop-linux-x64', 'desktop-linux-arm64'];
-const SITE_NEEDS = ['employee', ...DESKTOP_LANES];
+const DESKTOP_LANES = ['build-desktop-macos-arm64', 'build-desktop-windows-x64', 'build-desktop-linux-x64-deb', 'build-desktop-linux-arm64-deb'];
+const SITE_NEEDS = ['build-employee-bundle', ...DESKTOP_LANES];
 
 function siteJobProblems(workflow) {
   const problems = [];
@@ -872,11 +872,11 @@ function siteJobProblems(workflow) {
     const next = rest.slice(1).search(/\n  [a-zA-Z0-9_-]+:\n/u);
     return next === -1 ? rest : rest.slice(0, next + 1);
   };
-  const employee = jobBlock(workflow, 'employee');
+  const employee = jobBlock(workflow, 'build-employee-bundle');
   if (!/--prune-site-package/u.test(employee)) problems.push('replacing the employee ZIP must invalidate the previous site assets');
-  const windows = jobBlock(workflow, 'desktop-windows');
+  const windows = jobBlock(workflow, 'build-desktop-windows-x64');
   const blockmapMove = /mv "\$RUNNER_TEMP\/dist\/"heluo-forge-enterprise-\*-setup-\*\.exe\.blockmap "\$RUNNER_TEMP\/upload\/"/u;
-  if (!blockmapMove.test(windows)) problems.push('desktop-windows must move the installer blockmap to the upload directory beside the installer');
+  if (!blockmapMove.test(windows)) problems.push('build-desktop-windows-x64 must move the installer blockmap to the upload directory beside the installer');
   for (const lane of DESKTOP_LANES) {
     const block = jobBlock(workflow, lane);
     const receipt = block.split('node scripts/write-desktop-receipt.mjs ')[1]?.split('      - name:')[0];
@@ -888,8 +888,8 @@ function siteJobProblems(workflow) {
       problems.push(`${lane} must write per-artifact receipts bound to the employee source before uploading`);
     }
   }
-  const site = jobBlock(workflow, 'site');
-  if (site === '') problems.push('missing job site');
+  const site = jobBlock(workflow, 'build-download-site');
+  if (site === '') problems.push('missing job build-download-site');
   const needs = /^ {4}needs: \[([^\]]+)\]$/mu.exec(site)?.[1].split(',').map((job) => job.trim());
   if (needs?.length !== SITE_NEEDS.length || !SITE_NEEDS.every((job) => needs.includes(job))) {
     problems.push(`site needs: [${SITE_NEEDS.join(', ')}]`);
@@ -925,7 +925,7 @@ test('站点作业读取同次构建的专用准入状态，布尔配置脱敏�
   const program = /node --input-type=module -e '([\s\S]+?)' "\$RUNNER_TEMP\/employee-package\.json"/u.exec(buildStep)?.[1];
   assert.ok(program, 'the workflow must write outputs from the employee build result');
   assert.match(workflow, /^ {6}site_eligibility: \$\{\{ steps\.build\.outputs\.site_eligibility \}\}$/mu);
-  assert.match(workflow, /SITE_ELIGIBILITY: \$\{\{ needs\.employee\.outputs\.site_eligibility \}\}/u);
+  assert.match(workflow, /SITE_ELIGIBILITY: \$\{\{ needs\.build-employee-bundle\.outputs\.site_eligibility \}\}/u);
   assert.match(workflow, /if \[\[ "\$SITE_ELIGIBILITY" == 'restricted-draft-only' \]\]; then\n\s+site_options\+=\(--allow-embedded-client-secret\)/u);
 
   const root = directory(t, 'site-job-output-');
@@ -973,13 +973,13 @@ test('站点作业读取同次构建的专用准入状态，布尔配置脱敏�
 test('流水线契约：站点等待员工包与四端作业，按来源回执取件与上传（含变异证明）', () => {
   const workflow = readFileSync(join(import.meta.dirname, '..', '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   assert.deepEqual(siteJobProblems(workflow), []);
-  const [site] = /\n  site:\n[\s\S]+?(?=\n  [a-zA-Z0-9_-]+:\n|$)/u.exec(workflow);
+  const [site] = /\n  build-download-site:\n[\s\S]+?(?=\n  [a-zA-Z0-9_-]+:\n|$)/u.exec(workflow);
   assert.doesNotMatch(site, /^ {4}if:/mu);
 
   const mutateSite = (from, to = '') => workflow.replace(site, site.replace(from, to));
   const mutations = [
     ['重建仍保留旧站点', workflow.replace('--prune-site-package', ''), /invalidate the previous site/u],
-    ['Windows 回执读取装配前清单', workflow.replace(/(\n  desktop-windows:\n[\s\S]*?)--employee-manifest "\$STAGED_DIR\/resources\/enterprise-assets\/employee-manifest\.json"/u, '$1--employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json"'), /desktop-windows receipts must read the staged manifest/u],
+    ['Windows 回执读取装配前清单', workflow.replace(/(\n  build-desktop-windows-x64:\n[\s\S]*?)--employee-manifest "\$STAGED_DIR\/resources\/enterprise-assets\/employee-manifest\.json"/u, '$1--employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json"'), /build-desktop-windows-x64 receipts must read the staged manifest/u],
     ['Windows 不传 blockmap', workflow.replace('.exe.blockmap "$RUNNER_TEMP/upload/"', '.exe.unneeded "$RUNNER_TEMP/upload/"'), /blockmap/u],
     ['桌面回执缺少员工来源', workflow.replace(/(node scripts\/write-desktop-receipt\.mjs \\\n) {12}--source-receipt [^\n]+\n/u, '$1'), /receipts bound to the employee source/u],
     ...SITE_NEEDS.map((job) => [
@@ -993,7 +993,7 @@ test('流水线契约：站点等待员工包与四端作业，按来源回执�
     ['上传不绑定员工 ZIP', mutateSite('            --expect-source-asset-id "$SOURCE_ASSET_ID" \\\n'), /bound to the employee ZIP/u],
     ['上传没有读取站点回执的员工 ZIP', mutateSite('source_asset_id=${employeeSource.sourceAssetId}', 'source_asset_id=${otherSourceAssetId}'), /bound to the employee ZIP/u],
     ['上传读取了另一个来源的员工 ZIP', mutateSite('site.outputs.source_asset_id', 'site.outputs.other_asset_id'), /bound to the employee ZIP/u],
-    ['site 条件跳过内部 Windows 安装包', mutateSite('    runs-on: ubuntu-24.04\n', "    if: ${{ needs.desktop-windows.outputs.site_eligibility == 'download-site-eligible' }}\n    runs-on: ubuntu-24.04\n"), /always run without an if condition/u],
+    ['site 条件跳过内部 Windows 安装包', mutateSite('    runs-on: ubuntu-24.04\n', "    if: ${{ needs.build-desktop-windows-x64.outputs.site_eligibility == 'download-site-eligible' }}\n    runs-on: ubuntu-24.04\n"), /always run without an if condition/u],
     ['site 读配置 Secret', workflow.replace('      - name: Build the download site package\n', '      - name: Build the download site package\n        env:\n          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}\n'), /token|secret/u],
     ['不把 Release id 交给下一步', mutateSite('release_id=${releaseId}'), /Release the assets/u],
     ['只上传站点包、不上传回执', mutateSite('          mv "$RUNNER_TEMP/site/heluo-forge-site-$GITHUB_REF_NAME.receipt.json" "$RUNNER_TEMP/upload/"\n'), /receipt\.json/u],

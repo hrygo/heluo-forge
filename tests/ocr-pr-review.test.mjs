@@ -40,7 +40,7 @@ test('OCR requires all three review settings before starting work', async (t) =>
 
 test('only an explicit OCR label on a same-repository non-draft PR schedules review', () => {
   assert.match(workflow, /^on:\n  pull_request:\n    types: \[labeled\]\n\n/mu);
-  const guard = /^  review:\n    if: >-\n((?: {6}[^\n]+\n)+)/mu.exec(workflow)?.[1];
+  const guard = /^  run-ocr-review:\n    name:[^\n]+\n    if: >-\n((?: {6}[^\n]+\n)+)/mu.exec(workflow)?.[1];
   assert.ok(guard);
   const eligible = [
     "github.event.label.name == 'ocr:review'",
@@ -55,7 +55,7 @@ test('only an explicit OCR label on a same-repository non-draft PR schedules rev
 });
 
 test('only the publish job gets write permission and both jobs run the helper from the PR base', () => {
-  const [review, publish] = workflow.split(/^  publish:\s*$/mu);
+  const [review, publish] = workflow.split(/^  publish-ocr-review:\s*$/mu);
   assert.doesNotMatch(review, /pull-requests:\s*write/u);
   assert.match(review, /if: steps\.current\.outputs\.ready == 'true'\s+uses: actions\/checkout@[a-f0-9]{40}/u);
   assert.match(review, /git show "\$OCR_BASE_SHA:\.github\/workflows\/ocr-pr\.mjs"/u);
@@ -69,7 +69,7 @@ test('OCR checks live PR eligibility before checkout and again before publishing
   assert.match(workflow, /- name: Recheck current PR\n[^]*?run: \*check-current-pr/u);
   assert.match(workflow, /ready: \$\{\{ steps\.final\.outputs\.ready \}\}/u);
   assert.match(workflow, /- name: Upload OCR report\n\s+if: .*steps\.final\.outputs\.ready == 'true'/u);
-  assert.match(workflow, /  publish:\n    needs: review\n\s+if: .*needs\.review\.outputs\.ready == 'true'/u);
+  assert.match(workflow, /  publish-ocr-review:\n    name:[^\n]+\n    needs: run-ocr-review\n\s+if: .*needs\.run-ocr-review\.outputs\.ready == 'true'/u);
   const dir = await temporaryDirectory(t);
   const output = join(dir, 'output');
   await writeFile(join(dir, 'gh'), `#!/bin/bash -e

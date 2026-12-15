@@ -15,6 +15,7 @@ import { reviewFindingLimit, reviewJobName } from '../scripts/pr-agent-review-co
 const runFile = promisify(execFile);
 const workflow = await readFile(new URL('../.github/workflows/pr-agent.yml', import.meta.url), 'utf8');
 const signalWorkflow = await readFile(new URL('../.github/workflows/pr-agent-signal.yml', import.meta.url), 'utf8');
+const signalJobName = 'signal that a pull request is ready for review processing (ubuntu-x64)';
 const head = 'a'.repeat(40);
 const base = 'b'.repeat(40);
 const longCommentText = '中'.repeat(44_000);
@@ -105,7 +106,7 @@ async function withGitHub(run) {
     comments: [freshComment('pr-agent:describe:persistent'), freshComment('pr-agent:review:full')],
     runs: {},
     runListStatus: 200,
-    jobs: { 9001: [{ name: 'signal', conclusion: 'success' }] },
+    jobs: { 9001: [{ name: signalJobName, conclusion: 'success' }] },
   };
   const server = createServer(async (request, response) => {
     const chunks = [];
@@ -260,7 +261,7 @@ async function withGitHub(run) {
       response.end(JSON.stringify({ total_count: jobs.length, jobs: pageOf(jobs) }));
     } else if (request.method === 'GET' && /^\/actions\/runs\/\d+\/attempts\/\d+\/jobs$/u.test(path)) {
       const [, , , runId, , runAttempt] = path.split('/');
-      const jobs = [...(state.attemptJobs?.[`${runId}/${runAttempt}`] ?? []), { name: '洛神批准判定 (ubuntu-x64)', run_id: Number(runId), run_attempt: Number(runAttempt),
+      const jobs = [...(state.attemptJobs?.[`${runId}/${runAttempt}`] ?? []), { name: approvalJobName, run_id: Number(runId), run_attempt: Number(runAttempt),
         status: 'completed', steps: [{ name: 'Reconcile or approve the reviewed PR revision',
           status: 'completed', conclusion: 'success' }] }];
       response.end(JSON.stringify({ total_count: jobs.length, jobs: pageOf(jobs) }));
@@ -534,7 +535,7 @@ test('approval diagnostics record missing coverage and branch protection without
 });
 
 test('the approval job reports an early workflow failure in the Actions summary', () => {
-  const approvalJob = workflow.split('\n  approve:\n')[1] ?? '';
+  const approvalJob = workflow.split('\n  auto-approve-reviewed-pr:\n')[1] ?? '';
   const report = stepDefinition('Report an early approval job failure');
   assert.match(approvalJob, /\n {8}id: reconcile_approval\n/u);
   assert.match(report, /failure\(\) && steps\.reconcile_approval\.outcome != 'failure'/u);
@@ -543,16 +544,16 @@ test('the approval job reports an early workflow failure in the Actions summary'
 });
 
 test('the approval credential is available only in the trusted, protected approval job', () => {
-  const approvalJob = workflow.split('\n  approve:\n')[1] ?? '';
+  const approvalJob = workflow.split('\n  auto-approve-reviewed-pr:\n')[1] ?? '';
   assert.match(workflow, /^  push:\n    branches: \[main\]$/mu);
   assert.match(workflow, /^  branch_protection_rule:\n    types: \[created, edited, deleted\]$/mu);
   assert.match(workflow, /^  schedule:\n    - cron: '17 \* \* \* \*'$/mu);
-  assert.match(approvalJob, /^    needs: review$/mu);
+  assert.match(approvalJob, /^    needs: run-luoshen-review$/mu);
   assert.match(approvalJob, /vars\.PR_AGENT_AUTO_APPROVE == 'true'/u);
   assert.match(approvalJob, /vars\.PR_AGENT_APPROVAL_APP_CLIENT_ID != ''/u);
-  assert.match(approvalJob, /github\.event_name == 'schedule' \|\|\s+\(needs\.review\.outputs\.approval_revision != ''/u);
+  assert.match(approvalJob, /github\.event_name == 'schedule' \|\|\s+\(needs\.run-luoshen-review\.outputs\.approval_revision != ''/u);
   assert.match(approvalJob, /github\.ref == 'refs\/heads\/main'/u);
-  assert.match(approvalJob, /needs\.review\.outputs\.approval_revision != ''/u);
+  assert.match(approvalJob, /needs\.run-luoshen-review\.outputs\.approval_revision != ''/u);
   assert.match(approvalJob, /^    environment: luoshen-approval$/mu);
   assert.match(approvalJob, /^    permissions:\n      actions: read\n      contents: read\n      pull-requests: read$/mu);
   assert.match(approvalJob, /ref: \$\{\{ github\.sha \}\}\n\s+persist-credentials: false/u);
@@ -597,16 +598,17 @@ test('the review job fails only for publication failure from the effective valid
 });
 
 test('a failed review job only forwards an explicit publication failure for withdrawal', () => {
-  const approvalJob = workflow.split('\n  approve:\n')[1] ?? '';
+  const approvalJob = workflow.split('\n  auto-approve-reviewed-pr:\n')[1] ?? '';
   const condition = /^ {4}if: >-\n((?: {6}.*\n)+)/mu.exec(approvalJob)?.[1];
   const mint = stepDefinition('Mint the dedicated Luoshen approval token');
   const mintCondition = /^ {8}if: \$\{\{ (.*) \}\}$/mu.exec(mint)?.[1];
   assert.ok(condition);
   assert.ok(mintCondition);
-  const approves = new Function('github', 'needs', 'vars', 'cancelled', 'fromJSON', `return (${condition});`);
-  const mints = new Function('github', 'needs', 'fromJSON', `return (${mintCondition});`);
+  const jsCondition = (value) => value.replace(/\bneeds\.([A-Za-z_][\w-]*)/gu, "needs['$1']");
+  const approves = new Function('github', 'needs', 'vars', 'cancelled', 'fromJSON', `return (${jsCondition(condition)});`);
+  const mints = new Function('github', 'needs', 'fromJSON', `return (${jsCondition(mintCondition)});`);
   const github = { ref: 'refs/heads/main', event_name: 'issue_comment', run_attempt: '2' };
-  const needs = (result, publication_failed, allowApproval, runAttempt = '2') => ({ review: { result, outputs: {
+  const needs = (result, publication_failed, allowApproval, runAttempt = '2') => ({ 'run-luoshen-review': { result, outputs: {
     publication_failed, approval_revision: allowApproval === undefined ? '' : JSON.stringify({ allowApproval, runAttempt }),
   } } });
   const runs = (input, enabled = true, cancelled = false) => approves(github, input, {
@@ -1516,7 +1518,7 @@ function recordAutomaticRun(state, { number = 42, sha = head, runId = 12, ranRev
     display_title: '洛神 · PR #' + number + ' ' + sha, pull_requests: [],
   };
   state.jobs[runId] = [{
-    name: '洛神评审 (ubuntu-x64)', conclusion,
+    name: reviewJobName, conclusion,
     steps: [{ name: 'Confirm completed automatic review ' + baseSha + ' ' + encodeURIComponent(ref),
       conclusion: ranReview ? 'success' : 'skipped' }],
   }];
@@ -1650,7 +1652,7 @@ test('the pinned runner reviews with the probed provider and keeps the other as 
 
 test('reviews use one job environment mapping with low effort and bounded tokens', async () => {
   const settings = await readFile(new URL('../.pr_agent.toml', import.meta.url), 'utf8');
-  const jobEnv = workflow.split('\njobs:\n  review:\n')[1]?.split('\n    env:\n')[1]?.split('\n    steps:')[0] ?? '';
+  const jobEnv = workflow.split('\njobs:\n  run-luoshen-review:\n')[1]?.split('\n    env:\n')[1]?.split('\n    steps:')[0] ?? '';
   const keys = [...jobEnv.matchAll(/^ {6}([A-Z_][A-Z_0-9]*):/gmu)].map(([, key]) => key);
   assert.ok(keys.length > 0, 'missing review job environment');
   assert.deepEqual(keys.filter((key, index) => keys.indexOf(key) !== index), []);
@@ -1698,7 +1700,7 @@ test('ordinary PR discussion skips review work, including comments with links', 
     }
     assert.deepEqual(state.requests, []);
   });
-  const reviewJob = workflow.split('\njobs:\n  review:\n')[1]?.split('\n    runs-on:')[0] ?? '';
+  const reviewJob = workflow.split('\njobs:\n  run-luoshen-review:\n')[1]?.split('\n    runs-on:')[0] ?? '';
   assert.match(reviewJob, /contains\(github\.event\.comment\.body, '\/'\) &&/u);
 });
 
@@ -1971,6 +1973,21 @@ test('a completed workflow with a skipped signal never starts a model review', a
     state.jobs[9001][0].conclusion = 'skipped';
     assert.deepEqual(await capture(env), {});
     assert.deepEqual(reviewWrites(state), []);
+  });
+});
+
+test('the PR agent signal matcher uses the workflow job display name', async () => {
+  const name = /^  signal-review-ready:\n    name: (.+)$/mu.exec(signalWorkflow)?.[1];
+  const source = await readFile(new URL('../scripts/pr-agent-workflow.mjs', import.meta.url), 'utf8');
+  const matcher = /^export const reviewSignalJobName = '([^']+)';$/mu.exec(source)?.[1];
+  assert.equal(name, signalJobName);
+  assert.equal(matcher, signalJobName);
+});
+
+test('the pre-rename signal job still wakes automatic review', async () => {
+  await withGitHub(async ({ state, env }) => {
+    state.jobs[9001][0].name = 'signal';
+    assert.equal((await capture(env)).head, head);
   });
 });
 
@@ -2502,6 +2519,7 @@ function configureIncrementalReplay(state, env) {
   state.pr.base.sha = state.refs.main = replayBase;
   state.comments.push(persistentReview(replayPrevious, replayBase, last));
   mockBaselineRun(state, last.runId, last.attempt, replayPrevious);
+  // Existing review receipts may still point at the pre-rename job name.
   state.attemptJobs = { '12101/2': [{ name: '洛神评审 (ubuntu-x64)', run_id: 12101, run_attempt: 2, conclusion: 'success',
     steps: [{ name: `Confirm incremental baseline ${replayPrevious} ${replayBase} main initial`, conclusion: 'success' }] }] };
   const files = replayDeltaPaths.map((filename, index) => fixtureFile(filename, index + 11));
@@ -2895,7 +2913,7 @@ function simulatedReviewJob(state, runId, output, attempt = '1', event = 'workfl
     const value = output.split('\n').find((line) => line.startsWith(key + '='))?.slice(key.length + 1);
     return value ? [{ name: name + ' ' + value, conclusion: 'success' }] : [];
   });
-  (state.attemptJobs ??= {})[runId + '/' + attempt] = [{ name: '洛神评审 (ubuntu-x64)', run_id: Number(runId), run_attempt: Number(attempt),
+  (state.attemptJobs ??= {})[runId + '/' + attempt] = [{ name: reviewJobName, run_id: Number(runId), run_attempt: Number(attempt),
     status: 'completed', conclusion: 'success', steps }];
   const sha = /^baseline_key=([a-f0-9]{40}) /mu.exec(output)?.[1];
   if (sha) mockBaselineRun(state, runId, attempt, sha, event);
@@ -3363,7 +3381,7 @@ test('incomplete historical rechecks preserve the ordinary review and make the n
       state.compareResponse.base_commit.sha = replayHead;
       state.compareResponse.merge_base_commit.sha = replayHead;
       const priorKey = /^baseline_key=(.+)$/mu.exec(output)?.[1];
-      state.attemptJobs['12345/1'] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 12345, run_attempt: 1, conclusion: 'success',
+      state.attemptJobs['12345/1'] = [{ name: reviewJobName, run_id: 12345, run_attempt: 1, conclusion: 'success',
         steps: priorKey ? [{ name: `Confirm incremental baseline ${priorKey}`, conclusion: 'success' }] : [] }];
       const next = { ...mode, GITHUB_RUN_ID: '12346', EVENT_HEAD: laterHead,
         PR_AGENT_REVIEW_CONTEXT_PATH: mode.PR_AGENT_REVIEW_CONTEXT_PATH + '.next' };
@@ -3411,7 +3429,7 @@ test('reruns inspect earlier attempts of the same run before reusing a baseline'
       for (const [index, conclusion] of jobs.entries()) {
         if (conclusion === null) continue;
         const attempt = index + 1;
-        state.attemptJobs[`12345/${attempt}`] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 12345, run_attempt: attempt, status: 'completed',
+        state.attemptJobs[`12345/${attempt}`] = [{ name: reviewJobName, run_id: 12345, run_attempt: attempt, status: 'completed',
           completed_at: completed, conclusion, steps: conclusion === 'skipped' ? [] : [{ name: 'Begin native review', conclusion: 'success' }] }];
       }
       const rerun = { ...mode, GITHUB_RUN_ATTEMPT: String(runAttempt), PR_AGENT_REVIEW_CONTEXT_PATH: mode.PR_AGENT_REVIEW_CONTEXT_PATH + '.rerun' };
@@ -3453,12 +3471,12 @@ test('a later push checks previous runs whose latest attempt can hide a native r
           display_title: `洛神 · PR #42 ${failedHead}`, updated_at: updated };
         if (prior) {
           const completed = new Date(Date.now() + (older ? -30_000 : 30_000)).toISOString();
-          state.attemptJobs['13000/1'] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 13000, run_attempt: 1,
+          state.attemptJobs['13000/1'] = [{ name: reviewJobName, run_id: 13000, run_attempt: 1,
             status: 'completed', conclusion: prior, completed_at: completed,
             steps: prior === 'skipped' ? [] : [{ name: 'Begin native review', conclusion: 'success' }] }];
         }
         if (status === 'completed') {
-          state.attemptJobs['13000/2'] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 13000, run_attempt: 2,
+          state.attemptJobs['13000/2'] = [{ name: reviewJobName, run_id: 13000, run_attempt: 2,
             status: 'completed', conclusion, completed_at: updated, steps: [] }];
         }
         const next = await capture(mode);
@@ -3499,9 +3517,9 @@ test('a baseline on the first page requires verified workflow history from later
           1: { data: { workflow_runs: [...recent, baseline], total_count: firstTotal } },
           2: { status, data: { workflow_runs: secondPage, total_count: secondTotal } },
         };
-        state.attemptJobs['12000/1'] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 12000, run_attempt: 1, status: 'completed',
+        state.attemptJobs['12000/1'] = [{ name: reviewJobName, run_id: 12000, run_attempt: 1, status: 'completed',
           conclusion: 'success', completed_at: before, steps: [] }];
-        state.attemptJobs['12000/2'] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 12000, run_attempt: 2, status: 'completed',
+        state.attemptJobs['12000/2'] = [{ name: reviewJobName, run_id: 12000, run_attempt: 2, status: 'completed',
           conclusion: outcome, completed_at: after, steps: [{ name: 'Begin native review', conclusion: 'success' }] }];
 
         const revision = await capture(mode);
@@ -3527,7 +3545,7 @@ test('an unconfirmed newest review, invalid delta or missing thread state falls 
       const completed = new Date(Date.now() + 3000).toISOString();
       state.runs[13000] = { id: 13000, run_attempt: 1, event: 'workflow_run', status: 'completed', conclusion: 'failure',
         display_title: `洛神 · PR #42 ${'d'.repeat(40)}`, updated_at: completed };
-      state.attemptJobs['13000/1'] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 13000, run_attempt: 1, status: 'completed',
+      state.attemptJobs['13000/1'] = [{ name: reviewJobName, run_id: 13000, run_attempt: 1, status: 'completed',
         conclusion: 'failure', completed_at: completed,
         steps: [{ name: 'Begin native review', conclusion: 'success' }] }];
     },

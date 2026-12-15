@@ -47,7 +47,7 @@ checks or branch rules.
    independent trusted channel.
 2. Test a correctly signed PR and an unsigned or incorrectly signed PR. Only
    after verifying the results, configure the one new required context
-   `sensitive-attestation-verify`; keep the existing `verify (ubuntu-x64)` check
+   `sensitive-attestation-verify`; keep the existing `require selected documentation or test lane to pass (ubuntu-x64)` check
    separately.
    Require up-to-date branches. The required check inspects only the PR's own
    commits, so squash and rebase merges are both supported; a server-created
