@@ -5038,8 +5038,31 @@ test('DraftBridge enforces Summon != Submit, protects non-empty drafts, handles 
 });
 
 test('sidebar.panellist + main registers forge-experts-directory, degrades gracefully to shell.overlay with Esc/focus return, and tolerates undefined layout/conversation (V1.1.0 §3.1 / §6.1 Phase 2)', (t) => {
-  const { exported, restore } = loadClientModule();
-  t.after(() => restore());
+  const effects = [];
+  const docKeydownListeners = new Set();
+  const originalDocument = globalThis.document;
+  globalThis.document = {
+    head: { appendChild() {} },
+    body: {},
+    getElementById: () => null,
+    createElement: () => ({ id: '', textContent: '', setAttribute() {} }),
+    addEventListener(type, fn) { if (type === 'keydown') docKeydownListeners.add(fn); },
+    removeEventListener(type, fn) { if (type === 'keydown') docKeydownListeners.delete(fn); },
+  };
+  const { exported, restore } = loadClientModule({
+    react: {
+      createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+      useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+      useRef: (init) => ({ current: init }),
+      useCallback: (fn) => fn,
+      useMemo: (fn) => fn(),
+      useEffect: (fn) => { effects.push(fn); },
+    },
+  });
+  t.after(() => {
+    globalThis.document = originalDocument;
+    restore();
+  });
 
   // Case A: Modern host with layout.selectPanel registers sidebar.panellist + main.
   const modernSlots = [];
@@ -5101,10 +5124,13 @@ test('sidebar.panellist + main registers forge-experts-directory, degrades grace
   assert.ok(footerSlot && overlaySlot);
   let triggerFocused = false;
   footerSlot.comp().props.onClick({ currentTarget: { focus() { triggerFocused = true; } } });
+  effects.length = 0;
   const overlayTree = overlaySlot.comp({ forceOpen: true });
   assert.equal(overlayTree.props['data-testid'], 'fexp-overlay-drawer');
-  overlayTree.props.onKeyDown({ key: 'Escape', preventDefault() {} });
+  const overlayCleanups = effects.splice(0).map((fn) => fn()).filter((fn) => typeof fn === 'function');
+  for (const fn of [...docKeydownListeners]) fn({ key: 'Escape', preventDefault() {} });
   assert.equal(triggerFocused, true, 'closing shell.overlay via Esc must restore focus to trigger button');
+  for (const fn of overlayCleanups) fn();
   for (const d of legacyDisposers) d();
 });
 
@@ -5344,62 +5370,138 @@ test('PR #883 review fixes: real apply() draft overwrite protection, async layou
   }
 });
 
-test('UX/UI polish: DSH --dsw-alias-* tokens, ExpertsDirectoryPanel skeleton/empty/SSE/detail-Esc/sample-feedback/copy-fallback, overlay backdrop close, and V1.1.0 settings callout', async () => {
-  // 1. Zero legacy --dsw-color-* / --dsw-shadow-* tokens; uses DSH semantic tokens.
+test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Esc/focus-trap/backdrop-drag, async clipboard fallback, and non-masking test harness', async () => {
+  // 1. CSS token hygiene (Major #7) & Nit #11 copy consistency.
   assert.doesNotMatch(clientSource, /--dsw-color-/u, 'client.js must use --dsw-alias-* instead of non-existent --dsw-color-*');
   assert.doesNotMatch(clientSource, /--dsw-shadow-/u, 'client.js must use --dsw-elevation-* instead of non-existent --dsw-shadow-*');
+  assert.doesNotMatch(clientSource, /font-size:\s*var\(--dsw-font-/u, 'font shorthand tokens must not be passed to font-size');
+  assert.doesNotMatch(clientSource, /--dsw-success-(?:soft|border)/u, 'legacy --dsw-success-soft/border tokens must not precede DSH alias tokens');
   assert.match(clientSource, /--dsw-alias-label-primary/u);
   assert.match(clientSource, /--dsw-radius-xl/u);
+  assert.match(clientSource, /--dsw-elevation-card/u);
+  assert.doesNotMatch(clientSource, /专家 @ 候选投影/u, 'EXPERT_MENTIONS_DISABLED copy must align with V1.1.0');
 
   const eventSources = [];
+  // Multi-listener EventTarget mock (Major #9): preserves registration order and never overwrites same-type listeners.
   const docListeners = new Map();
+  const dispatchDocEvent = (type, event) => {
+    const evt = {
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() {},
+      ...event,
+    };
+    const set = docListeners.get(type);
+    if (set) {
+      for (const fn of [...set]) fn(evt);
+    }
+    return evt;
+  };
+
+  // Controllable async timer queue (Major #9): never executes setTimeout synchronously.
+  let nextTimerId = 1;
+  const pendingTimers = new Map();
+  const flushTimers = () => {
+    const entries = [...pendingTimers.entries()];
+    pendingTimers.clear();
+    for (const [, fn] of entries) fn();
+  };
+
   const originalDocument = globalThis.document;
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;
-  const copiedTexts = [];
   const originalNavigator = globalThis.navigator;
+  const copiedTexts = [];
+  let clipboardImpl = (t) => {
+    copiedTexts.push(t);
+    return Promise.resolve();
+  };
 
   globalThis.document = {
     head: { appendChild() {} },
     body: {},
+    activeElement: null,
     getElementById: () => null,
     createElement: () => ({ id: '', textContent: '', setAttribute() {} }),
-    addEventListener(type, fn) { docListeners.set(type, fn); },
-    removeEventListener(type, fn) { if (docListeners.get(type) === fn) docListeners.delete(type); },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
   };
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
-    value: { clipboard: { writeText: (t) => copiedTexts.push(t) } },
+    value: { clipboard: { writeText: (t) => clipboardImpl(t) } },
   });
 
-  let stateSlots = [];
-  let stateIdx = 0;
-  const effects = [];
+  // Minimal multi-instance React hook harness so OverlayDrawer and ExpertsDirectoryPanel can be mounted concurrently.
+  let activeStore = null;
+  const createHookStore = () => ({ slots: [], idx: 0, effects: [], cleanups: [] });
+  const runWithStore = (store, fn) => {
+    const prev = activeStore;
+    activeStore = store;
+    store.idx = 0;
+    try {
+      return fn();
+    } finally {
+      activeStore = prev;
+    }
+  };
+  const flushEffects = (store) => {
+    const nextEffects = store.effects.splice(0);
+    for (const fn of nextEffects) {
+      const cleanup = fn();
+      if (typeof cleanup === 'function') store.cleanups.push(cleanup);
+    }
+  };
+  const cleanupStore = (store) => {
+    for (const fn of store.cleanups.splice(0)) fn();
+  };
+
   const mockReact = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     Fragment: Symbol.for('react.fragment'),
     Component: class Component { constructor(p) { this.props = p; } },
     useState(init) {
-      const idx = stateIdx++;
-      if (!(idx in stateSlots)) stateSlots[idx] = typeof init === 'function' ? init() : init;
+      const store = activeStore;
+      const idx = store.idx++;
+      if (!(idx in store.slots)) store.slots[idx] = typeof init === 'function' ? init() : init;
       return [
-        stateSlots[idx],
-        (next) => { stateSlots[idx] = typeof next === 'function' ? next(stateSlots[idx]) : next; },
+        store.slots[idx],
+        (next) => { store.slots[idx] = typeof next === 'function' ? next(store.slots[idx]) : next; },
       ];
     },
     useRef(init) {
-      const idx = stateIdx++;
-      if (!(idx in stateSlots)) stateSlots[idx] = { current: init };
-      return stateSlots[idx];
+      const store = activeStore;
+      const idx = store.idx++;
+      if (!(idx in store.slots)) store.slots[idx] = { current: init };
+      return store.slots[idx];
     },
     useCallback: (fn) => fn,
     useMemo: (fn) => fn(),
-    useEffect(fn) { effects.push(fn); },
+    useEffect(fn) { activeStore.effects.push(fn); },
   };
 
   let catalogCalls = 0;
   const firstCatalogDeferred = Promise.withResolvers();
-  const fetchImpl = async (url) => {
+  const sampleItem = {
+    expertId: 'exp-ux-1',
+    displayName: '财务分析专家',
+    domain: 'finance',
+    access: { readable: true, callableInOrg: true, callableReason: 'granted' },
+    availability: { acceptingTasks: 'accepting' },
+    preference: { enabled: true, editToken: 'tok-ux-1' },
+    summary: {
+      disclosureState: 'available',
+      responsibility: '负责财务报表分析与经营复盘',
+      capabilities: ['报表解读', '预算对比'],
+      toolScope: ['ERP只读'],
+    },
+    samplePrompts: [{ id: 'sp-ux-1', title: '月度经营复盘', prompt: '请对比本月与上月毛利率变化' }],
+  };
+  const fetchImpl = async () => {
     catalogCalls += 1;
     if (catalogCalls === 1) return firstCatalogDeferred.promise;
     return cardJson(200, {
@@ -5407,21 +5509,7 @@ test('UX/UI polish: DSH --dsw-alias-* tokens, ExpertsDirectoryPanel skeleton/emp
       viewVersion: catalogCalls,
       completeness: 'complete',
       domains: ['finance'],
-      items: [{
-        expertId: 'exp-ux-1',
-        displayName: '财务分析专家',
-        domain: 'finance',
-        access: { readable: true, callableInOrg: true, callableReason: 'granted' },
-        availability: { acceptingTasks: 'accepting' },
-        preference: { enabled: true, editToken: 'tok-ux-1' },
-        summary: {
-          disclosureState: 'available',
-          responsibility: '负责财务报表分析与经营复盘',
-          capabilities: ['报表解读', '预算对比'],
-          toolScope: ['ERP只读'],
-        },
-        samplePrompts: [{ id: 'sp-ux-1', title: '月度经营复盘', prompt: '请对比本月与上月毛利率变化' }],
-      }],
+      items: [sampleItem],
       page: { nextCursor: null, hasMore: false },
     });
   };
@@ -5437,14 +5525,17 @@ test('UX/UI polish: DSH --dsw-alias-* tokens, ExpertsDirectoryPanel skeleton/emp
   };
 
   const { exported, restore } = loadClientModule({ eventSources, fetchImpl, react: mockReact });
-  globalThis.setTimeout = (fn) => { fn(); return 1; };
-  globalThis.clearTimeout = () => {};
+  globalThis.setTimeout = (fn) => {
+    const id = nextTimerId++;
+    pendingTimers.set(id, fn);
+    return id;
+  };
+  globalThis.clearTimeout = (id) => { pendingTimers.delete(id); };
+
   try {
     // 2. ExpertsManagementPanel V1.1.0 callout copy (no legacy 聊天 @ 专家委派).
-    stateSlots = [];
-    stateIdx = 0;
-    effects.length = 0;
-    const mgmtTree = exported.ExpertsManagementPanel({ dispatchEnabled: true, onOpenDirectory: () => {} });
+    const mgmtStore = createHookStore();
+    const mgmtTree = runWithStore(mgmtStore, () => exported.ExpertsManagementPanel({ dispatchEnabled: true, onOpenDirectory: () => {} }));
     const noticeNode = findByTestId(mgmtTree, 'fexp-dispatch-notice');
     assert.ok(noticeNode);
     const noticeText = JSON.stringify(noticeNode);
@@ -5452,106 +5543,25 @@ test('UX/UI polish: DSH --dsw-alias-* tokens, ExpertsDirectoryPanel skeleton/emp
     assert.match(noticeText, /输入框 @ 仅用于文件与上下文引用/u);
     assert.doesNotMatch(noticeText, /聊天 @ 专家委派/u);
 
-    // 3. ExpertsDirectoryPanel skeleton -> loaded -> SSE live sync -> empty filter reset -> detail Esc -> sample feedback & copy fallback.
-    let setDraftValue = '';
-    const bridgeWithDraft = exported.createDraftBridge({
-      getConversation: () => ({
-        input: { for: () => ({ getDraft: () => setDraftValue, setDraft: (v) => { setDraftValue = v; }, focus() {} }) },
-      }),
+    // 3. sidebar.panellist slot label matches button label '专家目录' (Major #8).
+    const panelMetaBySlot = new Map();
+    const layoutDisposers = [];
+    exported.apply({
+      inject(services, cb) {
+        if (services.includes('layout')) return cb({ layout: { selectPanel() {} } });
+        return cb(undefined);
+      },
+      slots: {
+        inject(_n, fn) { return fn(); },
+        register(meta, comp) { panelMetaBySlot.set(meta.name, { meta, comp }); return () => {}; },
+      },
+      inputTriggers: { registerSource() { return () => {}; } },
+      effect(fn) { layoutDisposers.push(fn()); },
     });
-    stateSlots = [];
-    stateIdx = 0;
-    effects.length = 0;
-    const renderDir = (props = {}) => {
-      stateIdx = 0;
-      return exported.ExpertsDirectoryPanel({ draftBridge: bridgeWithDraft, onBack: () => {}, ...props });
-    };
+    assert.equal(panelMetaBySlot.get('sidebar.panellist')?.meta?.label?.(), '专家目录');
+    for (const d of layoutDisposers) d();
 
-    const loadingTree = renderDir();
-    assert.ok(findByTestId(loadingTree, 'fexp-dir-loading'), 'initial loading must render skeleton grid');
-    const cleanups = effects.splice(0).map((fn) => fn()).filter((fn) => typeof fn === 'function');
-
-    // Resolve initial catalog load.
-    firstCatalogDeferred.resolve(cardJson(200, {
-      scopeEpoch: 2,
-      viewVersion: 1,
-      completeness: 'complete',
-      domains: ['finance'],
-      items: [{
-        expertId: 'exp-ux-1',
-        displayName: '财务分析专家',
-        domain: 'finance',
-        access: { readable: true, callableInOrg: true, callableReason: 'granted' },
-        availability: { acceptingTasks: 'accepting' },
-        preference: { enabled: true, editToken: 'tok-ux-1' },
-        summary: {
-          disclosureState: 'available',
-          responsibility: '负责财务报表分析与经营复盘',
-          capabilities: ['报表解读', '预算对比'],
-          toolScope: ['ERP只读'],
-        },
-        samplePrompts: [{ id: 'sp-ux-1', title: '月度经营复盘', prompt: '请对比本月与上月毛利率变化' }],
-      }],
-      page: { nextCursor: null, hasMore: false },
-    }));
-    await new Promise((r) => originalSetTimeout(r, 10));
-
-    // SSE preference-updated triggers directory reload.
-    assert.equal(eventSources.length, 1, 'ExpertsDirectoryPanel must open SSE stream for live sync');
-    const callsBeforeSse = catalogCalls;
-    eventSources[0].emit({ type: 'preference-updated', scopeEpoch: 2, viewVersion: 2 });
-    await new Promise((r) => originalSetTimeout(r, 10));
-    assert.equal(catalogCalls, callsBeforeSse + 1, 'SSE preference-updated must refresh directory');
-
-    // Filter to disabled -> empty state with 1-click reset button.
-    const loadedTree = renderDir();
-    findByTestId(loadedTree, 'fexp-dir-filter-disabled').props.onClick();
-    const emptyTree = renderDir();
-    assert.ok(findByTestId(emptyTree, 'fexp-dir-empty'));
-    const resetBtn = findByTestId(emptyTree, 'fexp-dir-reset-filters');
-    assert.ok(resetBtn);
-    resetBtn.props.onClick();
-
-    // Open detail modal -> verify role="dialog" & Esc close.
-    const restoredTree = renderDir();
-    findByTestId(restoredTree, 'fexp-dir-detail-btn').props.onClick();
-    effects.length = 0;
-    const detailTree = renderDir();
-    const detailDialog = findByTestId(detailTree, 'fexp-dir-detail-drawer');
-    assert.ok(detailDialog);
-    assert.equal(detailDialog.props.role, 'dialog');
-    assert.equal(detailDialog.props['aria-modal'], 'true');
-    const modalCleanups = effects.splice(0).map((fn) => fn()).filter((fn) => typeof fn === 'function');
-    assert.equal(typeof docListeners.get('keydown'), 'function');
-    docListeners.get('keydown')({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
-    assert.equal(findByTestId(renderDir(), 'fexp-dir-detail-drawer'), null, 'Escape must close detail modal');
-    for (const c of modalCleanups) c();
-
-    // Re-open detail and apply sample prompt to empty draft -> surfaces sample feedback banner without auto-sending.
-    findByTestId(renderDir(), 'fexp-dir-detail-btn').props.onClick();
-    findByTestId(renderDir(), 'fexp-dir-fill-sample').props.onClick();
-    const afterSampleTree = renderDir();
-    assert.equal(setDraftValue, '请对比本月与上月毛利率变化');
-    assert.ok(findByTestId(afterSampleTree, 'fexp-dir-sample-notice'));
-
-    // Copy fallback with feedback & dismiss.
-    const fallbackBridge = exported.createDraftBridge({});
-    findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-detail-btn').props.onClick();
-    findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-fill-sample').props.onClick();
-    const copyTree = renderDir({ draftBridge: fallbackBridge });
-    const copyBtn = findByTestId(copyTree, 'fexp-dir-copy-btn');
-    assert.ok(copyBtn);
-    copyBtn.props.onClick();
-    assert.deepEqual(copiedTexts, ['请对比本月与上月毛利率变化']);
-    const copiedTree = renderDir({ draftBridge: fallbackBridge });
-    assert.equal(findByTestId(copiedTree, 'fexp-dir-copy-btn').children[0], '已复制');
-    findByTestId(copiedTree, 'fexp-dir-copy-dismiss').props.onClick();
-    assert.equal(findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-copy-fallback'), null);
-
-    for (const c of cleanups) c();
-
-    // 4. shell.overlay backdrop click-to-close (clicking backdrop closes, clicking inner panel does not).
-    let overlayClosed = 0;
+    // 4. Shared plugin-level SSE bus (Major #5): apply() + ExpertsDirectoryPanel share ONE EventSource.
     const legacySlots = new Map();
     const legacyDisposers = [];
     exported.apply({
@@ -5563,16 +5573,162 @@ test('UX/UI polish: DSH --dsw-alias-* tokens, ExpertsDirectoryPanel skeleton/emp
       inputTriggers: { registerSource() { return () => {}; } },
       effect(fn) { legacyDisposers.push(fn()); },
     });
+    const eventSourcesAfterApply = eventSources.length;
+
+    let setDraftValue = '';
+    const bridgeWithDraft = exported.createDraftBridge({
+      getConversation: () => ({
+        input: { for: () => ({ getDraft: () => setDraftValue, setDraft: (v) => { setDraftValue = v; }, focus() {} }) },
+      }),
+    });
+    const dirStore = createHookStore();
+    const renderDir = (props = {}) => runWithStore(dirStore, () => exported.ExpertsDirectoryPanel({
+      draftBridge: bridgeWithDraft,
+      onBack: () => {},
+      ...props,
+    }));
+
+    const loadingTree = renderDir();
+    assert.ok(findByTestId(loadingTree, 'fexp-dir-loading'), 'initial loading must render skeleton grid');
+    flushEffects(dirStore);
+    assert.equal(eventSources.length, eventSourcesAfterApply, 'ExpertsDirectoryPanel must reuse the plugin-level SSE connection');
+    assert.equal(catalogCalls, 0, 'async timer queue must not execute load() synchronously');
+    flushTimers();
+    assert.equal(catalogCalls, 1);
+
+    // Resolve initial catalog load.
+    firstCatalogDeferred.resolve(cardJson(200, {
+      scopeEpoch: 2,
+      viewVersion: 1,
+      completeness: 'complete',
+      domains: ['finance'],
+      items: [sampleItem],
+      page: { nextCursor: null, hasMore: false },
+    }));
+    await new Promise((r) => originalSetTimeout(r, 10));
+
+    // Shared SSE preference-updated triggers directory reload.
+    const callsBeforeSse = catalogCalls;
+    eventSources[eventSources.length - 1].emit({ type: 'preference-updated', scopeEpoch: 2, viewVersion: 2 });
+    await new Promise((r) => originalSetTimeout(r, 10));
+    assert.equal(catalogCalls, callsBeforeSse + 1, 'shared SSE preference-updated must refresh directory');
+
+    // Filter to disabled -> empty state with 1-click reset button.
+    const loadedTree = renderDir();
+    findByTestId(loadedTree, 'fexp-dir-filter-disabled').props.onClick();
+    const emptyTree = renderDir();
+    assert.ok(findByTestId(emptyTree, 'fexp-dir-empty'));
+    findByTestId(emptyTree, 'fexp-dir-reset-filters').props.onClick();
+
+    // 5. Blocker #1 + Majors #2/#3/#4: Mount OverlayDrawer AND nested detail modal concurrently.
     const overlayComp = legacySlots.get('shell.overlay');
     const unwrapOverlay = (el) => (el?.children?.[0] && typeof el.children[0].type === 'function' ? el.children[0].type(el.children[0].props) : el);
-    stateSlots = [];
-    stateIdx = 0;
-    const overlayTree = unwrapOverlay(overlayComp({ forceOpen: true, onClose: () => { overlayClosed += 1; } }));
+    const overlayStore = createHookStore();
+    let staleCloseCalls = 0;
+    let freshCloseCalls = 0;
+    const renderOverlay = (props) => runWithStore(overlayStore, () => unwrapOverlay(overlayComp(props)));
+
+    const overlayTree = renderOverlay({ forceOpen: true, onClose: () => { staleCloseCalls += 1; } });
+    // Major #2: ARIA dialog semantics & no duplicate Escape onKeyDown prop.
+    assert.equal(overlayTree.props.role, 'dialog');
+    assert.equal(overlayTree.props['aria-modal'], 'true');
+    assert.equal(overlayTree.props['aria-label'], '专家目录');
+    assert.equal(overlayTree.props.onKeyDown, undefined, 'OverlayDrawer must not attach duplicate onKeyDown alongside document listener');
+
+    // Attach mock DOM node to drawerRef for Tab focus trap verification (Major #2).
+    const focusedLog = [];
+    const firstBtn = { focus() { focusedLog.push('first'); globalThis.document.activeElement = firstBtn; } };
+    const lastBtn = { focus() { focusedLog.push('last'); globalThis.document.activeElement = lastBtn; } };
+    overlayTree.props.ref.current = {
+      focus() { focusedLog.push('drawer'); globalThis.document.activeElement = this; },
+      contains: (el) => el === firstBtn || el === lastBtn || el === overlayTree.props.ref.current,
+      querySelector: () => null,
+      querySelectorAll: () => [firstBtn, lastBtn],
+    };
+    flushEffects(overlayStore);
+
+    // Major #3: re-render with a fresh onClose callback; later Escape must invoke fresh callback (not stale).
+    renderOverlay({ forceOpen: true, onClose: () => { freshCloseCalls += 1; } });
+    overlayStore.effects.length = 0; // effect deps [visible] unchanged -> simulates real React
+
+    // Tab wraps last -> first; Shift+Tab wraps first -> last (Major #2).
+    globalThis.document.activeElement = lastBtn;
+    dispatchDocEvent('keydown', { key: 'Tab', shiftKey: false });
+    assert.equal(focusedLog[focusedLog.length - 1], 'first', 'Tab from last focusable must wrap to first');
+    globalThis.document.activeElement = firstBtn;
+    dispatchDocEvent('keydown', { key: 'Tab', shiftKey: true });
+    assert.equal(focusedLog[focusedLog.length - 1], 'last', 'Shift+Tab from first focusable must wrap to last');
+
+    // Open nested detail modal inside ExpertsDirectoryPanel while OverlayDrawer is mounted.
+    findByTestId(renderDir(), 'fexp-dir-detail-btn').props.onClick();
+    dirStore.effects.length = 0;
+    const detailTree = renderDir();
+    const detailDialog = findByTestId(detailTree, 'fexp-dir-detail-drawer');
+    assert.ok(detailDialog);
+    assert.equal(detailDialog.props.role, 'dialog');
+    assert.equal(detailDialog.props['aria-modal'], 'true');
+    const modalCleanups = dirStore.effects.splice(0).map((fn) => fn()).filter((fn) => typeof fn === 'function');
+
+    // Blocker #1: First Escape must close ONLY nested detail modal; OverlayDrawer must stay open!
+    dispatchDocEvent('keydown', { key: 'Escape' });
+    assert.equal(findByTestId(renderDir(), 'fexp-dir-detail-drawer'), null, 'Escape must close nested detail modal');
+    assert.equal(staleCloseCalls, 0);
+    assert.equal(freshCloseCalls, 0, 'OverlayDrawer must NOT close when a nested modal is open');
+    for (const c of modalCleanups) c();
+
+    // Major #4: Dragging from inner panel and releasing on backdrop must NOT close OverlayDrawer.
     const selfRef = {};
-    overlayTree.props.onClick({ target: {}, currentTarget: selfRef });
-    assert.equal(overlayClosed, 0, 'clicking inside overlay panel must not close drawer');
-    overlayTree.props.onClick({ target: selfRef, currentTarget: selfRef });
-    assert.equal(overlayClosed, 1, 'clicking overlay backdrop must close drawer');
+    const innerRef = {};
+    const latestOverlayTree = renderOverlay({ forceOpen: true, onClose: () => { freshCloseCalls += 1; } });
+    latestOverlayTree.props.onPointerDown({ target: innerRef, currentTarget: selfRef });
+    latestOverlayTree.props.onClick({ target: selfRef, currentTarget: selfRef });
+    assert.equal(freshCloseCalls, 0, 'drag-out from inner panel to backdrop must not close drawer');
+    // Pressing and releasing on backdrop closes exactly once via fresh onClose.
+    latestOverlayTree.props.onPointerDown({ target: selfRef, currentTarget: selfRef });
+    latestOverlayTree.props.onClick({ target: selfRef, currentTarget: selfRef });
+    assert.equal(freshCloseCalls, 1, 'backdrop press + release must close drawer once');
+
+    // Blocker #1 + Major #3: Escape when no nested modal is open closes OverlayDrawer ONCE via fresh onClose.
+    dispatchDocEvent('keydown', { key: 'Escape' });
+    assert.equal(staleCloseCalls, 0, 'stale onClose closure must never be called');
+    assert.equal(freshCloseCalls, 2, 'Escape with no nested modal must invoke fresh onClose exactly once');
+
+    // 6. Sample prompt apply & async clipboard copy + reject fallback (Major #6).
+    findByTestId(renderDir(), 'fexp-dir-detail-btn').props.onClick();
+    findByTestId(renderDir(), 'fexp-dir-fill-sample').props.onClick();
+    const afterSampleTree = renderDir();
+    assert.equal(setDraftValue, '请对比本月与上月毛利率变化');
+    assert.ok(findByTestId(afterSampleTree, 'fexp-dir-sample-notice'));
+
+    const fallbackBridge = exported.createDraftBridge({});
+    findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-detail-btn').props.onClick();
+    findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-fill-sample').props.onClick();
+
+    // Pending clipboard Promise must NOT eagerly show '已复制' before resolving.
+    const pendingClip = Promise.withResolvers();
+    clipboardImpl = (t) => {
+      copiedTexts.push(t);
+      return pendingClip.promise;
+    };
+    const copyClickPromise = findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-copy-btn').props.onClick();
+    assert.equal(findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-copy-btn').children[0], '复制示例', 'must wait for clipboard promise before showing 已复制');
+    pendingClip.resolve();
+    await copyClickPromise;
+    assert.deepEqual(copiedTexts, ['请对比本月与上月毛利率变化']);
+    assert.equal(findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-copy-btn').children[0], '已复制');
+
+    // Rejected clipboard Promise must NOT show '已复制' and must surface manual-copy error hint without unhandled rejection.
+    clipboardImpl = () => Promise.reject(new Error('Clipboard blocked'));
+    await findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-copy-btn').props.onClick();
+    const failedCopyTree = renderDir({ draftBridge: fallbackBridge });
+    assert.notEqual(findByTestId(failedCopyTree, 'fexp-dir-copy-btn').children[0], '已复制');
+    assert.ok(findByTestId(failedCopyTree, 'fexp-dir-copy-error'), 'rejected clipboard copy must show fallback error hint');
+
+    findByTestId(failedCopyTree, 'fexp-dir-copy-dismiss').props.onClick();
+    assert.equal(findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-copy-fallback'), null);
+
+    cleanupStore(overlayStore);
+    cleanupStore(dirStore);
     for (const d of legacyDisposers) d();
   } finally {
     globalThis.setTimeout = originalSetTimeout;

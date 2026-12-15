@@ -4,8 +4,8 @@ Browse cloud experts authorized by your organization, delegate a session to an e
 
 ## Features
 
-- **Enterprise expert directory**: open **Expert Directory** from the sidebar to filter authorized experts by domain, keyword, or enabled state, inspect capabilities, tool scope, and sample prompts, and insert a sample into your draft without auto-sending.
-- **Session delegation picker**: choose an enabled expert from the conversation composer toolbar without blocking local assistant chats; `@` in the composer remains dedicated to local files and context references.
+- **Enterprise expert directory**: open **Expert Directory** from the sidebar to filter authorized experts by domain, keyword, or enabled state, inspect capabilities, tool scope, and sample prompts, insert a sample into your draft without auto-sending, or directly select an expert for delegation.
+- **Session delegation picker**: when delegation (`dispatchEnabled`) or candidate preview (`isolatedMentionsPreview`) is enabled, choose an enabled expert from the conversation composer toolbar; delegation is off by default and never blocks local assistant chats, and `@` in the composer remains dedicated to local files and context references.
 - **Async task status card**: follow three-stage progress (accepted, executing, returned), submit follow-up inputs, request cancellation, reconcile by original request ID, and expand raw expert output on demand.
 - **Personal favorites and live sync**: enable or disable callable experts per person (newly authorized experts start disabled), with automatic refresh whenever organization access or preferences change.
 

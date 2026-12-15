@@ -40,7 +40,7 @@ window.__ModuleLoader__.load({
 
     const ERROR_NOTICE = Object.freeze(Object.assign(Object.create(null), {
       EXPERT_MANAGEMENT_DISABLED: '专家智能体管理入口当前未开放。',
-      EXPERT_MENTIONS_DISABLED: '专家 @ 候选投影当前未开放。',
+      EXPERT_MENTIONS_DISABLED: '专家候选列表预览当前未开放。',
       EXPERT_DISPATCH_DISABLED: '专家任务委派入口当前未开放。',
       EXPERT_RATE_LIMITED: '当前专家确认请求过多，请稍后重试，草稿已保留。',
       EXPERT_UNAUTHENTICATED: '请先登录企业账号后再查看专家目录。',
@@ -155,7 +155,7 @@ window.__ModuleLoader__.load({
 }
 .fexp-header-subtitle {
   margin: 0;
-  font-size: var(--dsw-font-xxs-12, 12px);
+  font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
 }
@@ -204,7 +204,7 @@ window.__ModuleLoader__.load({
 }
 .fexp-card-subtitle {
   margin-top: 1px;
-  font-size: var(--dsw-font-xxs-12, 12px);
+  font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
 }
@@ -218,7 +218,7 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9));
   border: 0.5px solid var(--dsw-alias-border-l4, #e2e8f0);
   color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
-  font-size: var(--dsw-font-xxs-12, 12px);
+  font-size: 12px;
   line-height: 18px;
 }
 .fexp-callout[data-dispatch-enabled="true"] {
@@ -258,7 +258,7 @@ window.__ModuleLoader__.load({
   background: transparent;
   color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
   font-family: inherit;
-  font-size: var(--dsw-font-xxs-12, 12px);
+  font-size: 12px;
   font-weight: 400;
   line-height: 1;
   white-space: nowrap;
@@ -272,7 +272,7 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
   color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
   font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--dsw-elevation-card, 0 1px 2px rgba(0, 0, 0, 0.08));
 }
 .fexp-search-wrap {
   position: relative;
@@ -351,7 +351,7 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
   color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
   font-family: inherit;
-  font-size: var(--dsw-font-xxs-12, 12px);
+  font-size: 12px;
   line-height: 1;
   white-space: nowrap;
 }
@@ -410,7 +410,7 @@ window.__ModuleLoader__.load({
   padding: 1px 8px;
   border-radius: var(--dsw-radius-xs, 4px);
   border: 0.5px solid transparent;
-  font-size: var(--dsw-font-xxs-11, 11px);
+  font-size: 11px;
   font-weight: 500;
   line-height: 16px;
   white-space: nowrap;
@@ -476,7 +476,7 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9));
   border: 0.5px solid var(--dsw-alias-border-l4, #e2e8f0);
   color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
-  font-size: var(--dsw-font-xxs-11, 11px);
+  font-size: 11px;
   line-height: 16px;
   white-space: nowrap;
 }
@@ -488,7 +488,7 @@ window.__ModuleLoader__.load({
   flex-wrap: wrap;
   padding: 9px 12px;
   border-radius: var(--dsw-radius-md, 8px);
-  font-size: var(--dsw-font-xxs-12, 12px);
+  font-size: 12px;
   line-height: 18px;
   background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706)) 10%, transparent);
   border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706)) 24%, transparent);
@@ -611,7 +611,7 @@ window.__ModuleLoader__.load({
 }
 .fexp-details {
   margin-top: 2px;
-  font-size: var(--dsw-font-xxs-12, 12px);
+  font-size: 12px;
   color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
 }
 .fexp-details > summary {
@@ -701,7 +701,7 @@ window.__ModuleLoader__.load({
 }
 .fexp-footer-hint {
   margin: 0;
-  font-size: var(--dsw-font-xxs-11, 11.5px);
+  font-size: 11.5px;
   line-height: 17px;
   color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
 }
@@ -760,8 +760,8 @@ window.__ModuleLoader__.load({
   font-weight: 600;
 }
 .fexp-picker[data-picker-phase="LOCKED_BOUND"] > button[data-testid="fexp-picker-trigger"] {
-  background: var(--dsw-success-soft, color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 10%, transparent));
-  border-color: var(--dsw-success-border, color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 32%, transparent));
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 10%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 32%, transparent);
   color: var(--dsw-alias-state-success-primary, var(--dsw-success, #059669));
 }
 .fexp-picker[data-picker-phase="LOCKED_REVOKED"] > button[data-testid="fexp-picker-trigger"] {
@@ -1025,7 +1025,7 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
 }
 .fexp-task-stage[data-stage-state="done"] {
-  background: var(--dsw-success-soft, color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 10%, transparent));
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 10%, transparent);
   color: var(--dsw-alias-state-success-primary, var(--dsw-success, #059669));
 }
 .fexp-task-stage[data-stage-state="active"] {
@@ -1578,6 +1578,42 @@ window.__ModuleLoader__.load({
         closeSource();
       };
     }
+
+    const sharedEventSubscribers = new Set();
+    let closeSharedEventStream = null;
+
+    function subscribeSharedEventStream(onMessage, onError) {
+      const entry = { onMessage, onError };
+      sharedEventSubscribers.add(entry);
+      if (!closeSharedEventStream) {
+        closeSharedEventStream = openEventStream(
+          (payload) => {
+            for (const sub of [...sharedEventSubscribers]) {
+              if (typeof sub.onMessage === 'function') {
+                try { sub.onMessage(payload); } catch { /* isolate subscriber errors */ }
+              }
+            }
+          },
+          () => {
+            for (const sub of [...sharedEventSubscribers]) {
+              if (typeof sub.onError === 'function') {
+                try { sub.onError(); } catch { /* isolate subscriber errors */ }
+              }
+            }
+          },
+        );
+      }
+      return () => {
+        if (!sharedEventSubscribers.delete(entry)) return;
+        if (sharedEventSubscribers.size === 0 && closeSharedEventStream) {
+          const close = closeSharedEventStream;
+          closeSharedEventStream = null;
+          close();
+        }
+      };
+    }
+
+    let activeNestedModalCount = 0;
 
     // §4 状态派生
     function ensureForgeExpertsStyles() {
@@ -2675,7 +2711,7 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer);
       }, [view, query, load]);
 
-      React.useEffect(() => openEventStream((payload) => {
+      React.useEffect(() => subscribeSharedEventStream((payload) => {
         if (payload.type === 'ready' || payload.type === 'scope-changed' || payload.type === 'catalog-invalidated' || payload.type === 'preference-updated') {
           load(viewRef.current, queryRef.current);
         }
@@ -3217,7 +3253,9 @@ window.__ModuleLoader__.load({
       const [detailExpertId, setDetailExpertId] = React.useState(null);
       const [pendingConfirm, setPendingConfirm] = React.useState(null);
       const [copyFallbackText, setCopyFallbackText] = React.useState(null);
-      const [copiedFeedback, setCopiedFeedback] = React.useState(false);
+      const [copyFeedbackState, setCopyFeedbackState] = React.useState('idle');
+      const detailBackdropDownRef = React.useRef(false);
+      const confirmBackdropDownRef = React.useRef(false);
       const [sampleAppliedNotice, setSampleAppliedNotice] = React.useState(null);
       const [state, setState] = React.useState({
         phase: 'loading',
@@ -3323,7 +3361,7 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer);
       }, [query, domain, load]);
 
-      React.useEffect(() => openEventStream((payload) => {
+      React.useEffect(() => subscribeSharedEventStream((payload) => {
         if (payload.type === 'ready' || payload.type === 'scope-changed' || payload.type === 'catalog-invalidated' || payload.type === 'preference-updated') {
           load(queryRef.current, domainRef.current);
         }
@@ -3331,8 +3369,8 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!detailExpertId && !pendingConfirm) return undefined;
+        activeNestedModalCount += 1;
         const doc = globalThis?.document;
-        if (!doc || typeof doc.addEventListener !== 'function') return undefined;
         const onModalKeyDown = (e) => {
           if (e?.key !== 'Escape') return;
           e.preventDefault?.();
@@ -3340,9 +3378,14 @@ window.__ModuleLoader__.load({
           if (pendingConfirm) setPendingConfirm(null);
           else if (detailExpertId) setDetailExpertId(null);
         };
-        doc.addEventListener('keydown', onModalKeyDown);
+        if (doc && typeof doc.addEventListener === 'function') {
+          doc.addEventListener('keydown', onModalKeyDown);
+        }
         return () => {
-          try { doc.removeEventListener?.('keydown', onModalKeyDown); } catch { /* best effort */ }
+          activeNestedModalCount = Math.max(0, activeNestedModalCount - 1);
+          if (doc && typeof doc.removeEventListener === 'function') {
+            try { doc.removeEventListener('keydown', onModalKeyDown); } catch { /* best effort */ }
+          }
         };
       }, [detailExpertId, pendingConfirm]);
 
@@ -3417,7 +3460,7 @@ window.__ModuleLoader__.load({
 
       const handleApplySample = (prompt) => {
         setCopyFallbackText(null);
-        setCopiedFeedback(false);
+        setCopyFeedbackState('idle');
         setSampleAppliedNotice(null);
         const explicitDraft = typeof props.getCurrentDraft === 'function'
           ? props.getCurrentDraft()
@@ -3432,10 +3475,19 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const handleCopyFallback = () => {
+      const handleCopyFallback = async () => {
         if (!copyFallbackText) return;
-        globalThis?.navigator?.clipboard?.writeText?.(copyFallbackText);
-        setCopiedFeedback(true);
+        const clipboard = globalThis?.navigator?.clipboard;
+        if (!clipboard || typeof clipboard.writeText !== 'function') {
+          setCopyFeedbackState('failed');
+          return;
+        }
+        try {
+          await Promise.resolve(clipboard.writeText(copyFallbackText));
+          setCopyFeedbackState('copied');
+        } catch {
+          setCopyFeedbackState('failed');
+        }
       };
 
       const expertAvatarIcon = h('svg', {
@@ -3730,21 +3782,29 @@ window.__ModuleLoader__.load({
                 className: 'fexp-btn fexp-btn-primary fexp-btn-compact',
                 'data-testid': 'fexp-dir-copy-btn',
                 onClick: handleCopyFallback,
-              }, copiedFeedback ? '已复制' : '复制示例'),
+              }, copyFeedbackState === 'copied' ? '已复制' : (copyFeedbackState === 'failed' ? '重新复制' : '复制示例')),
               h('button', {
                 type: 'button',
                 className: 'fexp-btn fexp-btn-compact',
                 'data-testid': 'fexp-dir-copy-dismiss',
-                onClick: () => { setCopyFallbackText(null); setCopiedFeedback(false); },
+                onClick: () => { setCopyFallbackText(null); setCopyFeedbackState('idle'); },
               }, '收起'),
             ),
+            copyFeedbackState === 'failed'
+              ? h('span', { className: 'fexp-notice-content', 'data-testid': 'fexp-dir-copy-error' }, '自动复制失败，请手动选中上方文本框内容复制。')
+              : null,
           )
           : null,
         pendingConfirm
           ? h('div', {
             className: 'fexp-modal-backdrop',
-            onClick: (e) => { if (e?.target === e?.currentTarget) setPendingConfirm(null); },
-            onKeyDown: (e) => { if (e?.key === 'Escape') { e.preventDefault?.(); setPendingConfirm(null); } },
+            onPointerDown: (e) => { confirmBackdropDownRef.current = Boolean(e?.target === e?.currentTarget); },
+            onMouseDown: (e) => { confirmBackdropDownRef.current = Boolean(e?.target === e?.currentTarget); },
+            onClick: (e) => {
+              const startedOnBackdrop = confirmBackdropDownRef.current;
+              confirmBackdropDownRef.current = false;
+              if (startedOnBackdrop && e?.target === e?.currentTarget) setPendingConfirm(null);
+            },
           },
             h('div', {
               className: 'fexp-modal-dialog',
@@ -3807,8 +3867,13 @@ window.__ModuleLoader__.load({
         detailItem
           ? h('div', {
             className: 'fexp-modal-backdrop',
-            onClick: (e) => { if (e?.target === e?.currentTarget) setDetailExpertId(null); },
-            onKeyDown: (e) => { if (e?.key === 'Escape') { e.preventDefault?.(); setDetailExpertId(null); } },
+            onPointerDown: (e) => { detailBackdropDownRef.current = Boolean(e?.target === e?.currentTarget); },
+            onMouseDown: (e) => { detailBackdropDownRef.current = Boolean(e?.target === e?.currentTarget); },
+            onClick: (e) => {
+              const startedOnBackdrop = detailBackdropDownRef.current;
+              detailBackdropDownRef.current = false;
+              if (startedOnBackdrop && e?.target === e?.currentTarget) setDetailExpertId(null);
+            },
           },
             h('div', {
               className: 'fexp-modal-dialog',
@@ -4809,7 +4874,7 @@ window.__ModuleLoader__.load({
     function mountTaskReconcileStream() {
       const reconciler = createReconcileTrigger();
       const scope = createScopeTracker();
-      const closeStream = openEventStream((payload) => {
+      const closeStream = subscribeSharedEventStream((payload) => {
         if (payload.type === 'ready') {
           const hostInstanceId = normalizeCardId(payload.hostInstanceId);
           if (hostInstanceId && hostInstanceId === scope.hostInstanceId && payload.scopeEpoch < scope.epoch) return;
@@ -5049,7 +5114,7 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const closeStream = openEventStream(
+      const closeStream = subscribeSharedEventStream(
         (payload) => {
           if (disposed) return;
           if (payload.type === 'ready') {
@@ -5218,8 +5283,12 @@ window.__ModuleLoader__.load({
           const OverlayDrawer = wrapWithErrorBoundary((props) => {
             const [isOpen, setIsOpen] = React.useState(overlayOpen);
             const drawerRef = React.useRef(null);
+            const onCloseRef = React.useRef(props?.onClose);
+            onCloseRef.current = props?.onClose;
+            const backdropPointerDownRef = React.useRef(false);
             React.useEffect(() => {
               overlayListeners.add(setIsOpen);
+              setIsOpen(overlayOpen);
               return () => { overlayListeners.delete(setIsOpen); };
             }, []);
             const visible = Boolean(isOpen || props?.forceOpen === true);
@@ -5228,11 +5297,39 @@ window.__ModuleLoader__.load({
               try { drawerRef.current?.focus?.(); } catch { /* best effort */ }
               const doc = globalThis?.document;
               if (!doc || typeof doc.addEventListener !== 'function') return undefined;
+              const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
               const onDocKeyDown = (e) => {
                 if (e?.key === 'Escape') {
+                  if (e.defaultPrevented || activeNestedModalCount > 0 || drawerRef.current?.querySelector?.('[role="dialog"]')) {
+                    return;
+                  }
                   e.preventDefault?.();
                   setOverlayOpen(false);
-                  props?.onClose?.();
+                  onCloseRef.current?.();
+                  return;
+                }
+                if (e?.key === 'Tab' && activeNestedModalCount === 0 && drawerRef.current) {
+                  const nodes = typeof drawerRef.current.querySelectorAll === 'function'
+                    ? Array.from(drawerRef.current.querySelectorAll(focusableSelector))
+                    : [];
+                  if (nodes.length === 0) {
+                    e.preventDefault?.();
+                    try { drawerRef.current.focus?.(); } catch { /* best effort */ }
+                    return;
+                  }
+                  const first = nodes[0];
+                  const last = nodes[nodes.length - 1];
+                  const active = doc.activeElement;
+                  const inside = typeof drawerRef.current.contains === 'function' ? drawerRef.current.contains(active) : true;
+                  if (e.shiftKey) {
+                    if (!inside || active === first || active === drawerRef.current) {
+                      e.preventDefault?.();
+                      try { last.focus?.(); } catch { /* best effort */ }
+                    }
+                  } else if (!inside || active === last) {
+                    e.preventDefault?.();
+                    try { first.focus?.(); } catch { /* best effort */ }
+                  }
                 }
               };
               doc.addEventListener('keydown', onDocKeyDown);
@@ -5244,26 +5341,26 @@ window.__ModuleLoader__.load({
             return h('div', {
               ref: drawerRef,
               className: 'fexp-overlay-backdrop',
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-label': '专家目录',
               'data-testid': 'fexp-overlay-drawer',
               tabIndex: -1,
+              onPointerDown: (e) => { backdropPointerDownRef.current = Boolean(e?.target === e?.currentTarget); },
+              onMouseDown: (e) => { backdropPointerDownRef.current = Boolean(e?.target === e?.currentTarget); },
               onClick: (e) => {
-                if (e?.target === e?.currentTarget) {
+                const startedOnBackdrop = backdropPointerDownRef.current;
+                backdropPointerDownRef.current = false;
+                if (startedOnBackdrop && e?.target === e?.currentTarget) {
                   setOverlayOpen(false);
-                  props?.onClose?.();
-                }
-              },
-              onKeyDown: (e) => {
-                if (e?.key === 'Escape') {
-                  e.preventDefault?.();
-                  setOverlayOpen(false);
-                  props?.onClose?.();
+                  onCloseRef.current?.();
                 }
               },
             }, h('div', { className: 'fexp-overlay-panel' }, h(ExpertsDirectoryPanel, {
               ...(props ?? {}),
               draftBridge,
               getCurrentDraft: props?.getCurrentDraft ?? (() => draftBridge.getCurrentDraft()),
-              onBack: () => { setOverlayOpen(false); props?.onClose?.(); },
+              onBack: () => { setOverlayOpen(false); onCloseRef.current?.(); },
             })));
           }, '专家目录抽屉加载失败');
           const disposeOverlay = ctx.slots.inject('shell.overlay', () => ctx.slots.register({
@@ -5302,7 +5399,7 @@ window.__ModuleLoader__.load({
                 name: 'sidebar.panellist',
                 id: 'forge-experts-directory',
                 order: 25,
-                label: () => '专家智能体',
+                label: () => '专家目录',
               }, PanellistBtn));
               if (typeof disposePanellist === 'function') localDisposers.push(disposePanellist);
             }
