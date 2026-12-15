@@ -1225,6 +1225,50 @@ test('Office 引擎只留一个：kit 为目标声明了原生引擎就只留原
   assert.equal(pruneRedundantOfficeEngine(join(temp(t), 'node_modules'), 'mac-arm64'), null);
 });
 
+test('Linux glibc Office 引擎包（libreoffice-kit-linux-*-glibc）可被正确识别保留并裁剪界面与源码数据（正反向）', (t) => {
+  const glibcKit = {
+    name: '@deepseek-ai/libreoffice-kit',
+    version: '0.2.5-test',
+    optionalDependencies: {
+      '@deepseek-ai/libreoffice-kit-darwin-arm64': '0.2.4-test',
+      '@deepseek-ai/libreoffice-kit-win32-x64': '0.2.4-test',
+      '@deepseek-ai/libreoffice-kit-linux-x64-glibc': '0.2.4-test',
+      '@deepseek-ai/libreoffice-kit-linux-arm64-glibc': '0.2.4-test',
+    },
+  };
+  const closureWith = (engines) => {
+    const root = temp(t);
+    const scope = join(root, 'node_modules', '@deepseek-ai');
+    installedPackage(join(scope, 'libreoffice-kit'), glibcKit);
+    for (const engine of engines) installedPackage(join(scope, engine), { name: `@deepseek-ai/${engine}`, version: '0.2.4-test' });
+    return { modules: join(root, 'node_modules'), scope };
+  };
+
+  for (const [target, expectedEngine] of [
+    ['linux-x64', 'libreoffice-kit-linux-x64-glibc'],
+    ['linux-arm64', 'libreoffice-kit-linux-arm64-glibc'],
+  ]) {
+    const closure = closureWith([expectedEngine, 'libreoffice-kit-wasm']);
+    assert.deepEqual(pruneRedundantOfficeEngine(closure.modules, target), { engine: expectedEngine, removed: ['libreoffice-kit-wasm'] });
+    assert.equal(existsSync(join(closure.scope, expectedEngine)), true);
+    assert.equal(existsSync(join(closure.scope, 'libreoffice-kit-wasm')), false);
+
+    // Reverse: declared glibc engine missing from closure (even if musl or wasm is present) is refused.
+    const missing = closureWith(['libreoffice-kit-wasm', `${expectedEngine.replace(/-glibc$/u, '-musl')}`]);
+    assert.throws(() => pruneRedundantOfficeEngine(missing.modules, target), refused('STAGE_LAYOUT_INVALID'));
+
+    // Office data pruning also handles the -glibc engine package layout.
+    const dataClosure = engineClosure(t, expectedEngine, { share: [...OFFICE_SHARE_PRUNED, 'calc'] });
+    const pruned = pruneOfficeEngineData(dataClosure.modules, target);
+    assert.equal(pruned?.engine, expectedEngine);
+    assert.equal(existsSync(join(dataClosure.directory, 'sources')), false);
+    assert.equal(existsSync(join(dataClosure.directory, 'program', 'share', 'calc', 'data')), true);
+    for (const path of OFFICE_SHARE_PRUNED) {
+      assert.equal(existsSync(join(dataClosure.directory, 'program', 'share', ...path.split('/'))), false, `${target}: ${path}`);
+    }
+  }
+});
+
 test('暂存把这几步记入记录：一方包共享了哪个依赖、为目标留了哪个 Office 引擎并裁了它什么、哪些许可文件没有随包', (t) => {
   const root = temp(t);
   const artifact = fixtureTgz(root);

@@ -14,6 +14,14 @@
 
 - 小原AI助手支持随 macOS ARM64、Linux ARM64 和 Linux x86_64 桌面应用交付。与 Windows x64 一样，首次安装默认关闭，升级保留启停状态。绑定后在支持的平台上请求防止系统空闲休眠（#240）。
 
+## [0.2.10-test.3] - 2026-12-15
+
+修复 Linux 桌面安装包在暂存阶段识别 `libreoffice-kit` 原生引擎包的名称匹配规则，兼容 glibc 后缀的 Linux 引擎包，确保 Linux x64/arm64 DEB 安装包正常构建。
+
+### Fixed
+
+- 修复 `scripts/stage-desktop-payload.mjs` 的 `pruneRedundantOfficeEngine` 未识别 `@deepseek-ai/libreoffice-kit-linux-*-glibc` 导致 Linux DEB 暂存报错 `STAGE_LAYOUT_INVALID` 的问题，并补充正反向回归测试。
+
 ## [0.2.10-test.2] - 2026-12-15
 
 修复统一构建流程在导出员工包凭证状态时的脚本引号截断问题，确保发版流水线正常产出草稿制品。
@@ -281,7 +289,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.2...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.3...HEAD
+[0.2.10-test.3]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.2...v0.2.10-test.3
 [0.2.10-test.2]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.1...v0.2.10-test.2
 [0.2.10-test.1]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...v0.2.10-test.1
 [0.2.7]: https://github.com/hrygo/heluo-forge/compare/v0.2.6...v0.2.7
