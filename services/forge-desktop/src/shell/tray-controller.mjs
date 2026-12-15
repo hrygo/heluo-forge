@@ -9,10 +9,19 @@
  * writes only the `tray` group of the state.
  */
 
+import { createDarwinMenuSync } from './application-menu.mjs';
 import { TITLE } from './messages.mjs';
 
 export function createTrayController({ electron, options, context, log, bridge }) {
   const { platform } = options;
+  const syncDarwinApplicationMenu = createDarwinMenuSync({
+    electron,
+    options,
+    context,
+    bridge,
+    hasLogDirectory,
+    openLogDirectory,
+  });
 
   function cliRepairLabel() {
     if (context.cli.cliOutcome?.status === 'unavailable') return '修复命令行工具（暂不可用）';
@@ -22,18 +31,14 @@ export function createTrayController({ electron, options, context, log, bridge }
 
   /** Keep recovery reachable on desktops that cannot create a tray icon. */
   function syncFallbackMenu(actions) {
+    if (platform === 'darwin') return;
     const previous = context.menu.fallbackMenu;
     const key = JSON.stringify(actions.map(({ label, enabled }) => [label, enabled]));
     if (previous?.key === key || (previous === null && actions.length === 0)) return;
-    const original = previous === null
-      ? (platform === 'darwin' ? electron.Menu.getApplicationMenu?.() ?? null : null)
-      : previous.original;
+    const original = previous === null ? null : previous.original;
     const help = { label: '帮助', submenu: actions };
-    const menu = actions.length === 0 ? original : electron.Menu.buildFromTemplate(platform === 'darwin'
-      ? [{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }, help]
-      : [help]);
-    if (platform === 'darwin') electron.Menu.setApplicationMenu(menu);
-    else context.ui.window?.setMenu(menu);
+    const menu = actions.length === 0 ? original : electron.Menu.buildFromTemplate([help]);
+    context.ui.window?.setMenu(menu);
     context.menu.fallbackMenu = actions.length === 0 ? null : { key, original };
   }
 
@@ -107,8 +112,11 @@ export function createTrayController({ electron, options, context, log, bridge }
       { label: '退出', click: () => void bridge.quit({ reason: 'tray' }) },
     ];
     const menu = electron.Menu.buildFromTemplate(template);
+    const fallbackActions = context.menu.tray === null ? [...profileReset, ...cliRepair] : [];
+    const hasActiveUpdateNotice = hasNotice && trayUpdate !== null;
     if (context.menu.tray !== null) {
       context.menu.tray.setContextMenu(menu);
+      syncDarwinApplicationMenu({ fallbackActions, hasActiveUpdateNotice });
       return;
     }
     if (typeof electron.Tray === 'function' && options.trayIcon !== undefined) {
@@ -122,7 +130,9 @@ export function createTrayController({ electron, options, context, log, bridge }
         // The window's Help menu remains available when a desktop has no tray.
       }
     }
-    syncFallbackMenu(context.menu.tray === null ? [...profileReset, ...cliRepair] : []);
+    const nextFallbackActions = context.menu.tray === null ? [...profileReset, ...cliRepair] : [];
+    syncFallbackMenu(nextFallbackActions);
+    syncDarwinApplicationMenu({ fallbackActions: nextFallbackActions, hasActiveUpdateNotice });
   }
 
   function hasLogDirectory() {
