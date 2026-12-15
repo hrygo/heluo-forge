@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.16 |
+| 版本 | V0.17 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -87,7 +87,7 @@ flowchart LR
 - 可选的键不写就是未配置，不需要占位取值；留空字符串与不写相同。清单上标“not in document”的键文档不携带，写进去会被拒绝并点名路径。
 - 每个键的含义与填写约束就是清单里它下面那一行，来自声明里的 `description`。
 - Secret 保存后读不回。在仓库之外保留文档的一份副本；改一个键时在副本上改，重新 `validate` 后再保存。录入前先确认取值的来源仍在。
-- 小原是桌面扩展的一个角色，它的 9 个键都是可选的。`common.build.desktopExtensions` 没有列出 `xiaoyuan` 时，这 9 个键一个也不能写，写了即被拒绝并点名；列出时 9 个键必须齐全，两个令牌在内，否则出包以 `CONFIG_INVALID` 停止并点名缺失的键。密钥只随员工包交付，没有在终端上补写的命令。
+- 小原是桌面扩展的一个角色，它的 9 个键都是可选的。`common.build.desktopExtensions` 没有列出 `xiaoyuan` 时，这 9 个键一个也不能写，写了即被拒绝并点名；列出时它的键必须齐全，两个令牌在内：区域键 `common.build.extensionZones.xiaoyuan` 不写，9 个键都要；写了，只要列出的网络的 5 个，即机器人名称加那个网络的四个，别的网络的键不能写。不齐时出包以 `CONFIG_INVALID` 停止并点名缺失的键。密钥只随员工包交付，没有在终端上补写的命令。
 - 桌面扩展：除企业底座外，随员工包交付的插件都是桌面扩展。`common.build.desktopExtensions` 写随包的扩展，逗号分隔，可填的角色见清单末尾的登记表：研发套件、小原、技能管理器与专家；不写时员工包只带企业底座。只在一个网络运行的扩展，再写它的区域 `common.build.extensionZones.<角色>`，取值是 `dev`、`office` 或 `dev, office`；区域只对列表里有的角色有意义。
 
 ### 4.3 什么时候生效
@@ -120,7 +120,7 @@ flowchart LR
 
 统一构建读暂存步骤写出的文件，读完即删，按声明解析，再用各插件自己的校验器校验。密钥经声明的 `validate` 校验；取值为空的密钥按未设置处理，不进密钥清单，`required` 为真的键缺失即失败。有问题的键在第一份制品产出之前就被拒绝，报错只点名键在文档里的路径。暂存步骤在构建开始之前用同一套规则判一次，所以工作流里的拒绝发生在暂存步骤。
 
-小原的键按同一规则处理。列表列出小原时，7 个非密钥键就是文档那一段去掉 `secrets` 后的样子，原样成为 `xiaoyuan` 命名空间，交给小原插件自己的校验器；两个令牌进密钥清单；9 个键不齐，或没有列出小原却有它的键，都以 `CONFIG_INVALID` 停止并点名。
+小原的键按同一规则处理。列表列出小原时，7 个非密钥键就是文档那一段去掉 `secrets` 后的样子，原样成为 `xiaoyuan` 命名空间，交给小原插件自己的校验器；两个令牌进密钥清单；键不齐（几个键看小原的区域键，见 §9.2），限了网络却写了别的网络的键，或没有列出小原却有它的键，都以 `CONFIG_INVALID` 停止并点名。
 
 ### 6.2 按类别分流
 
@@ -279,7 +279,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `common.build.extensionZones.<角色>` | `employee-manifest.json` 的 `packages[].networkZones` | 该扩展只适用的网络；不写为两个网络通用 |
 | `plugin.xiaoyuan.<网络>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace`（6 个，网络是 `dev` 或 `office`，统一配置文件里的键同名） | `config.xiaoyuan.<网络>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace`，原样 | 两个环境 DEV、OA 的连接信息；命名空间写出时带 `aim/` 租户前缀。见 §9.2 |
 | `plugin.xiaoyuan.botName` | `config.xiaoyuan.botName` | 机器人名称 |
-| `plugin.xiaoyuan.<网络>.secrets.pulsarToken`（2 个） | 凭据库引用 `xiaoyuan_dev_pulsar_token`、`xiaoyuan_office_pulsar_token` | 不进统一配置文件；随包以加密文件交付，安装时写入。列表列出小原时必须给出 |
+| `plugin.xiaoyuan.<网络>.secrets.pulsarToken`（2 个） | 凭据库引用 `xiaoyuan_dev_pulsar_token`、`xiaoyuan_office_pulsar_token` | 不进统一配置文件；随包以加密文件交付，安装时写入。列表列出小原时，区域内的网络必须给出 |
 | `gitee.*`（5 个） | 不进员工包 | 研发套件保持配置中性；Gitee 主机等在目标 profile 上配置。文档不携带 |
 | `nacos.*`（5 个） | 不进员工包 | 技能管理器独立包的输入，交付方式不变。文档不携带 |
 | `common.build.publicLicense`、`common.build.companionNpmRegistry` | 构建自己的输入 | 由构建从文档读取，不进任何文件，不进终端 |
@@ -288,7 +288,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 
 - **IAM 客户端密钥**：取值只在环境里的那一份文档中。出包后它是密钥清单里的一条，带 issuer、client ID 与认证方法等绑定信息，对应 `secrets/` 下一个加密文件。安装器解密后用 `client-secret set` 写入凭据库的保留记录域，再删除文件。运行时 IAM 经 `iam-client-secret-source` 端口读取，配置里只有引用名。密钥轮换后，已有会话按失效处理，员工重新登录。
 - **内网 HTTP 开关**：`plugin.iam.allowInsecureHttp` 与 `common.desktop.allowInsecureHttp` 是两个独立的开关，分别确认。前者在机密模式下同时允许客户端密钥走明文 HTTP，所以它只用于受控内网。
-- **小原**：文档的 `plugin.xiaoyuan` 段去掉各分组里的 `secrets` 后原样是统一配置文件里的 `config.xiaoyuan`。每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<网络>`，另有机器人名称 `botName`。用哪个环境不由配置决定：两个环境都随包交付，插件按底座公布的 `network.zone` 选用一个，没有键也没有字段表示默认环境。两个网络在文档、统一配置文件和插件配置里都叫 `dev` 与 `office`；照小原以前的叫法写 `oa`，会作为未知路径被拒绝。两个 Pulsar 令牌各写在所属网络的 `secrets` 里（`plugin.xiaoyuan.dev.secrets.pulsarToken`、`plugin.xiaoyuan.office.secrets.pulsarToken`），经密钥清单交付；清单里的名字是 `xiaoyuan.dev.pulsarToken` 与 `xiaoyuan.office.pulsarToken`，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_office_pulsar_token`，都由路径推出。小原是桌面扩展的一个角色：`common.build.desktopExtensions` 没有列出它时员工包不带小原插件，它的 9 个键也一个都不能写；列出时 9 个键必须齐全，否则出包以 `CONFIG_INVALID` 停止并点名。密钥只随员工包交付，没有在终端上补写的命令。插件在每次连接时按引用读取所在区域环境的令牌。
+- **小原**：文档的 `plugin.xiaoyuan` 段去掉各分组里的 `secrets` 后原样是统一配置文件里的 `config.xiaoyuan`。每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<网络>`，另有机器人名称 `botName`。小原没有限定网络时，两个环境都随包交付，用哪个环境不由配置决定：插件按底座公布的 `network.zone` 选用一个，没有键也没有字段表示默认环境。两个网络在文档、统一配置文件和插件配置里都叫 `dev` 与 `office`；照小原以前的叫法写 `oa`，会作为未知路径被拒绝。两个 Pulsar 令牌各写在所属网络的 `secrets` 里（`plugin.xiaoyuan.dev.secrets.pulsarToken`、`plugin.xiaoyuan.office.secrets.pulsarToken`），经密钥清单交付；清单里的名字是 `xiaoyuan.dev.pulsarToken` 与 `xiaoyuan.office.pulsarToken`，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_office_pulsar_token`，都由路径推出。小原是桌面扩展的一个角色：`common.build.desktopExtensions` 没有列出它时员工包不带小原插件，它的键也一个都不能写；列出时它的键必须齐全：区域键 `common.build.extensionZones.xiaoyuan` 不写即 9 个；限定了网络，只要那些网络的键，每个网络三个连接字段加一个令牌，别的网络的键不能写，安装器也只在那些网络的终端上装它（[安装期网络区域判定 CORP-DSH-ARCH-008 §4.3](network-zone.md#43-安装期裁剪不适用的扩展)）。不齐时出包以 `CONFIG_INVALID` 停止并点名。密钥只随员工包交付，没有在终端上补写的命令。插件在每次连接时按引用读取所在区域环境的令牌。
 - **网络区域**：两个入口只给安装器。底座公布的 `network` 来自安装器写下的探测记录，不是统一配置文件里的取值，机制见[安装期网络区域判定与消费机制](network-zone.md)。
 - **桌面扩展**：除企业底座外，随员工包交付的插件都是桌面扩展，登记在声明里：研发套件（`engineering`）、小原（`xiaoyuan`）、技能管理器（`skills-manager`）与专家（`experts`）。哪些随包由文档的 `common.build.desktopExtensions` 决定，各自适用哪个网络由 `common.build.extensionZones.<角色>` 决定；员工包作业把每个列出的扩展各构建一次，结论写进员工包清单的行，四个桌面目标照包原样暂存。终端资产只有企业底座，扩展不单独发布。
 

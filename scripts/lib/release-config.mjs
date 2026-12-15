@@ -632,7 +632,8 @@ function readGroup(tree, prefix, body, found) {
   }
 }
 
-const NETWORKS = Object.freeze(['dev', 'office']);
+/** The networks an extension can be limited to, in the order the package carries their zone entries. */
+export const NETWORKS = Object.freeze(['dev', 'office']);
 const splitList = (text) => text.split(',').map((item) => item.trim()).filter((item) => item !== '');
 
 /** The zone entries in the order of the record the package carries: `dev` first. */

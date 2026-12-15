@@ -47,12 +47,13 @@ const GITEE_NOT_IN_CI = '员工包里的研发套件保持配置中性，底座�
  * 彼此只有一类：桌面扩展。是否启用、适用哪个网络是企业的取值，不在这里：它经文档 `build` 段的
  * `desktopExtensions` 与各扩展的 `extensionZones` 给出。
  *
- * `zoneKey: false` 的扩展不按网络限区，没有区域键：研发套件在两个网络都装，小原按网络区域
- * 选环境，而不是只在一个网络里装。
+ * `zoneKey: true` 的扩展可以限定网络，声明为它多出一个区域键；管理员不填区域，它就在两个网络都装。
+ * `zoneKey: false` 的扩展不按网络限区，没有区域键：研发套件在两个网络都装。小原限定了网络就只在
+ * 那些网络装，必填的键也只算那些网络；不限定时两个网络的连接都随包交付，它运行时按网络区域选环境。
  */
 const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'engineering', package: '@heluo/forge-engineering-bundle', zoneKey: false }),
-  Object.freeze({ role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan', zoneKey: false }),
+  Object.freeze({ role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan', zoneKey: true }),
   Object.freeze({ role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', zoneKey: true }),
   Object.freeze({ role: 'experts', package: '@heluo/forge-plugin-experts', zoneKey: true }),
 ]);
@@ -253,8 +254,9 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
     },
   },
-  // 小原随包的条件只有一个：文档 build 段的 desktopExtensions 列了它。列了，九个键（两个令牌在内）就必须
-  // 齐全（CORP-DSH-ARCH-010 §9.2）；没列，一个键都不能设。两个环境都随包交付，用哪个由安装器判定的
+  // 小原随包的条件只有一个：文档 build 段的 desktopExtensions 列了它；没列，一个键都不能设。列了，机器人名
+  // 与它适用的网络的键就必须齐全（CORP-DSH-ARCH-010 §9.2）：区域键 extensionZones.xiaoyuan 不填即两个网络，
+  // 九个键（两个令牌在内）都要；限了网络，只要那些网络的键，别的网络的键不能设。用哪个环境由安装器判定的
   // 网络区域决定（CORP-DSH-ARCH-008 §4.3），这里没有默认环境。令牌只能随包交付：没有管理员预置。
   // 这一段原样进统一配置文件的 xiaoyuan 命名空间，只去掉各分组里的 `secrets`：每个令牌放在它所属网络
   // 的 `secrets` 里，引用名由路径推出（xiaoyuan_dev_pulsar_token、xiaoyuan_office_pulsar_token）。段里其余的
@@ -279,7 +281,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       'dev.secrets.pulsarToken': {
         sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
-        description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan 时必填',
+        description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan、且 extensionZones.xiaoyuan 含 dev 或不填时必填，限在办公网时不能填',
       },
       'office.apiBaseUrl': {
         sensitivity: 'private', kind: 'url', required: false,
@@ -296,7 +298,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       'office.secrets.pulsarToken': {
         sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
-        description: '小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan 时必填',
+        description: '小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan、且 extensionZones.xiaoyuan 含 office 或不填时必填，限在开发测试网时不能填',
       },
       botName: {
         sensitivity: 'private', kind: 'text', required: false,
@@ -350,7 +352,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
       desktopExtensions: {
         sensitivity: 'private', kind: 'list', required: false,
-        description: `随员工包交付的扩展，逗号分隔的角色列表，可填的角色以 report 末尾的登记表为准：${EXTENSION_ROLES}；不填时员工包只带企业底座。列了 engineering 时研发套件随包；列了 xiaoyuan 时它的九个键必须齐全`,
+        description: `随员工包交付的扩展，逗号分隔的角色列表，可填的角色以 report 末尾的登记表为准：${EXTENSION_ROLES}；不填时员工包只带企业底座。列了 engineering 时研发套件随包；列了 xiaoyuan 时它的键必须齐全，几个键看 extensionZones.xiaoyuan：不填即两个网络、九个键都必填，限了网络则只有那些网络的键必填`,
       },
       ...Object.fromEntries(ZONED_EXTENSIONS.map(({ role }) => [extensionZonesPath(role), {
         sensitivity: 'private', kind: 'list', required: false,

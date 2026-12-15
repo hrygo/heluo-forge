@@ -119,6 +119,7 @@ import {
   desktopUpdateOf,
   DESKTOP_EXTENSIONS_PATH,
   IAM_RELEASE_KEYS,
+  NETWORKS,
   networkZonesOf,
   RELEASE_CONFIG_SECRET,
   registeredExtension,
@@ -291,16 +292,21 @@ export function xiaoyuanDeclarationProblems(entries, fields = ENTERPRISE_FIELDS,
 }
 const xiaoyuanProblems = xiaoyuanDeclarationProblems(XIAOYUAN_KEYS);
 if (xiaoyuanProblems.length > 0) throw new Error(`release configuration declaration:\n- ${xiaoyuanProblems.join('\n- ')}`);
+/** How many Xiaoyuan keys the package requires, by the networks the extension runs in: five for one, nine for both. */
+const KEY_COUNTS = Object.freeze({ 5: 'five', 9: 'nine' });
 
 /**
  * The `xiaoyuan` namespace of the package's unified configuration file, or null when the
  * extension list does not name Xiaoyuan: the package then carries no Xiaoyuan plugin, and
- * none of its nine keys may be set. Listed, all nine are required: the six connection fields,
- * the bot name and the two tokens (CORP-DSH-ARCH-010 §9.2). A token reaches a terminal only
- * as the package delivers it, so one left blank could never be supplied later. Which of the
- * two environments is in use is not stated here: the plugin takes it from the network zone
- * the installer determined (CORP-DSH-ARCH-008 §4.3). The plugin refuses a configuration
- * without a name, so none of them has a default here.
+ * none of its nine keys may be set. Listed, the bot's name and the keys of every network
+ * the extension runs in are required (CORP-DSH-ARCH-010 §9.2): four keys for a network,
+ * its three connection fields and its token. A token reaches a terminal only as the package
+ * delivers it, so one left blank could never be supplied later. `networks` is where the
+ * package's manifest lets the extension run, both when its zone key is not set; a key of a
+ * network outside them is refused, as its token would reach terminals that never use it.
+ * Which of the two environments is in use is not stated here: the plugin takes it from the
+ * network zone the installer determined (CORP-DSH-ARCH-008 §4.3). The plugin refuses a
+ * configuration without a name, so none of them has a default here.
  *
  * The namespace is the plugin's section of the document as the administrator wrote it, without
  * its tokens (CORP-DSH-ARCH-009 §7.1): nothing is assembled key by key, and the names in the
@@ -311,22 +317,30 @@ if (xiaoyuanProblems.length > 0) throw new Error(`release configuration declarat
  * its key's field, and is under the same rule: it needs the list to name Xiaoyuan.
  *
  * @param {Record<string, string>} record the release keys that were set, each under its path
- * @param {{listed?: boolean, secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>}} [options]
+ * @param {{listed?: boolean, networks?: string[], secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>}} [options]
  */
-export function xiaoyuanConfigOf(record = {}, { listed = false, secrets = [] } = {}) {
+export function xiaoyuanConfigOf(record = {}, { listed = false, networks = NETWORKS, secrets = [] } = {}) {
   const handed = Array.isArray(secrets) ? secrets : [];
+  const runs = NETWORKS.filter((network) => networks.includes(network));
   // Whether a key is given, by its own value or by a handed-over secret that fills its field.
   const given = ({ path, field }) => (typeof record[path] === 'string' && record[path].trim() !== '')
     || handed.some((secret) => secret?.namespace === 'xiaoyuan' && secret?.field === field);
+  // The bot's name is the plugin's whatever the network; a key of the `dev` or the `office` group
+  // belongs to that network.
+  const needed = ({ sectionPath }) => sectionPath === 'botName' || runs.includes(sectionPath.split('.')[0]);
   if (!listed) {
     // No key and no handed-over secret of Xiaoyuan has a row to reach.
     const stray = XIAOYUAN_KEYS.find(given);
     if (stray !== undefined) fail('CONFIG_INVALID', `${stray.path} is set, but ${DESKTOP_EXTENSIONS_PATH} does not list xiaoyuan`);
     return null;
   }
-  const missing = XIAOYUAN_KEYS.filter((entry) => !given(entry)).map(({ path }) => path);
+  const outside = XIAOYUAN_KEYS.find((entry) => !needed(entry) && given(entry));
+  if (outside !== undefined) {
+    fail('CONFIG_INVALID', `${outside.path} is set, but ${desktopExtensionZonesPath('xiaoyuan')} limits xiaoyuan to ${runs.join(', ')}`);
+  }
+  const missing = XIAOYUAN_KEYS.filter((entry) => needed(entry) && !given(entry)).map(({ path }) => path);
   if (missing.length > 0) {
-    fail('CONFIG_INVALID', `${DESKTOP_EXTENSIONS_PATH} lists xiaoyuan, so its nine keys are required; not set: ${missing.join(', ')}`);
+    fail('CONFIG_INVALID', `${DESKTOP_EXTENSIONS_PATH} lists xiaoyuan, so its ${KEY_COUNTS[1 + 4 * runs.length]} keys are required; not set: ${missing.join(', ')}`);
   }
   const namespace = releaseSectionOf(record, 'xiaoyuan');
   const checked = validateXiaoyuanEnterprise(namespace);
@@ -435,7 +449,9 @@ function judgeConfiguration({ config, configPath, env, document, secrets = [] })
   // choice: one list for all of them. The engineering suite and Xiaoyuan are two of its roles.
   const desktopExtensions = desktopExtensionsOf(record);
   const lists = (role) => desktopExtensions?.some(({ role: listed }) => listed === role) ?? false;
-  const xiaoyuan = xiaoyuanConfigOf(record, { listed: lists('xiaoyuan'), secrets });
+  // The networks a listed extension runs in: those its manifest row states, both when it states none.
+  const networksOf = (role) => desktopExtensions?.find(({ role: listed }) => listed === role)?.networkZones ?? NETWORKS;
+  const xiaoyuan = xiaoyuanConfigOf(record, { listed: lists('xiaoyuan'), networks: networksOf('xiaoyuan'), secrets });
   const tokens = deliveredSecretsOf(record);
   // networkZones 声明扩展只运行在哪个网络（issue #776）：区域要靠包内的判定规则才能确定，
   // 配置里没有判定入口时区域永远定不下来，在这里拒绝。

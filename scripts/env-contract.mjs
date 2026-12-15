@@ -94,7 +94,8 @@ export function template({ required = false } = {}) {
  * with `"$schema"` pointing at a copy of it, the editor completes the key names and checks the
  * document as it is written. It states the shape and the descriptions, no more. A value is judged
  * by `validate` with the build's own rules, and so is everything that depends on another key, as
- * the nine keys Xiaoyuan needs once the extension list names it.
+ * the keys Xiaoyuan needs once the extension list names it, which are those of the networks its
+ * zone key leaves it.
  *
  * Only the two parts and the sections are definitions; the groups inside a section are written
  * where they sit, so a section reads like the JSON it describes. A section says what it is, then
@@ -171,7 +172,7 @@ export function schema({ sections = RELEASE_DOCUMENT_SECTIONS } = {}) {
       'GitHub `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG` 的取值，这里只有名称与说明，没有取值。',
       '分 `common` 与 `plugin` 两部分，一个命名空间一段，每个键一个字符串，写在 `required` 里的键必填；可选键不写即未配置，空白字符串与未写相同。',
       `由 \`node scripts/env-contract.mjs schema\` 从声明 \`services/forge-desktop/enterprise-config.mjs\` 生成，不手改：改声明，再运行 \`node scripts/env-contract.mjs schema > ${SCHEMA_PATH}\`。`,
-      '要填写的骨架由 `node scripts/env-contract.mjs template` 给出。这里只有形状与说明：取值是否被接受由 `node scripts/env-contract.mjs validate <文件>` 按出包自己的规则判定，取决于别的键的规则也只在那里，如 `common.build.desktopExtensions` 列出 `xiaoyuan` 时小原的九个键必须齐全。',
+      '要填写的骨架由 `node scripts/env-contract.mjs template` 给出。这里只有形状与说明：取值是否被接受由 `node scripts/env-contract.mjs validate <文件>` 按出包自己的规则判定，取决于别的键的规则也只在那里，如 `common.build.desktopExtensions` 列出 `xiaoyuan` 时小原的键必须齐全，几个键看 `common.build.extensionZones.xiaoyuan`。',
       '密钥只写在所属分组的 `secrets` 里，排在各分组的最后：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。',
     ].join('\n\n'),
     type: 'object',

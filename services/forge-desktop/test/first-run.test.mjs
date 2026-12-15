@@ -546,8 +546,9 @@ test('Windows first run passes Xiaoyuan to the optional installer and still inst
   const dir = employeePackage(t, {
     beforeSums: ({ dir: root, put, writeSums, entries }) => {
       const manifest = JSON.parse(readFileSync(join(root, 'employee-manifest.json'), 'utf8'));
+      // 行可以带适用区域（issue #993）：壳照常核对并把归档交给安装器，区域由安装器裁定。
       manifest.packages.push(
-        { role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', file: xiaoyuanFile, version: '1.2.3-corp.1', sha256: sha256Of('xiaoyuan bytes') },
+        { role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', file: xiaoyuanFile, version: '1.2.3-corp.1', sha256: sha256Of('xiaoyuan bytes'), networkZones: ['office'] },
         { role: 'skills-manager', name: '@heluo/forge-plugin-skills-manager', file: skillsFile, sha256: sha256Of('skills bytes') },
       );
       put(xiaoyuanFile, 'xiaoyuan bytes');

@@ -295,12 +295,13 @@ test('员工资产目录按 ASSETS_DIR 原样暂存：暂存的就是员工包�
 /**
  * A valid employee package: one versioned enterprise plugin and the installer. `plaintextSecret`
  * adds the legacy heluo-client-secret/1 delivery; `secrets` the secrets manifest a current build
- * writes; `xiaoyuan` the Xiaoyuan plugin with its connection in the unified configuration file;
+ * writes; `xiaoyuan` the Xiaoyuan plugin with its connection in the unified configuration file, its
+ * row limited to the networks of `xiaoyuanZones` when given;
  * `extensions` the roles of the other extensions the employee job built into the package, a row
  * and a tarball each; `cli` the CLI launchers of every target.
  */
 function employeeAssetsFixture(root, name, {
-  version = '1.2.3', plaintextSecret = false, secrets = [], xiaoyuan = false, extensions = [], cli = false,
+  version = '1.2.3', plaintextSecret = false, secrets = [], xiaoyuan = false, xiaoyuanZones, extensions = [], cli = false,
 } = {}) {
   const assets = join(root, name);
   const tarball = 'enterprise-plugin/forge-enterprise.tgz';
@@ -377,7 +378,8 @@ function employeeAssetsFixture(root, name, {
     ...(xiaoyuan ? { configKeys: ['iam', 'xiaoyuan'] } : {}),
     packages: [
       { role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version, file: tarball, sha256: sha256(payload) },
-      ...(xiaoyuan ? [{ role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', version, file: xiaoyuanTarball, sha256: sha256(files.get(xiaoyuanTarball)) }] : []),
+      ...(xiaoyuan ? [{ role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', version, file: xiaoyuanTarball, sha256: sha256(files.get(xiaoyuanTarball)),
+        ...(xiaoyuanZones === undefined ? {} : { networkZones: xiaoyuanZones }) }] : []),
       ...extensionRows,
     ],
     ...(cli ? { cli: { protocol: 1, entrySha256: sha256('IAM entry'), binaries } } : {}),
@@ -785,6 +787,21 @@ test('员工包里的小原插件只有 Windows x64 暂存：没有 Pulsar 原�
   assert.equal(inspected.manifest.secretEmbedded, false);
   assert.deepEqual(inspected.manifest.deliveredSecrets, []);
   assert.doesNotMatch(readFileSync(join(stagedOf(args.output), 'enterprise-config.json'), 'utf8'), /xiaoyuan/u);
+
+test('小原的行声明了适用区域时，Windows x64 暂存副本带着这个声明：装不装由安装器按终端所在的网络裁定', (t) => {
+  // issue #993：区域随清单行走，暂存不改它；裁剪在安装期（init-enterprise-plugin.mjs）。
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const args = stageArgs(root, artifact);
+  const sdk = pulsarSdk(root);
+  writeFileSync(args.lockPath, JSON.stringify({ ...ledger(artifact), pulsar: { version: '1.18.0', winX64: { nativeSha256: sdk.digest } } }));
+  const source = employeeAssetsFixture(root, 'windows', { xiaoyuan: true, xiaoyuanZones: ['office'] });
+  stagePayload({ ...args, target: 'win-x64', employeeAssets: source, pulsarSdk: sdk.directory });
+  const inspected = inspectEmployeePackage(join(args.output, 'resources', ASSETS_DIR));
+  assert.equal(inspected.ok, true, inspected.problems?.join('; '));
+  assert.deepEqual(inspected.manifest.packages.find(({ role }) => role === 'xiaoyuan').networkZones, ['office']);
+  assert.equal(inspected.xiaoyuan.sha256, sha256('xiaoyuan plugin fixture'), 'the archive the shell hands to the installer is still there');
+});
 
   // 拿掉插件之后剩下的必须仍是壳核对得过的员工包：原本就核对不过的包（一个文件与摘要清单不符），
   // 在这一步拒绝，不留到员工的首启。
