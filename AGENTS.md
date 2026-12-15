@@ -11,7 +11,7 @@
 - **工程定位**：本仓库是河洛企业级智能研发平台（Heluo Forge）的方案与扩展工程，工程标识 `heluo-forge`；基于 DeepSeek Harness（DSH）宿主运行时构建，**不是 DSH 源码仓库，不修改 DSH 本体，也不创建 fork**。官方发行物可在许可及企业策略允许时原样随企业插件在内部交付，具体路径按官方宿主集成方案核验。REQ-12 与 N7 的 MCP、核心补丁是条件项，未经范围变更批准不实施。
 - **根目录文档受众与职责严格隔离**：
   - **[README.md](README.md)**：**面向外部读者、技术决策者与普通用户的产品宣传向首页**。核心职责是清晰传达**产品定位、终态愿景与当前真实演进阶段**；**严禁将内部开发排障、检查器规则、琐碎测试命令或开发手册写入 README**。
-  - **[CHANGELOG.md](CHANGELOG.md)**：遵循 Keep a Changelog 2.0.0 与 SemVer 2.0.0 的项目变更日志唯一真源；每个待发版本与已发版本都必须先写一段面向用户、说明交互价值的摘要，再列详细变更。Draft Release 正文严格取对应版本章节，不拼接构建溯源或生成摘要。
+  - **[CHANGELOG.md](CHANGELOG.md)**：遵循 Keep a Changelog 2.0.0 与 SemVer 2.0.0 的项目变更日志唯一真源；每个已发版本都必须先写一段面向用户、说明交互价值的摘要，再列详细变更。Draft Release 正文严格取对应版本章节，不拼接构建溯源或生成摘要。**日常 PR 严禁直接修改 `CHANGELOG.md`**，用户或运维可见变更按 [changelog-entry](.agents/skills/changelog-entry/SKILL.md) 写入 `changelog.d/` 碎片文件，发版时再按 [changelog-release](.agents/skills/changelog-release/SKILL.md) 统一聚合。
   - **[CONTRIBUTING.md](CONTRIBUTING.md)**：面向人类贡献者与开发者，承载**环境准备、变更流程、开发手册与详细检查命令表格**（详见 [CONTRIBUTING.md §7](CONTRIBUTING.md#7-检查命令)）。
   - **[SECURITY.md](SECURITY.md)**：面向安全报告者与审计人员，明确漏洞报告渠道、敏感信息防范与支持范围。
   - **本文件 ([AGENTS.md](AGENTS.md))**：面向 AI Agent，规范**任务路由、执行授权、修改纪律与交付闭环**。
@@ -64,7 +64,9 @@
 | 从零接入一个随员工包交付的插件 | [add-forge-plugin](.agents/skills/add-forge-plugin/SKILL.md) |
 | 修改现有插件或桌面宿主集成 | [implement-forge-integration](.agents/skills/implement-forge-integration/SKILL.md) |
 | 复测缺陷、员工包首启或交付场景 | [verify-app-regressions](.agents/skills/verify-app-regressions/SKILL.md) |
+| 日常 PR 记录用户可见变更碎片（`changelog.d/`） | [changelog-entry](.agents/skills/changelog-entry/SKILL.md) |
 | 提交、验签、PR 与必需检查 | [prepare-forge-pr](.agents/skills/prepare-forge-pr/SKILL.md) |
+| 发版聚合变更碎片、撰写版本摘要与校验 tag 日志 | [changelog-release](.agents/skills/changelog-release/SKILL.md) |
 | 制作员工包、核对草稿与产物来源 | [heluo-forge-release-bundle](.agents/skills/heluo-forge-release-bundle/SKILL.md) |
 | 试点上线、扩量及在服实例恢复 | [operate-forge-rollout](.agents/skills/operate-forge-rollout/SKILL.md) |
 
