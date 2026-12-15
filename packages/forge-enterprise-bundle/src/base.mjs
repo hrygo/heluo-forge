@@ -65,9 +65,10 @@ export async function waitForCompactionDefaults(ctx) {
   }
   if (!entry || entry.disabled) return;
   try {
-    // The sibling may not have imported its module yet. init() shares the Loader's own
-    // activation task, then fiber.await() observes a failed config without propagating it.
-    await entry.init?.();
+    // The sibling may not have imported its module yet. Loader.refresh() skips an
+    // initialized entry, but init() has no such guard: call it only while no fiber
+    // exists, then await that fiber and observe a failed config without propagating it.
+    if (!entry.fiber) await entry.init?.();
     await entry.fiber?.await();
   } catch {
     // The Loader already reports the invalid row; the engine falls back to host defaults.

@@ -128,7 +128,6 @@ export interface HostContext {
                 fetch: (request: Request) => Promise<Response>;
             }) => () => void;
         };
-        requestRejection?: (request: unknown) => number | undefined;
         /** Newer Hosts: Host/Origin source policy plus credential verification. */
         admit?: (request: {
             headers: Record<string, string | string[] | undefined>;

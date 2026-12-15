@@ -21,7 +21,7 @@ const react = {
   useId() { return "id"; },
   memo(component) { return component; },
   Fragment: Symbol.for("react.fragment"),
-  version: "18.3.1",
+  version: "19.3.1",
   Children: { map(children, fn) { return [].concat(children ?? []).filter((child) => child != null).map(fn); }, forEach() {}, count: () => 0, toArray: (children) => [].concat(children ?? []), only: (child) => child },
   isValidElement: (value) => !!value && typeof value === "object",
   cloneElement: (element) => element,

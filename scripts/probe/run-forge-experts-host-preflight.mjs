@@ -32,6 +32,7 @@ import { parsePatchBlocks } from '../lib/patch-layer-blocks.mjs';
 import { resolveDshProbeHost } from '../lib/dsh-probe-runtime.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const connectionAdmissionUrl = pathToFileURL(join(repo, 'packages', 'forge-core-policy', 'src', 'connection-admission.mjs')).href;
 const builderScript = resolve(repo, 'scripts/build-enterprise-bundle.mjs');
 const targetVersion = readFileSync(join(repo, '.dsh-version'), 'utf8').trim();
 const EXPERTS = '@heluo/forge-plugin-experts';
@@ -173,6 +174,7 @@ function writeFixtureWorkspace() {
 
   // Host module: probes webServer, connection, storageDomain, SSE, and clean disposal.
   const hostSource = `import { createHash } from 'node:crypto';
+import { connectionRejection } from ${JSON.stringify(connectionAdmissionUrl)};
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -275,11 +277,9 @@ export async function apply(ctx, config = {}) {
     }
   };
 
-  const checkConnection = (req) => {
-    const conn = typeof ctx.get === 'function' ? ctx.get('connection') : ctx.connection;
-    if (!conn || typeof conn.requestRejection !== 'function') return undefined;
-    return conn.requestRejection({ headers: req?.headers ?? {} });
-  };
+  const checkConnection = (req) => connectionRejection(req, () => (
+    typeof ctx.get === 'function' ? ctx.get('connection') : ctx.connection
+  ));
 
   const handler = async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -702,7 +702,7 @@ async function verifyTargetHostActivation(installedPkgDir, hostLocation) {
       home: dshHome,
       profile: {
         dir: installDir,
-        layers: [{ packageName: EXPERTS, packageDir: installedRealPath }],
+        layers: [{ packageName: EXPERTS, packageDir: installedRealPath, patches: patch }],
         skippedBundles: [],
       },
     });
@@ -721,9 +721,9 @@ async function verifyTargetHostActivation(installedPkgDir, hostLocation) {
       },
     });
     ctx.provide('connection', {
-      requestRejection(request) {
-        if (request?.headers?.['x-dsh-test-auth'] !== 'ok') return 401;
-        return undefined;
+      admit(request) {
+        if (request?.headers?.['x-dsh-test-auth'] !== 'ok') return { rejection: 401 };
+        return { peer: { principal: { kind: 'owner' } } };
       },
     });
     mkdirSync(storageRoot, { recursive: true });

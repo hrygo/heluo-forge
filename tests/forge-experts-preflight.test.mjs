@@ -40,6 +40,15 @@ function assertFixtureHostContracts(text) {
   assert.match(text, /table\.put\(key, value\)/u, 'durable writes use KvTable.put(key, value)');
 }
 
+/** 准入必须走 rc.2 的 owner `connection.admit`（不用已删除旧方法），runtime layer 也须带已解析的 patches。 */
+function assertFixtureAdmission(text) {
+  assert.match(text, /connectionRejection\(req,/u, 'the fixture route must use the shared connectionRejection guard');
+  assert.match(text, /admit\(request\)/u, 'the connection stand-in must implement owner connection.admit');
+  assert.doesNotMatch(text, /\.requestRejection\b/u, 'the removed requestRejection seam must not remain in the fixture');
+  assert.match(text, /layers: \[\{ packageName: EXPERTS, packageDir: installedRealPath, patches: patch \}\]/u,
+    'rc.2 createRuntimeResolution requires every layer to carry its parsed patch list');
+}
+
 /** 版本不匹配不得记为 PASS；desktop 未实现的激活路径不得记 FAIL。 */
 function assertEvidenceDiscipline(text) {
   assert.match(text, /record\('target-version-pin', versionMatches \? 'PASS' : 'NOT RUN'/u, 'a non-target host version is disclosed as NOT RUN, not disguised as PASS');
@@ -52,6 +61,7 @@ test('fixture host, route/storage contracts, and evidence discipline follow the 
   assertFixtureInjection(source);
   assertFixtureTeardown(source);
   assertFixtureHostContracts(source);
+  assertFixtureAdmission(source);
   assertEvidenceDiscipline(source);
 });
 
@@ -78,6 +88,10 @@ test('P9 mutation proofs: every guard fails on the defect it exists to catch', (
   const flatStorage = source.replace(".table('preferences')", ".get('preferences')");
   assert.notEqual(flatStorage, source);
   assert.throws(() => assertFixtureHostContracts(flatStorage));
+
+  const legacyAdmission = source.replace('connectionRejection(req,', 'requestRejection(req,');
+  assert.notEqual(legacyAdmission, source);
+  assert.throws(() => assertFixtureAdmission(legacyAdmission));
 
   const passOnMismatch = source.replace("record('target-version-pin', versionMatches ? 'PASS' : 'NOT RUN'", "record('target-version-pin', 'PASS'");
   assert.notEqual(passOnMismatch, source);

@@ -233,6 +233,7 @@ jobs:
           fi
           "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_HOST_PROBE_REQUIRED=1 node --test tests/host-probe.test.mjs tests/forge-enterprise-host.test.mjs
           "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_INSTALL_REHEARSAL=1 DSH_HOST_PROBE_PROFILE=web node --test tests/bundle-install-rehearsal.test.mjs
+          "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_INSTALL_REHEARSAL=1 DSH_HOST_PROBE_PROFILE=sdk node --test tests/bundle-install-rehearsal.test.mjs
 
   native-linux-arm64:
     name: SQLite and IAM (linux-arm64, ubuntu-24.04-arm)
