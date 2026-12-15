@@ -130,9 +130,11 @@ export function startShell(electron, options) {
     locateAssets: options.locateEnterpriseAssetsAsync,
     onVerified: (startedAt) => timing.stage('assetsVerifyMs', startedAt),
   });
+  // Loaded on demand on first diagnosis or waiting-iam recovery, never on startup path.
+  const probeIam = options.probeIam ?? (async (url) => (await import('./iam-probe.mjs')).probeIam(url));
   // What one controller may ask of another: the same functions by name, whoever owns them.
   const bridge = {};
-  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, environment, verifiedAssets, timing, bridge };
+  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, environment, verifiedAssets, probeIam, timing, bridge };
   // The controllers, each made with the same shared dependencies; what each one returns is what the others may ask of it.
   Object.assign(bridge,
     createLifecycleController(shared),

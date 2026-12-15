@@ -1192,7 +1192,7 @@ export async function reconcileProfileToolchain({ installer, env, exec, profile,
  *   when maintaining the desktop profile.
  * @returns {Promise<{code: number, lines: string[], warnings: string[], result: object}>} the installer's outcome
  */
-export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, networkZone = null, runtimePatch = null, platform = process.platform }) {
+export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, networkZone = null, runtimePatch = null, onProgress = null, platform = process.platform }) {
   if (typeof installer?.runInit !== 'function' || typeof dsh !== 'string' || dsh === '') {
     fail('BAD_ARGUMENT', 'initializing the profile needs the installer and the embedded runtime');
   }
@@ -1237,6 +1237,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
     ...(capabilities.has('defer-cli') ? { deferCli: true } : {}),
     ...(profile === 'heluo-desktop' && capabilities.has('defer-toolchain') ? { deferToolchain: true } : {}),
     ...(passRuntimePatch ? { runtimePatch } : {}),
+    ...(capabilities.has('progress') && typeof onProgress === 'function' ? { onProgress } : {}),
     ...(capabilities.has('timings') ? { timings: true } : {}),
     ...(supportsExtensions ? { extensions: assets.extensions ?? [], retireUnmatchedExtensions: true } : {}),
     argv: ['--release', assets.pluginDirectory, '--profile', profile, '--dsh', dsh, ...flags, '--json'],

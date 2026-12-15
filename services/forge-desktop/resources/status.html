@@ -83,6 +83,10 @@
     0% { transform: translateX(-110%); }
     100% { transform: translateX(340%); }
   }
+  @keyframes heluoPulse {
+    0%, 100% { opacity: 0.45; transform: scale(0.9); }
+    50% { opacity: 1; transform: scale(1.1); }
+  }
   /* The download of a required update: how far it is, told in place as it goes. */
   .update-progress {
     margin: 22px auto 0; max-width: 360px; display: grid; gap: 10px;
@@ -100,6 +104,7 @@
     #update-fill { transition: none; }
     #update-progress[indeterminate] #update-fill { animation: none; width: 100%; opacity: 0.45; }
     .shimmer-bar { animation: none; }
+    .progress-step.is-active::before { animation: none; }
     .progress-step, .more summary::before, .btn { transition: none; }
   }
   /* One line whatever it says, so that a report never moves the page it arrives in. */
@@ -125,6 +130,14 @@
   .progress-step.is-active {
     border-color: var(--accent); background: var(--pill-bg); color: var(--ink); font-weight: 600;
     box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.12);
+  }
+  .progress-step.is-active::before {
+    content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent); margin-right: 6px; vertical-align: middle;
+    animation: heluoPulse 1.4s ease-in-out infinite;
+  }
+  .setup-hint {
+    margin-top: 12px; font-size: 12.5px; color: var(--subtle); line-height: 1.6;
   }
   .actions {
     margin: 20px auto 0; max-width: 480px; display: flex; flex-wrap: wrap;
@@ -232,6 +245,7 @@
       <li class="progress-step" data-step="2">设置工作环境</li>
       <li class="progress-step" data-step="3">打开工作台</li>
     </ol>
+    <p class="setup-hint" id="setup-hint" hidden></p>
     <div class="actions" id="actions" hidden>
       <button id="zone-office-btn" class="btn btn-primary" type="button" hidden>我在办公网</button>
       <button id="zone-dev-btn" class="btn btn-secondary" type="button" hidden>我在开发测试网</button>
@@ -273,6 +287,7 @@
   const detail = document.getElementById('detail');
   const shimmer = document.getElementById('shimmer');
   const progress = document.getElementById('progress');
+  const setupHint = document.getElementById('setup-hint');
   const codeBox = document.getElementById('code');
   const actions = document.getElementById('actions');
   const retryBtn = document.getElementById('retry-btn');
@@ -338,6 +353,31 @@
     }
   }
 
+  const SETUP_STAGE_DETAIL = new Map([
+    ['verify-assets', '正在校验安装包完整性…'],
+    ['host', '正在准备本地运行环境…'],
+    ['network', '正在识别当前企业网络环境…'],
+    ['install', '正在装配企业底座与小原插件（首次安装约需数十秒）…'],
+    ['verify', '正在核验安全配置与工作台组件…'],
+    ['provision', '正在连接企业认证服务并写入安全配置…'],
+    ['workspace', '正在启动本地工作台，马上就好…'],
+  ]);
+  window.__heluoSetSetupStage = (stage) => {
+    if (state !== 'initializing' || typeof stage !== 'string') return;
+    const text = SETUP_STAGE_DETAIL.get(stage);
+    if (typeof text === 'string') detail.textContent = text;
+  };
+
+  if (state === 'initializing') {
+    shimmer.hidden = false;
+    setupHint.textContent = '首次准备仅需一次，完成后会自动打开工作台，后续启动将更快。';
+    setupHint.hidden = false;
+    const slowTimer = setTimeout(() => {
+      setupHint.textContent = '首次装配组件较多，仍在正常进行中，请勿关闭窗口…';
+    }, 20_000);
+    slowTimer?.unref?.();
+  }
+
   if (state === 'finishing-setup') {
     progress.hidden = true;
     shimmer.hidden = false;
@@ -376,14 +416,14 @@
 
     const retrySummary = '请点「重试」。如果还是打不开，请把诊断信息发给管理员。';
     const setupProblem = waitingForIam
-      ? ['安装完成，等待企业网络', '连上公司网络或 VPN 后点「重试」。']
+      ? ['安装完成，等待企业网络', '连上公司网络或 VPN 后将自动检测并继续，也可随时点「重试」。']
       : new Map([
         ['IAM_DISCOVERY_FAILED', ['连不上公司的登录服务', retrySummary]],
         ['ASSETS_ARCHIVE_INVALID', ['没能保存安装文件', '请把诊断信息发给管理员，修好后再点「重试」。']],
         ['IAM_SECRET_DELIVERY_NOT_WRITABLE', ['没能完成安装设置', '请联系管理员检查安装文件的权限，处理后点「重试」。']],
         ['IAM_SECRET_DELIVERY_CHANGED', ['安装文件有变化', '请联系管理员核对安装文件，处理后点「重试」。']],
         ['FOUNDATION_TRANSACTION_LOCKED', ['小原 Work 正在安装或被占用', '请等待其他安装完成，或先关闭所有小原 Work 窗口后再点「重试」。']],
-        ['NETWORK_ZONE_UNDETERMINED', ['无法自动识别当前网络环境', '请选择你当前所在的网络环境以继续安装；若暂未联网，请先连接网络后点「重新自动检测」。']],
+        ['NETWORK_ZONE_UNDETERMINED', ['无法自动识别当前网络环境', '请选择你当前所在的网络环境以继续安装：日常办公电脑或办公 Wi-Fi 请选「我在办公网」，研发测试环境请选「我在开发测试网」；若暂未联网，请先连网后点「重新自动检测」。']],
         ['NETWORK_ZONE_RULES_INVALID', ['安装包网络规则校验失败', '请让管理员重新提供完整的安装包，再点「重试」。']],
       ]).get(installer || code);
     const packageProblem = [

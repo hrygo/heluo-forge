@@ -37,6 +37,7 @@ export function createLifecycleController({ electron, options, context, log, now
     // No workspace will start from here: a check under way is ended, unless the
     // first run is still waiting for it, and the boot's stages are told.
     if (context.firstRun.firstRunInstall === null) bridge.dropWorkspaceVerification();
+    bridge.stopIamWatch?.();
     const droppedToolchain = bridge.abortToolchainReconcile?.() ?? null;
     timing.tell(code);
     bridge.stopPeriodicUpdateCheck();
@@ -82,6 +83,7 @@ export function createLifecycleController({ electron, options, context, log, now
     // A profile check that no workspace start will read is ended now. The one a
     // first run is still waiting for is not: that run finishes with its answer.
     const droppedVerification = finishing === null ? bridge.dropWorkspaceVerification() : null;
+    bridge.stopIamWatch?.();
     const droppedToolchain = bridge.abortToolchainReconcile?.() ?? null;
     bridge.stopPeriodicUpdateCheck();
     bridge.endUpdateDownload();

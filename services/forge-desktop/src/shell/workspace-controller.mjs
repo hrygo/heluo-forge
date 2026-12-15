@@ -370,7 +370,10 @@ export function createWorkspaceController({ electron, options, context, log, now
         void bridge.stageDownloadedUpdate();
         return null;
       }
-      if (advanceStep) bridge.updateStatusStep(3);
+      if (advanceStep) {
+        bridge.updateStatusStep(3);
+        bridge.updateStatusStage?.('workspace');
+      }
       // The start that goes ahead takes the check made for it.
       check = context.workspace.workspaceVerify;
       context.workspace.workspaceVerify = null;

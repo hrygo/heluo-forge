@@ -927,7 +927,7 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
   // 桌面专用项不是命令行参数：CLI 登记、登录 PATH 判定、等待 IAM 的首启、延后登记与分步计时。
-  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions']);
+  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'progress']);
   const flags = CAPABILITIES.filter((capability) => !desktopOptions.has(capability));
   assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
   assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'network-zone']);
@@ -6321,4 +6321,22 @@ test('reconcileCliToolchain acquires foundation lock and refuses concurrent main
   const completed = await firstReconcile;
   assert.equal(completed.code, 0);
   assert.equal(existsSync(lockDir), false, 'foundation lock must be released after reconcileCliToolchain finishes');
+});
+
+test('runInit：onProgress 按安装阶段依次报告且回调异常不阻断安装', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const phases = [];
+  const originalInstaller = runInit;
+  fx.useInstaller((input) => originalInstaller({
+    ...input,
+    onProgress: (phase) => {
+      phases.push(phase);
+      if (phase === 'install') throw new Error('UI callback failure must be swallowed');
+    },
+  }));
+
+  const result = await fx.run(release);
+  assert.equal(result.code, 0, JSON.stringify(result.result));
+  assert.deepEqual(phases, ['host', 'network', 'install', 'verify', 'provision']);
 });

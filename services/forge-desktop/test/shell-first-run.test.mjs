@@ -1446,3 +1446,167 @@ test('deferred toolchain reconcile waits for in-flight deferred CLI repair and s
   assert.ok(idxRepairEnd !== -1 && idxToolchain > idxRepairEnd);
   assert.equal(events[idxToolchain].afterRepairEnded, true);
 });
+
+test('first-run forwards installer progress stages to status page before opening workspace', async (t) => {
+  const fx = world(t, {
+    loadInstaller: () => ({
+      CAPABILITIES: ['pnpm-from-host', 'progress'],
+      async runInit(input) {
+        input.onProgress('host');
+        input.onProgress('network');
+        input.onProgress('install');
+        input.onProgress('verify');
+        input.onProgress('provision');
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    }),
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  const probes = fx.windows[0].page.webContents.probes ?? [];
+  for (const stage of ['verify-assets', 'host', 'network', 'install', 'verify', 'provision', 'workspace']) {
+    assert.ok(probes.includes(`window.__heluoSetSetupStage?.("${stage}")`), `missing stage probe: ${stage}`);
+  }
+});
+
+test('waiting-iam polls probeIam with stepped backoff and auto-resumes when network recovers', async (t) => {
+  const markerPath = join(temp(t), 'first-run.json');
+  const diagnosticLog = join(temp(t), 'diagnostic.log');
+  const timers = [];
+  const cleared = new Set();
+  const fakeSetTimer = (fn, ms) => {
+    const id = { fn, ms, unref() {} };
+    timers.push(id);
+    return id;
+  };
+  const fakeClearTimer = (id) => {
+    cleared.add(id);
+  };
+  let discoveryReachable = false;
+  let probeCalls = 0;
+  let initCalls = 0;
+  const fx = world(t, {
+    profile: 'heluo-desktop',
+    markerPath,
+    diagnosticLog,
+    setTimer: fakeSetTimer,
+    clearTimer: fakeClearTimer,
+    iamWatchBackoffMs: [10, 20],
+    probeIam: async (url) => {
+      probeCalls += 1;
+      assert.equal(url, 'https://iam.corp.example/.well-known/openid-configuration');
+      return discoveryReachable ? { verdict: 'ok', target: url, checks: [] } : { verdict: 'tcp', target: url, checks: [] };
+    },
+    loadInstaller: () => ({
+      CAPABILITIES: ['pnpm-from-host', 'defer-iam-discovery'],
+      FOUNDATION_CONTRACT_VERSION: 1,
+      DEFAULT_HOST_VERSION: '0.2.2-rc.5',
+      async runInit() {
+        initCalls += 1;
+        return {
+          code: 0,
+          lines: [],
+          warnings: [],
+          result: {
+            ok: true,
+            profile: 'heluo-desktop',
+            status: initCalls === 1 ? 'installed' : 'already-installed',
+            artifact: { identity: 'confirmed' },
+            verified: { foundation: true, dumpConfig: true, profileAligned: true },
+            forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5' },
+            ...(discoveryReachable ? { clientSecret: 'provisioned' } : {
+              clientSecret: 'pending-discovery',
+              iamDiscovery: {
+                code: 'IAM_DISCOVERY_FAILED',
+                reason: 'init: 读取 IAM Discovery 失败（UND_ERR_SOCKET）：https://iam.corp.example/.well-known/openid-configuration',
+                next: '连接企业网络后重试。',
+              },
+            }),
+          },
+        };
+      },
+    }),
+  });
+
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true });
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].ms, 10);
+
+  // First tick: still unreachable -> no retry, no diagnosticLog spam, next delay 20ms.
+  await timers[0].fn();
+  assert.equal(probeCalls, 1);
+  assert.equal(initCalls, 1);
+  assert.equal(timers.length, 2);
+  assert.equal(timers[1].ms, 20);
+  assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /探针诊断/u);
+
+  // Second tick: network recovered -> auto-retries, completes setup, writes marker & loads workspace.
+  discoveryReachable = true;
+  await timers[1].fn();
+  await until(() => fx.processes.length === 1 && existsSync(markerPath), 'auto-retry after IAM recovery to open workspace');
+  assert.equal(probeCalls, 2);
+  assert.equal(initCalls, 2);
+  assert.ok(toldOf(fx, 'first-run.iam-recovered').length === 1);
+  assert.equal(fx.windows[0].page.webContents.loads.length, 1);
+});
+
+test('manual retry or quit cancels pending waiting-iam watch timer cleanly', async (t) => {
+  const markerPath = join(temp(t), 'first-run.json');
+  const timers = [];
+  const cleared = new Set();
+  const fakeSetTimer = (fn, ms) => {
+    const id = { fn, ms, unref() {} };
+    timers.push(id);
+    return id;
+  };
+  const fakeClearTimer = (id) => {
+    cleared.add(id);
+  };
+  let probeCalls = 0;
+  let pending = true;
+  const fx = world(t, {
+    profile: 'heluo-desktop',
+    markerPath,
+    setTimer: fakeSetTimer,
+    clearTimer: fakeClearTimer,
+    iamWatchBackoffMs: [10, 20],
+    probeIam: async () => {
+      probeCalls += 1;
+      return { verdict: 'tcp' };
+    },
+    loadInstaller: () => ({
+      CAPABILITIES: ['pnpm-from-host', 'defer-iam-discovery'],
+      FOUNDATION_CONTRACT_VERSION: 1,
+      DEFAULT_HOST_VERSION: '0.2.2-rc.5',
+      async runInit() {
+        return {
+          code: 0,
+          lines: [],
+          warnings: [],
+          result: {
+            ok: true,
+            profile: 'heluo-desktop',
+            status: 'installed',
+            artifact: { identity: 'confirmed' },
+            verified: { foundation: true, dumpConfig: true, profileAligned: true },
+            forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5' },
+            ...(pending ? {
+              clientSecret: 'pending-discovery',
+              iamDiscovery: {
+                code: 'IAM_DISCOVERY_FAILED',
+                reason: 'init: 读取 IAM Discovery 失败（UND_ERR_SOCKET）：https://iam.corp.example/.well-known/openid-configuration',
+              },
+            } : { clientSecret: 'provisioned' }),
+          },
+        };
+      },
+    }),
+  });
+
+  assert.equal((await fx.shell.outcome).code, 'IAM_DISCOVERY_PENDING');
+  assert.equal(timers.length, 1);
+  fx.trays[0].menu.find((item) => item.label === '重试企业配置').click();
+  await tick();
+  assert.equal(cleared.has(timers[0]), true, 'manual retry clears pending iam watch timer');
+  await timers[0].fn();
+  assert.equal(probeCalls, 0, 'cancelled watch tick must not fire stray probeIam');
+});

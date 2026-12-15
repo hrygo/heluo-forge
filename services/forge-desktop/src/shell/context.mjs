@@ -31,6 +31,7 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
       statusAction: null,
       statusLoad: null,
       statusStep: null,
+      statusDetail: null,
       // The query the status page was last loaded with, for a reload after its renderer ends.
       statusQuery: null,
       // The workspace address a crashed page was on, for a reload that keeps its route and token.
@@ -74,6 +75,9 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
       deferredToolchainReconcile: false,
       toolchainReconcile: null,
       toolchainReconcileAbort: null,
+      iamWatchTimer: null,
+      iamWatchInFlight: false,
+      iamWatchAttempt: 0,
     },
 
     // The first-run controller alone: the command-line tool's registration.

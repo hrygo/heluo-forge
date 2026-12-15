@@ -104,3 +104,46 @@ test('a status page shows a report only while its download is under way, within 
     assert.equal(other.elements.get('update-progress').hidden, true, `${state}/${updatePhase}`);
   }
 });
+
+test('initializing state shows active shimmer, hint, and safe closed setup stages', () => {
+  const init = renderStatus({ state: 'initializing', step: '1' });
+  assert.equal(init.elements.get('shimmer').hidden, false);
+  assert.equal(init.elements.get('setup-hint').hidden, false);
+  assert.match(init.elements.get('setup-hint').textContent, /首次准备仅需一次/u);
+
+  const expected = [
+    ['verify-assets', /校验安装包/u],
+    ['host', /本地运行环境/u],
+    ['network', /企业网络环境/u],
+    ['install', /装配企业底座与小原插件/u],
+    ['verify', /核验安全配置/u],
+    ['provision', /企业认证服务/u],
+    ['workspace', /启动本地工作台/u],
+  ];
+  for (const [stage, pattern] of expected) {
+    init.window.__heluoSetSetupStage(stage);
+    assert.match(init.elements.get('detail').textContent, pattern);
+  }
+  const stable = init.elements.get('detail').textContent;
+  for (const ignored of ['unknown-stage', null, 123, '<script>']) {
+    init.window.__heluoSetSetupStage(ignored);
+    assert.equal(init.elements.get('detail').textContent, stable);
+  }
+
+  const daily = renderStatus({ state: 'starting' });
+  daily.window.__heluoSetSetupStage('install');
+  assert.equal(daily.elements.get('setup-hint').hidden, true);
+});
+
+test('waiting-iam and NETWORK_ZONE_UNDETERMINED present plain-language recovery guidance', () => {
+  const waiting = renderStatus({ state: 'waiting-iam', action: 'retry-setup', code: 'IAM_DISCOVERY_FAILED', diagnose: '1' });
+  assert.equal(waiting.elements.get('shimmer').hidden, true);
+  assert.equal(waiting.elements.get('title').textContent, '安装完成，等待企业网络');
+  assert.match(waiting.elements.get('detail').textContent, /自动检测并继续/u);
+  assert.equal(waiting.elements.get('retry-btn').hidden, false);
+
+  const net = renderStatus({ state: 'failed', action: 'select-network-zone', installer: 'NETWORK_ZONE_UNDETERMINED' });
+  assert.equal(net.elements.get('zone-office-btn').hidden, false);
+  assert.equal(net.elements.get('zone-dev-btn').hidden, false);
+  assert.match(net.elements.get('detail').textContent, /办公 Wi-Fi 请选「我在办公网」.*研发测试环境请选「我在开发测试网」/u);
+});

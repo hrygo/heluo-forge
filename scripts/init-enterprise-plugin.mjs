@@ -171,7 +171,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile heluo-desktop --dsh <path>',
@@ -4587,6 +4587,14 @@ export async function runInit(input = {}) {
     }
   };
   const soFar = () => (steps === null ? {} : { timings: { ...steps.spent } });
+  const reportProgress = (phase) => {
+    if (typeof input.onProgress !== 'function') return;
+    try {
+      input.onProgress(phase);
+    } catch {
+      // Progress callbacks are best-effort UI hints and never abort setup.
+    }
+  };
   try {
     if (scriptExec !== undefined && typeof scriptExec !== 'function') {
       throw new InitError(
@@ -4715,6 +4723,7 @@ export async function runInit(input = {}) {
     }
 
     if (!options.dryRun && foundation !== null) {
+      reportProgress('host');
       await verifyFoundationHost(cli, launch, env, foundation);
       mark('host');
     }
@@ -4922,17 +4931,21 @@ export async function runInit(input = {}) {
     if (foundation !== null && engineeringPlan === null && profile.manifest.dsh?.profile?.bundles?.includes(ENGINEERING_PACKAGE)) {
       verifiedPackages.push(ENGINEERING_PACKAGE);
     }
-    const verify = (selected = standalone) => verifyInstall({
-      exec: cli, launch, profile, lines, packages: verifiedPackages, foundation, version: release.version, standalone: selected,
-      ...(foundation === null ? {} : { env }),
-      ...(runtimePatch === undefined ? {} : { runtimePatch }),
-    });
+    const verify = (selected = standalone) => {
+      if (!options.dryRun) reportProgress('verify');
+      return verifyInstall({
+        exec: cli, launch, profile, lines, packages: verifiedPackages, foundation, version: release.version, standalone: selected,
+        ...(foundation === null ? {} : { env }),
+        ...(runtimePatch === undefined ? {} : { runtimePatch }),
+      });
+    };
     const completeXiaoyuan = () => completeDesktopXiaoyuan({
       profile, plan: xiaoyuanPlan, exec: cli, launch, env, lines, warnings,
       verify: () => verify([...standalone, XIAOYUAN_PACKAGE]),
     });
     const mayWaitForIam = input.deferIamDiscovery === true && foundation !== null;
     const provision = async (onCredentialWrite) => {
+      if (!options.dryRun) reportProgress('provision');
       try {
         return await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl, onCredentialWrite, retainSecretSource, issuer: discovery });
       } catch (error) {
@@ -5067,16 +5080,19 @@ export async function runInit(input = {}) {
       ? null
       : (options.dryRun
         ? await planNetworkZone({ profileDir: profile.dir, packageRoot: dirname(release.dir), fetchImpl, networkZone: options.networkZone, enterpriseConfig }).catch(() => ({ reason: 'failed' }))
-        : await resolveNetworkZone({
-          profileDir: profile.dir,
-          packageRoot: dirname(release.dir),
-          fetchImpl,
-          networkZone: options.networkZone,
-          dryRun: false,
-          promptNetworkZone: input.promptNetworkZone,
-          enterpriseConfig,
-          prefetchedPlan: networkPlanPromise,
-        }));
+        : await (async () => {
+          reportProgress('network');
+          return resolveNetworkZone({
+            profileDir: profile.dir,
+            packageRoot: dirname(release.dir),
+            fetchImpl,
+            networkZone: options.networkZone,
+            dryRun: false,
+            promptNetworkZone: input.promptNetworkZone,
+            enterpriseConfig,
+            prefetchedPlan: networkPlanPromise,
+          });
+        })());
     // 统一配置文件与区域记录一样，只在安装成功的路径上落进 profile。
     const networkZone = async (dryRun = false) => {
       const network = await settleNetworkZone(resolvedNetworkPlan, { profileDir: profile.dir, dryRun, lines, warnings });
@@ -5121,6 +5137,7 @@ export async function runInit(input = {}) {
         }
       }
       if (foundation !== null && extensionWrites.length > 0) {
+        reportProgress('install');
         const extResult = await runStep(cli, launch, ['plugin', '--profile', profile.name, 'add', ...extensionWrites.map((ext) => ext.path), '--offline', '--ignore-scripts'], INSTALL_TIMEOUT_MS, 'INSTALL_FAILED', { env });
         if (extResult.code !== 0) {
           throw new InitError('INSTALL_FAILED', `init: 附带扩展安装失败（退出码 ${extResult.code}）`, '停止目标 DSH，并检查宿主包管理日志后重试。');
@@ -5315,6 +5332,7 @@ export async function runInit(input = {}) {
         }
       }
       prefetchDiscovery();
+      reportProgress('install');
       const installed = await installFoundation({
         activePlans, recovery, extensionWrites, xiaoyuanPlan, standalone, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
         verify: timed('verify', verify), readDump, oldDump: rollbackDump, provision: timed('provision', provision), foundation, lines,

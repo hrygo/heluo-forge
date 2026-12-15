@@ -400,7 +400,7 @@ test('等待 IAM 时状态页显示安装完成，并提供重试和连通性诊
     state: 'waiting-iam', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED', diagnose: '1', tray: '0',
   });
   assert.equal(elements.get('title').textContent, '安装完成，等待企业网络');
-  assert.equal(elements.get('detail').textContent, '连上公司网络或 VPN 后点「重试」。');
+  assert.equal(elements.get('detail').textContent, '连上公司网络或 VPN 后将自动检测并继续，也可随时点「重试」。');
   assert.equal(elements.get('retry-btn').textContent, '重试');
   assert.equal(clicks.has('retry-btn'), true);
   assert.equal(elements.get('tray-hint').hidden, true);
