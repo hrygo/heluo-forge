@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "EGM 评审与设计技能集",
-    "description": "随小原 Work 交付完整 Elephant-Goldfish Model（EGM）9 项技能及独立评审规则，开箱可用。",
+    "description": "基于大象-金鱼模型（EGM）：携上下文协作设计，以零上下文独立视角评审文档与方案，随小原 Work 开箱可用。",
     "detail": "docs/DETAIL.zh.md"
   }
 }
