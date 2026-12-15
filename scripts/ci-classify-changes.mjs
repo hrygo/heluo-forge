@@ -136,6 +136,7 @@ const WINDOWS_GIT_INPUTS = new Set([
 
 const NON_PLATFORM_ASSET_PREFIXES = [
   '.agents/skills/',
+  'changelog.d/',
   'deploy/',
 ];
 

@@ -67,6 +67,14 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - name: Enforce changelog fragment policy on PRs
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: node scripts/changelog.mjs check-pr --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$PR_LABELS" --branch "$HEAD_REF"
       - name: Classify changed paths
         id: classify
         if: github.event_name == 'pull_request'
@@ -129,6 +137,7 @@ jobs:
           node --run check:docs
           node --run check:repo
           node --run check:version
+          node --run check:changelog
           node scripts/check-skills.mjs
           node --test tests/register-consistency.test.mjs
 
