@@ -418,3 +418,75 @@ test('profileStore: 评审基线的无版本六键库迁移后值保留、claims
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1, '迁移完成后补上版本戳');
   db.close();
 });
+
+// ---------------------------------------------------------------------------
+// SQLITE_BUSY/LOCKED 锁竞争（评审 P1）：deadline 内重试拿到锁，超时如实抛错
+// ---------------------------------------------------------------------------
+
+/** 在第二个连接上持有一把写锁 holdMs 毫秒后自动提交并释放，模拟跨进程写入者。 */
+const holdWriteLock = async (path, holdMs) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const holder = new DatabaseSync(path, { timeout: 0 });
+  holder.exec('BEGIN IMMEDIATE');
+  await new Promise((resolve) => setTimeout(resolve, holdMs));
+  holder.exec('COMMIT');
+  holder.close();
+};
+
+test('profileStore: 短暂写锁在 deadline 内重试成功，不直接抛 BUSY', async (t) => {
+  const profileStore = store(t);
+  await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile, now: 1 });
+  // 先拿到锁再触发写入：锁只持 50ms，重试窗口 250ms，save 应等到锁释放后落盘。
+  const release = holdWriteLock(profileStore.path, 50);
+  await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile, now: 2 });
+  await release;
+  const stored = await profileStore.load({ issuer: ISSUER, subject: SUBJECT });
+  assert.equal(stored.updatedAt, 2, '重试后的写入应生效');
+});
+
+test('profileStore: 长期写锁超时后如实抛 SQLITE_BUSY，不静默降级', async (t) => {
+  const profileStore = store(t);
+  await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile, now: 1 });
+  // 锁持 400ms > 250ms deadline：save 必须超时失败，而不是无限等或静默跳过。
+  const release = holdWriteLock(profileStore.path, 400);
+  await assert.rejects(
+    () => profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile, now: 2 }),
+    (cause) => (cause.errcode & 0xff) === 5,
+    'SQLITE_BUSY',
+  );
+  await release;
+  // 超时的失败不留下半条数据，原值仍在。
+  const stored = await profileStore.load({ issuer: ISSUER, subject: SUBJECT });
+  assert.equal(stored.updatedAt, 1);
+});
+
+// ---------------------------------------------------------------------------
+// 带当前版本戳但列布局不符（评审 P2）：与未知版本同罪，拒绝改写
+// ---------------------------------------------------------------------------
+
+test('profileStore: version=1 但列布局不符的库拒绝读写，不改文件', async (t) => {
+  const profileStore = store(t);
+  await rawDb(profileStore.path, (db) => {
+    // 版本戳是当前的，列集合却不是：可能被别的工具动过，也可能是半截迁移。
+    db.exec(`CREATE TABLE iam_profile (
+      issuer TEXT NOT NULL, subject TEXT NOT NULL,
+      "workNo" TEXT, "name" TEXT, "email" TEXT, "oaAccount" TEXT,
+      "department" TEXT, claims_json TEXT, "future_field" TEXT,
+      updated_at INTEGER NOT NULL, PRIMARY KEY (issuer, subject)
+    )`);
+    db.prepare(`INSERT INTO iam_profile (issuer, subject, "workNo", claims_json, "future_field", updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(ISSUER, SUBJECT, 'A0001', '{}', '不该被删的值', 7);
+    db.exec('PRAGMA user_version = 1');
+  });
+  const bytes = await fileBytes(profileStore.path);
+
+  for (const call of [
+    () => profileStore.load({ issuer: ISSUER, subject: SUBJECT }),
+    () => profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile, now: 8 }),
+    () => profileStore.clear({ issuer: ISSUER, subject: SUBJECT }),
+  ]) {
+    await assert.rejects(call, (cause) => cause instanceof ProfileStoreVersionError
+      && cause.code === 'IAM_PROFILE_STORE_VERSION');
+  }
+  assert.deepEqual(await fileBytes(profileStore.path), bytes, '拒绝时文件字节不变');
+});

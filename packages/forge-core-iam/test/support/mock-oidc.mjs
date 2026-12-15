@@ -46,7 +46,13 @@ export async function startMockOidc({
   userInfoInDiscovery = true,
 } = {}) {
   // Mutable at runtime so a test can flip a fault between two worker runs.
-  const control = { refreshDelayMs, dropRefreshResponse, revokeAccessMode: 'ok', revokeAccessDelayMs: 0, userInfoMode: 'ok' };
+  // `subject`/`userInfoClaims` let a test sign in a second account through the
+  // real service layer: the next authorization-code exchange mints tokens for
+  // that subject with those claims, while earlier tokens keep their identity.
+  const control = {
+    refreshDelayMs, dropRefreshResponse, revokeAccessMode: 'ok', revokeAccessDelayMs: 0, userInfoMode: 'ok',
+    subject: null, userInfoClaims: null,
+  };
   let lastUserInfo = null;
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'test-key-1', use: 'sig', alg: 'RS256' };
@@ -97,7 +103,8 @@ export async function startMockOidc({
         const { subject } = accessTokens.get(token);
         // An explicit claim set lets a test pin the exact IAM contract it asserts
         // against without disturbing the default shape other suites rely on.
-        if (userInfoClaims) return json(res, 200, { sub: subject, ...userInfoClaims });
+        const claims = control.userInfoClaims ?? userInfoClaims;
+        if (claims) return json(res, 200, { sub: subject, ...claims });
         return json(res, 200, {
           sub: subject, work_no: '10001234', pinyin: 'Zhang San', mail: ['zhangsan', 'example.com'].join('@'),
           employeeNumber: '10001234', name: 'Zhang San', email: ['zhangsan', 'example.com'].join('@'),
@@ -145,25 +152,28 @@ export async function startMockOidc({
             return json(res, 400, { error: 'invalid_grant' });
           }
           codes.delete(form.get('code'));
+          const activeSubject = control.subject ?? subject;
           const access = `access-${++accessCounter}`;
           const refresh = `refresh-${randomUUID()}`;
-          refreshTokens.set(refresh, { subject });
-          accessTokens.set(access, { subject });
+          refreshTokens.set(refresh, { subject: activeSubject });
+          accessTokens.set(access, { subject: activeSubject });
           return json(res, 200, {
             access_token: access,
             token_type: 'Bearer',
             expires_in: accessTtl,
             refresh_token: refresh,
             scope: 'openid profile offline_access',
-            id_token: signIdToken({ nonce: entry.nonce, subject }),
+            id_token: signIdToken({ nonce: entry.nonce, subject: activeSubject }),
           });
         }
         if (grantType === 'refresh_token') {
           const old = form.get('refresh_token');
           if (!old || !refreshTokens.has(old) || revoked.has(old)) return json(res, 400, { error: 'invalid_grant' });
+          // 刷新沿用原令牌的归属账号，不回落到 mock 的启动 subject。
+          const owner = refreshTokens.get(old);
           refreshTokens.delete(old);
           const refresh = `refresh-${randomUUID()}`;
-          refreshTokens.set(refresh, { subject });
+          refreshTokens.set(refresh, owner);
           counts.refresh += 1;
           if (control.refreshDelayMs > 0) await new Promise((r) => setTimeout(r, control.refreshDelayMs));
           if (control.dropRefreshResponse) {
@@ -176,7 +186,7 @@ export async function startMockOidc({
             expires_in: accessTtl,
             refresh_token: refresh,
             scope: 'openid profile offline_access',
-            id_token: signIdToken({ subject }),
+            id_token: signIdToken({ subject: owner.subject }),
           });
         }
         return json(res, 400, { error: 'unsupported_grant_type' });

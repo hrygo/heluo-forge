@@ -72,8 +72,10 @@ test('展开态主标题优先展示姓名，副标题展示工号与部门名�
   assert.match(text, /A0001 · 审计部/);
   // 部门路径是多级机构串联，只进明细区，不撑进副标题。
   assert.doesNotMatch(panel.text(launcherButton(panel.render())), /示例集团/);
-  // principal 仍在视图里，但有姓名时不再当作主标题。
-  assert.doesNotMatch(text, /^E90210$/);
+  // 主标题就是姓名本身：principal 只作逐级回退，有姓名时不得顶替主标题。
+  const titleNode = find(panel.render(), (node) => node.props?.className === 'fiam-launcher-title');
+  assert.ok(titleNode, '展开态应有主标题节点');
+  assert.equal(panel.text(titleNode), '张三');
 });
 
 test('没有姓名时按「姓名 → 工号 → principal」逐级回退', async (t) => {
@@ -186,13 +188,15 @@ test('排障诊断快照不含任何画像字段', async () => {
 
 test('长文本走省略排版且不撑破布局', async (t) => {
   const longPath = `${'示例集团/'.repeat(40)}审计部`;
-  const panel = await launcher(t, baseView({ identity: { name: '张三', department: '审计部', departmentPath: longPath } }));
+  const panel = await launcher(t, baseView({ identity: { name: '张三', workNo: 'A0001', department: '审计部', departmentPath: longPath } }));
   const tree = panel.render();
   const title = find(tree, (node) => node.props?.className === 'fiam-launcher-title');
   assert.ok(title, '展开态标题应带 title 属性以便悬停看全名');
-  // 摘要过长时以 title 兜底完整内容，CSS 负责省略号。
+  // 摘要过长时以 title 兜底完整内容，CSS 负责省略号：title 与渲染文本一致。
   const subtitle = find(tree, (node) => node.props?.className === 'fiam-launcher-subtitle');
   assert.ok(subtitle);
+  assert.equal(subtitle.props.title, panel.text(subtitle), '副标题应以 title 兜底完整摘要');
+  assert.match(subtitle.props.title, /A0001 · 审计部/);
   // 部门路径只在明细区，且整条以 title 兜底，悬停可看全路径。
   const value = find(identitySection(openMenuTree(panel)), (node) => node.props?.className === 'fiam-launcher-identity-value'
     && node.props?.title === longPath);
