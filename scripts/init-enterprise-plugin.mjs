@@ -4445,6 +4445,15 @@ function readEmployeeManifestExtensionZones(packageRoot) {
 }
 
 /**
+ * 一个随包扩展在这次安装里适不适用：清单没有为它声明区域，或者声明的区域包含当前判定的网络。
+ * 区域未判定时，声明了区域的扩展一律不适用。
+ */
+function extensionAppliesToZone(name, plan, packageRoot, declared = readEmployeeManifestExtensionZones(packageRoot)) {
+  const zones = declared.get(name);
+  return zones === undefined || zones === null || (typeof plan?.zone === 'string' && Array.isArray(zones) && zones.includes(plan.zone));
+}
+
+/**
  * 区域确定后、扩展写入前按声明裁剪（issue #776）：未声明的扩展双网通用；声明了区域
  * 而当前区域未判定或不在声明内时不装入。员工包本就同时分发两网的扩展，不适用直接
  * 不装入，不额外提示；终端装完不换网络，适用性在安装期一次裁定。
@@ -4453,12 +4462,7 @@ function cutExtensionsByNetworkZone(extensions, plan, packageRoot) {
   if (extensions.length === 0) return extensions;
   const declared = readEmployeeManifestExtensionZones(packageRoot);
   if (declared.size === 0) return extensions;
-  const zone = typeof plan?.zone === 'string' ? plan.zone : null;
-  return extensions.filter((ext) => {
-    const zones = declared.get(ext.manifest.name);
-    if (zones === undefined || zones === null) return true;
-    return zone !== null && Array.isArray(zones) && zones.includes(zone);
-  });
+  return extensions.filter((ext) => extensionAppliesToZone(ext.manifest.name, plan, packageRoot, declared));
 }
 
 /**
@@ -4946,8 +4950,31 @@ export async function runInit(input = {}) {
       || readInstallRecord(profile)?.forgeEnterprise !== undefined)) {
       throw new InitError('FOUNDATION_CONTRACT_UNVERIFIED', 'init: 旧交付不能覆盖已经采用底座契约的 profile', '使用同一批受支持的宿主、企业底座和研发套件。');
     }
+    // 环境判定必须在任何插件安装动作之前完成（issue #776）；dry-run 只读演练不阻断。
+    // 判定先于下面每一个计划：小原与其它扩展一样按清单声明的区域裁剪，计划要看到最终的区域（issue #993）。
+    const resolvedNetworkPlan = foundation === null
+      ? null
+      : (options.dryRun
+        ? await planNetworkZone({ profileDir: profile.dir, packageRoot: dirname(release.dir), fetchImpl, networkZone: options.networkZone, enterpriseConfig }).catch(() => ({ reason: 'failed' }))
+        : await (async () => {
+          reportProgress('network');
+          return resolveNetworkZone({
+            profileDir: profile.dir,
+            packageRoot: dirname(release.dir),
+            fetchImpl,
+            networkZone: options.networkZone,
+            dryRun: false,
+            promptNetworkZone: input.promptNetworkZone,
+            enterpriseConfig,
+            prefetchedPlan: networkPlanPromise,
+          });
+        })());
+    // 小原随包走自己的装配，但适用与否是同一条规则：清单为它声明了区域，而当前区域未判定或不在其中时，
+    // 这次交付按包里没有小原处理。此前已经装好的小原不动，与其它扩展一致。
+    const xiaoyuanDelivery = input.desktopXiaoyuan !== undefined && foundation !== null
+      && !extensionAppliesToZone(XIAOYUAN_PACKAGE, resolvedNetworkPlan, dirname(release.dir)) ? null : input.desktopXiaoyuan;
     const xiaoyuanPlan = foundation !== null && input.desktopXiaoyuan !== undefined
-      ? planDesktopXiaoyuan(profile, input.desktopXiaoyuan, desktopArchiveDigest, release.version)
+      ? planDesktopXiaoyuan(profile, xiaoyuanDelivery, desktopArchiveDigest, release.version)
       : null;
     const incomingExtensions = foundation === null ? new Map() : readIncomingExtensions(input.extensions, release.version);
     const retiredStandalone = [];
@@ -5132,24 +5159,6 @@ export async function runInit(input = {}) {
       engineering: { entry: { name: ENGINEERING_PACKAGE, version: engineering.version }, status: 'dry-run' },
     });
 
-    // 环境判定必须在任何插件安装动作之前完成（issue #776）；dry-run 只读演练不阻断。
-    const resolvedNetworkPlan = foundation === null
-      ? null
-      : (options.dryRun
-        ? await planNetworkZone({ profileDir: profile.dir, packageRoot: dirname(release.dir), fetchImpl, networkZone: options.networkZone, enterpriseConfig }).catch(() => ({ reason: 'failed' }))
-        : await (async () => {
-          reportProgress('network');
-          return resolveNetworkZone({
-            profileDir: profile.dir,
-            packageRoot: dirname(release.dir),
-            fetchImpl,
-            networkZone: options.networkZone,
-            dryRun: false,
-            promptNetworkZone: input.promptNetworkZone,
-            enterpriseConfig,
-            prefetchedPlan: networkPlanPromise,
-          });
-        })());
     // 统一配置文件与区域记录一样，只在安装成功的路径上落进 profile。
     const networkZone = async (dryRun = false) => {
       const network = await settleNetworkZone(resolvedNetworkPlan, { profileDir: profile.dir, dryRun, lines, warnings });

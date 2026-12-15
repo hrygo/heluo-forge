@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Heluo Forge 发布配置文档",
-  "description": "GitHub `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG` 的取值，这里只有名称与说明，没有取值。\n\n分 `common` 与 `plugin` 两部分，一个命名空间一段，每个键一个字符串，写在 `required` 里的键必填；可选键不写即未配置，空白字符串与未写相同。\n\n由 `node scripts/env-contract.mjs schema` 从声明 `services/forge-desktop/enterprise-config.mjs` 生成，不手改：改声明，再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json`。\n\n要填写的骨架由 `node scripts/env-contract.mjs template` 给出。这里只有形状与说明：取值是否被接受由 `node scripts/env-contract.mjs validate <文件>` 按出包自己的规则判定，取决于别的键的规则也只在那里，如 `common.build.desktopExtensions` 列出 `xiaoyuan` 时小原的九个键必须齐全。\n\n密钥只写在所属分组的 `secrets` 里，排在各分组的最后：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。",
+  "description": "GitHub `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG` 的取值，这里只有名称与说明，没有取值。\n\n分 `common` 与 `plugin` 两部分，一个命名空间一段，每个键一个字符串，写在 `required` 里的键必填；可选键不写即未配置，空白字符串与未写相同。\n\n由 `node scripts/env-contract.mjs schema` 从声明 `services/forge-desktop/enterprise-config.mjs` 生成，不手改：改声明，再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json`。\n\n要填写的骨架由 `node scripts/env-contract.mjs template` 给出。这里只有形状与说明：取值是否被接受由 `node scripts/env-contract.mjs validate <文件>` 按出包自己的规则判定，取决于别的键的规则也只在那里，如 `common.build.desktopExtensions` 列出 `xiaoyuan` 时小原的键必须齐全，几个键看 `common.build.extensionZones.xiaoyuan`。\n\n密钥只写在所属分组的 `secrets` 里，排在各分组的最后：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。",
   "type": "object",
   "properties": {
     "$schema": {
@@ -110,11 +110,15 @@
         },
         "desktopExtensions": {
           "type": "string",
-          "description": "随员工包交付的扩展，逗号分隔的角色列表，可填的角色以 report 末尾的登记表为准：engineering、xiaoyuan、skills-manager、experts；不填时员工包只带企业底座。列了 engineering 时研发套件随包；列了 xiaoyuan 时它的九个键必须齐全"
+          "description": "随员工包交付的扩展，逗号分隔的角色列表，可填的角色以 report 末尾的登记表为准：engineering、xiaoyuan、skills-manager、experts；不填时员工包只带企业底座。列了 engineering 时研发套件随包；列了 xiaoyuan 时它的键必须齐全，几个键看 extensionZones.xiaoyuan：不填即两个网络、九个键都必填，限了网络则只有那些网络的键必填"
         },
         "extensionZones": {
           "type": "object",
           "properties": {
+            "xiaoyuan": {
+              "type": "string",
+              "description": "xiaoyuan 只适用的网络：dev、office 或两者，逗号分隔，不填即双网通用；只在 common.build.desktopExtensions 列有 xiaoyuan 时有效"
+            },
             "skills-manager": {
               "type": "string",
               "description": "skills-manager 只适用的网络：dev、office 或两者，逗号分隔，不填即双网通用；只在 common.build.desktopExtensions 列有 skills-manager 时有效"
@@ -297,7 +301,7 @@
               "properties": {
                 "pulsarToken": {
                   "type": "string",
-                  "description": "小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan 时必填"
+                  "description": "小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan、且 extensionZones.xiaoyuan 含 dev 或不填时必填，限在办公网时不能填"
                 }
               },
               "additionalProperties": false
@@ -326,7 +330,7 @@
               "properties": {
                 "pulsarToken": {
                   "type": "string",
-                  "description": "小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan 时必填"
+                  "description": "小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan、且 extensionZones.xiaoyuan 含 office 或不填时必填，限在开发测试网时不能填"
                 }
               },
               "additionalProperties": false

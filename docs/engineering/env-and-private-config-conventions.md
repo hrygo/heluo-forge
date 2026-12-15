@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V0.21 |
+| 版本 | V0.22 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -25,7 +25,7 @@
 本文规定发布配置的取值如何保存、如何声明、如何进入员工包、扩展包如何消费，以及保证它们不被绕过的检查。适用于 `release-bundle` 工作流、制包脚本和接收私有输入的扩展包。
 
 - 仓库只放声明。取值只在 GitHub 的 `release-bundle` 环境里：没有发布机，仓库里也没有取值。
-- 环境里只有一个配置 Secret：`HELUO_RELEASE_CONFIG`。它的取值是一份 JSON 文档（下称发布配置文档），分 `common` 与 `plugin` 两部分：不属于任何插件的取值在 `common`，插件自己的取值在 `plugin`，一个插件一段，段里用它自己配置里的字段名，每个取值是一个字符串。取值随网络变化的键写在网络的名称 `dev` 或 `office` 之下，两个网络的取值都随包交付。不设配置 Variable，也不逐键保存 Secret。
+- 环境里只有一个配置 Secret：`HELUO_RELEASE_CONFIG`。它的取值是一份 JSON 文档（下称发布配置文档），分 `common` 与 `plugin` 两部分：不属于任何插件的取值在 `common`，插件自己的取值在 `plugin`，一个插件一段，段里用它自己配置里的字段名，每个取值是一个字符串。取值随网络变化的键写在网络的名称 `dev` 或 `office` 之下；扩展没有限定网络时，两个网络的取值都随包交付。不设配置 Variable，也不逐键保存 Secret。
 - 一个键只有一个名字：它在发布配置文档里的路径，如 `plugin.iam.clientId`。声明、文档、本地演练的文件、读取方、报错与清单都只认这个路径；除承载整份文档的 `HELUO_RELEASE_CONFIG` 外，没有 `HELUO_` 键名，也没有逐键的环境变量。
 - 声明只有一个文件。一个键对应一个标量、一处声明；取值落在它路径所指的配置字段上。除企业底座外，随员工包交付的插件都是桌面扩展，登记在同一个文件里；哪些随包、适用哪个网络，是文档 `common.build` 段里的键。
 - 扩展只走一条通道。每个桌面扩展由员工包作业构建一次，随员工包交付，不单独发布；终端资产只有企业底座。
@@ -46,7 +46,7 @@
 | 段 | 发布配置文档里属于一个命名空间的那一部分，在 `common` 或 `plugin` 之下。段名缺省同命名空间名，可以由声明改写，如两个网络区域入口所在的段叫 `networkZones` |
 | 路径 | 一个键在文档里的位置：部分、段名加它在段里的路径，如 `plugin.xiaoyuan.dev.apiBaseUrl`。键在段里的路径就是它所填字段的路径，落在别处时由声明的 `field` 写明。声明、文档、本地演练的文件、拒绝、步骤摘要与骨架都以它点名 |
 | `secrets` 分组 | 段或段内分组里名为 `secrets` 的对象，只放密钥，排在所在分组的最后。属于某个网络的密钥放在那个网络的分组里，属于插件整体的放在段里。取插件的段时整个去掉，密钥随密钥清单交付 |
-| 随网络变化的键 | 取值随终端所在网络不同的键。在所属段里写在网络名 `dev` 或 `office` 之下，每个网络一套；两个网络的取值都随包交付，插件运行时按安装器判定的网络选用。文档里没有表示当前网络的键 |
+| 随网络变化的键 | 取值随终端所在网络不同的键。在所属段里写在网络名 `dev` 或 `office` 之下，每个网络一套。扩展没有限定网络时，两个网络的取值都随包交付，插件运行时按安装器判定的网络选用；限定了网络，只交付那些网络的取值。文档里没有表示当前网络的键 |
 | 暂存步骤 | 员工包作业里读取 Secret、校验文档并写成文件的步骤，命令是 `node scripts/env-contract.mjs stage` |
 | 本机配置文件 | 每行一条 `路径=取值` 的文件，不是取值入口；只供本地演练使用，见 §5.3 |
 | JSON Schema | 发布配置文档的形状与每个键的说明，由声明生成并入库的 `docs/contracts/release-config.schema.json`。编辑器据它补全键名、标出不合形状的写法；它不判定取值 |
@@ -118,7 +118,7 @@
 | IAM 密钥文件 | `plugin.iam.secrets.clientSecretFile` | 1 | 密钥 | 否 | 与 `plugin.iam.secrets.clientSecret` 相同；只能经本机文件给出，退役见 issue #901 |
 | 桌面更新 | `common.desktop.` 加 `feedUrl`、`channel`、`publicKey`、`allowInsecureHttp` | 4 | 私有配置 | 是 | 统一配置文件的 `config.desktop.update` |
 | 网络区域 | `common.networkZones.dev`、`common.networkZones.office` | 2 | 私有配置 | 是 | 统一配置文件的 `install.networkZones` |
-| 桌面扩展 | `common.build.desktopExtensions`，以及每个可以限定网络的扩展一个 `common.build.extensionZones.<角色>`，现在是 `common.build.extensionZones.skills-manager` 与 `common.build.extensionZones.experts` | 3 | 私有配置 | 是 | 员工包清单 `packages` 里的行：角色与可选的 `networkZones`；不进任何配置文件 |
+| 桌面扩展 | `common.build.desktopExtensions`，以及每个可以限定网络的扩展一个 `common.build.extensionZones.<角色>`，现在是 `common.build.extensionZones.xiaoyuan`、`common.build.extensionZones.skills-manager` 与 `common.build.extensionZones.experts` | 3 | 私有配置 | 是 | 员工包清单 `packages` 里的行：角色与可选的 `networkZones`；不进任何配置文件 |
 | Gitee | `plugin.gitee.` 加 `cliPath`、`host`、`timeoutMs`、`authEnv`、`persistentToken` | 5 | 私有配置 | 否 | 历史组合包的 `heluo-gitee` 补丁行；不进员工包 |
 | Nacos | `plugin.nacos.` 加 `serverUrl`、`namespaceId`、`username`、`timeoutMs`、`password` | 5 | 私有配置 4，密钥 1 | 否 | 技能管理器独立包的补丁行或包内文件；不进员工包 |
 | 小原 | `plugin.xiaoyuan.` 加 `dev.`、`office.` 各接 `apiBaseUrl`、`brokerUrl`、`pulsarNamespace`、`secrets.pulsarToken`，以及 `botName` | 9 | 私有配置 7，密钥 2 | 是 | 统一配置文件的 `config.xiaoyuan`；两个令牌走员工包的密钥清单 |
@@ -137,11 +137,11 @@
 
 小原是桌面扩展的一个角色。扩展列表 `common.build.desktopExtensions` 列出 `xiaoyuan` 时员工包带小原插件，它的 9 个键必须齐全，两个令牌在内；没有列出时这 9 个键一个也不能写。连接信息随统一配置文件、令牌随密钥清单进员工包，插件只在 Windows x64 的桌面载荷里保留。用哪个环境不是键：插件按安装器判定的网络区域在两个环境里选用一个。文档里的两个网络叫 `dev` 与 `office`，与网络判定入口、扩展的区域键是同一组名称；小原的配置里也叫这个名字，它的段去掉各分组里的 `secrets` 后原样是统一配置文件的 `config.xiaoyuan`（§5.4）。
 
-随网络变化的取值只有小原这一组，规则对每个插件相同：插件把自己的取值按网络分成 `dev`、`office` 两组，文档的段里就是这两组，名字与插件配置里的相同；两个网络的取值都随包交付，因为出包时不知道包会装到哪个网络；插件在运行时按安装器判定的网络选用。不拆成按网络的两份文档：那样两个网络共用的取值要写两遍，出包也要跑两次。
+随网络变化的取值只有小原这一组，规则对每个插件相同：插件把自己的取值按网络分成 `dev`、`office` 两组，文档的段里就是这两组，名字与插件配置里的相同。扩展没有限定网络时，两个网络的取值都随包交付，因为出包时不知道包会装到哪个网络；插件在运行时按安装器判定的网络选用。管理员用扩展的区域键限定了网络，就只交付那些网络的取值，别的网络的键不能写（§5）。不拆成按网络的两份文档：那样两个网络共用的取值要写两遍，出包也要跑两次。
 
 密钥只写在所属分组的 `secrets` 里，别处不写：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`，与那个网络的连接信息放在一起；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。`secrets` 只放密钥，不是密钥的键写进去，声明加载即失败；每个分组里 `secrets` 排在最后。引用名不另行声明，由路径得出：去掉 `secrets` 是密钥在密钥清单里的名字（`xiaoyuan.office.pulsarToken`），`<命名空间>_<名字>` 转成小写下划线是凭据引用（`xiaoyuan_office_pulsar_token`）。只有插件自己的配置用一个字段给出引用名时例外，即 IAM 的 `clientSecretRef`，那时声明用 `refField` 指出那个字段。
 
-除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里：研发套件（`engineering`）、小原（`xiaoyuan`）、技能管理器（`skills-manager`）与专家（`experts`）。`common.build.desktopExtensions` 是逗号分隔的角色列表，取值只能取自登记表，不写时员工包只带企业底座。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。技能管理器与专家可以限定网络，各有一个区域键 `common.build.extensionZones.<角色>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的角色有意义。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
+除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里：研发套件（`engineering`）、小原（`xiaoyuan`）、技能管理器（`skills-manager`）与专家（`experts`）。`common.build.desktopExtensions` 是逗号分隔的角色列表，取值只能取自登记表，不写时员工包只带企业底座。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。小原、技能管理器与专家可以限定网络，各有一个区域键 `common.build.extensionZones.<角色>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的角色有意义；小原限定了网络，必填的键也只有那些网络的（§5）。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
 Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取自用户的凭据库。员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，Gitee 主机配置在目标 profile 上，所以文档不携带这组键。Nacos 的 5 个键不并入员工构建，继续作为技能管理器独立包的输入；它的账号密码按 [Nacos 技能契约](../contracts/nacos-skills.md)已确认的要求随独立包预置，是本文之前已有的例外，不随本文改动。员工包构建不读这两组键。统一构建的两个输入由构建自己从文档读取：许可与伴随包的 npm 源。伴随包的 npm 源是内网地址，按 §3.1 归入私有配置；它在日志里被遮盖，只在列表列有研发套件时可以给出，不写时构建不带可选的伴随包。网络区域的两个键写进员工包统一配置文件的 `install.networkZones`：安装器在安装时探测两个入口并记录所在网络，插件不读取这两个键，机制见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
@@ -176,7 +176,7 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 - 键在段里的路径就是取值所填字段的路径，字段名保持插件配置里的写法，如 `callbackPort`、`managedModels.baseURL`。取值落在别处时，声明用 `field` 写明落点，现在只有两个网络判定入口，落在统一配置文件的 `install.networkZones` 下。
 - 路径的每一段是字母或数字开头的名字，可以带连字符，如角色 `skills-manager`；点号只用来分层。
 - 一个键只对应一个标量取值，不使用 JSON 或其他结构化取值。发布配置文档分两部分、每个命名空间一段，段里可以分组，如小原的两个网络、IAM 的 `managedModels`；分组只是位置，不把几个键并成一个值，每个键仍是一个字符串。
-- 取值随网络变化的键，路径是 `<网络>.<字段>`，分组来自插件自己的配置：插件按网络分组时用 `dev` 与 `office`，与网络判定入口、扩展的区域键是同一组名称。两个网络的取值都随包交付，由插件运行时按安装器判定的网络选用。文档里没有表示当前网络的键，也不为单个网络出包。
+- 取值随网络变化的键，路径是 `<网络>.<字段>`，分组来自插件自己的配置：插件按网络分组时用 `dev` 与 `office`，与网络判定入口、扩展的区域键是同一组名称。扩展没有限定网络时，两个网络的取值都随包交付，由插件运行时按安装器判定的网络选用。文档里没有表示当前网络的键，也不为单个网络出包：扩展的区域键决定它在哪些网络装、交付哪些网络的取值。
 - 文档里的位置由声明给出：部分是键所属命名空间的 `under`，段名可由命名空间的 `section` 改写；密钥的路径含一层 `secrets`（§4.1）。文档、本地演练的 `路径=取值` 文件（§5.3）、读取方、报错、步骤摘要与骨架都用这一个路径点名。
 - 路径一经发布保持不变。Secret 的取值读不回，改名等于让管理员在自己的文档里重写这一行后再保存一次。退役的键列入退役名单，用于对旧配置给出明确报错。
 - 运行时的进程环境变量与发布配置键没有同名关系：前者是终端上的变量，用 `HELUO_FORGE_` 等前缀，如 `HELUO_FORGE_DEVOPS_DOP_ENDPOINT`；后者只以文档里的路径为名，出包后不存在于终端的环境里。以 `HELUO_` 开头的名字只有承载整份文档的 `HELUO_RELEASE_CONFIG`，以及各插件自己的运行时变量。
@@ -227,7 +227,7 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 // services/forge-desktop/enterprise-config.mjs，节选
 const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'engineering', package: '@heluo/forge-engineering-bundle', zoneKey: false }),
-  Object.freeze({ role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan', zoneKey: false }),
+  Object.freeze({ role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan', zoneKey: true }),
   Object.freeze({ role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', zoneKey: true }),
   Object.freeze({ role: 'experts', package: '@heluo/forge-plugin-experts', zoneKey: true }),
 ]);
@@ -375,7 +375,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 | 读取声明 | 导入统一声明，以及待构建的每个包的 `Config` 校验器；校验器与制品按字节绑定 |
 | 解析 | 文档来源按 §4.3 解析并展开成键记录，未知的部分、段或路径、不能携带的键即失败。本机文件按 `路径=取值` 解析成同一份记录，不是路径的写法与未声明的路径即失败。环境来源就是文档本身，读 `HELUO_RELEASE_CONFIG` 变量 |
 | 读取输入 | 许可与伴随包的 npm 源从文档 `common.build` 段的 `publicLicense` 与 `companionNpmRegistry` 读取，哪些扩展随包从 `common.build.desktopExtensions` 读取。文档没给许可即失败；npm 源须是 http(s) 地址，且只在列表列有研发套件时可以给出 |
-| 校验 | 非密钥经插件的 `Config` 校验并做跨字段检查；密钥经声明的 `validate` 校验。列表列出小原时它的九个键必须齐全，没有列出时它的键一个也不能写 |
+| 校验 | 非密钥经插件的 `Config` 校验并做跨字段检查；密钥经声明的 `validate` 校验。列表列出小原时它的键必须齐全：区域键不写即九个，限了网络只有那些网络的五个，别的网络的键不能写；没有列出时它的键一个也不能写 |
 | 必填 | 声明中 `required` 为真的键缺失即失败，文档里的 `plugin.iam.authMode`、`plugin.iam.clientId` 与 `common.build.publicLicense` 是其中三个 |
 | 插件的段 | `plugin` 里一个插件的段就是它的配置：去掉各分组里的 `secrets` 后原样是统一配置文件的 `config.<命名空间>`，段里的名字即插件配置里的名字，不按键另行拼装。小原由 `releaseSectionOf` 取段，交给它自己的校验器；IAM 的段另有出包开关与密钥绑定，由它自己的读取函数处理 |
 | 写入 | 非密钥写入员工包根的统一配置文件；哪些扩展随包、各自适用哪个网络写进员工包清单的行；密钥写入密钥交付清单 |
@@ -504,7 +504,7 @@ R4 与 R7 是静态检查，运行时动态拼接的名字检不出。R1 与 R2 
 - 文档的 `plugin.iam.authMode`、`plugin.iam.clientId` 或 `common.build.publicLicense` 缺失时构建失败。
 - IAM 显式端点模式的必填键可以只靠发布配置文档出包。
 - 列表列出的每个扩展由员工包作业构建一次，写进员工包清单的行；四个桌面目标照包原样暂存，不构建，也不做自己的判断。
-- 列表列出小原而它的九个键不全，或没有列出却有它的键，构建在第一次构建之前停止并点名键。
+- 列表列出小原而它的键不全（不写区域键要九个，限了网络只要那些网络的五个），限了网络却写了别的网络的键，或没有列出却有它的键，构建在第一次构建之前停止并点名键。
 - 草稿上出现扩展的 tarball 时导出与核对都拒绝；导出只发布企业底座。
 - `heluo-forge credential set` 被拒绝，退出码是用法的 64，凭据库不被创建；安装器写入交付密钥的命令行由真实的 CLI 接受，密钥落在安装器指定的凭据库。
 - 任一密钥的取值，其字节不出现在同一次构建的任何补丁与 tarball 中。

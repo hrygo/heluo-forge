@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-008 |
 | 文档名称 | 安装期网络区域判定与消费机制 |
-| 版本 | V0.8.0 |
+| 版本 | V0.8.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
+| 最后更新 | 2026-12-15 |
 | 门禁 | 进入交付前在真实办公网与开发测试网、三平台安装路径和锁定宿主上取证，判据见 §8；§9 的问题由对应责任方答复 |
 
 > 编制依据：[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>) 给出的背景——同一个员工包投放到办公网与开发测试网，部分插件只在其中一个网络运行。实现依据为 2026-12-10 核对的员工安装器、统一构建、企业底座及下游插件代码；随包扩展是否启用、适用哪个网络的入口于 2026-12-13 并入发布配置文档（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；除企业底座外随包交付的插件都归桌面扩展、由员工包作业各构建一次，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)，[ADR-40](platform-architecture.md#14-架构决策记录)）。仓库锁定的宿主是 DSH `0.2.2-rc.5`，其依赖注入框架为 cordis `4.1.0`。底座对区域记录的发布已在锁定宿主的隔离 Profile 验证。底座与安装器的其他结果见[企业账号与模型组合包详细设计的验证记录](../design/plugins/forge-enterprise.md#实现与验证记录)，真实双网探测与三平台安装待验证。
@@ -97,6 +97,8 @@ flowchart LR
 
 裁剪静默执行，不提示：员工包本就同时分发两网的扩展，不适用的扩展不属于这台终端。裁定只作用于本次写入，已经装入的扩展不因之后切换区域而停用或卸载。员工终端装完不换网络，适用性在安装期一次裁定，运行期不做第二次门禁。
 
+小原AI助手随包走自己的装配通道，只进 Windows x64 的桌面安装包；它适不适用仍按上表：清单为它声明了区域，而当前区域不在其中或未判定时，本次交付按包里没有小原处理，已经装好的不动。
+
 ### 4.4 运行期：插件取用
 
 装配门放行时 `forgeEnterpriseBase` 已经就绪，插件在入口里直接读取它的 `network` 字段（`{ zone, source, entries, entry }`），`entry` 就是当前区域的入口地址：DevOps 插件把它作为未配置时的 `dopEndpoint`，工作台作为未配置时的 `apiBaseUrl`。
@@ -175,7 +177,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 | `common.build.desktopExtensions` | 逗号分隔的角色列表，取值只能取自声明里的登记表（`build.extensions`），每个角色至多一次 | 列出的扩展随员工包交付，次序就是包里的次序；不写时员工包只带企业底座 |
 | `common.build.extensionZones.<角色>` | `dev`、`office`，或两者以逗号分隔，各至多一次 | 该扩展只适用的网络，不写或留空即双网通用。只对列表里有的角色有效：列表里没有这个角色时写了即构建失败 |
 
-角色与实现它的包在登记表里，不是取值。除企业底座外，随员工包交付的插件都是桌面扩展，现在登记了研发套件 `engineering`、小原 `xiaoyuan`、技能管理器 `skills-manager`（`@heluo/forge-plugin-skills-manager`）与专家 `experts`（`@heluo/forge-plugin-experts`）。研发套件与小原在两个网络都运行，没有区域键：小原两个网络的连接都在包里，按区域选用，不走安装期裁剪。它的两组取值在文档的 `plugin.xiaoyuan` 段里按网络名 `dev` 与 `office` 各写一套，与判定规则、区域键用同一组网络名，见[规范 §3.2](../engineering/env-and-private-config-conventions.md#32-键名规则)。
+角色与实现它的包在登记表里，不是取值。除企业底座外，随员工包交付的插件都是桌面扩展，现在登记了研发套件 `engineering`、小原 `xiaoyuan`、技能管理器 `skills-manager`（`@heluo/forge-plugin-skills-manager`）与专家 `experts`（`@heluo/forge-plugin-experts`）。研发套件在两个网络都运行，没有区域键。小原、技能管理器与专家有区域键：管理员不填，它们在两个网络都装；填了，由 §4.3 在安装期裁剪，小原不例外。小原的取值在文档的 `plugin.xiaoyuan` 段里按网络名 `dev` 与 `office` 分组，与判定规则、区域键用同一组网络名；不填区域时两组各写一套，插件按区域选用，填了区域就只写那些网络的，见[规范 §3.2](../engineering/env-and-private-config-conventions.md#32-键名规则)。
 
 发布配置文档 `common.build` 段里的一项。`office-tools` 与 `dev-tools` 是为说明适用区域而假设的扩展，这里假定它们已经登记：
 
@@ -261,7 +263,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 
 底座在挂载时读取并公布区域记录，按企业底座装配门提供服务。记录更新后须重载 profile 才生效。`zone: null` 表示安装区域未判定，可通过安装器补判。区域记录仅保存安装区域、入口与判定时间，员工凭据按各连接的既有鉴权流程使用。
 
-双网通用的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 在自身未配置地址且存在 `entry` 时采用该入口。小原AI助手按 §4.5 的规则选择已部署的连接环境。仅适用单一网络的随包桌面扩展由 §5.2 的声明与 §4.3 的安装期裁剪决定是否安装。 [DevOps 接入详细设计](../design/plugins/forge-devops.md#5-接口与配置) · [DOP 工作台插件详细设计](../design/plugins/forge-devops-workbench.md#5-接口与配置)
+双网通用的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 在自身未配置地址且存在 `entry` 时采用该入口。小原AI助手按 §4.5 的规则选择已部署的连接环境。仅适用单一网络的随包桌面扩展由 §5.2 的声明与 §4.3 的安装期裁剪决定是否安装；小原AI助手限定了网络时同样如此，只在那些网络的 Windows x64 终端上安装。 [DevOps 接入详细设计](../design/plugins/forge-devops.md#5-接口与配置) · [DOP 工作台插件详细设计](../design/plugins/forge-devops-workbench.md#5-接口与配置)
 
 **增加内容**：以后底座要交给下游的新内容都加在 `forgeEnterpriseBase` 上，不另起服务名。新字段随底座发布，不需要通知任何插件——需要它的插件在同批版本里直接读，不需要的插件不受影响。插件与底座按精确版本配对，不存在新插件遇到旧底座的情况；字段清单以本节的表为唯一来源，新增字段时先改这张表。改变已有字段的含义或删去字段属于不兼容变更，须另行设计。
 

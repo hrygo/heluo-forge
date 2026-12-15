@@ -135,13 +135,13 @@ test('every extension besides the enterprise base is one role of the list: the e
   assert.deepEqual(roles(stage(none, 'none-staged')), ['enterprise']);
 
   // One registry holds every plugin the package can carry besides the enterprise base: the
-  // engineering suite and Xiaoyuan are roles like the two that can be limited to networks.
+  // engineering suite is a role like the three that can be limited to networks.
   // Which ship is the enterprise's choice in the configuration, one list for all of them; the
   // build writes the list into the manifest's rows, in the order of the list, and a desktop job
   // follows the package. The configuration file carries the zone rules alone.
   assert.deepEqual(DESKTOP_EXTENSION_REGISTRY, [
     { role: 'engineering', package: '@heluo/forge-engineering-bundle', zoneKey: false },
-    { role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan', zoneKey: false },
+    { role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan', zoneKey: true },
     { role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', zoneKey: true },
     { role: 'experts', package: '@heluo/forge-plugin-experts', zoneKey: true },
   ]);
@@ -177,7 +177,7 @@ test('every extension besides the enterprise base is one role of the list: the e
     [{ 'common.build.desktopExtensions': 'skills-manager', [skillsZones]: 'dev, intranet' }, 'CONFIG_INVALID', /common\.build\.extensionZones\.skills-manager must list dev, office or both/u],
     // 区域要靠包内的判定规则才能确定：没有判定入口时出包即拒绝，不留到桌面作业才发现。
     [{ 'common.build.desktopExtensions': 'experts', [expertsZones]: 'office' }, 'DESKTOP_CONFIG_INVALID', /common\.build\.extensionZones\.experts limits experts to networks, but the configuration gives no network zone entries/u],
-    // The suite and Xiaoyuan run in both networks: a zone path for either is not a path at all.
+    // The suite runs in both networks: a zone path for it is not a path at all.
     [{ 'common.build.desktopExtensions': 'skills-manager', 'common.build.extensionZones.engineering': 'dev' }, 'CONFIG_UNKNOWN_KEY',
       /unknown configuration key in the release configuration: common\.build\.extensionZones\.engineering \(refusing to guess where it belongs\)/u],
     // Xiaoyuan is a role like the others: listed, the package carries it and needs its keys (the next test).
@@ -330,6 +330,100 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
   expectCode(() => build('handed-unlisted', {}, { secrets: tokens, calls }), 'CONFIG_INVALID',
     /^plugin\.xiaoyuan\.dev\.secrets\.pulsarToken is set, but common\.build\.desktopExtensions does not list xiaoyuan$/u);
   assert.equal(calls.length, 0, 'refused before the first build');
+});
+
+test('Xiaoyuan limited to networks carries the connection and the token of those networks alone, and its row says where it runs', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-private-xiaoyuan-zone-');
+  copyExtensionSources(root);
+  const build = (name, env, { secrets, calls } = {}) => buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), env: documentEnv({ ...VALUES, ...env }), secrets,
+    buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  const zones = desktopExtensionZonesPath('xiaoyuan');
+  const rules = { 'common.networkZones.dev': 'http://devops.corp.example', 'common.networkZones.office': 'http://devopsbg.corp.example' };
+  const LISTED = { 'common.build.desktopExtensions': 'xiaoyuan', ...rules };
+  const of = (network) => Object.fromEntries(Object.entries(XIAOYUAN).filter(([key]) => key.startsWith(`plugin.xiaoyuan.${network}.`)));
+  const OFFICE = { 'plugin.xiaoyuan.botName': XIAOYUAN['plugin.xiaoyuan.botName'], ...of('office') };
+  const DEV = { 'plugin.xiaoyuan.botName': XIAOYUAN['plugin.xiaoyuan.botName'], ...of('dev') };
+
+  // Limited to the office network: five keys are required, the bot's name and the four of that
+  // network. The package carries the office connection and the office token alone, and the row
+  // says where the extension runs, which is what the installer cuts by.
+  const office = build('office', { ...LISTED, [zones]: 'office', ...OFFICE });
+  assert.deepEqual(office.packages.map(({ role }) => role), ['enterprise', 'xiaoyuan']);
+  assert.deepEqual(office.packages[1].networkZones, ['office']);
+  assert.deepEqual(enterpriseConfigOf(office.output).config.xiaoyuan, {
+    office: { apiBaseUrl: XIAOYUAN['plugin.xiaoyuan.office.apiBaseUrl'], brokerUrl: XIAOYUAN['plugin.xiaoyuan.office.brokerUrl'], pulsarNamespace: 'aim/oa-only' },
+    botName: '企业助手',
+  });
+  // Both entries still travel: the installer needs the pair to tell the networks apart.
+  assert.deepEqual(enterpriseConfigOf(office.output).install, { networkZones: { dev: rules['common.networkZones.dev'], office: rules['common.networkZones.office'] } });
+  assert.deepEqual(office.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.office.pulsarToken']);
+  assert.deepEqual(readSecretsDelivery(office.output).entries.map(({ ref }) => ref), [VALUES['plugin.iam.clientSecretRef'], 'xiaoyuan_office_pulsar_token']);
+  for (const key of Object.keys(of('dev'))) {
+    for (const file of [ENTERPRISE_CONFIG_FILE, EMPLOYEE_MANIFEST_FILE]) {
+      assert.equal(readFileSync(join(office.output, file), 'utf8').includes(XIAOYUAN[key]), false, `${key} is not in ${file}`);
+    }
+  }
+  assert.equal(inspectEmployeePackage(office.output).ok, true);
+
+  // The other network's keys have no terminal left to reach, its token included: refused by name,
+  // a token handed over beside the keys like a key's own value.
+  for (const key of Object.keys(of('dev'))) {
+    const calls = [];
+    expectCode(() => build('refused', { ...LISTED, [zones]: 'office', ...OFFICE, [key]: XIAOYUAN[key] }, { calls }), 'CONFIG_INVALID',
+      new RegExp(`^${key} is set, but ${zones} limits xiaoyuan to office$`, 'u'));
+    assert.equal(calls.length, 0, 'refused before the first build');
+  }
+  {
+    const calls = [];
+    expectCode(() => build('refused-handed', { ...LISTED, [zones]: 'office', ...OFFICE }, { calls,
+      secrets: [{ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field: 'dev.pulsarToken', value: XIAOYUAN['plugin.xiaoyuan.dev.secrets.pulsarToken'] }] }), 'CONFIG_INVALID',
+      /^plugin\.xiaoyuan\.dev\.secrets\.pulsarToken is set, but common\.build\.extensionZones\.xiaoyuan limits xiaoyuan to office$/u);
+    assert.equal(calls.length, 0, 'refused before the first build');
+  }
+
+  // One of the five left out is refused by name, as one of the nine is when the extension is not limited.
+  for (const [env, pattern] of [
+    [{ ...LISTED, [zones]: 'office', ...of('office') }, /five keys are required; not set: plugin\.xiaoyuan\.botName$/u],
+    [{ ...LISTED, [zones]: 'office', ...OFFICE, 'plugin.xiaoyuan.office.secrets.pulsarToken': '' }, /five keys are required; not set: plugin\.xiaoyuan\.office\.secrets\.pulsarToken$/u],
+    [{ ...LISTED, [zones]: 'dev', ...of('dev') }, /five keys are required; not set: plugin\.xiaoyuan\.botName$/u],
+    // A key of the network the extension is not limited to counts as set, and is refused, before any key is missed.
+    [{ ...LISTED, [zones]: 'dev', ...OFFICE }, /^plugin\.xiaoyuan\.office\.apiBaseUrl is set, but common\.build\.extensionZones\.xiaoyuan limits xiaoyuan to dev$/u],
+  ]) {
+    const calls = [];
+    expectCode(() => build('refused', env, { calls }), 'CONFIG_INVALID', pattern);
+    assert.equal(calls.length, 0, 'refused before the first build');
+  }
+
+  // The dev network alone, then both written out: nine keys, as when the zone key is not set.
+  const dev = build('dev', { ...LISTED, [zones]: 'dev', ...DEV });
+  assert.deepEqual(dev.packages[1].networkZones, ['dev']);
+  assert.deepEqual(Object.keys(enterpriseConfigOf(dev.output).config.xiaoyuan), ['dev', 'botName']);
+  assert.deepEqual(dev.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken']);
+  const both = build('both', { ...LISTED, [zones]: 'dev, office', ...XIAOYUAN });
+  assert.deepEqual(both.packages[1].networkZones, ['dev', 'office']);
+  assert.deepEqual(both.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken', 'xiaoyuan.office.pulsarToken']);
+  expectCode(() => build('refused-both', { ...LISTED, [zones]: 'dev, office', ...XIAOYUAN, 'plugin.xiaoyuan.office.secrets.pulsarToken': '' }), 'CONFIG_INVALID',
+    /nine keys are required; not set: plugin\.xiaoyuan\.office\.secrets\.pulsarToken$/u);
+
+  // The zone key is under the list's rules like every other one: it counts only for an extension
+  // the list names, and a limited extension needs the zone entries to be judged at all.
+  for (const [env, code, pattern] of [
+    [{ [zones]: 'office' }, 'CONFIG_INVALID', /^common\.build\.extensionZones\.xiaoyuan is set, but common\.build\.desktopExtensions does not list xiaoyuan$/u],
+    [{ 'common.build.desktopExtensions': 'skills-manager', [zones]: 'office', ...rules }, 'CONFIG_INVALID', /extensionZones\.xiaoyuan is set, but common\.build\.desktopExtensions does not list xiaoyuan/u],
+    [{ 'common.build.desktopExtensions': 'xiaoyuan', [zones]: 'office', ...OFFICE }, 'DESKTOP_CONFIG_INVALID', /common\.build\.extensionZones\.xiaoyuan limits xiaoyuan to networks, but the configuration gives no network zone entries/u],
+    [{ ...LISTED, [zones]: 'intranet', ...XIAOYUAN }, 'CONFIG_INVALID', /common\.build\.extensionZones\.xiaoyuan must list dev, office or both, at most once each/u],
+  ]) {
+    // Three come from where the list is read, one from the build's own judgement of the entries.
+    const calls = [];
+    const refusal = refusalOf(() => build('refused', env, { calls }));
+    assert.equal(refusal.code, code, refusal.message);
+    assert.match(refusal.message, pattern);
+    assert.equal(calls.length, 0, 'refused before the first build');
+  }
 });
 
 test('Xiaoyuan keys in a KEY=VALUE file build the package a document builds', (t) => {

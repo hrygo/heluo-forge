@@ -2752,8 +2752,8 @@ function desktopArchive(fx, digest, component, release) {
 
 const DESKTOP_XIAOYUAN = '@heluo/forge-plugin-xiaoyuan';
 
-function desktopXiaoyuanFixture(t, { dumpGate = (gate) => gate, afterAdd } = {}) {
-  const fx = foundationFixture(t, { profileName: 'heluo-desktop', afterAdd });
+function desktopXiaoyuanFixture(t, { dumpGate = (gate) => gate, afterAdd, fetchImpl } = {}) {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop', afterAdd, fetchImpl });
   const readProfile = () => JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
   const installedDir = (name) => join(fx.profileDir, 'node_modules', name);
   const readInstalled = (name) => {
@@ -5649,6 +5649,67 @@ test('network zone: the installer leaves out packaged extensions whose declared 
   const bundles2 = JSON.parse(readFileSync(fx2.manifestPath, 'utf8')).dsh.profile.bundles;
   assert.equal(bundles2.includes('@heluo/forge-plugin-zone-office'), false, '区域未判定时不装入声明了区域的扩展');
   assert.ok(outcome2.lines.every((line) => !line.includes('本次不安装')), '未判定裁剪同样不提示');
+});
+
+test('managed desktop Xiaoyuan follows the zone its row declares: left out where it does not run, like every other packaged extension', async (t) => {
+  // 小原随包走自己的装配，适用与否仍是同一条规则（issue #993）。清单、判定入口与其它扩展在包里的位置相同。
+  const row = { role: 'xiaoyuan', name: DESKTOP_XIAOYUAN, version: '0.2.0', networkZones: ['office'] };
+  const manifestOf = (packages) => JSON.stringify({ schema: 'heluo-employee-package/1', packages: [{ role: 'enterprise', name: ENTRY_PACKAGE, version: '0.2.0' }, ...packages] });
+  const prepared = (t, options) => {
+    const fx = desktopXiaoyuanFixture(t, options);
+    const packageDelivery = fx.delivery('0.2.0', 'a'.repeat(64));
+    const packageRoot = dirname(packageDelivery.base.dir);
+    writeNetworkZoneRules(packageRoot);
+    return { fx, packageDelivery, manifestPath: join(packageRoot, 'employee-manifest.json') };
+  };
+
+  // 开发测试网的终端：这次交付按包里没有小原处理，不装、不选，也不提示。
+  const dev = prepared(t);
+  writeFileSync(dev.manifestPath, manifestOf([row]));
+  const cut = await dev.fx.run(dev.packageDelivery, '--network-zone', 'dev');
+  assert.equal(cut.code, 0, JSON.stringify(cut.result));
+  assert.equal(cut.result.xiaoyuan, undefined, '没有小原可装配，结果里就没有它');
+  assert.equal(dev.fx.readInstalled(DESKTOP_XIAOYUAN), null, '声明的区域不含当前网络时不装');
+  assert.deepEqual(dev.fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
+  assert.equal(readNetworkZoneRecord(dev.fx.profileDir)?.zone, 'dev');
+  // 安装器提到这个插件时只说「小原AI助手」；「小原 Work」是应用名，另当别论。
+  assert.deepEqual(cut.lines.filter((line) => line.includes('小原AI助手')), [], '不适用即静默裁剪，不提示');
+
+  // 办公网的终端：照常安装。
+  const office = prepared(t);
+  writeFileSync(office.manifestPath, manifestOf([row]));
+  const kept = await office.fx.run(office.packageDelivery, '--network-zone', 'office');
+  assert.equal(kept.code, 0, JSON.stringify(kept.result));
+  assert.deepEqual(kept.result.xiaoyuan, { status: 'installed', version: '0.2.0', enabled: false });
+  assert.deepEqual(office.fx.readInstalled(DESKTOP_XIAOYUAN), office.packageDelivery.manifest);
+
+  // 区域判定不出来：声明了区域的小原不装，安装按既有规则停下，什么都不写入。
+  const silent = zoneFetch();
+  const undecided = prepared(t, { fetchImpl: silent.fetchImpl });
+  writeFileSync(undecided.manifestPath, manifestOf([row]));
+  const blocked = await undecided.fx.run(undecided.packageDelivery);
+  assert.equal(blocked.code, 1);
+  assert.equal(blocked.result.error?.code, 'NETWORK_ZONE_UNDETERMINED');
+  assert.equal(undecided.fx.packageCalls.length, 0, '环境未确定前不得开始安装任何插件');
+  assert.equal(existsSync(join(undecided.fx.profileDir, NETWORK_ZONE_RECORD_FILE)), false);
+
+  // 行没有声明区域：两个网络都装，与从前一致。
+  const both = prepared(t);
+  writeFileSync(both.manifestPath, manifestOf([{ ...row, networkZones: undefined }]));
+  const unlimited = await both.fx.run(both.packageDelivery, '--network-zone', 'dev');
+  assert.equal(unlimited.result.xiaoyuan?.status, 'installed', JSON.stringify(unlimited.result));
+
+  // 已经装好并选中的小原不因新的区域声明被拿掉：裁剪只管这一次装不装，与其它扩展一致。
+  const upgraded = prepared(t);
+  assert.equal((await upgraded.fx.run(upgraded.packageDelivery, '--network-zone', 'dev')).result.xiaoyuan.status, 'installed');
+  upgraded.fx.select();
+  writeFileSync(upgraded.manifestPath, manifestOf([row]));
+  const callsBefore = upgraded.fx.packageCalls.length;
+  const again = await upgraded.fx.run(upgraded.packageDelivery, '--network-zone', 'dev');
+  assert.equal(again.code, 0, JSON.stringify(again.result));
+  assert.equal(again.result.xiaoyuan, undefined, '这次没有小原可装配');
+  assert.equal(upgraded.fx.packageCalls.length, callsBefore, '不重装，也不动选择');
+  assert.deepEqual(upgraded.fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE]);
 });
 
 test('伴随包与研发套件在同一次 add 中安装，各写一份回执并通过安装后核验', async (t) => {

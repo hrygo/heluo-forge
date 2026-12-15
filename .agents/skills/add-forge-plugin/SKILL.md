@@ -115,8 +115,8 @@ notice: {
 - `description` 里提到别的键时写它在文档里的路径，如 `common.build.desktopExtensions`。管理员在 `report` 的清单里读到的就是这一行。
 - `required: true` 只表示文档任何时候都必须带这个键，比如 IAM 的认证模式。只在列出插件时才必填的键写 `required: false`，把条件写进 `description`，由出包脚本里那段函数判定（见下一小节）。
 - 密钥声明成 `sensitivity: 'secret'`，写 `validate`，不占插件的配置字段。键名放在所属分组的 `secrets` 之下：属于插件整体的写 `secrets.<名字>`，属于某个网络的写 `<网络>.secrets.<名字>`，与它所属的那一组放在一起；`secrets` 只放密钥。引用名不用写，由路径推出：去掉 `secrets`，前面加命名空间并转成小写下划线，`secrets.apiToken` 就是 `notice_api_token`。密钥随员工包的密钥清单交付，由安装器写进凭据库，出包脚本按声明通用处理，不用另写代码。仓库里没有供管理员手工预置密钥的命令。插件的配置里不能有一个叫 `secrets` 的字段要从文档里取：这个名字留给了密钥。
-- 地址或令牌分网络时（两个网络都装、各有各的取值），在插件自己的配置里按网络分组，键写成 `dev.apiBaseUrl`、`office.apiBaseUrl`：文档里就是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`，两边名字相同，不设映射。网络名用 `dev` 与 `office`，与网络判定入口、扩展的区域同名。两个网络的取值都随包交付，插件运行时按 `network.zone` 选。小原的声明就是这样：`plugin.xiaoyuan.dev.apiBaseUrl` 与 `plugin.xiaoyuan.office.apiBaseUrl`。分网络的令牌各放在那个网络的 `secrets` 里，如小原的 `plugin.xiaoyuan.dev.secrets.pulsarToken` 与 `plugin.xiaoyuan.office.secrets.pulsarToken`。
-- 「列出这个扩展时某些键必须给出」的判定要自己写，目前只有[小原插件](../../../packages/forge-plugin-xiaoyuan/package.json)（`@heluo/forge-plugin-xiaoyuan`）一份可参照。
+- 地址或令牌分网络时（两个网络都装、各有各的取值），在插件自己的配置里按网络分组，键写成 `dev.apiBaseUrl`、`office.apiBaseUrl`：文档里就是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`，两边名字相同，不设映射。网络名用 `dev` 与 `office`，与网络判定入口、扩展的区域同名。扩展不限定时两个网络的取值都随包交付，插件运行时按 `network.zone` 选；管理员用区域键限定了网络，就只交付那些网络的取值，区域外的键在出包时被拒绝，必填的键也只算区域内的网络。小原的声明就是这样：`plugin.xiaoyuan.dev.apiBaseUrl` 与 `plugin.xiaoyuan.office.apiBaseUrl`。分网络的令牌各放在那个网络的 `secrets` 里，如小原的 `plugin.xiaoyuan.dev.secrets.pulsarToken` 与 `plugin.xiaoyuan.office.secrets.pulsarToken`。
+- 「列出这个扩展时某些键必须给出」的判定要自己写，目前只有[小原插件](../../../packages/forge-plugin-xiaoyuan/package.json)（`@heluo/forge-plugin-xiaoyuan`）一份可参照，它的 `xiaoyuanConfigOf` 连区域一起算：区域含哪个网络，哪个网络的键才必填。
 - 改完声明运行 `node scripts/env-contract.mjs report` 核对清单，再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json` 重新生成入库的 JSON Schema，否则用例失败。工作流、守卫与本地演练用的文件解析器都不用改：它们只认声明。
 
 ### 开发者：让出包脚本把这一段交给插件的校验器

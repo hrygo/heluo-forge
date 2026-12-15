@@ -286,7 +286,7 @@ test('the desktop extension registry is well formed: every plugin besides the en
   // package, and a zone key for each one that can be limited to networks.
   assert.deepEqual(DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName, zoneKey }) => [role, packageName, zoneKey]), [
     ['engineering', '@heluo/forge-engineering-bundle', false],
-    ['xiaoyuan', '@heluo/forge-plugin-xiaoyuan', false],
+    ['xiaoyuan', '@heluo/forge-plugin-xiaoyuan', true],
     ['skills-manager', '@heluo/forge-plugin-skills-manager', true],
     ['experts', '@heluo/forge-plugin-experts', true],
   ]);
@@ -922,7 +922,7 @@ test('the command lists every key and prints the skeleton of the document', () =
   assert.deepEqual(skeleton.plugin.iam.secrets, { clientSecret: '' });
   assert.equal(skeleton.plugin.iam.clientSecret, undefined);
   assert.deepEqual(skeleton.common.build, {
-    publicLicense: '<required>', desktopExtensions: '', extensionZones: { 'skills-manager': '', experts: '' }, companionNpmRegistry: '',
+    publicLicense: '<required>', desktopExtensions: '', extensionZones: { xiaoyuan: '', 'skills-manager': '', experts: '' }, companionNpmRegistry: '',
   });
   assert.deepEqual(skeleton.common.networkZones, { dev: '', office: '' });
   assert.equal(skeleton.plugin.iam.managedModels.baseURL, '');

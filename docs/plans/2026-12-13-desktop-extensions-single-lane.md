@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-047 |
 | 文档名称 | 桌面扩展统一通道实施方案 |
-| 版本 | V0.6 |
+| 版本 | V0.7 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -21,6 +21,8 @@
 > 口径变化（2026-12-14）：发布配置文档改为分 `common` 与 `plugin` 两部分、每个命名空间一段，由项目负责人确认（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。本文各节写出的键名（`HELUO_DESKTOP_EXTENSIONS`、`HELUO_DESKTOP_EXTENSION_<角色>_ZONES`、`HELUO_PUBLIC_LICENSE`、`HELUO_COMPANION_NPM_REGISTRY`）是环境变量与本机 `KEY=VALUE` 文件里的名字；在发布配置文档里，它们是 `common.build` 段的 `desktopExtensions`、`extensionZones.<角色>`、`publicLicense` 与 `companionNpmRegistry`，报错与步骤摘要也按这些路径点名。§8.2 已按文档里的写法更新，其余各节保留 2026-12-13 的记录；做法与验收见 [PLAN-046 §12](2026-12-13-release-config-single-secret.md#12-文档按插件分组) 与 [§13](2026-12-13-release-config-single-secret.md#13-文档分-common-与-plugin-两部分)。
 
 > 口径变化（2026-12-15）：发布配置键只以它在文档里的路径为名，本文各节写出的 `HELUO_*` 键名不再存在，本地演练的本机文件也用同样的路径；§8.2 已按文档里的写法给出，其余各节保留当时的记录。做法与验收见 [PLAN-046 §18](2026-12-13-release-config-single-secret.md#18-键只以文档路径为名)。
+
+> 口径变化（2026-12-15，#993）：小原改为可限区的角色，生产包把它限定在办公网。§3 与 §5.1 里「小原不限区、两个网络都装」是当时的记录；现行规则见规范 §3.2 与 §5，做法与验收见 §12。
 
 > 编号变化（2026-12-15）：本文的文档编号由 CORP-DSH-PLAN-045 改为 CORP-DSH-PLAN-047，发布配置单一 Secret 实施方案同时由 CORP-DSH-PLAN-044 改为 CORP-DSH-PLAN-046。起因与做法见 [PLAN-046 §20](2026-12-13-release-config-single-secret.md#20-第二次更新基线与计划改号)。
 
@@ -266,3 +268,41 @@ G-C 在同一条任务分支上先行修复（提交 `5fb4d4d4`）：终端资�
 新旧 CLI 的对照在同一台开发机上完成：改动前的 CLI（`5fb4d4d4`）接受 `credential set`，退出 0，凭据库文件被创建；改动后的 CLI 对同一命令行退出 64，用法里没有这个命令，凭据库没有被创建。对照用的是隔离目录与合成值。
 
 回退：整步回退。旧提交读 `HELUO_WITH_ENGINEERING` 并认 `credential set`；回退到旧提交并沿用旧的逐键 Secret 时，旧流程照常工作。
+
+## 12. 补充：小原限定办公网
+
+2026-12-15，#954 合入 `main` 之后，项目负责人决定生产包的取值：「全部进生产包，xiaoyuan 只在办公网生效。experts 只在开发测试网生效。DOP也进包。两网都支持。」（[#993](https://github.com/hrygo/heluo-forge/issues/993)）。专家只在开发测试网现在就支持，把 `common.build.extensionZones.experts` 写成 `dev` 即可；其余两项要改代码，本节记小原一项。
+
+### 12.1 做法
+
+| 项 | 做法 | 理由 |
+|---|---|---|
+| 登记表 | `xiaoyuan` 改为 `zoneKey: true`，声明多出区域键 `common.build.extensionZones.xiaoyuan` | 与技能管理、专家用同一个机制；不填区域时行为与从前一致，已保存的文档不用改 |
+| 必填键按区域算 | `xiaoyuanConfigOf` 接受扩展适用的网络：区域含哪个网络，那个网络的四个键就必填，机器人名列出即必填；区域之外那个网络的键被拒 | 令牌只随包交付，用不到的令牌没有必要随包发到终端 |
+| 安装期裁剪 | 区域判定提到各个安装计划之前；小原的交付按清单行的区域裁定，不适用时按包里没有小原处理 | 小原走自己的装配通道，原先不经按区域裁剪。判定提前之后，区域定不下来时停止得更早，停用旧扩展那一步不会先于它发生 |
+| 不做运行时禁用 | 办公网以外的终端不安装小原，而不是装上以后在运行时禁用 | 这是「只在办公网生效」最直接的做法；终端装完不换网络是 #776 起的既有前提 |
+
+### 12.2 受影响的路径
+
+- `services/forge-desktop/enterprise-config.mjs`：登记表一行与键的说明。
+- `scripts/lib/release-config.mjs`：导出网络的名单 `NETWORKS`。
+- `scripts/build-employee-package.mjs`：`xiaoyuanConfigOf` 与 `judgeConfiguration`。
+- `scripts/init-enterprise-plugin.mjs`：`extensionAppliesToZone`、区域判定前移、小原交付的裁定。
+- `scripts/env-contract.mjs` 与 `docs/contracts/release-config.schema.json`：说明与重新生成的 Schema。
+- 文档：规范 §1、§2、§3、§4、§5、§9，机制文档 §7、§8、§9，端到端文档 §3、§5、§8、§9.2，网络区域架构 §4.3、§5.2、§5.4，小原的 README 与设计，发版技能。
+
+### 12.3 边界
+
+- 小原仍只进 Windows x64 的桌面安装包，因为 Pulsar 原生模块只有这一个目标；本项不改变这一点，区域只决定 Windows x64 终端装不装。
+- 裁剪只管这一次装不装。终端上此前已经装好并选中的小原，不因新的区域声明被拿掉，与其它扩展一致。
+- 区域判定不出来时，安装器要求选择网络或停止，是既有行为。
+
+### 12.4 验证
+
+| 命令 | 结果 |
+|---|---|
+| `node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs tests/stage-desktop-payload.test.mjs tests/init-enterprise-plugin.test.mjs services/forge-desktop/test/first-run.test.mjs` | 346 项通过、0 失败，约 13 秒。新增三条：出包按区域算必填键并拒绝区域外的键；安装期按区域裁剪小原，覆盖不适用不装、适用照装、区域未判定即停、未声明区域照装、已装的不动；Windows x64 的暂存副本带着区域声明 |
+| 变异 | 出包脚本去掉按区域的判定、安装器去掉小原的裁剪，对应的新用例各自失败；还原后两个文件的摘要与改动前一致 |
+| `node scripts/env-contract.mjs validate <文件>` | 合成取值。四个角色都列、小原限办公网且只写办公网四个键与机器人名的文档通过，49 个可携带键里设了 17 个；多写 `dev` 的键被按键名拒绝；办公网令牌缺失时提示五个键必填 |
+
+尚未满足、只能在真实环境判定的：一次 tag 草稿构建；办公网与开发测试网各一台 Windows x64 目标机上的安装，办公网装小原，开发测试网不装。

@@ -263,7 +263,7 @@ export async function apply(ctx, hostConfig = {}) {
 
 `mergeConfig` 与 `validateConfig` 是插件自己配置模块里的函数；`hostConfig` 是宿主调 `apply` 时传入的这一行配置。
 
-这个插件只在办公网装，不用按网络选地址。地址分网络时（两个网络都装、各有各的地址），在插件自己的配置里按网络分组，键写成 `dev.apiBaseUrl`、`office.apiBaseUrl`，文档里就是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`，两边名字相同。分网络的令牌各放在那个网络的 `secrets` 里，声明写 `dev.secrets.apiToken` 与 `office.secrets.apiToken`，文档里是 `plugin.notice.dev.secrets.apiToken` 与 `plugin.notice.office.secrets.apiToken`，引用名是 `notice_dev_api_token` 与 `notice_office_api_token`。两个网络的取值都随包交付，运行时用 `ctx.get('forgeEnterpriseBase')?.network?.zone` 选，说明见 [SKILL.md](../SKILL.md)「怎么取」，现成的例子是小原插件 `packages/forge-plugin-xiaoyuan`。
+这个插件只在办公网装，不用按网络选地址。地址分网络时（两个网络都装、各有各的地址），在插件自己的配置里按网络分组，键写成 `dev.apiBaseUrl`、`office.apiBaseUrl`，文档里就是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`，两边名字相同。分网络的令牌各放在那个网络的 `secrets` 里，声明写 `dev.secrets.apiToken` 与 `office.secrets.apiToken`，文档里是 `plugin.notice.dev.secrets.apiToken` 与 `plugin.notice.office.secrets.apiToken`，引用名是 `notice_dev_api_token` 与 `notice_office_api_token`。扩展不限定时两个网络的取值都随包交付，运行时用 `ctx.get('forgeEnterpriseBase')?.network?.zone` 选，限定了网络就只交付区域内的，说明见 [SKILL.md](../SKILL.md)「怎么取」，现成的例子是小原插件 `packages/forge-plugin-xiaoyuan`。
 
 ### 取令牌
 
