@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.2.10-test.1] - 2026-12-15
+
 本版让企业用户可以在更完整的四端下载入口完成安装，直接在受控对话中订阅 Git 技能仓库，并在 IAM 网关迁移后继续使用原有个人凭证；同时降低并发登录与 CI 波动对日常使用的影响。产品改为仅以带壳桌面应用发布：本机 Web 版与员工包启动器自装方式退役，Windows 只支持 x64。发布配置改为环境里一份 JSON 文档，通用的取值与各插件自己的分开放，密钥集中写在各自的 `secrets` 分组里，每个配置项只有一个名字，就是它在文档里的路径，文档的形状有一份带说明的 JSON Schema 可查，制包方新增配置项不再需要修改工作流；随员工包交付的扩展在文档里用一个列表指定，每个扩展只构建一次，并可以指定各在哪个网络生效；DOP 工作台随员工包交付。
 
 ### Added
@@ -265,7 +267,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.1...HEAD
+[0.2.10-test.1]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...v0.2.10-test.1
 [0.2.7]: https://github.com/hrygo/heluo-forge/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/hrygo/heluo-forge/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/hrygo/heluo-forge/compare/v0.2.4...v0.2.5
