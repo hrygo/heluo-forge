@@ -403,6 +403,10 @@ export function createWorkspaceController({ electron, options, context, log, now
         if (outcome !== undefined && !outcome.ok) throw outcome.error;
         signal.throwIfAborted();
         const verified = outcome?.value;
+        if (Array.isArray(verified?.inactiveStandalone) && verified.inactiveStandalone.length > 0) {
+          log.warn('workspace.standalone-inactive', { extensions: verified.inactiveStandalone });
+          record(`以下可选扩展与当前企业底座版本不匹配，本次未启用：${verified.inactiveStandalone.join('、')}。请升级到匹配版本后重试。`);
+        }
         const discarded = await discardRestoredDeliverySecret({
           candidates: assetsCandidates, markerPath, profile, profileDir: environment.resolvedProfileDir(),
           credentialStoreUsesDefaults: verified?.credentialStoreUsesDefaults, scriptExec: options.scriptExec, signal,
