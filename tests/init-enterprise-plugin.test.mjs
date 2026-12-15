@@ -5355,8 +5355,11 @@ function writeNetworkZoneRules(packageRoot, { mutate, digest, sums = true } = {}
   return path;
 }
 
-/** 两个入口各回什么：按 origin 给出状态码，或一个要抛出的错误；未给出的入口回 503。 */
-function zoneFetch({ [ZONE_DEV]: dev = 503, [ZONE_OFFICE]: office = 503 } = {}) {
+const refused = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+const unresolved = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } });
+
+/** 两个入口各回什么：按 origin 给出状态码，或一个要抛出的错误；未给出的入口按连接被拒处理。 */
+function zoneFetch({ [ZONE_DEV]: dev = refused, [ZONE_OFFICE]: office = refused } = {}) {
   const calls = [];
   const fetchImpl = async (url) => {
     calls.push(url);
@@ -5366,9 +5369,6 @@ function zoneFetch({ [ZONE_DEV]: dev = 503, [ZONE_OFFICE]: office = 503 } = {}) 
   };
   return { fetchImpl, calls };
 }
-
-const refused = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
-const unresolved = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } });
 
 test('network zone: rules count only when the package sums vouch for the file and each zone names a distinct origin', (t) => {
   const root = tempRoot(t);
@@ -5414,18 +5414,25 @@ test('network zone: rules count only when the package sums vouch for the file an
   assert.equal(readNetworkZoneRules(linked).reason, 'not-regular-file');
 });
 
-test('network zone: exactly one entry answering 200 names the zone, anything else stays undetermined', async () => {
+test('network zone: exactly one entry answering any valid HTTP response names the zone, anything else stays undetermined', async () => {
   const office = await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: refused, [ZONE_OFFICE]: 200 }));
   assert.deepEqual(office, { zone: 'office', probes: { dev: 'tcp', office: 'http-200' } });
   assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: 200, [ZONE_OFFICE]: unresolved })),
     { zone: 'dev', probes: { dev: 'http-200', office: 'dns' } });
+  // 302 等重定向与 4xx/5xx 应答同样证明入口可达。
+  for (const status of [204, 301, 302, 403, 404, 500, 503]) {
+    assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: refused, [ZONE_OFFICE]: status })),
+      { zone: 'office', probes: { dev: 'tcp', office: `http-${status}` } });
+  }
   // 两个都通或都不通时不猜：zone 为 null，公共契约不存在 unknown 状态。
   assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: 200, [ZONE_OFFICE]: 200 })),
     { zone: null, probes: { dev: 'http-200', office: 'http-200' } });
-  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch()), { zone: null, probes: { dev: 'http-503', office: 'http-503' } });
-  // 门户跳转、非 200 与意外异常都不算可达。
-  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: 302 })), { zone: null, probes: { dev: 'http-302', office: 'http-503' } });
-  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: new Error('boom') })), { zone: null, probes: { dev: 'error', office: 'http-503' } });
+  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: 302, [ZONE_OFFICE]: 503 })),
+    { zone: null, probes: { dev: 'http-302', office: 'http-503' } });
+  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch()), { zone: null, probes: { dev: 'tcp', office: 'tcp' } });
+  // 非合法状态码与意外异常都不算可达。
+  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: 600 })), { zone: null, probes: { dev: 'http-invalid', office: 'tcp' } });
+  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: new Error('boom') })), { zone: null, probes: { dev: 'error', office: 'tcp' } });
 
   // 两个入口并行探测，总时长不超过时限。
   const hanging = (url, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
@@ -5451,7 +5458,7 @@ test('network zone: a record matching the rules is reused without probing, and c
   writeNetworkZoneRules(root);
   const first = zoneFetch({ [ZONE_OFFICE]: 200 });
   assert.deepEqual(await planNetworkZone({ profileDir, packageRoot: root, fetchImpl: first.fetchImpl }),
-    { zone: 'office', probes: { dev: 'http-503', office: 'http-200' }, entries: ZONE_ENTRIES });
+    { zone: 'office', probes: { dev: 'tcp', office: 'http-200' }, entries: ZONE_ENTRIES });
   assert.equal(readNetworkZoneRecord(profileDir), null, '探测阶段不写记录');
 
   const recordPath = join(profileDir, NETWORK_ZONE_RECORD_FILE);
@@ -5471,9 +5478,13 @@ test('network zone: a record matching the rules is reused without probing, and c
   const reprobeCalls = [];
   const reprobe = await planNetworkZone({
     profileDir, packageRoot: moved,
-    fetchImpl: async (url) => { reprobeCalls.push(url); return { status: url.startsWith(next.office) ? 200 : 503 }; },
+    fetchImpl: async (url) => {
+      reprobeCalls.push(url);
+      if (url.startsWith(next.office)) return { status: 200 };
+      throw refused;
+    },
   });
-  assert.deepEqual(reprobe, { zone: 'office', probes: { dev: 'http-503', office: 'http-200' }, entries: next });
+  assert.deepEqual(reprobe, { zone: 'office', probes: { dev: 'tcp', office: 'http-200' }, entries: next });
   assert.deepEqual(reprobeCalls.sort(), [`${ZONE_DEV}/`, `${next.office}/`]);
 
   // 记录内容不可信时当作没有记录。
@@ -5718,7 +5729,7 @@ test('network zone: invalid rules block the install, and a verdict that cannot b
   writeNetworkZoneRules(fx.root);
   const outcome = await fx.run(release);
   assert.equal(outcome.result.status, 'already-installed');
-  assert.deepEqual(outcome.result.networkZone, { zone: null, recorded: false, probes: { dev: 'http-503', office: 'http-200' } });
+  assert.deepEqual(outcome.result.networkZone, { zone: null, recorded: false, probes: { dev: 'tcp', office: 'http-200' } });
   assert.ok(outcome.warnings.some((line) => line.startsWith('warn: 网络区域记录写入失败')));
   assert.deepEqual(readdirSync(fx.profileDir).filter((name) => name.startsWith(NETWORK_ZONE_RECORD_FILE)), [NETWORK_ZONE_RECORD_FILE], '失败时不留临时文件');
 });
@@ -6599,7 +6610,7 @@ test('fresh profile reuses createProfile dump-config output and passes runtimePa
   assert.equal(legacyFail.result.error.code, 'BAD_ARGUMENT');
 });
 
-test('network zone: 任一侧先返回 200 后按 ambiguityGraceMs 短路，双通仍在窗口内保持未决', async () => {
+test('network zone: 任一侧先返回 HTTP 响应后按 ambiguityGraceMs 短路，双通仍在窗口内保持未决', async () => {
   // 一侧 200、另一侧卡死时，约 ambiguityGraceMs 即完成，不等满 timeoutMs。
   const started = Date.now();
   const fast = await probeNetworkZones(ZONE_ENTRIES, {
@@ -6613,16 +6624,32 @@ test('network zone: 任一侧先返回 200 后按 ambiguityGraceMs 短路，双�
   assert.deepEqual(fast, { zone: 'office', probes: { dev: 'timeout', office: 'http-200' } });
   assert.ok(Date.now() - started < 1_000, 'should short-circuit via ambiguityGraceMs');
 
-  // 另一侧在 ambiguityGraceMs 内也返回 200 时仍判未决（zone: null）。
+  // 302 同样触发短路，不等到满 timeoutMs。
+  const redirectStarted = Date.now();
+  const fastRedirect = await probeNetworkZones(ZONE_ENTRIES, {
+    timeoutMs: 2_500,
+    ambiguityGraceMs: 40,
+    fetchImpl: async (url, { signal }) => {
+      if (url === `${ZONE_OFFICE}/`) return new Response(null, { status: 302, headers: { location: '/login' } });
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    },
+  });
+  assert.deepEqual(fastRedirect, { zone: 'office', probes: { dev: 'timeout', office: 'http-302' } });
+  assert.ok(Date.now() - redirectStarted < 1_000, '302 should short-circuit via ambiguityGraceMs');
+
+  // 另一侧在 ambiguityGraceMs 内返回响应（即使状态码不同）时仍判未决（zone: null）。
   const both = await probeNetworkZones(ZONE_ENTRIES, {
     timeoutMs: 2_500,
     ambiguityGraceMs: 120,
     fetchImpl: async (url) => {
-      if (url === `${ZONE_DEV}/`) await new Promise((r) => setTimeout(r, 20));
+      if (url === `${ZONE_DEV}/`) {
+        await new Promise((r) => setTimeout(r, 20));
+        return new Response(null, { status: 302 });
+      }
       return new Response(null, { status: 200 });
     },
   });
-  assert.deepEqual(both, { zone: null, probes: { dev: 'http-200', office: 'http-200' } });
+  assert.deepEqual(both, { zone: null, probes: { dev: 'http-302', office: 'http-200' } });
 });
 
 test('reconcileCliToolchain acquires foundation lock and refuses concurrent maintenance transactions fail-closed', async (t) => {
