@@ -4385,10 +4385,15 @@ function probeFailure(error) {
   return typeof code === 'string' ? 'tcp' : 'error';
 }
 
+/** 收到任意合法 HTTP 响应即说明入口所在网络可达；重定向与错误状态码同样保留诊断值。 */
+function answeredVerdict(verdict) {
+  return /^http-[1-5]\d\d$/u.test(verdict);
+}
+
 /**
- * 对每个区域的 DOP 入口发一次无认证 `GET /`，返回 HTTP 200 即为可达。
+ * 对每个区域的 DOP 入口发一次无认证 `GET /`，收到任意合法 HTTP 响应（含重定向及 4xx/5xx）即为可达。
  * 恰好一个区域可达时取该区域；两个都可达或都不可达时 `zone` 为 `null`，不猜。
- * 探测并行进行，总时长不超过 `timeoutMs`；任一侧先返回 `http-200` 时，另一侧仅再保留
+ * 探测并行进行，总时长不超过 `timeoutMs`；任一侧先收到 HTTP 响应时，另一侧仅再保留
  * `ambiguityGraceMs` 确认是否双通，避免隔离网段白等满超时。任何一处出错都只记入诊断，不抛出。
  */
 export async function probeNetworkZones(entries, {
@@ -4414,8 +4419,7 @@ export async function probeNetworkZones(entries, {
       const response = await fetchImpl(`${entries[id]}/`, { method: 'GET', redirect: 'manual', credentials: 'omit', signal: controller.signal });
       const status = Number(response?.status);
       await response?.body?.cancel?.().catch?.(() => {});
-      if (status !== 200) return Number.isInteger(status) && status >= 100 ? `http-${status}` : 'http-invalid';
-      return 'http-200';
+      return Number.isInteger(status) && status >= 100 && status <= 599 ? `http-${status}` : 'http-invalid';
     } catch (error) {
       return probeFailure(error);
     } finally {
@@ -4425,7 +4429,7 @@ export async function probeNetworkZones(entries, {
   try {
     const results = await Promise.all(NETWORK_ZONE_IDS.map(async (id) => {
       const verdict = await probe(id);
-      if (verdict === 'http-200' && graceTimer === null && settled.size < NETWORK_ZONE_IDS.length) {
+      if (answeredVerdict(verdict) && graceTimer === null && settled.size < NETWORK_ZONE_IDS.length) {
         const remaining = Math.max(0, timeoutMs - (performance.now() - startedAt));
         const grace = Math.min(ambiguityGraceMs, remaining);
         graceTimer = setTimeout(() => {
@@ -4437,7 +4441,7 @@ export async function probeNetworkZones(entries, {
       return [id, verdict];
     }));
     const probes = Object.freeze(Object.fromEntries(results));
-    const alive = NETWORK_ZONE_IDS.filter((id) => probes[id] === 'http-200');
+    const alive = NETWORK_ZONE_IDS.filter((id) => answeredVerdict(probes[id]));
     return Object.freeze({ zone: alive.length === 1 ? alive[0] : null, probes });
   } finally {
     clearTimeout(graceTimer);
