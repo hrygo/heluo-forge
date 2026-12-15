@@ -5570,7 +5570,9 @@ window.__ModuleLoader__.load({
           wide ? h('div', { className: 'fiam-launcher-details' },
             h('span', { className: 'fiam-launcher-title', title: isSignedIn ? principalName : undefined },
               isSignedIn ? principalName : '企业账号'),
-            h('span', { className: 'fiam-launcher-subtitle' }, identitySummaryText && isSignedIn ? identitySummaryText : status.label),
+            // 副标题与主标题一样以 title 兜底完整内容，CSS 负责省略号。
+            h('span', { className: 'fiam-launcher-subtitle', title: identitySummaryText && isSignedIn ? identitySummaryText : undefined },
+              identitySummaryText && isSignedIn ? identitySummaryText : status.label),
           ) : null,
         ),
         wide ? h('span', { className: 'fiam-launcher-sep', 'aria-hidden': 'true' }) : null,

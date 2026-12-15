@@ -60,6 +60,26 @@ const IAM_CLAIMS = Object.freeze({
 
 const startIam = (overrides = {}) => startMockOidc({ userInfoClaims: IAM_CLAIMS, ...overrides });
 
+// 第二个账号（评审 P2：切换账号必须经服务层真实登录验证，不能只种库）。
+// 邮箱同样按既有写法拼出，不落字面量。
+const OTHER_CLAIMS = Object.freeze({
+  employeeNumber: '20001234',
+  displayName: 'Li Si',
+  giveName: 'lisi',
+  email: ['lisi', 'example.com'].join('@'),
+  orgName: '数据智能部',
+  orgPath: '示例集团/二级机构/数据智能部',
+});
+
+const OTHER_PROFILE = Object.freeze({
+  workNo: '20001234',
+  name: 'Li Si',
+  oaAccount: 'lisi',
+  email: ['lisi', 'example.com'].join('@'),
+  department: '数据智能部',
+  departmentPath: '示例集团/二级机构/数据智能部',
+});
+
 const configFor = (mock, overrides = {}) => validateConfig({
   ...mock.endpoints,
   userInfoEndpoint: `${mock.issuer}/userinfo`,
@@ -89,6 +109,29 @@ async function signIn(service) {
 /** 等异步落盘/读盘完成：两条链路都是 fire-and-forget。 */
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 20); });
 
+/** 轮询直到探针给出结果：落盘时刻不该靠固定睡眠猜，全量并发下 20ms 会偶发不够。 */
+const waitFor = async (probe, deadlineMs = 2000) => {
+  const deadline = Date.now() + deadlineMs;
+  for (;;) {
+    const result = await probe();
+    if (result || Date.now() > deadline) return result;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
+
+/** 直接以裸 SQLite 造一个指定形态的库（绕开 createProfileStore 的守卫）。 */
+const rawDb = async (path, setup) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path);
+  setup(db);
+  db.close();
+};
+
+const fileBytes = async (path) => {
+  const { readFile } = await import('node:fs/promises');
+  return readFile(path);
+};
+
 test('登录成功后画像写入 SQLite，且令牌不入库', async (t) => {
   const mock = await startIam();
   t.after(() => mock.close());
@@ -99,10 +142,9 @@ test('登录成功后画像写入 SQLite，且令牌不入库', async (t) => {
   t.after(() => service.dispose());
 
   assert.equal((await signIn(service)).state, 'ready');
-  await settle();
 
   assert.equal(mock.counts.userInfo, 1);
-  const stored = await profileStore.load({ issuer: mock.issuer, subject: 'E1001' });
+  const stored = await waitFor(() => profileStore.load({ issuer: mock.issuer, subject: 'E1001' }));
   assert.ok(stored, '登录后应已落盘');
   assert.deepEqual(stored.profile, EXPECTED_PROFILE);
 
@@ -121,9 +163,8 @@ test('IAM 未给出的声明不会被凭空补上，画像只含真实返回的�
   t.after(() => service.dispose());
 
   assert.equal((await signIn(service)).state, 'ready');
-  await settle();
 
-  const stored = await profileStore.load({ issuer: mock.issuer, subject: 'E1001' });
+  const stored = await waitFor(() => profileStore.load({ issuer: mock.issuer, subject: 'E1001' }));
   assert.deepEqual(stored.profile, { workNo: '10001234', name: 'Zhang San', oaAccount: 'zhangsan' });
   assert.equal('email' in stored.profile, false);
   assert.equal('department' in stored.profile, false);
@@ -139,7 +180,7 @@ test('重启应用恢复会话时从 SQLite 读回画像，且不再请求 UserI
 
   const first = newService(configFor(mock), { credentials, profileFields: FIELDS, profileStore });
   assert.equal((await signIn(first)).state, 'ready');
-  await settle();
+  await waitFor(() => profileStore.load({ issuer: mock.issuer, subject: 'E1001' }));
   await first.dispose();
   assert.equal(mock.counts.userInfo, 1);
 
@@ -150,7 +191,8 @@ test('重启应用恢复会话时从 SQLite 读回画像，且不再请求 UserI
   await settle();
 
   assert.equal(second.getView().state, 'ready');
-  assert.deepEqual(second.getView().identity, EXPECTED_PROFILE);
+  const identity = await waitFor(() => second.getView().identity);
+  assert.deepEqual(identity, EXPECTED_PROFILE);
   // 恢复路径只读缓存，不重新打 UserInfo。
   assert.equal(mock.counts.userInfo, 1);
 });
@@ -164,7 +206,7 @@ test('重启后 UserInfo 不可用时仍能立即展示缓存画像', async (t) 
 
   const first = newService(configFor(mock), { credentials, profileFields: FIELDS, profileStore });
   assert.equal((await signIn(first)).state, 'ready');
-  await settle();
+  await waitFor(() => profileStore.load({ issuer: mock.issuer, subject: 'E1001' }));
   await first.dispose();
 
   mock.control.userInfoMode = 'http500';
@@ -174,7 +216,8 @@ test('重启后 UserInfo 不可用时仍能立即展示缓存画像', async (t) 
   await settle();
 
   assert.equal(second.getView().state, 'ready');
-  assert.deepEqual(second.getView().identity, EXPECTED_PROFILE);
+  const identity = await waitFor(() => second.getView().identity);
+  assert.deepEqual(identity, EXPECTED_PROFILE);
 });
 
 test('登出后该身份的画像被清理，下一个账号读不到', async (t) => {
@@ -187,18 +230,17 @@ test('登出后该身份的画像被清理，下一个账号读不到', async (t
   t.after(() => service.dispose());
 
   assert.equal((await signIn(service)).state, 'ready');
-  await settle();
-  assert.ok(await profileStore.load({ issuer: mock.issuer, subject: 'E1001' }));
+  await waitFor(() => profileStore.load({ issuer: mock.issuer, subject: 'E1001' }));
 
   await service.signOut();
-  await settle();
+  const gone = await waitFor(() => profileStore.load({ issuer: mock.issuer, subject: 'E1001' }).then((row) => row === undefined));
 
-  assert.equal(await profileStore.load({ issuer: mock.issuer, subject: 'E1001' }), undefined);
+  assert.ok(gone, '登出应清掉该身份的行');
   assert.equal(service.getView().identity, null);
 });
 
-test('切换账号后只展示新账号画像，旧账号行仍在库里但互不串号', async (t) => {
-  const mock = await startIam({ subject: 'E1001' });
+test('切换账号登录后只展示新账号画像，新旧账号不串号', async (t) => {
+  const mock = await startIam();
   t.after(() => mock.close());
   const home = tempHome(t);
   const profileStore = createProfileStore({ home });
@@ -208,13 +250,92 @@ test('切换账号后只展示新账号画像，旧账号行仍在库里但互�
 
   assert.equal((await signIn(service)).state, 'ready');
   await settle();
+  assert.deepEqual(service.getView().identity, EXPECTED_PROFILE);
+
+  // 服务层的换号语义是「登出 → 再登录」：ready 状态下 startSignIn 不发起认证。
   await service.signOut();
+  const gone = await waitFor(() => profileStore.load({ issuer: mock.issuer, subject: 'E1001' }).then((row) => row === undefined));
+  assert.ok(gone, '登出应清掉上一账号的行');
+
+  // 第二个账号走完整的服务层登录：mock 换发另一个 sub 与另一套声明。
+  mock.control.subject = 'E2002';
+  mock.control.userInfoClaims = OTHER_CLAIMS;
+  assert.equal((await signIn(service)).state, 'ready');
   await settle();
 
-  // 直接种一行另一身份，验证读取按 issuer+subject 隔离。
-  await profileStore.save({ issuer: mock.issuer, subject: 'E2002', profile: { name: 'Li Si', workNo: 'B0002' } });
-  assert.deepEqual((await profileStore.load({ issuer: mock.issuer, subject: 'E1001' })), undefined);
-  assert.deepEqual((await profileStore.load({ issuer: mock.issuer, subject: 'E2002' })).profile, { name: 'Li Si', workNo: 'B0002' });
+  // 界面只展示新账号，第一账号的字段一个都不出现。
+  const identity = service.getView().identity;
+  assert.deepEqual(identity, OTHER_PROFILE);
+  assert.doesNotMatch(JSON.stringify(identity), /10001234|审计部/);
+
+  // 落库只有新账号的行，且是自己的画像。
+  const secondRow = await waitFor(() => profileStore.load({ issuer: mock.issuer, subject: 'E2002' }));
+  assert.deepEqual(secondRow.profile, OTHER_PROFILE);
+  assert.equal(await profileStore.load({ issuer: mock.issuer, subject: 'E1001' }), undefined);
+});
+
+test('映射口径变更后，恢复的画像按新映射逐键失效', async (t) => {
+  const mock = await startIam();
+  t.after(() => mock.close());
+  const home = tempHome(t);
+  const profileStore = createProfileStore({ home });
+  const credentials = new MemoryCredentials();
+
+  const first = newService(configFor(mock), { credentials, profileFields: FIELDS, profileStore });
+  assert.equal((await signIn(first)).state, 'ready');
+  await waitFor(() => profileStore.load({ issuer: mock.issuer, subject: 'E1001' }));
+  await first.dispose();
+
+  // 邮箱改映射到 IAM 不存在的声明：恢复时 email 键必须被丢弃，其余键照常。
+  const remapped = { ...FIELDS, email: 'no_such_mail_claim' };
+  const second = newService(configFor(mock), { credentials, profileFields: remapped, profileStore });
+  t.after(() => second.dispose());
+  await second.hydrate();
+  await settle();
+
+  const identity = await waitFor(() => second.getView().identity);
+  assert.ok(identity, '映射变更不应清空整个画像，只失效变更过的键');
+  assert.equal('email' in identity, false, 'claim 已变更的键不再展示');
+  assert.equal(identity.workNo, EXPECTED_PROFILE.workNo);
+  assert.equal(identity.name, EXPECTED_PROFILE.name);
+  assert.equal(identity.department, EXPECTED_PROFILE.department);
+});
+
+test('画像库版本不可识别时优雅降级：登录与展示照常，文件不被改写', async (t) => {
+  const mock = await startIam();
+  t.after(() => mock.close());
+  const home = tempHome(t);
+  const profileStore = createProfileStore({ home });
+  // 预置一个「未来版本」库：恢复与落盘都应停手，服务本体不受影响。
+  await rawDb(profileStore.path, (db) => {
+    db.exec(`CREATE TABLE iam_profile (
+      issuer TEXT NOT NULL, subject TEXT NOT NULL,
+      "workNo" TEXT, "name" TEXT, "email" TEXT, "oaAccount" TEXT,
+      "department" TEXT, "departmentPath" TEXT, claims_json TEXT,
+      "future_field" TEXT,
+      updated_at INTEGER NOT NULL, PRIMARY KEY (issuer, subject)
+    )`);
+    db.prepare(`INSERT INTO iam_profile (issuer, subject, claims_json, "future_field", updated_at)
+      VALUES (?, ?, ?, ?, ?)`).run(mock.issuer, 'E1001', '{}', '新版字段值', 7);
+    db.exec('PRAGMA user_version = 2');
+  });
+  const bytes = await fileBytes(profileStore.path);
+
+  const service = newService(configFor(mock), {
+    credentials: new MemoryCredentials(), profileFields: FIELDS, profileStore,
+  });
+  t.after(() => service.dispose());
+  // 恢复路径遇到版本门不炸，画像按不可用处理。
+  await assert.doesNotReject(() => service.hydrate());
+  assert.equal(service.getView().identity, null);
+
+  // 登录与实时展示完全照常；写盘失败被静默容忍，不阻塞登录。
+  assert.equal((await signIn(service)).state, 'ready');
+  const identity = await waitFor(() => service.getView().identity);
+  assert.deepEqual(identity, EXPECTED_PROFILE);
+  assert.equal(mock.counts.userInfo, 1);
+  // 文件原样保留：版本与新版列的值都没被本次会话动过。
+  assert.deepEqual(await fileBytes(profileStore.path), bytes);
 });
 
 test('未配置 profileFields 时机制空转：不请求 UserInfo、不落盘', async (t) => {
