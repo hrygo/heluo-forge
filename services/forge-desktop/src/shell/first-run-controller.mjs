@@ -533,7 +533,11 @@ export function createFirstRunController({ electron, options, context, log, now,
     try {
       await environment.ensureEnv();
       if (context.lifecycle.quitting) return;
-      const cli = context.firstRun.deferredCliRepair ? reconcileDeferredCli() : null;
+      const cli = context.firstRun.deferredCliRepair
+        ? reconcileDeferredCli()
+        : context.cli.cliRepair !== null
+          ? { ready: context.cli.cliRepair.then(() => {}), finish: context.cli.cliRepair }
+          : null;
       if (cli !== null) await cli.ready;
       if (context.lifecycle.quitting) {
         if (cli !== null) await cli.finish;

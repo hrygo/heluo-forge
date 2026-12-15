@@ -325,6 +325,52 @@ test('a first launch with a legacy defer-cli installer without split-cli-registr
   assert.equal(fx.processes.length, 1);
 });
 
+test('retryWorkspaceStart waits for an in-flight manual repairCli before starting the workspace', async (t) => {
+  const setup = await initializedDesktop(t);
+  const repairGate = Promise.withResolvers();
+  let repairs = 0;
+  let spawnAttempts = 0;
+  const cli = { status: 'registered', session: 'desktop', commandPath: join(setup.root, 'bin', 'heluo-forge') };
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    makeRuntime: ({ beforeStart, spawn, onEvent }) => ({
+      start: async () => {
+        await beforeStart(new AbortController().signal);
+        spawnAttempts += 1;
+        if (spawnAttempts === 1) throw Object.assign(new Error('port busy'), { code: 'PORT_CONFLICT' });
+        const handle = spawn({ foundation: true });
+        return { origin: ORIGIN, href: `${ORIGIN}/`, pid: handle.pid };
+      },
+      stop: async () => { onEvent?.({ type: 'exit' }); },
+      snapshot: () => ({ phase: 'ready', origin: ORIGIN }),
+    }),
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', 'split-cli-registration'],
+      runInit: async () => assert.fail('a daily start must not run the installer'),
+      cliRegistrationCurrent: async () => true,
+      exposeCli: async () => cli,
+      repairCli: async () => {
+        repairs += 1;
+        await repairGate.promise;
+        return cli;
+      },
+    }),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'PORT_CONFLICT', retryable: true });
+  assert.equal(spawnAttempts, 1);
+
+  fx.trays[0].menu.find((item) => item.label === '修复命令行工具').click();
+  await settled(() => repairs === 1);
+  fx.trays[0].menu.find((item) => item.label === '重新启动工作台').click();
+  await tick();
+  await tick();
+  assert.equal(spawnAttempts, 1, 'the workspace retry waits for the in-flight manual CLI repair');
+
+  repairGate.resolve();
+  await settled(() => spawnAttempts === 2);
+  assert.equal(fx.processes.length, 1);
+});
+
 test('a forced update found on a daily launch ends the profile check under way and never starts a workspace', async (t) => {
   const setup = await initializedDesktop(t);
   let aborted = false;

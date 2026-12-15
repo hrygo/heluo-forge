@@ -5096,8 +5096,8 @@ export async function runInit(input = {}) {
                 expectedTarballSha256: release.sha256,
               }))();
             }
-          } catch (error) {
-            cliFailure = unavailableCli(error);
+          } catch {
+            // 预发布失败不阻断延后标记，交由桌面壳 beginCliStartup() 在工作台启动前兜底重试并记录最终结论。
           }
         }
         return { cli: { status: 'deferred' } };
