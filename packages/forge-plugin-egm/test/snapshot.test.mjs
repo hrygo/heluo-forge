@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -129,4 +129,26 @@ test('validateAndLoadEgmSnapshot fails closed on missing snapshot, missing route
     () => validateAndLoadEgmSnapshot(missingSkillMd),
     (error) => error instanceof EgmSnapshotError && error.code === EGM_ERROR_CODES.SNAPSHOT_INVALID,
   );
+});
+
+
+test('snapshot rejects source.json version, ref, and skill-list mismatches against the loaded snapshot', (t) => {
+  const cases = [
+    (source) => { source.version = '9.9.9'; },
+    (source) => { source.ref = 'feature'; },
+    (source) => { source.skills = source.skills.slice(0, 8); },
+    (source) => { source.skills = [...source.skills, 'egm-extra']; },
+    (source) => { delete source.skills; },
+  ];
+  for (const mutate of cases) {
+    const dir = writeSyntheticEgmSnapshot(createTempDir(t));
+    const sourcePath = join(dir, 'source.json');
+    const source = JSON.parse(readFileSync(sourcePath, 'utf8'));
+    mutate(source);
+    writeFileSync(sourcePath, JSON.stringify(source));
+    assert.throws(
+      () => validateAndLoadEgmSnapshot(dir),
+      (error) => error instanceof EgmSnapshotError && error.code === EGM_ERROR_CODES.SOURCE_INVALID,
+    );
+  }
 });

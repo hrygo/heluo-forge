@@ -53,7 +53,9 @@ export function apply(ctx) {
       if (input.verifySkillExecution) {
         const skillTool = toolsService.registrations.get('skill');
         const execControl = { signal: new AbortController().signal };
-        const routerLoad = await skillTool.execute({ name: 'egm' }, execControl);
+        // All nine skills are user-invoked only. Read the router through the skill
+        // service (what an explicit /egm load receives); the model tool must reject it.
+        const routerLoad = await skillsService.get('egm');
 
         const resourceChecks = {};
         for (const entry of result.before.egmEntries) {
@@ -70,12 +72,12 @@ export function apply(ctx) {
         }
 
         const specialistModelCalls = {};
-        for (const specialist of EGM_NAMES.filter((name) => name !== 'egm')) {
+        for (const name of EGM_NAMES) {
           try {
-            await skillTool.execute({ name: specialist }, execControl);
-            specialistModelCalls[specialist] = { rejected: false };
+            await skillTool.execute({ name }, execControl);
+            specialistModelCalls[name] = { rejected: false };
           } catch (error) {
-            specialistModelCalls[specialist] = { rejected: true, code: error?.code ?? null };
+            specialistModelCalls[name] = { rejected: true, code: error?.code ?? null };
           }
         }
 

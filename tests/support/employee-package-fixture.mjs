@@ -14,6 +14,11 @@ import { fileURLToPath } from 'node:url';
 import { writeBundleTarball } from '../../scripts/lib/bundle-write.mjs';
 import { GITEE_VALIDATOR_MODULES } from '../../scripts/lib/private-bundle.mjs';
 import { RELEASE_CONFIG_SECRET, releaseDocumentText } from '../../scripts/lib/release-config.mjs';
+import {
+  EGM_UPSTREAM_LOCK_PATH,
+  EGM_UPSTREAM_LOCK_SCHEMA,
+  extractAndValidateUpstreamArchive,
+} from '../../scripts/lib/egm-upstream.mjs';
 import { EGM_SKILL_NAMES, writeSyntheticEgmSnapshot } from '../../packages/forge-plugin-egm/test/helpers/egm-fixture.mjs';
 
 export const TOOL_ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -156,6 +161,35 @@ export function writeSyntheticEgmArchive(t, {
   const bytes = writeBundleTarball(files, { prefix: `elephant-goldfish-model-${commit}/` });
   writeFileSync(archivePath, bytes);
   return { archivePath, bytes, sha256: sha256Of(bytes), commit, version };
+}
+
+/** Point a fixture source checkout's EGM lock at a synthetic archive (offline build tests). */
+export function setSyntheticEgmLock(root, archive) {
+  const file = join(root, EGM_UPSTREAM_LOCK_PATH);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify({
+    schema: EGM_UPSTREAM_LOCK_SCHEMA,
+    repository: 'google/elephant-goldfish-model',
+    ref: 'main',
+    commit: archive.commit,
+    version: archive.version,
+    archiveSha256: archive.sha256,
+    license: 'Apache-2.0',
+  }, null, 2)}\n`);
+  return file;
+}
+
+/** Build-time EGM stager backed by a synthetic archive instead of the network. */
+export function stageSyntheticEgmArchive(archive) {
+  return ({ destination, lock }) => extractAndValidateUpstreamArchive({
+    archiveBytes: archive.bytes,
+    commit: lock.commit,
+    archiveSha256: lock.archiveSha256,
+    destination,
+    ref: lock.ref,
+    repository: lock.repository,
+    expectedVersion: lock.version,
+  });
 }
 
 /** A committed Git checkout with a pinned host version: what a tag is built from. */

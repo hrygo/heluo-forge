@@ -87,7 +87,7 @@
 
 登录页显示名由桌面壳读取，所以归 `desktop`：它写在统一配置文件的 `config.desktop.presentation` 里，IAM 插件看不到这个键。Gitee 的 5 个键只供含 Gitee 行的历史组合包经独立制包器出包时使用，员工包里的研发套件保持配置中性，所以不进发布配置文档。
 
-`build` 命名空间另有一张登记表 `extensions`：除企业底座外每个可随员工包交付的插件，即桌面扩展，每项写角色、实现它的包与能否限定网络，现在是研发套件 `engineering`、小原 `xiaoyuan`、技能管理器 `skills-manager`、专家 `experts` 与 DOP 工作台 `devops-workbench`。哪些随包、各自适用哪个网络是企业的取值，经文档 `common.build` 段给出（`common.build.desktopExtensions`，以及可以限定网络的每个角色一个 `common.build.extensionZones.<角色>`）；角色与包名的对应不是取值，所以留在声明里。
+`build` 命名空间另有一张登记表 `extensions`：除企业底座外每个可随员工包交付的插件，即桌面扩展，每项写角色、实现它的包与能否限定网络，现在是研发套件 `engineering`、小原 `xiaoyuan`、技能管理器 `skills-manager`、专家 `experts`、DOP 工作台 `devops-workbench` 与 EGM `egm` 六项。哪些随包、各自适用哪个网络是企业的取值，经文档 `common.build` 段给出（`common.build.desktopExtensions`，以及可以限定网络的每个角色一个 `common.build.extensionZones.<角色>`）；角色与包名的对应不是取值，所以留在声明里。
 
 ### 5.2 属性
 

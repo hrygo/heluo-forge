@@ -40,6 +40,7 @@ export const ENTRY_PACKAGE = '@heluo/forge-enterprise-bundle';
 
 /** 研发扩展插件在 profile 中的包名；与公开仓 bundle-manifest 同源。 */
 export const ENGINEERING_PACKAGE = '@heluo/forge-engineering-bundle';
+const EGM_PACKAGE = '@heluo/forge-plugin-egm';
 const DEVOPS_PACKAGE = '@heluo/forge-plugin-devops';
 const GITEE_PACKAGE = '@heluo/forge-plugin-gitee';
 const XIAOYUAN_PACKAGE = '@heluo/forge-plugin-xiaoyuan';
@@ -2163,6 +2164,9 @@ export function verifyFoundationDump(text, { version, engineering = false, stand
   gate('heluo-gitee-gate', 'heluo-gitee', GITEE_PACKAGE,
     engineering || standalone.includes(GITEE_PACKAGE),
     !engineering && inactiveStandalone.includes(GITEE_PACKAGE));
+  gate('heluo-egm-gate', 'heluo-egm-skills', EGM_PACKAGE,
+    standalone.includes(EGM_PACKAGE),
+    inactiveStandalone.includes(EGM_PACKAGE));
   if (standalone.includes(XIAOYUAN_PACKAGE)) gate('heluo-xiaoyuan-gate', 'heluo-xiaoyuan', XIAOYUAN_PACKAGE, true);
   // 不匹配的扩展不是不检查就放行：有效配置里凡是有它的行，都必须在某个
   // 只认旧版本底座别名的装配门之下（或已按字面量停用）。否则，一个没有
@@ -3057,6 +3061,9 @@ function checkFoundationSelection(profile, { version, writesBase = false, engine
     if (incoming || currentValid) {
       activeStandalone.push(name);
     } else if (Array.isArray(retiredOut)) {
+      // With desktop deliveries, the incoming extension list is the whole
+      // configuration. Same-version private_build reruns must retire a removed
+      // extension too, not keep it because the old peer still happens to match.
       retiredOut.push(name);
     } else if (tolerateUnmatched && declared && installed !== null) {
       inactiveStandalone.push(name);
@@ -3675,7 +3682,12 @@ async function installFoundation({ activePlans, recovery, extensionWrites = [], 
       dropSuiteMemberLinks(profile);
       // Remove only newly added packages, then reinstall any previous members
       // as one native operation so neither generation has mismatched peers.
-      const newlyAdded = recovery.filter(({ path }) => path === null);
+      const newlyAdded = [
+        ...recovery.filter(({ path }) => path === null),
+        ...extensionWrites
+          .filter((ext) => !before.bundles.includes(ext.manifest.name))
+          .map((ext) => ({ plan: { packageName: ext.manifest.name } })),
+      ];
       const previous = [...recovery.filter(({ path }) => path !== null), ...xiaoyuanExtraRestore];
       const now = profileSelection(profile);
       const remove = [
@@ -5017,7 +5029,7 @@ export async function runInit(input = {}) {
       : null;
     const incomingExtensions = foundation === null ? new Map() : readIncomingExtensions(input.extensions, release.version);
     const retiredStandalone = [];
-    const { standalone, inactiveStandalone } = foundation === null
+    let { standalone, inactiveStandalone } = foundation === null
       ? { standalone: [], inactiveStandalone: [] }
       : checkFoundationSelection(xiaoyuanPlan?.profileForBase ?? profile, {
         version: release.version,
@@ -5101,7 +5113,14 @@ export async function runInit(input = {}) {
       }
     }
 
-    const anyWrite = activePlans.some((plan) => plan.needsWrite);
+    // 环境确定后、任何扩展写入前，按员工包清单声明的适用区域裁剪（issue #776）。
+    const extensionWrites = cutExtensionsByNetworkZone(deliveredExtensions, resolvedNetworkPlan, dirname(release.dir));
+    const anyWrite = activePlans.some((plan) => plan.needsWrite) || (foundation !== null && extensionWrites.length > 0);
+    // 新增的扩展在 add 之后才进入 bundles；先把它纳入安装后门禁核验的集合。
+    standalone = [...new Set([
+      ...standalone,
+      ...extensionWrites.map((ext) => ext.manifest.name).filter((name) => name !== XIAOYUAN_PACKAGE && name !== ENTRY_PACKAGE && name !== ENGINEERING_PACKAGE),
+    ])];
     // 工具链是研发套件的**运行前置**：与插件依赖/bundle 选择无关，缺失只让 DOP/Gitee
     // 工具不可用，不阻断套件安装。
     const toolchainWanted = engineering !== null && !preserveUninstalled;
@@ -5207,8 +5226,6 @@ export async function runInit(input = {}) {
       if (!dryRun) settleEnterpriseConfig({ profileDir: profile.dir, enterpriseConfig, lines });
       return network;
     };
-    // 环境确定后、任何扩展写入前，按员工包清单声明的适用区域裁剪（issue #776）。
-    const extensionWrites = cutExtensionsByNetworkZone(deliveredExtensions, resolvedNetworkPlan, dirname(release.dir));
 
     if (!anyWrite) {
       if (options.dryRun) {

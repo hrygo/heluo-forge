@@ -1,0 +1,9 @@
+{
+  "schema": "heluo-egm-upstream-lock/1",
+  "repository": "google/elephant-goldfish-model",
+  "ref": "main",
+  "commit": "2718d152bacfe5ca7ae0f271b5585017f7709d09",
+  "version": "0.2.0",
+  "archiveSha256": "c278714f53b7a7cb071d12cb855191c4416d4745ecbbb7e059e3a0f96171796d",
+  "license": "Apache-2.0"
+}

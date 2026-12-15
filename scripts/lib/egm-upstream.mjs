@@ -1,16 +1,14 @@
 /**
- * Build-time upstream resolver, archive downloader, and admission gate for
- * `@heluo/forge-plugin-egm`.
+ * Build-time upstream archive downloader and admission gate for `@heluo/forge-plugin-egm`.
  *
- * Resolves `google/elephant-goldfish-model` `main` HEAD commit SHA (or uses a
- * tag-pinned commit when rerunning an existing draft release), downloads the
- * immutable commit tarball from codeload, extracts allowlisted directories
- * without symlinks or test paths, and validates the snapshot fail-closed via
- * `validateAndLoadEgmSnapshot`.
+ * The upstream commit and archive digest come from the checked-in lock file
+ * (`docs/contracts/egm-upstream.lock.json`). Builds never resolve a moving branch;
+ * a lock edit is a reviewed source change. The download is an immutable commit
+ * tarball from codeload; extraction is allowlisted, link-safe and validated
+ * fail-closed through `validateAndLoadEgmSnapshot`.
  */
 import { createHash } from 'node:crypto';
 import {
-  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -18,10 +16,9 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
 import {
@@ -33,9 +30,7 @@ import {
   validateAndLoadEgmSnapshot,
 } from '../../packages/forge-plugin-egm/src/snapshot.mjs';
 import { stableJson } from './release-support.mjs';
-import { RELEASE_MANIFEST_FILE } from './release-manifest.mjs';
 
-export const GITHUB_API = 'https://api.github.com';
 export const GITHUB_CODELOAD = 'https://codeload.github.com';
 export const EGM_PLUGIN_PACKAGE = '@heluo/forge-plugin-egm';
 export const EGM_UPSTREAM_ARCHIVE_LIMITS = Object.freeze({
@@ -48,14 +43,15 @@ const BLOCK_SIZE = 512;
 const ZERO_BLOCK = Buffer.alloc(BLOCK_SIZE);
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
-const REPOSITORY_SLUG = /^[A-Za-z0-9][A-Za-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+
+export const EGM_UPSTREAM_LOCK_SCHEMA = 'heluo-egm-upstream-lock/1';
+export const EGM_UPSTREAM_LOCK_PATH = 'docs/contracts/egm-upstream.lock.json';
 
 export const EGM_UPSTREAM_ERROR_CODES = Object.freeze({
-  RESOLVE_FAILED: 'EGM_UPSTREAM_RESOLVE_FAILED',
+  LOCK_INVALID: 'EGM_UPSTREAM_LOCK_INVALID',
   DOWNLOAD_FAILED: 'EGM_UPSTREAM_DOWNLOAD_FAILED',
   ARCHIVE_INVALID: 'EGM_UPSTREAM_ARCHIVE_INVALID',
   VALIDATION_FAILED: 'EGM_UPSTREAM_VALIDATION_FAILED',
-  TAG_COMMIT_RESOLVE_FAILED: 'EGM_TAG_COMMIT_RESOLVE_FAILED',
 });
 
 export class EgmUpstreamError extends Error {
@@ -159,11 +155,17 @@ export function isAllowlistedUpstreamPath(repoRelativePath) {
   if (parts.some((part) => ['test', 'tests', 'node_modules', '.git', '__pycache__'].includes(part))) {
     return false;
   }
-  if (/\.test\.[cm]?js$/iu.test(repoRelativePath)) {
-    return false;
-  }
+  if (/\.test\.[cm]?js$/iu.test(repoRelativePath)) return false;
+  // Skill-internal test prompts and scenarios are maintainer fixtures, not runtime instructions.
+  if (/(^|\/)(TEST\.md|test_scenarios\.yaml)$/u.test(repoRelativePath)) return false;
   if (repoRelativePath === 'LICENSE' || repoRelativePath === 'plugin.json') return true;
-  return ['skills/', 'agents/', 'resources/', 'docs/'].some((prefix) => repoRelativePath.startsWith(prefix));
+  if (repoRelativePath === 'resources/README.md') return false;
+  // Only docs the skills actually link to are shipped; design records and broad
+  // manuals otherwise add broken links and unreviewed instruction surface.
+  if (repoRelativePath.startsWith('docs/')) {
+    return ['docs/claude.md', 'docs/codex.md', 'docs/harnesses.md'].includes(repoRelativePath);
+  }
+  return ['skills/', 'agents/', 'resources/'].some((prefix) => repoRelativePath.startsWith(prefix));
 }
 
 /**
@@ -224,9 +226,23 @@ export function parseUpstreamTarGz(bytes) {
     }
 
     const rawPath = nextPax.path ?? nextLongName ?? (prefix ? `${prefix}/${name}` : name);
+    if (nextPax.size !== undefined && nextPax.size !== size) {
+      fail(
+        EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID,
+        `pax size override does not match the tar header size for ${rawPath}: ${nextPax.size} != ${size}`,
+      );
+    }
     const actualSize = nextPax.size ?? size;
     nextPax = {};
     nextLongName = undefined;
+    // The header size checked above may be overridden by a PAX record. Re-check the
+    // effective size before slicing so an oversized record cannot cause silent truncation.
+    if (!Number.isSafeInteger(actualSize) || actualSize < 0
+      || actualSize > EGM_UPSTREAM_ARCHIVE_LIMITS.fileBytes
+      || bodyStart + actualSize > tar.length
+      || bodyStart + padded(actualSize) > tar.length) {
+      fail(EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `truncated or oversized tar entry after PAX override: ${rawPath}`);
+    }
 
     if (typeflag === '5') {
       validateRelativeArchivePath(rawPath);
@@ -259,51 +275,14 @@ export function parseUpstreamTarGz(bytes) {
     rawFiles.push({ path: repoPath, content });
     offset = bodyStart + padded(actualSize);
   }
+  if (offset + BLOCK_SIZE > tar.length && tar.subarray(offset).some((byte) => byte !== 0)) {
+    fail(EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, 'truncated tar header at the end of the archive');
+  }
 
   return {
     entries: rawFiles,
     globalComment: typeof globalPax.comment === 'string' ? globalPax.comment : undefined,
   };
-}
-
-/**
- * Resolve the current `main` HEAD commit SHA from upstream GitHub API.
- */
-export async function resolveUpstreamMainCommit({
-  fetchImpl = globalThis.fetch,
-  apiBase = GITHUB_API,
-  repository = EGM_UPSTREAM_REPO,
-  ref = EGM_UPSTREAM_REF,
-  token,
-} = {}) {
-  const base = apiBase.replace(/\/+$/u, '');
-  const url = `${base}/repos/${repository}/commits/${encodeURIComponent(ref)}`;
-  let response;
-  try {
-    response = await fetchImpl(url, {
-      headers: githubHeaders({ token, accept: 'application/vnd.github+json' }),
-      cache: 'no-store',
-    });
-  } catch (error) {
-    fail(EGM_UPSTREAM_ERROR_CODES.RESOLVE_FAILED, `failed to resolve ${repository}@${ref}: ${error.message}`);
-  }
-  if (!response?.ok) {
-    fail(
-      EGM_UPSTREAM_ERROR_CODES.RESOLVE_FAILED,
-      `failed to resolve ${repository}@${ref}: HTTP ${response?.status ?? 'UNKNOWN'}`,
-    );
-  }
-  let payload;
-  try {
-    payload = await response.json();
-  } catch (error) {
-    fail(EGM_UPSTREAM_ERROR_CODES.RESOLVE_FAILED, `invalid JSON from commits API: ${error.message}`);
-  }
-  const sha = payload?.sha;
-  if (typeof sha !== 'string' || !COMMIT_SHA.test(sha)) {
-    fail(EGM_UPSTREAM_ERROR_CODES.RESOLVE_FAILED, `upstream commit API returned invalid sha: ${JSON.stringify(sha)}`);
-  }
-  return sha;
 }
 
 /**
@@ -315,6 +294,7 @@ export async function downloadUpstreamArchive({
   codeloadBase = GITHUB_CODELOAD,
   repository = EGM_UPSTREAM_REPO,
   token,
+  retryDelayMs = 200,
 } = {}) {
   if (typeof commit !== 'string' || !COMMIT_SHA.test(commit)) {
     fail(
@@ -324,18 +304,27 @@ export async function downloadUpstreamArchive({
   }
   const base = codeloadBase.replace(/\/+$/u, '');
   const url = `${base}/${repository}/tar.gz/${commit}`;
+  const requestOptions = {
+    headers: githubHeaders({ token, accept: 'application/octet-stream' }),
+    redirect: 'follow',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(30_000),
+  };
   let response;
-  try {
-    response = await fetchImpl(url, {
-      headers: githubHeaders({ token, accept: 'application/octet-stream' }),
-      redirect: 'follow',
-      cache: 'no-store',
-    });
-  } catch (error) {
-    fail(EGM_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `failed to download ${url}: ${error.message}`);
+  let lastFailure;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      response = await fetchImpl(url, requestOptions);
+      if (response?.ok) break;
+      lastFailure = `HTTP ${response?.status ?? 'UNKNOWN'}`;
+      if (response?.status !== 429 && !(response?.status >= 500)) break;
+    } catch (error) {
+      lastFailure = error.message;
+    }
+    if (attempt < 2 && retryDelayMs > 0) await new Promise((done) => setTimeout(done, retryDelayMs * (2 ** attempt)));
   }
   if (!response?.ok) {
-    fail(EGM_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `downloading ${url} returned HTTP ${response?.status ?? 'UNKNOWN'}`);
+    fail(EGM_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `downloading ${url} failed: ${lastFailure ?? 'no response'}`);
   }
   const bytes = Buffer.from(await response.arrayBuffer());
   if (bytes.length === 0 || bytes.length > EGM_UPSTREAM_ARCHIVE_LIMITS.compressedBytes) {
@@ -358,7 +347,7 @@ function ensureCleanDestination(destination) {
   return dest;
 }
 
-function finalizeValidatedSnapshot({ stagingDir, destination, commit, archiveSha256, ref, repository }) {
+function finalizeValidatedSnapshot({ stagingDir, destination, commit, archiveSha256, ref, repository, expectedVersion }) {
   let loaded;
   try {
     loaded = validateAndLoadEgmSnapshot(stagingDir, { requireSourceManifest: false });
@@ -368,6 +357,8 @@ function finalizeValidatedSnapshot({ stagingDir, destination, commit, archiveSha
     }
     throw error;
   }
+
+  validateExpectedVersion(loaded.plugin.version, expectedVersion);
 
   const provenance = {
     schema: EGM_SOURCE_SCHEMA,
@@ -417,6 +408,7 @@ export function extractAndValidateUpstreamArchive({
   destination,
   ref = EGM_UPSTREAM_REF,
   repository = EGM_UPSTREAM_REPO,
+  expectedVersion = undefined,
 }) {
   if (typeof commit !== 'string' || !COMMIT_SHA.test(commit)) {
     fail(EGM_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, `commit must be a 40-hex SHA, got ${JSON.stringify(commit)}`);
@@ -446,253 +438,110 @@ export function extractAndValidateUpstreamArchive({
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, entry.content, { mode: 0o644 });
     }
-    return finalizeValidatedSnapshot({ stagingDir, destination: dest, commit, archiveSha256: digest, ref, repository });
+    return finalizeValidatedSnapshot({ stagingDir, destination: dest, commit, archiveSha256: digest, ref, repository, expectedVersion });
   } catch (error) {
     rmSync(stagingDir, { recursive: true, force: true });
     throw error;
   }
 }
 
-function collectAllowlistedDirectoryFiles(rootDir, currentDir = rootDir, files = []) {
-  for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
-    const full = join(currentDir, entry.name);
-    const stats = lstatSync(full);
-    if (stats.isSymbolicLink()) {
-      fail(EGM_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, `local snapshot contains symbolic link: ${relative(rootDir, full)}`);
-    }
-    if (stats.isDirectory()) {
-      collectAllowlistedDirectoryFiles(rootDir, full, files);
-    } else if (stats.isFile()) {
-      const rel = relative(rootDir, full).split(sep).join('/');
-      if (isAllowlistedUpstreamPath(rel)) files.push({ rel, full });
-    }
+function validateExpectedVersion(loadedVersion, expectedVersion) {
+  if (expectedVersion !== undefined && loadedVersion !== expectedVersion) {
+    fail(
+      EGM_UPSTREAM_ERROR_CODES.VALIDATION_FAILED,
+      `upstream plugin version ${JSON.stringify(loadedVersion)} does not match the upstream lock ${JSON.stringify(expectedVersion)}`,
+    );
   }
-  return files;
 }
 
 /**
- * Synchronously stage and validate an EGM snapshot from a local `.tar.gz` archive
- * or extracted directory (for offline builds and tests).
+ * Validate and normalize one upstream lock object. Unknown and missing fields are
+ * refused so two authors cannot spell the same lock two ways.
  */
-export function stageEgmUpstreamFromLocal({
-  fromPath,
-  commit,
-  destination,
-  ref = EGM_UPSTREAM_REF,
-  repository = EGM_UPSTREAM_REPO,
-}) {
-  const sourcePath = resolve(fromPath);
-  if (!existsSync(sourcePath)) {
-    fail(EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `--from path does not exist: ${sourcePath}`);
+export function parseEgmUpstreamLock(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    fail(EGM_UPSTREAM_ERROR_CODES.LOCK_INVALID, 'EGM upstream lock must be a JSON object');
   }
-  const stats = statSync(sourcePath);
-  if (stats.isFile()) {
-    const archiveBytes = readFileSync(sourcePath);
-    let resolvedCommit = commit;
-    if (resolvedCommit === undefined) {
-      const { globalComment } = parseUpstreamTarGz(archiveBytes);
-      if (typeof globalComment === 'string' && COMMIT_SHA.test(globalComment)) {
-        resolvedCommit = globalComment;
-      }
-    }
-    if (typeof resolvedCommit !== 'string' || !COMMIT_SHA.test(resolvedCommit)) {
-      fail(EGM_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, 'local archive requires --commit <40-hex sha> or a commit comment in pax global header');
-    }
-    return extractAndValidateUpstreamArchive({
-      archiveBytes,
-      commit: resolvedCommit,
-      archiveSha256: sha256Hex(archiveBytes),
-      destination,
-      ref,
-      repository,
-    });
+  const expectedKeys = ['archiveSha256', 'commit', 'license', 'ref', 'repository', 'schema', 'version'];
+  const actualKeys = Object.keys(value).sort();
+  if (actualKeys.length !== expectedKeys.length || actualKeys.some((key, index) => key !== expectedKeys[index])) {
+    fail(EGM_UPSTREAM_ERROR_CODES.LOCK_INVALID, `EGM upstream lock has an invalid field set: ${actualKeys.join(', ')}`);
   }
-
-  if (!stats.isDirectory()) {
-    fail(EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `--from path must be a file or directory: ${sourcePath}`);
+  if (value.schema !== EGM_UPSTREAM_LOCK_SCHEMA) {
+    fail(EGM_UPSTREAM_ERROR_CODES.LOCK_INVALID, `EGM upstream lock schema must be ${EGM_UPSTREAM_LOCK_SCHEMA}`);
   }
+  if (value.repository !== EGM_UPSTREAM_REPO) {
+    fail(EGM_UPSTREAM_ERROR_CODES.LOCK_INVALID, `EGM upstream lock repository must be ${EGM_UPSTREAM_REPO}`);
+  }
+  if (value.ref !== EGM_UPSTREAM_REF) {
+    fail(EGM_UPSTREAM_ERROR_CODES.LOCK_INVALID, `EGM upstream lock ref must be ${EGM_UPSTREAM_REF}`);
+  }
+  if (typeof value.commit !== 'string' || !COMMIT_SHA.test(value.commit)) {
+    fail(EGM_UPSTREAM_ERROR_CODES.LOCK_INVALID, 'EGM upstream lock commit must be a 40-hex commit SHA');
+  }
+  if (typeof value.archiveSha256 !== 'string' || !SHA256_HEX.test(value.archiveSha256)) {
+    fail(EGM_UPSTREAM_ERROR_CODES.LOCK_INVALID, 'EGM upstream lock archiveSha256 must be a 64-hex digest');
+  }
+  if (typeof value.version !== 'string' || value.version.trim() === '' || value.version !== value.version.trim()) {
+    fail(EGM_UPSTREAM_ERROR_CODES.LOCK_INVALID, 'EGM upstream lock version must be a non-empty version string');
+  }
+  if (value.license !== EGM_UPSTREAM_LICENSE) {
+    fail(EGM_UPSTREAM_ERROR_CODES.LOCK_INVALID, `EGM upstream lock license must be ${EGM_UPSTREAM_LICENSE}`);
+  }
+  return Object.freeze({ ...value });
+}
 
-  const dest = ensureCleanDestination(destination);
-  const parent = dirname(dest);
-  mkdirSync(parent, { recursive: true });
-  const stagingDir = join(parent, `.egm-upstream-stage-${process.pid}-${Date.now().toString(36)}`);
-  mkdirSync(stagingDir, { recursive: true, mode: 0o700 });
-
+/** Read and validate the checked-in upstream lock. */
+export function readEgmUpstreamLock(lockPath) {
+  let text;
   try {
-    let existingSource = null;
-    if (existsSync(join(sourcePath, 'source.json'))) {
-      existingSource = validateAndLoadEgmSnapshot(sourcePath, { requireSourceManifest: true }).source;
-    }
-    const files = collectAllowlistedDirectoryFiles(sourcePath);
-    for (const { rel, full } of files) {
-      const target = join(stagingDir, rel);
-      mkdirSync(dirname(target), { recursive: true });
-      cpSync(full, target);
-    }
-    const resolvedCommit = commit ?? existingSource?.commit;
-    if (typeof resolvedCommit !== 'string' || !COMMIT_SHA.test(resolvedCommit)) {
-      fail(EGM_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, 'local directory requires source.json or --commit <40-hex sha>');
-    }
-    const archiveSha256 = existingSource?.archiveSha256 ?? sha256Hex(Buffer.from(`${resolvedCommit}\n`));
-    return finalizeValidatedSnapshot({
-      stagingDir,
-      destination: dest,
-      commit: resolvedCommit,
-      archiveSha256,
-      ref: existingSource?.ref ?? ref,
-      repository: existingSource?.repository ?? repository,
-    });
+    text = readFileSync(lockPath, 'utf8');
   } catch (error) {
-    rmSync(stagingDir, { recursive: true, force: true });
-    if (error instanceof EgmSnapshotError) {
-      fail(EGM_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, error.message, { snapshotCode: error.code, ...error.details });
-    }
-    throw error;
+    fail(EGM_UPSTREAM_ERROR_CODES.LOCK_INVALID, `cannot read EGM upstream lock ${lockPath}: ${error.message}`);
   }
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    fail(EGM_UPSTREAM_ERROR_CODES.LOCK_INVALID, `invalid JSON in EGM upstream lock ${lockPath}: ${error.message}`);
+  }
+  return parseEgmUpstreamLock(value);
 }
 
 /**
- * Resolve, download, and validate the upstream EGM snapshot into `destination`.
+ * Download and validate the snapshot named by the checked-in lock. The digest is
+ * checked against both the response bytes and the lock before extraction.
  */
 export async function stageEgmUpstream({
   destination,
-  commit,
-  fromPath,
+  lock,
   fetchImpl = globalThis.fetch,
-  apiBase = GITHUB_API,
   codeloadBase = GITHUB_CODELOAD,
-  repository = EGM_UPSTREAM_REPO,
-  ref = EGM_UPSTREAM_REF,
   token,
+  retryDelayMs = 200,
 }) {
-  if (fromPath !== undefined) {
-    return stageEgmUpstreamFromLocal({ fromPath, commit, destination, ref, repository });
-  }
-  const resolvedCommit = commit ?? await resolveUpstreamMainCommit({ fetchImpl, apiBase, repository, ref, token });
+  const pinned = parseEgmUpstreamLock(lock);
   const { bytes, archiveSha256 } = await downloadUpstreamArchive({
-    commit: resolvedCommit,
+    commit: pinned.commit,
     fetchImpl,
     codeloadBase,
-    repository,
+    repository: pinned.repository,
     token,
+    retryDelayMs,
   });
-  return extractAndValidateUpstreamArchive({
-    archiveBytes: bytes,
-    commit: resolvedCommit,
-    archiveSha256,
-    destination,
-    ref,
-    repository,
-  });
-}
-
-/**
- * Resolve whether an existing draft Release for `tag` already pinned an EGM
- * upstream commit. Rerunning the same tag with the same `privateBuild` reuses
- * that commit so output bytes stay reproducible; bumping `privateBuild`
- * (`-corp.N`) clears the pin and resolves current `main`.
- */
-export async function resolveTagPinnedEgmCommit({
-  tag,
-  repo,
-  privateBuild = 1,
-  token,
-  apiBase = GITHUB_API,
-  fetchImpl = globalThis.fetch,
-} = {}) {
-  if (typeof tag !== 'string' || tag.trim() === '') {
-    fail(EGM_UPSTREAM_ERROR_CODES.TAG_COMMIT_RESOLVE_FAILED, 'tag is required');
-  }
-  if (typeof repo !== 'string' || !REPOSITORY_SLUG.test(repo)) {
-    fail(EGM_UPSTREAM_ERROR_CODES.TAG_COMMIT_RESOLVE_FAILED, `invalid repository slug: ${JSON.stringify(repo)}`);
-  }
-  if (!Number.isSafeInteger(privateBuild) || privateBuild < 1) {
-    fail(EGM_UPSTREAM_ERROR_CODES.TAG_COMMIT_RESOLVE_FAILED, 'privateBuild must be a positive integer');
-  }
-
-  const base = apiBase.replace(/\/+$/u, '');
-  let draftRelease = null;
-  for (let page = 1; page <= 20; page += 1) {
-    let response;
-    try {
-      response = await fetchImpl(`${base}/repos/${repo}/releases?per_page=100&page=${page}`, {
-        headers: githubHeaders({ token, accept: 'application/vnd.github+json' }),
-        cache: 'no-store',
-      });
-    } catch (error) {
-      fail(EGM_UPSTREAM_ERROR_CODES.TAG_COMMIT_RESOLVE_FAILED, `failed to list releases: ${error.message}`);
-    }
-    if (!response?.ok) {
-      fail(
-        EGM_UPSTREAM_ERROR_CODES.TAG_COMMIT_RESOLVE_FAILED,
-        `listing releases returned HTTP ${response?.status ?? 'UNKNOWN'}`,
-      );
-    }
-    const pageReleases = await response.json();
-    if (!Array.isArray(pageReleases) || pageReleases.length === 0) break;
-    const match = pageReleases.find((release) => release?.tag_name === tag && release?.draft === true);
-    if (match !== undefined) {
-      draftRelease = match;
-      break;
-    }
-    if (pageReleases.length < 100) break;
-  }
-
-  if (draftRelease === null) {
-    return { pinned: false, reason: 'no-draft-release' };
-  }
-  const manifestAsset = (Array.isArray(draftRelease.assets) ? draftRelease.assets : [])
-    .find((asset) => asset?.name === RELEASE_MANIFEST_FILE && Number.isSafeInteger(asset?.id));
-  if (manifestAsset === undefined) {
-    return { pinned: false, reason: 'no-release-manifest-asset' };
-  }
-
-  let assetResponse;
-  try {
-    assetResponse = await fetchImpl(`${base}/repos/${repo}/releases/assets/${manifestAsset.id}`, {
-      headers: githubHeaders({ token, accept: 'application/octet-stream' }),
-      redirect: 'follow',
-      cache: 'no-store',
-    });
-  } catch (error) {
-    fail(EGM_UPSTREAM_ERROR_CODES.TAG_COMMIT_RESOLVE_FAILED, `failed to read ${RELEASE_MANIFEST_FILE}: ${error.message}`);
-  }
-  if (!assetResponse?.ok) {
+  if (archiveSha256 !== pinned.archiveSha256) {
     fail(
-      EGM_UPSTREAM_ERROR_CODES.TAG_COMMIT_RESOLVE_FAILED,
-      `reading ${RELEASE_MANIFEST_FILE} returned HTTP ${assetResponse?.status ?? 'UNKNOWN'}`,
+      EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID,
+      `archive SHA-256 for ${pinned.commit} does not match the EGM upstream lock`,
     );
   }
-
-  let manifest;
-  try {
-    manifest = JSON.parse(await assetResponse.text());
-  } catch (error) {
-    fail(EGM_UPSTREAM_ERROR_CODES.TAG_COMMIT_RESOLVE_FAILED, `invalid ${RELEASE_MANIFEST_FILE} JSON: ${error.message}`);
-  }
-
-  const egmEntry = (Array.isArray(manifest?.packages) ? manifest.packages : [])
-    .find((entry) => entry?.name === EGM_PLUGIN_PACKAGE);
-  const recordedCommit = egmEntry?.upstream?.commit;
-  if (typeof recordedCommit !== 'string' || !COMMIT_SHA.test(recordedCommit)) {
-    return { pinned: false, reason: 'no-recorded-egm-commit' };
-  }
-
-  const recordedPrivateBuild = Number.isSafeInteger(manifest?.privateBuild) && manifest.privateBuild >= 1
-    ? manifest.privateBuild
-    : 1;
-  if (privateBuild <= recordedPrivateBuild) {
-    return {
-      pinned: true,
-      commit: recordedCommit,
-      recordedPrivateBuild,
-      reason: 'pinned-to-existing-tag-draft',
-    };
-  }
-  return {
-    pinned: false,
-    previousCommit: recordedCommit,
-    recordedPrivateBuild,
-    reason: 'private-build-incremented',
-  };
+  return extractAndValidateUpstreamArchive({
+    archiveBytes: bytes,
+    commit: pinned.commit,
+    archiveSha256: pinned.archiveSha256,
+    destination,
+    ref: pinned.ref,
+    repository: pinned.repository,
+    expectedVersion: pinned.version,
+  });
 }
