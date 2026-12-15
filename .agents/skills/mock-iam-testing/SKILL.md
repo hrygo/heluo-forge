@@ -29,6 +29,8 @@ description: 在 macOS 上用本机模拟 IAM 与模型网关验收 Heluo Forge 
    ```
 
    `HELUO_DESKTOP_IAM_MOCK=1` 只让桌面壳接受回环 HTTP 的登录授权地址，不是 IAM 地址的开关。当前 shell 若带 `ELECTRON_RUN_AS_NODE=1`，Electron 会按 Node 模式立即退出，必须先 `env -u`。
+
+   macOS 的「重启」是先从菜单或按 `⌘Q` 完全退出旧 App，再执行本命令。只关窗口会隐藏旧进程，从 Dock / Finder 重开也不会继承 `HELUO_DESKTOP_IAM_MOCK=1`；旧进程会继续缺开关。也要保持第 3 步的 mock 运行，停止后 15599 不再监听，重新登录前需先重启 mock。
 8. **逐环验收**：在 App 内用 `mock-user`、`mock-password`、验证码 `123456` 完成登录。用 `auth whoami --json` 核对 `status=ready`、`signedIn=true` 和主体 `E1001`（UI 显示已登录、AI 服务已就绪）。从模型菜单选网关提供的企业模型，发一条不含敏感信息的测试消息；mock 日志应有 `gw POST /v1/chat/completions 200`。无 token 的 `/v1/models` 401 不证明可用。续期看 `logs/forge-iam-session-renewal.jsonl` 的同一 `renewalId` 的 `renewal-fired` 与 `refresh-committed`，确认时间跨过 90 秒有效期；别只凭 UI 状态下结论。
 9. **收尾与结论**：停止本轮 mock（属主明确的终端 `Ctrl+C`），按[停止与清理](../../../packages/forge-core-iam/docs/local-mock-testing.md#停止与清理)恢复补丁 / 首启记录、删除 static hosts 条目与临时目录。证据只留版本、摘要、脱敏时间、状态与错误码。结论写「mock 通过（本机模拟）」，未做真实企业环境就保持待测。模拟 IAM 状态只在内存，重启后旧授权失败需要重新登录。
 
@@ -45,10 +47,11 @@ description: 在 macOS 上用本机模拟 IAM 与模型网关验收 Heluo Forge 
 | `FIRST_RUN_FAILED（安装器 IAM_DISCOVERY_FAILED）`，状态页停在等待企业网络 | 安装器使用包内 Discovery 绑定，不读 profile 补丁；确认 `already-installed` 后按首启 SOP 写 marker。不要误判为 mock 未启动。 |
 | `IAM_UNCONFIGURED` | 运行期 `heluo-iam` 补丁丢 `configFrom: unified-file` 或因整段替换丢字段；用 `--dump-config` 核对有效行。 |
 | UI 显示授权失效，日志 `IAM_CLIENT_AUTH_CONTEXT_INVALID` | public / confidential 切换后的旧授权上下文不匹配；在界面点「登录」重新登录。 |
+| 点登录立即失败，日志 `target-validation` / `AUTHORIZATION_INSECURE_HTTP` | 当前 App 没有带 `HELUO_DESKTOP_IAM_MOCK=1` 启动，回环 HTTP 授权地址被壳拒绝。先按 `⌘Q` 完全退出旧进程，再从终端带开关重启；只关窗口或从 Dock / Finder 重开不够。 |
 | `IAM_CLI_BINDING_MISMATCH` | 走了已安装的 `heluo-forge` 启动器入口，Host 绑定回执缺失或不匹配。本机 mock 预置按指南的完整命令直接 `node .../heluo-forge.mjs client-secret set`；不要给已安装的 `heluo-forge` 启动器改或伪造门禁环境变量、参数，真实企业环境按受管绑定排查。 |
 | App 一启动就退出 | shell 导出 `ELECTRON_RUN_AS_NODE=1`；用 `env -u ELECTRON_RUN_AS_NODE` 重启并确认主进程在运行。 |
 | 升级后旧补丁、`dsh-mail` 等本地定制消失 | 内嵌 DSH 版本变化会归档旧 profile 后重建；从 `<profile>.bak-*` 取需内容，在新 profile 上按新配置形态重做，不要整份复制旧 `package.json`。 |
-| mock 重启后登录态失效或 refresh 被拒 | 模拟令牌状态只在进程内；重新登录，不要以此判断真实企业会话行为。 |
+| mock 重启后登录态失效或 refresh 被拒；或登录 / 续期请求连不上 15599 | 模拟令牌状态只在进程内，模拟 IAM 停止后端口也不再监听；先重启第 3 步的 mock，再从第 7 步重启 App 并重新登录，不要以此判断真实企业会话行为。 |
 
 ## 证据与相关工具
 

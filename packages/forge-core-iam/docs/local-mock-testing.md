@@ -239,6 +239,8 @@ env -u ELECTRON_RUN_AS_NODE HELUO_DESKTOP_IAM_MOCK=1 \
   /Applications/heluo-forge-enterprise.app/Contents/MacOS/heluo-forge-enterprise
 ```
 
+macOS 上关闭窗口只会隐藏 App，旧进程及启动时的环境变量仍然存在。要切换启动开关，先从菜单或按 `⌘Q` 完全退出旧进程，再从终端重新执行上面的命令；从 Dock 或 Finder 重开不会继承 `HELUO_DESKTOP_IAM_MOCK=1`。缺少该变量时，登录在 `target-validation` 以 `AUTHORIZATION_INSECURE_HTTP` 拒绝回环 HTTP 授权地址。模拟服务停止后 15599 不再监听，重新登录前也要先重启本轮 mock。
+
 如测试包使用 confidential 模式，在启动命令中加 `MOCK_CLIENT_ID=<clientId> MOCK_IAM_CLIENT_SECRET=<合成密钥>`（`MOCK_CLIENT_ID` 默认 `heluo-local-uat`，要与统一配置里的 `clientId` 相同），并在登录前用随已安装 profile 的 Node 入口把同一合成值写入与 App 相同的凭据库。`--issuer` 填 Discovery 文档声明的 issuer（模拟 IAM 为 `http://127.0.0.1:15599`），不是带 `/.well-known/...` 的 `discoveryUrl`；`--client-id`、`--method`、`--ref` 分别取统一配置的 `clientId`、`clientAuthMethod`、`clientSecretRef`。示例（0.2.10-test.2 的字段值为 `DSH` / `client_secret_post` / `enterprise-oidc`，按实际包替换）：
 
 ```sh
