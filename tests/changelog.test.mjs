@@ -9,9 +9,14 @@ import {
   ChangelogError,
   KEEP_A_CHANGELOG_URL,
   SEMVER_URL,
+  checkPrChangelogPolicy,
   compareSemver,
   parseChangelog,
+  parseFragmentFilename,
+  formatFragmentFilename,
+  normalizeFragmentBody,
   validateChangelog,
+  validateFragments,
   extractReleaseNotes,
   parseConventionalCommit,
   draftFromCommits,
@@ -227,3 +232,168 @@ test('validateChangelog rejects extra non-blockquote intro paragraphs and ignore
   assert.equal(tildeResult.ok, true, tildeResult.errors.join('\n'));
 });
 
+test('parseFragmentFilename and formatFragmentFilename enforce naming and categories', () => {
+  const parsed = parseFragmentFilename('1008-network-zone-probe.fixed.md');
+  assert.deepEqual(parsed, {
+    filename: '1008-network-zone-probe.fixed.md',
+    stem: '1008-network-zone-probe',
+    type: 'fixed',
+    category: 'Fixed',
+  });
+  assert.equal(parseFragmentFilename('1008.unknown.md'), null);
+  assert.equal(parseFragmentFilename('Uppercase.added.md'), null);
+
+  assert.equal(
+    formatFragmentFilename({ id: '1008', slug: 'network-zone-probe', type: 'fixed' }),
+    '1008-network-zone-probe.fixed.md',
+  );
+  assert.equal(formatFragmentFilename({ id: '999', type: 'added' }), '999.added.md');
+  assert.throws(
+    () => formatFragmentFilename({ id: 'bad/id', type: 'fixed' }),
+    (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_ID_INVALID',
+  );
+  assert.throws(
+    () => formatFragmentFilename({ id: '1008', type: 'misc' }),
+    (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_TYPE_INVALID',
+  );
+});
+
+test('normalizeFragmentBody normalizes bullets and rejects headings or conflict markers', () => {
+  assert.equal(normalizeFragmentBody('修复探测误判（#1008）。'), '- 修复探测误判（#1008）。');
+  assert.equal(normalizeFragmentBody('- 已带列表项（#1008）。'), '- 已带列表项（#1008）。');
+  assert.throws(
+    () => normalizeFragmentBody('   '),
+    (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_EMPTY',
+  );
+  assert.throws(
+    () => normalizeFragmentBody('### Added\n- bad'),
+    (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_HEADING',
+  );
+  assert.throws(
+    () => normalizeFragmentBody('<<<<<<< HEAD\n- conflict'),
+    (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_CONFLICT_MARKER',
+  );
+});
+
+test('validateFragments validates and sorts fragment entries deterministically', () => {
+  const ok = validateFragments([
+    { filename: '1008-probe.fixed.md', content: '修复区域探测（#1008）。' },
+    { filename: '0997-egm.added.md', content: '- 新增桌面扩展通道（#997）。' },
+  ]);
+  assert.equal(ok.ok, true);
+  assert.deepEqual(
+    ok.fragments.map((f) => f.filename),
+    ['0997-egm.added.md', '1008-probe.fixed.md'],
+  );
+
+  const bad = validateFragments([
+    { filename: 'bad-name.md', content: 'hello' },
+    { filename: '1008.fixed.md', content: '' },
+  ]);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.errors.length, 2);
+});
+
+test('checkPrChangelogPolicy blocks direct CHANGELOG.md edits except on release PRs', () => {
+  assert.equal(
+    checkPrChangelogPolicy({ changedFiles: ['changelog.d/1008.fixed.md', 'src/a.mjs'] }).ok,
+    true,
+  );
+  const blocked = checkPrChangelogPolicy({
+    changedFiles: ['CHANGELOG.md', 'src/a.mjs'],
+    labels: ['bug'],
+    branch: 'fix/issue-1008',
+  });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /changelog\.d\//);
+
+  assert.equal(
+    checkPrChangelogPolicy({
+      changedFiles: ['CHANGELOG.md'],
+      labels: ['release'],
+      branch: 'feat/any',
+    }).ok,
+    true,
+  );
+  assert.equal(
+    checkPrChangelogPolicy({
+      changedFiles: ['CHANGELOG.md'],
+      labels: [],
+      branch: 'release/v0.2.8',
+    }).ok,
+    true,
+  );
+  assert.equal(
+    checkPrChangelogPolicy({
+      changedFiles: ['CHANGELOG.md'],
+      labels: [],
+      branch: 'chore/release-0.2.8',
+    }).ok,
+    true,
+  );
+});
+
+test('promoteUnreleased merges fragments with empty or non-empty Unreleased and CLI add/check/release works end-to-end', (t) => {
+  const emptyUnreleased = SAMPLE_CHANGELOG.replace(
+    '## [Unreleased]\n\nUsers can follow release-facing changes through one linked source before the next stable release.\n\n### Added\n\n- Add changelog linkage for release notes.\n',
+    '## [Unreleased]\n',
+  );
+  const promoted = promoteUnreleased(emptyUnreleased, {
+    tag: 'v0.2.8',
+    date: '2026-12-15',
+    repoUrl: EXAMPLE_REPO,
+    summary: '用户可获得更稳定的网络探测与更安全的桌面体验，日常升级不再受并发日志冲突干扰。',
+    fragments: [
+      { filename: '1008.fixed.md', category: 'Fixed', body: '- 修复区域探测（#1008）。' },
+      { filename: '0997.added.md', category: 'Added', body: '- 新增桌面扩展通道（#997）。' },
+    ],
+  });
+  assert.match(promoted, /## \[0\.2\.8\] - 2026-12-15/);
+  assert.match(promoted, /### Added\n\n- 新增桌面扩展通道（#997）。/);
+  assert.match(promoted, /### Fixed\n\n- 修复区域探测（#1008）。/);
+  assert.equal(validateChangelog(promoted).ok, true);
+
+  const tmpDir = fs.mkdtempSync(path.join(REPO_ROOT, '.tmp-changelog-fragments-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const changelogFile = path.join(tmpDir, 'CHANGELOG.md');
+  const fragmentsDir = path.join(tmpDir, 'changelog.d');
+  fs.mkdirSync(fragmentsDir, { recursive: true });
+  fs.writeFileSync(path.join(fragmentsDir, 'README.md'), '# keep me\n');
+  fs.writeFileSync(changelogFile, emptyUnreleased);
+
+  const addRes = spawnSync('node', [
+    'scripts/changelog.mjs', 'add',
+    '--id', '1008', '--slug', 'network-probe', '--type', 'fixed',
+    '--text', '修复网络探测误判（#1008）。',
+    '--fragments-dir', fragmentsDir,
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(addRes.status, 0, addRes.stderr);
+  assert.ok(fs.existsSync(path.join(fragmentsDir, '1008-network-probe.fixed.md')));
+
+  const checkRes = spawnSync('node', [
+    'scripts/changelog.mjs', 'check',
+    '--file', changelogFile,
+    '--fragments-dir', fragmentsDir,
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(checkRes.status, 0, checkRes.stderr);
+  assert.match(checkRes.stdout, /1 fragment\(s\)/);
+
+  const releaseRes = spawnSync('node', [
+    'scripts/changelog.mjs', 'release',
+    '--tag', 'v0.2.8', '--date', '2026-12-15',
+    '--summary', '本版修复网络区域探测问题并保持发布链路与文档校验一致。',
+    '--file', changelogFile,
+    '--fragments-dir', fragmentsDir,
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(releaseRes.status, 0, releaseRes.stderr);
+  assert.equal(fs.existsSync(path.join(fragmentsDir, '1008-network-probe.fixed.md')), false);
+  assert.equal(fs.existsSync(path.join(fragmentsDir, 'README.md')), true);
+
+  const extractRes = spawnSync('node', [
+    'scripts/changelog.mjs', 'extract',
+    '--tag', 'v0.2.8', '--strict', '--file', changelogFile, '--json',
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(extractRes.status, 0, extractRes.stderr);
+  const meta = JSON.parse(extractRes.stdout);
+  assert.equal(meta.version, '0.2.8');
+});

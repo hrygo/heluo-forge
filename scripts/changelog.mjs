@@ -1,30 +1,39 @@
 #!/usr/bin/env node
 /**
- * Project CHANGELOG CLI (Keep a Changelog 2.0.0 + Release Notes linkage).
+ * Project CHANGELOG CLI (Keep a Changelog 2.0.0 + changelog.d fragments + Release Notes linkage).
  *
  * Subcommands:
- *   node scripts/changelog.mjs check [--file <path>]
+ *   node scripts/changelog.mjs check [--file <path>] [--fragments-dir <dir>] [--no-fragments]
+ *   node scripts/changelog.mjs add --id <issue-or-pr> --type <added|changed|deprecated|removed|fixed|security> --text <entry> [--slug <slug>] [--fragments-dir <dir>]
+ *   node scripts/changelog.mjs check-pr --base <rev> --head <rev> [--labels <csv>] [--branch <name>]
  *   node scripts/changelog.mjs extract --tag <vX.Y.Z> --strict [--file <path>] [--output <path>] [--json]
  *   node scripts/changelog.mjs draft [--from <ref>] [--to <ref>] [--include-internal]
- *   node scripts/changelog.mjs release --tag <vX.Y.Z> [--date YYYY-MM-DD] [--file <path>] [--dry-run] [--allow-empty]
+ *   node scripts/changelog.mjs release --tag <vX.Y.Z> [--date YYYY-MM-DD] [--summary <text>] [--file <path>] [--fragments-dir <dir>] [--dry-run] [--allow-empty]
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
   ChangelogError,
+  DEFAULT_FRAGMENTS_DIR,
   DEFAULT_REPO_URL,
+  FRAGMENT_IGNORED_FILES,
+  checkPrChangelogPolicy,
   draftFromCommits,
+  formatFragmentFilename,
+  normalizeFragmentBody,
   normalizeVersion,
   promoteUnreleased,
   releaseNoteForTag,
   validateChangelog,
+  validateFragments,
 } from './lib/changelog.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_CHANGELOG = join(REPO_ROOT, 'CHANGELOG.md');
+const DEFAULT_FRAGMENTS_PATH = join(REPO_ROOT, DEFAULT_FRAGMENTS_DIR);
 
 function fail(code, message) {
   throw new ChangelogError(code, message);
@@ -33,8 +42,11 @@ function fail(code, message) {
 function parseFlags(argv) {
   const options = {
     file: DEFAULT_CHANGELOG,
+    fragmentsDir: DEFAULT_FRAGMENTS_PATH,
+    noFragments: false,
     tag: undefined,
     date: undefined,
+    summary: undefined,
     from: undefined,
     to: 'HEAD',
     repoUrl: DEFAULT_REPO_URL,
@@ -44,17 +56,36 @@ function parseFlags(argv) {
     strict: false,
     output: undefined,
     json: false,
+    id: undefined,
+    slug: undefined,
+    type: undefined,
+    text: undefined,
+    base: undefined,
+    head: undefined,
+    labels: '',
+    branch: '',
   };
   const valued = new Map([
     ['--file', 'file'],
+    ['--fragments-dir', 'fragmentsDir'],
     ['--tag', 'tag'],
     ['--date', 'date'],
+    ['--summary', 'summary'],
     ['--from', 'from'],
     ['--to', 'to'],
     ['--repo-url', 'repoUrl'],
     ['--output', 'output'],
+    ['--id', 'id'],
+    ['--slug', 'slug'],
+    ['--type', 'type'],
+    ['--text', 'text'],
+    ['--base', 'base'],
+    ['--head', 'head'],
+    ['--labels', 'labels'],
+    ['--branch', 'branch'],
   ]);
   const flags = new Map([
+    ['--no-fragments', 'noFragments'],
     ['--include-internal', 'includeInternal'],
     ['--dry-run', 'dryRun'],
     ['--allow-empty', 'allowEmpty'],
@@ -80,6 +111,34 @@ function parseFlags(argv) {
   return options;
 }
 
+export function loadFragmentsFromDir(dir) {
+  const resolved = resolve(dir);
+  if (!existsSync(resolved)) {
+    return { ok: true, errors: [], fragments: [], files: [] };
+  }
+  const dirEntries = readdirSync(resolved, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  const errors = [];
+  const entries = [];
+  const files = [];
+  for (const entry of dirEntries) {
+    if (FRAGMENT_IGNORED_FILES.has(entry.name)) continue;
+    const fullPath = join(resolved, entry.name);
+    if (!entry.isFile()) {
+      errors.push(`${DEFAULT_FRAGMENTS_DIR}/${entry.name}: subdirectories or special entries are not allowed`);
+      continue;
+    }
+    entries.push({ filename: entry.name, content: readFileSync(fullPath, 'utf8') });
+    files.push(fullPath);
+  }
+  const result = validateFragments(entries);
+  return {
+    ok: errors.length === 0 && result.ok,
+    errors: [...errors, ...result.errors],
+    fragments: result.fragments,
+    files,
+  };
+}
+
 export function listGitCommits(root, fromRef, toRef = 'HEAD') {
   const range = fromRef ? `${fromRef}..${toRef}` : toRef;
   try {
@@ -95,6 +154,15 @@ export function listGitCommits(root, fromRef, toRef = 'HEAD') {
   } catch {
     return [];
   }
+}
+
+export function listChangedFiles(root, baseRef, headRef = 'HEAD') {
+  const raw = execFileSync('git', ['-C', root, 'diff', '--name-only', `${baseRef}...${headRef}`], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+  if (!raw) return [];
+  return raw.split('\n').map((line) => line.trim()).filter(Boolean);
 }
 
 export function findPreviousReleaseTag(root, targetTag = 'HEAD') {
@@ -121,15 +189,61 @@ function runCheck(options) {
   if (!existsSync(file)) fail('FILE_MISSING', `changelog file not found: ${file}`);
   const text = readFileSync(file, 'utf8');
   const { ok, errors, parsed } = validateChangelog(text);
-  if (!ok) {
-    for (const error of errors) console.error(`- ${error}`);
-    console.error(`changelog: ${errors.length} error(s)`);
+  const fragResult = options.noFragments
+    ? { ok: true, errors: [], fragments: [] }
+    : loadFragmentsFromDir(options.fragmentsDir);
+  const allErrors = [...errors, ...fragResult.errors];
+  if (!ok || !fragResult.ok) {
+    for (const error of allErrors) console.error(`- ${error}`);
+    console.error(`changelog: ${allErrors.length} error(s)`);
     process.exitCode = 1;
     return;
   }
   console.log(
-    `changelog: ok (${parsed.versions.length} version(s), latest ${parsed.versions[0]?.version ?? 'none'}, ${parsed.links.size} reference links)`,
+    `changelog: ok (${parsed.versions.length} version(s), latest ${parsed.versions[0]?.version ?? 'none'}, ${parsed.links.size} reference links, ${fragResult.fragments.length} fragment(s))`,
   );
+}
+
+function runAdd(options) {
+  if (!options.id) fail('BAD_ARGUMENT', '--id is required (e.g. --id 1008)');
+  if (!options.type) fail('BAD_ARGUMENT', '--type is required (added|changed|deprecated|removed|fixed|security)');
+  if (!options.text) fail('BAD_ARGUMENT', '--text is required');
+  const filename = formatFragmentFilename({
+    id: options.id,
+    slug: options.slug,
+    type: options.type,
+  });
+  const body = normalizeFragmentBody(options.text, filename);
+  const dir = resolve(options.fragmentsDir);
+  mkdirSync(dir, { recursive: true });
+  const target = join(dir, filename);
+  if (existsSync(target)) {
+    fail('FRAGMENT_EXISTS', `fragment already exists: ${target}`);
+  }
+  writeFileSync(target, `${body}\n`, 'utf8');
+  const displayPath = relative(REPO_ROOT, target).split(sep).join('/');
+  console.log(`changelog: created fragment ${displayPath}`);
+}
+
+function runCheckPr(options) {
+  if (!options.base) fail('BAD_ARGUMENT', '--base is required');
+  const head = options.head ?? 'HEAD';
+  const changedFiles = listChangedFiles(REPO_ROOT, options.base, head);
+  const labels = String(options.labels ?? '')
+    .split(',')
+    .map((label) => label.trim())
+    .filter(Boolean);
+  const decision = checkPrChangelogPolicy({
+    changedFiles,
+    labels,
+    branch: options.branch ?? '',
+  });
+  if (!decision.ok) {
+    console.error(`PR_CHANGELOG_DIRECT_EDIT: ${decision.error}`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`changelog: pr policy ok (${decision.reason})`);
 }
 
 function runExtract(options) {
@@ -171,12 +285,20 @@ function runRelease(options) {
   if (!options.tag) fail('BAD_ARGUMENT', '--tag is required');
   const file = resolve(options.file);
   if (!existsSync(file)) fail('FILE_MISSING', `changelog file not found: ${file}`);
+  const fragResult = options.noFragments
+    ? { ok: true, errors: [], fragments: [], files: [] }
+    : loadFragmentsFromDir(options.fragmentsDir);
+  if (!fragResult.ok) {
+    fail('FRAGMENTS_INVALID', `changelog fragments failed validation:\n- ${fragResult.errors.join('\n- ')}`);
+  }
   const text = readFileSync(file, 'utf8');
   const updated = promoteUnreleased(text, {
     tag: options.tag,
     date: options.date,
     repoUrl: options.repoUrl,
     allowEmpty: options.allowEmpty,
+    fragments: fragResult.fragments,
+    summary: options.summary,
   });
   const checked = validateChangelog(updated);
   if (!checked.ok) {
@@ -187,7 +309,12 @@ function runRelease(options) {
     return;
   }
   writeFileSync(file, updated, 'utf8');
-  console.log(`changelog: promoted [Unreleased] to [${normalizeVersion(options.tag)}] in ${file}`);
+  for (const fragmentFile of fragResult.files) {
+    unlinkSync(fragmentFile);
+  }
+  console.log(
+    `changelog: promoted [Unreleased] + ${fragResult.fragments.length} fragment(s) to [${normalizeVersion(options.tag)}] in ${file}`,
+  );
 }
 
 function main() {
@@ -195,10 +322,12 @@ function main() {
   if (!command || command === '--help' || command === '-h') {
     console.log([
       'Usage:',
-      '  node scripts/changelog.mjs check [--file <path>]',
+      '  node scripts/changelog.mjs check [--file <path>] [--fragments-dir <dir>] [--no-fragments]',
+      '  node scripts/changelog.mjs add --id <issue-or-pr> --type <added|changed|deprecated|removed|fixed|security> --text <entry> [--slug <slug>] [--fragments-dir <dir>]',
+      '  node scripts/changelog.mjs check-pr --base <rev> --head <rev> [--labels <csv>] [--branch <name>]',
       '  node scripts/changelog.mjs extract --tag <vX.Y.Z> --strict [--file <path>] [--output <path>] [--json]',
       '  node scripts/changelog.mjs draft [--from <ref>] [--to <ref>] [--include-internal]',
-      '  node scripts/changelog.mjs release --tag <vX.Y.Z> [--date YYYY-MM-DD] [--file <path>] [--dry-run] [--allow-empty]',
+      '  node scripts/changelog.mjs release --tag <vX.Y.Z> [--date YYYY-MM-DD] [--summary <text>] [--file <path>] [--fragments-dir <dir>] [--dry-run] [--allow-empty]',
     ].join('\n'));
     return;
   }
@@ -206,6 +335,12 @@ function main() {
   switch (command) {
     case 'check':
       runCheck(options);
+      break;
+    case 'add':
+      runAdd(options);
+      break;
+    case 'check-pr':
+      runCheckPr(options);
       break;
     case 'extract':
       runExtract(options);

@@ -23,12 +23,26 @@ export const CANONICAL_CATEGORIES = Object.freeze([
   'Security',
 ]);
 
+export const DEFAULT_FRAGMENTS_DIR = 'changelog.d';
+export const FRAGMENT_IGNORED_FILES = new Set(['README.md', '.gitkeep']);
+export const FRAGMENT_TYPE_TO_CATEGORY = Object.freeze({
+  added: 'Added',
+  changed: 'Changed',
+  deprecated: 'Deprecated',
+  removed: 'Removed',
+  fixed: 'Fixed',
+  security: 'Security',
+});
+
 const CATEGORY_SET = new Set(CANONICAL_CATEGORIES);
 const VERSION_HEADING = /^## \[(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]\s*-\s*(\d{4}-\d{2}-\d{2})(?:\s+(\[YANKED\]))?\s*$/u;
 const UNRELEASED_HEADING = /^## \[Unreleased\]\s*$/u;
 const REF_LINK = /^\[([^\]]+)\]:\s*(\S+)\s*$/u;
 const SEMVER_CORE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/u;
 const CONVENTIONAL_SUBJECT = /^([a-z]+)(?:\(([^)]+)\))?(!)?:\s*(.+)$/u;
+const FRAGMENT_FILENAME = /^([a-z0-9][a-z0-9-]*)\.(added|changed|deprecated|removed|fixed|security)\.md$/u;
+const FRAGMENT_TOKEN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const MERGE_CONFLICT_MARKER = /^(?:<{7}(?:\s|$)|={7}$|>{7}(?:\s|$))/u;
 
 export class ChangelogError extends Error {
   constructor(code, message, details = undefined) {
@@ -498,9 +512,186 @@ export function draftFromCommits(commits, { includeInternal = false } = {}) {
 }
 
 /**
- * Promote `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and update compare links.
+ * Parse a fragment filename in `changelog.d/` (`<stem>.<type>.md`).
  */
-export function promoteUnreleased(text, { tag, date, repoUrl = DEFAULT_REPO_URL, allowEmpty = false } = {}) {
+export function parseFragmentFilename(filename) {
+  const match = FRAGMENT_FILENAME.exec(String(filename ?? ''));
+  if (!match) return null;
+  const [, stem, type] = match;
+  return {
+    filename: match[0],
+    stem,
+    type,
+    category: FRAGMENT_TYPE_TO_CATEGORY[type],
+  };
+}
+
+/**
+ * Deterministically build a fragment filename from `--id`, optional `--slug`, and `--type`.
+ */
+export function formatFragmentFilename({ id, slug, type } = {}) {
+  const cleanId = String(id ?? '').trim().toLowerCase();
+  if (!FRAGMENT_TOKEN.test(cleanId)) {
+    throw new ChangelogError(
+      'FRAGMENT_ID_INVALID',
+      `--id must be lowercase kebab-case alphanumeric (e.g. "1008" or "pr-1008"), got: ${String(id)}`,
+    );
+  }
+  const cleanSlug = slug === undefined || String(slug).trim() === '' ? '' : String(slug).trim().toLowerCase();
+  if (cleanSlug !== '' && !FRAGMENT_TOKEN.test(cleanSlug)) {
+    throw new ChangelogError(
+      'FRAGMENT_SLUG_INVALID',
+      `--slug must be lowercase kebab-case alphanumeric (e.g. "network-zone-probe"), got: ${String(slug)}`,
+    );
+  }
+  const cleanType = String(type ?? '').trim().toLowerCase();
+  if (!(cleanType in FRAGMENT_TYPE_TO_CATEGORY)) {
+    throw new ChangelogError(
+      'FRAGMENT_TYPE_INVALID',
+      `--type must be one of ${Object.keys(FRAGMENT_TYPE_TO_CATEGORY).join(', ')}, got: ${String(type)}`,
+    );
+  }
+  const stem = cleanSlug ? `${cleanId}-${cleanSlug}` : cleanId;
+  return `${stem}.${cleanType}.md`;
+}
+
+/**
+ * Validate and normalize a single fragment's Markdown body into bullet entries.
+ */
+export function normalizeFragmentBody(text, label = 'fragment') {
+  const normalized = String(text ?? '').replace(/\r\n?/gu, '\n').trim();
+  if (normalized === '') {
+    throw new ChangelogError('FRAGMENT_EMPTY', `${label}: fragment body must not be empty`);
+  }
+  const rawLines = normalized.split('\n');
+  const outputLines = [];
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i];
+    if (line !== line.trimEnd()) {
+      throw new ChangelogError('FRAGMENT_WHITESPACE', `${label}:${i + 1}: trailing whitespace`);
+    }
+    if (MERGE_CONFLICT_MARKER.test(line)) {
+      throw new ChangelogError('FRAGMENT_CONFLICT_MARKER', `${label}:${i + 1}: unresolved merge conflict marker`);
+    }
+    if (/^#{1,6}\s/u.test(line)) {
+      throw new ChangelogError('FRAGMENT_HEADING', `${label}:${i + 1}: markdown headings are not allowed inside fragments`);
+    }
+    if (line.trim() === '') {
+      outputLines.push('');
+      continue;
+    }
+    if (/^[-*+]\s+/u.test(line) || /^\s{2,}/u.test(line)) {
+      outputLines.push(line.replace(/^[*+]\s+/u, '- '));
+    } else {
+      outputLines.push(`- ${line}`);
+    }
+  }
+  return outputLines.join('\n').replace(/\n{3,}/gu, '\n\n').trim();
+}
+
+/**
+ * Validate a collection of `{ filename, content }` fragment entries.
+ */
+export function validateFragments(entries) {
+  const errors = [];
+  const fragments = [];
+  const sorted = [...entries].sort((a, b) => String(a.filename).localeCompare(String(b.filename)));
+  for (const entry of sorted) {
+    const filename = String(entry?.filename ?? '');
+    const parsedName = parseFragmentFilename(filename);
+    if (!parsedName) {
+      errors.push(
+        `${DEFAULT_FRAGMENTS_DIR}/${filename}: invalid fragment filename; expected <id-or-slug>.<added|changed|deprecated|removed|fixed|security>.md`,
+      );
+      continue;
+    }
+    try {
+      const body = normalizeFragmentBody(entry?.content, `${DEFAULT_FRAGMENTS_DIR}/${filename}`);
+      fragments.push({
+        ...parsedName,
+        body,
+      });
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+  return { ok: errors.length === 0, errors, fragments };
+}
+
+/**
+ * Enforce PR changelog policy: regular PRs must write fragments under `changelog.d/`
+ * instead of editing `CHANGELOG.md` directly. Release PRs (`release` label or
+ * `release/*` / `chore/release*` branch) are exempted.
+ */
+export function checkPrChangelogPolicy({ changedFiles = [], labels = [], branch = '' } = {}) {
+  const normalizedFiles = changedFiles.map((file) => String(file).replace(/\\/gu, '/'));
+  if (!normalizedFiles.includes('CHANGELOG.md')) {
+    return { ok: true, allowed: true, reason: 'CHANGELOG.md not modified' };
+  }
+  const normalizedLabels = labels.map((label) => String(label).trim().toLowerCase());
+  if (normalizedLabels.includes('release')) {
+    return { ok: true, allowed: true, reason: 'exempted by release label' };
+  }
+  if (/^(?:release\/|chore\/release(?:$|[/-]))/iu.test(String(branch).trim())) {
+    return { ok: true, allowed: true, reason: `exempted by release branch "${branch}"` };
+  }
+  return {
+    ok: false,
+    allowed: false,
+    error: [
+      'Direct edits to CHANGELOG.md are blocked on regular PRs to prevent merge conflicts.',
+      'Revert CHANGELOG.md and add a fragment under changelog.d/ instead:',
+      '  pnpm changelog:add -- --id <issue-or-pr> --slug <short-slug> --type <added|changed|deprecated|removed|fixed|security> --text "<中文变更条目（#编号）。>"',
+      'If this PR is a release promotion PR, add the "release" label or use a "release/*" branch.',
+    ].join('\n'),
+  };
+}
+
+function buildPromotedBody(unreleasedSection, fragments, summaryOverride) {
+  const hasFragments = Array.isArray(fragments) && fragments.length > 0;
+  const trimmedSummary = summaryOverride === undefined ? undefined : String(summaryOverride).trim();
+
+  if (!hasFragments && trimmedSummary === undefined) {
+    return unreleasedSection.body;
+  }
+
+  const buckets = new Map(CANONICAL_CATEGORIES.map((category) => [category, []]));
+  for (const category of unreleasedSection.categories) {
+    if (buckets.has(category.name) && category.body !== '') {
+      buckets.get(category.name).push(category.body);
+    }
+  }
+  for (const fragment of fragments) {
+    if (buckets.has(fragment.category) && fragment.body !== '') {
+      buckets.get(fragment.category).push(fragment.body);
+    }
+  }
+
+  const parts = [];
+  const leadSummary = trimmedSummary ?? unreleasedSection.summary;
+  if (leadSummary !== '') {
+    parts.push(leadSummary);
+  }
+  if (trimmedSummary === undefined && unreleasedSection.extraParagraphs.length > 0) {
+    parts.push(...unreleasedSection.extraParagraphs);
+  }
+
+  for (const category of CANONICAL_CATEGORIES) {
+    const entries = buckets.get(category);
+    if (entries.length === 0) continue;
+    parts.push(`### ${category}\n\n${entries.join('\n')}`);
+  }
+  return parts.join('\n\n').trim();
+}
+
+/**
+ * Promote `## [Unreleased]` (and optional `changelog.d/` fragments) to `## [X.Y.Z] - YYYY-MM-DD`
+ * and update compare links.
+ */
+export function promoteUnreleased(
+  text,
+  { tag, date, repoUrl = DEFAULT_REPO_URL, allowEmpty = false, fragments = [], summary = undefined } = {},
+) {
   const version = normalizeVersion(tag);
   if (version === null) {
     throw new ChangelogError('TAG_INVALID', `tag must be v<semver> or <semver>, got: ${String(tag)}`);
@@ -524,14 +715,18 @@ export function promoteUnreleased(text, { tag, date, repoUrl = DEFAULT_REPO_URL,
       `new version [${version}] must be greater than latest version [${parsed.versions[0].version}]`,
     );
   }
-  if (!allowEmpty && parsed.unreleased.body === '') {
-    throw new ChangelogError('UNRELEASED_EMPTY', '## [Unreleased] is empty; add entries or pass --allow-empty');
+
+  const promotedBody = buildPromotedBody(parsed.unreleased, fragments, summary);
+  if (!allowEmpty && promotedBody === '') {
+    throw new ChangelogError(
+      'UNRELEASED_EMPTY',
+      '## [Unreleased] and changelog.d/ are both empty; add fragments or pass --allow-empty',
+    );
   }
 
   const cleanRepoUrl = repoUrl.replace(/\/+$/u, '');
   const previousVersion = parsed.versions[0]?.version ?? null;
   const newTag = `v${version}`;
-  const promotedBody = parsed.unreleased.body;
 
   const lines = normalized.split('\n');
   const unreleasedIdx = parsed.unreleased.line - 1;
