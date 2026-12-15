@@ -16,7 +16,7 @@ import {
 import { EGM_ERROR_CODES, EgmSnapshotError } from '../src/snapshot.mjs';
 import { createTempDir, EGM_SKILL_NAMES, SAMPLE_COMMIT, writeSyntheticEgmSnapshot } from './helpers/egm-fixture.mjs';
 
-test('provider exposes all 9 skills with rank 600, model-invocable router, user-only specialists, and per-skill resourceBase', async (t) => {
+test('provider exposes all 9 skills with rank 600, user-only invocation, and per-skill resourceBase', async (t) => {
   const snapshotDir = writeSyntheticEgmSnapshot(createTempDir(t));
   const provider = createEgmSkillProvider({ snapshotDir });
 
@@ -31,7 +31,7 @@ test('provider exposes all 9 skills with rank 600, model-invocable router, user-
     assert.equal(candidate.rank, BUNDLED_SKILL_RANK);
     assert.equal(candidate.rank, 600);
     assert.equal(candidate.invocation.userInvocable, true);
-    assert.equal(candidate.invocation.modelInvocable, candidate.name === 'egm');
+    assert.equal(candidate.invocation.modelInvocable, false);
     assert.deepEqual(candidate.invocation, invocationPolicyFor(candidate.name));
     assert.equal(candidate.resourceBase.kind, 'directory');
     assert.equal(candidate.resourceBase.path, join(snapshotDir, 'skills', candidate.name));
@@ -40,10 +40,6 @@ test('provider exposes all 9 skills with rank 600, model-invocable router, user-
     assert.equal(existsSync(resolve(candidate.resourceBase.path, '../../resources/execution_instructions.md')), true);
     assert.equal(existsSync(resolve(candidate.resourceBase.path, '../../agents/zoom_out.md')), true);
     assert.equal(existsSync(resolve(candidate.resourceBase.path, '../../docs/harnesses.md')), true);
-  }
-  assert.equal(invocationPolicyFor('egm').modelInvocable, true);
-  for (const specialist of EGM_SKILL_NAMES.filter((name) => name !== 'egm')) {
-    assert.equal(invocationPolicyFor(specialist).modelInvocable, false);
   }
 });
 
@@ -61,7 +57,6 @@ test('provider.get prepends DSH adapter notice and preserves upstream body verba
   assert.ok(loadedByCandidate.content.includes('Verbatim marker for egm.'));
   assert.ok(loadedByCandidate.content.endsWith('Verbatim marker for egm.\n'));
   assert.ok(loadedByCandidate.content.includes(EGM_LITE_DEFAULT_NOTICE));
-  assert.match(loadedByCandidate.content, /asks for EGM naturally/u);
   assert.match(loadedByCandidate.content, /`multi_select: false`/u);
   assert.equal(loadedByCandidate.content.includes('is_multi_select'), false);
 

@@ -2,9 +2,9 @@
  * DSH SkillProvider adapter for the bundled EGM snapshot.
  *
  * Registers provider `egm` with rank 600 (so project 100/200 and user 400/500
- * skills override bundled entries). The router is model-invocable so natural
- * language can enter EGM; the eight specialists remain user-invocable only,
- * matching upstream's `disable-model-invocation: true` policy for them.
+ * skills override bundled entries). All nine skills are user-invocable only:
+ * model invocation is disabled for the router and every specialist, matching
+ * upstream's `disable-model-invocation: true` policy.
  * `get()` prepends a concise DSH adapter notice and a router-scoped default-route
  * notice, then keeps the upstream body verbatim.
  */
@@ -29,20 +29,20 @@ export const DEFAULT_ADAPTER_DOC = fileURLToPath(new URL('../docs/dsh-adapter.md
 /**
  * Invocation policy per EGM skill.
  *
- * The router is deliberately model-invocable so natural language can enter
- * EGM; all eight specialists keep upstream's `disable-model-invocation: true`
- * and can only be invoked explicitly by the user as `/egm-*`.
+ * Matches upstream's `disable-model-invocation: true` for all nine skills:
+ * a user must invoke `/egm` or a specialist explicitly; the router never
+ * enters the ambient `<available_skills>` catalog on its own.
  *
- * @param {string} skillName
+ * @param {string} _skillName
  * @returns {{modelInvocable: boolean, userInvocable: boolean}}
  */
-export function invocationPolicyFor(skillName) {
-  return Object.freeze({ modelInvocable: skillName === EGM_ROUTER_SKILL, userInvocable: true });
+export function invocationPolicyFor(_skillName) {
+  return Object.freeze({ modelInvocable: false, userInvocable: true });
 }
 
 /** Router-scoped default: XiaoYuan Work prefers the lightweight EGM workflow. */
 export const EGM_LITE_DEFAULT_NOTICE = [
-  '> **XiaoYuan Work default route**: when the user asks for EGM naturally or invokes `/egm`, without naming a specialist, without an explicit action argument, and no EGM workflow is already active, use `egm-lite` by default.',
+  '> **XiaoYuan Work default route**: when the user invokes `/egm` without naming a specialist, without an explicit action argument, and no EGM workflow is already active, use `egm-lite` by default.',
   '> Read `../egm-lite/SKILL.md` relative to this skill\'s base directory and follow that workflow. Honor an explicitly named workflow or an active workflow first; do not infer a heavier route from task size.',
 ].join('\n');
 
