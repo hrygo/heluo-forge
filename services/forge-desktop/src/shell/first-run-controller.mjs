@@ -12,7 +12,7 @@
 
 import { firstRunDone, installerTimings, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
 import { fail } from '../errors.mjs';
-import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, firstRunNeeded, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, readFirstRunMarker, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
+import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, firstRunNeeded, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
 import { TITLE } from './messages.mjs';
 
 export function createFirstRunController({ electron, options, context, log, now, record, environment, verifiedAssets, bridge }) {
@@ -97,6 +97,9 @@ export function createFirstRunController({ electron, options, context, log, now,
     }).finally(() => {
       context.cli.cliRepair = null;
       bridge.refreshTray();
+      if (context.ui.workspaceLoaded && context.firstRun.deferredToolchainReconcile) {
+        void reconcileDeferredToolchain();
+      }
     });
     context.cli.cliRepair = repair;
     bridge.refreshTray();
@@ -107,7 +110,59 @@ export function createFirstRunController({ electron, options, context, log, now,
   function reconcileDeferredCli() {
     if (!context.firstRun.deferredCliRepair) return null;
     context.firstRun.deferredCliRepair = false;
-    return repairCli();
+    const repair = repairCli();
+    if (repair === undefined && context.ui.workspaceLoaded && context.firstRun.deferredToolchainReconcile) {
+      void reconcileDeferredToolchain();
+    }
+    return repair ?? null;
+  }
+
+  /** Reconcile the engineering CLI toolchain in the background after workspace loads and CLI repair completes. */
+  function reconcileDeferredToolchain() {
+    if (!context.firstRun.deferredToolchainReconcile || context.lifecycle.quitting
+      || context.firstRun.firstRunInstall !== null || context.update.updateOperation
+      || context.firstRun.toolchainReconcile !== null
+      || context.firstRun.deferredCliRepair || context.cli.cliRepair !== null) {
+      return null;
+    }
+    context.firstRun.deferredToolchainReconcile = false;
+    const controller = new AbortController();
+    context.firstRun.toolchainReconcileAbort = controller;
+    const task = Promise.resolve().then(async () => {
+      const env = await environment.ensureEnv();
+      if (controller.signal.aborted || context.lifecycle.quitting) return;
+      const assets = await verifiedAssets.verify();
+      if (controller.signal.aborted || context.lifecycle.quitting) return;
+      const installer = await loadInstaller(assets.installerPath);
+      if (controller.signal.aborted || context.lifecycle.quitting) return;
+      const outcome = await reconcileProfileToolchain({
+        installer,
+        env,
+        exec: (bin, args, opts) => exec(bin, args, { ...opts, signal: controller.signal }),
+        profile,
+        dsh: embeddedCommand,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || context.lifecycle.quitting) return;
+      log.info('toolchain.reconciled', {
+        status: outcome?.result?.toolchain?.status ?? (outcome?.skipped ? 'skipped' : 'unknown'),
+      });
+    }).catch((error) => {
+      if (controller.signal.aborted || context.lifecycle.quitting || error?.code === 'ABORT_ERR') return;
+      log.warn('toolchain.reconcile-failed', {
+        ...(typeof error?.code === 'string' ? { code: error.code } : {}),
+      });
+    }).finally(() => {
+      if (context.firstRun.toolchainReconcile === task) context.firstRun.toolchainReconcile = null;
+      if (context.firstRun.toolchainReconcileAbort === controller) context.firstRun.toolchainReconcileAbort = null;
+    });
+    context.firstRun.toolchainReconcile = task;
+    return task;
+  }
+
+  function abortToolchainReconcile() {
+    context.firstRun.toolchainReconcileAbort?.abort();
+    return context.firstRun.toolchainReconcile;
   }
 
   /** The installer-driven part: verify the package, install, record the run. */
@@ -116,6 +171,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     if (context.lifecycle.quitting) return false;
     bridge.updateStatusStep(1);
     if (!requiresFirstRun()) return true;
+    context.firstRun.deferredToolchainReconcile = false;
     const assets = await verifiedAssets.verify();
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.ui.allowedHttpOrigin === null) bridge.allowHttpOrigin(verifiedAssets.settings(assets).allowedHttpOrigin);
@@ -144,11 +200,14 @@ export function createFirstRunController({ electron, options, context, log, now,
     }
     // The installer is about to change the profile: any check made before it is spent.
     bridge.dropWorkspaceVerification();
+    const canReuseInitVerification = typeof options.runtimePatch === 'string' && options.runtimePatch !== ''
+      && options.installerMatchesBundled?.(assets.installerPath) === true;
     const finishing = initializeProfile({
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
       cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
       loginPath: options.loginPath?.(),
       networkZone: context.firstRun.selectedNetworkZone,
+      ...(canReuseInitVerification ? { runtimePatch: options.runtimePatch } : {}),
     }).then(async (outcome) => {
       if (outcome.result.clientSecret === 'pending-discovery') {
         bridge.clearUpdatePrefetch?.();
@@ -162,11 +221,16 @@ export function createFirstRunController({ electron, options, context, log, now,
         bridge.showStatus(query, readDiagnosisTarget({ reason: verdict.reason }));
         return false;
       }
-      // Recheck the installed profile before recording setup. Quit waits for this
-      // check together with the installer, rather than leaving an independent child.
-      // The answer stays for the workspace start that follows: nothing changes the
-      // profile in between, so that start does not check a second time.
-      await bridge.checkedProfile();
+      // Recheck the installed profile before recording setup, unless the bundled
+      // installer itself already verified the profile with the pinned runtime patch.
+      if (canReuseInitVerification && outcome.result?.verified?.webGate === true && outcome.result?.verified?.foundation === true) {
+        bridge.seedWorkspaceVerification({
+          foundation: true,
+          ...(outcome.result.credentialStoreUsesDefaults === true ? { credentialStoreUsesDefaults: true } : {}),
+        });
+      } else {
+        await bridge.checkedProfile();
+      }
       const secretDeliveryDigest = outcome.result.clientSecret === 'provisioned' ? assets.secretDeliveryDigest : null;
       if (writeFirstRunMarker(markerPath, {
         manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, secretDeliveryDigest,
@@ -186,6 +250,7 @@ export function createFirstRunController({ electron, options, context, log, now,
         if (outcome.result.cli?.status === 'deferred') context.firstRun.deferredCliRepair = true;
         else reportCliOutcome(outcome.result.cli);
       }
+      if (outcome.result?.toolchain?.status === 'deferred') context.firstRun.deferredToolchainReconcile = true;
       context.firstRun.pendingNetworkZone = false;
       context.firstRun.selectedNetworkZone = null;
       return true;
@@ -335,7 +400,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   }
 
   return {
-    requiresFirstRun, performFirstRun, repairCli, reconcileDeferredCli, confirmProfileStart,
+    requiresFirstRun, performFirstRun, repairCli, reconcileDeferredCli, reconcileDeferredToolchain, abortToolchainReconcile, confirmProfileStart,
     firstRunFailureAction, retryFirstRun, selectNetworkZoneAndRetry, retryWorkspaceStart, resetAndRetryProfile, offerSetupRecovery,
     offerWorkspaceRecovery, withdrawWorkspaceRecovery,
   };

@@ -61,6 +61,7 @@ import {
   readNetworkZoneRecord,
   readNetworkZoneRules,
   readPrivateRelease,
+  reconcileCliToolchain,
   repairCli,
   recordedStoreDirectory,
   resolveNetworkZone,
@@ -926,7 +927,7 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
   // 桌面专用项不是命令行参数：CLI 登记、登录 PATH 判定、等待 IAM 的首启、延后登记与分步计时。
-  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'timings', 'desktop-xiaoyuan', 'extensions']);
+  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions']);
   const flags = CAPABILITIES.filter((capability) => !desktopOptions.has(capability));
   assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
   assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'network-zone']);
@@ -2381,6 +2382,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
   const cliRecords = [join(registry, `desktop.json`), join(profile.profileDir, '.heluo-iam-cli-target.json')];
   const deliveries = new Map();
   const rejectNext = new Set();
+  const rejectAll = new Set();
   let configured = dump;
   const exec = async (bin, args, options) => {
     if (bin === 'npm' && args[0] === 'view') {
@@ -2403,7 +2405,11 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
       }
       packageCalls.push(args);
       cliRecordsAtWrite.push(cliRecords.map(existsSync));
-      if (rejectNext.delete(args[4])) return { code: 1, stdout: '', stderr: 'simulated add refusal' };
+      const refusedArg = args.slice(4).find((arg) => !arg.startsWith('-') && (rejectAll.has(arg) || rejectNext.has(arg)));
+      if (refusedArg) {
+        rejectNext.delete(refusedArg);
+        return { code: 1, stdout: '', stderr: 'simulated add refusal' };
+      }
       if (args[3] === 'add') {
         const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
         for (const path of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
@@ -2491,7 +2497,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
   };
   const verify = () => verifyInstalledFoundation({ profile: profileName, dsh: dshPath, env, exec });
   return {
-    root, ...profile, env, deliveries, rejectNext, packageCalls, toolchainCalls, npmCalls, npmLatest, cliRecordsAtWrite, cliRecords, run, verify, prepare,
+    root, ...profile, env, deliveries, rejectNext, rejectAll, packageCalls, toolchainCalls, npmCalls, npmLatest, cliRecordsAtWrite, cliRecords, run, verify, prepare,
     useInstaller: (value) => { installer = value; },
     dump: (text) => { configured = text; },
   };
@@ -2802,10 +2808,10 @@ test('managed desktop Xiaoyuan installs disabled, retains the matching installat
   assert.equal(fx.readProfile().dependencies[DESKTOP_XIAOYUAN], `file:${packageDelivery.stagedPath}`);
   assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
   assert.deepEqual(fx.readInstalled(DESKTOP_XIAOYUAN), packageDelivery.manifest);
-  assert.equal(fx.packageCalls.length, 2);
+  assert.equal(fx.packageCalls.length, 1);
   fx.select();
   assert.deepEqual((await fx.run(packageDelivery)).result.xiaoyuan, { status: 'already-installed', version: '0.2.0', enabled: true });
-  assert.equal(fx.packageCalls.length, 2);
+  assert.equal(fx.packageCalls.length, 1);
   await fx.verify();
 });
 
@@ -2884,7 +2890,7 @@ for (const newDelivery of [false, true]) {
     assert.equal((await fx.run(fx.delivery('0.2.0', 'a'.repeat(64)))).code, 0);
     fx.select();
     const next = fx.delivery('0.2.1', 'b'.repeat(64));
-    fx.rejectNext.add(next.stagedPath);
+    fx.rejectAll.add(next.stagedPath);
     const upgraded = await fx.run(next);
     assert.equal(upgraded.result.status, 'installed', JSON.stringify(upgraded.result));
     assert.deepEqual(upgraded.result.xiaoyuan, { status: 'failed', code: 'XIAOYUAN_INSTALL_FAILED', enabled: false });
@@ -2893,6 +2899,7 @@ for (const newDelivery of [false, true]) {
     assert.equal(fx.readInstalled(DESKTOP_XIAOYUAN).version, '0.2.0');
     await fx.verify();
 
+    fx.rejectAll.delete(next.stagedPath);
     const repaired = newDelivery ? fx.delivery('0.2.1', 'c'.repeat(64)) : next;
     const retry = await fx.run(repaired);
     assert.deepEqual(retry.result.xiaoyuan, { status: 'installed', version: '0.2.1', enabled: true });
@@ -2901,6 +2908,27 @@ for (const newDelivery of [false, true]) {
     await fx.verify();
   });
 }
+
+test('managed desktop Xiaoyuan falls back to isolated install and succeeds when merged add fails', async (t) => {
+  const fx = desktopXiaoyuanFixture(t);
+  assert.equal((await fx.run(fx.delivery('0.2.0', 'a'.repeat(64)))).code, 0);
+  fx.select();
+  const next = fx.delivery('0.2.1', 'b'.repeat(64));
+  // Reject ONLY the first merged add containing next.stagedPath; the subsequent isolated retry in
+  // completeDesktopXiaoyuan must execute and succeed instead of short-circuiting with XIAOYUAN_INSTALL_FAILED.
+  fx.rejectNext.add(next.stagedPath);
+  const upgraded = await fx.run(next);
+  assert.equal(upgraded.result.status, 'installed', JSON.stringify(upgraded.result));
+  assert.deepEqual(upgraded.result.xiaoyuan, { status: 'installed', version: '0.2.1', enabled: true });
+  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE]);
+  assert.equal(fx.readInstalled(ENTRY_PACKAGE).version, '0.2.1');
+  assert.equal(fx.readInstalled(DESKTOP_XIAOYUAN).version, '0.2.1');
+  const mergedCalls = fx.packageCalls.filter((args) => args[3] === 'add' && args.includes(next.stagedPath) && args.slice(4).filter((a) => !a.startsWith('-')).length === 2);
+  const xiaoyuanIsolatedCalls = fx.packageCalls.filter((args) => args[3] === 'add' && args.includes(next.stagedPath) && args.slice(4).filter((a) => !a.startsWith('-')).length === 1);
+  assert.equal(mergedCalls.length, 1, 'merged dsh plugin add runs first');
+  assert.equal(xiaoyuanIsolatedCalls.length, 1, 'isolated fallback dsh plugin add runs after merged add fails');
+  await fx.verify();
+});
 
 for (const [label, archive, code] of [
   ['damaged archives', () => ({ invalid: true }), 'XIAOYUAN_ARCHIVE_INVALID'],
@@ -3219,7 +3247,7 @@ test('desktop archive installs from a read-only delivery without an embedded IAM
     const outcome = await runWithDesktopArchive(fx, release);
     assert.equal(outcome.result.status, 'installed', JSON.stringify(outcome.result));
     assert.equal(outcome.result.clientSecret, 'absent');
-    assert.deepEqual(fx.packageCalls[0].slice(4), [archive]);
+    assert.deepEqual(fx.packageCalls[0].slice(4), [archive, '--offline', '--ignore-scripts']);
   } finally {
     chmodSync(release.dir, 0o700);
   }
@@ -3670,7 +3698,7 @@ test('desktop upgrade rollback uses staged Foundation and Engineering after the 
 
   const initial = await runWithDesktopArchive(fx, old, '--engineering', oldSuite.dir);
   assert.equal(initial.code, 0, JSON.stringify(initial.result));
-  assert.deepEqual(fx.packageCalls[0].slice(4), [oldBaseArchive, oldSuiteArchive]);
+  assert.deepEqual(fx.packageCalls[0].slice(4), [oldBaseArchive, oldSuiteArchive, '--offline', '--ignore-scripts']);
   assert.deepEqual(readdirSync(dirname(oldSuiteArchive)), [basename(oldSuiteArchive)]);
   const oldProfile = readFileSync(fx.manifestPath);
   rmSync(oldRoot, { recursive: true });
@@ -3817,7 +3845,7 @@ for (const operation of ['first install', 'same version', 'upgrade']) {
     assert.equal(discoveryCalls, 1);
     assert.equal(credentialCalls, 0);
     assert.equal(existsSync(secret), true);
-    assert.deepEqual(fx.packageCalls.map((args) => args.slice(3)), operation === 'same version' ? [] : [['add', release.tarballPath]]);
+    assert.deepEqual(fx.packageCalls.map((args) => args.slice(3)), operation === 'same version' ? [] : [['add', release.tarballPath, '--offline', '--ignore-scripts']]);
 
     const receipt = readFileSync(receiptPath);
     const recorded = JSON.parse(receipt);
@@ -4183,7 +4211,7 @@ test('legacy desktop 0.1.34 first overwrite can roll back both plugins and then 
   assert.equal(stopped.result.error?.code, 'VERIFY_FAILED', JSON.stringify(stopped.result));
   assert.deepEqual(stopped.result.rollback, { status: 'restored' });
   assert.deepEqual(fx.packageCalls.filter((args) => args[3] !== 'install').map((args) => args.slice(4)), [
-    [next.tarballPath, nextSuite.tarballPath], [oldCache, suiteCache],
+    [next.tarballPath, nextSuite.tarballPath, '--offline', '--ignore-scripts'], [oldCache, suiteCache, '--offline', '--ignore-scripts'],
   ]);
   const rolledBack = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
   const forgeDependencies = Object.fromEntries(Object.entries(rolledBack.dependencies).filter(([name]) => name.startsWith('@heluo/')));
@@ -4248,7 +4276,7 @@ test('legacy desktop verifies the Windows installer backup when the referenced o
   const restored = await fx.run(next, '--maintenance');
   assert.equal(restored.result.error?.code, 'INSTALL_FAILED', JSON.stringify(restored.result));
   assert.deepEqual(restored.result.rollback, { status: 'restored' });
-  assert.deepEqual(fx.packageCalls.map((args) => args.slice(4)), [[next.tarballPath], [backup]]);
+  assert.deepEqual(fx.packageCalls.map((args) => args.slice(4)), [[next.tarballPath, '--offline', '--ignore-scripts'], [backup, '--offline', '--ignore-scripts']]);
   assert.deepEqual(readFileSync(record), before);
 
   assert.equal((await fx.prepare()).result.status, 'desktop-rollback-prepared');
@@ -4256,7 +4284,7 @@ test('legacy desktop verifies the Windows installer backup when the referenced o
   fx.packageCalls.length = 0;
   const installed = await fx.run(next, '--maintenance');
   assert.equal(installed.result.status, 'installed', JSON.stringify(installed.result));
-  assert.deepEqual(fx.packageCalls.map((args) => args.slice(4)), [[next.tarballPath]]);
+  assert.deepEqual(fx.packageCalls.map((args) => args.slice(4)), [[next.tarballPath, '--offline', '--ignore-scripts']]);
 });
 
 test('desktop maintenance moves a retained Foundation reference when adding Engineering', async (t) => {
@@ -4273,7 +4301,7 @@ test('desktop maintenance moves a retained Foundation reference when adding Engi
   fx.packageCalls.length = 0;
   const changed = await fx.run(retained, '--engineering', newSuite.dir, '--maintenance');
   assert.equal(changed.code, 0, JSON.stringify(changed.result));
-  assert.deepEqual(fx.packageCalls.filter((args) => args[3] !== 'install').map((args) => args.slice(4)), [[retained.tarballPath, newSuite.tarballPath]]);
+  assert.deepEqual(fx.packageCalls.filter((args) => args[3] !== 'install').map((args) => args.slice(4)), [[retained.tarballPath, newSuite.tarballPath, '--offline', '--ignore-scripts']]);
   await fx.verify();
 });
 
@@ -5547,7 +5575,7 @@ test('伴随包与研发套件在同一次 add 中安装，各写一份回执并
   // 安装后另有一次 `dsh plugin install` 重建套件成员的 link（不是 add）。
   const adds = fx.packageCalls.filter((args) => args[3] === 'add');
   assert.equal(adds.length, 1);
-  assert.deepEqual(adds[0].slice(4), [release.tarballPath, suite.tarballPath, staged]);
+  assert.deepEqual(adds[0].slice(4), [release.tarballPath, suite.tarballPath, staged, '--offline', '--ignore-scripts']);
 
   // 两份回执：套件回执保持原状，伴随包回执复用同一 schema 字段。
   assert.equal(existsSync(join(fx.profileDir, ENGINEERING_INSTALL_RECORD_FILE)), true);
@@ -5622,7 +5650,7 @@ test('伴随包版本冲突按 required 分流，--maintenance 原位升级并�
   assert.equal(upgrade.code, 0, JSON.stringify(upgrade.result));
   assert.equal(upgrade.result.companions[0].action, 'upgraded');
   const staged = join(managed.home, '.dsh', 'enterprise-archives', nextSuite.sha256.slice(0, 12), 'engineering-plugin', 'companions', delivered.tarball.name);
-  assert.deepEqual(managed.packageCalls.filter((args) => args[3] === 'add').at(-1).slice(4), [nextRelease.tarballPath, nextSuite.tarballPath, staged]);
+  assert.deepEqual(managed.packageCalls.filter((args) => args[3] === 'add').at(-1).slice(4), [nextRelease.tarballPath, nextSuite.tarballPath, staged, '--offline', '--ignore-scripts']);
   const receipt = JSON.parse(readFileSync(join(managed.profileDir, companionInstallRecordFile(COMPANION)), 'utf8'));
   assert.equal(receipt.schema, 1);
   assert.equal(receipt.version, COMPANION_VERSION);
@@ -5880,4 +5908,417 @@ test('planNetworkZone and resolveNetworkZone reuse preloaded enterpriseConfig eq
   assert.deepEqual(readNetworkZoneRules(join(root, 'nonexistent'), preloaded), { entries: ZONE_ENTRIES });
   const fromPreloaded = await resolveNetworkZone({ profileDir, packageRoot: join(root, 'nonexistent'), fetchImpl, enterpriseConfig: preloaded });
   assert.deepEqual(fromPreloaded, fromDisk);
+});
+
+test('toolchain: deferToolchain 延后到工作台加载后对账，支持未选装跳过与 AbortSignal 中止', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'defer-suite'));
+  fx.deliveries.set(release.tarballPath, release);
+  fx.dump(suiteFoundationDump('0.2.0'));
+
+  const dshPath = join(fx.root, process.platform === 'win32' ? 'dsh-defer.cmd' : 'dsh-defer');
+  writeFileSync(dshPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const dshCalls = [];
+  const installWithMembers = (args) => {
+    if (args[0] === 'plugin' && args[3] === 'add') {
+      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+      for (const p of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
+        const delivery = fx.deliveries.get(p);
+        assert.ok(delivery);
+        if (!Object.hasOwn(manifest.dependencies, delivery.manifest.name)) manifest.dsh.profile.bundles.push(delivery.manifest.name);
+        manifest.dependencies[delivery.manifest.name] = `file:${p}`;
+        const installed = join(fx.profileDir, 'node_modules', ...delivery.manifest.name.split('/'));
+        mkdirSync(installed, { recursive: true });
+        writeFileSync(join(installed, 'package.json'), JSON.stringify(delivery.manifest));
+        for (const member of delivery.members ?? []) {
+          const copy = join(installed, 'node_modules', '@heluo', `forge-plugin-${member}`);
+          mkdirSync(join(copy, 'src'), { recursive: true });
+          writeFileSync(join(copy, 'src', 'index.mjs'), 'export function apply() {}');
+          writeFileSync(join(copy, 'package.json'), JSON.stringify({ name: `@heluo/forge-plugin-${member}`, version: delivery.manifest.version }));
+        }
+      }
+      writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'plugin' && args[3] === 'install') {
+      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+      const pinned = { ...manifest.optionalDependencies, ...manifest.dependencies };
+      for (const [name, spec] of Object.entries(pinned)) {
+        const linked = /^link:\.\/node_modules\/@heluo\/forge-engineering-bundle\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
+        if (linked === null) continue;
+        const suiteDir = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
+        const target = join(suiteDir, 'node_modules', ...linked[1].split('/'));
+        const link = join(fx.profileDir, 'node_modules', ...name.split('/'));
+        mkdirSync(dirname(link), { recursive: true });
+        rmSync(link, { recursive: true, force: true });
+        symlinkSync(target, link, 'dir');
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    return null;
+  };
+  const exec = async (bin, args, options) => {
+    dshCalls.push({ bin, args, options });
+    if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
+    if (args[0] === 'plugin' && args[3] === '--version') return { code: 0, stdout: '11.28.5\n', stderr: '' };
+    if (args[0] === 'plugin' && args[3] === 'add' && args.includes('@cli-tools/iam')) {
+      writeToolchain(fx.profileDir);
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (bin.includes('@cli-tools') && args[0] === '--version') return { code: 0, stdout: '1.0.0\n', stderr: '' };
+    const pluginHandled = installWithMembers(args);
+    if (pluginHandled !== null) return pluginHandled;
+    return { code: 0, stdout: suiteFoundationDump('0.2.0'), stderr: '' };
+  };
+
+  const deferred = await runInit({
+    deferToolchain: true,
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--engineering', suite.dir, '--json'],
+    env: fx.env,
+    home: fx.home,
+    exec,
+  });
+  assert.equal(deferred.code, 0, JSON.stringify(deferred.result));
+  assert.deepEqual(deferred.result.toolchain, { status: 'deferred' });
+  assert.equal(existsSync(join(fx.profileDir, '.heluo-cli-toolchain.json')), false);
+
+  const reconciled = await reconcileCliToolchain({ profile: 'heluo-desktop', dsh: dshPath, env: fx.env, home: fx.home, exec });
+  assert.equal(reconciled.result.toolchain.status, 'installed');
+  assert.equal(existsSync(join(fx.profileDir, '.heluo-cli-toolchain.json')), true);
+
+  const preAborted = new AbortController();
+  preAborted.abort();
+  await assert.rejects(
+    reconcileCliToolchain({ profile: 'heluo-desktop', dsh: dshPath, env: fx.env, home: fx.home, exec, signal: preAborted.signal }),
+    (error) => error?.code === 'ABORT_ERR',
+  );
+
+  // 未选装研发套件时跳过对账。
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((name) => name !== ENGINEERING_PACKAGE);
+  writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+  const skipped = await reconcileCliToolchain({ profile: 'heluo-desktop', dsh: dshPath, env: fx.env, home: fx.home, exec });
+  assert.equal(skipped.result.toolchain.status, 'skipped');
+});
+
+test('toolchain: --version 与 npm view 并发执行且 npm view 使用 15s 超时', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'parallel-suite'));
+  fx.dump(suiteFoundationDump('0.2.0'));
+  fx.env.PATH = writePathToolchain(fx.root);
+
+  let activeVersionProbes = 0;
+  let peakVersionProbes = 0;
+  let activeNpmViews = 0;
+  let peakNpmViews = 0;
+  const npmTimeouts = [];
+  const dshPath = join(fx.root, process.platform === 'win32' ? 'dsh-par.cmd' : 'dsh-par');
+  writeFileSync(dshPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fx.deliveries.set(release.tarballPath, release);
+
+  const exec = async (bin, args, options) => {
+    if (bin.includes('@cli-tools') && args[0] === '--version') {
+      activeVersionProbes += 1;
+      peakVersionProbes = Math.max(peakVersionProbes, activeVersionProbes);
+      await new Promise((r) => setTimeout(r, 15));
+      activeVersionProbes -= 1;
+      return { code: 0, stdout: '1.0.0\n', stderr: '' };
+    }
+    if (bin === 'npm' && args[0] === 'view') {
+      npmTimeouts.push(options?.timeout);
+      activeNpmViews += 1;
+      peakNpmViews = Math.max(peakNpmViews, activeNpmViews);
+      await new Promise((r) => setTimeout(r, 15));
+      activeNpmViews -= 1;
+      return { code: 0, stdout: '"1.0.0"\n', stderr: '' };
+    }
+    if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
+    if (args[0] === 'plugin' && args[3] === '--version') return { code: 0, stdout: '11.28.5\n', stderr: '' };
+    if (args[0] === 'plugin' && args[3] === 'add') {
+      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+      for (const p of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
+        const delivery = fx.deliveries.get(p);
+        if (!Object.hasOwn(manifest.dependencies, delivery.manifest.name)) manifest.dsh.profile.bundles.push(delivery.manifest.name);
+        manifest.dependencies[delivery.manifest.name] = `file:${p}`;
+        const installed = join(fx.profileDir, 'node_modules', ...delivery.manifest.name.split('/'));
+        mkdirSync(installed, { recursive: true });
+        writeFileSync(join(installed, 'package.json'), JSON.stringify(delivery.manifest));
+        for (const member of delivery.members ?? []) {
+          const copy = join(installed, 'node_modules', '@heluo', `forge-plugin-${member}`);
+          mkdirSync(join(copy, 'src'), { recursive: true });
+          writeFileSync(join(copy, 'src', 'index.mjs'), 'export function apply() {}');
+          writeFileSync(join(copy, 'package.json'), JSON.stringify({ name: `@heluo/forge-plugin-${member}`, version: delivery.manifest.version }));
+        }
+      }
+      writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'plugin' && args[3] === 'install') {
+      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+      const pinned = { ...manifest.optionalDependencies, ...manifest.dependencies };
+      for (const [name, spec] of Object.entries(pinned)) {
+        const linked = /^link:\.\/node_modules\/@heluo\/forge-engineering-bundle\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
+        if (linked === null) continue;
+        const suiteDir = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
+        const target = join(suiteDir, 'node_modules', ...linked[1].split('/'));
+        const link = join(fx.profileDir, 'node_modules', ...name.split('/'));
+        mkdirSync(dirname(link), { recursive: true });
+        rmSync(link, { recursive: true, force: true });
+        symlinkSync(target, link, 'dir');
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    return { code: 0, stdout: suiteFoundationDump('0.2.0'), stderr: '' };
+  };
+
+  const outcome = await runInit({
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--engineering', suite.dir, '--json'],
+    env: fx.env,
+    home: fx.home,
+    exec,
+  });
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.ok(peakVersionProbes >= 2, `expected parallel --version probes, got peak ${peakVersionProbes}`);
+  assert.ok(peakNpmViews >= 2, `expected parallel npm view probes, got peak ${peakNpmViews}`);
+  assert.ok(npmTimeouts.length > 0 && npmTimeouts.every((timeout) => timeout === 15_000));
+});
+
+test('fresh profile reuses createProfile dump-config output and passes runtimePatch to verify', async (t) => {
+  const root = tempRoot(t);
+  const home = join(root, 'home');
+  const dshHome = join(home, '.dsh');
+  const env = { HOME: home, DSH_HOME: dshHome };
+  const release = writeFoundationRelease(root);
+  const patchPath = join(root, 'foundation-web.patch.yml');
+  writeFileSync(patchPath, 'plugins:\n  deepseek-account:\n    disabled: true\n');
+  const dshPath = join(root, process.platform === 'win32' ? 'dsh-fresh.cmd' : 'dsh-fresh');
+  writeFileSync(dshPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const dumps = [];
+  const webDump = '- id: web\n  name: "@dsh/web"\n';
+  const webPatchRows = [
+    ['webserver', '@deepseek-ai/dsh-host-webserver'], ['web-runtime', '@deepseek-ai/dsh-web-app'],
+  ].flatMap(([id, name]) => [`- id: ${id}`, `  name: '${name}'`, '  inject:', '    webStartup: true', '    forgeEnterpriseBase: true', '']).join('\n');
+  const freshExec = (rejectInstall = false) => async (bin, args) => {
+    if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
+    if (args[0] === 'plugin' && args[3] === '--version') return { code: 0, stdout: '11.28.5\n', stderr: '' };
+    if (args.includes('--dump-config')) {
+      dumps.push(args);
+      if (args.includes('web')) {
+        const profileDir = join(dshHome, 'profiles', 'heluo-desktop');
+        if (!existsSync(join(profileDir, 'package.json'))) {
+          mkdirSync(profileDir, { recursive: true });
+          writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ name: 'heluo-desktop', dependencies: {}, dsh: { profile: { bundles: [] } } }));
+        }
+        return { code: 0, stdout: webDump, stderr: '' };
+      }
+      return { code: 0, stdout: foundationDump() + (args.includes('--patch') ? webPatchRows : ''), stderr: '' };
+    }
+    if (args[0] === 'plugin' && args[3] === 'add') {
+      if (rejectInstall) return { code: 1, stdout: '', stderr: 'simulated failure' };
+      const profileDir = join(dshHome, 'profiles', 'heluo-desktop');
+      const manifestPath = join(profileDir, 'package.json');
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      for (const p of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
+        if (p === release.tarballPath) {
+          manifest.dependencies[ENTRY_PACKAGE] = `file:${p}`;
+          manifest.dsh.profile.bundles.push(ENTRY_PACKAGE);
+          const dir = join(profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'));
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(join(dir, 'package.json'), JSON.stringify(release.manifest));
+        }
+      }
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    return { code: 0, stdout: '', stderr: '' };
+  };
+
+  const ok = await runInit({
+    runtimePatch: patchPath,
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--json'],
+    env,
+    home,
+    exec: freshExec(false),
+  });
+  assert.equal(ok.code, 0, JSON.stringify(ok.result));
+  // 1x createProfile (--profile heluo-desktop --from web --dump-config) + 1x post-install verify (--dump-config --patch ...),
+  // NO redundant pre-install dump.
+  assert.equal(dumps.length, 2);
+  assert.deepEqual(dumps[1], ['--profile', 'heluo-desktop', '--patch', patchPath, '--dump-config']);
+  assert.equal(ok.result.verified.webGate, true);
+  assert.equal(ok.result.credentialStoreUsesDefaults, true);
+
+  // Verify rollback on a fresh profile still compares against initial dump from createProfile.
+  const rbRoot = tempRoot(t);
+  const rbHome = join(rbRoot, 'home');
+  const rbDshHome = join(rbHome, '.dsh');
+  const rbEnv = { HOME: rbHome, DSH_HOME: rbDshHome };
+  const rbDumps = [];
+  const rbFail = await runInit({
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--json'],
+    env: rbEnv,
+    home: rbHome,
+    exec: async (bin, args) => {
+      if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
+      if (args[0] === 'plugin' && args[3] === '--version') return { code: 0, stdout: '11.28.5\n', stderr: '' };
+      if (args.includes('--dump-config')) {
+        rbDumps.push(args);
+        const profileDir = join(rbDshHome, 'profiles', 'heluo-desktop');
+        if (!existsSync(join(profileDir, 'package.json'))) {
+          mkdirSync(profileDir, { recursive: true });
+          writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ name: 'heluo-desktop', dependencies: {}, dsh: { profile: { bundles: [] } } }));
+        }
+        return { code: 0, stdout: webDump, stderr: '' };
+      }
+      if (args[0] === 'plugin' && args[3] === 'add') return { code: 1, stdout: '', stderr: 'simulated failure' };
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(rbFail.code, 1);
+  assert.equal(rbFail.result.rollback.status, 'restored');
+  assert.equal(rbDumps.length, 2, '1 createProfile + 1 rollback verification dump');
+
+  // Legacy install rejects runtimePatch with BAD_ARGUMENT.
+  const legacyRelease = writeRelease(root, { directory: 'legacy-release' });
+  const legacyFail = await runInit({
+    runtimePatch: patchPath,
+    argv: ['--release', legacyRelease.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--json'],
+    env: rbEnv,
+    home: rbHome,
+    exec: freshExec(false),
+  });
+  assert.equal(legacyFail.code, 1);
+  assert.equal(legacyFail.result.error.code, 'BAD_ARGUMENT');
+});
+
+test('network zone: 任一侧先返回 200 后按 ambiguityGraceMs 短路，双通仍在窗口内保持未决', async () => {
+  // 一侧 200、另一侧卡死时，约 ambiguityGraceMs 即完成，不等满 timeoutMs。
+  const started = Date.now();
+  const fast = await probeNetworkZones(ZONE_ENTRIES, {
+    timeoutMs: 2_500,
+    ambiguityGraceMs: 40,
+    fetchImpl: async (url, { signal }) => {
+      if (url === `${ZONE_OFFICE}/`) return new Response(null, { status: 200 });
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    },
+  });
+  assert.deepEqual(fast, { zone: 'office', probes: { dev: 'timeout', office: 'http-200' } });
+  assert.ok(Date.now() - started < 1_000, 'should short-circuit via ambiguityGraceMs');
+
+  // 另一侧在 ambiguityGraceMs 内也返回 200 时仍判未决（zone: null）。
+  const both = await probeNetworkZones(ZONE_ENTRIES, {
+    timeoutMs: 2_500,
+    ambiguityGraceMs: 120,
+    fetchImpl: async (url) => {
+      if (url === `${ZONE_DEV}/`) await new Promise((r) => setTimeout(r, 20));
+      return new Response(null, { status: 200 });
+    },
+  });
+  assert.deepEqual(both, { zone: null, probes: { dev: 'http-200', office: 'http-200' } });
+});
+
+test('reconcileCliToolchain acquires foundation lock and refuses concurrent maintenance transactions fail-closed', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'lock-suite'));
+  fx.deliveries.set(release.tarballPath, release);
+  fx.dump(suiteFoundationDump('0.2.0'));
+
+  const dshPath = join(fx.root, process.platform === 'win32' ? 'dsh-lock.cmd' : 'dsh-lock');
+  writeFileSync(dshPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const exec = async (bin, args) => {
+    if (bin.includes('@cli-tools') && args[0] === '--version') return { code: 0, stdout: '1.0.0\n', stderr: '' };
+    if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
+    if (args[0] === 'plugin' && args[3] === '--version') return { code: 0, stdout: '11.28.5\n', stderr: '' };
+    if (args[0] === 'plugin' && args[3] === 'add' && args.includes('@cli-tools/iam')) {
+      writeToolchain(fx.profileDir);
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'plugin' && args[3] === 'add') {
+      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+      for (const p of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
+        const delivery = fx.deliveries.get(p);
+        assert.ok(delivery);
+        if (!Object.hasOwn(manifest.dependencies, delivery.manifest.name)) manifest.dsh.profile.bundles.push(delivery.manifest.name);
+        manifest.dependencies[delivery.manifest.name] = `file:${p}`;
+        const installed = join(fx.profileDir, 'node_modules', ...delivery.manifest.name.split('/'));
+        mkdirSync(installed, { recursive: true });
+        writeFileSync(join(installed, 'package.json'), JSON.stringify(delivery.manifest));
+        for (const member of delivery.members ?? []) {
+          const copy = join(installed, 'node_modules', '@heluo', `forge-plugin-${member}`);
+          mkdirSync(join(copy, 'src'), { recursive: true });
+          writeFileSync(join(copy, 'src', 'index.mjs'), 'export function apply() {}');
+          writeFileSync(join(copy, 'package.json'), JSON.stringify({ name: `@heluo/forge-plugin-${member}`, version: delivery.manifest.version }));
+        }
+      }
+      writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'plugin' && args[3] === 'install') {
+      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+      const pinned = { ...manifest.optionalDependencies, ...manifest.dependencies };
+      for (const [name, spec] of Object.entries(pinned)) {
+        const linked = /^link:\.\/node_modules\/@heluo\/forge-engineering-bundle\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
+        if (linked === null) continue;
+        const suiteDir = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
+        const target = join(suiteDir, 'node_modules', ...linked[1].split('/'));
+        const link = join(fx.profileDir, 'node_modules', ...name.split('/'));
+        mkdirSync(dirname(link), { recursive: true });
+        rmSync(link, { recursive: true, force: true });
+        symlinkSync(target, link, 'dir');
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    return { code: 0, stdout: suiteFoundationDump('0.2.0'), stderr: '' };
+  };
+  const firstInit = await runInit({
+    deferToolchain: true,
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--engineering', suite.dir, '--json'],
+    env: fx.env,
+    home: fx.home,
+    exec,
+  });
+  assert.equal(firstInit.code, 0, JSON.stringify(firstInit.result));
+
+  const gate = Promise.withResolvers();
+  const enteredLock = Promise.withResolvers();
+  let holdFirst = true;
+  const pausedExec = async (bin, args) => {
+    if (holdFirst) {
+      holdFirst = false;
+      enteredLock.resolve();
+      await gate.promise;
+    }
+    return exec(bin, args);
+  };
+  const lockDir = join(dirname(fx.profileDir), '.heluo-desktop.heluo-foundation-lock');
+  const firstReconcile = reconcileCliToolchain({
+    profile: 'heluo-desktop',
+    dsh: dshPath,
+    env: fx.env,
+    home: fx.home,
+    exec: pausedExec,
+  });
+  await enteredLock.promise;
+  assert.equal(existsSync(lockDir), true);
+
+  let invokedWhileLocked = false;
+  await assert.rejects(
+    reconcileCliToolchain({
+      profile: 'heluo-desktop',
+      dsh: dshPath,
+      env: fx.env,
+      home: fx.home,
+      exec: async () => { invokedWhileLocked = true; return { code: 0, stdout: '', stderr: '' }; },
+    }),
+    (error) => error?.code === 'FOUNDATION_TRANSACTION_LOCKED',
+  );
+  assert.equal(invokedWhileLocked, false);
+
+  gate.resolve();
+  const completed = await firstReconcile;
+  assert.equal(completed.code, 0);
+  assert.equal(existsSync(lockDir), false, 'foundation lock must be released after reconcileCliToolchain finishes');
 });

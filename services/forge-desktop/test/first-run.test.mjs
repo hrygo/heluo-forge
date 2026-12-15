@@ -23,6 +23,7 @@ import {
   initializeProfile,
   inspectEmployeePackage,
   inspectEmployeePackageAsync,
+  installerMatchesBundled,
   isManagedDebSecretSource,
   locateEnterpriseAssets,
   locateEnterpriseAssetsAsync,
@@ -31,6 +32,7 @@ import {
   readDesktopIamPolicy,
   readDesktopPresentation,
   readFirstRunMarker,
+  reconcileProfileToolchain,
   SECRETS_DELIVERY_FILE,
   SECRETS_DELIVERY_SCHEMA,
   SECRETS_DIRECTORY,
@@ -1196,4 +1198,94 @@ test('initializeProfile forwards extensions and retireUnmatchedExtensions when i
   assert.deepEqual(seenRunInit.extensions, [join(dir, skillsFile)]);
   assert.equal(seenRunInit.retireUnmatchedExtensions, true);
   assert.equal(execCalled, false, '支持 extensions 能力时不应在 runInit 外二次调用 dsh plugin add');
+});
+
+test('installerMatchesBundled compares file contents and handles missing or invalid paths', (t) => {
+  const dir = temp(t);
+  const a = join(dir, 'a.mjs');
+  const b = join(dir, 'b.mjs');
+  const c = join(dir, 'c.mjs');
+  writeFileSync(a, 'same installer bytes\n');
+  writeFileSync(b, 'same installer bytes\n');
+  writeFileSync(c, 'different installer bytes\n');
+  assert.equal(installerMatchesBundled(a, b), true);
+  assert.equal(installerMatchesBundled(a, c), false);
+  assert.equal(installerMatchesBundled(a, join(dir, 'missing.mjs')), false);
+  assert.equal(installerMatchesBundled('', b), false);
+});
+
+test('reconcileProfileToolchain forwards signal to installer.reconcileCliToolchain and skips when absent', async () => {
+  assert.deepEqual(await reconcileProfileToolchain({ installer: {} }), { skipped: true });
+  const controller = new AbortController();
+  let seen = null;
+  const exec = async () => ({ code: 0 });
+  const outcome = await reconcileProfileToolchain({
+    installer: {
+      reconcileCliToolchain: async (input) => {
+        seen = input;
+        return { code: 0, result: { ok: true, toolchain: { status: 'unchanged' } } };
+      },
+    },
+    env: { PATH: '/usr/bin' },
+    exec,
+    profile: 'heluo-desktop',
+    dsh: '/apps/electron',
+    signal: controller.signal,
+  });
+  assert.equal(outcome.result.toolchain.status, 'unchanged');
+  assert.deepEqual(seen, {
+    profile: 'heluo-desktop',
+    dsh: '/apps/electron',
+    env: { PATH: '/usr/bin' },
+    exec,
+    signal: controller.signal,
+  });
+});
+
+test('initializeProfile forwards deferToolchain and runtimePatch for heluo-desktop and fails closed when webGate is unverified', async (t) => {
+  const assets = inspectEmployeePackage(employeePackage(t));
+  const patchPath = resolve(join(temp(t), 'foundation-web.patch.yml'));
+  const seen = [];
+  const baseResult = {
+    ok: true,
+    profile: 'heluo-desktop',
+    status: 'installed',
+    artifact: { identity: 'confirmed' },
+    verified: { foundation: true, dumpConfig: true, profileAligned: true, webGate: true },
+    forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5' },
+  };
+  const call = ({ profile = 'heluo-desktop', capabilities = [], runtimePatch = patchPath, result = { ...baseResult, profile } }) => initializeProfile({
+    assets,
+    installer: {
+      CAPABILITIES: ['pnpm-from-host', ...capabilities],
+      FOUNDATION_CONTRACT_VERSION: 1,
+      DEFAULT_HOST_VERSION: '0.2.2-rc.5',
+      runInit: async (input) => {
+        seen.push({ profile, deferToolchain: input.deferToolchain, runtimePatch: input.runtimePatch });
+        return { code: 0, lines: [], warnings: [], result };
+      },
+    },
+    env: {},
+    exec: () => assert.fail('fixture does not exec'),
+    profile,
+    dsh: '/apps/electron',
+    runtimePatch,
+  });
+
+  await call({ capabilities: ['defer-toolchain', 'runtime-patch'] });
+  await call({ profile: 'web', capabilities: ['defer-toolchain', 'runtime-patch'] });
+  await call({ capabilities: ['defer-toolchain', 'runtime-patch'], runtimePatch: 'relative.yml' });
+  assert.deepEqual(seen, [
+    { profile: 'heluo-desktop', deferToolchain: true, runtimePatch: patchPath },
+    { profile: 'web', deferToolchain: undefined, runtimePatch: undefined },
+    { profile: 'heluo-desktop', deferToolchain: true, runtimePatch: undefined },
+  ]);
+
+  await assert.rejects(
+    call({
+      capabilities: ['runtime-patch'],
+      result: { ...baseResult, verified: { foundation: true, dumpConfig: true, profileAligned: true } },
+    }),
+    (error) => error instanceof ShellError && error.code === 'FIRST_RUN_FOUNDATION_UNVERIFIED',
+  );
 });

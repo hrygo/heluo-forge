@@ -16,7 +16,7 @@ import test from 'node:test';
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA as BUILT_SCHEMA, buildEmployeePackage } from '../scripts/build-employee-package.mjs';
 import {
   CAPABILITIES, DESKTOP_PROFILE, ENTRY_PACKAGE, parseArgs as installerArgs, provisionClientSecret, readPrivateRelease, readSecretsDelivery,
-  repairCli, resolveDshLaunch, runInit,
+  reconcileCliToolchain, repairCli, resolveDshLaunch, runInit,
   SECRETS_DELIVERY_FILE as INSTALLER_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA as INSTALLER_DELIVERY_SCHEMA, SECRETS_DIRECTORY as INSTALLER_SECRETS_DIRECTORY,
 } from '../scripts/init-enterprise-plugin.mjs';
 import { EMBEDDED_ENTRY } from '../services/forge-desktop/src/embedded-cli.mjs';
@@ -82,6 +82,9 @@ test('the shell and the build name the package and its installer the same way', 
   assert.equal(INSTALLER_PATH, 'installer/init-enterprise-plugin.mjs');
   // The shell loads `runInit` from the script inside the package at run time.
   assert.equal(typeof runInit, 'function');
+  assert.equal(typeof reconcileCliToolchain, 'function');
+  assert.equal(CAPABILITIES.includes('defer-toolchain'), true);
+  assert.equal(CAPABILITIES.includes('runtime-patch'), true);
 });
 
 test('the shell names the package\'s secrets manifest, its directory and its schema as the build writes them', () => {
@@ -299,8 +302,8 @@ test('every installer capability has a matching argument or desktop entry point'
     'preserve-engineering-state': [...base, '--engineering', '/engineering', '--preserve-engineering-state'],
     'reinstall-without-rollback': [...base, '--maintenance', '--reinstall-without-rollback'],
   };
-  // Desktop entry points also cover deferred IAM, CLI registration, timings, optional Xiaoyuan, and extensions.
-  assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone']);
+  // Desktop entry points also cover deferred IAM, CLI registration, deferred toolchain, runtime patch, timings, optional Xiaoyuan, and extensions.
+  assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone']);
   assert.equal(installerArgs([...base, '--network-zone', 'office']).networkZone, 'office');
   assert.equal(typeof repairCli, 'function', 'desktop CLI registration provides a repair entry point');
   for (const [capability, argv] of Object.entries(forms)) {
