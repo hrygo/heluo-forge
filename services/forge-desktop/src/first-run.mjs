@@ -780,7 +780,8 @@ export function hasRetiredEnterpriseProfile(profileDir) {
     const bundles = manifest?.dsh?.profile?.bundles;
     const hasRetired = (deps !== null && typeof deps === 'object' && Object.hasOwn(deps, RETIRED_ENTRY_PACKAGE))
       || (Array.isArray(bundles) && bundles.includes(RETIRED_ENTRY_PACKAGE));
-    const hasCurrent = deps !== null && typeof deps === 'object' && Object.hasOwn(deps, ENTRY_PACKAGE);
+    const hasCurrent = (deps !== null && typeof deps === 'object' && Object.hasOwn(deps, ENTRY_PACKAGE))
+      || (Array.isArray(bundles) && bundles.includes(ENTRY_PACKAGE));
     return hasRetired && !hasCurrent;
   } catch {
     return false;

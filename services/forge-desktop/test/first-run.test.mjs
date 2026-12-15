@@ -1433,4 +1433,12 @@ test('hasRetiredEnterpriseProfile detects pre-Foundation profiles only when the 
     dsh: { profile: { bundles: ['@heluo/forge-enterprise-bundle'] } },
   }));
   assert.equal(hasRetiredEnterpriseProfile(currentProfile), false);
+
+  const mixedProfile = join(root, 'mixed');
+  mkdirSync(mixedProfile, { recursive: true });
+  writeFileSync(join(mixedProfile, 'package.json'), JSON.stringify({
+    dependencies: { '@heluo/forge-enterprise': 'file:old.tgz' },
+    dsh: { profile: { bundles: ['@heluo/forge-enterprise-bundle'] } },
+  }));
+  assert.equal(hasRetiredEnterpriseProfile(mixedProfile), false);
 });
