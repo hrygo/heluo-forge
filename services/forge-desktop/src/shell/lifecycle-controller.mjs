@@ -18,6 +18,16 @@ import { TITLE, guidanceFor } from './messages.mjs';
 export function createLifecycleController({ electron, options, context, log, now, record, iamLogin, environment, timing, bridge }) {
   const { app } = electron;
 
+  async function waitBounded(pending) {
+    if (pending === null) return;
+    let timer = null;
+    const wait = new Promise((resolveWait) => {
+      timer = setTimeout(resolveWait, options.failureStopWaitMs ?? 5_000);
+    });
+    await Promise.race([pending, wait]);
+    clearTimeout(timer);
+  }
+
   async function report(error) {
     const code = typeof error?.code === 'string' ? error.code : 'UNKNOWN';
     // With the service's record when there is one: how it ended and what it printed.
@@ -27,6 +37,7 @@ export function createLifecycleController({ electron, options, context, log, now
     // No workspace will start from here: a check under way is ended, unless the
     // first run is still waiting for it, and the boot's stages are told.
     if (context.firstRun.firstRunInstall === null) bridge.dropWorkspaceVerification();
+    const droppedToolchain = bridge.abortToolchainReconcile?.() ?? null;
     timing.tell(code);
     bridge.stopPeriodicUpdateCheck();
     context.lifecycle.powerMonitor?.dispose();
@@ -38,6 +49,7 @@ export function createLifecycleController({ electron, options, context, log, now
     if (context.workspace.runtime !== null && context.workspace.runtimeStopAttempted !== context.workspace.runtime) {
       await bridge.stopRuntimeBounded();
     }
+    await waitBounded(droppedToolchain);
     try {
       const { response } = await electron.dialog.showMessageBox({
         type: 'error',
@@ -70,6 +82,7 @@ export function createLifecycleController({ electron, options, context, log, now
     // A profile check that no workspace start will read is ended now. The one a
     // first run is still waiting for is not: that run finishes with its answer.
     const droppedVerification = finishing === null ? bridge.dropWorkspaceVerification() : null;
+    const droppedToolchain = bridge.abortToolchainReconcile?.() ?? null;
     bridge.stopPeriodicUpdateCheck();
     bridge.endUpdateDownload();
     context.lifecycle.powerMonitor?.dispose();
@@ -83,14 +96,8 @@ export function createLifecycleController({ electron, options, context, log, now
         bridge.showFailure(error);
       }
     }
-    if (droppedVerification !== null) {
-      let timer = null;
-      const wait = new Promise((resolveWait) => {
-        timer = setTimeout(resolveWait, options.failureStopWaitMs ?? 5_000);
-      });
-      await Promise.race([droppedVerification, wait]);
-      clearTimeout(timer);
-    }
+    await waitBounded(droppedVerification);
+    await waitBounded(droppedToolchain);
     if (cliRepairing !== null) await cliRepairing;
     // The app leaves only once the web profile has. A stop that never completes keeps the app alive.
     if (context.workspace.runtime !== null) await context.workspace.runtime.stop();

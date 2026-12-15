@@ -665,6 +665,17 @@ export function createUpdateController({ electron, options, context, log, now, r
       const result = await context.update.updater.applyUpdate({
         stopRuntime: async () => {
           await iamLogin.cancel();
+          const droppedToolchain = bridge.abortToolchainReconcile?.() ?? null;
+          if (droppedToolchain !== null) {
+            let timer = null;
+            await Promise.race([
+              droppedToolchain,
+              new Promise((resolveWait) => {
+                timer = setTimeout(resolveWait, options.failureStopWaitMs ?? 5_000);
+              }),
+            ]);
+            clearTimeout(timer);
+          }
           stopped = await bridge.stopRuntimeBounded((completion) => { lateStop = completion; });
           if (!stopped) fail('UPDATE_STOP_FAILED', 'the workspace is still running');
           if (options.prepareDesktopRollback !== undefined) await options.prepareDesktopRollback();

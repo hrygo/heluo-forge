@@ -70,6 +70,10 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
       resetRetryCount: 0,
       // The launcher a first run left for the time the workspace starts.
       deferredCliRepair: false,
+      // The engineering CLI toolchain deferred until the workspace is loaded.
+      deferredToolchainReconcile: false,
+      toolchainReconcile: null,
+      toolchainReconcileAbort: null,
     },
 
     // The first-run controller alone: the command-line tool's registration.
