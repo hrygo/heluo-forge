@@ -2713,9 +2713,13 @@ test('a CLI registration the first run defers is completed by the repair as if t
   const published = readFileSync(fx.cliRecords[0]);
   assert.equal(await installer.cliRegistrationCurrent({ assetsRoot, node: process.execPath, session: 'desktop', profileDir: fx.profileDir, env: fx.env, home: fx.home }), true);
   // What the shell does while the workspace starts: expose PATH without rewriting the published registration.
-  const registered = await installer.repairCli({ assetsRoot, node: process.execPath, session: 'desktop', profileDir: fx.profileDir, env: fx.env, home: fx.home });
+  const registered = await installer.exposeCli({ assetsRoot, node: process.execPath, session: 'desktop', profileDir: fx.profileDir, env: fx.env, home: fx.home });
   assert.equal(registered.status, 'registered');
-  assert.deepEqual(readFileSync(fx.cliRecords[0]), published, 'the repair leaves the published registration untouched');
+  assert.deepEqual(readFileSync(fx.cliRecords[0]), published, 'exposeCli leaves the published registration untouched');
+  assert.deepEqual(readFileSync(fx.cliRecords[1]), published);
+  const repaired = await installer.repairCli({ assetsRoot, node: process.execPath, session: 'desktop', profileDir: fx.profileDir, env: fx.env, home: fx.home });
+  assert.equal(repaired.status, 'registered');
+  assert.deepEqual(readFileSync(fx.cliRecords[0]), published, 'repairCli also leaves the published registration untouched');
   assert.deepEqual(readFileSync(fx.cliRecords[1]), published);
   const record = JSON.parse(readFileSync(fx.cliRecords[0], 'utf8'));
   const { dev, ino } = lstatSync(dirname(dirname(fx.profileDir)), { bigint: true });
@@ -4680,10 +4684,13 @@ test('deferCli: 桌面首启声明延后时先发布登记文件并回 deferred�
     ...input,
     cli: { assetsRoot, session: 'desktop', node: process.execPath },
     deferCli: true,
+    timings: true,
   }));
   const deferred = await fx.run(release);
   assert.equal(deferred.code, 0, JSON.stringify(deferred.result));
   assert.deepEqual(deferred.result.cli, { status: 'deferred' });
+  assert.equal(Number.isInteger(deferred.result.timings?.cliprepare), true, '先发布登记文件时记录 cliprepare 耗时');
+  assert.equal(deferred.result.timings?.cli, undefined, '延后 PATH 暴露时不记录完整 cli 耗时');
   assert.deepEqual(fx.cliRecords.map(existsSync), [true, true], '延后登记先发布两份登记文件');
   assert.deepEqual(readFileSync(fx.cliRecords[0]), readFileSync(fx.cliRecords[1]));
   assert.equal(existsSync(join(fx.home, '.bashrc')), false, 'PATH 暴露留给壳在工作台启动后完成');

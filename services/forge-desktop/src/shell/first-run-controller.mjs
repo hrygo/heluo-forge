@@ -12,7 +12,7 @@
 
 import { firstRunDone, installerTimings, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
 import { fail } from '../errors.mjs';
-import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, firstRunNeeded, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, profileCliRegistrationCurrent, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
+import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, exposeProfileCli, firstRunNeeded, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, profileCliRegistrationCurrent, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
 import { TITLE } from './messages.mjs';
 
 const DEFAULT_IAM_WATCH_BACKOFF_MS = Object.freeze([10_000, 15_000, 20_000, 30_000]);
@@ -157,10 +157,10 @@ export function createFirstRunController({ electron, options, context, log, now,
         const input = await cliRepairContext(candidate, { notify: false, freshEnv: false });
         if (input === null) return;
         if (await profileCliRegistrationCurrent(input)) {
-          // Registration already matches this installation: this pass only
-          // keeps the launcher and PATH current and must not rewrite the target.
+          // Registration and launcher already match this installation: only expose
+          // PATH beside the workspace without rewriting or reverifying the target.
           readyGate.resolve();
-          const outcome = await repairProfileCli(input);
+          const outcome = await exposeProfileCli(input);
           reportCliOutcome(outcome, { notify: false });
           return;
         }
@@ -491,7 +491,10 @@ export function createFirstRunController({ electron, options, context, log, now,
       // A registration left for later is published before the workspace starts; PATH exposure follows beside it.
       const cli = reconcileDeferredCli();
       if (cli !== null) await cli.ready;
-      if (context.lifecycle.quitting) return;
+      if (context.lifecycle.quitting) {
+        if (cli !== null) await cli.finish;
+        return;
+      }
       await bridge.startWorkspace({ advanceStep: true });
       if (cli !== null) await cli.finish;
     } catch (error) {

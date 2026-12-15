@@ -1109,17 +1109,21 @@ function desktopCliOptions({ assets, installer, cliNode, loginPathVerified, logi
   };
 }
 
+function enterpriseTarballDigest(assets) {
+  const enterprise = assets?.manifest?.packages?.find((entry) => entry?.role === 'enterprise');
+  return typeof enterprise?.sha256 === 'string' ? { expectedTarballSha256: enterprise.sha256 } : {};
+}
+
 export async function repairProfileCli({ assets, installer, env, cliNode, profileDir, loginPathVerified, loginPath }) {
   const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
   if (cli === null || typeof installer.repairCli !== 'function') {
     fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the employee package cannot repair its desktop CLI registration');
   }
-  const enterprise = assets?.manifest?.packages?.find((entry) => entry?.role === 'enterprise');
   return installer.repairCli({
     ...cli,
     profileDir,
     env,
-    ...(typeof enterprise?.sha256 === 'string' ? { expectedTarballSha256: enterprise.sha256 } : {}),
+    ...enterpriseTarballDigest(assets),
   });
 }
 
@@ -1138,6 +1142,25 @@ export async function reconcileProfileToolchain({ installer, env, exec, toolExec
 }
 
 /**
+ * Expose PATH for a registration already confirmed current by
+ * `profileCliRegistrationCurrent`, falling back to `repairCli` when an
+ * installer only exports the combined repair entry point.
+ */
+export async function exposeProfileCli({ assets, installer, env, cliNode, profileDir, loginPathVerified, loginPath }) {
+  const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
+  if (cli === null) {
+    fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the employee package cannot repair its desktop CLI registration');
+  }
+  if (installerCapabilities(installer).has('split-cli-registration') && typeof installer.exposeCli === 'function') {
+    return installer.exposeCli({ ...cli, profileDir, env, ...enterpriseTarballDigest(assets) });
+  }
+  if (typeof installer.repairCli !== 'function') {
+    fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the employee package cannot repair its desktop CLI registration');
+  }
+  return installer.repairCli({ ...cli, profileDir, env, ...enterpriseTarballDigest(assets) });
+}
+
+/**
  * Whether the installer can prove that its published CLI registration already
  * matches this installation, so PATH work may wait until after the workspace
  * starts without rewriting the registration files.
@@ -1147,7 +1170,7 @@ export async function profileCliRegistrationCurrent({ assets, installer, env, cl
   if (cli === null || !installerCapabilities(installer).has('split-cli-registration')
     || typeof installer.cliRegistrationCurrent !== 'function') return false;
   try {
-    return (await installer.cliRegistrationCurrent({ ...cli, profileDir, env })) === true;
+    return (await installer.cliRegistrationCurrent({ ...cli, profileDir, env, ...enterpriseTarballDigest(assets) })) === true;
   } catch {
     return false;
   }

@@ -4125,24 +4125,43 @@ function cliLockNote(error) {
   return typeof error?.details?.note === 'string' ? error.details.note : '';
 }
 
-/** Reconcile the launcher without installing packages, using the same artifact evidence as init. */
-export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null, expectedTarballSha256 = null }) {
+function readVerifiedCliRelease(assetsRoot, profileDir, expectedTarballSha256 = null) {
   const trustExpectedDigest = typeof expectedTarballSha256 === 'string' && SHA256.test(expectedTarballSha256);
   const release = trustExpectedDigest
     ? readPrivateRelease(join(assetsRoot, 'enterprise-plugin'), { verifyTarball: false, readSecrets: false })
     : readPrivateRelease(join(assetsRoot, 'enterprise-plugin'));
   if ((trustExpectedDigest && release.sha256 !== expectedTarballSha256)
       || artifactIdentityOf({ dir: profileDir }, release).identity !== 'confirmed') {
+    return null;
+  }
+  return release;
+}
+
+async function runCliTool(assetsRoot, profileDir, expectedTarballSha256, selectTool) {
+  const release = readVerifiedCliRelease(assetsRoot, profileDir, expectedTarballSha256);
+  if (release === null) {
     throw Object.assign(new Error('installed artifact does not match the employee package'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
   }
-  const { registerCli } = await loadCliTools(assetsRoot);
-  return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, loginPathVerified, loginPath, expectedTarballSha256: release.sha256 });
+  const tools = await loadCliTools(assetsRoot);
+  return { tool: selectTool(tools), expectedTarballSha256: release.sha256 };
+}
+
+/** Reconcile the launcher without installing packages, using the same artifact evidence as init. */
+export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null, expectedTarballSha256 = null }) {
+  const { tool: registerCli, expectedTarballSha256: sha256 } = await runCliTool(assetsRoot, profileDir, expectedTarballSha256, (tools) => tools.registerCli);
+  return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, loginPathVerified, loginPath, expectedTarballSha256: sha256 });
+}
+
+/** Expose PATH for an already published and current registration without rewriting registration copies or reverifying the launcher. */
+export async function exposeCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null, expectedTarballSha256 = null }) {
+  const { tool, expectedTarballSha256: sha256 } = await runCliTool(assetsRoot, profileDir, expectedTarballSha256, (tools) => tools.exposeCliRegistration ?? tools.registerCli);
+  return tool({ assetsRoot, node, session, profileDir, env, home, leaseHeld, loginPathVerified, loginPath, expectedTarballSha256: sha256 });
 }
 
 /** Read-only proof that the published registration already matches this installation. */
-export async function cliRegistrationCurrent({ assetsRoot, node, session, profileDir, env = process.env, home = homedir() }) {
-  const release = readPrivateRelease(join(assetsRoot, 'enterprise-plugin'));
-  if (artifactIdentityOf({ dir: profileDir }, release).identity !== 'confirmed') return false;
+export async function cliRegistrationCurrent({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), expectedTarballSha256 = null }) {
+  const release = readVerifiedCliRelease(assetsRoot, profileDir, expectedTarballSha256);
+  if (release === null) return false;
   const { cliRegistrationCurrent: current } = await loadCliTools(assetsRoot);
   if (typeof current !== 'function') return false;
   return current({ assetsRoot, node, session, profileDir, env, home, expectedTarballSha256: release.sha256 }) === true;
@@ -5072,10 +5091,10 @@ export async function runInit(input = {}) {
           try {
             const { prepareCliRegistration } = await loadCliTools(cliOptions.assetsRoot);
             if (typeof prepareCliRegistration === 'function') {
-              prepareCliRegistration({
+              await timed('cliprepare', () => prepareCliRegistration({
                 ...cliOptions, profileDir: profile.dir, env, home, leaseHeld: releaseCliLease !== undefined,
                 expectedTarballSha256: release.sha256,
-              });
+              }))();
             }
           } catch (error) {
             cliFailure = unavailableCli(error);

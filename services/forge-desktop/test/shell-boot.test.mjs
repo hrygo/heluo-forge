@@ -224,7 +224,8 @@ test('a first launch checks the profile once after the installer and registers t
         return { code: 0, result: { ok: true, status: 'installed', cli: { status: 'deferred' } } };
       },
       cliRegistrationCurrent: async () => true,
-      repairCli: async () => { repairs += 1; return cli; },
+      exposeCli: async () => { repairs += 1; return cli; },
+      repairCli: async () => assert.fail('a current split registration exposes PATH without full repair'),
     }),
   });
   await settled(() => checks === 1);
@@ -296,6 +297,31 @@ test('retryFirstRun publishes a deferred CLI registration before the workspace s
   assert.equal(fx.processes.length, 0, 'the retry waits until the deferred registration is published');
   repairGate.resolve();
   await settled(() => fx.processes.length === 1);
+  assert.equal(fx.processes.length, 1);
+});
+
+test('a first launch with a legacy defer-cli installer without split-cli-registration waits for repair before starting the workspace', async (t) => {
+  const setup = freshDesktop(t);
+  const repairGate = Promise.withResolvers();
+  let repairs = 0;
+  const cli = { status: 'registered', session: 'desktop', commandPath: join(setup.root, 'bin', 'heluo-forge') };
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', 'defer-cli'],
+      runInit: async () => {
+        setup.pkg.consumeSecret();
+        return { code: 0, result: { ok: true, status: 'installed', cli: { status: 'deferred' } } };
+      },
+      repairCli: async () => { repairs += 1; await repairGate.promise; return cli; },
+    }),
+  });
+  await settled(() => repairs === 1);
+  await tick();
+  await tick();
+  assert.equal(fx.processes.length, 0, 'the workspace waits for a legacy installer that has not published registration');
+  repairGate.resolve();
+  assert.equal((await fx.shell.outcome).started, true);
   assert.equal(fx.processes.length, 1);
 });
 

@@ -15,7 +15,7 @@ import test from 'node:test';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA as BUILT_SCHEMA, buildEmployeePackage } from '../scripts/build-employee-package.mjs';
 import {
-  CAPABILITIES, DESKTOP_PROFILE, ENTRY_PACKAGE, parseArgs as installerArgs, provisionClientSecret, readPrivateRelease, readSecretsDelivery,
+  CAPABILITIES, cliRegistrationCurrent, DESKTOP_PROFILE, ENTRY_PACKAGE, exposeCli, parseArgs as installerArgs, provisionClientSecret, readPrivateRelease, readSecretsDelivery,
   reconcileCliToolchain, repairCli, resolveDshLaunch, runInit,
   SECRETS_DELIVERY_FILE as INSTALLER_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA as INSTALLER_DELIVERY_SCHEMA, SECRETS_DIRECTORY as INSTALLER_SECRETS_DIRECTORY,
 } from '../scripts/init-enterprise-plugin.mjs';
@@ -306,6 +306,8 @@ test('every installer capability has a matching argument or desktop entry point'
   assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'split-cli-registration', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress', 'toolchain-exec']);
   assert.equal(installerArgs([...base, '--network-zone', 'office']).networkZone, 'office');
   assert.equal(typeof repairCli, 'function', 'desktop CLI registration provides a repair entry point');
+  assert.equal(typeof exposeCli, 'function', 'desktop CLI registration provides a PATH-only expose entry point');
+  assert.equal(typeof cliRegistrationCurrent, 'function', 'desktop CLI registration provides a read-only readiness probe');
   for (const [capability, argv] of Object.entries(forms)) {
     const parsed = installerArgs(argv);
     assert.ok(parsed !== undefined, `${capability} parses`);

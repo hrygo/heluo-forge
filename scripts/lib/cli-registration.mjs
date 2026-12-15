@@ -815,12 +815,12 @@ export function exposeCliRegistration(input = {}) {
   return withRegistrationLease(input, (layout) => exposeRegistrationLocked(input, layout));
 }
 
-/** Whether a later registerCli would leave the published registration untouched. */
+/** Whether a later registerCli would leave both the published registration and installed launcher untouched. */
 export function cliRegistrationCurrent(input = {}) {
   try {
     const { assetsRoot, node, session, profileDir, expectedTarballSha256, env, home = homedir() } = input;
     assertSession({ session, profileDir });
-    const { root } = cliLayout(env, home);
+    const { root, bin, commandPath } = cliLayout(env, home);
     const profile = registrationProfile(session, profileDir);
     if (profile.profileRootIdentity === undefined) return false;
     const asset = cliAsset({ assetsRoot, expectedTarballSha256 });
@@ -835,9 +835,20 @@ export function cliRegistrationCurrent(input = {}) {
     const currentBytes = read(registrationPath(root, session));
     const localBytes = read(join(profile.profileDir, TARGET_FILE));
     const current = readOwnedRegistration(currentBytes, localBytes, profile);
-    return typeof current?.installId === 'string' && current.installId.trim() !== '' && !current.installId.includes('\0')
-      && localBytes !== null && currentBytes.equals(localBytes)
-      && Object.entries(registration).every(([key, value]) => current[key] === value);
+    if (typeof current?.installId !== 'string' || current.installId.trim() === '' || current.installId.includes('\0')
+        || localBytes === null || !currentBytes.equals(localBytes)
+        || !Object.entries(registration).every(([key, value]) => current[key] === value)) return false;
+    const ownership = objectOf(read(join(root, 'launcher.json')));
+    if (ownership === null || ownership.schema !== 1 || !SHA256.test(ownership.sha256)
+        || !Array.isArray(ownership.shellFiles) || ownership.pending !== undefined) return false;
+    if (process.platform === 'win32' && !isPlainWindowsBin(bin)) return false;
+    if (ownership.bindingSchema !== 2 || ownership.managedClientSecret !== MANAGED_CLIENT_SECRET_PROTOCOL
+        || ownership.registrationSchema !== REGISTRATION_SCHEMA) return false;
+    const bytes = read(commandPath);
+    if (bytes === null || digest(bytes) !== ownership.sha256) return false;
+    const order = compareVersion(asset.version, ownership.version);
+    const retained = order < 0 || (order === 0 && ownership.accountHomeRevision >= ACCOUNT_HOME_REVISION);
+    return ownership.sha256 === asset.sha256 || retained;
   } catch {
     return false;
   }

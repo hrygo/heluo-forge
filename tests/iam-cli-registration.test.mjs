@@ -115,6 +115,16 @@ test('registration can be published before PATH exposure without rewriting the t
   assert.match(read(rc), /Heluo Forge CLI/u);
   assert.equal(cliRegistrationCurrent(desktop), true);
 
+  rmSync(exposed.commandPath);
+  assert.equal(cliRegistrationCurrent(desktop), false, 'a missing launcher binary is not current');
+  registerCli(desktop);
+  assert.equal(cliRegistrationCurrent(desktop), true);
+
+  const ownerPath = join(f.registry, 'launcher.json');
+  rmSync(ownerPath);
+  assert.equal(cliRegistrationCurrent(desktop), false, 'a missing launcher ownership record is not current');
+  registerCli(desktop);
+
   rmSync(targetPath);
   assert.equal(cliRegistrationCurrent(desktop), false, 'a missing local target is not current');
   registerCli(desktop);
