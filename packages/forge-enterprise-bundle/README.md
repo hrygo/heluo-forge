@@ -10,7 +10,7 @@
 |---|---|
 | 包名 / 形态 | `@heluo/forge-enterprise-bundle` · 企业通用底座 umbrella bundle（`cordis.patch.yml` + Host 模块 `src/`） |
 | 兼容 DSH | 见 `package.json` 的 `engines.dsh` |
-| 核心职责 | 禁用官方 7 条账号/模型/凭据旁路、官方品牌/账户通知占位，并按官方平台边界准入 Computer Use；装配凭据、策略、IAM、品牌与压缩预算内件；发布底座装配服务与官方行回灌检测；受管安装保护 |
+| 核心职责 | 禁用官方 7 条账号/模型/凭据旁路、官方品牌/账户通知占位，按官方平台边界准入 Computer Use，并停用不可用的 CUA 应用投屏预览入口；装配凭据、策略、IAM、品牌与压缩预算内件；发布底座装配服务与官方行回灌检测；受管安装保护 |
 | 详细设计 | [CORP-DSH-DESIGN-004](../../docs/design/plugins/forge-enterprise.md)（状态见[设计索引](../../docs/design/README.md#22-实现与验证入口)） |
 
 ## 目录结构
@@ -30,10 +30,11 @@
 [cordis.patch.yml](cordis.patch.yml) 完成以下编排：
 
 1. **禁用 7 条官方旁路（回灌检测 `OFFICIAL_ROWS`）**：`deepseek-account`、`ui-settings-account`、`llm-deepseek-account`、`llm-deepseek`、`llm-pi-ai`、`ui-settings-models`、`credentials`。
-2. **停用三条上游 UI 兼容行（带 `name` 守卫，不参与回灌判定）**：
+2. **停用四条上游 UI 兼容行（带 `name` 守卫，不参与回灌判定）**：
    - `ui-brand-official`（`@deepseek-ai/dsh-client-ui-brand-official`）：停用官方品牌占位，由 `@heluo/forge-core-brand` 经正式插槽呈现「小原 Work」。
    - `ui-account-notifications`（`@deepseek-ai/dsh-client-ui-account-notifications`）：强依赖已被禁用的官方账户行，停用以避免内置插件页长期卡在 `waiting for activation`。
    - `ui-cua`（`@deepseek-ai/dsh-cua`）：按官方支持边界（macOS 14+、Windows 11 x64）条件停用；macOS 13 及以下、Windows 10、Windows ARM64、银河麒麟等 Linux 终端和 WSL 不显示入口、不加载 CUA 工具。
+   - `app-cast`（`@deepseek-ai/dsh-app-cast`）：Forge 桌面工作台没有官方 Desktop 的 GPU 共享纹理链路，停用该行使 Computer use 权限页不再出现「显示实时预览」开关；不改 `ui-cua` 配置，也不停用共享的 `frame-forwarding` 与 `cua-animations` 行。
 3. **内置运行时覆写（带 `name` 守卫）**：覆写 `workspace-dependencies` 与 `skill-office`，仅在桌面壳设置 `DSH_PRIMARY_RUNTIME` 时生效（Windows 原地使用，macOS/Linux 复制至 `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`）；未设该变量时不影响终端 CLI 与用户自有 Python。
 4. **压缩器启动顺序**：`compaction-basic` 依赖底座服务 `forgeEnterpriseBase` 启动，保证 `heluo-compaction-defaults` 的 `internal/config` 钩子先装好；预设注册器不声明启动屏障（DSH 0.3.0 已无 `loader` `await` 屏障，继续注入会永久 pending）。
 5. **插入 4 个底座核心成员**：`heluo-credentials-keychain`（`@heluo/forge-core-credentials-keychain`）、`heluo-policy`（`@heluo/forge-core-policy`，预置 6 条受控写目录与内存审计）、`heluo-iam`（`@heluo/forge-core-iam`，提供「企业账号」`-10` 与「企业模型」`10` 设置入口）、`heluo-brand`（`@heluo/forge-core-brand`，补丁行无 `config`，公版中性默认「小原 Work」）。
