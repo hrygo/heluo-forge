@@ -5,7 +5,9 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    # Omit edited so title/body updates neither cancel in-flight code checks nor wash over failed required checks with skipped runs.
+    # PR body Issue references remain enforced by sensitive-attestation.yml (which still listens to edited).
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   merge_group:
     types: [checks_requested]
   workflow_dispatch:

@@ -177,7 +177,7 @@ test('Windows ARM64 is unsupported: no workflow is dedicated to it or runs on it
 
 test('v* tags, main, merge groups and manual verification select full coverage', () => {
   assert.match(workflow, /^  push:\n    branches: \[main\]\n    tags: \['v\*'\]/mu);
-  assert.match(workflow, /^  pull_request:\n    types: \[opened, synchronize, reopened, edited, labeled, unlabeled\]/mu);
+  assert.match(workflow, /^  pull_request:\n(?:    #[^\n]*\n)*    types: \[opened, synchronize, reopened, labeled, unlabeled\]/mu);
   assert.match(workflow, /^  merge_group:\n    types: \[checks_requested\]/mu);
   assert.match(workflow, /^  workflow_dispatch:/mu);
   const changes = jobsOf(workflow).get('changes');
@@ -503,4 +503,12 @@ test('repository checks do not depend on macOS runner availability', () => {
     assert.doesNotMatch(field(job, 'runs-on') ?? '', /^macos-/u, `${id} must run in the optional workflow`);
     assert.notEqual(field(job, 'uses'), './.github/workflows/check-macos.yml', 'macOS compatibility must be isolated from repository checks');
   }
+});
+
+test('check.yml omits pull_request.edited while sensitive-attestation.yml still enforces PR body edits', () => {
+  const checkEvents = workflow.split('on:\n')[1].split('\npermissions:')[0].replace(/^\s*#.*$/gmu, '');
+  assert.doesNotMatch(checkEvents, /\bedited\b/u);
+  const sensitiveWorkflow = readFileSync(new URL('../.github/workflows/sensitive-attestation.yml', import.meta.url), 'utf8');
+  const sensitiveEvents = sensitiveWorkflow.split('on:\n')[1].split('\npermissions:')[0];
+  assert.match(sensitiveEvents, /types: \[[^\]]*\bedited\b[^\]]*\]/u);
 });

@@ -125,7 +125,21 @@ function collidesWithTree(index, path) {
 }
 
 const APPROVED_ROOT_DOCS = new Set(['README.md', 'CONTRIBUTING.md', 'SECURITY.md']);
-const DOCS_LANE_PREFIXES = ['docs/design/verification/', 'docs/engineering/', 'docs/collaboration/', 'docs/operations/', 'docs/plans/'];
+const DOCS_LANE_PREFIXES = [
+  'docs/architecture/',
+  'docs/design/',
+  'docs/engineering/',
+  'docs/collaboration/',
+  'docs/operations/',
+  'docs/plans/',
+];
+const DOCS_LANE_EXCLUDED_PATHS = new Set([
+  'docs/design/README.md',
+]);
+const DOCS_LANE_EXCLUDED_PREFIXES = [
+  'docs/design/plugins/',
+  'docs/design/services/',
+];
 
 const WINDOWS_GIT_INPUTS = new Set([
   '.gitattributes', '.gitignore', '.node-version', '.dsh-version',
@@ -231,7 +245,10 @@ function isApprovedDocPath(path) {
 function isDocsLaneEdit({ path, status }) {
   if (path.startsWith('changelog.d/') && path.endsWith('.md')) return true;
   return status === 'M' && (path === 'README.md'
-    || (path.endsWith('.md') && DOCS_LANE_PREFIXES.some((prefix) => path.startsWith(prefix))));
+    || (path.endsWith('.md')
+      && DOCS_LANE_PREFIXES.some((prefix) => path.startsWith(prefix))
+      && !DOCS_LANE_EXCLUDED_PATHS.has(path)
+      && !DOCS_LANE_EXCLUDED_PREFIXES.some((prefix) => path.startsWith(prefix))));
 }
 
 function isNonPlatformAsset(path) {
@@ -371,7 +388,40 @@ function main() {
   console.log(`Ubuntu verification: ${result.test_suite} (${result.reason})`);
   console.log(`platform checks: ${result.run_platforms ? 'run' : 'skip'}`);
   console.log(`DSH host probe: ${result.run_dsh_host_probe ? 'run' : 'skip'}`);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, formatRoutingSummary(result), 'utf8');
+    } catch {
+      // Step summary is informational and must not fail change classification.
+    }
+  }
   console.log(`Windows Git checks: ${result.run_windows_git ? 'run' : 'skip'}`);
+}
+
+export function formatRoutingSummary(result) {
+  const skipped = [];
+  if (result.test_suite === 'docs') skipped.push('verify-shard-1', 'verify-shard-2');
+  else skipped.push('verify-docs');
+  if (!result.run_platforms) {
+    skipped.push('native-linux-x64', 'native-linux-arm64', 'native-win32-x64');
+  } else {
+    if (!result.run_dsh_host_probe) skipped.push('DSH host probe');
+    if (!result.run_windows_git) skipped.push('Windows Git checks');
+  }
+  const dshMode = !result.run_platforms || !result.run_dsh_host_probe ? 'skip' : 'run';
+  return [
+    '### CI 变更分类与路由摘要',
+    '',
+    '| 路由项 | 决策 |',
+    '| --- | --- |',
+    `| Ubuntu 校验通道 (\`test_suite\`) | \`${result.test_suite}\` |`,
+    `| 跨平台矩阵 (\`run_platforms\`) | \`${result.run_platforms}\` |`,
+    `| DSH 宿主探针 (\`run_dsh_host_probe\`) | \`${dshMode}\` |`,
+    `| Windows Git 检查 (\`run_windows_git\`) | \`${result.run_windows_git}\` |`,
+    `| 分类原因 | ${result.reason} |`,
+    `| 跳过项 | ${skipped.length > 0 ? skipped.map((item) => `\`${item}\``).join(', ') : '无'} |`,
+    '',
+  ].join('\n');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main();
