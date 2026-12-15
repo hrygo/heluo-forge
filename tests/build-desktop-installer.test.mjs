@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
 import { ALL_PNG_SIZES, buildIcns, buildIco, ICNS_ENTRIES, ICO_SIZES, readManifest, verifyAsset } from '../scripts/derive-brand-icons.mjs';
 import { afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/desktop-after-pack.mjs';
-import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources, treeFilter } from '../scripts/lib/desktop-payload.mjs';
+import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources, treeFilter, unpackedTrees } from '../scripts/lib/desktop-payload.mjs';
 import { isLicenceDocument } from '../scripts/lib/licence-documents.mjs';
 import { builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
 import { adaptInstallerHelpers, adaptInstallSection, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
@@ -356,8 +356,13 @@ test('安装包内容：运行时不读取的文件类型、第三方文档测�
       'dsh/node_modules/@deepseek-ai/libreoffice-kit-darwin-arm64/bin/dsoffice',
       'dsh/node_modules/@deepseek-ai/libreoffice-kit-win32-x64/program/types/rdb.xcd',
       'dsh/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js',
-      'dsh/node_modules/@deepseek-ai/dsh-experimental-cua-macos/native/bin/darwin-arm64/abc/DSH Computer Use.app/Contents/MacOS/dsh-cua-native',
-      'dsh/node_modules/@deepseek-ai/dsh-experimental-cua-macos/lib/index.js',
+      'dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64/current.json',
+      'dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64/34d73eda7a98f952774fa4a1c46c315eb54947406dd00122bf3f1b14b4c13792/DSH Computer Use.app/Contents/MacOS/dsh-cua-native',
+      'dsh/node_modules/@deepseek-ai/dsh-cua-macos/lib/index.js',
+      'dsh/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/darwin-arm64/WindowBorder.metal',
+      'dsh/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/darwin-arm64/dsh-cua-animator',
+      'dsh/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64/cua-helper.json',
+      'dsh/node_modules/@deepseek-ai/dsh-cua-windows/lib/index.js',
       'dsh/node_modules/open/xdg-open',
       'dsh/node_modules/open/index.js',
       'dsh/node_modules/x/lib/libfoo.so.1.2.3',
@@ -452,7 +457,9 @@ test('解包规则：交给操作系统的才是真实文件——原生库与�
     'open/xdg-open',
     '@deepseek-ai/libreoffice-kit-darwin-arm64/bin/dsoffice',
     '@deepseek-ai/libreoffice-kit-win32-x64/program/soffice.bin',
-    '@deepseek-ai/dsh-experimental-cua-macos/native/bin/darwin-arm64/abc/DSH Computer Use.app/Contents/Info.plist',
+    '@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64/34d73eda7a98f952774fa4a1c46c315eb54947406dd00122bf3f1b14b4c13792/DSH Computer Use.app/Contents/Info.plist',
+    '@deepseek-ai/dsh-cua-animations/native/bin/darwin-arm64/WindowBorder.metal',
+    '@deepseek-ai/dsh-cua-windows/native/bin/win-x64/cua-helper.json',
   ]) {
     assert.equal(isUnpacked(N + unpacked), true, unpacked);
   }
@@ -462,8 +469,11 @@ test('解包规则：交给操作系统的才是真实文件——原生库与�
     '@deepseek-ai/dsh/lib/types/bin.d.ts',
     '@deepseek-ai/libreoffice-kit/lib/index.js',
     '@deepseek-ai/libreoffice-kit-wasm/lib/x.wasm',
-    '@deepseek-ai/dsh-experimental-cua-macos/lib/index.js',
-    '@deepseek-ai/dsh-experimental-cua-macos/native/manifest.json',
+    '@deepseek-ai/dsh-cua-macos/lib/index.js',
+    '@deepseek-ai/dsh-cua-macos/native/upstream.json',
+    '@deepseek-ai/dsh-cua-animations/lib/index.js',
+    '@deepseek-ai/dsh-cua-animations/native/macos/WindowBorder.swift',
+    '@deepseek-ai/dsh-cua-windows/lib/index.js',
     '@deepseek-ai/dsh-skill-office/assets/office/SKILL.md',
     'open/index.js',
     'nested/deep/xdg-open',
@@ -480,6 +490,52 @@ test('解包规则：交给操作系统的才是真实文件——原生库与�
   assert.equal(isUnpacked('brand/tray.png'), false);
   assert.equal(isUnpacked('brand/xiaoyuan.png'), false);
   assert.equal(isUnpacked('brand/xiaoyuan-failed.png'), false);
+});
+
+test('0.3.0-rc.2 的 CUA 原生包按真实包名整棵 native/bin 解包，包内其余文件仍进归档', () => {
+  const N = 'dsh/node_modules/@deepseek-ai/';
+  // dsh-cua-macos 的哈希目录取自按 0.3.0-rc.2 暂存的 native/bin；另两者的原生目录取自各自上游包。
+  for (const unpacked of [
+    'dsh-cua-macos/native/bin/darwin-arm64/current.json',
+    'dsh-cua-macos/native/bin/darwin-arm64/34d73eda7a98f952774fa4a1c46c315eb54947406dd00122bf3f1b14b4c13792/DSH Computer Use.app/Contents/Info.plist',
+    'dsh-cua-animations/native/bin/darwin-arm64/WindowBorder.metal',
+    'dsh-cua-animations/native/bin/darwin-arm64/dsh-cua-animator.json',
+    'dsh-cua-windows/native/bin/win-x64/cua-helper.json',
+    'dsh-cua-windows/native/bin/win-x64/dsh-cua-windows.exe.config',
+  ]) {
+    assert.equal(isUnpacked(N + unpacked), true, unpacked);
+  }
+  for (const packed of [
+    'dsh-cua-macos/lib/index.js',
+    'dsh-cua-macos/cua-helper.json',
+    'dsh-cua-macos/native/upstream.json',
+    'dsh-cua-animations/lib/index.js',
+    'dsh-cua-animations/native/macos/WindowBorder.swift',
+    'dsh-cua-windows/lib/index.js',
+    'dsh-cua-windows/package.json',
+    'other-scope/dsh-cua-macos/native/bin/darwin-arm64/current.json',
+  ]) {
+    assert.equal(isUnpacked(N + packed), false, packed);
+  }
+});
+
+test('0.3.0-rc.2 的 CUA 原生包以 native/bin 整棵文件集交给 electron-builder', (t) => {
+  const resourcesDir = temp(t);
+  const trees = ['dsh-cua-macos', 'dsh-cua-animations', 'dsh-cua-windows'];
+  for (const name of trees) {
+    const file = join(resourcesDir, `dsh/node_modules/@deepseek-ai/${name}/native/bin`, 'x', 'file');
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, 'x');
+  }
+  assert.deepEqual(unpackedTrees(resourcesDir).map((tree) => tree.to), trees.map((name) => `dsh/node_modules/@deepseek-ai/${name}/native/bin`));
+  const slices = unpackedTrees(resourcesDir).map((tree) => resolve(tree.from));
+  assert.deepEqual(slices, trees.map((name) => resolve(resourcesDir, `dsh/node_modules/@deepseek-ai/${name}/native/bin`)));
+  // 0.3.0-rc.2 的 npm 包不自带生成后的动画原生目录；没有树时让出文件集，但有树时规则仍然生效。
+  rmSync(join(resourcesDir, 'dsh/node_modules/@deepseek-ai/dsh-cua-animations/native/bin'), { recursive: true });
+  assert.deepEqual(unpackedTrees(resourcesDir).map((tree) => tree.to), [
+    'dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin',
+    'dsh/node_modules/@deepseek-ai/dsh-cua-windows/native/bin',
+  ]);
 });
 
 test('打包配置：内嵌运行时整棵进归档，其余资源原样随包，解包清单是规则的那一份；maximum 压缩、关闭差分包、afterPack 钩子与中英文语言包', (t) => {
@@ -499,7 +555,9 @@ test('打包配置：内嵌运行时整棵进归档，其余资源原样随包�
   assert.deepEqual(filter.slice(verbatim), [
     'dsh/node_modules/@deepseek-ai/dsh/**',
     '!dsh/node_modules/@deepseek-ai/libreoffice-kit-{darwin,win32,linux}-*/{,/**}',
-    '!dsh/node_modules/@deepseek-ai/dsh-experimental-cua-macos/native/bin/{,/**}',
+    '!dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/{,/**}',
+    '!dsh/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/{,/**}',
+    '!dsh/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/{,/**}',
   ]);
   // 模式里没有许可文件的位置：暂存阶段已经删掉，模式叫得出 LICENSE 就叫得出同名的目录。
   assert.equal([...filter, ...resourcesFilter(), ...treeFilter()].some((pattern) => /LICEN[Ss][Ee]|NOTICE|COPYING/u.test(pattern)), false);
