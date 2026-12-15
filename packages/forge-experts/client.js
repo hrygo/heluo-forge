@@ -2800,7 +2800,6 @@ window.__ModuleLoader__.load({
       ctx.inject?.(['inputTriggers'], (triggerCtx) => {
         const triggers = triggerCtx.get('inputTriggers');
         const selections = new WeakMap();
-        const unavailable = new WeakSet();
         triggerCtx.effect(() => triggers.registerSource({
           name: '专家智能体',
           trigger: '@',
@@ -2817,10 +2816,7 @@ window.__ModuleLoader__.load({
                 label: item.disambiguation ? `${item.displayName} · ${item.disambiguation}` : item.displayName,
                 ...(item.responsibility ? { description: item.responsibility } : {}),
               };
-              if (result.body?.readOnly) {
-                candidate.label += '（仅查看，请新建会话委派）';
-                unavailable.add(candidate);
-              } else if (result.body?.dispatchEnabled === true) {
+              if (result.body?.dispatchEnabled === true) {
                 selections.set(candidate, {
                   expertId: item.expertId, sessionId,
                   scopeEpoch: item.scopeEpoch ?? result.body.scopeEpoch,
@@ -2832,7 +2828,6 @@ window.__ModuleLoader__.load({
             });
           },
           onPick({ candidate, session, position } = {}) {
-            if (unavailable.has(candidate)) return undefined;
             const label = candidate?.label || candidate?.name;
             const selection = candidate && selections.get(candidate);
             if (selection) {

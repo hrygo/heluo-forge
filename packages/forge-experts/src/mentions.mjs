@@ -198,7 +198,6 @@ export function createMentionsService(ports) {
       viewVersion: startVersion,
       validUntil,
       candidates: Object.freeze(candidates),
-      ...(sessionBinding.readOnly && { readOnly: true }),
     });
   }
 

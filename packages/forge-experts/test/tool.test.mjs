@@ -436,14 +436,14 @@ test('apply() mounts native DSH events and strict tool contracts without an agen
   assert.equal(services.get('forgeExperts').dispatchEnabled, true);
   assert.equal(registered.size, 6);
   assert.equal(typeof listeners.get('agent/pre-step'), 'function');
-  assert.equal(typeof listeners.get('agent/created'), 'function');
+  assert.equal(listeners.has('agent/created'), false);
   for (const dispose of effects.reverse()) await dispose();
   assert.equal(registered.size, 0);
   assert.equal(listeners.size, 0);
 });
 
 async function nativeWiringHarness(context, { missing, dispatchEnabled = true } = {}) {
-  const scope = { instanceId: 'instance-1', orgId: 'org-1', issuer: 'https://iam.corp.example', subject: 'employee-1' };
+  let scope = { instanceId: 'instance-1', orgId: 'org-1', issuer: 'https://iam.corp.example', subject: 'employee-1' };
   const agents = new Map();
   const listeners = new Map();
   const registered = new Map();
@@ -518,7 +518,6 @@ async function nativeWiringHarness(context, { missing, dispatchEnabled = true } 
   async function createAgent(id) {
     const agent = { id, session: { id, header: { id, isSeeded: false } }, ctx: { name: id } };
     agents.set(id, agent);
-    await listeners.get('agent/created')({ agent, source: 'startup' });
     return agent;
   }
   async function delegate(agent) {
@@ -536,8 +535,33 @@ async function nativeWiringHarness(context, { missing, dispatchEnabled = true } 
     await listeners.get('session/event')(agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
     return receipt;
   }
-  return { host, agents, registered, services, policyCalls, sends, createAgent, delegate, routeActive: () => routeActive };
+  return { host, agents, registered, services, policyCalls, sends, createAgent, delegate, routeActive: () => routeActive,
+    switchEmployee(subject) { scope = { ...scope, subject }; } };
 }
+
+test('same native chat after IAM switch requires fresh preferences and rejects previous employee followup', async (context) => {
+  const h = await nativeWiringHarness(context);
+  const agent = await h.createAgent('session-1');
+  const receipt = await h.delegate(agent);
+  const first = await h.host.scope.resolveForRequest();
+  h.switchEmployee('employee-2');
+  const scope = await h.host.scope.resolveForRequest();
+  assert.equal(scope.subject, 'employee-2');
+  assert.notEqual(scope.scopeEpoch, first.scopeEpoch);
+  const pref = await h.host.preferences.get({ scope, scopeEpoch: scope.scopeEpoch,
+    expertId: 'expert-1', authContinuityDigest: 'continuity-1' });
+  assert.equal(pref.enabled, false);
+  await assert.rejects(h.host.selection.prepare({ sessionId: agent.id, expertId: 'expert-1',
+    taskText: 'Previous selection', scopeEpoch: first.scopeEpoch }), { code: 'EXPERT_SCOPE_MISMATCH' });
+  await assert.rejects(h.registered.get('forge_experts_followup').execute(
+    { taskId: receipt.taskId, taskText: 'Previous task' }, { agent, signal: new AbortController().signal }),
+    { code: 'EXPERT_POLICY_DENIED' });
+  assert.equal(h.policyCalls.length, 1);
+  assert.equal(h.sends.length, 1);
+  await h.delegate(agent);
+  assert.equal(h.sends.length, 2);
+  assert.deepEqual(h.sends.map(input => input.scope.subject), ['employee-1', 'employee-2']);
+});
 
 for (const missing of ['agents', 'tools']) {
   test(`native dependency ${missing} unavailable preserves management without registering legacy tool schemas`, async (context) => {

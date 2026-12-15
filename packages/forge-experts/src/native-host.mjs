@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ExpertsError } from './errors.mjs';
 import { EXPERT_TOOL_NAMES } from './tool.mjs';
@@ -9,22 +9,6 @@ const nativeToolName = (name) => name.replaceAll('.', '_');
 
 function service(ctx, name) {
   return typeof ctx?.get === 'function' ? ctx.get(name) : ctx?.[name];
-}
-
-const digest = (parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
-
-function sessionKey(session) {
-  const { createdAt, isSeeded } = session.header;
-  if (isSeeded !== false || !(Number.isFinite(createdAt) || (typeof createdAt === 'string' && createdAt.trim()))) return null;
-  return digest([session.id, createdAt]);
-}
-
-function identityKey(scope) {
-  const parts = [scope?.instanceId, scope?.orgId, scope?.issuer, scope?.subject];
-  if (parts.some((part) => typeof part !== 'string' || !part.trim())) {
-    throw new ExpertsError('EXPERT_SCOPE_UNVERIFIED', 'Verified employee scope is required');
-  }
-  return digest(parts.map((part) => part.trim()));
 }
 
 export function encodeNativeSelection({ selectionToken, taskText }) {
@@ -62,22 +46,6 @@ export function createNativeHostAdapter({ ctx, getHost, onRejected } = {}) {
     throw new ExpertsError('EXPERT_HOST_UNAVAILABLE', 'Native expert integration requires DSH events and the agent registry');
   }
 
-  const owners = new WeakMap();
-  let ownerDomain;
-  async function ownerTable() {
-    const storage = service(ctx, 'storageDomain');
-    if (!storage?.open) return null;
-    ownerDomain ??= storage.open({
-      name: 'forge_experts_owners', version: 1,
-      tables: { owners: { valueSchema: { parse(value) {
-        if (typeof value !== 'string' || !/^[a-f0-9]{64}$/u.test(value)) {
-          throw new ExpertsError('EXPERT_STORAGE_UNAVAILABLE', 'Invalid expert session owner');
-        }
-        return value;
-      } } } },
-    });
-    return (await ownerDomain).table('owners');
-  }
   const turns = new Map();
   const executionContext = new AsyncLocalStorage();
   let host = null;
@@ -112,50 +80,22 @@ export function createNativeHostAdapter({ ctx, getHost, onRejected } = {}) {
     }
   }
 
-  async function checkSession(sessionId, scope, listing) {
+  async function resolveSessionScope(sessionId, scope) {
     if (closed) throw new ExpertsError('EXPERT_HOST_UNAVAILABLE', 'Native expert adapter is closed');
     const agent = liveRoot(sessionId);
-    const expected = identityKey(scope);
-    await verifyEmployeeScope(scope);
     const session = agent.session;
-    const key = sessionKey(session);
-    const owner = owners.get(session) ?? (key ? (await ownerTable())?.get(key) : null);
-    if (liveRoot(sessionId) !== agent || agent.session !== session || closed) {
-      throw new ExpertsError('EXPERT_SCOPE_UNVERIFIED', 'DSH session changed during ownership verification');
+    if (session.header.isSeeded !== false ||
+      [scope?.instanceId, scope?.orgId, scope?.issuer, scope?.subject].some(part => typeof part !== 'string' || !part.trim())) {
+      throw new ExpertsError('EXPERT_SCOPE_UNVERIFIED', 'An unseeded root session and verified employee scope are required');
     }
-    if (!owner && !(listing && session.header.isSeeded === false)) {
-      throw new ExpertsError('EXPERT_SCOPE_UNVERIFIED', 'DSH session has no verified employee owner; create a new session');
-    }
-    if (owner && owner !== expected) {
-      throw new ExpertsError('EXPERT_SCOPE_MISMATCH', 'DSH session belongs to another employee scope');
+    await verifyEmployeeScope(scope);
+    if (closed || liveRoot(sessionId) !== agent || agent.session !== session) {
+      throw new ExpertsError('EXPERT_SCOPE_UNVERIFIED', 'DSH session changed during identity verification');
     }
     if (scope.projectId !== undefined || agent.session.header.projectId !== undefined) {
       throw new ExpertsError('EXPERT_SCOPE_UNVERIFIED', 'Project delegation requires a verified project mapping');
     }
-    return Object.freeze({ delegationScope: `org:${scope.orgId}`, ...(!owner && { readOnly: true }) });
-  }
-
-  const resolveSessionScope = (id, scope) => checkSession(id, scope, false);
-
-  async function captureOwner({ agent, source }) {
-    if (source !== 'startup' || agent.session?.header?.isSeeded !== false
-      || agent.session.header.origin === 'subagent' || (agent.session.header.delegationDepth ?? 0) !== 0) return;
-    try {
-      if (liveRoot(agent.id) !== agent) return;
-      const session = agent.session;
-      const scope = await host.scope.resolveForRequest();
-      await verifyEmployeeScope(scope);
-      const key = sessionKey(session);
-      const table = key && await ownerTable();
-      if (!closed && liveRoot(agent.id) === agent && agent.session === session && !owners.has(session)) {
-        const owner = identityKey(scope);
-        if (table && table.get(key) != null) return;
-        if (table) await table.put(key, owner);
-        owners.set(session, owner);
-      }
-    } catch (error) {
-      ctx.logger?.warn?.('[forge-experts] new session ownership could not be verified', error?.code ?? 'EXPERT_SCOPE_UNVERIFIED');
-    }
+    return Object.freeze({ delegationScope: `org:${scope.orgId}` });
   }
 
   function finish(agent, nativeTurn, error = null) {
@@ -276,14 +216,12 @@ export function createNativeHostAdapter({ ctx, getHost, onRejected } = {}) {
     const dispose = () => {
       if (closed) return;
       closed = true;
-      if (ownerDomain) void Promise.resolve(ownerDomain).then((domain) => domain.close?.()).catch(() => {});
       for (const stop of disposers.reverse()) stop();
       for (const [agent, state] of turns) {
         finish(agent, state.nativeTurn, new ExpertsError('EXPERT_HOST_UNAVAILABLE', 'Native expert adapter disposed'));
       }
     };
     try {
-      disposers.push(ctx.on('agent/created', captureOwner));
       disposers.push(ctx.on('agent/pre-step', preStep));
       disposers.push(ctx.on('session/event', (session, event) => {
         if (event.type !== 'turn/end') return;
@@ -321,7 +259,6 @@ export function createNativeHostAdapter({ ctx, getHost, onRejected } = {}) {
 
   return Object.freeze({
     resolveSessionScope,
-    resolveMentionScope: (id, scope) => checkSession(id, scope, true),
     adaptToolDefinition,
     registerTool,
     install,

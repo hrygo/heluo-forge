@@ -65,6 +65,32 @@ test('native turns bind only same-session task references to approval and delive
   assert.equal(delivered[1].taskText, 'Approved task');
 });
 
+test('switching employees in one restored chat partitions history at approval and delivery', async (t) => {
+  const approved = [];
+  const delivered = [];
+  let subject = 'employee-a';
+  const host = await executionGateHarness(t, async (input, operation) => {
+    approved.push(input.reuseRefs);
+    return operation(() => {});
+  }, {
+    resolveScope: async () => ({ issuer: 'https://iam.corp.example', instanceId: 'instance-1',
+      orgId: 'org-1', subject, scopeEpoch: delivered.length + 1 }),
+    runBoundDelegation: (_, send) => send(),
+    createDelegraTask: async (input) => {
+      delivered.push(input.reuseRefs);
+      return { taskId: 'task_' + String(delivered.length).padStart(16, '0'), status: 'completed', runGeneration: 1 };
+    },
+  });
+  await host.send();
+  subject = 'employee-b';
+  await host.send();
+  await host.send();
+  subject = 'employee-a';
+  await host.send();
+  assert.deepEqual(approved, [[], [], ['dsh-turn:task_0000000000000002'], ['dsh-turn:task_0000000000000001']]);
+  assert.deepEqual(delivered, approved);
+});
+
 test('history takes six eligible turns by acceptance time even after a run of failures', async (t) => {
   const sent = [];
   const id = n => 'task_' + String(n).padStart(16, '0');

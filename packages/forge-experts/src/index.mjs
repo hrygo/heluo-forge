@@ -101,8 +101,8 @@ export function createExpertsHost(ports) {
     isMentionsEnabled: () => isolatedMentionsPreviewEnabled || dispatchEnabled,
     resolveScope: () => scope.resolveForRequest(),
     assertScopeCurrent: (epoch, expectedScope) => scope.assertCurrent(epoch, expectedScope),
-    resolveSessionScope: ports.resolveMentionScope ?? ports.resolveSessionScope,
-    loadMentionNames: ports.resolveMentionScope ? () => catalog.list({ limit: 100 }) : undefined,
+    resolveSessionScope: ports.resolveSessionScope,
+    loadMentionNames: ports.loadMentionNames ? () => catalog.list({ limit: 100 }) : undefined,
     listConfirmedEnabled: (params) => preferences.listConfirmedEnabled(params),
     isPreferencePending: (params) => preferences.isPending(params),
     checkDelegraSessionScope: ports.checkDelegraSessionScope,
@@ -392,7 +392,7 @@ export async function apply(ctx, config = {}) {
         : () => {
           throw new ExpertsError('EXPERT_DIRECTORY_UNAVAILABLE', 'Delegra authorization verifier is not configured');
         }),
-    resolveMentionScope: typeof config?.resolveSessionScope === 'function' ? undefined : nativeAdapter?.resolveMentionScope,
+    loadMentionNames: Boolean(nativeAdapter),
     resolveSessionScope: typeof config?.resolveSessionScope === 'function'
       ? config.resolveSessionScope
       : nativeAdapter?.resolveSessionScope ?? (() => null),
