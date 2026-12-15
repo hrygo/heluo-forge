@@ -36,3 +36,20 @@ test('release-bundle.yml uses isolated release- prefixed exact cache keys withou
     4,
   );
 });
+
+test('release-bundle.yml isolates pnpm stores by OS/arch and fails fast on missing tarballs', () => {
+  const pnpmKeys = [...releaseWorkflow.matchAll(/^\s*key:\s*(release-pnpm-store-.+)$/gmu)].map((m) => m[1].trim());
+  assert.equal(pnpmKeys.length, 4);
+  for (const key of pnpmKeys) {
+    assert.match(key, /^release-pnpm-store-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-/u, key);
+  }
+  assert.equal(
+    [...releaseWorkflow.matchAll(/tgz_dir="\$RUNNER_TEMP\/release-runtime-tgz"/gu)].length,
+    4,
+  );
+  assert.equal(
+    [...releaseWorkflow.matchAll(/\[ -f "\$DSH_TGZ" \] && \[ -f "\$PNPM_TGZ" \]/gu)].length,
+    4,
+  );
+  assert.match(releaseWorkflow, /sdk="\$RUNNER_TEMP\/release-pulsar-sdk-win-x64"/u);
+});

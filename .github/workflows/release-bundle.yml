@@ -391,17 +391,22 @@ jobs:
           key: release-runtime-tgz-${{ hashFiles('services/forge-desktop/runtime-lock.json') }}
       - name: Fetch the locked runtime artifacts
         run: |
-          mkdir -p "$RUNNER_TEMP/release-runtime-tgz"
-          if [ -z "$(ls -A "$RUNNER_TEMP/release-runtime-tgz" 2>/dev/null)" ]; then
-            DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
-            npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
-            PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
-            npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
+          DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
+          PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
+          tgz_dir="$RUNNER_TEMP/release-runtime-tgz"
+          DSH_TGZ="$tgz_dir/deepseek-ai-dsh-${DSH_VERSION}.tgz"
+          PNPM_TGZ="$tgz_dir/pnpm-${PNPM_VERSION}.tgz"
+          if [ ! -f "$DSH_TGZ" ] || [ ! -f "$PNPM_TGZ" ]; then
+            rm -rf "$tgz_dir"
+            mkdir -p "$tgz_dir"
+            npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$tgz_dir"
+            npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$tgz_dir"
           else
-            echo "Reusing cached locked runtime tarballs from $RUNNER_TEMP/release-runtime-tgz"
+            echo "Reusing cached locked runtime tarballs from $tgz_dir"
           fi
-          echo "DSH_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/deepseek-ai-dsh-*.tgz | head -1)" >> "$GITHUB_ENV"
-          echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
+          [ -f "$DSH_TGZ" ] && [ -f "$PNPM_TGZ" ]
+          echo "DSH_TGZ=$DSH_TGZ" >> "$GITHUB_ENV"
+          echo "PNPM_TGZ=$PNPM_TGZ" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
       - name: Stage the desktop payload
@@ -529,17 +534,22 @@ jobs:
       - name: Fetch the locked runtime artifacts
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/release-runtime-tgz"
-          if [ -z "$(ls -A "$RUNNER_TEMP/release-runtime-tgz" 2>/dev/null)" ]; then
-            DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
-            npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
-            PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
-            npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
+          DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
+          PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
+          tgz_dir="$RUNNER_TEMP/release-runtime-tgz"
+          DSH_TGZ="$tgz_dir/deepseek-ai-dsh-${DSH_VERSION}.tgz"
+          PNPM_TGZ="$tgz_dir/pnpm-${PNPM_VERSION}.tgz"
+          if [ ! -f "$DSH_TGZ" ] || [ ! -f "$PNPM_TGZ" ]; then
+            rm -rf "$tgz_dir"
+            mkdir -p "$tgz_dir"
+            npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$tgz_dir"
+            npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$tgz_dir"
           else
-            echo "Reusing cached locked runtime tarballs from $RUNNER_TEMP/release-runtime-tgz"
+            echo "Reusing cached locked runtime tarballs from $tgz_dir"
           fi
-          echo "DSH_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/deepseek-ai-dsh-*.tgz | head -1)" >> "$GITHUB_ENV"
-          echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
+          [ -f "$DSH_TGZ" ] && [ -f "$PNPM_TGZ" ]
+          echo "DSH_TGZ=$DSH_TGZ" >> "$GITHUB_ENV"
+          echo "PNPM_TGZ=$PNPM_TGZ" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
       - name: Cache Windows Pulsar SDK
@@ -682,17 +692,22 @@ jobs:
           key: release-runtime-tgz-${{ hashFiles('services/forge-desktop/runtime-lock.json') }}
       - name: Fetch the locked runtime artifacts
         run: |
-          mkdir -p "$RUNNER_TEMP/release-runtime-tgz"
-          if [ -z "$(ls -A "$RUNNER_TEMP/release-runtime-tgz" 2>/dev/null)" ]; then
-            DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
-            npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
-            PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
-            npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
+          DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
+          PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
+          tgz_dir="$RUNNER_TEMP/release-runtime-tgz"
+          DSH_TGZ="$tgz_dir/deepseek-ai-dsh-${DSH_VERSION}.tgz"
+          PNPM_TGZ="$tgz_dir/pnpm-${PNPM_VERSION}.tgz"
+          if [ ! -f "$DSH_TGZ" ] || [ ! -f "$PNPM_TGZ" ]; then
+            rm -rf "$tgz_dir"
+            mkdir -p "$tgz_dir"
+            npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$tgz_dir"
+            npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$tgz_dir"
           else
-            echo "Reusing cached locked runtime tarballs from $RUNNER_TEMP/release-runtime-tgz"
+            echo "Reusing cached locked runtime tarballs from $tgz_dir"
           fi
-          echo "DSH_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/deepseek-ai-dsh-*.tgz | head -1)" >> "$GITHUB_ENV"
-          echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
+          [ -f "$DSH_TGZ" ] && [ -f "$PNPM_TGZ" ]
+          echo "DSH_TGZ=$DSH_TGZ" >> "$GITHUB_ENV"
+          echo "PNPM_TGZ=$PNPM_TGZ" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
       - name: Stage the desktop payload
@@ -823,17 +838,22 @@ jobs:
           key: release-runtime-tgz-${{ hashFiles('services/forge-desktop/runtime-lock.json') }}
       - name: Fetch the locked runtime artifacts
         run: |
-          mkdir -p "$RUNNER_TEMP/release-runtime-tgz"
-          if [ -z "$(ls -A "$RUNNER_TEMP/release-runtime-tgz" 2>/dev/null)" ]; then
-            DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
-            npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
-            PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
-            npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
+          DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
+          PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
+          tgz_dir="$RUNNER_TEMP/release-runtime-tgz"
+          DSH_TGZ="$tgz_dir/deepseek-ai-dsh-${DSH_VERSION}.tgz"
+          PNPM_TGZ="$tgz_dir/pnpm-${PNPM_VERSION}.tgz"
+          if [ ! -f "$DSH_TGZ" ] || [ ! -f "$PNPM_TGZ" ]; then
+            rm -rf "$tgz_dir"
+            mkdir -p "$tgz_dir"
+            npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$tgz_dir"
+            npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$tgz_dir"
           else
-            echo "Reusing cached locked runtime tarballs from $RUNNER_TEMP/release-runtime-tgz"
+            echo "Reusing cached locked runtime tarballs from $tgz_dir"
           fi
-          echo "DSH_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/deepseek-ai-dsh-*.tgz | head -1)" >> "$GITHUB_ENV"
-          echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
+          [ -f "$DSH_TGZ" ] && [ -f "$PNPM_TGZ" ]
+          echo "DSH_TGZ=$DSH_TGZ" >> "$GITHUB_ENV"
+          echo "PNPM_TGZ=$PNPM_TGZ" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
       - name: Stage the desktop payload
