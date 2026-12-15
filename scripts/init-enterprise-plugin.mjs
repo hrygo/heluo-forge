@@ -3058,13 +3058,15 @@ function checkFoundationSelection(profile, { version, writesBase = false, engine
     const installed = installedManifestOf(profile, name);
     const declared = Object.hasOwn(dependencies, name);
     const currentValid = declared && grantsFoundationPeer(installed, version);
-    if (incoming || currentValid) {
+    if (incoming) {
       activeStandalone.push(name);
     } else if (Array.isArray(retiredOut)) {
       // With desktop deliveries, the incoming extension list is the whole
       // configuration. Same-version private_build reruns must retire a removed
       // extension too, not keep it because the old peer still happens to match.
       retiredOut.push(name);
+    } else if (currentValid) {
+      activeStandalone.push(name);
     } else if (tolerateUnmatched && declared && installed !== null) {
       inactiveStandalone.push(name);
     } else {
