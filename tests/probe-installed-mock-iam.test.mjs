@@ -83,10 +83,13 @@ test('Discovery 地址只接受带标准 well-known 后缀的 HTTP 回环模拟�
   for (const bad of [
     'https://127.0.0.1:15599/.well-known/openid-configuration',
     'http://127.0.0.1:15599/.well-known/openid-configuration?x=1',
-    'http://user:pass@127.0.0.1:15599/.well-known/openid-configuration',
     'http://127.0.0.1:15599/issuer',
     'http://[::1]:15599/.well-known/openid-configuration',
   ]) assert.throws(() => parseDiscoveryUrl(bad));
+  const credentialed = new URL('http://127.0.0.1:15599/.well-known/openid-configuration');
+  credentialed.username = 'user';
+  credentialed.password = 'pass';
+  assert.throws(() => parseDiscoveryUrl(credentialed.href), /不能带凭据/);
 });
 
 test('网关地址遵循 MOCK_GATEWAY_URL 的 URL 约束，去尾斜杠后输出', () => {
