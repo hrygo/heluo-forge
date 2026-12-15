@@ -1,0 +1,279 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  buildAppEnv,
+  buildMockEnv,
+  findAppProcessIds,
+  isListeningPort,
+  mergeIamConfig,
+  parseCli,
+  parseDiscoveryUrl,
+  parseGatewayUrl,
+  parseIamConfigFromDump,
+  resolveGatewayPlan,
+  waitForMockReady,
+} from '../scripts/probe/run-installed-mock-iam.mjs';
+
+const LAUNCHER = fileURLToPath(new URL('../scripts/probe/run-installed-mock-iam.mjs', import.meta.url));
+const DUMP = [
+  '# == @heluo/forge-core-iam',
+  '- id: heluo-iam',
+  "  name: '@heluo/forge-core-iam'",
+  '  config:',
+  '    configFrom: unified-file',
+  '    discoveryUrl: http://127.0.0.1:15599/.well-known/openid-configuration',
+  '    managedModels:',
+  '      baseURL: http://127.0.0.1:8317/v1',
+  '# == next',
+  '- id: heluo-brand',
+].join('\n');
+
+const UNIFIED = {
+  authMode: 'confidential',
+  clientId: 'DSH',
+  clientSecretRef: 'enterprise-oidc',
+  clientAuthMethod: 'client_secret_post',
+  discoveryUrl: 'https://iam.corp.example/.well-known/openid-configuration',
+  managedBaseUrl: 'https://gateway.corp.example/v1/',
+};
+
+test('启动器从 dsh --dump-config 提取 heluo-iam 的生效覆盖值', () => {
+  assert.deepEqual(parseIamConfigFromDump(DUMP), {
+    configFrom: 'unified-file',
+    authMode: undefined,
+    clientId: undefined,
+    clientSecretRef: undefined,
+    clientAuthMethod: undefined,
+    discoveryUrl: 'http://127.0.0.1:15599/.well-known/openid-configuration',
+    managedBaseUrl: 'http://127.0.0.1:8317/v1',
+  });
+  assert.throws(() => parseIamConfigFromDump('config: {}'), /没有找到 heluo-iam/);
+});
+
+test('启动器用运行期覆盖值，并用统一配置补足认证字段', () => {
+  const dump = parseIamConfigFromDump(DUMP);
+  assert.deepEqual(mergeIamConfig(dump, UNIFIED), {
+    authMode: 'confidential',
+    clientId: 'DSH',
+    clientSecretRef: 'enterprise-oidc',
+    clientAuthMethod: 'client_secret_post',
+    discoveryUrl: 'http://127.0.0.1:15599/.well-known/openid-configuration',
+    managedBaseUrl: 'http://127.0.0.1:8317/v1',
+  });
+  assert.equal(mergeIamConfig({ authMode: 'public', clientId: 'client', discoveryUrl: 'http://127.0.0.1:5599/.well-known/openid-configuration' }, undefined).authMode, 'public');
+  assert.throws(() => mergeIamConfig(dump, undefined), /没有可识别的 authMode/);
+  assert.throws(() => mergeIamConfig({ ...dump, authMode: 'confidential', clientId: undefined }, undefined), /缺少 clientId/);
+});
+
+test('Discovery 地址只接受带标准 well-known 后缀的 HTTP 回环模拟形态', () => {
+  assert.deepEqual(parseDiscoveryUrl('http://127.0.0.1:15599/.well-known/openid-configuration'), {
+    url: 'http://127.0.0.1:15599/.well-known/openid-configuration',
+    hostname: '127.0.0.1',
+    port: 15599,
+    issuer: 'http://127.0.0.1:15599',
+  });
+  assert.equal(parseDiscoveryUrl('http://iam.forge.test:15599/esc-sso/oidc/.well-known/openid-configuration').issuer, 'http://iam.forge.test:15599');
+  for (const bad of [
+    'https://127.0.0.1:15599/.well-known/openid-configuration',
+    'http://127.0.0.1:15599/.well-known/openid-configuration?x=1',
+    'http://user:pass@127.0.0.1:15599/.well-known/openid-configuration',
+    'http://127.0.0.1:15599/issuer',
+    'http://[::1]:15599/.well-known/openid-configuration',
+  ]) assert.throws(() => parseDiscoveryUrl(bad));
+});
+
+test('网关地址遵循 MOCK_GATEWAY_URL 的 URL 约束，去尾斜杠后输出', () => {
+  assert.equal(parseGatewayUrl('https://gateway.example/v1/').hostname, 'gateway.example');
+  for (const bad of [
+    'ftp://gateway.example/v1',
+    'https://gateway.example/v1?key=1',
+    'https://gateway.example/v1#frag',
+  ]) assert.throws(() => parseGatewayUrl(bad));
+  const credentialed = new URL('https://gateway.example/v1');
+  credentialed.username = 'user';
+  credentialed.password = 'pass';
+  assert.throws(() => parseGatewayUrl(credentialed.href), /不能带凭据/);
+});
+
+test('网关地址已监听时复用用户网关，空闲的 127.0.0.1 地址用内置模拟网关', async () => {
+  const listening = async () => true;
+  const free = async () => false;
+  assert.deepEqual(await resolveGatewayPlan('http://127.0.0.1:8317/v1/', { isListening: listening }), {
+    mode: 'user', url: 'http://127.0.0.1:8317/v1',
+  });
+  assert.deepEqual(await resolveGatewayPlan('http://127.0.0.1:15600/v1/', { isListening: free }), {
+    mode: 'builtin', host: '127.0.0.1', port: 15600, prefix: '/v1', url: 'http://127.0.0.1:15600/v1',
+  });
+  assert.deepEqual(await resolveGatewayPlan('https://gateway.example/v1/', { isListening: listening }), {
+    mode: 'user', url: 'https://gateway.example/v1',
+  });
+  assert.deepEqual(await resolveGatewayPlan(undefined), {
+    mode: 'builtin', host: '127.0.0.1', port: 15600, prefix: '/v1', url: 'http://127.0.0.1:15600/v1', unconfigured: true,
+  });
+  await assert.rejects(resolveGatewayPlan('http://127.0.0.1:15600/', { isListening: free }), /不能作为内置模拟网关前缀/);
+});
+
+test('构造 mock 环境时清除旧开关：内置网关与用户网关两套变量互斥，密钥只传给 mock', () => {
+  const env = {
+    HOME: 'test-home',
+    ELECTRON_RUN_AS_NODE: '1',
+    MOCK_IAM_PRINT_CONFIG: '1',
+    MOCK_GATEWAY_URL: 'https://stale.example/v1',
+    MOCK_GATEWAY_HOSTNAME: 'stale.example',
+    MOCK_GATEWAY_PORT: '5600',
+    MOCK_GATEWAY_PREFIX: '/old',
+    MOCK_PRESERVED: 'yes',
+    MOCK_IAM_CLIENT_SECRET: 'stale-secret',
+  };
+  const iam = { authMode: 'confidential', clientId: 'DSH' };
+  const discovery = parseDiscoveryUrl('http://127.0.0.1:15599/.well-known/openid-configuration');
+  const builtin = { mode: 'builtin', host: '127.0.0.1', port: 15600, prefix: '/v1', url: 'http://127.0.0.1:15600/v1' };
+  const builtinEnv = buildMockEnv({ iam, discovery, gateway: builtin, ttlSeconds: 90, secret: 'synthetic-secret', env });
+  assert.equal(builtinEnv.MOCK_IAM_PORT, '15599');
+  assert.equal(builtinEnv.MOCK_IAM_HOSTNAME, '127.0.0.1');
+  assert.equal(builtinEnv.MOCK_IAM_INTERACTIVE, '1');
+  assert.equal(builtinEnv.MOCK_IAM_ACCESS_TTL_SECONDS, '90');
+  assert.equal(builtinEnv.MOCK_IAM_LOG, '1');
+  assert.equal(builtinEnv.MOCK_CLIENT_ID, 'DSH');
+  assert.equal(builtinEnv.MOCK_IAM_CLIENT_SECRET, 'synthetic-secret');
+  assert.equal(builtinEnv.MOCK_GATEWAY_HOSTNAME, '127.0.0.1');
+  assert.equal(builtinEnv.MOCK_GATEWAY_PORT, '15600');
+  assert.equal(builtinEnv.MOCK_GATEWAY_PREFIX, '/v1');
+  assert.equal(Object.hasOwn(builtinEnv, 'MOCK_GATEWAY_URL'), false);
+  assert.equal(Object.hasOwn(builtinEnv, 'ELECTRON_RUN_AS_NODE'), false);
+  assert.equal(Object.hasOwn(builtinEnv, 'MOCK_IAM_PRINT_CONFIG'), false);
+  assert.equal(builtinEnv.MOCK_PRESERVED, 'yes');
+  assert.equal(env.MOCK_GATEWAY_PORT, '5600');
+
+  const user = { mode: 'user', url: 'http://127.0.0.1:8317/v1' };
+  const userEnv = buildMockEnv({ iam: { authMode: 'public', clientId: 'DSH' }, discovery, gateway: user, ttlSeconds: 30, secret: 'must-not-leak', env });
+  assert.equal(userEnv.MOCK_GATEWAY_URL, 'http://127.0.0.1:8317/v1');
+  assert.equal(Object.hasOwn(userEnv, 'MOCK_GATEWAY_HOSTNAME'), false);
+  assert.equal(Object.hasOwn(userEnv, 'MOCK_GATEWAY_PORT'), false);
+  assert.equal(Object.hasOwn(userEnv, 'MOCK_GATEWAY_PREFIX'), false);
+  assert.equal(Object.hasOwn(userEnv, 'MOCK_IAM_CLIENT_SECRET'), false);
+  assert.equal(userEnv.MOCK_IAM_ACCESS_TTL_SECONDS, '30');
+  assert.throws(() => buildMockEnv({ iam, discovery, gateway: builtin, ttlSeconds: 90, secret: '', env }), /MOCK_IAM_CLIENT_SECRET/);
+});
+
+test('启动 App 时去掉 Node 模式继承并只设置回环 mock 开关，不把合成密钥带进 App', () => {
+  const env = { PATH: '/usr/bin', ELECTRON_RUN_AS_NODE: '1', MOCK_IAM_CLIENT_SECRET: 'synthetic-secret' };
+  const appEnv = buildAppEnv(env);
+  assert.equal(appEnv.HELUO_DESKTOP_IAM_MOCK, '1');
+  assert.equal(Object.hasOwn(appEnv, 'ELECTRON_RUN_AS_NODE'), false);
+  assert.equal(Object.hasOwn(appEnv, 'MOCK_IAM_CLIENT_SECRET'), false);
+  assert.equal(env.HELUO_DESKTOP_IAM_MOCK, undefined);
+});
+
+test('旧 App 进程识别同时匹配主进程与 embedded CLI，不误伤其他命令', () => {
+  const executable = '/Applications/heluo-forge-enterprise.app/Contents/MacOS/heluo-forge-enterprise';
+  const ps = [
+    `  101 ${executable}`,
+    `  102 ${executable} /path/embedded-cli.mjs --profile heluo-desktop`,
+    `  103 ${executable}-other`,
+    `  104 node /path/to/launcher.mjs`,
+    '',
+  ].join('\n');
+  assert.deepEqual(findAppProcessIds(ps, executable), [101, 102]);
+});
+
+test('命令行参数有明确默认值，不把非法参数原文带入错误', () => {
+  assert.deepEqual(parseCli([]), { app: '/Applications/heluo-forge-enterprise.app', ttlSeconds: 90, quitOldApp: false, check: false, help: false });
+  assert.deepEqual(parseCli(['--app', '/tmp/Test.app', '--ttl-seconds', '30', '--quit-old-app', '--check']), {
+    app: '/tmp/Test.app', ttlSeconds: 30, quitOldApp: true, check: true, help: false,
+  });
+  assert.throws(() => parseCli(['--ttl-seconds', '0']), /正整数/);
+  assert.throws(() => parseCli(['--ttl-seconds', '86401']), /86400/);
+  assert.throws(() => parseCli(['--client-secret=DO_NOT_ECHO']), (error) => !error.message.includes('DO_NOT_ECHO'));
+});
+
+test('等待模拟服务需 Discovery 与 JWKS 都成功且字段完整', async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    if (calls.length === 1) throw new Error('connection refused');
+    if (String(url).endsWith('/.well-known/openid-configuration')) return { ok: true, json: async () => ({ issuer: 'http://127.0.0.1:15599', jwks_uri: 'http://127.0.0.1:15599/jwks' }) };
+    return { ok: true, json: async () => ({ keys: [] }) };
+  };
+  const discovery = await waitForMockReady('http://127.0.0.1:15599/.well-known/openid-configuration', { timeoutMs: 2000, fetchImpl });
+  assert.equal(discovery.issuer, 'http://127.0.0.1:15599');
+  assert.equal(calls.length, 3);
+  await assert.rejects(waitForMockReady('http://127.0.0.1:15599/.well-known/openid-configuration', {
+    timeoutMs: 1000, fetchImpl: async () => { throw new Error('down'); }, checkFailed: () => '子进程已退出',
+  }), /子进程已退出/);
+});
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close((error) => (error ? reject(error) : resolve(port)));
+    });
+  });
+}
+
+test('启动器端到端：按临时 profile 启动真实 mock、清理继承冲突变量、等待就绪并随 App 退出释放端口', { skip: process.platform === 'win32' }, async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'forge-mock-iam-launcher-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dshHome = path.join(root, 'dsh');
+  const profileDir = path.join(dshHome, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  const iamPort = await freePort();
+  const gatewayPort = await freePort();
+  writeFileSync(path.join(profileDir, '.heluo-enterprise-config.json'), JSON.stringify({
+    schema: 'heluo-enterprise-config/1',
+    config: { iam: { authMode: 'confidential', clientId: 'DSH', clientSecretRef: 'enterprise-oidc', clientAuthMethod: 'client_secret_post' } },
+  }));
+  const dumpFile = path.join(root, 'dump.yml');
+  writeFileSync(dumpFile, [
+    '- id: heluo-iam',
+    '  config:',
+    '    configFrom: unified-file',
+    '    discoveryUrl: http://127.0.0.1:' + iamPort + '/.well-known/openid-configuration',
+    '    managedModels:',
+    '      baseURL: http://127.0.0.1:' + gatewayPort + '/v1',
+    '- id: heluo-brand',
+    '',
+  ].join('\n'));
+  const fakeDsh = path.join(root, 'fake-dsh');
+  writeFileSync(fakeDsh, '#!/bin/sh\ncat "$FAKE_DUMP_FILE"\n');
+  chmodSync(fakeDsh, 0o755);
+  const fakeApp = path.join(root, 'fake-app');
+  writeFileSync(fakeApp, [
+    '#!/bin/sh',
+    "printf 'fake-app mock=%s electron=%s secret=%s\\n' \"${HELUO_DESKTOP_IAM_MOCK-}\" \"${ELECTRON_RUN_AS_NODE-}\" \"${MOCK_IAM_CLIENT_SECRET-}\"",
+    '',
+  ].join('\n'));
+  chmodSync(fakeApp, 0o755);
+  const env = {
+    ...process.env,
+    DSH_HOME: dshHome,
+    DSH_BIN: fakeDsh,
+    FAKE_DUMP_FILE: dumpFile,
+    MOCK_IAM_CLIENT_SECRET: 'synthetic-e2e-secret',
+    ELECTRON_RUN_AS_NODE: '1',
+    MOCK_GATEWAY_PORT: '1',
+    MOCK_GATEWAY_PREFIX: '/stale',
+    MOCK_GATEWAY_URL: 'https://stale.invalid/v1',
+  };
+  const run = spawnSync(process.execPath, [LAUNCHER, '--app', fakeApp], { encoding: 'utf8', env, timeout: 20_000 });
+  assert.equal(run.error, undefined);
+  assert.equal(run.status, 0, (run.stderr || '') + (run.stdout || ''));
+  assert.match(run.stdout, /模拟 IAM 已就绪/);
+  assert.equal(run.stdout.includes('模型网关：内置模拟网关 http://127.0.0.1:' + gatewayPort + '/v1'), true);
+  assert.match(run.stdout, /fake-app mock=1 electron= secret=\n/);
+  assert.match(run.stdout, /App 已退出，本轮已停止模拟 IAM。/);
+  assert.equal(run.stderr.includes('synthetic-e2e-secret'), false);
+  assert.equal(run.stdout.includes('synthetic-e2e-secret'), false);
+  assert.equal(await isListeningPort('127.0.0.1', iamPort), false);
+  assert.equal(await isListeningPort('127.0.0.1', gatewayPort), false);
+});

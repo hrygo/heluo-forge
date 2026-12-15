@@ -224,9 +224,30 @@ bash scripts/probe/run-desktop-iam-uat.sh /path/to/mock-desktop-arm64.dmg
 
 测试包配置使用 `heluo-local-uat`、预置的合成客户端凭据、`http://127.0.0.1:15599/.well-known/openid-configuration` 和 `http://127.0.0.1:15600/v1`。脚本只读挂载镜像，使用包内 Node 启动模拟 IAM 和网关，并通过隔离目录启动 App。业务浏览器入口为 `http://127.0.0.1:15599/mock/business`。测试需要 `15599`、`15600`、`30810` 三个端口。退出 App 或在终端按 `Ctrl+C` 停止本轮测试，终端打印的隔离目录保留日志和合成数据。
 
+#### 已安装包一键启动
+
+已按[配置来源与运行期覆盖](#配置来源与运行期覆盖)让当前 `heluo-desktop` 的 Discovery 与 `managedModels.baseURL` 指向本轮 mock，且 `dsh --profile heluo-desktop --dump-config` 能看到生效的 `heluo-iam` 行后，在仓库根目录运行 [run-installed-mock-iam.mjs](../../../scripts/probe/run-installed-mock-iam.mjs)。脚本以 `DSH_HOME`（默认 `~/.dsh`）下当前 profile 的统一配置与生效行确定 IAM 端口、客户端 ID 与网关；不改 profile、凭据或业务数据。
+
+```sh
+# 仅 confidential：无回显输入与预置时相同的合成密钥
+printf 'MOCK_IAM_CLIENT_SECRET: '
+IFS= read -rs MOCK_IAM_CLIENT_SECRET && printf '\n'
+export MOCK_IAM_CLIENT_SECRET
+node scripts/probe/run-installed-mock-iam.mjs
+# 本轮结束后
+unset MOCK_IAM_CLIENT_SECRET
+```
+
+`public` 模式跳过 `printf`、`read`、`export` 三行。默认启动 `/Applications/heluo-forge-enterprise.app`，安装到别处用 `--app <路径>`；默认模拟访问令牌有效期 90 秒，要改时用 `--ttl-seconds <秒>`。`--check` 只校验并打印启动计划，不启动任何进程、不发信号。`MOCK_IAM_CLIENT_SECRET` 只经环境传给本轮 mock，启动的 App 不带该变量；不要把密钥或真实网关 Key 写进命令参数、补丁、日志或对话。
+
+- 启动前从生效 `heluo-iam` 行取 `discoveryUrl`，以其主机名、端口启动交互模拟 IAM，并开启逐请求日志（常见端口 15599）。以 `managedModels.baseURL` 决定网关：`127.0.0.1` 的该端口已有服务监听时作为用户网关复用（不监听内置模拟网关）；端口空闲时用内置模拟网关在该主机、端口与路径前缀启动；远端地址原样经 `MOCK_GATEWAY_URL` 交给模拟 IAM，不探测也不管理其凭据。
+- 已有旧 App 进程时脚本拒绝启动并列出 PID；先按 `⌘Q` 完全退出，或显式传 `--quit-old-app` 让脚本向旧进程发 `SIGTERM` 并等待退出。Discovery 端口已被监听时同样拒绝启动，先在原终端停掉自己启动的上轮 mock。脚本不会杀占用者，也不接管别人的 mock。
+- 脚本等 Discovery 与 JWKS 均成功后才启动 App：给 App 设置 `HELUO_DESKTOP_IAM_MOCK=1`，并去掉继承的 `ELECTRON_RUN_AS_NODE`；App 退出时自动停止本轮 mock，在启动终端 `Ctrl+C` 会停止两个子进程。只关闭窗口只会隐藏 App，不会退出或停止本轮 mock，此时仍按 `⌘Q` 或 `Ctrl+C` 收尾。
+- 启动器需要 `dsh` 在 `PATH` 或经 `DSH_BIN` 指定，且目标 profile 已装好企业插件并能执行 `dsh --profile heluo-desktop --dump-config`。需要分步排障、脚本不适用或手工替换环境时，用下面的手动方式。
+
 #### 手动启动模拟服务
 
-在桌面交付包所在的测试机上启用交互模式。桌面包与模拟服务配置相同的端口，IAM 地址使用字面回环 IP。以下命令使用测试包的 `15599` / `15600` 端口和 90 秒的访问令牌有效期。
+无法使用启动器或需要分步排障时，用下面的命令手动启用交互模式。桌面包与模拟服务配置相同的端口，IAM 地址使用字面回环 IP。以下命令使用测试包的 `15599` / `15600` 端口和 90 秒的访问令牌有效期。
 
 ```sh
 MOCK_IAM_PORT=15599 MOCK_GATEWAY_PORT=15600 MOCK_IAM_INTERACTIVE=1 MOCK_IAM_ACCESS_TTL_SECONDS=90 node scripts/probe/mock-iam-gateway.mjs
