@@ -371,22 +371,37 @@ jobs:
             const { releaseId, sourceAssetId, xiaoyuan } = JSON.parse(readFileSync(process.argv[1], "utf8"));
             appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\nxiaoyuan=" + xiaoyuan + "\n");
           ' "$RUNNER_TEMP/employee-source.json"
+      - name: Cache release pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/release-pnpm-store
+          key: release-pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', '.node-version') }}
       - name: Install the pinned build toolchain
         run: |
           corepack enable
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/release-pnpm-store"
       - name: Run macOS release smoke tests
         run: node scripts/run-ci-platform.mjs --suite macos-arm64
       - name: Verify the pinned runtime lock against upstream
         run: node scripts/stage-primary-runtime.mjs --verify-lock
+      - name: Cache locked runtime tarballs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/release-runtime-tgz
+          key: release-runtime-tgz-${{ hashFiles('services/forge-desktop/runtime-lock.json') }}
       - name: Fetch the locked runtime artifacts
         run: |
-          DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
-          npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$RUNNER_TEMP"
-          echo "DSH_TGZ=$(ls "$RUNNER_TEMP"/deepseek-ai-dsh-*.tgz | head -1)" >> "$GITHUB_ENV"
-          PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
-          npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$RUNNER_TEMP"
-          echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/release-runtime-tgz"
+          if [ -z "$(ls -A "$RUNNER_TEMP/release-runtime-tgz" 2>/dev/null)" ]; then
+            DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
+            npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
+            PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
+            npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
+          else
+            echo "Reusing cached locked runtime tarballs from $RUNNER_TEMP/release-runtime-tgz"
+          fi
+          echo "DSH_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/deepseek-ai-dsh-*.tgz | head -1)" >> "$GITHUB_ENV"
+          echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
       - name: Stage the desktop payload
@@ -493,25 +508,46 @@ jobs:
             const { releaseId, sourceAssetId, xiaoyuan } = JSON.parse(readFileSync(process.argv[1], "utf8"));
             appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\nxiaoyuan=" + xiaoyuan + "\n");
           ' "$RUNNER_TEMP/employee-source.json"
+      - name: Cache release pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/release-pnpm-store
+          key: release-pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', '.node-version') }}
       - name: Install the pinned build toolchain
         shell: bash
         run: |
           corepack enable
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/release-pnpm-store"
       - name: Verify the pinned runtime lock against upstream
         shell: bash
         run: node scripts/stage-primary-runtime.mjs --verify-lock
+      - name: Cache locked runtime tarballs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/release-runtime-tgz
+          key: release-runtime-tgz-${{ hashFiles('services/forge-desktop/runtime-lock.json') }}
       - name: Fetch the locked runtime artifacts
         shell: bash
         run: |
-          DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
-          npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$RUNNER_TEMP"
-          echo "DSH_TGZ=$(ls "$RUNNER_TEMP"/deepseek-ai-dsh-*.tgz | head -1)" >> "$GITHUB_ENV"
-          PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
-          npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$RUNNER_TEMP"
-          echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/release-runtime-tgz"
+          if [ -z "$(ls -A "$RUNNER_TEMP/release-runtime-tgz" 2>/dev/null)" ]; then
+            DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
+            npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
+            PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
+            npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
+          else
+            echo "Reusing cached locked runtime tarballs from $RUNNER_TEMP/release-runtime-tgz"
+          fi
+          echo "DSH_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/deepseek-ai-dsh-*.tgz | head -1)" >> "$GITHUB_ENV"
+          echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
+      - name: Cache Windows Pulsar SDK
+        if: steps.employee-package.outputs.xiaoyuan == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/release-pulsar-sdk-win-x64
+          key: release-pulsar-win-x64-${{ hashFiles('services/forge-desktop/runtime-lock.json', 'services/forge-desktop/pulsar-sdk/package-lock.json') }}
       - name: Stage the desktop payload
         shell: bash
         env:
@@ -519,8 +555,13 @@ jobs:
         run: |
           options=()
           if [[ "$XIAOYUAN" == 'true' ]]; then
-            sdk="$RUNNER_TEMP/xiaoyuan-pulsar-sdk"
-            node scripts/prepare-pulsar-sdk.mjs win-x64 "$sdk"
+            sdk="$RUNNER_TEMP/release-pulsar-sdk-win-x64"
+            if [[ ! -f "$sdk/node_modules/pulsar-client/lib/binding/pulsar.node" ]]; then
+              rm -rf "$sdk"
+              node scripts/prepare-pulsar-sdk.mjs win-x64 "$sdk"
+            else
+              echo "Reusing cached Windows Pulsar SDK from $sdk"
+            fi
             options+=(--pulsar-sdk "$sdk")
           fi
           node scripts/stage-desktop-payload.mjs \
@@ -623,20 +664,35 @@ jobs:
             const { releaseId, sourceAssetId, xiaoyuan } = JSON.parse(readFileSync(process.argv[1], "utf8"));
             appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\nxiaoyuan=" + xiaoyuan + "\n");
           ' "$RUNNER_TEMP/employee-source.json"
+      - name: Cache release pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/release-pnpm-store
+          key: release-pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', '.node-version') }}
       - name: Install the pinned build toolchain
         run: |
           corepack enable
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/release-pnpm-store"
       - name: Verify the pinned runtime lock against upstream
         run: node scripts/stage-primary-runtime.mjs --verify-lock
+      - name: Cache locked runtime tarballs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/release-runtime-tgz
+          key: release-runtime-tgz-${{ hashFiles('services/forge-desktop/runtime-lock.json') }}
       - name: Fetch the locked runtime artifacts
         run: |
-          DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
-          npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$RUNNER_TEMP"
-          echo "DSH_TGZ=$(ls "$RUNNER_TEMP"/deepseek-ai-dsh-*.tgz | head -1)" >> "$GITHUB_ENV"
-          PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
-          npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$RUNNER_TEMP"
-          echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/release-runtime-tgz"
+          if [ -z "$(ls -A "$RUNNER_TEMP/release-runtime-tgz" 2>/dev/null)" ]; then
+            DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
+            npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
+            PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
+            npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
+          else
+            echo "Reusing cached locked runtime tarballs from $RUNNER_TEMP/release-runtime-tgz"
+          fi
+          echo "DSH_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/deepseek-ai-dsh-*.tgz | head -1)" >> "$GITHUB_ENV"
+          echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
       - name: Stage the desktop payload
@@ -749,20 +805,35 @@ jobs:
             const { releaseId, sourceAssetId, xiaoyuan } = JSON.parse(readFileSync(process.argv[1], "utf8"));
             appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\nxiaoyuan=" + xiaoyuan + "\n");
           ' "$RUNNER_TEMP/employee-source.json"
+      - name: Cache release pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/release-pnpm-store
+          key: release-pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', '.node-version') }}
       - name: Install the pinned build toolchain
         run: |
           corepack enable
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/release-pnpm-store"
       - name: Verify the pinned runtime lock against upstream
         run: node scripts/stage-primary-runtime.mjs --verify-lock
+      - name: Cache locked runtime tarballs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/release-runtime-tgz
+          key: release-runtime-tgz-${{ hashFiles('services/forge-desktop/runtime-lock.json') }}
       - name: Fetch the locked runtime artifacts
         run: |
-          DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
-          npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$RUNNER_TEMP"
-          echo "DSH_TGZ=$(ls "$RUNNER_TEMP"/deepseek-ai-dsh-*.tgz | head -1)" >> "$GITHUB_ENV"
-          PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
-          npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$RUNNER_TEMP"
-          echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/release-runtime-tgz"
+          if [ -z "$(ls -A "$RUNNER_TEMP/release-runtime-tgz" 2>/dev/null)" ]; then
+            DSH_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').dsh.version")
+            npm pack "@deepseek-ai/dsh@${DSH_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
+            PNPM_VERSION=$(node -p "require('./services/forge-desktop/runtime-lock.json').pnpm.version")
+            npm pack "pnpm@${PNPM_VERSION}" --pack-destination "$RUNNER_TEMP/release-runtime-tgz"
+          else
+            echo "Reusing cached locked runtime tarballs from $RUNNER_TEMP/release-runtime-tgz"
+          fi
+          echo "DSH_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/deepseek-ai-dsh-*.tgz | head -1)" >> "$GITHUB_ENV"
+          echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/release-runtime-tgz/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
       - name: Stage the desktop payload
