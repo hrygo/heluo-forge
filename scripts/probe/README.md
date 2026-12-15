@@ -1,8 +1,8 @@
 # 宿主与集成验证探针（`scripts/probe`）
 
-> 本目录存放面向真实 DSH 宿主、隔离 profile、Electron 桌面壳与合成服务端（Mock IAM/网关/DOP）的可复跑探针脚本，用于将设计中的“待实测”边界转化为可复现本地证据。所有探针均使用独立临时目录或回环地址，不触碰用户日常 profile，也不替代真实企业生产环境联调。
+> 本目录存放面向真实 DSH 宿主、隔离 profile、Electron 桌面壳与合成服务端（Mock IAM/网关/DOP）的可复跑探针脚本，用于将设计中的“待实测”边界转化为可复现本地证据。除按 IAM 本地模拟验收指南启动已安装测试包的 `run-installed-mock-iam.mjs` 会读取当前 `heluo-desktop` 生效配置并启动本机 App 外，探针均使用独立临时目录或回环地址，不触碰用户日常 profile，也不替代真实企业生产环境联调。
 
-## 脚本全量索引（33 个脚本 + `fixtures/`）
+## 脚本全量索引（34 个脚本 + `fixtures/`）
 
 | 分类 | 文件 | 用途 | 常用入口 |
 |---|---|---|---|
@@ -18,6 +18,7 @@
 | | `run-credentials-composition-probe.mjs` | 真实 Cordis 下验证单凭据提供方互斥装配（两种激活顺序） | `node scripts/probe/run-credentials-composition-probe.mjs` |
 | | `installed-credential-smoke.mjs` | 对已安装凭据包执行合成数据与临时 SQLite 冒烟 | `node scripts/probe/installed-credential-smoke.mjs` |
 | | `mock-iam-gateway.mjs` | 跨平台回环模拟 IdP 与模型网关（供目标机交付包 UAT） | 见[IAM 本地模拟验收指南](../../packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包) |
+| | `run-installed-mock-iam.mjs` | macOS 已安装桌面包：读取 `heluo-desktop` 生效 IAM 配置，自动分流用户网关或内置模拟网关、等待就绪、带正确环境启动 App 并随退出清理 | `node scripts/probe/run-installed-mock-iam.mjs` |
 | | `run-iam-local-uat.sh` | 从 HEAD 打包并拉起隔离 Web profile + SQLite + Mock IAM/网关本地 UAT | `bash scripts/probe/run-iam-local-uat.sh` |
 | | `run-desktop-iam-uat.sh` | Apple Silicon Mac 上拉起隔离桌面 DMG App + Mock IAM/网关 UAT | `bash scripts/probe/run-desktop-iam-uat.sh <dmg>` |
 | | `run-iam-managed-models-probe.mjs` | 真实 Cordis/LLM/PiAiAdapter + 合成存储验证登录、目录、对话、刷新与退出 | `node scripts/probe/run-iam-managed-models-probe.mjs` |
@@ -97,7 +98,7 @@ node scripts/probe/check-teamflow-journal-roots.mjs --journal <journal.json> --r
 ## 4. SSE 心跳与模拟 IAM / 网关
 
 - **SSE 心跳看门狗**：`node scripts/probe/sse-heartbeat-probe.mjs --heartbeat-ms 15000 --first-token-ms 70000`（可用 `--pi-ai` / `PI_AI_DIR` 指定宿主 `@earendil-works/pi-ai`），用于验证 `: ping` 注释行不产生解析事件、不会重置 `streamIdleTimeoutMs`。
-- **模拟 IAM 与模型网关**：`mock-iam-gateway.mjs` 跨平台提供回环模拟 IdP 与模型网关；macOS Apple Silicon 可运行 `bash scripts/probe/run-desktop-iam-uat.sh <dmg>`。`MOCK_IAM_LOG=1` 输出逐请求日志、`--print-config` 输出制作期配置块、Discovery 兼容带路径前缀的 well-known 地址，网关的地址、路径前缀与模型清单可配（`MOCK_GATEWAY_*`）；完整参数与验收步骤见[IAM 本地模拟验收指南](../../packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)与[桌面内登录指南](../../packages/forge-core-iam/docs/local-mock-testing.md#桌面内登录与业务浏览器会话)。
+- **模拟 IAM 与模型网关**：`mock-iam-gateway.mjs` 跨平台提供回环模拟 IdP 与模型网关；macOS Apple Silicon 可运行 `bash scripts/probe/run-desktop-iam-uat.sh <dmg>`。macOS 已安装桌面包可运行 `node scripts/probe/run-installed-mock-iam.mjs`，由脚本读取生效配置启动模拟 IAM、网关与 App；源码打包隔离 UAT 仍用 `run-desktop-iam-uat.sh`。`MOCK_IAM_LOG=1` 输出逐请求日志、`--print-config` 输出制作期配置块、Discovery 兼容带路径前缀的 well-known 地址，网关的地址、路径前缀与模型清单可配（`MOCK_GATEWAY_*`）；`MOCK_GATEWAY_URL` 可直接给出用户自己的完整网关地址（此时仅启动模拟 IAM，不监听内置网关）。完整参数与验收步骤见[IAM 本地模拟验收指南](../../packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)与[桌面内登录指南](../../packages/forge-core-iam/docs/local-mock-testing.md#桌面内登录与业务浏览器会话)。
 
 ---
 

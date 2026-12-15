@@ -13,7 +13,7 @@ description: 验证 Heluo Forge 缺陷修复的实际用户场景。适用于小
 - DSH 组合装配使用隔离 Host 回归。 [隔离 Host 回归](../../../tests/forge-enterprise-host.test.mjs)
 - 源码修复涉及跨包契约、共享持久化或权限门禁时，验收包含全量检查。 [验证流程](../../../AGENTS.md#71-阶梯式验证流程)
 - 验收员工制品或安装后行为时，用指定制品、目标架构和普通员工入口验证。 [成品与桌面联调](references/installed-app-testing.md)
-- 桌面首启、同源链接、系统剪贴板和 IAM 分别按相关场景取证。
+- 桌面首启、同源链接、系统剪贴板和 IAM 分别按相关场景取证；macOS 本地模拟 IAM 的入口选择、运行期补丁、密钥预置和排障按 [mock-iam-testing](../mock-iam-testing/SKILL.md)。
 
 ## 记录验收状态
 

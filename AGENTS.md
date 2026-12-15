@@ -65,6 +65,7 @@
 | 修改现有插件或桌面宿主集成 | [implement-forge-integration](.agents/skills/implement-forge-integration/SKILL.md) |
 | 复测缺陷、员工包首启或交付场景 | [verify-app-regressions](.agents/skills/verify-app-regressions/SKILL.md) |
 | 日常 PR 记录用户可见变更碎片（`changelog.d/`） | [changelog-entry](.agents/skills/changelog-entry/SKILL.md) |
+| macOS 本地模拟 IAM 登录、续期与模型验收 | [mock-iam-testing](.agents/skills/mock-iam-testing/SKILL.md) |
 | 提交、验签、PR 与必需检查 | [prepare-forge-pr](.agents/skills/prepare-forge-pr/SKILL.md) |
 | 发版聚合变更碎片、撰写版本摘要与校验 tag 日志 | [changelog-release](.agents/skills/changelog-release/SKILL.md) |
 | 制作员工包、核对草稿与产物来源 | [heluo-forge-release-bundle](.agents/skills/heluo-forge-release-bundle/SKILL.md) |
