@@ -1,0 +1,3 @@
+interface:
+  display_name: "Heluo Forge macOS 本地 mock IAM 验收"
+  short_description: "在 macOS 上用模拟 IAM / 用户网关完成登录、续期与模型验收"

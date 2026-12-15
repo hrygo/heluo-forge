@@ -47,15 +47,18 @@ async function startMock(t, overrides = {}) {
   delete env.MOCK_GATEWAY_HOSTNAME;
   delete env.MOCK_GATEWAY_PREFIX;
   delete env.MOCK_GATEWAY_MODELS;
+  delete env.MOCK_GATEWAY_URL;
+  const childEnv = {
+    ...env,
+    MOCK_IAM_PORT: String(iamPort),
+    MOCK_CLIENT_ID: CLIENT,
+    MOCK_SUBJECT: 'E9001',
+    ...overrides,
+  };
+  // 设置 MOCK_GATEWAY_URL 时不能同时给出内置网关的主机、端口或前缀。
+  if (!Object.hasOwn(overrides, 'MOCK_GATEWAY_URL')) childEnv.MOCK_GATEWAY_PORT = String(gatewayPort);
   const child = spawn(process.execPath, [SCRIPT], {
-    env: {
-      ...env,
-      MOCK_IAM_PORT: String(iamPort),
-      MOCK_GATEWAY_PORT: String(gatewayPort),
-      MOCK_CLIENT_ID: CLIENT,
-      MOCK_SUBJECT: 'E9001',
-      ...overrides,
-    },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   t.after(() => child.kill('SIGKILL'));
@@ -92,6 +95,74 @@ test('MOCK_IAM_PRINT_CONFIG 输出制作期配置块且不启动监听', { timeo
   assert.match(result.stdout, /plugin\.iam\.managedModels\.baseURL=http:\/\/127\.0\.0\.1:19600\/v1/u);
   assert.match(result.stdout, /已打包交付包：包内显式值优先于运行时环境变量/u);
   assert.doesNotMatch(result.stdout, /mock IAM\s+http/u);
+});
+
+test('MOCK_GATEWAY_URL 让 --print-config 直接使用用户提供的网关地址', { timeout: 10_000 }, () => {
+  const base = { ...process.env };
+  for (const key of Object.keys(base)) if (key.startsWith('MOCK_')) delete base[key];
+  const result = spawnSync(process.execPath, [SCRIPT, '--print-config'], {
+    env: {
+      ...base,
+      MOCK_IAM_HOSTNAME: 'iam.forge.test',
+      MOCK_IAM_PORT: '19599',
+      MOCK_IAM_CLIENT_SECRET: 'mock-local-secret',
+      MOCK_GATEWAY_URL: 'https://gateway.example.test:8443/ai/v1///',
+    },
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /plugin\.iam\.managedModels\.baseURL=https:\/\/gateway\.example\.test:8443\/ai\/v1\n/u);
+  assert.doesNotMatch(result.stdout, /plugin\.iam\.defaultModel=/u, '用户网关的模型清单以网关为准，不输出模拟默认模型');
+
+  const withDefault = spawnSync(process.execPath, [SCRIPT, '--print-config'], {
+    env: { ...base, MOCK_GATEWAY_URL: 'https://gateway.example.test/v1', MOCK_GATEWAY_MODELS: 'prod-chat-1,prod-chat-2' },
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.equal(withDefault.status, 0, withDefault.stderr);
+  assert.match(withDefault.stdout, /plugin\.iam\.defaultModel=prod-chat-1/u);
+});
+
+test('MOCK_GATEWAY_URL 下只启动模拟 IAM，不监听内置网关端口', { timeout: 15_000 }, async (t) => {
+  const userGateway = 'https://gateway.example.test/v1';
+  const { iamPort, gatewayPort, child } = await startMock(t, { MOCK_GATEWAY_URL: userGateway });
+  const issuer = `http://127.0.0.1:${iamPort}`;
+  await waitFor(`${issuer}/.well-known/openid-configuration`);
+  const lines = [];
+  child.stdout.on('data', (chunk) => lines.push(...String(chunk).split(/\r?\n/u).filter(Boolean)));
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && !lines.some((line) => line.startsWith('user gateway'))
+    && !lines.some((line) => line.startsWith('mock gateway'))) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.ok(lines.some((line) => line.includes(`user gateway  ${userGateway}`)), lines.join(' | '));
+  assert.ok(!lines.some((line) => line.startsWith('mock gateway')), lines.join(' | '));
+  await assert.rejects(fetch(`http://127.0.0.1:${gatewayPort}/v1/models`), '内置网关端口不应有监听');
+});
+
+test('MOCK_GATEWAY_URL 拒绝非法 URL，或与内置网关地址参数同时设置', () => {
+  const base = { ...process.env };
+  for (const key of Object.keys(base)) if (key.startsWith('MOCK_')) delete base[key];
+  const withCredentials = ['https://', 'user', ':', 'secret', '@', 'gateway.example.test', '/v1'].join('');
+  for (const value of ['gateway.example.test/v1', 'ftp://gateway.example.test/v1', withCredentials, 'https://gateway.example.test/v1?tenant=x', 'https://gateway.example.test/v1#x', '']) {
+    const result = spawnSync(process.execPath, [SCRIPT, '--print-config'], {
+      env: { ...base, MOCK_IAM_PORT: '19599', MOCK_GATEWAY_URL: value },
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    assert.equal(result.status, 1, `应拒绝 MOCK_GATEWAY_URL=${JSON.stringify(value)}`);
+    assert.match(result.stderr, /MOCK_GATEWAY_URL 必须是绝对 http\/https 网关地址/u);
+  }
+  for (const [key, value] of [['MOCK_GATEWAY_HOSTNAME', 'gateway.example.test'], ['MOCK_GATEWAY_PORT', '19600'], ['MOCK_GATEWAY_PREFIX', '/v1']]) {
+    const result = spawnSync(process.execPath, [SCRIPT, '--print-config'], {
+      env: { ...base, MOCK_IAM_PORT: '19599', MOCK_GATEWAY_URL: 'https://gateway.example.test/v1', [key]: value },
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    assert.equal(result.status, 1, `应拒绝同时设置 ${key}`);
+    assert.match(result.stderr, new RegExp(`MOCK_GATEWAY_URL 不能与 ${key} 同时设置`, 'u'));
+  }
 });
 
 test('MOCK_IAM_LOG 按请求输出单行证据', { timeout: 15_000 }, async (t) => {

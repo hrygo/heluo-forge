@@ -77,7 +77,7 @@ HELUO_FORGE_STORE_DIRECTORY='<隔离目录>/dsh/credentials' \
 
 ## 目标机验证（已打包交付包）
 
-在交付包所在的测试机上运行 `scripts/probe/mock-iam-gateway.mjs`。macOS、Linux 和 Windows 共用这一个脚本，只依赖仓库 [.node-version](../../../.node-version) 指定版本的 Node.js 标准库。也可只复制脚本到测试机，再运行 `node mock-iam-gateway.mjs`。服务和测试客户端须在同一台机器或同一个来宾系统内运行，两个服务均只监听 `127.0.0.1`。
+在交付包所在的测试机上运行 `scripts/probe/mock-iam-gateway.mjs`。macOS、Linux 和 Windows 共用这一个脚本，只依赖仓库 [.node-version](../../../.node-version) 指定版本的 Node.js 标准库。也可只复制脚本到测试机，再运行 `node mock-iam-gateway.mjs`。默认的模拟服务只监听 `127.0.0.1`，测试客户端须与它同机或位于同一来宾系统。已有独立网关地址时，可设 `MOCK_GATEWAY_URL` 只保留本机模拟 IAM，见下表。
 
 ### 启动模拟服务
 
@@ -92,10 +92,11 @@ HELUO_FORGE_STORE_DIRECTORY='<隔离目录>/dsh/credentials' \
 |---|---|---|
 | `MOCK_IAM_HOSTNAME` | `127.0.0.1` | Discovery 端点和 ID Token issuer 使用的主机名。填 ASCII 主机名，端口单独配置 |
 | `MOCK_IAM_PORT` | `5599` | IAM 监听及发布端口 |
-| `MOCK_GATEWAY_PORT` | `5600` | 模拟网关端口，默认 base URL 为 `http://127.0.0.1:5600/v1` |
-| `MOCK_GATEWAY_HOSTNAME` | `127.0.0.1` | 发布给交付包的网关主机名；监听仍在回环地址，需要域名时配套静态 hosts |
-| `MOCK_GATEWAY_PREFIX` | `/v1` | 网关模型目录与对话的路径前缀，例如 `/gateway/v1` |
-| `MOCK_GATEWAY_MODELS` | `mock-chat-1` | 逗号分隔的模拟模型清单，首个作为 `plugin.iam.defaultModel` |
+| `MOCK_GATEWAY_PORT` | `5600` | 内置模拟网关的监听端口，默认 base URL 为 `http://127.0.0.1:5600/v1`；与 `MOCK_GATEWAY_URL` 互斥 |
+| `MOCK_GATEWAY_HOSTNAME` | `127.0.0.1` | 发布给交付包的内置模拟网关主机名；监听仍在回环地址，需要域名时配套静态 hosts；与 `MOCK_GATEWAY_URL` 互斥 |
+| `MOCK_GATEWAY_PREFIX` | `/v1` | 内置模拟网关的模型目录与对话路径前缀，例如 `/gateway/v1`；与 `MOCK_GATEWAY_URL` 互斥 |
+| `MOCK_GATEWAY_MODELS` | `mock-chat-1` | 逗号分隔的模拟模型清单，首个作为 `plugin.iam.defaultModel`；设置 `MOCK_GATEWAY_URL` 时仅用于显式给出默认模型偏好 |
+| `MOCK_GATEWAY_URL` | 未设置 | 用户提供的完整网关 base URL，例如 `https://gateway.example/v1`。设置后只启动模拟 IAM，不再启动内置模拟网关；须为绝对 `http`/`https` URL，不带凭据、查询或片段 |
 | `MOCK_CLIENT_ID` | `heluo-local-uat` | 测试客户端 ID |
 | `MOCK_SUBJECT` | `E1001` | 模拟用户主体 |
 | `MOCK_IAM_INTERACTIVE` | 未设置 | 设为 `1` 时启用登录和 MFA 表单及独立业务浏览器入口 |
@@ -105,6 +106,17 @@ HELUO_FORGE_STORE_DIRECTORY='<隔离目录>/dsh/credentials' \
 | `MOCK_IAM_PRINT_CONFIG` | 未设置 | 设为 `1` 或传 `--print-config` 时只输出制作期配置块，不监听端口 |
 
 Discovery 也接受任意以 `/.well-known/openid-configuration` 结尾的路径，例如交付包中带前缀的 `/esc-sso/oidc/.well-known/openid-configuration`。无论请求路径如何，文档里的授权、换票与 JWKS 端点都指向发布 issuer 的根路径。
+
+### 使用用户提供的网关地址
+
+`MOCK_GATEWAY_URL` 把 `--print-config` 的 `plugin.iam.managedModels.baseURL` 指向用户给出的地址（规范化后去掉路径末尾的 `/`），并让脚本继续用本机模拟 IAM 提供 Discovery、登录和令牌。这样可在真机验收中把登录链路留给模拟 IAM、把模型调用交给现有测试网关；脚本不探测该地址、不代理请求，也不管理其凭据，模型目录、鉴权与上游可用性由该网关及其管理员配置决定。
+
+```sh
+MOCK_GATEWAY_URL=https://gateway.example/v1 MOCK_IAM_HOSTNAME=iam.forge.test MOCK_IAM_PORT=5599 \
+  node scripts/probe/mock-iam-gateway.mjs --print-config
+```
+
+此模式不监听 `MOCK_GATEWAY_PORT`；设置 `MOCK_GATEWAY_HOSTNAME`、`MOCK_GATEWAY_PORT` 或 `MOCK_GATEWAY_PREFIX` 中任一项会启动失败，避免同一个地址有两套来源。默认不输出 `plugin.iam.defaultModel`（模型目录以该网关的 `/models` 为准）；需要制作期默认模型偏好时同时设置 `MOCK_GATEWAY_MODELS`，其首项写入 `defaultModel`。不设置 `MOCK_GATEWAY_URL` 时，以下内置网关的地址、前缀与模型清单说明继续适用。
 
 端口、客户端 ID 与认证模式确定后，用 `MOCK_IAM_PRINT_CONFIG=1` 或 `--print-config` 让脚本输出对应的配置块，避免手工改写端口时不同步：
 
@@ -119,9 +131,43 @@ node scripts/probe/mock-iam-gateway.mjs --print-config
 让已打包交付包指向模拟服务有两种做法。
 
 - **制作期**：按下面给出的配置块重新制包，随包资产与安装器的预置逻辑会一并带上模拟地址。
-- **运行期**：在目标 profile 的用户补丁层 `<DSH_HOME>/profiles/<profile>/cordis.patch.yml` 增加 `- id: heluo-iam` 条目，字段与交付包中的同名条目保持一致，只把 `discoveryUrl` 和 `managedModels.baseURL` 改为模拟服务地址；写入前备份原文件，改完重启应用。该覆盖只影响模拟验收，不改变交付包内的资产。
+- **运行期**：先备份，再在目标 profile 的补丁层 `<DSH_HOME>/profiles/<profile>/cordis.patch.yml` 增加 `- id: heluo-iam` 条目并重启应用。采用统一企业配置 `.heluo-enterprise-config.json` 的包，随包 `heluo-iam` 行只有 `configFrom: unified-file`，字段来自该文件的 `config.iam`；运行期条目必须保留 `configFrom: unified-file`，只覆盖两个地址：
 
-切换 `public` 与 `confidential` 模式后，旧的授权记录会因客户端认证上下文不匹配而报 `IAM_CLIENT_AUTH_CONTEXT_INVALID`，重新登录一次即可；登录完成前执行 `client-secret set` 会被绑定门禁以 `IAM_CLI_BINDING_MISMATCH` 拒绝，机密模式的合成密钥须随包预置或由安装器预置，不能在登录前用 CLI 补写。
+  ```yaml
+  - id: heluo-iam
+    config:
+      configFrom: unified-file
+      discoveryUrl: http://127.0.0.1:15599/.well-known/openid-configuration
+      managedModels:
+        baseURL: http://127.0.0.1:15600/v1
+  ```
+
+  DSH 的补丁层对同名行的 `config` 是整段替换，不是深合并。只写 `discoveryUrl` 和 `managedModels` 会连 `configFrom` 一起丢掉，插件拿不到 `clientId`、`authMode` 等字段而以 `IAM_UNCONFIGURED` 失败，界面只表现为登录失败。不要把统一文件里的 `authMode`、`clientId`、`scopes` 等字段抄进补丁 config 来代替 `configFrom`。较早的交付包把 IAM 字段内联在随包 `cordis.patch.yml` 的 `heluo-iam` 行里；这类包须从随包行整段复制 config 再改两个地址，不能加 `configFrom`。补丁只影响该 profile，不改变交付包内资产。
+
+切换 `public` 与 `confidential` 模式会改变客户端认证上下文：旧的授权记录会因不匹配在启动时触发 `IAM_CLIENT_AUTH_CONTEXT_INVALID`，界面显示授权失效或「登录需要处理」；在界面点「登录」重新登录一次即可。`confidential` 模式在登录前必须已有与统一配置中 issuer、clientId、clientSecretRef 和 clientAuthMethod 匹配的合成客户端密钥：可由测试包预置，也可按「手动启动模拟服务」用随包的 Node 入口预置。直接用 `node` 运行该 profile 的 `heluo-forge.mjs client-secret set`（不设置 `HELUO_FORGE_CLI_MANAGEMENT`、不传内部的 `--managed-client-secret`）调用普通客户端密钥写入，不做受管 CLI 的绑定校验。已安装的 `heluo-forge` 启动器则会在调用此子命令时自动注入 `--managed-client-secret` 与 `HELUO_FORGE_CLI_MANAGEMENT` 证明，按 Host 绑定回执校验；缺失或不匹配时报 `IAM_CLI_BINDING_MISMATCH`。不要把已安装的 `heluo-forge client-secret set` 当作不受门禁的普通入口，也不要为绕过这个错误修改环境变量或伪造证明；本机模拟按下面的完整 Node 示例命令预置，真实环境按受管绑定流程处理。同一 ref 的 issuer、clientId 或认证方式探到不同值时要走 `client-secret replace`，见[管理员预置与轮换](credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。
+
+### 已安装测试包的首启与升级
+
+换包首启时，若内嵌 DSH 版本改变，桌面壳先把旧 profile 归档到 `<DSH_HOME>/profiles/<profile>.bak-<时间戳>` 再重建当前 profile；旧 profile 里的本地 `link:` 依赖、bundle 增删和 `cordis.patch.yml` 覆盖不会自动带到新 profile。升级前退出应用，并备份旧应用、`<DSH_HOME>/profiles/<profile>` 与桌面 userData（macOS：`~/Library/Application Support/@heluo/forge-desktop`），升级后不要把旧补丁整份复制回来。首启日志在 userData 的 `logs/first-run.log`，成功后记录在 `<userData>/first-run.json`。
+
+安装器在预置 IAM 客户端密钥时，用交付包 `enterprise-assets` 的交付清单绑定的 `discoveryUrl` 做 Discovery，不读 profile 的用户补丁。即使已把 `heluo-iam` 指到模拟 IAM，从状态页点「重试」仍会以 `FIRST_RUN_FAILED（安装器 IAM_DISCOVERY_FAILED）` 停在等待企业网络。这个失败发生前 profile 已生成，安装器日志的结论为 `already-installed`。在只做本地 mock 验收的机器上，可退出应用并按以下顺序进入工作台：
+
+1. 备份 `<profile>/cordis.patch.yml` 和 `<profile>/.heluo-enterprise-config.json`，按上一节写入带 `configFrom: unified-file` 的 `heluo-iam` 补丁。机密模式还须在启动 App 前预置与统一配置一致的合成客户端密钥（见下一节）。
+2. 手工写入 `<userData>/first-run.json`，作为已经完成首启的记录：
+
+   ```json
+   {
+     "schema": "heluo-first-run/2",
+     "manifestDigest": "<交付包 enterprise-assets/employee-manifest.json 的 SHA-256>",
+     "profile": "heluo-desktop",
+     "dshVersion": "<交付包内嵌的 DSH 版本>"
+   }
+   ```
+
+   macOS 的 userData 为 `~/Library/Application Support/@heluo/forge-desktop`。`manifestDigest` 用 `shasum -a 256 <app>/Contents/Resources/enterprise-assets/employee-manifest.json` 取得；`dshVersion` 与该包启动日志报告的内嵌 DSH 版本一致。该标记只记录「首启已完成」，之后是否工作台就绪仍由 profile 验证器的实际检查决定。
+3. 按下一节带 `HELUO_DESKTOP_IAM_MOCK=1` 重新启动 App，再走登录。这个变量只让桌面壳接受回环 HTTP 的登录授权地址；它不是 IAM 地址的配置开关，Discovery 与网关仍由 profile 补丁决定。
+
+手写首启标记会跳过安装器的密钥预置。仅限已装好并预置合成密钥的 mock 测试 profile 使用；准备接回企业 IAM 的安装不要保留这个标记，应恢复原补丁和原首启记录后按正常首启重试。
 
 ### 使用静态 hosts 域名
 
@@ -164,9 +210,9 @@ plugin.iam.discoveryUrl=http://iam.forge.test:5599/.well-known/openid-configurat
 plugin.iam.allowInsecureHttp=true
 ```
 
-如果测试包需要预置模拟网关，设置 `plugin.iam.managedModels.baseURL`、`plugin.iam.defaultProvider=enterprise` 和 `plugin.iam.defaultModel`。网关的发布地址由 `MOCK_GATEWAY_HOSTNAME`、`MOCK_GATEWAY_PORT` 和 `MOCK_GATEWAY_PREFIX` 决定，`--print-config` 输出的 base URL 已包含三者；使用主机名时按上一节加入静态 hosts 映射，监听仍在回环地址。模型清单由 `MOCK_GATEWAY_MODELS` 提供，`/models` 返回全部条目，对话请求的 `model` 原样回显，默认模型取清单首项。
+如果测试包需要预置模拟网关，设置 `plugin.iam.managedModels.baseURL`、`plugin.iam.defaultProvider=enterprise`，并按需设置 `plugin.iam.defaultModel`。不设 `MOCK_GATEWAY_URL` 时，内置网关的发布地址由 `MOCK_GATEWAY_HOSTNAME`、`MOCK_GATEWAY_PORT` 与 `MOCK_GATEWAY_PREFIX` 拼出，`--print-config` 输出的 base URL 已包含三者；使用主机名时按上一节加入静态 hosts 映射，监听仍在回环地址。内置网关的模型清单由 `MOCK_GATEWAY_MODELS` 提供，`/models` 返回全部条目，对话请求的 `model` 原样回显，默认模型取清单首项。设 `MOCK_GATEWAY_URL` 时，`managedModels.baseURL` 直接取用户提供的网关地址并只启动模拟 IAM；默认不输出 `defaultModel`，显式设置 `MOCK_GATEWAY_MODELS` 才把首项写为默认模型偏好，模型目录以该网关的 `/models` 为准。
 
-测试交付包是桌面包：安装后首次启动时应用自行装入企业插件，登录在应用内完成，步骤见[桌面内登录与业务浏览器会话](#桌面内登录与业务浏览器会话)。回调端口为 `0` 时由系统分配。如需验证模拟网关，录入非空测试 Key；模型列表应出现 `mock-chat-1`，发送消息应收到模拟回复。
+测试交付包是桌面包：安装后首次启动时应用自行装入企业插件，登录在应用内完成，步骤见[桌面内登录与业务浏览器会话](#桌面内登录与业务浏览器会话)。回调端口为 `0` 时由系统分配。若首启被安装器 Discovery 阻塞，按[已安装测试包的首启与升级](#已安装测试包的首启与升级)处理。登录后验证模型对话时，从模型菜单选择网关提供的企业模型并发送一条不含敏感信息的测试消息；内置 mock 网关默认目录为 `mock-chat-1`，会返回模拟回复。若界面要求录入测试 Key，应录入非空值，且只留在本机账号页。
 
 ### 桌面内登录与业务浏览器会话
 
@@ -180,17 +226,34 @@ bash scripts/probe/run-desktop-iam-uat.sh /path/to/mock-desktop-arm64.dmg
 
 #### 手动启动模拟服务
 
-在桌面交付包所在的测试机上启用交互模式。桌面包与模拟服务配置相同的端口，IAM 地址使用字面回环 IP。以下命令使用默认端口和 90 秒的访问令牌有效期。
+在桌面交付包所在的测试机上启用交互模式。桌面包与模拟服务配置相同的端口，IAM 地址使用字面回环 IP。以下命令使用测试包的 `15599` / `15600` 端口和 90 秒的访问令牌有效期。
 
 ```sh
-MOCK_IAM_INTERACTIVE=1 MOCK_IAM_ACCESS_TTL_SECONDS=90 node scripts/probe/mock-iam-gateway.mjs
+MOCK_IAM_PORT=15599 MOCK_GATEWAY_PORT=15600 MOCK_IAM_INTERACTIVE=1 MOCK_IAM_ACCESS_TTL_SECONDS=90 node scripts/probe/mock-iam-gateway.mjs
 ```
 
-如测试包使用机密模式，在启动命令中加上 `MOCK_IAM_CLIENT_SECRET=mock-local-secret`，并通过 IAM 客户端凭据入口为隔离测试实例预置同一个合成值。
+macOS 已安装的应用用以下命令启动；`env -u ELECTRON_RUN_AS_NODE` 用于避免继承的 `ELECTRON_RUN_AS_NODE=1` 把 Electron 切到 Node 模式并立即退出。
 
-1. 设置 `HELUO_DESKTOP_IAM_MOCK=1`，使用独立的 DSH 数据、凭据和桌面用户数据目录启动模拟交付包。若联调包附带 `run-iam-uat.sh`，使用该脚本准备隔离环境并启动 App。
+```sh
+env -u ELECTRON_RUN_AS_NODE HELUO_DESKTOP_IAM_MOCK=1 \
+  /Applications/heluo-forge-enterprise.app/Contents/MacOS/heluo-forge-enterprise
+```
+
+如测试包使用 confidential 模式，在启动命令中加 `MOCK_CLIENT_ID=<clientId> MOCK_IAM_CLIENT_SECRET=<合成密钥>`（`MOCK_CLIENT_ID` 默认 `heluo-local-uat`，要与统一配置里的 `clientId` 相同），并在登录前用随已安装 profile 的 Node 入口把同一合成值写入与 App 相同的凭据库。`--issuer` 填 Discovery 文档声明的 issuer（模拟 IAM 为 `http://127.0.0.1:15599`），不是带 `/.well-known/...` 的 `discoveryUrl`；`--client-id`、`--method`、`--ref` 分别取统一配置的 `clientId`、`clientAuthMethod`、`clientSecretRef`。示例（0.2.10-test.2 的字段值为 `DSH` / `client_secret_post` / `enterprise-oidc`，按实际包替换）：
+
+```sh
+CLI="$HOME/.dsh/profiles/heluo-desktop/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs"
+printf %s 'mock-local-secret' | env -u HELUO_FORGE_CLI_MANAGEMENT \
+  HELUO_FORGE_STORE_DIRECTORY="$HOME/Library/Application Support/HeluoForge" \
+  node "$CLI" client-secret set --issuer http://127.0.0.1:15599 --client-id DSH \
+    --method client_secret_post --ref enterprise-oidc
+```
+
+`DSH_HOME` 非默认的隔离环境须把 `HELUO_FORGE_STORE_DIRECTORY` 换成 App 实际使用的凭据目录；同一用户的默认目录如示例。密钥只从标准输入传入，不要放进命令行参数。成功输出「已预置 IAM 客户端密钥。」。这份示例直接以 `node` 执行随包 `heluo-forge.mjs`，不是已安装的 `heluo-forge` 启动器；`env -u HELUO_FORGE_CLI_MANAGEMENT` 只用于确保不继承受管证明。不要把该变量或 `--managed-client-secret` 当作手工绕行凭据。
+
+1. 设置 `HELUO_DESKTOP_IAM_MOCK=1`，使用独立的 DSH 数据、凭据和桌面用户数据目录启动模拟交付包。若联调包附带 `run-iam-uat.sh`，使用该脚本准备隔离环境并启动 App。若当前 shell 导出了 `ELECTRON_RUN_AS_NODE=1`，按上面的命令用 `env -u` 去掉它。
 2. 在小原 Work 桌面端打开登录，在应用内依次输入账号 `mock-user`、密码 `mock-password` 和 MFA 验证码 `123456`。有效回调后认证窗口自动关闭，桌面账号显示已登录，默认模拟主体为 `E1001`。
-3. 同一台机器的普通浏览器打开 `http://127.0.0.1:5599/mock/business`，用相同账号与验证码登录。确认页面显示相同主体，再选择“退出业务会话”，应回到浏览器登录表单。记录退出时间。端口以本次联调包配置为准。
+3. 同一台机器的普通浏览器打开 `http://127.0.0.1:15599/mock/business`，用相同账号与验证码登录。确认页面显示相同主体，再选择“退出业务会话”，应回到浏览器登录表单。记录退出时间。端口以本次联调包配置为准。
 4. 保持桌面应用开启，等待退出后首次计划续期。使用默认刷新配置时，90 秒有效期的后台续期约每 45 秒触发一次。从 `DSH_HOME` 下的 `logs/forge-iam-session-renewal.jsonl` 核对同一 `renewalId` 的 `renewal-fired` 和 `refresh-committed`，确认触发时间晚于业务退出时间。确认桌面保持已登录，再从工作台发起一条新请求并取得模拟回复。
 
 ### Linux DEB 静态 hosts 验收
@@ -206,9 +269,9 @@ MOCK_IAM_INTERACTIVE=1 MOCK_IAM_ACCESS_TTL_SECONDS=90 node scripts/probe/mock-ia
 
 ### 停止与清理
 
-在模拟器终端按 `Ctrl+C`，删除本次添加的静态 hosts 条目。在本次 Windows PowerShell 中执行 `Remove-Item Env:MOCK_IAM_HOSTNAME` 可恢复该会话的默认配置。测试交付包产生的本地数据按隔离 profile 管理。
+在模拟器终端按 `Ctrl+C`，删除本次添加的静态 hosts 条目。在本次 Windows PowerShell 中执行 `Remove-Item Env:MOCK_IAM_HOSTNAME` 可恢复该会话的默认配置。若用手写 `first-run.json` 进入了 mock 验收，清理时恢复原补丁和原首启记录（或移除手写标记），不要把它留在将转用企业 IAM 的安装上。测试交付包产生的本地数据按隔离 profile 管理。
 
-模拟 IdP 使用明文 HTTP 和合成身份，令牌状态只保存在进程内。客户端可将测试令牌写入本地凭据存储。企业身份、授权策略与配额由真实 IAM 与网关验证，取证时使用本指南的读取路径矩阵。
+模拟 IdP 使用明文 HTTP 和合成身份，令牌状态只保存在进程内；重启模拟 IAM 后旧授权不再有效，要重新登录。客户端可将测试令牌写入本地凭据存储。企业身份、授权策略与配额由真实 IAM 与网关验证，取证时使用本指南的读取路径矩阵。
 
 ## 读取路径矩阵
 
@@ -247,6 +310,8 @@ node scripts/probe/run-iam-managed-models-probe.mjs
 
 探针需要已安装的 DSH；如 `dsh` 不在 `PATH`，可通过 `DSH_BIN` 指定。需要显式指定宿主模块目录时使用 `DSH_NODE_MODULES`，具体发现规则见 `scripts/lib/dsh-probe-runtime.mjs`。探针不是浏览器 GUI 或真实上游验收。
 
+`node --test tests/probe-mock-iam-gateway.test.mjs` 覆盖模拟 IAM、内置网关、交互登录与 MFA 表单、请求日志、`--print-config`，以及 `MOCK_GATEWAY_URL` 指向用户网关时的配置输出、不监听内置网关和非法地址拒绝。
+
 ### 排障
 
 - **端口冲突**：更换 `IAM_UAT_HOST_PORT` 和 `IAM_UAT_ENTRY_PORT` 后重新启动；不要结束其他人的进程。
@@ -254,6 +319,11 @@ node scripts/probe/run-iam-managed-models-probe.mjs
 - **登录提示“登录回调端口被占用”**：仅当把 `IAM_UAT_CALLBACK_PORT` 固定到已被占用的端口时出现；去掉该变量即回到系统分配。
 - **回调页返回 403 或 404**：Host 或路径与监听地址不一致，通常是手工改写地址或代理改写 `Host`；用脚本打印的入口重新发起，不要手工拼接回调 URL。
 - **未登录或尚未保存凭证时无法获取模型**：先完成模拟登录并保存网关凭证，这是预期门禁。只运行 `packages/forge-core-iam/scripts/mock-oidc.mjs` 不会提供本指南的测试存储，不能单独解除正式组合的门禁。
+- **升级后旧的本地定制消失**：内嵌 DSH 版本变化的首次启动会归档并重建 profile（`<DSH_HOME>/profiles/<profile>.bak-<时间戳>`），旧 profile 的 `link:` 依赖、bundle 增删与补丁覆盖不会迁入。从归档取回所需内容后，在新 profile 上按新配置形态重新应用，不要整份覆盖 `package.json` 或 `cordis.patch.yml`。
+- **首启停在 `FIRST_RUN_FAILED（安装器 IAM_DISCOVERY_FAILED）`**：安装器用交付包内清单的 Discovery 绑定做预检，不读取 profile 的用户补丁。确认 profile 已生成并写有 `already-installed` 的安装器结论后，按[已安装测试包的首启与升级](#已安装测试包的首启与升级)处理；不要误判为 mock IAM 未启动。
+- **`IAM_UNCONFIGURED`**：运行期 `heluo-iam` 补丁的 `config` 整段替换了原行。统一配置包必须保留 `configFrom: unified-file`，否则 `clientId`、`authMode` 等字段全部丢失；用 `--dump-config` 核对合并后的 `heluo-iam` 行。
+- **切换 public / confidential 后 `IAM_CLIENT_AUTH_CONTEXT_INVALID`**：旧授权属于另一种客户端认证上下文；在界面点「登录」重签即可。
+- **应用一启动就退出**：若当前 shell 导出了 `ELECTRON_RUN_AS_NODE=1`，Electron 会按 Node 模式运行并退出；用 `env -u ELECTRON_RUN_AS_NODE` 重启，并用 `pgrep -x heluo-forge-enterprise` 等确认主进程仍在。
 - **无法获取列表或对话失败**：确认网关地址以 `/v1` 结尾、服务正在监听、Key 和上游模型可用；未授权的 `/v1/models` 返回 401 只能证明服务可到达，不能证明 Key 正确。
 - **重新运行后需要重新填写**：脚本每次创建新的隔离目录，不自动复用以前的存储。停止宿主后原目录保留：凭据在脚本打印的 `dsh/credentials` 下以 SQLite 值级加密库 `credentials.sqlite` 保存，密钥在其兄弟目录 `dsh/credentials.keys` 的 `keyring.json`；两目录权限为 0700，属主为当前用户，跨宿主停止不会自动清除。确认不再需要后只删除本次运行打印的隔离目录（`rm -rf -- '<目录>'`），不要按通配删除其它目录；删除前确认没有其它进程仍在使用该目录。
 

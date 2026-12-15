@@ -15,6 +15,8 @@
  *   MOCK_GATEWAY_PORT 默认 5600
  *   MOCK_GATEWAY_PREFIX 默认 /v1，网关模型目录与对话的路径前缀
  *   MOCK_GATEWAY_MODELS 默认 mock-chat-1，逗号分隔的模型清单，首个为默认模型
+ *   MOCK_GATEWAY_URL  可选：用户提供的完整网关 base URL（绝对 http/https，不带凭据、查询、片段），
+ *                     设置后不启动内置 mock 网关；不能与 MOCK_GATEWAY_HOSTNAME/PORT/PREFIX 同时设置
  *   MOCK_CLIENT_ID    默认 heluo-local-uat
  *   MOCK_SUBJECT      默认 E1001
  *   MOCK_IAM_INTERACTIVE        设为 1 时显示合成登录及 MFA 表单
@@ -33,18 +35,21 @@ import { createServer } from 'node:http';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 
 const IAM_PORT = Number(process.env.MOCK_IAM_PORT ?? 5599);
-const GW_PORT = Number(process.env.MOCK_GATEWAY_PORT ?? 5600);
 const IAM_HOSTNAME = (process.env.MOCK_IAM_HOSTNAME ?? '127.0.0.1').toLowerCase();
-const GW_HOSTNAME = (process.env.MOCK_GATEWAY_HOSTNAME ?? '127.0.0.1').toLowerCase();
-const GW_PREFIX = process.env.MOCK_GATEWAY_PREFIX ?? '/v1';
 const GW_MODELS = [...new Set((process.env.MOCK_GATEWAY_MODELS ?? 'mock-chat-1').split(',').map(value => value.trim()).filter(Boolean))];
+const GW_MODELS_SET = Object.hasOwn(process.env, 'MOCK_GATEWAY_MODELS');
+const USER_GATEWAY_URL = process.env.MOCK_GATEWAY_URL;
+const HAS_USER_GATEWAY = USER_GATEWAY_URL !== undefined;
+let GW_PORT = 5600;
+let GW_HOSTNAME = '127.0.0.1';
+let GW_PREFIX = '/v1';
 const CLIENT_ID = process.env.MOCK_CLIENT_ID ?? 'heluo-local-uat';
 const SUBJECT = process.env.MOCK_SUBJECT ?? 'E1001';
 const INTERACTIVE = process.env.MOCK_IAM_INTERACTIVE === '1';
 const CLIENT_SECRET = process.env.MOCK_IAM_CLIENT_SECRET;
 const ACCESS_TTL_SECONDS = Number(process.env.MOCK_IAM_ACCESS_TTL_SECONDS ?? 3600);
-if (!Number.isInteger(IAM_PORT) || !Number.isInteger(GW_PORT) || IAM_PORT < 1 || GW_PORT < 1) {
-  throw new Error('MOCK_IAM_PORT / MOCK_GATEWAY_PORT 必须是 1-65535 的整数');
+if (!Number.isInteger(IAM_PORT) || IAM_PORT < 1 || IAM_PORT > 65535) {
+  throw new Error('MOCK_IAM_PORT 必须是 1-65535 的整数');
 }
 if (!Number.isInteger(ACCESS_TTL_SECONDS) || ACCESS_TTL_SECONDS < 1) {
   throw new Error('MOCK_IAM_ACCESS_TTL_SECONDS 必须是正整数');
@@ -56,15 +61,36 @@ function assertHostname(value, name, portName) {
   }
 }
 assertHostname(IAM_HOSTNAME, 'MOCK_IAM_HOSTNAME', 'MOCK_IAM_PORT');
-assertHostname(GW_HOSTNAME, 'MOCK_GATEWAY_HOSTNAME', 'MOCK_GATEWAY_PORT');
-if (!/^\/(?:[A-Za-z0-9._~-]+)(?:\/[A-Za-z0-9._~-]+)*$/u.test(GW_PREFIX)) {
-  throw new Error('MOCK_GATEWAY_PREFIX 必须是 / 开头的路径，例如 /v1 或 /gateway/v1');
-}
 if (GW_MODELS.length === 0 || GW_MODELS.some(id => !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(id))) {
   throw new Error('MOCK_GATEWAY_MODELS 必须是逗号分隔的模型 ID');
 }
 const ISSUER = `http://${IAM_HOSTNAME}:${IAM_PORT}`;
-const GATEWAY_BASE = `http://${GW_HOSTNAME}:${GW_PORT}${GW_PREFIX}`;
+let GATEWAY_BASE;
+if (HAS_USER_GATEWAY) {
+  for (const name of ['MOCK_GATEWAY_HOSTNAME', 'MOCK_GATEWAY_PORT', 'MOCK_GATEWAY_PREFIX']) {
+    if (Object.hasOwn(process.env, name)) throw new Error(`MOCK_GATEWAY_URL 不能与 ${name} 同时设置`);
+  }
+  let url;
+  try { url = new URL(USER_GATEWAY_URL); } catch { /* 下面统一报错 */ }
+  if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')
+      || url.username || url.password || url.search || url.hash) {
+    throw new Error('MOCK_GATEWAY_URL 必须是绝对 http/https 网关地址，不能带凭据、查询或片段');
+  }
+  url.pathname = url.pathname.replace(/\/+$/u, '');
+  GATEWAY_BASE = url.href.replace(/\/$/u, '');
+} else {
+  GW_PORT = Number(process.env.MOCK_GATEWAY_PORT ?? 5600);
+  GW_HOSTNAME = (process.env.MOCK_GATEWAY_HOSTNAME ?? '127.0.0.1').toLowerCase();
+  GW_PREFIX = process.env.MOCK_GATEWAY_PREFIX ?? '/v1';
+  if (!Number.isInteger(GW_PORT) || GW_PORT < 1 || GW_PORT > 65535) {
+    throw new Error('MOCK_GATEWAY_PORT 必须是 1-65535 的整数');
+  }
+  assertHostname(GW_HOSTNAME, 'MOCK_GATEWAY_HOSTNAME', 'MOCK_GATEWAY_PORT');
+  if (!/^\/(?:[A-Za-z0-9._~-]+)(?:\/[A-Za-z0-9._~-]+)*$/u.test(GW_PREFIX)) {
+    throw new Error('MOCK_GATEWAY_PREFIX 必须是 / 开头的路径，例如 /v1 或 /gateway/v1');
+  }
+  GATEWAY_BASE = `http://${GW_HOSTNAME}:${GW_PORT}${GW_PREFIX}`;
+}
 const WELL_KNOWN = '/.well-known/openid-configuration';
 const LOG_REQUESTS = process.env.MOCK_IAM_LOG === '1';
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
@@ -82,7 +108,7 @@ if (process.env.MOCK_IAM_PRINT_CONFIG === '1' || process.argv.includes('--print-
     'plugin.iam.allowInsecureHttp=true',
     `plugin.iam.managedModels.baseURL=${GATEWAY_BASE}`,
     'plugin.iam.defaultProvider=enterprise',
-    `plugin.iam.defaultModel=${GW_MODELS[0]}`,
+    ...(!HAS_USER_GATEWAY || GW_MODELS_SET ? [`plugin.iam.defaultModel=${GW_MODELS[0]}`] : []),
     '',
   ].join('\n'));
   process.exit(0);
@@ -379,5 +405,8 @@ const gateway = createServer(async (req, res) => {
 logRequests('iam', iam);
 logRequests('gw', gateway);
 iam.listen(IAM_PORT, '127.0.0.1', () => console.log(`mock IAM      ${ISSUER}`));
-gateway.listen(GW_PORT, '127.0.0.1', () => console.log(`mock gateway  ${GATEWAY_BASE}`));
-
+if (HAS_USER_GATEWAY) {
+  console.log(`user gateway  ${GATEWAY_BASE} (MOCK_GATEWAY_URL; built-in mock gateway not started)`);
+} else {
+  gateway.listen(GW_PORT, '127.0.0.1', () => console.log(`mock gateway  ${GATEWAY_BASE}`));
+}

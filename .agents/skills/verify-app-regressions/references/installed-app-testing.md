@@ -12,6 +12,7 @@
 ## IAM 验收路径
 
 - 源码或测试包联调复用仓库模拟服务，按真实的 Host 接口观察会话状态。 [凭据接入指南](../../../../packages/forge-core-iam/docs/credential-access.md) · [模拟验收指南](../../../../packages/forge-core-iam/docs/local-mock-testing.md)
+- macOS 已安装包的本地模拟 IAM 接线、用户网关与首启阻断按 [mock-iam-testing](../../mock-iam-testing/SKILL.md) 执行。
 - 模拟已打包制品的 Discovery 时，按[目标机模拟验收 SOP](../../../../packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)设置隔离网络、静态 `hosts`、合成身份并完成匿名探测与清理。记录映射前后的脱敏解析结果，Linux 可用 `getent hosts` 取证。
 - 真实企业 IAM 在目标网络用普通员工测试账号从工作台的「登录企业账号」发起，核对 `heluo-desktop` 会话就绪及重开后的状态。保留脱敏状态或错误码。
 
