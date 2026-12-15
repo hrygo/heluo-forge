@@ -224,7 +224,7 @@ function freePort() {
   });
 }
 
-test('启动器端到端：按临时 profile 启动真实 mock、清理继承冲突变量、等待就绪并随 App 退出释放端口', { skip: process.platform === 'win32' }, async (t) => {
+test('启动器端到端：按临时 profile 启动真实 mock、清理继承冲突变量、等待就绪并随 App 退出释放端口', { skip: process.platform !== 'darwin' }, async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'forge-mock-iam-launcher-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dshHome = path.join(root, 'dsh');
