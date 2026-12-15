@@ -4,9 +4,9 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档编号 | CORP-DSH-PLAN-044 |
+| 文档编号 | CORP-DSH-PLAN-046 |
 | 文档名称 | 发布配置单一 Secret 实施方案 |
-| 版本 | V0.8 |
+| 版本 | V0.9 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -18,7 +18,7 @@
 
 规范正文见 [CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（下称规范），本文记录裁定、受影响的路径、步骤、切换与验收。配置在包与终端上的载体不变，见[企业配置声明与读取机制](../architecture/enterprise-config.md)（下称机制文档）与[企业配置单一声明与统一载体实施方案](2026-12-10-enterprise-config-single-source.md)（CORP-DSH-PLAN-043）。
 
-并入同一任务分支的后续变更由[桌面扩展统一通道实施方案](2026-12-13-desktop-extensions-single-lane.md)（CORP-DSH-PLAN-045，[ADR-40](../architecture/platform-architecture.md#14-架构决策记录)）记录：研发套件与小原并入扩展登记表，仓库变量 `HELUO_WITH_ENGINEERING` 由文档的扩展列表里的一项 `engineering` 取代；员工包不再写 `install.desktopExtensions`，列出的扩展由员工包作业各构建一次、随包交付，终端的插件资产只有企业底座。§3 第二项裁定、§4「落点」、§5.3、§5.4、§6、§7.2 第 2 步、§8.2 至 §8.3 与 §9 里涉及研发套件开关、包内扩展声明与小原键的描述是当时的记录；管理员切换以 PLAN-045 §8.2 为准。
+并入同一任务分支的后续变更由[桌面扩展统一通道实施方案](2026-12-13-desktop-extensions-single-lane.md)（CORP-DSH-PLAN-047，[ADR-40](../architecture/platform-architecture.md#14-架构决策记录)）记录：研发套件与小原并入扩展登记表，仓库变量 `HELUO_WITH_ENGINEERING` 由文档的扩展列表里的一项 `engineering` 取代；员工包不再写 `install.desktopExtensions`，列出的扩展由员工包作业各构建一次、随包交付，终端的插件资产只有企业底座。§3 第二项裁定、§4「落点」、§5.3、§5.4、§6、§7.2 第 2 步、§8.2 至 §8.3 与 §9 里涉及研发套件开关、包内扩展声明与小原键的描述是当时的记录；管理员切换以 PLAN-047 §8.2 为准。
 
 发布配置文档的形状由 §12 与 §13 记录：2026-12-14 项目负责人确认文档按插件分组（[#966](https://github.com/hrygo/heluo-forge/issues/966)），同日又指示往上一级分成 `common` 与 `plugin` 两部分。§3 第一项裁定里的「每个键在文档里占一项」自此指每个键在所属部分的段里占一个路径。§4「暂存」、§5.1、§5.2、§5.3、§6、§8.2、§8.4、§9 与 §10 里以 `HELUO_` 键名描述文档的句子，是文档还平铺时的记录；现状以 §13 与规范 §4.3 为准，§12 记录的是分成两部分之前的那一步。§14 记录插件的段原样传递：小原的办公网在文档与插件配置里自此都叫 `office`，§12.3 与 §13.3 示意里的 `oa` 是那两步的写法。§17 至 §19 记录 2026-12-15 评审后的裁定：暂存文件读完即删（§17），键只以它在文档里的路径为名（§18），文档的形状由类型声明换成 JSON Schema（§19）。§1 至 §16 里以 `HELUO_` 键名指代键、环境来源或本机文件的句子，以及 `types`、`release-config.d.ts` 与逐键的 R7 扫描，都是那之前的记录；现状以 §17 至 §19 与规范为准。
 
@@ -335,7 +335,7 @@ Secret 的取值读不回：写入文档前，管理员要先从各自的来源�
 | `scripts/build-employee-package.mjs` | 读取入口把文档来源的报错换成路径；两条提示改用路径或中性的说法 |
 | `tests/env-contract.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/employee-skills-boundary.test.mjs` | 用例改用分组文档；新增形状、往返渲染、路径报错与平铺文档整体拒绝的断言 |
 | 规范、ADR-39 与 ADR-40、端到端方案、机制文档、网络区域机制、研发套件与小原的设计、小原 README、插件规范、工程约定、`AGENTS.md` §3、`deploy/README.md`、CHANGELOG 与制包技能 | 按 §12.3 改写现状描述；端到端方案与机制文档里自 #955 起过时的键数一并改正 |
-| PLAN-026、PLAN-045 | 各加一条 2026-12-14 的口径变化；PLAN-045 §8.2 的切换表按文档里的写法更新 |
+| PLAN-026、PLAN-047 | 各加一条 2026-12-14 的口径变化；PLAN-047 §8.2 的切换表按文档里的写法更新 |
 | 接入技能 `add-forge-plugin` 及其例子（[#958](https://github.com/hrygo/heluo-forge/pull/958)） | 在叠放的分支上随本次改动更新 |
 
 ### 12.5 验收
@@ -431,7 +431,7 @@ Secret 的取值读不回：写入文档前，管理员要先从各自的来源�
 | `scripts/env-contract.mjs` | `report` 按部分与段排列；`--json` 的结构化结果增加 `parts`，每个段带 `under`，schema 升为 `heluo-release-config-contract/3` |
 | `scripts/build-employee-package.mjs` | 一条提示改用新路径 |
 | `tests/env-contract.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/employee-skills-boundary.test.mjs` | 文档与断言改为两部分；新增放错的段、顶层的段与不是对象的部分的拒绝 |
-| 规范、ADR-39 与 ADR-40、PLAN-026 与 PLAN-045、端到端方案、机制文档、网络区域机制、研发套件与小原的设计、小原 README、插件规范、工程约定、`AGENTS.md` §3、`deploy/README.md`、CHANGELOG 与制包技能 | 路径加前缀，现状描述改为两部分 |
+| 规范、ADR-39 与 ADR-40、PLAN-026 与 PLAN-047、端到端方案、机制文档、网络区域机制、研发套件与小原的设计、小原 README、插件规范、工程约定、`AGENTS.md` §3、`deploy/README.md`、CHANGELOG 与制包技能 | 路径加前缀，现状描述改为两部分 |
 | 接入技能 `add-forge-plugin` 及其例子 | 在叠放的分支上随本次改动更新 |
 
 ### 13.5 验收
@@ -479,7 +479,7 @@ Secret 的取值读不回：写入文档前，管理员要先从各自的来源�
 
 ### 14.1 起因
 
-项目负责人提出：`plugin` 里的变量应支持 `dev` 与 `office` 两种配置，并问是否应拆成两个配置文件。Agent 的意见是不拆：网络在安装时才判定，一个员工包必须带两个网络的取值。同日先落了第一步（`11730118`）：按「参考小原来实现」，在声明里加 `networks`，把网络名映射到小原配置里环境的前缀。项目负责人看过小原这一段从文档到插件的交接后认为仍然太复杂，指示直接用这份 JSON 传递，并在两种命名里选定小原改叫 `office`。第一步的映射与自检随本步整体撤掉，没有与原样传递并存。
+项目负责人提出：`plugin` 里的变量应支持 `dev` 与 `office` 两种配置，并问是否应拆成两个配置文件。Agent 的意见是不拆：网络在安装时才判定，一个员工包必须带两个网络的取值。同日先落了第一步（`0d6d3c29`）：按「参考小原来实现」，在声明里加 `networks`，把网络名映射到小原配置里环境的前缀。项目负责人看过小原这一段从文档到插件的交接后认为仍然太复杂，指示直接用这份 JSON 传递，并在两种命名里选定小原改叫 `office`。第一步的映射与自检随本步整体撤掉，没有与原样传递并存。
 
 ### 14.2 裁定
 
@@ -676,7 +676,7 @@ Secret 的取值读不回：写入文档前，管理员要先从各自的来源�
 | `tests/iam-cli-registration.test.mjs` | 启动器超时的用例改用桌面 profile（`web` profile 已退役），保留 `main` 改名后的用例标题 |
 | 模块设计里的命令与路径 | 保留 `main` 对本机 Web 版的表述，并入本分支的密钥交付入口与文档形状 |
 
-合并带来的两处整理放在重放之后的收尾提交里：CHANGELOG 的 `Unreleased` 合并后有两个 `### Removed` 分类，并为一节；本文 §13.4 的一行把两条决策都写成了 ADR-40，改回 ADR-39 与 ADR-40。提交号随重放变化，PLAN-045 与本文 §14.1 引用的提交号已换成新的。
+合并带来的两处整理放在重放之后的收尾提交里：CHANGELOG 的 `Unreleased` 合并后有两个 `### Removed` 分类，并为一节；本文 §13.4 的一行把两条决策都写成了 ADR-40，改回 ADR-39 与 ADR-40。提交号随重放变化，PLAN-047 与本文 §14.1 引用的提交号已换成新的。
 
 ### 16.2 文档版本
 
@@ -806,7 +806,7 @@ PR #954 更新基线后，自动评审给出「请求修改」。必改三项：
 - 文档、`HELUO_RELEASE_CONFIG` 变量与本机文件三个来源给出同一份配置；每个 IAM 与 Gitee 键的样本值到达它的字段，拒绝的取值在三个来源下报同一路径，不回显取值。
 - 本机文件里写成环境变量样子的键报 `CONFIG_INVALID`，未声明的路径报 `CONFIG_UNKNOWN_KEY`；声明里的每个键除构建自己的许可与伴随包 npm 源外都是文件键，由用例逐个核对。
 - 带小原键的本机文件与文档出同一个包：同样的清单行、统一配置文件与交付的令牌。
-- 修复前（`674f85a7` 的隔离副本），同一份带小原键的本机文件被制包器以「`HELUO_XIAOYUAN_BOT_NAME` is not written by this build step」拒绝，只有 IAM 键的文件通过。
+- 修复前（`8777d5d3` 的隔离副本），同一份带小原键的本机文件被制包器以「`HELUO_XIAOYUAN_BOT_NAME` is not written by this build step」拒绝，只有 IAM 键的文件通过。
 - 声明自检拒绝每一种畸形并点名：不是路径的键、密钥不在 `secrets` 之下、密钥占着字段或写着引用名、两个密钥的引用相撞、一个路径同时是取值和分组、段名重复、命名空间没有写明部分。
 - `check:repo` 对读取 `HELUO_RELEASE_CONFIG` 的运行时源码报出文件；形近的名字与各插件的运行时变量不报；真实的运行时源码没有被报出的。
 
@@ -816,15 +816,15 @@ PR #954 更新基线后，自动评审给出「请求修改」。必改三项：
 |---|---|
 | 导入受影响模块的 20 个用例文件逐个运行 | 全部通过：制包 49、契约 25、仓库守卫 25、站点包 44、独立制包 52 与边界 24、交付 31、桌面壳契约 11、技能边界 4、技能管理器包 4 等 |
 | `node --test tests/release-public.test.mjs` | 23 通过 |
-| `pnpm check`（提交 `de153edb` 的工作树） | 通过：静态检查全部通过；单元测试 7844 个，7800 通过，0 失败，44 个按环境跳过，约 105 秒 |
-| 隔离副本（`git worktree`，`674f85a7`）运行带小原键的本机文件 | 复现原缺陷：`PrivateBundleError CONFIG_INVALID`，第一条是 `HELUO_XIAOYUAN_BOT_NAME is not written by this build step` |
+| `pnpm check`（提交 `fa55478c` 的工作树） | 通过：静态检查全部通过；单元测试 7844 个，7800 通过，0 失败，44 个按环境跳过，约 105 秒 |
+| 隔离副本（`git worktree`，`8777d5d3`）运行带小原键的本机文件 | 复现原缺陷：`PrivateBundleError CONFIG_INVALID`，第一条是 `HELUO_XIAOYUAN_BOT_NAME is not written by this build step` |
 
 ### 18.7 风险与回退
 
 - 环境里仍有 19 个逐键保存的旧 Secret，已不被读取；首次用文档出包成功后删除（§8.3）。
 - 已有的演练文件与技能管理器独立制包的专用配置文件须改写成路径写法，报错提示写法；这些文件不在 CI 上。
 - 本地演练两个入口的去留未经项目负责人确认（§17.2）。
-- 回退：还原提交 `de153edb`，须连同 §19 的 `7433d7be` 一起还原，两个提交改了同一批文件（`env-contract.mjs`、`release-config.mjs`、声明与契约用例）。
+- 回退：还原提交 `fa55478c`，须连同 §19 的 `3f82e280` 一起还原，两个提交改了同一批文件（`env-contract.mjs`、`release-config.mjs`、声明与契约用例）。
 
 ## 19. 文档形状改为 JSON Schema
 
@@ -875,11 +875,43 @@ PR #954 更新基线后，自动评审给出「请求修改」。必改三项：
 |---|---|
 | `node --test tests/env-contract.test.mjs` | 25 通过 |
 | 导入受影响模块的 20 个用例文件逐个运行 | 全部通过 |
-| `pnpm check`（提交 `7433d7be` 与随后的文档改动的工作树） | 通过：静态检查全部通过；单元测试 7844 个，7800 通过，0 失败，44 个按环境跳过，约 117 秒 |
+| `pnpm check`（提交 `3f82e280` 与随后的文档改动的工作树） | 通过：静态检查全部通过；单元测试 7844 个，7800 通过，0 失败，44 个按环境跳过，约 117 秒 |
 
 ### 19.7 风险与回退
 
 - 没有与真实的编辑器核对。用例里的判定器只实现生成器用到的关键字，证明的是 schema 自身的一致与封闭，不是某一款编辑器的表现。管理员录入前应在自己的编辑器里用骨架试一次。
 - 2020-12 方言：只支持 draft-07 的工具不认 `$defs`。VS Code 与 JetBrains 的当前版本支持，未实测。
 - `$schema` 指向哪里由管理员定。仓库不公开时编辑器取不到远端的 schema，规范写的是把 schema 写到文档旁边、填相对路径；这一取法是 Agent 的判断，未经项目负责人确认。
-- 回退：还原提交 `7433d7be`，恢复类型声明与 `types`。
+- 回退：还原提交 `3f82e280`，恢复类型声明与 `types`。
+
+## 20. 第二次更新基线与计划改号
+
+### 20.1 起因
+
+§16 更新基线之后，`main` 又合入 8 个提交（`62c724d4` 至 `9029a6f1`）。其中 #869 登记了 CORP-DSH-PLAN-044，是[策略插件敏感目录与系统高危目录保护方案](2026-12-10-policy-sensitive-and-system-paths.md)，与本文在分支上用的编号相同，`check:docs` 报 `duplicate ID CORP-DSH-PLAN-044`。分支同时与 `main` 冲突，冲突的头上必需检查不运行。
+
+### 20.2 做法
+
+本地重放到 `main` 的 `9029a6f1`，不用网页更新基线，提交由钩子重签。冲突只在双方都改过的三个文件里，逐个按规则解；每解完一处，先确认工作树里没有冲突标记，再暂存并继续：
+
+| 文件 | 冲突 | 解法 |
+|---|---|---|
+| `AGENTS.md` | 首部的版本号与日期 | 取较高的版本；版本相同时取较晚的日期 |
+| `CHANGELOG.md` | `Unreleased` 的摘要段与分类条目 | 摘要段保留 `main` 新增的一句，再接本分支的句子；条目两边都留 |
+| `docs/design/plugins/forge-engineering.md` | 版本与日期两行 | 取较高的版本 V1.6.0 与较晚的日期 2026-12-14 |
+
+`packages/forge-core-iam/docs/local-mock-testing.md` 双方改的不是同一处，自动合并。重放后相对 `main` 的增删行，与重放前相对旧基线的增删行逐行对照，只在这四个文件上不同，不同的就是上表的解法与自动合并的结果。
+
+### 20.3 计划改号
+
+本文改为 CORP-DSH-PLAN-046，[桌面扩展统一通道实施方案](2026-12-13-desktop-extensions-single-lane.md)改为 CORP-DSH-PLAN-047。045、046、047 没有被 `main` 或在途 PR 占用；已合并的 CORP-DSH-PLAN-044 不动。引用两个编号的七个文件一并改：机制文档、平台架构里 ADR-39 与 ADR-40 两行、PLAN-026、PLAN-042、PLAN-043 与两份计划自身。编号从未进入 `main`，改号不进 CHANGELOG。两份计划各自的版本号递增一次，其余五份文档的改动并入本分支已经递增过的版本。
+
+### 20.4 验收
+
+| 命令 | 结果 |
+|---|---|
+| `git merge-base origin/main HEAD` | 等于 `origin/main` |
+| `git log --merges --oneline origin/main..HEAD` | 空 |
+| `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD` | 重放的 19 个提交与改号的提交验签通过 |
+| 重放前后增删行对照 | 只在 §20.2 列出的四个文件上不同 |
+| `pnpm check` | 通过：静态检查全部通过；单元测试 7846 个，7802 通过，0 失败，44 个按环境跳过，约 102 秒 |

@@ -4,9 +4,9 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档编号 | CORP-DSH-PLAN-045 |
+| 文档编号 | CORP-DSH-PLAN-047 |
 | 文档名称 | 桌面扩展统一通道实施方案 |
-| 版本 | V0.5 |
+| 版本 | V0.6 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -16,11 +16,13 @@
 | 最后更新 | 2026-12-15 |
 | 门禁 | 合入前：草稿 PR 的必需检查通过。首次出包前：管理员在发布配置文档里写出要随包的扩展。首次出包后：核对员工包清单的扩展行、草稿上的插件 tgz 与四个桌面回执。目标机：带全部扩展的安装与升级 |
 
-规范正文见 [CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（下称规范）、[企业配置声明与读取机制](../architecture/enterprise-config.md)（下称机制文档）与[企业配置端到端方案](../architecture/enterprise-config-end-to-end.md)，本文记录裁定、做法、步骤、切换与验收。取值入口与暂存步骤见[发布配置单一 Secret 实施方案](2026-12-13-release-config-single-secret.md)（CORP-DSH-PLAN-044，下称 PLAN-044），本文沿用，不重复。
+规范正文见 [CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（下称规范）、[企业配置声明与读取机制](../architecture/enterprise-config.md)（下称机制文档）与[企业配置端到端方案](../architecture/enterprise-config-end-to-end.md)，本文记录裁定、做法、步骤、切换与验收。取值入口与暂存步骤见[发布配置单一 Secret 实施方案](2026-12-13-release-config-single-secret.md)（CORP-DSH-PLAN-046，下称 PLAN-046），本文沿用，不重复。
 
-> 口径变化（2026-12-14）：发布配置文档改为分 `common` 与 `plugin` 两部分、每个命名空间一段，由项目负责人确认（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。本文各节写出的键名（`HELUO_DESKTOP_EXTENSIONS`、`HELUO_DESKTOP_EXTENSION_<角色>_ZONES`、`HELUO_PUBLIC_LICENSE`、`HELUO_COMPANION_NPM_REGISTRY`）是环境变量与本机 `KEY=VALUE` 文件里的名字；在发布配置文档里，它们是 `common.build` 段的 `desktopExtensions`、`extensionZones.<角色>`、`publicLicense` 与 `companionNpmRegistry`，报错与步骤摘要也按这些路径点名。§8.2 已按文档里的写法更新，其余各节保留 2026-12-13 的记录；做法与验收见 [PLAN-044 §12](2026-12-13-release-config-single-secret.md#12-文档按插件分组) 与 [§13](2026-12-13-release-config-single-secret.md#13-文档分-common-与-plugin-两部分)。
+> 口径变化（2026-12-14）：发布配置文档改为分 `common` 与 `plugin` 两部分、每个命名空间一段，由项目负责人确认（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。本文各节写出的键名（`HELUO_DESKTOP_EXTENSIONS`、`HELUO_DESKTOP_EXTENSION_<角色>_ZONES`、`HELUO_PUBLIC_LICENSE`、`HELUO_COMPANION_NPM_REGISTRY`）是环境变量与本机 `KEY=VALUE` 文件里的名字；在发布配置文档里，它们是 `common.build` 段的 `desktopExtensions`、`extensionZones.<角色>`、`publicLicense` 与 `companionNpmRegistry`，报错与步骤摘要也按这些路径点名。§8.2 已按文档里的写法更新，其余各节保留 2026-12-13 的记录；做法与验收见 [PLAN-046 §12](2026-12-13-release-config-single-secret.md#12-文档按插件分组) 与 [§13](2026-12-13-release-config-single-secret.md#13-文档分-common-与-plugin-两部分)。
 
-> 口径变化（2026-12-15）：发布配置键只以它在文档里的路径为名，本文各节写出的 `HELUO_*` 键名不再存在，本地演练的本机文件也用同样的路径；§8.2 已按文档里的写法给出，其余各节保留当时的记录。做法与验收见 [PLAN-044 §18](2026-12-13-release-config-single-secret.md#18-键只以文档路径为名)。
+> 口径变化（2026-12-15）：发布配置键只以它在文档里的路径为名，本文各节写出的 `HELUO_*` 键名不再存在，本地演练的本机文件也用同样的路径；§8.2 已按文档里的写法给出，其余各节保留当时的记录。做法与验收见 [PLAN-046 §18](2026-12-13-release-config-single-secret.md#18-键只以文档路径为名)。
+
+> 编号变化（2026-12-15）：本文的文档编号由 CORP-DSH-PLAN-045 改为 CORP-DSH-PLAN-047，发布配置单一 Secret 实施方案同时由 CORP-DSH-PLAN-044 改为 CORP-DSH-PLAN-046。起因与做法见 [PLAN-046 §20](2026-12-13-release-config-single-secret.md#20-第二次更新基线与计划改号)。
 
 > 编制依据：2026-12-13 在任务分支 `feat/release-config-single-json-secret`（基于 `main` 的 `f5748c8b`）上的实现与核验，核验对象是声明、出包、桌面暂存、终端资产导出、草稿上传与终检、站点包、插件 CLI 与员工安装器。§3 的四项裁定由项目负责人于 2026-12-13 作出（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](../architecture/platform-architecture.md#14-架构决策记录)）。发布工作流未实跑，发布配置文档的真实取值未读取；目标机未验证。
 >
@@ -58,7 +60,7 @@
 | G-C | 员工包清单可以有小原的行，但终端资产导出与草稿核对只认企业底座和研发套件两种行，站点包对带小原私有配置的包一律拒绝 | 带小原的员工包让 `plugin` 作业报 `PACKAGE_UNEXPECTED`、`site` 作业报 `PRIVATE_XIAOYUAN_CONFIG_EMBEDDED`，草稿终检随之拒绝，统一构建走不完。这一项是离线复现的结论，未在真实的 tag 构建上确认 |
 | G-D | 列表没有列出某个登记了的扩展时没有提示；小原的令牌可以留空，留给管理员在各终端用 `heluo-forge credential set` 预置 | 可能出现装着插件却没有令牌；手工预置只有离线用例，没有交付流程用过它 |
 
-G-C 在同一条任务分支上先行修复（提交 `846f6492`）：终端资产导出与草稿核对认下清单里的任一扩展行，站点包改按内嵌密钥的同一个开关判断。其余三项由本文的步骤 1 至 3 关闭。
+G-C 在同一条任务分支上先行修复（提交 `cc7a42d0`）：终端资产导出与草稿核对认下清单里的任一扩展行，站点包改按内嵌密钥的同一个开关判断。其余三项由本文的步骤 1 至 3 关闭。
 
 ## 3. 裁定记录
 
@@ -107,7 +109,7 @@ G-C 在同一条任务分支上先行修复（提交 `846f6492`）：终端资�
 
 ### 5.2 文档里的键
 
-`build` 命名空间有五个键：`HELUO_PUBLIC_LICENSE`（必填）、`HELUO_DESKTOP_EXTENSIONS`、两个区域键与 `HELUO_COMPANION_NPM_REGISTRY`。声明共 54 个键，文档可携带 48 个，比 [PLAN-044 §3](2026-12-13-release-config-single-secret.md) 记录的少一个：删除的是 `HELUO_WITH_ENGINEERING`，此外没有增减键。
+`build` 命名空间有五个键：`HELUO_PUBLIC_LICENSE`（必填）、`HELUO_DESKTOP_EXTENSIONS`、两个区域键与 `HELUO_COMPANION_NPM_REGISTRY`。声明共 54 个键，文档可携带 48 个，比 [PLAN-046 §3](2026-12-13-release-config-single-secret.md) 记录的少一个：删除的是 `HELUO_WITH_ENGINEERING`，此外没有增减键。
 
 读取列表的规则：
 
@@ -183,7 +185,7 @@ G-C 在同一条任务分支上先行修复（提交 `846f6492`）：终端资�
 
 ### 8.2 步骤 4：管理员切换
 
-这一步在仓库外的文档副本与 GitHub 上操作，仓库里没有对应的改动。[PLAN-044 §7.2](2026-12-13-release-config-single-secret.md) 的七步照做，其中与扩展有关的取值如下：
+这一步在仓库外的文档副本与 GitHub 上操作，仓库里没有对应的改动。[PLAN-046 §7.2](2026-12-13-release-config-single-secret.md) 的七步照做，其中与扩展有关的取值如下：
 
 | 要随包的扩展 | `common.build.desktopExtensions` | 另外要写的路径 |
 |---|---|---|
@@ -192,7 +194,7 @@ G-C 在同一条任务分支上先行修复（提交 `846f6492`）：终端资�
 | 在上面的基础上再带小原 | 加上 `xiaoyuan` | 小原的九个键必须齐全，包括两个令牌 |
 | 再带专家智能体，且只在办公网运行 | 加上 `experts` | `common.build.extensionZones.experts` 写 `office` |
 
-文档里不写 `HELUO_WITH_ENGINEERING`。[PLAN-044 §8.2](2026-12-13-release-config-single-secret.md) 曾把它列为要照原值写入的键，按那一节准备过文档副本的，删去这一项，把它的现行取值换成列表里的 `engineering`。
+文档里不写 `HELUO_WITH_ENGINEERING`。[PLAN-046 §8.2](2026-12-13-release-config-single-secret.md) 曾把它列为要照原值写入的键，按那一节准备过文档副本的，删去这一项，把它的现行取值换成列表里的 `engineering`。
 
 出包后核对三处：员工包作业步骤摘要 `Release configuration` 列出的路径与文档一致；员工包清单的 `packages` 有列出的每一个扩展各一行；草稿上的插件 tgz 只有 `heluo-forge-enterprise-bundle-<版本>.tgz` 一个。
 
@@ -227,7 +229,7 @@ G-C 在同一条任务分支上先行修复（提交 `846f6492`）：终端资�
 尚未满足、只能在真实环境判定的：
 
 - 一次 tag 草稿构建：步骤摘要列出的键与文档一致，清单的扩展行与草稿资产如 §8.2。
-- Windows 目标机上带全部扩展的安装与升级；其余平台沿用 PLAN-044 的未验项。
+- Windows 目标机上带全部扩展的安装与升级；其余平台沿用 PLAN-046 的未验项。
 - 目标机上的首启把小原的两个令牌写入凭据库，连接可用。PLAN-043 的目标机待验项不变。
 
 ## 10. 风险与未核实项
@@ -236,10 +238,10 @@ G-C 在同一条任务分支上先行修复（提交 `846f6492`）：终端资�
 |---|---|---|
 | 内部入口不鉴别调用方 | 本机用户本来就能读写自己的凭据库，`--deliver-secret` 不构成新的边界，也不放宽既有的边界 | 不在用法里列出；是否保留 `client-secret set\|replace` 另行裁定 |
 | 管理员漏写 `engineering` | 新包不带研发套件；已装套件的员工升级时首启停止 | §8.3 的失败是响亮的；§8.2 给出要重现当前结果时应写的列表 |
-| 遮盖的副作用 | 暂存步骤为每个不短于 8 个字符的取值登记遮盖。列表只写一个角色且角色名不短于 8 个字符时（`engineering`、`skills-manager`），这个词在其后的作业日志里显示为 `***`，例如目录名 `engineering-plugin` | 只影响日志的可读性，不影响产物；沿用 PLAN-044 的遮盖规则，未改 |
+| 遮盖的副作用 | 暂存步骤为每个不短于 8 个字符的取值登记遮盖。列表只写一个角色且角色名不短于 8 个字符时（`engineering`、`skills-manager`），这个词在其后的作业日志里显示为 `***`，例如目录名 `engineering-plugin` | 只影响日志的可读性，不影响产物；沿用 PLAN-046 的遮盖规则，未改 |
 | 独立插件形态 | 终端的插件资产收窄为企业底座，只装插件的终端不再从草稿取研发套件 | 是裁定的直接结果；独立插件形态的去留见 #826、#901 |
-| 暂存文件 | 文档在作业期间是一个 `0600` 文件 | 与 PLAN-044 §10 相同，待项目负责人确认 |
-| 存量 Variable 与 Secret | `HELUO_WITH_ENGINEERING` 等旧条目留在仓库与环境里，不再被读取 | 首次用文档出包成功后按 PLAN-044 §8.3 删除 |
+| 暂存文件 | 文档在作业期间是一个 `0600` 文件 | 已裁定，与 PLAN-046 §10 相同：保留 `0600` 文件，构建读完即删，作业末尾无论成败都清理（2026-12-15，PLAN-046 §17） |
+| 存量 Variable 与 Secret | `HELUO_WITH_ENGINEERING` 等旧条目留在仓库与环境里，不再被读取 | 首次用文档出包成功后按 PLAN-046 §8.3 删除 |
 
 ## 11. 证据
 
@@ -262,6 +264,6 @@ G-C 在同一条任务分支上先行修复（提交 `846f6492`）：终端资�
 
 验证中发现并修正的一处缺陷：同一工作区连续三次 `pnpm check` 中有一次失败，`tests/iam-cli-registration.test.mjs` 的一条用例停在命令行登记核对启动器 `--version` 的 5000 毫秒超时上，报 `IAM_CLI_TARGET_INCOMPATIBLE`。启动器在用例里只是一个打印版本号的脚本，停顿的根因没有查到。核对的超时从 5 秒放宽到 15 秒，与同模块其他子进程调用一致，并补了一条回归用例：启动器 6 秒后才回答版本，仍被接受；该用例在未修的超时下以同一个错误码失败。
 
-新旧 CLI 的对照在同一台开发机上完成：改动前的 CLI（`846f6492`）接受 `credential set`，退出 0，凭据库文件被创建；改动后的 CLI 对同一命令行退出 64，用法里没有这个命令，凭据库没有被创建。对照用的是隔离目录与合成值。
+新旧 CLI 的对照在同一台开发机上完成：改动前的 CLI（`cc7a42d0`）接受 `credential set`，退出 0，凭据库文件被创建；改动后的 CLI 对同一命令行退出 64，用法里没有这个命令，凭据库没有被创建。对照用的是隔离目录与合成值。
 
 回退：整步回退。旧提交读 `HELUO_WITH_ENGINEERING` 并认 `credential set`；回退到旧提交并沿用旧的逐键 Secret 时，旧流程照常工作。
