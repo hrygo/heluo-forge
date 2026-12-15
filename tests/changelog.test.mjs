@@ -24,6 +24,7 @@ import {
   releaseBodySha256,
   releaseNoteForTag,
 } from '../scripts/lib/changelog.mjs';
+import { inferIssueIdFromBranch, listChangedFiles } from '../scripts/changelog.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXAMPLE_REPO = ['https:', '', 'github.com', 'corp-example', 'heluo-forge'].join('/');
@@ -242,6 +243,8 @@ test('parseFragmentFilename and formatFragmentFilename enforce naming and catego
   });
   assert.equal(parseFragmentFilename('1008.unknown.md'), null);
   assert.equal(parseFragmentFilename('Uppercase.added.md'), null);
+  assert.equal(parseFragmentFilename('1008-.fixed.md'), null);
+  assert.equal(parseFragmentFilename('1008--probe.fixed.md'), null);
 
   assert.equal(
     formatFragmentFilename({ id: '1008', slug: 'network-zone-probe', type: 'fixed' }),
@@ -253,25 +256,55 @@ test('parseFragmentFilename and formatFragmentFilename enforce naming and catego
     (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_ID_INVALID',
   );
   assert.throws(
+    () => formatFragmentFilename({ id: '1008', slug: 'bad--slug', type: 'fixed' }),
+    (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_SLUG_INVALID',
+  );
+  assert.throws(
     () => formatFragmentFilename({ id: '1008', type: 'misc' }),
     (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_TYPE_INVALID',
   );
 });
 
-test('normalizeFragmentBody normalizes bullets and rejects headings or conflict markers', () => {
+test('normalizeFragmentBody normalizes bullets and rejects headings, trailing whitespace, empty bullets, indentation bypasses, or conflict markers', () => {
   assert.equal(normalizeFragmentBody('修复探测误判（#1008）。'), '- 修复探测误判（#1008）。');
   assert.equal(normalizeFragmentBody('- 已带列表项（#1008）。'), '- 已带列表项（#1008）。');
+  assert.equal(normalizeFragmentBody('\n- 允许首尾空行（#1008）。\n'), '- 允许首尾空行（#1008）。');
+  assert.equal(normalizeFragmentBody('- 第一行（#1008）。\n  补充迁移说明。'), '- 第一行（#1008）。\n  补充迁移说明。');
   assert.throws(
     () => normalizeFragmentBody('   '),
     (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_EMPTY',
+  );
+  assert.throws(
+    () => normalizeFragmentBody('- 末行带尾随空格（#1008）。  \n'),
+    (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_WHITESPACE',
+  );
+  assert.throws(
+    () => normalizeFragmentBody('-\n'),
+    (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_EMPTY_BULLET',
+  );
+  assert.throws(
+    () => normalizeFragmentBody('  -\n'),
+    (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_EMPTY_BULLET',
   );
   assert.throws(
     () => normalizeFragmentBody('### Added\n- bad'),
     (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_HEADING',
   );
   assert.throws(
+    () => normalizeFragmentBody('  ### Added\n- bad'),
+    (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_HEADING',
+  );
+  assert.throws(
     () => normalizeFragmentBody('<<<<<<< HEAD\n- conflict'),
     (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_CONFLICT_MARKER',
+  );
+  assert.throws(
+    () => normalizeFragmentBody('  <<<<<<< HEAD\n- conflict'),
+    (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_CONFLICT_MARKER',
+  );
+  assert.throws(
+    () => normalizeFragmentBody('  首行缩进散文（#1008）。'),
+    (error) => error instanceof ChangelogError && error.code === 'FRAGMENT_INDENT',
   );
 });
 
@@ -333,12 +366,12 @@ test('checkPrChangelogPolicy blocks direct CHANGELOG.md edits except on release 
   );
 });
 
-test('promoteUnreleased merges fragments with empty or non-empty Unreleased and CLI add/check/release works end-to-end', (t) => {
+test('promoteUnreleased merges fragments with empty or non-empty Unreleased and rejects blank summary', () => {
   const emptyUnreleased = SAMPLE_CHANGELOG.replace(
     '## [Unreleased]\n\nUsers can follow release-facing changes through one linked source before the next stable release.\n\n### Added\n\n- Add changelog linkage for release notes.\n',
     '## [Unreleased]\n',
   );
-  const promoted = promoteUnreleased(emptyUnreleased, {
+  const promotedEmpty = promoteUnreleased(emptyUnreleased, {
     tag: 'v0.2.8',
     date: '2026-12-15',
     repoUrl: EXAMPLE_REPO,
@@ -348,11 +381,52 @@ test('promoteUnreleased merges fragments with empty or non-empty Unreleased and 
       { filename: '0997.added.md', category: 'Added', body: '- 新增桌面扩展通道（#997）。' },
     ],
   });
-  assert.match(promoted, /## \[0\.2\.8\] - 2026-12-15/);
-  assert.match(promoted, /### Added\n\n- 新增桌面扩展通道（#997）。/);
-  assert.match(promoted, /### Fixed\n\n- 修复区域探测（#1008）。/);
-  assert.equal(validateChangelog(promoted).ok, true);
+  assert.match(promotedEmpty, /## \[0\.2\.8\] - 2026-12-15/);
+  assert.match(promotedEmpty, /### Added\n\n- 新增桌面扩展通道（#997）。/);
+  assert.match(promotedEmpty, /### Fixed\n\n- 修复区域探测（#1008）。/);
+  assert.equal(validateChangelog(promotedEmpty).ok, true);
 
+  const promotedMerged = promoteUnreleased(SAMPLE_CHANGELOG, {
+    tag: 'v0.2.8',
+    date: '2026-12-15',
+    repoUrl: EXAMPLE_REPO,
+    fragments: [
+      { filename: '0997.added.md', category: 'Added', body: '- 新增桌面扩展通道（#997）。' },
+      { filename: '1008.fixed.md', category: 'Fixed', body: '- 修复区域探测（#1008）。' },
+    ],
+  });
+  assert.match(promotedMerged, /Users can follow release-facing changes through one linked source/);
+  assert.match(promotedMerged, /### Added\n\n- Add changelog linkage for release notes\.\n- 新增桌面扩展通道（#997）。/);
+  assert.match(promotedMerged, /### Fixed\n\n- 修复区域探测（#1008）。/);
+  assert.equal(validateChangelog(promotedMerged).ok, true);
+
+  assert.throws(
+    () => promoteUnreleased(SAMPLE_CHANGELOG, {
+      tag: 'v0.2.8',
+      date: '2026-12-15',
+      repoUrl: EXAMPLE_REPO,
+      summary: '   ',
+    }),
+    (error) => error instanceof ChangelogError && error.code === 'SUMMARY_EMPTY',
+  );
+
+  assert.throws(
+    () => promoteUnreleased(emptyUnreleased, {
+      tag: 'v0.2.8',
+      date: '2026-12-15',
+      repoUrl: EXAMPLE_REPO,
+      summary: '仅有摘要但没有任何分类变更条目时仍应被空发布拦截。',
+      fragments: [],
+    }),
+    (error) => error instanceof ChangelogError && error.code === 'UNRELEASED_EMPTY',
+  );
+});
+
+test('CLI add/check/release/check-pr workflows enforce fragment rules end-to-end', (t) => {
+  const emptyUnreleased = SAMPLE_CHANGELOG.replace(
+    '## [Unreleased]\n\nUsers can follow release-facing changes through one linked source before the next stable release.\n\n### Added\n\n- Add changelog linkage for release notes.\n',
+    '## [Unreleased]\n',
+  );
   const tmpDir = fs.mkdtempSync(path.join(REPO_ROOT, '.tmp-changelog-fragments-'));
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   const changelogFile = path.join(tmpDir, 'CHANGELOG.md');
@@ -368,7 +442,41 @@ test('promoteUnreleased merges fragments with empty or non-empty Unreleased and 
     '--fragments-dir', fragmentsDir,
   ], { cwd: REPO_ROOT, encoding: 'utf8' });
   assert.equal(addRes.status, 0, addRes.stderr);
-  assert.ok(fs.existsSync(path.join(fragmentsDir, '1008-network-probe.fixed.md')));
+  const fragmentPath = path.join(fragmentsDir, '1008-network-probe.fixed.md');
+  assert.ok(fs.existsSync(fragmentPath));
+
+  const dupAddRes = spawnSync('node', [
+    'scripts/changelog.mjs', 'add',
+    '--id', '1008', '--slug', 'network-probe', '--type', 'fixed',
+    '--text', '重复碎片（#1008）。',
+    '--fragments-dir', fragmentsDir,
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(dupAddRes.status, 1);
+  assert.match(dupAddRes.stderr, /FRAGMENT_EXISTS/);
+
+  const nestedDir = path.join(fragmentsDir, 'nested');
+  fs.mkdirSync(nestedDir);
+  const subdirCheckRes = spawnSync('node', [
+    'scripts/changelog.mjs', 'check',
+    '--file', changelogFile,
+    '--fragments-dir', fragmentsDir,
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(subdirCheckRes.status, 1);
+  assert.match(subdirCheckRes.stderr, /subdirectories or special entries are not allowed/);
+  fs.rmSync(nestedDir, { recursive: true, force: true });
+
+  const badFragPath = path.join(fragmentsDir, 'invalid-name.md');
+  fs.writeFileSync(badFragPath, '- invalid\n');
+  const invalidReleaseRes = spawnSync('node', [
+    'scripts/changelog.mjs', 'release',
+    '--tag', 'v0.2.8', '--date', '2026-12-15',
+    '--summary', '测试非法碎片拦截。',
+    '--file', changelogFile,
+    '--fragments-dir', fragmentsDir,
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(invalidReleaseRes.status, 1);
+  assert.match(invalidReleaseRes.stderr, /FRAGMENTS_INVALID/);
+  fs.unlinkSync(badFragPath);
 
   const checkRes = spawnSync('node', [
     'scripts/changelog.mjs', 'check',
@@ -378,6 +486,19 @@ test('promoteUnreleased merges fragments with empty or non-empty Unreleased and 
   assert.equal(checkRes.status, 0, checkRes.stderr);
   assert.match(checkRes.stdout, /1 fragment\(s\)/);
 
+  const dryRunRes = spawnSync('node', [
+    'scripts/changelog.mjs', 'release',
+    '--tag', 'v0.2.8', '--date', '2026-12-15',
+    '--summary', '本版修复网络区域探测问题并保持发布链路与文档校验一致。',
+    '--file', changelogFile,
+    '--fragments-dir', fragmentsDir,
+    '--dry-run',
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(dryRunRes.status, 0, dryRunRes.stderr);
+  assert.match(dryRunRes.stdout, /## \[0\.2\.8\] - 2026-12-15/);
+  assert.equal(fs.readFileSync(changelogFile, 'utf8'), emptyUnreleased);
+  assert.equal(fs.existsSync(fragmentPath), true);
+
   const releaseRes = spawnSync('node', [
     'scripts/changelog.mjs', 'release',
     '--tag', 'v0.2.8', '--date', '2026-12-15',
@@ -386,7 +507,7 @@ test('promoteUnreleased merges fragments with empty or non-empty Unreleased and 
     '--fragments-dir', fragmentsDir,
   ], { cwd: REPO_ROOT, encoding: 'utf8' });
   assert.equal(releaseRes.status, 0, releaseRes.stderr);
-  assert.equal(fs.existsSync(path.join(fragmentsDir, '1008-network-probe.fixed.md')), false);
+  assert.equal(fs.existsSync(fragmentPath), false);
   assert.equal(fs.existsSync(path.join(fragmentsDir, 'README.md')), true);
 
   const extractRes = spawnSync('node', [
@@ -396,4 +517,55 @@ test('promoteUnreleased merges fragments with empty or non-empty Unreleased and 
   assert.equal(extractRes.status, 0, extractRes.stderr);
   const meta = JSON.parse(extractRes.stdout);
   assert.equal(meta.version, '0.2.8');
+
+  const checkPrOk = spawnSync('node', [
+    'scripts/changelog.mjs', 'check-pr',
+    '--base', 'HEAD', '--head', 'HEAD',
+    '--labels', '', '--branch', 'feat/demo',
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(checkPrOk.status, 0, checkPrOk.stderr);
+  assert.match(checkPrOk.stdout, /pr policy ok/);
+
+  const checkPrBadRef = spawnSync('node', [
+    'scripts/changelog.mjs', 'check-pr',
+    '--base', 'nonexistent-ref-xyz', '--head', 'HEAD',
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(checkPrBadRef.status, 1);
+  assert.match(checkPrBadRef.stderr, /GIT_DIFF_FAILED/);
+
+  const gitRepo = path.join(tmpDir, 'git-repo');
+  fs.mkdirSync(gitRepo, { recursive: true });
+  const runGit = (args) => {
+    const res = spawnSync('git', ['-C', gitRepo, ...args], { encoding: 'utf8' });
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout.trim();
+  };
+  runGit(['init']);
+  runGit(['config', 'user.email', 'test-user']);
+  runGit(['config', 'user.name', 'Test']);
+  fs.writeFileSync(path.join(gitRepo, 'CHANGELOG.md'), '# base\n');
+  runGit(['add', 'CHANGELOG.md']);
+  runGit(['commit', '--no-gpg-sign', '-m', 'init']);
+  const baseSha = runGit(['rev-parse', 'HEAD']);
+  fs.writeFileSync(path.join(gitRepo, 'CHANGELOG.md'), '# modified\n');
+  runGit(['add', 'CHANGELOG.md']);
+  runGit(['commit', '--no-gpg-sign', '-m', 'edit changelog']);
+  const headSha = runGit(['rev-parse', 'HEAD']);
+
+  const changed = listChangedFiles(gitRepo, baseSha, headSha);
+  assert.deepEqual(changed, ['CHANGELOG.md']);
+  assert.equal(checkPrChangelogPolicy({ changedFiles: changed, labels: [], branch: 'feat/test' }).ok, false);
+  assert.equal(checkPrChangelogPolicy({ changedFiles: changed, labels: ['release'], branch: 'feat/test' }).ok, true);
+});
+
+test('inferIssueIdFromBranch extracts issue or PR numbers from branch names safely', () => {
+  assert.equal(inferIssueIdFromBranch('feat/1009-changelog-fragments'), '1009');
+  assert.equal(inferIssueIdFromBranch('fix/issue-1008-network-probe'), '1008');
+  assert.equal(inferIssueIdFromBranch('fix/pr-42'), '42');
+  assert.equal(inferIssueIdFromBranch('1009-direct'), '1009');
+  assert.equal(inferIssueIdFromBranch('main'), null);
+  assert.equal(inferIssueIdFromBranch('HEAD'), null);
+  assert.equal(inferIssueIdFromBranch('feat/changelog-fragments'), null);
+  assert.equal(inferIssueIdFromBranch('release/v0.2.8'), null);
+  assert.equal(inferIssueIdFromBranch('feat/2026-12-15-cleanup'), null);
 });

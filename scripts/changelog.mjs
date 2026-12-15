@@ -116,7 +116,9 @@ export function loadFragmentsFromDir(dir) {
   if (!existsSync(resolved)) {
     return { ok: true, errors: [], fragments: [], files: [] };
   }
-  const dirEntries = readdirSync(resolved, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  const dirEntries = readdirSync(resolved, { withFileTypes: true }).sort((a, b) => (
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+  ));
   const errors = [];
   const entries = [];
   const files = [];
@@ -157,12 +159,39 @@ export function listGitCommits(root, fromRef, toRef = 'HEAD') {
 }
 
 export function listChangedFiles(root, baseRef, headRef = 'HEAD') {
-  const raw = execFileSync('git', ['-C', root, 'diff', '--name-only', `${baseRef}...${headRef}`], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
-  if (!raw) return [];
-  return raw.split('\n').map((line) => line.trim()).filter(Boolean);
+  try {
+    const raw = execFileSync('git', ['-C', root, 'diff', '--name-only', `${baseRef}...${headRef}`], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+    if (!raw) return [];
+    return raw.split('\n').map((line) => line.trim()).filter(Boolean);
+  } catch (error) {
+    const detail = error?.stderr ? String(error.stderr).trim() : (error instanceof Error ? error.message : String(error));
+    fail('GIT_DIFF_FAILED', `git diff ${baseRef}...${headRef} failed: ${detail}`);
+  }
+}
+
+export function inferIssueIdFromBranch(branchName) {
+  if (typeof branchName !== 'string') return null;
+  const trimmed = branchName.trim();
+  if (!trimmed || trimmed === 'HEAD') return null;
+  const leaf = trimmed.split('/').at(-1) ?? '';
+  if (/^\d{4}-\d{2}-\d{2}(?:$|[-_])/u.test(leaf)) return null;
+  const match = /^(?:(?:issue|pr|gh)[-_]?)?(\d+)(?:$|[-_])/iu.exec(leaf);
+  return match ? match[1] : null;
+}
+
+export function getCurrentGitBranch(root) {
+  try {
+    const branch = execFileSync('git', ['-C', root, 'rev-parse', '--abbrev-ref', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return branch && branch !== 'HEAD' ? branch : null;
+  } catch {
+    return null;
+  }
 }
 
 export function findPreviousReleaseTag(root, targetTag = 'HEAD') {
@@ -205,11 +234,17 @@ function runCheck(options) {
 }
 
 function runAdd(options) {
-  if (!options.id) fail('BAD_ARGUMENT', '--id is required (e.g. --id 1008)');
+  const id = options.id ?? inferIssueIdFromBranch(getCurrentGitBranch(REPO_ROOT));
+  if (!id) {
+    fail(
+      'BAD_ARGUMENT',
+      '--id is required (e.g. --id 1008), or check out a branch containing an issue/PR number such as feat/1008-...',
+    );
+  }
   if (!options.type) fail('BAD_ARGUMENT', '--type is required (added|changed|deprecated|removed|fixed|security)');
   if (!options.text) fail('BAD_ARGUMENT', '--text is required');
   const filename = formatFragmentFilename({
-    id: options.id,
+    id,
     slug: options.slug,
     type: options.type,
   });
@@ -309,8 +344,27 @@ function runRelease(options) {
     return;
   }
   writeFileSync(file, updated, 'utf8');
-  for (const fragmentFile of fragResult.files) {
-    unlinkSync(fragmentFile);
+  const removed = [];
+  try {
+    for (const fragmentFile of fragResult.files) {
+      unlinkSync(fragmentFile);
+      removed.push(fragmentFile);
+    }
+  } catch (error) {
+    const remaining = fragResult.files.slice(removed.length);
+    const detail = error instanceof Error ? error.message : String(error);
+    if (removed.length === 0) {
+      try {
+        writeFileSync(file, text, 'utf8');
+      } catch {
+        // Ignore rollback failure and surface delete error
+      }
+      fail('FRAGMENT_DELETE_FAILED', `failed to delete fragment ${remaining[0]} (CHANGELOG.md rolled back): ${detail}`);
+    }
+    fail(
+      'FRAGMENT_DELETE_PARTIAL',
+      `CHANGELOG.md updated and ${removed.length} fragment(s) deleted, but failed to delete ${remaining[0]} (${remaining.length} remaining): ${detail}`,
+    );
   }
   console.log(
     `changelog: promoted [Unreleased] + ${fragResult.fragments.length} fragment(s) to [${normalizeVersion(options.tag)}] in ${file}`,

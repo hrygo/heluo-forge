@@ -40,7 +40,7 @@ const UNRELEASED_HEADING = /^## \[Unreleased\]\s*$/u;
 const REF_LINK = /^\[([^\]]+)\]:\s*(\S+)\s*$/u;
 const SEMVER_CORE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/u;
 const CONVENTIONAL_SUBJECT = /^([a-z]+)(?:\(([^)]+)\))?(!)?:\s*(.+)$/u;
-const FRAGMENT_FILENAME = /^([a-z0-9][a-z0-9-]*)\.(added|changed|deprecated|removed|fixed|security)\.md$/u;
+const FRAGMENT_FILENAME = /^([a-z0-9]+(?:-[a-z0-9]+)*)\.(added|changed|deprecated|removed|fixed|security)\.md$/u;
 const FRAGMENT_TOKEN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const MERGE_CONFLICT_MARKER = /^(?:<{7}(?:\s|$)|={7}$|>{7}(?:\s|$))/u;
 
@@ -555,38 +555,66 @@ export function formatFragmentFilename({ id, slug, type } = {}) {
   return `${stem}.${cleanType}.md`;
 }
 
+function compareCodePoints(left, right) {
+  const a = String(left);
+  const b = String(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
  * Validate and normalize a single fragment's Markdown body into bullet entries.
  */
 export function normalizeFragmentBody(text, label = 'fragment') {
-  const normalized = String(text ?? '').replace(/\r\n?/gu, '\n').trim();
-  if (normalized === '') {
+  const normalized = String(text ?? '').replace(/\r\n?/gu, '\n');
+  if (normalized.trim() === '') {
     throw new ChangelogError('FRAGMENT_EMPTY', `${label}: fragment body must not be empty`);
   }
   const rawLines = normalized.split('\n');
-  const outputLines = [];
   for (let i = 0; i < rawLines.length; i += 1) {
-    const line = rawLines[i];
-    if (line !== line.trimEnd()) {
+    if (rawLines[i] !== rawLines[i].trimEnd()) {
       throw new ChangelogError('FRAGMENT_WHITESPACE', `${label}:${i + 1}: trailing whitespace`);
     }
-    if (MERGE_CONFLICT_MARKER.test(line)) {
-      throw new ChangelogError('FRAGMENT_CONFLICT_MARKER', `${label}:${i + 1}: unresolved merge conflict marker`);
+  }
+  let start = 0;
+  let end = rawLines.length;
+  while (start < end && rawLines[start] === '') start += 1;
+  while (end > start && rawLines[end - 1] === '') end -= 1;
+
+  const outputLines = [];
+  let hasListItem = false;
+  for (let i = start; i < end; i += 1) {
+    const line = rawLines[i];
+    const trimmedStart = line.trimStart();
+    const lineNo = i + 1;
+    if (MERGE_CONFLICT_MARKER.test(trimmedStart)) {
+      throw new ChangelogError('FRAGMENT_CONFLICT_MARKER', `${label}:${lineNo}: unresolved merge conflict marker`);
     }
-    if (/^#{1,6}\s/u.test(line)) {
-      throw new ChangelogError('FRAGMENT_HEADING', `${label}:${i + 1}: markdown headings are not allowed inside fragments`);
+    if (/^#{1,6}\s/u.test(trimmedStart)) {
+      throw new ChangelogError('FRAGMENT_HEADING', `${label}:${lineNo}: markdown headings are not allowed inside fragments`);
     }
-    if (line.trim() === '') {
+    if (/^[-*+]\s*$/u.test(trimmedStart)) {
+      throw new ChangelogError('FRAGMENT_EMPTY_BULLET', `${label}:${lineNo}: empty list item is not allowed inside fragments`);
+    }
+    if (line === '') {
       outputLines.push('');
       continue;
     }
-    if (/^[-*+]\s+/u.test(line) || /^\s{2,}/u.test(line)) {
+    if (/^[-*+]\s+/u.test(line)) {
+      hasListItem = true;
       outputLines.push(line.replace(/^[*+]\s+/u, '- '));
+    } else if (/^\s{2,}/u.test(line)) {
+      if (!hasListItem) {
+        throw new ChangelogError('FRAGMENT_INDENT', `${label}:${lineNo}: indented line must follow a list item`);
+      }
+      outputLines.push(line);
+    } else if (/^\s+/u.test(line)) {
+      throw new ChangelogError('FRAGMENT_INDENT', `${label}:${lineNo}: unexpected leading indentation`);
     } else {
+      hasListItem = true;
       outputLines.push(`- ${line}`);
     }
   }
-  return outputLines.join('\n').replace(/\n{3,}/gu, '\n\n').trim();
+  return outputLines.join('\n').replace(/\n{3,}/gu, '\n\n');
 }
 
 /**
@@ -595,7 +623,7 @@ export function normalizeFragmentBody(text, label = 'fragment') {
 export function validateFragments(entries) {
   const errors = [];
   const fragments = [];
-  const sorted = [...entries].sort((a, b) => String(a.filename).localeCompare(String(b.filename)));
+  const sorted = [...entries].sort((a, b) => compareCodePoints(a?.filename ?? '', b?.filename ?? ''));
   for (const entry of sorted) {
     const filename = String(entry?.filename ?? '');
     const parsedName = parseFragmentFilename(filename);
@@ -649,7 +677,13 @@ export function checkPrChangelogPolicy({ changedFiles = [], labels = [], branch 
 
 function buildPromotedBody(unreleasedSection, fragments, summaryOverride) {
   const hasFragments = Array.isArray(fragments) && fragments.length > 0;
-  const trimmedSummary = summaryOverride === undefined ? undefined : String(summaryOverride).trim();
+  let trimmedSummary;
+  if (summaryOverride !== undefined) {
+    trimmedSummary = String(summaryOverride).trim();
+    if (trimmedSummary === '') {
+      throw new ChangelogError('SUMMARY_EMPTY', '--summary must not be empty or whitespace-only');
+    }
+  }
 
   if (!hasFragments && trimmedSummary === undefined) {
     return unreleasedSection.body;
@@ -716,11 +750,13 @@ export function promoteUnreleased(
     );
   }
 
+  const hasUnreleasedCategories = parsed.unreleased.categories.some((category) => category.body !== '');
+  const hasFragmentEntries = Array.isArray(fragments) && fragments.some((fragment) => fragment && fragment.body !== '');
   const promotedBody = buildPromotedBody(parsed.unreleased, fragments, summary);
-  if (!allowEmpty && promotedBody === '') {
+  if (!allowEmpty && ((!hasUnreleasedCategories && !hasFragmentEntries) || promotedBody === '')) {
     throw new ChangelogError(
       'UNRELEASED_EMPTY',
-      '## [Unreleased] and changelog.d/ are both empty; add fragments or pass --allow-empty',
+      '## [Unreleased] and changelog.d/ have no changelog entries; add fragments or pass --allow-empty',
     );
   }
 

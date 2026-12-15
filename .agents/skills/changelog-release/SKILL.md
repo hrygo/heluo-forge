@@ -12,7 +12,7 @@ description: 在发版切 tag 前聚合 changelog.d/ 全部碎片到 CHANGELOG.m
 
 ## 1. 盘点待发版碎片
 
-1. 运行 `pnpm check:changelog`，确认 `changelog.d/` 内所有碎片与现有 `CHANGELOG.md` 均校验通过。
+1. 运行 `node --run check:changelog`，确认 `changelog.d/` 内所有碎片与现有 `CHANGELOG.md` 均校验通过。
 2. 审阅 `changelog.d/` 中的全部碎片（及 `## [Unreleased]` 残留条目，如有），核对有无重复条目、遗漏的 Issue/PR 编号或需特别强调的破坏性迁移说明。
 
 ## 2. 撰写版本价值摘要并执行晋升
@@ -22,13 +22,13 @@ description: 在发版切 tag 前聚合 changelog.d/ 全部碎片到 CHANGELOG.m
 先用 `--dry-run` 预览，再正式执行晋升（自动聚合碎片、写入新版本章节、更新底部 Compare 链接并删除已消费碎片）：
 
 ```sh
-pnpm changelog:release -- --tag vX.Y.Z --summary "<面向用户的单段中文价值摘要>" --dry-run
-pnpm changelog:release -- --tag vX.Y.Z --summary "<面向用户的单段中文价值摘要>"
+node scripts/changelog.mjs release --tag vX.Y.Z --summary "<面向用户的单段中文价值摘要>" --dry-run
+node scripts/changelog.mjs release --tag vX.Y.Z --summary "<面向用户的单段中文价值摘要>"
 ```
 
 ## 3. 终检闭环
 
-1. 运行 `pnpm check:changelog`，确认 `CHANGELOG.md` 与剩余目录状态全部通过。
+1. 运行 `node --run check:changelog`，确认 `CHANGELOG.md` 与剩余目录状态全部通过。
 2. 运行与 [release-bundle.yml](../../../.github/workflows/release-bundle.yml) 一致的严格提取校验：
 
 ```sh

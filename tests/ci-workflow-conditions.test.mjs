@@ -46,6 +46,7 @@ test('the required Ubuntu summary fails closed unless exactly the chosen lane pa
       assert.deepEqual(dependencies(jobs.get(id)), ['changes']);
       const condition = resolveIf(workflow, jobs.get(id));
       assert.equal(runsAfterNeeds(condition, { testSuite, result: 'success' }), testSuite === 'docs' ? id === 'verify-docs' : fullLanes.includes(id));
+      assert.equal(runsAfterNeeds(condition, { testSuite, result: 'success', changelogPolicyOk: 'false' }), false);
       assert.equal(runsAfterNeeds(condition, { testSuite, result: 'failure' }), false);
     }
   }
@@ -57,7 +58,7 @@ test('the required Ubuntu summary fails closed unless exactly the chosen lane pa
   const docsCommands = bashScript(stepBlocks(stepsOf(workflow, docs)).find((step) => stepField(step, 'run') === '|'));
   assert.deepEqual(docsCommands.trim().split(/\s*\n\s*/u), [
     'node --run check:docs', 'node --run check:repo', 'node --run check:version',
-    'node scripts/check-skills.mjs', 'node --test tests/register-consistency.test.mjs',
+    'node --run check:changelog', 'node scripts/check-skills.mjs', 'node --test tests/register-consistency.test.mjs',
   ]);
   const [first, second] = fullLanes.map((id) => jobs.get(id));
   assert.match(first, /run: node --run test:unit -- --test-shard=1\/2/u);
@@ -85,11 +86,19 @@ test('the required Ubuntu summary fails closed unless exactly the chosen lane pa
     ['failure', 'docs', 'success', 'skipped', 'skipped', 1],
   ]) {
     const result = spawnSync('bash', ['-c', script], {
-      env: { ...process.env, CLASSIFICATION_RESULT: classification, TEST_SUITE: suite, DOCS_RESULT: docs, SHARD_1_RESULT: shard1, SHARD_2_RESULT: shard2 },
+      env: { ...process.env, CLASSIFICATION_RESULT: classification, CHANGELOG_POLICY_OK: 'true', TEST_SUITE: suite, DOCS_RESULT: docs, SHARD_1_RESULT: shard1, SHARD_2_RESULT: shard2 },
       encoding: 'utf8',
     });
     assert.ifError(result.error);
     assert.equal(result.status, expected, [classification, suite, docs, shard1, shard2, result.stderr].join('/'));
+  }
+  for (const policyOk of ['false', '']) {
+    const result = spawnSync('bash', ['-c', script], {
+      env: { ...process.env, CLASSIFICATION_RESULT: 'success', CHANGELOG_POLICY_OK: policyOk, TEST_SUITE: 'docs', DOCS_RESULT: 'skipped', SHARD_1_RESULT: 'skipped', SHARD_2_RESULT: 'skipped' },
+      encoding: 'utf8',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, `changelogPolicyOk=${policyOk}`);
   }
 });
 
@@ -127,6 +136,7 @@ test('native conditions keep three required context names and skip same-repo non
     const sameRepo = { event: 'pull_request', repository: 'owner/repo', headRepo: 'owner/repo', result: 'success', output: 'true', cancelled: false };
     assert.equal(runsAfterNeeds(condition, sameRepo), true, id);
     assert.equal(runsAfterNeeds(condition, { ...sameRepo, output: 'false' }), false, id);
+    assert.equal(runsAfterNeeds(condition, { ...sameRepo, changelogPolicyOk: 'false' }), false, id);
     assert.equal(runsAfterNeeds(condition, { ...sameRepo, output: 'false', result: 'failure' }), true, id);
     assert.equal(runsAfterNeeds(condition, { ...sameRepo, headRepo: 'fork/repo', result: 'failure' }), false, id);
     assert.equal(runsAfterNeeds(condition, { ...sameRepo, cancelled: true }), false, id);
@@ -167,7 +177,7 @@ test('Windows ARM64 is unsupported: no workflow is dedicated to it or runs on it
 
 test('v* tags, main, merge groups and manual verification select full coverage', () => {
   assert.match(workflow, /^  push:\n    branches: \[main\]\n    tags: \['v\*'\]/mu);
-  assert.match(workflow, /^  pull_request:\n    types: \[opened, synchronize, reopened, edited\]/mu);
+  assert.match(workflow, /^  pull_request:\n    types: \[opened, synchronize, reopened, edited, labeled, unlabeled\]/mu);
   assert.match(workflow, /^  merge_group:\n    types: \[checks_requested\]/mu);
   assert.match(workflow, /^  workflow_dispatch:/mu);
   const changes = jobsOf(workflow).get('changes');
@@ -175,7 +185,7 @@ test('v* tags, main, merge groups and manual verification select full coverage',
   for (const event of ['push', 'merge_group', 'workflow_dispatch', 'pull_request']) {
     assert.equal(expressionValue(expressionBody(stepField(full, 'if')), { event }), event !== 'pull_request');
   }
-  for (const output of ['test_suite=full', 'run_platforms=true', 'run_dsh_host_probe=true', 'run_windows_git=true']) {
+  for (const output of ['test_suite=full', 'run_platforms=true', 'run_dsh_host_probe=true', 'run_windows_git=true', 'changelog_policy_ok=true']) {
     assert.ok(bashScript(full).includes(`echo '${output}' >> "$GITHUB_OUTPUT"`));
   }
 });
@@ -283,6 +293,7 @@ function expressionValue(expression, scenario, { caseInsensitive = true } = {}) 
     if (token === 'needs.changes.result') return scenario.result;
     if (token === 'needs.changes.outputs.run_platforms') return scenario.output;
     if (token === 'needs.changes.outputs.test_suite') return scenario.testSuite;
+    if (token === 'needs.changes.outputs.changelog_policy_ok') return scenario.changelogPolicyOk ?? 'true';
     if (token === 'needs.changes.outputs.run_windows_git') return scenario.windowsGit;
     if (token === 'inputs.architecture') return scenario.architecture;
     if (token === 'needs.changes.outputs.run_dsh_host_probe') return scenario.hostProbe;

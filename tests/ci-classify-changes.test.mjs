@@ -135,6 +135,25 @@ test('only regular updates to existing, allowlisted Markdown take the docs lane'
   assert.equal(classify(repo, added, renamed).test_suite, 'full');
   rmSync(join(repo.root, 'docs/plans/renamed.md'));
   assert.equal(classify(repo, renamed, repo.commit()).test_suite, 'full');
+
+  // Adding, editing, or deleting portable changelog.d/*.md fragments stays in the fast docs lane.
+  const fragBase = repo.git('rev-parse', 'HEAD');
+  repo.write('changelog.d/1009-fast-lane.added.md', '- 新增碎片快车道校验（#1009）。\n');
+  const fragAdded = repo.commit();
+  const fragAddedDecision = classify(repo, fragBase, fragAdded);
+  assert.equal(fragAddedDecision.test_suite, 'docs');
+  assert.equal(fragAddedDecision.run_platforms, false);
+
+  repo.write('docs/engineering/conventions.md', '# revised with fragment\n');
+  repo.write('changelog.d/1009-fast-lane.added.md', '- 更新碎片内容（#1009）。\n');
+  const fragMixed = repo.commit();
+  const fragMixedDecision = classify(repo, fragAdded, fragMixed);
+  assert.equal(fragMixedDecision.test_suite, 'docs');
+  assert.equal(fragMixedDecision.run_platforms, false);
+
+  rmSync(join(repo.root, 'changelog.d/1009-fast-lane.added.md'));
+  const fragDeleted = repo.commit();
+  assert.equal(classify(repo, fragMixed, fragDeleted).test_suite, 'docs');
 });
 
 test('pure market format changes skip native suites while Git inputs and unknown diffs enable Windows Git', (t) => {
