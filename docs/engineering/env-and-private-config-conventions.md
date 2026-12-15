@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V0.22 |
+| 版本 | V0.23 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -141,7 +141,7 @@
 
 密钥只写在所属分组的 `secrets` 里，别处不写：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`，与那个网络的连接信息放在一起；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。`secrets` 只放密钥，不是密钥的键写进去，声明加载即失败；每个分组里 `secrets` 排在最后。引用名不另行声明，由路径得出：去掉 `secrets` 是密钥在密钥清单里的名字（`xiaoyuan.office.pulsarToken`），`<命名空间>_<名字>` 转成小写下划线是凭据引用（`xiaoyuan_office_pulsar_token`）。只有插件自己的配置用一个字段给出引用名时例外，即 IAM 的 `clientSecretRef`，那时声明用 `refField` 指出那个字段。
 
-除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里：研发套件（`engineering`）、小原（`xiaoyuan`）、技能管理器（`skills-manager`）与专家（`experts`）。`common.build.desktopExtensions` 是逗号分隔的角色列表，取值只能取自登记表，不写时员工包只带企业底座。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。小原、技能管理器与专家可以限定网络，各有一个区域键 `common.build.extensionZones.<角色>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的角色有意义；小原限定了网络，必填的键也只有那些网络的（§5）。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
+除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里：研发套件（`engineering`）、小原（`xiaoyuan`）、技能管理器（`skills-manager`）、专家（`experts`）与 DOP 工作台（`devops-workbench`）。`common.build.desktopExtensions` 是逗号分隔的角色列表，取值只能取自登记表，不写时员工包只带企业底座。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。小原、技能管理器与专家可以限定网络，各有一个区域键 `common.build.extensionZones.<角色>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的角色有意义；小原限定了网络，必填的键也只有那些网络的（§5）。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
 Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取自用户的凭据库。员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，Gitee 主机配置在目标 profile 上，所以文档不携带这组键。Nacos 的 5 个键不并入员工构建，继续作为技能管理器独立包的输入；它的账号密码按 [Nacos 技能契约](../contracts/nacos-skills.md)已确认的要求随独立包预置，是本文之前已有的例外，不随本文改动。员工包构建不读这两组键。统一构建的两个输入由构建自己从文档读取：许可与伴随包的 npm 源。伴随包的 npm 源是内网地址，按 §3.1 归入私有配置；它在日志里被遮盖，只在列表列有研发套件时可以给出，不写时构建不带可选的伴随包。网络区域的两个键写进员工包统一配置文件的 `install.networkZones`：安装器在安装时探测两个入口并记录所在网络，插件不读取这两个键，机制见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
@@ -230,6 +230,7 @@ const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan', zoneKey: true }),
   Object.freeze({ role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', zoneKey: true }),
   Object.freeze({ role: 'experts', package: '@heluo/forge-plugin-experts', zoneKey: true }),
+  Object.freeze({ role: 'devops-workbench', package: '@heluo/forge-plugin-devops-workbench', zoneKey: false }),
 ]);
 
 const extensionZonesPath = (role) => `extensionZones.${role}`;

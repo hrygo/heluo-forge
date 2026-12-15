@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-028 |
 | 文档名称 | DOP 工作台插件详细设计 |
-| 版本 | V0.3.3 |
+| 版本 | V0.3.4 |
 | 文档状态 | 草案 |
 | 密级 | 内部 |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
+| 最后更新 | 2026-12-15 |
 | 门禁 | G1 接口事实；G2 策略与基线兼容性核验 |
 | 模块状态 | 可用（`src/shared/` 基础设施 + `brand-profile.mjs` 企业品牌与 `uiLabels` 动态档案 + `src/domains/{overview,requirement}/` 分域隔离 + `// §6.1`–`// §6.8` 前端 6 域与交付卡片注册 + `EXPOSED_DOMAINS` 默认展示「需求、研发、交付、洞察」4 域页签且隐藏「项目、测试」占位、连接配置静默继承，12 个工作台工具、随包 `req-clarify` Skill 与 2 份业务需求 `.template.json` + 22-part 脱敏 `.ooxml-shell.json` 模板壳及动态目录/原生图示渲染、支持分段草稿累加与渲染的 `doc-renderer.mjs`、`doc-inspector.mjs` 只读解析与抽图、顶栏轻量化分队选择器 `wb-team-select`、需求 5 阶段与项目进展 3×3 S 型流优化及静态 KPI/进行中胶囊零悬停收敛（U 型/S 型流节点实色背景与深色按钮悬停对比色修复）、工作台自管 5 秒自消 `notice` 提示、四层内网切换与可选 `ekb` 环境变量注入、可视化连接配置与实测外链闭环；含隔离基线 DSH `0.2.2-rc.5` Web 及 OpenCode Go 实机多轮评测验证，待基线实机与内网 DOP/RDP/AIC 验收） |
 
@@ -23,7 +23,7 @@
 
 ## 1. 结论
 
-`@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）作为独立打包、依赖同 profile 企业底座的 DSH 插件（Host 后端 + Browser 单文件客户端 `client.js`），在不修改任何 DSH 核心文件的前提下，在右侧多页签侧栏提供常驻研发协同工作台（覆盖需求、项目、研发、测试、交付/CICD 与洞察 6 域全流程）。插件本体**零内置 Mock、零测试夹具、零 Mock 开关**，Host 后端仅配置单一 DOP 服务基准地址 `apiBaseUrl`（纯 IAM 认证），并发直调 DOP 域、RDP `/rdp/vpgatway/**` 与品牌接口 `/aic/api/workbench/doc-brand-profile` 聚合 7 路待办、三大进展板（仅带有效平台跳转 URL 的需求 5 阶段节点与排期/故事状态/项目里程碑启用 `.heluo-wb-clickable` 与悬停动效，`inProgress` 汇总胶囊与其余无跳转目标的统计数字保持静态只读展示，U 型/S 型流点亮与悬停节点采用基于 `--wb-surface` 的不透明背景防轨道透视，主按钮悬停锁定高对比前景色）与「需求」页签上下文；顶部提供「待办[N]▾」、基于 `myProfile` 轻量化 `teams` 投影的分队下拉框（默认选中 `defaultTeamId` 并经 `activeTeamId` 持久化，透传 `activeTeam` 给各领域）与「⚙ 定制」，客户端所有用户可见称呼统一采用 `DOP` / `RDP` 且支持经 `brandStore` 响应 `uiLabels` 动态更新，同时按需复用 `@heluo/forge-plugin-devops`（`dop`）、`@heluo/forge-plugin-gitee`（`gh`）、`@heluo/forge-core-iam` 与 `@heluo/forge-core-policy` 已有能力；内网 DOP MCP 仅留作主对话大模型的可选扩展（由 DSH `dsh-mcp-client` 独立挂载）。一期工作台交互严格收敛为生成标准化工程提示词并填入新会话或当前会话草稿箱（默认开启新会话并同步挂载本地附件，绝不调用 `send()`/`submit()`），外网开发通过进程外独立挡板 `mock-dop-server.mjs` 完成全链路联调。
+`@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）作为依赖同 profile 企业底座的 DSH 插件（Host 后端 + Browser 单文件客户端 `client.js`），独立打包，也作为桌面扩展 `devops-workbench` 随员工包交付，在不修改任何 DSH 核心文件的前提下，在右侧多页签侧栏提供常驻研发协同工作台（覆盖需求、项目、研发、测试、交付/CICD 与洞察 6 域全流程）。插件本体**零内置 Mock、零测试夹具、零 Mock 开关**，Host 后端仅配置单一 DOP 服务基准地址 `apiBaseUrl`（纯 IAM 认证），并发直调 DOP 域、RDP `/rdp/vpgatway/**` 与品牌接口 `/aic/api/workbench/doc-brand-profile` 聚合 7 路待办、三大进展板（仅带有效平台跳转 URL 的需求 5 阶段节点与排期/故事状态/项目里程碑启用 `.heluo-wb-clickable` 与悬停动效，`inProgress` 汇总胶囊与其余无跳转目标的统计数字保持静态只读展示，U 型/S 型流点亮与悬停节点采用基于 `--wb-surface` 的不透明背景防轨道透视，主按钮悬停锁定高对比前景色）与「需求」页签上下文；顶部提供「待办[N]▾」、基于 `myProfile` 轻量化 `teams` 投影的分队下拉框（默认选中 `defaultTeamId` 并经 `activeTeamId` 持久化，透传 `activeTeam` 给各领域）与「⚙ 定制」，客户端所有用户可见称呼统一采用 `DOP` / `RDP` 且支持经 `brandStore` 响应 `uiLabels` 动态更新，同时按需复用 `@heluo/forge-plugin-devops`（`dop`）、`@heluo/forge-plugin-gitee`（`gh`）、`@heluo/forge-core-iam` 与 `@heluo/forge-core-policy` 已有能力；内网 DOP MCP 仅留作主对话大模型的可选扩展（由 DSH `dsh-mcp-client` 独立挂载）。一期工作台交互严格收敛为生成标准化工程提示词并填入新会话或当前会话草稿箱（默认开启新会话并同步挂载本地附件，绝不调用 `send()`/`submit()`），外网开发通过进程外独立挡板 `mock-dop-server.mjs` 完成全链路联调。
 
 ## 2. 目标与非目标
 
@@ -60,7 +60,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 形态 | Host 插件 + Client 插件（独立单安装包 `@heluo/forge-plugin-devops-workbench`，必接入同一 profile 精确匹配的企业底座，可另选研发套件） |
+| 形态 | Host 插件 + Client 插件（包 `@heluo/forge-plugin-devops-workbench`：作为桌面扩展 `devops-workbench` 随员工包交付，两个网络都装，也可单独安装；必接入同一 profile 精确匹配的企业底座，可另选研发套件） |
 | 运行位置 | 本机 Host（Node.js 聚数/HTTP 双轨客户端/RMP `/sso` 会话管理/同源路由/偏好存储） + 浏览器端单文件 `client.js` |
 | 目标 DSH 与 SDK | 随仓库根 [.dsh-version](../../../.dsh-version)（右侧多页签 `sidebarRightTabs`/`sidebarRight` 与会话输入 `conversation` 接口于 2026-11-25 依据本地 0.2.2-rc.3 实测核验，基线版本兼容待实机复核） |
 | 使用的 seam 或服务 | 左侧主入口 `sidebar.panellist`（`order: 20`，紧接「自动化任务」正下方，联动 `layout.panelInfo` 切换并先 `selectPanel(null)` + 等待 `sidebarRight.mounted` 挂载再 `openTab` 防误弹抽屉；旧基线无 `layout` 时自动回退 `sidebar.footer.action`）、插件详情页配置槽 `plugins.bundle.config`、右侧页签注册 `sidebarRightTabs.register` / `sidebarRight.openTab`、页签渲染槽位 `slots.inject('sidebar.right.pane.tab', ...)`、会话草稿与新会话工作区初始化 `conversation.input` / `uiWorkspace.openWorkspace` / `conversation.createDrafts`（回退 `sessionInput`）、Host 工具挂载 `tools.register`（12 个 `forge_workbench_*` 工具，含 10 个只读/解析工具、1 个确定性渲染工具与 1 个产物校验登记工具，联动内置 `ask_user_question`）、可选 `skills` 随包注册、`uiConversation.events` / `conversation.chat.turnTail` / `tool.call.toolview` / `fileActions` / `remote.workspaceFiles`、外部详情直跳 `window.open(..., '_blank', 'noopener,noreferrer')`、同源 HTTP 端点 `/api/forge-devops-workbench/*`、Host 服务 `iam`/`credentials`/`sqlite` |
@@ -245,6 +245,7 @@ flowchart TD
 3. **升级与内网配置**：公版发布产物零企业地址且零内置 Mock；支持「本机连接配置覆写 > 企业私版预置包配置 > 环境变量 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS` > 安装期判定的网络区域入口」四层内网快速切换（兼容 `ekb` / `HELUO_EKB_*` 双轨配置），企业内网打包或切换环境变量即可直接联调上线，无切换分支风险。
 4. **回退策略**：无需改动 DSH 核心，卸载包或置 `enabled: false` 即时摘除入口，不影响 `@heluo/forge-plugin-devops`、`@heluo/forge-plugin-gitee` 与 `@heluo/forge-core-iam`；卸载前自动丢弃内存中 `_tk` 缓存。
 5. **未验证清单**：基线宿主（见 [.dsh-version](../../../.dsh-version)）右栏多页签 API 实机可用性、RMP `/sso` 参数 `<SSO token>` 与 IAM 令牌同源性、三大进展板精确列表筛选外链在目标企业实例中的实机跳页行为、Windows/麒麟/UOS 实机布局。
+6. **随员工包交付**：本包登记为桌面扩展 `devops-workbench`（[登记表](../../../services/forge-desktop/enterprise-config.mjs)，[#993](https://github.com/hrygo/heluo-forge/issues/993)）。发布配置文档 `common.build.desktopExtensions` 列出它，员工包作业就用统一的出包器把它构建一次，四个桌面安装包照包原样暂存，安装器写入；不列出就不随包。它不限网络，没有自己的发布配置键：随包安装的终端没有做前三层配置时，地址按第 3 条取安装期判定的区域入口。单独安装的方式不变。
 
 ## 12. 未决事项
 
@@ -260,5 +261,7 @@ flowchart TD
 **实现边界**：`@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）已完成当前阶段架构收口、6 域规范对齐与需求多轮澄清及文档交付能力建设（`src/shared/` 基础设施 + `brand-profile.mjs` 企业品牌与 `uiLabels` 动态配置 + `src/domains/{overview,requirement}/` 分域隔离 + `doc-inspector.mjs` 只读文档解析与内嵌图抽取 + `doc-renderer.mjs` 分段草稿累加与确定性渲染 + 随包 `skills/req-clarify/` 与 2 份业务需求 `.template.json` / 22-part 脱敏 `.ooxml-shell.json` 模板壳 + `client.js` 单文件 `// §5.5` 与 `// §6.1`–`// §6.8` 6 域与交付卡片注册表），提供顶部 7 路待办、轻量化分队下拉框（`wb-team-select`）与三大进展板（仅有效链接启用 `.heluo-wb-clickable:hover`，无跳转指标静态展示；需求 5 阶段与项目进展 3×3 S 型流节点均使用不透明底色防导轨透视且深色主题主按钮悬停锁定高对比色）、通过 `EXPOSED_DOMAINS` 开放展示「需求、研发、交付、洞察」4 个领域页签并支持定制弹窗显隐排序（`IMPLEMENTED_DOMAINS` 保持 `['requirement']`，研发/交付/洞察渲染二期只读占位卡且项目/测试继续隐藏；`preferences.mjs` 维护 `requirement`/`project`/`dev`/`test`/`delivery`/`insight` 6 域 schema、通过 `LEGACY_DOMAIN_ALIASES` 将历史 `efficiency` 平滑迁移至 `insight` 并自动升级内置预设历史偏好）、「需求」页签（单入口「需求澄清与编写」极简弹窗、我的需求/故事、RDP 文档检索与大纲正文读取、5 类提示词确认写入草稿箱与 `turnTail` Word 交付卡片）、12 个 `forge_workbench_*` 工具（10 只读 + 1 确定性渲染 + 1 交付校验登记，支持 EKB/代理双轨检索、环境变量注入与 `.docx`/`.pdf` 内嵌图识别联动）、四层内网切换配置热更新（正常态静默继承，仅缺失/异常时按需引导）与纯 IAM 无参取票认证；插件本体零内置 Mock、零测试夹具，且对外 UI 文案统一采用 `DOP`/`RDP`（支持品牌接口 `uiLabels` 覆盖）。二期多域扩展规约见 [forge-devops-workbench-dev-guide.md](forge-devops-workbench-dev-guide.md)（`CORP-DSH-DESIGN-028B`）。
 
 **本地离线与隔离闭环测试**：包内单元测试与结构守卫（含 `test/service-structure.test.mjs` 与 `test/client-structure.test.mjs` 变异破坏验证、TopBar 分队选择、悬停收敛、动态 `brandStore`、工作台 5 秒自消 `notice` 门禁、OOXML 动态目录重建、三类原生图示渲染、`doc-renderer` 分段草稿累加与并发互斥状态机以及 `doc-inspector` `.docx`/`.pdf` 分章节解析与内嵌图隔离抽取和安全拒收边界）及进程外独立挡板测试 `tests/probe-mock-dop-server.test.mjs` 均已纳入本地回归；同时已通过 `scripts/probe/run-req-clarify-eval.mjs` 完成 5 场景离线评分校验与基于 OpenCode Go `deepseek-v4.1-flash` 的实机多轮澄清评测（配合隔离临时 `DSH_HOME` Web 宿主全链路闭环证据）。
+
+**随员工包交付**（#993）：真实的包经 `scripts/build-enterprise-bundle.mjs` 的 `buildBundle` 按包名出包，56 个条目，含随包技能、模板资源、补丁层与中英文说明，对底座版本的钉定与出包时给的底座一致，`verifyBundle` 通过；出包、四个桌面目标的暂存与草稿上传的清理各有用例核对，共 498 项，497 项通过、1 项只在 Linux 上运行而跳过。真实 tag 构建与目标机安装未实测。
 
 **未验证项**：[.dsh-version](../../../.dsh-version) 目标基线版本实机联调、内网企业 DOP/RDP/知识库/AIC 品牌接口真实服务联调与 `/sso` `<SSO token>` 同源性、Windows/银河麒麟/UOS 双端生产打包与布局实测均未执行，不以离线挡板或本机隔离环境代替内网生产验收。

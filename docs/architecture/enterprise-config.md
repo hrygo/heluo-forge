@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-009 |
 | 文档名称 | 企业配置声明与读取机制 |
-| 版本 | V0.17 |
+| 版本 | V0.18 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -86,7 +86,7 @@
 
 登录页显示名由桌面壳读取，所以归 `desktop`：它写在统一配置文件的 `config.desktop.presentation` 里，IAM 插件看不到这个键。Gitee 的 5 个键只供含 Gitee 行的历史组合包经独立制包器出包时使用，员工包里的研发套件保持配置中性，所以不进发布配置文档。
 
-`build` 命名空间另有一张登记表 `extensions`：除企业底座外每个可随员工包交付的插件，即桌面扩展，每项写角色、实现它的包与能否限定网络，现在是研发套件 `engineering`、小原 `xiaoyuan`、技能管理器 `skills-manager` 与专家 `experts`。哪些随包、各自适用哪个网络是企业的取值，经文档 `common.build` 段给出（`common.build.desktopExtensions`，以及可以限定网络的每个角色一个 `common.build.extensionZones.<角色>`）；角色与包名的对应不是取值，所以留在声明里。
+`build` 命名空间另有一张登记表 `extensions`：除企业底座外每个可随员工包交付的插件，即桌面扩展，每项写角色、实现它的包与能否限定网络，现在是研发套件 `engineering`、小原 `xiaoyuan`、技能管理器 `skills-manager`、专家 `experts` 与 DOP 工作台 `devops-workbench`。哪些随包、各自适用哪个网络是企业的取值，经文档 `common.build` 段给出（`common.build.desktopExtensions`，以及可以限定网络的每个角色一个 `common.build.extensionZones.<角色>`）；角色与包名的对应不是取值，所以留在声明里。
 
 ### 5.2 属性
 
@@ -352,6 +352,7 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | 小原读自己的命名空间，令牌按引用读取 | 已实现，离线与锁定宿主验证 | 步骤 5。小原按底座公布的网络区域选用环境，把底座公布的 `xiaoyuan` 与原始行配置合并后交给自己的校验器；两个令牌在每次连接时经 `ctx.credentials` 按引用读取，启动时不读写凭据库；插件包内不再有 `private-environments.json`。`tests/forge-enterprise-host.test.mjs` 在锁定的 DSH `0.2.2-rc.5` 上核对：只写 `enabled: true` 的行通过宿主的 schema 校验；文件没有 `xiaoyuan` 段时装配以 `CONFIG_INVALID` 失败，有则原样公布、插件注册管理入口；profile 级行整段替换；没有区域记录时装配照常成立，写入记录后区域与 `xiaoyuan` 段出现在同一个底座对象上；带 `defaultEnvironment` 的旧行照常装配；开发 Profile 在行里写连接信息同样装配；装有底座的 Profile 只从凭据库读到令牌，不读 `$DSH_HOME/.env`。真实企业服务与目标机未联调 |
 | 密钥清单与写入入口 | 已实现，离线验证 | 步骤 4。员工包以 `secrets/` 清单交付密钥，IAM 客户端密钥的绑定并入清单；安装器核对清单、逐条解密写入并删除，旧包按原流程；安装器经已安装插件 CLI 的内部入口 `--deliver-secret` 写入一个引用，没有供管理员预置这类引用的命令。出包自检、桌面壳、Linux 暂存与制包、桌面回执、站点资格、草稿终检与工作流按清单判断。独立制包器仍用 tarball 旁的两个文件（#901）。deb 成品的回执检查用替身在本地验证，真实 `dpkg-deb` 由 CI 的 Linux 作业运行；目标机未实测 |
 | 小原的键展平与桌面暂存 | 已实现，离线验证 | 步骤 5。`xiaoyuan` 命名空间是 9 个标量键，全部由发布配置文档给出：统一构建把文档的段去掉各分组里的 `secrets` 后原样写进 `config.xiaoyuan`（令牌写在 `dev.secrets.pulsarToken` 与 `office.secrets.pulsarToken`）（办公网的键是 `office`，与插件配置同名），两个令牌写进密钥清单，缺键以 `CONFIG_INVALID` 在第一次构建之前停止。小原可以限定网络（`common.build.extensionZones.xiaoyuan`，#993）：限定了就只有那些网络的键必填并进包，别的网络的键被拒；安装器按清单行的区域裁剪，不在那些网络的终端不装。桌面作业不读取任何配置取值，员工包带小原插件时才取 Pulsar SDK；Windows x64 的桌面载荷保留插件并要求原生库，macOS 与 Linux 的暂存副本不含插件、令牌与连接信息。发布工作流未实跑，三种桌面安装包未实测 |
+| DOP 工作台登记为桌面扩展 | 已实现，离线验证 | [#993](https://github.com/hrygo/heluo-forge/issues/993)。登记表多一行 `devops-workbench`（`@heluo/forge-plugin-devops-workbench`），不限区，没有自己的配置键：地址取安装期判定的网络区域入口，或工作台自己的四层配置。员工包作业用同一个出包器构建它，桌面作业照包原样暂存，终端资产导出与草稿终检按登记表认它。`tests/build-employee-package.test.mjs`、`tests/stage-desktop-payload.test.mjs` 与 `tests/upload-draft-release.test.mjs` 核对；真实包经 `buildBundle` 出包并通过核验，真实 tag 构建与目标机安装未实测 |
 | 随包插件统一归桌面扩展 | 已实现，离线验证 | CORP-DSH-PLAN-046、CORP-DSH-PLAN-047。哪些扩展随包、各自适用哪个网络由文档的键给出，研发套件与小原是登记表里的角色；统一构建把每个列出的扩展各构建一次，写进员工包清单的行，终端资产只有企业底座，桌面作业照包原样暂存。`tests/build-employee-package.test.mjs` 核对登记表、列表、区域与每一类坏取值在第一次构建之前被拒绝；`tests/stage-desktop-payload.test.mjs` 核对四个目标照包暂存、自己不构建；`tests/extract-plugin-assets.test.mjs` 与 `tests/verify-draft-release.test.mjs` 核对扩展不作为资产发布、草稿上残留的扩展 tarball 被拒绝。发布工作流未实跑 |
 | 目标机的安装、首启与首次企业登录 | 待验证 | 步骤 2 起按 `verify-app-regressions` 技能在三个平台取证 |
 

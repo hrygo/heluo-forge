@@ -43,12 +43,12 @@ const nonEmptySecret = (value) => typeof value === 'string' && value.length > 0 
 const GITEE_NOT_IN_CI = '员工包里的研发套件保持配置中性，底座没有 Gitee 行；只供含 Gitee 行的历史组合包经独立制包器出包时使用';
 
 /**
- * 企业底座之外随员工包交付的扩展，以及实现它的包。研发套件、小原、技能管理与专家都在这里，
+ * 企业底座之外随员工包交付的扩展，以及实现它的包。研发套件、小原、技能管理、DOP 工作台与专家都在这里，
  * 彼此只有一类：桌面扩展。是否启用、适用哪个网络是企业的取值，不在这里：它经文档 `build` 段的
  * `desktopExtensions` 与各扩展的 `extensionZones` 给出。
  *
  * `zoneKey: true` 的扩展可以限定网络，声明为它多出一个区域键；管理员不填区域，它就在两个网络都装。
- * `zoneKey: false` 的扩展不按网络限区，没有区域键：研发套件在两个网络都装。小原限定了网络就只在
+ * `zoneKey: false` 的扩展不按网络限区，没有区域键：研发套件与 DOP 工作台在两个网络都装。小原限定了网络就只在
  * 那些网络装，必填的键也只算那些网络；不限定时两个网络的连接都随包交付，它运行时按网络区域选环境。
  */
 const DESKTOP_EXTENSIONS = Object.freeze([
@@ -56,6 +56,7 @@ const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan', zoneKey: true }),
   Object.freeze({ role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', zoneKey: true }),
   Object.freeze({ role: 'experts', package: '@heluo/forge-plugin-experts', zoneKey: true }),
+  Object.freeze({ role: 'devops-workbench', package: '@heluo/forge-plugin-devops-workbench', zoneKey: false }),
 ]);
 const ZONED_EXTENSIONS = DESKTOP_EXTENSIONS.filter(({ zoneKey }) => zoneKey);
 const EXTENSION_ROLES = DESKTOP_EXTENSIONS.map(({ role }) => role).join('、');

@@ -289,6 +289,7 @@ test('the desktop extension registry is well formed: every plugin besides the en
     ['xiaoyuan', '@heluo/forge-plugin-xiaoyuan', true],
     ['skills-manager', '@heluo/forge-plugin-skills-manager', true],
     ['experts', '@heluo/forge-plugin-experts', true],
+    ['devops-workbench', '@heluo/forge-plugin-devops-workbench', false],
   ]);
   assert.deepEqual(DESKTOP_EXTENSION_CONFIG_PATHS, ['common.build.desktopExtensions', ...registered.filter(({ zoneKey }) => zoneKey).map(({ role }) => desktopExtensionZonesPath(role))]);
   for (const { role, package: packageName } of registered) {
@@ -753,17 +754,19 @@ test('which desktop extensions ship, and in which networks, is the enterprise\'s
   assert.deepEqual(desktopExtensionsOf({ [list]: 'experts, skills-manager', [skills]: 'office, dev', [experts]: 'office' }),
     [{ role: 'experts', networkZones: ['office'] }, { role: 'skills-manager', networkZones: ['dev', 'office'] }]);
   const refused = (source, expected) => assert.throws(() => desktopExtensionsOf(source), (caught) => caught.code === 'CONFIG_INVALID' && expected.test(caught.message));
-  refused({ [list]: 'skills-manager, tools' }, /common\.build\.desktopExtensions lists tools, which is not a registered desktop extension \(registered: engineering, xiaoyuan, skills-manager, experts\)/u);
+  refused({ [list]: 'skills-manager, tools' }, /common\.build\.desktopExtensions lists tools, which is not a registered desktop extension \(registered: engineering, xiaoyuan, skills-manager, experts, devops-workbench\)/u);
   refused({ [list]: 'skills-manager,skills-manager' }, /common\.build\.desktopExtensions lists skills-manager twice/u);
   // A zone key counts only for an extension the list names.
   refused({ [list]: 'skills-manager', [experts]: 'dev' }, /common\.build\.extensionZones\.experts is set, but common\.build\.desktopExtensions does not list experts/u);
   refused({ [experts]: 'dev' }, /common\.build\.extensionZones\.experts is set, but common\.build\.desktopExtensions does not list experts/u);
   refused({ [list]: 'skills-manager', [skills]: 'dev, intranet' }, /common\.build\.extensionZones\.skills-manager must list dev, office or both, at most once each/u);
   refused({ [list]: 'skills-manager', [skills]: 'dev,dev' }, /common\.build\.extensionZones\.skills-manager must list dev, office or both/u);
-  // The engineering suite and Xiaoyuan are roles like the others, and are never limited to a network.
-  assert.deepEqual(desktopExtensionsOf({ [list]: 'engineering, xiaoyuan' }), [{ role: 'engineering' }, { role: 'xiaoyuan' }]);
-  assert.equal(desktopExtensionZonesPath('engineering') in ENTERPRISE_CONFIG.build.keys, false);
-  assert.equal(desktopExtensionZonesPath('xiaoyuan') in ENTERPRISE_CONFIG.build.keys, false);
+  // The engineering suite, Xiaoyuan and the DOP workbench are roles like the others. The suite and
+  // the workbench are never limited to a network; Xiaoyuan can be, and then has a zone key of its own.
+  assert.deepEqual(desktopExtensionsOf({ [list]: 'engineering, xiaoyuan, devops-workbench' }), [{ role: 'engineering' }, { role: 'xiaoyuan' }, { role: 'devops-workbench' }]);
+  assert.equal(extensionZonesPath('engineering') in ENTERPRISE_CONFIG.build.keys, false);
+  assert.equal(extensionZonesPath('devops-workbench') in ENTERPRISE_CONFIG.build.keys, false);
+  assert.equal(extensionZonesPath('xiaoyuan') in ENTERPRISE_CONFIG.build.keys, true);
 });
 
 test('the Xiaoyuan namespace is nine scalar keys: seven land in the unified file, the two tokens are delivered by a reference of their own', () => {
