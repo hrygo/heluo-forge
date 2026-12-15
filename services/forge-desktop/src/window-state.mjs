@@ -62,11 +62,17 @@ const MIN_VISIBLE_HEIGHT = 120;
 const TITLEBAR_REACH = 60;
 const TITLEBAR_TOLERANCE = 8;
 
+function overlapOf(bounds, area) {
+  return {
+    width: Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x),
+    height: Math.min(bounds.y + bounds.height, area.y + area.height) - Math.max(bounds.y, area.y),
+  };
+}
+
 function isVisibleOn(bounds, area) {
-  const overlapWidth = Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x);
-  const overlapHeight = Math.min(bounds.y + bounds.height, area.y + area.height) - Math.max(bounds.y, area.y);
-  if (overlapWidth < Math.min(MIN_VISIBLE_WIDTH, bounds.width)) return false;
-  if (overlapHeight < Math.min(MIN_VISIBLE_HEIGHT, bounds.height)) return false;
+  const overlap = overlapOf(bounds, area);
+  if (overlap.width < Math.min(MIN_VISIBLE_WIDTH, bounds.width)) return false;
+  if (overlap.height < Math.min(MIN_VISIBLE_HEIGHT, bounds.height)) return false;
   return bounds.y >= area.y - TITLEBAR_TOLERANCE && bounds.y <= area.y + area.height - TITLEBAR_REACH;
 }
 
@@ -118,17 +124,25 @@ export function resolveInitialBounds({ saved = null, displays = [], primaryDispl
   // at on each display: clamped into that display, never pre-clamped to the
   // primary — a window wider than the primary but at home on a wider
   // secondary must neither shrink nor be judged by a flattering overlap.
-  const candidates = [];
+  let best = null;
   if (saved !== null && typeof saved === 'object') {
     for (const area of areas.length > 0 ? areas : [fallbackArea]) {
       const onArea = {
         width: clamp(wanted.width, Math.min(floorWidth, area.width), area.width),
         height: clamp(wanted.height, Math.min(floorHeight, area.height), area.height),
       };
-      if (isVisibleOn({ x: saved.x, y: saved.y, ...onArea }, area)) candidates.push(onArea);
+      const placed = { x: saved.x, y: saved.y, ...onArea };
+      if (!isVisibleOn(placed, area)) continue;
+      const overlap = overlapOf(placed, area);
+      const candidate = {
+        area,
+        onArea,
+        score: Math.max(0, overlap.width) * Math.max(0, overlap.height),
+      };
+      if (best === null || isBetterCandidate(candidate, best, primary)) best = candidate;
     }
   }
-  if (candidates.length === 0) {
+  if (best === null) {
     const width = clamp(wanted.width, floorWidth, fallbackArea.width);
     const height = clamp(wanted.height, floorHeight, fallbackArea.height);
     return {
@@ -139,26 +153,55 @@ export function resolveInitialBounds({ saved = null, displays = [], primaryDispl
       maximized: saved?.maximized === true,
     };
   }
-  // The first display the saved geometry is visible on wins, with its own
-  // clamped size; the overall widest fit would move it to another display.
-  return { x: saved.x, y: saved.y, ...candidates[0], maximized: saved.maximized === true };
+  // The display the saved geometry overlaps most wins, with its own clamped
+  // size. Ties prefer the primary and then use the display bounds so the result
+  // does not depend on the order of `getAllDisplays()`.
+  return { x: saved.x, y: saved.y, ...best.onArea, maximized: saved.maximized === true };
+}
+
+function isSameArea(left, right) {
+  return left.x === right.x && left.y === right.y && left.width === right.width && left.height === right.height;
+}
+
+function isBetterCandidate(candidate, current, primary) {
+  if (candidate.score !== current.score) return candidate.score > current.score;
+  const candidatePrimary = primary.width > 0 && primary.height > 0 && isSameArea(candidate.area, primary);
+  const currentPrimary = primary.width > 0 && primary.height > 0 && isSameArea(current.area, primary);
+  if (candidatePrimary !== currentPrimary) return candidatePrimary;
+  if (candidate.area.x !== current.area.x) return candidate.area.x < current.area.x;
+  if (candidate.area.y !== current.area.y) return candidate.area.y < current.area.y;
+  if (candidate.area.width !== current.area.width) return candidate.area.width < current.area.width;
+  return candidate.area.height < current.area.height;
 }
 
 /**
- * The file the main window's geometry is remembered in. A missing, unreadable
- * or malformed file reads as no memory; a write that fails is reported once
- * through `onError('WINDOW_STATE_UNWRITABLE')` and changes nothing else.
+ * The file the main window's geometry is remembered in. A missing file reads
+ * as no memory; an unreadable file reports `WINDOW_STATE_UNREADABLE`, malformed
+ * content `WINDOW_STATE_INVALID`, and a failed write `WINDOW_STATE_UNWRITABLE`
+ * once through `onError`. Reporting never throws and changes nothing else.
  */
 export function createWindowStateStore({ path, onError = () => {} } = {}) {
   const usable = typeof path === 'string' && path !== '';
+  function report(code) {
+    try {
+      onError(code);
+    } catch {
+      // Reporting must never break the window.
+    }
+  }
   return {
     load() {
       if (!usable) return null;
+      let text;
       try {
-        return parseWindowState(readFileSync(path, 'utf8'));
-      } catch {
+        text = readFileSync(path, 'utf8');
+      } catch (error) {
+        if (error?.code !== 'ENOENT') report('WINDOW_STATE_UNREADABLE');
         return null;
       }
+      const state = parseWindowState(text);
+      if (state === null) report('WINDOW_STATE_INVALID');
+      return state;
     },
     save(state) {
       const width = positive(state?.width);
@@ -179,11 +222,7 @@ export function createWindowStateStore({ path, onError = () => {} } = {}) {
         } catch {
           // Report the write failure even if cleanup also fails.
         }
-        try {
-          onError('WINDOW_STATE_UNWRITABLE');
-        } catch {
-          // Reporting must never break the window.
-        }
+        report('WINDOW_STATE_UNWRITABLE');
         return false;
       }
     },

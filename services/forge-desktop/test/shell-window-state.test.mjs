@@ -3,7 +3,7 @@ import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { temp, tick, world } from './helpers/fake-electron.mjs';
+import { recordingLog, temp, tick, world } from './helpers/fake-electron.mjs';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -110,6 +110,81 @@ test('a window left on a display that is unplugged returns to the primary work a
   assert.deepEqual(window.setBoundsCalls, [{ x: 320, y: 140, width: 1280, height: 800 }]);
 });
 
+test('a relocated window keeps at least the minimum size on the primary work area', async (t) => {
+  const dir = temp(t);
+  const path = statePath(dir);
+  const secondary = { x: -1920, y: 0, width: 1920, height: 1080 };
+  const fx = world(t, {
+    windowStatePath: path,
+    electron: { platform: 'win32', displays: [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }, { workArea: secondary }] },
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  const window = fx.windows[0];
+
+  window.position = { x: -1800, y: 60 };
+  window.size = [300, 200];
+  fx.setDisplays([{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }]);
+  assert.deepEqual(window.setBoundsCalls, [{ x: 480, y: 220, width: 960, height: 640 }]);
+});
+
+test('a minimized window is not relocated and its placeholder bounds are not written', async (t) => {
+  const dir = temp(t);
+  const path = statePath(dir);
+  const secondary = { x: -1920, y: 0, width: 1920, height: 1080 };
+  const fx = world(t, {
+    windowStatePath: path,
+    electron: { platform: 'win32', displays: [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }, { workArea: secondary }] },
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  const window = fx.windows[0];
+
+  window.minimize();
+  window.position = { x: -32000, y: -32000 };
+  window.size = [160, 28];
+  window.own.resize();
+  fx.setDisplays([{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }]);
+  await sleep(350);
+  assert.equal(window.setBoundsCalls, undefined);
+  assert.throws(() => readFileSync(path, 'utf8'), { code: 'ENOENT' });
+});
+
+test('a start-up fallback does not overwrite the remembered geometry when hidden or closed', async (t) => {
+  const dir = temp(t);
+  const path = statePath(dir);
+  const record = `${JSON.stringify({ schema: 1, x: 2000, y: 100, width: 3000, height: 1000, maximized: false })}\n`;
+  writeFileSync(path, record);
+  const fx = world(t, { windowStatePath: path, electron: { platform: 'win32' } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const window = fx.windows[0];
+  assert.deepEqual(
+    { x: window.options.x, y: window.options.y, width: window.options.width, height: window.options.height },
+    { x: 0, y: 40, width: 1920, height: 1000 },
+  );
+
+  window.hide();
+  window.close();
+  assert.equal(readFileSync(path, 'utf8'), record);
+  await sleep(350);
+  assert.equal(readFileSync(path, 'utf8'), record);
+});
+
+test('toggling maximize after a start-up fallback changes only the flag and keeps the original geometry', async (t) => {
+  const dir = temp(t);
+  const path = statePath(dir);
+  writeFileSync(path, `${JSON.stringify({ schema: 1, x: 2000, y: 100, width: 3000, height: 1000, maximized: false })}\n`);
+  const fx = world(t, { windowStatePath: path, electron: { platform: 'win32' } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const window = fx.windows[0];
+
+  window.maximize();
+  window.own.maximize();
+  assert.deepEqual(readState(path), { schema: 1, x: 2000, y: 100, width: 3000, height: 1000, maximized: true });
+
+  window.unmaximize();
+  window.own.unmaximize();
+  assert.deepEqual(readState(path), { schema: 1, x: 2000, y: 100, width: 3000, height: 1000, maximized: false });
+});
+
 test('on linux the remembered size is restored but the position is left to the window manager', async (t) => {
   const dir = temp(t);
   const path = statePath(dir);
@@ -128,12 +203,17 @@ test('a corrupt window-state record starts the window at the default and never b
   const dir = temp(t);
   const path = statePath(dir);
   writeFileSync(path, '{"schema":1,"x":');
-  const fx = world(t, { windowStatePath: path, electron: { platform: 'win32' } });
+  const log = recordingLog();
+  const fx = world(t, { windowStatePath: path, electron: { platform: 'win32' }, log });
   assert.equal((await fx.shell.outcome).started, true);
   const window = fx.windows[0];
 
   assert.deepEqual(
     { x: window.options.x, y: window.options.y, width: window.options.width, height: window.options.height },
     { x: 320, y: 140, width: 1280, height: 800 },
+  );
+  assert.deepEqual(
+    log.entries.filter(([level, event]) => level === 'warn' && event === 'window.state-error').map(([, , fields]) => fields),
+    [{ code: 'WINDOW_STATE_INVALID' }],
   );
 });

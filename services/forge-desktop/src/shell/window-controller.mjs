@@ -47,10 +47,15 @@ export function createWindowController({ electron, options, context, log, now, r
       : ''),
     onError: (code) => log.warn('window.state-error', { code }),
   });
-  // The last bounds the user actually chose in normal mode: the persisted
-  // geometry while maximized, minimized or fullscreen. Null until the window
-  // is in normal mode: what it opened with stands in for it.
+  // The normal geometry to persist. It starts from the saved record when one
+  // exists, so a start-up fallback or clamp is not written over the user's
+  // preference until they really move or resize the window.
   let lastNormalBounds = null;
+  // Whether the geometry changed since the last write.
+  let windowStateDirty = false;
+  // The maximized flag last written (or loaded), so a start-up restore is not
+  // mistaken for a user toggle.
+  let persistedMaximized = false;
   let windowStateTimer = null;
   let appDarkTheme = null;
 
@@ -785,30 +790,40 @@ export function createWindowController({ electron, options, context, log, now, r
     });
     // The normal geometry is the only thing ever remembered: what the window
     // covers while maximized, minimized or fullscreen is the display's, not
-    // the user's, and must not overwrite it. On Linux x/y are the resolution
-    // centre, not a user choice, but they still stand in for the normal
-    // bounds until the first real move or resize: they are what lets a
-    // maximize before any move persist its flag, and Linux ignores them on
+    // the user's, and must not overwrite it. A start-up fallback or clamp is
+    // also not the user's choice: keep the saved record until a real move or
+    // resize, and let a maximize toggle change only the flag. On Linux x/y are
+    // the resolution centre, not a user choice, but they still stand in for
+    // the normal bounds until the first real move or resize: they are what lets
+    // a maximize before any move persist its flag, and Linux ignores them on
     // the next boot anyway.
-    lastNormalBounds = { x, y, width, height };
+    lastNormalBounds = saved !== null
+      ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
+      : { x, y, width, height };
+    persistedMaximized = maximized;
     // Track the normal geometry as it changes, not only when it is written:
     // a maximize straight after a drag must keep the dragged bounds.
     function rememberNormalBounds() {
-      if (window.isDestroyed()) return lastNormalBounds;
-      if (window.isMaximized?.() || window.isMinimized?.() || window.isFullScreen?.()) return lastNormalBounds;
+      if (window.isDestroyed()) return false;
+      if (window.isMaximized?.() || window.isMinimized?.() || window.isFullScreen?.()) return false;
       const bounds = window.getBounds?.();
-      if (bounds === undefined || bounds === null) return lastNormalBounds;
+      if (bounds === undefined || bounds === null) return false;
+      const changed = lastNormalBounds === null
+        || lastNormalBounds.x !== bounds.x
+        || lastNormalBounds.y !== bounds.y
+        || lastNormalBounds.width !== bounds.width
+        || lastNormalBounds.height !== bounds.height;
+      if (!changed) return false;
       lastNormalBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
-      return lastNormalBounds;
-    }
-    function currentNormalBounds() {
-      if (window.isDestroyed()) return null;
-      return rememberNormalBounds();
+      return true;
     }
     function persistWindowState() {
-      const normal = currentNormalBounds();
-      if (normal === null || normal.x === undefined || normal.y === undefined) return;
-      windowStateStore.save({ ...normal, maximized: window.isMaximized?.() ?? false });
+      if (lastNormalBounds === null || lastNormalBounds.x === undefined || lastNormalBounds.y === undefined) return;
+      const maximizedNow = window.isMaximized?.() ?? false;
+      if (!windowStateDirty && maximizedNow === persistedMaximized) return;
+      windowStateStore.save({ ...lastNormalBounds, maximized: maximizedNow });
+      windowStateDirty = false;
+      persistedMaximized = maximizedNow;
     }
     function scheduleWindowStateSave() {
       if (windowStateTimer !== null) clearTimeout(windowStateTimer);
@@ -827,16 +842,16 @@ export function createWindowController({ electron, options, context, log, now, r
     }
     window.on('resize', () => {
       layoutContent();
-      // A live resize of a maximized or fullscreen window is the display's
-      // doing, not the user's choice of normal bounds.
-      if (!window.isMaximized?.() && !window.isFullScreen?.()) {
-        rememberNormalBounds();
+      // A live resize of a maximized, minimized or fullscreen window is the
+      // display's doing, not the user's choice of normal bounds.
+      if (!window.isMaximized?.() && !window.isMinimized?.() && !window.isFullScreen?.() && rememberNormalBounds()) {
+        windowStateDirty = true;
         scheduleWindowStateSave();
       }
     });
     window.on('move', () => {
-      if (!window.isMaximized?.() && !window.isMinimized?.() && !window.isFullScreen?.()) {
-        rememberNormalBounds();
+      if (!window.isMaximized?.() && !window.isMinimized?.() && !window.isFullScreen?.() && rememberNormalBounds()) {
+        windowStateDirty = true;
         scheduleWindowStateSave();
       }
     });
@@ -850,23 +865,31 @@ export function createWindowController({ electron, options, context, log, now, r
     });
     // A display going away, or a resolution change, that leaves the window
     // with no usable overlap or no grabbable top edge brings it back to the
-    // primary work area (centered), the same test as at start-up.
+    // primary work area (centered), the same test as at start-up. Minimized
+    // windows are left alone: Windows reports their icon as an off-screen
+    // placeholder rectangle, which is not window geometry.
     const relocateIfOffScreen = () => {
-      if (window.isDestroyed() || window.isMaximized?.() || window.isFullScreen?.()) return;
-      const now = displayWorkAreas();
-      if (now.areas.length === 0 || now.primary === null) return;
+      if (window.isDestroyed() || window.isMaximized?.() || window.isMinimized?.() || window.isFullScreen?.()) return;
+      const displays = displayWorkAreas();
+      if (displays.areas.length === 0 || displays.primary === null) return;
       const bounds = window.getBounds?.();
       if (bounds === undefined || bounds === null) return;
-      if (isWindowVisible(bounds, now.areas)) return;
-      const width = Math.min(bounds.width, now.primary.width);
-      const height = Math.min(bounds.height, now.primary.height);
-      window.setBounds?.({
-        x: now.primary.x + Math.floor((now.primary.width - width) / 2),
-        y: now.primary.y + Math.floor((now.primary.height - height) / 2),
+      if (isWindowVisible(bounds, displays.areas)) return;
+      if (typeof window.setBounds !== 'function') return;
+      const primary = displays.primary;
+      const minWidth = Math.min(chrome.window.minWidth, primary.width);
+      const minHeight = Math.min(chrome.window.minHeight, primary.height);
+      const width = Math.min(Math.max(bounds.width, minWidth), primary.width);
+      const height = Math.min(Math.max(bounds.height, minHeight), primary.height);
+      const relocated = {
+        x: primary.x + Math.floor((primary.width - width) / 2),
+        y: primary.y + Math.floor((primary.height - height) / 2),
         width,
         height,
-      });
-      lastNormalBounds = window.getBounds?.() ?? lastNormalBounds;
+      };
+      window.setBounds(relocated);
+      lastNormalBounds = relocated;
+      windowStateDirty = true;
       scheduleWindowStateSave();
     };
     if (typeof electron.screen?.on === 'function') {
@@ -927,8 +950,8 @@ export function createWindowController({ electron, options, context, log, now, r
     });
     window.on('unmaximize', () => {
       syncWindowsChromeState({ maximized: false });
-      // The restored normal bounds are the user's again: keep them.
-      currentNormalBounds();
+      // Only the flag changed: keep the remembered normal bounds even when the
+      // window was opened with a start-up fallback.
       flushWindowState();
     });
     return window;

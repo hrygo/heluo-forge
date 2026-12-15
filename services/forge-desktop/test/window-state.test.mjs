@@ -56,6 +56,14 @@ test('a wider secondary display keeps a window wider than the primary at its sav
   );
 });
 
+test('a window straddling two displays picks the display it overlaps most regardless of display order', () => {
+  const wide = { x: 1920, y: 0, width: 3440, height: 1440 };
+  const saved = { x: 1700, y: 100, width: 3000, height: 1000, maximized: false };
+  const expected = { x: 1700, y: 100, width: 3000, height: 1000, maximized: false };
+  assert.deepEqual(resolveInitialBounds({ saved, displays: [PRIMARY, wide], primaryDisplay: PRIMARY }), expected);
+  assert.deepEqual(resolveInitialBounds({ saved, displays: [wide, PRIMARY], primaryDisplay: PRIMARY }), expected);
+});
+
 test('a saved size clamped to the display it lands on is restored there', () => {
   assert.deepEqual(
     resolveInitialBounds({ saved: { x: -1800, y: 60, width: 4000, height: 900, maximized: false }, displays: [PRIMARY, LEFT], primaryDisplay: PRIMARY }),
@@ -150,18 +158,33 @@ test('geometry is written atomically, without the minimized or fullscreen state,
   assert.deepEqual(record, { schema: WINDOW_STATE_SCHEMA, x: -1920, y: 0, width: 1280, height: 800, maximized: false });
   assert.equal('minimized' in record, false);
   assert.equal('fullscreen' in record, false);
-  assert.equal(statSync(path).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600);
 });
 
-test('a corrupt record reads as no memory and is replaced on the next save', (t) => {
+test('a corrupt record reports a controlled code, reads as no memory and is replaced on the next save', (t) => {
   const directory = temporary(t);
   const path = join(directory, 'window-state.json');
   writeFileSync(path, '{"schema":1,"x":');
-  const store = createWindowStateStore({ path });
+  const codes = [];
+  const store = createWindowStateStore({ path, onError: (code) => codes.push(code) });
 
   assert.equal(store.load(), null);
+  assert.deepEqual(codes, ['WINDOW_STATE_INVALID']);
   assert.equal(store.save({ x: 10, y: 20, width: 1280, height: 800, maximized: true }), true);
   assert.deepEqual(store.load(), { x: 10, y: 20, width: 1280, height: 800, maximized: true });
+  assert.deepEqual(codes, ['WINDOW_STATE_INVALID']);
+});
+
+test('a missing record is silent and an unreadable one reports a controlled code', (t) => {
+  const directory = temporary(t);
+  const codes = [];
+  const missing = createWindowStateStore({ path: join(directory, 'missing.json'), onError: (code) => codes.push(code) });
+  assert.equal(missing.load(), null);
+  assert.deepEqual(codes, []);
+
+  const unreadable = createWindowStateStore({ path: directory, onError: (code) => codes.push(code) });
+  assert.equal(unreadable.load(), null);
+  assert.deepEqual(codes, ['WINDOW_STATE_UNREADABLE']);
 });
 
 test('invalid geometry is never written', (t) => {

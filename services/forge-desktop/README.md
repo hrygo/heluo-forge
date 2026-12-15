@@ -36,7 +36,7 @@
   - **macOS DMG**：`--target mac` 输出压缩 DMG，`afterPack` 仅保留中英文 `.lproj`（`Base`/`en`/`zh_CN`/`zh_TW`）。
   - **Linux（`--arch x64|arm64`）**：输出 `.deb` 并沿用 `electronLanguages` 语言集。
 
-## 模块结构（`src/` 全量 37 项）
+## 模块结构（`src/` 全量 38 项）
 
 模块间不互持状态，仅通过参数与回调传递；`shell.mjs` 接收注入的 Electron 接口以支持离线测试，仅 `main.mjs` 依赖真实 `electron`。壳内的状态集中在 `shell/context.mjs`，按唯一写入者分组：`shell/` 下的每个控制器只写自己的一组，要改另一组时经装配层给出的 `bridge` 请所有者动手，控制器之间不互相 import。
 
@@ -75,6 +75,7 @@
 | | `src/lifecycle.mjs` | 关窗隐藏、托盘恢复与退出时序判定 |
 | | `src/renderer-health.mjs` | 渲染进程结束的滑动窗口、自动重载退避与无响应宽限状态机；时钟与定时器注入，不依赖 Electron |
 | | `src/window-chrome.mjs` | 平台无边框判定、原生控制按钮布局配色，以及向内容页注入顶部拖拽与按钮避让样式 |
+| | `src/window-state.mjs` | 主窗口上次正常态几何的持久化与启动/归位计算：多显示器可见性、按最大交集选屏、原子读写与受控错误码 |
 | | `src/updater.mjs` | 内网静态更新源检查、SemVer 比较、下载（块级差分、断点续传、进度与取消）与哈希校验、更新摘要解析；启动读取员工包的更新设置时加载 |
 | | `src/update-notice-state.mjs` | 更新提示浮层的延迟/版本状态持久化；随 `updater.mjs` 加载 |
 | | `src/update-notice-view.mjs` | 更新提示浮层视图（`resources/update.html`）动作分发、隔离加载与下载进度原位告知 |
@@ -123,6 +124,7 @@
 - **启动链路**：窗口与托盘先出现；更新检查随窗口发起、工作台启动前读取结论（命中强制更新不启动工作台；开窗时的答案超过 30 秒即重新请求）；profile 核对与更新检查并行，同一次启动只做一次并保留到工作台门禁；命令行登记与工作台启动并行。每次启动在工作台页面加载或失败后记一行 `startup.timing`（各阶段耗时，以及窗口首次显示的时刻 `windowReadyMs`）。登录 shell 按交互式登录读取（与终端一致），每次尝试至多 5 秒；它的答案加密留存给下一次启动（见下一条），`startup.timing` 的 `envSource` 记下本次用的是留存答案（`cache`）、本次询问（`live`）还是沿用图形进程环境（`fallback`）。企业登录、IAM 连通性诊断与升级模块在首次用到时才加载，开窗之前不解析。
 - **登录 shell 环境留存**：应用数据目录下的 `shell-env-cache.bin` 与 `shell-env-cache.key`（均 0600）留存登录 shell 相对图形进程环境的差量，整份记录经 AES-256-GCM 加密，任何环境变量都不以明文落盘；密钥与密文同目录，不阻止同账户进程解密。同一 shell 路径、同一主目录、启动文件（zsh 与 bash 的各启动文件）未变且未超过 24 小时才使用；其他 shell 每次实时询问。用了留存答案的启动在工作台加载 5 秒后后台再询问一次，答案只留给下一次启动。用户从托盘「修复命令行工具」时先重新询问登录 shell；`HELUO_DESKTOP_REFRESH_ENV=1` 让本次启动照常询问。
 - **原生无边框与托盘行为**：macOS 与 Windows 隐藏系统标题栏且不设壳自绘标题栏，内容视图铺满窗口，原生窗口控制按钮叠在内容上并由壳注入拖拽区与避让样式（macOS 侧栏上内边距 38px，该空间与窗口顶边 12px 整条为拖拽区，系统的双击在此缩放并还原；Windows 顶栏按 `env(titlebar-area-x)` 留空且不小于 144px）；Linux 沿用系统框架。关窗仅隐藏窗口，托盘「退出」直接停服务后退出。
+- **主窗口几何记忆**：正常态尺寸、位置与最大化标记写入 `userData/window-state.json`（schema 1，临时文件原子替换，0600），最小化与全屏几何不记录；启动时按连接显示器校验可见性（横跨多屏按最大交集选屏），不可见时回退主屏工作区并保留原尺寸偏好，启动回退与裁剪不覆盖已保存记录，仅真实移动、缩放或切换最大化才更新；最小化窗口与显示器热拔插不写入占位几何，归位应用最小宽高，Linux 仅恢复尺寸与最大化并交由窗口管理器放置。
 - **载荷 pnpm 与 store 自愈**：包操作统一经载荷 Node 运行载荷 `bin/pnpm.mjs`；壳先核对安装器 `CAPABILITIES`（缺少 `--pnpm-from-host` 或持久归档能力报 `INSTALLER_CAPABILITY_MISSING`），并通过 `--pnpm-store` 预检 + `--reinstall-on-store-mismatch` 授权清空恢复 store 错配。
 - **密钥入库与明文清理**：安装器经 `embeddedScriptExec` 直接运行 `@heluo/forge-core-iam/bin/heluo-forge.mjs` 写入凭据库并清除匹配摘要的明文密钥；无法核验凭据绑定或旧标记缺消费证据时保留文件并在首启日志提示管理员核对。
 - **内置运行时平台路径**：Windows 原地使用载荷不复制，macOS/Linux 首次调用复制到 `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`；载荷缺失或非本机构建报 `EMBEDDED_RUNTIME_MISSING`。
@@ -139,6 +141,7 @@
 - **升级链路的真机对照**：块级差分的请求数与耗时、断点续传（目标更新源对安装包返回 `Accept-Ranges: bytes` 与 `ETag`）、下载中的进度与取消、Windows 任务栏进度，目前只有离线用例，目标内网更新源与成品包上待验；发布脚本是否在清单中写入更新摘要 `releaseNotes` 待确认。
 - **启动耗时的真机对照**：启动链路并行化后首启与日常启动在目标终端的实际耗时（成品包、三平台、企业内网更新源与 IAM）尚无改动前后的对照，目前只有离线用例；取证读事件日志的 `startup.timing` 与首启日志的分步耗时。
 - **登录 shell 环境留存与按需加载的真机表现**：装有 nvm、conda、oh-my-zsh 的机器上命中留存答案时的 `envMs` 前后对照，启动文件之外的变化滞后一次启动的体感，托盘修复重新询问的等待，以及 Windows 冷盘与 Defender 扫描下开窗前解析量的变化。目前只有离线用例与本机探针（命中路径亚毫秒级；本机 Electron 44.7.0 下开窗前整图导入约 6.5ms 降到约 3.3ms，暖盘缓存、未打包运行）。取证读同一台机器连续两次启动的 `startup.timing`（`envMs`、`envSource`、`windowReadyMs`）。
+- **主窗口几何记忆的真机验收**：Windows、macOS 与 Linux 真机上 `unmaximize` 事件与窗口几何的时序、最大化状态下拔掉所在显示器、外接屏热拔插与 125%/150% DPI 切换，以及 Windows 上 `renameSync` 覆盖已存在文件的语义；目前只有离线用例。
 
 ## 验证
 
