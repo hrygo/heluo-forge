@@ -8,7 +8,7 @@
 
 ## [Unreleased]
 
-本版让企业用户可以在更完整的四端下载入口完成安装，直接在受控对话中订阅 Git 技能仓库，并在 IAM 网关迁移后继续使用原有个人凭证；同时降低并发登录与 CI 波动对日常使用的影响。产品改为仅以带壳桌面应用发布：本机 Web 版与员工包启动器自装方式退役，Windows 只支持 x64。发布配置改为环境里一份 JSON 文档，通用的取值与各插件自己的分开放，密钥集中写在各自的 `secrets` 分组里，每个配置项只有一个名字，就是它在文档里的路径，文档的形状有一份带说明的 JSON Schema 可查，制包方新增配置项不再需要修改工作流；随员工包交付的扩展在文档里用一个列表指定，每个扩展只构建一次，并可以指定各在哪个网络生效。
+本版让企业用户可以在更完整的四端下载入口完成安装，直接在受控对话中订阅 Git 技能仓库，并在 IAM 网关迁移后继续使用原有个人凭证；同时降低并发登录与 CI 波动对日常使用的影响。产品改为仅以带壳桌面应用发布：本机 Web 版与员工包启动器自装方式退役，Windows 只支持 x64。发布配置改为环境里一份 JSON 文档，通用的取值与各插件自己的分开放，密钥集中写在各自的 `secrets` 分组里，每个配置项只有一个名字，就是它在文档里的路径，文档的形状有一份带说明的 JSON Schema 可查，制包方新增配置项不再需要修改工作流；随员工包交付的扩展在文档里用一个列表指定，每个扩展只构建一次，并可以指定各在哪个网络生效；DOP 工作台随员工包交付。
 
 ### Added
 
@@ -16,6 +16,7 @@
 - `forge-plugin-skills-manager` 支持 Git 仓库技能订阅与受控对话内操作能力（#888）。
 - 建立项目 `CHANGELOG.md` 规范与 Release Notes 自动联动机制（支持 `check:changelog`、`changelog:draft`、`changelog:release`、`changelog:extract`）。
 - `node scripts/env-contract.mjs` 新增 `template`（输出发布配置文档的骨架）、`validate`（保存前用构建的规则核对文档）与 `stage`（工作流的暂存步骤）三个子命令。
+- DOP 工作台随员工包交付：登记为桌面扩展 `devops-workbench`，发布配置文档的 `common.build.desktopExtensions` 列出它时，员工包作业构建它一次并随四个桌面安装包交付，两个网络都装，没有自己的配置键；地址取安装期判定的网络区域入口或工作台自己的连接配置。单独安装的方式不变（#993）。
 - `node scripts/env-contract.mjs` 新增 `schema` 子命令，输出发布配置文档形状的 JSON Schema 并入库为 `docs/contracts/release-config.schema.json`：每个可携带的键在它的路径上并带说明，必填的键在 `required` 里。管理员在文档里写 `$schema` 指向它的一份副本，编辑器即补全键名并标出写错的键；取值仍由 `validate` 核对（#966）。
 
 ### Changed

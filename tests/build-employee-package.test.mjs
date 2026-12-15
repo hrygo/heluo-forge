@@ -135,7 +135,7 @@ test('every extension besides the enterprise base is one role of the list: the e
   assert.deepEqual(roles(stage(none, 'none-staged')), ['enterprise']);
 
   // One registry holds every plugin the package can carry besides the enterprise base: the
-  // engineering suite is a role like the three that can be limited to networks.
+  // engineering suite and the DOP workbench are roles like the three that can be limited to networks.
   // Which ship is the enterprise's choice in the configuration, one list for all of them; the
   // build writes the list into the manifest's rows, in the order of the list, and a desktop job
   // follows the package. The configuration file carries the zone rules alone.
@@ -144,6 +144,7 @@ test('every extension besides the enterprise base is one role of the list: the e
     { role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan', zoneKey: true },
     { role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', zoneKey: true },
     { role: 'experts', package: '@heluo/forge-plugin-experts', zoneKey: true },
+    { role: 'devops-workbench', package: '@heluo/forge-plugin-devops-workbench', zoneKey: false },
   ]);
   const standard = build('standard', { 'common.build.desktopExtensions': 'skills-manager' });
   assert.deepEqual(enterpriseConfigOf(standard.output).install, {});
@@ -159,6 +160,19 @@ test('every extension besides the enterprise base is one role of the list: the e
   // The staged copy is the built package: every row, file and digest is the build's.
   assert.deepEqual(toggledInspection.manifest.packages, toggled.packages);
   for (const { file, sha256 } of toggled.packages) assert.equal(sha256Of(readFileSync(join(toggled.output, file))), sha256, file);
+
+  // The DOP workbench is a role like the others (issue #993): listed, the package carries it
+  // where a desktop job stages it, in both networks, and it takes no configuration key.
+  const workbench = build('workbench', { 'common.build.desktopExtensions': 'skills-manager, devops-workbench' });
+  const workbenchInspection = stage(workbench, 'workbench-staged');
+  assert.deepEqual(roles(workbenchInspection), ['enterprise', 'skills-manager', 'devops-workbench']);
+  assert.equal(workbenchInspection.manifest.packages.find(({ role }) => role === 'devops-workbench').name, '@heluo/forge-plugin-devops-workbench');
+  for (const entry of workbenchInspection.manifest.packages.slice(1)) {
+    assert.equal(Object.hasOwn(entry, 'networkZones'), false, '不限区的条目不带区域字段');
+  }
+  assert.deepEqual(enterpriseConfigOf(workbench.output).install, {}, 'the workbench needs no network zone entry');
+  assert.equal(workbenchInspection.extensions.length, 2, 'the shell hands both archives to the installer');
+  assert.ok(workbenchInspection.extensions.some((file) => basename(file).includes('devops-workbench')));
 
   // 适用区域声明（issue #776）：区域由文档自己的键给出，随包声明，清单条目带区域。
   const zoned = build('zoned', { 'common.build.desktopExtensions': 'experts, skills-manager', [expertsZones]: 'office', ...rules });
@@ -177,9 +191,11 @@ test('every extension besides the enterprise base is one role of the list: the e
     [{ 'common.build.desktopExtensions': 'skills-manager', [skillsZones]: 'dev, intranet' }, 'CONFIG_INVALID', /common\.build\.extensionZones\.skills-manager must list dev, office or both/u],
     // 区域要靠包内的判定规则才能确定：没有判定入口时出包即拒绝，不留到桌面作业才发现。
     [{ 'common.build.desktopExtensions': 'experts', [expertsZones]: 'office' }, 'DESKTOP_CONFIG_INVALID', /common\.build\.extensionZones\.experts limits experts to networks, but the configuration gives no network zone entries/u],
-    // The suite runs in both networks: a zone path for it is not a path at all.
+    // The suite and the workbench run in both networks: a zone path for either is not a path at all.
     [{ 'common.build.desktopExtensions': 'skills-manager', 'common.build.extensionZones.engineering': 'dev' }, 'CONFIG_UNKNOWN_KEY',
       /unknown configuration key in the release configuration: common\.build\.extensionZones\.engineering \(refusing to guess where it belongs\)/u],
+    [{ 'common.build.desktopExtensions': 'devops-workbench', 'common.build.extensionZones.devops-workbench': 'office' }, 'CONFIG_UNKNOWN_KEY',
+      /unknown configuration key in the release configuration: common\.build\.extensionZones\.devops-workbench \(refusing to guess where it belongs\)/u],
     // Xiaoyuan is a role like the others: listed, the package carries it and needs its keys (the next test).
     [{ 'common.build.desktopExtensions': 'xiaoyuan' }, 'CONFIG_INVALID', /common\.build\.desktopExtensions lists xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl/u],
   ]) {

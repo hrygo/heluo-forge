@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-047 |
 | 文档名称 | 桌面扩展统一通道实施方案 |
-| 版本 | V0.7 |
+| 版本 | V0.8 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -22,7 +22,7 @@
 
 > 口径变化（2026-12-15）：发布配置键只以它在文档里的路径为名，本文各节写出的 `HELUO_*` 键名不再存在，本地演练的本机文件也用同样的路径；§8.2 已按文档里的写法给出，其余各节保留当时的记录。做法与验收见 [PLAN-046 §18](2026-12-13-release-config-single-secret.md#18-键只以文档路径为名)。
 
-> 口径变化（2026-12-15，#993）：小原改为可限区的角色，生产包把它限定在办公网。§3 与 §5.1 里「小原不限区、两个网络都装」是当时的记录；现行规则见规范 §3.2 与 §5，做法与验收见 §12。
+> 口径变化（2026-12-15，#993）：小原改为可限区的角色，生产包把它限定在办公网；DOP 工作台登记为 `devops-workbench`，两个网络都装。§3 与 §5.1 里「小原不限区、两个网络都装」与四个角色的登记表是当时的记录；现行规则见规范 §3.2、§4 与 §5，做法与验收见 §12 与 §13。
 
 > 编号变化（2026-12-15）：本文的文档编号由 CORP-DSH-PLAN-045 改为 CORP-DSH-PLAN-047，发布配置单一 Secret 实施方案同时由 CORP-DSH-PLAN-044 改为 CORP-DSH-PLAN-046。起因与做法见 [PLAN-046 §20](2026-12-13-release-config-single-secret.md#20-第二次更新基线与计划改号)。
 
@@ -306,3 +306,37 @@ G-C 在同一条任务分支上先行修复（提交 `5fb4d4d4`）：终端资�
 | `node scripts/env-contract.mjs validate <文件>` | 合成取值。四个角色都列、小原限办公网且只写办公网四个键与机器人名的文档通过，49 个可携带键里设了 17 个；多写 `dev` 的键被按键名拒绝；办公网令牌缺失时提示五个键必填 |
 
 尚未满足、只能在真实环境判定的：一次 tag 草稿构建；办公网与开发测试网各一台 Windows x64 目标机上的安装，办公网装小原，开发测试网不装。
+
+## 13. 补充：登记 DOP 工作台
+
+决定同 §12：「DOP也进包。两网都支持。」
+
+### 13.1 做法
+
+| 项 | 做法 | 理由 |
+|---|---|---|
+| 登记表 | 多一行 `devops-workbench`（`@heluo/forge-plugin-devops-workbench`），`zoneKey: false` | 两个网络都装，与研发套件同类；登记表是唯一要改的地方，出包、暂存、终端资产导出、草稿上传与终检都从它读 |
+| 不加「必须同列研发套件」的规则 | 工作台对 `devops`、`gitee` 是可选绑定，只靠企业底座也能运行 | 没有这个依赖就不立这条规则；生产包的取值里两者都在 |
+| 不新增配置键 | 地址沿用工作台自己的四层解析，随包的终端落在安装期判定的网络区域入口 | 两个入口 `common.networkZones.dev` 与 `common.networkZones.office` 已经随包交付，工作台没有另一个要填的值 |
+| 包本身不改 | 清单、测试入口、补丁层、详情页与图标沿用 | 登记只是让它进包；真实的包经 `buildBundle` 出包并通过核验 |
+
+### 13.2 受影响的路径
+
+- `services/forge-desktop/enterprise-config.mjs`：登记表一行与说明；`docs/contracts/release-config.schema.json` 重新生成。
+- `tests/support/employee-package-fixture.mjs`：出包用例的源码夹具多一个包目录。
+- 文档：规范 §2、§4，机制文档 §3、§9，端到端文档 §3、§8，网络区域架构 §5.2，DOP 工作台的设计与 README，需求基线的确认事项。
+
+### 13.3 边界
+
+- 工作台仍可单独安装，独立插件形态的去留仍按 #826 待裁定。随包与单独安装的是同一个包名，安装器按现有规则对齐版本与选择。
+- 不限网络：两个网络都装。将来的 EGM（#992）若随包，同样是在登记表加一行，登记表的形状不变。
+
+### 13.4 验证
+
+| 命令 | 结果 |
+|---|---|
+| `buildBundle` 按包名出真实的包 | 56 个条目，含 `skills/`、`assets/`、`cordis.patch.yml` 与 `locale/`；对底座版本的钉定与出包时给出的一致；`verifyBundle` 通过 |
+| `node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs tests/stage-desktop-payload.test.mjs tests/init-enterprise-plugin.test.mjs services/forge-desktop/test/first-run.test.mjs tests/extract-plugin-assets.test.mjs tests/upload-draft-release.test.mjs tests/verify-draft-release.test.mjs tests/build-site-package.test.mjs tests/desktop-shell-contract.test.mjs` | 498 项，497 项通过、1 项跳过（只在 Linux 上运行的 DEB 用例），0 失败，约 21 秒。列出工作台时员工包清单有它一行，桌面壳盘点到它的归档，四个桌面目标都原样暂存，上传器的清理认得它的 tgz；为它写区域键以 `CONFIG_UNKNOWN_KEY` 被拒 |
+| `node scripts/env-contract.mjs validate <文件>` | 合成取值，五个角色都列、小原限办公网、专家限开发测试网的文档通过，49 个可携带键里设了 17 个 |
+
+尚未满足、只能在真实环境判定的：一次 tag 草稿构建，草稿上四个桌面回执都带工作台；两类网络各一台目标机上工作台可打开并取到所在网络的 DOP 入口。

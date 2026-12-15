@@ -71,6 +71,10 @@
 3. **环境变量（重启生效）**：复用 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS`，并支持 `HELUO_EKB_*` 知识库参数注入；
 4. **安装期网络区域入口**：前三层未指定时，读取底座 `forgeEnterpriseBase.network` 公布的当前区域（`dev` / `office`）入口 `entry`。
 
+## 随员工包交付
+
+本包登记为桌面扩展 `devops-workbench`（[登记表](../../services/forge-desktop/enterprise-config.mjs)）。发布配置文档 `common.build` 段的 `desktopExtensions` 列出 `devops-workbench` 时，员工包作业用统一的出包器把它构建一次，四个桌面安装包照包原样暂存，安装器写入；不列出就不随包。它不限网络，两个网络都装，也没有自己的发布配置键：随包安装的终端没有做上面前三层配置时，地址取安装期判定的网络区域入口。单独安装的方式不变。录入步骤见[企业配置规范](../../docs/engineering/env-and-private-config-conventions.md)。
+
 ## 本地验证
 
 在仓库根目录执行：

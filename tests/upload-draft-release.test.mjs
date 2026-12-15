@@ -558,6 +558,7 @@ test('the tarballs pruning recognises are the ones the build can name: the insta
     'heluo-forge-plugin-xiaoyuan-1.2.3.tgz',
     'heluo-forge-plugin-skills-manager-1.2.3.tgz',
     'heluo-forge-plugin-experts-1.2.3.tgz',
+    'heluo-forge-plugin-devops-workbench-1.2.3.tgz',
   ]);
   for (const packageName of packages) {
     assert.equal(MANAGED_TARBALL.test(managedTarballName(packageName, '1.2.3-corp.1')), true, packageName);

@@ -414,16 +414,17 @@ test('每个桌面目标都原样暂存员工包携带的扩展，自己不构�
   const args = stageArgs(root, artifact);
   writeFileSync(args.lockPath, `${JSON.stringify(ledger(artifact))}\n`);
   const staged = join(args.output, 'resources', ASSETS_DIR);
-  // What the employee build wrote when the list named both extensions: a row each, with the
+  // What the employee build wrote when the list named the extensions: a row each, with the
   // tarball the employee job built. The desktop job copies what the package carries and makes
   // no choice of its own.
+  const listed = ['skills-manager', 'experts', 'devops-workbench'];
   for (const [target, name, plaintextSecret] of [
     ['mac-arm64', 'mac', false], ['win-x64', 'win', false], ['linux-x64', 'linux-legacy', true], ['linux-arm64', 'linux', false],
   ]) {
-    stagePayload({ ...args, target, employeeAssets: employeeAssetsFixture(root, name, { plaintextSecret, extensions: ['skills-manager', 'experts'] }) });
+    stagePayload({ ...args, target, employeeAssets: employeeAssetsFixture(root, name, { plaintextSecret, extensions: listed }) });
     const inspected = inspectEmployeePackage(staged);
     assert.equal(inspected.ok, true, inspected.problems?.join('; '));
-    assert.deepEqual(inspected.manifest.packages.map(({ role }) => role), ['enterprise', 'skills-manager', 'experts'], `${target} stages exactly the extensions the package carries`);
+    assert.deepEqual(inspected.manifest.packages.map(({ role }) => role), ['enterprise', ...listed], `${target} stages exactly the extensions the package carries`);
     assert.deepEqual(inspected.extensions, inspected.manifest.packages.slice(1).map(({ file }) => join(staged, file)), `${target} hands every extension to the installer`);
     if (plaintextSecret) {
       assert.equal(existsSync(join(staged, 'enterprise-plugin/iam-client-secret.txt')), false, '剥离明文密钥不动扩展');
