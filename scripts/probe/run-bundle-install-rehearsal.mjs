@@ -281,6 +281,15 @@ async function probeCompactionDefaults(host, profileRows) {
       const rows = structuredClone([...startup, ...compactionPresets, { ...budgetRow, name: budgetUrl, ...overrides }]);
       await ctx.loader.root.update(rows);
       await ctx.loader.await();
+      if (Object.keys(overrides).length === 0) {
+        const entry = [...ctx.loader.entries()].find(({ options }) => options.id === 'heluo-compaction-defaults');
+        const before = entry?.fiber?.runtime?.fibers?.length ?? 0;
+        const { waitForCompactionDefaults } = await import(pathToFileURL(join(enterpriseDir, 'src', 'index.mjs')).href);
+        await waitForCompactionDefaults(ctx);
+        await ctx.loader.await();
+        const after = entry?.fiber?.runtime?.fibers?.length ?? 0;
+        record('installed-compaction-defaults-mount-once', before === 1 && after === 1, { profile, before, after });
+      }
       const read = engine => engine ? [engine.config.headroomTokens, engine.config.maxTokens] : null;
       const budgets = new Map();
       if (rootCompaction) budgets.set('root', read(ctx.get('compaction')));

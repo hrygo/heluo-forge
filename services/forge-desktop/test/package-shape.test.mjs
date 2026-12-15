@@ -4,8 +4,9 @@
  * The shell is not an npm artifact: its deliverable is the packaged app, and
  * the two Electron toolchain dependencies are build-time only. That is why
  * they live in devDependencies and why their versions are pinned exactly:
- * the verified shell pin below makes a
- * floating Electron a different, unverified runtime (plan §4.5-2).
+ * the dsh native loader's Electron fingerprint allowlist (43.0.0, 44.0.0,
+ * 44.7.0, 44.11.5, 45.0.0-alpha.6 for node-addon-require-builtin@0.1.10)
+ * makes a floating Electron a different, unverified runtime (plan §4.5-2).
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -16,8 +17,11 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = join(here, '..');
 
-/** The only Electron builds the dsh fingerprint allowlist accepts for this shell. */
-export const ELECTRON_PIN = '44.12.2';
+/** Electron fingerprint allowlist of dsh 0.3.0-rc.2's node-addon-require-builtin@0.1.10. */
+export const ELECTRON_FINGERPRINT_ALLOWLIST = new Set(['43.0.0', '44.0.0', '44.7.0', '44.11.5', '45.0.0-alpha.6']);
+
+/** Pinned inside the dsh fingerprint allowlist; ships Node 24.22.3, the repository floor. */
+export const ELECTRON_PIN = '44.11.5';
 export const ELECTRON_BUILDER_PIN = '26.0.12';
 
 /** Rule kept pure so the mutation cases below prove it fails. */
@@ -43,6 +47,7 @@ export function pinnedProblems(manifest) {
 
 test('清单形态：钉版 devDependencies、零运行时依赖、files 闭包不夹带工具链', async () => {
   const manifest = JSON.parse(await readFile(join(PKG_ROOT, 'package.json'), 'utf8'));
+  assert.ok(ELECTRON_FINGERPRINT_ALLOWLIST.has(ELECTRON_PIN), 'the locked Electron must be accepted by the dsh native loader fingerprint allowlist');
   assert.deepEqual(pinnedProblems(manifest), []);
   assert.deepEqual(manifest.files, ['src', 'README.md']);
   assert.ok(manifest.engines.dsh);
@@ -52,10 +57,10 @@ test('清单形态：钉版 devDependencies、零运行时依赖、files 闭包�
 test('钉版反向：浮动范围、未知版本与运行时依赖各自被拒（变异证明）', async () => {
   const manifest = JSON.parse(await readFile(join(PKG_ROOT, 'package.json'), 'utf8'));
   const variants = [
-    [{ ...manifest, devDependencies: { ...manifest.devDependencies, electron: '^44.12.2' } }, /electron.*exactly/],
-    [{ ...manifest, devDependencies: { ...manifest.devDependencies, electron: '44.12.2' , 'electron-builder': '~26.0.12' } }, /electron-builder.*exactly/],
-    [{ ...manifest, devDependencies: { ...manifest.devDependencies, electron: '44.11.5' } }, /exactly/],
-    [{ ...manifest, dependencies: { electron: '44.12.2' } }, /no runtime dependencies/],
+    [{ ...manifest, devDependencies: { ...manifest.devDependencies, electron: '^44.11.5' } }, /electron.*exactly/],
+    [{ ...manifest, devDependencies: { ...manifest.devDependencies, electron: '44.11.5' , 'electron-builder': '~26.0.12' } }, /electron-builder.*exactly/],
+    [{ ...manifest, devDependencies: { ...manifest.devDependencies, electron: '44.12.2' } }, /exactly/],
+    [{ ...manifest, dependencies: { electron: '44.11.5' } }, /no runtime dependencies/],
     [{ ...manifest, devDependencies: { ...manifest.devDependencies, foo: '^1.0.0' } }, /floating range/],
   ];
   for (const [variant, pattern] of variants) {

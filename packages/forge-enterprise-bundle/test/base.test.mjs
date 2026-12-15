@@ -163,22 +163,31 @@ test('base admission: when the gate refuses, nothing is published', (t) => {
 
 test('base readiness waits for the sibling compaction defaults hook', async () => {
   const order = [];
+  const activated = { async await() { order.push('await'); } };
   const entry = {
     options: { id: 'heluo-compaction-defaults' },
     disabled: false,
-    async init() { order.push('init'); },
-    fiber: { async await() { order.push('await'); } },
+    async init() { order.push('init'); this.fiber = activated; },
   };
   await waitForCompactionDefaults({ loader: { entries: () => [entry] } });
+  assert.equal(entry.fiber, activated);
   assert.deepEqual(order, ['init', 'await']);
+
+  // The Loader's refresh() skips an entry that already has a fiber, but init()
+  // has no such guard. Calling it again would create a second fiber that the
+  // Loader no longer tracks.
+  order.length = 0;
+  await waitForCompactionDefaults({ loader: { entries: () => [entry] } });
+  assert.deepEqual(order, ['await'], 'must not reinitialize an existing Loader fiber');
 
   // Disabled defaults leave the host budget: the base must not wait for a hook that will not register.
   const disabled = { ...entry, disabled: true, async init() { order.push('disabled-init'); } };
+  order.length = 0;
   await waitForCompactionDefaults({ loader: { entries: () => [disabled] } });
-  assert.deepEqual(order, ['init', 'await'], 'a disabled row is skipped');
+  assert.deepEqual(order, [], 'a disabled row is skipped');
 
   // An invalid row fails activation after the Loader reports it; the base still publishes and the engine falls back.
-  const invalid = { ...entry, fiber: { async await() { throw new Error('invalid budget'); } } };
+  const invalid = { ...entry, init: undefined, fiber: { async await() { throw new Error('invalid budget'); } } };
   await waitForCompactionDefaults({ loader: { entries: () => [invalid] } });
 
   // A different loader/profile without the row is not an error.

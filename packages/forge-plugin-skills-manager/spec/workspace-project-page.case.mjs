@@ -28,7 +28,7 @@ const react = {
   forwardRef(render) { return render; },
   createContext() { return { Provider() {}, Consumer() {} }; },
   useMemo(fn) { return fn(); }, useCallback(fn) { return fn; }, useContext() { return {}; }, useId() { return "id"; }, memo(c) { return c; },
-  Fragment: Symbol.for("react.fragment"), version: "18.3.1",
+  Fragment: Symbol.for("react.fragment"), version: "19.3.1",
   Children: { map(children, fn) { return [].concat(children ?? []).filter((c) => c != null).map(fn); }, forEach() {}, count: () => 0, toArray: (c) => [].concat(c ?? []), only: (c) => c },
   isValidElement: (v) => !!v && typeof v === "object", cloneElement: (e) => e, createRef: () => ({ current: null }),
   Component: class { constructor(props) { this.props = props; } }, PureComponent: class { constructor(props) { this.props = props; } },
