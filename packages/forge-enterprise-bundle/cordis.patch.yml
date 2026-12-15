@@ -62,6 +62,16 @@
   name: '@deepseek-ai/dsh-cua'
   disabled: !!js "(() => { const [major, , build] = process.getBuiltinModule('node:os').release().split('.').map(Number); return process.platform === 'darwin' ? major < 23 : process.platform === 'win32' ? process.arch !== 'x64' || build < 22000 : true; })()"
 
+# 官方 app-cast 通过 Desktop Host 的 GPU 共享纹理链路显示 CUA 应用窗口实时预览。Forge 壳启动的
+# 是普通嵌入式 dsh web，没有 dsh-desktop-host、共享纹理接收链路与纹理 preload，预览必然失败。
+# 停用该行后它不再向 cuaPreviewPreference 注册，Computer use 权限页的「显示实时预览」开关随之
+# 移除；核心 CUA 的权限、观察、截图与输入不受影响。只停 app-cast：frame-forwarding 是其他
+# 消费者可能复用的共享行，cua-animations 也不是本项要降级的入口。带 name 守卫，上游换包时跳过。
+# 降级记录与验收见 docs/design/plugins/forge-enterprise.md §5.1.11。
+- id: app-cast
+  name: '@deepseek-ai/dsh-app-cast'
+  disabled: true
+
 # 内置运行时（CORP-DSH-DESIGN-025）：桌面壳随包携带上游的 primary runtime，并以 DSH_PRIMARY_RUNTIME
 # 交出它的位置。上游自己把这两行只对名为 desktop 的 profile 打开；这里只去掉 profile 名这一条限制，
 # 其余语义与上游一致——没有该变量时工具行保持停用、Office 技能照旧指向用户自己的 Python，

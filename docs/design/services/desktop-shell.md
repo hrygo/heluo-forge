@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.7.11 |
+| 版本 | V0.7.12 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -141,6 +141,8 @@
 **窗口组成**：macOS 与 Windows 采用 `titleBarStyle: 'hidden'`：系统标题栏隐藏，窗口里没有壳自绘的标题栏或其他边框，`WebContentsView` 铺满整个客户区（`barHeight: 0`）。最小化、最大化（macOS 为缩放）与关闭是系统自己的按钮，直接叠在内容上。macOS 的红绿灯在左上（`trafficLightPosition: { x: 14, y: 14 }`）；Windows 以透明 `titleBarOverlay` 在右上显示三个按钮，高度 36。内容页加载完成后，壳以 `insertCSS` 把顶部设为拖拽区、交互控件放行，并让页面为原生按钮留出位置：macOS 的侧栏头部让出红绿灯下方，让出的空间与窗口顶边 12 像素整条都是拖拽区，不依赖页面是否有自己的顶栏；Windows 的顶栏自按钮起点起留空（见 §5「window-chrome」）。Linux 保留系统框架。窗口与内容视图采用系统浅深外观对应的背景色（浅色 `#F4F8FC`、暗色 `#090E1A`）和默认最小尺寸（`960×640`，以主显示器可用空间为上限），并随 `nativeTheme` 变化同步；Windows 同步 `titleBarOverlay` 的按钮配色 `#0E2A52` / `#F1F5F9`。壳不设置应用菜单，窗口自身也不加载任何页面：macOS 沿用 Electron 默认的系统菜单栏（复制、粘贴等编辑快捷键依赖它），无边框的 Windows 窗口不显示菜单栏，Linux 的菜单栏由系统框架承载。引导页（`brand/status.html`）显示小原 Work 主图标，缺图时保留产品名称、状态和操作。状态页、工作区与更新浮层均隔离执行，无 Node 与 `preload`。主进程经 `did-navigate-in-page` 核对状态页的本地文件与主框架后受理自愈操作。
 
 **渲染进程异常自愈**：工作台的渲染进程在 `WebContentsView` 上，`render-process-gone`、`unresponsive` 与 `responsive` 均挂在该视图的 webContents 上；窗口自身的 webContents 从不加载页面，不能作为工作台卡顿的观察点。`clean-exit` 是正常结束（同源导航可能换进程），不计入崩溃；退出中的结束也不处理。`launch-failed` 与 `integrity-failure` 两类结束重载也不会恢复，不占用重试预算：首次结束即停在 `status.html`，错误码保留各自的 `RENDERER_LAUNCH_FAILED` 与 `RENDERER_INTEGRITY_FAILURE`，以便呈现对应因果的指引。其余结束按 60 秒滑动窗口计数：前两次自动重载页面，退避分别为 1 秒与 3 秒，重载只换页面，仍在运行的 `dsh` 服务与其中的任务不中断；第 3 次停在 `status.html`，错误码 `RENDERER_CRASH_LOOP`，主操作「重新加载工作台」经 `#heluo-reload-workspace` 受理。崩溃前的工作台地址（含当前路由与 launch token 的地址）只留在内存中作为重载目标，不进入日志；地址不属于受信 origin 时重载 origin 本身。重载前检查运行时的快照：服务已退出时先有界停止并清引用，再走既有的工作台启动重试，不向已退出的地址发请求。页面加载期间的渲染进程结束由同一恢复路径处理：Chromium 对加载的拒绝不会升级为致命启动失败，恢复路径先于加载失败裁定完成。更新操作进行中发生的结束先记为待恢复；更新流程结束而应用未退出时立即重载，更新停止工作台并重启时由更新流程接管。工作台持续无响应超过 15 秒时等待期照常计时：窗口在前台则记录 `renderer.unresponsive-timeout` 并弹出原生对话框，不在前台则保留到窗口重新获得焦点时提示。恢复响应清除等待；若提示打开期间页面恢复，两个选项都不再执行。挂起的渲染进程不会处理下一次导航，选择重载时先使其崩溃（`forcefullyCrashRenderer`），再由 `render-process-gone` 的恢复路径立即重载页面；服务仍不重启。若预期的结束在短等待内没有到达，回退为直接重载页面本身（记 `renderer.unresponsive-reload-timeout`），不再静默丢弃这次请求；回退重载被拒时重新布防无响应等待，页面不会永久卡在无提示状态。跨状态切换（状态页呈现、工作区进入）会清理上一页面遗留的过期提示、待执行重载与强制结束标记；崩溃地址（含 launch token）在非「重新加载工作台」状态页与窗口关闭时同样清除。状态页自身的渲染进程结束只重载一次状态页，避免状态页循环。`status.html` 带严格 CSP（`default-src 'none'; img-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'`）与 `prefers-reduced-motion` 适配，仍保持零 preload、零外链。图片显式放行 `file:`：页面经 `loadFile` 加载，吉祥物不能依赖 `'self'` 对 file 源的匹配细节；该策略不放开网络、脚本或表单。
+
+**自动电脑操作实时预览降级**：Forge 不接入官方 Desktop 的 GPU 共享纹理链路：工作台是普通嵌入式 `dsh web`，没有 `dsh-desktop-host`、共享纹理接收端与纹理 preload，上游 `dsh-app-cast` 的预览在 Forge 上必然失败。企业底座停用 `@deepseek-ai/dsh-app-cast` 行（带 name 守卫）后，该插件不再向 `cuaPreviewPreference` 注册，Computer use 权限页不再出现「显示实时预览」开关。`ui-cua` 的用户配置、核心 CUA 的权限、应用授权、观察、截图与输入不受影响；共享的 `frame-forwarding` 与 `cua-animations` 行保持上游形态。详见[企业账号与模型组合包设计 §5.1.11](../plugins/forge-enterprise.md#5111-应用投屏实时预览降级)。
 
 ## 5. 接口与配置
 
@@ -423,6 +425,7 @@ launch URL 的查询串与片段、客户端密钥、环境变量取值不进入
 | Computer Use 平台准入 | 企业底座 `ui-cua` 行以 `name: '@deepseek-ai/dsh-cua'` 守卫，按 Darwin 主版本 23（macOS 14）与 Windows 11 x64（NT build 22000）求值 `disabled`；边界与变异用例证明去掉版本、架构或非桌面兜底会误开 macOS 13、Windows 10、Windows ARM64 与 Linux | `node --test packages/forge-enterprise-bundle/test/bundle-patch.test.mjs`。未在 macOS 13、Windows 10、Windows ARM64 与银河麒麟的真实界面复测；Windows 11 x64 的 CUA 成品包实机验收仍待目标机 |
 | openKylin 兼容性 | 2026-12-04，源码 `a3be4c38` 在 openKylin 镜像通过 x64、arm64 的 SQLite 兼容检查 | [x64 运行](https://github.com/hrygo/heluo-forge/actions/runs/47228670912) · [arm64 运行](https://github.com/hrygo/heluo-forge/actions/runs/47228670537) |
 | 员工包端到端 | 三平台成品安装、企业首启、托盘与退出 | 待执行（计划 G2、G3、G4）。企业更新源见 §11.1 |
+| Computer Use 应用投屏实时预览降级 | 企业底座停用 `app-cast`（`@deepseek-ai/dsh-app-cast`，带 name 守卫）：该行不再向 `cuaPreviewPreference` 注册，Computer use 权限页的「显示实时预览」开关随之移除；不改 `ui-cua` 的用户配置，不禁用 `frame-forwarding` 与 `cua-animations`，核心 CUA 不依赖预览链路 | `node --test packages/forge-enterprise-bundle/test/bundle-patch.test.mjs`。证据为上游 README／源码、补丁形态与变异用例；未在 Forge 成品包界面复测开关已移除，也未做投屏实机验收 |
 
 ## 11. 打包、升级与回退
 

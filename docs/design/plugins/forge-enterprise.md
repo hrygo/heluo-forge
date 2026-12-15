@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.17.1 |
+| 版本 | V1.17.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -251,6 +251,12 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 ### 5.1.10 自动电脑操作的平台准入
 
 官方 Computer Use 只支持 macOS 14+ 与 Windows 11 x64，不支持 WSL。企业底座 `cordis.patch.yml` 对上游 `ui-cua` 行加 `name: '@deepseek-ai/dsh-cua'` 守卫，并把 `disabled` 设为平台准入：macOS 的 Darwin 主版本 < 23、Windows 非 x64 或 NT build < 22000、其他平台为真；macOS 14+（arm64、x64）与 Windows 11 x64 仍由用户自己的开关决定。这里只停用入口与工具加载，不覆盖用户的 `enabled` 等设置，也不补 provider。支持矩阵、求值判据与未实机验收项见[桌面壳详细设计 §3.1](../services/desktop-shell.md#31-自动电脑操作平台准入)。
+
+### 5.1.11 应用投屏实时预览降级
+
+Forge 桌面工作台不接入官方 Desktop 的 GPU 共享纹理宿主链路：壳启动普通嵌入式 `dsh web`，没有 `dsh-desktop-host`、共享纹理接收端与纹理 preload，上游 `dsh-app-cast` 的预览在此必然失败。企业底座在 `cordis.patch.yml` 中以 `name: '@deepseek-ai/dsh-app-cast'` 守卫停用 `app-cast` 行。上游 README 说明该插件加载时向 `cuaPreviewPreference` 注册自己，Computer use 权限页才显示「显示实时预览」开关；该行停用后这个开关也不再出现。
+
+该降级不动 `ui-cua` 的 `enabled`、`blockPreview` 与 `blockAnimations` 配置，也不停用可能被其他消费者复用的 `frame-forwarding` 或 `cua-animations` 行。核心 CUA 的权限、应用授权、观察、截图与输入不依赖 app-cast 预览链路。用例覆盖停用行形态、name 守卫与变异；尚未在 Forge 成品包上做「开关已移除」的界面复测，详见[桌面壳详细设计 §10](../services/desktop-shell.md#10-测试矩阵)。
 
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering-bundle`）
 

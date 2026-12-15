@@ -115,12 +115,18 @@ function evaluateCuaGate(expression, platform, arch, release) {
   return new Function('process', `return Boolean(${expression});`)(fakeProcess);
 }
 
+/** 上游 app-cast 预览那一行：Forge 没有官方 Desktop 的共享纹理链路，必须带 name 守卫停用。 */
+const APP_CAST_ROW_TEXT = Object.freeze(["name: '@deepseek-ai/dsh-app-cast'", 'disabled: true']);
+
 /** 官方品牌占位行为什么不是停用形态；空列表表示逐行一致。保持纯函数，以便对变体复用。 */
 const brandRowProblems = (rows) => guardedDisabledRowProblems(rows, 'ui-brand-official', BRAND_ROW_TEXT);
 
 /** 官方账户通知行为什么不是停用形态；空列表表示逐行一致。 */
 const accountNotificationsRowProblems = (rows) =>
   guardedDisabledRowProblems(rows, 'ui-account-notifications', ACCOUNT_NOTIFICATIONS_ROW_TEXT);
+
+/** app-cast 预览行为什么不是停用形态；空列表表示逐行一致。 */
+const appCastRowProblems = (rows) => guardedDisabledRowProblems(rows, 'app-cast', APP_CAST_ROW_TEXT);
 
 /** 按 Loader 挂载该行时的样子求值一个表达式：`process.env`、`process.platform` 与 `dshHomePath`。 */
 function evaluate(expression, env, platform = process.platform) {
@@ -152,7 +158,7 @@ test('the base patch disables official access, generic model configuration and l
   // A disabled row carries nothing else: there is no config left to run it with.
   assert.deepEqual(
     [...rows.keys()].sort(),
-    ['compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-account-notifications', 'ui-brand-official', 'ui-cua', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
+    ['app-cast', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-account-notifications', 'ui-brand-official', 'ui-cua', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
     '顶层行只覆盖声明的官方停用项、内置运行时与压缩预算的启动依赖',
   );
 });
@@ -179,6 +185,31 @@ test('反向：官方账户通知行的任何一处改动都被识别（变异�
     const variant = new Map(rows);
     mutate(variant);
     assert.ok(accountNotificationsRowProblems(variant).length > 0, label);
+  }
+});
+
+test('the upstream app-cast preview row is disabled behind a name guard', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  assert.deepEqual(appCastRowProblems(rows), []);
+  // app-cast 是预览的提供者，不是账号/模型/凭据旁路，不进回灌检测。
+  assert.equal(OFFICIAL_ROWS.includes('app-cast'), false);
+  assert.equal(rows.has('frame-forwarding'), false, '共享的帧转发行不随本项停用');
+  assert.equal(rows.has('cua-animations'), false, '动画偏好不是预览链路，保持上游配置');
+});
+
+test('反向：app-cast 停用行的任何一处改动都被识别（变异证明）', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  const replace = (from, to) => (variant) => variant.set('app-cast', variant.get('app-cast').map((line) => (line === from ? to : line)));
+  const variants = [
+    ['整行删除：必然失败的预览入口重新出现', (variant) => variant.delete('app-cast')],
+    ['去掉 name 守卫：上游换了包也照命中', (variant) => variant.set('app-cast', ['disabled: true'])],
+    ['改为启用：预览入口重新进场', replace('disabled: true', 'disabled: false')],
+    ['换成别的包', replace(APP_CAST_ROW_TEXT[0], "name: '@deepseek-ai/dsh-other'")],
+  ];
+  for (const [label, mutate] of variants) {
+    const variant = new Map(rows);
+    mutate(variant);
+    assert.ok(appCastRowProblems(variant).length > 0, label);
   }
 });
 
