@@ -301,7 +301,7 @@ G-C 在同一条任务分支上先行修复（提交 `5fb4d4d4`）：终端资�
 
 | 命令 | 结果 |
 |---|---|
-| `node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs tests/stage-desktop-payload.test.mjs tests/init-enterprise-plugin.test.mjs services/forge-desktop/test/first-run.test.mjs` | 346 项通过、0 失败，约 13 秒。新增三条：出包按区域算必填键并拒绝区域外的键；安装期按区域裁剪小原，覆盖不适用不装、适用照装、区域未判定即停、未声明区域照装、已装的不动；Windows x64 的暂存副本带着区域声明 |
+| `node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs tests/stage-desktop-payload.test.mjs tests/init-enterprise-plugin.test.mjs services/forge-desktop/test/first-run.test.mjs` | 346 项通过、0 失败，约 13 秒。新增三条：出包按区域算必填键并拒绝区域外的键；安装期按区域裁剪小原，覆盖不适用不装、适用照装、区域未判定即停、未声明区域照装、已装的不动；Windows x64 的暂存副本带着区域声明。登记表里的角色全部列出、小原限办公网、专家限开发测试网时，员工包清单有五行扩展，次序照列表，两个限区的角色各带网络，包里只有办公网的小原连接与令牌，对应 #993 的第一条完成标准 |
 | 变异 | 出包脚本去掉按区域的判定、安装器去掉小原的裁剪，对应的新用例各自失败；还原后两个文件的摘要与改动前一致 |
 | `node scripts/env-contract.mjs validate <文件>` | 合成取值。四个角色都列、小原限办公网且只写办公网四个键与机器人名的文档通过，49 个可携带键里设了 17 个；多写 `dev` 的键被按键名拒绝；办公网令牌缺失时提示五个键必填 |
 
