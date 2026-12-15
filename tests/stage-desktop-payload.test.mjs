@@ -20,6 +20,7 @@ import { CLIENT_SECRET_CIPHER, encryptDeliverySecret, readPrivateRelease, SECRET
 import { pngSize } from '../scripts/derive-brand-icons.mjs';
 import { dedupeDshClosure, inspectDshClosure, officeEngineSourceNotice, parseArguments, pruneForeignPrebuilds, pruneOfficeEngineData, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
+import { installPulsarAddon } from '../scripts/prepare-pulsar-sdk.mjs';
 import { fakeCliLauncherBytes, fakeCliLaunchers } from './support/employee-package-fixture.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -105,20 +106,26 @@ function ledger(dsh, { dsh: varied = {} } = {}) {
   };
 }
 
-/** A stand-in for the locked Pulsar binary distribution: its package manifest and the header of the Windows x64 addon. */
-function pulsarSdk(root, name = 'pulsar-sdk') {
-  const directory = join(root, name);
+const pulsarTargets = ['win-x64', 'mac-arm64', 'linux-x64', 'linux-arm64'];
+
+/** Minimal native headers, with the same file types as the four official addons. */
+function pulsarSdk(root, target) {
+  const directory = join(root, 'pulsar-sdk-' + target);
   const module = join(directory, 'node_modules', 'pulsar-client');
   const binding = join(module, 'lib', 'binding');
   mkdirSync(binding, { recursive: true });
   writeFileSync(join(module, 'package.json'), JSON.stringify({ name: 'pulsar-client', version: '1.18.0' }));
-  const bytes = Buffer.alloc(80);
-  bytes.writeUInt16LE(0x5a4d, 0);
-  bytes.writeUInt32LE(64, 60);
-  bytes.writeUInt32LE(0x4550, 64);
-  bytes.writeUInt16LE(0x8664, 68);
-  writeFileSync(join(binding, 'pulsar.node'), bytes);
-  return { directory, bytes, digest: sha256(bytes) };
+  const bytes = fakeCliLauncherBytes(({ 'win-x64': 'win32-x64', 'mac-arm64': 'darwin-arm64' })[target] ?? target);
+  if (target === 'win-x64') bytes.writeUInt16LE(0x2002, bytes.readUInt32LE(60) + 22); // DLL
+  else if (target === 'mac-arm64') bytes.writeUInt32LE(8, 12); // MH_BUNDLE
+  else bytes.writeUInt16LE(3, 16); // ET_DYN
+  const file = join(binding, 'pulsar.node');
+  writeFileSync(file, bytes);
+  return { directory, file, bytes, digest: sha256(bytes) };
+}
+
+function pulsarLock(target, digest) {
+  return { version: '1.18.0', targets: { [target]: { nativeSha256: digest } } };
 }
 
 /** Stage the dsh fixture against a ledger written to disk: the matching row, with any field to vary. */
@@ -128,33 +135,61 @@ function stageWith(root, dsh, { dsh: variedDsh = {}, target } = {}) {
   return stagePayload(args);
 }
 
-test('Windows x64 暂存要求 Pulsar 原生库匹配已锁定的摘要', (t) => {
-  const root = temp(t);
-  const artifact = fixtureTgz(root);
-  const sdk = join(root, 'sdk');
-  const module = join(sdk, 'node_modules', 'pulsar-client');
-  const binding = join(module, 'lib', 'binding');
-  mkdirSync(binding, { recursive: true });
-  writeFileSync(join(module, 'package.json'), JSON.stringify({ name: 'pulsar-client', version: '1.18.0' }));
-  const bytes = Buffer.alloc(80);
-  bytes.writeUInt16LE(0x5a4d, 0);
-  bytes.writeUInt32LE(64, 60);
-  bytes.writeUInt32LE(0x4550, 64);
-  bytes.writeUInt16LE(0x8664, 68);
-  const file = join(binding, 'pulsar.node');
-  writeFileSync(file, bytes);
-  const args = { ...stageArgs(root, artifact), target: 'win-x64', pulsarSdk: sdk };
-  const lock = { ...ledger(artifact), pulsar: { version: '1.18.0', winX64: { nativeSha256: sha256(bytes) } } };
-  writeFileSync(args.lockPath, JSON.stringify(lock));
-  stagePayload(args);
-  assert.deepEqual(readFileSync(join(args.output, 'resources', 'pulsar-sdk', 'node_modules',
-    'pulsar-client', 'lib', 'binding', 'pulsar.node')), bytes);
-
-  bytes[79] = 1;
-  writeFileSync(file, bytes);
-  assert.throws(() => stagePayload({ ...args, output: join(root, 'wrong-sdk') }),
-    { code: 'PULSAR_SDK_INVALID', message: /addon digest/u });
+test('Pulsar release lock covers each target and its exact Apache archive', () => {
+  const { pulsar } = JSON.parse(readFileSync(join(REPO_ROOT, 'services/forge-desktop/runtime-lock.json')));
+  const sdk = JSON.parse(readFileSync(join(REPO_ROOT, 'services/forge-desktop/pulsar-sdk/package.json')));
+  assert.equal(pulsar.version, sdk.dependencies['pulsar-client']);
+  assert.deepEqual(Object.keys(pulsar.targets).sort(), [...pulsarTargets].sort());
+  const names = ['win32-unknown-x64', 'darwin-unknown-arm64', 'linux-glibc-x64', 'linux-glibc-arm64'];
+  for (const [i, target] of pulsarTargets.entries()) {
+    const record = pulsar.targets[target];
+    assert.equal(record.archiveUrl, `https://archive.apache.org/dist/pulsar/pulsar-client-node/pulsar-client-node-${pulsar.version}/napi-${names[i]}.tar.gz`);
+    assert.match(record.archiveSha512, /^[a-f0-9]{128}$/u);
+    assert.match(record.nativeSha256, /^[a-f0-9]{64}$/u);
+  }
 });
+
+test('Pulsar preparation refuses a modified archive before extracting and never executes the cross-built addon', (t) => {
+  const root = temp(t);
+  const target = 'linux-arm64';
+  const sdk = pulsarSdk(root, target);
+  const module = join(sdk.directory, 'node_modules/pulsar-client');
+  mkdirSync(join(module, 'src'));
+  const { bytes } = archive(dirname(sdk.file), 'binding', join(root, 'arm.tgz'));
+  const lock = pulsarLock(target, sdk.digest);
+  lock.targets[target].archiveSha512 = createHash('sha512').update(bytes).digest('hex');
+  rmSync(sdk.file);
+  assert.throws(() => installPulsarAddon(sdk.directory, target, Buffer.concat([bytes, Buffer.of(0)]), lock), /archive digest/u);
+  assert.equal(existsSync(sdk.file), false);
+  installPulsarAddon(sdk.directory, target, bytes, lock);
+  assert.deepEqual(readFileSync(sdk.file), sdk.bytes);
+  assert.match(readFileSync(join(module, 'src/cert.pem'), 'utf8'), /^-----BEGIN CERTIFICATE-----/u);
+});
+
+for (const [index, target] of pulsarTargets.entries()) {
+  test(`${target} 暂存校验 Pulsar 架构、摘要与 SDK 版本`, (t) => {
+    const root = temp(t);
+    const artifact = fixtureTgz(root);
+    const sdk = pulsarSdk(root, target);
+    const args = { ...stageArgs(root, artifact), target, pulsarSdk: sdk.directory };
+    const pin = (digest) => writeFileSync(args.lockPath, JSON.stringify({ ...ledger(artifact), pulsar: pulsarLock(target, digest) }));
+    pin(sdk.digest);
+    stagePayload(args);
+    const copy = join(args.output, 'resources', 'pulsar-sdk', 'node_modules', 'pulsar-client', 'lib', 'binding', 'pulsar.node');
+    assert.deepEqual(readFileSync(copy), sdk.bytes);
+    const altered = Buffer.concat([sdk.bytes, Buffer.of(1)]);
+    writeFileSync(sdk.file, altered);
+    assert.throws(() => stagePayload(args), { code: 'PULSAR_SDK_INVALID', message: /digest/u });
+    const other = pulsarSdk(root, pulsarTargets[(index + 1) % pulsarTargets.length]);
+    pin(other.digest);
+    assert.throws(() => stagePayload({ ...args, pulsarSdk: other.directory }), { code: 'PULSAR_SDK_INVALID', message: /target/u });
+    pin(sdk.digest);
+    writeFileSync(sdk.file, sdk.bytes);
+    writeFileSync(join(sdk.directory, 'node_modules/pulsar-client/package.json'), JSON.stringify({ name: 'pulsar-client', version: '1.17.0' }));
+    assert.throws(() => stagePayload(args), { code: 'PULSAR_SDK_INVALID' });
+    assert.deepEqual(readFileSync(copy), sdk.bytes, 'a bad SDK leaves the previous staging intact');
+  });
+}
 
 test('暂存布局与 layout.mjs 双向契约：dsh 入口与托盘图标落在 main.mjs 读取的路径，pnpm 只随内置运行时一份', (t) => {
   const root = temp(t);
@@ -730,91 +765,71 @@ test('Linux 桌面载荷按密钥清单判断：清单与它列出的加密文�
   doNotAgree(disagreeing('disagreeing-no-iam', secrets, (manifest) => { manifest.clientSecretEmbedded = false; }));
 });
 
-test('员工包里的小原插件只有 Windows x64 暂存：没有 Pulsar 原生库就不暂存；其余目标把插件、它的令牌和连接信息从暂存副本里拿掉，源目录不动', (t) => {
+for (const target of pulsarTargets) {
+  test(`${target} 保留小原的办公网限定和插件归档，安装器按区域裁定是否安装`, (t) => {
+    const root = temp(t);
+    const artifact = fixtureTgz(root);
+    const args = stageArgs(root, artifact);
+    const sdk = pulsarSdk(root, target);
+    writeFileSync(args.lockPath, JSON.stringify({ ...ledger(artifact), pulsar: pulsarLock(target, sdk.digest) }));
+    const employeeAssets = employeeAssetsFixture(root, 'office-only', { xiaoyuan: true, xiaoyuanZones: ['office'] });
+    stagePayload({ ...args, target, employeeAssets, pulsarSdk: sdk.directory });
+    const inspected = inspectEmployeePackage(join(args.output, 'resources', ASSETS_DIR));
+    assert.equal(inspected.ok, true, inspected.problems?.join('; '));
+    assert.deepEqual(inspected.manifest.packages.find(({ role }) => role === 'xiaoyuan').networkZones, ['office']);
+    assert.equal(inspected.xiaoyuan.sha256, sha256('xiaoyuan plugin fixture'));
+  });
+
+  test(`${target} 随包保留小原插件、加密令牌和连接配置，缺少原生库则拒绝暂存`, (t) => {
+    const root = temp(t);
+    const artifact = fixtureTgz(root);
+    const args = { ...stageArgs(root, artifact), target };
+    const sdk = pulsarSdk(root, target);
+    writeFileSync(args.lockPath, JSON.stringify({ ...ledger(artifact), pulsar: pulsarLock(target, sdk.digest) }));
+    for (const secrets of [['iam', 'xiaoyuan'], ['xiaoyuan']]) {
+      const source = employeeAssetsFixture(root, 'source-' + secrets.length, { secrets, xiaoyuan: true, cli: true });
+      const sourceSums = readFileSync(join(source, 'SHA256SUMS'), 'utf8');
+      const output = join(root, 'failed');
+      assert.throws(() => stagePayload({ ...args, output, employeeAssets: source }), refused('PULSAR_SDK_INVALID'));
+      assert.equal(existsSync(output), false);
+      stagePayload({ ...args, employeeAssets: source, pulsarSdk: sdk.directory });
+      const staged = join(args.output, 'resources', ASSETS_DIR);
+      const inspected = inspectEmployeePackage(staged);
+      assert.equal(inspected.ok, true, inspected.problems?.join('; '));
+      assert.deepEqual(inspected.manifest.packages.map(({ name }) => name), ['@heluo/forge-enterprise-bundle', '@heluo/forge-plugin-xiaoyuan']);
+      assert.equal(inspected.manifest.secretEmbedded, true);
+      assert.equal(inspected.manifest.clientSecretEmbedded, secrets.includes('iam'));
+      assert.deepEqual(inspected.secretFiles, secrets.map((id) => SECRETS_DIRECTORY + '/' +
+        (id === 'iam' ? 'iam-client-secret.txt' : 'xiaoyuan-dev-pulsar-token.txt')));
+      assert.deepEqual(inspected.manifest.configKeys, ['iam', 'xiaoyuan']);
+      for (const file of ['enterprise-config.json', 'xiaoyuan-plugin/forge-plugin-xiaoyuan.tgz', ...inspected.secretFiles]) {
+        assert.deepEqual(readFileSync(join(staged, file)), readFileSync(join(source, file)));
+      }
+      assert.equal(readFileSync(join(staged, 'SHA256SUMS'), 'utf8'), sourceSums);
+      assert.equal(readFileSync(join(source, 'SHA256SUMS'), 'utf8'), sourceSums);
+    }
+    const broken = employeeAssetsFixture(root, 'broken', { secrets: ['iam', 'xiaoyuan'], xiaoyuan: true });
+    writeFileSync(join(broken, 'installer/init-enterprise-plugin.mjs'), 'export const changed = true;');
+    assert.throws(() => stagePayload({ ...args, employeeAssets: broken, pulsarSdk: sdk.directory }),
+      { code: 'ASSETS_INVALID', message: /installer\/init-enterprise-plugin\.mjs does not match its digest/u });
+  });
+}
+
+test('mac-x64 开发暂存仍移除不适用的插件、连接和令牌', (t) => {
   const root = temp(t);
   const artifact = fixtureTgz(root);
   const args = stageArgs(root, artifact);
-  const plugin = 'xiaoyuan-plugin/forge-plugin-xiaoyuan.tgz';
-  const devToken = `${SECRETS_DIRECTORY}/xiaoyuan-dev-pulsar-token.txt`;
-  const iamSecret = `${SECRETS_DIRECTORY}/iam-client-secret.txt`;
-  const stagedOf = (output) => join(output, 'resources', ASSETS_DIR);
-
-  // Windows x64：员工包原样暂存，插件、它的令牌与连接信息都在；没有原生库就不暂存，也不留输出。
-  const sdk = pulsarSdk(root);
-  writeFileSync(args.lockPath, JSON.stringify({ ...ledger(artifact), pulsar: { version: '1.18.0', winX64: { nativeSha256: sdk.digest } } }));
-  const source = employeeAssetsFixture(root, 'windows', { secrets: ['iam', 'xiaoyuan'], xiaoyuan: true });
-  const sourceSums = readFileSync(join(source, 'SHA256SUMS'), 'utf8');
-  stagePayload({ ...args, target: 'win-x64', employeeAssets: source, pulsarSdk: sdk.directory });
-  let inspected = inspectEmployeePackage(stagedOf(args.output));
-  assert.equal(inspected.ok, true, inspected.problems?.join('; '));
-  assert.deepEqual(inspected.manifest.packages.map(({ name }) => name), ['@heluo/forge-enterprise-bundle', '@heluo/forge-plugin-xiaoyuan']);
-  assert.deepEqual(inspected.secretFiles, [iamSecret, devToken]);
-  assert.deepEqual(inspected.manifest.configKeys, ['iam', 'xiaoyuan']);
-  assert.equal(readFileSync(join(stagedOf(args.output), 'SHA256SUMS'), 'utf8'), sourceSums, 'Windows x64 stages the package as it is');
-  assert.equal(existsSync(join(args.output, 'resources', 'pulsar-sdk')), true);
-  assert.throws(() => stagePayload({ ...args, output: join(root, 'no-sdk'), target: 'win-x64', employeeAssets: source }), refused('PULSAR_SDK_INVALID'));
-  assert.equal(existsSync(join(root, 'no-sdk')), false);
-
-  // 其余目标：插件带着它自己的东西离开暂存副本——tarball、令牌与它在密钥清单里的条目、连接信息。
-  // 包的清单、标志与摘要清单跟着改，剩下的是壳核对得过的完整员工包。
-  for (const [target, name] of [['mac-arm64', 'mac'], ['linux-x64', 'linux-x64'], ['linux-arm64', 'linux-arm64']]) {
-    const employeeAssets = employeeAssetsFixture(root, name, { secrets: ['iam', 'xiaoyuan'], xiaoyuan: true, cli: true });
-    stagePayload({ ...args, target, employeeAssets });
-    const staged = stagedOf(args.output);
-    const read = (file) => readFileSync(join(staged, file), 'utf8');
-    inspected = inspectEmployeePackage(staged);
-    assert.equal(inspected.ok, true, `${target}: ${inspected.problems?.join('; ')}`);
-    assert.deepEqual(inspected.manifest.packages.map(({ role }) => role), ['enterprise'], `${target} stages no Xiaoyuan plugin`);
-    assert.equal(existsSync(join(staged, 'xiaoyuan-plugin')), false, `${target}: the plugin's directory is gone`);
-    assert.deepEqual(inspected.secretFiles, [iamSecret], `${target}: the IAM client secret stays, the tokens do not`);
-    assert.deepEqual(inspected.manifest.deliveredSecrets, ['iam.clientSecret'], target);
-    assert.equal(inspected.manifest.secretEmbedded, true, target);
-    assert.equal(inspected.manifest.clientSecretEmbedded, true, target);
-    assert.deepEqual(inspected.manifest.configKeys, ['iam'], target);
-    assert.doesNotMatch(read('enterprise-config.json'), /xiaoyuan/u, `${target}: the connection is gone`);
-    assert.match(read('enterprise-config.json'), /iam\.corp\.example/u, `${target}: the other namespaces stay`);
-    const delivery = JSON.parse(read(`${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`));
-    assert.deepEqual(delivery.secrets.map(({ namespace }) => namespace), ['iam'], target);
-    const sums = read('SHA256SUMS');
-    assert.doesNotMatch(sums, /xiaoyuan-plugin\/|xiaoyuan-dev-pulsar-token/u, `${target}: the digest list names nothing that is gone`);
-    assert.match(sums, /  employee-manifest\.json\n/u);
-  }
-
-  // 包里只有小原的令牌、没有 IAM 客户端密钥：插件拿掉之后没有密钥可交付，secrets/ 整个不暂存。
-  stagePayload({ ...args, target: 'linux-x64', employeeAssets: employeeAssetsFixture(root, 'tokens-only', { secrets: ['xiaoyuan'], xiaoyuan: true, cli: true }) });
-  inspected = inspectEmployeePackage(stagedOf(args.output));
-  assert.equal(inspected.ok, true, inspected.problems?.join('; '));
-  assert.equal(existsSync(join(stagedOf(args.output), SECRETS_DIRECTORY)), false);
+  writeFileSync(args.lockPath, JSON.stringify(ledger(artifact)));
+  const employeeAssets = employeeAssetsFixture(root, 'mac-x64', { secrets: ['xiaoyuan'], xiaoyuan: true });
+  stagePayload({ ...args, target: 'mac-x64', employeeAssets });
+  const staged = join(args.output, 'resources', ASSETS_DIR);
+  const inspected = inspectEmployeePackage(staged);
+  assert.equal(inspected.ok, true);
+  assert.equal(inspected.xiaoyuan, null);
   assert.equal(inspected.manifest.secretEmbedded, false);
   assert.deepEqual(inspected.manifest.deliveredSecrets, []);
-  assert.doesNotMatch(readFileSync(join(stagedOf(args.output), 'enterprise-config.json'), 'utf8'), /xiaoyuan/u);
-
-test('小原的行声明了适用区域时，Windows x64 暂存副本带着这个声明：装不装由安装器按终端所在的网络裁定', (t) => {
-  // issue #993：区域随清单行走，暂存不改它；裁剪在安装期（init-enterprise-plugin.mjs）。
-  const root = temp(t);
-  const artifact = fixtureTgz(root);
-  const args = stageArgs(root, artifact);
-  const sdk = pulsarSdk(root);
-  writeFileSync(args.lockPath, JSON.stringify({ ...ledger(artifact), pulsar: { version: '1.18.0', winX64: { nativeSha256: sdk.digest } } }));
-  const source = employeeAssetsFixture(root, 'windows', { xiaoyuan: true, xiaoyuanZones: ['office'] });
-  stagePayload({ ...args, target: 'win-x64', employeeAssets: source, pulsarSdk: sdk.directory });
-  const inspected = inspectEmployeePackage(join(args.output, 'resources', ASSETS_DIR));
-  assert.equal(inspected.ok, true, inspected.problems?.join('; '));
-  assert.deepEqual(inspected.manifest.packages.find(({ role }) => role === 'xiaoyuan').networkZones, ['office']);
-  assert.equal(inspected.xiaoyuan.sha256, sha256('xiaoyuan plugin fixture'), 'the archive the shell hands to the installer is still there');
-});
-
-  // 拿掉插件之后剩下的必须仍是壳核对得过的员工包：原本就核对不过的包（一个文件与摘要清单不符），
-  // 在这一步拒绝，不留到员工的首启。
-  const broken = employeeAssetsFixture(root, 'broken', { secrets: ['iam', 'xiaoyuan'], xiaoyuan: true });
-  writeFileSync(join(broken, 'installer/init-enterprise-plugin.mjs'), 'export const changed = true;\n');
-  assert.throws(() => stagePayload({ ...args, target: 'mac-arm64', employeeAssets: broken }),
-    (error) => error instanceof StageError && error.code === 'ASSETS_INVALID'
-      && /without the Xiaoyuan plugin: installer\/init-enterprise-plugin\.mjs does not match its digest/u.test(error.message));
-
-  // 源目录里的一切都还在。
-  assert.equal(existsSync(join(source, plugin)), true);
-  assert.equal(readFileSync(join(source, 'SHA256SUMS'), 'utf8'), sourceSums);
+  assert.equal(existsSync(join(staged, SECRETS_DIRECTORY)), false);
+  assert.doesNotMatch(readFileSync(join(staged, 'enterprise-config.json'), 'utf8'), /xiaoyuan/u);
 });
 
 test('反向：dsh 的摘要、字节数与台账不符即拒绝，且不动已有输出（fail-closed）', (t) => {
@@ -1156,6 +1171,25 @@ test('一方包各自嵌着的同版本依赖合并为一份，每个依赖方�
   assert.equal(existsSync(join(unreadable.scope, 'dsh-agent', 'node_modules', 'zod')), true, 'nothing moved');
 });
 
+for (const target of ['linux-arm64', 'linux-x64']) {
+  test(`${target} 优先保留新版 Office kit 声明的 glibc 引擎，缺件时拒绝跨架构替代`, (t) => {
+    const modules = join(temp(t), 'node_modules');
+    const scope = join(modules, '@deepseek-ai');
+    const engine = `libreoffice-kit-${target}-glibc`;
+    const other = target === 'linux-arm64' ? 'libreoffice-kit-linux-x64-glibc' : 'libreoffice-kit-linux-arm64-glibc';
+    const engines = [engine, other, 'libreoffice-kit-wasm'];
+    installedPackage(join(scope, 'libreoffice-kit'), {
+      ...OFFICE_KIT, optionalDependencies: Object.fromEntries(engines.map(name => [`@deepseek-ai/${name}`, '0.2.5'])),
+    });
+    for (const name of engines.slice(1)) installedPackage(join(scope, name), { name: `@deepseek-ai/${name}`, version: '0.2.5' });
+    assert.throws(() => pruneRedundantOfficeEngine(modules, target), refused('STAGE_LAYOUT_INVALID'));
+    installedPackage(join(scope, engine), { name: `@deepseek-ai/${engine}`, version: '0.2.5' });
+    assert.equal(pruneRedundantOfficeEngine(modules, target).engine, engine);
+    assert.ok(existsSync(join(scope, engine)));
+    assert.ok(!existsSync(join(scope, other)));
+  });
+}
+
 test('Office 引擎只留一个：kit 为目标声明了原生引擎就只留原生，没声明则留 WASM；声明的引擎闭包里没有即停，没有目标或没有 kit 时不动（正反向）', (t) => {
   /** A closure with the kit and the engine packages named. */
   const closureWith = (engines) => {
@@ -1378,20 +1412,16 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       // and tokens included, and each desktop job stages what it receives.
       assert.deepEqual(privateKeys, [], `${job.id} maps no secret`);
       const payloadStage = block.split('      - name: Stage the desktop payload\n')[1].split('      - name:')[0];
-      if (job.id === 'desktop-windows') {
-        // Windows x64 keeps the Xiaoyuan plugin of a package that carries it. The staging of
-        // the employee package says whether it does, and only then is the Pulsar addon fetched.
-        assert.match(payloadStage, /^        env:\n          XIAOYUAN: \$\{\{ steps\.employee-package\.outputs\.xiaoyuan \}\}\n/mu);
-        const opening = payloadStage.indexOf("if [[ \"$XIAOYUAN\" == 'true' ]]; then\n");
-        assert.notEqual(opening, -1, 'the addon is fetched on what the employee package says');
-        const lines = payloadStage.slice(opening).split('\n          fi\n')[0].split('\n');
-        assert.ok(lines.some((line) => line.includes('prepare-windows-pulsar-sdk.mjs')), 'the addon is prepared inside the condition');
-        assert.equal(lines.at(-1).trim(), 'options+=(--pulsar-sdk "$sdk")', 'the condition ends by handing the addon over');
-        assert.equal(payloadStage.split('--pulsar-sdk').length - 1, 1, '--pulsar-sdk is passed on that condition alone');
-        assert.match(payloadStage, /\n\s+"\$\{options\[@\]\}"\n$/u, 'the staging call receives what the condition decided');
-      } else {
-        assert.doesNotMatch(payloadStage, /pulsar|XIAOYUAN|xiaoyuan/u, `${job.id} needs no Pulsar addon`);
-      }
+      assert.ok(block.includes('const { releaseId, sourceAssetId, xiaoyuan }'), job.id);
+      assert.ok(block.includes('\\nxiaoyuan=" + xiaoyuan'), job.id);
+      assert.match(payloadStage, /^        env:\n          XIAOYUAN: \$\{\{ steps\.employee-package\.outputs\.xiaoyuan \}\}\n/mu);
+      const opening = payloadStage.indexOf("if [[ \"$XIAOYUAN\" == 'true' ]]; then\n");
+      assert.notEqual(opening, -1, 'the addon is fetched on what the employee package says');
+      const lines = payloadStage.slice(opening).split('\n          fi\n')[0].split('\n');
+      assert.ok(lines.some((line) => line.trim() === `node scripts/prepare-pulsar-sdk.mjs ${job.target} "$sdk"`), `${job.id} uses the target SDK`);
+      assert.equal(lines.at(-1).trim(), 'options+=(--pulsar-sdk "$sdk")');
+      assert.equal(payloadStage.split('--pulsar-sdk').length - 1, 1);
+      assert.match(payloadStage, /\n\s+"\$\{options\[@\]\}"\n$/u);
       assert.doesNotMatch(block, /--xiaoyuan-config-from-env/u);
       const jobStagings = commands(block, 'stage-desktop-payload');
       assert.equal(jobStagings.length, 1, `${job.id} must have one payload staging`);
@@ -1428,6 +1458,8 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
 
   const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   checkDesktopJobs(workflow);
+  assert.throws(() => checkDesktopJobs(workflow.replace('prepare-pulsar-sdk.mjs linux-arm64', 'prepare-pulsar-sdk.mjs linux-x64')),
+    /desktop-linux-arm64 uses the target SDK/u);
   const smokeStep = 'name: Run macOS release smoke tests\n        run: node scripts/run-ci-platform.mjs --suite macos-arm64';
   const checkMacReleaseSmoke = (text) => {
     const [header, ...steps] = jobBlock(text, 'desktop-mac').split(/^      - /mu);

@@ -30,11 +30,8 @@
  *   - licence and notice documents are not staged, wherever in the closure
  *     they lie;
  *   - tray icons must match their expected sizes and the brand manifest ledger;
- *   - an employee package is staged as it is for Windows x64 alone; every other
- *     target ships without the Xiaoyuan plugin, whose Pulsar addon is built for
- *     Windows x64, and what is the plugin's own leaves the staged copy with it.
- *     The extensions the package carries travel inside it, built once by the
- *     employee job: this step builds none and changes nothing else about it;
+ *   - all four release targets retain the employee package's optional Xiaoyuan
+ *     plugin and require the matching, digest-pinned Pulsar SDK when selected;
  *   - the staged layout is re-checked against layout.mjs and swapped into place
  *     atomically only after every gate passes.
  *
@@ -52,6 +49,8 @@ import { fileURLToPath } from 'node:url';
 
 import { ArchiveError, readBundleEntries } from './lib/bundle-archive.mjs';
 import { execNpm } from './lib/bundle-rules.mjs';
+import { carriesXiaoyuan } from './lib/desktop-update-feed.mjs';
+import { verifyPulsarAddon } from './lib/pulsar-sdk.mjs';
 import { cliLauncherTarget } from './lib/cli-launcher-architecture.mjs';
 import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
 import { stableJson } from './lib/release-support.mjs';
@@ -178,19 +177,7 @@ function stageLinuxEmployeeAssets(source, destination) {
   return inspected;
 }
 
-/**
- * Take the Xiaoyuan plugin out of the staged copy of an employee package
- * (CORP-DSH-ARCH-010 §6.3). The plugin connects through the Pulsar native addon
- * and the desktop installers carry its Windows x64 build alone, so the other
- * targets ship without the plugin. What leaves with it is its own: the tarball,
- * its tokens in the secrets manifest with their files, and its connection in the
- * unified configuration file. The package's manifest and digest list are brought
- * in line, and the staged copy is inspected again: what is left must still be a
- * package the shell can verify.
- *
- * @param {string} destination the staged copy of the employee package
- * @returns {boolean} whether the copy carried the plugin
- */
+/** The legacy mac-x64 staging target has no release lane or locked Pulsar SDK. */
 function dropXiaoyuanPlugin(destination) {
   const manifestPath = join(destination, MANIFEST_FILE);
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
@@ -580,7 +567,9 @@ export function pruneRedundantOfficeEngine(rootNodeModules, target = defaultStag
   }
   if (kit === null || typeof kit !== 'object') return null;
   const native = `${OFFICE_ENGINE_PREFIX}${rule.os}-${target.split('-')[1]}`;
-  const engine = Object.hasOwn(kit.optionalDependencies ?? {}, `${FIRST_PARTY_SCOPE}/${native}`) ? native : OFFICE_WASM_ENGINE;
+  // The current Office kit names Linux engines by libc. npm installs the glibc variant for DEB targets.
+  const candidates = rule.os === 'linux' ? [`${native}-glibc`, native] : [native];
+  const engine = candidates.find((name) => Object.hasOwn(kit.optionalDependencies ?? {}, `${FIRST_PARTY_SCOPE}/${name}`)) ?? OFFICE_WASM_ENGINE;
   const engines = existsSync(scope) ? readdirSync(scope).filter((name) => name.startsWith(OFFICE_ENGINE_PREFIX)) : [];
   if (!engines.includes(engine)) fail('STAGE_LAYOUT_INVALID', `${FIRST_PARTY_SCOPE}/${OFFICE_KIT_DIR} declares ${engine} for ${target}, and the closure carries none`);
   const removed = engines.filter((name) => name !== engine);
@@ -959,18 +948,10 @@ function stagePulsarSdk(source, resources, target, lock) {
   const module = join(source, 'node_modules', 'pulsar-client');
   const manifest = join(module, 'package.json');
   const addon = join(module, 'lib', 'binding', 'pulsar.node');
-  if (!existsSync(manifest) || !existsSync(addon) || JSON.parse(readFileSync(manifest, 'utf8')).version !== (lock?.version ?? '1.18.0')) {
-    fail('PULSAR_SDK_INVALID', 'expected the locked Pulsar binary distribution');
-  }
-  if (target === 'win-x64') {
-    const bytes = readFileSync(addon);
-    const offset = bytes.length >= 64 && bytes.readUInt16LE(0) === 0x5a4d ? bytes.readUInt32LE(60) : 0;
-    if (offset < 64 || offset + 6 > bytes.length || bytes.readUInt32LE(offset) !== 0x4550 || bytes.readUInt16LE(offset + 4) !== 0x8664) {
-      fail('PULSAR_SDK_INVALID', 'the Pulsar addon is not Windows x64');
-    }
-    if (sha256Hex(bytes) !== lock?.winX64?.nativeSha256) {
-      fail('PULSAR_SDK_INVALID', 'the Windows x64 Pulsar addon digest does not match runtime-lock.json');
-    }
+  try {
+    verifyPulsarAddon(JSON.parse(readFileSync(manifest, 'utf8')), readFileSync(addon), target, lock);
+  } catch (error) {
+    fail('PULSAR_SDK_INVALID', error.message);
   }
   cpSync(source, join(resources, PULSAR_SDK_DIR), { recursive: true });
 }
@@ -978,7 +959,7 @@ function stagePulsarSdk(source, resources, target, lock) {
 export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, pulsarSdk, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
   const resolvedTarget = target ?? defaultStagingTarget();
   // An employee package carries its extensions, built once by the employee job. This step copies
-  // it and verifies the copy as it is then, after the Xiaoyuan plugin has left it where it must.
+  // it and verifies the final staged copy, including its configuration and secret delivery.
   const outputDir = resolve(output);
   const lock = JSON.parse(readFileSync(resolve(lockPath), 'utf8'));
   // dsh first: an incomplete handover is reported one artifact at a time, in the order the layout lists them.
@@ -1043,16 +1024,12 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       const rule = PREBUILD_RULES[resolvedTarget];
       if (rule?.os === 'linux') stageLinuxEmployeeAssets(source, destination);
       else cpSync(source, destination, { recursive: true });
-      const { packages } = JSON.parse(readFileSync(join(destination, MANIFEST_FILE), 'utf8'));
-      const carriesXiaoyuan = Array.isArray(packages) && packages.some((pkg) => pkg?.name === XIAOYUAN_PACKAGE);
-      // What is staged is inspected below as it is then, after the plugin has left the copy.
-      if (resolvedTarget !== 'win-x64') dropXiaoyuanPlugin(destination);
-      else if (carriesXiaoyuan && pulsarSdk === undefined) {
-        fail('PULSAR_SDK_INVALID', 'the Xiaoyuan plugin requires --pulsar-sdk');
-      }
-      // What is staged is inspected as it is then: the copy must still be a package the shell can verify.
+      if (resolvedTarget === 'mac-x64') dropXiaoyuanPlugin(destination);
       const inspected = inspectEmployeePackage(destination);
       if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
+      if (carriesXiaoyuan(inspected.manifest) && pulsarSdk === undefined) {
+        fail('PULSAR_SDK_INVALID', 'the Xiaoyuan plugin requires --pulsar-sdk');
+      }
       if (employeePackageHasCli(destination)) {
         const cliTarget = rule === undefined ? null : `${rule.os}-${resolvedTarget.split('-').at(-1)}`;
         if (!inspected.manifest.cli.binaries.some(({ target }) => target === cliTarget)) {

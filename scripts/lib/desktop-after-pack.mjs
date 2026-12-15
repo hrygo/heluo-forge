@@ -15,7 +15,7 @@ import { join, relative, sep } from 'node:path';
 import { ArchiveError, verifyRuntimeArchive } from './desktop-archive.mjs';
 import { DSH_DIR } from './desktop-payload.mjs';
 import { isLicenceDocument } from './licence-documents.mjs';
-import { APP_ARCHIVE_PARTS, ASSETS_DIR, PRIMARY_RUNTIME_DIR, TRAY_ICON_PARTS } from '../../services/forge-desktop/src/layout.mjs';
+import { APP_ARCHIVE_PARTS, ASSETS_DIR, PRIMARY_RUNTIME_DIR, PULSAR_SDK_DIR, TRAY_ICON_PARTS } from '../../services/forge-desktop/src/layout.mjs';
 
 export const KEEP_MAC_LPROJ = Object.freeze(['Base.lproj', 'en.lproj', 'zh_CN.lproj', 'zh_TW.lproj']);
 const KEEP_SET = new Set(KEEP_MAC_LPROJ);
@@ -140,6 +140,18 @@ function packedResources(context) {
  */
 export function verifyPackedRuntime(context) {
   const { resourcesDir, resources } = packedResources(context);
+  // The native SDK travels outside app.asar. A successful archive check alone
+  // cannot tell whether electron-builder filtered out its node_modules.
+  if (existsSync(join(resourcesDir, PULSAR_SDK_DIR))) {
+    const client = join(PULSAR_SDK_DIR, 'node_modules', 'pulsar-client');
+    for (const file of ['package.json', 'lib/binding/pulsar.node', 'src/cert.pem']) {
+      const source = join(resourcesDir, client, file);
+      const copy = join(resources, client, file);
+      if (!existsSync(source) || !existsSync(copy) || !readFileSync(source).equals(readFileSync(copy))) {
+        throw new ArchiveError('PULSAR_SDK_INVALID', `packaged Pulsar SDK missing or changed: ${file}`);
+      }
+    }
+  }
   return verifyRuntimeArchive({ archivePath: join(resources, ...APP_ARCHIVE_PARTS), resourcesDir, requireFoundationShell: true });
 }
 

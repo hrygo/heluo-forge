@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-008 |
 | 文档名称 | 安装期网络区域判定与消费机制 |
-| 版本 | V0.8.2 |
+| 版本 | V0.8.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -263,7 +263,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 
 底座在挂载时读取并公布区域记录，按企业底座装配门提供服务。记录更新后须重载 profile 才生效。`zone: null` 表示安装区域未判定，可通过安装器补判。区域记录仅保存安装区域、入口与判定时间，员工凭据按各连接的既有鉴权流程使用。
 
-双网通用的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 在自身未配置地址且存在 `entry` 时采用该入口。小原AI助手按 §4.5 的规则选择已部署的连接环境。仅适用单一网络的随包桌面扩展由 §5.2 的声明与 §4.3 的安装期裁剪决定是否安装；小原AI助手限定了网络时同样如此，只在那些网络的 Windows x64 终端上安装。 [DevOps 接入详细设计](../design/plugins/forge-devops.md#5-接口与配置) · [DOP 工作台插件详细设计](../design/plugins/forge-devops-workbench.md#5-接口与配置)
+双网通用的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 在自身未配置地址且存在 `entry` 时采用该入口。小原AI助手按 §4.5 的规则选择已部署的连接环境。仅适用单一网络的随包桌面扩展由 §5.2 的声明与 §4.3 的安装期裁剪决定是否安装；Windows x64、macOS ARM64、Linux ARM64 和 Linux x86_64 的小原AI助手均遵守这一安装规则。 [DevOps 接入详细设计](../design/plugins/forge-devops.md#5-接口与配置) · [DOP 工作台插件详细设计](../design/plugins/forge-devops-workbench.md#5-接口与配置)
 
 **增加内容**：以后底座要交给下游的新内容都加在 `forgeEnterpriseBase` 上，不另起服务名。新字段随底座发布，不需要通知任何插件——需要它的插件在同批版本里直接读，不需要的插件不受影响。插件与底座按精确版本配对，不存在新插件遇到旧底座的情况；字段清单以本节的表为唯一来源，新增字段时先改这张表。改变已有字段的含义或删去字段属于不兼容变更，须另行设计。
 

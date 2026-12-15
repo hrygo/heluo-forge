@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-043 |
 | 文档名称 | 企业配置单一声明与统一载体实施方案 |
-| 版本 | V0.11 |
+| 版本 | V0.12 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -312,7 +312,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 | `scripts/lib/private-bundle.mjs`、`scripts/release-delivery.mjs`、`scripts/build-employee-package.mjs` | `iamConfigCarrier`：员工构建指明 IAM 行以统一配置文件为载体，行里只留 `configFrom`；默认仍是补丁行 |
 | `packages/forge-core-iam/bin/heluo-forge.mjs` 与凭据存储包的导出 | 新增 `credential set` |
 | `packages/forge-plugin-xiaoyuan/src/index.mjs`、`config.mjs`、`connection-settings.mjs`；`deployment-environments.mjs` 删除 | 连接信息改读 `forgeEnterpriseBase.xiaoyuan`，以原始行配置为覆盖层；令牌在每次连接时按引用读；删除 `private-environments.json` 与启动时的写入 |
-| `scripts/stage-desktop-payload.mjs`、`scripts/stage-release-employee-package.mjs` | 前者只在 Windows x64 保留小原插件，其余目标把插件连同令牌与连接信息从员工包副本里拿掉；后者说出员工包是否带小原插件，供 Windows 作业决定取不取 Pulsar SDK |
+| `scripts/stage-desktop-payload.mjs`、`scripts/stage-release-employee-package.mjs` | 各桌面作业按员工包清单中的小原交付标志取得目标架构的 Pulsar SDK，保留插件、配置和加密令牌 |
 
 Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现在读底座对象内容的只有 DevOps 与 DevOps 工作台，读的都是 `network.entry`，不受影响。技能管理器在员工包里不带 Nacos 取值，步骤 1 只改它的键名声明位置。
 
@@ -329,7 +329,7 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | [SQLite 存储规范](../engineering/sqlite-storage-conventions.md) §2.1、[IAM 凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md) | 管理员可预置声明中登记的引用；新增读取企业配置一节 | 3、4 |
 | [DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md) | 企业配置经底座命名空间读取的规则与复核项 | 3 |
 | [桌面壳设计](../design/services/desktop-shell.md) §6 与 §7、[集成方案](../architecture/public-enterprise-bundle.md)、发布技能与它的 SOP、[IAM 本地模拟验收指南](../../packages/forge-core-iam/docs/local-mock-testing.md)、[下载站说明](../../deploy/clients/README.md) | 随包交付的密钥按清单处理；Linux DEB 保留密文（#833）之后各处仍写省略密钥文件、回执固定为假，一并改正 | 4 |
-| [小原设计](../design/plugins/forge-xiaoyuan.md)、小原插件的 README、机制文档 §2、§5、§7、§9、§10，端到端方案 §4 至 §12，规范 §1.3、§2、§4 至 §7，[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md) P11，发布技能的小原一段 | 命名空间与令牌引用的读取方式、9 个键的录入与出包规则、桌面载荷只在 Windows x64 带小原、各项的实现状态；通道契约不涉及配置来源，未改 | 5 |
+| [小原设计](../design/plugins/forge-xiaoyuan.md)、小原插件的 README、机制文档 §2、§5、§7、§9、§10，端到端方案 §4 至 §12，规范 §1.3、§2、§4 至 §7，[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md) P11，发布技能的小原一段 | 命名空间与令牌引用的读取方式、9 个键的录入与出包规则、小原在四个桌面目标的交付范围、各项的实现状态；通道契约不涉及配置来源，未改 | 5 |
 | [Nacos 技能契约](../contracts/nacos-skills.md) §1.1 | 键名的声明位置改为统一声明；交付方式不变 | 1 |
 | `AGENTS.md` 的「CI 变量」路由、`CONTRIBUTING.md` §7、`docs/README.md`、`docs/design/README.md` §2.2、发布 SOP、`docs/engineering/development-conventions.md` 的工作流权限一段、[桌面打包计划](2026-11-19-desktop-bundle-packaging.md) | 声明位置、新命令、新架构文档的导航 | 1 至 5 |
 
@@ -455,7 +455,7 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 - [x] 声明 `xiaoyuan` 命名空间的 9 个标量键：每个环境的 `API_BASE_URL`、`BROKER_URL`、`PULSAR_NAMESPACE`、`PULSAR_TOKEN`，加 `BOT_NAME`。立项时另有 `DEFAULT_ENVIRONMENT`，随 #893 取消，见下方记录。
 - [x] 连接信息写入 `config.xiaoyuan`；两个令牌经密钥清单交付，引用名为 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token`。
 - [x] 插件改读 `forgeEnterpriseBase.xiaoyuan` 与凭据库；删除 `private-environments.json` 与启动时写入凭据库的逻辑。
-- [x] 与前序计划不同的一点：小原的取值在员工包作业里随统一配置文件与清单一并写出，Windows 桌面作业只负责取 Pulsar SDK 与暂存。这样两份文件只在一处组装。
+- [x] 与前序计划不同的一点：小原的取值在员工包作业里随统一配置文件与清单一并写出，各桌面作业只负责取 Pulsar SDK 与暂存。这样两份文件只在一处组装。
 - [x] 未配置任何小原键时不带小原插件；配置了任一键时 7 个必填键必须齐全。
 - [x] 文档按 §6.4 更新。
 
@@ -466,9 +466,9 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 记录：实现叠在步骤 4 的分支 `feat/enterprise-config-secrets` 上，草稿 PR 以它为基线。与原设想不同之处，以及实现中定下、待项目负责人确认的三点：
 
 - **用哪个环境由安装区域决定，不再有默认环境键。** 实现期间 #893（小原根据安装区域自动选网）合入 `main`：插件按安装器判定的网络区域在 `DEV` 与 `OA` 里选用一个，`defaultEnvironment` 成为行里被丢弃的旧字段，手选环境的接口与 `environment.json` 一并移除。步骤 5 对齐 `main` 时据此调整，两侧在 8 个文件上文本冲突：命名空间从 10 个键减为 9 个，必填的非密钥键从 8 个减为 7 个，`config.xiaoyuan` 只有 `dev`、`oa` 与 `botName`；区域与命名空间由同一个底座对象公布，令牌按所在区域环境的引用读取。
-- **9 个键都映射给员工包作业，Windows 桌面作业不读取任何配置取值**（§10 第二行，按建议实施，待项目负责人确认）。员工包作业一次写出插件、统一配置文件的 `xiaoyuan` 段和密钥清单里的两个令牌。Windows 作业只暂存：同次运行里员工包的暂存步骤多输出一项 `xiaoyuan`，说明包里有没有小原插件，Windows 作业据此决定取不取 Pulsar SDK。工作流的映射块因此只剩员工包作业一段。
+- **配置取值只交给员工包作业**。员工包作业一次写出插件、统一配置文件的 `xiaoyuan` 段和密钥清单里的两个令牌。各桌面作业按暂存步骤的 `xiaoyuan` 标志决定是否获取目标架构的 Pulsar SDK。
 - **7 个必填键是 6 个连接字段加机器人名称，可选的只有两个令牌**。任一个小原键有取值（令牌也算）而 7 个键不齐时，出包以 `CONFIG_INVALID` 停止并点名缺失的键，在第一次构建之前。两个令牌留空或只有空白视为未设置，清单里没有对应条目，由管理员预置引用。插件自己的校验器拒绝没有机器人名称的配置，所以这个键没有缺省值。
-- **只有 Windows x64 的桌面载荷保留小原插件**（待项目负责人确认）。Pulsar 原生库只有 Windows x64 的构建随桌面安装包交付，所以 macOS 与 Linux 的桌面作业暂存时把插件从员工包副本里拿掉：`xiaoyuan-plugin/`、它在密钥清单里的两条与对应文件、统一配置文件的 `xiaoyuan` 段、`employee-manifest.json` 的包条目与 `configKeys`，`SHA256SUMS` 同步改写，拿掉之后剩下的包重新盘点。可选扩展的配置里列了小原插件时拒绝暂存：插件连同连接信息与令牌只由员工包携带。
+- **桌面平台范围**。步骤 5 最初仅交付 Windows x64 的 Pulsar SDK。2026-12-15 起扩展到 macOS ARM64、Linux x86_64 和 Linux ARM64。四个桌面目标使用同一员工包，并分别核验原生模块。见[平台装配验证](../design/plugins/forge-xiaoyuan.md#2026-12-15-四端桌面装配验证)。
 - **声明多一种落点写法。** §5.1 原先写密钥用 `ref` 或 `refField`，与非密钥的 `field` 三取一。随员工包交付的密钥有固定的引用名，又要说明它填哪个字段，所以它同时写 `ref` 与 `field`，`field` 不写进任何文件，引用名须等于 `<命名空间>_<字段>`；加载自检核对这一条，非密钥不得落进引用。引用名与文件名的算法从交付脚本移到 `scripts/lib/release-config.mjs`，声明、交付与清单条目用同一处。
 - **宿主先单独校验行。** 员工包里小原的行只写 `enabled: true`，宿主拿插件的 schema 校验这一行时，命名空间还没有合并进来。所以插件的 schema 接受缺 `botName` 的行，合并后的配置在装配时由同一个校验器判定。合并的次序与 IAM 相同：命名空间为底，原始行配置 `ctx.fiber.rawConfig` 为覆盖层，行优先；行里写环境与写单连接是两种写法，同时写出即配置无效。
 - **令牌在每次连接时读。** 插件装配时不读写凭据库；连接时按引用读所在区域环境的令牌，没有预置以 `CREDENTIALS_UNAVAILABLE` 结束，换掉后下一次连接用新的。插件自己不再校验令牌是否为空：连接器本来就拒绝空白令牌，报同一个原因码。
@@ -511,7 +511,7 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | 普通员工 | 首次启动 | 打开登录页并登录 | 平台名称、允许的内网地址与更新配置与 CI 给出的一致；登录成功 | 待目标机 |
 | 普通员工 | 升级安装 | 用旧版安装后装新版 | IAM 登录可用；小原两个环境可用；区域记录按新规则重新判定 | 待目标机 |
 | 仓库维护者 | 本地制包演练 | 只配置小原的一部分键后出包 | 以 `CONFIG_INVALID` 停止，点名缺失的键，没有产出任何制品 | 已由离线用例覆盖（步骤 5） |
-| 仓库维护者 | 本地制包演练 | 配置全部小原键后出包，再分别暂存 Windows x64 与 macOS、Linux 的桌面载荷 | 连接信息在统一配置文件的 `xiaoyuan` 段，两个令牌在密钥清单，包内其余文件不含令牌取值；Windows x64 保留插件并要求 Pulsar 原生库，macOS 与 Linux 的副本不含插件、令牌与连接信息 | 已由离线用例覆盖（步骤 5） |
+| 仓库维护者 | 本地制包演练 | 配置全部小原键后出包，再分别暂存 Windows x64 与 macOS、Linux 的桌面载荷 | 连接信息在统一配置文件的 `xiaoyuan` 段，两个令牌在密钥清单，包内其余文件不含令牌取值；四个桌面目标保留插件与配置，并校验各自的 Pulsar 原生库 | 已由离线用例覆盖（步骤 5） |
 | 开发者 | 开发机 | 员工包里的行只写 `enabled: true`，统一配置文件带 `xiaoyuan` 段，启动 Host | 底座原样公布该段，小原装配并注册管理入口；文件没有该段时装配以 `CONFIG_INVALID` 失败 | 已由离线用例与锁定宿主上的宿主装配用例覆盖（步骤 5） |
 | 管理员 | 终端 | 令牌键留空出包并安装后，用 `heluo-forge credential set` 预置两个引用 | 预置之前小原连接以 `CREDENTIALS_UNAVAILABLE` 结束；预置之后两个环境可用 | 目标机待验 |
 | 管理员 | Linux DEB | 安装不带密钥的包后预置 | 按清单列出的引用逐个预置后功能可用 | 待目标机 |
@@ -528,7 +528,7 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 
 两项按建议实施，待项目负责人确认。代码不依赖录入的时点：9 个 Secret 一个也没有保存时，出包不带小原插件。
 
-实现中另定下一点，同样待项目负责人确认：只有 Windows x64 的桌面载荷保留小原插件，macOS 与 Linux 的桌面作业暂存时把插件从员工包副本里拿掉，见 §7.5 的记录。
+2026-12-15，项目负责人确认将小原随包交付范围从 Windows x64 扩展到 macOS ARM64、Linux ARM64 和 Linux x86_64。实施与验证范围见 §7.5。
 
 ## 11. 风险与未核实项
 

@@ -26,9 +26,20 @@ export function createKeepAwake({
   report, spawnProcess = spawn, platform = process.platform,
   systemRoot = process.env.SystemRoot ?? 'C:\\Windows',
 }) {
-  if (platform !== 'win32') return () => {};
-  const command = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', windowsInhibitor];
+  // Only prevent idle sleep. The macOS assertion expires with the Host. On
+  // Linux the pipe closes on Host exit, ending cat and releasing the logind lock.
+  let command;
+  let args;
+  if (platform === 'darwin') {
+    command = '/usr/bin/caffeinate';
+    args = ['-i', '-w', String(process.pid)];
+  } else if (platform === 'linux') {
+    command = '/usr/bin/systemd-inhibit';
+    args = ['--what=idle', '--mode=block', '--who=小原 Work', '--why=小原AI助手已绑定', '/bin/cat'];
+  } else if (platform === 'win32') {
+    command = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', windowsInhibitor];
+  } else return () => {};
   let requested = false;
   let child;
   return (active) => {

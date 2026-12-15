@@ -16,7 +16,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readEmployeeSourceReceipt, validateEmployeeSourceReceipt } from './extract-plugin-assets.mjs';
-import { DESKTOP_RECEIPT_SCHEMA, desktopReceiptName, embedsSecret } from './lib/desktop-update-feed.mjs';
+import { DESKTOP_RECEIPT_SCHEMA, carriesXiaoyuan, desktopReceiptName, embedsSecret } from './lib/desktop-update-feed.mjs';
 import { CLIENT_SECRET_CIPHER, CLIENT_SECRET_ENCRYPTED_SCHEMA, isDeliverySecretEnvelope, SECRETS_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA, SECRETS_DIRECTORY } from './init-enterprise-plugin.mjs';
 
 const EMPLOYEE_MANIFEST_FILE = 'employee-manifest.json';
@@ -184,8 +184,7 @@ export function writeDesktopReceipts({ employeeManifest, uploadDir, employeeSour
     fail('PACKAGE_INCOMPLETE', `${employeeManifest} must declare boolean clientSecretEmbedded and secretEmbedded`);
   }
   const embedded = embedsSecret(manifest);
-  const xiaoyuanConfigEmbedded = Array.isArray(manifest.packages)
-    && manifest.packages.some((pkg) => pkg?.name === '@heluo/forge-plugin-xiaoyuan');
+  const xiaoyuanConfigEmbedded = carriesXiaoyuan(manifest);
   const dir = resolve(uploadDir);
   const targets = readdirSync(dir).filter((name) => INSTALLER_FILE_RE.test(name)).sort();
   if (targets.length === 0) {
@@ -193,9 +192,6 @@ export function writeDesktopReceipts({ employeeManifest, uploadDir, employeeSour
   }
   if (employeeSource !== undefined) validateEmployeeSourceReceipt(employeeSource);
   const receipts = targets.map((fileName) => {
-    if (xiaoyuanConfigEmbedded && !fileName.endsWith('.exe')) {
-      fail('PACKAGE_INCOMPLETE', 'the Xiaoyuan private configuration is scoped to Windows installers');
-    }
     if (fileName.endsWith('.deb')) verifyDebAssets(join(dir, fileName), manifest, manifestBytes, dirname(stagedManifest));
     const receipt = {
       schema: DESKTOP_RECEIPT_SCHEMA,

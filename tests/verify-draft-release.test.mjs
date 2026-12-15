@@ -90,6 +90,7 @@ function fakeDraft({ restricted = false, secretEmbedded, engineering = true, sit
   // The install unit is the one standalone asset. An extension, the engineering suite included,
   // is a row of both manifests and reaches a terminal only inside the package.
   const engineeringDigest = 'b'.repeat(64);
+  if (xiaoyuan) inPackage = [...inPackage, { role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan' }];
   const pluginFiles = [
     { role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: '1.2.3-corp.1', file: `enterprise-plugin/${ENTERPRISE}`, sha256: installUnit.digest.slice(7) },
     ...(engineering ? [{ role: 'engineering', name: '@heluo/forge-engineering-bundle', version: '1.2.3', file: `engineering-plugin/${ENGINEERING}`, sha256: engineeringDigest }] : []),
@@ -121,7 +122,7 @@ function fakeDraft({ restricted = false, secretEmbedded, engineering = true, sit
     add(`${name}.receipt.json`, {
       schema: 'heluo-desktop-artifact-receipt/1', fileName: name, bytes: asset.size, sha256: asset.digest.slice(7),
       ...flags, employeeSource: sourceReceipt,
-      ...(xiaoyuan && name.endsWith('.exe') && { xiaoyuanConfigEmbedded: true }),
+      ...(inPackage.some(({ role }) => role === 'xiaoyuan') && { xiaoyuanConfigEmbedded: true }),
       ...(name === DESKTOP[0] ? { blockmap: { fileName: blockmap.name, bytes: blockmap.size, sha256: blockmap.digest.slice(7) } } : {}),
     });
   }
@@ -267,11 +268,16 @@ test('a secret of another extension restricts the draft like the IAM client secr
   await assert.rejects(malformed.run(), { code: 'ASSET_MISMATCH' });
 });
 
-test('Windows installers containing private Xiaoyuan settings are included in the site release', async () => {
+test('all desktop receipts must match the Xiaoyuan delivery of the employee package', async () => {
   const internal = fakeDraft({ xiaoyuan: true, site: true });
   assert.equal((await internal.run()).siteResult, 'success');
   await assert.rejects(internal.run({ siteResult: 'skipped' }), { code: 'SITE_RESULT_MISMATCH' });
   await assert.rejects(fakeDraft({ xiaoyuan: true, site: false }).run({ siteResult: 'success' }), { code: 'ASSET_MISSING' });
+  for (const file of DESKTOP) {
+    const incomplete = fakeDraft({ xiaoyuan: true });
+    incomplete.updateReceipt(`${file}.receipt.json`, ({ xiaoyuanConfigEmbedded, ...rest }) => rest);
+    await assert.rejects(incomplete.run(), { code: 'ASSET_MISMATCH' }, file);
+  }
   internal.updateReceipt(`${DESKTOP[0]}.receipt.json`,
     (receipt) => ({ ...receipt, xiaoyuanConfigEmbedded: 'true' }));
   await assert.rejects(internal.run(), { code: 'ASSET_MISMATCH' });

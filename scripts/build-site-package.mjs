@@ -77,7 +77,7 @@ import {
   renderYamlManifest,
   siteArchiveName,
   versionOfTag,
-  embedsSecret,
+  carriesXiaoyuan, embedsSecret, matchesXiaoyuanDelivery,
 } from './lib/desktop-update-feed.mjs';
 import { sha256 } from './lib/release-support.mjs';
 import { ZIP_LIMITS, readZipEntries } from './lib/zip-archive.mjs';
@@ -447,7 +447,8 @@ export async function buildSitePackage(input) {
     }
     // The Xiaoyuan connection is private configuration: it keeps the package off an unauthenticated
     // site as an embedded secret does, and rides the restricted channel under the same switch.
-    if (!allowEmbeddedClientSecret && Array.isArray(manifest.packages) && manifest.packages.some((pkg) => pkg?.role === 'xiaoyuan')) {
+    if (!allowEmbeddedClientSecret && Array.isArray(manifest.packages)
+      && (carriesXiaoyuan(manifest) || manifest.packages.some((pkg) => pkg?.role === 'xiaoyuan'))) {
       fail('PRIVATE_XIAOYUAN_CONFIG_EMBEDDED', 'employee assets with private Xiaoyuan configuration are draft-only');
     }
     if (!allowEmbeddedClientSecret && embedsSecret(manifest) !== false) {
@@ -534,7 +535,7 @@ export async function buildSitePackage(input) {
       if (receipt.sha256 !== asset.sha256 || receipt.bytes !== asset.bytes) {
         fail('ASSET_MISMATCH', `${receiptName} does not match ${asset.name} on the release`);
       }
-      if (receipt.xiaoyuanConfigEmbedded !== undefined && (role !== 'exe' || typeof receipt.xiaoyuanConfigEmbedded !== 'boolean')) {
+      if (!matchesXiaoyuanDelivery(manifest, receipt)) {
         fail('PACKAGE_INCOMPLETE', `${receiptName} has invalid Xiaoyuan delivery metadata`);
       }
       if (!allowEmbeddedClientSecret && embedsSecret(receipt) === true) {

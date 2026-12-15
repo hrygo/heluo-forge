@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA } from './build-employee-package.mjs';
 import { checkOutput, commitStagedAssets, downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt, readEmployeeZip } from './extract-plugin-assets.mjs';
-import { EMPLOYEE_PACKAGE_ZIP } from './lib/desktop-update-feed.mjs';
+import { EMPLOYEE_PACKAGE_ZIP, carriesXiaoyuan } from './lib/desktop-update-feed.mjs';
 
 const EMPLOYEE_ROOT = EMPLOYEE_PACKAGE_ZIP.slice(0, -'.zip'.length);
 const UNSAFE_COMPONENT = /[\u0000-\u001f\u007f<>:"|?*]|[. ]$/u;
@@ -119,9 +119,8 @@ export async function stageReleaseEmployeePackage(input) {
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
-  // Whether the employee package carries the Xiaoyuan plugin: the Windows lane then has to
-  // fetch its Pulsar SDK before staging. A name from the manifest, never a configuration value.
-  const xiaoyuan = Array.isArray(manifest.packages) && manifest.packages.some((pkg) => pkg?.name === '@heluo/forge-plugin-xiaoyuan');
+  // Each desktop job uses only the inclusion flag to prepare the target SDK.
+  const xiaoyuan = carriesXiaoyuan(manifest);
   return { releaseId: release.id, sourceAssetId: source.id, xiaoyuan };
 }
 

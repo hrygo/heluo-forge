@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-042 |
 | 文档名称 | CI 环境变量统一实施方案 |
-| 版本 | V0.7 |
+| 版本 | V0.8 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -150,7 +150,7 @@
 
 ### 4.4 批次 4：小原迁移
 
-目标是规范 §3.2 与 §6.2。状态：已交付，由企业配置单一声明与统一载体实施方案的步骤 5 交付（草稿 PR 待审，目标机未验）。依赖批次 3 的交付清单。下列条目是立项时的清单，有四处以那一实施方案 §7.5 为准：键是 9 个而不是 10 个，`DEFAULT_ENVIRONMENT` 随 #893 取消，用哪个环境由安装区域决定；这些键映射给员工包作业而不是 Windows 桌面作业；连接信息写进统一配置文件的 `xiaoyuan` 段而不是补丁行；只有 Windows x64 的桌面载荷带小原插件。
+本批次依赖批次 3 的交付清单。小原配置已按[企业配置单一声明与统一载体实施方案](2026-12-10-enterprise-config-single-source.md)步骤 5 接入。员工包作业处理 9 个配置键，连接信息写在统一配置文件的 `xiaoyuan` 段，两个令牌单独加密。2026-12-15 起四个桌面目标均保留插件并装配匹配的 Pulsar SDK。下列条目保留立项时的方案。
 
 - [ ] 在小原的声明中登记 10 个标量键：每个环境的 `API_BASE_URL`、`BROKER_URL`、`PULSAR_NAMESPACE`、`PULSAR_TOKEN`，加 `DEFAULT_ENVIRONMENT` 与 `BOT_NAME`。
 - [ ] Windows 桌面作业改为映射这 10 个键；`scripts/stage-desktop-payload.mjs` 与 `scripts/build-employee-package.mjs` 改为逐字段校验，取代 `JSON.parse`。

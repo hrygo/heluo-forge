@@ -12,10 +12,27 @@
   },
   "pulsar": {
     "version": "1.18.0",
-    "winX64": {
-      "archiveUrl": "https://archive.apache.org/dist/pulsar/pulsar-client-node/pulsar-client-node-1.18.0/napi-win32-unknown-x64.tar.gz",
-      "archiveSha512": "51dc0eee3ba5a0a8adfb26db7498cfaf31ebc254d9941d0f420711756a84a947b59d6a7dff4563bcf759581efe78e11022095fe041e9e58f6f4aaa5b1631d0a0",
-      "nativeSha256": "7929df7962348a287d95ca4a17e666786d54c16760bb53426d5f74512dbca16e"
+    "targets": {
+      "win-x64": {
+        "archiveUrl": "https://archive.apache.org/dist/pulsar/pulsar-client-node/pulsar-client-node-1.18.0/napi-win32-unknown-x64.tar.gz",
+        "archiveSha512": "51dc0eee3ba5a0a8adfb26db7498cfaf31ebc254d9941d0f420711756a84a947b59d6a7dff4563bcf759581efe78e11022095fe041e9e58f6f4aaa5b1631d0a0",
+        "nativeSha256": "7929df7962348a287d95ca4a17e666786d54c16760bb53426d5f74512dbca16e"
+      },
+      "mac-arm64": {
+        "archiveUrl": "https://archive.apache.org/dist/pulsar/pulsar-client-node/pulsar-client-node-1.18.0/napi-darwin-unknown-arm64.tar.gz",
+        "archiveSha512": "741e4ddebff81d7320f318714177ed3a5056c0179020ff53659a30241a4d04c3b61f7d9086ecbc0be2d6361a21e87becf46cafefbb3c540b2138bfc637402873",
+        "nativeSha256": "728989b4c071d3eb37c6ce5d74de150817f9d641049e14aa76adcc5864ba41ad"
+      },
+      "linux-x64": {
+        "archiveUrl": "https://archive.apache.org/dist/pulsar/pulsar-client-node/pulsar-client-node-1.18.0/napi-linux-glibc-x64.tar.gz",
+        "archiveSha512": "3384cb845cdd3d521b89547ef748adc6a9304a3dca1e73d702fcfe6c7c5fd390f16d027dbf666132e1f1246ff9aa0482ac054bd3f14a32a124a1de157be51eaa",
+        "nativeSha256": "071900310673b6b0cfed4ea87f83b4046a170bd73e6b8a8fc2f0b50db353e9aa"
+      },
+      "linux-arm64": {
+        "archiveUrl": "https://archive.apache.org/dist/pulsar/pulsar-client-node/pulsar-client-node-1.18.0/napi-linux-glibc-arm64.tar.gz",
+        "archiveSha512": "291c09cbc39c7915b1bbca3659f99bfdf74ae2d57d4ac32ecae64a840c2d75a06e60aab8873831583ba51156f3027d9c3fda5673a133b42e714bf59557051b4f",
+        "nativeSha256": "422f5c42f80fb6d906c11612a0ef270ba8252384483160d553e76ae838f8c9f3"
+      }
     }
   },
   "notes": "dsh 与 pnpm 制品自注册表获取并按本台账核验（dsh 版本随 .dsh-version 变更时同步更新本文件；pnpm 版本与根 package.json 的 packageManager 一致，由暂存用例断言）。内置运行时（Node.js、CPython 与 Office 库）的归档另行钉在 primary-runtime-lock.json，由 scripts/stage-primary-runtime.mjs 暂存；pnpm 制品由该暂存器随载荷解包，是应用内唯一的一份——dsh 的每次包操作运行的就是它（resources/pnpm 已于 2026-11-26 统一移除）。"

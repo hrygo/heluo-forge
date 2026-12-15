@@ -42,6 +42,7 @@ const CLI_TARGETS = new Set(['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-ar
 const MARKER_SCHEMA = 'heluo-first-run/2';
 const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
 const ENTRY_PACKAGE = '@heluo/forge-enterprise-bundle';
+const XIAOYUAN_PLATFORMS = new Set(['win32', 'darwin', 'linux']);
 const XIAOYUAN_PACKAGE = '@heluo/forge-plugin-xiaoyuan';
 const LEGACY_PACKAGE_NAMES = new Map([['enterprise', ENTRY_PACKAGE], ['engineering', '@heluo/forge-engineering-bundle']]);
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
@@ -196,7 +197,7 @@ export function employeePackageHasCli(directory) {
  * Read an employee package and prove it is intact: the manifest names the
  * enterprise plugin, the digest list covers every file the shell will rely on,
  * and every listed file is a regular file of the package with its digest. Any
- * doubt is reported. Windows startup may proceed with Xiaoyuan unavailable
+ * doubt is reported. Desktop startup may proceed with Xiaoyuan unavailable
  * when its own archive is the only failed asset.
  *
  * Trust model: the digests prove the package is as it was written, nothing
@@ -650,7 +651,7 @@ export async function identifyEmployeePackageAsync({ candidates = [] } = {}) {
 export function locateEnterpriseAssets({ candidates = [], platform = process.platform } = {}) {
   const identified = identifyEmployeePackage({ candidates });
   if (identified === null) fail('ASSETS_NOT_FOUND', 'no employee package was found');
-  const inspected = inspectEmployeePackage(identified.directory, { allowUnavailableXiaoyuan: platform === 'win32' });
+  const inspected = inspectEmployeePackage(identified.directory, { allowUnavailableXiaoyuan: XIAOYUAN_PLATFORMS.has(platform) });
   if (!inspected.ok) fail('ASSETS_INVALID', 'the employee package is not intact', { problems: inspected.problems });
   return { ...identified, ...inspected };
 }
@@ -660,7 +661,7 @@ export async function locateEnterpriseAssetsAsync({ candidates = [], platform = 
   const identified = await identifyEmployeePackageAsync({ candidates });
   if (identified === null) fail('ASSETS_NOT_FOUND', 'no employee package was found');
   const inspected = await inspectEmployeePackageAsync(identified.directory, {
-    allowUnavailableXiaoyuan: platform === 'win32',
+    allowUnavailableXiaoyuan: XIAOYUAN_PLATFORMS.has(platform),
     concurrency,
   });
   if (!inspected.ok) fail('ASSETS_INVALID', 'the employee package is not intact', { problems: inspected.problems });
@@ -1230,7 +1231,7 @@ export async function profileCliRegistrationCurrent({ assets, installer, env, cl
  *   loginPath?: string, platform?: string}} input
  *   `installer` is the loaded module of the package's installer (`runInit` is
  *   its entry); `dsh` is the executable the installer is allowed to run, and
- *   `exec` starts it. On Windows, a capable installer receives `desktopXiaoyuan`
+ *   `exec` starts it. A capable desktop installer receives `desktopXiaoyuan`
  *   when maintaining the desktop profile.
  * @returns {Promise<{code: number, lines: string[], warnings: string[], result: object}>} the installer's outcome
  */
@@ -1266,7 +1267,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
     flags.push('--network-zone', networkZone);
   }
   const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
-  const manageXiaoyuan = platform === 'win32' && profile === 'heluo-desktop'
+  const manageXiaoyuan = XIAOYUAN_PLATFORMS.has(platform) && profile === 'heluo-desktop'
     && typeof assets.manifestDigest === 'string' && capabilities.has('desktop-xiaoyuan') && capabilities.has('maintenance');
   const supportsExtensions = capabilities.has('extensions');
   const passRuntimePatch = profile === 'heluo-desktop' && capabilities.has('runtime-patch')

@@ -22,7 +22,7 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 
 ## 安装与配置
 
-插件通过 DSH bundle 的 `heluo-xiaoyuan` 行装配，依赖同一 Profile 内版本匹配且已就绪的企业底座。Windows 客户端从 `resources/enterprise-assets/xiaoyuan-plugin/` 安装随包版本。首次安装默认关闭，覆盖升级保留同名插件的启停状态。用户在「插件」页开启「小原AI助手」，SDK 从客户端资源目录读取。随独立插件交付的 Apache Pulsar Node SDK `1.18.0` 从插件包内的 `pulsar-sdk` 目录自动定位。
+插件通过 DSH bundle 的 `heluo-xiaoyuan` 行装配，依赖同一 Profile 内版本匹配且已就绪的企业底座。Windows x64、macOS ARM64、Linux x86_64 和 Linux ARM64 客户端从 `resources/enterprise-assets/xiaoyuan-plugin/` 安装随包版本。首次安装默认关闭，覆盖升级保留同名插件的启停状态。用户在「插件」页开启「小原AI助手」，SDK 从客户端资源目录读取。随独立插件交付的 Apache Pulsar Node SDK `1.18.0` 从插件包内的 `pulsar-sdk` 目录自动定位。
 
 员工包的企业配置由底座公布，插件的行只写 `enabled: true`。两个环境的连接信息和机器人名称写在员工包的统一配置文件里，安装器把它复制到 Profile 根，底座读出后以 `forgeEnterpriseBase.xiaoyuan` 公布。用哪个环境由安装器判定的网络区域决定，同一个底座对象的 `network.zone` 给出。两个 Pulsar 令牌经员工包的密钥清单交付，安装器按引用 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_office_pulsar_token` 写入凭据库。插件在每次连接时按引用读取所在区域环境的令牌，启动时不读写凭据库；引用没有预置时连接以 `CREDENTIALS_UNAVAILABLE` 结束。行里写出的字段覆盖命名空间的同名字段。
 
@@ -66,13 +66,13 @@ xiaoyuan_office_pulsar_token=replace-with-office-token
 
 ### 企业打包
 
-小原的 9 个键写进发布配置文档，也就是 GitHub `release-bundle` 环境 Secret `HELUO_RELEASE_CONFIG` 的取值。它们在文档 `plugin` 部分的 `xiaoyuan` 段，路径与说明以 `node scripts/env-contract.mjs report` 的清单为准：`plugin.xiaoyuan.dev.apiBaseUrl`、`plugin.xiaoyuan.dev.brokerUrl`、`plugin.xiaoyuan.dev.pulsarNamespace`、`plugin.xiaoyuan.dev.secrets.pulsarToken`，`plugin.xiaoyuan.office.apiBaseUrl`、`plugin.xiaoyuan.office.brokerUrl`、`plugin.xiaoyuan.office.pulsarNamespace`、`plugin.xiaoyuan.office.secrets.pulsarToken`，另加 `plugin.xiaoyuan.botName`。两个令牌各写在所属网络的 `secrets` 里，与那个网络的连接信息放在一起；整份文档的形状见入库的 JSON Schema `docs/contracts/release-config.schema.json`。文档的 `plugin.xiaoyuan` 段去掉各分组里的 `secrets` 后原样是统一配置文件的 `xiaoyuan` 段，两个网络在文档、统一配置文件和插件配置里都叫 `dev` 与 `office`，`office` 即 OA 环境；不限定网络时两个网络的取值都随包交付，用哪个由安装器判定的网络决定；限定了网络，只写那些网络的。员工包作业把它们随统一配置文件与密钥清单一并写入员工包：7 个非密钥取值进统一配置文件的 `xiaoyuan` 段，两个令牌进密钥清单，各占一个加密文件。
+小原的配置写进发布配置文档，也就是 GitHub `release-bundle` 环境 Secret `HELUO_RELEASE_CONFIG` 的取值。它们在文档 `plugin` 部分的 `xiaoyuan` 段，路径与说明以 `node scripts/env-contract.mjs report` 的清单为准：`plugin.xiaoyuan.dev.apiBaseUrl`、`plugin.xiaoyuan.dev.brokerUrl`、`plugin.xiaoyuan.dev.pulsarNamespace`、`plugin.xiaoyuan.dev.secrets.pulsarToken`，`plugin.xiaoyuan.office.apiBaseUrl`、`plugin.xiaoyuan.office.brokerUrl`、`plugin.xiaoyuan.office.pulsarNamespace`、`plugin.xiaoyuan.office.secrets.pulsarToken`，另加 `plugin.xiaoyuan.botName`。两个令牌各写在所属网络的 `secrets` 里，与那个网络的连接信息放在一起；整份文档的形状见[JSON Schema](../../docs/contracts/release-config.schema.json)。文档的 `plugin.xiaoyuan` 段去掉各分组里的 `secrets` 后原样是统一配置文件的 `xiaoyuan` 段，两个网络在文档、统一配置文件和插件配置里都叫 `dev` 与 `office`，`office` 即 OA 环境；不限定网络时两个网络的取值都随包交付，用哪个由安装器判定的网络决定；限定了网络，只写那些网络的。员工包作业把机器人名和适用网络的连接信息写入统一配置文件，每个适用网络的令牌在密钥清单中各占一个加密文件。
 
-小原是桌面扩展的一个角色。发布配置文档 `common.build` 段的 `desktopExtensions` 列出 `xiaoyuan` 时员工包带小原插件，这时它的键必须齐全：`common.build.extensionZones.xiaoyuan` 不写即两个网络都装，9 个键都要；写 `office` 即只在办公网的 Windows x64 终端上装，只要 `plugin.xiaoyuan.botName` 与 `office` 下四个键，`dev` 的键不能写。不齐时出包以 `CONFIG_INVALID` 停止并点名缺失的键；没有列出时这些键一个也不能写。两个令牌只随员工包交付，由安装器写入凭据库，没有供管理员预置的命令。两个令牌不进统一配置文件，`secrets/` 之外的包内文件都不含它的取值。键的说明与录入步骤见[企业配置规范](../../docs/engineering/env-and-private-config-conventions.md)。
+小原是桌面扩展的一个角色。发布配置文档 `common.build` 段的 `desktopExtensions` 列出 `xiaoyuan` 时员工包带小原插件，这时它的键必须齐全：`common.build.extensionZones.xiaoyuan` 不写即两个网络都装，9 个键都要；写 `office` 即只在办公网的受支持终端上装，只要 `plugin.xiaoyuan.botName` 与 `office` 下四个键，`dev` 的键不能写。不齐时出包以 `CONFIG_INVALID` 停止并点名缺失的键；没有列出时这些键一个也不能写。适用网络的令牌只随员工包交付，由安装器写入凭据库，没有供管理员预置的命令。令牌不进统一配置文件，`secrets/` 之外的包内文件都不含它的取值。键的说明与录入步骤见[企业配置规范](../../docs/engineering/env-and-private-config-conventions.md)。
 
-Windows 桌面作业不读取任何配置取值：员工包带小原插件时，它按同次运行的员工包暂存结果取 Pulsar SDK 并暂存载荷，否则只暂存。macOS 与 Linux 的桌面载荷不带小原插件，暂存时把插件、它的两个令牌和连接信息从员工包副本里拿掉。带小原令牌的员工包与 Windows 制品只随草稿 Release 交付，按敏感制品管理。 [发布工作流](../../.github/workflows/release-bundle.yml)
+四个桌面作业从同次运行的员工包清单判断是否包含小原插件。包含时保留插件、连接配置和加密令牌，并按目标平台装配 Pulsar SDK。各桌面作业只读交付物，不读取发布配置的原始取值。带令牌的员工包和桌面制品仅经受限草稿交付。
 
-Windows x64 构建按锁文件安装 Pulsar npm 依赖，核对 Apache 原生归档和 `pulsar.node` 的摘要后装配。技能管理和专家智能体是否随包，由发布配置文档的扩展列表决定，与小原同一个列表。 [桌面运行时锁文件](../../services/forge-desktop/runtime-lock.json)
+`scripts/prepare-pulsar-sdk.mjs` 根据目标平台选取 [Apache Pulsar Node SDK 1.18.0](https://downloads.apache.org/pulsar/pulsar-client-node/pulsar-client-node-1.18.0/) 对应的预编译包。构建核验归档 SHA-512、原生库架构和 SHA-256。Linux 使用 glibc 版本的库，要求系统提供 `GLIBC_2.30` 和 `GLIBCXX_3.4.26` 等所需符号。构建机可交叉装配 Linux ARM64。 [桌面运行时锁文件](../../services/forge-desktop/runtime-lock.json)
 
 Host 在实例数据目录生成并保存 `botId`，重启时复用。企业登录有效时，`userId` 优先取当前工号。工号不可用时使用 DSH 左下角显示的登录用户名。设置页会显示本次采用的值，扫码者在小原AI助手的 `userId` 须与之相同。只有当前 Profile 未装配企业账号组件时才开放手填工号。所有账号标识均保留前导零。
 

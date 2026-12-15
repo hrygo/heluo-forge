@@ -641,6 +641,26 @@ function packedApp(t, electronPlatformName, { displayName = APP_IDENTITY.display
 const ELECTRON_LICENCES = ['LICENSES.chromium.html', 'LICENSE.electron.txt'];
 const resourcesOf = (app, electronPlatformName) => (electronPlatformName === 'darwin' ? join(app.appBundle, 'Contents', 'Resources') : join(app.appOutDir, 'resources'));
 
+test('afterPack checks the staged Pulsar client outside the Electron archive on every platform', async (t) => {
+  for (const platform of ['darwin', 'linux', 'win32']) {
+    const app = packedApp(t, platform);
+    const client = 'pulsar-sdk/node_modules/pulsar-client';
+    for (const file of ['package.json', 'src/cert.pem', 'lib/binding/pulsar.node']) {
+      for (const base of [app.resourcesDir, resourcesOf(app, platform)]) {
+        const path = join(base, client, file);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, file);
+      }
+    }
+    await afterPack(app.context);
+    const binding = join(resourcesOf(app, platform), client, 'lib/binding/pulsar.node');
+    writeFileSync(binding, 'changed');
+    await assert.rejects(afterPack(app.context), { code: 'PULSAR_SDK_INVALID' });
+    rmSync(binding);
+    await assert.rejects(afterPack(app.context), { code: 'PULSAR_SDK_INVALID' });
+  }
+});
+
 test('afterPack：每个平台先核对归档里的运行时与暂存逐字节一致，再清掉归档之外 Electron 自己的许可文件；macOS 另清理 Electron Framework 内多余 .lproj', async (t) => {
   const windows = packedApp(t, 'win32');
   for (const name of ELECTRON_LICENCES) writeFileSync(join(windows.appOutDir, name), `${name}\n`);
