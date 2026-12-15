@@ -40,10 +40,6 @@ export async function startMockOidc({
   // shape). `sub` is always added back from the token, so a caller cannot make
   // the mock answer for a different subject than the one it issued.
   userInfoClaims = null,
-  // Omits userinfo_endpoint from the discovery document so a test can exercise
-  // the optional-Discovery enrichment path (review P2: the first ready frame
-  // ships before the profile is collected).
-  userInfoInDiscovery = true,
 } = {}) {
   // Mutable at runtime so a test can flip a fault between two worker runs.
   // `subject`/`userInfoClaims` let a test sign in a second account through the
@@ -85,7 +81,7 @@ export async function startMockOidc({
           token_endpoint: `${issuer}/token`,
           jwks_uri: `${issuer}/jwks`,
           revocation_endpoint: `${issuer}/revoke`,
-          ...(userInfoInDiscovery ? { userinfo_endpoint: `${issuer}/userinfo` } : {}),
+          userinfo_endpoint: `${issuer}/userinfo`,
         });
       }
       if (url.pathname === '/jwks') {

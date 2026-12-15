@@ -1761,11 +1761,12 @@ window.__ModuleLoader__.load({
     }
 
     /** 展开态副标题：工号优先，其次部门名称；都没有就返回 null，由调用方回退到状态文案。
-     *  部门路径是多级机构串联，放明细区不进来，免得把副标题撑成两行。 */
+     *  部门路径是多级机构串联，放明细区不进来，免得把副标题撑成两行。
+     *  姓名缺失时主标题已回退到工号，摘要不再重复拼入工号（评审 P2）。 */
     function identitySummary(view) {
       const fields = identityFields(view);
       if (!fields) return null;
-      const parts = [fields.workNo, fields.department].filter(Boolean);
+      const parts = [fields.name ? fields.workNo : null, fields.department].filter(Boolean);
       return parts.length > 0 ? parts.join(' · ') : null;
     }
 
@@ -5302,20 +5303,23 @@ window.__ModuleLoader__.load({
             h(IamShieldIcon, { size: 38, grayscale: !isSignedIn }),
           ),
           h('div', { className: 'fiam-launcher-menu-userinfo' },
-            h('div', { className: 'fiam-launcher-menu-username', title: principalName }, principalName),
+            h('div', { className: 'fiam-launcher-menu-username', title: isSignedIn ? principalName : '企业账号' },
+              isSignedIn ? principalName : '企业账号'),
             h('div', { className: 'fiam-launcher-menu-subtitle' },
               dotSvg(isSignedIn ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)'),
               h('span', null, isSignedIn ? '小原守护 · 企业账号已登录' : '小原守护 · 未登录企业账号'),
             ),
             // 姓名之外的身份摘要（工号 · 部门）；没有采集到就不占位。
-            identitySummaryText ? h('div', {
+            // 与展开态同一道 isSignedIn 门（评审 P2）：会话过期时身份整体退场，
+            // 不能「未登录企业账号」与旧画像同屏并存。
+            isSignedIn && identitySummaryText ? h('div', {
               className: 'fiam-launcher-menu-subtitle',
               title: identitySummaryText,
             }, identitySummaryText) : null,
           ),
         ),
         // 已采集到的身份明细；只列实际拿到的字段，未登录或未采集时整段不渲染。
-        identityRows.length > 0 ? h('div', { className: 'fiam-launcher-identity-section' },
+        isSignedIn && identityRows.length > 0 ? h('div', { className: 'fiam-launcher-identity-section' },
           ...identityRows.map((row) => h('div', { className: 'fiam-launcher-menu-row', key: row.key },
             h('span', { className: 'fiam-launcher-menu-label' }, row.label),
             h('span', { className: 'fiam-launcher-identity-value', title: row.value }, row.value),
@@ -5538,7 +5542,9 @@ window.__ModuleLoader__.load({
       const rootClassName = `fiam-launcher-root forge-iam-ui${wide ? '' : ' fiam-launcher-rail'}`;
       const principalName = identityPrimaryName(view);
       const identitySummaryText = identitySummary(view);
-      const identityDetail = identityTooltipDetail(view);
+      // 收起态的 tooltip 明细与展开态同一道 isSignedIn 门（评审 P2）：过期会话
+      // 的身份不进任何文案，避免「未登录」状态提示与旧画像同屏并存。
+      const identityDetail = sessionUi.ready ? identityTooltipDetail(view) : '';
       // 收起态只有图标：身份明细只能进 tooltip；展开态另有文字，不重复塞进 title。
       const launcherTooltip = wide || !identityDetail
         ? status.tooltip
