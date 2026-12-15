@@ -220,7 +220,7 @@ SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役�
 
 `heluo-compaction-defaults` 为 DSH 的 `@deepseek-ai/dsh-compaction-basic` 提供 `headroomTokens: 32000` 与 `maxTokens: 12000`。前者用于计算压缩触发阈值，后者限制摘要调用的输出。普通对话的模型容量按 IAM 接入详细设计 §13.1 解析。 [IAM 接入详细设计](forge-iam.md)
 
-Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注册器不声明启动屏障；独立 profile 的根压缩器依赖底座服务 `forgeEnterpriseBase` 启动。底座 `apply` 通过 `ctx.loader` 找到 `heluo-compaction-defaults` 行并等待其 `init` 与 `fiber` 完成后才提供该服务；若该行已停用或激活失败则直接发布，让引擎回落到宿主预算。这样不依赖 Loader 并发创建兄弟行的数组顺序，也不恢复 DSH 0.3.0 已移除的 `loader await` 注入屏障。默认值插件通过 Cordis 的 `internal/config` 填充已求值配置的空缺字段，保留显式预算、`modelPolicies` 与其余压缩配置。管理员可在 `heluo-compaction-defaults` 行配置单个默认值。该行设为 `disabled: true` 或 `config: {}` 时，压缩器和 Agent 预设按 DSH 自带预算启动。生效配置在挂载时生成，profile 和预设定义由宿主管理。
+Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注册器不声明启动屏障；独立 profile 的根压缩器依赖底座服务 `forgeEnterpriseBase` 启动。底座 `apply` 通过 `ctx.loader` 找到 `heluo-compaction-defaults` 行并等待其 `init` 与 `fiber` 完成后才提供该服务；若该行已停用或激活失败则直接发布，让引擎回落到宿主预算。`heluo-enterprise-base` 被停用或装配门未通过时 `forgeEnterpriseBase` 不公布，独立 profile 中等待该服务的根压缩器保持 pending、不启动，长会话不会自动压缩（企业装配不完整时保持 fail closed）；Web 与桌面预设内的压缩器不直接依赖该服务，仍由默认值钩子提供预算。这样不依赖 Loader 并发创建兄弟行的数组顺序，也不恢复 DSH 0.3.0 已移除的 `loader await` 注入屏障。默认值插件通过 Cordis 的 `internal/config` 填充已求值配置的空缺字段，保留显式预算、`modelPolicies` 与其余压缩配置。管理员可在 `heluo-compaction-defaults` 行配置单个默认值。该行设为 `disabled: true` 或 `config: {}` 时，压缩器和 Agent 预设按 DSH 自带预算启动。生效配置在挂载时生成，profile 和预设定义由宿主管理。
 
 默认值插件在注册钩子前校验配置。`headroomTokens` 须为非负整数，`maxTokens` 须为正整数。字段不合法时，Loader 报告配置错误，压缩器仍按宿主预算启动。零余量默认值仅在压缩器有摘要上限时生效，其余压缩器保留宿主预算。
 
