@@ -497,19 +497,23 @@ export function prepareCliBinding(profile, {
     return null;
   };
   let dir;
+  const unavailableTarget = (reason) => {
+    if (desktop) onUnavailable?.(reason);
+    return null;
+  };
   try {
     targetBytes = metadata(targetPath);
-    if (targetBytes === null) return null;
-    try { target = JSON.parse(targetBytes); } catch { return null; } // The launcher also rejects malformed JSON.
+    if (targetBytes === null) return unavailableTarget('target-missing');
+    try { target = JSON.parse(targetBytes); } catch { return unavailableTarget('target-invalid'); } // The launcher also rejects malformed JSON.
     if ((target?.schema !== 1 && target?.schema !== REGISTRATION_SCHEMA)
         || target.session !== session || typeof target.profileDir !== 'string' || !isAbsolute(target.profileDir)
-        || typeof target.installId !== 'string' || !SHA256.test(target.installRecordSha256)) return null;
+        || typeof target.installId !== 'string' || !SHA256.test(target.installRecordSha256)) return unavailableTarget('target-invalid');
     // Resolve identity as DSH/Go do, but keep the registration spelling for
     // all evidence paths; the launcher checks exactly those keys.
     dir = normalize(target.profileDir);
     const root = dirname(dirname(dir));
     if (pathKey(dir) !== pathKey(join(root, 'profiles', profile.name)) || !samePath(dir, profile.dir)
-        || !lstatSync(dirname(dir)).isDirectory() || !lstatSync(dir).isDirectory() || !matchesRegisteredRoot(target)) return null;
+        || !lstatSync(dirname(dir)).isDirectory() || !lstatSync(dir).isDirectory() || !matchesRegisteredRoot(target)) return unavailableTarget('target-invalid');
   } catch (cause) {
     return handleBindingFailure(cause);
   }
@@ -519,7 +523,7 @@ export function prepareCliBinding(profile, {
   let release;
   try {
     release = acquireCliLease(lock);
-    if (!metadata(targetPath)?.equals(targetBytes)) return null;
+    if (!metadata(targetPath)?.equals(targetBytes)) return unavailableTarget('target-changed');
     let previous;
     try { previous = JSON.parse(metadata(activationPath))?.bindingId; } catch { /* Replace invalid state. */ }
     publishJSON(activationPath, activation);

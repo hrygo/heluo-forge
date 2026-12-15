@@ -181,6 +181,21 @@ test('managed client secret rechecks bound inputs after SQLite write lock conten
   }
 });
 
+test('a missing or invalid desktop registration reports its unavailable reason', (t) => {
+  const f = fixture(t, 'heluo-desktop');
+  const options = { ...f.options, desktop: true };
+  rmSync(f.target);
+  const missing = [];
+  assert.equal(prepareCliBinding(f.profile, { ...options, onUnavailable: (reason) => missing.push(reason) }), null);
+  assert.deepEqual(missing, ['target-missing']);
+
+  writeFileSync(f.target, '{not json');
+  const invalid = [];
+  assert.equal(prepareCliBinding(f.profile, { ...options, onUnavailable: (reason) => invalid.push(reason) }), null);
+  assert.deepEqual(invalid, ['target-invalid']);
+  assert.equal(f.hasReceipt(), false);
+});
+
 test('overlays and stale files revoke the offline binding without selecting a different store', (t) => {
   const f = fixture(t);
   const { options } = f;

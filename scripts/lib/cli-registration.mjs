@@ -684,89 +684,163 @@ function judgedLoginPath({ loginPath, env, loginPathVerified }) {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
-/** Publish a target only after the employee manifest and installed entry match the install record. */
-export function registerCli({ assetsRoot, node, session, profileDir, expectedTarballSha256, env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null, editPath = editWindowsPath, startedAt = processStartedAt }) {
+/** Hold the per-session lease for one registration phase. */
+function withRegistrationLease(input, action) {
+  const { session, profileDir, env, home = homedir(), leaseHeld = false, startedAt = processStartedAt } = input;
   assertSession({ session, profileDir });
-  const { root, bin, commandPath } = cliLayout(env, home);
-  const release = leaseHeld ? () => {} : acquire(root, session, startedAt);
+  const layout = cliLayout(env, home);
+  const release = leaseHeld ? () => {} : acquire(layout.root, session, startedAt);
   try {
+    return action({ ...layout, env, home, startedAt });
+  } finally { release(); }
+}
+
+/** Publish the registration and promote the launcher without touching PATH. */
+function prepareRegistrationLocked(input, layout) {
+  const { assetsRoot, node, session, profileDir, expectedTarballSha256 } = input;
+  const { root, bin, commandPath, startedAt } = layout;
+  const profile = registrationProfile(session, profileDir);
+  if (profile.profileRootIdentity === undefined) fail('IAM_CLI_TARGET_INCOMPATIBLE');
+  const asset = cliAsset({ assetsRoot, expectedTarballSha256 });
+  const runtime = checkedNode(node);
+  const entry = read(join(profile.profileDir, ...ENTRY));
+  const installed = read(join(profile.profileDir, INSTALL_RECORD));
+  const install = objectOf(installed);
+  if (entry === null || digest(entry) !== asset.entrySha256 || install?.schema !== 1
+      || install.package !== '@heluo/forge-enterprise-bundle' || install.tarballSha256 !== expectedTarballSha256
+      || !SHA256.test(install.installedTreeSha256)) fail('IAM_CLI_TARGET_INCOMPATIBLE');
+  // The launcher lock serializes installer changes to the common binary and
+  // PATH. Auth commits only need the separate, short-lived registration lock.
+  return withLock(root, 'launcher', () => {
+    const ownerPath = join(root, 'launcher.json');
+    const ownership = objectOf(read(ownerPath));
+    if (ownership !== null && (ownership.schema !== 1 || !SHA256.test(ownership.sha256) || !Array.isArray(ownership.shellFiles))) {
+      fail('IAM_CLI_TARGET_INCOMPATIBLE');
+    }
+    const windows = process.platform === 'win32';
+    if (windows && !isPlainWindowsBin(bin)) fail('IAM_CLI_TARGET_CONFLICT');
+    const bytes = read(commandPath);
+    const installedHash = bytes === null ? null : digest(bytes);
+    // An interrupted promotion can leave either the original or staged
+    // binary at the public path. Its digest determines which record applies.
+    const { pending, ...active } = ownership ?? {};
+    const previous = ownership === null ? null
+      : installedHash === pending?.sha256 ? { ...active, ...pending } : active;
+    // Repair upgrades older binding and management protocols even when
+    // the employee package version stays the same.
+    const compatible = previous?.bindingSchema === 2 && previous.managedClientSecret === MANAGED_CLIENT_SECRET_PROTOCOL
+      && previous.registrationSchema === REGISTRATION_SCHEMA;
+    const order = compatible ? compareVersion(asset.version, previous.version) : 1;
+    const ownedFile = bytes !== null && typeof previous?.fileID === 'string' && fileID(commandPath) === previous.fileID;
+    if (installedHash !== null && installedHash !== previous?.sha256 && installedHash !== asset.sha256 && !ownedFile) {
+      fail('IAM_CLI_TARGET_CONFLICT');
+    }
+    if (order < 0 && installedHash !== null && installedHash !== previous.sha256) fail('IAM_CLI_TARGET_INCOMPATIBLE');
+    const retained = installedHash === previous?.sha256 && (order < 0
+      || (order === 0 && previous.accountHomeRevision >= ACCOUNT_HOME_REVISION));
+    const staged = !retained && installedHash !== asset.sha256 ? stageLauncher(commandPath, asset.bytes) : null;
+    try {
+      if (staged === null) verifyLauncher(commandPath);
+      publishRegistration(root, profile, {
+        node: runtime, entrySha256: asset.entrySha256, installRecordSha256: digest(installed),
+      }, startedAt);
+
+      const binary = {
+        sha256: retained ? installedHash : asset.sha256,
+        version: retained ? previous.version : asset.version,
+        bindingSchema: 2,
+        managedClientSecret: MANAGED_CLIENT_SECRET_PROTOCOL,
+        registrationSchema: REGISTRATION_SCHEMA,
+        accountHomeRevision: retained ? previous.accountHomeRevision : ACCOUNT_HOME_REVISION,
+        fileID: fileID(staged ?? commandPath),
+      };
+      const sameBin = windows && previous?.windowsPathBin === bin;
+      const owner = {
+        schema: 1, ...binary, ...(windows ? { windowsPathBin: bin } : {}),
+        windowsPathOwned: sameBin && previous.windowsPathOwned === true,
+        windowsPathPending: sameBin && previous.windowsPathPending === true, shellFiles: previous?.shellFiles ?? [],
+      };
+      const saveOwner = () => publish(ownerPath, json(owner));
+      if (staged !== null) {
+        // Keep proof for both binaries until the replacement is confirmed.
+        publish(ownerPath, json(previous === null ? owner : { ...previous, pending: binary }));
+        renameSync(staged, commandPath);
+      }
+      saveOwner();
+      return { status: 'prepared', session, commandPath };
+    } finally {
+      if (staged !== null) rmSync(staged, { force: true });
+    }
+  }, startedAt);
+}
+
+/** Expose the installed launcher on PATH without rewriting either registration copy. */
+function exposeRegistrationLocked(input, layout) {
+  const { session, loginPathVerified = true, loginPath = null, editPath = editWindowsPath } = input;
+  const { root, bin, commandPath, env, home, startedAt } = layout;
+  const windows = process.platform === 'win32';
+  return withLock(root, 'launcher', () => {
+    const ownerPath = join(root, 'launcher.json');
+    const ownership = objectOf(read(ownerPath));
+    if (ownership === null || ownership.schema !== 1 || !SHA256.test(ownership.sha256)
+        || !Array.isArray(ownership.shellFiles) || ownership.pending !== undefined) {
+      fail('IAM_CLI_TARGET_INCOMPATIBLE');
+    }
+    if (windows && !isPlainWindowsBin(bin)) fail('IAM_CLI_TARGET_CONFLICT');
+    const bytes = read(commandPath);
+    if (bytes === null || digest(bytes) !== ownership.sha256) fail('IAM_CLI_TARGET_INCOMPATIBLE');
+    const owner = { ...ownership };
+    const saveOwner = () => publish(ownerPath, json(owner));
+    const onPath = exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath, loginPath: judgedLoginPath({ loginPath, env, loginPathVerified }) });
+    saveOwner();
+    return { status: onPath && (windows || loginPathVerified) ? 'registered' : 'path-manual', session, commandPath };
+  }, startedAt);
+}
+
+/** Publish a target only after the employee manifest and installed entry match the install record. */
+export function registerCli(input = {}) {
+  return withRegistrationLease(input, (layout) => {
+    prepareRegistrationLocked(input, layout);
+    return exposeRegistrationLocked(input, layout);
+  });
+}
+
+/** Publish registration files before PATH exposure; used when the caller must not delay the Host. */
+export function prepareCliRegistration(input = {}) {
+  return withRegistrationLease(input, (layout) => prepareRegistrationLocked(input, layout));
+}
+
+/** Expose PATH after the registration was published; never rewrites the registration copies. */
+export function exposeCliRegistration(input = {}) {
+  return withRegistrationLease(input, (layout) => exposeRegistrationLocked(input, layout));
+}
+
+/** Whether a later registerCli would leave the published registration untouched. */
+export function cliRegistrationCurrent(input = {}) {
+  try {
+    const { assetsRoot, node, session, profileDir, expectedTarballSha256, env, home = homedir() } = input;
+    assertSession({ session, profileDir });
+    const { root } = cliLayout(env, home);
     const profile = registrationProfile(session, profileDir);
-    if (profile.profileRootIdentity === undefined) fail('IAM_CLI_TARGET_INCOMPATIBLE');
-    profileDir = profile.profileDir;
+    if (profile.profileRootIdentity === undefined) return false;
     const asset = cliAsset({ assetsRoot, expectedTarballSha256 });
     const runtime = checkedNode(node);
-    const entry = read(join(profileDir, ...ENTRY));
-    const installed = read(join(profileDir, INSTALL_RECORD));
+    const entry = read(join(profile.profileDir, ...ENTRY));
+    const installed = read(join(profile.profileDir, INSTALL_RECORD));
     const install = objectOf(installed);
     if (entry === null || digest(entry) !== asset.entrySha256 || install?.schema !== 1
         || install.package !== '@heluo/forge-enterprise-bundle' || install.tarballSha256 !== expectedTarballSha256
-        || !SHA256.test(install.installedTreeSha256)) fail('IAM_CLI_TARGET_INCOMPATIBLE');
-    // The launcher lock serializes installer changes to the common binary and
-    // PATH. Auth commits only need the separate, short-lived registration lock.
-    return withLock(root, 'launcher', () => {
-      const ownerPath = join(root, 'launcher.json');
-      const ownership = objectOf(read(ownerPath));
-      if (ownership !== null && (ownership.schema !== 1 || !SHA256.test(ownership.sha256) || !Array.isArray(ownership.shellFiles))) {
-        fail('IAM_CLI_TARGET_INCOMPATIBLE');
-      }
-      const windows = process.platform === 'win32';
-      if (windows && !isPlainWindowsBin(bin)) fail('IAM_CLI_TARGET_CONFLICT');
-      const bytes = read(commandPath);
-      const installedHash = bytes === null ? null : digest(bytes);
-      // An interrupted promotion can leave either the original or staged
-      // binary at the public path. Its digest determines which record applies.
-      const { pending, ...active } = ownership ?? {};
-      const previous = ownership === null ? null
-        : installedHash === pending?.sha256 ? { ...active, ...pending } : active;
-      // Repair upgrades older binding and management protocols even when
-      // the employee package version stays the same.
-      const compatible = previous?.bindingSchema === 2 && previous.managedClientSecret === MANAGED_CLIENT_SECRET_PROTOCOL
-        && previous.registrationSchema === REGISTRATION_SCHEMA;
-      const order = compatible ? compareVersion(asset.version, previous.version) : 1;
-      const ownedFile = bytes !== null && typeof previous?.fileID === 'string' && fileID(commandPath) === previous.fileID;
-      if (installedHash !== null && installedHash !== previous?.sha256 && installedHash !== asset.sha256 && !ownedFile) {
-        fail('IAM_CLI_TARGET_CONFLICT');
-      }
-      if (order < 0 && installedHash !== null && installedHash !== previous.sha256) fail('IAM_CLI_TARGET_INCOMPATIBLE');
-      const retained = installedHash === previous?.sha256 && (order < 0
-        || (order === 0 && previous.accountHomeRevision >= ACCOUNT_HOME_REVISION));
-      const staged = !retained && installedHash !== asset.sha256 ? stageLauncher(commandPath, asset.bytes) : null;
-      try {
-        if (staged === null) verifyLauncher(commandPath);
-        publishRegistration(root, profile, {
-          node: runtime, entrySha256: asset.entrySha256, installRecordSha256: digest(installed),
-        }, startedAt);
-
-        const binary = {
-          sha256: retained ? installedHash : asset.sha256,
-          version: retained ? previous.version : asset.version,
-          bindingSchema: 2,
-          managedClientSecret: MANAGED_CLIENT_SECRET_PROTOCOL,
-          registrationSchema: REGISTRATION_SCHEMA,
-          accountHomeRevision: retained ? previous.accountHomeRevision : ACCOUNT_HOME_REVISION,
-          fileID: fileID(staged ?? commandPath),
-        };
-        const sameBin = windows && previous?.windowsPathBin === bin;
-        const owner = {
-          schema: 1, ...binary, ...(windows ? { windowsPathBin: bin } : {}),
-          windowsPathOwned: sameBin && previous.windowsPathOwned === true,
-          windowsPathPending: sameBin && previous.windowsPathPending === true, shellFiles: previous?.shellFiles ?? [],
-        };
-        const saveOwner = () => publish(ownerPath, json(owner));
-        if (staged !== null) {
-          // Keep proof for both binaries until the replacement is confirmed.
-          publish(ownerPath, json(previous === null ? owner : { ...previous, pending: binary }));
-          renameSync(staged, commandPath);
-        }
-        saveOwner();
-        const onPath = exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath, loginPath: judgedLoginPath({ loginPath, env, loginPathVerified }) });
-        saveOwner();
-        return { status: onPath && (windows || loginPathVerified) ? 'registered' : 'path-manual', session, commandPath };
-      } finally {
-        if (staged !== null) rmSync(staged, { force: true });
-      }
-    }, startedAt);
-  } finally { release(); }
+        || !SHA256.test(install.installedTreeSha256)) return false;
+    const registration = { ...profile, node: runtime, entrySha256: asset.entrySha256, installRecordSha256: digest(installed) };
+    const currentBytes = read(registrationPath(root, session));
+    const localBytes = read(join(profile.profileDir, TARGET_FILE));
+    const current = readOwnedRegistration(currentBytes, localBytes, profile);
+    return typeof current?.installId === 'string' && current.installId.trim() !== '' && !current.installId.includes('\0')
+      && localBytes !== null && currentBytes.equals(localBytes)
+      && Object.entries(registration).every(([key, value]) => current[key] === value);
+  } catch {
+    return false;
+  }
 }
 
 /** Remove this installation's registration, then clean the shared owned files. */

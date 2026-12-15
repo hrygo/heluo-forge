@@ -161,8 +161,9 @@ test('a daily launch begins the update check with the window, checks the profile
     updater: idleUpdater(() => { checks += 1; return checkGate.promise; }),
     verifyWorkspace: async () => { verifications += 1; return { foundation: true }; },
     loadInstaller: async () => ({
-      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', 'split-cli-registration'],
       runInit: async () => assert.fail('a daily start must not run the installer'),
+      cliRegistrationCurrent: async () => true,
       repairCli: async () => { await repairGate.promise; return cli; },
     }),
   });
@@ -215,13 +216,14 @@ test('a first launch checks the profile once after the installer and registers t
     updater: idleUpdater(async () => { checks += 1; return { status: 'idle', available: null }; }),
     verifyWorkspace: async () => { verifications.push(existsSync(setup.markerPath)); return { foundation: true }; },
     loadInstaller: async () => ({
-      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
-      // An installer that leaves the launcher for later says so; the shell registers it itself.
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', 'defer-cli', 'split-cli-registration'],
+      // An installer that publishes registration and leaves PATH for later says so; the shell finishes it.
       runInit: async () => {
         await installGate.promise;
         setup.pkg.consumeSecret();
         return { code: 0, result: { ok: true, status: 'installed', cli: { status: 'deferred' } } };
       },
+      cliRegistrationCurrent: async () => true,
       repairCli: async () => { repairs += 1; return cli; },
     }),
   });
@@ -240,6 +242,61 @@ test('a first launch checks the profile once after the installer and registers t
   assert.equal(verifications.length, 1, 'the workspace start takes the same answer: the profile is not checked twice');
   assert.equal(checks, 1, 'the update check made during setup is the start\'s answer');
   assert.equal(toldOf(fx, 'update.check').length, 1);
+});
+
+test('a daily launch publishes a missing CLI registration before the workspace starts', async (t) => {
+  const setup = await initializedDesktop(t);
+  const repairGate = Promise.withResolvers();
+  let repairs = 0;
+  const cli = { status: 'registered', session: 'desktop', commandPath: join(setup.root, 'bin', 'heluo-forge') };
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', 'split-cli-registration'],
+      runInit: async () => assert.fail('a daily start must not run the installer'),
+      cliRegistrationCurrent: async () => false,
+      repairCli: async () => { repairs += 1; await repairGate.promise; return cli; },
+    }),
+  });
+  await settled(() => repairs === 1);
+  await tick();
+  await tick();
+  assert.equal(fx.processes.length, 0, 'the workspace waits until the registration is published');
+  repairGate.resolve();
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(fx.processes.length, 1);
+});
+
+test('retryFirstRun publishes a deferred CLI registration before the workspace starts', async (t) => {
+  const setup = freshDesktop(t);
+  const repairGate = Promise.withResolvers();
+  let attempts = 0;
+  let repairs = 0;
+  const cli = { status: 'registered', session: 'desktop', commandPath: join(setup.root, 'bin', 'heluo-forge') };
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', 'defer-cli', 'split-cli-registration'],
+      runInit: async () => {
+        attempts += 1;
+        if (attempts === 1) return { code: 1, result: { ok: false, error: { code: 'IAM_DISCOVERY_FAILED', message: 'offline' } } };
+        setup.pkg.consumeSecret();
+        return { code: 0, result: { ok: true, status: 'installed', cli: { status: 'deferred' } } };
+      },
+      cliRegistrationCurrent: async () => false,
+      repairCli: async () => { repairs += 1; await repairGate.promise; return cli; },
+    }),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  fx.trays[0].menu.find((item) => item.label === '重试企业配置').click();
+  await settled(() => repairs === 1);
+  await tick();
+  await tick();
+  assert.equal(attempts, 2);
+  assert.equal(fx.processes.length, 0, 'the retry waits until the deferred registration is published');
+  repairGate.resolve();
+  await settled(() => fx.processes.length === 1);
+  assert.equal(fx.processes.length, 1);
 });
 
 test('a forced update found on a daily launch ends the profile check under way and never starts a workspace', async (t) => {

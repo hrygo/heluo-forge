@@ -311,7 +311,9 @@ export function apply(ctx, rawConfig = {}) {
     onUnavailable: (reason) => {
       const repair = reason === 'registration-withdrawn' ? '请修复命令行登记并重新启动对应 Host。'
         : reason === 'activation-unavailable' ? '请检查绑定文件位置并重新启动对应 Host。'
-          : '请检查 Host 配置、扩展包补丁或重启对应 Host。';
+          : reason === 'target-missing' ? '未发现命令行登记文件，请重启对应 Host 或从小原 Work 修复命令行工具。'
+            : reason === 'target-invalid' || reason === 'target-changed' ? '命令行登记文件缺失或已变化，请重启对应 Host。'
+              : '请检查 Host 配置、扩展包补丁或重启对应 Host。';
       try { ctx.logger?.warn?.(`CLI 绑定未启用（${reason}），Host 凭据服务继续运行。${repair}`); } catch { /* Reporting must not prevent Host startup. */ }
     },
   });
