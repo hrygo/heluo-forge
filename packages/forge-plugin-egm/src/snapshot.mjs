@@ -326,7 +326,7 @@ function validateLicenseAndPlugin(root) {
   return Object.freeze({ ...plugin });
 }
 
-function validateSourceManifest(root) {
+function validateSourceManifest(root, { plugin, skillNames }) {
   const sourcePath = join(root, 'source.json');
   if (!existsSync(sourcePath) || !lstatSync(sourcePath).isFile()) {
     fail(EGM_ERROR_CODES.SOURCE_INVALID, 'snapshot is missing upstream provenance manifest source.json');
@@ -352,6 +352,17 @@ function validateSourceManifest(root) {
   }
   if (source.license !== EGM_UPSTREAM_LICENSE) {
     fail(EGM_ERROR_CODES.LICENSE_INVALID, `source.json license must be ${EGM_UPSTREAM_LICENSE}`);
+  }
+  if (source.ref !== EGM_UPSTREAM_REF) {
+    fail(EGM_ERROR_CODES.SOURCE_INVALID, `source.json ref must be ${EGM_UPSTREAM_REF}`);
+  }
+  if (source.version !== plugin.version) {
+    fail(EGM_ERROR_CODES.SOURCE_INVALID, `source.json version ${JSON.stringify(source.version)} does not match plugin.json version ${JSON.stringify(plugin.version)}`);
+  }
+  if (!Array.isArray(source.skills) || source.skills.some((name) => typeof name !== 'string')
+    || new Set(source.skills).size !== source.skills.length
+    || JSON.stringify([...source.skills].sort()) !== JSON.stringify([...skillNames].sort())) {
+    fail(EGM_ERROR_CODES.SOURCE_INVALID, 'source.json skills must list exactly the snapshot skill names');
   }
   return Object.freeze({ ...source });
 }
@@ -407,7 +418,6 @@ export function validateAndLoadEgmSnapshot(snapshotRoot = DEFAULT_SNAPSHOT_DIR, 
   assertNoSymlinks(root);
   validateSnapshotDirectories(root);
   const plugin = validateLicenseAndPlugin(root);
-  const source = requireSourceManifest ? validateSourceManifest(root) : null;
 
   const skillsRoot = join(root, 'skills');
   const skillDirs = readdirSync(skillsRoot, { withFileTypes: true })
@@ -447,6 +457,10 @@ export function validateAndLoadEgmSnapshot(snapshotRoot = DEFAULT_SNAPSHOT_DIR, 
   if (!skills.some((skill) => skill.name === EGM_ROUTER_SKILL)) {
     fail(EGM_ERROR_CODES.ROUTER_MISSING, `EGM snapshot is missing required router skill "${EGM_ROUTER_SKILL}"`);
   }
+
+  const source = requireSourceManifest
+    ? validateSourceManifest(root, { plugin, skillNames: skills.map((skill) => skill.name) })
+    : null;
 
   return Object.freeze({
     root,

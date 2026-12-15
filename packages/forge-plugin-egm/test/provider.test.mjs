@@ -8,6 +8,7 @@ import {
   BUNDLED_SKILL_RANK,
   createEgmSkillProvider,
   DEFAULT_ADAPTER_DOC,
+  EGM_LITE_DEFAULT_NOTICE,
   invocationPolicyFor,
   PROVIDER_NAME,
   SOURCE_NAME,
@@ -15,7 +16,7 @@ import {
 import { EGM_ERROR_CODES, EgmSnapshotError } from '../src/snapshot.mjs';
 import { createTempDir, EGM_SKILL_NAMES, SAMPLE_COMMIT, writeSyntheticEgmSnapshot } from './helpers/egm-fixture.mjs';
 
-test('provider exposes all 9 skills with rank 600, router-only model invocation, and per-skill resourceBase', async (t) => {
+test('provider exposes all 9 skills with rank 600, user-only invocation, and per-skill resourceBase', async (t) => {
   const snapshotDir = writeSyntheticEgmSnapshot(createTempDir(t));
   const provider = createEgmSkillProvider({ snapshotDir });
 
@@ -30,7 +31,7 @@ test('provider exposes all 9 skills with rank 600, router-only model invocation,
     assert.equal(candidate.rank, BUNDLED_SKILL_RANK);
     assert.equal(candidate.rank, 600);
     assert.equal(candidate.invocation.userInvocable, true);
-    assert.equal(candidate.invocation.modelInvocable, candidate.name === 'egm');
+    assert.equal(candidate.invocation.modelInvocable, false);
     assert.deepEqual(candidate.invocation, invocationPolicyFor(candidate.name));
     assert.equal(candidate.resourceBase.kind, 'directory');
     assert.equal(candidate.resourceBase.path, join(snapshotDir, 'skills', candidate.name));
@@ -54,11 +55,15 @@ test('provider.get prepends DSH adapter notice and preserves upstream body verba
   assert.ok(loadedByCandidate.content.includes(SAMPLE_COMMIT.slice(0, 12)));
   assert.ok(loadedByCandidate.content.includes('Verbatim marker for egm.'));
   assert.ok(loadedByCandidate.content.endsWith('Verbatim marker for egm.\n'));
+  assert.ok(loadedByCandidate.content.includes(EGM_LITE_DEFAULT_NOTICE));
+  assert.match(loadedByCandidate.content, /`multi_select: false`/u);
+  assert.equal(loadedByCandidate.content.includes('is_multi_select'), false);
 
   const loadedByName = await provider.get('egm-review');
   assert.equal(loadedByName.name, 'egm-review');
   assert.equal(loadedByName.invocation.modelInvocable, false);
   assert.ok(loadedByName.content.includes('Verbatim marker for egm-review.'));
+  assert.equal(loadedByName.content.includes(EGM_LITE_DEFAULT_NOTICE), false, 'only the /egm router gets the default-route notice');
 
   assert.equal(await provider.get('non-existent'), undefined);
   assert.equal(await provider.get({ name: '' }), undefined);
@@ -67,6 +72,8 @@ test('provider.get prepends DSH adapter notice and preserves upstream body verba
   assert.match(adapterText, /subagent/u);
   assert.match(adapterText, /subagent_fork/u);
   assert.match(adapterText, /ask_user_question/u);
+  assert.match(adapterText, /multi_select: false/u);
+  assert.equal(adapterText.includes('is_multi_select'), false);
   assert.match(adapterText, /awk 'END\{print NR\}'/u);
 });
 

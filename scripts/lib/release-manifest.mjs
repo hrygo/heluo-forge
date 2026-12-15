@@ -34,7 +34,6 @@ export function releaseManifestOf(result, note) {
       bytes,
       sha256: result.archiveSha256,
     },
-    ...(result.privateBuild === undefined ? {} : { privateBuild: result.privateBuild }),
     packages: result.packages.map(({ name, version, sha256, upstream }) => ({
       name,
       version,

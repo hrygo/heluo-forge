@@ -194,6 +194,20 @@ function sameEntryList(actual, expected, fields) {
     && fields.every((field) => entry[field] === right[index][field]));
 }
 
+const UPSTREAM_PROVENANCE_FIELDS = ['archiveSha256', 'commit', 'license', 'ref', 'repository', 'version'];
+
+/** Both directions, exact key set, and key-order independent: an upstream record is all or nothing. */
+export function sameUpstreamProvenance(actual, expected) {
+  if (actual === undefined || expected === undefined) return actual === expected;
+  if (actual === null || expected === null || typeof actual !== 'object' || typeof expected !== 'object'
+    || Array.isArray(actual) || Array.isArray(expected)) return false;
+  const actualKeys = Object.keys(actual).sort();
+  const expectedKeys = Object.keys(expected).sort();
+  if (actualKeys.length !== expectedKeys.length
+    || actualKeys.some((key, index) => key !== expectedKeys[index] || !UPSTREAM_PROVENANCE_FIELDS.includes(key))) return false;
+  return UPSTREAM_PROVENANCE_FIELDS.every((field) => actual[field] === expected[field]);
+}
+
 function verifyReleaseManifest(releaseManifest, { expectedNote, input, source, employeeArchive, employeeManifest }) {
   if (releaseManifest?.schema !== RELEASE_MANIFEST_SCHEMA || releaseManifest.tag !== input.tag
     || releaseManifest.version !== expectedNote.version || releaseManifest.source?.commit !== input.commit
@@ -213,10 +227,9 @@ function verifyReleaseManifest(releaseManifest, { expectedNote, input, source, e
   if (!sameEntryList(releaseManifest.packages, expectedPackages, ['name', 'version', 'sha256'])) {
     fail('RELEASE_MANIFEST_MISMATCH', 'the draft Release manifest package list does not match the employee manifest');
   }
-  const actualByName = new Map(releaseManifest.packages.map((entry) => [entry.name, entry]));
-  for (const pkg of employeeManifest.packages) {
-    if (pkg.upstream === undefined) continue;
-    if (JSON.stringify(actualByName.get(pkg.name)?.upstream) !== JSON.stringify(pkg.upstream)) {
+  const employeeByName = new Map(employeeManifest.packages.map((entry) => [entry.name, entry]));
+  for (const pkg of releaseManifest.packages) {
+    if (!sameUpstreamProvenance(pkg.upstream, employeeByName.get(pkg.name)?.upstream)) {
       fail('RELEASE_MANIFEST_MISMATCH', `the draft Release manifest upstream provenance for ${pkg.name} does not match the employee manifest`);
     }
   }

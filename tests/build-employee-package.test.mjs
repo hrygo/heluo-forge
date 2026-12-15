@@ -50,7 +50,7 @@ import {
 import { NACOS_KEYS } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
-import { copyExtensionSources, documentEnv, documentTextOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, writeSyntheticEgmArchive, XIAOYUAN, XIAOYUAN_LISTED, XIAOYUAN_TOKENS } from './support/employee-package-fixture.mjs';
+import { copyExtensionSources, documentEnv, documentTextOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, setSyntheticEgmLock, stageSyntheticEgmArchive, writeSyntheticEgmArchive, XIAOYUAN, XIAOYUAN_LISTED, XIAOYUAN_TOKENS } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 import { inspectEmployeePackage, readDesktopIamPolicy, readDesktopPresentation } from '../services/forge-desktop/src/first-run.mjs';
 import { ENTERPRISE_FIELDS } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
@@ -2249,6 +2249,7 @@ test('随包交付 EGM：解析上游并记录 commit/version/SHA-256，同 comm
   const out = temp(t, 'forge-employee-egm-');
   const egmCommit = 'c'.repeat(40);
   const validArchive = writeSyntheticEgmArchive(t, { commit: egmCommit, version: '0.2.0', includeTestLeak: true });
+  setSyntheticEgmLock(root, validArchive);
 
   const buildWithEgm = (name, egmOptions) => buildEmployeePackage({
     repoRoot: root,
@@ -2260,8 +2261,8 @@ test('随包交付 EGM：解析上游并记录 commit/version/SHA-256，同 comm
     ...egmOptions,
   });
 
-  const first = buildWithEgm('first', { egmUpstreamCommit: egmCommit, egmUpstreamFrom: validArchive.archivePath });
-  const second = buildWithEgm('second', { egmUpstreamCommit: egmCommit, egmUpstreamFrom: validArchive.archivePath });
+  const first = buildWithEgm('first', { egmUpstreamImpl: stageSyntheticEgmArchive(validArchive) });
+  const second = buildWithEgm('second', { egmUpstreamImpl: stageSyntheticEgmArchive(validArchive) });
 
   const egmRow = first.packages.find((pkg) => pkg.role === 'egm');
   assert.ok(egmRow);
@@ -2301,8 +2302,9 @@ test('随包交付 EGM：解析上游并记录 commit/version/SHA-256，同 comm
 
   // Broken upstream link fails closed and leaves no output behind.
   const brokenArchive = writeSyntheticEgmArchive(t, { commit: 'd'.repeat(40), brokenLink: true });
+  setSyntheticEgmLock(root, brokenArchive);
   assert.throws(
-    () => buildWithEgm('broken', { egmUpstreamCommit: 'd'.repeat(40), egmUpstreamFrom: brokenArchive.archivePath }),
+    () => buildWithEgm('broken', { egmUpstreamImpl: stageSyntheticEgmArchive(brokenArchive) }),
     (error) => error.code === 'EGM_UPSTREAM_FAILED' && /missing relative target/u.test(error.message),
   );
   assert.equal(existsSync(join(out, 'broken')), false);

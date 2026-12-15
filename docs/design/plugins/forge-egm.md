@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-033 |
 | 文档名称 | Forge EGM 随包技能插件详细设计 |
-| 版本 | V0.1 |
+| 版本 | V0.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -14,156 +14,193 @@
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 最后更新 | 2026-12-15 |
-| 门禁 | 准入：设计索引登记及五条完成判据；出包：上游结构/许可/断链校验通过；上线：四端实机安装升级验收 |
-| 模块状态 | 可用（包内单测、上游取源与员工包/暂存离线单测、真实上游拉取冒烟与本机 DSH `0.3.0-rc.2` 隔离 Host 实测已通过；真实 tag 构建与四端目标机实机待验） |
+| 门禁 | 设计：逐模块设计索引登记；出包：锁定摘要、归档摘要、Apache-2.0 与结构与断链校验通过；上线：四端真实员工包安装升级验收 |
+| 模块状态 | 实现与离线验证进行中；真实 `v*` tag 构建与四端实机尚未验收 |
 
-> 编制依据：2026-12-15 核验仓库锁定 DSH `0.3.0-rc.2`（`.dsh-version`）真实发布源码中 `@deepseek-ai/dsh-skill/lib/index.js`、`@deepseek-ai/dsh-skill-filesystem/lib/index.js` 与 `@deepseek-ai/dsh-tool-skill/lib/index.js` 的 `skills.registerProvider`、候选优先级、调用策略与 `<skill_content>` 渲染契约，并结合 GitHub `google/elephant-goldfish-model` 上游仓库（2026-12-15 核验 `main` 与 `v0.2.0` 结构）完成本设计。真实 tag 构建与四端目标机实机安装/升级在本设计阶段尚未执行。
+> 本文依据仓库锁定的 DSH `.dsh-version` 对应的发行包接口契约、上游 `google/elephant-goldfish-model` 锁定的只读快照 [egm-upstream.lock.json](../../contracts/egm-upstream.lock.json)，以及 issue #992 的验收范围。接口结论以锁定源码的静态读取为准；隔离 Host 探针是单独列明的本机证据；不声称四端实机或生产已验证。
 >
 > 关联文档：[总体架构](../../architecture/platform-architecture.md)、[需求基线](../../requirements/requirements-baseline.md)、[逐模块设计索引](../README.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[桌面扩展统一通道实施方案](../../plans/2026-12-13-desktop-extensions-single-lane.md)、[Issue #992](https://github.com/hrygo/heluo-forge/issues/992)。
 
-## 1. 结论
+## 1. 问题、依据与结论
 
-`@heluo/forge-plugin-egm` 通过现有桌面扩展单一通道随小原 Work 员工包交付完整 EGM（Elephant-Goldfish Model）工作流：在构建期解析上游 `google/elephant-goldfish-model` 最新 `main` commit 并下载不可变归档，经结构、frontmatter、相对链接与 Apache-2.0 许可准入校验后将快照写入扩展包 `upstream/` 目录；运行时通过 DSH `skills.registerProvider('egm')` 注册 9 个技能入口与各自独立 `resourceBase`，并在正文前附加 DSH 适配提示。方案不修改 DSH 本体，不向仓库提交上游源码副本，不写 `~/.dsh/skills`，停用扩展后 9 个技能即从目录消失。
+小原 Work 已经通过桌面扩展单一通道交付 Forge 扩展。用户希望直接使用 EGM（Elephant-Goldfish Model）的完整方法：`/egm` 路由器与 8 个专项技能的正文、agents、resources 和 harness 文档。如果要求每位用户自行克隆上游、逐台安装 skill，就无法保证版本一致、升级可控和停用可回收。
 
-## 2. 目标与非目标
+本设计随小原 Work 员工包交付一个 Skill Provider 扩展 `@heluo/forge-plugin-egm`。构建期按仓库审查通过的 lock 下载不可变 commit 归档，校验摘要并裁剪为专属快照；运行时通过 DSH `skills.registerProvider('egm')` 注册 9 个技能和各自的 `resourceBase`，不修改 DSH 本体，不向仓库提交上游源码，也不写 `~/.dsh/skills`。设计还明确：小原 Work 中用户只发 `/egm`、没有指定流程时默认使用 `egm-lite`，不因任务看起来较重而擅自升级流程；调用策略恢复上游的“仅用户显式调用”，不把路由器自动放入模型技能目录。
 
-- **目标**：
-  - 全桌面目标（`mac-arm64`、`win-x64`、`linux-x64`、`linux-arm64`）新装首启与跨版本升级用户无需命令行、Git 克隆或手工安装 skill，开箱获得完整 EGM 9 技能（`/egm` 路由器与 8 个专项）及 `agents/`、`resources/`、`docs/` 配套资源。
-  - 构建时解析上游 `main` 最新 commit、按 commit SHA 下载归档、记录溯源元数据至清单与构建回执；同一 tag 重跑复用首次记录的 commit，产出可复现字节。
-  - 严格保留用户与项目同名技能覆盖优先权（`rank: 600`），停用或移除扩展后目录归零且用户个人目录无残留。
-- **非目标**：
-  - 不通过 Nacos 企业技能库或 `@heluo/forge-plugin-skills-manager` 逐项下载安装 EGM。
-  - 不把 `SKILL.md` 复制到用户 `~/.dsh/skills` 或 `~/.agents/skills`。
-  - 不在用户运行期联网拉取上游或读取 `~/.dsh/egm`。
-  - 不修改或 fork DSH 本体；仅消费 `0.3.0-rc.2` 已核验的 `skills.registerProvider` 接口。
+## 2. 目标用户、场景与验收指标
 
-## 3. 需求与依赖
+### 2.1 目标用户与场景
 
-| 需求 / 验收 | 关系 | 说明 |
+- 小原 Work 新装或跨版本升级的桌面用户：不执行命令行、不克隆仓库、不手工安装 skill，就能在会话中使用 EGM。
+- 已明确点名某个 `/egm-*` 的专家用户：直接进入对应专项流程并覆盖同名用户/项目 skill。
+- 只需轻量设计与检查的用户：输入 `/egm` 且未指定流程时默认进入 `egm-lite`，而不是隐含走高成本多阶段评审。
+- 管理员：通过 lock 的审查 diff、构建回执和安装记录追溯一份员工包具体包含哪个上游 commit 与归档摘要。
+
+### 2.2 验收指标（完成判据）
+
+1. **可用 9 技能**：构建产物的 `upstream/skills` 恰有 9 个顶层技能且包含 `egm` 路由器；运行时目录是这 9 个技能，`/egm` 和 `/egm-*` 均可用户调用，三个相对资源类路径（`../../resources`、`../../agents`、`../../docs`）按各自 `resourceBase` 可读。
+2. **取源可复现且可追溯**：只有仓库 lock 中 40 位 hex commit、版本与归档 SHA-256 一致时才能出包；同一 lock 与同一构建输入产生相同快照字节。清单记录 repository/ref/commit/version/archiveSha256/license/skills，并逐项被发布草稿核对。
+3. **不可用就失败**：缺 lock、无效 lock、下载失败、摘要不一致、tar 条目越界或重复、9 技能/结构与 frontmatter 不符合、本地相对链接断链、非 Apache-2.0，均在构建或加载阶段 fail-closed；不会回落网络或旧快照。
+4. **交付与回滚一致**：首次随底座升级携带 egm 时，安装后核验使用更新后的扩展集合；核验或后续步骤失败必须清掉新增 egm 并恢复原选择与证据。同版重出且交付清单已移除 egm 时，它从 bundles 与 dependencies 退役。
+5. **CI 与文档一致**：EGM 包、其 host 探针输入变更会触发受保护的 Host probe；文档、类型与结构检查不含过时的 live-main/pin 说法或错误字段名。
+
+### 2.3 非目标
+
+- 不通过 Nacos 企业技能库或 `@heluo/forge-plugin-skills-manager` 逐项下载安装 EGM。
+- 不在用户运行期联网拉取上游、不读取 `~/.dsh/egm`、不复制到用户 `~/.dsh/skills` 或 `~/.agents/skills`。
+- 不修改或 fork DSH 本体，不更改企业底座或技能管理器本体。
+- 不把上游内容当作经过安全审计的受信代码；边界见 §6。
+
+## 3. 现状缺口与候选方案
+
+| 缺口 | 候选 | 取舍 |
 |---|---|---|
-| [Issue #992](https://github.com/hrygo/heluo-forge/issues/992) | 直接来源 | 小原 Work 随包交付完整 EGM（9 技能、全新上下文评审、问答门禁适配、桌面扩展单通道） |
-| 桌面扩展单一通道 | 交付通道 | 遵循[桌面扩展统一通道实施方案](../../plans/2026-12-13-desktop-extensions-single-lane.md)，经 `DESKTOP_EXTENSIONS` 登记与 `common.build.desktopExtensions` 启用 |
+| 建一次还是各机器各装 | 用户手工克隆 / npm 安装上游 | 不选。版本漂移、无法保证升级与停用，且要求命令行。 |
+| 构建期追 `main` 最新 commit | GitHub commits API 解析移动 `main`，或 tag 现解析 | 不选。同输入可能不同字节，重跑与审计不稳定，且有 API 限流和 TOCTOU；上游 tag 也不保证复用的摘要。 |
+| 固定上游内容 | 把上游源码副本加进仓库 / git submodule | 不选。许可证验证、升级与发布体积责任并入仓库；当前只需有摘要的快照。 |
+| 固定上游内容 | **仓库内 lock 固定 commit + 版本 + 归档 SHA-256，构建期从 codeload 按 commit 下载后白名单裁剪并校验** | 选择。审查 lock 的 diff 就是审查一次上游版本变更；无需生产代码写死 commit 或请求移动分支，重跑可复现。 |
+| 技能如何装配 | 写入用户 skill 目录 | 不选。用户目录残留、覆盖个人技能与升级清理困难。 |
+| 技能如何装配 | **`ctx.skills.registerProvider('egm')` 只读包内快照，rank 600** | 选择。同名的项目与用户 skill 优先覆盖；扩展停用即撤销 provider。 |
+| 上游其余 harness 指令 | 原样照抄 Codex/Claude 分支 | 不选。部分工具名、相对路径和提问形状不符合 DSH。 |
+| 上游其余 harness 指令 | **正文 verbatim + DSH 适配提示 + router-only 默认流程提示** | 选择。不维护上游正文 fork，只给明确的 DSH 映射与默认值。 |
+| `/egm` 默认流程 | 根据任务大小自动选 `review` 等较复杂流程 | 不选。不可预测且会把简单诉求升级成高成本流程。 |
+| `/egm` 默认流程 | **仅在用户未指定且无活动流程/显式 action 时默认 `egm-lite`** | 选择。显式名称、活动流程与 action argument 优先；任务外观不是升级依据。 |
+| `/egm` 模型自动加载 | 给路由器开启 modelInvocable 以便自然语言进入 | 不选为依据：上游 9 个技能都声明禁用模型自动调用；偏离必须由负责人明确批准。所有技能由用户显式 `/...` 调用。 |
 
-| 依赖 | 类型 | 版本约束 | 缺失时的行为 |
-|---|---|---|---|
-| `@heluo/forge-enterprise-bundle` | peerDependencies | 源码 `workspace:*`，出包钉为精确底座版本 | `cordis:group` 门控拦截，不加载 `heluo-egm-skills` 行 |
-| 宿主 `skills` 服务 | DSH Context 注入 | `0.3.0-rc.2`（`>=0.3.0-rc.2`） | `inject: ['skills']` 不满足时不激活；`apply` 内防御性返回 `undefined` |
-| 包内 `upstream/` 快照 | 构建期打包资产 | `heluo-egm-upstream/1` | fail-closed：抛出 `EgmSnapshotError` 拒绝注册，不降级或回落网络 |
-
-## 4. 扩展形态与边界
+## 4. 架构、接口与扩展边界
 
 | 项 | 内容 |
 |---|---|
 | 形态 | DSH Host bundle（Skill Provider 扩展） |
 | 运行位置 | 本机 DSH Host 进程 |
-| 目标 DSH 与 SDK | 随仓库根 [.dsh-version](../../../.dsh-version)（无浏览器端 `client.js`；接口于 2026-12-15 在隔离 Host 实测核验） |
+| 目标 DSH 与 SDK | 仓库根 [.dsh-version](../../../.dsh-version) 锁定的发行版本及同版本声明的 `skills` 服务接口 |
 | 使用的 seam 或服务 | `ctx.skills.registerProvider`、`ctx.effect`、`forgeEnterpriseBase` 能力门控 |
-| 不修改的核心 | 不改 DSH 本体、不改 `@heluo/forge-enterprise-bundle`、`@heluo/forge-plugin-skills-manager` 与桌面安装器核心 |
+| 不修改的核心 | DSH 本体、`@heluo/forge-enterprise-bundle`、`@heluo/forge-plugin-skills-manager`、桌面安装器装配边界均不复制或 patch |
 
-### 4.1 DSH `0.3.0-rc.2` 真实接口核验结果（2026-12-15 实测）
+### 4.1 DSH `0.3.0-rc.2` 接口核验（源码静态读取）
 
-通过读取本机锁定版本 `/usr/local/bin/dsh`（`0.3.0-rc.2`）内嵌包确认：
+从锁定版本的 DSH 发行包读取 `@deepseek-ai/dsh-skill/lib/index.js`、`@deepseek-ai/dsh-skill-filesystem/lib/index.js` 与 `@deepseek-ai/dsh-tool-skill/lib/index.js`：
 
-1. `@deepseek-ai/dsh-skill/lib/index.js`：
-   - `BUNDLED_SKILL_RANK = 600`；同一层内按 `rank` 升序、再按 `providerOrder` 升序、`localOrder` 升序去重。
-   - `@deepseek-ai/dsh-skill-filesystem/lib/index.js` 定义层级优先级：`project-dsh = 100`、`project-agents = 200`、`custom = 300`、`user-dsh = 400`、`user-agents = 500`、`bundled = 600`。因此 provider 返回 `rank: 600` 时，用户（`400/500`）与项目（`100/200`）同名技能天然覆盖随包 EGM。
-   - `validateCandidate` 校验候选字段：`name`（`/^[a-z0-9]+(?:-[a-z0-9]+)*$/`）、非空 `description`、`invocation: { modelInvocable: boolean, userInvocable: boolean }`、`source`、有限数值 `rank`、`provider`（须与 `provider.name` 一致）、可选 `path`、`resourceBase`、`locator`。
-   - `renderResourceHint` 将 `resourceBase: { kind: 'directory', path }` 渲染为 `Base directory for this skill: <path>`，指示模型据此解析相对路径。
-2. `@deepseek-ai/dsh-tool-skill/lib/index.js`：
-   - 对话目录 `<available_skills>` 与模型 `skill` 工具均通过 `isModelInvocable(skill)` 过滤与拦截；当 `modelInvocable: false` 时，模型调用 `skill` 工具会抛出 `SkillError(..., 'SKILL_NOT_MODEL_INVOCABLE')`。
-   - 用户显式 `/name` 手势通过 `isUserInvocable(skill)` 校验并直接注入 `<skill_content>`。
+- `BUNDLED_SKILL_RANK = 600`。文件系统层按 `project-dsh=100`、`project-agents=200`、`custom=300`、`user-dsh=400`、`user-agents=500`、`bundled=600` 排序并去重；provider 返回 `rank: 600` 时项目与用户的同名技能天然优先。
+- `validateCandidate` 校验 `name`（kebab-case）、非空 `description`、`invocation: { modelInvocable: boolean, userInvocable: boolean }`、`source`、有限数值 `rank`、与 provider 一致的 `provider`、可选 `path`、`resourceBase`、`locator`。
+- `renderResourceHint` 将 `resourceBase: { kind: 'directory', path }` 渲染为 `Base directory for this skill: <path>`；上游相对路径据此解析。
+- `<available_skills>` 目录与模型 `skill` 工具都通过 `isModelInvocable` 过滤与拦截；`modelInvocable: false` 时模型调用返回 `SkillError` 码 `SKILL_NOT_MODEL_INVOCABLE`。用户显式 `/name` 由 `isUserInvocable` 校验并直接注入 `<skill_content>`。
 
-## 5. 接口、配置与构建期取源契约
+### 4.2 包内模块与调用策略
 
-### 5.1 桌面扩展登记与企业配置边界
+- `src/snapshot.mjs`：fail-closed 校验并加载快照；解析单行与 `>`/`|-` 等 frontmatter 标量，验证 9 个顶层技能、必含路由器、许可、无符号链接、9 个技能正文中的相对 Markdown 链接，以及 source 与 plugin/skill 的交叉一致。
+- `src/provider.mjs`：注册 provider `egm`，为每个技能生成候选；`get()` 在正文前插入 DSH 适配提示并保留上游正文原文。仅在 `egm` 路由器候选上另插 `XiaoYuan Work default route` 提示。
+- **调用策略**：9 个技能都是 `{ userInvocable: true, modelInvocable: false }`，与上游 `disable-model-invocation: true` 一致。`/egm` 和 `/egm-*` 都是用户显式入口；没有自动模型调用。以后若要开启自动调用，必须由负责人另行批准并重新评估信任边界。
+- **router-only 默认提示**：当用户输入 `/egm` 且未点名专项流程、没有显式 action argument、没有活动工作流时，读本 skill 基目录下的 `../egm-lite/SKILL.md` 并按 `egm-lite` 进行；显式名称、活动流程的下一触发和 action argument 优先，任务大小本身不是升级依据。该提示只插入路由器内容，不修改上游正文。
+- **DSH 适配提示**：指出忽略 Codex/Claude 前置分支；按该技能的 `Base directory` 解析相对资源；Goldfish 评审用全新上下文 `subagent`（不能用共享上下文的 `subagent_fork`）；单选用 `ask_user_question` 的字段是 `multi_select: false`，每轮只问一个问题且该调用是该轮唯一工具调用。提示并与 `docs/dsh-adapter.md` 保持同源审查。
+- 包导出：`.` → `src/index.mjs`，`./snapshot`，`./provider`，`./locale/*.json`，`./icon`，`./package.json`。`cordis.patch.yml` 以 `heluo-egm-gate` 的 `cordis:group` 与 `heluo-egm-skills` 子行引用该包，并依赖 `forgeEnterpriseBase` 与底座版本。
 
-- 在 `services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS` 登记：`{ role: 'egm', package: '@heluo/forge-plugin-egm', zoneKey: false }`。
-- EGM 双网通用（`zoneKey: false`），不新增任何 `common` 或 `plugin` 配置键、环境变量或密钥，不访问企业内网服务。
-- 管理员侧在 `HELUO_RELEASE_CONFIG` 的 `common.build.desktopExtensions` 列表中加入 `egm` 即可随所有桌面目标出包；`stage-desktop-payload.mjs` 对 4 个桌面目标均原样保留 `egm-plugin/`。
+## 5. 构建期取源、运行时流程与数据
 
-### 5.2 构建期上游取源与准入契约
+### 5.1 桌面扩展登记
+
+- `services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS` 登记 `{ role: 'egm', package: '@heluo/forge-plugin-egm', zoneKey: false }`；双网通用，不新增配置键、密钥或内网调用。
+- 管理员在 `HELUO_RELEASE_CONFIG` 的 `common.build.desktopExtensions` 加入 `egm` 后，员工包对该角色构建一次并随四个桌面目标交付。构建脚本与安装器只共用现有员工包/桌面通道。
+
+### 5.2 仓库 lock 与下载准入
+
+- 唯一取源头是 [egm-upstream.lock.json](../../contracts/egm-upstream.lock.json)（schema `heluo-egm-upstream-lock/1`）：固定 `repository=google/elephant-goldfish-model`、`ref=main`、40 位 hex `commit`、`version` 与 64 位 hex `archiveSha256`，许可为 `Apache-2.0`。解析拒绝缺字段、未知字段、空白版本或格式不对的值。lock 的修改必须与上游审计一起评审。
+- 构建先读 lock，再向 `https://codeload.github.com/google/elephant-goldfish-model/tar.gz/<commit>` 下载；不接受分支名或外部传入的“解析结果”。请求有 30 秒超时，最多 3 次尝试（429/5xx 或网络错误才指数退避重试），每次返回字节都计算 SHA-256 并与 lock 的 `archiveSha256` 比较；版本必须与 lock 的 `version` 一致。`GH_TOKEN` 仅作现有工作流凭据传递，不产生新配置键。
+- 解压只接受白名单路径：`LICENSE`、`plugin.json`、`skills/`、`agents/`、`resources/`，`docs/` 只留 `docs/claude.md`、`docs/codex.md`、`docs/harnesses.md`。排除测试目录、`*.test.*`、`TEST.md`、`test_scenarios.yaml`、`resources/README.md` 与隐藏/依赖目录。目录越界、绝对路径、反斜杠、重复路径、符号/硬链接和非普通文件都拒绝。
+- tar 解析使用一个受检实现：处理 PAX 扩展头时若其 `size` 与 header 的 size 不同，直接按归档无效拒绝，绝不把 PAX 声称的过短长度当成正文截断依据；同时校验 body 与 padding 不越过 tar 末尾。压缩大小 ≤32 MiB、解压后 ≤128 MiB、单文件 ≤32 MiB，超过即拒绝。
+- 解压到临时目录后先无 source 地校验一次，生成 `upstream/source.json`（`heluo-egm-upstream/1`，含 `repository/ref/commit/version/archiveSha256/license/skills`），再带 source 校验一次后才原子 rename 到目标并写入员工包 TGZ。任何失败都中止，不 strip 旧快照。
+- 运行时校验 source：`repository`、`ref`（必须是 `main`）、`commit` 格式、`version`、`archiveSha256`、`license` 合法；`version` 必须等于 `plugin.json` 的 version，`skills` 必须无重名且与实际加载的 9 个技能名集合完全相同。
 
 ```mermaid
 flowchart TD
-  Start["员工包构建包含 role=egm"] --> Pin{"同 tag 重跑且 private_build 未升?"}
-  Pin -->|"是（读取既有草稿 release manifest）"| UsePin["复用首次记录 commit SHA"]
-  Pin -->|"否（新 tag 或 private_build 递增）"| Resolve["请求 GitHub commits/main 取 commit SHA"]
-  UsePin --> Download["按不可变 commit SHA 下载 codeload tar.gz"]
-  Resolve --> Download
-  Download --> Extract["白名单解压：LICENSE / plugin.json / agents / resources / docs / skills"]
-  Extract --> Gate{"准入校验通过?"}
-  Gate -->|"否"| Abort["阻断构建（不回落旧快照）"]
-  Gate -->|"是"| Stamp["写入 upstream/source.json 并合成 TGZ"]
-  Stamp --> Verify["verifyBundle 校验 + 写入 employee-manifest.json"]
+  Lock["仓库 lock：commit / version / archiveSha256"] --> Download["按 commit 下载 codeload tar.gz（超时 + 有限重试）"]
+  Download --> Digest{"SHA-256 与 lock 一致?"}
+  Digest -->|否| Abort["阻断：EGM_UPSTREAM_*_FAILED"]
+  Digest -->|是| Extract["白名单解压：目录边界、条目类型、PAX 大小、限额"]
+  Extract --> Validate["9 技能 / frontmatter / 许可 / 本地链接 / source 交叉校验"]
+  Validate -->|失败| Abort
+  Validate -->|通过| Stamp["upstream/source.json + 原子写入"]
+  Stamp --> Package["员工包 TGZ + employee-manifest 的 upstream 行"]
 ```
 
-- **解析与下载**：构建 `egm` 扩展时请求 `https://api.github.com/repos/google/elephant-goldfish-model/commits/main` 取 40 位 hex `sha`，再从 `https://codeload.github.com/google/elephant-goldfish-model/tar.gz/<commit>` 下载归档；严禁直接下载可移动分支名归档，严禁在生产代码或配置中写死特定 commit。
-- **准入校验（任一项失败即阻断构建，不回落旧快照）**：
-  1. 快照内 `LICENSE` 与 `plugin.json` 存在；`plugin.json` 含非空 `version` 且 `license === 'Apache-2.0'`；`LICENSE` 为 Apache License 2.0。
-  2. `agents/`、`resources/`、`docs/`、`skills/` 均存在且非空，无符号链接或路径穿越。
-  3. `skills/` 下顶层技能目录数严格为 9，且必须包含 `skills/egm/SKILL.md`。
-  4. 每个 `SKILL.md` 的 YAML frontmatter 可解析（支持单行键值对及 `>` / `>-` / `|` / `|-` 多行折叠标量，匹配上游 `egm-review` 等文件写法），`name` 匹配目录名且 `description` 非空，若声明 `license` 须为 `Apache-2.0`。
-  5. 剥离代码块与反引号代码片段后，每个 `SKILL.md` 中所有本地相对 Markdown 链接目标在快照内真实存在（忽略外链 URL、纯 `#fragment` 与 `${...}` 宿主变量占位路径）。
-- **目录命名避开 `vendor/`**：快照置于包根 `upstream/` 而非 `vendor/`，避免触发 `verify-enterprise-bundle.mjs` 对原生二进制目录的 `vendor/CHECKSUMS.json` 校验。
-- **溯源清单 `upstream/source.json`（`heluo-egm-upstream/1`）**：记录 `repository`、`ref`（`main`）、`commit`、`version`、`archiveSha256`、`license` 与 `skills` 列表，并同步写入 `employee-manifest.json` 对应扩展行及 `heluo-forge-release-manifest.json`。
-- **同 tag 字节可复现**：同 tag 重跑且 `private_build` 未递增时，从草稿 Release 的 `heluo-forge-release-manifest.json` 读取首次记录的 `commit`；配合 `writeBundleTarball` 固定 `mtime` 与路径排序，确保同一 commit 产出逐字节一致的扩展 TGZ。需要同步上游新 commit 时递增 `private_build`（`-corp.N`）重新出包。
+### 5.3 运行时装配与流程
 
-### 5.3 包内模块与调用策略
+1. `apply(ctx)` 在确有 `ctx.skills.registerProvider` 时调用并检查；同一 `ctx` 用 `WeakMap` 幂等注册 provider。注册的清理函数返回给 `ctx.effect`，扩展停用/卸载时 9 个技能全部从目录消失。
+2. 用户显式 `/egm`：`get()` 收到 `egm` 候选，正文前依次是 DSH 运行时适配提示、通用注释和 `XiaoYuan Work default route` 提示；模型据此在未指定时读 `egm-lite` SKILL.md 并遵循。用户显式给出 `/egm-review`、action argument 或已有活动工作流时按该流程继续。
+3. 用户显式 `/egm-lite` 等专项：直接加载对应技能，其 content 不含 router-only 默认提示。
+4. 上游 9 个技能的普通相对链接使用各自 `resourceBase`；DSH 不支持的 Codex/Claude 前提被忽略，Goldfish 评审在真正的新上下文 `subagent` 中发起，不能退回 `subagent_fork`。
 
-- **唯一有意调用策略偏离**：上游 9 个 `SKILL.md` 均声明 `disable-model-invocation: true`。为支持用户在不记忆技能名的情况下通过自然语言路由进入 EGM，本扩展对官方路由器 `/egm` 设置 `invocation: { userInvocable: true, modelInvocable: true }`；其余 8 个专项技能（`egm-brainstorm`、`egm-draft`、`egm-review`、`egm-resolve`、`egm-review-loop`、`egm-lite`、`egm-bootstrap`、`egm-drift-report`）保持 `{ userInvocable: true, modelInvocable: false }`，保留“由用户显式点名 `/egm-*` 调用”的上游约束。
-- **`resourceBase` 与 DSH 适配提示**：每个候选的 `resourceBase` 指向各自 `upstream/skills/<name>` 目录，使正文的 `../../resources/...`、`../../agents/...`、`../../docs/...` 准确解析至包内快照；`get()` 不改写上游正文，仅在原文前附加 DSH 适配提示并给出包内 `docs/dsh-adapter.md` 路径（约定忽略 Codex/Claude 分支、评审使用全新上下文 `subagent` 而非 `subagent_fork`、问答门禁使用 `ask_user_question` 且一问一回合作为唯一工具调用、行统计使用 `awk 'END{print NR}'`）。
-- **包导出**：`.`（`src/index.mjs`）、`./snapshot`（`src/snapshot.mjs`）、`./provider`（`src/provider.mjs`）、`./locale/*.json`、`./icon`、`./package.json`。
+### 5.4 数据、凭据与可观测性
 
-## 6. 权限、凭据与数据
+- 运行时只读包内 `upstream/`，不写 `~/.dsh/skills` 或 `~/.dsh/egm`，不声明、不读取凭据。构建期仅使用仓库工作流既有 GitHub 读凭据下载公开归档，不新增配置键或秘密文件。
+- 构建日志/回执记录 repository、ref、commit、version、archiveSha256 与 skillCount；`employee-manifest.json` 的 EGM 行带相同 upstream 溯源；运行时错误用 `EgmSnapshotError` 的 `code`（如 `SNAPSHOT_MISSING`、`SNAPSHOT_INVALID`、`SOURCE_INVALID`、`BROKEN_LINK`）定位。
+- 无遥测、无上传、无用户数据采集。
 
-| 项 | 处理方式 | 生命周期 | 失败时 |
-|---|---|---|---|
-| 凭据 | 不使用、不声明、不读取任何凭据或密钥 | — | — |
-| 用户数据 | 运行时只读包内 `upstream/` 快照，不写 `~/.dsh/skills`、不读 `~/.dsh/egm` | 随扩展启用注册、随停用/卸载经 `ctx.effect` 回收 | 快照校验失败抛 `EgmSnapshotError` |
-| 日志 | 构建期打印 `repository`、`ref`、`commit`、`version`、`archiveSha256`；无敏感信息 | 单次构建输出 | 不写任何未脱敏或未知环境路径 |
+## 6. 信任边界、风险与缓解
 
-## 7. 流程与失败模式
+**受信输入**：lock 指向的 commit/摘要和 Codeload 返回的归档字节。lock 是仓库审查过的源码变更，哈希确认证明字节就是该 commit 的发布归档，不代表内容已经过安全审阅。
 
-1. **装配与停用**：`apply(ctx)` 校验 `ctx.skills.registerProvider` 可用后以 `WeakMap` 按 `ctx` 幂等加载 `upstream/` 快照并注册 `egm` provider，返回挂载于 `ctx.effect` 的卸载函数；停用或卸载扩展时自动注销 provider，9 个技能全部从技能目录消失。
-2. **失败模式（fail-closed）**：
+**随包文本是被模型读取的指令来源**：上游 `SKILL.md`、agents、resources 与 docs 是来自第三方开源仓库的受信编辑来源；结构校验（路径白名单、链接存在、大小、frontmatter）不是内容安全审计，也不能阻止文本中的提示或工具建议。扩展交付时等同引入一个会提供模型指令的受信第三方依赖；需要像代码依赖一样审查 lock 更新及其上游差异。DSH 对工具调用的现有权限边界不因 EGM 被绕过。
 
-| 场景 | 行为 | 用户 / 操作者可见结果 | 是否可重试 |
-|---|---|---|---|
-| 上游 API / 下载失败 | 抛出 `EGM_UPSTREAM_RESOLVE_FAILED` / `EGM_UPSTREAM_DOWNLOAD_FAILED` | 构建立即中止，不生成半成品 | 网络恢复后重跑 |
-| 上游结构、frontmatter、断链或非 Apache-2.0 | 抛出 `EGM_UPSTREAM_VALIDATION_FAILED` | 构建立即中止，不回落旧快照 | 修复上游或准入契约后重跑 |
-| 运行时包内快照缺失或损坏 | 抛出 `EgmSnapshotError`（`EGM_SNAPSHOT_MISSING` 等） | 拒绝注册 `egm` provider，技能目录不出现残缺条目 | 升级或重装员工包 |
-| 模型直接调用 8 个专项技能之一 | DSH `skill` 工具校验 `modelInvocable: false` | 拒绝并返回 `SKILL_NOT_MODEL_INVOCABLE` | 用户改为 `/egm-<name>` 或 `/egm` 路由 |
+**风险与缓解**：
 
-## 8. 兼容与可追溯性
-
-- `engines.dsh` 对齐 `.dsh-version`（`>=0.3.0-rc.2`）。
-- 保留上游 Apache-2.0 `LICENSE` 与完整版权归属，不在界面文案、详情页或文档中暗示 Google 官方背书。
-- 包内提供面向终端用户的中英文详情页（`docs/DETAIL.zh.md`、`docs/DETAIL.md`）及 `locale/zh.json`、`locale/en.json`，遵循 P10 三段式要求，不照搬上游 ChatGPT/Codex 安装指引。
-
-## 9. 测试矩阵
-
-| 层级 | 覆盖范围 | 命令 |
+| 风险 | 缓解 | 残余 |
 |---|---|---|
-| 包内单测 | 快照准入、多行 frontmatter、断链/穿越拦截、provider 策略、适配提示、结构与 P10 守卫 | `node --test packages/forge-plugin-egm/test/*.test.mjs` |
-| 取源与出包单测 | 上游解析/下载/校验、同 tag 复现与 `-corp.N` 刷新、员工包构建与四目标暂存 | `node --test tests/egm-upstream.test.mjs tests/build-employee-package.test.mjs tests/stage-desktop-payload.test.mjs` |
-| 锁定 DSH 隔离 Host | 干净首启 9 入口、调用策略拒绝、相对资源读取、用户同名覆盖、停用/重启用、升级、无快照 fail-closed | `DSH_HOST_PROBE_REQUIRED=1 node --test tests/forge-egm-host.test.mjs` |
+| 取到移动分支或中间人替换归档 | lock 固定 commit、SHA-256 比对；只从 codeload 按 commit 下载；拒绝版本漂移 | 信任 GitHub/codeload 与构建环境；lock 审查不周仍可能引入上游内容 |
+| 上游夹具/设计记录进入技能指令面 | 白名单缩小到运行时所需目录，排除 tests、TEST.md、test_scenarios.yaml、resources/README.md、大多数 docs | agents/resources 内部尚未逐篇语义审计 |
+| 恶意 tar 的大小/链接/路径导致截断或越界 | PAX size=header size 强校验；body 与 padding 边界；白名单相对路径；拒链接与重复路径；尺寸限额 | 大 archive gunzip 的内存占用按 128 MiB 上限封闭；不是 fuzz 证明 |
+| 上游变更让好用的默认流程变重 | router-only 默认提示明确 `egm-lite` 优先且只改提示；规则测试覆盖路由题 | 模型仍可能不遵守提示；可用用户显式流程纠正 |
+| 首次携带 EGM 的升级或配置移除留下半态 | `installFoundation` 把 extensionWrites 纳入事务；失败 remove 新增 EGM 并恢复原清单/证据；安装后核验包含 EGM gate；同版重出由完整交付清单退役 | 真实目标机仍需验收 |
+| 自动模型调用绕过用户意图 | 恢复上游 `modelInvocable:false`，9 技能仅显式调用；无批准不偏离 | 未来如要自动路由须另评 |
+
+## 7. 失败模式与可重试性
+
+| 场景 | 行为/错误码 | 可见结果 | 可重试 |
+|---|---|---|---|
+| lock 缺失、字段缺失/多余或格式坏 | `EGM_UPSTREAM_LOCK_INVALID`（构建包装为 `EGM_UPSTREAM_FAILED`） | 不下载、不出包，指出 lock 字段 | 修正 lock 后重跑 |
+| 归档下载失败 | `EGM_UPSTREAM_DOWNLOAD_FAILED` | 3 次有限重试后构建立即中止 | 网络/上游恢复后重跑 |
+| 归档摘要不符、PAX 大小非法、路径穿越、重复条目 | `EGM_UPSTREAM_ARCHIVE_INVALID` | 不出半成品，不回落旧快照 | 修正 lock 或上游后重跑；不能靠重试绕过 |
+| 版本不符、技能数/ router/ frontmatter/许可/本地链接/source 交叉校验失败 | `EGM_UPSTREAM_VALIDATION_FAILED` | 构建立即失败 | 修正输入或上游后重跑 |
+| 运行时包内快照缺/损坏或 source 不一致 | `EgmSnapshotError`，`SNAPSHOT_MISSING`、`SOURCE_INVALID` 等 | `apply` 拒绝注册 `egm` provider；目录不出现残缺条目 | 升级/重装正确员工包 |
+| 模型直接 `skill` 调用 EGM 技能 | DSH `SkillError: SKILL_NOT_MODEL_INVOCABLE` | 拒绝，技能不出现在自动可用目录 | 用户改 `/egm` 或 `/egm-*` |
+| 安装后 EGM 门禁不在有效配置 | `VERIFY_FAILED` | 触发升级回滚，清掉新增 EGM；不发布回执 | 修正有效配置/交付后 `--maintenance` 重跑 |
+| 同版重出从清单移除 egm | 退役其 bundles 与 dependency 条目 | 下次有效配置不要求 EGM gate | 不适用（状态推进） |
+
+## 8. 打包、升级、回滚与兼容
+
+- `engines.dsh` 对齐 `.dsh-version` 的 `>=0.3.0-rc.2`；员工包桌面前置安装器为同一批构建。保留上游 Apache-2.0 LICENSE 与版权，在用户详情页不暗示 Google 官方背书；中英文详情页和 locale 遵循 P10 三段式。
+- 扩展以 `extensionWrites` 进入 `installFoundation` 同一个受管组合 add。升级失败抛出前：对原先不存在的 EGM 用 `plugin remove` 删除，核对目录不存在、原选择/依赖与旧回执恢复、读回的有效配置与入口一致；整个失败标 `rollback.status = restored` 或 `unconfirmed`，不能把无法确认写成成功。
+- **首次携带 EGM 的升级**：`standalone` 在扩展装入后加入本次交付的扩展包名，所以安装后 `verify` 既检查旧底座门禁也会用 EGM 的 `heluo-egm-gate/heluo-egm-skills` 检查实际 dump；**仅新增扩展、底座同版无需写入**也走 `installFoundation`，不是绕过回滚的 fast path。
+- **配置移除退役**：桌面端发起安装时传完整 `extensions` 数组并 `retireUnmatchedExtensions:true`；所选旧 standalone 未出现在本次 incoming 中即从 `dsh.profile.bundles` 与 dependencies 删条目（不再用旧 peer 恰好还匹配来保留），所以同一 tag / 同版本 `private_build` 重出签少 EGM 也能正确退役。未启用此选项的普通安装仍仅对版本不匹配的旧扩展报 `EXTENSION_VERSION_MISMATCH`，不自动停用。
+- **报告与输入**：`privateBuild` 不写入 release manifest 或 summary，版本仍由 tag 导出；工作流不含 `egm-pin` 或上游 commit 输入，取源以仓库 lock 为唯一真相。
+- **构建期依赖**：`node scripts/fetch-egm-upstream.mjs --output <dir> --json` 是唯一取源 CLI（默认读 lock）；`scripts/build-employee-package.mjs` 的 egm 角色自动使用它。失败不生成包，既有员工包的其他角色不受影响。
+
+## 9. 验证矩阵与可复跑证据
+
+| 层级 | 覆盖范围 | 入口 |
+|---|---|---|
+| 包内单测 | 快照准入、多行 frontmatter、断链/穿越、source 交叉校验、provider 策略、router-only 默认提示、`multi_select` 文案、结构与 P10 守卫 | `node --test packages/forge-plugin-egm/test/*.test.mjs` |
+| lock 与取源单测 | lock 正反例、commit 校验、下载超时/有限重试、归档 digest/version、白名单、PAX 溢出与截断、CLI 参数 | `node --test tests/egm-upstream.test.mjs` |
+| 员工包与升级 | 桌面登记、EGM 产出、四目标保留、首次携带 egm 的升级核验失败回滚、同版重出退役、扩展-only 路径、发布清单 upstream 对照 | `node --test tests/build-employee-package.test.mjs tests/init-enterprise-plugin.test.mjs tests/release-manifest.test.mjs tests/verify-draft-release.test.mjs` |
+| Host probe 路由 | check.yml 把 `tests/forge-egm-host.test.mjs` 纳入 `run_dsh_host_probe`；classifier 把 EGM 包及 fixture 列为 host inputs | `node --test tests/ci-classify-changes.test.mjs tests/ci-workflow-conditions.test.mjs` |
+| 锁定 DSH 隔离 Host | 干净首启 9 入口、显式调用策略、相对资源、用户同名覆盖、停用/重启用零残留、旧 profile 升级、无快照 fail-closed | `DSH_HOST_PROBE_REQUIRED=1 node --test tests/forge-egm-host.test.mjs` |
 | 全仓门禁 | 文档、仓库边界、依赖闭包、敏感扫描、全部单测 | `pnpm check` |
 
-## 10. 未决事项
+实机与真实发布未验：管理员在 release-bundle 环境 `HELUO_RELEASE_CONFIG` 的 `common.build.desktopExtensions` 启用 egm 后的真实 `v*` tag 构建/回执；`mac-arm64`、`win-x64`、`linux-x64`、`linux-arm64` 四端真机首启与跨版本升级验收。
 
-| 问题 | 需要谁回答 | 影响 |
-|---|---|---|
-| 管理员在 `HELUO_RELEASE_CONFIG` 的 `common.build.desktopExtensions` 中正式写入 `egm` | 发布管理员 | 决定下次 `v*` tag 构建产物是否包含 `@heluo/forge-plugin-egm` |
-| 上游发布包含 `/egm` 路由器的正式 release 后是否切换 `ref` 到 `releases/latest` | 项目负责人 | 后续构建期取源口径切换（解析与校验逻辑不变） |
+## 10. 未决事项与最迟处理门禁
+
+| 问题 | 需要谁 | 影响 | 最迟处理（门禁） |
+|---|---|---|---|
+| 在 `HELUO_RELEASE_CONFIG` 的 `common.build.desktopExtensions` 正式启用 egm | 发布管理员 | 下一次 `v*` tag 产物是否含 EGM 包 | 下一次发布 tag 构建前 |
+| 四端真实员工包首启/跨版本升级/停用 — 尤其升级失败回滚与同版退役 | 发布验收负责人 | 能否宣称已上线可用 | 正式上线验收前；离线通过不等于实机通过 |
+| `modelInvocable:true` 的自然语言入口是否要作为未来变更 | 项目负责人 | 风险边界与可用性取舍 | 合入任何启用自动调用的 PR 前；当前默认 `false` |
+| 上游升级后重新确认快照白名单、链接、许可和 lock 摘要 | 维护者（lock 代码负责人） | 下次上游更新 | 每次修改 egm lock 的 PR 合入前 |
 
 ## 实现与验证记录
 
-- **本机核验与实测记录（2026-12-15）**：
-  - `node --test packages/forge-plugin-egm/test/*.test.mjs tests/plugin-display-metadata.test.mjs`：39/39 通过（覆盖 YAML frontmatter 多行标量、相对链接核验、9 技能 `rank=600` 与路由策略、DSH 适配提示拼接、P10 详情页与 P9 结构守卫）。
-  - `node --test tests/egm-upstream.test.mjs`：6/6 通过（覆盖 `commits/main` 解析、不可变 commit 下载、准入校验失败阻断、同 tag 复用首次 commit 与递增 `privateBuild` 重解析）。
-  - `node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs tests/stage-desktop-payload.test.mjs tests/release-manifest.test.mjs`：105/105 通过（覆盖桌面扩展登记、Schema 一致性、员工包 `egm` 产出与同 commit 字节一致、四目标暂存保留 `egm-plugin/`）。
-  - **真实上游在线冒烟**：`node scripts/fetch-egm-upstream.mjs` 对 `https://github.com/google/elephant-goldfish-model` 执行真实拉取与准入校验通过（实测 `main` commit `2718d152bacfe5ca7ae0f271b5585017f7709d09`，`plugin.json` 版本 `0.2.0`，归档 SHA-256 `c278714f53b7a7cb071d12cb855191c4416d4745ecbbb7e059e3a0f96171796d`，9 个顶层技能全部通过 frontmatter 与相对链接校验）。
-  - **锁定 DSH `0.3.0-rc.2` 隔离 Host 实测**：`DSH_HOST_PROBE_REQUIRED=1 node --test tests/forge-egm-host.test.mjs` 4/4 通过（验证 `runInit` 干净首启挂载 9 个 `/egm*` 入口、仅 `/egm` 允许模型调用、8 专项技能拒绝模型调用并返回 `SKILL_NOT_MODEL_INVOCABLE`、`resourceBase` 相对资源可读、停用/重启用与 `DSH_HOME/skills` 零残留、`DSH_HOME/skills/egm/SKILL.md` 同名覆盖优先、无 EGM 旧版 profile 就地升级，以及无快照包 fail-closed）。
-- **未验证环境**：
-  - 管理员在 GitHub `release-bundle` 环境 `HELUO_RELEASE_CONFIG` 的 `common.build.desktopExtensions` 加入 `egm` 后触发的真实 `v*` tag `release-bundle` 构建与回执核对。
-  - `mac-arm64`、`win-x64`、`linux-x64`、`linux-arm64` 四端桌面安装包的真实首启安装与跨版本升级验收。
+离线证据以命令退出状态与测试计数为准，覆盖范围见 [逐模块设计索引 §2.2](../README.md#22-实现与验证入口)：
+
+- 锁定 DSH 的隔离 Host 探针：`tests/forge-egm-host.test.mjs` 4/4 通过，覆盖 9 个仅用户显式技能、模型工具调用被拒绝、默认提示、资源读取、用户同名覆盖、停用/重启用及同版就地升级。
+- 安装器全量在本机仍有 1 个与本设计无关的既有 CLI 租约清理失败（`首启取 CLI 租约时回收进程号已被复用的残留锁`，实际 `.lock` 文件仍存在），须由 CI/目标环境复核，不能写成全量通过。
+- lock 锁定 commit `2718d152...d09`、version 0.2.0、归档摘要 `c278714f...71796d`（2026-12-15 真实 codeload 下载校验记录）；四端实机安装与升级尚未验收。

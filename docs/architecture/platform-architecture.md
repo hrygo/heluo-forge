@@ -263,6 +263,7 @@ flowchart TB
 | `@heluo/forge-plugin-devops` | 可选 CLI 扩展 | 复用 DevOps CLI，经白名单与门禁开放已确认动作；不建设 MCP 服务 | 企业底座；`policy`、`iam`、工具注册 |
 | `@heluo/forge-plugin-gitee` | 可选 CLI 扩展 | 复用 Gitee 的 `gh` 兼容 CLI；不自建 MCP 或交叉编译 | 企业底座；`policy`、凭据注入、工具注册 |
 | `@heluo/forge-plugin-devops-workbench` | 可选 Host + Client 扩展 | DOP 工作台，复用企业 IAM 会话读取平台数据 | 企业底座；同源路由、宿主右侧页签 |
+| `@heluo/forge-plugin-egm` | 可选 Host bundle（Skill Provider） | 随包 EGM：9 个 `/egm*` 技能与只读上游快照、DSH 适配 | 企业底座能力门控；`skills.registerProvider` |
 | `@heluo/forge-plugin-experts` | 可选 Host + Client 扩展 | 企业专家目录、个人启停与按阶段开放的委派入口 | 企业底座；IAM、宿主会话与设置 |
 | `@heluo/forge-gateway` | 设计与配置入口 | 企业模型路由由 IAM 受控运行时承载，不作为独立安装单元 | `llm-pi-ai` 协议 |
 | `@heluo/forge-sdd` | 已退役 | 历史规则与 freeze/verify 语义仅留档，见[退役设计](../design/plugins/forge-sdd.md) | — |

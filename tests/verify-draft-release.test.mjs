@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { runCli, verifyDraftRelease } from '../scripts/verify-draft-release.mjs';
+import { runCli, sameUpstreamProvenance, verifyDraftRelease } from '../scripts/verify-draft-release.mjs';
 import { releaseNoteForTag } from '../scripts/lib/changelog.mjs';
 import { RELEASE_MANIFEST_FILE, RELEASE_MANIFEST_SCHEMA } from '../scripts/lib/release-manifest.mjs';
 import { sha256 } from '../scripts/lib/release-support.mjs';
@@ -467,3 +467,18 @@ test('release manifest companions must match the employee manifest companions', 
   await assert.rejects(fixture.run(), { code: 'RELEASE_MANIFEST_MISMATCH' });
 });
 
+
+
+test('upstream provenance comparison is symmetric, exact-keyed, and key-order independent', () => {
+  const expected = {
+    repository: 'google/elephant-goldfish-model', ref: 'main', commit: 'a'.repeat(40),
+    version: '0.2.0', archiveSha256: 'b'.repeat(64), license: 'Apache-2.0',
+  };
+  const reversed = Object.fromEntries(Object.entries(expected).reverse());
+  assert.equal(sameUpstreamProvenance(reversed, expected), true);
+  assert.equal(sameUpstreamProvenance(undefined, expected), false);
+  assert.equal(sameUpstreamProvenance(expected, undefined), false);
+  assert.equal(sameUpstreamProvenance({ ...expected, extra: true }, expected), false);
+  assert.equal(sameUpstreamProvenance({ ...expected, commit: 'c'.repeat(40) }, expected), false);
+  assert.equal(sameUpstreamProvenance({ ...expected, archiveSha256: undefined }, expected), false);
+});

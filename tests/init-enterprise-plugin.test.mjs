@@ -2469,7 +2469,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
           continue;
         }
         // 伴随包也在同一次受管事务里卸载：第三方包是裸名，其余是 @heluo/ 下的一级目录。
-        assert.ok([ENTRY_PACKAGE, ENGINEERING_PACKAGE, COMPANION].includes(name));
+        assert.ok([ENTRY_PACKAGE, ENGINEERING_PACKAGE, COMPANION, '@heluo/forge-plugin-egm'].includes(name));
         const scope = name.startsWith('@') ? name.split('/')[0] : null;
         const parent = join(realpathSync(profile.profileDir), 'node_modules', ...(scope === null ? [] : [scope]));
         const path = join(parent, scope === null ? name : name.split('/')[1]);
@@ -6772,4 +6772,86 @@ test('runInit：onProgress 按安装阶段依次报告且回调异常不阻断�
   const result = await fx.run(release);
   assert.equal(result.code, 0, JSON.stringify(result.result));
   assert.deepEqual(phases, ['host', 'network', 'install', 'verify', 'provision']);
+});
+
+function foundationDumpWithEgm(dump, version = '0.2.0') {
+  return dump.replace(/\n$/u, '\n') + [
+    '- id: heluo-egm-gate',
+    '  name: cordis:group',
+    '  group: true',
+    '  inject:',
+    '    forgeEnterpriseBase: true',
+    `    forgeEnterpriseBase@${version}: true`,
+    '  config:',
+    '    - id: heluo-egm-skills',
+    "      name: '@heluo/forge-plugin-egm'",
+    '',
+  ].join('\n');
+}
+
+function writeEgmExtension(fx, version) {
+  const name = '@heluo/forge-plugin-egm';
+  const manifest = { name, version, peerDependencies: { [ENTRY_PACKAGE]: version } };
+  const path = join(fx.root, `heluo-forge-plugin-egm-${version}.tgz`);
+  writeFileSync(path, writeBundleTarball([{ path: 'package.json', body: JSON.stringify(manifest) }]));
+  fx.deliveries.set(path, { manifest });
+  return path;
+}
+
+test('升级首次携带 egm 扩展时安装后核验拒绝缺少门禁的有效配置，并回滚清掉新增扩展', async (t) => {
+  const fx = foundationFixture(t);
+  const v1 = '0.2.0';
+  const v2 = '0.2.1';
+  const r1 = writeFoundationRelease(fx.root, { version: v1 });
+  assert.equal((await fx.run(r1)).code, 0);
+  const before = readFileSync(fx.manifestPath);
+  const ext = writeEgmExtension(fx, v2);
+  const r2 = writeFoundationRelease(fx.root, { version: v2 });
+  fx.useInstaller((input) => runInit({ ...input, extensions: [ext], retireUnmatchedExtensions: true }));
+  const outcome = await fx.run(r2, '--maintenance');
+  assert.equal(outcome.code, 1, JSON.stringify(outcome.result));
+  assert.equal(outcome.result.error?.code, 'VERIFY_FAILED', JSON.stringify(outcome.result));
+  assert.match(outcome.result.error.message, /heluo-egm-gate/u);
+  assert.deepEqual(outcome.result.rollback, { status: 'restored' }, JSON.stringify(outcome.result));
+  assert.deepEqual(readFileSync(fx.manifestPath), before);
+  assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles.includes('@heluo/forge-plugin-egm'), false);
+  assert.equal(existsSync(join(fx.profileDir, 'node_modules', '@heluo', 'forge-plugin-egm')), false);
+});
+
+test('同版本重出时移除已装配的 egm 会随交付清单退役，并由带 egm 门禁的底座核验', async (t) => {
+  const fx = foundationFixture(t);
+  const v1 = '0.2.0';
+  const v2 = '0.2.1';
+  const r1 = writeFoundationRelease(fx.root, { version: v1 });
+  assert.equal((await fx.run(r1)).code, 0);
+  const ext = writeEgmExtension(fx, v2);
+  const r2 = writeFoundationRelease(fx.root, { version: v2 });
+  fx.dump(foundationDumpWithEgm(foundationDump({ version: v2 }), v2));
+  fx.useInstaller((input) => runInit({ ...input, extensions: [ext], retireUnmatchedExtensions: true }));
+  const added = await fx.run(r2, '--maintenance');
+  assert.equal(added.code, 0, JSON.stringify(added.result));
+  assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles.includes('@heluo/forge-plugin-egm'), true);
+
+  fx.dump(foundationDump({ version: v2 }));
+  fx.useInstaller((input) => runInit({ ...input, extensions: [], retireUnmatchedExtensions: true }));
+  const retired = await fx.run(r2);
+  assert.equal(retired.code, 0, JSON.stringify(retired.result));
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(manifest.dsh.profile.bundles.includes('@heluo/forge-plugin-egm'), false);
+  assert.equal(Object.hasOwn(manifest.dependencies ?? {}, '@heluo/forge-plugin-egm'), false);
+});
+
+test('同版底座不需要写入时，仅新增 egm 扩展仍经过安装后门禁核验', async (t) => {
+  const fx = foundationFixture(t);
+  const version = '0.2.0';
+  const release = writeFoundationRelease(fx.root, { version });
+  assert.equal((await fx.run(release)).code, 0);
+  const ext = writeEgmExtension(fx, version);
+  fx.dump(foundationDumpWithEgm(foundationDump({ version }), version));
+  fx.useInstaller((input) => runInit({ ...input, extensions: [ext], retireUnmatchedExtensions: true }));
+  const added = await fx.run(release);
+  assert.equal(added.code, 0, JSON.stringify(added.result));
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(manifest.dsh.profile.bundles.includes('@heluo/forge-plugin-egm'), true);
+  assert.equal(Object.hasOwn(manifest.dependencies, '@heluo/forge-plugin-egm'), true);
 });

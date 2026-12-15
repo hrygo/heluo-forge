@@ -15,7 +15,9 @@ import {
   copyExtensionSources,
   documentEnv,
   fakeCliLaunchers,
+  setSyntheticEgmLock,
   sourceRepo,
+  stageSyntheticEgmArchive,
   TOOL_ROOT,
   writeSyntheticEgmArchive,
 } from './support/employee-package-fixture.mjs';
@@ -120,6 +122,7 @@ function buildEmployeeAssetsWith(t, { withEgm = true, egmCommit = 'a'.repeat(40)
   const out = mkdtempSync(join(tmpdir(), 'forge-egm-emp-'));
   t.after(() => rmSync(out, { recursive: true, force: true }));
   const archive = withEgm ? writeSyntheticEgmArchive(t, { commit: egmCommit, version: '0.2.0' }) : null;
+  if (archive !== null) setSyntheticEgmLock(root, archive);
   const built = buildEmployeePackage({
     repoRoot: root,
     tag: 'v1.2.3',
@@ -130,7 +133,7 @@ function buildEmployeeAssetsWith(t, { withEgm = true, egmCommit = 'a'.repeat(40)
     }),
     buildPublicReleaseImpl: realPublicEnterpriseBuilder(commit),
     buildCliLaunchersImpl: fakeCliLaunchers,
-    ...(withEgm ? { egmUpstreamCommit: egmCommit, egmUpstreamFrom: archive.archivePath } : {}),
+    ...(withEgm ? { egmUpstreamImpl: stageSyntheticEgmArchive(archive) } : {}),
   });
   const inspected = inspectEmployeePackage(built.output);
   assert.equal(inspected.ok, true, inspected.problems?.join('; '));
@@ -215,18 +218,20 @@ test('DSH 0.3.0-rc.2 clean install mounts 9 /egm* skills, enforces model vs user
   assert.equal(data.egmRowPresent, true);
   assert.deepEqual(data.before.egmNames, EGM_NAMES);
 
-  // Only `egm` is model-invocable; all 8 specialists reject model skill tool calls.
+  // Upstream policy is preserved: all 9 skills are user-invocable only; no model tool call may enter EGM.
   for (const entry of data.before.egmEntries) {
     assert.equal(entry.provider, 'egm');
     assert.equal(entry.source, 'egm');
     assert.equal(entry.invocation.userInvocable, true);
-    assert.equal(entry.invocation.modelInvocable, entry.name === 'egm');
+    assert.equal(entry.invocation.modelInvocable, false);
   }
   assert.equal(data.execution.routerLoad.name, 'egm');
   assert.equal(data.execution.routerLoad.provider, 'egm');
   assert.ok(data.execution.routerLoad.content.includes('DSH Runtime Adapter Notice'));
   assert.ok(data.execution.routerLoad.content.includes(egmCommit.slice(0, 12)));
   assert.ok(data.execution.routerLoad.content.includes('Verbatim marker for egm.'));
+  assert.ok(data.execution.routerLoad.content.includes('XiaoYuan Work default route'));
+  assert.match(data.execution.routerLoad.content, /use `egm-lite` by default/u);
 
   for (const [name, checks] of Object.entries(data.execution.resourceChecks)) {
     assert.equal(checks.hasBase, true, `${name} resourceBase exists`);
@@ -235,8 +240,8 @@ test('DSH 0.3.0-rc.2 clean install mounts 9 /egm* skills, enforces model vs user
     assert.equal(checks.docsReadable, true, `${name} reads ../../docs/codex.md`);
   }
 
-  for (const [specialist, call] of Object.entries(data.execution.specialistModelCalls)) {
-    assert.equal(call.rejected, true, `${specialist} must reject model invocation`);
+  for (const [name, call] of Object.entries(data.execution.specialistModelCalls)) {
+    assert.equal(call.rejected, true, `${name} must reject model invocation`);
     assert.equal(call.code, 'SKILL_NOT_MODEL_INVOCABLE');
   }
   for (const [name, read] of Object.entries(data.execution.userInvocableReads)) {

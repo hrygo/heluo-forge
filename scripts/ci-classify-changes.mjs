@@ -194,6 +194,8 @@ const HOST_PROBE_INPUTS = new Set([
   'services/forge-desktop/src/runtime.mjs',
   'tests/forge-enterprise-host.test.mjs',
   'tests/support/forge-enterprise-host.mjs',
+  'tests/forge-egm-host.test.mjs',
+  'tests/support/forge-egm-host.mjs',
 ]);
 
 // Packages imported by the probe or mounted by the enterprise patch it loads.
@@ -204,6 +206,7 @@ const HOST_PROBE_PACKAGES = new Set([
   'forge-plugin-devops-workbench',
   'forge-engineering-bundle',
   'forge-enterprise-bundle',
+  'forge-plugin-egm',
   'forge-plugin-experts',
   'forge-plugin-gitee',
   'forge-core-iam',
