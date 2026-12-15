@@ -184,7 +184,7 @@ jobs:
             const { archiveSha256, secretEmbedded, clientSecretEmbedded } = JSON.parse(readFileSync(process.argv[1], "utf8"));
             if (typeof archiveSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(archiveSha256)) throw new Error("Invalid employee archive digest");
             if (typeof clientSecretEmbedded !== "boolean" || (secretEmbedded !== undefined && typeof secretEmbedded !== "boolean")) throw new Error("Invalid employee credential status");
-            // secretEmbedded covers every delivered secret; a build that states only the IAM client secret's flag is judged by it.
+            // secretEmbedded covers every delivered secret; a build that states only the IAM client-secret flag is judged by it.
             const embedsSecret = secretEmbedded ?? clientSecretEmbedded;
             // The site job reads a named eligibility, never a raw flag.
             const siteEligibility = embedsSecret ? "restricted-draft-only" : "download-site-eligible";
