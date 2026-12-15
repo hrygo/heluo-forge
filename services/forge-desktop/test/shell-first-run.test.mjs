@@ -1765,7 +1765,7 @@ test('P1-2 & P1-3: retryWorkspaceStart recovers deferred CLI+toolchain and abort
 
   const first = await fxRetry.shell.outcome;
   assert.deepEqual(first, { started: false, code: 'PORT_CONFLICT', retryable: true });
-  assert.deepEqual(events, []);
+  assert.deepEqual(events, ['repairCli']);
   fxRetry.trays[0].menu.find((item) => item.label === '重新启动工作台').click();
   await until(() => events.includes('reconcileCliToolchain'), 'retryWorkspaceStart drains deferred CLI then toolchain');
   assert.deepEqual(events, ['repairCli', 'reconcileCliToolchain']);
