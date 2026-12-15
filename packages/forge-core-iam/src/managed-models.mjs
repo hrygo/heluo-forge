@@ -17,6 +17,7 @@ import {
   sessionHeaderValue,
   normalizeHeaders,
 } from './header-contract.mjs';
+import { beginObservation } from './model-observation.mjs';
 import { failureCode, gatewayCode, USER_CODE_BY_INTERNAL } from './gateway-failure.mjs';
 import { alignHostDefaultModel, HOST_DEFAULT_RESULTS } from './host-default-model.mjs';
 import { adapterInitializationDetailCode } from './model-failure-log.mjs';
@@ -498,7 +499,7 @@ const safeGet = (host, name) => { try { return host?.[name] ?? host?.get?.(name)
  * replaced; the new-conversation default is observed without writing any Host
  * setting (see host-default-model.mjs).
  */
-export function createManagedModelRuntime({ host, iam, config, createAdapter = createNativeGatewayAdapter, resolveAttachments, prepareHeaders, fetch: fetcher = globalThis.fetch, logFailure, diagnoseFailure,
+export function createManagedModelRuntime({ host, iam, config, createAdapter = createNativeGatewayAdapter, resolveAttachments, prepareHeaders, fetch: fetcher = globalThis.fetch, logFailure, diagnoseFailure, beginModelObservation,
   requestHeaders = async () => (await host.loader.import('@deepseek-ai/dsh-llm')).attributionHeaders(),
   getHostDefaultModel = () => safeGet(host, 'agentDefaultModel'), retryDelays = RETRY_DELAYS,
   recoveryTimeoutMs = MODEL_STREAM_RECOVERY_TIMEOUT_MS, onChange }) {
@@ -939,10 +940,29 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   // Starting fetch records a dispatch; verified preconnect failure restores
   // only that attempt's prior state. Clock expiry can replace only the last
   // expired lease of an unsent call on the bound native transport.
-  async function* protect(request, dispatch, { captured, redispatch, preparedSubject, preparedSession, observeTransport = false } = {}) {
+  async function* protect(request, dispatch, options = {}) {
     const parent = currentModelCall();
     const inherited = parent && parent.provider === request.provider && parent.model === request.model
       && (parent.turnSignal === request.signal || parent.dispatchSignal === request.signal) ? parent : undefined;
+    const pending = !inherited && reservedRetries.get(request.signal);
+    const observation = inherited?.observation ?? pending?.observation ?? beginObservation(beginModelObservation, request);
+    const stream = protectedStream(request, dispatch, options, inherited, observation);
+    if (inherited || !observation) return yield* stream;
+    observation.resume();
+    let reason;
+    try {
+      for await (const chunk of stream) {
+        if (chunk.type === 'finish') reason = chunk.reason;
+        else if (hasModelDelta(chunk)) observation.first();
+        yield chunk;
+      }
+    } finally {
+      const recovery = interruptedCalls.get(request.signal);
+      observation.finish(reason ?? (request.signal?.aborted ? { kind: 'aborted' } : null), recovery?.observation === observation);
+    }
+  }
+
+  async function* protectedStream(request, dispatch, { captured, redispatch, preparedSubject, preparedSession, observeTransport = false }, inherited, observation) {
     const budget = inherited?.renewal ?? {};
     const view = sample();
     const session = preparedSession === undefined ? iam.captureModelSession?.() : preparedSession;
@@ -987,6 +1007,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     const subject = iam.getView()?.principal;
     const streamContext = last;
     const call = inherited ?? openCall(request, budget);
+    call.observation = observation;
     const signal = call.signal;
     if (!inherited && call.retry && (call.retry.model !== request.model
       || call.retry.sessionId !== request.sessionId || retryContextChanged(call.retry))) {
@@ -1035,6 +1056,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       const denial = refusal(request, attempt.version);
       if (denial && !retryAfterClockExpiry(denial, attempt.version)) return false;
       retried = true;
+      observation?.failure(mapped);
       retryVersion = attempt.version;
       retryBinding = attempt.expectedBinding;
       reportFailure(request, cause, mapped, 'unknown', modelTransportDiagnostic(attempt, output, true));
@@ -1060,6 +1082,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       if (!attempt?.accepted || !call.turnSignal || !STREAM_RETRY_CODES.has(cause?.code)
         || !['ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED', 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED'].includes(code)) return;
       interruptedCalls.set(call.turnSignal, {
+        observation,
         code, model: request.model, sessionId: request.sessionId, owner: call.owner,
         baseURL: attempt.expectedBinding.baseURL,
         deadline: call.retry?.deadline ?? (attempt.failedAtTick ?? performance.now()) + recoveryTimeoutMs,
@@ -1072,6 +1095,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     // A placeholder attempt is permitted for image rejection before acceptance.
     const downgradeImages = (attempt, code) => {
       if (attempt?.accepted || downgraded || emitted || !IMAGE_REFUSALS.has(code) || !hasImages(current)) return false;
+      observation?.failure(mapped);
       downgraded = true;
       downgradePending = true;
       current = withoutImages(current);
@@ -1147,7 +1171,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         const attempt = observeTransport ? {
           calls: 0, version, binding: lastId, expectedBinding, withDispatchAccessToken,
           stepAttempt: (call.retry?.retries ?? 0) + 1,
-          sent() { call.sent = true; },
+          sent() { call.sent = true; observation?.sent(); },
+          onStatus: observation?.status,
           restoreSent() { call.sent = sentBeforeAttempt; },
           accept() { this.accepted = true; stopWatching ??= watchAcceptedStream(session, call.lease, signal); },
           revoke() { this.revocation = record('ENTERPRISE_GATEWAY_CREDENTIAL_REVOKED', this.binding); },

@@ -8,9 +8,9 @@
  */
 
 /**
- * @param {{log: object, elapsedMs: (startedAt: number) => number, envSource?: () => string|null|undefined}} shell the shell's log, clock and env source
+ * @param {{log: object, telemetry?: object, elapsedMs: (startedAt: number) => number, envSource?: () => string|null|undefined}} shell the shell's log, clock and env source
  */
-export function createStartupTiming({ log, elapsedMs, envSource }) {
+export function createStartupTiming({ log, elapsedMs, envSource, telemetry }) {
   let bootAt = 0;
   const timings = {};
   let told = false;
@@ -36,8 +36,10 @@ export function createStartupTiming({ log, elapsedMs, envSource }) {
     told = true;
     const { windowReadyMs, envMs, firstRunMs, verifyMs, assetsVerifyMs, updateCheckMs, runtimeMs, loadMs } = timings;
     const source = envSource?.();
+    const bootMs = elapsedMs(bootAt);
+    telemetry?.record({ action: 'launch', outcome: outcome === 'loaded' ? 'success' : 'failed', duration_ms: bootMs });
     log.info('startup.timing', {
-      outcome, bootMs: elapsedMs(bootAt), windowReadyMs, envMs,
+      outcome, bootMs, windowReadyMs, envMs,
       ...(source == null ? {} : { envSource: source }),
       firstRunMs, verifyMs, assetsVerifyMs, updateCheckMs, runtimeMs, loadMs,
     });

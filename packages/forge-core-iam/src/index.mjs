@@ -370,6 +370,11 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
               return headers;
             }
           },
+          beginModelObservation: () => {
+            let report;
+            ctx.emit?.('forge-iam/model-start', callback => { report = callback; });
+            return report;
+          },
           diagnoseFailure: createModelFailureLogger({ warn: () => ctx.logger?.warn?.('forge-iam: model failure diagnostic could not be written') }),
           // P1-3: keep the failure object fixed at { code, message }; the
           // internal code is diagnosis and goes to the host log only. The

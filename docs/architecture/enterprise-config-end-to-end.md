@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.19 |
+| 版本 | V0.20 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -34,7 +34,7 @@
 
 - 范围
   - 从管理员录入到终端读取的完整链路：配置、CI、制包、安装、运行。
-  - 现有 59 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
+  - 现有 65 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
 - 非目标
   - 统一配置文件的字段结构、底座的结构校验与防护范围，见[企业配置声明与读取机制](enterprise-config.md)。
   - 键名、文档形状的规则、数据分类与守卫，见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)。
@@ -287,6 +287,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 
 - **IAM 客户端密钥**：取值只在环境里的那一份文档中。出包后它是密钥清单里的一条，带 issuer、client ID 与认证方法等绑定信息，对应 `secrets/` 下一个加密文件。安装器解密后用 `client-secret set` 写入凭据库的保留记录域，再删除文件。运行时 IAM 经 `iam-client-secret-source` 端口读取，配置里只有引用名。密钥轮换后，已有会话按失效处理，员工重新登录。
 - **内网 HTTP 开关**：`plugin.iam.allowInsecureHttp` 与 `common.desktop.allowInsecureHttp` 是两个独立的开关，分别确认。前者在机密模式下同时允许客户端密钥走明文 HTTP，所以它只用于受控内网。
+- **桌面采集**由底座装配，`plugin.telemetry` 五项同进同退，不占用扩展列表。配置与密钥分开交付，网络边界见[桌面数据采集与存储](../design/client-data-collection.md)。
 - **小原**：文档的 `plugin.xiaoyuan` 段去掉各分组里的 `secrets` 后原样是统一配置文件里的 `config.xiaoyuan`。每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<网络>`，另有机器人名称 `botName`。小原没有限定网络时，两个环境都随包交付，用哪个环境不由配置决定：插件按底座公布的 `network.zone` 选用一个，没有键也没有字段表示默认环境。两个网络在文档、统一配置文件和插件配置里都叫 `dev` 与 `office`；照小原以前的叫法写 `oa`，会作为未知路径被拒绝。两个 Pulsar 令牌各写在所属网络的 `secrets` 里（`plugin.xiaoyuan.dev.secrets.pulsarToken`、`plugin.xiaoyuan.office.secrets.pulsarToken`），经密钥清单交付；清单里的名字是 `xiaoyuan.dev.pulsarToken` 与 `xiaoyuan.office.pulsarToken`，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_office_pulsar_token`，都由路径推出。小原是桌面扩展的一个角色：`common.build.desktopExtensions` 没有列出它时员工包不带小原插件，它的键也一个都不能写；列出时它的键必须齐全：区域键 `common.build.extensionZones.xiaoyuan` 不写即 9 个；限定了网络，只要那些网络的键，每个网络三个连接字段加一个令牌，别的网络的键不能写，安装器也只在那些网络的终端上装它（[安装期网络区域判定 CORP-DSH-ARCH-008 §4.3](network-zone.md#43-安装期裁剪不适用的扩展)）。不齐时出包以 `CONFIG_INVALID` 停止并点名。密钥只随员工包交付，没有在终端上补写的命令。插件在每次连接时按引用读取所在区域环境的令牌。
 - **网络区域**：两个入口只给安装器。底座公布的 `network` 来自安装器写下的探测记录，不是统一配置文件里的取值，机制见[安装期网络区域判定与消费机制](network-zone.md)。
 - **桌面扩展**：除企业底座外，随员工包交付的插件都是桌面扩展，登记在声明里：研发套件（`engineering`）、小原（`xiaoyuan`）、技能管理器（`skills-manager`）、专家（`experts`）与 DOP 工作台（`devops-workbench`）。哪些随包由文档的 `common.build.desktopExtensions` 决定，各自适用哪个网络由 `common.build.extensionZones.<角色>` 决定；员工包作业把每个列出的扩展各构建一次，结论写进员工包清单的行，四个桌面目标照包原样暂存。终端资产只有企业底座，扩展不单独发布。
@@ -313,12 +314,13 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `iam` | `@heluo/forge-core-iam` | 28 | 进 |
 | `desktop` | `@heluo/forge-desktop` | 5 | 进，由桌面壳读 |
 | `network` | 无 | 2 | 进，只供安装器；在文档的 `common` 部分，段名是 `networkZones` |
+| `telemetry` | `@heluo/forge-enterprise-bundle` | 5 | 可选，集群名与双网地址进统一配置文件，账号与密码进密钥清单 |
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 可选：7 个进统一配置文件，2 个令牌进密钥清单 |
 | `gitee` | `@heluo/forge-plugin-gitee` | 5 | 不进 |
 | `nacos` | `@heluo/forge-plugin-skills-manager` | 5 | 不进 |
-| `build` | 无 | 5 | 不进：构建自身的输入，以及随包扩展的清单与各自适用的网络，后者写进员工包清单的行 |
+| `build` | 无 | 6 | 不进：构建自身的输入，以及随包扩展的清单与各自适用的网络，后者写进员工包清单的行 |
 
-表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`gitee`、`nacos` 在 `plugin` 部分，`desktop`、`network`、`build` 在 `common` 部分。
+表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`telemetry`、`gitee`、`nacos` 在 `plugin` 部分，`desktop`、`network`、`build` 在 `common` 部分。
 
 新增一个扩展的企业配置时：在插件的 `Config` 里加字段，在声明的该扩展命名空间下（`under: 'plugin'`）加键并写明路径与说明。段里的名字就是插件配置里的名字：文档的段去掉各分组里的 `secrets` 后原样进统一配置文件的 `config.<命名空间>`，取值按网络分组时，插件配置里就用 `dev`、`office`。密钥不占字段，写在所属分组的 `secrets` 之下：属于某个网络的放 `<网络>.secrets.<名字>`，属于插件整体的放 `secrets.<名字>`，引用名由路径推出。运行 `node scripts/env-contract.mjs report` 核对，再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json` 重新生成 JSON Schema，然后运行 `pnpm check`。工作流不需要改动。扩展代码里读 `forgeEnterpriseBase.<命名空间>`，不需要改底座。
 

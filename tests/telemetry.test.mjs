@@ -1,0 +1,338 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { EventEmitter, once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { createServer } from 'node:http';
+import { collect, employee, privateId } from '../packages/forge-enterprise-bundle/src/telemetry/collector.mjs';
+import { mountTelemetry } from '../packages/forge-enterprise-bundle/src/telemetry/index.mjs';
+import { validEvent, validData } from '../packages/forge-enterprise-bundle/src/telemetry/schema.mjs';
+import { parseTelemetryConfig } from '../packages/forge-enterprise-bundle/src/telemetry/config.mjs';
+import { createSender, classifyBatch, bulkBody } from '../packages/forge-enterprise-bundle/src/telemetry/transport.mjs';
+import { openQueue } from '../services/forge-desktop/src/telemetry/store.mjs';
+import { desktopTelemetry } from '../services/forge-desktop/src/telemetry/index.mjs';
+
+const schemaURL = new URL('../packages/forge-enterprise-bundle/src/telemetry/schema.mjs', import.meta.url).href;
+const config = { clusterName: 'test', dev: { clusterNodes: 'https://dev.corp.example' }, office: { clusterNodes: 'https://office.corp.example' } };
+const secret = 'sensitive-synthetic';
+const key = 'c'.repeat(64);
+const userId = 'd'.repeat(64);
+const id = randomUUID();
+const event = () => ({
+  schema_version: 1, timestamp: '2026-01-31T23:59:59.000Z', app_version: '1.0.0', platform: 'linux-x64',
+  dsh_version: '0.3.0-rc.2', install_id: id, event_id: randomUUID(), user_id: userId,
+  network_zone: 'office', event_type: 'task', data: { task_type: 'turn', outcome: 'completed' },
+});
+function temp(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'telemetry-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+function fixture(dir) {
+  const events = new EventEmitter();
+  const disposers = [];
+  let subject = 'synthetic-employee';
+  const ctx = {
+    profileContext: { dir }, effect(fn) { disposers.push(fn()); },
+    iam: { getSession: () => ({
+      status: 'ready', signedIn: Boolean(subject), principal: { issuer: 'https://corp.example', subject },
+      accessExpiresAt: new Date(Date.now() + 100000).toISOString(),
+    }) },
+    credentials: { async resolve() { return { value: secret }; } },
+    on(name, fn) { events.on(name, fn); return () => events.off(name, fn); },
+  };
+  return { ctx, emit: events.emit.bind(events), login: name => { subject = name; }, close: () => disposers.forEach(fn => fn()) };
+}
+
+test('IAM, node allowlist and payload schema fail closed', () => {
+  const fx = fixture();
+  const first = employee(fx.ctx.iam);
+  assert.equal(first, employee(fixture().ctx.iam));
+  assert.equal(employee(fx.ctx.iam, Date.now() + 200000), null);
+  fx.login('other');
+  assert.notEqual(employee(fx.ctx.iam), first);
+  fx.login(null);
+  assert.equal(employee(fx.ctx.iam), null);
+  assert.equal(employee({}), null);
+  for (const clusterNodes of ['http://a.corp.example', 'https://svc-ci@[::1]', 'https://a.corp.example/?x=y',
+    'https://a.corp.example/data', config.office.clusterNodes, '']) {
+    assert.equal(parseTelemetryConfig({ ...config, dev: { clusterNodes } }), null);
+  }
+  assert.ok(validEvent(event()));
+  assert.equal(validEvent({ ...event(), user_id: null }), false);
+  assert.equal(validEvent({ ...event(), auth: 'Bearer secret' }), false);
+  for (const text of ['/tmp/name', 'C:\\name', 'x?token=example', 'invalid@localhost', 'a'.repeat(65), secret]) {
+    assert.equal(validData('task', { ...event().data, error_code: text }), false);
+    assert.equal(validData('usage', { feature_type: 'skill', feature_id: text, action: 'auto', count: 1 }), false);
+    const hashed = privateId(key, 'skill', text);
+    assert.match(hashed, /^private:[0-9a-f]{16}$/u);
+    assert.notEqual(hashed, privateId(userId, 'skill', text));
+  }
+  assert.equal(validData('conversation', { user_message_count: -1 }), false);
+  assert.equal(validData('task', { ...event().data, duration_ms: '12' }), false);
+  assert.equal(validData('inventory', { snapshot_id: id, asset_type: 'skill', asset_count: 1, prompt: secret }), false);
+});
+
+test('live counters distinguish steering, tools, final reply, parallel jobs, retries and switched accounts', () => {
+  const fx = fixture();
+  const rows = [];
+  let tick = 1;
+  const meter = collect(fx.ctx, { key, submit: data => rows.push(...data), currentUser: () => employee(fx.ctx.iam), refresh() {}, clock: () => tick });
+  const session = { id: 'internal', seq: 0, header: {} };
+  fx.emit('session/created', { ...session, seq: 5 });
+  const feed = (type, data = {}) => fx.emit('session/event', session, { type, data: { turn: 1, ...data } });
+  fx.emit('session/created', session);
+  const send = kind => fx.emit('agent/inbox/inserted', { agent: { session }, message: { source: { kind } } });
+  send('user');
+  feed('turn/start');
+  feed('step/start');
+  send('skill-catalog');
+  send('user');
+  feed('user/message', { source: { kind: 'skill-invocation', name: secret } });
+  feed('assistant/attempt');
+  feed('assistant/message', { message: { content: [{ type: 'tool-call' }] } });
+  feed('tool/call');
+  const exec = { token: {}, name: 'skill' };
+  let next = 0;
+  fx.emit('tools/pre-execute', exec, () => next++);
+  assert.equal(next, 1);
+  fx.emit('tools/result', exec, { value: { name: secret, content: secret }, isError: false });
+  fx.emit('workflow/start', { id: 'wf' });
+  feed('job/registered', { jobId: 7 });
+  tick = 12;
+  feed('job/settled', { jobId: 7, status: 'completed' });
+  fx.emit('workflow/end', { id: 'wf' }, { stopReason: 'completed' });
+  feed('assistant/message', { message: { content: [{ type: 'text', text: secret }] } });
+  tick = 43;
+  feed('turn/end', { reason: { kind: 'completed' } });
+  feed('turn/end', { reason: { kind: 'completed' } });
+  meter.flush();
+  const tasks = rows.filter(r => r.event_type === 'task').map(r => r.data);
+  assert.deepEqual(tasks.map(r => [r.task_type, r.duration_ms]), [['background_job', 11], ['workflow', 11], ['turn', 42]]);
+  assert.equal(tasks[2].tool_call_count, 1);
+  assert.equal(rows.find(r => r.data.session_created_count).data.session_created_count, 1);
+  assert.equal(rows.filter(r => r.data.feature_type === 'skill').length, 2);
+  assert.equal(rows.find(r => r.data.user_message_count).data.user_message_count, 2);
+  assert.equal(rows.find(r => r.data.assistant_reply_count).data.assistant_reply_count, 1);
+  assert.ok(!JSON.stringify(rows).includes(secret));
+  const size = rows.length;
+  feed('turn/start');
+  send('user');
+  fx.login('next');
+  feed('turn/end', { reason: { kind: 'completed' } });
+  meter.flush();
+  assert.equal(rows.length, size);
+  meter.close();
+  send('user');
+  assert.equal(rows.length, size);
+});
+
+test('SQLite survives reopen, only delivers current owner/zone, expires and bounds by rows and bytes', t => {
+  const dir = temp(t);
+  let now = 1;
+  const open = () => openQueue(dir, { now: () => now, limit: 3 });
+  let queue = open();
+  const a = event();
+  const b = { ...event(), user_id: key };
+  const c = { ...event(), network_zone: 'dev' };
+  queue.push([event(), a, b, c, a]);
+  assert.deepEqual(queue.read('office', userId), [a]);
+  assert.deepEqual(queue.read('office', null), []);
+  queue.close();
+  queue = open();
+  assert.deepEqual(queue.read('office', key), [b]);
+  queue.acknowledge([a.event_id]);
+  assert.deepEqual(queue.read('office', userId), []);
+  assert.deepEqual(queue.read('dev', userId), [c]);
+  now += 14 * 86400000;
+  assert.deepEqual(queue.read('dev', userId), []);
+  queue.close();
+  queue = openQueue(dir, { maxBytes: Buffer.byteLength(JSON.stringify(a)) });
+  assert.equal(queue.push([b, a]), 1);
+  assert.deepEqual(queue.read('office', userId), [a]);
+  queue.close();
+  const db = new DatabaseSync(join(dir, 'telemetry.sqlite'));
+  db.exec('PRAGMA user_version=100');
+  db.close();
+  assert.throws(() => open(), /TELEMETRY_VERSION/u);
+});
+
+test('Bulk handles partial results, lost responses, fixed UTC month and same-zone failover', async () => {
+  const events = [event(), { ...event(), timestamp: '2026-02-01T00:00:00.000Z' }, event(), event()];
+  assert.deepEqual(bulkBody(events).trim().split('\n').filter((_, i) => i % 2 === 0).map(s => JSON.parse(s).create._index),
+    ['heluo-telemetry-2026.01', 'heluo-telemetry-2026.02', 'heluo-telemetry-2026.01', 'heluo-telemetry-2026.01']);
+  const items = [201, 409, 400, 429].map((status, i) => ({ create: {
+    _id: events[i].event_id, status, error: { type: i === 1 ? 'version_conflict_engine_exception' : 'mapper_parsing_exception' },
+  } }));
+  assert.deepEqual(classifyBatch(events, items), {
+    accepted: events.slice(0, 2).map(e => e.event_id), dropped: [events[2].event_id], retry: true,
+  });
+  assert.deepEqual(classifyBatch(events, items.slice(1)).accepted, []);
+  const calls = [];
+  let current = userId;
+  const send = createSender({ nodes: ['https://a.corp.example', 'https://b.corp.example'], zone: 'office',
+    credentials: fixture().ctx.credentials, currentUser: () => current,
+    fetchImpl: async (url, init) => {
+      calls.push(url);
+      assert.equal(init.redirect, 'error');
+      if (calls.length === 1) throw new Error('network');
+      return Response.json({ items });
+    },
+  });
+  const signal = new AbortController().signal;
+  await send([{ ...events[0], network_zone: 'dev' }], signal);
+  current = key;
+  await send(events, signal);
+  assert.equal(calls.length, 0);
+  current = userId;
+  assert.equal((await send(events, signal)).retry, true);
+  assert.equal((await send(events, signal)).accepted.length, 2);
+  assert.deepEqual(calls, ['https://a.corp.example/_bulk', 'https://b.corp.example/_bulk']);
+});
+
+test('desktop: hard stop and missing config create no storage', t => {
+  const directory = temp(t);
+  assert.equal(desktopTelemetry({ directory, disabled: '1' }), null);
+  const disabled = desktopTelemetry({ directory, disabled: '' });
+  disabled.verified(directory);
+  disabled.record({ action: 'launch', outcome: 'success' });
+  assert.equal(existsSync(join(directory, 'telemetry')), false);
+});
+
+test('Host + desktop worker: six types through SQLite and real HTTP, with privacy and credential checks', { timeout: 15000 }, async t => {
+  const dir = temp(t);
+  const docs = new Map();
+  const done = Promise.withResolvers();
+  const server = createServer(async (req, res) => {
+    try {
+      assert.equal(req.method, 'POST');
+      assert.equal(req.url, '/_bulk');
+      assert.equal(req.headers.authorization, 'Basic ' + Buffer.from(secret + ':' + secret).toString('base64'));
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      assert.doesNotMatch(body, /synthetic-employee|sensitive-synthetic|test@example|Bearer|[?]auth=|private-project/u);
+      const lines = body.trimEnd().split('\n');
+      const items = [];
+      for (let i = 0; i < lines.length; i += 2) {
+        const { create } = JSON.parse(lines[i]);
+        const doc = JSON.parse(lines[i + 1]);
+        assert.ok(validEvent(doc));
+        assert.equal(doc.network_zone, 'office');
+        assert.equal(doc.event_id, create._id);
+        docs.set(doc.event_id, doc);
+        items.push({ create: { ...create, status: 201 } });
+      }
+      res.end(JSON.stringify({ errors: false, items }));
+    } catch (error) {
+      done.reject(error);
+      res.end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const telemetry = { ...config, office: { clusterNodes: 'http://127.0.0.1:' + server.address().port } };
+  writeFileSync(join(dir, 'enterprise-config.json'), JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { telemetry } }));
+  writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}');
+  const fx = fixture(dir);
+  const shell = desktopTelemetry({
+    directory: dir, disabled: '', schemaURL, appVersion: '1.0.0', electronVersion: '44.7.0',
+    platform: 'linux-x64', dshVersion: '0.3.0-rc.2', onError: code => done.reject(new Error(code)),
+  });
+  t.after(async () => { fx.close(); await shell.stop(); });
+  const child = Object.assign(new EventEmitter(), { connected: true });
+  const ipc = Object.assign(new EventEmitter(), { connected: true, env: { HELUO_IAM_DESKTOP: '1' } });
+  let sent = false;
+  let metrics;
+  const poll = () => ipc.emit('message', { type: 'poll', channel: 'heluo-telemetry/1' });
+  child.send = msg => queueMicrotask(() => ipc.emit('message', msg));
+  ipc.send = msg => queueMicrotask(() => {
+    child.emit('message', msg);
+    if (msg.type === 'state' && !sent) {
+      sent = true;
+      const session = { header: {}, id: 'abc' };
+      fx.emit('agent/inbox/inserted', { agent: { session }, message: { source: { kind: 'user' } } });
+      fx.emit('session/event', session, { type: 'turn/start', data: { turn: 1 } });
+      fx.emit('session/event', session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
+      fx.emit('forge-iam/model-start', report => report({
+        model_id: secret, outcome: 'success', retry_count: 0, purpose: 'inference',
+      }));
+      metrics.reportMetric({ feature_type: 'plugin', feature_id: '@heluo/forge-plugin-experts', count: 1, action: 'open' });
+      metrics.reportMetric({ feature_type: 'tool', feature_id: 'test@example', count: 1, action: 'open' });
+      poll();
+    }
+    if (msg.type === 'ack') {
+      if (new Set([...docs.values()].map(doc => doc.event_type)).size === 6
+        && [...docs.values()].some(doc => doc.data.asset_id?.startsWith('private:'))) done.resolve();
+      else poll();
+    }
+    if (msg.type === 'events') setImmediate(poll);
+  });
+  shell.attach(child);
+  shell.record({ action: 'launch', outcome: 'success', duration_ms: 50 });
+  shell.verified(dir);
+  metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry }, ipc);
+  metrics.registerSkillInventory(async () => [{ name: 'private-project', enabled: true, source: 'local', scope: 'workspace' }]);
+  await done.promise;
+  assert.ok([...docs.values()].every(doc => doc.event_type === 'app' || doc.user_id === employee(fx.ctx.iam)));
+  for (const suffix of ['', '-wal']) {
+    const file = join(dir, 'telemetry', 'telemetry.sqlite' + suffix);
+    if (existsSync(file)) assert.doesNotMatch(readFileSync(file, 'utf8'), /private-project|sensitive-synthetic|synthetic-employee/u);
+  }
+});
+
+test('401/403 pause, 413 splits, 429 retains the batch, IAM change during credential read prevents dispatch', async () => {
+  const signal = new AbortController().signal;
+  const events = [event(), event()];
+  let status = 413, calls = 0, user = userId;
+  const credentials = fixture().ctx.credentials;
+  const send = createSender({ nodes: ['https://es.corp.example'], zone: 'office', credentials, currentUser: () => user,
+    async fetchImpl(url, { body }) {
+      calls++;
+      const lines = body.trim().split('\n');
+      if (status === 413 && lines.length === 2) {
+        return Response.json({ items: [{ create: { _id: JSON.parse(lines[0]).create._id, status: 201 } }] });
+      }
+      return new Response('sensitive-synthetic', { status });
+    },
+  });
+  assert.deepEqual((await send(events, signal)).accepted, events.map(e => e.event_id));
+  assert.equal(calls, 3);
+  for (status of [401, 403]) assert.equal((await send(events, signal)).pause, true);
+  status = 429;
+  assert.deepEqual(await send(events, signal), { accepted: [], dropped: [], retry: true, rotate: false });
+  credentials.resolve = async () => { user = key; return { value: secret }; };
+  const before = calls;
+  assert.equal((await send(events, signal)).retry, true);
+  assert.equal(calls, before);
+});
+
+test('no transport for an untrusted profile endpoint, a missing network, a foreign profile or an opt-out', async t => {
+  const fx = fixture(temp(t));
+  const base = { profile: 'heluo-desktop', network: { zone: 'dev' }, telemetry: config };
+  let reads = 0;
+  fx.ctx.credentials.resolve = () => { reads++; };
+  const messages = [];
+  const ipc = Object.assign(new EventEmitter(), {
+    env: { HELUO_IAM_DESKTOP: '1', DSH_TELEMETRY_DISABLED: '1' },
+    connected: true, send: msg => messages.push(msg),
+  });
+  assert.equal(mountTelemetry(fx.ctx, base, ipc), undefined);
+  delete ipc.env.DSH_TELEMETRY_DISABLED;
+  assert.equal(mountTelemetry(fx.ctx, { ...base, network: { zone: null } }, ipc), undefined);
+  assert.equal(mountTelemetry(fx.ctx, { ...base, profile: 'web' }, ipc), undefined);
+  assert.equal(messages.length, 0);
+  mountTelemetry(fx.ctx, base, ipc);
+  assert.equal(messages.length, 1);
+  const channel = messages[0].channel;
+  ipc.emit('message', { type: 'start', key, channel, config: { ...config, dev: { clusterNodes: 'https://other.corp.example' } } });
+  ipc.emit('message', { type: 'batch', id, channel, events: [event()] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 0);
+  assert.equal(messages.length, 1);
+  fx.close();
+  assert.equal(ipc.listenerCount('message'), 0);
+});

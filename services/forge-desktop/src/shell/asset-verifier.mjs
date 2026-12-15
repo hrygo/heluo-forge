@@ -26,7 +26,7 @@ const keyOf = (directory, manifestDigest) => `${directory}\0${manifestDigest}`;
 
 /**
  * @param {{platform?: string, candidates?: string[], locateAssets?: Function,
- *   identifyAssets?: Function, onVerified?: (startedAt: number) => void}} options
+ *   identifyAssets?: Function, onVerified?: (startedAt: number, assets?: object) => void}} options
  *   `candidates` are the package directories the app ships with; `onVerified`
  *   is told the clock when an actual verification began, so the boot can report
  *   its duration.
@@ -52,7 +52,7 @@ export function createAssetVerifier({
       .then(() => locateAssets({ candidates: [identified.directory], platform }))
       .then(
         (assets) => {
-          onVerified(startedAt);
+          onVerified(startedAt, assets);
           return assets;
         },
         (error) => {

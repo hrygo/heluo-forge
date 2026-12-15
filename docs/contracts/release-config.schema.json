@@ -49,6 +49,9 @@
         },
         "xiaoyuan": {
           "$ref": "#/$defs/xiaoyuan"
+        },
+        "telemetry": {
+          "$ref": "#/$defs/telemetry"
         }
       },
       "required": [
@@ -341,6 +344,52 @@
         "botName": {
           "type": "string",
           "description": "此实例机器人的显示名，最长 256 个字符；common.build.desktopExtensions 列有 xiaoyuan 时必填"
+        }
+      },
+      "additionalProperties": false
+    },
+    "telemetry": {
+      "type": "object",
+      "description": "桌面事件直写 Elasticsearch。五项一起填写或全部留空，启用时须配置安装期网络区域。（@heluo/forge-enterprise-bundle）",
+      "properties": {
+        "clusterName": {
+          "type": "string",
+          "description": "两网共用的 ES 集群名称，供部署核对"
+        },
+        "dev": {
+          "type": "object",
+          "properties": {
+            "clusterNodes": {
+              "type": "string",
+              "description": "开发测试网 ES HTTPS REST 地址，多个以英文逗号分隔，不带账号、查询串和片段"
+            }
+          },
+          "additionalProperties": false
+        },
+        "office": {
+          "type": "object",
+          "properties": {
+            "clusterNodes": {
+              "type": "string",
+              "description": "办公网 ES HTTPS REST 地址，多个以英文逗号分隔，与开发测试网分开"
+            }
+          },
+          "additionalProperties": false
+        },
+        "secrets": {
+          "type": "object",
+          "description": "这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时按引用 telemetry_username 写入凭据库、安装时按引用 telemetry_password 写入凭据库",
+          "properties": {
+            "username": {
+              "type": "string",
+              "description": "共用的 ES 专用写入账号，仅授予遥测索引新增文档权限"
+            },
+            "password": {
+              "type": "string",
+              "description": "ES 写入密码，随密钥清单交付到凭据库"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

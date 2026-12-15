@@ -37,6 +37,7 @@ for (const [title, file, mutate, expected] of [
     return text.replace(http, '@@HTTP@@').replace(tools, http).replace('@@HTTP@@', tools);
   }],
   ['query tools import the local axis', 'query-tools.ts', text => text + '\nimport { setSkillEnabled } from "./core.js";'],
+  ['inventory reader installed outside the entry', 'http.ts', text => text + '\nimport { installSkillInventory } from "./providers.js"; installSkillInventory(ctx, read);'],
   ['query tools installed outside the entry', 'http.ts', text => text + '\nimport { installQueryTools } from "./query-tools.js"; installQueryTools(ctx, {});'],
   ['action tools import the local axis', 'action-tools.ts', text => text + '\nimport { setSkillEnabled } from "./core.js";'],
   ['action tools installed outside the entry', 'http.ts', text => text + '\nimport { installActionTools } from "./action-tools.js"; installActionTools(ctx, {});'],

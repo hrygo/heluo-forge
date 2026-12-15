@@ -40,7 +40,7 @@ export { guidanceFor } from './shell/messages.mjs';
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
- *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, windowStatePath?: string, log?: object, appVersion?: string,
+ *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, windowStatePath?: string, log?: object, telemetry?: object, appVersion?: string,
  *   locateEnterpriseAssetsAsync?: Function,
  *   rendererMaxAutoReloads?: number, rendererWindowMs?: number, rendererBackoffMs?: number[],
  *   rendererUnresponsiveGraceMs?: number, rendererStatusReloadDelayMs?: number, rendererNow?: Function,
@@ -122,13 +122,16 @@ export function startShell(electron, options) {
   // The login shell's environment, resolved once and shared by every stage that starts something.
   const environment = createEnvironment(options);
   // How long the boot took, stage by stage; told once, when the workspace page has loaded or failed to.
-  const timing = createStartupTiming({ log, elapsedMs, envSource: options.envSource });
+  const timing = createStartupTiming({ log, elapsedMs, telemetry: options.telemetry, envSource: options.envSource });
   // The employee package, verified once per boot and shared by every controller that needs it.
   const verifiedAssets = createAssetVerifier({
     platform,
     candidates: assetsCandidates,
     locateAssets: options.locateEnterpriseAssetsAsync,
-    onVerified: (startedAt) => timing.stage('assetsVerifyMs', startedAt),
+    onVerified: (startedAt, assets) => {
+      timing.stage('assetsVerifyMs', startedAt);
+      if (assets && options.telemetry) setImmediate(() => options.telemetry.verified(assets.directory));
+    },
   });
   // Loaded on demand on first diagnosis or waiting-iam recovery, never on startup path.
   const probeIam = options.probeIam ?? (async (url) => (await import('./iam-probe.mjs')).probeIam(url));

@@ -685,6 +685,7 @@ export function createWindowController({ electron, options, context, log, now, r
       const which = page();
       log.error('renderer.gone', { page: which, reason: details?.reason ?? null, exitCode: details?.exitCode ?? null });
       if (context.lifecycle.quitting) return;
+      if (details?.reason !== 'clean-exit') options.telemetry?.record({ action: 'crash', outcome: 'failed' });
       if (which === 'status') handleStatusGone(details);
       else handleWorkspaceGone(details);
     });

@@ -54,7 +54,15 @@ export function apply(ctx, rawConfig = {}) {
   const baseConfig = validateConfig(rawConfig);
   const envConfig = resolveEnvConfig(process.env);
 
+  let reportMetric;
   const logEvent = (eventName, fields) => {
+    if (eventName === 'workbench.bootstrap.loaded') {
+      try {
+        reportMetric?.({
+          feature_type: 'plugin', feature_id: '@heluo/forge-plugin-devops-workbench', action: 'open', count: 1,
+        });
+      } catch { /* Observation must not affect the workbench. */ }
+    }
     try {
       ctx?.logger?.info?.({ event: eventName, ...fields });
     } catch {
@@ -195,11 +203,15 @@ export function apply(ctx, rawConfig = {}) {
     });
     // 底座晚于工作台就绪（或被撤回）时，用它公布的那一刻重算生效地址；区域入口没变则不动。
     ctx.inject([BASE_SERVICE], (scope) => {
+      reportMetric = scope.forgeEnterpriseBase?.reportMetric;
       const next = scope.forgeEnterpriseBase?.network ?? null;
       networkRef = next;
       service.refreshNetworkZone();
       return () => {
-        if (networkRef === next) networkRef = null;
+        if (networkRef === next) {
+          networkRef = null;
+          reportMetric = undefined;
+        }
         service.refreshNetworkZone();
       };
     });

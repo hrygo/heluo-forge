@@ -1,0 +1,91 @@
+import { isDeepStrictEqual } from 'node:util';
+import { collect, employee } from './collector.mjs';
+import { inventory } from './inventory.mjs';
+import { parseTelemetryConfig } from './config.mjs';
+import { validData, zone } from './schema.mjs';
+import { createSender } from './transport.mjs';
+
+const channel = 'heluo-telemetry/1';
+
+export function mountTelemetry(ctx, base, ipc = process) {
+  const network = base.network.zone;
+  if (!base.telemetry || !zone(network) || base.profile !== 'heluo-desktop'
+    || ipc.env.DSH_TELEMETRY_DISABLED || ipc.env.HELUO_IAM_DESKTOP !== '1' || !ipc.connected) return;
+  const config = parseTelemetryConfig(base.telemetry);
+  if (!config) return;
+
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  let collector, assets, reader, sender, busy = false;
+  const reported = new Set();
+  const warn = code => {
+    if (reported.has(code)) return;
+    reported.add(code);
+    try { ctx.logger?.warn?.('forge-telemetry: ' + code); } catch { /* unavailable on disposal */ }
+  };
+  const currentUser = () => signal.aborted ? null : employee(ctx.iam);
+  function post(message) {
+    if (signal.aborted || !ipc.connected) return;
+    try { ipc.send({ ...message, channel }, error => { if (error) warn('IPC'); }); }
+    catch { warn('IPC'); }
+  }
+  function submit(rows, digest) {
+    const owner = currentUser();
+    if (!owner || !rows.every(row => row.user_id === owner && validData(row.event_type, row.data))) return;
+    for (let i = 0; i < rows.length; i += 50) post({ type: 'events', zone: network, digest, rows: rows.slice(i, i + 50) });
+  }
+  function poll() {
+    collector.flush();
+    post({ type: 'state', zone: network, owner: currentUser() });
+    void assets.poll();
+  }
+  async function receive(message) {
+    if (signal.aborted || message?.channel !== channel) return;
+    if (message.type === 'start') {
+      // Never use credentials with an endpoint supplied only by an editable profile.
+      if (sender || !isDeepStrictEqual(config, parseTelemetryConfig(message.config))
+        || !/^[a-f0-9]{64}$/u.test(message.key)) return;
+      const options = { currentUser, submit, key: message.key };
+      assets = inventory(ctx, { ...options, readSkills: () => reader, warn });
+      collector = collect(ctx, { ...options, refresh: assets.invalidate });
+      sender = createSender({ nodes: config[network], zone: network, credentials: ctx.credentials, currentUser });
+      poll();
+    } else if (sender && message.type === 'poll') poll();
+    else if (sender && message.type === 'batch' && !busy) {
+      busy = true;
+      try {
+        const result = await sender(message.events, signal);
+        if (result.pause) warn('ES_AUTH');
+        if (result.dropped.length) warn('ES_REJECTED');
+        post({ type: 'ack', id: message.id, ...result });
+      } finally { busy = false; }
+    }
+  }
+  function listen(msg) { void receive(msg).catch(() => warn('OBSERVATION')); }
+  function dispose() {
+    if (signal.aborted) return;
+    lifetime.abort();
+    ipc.off('message', listen);
+    ipc.off('disconnect', dispose);
+    assets?.close();
+    collector?.close();
+    reader = undefined;
+  }
+  ctx.effect(() => {
+    ipc.on('message', listen);
+    ipc.once('disconnect', dispose);
+    ipc.channel?.unref();
+    post({ type: 'hello' });
+    return dispose;
+  });
+  return {
+    reportMetric(row) {
+      try { collector?.reportMetric(row); } catch { warn('METRIC'); }
+    },
+    registerSkillInventory(read) {
+      reader = read;
+      assets?.invalidate();
+      return () => { if (reader === read) reader = undefined; };
+    },
+  };
+}

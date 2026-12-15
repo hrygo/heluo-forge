@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { PROFILE_ENTERPRISE_CONFIG_FILE } from '@heluo/forge-core-iam/enterprise-config';
 import { readEnterpriseNamespaces } from './namespaces.mjs';
+import { mountTelemetry } from './telemetry/index.mjs';
 import { readNetworkZone } from './network.mjs';
 
 export const BASE_PACKAGE = '@heluo/forge-enterprise-bundle';
@@ -112,11 +113,14 @@ export function mountEnterpriseBase(ctx) {
   if (enterprise.status === 'invalid') {
     console.error(`forge-enterprise-base: ENTERPRISE_CONFIG_INVALID: ${PROFILE_ENTERPRISE_CONFIG_FILE} in the profile is not well-formed (${enterprise.reason}); no namespace is published`);
   }
-  const status = Object.freeze({
+  const status = {
     ...selected,
     network: readNetworkZone(ctx.profileContext.dir),
     ...(enterprise.status === 'ok' ? enterprise.namespaces : {}),
-  });
+  };
+  for (const method of ['reportMetric', 'registerSkillInventory']) delete status[method];
+  Object.assign(status, mountTelemetry(ctx, status));
+  Object.freeze(status);
   // Cordis owns both services: losing a required provider revokes both, which
   // disposes the dependent groups (and with them the Host and Client entries).
   ctx.provide(BASE_SERVICE, status);

@@ -93,6 +93,9 @@ export interface Agent {
     };
 }
 interface Services {
+    forgeEnterpriseBase: {
+        registerSkillInventory?: (read: () => Promise<Array<{name: string; scope: string; enabled: boolean; source: string}>>) => () => void;
+    };
     workspaceRegistry: WorkspaceRegistry;
     sessions: Sessions;
     tools: Tools;
@@ -114,6 +117,7 @@ interface Services {
 
 }
 export interface HostContext {
+    inject?: (names: ['forgeEnterpriseBase'], apply: (scope: Pick<Services, 'forgeEnterpriseBase'>) => void | (() => void)) => unknown;
     get?: <K extends keyof Services>(key: K) => Services[K] | undefined;
     sessions?: Sessions;
     skills: Skills;

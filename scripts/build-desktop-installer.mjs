@@ -34,7 +34,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ASAR_UNPACK, payloadFilter, resourcesFilter, summarizeResources, treeFilter, unpackedTrees } from './lib/desktop-payload.mjs';
 import { ARCHIVE_VERIFIED_PREFIX } from './lib/desktop-after-pack.mjs';
-import { FOUNDATION_VERIFIER_SOURCE } from './lib/desktop-archive.mjs';
+import { FOUNDATION_VERIFIER_SOURCE, TELEMETRY_SCHEMA_SOURCE } from './lib/desktop-archive.mjs';
 import { readManifest, readProductIcons } from './derive-brand-icons.mjs';
 import { readInstallerReceipt } from './lib/desktop-nsis-direct-extract.mjs';
 import { CLIENT_SECRET_CIPHER, CLIENT_SECRET_ENCRYPTED_SCHEMA } from './init-enterprise-plugin.mjs';
@@ -244,6 +244,7 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
       // Read-only startup checks come from the current shell, not from the
       // employee delivery's installer, which may predate Foundation v1.
       { from: dirname(FOUNDATION_VERIFIER_SOURCE), to: 'src', filter: [basename(FOUNDATION_VERIFIER_SOURCE)] },
+      { from: dirname(TELEMETRY_SCHEMA_SOURCE), to: 'src/telemetry', filter: [basename(TELEMETRY_SCHEMA_SOURCE)] },
       { from: resolve(resourcesDir), to: '.', filter: payloadFilter() },
       ...trees.map((tree) => ({ from: tree.from, to: tree.to, filter: treeFilter() })),
     ],

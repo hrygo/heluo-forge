@@ -28,6 +28,7 @@ import { createOrphanReclaimer } from './orphan-reclaim.mjs';
 import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { createRuntimePidStore } from './runtime-pid.mjs';
+import { desktopTelemetry } from './telemetry/index.mjs';
 import { startShell } from './shell.mjs';
 import { bundledPulsarEnvironment, childEnvironment, createLoginEnvironment } from './shell-env.mjs';
 
@@ -128,6 +129,7 @@ function profileDirectory(env) {
   return resolve(env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'profiles', PROFILE);
 }
 
+let telemetry;
 /**
  * The shell's profile process: this app's binary as Node, running the embedded
  * dsh through the shell's entry. It listens on the shell's own fixed port, so a
@@ -138,9 +140,10 @@ function spawnProfile(env) {
     const guard = foundation ? ['--patch', FOUNDATION_WEB_PATCH] : [];
     const child = spawn(process.execPath, [EMBEDDED_ENTRY, '--profile', PROFILE, ...guard, '--host', BIND_HOST, '--port', PORT, '--no-open'], {
       env: { ...env, ELECTRON_RUN_AS_NODE: '1', HELUO_IAM_DESKTOP: '1' },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: telemetry && !env.DSH_TELEMETRY_DISABLED ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
+    telemetry?.attach(child);
     return {
       pid: child.pid,
       kill: (signal) => child.kill(signal),
@@ -266,7 +269,15 @@ async function main() {
     const env = requireResolvedEnv();
     return embeddedExec({ command: process.execPath, entry: EMBEDDED_ENTRY, env })(...args);
   };
+  const dshVersion = readEmbeddedDshVersion(RUNTIME_LOCK);
+  telemetry = desktopTelemetry({
+    directory: USER_DATA, appVersion: electron.app.getVersion(), dshVersion,
+    electronVersion: process.versions.electron, platform: process.platform + '-' + process.arch,
+    onError: code => SHELL_LOG.warn('telemetry.unavailable', { code }),
+  });
+  electron.app.on('will-quit', () => telemetry?.stop());
   await startShell(electron, {
+    telemetry,
     platform: process.platform,
     assetsCandidates,
     markerPath: join(USER_DATA, 'first-run.json'),
@@ -281,7 +292,7 @@ async function main() {
     appVersion: electron.app.getVersion(),
     profile: PROFILE,
     resolveProfileDir: profileDirectory,
-    dshVersion: readEmbeddedDshVersion(RUNTIME_LOCK),
+    dshVersion,
     bindHost: BIND_HOST,
     // The embedded runtime is where the installer put it, and every package
     // operation runs the pnpm of the bundled runtime. Said here, that is an
@@ -298,6 +309,7 @@ async function main() {
     envSource: () => envSource,
     resolveEnv: async () => {
       resolvedEnv = await environmentForChildren();
+      if (resolvedEnv.DSH_TELEMETRY_DISABLED) telemetry?.stop();
       return resolvedEnv;
     },
     refreshEnv,

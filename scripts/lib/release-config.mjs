@@ -43,7 +43,7 @@ import { ENTERPRISE_CONFIG, extensionZonesPath } from '../../services/forge-desk
 export { extensionZonesPath };
 
 /** Namespaces that hold keys, in the order every list below is built. */
-const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'desktop', 'network', 'nacos', 'build']);
+const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'telemetry', 'desktop', 'network', 'nacos', 'build']);
 
 // `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
 // is a maker-side switch kept in the configuration snapshot and written into the patch

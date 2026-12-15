@@ -3608,6 +3608,27 @@ async function workspaceSkills(workspace, registered) {
     warnings: snapshot.warnings
   };
 }
+async function skillInventory(options, source) {
+  const policy = await readManagerState();
+  if (!policy.writable) throw new Error("SKILL_POLICY_UNAVAILABLE");
+  const roots = [
+    ...userRoots().filter((r) => r.key === "agents" || r.key === "dsh"),
+    ...options.presetRoots ?? [],
+    ...await projectRoots(options.projectCwds)
+  ];
+  const rows = [];
+  for (const root of roots) {
+    const scan = await scanEntries(root, { metadataOnly: true });
+    if (scan.truncated) throw new Error("SKILL_INVENTORY_TRUNCATED");
+    const preset = root.kind === "preset";
+    const scope = root.scope === "project" ? "workspace" : preset ? "preset" : root.key === "agents" ? "agents" : "global";
+    for (const entry of scan.entries) {
+      const enabled = preset && !root.toggleable || (root.kind === "project-dsh" || policy.state.sources[root.key] !== false) && managerSkillOverride(policy.state, root.key, entry.name, entry.policyAliases) !== false;
+      rows.push({ name: entry.name, enabled, scope, source: source(root, entry.name) ?? (preset ? "preset" : "local") });
+    }
+  }
+  return rows;
+}
 async function state(options = {}) {
   const user = userRoots();
   const userScans = await scanDeduplicatedRoots(user);
@@ -3811,6 +3832,7 @@ export {
   setSkillNote,
   setSourceEnabled,
   skillDetail,
+  skillInventory,
   state,
   toKebab,
   trashRootPath,

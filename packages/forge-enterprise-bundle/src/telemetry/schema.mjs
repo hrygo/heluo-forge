@@ -1,0 +1,96 @@
+// One protocol for producer, queue and sender. The desktop archive carries this exact file.
+const one = (...values) => value => values.includes(value);
+const version = value => typeof value === 'string' && /^\d+\.\d+\.\d+(?:-(?:rc|alpha|beta|corp|dev|pre)(?:[.-]?\d+)*(?:\.corp\.\d+)?)?$/u.test(value);
+const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(value);
+const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 2147483647;
+const duration = value => Number.isSafeInteger(value) && value >= 0;
+const utc = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+export const zone = one('dev', 'office');
+export const user = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const error = one('timeout', 'network', 'stream', 'auth', 'denied', 'budget', 'limited', 'gateway', 'content', 'invalid', 'other');
+const outcome = one('success', 'failed', 'cancelled', 'unknown');
+export const known = one(
+  '@heluo/forge-enterprise-bundle', '@heluo/forge-engineering-bundle',
+  '@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee', '@heluo/forge-plugin-devops-workbench',
+  '@heluo/forge-plugin-skills-manager', '@heluo/forge-plugin-experts', '@heluo/forge-plugin-xiaoyuan',
+  'skills_search', 'skills_detail', 'skills_install', 'skills_toggle', 'skills_update', 'skills_uninstall',
+  'forge_experts.delegate', 'forge_experts.followup', 'forge_experts.get_status', 'forge_experts.get_result',
+  'forge_experts.reconcile', 'forge_experts.cancel', 'skill', 'bash', 'read', 'write', 'edit', 'grep', 'glob',
+  'deepseek-chat', 'deepseek-reasoner', 'deepseek-v4-pro', 'deepseek-v4-flash', 'coremail',
+);
+const id = value => known(value) || (typeof value === 'string' && /^(?:private|custom):[0-9a-f]{16}$/u.test(value));
+const fields = {
+  app: {
+    action: one('install', 'launch', 'upgrade', 'crash'), outcome,
+    os_version: value => typeof value === 'string' && /^\d+(\.\d+){0,3}$/u.test(value),
+    memory_bucket: one('lt8', '8-16', '16-32', '32-64', '64+'), previous_version: version,
+    electron_version: version, duration_ms: duration, error_code: error,
+  },
+  conversation: {
+    session_created_count: count, active_session_count: count, user_message_count: count, assistant_reply_count: count,
+  },
+  task: {
+    task_type: one('turn', 'background_job', 'workflow', 'subagent', 'expert'),
+    outcome: one('completed', 'failed', 'cancelled', 'blocked', 'truncated', 'interrupted', 'unknown'),
+    duration_ms: duration, step_count: count, tool_call_count: count, error_code: error,
+  },
+  model: {
+    model_id: id, purpose: one('inference', 'compaction'), duration_ms: duration, first_response_ms: duration,
+    outcome, retry_count: count, first_error_code: error, error_code: error,
+    http_status: value => count(value) && value >= 100 && value <= 599,
+  },
+  inventory: {
+    snapshot_id: uuid, asset_type: one('plugin', 'skill'), asset_id: id, version,
+    scope: one('profile', 'global', 'agents', 'preset', 'workspace'),
+    source: one('bundle', 'suite', 'local', 'preset', 'nacos', 'git', 'zip', 'unknown'),
+    enabled: value => typeof value === 'boolean', asset_count: count,
+  },
+  usage: {
+    feature_type: one('plugin', 'skill', 'tool', 'business'), feature_id: id,
+    action: one('open', 'call', 'explicit', 'auto', 'delegate', 'handoff', 'download'), count, failure_count: count,
+  },
+};
+const required = {
+  app: ['action', 'outcome'], conversation: [], task: ['task_type', 'outcome'],
+  model: ['model_id', 'purpose', 'outcome', 'retry_count'],
+  inventory: ['snapshot_id', 'asset_type'], usage: ['feature_type', 'feature_id', 'action', 'count'],
+};
+
+function valid(object, spec, keys) {
+  return record(object) && keys.every(key => Object.hasOwn(object, key))
+    && Object.entries(object).every(([key, value]) => Object.hasOwn(spec, key)
+      && (typeof value !== 'string' || Buffer.byteLength(value) <= 64) && spec[key](value));
+}
+
+export function validData(type, data) {
+  if (!Object.hasOwn(fields, type) || !valid(data, fields[type], required[type])) return false;
+  if (type === 'inventory') return data.asset_count === undefined
+    ? Boolean(data.asset_id && data.scope && data.source) : Object.keys(data).length === 3;
+  if (type === 'usage') return data.count > 0 && (data.failure_count ?? 0) <= data.count;
+  if (type === 'conversation') return Object.values(data).some(value => value > 0);
+  return true;
+}
+
+const envelope = {
+  schema_version: one(1), event_id: uuid, event_type: one(...Object.keys(fields)), timestamp: utc,
+  install_id: uuid, user_id: user, network_zone: zone, app_version: version, dsh_version: version,
+  platform: one('darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'), data: record,
+};
+const requiredFields = Object.keys(envelope).filter(key => key !== 'user_id');
+const unboundShell = { ...envelope, network_zone: value => value === null };
+export function validEvent(event, { pendingZone = false } = {}) {
+  const pending = pendingZone && event?.event_type === 'app' && event.network_zone === null && !event.user_id;
+  return valid(event, pending ? unboundShell : envelope, requiredFields)
+    && (event.event_type === 'app' || user(event.user_id)) && validData(event.event_type, event.data);
+}
+
+// The same fields drive the ES 7 index template. No dynamic asset names or arbitrary keys.
+const mapping = spec => Object.fromEntries(Object.entries(spec).map(([key, check]) => [key, {
+  type: check === count || check === duration ? 'long' : key === 'timestamp' ? 'date'
+    : key === 'enabled' ? 'boolean' : key === 'schema_version' || key === 'http_status' ? 'integer' : 'keyword',
+}]));
+export const mappings = {
+  dynamic: 'strict',
+  properties: { ...mapping(envelope), data: { type: 'object', dynamic: 'strict', properties: mapping(Object.assign({}, ...Object.values(fields))) } },
+};
