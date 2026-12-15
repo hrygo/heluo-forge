@@ -192,11 +192,16 @@ test('parseUpstreamTarGz rejects link/traversal entries and does not silently tr
   const traversal = tarHeader('../escape', 0, '0');
   assert.throws(() => parseUpstreamTarGz(tarGz(traversal)), (error) => error.code === EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID);
 
+  const paxRecord = (value) => {
+    for (let n = 1; n < 200; n += 1) {
+      const line = `${n} ${value}\n`;
+      if (Buffer.byteLength(line) === n) return Buffer.from(line);
+    }
+    throw new Error(`cannot build pax record for ${value}`);
+  };
   const content = Buffer.from('hello');
   for (const paxSize of [10000, 4]) {
-    // Build the length prefix exactly: the record is '<len> size=<n>\n'.
-    const record = `${Buffer.byteLength(` size=${paxSize}\n`)} size=${paxSize}\n`;
-    const bodyBytes = Buffer.from(record);
+    const bodyBytes = paxRecord(`size=${paxSize}`);
     const tar = tarGz(
       tarHeader('pax', bodyBytes.length, 'x'), withPadding(bodyBytes),
       tarHeader('repo-sha/skills/egm/x', 5, '0'), withPadding(content),
@@ -207,15 +212,7 @@ test('parseUpstreamTarGz rejects link/traversal entries and does not silently tr
       `PAX size ${paxSize} must fail closed`,
     );
   }
-  // The byte length prefix is computed for the actual record so a valid PAX override still works.
-  const pathRecord = (() => {
-    const value = 'path=repo-sha/skills/egm/renamed.md';
-    for (let n = 1; n < 200; n += 1) {
-      const line = `${n} ${value}\n`;
-      if (Buffer.byteLength(line) === n) return Buffer.from(line);
-    }
-    throw new Error('cannot build pax record');
-  })();
+  const pathRecord = paxRecord('path=repo-sha/skills/egm/renamed.md');
   const parsed = parseUpstreamTarGz(tarGz(
     tarHeader('pax', pathRecord.length, 'x'), withPadding(pathRecord),
     tarHeader('repo-sha/skills/egm/old.md', 5, '0'), withPadding(content),
@@ -226,6 +223,31 @@ test('parseUpstreamTarGz rejects link/traversal entries and does not silently tr
   assert.throws(() => parseUpstreamTarGz(gzipSync(truncated)), (error) => error.code === EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID);
   const trailingHeader = Buffer.concat([tarHeader('repo-sha/skills/egm/a', 0, '0'), Buffer.from('short')]);
   assert.throws(() => parseUpstreamTarGz(gzipSync(trailingHeader)), (error) => error.code === EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID);
+  const truncatedPaxPadding = Buffer.concat([tarHeader('pax', pathRecord.length, 'x'), pathRecord]);
+  assert.throws(() => parseUpstreamTarGz(gzipSync(truncatedPaxPadding)), (error) => error.code === EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID);
+});
+
+test('downloadUpstreamArchive issues a fresh AbortSignal for each retry attempt', async () => {
+  const signals = [];
+  const payload = Buffer.from('archive-bytes');
+  const result = await downloadUpstreamArchive({
+    repository: 'google/elephant-goldfish-model',
+    commit: '4'.repeat(40),
+    retryDelayMs: 0,
+    fetchImpl: async (_url, options) => {
+      signals.push(options.signal);
+      assert.equal(options.signal.aborted, false);
+      if (signals.length === 1) {
+        const err = new Error('The operation was aborted due to timeout');
+        err.name = 'TimeoutError';
+        throw err;
+      }
+      return new Response(payload, { status: 200 });
+    },
+  });
+  assert.equal(signals.length, 2);
+  assert.notEqual(signals[0], signals[1]);
+  assert.deepEqual(result.bytes, payload);
 });
 
 test('extractAndValidateUpstreamArchive requires a matching digest and source version', (t) => {

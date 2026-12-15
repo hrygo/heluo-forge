@@ -6855,3 +6855,21 @@ test('同版底座不需要写入时，仅新增 egm 扩展仍经过安装后门
   assert.equal(manifest.dsh.profile.bundles.includes('@heluo/forge-plugin-egm'), true);
   assert.equal(Object.hasOwn(manifest.dependencies, '@heluo/forge-plugin-egm'), true);
 });
+
+test('retireUnmatchedExtensions 为 true 但未传 extensions 数组时，保留同版已安装的独立扩展', async (t) => {
+  const fx = foundationFixture(t);
+  const version = '0.2.0';
+  const release = writeFoundationRelease(fx.root, { version });
+  assert.equal((await fx.run(release)).code, 0);
+  const ext = writeEgmExtension(fx, version);
+  fx.dump(foundationDumpWithEgm(foundationDump({ version }), version));
+  fx.useInstaller((input) => runInit({ ...input, extensions: [ext], retireUnmatchedExtensions: true }));
+  assert.equal((await fx.run(release)).code, 0);
+
+  fx.useInstaller((input) => runInit({ ...input, extensions: undefined, retireUnmatchedExtensions: true }));
+  const preserved = await fx.run(release);
+  assert.equal(preserved.code, 0, JSON.stringify(preserved.result));
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(manifest.dsh.profile.bundles.includes('@heluo/forge-plugin-egm'), true);
+  assert.equal(Object.hasOwn(manifest.dependencies ?? {}, '@heluo/forge-plugin-egm'), true);
+});

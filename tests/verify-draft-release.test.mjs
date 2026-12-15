@@ -481,4 +481,6 @@ test('upstream provenance comparison is symmetric, exact-keyed, and key-order in
   assert.equal(sameUpstreamProvenance({ ...expected, extra: true }, expected), false);
   assert.equal(sameUpstreamProvenance({ ...expected, commit: 'c'.repeat(40) }, expected), false);
   assert.equal(sameUpstreamProvenance({ ...expected, archiveSha256: undefined }, expected), false);
+  assert.equal(sameUpstreamProvenance({}, {}), false);
+  assert.equal(sameUpstreamProvenance({ repository: expected.repository }, { repository: expected.repository }), false);
 });

@@ -210,16 +210,25 @@ export function parseUpstreamTarGz(bytes) {
     }
 
     if (typeflag === 'g') {
+      if (bodyStart + padded(size) > tar.length) {
+        fail(EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `truncated tar entry: ${name}`);
+      }
       globalPax = { ...globalPax, ...readPaxRecords(tar.subarray(bodyStart, bodyStart + size)) };
       offset = bodyStart + padded(size);
       continue;
     }
     if (typeflag === 'x') {
+      if (bodyStart + padded(size) > tar.length) {
+        fail(EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `truncated tar entry: ${name}`);
+      }
       nextPax = { ...nextPax, ...readPaxRecords(tar.subarray(bodyStart, bodyStart + size)) };
       offset = bodyStart + padded(size);
       continue;
     }
     if (typeflag === 'L') {
+      if (bodyStart + padded(size) > tar.length) {
+        fail(EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `truncated tar entry: ${name}`);
+      }
       nextLongName = tar.subarray(bodyStart, bodyStart + size).toString('utf8').replace(/\0+$/u, '');
       offset = bodyStart + padded(size);
       continue;
@@ -275,7 +284,7 @@ export function parseUpstreamTarGz(bytes) {
     rawFiles.push({ path: repoPath, content });
     offset = bodyStart + padded(actualSize);
   }
-  if (offset + BLOCK_SIZE > tar.length && tar.subarray(offset).some((byte) => byte !== 0)) {
+  if (offset > tar.length || (offset + BLOCK_SIZE > tar.length && tar.subarray(offset).some((byte) => byte !== 0))) {
     fail(EGM_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, 'truncated tar header at the end of the archive');
   }
 
@@ -304,17 +313,16 @@ export async function downloadUpstreamArchive({
   }
   const base = codeloadBase.replace(/\/+$/u, '');
   const url = `${base}/${repository}/tar.gz/${commit}`;
-  const requestOptions = {
+  const baseRequestOptions = {
     headers: githubHeaders({ token, accept: 'application/octet-stream' }),
     redirect: 'follow',
     cache: 'no-store',
-    signal: AbortSignal.timeout(30_000),
   };
   let response;
   let lastFailure;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      response = await fetchImpl(url, requestOptions);
+      response = await fetchImpl(url, { ...baseRequestOptions, signal: AbortSignal.timeout(30_000) });
       if (response?.ok) break;
       lastFailure = `HTTP ${response?.status ?? 'UNKNOWN'}`;
       if (response?.status !== 429 && !(response?.status >= 500)) break;
