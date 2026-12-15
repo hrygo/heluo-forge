@@ -105,7 +105,7 @@ jobs:
             *) echo 'Invalid verification routing decisions.' >&2; exit 1 ;;
           esac
 
-  verification-gate:
+  require-verification-result:
     name: require selected documentation or test lane to pass (ubuntu-x64)
     needs: [classify-and-route, check-docs-and-repo, run-unit-tests-shard-1, run-static-and-tests-shard-2]
     # Report failure for unsuccessful prerequisites even when the other lane is skipped.

@@ -36,7 +36,7 @@ test('ordinary PRs and main pushes do not start the optional Mac workflow', () =
 
 test('the required Ubuntu summary fails closed unless exactly the chosen lane passes', { skip: process.platform === 'win32' }, () => {
   const jobs = jobsOf(workflow);
-  const verify = jobs.get('verification-gate');
+  const verify = jobs.get('require-verification-result');
   assert.equal(field(verify, 'name'), 'require selected documentation or test lane to pass (ubuntu-x64)');
   const fullLanes = ['run-unit-tests-shard-1', 'run-static-and-tests-shard-2'];
   assert.deepEqual(dependencies(verify).sort(), ['classify-and-route', 'check-docs-and-repo', ...fullLanes].sort());
@@ -511,4 +511,26 @@ test('check.yml omits pull_request.edited while sensitive-attestation.yml still 
   const sensitiveWorkflow = readFileSync(new URL('../.github/workflows/sensitive-attestation.yml', import.meta.url), 'utf8');
   const sensitiveEvents = sensitiveWorkflow.split('on:\n')[1].split('\npermissions:')[0];
   assert.match(sensitiveEvents, /types: \[[^\]]*\bedited\b[^\]]*\]/u);
+});
+
+test('all workflow jobs use unique explicit display names, verb-prefixed IDs, and valid needs references', () => {
+  const directory = new URL('../.github/workflows/', import.meta.url);
+  const files = readdirSync(directory).filter((name) => /\.ya?ml$/u.test(name)).sort();
+  const verbPrefix = /^(?:attach|auto-approve|build|check|classify|publish|rehearse|require|run|signal|sync|test|validate|verify)-/u;
+  const globalNames = new Map();
+  assert.ok(files.length > 0);
+  for (const file of files) {
+    const jobs = jobsOf(readFileSync(new URL(file, directory), 'utf8'));
+    assert.ok(jobs.size > 0, `${file} must declare at least one job`);
+    for (const [id, definition] of jobs) {
+      assert.match(id, verbPrefix, `${file}: job ID ${id} must follow verb-object naming`);
+      const displayName = field(definition, 'name');
+      assert.ok(displayName && displayName.length > 0, `${file}: job ${id} must declare a non-empty name`);
+      assert.equal(globalNames.has(displayName), false, `${file}:${id} duplicates display name already used by ${globalNames.get(displayName)}`);
+      globalNames.set(displayName, `${file}:${id}`);
+      for (const dependency of dependencies(definition)) {
+        assert.ok(jobs.has(dependency), `${file}: job ${id} depends on unknown job ${dependency}`);
+      }
+    }
+  }
 });

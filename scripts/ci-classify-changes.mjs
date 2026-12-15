@@ -449,7 +449,13 @@ export function formatRoutingSummary(result) {
   if (result.test_suite === 'docs') skipped.push('run-unit-tests-shard-1', 'run-static-and-tests-shard-2');
   else skipped.push('check-docs-and-repo');
   if (!result.run_platforms) {
-    skipped.push('verify-linux-x64-platform-and-bundle', 'verify-linux-arm64-platform-and-cli', 'require-windows-x64-results');
+    skipped.push(
+      'verify-linux-x64-platform-and-bundle',
+      'verify-linux-arm64-platform-and-cli',
+      'test-windows-x64-credentials',
+      'test-windows-x64-iam',
+      'require-windows-x64-results',
+    );
   } else {
     if (!result.run_dsh_host_probe) {
       skipped.push('DSH host probe');
