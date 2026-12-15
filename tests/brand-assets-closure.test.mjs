@@ -129,6 +129,7 @@ test('全仓扩展包图标闭环：所有声明 icon 的现役包均逐字节�
     '@heluo/forge-enterprise-bundle',
     '@heluo/forge-plugin-devops',
     '@heluo/forge-plugin-devops-workbench',
+    '@heluo/forge-plugin-egm',
     '@heluo/forge-plugin-experts',
     '@heluo/forge-plugin-gitee',
     '@heluo/forge-plugin-market',

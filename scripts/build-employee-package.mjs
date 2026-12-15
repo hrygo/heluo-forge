@@ -100,6 +100,7 @@ import {
   serializeCompanionManifest,
 } from './lib/companion-manifest.mjs';
 import { readDshVersion } from './lib/dsh-version.mjs';
+import { stageEgmUpstreamFromLocal } from './lib/egm-upstream.mjs';
 import {
   buildConfig,
   injectPatchConfig,
@@ -136,6 +137,8 @@ export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise-bundle';
 export const ENGINEERING_ENTRY = '@heluo/forge-engineering-bundle';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
 const COMMIT = /^[0-9a-f]{40}$/u;
+const SHA256_HEX = /^[0-9a-f]{64}$/u;
+const FETCH_EGM_UPSTREAM_SCRIPT = fileURLToPath(new URL('./fetch-egm-upstream.mjs', import.meta.url));
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -180,6 +183,8 @@ export function parseArguments(argv) {
     json: false,
     companionsFrom: undefined,
     companionsNpmRegistry: undefined,
+    egmUpstreamCommit: undefined,
+    egmUpstreamFrom: undefined,
   };
   const valued = new Map([
     ['--tag', 'tag'],
@@ -190,6 +195,8 @@ export function parseArguments(argv) {
     ['--license', 'license'],
     ['--companions-from', 'companionsFrom'],
     ['--companions-npm-registry', 'companionsNpmRegistry'],
+    ['--egm-upstream-commit', 'egmUpstreamCommit'],
+    ['--egm-upstream-from', 'egmUpstreamFrom'],
   ]);
   const FLAGS = {
     '--remove-config-json': 'removeConfigJson',
@@ -240,6 +247,9 @@ export function parseArguments(argv) {
     fail('BAD_ARGUMENT', '--remove-config-json goes with --config-json <file>');
   }
   validateCompanionSources({ companionsFrom: options.companionsFrom, companionsNpmRegistry: options.companionsNpmRegistry });
+  if (options.egmUpstreamCommit !== undefined && !COMMIT.test(options.egmUpstreamCommit)) {
+    fail('BAD_ARGUMENT', '--egm-upstream-commit must be a 40-hex commit SHA');
+  }
   return options;
 }
 
@@ -526,16 +536,56 @@ function desktopIamConfigFromConfig(config) {
   return null;
 }
 
+function defaultEgmUpstream({ destination, commit, fromPath }) {
+  if (fromPath !== undefined) {
+    try {
+      return stageEgmUpstreamFromLocal({ fromPath, commit, destination });
+    } catch (error) {
+      fail('EGM_UPSTREAM_FAILED', error?.message ?? String(error));
+    }
+  }
+  const args = [FETCH_EGM_UPSTREAM_SCRIPT, '--output', destination];
+  if (commit !== undefined) args.push('--commit', commit);
+  args.push('--json');
+  let stdout;
+  try {
+    stdout = execFileSync(process.execPath, args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    const detail = error?.stderr?.toString?.().trim() || error?.message || String(error);
+    fail('EGM_UPSTREAM_FAILED', `failed to fetch and validate upstream EGM snapshot: ${detail}`);
+  }
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    fail('EGM_UPSTREAM_FAILED', 'fetch-egm-upstream returned invalid JSON provenance');
+  }
+}
+
+function collectEgmUpstreamEntries(snapshotDir) {
+  return filesOf(snapshotDir).map((relPath) => ({
+    path: `upstream/${relPath}`,
+    mode: 0o644,
+    body: readFileSync(join(snapshotDir, relPath)),
+  }));
+}
+
 /**
  * Build one extension of the registry into `<role>-plugin/` and return its row of the employee
  * manifest. `role` names the package through the registry. The engineering suite is not built
  * here: its companions and its paired base version are the suite's own.
  */
-function buildDesktopExtension({ root, content, staging, version, role, packageName, networkZones }) {
+function buildDesktopExtension({
+  root, content, staging, version, role, packageName, networkZones,
+  egmUpstreamCommit, egmUpstreamFrom, egmUpstreamImpl,
+}) {
   const built = buildBundle({ root, entry: packageName, destination: join(staging, role), version, enterpriseBaseVersion: version });
   const directory = join(content, `${role}-plugin`);
   const file = join(directory, basename(built.tarball));
   mkdirSync(directory);
+  let upstream;
   if (role === 'xiaoyuan') {
     const entries = readBundleEntries(built.tarball, { withContent: true });
     // The row only says the plugin is on. Every value comes from the package's unified
@@ -548,6 +598,52 @@ function buildDesktopExtension({ root, content, staging, version, role, packageN
         : entry.content,
     }));
     writeFileSync(file, writeBundleTarball(files), { mode: 0o600 });
+  } else if (role === 'egm') {
+    const snapshotDir = join(staging, 'egm-upstream');
+    const stageEgm = egmUpstreamImpl ?? defaultEgmUpstream;
+    let provenance;
+    try {
+      provenance = stageEgm({
+        destination: snapshotDir,
+        commit: egmUpstreamCommit,
+        fromPath: egmUpstreamFrom,
+      });
+    } catch (error) {
+      if (error instanceof EmployeePackageError) throw error;
+      fail('EGM_UPSTREAM_FAILED', error?.message ?? String(error));
+    }
+    if (
+      typeof provenance?.repository !== 'string'
+      || typeof provenance?.ref !== 'string'
+      || !COMMIT.test(provenance?.commit ?? '')
+      || typeof provenance?.version !== 'string'
+      || provenance.version.trim() === ''
+      || !SHA256_HEX.test(provenance?.archiveSha256 ?? '')
+      || typeof provenance?.license !== 'string'
+    ) {
+      fail('EGM_UPSTREAM_FAILED', 'EGM upstream provenance metadata is incomplete');
+    }
+    const baseEntries = readBundleEntries(built.tarball, { withContent: true }).map((entry) => ({
+      path: entry.path,
+      mode: Number.parseInt(entry.mode, 8),
+      body: entry.content,
+    }));
+    const upstreamEntries = collectEgmUpstreamEntries(snapshotDir);
+    if (upstreamEntries.length === 0) {
+      fail('EGM_UPSTREAM_FAILED', 'EGM upstream snapshot produced no files');
+    }
+    writeFileSync(file, writeBundleTarball([...baseEntries, ...upstreamEntries]), { mode: 0o644 });
+    upstream = {
+      repository: provenance.repository,
+      ref: provenance.ref,
+      commit: provenance.commit,
+      version: provenance.version,
+      archiveSha256: provenance.archiveSha256,
+      license: provenance.license,
+    };
+    process.stderr.write(
+      `egm upstream: ${upstream.repository}@${upstream.ref} commit=${upstream.commit} version=${upstream.version} sha256=${upstream.archiveSha256}\n`,
+    );
   } else {
     copyFileSync(built.tarball, file);
   }
@@ -556,6 +652,7 @@ function buildDesktopExtension({ root, content, staging, version, role, packageN
   return {
     role, name: packageName, version, file: relative(content, file).split(sep).join('/'), sha256: sha256OfFile(file),
     ...(networkZones === undefined ? {} : { networkZones }),
+    ...(upstream === undefined ? {} : { upstream }),
   };
 }
 
@@ -806,7 +903,11 @@ export function buildEmployeePackage(input) {
   const buildDeliveryOf = input.buildDeliveryImpl ?? buildDelivery;
   const output = resolve(input.output);
   const archive = `${output}.zip`;
-  const { packageVersion, pluginVersion } = employeeVersionOf(input.tag, input.privateBuild ?? 1);
+  if (input.egmUpstreamCommit !== undefined && !COMMIT.test(input.egmUpstreamCommit)) {
+    fail('BAD_ARGUMENT', '--egm-upstream-commit must be a 40-hex commit SHA');
+  }
+  const privateBuild = input.privateBuild ?? 1;
+  const { packageVersion, pluginVersion } = employeeVersionOf(input.tag, privateBuild);
   // A document is the whole configuration. With one as the source, the build's own inputs come
   // from it alone: the caller's would be a second opinion on what the package ships.
   if ((input.configJson !== undefined || input.env !== undefined) && (input.license !== undefined || input.companionsNpmRegistry !== undefined)) {
@@ -923,7 +1024,16 @@ export function buildEmployeePackage(input) {
         continue;
       }
       packages.push(buildDesktopExtension({
-        root, content, staging, version: delivery.privateVersion, role, packageName: registeredExtension(role), networkZones,
+        root,
+        content,
+        staging,
+        version: delivery.privateVersion,
+        role,
+        packageName: registeredExtension(role),
+        networkZones,
+        egmUpstreamCommit: input.egmUpstreamCommit,
+        egmUpstreamFrom: input.egmUpstreamFrom,
+        egmUpstreamImpl: input.egmUpstreamImpl,
       }));
     }
 
@@ -962,6 +1072,7 @@ export function buildEmployeePackage(input) {
       schema: EMPLOYEE_PACKAGE_SCHEMA,
       tag: input.tag,
       version: packageVersion,
+      ...(privateBuild > 1 ? { privateBuild } : {}),
       source: { commit: release.commit, dirty: isDirty(root) },
       host: { dshVersion: hostVersion(root) },
       packages,
@@ -1018,6 +1129,7 @@ export function employeePackageSummary(result) {
   return {
     tag: result.tag,
     version: result.version,
+    ...(result.privateBuild === undefined ? {} : { privateBuild: result.privateBuild }),
     source: result.source,
     host: result.host,
     output: result.output,
@@ -1048,6 +1160,9 @@ function main() {
     companionsFrom: options.companionsFrom,
     companionsNpmRegistry: options.companionsNpmRegistry,
     previousIssuers: options.previousIssuers,
+    privateBuild: options.privateBuild,
+    egmUpstreamCommit: options.egmUpstreamCommit,
+    egmUpstreamFrom: options.egmUpstreamFrom,
     allowDirty: options.allowDirty,
   });
   if (result.companionsSkipped === true) {

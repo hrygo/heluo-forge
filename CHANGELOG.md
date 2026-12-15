@@ -48,6 +48,7 @@
 - `node scripts/env-contract.mjs` 新增 `template`（输出发布配置文档的骨架）、`validate`（保存前用构建的规则核对文档）与 `stage`（工作流的暂存步骤）三个子命令。
 - DOP 工作台随员工包交付：登记为桌面扩展 `devops-workbench`，发布配置文档的 `common.build.desktopExtensions` 列出它时，员工包作业构建它一次并随四个桌面安装包交付，两个网络都装，没有自己的配置键；地址取安装期判定的网络区域入口或工作台自己的连接配置。单独安装的方式不变（#993）。
 - `node scripts/env-contract.mjs` 新增 `schema` 子命令，输出发布配置文档形状的 JSON Schema 并入库为 `docs/contracts/release-config.schema.json`：每个可携带的键在它的路径上并带说明，必填的键在 `required` 里。管理员在文档里写 `$schema` 指向它的一份副本，编辑器即补全键名并标出写错的键；取值仍由 `validate` 核对（#966）。
+- 新增随包扩展 `@heluo/forge-plugin-egm`（`egm` 桌面扩展角色），随员工包交付完整 Elephant-Goldfish Model（9 个 `/egm*` 技能、`agents/`、`resources/`、`docs/` 与 DSH 适配手册）：构建期解析上游 `main` 最新 commit 并按不可变 commit 下载归档、经准入校验后写包并记录溯源元数据，同 tag 重跑复用首次记录的 commit，停用扩展即移除全部 9 个技能且不修改 `~/.dsh/skills`（#992）。
 
 ### Changed
 

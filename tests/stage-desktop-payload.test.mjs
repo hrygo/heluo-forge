@@ -452,7 +452,7 @@ test('每个桌面目标都原样暂存员工包携带的扩展，自己不构�
   // What the employee build wrote when the list named the extensions: a row each, with the
   // tarball the employee job built. The desktop job copies what the package carries and makes
   // no choice of its own.
-  const listed = ['skills-manager', 'experts', 'devops-workbench'];
+  const listed = ['skills-manager', 'experts', 'devops-workbench', 'egm'];
   for (const [target, name, plaintextSecret] of [
     ['mac-arm64', 'mac', false], ['win-x64', 'win', false], ['linux-x64', 'linux-legacy', true], ['linux-arm64', 'linux', false],
   ]) {

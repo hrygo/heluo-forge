@@ -44,8 +44,8 @@ name: release-bundle
 #     paths are `common.build.publicLicense` (the declared license of the
 #     build), `common.build.desktopExtensions` (the extensions the package
 #     carries besides the enterprise base: `engineering` adds the engineering
-#     suite, `xiaoyuan` the Xiaoyuan plugin, `skills-manager` and `experts`
-#     their plugins) and `common.build.companionNpmRegistry` (the internal
+#     suite, `xiaoyuan` the Xiaoyuan plugin, `skills-manager`, `experts`, and
+#     `egm` their plugins) and `common.build.companionNpmRegistry` (the internal
 #     registry the engineering suite's companion packages are packed from;
 #     empty means the build leaves the optional companions out instead of
 #     reaching for a public registry).
@@ -165,13 +165,26 @@ jobs:
           HELUO_RELEASE_CONFIG: ${{ secrets.HELUO_RELEASE_CONFIG }}
         run: |
           node scripts/env-contract.mjs stage --output "$RUNNER_TEMP/release-config.json"
+      - name: Resolve pinned EGM upstream commit for tag rerun
+        id: egm-pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIVATE_BUILD: ${{ inputs.private_build || '1' }}
+        run: |
+          commit=$(node scripts/fetch-egm-upstream.mjs \
+            --resolve-for-tag "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --private-build "$PRIVATE_BUILD")
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - name: Build the employee package
         id: build
         env:
           PRIVATE_BUILD: ${{ inputs.private_build || '1' }}
+          EGM_UPSTREAM_COMMIT: ${{ steps.egm-pin.outputs.commit }}
         run: |
           options=()
           if [[ -n "$PRIVATE_BUILD" ]]; then options+=(--corp "$PRIVATE_BUILD"); fi
+          if [[ -n "$EGM_UPSTREAM_COMMIT" ]]; then options+=(--egm-upstream-commit "$EGM_UPSTREAM_COMMIT"); fi
           node scripts/build-employee-package.mjs \
             --tag "$GITHUB_REF_NAME" \
             --config-json "$RUNNER_TEMP/release-config.json" \
