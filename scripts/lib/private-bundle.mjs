@@ -172,14 +172,15 @@ export function recordOf(entries) {
   return Object.fromEntries(entries.map(({ key, value }) => [key, value]));
 }
 
-function isHttpUrl(value, { allowInsecureHttp = false } = {}) {
+function isHttpUrl(value, { allowInsecureHttp = false, allowQueryOrHash = false } = {}) {
   let url;
   try {
     url = new URL(value);
   } catch {
     return false;
   }
-  if (url.username !== '' || url.password !== '' || url.hash !== '' || url.search !== '') return false;
+  if (url.username !== '' || url.password !== '') return false;
+  if (!allowQueryOrHash && (url.hash !== '' || url.search !== '')) return false;
   if (url.protocol === 'https:') return true;
   return url.protocol === 'http:' && allowInsecureHttp;
 }
@@ -364,12 +365,18 @@ export function buildConfig(source) {
   if (clientSecret !== undefined && mode !== 'confidential') {
     problems.push(`${secretKeys[0]} is only valid with ${IAM.authMode}=confidential`);
   }
-  for (const field of ['issuer', 'discoveryUrl', 'authorizationEndpoint', 'tokenEndpoint', 'jwksUri', 'revocationEndpoint', 'endSessionEndpoint', 'userInfoEndpoint', 'gatewayConsoleUrl']) {
+  for (const field of ['issuer', 'discoveryUrl', 'authorizationEndpoint', 'tokenEndpoint', 'jwksUri', 'revocationEndpoint', 'endSessionEndpoint', 'userInfoEndpoint']) {
     const value = iam[field];
     if (value === undefined) continue;
     // The declaration names the path: deriving it from the field spelled userInfoEndpoint wrong.
     const path = IAM[field];
     if (!isHttpUrl(value, { allowInsecureHttp })) problems.push(`${path} must be an https URL (or http with ${IAM.allowInsecureHttp}=true) without userinfo/query/hash`);
+  }
+  if (iam.gatewayConsoleUrl !== undefined && !isHttpUrl(iam.gatewayConsoleUrl, { allowInsecureHttp, allowQueryOrHash: true })) {
+    problems.push(`${IAM.gatewayConsoleUrl} must be an https URL (or http with ${IAM.allowInsecureHttp}=true) without userinfo`);
+  }
+  if (iam.gatewayCredentialGuideUrl !== undefined && !isHttpUrl(iam.gatewayCredentialGuideUrl, { allowInsecureHttp, allowQueryOrHash: true })) {
+    problems.push(`${IAM.gatewayCredentialGuideUrl} must be an https URL (or http with ${IAM.allowInsecureHttp}=true) without userinfo`);
   }
   if (iam.gatewayResource !== undefined && (typeof iam.gatewayResource !== 'string' || iam.gatewayResource.trim() === '')) problems.push(`${IAM.gatewayResource} must be a non-empty string`);
   if (iam.redirectPath !== undefined) {

@@ -108,12 +108,12 @@
 
 ### 2.2 键目录
 
-共 65 个发布配置键，其中 60 个是声明键、5 个带旧形态标记；54 个经发布配置文档传入。表中是键在文档里的路径，省略各行的共同前缀；本地演练的文件、读取方与报错用的也是它。
+共 66 个发布配置键，其中 61 个是声明键、5 个带旧形态标记；55 个经发布配置文档传入。表中是键在文档里的路径，省略各行的共同前缀；本地演练的文件、读取方与报错用的也是它。
 
 | 模块 | 路径 | 数量 | 类别 | 文档 | 落点 |
 |---|---|---|---|---|---|
 | IAM 登录 | `plugin.iam.` 加 `authMode`、`issuer`、`discoveryUrl`、`revocationEndpoint`、`clientId`、`scopes`、`callbackPort`、`callbackAddress`、`clientAuthMethod`、`clientSecretRef`、`secrets.clientSecret`、`allowInsecureHttp`、`managedModels.baseURL`、`defaultProvider` | 14 | 私有配置 13，密钥 1 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份；密钥走员工包的密钥清单 |
-| IAM 其余 | `plugin.iam.` 加 `authorizationEndpoint`、`tokenEndpoint`、`jwksUri`、`userInfoEndpoint`、`endSessionEndpoint`、`profileFields`、`redirectPath`、`postLogoutRedirectUri`、`gatewayResource`、`gatewayConsoleUrl`、`defaultModel`、`modelStreamIdleTimeoutMs`、`modelStreamMaxRetries` | 13 | 私有配置 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份 |
+| IAM 其余 | `plugin.iam.` 加 `authorizationEndpoint`、`tokenEndpoint`、`jwksUri`、`userInfoEndpoint`、`endSessionEndpoint`、`profileFields`、`redirectPath`、`postLogoutRedirectUri`、`gatewayResource`、`gatewayConsoleUrl`、`gatewayCredentialGuideUrl`、`defaultModel`、`modelStreamIdleTimeoutMs`、`modelStreamMaxRetries` | 14 | 私有配置 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份 |
 | 登录页显示名 | `common.desktop.iamDisplayName` | 1 | 私有配置 | 是 | 统一配置文件的 `config.desktop.presentation` |
 | IAM 密钥文件 | `plugin.iam.secrets.clientSecretFile` | 1 | 密钥 | 否 | 与 `plugin.iam.secrets.clientSecret` 相同；只能经本机文件给出，退役见 issue #901 |
 | 桌面更新 | `common.desktop.` 加 `feedUrl`、`channel`、`publicKey`、`allowInsecureHttp` | 4 | 私有配置 | 是 | 统一配置文件的 `config.desktop.update` |

@@ -1154,7 +1154,7 @@ test('the rebind state says how to replace the credential and links the console 
   assert.ok(link, 'the console must be one click away');
   assert.equal(link.props.href, declared.gatewayConsoleUrl);
   assert.equal(link.props.target, '_blank');
-  assert.equal(link.props.rel, 'noreferrer');
+  assert.equal(link.props.rel, 'noopener noreferrer');
   // The replacement is submitted on the same card.
   assert.equal(panel.findButton(rendered, '保存凭据').props.disabled, false);
 });

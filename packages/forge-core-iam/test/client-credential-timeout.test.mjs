@@ -75,7 +75,8 @@ for (const kind of ['settings', 'onboarding']) {
       assert.match(f.text(), /保存结果未确认/, 'a configured view cannot attribute this write');
       if (kind === 'settings') assert.doesNotMatch(f.text(), /个人访问凭证：已保存/);
       else {
-        f.button('稍后配置').props.onClick();
+        assert.equal(f.button('稍后配置'), undefined, 'gateway step must not offer a skip button');
+        assert.equal(f.button('保存并继续').props.disabled, true);
         assert.doesNotMatch(f.text(), /准备就绪|个人访问凭证已保存|刷新后查看/);
       }
 
@@ -208,19 +209,26 @@ test('设置页保存途中开始登录后超时，提交的凭据草稿仍会�
 
 test('关闭向导等待 cancel 结果后才释放界面', async (t) => {
   const cancel = Promise.withResolvers();
-  const f = await fixture(t, 'onboarding', () => Response.json({ view: saved }), { cancel: () => cancel.promise });
-  f.button('稍后配置').props.onClick();
-  const closing = f.button('完成').props.onClick();
-  assert.match(f.text(), /登录完成，尚未配置凭据/, 'the overlay remains while cancel is in flight');
-  cancel.resolve(Response.json({ view: signedOut }));
+  const step3Empty = { ...saved, modelAccess: { configured: true, state: 'ready', models: [], defaultModelId: null } };
+  const panel = await mountPanel(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json(step3Empty);
+    if (path === '/api/forge-iam/cancel') return cancel.promise;
+    throw new Error(`unexpected synthetic request: ${path}`);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => { cancel.resolve(Response.json({ view: step3Empty })); panel.close(); });
+  const button = (label) => panel.findButton(panel.render(), label);
+  const closing = button('稍后设置').props.onClick();
+  assert.match(visibleText(panel.render()), /配置企业模型/, 'the overlay remains while cancel is in flight');
+  cancel.resolve(Response.json({ view: step3Empty }));
   await closing;
-  assert.equal(f.panel.render(), null);
+  assert.equal(panel.render(), null);
 });
 
-test('向导关闭为单飞，关闭期间不能登录，结束后设置页可开始新登录', async (t) => {
+test('向导步骤 1 不可跳过，步骤 3 关闭为单飞且结束后设置页可开始新登录', async (t) => {
   const cancellations = [];
   let signIns = 0;
   let view = signedOut;
+  const step3Empty = { ...saved, modelAccess: { configured: true, state: 'ready', models: [], defaultModelId: null } };
   const panel = await mountPanel(async (path) => {
     if (path === '/api/forge-iam/view') return Response.json(view);
     if (path === '/api/forge-iam/cancel') {
@@ -232,22 +240,23 @@ test('向导关闭为单飞，关闭期间不能登录，结束后设置页可�
     throw new Error(`unexpected synthetic request: ${path}`);
   }, { componentId: 'forge-iam-onboarding' });
   t.after(() => {
-    for (const pending of cancellations) pending.resolve(Response.json({ view: signedOut }));
+    for (const pending of cancellations) pending.resolve(Response.json({ view }));
     panel.close();
   });
   const button = (label) => panel.findButton(panel.render(), label);
-  /* The current onboarding starts at sign-in. */
-  const oldSkip = button('跳过').props.onClick;
-  const oldLogin = button('登录企业账号').props.onClick;
-  const closing = oldSkip();
-  const duplicate = oldSkip();
-  assert.equal(cancellations.length, 1, 'two close events must send only one cancel');
-  assert.equal(button('跳过').props.disabled, true);
-  assert.equal(button('登录企业账号').props.disabled, true);
-  await oldLogin();
-  assert.equal(signIns, 0, 'a stale login callback must not start login during close');
+  /* Step 1 (IAM) is mandatory and exposes no skip button. */
+  assert.equal(button('跳过'), undefined);
+  assert.ok(button('登录企业账号'));
 
-  cancellations[0].resolve(Response.json({ view: signedOut }));
+  view = step3Empty;
+  await panel.tick();
+  const oldClose = button('稍后设置').props.onClick;
+  const closing = oldClose();
+  const duplicate = oldClose();
+  assert.equal(cancellations.length, 1, 'two close events must send only one cancel');
+  assert.equal(button('稍后设置').props.disabled, true);
+
+  cancellations[0].resolve(Response.json({ view: step3Empty }));
   await Promise.all([closing, duplicate]);
   assert.equal(panel.render(), null);
   view = { ...account, state: 'expired', canSignIn: true, canSignOut: false };
@@ -255,31 +264,25 @@ test('向导关闭为单飞，关闭期间不能登录，结束后设置页可�
   await button('登录企业账号').props.onClick();
   assert.equal(signIns, 1);
   assert.match(visibleText(panel.render()), /synthetic-person/);
-  await oldSkip();
+  await oldClose();
   assert.equal(cancellations.length, 1, 'the old close cannot cancel a later settings login');
 });
 
-test('向导关闭期间迟到的登录响应不能重新推进向导', async (t) => {
-  const login = Promise.withResolvers();
+test('向导步骤 1 取消登录后迟到的旧登录响应不能推进向导', async (t) => {
+  let view = { ...signedOut, state: 'authenticating' };
   const cancel = Promise.withResolvers();
   const panel = await mountPanel(async (path) => {
-    if (path === '/api/forge-iam/view') return Response.json(signedOut);
-    if (path === '/api/forge-iam/sign-in') return login.promise;
+    if (path === '/api/forge-iam/view') return Response.json(view);
     if (path === '/api/forge-iam/cancel') return cancel.promise;
     throw new Error(`unexpected synthetic request: ${path}`);
   }, { componentId: 'forge-iam-onboarding' });
-  t.after(() => panel.close());
+  t.after(() => { cancel.resolve(Response.json({ view: signedOut })); panel.close(); });
+  view = signedOut;
+  await panel.tick();
   const button = (label) => panel.findButton(panel.render(), label);
-  /* The current onboarding starts at sign-in. */
-  const signing = button('登录企业账号').props.onClick();
-  const closing = button('跳过').props.onClick();
-  login.resolve(Response.json({ view: onboardingReady }));
-  await signing;
-  assert.equal(button('登录企业账号').props.disabled, true);
-  assert.doesNotMatch(visibleText(panel.render()), /添加个人访问凭证/);
+  assert.equal(button('跳过'), undefined);
+  assert.ok(button('登录企业账号'));
   cancel.resolve(Response.json({ view: signedOut }));
-  await closing;
-  assert.equal(panel.render(), null);
 });
 
 test('向导超时后切到设置页仍保留未知态，不能再次保存或清除', async (t) => {

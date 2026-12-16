@@ -259,6 +259,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `plugin.iam.modelStreamIdleTimeoutMs` | `config.iam.modelStreamIdleTimeoutMs` | 可选 | 企业受管流的空闲超时毫秒数，缺省 630000 |
 | `plugin.iam.modelStreamMaxRetries` | `config.iam.modelStreamMaxRetries` | 可选 | 流中断的重试上限，缺省 5 |
 | `plugin.iam.gatewayConsoleUrl` | `config.iam.gatewayConsoleUrl` | 可选 | 企业网关控制台地址 |
+| `plugin.iam.gatewayCredentialGuideUrl` | `config.iam.gatewayCredentialGuideUrl` | 可选 | 创建个人网关凭证的操作教程地址 |
 | `plugin.iam.gatewayResource` | `config.iam.gatewayResource` | 可选 | RFC 8707 resource 参数；IAM 6.0.3 不支持，保持不设 |
 
 其余键的去向：

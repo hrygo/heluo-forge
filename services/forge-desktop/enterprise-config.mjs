@@ -176,6 +176,10 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         sensitivity: 'private', kind: 'url', required: false,
         description: '企业网关控制台地址，可选，供用户在客户端跳转查看或管理个人网关 Key',
       },
+      gatewayCredentialGuideUrl: {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '创建个人网关凭证的操作教程地址，可选，供用户在客户端查看获取 Key 的指引',
+      },
       gatewayResource: {
         sensitivity: 'private', kind: 'text', required: false,
         description: 'RFC 8707 resource 参数，可选，须为非空字符串；IAM 6.0.3 不支持，保持不设',

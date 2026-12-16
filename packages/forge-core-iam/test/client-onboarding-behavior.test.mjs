@@ -707,6 +707,9 @@ test('the first screen identifies the next activation step and withdraws the ban
   page.mount(banner);
   page.mount(launcher, { wide: true });
   await page.settled();
+  // Step 1 is mandatory even with a legacy skipped marker.
+  assert.match(text(page.render(tour)), /步骤 1 \/ 3/);
+  assert.equal(tourButton('跳过'), undefined);
   assert.equal(text(page.render(banner)), '尚未登录企业账号登录');
   assert.deepEqual(bannerButtons().map(text), ['登录']);
   assert.match(text(page.render(launcher)), /企业账号未登录/);
@@ -716,11 +719,9 @@ test('the first screen identifies the next activation step and withdraws the ban
   assert.equal(text(page.render(banner)), '尚未保存个人访问凭证。继续配置');
   assert.match(text(page.render(launcher)), /已登录 · 凭证待配置/);
   assert.deepEqual(bannerButtons().map(text), ['继续配置']);
-  await bannerButtons()[0].props.onClick();
   assert.match(text(page.render(tour)), /步骤 2 \/ 3/);
   assert.ok(tourButton('保存并继续'));
-  tourButton('稍后配置').props.onClick();
-  await tourButton('完成').props.onClick();
+  assert.equal(tourButton('稍后配置'), undefined);
 
   view = { ...configured, modelAccess: { ...available, defaultModelId: null } };
   await page.tick();
@@ -879,35 +880,16 @@ test('onboarding displays required credential feedback before any input', async 
   assert.equal(writes.length, 0);
 });
 
-for (const [gatewayState, notice] of [
-  ['unknown', /无法确认凭证是否已保存/],
-  ['owner-mismatch', /凭证属于其他账号/],
-  ['invalid', /凭证信息需要检查/],
-]) {
-  test(`skipping preserves an honest ${gatewayState} credential state`, async (t) => {
-    const { panel, button, writes } = await onboarding(t, {
+for (const gatewayState of ['unknown', 'owner-mismatch', 'invalid']) {
+  test(`mandatory step 2 stays on credential setup without skip for ${gatewayState} state`, async (t) => {
+    const { panel, writes } = await onboarding(t, {
       loginView: { ...ready, gatewayCredential: { state: gatewayState } },
     });
-    button('稍后配置').props.onClick();
-    const text = panel.text(panel.render());
-    assert.match(text, notice);
-    assert.doesNotMatch(text, /尚未保存|个人访问凭证已保存/);
+    assert.equal(panel.findButton(panel.render(), '稍后配置'), undefined);
+    assert.match(panel.text(panel.render()), /步骤 2 \/ 3/);
     assert.equal(writes.length, 0);
   });
 }
-
-test('skipping the credential explains the remaining step and where to return', async (t) => {
-  const { panel, button, writes } = await onboarding(t);
-  button('稍后配置').props.onClick();
-  const text = panel.text(panel.render());
-  assert.match(text, /登录完成，尚未配置凭据/);
-  assert.match(text, /模型暂不可用/);
-  assert.match(text, /个人访问凭证尚未保存/);
-  assert.match(text, /设置 → 企业账号/);
-  assert.equal(writes.length, 0);
-  await panel.tick();
-  assert.match(panel.text(panel.render()), /步骤 3 \/ 3/);
-});
 
 test('onboarding saves a credential without an optional device label', async (t) => {
   const { panel, button, writes } = await onboarding(t);
@@ -922,20 +904,19 @@ test('onboarding saves a credential without an optional device label', async (t)
   assert.doesNotMatch(panel.text(panel.render()), /uag-00000000000000000000000000000000/);
 });
 
-test('a pending credential save cannot be repeated or skipped', async (t) => {
+test('a pending credential save cannot be repeated and exposes no skip button', async (t) => {
   const pending = Promise.withResolvers();
   const { panel, button, writes } = await onboarding(t, { save: () => pending.promise });
   t.after(() => pending.resolve(Response.json({ view: ready })));
   const input = nodes(panel.render()).find((node) => node.props['aria-label'] === '个人访问凭证');
   input.props.onChange({ target: { value: 'uag-00000000000000000000000000000000' } });
   const originalSave = button('保存并继续');
-  const originalSkip = button('稍后配置');
+  assert.equal(panel.findButton(panel.render(), '稍后配置'), undefined);
   const saving = originalSave.props.onClick();
   const duplicate = originalSave.props.onClick();
-  originalSkip.props.onClick();
   assert.equal(writes.length, 1);
   assert.equal(button('正在保存…').props.disabled, true);
-  assert.equal(button('稍后配置').props.disabled, true);
+  assert.equal(panel.findButton(panel.render(), '稍后配置'), undefined);
   assert.match(panel.text(panel.render()), /启用 AI 服务/);
   pending.resolve(Response.json({ view: { ...ready, gatewayCredential: { state: 'configured' } } }));
   await Promise.all([saving, duplicate]);
@@ -1131,7 +1112,7 @@ test('an address policy change discards the credential and allows a new manual a
   }]);
 });
 
-test('SignedOutBanner「继续配置」reopens Onboarding cleanly at step 2 after dismissal', async (t) => {
+test('SignedOutBanner「继续配置」keeps Onboarding focused cleanly at mandatory step 2', async (t) => {
   const { mountPage } = await import('./support/client-page.mjs');
   const halfDone = {
     state: 'ready',
@@ -1151,23 +1132,19 @@ test('SignedOutBanner「继续配置」reopens Onboarding cleanly at step 2 afte
   const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
   const findBtn = (id, label) => nodes(page.render(id)).find((node) => node.type === 'button' && text(node) === label);
 
-  // Dismiss onboarding via 稍后配置 -> 完成 (records skipped marker and closes).
-  findBtn('forge-iam-onboarding', '稍后配置').props.onClick();
-  await findBtn('forge-iam-onboarding', '完成').props.onClick();
-  assert.equal(page.render('forge-iam-onboarding'), null);
-
-  // Reopen from SignedOutBanner 「继续配置」.
+  // Step 2 is mandatory and cannot be skipped.
+  assert.equal(findBtn('forge-iam-onboarding', '稍后配置'), undefined);
   const resumeBtn = findBtn('forge-iam-banner', '继续配置');
   assert.ok(resumeBtn, 'SignedOutBanner should expose 继续配置 recall button');
   resumeBtn.props.onClick();
   const reopened = page.render('forge-iam-onboarding');
-  assert.ok(reopened, 'Onboarding should reopen');
+  assert.ok(reopened, 'Onboarding should remain open at step 2');
   assert.match(text(reopened), /步骤 2 \/ 3/);
   assert.match(text(reopened), /启用 AI 服务/);
   assert.equal(findBtn('forge-iam-onboarding', '保存并继续').props.disabled, false);
 });
 
-test('a credential that must be replaced is reachable from the banner and explained in the tour (issue #910)', async (t) => {
+test('a credential that must be replaced auto-opens mandatory step 2 with console link and banner (issue #910)', async (t) => {
   const { mountPage } = await import('./support/client-page.mjs');
   const consoleUrl = 'https://uag.corp.example/console';
   const replaced = { ...configured, gatewayConsoleUrl: consoleUrl, modelAccess: available };
@@ -1195,28 +1172,23 @@ test('a credential that must be replaced is reachable from the banner and explai
   const banner = 'forge-iam-banner';
   const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
   const button = (id, label) => nodes(page.render(id)).find((node) => node.type === 'button' && text(node) === label);
-  // An upgraded installation finished its tour long ago.
+  // Even with a legacy done marker, rebind-required is mandatory and opens step 2 automatically.
   page.storage.set(markerKey, 'done');
   page.mount(tour);
   page.mount(banner);
   await page.settled();
 
-  // The tour does not interrupt on its own; the banner names the state.
-  assert.equal(page.render(tour), null);
   assert.match(text(page.render(banner)), /个人访问凭证需要重新录入/u);
   assert.doesNotMatch(text(page.render(banner)), /网关已变更/u);
-
-  // The tour reads the current view before it opens, so the recall settles.
-  await button(banner, '继续配置').props.onClick();
-  await page.settled();
   assert.match(text(page.render(tour)), /步骤 2 \/ 3/);
+  assert.equal(button(tour, '稍后配置'), undefined);
   // Why the stored value cannot simply be entered again, and where to get one.
   assert.match(text(page.render(tour)), /签发方已变更/u);
   assert.match(text(page.render(tour)), /重新创建个人访问凭证/u);
   const link = nodes(page.render(tour)).find((node) => node.type === 'a' && text(node) === '前往企业 AI 网关创建凭证 ↗');
   assert.ok(link, 'the console must be reachable from the tour');
   assert.equal(link.props.href, consoleUrl);
-  assert.equal(link.props.rel, 'noreferrer');
+  assert.equal(link.props.rel, 'noopener noreferrer');
 
   // The recreated credential is saved for the configured address, and the tour
   // continues with the preferred model this person already has.
@@ -1531,13 +1503,11 @@ test('reopening Onboarding resets stale baseURL draft to updated host preset', a
   const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
   const findBtn = (id, label) => nodes(page.render(id)).find((node) => node.type === 'button' && text(node) === label);
 
-  // Edit baseURL draft, then dismiss onboarding.
+  // Edit baseURL draft while on mandatory step 2.
   const urlInput = nodes(page.render('forge-iam-onboarding')).find((n) => n.props?.['aria-label'] === '网关地址');
   urlInput.props.onChange({ target: { value: 'https://stale-draft.corp.example/v1' } });
-  findBtn('forge-iam-onboarding', '稍后配置').props.onClick();
-  await findBtn('forge-iam-onboarding', '完成').props.onClick();
 
-  // Host updates preset URL before user resumes from SignedOutBanner.
+  // Host updates preset URL and user triggers SignedOutBanner recall.
   currentView = {
     ...currentView,
     gatewayCredential: { state: 'unconfigured', baseURL: 'https://new-gw.corp.example/v1' },
@@ -1604,4 +1574,365 @@ test('step 3 does not mark done when models failed/unset and allows selecting fi
   // Once host confirms defaultModelId, primary becomes '开始使用小原 Work' and writes 'done'.
   await panel.findButton(panel.render(), '开始使用小原 Work').props.onClick();
   assert.equal(panel.storage.get('forge-iam.onboarding.v1'), 'done');
+});
+
+test('mandatory steps 1 and 2 cannot be skipped or dismissed with Escape, while step 3 allows Escape', async (t) => {
+  const { mountPage } = await import('./support/client-page.mjs');
+  let view = signedOut;
+  const page = await mountPage(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    if (path === '/api/forge-iam/cancel') return Response.json({ view });
+    throw new Error(`unexpected request: ${path}`);
+  }, { trackEffectDeps: true });
+  t.after(() => page.close());
+  const tour = 'forge-iam-onboarding';
+  const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
+  const findBtn = (label) => nodes(page.render(tour)).find((node) => node.type === 'button' && text(node) === label);
+  page.storage.set(markerKey, 'done');
+  page.mount(tour);
+  await page.settled();
+
+  // Step 1 opens despite legacy done marker and blocks Escape.
+  assert.match(text(page.render(tour)), /步骤 1 \/ 3/);
+  assert.equal(findBtn('跳过'), undefined);
+  page.keyDown({ key: 'Escape' });
+  await page.settled();
+  assert.ok(page.render(tour), 'Escape must not dismiss mandatory step 1');
+
+  // Step 2 opens without skip button and blocks Escape.
+  view = ready;
+  await page.tick();
+  page.render(tour);
+  assert.match(text(page.render(tour)), /步骤 2 \/ 3/);
+  assert.equal(findBtn('稍后配置'), undefined);
+  page.keyDown({ key: 'Escape' });
+  await page.settled();
+  assert.ok(page.render(tour), 'Escape must not dismiss mandatory step 2');
+
+  // Step 3 can still be dismissed via Escape.
+  view = { ...configured, modelAccess: { state: 'ready', models: [] } };
+  await page.tick();
+  page.render(tour);
+  assert.match(text(page.render(tour)), /步骤 3 \/ 3/);
+  page.keyDown({ key: 'Escape' });
+  await page.settled();
+  assert.equal(page.render(tour), null);
+});
+
+test('step 2 shows prominent gateway console link card when configured and fallback text when absent', async (t) => {
+  const consoleUrl = 'https://uag.corp.example/console?tab=keys#/tokens';
+  const withUrl = await mountPanel(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json({ ...ready, gatewayConsoleUrl: consoleUrl });
+    throw new Error(`unexpected request: ${path}`);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => withUrl.close());
+  const treeWithUrl = withUrl.render();
+  const card = nodes(treeWithUrl).find((node) => node.props?.className === 'fiam-onboarding-console-card');
+  assert.ok(card, 'console card should render when gatewayConsoleUrl is set');
+  const link = nodes(card).find((node) => node.type === 'a');
+  assert.ok(link);
+  assert.equal(link.props.href, consoleUrl);
+  assert.equal(link.props.target, '_blank');
+  assert.equal(link.props.rel, 'noopener noreferrer');
+  assert.match(withUrl.text(link), /前往企业 AI 网关创建凭证/);
+
+  const withoutUrl = await mountPanel(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json({ ...ready, gatewayConsoleUrl: null });
+    throw new Error(`unexpected request: ${path}`);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => withoutUrl.close());
+  const treeWithoutUrl = withoutUrl.render();
+  assert.equal(nodes(treeWithoutUrl).find((node) => node.type === 'a'), undefined);
+  assert.match(withoutUrl.text(treeWithoutUrl), /请前往企业 AI 网关控制台创建个人访问凭证/);
+});
+
+test('step 3 automatically selects the first enabled streamable model so the user is immediately ready', async (t) => {
+  const { mountPage } = await import('./support/client-page.mjs');
+  const modelPuts = [];
+  let view = {
+    ...configured,
+    modelAccess: {
+      state: 'ready',
+      configured: true,
+      defaultModelId: null,
+      models: [
+        { id: 'alpha-nostream', name: 'No Stream', streaming: false, enabled: true },
+        { id: 'beta-disabled', name: 'Beta Disabled', streaming: true, enabled: false },
+        { id: 'gamma-enabled', name: 'Gamma Enabled', streaming: true, enabled: true },
+      ],
+    },
+  };
+  const page = await mountPage(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    const attempt = modelAttempt(path, init);
+    if (attempt) return attempt;
+    if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
+      const body = JSON.parse(init.body);
+      modelPuts.push(body);
+      view = {
+        ...view,
+        modelAccess: {
+          ...view.modelAccess,
+          defaultModelId: body.defaultModelId,
+          models: view.modelAccess.models.map((m) => ({ ...m, isDefault: m.id === body.defaultModelId })),
+        },
+      };
+      return Response.json({ persisted: true, view });
+    }
+    throw new Error(`unexpected request: ${path}`);
+  }, { trackEffectDeps: true });
+  t.after(() => page.close());
+  const tour = 'forge-iam-onboarding';
+  const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
+  const findBtn = (label) => nodes(page.render(tour)).find((node) => node.type === 'button' && text(node) === label);
+  page.mount(tour);
+  await page.settled();
+  page.render(tour);
+  await page.settled();
+
+  assert.deepEqual(modelPuts, [{ defaultModelId: 'gamma-enabled', attemptId: attemptIdFor('gamma-enabled') }]);
+  assert.ok(findBtn('开始使用小原 Work'), 'primary button should be ready immediately after auto-selection');
+  const gammaCard = nodes(page.render(tour)).find((node) => node.props?.role === 'radio' && text(node).includes('Gamma Enabled'));
+  assert.equal(gammaCard.props['aria-checked'], true);
+});
+
+test('auto-start opens mandatory steps on expiredUnrenewable, error, owner-mismatch and invalid states', async (t) => {
+  const cases = [
+    [{ state: 'expired', renewal: 'unavailable', canSignIn: true }, /步骤 1 \/ 3/],
+    [{ state: 'error', error: 'IAM_ATTEMPT_EXPIRED', canSignIn: true }, /步骤 1 \/ 3/],
+    [{ ...ready, gatewayCredential: { state: 'owner-mismatch', matchesAccount: false } }, /步骤 2 \/ 3/],
+    [{ ...ready, gatewayCredential: { state: 'invalid', matchesAccount: true } }, /步骤 2 \/ 3/],
+  ];
+  for (const [initialView, expectedStep] of cases) {
+    const panel = await mountPanel(async (path) => {
+      if (path === '/api/forge-iam/view') return Response.json(initialView);
+      throw new Error(`unexpected request: ${path}`);
+    }, { componentId: 'forge-iam-onboarding', storage: { [markerKey]: 'done' } });
+    t.after(() => panel.close());
+    assert.match(panel.text(panel.render()), expectedStep);
+  }
+});
+
+test('runtime rebind-required automatically reopens a previously closed onboarding dialog at step 2', async (t) => {
+  const { mountPage } = await import('./support/client-page.mjs');
+  let view = { ...configured, modelAccess: available };
+  const page = await mountPage(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    throw new Error(`unexpected request: ${path}`);
+  });
+  t.after(() => page.close());
+  const tour = 'forge-iam-onboarding';
+  const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
+  page.storage.set(markerKey, 'done');
+  page.mount(tour);
+  await page.settled();
+  assert.equal(page.render(tour), null);
+
+  view = {
+    ...configured,
+    gatewayConsoleUrl: 'https://uag.corp.example/console',
+    gatewayCredential: {
+      state: 'rebind-required', rebindReason: 'issuer-changed', matchesAccount: true,
+      baseURL: configured.gatewayCredential.baseURL, addressAuthoritative: true,
+    },
+  };
+  await page.tick();
+  assert.ok(page.render(tour), 'onboarding should auto-reopen when rebind-required occurs at runtime');
+  assert.match(text(page.render(tour)), /步骤 2 \/ 3/);
+  assert.match(text(page.render(tour)), /前往企业 AI 网关创建凭证/);
+});
+
+test('step 1 disables primary button with waiting label while authenticating and allows cancel', async (t) => {
+  const panel = await mountPanel(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json(signedOut);
+    if (path === '/api/forge-iam/sign-in') {
+      return Response.json({
+        view: { state: 'authenticating', canSignIn: false },
+        authorizationUrl: 'https://idp.corp.example/authorize?state=auth1',
+      });
+    }
+    if (path === '/api/forge-iam/cancel') return Response.json({ view: signedOut });
+    throw new Error(`unexpected request: ${path}`);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => panel.close());
+
+  await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  const waitingBtn = panel.findButton(panel.render(), '等待登录完成…');
+  assert.ok(waitingBtn, 'primary button should switch to waiting label during authentication');
+  assert.equal(waitingBtn.props.disabled, true);
+  const cancelBtn = panel.findButton(panel.render(), '取消本次登录');
+  assert.ok(cancelBtn);
+  await cancelBtn.props.onClick();
+  assert.ok(panel.findButton(panel.render(), '登录企业账号'));
+});
+
+test('step 2 fallback callout copies troubleshooting summary when gatewayConsoleUrl is absent', async (t) => {
+  const copied = [];
+  const panel = await mountPanel(async (path) => {
+    if (path === '/api/forge-iam/view') {
+      return Response.json({
+        ...ready,
+        gatewayConsoleUrl: null,
+        gatewayCredential: { state: 'unconfigured', baseURL: 'https://gw.corp.example/v1' },
+      });
+    }
+    throw new Error(`unexpected request: ${path}`);
+  }, {
+    componentId: 'forge-iam-onboarding',
+    navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } },
+  });
+  t.after(() => panel.close());
+
+  const copyBtn = panel.findButton(panel.render(), '复制排查信息');
+  assert.ok(copyBtn);
+  await copyBtn.props.onClick();
+  assert.equal(copied.length, 1);
+  assert.match(copied[0], /企业账号：synthetic-person/);
+  assert.match(copied[0], /网关地址：https:\/\/gw\.corp\.example\/v1/);
+  assert.match(copied[0], /凭证状态：unconfigured/);
+  assert.ok(panel.findButton(panel.render(), '已复制排查信息'));
+});
+
+test('step 3 distinguishes auto-selection spinner copy from manual model switch copy', async (t) => {
+  const pendingPut = Promise.withResolvers();
+  const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
+  const initial = { ...available, models: [model, beta] };
+  const { panel, button, card } = await mountModelStep(t, initial, {
+    fetch: (path, init) => {
+      if (path === '/api/forge-iam/models' && init?.method === 'PUT') return pendingPut.promise;
+    },
+  });
+  t.after(() => pendingPut.resolve(Response.json({ persisted: true, view: { ...configured, modelAccess: initial } })));
+  await button('登录企业账号').props.onClick();
+  const switching = card('Beta').props.onClick();
+  assert.match(panel.text(panel.render()), /正在保存首选企业模型…/);
+  assert.doesNotMatch(panel.text(panel.render()), /正在为你自动配置首选企业模型…/);
+  pendingPut.resolve(Response.json({ persisted: true, view: { ...configured, modelAccess: { ...initial, defaultModelId: beta.id } } }));
+  await switching;
+});
+
+test('step 3 returns to step 1 when session transitions to failed state', async (t) => {
+  let view = { ...configured, modelAccess: { ...available, defaultModelId: null } };
+  const panel = await mountPanel(async (path) => {
+    assert.equal(path, '/api/forge-iam/view');
+    return Response.json(view);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => panel.close());
+  assert.match(panel.text(panel.render()), /步骤 3 \/ 3/);
+
+  view = { state: 'error', error: 'IAM_SESSION_EXPIRED', canSignIn: true };
+  await panel.tick();
+  assert.match(panel.text(panel.render()), /步骤 1 \/ 3/);
+  assert.ok(panel.findButton(panel.render(), '登录企业账号'));
+});
+
+test('cancelLogin is single-flight and preserves current view when cancel response omits view', async (t) => {
+  const pendingCancel = Promise.withResolvers();
+  let cancelCalls = 0;
+  const panel = await mountPanel(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json(signedOut);
+    if (path === '/api/forge-iam/sign-in') {
+      return Response.json({
+        view: { state: 'authenticating', canSignIn: false },
+        authorizationUrl: 'https://idp.corp.example/authorize?state=auth2',
+      });
+    }
+    if (path === '/api/forge-iam/cancel') {
+      cancelCalls++;
+      return pendingCancel.promise;
+    }
+    throw new Error(`unexpected request: ${path}`);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => { pendingCancel.resolve(Response.json({})); panel.close(); });
+
+  await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  const cancelBtn = panel.findButton(panel.render(), '取消本次登录');
+  const first = cancelBtn.props.onClick();
+  const second = cancelBtn.props.onClick();
+  assert.equal(cancelCalls, 1, 'concurrent cancel clicks must be single-flight');
+  const cancelingBtn = panel.findButton(panel.render(), '正在取消…');
+  assert.ok(cancelingBtn);
+  assert.equal(cancelingBtn.props.disabled, true);
+
+  // Cancel returns 200 without a view payload: state.view must not be clobbered to null.
+  pendingCancel.resolve(Response.json({ ok: true }));
+  await Promise.all([first, second]);
+  assert.ok(panel.render(), 'dialog must remain intact without clobbering view to null');
+  assert.ok(panel.findButton(panel.render(), '等待登录完成…'));
+});
+
+
+
+test('step 2 adapts UI to show optional gatewayConsoleUrl and gatewayCredentialGuideUrl independently', async (t) => {
+  const readyBase = {
+    state: 'ready', configured: true, signedIn: true, canSignIn: false, canSignOut: true,
+    principal: 'alice', exclusive: 'ok', missing: [], error: null,
+    gatewayCredential: { state: 'unconfigured', addressAuthoritative: true, baseURL: 'https://gw.corp.example/v1' },
+    modelAccess: { state: 'unconfigured', configured: false, baseURL: 'https://gw.corp.example/v1', models: [], modelOptions: {} },
+  };
+  const consoleUrl = 'https://uag.corp.example/console?tab=keys';
+  const guideUrl = 'https://docs.corp.example/gateway-guide#step-1';
+
+  // Case 1: Both configured -> renders both links inside console card, no troubleshoot button.
+  {
+    const panel = await mountPanel(async (path) => {
+      if (path === '/api/forge-iam/view') return Response.json({ ...readyBase, gatewayConsoleUrl: consoleUrl, gatewayCredentialGuideUrl: guideUrl });
+      throw new Error(`unexpected request: ${path}`);
+    }, { componentId: 'forge-iam-onboarding' });
+    const tree = panel.render();
+    assert.ok(nodes(tree).find((n) => n.props?.className === 'fiam-onboarding-console-card fiam-onboarding-console-card-stacked'));
+    assert.ok(nodes(tree).find((n) => n.props?.className === 'fiam-onboarding-console-actions-dual'));
+    const links = nodes(tree).filter((node) => node.type === 'a');
+    const consoleLink = links.find((l) => panel.text(l).includes('前往企业 AI 网关创建凭证'));
+    const guideLink = links.find((l) => panel.text(l).includes('查看创建凭证教程'));
+    assert.equal(consoleLink?.props?.href, consoleUrl);
+    assert.equal(consoleLink?.props?.className, 'fiam-onboarding-console-link');
+    assert.equal(guideLink?.props?.href, guideUrl);
+    assert.equal(guideLink?.props?.className, 'fiam-onboarding-guide-link');
+    assert.equal(panel.findButton(tree, '复制排查信息'), undefined);
+    panel.close();
+  }
+
+  // Case 2: Only guideUrl configured -> renders guide link + troubleshoot button, no console link.
+  {
+    const panel = await mountPanel(async (path) => {
+      if (path === '/api/forge-iam/view') return Response.json({ ...readyBase, gatewayConsoleUrl: null, gatewayCredentialGuideUrl: guideUrl });
+      throw new Error(`unexpected request: ${path}`);
+    }, { componentId: 'forge-iam-onboarding' });
+    const tree = panel.render();
+    assert.ok(nodes(tree).find((n) => n.props?.className === 'fiam-onboarding-console-actions-dual'));
+    const links = nodes(tree).filter((node) => node.type === 'a');
+    assert.equal(links.find((l) => panel.text(l).includes('前往企业 AI 网关创建凭证')), undefined);
+    const guideLink = links.find((l) => panel.text(l).includes('查看创建凭证教程'));
+    assert.equal(guideLink?.props?.href, guideUrl);
+    assert.equal(guideLink?.props?.className, 'fiam-onboarding-console-link');
+    assert.ok(panel.findButton(tree, '复制排查信息'));
+    panel.close();
+  }
+
+  // Case 3: rebindRequired uses contextual title instead of first-time prompt.
+  {
+    const panel = await mountPanel(async (path) => {
+      if (path === '/api/forge-iam/view') {
+        return Response.json({
+          ...readyBase,
+          gatewayConsoleUrl: consoleUrl,
+          gatewayCredentialGuideUrl: guideUrl,
+          gatewayCredential: {
+            state: 'rebind-required',
+            reason: 'issuer-changed',
+            addressAuthoritative: true,
+            baseURL: 'https://gw.corp.example/v1',
+          },
+        });
+      }
+      throw new Error(`unexpected request: ${path}`);
+    }, { componentId: 'forge-iam-onboarding' });
+    const tree = panel.render();
+    const card = nodes(tree).find((n) => n.props?.className?.includes('fiam-onboarding-console-card'));
+    assert.ok(card);
+    assert.match(panel.text(card), /需要重新创建个人访问凭证/);
+    assert.doesNotMatch(panel.text(card), /还没有个人访问凭证？/);
+    panel.close();
+  }
 });
