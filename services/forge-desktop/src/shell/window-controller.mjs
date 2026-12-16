@@ -1133,6 +1133,7 @@ export function createWindowController({ electron, options, context, log, now, r
   function workspacePageLoaded() {
     context.ui.workspaceLoaded = true;
     context.ui.recoveryUrl = null;
+    bridge.contextActionReady?.();
   }
 
   /** The workspace service is being recovered after sleep: the page is no longer live. */

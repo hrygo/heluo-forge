@@ -124,6 +124,8 @@
 | `src/renderer-health.mjs` | 渲染进程结束的滑动窗口与自动重载退避、无响应宽限、熔断判定；时钟与定时器注入 | 结束原因的分类（由 Electron 给出）；页面与服务的操作（由装配层执行） |
 | `src/window-chrome.mjs` | 窗口外观的判定：哪些平台隐藏系统标题栏、原生窗口控制按钮的位置与配色、内容尺寸、注入内容页的拖拽与避让样式、系统外观 | 窗口操作本身（由装配层执行） |
 | `src/window-state.mjs` | 主窗口上次正常态几何的记录：schema 1 校验、多显示器可见性与按最大交集选屏的初始几何解析、热拔可见性判定、原子读写与受控错误码 | 窗口事件接线与持久化时机（由 `window-controller.mjs` 执行）；认证窗口尺寸（`iam-window-size.mjs`） |
+| `src/context-action.mjs` | 系统右键菜单动作参数的纯解析与归一化：`--heluo-action file\|folder <绝对路径...>` 的形状、数量、长度与字符校验，`folder` 只接受单路径，以及待执行动作去重比较 | 入队、执行与日志 |
+| `src/desktop-integration.mjs` | 当前用户级系统菜单登记：按平台生成并幂等写入 Windows 用户注册表项、macOS `~/Library/Services` Quick Action、麒麟与 UOS 文件管理器菜单文件，执行登记/刷新命令并维护指纹标记 | 应用目录权限提升、卸载清理（Windows 由 NSIS 卸载宏删除注册表键） |
 | `src/log.mjs` | 壳的事件日志：按天一个文件、限期保留、单日体积上限与轮转、一行一条可带什么（地址去查询串与片段、`token=` 去值、名字像密钥的字段只留名字）、无人接住的异常的捕获 | 决定记哪些事件（装配层）；失败与输出尾部的完整记载（`diagnostic.mjs`） |
 | `src/updater.mjs` | 内网应用升级的状态机、更新源 URL 校验（默认 `https://`；包内配置 `allowInsecureHttp: true` 时另接受 `http://`，只认布尔 `true`）、清单解析（`latest*.yml`；`latest-linux.json` 按本机架构选取条目，缺本机架构的条目即判清单无效，不回落到另一种架构）与可选的 Ed25519 清单验签、块级差分（`.blockmap`）的区间合并、并发取块与回退整包判定、整包下载的断点续传判定（`.part`）、节流的下载进度报告与取消、SHA-512 校验判定，以及清单可选字段 `releaseNotes` 的纯文本整理 | 网络请求与文件落盘（由注入执行器执行）、直接触发进程退出 |
 | `src/update-notice-state.mjs` | 更新提示、延后时间与安装目标的本地记录，核对运行版本与已知安装进程状态 | 更新策略、制品校验与操作执行 |
@@ -132,6 +134,7 @@
 | `src/shell/asset-verifier.mjs` | 一次启动的员工包校验：按清单摘要识别当前包，单飞复用同一次异步校验，缓存其可选展示与传输策略设置；重置或强制刷新时丢弃已有答案 | 完整性判定（`first-run.mjs`）；安装与首启 |
 | `src/shell/context.mjs` | 壳的状态容器：按唯一写入者分组的初始值 | 任何判定；状态的改写（各控制器只写自己的一组） |
 | `src/shell/lifecycle-controller.mjs` | 退出与致命失败：`quit`（先等首启安装、没人读的 profile 核对与命令行修复，中止并有界等待后台工具链对账，最后停 `heluo-desktop` 的本机服务）、`report`、更新交接后的退出；`quitting` 的唯一写入者 | 状态页内的失败呈现、更新策略 |
+| `src/shell/context-action-controller.mjs` | 系统菜单动作队列：受理冷启动、`second-instance` 解析出的动作，按路径去重入队；工作区页面加载并就绪后经 `webContents.executeJavaScript` 调用页面 `window.__heluoDesktopAction` 有界重试投递，超时丢弃并记日志，不记路径 | 动作的工作区匹配、弹窗与草稿写入（由页面客户端插件执行） |
 | `src/shell/first-run-controller.mjs` | 首启与停住后的恢复：员工包校验与安装（在安装器源码与内置副本逐字节一致时传入 `runtimePatch` 并复用其通过门禁的核验结果）、首启标记、命令行工具及研发工具链的后台对账/修复、重试首启、重试工作台与重置桌面配置 | 安装细节（委托安装器）；工作台进程 |
 | `src/shell/workspace-controller.mjs` | 工作台的启动与停止：profile 核对（每次启动一份，与更新答案并行，或复用随包同源安装器带 `runtimePatch` 产出的通过结果）、运行时的创建、停止与有界等待、启动失败后的原地重试、首个工作台页面的加载，以及渲染进程结束后在存活服务上重载页面或重启已退出的服务 | 更新策略、首启 |
 | `src/shell/window-controller.mjs` | 主窗口与内容视图：开窗、状态页与失败呈现、自愈信号的受理、导航、外链与权限处理器、尺寸与全屏跟随、焦点、更新浮层的快捷键入口，以及渲染进程结束与无响应的处置 | 更新策略；凭据 |
@@ -141,6 +144,8 @@
 | `src/shell/startup-timing.mjs` | 一次启动的分步耗时，`startup.timing` 只报一次 | 决定记哪些事件 |
 | `src/shell/messages.mjs` | 产品名与各失败码的指引文案 | 选哪条指引、在哪里显示 |
 | `src/main.mjs` | 程序入口：引入真实的 `electron` 并调用装配 | 一切判断 |
+
+**系统文件管理器右键菜单**：打包模式下，壳在启动时调用 `desktop-integration.mjs` 检查并幂等登记当前用户的右键菜单项：Windows 写 `HKCU\Software\Classes\*\shell\HeluoWorkContextAction` 与 `Directory\shell\HeluoWorkContextAction`，macOS 在 `~/Library/Services/` 生成免签名的文件与文件夹 Quick Action 并执行 `pbs -update`，Linux 按桌面环境写麒麟 `~/.local/share/file-manager/actions/` 或 UOS `~/.local/share/deepin/dde-file-manager/oem-menuextensions/` 菜单文件；命令失败记日志且不写指纹标记，下次启动重试。菜单点击调起 `<exec> --heluo-action file|folder <path...>`：冷启动在取得单实例锁后入队并正常开窗，已运行时由 `second-instance` 解析入队并置前现有窗口。`context-action-controller.mjs` 只在工作区页面已加载时投递，调用页面插件 `@heluo/forge-plugin-desktop-actions` 安装的 `window.__heluoDesktopAction`，按固定间隔有界重试，页面未接受则超时丢弃并记 `context-action.undelivered`。页面插件按工作区列表把文件转为 `@相对路径` 或 `@绝对路径`，文件夹则直接建立工作区、复用现有工作区或在位于工作区内部时弹窗三选一；草稿经新会话的 `requestDraftInitialization` 写入并聚焦输入框，不自动发送。完整设计与未验项见[系统右键菜单详细设计](../plugins/forge-plugin-desktop-actions.md)。
 
 **窗口组成**：macOS 与 Windows 采用 `titleBarStyle: 'hidden'`：系统标题栏隐藏，窗口里没有壳自绘的标题栏或其他边框，`WebContentsView` 铺满整个客户区（`barHeight: 0`）。最小化、最大化（macOS 为缩放）与关闭是系统自己的按钮，直接叠在内容上。macOS 的红绿灯在左上（`trafficLightPosition: { x: 14, y: 14 }`）；Windows 以透明 `titleBarOverlay` 在右上显示三个按钮，高度 36。内容页加载完成后，壳以 `insertCSS` 把顶部设为拖拽区、交互控件放行，并让页面为原生按钮留出位置：macOS 的侧栏头部让出红绿灯下方，让出的空间与窗口顶边 12 像素整条都是拖拽区，不依赖页面是否有自己的顶栏；Windows 的顶栏自按钮起点起留空（见 §5「window-chrome」）。Linux 保留系统框架。窗口与内容视图采用系统浅深外观对应的背景色（浅色 `#F4F8FC`、暗色 `#090E1A`）和默认最小尺寸（`960×640`，以主显示器可用空间为上限），并随 `nativeTheme` 变化同步；Windows 同步 `titleBarOverlay` 的按钮配色 `#0E2A52` / `#F1F5F9`。壳不设置应用菜单，窗口自身也不加载任何页面：macOS 沿用 Electron 默认的系统菜单栏（复制、粘贴等编辑快捷键依赖它），无边框的 Windows 窗口不显示菜单栏，Linux 的菜单栏由系统框架承载。引导页（`brand/status.html`）显示小原 Work 主图标，缺图时保留产品名称、状态和操作。状态页、工作区与更新浮层均隔离执行，无 Node 与 `preload`。主进程经 `did-navigate-in-page` 核对状态页的本地文件与主框架后受理自愈操作。
 

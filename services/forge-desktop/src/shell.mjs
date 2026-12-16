@@ -1,10 +1,12 @@
 import { appendDiagnostic, consumeInstallTiming, iamLoginRecord, installEnvironmentEntry, installTimingEntry } from './diagnostic.mjs';
+import { hasContextActionFlag, parseContextAction } from './context-action.mjs';
 import { createIamSession } from './iam-session.mjs';
 import { closeAction } from './lifecycle.mjs';
 import { silentShellLog } from './log.mjs';
 import { assertBindHost } from './loopback.mjs';
 import { createPowerMonitor } from './power-monitor.mjs';
 import { createAssetVerifier } from './shell/asset-verifier.mjs';
+import { createContextActionController } from './shell/context-action-controller.mjs';
 import { createShellContext } from './shell/context.mjs';
 import { createEnvironment } from './shell/environment.mjs';
 import { createFirstRunController } from './shell/first-run-controller.mjs';
@@ -191,18 +193,35 @@ export function startShell(electron, options) {
     createFirstRunController(shared),
     createWindowController(shared),
     createWorkspaceController(shared),
+    createContextActionController(shared),
   );
 
   if (app.requestSingleInstanceLock() === false) {
     // Another copy owns the profile; starting a second web profile would collide with it.
+    // A warm context-menu action reaches the owner through `second-instance` below instead.
     log.info('app.another-instance');
     app.quit();
     return { outcome: Promise.resolve({ started: false, code: 'ANOTHER_INSTANCE' }) };
   }
 
-  app.on('second-instance', () => {
+  // A launch that carried a context-menu action queues it before the boot: the
+  // window opens as usual and the action is handed over once the page is loaded.
+  const launchedAction = parseContextAction(options.argv ?? []);
+  if (launchedAction !== null) {
+    bridge.receiveContextAction(launchedAction);
+  } else if (hasContextActionFlag(options.argv ?? [])) {
+    log.warn('context-action.rejected', { source: 'launch', reason: 'invalid-arguments' });
+  }
+
+  app.on('second-instance', (_event, argv) => {
     log.info('app.launched-again');
-    bridge.reveal();
+    const request = parseContextAction(Array.isArray(argv) ? argv : []);
+    if (request !== null) {
+      bridge.receiveContextAction(request);
+    } else {
+      if (hasContextActionFlag(argv)) log.warn('context-action.rejected', { source: 'second-instance', reason: 'invalid-arguments' });
+      bridge.reveal();
+    }
   });
 
   if (platform === 'darwin') {

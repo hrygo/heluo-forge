@@ -284,6 +284,28 @@ async function main() {
     electron.globalShortcut?.unregisterAll?.();
     telemetry?.stop();
   });
+  // The system file-manager entries that launch this shell with `--heluo-action`.
+  // Missing or unchanged entries keep a normal start free of writes; a failure
+  // never blocks the app and never logs a path.
+  if (electron.app.isPackaged) {
+    electron.app.whenReady().then(async () => {
+      try {
+        const { createDesktopIntegration, macBundlePathOf } = await import('./desktop-integration.mjs');
+        const outcome = createDesktopIntegration({
+          platform: process.platform,
+          execPath: process.execPath,
+          appBundlePath: process.platform === 'darwin' ? (macBundlePathOf(process.execPath) ?? undefined) : undefined,
+          userDataDir: USER_DATA,
+          homeDir: homedir(),
+          env: process.env,
+        }).ensure();
+        if (outcome.failures?.length) SHELL_LOG.warn('desktop.integration-partial', { failures: outcome.failures.map(({ command }) => command) });
+        else SHELL_LOG.info('desktop.integration', { status: outcome.status, changed: outcome.changed });
+      } catch (error) {
+        SHELL_LOG.warn('desktop.integration-failed', { code: typeof error?.code === 'string' ? error.code : null });
+      }
+    });
+  }
   iamChannel = createIamChannel({ onEvent: ({ code }) => SHELL_LOG.warn('iam.channel', { code }) });
   await startShell(electron, {
     telemetry,

@@ -150,7 +150,7 @@
 
 密钥只写在所属分组的 `secrets` 里，别处不写：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`，与那个网络的连接信息放在一起；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。`secrets` 只放密钥，不是密钥的键写进去，声明加载即失败；每个分组里 `secrets` 排在最后。引用名不另行声明，由路径得出：去掉 `secrets` 是密钥在密钥清单里的名字（`xiaoyuan.office.pulsarToken`），`<命名空间>_<名字>` 转成小写下划线是凭据引用（`xiaoyuan_office_pulsar_token`）。只有插件自己的配置用一个字段给出引用名时例外，即 IAM 的 `clientSecretRef`，那时声明用 `refField` 指出那个字段。
 
-除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里，括号里是插件在 `packages/` 下的目录名：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）与 EGM（`forge-plugin-egm`，双网通用、没有配置键）。`deploy/build.json` 的 `build.desktopExtensions` 是逗号分隔的插件目录名列表，写完整包名也认，取值只能是登记表里的插件，这个键或整个文件不写时员工包只带企业底座（§4.4）。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。`build.disabledExtensions` 是同一文件里的禁用列表，逗号分隔，写已列在 `build.desktopExtensions` 中的插件目录名或完整包名；列在其中的扩展仍构建、随包并安装进 profile 依赖，但安装后不写入 `dsh.profile.bundles`，不加载插件，也不要求员工重装；研发套件与小原走专属装配通道，不能写在这个列表里。小原、技能管理器与专家可以限定网络，各有一个区域键 `build.extensionZones.<插件目录名>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的插件有意义，可与禁用列表同时出现：不适用当前网络的配置裁剪照常先于安装进行；小原限定了网络，必填的键也只有那些网络的（§5）。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
+除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里，括号里是插件在 `packages/` 下的目录名：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）、EGM（`forge-plugin-egm`，双网通用、没有配置键）与桌面右键菜单（`forge-plugin-desktop-actions`，双网通用、没有配置键）。`deploy/build.json` 的 `build.desktopExtensions` 是逗号分隔的插件目录名列表，写完整包名也认，取值只能是登记表里的插件，这个键或整个文件不写时员工包只带企业底座（§4.4）。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。`build.disabledExtensions` 是同一文件里的禁用列表，逗号分隔，写已列在 `build.desktopExtensions` 中的插件目录名或完整包名；列在其中的扩展仍构建、随包并安装进 profile 依赖，但安装后不写入 `dsh.profile.bundles`，不加载插件，也不要求员工重装；研发套件与小原走专属装配通道，不能写在这个列表里。小原、技能管理器与专家可以限定网络，各有一个区域键 `build.extensionZones.<插件目录名>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的插件有意义，可与禁用列表同时出现：不适用当前网络的配置裁剪照常先于安装进行；小原限定了网络，必填的键也只有那些网络的（§5）。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
 Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取自用户的凭据库。员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，Gitee 主机配置在目标 profile 上，所以文档不携带这组键。技能管理器的 8 个键（`plugin.skills-manager`）按桌面扩展规则与 `dev` / `office` 双网规则接入统一构建：列表没列 `forge-plugin-skills-manager` 时其在文档里的键不交付也不报错（§4.4）；列出时允许全留空，填任意项则适用网络 4 项齐全；非密钥进 `config.skillsManager`，账号密码经密钥清单写入凭据库，运行时仅在 `network.zone` 为 `'dev'` 或 `'office'` 时启用对应网络。统一构建的两个输入由构建自己从文档读取：许可与伴随包的 npm 源。伴随包的 npm 源是内网地址，按 §3.1 归入私有配置；它在日志里被遮盖，只在列表列有研发套件时校验与使用，没列时不交付；不写时构建不带可选的伴随包。网络区域的两个键写进员工包统一配置文件的 `install.networkZones`：安装器在安装时探测两个入口并记录所在网络，插件不读取这两个键，机制见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
@@ -342,7 +342,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 ```json
 {
   "build": {
-    "desktopExtensions": "forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm",
+    "desktopExtensions": "forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm, forge-plugin-desktop-actions",
     "extensionZones": { "forge-plugin-xiaoyuan": "office", "forge-plugin-experts": "dev" },
     "disabledExtensions": "forge-plugin-devops-workbench, forge-plugin-experts"
   }

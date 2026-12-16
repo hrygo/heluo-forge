@@ -178,7 +178,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 | `build.extensionZones.<插件目录名>` | `dev`、`office`，或两者以逗号分隔，各至多一次 | 该扩展只适用的网络，不写或留空即双网通用。只对列表里有的插件有效：列表里没有这个插件时写了即构建失败 |
 | `build.disabledExtensions` | 逗号分隔的插件目录名列表（写完整包名也认），取值只能是已列在 `build.desktopExtensions` 中且走附带扩展安装通道的登记插件，每个至多一次 | 列出的扩展仍随包交付并安装依赖，但不写入 `dsh.profile.bundles`，不启用；不写时列出的扩展均选中启用。研发套件与小原走专属装配通道，不能写在这里 |
 
-角色与实现它的包在登记表里，不是取值。除企业底座外，随员工包交付的插件都是桌面扩展，现在登记了研发套件、小原、技能管理器、专家、DOP 工作台与 EGM，构建配置文件按插件在 `packages/` 下的目录名称呼它们：`forge-engineering-bundle`、`forge-plugin-xiaoyuan`、`forge-plugin-skills-manager`、`forge-plugin-experts`、`forge-plugin-devops-workbench` 与 `forge-plugin-egm`。研发套件、DOP 工作台与 EGM 在两个网络都运行，没有区域键。小原、技能管理器与专家有区域键：`deploy/build.json` 不写它们的区域键，它们在两个网络都装；写了，由 §4.3 在安装期裁剪，小原不例外。小原的取值在文档的 `plugin.xiaoyuan` 段里按网络名 `dev` 与 `office` 分组，与判定规则、区域键用同一组网络名；不限定区域时两组各写一套，插件按区域选用，限定了区域就只有那些网络的随包交付，见[规范 §3.2](../engineering/env-and-private-config-conventions.md#32-键名规则)。
+角色与实现它的包在登记表里，不是取值。除企业底座外，随员工包交付的插件都是桌面扩展，现在登记了研发套件、小原、技能管理器、专家、DOP 工作台、EGM 与桌面右键菜单，构建配置文件按插件在 `packages/` 下的目录名称呼它们：`forge-engineering-bundle`、`forge-plugin-xiaoyuan`、`forge-plugin-skills-manager`、`forge-plugin-experts`、`forge-plugin-devops-workbench`、`forge-plugin-egm` 与 `forge-plugin-desktop-actions`。研发套件、DOP 工作台、EGM 与桌面右键菜单在两个网络都运行，没有区域键。小原、技能管理器与专家有区域键：`deploy/build.json` 不写它们的区域键，它们在两个网络都装；写了，由 §4.3 在安装期裁剪，小原不例外。小原的取值在文档的 `plugin.xiaoyuan` 段里按网络名 `dev` 与 `office` 分组，与判定规则、区域键用同一组网络名；不限定区域时两组各写一套，插件按区域选用，限定了区域就只有那些网络的随包交付，见[规范 §3.2](../engineering/env-and-private-config-conventions.md#32-键名规则)。
 
 仓库构建配置文件 `deploy/build.json` 的一项。`forge-plugin-office-tools` 与 `forge-plugin-dev-tools` 是为说明适用区域而假设的插件，这里假定它们已经登记：
 

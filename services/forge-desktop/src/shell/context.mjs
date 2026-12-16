@@ -73,6 +73,11 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
       reloading: false,
     },
 
+    // The context-action controller alone: system menu actions waiting for the workspace page.
+    actions: {
+      pending: [],
+    },
+
     // The first-run controller alone: the setup under way and the retries the tray and the status page offer.
     firstRun: {
       firstRunInstall: null,

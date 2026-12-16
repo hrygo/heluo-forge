@@ -88,7 +88,7 @@
 
 登录页显示名由桌面壳读取，所以归 `desktop`：它写在统一配置文件的 `config.desktop.presentation` 里，IAM 插件看不到这个键。Gitee 的 5 个键只供含 Gitee 行的历史组合包经独立制包器出包时使用，员工包里的研发套件保持配置中性，所以不进发布配置文档。
 
-`build` 命名空间另有一张登记表 `extensions`：除企业底座外每个可随员工包交付的插件，即桌面扩展，每项写实现它的包、它在员工包里的短名（角色）与能否限定网络，现在是研发套件、小原、技能管理器、专家、DOP 工作台与 EGM 六项。哪些随包、哪些安装后不启用、各自适用哪个网络由仓库的构建配置文件 `deploy/build.json` 给出（`build.desktopExtensions`、`build.disabledExtensions`，以及可以限定网络的每个插件一个 `build.extensionZones.<插件目录名>`），不进 Secret 文档：它说明这个 tag 出什么包，随代码评审。构建配置文件按插件在 `packages/` 下的目录名称呼插件，目录名由包名去掉作用域得出；角色只是员工包清单的行与包内目录用的短名，写配置的人用不到它，包与角色的对应留在声明里。
+`build` 命名空间另有一张登记表 `extensions`：除企业底座外每个可随员工包交付的插件，即桌面扩展，每项写实现它的包、它在员工包里的短名（角色）与能否限定网络，现在是研发套件、小原、技能管理器、专家、DOP 工作台、EGM 与桌面右键菜单七项。哪些随包、哪些安装后不启用、各自适用哪个网络由仓库的构建配置文件 `deploy/build.json` 给出（`build.desktopExtensions`、`build.disabledExtensions`，以及可以限定网络的每个插件一个 `build.extensionZones.<插件目录名>`），不进 Secret 文档：它说明这个 tag 出什么包，随代码评审。构建配置文件按插件在 `packages/` 下的目录名称呼插件，目录名由包名去掉作用域得出；角色只是员工包清单的行与包内目录用的短名，写配置的人用不到它，包与角色的对应留在声明里。
 
 ### 5.2 属性
 
@@ -167,7 +167,7 @@
 ```jsonc
 {
   "build": {
-    "desktopExtensions": "forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm",
+    "desktopExtensions": "forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm, forge-plugin-desktop-actions",
     "extensionZones": { "forge-plugin-xiaoyuan": "office", "forge-plugin-experts": "dev" },
     "disabledExtensions": "forge-plugin-devops-workbench, forge-plugin-experts"
   }

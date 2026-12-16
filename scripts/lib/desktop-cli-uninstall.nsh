@@ -11,6 +11,12 @@
 
 ; electron-builder invokes this while the resources still exist.
 !macro customUnInstall
+  ; The user-level file-manager context-menu entries point at this executable:
+  ; they leave with the app, and stay across an in-place update.
+  ${IfNot} ${isUpdated}
+    DeleteRegKey HKCU "Software\Classes\*\shell\HeluoWorkContextAction"
+    DeleteRegKey HKCU "Software\Classes\Directory\shell\HeluoWorkContextAction"
+  ${EndIf}
   ${IfNot} ${isUpdated}
     ${If} $installMode == "CurrentUser"
     ${AndIfNot} ${UAC_IsAdmin}

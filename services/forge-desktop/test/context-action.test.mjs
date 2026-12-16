@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  CONTEXT_ACTION_FLAG, hasContextActionFlag, parseContextAction, sameContextAction, stripTrailingSeparator, toPendingAction,
+} from '../src/context-action.mjs';
+import { until, toldOf, world } from './helpers/fake-electron.mjs';
+
+test('parseContextAction accepts the one menu form every platform launches with', () => {
+  assert.deepEqual(parseContextAction(['/apps/electron', CONTEXT_ACTION_FLAG, 'file', '/tmp/a.txt']), {
+    action: 'file', paths: ['/tmp/a.txt'],
+  });
+  assert.deepEqual(parseContextAction([CONTEXT_ACTION_FLAG, 'folder', '/tmp/dir/']), {
+    action: 'folder', paths: ['/tmp/dir'],
+  });
+  assert.deepEqual(parseContextAction([CONTEXT_ACTION_FLAG, 'file', '/tmp/a b.txt', '/tmp/c.txt']), {
+    action: 'file', paths: ['/tmp/a b.txt', '/tmp/c.txt'],
+  });
+  assert.deepEqual(parseContextAction(['--other', `${CONTEXT_ACTION_FLAG}=folder`, '/tmp/dir', '--next']), {
+    action: 'folder', paths: ['/tmp/dir'],
+  });
+  assert.equal(stripTrailingSeparator('/'), '/');
+  assert.equal(stripTrailingSeparator('/tmp/dir///'), '/tmp/dir');
+});
+
+test('parseContextAction refuses malformed or partial actions whole', () => {
+  for (const argv of [
+    [],
+    ['/apps/electron'],
+    [CONTEXT_ACTION_FLAG],
+    [CONTEXT_ACTION_FLAG, 'open', '/tmp/a'],
+    [CONTEXT_ACTION_FLAG, 'file'],
+    [CONTEXT_ACTION_FLAG, 'file', 'relative.txt'],
+    [CONTEXT_ACTION_FLAG, 'folder', '/tmp/one', '/tmp/two'],
+    [CONTEXT_ACTION_FLAG, 'file', '/tmp/a\u0000b'],
+    [CONTEXT_ACTION_FLAG, 'file', '/tmp/a\nb'],
+    [CONTEXT_ACTION_FLAG, 'file', `/tmp/${'x'.repeat(5000)}`],
+    [CONTEXT_ACTION_FLAG, 'file', ...Array.from({ length: 17 }, (_, index) => `/tmp/${index}`)],
+    [CONTEXT_ACTION_FLAG, 'file', 42],
+  ]) {
+    assert.equal(parseContextAction(argv), null, JSON.stringify(argv).slice(0, 120));
+  }
+  assert.equal(hasContextActionFlag(['app', CONTEXT_ACTION_FLAG, 'file']), true);
+  assert.equal(hasContextActionFlag(['app', `${CONTEXT_ACTION_FLAG}=file`]), true);
+  assert.equal(hasContextActionFlag(['app']), false);
+});
+
+test('pending action identity is by action and paths only', () => {
+  const first = toPendingAction({ action: 'file', paths: ['/tmp/a'] }, 1);
+  const second = toPendingAction({ action: 'file', paths: ['/tmp/a'] }, 2);
+  assert.notEqual(first.id, second.id);
+  assert.equal(sameContextAction(first, second), true);
+  assert.equal(sameContextAction(first, { action: 'folder', paths: ['/tmp/a'] }), false);
+  assert.equal(sameContextAction(first, { action: 'file', paths: ['/tmp/a', '/tmp/b'] }), false);
+  assert.equal(Object.isFrozen(first.paths), true);
+});
+
+test('a cold launch queues its action and delivers it only after the workspace page loaded', async (t) => {
+  const delivered = [];
+  const fx = world(t, {
+    argv: ['/apps/electron', CONTEXT_ACTION_FLAG, 'file', '/tmp/work/notes.md'],
+    contextActionRetryDelayMs: 1,
+    executeJavaScript: (expression) => {
+      if (!expression.includes('__heluoDesktopAction')) return undefined;
+      delivered.push(expression);
+      return true;
+    },
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: true, origin: 'http://127.0.0.1:43210' });
+  await until(() => toldOf(fx, 'context-action.delivered').length > 0, 'the action delivery');
+  assert.equal(delivered.length >= 1, true);
+  // Paths travel in the page payload only, never in the log.
+  assert.match(delivered.at(-1), /"action":"file"/u);
+  assert.match(delivered.at(-1), /"\/tmp\/work\/notes\.md"/u);
+  assert.doesNotMatch(JSON.stringify(toldOf(fx, 'context-action.received')), /\/tmp\/work/u);
+  assert.match(toldOf(fx, 'context-action.received').join('\n'), /"action":"file","count":1,"queued":true/u);
+});
+
+test('a warm action reaches the owner through second-instance, reveals the window and keeps one process', async (t) => {
+  const fx = world(t, {
+    contextActionRetryDelayMs: 1,
+    executeJavaScript: (expression) => (expression.includes('__heluoDesktopAction') ? true : undefined),
+  });
+  await fx.shell.outcome;
+  const [window] = fx.windows;
+  window.close();
+  assert.equal(window.visible, false);
+  fx.handlers['second-instance'][0]({}, ['/apps/electron', CONTEXT_ACTION_FLAG, 'folder', '/tmp/work/project']);
+  await until(() => toldOf(fx, 'context-action.delivered').length > 0, 'the second-instance action');
+  assert.equal(window.visible, true);
+  assert.equal(fx.processes.length, 1);
+  assert.match(toldOf(fx, 'context-action.received').join('\n'), /"action":"folder","count":1/u);
+});
+
+test('an invalid action is refused with a log entry and never reaches the page', async (t) => {
+  let pageCalls = 0;
+  const fx = world(t, {
+    argv: ['/apps/electron', CONTEXT_ACTION_FLAG, 'file', 'relative/path.txt'],
+    contextActionRetryDelayMs: 1,
+    executeJavaScript: (expression) => {
+      if (expression.includes('__heluoDesktopAction')) pageCalls += 1;
+      return undefined;
+    },
+  });
+  await fx.shell.outcome;
+  assert.equal(toldOf(fx, 'context-action.rejected').length, 1);
+  assert.match(toldOf(fx, 'context-action.rejected').join('\n'), /invalid-arguments/u);
+  assert.equal(toldOf(fx, 'context-action.delivered').length, 0);
+  // The window still opens for the broken launch.
+  assert.equal(fx.windows.length, 1);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(pageCalls, 0);
+});
+
+test('a page that never accepts the action is told as undelivered after the bounded retry', async (t) => {
+  const fx = world(t, {
+    argv: ['/apps/electron', CONTEXT_ACTION_FLAG, 'file', '/tmp/a.txt'],
+    contextActionRetryDelayMs: 1,
+    contextActionMaxAttempts: 3,
+    executeJavaScript: (expression) => (expression.includes('__heluoDesktopAction') ? false : undefined),
+  });
+  await fx.shell.outcome;
+  await until(() => toldOf(fx, 'context-action.undelivered').length > 0, 'the timeout log line');
+  assert.match(toldOf(fx, 'context-action.undelivered').join('\n'), /"action":"file","reason":"timeout"/u);
+  assert.equal(toldOf(fx, 'context-action.delivered').length, 0);
+});
