@@ -7,9 +7,11 @@ import {
   THINKING_LEVELS,
   REASONING_EFFORT_LEVELS,
   DEFAULT_CONTEXT_WINDOW,
+  MAX_USER_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
   normalizeGatewayBaseURL,
   validateManagedModels,
+  validateModelOptions,
   parseCapacity,
   formatCapacity,
   buildReasoningEffortRange,
@@ -132,10 +134,10 @@ test('buildThinkingLevelMap correctly maps levels and disables unused with null'
   assert.equal(map.minimal, null);
 });
 
-test('applyModelOptions overlays custom options on raw model lists and defaults to 200K context window and 16K maxTokens', () => {
+test('applyModelOptions overlays custom options on raw model lists and defaults to 256K context window and 64K maxTokens', () => {
   assert.deepEqual(THINKING_LEVELS, ['off', 'low', 'medium', 'high', 'xhigh', 'max']);
-  assert.equal(DEFAULT_CONTEXT_WINDOW, 200000);
-  assert.equal(DEFAULT_MAX_TOKENS, 16000);
+  assert.equal(DEFAULT_CONTEXT_WINDOW, 256000);
+  assert.equal(DEFAULT_MAX_TOKENS, 64000);
   const raw = [
     { id: 'model-a', name: 'Raw A', input: ['text'] },
     { id: 'model-b', name: 'Raw B', contextWindow: 65536, maxTokens: 8192, input: ['text'] },
@@ -175,10 +177,10 @@ test('applyModelOptions overlays custom options on raw model lists and defaults 
   assert.equal(overlaid[1].reasoning, true);
 
   // Model C uses the fallback capacities.
-  assert.equal(overlaid[2].contextWindow, 200000);
-  assert.equal(overlaid[2].maxTokens, 16000);
-  assert.equal(formatCapacity(overlaid[2].contextWindow), '200K');
-  assert.equal(formatCapacity(overlaid[2].maxTokens), '16K');
+  assert.equal(overlaid[2].contextWindow, 256000);
+  assert.equal(overlaid[2].maxTokens, 64000);
+  assert.equal(formatCapacity(overlaid[2].contextWindow), '256K');
+  assert.equal(formatCapacity(overlaid[2].maxTokens), '64K');
 });
 
 test('buildReasoningEffortRange and getReasoningEffortBounds support lower and upper bound selection', () => {
@@ -306,4 +308,29 @@ test('mergeAvailableModels merges catalog and manual lists without mutation and 
     [{ id: '' }, { id: null }, { id: oversized }, { id: 'kept-manual' }],
   );
   assert.deepEqual(filtered.map((item) => item.id), ['kept-gateway', 'kept-manual']);
+});
+
+test('validateModelOptions enforces MAX_USER_CONTEXT_WINDOW and supports custom system limits', () => {
+  assert.equal(MAX_USER_CONTEXT_WINDOW, 256000);
+  assert.deepEqual(validateModelOptions({}), { ok: true });
+  assert.deepEqual(validateModelOptions({ 'm1': { contextWindow: '256K' } }), { ok: true });
+  assert.deepEqual(validateModelOptions({ 'm1': { contextWindow: 256000 } }), { ok: true });
+  assert.deepEqual(validateModelOptions({ 'm1': { contextWindow: '' } }), { ok: true });
+
+  const tooLarge = validateModelOptions({ 'm1': { contextWindow: '1M' } });
+  assert.equal(tooLarge.ok, false);
+  assert.equal(tooLarge.reason, 'exceeds_max');
+  assert.equal(tooLarge.maxContextWindow, 256000);
+  assert.match(tooLarge.message, /256K/);
+
+  const overByOne = validateModelOptions({ 'm1': { contextWindow: 256001 } });
+  assert.equal(overByOne.ok, false);
+  assert.equal(overByOne.reason, 'exceeds_max');
+
+  const invalid = validateModelOptions({ 'm1': { contextWindow: 'abc' } });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.reason, 'invalid');
+
+  // Raising the system limit allows higher values without changing UI logic.
+  assert.deepEqual(validateModelOptions({ 'm1': { contextWindow: '1M' } }, { maxContextWindow: 1000000 }), { ok: true });
 });

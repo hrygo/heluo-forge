@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mountPanel } from './support/client-panel.mjs';
-import { buildThinkingLevelMap, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, formatCapacity } from '../src/model-options.mjs';
+import { buildThinkingLevelMap, DEFAULT_CONTEXT_WINDOW, MAX_USER_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, formatCapacity } from '../src/model-options.mjs';
 import { MESSAGES } from '../src/managed-models.mjs';
 
 const clientSource = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
@@ -1036,14 +1036,14 @@ test('a change made while a save is in flight is queued and wins', async t => {
 
   // Second edit lands while the first PUT is still open: it must not be dropped
   // and it must not overtake the response that is already in flight.
-  void byLabel('上下文预设 1M 1').props.onClick();
+  void byLabel('上下文预设 200K 1').props.onClick();
   await new Promise(setImmediate);
   assert.equal(writes.length, 1, 'one write at a time');
 
   releases[0]();
   await new Promise(setImmediate);
   assert.equal(writes.length, 2);
-  assert.equal(writes[1].options['corp-chat'].contextWindow, '1M');
+  assert.equal(writes[1].options['corp-chat'].contextWindow, '200K');
   releases[1]();
   await new Promise(setImmediate);
   assert.match(panel.text(panel.render()), /模型配置已自动保存并生效/);
@@ -1213,4 +1213,66 @@ test('an enterprise preset keeps the first configuration address read-only (issu
   assert.equal(rendered.filter(node => node?.props?.['aria-label'] === '网关地址').length, 0, 'no editable address when the enterprise owns it');
   assert.match(panel.text(panel.render()), /gateway\.corp\.example/u);
   assert.match(panel.text(panel.render()), /由企业配置统一下发，此处不可修改/u);
+});
+
+test('1M context preset is displayed as disabled and user input > 256K is rejected without saving', async t => {
+  const writes = [];
+  const panel = await mountModels(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
+      writes.push(JSON.parse(init.body));
+      return Response.json({ ok: true, persisted: true, view });
+    }
+    throw new Error(`unexpected synthetic request: ${path}`);
+  });
+  t.after(() => panel.close());
+  await panel.findButton(panel.render(), '精细配置 ▼').props.onClick();
+  const byLabel = name => nodes(panel.render()).find(node => node.props['aria-label'] === name);
+
+  const preset1M = byLabel('上下文预设 1M 1');
+  assert.ok(preset1M, '1M preset pill is still displayed');
+  assert.equal(preset1M.props.disabled, true, '1M preset pill is disabled');
+  assert.equal(preset1M.props.onClick, undefined, '1M preset pill cannot be clicked to set');
+
+  const preset256K = byLabel('上下文预设 256K 1');
+  assert.ok(preset256K);
+  assert.equal(preset256K.props.disabled, false, '256K preset pill remains selectable');
+
+  // Entering a value > 256K surfaces an inline error and blocks both blur commit and explicit save.
+  byLabel('上下文窗口 1').props.onChange({ target: { value: '512K' } });
+  assert.match(panel.text(panel.render()), /上下文窗口不能大于 256K/u);
+
+  await byLabel('上下文窗口 1').props.onBlur({ target: { value: '512K' } });
+  assert.equal(writes.length, 0, 'blur commit must not write > 256K');
+  const noticeAfterBlur = nodes(panel.render()).find(node => node.props?.role === 'status' && typeof node.props?.className === 'string' && node.props.className.includes('fiam-notice'));
+  assert.ok(noticeAfterBlur?.props.className.includes('fiam-notice-warn'), 'overflow notice must render with warn class, not success');
+  assert.match(panel.text(panel.render()), new RegExp(`上下文窗口不能大于 ${formatCapacity(MAX_USER_CONTEXT_WINDOW)}，无法保存`, 'u'));
+
+  await byLabel('保存模型配置').props.onClick();
+  assert.equal(writes.length, 0, 'explicit save must not write > 256K');
+  assert.equal(panel.storage.get('forge-iam.model-options.v1'), undefined, 'invalid value must not be cached in storage');
+
+  // Entering <= 256K succeeds.
+  byLabel('上下文窗口 1').props.onChange({ target: { value: '200K' } });
+  await byLabel('保存模型配置').props.onClick();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].options['corp-chat'].contextWindow, '200K');
+});
+
+test('context window preset availability follows system maxContextWindow from view', async t => {
+  const customView = {
+    ...view,
+    modelAccess: { ...view.modelAccess, maxContextWindow: 1000000 },
+  };
+  const panel = await mountModels(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(customView);
+    if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
+      return Response.json({ ok: true, persisted: true, view: customView });
+    }
+    throw new Error(`unexpected synthetic request: ${path}`);
+  });
+  t.after(() => panel.close());
+  await panel.findButton(panel.render(), '精细配置 ▼').props.onClick();
+  const byLabel = name => nodes(panel.render()).find(node => node.props['aria-label'] === name);
+  assert.equal(byLabel('上下文预设 1M 1').props.disabled, false, 'raising maxContextWindow unlocks 1M preset automatically');
 });

@@ -1083,7 +1083,7 @@ window.__ModuleLoader__.load({
         min-width: 0;
         text-align: center;
       }
-      .fiam-preset-pill:hover {
+      .fiam-preset-pill:hover:not(:disabled) {
         border-color: var(--dsw-alias-border-l2);
         color: var(--dsw-alias-label-primary);
       }
@@ -1092,6 +1092,11 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-state-business-primary);
         background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
         font-weight: 500;
+      }
+      .fiam-preset-pill:disabled,
+      .fiam-preset-pill-disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
       }
       .fiam-reasoning-bounds {
         display: grid;
@@ -1848,8 +1853,34 @@ window.__ModuleLoader__.load({
     }
 
     // Keep in sync with src/model-options.mjs. client-managed-models.test.mjs checks the rendered fallbacks.
-    const DEFAULT_CONTEXT_WINDOW = 200000;
-    const DEFAULT_MAX_TOKENS = 16000;
+    const DEFAULT_CONTEXT_WINDOW = 256000;
+    const MAX_USER_CONTEXT_WINDOW = 256000;
+    const DEFAULT_MAX_TOKENS = 64000;
+
+    function resolveMaxUserContextWindow(view) {
+      const value = view?.modelAccess?.maxContextWindow;
+      return typeof value === 'number' && Number.isFinite(value) && value > 0
+        ? Math.round(value)
+        : MAX_USER_CONTEXT_WINDOW;
+    }
+
+    function findModelOptionValidationError(options, maxContextWindow = MAX_USER_CONTEXT_WINDOW) {
+      if (!options || typeof options !== 'object') return null;
+      const maxStr = formatCapacity(maxContextWindow) || String(maxContextWindow);
+      for (const opt of Object.values(options)) {
+        if (!opt || typeof opt !== 'object') continue;
+        const raw = opt.contextWindow !== undefined && opt.contextWindow !== null ? String(opt.contextWindow).trim() : '';
+        if (!raw) continue;
+        const parsed = parseCapacity(opt.contextWindow);
+        if (parsed === undefined) {
+          return `上下文窗口格式无效，请输入合法容量值（如 128K、${maxStr}）。`;
+        }
+        if (parsed > maxContextWindow) {
+          return `上下文窗口不能大于 ${maxStr}，无法保存。`;
+        }
+      }
+      return null;
+    }
     const MODEL_STORAGE_WARNING = '模型配置已在本机生效，但未能写入持久存储，刷新模型目录或重启后可能恢复旧配置，请检查并重新操作。';
     const THINKING_LEVELS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'];
     const REASONING_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -3261,15 +3292,23 @@ window.__ModuleLoader__.load({
 
 
       const displayName = opt.name || model.name || model.id;
+      const maxUserContextWindow = resolveMaxUserContextWindow(view);
+      const maxUserContextStr = formatCapacity(maxUserContextWindow) || String(maxUserContextWindow);
       const defaultContextStr = formatCapacity(model.contextWindow ?? DEFAULT_CONTEXT_WINDOW);
       const defaultMaxTokensStr = formatCapacity(model.maxTokens ?? DEFAULT_MAX_TOKENS);
-      const contextVal = opt.contextWindow !== undefined && String(opt.contextWindow).trim() !== ''
+      const contextRaw = opt.contextWindow !== undefined && opt.contextWindow !== null ? String(opt.contextWindow).trim() : '';
+      const contextParsed = contextRaw !== '' ? parseCapacity(opt.contextWindow) : undefined;
+      const contextVal = contextRaw !== ''
         ? opt.contextWindow
         : defaultContextStr;
       const maxTokensVal = opt.maxTokens !== undefined && String(opt.maxTokens).trim() !== ''
         ? opt.maxTokens
         : defaultMaxTokensStr;
-      const contextInvalid = opt.contextWindow !== undefined && String(opt.contextWindow).trim() !== '' && parseCapacity(opt.contextWindow) === undefined;
+      const contextInvalid = contextRaw !== '' && contextParsed === undefined;
+      const contextExceedsMax = contextParsed !== undefined && contextParsed > maxUserContextWindow;
+      const contextError = contextInvalid
+        ? `请输入合法容量值（如 128K、${maxUserContextStr}）`
+        : (contextExceedsMax ? `上下文窗口不能大于 ${maxUserContextStr}` : null);
       const maxTokensInvalid = opt.maxTokens !== undefined && String(opt.maxTokens).trim() !== '' && parseCapacity(opt.maxTokens) === undefined;
       const currentModalities = Array.isArray(opt.inputModalities) ? opt.inputModalities : (model.inputModalities ?? ['text']);
       const hasImage = currentModalities.includes('image');
@@ -3389,15 +3428,15 @@ window.__ModuleLoader__.load({
                 h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 } },
                   h('div', { style: { display: 'flex', alignItems: 'center' } },
                     h('span', { className: 'fiam-field-title' }, '上下文窗口'),
-                    renderHelpTip('单次请求允许的最大上下文容量。默认 200K，支持输入数字或 K/M（如 128K、200K、1M）。建议不高于内部约定的规格上限，避免超限溢出。', `上下文窗口提示 ${idx + 1}`),
+                    renderHelpTip(`单次请求允许的最大上下文容量。默认 ${formatCapacity(DEFAULT_CONTEXT_WINDOW)}，最大可设为 ${maxUserContextStr}，支持输入数字或 K/M（如 128K、${maxUserContextStr}）。建议不高于内部约定的规格上限，避免超限溢出。`, `上下文窗口提示 ${idx + 1}`),
                   ),
-                  contextInvalid
-                    ? h('span', { className: 'fiam-field-hint', style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 11 } }, '请输入合法容量值（如 128K、200K、1M）')
+                  contextError
+                    ? h('span', { className: 'fiam-field-hint', style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 11 } }, contextError)
                     : null,
                 ),
                 h('input', {
                   type: 'text',
-                  style: inputStyle,
+                  style: contextError ? { ...inputStyle, borderColor: 'var(--dsw-alias-state-error-primary)' } : inputStyle,
                   placeholder: defaultContextStr,
                   value: opt.contextWindow ?? '',
                   'aria-label': `上下文窗口 ${idx + 1}`,
@@ -3406,14 +3445,21 @@ window.__ModuleLoader__.load({
                 }),
                 h('div', { className: 'fiam-capacity-presets' },
                   ...['64K', '128K', '200K', '256K', '1M'].map(preset => {
-                    const active = (opt.contextWindow ? String(opt.contextWindow).toUpperCase() : defaultContextStr) === preset;
+                    const presetParsed = parseCapacity(preset);
+                    const presetDisabled = presetParsed !== undefined && presetParsed > maxUserContextWindow;
+                    const active = !presetDisabled && (opt.contextWindow ? String(opt.contextWindow).toUpperCase() : defaultContextStr) === preset;
                     return h('button', {
                       key: preset,
                       type: 'button',
-                      className: `fiam-preset-pill ${active ? 'fiam-preset-pill-active' : ''}`,
+                      disabled: presetDisabled,
+                      className: `fiam-preset-pill ${active ? 'fiam-preset-pill-active' : ''}${presetDisabled ? ' fiam-preset-pill-disabled' : ''}`,
                       'aria-label': `上下文预设 ${preset} ${idx + 1}`,
-                      title: `预设上下文规格：${preset}${preset === defaultContextStr ? '（推荐默认）' : ''}`,
-                      onClick: () => commitOptionField(model.id, 'contextWindow', preset === defaultContextStr ? undefined : preset),
+                      title: presetDisabled
+                        ? `上下文窗口最大支持设置为 ${maxUserContextStr}，${preset} 仅展示不可设置`
+                        : `预设上下文规格：${preset}${preset === defaultContextStr ? '（推荐默认）' : ''}`,
+                      onClick: presetDisabled
+                        ? undefined
+                        : () => commitOptionField(model.id, 'contextWindow', preset === defaultContextStr ? undefined : preset),
                     }, preset);
                   })
                 ),
@@ -3974,7 +4020,7 @@ window.__ModuleLoader__.load({
           ? h('div', {
             role: 'status',
             'aria-live': 'polite',
-            className: `fiam-notice fiam-notice-${(modelNotice.includes('保存') || modelNotice.includes('生效') || modelNotice.includes('恢复') || modelNotice.includes('已添加') || modelNotice.includes('已删除') || modelNotice.includes('已更新')) && !modelNotice.includes('暂不可用') && !modelNotice.includes('未能') ? 'success' : 'warn'}`,
+            className: `fiam-notice fiam-notice-${(modelNotice.includes('保存') || modelNotice.includes('生效') || modelNotice.includes('恢复') || modelNotice.includes('已添加') || modelNotice.includes('已删除') || modelNotice.includes('已更新')) && !modelNotice.includes('暂不可用') && !modelNotice.includes('未能') && !modelNotice.includes('无法') && !modelNotice.includes('未保存') && !modelNotice.includes('不能大于') && !modelNotice.includes('无效') ? 'success' : 'warn'}`,
           }, modelNotice)
           : null,
         manual.open
@@ -4306,6 +4352,11 @@ window.__ModuleLoader__.load({
       };
 
       const persistModelOptions = (nextOptions, successMessage = '模型精细化配置已保存并生效。') => {
+        const validationError = findModelOptionValidationError(nextOptions, resolveMaxUserContextWindow(view));
+        if (validationError) {
+          setModelNotice(validationError);
+          return Promise.resolve(false);
+        }
         const queue = saveQueue.current;
         let settle;
         const job = { options: nextOptions, message: successMessage, done: new Promise(resolve => { settle = resolve; }) };

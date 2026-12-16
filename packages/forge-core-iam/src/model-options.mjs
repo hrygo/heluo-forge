@@ -13,8 +13,9 @@ export const NO_RETRY_POLICY = Object.freeze({
 export const THINKING_LEVELS = Object.freeze(['off', 'low', 'medium', 'high', 'xhigh', 'max']);
 export const REASONING_EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
 // The standalone client.js bundle mirrors these fallbacks. Its rendering tests guard parity.
-export const DEFAULT_CONTEXT_WINDOW = 200000;
-export const DEFAULT_MAX_TOKENS = 16000;
+export const DEFAULT_CONTEXT_WINDOW = 256000;
+export const MAX_USER_CONTEXT_WINDOW = 256000;
+export const DEFAULT_MAX_TOKENS = 64000;
 export const MAX_MODEL_ID_LENGTH = 200;
 export const MAX_MANUAL_MODELS = 100;
 
@@ -97,6 +98,42 @@ export function formatCapacity(value) {
   if (value % CAPACITY_SCALE.m === 0) return `${value / CAPACITY_SCALE.m}M`;
   if (value % CAPACITY_SCALE.k === 0) return `${value / CAPACITY_SCALE.k}K`;
   return String(value);
+}
+
+/**
+ * Validate user-supplied model options against system-configured limits.
+ * Rejects explicit contextWindow overrides that are unparseable or exceed maxContextWindow.
+ */
+export function validateModelOptions(options, { maxContextWindow = MAX_USER_CONTEXT_WINDOW } = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) return { ok: true };
+  const maxStr = formatCapacity(maxContextWindow) || String(maxContextWindow);
+  for (const [id, opt] of Object.entries(options)) {
+    if (!opt || typeof opt !== 'object' || Array.isArray(opt)) continue;
+    const raw = opt.contextWindow;
+    if (raw === undefined || raw === null) continue;
+    if (typeof raw === 'string' && raw.trim() === '') continue;
+    const parsed = parseCapacity(raw);
+    if (parsed === undefined) {
+      return {
+        ok: false,
+        modelId: id,
+        field: 'contextWindow',
+        reason: 'invalid',
+        message: `上下文窗口格式无效，请输入合法容量值（如 128K、${maxStr}）。`,
+      };
+    }
+    if (parsed > maxContextWindow) {
+      return {
+        ok: false,
+        modelId: id,
+        field: 'contextWindow',
+        reason: 'exceeds_max',
+        maxContextWindow,
+        message: `上下文窗口不能大于 ${maxStr}，请调整后再保存。`,
+      };
+    }
+  }
+  return { ok: true };
 }
 
 /**
