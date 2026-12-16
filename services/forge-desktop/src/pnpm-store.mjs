@@ -8,6 +8,9 @@ const PRESERVED_PM_CONFIG_KEYS = new Set([
   'pnpm_config_store_dir',
   'pnpm_config_cache_dir',
   'pnpm_config_global_pnpmfile',
+  'npm_config_store_dir',
+  'npm_config_cache_dir',
+  'npm_config_global_pnpmfile',
 ]);
 
 /**

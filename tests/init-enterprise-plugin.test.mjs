@@ -7399,12 +7399,18 @@ test('withIsolatedPackageManagerEnv 在调用期间提供空 npmrc 并在结束�
     NPM_CONFIG_USERCONFIG: 'C:\\fixture\\.npmrc',
     pnpm_config_registry: 'https://corp.example/npm',
     pnpm_config_store_dir: '/store/v11',
+    npm_config_store_dir: '/store/npm-v11',
+    npm_config_cache_dir: '/cache/npm-v11',
+    npm_config_global_pnpmfile: '/hooks/npm-pnpmfile.mjs',
   }, (isolated) => {
     capturedPath = isolated.npm_config_userconfig;
     assert.equal(existsSync(capturedPath), true);
     assert.equal(readFileSync(capturedPath, 'utf8'), '');
     assert.equal(isolated.NPM_CONFIG_USERCONFIG, undefined);
     assert.equal(isolated.pnpm_config_store_dir, '/store/v11');
+    assert.equal(isolated.npm_config_store_dir, '/store/npm-v11');
+    assert.equal(isolated.npm_config_cache_dir, '/cache/npm-v11');
+    assert.equal(isolated.npm_config_global_pnpmfile, '/hooks/npm-pnpmfile.mjs');
     assert.equal(isolated.pnpm_config_registry, 'http://127.0.0.1:9');
   });
   assert.equal(existsSync(capturedPath), false);

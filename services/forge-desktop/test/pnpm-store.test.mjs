@@ -73,6 +73,9 @@ test('isolateUserConfig isolates user/global .npmrc and conflicting npm/pnpm ove
       NPM_CONFIG_REGISTRY: 'https://private.corp.example/',
       pnpm_config_offline: 'false',
       pnpm_config_store_dir: '/store/v11',
+      npm_config_store_dir: '/store/npm-v11',
+      npm_config_cache_dir: '/cache/npm-v11',
+      npm_config_global_pnpmfile: '/hooks/npm-pnpmfile.mjs',
     },
     run: async (_cmd, _args, options) => {
       seenEnv = { ...options.env };
@@ -90,6 +93,9 @@ test('isolateUserConfig isolates user/global .npmrc and conflicting npm/pnpm ove
   assert.equal(seenEnv.npm_config_offline, 'true');
   assert.equal(seenEnv.pnpm_config_registry, 'http://127.0.0.1:9');
   assert.equal(seenEnv.pnpm_config_store_dir, '/store/v11');
+  assert.equal(seenEnv.npm_config_store_dir, '/store/npm-v11');
+  assert.equal(seenEnv.npm_config_cache_dir, '/cache/npm-v11');
+  assert.equal(seenEnv.npm_config_global_pnpmfile, '/hooks/npm-pnpmfile.mjs');
   assert.equal(seenEnv.npm_config_userconfig, seenEnv.pnpm_config_userconfig);
   assert.equal(seenEnv.npm_config_globalconfig, seenEnv.pnpm_config_userconfig);
   assert.equal(existsSync(capturedConfigPath), false, 'temporary empty npmrc must be cleaned up');
