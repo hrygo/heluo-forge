@@ -241,12 +241,23 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
 
   let attempts4 = 0;
   let resetCalls4 = 0;
+  let awaitingBrokenResetFailure = false;
+  const brokenResetFailure = Promise.withResolvers();
+  const recorded4 = recordingLog();
+  const log4 = {
+    ...recorded4,
+    error(event, fields) {
+      recorded4.error(event, fields);
+      if (awaitingBrokenResetFailure && event === 'shell.failure') brokenResetFailure.resolve(fields.code);
+    },
+  };
   const fxBrokenAssets = world(t, {
     assets: pkg4.directory,
     markerPath: markerPath4,
     profile: 'heluo-desktop',
     profileDir: profileDir4,
     dshVersion: '0.2.2-rc.5',
+    log: log4,
     loadInstaller: async () => ({
       CAPABILITIES: ['pnpm-from-host'],
       runInit: async () => {
@@ -270,8 +281,10 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
     },
   });
   assert.deepEqual(await fxBrokenAssets.shell.outcome, { started: false, code: 'PROFILE_INCOMPATIBLE', retryable: true });
+  awaitingBrokenResetFailure = true;
   fxBrokenAssets.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(await brokenResetFailure.promise, 'ASSETS_INVALID');
+  awaitingBrokenResetFailure = false;
   assert.equal(resetCalls4, 0);
   assert.equal(readdirSync(join(root4, '.dsh', 'profiles')).includes('heluo-desktop'), true);
 
