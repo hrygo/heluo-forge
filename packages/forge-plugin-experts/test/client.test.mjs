@@ -329,6 +329,8 @@ test('native task presentation registers supported keyed tool views and reads ac
     assert.equal(harness.registered.some(({ meta }) => meta.name === 'chat.taskCard'), false);
     const view = harness.registered.find(({ meta }) => meta.name === 'tool.call.toolview' && meta.key === 'forge_experts.delegate');
     assert.ok(view);
+    assert.equal(view.component({ phase: 'running', block: { isError: false, content: [] } }), null);
+    assert.equal(view.component({ phase: 'call', block: { isError: false, content: [] } }), null);
     const rendered = view.component({ phase: 'result', block: { isError: false, content: [
       { type: 'text', text: JSON.stringify({ taskId: 'task-1', requestId: 'request-1', status: 'running' }) },
     ] } });
@@ -5364,8 +5366,9 @@ test('sidebar.panellist + main registers forge-experts-directory, degrades grace
   assert.ok(mainSlot && mainSlot.meta.panelId === 'forge-experts-directory');
   assert.ok(panellistSlot && panellistSlot.meta.id === 'forge-experts-directory');
   assert.equal(modernSlots.some((s) => s.meta.name === 'shell.overlay'), false);
-  panellistSlot.comp().props.onClick();
-  assert.deepEqual(selectCalls, ['forge-experts-directory']);
+  assert.equal(panellistSlot.meta.label(), '专家目录');
+  assert.equal(panellistSlot.comp().props['aria-hidden'], 'true');
+  assert.deepEqual(selectCalls, []);
   for (const d of modernDisposers) d();
 
   // Case B: Legacy host without layout.selectPanel degrades to sidebar.footer.action + shell.overlay with Esc & focus return.
@@ -5777,7 +5780,7 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
       viewVersion: catalogCalls,
       completeness: 'complete',
       domains: ['finance'],
-      items: [sampleItem],
+      items: [{ ...sampleItem, preference: { ...sampleItem.preference, enabled: false } }],
       page: { nextCursor: null, hasMore: false },
     });
   };
@@ -5870,7 +5873,7 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
       viewVersion: 1,
       completeness: 'complete',
       domains: ['finance'],
-      items: [sampleItem],
+      items: [{ ...sampleItem, preference: { ...sampleItem.preference, enabled: false } }],
       page: { nextCursor: null, hasMore: false },
     }));
     await new Promise((r) => originalSetTimeout(r, 10));
@@ -5881,9 +5884,9 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
     await new Promise((r) => originalSetTimeout(r, 10));
     assert.equal(catalogCalls, callsBeforeSse + 1, 'shared SSE preference-updated must refresh directory');
 
-    // Filter to disabled -> empty state with 1-click reset button.
+    // Filter to favorites with no favorites -> empty state with 1-click reset button.
     const loadedTree = renderDir();
-    findByTestId(loadedTree, 'fexp-dir-filter-disabled').props.onClick();
+    findByTestId(loadedTree, 'fexp-dir-filter-enabled').props.onClick();
     const emptyTree = renderDir();
     assert.ok(findByTestId(emptyTree, 'fexp-dir-empty'));
     findByTestId(emptyTree, 'fexp-dir-reset-filters').props.onClick();
