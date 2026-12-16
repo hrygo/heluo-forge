@@ -2995,6 +2995,7 @@ function autoCompanionField(value, field) {
 const TEAMFLOW_AUTO_STATE_FILE = '.heluo-engineering-auto-companions.json';
 const TEAMFLOW_AUTO_STATE_SCHEMA = 1;
 const TEAMFLOW_AUTO_VIEW_TIMEOUT_MS = 60_000;
+const TEAMFLOW_AUTO_QUERY_FETCH_TIMEOUT_MS = 15_000;
 const TEAMFLOW_AUTO_PACKAGE = 'dsh-plugin-teamflow';
 const TEAMFLOW_AUTO_RANGE = '^0.3.5';
 
@@ -6794,11 +6795,20 @@ export async function runInit(input = {}) {
           || autoCompanionDeclarations.length === 0
         ) return;
         try {
+          // 可用版本与兼容性查询是可选增强。pnpm 默认会在源不可达时重试数轮，
+          // 足以把首次安装拖到宿主探针超时；仅查询不重试，安装仍沿用原配置。
+          const queryEnv = {
+            ...env,
+            pnpm_config_fetch_retries: '0',
+            pnpm_config_fetch_timeout: String(TEAMFLOW_AUTO_QUERY_FETCH_TIMEOUT_MS),
+          };
           const records = await autoInstallRangeCompanions({
             profile,
             hostVersion: foundation.verifiedDsh ?? DEFAULT_HOST_VERSION,
             declarations: autoCompanionDeclarations,
-            run: (args, timeout) => runStep(cli, launch, args, timeout, 'AUTO_COMPANION_FAILED', { env }),
+            run: (args, timeout) => runStep(cli, launch, args, timeout, 'AUTO_COMPANION_FAILED', {
+              env: args[3] === 'view' ? queryEnv : env,
+            }),
           });
           autoCompanionOutcome = records;
           for (const record of records) {

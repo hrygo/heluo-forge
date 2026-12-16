@@ -2398,6 +2398,8 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
   const configQueryCalls = [];
   const offlineMetaFailure = { enabled: false };
   const autoCompanionCalls = [];
+  const autoCompanionEnvs = [];
+  const autoCompanionAddEnvs = [];
   const toolchainCalls = [];
   const npmCalls = [];
   const npmLatest = {};
@@ -2447,8 +2449,10 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
         configQueryCalls.push(args);
         return { code: 0, stdout: JSON.stringify(registryConfig), stderr: '' };
       }
+      if (args[3] === 'add' && /^dsh-plugin-teamflow@.+$/u.test(args[4] ?? '')) autoCompanionAddEnvs.push(options?.env);
       if (args[3] === 'view' && autoCompanionRegistry !== undefined) {
         autoCompanionCalls.push(args);
+        autoCompanionEnvs.push(options?.env);
         const requested = args[4];
         if (requested === COMPANION) {
           return { code: 0, stdout: `${JSON.stringify(Object.keys(autoCompanionRegistry))}\n`, stderr: '' };
@@ -2602,7 +2606,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
   };
   const verify = () => verifyInstalledFoundation({ profile: profileName, dsh: dshPath, env, exec });
   return {
-    root, ...profile, env, deliveries, rejectNext, rejectAll, packageCalls, packageEnvs, configQueryCalls, offlineMetaFailure, autoCompanionCalls, toolchainCalls, npmCalls, npmLatest, toolchainProbes, cliRecordsAtWrite, cliRecords, run, verify, prepare,
+    root, ...profile, env, deliveries, rejectNext, rejectAll, packageCalls, packageEnvs, configQueryCalls, offlineMetaFailure, autoCompanionCalls, autoCompanionEnvs, autoCompanionAddEnvs, toolchainCalls, npmCalls, npmLatest, toolchainProbes, cliRecordsAtWrite, cliRecords, run, verify, prepare,
     useInstaller: (value) => { installer = value; },
     dump: (text) => { configured = text; },
   };
@@ -7928,8 +7932,17 @@ test('runInit 首次安装研发套件后按范围从已配置源自动安装最
     ['view', COMPANION, 'versions', '--json'],
     ['view', `${COMPANION}@0.3.7`, 'name', 'version', 'engines.dsh', 'dsh.bundle', '--json'],
   ]);
+  assert.equal(fx.autoCompanionEnvs.length, 2);
+  for (const queryEnv of fx.autoCompanionEnvs) {
+    assert.equal(queryEnv.pnpm_config_fetch_retries, '0', '可选查询不得按 pnpm 默认退避重试并阻塞主安装');
+    assert.equal(queryEnv.pnpm_config_fetch_timeout, '15000');
+    assert.equal(queryEnv.DSH_HOME, fx.env.DSH_HOME, '查询沿用调用方环境，只收紧 fetch 重试与超时');
+  }
   const teamflowAdds = fx.packageCalls.filter((args) => args[3] === 'add' && args[4] === `${COMPANION}@0.3.7`);
   assert.equal(teamflowAdds.length, 1);
+  assert.equal(fx.autoCompanionAddEnvs.length, 1);
+  assert.equal(fx.autoCompanionAddEnvs[0].pnpm_config_fetch_retries, undefined, '真正安装仍沿用 profile 的 pnpm 重试配置');
+  assert.equal(fx.autoCompanionAddEnvs[0].pnpm_config_fetch_timeout, undefined);
   assert.deepEqual(teamflowAdds[0].slice(5), ['--save-exact']);
   assert.equal(teamflowAdds[0].includes('--offline'), false, '自动伴随包必须走已配置的企业源，不能离线');
   const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
