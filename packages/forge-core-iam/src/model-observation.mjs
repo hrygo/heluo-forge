@@ -2,7 +2,7 @@
 function category(code) {
   if (/INTERRUPTED|STREAM_CLOSED/u.test(code)) return 'stream';
   if (/TIMEOUT/u.test(code)) return 'timeout';
-  if (/CONTENT_FILTER/u.test(code)) return 'content';
+  if (code === 'ENTERPRISE_REQUEST_UNSUPPORTED' || /CONTENT_FILTER/u.test(code)) return 'content';
   if (/RATE_LIMIT/u.test(code)) return 'limited';
   if (/BUDGET|QUOTA/u.test(code)) return 'budget';
   if (/FORBIDDEN|NOT_ALLOWED/u.test(code)) return 'denied';

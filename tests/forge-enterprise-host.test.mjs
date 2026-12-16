@@ -233,6 +233,17 @@ test('strict native Host verification fails rather than skipping a wrong DSH exe
   assert.match(required.stdout, /required Forge Host probes must run with the locked DSH version/u);
 });
 
+test('enterprise images reach the mock gateway via the locked DSH adapter and attachment store', options, () => {
+  const probe = fileURLToPath(new URL('../scripts/probe/run-iam-managed-models-probe.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [probe], {
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DSH_BIN: dsh, DSH_TELEMETRY_MODE: 'DISABLED' },
+    encoding: 'utf8', timeout: 30_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).imagePosts, 3);
+});
+
 for (const [label, settings] of [
   ['no base package', { installedBase: false, selectedBase: false }],
   ['base installed but not selected', { selectedBase: false }],

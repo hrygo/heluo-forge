@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { SELF_CODES, USER_CODE_BY_INTERNAL } from './gateway-failure.mjs';
+import { IMAGE_REQUEST_CODES, SELF_CODES, USER_CODE_BY_INTERNAL } from './gateway-failure.mjs';
 import { ERROR_STATUS } from './error-contract.mjs';
 import { sanitizeModelTransport } from './model-transport.mjs';
 
@@ -14,7 +14,7 @@ const adapterDetailCodes = {
   unknown: 'ADAPTER_INITIALIZATION_FAILED',
 };
 const known = new Set([
-  ...SELF_CODES, ...Object.keys(USER_CODE_BY_INTERNAL), ...Object.keys(ERROR_STATUS), ...Object.values(adapterDetailCodes),
+  ...SELF_CODES, ...IMAGE_REQUEST_CODES, ...Object.keys(USER_CODE_BY_INTERNAL), ...Object.keys(ERROR_STATUS), ...Object.values(adapterDetailCodes),
   'SERVER', 'TRANSPORT', 'STREAM_CLOSED', 'TIMEOUT', 'MODEL_RUNTIME_DISPOSED',
 ]);
 const stages = new Set(['local', 'adapter-initialization']);

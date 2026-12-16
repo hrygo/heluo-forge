@@ -54,6 +54,13 @@ export const statusOf = (cause) => {
   }
   return undefined;
 };
+export const squash = (value) => typeof value === 'string' ? value.toLowerCase().replace(/[^a-z0-9]+/g, '') : '';
+// Only these exact DSH request codes may also appear in diagnostics. Do not
+// register arbitrary IMAGE_* strings or error body fields from the gateway.
+export const IMAGE_REQUEST_CODES = Object.freeze([
+  'IMAGE_OFFLOAD_REQUIRED', 'INVALID_ATTACHMENT_REF', 'IMAGE_REQUEST_TOO_LARGE', 'INVALID_IMAGE',
+]);
+
 // Classification is evidence-first: a gateway or SDK swap can introduce codes no
 // table knows, so every layer below may answer, and only real evidence may claim
 // unreachability.
@@ -73,7 +80,7 @@ export const LAYER_CODES = Object.freeze({
   // route's request budget). Naming the gateway here sends the person to the
   // wrong place, so these get their own actionable code.
   unsupportedcontent: 'ENTERPRISE_REQUEST_UNSUPPORTED',
-  imageoffloadrequired: 'ENTERPRISE_REQUEST_UNSUPPORTED',
+  ...Object.fromEntries(IMAGE_REQUEST_CODES.map(code => [squash(code), 'ENTERPRISE_REQUEST_UNSUPPORTED'])),
   incompleteimage: 'ENTERPRISE_REQUEST_UNSUPPORTED',
   unsupportedimage: 'ENTERPRISE_REQUEST_UNSUPPORTED',
   unsupportedreasoningeffort: 'ENTERPRISE_MODEL_REASONING_UNSUPPORTED',
@@ -124,7 +131,6 @@ export const BODY_CODES = Object.freeze({
   overloaded: 'ENTERPRISE_GATEWAY_UNAVAILABLE',
   serviceunavailable: 'ENTERPRISE_GATEWAY_UNAVAILABLE',
 });
-export const squash = (value) => typeof value === 'string' ? value.toLowerCase().replace(/[^a-z0-9]+/g, '') : '';
 // 3. only a socket-level failure justifies claiming the gateway cannot be reached.
 export const UNREACHABLE_SYSCALLS = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
 const MAX_ERROR_BODY_BYTES = 8192;

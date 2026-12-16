@@ -615,8 +615,12 @@ test('discovery sorts models stably by id and createNativeGatewayAdapter configu
   // Image budgets stay at the host defaults: an enlarged body is only ever
   // rejected later, by a gateway whose own limit nobody stated.
   assert.equal(profileOptions.maxRequestImageBytes, 20 * 1024 * 1024);
+  assert.equal(profileOptions.requestImageBudgetCount, 20);
+  assert.equal(profileOptions.maxRequestImages, 50);
+  assert.equal(profileOptions.imageOffloadCountQuantum, 10);
   assert.equal(profileOptions.requestImagePixelBudget, 2048 * 2048);
-  assert.equal(profileOptions.requestImageMaxBytes, 1024 * 1024);
+  // PiAiAdapter consumes the resolved profile's raw byte cap, not the configuration input key.
+  assert.equal(profileOptions.maxImageBytes, 1024 * 1024);
 });
 
 async function nativeIamFixture(resolveIamToken) {
@@ -1849,6 +1853,49 @@ test('a failing IAM view omits the user header and records a diagnostic (issue #
   assert.equal(logs.filter(([detail]) => detail === 'ENTERPRISE_IDENTITY_RESOLVE_FAILED').length, 1);
   assert.equal(logs.some(([detail]) => detail === 'ENTERPRISE_IDENTITY_RECOVERED'), false);
 });
+
+for (const [mode, code] of [['throw', 'INVALID_ATTACHMENT_REF'], ['finish', 'IMAGE_REQUEST_TOO_LARGE'], ['finish', 'INVALID_IMAGE']]) {
+  test(`observed image calls retry a local ${code} (${mode}) once and keep the diagnostic (issue #1039)`, async t => {
+    const home = mkdtempSync(join(tmpdir(), 'forge-iam-image-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const attempts = [];
+    const reports = [];
+    const f = fixture({
+      beginModelObservation: () => report => reports.push(report),
+      diagnoseFailure: createModelFailureLogger({ home }),
+      createAdapter: async () => ({
+        resolveModel: async (provider, model) => ({ provider, id: model, name: model }),
+        async *stream({ messages }) {
+          const offloaded = messages[0].content[0].offloaded === true;
+          attempts.push(offloaded);
+          if (!offloaded) {
+            const failure = { code, message: 'private-image-detail' };
+            if (mode === 'throw') throw Object.assign(new Error(failure.message), { code });
+            yield { type: 'finish', reason: { kind: 'error', failure } };
+            return;
+          }
+          yield { type: 'finish', reason: { kind: 'stop' } };
+        },
+      }),
+    });
+    t.after(() => f.runtime.dispose());
+    await f.runtime.ready;
+    const prepared = await f.adapter.prepareCall(options.provider, options.model);
+    const request = { ...options, sessionId: 'synthetic-session',
+      messages: [{ role: 'user', content: [{ type: 'image', attachment: { attachmentId: 'synthetic-image' } }] }] };
+    const result = await chunks(prepared.stream(request));
+    assert.equal(result.at(-1).reason.kind, 'stop');
+    assert.deepEqual(attempts, [false, true]);
+    assert.deepEqual(reports.map(report => report.outcome), ['success']);
+    assert.equal(reports[0].first_error_code, 'content');
+    const text = readFileSync(join(home, 'logs', 'forge-iam-model-failures.jsonl'), 'utf8');
+    assert.doesNotMatch(text, /private-image-detail|synthetic-image|synthetic-session/);
+    const event = JSON.parse(text);
+    assert.equal(event.detailCode, code);
+    assert.equal(event.code, 'ENTERPRISE_REQUEST_UNSUPPORTED');
+    assert.equal(event.stage, 'local');
+  });
+}
 
 test('a gateway that refuses images downgrades that conversation instead of poisoning every later turn (issue #321)', async t => {
   const attempts = [];
