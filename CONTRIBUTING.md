@@ -84,13 +84,13 @@ pnpm check
 
 - **章节摘要**：`## [Unreleased]` 和非空的已发布版本章节，都必须在首个 `###` 分类前独占一段面向用户的中文摘要。摘要说明用户在真实场景中获得了什么能力、原有交互如何改善、哪些成本或风险被消除；不得只复述提交类型、模块名、实现细节或内部工程指标。该段是一段连续正文，不是列表、引用、标题或代码块。
 - **详细条目**：摘要之后按 `Added`、`Changed`、`Deprecated`、`Removed`、`Fixed`、`Security` 分类列出可核验的变更。条目应写清用户可感知的行为、适用场景、兼容性或迁移影响，并尽量关联 Issue/PR；摘要不能替代详细条目。
-- **日常合入（碎片机制，禁止直接改 `CHANGELOG.md`）**：为避免并发 PR 冲突，**普通 PR 不得直接编辑 `CHANGELOG.md`**（CI 会在 `check.yml` 中拦截非发版 PR 对 `CHANGELOG.md` 的修改）。用户或运维可见的功能新增、行为变更、弃用/移除、缺陷修复或安全加固，应在 `changelog.d/` 目录新增独立碎片文件，推荐使用确定性命令创建：
+- **日常合入（强制碎片机制 + 受控豁免，禁止直接改 `CHANGELOG.md`）**：为避免并发 PR 冲突并杜绝漏记，**所有非发版 PR 严禁直接编辑 `CHANGELOG.md`，且默认必须至少新增或修改一个 `changelog.d/` 碎片文件**（CI 会在 `check.yml` 首个阶段即时拦截并在作业摘要给出可直接复制的修复命令）。推荐使用确定性命令创建（日常 PR 无需修改 `changelog.d/README.md`）：
   ```sh
   pnpm changelog:add -- --id <issue或pr编号> --slug <短slug> --type <added|changed|deprecated|removed|fixed|security> --text "<面向用户的中文条目（#编号）。>"
   ```
-  `pnpm check:changelog` 会同时校验 `CHANGELOG.md` 与 `changelog.d/` 内全部碎片的文件名、分类与正文。纯内部重构、单测补齐或排版改动无需新增碎片。
-- **发版晋升**：在发版分支（`release/*` / `chore/release-*`）或带 `release` 标签的发版 PR 中，审阅 `changelog.d/` 全部碎片并撰写一段面向用户的版本价值摘要，运行 `pnpm changelog:release -- --tag vX.Y.Z --summary "<单段中文价值摘要>"`。脚本会自动聚合全部碎片（及 `Unreleased` 残留条目）为带 ISO 日期的版本章节、更新底部 Compare 链接并删除已消费的碎片文件；提交后必须通过 `pnpm check:changelog`（已纳入 `pnpm check`）。tag 缺少对应章节、摘要或分类条目时，预检必须失败，不得使用提交摘要替代。
-- **严格正文**：推送 `v*` 标签触发 `release-bundle.yml` 时，预检从 tag 提交的 `CHANGELOG.md` 提取对应版本正文，计算规范化 SHA-256，并只把这段正文写入 Draft Release。正文不添加 `## 更新说明`、构建溯源、资产表或 Compare 链接；构建来源、员工包摘要和配置键名写入独立的 `heluo-forge-release-manifest.json` 资产。
+  `pnpm check:changelog` 会同时校验 `CHANGELOG.md` 与 `changelog.d/` 内全部碎片的文件名、分类与正文。对于纯内部重构、单测补齐、CI 微调或排版修正等无用户/运维感知的改动，由协作者或评审人在 PR 上添加 `no-changelog` 标签即可受控豁免（贴标后自动重跑放行）；`dependabot[bot]` 依赖升级 PR 在未附带碎片时自动豁免。
+- **发版晋升**：在发版分支（`release/*` / `chore/release-*`）或带 `release` 标签的发版 PR 中，审阅 `changelog.d/` 全部碎片并撰写一段面向用户的版本价值摘要，运行 `pnpm changelog:release -- --tag vX.Y.Z --summary "<单段中文价值摘要>"`。脚本会自动聚合全部碎片（及 `Unreleased` 残留条目）为带 ISO 日期的版本章节、更新底部 Compare 链接并删除已消费的碎片文件；提交前须通过 `node scripts/changelog.mjs check --require-empty-fragments`，确保 `changelog.d/` 零残留。tag 缺少对应章节、摘要、分类条目或残留未消费碎片时，预检必须失败，不得使用提交摘要替代。
+- **严格正文**：推送 `v*` 标签触发 `release-bundle.yml` 时，预检先校验 `changelog.d/` 零残留，再从 tag 提交的 `CHANGELOG.md` 提取对应版本正文，计算规范化 SHA-256，并只把这段正文写入 Draft Release。正文不添加 `## 更新说明`、构建溯源、资产表或 Compare 链接；构建来源、员工包摘要和配置键名写入独立的 `heluo-forge-release-manifest.json` 资产。最终人工点击 Publish 时禁止使用 GitHub 页面的 “Generate release notes” 覆盖绑定正文。
 - **Draft-only**：工作流只创建或更新 Draft Release，所有写请求显式保持 `draft:true`，终检要求 `published_at:null`。制品只挂在草稿上，不进入公开下载站或正式 Release；Draft Release 的可见范围由仓库权限控制，仅仓库 `write` 成员可见。
 
 版本章节以“用户价值摘要 + 详细分类条目”组成，可参照以下结构：

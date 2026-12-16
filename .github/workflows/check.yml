@@ -85,10 +85,21 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           HEAD_REF: ${{ github.head_ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if node scripts/changelog.mjs check-pr --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$PR_LABELS" --branch "$HEAD_REF"; then
+          if output=$(node scripts/changelog.mjs check-pr --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$PR_LABELS" --branch "$HEAD_REF" --author "$PR_AUTHOR" --pr-number "$PR_NUMBER" 2>&1); then
+            printf '%s\n' "$output"
             echo 'ok=true' >> "$GITHUB_OUTPUT"
           else
+            printf '%s\n' "$output" >&2
+            {
+              echo '### Changelog 碎片门禁未通过'
+              echo ''
+              echo '```text'
+              printf '%s\n' "$output"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
             echo 'ok=false' >> "$GITHUB_OUTPUT"
           fi
       - name: Validate routing decisions
@@ -123,7 +134,7 @@ jobs:
           SHARD_2_RESULT: ${{ needs.run-static-and-tests-shard-2.result }}
         run: |
           if [ "$CHANGELOG_POLICY_OK" != "true" ]; then
-            printf 'PR changelog policy check failed (changelog_policy_ok=%s). See the classify-and-route job log for details.\n' "$CHANGELOG_POLICY_OK" >&2
+            printf 'PR changelog policy check failed (changelog_policy_ok=%s). Add a changelog.d/ fragment via "pnpm changelog:add" or apply the "no-changelog" label; see the classify-and-route job summary for the copy-pasteable command.\n' "$CHANGELOG_POLICY_OK" >&2
             exit 1
           fi
           case "$CLASSIFICATION_RESULT:$TEST_SUITE:$DOCS_RESULT:$SHARD_1_RESULT:$SHARD_2_RESULT" in

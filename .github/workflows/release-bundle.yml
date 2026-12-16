@@ -107,7 +107,7 @@ jobs:
         id: note
         run: |
           mkdir -p "$RUNNER_TEMP/release-note"
-          node scripts/changelog.mjs check
+          node scripts/changelog.mjs check --require-empty-fragments
           node scripts/changelog.mjs extract \
             --tag "$GITHUB_REF_NAME" \
             --strict \

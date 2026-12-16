@@ -7,13 +7,13 @@ description: 在日常 PR 中记录面向用户或运维可见的变更，向 ch
 
 ## 红线
 
-- 日常 PR **严禁直接修改根目录 [CHANGELOG.md](../../../CHANGELOG.md)**；CI 会拦截非发版 PR 对 `CHANGELOG.md` 的改动。
-- 每个 PR 只新增自己的独立碎片文件，避免多并发 PR 合并冲突。
+- 日常 PR **严禁直接修改根目录 [CHANGELOG.md](../../../CHANGELOG.md)**，且**无需修改 `changelog.d/README.md`**（避免制造新的共享文件冲突点）。
+- **所有非发版 PR 默认必须新增或修改至少一个 `changelog.d/` 碎片文件**；CI 在 `check.yml` 首个阶段即执行门禁拦截并输出可直接复制的修复命令。
 
-## 1. 判断是否需要写碎片
+## 1. 判断写碎片还是走受控豁免
 
-- **需要写**：面向终端用户、管理员或交付运维可感知的新增能力、行为变更、配置/命令调整、弃用移除、缺陷修复或安全加固。
-- **跳过不写**：纯单元测试补齐、纯内部代码重构、纯开发文档排版、CI 内部微调等无外部可感知影响的改动。
+- **默认写碎片**：面向终端用户、管理员或交付运维可感知的新增能力、行为变更、配置/命令调整、弃用移除、缺陷修复或安全加固。
+- **受控豁免（`no-changelog` 标签）**：纯单元测试补齐、纯内部代码重构、纯文档排版、CI 内部微调等无外部可感知影响的改动，不写碎片并在 PR 页面添加 `no-changelog` 标签放行（`dependabot[bot]` 依赖升级 PR 自动豁免）。
 
 ## 2. 用确定性脚本生成碎片
 
@@ -36,4 +36,4 @@ node scripts/changelog.mjs add \
 提交前必须全部通过：
 
 1. 运行 `node --run check:changelog`，确认新碎片通过命名、分类与正文校验。
-2. 运行 `git status --short` 或 `git diff --name-only origin/main`，确认**未修改 `CHANGELOG.md`**。
+2. 运行 `git status --short` 或 `git diff --name-only origin/main`，确认**未修改 `CHANGELOG.md` 与 `changelog.d/README.md`**。

@@ -24,6 +24,9 @@ export const CANONICAL_CATEGORIES = Object.freeze([
 ]);
 
 export const DEFAULT_FRAGMENTS_DIR = 'changelog.d';
+export const RELEASE_LABEL = 'release';
+export const NO_CHANGELOG_LABEL = 'no-changelog';
+export const AUTO_EXEMPT_AUTHORS = new Set(['dependabot[bot]', 'app/dependabot']);
 export const FRAGMENT_IGNORED_FILES = new Set(['README.md', '.gitkeep']);
 export const FRAGMENT_TYPE_TO_CATEGORY = Object.freeze({
   added: 'Added',
@@ -646,31 +649,144 @@ export function validateFragments(entries) {
   return { ok: errors.length === 0, errors, fragments };
 }
 
+function classifyFragmentChange(entry) {
+  const normalizedPath = String(entry?.path ?? '').replace(/\\/gu, '/');
+  const status = String(entry?.status ?? 'M').trim().toUpperCase();
+  if (status.startsWith('D')) return null;
+  const prefix = `${DEFAULT_FRAGMENTS_DIR}/`;
+  if (!normalizedPath.startsWith(prefix)) return null;
+  const relativeName = normalizedPath.slice(prefix.length);
+  if (FRAGMENT_IGNORED_FILES.has(relativeName)) return null;
+  if (relativeName.includes('/') || parseFragmentFilename(relativeName) === null) {
+    return { valid: false, path: normalizedPath };
+  }
+  return { valid: true, path: normalizedPath };
+}
+
+function formatAddHint(prNumber) {
+  const idToken = prNumber && /^\d+$/u.test(String(prNumber).trim()) ? String(prNumber).trim() : '<issue或pr编号>';
+  const refToken = prNumber && /^\d+$/u.test(String(prNumber).trim()) ? `#${String(prNumber).trim()}` : '#编号';
+  return `  pnpm changelog:add -- --id ${idToken} --slug <短slug> --type <added|changed|deprecated|removed|fixed|security> --text "<面向用户的中文条目（${refToken}）。>"`;
+}
+
 /**
- * Enforce PR changelog policy: regular PRs must write fragments under `changelog.d/`
- * instead of editing `CHANGELOG.md` directly. Release PRs (`release` label or
- * `release/*` / `chore/release*` branch) are exempted.
+ * Enforce PR changelog policy:
+ *   1. Regular PRs must never edit `CHANGELOG.md` directly (prevents merge conflicts).
+ *   2. Regular PRs must add or update at least one valid `changelog.d/<stem>.<type>.md`
+ *      fragment, unless explicitly exempted by the `no-changelog` label or an auto-exempt
+ *      bot author (e.g. `dependabot[bot]`).
+ *   3. Release PRs (`release` label or `release/*` / `chore/release*` branch) are exempted
+ *      so they can promote fragments into `CHANGELOG.md` and delete consumed fragments.
  */
-export function checkPrChangelogPolicy({ changedFiles = [], labels = [], branch = '' } = {}) {
-  const normalizedFiles = changedFiles.map((file) => String(file).replace(/\\/gu, '/'));
-  if (!normalizedFiles.includes('CHANGELOG.md')) {
-    return { ok: true, allowed: true, reason: 'CHANGELOG.md not modified' };
-  }
+export function checkPrChangelogPolicy({
+  changedFiles = [],
+  fileChanges = undefined,
+  labels = [],
+  branch = '',
+  author = '',
+  prNumber = '',
+} = {}) {
+  const changes = Array.isArray(fileChanges)
+    ? fileChanges.map((item) => ({
+      status: String(item?.status ?? 'M').trim().toUpperCase(),
+      path: String(item?.path ?? '').replace(/\\/gu, '/'),
+    }))
+    : changedFiles.map((file) => ({
+      status: 'M',
+      path: String(file).replace(/\\/gu, '/'),
+    }));
+
   const normalizedLabels = labels.map((label) => String(label).trim().toLowerCase());
-  if (normalizedLabels.includes('release')) {
-    return { ok: true, allowed: true, reason: 'exempted by release label' };
+  const trimmedBranch = String(branch).trim();
+  const normalizedAuthor = String(author).trim().toLowerCase();
+  const isReleaseLabel = normalizedLabels.includes(RELEASE_LABEL);
+  const isReleaseBranch = /^(?:release\/|chore\/release(?:$|[/-]))/iu.test(trimmedBranch);
+  const isReleasePr = isReleaseLabel || isReleaseBranch;
+  const touchesChangelog = changes.some((item) => item.path === 'CHANGELOG.md');
+  const addHint = formatAddHint(prNumber);
+
+  if (touchesChangelog) {
+    if (isReleaseLabel) {
+      return { ok: true, allowed: true, reason: `exempted by ${RELEASE_LABEL} label`, fragments: [] };
+    }
+    if (isReleaseBranch) {
+      return { ok: true, allowed: true, reason: `exempted by release branch "${trimmedBranch}"`, fragments: [] };
+    }
+    return {
+      ok: false,
+      allowed: false,
+      code: 'PR_CHANGELOG_DIRECT_EDIT',
+      error: [
+        'Direct edits to CHANGELOG.md are blocked on regular PRs to prevent merge conflicts.',
+        'Revert CHANGELOG.md and add a fragment under changelog.d/ instead:',
+        addHint,
+        `If this PR is a release promotion PR, add the "${RELEASE_LABEL}" label or use a "release/*" branch.`,
+      ].join('\n'),
+    };
   }
-  if (/^(?:release\/|chore\/release(?:$|[/-]))/iu.test(String(branch).trim())) {
-    return { ok: true, allowed: true, reason: `exempted by release branch "${branch}"` };
+
+  if (isReleasePr) {
+    return {
+      ok: true,
+      allowed: true,
+      reason: isReleaseLabel ? `exempted by ${RELEASE_LABEL} label` : `exempted by release branch "${trimmedBranch}"`,
+      fragments: [],
+    };
   }
+
+  const fragmentEntries = changes.map(classifyFragmentChange).filter(Boolean);
+  const invalidFragments = fragmentEntries.filter((entry) => !entry.valid).map((entry) => entry.path);
+  if (invalidFragments.length > 0) {
+    return {
+      ok: false,
+      allowed: false,
+      code: 'PR_CHANGELOG_FRAGMENT_INVALID',
+      error: [
+        `Invalid changelog fragment path(s): ${invalidFragments.join(', ')}`,
+        'Expected flat lowercase kebab-case filename: changelog.d/<id-or-slug>.<added|changed|deprecated|removed|fixed|security>.md',
+        'Generate a valid fragment with:',
+        addHint,
+      ].join('\n'),
+    };
+  }
+
+  const fragmentPaths = fragmentEntries.map((entry) => entry.path);
+  if (fragmentPaths.length > 0) {
+    return {
+      ok: true,
+      allowed: true,
+      reason: `changelog fragment provided (${fragmentPaths.join(', ')})`,
+      fragments: fragmentPaths,
+    };
+  }
+
+  if (normalizedLabels.includes(NO_CHANGELOG_LABEL)) {
+    return {
+      ok: true,
+      allowed: true,
+      reason: `exempted by ${NO_CHANGELOG_LABEL} label`,
+      fragments: [],
+    };
+  }
+
+  if (AUTO_EXEMPT_AUTHORS.has(normalizedAuthor)) {
+    return {
+      ok: true,
+      allowed: true,
+      reason: `exempted for automated author "${author}"`,
+      fragments: [],
+    };
+  }
+
   return {
     ok: false,
     allowed: false,
+    code: 'PR_CHANGELOG_FRAGMENT_MISSING',
     error: [
-      'Direct edits to CHANGELOG.md are blocked on regular PRs to prevent merge conflicts.',
-      'Revert CHANGELOG.md and add a fragment under changelog.d/ instead:',
-      '  pnpm changelog:add -- --id <issue-or-pr> --slug <short-slug> --type <added|changed|deprecated|removed|fixed|security> --text "<中文变更条目（#编号）。>"',
-      'If this PR is a release promotion PR, add the "release" label or use a "release/*" branch.',
+      'Every non-release PR must include at least one valid changelog fragment under changelog.d/.',
+      'Create one with:',
+      addHint,
+      `For purely internal changes with no user or operator impact, add the "${NO_CHANGELOG_LABEL}" label to this PR.`,
     ].join('\n'),
   };
 }
