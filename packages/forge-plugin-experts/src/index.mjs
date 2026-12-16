@@ -181,7 +181,11 @@ export function createExpertsHost(ports) {
   });
 
   const dispatchPorts = Object.freeze({
-    dispatchTask: (body) => dispatch.dispatchTask(body, { signal: ports.getExecutionContext?.()?.signal }),
+    dispatchTask: (body) => {
+      const execution = ports.getExecutionContext?.();
+      return dispatch.dispatchTask(body, { signal: execution?.signal, taskPrompt: execution?.taskPrompt,
+        continuation: execution?.continuation });
+    },
     reconcileByRequest: (params) => dispatch.reconcileByRequest(params),
     getTask: (params) => dispatch.getTask(params),
     getTaskResult: (params) => dispatch.getTaskResult(params),

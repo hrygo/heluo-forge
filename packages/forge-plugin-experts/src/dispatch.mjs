@@ -317,6 +317,8 @@ export function createDispatchService(ports) {
       acceptedAt: existing?.acceptedAt ?? context.acceptedAt,
       status: context.status ?? existing?.status,
       runGeneration: context.runGeneration ?? existing?.runGeneration,
+      deliveredPrompt: context.deliveredPrompt ?? (context.runGeneration === existing?.runGeneration
+        ? existing?.deliveredPrompt : undefined),
       cancelRequested: context.cancelRequested ?? existing?.cancelRequested,
       originSessionRef: context.originSessionRef,
       expertId: context.expertId,
@@ -333,6 +335,26 @@ export function createDispatchService(ports) {
     if (!isNonEmptyString(taskId)) return null;
     const key = deriveCorrelationKey({ ...scope, requestId: `task:${taskId.trim()}` });
     return taskContextById.get(key) ?? null;
+  }
+
+  async function getContinuation({ scope, sessionId, expertId, delegationScope }) {
+    const candidate = [...taskContextById.values()].reverse().find(entry =>
+      entry.originSessionRef === sessionId && entry.expertId === expertId
+      && entry.delegationScope === delegationScope && entry.deliveredPrompt
+      && lookupTaskContext(scope, entry.taskId) === entry);
+    if (!candidate || candidate.cancelRequested || !Number.isSafeInteger(candidate.runGeneration)
+      || candidate.runGeneration < 1) return null;
+    const result = await withTimeout(ports.getDelegraTaskResult({ scope, taskId: candidate.taskId }), 3500);
+    await ports.assertIamIdentityCurrent?.(scope.scopeEpoch, scope);
+    ports.assertScopeCurrent(scope.scopeEpoch, scope);
+    if (result.taskId !== candidate.taskId || result.status !== 'completed'
+      || result.runGeneration !== candidate.runGeneration || lookupTaskContext(scope, candidate.taskId) !== candidate) return null;
+    return Object.freeze({
+      taskId: candidate.taskId,
+      runGeneration: candidate.runGeneration,
+      prompt: candidate.deliveredPrompt.slice(0, 500),
+      summary: typeof result.result?.summary === 'string' ? result.result.summary.slice(0, 500) : '',
+    });
   }
 
   async function open() {
@@ -614,7 +636,7 @@ export function createDispatchService(ports) {
     });
   }
 
-  async function dispatchTask(rawInput, { signal } = {}) {
+  async function dispatchTask(rawInput, { signal, taskPrompt, continuation } = {}) {
     if (!ports.isDispatchEnabled?.()) {
       throw new ExpertsError('EXPERT_DISPATCH_DISABLED', 'Expert dispatch is disabled');
     }
@@ -625,11 +647,11 @@ export function createDispatchService(ports) {
     const input = parsed.data;
 
     const scope = await ports.resolveScope();
-    const send = () => dispatchSelected(input, scope, signal);
+    const send = () => dispatchSelected(input, scope, signal, taskPrompt, continuation);
     return ports.runBoundDelegation ? ports.runBoundDelegation(input.selectionToken, send) : send();
   }
 
-  async function dispatchSelected(input, scope, signal) {
+  async function dispatchSelected(input, scope, signal, taskPrompt, continuation) {
     const startEpoch = scope.scopeEpoch;
 
     // 1. Consume single-use selection binding (verifies scope, session, expiry, and draft digest).
@@ -642,6 +664,16 @@ export function createDispatchService(ports) {
       draftVersion: input.draftVersion,
       reuseRefs: input.reuseRefs,
     });
+
+    // Verify the original draft first. Hash, review and send the exact same
+    // host-supplied prompt. HTTP clients cannot set this out-of-band option.
+    if (taskPrompt !== undefined) {
+      if (!ports.runBoundDelegation || typeof taskPrompt !== 'string' || !taskPrompt.trim()
+        || taskPrompt.length > MAX_TASK_TEXT_CHARS) {
+        throw new ExpertsError('EXPERT_REQUEST_INVALID', 'Invalid expert task prompt');
+      }
+      input = { ...input, taskText: taskPrompt };
+    }
 
     // Only the host may attach prior receipts. Bind them to the outbound
     // policy decision and digest without changing the employee's draft.
@@ -660,7 +692,7 @@ export function createDispatchService(ports) {
         if (!['completed', 'cancelled', 'failed'].includes(entry.status)) {
           state = await ports.getDelegraTask({ scope, taskId: entry.taskId });
           if (state.taskId !== entry.taskId) throw new ExpertsError('EXPERT_REQUEST_INVALID', 'Unexpected task receipt');
-          rememberTaskContext(scope, entry.taskId, { ...entry, status: state.status,
+          rememberTaskContext(scope, entry.taskId, { ...entry, deliveredPrompt: undefined, status: state.status,
             runGeneration: state.runGeneration, cancelRequested: state.cancelRequested });
         }
         if (state.status === 'completed' && state.runGeneration === 1 && !state.cancelRequested) {
@@ -688,10 +720,10 @@ export function createDispatchService(ports) {
       reuseRefs: input.reuseRefs,
       confirmationToken: input.confirmationToken,
       signal,
-    }, (assertEgressCurrent) => dispatchAdmitted(input, scope, binding, payloadDigest, assertEgressCurrent));
+    }, (assertEgressCurrent) => dispatchAdmitted(input, scope, binding, payloadDigest, assertEgressCurrent, continuation));
   }
 
-  async function dispatchAdmitted(input, scope, binding, payloadDigest, assertEgressCurrent) {
+  async function dispatchAdmitted(input, scope, binding, payloadDigest, assertEgressCurrent, continuation) {
     const startEpoch = scope.scopeEpoch;
     assertEgressCurrent();
 
@@ -729,6 +761,13 @@ export function createDispatchService(ports) {
           expertId: binding.expertId,
           delegationScope: binding.delegationScope,
         });
+        if (continuation) {
+          const current = await getContinuation({ scope, sessionId: binding.sessionId,
+            expertId: binding.expertId, delegationScope: binding.delegationScope });
+          if (current?.taskId !== continuation.taskId || current.runGeneration !== continuation.runGeneration) {
+            throw new ExpertsError('EXPERT_TASK_STATE_CONFLICT', 'Expert history changed. Submit the current request again.');
+          }
+        }
         await ports.assertIamIdentityCurrent?.(startEpoch, scope);
         ports.assertScopeCurrent(startEpoch, scope);
         assertEgressCurrent();
@@ -761,6 +800,7 @@ export function createDispatchService(ports) {
           acceptedAt: receipt.acceptedAt ?? createdAt,
           status: receipt.status,
           runGeneration: receipt.runGeneration,
+          deliveredPrompt: input.taskText.slice(0, 500),
           originSessionRef: binding.sessionId,
           expertId: binding.expertId,
           delegationScope: binding.delegationScope,
@@ -1304,6 +1344,7 @@ export function createDispatchService(ports) {
     open,
     close,
     dispatchTask,
+    getContinuation,
     reconcileByRequest,
     listPendingRequests,
     reconcilePendingRequests,

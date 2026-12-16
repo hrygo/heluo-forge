@@ -151,6 +151,7 @@ test('native expert pick claims the real DSH submit and binds the exact draft be
     const [candidate] = await source.candidates({ sessionId: 'session-1' }, { query: '', position: 'leading' });
     const picked = source.onPick({ candidate, session: { sessionId: 'session-1' }, position: 'leading' });
     assert.ok(picked.claim, 'A production pick must claim native submission rather than insert plain text');
+    assert.equal(picked.claim.token, '@CEO ');
     assert.equal(requests.length, 1, 'Picking does not create a task');
     const outcome = await picked.claim.submit('Calculate 17 * 23', {
       get: (name) => name === 'conversation' ? { send: async (text) => { sent.push(text); } }
@@ -162,6 +163,7 @@ test('native expert pick claims the real DSH submit and binds the exact draft be
     });
     assert.equal(sent.length, 1);
     assert.ok(sent[0].includes('a'.repeat(48)));
+    assert.ok(sent[0].includes('name="CEO"'));
     assert.ok(sent[0].endsWith('Calculate 17 * 23'));
     await assert.rejects(() => picked.claim.submit('task', {}, [{ type: 'file', receiptId: 'file-1' }]), /attachment/i);
   } finally {

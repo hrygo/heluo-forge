@@ -531,7 +531,7 @@ async function nativeWiringHarness(context, { missing, dispatchEnabled = true } 
     const messages = [{ id: 'message-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: encodeNativeSelection({ ...picked, taskText }) }] }];
     const signal = new AbortController().signal;
     await listeners.get('agent/pre-step')({ agent, turn: 1, step: 1, messages, signal }, async () => ({ kind: 'enter', messages }));
-    const receipt = await registered.get('forge_experts_delegate').execute({ sessionId: agent.id, selectionToken: picked.selectionToken, taskText }, { agent, signal });
+    const receipt = await registered.get('forge_experts_delegate').execute({ selectionToken: picked.selectionToken, taskPrompt: taskText }, { agent, signal });
     await listeners.get('session/event')(agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
     return receipt;
   }

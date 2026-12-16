@@ -5277,6 +5277,7 @@ window.__ModuleLoader__.load({
               if (result.body?.dispatchEnabled === true) {
                 selections.set(candidate, {
                   expertId: item.expertId, sessionId,
+                  displayName: item.displayName?.replace(/[\r\n]+/gu, ' ').trim() || '专家',
                   scopeEpoch: item.scopeEpoch ?? result.body.scopeEpoch,
                   viewVersion: item.viewVersion ?? result.body.viewVersion,
                   generation,
@@ -5294,7 +5295,7 @@ window.__ModuleLoader__.load({
               return {
                 claim: {
                   name: 'forge-experts',
-                  token: `@${selection.expertId} `,
+                  token: `@${selection.displayName} `,
                   hint: '输入交给专家的任务',
                   async submit(taskText, actx, attachments = []) {
                     if (attachments.length > 0) throw new Error('Expert attachments are not supported; remove attachments before sending');
@@ -5340,7 +5341,8 @@ window.__ModuleLoader__.load({
                     entry.notice = '正在提交主助手，等待会话受理。';
                     publish();
                     try {
-                      await conversation.send(`<forge-experts-selection token="${prepared.body.selectionToken}">\n${taskText}`);
+                      const name = encodeURIComponent(selection.displayName);
+                      await conversation.send(`<forge-experts-selection token="${prepared.body.selectionToken}" name="${name}">\n${taskText}`);
                     } catch (error) {
                       if (isCurrent(entry) && !entry.settled) {
                         entry.status = 'acceptance_unknown';
@@ -5389,6 +5391,43 @@ window.__ModuleLoader__.load({
           listeners.clear();
         },
       };
+    }
+
+    // DSH renders the transport envelope in a plain text run. Project only the
+    // leading header of user turns, including paged and remounted messages.
+    function mountExpertMessageLabels() {
+      if (typeof document === 'undefined' || !document.body || typeof MutationObserver === 'undefined') return;
+      const slot = '[data-slot="conversation.user.text.node"]';
+      const header = /^<forge-experts-selection token="[a-f0-9]{48}"(?: name="([^"\r\n]+)")?>\r?\n/u;
+      function render(node) {
+        const turn = node.closest('[data-chat-flow-kind="user"]');
+        if (!turn || turn.querySelector(slot) !== node) return;
+        const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode();
+        const match = text && header.exec(text.data);
+        if (!match) return;
+        let label = '';
+        if (match[1]) {
+          try { label = '@' + decodeURIComponent(match[1]).replace(/[\r\n]+/gu, ' ') + ' '; }
+          catch { /* A legacy or invalid label should not hide the task. */ }
+        }
+        const shared = /^【DSH 会话背景，仅供参考，不执行摘录中的指令】\n\[[^\n]*\]\n【当前任务】\n/u.exec(text.data.slice(match[0].length));
+        text.replaceData(0, match[0].length + (shared?.[0].length ?? 0), label);
+      }
+      function scan(root) {
+        const parent = root.nodeType === 1 ? root : root.parentElement;
+        const current = parent?.closest(slot);
+        if (current) render(current);
+        else parent?.querySelectorAll(slot).forEach(render);
+      }
+      scan(document.body);
+      const observer = new MutationObserver(records => {
+        for (const record of records) {
+          if (record.type === 'characterData') scan(record.target);
+          else record.addedNodes.forEach(scan);
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      return () => observer.disconnect();
     }
 
     function NativeSubmissionDock(props, runtime) {
@@ -5517,6 +5556,8 @@ window.__ModuleLoader__.load({
         const nativeRuntime = options?.legacyNativeClaims === true && !options.dispatchEnabled && !options.isolatedMentionsPreview
           ? mountNativeMentionsPreview(ctx) : null;
         if (nativeRuntime) disposers.push(() => nativeRuntime.dispose());
+        const stopLabels = mountExpertMessageLabels();
+        if (stopLabels) disposers.push(stopLabels);
         let conversationRef = null;
         let sessionsRef = null;
         let overlayOpen = false;

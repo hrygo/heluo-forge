@@ -113,7 +113,7 @@ function makeHarness({ send, prepareTurn } = {}) {
 }
 
 function delegateInput(agent, picked, taskText = '  Review Q4\nKeep exact whitespace.  ') {
-  return { sessionId: agent.id, selectionToken: picked.selectionToken, taskText };
+  return { selectionToken: picked.selectionToken, taskPrompt: taskText };
 }
 
 test('native selection wire is exact, preserves whitespace, and refuses empty drafts', () => {
@@ -181,7 +181,7 @@ test('bound native user turn reaches the real bridge once and finalizes as accep
   assert.equal(decision.messages[0], user);
   assert.equal(decision.messages[1], context);
   assert.equal(decision.messages[2].source.kind, 'forge-experts');
-  assert.match(decision.messages[2].content[0].text, /Call forge_experts_delegate exactly once/u);
+  assert.match(decision.messages[2].content[0].text, /Call forge_experts_delegate once/u);
   for (const value of Object.values(delegateInput(agent, picked))) {
     assert.ok(decision.messages[2].content[0].text.includes(JSON.stringify(value)));
   }
@@ -432,4 +432,25 @@ test('execution context isolates trusted agents and cancellation across concurre
   assert.deepEqual(secondResult, { agentId: second.id, aborted: false });
   assert.equal(harness.adapter.getExecutionContext(), undefined);
   stop();
+});
+
+test('DSH drafts the prompt while the bound session and original text stay under host control', async () => {
+  let sent;
+  const harness = makeHarness({ send: input => {
+    sent = { ...input, taskPrompt: harness.adapter.getExecutionContext().taskPrompt };
+    return { taskId: 'task-1', requestId: 'request-1', status: 'queued' };
+  } });
+  const agent = await harness.createAgent();
+  const picked = await harness.pick(agent, '只考虑短期');
+  await harness.step(agent, [harness.message(picked, '只考虑短期')]);
+  const input = { selectionToken: picked.selectionToken, taskPrompt: '为青松项目的80万元闲置资金提供低风险短期建议。' };
+  for (const extra of [{ expertId: 'other' }, { sessionId: 'other' }, { taskPrompt: ' ' }, { taskPrompt: '密码：不可外发' }]) {
+    await assert.rejects(harness.execute(agent, { ...input, ...extra }), { code: 'EXPERT_SELECTION_INVALID' });
+  }
+  assert.equal(harness.calls.length, 0);
+  await harness.execute(agent, input);
+  assert.equal(sent.taskText, '只考虑短期');
+  assert.equal(sent.taskPrompt, input.taskPrompt);
+  assert.equal(sent.sessionId, agent.id);
+  harness.dispose();
 });
