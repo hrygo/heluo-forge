@@ -266,6 +266,7 @@ export const FollowupTaskBodySchema = Object.freeze({
  *   isPreferencePending: (params: { scope: object, expertId: string }) => boolean,
  *   checkDelegraSessionScope: (params: object) => Promise<object>,
  *   evaluatePolicy?: (params: object) => Promise<{ decision: 'allow' | 'deny' | 'confirm', reason?: string, confirmationScope?: string }>,
+ *   executeEgress?: (params: object, operation: (assertCurrent: Function) => Promise<object>) => Promise<object>,
  *   openStorageDomain?: (spec: object) => Promise<object>,
  *   createDelegraTask: (params: object) => Promise<object>,
  *   getDelegraTaskByRequest: (params: object) => Promise<object>,
@@ -310,8 +311,13 @@ export function createDispatchService(ports) {
   function rememberTaskContext(scope, taskId, context) {
     if (!isNonEmptyString(taskId)) return;
     const key = deriveCorrelationKey({ ...scope, requestId: `task:${taskId.trim()}` });
-    taskContextById.delete(key);
+    const existing = taskContextById.get(key);
     taskContextById.set(key, Object.freeze({
+      taskId: taskId.trim(),
+      acceptedAt: existing?.acceptedAt ?? context.acceptedAt,
+      status: context.status ?? existing?.status,
+      runGeneration: context.runGeneration ?? existing?.runGeneration,
+      cancelRequested: context.cancelRequested ?? existing?.cancelRequested,
       originSessionRef: context.originSessionRef,
       expertId: context.expertId,
       delegationScope: context.delegationScope,
@@ -559,6 +565,12 @@ export function createDispatchService(ports) {
     );
   }
 
+  async function executeEgress(policyInput, operation) {
+    if (typeof ports.executeEgress === 'function') return ports.executeEgress(policyInput, operation);
+    await checkPolicy(policyInput);
+    return operation(() => {});
+  }
+
   async function verifyInPreferenceBoundary({ scope, startEpoch, expertId, delegationScope }) {
     const runBoundary = typeof ports.runInPreferenceBoundary === 'function'
       ? ports.runInPreferenceBoundary
@@ -602,7 +614,7 @@ export function createDispatchService(ports) {
     });
   }
 
-  async function dispatchTask(rawInput) {
+  async function dispatchTask(rawInput, { signal } = {}) {
     if (!ports.isDispatchEnabled?.()) {
       throw new ExpertsError('EXPERT_DISPATCH_DISABLED', 'Expert dispatch is disabled');
     }
@@ -613,11 +625,11 @@ export function createDispatchService(ports) {
     const input = parsed.data;
 
     const scope = await ports.resolveScope();
-    const send = () => dispatchSelected(input, scope);
+    const send = () => dispatchSelected(input, scope, signal);
     return ports.runBoundDelegation ? ports.runBoundDelegation(input.selectionToken, send) : send();
   }
 
-  async function dispatchSelected(input, scope) {
+  async function dispatchSelected(input, scope, signal) {
     const startEpoch = scope.scopeEpoch;
 
     // 1. Consume single-use selection binding (verifies scope, session, expiry, and draft digest).
@@ -631,6 +643,32 @@ export function createDispatchService(ports) {
       reuseRefs: input.reuseRefs,
     });
 
+    // Only the host may attach prior receipts. Bind them to the outbound
+    // policy decision and digest without changing the employee's draft.
+    if (ports.runBoundDelegation && input.reuseRefs.length === 0 && binding.sessionId) {
+      const history = [...taskContextById.values()].filter((entry) =>
+        entry.originSessionRef === binding.sessionId &&
+        entry.expertId === binding.expertId &&
+        entry.delegationScope === binding.delegationScope &&
+        lookupTaskContext(scope, entry.taskId) === entry &&
+        /^task_[a-f0-9]{16}$/u.test(entry.taskId));
+      history.sort((a, b) => Date.parse(b.acceptedAt) - Date.parse(a.acceptedAt));
+      const refs = [];
+      for (const entry of history) {
+        if (refs.length === 6) break;
+        let state = entry;
+        if (!['completed', 'cancelled', 'failed'].includes(entry.status)) {
+          state = await ports.getDelegraTask({ scope, taskId: entry.taskId });
+          if (state.taskId !== entry.taskId) throw new ExpertsError('EXPERT_REQUEST_INVALID', 'Unexpected task receipt');
+          rememberTaskContext(scope, entry.taskId, { ...entry, status: state.status,
+            runGeneration: state.runGeneration, cancelRequested: state.cancelRequested });
+        }
+        if (state.status === 'completed' && state.runGeneration === 1 && !state.cancelRequested) {
+          refs.unshift('dsh-turn:' + entry.taskId);
+        }
+      }
+      input = { ...input, reuseRefs: Object.freeze(refs) };
+    }
     const payloadDigest = computeDispatchDigest({
       expertId: binding.expertId,
       delegationScope: binding.delegationScope,
@@ -639,7 +677,7 @@ export function createDispatchService(ports) {
     });
 
     // 2. Evaluate Forge Policy outside the preference serial boundary (§3.6).
-    await checkPolicy({
+    return executeEgress({
       action: 'expert.dispatch',
       expertId: binding.expertId,
       orgId: scope.orgId,
@@ -649,7 +687,13 @@ export function createDispatchService(ports) {
       taskText: input.taskText,
       reuseRefs: input.reuseRefs,
       confirmationToken: input.confirmationToken,
-    });
+      signal,
+    }, (assertEgressCurrent) => dispatchAdmitted(input, scope, binding, payloadDigest, assertEgressCurrent));
+  }
+
+  async function dispatchAdmitted(input, scope, binding, payloadDigest, assertEgressCurrent) {
+    const startEpoch = scope.scopeEpoch;
+    assertEgressCurrent();
 
     // 3. Persist minimal #247 request correlation BEFORE outbound delivery.
     const requestId = generateRequestId();
@@ -685,6 +729,9 @@ export function createDispatchService(ports) {
           expertId: binding.expertId,
           delegationScope: binding.delegationScope,
         });
+        await ports.assertIamIdentityCurrent?.(startEpoch, scope);
+        ports.assertScopeCurrent(startEpoch, scope);
+        assertEgressCurrent();
       } catch (error) {
         await persistCorrelationBestEffort(scope, {
           ...baseRecord,
@@ -711,6 +758,9 @@ export function createDispatchService(ports) {
         });
         noteAccepted(deliveryKey);
         rememberTaskContext(scope, receipt.taskId, {
+          acceptedAt: receipt.acceptedAt ?? createdAt,
+          status: receipt.status,
+          runGeneration: receipt.runGeneration,
           originSessionRef: binding.sessionId,
           expertId: binding.expertId,
           delegationScope: binding.delegationScope,
@@ -828,6 +878,10 @@ export function createDispatchService(ports) {
         }
         if (record) {
           rememberTaskContext(scope, authoritative.taskId ?? record.taskId, {
+            acceptedAt: authoritative.acceptedAt ?? record.createdAt,
+            status: authoritative.status,
+            runGeneration: authoritative.runGeneration,
+            cancelRequested: authoritative.cancelRequested,
             originSessionRef: record.originSessionRef,
             expertId: record.expertId,
             delegationScope: record.delegationScope,
@@ -881,15 +935,20 @@ export function createDispatchService(ports) {
     return ports.getDelegraTask({ scope, taskId: taskId.trim() });
   }
 
-  async function getTaskResult({ taskId }) {
+  async function getTaskResult({ taskId, attachmentId }) {
     if (!isNonEmptyString(taskId)) {
       throw new ExpertsError('EXPERT_REQUEST_INVALID', 'taskId is required');
     }
     const scope = await ports.resolveScope();
-    return ports.getDelegraTaskResult({ scope, taskId: taskId.trim() });
+    const result = await ports.getDelegraTaskResult({ scope, taskId: taskId.trim(), ...(attachmentId ? { attachmentId } : {}) });
+    if (attachmentId) {
+      await ports.assertIamIdentityCurrent?.(scope.scopeEpoch, scope);
+      ports.assertScopeCurrent(scope.scopeEpoch, scope);
+    }
+    return result;
   }
 
-  async function followupTask({ taskId, ...rawBody }) {
+  async function followupTask({ taskId, ...rawBody }, { signal } = {}) {
     if (!ports.isDispatchEnabled?.()) {
       throw new ExpertsError('EXPERT_DISPATCH_DISABLED', 'Expert dispatch is disabled');
     }
@@ -903,7 +962,6 @@ export function createDispatchService(ports) {
     }
     const input = parsed.data;
     const scope = await ports.resolveScope();
-    const startEpoch = scope.scopeEpoch;
     const requestId = input.requestId ?? generateRequestId();
     const knownContext = lookupTaskContext(scope, cleanTaskId);
     const payloadDigest = computeCanonicalDigest({
@@ -913,7 +971,7 @@ export function createDispatchService(ports) {
     });
 
     // 1. Evaluate Forge Policy outside the preference serial boundary (§3.6).
-    await checkPolicy({
+    return executeEgress({
       action: 'expert.followup',
       taskId: cleanTaskId,
       ...(knownContext ? {
@@ -926,7 +984,15 @@ export function createDispatchService(ports) {
       taskText: input.taskText,
       reuseRefs: input.reuseRefs,
       confirmationToken: input.confirmationToken,
+      signal,
+    }, async (assertEgressCurrent) => {
+      assertEgressCurrent();
+      return followupAdmitted(input, scope, cleanTaskId, requestId, knownContext, payloadDigest, assertEgressCurrent);
     });
+  }
+
+  async function followupAdmitted(input, scope, cleanTaskId, requestId, knownContext, payloadDigest, assertEgressCurrent) {
+    const startEpoch = scope.scopeEpoch;
 
     // Fail closed if task context is absent (e.g. after restart before by-request reconciliation):
     // never persist placeholder identities or bypass preference/scope verification.
@@ -978,6 +1044,9 @@ export function createDispatchService(ports) {
           expertId: knownContext.expertId,
           delegationScope: knownContext.delegationScope,
         });
+        await ports.assertIamIdentityCurrent?.(startEpoch, scope);
+        ports.assertScopeCurrent(startEpoch, scope);
+        assertEgressCurrent();
       } catch (error) {
         await persistCorrelationBestEffort(scope, {
           ...baseRecord,

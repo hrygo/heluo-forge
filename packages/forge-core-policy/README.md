@@ -48,6 +48,7 @@
 
 - **语义开关**：`denyUnknownAction`、`denyHumanRecord`、`protectPaths` 默认关闭、可独立开启、只收紧权限、依赖不可用时 fail-closed。`gitee.review.record`（`forge_gitee_review_record`）在 `denyHumanRecord` 开启后拒绝；命令面人工记录恒由 `POLICY_COMMAND_ACTION_RESERVED` 拒绝。
 - **动作确认与流程闸**：`confirmPush` 仅对 `gitee.git.push`、`confirmDopWrite` 仅对 `change.clarification.write` 弹确认卡；`enforceProcessRules` 开启后先过硬规则（直接拒绝）与软规则（并入确认卡）。依赖 DOP 变更状态与计划状态的两条规则（`change-in-progress`、`plan-confirmed`）在事实源注入前不参与判定；其余配置面见[分阶段实施计划 §5](../../docs/plans/2026-11-19-policy-minimal-gates.md#5-分阶段实施)。
+- **专家外发**：共享目录登记 `expert.dispatch`（目标 `expert`）与 `expert.followup`（目标 `expert-task`）。两者始终校验当前 IAM 会话、扫描任务正文及只读引用，并使用原生会话确认通道每次确认；七条研发规则全部关闭也不关闭这些门禁。未登记、硬内容命中、扫描不完整、取消或卸载时拒绝，正文及引用值不进入审计。真实传输必须位于 `policy.executeAction` 的执行回调内；不提供 `decideEgress` 或独立确认票据服务。当前证据覆盖本地回归，真实企业环境待验。
 - **IAM 隔离许可实验入口**：[私有算法](src/iam-consumer.mjs)、[合成工具/命令入口](src/iam-consumer-tools.mjs)、[合成模型入口](src/iam-consumer-models.mjs)与[显式测试入口](src/isolated-testing.mjs)为本地 SDK-shaped 局部验证实现，普通 `apply` 不启用、不改默认模型、不接真实提供方；具体验证证据见[实测边界](../../docs/design/verification/forge-policy.md)。
 
 ## 验证

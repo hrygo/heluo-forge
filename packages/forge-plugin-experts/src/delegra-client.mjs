@@ -259,6 +259,9 @@ export function createDelegraClient(options) {
       }
 
       status = Number(response?.status ?? 0);
+      if (status === 404 && query?.attachmentId) {
+        throw new ExpertsError('EXPERT_TASK_NOT_FOUND', 'Attachment unavailable');
+      }
       // Fail closed on any 3xx redirect (non-retryable security boundary) so
       // bearer credentials are never forwarded across origins.
       if (status >= 300 && status < 400) {
@@ -534,14 +537,14 @@ export function createDelegraClient(options) {
     return Object.freeze({ ...data, scope: verifiedScope });
   }
 
-  async function getTaskResult({ scope, taskId }) {
+  async function getTaskResult({ scope, taskId, attachmentId }) {
     if (!scope || !isNonEmptyString(scope.orgId) || !isNonEmptyString(taskId)) {
       throw new ExpertsError('EXPERT_REQUEST_INVALID', 'scope and taskId are required');
     }
     const { data, scope: verifiedScope } = await requestJson({
       method: 'GET',
       path: `${EMPLOYEE_API_PREFIX}/expert-tasks/${encodeURIComponent(taskId.trim())}/result`,
-      query: { orgId: scope.orgId },
+      query: { orgId: scope.orgId, ...(attachmentId ? { attachmentId } : {}) },
       orgId: scope.orgId,
       expectedScope: scope,
     });

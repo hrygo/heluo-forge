@@ -115,6 +115,8 @@ const UNION_ACTIONS = [
   'gitee.review.publish',
   'gitee.git.push',
   'gitee.review.record',
+  'expert.dispatch',
+  'expert.followup',
 ];
 /** 只读动作一律不登记：登记了会在挂载期被策略拒绝（read action is out of scope）。 */
 const READ_ACTIONS = [
@@ -244,7 +246,7 @@ test('D-1: gitee 回滚文档引用真实插件行 id（heluo-gitee），不得�
   assert.ok(giteeRollbackIdProblems(broken).length > 0, '写回 `id: forge-gitee` 后判据必须能识别');
 });
 
-test('D-5: 只由企业层提供六条受控写目录且不得清空', () => {
+test('D-5: 只由企业层提供八条受控写目录且不得清空', () => {
   const layers = mergedLayers();
   assertSinglePolicy(layers);
 
