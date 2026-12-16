@@ -20,6 +20,7 @@ import {
   getPublicBrandSummary,
 } from './brand-profile.mjs';
 import { createDopClient } from './dop-client.mjs';
+import { createDopOidcExchanger } from './dop-oidc-exchange.mjs';
 import { ERROR_CODES, toErrorEnvelope, WorkbenchError } from './errors.mjs';
 import { createPreferencesStore, DEFAULT_PREFERENCES } from './preferences.mjs';
 import { createRmpClient } from './rmp-sso.mjs';
@@ -136,6 +137,7 @@ export function createSessionRuntime(options) {
   function resetCachesIfSessionChanged(sessionKey) {
     if (lastSessionKey && lastSessionKey !== sessionKey) {
       profileCache.delete(lastSessionKey);
+      dopOidcExchanger?.clearCache(lastSessionKey);
       rmpClient?.clearCache(lastSessionKey);
     }
     lastSessionKey = sessionKey;
@@ -161,6 +163,7 @@ export function createSessionRuntime(options) {
     const session = iam.getSession();
     if (!session || session.signedIn !== true) {
       if (lastSessionKey) {
+        dopOidcExchanger?.clearCache(lastSessionKey);
         rmpClient?.clearCache(lastSessionKey);
         profileCache.delete(lastSessionKey);
         lastSessionKey = '';
@@ -189,8 +192,19 @@ export function createSessionRuntime(options) {
     return token;
   }
 
+  let dopOidcExchanger;
   let dopClient;
   let rmpClient;
+
+  async function resolveDopToken({ forceRefresh = false } = {}) {
+    const auth = resolveAuthSession();
+    if (!dopOidcExchanger) return resolveRawToken();
+    return dopOidcExchanger.resolveDopToken({
+      sessionKey: auth.sessionKey,
+      forceRefresh,
+    });
+  }
+
   const brandClient = createBrandProfileClient({
     getApiBaseUrl: () => effectiveBaseUrl,
     getOptionalToken: () => resolveOptionalToken(),
@@ -205,22 +219,31 @@ export function createSessionRuntime(options) {
     // 已配置的地址原样保留（本机覆写、插件配置、环境变量），没有配置地址时才取网络区域入口。
     const nextZoneBaseUrl = nextCfg.apiBaseUrl === '' ? networkZoneApiBaseUrl(getNetwork()) : '';
     const nextEffectiveBaseUrl = nextZoneBaseUrl === '' ? nextCfg.apiBaseUrl : nextZoneBaseUrl;
+    const nextDopOidcExchanger = createDopOidcExchanger({
+      apiBaseUrl: nextEffectiveBaseUrl,
+      requestTimeoutMs: nextCfg.requestTimeoutMs,
+      getIamToken: resolveRawToken,
+      fetchImpl,
+      now,
+      logger,
+    });
     const nextDopClient = createDopClient({
       apiBaseUrl: nextEffectiveBaseUrl,
       requestTimeoutMs: nextCfg.requestTimeoutMs,
-      getToken: resolveRawToken,
+      getToken: resolveDopToken,
       fetchImpl,
       logger,
     });
     const nextRmpClient = createRmpClient({
       apiBaseUrl: nextEffectiveBaseUrl,
       requestTimeoutMs: nextCfg.requestTimeoutMs,
-      getSsoToken: resolveRawToken,
+      getSsoToken: resolveDopToken,
       fetchImpl,
       now,
       logger,
     });
 
+    const prevDopOidcExchanger = dopOidcExchanger;
     const prevRmpClient = rmpClient;
     config = nextCfg;
     hasConfigOverride = nextHasOverride;
@@ -230,9 +253,17 @@ export function createSessionRuntime(options) {
     isLoopbackEndpoint = isLoopbackUrl(effectiveBaseUrl);
     endpointKind = isLoopbackEndpoint ? 'local-loopback' : 'enterprise';
     portalLinks = buildPortalLinks(effectiveBaseUrl);
+    dopOidcExchanger = nextDopOidcExchanger;
     dopClient = nextDopClient;
     rmpClient = nextRmpClient;
 
+    if (prevDopOidcExchanger) {
+      try {
+        prevDopOidcExchanger.dispose();
+      } catch {
+        // ignore
+      }
+    }
     if (prevRmpClient) {
       try {
         if (typeof prevRmpClient.dispose === 'function') prevRmpClient.dispose();
@@ -539,6 +570,7 @@ export function createSessionRuntime(options) {
     }
     profileCache.clear();
     brandClient.clearCache();
+    dopOidcExchanger?.dispose?.();
     if (typeof rmpClient.dispose === 'function') rmpClient.dispose();
     else rmpClient.clearCache();
   }
@@ -563,7 +595,7 @@ export function createSessionRuntime(options) {
     try {
       const auth = resolveAuthSession({ allowSignedOut: true });
       if (!auth.ready) return '';
-      return await resolveRawToken();
+      return await resolveDopToken();
     } catch {
       return '';
     }
