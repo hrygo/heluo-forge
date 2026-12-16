@@ -2464,6 +2464,7 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const syncPendingNotice = '暂时无法获取最新进度，请稍后刷新。';
       const handleRefresh = async () => {
         if (!model.canRefresh) return;
         const operation = beginOperation();
@@ -2473,7 +2474,8 @@ window.__ModuleLoader__.load({
           const statusRes = await fetchTaskStatus(targetTaskId);
           if (!isCurrentOperation(operation) || clearDeniedResult(statusRes)) return;
           if (!statusRes.ok) {
-            setNotice(resultNotice(statusRes));
+            const reason = resultNotice(statusRes);
+            setNotice(reason === ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE ? syncPendingNotice : reason);
             return;
           }
           const statusPatch = pickTaskMutationFields(statusRes.body);
@@ -2512,7 +2514,7 @@ window.__ModuleLoader__.load({
           if (readAuthorizedResult) resultAccessDeniedRef.current = false;
           updateTask(mergeTaskGeneration(current, finalPatch, { resetPreviousResult }));
         } catch {
-          if (isCurrentOperation(operation)) setNotice(ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE);
+          if (isCurrentOperation(operation)) setNotice(syncPendingNotice);
         } finally {
           finishOperation(operation);
         }
@@ -2592,6 +2594,7 @@ window.__ModuleLoader__.load({
         return () => window.clearInterval(timer);
       }, [active, model.canRefresh, model.taskId, model.runGeneration]);
       if (scopeInvalidatedRef.current) return null;
+      const syncPending = active && !switchedTask && notice === syncPendingNotice;
       const shortStatus = { accepted: '已受理', queued: '排队中', running: '正在处理', cancelling: '正在取消',
         unknown: '待确认', pending_delivery: '待确认', waiting_user: '需要补充信息' }[model.status] ?? model.statusLabel;
       return h('div', {
@@ -2605,7 +2608,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'fexp-task-mark', 'aria-hidden': true, 'data-active': active ? '' : undefined },
             active ? '' : completed ? '✓' : model.status === 'cancelled' ? '–' : '!'),
           h('strong', null, model.expertName === '专家智能体' ? '专家任务' : model.expertName),
-          h('span', { className: 'fexp-task-status-badge', 'aria-live': 'polite', 'data-testid': 'fexp-task-status-badge' }, shortStatus),
+          h('span', { className: 'fexp-task-status-badge', 'aria-live': 'polite', 'data-testid': 'fexp-task-status-badge' }, syncPending ? '状态待同步' : shortStatus),
         ),
         h('div', { className: 'fexp-task-detail' },
         h('div', { className: 'fexp-task-card-meta' },
@@ -2662,7 +2665,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'fexp-task-card-actions' },
           model.canReconcile ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-primary fexp-btn-compact', disabled: busy, 'data-testid': 'fexp-task-reconcile', onClick: handleReconcile }, '按原请求号对账') : null,
           model.canRefresh ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', disabled: busy, 'data-testid': 'fexp-task-refresh', onClick: handleRefresh }, '刷新状态') : null,
-          model.canCancel ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', disabled: busy, 'data-testid': 'fexp-task-cancel', onClick: handleCancel }, '请求取消') : null,
+          model.canCancel && !syncPending ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', disabled: busy, 'data-testid': 'fexp-task-cancel', onClick: handleCancel }, '请求取消') : null,
         ),
         )),
       );
@@ -5511,8 +5514,10 @@ window.__ModuleLoader__.load({
       return h('div', { 'data-testid': 'fexp-native-status', role: 'status' },
         ...entries.map((entry) => h('div', {
         key: entry.sessionId, 'data-request-status': entry.status,
-      }, h('span', null, entry.notice), entry.recoverable ? h('button', {
-        type: 'button', 'data-testid': 'fexp-native-recover', onClick: () => runtime.recover(entry),
+        style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12,
+          color: 'var(--dsw-alias-label-secondary, #64748b)', padding: '4px 8px' },
+      }, h('span', null, entry.recoverable ? '草稿已保留' : entry.notice), entry.recoverable ? h('button', {
+        type: 'button', className: 'fexp-btn fexp-btn-compact', 'data-testid': 'fexp-native-recover', onClick: () => runtime.recover(entry),
       }, '取回任务草稿') : null)));
     }
 
@@ -5584,7 +5589,7 @@ window.__ModuleLoader__.load({
       // DSH already renders the active tool call and elapsed-time indicator.
       // Keep this slot silent until the authoritative tool result exists.
       if (props.phase !== 'result') return null;
-      if (props.block?.isError) return h('div', { role: 'status' }, '专家请求未获确认，请查看会话请求状态。');
+      if (props.block?.isError) return null;
       let task = null;
       for (const part of props.block?.content ?? []) {
         if (part.type !== 'text') continue;
@@ -5592,8 +5597,7 @@ window.__ModuleLoader__.load({
         if (task && typeof task === 'object' && (normalizeCardId(task.taskId) || normalizeCardId(task.requestId))) break;
         task = null;
       }
-      return task ? h(ExpertTaskStatusCard, { initialTask: task })
-        : h('div', { role: 'status' }, '专家请求已返回，未提供可查询的任务号。');
+      return task ? h(ExpertTaskStatusCard, { initialTask: task }) : null;
     }
 
     function mountIsolatedMentionsSource(ctx) {
@@ -5857,12 +5861,15 @@ window.__ModuleLoader__.load({
             for (const [key, id] of [
               ['forge_experts.delegate', 'forge-experts-task-card'],
               ['forge_experts_delegate', 'forge-experts-native-task-card'],
+              ['forge_experts.get_status', 'forge-experts-status-read'],
+              ['forge_experts_get_status', 'forge-experts-native-status-read'],
+              ['forge_experts_wait_result', 'forge-experts-native-wait'],
               ['forge_experts.get_result', 'forge-experts-result-files'],
               ['forge_experts_get_result', 'forge-experts-native-result-files'],
             ]) {
               const disposeView = ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
                 name: 'tool.call.toolview', key, id, order: 25, label: () => '专家任务状态',
-              }, key.endsWith('get_result') ? NativeExpertFiles : NativeExpertToolCard));
+              }, key.endsWith('get_status') ? () => null : key.endsWith('result') ? NativeExpertFiles : NativeExpertToolCard));
               if (typeof disposeView === 'function') disposers.push(disposeView);
             }
             const disposeSummon = ctx.slots.inject('conversation.input.right', () => ctx.slots.register({

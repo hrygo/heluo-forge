@@ -6,7 +6,7 @@ import { createSelectionService } from '../src/selection.mjs';
 import { createExpertToolBridge } from '../src/tool.mjs';
 import { ExpertsError } from '../src/errors.mjs';
 
-function makeHarness({ send, prepareTurn } = {}) {
+function makeHarness({ send, prepareTurn, readStatus, readResult } = {}) {
   let scope = { instanceId: 'inst-1', orgId: 'org-1', issuer: 'https://iam.corp.example', subject: 'employee-a', scopeEpoch: 1 };
   let signedIn = true;
   const agents = new Map();
@@ -58,8 +58,8 @@ function makeHarness({ send, prepareTurn } = {}) {
       calls.push(input);
       return send ? send(input) : { taskId: 'task-1', requestId: 'request-1', status: 'queued' };
     }),
-    getTask: async ({ taskId }) => ({ taskId, status: 'running' }),
-    getTaskResult: async ({ taskId }) => ({ taskId, status: 'succeeded', summary: 'Expert result' }),
+    getTask: readStatus ?? (async ({ taskId }) => ({ taskId, status: 'running' })),
+    getTaskResult: readResult ?? (async ({ taskId }) => ({ taskId, status: 'succeeded', summary: 'Expert result' })),
     reconcileByRequest: async () => ({ taskId: 'task-1', status: 'running' }),
     followupTask: async () => ({ taskId: 'task-1', status: 'queued' }),
     cancelTask: async () => ({ taskId: 'task-1', status: 'cancelling' }),
@@ -382,6 +382,7 @@ test('native tools expose supported parameters, execute and canonical output', a
     'forge_experts_get_result',
     'forge_experts_get_status',
     'forge_experts_reconcile',
+    'forge_experts_wait_result',
   ]);
   const statusTool = harness.registeredTools.get('forge_experts_get_status');
   assert.equal(statusTool.parameters.properties.taskId.type, 'string');
@@ -453,4 +454,36 @@ test('DSH drafts the prompt while the bound session and original text stay under
   assert.equal(sent.taskPrompt, input.taskPrompt);
   assert.equal(sent.sessionId, agent.id);
   harness.dispose();
+});
+
+test('native wait reads a finished result and respects cancellation while pending', async () => {
+  let status = 'completed';
+  const harness = makeHarness({ readStatus: async ({ taskId }) => ({ taskId, status }) });
+  try {
+    const agent = await harness.createAgent();
+    const wait = signal => harness.execute(agent, { taskId: 'task-1' }, 'forge_experts_wait_result', signal);
+    assert.equal((await wait()).summary, 'Expert result');
+    status = 'running';
+    const controller = new AbortController();
+    const pending = wait(controller.signal);
+    await new Promise(resolve => setImmediate(resolve));
+    controller.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+    status = 'failed';
+    assert.equal((await wait()).status, 'failed');
+  } finally { harness.dispose(); }
+});
+
+test('native wait never returns an unversioned or later result for a known generation', async () => {
+  for (const runGeneration of [undefined, 3]) {
+    const harness = makeHarness({
+      readStatus: async ({ taskId }) => ({ taskId, status: 'completed', runGeneration: 2 }),
+      readResult: async ({ taskId }) => ({ taskId, status: 'completed', runGeneration }),
+    });
+    try {
+      const agent = await harness.createAgent();
+      await assert.rejects(harness.execute(agent, { taskId: 'task-1' }, 'forge_experts_wait_result'),
+        { code: 'EXPERT_SELECTION_INVALID' });
+    } finally { harness.dispose(); }
+  }
 });

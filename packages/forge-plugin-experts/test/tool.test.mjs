@@ -434,7 +434,8 @@ test('apply() mounts native DSH events and strict tool contracts without an agen
   };
   await apply(ctx, { managementEnabled: true, dispatchEnabled: true });
   assert.equal(services.get('forgeExperts').dispatchEnabled, true);
-  assert.equal(registered.size, 6);
+  assert.equal(registered.size, 7);
+  assert.ok(registered.has('forge_experts_wait_result'));
   assert.equal(typeof listeners.get('agent/pre-step'), 'function');
   assert.equal(listeners.has('agent/created'), false);
   for (const dispose of effects.reverse()) await dispose();

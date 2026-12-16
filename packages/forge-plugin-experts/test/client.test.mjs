@@ -329,6 +329,7 @@ test('native task presentation registers supported keyed tool views and reads ac
     assert.equal(harness.registered.some(({ meta }) => meta.name === 'chat.taskCard'), false);
     const view = harness.registered.find(({ meta }) => meta.name === 'tool.call.toolview' && meta.key === 'forge_experts.delegate');
     assert.ok(view);
+    assert.equal(view.component({ phase: 'result', block: { isError: true, content: [] } }), null);
     assert.equal(view.component({ phase: 'running', block: { isError: false, content: [] } }), null);
     assert.equal(view.component({ phase: 'call', block: { isError: false, content: [] } }), null);
     const rendered = view.component({ phase: 'result', block: { isError: false, content: [

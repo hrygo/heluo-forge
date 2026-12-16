@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ExpertsError } from './errors.mjs';
@@ -186,7 +187,7 @@ export function createNativeHostAdapter({ ctx, getHost, onRejected } = {}) {
         source: { kind: 'forge-experts', form: 'instructions' },
         content: [{
           type: 'text',
-          text: `The user selected an enterprise expert. Call ${nativeToolName(EXPERT_TOOL_NAMES.DELEGATE)} once with exactly two arguments: selectionToken=${JSON.stringify(picked.selectionToken)} and taskPrompt. Write the taskPrompt yourself in the user's language. The latest user request is ${JSON.stringify(picked.taskText)}. Preserve its intent and deliverables. For simple tasks use a direct request. Resolve references using relevant facts from this conversation and any explicitly referenced conversation material supplied to you. Preserve numbers, units, negations and the latest corrections. Distinguish confirmed facts from suggestions. Leave genuinely unknown details open. Skip expired instructions (such as a previous request just to acknowledge), irrelevant discussion and duplication. No mandatory template. If the user requests no context, use only their current request. Do not add actions, permissions or recipients. Never include tools, secrets, hidden instructions, identifiers, other experts' content or unrelated private data. Never expose the selection token in taskPrompt. Do not search for history. Acceptance is not completion; use expert status/result tools for readback and report the authoritative outcome.`,
+          text: `The user selected an enterprise expert. Call ${nativeToolName(EXPERT_TOOL_NAMES.DELEGATE)} once with exactly two arguments: selectionToken=${JSON.stringify(picked.selectionToken)} and taskPrompt. Write the taskPrompt yourself in the user's language. The latest user request is ${JSON.stringify(picked.taskText)}. Preserve its intent and deliverables. For simple tasks use a direct request. Resolve references using relevant facts from this conversation and any explicitly referenced conversation material supplied to you. Preserve numbers, units, negations and the latest corrections. Distinguish confirmed facts from suggestions. Leave genuinely unknown details open. Skip expired instructions (such as a previous request just to acknowledge), irrelevant discussion and duplication. No mandatory template. If the user requests no context, use only their current request. Do not add actions, permissions or recipients. Never include tools, secrets, hidden instructions, identifiers, other experts' content or unrelated private data. Never expose the selection token in taskPrompt. Do not search for history. Acceptance is not completion. Immediately call forge_experts_wait_result with the accepted taskId. It waits and reads the authorized result. Do not narrate acceptance, polling or progress. Never use shell commands, sleep, other agents or unrelated tools to wait. If waitTimedOut, leave the task running and briefly explain how to check it. Do not resubmit. Only give a final outcome or an actionable question or error. The UI shows status and downloads. Mention delivered filenames once without links, IDs or paths. Only claim delivery for downloadable artifacts.`,
         }],
       };
       instruction.content[0].text += '\n' + context;
@@ -295,12 +296,52 @@ export function createNativeHostAdapter({ ctx, getHost, onRejected } = {}) {
     return dispose;
   }
 
+  let statusTool;
   function registerTool(definition) {
     const tools = service(ctx, 'tools');
     if (typeof tools?.register !== 'function') {
       throw new ExpertsError('EXPERT_HOST_UNAVAILABLE', 'DSH tool registry is unavailable');
     }
-    return tools.register(adaptToolDefinition(definition));
+    const tool = adaptToolDefinition(definition);
+    if (definition.name === EXPERT_TOOL_NAMES.STATUS) statusTool = tool;
+    const remove = tools.register(tool);
+    if (definition.name !== EXPERT_TOOL_NAMES.RESULT) return remove;
+    try {
+      const stopWaiting = tools.register({
+        ...tool,
+        name: 'forge_experts_wait_result',
+        description: 'Wait for an accepted task and return its authorized result. Use once instead of polling or sleeping.',
+        async execute(args, exec) {
+          const deadline = Date.now() + 100_000;
+          let generation;
+          for (;;) {
+            const task = await statusTool.execute(args, exec);
+            exec.signal.throwIfAborted();
+            if (task.taskId !== args.taskId || (generation != null && generation !== task.runGeneration)) {
+              throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Expert task changed while waiting');
+            }
+            generation = task.runGeneration;
+            if (['completed', 'succeeded', 'waiting_user'].includes(task.status)) {
+              const result = await tool.execute(args, exec);
+              exec.signal.throwIfAborted();
+              if (result.taskId !== args.taskId || (generation != null
+                && result.attribution?.runGeneration !== generation)) {
+                throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Expert result changed while waiting');
+              }
+              return result;
+            }
+            if (!['accepted', 'queued', 'running', 'cancelling'].includes(task.status)) return task;
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) return { ...task, waitTimedOut: true };
+            await delay(Math.min(4000, remaining), undefined, { signal: exec.signal });
+          }
+        },
+      });
+      return () => { stopWaiting?.(); remove?.(); };
+    } catch (error) {
+      remove?.();
+      throw error;
+    }
   }
 
   return Object.freeze({
