@@ -49,10 +49,9 @@ import {
   releaseDocumentOf,
   releaseSectionOf,
 } from '../scripts/lib/release-config.mjs';
-import { NACOS_KEYS } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
-import { copyExtensionSources, documentEnv, documentTextOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, selectionOf, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, setSyntheticEgmLock, stageSyntheticEgmArchive, writeSyntheticEgmArchive, XIAOYUAN, XIAOYUAN_LISTED, XIAOYUAN_TOKENS } from './support/employee-package-fixture.mjs';
+import { copyExtensionSources, documentEnv, documentTextOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, selectionOf, sha256Of, SKILLS_MANAGER, SKILLS_MANAGER_LISTED, SKILLS_MANAGER_SECRETS, sourceRepo, temp, TOOL_ROOT, VALUES, setSyntheticEgmLock, stageSyntheticEgmArchive, writeSyntheticEgmArchive, XIAOYUAN, XIAOYUAN_LISTED, XIAOYUAN_TOKENS } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 import { inspectEmployeePackage, readDesktopIamPolicy, readDesktopPresentation, readTrustedOpenPolicy } from '../services/forge-desktop/src/first-run.mjs';
 import { ENTERPRISE_FIELDS } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
@@ -608,19 +607,10 @@ const TAG = 'v1.2.3';
 const ENTRY = '@heluo/forge-enterprise-bundle';
 const ENGINEERING = '@heluo/forge-engineering-bundle';
 
-// Historical combined artifacts retain their own Nacos contract. They do not
-// use the current employee build's environment allowlist.
-function legacySkillsConfig(env = VALUES) {
-  const text = Object.entries(env).filter(([, value]) => value !== undefined)
-    .map(([key, value]) => `${key}=${key === 'plugin.nacos.username' || key === 'plugin.nacos.password' ? `"${value}"` : value}`).join('\n');
-  return buildConfig(parseEnvConfig(text, { allowSecret: true }));
-}
-
 /** The build configuration of a package that lists these plugin directories and nothing else: what the build reads from `deploy/build.json`, as a test states it to the build. */
 const listing = (...directories) => selectionOf({ 'common.build.desktopExtensions': directories.join(', ') });
 /** The build configuration of a package that carries the enterprise base alone. */
 const BASE_ONLY = {};
-
 function expectCode(fn, code, pattern) {
   assert.throws(fn, (error) => {
     assert.equal(error instanceof PrivateBundleError || error?.name === 'EmployeePackageError', true, `expected a coded error, got ${error?.message}`);
@@ -724,7 +714,7 @@ test('the configuration list is part of the maker schema, in both directions', (
 // exercises the keys. The Gitee keys are a file's alone: the document has no section for
 // the standalone makers, so they are left out of every document here.
 const EVERY_KEY = Object.freeze({
-  ...Object.fromEntries(Object.entries(VALUES).filter(([key]) => key !== 'plugin.iam.discoveryUrl' && !key.startsWith('plugin.nacos.'))),
+  ...Object.fromEntries(Object.entries(VALUES).filter(([key]) => key !== 'plugin.iam.discoveryUrl')),
   'plugin.iam.issuer': 'https://idp-7f3a.corp.example',
   'plugin.iam.authorizationEndpoint': 'https://idp-7f3a.corp.example/authorize-3c8d',
   'plugin.iam.tokenEndpoint': 'https://idp-7f3a.corp.example/token-3c8d',
@@ -968,39 +958,119 @@ test('a key no declaration knows is refused from a document, from the environmen
   assert.equal(resolveEmployeeConfig({ env: { ...documentEnv(VALUES), HELUO_FORGE_STORE_DIRECTORY: '/unused' } }).iam.clientId, VALUES['plugin.iam.clientId']);
 });
 
-test('historical combined bundle parsing preserves Nacos credential whitespace and literal quotes and refuses multiline input', () => {
-  for (const key of ['plugin.nacos.username', 'plugin.nacos.password']) {
-    const field = key === 'plugin.nacos.username' ? 'username' : 'password';
-    for (const value of ['  synthetic value  ', '"synthetic-value"', "'synthetic-value'", 'synthetic"value']) {
-      assert.equal(legacySkillsConfig({ ...VALUES, [key]: value }).nacos[field], value);
+test('skills-manager allows omitting all Nacos keys when listed, enforces completeness when started, and delivers config + secrets via unified carriers', (t) => {
+  const { root, commit } = sourceRepo(t);
+  copyExtensionSources(root);
+  const out = temp(t, 'forge-employee-skills-manager-');
+  const zones = {
+    'common.networkZones.dev': 'http://devops-dev.corp.example',
+    'common.networkZones.office': 'http://devops-oa.corp.example',
+  };
+  const buildWith = (name, extra) => {
+    const buildConfig = selectionOf(extra);
+    const documentValues = Object.fromEntries(Object.entries(extra).filter(([key]) => !Object.hasOwn(buildConfig, key)));
+    return buildEmployeePackage({
+      repoRoot: root, tag: TAG, output: join(out, name),
+      env: documentEnv({ ...VALUES, ...documentValues }),
+      buildConfig,
+      buildPublicReleaseImpl: fakePublicBuilder({ commit }),
+      buildCliLaunchersImpl: fakeCliLaunchers,
+    });
+  };
+  const captureWarnings = (fn) => {
+    const writes = [];
+    const originalWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (chunk, ...rest) => {
+      writes.push(String(chunk));
+      return originalWrite(chunk, ...rest);
+    };
+    try {
+      return { value: fn(), stderr: writes.join('') };
+    } finally {
+      process.stderr.write = originalWrite;
     }
-    expectCode(() => legacySkillsConfig({ ...VALUES, [key]: 'line-one\nline-two' }), 'CONFIG_INVALID');
-  }
-});
+  };
 
-test('historical combined delivery embeds Nacos input and refuses every missing required field', t => {
-  const root = temp(t, 'forge-employee-nacos-');
-  const bytes = publicTarball(ENTRY, { skills: true });
-  const publicPath = join(root, 'public.tgz');
-  writeFileSync(publicPath, bytes);
-  const config = legacySkillsConfig();
-  const input = { publicPath, publicSha256: sha256Of(bytes), config, embedClientSecret: true,
-    version: '1.2.3-corp.1', output: join(root, 'delivery'), dryRun: true };
-  const preview = buildDelivery(input);
-  assert.equal(preview.plan.nacosConfigured, true);
-  assert.equal(preview.plan.clientSecretEmbedded, true);
-  assert.deepEqual(preview.plan.embeddedSecrets, ['nacos.password']);
-  assert.equal(FREE_FORM.some(value => JSON.stringify(preview.plan).includes(value)), false);
-  const built = buildPrivateTarball({ entries: readBundleEntries(bytes, { withContent: true }),
-    config, version: input.version, baseSha256: input.publicSha256 });
-  assert.ok(built.patch.includes(VALUES['plugin.nacos.password']));
-  assert.equal(built.patch.includes(VALUES['plugin.iam.secrets.clientSecret']), false);
-  assert.equal(built.metadata.config.clientSecretEmbedded, true);
-  for (const key of Object.keys(NACOS_KEYS).filter(key => key !== 'plugin.nacos.timeoutMs')) {
-    expectCode(() => buildDelivery({ ...input, config: legacySkillsConfig({ ...VALUES, [key]: undefined }) }), 'CONFIG_INVALID', new RegExp(key));
+  // All 8 keys omitted -> valid, no config.skillsManager, no extra secrets, no networkZones required.
+  const emptyResult = buildWith('empty', { 'common.build.desktopExtensions': 'forge-plugin-skills-manager' });
+  assert.equal(Object.hasOwn(enterpriseConfigOf(emptyResult.output).config, 'skillsManager'), false);
+  assert.deepEqual(emptyResult.deliveredSecrets, ['iam.clientSecret']);
+
+  // Configuring Nacos without common.networkZones is refused before any build runs.
+  expectCode(
+    () => buildWith('missing-network-zones', SKILLS_MANAGER_LISTED),
+    'CONFIG_INVALID',
+    /plugin\.skills-manager requires common\.networkZones/,
+  );
+
+  // Both networks complete -> config.skillsManager written, 4 Nacos secrets delivered in secrets/,
+  // and plaintext http:// serverUrl emits a redacted build warning naming only the key path.
+  const { value: fullResult, stderr: fullStderr } = captureWarnings(() => buildWith('full', { ...zones, ...SKILLS_MANAGER_LISTED }));
+  assert.match(fullStderr, /warning: plaintext http:\/\/ endpoint configured for plugin\.skills-manager\.dev\.serverUrl/);
+  assert.equal(fullStderr.includes('nacos-dev.corp.example'), false);
+  const fullConfig = enterpriseConfigOf(fullResult.output).config;
+  assert.deepEqual(fullConfig.skillsManager, {
+    dev: {
+      serverUrl: SKILLS_MANAGER['plugin.skills-manager.dev.serverUrl'],
+      namespaceId: SKILLS_MANAGER['plugin.skills-manager.dev.namespaceId'],
+    },
+    office: {
+      serverUrl: SKILLS_MANAGER['plugin.skills-manager.office.serverUrl'],
+      namespaceId: SKILLS_MANAGER['plugin.skills-manager.office.namespaceId'],
+    },
+  });
+  const delivery = readSecretsDelivery(fullResult.output);
+  assert.deepEqual(
+    delivery.entries.map(({ ref }) => ref),
+    [VALUES['plugin.iam.clientSecretRef'], 'skills_manager_dev_username', 'skills_manager_dev_password', 'skills_manager_office_username', 'skills_manager_office_password'],
+  );
+  const unifiedText = readFileSync(join(fullResult.output, ENTERPRISE_CONFIG_FILE), 'utf8');
+  for (const key of SKILLS_MANAGER_SECRETS) {
+    assert.equal(unifiedText.includes(SKILLS_MANAGER[key]), false, `${key} value must never enter enterprise-config.json`);
   }
-  assert.equal(existsSync(input.output), false);
-  assert.equal(existsSync(`${input.output}.zip`), false);
+
+  // Zone-restricted skills-manager accepts only that zone's keys (https:// emits no plaintext warning).
+  const oaOnly = Object.fromEntries(Object.entries(SKILLS_MANAGER).filter(([key]) => key.startsWith('plugin.skills-manager.office.')));
+  const { value: oaResult, stderr: oaStderr } = captureWarnings(() => buildWith('office-only', {
+    ...zones,
+    'common.build.desktopExtensions': 'forge-plugin-skills-manager',
+    [desktopExtensionZonesPath('forge-plugin-skills-manager')]: 'office',
+    ...oaOnly,
+  }));
+  assert.doesNotMatch(oaStderr, /plaintext http:\/\//);
+  assert.deepEqual(enterpriseConfigOf(oaResult.output).config.skillsManager, {
+    office: {
+      serverUrl: SKILLS_MANAGER['plugin.skills-manager.office.serverUrl'],
+      namespaceId: SKILLS_MANAGER['plugin.skills-manager.office.namespaceId'],
+    },
+  });
+  assert.deepEqual(
+    readSecretsDelivery(oaResult.output).entries.map(({ ref }) => ref),
+    [VALUES['plugin.iam.clientSecretRef'], 'skills_manager_office_username', 'skills_manager_office_password'],
+  );
+
+  // Incomplete inputs in applicable networks fail before any build.
+  const partial = { ...zones, ...SKILLS_MANAGER_LISTED };
+  delete partial['plugin.skills-manager.dev.secrets.password'];
+  expectCode(() => buildWith('partial', partial), 'CONFIG_INVALID', /plugin\.skills-manager\.dev\.secrets\.password/);
+
+  // Unlisted extension or out-of-zone keys are scoped out without failing or delivering them.
+  const unlistedResult = buildWith('not-listed', SKILLS_MANAGER);
+  assert.deepEqual(unlistedResult.packages.map(({ role }) => role), ['enterprise']);
+  assert.equal(Object.hasOwn(enterpriseConfigOf(unlistedResult.output).config, 'skillsManager'), false);
+  assert.deepEqual(unlistedResult.deliveredSecrets, ['iam.clientSecret']);
+
+  const otherZoneResult = buildWith('other-zone-left-out', {
+    ...zones,
+    ...SKILLS_MANAGER_LISTED,
+    [desktopExtensionZonesPath('forge-plugin-skills-manager')]: 'office',
+  });
+  assert.deepEqual(enterpriseConfigOf(otherZoneResult.output).config.skillsManager, enterpriseConfigOf(oaResult.output).config.skillsManager);
+  assert.deepEqual(otherZoneResult.deliveredSecrets, ['iam.clientSecret', 'skillsManager.office.username', 'skillsManager.office.password']);
+  assert.deepEqual(
+    readSecretsDelivery(otherZoneResult.output).entries.map(({ ref }) => ref),
+    [VALUES['plugin.iam.clientSecretRef'], 'skills_manager_office_username', 'skills_manager_office_password'],
+  );
 });
 
 test('the package is complete, self-verifying and carries the configuration where it belongs', (t) => {
@@ -1185,7 +1255,7 @@ test('the package is complete, self-verifying and carries the configuration wher
   for (const value of IAM_VALUES.filter((item) => item !== VALUES['plugin.iam.secrets.clientSecret'])) {
     assert.ok(unifiedText.includes(value), 'the unified configuration file carries every IAM value');
   }
-  for (const secret of [VALUES['plugin.iam.secrets.clientSecret'], VALUES['plugin.nacos.password']]) assert.equal(unifiedText.includes(secret), false);
+  for (const secret of [VALUES['plugin.iam.secrets.clientSecret']]) assert.equal(unifiedText.includes(secret), false);
   // The shell and the installer read the same file and find nothing configured for them here.
   assert.deepEqual(readDesktopPresentation(output), { iamDisplayName: null });
   assert.deepEqual(readDesktopIamPolicy(output), { allowedHttpOrigin: null });
@@ -1854,12 +1924,10 @@ test('网络区域入口也能从配置文件出包，两个入口写出同一�
   expectCode(() => buildConfig(entries), 'CONFIG_INVALID', /common\.networkZones\.office is not written by this build step/);
 });
 
-test('Nacos keys belong to the standalone package: the employee build does not read them from a file either', (t) => {
-  const retained = { ...VALUES, 'plugin.nacos.serverUrl': 'not a url', 'plugin.nacos.password': 'synthetic-nacos-password-7f3a' };
-  const fromFile = resolveEmployeeConfig({ configPath: writeEnvFile(t, retained) });
-  const fromEnvironment = resolveEmployeeConfig({ env: documentEnv(retained) });
-  assert.deepEqual(fromFile.nacos, {});
-  assert.deepEqual(fromFile, fromEnvironment);
+test('retired plugin.nacos keys are rejected by the document parser and file parser', (t) => {
+  assert.throws(() => releaseConfigFromJsonText(JSON.stringify({ plugin: { nacos: { serverUrl: 'http://nacos.corp.example' } } })), { code: 'CONFIG_UNKNOWN_KEY' });
+  const file = writeEnvFile(t, { ...VALUES, 'plugin.nacos.serverUrl': 'http://nacos.corp.example' });
+  expectCode(() => resolveEmployeeConfig({ configPath: file }), 'CONFIG_UNKNOWN_KEY');
 });
 
 test('内网 http 更新源要有桌面更新自己的显式开关，并把这一决定写进包内更新配置', () => {
@@ -2190,11 +2258,6 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
     assert.deepEqual(secrets(built.document), secrets(built[name]), name);
     assert.deepEqual(built.document.configKeys, built[name].configKeys, name);
     assert.deepEqual(planOf(built.document), planOf(built[name]), name);
-  }
-  // The Nacos keys are the one difference between the sources: the other two carry them and
-  // ignore them, the document refuses them. None of the three packages holds one.
-  for (const result of Object.values(built)) {
-    for (const key of Object.keys(NACOS_KEYS)) assert.equal(fileOf(result).includes(VALUES[key]), false);
   }
 });
 

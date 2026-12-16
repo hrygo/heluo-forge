@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-SKILLS-001 |
 | 文档名称 | Nacos 公共技能库契约 |
-| 版本 | V1.3.7 |
+| 版本 | V1.4.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -26,51 +26,38 @@ Host 连接 Nacos 3.2 AI Skill API，使用专用只读账号，不使用管理�
 | 配置 | 类型 | 默认 |
 |---|---|---|
 | `nacos.serverUrl` | string | 无；未配置时发现页显示未配置 |
-| `nacos.namespaceId` | string | 开发默认 `public`；正式制包必须显式提供 |
-| `nacos.credentialsRef` | string | 正式独立包固定为 `bundled`，读取本包 `private/nacos-credentials.json`；不接受其他值 |
-| `nacos.username` | string | 旧开发直配；正式独立包不写入宿主配置 |
-| `nacos.password` | string | 旧开发直配；正式独立包不写入宿主配置 |
+| `nacos.namespaceId` | string | 开发默认 `public`；企业发布配置必须显式提供 |
+| `nacos.credentialRefs` | object | 企业底座分发模式自动按网络解析为 `{ username: "skills_manager_<zone>_username", password: "skills_manager_<zone>_password" }`；禁止与直配/环境变量混用 |
+| `nacos.username` | string | 开发直配覆盖 |
+| `nacos.password` | string | 开发直配覆盖 |
 | `nacos.usernameEnv` | string | `FORGE_NACOS_USERNAME`，Host 进程环境变量名 |
 | `nacos.passwordEnv` | string | `FORGE_NACOS_PASSWORD`，Host 进程环境变量名 |
 | `nacos.timeoutMs` | integer | 15000 |
 
-### 1.1 正式制包输入
+### 1.1 企业发布配置输入
 
-Skill Manager 正式交付由包内 `scripts/package.mjs` 读取下列配置。独立 TGZ 的 `heluo-skills-manager` 补丁行预置地址、命名空间、可选超时与 `credentialsRef: bundled`，账号密码预置到固定的 `private/nacos-credentials.json`；员工安装时无需填写连接信息。该入口仅接收表中的 Nacos 字段，不要求 enterprise 或 IAM 配置。中性源码构建不要求部署值，用于开发和构建核验。
+Skill Manager 作为桌面扩展角色 `skills-manager` 纳入统一构建（`scripts/build-employee-package.mjs`）和发布配置 `HELUO_RELEASE_CONFIG`。以下 8 个键登记在 `services/forge-desktop/enterprise-config.mjs` 的 `skillsManager` 命名空间下（文档段名 `plugin.skills-manager`），按网络分为 `dev` 与 `office`：
 
-统一构建经 `scripts/release-delivery.mjs` 的资产包构建，对装配 `heluo-skills-manager` 的企业公版要求下列四项配置；测试环境私版与正式环境私版采用同一判据。未装配技能管理器的企业包无需提供 Nacos 字段，回执不声明内嵌 Nacos 密码；向该类包提供 Nacos 字段时拒绝，不静默丢弃。中性企业公版的源码构建不要求部署值。
-
-下列 5 个键登记在仓库的统一声明 `services/forge-desktop/enterprise-config.mjs` 的 `nacos` 命名空间下，出包工具链从那里读取路径与字段的对照，不映射进发布工作流。键的校验与交付方式以本节为准。
-
-| 专用配置文件字段 | 写入运行字段 | 校验与默认 |
+| 文档路径 | 写入载体 | 校验与规则 |
 |---|---|---|
-| `plugin.nacos.serverUrl` | `nacos.serverUrl` | 必填；HTTP/HTTPS 绝对 URL，不含 userinfo、query、fragment；不设置 HTTP 开关 |
-| `plugin.nacos.namespaceId` | `nacos.namespaceId` | 必填；1–128 位字母数字、点、下划线或连字符，首位为字母数字；不默认补 `public` |
-| `plugin.nacos.username` | 独立包凭据文件的 `username` | 必填；非空且非全空白的专用只读账号；历史组合工具仍写 `nacos.username` |
-| `plugin.nacos.password` | 独立包凭据文件的 `password` | 必填；非空且非全空白，带首尾空格时用引号保留；历史组合工具仍写 `nacos.password` |
-| `plugin.nacos.timeoutMs` | `nacos.timeoutMs` | 可选；100–120000 的整数，单位毫秒；未填时运行默认 15000 |
+| `plugin.skills-manager.<zone>.serverUrl` | 统一配置文件 `config.skillsManager.<zone>.serverUrl` | HTTP/HTTPS 绝对 URL，不含 userinfo、query、fragment；不设置 HTTP 开关 |
+| `plugin.skills-manager.<zone>.namespaceId` | 统一配置文件 `config.skillsManager.<zone>.namespaceId` | 1–128 位字母数字、点、下划线或连字符，首位为字母数字；不默认补 `public` |
+| `plugin.skills-manager.<zone>.secrets.username` | 密钥清单（引用 `skills_manager_<zone>_username`） | 非空且非全空白的专用只读账号用户名；安装时写入系统凭据库 |
+| `plugin.skills-manager.<zone>.secrets.password` | 密钥清单（引用 `skills_manager_<zone>_password`） | 非空且非全空白的专用只读账号密码；安装时写入系统凭据库 |
 
-专用文件每行是 `路径=取值`，按数据解析，不接受 `export`、重复键、白名单之外的路径及命令/展开语法；引号仅用于包裹值，不执行 shell 或转义求值。旧制包字段的写法（`HELUO_NACOS_USERNAME_ENV`、`HELUO_NACOS_PASSWORD_ENV`、`HELUO_NACOS_ALLOW_INSECURE_HTTP`）不是路径，报 `CONFIG_INVALID`；白名单之外的路径报 `CONFIG_UNKNOWN_KEY`。缺少四项必填值或校验失败报 `CONFIG_INVALID`，不回显原值。
+规则：
+- 未在 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-skills-manager` 时，文档中的 `plugin.skills-manager.*` 键不交付、也不报错。
+- 列出 `forge-plugin-skills-manager` 时，允许 `plugin.skills-manager` 适用网络内的键全部留空或省略（本地技能管理仍可用，发现页显示未配置）；若适用网络内填写了任一键，则适用网络（未限区时 `dev` 与 `office`，通过 `deploy/build.json` 的 `build.extensionZones.forge-plugin-skills-manager` 限区时仅所限网络）的 4 项键以及 `common.networkZones.dev` / `common.networkZones.office` 均须齐全且通过校验，非适用网络的键不交付。使用明文 `http://` 服务地址时，构建会向 `stderr` 输出仅含键名的脱敏告警。
+- 非密钥字段写入员工包 `enterprise-config.json` 的 `config.skillsManager`（运行时由底座公布为 `forgeEnterpriseBase.skillsManager`）；只读账号密码经 `secrets/` 清单以加密文件交付，构建自检确保任何明文凭据不进入配置文件或插件 tarball。
 
-正式制包从未跟踪、受 Git 忽略的专用配置读取上述字段；独立包分别写入有效补丁和凭据文件，完整输入文件不进入交付物。凭据 JSON 只含 `username`、`password` 两个字符串，采用 UTF-8，最大 16 KiB，归档模式为 0600；私版清单声明并校验该文件。代码及中性公版不包含部署值。员工无需注入环境变量；预检和回执只列字段名，明确标记已内嵌 Nacos 密码。
+### 1.2 运行时选择与开发覆盖
 
-私版元数据的 `config.embeddedSecrets` 仅列包内 Nacos 密码（`["nacos.password"]` 或 `[]`）；`config.clientSecretEmbedded` 单独声明是否采用现有 IAM 客户端密钥独立文件交付，`config.secretEmbedded` 是两者的合计布尔值。Nacos 密码不触发 IAM 绑定文件读取；两者同时交付时，安装器分别核验 Nacos 必填字段和 IAM 绑定文件。旧版仅以 `secretEmbedded: true` 声明的 IAM 交付继续要求有效绑定文件。IAM 客户端密钥不写入插件补丁或元数据，仍按其独立流程预置到目标凭据库。
-
-Nacos 专项字段解析、完整性与运行文件匹配判据集中在 `scripts/lib/nacos-release.mjs`；独立制包及统一构建的企业资产包步骤共用此模块。独立包核对根目录的 `lib/nacos.js`，组合包核对嵌套成员的同一文件，只允许 LF/CRLF 差异；缺失或不匹配报 `NACOS_RUNTIME_MISMATCH`。独立制包在写出前完成字段、包体和敏感文件校验，并生成 manifest、SHA-256 及只含字段名的预置回执。`--dry-run` 仅预检、不生成最终输出。制包步骤见[包内说明](../../packages/forge-plugin-skills-manager/docs/packaging.md)。
-
-### 1.2 开发配置与生效方式
-
-安装后在目标 profile 的 `cordis.patch.yml` 配置 `heluo-skills-manager.config.nacos` 并重启 Host，无需重新编译或打包。旧开发环境可继续使用 `usernameEnv`、`passwordEnv`；只要显式提供了 `username` 或 `password` 任一字段，就必须提供完整账号密码，不回落环境变量。引用模式只接受 `bundled` 且禁止混用上述直配和环境字段；每次远端操作读取自身包内固定文件。文件不存在、不可读、链接、损坏、超限或字段无效时返回固定 `error.nacos.config`（503），错误不包含文件内容、路径或解析异常；不发送远端请求，不复用缓存令牌，不回落旧配置。本地管理仍可使用。凭据变化后重新登录，令牌仅缓存于内存。插件不自行加载 `.env`，也不实现 IAM 换票。
-
-正式交付 TGZ 已包含部署值；更新包内配置须使用新私版版本重新预检和安装，并备份、移除会遮盖预置值的旧 profile 覆盖项。profile 直配仅作为开发联调覆盖。安装时不读取或注入制包 `.env`。完整命令见[随包打包说明](../../packages/forge-plugin-skills-manager/docs/packaging.md)。
+- **企业运行模式**：插件从底座对象 `forgeEnterpriseBase.skillsManager` 与 `forgeEnterpriseBase.network.zone` 读取配置。仅当 `network.zone` 为 `'dev'` 或 `'office'` 且对应网络段存在时，才启用该网络的 Nacos 服务根与命名空间，并在需要登录时通过 `ctx.get('credentials').resolve(...)` 按引用 `skills_manager_<zone>_username`、`skills_manager_<zone>_password` 读取专用只读凭据；当 `network.zone === null`（区域未判定）时，Nacos 视为未配置（发现页显示未配置，本地管理仍可用，不猜测默认区）。内存令牌按服务根、命名空间、网络区域与凭据来源隔离缓存，避免双网同账号密码串用或每次请求重复读取系统钥匙串；令牌过期、切网或上游返回 401/403 重置会话后重新读取凭据并登录。
+- **开发覆盖模式**：在非员工包或开发隔离 profile 中，可在 profile 的 `cordis.patch.yml` 配置 `heluo-skills-manager.config.nacos` 并重启 Host，通过直配字段或 `usernameEnv`/`passwordEnv` 提供凭据。若显式提供 `username` 或 `password` 任一字段，必须同时提供完整账号密码，不回落环境变量。已退役的 `credentialsRef: "bundled"` 与 `private/nacos-credentials.json` 不再支持，传入会返回固定 `error.nacos.config`（503）。本地管理在未配置 Nacos 时仍可使用。
 
 ### 1.3 凭据与交付边界
 
-制包预检和配置注入使用根清单 `dsh.bundle.patch` 声明的单个路径或有序路径列表，不从未声明的同名文件选取挂载行。Skill Manager 须有且只有一个有效插入行，ID 为 `heluo-skills-manager`、包名为 `@heluo/forge-plugin-skills-manager` 且未禁用；缺失、覆盖或身份不符时拒绝制包。独立包仅将非敏感连接字段及固定引用写入有效行的 `config.nacos`，Host 不将所读取的凭据写回配置；未叠加旧 profile 明文覆盖时，宿主配置诊断不含包内账号密码。旧开发直配和历史组合制品不具备这一诊断隔离保证。
-
-独立包凭据文件由制包器以归档模式 0600 交付；安装后的 POSIX 模式和 Windows ACL 须按目标包管理器及 profile 目录权限核验，归档模式不等于跨平台访问隔离。该机制防止凭据随配置诊断误带出，不能防止持包人解包、同账户进程或同权 Host 插件读取。企业安装器和交付器不消费当前独立包，本项不修改它们。项目负责人于 2026-11-26 确认独立包采用包内凭据文件与固定引用，仍在制包时预置全部四项配置；适用范围仅为 Skill Manager 独立交付。
-
-项目负责人于 2026-11-24 确认 Nacos 账号密码随内部正式交付包预置、四项制包必填及移除 Nacos HTTP 开关，适用范围仅为此专用只读账号；这是当前用户明确指定的限定要求，与[高阶规范 P8](../engineering/dsh-plugin-conventions.md#38-p8-安全边界不因可禁用而放宽)及[公共打包 Skill](../../.agents/skills/heluo-forge-release-bundle/SKILL.md#不可让步的边界)的通用凭据边界存在差异；公共 Skill 及配套 SOP 保持原样，不将本项描述为公共规约已有的许可。该要求不扩展到 IAM client secret、个人 Key 或访问令牌。包内配置可被解包读取，不提供加密保密；HTTP 传输不提供 TLS 保护。凭据及含凭据的制品不提交源码仓库或公开发布；真实服务端只读权限及企业联调仍须实测。
+插件根清单 `dsh.bundle.patch`（`cordis.patch.yml`）在公版与员工包中均保持配置中性（`config: {}`），并通过 `heluo-skills-manager-gate` 注入 `forgeEnterpriseBase`。Nacos 只读账号密码经员工包密钥清单（AES-256-GCM 信封）与凭据库存储，不写入补丁行、配置诊断快照、`enterprise-config.json` 或 URL/错误体，不把员工 IAM 令牌发给 Nacos；每次凭据缺失、不可读或未就绪时返回固定 `error.nacos.config`（503）并清除内存缓存令牌。真实服务端只读权限及企业双网联调仍须实测。
 
 ## 2. 只读服务端交互
 

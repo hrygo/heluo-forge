@@ -47,7 +47,6 @@ import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
 import { readManifest, readProductIcons, verifyAsset } from './derive-brand-icons.mjs';
 import {
-  preflightNacosRelease,
   inspectPublicTarball,
   isLoginConfigured,
   makePrivateBundle,
@@ -422,7 +421,6 @@ export function buildDelivery(input) {
     configPath: input.configPath,
     allowSecret: input.embedClientSecret === true,
   });
-  const nacosRelease = preflightNacosRelease(readBundleEntries(publicPath, { withContent: true }), config);
   // 密钥在打包时加密写入交付目录、不进 tgz（插件拒收内联密钥）：安装器装完后在内存中
   // 解密并写入目标机凭据库，然后按交付形态清理或保留。
   // 员工构建写密钥清单：`secrets/` 下每个密钥一个加密文件，清单逐条列出，IAM 客户端
@@ -463,8 +461,7 @@ export function buildDelivery(input) {
     clientSecretEmbedded: config.secret !== undefined,
     loginReady: isLoginConfigured(config.iam),
     gatewayConfigured: Boolean(config.iam.managedModels && config.iam.defaultProvider),
-    nacosConfigured: nacosRelease.nacosConfigured,
-    embeddedSecrets: nacosRelease.embeddedSecrets,
+    embeddedSecrets: [],
     revocationConfigured: Boolean(config.iam.revocationEndpoint),
     discovery: input.discovery ?? { checked: false, reason: 'not-run' },
     platforms: [...SUPPORTED_PLATFORMS],

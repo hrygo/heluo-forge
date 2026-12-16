@@ -78,7 +78,7 @@
 | 条款 | 状态 | 依据 |
 |---|---|---|
 | §3 命名与分类 | 已实现 | 小原的键是 9 个标量键，一个键对应一个标量 |
-| §4 声明与发布配置文档 | 已实现 | 全部 69 个键登记在统一声明里（64 个声明键，5 个带旧形态标记的 Nacos 键），加载时自检；文档可携带其中 54 个，分布在两部分的 6 个段里；扩展列表与三个区域键从仓库的构建配置文件读取，文档写了即拒绝并指向该文件，有用例。文档的解析、渲染、骨架、逐类拒绝与按路径报错有离线用例；插件的段去掉 `secrets` 后原样进统一配置文件，密钥只写在所属分组的 `secrets` 里、引用名由路径推出，有用例与变异记录；键只以路径为名，文档、本机文件与读取方认同一路径，有用例；JSON Schema 与声明一致，有用例 |
+| §4 声明与发布配置文档 | 已实现 | 全部 72 个键登记在统一声明里，加载时自检；文档可携带其中 62 个，分布在两部分的 7 个段里；扩展列表与三个区域键从仓库的构建配置文件读取，文档写了即拒绝并指向该文件，有用例。文档的解析、渲染、骨架、逐类拒绝与按路径报错有离线用例；插件的段去掉 `secrets` 后原样进统一配置文件，密钥只写在所属分组的 `secrets` 里、引用名由路径推出，有用例与变异记录；键只以路径为名，文档、本机文件与读取方认同一路径，有用例；JSON Schema 与声明一致，有用例 |
 | §4.4 仓库的构建配置文件 | 已实现，离线验证 | 文件的解析与逐类拒绝、按列表裁剪键记录、文档与本机文件拒收扩展列表与区域键，都有离线用例；统一构建读 tag 里这份文件的实跑待发版时完成 |
 | §5.1 GitHub 环境 | 已实现 | 无 |
 | §5.2 工作流交接 | 已实现 | 全工作流只映射 `HELUO_RELEASE_CONFIG` 一个 Secret，不读 Variable；映射它的步骤运行暂存命令，不运行构建；构建步骤带 `--config-json` 与 `--remove-config-json`；同一作业在构建之后有一步无论成败都删除暂存文件；暂存与构建步骤都不带 `--build-config`。`check:repo` 核对工作流，用例对每一项约束做过变异 |
@@ -87,7 +87,7 @@
 | §5.5 制品落点 | 已实现 | 非密钥取值由统一配置文件承载，哪些扩展随包与各自适用的网络由员工包清单的行承载；密钥由员工包的密钥清单承载，IAM 客户端密钥的绑定与小原的两个令牌都在清单里 |
 | §5.6 平台差异 | 已实现 | Linux 的 deb 保留加密的密钥文件（#833）；三平台目标机未实测 |
 | §6.1 配置消费 | 已实现 | IAM 与企业底座读统一配置文件，底座按命名空间公布；小原读底座公布的 `xiaoyuan` 命名空间 |
-| §6.2 密钥消费 | 已实现 | 安装器按密钥清单把密钥写入凭据库，经已安装插件 CLI 的内部入口写入一个引用；没有供管理员预置的命令。小原在每次连接时按引用读取令牌。Nacos 独立包从包内文件读取，是 §2.2 所述的既有例外 |
+| §6.2 密钥消费 | 已实现 | 安装器按密钥清单把密钥写入凭据库，经已安装插件 CLI 的内部入口写入一个引用；没有供管理员预置的命令。小原、遥测与技能管理器按引用经 `ctx.credentials.resolve` 读取凭据 |
 | §7 守卫 | 已实现 | R1、R2 与 R8 对真实工作流文件与真实文档做过变异记录；R5 的通用自检覆盖员工包清单交付的每个密钥，小原的两个令牌在内 |
 
 以上“已实现”指仓库内有离线用例。发布工作流没有带暂存步骤与真实的 Secret 实跑，见 §9。
@@ -111,7 +111,7 @@
 
 ### 2.2 键目录
 
-共 69 个发布配置键，其中 64 个是声明键、5 个带旧形态标记；54 个经发布配置文档传入，4 个（扩展列表与三个区域键）由仓库的构建配置文件 `deploy/build.json` 给出（§4.4）。表中是键在文档里的路径，省略各行的共同前缀；本地演练的文件、读取方与报错用的也是它。
+共 72 个发布配置键，其中 62 个经发布配置文档传入，4 个（扩展列表与三个区域键）由仓库的构建配置文件 `deploy/build.json` 给出（§4.4）。表中是键在文档里的路径，省略各行的共同前缀；本地演练的文件、读取方与报错用的也是它。
 
 | 模块 | 路径 | 数量 | 类别 | 文档 | 落点 |
 |---|---|---|---|---|---|
@@ -124,7 +124,7 @@
 | 网络区域 | `common.networkZones.dev`、`common.networkZones.office` | 2 | 私有配置 | 是 | 统一配置文件的 `install.networkZones` |
 | 桌面扩展 | `common.build.desktopExtensions`，以及每个可以限定网络的扩展一个 `common.build.extensionZones.<插件目录名>`，现在是 `common.build.extensionZones.forge-plugin-xiaoyuan`、`common.build.extensionZones.forge-plugin-skills-manager` 与 `common.build.extensionZones.forge-plugin-experts`。这四个键不进文档，取值写在 `deploy/build.json` 的 `build` 段里（§4.4） | 4 | 普通配置 | 否 | 员工包清单 `packages` 里的行：角色与可选的 `networkZones`；不进任何配置文件 |
 | Gitee | `plugin.gitee.` 加 `cliPath`、`host`、`timeoutMs`、`authEnv`、`persistentToken` | 5 | 私有配置 | 否 | 历史组合包的 `heluo-gitee` 补丁行；不进员工包 |
-| Nacos | `plugin.nacos.` 加 `serverUrl`、`namespaceId`、`username`、`timeoutMs`、`password` | 5 | 私有配置 4，密钥 1 | 否 | 技能管理器独立包的补丁行或包内文件；不进员工包 |
+| 技能管理器 | `plugin.skills-manager.` 加 `dev.`、`office.` 各接 `serverUrl`、`namespaceId`、`secrets.username`、`secrets.password` | 8 | 私有配置 4，密钥 4 | 是 | 统一配置文件的 `config.skillsManager`；四个只读账号密码走员工包的密钥清单 |
 | 桌面采集 | `plugin.telemetry.` 下的 `clusterName`、`dev.clusterNodes`、`office.clusterNodes`、`secrets.username`、`secrets.password` | 5 | 私有配置 3，密钥 2 | 是 | `config.telemetry` 与密钥清单，五项一起配置或全部省略 |
 | 小原 | `plugin.xiaoyuan.` 加 `dev.`、`office.` 各接 `apiBaseUrl`、`brokerUrl`、`pulsarNamespace`、`secrets.pulsarToken`，以及 `botName` | 9 | 私有配置 7，密钥 2 | 是 | 统一配置文件的 `config.xiaoyuan`；两个令牌走员工包的密钥清单 |
 | 统一构建 | `common.build.publicLicense`、`common.build.companionNpmRegistry` | 2 | 普通配置 1，私有配置 1 | 是 | 构建自己的输入，不进任何文件 |
@@ -136,10 +136,11 @@
 | `plugin` | `iam` | `@heluo/forge-core-iam` | 字段名；客户端密钥在 `secrets.clientSecret`，它的文件变体 `secrets.clientSecretFile` 不进文档 | `plugin.iam.authMode`、`plugin.iam.secrets.clientSecret`、`plugin.iam.managedModels.baseURL` |
 | `plugin` | `telemetry` | `@heluo/forge-enterprise-bundle` | 采集按网络分组，写入账号和密码共用 | `plugin.telemetry.dev.clusterNodes` |
 | `plugin` | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | `<网络>.<字段>`，另有 `botName`；每个网络的令牌在 `<网络>.secrets.pulsarToken` | `plugin.xiaoyuan.dev.apiBaseUrl`、`plugin.xiaoyuan.office.secrets.pulsarToken` |
+| `plugin` | `skills-manager` | `@heluo/forge-plugin-skills-manager` | `<网络>.<字段>`；只读凭据在 `<网络>.secrets.username`、`<网络>.secrets.password` | `plugin.skills-manager.dev.serverUrl`、`plugin.skills-manager.office.secrets.password` |
 | `common` | `desktop` | `@heluo/forge-desktop` | 字段名；壳内登录会话的键在 `iam` 分组下 | `common.desktop.feedUrl`、`common.desktop.allowInsecureHttp`、`common.desktop.iamDisplayName`、`common.desktop.iam.sessionReuse` |
 | `common` | `networkZones` | 没有归属，只供安装器探测 | `dev`、`office` | `common.networkZones.dev` |
 | `common` | `build` | 没有归属，统一构建自己的输入 | 各键自己的路径 | `common.build.publicLicense`、`common.build.companionNpmRegistry`；扩展列表与区域键不进文档，见 §4.4 |
-| `plugin` | `gitee`、`nacos` | `@heluo/forge-plugin-gitee`、`@heluo/forge-plugin-skills-manager` | 文档不携带 | 写入即拒绝，并说明原因 |
+| `plugin` | `gitee` | `@heluo/forge-plugin-gitee` | 文档不携带 | 写入即拒绝，并说明原因 |
 
 小原是桌面扩展的一个角色。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-xiaoyuan`（插件在 `packages/` 下的目录名）时，四端载荷都保留该扩展。默认填写两个网络的 9 项配置。限定单个网络时，只填写机器人名称和该网络的 4 项配置。未列出时小原的配置不交付，文档里写了也不报错（§4.4）。文档里的两个网络叫 `dev` 与 `office`，与网络判定入口、扩展的区域键是同一组名称；小原的配置里也叫这个名字，它的段去掉各分组里的 `secrets` 后原样是统一配置文件的 `config.xiaoyuan`（§5.4）。
 
@@ -151,13 +152,13 @@
 
 除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里，括号里是插件在 `packages/` 下的目录名：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）与 EGM（`forge-plugin-egm`，双网通用、没有配置键）。`deploy/build.json` 的 `build.desktopExtensions` 是逗号分隔的插件目录名列表，写完整包名也认，取值只能是登记表里的插件，这个键或整个文件不写时员工包只带企业底座（§4.4）。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。小原、技能管理器与专家可以限定网络，各有一个区域键 `build.extensionZones.<插件目录名>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的插件有意义；小原限定了网络，必填的键也只有那些网络的（§5）。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
-Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取自用户的凭据库。员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，Gitee 主机配置在目标 profile 上，所以文档不携带这组键。Nacos 的 5 个键不并入员工构建，继续作为技能管理器独立包的输入；它的账号密码按 [Nacos 技能契约](../contracts/nacos-skills.md)已确认的要求随独立包预置，是本文之前已有的例外，不随本文改动。员工包构建不读这两组键。统一构建的两个输入由构建自己从文档读取：许可与伴随包的 npm 源。伴随包的 npm 源是内网地址，按 §3.1 归入私有配置；它在日志里被遮盖，只在列表列有研发套件时校验与使用，没列时不交付；不写时构建不带可选的伴随包。网络区域的两个键写进员工包统一配置文件的 `install.networkZones`：安装器在安装时探测两个入口并记录所在网络，插件不读取这两个键，机制见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
+Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取自用户的凭据库。员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，Gitee 主机配置在目标 profile 上，所以文档不携带这组键。技能管理器的 8 个键（`plugin.skills-manager`）按桌面扩展规则与 `dev` / `office` 双网规则接入统一构建：列表没列 `forge-plugin-skills-manager` 时其在文档里的键不交付也不报错（§4.4）；列出时允许全留空，填任意项则适用网络 4 项齐全；非密钥进 `config.skillsManager`，账号密码经密钥清单写入凭据库，运行时仅在 `network.zone` 为 `'dev'` 或 `'office'` 时启用对应网络。统一构建的两个输入由构建自己从文档读取：许可与伴随包的 npm 源。伴随包的 npm 源是内网地址，按 §3.1 归入私有配置；它在日志里被遮盖，只在列表列有研发套件时校验与使用，没列时不交付；不写时构建不带可选的伴随包。网络区域的两个键写进员工包统一配置文件的 `install.networkZones`：安装器在安装时探测两个入口并记录所在网络，插件不读取这两个键，机制见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
 ### 2.3 差距
 
 | 编号 | 差距 | 后果 |
 |---|---|---|
-| G1 | 已关闭：小原的键是 9 个标量键，经声明的字段自检（步骤 5）；带旧形态标记的只剩 Nacos 的 5 个键 | 无 |
+| G1 | 已关闭：小原的键是 9 个标量键，经声明的字段自检（步骤 5）；带旧形态标记的 Nacos 键已随 `plugin.nacos` 退役 | 无 |
 | G2 | 已关闭：小原的两个令牌经员工包的密钥清单交付，安装时写入凭据库（步骤 4） | 无 |
 | G3 | 已关闭：员工包有密钥清单，安装器经已安装插件 CLI 的内部入口写入任一引用；没有供管理员预置的命令（步骤 4） | 无 |
 | G4 | 已关闭：小原读统一配置文件的 `xiaoyuan` 段，它的补丁行只留 `enabled: true`（步骤 5） | 无 |
@@ -302,7 +303,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 - 路径自检，不通过即失败：两个密钥去掉 `secrets` 后路径不相同，否则凭据引用相撞；一个路径不同时是取值和分组；段名不重复，符合 §3.2 的写法；每个命名空间写明它的部分，且只有 `common` 与 `plugin` 两种。
 - 登记表自检：每个扩展有实现它的包，包名以 `@heluo/forge-` 开头，一个包只实现一个扩展，插件目录名不重复；角色是小写加连字符，不与别的扩展相同；`zoneKey` 为真的扩展在 `build` 的键里有自己的区域键，为假的没有，没有对应扩展的区域键也不留。
 - 文档里取值为空白的键按未设置处理，密钥也一样：可选密钥不写即未配置，不随包交付，空白取值不触发校验（与 §3.3 一致）。`required` 为真的键缺失即构建失败；取值给了而校验不过，构建同样失败。
-- 仍按旧形态交付的键带 `legacy` 标记，登记在所属命名空间下：现在只有 Nacos 的 5 个键。它们不经字段自检，在清单报告中单列，不再增加。
+- 仍按旧形态交付的键可通过 `legacy` 标记登记在所属命名空间下；现有各扩展（含 `skillsManager`）均已纳入统一声明，当前无 `legacy` 键。
 - 同一组的键共用一个不进文档的原因，在声明文件里写成一处常量。
 
 ### 4.2 派生物
@@ -310,7 +311,6 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 以下内容由声明派生，不手工维护第二份：
 
 - 读取方的键表、文档的段与路径、文档与键记录互转的解析与渲染、文档可携带的键清单与未声明的键的检查，见 `scripts/lib/release-config.mjs`。
-- Nacos 的键与字段对照表，见 `scripts/lib/nacos-release.mjs`。
 - 文档形状的 JSON Schema `docs/contracts/release-config.schema.json`，由 `node scripts/env-contract.mjs schema` 输出并入库，用 2020-12 方言：两部分、各段与各分组都是封闭的对象，每个键是它路径上的一个字符串属性，带它的 `description`，必填的键带非空与非空白约束（`minLength: 1`、`pattern: "\\S"`）并列在所在对象的 `required` 里，且 `required` 沿对象树向上汇总到各段所属部分与根对象，段上写明它是什么，每个 `secrets` 分组写明其中的密钥按哪个引用写入凭据库。用例核对入库文件与命令的输出逐字一致，并按生成器用到的关键字核对：骨架通过核对，写错的键、多出来的键、不是字符串的取值、空文档、缺必填段与空白必填键被标出；改声明后重新生成。管理员在文档顶层写 `$schema` 指向它的一份副本，编辑器即补全键名并做同样的标注。它不判定取值，也不写取决于别的键的规则：这两样由 `validate` 判。
 - 清单报告与文档骨架，由 `node scripts/env-contract.mjs report` 与 `template` 输出。`report` 加 `--json` 得到结构化结果，连同登记表。两者按部分与段列出每个键的路径、类别、是否必填、文档是否携带与 `description`，不含取值。管理员照它们录入。
 
@@ -320,8 +320,8 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 
 文档是 Secret `HELUO_RELEASE_CONFIG` 的取值，由 `scripts/lib/release-config.mjs` 的 `releaseConfigFromJsonText` 解析：
 
-- 一个 JSON 对象，分 `common` 与 `plugin` 两部分：`common` 放不属于任何插件的取值，`plugin` 放插件自己的取值。每个命名空间在所属部分里有一段，段名是声明给的，缺省同命名空间名；段里每个键在它的路径上，取值是字符串；随网络变化的键在段里按网络再分一层，如 `plugin.xiaoyuan.office.apiBaseUrl`；密钥只写在所属分组的 `secrets` 里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`（§2.2）。现在有 5 个段携带取值：`common` 里的 `desktop`、`networkZones` 与 `build`，`plugin` 里的 `iam` 与 `xiaoyuan`。没有取值的部分可以不写，写了的部分必须是 JSON 对象。顶层还可以有 `$schema`，写文档形状的 JSON Schema 的地址：它只给编辑器用，构建不读它，键记录与暂存写出的文件都不带它；它不是字符串时拒绝。
-- 可携带的键是声明中 `ci` 为真的键，共 50 个。其余键写入即拒绝：声明里有、文档不携带的 15 个报 `CONFIG_INVALID` 并说明原因（Gitee 5 个、Nacos 5 个、`plugin.iam.secrets.clientSecretFile`、扩展列表与三个区域键），声明里没有的报 `CONFIG_UNKNOWN_KEY`。两类拒绝都不猜测键的归属。扩展列表与区域键的报错把它们指向仓库的构建配置文件（§4.4）。
+- 一个 JSON 对象，分 `common` 与 `plugin` 两部分：`common` 放不属于任何插件的取值，`plugin` 放插件自己的取值。每个命名空间在所属部分里有一段，段名是声明给的，缺省同命名空间名；段里每个键在它的路径上，取值是字符串；随网络变化的键在段里按网络再分一层，如 `plugin.xiaoyuan.office.apiBaseUrl`；密钥只写在所属分组的 `secrets` 里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`（§2.2）。现在有 7 个段携带取值：`common` 里的 `desktop`、`networkZones` 与 `build`，`plugin` 里的 `iam`、`xiaoyuan`、`skills-manager` 与 `telemetry`。没有取值的部分可以不写，写了的部分必须是 JSON 对象。顶层还可以有 `$schema`，写文档形状的 JSON Schema 的地址：它只给编辑器用，构建不读它，键记录与暂存写出的文件都不带它；它不是字符串时拒绝。
+- 可携带的键是声明中 `ci` 为真的键，共 62 个。其余键写入即拒绝：声明里有、文档不携带的 10 个报 `CONFIG_INVALID` 并说明原因（Gitee 5 个、`plugin.iam.secrets.clientSecretFile`、扩展列表与三个区域键），声明里没有的报 `CONFIG_UNKNOWN_KEY`。两类拒绝都不猜测键的归属。扩展列表与区域键的报错把它们指向仓库的构建配置文件（§4.4）。
 - 未知的部分、未知的段与未知的路径报 `CONFIG_UNKNOWN_KEY` 并点名。段写在另一个部分之下，或仍按没有部分时的写法直接写在顶层，同样算未知，报错指出它所在的部分。部分、段与分组不是 JSON 对象，或取值不是字符串、带换行与空字节，报 `CONFIG_INVALID` 并点名路径。
 - 取值为空白的键按未设置处理，不进入暂存文件。
 - 不是合法 JSON 时报 `CONFIG_INVALID`，只给出行列位置。JSON 解析器自己的报错会引用出错处附近的原文，那里可能是凭据，所以不转发它。
@@ -392,7 +392,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 - 权限 0600。
 - 放在仓库之外；放在仓库内时必须未被 Git 跟踪且受 Git 忽略。
 - 按纯数据解析：不接受 `export`、命令替换、变量展开与续行；引号只用于包裹取值。
-- 每行是键的路径与取值，与文档里的写法相同：`plugin.iam.clientId=client-5b2e-8d7f`。只接受声明里配置各包的键：IAM、Gitee、小原、桌面壳与网络区域的已声明键，以及 Nacos 的键。构建自己的许可与伴随包 npm 源不是文件键，写进文件报 `CONFIG_UNKNOWN_KEY`，演练时经 `--license` 与 `--companions-npm-registry` 给出；扩展列表与区域键也不是文件键（§4.4），写进文件同样报 `CONFIG_UNKNOWN_KEY`，报错指向 `deploy/build.json`；写成环境变量样子的键报 `CONFIG_INVALID`，并提示键是路径；解析器接受的键与声明逐个对应，由用例核对。
+- 每行是键的路径与取值，与文档里的写法相同：`plugin.iam.clientId=client-5b2e-8d7f`。只接受声明里配置各包的键：IAM、Gitee、小原、技能管理器、桌面壳与网络区域的已声明键。构建自己的许可与伴随包 npm 源不是文件键，写进文件报 `CONFIG_UNKNOWN_KEY`，演练时经 `--license` 与 `--companions-npm-registry` 给出；扩展列表与区域键也不是文件键（§4.4），写进文件同样报 `CONFIG_UNKNOWN_KEY`，报错指向 `deploy/build.json`；写成环境变量样子的键报 `CONFIG_INVALID`，并提示键是路径；解析器接受的键与声明逐个对应，由用例核对。
 - 员工构建只把 IAM 的键交给制包器判定，小原、桌面壳与网络区域的键各走自己的读取函数：带小原键的文件与文档出同一个包。
 - `plugin.iam.secrets.clientSecretFile` 是唯一不进发布配置文档的密钥键，它指向另一个 0600 文件。
 

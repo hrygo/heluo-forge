@@ -63,10 +63,6 @@ const ENV = [
   'plugin.iam.callbackAddress=127.0.0.1',
   'plugin.gitee.host=gitee.corp.example',
   'plugin.gitee.timeoutMs=15000',
-  'plugin.nacos.serverUrl=http://nacos.corp.example/nacos',
-  'plugin.nacos.namespaceId=public',
-  'plugin.nacos.username=svc-ci',
-  'plugin.nacos.password=synthetic-password',
 ];
 
 function temp(t, prefix = 'forge-private-boundary-') {
@@ -95,9 +91,6 @@ function patchText() {
     '    - id: heluo-gitee',
     "      name: '@heluo/forge-plugin-gitee'",
     '      config: {}',
-    '    - id: heluo-skills-manager',
-    "      name: '@heluo/forge-plugin-skills-manager'",
-    '      config: {}',
     '    - id: forge-devops',
     "      name: '@heluo/forge-plugin-devops'",
     '      config: {}',
@@ -116,8 +109,6 @@ function publicTarball({ extraFiles = [] } = {}) {
     { path: 'src/index.mjs', body: 'export const fixture = true;\n' },
     // The maker refuses a public bundle whose bundled IAM validator differs from
     // the toolchain it is paired with, so the fixture ships the real modules.
-    { path: 'node_modules/@heluo/forge-plugin-skills-manager/lib/nacos.js',
-      body: readFileSync(new URL('../packages/forge-plugin-skills-manager/lib/nacos.js', import.meta.url)) },
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((name) => ({
       path: `node_modules/@heluo/forge-core-iam/src/${name}`,
       body: readFileSync(join(repo, 'packages', 'forge-core-iam', 'src', name)),

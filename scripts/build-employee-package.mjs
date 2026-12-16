@@ -86,6 +86,7 @@ import { fileURLToPath } from 'node:url';
 import {
   ENTERPRISE_FIELDS, ENVIRONMENT_TOKEN_REFS, validateEnterpriseConfig as validateXiaoyuanEnterprise,
 } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
+import { validateEnterpriseConfig as validateSkillsManagerEnterprise } from '../packages/forge-plugin-skills-manager/lib/nacos.js';
 import { parseTelemetryConfig } from '../packages/forge-enterprise-bundle/src/telemetry/config.mjs';
 import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
@@ -144,6 +145,7 @@ export const EMPLOYEE_MANIFEST_FILE = 'employee-manifest.json';
 export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise-bundle';
 export const ENGINEERING_ENTRY = '@heluo/forge-engineering-bundle';
 const XIAOYUAN_ENTRY = '@heluo/forge-plugin-xiaoyuan';
+const SKILLS_MANAGER_ENTRY = '@heluo/forge-plugin-skills-manager';
 const EGM_ENTRY = '@heluo/forge-plugin-egm';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
 const COMMIT = /^[0-9a-f]{40}$/u;
@@ -356,6 +358,40 @@ export function xiaoyuanConfigOf(record = {}, { listed = false, networks = NETWO
   return checked.value;
 }
 
+const SKILLS_MANAGER_KEYS = DECLARED_RELEASE_KEYS.filter(({ namespace }) => namespace === 'skillsManager');
+
+/**
+ * The Skill Manager's enterprise Nacos configuration: returns null when omitted or unlisted, or the
+ * validated `skillsManager` section (`dev` / `office`) of the unified configuration file.
+ *
+ * When `forge-plugin-skills-manager` is listed in `deploy/build.json`, all keys may be omitted or
+ * blank (leaving local skill management available and Nacos unconfigured); if any key or delivered
+ * secret in an applicable network is provided, every key for the applicable network(s)
+ * (`serverUrl`, `namespaceId`, `secrets.username`, `secrets.password`) must be complete and valid.
+ * Keys for an unlisted extension or non-applicable network are scoped out before judging.
+ *
+ * @param {Record<string, string>} record the release keys that were set, each under its path
+ * @param {{listed?: boolean, networks?: string[], secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>}} [options]
+ */
+export function skillsManagerConfigOf(record = {}, { listed = false, networks = NETWORKS, secrets = [] } = {}) {
+  if (!listed) return null;
+  const handed = Array.isArray(secrets) ? secrets : [];
+  const runs = NETWORKS.filter((network) => networks.includes(network));
+  const given = ({ path, field }) => (typeof record[path] === 'string' && record[path].trim() !== '')
+    || handed.some((secret) => secret?.namespace === 'skillsManager' && secret?.field === field);
+  const needed = ({ sectionPath }) => runs.includes(sectionPath.split('.')[0]);
+  if (!SKILLS_MANAGER_KEYS.some((entry) => needed(entry) && given(entry))) return null;
+  const missing = SKILLS_MANAGER_KEYS.filter((entry) => needed(entry) && !given(entry)).map(({ path }) => path);
+  if (missing.length > 0) {
+    fail('CONFIG_INVALID', `${buildConfigKey('desktopExtensions')} lists ${extensionDirectoryOf(SKILLS_MANAGER_ENTRY)} and has Nacos configuration set, so its ${4 * runs.length} keys are required; not set: ${missing.join(', ')}`);
+  }
+  const neededPaths = new Set(SKILLS_MANAGER_KEYS.filter(needed).map(({ path }) => path));
+  const namespace = releaseSectionOf(Object.fromEntries(Object.entries(record).filter(([path]) => neededPaths.has(path))), 'skillsManager');
+  const checked = validateSkillsManagerEnterprise(namespace);
+  if (checked.issues) fail('CONFIG_INVALID', `invalid Skill Manager configuration: ${checked.issues.map(({ path }) => path.join('.')).join(', ')}`);
+  return checked.value;
+}
+
 /** The part of a record that lies under the given paths. */
 function pick(record, paths) {
   return Object.fromEntries(paths.filter((path) => Object.hasOwn(record, path)).map((path) => [path, record[path]]));
@@ -433,7 +469,7 @@ function recordOfEntries(entries) {
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
  * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null, desktopTrustedOpen: object|null,
  *   networkZones: object|null, desktopExtensions: Array<{role: string, package: string, directory: string, networkZones?: string[]}>|null,
- *   xiaoyuan: object|null, telemetry: object|undefined, tokens: object[], secrets: Array<object>|null|undefined,
+ *   xiaoyuan: object|null, skillsManager: object|null, telemetry: object|undefined, tokens: object[], secrets: Array<object>|null|undefined,
  *   undelivered: string[], document: Record<string, string>|undefined,
  *   inputs: {license?: string, withEngineering: boolean, companionsNpmRegistry?: string}}}
  */
@@ -488,6 +524,10 @@ function judgeConfiguration({ config, configPath, env, document, buildConfig, se
   const networksOf = (packageName) => desktopExtensions?.find(({ package: listed }) => listed === packageName)?.networkZones ?? NETWORKS;
   const shipped = shippedSecrets(secrets, record);
   const xiaoyuan = xiaoyuanConfigOf(record, { listed: lists(XIAOYUAN_ENTRY), networks: networksOf(XIAOYUAN_ENTRY), secrets: shipped });
+  const skillsManager = skillsManagerConfigOf(record, { listed: lists(SKILLS_MANAGER_ENTRY), networks: networksOf(SKILLS_MANAGER_ENTRY), secrets: shipped });
+  if (skillsManager !== null && networkZones === null) {
+    fail('CONFIG_INVALID', 'plugin.skills-manager requires common.networkZones.dev and common.networkZones.office so the installer can select the active network');
+  }
 
   const telemetryKeys = DECLARED_RELEASE_KEYS.filter(entry => entry.namespace === 'telemetry');
   const telemetry = releaseSectionOf(record, 'telemetry');
@@ -508,7 +548,7 @@ function judgeConfiguration({ config, configPath, env, document, buildConfig, se
   }
   const inputs = buildInputsOfDocument(document, lists(ENGINEERING_ENTRY));
   return {
-    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens,
+    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, skillsManager, telemetry, tokens,
     secrets: shipped, undelivered: [...leftOut, ...inputs.undelivered], document, inputs: inputs.inputs,
   };
 }
@@ -944,7 +984,7 @@ export function buildEmployeePackage(input) {
   // Judged before the first build runs: a bad key must not cost a build. `env-contract.mjs stage`
   // judges the workflow's document with the same function, before the build starts.
   const {
-    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens, secrets: handed, inputs,
+    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, skillsManager, telemetry, tokens, secrets: handed, inputs,
   } = readReleaseConfiguration({
     config: input.config, configPath: input.configPath, configJson: input.configJson, removeConfigJson: input.removeConfigJson === true,
     env: input.env, secrets: input.secrets, buildConfig: input.buildConfig, repoRoot: root,
@@ -962,6 +1002,12 @@ export function buildEmployeePackage(input) {
   const delivered = tokens.length === 0 ? handed
     : handed == null ? tokens : [...(Array.isArray(handed) ? handed : [handed]), ...tokens];
   const secretValues = deliveredSecrets(config, { previousIssuers, secrets: delivered });
+  const plaintextSkillsManagerUrls = skillsManager === null ? [] : NETWORKS
+    .filter((network) => skillsManager[network]?.serverUrl?.startsWith('http://'))
+    .map((network) => `plugin.skills-manager.${network}.serverUrl`);
+  if (plaintextSkillsManagerUrls.length > 0) {
+    process.stderr.write(`warning: plaintext http:// endpoint configured for ${plaintextSkillsManagerUrls.join(', ')}\n`);
+  }
   const companionsFrom = input.companionsFrom;
   const companionsNpmRegistry = input.companionsNpmRegistry ?? inputs.companionsNpmRegistry;
   validateCompanionSources({ withEngineering, companionsFrom, companionsNpmRegistry });
@@ -1080,6 +1126,7 @@ export function buildEmployeePackage(input) {
         // Both plugin sections travel without secrets; telemetry belongs to the base itself.
         ...(telemetry ? { telemetry } : {}),
         ...(xiaoyuan === null ? {} : { xiaoyuan }),
+        ...(skillsManager === null ? {} : { skillsManager }),
       },
       install: { networkZones },
     });
@@ -1095,7 +1142,7 @@ export function buildEmployeePackage(input) {
     // said by the rows above, each with its role.
     const configKeys = [...delivery.configKeys, ...(desktopUpdate === null ? [] : ['desktopUpdate']), ...(networkZones === null ? [] : ['networkZones']),
       ...(desktopTrustedOpen === null ? [] : ['desktopIam']),
-      ...(telemetry ? ['telemetry'] : []), ...(xiaoyuan === null ? [] : ['xiaoyuan'])];
+      ...(telemetry ? ['telemetry'] : []), ...(xiaoyuan === null ? [] : ['xiaoyuan']), ...(skillsManager === null ? [] : ['skillsManager'])];
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,
       tag: input.tag,

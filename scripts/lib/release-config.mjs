@@ -62,7 +62,7 @@ export const BUILD_CONFIG_PATH = 'deploy/build.json';
 export const buildConfigKey = (sectionPath) => `${BUILD_CONFIG_PATH}: build.${sectionPath}`;
 
 /** Namespaces that hold keys, in the order every list below is built. */
-const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'telemetry', 'desktop', 'network', 'nacos', 'build']);
+const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'skillsManager', 'telemetry', 'desktop', 'network', 'build']);
 
 // `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
 // is a maker-side switch kept in the configuration snapshot and written into the patch
@@ -89,7 +89,7 @@ const snakeCase = (text) => text.replaceAll('.', '_').replace(/([a-z0-9])([A-Z])
  * The reference a delivered secret is stored and read under: `<namespace>_<name>`, the name being
  * the secret's place in its section with `secrets` left out (CORP-DSH-ARCH-009 §7.3).
  */
-export const credentialRefOf = (namespace, field) => `${namespace}_${snakeCase(field)}`;
+export const credentialRefOf = (namespace, field) => `${snakeCase(namespace)}_${snakeCase(field)}`;
 /** The file it travels in under `secrets/`: the reference with dashes. */
 export const deliveredSecretFileOf = (namespace, field) => `${credentialRefOf(namespace, field).replaceAll('_', '-')}.txt`;
 
@@ -581,6 +581,7 @@ export const GITEE_ENTRIES = entriesOf('gitee');
 export const IAM_PATHS = releasePathsOf('iam');
 export const GITEE_PATHS = releasePathsOf('gitee');
 export const XIAOYUAN_PATHS = releasePathsOf('xiaoyuan');
+export const SKILLS_MANAGER_PATHS = releasePathsOf('skillsManager');
 /** The document paths of the desktop keys and of the network zone entries, by the name each has in its section. */
 export const DESKTOP_PATHS = releasePathsOf('desktop');
 export const NETWORK_ZONE_PATHS = releasePathsOf('network');

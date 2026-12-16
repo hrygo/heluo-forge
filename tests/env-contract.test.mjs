@@ -63,7 +63,6 @@ import {
   releaseSectionOf,
   scopedToExtensions,
 } from '../scripts/lib/release-config.mjs';
-import { NACOS_KEYS as DECLARED_NACOS_KEYS } from '../scripts/lib/nacos-release.mjs';
 import { GITEE_VALIDATOR_MODULES, IAM_VALIDATOR_MODULES, RELEASE_SUPPORT_FILES, parseEnvConfig } from '../scripts/lib/private-bundle.mjs';
 import { RELEASE_CONFIG_READ } from '../scripts/lib/repo-rules.mjs';
 import { SCHEMA_DIALECT, SCHEMA_PATH, contract, schema, template } from '../scripts/env-contract.mjs';
@@ -83,7 +82,6 @@ const KINDS = ['url', 'host', 'path', 'integer', 'boolean', 'enum', 'list', 'map
 const REQUIRED_PATHS = ['plugin.iam.authMode', 'plugin.iam.clientId', 'common.build.publicLicense'];
 // How the build configuration names an extension: by its directory, or by its full package name.
 const DIRECTORY_OR_PACKAGE = new Set(DESKTOP_EXTENSION_REGISTRY.flatMap(({ package: packageName, directory }) => [packageName, directory]));
-const NACOS_KEYS = Object.keys(DECLARED_NACOS_KEYS);
 /** An update signing key made for the tests: the public key as a PEM, as the document carries it (one line), and without its BEGIN and END lines. */
 const UPDATE_KEY = (() => {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -95,8 +93,8 @@ const UPDATE_KEY = (() => {
   };
 })();
 
-/** The fixture's values as every source carries them, without the Nacos keys a document cannot carry. */
-const flatOf = (extra = {}) => ({ ...Object.fromEntries(Object.entries(VALUES).filter(([key]) => !NACOS_KEYS.includes(key))), 'common.build.publicLicense': 'UNLICENSED', ...extra });
+/** The fixture's values as every source carries them. */
+const flatOf = (extra = {}) => ({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED', ...extra });
 
 /** A document the build accepts: the same values, in the two parts of the document the way the Secret is written. */
 function documentOf(extra = {}) {
@@ -194,7 +192,7 @@ test('the declaration passes its own check, and the check refuses each malformat
   for (const to of ['issuer..extra', '.issuer', 'issuer extra', 'issuer.']) {
     rejected(declarationMoving('iam', 'issuer', to), new RegExp(`iam\\.${to.replaceAll('.', '\\.')}: the key is the dot-separated path of the value in its section`, 'u'));
   }
-  rejected(declarationMoving('nacos', 'serverUrl', 'NACOS SERVER_URL'), /nacos\.NACOS SERVER_URL: the key is the dot-separated path of the value in its section/u);
+  rejected(declarationMoving('skillsManager', 'dev.serverUrl', 'SKILLS SERVER_URL'), /skillsManager\.SKILLS SERVER_URL: the key is the dot-separated path of the value in its section/u);
   // A value that is not a secret lands in the configuration field of its own path. Written under
   // `secrets`, it would be lifted out of the section as a secret and never reach the plugin; a
   // `field` is written only when the value lands somewhere else, and then as a path.
@@ -271,7 +269,7 @@ test('the declaration passes its own check, and the check refuses each malformat
   rejected({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, section: 'iam' } }, /namespace desktop: the section iam is already the section of iam/u);
   rejected({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, section: 'Network Zones' } }, /namespace desktop: the section name is lower case, with a dash between words/u);
   // A section may take the name of a role, dash included.
-  assert.deepEqual(declarationProblems({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, section: 'skills-manager' } }), []);
+  assert.deepEqual(declarationProblems({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, section: 'devops-workbench' } }), []);
   // A namespace says which part of the document holds its section, and names one of the two.
   rejected({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, under: undefined } }, /namespace desktop: say whether its section sits under common or plugin/u);
   rejected({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, under: 'plugins' } }, /namespace desktop: say whether its section sits under common or plugin/u);
@@ -339,8 +337,6 @@ test('the makers read the declaration: no key table is kept a second time', () =
       assert.equal(entry.sensitivity, declared.sensitivity, key);
     }
   }
-  // The Nacos path -> field table of the standalone package is the declaration too.
-  assert.deepEqual({ ...DECLARED_NACOS_KEYS }, Object.fromEntries(Object.keys(ENTERPRISE_CONFIG.nacos.keys).map((key) => [releasePathOf('nacos', key), key])));
   // Every owner named by a namespace is a workspace package.
   for (const owner of Object.values(ENTERPRISE_CONFIG).map((group) => group.owner).filter((owner) => owner !== null)) {
     const name = owner.slice('@heluo/'.length);
@@ -370,27 +366,10 @@ test('the report is the administrator\'s only guidance: every key says what it m
 });
 
 
-test('the keys still in a legacy shape carry the marker and are listed apart from the declared keys', () => {
-  const legacy = ENTERPRISE_CONFIG.nacos.keys;
-  const paths = Object.keys(LEGACY_RELEASE_KEYS);
-  assert.deepEqual(paths, NACOS_KEYS);
-  assert.deepEqual(paths.map((path) => path.slice('plugin.nacos.'.length)), Object.keys(legacy));
-  for (const path of paths) {
-    const field = path.slice('plugin.nacos.'.length);
-    assert.equal(typeof legacy[field].legacy, 'string', path);
-    assert.equal(LEGACY_RELEASE_KEYS[path].sensitivity, legacy[field].sensitivity, path);
-    assert.equal(LEGACY_RELEASE_KEYS[path].ci, legacy[field].ci ?? true, path);
-    assert.equal(DECLARED_RELEASE_KEYS.some(({ path: declared }) => declared === path), false, `${path} is not a declared key`);
-    assert.equal(RELEASE_DOCUMENT_KEYS.includes(path), false, `${path} does not come from the document`);
-  }
-  // Only the Nacos keys carry a legacy marker: the two Xiaoyuan JSON documents are nine scalar keys.
+test('no declared key carries a legacy marker once plugin.nacos is replaced by plugin.skills-manager', () => {
+  assert.deepEqual(Object.keys(LEGACY_RELEASE_KEYS), []);
   const marked = Object.values(ENTERPRISE_CONFIG).flatMap((group) => Object.entries(group.keys).filter(([, entry]) => entry.legacy !== undefined).map(([key]) => key));
-  assert.deepEqual(marked, paths.map((path) => path.slice('plugin.nacos.'.length)));
-  // The Nacos path -> field table of the standalone package is the declaration.
-  assert.deepEqual({ ...DECLARED_NACOS_KEYS }, {
-    'plugin.nacos.serverUrl': 'serverUrl', 'plugin.nacos.namespaceId': 'namespaceId', 'plugin.nacos.username': 'username',
-    'plugin.nacos.password': 'password', 'plugin.nacos.timeoutMs': 'timeoutMs',
-  });
+  assert.deepEqual(marked, []);
 });
 
 
@@ -455,20 +434,20 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
   }
   // The engineering suite has no switch of its own: it is one role of the extension list.
   assert.equal(RELEASE_DOCUMENT_KEYS.includes('common.build.withEngineering'), false);
-  // The Gitee keys have no row in the employee package to reach, the file variant of the
-  // client secret and the Nacos keys are the standalone tools' alone: none comes from the document.
-  for (const key of [...Object.keys(GITEE_ENTRIES), 'plugin.iam.secrets.clientSecretFile', 'plugin.nacos.password']) {
+  // The Gitee keys have no row in the employee package to reach and the file variant of the
+  // client secret is the standalone maker's alone: neither comes from the document.
+  for (const key of [...Object.keys(GITEE_ENTRIES), 'plugin.iam.secrets.clientSecretFile']) {
     assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), false, key);
   }
   // The document has one section per namespace, and every key sits at exactly one path of its
   // section: carried by the document exactly when the declaration says it may be.
-  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'gitee', 'xiaoyuan', 'telemetry', 'desktop', 'networkZones', 'nacos', 'build']);
+  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'gitee', 'xiaoyuan', 'skills-manager', 'telemetry', 'desktop', 'networkZones', 'build']);
   const placed = new Set();
   // Each namespace says which part of the document holds its section: the plugins' own values
   // under `plugin`, what belongs to no plugin under `common`, which is written first.
   assert.deepEqual(RELEASE_DOCUMENT_PARTS, ['common', 'plugin']);
   assert.deepEqual(Object.fromEntries(RELEASE_DOCUMENT_SECTIONS.map(({ namespace, under }) => [namespace, under])), {
-    iam: 'plugin', gitee: 'plugin', xiaoyuan: 'plugin', telemetry: 'plugin', desktop: 'common', network: 'common', nacos: 'plugin', build: 'common',
+    iam: 'plugin', gitee: 'plugin', xiaoyuan: 'plugin', skillsManager: 'plugin', telemetry: 'plugin', desktop: 'common', network: 'common', build: 'common',
   });
   for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
     for (const { path, steps, ci } of leaves) {
@@ -626,7 +605,7 @@ test('the document has two parts, common and plugin, a section per namespace und
   // The skeleton is written from a record that holds blanks: one is kept, not dropped.
   assert.deepEqual(releaseDocumentOf({ 'plugin.iam.issuer': '' }), { plugin: { iam: { issuer: '' } } });
   // A key the document cannot carry is never written into one.
-  assert.deepEqual(releaseDocumentOf({ 'plugin.gitee.host': 'git.corp.example', 'plugin.nacos.password': 'synthetic', 'plugin.iam.secrets.clientSecretFile': '/run/secrets/x' }), {});
+  assert.deepEqual(releaseDocumentOf({ 'plugin.gitee.host': 'git.corp.example', 'plugin.iam.secrets.clientSecretFile': '/run/secrets/x' }), {});
   // The extension list moved to the repository's build configuration: a document that still
   // carries it is refused by the path, told where the list is read now, and never with a value.
   for (const [path, expectedPath] of [
@@ -686,7 +665,7 @@ test('a key the document cannot carry is refused by its path, and never with a v
   refused(leaf('plugin.xiaoyuan.dev.pulsarToken', oldPlace), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.xiaoyuan\.dev\.pulsarToken/u);
   refused(leaf('plugin.iam.secrets.password', oldPlace), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.iam\.secrets\.password/u);
   refused(leaf('plugin.xiaoyuan.office.secrets.pulsarTokenTypo', oldPlace), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.xiaoyuan\.office\.secrets\.pulsarTokenTypo/u);
-  refused(leaf('plugin.nacos.password', 'synthetic-nacos-sentinel-b6d1'), 'CONFIG_INVALID', /plugin\.nacos\.password cannot come from the release configuration: the employee build does not read it/u);
+  refused(leaf('plugin.nacos.password', 'synthetic-nacos-sentinel-b6d1'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.nacos/u);
   // Values are strings: a number, a boolean, a nested object and null are refused for the key.
   refused(leaf('plugin.iam.callbackPort', 17321), 'CONFIG_INVALID', /^plugin\.iam\.callbackPort must be a string$/u);
   refused(leaf('common.desktop.allowInsecureHttp', true), 'CONFIG_INVALID', /^common\.desktop\.allowInsecureHttp must be a string$/u);
@@ -954,7 +933,14 @@ test('the Xiaoyuan namespace is nine scalar keys: seven land in the unified file
   // environment at run time. A token sits in the `secrets` group of its own network: the block
   // it belongs to is that network's connection, and nowhere else is it written.
   const channelSecrets = DELIVERED_SECRET_KEYS.filter(path => path.startsWith('plugin.xiaoyuan.'));
-  assert.deepEqual(DELIVERED_SECRET_KEYS.slice(2), ['plugin.telemetry.secrets.username', 'plugin.telemetry.secrets.password']);
+  assert.deepEqual(DELIVERED_SECRET_KEYS.slice(2), [
+    'plugin.skills-manager.dev.secrets.username',
+    'plugin.skills-manager.dev.secrets.password',
+    'plugin.skills-manager.office.secrets.username',
+    'plugin.skills-manager.office.secrets.password',
+    'plugin.telemetry.secrets.username',
+    'plugin.telemetry.secrets.password',
+  ]);
   assert.deepEqual([...XIAOYUAN_CONFIG_KEYS, ...channelSecrets].sort(), Object.values(XIAOYUAN_PATHS).sort());
   // The tokens are the secrets the employee build delivers by a reference of its own. The
   // declaration writes neither a field nor a reference for them: both follow from the place under
@@ -1047,7 +1033,8 @@ test('the command lists every key and prints the skeleton of the document', () =
   // Where the shape of the document is written out is said once, with the command that prints it.
   assert.match(report.stdout, new RegExp(`The shape of the document with every description is ${SCHEMA_PATH.replaceAll('.', '\\.')}, printed by: node scripts/env-contract\\.mjs schema`, 'u'));
   assert.match(report.stdout, /Write "\$schema" at the top of the document, pointing at a copy of that file/u);
-  assert.match(report.stdout, /plugin\.nacos\.password\s+secret\s+-\s+optional\s+not in document: the employee build does not read it/u);
+  // The template includes plugin.skills-manager keys under plugin.
+  assert.match(report.stdout, /plugin\.skills-manager\.dev\.secrets\.password\s+secret\s+text\s+optional\s+document/u);
   // The plugins the extension list may name, each by its directory, with the package it is and where
   // its zones are written. The role is not shown: the file does not name an extension by it.
   for (const { role, package: packageName, directory, zoneKey } of DESKTOP_EXTENSION_REGISTRY) {
@@ -1060,7 +1047,7 @@ test('the command lists every key and prints the skeleton of the document', () =
   const skeleton = JSON.parse(run('template').stdout);
   assert.deepEqual(Object.keys(skeleton), ['common', 'plugin']);
   assert.deepEqual(Object.keys(skeleton.common), ['desktop', 'networkZones', 'build']);
-  assert.deepEqual(Object.keys(skeleton.plugin), ['iam', 'xiaoyuan', 'telemetry']);
+  assert.deepEqual(Object.keys(skeleton.plugin), ['iam', 'xiaoyuan', 'skills-manager', 'telemetry']);
   assert.equal(leavesOf(skeleton).length, RELEASE_DOCUMENT_KEYS.length);
   // The order is the document's: common before plugin, and under a part the declaration's order.
   const documentOrder = RELEASE_DOCUMENT_PARTS.flatMap((part) => RELEASE_DOCUMENT_SECTIONS.filter((section) => section.under === part)
@@ -1169,7 +1156,7 @@ test('the command judges a document with the build\'s own rules and prints no va
   };
   // The document's own refusals.
   refused(withLeaf(documentOf(), 'plugin.iam.discoveryUr', 'synthetic-typo-sentinel-30bc'), /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: plugin\.iam\.discoveryUr/u);
-  refused(withLeaf(documentOf(), 'plugin.nacos.password', 'synthetic-nacos-sentinel-88ad'), /CONFIG_INVALID: plugin\.nacos\.password cannot come from the release configuration/u);
+  refused(withLeaf(documentOf(), 'plugin.nacos.password', 'synthetic-nacos-sentinel-88ad'), /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: plugin\.nacos/u);
   // The build's: a required key the document leaves out, and a value its validator refuses. They
   // name the path the administrator wrote, not the key the build reads.
   refused(withLeaf(documentOf(), 'common.build.publicLicense', ''), /CONFIG_INVALID: common\.build\.publicLicense is not set; the build needs an explicit license decision/u);
@@ -1395,8 +1382,9 @@ test('the contract report lists every section, key and path, and no value', () =
   // Every section with what owns it, and every key the document carries listed in its section.
   assert.deepEqual(reported.sections.map(({ under, name, namespace, owner }) => [under, name, namespace, owner]), [
     ['plugin', 'iam', 'iam', '@heluo/forge-core-iam'], ['plugin', 'gitee', 'gitee', '@heluo/forge-plugin-gitee'], ['plugin', 'xiaoyuan', 'xiaoyuan', '@heluo/forge-plugin-xiaoyuan'],
+    ['plugin', 'skills-manager', 'skillsManager', '@heluo/forge-plugin-skills-manager'],
     ['plugin', 'telemetry', 'telemetry', '@heluo/forge-enterprise-bundle'],
-    ['common', 'desktop', 'desktop', '@heluo/forge-desktop'], ['common', 'networkZones', 'network', null], ['plugin', 'nacos', 'nacos', '@heluo/forge-plugin-skills-manager'], ['common', 'build', 'build', null],
+    ['common', 'desktop', 'desktop', '@heluo/forge-desktop'], ['common', 'networkZones', 'network', null], ['common', 'build', 'build', null],
   ]);
   assert.deepEqual(reported.sections.flatMap(({ leaves }) => leaves.filter(({ ci }) => ci).map(({ path }) => path)).sort(), [...RELEASE_DOCUMENT_KEYS].sort());
   for (const { leaves } of reported.sections) {
@@ -1519,11 +1507,20 @@ test('the shape of the document is one JSON Schema, generated from the declarati
   ]);
   assert.equal(order.filter((path) => path.startsWith('plugin.iam.')).at(-1), 'plugin.iam.secrets.clientSecret');
   const secretGroups = objects.filter(([path]) => path.endsWith('.secrets'));
-  assert.deepEqual(secretGroups.map(([path]) => path), ['plugin.iam.secrets', 'plugin.xiaoyuan.dev.secrets', 'plugin.xiaoyuan.office.secrets', 'plugin.telemetry.secrets']);
+  assert.deepEqual(secretGroups.map(([path]) => path), [
+    'plugin.iam.secrets',
+    'plugin.xiaoyuan.dev.secrets',
+    'plugin.xiaoyuan.office.secrets',
+    'plugin.skills-manager.dev.secrets',
+    'plugin.skills-manager.office.secrets',
+    'plugin.telemetry.secrets',
+  ]);
   for (const [, group] of secretGroups) assert.match(group.description, /^这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时.*写入凭据库$/u);
   assert.match(objects.find(([path]) => path === 'plugin.iam.secrets')[1].description, /安装时按 plugin\.iam\.clientSecretRef 给出的引用名写入凭据库/u);
   assert.match(objects.find(([path]) => path === 'plugin.xiaoyuan.dev.secrets')[1].description, /安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库/u);
   assert.match(objects.find(([path]) => path === 'plugin.xiaoyuan.office.secrets')[1].description, /安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库/u);
+  assert.match(objects.find(([path]) => path === 'plugin.skills-manager.dev.secrets')[1].description, /skills_manager_dev_username.*skills_manager_dev_password/u);
+  assert.match(objects.find(([path]) => path === 'plugin.skills-manager.office.secrets')[1].description, /skills_manager_office_username.*skills_manager_office_password/u);
   // A section says what it is where it is defined, then what owns it; a namespace that says nothing
   // is titled by its owner alone, and one that owns nothing by no line.
   for (const { name, description, owner, leaves: sectionLeaves } of RELEASE_DOCUMENT_SECTIONS.filter((section) => section.leaves.some(({ ci }) => ci))) {

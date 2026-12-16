@@ -91,10 +91,6 @@ function fixture(t) {
       'plugin.iam.callbackPort=17321',
       'plugin.iam.managedModels.baseURL=https://gateway.corp.example/v1',
       'plugin.iam.defaultProvider=route-1',
-      'plugin.nacos.serverUrl=http://nacos.corp.example/nacos',
-      'plugin.nacos.namespaceId=public',
-      'plugin.nacos.username=svc-ci',
-      'plugin.nacos.password=synthetic-password',
       '',
     ].join('\n'),
   );
@@ -131,7 +127,7 @@ test('delivery plan distinguishes Nacos password from an explicitly embedded IAM
       embedClientSecret: withClientSecret, version: '0.1.0-corp.1',
       output: join(root, 'delivery'), toolRoot: TOOL_ROOT, dryRun: true });
     assert.equal(result.plan.clientSecretEmbedded, withClientSecret);
-    assert.deepEqual(result.plan.embeddedSecrets, ['nacos.password']);
+    assert.deepEqual(result.plan.embeddedSecrets, []);
     assert.doesNotMatch(JSON.stringify(result.plan), /synthetic-client-secret|synthetic-password/);
   }
 });
@@ -153,8 +149,7 @@ test('dry-run prints the redacted plan and writes nothing', (t) => {
   assert.equal(result.plan.configKeys.includes('iam.discoveryUrl'), true);
   assert.equal(result.plan.configKeys.includes('iam.issuer'), false);
   assert.equal(result.plan.loginReady, true);
-  assert.equal(result.plan.nacosConfigured, true);
-  assert.deepEqual(result.plan.embeddedSecrets, ['nacos.password']);
+  assert.deepEqual(result.plan.embeddedSecrets, []);
   assert.equal(result.plan.gatewayConfigured, true);
   assert.equal(result.plan.revocationConfigured, false);
   assert.equal(JSON.stringify(result.plan).includes('iam.corp.example'), false);
@@ -186,34 +181,6 @@ test('a login-only plan reports that gateway and revocation are not configured',
 });
 
 // --- properties first pinned through the retired maker CLIs, now at the builder entry ---
-
-test('Nacos preflight runs before confirmation: a bad Nacos pairing is refused before the plan is confirmed', (t) => {
-  const { root, publicPath, configPath } = fixture(t);
-  const fullConfig = readFileSync(configPath, 'utf8');
-  const sourceEntries = readBundleEntries(publicTarball(), { withContent: true });
-  for (const scenario of ['configured', 'old-runtime', 'missing-runtime', 'missing-config', 'without-plugin']) {
-    let entries = sourceEntries;
-    if (scenario === 'old-runtime') entries = entries.map(entry => entry.path.endsWith('/lib/nacos.js') ? { ...entry, content: Buffer.from('// old runtime\n') } : entry);
-    if (scenario === 'missing-runtime') entries = entries.filter(entry => !entry.path.endsWith('/lib/nacos.js'));
-    if (scenario === 'without-plugin') entries = entries.filter(entry => !entry.path.includes('@heluo/forge-plugin-skills-manager/')).map(entry => entry.path === 'cordis.patch.yml'
-      ? { ...entry, content: Buffer.from(neutralPatch().replace(/    - id: heluo-skills-manager\n      name: '@heluo\/forge-plugin-skills-manager'\n      config: \{\}\n/u, '')) } : entry);
-    const bytes = writeBundleTarball(entries.map(entry => ({ path: entry.path, body: entry.content })));
-    writeFileSync(publicPath, bytes);
-    writeFileSync(configPath, ['missing-config', 'without-plugin'].includes(scenario)
-      ? fullConfig.split('\n').filter(line => !line.startsWith('plugin.nacos.')).join('\n') : fullConfig);
-    const output = join(root, scenario);
-    const input = { publicPath, publicSha256: sha256Of(bytes), configPath, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT };
-    const code = scenario.endsWith('runtime') ? 'NACOS_RUNTIME_MISMATCH' : scenario === 'missing-config' ? 'CONFIG_INVALID' : 'CONFIRM_MISMATCH';
-    // Not a dry run, with a confirmation that cannot match: only the preflight can refuse first.
-    expectCode(() => buildDelivery({ ...input, confirm: 'aaaaaaaaaaaaaaaa' }), code);
-    assert.equal(existsSync(output), false);
-    assert.equal(existsSync(`${output}.zip`), false);
-    if (code === 'CONFIRM_MISMATCH') {
-      const { plan } = buildDelivery({ ...input, dryRun: true });
-      assert.equal(plan.nacosConfigured, scenario === 'configured');
-    }
-  }
-});
 
 test('a git-ignored configuration inside a checkout is accepted and never packed; the checkout stays a forbidden output', (t) => {
   const { root, publicPath, sha256 } = fixture(t);
@@ -749,10 +716,6 @@ test('内嵌客户端密钥：写进交付目录，但不进插件包、不进 p
   const secret = 'corp-secret-value-abcdef';
   const configPath = join(root, 'confidential.env');
   writeFileSync(configPath, [
-    'plugin.nacos.serverUrl=http://nacos.corp.example/nacos',
-    'plugin.nacos.namespaceId=public',
-    'plugin.nacos.username=svc-ci',
-    'plugin.nacos.password=synthetic-password',
     'plugin.iam.authMode=confidential',
     'plugin.iam.discoveryUrl=https://iam.corp.example/.well-known/openid-configuration',
     'plugin.iam.clientId=DSH',
@@ -845,10 +808,6 @@ test('历史 issuer 写进 client-secret.json，供安装器在换环境后更�
   const { root, publicPath, sha256 } = fixture(t);
   const configPath = join(root, 'confidential.env');
   writeFileSync(configPath, [
-    'plugin.nacos.serverUrl=http://nacos.corp.example/nacos',
-    'plugin.nacos.namespaceId=public',
-    'plugin.nacos.username=svc-ci',
-    'plugin.nacos.password=synthetic-password',
     'plugin.iam.authMode=confidential',
     'plugin.iam.discoveryUrl=https://iam.corp.example/.well-known/openid-configuration',
     'plugin.iam.clientId=DSH',

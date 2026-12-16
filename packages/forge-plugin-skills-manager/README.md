@@ -20,7 +20,7 @@
 |---|---|
 | `src/` | TypeScript 源码（Host 入口 `index.ts`、Web UI `client.ts`、Nacos 客户端 `nacos.ts`、查询工具 `query-tools.ts`、安装与事务管理等） |
 | `lib/` | 随仓库提交的编译与内联产物（`index.js`、`client.js` 等；修改 `src/` 后须运行 `build` 同步） |
-| `scripts/` | 构建（`build.mjs`）、生成物一致性检查（`check-generated.mjs`）、SDK 基线校验（`check-sdk.mjs`）、预配置制包（`package.mjs`）与宿主验证脚本 |
+| `scripts/` | 构建（`build.mjs`）、生成物一致性检查（`check-generated.mjs`）、SDK 基线校验（`check-sdk.mjs`）与宿主验证脚本（`verify-host.mjs`） |
 | `compat/` / `spec/` / `test/` | 原生宿主兼容用例、规范级场景用例与包内单元测试 |
 | `cordis.patch.yml` / `docs/packaging.md` | 随包补丁层与预配置制包安装说明 |
 | `docs/DETAIL.zh.md` / `docs/DETAIL.md` | 插件管理中展示的简短介绍（中、英），由 `locale/*.json` 的 `meta.detail` 指向；本 README 是开发手册，不在插件管理中展示 |
@@ -74,13 +74,13 @@
 
 同版本重打包须记录源提交及是否含未提交修改，并用制品 SHA-256、`bundle-manifest.json` 和 `SHA256SUMS` 区分；只比较文件名或 `0.1.0` 不足以确认内容。最新测试、安装和宿主版本证据统一见[设计索引 §2.2](../../docs/design/README.md#22-实现与验证入口)。
 
-后续按[设计 §6](../../docs/design/plugins/forge-skills-manager.md#6-实施与验收)收口预览回归、精确宿主基线兼容、正式凭据接入、企业只读权限与目标平台验收。Nacos 专用只读账号在交付制包时预置；个人 IAM 换票未实现；当前未承诺正式版发布日期或新增产品范围。
+后续按[设计 §6](../../docs/design/plugins/forge-skills-manager.md#6-实施与验收)收口预览回归、精确宿主基线兼容、企业只读权限与目标平台验收。Nacos 配置随员工包的发布配置 `plugin.skills-manager` 交付；个人 IAM 换票未实现；当前未承诺正式版发布日期或新增产品范围。
 
 ## 配置
 
 ### Nacos 配置
 
-正式交付 TGZ 在制包时预置 Nacos 地址、命名空间、只读账号和密码，无需员工填写 profile。地址和命名空间写入补丁，账号密码写入包内 `private/nacos-credentials.json`，补丁仅声明 `credentialsRef: bundled`；Host 在运行时读取，不把敏感值写入配置对象。归档内凭据文件权限为 0600，安装后的实际权限须按目标系统核验。源码中性包供开发使用，未配置时仍可使用本地管理。Nacos 接受 HTTP 和 HTTPS。
+企业交付在发布配置文档的 `plugin.skills-manager`（`dev` 与 `office` 双网）配置 Nacos 服务根、命名空间及专用只读账号密码：非密钥字段写进员工包统一配置文件 `config.skillsManager` 并由底座公布，账号密码随 `secrets/` 清单加密交付并按引用 `skills_manager_<zone>_username`、`skills_manager_<zone>_password` 写入凭据库；插件运行期依据底座公布的 `network.zone` 选用对应网络并在请求时解析凭据（`zone === null` 时 Nacos 视为未配置）。当 `deploy/build.json` 列出 `forge-plugin-skills-manager` 且适用网络键全部留空时，发现页显示未配置，本地技能管理仍可用。源码中性包供开发使用，Nacos 接受 HTTP 和 HTTPS。
 
 配置字段及错误语义见[Nacos 契约 §1](../../docs/contracts/nacos-skills.md#1-连接)，制包安装步骤见[安装说明](docs/packaging.md)。
 
@@ -106,7 +106,7 @@
 
 `config.git` 为可选项，不维护主机白名单，允许任意合法 DNS 域名的 HTTP/HTTPS 仓库地址（拒绝 IP、`localhost`、本地路径、SSH 及嵌入凭据），默认仓库体积上限 256 MiB、临时下载配额 512 MiB、拉取超时 120 秒、探测超时 30 秒。内网隔离环境可将 `git.enabled` 设为 `false` 关闭 Git 仓库拉取；配置非法时插件按 fail closed 原则拒绝仓库操作，不影响本地技能与企业 Nacos 技能管理。
 
-修改上述字段后重启同一 profile 的 DSH，无需重新制包。Nacos 使用专用只读账号，不使用个人 IAM 权限。旧明文开发字段保留兼容，但会进入配置诊断，勿用于员工交付。`credentialsRef: bundled` 不接受混用明文或环境变量字段；文件缺失或无效时拒绝远端访问，不回落环境变量。
+修改上述字段后重启同一 profile 的 DSH，无需重新制包。Nacos 使用专用只读账号，不使用个人 IAM 权限。旧明文开发字段仍可用于开发覆盖，但会进入配置诊断，勿用于员工交付。已退役的 `credentialsRef: bundled` 不再支持，传入会返回 `error.nacos.config`；凭据缺失或无效时拒绝远端访问，不回落环境变量。
 
 ### profile 配置生效
 
@@ -130,15 +130,14 @@ pnpm check:version
 
 `build` 只生成 `lib/`，不生成安装包。yauzl、react-markdown 与 remark-gfm 在构建期内联，浏览器只交付一个 `client.js` bundle，React 由宿主提供；终端不安装开发依赖、不再次编译 TypeScript 或这些库。
 
-中性开发制品使用本包作为入口；正式交付使用本包的预配置制包入口：
+中性开发制品使用本包作为入口；企业交付通过统一构建随员工包分发：
 
 ```sh
 node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-plugin-skills-manager <new-output-dir>
 node scripts/verify-enterprise-bundle.mjs <tarball.tgz> --manifest <new-output-dir>/bundle-manifest.json --json
-node packages/forge-plugin-skills-manager/scripts/package.mjs --config <private-nacos.env> --version <private-semver> --enterprise-version <base-semver> --output <new-private-output-dir>
 ```
 
-输出目录位于仓库外，包含 TGZ、manifest 和 SHA-256；私版还记录预配置字段名，不记录值。专用配置输入、安装与装载核验见[制包安装说明](docs/packaging.md)；完全隔离的持续试用见[本地人工调试](#本地人工调试)。
+输出目录位于仓库外，包含中性 TGZ、manifest 和 SHA-256。安装与配置接入见[打包说明](docs/packaging.md)；完全隔离的持续试用见[本地人工调试](#本地人工调试)。
 
 完整工程检查使用 `pnpm check`，职责见[贡献指南](../../CONTRIBUTING.md#7-检查命令)，结果及环境限制见[模块验证记录](../../docs/design/verification/forge-skills-manager.md)。
 
@@ -159,12 +158,6 @@ node packages/forge-plugin-skills-manager/scripts/verify-host.mjs <dsh-or-cli.js
 ```
 
 该命令把两个匹配制品离线装入全新临时 profile，启动仅绑定环回地址的真实 web 宿主，核对认证路由、并发管理、下载中断回执、重启恢复、同进程禁用/重载及卸载保留数据。Nacos 为合成 HTTP 服务，不读取用户默认配置；证据写入命令返回的临时目录。浏览器交互、企业权限及目标平台另行验收。命令结束后停止测试宿主和合成 Nacos，不是持续运行的人工调试服务器。
-
-最终预置 TGZ 的凭据与诊断回归入口自行构建中性底座及合成 Nacos 预置技能包，使用隔离目录验证 Host 路由鉴权、启动前后配置诊断、安装输出及文件缺失时的错误分类。若第一参数为 CLI JavaScript 文件，可另指定 Node 或官方 Electron 可执行文件；ASAR CLI 路径仅对测试子进程设置 `ELECTRON_RUN_AS_NODE=1`：
-
-```sh
-node packages/forge-plugin-skills-manager/scripts/verify-preset-host.mjs <dsh-or-cli.js> [node-or-electron-for-cli.js]
-```
 
 ## 本地人工调试
 

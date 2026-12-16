@@ -43,11 +43,6 @@ export const VALUES = Object.freeze({
   'plugin.iam.clientAuthMethod': 'client_secret_post',
   'plugin.iam.clientSecretRef': 'desktop-ref-4d7a',
   'plugin.iam.secrets.clientSecret': 'synthetic-client-secret-9e2f-7b4c',
-  'plugin.nacos.serverUrl': 'http://nacos-7f3a.corp.example/nacos',
-  'plugin.nacos.namespaceId': 'skills-7f3a',
-  'plugin.nacos.username': 'svc-ci',
-  'plugin.nacos.password': 'synthetic-nacos-password-7f3a',
-  'plugin.nacos.timeoutMs': '20000',
 });
 
 /**
@@ -69,12 +64,30 @@ export const FREE_FORM = Object.freeze(
     'plugin.iam.defaultProvider',
     'plugin.iam.clientSecretRef',
     'plugin.iam.secrets.clientSecret',
-    'plugin.nacos.serverUrl',
-    'plugin.nacos.namespaceId',
-    'plugin.nacos.username',
-    'plugin.nacos.password',
   ].map((key) => VALUES[key]),
 );
+
+/** The eight Skill Manager keys as an administrator saves them: dev/office endpoints and readonly credentials. */
+export const SKILLS_MANAGER = Object.freeze({
+  'plugin.skills-manager.dev.serverUrl': 'http://nacos-dev.corp.example:8848/nacos',
+  'plugin.skills-manager.dev.namespaceId': 'dev-public',
+  'plugin.skills-manager.dev.secrets.username': 'svc-nacos-dev',
+  'plugin.skills-manager.dev.secrets.password': 'synthetic-nacos-dev-password',
+  'plugin.skills-manager.office.serverUrl': 'https://nacos-oa.corp.example:8848/nacos',
+  'plugin.skills-manager.office.namespaceId': 'oa-public',
+  'plugin.skills-manager.office.secrets.username': 'svc-nacos-oa',
+  'plugin.skills-manager.office.secrets.password': 'synthetic-nacos-oa-password',
+});
+export const SKILLS_MANAGER_SECRETS = Object.freeze([
+  'plugin.skills-manager.dev.secrets.username',
+  'plugin.skills-manager.dev.secrets.password',
+  'plugin.skills-manager.office.secrets.username',
+  'plugin.skills-manager.office.secrets.password',
+]);
+export const SKILLS_MANAGER_LISTED = Object.freeze({
+  'common.build.desktopExtensions': 'forge-plugin-skills-manager',
+  ...SKILLS_MANAGER,
+});
 
 /** The nine Xiaoyuan keys as an administrator saves them: seven that are not secrets and two tokens. */
 export const XIAOYUAN = Object.freeze({

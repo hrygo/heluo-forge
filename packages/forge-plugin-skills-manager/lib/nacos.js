@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { parseSkillDoc } from "./skill-document.js";
 import { readZip, ZipReadError } from "./zip.js";
 import { createPortablePathSet, isPortableFileSegment } from "./filesystem-paths.js";
@@ -25,34 +24,48 @@ class NacosError extends Error {
 const error = (code, message, status = 502) => new NacosError(`error.nacos.${code}`, message, status);
 const validName = (v) => typeof v === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(v) && v.length <= 64;
 const validVersion = (v) => typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(v);
+const NAMESPACE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-function bundledCredentials() {
-  const invalid = () => error("config", "\u4F01\u4E1A\u6280\u80FD\u5E93\u5305\u5185\u51ED\u636E\u4E0D\u53EF\u7528\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458", 503);
-  let descriptor;
+function isValidNacosServerUrl(raw) {
+  if (typeof raw !== "string" || !raw.trim() || raw.trim() !== raw) return false;
+  if (!/^https?:\/\//i.test(raw)) return false;
   try {
-    const directory = lstatSync(new URL("../private", import.meta.url));
-    const path = new URL("../private/nacos-credentials.json", import.meta.url);
-    if (!directory.isDirectory() || directory.isSymbolicLink() || lstatSync(path).isSymbolicLink()) throw invalid();
-    descriptor = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
-    const info = fstatSync(descriptor), limit = 16 << 10;
-    if (!info.isFile() || info.size > limit) throw invalid();
-    const bytes = Buffer.alloc(limit + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const count = readSync(descriptor, bytes, length, bytes.length - length, null);
-      if (!count) break;
-      length += count;
-    }
-    if (length > limit) throw invalid();
-    const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)));
-    if (!object(value) || Object.keys(value).sort().join(",") !== "password,username" || typeof value.username !== "string" || !value.username.trim() || typeof value.password !== "string" || !value.password.trim()) throw invalid();
-    return { username: value.username, password: value.password };
+    const url = new URL(raw);
+    return ["http:", "https:"].includes(url.protocol) && Boolean(url.hostname) && !url.username && !url.password && !url.search && !url.hash;
   } catch (caught) {
-    if (caught instanceof SyntaxError || caught instanceof TypeError && "code" in caught && caught.code === "ERR_ENCODING_INVALID_ENCODED_DATA" || caught instanceof Error && !(caught instanceof TypeError) && !(caught instanceof ReferenceError) && "code" in caught && typeof caught.code === "string" && /^(?:ENOENT|ENOTDIR|EACCES|EPERM|ELOOP|EISDIR|EIO|EMFILE|ENFILE)$/.test(caught.code)) throw invalid();
+    if (caught instanceof TypeError && "code" in caught && caught.code === "ERR_INVALID_URL") return false;
     throw caught;
-  } finally {
-    if (descriptor !== void 0) closeSync(descriptor);
   }
+}
+function validateEnterpriseConfig(input) {
+  if (!object(input)) return { issues: [{ path: [], message: "Expected skills-manager configuration object" }] };
+  const issues = [];
+  const value = {};
+  for (const key of Object.keys(input)) {
+    if (key !== "dev" && key !== "office") issues.push({ path: [key], message: "Unknown enterprise configuration field" });
+  }
+  for (const zone of ["dev", "office"]) {
+    if (input[zone] === void 0) continue;
+    const raw = input[zone];
+    if (!object(raw)) {
+      issues.push({ path: [zone], message: `Invalid ${zone} Nacos configuration` });
+      continue;
+    }
+    for (const key of Object.keys(raw)) {
+      if (key !== "serverUrl" && key !== "namespaceId") issues.push({ path: [zone, key], message: `Unknown ${zone} Nacos field` });
+    }
+    if (!isValidNacosServerUrl(raw.serverUrl)) {
+      issues.push({ path: [zone, "serverUrl"], message: `${zone}.serverUrl must be an http or https URL without userinfo, query or fragment` });
+    }
+    if (typeof raw.namespaceId !== "string" || !NAMESPACE_ID_RE.test(raw.namespaceId)) {
+      issues.push({ path: [zone, "namespaceId"], message: `${zone}.namespaceId must be 1 to 128 valid characters` });
+    }
+    if (issues.every((issue) => issue.path[0] !== zone)) {
+      value[zone] = { serverUrl: raw.serverUrl, namespaceId: raw.namespaceId };
+    }
+  }
+  return issues.length > 0 ? { issues } : { value };
 }
 function validateNamespace(item, namespace) {
   if (item.namespaceId != null && item.namespaceId !== namespace) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u6761\u76EE\u547D\u540D\u7A7A\u95F4\u4E0D\u5339\u914D");
@@ -93,7 +106,9 @@ async function pooled(items, limit, worker, signal) {
   if (failure) throw failure.error;
   return results;
 }
-function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
+function createNacosClient(config, fetcher = (...args) => fetch(...args), logOrHost, hostArg) {
+  const log = typeof logOrHost === "function" ? logOrHost : void 0;
+  const host = typeof logOrHost === "function" ? hostArg : logOrHost;
   let token;
   const onlineCache = /* @__PURE__ */ new Map();
   let sessionGeneration = 0;
@@ -104,43 +119,73 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
     onlineCache.clear();
     sessionGeneration += 1;
   }
+  function resolvedConfig() {
+    const rawRow = host?.fiber !== void 0 ? host.fiber.rawConfig?.nacos : config;
+    const base = host?.get?.("forgeEnterpriseBase");
+    const zone = base?.network?.zone;
+    const enterpriseZone = zone === "dev" || zone === "office" ? base?.skillsManager?.[zone] : void 0;
+    if (!enterpriseZone) return rawRow;
+    const rowHasCredentials = rawRow !== void 0 && (rawRow.username !== void 0 || rawRow.password !== void 0 || rawRow.usernameEnv !== void 0 || rawRow.passwordEnv !== void 0 || rawRow.credentialRefs !== void 0 || "credentialsRef" in rawRow);
+    if (rowHasCredentials) return { ...enterpriseZone, ...rawRow };
+    return {
+      ...enterpriseZone,
+      ...rawRow,
+      credentialRefs: {
+        username: `skills_manager_${zone}_username`,
+        password: `skills_manager_${zone}_password`
+      }
+    };
+  }
   function identity(input) {
     const selected = validateNacosSelection(input);
     const cfg = settings();
     return "nacos:" + createHash("sha256").update(JSON.stringify([cfg.base, cfg.namespace, selected.name, selected.version])).digest("hex");
   }
   function settings() {
-    if (!config) throw error("unconfigured", "\u4F01\u4E1A\u6280\u80FD\u5E93\u5C1A\u672A\u914D\u7F6E\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458", 503);
+    const active = resolvedConfig();
+    if (!active) throw error("unconfigured", "\u4F01\u4E1A\u6280\u80FD\u5E93\u5C1A\u672A\u914D\u7F6E\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458", 503);
     try {
-      const url = new URL(config.serverUrl);
-      if (url.username || url.password || url.search || url.hash || !["https:", "http:"].includes(url.protocol)) throw 0;
-      const namespace = config.namespaceId ?? "public";
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(namespace)) throw 0;
-      if (config.credentialsRef !== void 0 && (config.credentialsRef !== "bundled" || [config.username, config.password, config.usernameEnv, config.passwordEnv].some((value) => value !== void 0))) throw 0;
-      const usernameEnv = config.usernameEnv ?? "FORGE_NACOS_USERNAME";
-      const passwordEnv = config.passwordEnv ?? "FORGE_NACOS_PASSWORD";
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(usernameEnv) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(passwordEnv)) throw 0;
-      const timeout = config.timeoutMs ?? 15e3;
+      if (!isValidNacosServerUrl(active.serverUrl)) throw 0;
+      const url = new URL(active.serverUrl);
+      const namespace = active.namespaceId ?? (active.credentialRefs !== void 0 ? "" : "public");
+      if (!NAMESPACE_ID_RE.test(namespace)) throw 0;
+      if ("credentialsRef" in active && active.credentialsRef !== void 0) throw 0;
+      if (active.credentialRefs !== void 0) {
+        if (!object(active.credentialRefs) || typeof active.credentialRefs.username !== "string" || !IDENTIFIER_RE.test(active.credentialRefs.username) || typeof active.credentialRefs.password !== "string" || !IDENTIFIER_RE.test(active.credentialRefs.password) || [active.username, active.password, active.usernameEnv, active.passwordEnv].some((value) => value !== void 0)) throw 0;
+      }
+      const usernameEnv = active.usernameEnv ?? "FORGE_NACOS_USERNAME";
+      const passwordEnv = active.passwordEnv ?? "FORGE_NACOS_PASSWORD";
+      if (!IDENTIFIER_RE.test(usernameEnv) || !IDENTIFIER_RE.test(passwordEnv)) throw 0;
+      const timeout = active.timeoutMs ?? 15e3;
       if (!Number.isInteger(timeout) || timeout < 100 || timeout > 12e4) throw 0;
-      return { base: url.href.replace(/\/$/, ""), namespace, usernameEnv, passwordEnv, timeout };
+      return { active, base: url.href.replace(/\/$/, ""), namespace, usernameEnv, passwordEnv, timeout };
     } catch (caught) {
       if (caught !== 0 && !(caught instanceof TypeError && "code" in caught && caught.code === "ERR_INVALID_URL")) throw caught;
       throw error("config", "\u4F01\u4E1A\u6280\u80FD\u5E93\u914D\u7F6E\u4E0D\u5B8C\u6574\u6216\u4E0D\u5B89\u5168\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458", 503);
     }
   }
-  function credentials() {
-    const cfg = settings();
-    if (config?.credentialsRef === "bundled") {
-      try {
-        return bundledCredentials();
-      } catch (caught) {
+  async function credentials(cfg = settings()) {
+    if (cfg.active.credentialRefs !== void 0) {
+      const store = host?.get?.("credentials");
+      if (!store || typeof store.resolve !== "function") {
         forgetSession();
-        throw caught;
+        throw error("config", "\u4F01\u4E1A\u6280\u80FD\u5E93\u51ED\u636E\u5B58\u50A8\u4E0D\u53EF\u7528\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458", 503);
       }
+      const [userEntry, passEntry] = await Promise.all([
+        store.resolve(cfg.active.credentialRefs.username),
+        store.resolve(cfg.active.credentialRefs.password)
+      ]);
+      const username2 = userEntry?.value;
+      const password2 = passEntry?.value;
+      if (typeof username2 !== "string" || typeof password2 !== "string" || !username2.trim() || !password2.trim()) {
+        forgetSession();
+        throw error("config", "\u4F01\u4E1A\u6280\u80FD\u5E93\u51ED\u636E\u672A\u914D\u7F6E\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458", 503);
+      }
+      return { username: username2, password: password2 };
     }
-    const explicit = config?.username !== void 0 || config?.password !== void 0;
-    const username = explicit ? config?.username : process.env[cfg.usernameEnv];
-    const password = explicit ? config?.password : process.env[cfg.passwordEnv];
+    const explicit = cfg.active.username !== void 0 || cfg.active.password !== void 0;
+    const username = explicit ? cfg.active.username : process.env[cfg.usernameEnv];
+    const password = explicit ? cfg.active.password : process.env[cfg.passwordEnv];
     if (typeof username !== "string" || typeof password !== "string" || !username.trim() || !password.trim()) {
       forgetSession();
       throw error("config", "\u4F01\u4E1A\u6280\u80FD\u5E93\u51ED\u636E\u672A\u914D\u7F6E\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458", 503);
@@ -233,9 +278,15 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
     }
   }
   async function access(signal) {
-    const resolved = credentials();
+    const cfg = settings();
+    const zone = host?.get?.("forgeEnterpriseBase")?.network?.zone ?? null;
+    const refs = cfg.active.credentialRefs;
+    const keyOf = (parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+    const refKey = refs ? keyOf([cfg.base, cfg.namespace, zone, refs.username, refs.password]) : void 0;
+    if (refKey !== void 0 && token && token.until > Date.now() && token.credentialKey === refKey) return token.value;
+    const resolved = await credentials(cfg);
     signal.throwIfAborted();
-    const credentialKey = createHash("sha256").update(JSON.stringify([resolved.username, resolved.password])).digest("hex");
+    const credentialKey = refKey ?? keyOf([cfg.base, cfg.namespace, zone, resolved.username, resolved.password]);
     if (token && token.until > Date.now() && token.credentialKey === credentialKey) return token.value;
     forgetSession();
     const pending = (async () => {
@@ -423,7 +474,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
   return {
     async list(query = "", page = 1, signal, options = {}) {
       if (typeof query !== "string" || query.length > 100 || /[\x00-\x1f]/.test(query) || !Number.isInteger(page) || page < 1 || page > 1e4) throw error("query", "\u641C\u7D22\u6761\u4EF6\u6216\u9875\u7801\u65E0\u6548", 400);
-      if (!config) return { configured: false, items: [], total: 0, page, pageSize: 20 };
+      if (!resolvedConfig()) return { configured: false, items: [], total: 0, page, pageSize: 20 };
       const refresh = options?.refresh === true;
       return run(signal, async (combined) => {
         const started = Date.now();
@@ -494,5 +545,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
 }
 export {
   createNacosClient,
+  isValidNacosServerUrl,
+  validateEnterpriseConfig,
   validateNacosSelection
 };

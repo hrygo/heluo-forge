@@ -20,7 +20,7 @@ const sourceModule = async name => {
     } }] });
   return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'));
 };
-const { createNacosClient } = await sourceModule('nacos');
+const { createNacosClient, validateEnterpriseConfig } = await sourceModule('nacos');
 const plugin = await sourceModule('index');
 const selected = { skillName: 'example-skill', version: '1.0.0' };
 const denied = promise => assert.rejects(promise, caught => {
@@ -210,4 +210,136 @@ test('explicit credential removal invalidates cached tokens; rotation requires l
   await client.list();
   assert.equal(fixture.calls.filter(call => call.url.pathname.endsWith('/login')).length, 2);
   assert.equal(new URLSearchParams(fixture.calls.filter(call => call.url.pathname.endsWith('/login')).at(-1).options.body).get('password'), config.password);
+});
+
+test('validateEnterpriseConfig accepts dev and office Nacos endpoints and rejects invalid inputs', () => {
+  const valid = validateEnterpriseConfig({
+    dev: { serverUrl: 'http://nacos-dev.corp.example:8848/nacos', namespaceId: 'public' },
+    office: { serverUrl: 'https://nacos-oa.corp.example/nacos', namespaceId: 'corp-ns' },
+  });
+  assert.equal(valid.issues, undefined);
+  assert.deepEqual(valid.value, {
+    dev: { serverUrl: 'http://nacos-dev.corp.example:8848/nacos', namespaceId: 'public' },
+    office: { serverUrl: 'https://nacos-oa.corp.example/nacos', namespaceId: 'corp-ns' },
+  });
+  const userinfoUrl = new URL('http://nacos.corp.example');
+  userinfoUrl.username = 'user';
+  for (const bad of [
+    null,
+    { extra: {} },
+    { dev: { serverUrl: 'ftp://nacos.corp.example', namespaceId: 'public' } },
+    { dev: { serverUrl: 'http:nacos.corp.example:8848', namespaceId: 'public' } },
+    { dev: { serverUrl: 'https:nacos.corp.example', namespaceId: 'public' } },
+    { dev: { serverUrl: userinfoUrl.href, namespaceId: 'public' } },
+    { dev: { serverUrl: 'http://nacos.corp.example?x=1', namespaceId: 'public' } },
+    { office: { serverUrl: 'http://nacos.corp.example', namespaceId: '' } },
+    { office: { serverUrl: 'http://nacos.corp.example', namespaceId: 'public', username: 'svc' } },
+  ]) {
+    assert.ok(validateEnterpriseConfig(bad).issues?.length, `expected rejection for ${JSON.stringify(bad)}`);
+  }
+});
+
+test('enterprise base skillsManager selects zone endpoint, caches keychain credentials per zone/endpoint, and rejects malformed URLs', async () => {
+  for (const key of ['TEST_NACOS_USER', 'TEST_NACOS_PASSWORD', 'FORGE_NACOS_USERNAME', 'FORGE_NACOS_PASSWORD']) delete process.env[key];
+  await denied(createNacosClient({ serverUrl: 'http:nacos.corp.example:8848', namespaceId: 'public', username: 'svc', password: 'pw' }).list());
+
+  const devFix = fakeNacos('http://nacos-dev.corp.example:8848');
+  const oaFix = fakeNacos('https://nacos-oa.corp.example');
+  const secrets = new Map([
+    ['skills_manager_dev_username', 'shared-reader'],
+    ['skills_manager_dev_password', 'synthetic-shared-pw'],
+    ['skills_manager_office_username', 'shared-reader'],
+    ['skills_manager_office_password', 'synthetic-shared-pw'],
+  ]);
+  const resolveCalls = [];
+  let zone = 'dev';
+  const host = {
+    fiber: { rawConfig: {} },
+    get(name) {
+      if (name === 'forgeEnterpriseBase') {
+        return {
+          network: { zone },
+          skillsManager: {
+            dev: { serverUrl: 'http://nacos-dev.corp.example:8848/nacos', namespaceId: 'public' },
+            office: { serverUrl: 'https://nacos-oa.corp.example/nacos', namespaceId: 'public' },
+          },
+        };
+      }
+      if (name === 'credentials') {
+        return {
+          resolve: async ref => {
+            resolveCalls.push(ref);
+            return secrets.has(ref) ? { value: secrets.get(ref) } : undefined;
+          },
+        };
+      }
+    },
+  };
+  const fetcher = (url, opts) => (new URL(url).origin === 'http://nacos-dev.corp.example:8848' ? devFix : oaFix).fetcher(url, opts);
+  const client = createNacosClient(undefined, fetcher, host);
+  assert.equal((await client.list()).configured, true);
+  assert.equal((await client.list()).configured, true);
+  assert.deepEqual(resolveCalls, ['skills_manager_dev_username', 'skills_manager_dev_password']);
+  assert.equal(new URLSearchParams(devFix.calls[0].options.body).get('username'), 'shared-reader');
+  assert.equal(new URLSearchParams(devFix.calls[0].options.body).get('password'), 'synthetic-shared-pw');
+  assert.equal(oaFix.calls.length, 0);
+
+  // Switching zones with identical username/password must NOT reuse the dev token.
+  zone = 'office';
+  assert.equal((await client.list()).configured, true);
+  assert.equal(oaFix.calls.filter(c => c.url.pathname.endsWith('/login')).length, 1);
+  assert.deepEqual(resolveCalls, [
+    'skills_manager_dev_username', 'skills_manager_dev_password',
+    'skills_manager_office_username', 'skills_manager_office_password',
+  ]);
+
+  // Repeated requests in the same zone must not re-read the keychain while token is valid.
+  await client.detail(selected);
+  await client.load(selected);
+  assert.equal(resolveCalls.length, 4);
+
+  // When upstream rejects the token (401), session resets and next request re-resolves rotated keychain credentials.
+  secrets.set('skills_manager_office_password', 'rotated-oa-pw');
+  let rejectNext = false;
+  const rejectOnceFetcher = (url, opts) => {
+    if (rejectNext && new URL(url).pathname.endsWith('/skills/list')) {
+      rejectNext = false;
+      return Promise.resolve(new Response(JSON.stringify({ code: 401 }), { status: 401, headers: { 'content-type': 'application/json' } }));
+    }
+    return fetcher(url, opts);
+  };
+  const clientWith401 = createNacosClient(undefined, rejectOnceFetcher, host);
+  await clientWith401.detail(selected);
+  rejectNext = true;
+  await assert.rejects(clientWith401.list(), { code: 'error.nacos.auth' });
+  secrets.set('skills_manager_office_password', 'rotated-oa-pw-2');
+  await clientWith401.detail(selected);
+  assert.equal(
+    oaFix.calls.filter(c => c.url.pathname.endsWith('/login') && new URLSearchParams(c.options.body).get('password') === 'rotated-oa-pw-2').length,
+    1,
+  );
+
+  zone = null;
+  const unconfigured = await client.list();
+  assert.equal(unconfigured.configured, false);
+  await assert.rejects(client.load(selected), { code: 'error.nacos.unconfigured' });
+});
+
+test('missing enterprise credentials or legacy bundled credentialsRef fail closed without env fallback', async () => {
+  const fixture = fakeNacos();
+  await denied(createNacosClient({ ...nacosConfig, credentialsRef: 'bundled' }, fixture.fetcher).list());
+  const host = {
+    fiber: { rawConfig: {} },
+    get(name) {
+      if (name === 'forgeEnterpriseBase') {
+        return { network: { zone: 'dev' }, skillsManager: { dev: { serverUrl: 'https://nacos.corp.example/nacos', namespaceId: 'public' } } };
+      }
+      if (name === 'credentials') return { resolve: async () => undefined };
+    },
+  };
+  const client = createNacosClient(undefined, fixture.fetcher, host);
+  await denied(client.list());
+  await denied(client.detail(selected));
+  await denied(client.load(selected));
+  assert.equal(fixture.calls.length, 0);
 });
