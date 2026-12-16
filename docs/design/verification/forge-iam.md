@@ -2,6 +2,10 @@
 
 本页区分仓库离线用例、本机探针、历史实机记录和待企业联调事项。设计约束见[IAM 接入详细设计](../plugins/forge-iam.md)，模块准入见[设计索引](../README.md#22-实现与验证入口)。
 
+**图片请求回归**（2026-12-16，macOS arm64，Node 24.22.3，DSH 0.3.0-rc.2，[#1039](https://github.com/hrygo/heluo-forge/issues/1039)）。[企业模型探针](../../../scripts/probe/run-iam-managed-models-probe.mjs)使用实际附件存储、模型适配器、合成 PNG、模拟 IAM 和回环网关。修复前图片字节上限为 `NaN`，附件服务报 `INVALID_ATTACHMENT_REF`，网关未收到图片请求。只改错误分类时，图片占位文本会触发探针失败。
+
+补齐预算后，直接发图、带图历史追问和模拟 `read_image` 返回图片各发出一次含图片数据的请求，纯文字请求不带图。[宿主测试](../../../tests/forge-enterprise-host.test.mjs)在锁定版 DSH 环境运行该探针。使用本地测试包的 Electron 和内嵌 DSH 模块复测，三类图片请求也都到达回环网关。Windows x64 已安装客户端与企业网关的实际识图能力待验证。
+
 **模型事件投影**（2026-12-15，macOS arm64，Node 24.22.3，锁定版 DSH 0.3.0-rc.2）。[本机断流探针](../../../scripts/probe/run-iam-stream-interruption-probe.mjs)使用回环 SSE。空流及部分输出的替换尝试各只有一条成功事件，重试数为一。真实 AgentLoop 的三次请求产生两次逻辑模型调用、一个完成轮次、一次工具执行和一条最终回复。未连接企业 IAM 或网关，说明见[桌面数据采集](../client-data-collection.md)。
 
 **实现边界**：Host + Client 开发骨架；内置 SQLite 组合绑定单记录信任与网关联合 adapter，刷新和退出以 pending 状态及条件提交处理；旧网关 V1 不被采用，凭据保留且不覆盖，异常记录不自动修复。

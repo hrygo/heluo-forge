@@ -74,6 +74,7 @@ export const LAYER_CODES = Object.freeze({
   // wrong place, so these get their own actionable code.
   unsupportedcontent: 'ENTERPRISE_REQUEST_UNSUPPORTED',
   imageoffloadrequired: 'ENTERPRISE_REQUEST_UNSUPPORTED',
+  invalidattachmentref: 'ENTERPRISE_REQUEST_UNSUPPORTED',
   incompleteimage: 'ENTERPRISE_REQUEST_UNSUPPORTED',
   unsupportedimage: 'ENTERPRISE_REQUEST_UNSUPPORTED',
   unsupportedreasoningeffort: 'ENTERPRISE_MODEL_REASONING_UNSUPPORTED',

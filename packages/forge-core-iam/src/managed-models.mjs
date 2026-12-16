@@ -2276,12 +2276,18 @@ export async function createNativeGatewayAdapter({ host, config, resolveKey, res
   // first body byte produces `start`. A 60s bound therefore aborted a slow first
   // token while the link was healthy. The enterprise profile can allow more
   // time for the upstream gateway to signal its own read timeout.
-  // Image budgets stay at the host defaults the bundled `llm-pi-ai` route is
-  // tested against: a 10x larger body only ever travels to a gateway whose own
-  // limit nobody stated, so an oversized request reads as a rejected call.
+  // PiAiAdapter receives a resolved profile directly, bypassing the host's
+  // resolveProfiles defaults. The byte budget divisor is fixed, independent of
+  // the number of images. The resolved per-image cap is named maxImageBytes.
   const profiles = new Map([[provider, {
     provider, displayName: '企业模型', piProvider,
-    streamIdleTimeoutMs: config.modelStreamIdleTimeoutMs ?? DEFAULT_MODEL_STREAM_IDLE_MS, maxRequestImageBytes: 20 * 1024 * 1024, requestImagePixelBudget: 2048 * 2048, requestImageMaxBytes: 1024 * 1024,
+    streamIdleTimeoutMs: config.modelStreamIdleTimeoutMs ?? DEFAULT_MODEL_STREAM_IDLE_MS,
+    maxRequestImageBytes: 20 * 1024 * 1024,
+    requestImageBudgetCount: 20,
+    maxRequestImages: 50,
+    imageOffloadCountQuantum: 10,
+    requestImagePixelBudget: 2048 * 2048,
+    maxImageBytes: 1024 * 1024,
     modelErrors: new Map(), configuredMaxTokens,
     retryPolicy: NO_RETRY_POLICY
   }]]);

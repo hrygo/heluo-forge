@@ -615,8 +615,12 @@ test('discovery sorts models stably by id and createNativeGatewayAdapter configu
   // Image budgets stay at the host defaults: an enlarged body is only ever
   // rejected later, by a gateway whose own limit nobody stated.
   assert.equal(profileOptions.maxRequestImageBytes, 20 * 1024 * 1024);
+  assert.equal(profileOptions.requestImageBudgetCount, 20);
+  assert.equal(profileOptions.maxRequestImages, 50);
+  assert.equal(profileOptions.imageOffloadCountQuantum, 10);
   assert.equal(profileOptions.requestImagePixelBudget, 2048 * 2048);
-  assert.equal(profileOptions.requestImageMaxBytes, 1024 * 1024);
+  // PiAiAdapter consumes the resolved profile's raw byte cap, not the configuration input key.
+  assert.equal(profileOptions.maxImageBytes, 1024 * 1024);
 });
 
 async function nativeIamFixture(resolveIamToken) {

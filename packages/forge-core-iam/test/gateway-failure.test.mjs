@@ -70,7 +70,7 @@ test('a request the harness refuses before dispatch is not reported as a gateway
   // The enterprise route composes image-bearing requests itself; when that
   // composition cannot produce what the model declared (or the attachment bytes
   // are gone) nothing is sent. The gateway must not be blamed for it.
-  for (const code of ['UNSUPPORTED_CONTENT', 'IMAGE_OFFLOAD_REQUIRED', 'ATTACHMENT_CORRUPT', 'ATTACHMENT_NOT_FOUND', 'ATTACHMENT_READ_FAILED']) {
+  for (const code of ['UNSUPPORTED_CONTENT', 'IMAGE_OFFLOAD_REQUIRED', 'INVALID_ATTACHMENT_REF', 'ATTACHMENT_CORRUPT', 'ATTACHMENT_NOT_FOUND', 'ATTACHMENT_READ_FAILED']) {
     assert.equal(failureCode({ code }), 'ENTERPRISE_REQUEST_UNSUPPORTED', code);
   }
   // The prefix rule covers attachment codes this build does not know yet.
