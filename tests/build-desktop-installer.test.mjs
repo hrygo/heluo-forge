@@ -1071,9 +1071,14 @@ test('安装器直接解到安装目录：用 7za.exe 替代 Nsis7z，覆盖宏�
   assert.equal(macro.includes('${if} $R0 != "0"'), true, 'checks string exit code so non-zero and launch errors ("error"/"timeout") both fail');
   assert.equal(macro.includes('${if} $R2 < 4'), true, 'makes the initial attempt plus three automatic retries before prompting');
   assert.equal(macro.includes('Sleep 1000'), true, 'retries transient file locks before prompting');
-  assert.equal(macro.includes('MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(decompressionFailed)$\\n$\\n[$R0] $R1" /SD IDCANCEL IDRETRY heluoRetryExtract_${__LINE__}'), true, 'surfaces 7za exit code and output with Retry/Cancel and silent Cancel default');
-  assert.equal(macro.includes('IDRETRY heluoRetryExtract_${__LINE__}'), true, 'jumps to the retry label when Retry is chosen');
-  assert.equal(macro.includes('\n        heluoRetryExtract_${__LINE__}:\n        Sleep 500'), true, 'defines the retry label and returns to the extraction loop');
+  assert.equal(macro.includes('MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(decompressionFailed)$\\n$\\n[$R0] $R1" /SD IDCANCEL IDRETRY heluoRetryExtract_${HELUO_EXTRACT_ID}'), true, 'surfaces 7za exit code and output with Retry/Cancel and silent Cancel default');
+  assert.equal(macro.includes('IDRETRY heluoRetryExtract_${HELUO_EXTRACT_ID}'), true, 'jumps to the retry label when Retry is chosen');
+  assert.equal(macro.includes('\n        heluoRetryExtract_${HELUO_EXTRACT_ID}:\n        Sleep 500'), true, 'defines the retry label and returns to the extraction loop');
+  assert.equal(macro.split('${__LINE__}').length - 1, 1, '${__LINE__} is read once per macro expansion: inside a macro it carries the dotted call-chain line number, so each expanded line would see a different value');
+  assert.equal(macro.includes('!define HELUO_EXTRACT_ID ${__LINE__}'), true, 'captures the macro line number once into a stable id shared by the jump target and the label');
+  assert.ok(macro.indexOf('!define HELUO_EXTRACT_ID ${__LINE__}') < macro.indexOf('IDRETRY heluoRetryExtract_${HELUO_EXTRACT_ID}'), 'the capture precedes the MessageBox that jumps to the retry label');
+  assert.ok(macro.indexOf('heluoRetryExtract_${HELUO_EXTRACT_ID}:') < macro.indexOf('!undef HELUO_EXTRACT_ID'), 'the id is undefined after the label is defined');
+  assert.equal(macro.includes('!define HELUO_EXTRACT_ID ${__LINE__}') && macro.includes('heluoRetryExtract_${__LINE__}'), false, 'no label or jump target expands __LINE__ directly');
   assert.equal(macro.includes('"$(decompressionFailed)$\\n$\\n$INSTDIR\\${APP_EXECUTABLE_FILENAME}$\\n$INSTDIR\\resources\\app.asar" /SD IDOK'), true, 'surfaces expected paths when 7za exits 0 without writing them');
   assert.equal(macro.includes('Missing extracted files'), false, 'keeps the message localized instead of hardcoding English prose');
   assert.equal(macro.includes('${ifnot} ${FileExists} "$INSTDIR\\${APP_EXECUTABLE_FILENAME}"'), true, 'the application has to be on disk afterwards');
