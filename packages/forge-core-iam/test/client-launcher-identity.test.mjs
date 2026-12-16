@@ -1,8 +1,16 @@
 // issue #877：左下角启动器的身份展示与回退。
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { mountPanel } from './support/client-panel.mjs';
+import { createIamService } from './support/trusted-service.mjs';
+import { MemoryCredentials } from './support/memory-credentials.mjs';
+import { startMockOidc } from './support/mock-oidc.mjs';
+import { validateConfig } from '../src/config.mjs';
+import { createProfileStore } from '../src/profile-store.mjs';
 
 // 邮箱按仓库既有写法拼出，不落字面量：提交前的脱敏扫描会拦邮箱形状的串。
 const EMAIL = ['zhangsan', 'example.com'].join('@');
@@ -236,4 +244,96 @@ test('身份展示遵循宿主 --dsw-* Token，不写死颜色', async () => {
   const block = source.slice(start, source.indexOf('}', start));
   assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b/iu, '样式块不得写死十六进制颜色');
   assert.match(block, /--dsw-/);
+});
+
+// ---------------------------------------------------------------------------
+// 端到端：真实登录链路。上面的用例都用 mock 视图断言「给定画像怎么显示」，
+// 这里闭合最后一环：企业 IAM 返回的声明经 profileFields 映射进画像、由
+// 服务层 getView() 交给启动器，标题节点必须是真实姓名本身——不是工号，
+// 也不是 principal。企业没配 name 映射时才允许回退（既有用例已覆盖）。
+// ---------------------------------------------------------------------------
+
+// 2026-12 企业 IAM 实测声明口径：displayName 是姓名、employeeNumber 是工号。
+// 全部为占位值，不含真实个人数据。邮箱按仓库既有写法拼出，不落字面量。
+const REAL_CLAIMS = Object.freeze({
+  employeeNumber: '30001234',
+  displayName: '王小明',
+  giveName: 'wangxiaoming',
+  email: ['wangxiaoming', 'example.com'].join('@'),
+  orgName: '质量与安全部',
+  orgPath: '示例集团/二级机构/质量与安全部',
+});
+
+const REAL_FIELDS = Object.freeze({
+  workNo: 'employeeNumber',
+  name: 'displayName',
+  oaAccount: 'giveName',
+  email: 'email',
+  department: 'orgName',
+  departmentPath: 'orgPath',
+});
+
+test('真实登录后左下角主标题显示真实姓名（声明 → 画像 → 视图 → 启动器）', async (t) => {
+  // 1. 真实服务层登录：mock 企业 IAM 照实返回声明。
+  const mock = await startMockOidc({ userInfoClaims: REAL_CLAIMS });
+  t.after(() => mock.close());
+  const home = mkdtempSync(join(tmpdir(), 'iam-launcher-name-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const config = validateConfig({
+    ...mock.endpoints,
+    userInfoEndpoint: `${mock.issuer}/userinfo`,
+    clientId: mock.clientId,
+    redirectUri: 'http://127.0.0.1:4567/iam/callback',
+    refreshSkewSeconds: 60,
+    attemptTimeoutSeconds: 30,
+    httpTimeoutMs: 5000,
+  }).value;
+  const service = createIamService(config, {
+    credentials: new MemoryCredentials(),
+    profileFields: REAL_FIELDS,
+    profileStore: createProfileStore({ home }),
+  });
+  t.after(() => service.dispose());
+
+  const started = await service.startSignIn();
+  const response = await fetch(started.authorizationUrl, { redirect: 'manual' });
+  assert.equal(response.status, 302);
+  await service.handleCallback(response.headers.get('location'));
+
+  // 画像采集是登录成功后的异步链路：轮询到真实姓名进入视图再挂载启动器。
+  const waitFor = async (probe, deadlineMs = 2000) => {
+    const deadline = Date.now() + deadlineMs;
+    for (;;) {
+      const value = probe();
+      if (value) return value;
+      if (Date.now() >= deadline) return null;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  const view = await waitFor(() => {
+    const snapshot = service.getView();
+    return snapshot.identity?.name ? snapshot : null;
+  });
+  assert.ok(view, '登录后视图应携带含姓名的画像');
+  assert.equal(view.state, 'ready');
+
+  // 2. 启动器消费的就是这个生产视图。
+  const panel = await mountPanel(async () => Response.json(service.getView()), {
+    componentId: 'forge-iam-launcher',
+    componentProps: { wide: true },
+  });
+  t.after(() => panel.close());
+  const tree = panel.render();
+
+  // 3. 主标题就是真实姓名本身：不是工号，也不是 principal。
+  const title = find(tree, (node) => node.props?.className === 'fiam-launcher-title');
+  assert.ok(title, '登录后应渲染主标题节点');
+  assert.equal(panel.text(title), '王小明');
+  assert.notEqual(panel.text(title), '30001234', '主标题不得回退到工号');
+  assert.notEqual(panel.text(title), view.principal, '主标题不得回退到 principal');
+
+  // 4. 副标题展示工号与部门；菜单明细区照常列出姓名。
+  const subtitle = find(tree, (node) => node.props?.className === 'fiam-launcher-subtitle');
+  assert.equal(panel.text(subtitle), '30001234 · 质量与安全部');
+  assert.match(panel.text(identitySection(openMenuTree(panel))), /王小明/);
 });
