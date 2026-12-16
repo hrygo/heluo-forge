@@ -343,7 +343,7 @@ async function main() {
       const env = requireResolvedEnv();
       const cwd = profileDirectory(env);
       if (!existsSync(join(cwd, 'node_modules', '.modules.yaml'))) return null;
-      return resolvePnpmStore({ nodeEntry: RUNTIME_NODE, pnpmEntry: RUNTIME_PNPM, cwd, env });
+      return resolvePnpmStore({ nodeEntry: RUNTIME_NODE, pnpmEntry: RUNTIME_PNPM, cwd, env, isolateUserConfig: true });
     },
     runtimePatch: FOUNDATION_WEB_PATCH,
     installerMatchesBundled: (path) => installerMatchesBundled(path, BUNDLED_INSTALLER),

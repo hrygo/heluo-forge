@@ -241,12 +241,23 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
 
   let attempts4 = 0;
   let resetCalls4 = 0;
+  let awaitingBrokenResetFailure = false;
+  const brokenResetFailure = Promise.withResolvers();
+  const recorded4 = recordingLog();
+  const log4 = {
+    ...recorded4,
+    error(event, fields) {
+      recorded4.error(event, fields);
+      if (awaitingBrokenResetFailure && event === 'shell.failure') brokenResetFailure.resolve(fields.code);
+    },
+  };
   const fxBrokenAssets = world(t, {
     assets: pkg4.directory,
     markerPath: markerPath4,
     profile: 'heluo-desktop',
     profileDir: profileDir4,
     dshVersion: '0.2.2-rc.5',
+    log: log4,
     loadInstaller: async () => ({
       CAPABILITIES: ['pnpm-from-host'],
       runInit: async () => {
@@ -270,8 +281,10 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
     },
   });
   assert.deepEqual(await fxBrokenAssets.shell.outcome, { started: false, code: 'PROFILE_INCOMPATIBLE', retryable: true });
+  awaitingBrokenResetFailure = true;
   fxBrokenAssets.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(await brokenResetFailure.promise, 'ASSETS_INVALID');
+  awaitingBrokenResetFailure = false;
   assert.equal(resetCalls4, 0);
   assert.equal(readdirSync(join(root4, '.dsh', 'profiles')).includes('heluo-desktop'), true);
 
@@ -741,4 +754,76 @@ test('PROFILE_INVALID on an existing profile offers reset-setup and recovers aft
   assert.deepEqual(await fx2.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
   assert.equal(fx2.views[0].webContents.fileLoads.at(-1).query.action, 'retry-setup');
   assert.equal(fx2.trays[0].menu.some((item) => item.label === '重置桌面配置并重试'), false);
+});
+
+test('INSTALL_FAILED with recoverable recovery.json offers reset-setup immediately and keeps retry-setup when no lock exists', async (t) => {
+  // Without recovery.json (rollback succeeded), INSTALL_FAILED offers retry-setup.
+  {
+    const root = temp(t);
+    const markerPath = join(root, 'userData', 'first-run.json');
+    const profileDir = join(root, '.dsh', 'profiles', 'heluo-desktop');
+    const pkg = employeePackage(join(root, 'assets'), { version: '1.0.0' });
+    mkdirSync(profileDir, { recursive: true });
+    const fx = world(t, {
+      assets: pkg.directory,
+      markerPath,
+      profile: 'heluo-desktop',
+      profileDir,
+      dshVersion: '0.2.2-rc.5',
+      loadInstaller: async () => ({
+        CAPABILITIES: ['pnpm-from-host'],
+        runInit: async () => ({
+          code: 1,
+          lines: [],
+          warnings: [],
+          result: { ok: false, error: { code: 'INSTALL_FAILED', message: 'failed cleanly' } },
+        }),
+      }),
+    });
+    assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+    assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.action, 'retry-setup');
+    assert.equal(fx.trays[0].menu.some((item) => item.label === '重置桌面配置并重试'), false);
+  }
+
+  // With recovery.json (unconfirmed rollback), INSTALL_FAILED offers reset-setup on first failure and recovers on reset.
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profileDir = join(root, '.dsh', 'profiles', 'heluo-desktop');
+  const lockDir = join(root, '.dsh', 'profiles', '.heluo-desktop.heluo-foundation-lock');
+  const pkg = employeePackage(join(root, 'assets'), { version: '1.0.0' });
+  mkdirSync(profileDir, { recursive: true });
+  let attempts = 0;
+  const fx = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    dshVersion: '0.2.2-rc.5',
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          mkdirSync(lockDir, { recursive: true });
+          writeFileSync(join(lockDir, 'recovery.json'), JSON.stringify({ status: 'unconfirmed', code: 'INSTALL_FAILED' }));
+          return {
+            code: 1,
+            lines: [],
+            warnings: [],
+            result: { ok: false, error: { code: 'INSTALL_FAILED', message: 'pin failed' }, rollback: { status: 'unconfirmed' } },
+          };
+        }
+        return { code: 0, lines: ['ok'], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    }),
+  });
+
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  const page = fx.views[0].webContents;
+  assert.equal(page.fileLoads.at(-1).query.action, 'reset-setup');
+  const reset = fx.trays[0].menu.find((item) => item.label === '重置桌面配置并重试');
+  assert.ok(reset);
+  reset.click();
+  await until(() => existsSync(markerPath), 'reset-setup to archive broken profile and succeed');
+  assert.equal(existsSync(lockDir), false);
 });
