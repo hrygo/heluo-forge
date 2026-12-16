@@ -375,6 +375,9 @@ export function buildConfig(source) {
   if (iam.gatewayConsoleUrl !== undefined && !isHttpUrl(iam.gatewayConsoleUrl, { allowInsecureHttp, allowQueryOrHash: true })) {
     problems.push(`${IAM.gatewayConsoleUrl} must be an https URL (or http with ${IAM.allowInsecureHttp}=true) without userinfo`);
   }
+  if (iam.gatewayCredentialGuideUrl !== undefined && !isHttpUrl(iam.gatewayCredentialGuideUrl, { allowInsecureHttp, allowQueryOrHash: true })) {
+    problems.push(`${IAM.gatewayCredentialGuideUrl} must be an https URL (or http with ${IAM.allowInsecureHttp}=true) without userinfo`);
+  }
   if (iam.gatewayResource !== undefined && (typeof iam.gatewayResource !== 'string' || iam.gatewayResource.trim() === '')) problems.push(`${IAM.gatewayResource} must be a non-empty string`);
   if (iam.redirectPath !== undefined) {
     const problem = redirectPathProblem(iam.redirectPath);

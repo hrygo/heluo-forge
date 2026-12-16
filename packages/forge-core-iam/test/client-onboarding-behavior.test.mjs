@@ -1862,3 +1862,42 @@ test('cancelLogin is single-flight and preserves current view when cancel respon
 });
 
 
+
+test('step 2 adapts UI to show optional gatewayConsoleUrl and gatewayCredentialGuideUrl independently', async (t) => {
+  const readyBase = {
+    state: 'ready', configured: true, signedIn: true, canSignIn: false, canSignOut: true,
+    principal: 'alice', exclusive: 'ok', missing: [], error: null,
+    gatewayCredential: { state: 'unconfigured', addressAuthoritative: true, baseURL: 'https://gw.corp.example/v1' },
+    modelAccess: { state: 'unconfigured', configured: false, baseURL: 'https://gw.corp.example/v1', models: [], modelOptions: {} },
+  };
+  const consoleUrl = 'https://uag.corp.example/console?tab=keys';
+  const guideUrl = 'https://docs.corp.example/gateway-guide#step-1';
+
+  // Case 1: Both configured -> renders both links inside console card, no troubleshoot button.
+  {
+    const panel = await mountPanel(async (path) => {
+      if (path === '/api/forge-iam/view') return Response.json({ ...readyBase, gatewayConsoleUrl: consoleUrl, gatewayCredentialGuideUrl: guideUrl });
+      throw new Error(`unexpected request: ${path}`);
+    }, { componentId: 'forge-iam-onboarding' });
+    const tree = panel.render();
+    const links = nodes(tree).filter((node) => node.type === 'a');
+    assert.equal(links.find((l) => panel.text(l).includes('前往企业 AI 网关创建凭证'))?.props?.href, consoleUrl);
+    assert.equal(links.find((l) => panel.text(l).includes('查看创建凭证教程'))?.props?.href, guideUrl);
+    assert.equal(panel.findButton(tree, '复制排查信息'), undefined);
+    panel.close();
+  }
+
+  // Case 2: Only guideUrl configured -> renders guide link + troubleshoot button, no console link.
+  {
+    const panel = await mountPanel(async (path) => {
+      if (path === '/api/forge-iam/view') return Response.json({ ...readyBase, gatewayConsoleUrl: null, gatewayCredentialGuideUrl: guideUrl });
+      throw new Error(`unexpected request: ${path}`);
+    }, { componentId: 'forge-iam-onboarding' });
+    const tree = panel.render();
+    const links = nodes(tree).filter((node) => node.type === 'a');
+    assert.equal(links.find((l) => panel.text(l).includes('前往企业 AI 网关创建凭证')), undefined);
+    assert.equal(links.find((l) => panel.text(l).includes('查看创建凭证教程'))?.props?.href, guideUrl);
+    assert.ok(panel.findButton(tree, '复制排查信息'));
+    panel.close();
+  }
+});

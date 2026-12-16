@@ -134,6 +134,7 @@ export function createServiceState(env) {
       refreshExpiresAt: summary.refreshExpiresAt ?? null,
       gatewayCredential: gateway,
       gatewayConsoleUrl: config.gatewayConsoleUrl || null,
+      gatewayCredentialGuideUrl: config.gatewayCredentialGuideUrl || null,
       modelAccess: {
         ...(options.getManagedModelRuntime?.()?.getView() ?? { managed: true, state: 'unconfigured', models: [] }),
         configured: Boolean(gateway?.baseURL || config.managedModels?.baseURL),

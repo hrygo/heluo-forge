@@ -662,6 +662,7 @@ const EVERY_KEY = Object.freeze({
   'plugin.iam.postLogoutRedirectUri': 'https://dsh-7f3a.corp.example/logout-done',
   'plugin.iam.gatewayResource': 'heluo-forge-7f3a',
   'plugin.iam.gatewayConsoleUrl': 'https://gw-3e9b.corp.example/console',
+  'plugin.iam.gatewayCredentialGuideUrl': 'https://docs-3e9b.corp.example/gateway-guide',
   'plugin.iam.defaultModel': 'model-3e9b',
   'plugin.iam.modelStreamIdleTimeoutMs': '610000',
   'plugin.iam.modelStreamMaxRetries': '2',
@@ -801,6 +802,15 @@ test('a bad value is refused by name, before anything is built', () => {
     () => resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.gatewayConsoleUrl': ['https://', 'user:pass', '@gw-3e9b.corp.example/console'].join('') }) }),
     'CONFIG_INVALID',
     /plugin\.iam\.gatewayConsoleUrl must be an https URL/,
+  );
+  // plugin.iam.gatewayCredentialGuideUrl accepts SPA hash routes and query parameters and refuses userinfo.
+  const spaGuide = 'https://docs-3e9b.corp.example/guide?section=key#/create';
+  const withSpaGuide = resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.gatewayCredentialGuideUrl': spaGuide }) });
+  assert.equal(withSpaGuide.iam.gatewayCredentialGuideUrl, spaGuide);
+  expectCode(
+    () => resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.gatewayCredentialGuideUrl': ['https://', 'user:pass', '@docs-3e9b.corp.example/guide'].join('') }) }),
+    'CONFIG_INVALID',
+    /plugin\.iam\.gatewayCredentialGuideUrl must be an https URL/,
   );
   // A client secret only belongs to confidential authentication.
   expectCode(() => resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.authMode': 'public' }) }), 'CONFIG_INVALID',

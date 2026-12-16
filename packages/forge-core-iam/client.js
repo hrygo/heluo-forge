@@ -949,9 +949,39 @@ window.__ModuleLoader__.load({
         background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, var(--dsw-alias-bg-layer-1));
         text-decoration: none;
       }
-      .fiam-onboarding-console-link:focus-visible {
+      .fiam-onboarding-console-link:focus-visible,
+      .fiam-onboarding-guide-link:focus-visible {
         outline: 2px solid var(--dsw-alias-state-business-primary);
         outline-offset: 2px;
+      }
+      .fiam-onboarding-console-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        flex-shrink: 0;
+      }
+      .fiam-onboarding-guide-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        height: 30px;
+        padding: 0 12px;
+        border-radius: var(--dsw-radius-md, 8px);
+        background: transparent;
+        border: 0.5px solid var(--dsw-alias-border-l3);
+        color: var(--dsw-alias-label-primary);
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+        flex-shrink: 0;
+        text-decoration: none;
+      }
+      .fiam-onboarding-guide-link:hover {
+        background: var(--dsw-alias-button-floating-hover, rgba(0, 0, 0, 0.05));
+        border-color: var(--dsw-alias-border-l2);
+        text-decoration: none;
       }
       .fiam-onboarding-model-list {
         display: flex;
@@ -3244,9 +3274,14 @@ window.__ModuleLoader__.load({
                 : needsCredential
                   ? '在企业 AI 网关创建个人访问凭证，然后粘贴到下方。'
                   : '请先核对现有凭证；如有疑问，请联系管理员。',
-            needsCredential && view.gatewayConsoleUrl
-              ? h('div', { style: { marginTop: 8 } },
-                h('a', { className: 'fiam-onboarding-console-link', href: view.gatewayConsoleUrl, target: '_blank', rel: 'noreferrer' }, '前往企业 AI 网关创建凭证 ↗')
+            needsCredential && (view.gatewayConsoleUrl || view.gatewayCredentialGuideUrl)
+              ? h('div', { className: 'fiam-onboarding-console-actions', style: { marginTop: 8 } },
+                view.gatewayConsoleUrl
+                  ? h('a', { className: 'fiam-onboarding-console-link', href: view.gatewayConsoleUrl, target: '_blank', rel: 'noreferrer' }, '前往企业 AI 网关创建凭证 ↗')
+                  : null,
+                view.gatewayCredentialGuideUrl
+                  ? h('a', { className: 'fiam-onboarding-guide-link', href: view.gatewayCredentialGuideUrl, target: '_blank', rel: 'noreferrer' }, '查看创建凭证教程 ↗')
+                  : null,
               )
               : null
           )
@@ -6154,18 +6189,40 @@ window.__ModuleLoader__.load({
           gatewayUi.rebindRequired
             ? h('div', { role: 'status', className: 'fiam-notice fiam-notice-warn' }, rebindNotice(gatewayUi.rebindReason))
             : null,
-          state.view?.gatewayConsoleUrl
+          (state.view?.gatewayConsoleUrl || state.view?.gatewayCredentialGuideUrl)
             ? h('div', { className: 'fiam-onboarding-console-card' },
               h('div', { className: 'fiam-onboarding-console-text' },
                 h('span', { className: 'fiam-onboarding-console-title' }, '还没有个人访问凭证？'),
-                h('span', { style: muted }, '前往企业 AI 网关创建个人 Key（建议开启隐私保护并设置 90 天有效期），再粘贴到下方。'),
+                h('span', { style: muted },
+                  state.view?.gatewayConsoleUrl
+                    ? '前往企业 AI 网关创建个人 Key（建议开启隐私保护并设置 90 天有效期），再粘贴到下方。'
+                    : '可先查看创建凭证教程，按指引前往企业 AI 网关创建个人 Key（建议开启隐私保护并设置 90 天有效期），再粘贴到下方；如仍未获取控制台地址，请联系管理员。'),
               ),
-              h('a', {
-                className: 'fiam-onboarding-console-link',
-                href: state.view.gatewayConsoleUrl,
-                target: '_blank',
-                rel: 'noreferrer',
-              }, '前往企业 AI 网关创建凭证 ↗'),
+              h('div', { className: 'fiam-onboarding-console-actions' },
+                state.view?.gatewayCredentialGuideUrl
+                  ? h('a', {
+                    className: 'fiam-onboarding-guide-link',
+                    href: state.view.gatewayCredentialGuideUrl,
+                    target: '_blank',
+                    rel: 'noreferrer',
+                  }, '查看创建凭证教程 ↗')
+                  : null,
+                state.view?.gatewayConsoleUrl
+                  ? h('a', {
+                    className: 'fiam-onboarding-console-link',
+                    href: state.view.gatewayConsoleUrl,
+                    target: '_blank',
+                    rel: 'noreferrer',
+                  }, '前往企业 AI 网关创建凭证 ↗')
+                  : h('button', {
+                    type: 'button',
+                    style: { ...secondaryButton, minHeight: 30, height: 30, padding: '0 10px', fontSize: 12 },
+                    onClick: onCopyTroubleshoot,
+                  }, state.copiedTroubleshoot ? '已复制排查信息' : '复制排查信息'),
+              ),
+              !state.view?.gatewayConsoleUrl && state.troubleshootNotice
+                ? h('div', { role: 'status', style: { ...muted, flexBasis: '100%' } }, state.troubleshootNotice)
+                : null,
             )
             : h('div', { className: 'fiam-callout', style: { marginTop: 0 } },
               h('svg', { className: 'fiam-callout-icon', viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6 },

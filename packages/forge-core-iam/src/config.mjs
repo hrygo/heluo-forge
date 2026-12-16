@@ -61,6 +61,7 @@ export const CONFIG_FIELDS = [
   'redirectUri',
   'gatewayResource',
   'gatewayConsoleUrl',
+  'gatewayCredentialGuideUrl',
   'iamTokenHeader',
   'consumerTypeHeader',
   'consumerType',
@@ -93,6 +94,7 @@ const STRING_FIELDS = [
   'redirectUri',
   'gatewayResource',
   'gatewayConsoleUrl',
+  'gatewayCredentialGuideUrl',
   'defaultProvider',
   'defaultModel',
 ];
@@ -129,6 +131,7 @@ const DEFAULTS = {
   redirectUri: '',
   gatewayResource: '',
   gatewayConsoleUrl: '',
+  gatewayCredentialGuideUrl: '',
   // Gateway identity headers stay configurable so the AIGS switch is a config
   // change; the defaults are the values the deployed gateway accepts today.
   iamTokenHeader: DEFAULT_IAM_TOKEN_HEADER,
@@ -373,6 +376,12 @@ export function validateConfig(input) {
   if (value.gatewayConsoleUrl) {
     if (!parseHttpUrl(value.gatewayConsoleUrl)) {
       issues.push(issue('gatewayConsoleUrl', 'gatewayConsoleUrl must be an absolute HTTP or HTTPS URL'));
+    }
+  }
+
+  if (value.gatewayCredentialGuideUrl) {
+    if (!parseHttpUrl(value.gatewayCredentialGuideUrl)) {
+      issues.push(issue('gatewayCredentialGuideUrl', 'gatewayCredentialGuideUrl must be an absolute HTTP or HTTPS URL'));
     }
   }
 

@@ -110,7 +110,7 @@ export function credentialStoreUnavailable(state, error) {
  * Build the non-secret snapshot consumed by the Host service and Client UI.
  *
  * @param {string} state
- * @param {{ configured?: boolean, loginPresentation?: 'desktop', missing?: string[], error?: string | null, exclusive?: string, principal?: string | null, accessExpiresAt?: string | null, renewal?: string, refreshExpiresAt?: string | null, gatewayCredential?: object | null, gatewayConsoleUrl?: string | null }} [details]
+ * @param {{ configured?: boolean, loginPresentation?: 'desktop', missing?: string[], error?: string | null, exclusive?: string, principal?: string | null, accessExpiresAt?: string | null, renewal?: string, refreshExpiresAt?: string | null, gatewayCredential?: object | null, gatewayConsoleUrl?: string | null, gatewayCredentialGuideUrl?: string | null }} [details]
  */
 export function createView(state, details = {}) {
   const storageUnavailable = credentialStoreUnavailable(state, details.error);
@@ -140,6 +140,7 @@ export function createView(state, details = {}) {
     refreshExpiresAt: details.refreshExpiresAt ?? null,
     gatewayCredential: details.gatewayCredential ?? null,
     gatewayConsoleUrl: details.gatewayConsoleUrl ?? null,
+    gatewayCredentialGuideUrl: details.gatewayCredentialGuideUrl ?? null,
     modelAccess: details.modelAccess ?? null,
   };
 }

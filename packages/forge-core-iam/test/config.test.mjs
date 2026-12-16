@@ -161,13 +161,22 @@ test('revocation mode defaults to enterprise and accepts only the two defined pr
   assert.equal(validateConfig({ revocationMode: 'automatic' }).issues[0].path[0], 'revocationMode');
 });
 
-test('a gateway console URL is optional but must be absolute http(s)', () => {
-  const ok = validateConfig({ clientId: 'c', discoveryUrl: 'https://iam.example/.well-known', gatewayConsoleUrl: 'https://uag.example/console' });
+test('a gateway console URL and credential guide URL are optional but must be absolute http(s)', () => {
+  const ok = validateConfig({
+    clientId: 'c',
+    discoveryUrl: 'https://iam.example/.well-known',
+    gatewayConsoleUrl: 'https://uag.example/console',
+    gatewayCredentialGuideUrl: 'https://docs.example/gateway-key-guide?step=1#create',
+  });
   assert.equal(ok.issues, undefined);
   assert.equal(ok.value.gatewayConsoleUrl, 'https://uag.example/console');
-  const bad = validateConfig({ gatewayConsoleUrl: 'javascript:alert(1)' });
-  assert.equal(bad.issues[0].path[0], 'gatewayConsoleUrl');
+  assert.equal(ok.value.gatewayCredentialGuideUrl, 'https://docs.example/gateway-key-guide?step=1#create');
+  const badConsole = validateConfig({ gatewayConsoleUrl: 'javascript:alert(1)' });
+  assert.equal(badConsole.issues[0].path[0], 'gatewayConsoleUrl');
+  const badGuide = validateConfig({ gatewayCredentialGuideUrl: 'javascript:alert(1)' });
+  assert.equal(badGuide.issues[0].path[0], 'gatewayCredentialGuideUrl');
   assert.deepEqual(validateConfig({}).value.gatewayConsoleUrl, '');
+  assert.deepEqual(validateConfig({}).value.gatewayCredentialGuideUrl, '');
 });
 
 test('a gateway audience is no longer required to configure IAM', () => {
