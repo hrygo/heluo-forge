@@ -20,7 +20,7 @@
 
 步骤 1 里的映射块生成与同步检查，以及 §5.1 与 §6.1 描述的 `channel`、`job` 两个属性，已由[发布配置单一 Secret 实施方案](2026-12-13-release-config-single-secret.md)（CORP-DSH-PLAN-046）取代：取值改由环境里的一个 Secret、一份发布配置文档给出，工作流不再逐键映射。本文其余步骤不受影响，正文保留为当时的记录。
 
-步骤 4 新增的管理员命令 `heluo-forge credential set` 与步骤 5 里「令牌留空出包、由管理员预置引用」的形态，已由[桌面扩展统一通道实施方案](2026-12-13-desktop-extensions-single-lane.md)（CORP-DSH-PLAN-047）取代：不是 IAM 客户端密钥的密钥只随员工包交付，由安装器经插件 CLI 的内部入口写入，`credential set` 按未知命令拒绝；小原是否随包改由文档的扩展列表决定（现在是 `common.build.desktopExtensions`），列出时 9 个键必须齐全。§5.4 的命令说明、§7.4 第 2 项、§7.5 里令牌可选的描述，以及 §9 验收矩阵里「令牌键留空出包、用 `credential set` 预置」与「安装不带密钥的包后预置」两行是当时的记录，不再适用。
+步骤 4 新增的管理员命令 `heluo-forge credential set` 与步骤 5 里「令牌留空出包、由管理员预置引用」的形态，已由[桌面扩展统一通道实施方案](2026-12-13-desktop-extensions-single-lane.md)（CORP-DSH-PLAN-047）取代：不是 IAM 客户端密钥的密钥只随员工包交付，由安装器经插件 CLI 的内部入口写入，`credential set` 按未知命令拒绝；小原是否随包改由文档的扩展列表决定（现在是 `common.build.desktopExtensions`），列出时 9 个键必须齐全。§5.4 的命令说明、§7.4 第 2 项、§7.5 里令牌可选的描述，以及 §9 验收矩阵里「令牌键留空出包、用 `credential set` 预置」与「安装不带密钥的包后预置」两行是当时的记录，不再适用。现行规则（2026-12-16，[#1042](https://github.com/hrygo/heluo-forge/issues/1042)）：随包列表与区域键改由仓库的构建配置文件 `deploy/build.json` 给出，不再写在文档里，见[规范 §4.4](../engineering/env-and-private-config-conventions.md#44-仓库的构建配置文件)与 [ADR-41](../architecture/platform-architecture.md#14-架构决策记录)。
 
 步骤 1 的声明示例与各节里的 `HELUO_<模块>_<键>` 键名、`field` 与 `path` 两个属性，已由[发布配置单一 Secret 实施方案](2026-12-13-release-config-single-secret.md#18-键只以文档路径为名)（CORP-DSH-PLAN-046 §18）取代：键的属性名就是它在文档的段里的路径，没有 `path`，`field` 只在落点不是键自己的路径时写；以 `HELUO_` 开头的名字只剩承载文档的 `HELUO_RELEASE_CONFIG` 与各插件自己的运行时变量。本文的声明示例保留为当时的记录。
 

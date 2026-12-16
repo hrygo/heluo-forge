@@ -12,8 +12,8 @@
 
 | 谁 | 做什么 | 看哪一节 |
 |---|---|---|
-| 开发者 | 设计登记；建包；在登记表加一行并同步两处测试；声明两个键；写读取代码；验证后提 PR | 怎么接、怎么放、怎么取 |
-| 管理员 | 把 `notice` 和它的三个键写进发布配置文档，重新保存 Secret | 怎么放 |
+| 开发者 | 设计登记；建包；在登记表加一行并同步两处测试；在 `deploy/build.json` 列出它；声明两个键；写读取代码；验证后提 PR | 怎么接、怎么放、怎么取 |
+| 管理员 | 把它的两个键写进发布配置文档，重新保存 Secret | 怎么放 |
 | 员工 | 安装后在「设置 → 插件」里开启 | 员工怎么用 |
 
 ## 怎么接（开发者做）
@@ -96,7 +96,7 @@ README 写明 `状态：可用`、能力边界与未验项。`test/package-shape
 
 ### 3. 在登记表加一行
 
-只在办公网装，所以 `zoneKey: true`。在 `services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS` 加一行（两个网络都装的插件写 `zoneKey: false`，后面管理员就不填区域和网络判定入口）：
+只在办公网装，所以 `zoneKey: true`。在 `services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS` 加一行（两个网络都装的插件写 `zoneKey: false`，后面就不写区域和网络判定入口）：
 
 ```js
 Object.freeze({ role: 'notice', package: '@heluo/forge-plugin-notice', zoneKey: true }),
@@ -108,6 +108,19 @@ Object.freeze({ role: 'notice', package: '@heluo/forge-plugin-notice', zoneKey: 
 - `tests/support/employee-package-fixture.mjs` 的 `copyExtensionSources` 里加上 `forge-plugin-notice`。
 
 插件没有原生库，出包脚本和桌面暂存脚本都不用改。
+
+再在仓库的 `deploy/build.json` 里把它列进随包范围。列表写的是插件在 `packages/` 下的目录名（写完整包名也认），不是登记表里的短名。它只在办公网装，区域写 `office`：
+
+```json
+{
+  "build": {
+    "desktopExtensions": "forge-engineering-bundle, forge-plugin-skills-manager, forge-plugin-notice",
+    "extensionZones": { "forge-plugin-notice": "office" }
+  }
+}
+```
+
+这个文件随 PR 评审，改它不动 Secret。
 
 ### 4. 员工看得到的部分
 
@@ -142,7 +155,7 @@ Object.freeze({ role: 'notice', package: '@heluo/forge-plugin-notice', zoneKey: 
 
 `icon.svg` 与登记的品牌资产逐字节一致。
 
-做完这些，插件只是可以进包。这次出包带不带它，由管理员在发布配置文档里决定，见下一节。
+做完这些，插件只是可以进包。这次出包带不带它，由 `deploy/build.json` 的 `build.desktopExtensions` 决定，随代码评审；上一节已经把 `notice` 列进去了。
 
 ## 怎么放
 
@@ -160,12 +173,12 @@ notice: {
   keys: {
     apiBaseUrl: {
       sensitivity: 'private', kind: 'url', required: false,
-      description: '公告服务的根地址，如 https://notice.corp.example；common.build.desktopExtensions 列有 notice 时必填',
+      description: '公告服务的根地址，如 https://notice.corp.example；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-notice 时必填',
     },
     'secrets.apiToken': {
       sensitivity: 'secret', kind: 'text', required: false,
       validate: nonEmptySecret,
-      description: '公告服务的访问令牌；随员工包以加密文件交付，安装时按引用 notice_api_token 写入凭据库；common.build.desktopExtensions 列有 notice 时必填',
+      description: '公告服务的访问令牌；随员工包以加密文件交付，安装时按引用 notice_api_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-notice 时必填',
     },
   },
 },
@@ -173,9 +186,9 @@ notice: {
 
 同时在 `scripts/lib/release-config.mjs` 的 `NAMESPACE_ORDER` 里加上 `notice`。
 
-两个键都写 `required: false`。`required: true` 的意思是文档任何时候都必须带这个键；这两个只在列出 `notice` 时才必填，条件写在说明里，由下一小节的函数判定。
+两个键都写 `required: false`。`required: true` 的意思是文档任何时候都必须带这个键；这两个只在列出 `forge-plugin-notice` 时才必填，条件写在说明里，由下一小节的函数判定。
 
-令牌不用再写出包代码：密钥由 `deliveredSecretsOf` 按声明通用处理，密钥清单里的条目是 `notice.apiToken`，引用名 `notice_api_token` 由路径推出，不用写。这一段去掉 `secrets` 后原样进统一配置文件，进之前先过插件自己的校验器，见下一小节。改完运行 `node scripts/env-contract.mjs report`，清单里应当出现 `plugin.notice` 段的 `plugin.notice.apiBaseUrl` 与 `plugin.notice.secrets.apiToken`，以及 `common.build` 段的 `common.build.extensionZones.notice`。再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json`，入库的 JSON Schema 里就多出 `notice` 一段。
+令牌不用再写出包代码：密钥由 `deliveredSecretsOf` 按声明通用处理，密钥清单里的条目是 `notice.apiToken`，引用名 `notice_api_token` 由路径推出，不用写。这一段去掉 `secrets` 后原样进统一配置文件，进之前先过插件自己的校验器，见下一小节。改完运行 `node scripts/env-contract.mjs report`，清单里应当出现 `plugin.notice` 段的 `plugin.notice.apiBaseUrl` 与 `plugin.notice.secrets.apiToken`，以及 `common.build.extensionZones.forge-plugin-notice`，它标为不进文档，取值在 `deploy/build.json`。再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json`，入库的 JSON Schema 里就多出 `notice` 一段。
 
 ### 开发者：让出包脚本把这一段交给插件的校验器
 
@@ -183,20 +196,16 @@ notice: {
 
 ```js
 export function noticeConfigOf(record = {}, { listed = false, secrets = [] } = {}) {
+  // 没列出 notice：交给这里的键记录已经按随包列表裁剪过，里面没有它的键，直接返回。
+  if (!listed) return null;
   const handed = Array.isArray(secrets) ? secrets : [];
   // 键是否给出：地址看键的取值，令牌看密钥清单里有没有交给它的那一条。
   const given = ({ path, field }) => (typeof record[path] === 'string' && record[path].trim() !== '')
     || handed.some((secret) => secret?.namespace === 'notice' && secret?.field === field);
-  if (!listed) {
-    // 没列出 notice：它的键一个也不能写。
-    const stray = NOTICE_KEYS.find(given);
-    if (stray !== undefined) fail('CONFIG_INVALID', `${stray.path} is set, but ${DESKTOP_EXTENSIONS_PATH} does not list notice`);
-    return null;
-  }
   // 列出了 notice：两个键必须齐全，缺哪个点哪个。
   const missing = NOTICE_KEYS.filter((entry) => !given(entry)).map(({ path }) => path);
   if (missing.length > 0) {
-    fail('CONFIG_INVALID', `${DESKTOP_EXTENSIONS_PATH} lists notice, so its two keys are required; not set: ${missing.join(', ')}`);
+    fail('CONFIG_INVALID', `${buildConfigKey('desktopExtensions')} lists forge-plugin-notice, so its two keys are required; not set: ${missing.join(', ')}`);
   }
   // 这一段原样取出来：地址在，令牌不在；交给插件自己的校验器。
   const section = releaseSectionOf(record, 'notice');
@@ -206,40 +215,35 @@ export function noticeConfigOf(record = {}, { listed = false, secrets = [] } = {
 }
 ```
 
-调用处与 `xiaoyuanConfigOf` 相邻，形如 `noticeConfigOf(record, { listed: lists('notice'), secrets })`；`DESKTOP_EXTENSIONS_PATH` 是脚本里已有的常量，值是 `common.build.desktopExtensions`。最后在 `composeEnterpriseConfig` 的 `config` 里加上 `notice` 一段。
+调用处与 `xiaoyuanConfigOf` 相邻，形如 `noticeConfigOf(record, { listed: lists('@heluo/forge-plugin-notice'), secrets })`（`lists` 比对完整包名）。`buildConfigKey` 来自 `scripts/lib/release-config.mjs`，把键在 `build` 段里的路径写成 `deploy/build.json: build.desktopExtensions`，随包列表的报错都用它。最后在 `composeEnterpriseConfig` 的 `config` 里加上 `notice` 一段。
 
-键只有一个名字：出包脚本收到的键记录、管理员写的文档与本地演练的文件用的都是文档里的路径，所以这段的报错不用转换，管理员看到的就是 `plugin.notice.apiBaseUrl is set, but common.build.desktopExtensions does not list notice`。本地演练在开发机上跑同一个脚本，用 `--config <文件>` 读每行 `路径=取值` 的文件，或以 `--config-json <文件>`、`--config-from-env` 读一份文档，报错相同，见[配置规范 §5.3](../../../../docs/engineering/env-and-private-config-conventions.md#53-本机配置文件)。
+键只有一个名字：出包脚本收到的键记录、管理员写的文档与本地演练的文件用的都是文档里的路径，所以这段的报错不用转换，管理员与开发者看到的就是 `deploy/build.json: build.desktopExtensions lists forge-plugin-notice, so its two keys are required; not set: plugin.notice.apiBaseUrl`。没列出 `notice` 时，文档里留着它的键不报错，只是不交付，步骤摘要按路径列出。本地演练在开发机上跑同一个脚本，用 `--config <文件>` 读每行 `路径=取值` 的文件，或以 `--config-json <文件>`、`--config-from-env` 读一份文档，报错相同，见[配置规范 §5.3](../../../../docs/engineering/env-and-private-config-conventions.md#53-本机配置文件)。
 
 ### 管理员：填值并保存
 
 1. 没有现成的文档时，`node scripts/env-contract.mjs template > <仓库外的文件>` 得到分两部分的骨架；已经有文档，就在仓库外的那份副本上改。文件权限设为 `0600`。用 `node scripts/env-contract.mjs schema > release-config.schema.json` 把 JSON Schema 写到文档旁边，在文档第一行写 `"$schema": "./release-config.schema.json"`：编辑器由此补全键名，并标出写错的键。
-2. 把 `notice` 写进 `common.build` 段的 `desktopExtensions`，在 `plugin.notice` 段填上它的两个键。文档里原有的其他部分与段照旧，这里只列这个例子用到的：
+2. 在 `plugin.notice` 段填上它的两个键。随包与网络不在这里：那是仓库 `deploy/build.json` 的 `build` 段，上一节已经写好，随 PR 评审。文档里原有的其他部分与段照旧，这里只列这个例子用到的：
 
    ```json
    {
-     "common": {
-       "networkZones": { "dev": "http://devops.corp.example", "office": "http://devopsbg.corp.example" },
-       "build": {
-         "desktopExtensions": "engineering, skills-manager, notice",
-         "extensionZones": { "notice": "office" }
-       }
-     },
+     "common": { "networkZones": { "dev": "http://devops.corp.example", "office": "http://devopsbg.corp.example" } },
      "plugin": { "notice": { "apiBaseUrl": "https://notice.corp.example", "secrets": { "apiToken": "<仓库外填写>" } } }
    }
    ```
 
-   与网络有关的是三处，作用不同。`common.build.extensionZones.notice` 是 `notice` 的区域，说明它只在办公网装。`common.networkZones.dev` 与 `common.networkZones.office` 是网络判定入口，开发网、办公网各一个，安装器各探测一次，按应答的一方判定终端在哪个网络。填了区域就必须两个入口都填。
+   与网络有关的是两处，作用不同。`deploy/build.json` 的 `build.extensionZones.forge-plugin-notice` 是这个插件的区域，说明它只在办公网装。文档里的 `common.networkZones.dev` 与 `common.networkZones.office` 是网络判定入口，开发网、办公网各一个，安装器各探测一次，按应答的一方判定终端在哪个网络。写了区域，文档里就必须两个入口都填。
 
-3. `node scripts/env-contract.mjs validate <文件>`，确认输出 `none refused`。它用的就是出包的规则，下表的写错在这一步就会报出来，报的是文档里的路径。
+3. `node scripts/env-contract.mjs validate <文件>`，确认输出 `none refused`。它读所在检出的 `deploy/build.json`，用的就是出包的规则，下表的写错在这一步就会报出来，报的是文档里的路径。
 4. `gh secret set HELUO_RELEASE_CONFIG --env release-bundle -R <仓库> < <文件>`。Secret 保存后读不回，文档副本继续留在仓库之外。
 5. 下一次出包时生效。核对员工包清单 `employee-manifest.json` 的 `packages` 里有 `notice` 一行。
 
-| 文档里写成 | 结果 |
+| 写成 | 结果 |
 |---|---|
-| 没有列出 `notice` | 不随包，也没有提示 |
-| 列出 `notice`，地址或令牌没填 | `CONFIG_INVALID`，点名缺的路径 |
-| 没列出 `notice`，却写了它的地址或令牌 | `CONFIG_INVALID`，点名的路径 |
-| 写了 `common.build.extensionZones.notice`，却没有两个网络判定入口 | `DESKTOP_CONFIG_INVALID`，点名区域 |
+| `deploy/build.json` 没有列出 `forge-plugin-notice` | 不随包；文档里它的地址或令牌不交付、不报错，步骤摘要列出这些键 |
+| 列出 `forge-plugin-notice`，地址或令牌没填 | `CONFIG_INVALID`，点名 `deploy/build.json: build.desktopExtensions` 与缺的路径 |
+| 写成登记表里的短名 `notice` | `CONFIG_INVALID`，点名文件与键，并列出可以写的插件目录名 |
+| 写了 `build.extensionZones.forge-plugin-notice`，文档里却没有两个网络判定入口 | `DESKTOP_CONFIG_INVALID`，点名区域 |
+| 文档里写了 `common.build.desktopExtensions` 或 `common.build.extensionZones.forge-plugin-notice` | `CONFIG_INVALID`，指向 `deploy/build.json` |
 | 写了声明里没有的部分、段或路径，或仍按旧的写法（平铺的键名，或把段直接放在顶层） | `CONFIG_UNKNOWN_KEY`，点名写错的部分、段或路径 |
 | 把令牌写在 `secrets` 之外，如直接写 `plugin.notice.apiToken` | `CONFIG_UNKNOWN_KEY`，点名写错的路径 |
 

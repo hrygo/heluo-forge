@@ -26,6 +26,8 @@ import { validateGiteeConfig } from '../../packages/forge-plugin-gitee/src/runti
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
 import { NACOS_KEYS, parseNacosConfig, checkNacosRelease, assertNacosReleaseConfig as assertNacosConfig } from './nacos-release.mjs';
 import {
+  BUILD_CONFIG_PATH,
+  DESKTOP_EXTENSION_CONFIG_PATHS,
   FILE_RELEASE_KEYS,
   GITEE_ENTRIES,
   GITEE_PATHS,
@@ -155,7 +157,11 @@ export function parseEnvConfig(text, { allowSecret = false } = {}) {
   if (entries.length === 0) fail('CONFIG_EMPTY', 'configuration contains no KEY=VALUE entries');
   for (const entry of entries) {
     if (!FILE_KEYS.has(entry.key)) {
-      fail('CONFIG_UNKNOWN_KEY', `.env line ${entry.line}: unknown key "${entry.key}" (refusing to guess where it belongs)`);
+      // Which extensions ship is the repository's to say: a rehearsal file that still carries
+      // the key — an old role short name under extensionZones included — is told where it lives now.
+      const moved = DESKTOP_EXTENSION_CONFIG_PATHS.includes(entry.key) || entry.key.startsWith('common.build.extensionZones.')
+        ? `; it is stated by ${BUILD_CONFIG_PATH} of the repository` : '';
+      fail('CONFIG_UNKNOWN_KEY', `.env line ${entry.line}: unknown key "${entry.key}" (refusing to guess where it belongs)${moved}`);
     }
     if (SECRET_RELEASE_PATHS.includes(entry.key) && !allowSecret) {
       fail(

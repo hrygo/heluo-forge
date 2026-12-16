@@ -15,6 +15,7 @@ import {
   copyExtensionSources,
   documentEnv,
   fakeCliLaunchers,
+  selectionOf,
   setSyntheticEgmLock,
   sourceRepo,
   stageSyntheticEgmArchive,
@@ -127,10 +128,9 @@ function buildEmployeeAssetsWith(t, { withEgm = true, egmCommit = 'a'.repeat(40)
     repoRoot: root,
     tag: 'v1.2.3',
     output: join(out, 'assets'),
-    env: documentEnv({
-      ...OFFLINE_IAM_VALUES,
-      ...(withEgm ? { 'common.build.desktopExtensions': 'egm' } : {}),
-    }),
+    env: documentEnv(OFFLINE_IAM_VALUES),
+    // Whether EGM ships is the repository's build configuration; a document carries none of it.
+    buildConfig: selectionOf(withEgm ? { 'common.build.desktopExtensions': 'forge-plugin-egm' } : {}),
     buildPublicReleaseImpl: realPublicEnterpriseBuilder(commit),
     buildCliLaunchersImpl: fakeCliLaunchers,
     ...(withEgm ? { egmUpstreamImpl: stageSyntheticEgmArchive(archive) } : {}),

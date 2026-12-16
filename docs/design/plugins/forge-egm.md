@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-033 |
 | 文档名称 | Forge EGM 随包技能插件详细设计 |
-| 版本 | V0.2 |
+| 版本 | V0.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-15 |
+| 最后更新 | 2026-12-16 |
 | 门禁 | 设计：逐模块设计索引登记；出包：锁定摘要、归档摘要、Apache-2.0 与结构与断链校验通过；上线：四端真实员工包安装升级验收 |
 | 模块状态 | 实现与离线验证进行中；真实 `v*` tag 构建与四端实机尚未验收 |
 
@@ -100,7 +100,7 @@
 ### 5.1 桌面扩展登记
 
 - `services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS` 登记 `{ role: 'egm', package: '@heluo/forge-plugin-egm', zoneKey: false }`；双网通用，不新增配置键、密钥或内网调用。
-- 管理员在 `HELUO_RELEASE_CONFIG` 的 `common.build.desktopExtensions` 加入 `egm` 后，员工包对该角色构建一次并随四个桌面目标交付。构建脚本与安装器只共用现有员工包/桌面通道。
+- 仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-egm`（插件在 `packages/` 下的目录名），员工包把它构建一次并随四个桌面目标交付。构建脚本与安装器只共用现有员工包/桌面通道。
 
 ### 5.2 仓库 lock 与下载准入
 
@@ -186,13 +186,13 @@ flowchart TD
 | 锁定 DSH 隔离 Host | 干净首启 9 入口、显式调用策略、相对资源、用户同名覆盖、停用/重启用零残留、旧 profile 升级、无快照 fail-closed | `DSH_HOST_PROBE_REQUIRED=1 node --test tests/forge-egm-host.test.mjs` |
 | 全仓门禁 | 文档、仓库边界、依赖闭包、敏感扫描、全部单测 | `pnpm check` |
 
-实机与真实发布未验：管理员在 release-bundle 环境 `HELUO_RELEASE_CONFIG` 的 `common.build.desktopExtensions` 启用 egm 后的真实 `v*` tag 构建/回执；`mac-arm64`、`win-x64`、`linux-x64`、`linux-arm64` 四端真机首启与跨版本升级验收。
+实机与真实发布未验：`deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-egm` 时的真实 `v*` tag 构建/回执；`mac-arm64`、`win-x64`、`linux-x64`、`linux-arm64` 四端真机首启与跨版本升级验收。
 
 ## 10. 未决事项与最迟处理门禁
 
 | 问题 | 需要谁 | 影响 | 最迟处理（门禁） |
 |---|---|---|---|
-| 在 `HELUO_RELEASE_CONFIG` 的 `common.build.desktopExtensions` 正式启用 egm | 发布管理员 | 下一次 `v*` tag 产物是否含 EGM 包 | 下一次发布 tag 构建前 |
+| `deploy/build.json` 的列表里保留 `forge-plugin-egm`，正式随包 | 项目负责人，随代码评审确认 | 下一次 `v*` tag 产物是否含 EGM 包 | 下一次发布 tag 构建前 |
 | 四端真实员工包首启/跨版本升级/停用 — 尤其升级失败回滚与同版退役 | 发布验收负责人 | 能否宣称已上线可用 | 正式上线验收前；离线通过不等于实机通过 |
 | `modelInvocable:true` 的自然语言入口是否要作为未来变更 | 项目负责人 | 风险边界与可用性取舍 | 合入任何启用自动调用的 PR 前；当前默认 `false` |
 | 上游升级后重新确认快照白名单、链接、许可和 lock 摘要 | 维护者（lock 代码负责人） | 下次上游更新 | 每次修改 egm lock 的 PR 合入前 |

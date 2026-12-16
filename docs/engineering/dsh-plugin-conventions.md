@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-003 |
 | 文档名称 | DSH 插件高阶规范 |
-| 版本 | V0.8 |
+| 版本 | V0.9 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
+| 最后更新 | 2026-12-16 |
 | 门禁 | 每个新插件准入时对照复核；插件读取企业配置或改动配置来源时对照 P11；扩展要随员工包交付时对照 P1 的登记要求 |
 
 > 编制依据：2026-11-06 核对 `packages/forge-core-iam` 的 `client.js`、`src/service.mjs` 与各轴模块、`model-gate.mjs`、`managed-models.mjs`、`README.md`、设计文档 §7.6/§13.1，以及 `test/client-structure.test.mjs`、`test/service-state-structure.test.mjs` 的守卫实现。规则由单一参照实现提炼，未在第二个插件上验证；未实机运行，也未执行远端 CI。2026-12-09 依据 [CI 环境变量与私有配置规范](env-and-private-config-conventions.md)增补复核清单第 11 项，2026-12-10 随[企业配置声明与读取机制](../architecture/enterprise-config.md)把该项的声明位置改为统一声明，2026-12-11 增补 P11 与复核清单第 12 项：依据 IAM 与企业底座在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上的实测，以及 cordis `4.1.0` 与 `dsh-app-boot` 的源码。P11 的宿主行为已实测，按它读取命名空间的第二个插件尚未接入。2026-12-13 依据统一声明里的扩展登记表与统一构建脚本，在 P1 增补随包扩展的登记要求。
@@ -55,7 +55,7 @@
 - 单文件内部边界用固定锚点（`// §N`）表达，段与段之间单向依赖：纯函数与常量 ← IO 边界 ← 状态所有权 ← 视图与出口。
 - **不得为"文件更短"引入打包步骤**：新增构建期产物就要有"生成物与源一致"的校验，否则等于用构建复杂度换取评审便利。
 - 每个独立 Forge 扩展的 Host、Client 与 Skill 行放进声明 `forgeEnterpriseBase` 和 `forgeEnterpriseBase@<精确底座版本>` 的 `cordis:group`。npm peer、bundle 选择、运行时服务与每次动作授权不是同一判据；包已安装却未选择或服务不可用时，不导入下游行。套件和单装共用同一能力组 ID，不复制底座内件、共享策略行或绕过组门重新插入子行。
-- 随员工包交付的扩展先登记再出包。除企业底座外，每个随包交付的扩展都在统一声明 `services/forge-desktop/enterprise-config.mjs` 的扩展登记表里占一个角色，记下实现它的包与能否限定网络；是否随包由发布配置文档 `common.build` 段的 `desktopExtensions` 决定。没有登记的包不进员工包，也不单独挂到草稿 Release；不为它另开开关、命令行参数或作业。新增角色的步骤见[桌面扩展统一通道实施方案 §6](../plans/2026-12-13-desktop-extensions-single-lane.md#6-新增一个扩展时改哪里)。
+- 随员工包交付的扩展先登记再出包。除企业底座外，每个随包交付的扩展都在统一声明 `services/forge-desktop/enterprise-config.mjs` 的扩展登记表里占一个角色，记下实现它的包与能否限定网络；是否随包由仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 决定，列表按插件在 `packages/` 下的目录名写，随代码评审。没有登记的包不进员工包，也不单独挂到草稿 Release；不为它另开开关、命令行参数或作业。新增角色的步骤见[桌面扩展统一通道实施方案 §6](../plans/2026-12-13-desktop-extensions-single-lane.md#6-新增一个扩展时改哪里)。
 
 反例：为拆分把 `client.js` 改成多文件并加 esbuild，随后每次改动都要先想"源还是产物"。
 
@@ -230,7 +230,7 @@
 10. 插件中英文详情页独立随包、结构简洁面向用户，无内部实现描述、开发命令或越界链接。
 11. 接收发布配置键的插件在统一声明 `services/forge-desktop/enterprise-config.mjs` 的所属命名空间下登记键名与它在文档里的路径，命名空间写 `under: 'plugin'`，运行时没有从进程环境读取这些键，也不导入声明。
 12. 读取企业配置的插件从 `forgeEnterpriseBase.<命名空间>` 取值，覆盖层用原始行配置而不是 `apply` 的入参；激活失败的原因在 `message` 里，不含取值。
-13. 随员工包交付的扩展已在统一声明的扩展登记表里登记角色、包名与区域键；`common.build.desktopExtensions` 没有列出它时不随包，构建脚本与工作流没有为它另开的开关、参数或作业。
+13. 随员工包交付的扩展已在统一声明的扩展登记表里登记角色、包名与区域键；`deploy/build.json` 的 `build.desktopExtensions` 没有列出它时不随包，构建脚本与工作流没有为它另开的开关、参数或作业。
 
 ## 5. 待验证
 

@@ -1,0 +1,1 @@
+- env-contract.mjs 的 validate 与 stage 新增 --build-config <file>，本地演练可以指定另一份随包范围，缺省读所在检出的 deploy/build.json；工作流不带这个参数，check:repo 对带它的暂存或构建步骤报错（#1042）。
