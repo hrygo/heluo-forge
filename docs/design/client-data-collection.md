@@ -6,15 +6,15 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-035 |
 | 文档名称 | 桌面数据采集与存储 |
-| 版本 | V0.2.1 |
+| 版本 | V0.3.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 项目负责人 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-15 |
-| 门禁 | 双网四端、凭据交付、ES 实际小版本和数据保留规则待企业验证 |
+| 最后更新 | 2026-12-16 |
+| 门禁 | 企业 IAM 字段映射、个人信息告知与查询权限、双网四端、凭据交付、ES 映射和数据保留规则待企业验证 |
 
 ## 1. 装配与配置
 
@@ -33,7 +33,20 @@
 | inventory | 插件与技能每日或变化后盘点。按 snapshot_id 关联明细与结束计数，缺片不得认定旧资产已卸载。未装技能管理器不推定技能数为零。 |
 | usage | 工具、插件、技能和已接入的企业功能增量。任务内工具数只描述任务，不能再累加进全局工具次数。 |
 
-员工事件通过 ctx.iam.getSession() 核验就绪状态和有效期，按 SHA-256(JSON([域标记,issuer,subject])) 生成稳定 user_id。只在原账号重新通过验证后补传。无身份时只允许匿名应用事件。install_id 由应用首次采集时随机生成，随正常升级延续。私有资产使用每个安装独立的 HMAC。用户标识仍属受控数据。拒绝未知字段和自由文本，诊断不输出载荷、身份、地址、请求头或原始错误。
+员工事件通过 `ctx.iam.getSession()` 核验就绪状态和有效期，按 SHA-256(JSON([域标记,issuer,subject])) 生成稳定 `user_id`。只有原账号重新通过验证后才能补传。应用事件 `app` 始终匿名。安装标识 `install_id` 由应用首次采集时随机生成，随正常升级延续。私有资产使用每个安装独立的 HMAC。诊断不输出载荷、身份、地址、请求头或原始错误。
+
+上报前，Host 核对当前员工身份与队列中的 `user_id` 一致，从 `ctx.iam.getIdentityProfile()` 读取当前会话资料。五类员工事件按下表补充顶层字段。缺失或无效的字段逐项省略，不使用账号、邮箱或其他来源推测。离线补传取上报时 IAM 提供的资料，员工调岗后可能与事件发生时不同。员工去重仍使用 `user_id`。
+
+| ES 字段 | 含义 | IAM 来源 |
+|---|---|---|
+| `user_name` | 姓名 | `name` |
+| `work_no` | 工号 | `workNo`，字符串保留前导零 |
+| `department` | 所在部门 | `department` |
+| `parent_department` | 所属中心，即部门的直属上级 | `departmentPath` 中紧邻所在部门的上一级 |
+
+组织路径按从根到叶的顺序用 `/` 分隔。仅当末级与所在部门一致且路径有效时，取倒数第二级作为中心。例如 `示例集团/研发中心/平台部` 对应中心「研发中心」和部门「平台部」。路径缺失、仅有一级或末级不匹配时省略中心。完整路径不进入遥测事件。
+
+这四个字段只在组装 ES 请求时加入。遥测 SQLite、遥测进程间通信和日志均不保存这四个明文字段。IAM 自身的员工资料存储沿用原有策略。含员工信息的 ES 文档按企业授权限制查询和导出，随对应事件到期删除。
 
 ## 3. 存储与交付
 
@@ -45,7 +58,7 @@
 
 ## 4. 字段与联调
 
-事件公共字段为 `schema_version=1`、`event_id`、UTC `timestamp`、`event_type`、`install_id`、可选 `user_id`、`network_zone`、`app_version`、`dsh_version`、`platform` 和 `data`。字段与 ES Mapping 共用[白名单](../../packages/forge-enterprise-bundle/src/telemetry/schema.mjs)，字符串最多 64 字节。未观测到的字段省略。消息计数是短窗口增量，工单和历史消息不回扫。主任务执行时长按单调时钟计算，工具耗时不与主轮相加。专家受理仅表示已进入队列，可配对的终态回查才结束计时。
+事件公共字段为 `schema_version=1`、`event_id`、UTC `timestamp`、`event_type`、`install_id`、可选 `user_id`、`network_zone`、`app_version`、`dsh_version`、`platform` 和 `data`。字段与 ES Mapping 共用[白名单](../../packages/forge-enterprise-bundle/src/telemetry/schema.mjs)。ES 文档可选的姓名、部门和中心各限 128 个 UTF-16 代码单元，其他字符串最多 64 字节。工号按字符串处理，保留前导零，以英文字母或数字开头，后续还允许点、下划线和短横线。未观测到的字段省略。消息计数是短窗口增量，工单和历史消息不回扫。主任务执行时长按单调时钟计算，工具耗时不与主轮相加。专家受理仅表示已进入队列，可配对的终态回查才结束计时。
 
 在已有发布文档的 `plugin` 里添加下列 `telemetry` 段。以下均为占位符，不是完整发布配置。集群名供部署方与两个入口分别核对，凭据库引用为 `telemetry_username` 和 `telemetry_password`。
 
@@ -65,6 +78,25 @@
 3. 使用已安装 Docker Compose 的本机，在仓库根执行 `node scripts/probe/run-telemetry-es.mjs`。探针只使用随机生成的本地测试凭据，占用回环 19200 与 19201 端口，结束后清理本次项目与测试卷。
 4. 企业实测分别在两个网区安装同版员工包。用同一测试员工在两台设备登录，各发一条消息。授权检查人员核对两条事件的用户标识相同、设备标识不同，停一侧入口后另一侧无新增跨区文档。恢复后按原月份和事件 ID 补传。生产上线前另测同机切换、退出、访问受限以及 60 秒可查询目标。
 
+### 4.1 已有部署接入姓名、工号、部门和中心
+
+1. 在原有 `plugin.iam.profileFields` 字符串中核对姓名、工号、部门和组织路径的映射。若企业 IAM 对应声明为 `displayName`、`employeeNumber`、`orgName` 和 `orgPath`，可填写 `workNo=employeeNumber,name=displayName,department=orgName,departmentPath=orgPath`。保留已有的其他映射，同一键只写一次。确认 IAM 提供 UserInfo 端点和相应声明。无需增加 `plugin.telemetry` 配置键。
+2. 发布前，ES 管理员将 `node scripts/probe/run-telemetry-es.mjs --template` 输出的四个新字段合入现有模板，保留企业分片与保留策略。模板只影响新建索引。对当前、已预建和仍可补传的已有月索引逐个核对字段类型并添加映射。下例以 2026 年 12 月为例。
+
+```http
+PUT heluo-telemetry-2026.12/_mapping
+{
+  "properties": {
+    "user_name": { "type": "keyword" },
+    "department": { "type": "keyword" },
+    "parent_department": { "type": "keyword" },
+    "work_no": { "type": "keyword" }
+  }
+}
+```
+
+3. 安装新版并重新登录，完成一次对话。授权查询账号按 `event_type=task` 检查新事件的四个字段，核对 `app` 事件不带员工信息。旧索引以 `strict_dynamic_mapping_exception` 拒绝新字段时，客户端记录 `ES_PROFILE_UNMAPPED`，只对被拒的文档去掉这四个字段后用原 ID 重试一次。已入库的历史事件不回填。
+
 ## 5. 验证记录
 
 2026-12-15，macOS arm64。本地 Docker ES 7.17.29 两个回环端口连接同一节点，六类合成事件重放后共 12 条，错误密码返回 401，仅写账号搜索返回 403。两个端口的测试不证明企业双网可达。锁定版 [Host 用例](../../tests/forge-enterprise-host.test.mjs)验证真实子进程的区域握手；[队列联调用例](../../tests/telemetry.test.mjs)使用合成 IAM、隔离目录、真实 Worker 和回环 HTTP，验证六类事件与敏感字段排除。实际企业身份、四端安装包、首启性能及生产 ES 小版本待测。尚未装配的邮件融合模块没有产生邮件使用事件。
@@ -77,3 +109,9 @@
 - 在新会话中先发普通消息，再显式使用合成技能，然后让模型通过 `skills_search` 只读查询该技能。暂停本次专用 ES 后再完成一轮普通对话。SQLite 中积压的 conversation、model、task 各一条，恢复后约 9 秒清空，三个原事件 ID 在 ES 中各出现一次。
 - 对照会话事件与月索引，四轮全部完成，四条用户消息、四条最终回复、一次显式技能触发、一次工具调用。六次模型调用都成功，五次属于对话步骤，一次属于标题生成。当前采集把标题请求也归入 inference，不能把模型调用数直接当成轮数。
 - 验证窗口内共 27 条文档，app 2、inventory 7、conversation 5、task 4、model 6、usage 3。事件 ID 无重复，全部通过白名单校验，业务事件归属同一合成主体，应用事件无用户标识。测试消息、回复、私有技能名及明文账号样本未出现在上报数据里。该结果未覆盖真实企业 IAM、办公网、跨设备归属或模型目录成功路径。
+
+### 5.2 员工信息与已有索引验证
+
+2026-12-16，macOS arm64，Node 24.22.3。使用仓库 IAM 服务和回环模拟 OIDC 验证发布映射、两个合成主体登录、退出和换号。原账号退出或换号后，旧事件没有发出。[遥测联调用例](../../tests/telemetry.test.mjs)验证五类员工事件携带姓名、工号、部门和直属上级中心，匿名应用事件不带员工信息，SQLite 主文件与 WAL 均不含这些明文样本或完整组织路径。桌面版本校验覆盖 `0.2.10-test.4` 和从上一测试版升级。
+
+[ES 探针](../../scripts/probe/run-telemetry-es.mjs)在独立 Docker ES 7.17.29 验证旧严格映射下保留原始事件、补齐映射后写入新字段、新模板建月索引、两入口重放去重和只写账号拒读。企业 IAM 声明、内网实际索引和员工安装包待联调。

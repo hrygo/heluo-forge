@@ -42,16 +42,37 @@ try {
   await request('/_security/role/metrics', { indices: [{ names: template.index_patterns, privileges: ['create_doc'] }] });
   await request('/_security/user/svc-ci', { password: writer, roles: ['metrics'] });
   template.settings.number_of_replicas = 0;
+  const oldIndex = '/heluo-telemetry-2026.01';
+  const { user_name, department, parent_department, work_no, ...original } = mappings.properties;
+  await request(oldIndex, { settings: template.settings, mappings: { ...mappings, properties: original } });
   await request('/_template/heluo-telemetry', template);
   const index = '/heluo-telemetry-2026.02';
   await request(index, {});
   const user = 'a'.repeat(64);
   const install = randomUUID();
+  const profile = { name: '测试员工甲', department: '示例部门', workNo: '000123', departmentPath: '示例集团/合成中心/示例部门' };
+  const warnings = [];
   const sender = (zone, address, secret = writer) => createSender({
     nodes: [address], zone, currentUser: () => user,
+    readProfile: () => profile, warn: code => warnings.push(code),
     credentials: { resolve: ref => ({ value: ref === 'telemetry_username' ? 'svc-ci' : secret }) },
   });
   const signal = AbortSignal.timeout(30000);
+  const previous = {
+    schema_version: 1, event_id: randomUUID(), network_zone: 'dev', install_id: install, platform: 'linux-arm64',
+    user_id: user, timestamp: '2026-01-31T23:59:59.000Z', event_type: 'conversation', data: { user_message_count: 1 },
+    app_version: '0.2.10-test.4',
+    dsh_version: readDshVersion(),
+  };
+  const resend = sender('dev', dev);
+  assert.deepEqual((await resend([previous], signal)).accepted, [previous.event_id]);
+  assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED']);
+  assert.deepEqual((await request(oldIndex + '/_doc/' + previous.event_id))._source, previous);
+  await request(oldIndex + '/_mapping', { properties: { user_name, department, parent_department, work_no } });
+  const upgraded = { ...previous, event_id: randomUUID() };
+  assert.deepEqual((await resend([upgraded], signal)).accepted, [upgraded.event_id]);
+  assert.deepEqual((await request(oldIndex + '/_doc/' + upgraded.event_id))._source,
+    { ...upgraded, user_name: profile.name, department: profile.department, parent_department: '合成中心', work_no: profile.workNo });
   for (const [zone, address] of [['dev', dev], ['office', office]]) {
     const events = Object.entries({
       app: { action: 'launch', outcome: 'success', duration_ms: 301 },
@@ -78,8 +99,15 @@ try {
   const result = await request(index + '/_search?size=20');
   assert.equal(result.hits.total.value, 12);
   assert.ok(result.hits.hits.every(hit => validEvent(hit._source)));
+  for (const { _source: row } of result.hits.hits) {
+    assert.equal(row.user_name, row.event_type === 'app' ? undefined : profile.name);
+    assert.equal(row.department, row.event_type === 'app' ? undefined : profile.department);
+    assert.equal(row.parent_department, row.event_type === 'app' ? undefined : '合成中心');
+    assert.equal(row.work_no, row.event_type === 'app' ? undefined : profile.workNo);
+  }
+  assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED']);
   await assert.rejects(request(index + '/_search', null, 'svc-ci:' + writer), /ES status 403/u);
-  console.log('ES 7.17.29: six types × two endpoints, replay, 401 and read denial passed');
+  console.log('ES 7.17.29: six types × two endpoints, IAM labels, strict index upgrade, replay, 401 and read denial passed');
 } finally {
   compose('down', '-v');
 }

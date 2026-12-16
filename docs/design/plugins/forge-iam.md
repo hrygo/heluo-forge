@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.18.2 |
+| 版本 | V3.18.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-15 |
+| 最后更新 | 2026-12-16 |
 | 门禁 | G0 认领；G1 接入与生命周期契约；G2 双端联调准入；改配置来源、合并次序或 `configFrom` 时对照 §5.1 |
 | 模块状态 | 可用（设计阶段；实现与验证见设计索引 §2.2） |
 
@@ -344,7 +344,7 @@ IAM 回函给出的轮换生效窗口最长为两分钟，既发访问令牌按�
 | `consumerTypeHeader` | string | `X-Consumer-Type` | 否 | 消费方类型头名，同样须为 token |
 | `consumerType` | string | `personal` | 否 | 消费方类型值；个人版固定 `personal`，AIGS 迁移时整体改为目标值 |
 | `exclusiveServices` | string[] | `['deepseekAccount']` | 否 | 必须保持缺席的宿主服务名列表；命中即判 `exclusive-violation` 并告警具体服务名 |
-| `profileFields` | object | 空 | 否 | UserInfo 字段映射，仅接受 `workNo`/`name` 键，值为 claim 名 token；空表示不取画像 |
+| `profileFields` | object | 空 | 否 | UserInfo 字段映射，键限 `workNo`、`name`、`email`、`oaAccount`、`department` 和 `departmentPath`，值为声明名。空映射不请求 UserInfo |
 | `configFrom` | string | `patch` | 否 | 企业配置的载体：`patch` 只看行配置；`unified-file` 以 profile 根目录统一配置文件的 `iam` 段为底，行配置覆盖其上，文件成为必需。取值与合并次序见表后 |
 
 授权请求恒定携带 `code_challenge` 与 `code_challenge_method=S256`；`pkce`、`pkceMethod`、`codeChallengeMethod`、`disablePkce` 一律按禁止配置项处理，不能通过配置关闭或降级。2026-11-23 答复确认 `S256` 可正常发码、`plain` 与 `S256` 均可用且不强制，并说明**省略该参数时按 `plain` 处理**；因此参数必须显式携带，不能依赖默认值。本实现固定使用 S256，不提供 `plain` 降级。`redirect_uri` 不受服务端校验后，S256 是授权码被转投时唯一有效的防护，见 ADR-33。
@@ -1215,7 +1215,7 @@ flowchart TD
 | 16 | PKCE 参数细节：2026-11-23 答复为 S256 可正常发码、`plain` 与 `S256` 均可用且不强制、省略参数按 `plain`、未登记参数静默忽略；厂商回函所称“不支持 PKCE”与实测不符 | IAM 团队 + 平台组 | 2026-11-23 答复：S256 可正常发码，省略 `code_challenge_method` 按 `plain`。参数显式携带、不降级；仍待我方一次真实往返留证 |
 | 17 | 网关身份头名与 consumer 类型的配置化，以及切换为 `Authorization: Bearer` 的适配边界 | 平台组 | 已实现：`iamTokenHeader`/`consumerTypeHeader`/`consumerType` 三键配置化，默认值保持现值；改为 `Authorization: Bearer` 的适配随 AIGS 立项 |
 | 18 | 官方旁路环境变量（如 `DEEPSEEK_API_KEY`）的运行期检测与处置口径 | 平台组 | 已实现检测与告警（`detectEnvBypass`、`formatEnvBypassWarning`）；阻断未实现，须用户裁决，不能以关闭检测换取可用性 |
-| 19 | UserInfo 工号姓名字段映射的配置化落点 | 平台组 | 已实现：插件配置 `profileFields` 与发布配置文档的 `plugin.iam.profileFields` 均落为同一映射，仅接受 `workNo`/`name`；未配置时不读取 UserInfo。字段名仍等第 14 项答复 |
+| 19 | UserInfo 字段映射的配置化落点 | 平台组 | 发布配置文档的 `plugin.iam.profileFields` 生成插件配置 `profileFields`。支持的字段见本页配置表，企业声明名以目标环境核验为准 |
 | 20 | 运行期独占断言的覆盖面扩展：从单一 `deepseekAccount` 服务到装配可见的官方行结论 | 平台组 | 已实现：`exclusiveServices` 列表化（默认 `['deepseekAccount']`），企业可把官方行对应服务登记进去；未登记的行仍由装配期断言覆盖 |
 
 ### 12.2 已审定不采用的设计选项

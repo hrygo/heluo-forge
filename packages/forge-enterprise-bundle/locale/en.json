@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Enterprise Foundation",
-    "description": "Shared foundation for enterprise sign-in, models and security policy.",
+    "description": "Provides enterprise sign-in, model management, and security policies. Your organization can also enable client data collection.",
     "detail": "docs/DETAIL.md"
   }
 }

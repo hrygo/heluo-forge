@@ -657,7 +657,7 @@ const EVERY_KEY = Object.freeze({
   'plugin.iam.jwksUri': 'https://idp-7f3a.corp.example/jwks-3c8d',
   'plugin.iam.userInfoEndpoint': 'https://idp-7f3a.corp.example/userinfo-3c8d',
   'plugin.iam.endSessionEndpoint': 'https://idp-7f3a.corp.example/logout-3c8d',
-  'plugin.iam.profileFields': 'workNo=work_no,name=pinyin',
+  'plugin.iam.profileFields': 'workNo=employeeNumber,name=displayName,department=orgName,departmentPath=orgPath',
   'plugin.iam.redirectPath': '/iam/callback',
   'plugin.iam.postLogoutRedirectUri': 'https://dsh-7f3a.corp.example/logout-done',
   'plugin.iam.gatewayResource': 'heluo-forge-7f3a',
@@ -712,7 +712,9 @@ test('every configuration key reaches its field, from the environment and from a
   }
   // Kinds that parse: the plugin receives the parsed form, not the raw text.
   assert.deepEqual(explicit.iam.scopes, ['openid', 'profile-4a6c']);
-  assert.deepEqual(explicit.iam.profileFields, { workNo: 'work_no', name: 'pinyin' });
+  assert.deepEqual(explicit.iam.profileFields, {
+    workNo: 'employeeNumber', name: 'displayName', department: 'orgName', departmentPath: 'orgPath',
+  });
   assert.equal(explicit.iam.callbackPort, 17321);
   assert.equal(explicit.iam.allowInsecureHttp, true);
   assert.equal(explicit.iam.managedModels.baseURL, VALUES['plugin.iam.managedModels.baseURL']);

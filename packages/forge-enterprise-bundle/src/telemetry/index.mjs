@@ -48,7 +48,10 @@ export function mountTelemetry(ctx, base, ipc = process) {
       const options = { currentUser, submit, key: message.key };
       assets = inventory(ctx, { ...options, readSkills: () => reader, warn });
       collector = collect(ctx, { ...options, refresh: assets.invalidate });
-      sender = createSender({ nodes: config[network], zone: network, credentials: ctx.credentials, currentUser });
+      sender = createSender({
+        nodes: config[network], zone: network, credentials: ctx.credentials, currentUser,
+        readProfile: () => ctx.iam.getIdentityProfile?.(), warn,
+      });
       poll();
     } else if (sender && message.type === 'poll') poll();
     else if (sender && message.type === 'batch' && !busy) {

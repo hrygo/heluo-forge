@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "企业底座",
-    "description": "企业账号、模型与安全策略的共同底座，供其他企业插件依赖。",
+    "description": "提供企业账号登录、模型管理与安全策略。企业可按需启用客户端数据采集。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

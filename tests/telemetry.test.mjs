@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:http';
 import { collect, employee, privateId } from '../packages/forge-enterprise-bundle/src/telemetry/collector.mjs';
 import { mountTelemetry } from '../packages/forge-enterprise-bundle/src/telemetry/index.mjs';
-import { validEvent, validData } from '../packages/forge-enterprise-bundle/src/telemetry/schema.mjs';
+import { employeeLabels, validEvent, validData, mappings } from '../packages/forge-enterprise-bundle/src/telemetry/schema.mjs';
 import { parseTelemetryConfig } from '../packages/forge-enterprise-bundle/src/telemetry/config.mjs';
 import { createSender, classifyBatch, bulkBody } from '../packages/forge-enterprise-bundle/src/telemetry/transport.mjs';
 import { openQueue } from '../services/forge-desktop/src/telemetry/store.mjs';
@@ -74,6 +74,112 @@ test('IAM, node allowlist and payload schema fail closed', () => {
   assert.equal(validData('conversation', { user_message_count: -1 }), false);
   assert.equal(validData('task', { ...event().data, duration_ms: '12' }), false);
   assert.equal(validData('inventory', { snapshot_id: id, asset_type: 'skill', asset_count: 1, prompt: secret }), false);
+});
+
+test('desktop test releases can report events and upgrade from an earlier test release', () => {
+  const row = { ...event(), app_version: '0.2.10-test.4' };
+  assert.ok(validEvent(row));
+  const { user_id, ...app } = row;
+  assert.ok(validEvent({ ...app, event_type: 'app', data: { action: 'upgrade', outcome: 'success', previous_version: '0.2.10-test.3' } }));
+  assert.equal(validEvent({ ...row, app_version: '0.2.10-test.private' }), false);
+});
+
+test('only the immediate parent of a matching IAM department is projected', () => {
+  const department = '合成测试部';
+  const project = departmentPath => employeeLabels({ department, departmentPath });
+  for (const path of ['合成中心/合成测试部', '示例集团/合成中心/合成测试部', ' /示例集团/ 合成中心 / 合成测试部/ ']) {
+    assert.deepEqual(project(path), { department, parent_department: '合成中心' });
+  }
+  for (const path of [undefined, 42, '', department, '示例集团/其他部门', '合成中心//合成测试部',
+    '集团/错误\n名称/合成测试部', '示例集团>合成中心>合成测试部', 'a'.repeat(513) + '/合成中心/合成测试部']) {
+    assert.deepEqual(project(path), { department });
+  }
+  assert.equal(employeeLabels({ departmentPath: '合成中心/合成测试部' }), undefined);
+});
+
+test('only a verified employee gets IAM labels at dispatch, never from a queued row or an anonymous app event', async () => {
+  const row = event();
+  const { user_id, ...app } = { ...event(), event_type: 'app', data: { action: 'launch', outcome: 'success' } };
+  const original = structuredClone(row);
+  const batches = [];
+  let reads = 0, owner = userId;
+  let profile = { name: ' 测试员工甲 ', department: '示例研发中心（平台）', email: secret, workNo: ' 000123 ',
+    departmentPath: '示例集团/合成中心/示例研发中心（平台）', oaAccount: secret, auth: secret };
+  const send = createSender({ nodes: ['https://es.corp.example'], zone: 'office',
+    credentials: fixture().ctx.credentials, currentUser: () => owner,
+    readProfile: () => { reads++; return profile; },
+    fetchImpl: async (_, { body }) => {
+      const docs = body.trim().split('\n').filter((_, i) => i % 2).map(line => JSON.parse(line));
+      batches.push(docs);
+      return Response.json({ items: docs.map(d => ({ create: { _id: d.event_id, status: 201 } })) });
+    },
+  });
+  const signal = new AbortController().signal;
+  await send([app], signal);
+  assert.equal(reads, 0);
+  await send([row, app], signal);
+  const expected = { ...original, user_name: '测试员工甲', department: profile.department, parent_department: '合成中心', work_no: '000123' };
+  assert.deepEqual(batches[1], [expected, app]);
+  assert.deepEqual(row, original);
+  assert.ok(validEvent(expected));
+  assert.equal(validEvent({ ...app, user_name: '测试员工甲' }), false);
+  assert.equal(validEvent({ ...app, work_no: '000123' }), false);
+  assert.equal(validEvent({ ...app, parent_department: '合成中心' }), false);
+  assert.equal(validEvent({ ...row, parent_department: '合成中心' }), false);
+  assert.equal(validEvent({ ...row, department: '合成测试部', parent_department: '示例集团/合成中心' }), false);
+  assert.equal(validEvent({ ...row, department: '合成测试部', parent_department: '合成中心' }, { queued: true }), false);
+  assert.equal(validEvent({ ...row, work_no: 123 }), false);
+  assert.equal(validEvent({ ...row, work_no: 'internal/id' }), false);
+  assert.equal(validEvent({ ...row, department_path: 'private-path' }), false);
+  assert.equal(validEvent({ ...app, user_id }), false);
+  assert.equal(validEvent({ ...row, department: 'a\nb' }), false);
+  assert.deepEqual(mappings.properties.user_name, { type: 'keyword' });
+  assert.deepEqual(mappings.properties.department, { type: 'keyword' });
+  assert.deepEqual(mappings.properties.parent_department, { type: 'keyword' });
+  assert.deepEqual(mappings.properties.work_no, { type: 'keyword' });
+  await send([expected], signal);
+  assert.equal(batches.length, 2);
+  profile = { name: 'invalid@localhost', department: '测试部门'.repeat(8), workNo: 123 };
+  await send([row], signal);
+  assert.deepEqual(batches[2], [{ ...row, department: profile.department }]);
+  profile = { name: 'a'.repeat(129), department: '测试\n部门', workNo: 'a'.repeat(65) };
+  await send([row], signal);
+  assert.deepEqual(batches[3], [original]);
+  profile = undefined;
+  await send([row], signal);
+  assert.deepEqual(batches[4], [original]);
+  owner = key;
+  await send([row], signal);
+  assert.equal(batches.length, 5);
+  assert.equal(reads, 4);
+});
+
+test('an older strict mapping gets one retry without IAM labels, respecting individual results and account changes', async () => {
+  const events = [event(), event(), event()];
+  const batches = [];
+  let owner = userId;
+  const warnings = [];
+  const send = createSender({ nodes: ['https://es.corp.example'], zone: 'office',
+    credentials: fixture().ctx.credentials, currentUser: () => owner, warn: code => warnings.push(code),
+    readProfile: () => ({ name: '测试员工甲' }),
+    fetchImpl: async (_, { body }) => {
+      const docs = body.trim().split('\n').filter((_, i) => i % 2).map(line => JSON.parse(line));
+      batches.push(docs);
+      if (batches.length === 3) owner = key;
+      const items = docs.map((doc, i) => ({ create: {
+        _id: doc.event_id, status: [400, 201, 429][i], error: { type: 'strict_dynamic_mapping_exception' },
+      } }));
+      return Response.json({ items });
+    },
+  });
+  const signal = new AbortController().signal;
+  assert.deepEqual(await send(events, signal), {
+    accepted: [events[1].event_id], dropped: [events[0].event_id], retry: true,
+  });
+  assert.deepEqual(batches[1], [events[0]]);
+  assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED']);
+  assert.equal((await send([events[0]], signal)).retry, true);
+  assert.equal(batches.length, 3);
 });
 
 test('live counters distinguish steering, tools, final reply, parallel jobs, retries and switched accounts', () => {
@@ -213,7 +319,7 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
       assert.equal(req.headers.authorization, 'Basic ' + Buffer.from(secret + ':' + secret).toString('base64'));
       let body = '';
       for await (const chunk of req) body += chunk;
-      assert.doesNotMatch(body, /synthetic-employee|sensitive-synthetic|test@example|Bearer|[?]auth=|private-project/u);
+      assert.doesNotMatch(body, /synthetic-employee|sensitive-synthetic|test@example|Bearer|[?]auth=|private-project|示例集团/u);
       const lines = body.trimEnd().split('\n');
       const items = [];
       for (let i = 0; i < lines.length; i += 2) {
@@ -238,8 +344,12 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
   writeFileSync(join(dir, 'enterprise-config.json'), JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { telemetry } }));
   writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}');
   const fx = fixture(dir);
+  fx.ctx.iam.getIdentityProfile = () => ({
+    name: '测试员工甲', department: '合成测试部', email: 'test@example', workNo: 'FT-000123', oaAccount: secret,
+    departmentPath: '示例集团/合成中心/合成测试部',
+  });
   const shell = desktopTelemetry({
-    directory: dir, disabled: '', schemaURL, appVersion: '1.0.0', electronVersion: '44.7.0',
+    directory: dir, disabled: '', schemaURL, appVersion: '0.2.10-test.4', electronVersion: '44.7.0',
     platform: 'linux-x64', dshVersion: '0.3.0-rc.2', onError: code => done.reject(new Error(code)),
   });
   t.after(async () => { fx.close(); await shell.stop(); });
@@ -278,9 +388,15 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
   metrics.registerSkillInventory(async () => [{ name: 'private-project', enabled: true, source: 'local', scope: 'workspace' }]);
   await done.promise;
   assert.ok([...docs.values()].every(doc => doc.event_type === 'app' || doc.user_id === employee(fx.ctx.iam)));
+  for (const doc of docs.values()) {
+    assert.equal(doc.user_name, doc.event_type === 'app' ? undefined : '测试员工甲');
+    assert.equal(doc.department, doc.event_type === 'app' ? undefined : '合成测试部');
+    assert.equal(doc.parent_department, doc.event_type === 'app' ? undefined : '合成中心');
+    assert.equal(doc.work_no, doc.event_type === 'app' ? undefined : 'FT-000123');
+  }
   for (const suffix of ['', '-wal']) {
     const file = join(dir, 'telemetry', 'telemetry.sqlite' + suffix);
-    if (existsSync(file)) assert.doesNotMatch(readFileSync(file, 'utf8'), /private-project|sensitive-synthetic|synthetic-employee/u);
+    if (existsSync(file)) assert.doesNotMatch(readFileSync(file, 'utf8'), /private-project|sensitive-synthetic|synthetic-employee|测试员工甲|示例集团|合成中心|合成测试部|FT-000123/u);
   }
 });
 
@@ -290,9 +406,11 @@ test('401/403 pause, 413 splits, 429 retains the batch, IAM change during creden
   let status = 413, calls = 0, user = userId;
   const credentials = fixture().ctx.credentials;
   const send = createSender({ nodes: ['https://es.corp.example'], zone: 'office', credentials, currentUser: () => user,
+    readProfile: () => ({ workNo: '000123' }),
     async fetchImpl(url, { body }) {
       calls++;
       const lines = body.trim().split('\n');
+      assert.equal(JSON.parse(lines[1]).work_no, '000123');
       if (status === 413 && lines.length === 2) {
         return Response.json({ items: [{ create: { _id: JSON.parse(lines[0]).create._id, status: 201 } }] });
       }
