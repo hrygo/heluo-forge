@@ -175,6 +175,10 @@ test('a gateway console URL and credential guide URL are optional but must be ab
   assert.equal(badConsole.issues[0].path[0], 'gatewayConsoleUrl');
   const badGuide = validateConfig({ gatewayCredentialGuideUrl: 'javascript:alert(1)' });
   assert.equal(badGuide.issues[0].path[0], 'gatewayCredentialGuideUrl');
+  const badConsoleUserinfo = validateConfig({ gatewayConsoleUrl: ['https://', 'u:p', '@uag.example/console'].join('') });
+  assert.equal(badConsoleUserinfo.issues[0].path[0], 'gatewayConsoleUrl');
+  const badGuideUserinfo = validateConfig({ gatewayCredentialGuideUrl: ['https://', 'u:p', '@docs.example/guide'].join('') });
+  assert.equal(badGuideUserinfo.issues[0].path[0], 'gatewayCredentialGuideUrl');
   assert.deepEqual(validateConfig({}).value.gatewayConsoleUrl, '');
   assert.deepEqual(validateConfig({}).value.gatewayCredentialGuideUrl, '');
 });

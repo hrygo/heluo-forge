@@ -1188,7 +1188,7 @@ test('a credential that must be replaced auto-opens mandatory step 2 with consol
   const link = nodes(page.render(tour)).find((node) => node.type === 'a' && text(node) === '前往企业 AI 网关创建凭证 ↗');
   assert.ok(link, 'the console must be reachable from the tour');
   assert.equal(link.props.href, consoleUrl);
-  assert.equal(link.props.rel, 'noreferrer');
+  assert.equal(link.props.rel, 'noopener noreferrer');
 
   // The recreated credential is saved for the configured address, and the tour
   // continues with the preferred model this person already has.
@@ -1633,7 +1633,7 @@ test('step 2 shows prominent gateway console link card when configured and fallb
   assert.ok(link);
   assert.equal(link.props.href, consoleUrl);
   assert.equal(link.props.target, '_blank');
-  assert.equal(link.props.rel, 'noreferrer');
+  assert.equal(link.props.rel, 'noopener noreferrer');
   assert.match(withUrl.text(link), /前往企业 AI 网关创建凭证/);
 
   const withoutUrl = await mountPanel(async (path) => {
@@ -1907,6 +1907,32 @@ test('step 2 adapts UI to show optional gatewayConsoleUrl and gatewayCredentialG
     assert.equal(guideLink?.props?.href, guideUrl);
     assert.equal(guideLink?.props?.className, 'fiam-onboarding-console-link');
     assert.ok(panel.findButton(tree, '复制排查信息'));
+    panel.close();
+  }
+
+  // Case 3: rebindRequired uses contextual title instead of first-time prompt.
+  {
+    const panel = await mountPanel(async (path) => {
+      if (path === '/api/forge-iam/view') {
+        return Response.json({
+          ...readyBase,
+          gatewayConsoleUrl: consoleUrl,
+          gatewayCredentialGuideUrl: guideUrl,
+          gatewayCredential: {
+            state: 'rebind-required',
+            reason: 'issuer-changed',
+            addressAuthoritative: true,
+            baseURL: 'https://gw.corp.example/v1',
+          },
+        });
+      }
+      throw new Error(`unexpected request: ${path}`);
+    }, { componentId: 'forge-iam-onboarding' });
+    const tree = panel.render();
+    const card = nodes(tree).find((n) => n.props?.className?.includes('fiam-onboarding-console-card'));
+    assert.ok(card);
+    assert.match(panel.text(card), /需要重新创建个人访问凭证/);
+    assert.doesNotMatch(panel.text(card), /还没有个人访问凭证？/);
     panel.close();
   }
 });

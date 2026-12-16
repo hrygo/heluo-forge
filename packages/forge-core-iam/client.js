@@ -1820,6 +1820,26 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function renderKeyIcon(size = 13) {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: size, height: size, fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+      },
+        h('circle', { cx: 5.5, cy: 8, r: 2.5 }),
+        h('path', { d: 'M8 8h6m-2 0v2m-2-2v1.5' }),
+      );
+    }
+
+    function renderGuideIcon(size = 13) {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: size, height: size, fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+      },
+        h('path', { d: 'M3 3.5A1.5 1.5 0 0 1 4.5 2H13v11.5H4.5A1.5 1.5 0 0 0 3 15V3.5Z' }),
+        h('path', { d: 'M3 13.5A1.5 1.5 0 0 1 4.5 12H13' }),
+      );
+    }
+
     function IamModelsIcon({ size = 16 }) {
       return h('svg', {
         viewBox: '0 0 20 20',
@@ -3314,20 +3334,14 @@ window.__ModuleLoader__.load({
             needsCredential && (view.gatewayConsoleUrl || view.gatewayCredentialGuideUrl)
               ? h('div', { className: 'fiam-onboarding-console-actions', style: { marginTop: 8 } },
                 view.gatewayConsoleUrl
-                  ? h('a', { className: 'fiam-onboarding-console-link', href: view.gatewayConsoleUrl, target: '_blank', rel: 'noreferrer' },
-                    h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
-                      h('circle', { cx: 5.5, cy: 8, r: 2.5 }),
-                      h('path', { d: 'M8 8h6m-2 0v2m-2-2v1.5' }),
-                    ),
+                  ? h('a', { className: 'fiam-onboarding-console-link', href: view.gatewayConsoleUrl, target: '_blank', rel: 'noopener noreferrer' },
+                    renderKeyIcon(13),
                     '前往企业 AI 网关创建凭证 ↗',
                   )
                   : null,
                 view.gatewayCredentialGuideUrl
-                  ? h('a', { className: view.gatewayConsoleUrl ? 'fiam-onboarding-guide-link' : 'fiam-onboarding-console-link', href: view.gatewayCredentialGuideUrl, target: '_blank', rel: 'noreferrer' },
-                    h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
-                      h('path', { d: 'M3 3.5A1.5 1.5 0 0 1 4.5 2H13v11.5H4.5A1.5 1.5 0 0 0 3 15V3.5Z' }),
-                      h('path', { d: 'M3 13.5A1.5 1.5 0 0 1 4.5 12H13' }),
-                    ),
+                  ? h('a', { className: view.gatewayConsoleUrl ? 'fiam-onboarding-guide-link' : 'fiam-onboarding-console-link', href: view.gatewayCredentialGuideUrl, target: '_blank', rel: 'noopener noreferrer' },
+                    renderGuideIcon(13),
                     '查看创建凭证教程 ↗',
                   )
                   : null,
@@ -6243,19 +6257,11 @@ window.__ModuleLoader__.load({
               const hasConsole = Boolean(state.view?.gatewayConsoleUrl);
               const hasGuide = Boolean(state.view?.gatewayCredentialGuideUrl);
               const stacked = hasGuide;
-              const keyIcon = h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
-                h('circle', { cx: 5.5, cy: 8, r: 2.5 }),
-                h('path', { d: 'M8 8h6m-2 0v2m-2-2v1.5' }),
-              );
-              const guideIcon = h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
-                h('path', { d: 'M3 3.5A1.5 1.5 0 0 1 4.5 2H13v11.5H4.5A1.5 1.5 0 0 0 3 15V3.5Z' }),
-                h('path', { d: 'M3 13.5A1.5 1.5 0 0 1 4.5 12H13' }),
-              );
               return h('div', { className: stacked ? 'fiam-onboarding-console-card fiam-onboarding-console-card-stacked' : 'fiam-onboarding-console-card' },
                 h('div', { className: 'fiam-onboarding-console-header' },
-                  h('span', { className: 'fiam-onboarding-console-icon' }, keyIcon),
+                  h('span', { className: 'fiam-onboarding-console-icon' }, renderKeyIcon(14)),
                   h('div', { className: 'fiam-onboarding-console-text' },
-                    h('span', { className: 'fiam-onboarding-console-title' }, '还没有个人访问凭证？'),
+                    h('span', { className: 'fiam-onboarding-console-title' }, gatewayUi.rebindRequired ? '需要重新创建个人访问凭证' : '还没有个人访问凭证？'),
                     h('span', { style: muted },
                       hasConsole
                         ? '前往企业 AI 网关创建个人 Key（建议开启隐私保护并设置 90 天有效期），再粘贴到下方。'
@@ -6268,16 +6274,16 @@ window.__ModuleLoader__.load({
                       className: 'fiam-onboarding-console-link',
                       href: state.view.gatewayConsoleUrl,
                       target: '_blank',
-                      rel: 'noreferrer',
-                    }, keyIcon, '前往企业 AI 网关创建凭证 ↗')
+                      rel: 'noopener noreferrer',
+                    }, renderKeyIcon(13), '前往企业 AI 网关创建凭证 ↗')
                     : null,
                   hasGuide
                     ? h('a', {
                       className: hasConsole ? 'fiam-onboarding-guide-link' : 'fiam-onboarding-console-link',
                       href: state.view.gatewayCredentialGuideUrl,
                       target: '_blank',
-                      rel: 'noreferrer',
-                    }, guideIcon, '查看创建凭证教程 ↗')
+                      rel: 'noopener noreferrer',
+                    }, renderGuideIcon(13), '查看创建凭证教程 ↗')
                     : null,
                   !hasConsole
                     ? h('button', {

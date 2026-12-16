@@ -36,6 +36,7 @@ Host 提供 `ctx.iam`、OIDC 回调与同源管理 HTTP API；[Client](<../clien
 | `postLogoutRedirectUri` | 空 | 可选的 RP 登出回跳 URI。 |
 | `gatewayResource` | 空 | 可选的授权/令牌请求 resource 与 grant 上下文约束；不证明已实现网关目标授权。 |
 | `gatewayConsoleUrl` | 空 | 网关控制台引导链接，不参与鉴权。 |
+| `gatewayCredentialGuideUrl` | 空 | 创建个人网关凭证的操作教程链接，不参与鉴权。 |
 | `defaultProvider` / `defaultModel` | `enterprise` / 空 | 只读编排的观察目标；`defaultModel` 为空时该编排不注册模型注入、不取 SDK。受管目录也可将其作为首跑启用的优先项；不会自动写入宿主默认模型。 |
 | `refreshSkewSeconds` | `60` | 前台预刷新窗口。后台续期以访问令牌与已知刷新令牌中较早的到期时间为准，目标提前量为 10 分钟。剩余时间短于 4 分钟时采用此配置，配置为 `0` 且刷新令牌先于或同时到期时按 1 秒计算。后台提前量以排程时剩余时间的一半为上限。 |
 | `attemptTimeoutSeconds` | `300` | 登录尝试时限。 |
@@ -104,7 +105,7 @@ public 使用 V1，不采用或盲删 V2；confidential 使用 V2 和完整 auth
 | `clearGatewayCredential()` / `loadGatewayCredential({force})` | 清除同样需要独立联合能力及可变更目标；读取不自动迁移，不探测网关。 |
 | `watch(signal)` / `dispose()` | Host 内部状态观察与释放运行时资源。 |
 
-view 包含 `state`、`configured`、`signedIn`、`canSignIn`、`canSignOut`、`missing`、`error`、`exclusive`、`principal`、`accessExpiresAt`、`gatewayCredential`、`gatewayConsoleUrl` 与 `modelAccess`。`principal` 为主体字符串或 null，`error` 为错误码字符串或 null；view 不含 token、`authorizationUrl` 或 `attemptId`。授权 URL 随 `startSignIn` 单独返回。
+view 包含 `state`、`configured`、`signedIn`、`canSignIn`、`canSignOut`、`missing`、`error`、`exclusive`、`principal`、`accessExpiresAt`、`gatewayCredential`、`gatewayConsoleUrl`、`gatewayCredentialGuideUrl` 与 `modelAccess`。`principal` 为主体字符串或 null，`error` 为错误码字符串或 null；view 不含 token、`authorizationUrl` 或 `attemptId`。授权 URL 随 `startSignIn` 单独返回。
 
 ### 同源 HTTP
 

@@ -373,15 +373,11 @@ export function validateConfig(input) {
     }
   }
 
-  if (value.gatewayConsoleUrl) {
-    if (!parseHttpUrl(value.gatewayConsoleUrl)) {
-      issues.push(issue('gatewayConsoleUrl', 'gatewayConsoleUrl must be an absolute HTTP or HTTPS URL'));
-    }
-  }
-
-  if (value.gatewayCredentialGuideUrl) {
-    if (!parseHttpUrl(value.gatewayCredentialGuideUrl)) {
-      issues.push(issue('gatewayCredentialGuideUrl', 'gatewayCredentialGuideUrl must be an absolute HTTP or HTTPS URL'));
+  for (const field of ['gatewayConsoleUrl', 'gatewayCredentialGuideUrl']) {
+    if (!value[field]) continue;
+    const parsed = parseHttpUrl(value[field]);
+    if (!parsed || parsed.username !== '' || parsed.password !== '') {
+      issues.push(issue(field, `${field} must be an absolute HTTP or HTTPS URL without userinfo`));
     }
   }
 
