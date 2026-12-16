@@ -1656,12 +1656,12 @@ test('P1-1: deferred toolchain reconcile routes dsh through embeddedExec and pro
           const toolRelBin = `bin/${process.platform === 'win32' ? `${tool}.exe` : tool}`;
           const pkgRoot = join(profileDir, 'node_modules', '@cli-tools', tool);
           mkdirSync(join(pkgRoot, 'bin'), { recursive: true });
-          writeFileSync(join(pkgRoot, 'package.json'), JSON.stringify({ name: pkgName, version: '1.0.0', bin: { [tool]: toolRelBin } }));
+          writeFileSync(join(pkgRoot, 'package.json'), JSON.stringify({ name: pkgName, version: '1.0.6', bin: { [tool]: toolRelBin } }));
           writeFileSync(join(pkgRoot, toolRelBin), '');
         }
         child.stdout.emit('data', '');
       } else if (args.length === 1 && args[0] === '--version') {
-        child.stdout.emit('data', '1.0.0\n');
+        child.stdout.emit('data', 'dop-cli 1.0.6\n');
       }
       child.emit('close', 0);
     });
