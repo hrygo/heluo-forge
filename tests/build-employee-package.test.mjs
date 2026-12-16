@@ -657,7 +657,7 @@ const EVERY_KEY = Object.freeze({
   'plugin.iam.jwksUri': 'https://idp-7f3a.corp.example/jwks-3c8d',
   'plugin.iam.userInfoEndpoint': 'https://idp-7f3a.corp.example/userinfo-3c8d',
   'plugin.iam.endSessionEndpoint': 'https://idp-7f3a.corp.example/logout-3c8d',
-  'plugin.iam.profileFields': 'workNo=employeeNumber,name=displayName,department=orgName,departmentPath=orgPath',
+  'plugin.iam.profileFields': 'workNo=work_no,name=pinyin',
   'plugin.iam.redirectPath': '/iam/callback',
   'plugin.iam.postLogoutRedirectUri': 'https://dsh-7f3a.corp.example/logout-done',
   'plugin.iam.gatewayResource': 'heluo-forge-7f3a',
@@ -712,9 +712,7 @@ test('every configuration key reaches its field, from the environment and from a
   }
   // Kinds that parse: the plugin receives the parsed form, not the raw text.
   assert.deepEqual(explicit.iam.scopes, ['openid', 'profile-4a6c']);
-  assert.deepEqual(explicit.iam.profileFields, {
-    workNo: 'employeeNumber', name: 'displayName', department: 'orgName', departmentPath: 'orgPath',
-  });
+  assert.deepEqual(explicit.iam.profileFields, { workNo: 'work_no', name: 'pinyin' });
   assert.equal(explicit.iam.callbackPort, 17321);
   assert.equal(explicit.iam.allowInsecureHttp, true);
   assert.equal(explicit.iam.managedModels.baseURL, VALUES['plugin.iam.managedModels.baseURL']);
@@ -794,6 +792,16 @@ test('a bad value is refused by name, before anything is built', () => {
     const inFile = value.includes('\n') ? /^\.env line \d+: expected KEY=VALUE$/u : pattern;
     expectCode(() => resolveEmployeeConfig({ configPath: file }), 'CONFIG_INVALID', inFile);
   }
+  // plugin.iam.gatewayConsoleUrl accepts SPA hash routes and query parameters from HELUO_RELEASE_CONFIG.
+  const spaConsole = 'https://gw-3e9b.corp.example/console?tab=keys#/tokens';
+  const withSpaConsole = resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.gatewayConsoleUrl': spaConsole }) });
+  assert.equal(withSpaConsole.iam.gatewayConsoleUrl, spaConsole);
+  // Userinfo in gatewayConsoleUrl is still refused.
+  expectCode(
+    () => resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.gatewayConsoleUrl': ['https://', 'user:pass', '@gw-3e9b.corp.example/console'].join('') }) }),
+    'CONFIG_INVALID',
+    /plugin\.iam\.gatewayConsoleUrl must be an https URL/,
+  );
   // A client secret only belongs to confidential authentication.
   expectCode(() => resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.authMode': 'public' }) }), 'CONFIG_INVALID',
     /plugin\.iam\.secrets\.clientSecret is only valid with plugin\.iam\.authMode=confidential/u);

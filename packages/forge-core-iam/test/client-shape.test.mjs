@@ -47,10 +47,10 @@ test('the client registers the settings sections, icons, launcher, signed-out ba
     assert.match(client, new RegExp(title));
   }
   assert.match(client, /close\('skipped'\)/);
-  // The credential screen is where the personal AI access key is pasted; it must offer the
-  // "later" path without marking onboarding complete.
+  // Steps 1 and 2 are mandatory (no "稍后配置" skip); Step 3 offers "稍后设置".
   assert.match(client, /\/api\/forge-iam\/credential/);
-  assert.match(client, /稍后配置/);
+  assert.doesNotMatch(client, /稍后配置/);
+  assert.match(client, /稍后设置/);
 });
 
 test('the client distinguishes an unconfigured model credential from sign-out', async () => {
