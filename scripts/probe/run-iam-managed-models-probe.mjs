@@ -86,12 +86,20 @@ class Standalone extends LlmAdapter { async *stream() { standaloneCalls++; yield
 const offStandalone = ctx.llm.registerAdapter(['standalone'], new Standalone());
 const dshHome = mkdtempSync(join(tmpdir(), 'forge-iam-images-'));
 const attachments = ctx.plugin(LocalAttachmentStore, { dshHome });
+const observations = [];
+const imageFailures = [];
 let managedFiber;
 try {
   await attachments.await();
   managedFiber = ctx.plugin({ name: 'managed-models-probe-owner', inject: ['llm', 'attachments'], apply(owned) {
     const host = { llm: owned.llm, on: owned.on.bind(owned), emit: owned.emit.bind(owned), loader: { import: load } };
-    runtime = createManagedModelRuntime({ host, iam, config, resolveAttachments: () => owned.attachments });
+    runtime = createManagedModelRuntime({
+      host, iam, config, resolveAttachments: () => owned.attachments,
+      beginModelObservation: () => row => observations.push(row),
+      diagnoseFailure: ({ code, detailCode, stage }) => {
+        if (code === 'ENTERPRISE_REQUEST_UNSUPPORTED') imageFailures.push({ detailCode, stage });
+      },
+    });
     owned.effect(() => () => runtime.dispose());
   } });
   await managedFiber.await(); await runtime.ready;
@@ -133,6 +141,10 @@ try {
     mediaType: 'image/png',
     data: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
   });
+  // A tiny PNG fits even if the adapter silently reduces its byte budget.
+  const target = ctx.llm.imageRequestTarget(request.provider, model, attachment);
+  assert.equal(target.maxImageBytes, 768 * 1024);
+  assert.equal(target.imageTargetBytes, 768 * 1024);
   const image = { type: 'image', attachment };
   const [text] = request.messages;
   const upload = { role: 'user', content: [...text.content, image] };
@@ -151,6 +163,17 @@ try {
     assert.equal(chats - beforePosts, 1, scenario);
     assert.equal(imagePosts - beforeImages, 1, scenario + ' must send image bytes');
   }
+  // An invalid reference in another session must reach the gateway only as a
+  // placeholder, even when the Host is observing this call.
+  const invalid = { type: 'image', attachment: { ...attachment, attachmentId: 'invalid-reference' } };
+  const fallback = await collect(ctx.llm.stream({ ...request, model, sessionId: 'invalid-image-session',
+    messages: [{ role: 'user', content: [...text.content, invalid] }] }));
+  assert.equal(fallback.at(-1).reason.kind, 'stop');
+  assert.equal(chats, 8);
+  assert.equal(imagePosts, 3);
+  assert.deepEqual(imageFailures, [{ detailCode: 'INVALID_ATTACHMENT_REF', stage: 'local' }]);
+  assert.equal(observations.at(-1).outcome, 'success');
+  assert.equal(observations.at(-1).first_error_code, 'content');
   await runtime.refresh();
   assert.ok((await ctx.llm.listModels('enterprise')).some(item => item.id === 'synthetic-manual-chat'));
   const removedFirst = await iam.updateManualModel({ action: 'remove', id: 'synthetic-manual-chat' });
@@ -159,7 +182,7 @@ try {
   assert.equal(removedAgain.removed, false);
   assert.equal((await ctx.llm.listModels('enterprise')).some(item => item.id === 'synthetic-manual-chat'), false);
   assert.equal((await collect(ctx.llm.stream({ ...request, model: 'synthetic-manual-chat' }))).at(-1).reason.failure.code, 'ENTERPRISE_MODEL_NOT_ALLOWED');
-  assert.equal(chats, 7);
+  assert.equal(chats, 8);
   const before = lists;
   await iam.signOut();
   assert.deepEqual(await ctx.llm.listModels('enterprise'), []);
@@ -167,7 +190,7 @@ try {
   const denial = await collect(ctx.llm.stream(request));
   assert.equal(denial.at(-1).reason.failure.code, 'IAM_LOGIN_REQUIRED');
   assert.match(denial.at(-1).reason.failure.message, /重新登录/);
-  assert.equal(chats, 7); assert.equal(lists, before);
+  assert.equal(chats, 8); assert.equal(lists, before);
   const inferenceOnly = ['x-iam-token', 'x-consumer-type', 'x-deepseek-harness-user-id'];
   const session = 'x-deepseek-harness-session-id';
   const compact = 'x-deepseek-harness-compact';

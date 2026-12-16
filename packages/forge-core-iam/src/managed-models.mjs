@@ -18,7 +18,7 @@ import {
   normalizeHeaders,
 } from './header-contract.mjs';
 import { beginObservation } from './model-observation.mjs';
-import { failureCode, gatewayCode, USER_CODE_BY_INTERNAL } from './gateway-failure.mjs';
+import { failureCode, gatewayCode, IMAGE_REQUEST_CODES, USER_CODE_BY_INTERNAL } from './gateway-failure.mjs';
 import { alignHostDefaultModel, HOST_DEFAULT_RESULTS } from './host-default-model.mjs';
 import { adapterInitializationDetailCode } from './model-failure-log.mjs';
 import { modelFetchOptions, modelPreconnectFault, modelTransportDiagnostic, retryAfterHint, trackModelAttempt, trackModelCall, currentModelCall, observeModelCompletion } from './model-transport.mjs';
@@ -872,7 +872,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   const noteMapped = (cause, code) => {
     const detailCode = cause?.code;
     if (typeof detailCode !== 'string' || detailCode === code) return;
-    const safeDetail = Object.hasOwn(USER_CODE_BY_INTERNAL, detailCode) ? detailCode : 'UNRECOGNIZED';
+    const safeDetail = Object.hasOwn(USER_CODE_BY_INTERNAL, detailCode) || IMAGE_REQUEST_CODES.includes(detailCode) ? detailCode : 'UNRECOGNIZED';
     try { logFailure?.(safeDetail, code); } catch { /* diagnostics never change the answer */ }
   };
   const diagnosed = new WeakSet();
@@ -1092,10 +1092,14 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     const key = refusalKey(request);
     let current = request.sessionId !== undefined && imagesRefused.has(key) && hasImages(request)
       ? withoutImages(request) : request;
+    const failureStage = (attempt, cause) => attempt?.denied || (attempt?.calls === 0 && IMAGE_REQUEST_CODES.includes(cause?.code))
+      ? 'local' : 'unknown';
     // A placeholder attempt is permitted for image rejection before acceptance.
-    const downgradeImages = (attempt, code) => {
+    const downgradeImages = (attempt, cause, code) => {
       if (attempt?.accepted || downgraded || emitted || !IMAGE_REFUSALS.has(code) || !hasImages(current)) return false;
-      observation?.failure(mapped);
+      observation?.failure(code);
+      // The successful replacement would otherwise hide the attachment failure.
+      if (IMAGE_REQUEST_CODES.includes(cause?.code)) reportFailure(request, cause, code, failureStage(attempt, cause));
       downgraded = true;
       downgradePending = true;
       current = withoutImages(current);
@@ -1280,10 +1284,10 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
               const reported = interruptedCode(attempt, mapped);
               rememberInterruption(attempt, failure, reported);
               noteMapped(failure, reported);
-              if (downgradeImages(attempt, mapped)) continue engine;
+              if (downgradeImages(attempt, failure, mapped)) continue engine;
               const message = failure.code === 'CONTENT_FILTER' && reported === 'ENTERPRISE_GATEWAY_REQUEST_REJECTED'
                 ? CONTENT_FILTER_MESSAGE : undefined;
-              yield failed(request, failure, reported, attempt?.denied ? 'local' : 'unknown', modelTransportDiagnostic(attempt, output, false), message);
+              yield failed(request, failure, reported, failureStage(attempt, failure), modelTransportDiagnostic(attempt, output, false), message);
               return;
             }
             emitted = true;
@@ -1313,7 +1317,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           code = authorization ?? attempt?.denied ?? attempt?.revocation ?? attempt?.authFailure ?? failureCode(cause, preconnectFault);
           if (!authorization && await retryTransport(attempt, cause, code)) continue engine;
           if (!authorization) code = interruptedCode(attempt, code);
-          if (!authorization && downgradeImages(attempt, code)) continue engine;
+          if (!authorization && downgradeImages(attempt, cause, code)) continue engine;
           // Retry only before the first chunk leaves: after emission a second
           // dispatch would deliver the same answer twice. The failure must be the
           // plugin's own binding change (not a mapped user code), and the budget
@@ -1336,7 +1340,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           }
           if (!authorization) rememberInterruption(attempt, cause, code);
           noteMapped(cause, code);
-          yield failed(request, cause, record(code, attempt?.binding), attempt?.denied ? 'local' : 'unknown', modelTransportDiagnostic(attempt, output, false));
+          yield failed(request, cause, record(code, attempt?.binding), failureStage(attempt, cause), modelTransportDiagnostic(attempt, output, false));
           return;
         } finally {
           stopWatching?.();
@@ -2277,8 +2281,9 @@ export async function createNativeGatewayAdapter({ host, config, resolveKey, res
   // token while the link was healthy. The enterprise profile can allow more
   // time for the upstream gateway to signal its own read timeout.
   // PiAiAdapter receives a resolved profile directly, bypassing the host's
-  // resolveProfiles defaults. The byte budget divisor is fixed, independent of
-  // the number of images. The resolved per-image cap is named maxImageBytes.
+  // resolveProfiles defaults. The host converts each fixed share of the Base64
+  // budget to raw bytes: min(20 MiB / 20 / 4 * 3, maxImageBytes) = 768 KiB.
+  // maxImageBytes is the 1 MiB hard cap. The actual image count does not change the share.
   const profiles = new Map([[provider, {
     provider, displayName: '企业模型', piProvider,
     streamIdleTimeoutMs: config.modelStreamIdleTimeoutMs ?? DEFAULT_MODEL_STREAM_IDLE_MS,

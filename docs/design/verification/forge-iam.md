@@ -4,7 +4,11 @@
 
 **图片请求回归**（2026-12-16，macOS arm64，Node 24.22.3，DSH 0.3.0-rc.2，[#1039](https://github.com/hrygo/heluo-forge/issues/1039)）。[企业模型探针](../../../scripts/probe/run-iam-managed-models-probe.mjs)使用实际附件存储、模型适配器、合成 PNG、模拟 IAM 和回环网关。修复前图片字节上限为 `NaN`，附件服务报 `INVALID_ATTACHMENT_REF`，网关未收到图片请求。只改错误分类时，图片占位文本会触发探针失败。
 
-补齐预算后，直接发图、带图历史追问和模拟 `read_image` 返回图片各发出一次含图片数据的请求，纯文字请求不带图。[宿主测试](../../../tests/forge-enterprise-host.test.mjs)在锁定版 DSH 环境运行该探针。使用本地测试包的 Electron 和内嵌 DSH 模块复测，三类图片请求也都到达回环网关。Windows x64 已安装客户端与企业网关的实际识图能力待验证。
+补齐预算后，直接发图、带图历史追问和模拟 `read_image` 返回图片各发出一次含图片数据的请求，纯文字请求不带图。[宿主测试](../../../tests/forge-enterprise-host.test.mjs)在锁定版 DSH 环境运行该探针。适配器返回的单图上限与编码目标均为 786432 字节（768 KiB）。在隔离进程中将配置上限降到 1 KiB 后，探针因实际值 1024 与期望值 786432 不符而失败。
+
+**图片降级与诊断**（2026-12-16，同一环境）。[运行时回归](../../../packages/forge-core-iam/test/managed-models.test.mjs)在启用模型调用统计时覆盖抛异常和返回失败分片两条路径。修复前，无效引用触发 `ReferenceError`，`IMAGE_REQUEST_TOO_LARGE` 与 `INVALID_IMAGE` 被报为网关调用失败。修复后三类错误均只用占位文本重试一次，诊断文件保留登记的内部码和 `local`，未写入原始错误消息或附件标识。锁定版宿主探针用无效引用触发实际附件服务拒绝，回环网关只收到一次不含图片的请求，模型调用统计记录成功和首个错误类别 `content`。
+
+本地测试包的 Electron 与内嵌 DSH 模块已有三类有效图片到达回环网关的记录。新增降级场景尚未在员工包上复测。Windows x64 已安装客户端与企业网关的实际识图能力待验证。
 
 **模型事件投影**（2026-12-15，macOS arm64，Node 24.22.3，锁定版 DSH 0.3.0-rc.2）。[本机断流探针](../../../scripts/probe/run-iam-stream-interruption-probe.mjs)使用回环 SSE。空流及部分输出的替换尝试各只有一条成功事件，重试数为一。真实 AgentLoop 的三次请求产生两次逻辑模型调用、一个完成轮次、一次工具执行和一条最终回复。未连接企业 IAM 或网关，说明见[桌面数据采集](../client-data-collection.md)。
 

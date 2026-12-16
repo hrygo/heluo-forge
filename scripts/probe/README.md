@@ -21,7 +21,7 @@
 | | `run-installed-mock-iam.mjs` | macOS 已安装桌面包：读取 `heluo-desktop` 生效 IAM 配置，自动分流用户网关或内置模拟网关、等待就绪、带正确环境启动 App 并随退出清理 | `node scripts/probe/run-installed-mock-iam.mjs` |
 | | `run-iam-local-uat.sh` | 从 HEAD 打包并拉起隔离 Web profile + SQLite + Mock IAM/网关本地 UAT | `bash scripts/probe/run-iam-local-uat.sh` |
 | | `run-desktop-iam-uat.sh` | Apple Silicon Mac 上拉起隔离桌面 DMG App + Mock IAM/网关 UAT | `bash scripts/probe/run-desktop-iam-uat.sh <dmg>` |
-| | `run-iam-managed-models-probe.mjs` | 实际 Cordis、LLM、PiAiAdapter 和附件服务，配合模拟 IAM 与网关验证登录、目录、文字对话、发图、带图追问、工具图片、刷新与退出 | `node scripts/probe/run-iam-managed-models-probe.mjs` |
+| | `run-iam-managed-models-probe.mjs` | 实际 Cordis、LLM、PiAiAdapter 和附件服务，配合模拟 IAM 与网关验证登录、目录、文字对话、单图预算、发图、带图追问、工具图片、无效引用的占位重试与诊断、刷新与退出 | `node scripts/probe/run-iam-managed-models-probe.mjs` |
 | | `run-iam-stream-interruption-probe.mjs` | 回环 SSE 网关下验证流式输出期间令牌失效/撤权中断行为 | `node scripts/probe/run-iam-stream-interruption-probe.mjs` |
 | | `iam-review-memory-credentials.mjs` | 仅用于演示/排查的隔离内存凭据提供方（保留 IAM 原子存储门禁） | 供 `demos/enterprise-settings/verification/` 引用 |
 | | `sse-heartbeat-probe.mjs` | 验证 SSE `: ping` 注释心跳是否刷新 pi-ai 空闲看门狗 | `node scripts/probe/sse-heartbeat-probe.mjs` |

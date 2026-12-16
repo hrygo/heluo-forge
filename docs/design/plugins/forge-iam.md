@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.18.4 |
+| 版本 | V3.18.5 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -987,7 +987,7 @@ flowchart TD
 | 5 | socket 错误码 | 失败对象中的网络错误，或受控适配器确认的发送前连接错误 | `ENTERPRISE_GATEWAY_UNAVAILABLE` |
 | 6 | 兜底 | 以上均无 | `ENTERPRISE_GATEWAY_CALL_FAILED` |
 
-模型层与附件层的本地码先于状态码判定。`UNSUPPORTED_CONTENT`、`IMAGE_OFFLOAD_REQUIRED`、`INVALID_ATTACHMENT_REF` 与全部 `ATTACHMENT_*` 归入 `ENTERPRISE_REQUEST_UNSUPPORTED`。这些码表示请求在发送前组装失败，不得借状态码或响应体改判为网关问题。
+模型层与附件层的本地码先于状态码判定。`UNSUPPORTED_CONTENT`、`IMAGE_OFFLOAD_REQUIRED`、`INVALID_ATTACHMENT_REF`、`IMAGE_REQUEST_TOO_LARGE`、`INVALID_IMAGE` 与全部 `ATTACHMENT_*` 归入 `ENTERPRISE_REQUEST_UNSUPPORTED`。这些码表示请求在发送前组装失败，不得借状态码或响应体改判为网关问题。网关响应体中的同名字段不作为本地组装失败的证据。
 
 插件内部码在进入上述层级之前先做一次映射：`USER_CODE_BY_INTERNAL` 覆盖 `ERROR_STATUS` 中全部 `IAM_*` 与 `CRED_*` 码，把“哪个模块失败”换成“用户该做什么”。未映射的内部码不允许落到第 6 层——`gateway-failure.test.mjs` 逐码断言这一点。`IAM_GATEWAY_BINDING_CHANGED` 是内部码（`ERROR_STATUS` 409），只映射为 `IAM_MODEL_CONTEXT_CHANGED`，不直接呈现给用户。
 
@@ -1014,7 +1014,7 @@ flowchart TD
 | `ENTERPRISE_GATEWAY_RATE_LIMIT` | 429 且无额度类证据、`rate_limit_exceeded`、`rpm_limit_exceeded`、`tpm_limit_exceeded`、`RATE_LIMIT` | 429 | 请求过于频繁，请稍后重试。 |
 | `ENTERPRISE_GATEWAY_QUOTA_EXHAUSTED` | `insufficient_quota`、`model_cooldown`、`FreeUsageLimitError`、`QUOTA` | 429 | 所选模型的额度已用尽，请更换模型或联系管理员。 |
 | `ENTERPRISE_GATEWAY_BUDGET_EXHAUSTED` | `budget_exhausted` | 429 | 所选模型的预算已用尽，请联系管理员或更换模型。 |
-| `ENTERPRISE_REQUEST_UNSUPPORTED` | 发送前组装失败，包括 `UNSUPPORTED_CONTENT`、`IMAGE_OFFLOAD_REQUIRED`、`INVALID_ATTACHMENT_REF`、任一 `ATTACHMENT_*` | 400 | 这次请求的内容无法发送：所选模型可能不支持图片，或图片附件已不可用。之后的请求会自动省略图片，也可以更换支持图片的模型。 |
+| `ENTERPRISE_REQUEST_UNSUPPORTED` | 发送前组装失败，包括内容不支持、图片超限、图片无效或附件不可用 | 400 | 这次请求的内容无法发送：所选模型可能不支持图片，或图片附件已不可用。之后的请求会自动省略图片，也可以更换支持图片的模型。 |
 | `ENTERPRISE_GATEWAY_REQUEST_REJECTED` | 其余 4xx、`context_length_exceeded`、`INVALID_REQUEST` | 502 | 网关拒绝了本次请求，请检查网关地址或所选模型是否支持当前参数。 |
 | `ENTERPRISE_GATEWAY_UNAVAILABLE` | 5xx、`NETWORK`、`TIMEOUT`、`OVERLOADED`、socket 错误，且尚未向调用方交付任何内容 | 502 | 暂时无法连接企业模型，请稍后重试。 |
 | `ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED` | 已收到 2xx 且尚无内容增量交付时流中断 | 502 | 企业模型已接收请求，回答开始前连接中断。 |
@@ -1283,6 +1283,8 @@ flowchart TD
 
 接缝由 `managed-models.test.mjs` 与 `model-selection-host.test.mjs` 断言：适配器与受管运行时原样传递传入的接缝，未提供时不伪造替代函数，插件入口在服务绑定、替换、解绑时逐次跟随。缺失任一已装配接缝按装配缺陷处理，不以“企业网关不支持”归因。
 
-企业路由直接向 `PiAiAdapter` 提供解析后的配置，显式补齐锁定版 `llm-pi-ai` 的图片预算。每个请求的 Base64 图片总量上限为 20 MiB，`requestImageBudgetCount` 固定为 20，按 Base64 展开比例折算后每张图最多 768 KiB，受 `maxImageBytes` 的 1 MiB 上限和 2048² 像素预算约束。预算份数独立于图片数量。请求最多保留 50 次图片引用，超出数量时按 10 次一组计算需省略的最早引用。用户附件、历史图片和工具返回图片共用这一规则。升级宿主时用[企业模型探针](../../../scripts/probe/run-iam-managed-models-probe.mjs)检查三类请求是否实际携带图片。
+企业路由直接向 `PiAiAdapter` 提供解析后的配置。单图字节上限 `maxImageBytes` 配置为 1 MiB，实际生效的单图上限为 **768 KiB**。锁定版 `llm-pi-ai` 将每个请求的 20 MiB Base64 总预算按 `requestImageBudgetCount` 固定分成 20 份，再折算为编码前的图片字节数，取 `min(20 MiB ÷ 20 ÷ 4 × 3, 1 MiB)`。单图像素预算为 2048²。预算份数独立于图片数量。请求最多保留 50 次图片引用，超出数量时按 10 次一组计算需省略的最早引用。用户附件、历史图片和工具返回图片共用这一规则。[企业模型探针](../../../scripts/probe/run-iam-managed-models-probe.mjs)核对单图上限、编码目标和三类请求实际携带的图片。
 
-网关确实拒绝含图片请求时的降级：首个能把失败归为 `ENTERPRISE_REQUEST_UNSUPPORTED` 或 `ENTERPRISE_GATEWAY_REQUEST_REJECTED`、且尚未向用户输出任何内容的请求，会以图片占位文本重试一次。只有该次重试成功才记住降级——顺带失败的参数或长度错误不构成“图片有问题”的证据，否则真正的错误修好后图片仍会被静默省略。记住之后，同一会话的同一目标（`provider` + 模型）后续请求直接按占位文本组装，不再先失败一次；换成其他模型则重新尝试图片，降级按会话与目标分键。5xx、网络错误与其他码不触发降级；降级通过 `IMAGE_REQUEST_REFUSED` 写入宿主日志，便于区分网关不接受图片与真的不可达。未知失败（`ENTERPRISE_GATEWAY_CALL_FAILED`）记 `warn`，已归类的失败记 `debug`。
+图片在本地组装失败（`ENTERPRISE_REQUEST_UNSUPPORTED`）或网关拒绝请求（`ENTERPRISE_GATEWAY_REQUEST_REJECTED`）时，只有网关尚未受理且尚未向用户输出内容，才会用图片占位文本重试一次。重试成功后，同一会话的同一目标（`provider` + 模型）后续请求直接按占位文本组装。重试失败不记住降级，换用其他模型也会重新尝试图片。5xx 和网络错误不触发图片降级。
+
+宿主日志用 `IMAGE_REQUEST_REFUSED` 标识降级。未知失败（`ENTERPRISE_GATEWAY_CALL_FAILED`）记 `warn`，已归类的失败记 `debug`。对 `IMAGE_REQUEST_CODES` 中登记的图片组装错误，诊断日志在重试前保留内部码，受控传输确认本次尝试未发起调用时标记 `local`。模型调用统计将 `ENTERPRISE_REQUEST_UNSUPPORTED` 归入 `content`，占位重试成功时同一次调用记录成功结果和首个错误类别。
