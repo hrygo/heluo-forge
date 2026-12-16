@@ -1880,9 +1880,15 @@ test('step 2 adapts UI to show optional gatewayConsoleUrl and gatewayCredentialG
       throw new Error(`unexpected request: ${path}`);
     }, { componentId: 'forge-iam-onboarding' });
     const tree = panel.render();
+    assert.ok(nodes(tree).find((n) => n.props?.className === 'fiam-onboarding-console-card fiam-onboarding-console-card-stacked'));
+    assert.ok(nodes(tree).find((n) => n.props?.className === 'fiam-onboarding-console-actions-dual'));
     const links = nodes(tree).filter((node) => node.type === 'a');
-    assert.equal(links.find((l) => panel.text(l).includes('前往企业 AI 网关创建凭证'))?.props?.href, consoleUrl);
-    assert.equal(links.find((l) => panel.text(l).includes('查看创建凭证教程'))?.props?.href, guideUrl);
+    const consoleLink = links.find((l) => panel.text(l).includes('前往企业 AI 网关创建凭证'));
+    const guideLink = links.find((l) => panel.text(l).includes('查看创建凭证教程'));
+    assert.equal(consoleLink?.props?.href, consoleUrl);
+    assert.equal(consoleLink?.props?.className, 'fiam-onboarding-console-link');
+    assert.equal(guideLink?.props?.href, guideUrl);
+    assert.equal(guideLink?.props?.className, 'fiam-onboarding-guide-link');
     assert.equal(panel.findButton(tree, '复制排查信息'), undefined);
     panel.close();
   }
@@ -1894,9 +1900,12 @@ test('step 2 adapts UI to show optional gatewayConsoleUrl and gatewayCredentialG
       throw new Error(`unexpected request: ${path}`);
     }, { componentId: 'forge-iam-onboarding' });
     const tree = panel.render();
+    assert.ok(nodes(tree).find((n) => n.props?.className === 'fiam-onboarding-console-actions-dual'));
     const links = nodes(tree).filter((node) => node.type === 'a');
     assert.equal(links.find((l) => panel.text(l).includes('前往企业 AI 网关创建凭证')), undefined);
-    assert.equal(links.find((l) => panel.text(l).includes('查看创建凭证教程'))?.props?.href, guideUrl);
+    const guideLink = links.find((l) => panel.text(l).includes('查看创建凭证教程'));
+    assert.equal(guideLink?.props?.href, guideUrl);
+    assert.equal(guideLink?.props?.className, 'fiam-onboarding-console-link');
     assert.ok(panel.findButton(tree, '复制排查信息'));
     panel.close();
   }

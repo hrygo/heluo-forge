@@ -908,19 +908,43 @@ window.__ModuleLoader__.load({
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
+        gap: 10px 12px;
         flex-wrap: wrap;
-        padding: 10px 12px;
+        padding: 12px 14px;
         border-radius: var(--dsw-radius-md, 8px);
         background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 7%, var(--dsw-alias-bg-layer-1));
         border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 26%, transparent);
+      }
+      .fiam-onboarding-console-card-stacked {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+      }
+      .fiam-onboarding-console-header {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        min-width: 0;
+        flex: 1 1 200px;
+      }
+      .fiam-onboarding-console-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        border-radius: var(--dsw-radius-sm, 6px);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 13%, var(--dsw-alias-bg-layer-1));
+        color: var(--dsw-alias-state-business-primary);
+        flex-shrink: 0;
+        margin-top: 1px;
       }
       .fiam-onboarding-console-text {
         display: flex;
         flex-direction: column;
         gap: 2px;
         min-width: 0;
-        flex: 1 1 200px;
+        flex: 1 1 auto;
       }
       .fiam-onboarding-console-title {
         font-size: 13px;
@@ -928,16 +952,30 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-label-primary);
         line-height: 18px;
       }
+      .fiam-onboarding-console-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        flex-shrink: 0;
+      }
+      .fiam-onboarding-console-actions-dual {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
+        gap: 8px;
+        width: 100%;
+      }
       .fiam-onboarding-console-link {
+        box-sizing: border-box;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 4px;
-        height: 30px;
+        gap: 6px;
+        height: 32px;
         padding: 0 12px;
         border-radius: var(--dsw-radius-md, 8px);
         background: var(--dsw-alias-bg-layer-1);
-        border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, var(--dsw-alias-border-l3));
+        border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 42%, var(--dsw-alias-border-l3));
         color: var(--dsw-alias-state-business-primary);
         font-size: 12px;
         font-weight: 600;
@@ -947,29 +985,19 @@ window.__ModuleLoader__.load({
       }
       .fiam-onboarding-console-link:hover {
         background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, var(--dsw-alias-bg-layer-1));
+        border-color: var(--dsw-alias-state-business-primary);
         text-decoration: none;
       }
-      .fiam-onboarding-console-link:focus-visible,
-      .fiam-onboarding-guide-link:focus-visible {
-        outline: 2px solid var(--dsw-alias-state-business-primary);
-        outline-offset: 2px;
-      }
-      .fiam-onboarding-console-actions {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex-wrap: wrap;
-        flex-shrink: 0;
-      }
       .fiam-onboarding-guide-link {
+        box-sizing: border-box;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 4px;
-        height: 30px;
+        gap: 6px;
+        height: 32px;
         padding: 0 12px;
         border-radius: var(--dsw-radius-md, 8px);
-        background: transparent;
+        background: var(--dsw-alias-bg-layer-1);
         border: 0.5px solid var(--dsw-alias-border-l3);
         color: var(--dsw-alias-label-primary);
         font-size: 12px;
@@ -982,6 +1010,15 @@ window.__ModuleLoader__.load({
         background: var(--dsw-alias-button-floating-hover, rgba(0, 0, 0, 0.05));
         border-color: var(--dsw-alias-border-l2);
         text-decoration: none;
+      }
+      .fiam-onboarding-console-link:focus-visible,
+      .fiam-onboarding-guide-link:focus-visible {
+        outline: 2px solid var(--dsw-alias-state-business-primary);
+        outline-offset: 2px;
+      }
+      .fiam-onboarding-console-actions-dual > * {
+        width: 100%;
+        min-width: 0;
       }
       .fiam-onboarding-model-list {
         display: flex;
@@ -3277,10 +3314,22 @@ window.__ModuleLoader__.load({
             needsCredential && (view.gatewayConsoleUrl || view.gatewayCredentialGuideUrl)
               ? h('div', { className: 'fiam-onboarding-console-actions', style: { marginTop: 8 } },
                 view.gatewayConsoleUrl
-                  ? h('a', { className: 'fiam-onboarding-console-link', href: view.gatewayConsoleUrl, target: '_blank', rel: 'noreferrer' }, '前往企业 AI 网关创建凭证 ↗')
+                  ? h('a', { className: 'fiam-onboarding-console-link', href: view.gatewayConsoleUrl, target: '_blank', rel: 'noreferrer' },
+                    h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                      h('circle', { cx: 5.5, cy: 8, r: 2.5 }),
+                      h('path', { d: 'M8 8h6m-2 0v2m-2-2v1.5' }),
+                    ),
+                    '前往企业 AI 网关创建凭证 ↗',
+                  )
                   : null,
                 view.gatewayCredentialGuideUrl
-                  ? h('a', { className: 'fiam-onboarding-guide-link', href: view.gatewayCredentialGuideUrl, target: '_blank', rel: 'noreferrer' }, '查看创建凭证教程 ↗')
+                  ? h('a', { className: view.gatewayConsoleUrl ? 'fiam-onboarding-guide-link' : 'fiam-onboarding-console-link', href: view.gatewayCredentialGuideUrl, target: '_blank', rel: 'noreferrer' },
+                    h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                      h('path', { d: 'M3 3.5A1.5 1.5 0 0 1 4.5 2H13v11.5H4.5A1.5 1.5 0 0 0 3 15V3.5Z' }),
+                      h('path', { d: 'M3 13.5A1.5 1.5 0 0 1 4.5 12H13' }),
+                    ),
+                    '查看创建凭证教程 ↗',
+                  )
                   : null,
               )
               : null
@@ -6190,40 +6239,60 @@ window.__ModuleLoader__.load({
             ? h('div', { role: 'status', className: 'fiam-notice fiam-notice-warn' }, rebindNotice(gatewayUi.rebindReason))
             : null,
           (state.view?.gatewayConsoleUrl || state.view?.gatewayCredentialGuideUrl)
-            ? h('div', { className: 'fiam-onboarding-console-card' },
-              h('div', { className: 'fiam-onboarding-console-text' },
-                h('span', { className: 'fiam-onboarding-console-title' }, '还没有个人访问凭证？'),
-                h('span', { style: muted },
-                  state.view?.gatewayConsoleUrl
-                    ? '前往企业 AI 网关创建个人 Key（建议开启隐私保护并设置 90 天有效期），再粘贴到下方。'
-                    : '可先查看创建凭证教程，按指引前往企业 AI 网关创建个人 Key（建议开启隐私保护并设置 90 天有效期），再粘贴到下方；如仍未获取控制台地址，请联系管理员。'),
-              ),
-              h('div', { className: 'fiam-onboarding-console-actions' },
-                state.view?.gatewayCredentialGuideUrl
-                  ? h('a', {
-                    className: 'fiam-onboarding-guide-link',
-                    href: state.view.gatewayCredentialGuideUrl,
-                    target: '_blank',
-                    rel: 'noreferrer',
-                  }, '查看创建凭证教程 ↗')
+            ? (() => {
+              const hasConsole = Boolean(state.view?.gatewayConsoleUrl);
+              const hasGuide = Boolean(state.view?.gatewayCredentialGuideUrl);
+              const stacked = hasGuide;
+              const keyIcon = h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                h('circle', { cx: 5.5, cy: 8, r: 2.5 }),
+                h('path', { d: 'M8 8h6m-2 0v2m-2-2v1.5' }),
+              );
+              const guideIcon = h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                h('path', { d: 'M3 3.5A1.5 1.5 0 0 1 4.5 2H13v11.5H4.5A1.5 1.5 0 0 0 3 15V3.5Z' }),
+                h('path', { d: 'M3 13.5A1.5 1.5 0 0 1 4.5 12H13' }),
+              );
+              return h('div', { className: stacked ? 'fiam-onboarding-console-card fiam-onboarding-console-card-stacked' : 'fiam-onboarding-console-card' },
+                h('div', { className: 'fiam-onboarding-console-header' },
+                  h('span', { className: 'fiam-onboarding-console-icon' }, keyIcon),
+                  h('div', { className: 'fiam-onboarding-console-text' },
+                    h('span', { className: 'fiam-onboarding-console-title' }, '还没有个人访问凭证？'),
+                    h('span', { style: muted },
+                      hasConsole
+                        ? '前往企业 AI 网关创建个人 Key（建议开启隐私保护并设置 90 天有效期），再粘贴到下方。'
+                        : '可先查看创建凭证教程，按指引前往企业 AI 网关创建个人 Key（建议开启隐私保护并设置 90 天有效期），再粘贴到下方；如仍未获取控制台地址，请联系管理员。'),
+                  ),
+                ),
+                h('div', { className: stacked ? 'fiam-onboarding-console-actions-dual' : 'fiam-onboarding-console-actions' },
+                  hasConsole
+                    ? h('a', {
+                      className: 'fiam-onboarding-console-link',
+                      href: state.view.gatewayConsoleUrl,
+                      target: '_blank',
+                      rel: 'noreferrer',
+                    }, keyIcon, '前往企业 AI 网关创建凭证 ↗')
+                    : null,
+                  hasGuide
+                    ? h('a', {
+                      className: hasConsole ? 'fiam-onboarding-guide-link' : 'fiam-onboarding-console-link',
+                      href: state.view.gatewayCredentialGuideUrl,
+                      target: '_blank',
+                      rel: 'noreferrer',
+                    }, guideIcon, '查看创建凭证教程 ↗')
+                    : null,
+                  !hasConsole
+                    ? h('button', {
+                      type: 'button',
+                      className: 'fiam-onboarding-guide-link',
+                      style: { font: 'inherit', fontSize: 12, fontWeight: 500 },
+                      onClick: onCopyTroubleshoot,
+                    }, state.copiedTroubleshoot ? '已复制排查信息' : '复制排查信息')
+                    : null,
+                ),
+                !hasConsole && state.troubleshootNotice
+                  ? h('div', { role: 'status', style: muted }, state.troubleshootNotice)
                   : null,
-                state.view?.gatewayConsoleUrl
-                  ? h('a', {
-                    className: 'fiam-onboarding-console-link',
-                    href: state.view.gatewayConsoleUrl,
-                    target: '_blank',
-                    rel: 'noreferrer',
-                  }, '前往企业 AI 网关创建凭证 ↗')
-                  : h('button', {
-                    type: 'button',
-                    style: { ...secondaryButton, minHeight: 30, height: 30, padding: '0 10px', fontSize: 12 },
-                    onClick: onCopyTroubleshoot,
-                  }, state.copiedTroubleshoot ? '已复制排查信息' : '复制排查信息'),
-              ),
-              !state.view?.gatewayConsoleUrl && state.troubleshootNotice
-                ? h('div', { role: 'status', style: { ...muted, flexBasis: '100%' } }, state.troubleshootNotice)
-                : null,
-            )
+              );
+            })()
             : h('div', { className: 'fiam-callout', style: { marginTop: 0 } },
               h('svg', { className: 'fiam-callout-icon', viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6 },
                 h('circle', { cx: 8, cy: 8, r: 6 }),
