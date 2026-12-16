@@ -1,1 +1,0 @@
-- 变更日志日常协作改为 changelog.d/ 单 PR 碎片文件模式，新增 pnpm changelog:add、CI PR 门禁与 changelog-entry/changelog-release 两个 Agent Skills，消除多并发 PR 编辑 CHANGELOG.md 的合并冲突（#1009）。

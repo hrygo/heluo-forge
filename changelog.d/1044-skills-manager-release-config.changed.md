@@ -1,1 +1,0 @@
-- 技能管理器的企业 Nacos 配置迁入发布配置 `HELUO_RELEASE_CONFIG` 的 `plugin.skills-manager`（支持 `dev` 与 `office` 双网、允许全留空，填任意项时对应适用网络的 4 项键须完整并通过校验；账号密码随 `secrets/` 清单加密交付并写入凭据库，运行时依据 `forgeEnterpriseBase.network.zone` 选用网络并在未判定区域时视为未配置），并移除已废弃的 `plugin.nacos.*` 旧形态与独立预置打包入口（#1044）。
