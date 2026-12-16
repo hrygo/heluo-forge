@@ -466,6 +466,8 @@ export function createWorkspaceController({ electron, options, context, log, now
     loadWorkspacePage(launch, () => {
       bridge.confirmProfileStart();
       bridge.workspacePageLoaded();
+      // The tray's first line says what the shell is doing: the workspace is up now.
+      bridge.refreshTray();
       bridge.updatePresentation();
       bridge.schedulePeriodicUpdateCheck();
       environment.scheduleLoginEnvRefresh();
@@ -570,6 +572,7 @@ export function createWorkspaceController({ electron, options, context, log, now
         loadWorkspacePage({ origin, href: target }, () => {
           bridge.confirmProfileStart();
           bridge.workspacePageLoaded();
+          bridge.refreshTray();
           bridge.updatePresentation();
           bridge.schedulePeriodicUpdateCheck();
           environment.scheduleLoginEnvRefresh();

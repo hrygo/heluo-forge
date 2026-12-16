@@ -37,7 +37,7 @@ test('the first run installs the package, then a window shows the local service 
   assert.deepEqual(window.page.webContents.loads, [LAUNCH]);
   assert.equal(window.visible, true);
   assert.equal(fx.trays.length, 1);
-  assert.deepEqual(fx.trays[0].menu.map((item) => item.label ?? item.type), ['显示窗口', 'separator', '退出']);
+  assert.deepEqual(fx.trays[0].menu.map((item) => item.label ?? item.type), ['小原 Work · 运行中', 'separator', '显示窗口', 'separator', '退出']);
   // Only the local service is loaded; other web addresses go out; the rest is stopped.
   const navigated = (target) => {
     const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
@@ -126,7 +126,7 @@ test('closing the window hides it with a tray; without a tray it quits, and nobo
   assert.deepEqual(fx.processes[0].kills, [], 'closing is not quitting: the web profile keeps running');
   assert.deepEqual(toldOf(fx, 'window.close'), ['info window.close {"action":"hide"}']);
   assert.equal(told(fx).some((line) => line.includes('app.quit')), false);
-  fx.trays[0].menu[0].click();
+  fx.trays[0].menu.find(({ label }) => label === '显示窗口').click();
   assert.equal(window.visible, true);
 
   // No tray to come back to: the close asks to quit without destroying the finishing window.
@@ -154,6 +154,7 @@ test('quitting is not asked about: the web profile is stopped at once, and the a
   await tick();
   await tick();
   assert.equal(asked.prevented, true, 'the app stays until the web profile has left');
+  assert.deepEqual(fx.trays[0].menu[0], { label: '小原 Work · 正在退出', enabled: false });
   assert.equal(fx.messages.length, 0, 'nobody is asked to confirm');
   assert.deepEqual(fx.processes[0].kills, ['SIGTERM']);
   assert.equal(fx.log.includes('quit'), false);

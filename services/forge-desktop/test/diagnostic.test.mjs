@@ -4,7 +4,7 @@
  * and the rules the page itself keeps.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
 import {
+  DEFAULT_DIAGNOSTIC_MAX_BYTES,
+  DEFAULT_DIAGNOSTIC_MAX_ROTATIONS,
   DIAGNOSTIC_LOG_PARTS,
   REASON_LIMIT,
   REMEDY_LIMIT,
@@ -19,6 +21,7 @@ import {
   clipped,
   diagnosisRecord,
   diagnosticLogPath,
+  diagnosticRotatedLogPath,
   failureRecord,
   firstRunDone,
   firstRunStopped,
@@ -319,6 +322,58 @@ function logPathUnderFile(root) {
   mkdirSync(join(root, 'dir'));
   return join(root, 'dir', '..', 'occupied', 'x.log');
 }
+
+test('the log is bounded: it is rotated once it would pass maxBytes, keeping maxRotations copies of it', (t) => {
+  const root = temp(t);
+  const log = diagnosticLogPath(join(root, 'userData'));
+  assert.equal(DEFAULT_DIAGNOSTIC_MAX_BYTES, 2 * 1024 * 1024);
+  assert.equal(DEFAULT_DIAGNOSTIC_MAX_ROTATIONS, 1);
+  assert.equal(diagnosticRotatedLogPath(log, 1), join(root, 'userData', 'logs', 'first-run.1.log'));
+  assert.equal(diagnosticRotatedLogPath('/tmp/no-extension', 2), '/tmp/no-extension.2');
+  for (let index = 0; index < 12; index += 1) assert.equal(appendDiagnostic(log, `entry ${index}`, { maxBytes: 40, maxRotations: 1 }), true);
+  const rotated = diagnosticRotatedLogPath(log, 1);
+  assert.deepEqual(readdirSync(dirname(log)).sort(), ['first-run.1.log', 'first-run.log']);
+  for (const path of [log, rotated]) {
+    assert.ok(statSync(path).size <= 40, `${path} stays within the limit`);
+    assert.equal(statSync(path).mode & 0o777, 0o600, 'a rotated copy is as private as the log itself');
+  }
+  // The newest entry is in the log; what was rotated out is older than the kept ones.
+  assert.match(readFileSync(log, 'utf8'), /entry 11\n$/u);
+  assert.equal(readFileSync(rotated, 'utf8').includes('entry 11'), false);
+  assert.equal(readFileSync(rotated, 'utf8').includes('entry 0'), false, 'the oldest entries were dropped');
+
+  // No copies wanted: the log is truncated instead, and the entry is still written.
+  const bare = diagnosticLogPath(join(root, 'bare'));
+  for (let index = 0; index < 6; index += 1) assert.equal(appendDiagnostic(bare, `entry ${index}`, { maxBytes: 40, maxRotations: 0 }), true);
+  assert.deepEqual(readdirSync(dirname(bare)), ['first-run.log']);
+  assert.match(readFileSync(bare, 'utf8'), /entry 5\n$/u);
+  assert.ok(statSync(bare).size <= 40);
+
+  // Only this log's own copies are rotated: a stranger's file beside them is left alone.
+  const guarded = diagnosticLogPath(join(root, 'guarded'));
+  mkdirSync(dirname(guarded), { recursive: true });
+  writeFileSync(join(dirname(guarded), 'first-run.1.log.bak'), 'not ours\n');
+  writeFileSync(join(dirname(guarded), 'shell-2026-12-04.log'), 'another log\n');
+  for (let index = 0; index < 12; index += 1) appendDiagnostic(guarded, `entry ${index}`, { maxBytes: 40, maxRotations: 1 });
+  assert.deepEqual(readdirSync(dirname(guarded)).sort(), ['first-run.1.log', 'first-run.1.log.bak', 'first-run.log', 'shell-2026-12-04.log'].sort());
+  assert.equal(readFileSync(join(dirname(guarded), 'first-run.1.log.bak'), 'utf8'), 'not ours\n');
+  assert.equal(readFileSync(join(dirname(guarded), 'shell-2026-12-04.log'), 'utf8'), 'another log\n');
+
+  // A limit that is not a number keeps the default; the entry is still written.
+  const fallback = diagnosticLogPath(join(root, 'fallback'));
+  assert.equal(appendDiagnostic(fallback, 'entry', { maxBytes: Number.NaN, maxRotations: Number.NaN }), true);
+  assert.equal(readFileSync(fallback, 'utf8'), 'entry\n');
+});
+
+test('反向：轮转做不成时条目照写，日志不抛错', (t) => {
+  const root = temp(t);
+  const log = diagnosticLogPath(join(root, 'userData'));
+  assert.equal(appendDiagnostic(log, 'first', { maxBytes: 10, maxRotations: 1 }), true);
+  // The copy's name is taken by a directory: the rename fails, and the entry is written to the log as it is.
+  mkdirSync(diagnosticRotatedLogPath(log, 1), { recursive: true });
+  assert.equal(appendDiagnostic(log, 'second', { maxBytes: 10, maxRotations: 1 }), true);
+  assert.equal(readFileSync(log, 'utf8'), 'first\nsecond\n');
+});
 
 /** Kept pure so the mutation case below proves each rule fails. */
 export function statusPageProblems(source) {

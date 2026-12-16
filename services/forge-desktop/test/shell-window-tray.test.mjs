@@ -39,7 +39,7 @@ test('the macOS Dock and the tray bring back a closed or minimized workspace wit
   fx.handlers.activate[0]({}, false);
   assert.equal(window.visible, true);
   window.minimize();
-  fx.trays[0].menu[0].click();
+  fx.trays[0].menu.find(({ label }) => label === '显示窗口').click();
   assert.equal(window.isMinimized(), false);
   assert.equal(window.visible, true);
   assert.deepEqual(window.page.webContents.loads, [LAUNCH]);
@@ -70,6 +70,65 @@ test('the tray shows the way to the logs when there are any, and says when they 
   const silent = world(t);
   await silent.shell.outcome;
   assert.equal(silent.trays[0].menu.some(({ label }) => label === '打开日志文件夹'), false);
+});
+
+test('the tray opens with what the shell is and which version it is, and says what there is to know', async (t) => {
+  let releaseEnv;
+  const envPromise = new Promise((settle) => { releaseEnv = settle; });
+  const fx = world(t, { appVersion: '0.1.27', resolveEnv: () => envPromise });
+  await tick();
+  await tick();
+  assert.deepEqual(fx.trays[0].menu[0], { label: '小原 Work v0.1.27 · 启动中', enabled: false });
+  assert.equal(fx.trays[0].toolTip, '小原 Work');
+
+  releaseEnv({ PATH: '/usr/bin' });
+  assert.equal((await fx.shell.outcome).started, true);
+  await tick();
+  assert.deepEqual(fx.trays[0].menu[0], { label: '小原 Work v0.1.27 · 运行中', enabled: false });
+  assert.equal(fx.trays[0].menu[0].click, undefined, 'the status line is not an action');
+
+  const bare = world(t);
+  await bare.shell.outcome;
+  assert.deepEqual(bare.trays[0].menu[0], { label: '小原 Work · 运行中', enabled: false });
+
+  const prefixed = world(t, { appVersion: 'v0.1.27' });
+  await prefixed.shell.outcome;
+  assert.equal(prefixed.trays[0].menu[0].label, '小原 Work v0.1.27 · 运行中');
+});
+
+test('the tooltip says what there is to know: an update to take, or a setup to handle', async (t) => {
+  const updaterOf = (downloadUpdate) => ({
+    getAction: () => 'open-dmg',
+    getScopeKey: () => 'example-feed-stable',
+    getState: () => ({ currentVersion: '0.1.27' }),
+    checkForUpdates: async () => ({ status: 'available', available: { version: '0.1.28', force: false } }),
+    downloadUpdate,
+  });
+  const downloading = world(t, { appVersion: '0.1.27', updater: updaterOf(() => new Promise(() => {})), updatePage: '/brand/update.html' });
+  assert.equal((await downloading.shell.outcome).started, true);
+  await new Promise((settle) => setTimeout(settle, 20));
+  assert.equal(downloading.trays[0].toolTip, '小原 Work');
+  downloading.trays[0].menu.find(({ label }) => label === '检查更新').click();
+  await new Promise((settle) => setTimeout(settle, 20));
+  assert.equal(downloading.trays[0].toolTip, '小原 Work — 正在下载更新 v0.1.28');
+  assert.deepEqual(downloading.trays[0].menu[0], { label: '小原 Work v0.1.27 · 运行中', enabled: false });
+
+  const ready = world(t, {
+    appVersion: '0.1.27',
+    updater: updaterOf(async () => ({ status: 'ready', available: { version: '0.1.28', force: false } })),
+    updatePage: '/brand/update.html',
+  });
+  assert.equal((await ready.shell.outcome).started, true);
+  await new Promise((settle) => setTimeout(settle, 20));
+  assert.equal(ready.trays[0].toolTip, '小原 Work — 有可用更新 v0.1.28');
+
+  const stopped = world(t, {
+    appVersion: '0.1.27',
+    installer: async () => ({ code: 1, result: { ok: false, error: { code: 'IAM_DISCOVERY_FAILED', message: 'offline' } } }),
+  });
+  assert.equal((await stopped.shell.outcome).started, false);
+  assert.equal(stopped.trays[0].toolTip, '小原 Work — 需要处理配置');
+  assert.deepEqual(stopped.trays[0].menu[0], { label: '小原 Work v0.1.27 · 初始化中', enabled: false });
 });
 
 for (const platform of ['darwin', 'win32']) {

@@ -1,5 +1,5 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { appendFileSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { dirname, extname, join } from 'node:path';
 
 import { repeatable } from './launch-url.mjs';
 import { parseWebTarget } from './navigation.mjs';
@@ -17,6 +17,10 @@ import { parseWebTarget } from './navigation.mjs';
 
 /** The log of the first run, relative to the application's user data directory. */
 export const DIAGNOSTIC_LOG_PARTS = ['logs', 'first-run.log'];
+/** How large the first-run log may become before it is rotated; the default of `maxBytes`. */
+export const DEFAULT_DIAGNOSTIC_MAX_BYTES = 2 * 1024 * 1024;
+/** How many rotated copies of the first-run log are kept beside it; the default of `maxRotations`. */
+export const DEFAULT_DIAGNOSTIC_MAX_ROTATIONS = 1;
 
 /** The status page is loaded through its address: each value is one line of bounded length. */
 export const REASON_LIMIT = 600;
@@ -233,17 +237,60 @@ export function statusQuery({ state, code, verdict, fallback, log, action }) {
   return query;
 }
 
+/** The name of the `index`-th rotated copy of the log at `path`: `first-run.1.log` and so on. */
+export function diagnosticRotatedLogPath(path, index) {
+  const extension = extname(path);
+  const base = extension === '' ? path : path.slice(0, -extension.length);
+  return `${base}.${index}${extension}`;
+}
+
 /**
  * Add one entry to the log: the file is created on first use and readable by
  * its owner only. A log that cannot be written is not a reason to stop the
  * application, so the outcome is returned and nothing is thrown.
  *
+ * The log is bounded: once it would grow past `maxBytes` it is rotated — the
+ * file becomes its first rotated copy (`first-run.1.log`) and the copies
+ * before it move one step on, `maxRotations` of them kept — and the entry
+ * starts a new file. Only files of this log's own name are renamed or removed;
+ * a rotation that cannot be done leaves the entry to be written as it is.
+ *
+ * @param {string} path the log's path
+ * @param {string} text the entry
+ * @param {{maxBytes?: number, maxRotations?: number}} [options]
  * @returns {boolean} whether the entry was written
  */
-export function appendDiagnostic(path, text) {
+export function appendDiagnostic(path, text, { maxBytes = DEFAULT_DIAGNOSTIC_MAX_BYTES, maxRotations = DEFAULT_DIAGNOSTIC_MAX_ROTATIONS } = {}) {
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    appendFileSync(path, `${text}\n`, { mode: 0o600 });
+    const entry = `${text}\n`;
+    const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.trunc(maxBytes) : DEFAULT_DIAGNOSTIC_MAX_BYTES;
+    const rotations = Number.isFinite(maxRotations) ? Math.max(0, Math.trunc(maxRotations)) : DEFAULT_DIAGNOSTIC_MAX_ROTATIONS;
+    let size = 0;
+    try {
+      size = statSync(path).size;
+    } catch {
+      // No file yet: nothing to rotate.
+    }
+    if (size + Buffer.byteLength(entry) > limit) {
+      try {
+        if (rotations === 0) {
+          unlinkSync(path);
+        } else {
+          for (let index = rotations; index >= 1; index -= 1) {
+            const from = index === 1 ? path : diagnosticRotatedLogPath(path, index - 1);
+            try {
+              renameSync(from, diagnosticRotatedLogPath(path, index));
+            } catch {
+              // Nothing to move on: the copy is not there yet.
+            }
+          }
+        }
+      } catch {
+        // The entry is written to the file as it is; a full disk is not the application's failure.
+      }
+    }
+    appendFileSync(path, entry, { mode: 0o600 });
     return true;
   } catch {
     return false;
