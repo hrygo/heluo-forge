@@ -526,8 +526,8 @@ test('fine-grained model options apply capacity and modality overrides to catalo
 
   // Resetting options clears custom overrides and restores fallback capacities.
   await f.runtime.updateModelOptions({});
-  assert.equal(f.runtime.getView().models[0].contextWindow, 200000);
-  assert.equal(f.runtime.getView().models[0].maxTokens, 16000);
+  assert.equal(f.runtime.getView().models[0].contextWindow, 256000);
+  assert.equal(f.runtime.getView().models[0].maxTokens, 64000);
   assert.equal(f.runtime.getView().models[0].reasoning, true);
   assert.deepEqual(f.runtime.getView().models[0].reasoningEfforts, { off: 'off', low: 'low', medium: 'medium', high: 'high' });
 });
@@ -598,8 +598,8 @@ test('discovery sorts models stably by id and createNativeGatewayAdapter configu
   assert.equal(profile.configuredMaxTokens.get('custom-model'), 32000);
   const catalog = profile.piProvider.getModels();
   const defaultEntry = catalog.find(m => m.id === 'default-model');
-  assert.equal(defaultEntry.contextWindow, 200000);
-  assert.equal(defaultEntry.maxTokens, 16000);
+  assert.equal(defaultEntry.contextWindow, 256000);
+  assert.equal(defaultEntry.maxTokens, 64000);
   const customEntry = catalog.find(m => m.id === 'custom-model');
   assert.equal(customEntry.reasoning, true);
   assert.deepEqual(customEntry.thinkingLevelMap, buildThinkingLevelMap({ off: null, high: 'high' }));
@@ -682,7 +682,7 @@ async function nativeIamFixture(resolveIamToken) {
 }
 
 
-test('declared capacities are preserved and missing ones fall back to 200K/16K (issue #202)', async t => {
+test('declared capacities are preserved and missing ones fall back to 256K/64K (issue #202)', async t => {
   const catalogue = {
     data: [
       {
@@ -704,8 +704,8 @@ test('declared capacities are preserved and missing ones fall back to 200K/16K (
   assert.equal(alpha.streaming, true);
   assert.deepEqual(alpha.compliance, { level: 'L2', region: 'cn-north-1' });
   // Baseline only where the gateway said nothing.
-  assert.equal(beta.contextWindow, 200000);
-  assert.equal(beta.maxTokens, 16000);
+  assert.equal(beta.contextWindow, 256000);
+  assert.equal(beta.maxTokens, 64000);
   assert.deepEqual(beta.inputModalities, ['text']);
   assert.equal('streaming' in beta, false);
   assert.equal('compliance' in beta, false);
@@ -742,8 +742,8 @@ test('an unusable declaration falls back to the baseline instead of failing the 
   await f.runtime.ready;
   assert.equal(f.runtime.getView().error, null);
   const [alpha] = f.runtime.getView().models;
-  assert.equal(alpha.contextWindow, 200000);
-  assert.equal(alpha.maxTokens, 16000);
+  assert.equal(alpha.contextWindow, 256000);
+  assert.equal(alpha.maxTokens, 64000);
   assert.deepEqual(alpha.inputModalities, ['text']);
   assert.equal('streaming' in alpha, false);
   assert.equal('compliance' in alpha, false);
@@ -2363,4 +2363,26 @@ test('dispose 后非 Disposed 拒绝的失败保留真实诊断码：prepare 期
   assert.equal(raced.detailCode, 'SERVER');
   assert.match(raced.message, /不可用|无法连接|网络/u);
   assert.ok(rows.every(row => row.detailCode !== 'MODEL_RUNTIME_DISPOSED'), 'a gateway failure racing disposal is not a disposed refusal');
+});
+
+test('updateModelOptions rejects contextWindow exceeding MAX_USER_CONTEXT_WINDOW and getView exposes maxContextWindow', async t => {
+  const f = fixture();
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+
+  assert.equal(f.runtime.getView().maxContextWindow, 256000);
+
+  await f.runtime.updateModelOptions({ 'enterprise-chat': { contextWindow: '128K' } });
+  assert.equal(f.runtime.getView().models[0].contextWindow, 128000);
+
+  await assert.rejects(
+    f.runtime.updateModelOptions({ 'enterprise-chat': { contextWindow: '1M' } }),
+    (err) => err?.code === 'IAM_REQUEST_INVALID' && /256K/.test(err.message),
+  );
+  await assert.rejects(
+    f.runtime.updateModelOptions({ 'enterprise-chat': { contextWindow: 256001 } }),
+    (err) => err?.code === 'IAM_REQUEST_INVALID' && /256K/.test(err.message),
+  );
+  // Existing saved options must remain intact after rejection.
+  assert.equal(f.runtime.getView().models[0].contextWindow, 128000);
 });

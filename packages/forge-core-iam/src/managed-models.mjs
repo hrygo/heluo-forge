@@ -27,6 +27,7 @@ import {
   THINKING_LEVELS,
   REASONING_EFFORT_LEVELS,
   DEFAULT_CONTEXT_WINDOW,
+  MAX_USER_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
   isModelId,
   MAX_MANUAL_MODELS,
@@ -34,6 +35,7 @@ import {
   mergeAvailableModels,
   normalizeGatewayBaseURL,
   validateManagedModels,
+  validateModelOptions,
   parseCapacity,
   formatCapacity,
   buildReasoningEffortRange,
@@ -57,6 +59,7 @@ export {
   THINKING_LEVELS,
   REASONING_EFFORT_LEVELS,
   DEFAULT_CONTEXT_WINDOW,
+  MAX_USER_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
   isModelId,
   MAX_MANUAL_MODELS,
@@ -64,6 +67,7 @@ export {
   mergeAvailableModels,
   normalizeGatewayBaseURL,
   validateManagedModels,
+  validateModelOptions,
   parseCapacity,
   formatCapacity,
   buildReasoningEffortRange,
@@ -1965,6 +1969,10 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     // The storage read may outlive this account's local selection.
     if (settingsIdentity(iam.getView()) !== activeId || permit(iam.getView())) throw error('IAM_MODEL_CONTEXT_CHANGED');
     const requestedDefault = typeof extra?.defaultModelId === 'string' ? extra.defaultModelId.trim() : '';
+    if (nextOptions !== undefined) {
+      const validation = validateModelOptions(nextOptions, { maxContextWindow: MAX_USER_CONTEXT_WINDOW });
+      if (!validation.ok) throw new IamError('IAM_REQUEST_INVALID', validation.message);
+    }
     // A default-only request keeps existing overrides and can enable its target.
     // When a complete map was submitted, the requested default must be in it.
     let nextMap = nextOptions === undefined && requestedDefault ? { ...modelOptions } : normalizeSelection(nextOptions ?? {});
@@ -2174,6 +2182,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       if (!inSample && !disposed) sample();
       return {
         managed: true, configured: true,
+        maxContextWindow: MAX_USER_CONTEXT_WINDOW,
         state: catalogState, error: catalogError,
         ...(catalogTruncated > 0 ? { catalogTruncated } : {}),
         ...(manualTruncated > 0 ? { manualTruncated } : {}),
