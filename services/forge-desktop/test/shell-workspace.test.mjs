@@ -84,6 +84,46 @@ test('the ready workspace main frame can write to the clipboard', async (t) => {
   assertPermission(session, contents, permission, conversation, false, 'during shutdown');
 });
 
+for (const platform of ['linux', 'win32']) test(`the page bridge restarts only the local workspace host after a trusted workspace request (${platform})`, async (t) => {
+  const done = world(t);
+  await done.shell.outcome;
+  const first = webProfile();
+  const second = webProfile();
+  const profiles = [first, second];
+  let spawns = 0;
+  const fx = world(t, {
+    assets: done.pkg.directory,
+    markerPath: join(done.root, 'userData', 'first-run.json'),
+    electron: { platform },
+    spawnProfile: () => profiles[spawns++].handle,
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
+  await until(() => spawns === 1, 'the original workspace host to start');
+  const [window] = fx.windows;
+  const page = window.page.webContents;
+  await until(
+    () => (page.probes ?? []).some((script) => script.includes('heluoDesktop') && script.includes('#heluo-restart-host')),
+    'the workspace page to receive the desktop bridge',
+  );
+  page.emit('did-navigate-in-page', {}, `${ORIGIN}/other#heluo-restart-host`, false);
+  page.emit('did-navigate-in-page', {}, 'https://evil.corp.example/#heluo-restart-host', true);
+  page.emit('did-navigate-in-page', {}, `${ORIGIN}/other#unrelated`, true);
+  await tick();
+  assert.deepEqual(first.kills, [], 'only a main-frame trusted-origin restart hash is accepted');
+
+  page.emit('did-navigate-in-page', {}, `${ORIGIN}/other#heluo-restart-host`, true);
+  await until(() => first.kills.length === 1, 'the old workspace process to be asked to stop');
+  assert.deepEqual(first.kills, ['SIGTERM']);
+  first.exit({ code: 0, signal: 'SIGTERM' });
+  await until(() => spawns === 2, 'the restarted workspace host to start');
+  assert.deepEqual(second.kills, []);
+  await until(
+    () => toldOf(fx, 'workspace.loaded').length >= 2,
+    'the replacement workspace page to load',
+  );
+  assert.equal(toldOf(fx, 'workspace.host-restart').length, 1);
+});
+
 test('a service that does not come up is written to the log with what it printed, as a start that failed', async (t) => {
   const root = temp(t);
   const at = new Date('2026-11-26T13:19:19.190Z');

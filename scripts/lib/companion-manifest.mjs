@@ -26,7 +26,7 @@ const PLAIN_NAME = /^[^/\\\r\n]+$/u;
 // npm package names and exact published versions only: a tag such as `latest`
 // would install a moving target, and the manifest must pin bytes for one build.
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
-const VERSION = /^[0-9][0-9A-Za-z.+_-]*$/u;
+const EXACT_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 // Only these packages ship as companions. Everything under `@heluo/` is the
 // workspace bundle family: it travels with the enterprise or engineering
 // tarball (bundledDependencies) and must never be fetched as a separate file.
@@ -65,8 +65,123 @@ function requireName(value, field) {
 
 function requireVersion(value, field) {
   const version = requireText(value, field);
-  if (!VERSION.test(version)) fail(`${field} must be an exact published version`);
+  if (!EXACT_VERSION.test(version)) fail(`${field} must be an exact published version`);
   return version;
+}
+
+const parseVersion = (value) => {
+  if (typeof value !== 'string') return null;
+  const match = EXACT_VERSION.exec(value);
+  if (match === null) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] === undefined ? [] : match[4].split('.'),
+  };
+};
+
+const compareVersion = (left, right) => {
+  for (const key of ['major', 'minor', 'patch']) {
+    if (left[key] !== right[key]) return left[key] < right[key] ? -1 : 1;
+  }
+  if (left.prerelease.length === 0 || right.prerelease.length === 0) {
+    return left.prerelease.length === right.prerelease.length ? 0 : (left.prerelease.length === 0 ? 1 : -1);
+  }
+  const length = Math.max(left.prerelease.length, right.prerelease.length);
+  for (let index = 0; index < length; index += 1) {
+    if (left.prerelease[index] === undefined) return -1;
+    if (right.prerelease[index] === undefined) return 1;
+    const a = left.prerelease[index];
+    const b = right.prerelease[index];
+    if (a === b) continue;
+    const numeric = /^\d+$/u;
+    if (numeric.test(a) && numeric.test(b)) return Number(a) < Number(b) ? -1 : 1;
+    if (numeric.test(a)) return -1;
+    if (numeric.test(b)) return 1;
+    return a < b ? -1 : 1;
+  }
+  return 0;
+};
+
+const version = (major, minor, patch, prerelease = []) => ({ major, minor, patch, prerelease });
+const COMPARATOR = /^(>=|<=|>|<|=|\^|~)?\s*([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)?$/u;
+
+function expandComparator(token) {
+  if (token === '*' || token.toLowerCase() === 'x') return [{ operator: '>=', version: version(0, 0, 0) }];
+  const match = COMPARATOR.exec(token);
+  if (match === null) return null;
+  const operator = match[1] ?? '=';
+  const major = Number(match[2]);
+  const minor = match[3] === undefined ? null : Number(match[3]);
+  const patch = match[4] === undefined ? null : Number(match[4]);
+  const prerelease = match[5] === undefined ? [] : match[5].split('.');
+  const lower = version(major, minor ?? 0, patch ?? 0, prerelease);
+  if (operator === '^') {
+    const upper = major > 0
+      ? version(major + 1, 0, 0)
+      : (minor === null ? version(1, 0, 0) : (minor > 0 ? version(0, minor + 1, 0) : version(0, 0, (patch ?? 0) + 1)));
+    return [{ operator: '>=', version: lower }, { operator: '<', version: upper }];
+  }
+  if (operator === '~') {
+    const upper = minor === null ? version(major + 1, 0, 0) : version(major, minor + 1, 0);
+    return [{ operator: '>=', version: lower }, { operator: '<', version: upper }];
+  }
+  if (operator === '=' && (minor === null || patch === null)) {
+    const upper = minor === null ? version(major + 1, 0, 0) : version(major, minor + 1, 0);
+    return [{ operator: '>=', version: lower }, { operator: '<', version: upper }];
+  }
+  if (minor !== null && patch === null) {
+    if (operator === '>=') return [{ operator: '>=', version: lower }];
+    if (operator === '<') return [{ operator: '<', version: lower }];
+    if (operator === '>') return [{ operator: '>=', version: version(major, minor + 1, 0) }];
+    if (operator === '<=') return [{ operator: '<', version: version(major, minor + 1, 0) }];
+  }
+  return [{ operator, version: lower }];
+}
+
+function parseRangeClause(clause) {
+  const hyphen = /^(\S+)\s+-\s+(\S+)$/u.exec(clause);
+  if (hyphen !== null) {
+    const lower = parseVersion(hyphen[1]);
+    const upper = parseVersion(hyphen[2]);
+    if (lower === null || upper === null) return null;
+    return [{ operator: '>=', version: lower }, { operator: '<=', version: upper }];
+  }
+  const tokens = clause.replace(/(>=|<=|>|<|=|\^|~)\s+/gu, '$1').split(/\s+/u).filter(Boolean);
+  if (tokens.length === 0) return null;
+  const expanded = [];
+  for (const token of tokens) {
+    const part = expandComparator(token);
+    if (part === null) return null;
+    expanded.push(...part);
+  }
+  return expanded;
+}
+
+/** A strict semver range; plain versions remain the exact-version form. */
+export function isCompanionRange(value) {
+  if (typeof value !== 'string' || value.trim() === '' || value !== value.trim() || EXACT_VERSION.test(value)) return false;
+  return value.split('||').every((clause) => parseRangeClause(clause.trim()) !== null);
+}
+
+export function versionSatisfiesRange(value, range) {
+  const parsed = parseVersion(value);
+  if (parsed === null || typeof range !== 'string') return false;
+  return range.split('||').some((clause) => {
+    const comparators = parseRangeClause(clause.trim());
+    if (comparators === null) return false;
+    const allowed = comparators.every(({ operator, version: bound }) => {
+      const order = compareVersion(parsed, bound);
+      return operator === '>=' ? order >= 0
+        : operator === '<=' ? order <= 0
+          : operator === '>' ? order > 0
+            : operator === '<' ? order < 0 : order === 0;
+    });
+    if (!allowed || parsed.prerelease.length === 0) return allowed;
+    return comparators.some(({ version: bound }) => bound.prerelease.length > 0
+      && bound.major === parsed.major && bound.minor === parsed.minor && bound.patch === parsed.patch);
+  });
 }
 
 /** The file name a companion tarball takes inside the employee package. */
@@ -146,6 +261,9 @@ function isWorkspacePackage(name) {
  * optional `required`, because digests are produced at build time.
  *
  * - Missing `heluo`/`heluo.companions` means "no companions" (empty array).
+ * - `version` is either an exact published semver (the delivered tarball form)
+ *   or a semver range selected by the managed installer at install time. A
+ *   range declaration is returned with `range: true` and is never packaged.
  * - Only `name`, `version`, and `required` are accepted; `required` defaults to
  *   false and never blocks the install a companion rides on.
  * - `@heluo/*` packages are rejected: they ship with the workspace bundle and
@@ -171,13 +289,17 @@ export function readCompanionDeclarations(manifest, where = 'package.json') {
     if (isWorkspacePackage(name)) {
       fail(`${at}.name must not be a @heluo package (${name}); those ship with the workspace bundle`);
     }
-    const version = requireVersion(entry.version, `${at}.version`);
+    const declaredVersion = requireText(entry.version, `${at}.version`);
+    const range = isCompanionRange(declaredVersion);
+    if (!range && !EXACT_VERSION.test(declaredVersion)) {
+      fail(`${at}.version must be an exact published version or a semver range`);
+    }
     // Omission means optional: see createCompanionManifest.
     const required = entry.required ?? false;
     if (typeof required !== 'boolean') fail(`${at}.required must be a boolean`);
     if (seen.has(name)) fail(`${at}.name duplicates ${name}`);
     seen.add(name);
-    return { name, version, required };
+    return range ? { name, version: declaredVersion, range: true, required } : { name, version: declaredVersion, required };
   });
 }
 

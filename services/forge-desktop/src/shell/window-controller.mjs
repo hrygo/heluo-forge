@@ -19,7 +19,7 @@ import { consoleLevel } from '../log.mjs';
 import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from '../navigation.mjs';
 import { createRendererHealth } from '../renderer-health.mjs';
 import { WINDOW_STATE_DEFAULT, createWindowStateStore, isWindowVisible, resolveInitialBounds } from '../window-state.mjs';
-import { chromeInjectionCss, chromeInjectionScript, contentBounds, themeBackgroundColor, titleBarOverlayOptions, workspaceThemeSyncScript } from '../window-chrome.mjs';
+import { chromeInjectionCss, chromeInjectionScript, contentBounds, themeBackgroundColor, titleBarOverlayOptions, workspaceDesktopBridgeScript, workspaceThemeSyncScript } from '../window-chrome.mjs';
 import { TITLE, guidanceFor } from './messages.mjs';
 
 /** The origin of an address, or null: an address itself can carry what the log must not. */
@@ -452,6 +452,12 @@ export function createWindowController({ electron, options, context, log, now, r
         syncWindowsChromeState();
       });
     }
+    content.webContents.on('did-finish-load', () => {
+      if (context.ui.onStatusPage) return;
+      // Workspace-only, zero-preload restart command. Windows also needs the
+      // bridge even though its native title bar does not inject the theme script.
+      void Promise.resolve(content.webContents.executeJavaScript?.(workspaceDesktopBridgeScript())).catch(() => {});
+    });
     if (platform !== 'win32') {
       const themeScript = workspaceThemeSyncScript();
       content.webContents.on('did-finish-load', () => {
@@ -468,9 +474,21 @@ export function createWindowController({ electron, options, context, log, now, r
         bridge.refreshUpdateNotice();
       });
     }
-    // Zero-preload local status-page self-heal signals: only accepted while on the shell's own local status file.
+    // Zero-preload signals: status-page actions are only accepted on the
+    // shell's own local status file, and the restart request only from the
+    // trusted workspace origin already loaded in this window.
     content.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (!isMainFrame || !context.ui.onStatusPage || context.lifecycle.quitting) return;
+      if (!isMainFrame || context.lifecycle.quitting) return;
+      if (!context.ui.onStatusPage) {
+        if (!context.ui.workspaceLoaded || context.ui.trustedOrigin === null
+            || classifyTarget(url, { origin: context.ui.trustedOrigin }) !== 'load') return;
+        let hash = '';
+        try { hash = new URL(url).hash; } catch { return; }
+        if (hash !== '#heluo-restart-host') return;
+        log.info('workspace.host-restart-requested');
+        void bridge.restartWorkspaceHost();
+        return;
+      }
       const parsed = parseShellPageUrl(url, options.statusPage);
       if (parsed === null) return;
       const currentUpdatePage = parsed.searchParams.get('updateRevision') === String(context.update.updateRequiredRevision);

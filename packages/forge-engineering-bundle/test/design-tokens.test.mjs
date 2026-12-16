@@ -11,6 +11,8 @@ function loadContainer() {
   let loaded = null;
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useEffect: () => {},
   };
   new Function('window', 'require', source)(
     { __ModuleLoader__: { load: (def) => { loaded = def; } } },

@@ -880,7 +880,8 @@ function verifyCompanionTarball(bytes, declaration, expectedName) {
  * never blocks what it rides on.
  */
 function packCompanions({ engineeringTarball, staging, content, from, registry, packCompanion }) {
-  const declarations = declaredCompanionsOf(engineeringTarball);
+  // 范围声明由首次安装/设置页按兼容性从 registry 解析，绝不随包携带某个固定版本。
+  const declarations = declaredCompanionsOf(engineeringTarball).filter((declaration) => declaration.range !== true);
   if (declarations.length === 0) return { entries: [], skipped: false };
   let sourceDirectory = null;
   if (from !== undefined) {

@@ -20,12 +20,12 @@
 
 ## 伴随包（Teamflow）
 
-Issue 交付流程调用 Teamflow 工具，而 Teamflow 必须作为独立 bundle 挂在同一 profile 里，因此套件在 `heluo.companions` 声明它（当前 `dsh-plugin-teamflow@0.3.5`，`required` 省略即 `false`）：[详细设计 §2.2](../../docs/design/plugins/forge-engineering.md#22-伴随包teamflow)。
+Issue 交付流程调用 Teamflow 工具，而 Teamflow 必须作为独立 bundle 挂在同一 profile 里，因此套件在 `heluo.companions` 声明它（当前 `dsh-plugin-teamflow@^0.3.5`，`required` 省略即 `false`）：[详细设计 §2.2](../../docs/design/plugins/forge-engineering.md#22-伴随包teamflow)。
 
-- 员工包构建时从内网 npm 源取包，把 `companions.json` 与 `companions/*.tgz` 放在研发套件 tgz 旁边；受管安装器在同一次 `dsh plugin add` 里装入并各写一份回执。仓库不携带 Teamflow 的源码或二进制。
-- 没有取得来源的交付不含 `companions.json`：可选伴随包的缺席只告警、不阻断套件安装；声明 `required: true` 时构建与安装两侧都失败。
-- 非受管通道（市场或 `dsh plugin add`）安装的 Teamflow 没有受管回执，安装器按 `retained` 保留，不用交付摘要否定它。
-- 检测不到 Teamflow 时，[client.js](client.js) 在设置分区内常驻一张说明卡片，并在页面顶部给一条可关闭的引导横幅：复制 `dsh plugin add dsh-plugin-teamflow@0.3.5`、重启提示、以及「重启后不再提示」。检测拿不到宿主清单时显示「无法确认」，不误报缺失。
+- 范围声明不随研发套件打包，也不要求构建机提供伴随包来源。套件首次经受管安装器装入后，安装器通过 profile 已配置的受管 `dsh plugin` 查询 npm 源，在范围内按语义版本从高到低选择 `engines.dsh` 兼容当前宿主且带 `dsh.bundle.patch` 的最高版本，再以 `dsh plugin add ... --save-exact` 安装；不覆盖已有依赖、安装目录或停用选择。
+- 解析、源认证、兼容性、安装或结果核验失败只写入 `.heluo-engineering-auto-companions.json` 并输出告警，不回滚已完成的研发套件安装，也不让安装器失败。设置页可读取状态并显式重试，不展示复制命令或手写安装指南。
+- [client.js](client.js) 通过同源的 `./teamflow` 服务路由显示 Teamflow 的真实状态：未安装可安装、安装中禁用、失败显示原因并可重试、成功显示已安装版本；`applied` 直接刷新生效，`restart-required` 时由桌面工作区桥提供一键重启。没有桌面桥的浏览器环境不宣称可以重启宿主。
+- 精确版本声明仍保留原有交付形态：员工包构建机取得 tgz，把 `companions.json` 与伴随 tgz 随套件交付，由安装器在同一事务中暂存、安装、写回执和回滚；不支持把精确版本声明写成 `latest`。真实内网源认证、双端实机安装与重启尚未联调。
 
 ## 验证与已知限制
 

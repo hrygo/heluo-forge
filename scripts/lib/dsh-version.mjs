@@ -227,6 +227,10 @@ export const CODE_LITERAL_EXCEPTIONS = Object.freeze({
     versions: ['0.3.5'],
     reason: 'Teamflow 伴随安装清单的插件版本，不是 DSH 基线。',
   },
+  'scripts/init-enterprise-plugin.mjs': {
+    versions: ['0.3.5'],
+    reason: 'Teamflow 首次安装自动处理的范围声明；插件版本，不是 DSH 基线。',
+  },
   'scripts/probe/check-teamflow-journal-roots.mjs': {
     versions: ['0.3.2', '0.3.3'],
     reason: 'Teamflow 宿主历史版本说明，不是 DSH 基线。',
