@@ -33,6 +33,7 @@ const TITLE = '企业账号授权';
 const LABEL = '企业账号授权';
 const MAX_URL_LENGTH = 8 * 1024;
 const MAX_REASON_LENGTH = 64;
+const MAX_PLUGIN_ID_LENGTH = 214;
 const NOTICES = {
   failed: (code) => `企业账号授权未完成（${code}）。请重试，如仍失败请联系管理员。`,
   blocked: '授权页面请求了当前应用未允许的地址或窗口。请重试，如仍失败请联系管理员。',
@@ -51,18 +52,24 @@ const NOTICES = {
  */
 export function judgeTrustedOpen(request, policy, iamOrigin) {
   if (policy?.sessionReuse !== true) return { ok: false, code: TRUSTED_OPEN.UNAVAILABLE };
-  const { pluginId, url, reason } = request ?? {};
-  if (typeof pluginId !== 'string' || pluginId === ''
+  if (request === null || typeof request !== 'object' || Array.isArray(request)) {
+    return { ok: false, code: TRUSTED_OPEN.REQUEST_INVALID };
+  }
+  const { pluginId, url, reason } = request;
+  if (typeof pluginId !== 'string' || pluginId === '' || pluginId.length > MAX_PLUGIN_ID_LENGTH
     || (reason !== undefined && (typeof reason !== 'string' || reason.length > MAX_REASON_LENGTH))) {
     return { ok: false, code: TRUSTED_OPEN.REQUEST_INVALID };
   }
-  const registered = policy.trustedOpen?.[pluginId];
-  if (registered === undefined) return { ok: false, code: TRUSTED_OPEN.PLUGIN_UNKNOWN };
+  const registered = policy.trustedOpen !== null && typeof policy.trustedOpen === 'object'
+    && Object.hasOwn(policy.trustedOpen, pluginId) ? policy.trustedOpen[pluginId] : undefined;
+  if (registered === undefined || registered === null || !Array.isArray(registered.origins) || !Array.isArray(registered.callbacks)) {
+    return { ok: false, code: TRUSTED_OPEN.PLUGIN_UNKNOWN };
+  }
   if (typeof url !== 'string' || url.length > MAX_URL_LENGTH) return { ok: false, code: TRUSTED_OPEN.URL_INVALID };
   const target = parseWebTarget(url);
   if (target === null) return { ok: false, code: TRUSTED_OPEN.URL_INVALID };
   if (!registered.origins.includes(target.origin)) return { ok: false, code: TRUSTED_OPEN.ORIGIN_NOT_ALLOWED };
-  if (iamOrigin === null) return { ok: false, code: TRUSTED_OPEN.SESSION_UNAVAILABLE };
+  if (typeof iamOrigin !== 'string' || iamOrigin === '') return { ok: false, code: TRUSTED_OPEN.SESSION_UNAVAILABLE };
   // The identity platform's origin is the shell's own observation; a plugin that registered the
   // same origin gains nothing by it, so it is named once.
   return {
@@ -99,10 +106,18 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
   /** The window of one trusted open; resolves once its page is loading, rejects with a code when it cannot be. */
   function show(judged) {
     const { pluginId, url, origin, origins, callbacks } = judged;
-    const iamOrigin = getKeptSession().iamOrigin;
+    const kept = getKeptSession();
+    if (kept === null || kept === undefined || typeof kept.iamOrigin !== 'string' || kept.iamOrigin === '') {
+      throw TRUSTED_OPEN.SESSION_UNAVAILABLE;
+    }
+    const iamOrigin = kept.iamOrigin;
     const mainWindow = owner();
+    if (mainWindow === null || mainWindow === undefined || mainWindow.isDestroyed?.() === true) {
+      throw TRUSTED_OPEN.WINDOW_FAILED;
+    }
     const policy = { origins, callbacks };
     const name = displayName()?.trim() || LABEL;
+    const labelFor = (pageOrigin) => (pageOrigin === iamOrigin ? name : LABEL);
     const secure = new URL(url).protocol === 'https:';
     let modal = null;
     let contents = null;
@@ -130,7 +145,7 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
       if (loaded === null) return;
       const isIam = loaded.origin === iamOrigin;
       if (isIam) iamPages += 1;
-      await toolbarStatus(modal.webContents, isIam ? name : LABEL, loaded.origin, {
+      await toolbarStatus(modal.webContents, labelFor(loaded.origin), loaded.origin, {
         state: loaded.protocol === 'https:' ? 'https' : 'http', cancelText: '取消授权',
       });
     }
@@ -140,8 +155,14 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
       allowNavigation(rawUrl, isMainFrame, method = 'GET') {
         if (result !== null) return false;
         // A frame of its own may only be a page of a registered origin: never the callback, which is a navigation.
-        if (!isMainFrame) return rawUrl === 'about:blank' || policy.origins.includes(parseWebTarget(rawUrl)?.origin);
-        return method === 'GET' && isTrustedNavigation(rawUrl, policy) !== null;
+        if (!isMainFrame) {
+          if (rawUrl === 'about:blank') return true;
+          const frame = parseWebTarget(rawUrl);
+          return frame !== null && policy.origins.includes(frame.origin);
+        }
+        const kind = isTrustedNavigation(rawUrl, policy);
+        if (kind === 'origin') return true;
+        return kind === 'callback' && method === 'GET';
       },
       blocked() {
         end('blocked', NOTICES.blocked);
@@ -194,9 +215,9 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
     modal.webContents.on('did-navigate-in-page', (_event, committed, isMainFrame) => {
       if (isMainFrame && committed === `${TOOLBAR_URL}#cancel`) end('cancelled');
     });
-    const view = new electron.WebContentsView({ webPreferences: { ...WEB_PREFERENCES, session: getKeptSession().session } });
+    const view = new electron.WebContentsView({ webPreferences: { ...WEB_PREFERENCES, session: kept.session } });
     contents = view.webContents;
-    lease = getKeptSession().attach(contents, guard);
+    lease = kept.attach(contents, guard);
     contents.on('before-input-event', cancelOnEscape);
     modal.contentView.addChildView(view);
     const layout = createAuthLayout({ modal, view, contents });
@@ -235,22 +256,29 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
       if (result === null) contents.focus?.();
     });
 
-    return modal.webContents.loadURL(TOOLBAR_URL)
-      .then(() => {
-        if (result !== null) throw TRUSTED_OPEN.WINDOW_FAILED;
-        return toolbarStatus(modal.webContents, name, origin, { state: secure ? 'https' : 'http', cancelText: '取消授权' });
-      })
-      .then(() => {
-        if (result !== null) throw TRUSTED_OPEN.WINDOW_FAILED;
+    const endedCode = () => (result === 'released' ? TRUSTED_OPEN.SESSION_UNAVAILABLE : TRUSTED_OPEN.WINDOW_FAILED);
+    let toolbarReady;
+    try {
+      toolbarReady = modal.webContents.loadURL(TOOLBAR_URL);
+    } catch (error) {
+      toolbarReady = Promise.reject(error);
+    }
+    return Promise.resolve(toolbarReady)
+      .then(async () => {
+        if (result !== null) throw endedCode();
+        await toolbarStatus(modal.webContents, labelFor(origin), origin, { state: secure ? 'https' : 'http', cancelText: '取消授权' });
+        if (result !== null) throw endedCode();
         modal.show();
         modal.focus?.();
         void contents.loadURL(url).catch((error) => {
           if (error?.code === 'ERR_ABORTED') return;
           end('failed', NOTICES.failed(loadCode(error)), loadCode(error));
         });
-      }, (error) => {
-        // The toolbar's page could not be made ready: the window ends, and the ask is refused
-        // with the one fixed code; what went wrong is in the finish event, never in the reply.
+      })
+      .catch((error) => {
+        // The window could not be made ready: it ends, and the ask is refused with a fixed
+        // code; what went wrong is in the finish event, never in the reply.
+        if (result !== null) throw endedCode();
         end('failed', NOTICES.failed(TRUSTED_OPEN.WINDOW_FAILED), typeof error?.code === 'string' && error.code !== '' ? error.code : 'TOOLBAR_LOAD_FAILED');
         throw TRUSTED_OPEN.WINDOW_FAILED;
       });
@@ -260,6 +288,8 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
     /** Every ask, allowed or not, is one audit event; an allowed one opens a window in the kept session. */
     async open(request) {
       const policy = getPolicy();
+      const pending = getKeptSession()?.settled?.();
+      if (pending) await pending;
       // Asked before the package's policy is read, or with the switch off, there is no kept session: nothing to lend.
       const judged = judgeTrustedOpen(request, policy, getKeptSession()?.iamOrigin ?? null);
       onEvent({

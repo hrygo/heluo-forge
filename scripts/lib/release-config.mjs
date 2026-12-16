@@ -692,11 +692,13 @@ function extensionZonesOf(path, raw) {
 }
 
 const TRUSTED_OPEN_PLUGIN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
+const MAX_TRUSTED_OPEN_PLUGIN_LENGTH = 214;
 
 /**
  * The trusted open lists as the shell reads them: `{ [plugin]: [addresses] }`. An item is
- * `<plugin>=<address>`, a package name, an equals sign and the address as written; whether the
- * address is one the shell matches is judged by the shell's own reader, on the whole result.
+ * `<plugin>=<address>`, a package name, the first equals sign and the address as written;
+ * whether the address is one the shell matches is judged by the shell's own reader, on the
+ * whole result.
  */
 function trustedOpenList(record, path, example) {
   const raw = record[path];
@@ -706,10 +708,11 @@ function trustedOpenList(record, path, example) {
     const at = item.indexOf('=');
     const plugin = at > 0 ? item.slice(0, at) : '';
     const address = at > 0 ? item.slice(at + 1) : '';
-    if (!TRUSTED_OPEN_PLUGIN.test(plugin) || address === '' || address.includes('=')) {
+    if (plugin.length > MAX_TRUSTED_OPEN_PLUGIN_LENGTH || !TRUSTED_OPEN_PLUGIN.test(plugin) || address === '') {
       throw configInvalid(`${path} must list <plugin>=<address> items, as ${example}`);
     }
-    (lists[plugin] ??= []).push(address);
+    if (!Object.hasOwn(lists, plugin)) lists[plugin] = [];
+    lists[plugin].push(address);
   }
   return lists;
 }
@@ -727,9 +730,13 @@ export function desktopTrustedOpenOf(record = {}) {
   const { 'iam.sessionReuse': reusePath, 'iam.trustedOpenOrigins': originsPath, 'iam.trustedOpenCallbacks': callbacksPath } = DESKTOP_PATHS;
   const rawSwitch = record[reusePath];
   let sessionReuse = false;
-  if (typeof rawSwitch === 'string' && rawSwitch.trim() !== '') {
-    if (rawSwitch !== 'true' && rawSwitch !== 'false') throw configInvalid(`${reusePath} must be true or false`);
-    sessionReuse = rawSwitch === 'true';
+  if (rawSwitch !== undefined && typeof rawSwitch !== 'string') {
+    throw configInvalid(`${reusePath} must be true or false`);
+  }
+  const switchValue = typeof rawSwitch === 'string' ? rawSwitch.trim() : '';
+  if (switchValue !== '') {
+    if (switchValue !== 'true' && switchValue !== 'false') throw configInvalid(`${reusePath} must be true or false`);
+    sessionReuse = switchValue === 'true';
   }
   const trustedOpenOrigins = trustedOpenList(record, originsPath, '@heluo/forge-docs=https://docs.corp.example');
   const trustedOpenCallbacks = trustedOpenList(record, callbacksPath, '@heluo/forge-docs=http://127.0.0.1:53682/callback');

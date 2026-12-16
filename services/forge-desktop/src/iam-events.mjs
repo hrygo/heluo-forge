@@ -10,6 +10,7 @@
 
 const API_PREFIX = '/api/forge-iam';
 const REOPEN_PAUSE_MS = 2_000;
+const MAX_SSE_TEXT_LENGTH = 1024 * 1024;
 
 /**
  * The views of one server-sent event stream: the `data` lines of each event,
@@ -34,14 +35,17 @@ export async function* sseViews(body, signal) {
     }
   };
   const abort = () => void reader.cancel().catch(() => {});
-  signal?.addEventListener('abort', abort, { once: true });
   try {
+    if (signal?.aborted) return;
+    signal?.addEventListener('abort', abort, { once: true });
     for (;;) {
+      if (signal?.aborted) return;
       const { value, done } = await reader.read();
       if (signal?.aborted) return;
       text += done ? decoder.decode() : decoder.decode(value, { stream: true });
       // A line that ends in CR LF keeps its CR when split on LF alone; the spec's line ends are both.
       text = text.replaceAll('\r\n', '\n');
+      if (text.length > MAX_SSE_TEXT_LENGTH) throw new Error('SSE_FRAME_TOO_LARGE');
       let cut;
       while ((cut = text.indexOf('\n\n')) >= 0) {
         const view = viewOf(text.slice(0, cut));
@@ -111,6 +115,7 @@ export function subscribeIamEvents(session, origin, { onView, onError = () => {}
     }
     resume = () => {
       resume = null;
+      timer = null;
       resolve();
     };
     timer = setTimer(resume, pauseMs);
@@ -134,13 +139,20 @@ export function subscribeIamEvents(session, origin, { onView, onError = () => {}
       return;
     }
     if (!response.ok || !response.body) {
-      await response.body?.cancel?.();
+      try {
+        await response.body?.cancel?.();
+      } catch {
+        // A body that cannot be cancelled is still a reply that is not the stream.
+      }
       return;
     }
     try {
       for await (const view of sseViews(response.body, controller.signal)) {
         if (controller.signal.aborted) return;
-        onView(view);
+        const pending = onView(view);
+        if (pending !== undefined && pending !== null && typeof pending.then === 'function') {
+          void Promise.resolve(pending).catch(() => {});
+        }
       }
     } catch {
       // The stream broke without a frame.
@@ -159,6 +171,7 @@ export function subscribeIamEvents(session, origin, { onView, onError = () => {}
     stop() {
       controller.abort();
       if (timer !== null) clearTimer(timer);
+      timer = null;
       resume?.();
       return loop;
     },

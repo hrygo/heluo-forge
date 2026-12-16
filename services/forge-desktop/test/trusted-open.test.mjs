@@ -185,6 +185,7 @@ test('a session finds the guard of the window a request came from, and refuses w
   const page = { id: 11, webContents: undefined };
   // A frame of the first window's page goes out; one of the second's does not, and ends that window.
   assert.deepEqual(request(session, { url: 'https://iam.corp.example/login', resourceType: 'mainFrame', webContentsId: 11 }), [{ cancel: false }]);
+  assert.deepEqual(request(session, { url: 'https://iam.corp.example/login', method: 'POST', resourceType: 'mainFrame', webContentsId: 11 }), [{ cancel: false }]);
   assert.deepEqual(request(session, { url: 'https://iam.corp.example/login', resourceType: 'mainFrame', webContents: { id: 22 } }), [{ cancel: true }]);
   assert.deepEqual(asked.at(-1), ['second', 'blocked', 'REQUEST_BLOCKED']);
   // A request that names no window, or one with no guard, is refused and ends nothing.
@@ -198,6 +199,24 @@ test('a session finds the guard of the window a request came from, and refuses w
   assert.deepEqual(request(session, { url: 'http://127.0.0.1:9999/x', resourceType: 'xhr', webContents: page }), [{ cancel: true }]);
   assert.deepEqual(request(session, { url: 'http://localhost:9000/x', resourceType: 'image', webContents: { id: 22 } }), [{ cancel: true }]);
   assert.deepEqual(request(session, { url: 'https://cdn.corp.example/app.js', resourceType: 'script', webContents: { id: 22 } }), [{ cancel: false }]);
+  assert.deepEqual(request(session, { url: 'data:image/png;base64,AA', resourceType: 'image', webContents: { id: 22 } }), [{ cancel: false }]);
+  // Local aliases, IPv6 forms, credentials and non-web schemes all fail closed; the window's own
+  // origin is the only local address a subresource may reach, and never with credentials in it.
+  const credentialedLocal = ['http://user', ':', 'synthetic', '@127.0.0.1:9000/x'].join('');
+  assert.deepEqual(request(session, { url: credentialedLocal, resourceType: 'script', webContents: page }), [{ cancel: true }]);
+  for (const local of [
+    'ws://127.0.0.1:9000/socket',
+    'wss://localhost:9000/socket',
+    'http://127.0.0.2:9000/x',
+    'http://foo.localhost:9000/x',
+    'http://localhost.:9000/x',
+    'http://0.0.0.0:9000/x',
+    'http://[::]:9000/x',
+    'http://[::ffff:127.0.0.1]:9000/x',
+    'file:///etc/passwd',
+  ]) {
+    assert.deepEqual(request(session, { url: local, resourceType: 'image', webContents: { id: 22 } }), [{ cancel: true }], local);
+  }
   // A download is refused and ends the window that asked for it.
   const event = { prevented: false, preventDefault() { this.prevented = true; } };
   session.emit('will-download', event, {}, { id: 22 });
@@ -272,6 +291,36 @@ test('a stream of the session\'s state is parsed as it arrives, split wherever t
   assert.deepEqual(seen, []);
 });
 
+test('an already aborted signal ends the view stream without waiting for a read, and an oversized frame is refused', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let cancelled = false;
+  const stalled = new ReadableStream({
+    start(stream) { stream.enqueue(new TextEncoder().encode('data: {"state":"ready"}\n\n')); },
+    cancel() { cancelled = true; },
+  });
+  const seen = [];
+  const reading = (async () => {
+    for await (const view of sseViews(stalled, controller.signal)) seen.push(view);
+  })();
+  let timer = null;
+  const outcome = await Promise.race([
+    reading.then(() => 'done'),
+    new Promise((resolve) => { timer = setTimeout(() => resolve('timeout'), 500); }),
+  ]);
+  clearTimeout(timer);
+  assert.equal(outcome, 'done');
+  assert.deepEqual(seen, []);
+  assert.equal(cancelled, true);
+
+  const huge = new ReadableStream({
+    start(stream) { stream.enqueue(new TextEncoder().encode(`data: ${'x'.repeat(1024 * 1024 + 1)}`)); },
+  });
+  await assert.rejects(async () => {
+    for await (const _view of sseViews(huge)) { /* no frame is expected */ }
+  }, /SSE_FRAME_TOO_LARGE/u);
+});
+
 test('the stream is read where the sign-in was made, opened again after it ends, and closed for good by stop', async () => {
   const calls = [];
   const streams = [];
@@ -303,6 +352,116 @@ test('the stream is read where the sign-in was made, opened again after it ends,
   assert.equal(calls.length, 2);
 });
 
+test('a reply whose body cannot be cancelled still retries, and a rejected view callback is contained', async () => {
+  let calls = 0;
+  let resume = null;
+  const watch = subscribeIamEvents({ fetch: () => {
+    calls += 1;
+    return Promise.resolve({ ok: false, body: { cancel: () => Promise.reject(new Error('body is gone')) } });
+  } }, 'http://127.0.0.1:43210', {
+    onView: () => {},
+    setTimer: (fn) => { resume = fn; return { unref() {} }; },
+    clearTimer: () => {},
+  });
+  await tick();
+  assert.equal(calls, 1);
+  assert.equal(typeof resume, 'function');
+  resume();
+  await tick();
+  assert.equal(calls, 2);
+  watch.stop();
+  await tick();
+
+  const body = new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('data: {"state":"ready"}\n\n')); },
+  });
+  const rejected = subscribeIamEvents({ fetch: () => Promise.resolve(new Response(body, { status: 200 })) }, 'http://127.0.0.1:43210', {
+    onView: () => Promise.reject(new Error('view failed')),
+    setTimer: () => ({ unref() {} }),
+    clearTimer: () => {},
+  });
+  await tick();
+  rejected.stop();
+  await tick();
+  assert.equal(typeof rejected.stop, 'function');
+});
+
+test('a release is single-flight, isolates windows, and holds a new sign-in until its cleanup ends', async () => {
+  const fx = standIn();
+  const { kept, events } = signedInSession(fx);
+  const released = [];
+  let clearGate;
+  const waiting = new Promise((resolve) => { clearGate = resolve; });
+  kept.session.clearStorageData = function () {
+    this.storageCleared = (this.storageCleared ?? 0) + 1;
+    return waiting;
+  };
+  kept.attach({ id: 31 }, { released() { released.push('first'); throw new Error('window already gone'); }, loadOrigins: () => [] });
+  kept.attach({ id: 32 }, { released() { released.push('second'); }, loadOrigins: () => [] });
+  const first = kept.release('signed-out');
+  const concurrent = kept.release('another-reason');
+  assert.equal(concurrent, first);
+  assert.equal(kept.settled(), first);
+  await tick();
+  assert.deepEqual(released, ['first', 'second']);
+  assert.equal(kept.session.storageCleared, 1);
+  assert.deepEqual(events.filter((event) => event.type === 'released'), [{ type: 'released', reason: 'signed-out' }]);
+  // A new sign-in waits for the in-flight clear rather than racing it.
+  kept.signedIn({ iamOrigin: IAM, workspaceSession: { fetch: () => Promise.resolve(new Response(null, { status: 503 })) }, origin: 'http://127.0.0.1:43210', principal: 'employee-a' });
+  assert.equal(kept.kept, false);
+  clearGate();
+  await first;
+  await tick();
+  assert.equal(kept.kept, true);
+  assert.equal(kept.iamOrigin, IAM);
+  // A release with nothing kept is a no-op: no duplicate event or clearing.
+  const idleFx = standIn();
+  const idle = createIamSession(idleFx.electron, { onEvent: (event) => events.push(event) });
+  await idle.release('idle');
+  assert.equal(events.filter((event) => event.type === 'released').length, 1);
+  assert.equal(idle.session.storageCleared, undefined);
+});
+
+test('a sign-in locks the employee it succeeded with, and a new sign-in replaces the old stream', async () => {
+  const fx = standIn();
+  const events = [];
+  const calls = [];
+  const streams = [];
+  const workspaceSession = {
+    fetch(url, init) {
+      calls.push([String(url), init]);
+      return Promise.resolve(new Response(new ReadableStream({
+        start(controller) { streams.push({ controller, cancelled: false }); },
+        cancel() { streams.at(-1).cancelled = true; },
+      }), { status: 200 }));
+    },
+  };
+  const kept = createIamSession(fx.electron, { onEvent: (event) => events.push(event) });
+  kept.signedIn({ iamOrigin: IAM, workspaceSession, origin: 'http://127.0.0.1:43210', principal: 'employee-a' });
+  await tick();
+  assert.equal(calls.length, 1);
+  // A view that names another employee ends the session bound at sign-in, even before any earlier view.
+  const released = kept.observe({ state: 'ready', principal: 'employee-b' });
+  await tick();
+  await released;
+  assert.deepEqual(events.filter((event) => event.type === 'released').map((event) => event.reason), ['principal-changed']);
+  // Sign in again; replacing the stream's origin stops the old subscription and opens a new one.
+  kept.signedIn({ iamOrigin: IAM, workspaceSession, origin: 'http://127.0.0.1:43211', principal: 'employee-c' });
+  await tick();
+  kept.signedIn({ iamOrigin: IAM, workspaceSession, origin: 'http://127.0.0.1:43212', principal: 'employee-c' });
+  await tick();
+  assert.deepEqual(calls.map(([url]) => url), [
+    'http://127.0.0.1:43210/api/forge-iam/events',
+    'http://127.0.0.1:43211/api/forge-iam/events',
+    'http://127.0.0.1:43212/api/forge-iam/events',
+  ]);
+  assert.equal(streams[1].cancelled, true, 'the old stream is stopped when the sign-in changes origin');
+  const again = kept.observe({ state: 'ready', principal: 'employee-d' });
+  await tick();
+  await again;
+  assert.equal(events.filter((event) => event.type === 'released').length, 2);
+});
+
 test('a trusted open is judged in the order a caller can act on, before any window is made', () => {
   const on = { sessionReuse: true, trustedOpen: POLICY.trustedOpen };
   const request = { pluginId: '@heluo/forge-docs', url: AUTH_URL, reason: 'cloud docs authorization' };
@@ -315,9 +474,16 @@ test('a trusted open is judged in the order a caller can act on, before any wind
     assert.deepEqual(judgeTrustedOpen({ pluginId: 'whoever', url: 'not a url' }, policy, null), { ok: false, code: TRUSTED_OPEN.UNAVAILABLE });
   }
   const refused = (theRequest, policy = on, iamOrigin = IAM) => judgeTrustedOpen(theRequest, policy, iamOrigin);
-  for (const bad of [null, {}, { pluginId: '' }, { pluginId: 42, url: AUTH_URL }, { ...request, reason: 'x'.repeat(65) }, { ...request, reason: 7 }]) {
+  for (const bad of [null, {}, { pluginId: '' }, { pluginId: 42, url: AUTH_URL }, { ...request, reason: 'x'.repeat(65) }, { ...request, reason: 7 },
+    { ...request, pluginId: 'a'.repeat(215) }, Object.assign([], request)]) {
     assert.deepEqual(refused(bad), { ok: false, code: TRUSTED_OPEN.REQUEST_INVALID }, JSON.stringify(bad));
   }
+  for (const pluginId of ['constructor', 'toString', '__proto__']) {
+    assert.deepEqual(refused({ ...request, pluginId }), { ok: false, code: TRUSTED_OPEN.PLUGIN_UNKNOWN }, pluginId);
+  }
+  // An identity platform must be a non-empty string, not merely non-null.
+  assert.deepEqual(judgeTrustedOpen(request, on, undefined), { ok: false, code: TRUSTED_OPEN.SESSION_UNAVAILABLE });
+  assert.deepEqual(refused(request, on, ''), { ok: false, code: TRUSTED_OPEN.SESSION_UNAVAILABLE });
   assert.deepEqual(refused({ ...request, pluginId: '@heluo/forge-other' }), { ok: false, code: TRUSTED_OPEN.PLUGIN_UNKNOWN });
   assert.deepEqual(refused(request, { sessionReuse: true, trustedOpen: null }), { ok: false, code: TRUSTED_OPEN.PLUGIN_UNKNOWN }, 'a registered name in a prototype is not a registration');
   for (const bad of [undefined, 42, 'not a url', 'file:///etc/passwd', 'javascript:alert(1)', CREDENTIALED_URL, `https://docs.corp.example/${'a'.repeat(8192)}`]) {
@@ -350,6 +516,8 @@ test('an allowed trusted open shows the page in the kept session, names where it
   assert.deepEqual(page.loads, [AUTH_URL]);
   // The toolbar names the platform for the identity platform's pages and the authorization otherwise, and the origin both times.
   assert.deepEqual(modal.webContents.loads, [TOOLBAR_URL]);
+  assert.match(modal.webContents.probes[0], /label\.textContent = "企业账号授权";/u);
+  assert.doesNotMatch(modal.webContents.probes[0], /集团统一认证/u);
   assert.match(modal.webContents.probes[0], /site\.textContent = "https:\/\/docs\.corp\.example";/u);
   assert.match(modal.webContents.probes[0], /cancel\.textContent = "取消授权";/u);
   assert.doesNotMatch(modal.webContents.probes[0], /state-opaque|challenge-opaque/u, 'the toolbar is not told the address');
@@ -387,6 +555,31 @@ test('an allowed trusted open shows the page in the kept session, names where it
   assert.match(written, /"type":"trusted-open","pluginId":"@heluo\/forge-docs","at":"2026-12-15T08:00:00.000Z","origin":"https:\/\/docs\.corp\.example","result":"opened"/u);
   for (const secret of ['openapi', 'client_id', 'state-opaque', 'challenge-opaque', 'one-time-opaque', '53682']) {
     assert.equal(written.includes(secret), false, `the audit carries ${secret}`);
+  }
+});
+
+test('a trusted open refuses a dead owner and cleans up when the toolbar chain throws', async () => {
+  const fx = standIn();
+  const { kept } = signedInSession(fx);
+  const deadOwner = createTrustedOpen(fx.electron, {
+    getPolicy: () => POLICY,
+    getKeptSession: () => kept,
+    owner: () => ({ isDestroyed: () => true, getBounds: () => ({}) }),
+    displayName: () => '集团统一认证',
+  });
+  const request = { pluginId: '@heluo/forge-docs', url: AUTH_URL };
+  assert.deepEqual(await deadOwner.open(request), { opened: false, code: TRUSTED_OPEN.WINDOW_FAILED });
+  assert.equal(fx.windows.length, 0);
+
+  const { service } = trustedOpen(fx, kept, { displayName: '集团统一认证' });
+  const show = fx.electron.BrowserWindow.prototype.show;
+  fx.electron.BrowserWindow.prototype.show = () => { throw new Error('show failed'); };
+  try {
+    assert.deepEqual(await service.open(request), { opened: false, code: TRUSTED_OPEN.WINDOW_FAILED });
+    assert.equal(fx.windows.at(-1).destroyed, true);
+    assert.equal(service.size, 0);
+  } finally {
+    fx.electron.BrowserWindow.prototype.show = show;
   }
 });
 
@@ -435,7 +628,8 @@ test('a window in the kept session is refused by the session itself: unknown con
   assert.deepEqual(request(session, { url: AUTH_URL, resourceType: 'mainFrame', webContents: { id: page.id } }), [{ cancel: false }]);
   assert.deepEqual(request(session, { url: `${IAM}/login`, resourceType: 'mainFrame', webContentsId: page.id }), [{ cancel: false }]);
   assert.deepEqual(request(session, { url: `${CALLBACK}?code=x`, resourceType: 'mainFrame', webContentsId: page.id }), [{ cancel: false }]);
-  // A POST to the callback is not the protocol's navigation.
+  // A partner or identity page may submit a form to itself; the callback stays GET-only.
+  assert.deepEqual(request(session, { url: `${DOCS}/oauth2/consent`, method: 'POST', resourceType: 'mainFrame', webContentsId: page.id }), [{ cancel: false }]);
   assert.deepEqual(request(session, { url: CALLBACK, method: 'POST', resourceType: 'mainFrame', webContentsId: page.id }), [{ cancel: true }]);
   assert.equal(modal.destroyed, true);
   // The same window, opened again, is refused for a frame from contents that are not it, a subresource

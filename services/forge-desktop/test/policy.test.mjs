@@ -120,6 +120,11 @@ test('a trusted open window loads only its registered origins and its own regist
   assert.equal(isTrustedNavigation('https://docs.corp.example/', { origins: [], callbacks: [] }), null);
   assert.equal(isTrustedNavigation('https://docs.corp.example/'), null);
   assert.equal(isTrustedNavigation('https://docs.corp.example/', null), null);
+  // A callback listed on an origin that is registered too is still recognised as the callback.
+  const sameOrigin = { origins: ['http://127.0.0.1:53682'], callbacks: ['http://127.0.0.1:53682/callback'] };
+  assert.equal(isTrustedNavigation('http://127.0.0.1:53682/callback?code=x', sameOrigin), 'callback');
+  assert.equal(isTrustedNavigation('http://127.0.0.1:53682/other', sameOrigin), 'origin');
+  assert.equal(isTrustedNavigation('http://127.0.0.1:53682/callback#frag', sameOrigin), 'origin');
 });
 
 // In the line form a multi-line value cannot be told apart from what follows it. A line that is

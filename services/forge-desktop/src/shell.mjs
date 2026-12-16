@@ -144,10 +144,11 @@ export function startShell(electron, options) {
       });
       return trustedOpen;
     });
-    trustedOpenLoading = loading.catch(() => {
+    trustedOpenLoading = loading.catch((error) => {
       trustedOpenLoading = null;
+      throw error;
     });
-    return loading;
+    return trustedOpenLoading;
   }
   // Until the shell is assembled every ask is refused as unavailable; after that it is the trusted open's to judge.
   options.iamChannel?.serve((request) => loadTrustedOpen().then((service) => service.open(request)));

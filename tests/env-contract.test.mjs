@@ -788,17 +788,16 @@ test('the trusted open lists are judged by the shell\'s reader, item by item, be
   const item = itemOf(origins);
   const registrations = [
     [item, { [origins]: 'https://docs.corp.example' }],
-    [item, { [origins]: 'docs=https://docs.corp.example=https://other.corp.example' }],
     [item, { [origins]: 'Docs=https://docs.corp.example' }],
     [itemOf(callbacks), { [callbacks]: '@heluo/forge-docs' }],
+    [perPlugin, { [origins]: 'docs=https://docs.corp.example=https://other.corp.example' }],
     [perPlugin, { [origins]: '@heluo/forge-docs=https://*.corp.example' }],
     [perPlugin, { [origins]: '@heluo/forge-docs=https://docs.corp.example/path' }],
     [perPlugin, { [origins]: '@heluo/forge-docs=https://docs.corp.example, @heluo/forge-docs=https://docs.corp.example' }],
     [perPlugin, { [origins]: '@heluo/forge-docs=https://docs.corp.example', [callbacks]: 'forge-partner=http://127.0.0.1:53682/callback' }],
     [perPlugin, { [callbacks]: '@heluo/forge-docs=https://127.0.0.1:53682/callback' }],
     [perPlugin, { [callbacks]: '@heluo/forge-docs=http://localhost:53682/callback' }],
-    // One equals sign separates the plugin from its address: a query is not part of a registered callback.
-    [itemOf(callbacks), { [callbacks]: '@heluo/forge-docs=http://127.0.0.1:53682/callback?code=x' }],
+    [perPlugin, { [callbacks]: '@heluo/forge-docs=http://127.0.0.1:53682/callback?code=x' }],
   ];
   for (const [message, record] of registrations) {
     const error = refusal({ [reuse]: 'true', ...record });
@@ -811,6 +810,26 @@ test('the trusted open lists are judged by the shell\'s reader, item by item, be
   assert.equal(refusal({ [origins]: '@heluo/forge-docs=https://docs.corp.example' })?.message, `${origins} and ${callbacks} need ${reuse}=true`);
   assert.equal(refusal({ [callbacks]: '@heluo/forge-docs=http://127.0.0.1:53682/callback' })?.message, `${origins} and ${callbacks} need ${reuse}=true`);
   assert.equal(refusal({ [reuse]: 'yes' })?.message, `${reuse} must be true or false`);
+  assert.equal(refusal({ [reuse]: true })?.message, `${reuse} must be true or false`);
+  assert.equal(refusal({ [reuse]: 1 })?.message, `${reuse} must be true or false`);
+  // The switch value is trimmed before the literal check; blank remains unset.
+  assert.deepEqual(desktopTrustedOpenOf({ [reuse]: ' true ' }), { sessionReuse: true });
+  assert.deepEqual(desktopTrustedOpenOf({ [reuse]: '   ' }), null);
+  // A plugin name that is an inherited object property is an ordinary key, not a crash.
+  const named = desktopTrustedOpenOf({ [reuse]: 'true', [origins]: 'constructor=https://docs.corp.example' });
+  assert.deepEqual(named, { sessionReuse: true, trustedOpenOrigins: { ['constructor']: ['https://docs.corp.example'] } });
+  // The first equals sign separates the plugin from the address; an equals sign in a callback path is legal.
+  const callbackWithEquals = 'http://127.0.0.1:53682/cb=1';
+  assert.deepEqual(desktopTrustedOpenOf({
+    [reuse]: 'true',
+    [origins]: '@heluo/forge-docs=https://docs.corp.example',
+    [callbacks]: `@heluo/forge-docs=${callbackWithEquals}`,
+  }), {
+    sessionReuse: true,
+    trustedOpenOrigins: { '@heluo/forge-docs': ['https://docs.corp.example'] },
+    trustedOpenCallbacks: { '@heluo/forge-docs': [callbackWithEquals] },
+  });
+  assert.equal(refusal({ [reuse]: 'true', [origins]: `${'a'.repeat(215)}=https://docs.corp.example` })?.message, item);
 });
 
 test('the update public key is written on one line and reaches the shell as the PEM it verifies with', () => {

@@ -61,12 +61,11 @@ export function isTrustedNavigation(target, policy) {
   const { origins = [], callbacks = [] } = policy ?? {};
   const url = parseWebTarget(target);
   if (url === null) return null;
-  if (origins.includes(url.origin)) return 'origin';
-  if (url.hash !== '') return null;
-  return callbacks.some((registered) => {
+  if (url.hash === '' && callbacks.some((registered) => {
     const callback = parseWebTarget(registered);
     return callback !== null && callback.origin === url.origin && callback.pathname === url.pathname;
-  }) ? 'callback' : null;
+  })) return 'callback';
+  return origins.includes(url.origin) ? 'origin' : null;
 }
 
 /** Only clipboard writes from a trusted main-frame document are eligible. */

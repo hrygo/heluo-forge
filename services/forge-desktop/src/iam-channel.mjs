@@ -21,6 +21,7 @@ const MAX_ID_LENGTH = 128;
  */
 export function createIamChannel({ onEvent = () => {} } = {}) {
   let child = null;
+  let binding = null;
   // What the shell opens a trusted page with; set by the shell once it is assembled.
   let openTrusted = null;
 
@@ -28,7 +29,7 @@ export function createIamChannel({ onEvent = () => {} } = {}) {
     if (!handle.connected) return;
     const tell = () => onEvent({ type: 'channel-error', code: 'IPC' });
     try {
-      handle.send({ channel: IAM_CHANNEL, type: 'open-trusted-result', id, ...result }, (error) => { if (error) tell(); });
+      handle.send({ ...result, channel: IAM_CHANNEL, type: 'open-trusted-result', id }, (error) => { if (error) tell(); });
     } catch {
       tell();
     }
@@ -55,10 +56,24 @@ export function createIamChannel({ onEvent = () => {} } = {}) {
 
     /** The child the Host runs in: a new one replaces the one before it. */
     attach(handle) {
-      if (!handle.connected) return;
+      if (!handle.connected || child === handle) return;
+      if (binding !== null) {
+        binding.handle.removeListener?.('message', binding.onMessage);
+        binding.handle.removeListener?.('disconnect', binding.onDisconnect);
+        binding = null;
+      }
       child = handle;
-      handle.once('disconnect', () => { if (child === handle) child = null; });
-      handle.on('message', (message) => { if (child === handle) void receive(message, handle); });
+      const onMessage = (message) => { if (child === handle) void receive(message, handle); };
+      const onDisconnect = () => {
+        if (child !== handle) return;
+        child = null;
+        handle.removeListener?.('message', onMessage);
+        handle.removeListener?.('disconnect', onDisconnect);
+        if (binding?.handle === handle) binding = null;
+      };
+      binding = { handle, onMessage, onDisconnect };
+      handle.once('disconnect', onDisconnect);
+      handle.on('message', onMessage);
     },
   };
 }

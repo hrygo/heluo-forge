@@ -10,6 +10,7 @@ const TITLE = '企业账号登录';
 const DEFAULT_DISPLAY_NAME = '统一身份认证平台';
 const HOST_TIMEOUT_MS = 30_000;
 const CANCEL_TIMEOUT_MS = 5_000;
+const PRINCIPAL_TIMEOUT_MS = 2_000;
 const API_PREFIX = '/api/forge-iam';
 const REASONS = {
   timeout: '企业账号登录已超时，请重试。',
@@ -124,6 +125,31 @@ async function cancelHost({ session, origin }) {
   }
 }
 
+async function readSignedInPrincipal(session, origin, timeoutMs) {
+  try {
+    const response = await session.fetch(new URL(`${API_PREFIX}/session`, origin).href, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) {
+      try {
+        await response.body?.cancel?.();
+      } catch {
+        // The body of a failed reply is not read.
+      }
+      return null;
+    }
+    const subject = (await response.json())?.principal?.subject;
+    return typeof subject === 'string' && subject !== '' ? subject : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The enterprise sign-in of the shell. `onEvent` is told what came of an
  * attempt and little of where it went: `{ type: 'open' }` when the window is
@@ -173,6 +199,8 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
     let shown = false;
     let toolbarReady = Promise.resolve();
     let detachTheme = null;
+    let signedInPrincipal = null;
+    let successSettled = false;
     const platformName = typeof displayName === 'string' && displayName.trim() !== '' ? displayName.trim() : DEFAULT_DISPLAY_NAME;
     const workspaceSession = workspace.session;
 
@@ -229,7 +257,9 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       // The window's guard goes first: nothing of what is still in flight may load.
       lease?.detach();
       if (outcome === 'success' && target && keptSession !== null) {
-        keptSession.signedIn({ iamOrigin: target.authorization.origin, workspaceSession, origin });
+        keptSession.signedIn({
+          iamOrigin: target.authorization.origin, workspaceSession, origin, principal: signedInPrincipal,
+        });
       }
       onEvent(keptSession === null ? { type: 'finish', reason: outcome } : { type: 'finish', reason: outcome, kept: true, iamPages });
       notice = message;
@@ -267,6 +297,17 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       if (allowNavigation(event.url, event.isMainFrame === true)) return;
       event.preventDefault();
       finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'NAVIGATION_BLOCKED' });
+    }
+
+    async function succeedAfterCallback() {
+      if (successSettled || reason !== undefined) return;
+      successSettled = true;
+      if (keptSession !== null && signedInPrincipal === null) {
+        const subject = await readSignedInPrincipal(workspaceSession, origin, PRINCIPAL_TIMEOUT_MS);
+        if (reason !== undefined) return;
+        if (subject !== null) signedInPrincipal = subject;
+      }
+      finish('success');
     }
 
     function createModal() {
@@ -359,7 +400,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         if (loaded?.origin === target?.authorization.origin) iamPages += 1;
         if (!target || !loaded || !callbackMatches(loaded, target)) return;
         if (status === 200) {
-          finish('success');
+          void succeedAfterCallback();
         } else if (status >= 400) {
           // The Host page can contain instructions for recovering, such as
           // correcting the device clock. Keep it visible until dismissal.
@@ -397,6 +438,11 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
 
     async function run() {
       try {
+        if (keptSession !== null) {
+          const pending = keptSession.settled?.();
+          if (pending) await pending;
+        }
+        if (reason !== undefined) return;
         createModal();
         if (unconfirmedCancellation) {
           // Host reuses a still-pending authorization. Confirm cancellation
@@ -438,6 +484,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
           return;
         }
         if (result?.view?.loginPresentation === 'desktop' && result.view.state === 'ready' && result.authorizationUrl === null) {
+          signedInPrincipal = typeof result.view.principal === 'string' && result.view.principal !== '' ? result.view.principal : null;
           finish('success');
           return;
         }
@@ -508,6 +555,11 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         lease?.detach();
         // A kept session is left as it is; the attempt's own is dropped with its browsing data.
         if (own !== null) await own.release();
+        else if (keptSession !== null && reason !== 'success' && !keptSession.kept) {
+          // This process never established a kept session: drop what an attempted
+          // sign-in left in the partition, since no stream was watching it.
+          await keptSession.discard();
+        }
         active = null;
         const message = unconfirmedCancellation ? REASONS.cancelUnconfirmed : notice;
         if (message && !owner.isDestroyed()) {

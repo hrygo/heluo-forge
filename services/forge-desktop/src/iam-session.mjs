@@ -19,7 +19,6 @@
 import { randomUUID } from 'node:crypto';
 
 import { sessionEndOf, subscribeIamEvents } from './iam-events.mjs';
-import { isLoopbackLiteral, parseWebTarget, permissionAllowed } from './navigation.mjs';
 
 /** The kept partition: in memory, the same one for the life of the process. */
 export const IAM_SESSION_PARTITION = 'forge-iam-session';
@@ -33,6 +32,94 @@ export function requesterIdOf(details) {
   return details?.webContents?.id ?? details?.webContentsId ?? null;
 }
 
+const SUBRESOURCE_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:', 'data:', 'blob:']);
+
+/** Split an IPv6 literal (without brackets) into its eight 16-bit groups, or null when it is not one. */
+function ipv6Hextets(text) {
+  let input = text;
+  try {
+    const lastColon = input.lastIndexOf(':');
+    const last = input.slice(lastColon + 1);
+    if (last.includes('.')) {
+      const bytes = last.split('.').map(Number);
+      if (bytes.length !== 4 || bytes.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return null;
+      input = `${input.slice(0, lastColon)}:${((bytes[0] << 8) | bytes[1]).toString(16)}:${((bytes[2] << 8) | bytes[3]).toString(16)}`;
+    }
+    const halves = input.split('::');
+    if (halves.length > 2) return null;
+    const parse = (part) => {
+      if (part === '') return [];
+      const groups = part.split(':');
+      const values = [];
+      for (const group of groups) {
+        if (!/^[0-9a-f]{1,4}$/u.test(group)) return null;
+        values.push(parseInt(group, 16));
+      }
+      return values;
+    };
+    const head = parse(halves[0]);
+    const tail = halves.length === 2 ? parse(halves[1]) : [];
+    if (head === null || tail === null) return null;
+    if (halves.length === 1) return head.length === 8 ? head : null;
+    const missing = 8 - head.length - tail.length;
+    if (missing < 1) return null;
+    return [...head, ...Array(missing).fill(0), ...tail];
+  } catch {
+    return null;
+  }
+}
+
+/** Whether an IPv6 literal (without brackets) names this host, unspecified, or a loopback IPv4-mapped address. */
+function isLocalIpv6(text) {
+  const groups = ipv6Hextets(text);
+  if (groups === null) return false;
+  if (groups.every((part) => part === 0)) return true;
+  if (groups.slice(0, 7).every((part) => part === 0) && groups[7] === 1) return true;
+  if (groups.slice(0, 5).every((part) => part === 0) && groups[5] === 0xffff) {
+    const ipv4 = [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff];
+    return ipv4[0] === 127 || ipv4.every((part) => part === 0);
+  }
+  if (groups.slice(0, 6).every((part) => part === 0)) {
+    const ipv4 = [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff];
+    return ipv4[0] === 127 || ipv4.every((part) => part === 0);
+  }
+  return false;
+}
+
+/** Whether a URL hostname names a local/loopback address, including aliases and IPv6 forms. */
+function isLocalHostname(hostname) {
+  const host = hostname.toLowerCase().replace(/\.$/u, '');
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (host.startsWith('[') && host.endsWith(']')) return isLocalIpv6(host.slice(1, -1));
+  const parts = host.split('.');
+  if (parts.length === 4 && parts.every((part) => /^\d{1,3}$/u.test(part) && Number(part) <= 255)) {
+    const first = Number(parts[0]);
+    return first === 127 || first === 0;
+  }
+  return false;
+}
+
+/**
+ * Whether a subresource request must be cancelled by the kept session's guard:
+ * a target that cannot be parsed, carries credentials, uses a scheme outside the
+ * explicit list, or reaches a local address that the window's own pages are not
+ * served from. Everything uncertain is refused.
+ */
+function subresourceBlocked(url, loadOrigins) {
+  let target;
+  try {
+    target = new URL(String(url));
+  } catch {
+    return true;
+  }
+  if (!SUBRESOURCE_PROTOCOLS.has(target.protocol)) return true;
+  if (target.username !== '' || target.password !== '') return true;
+  if (target.protocol === 'data:' || target.protocol === 'blob:') return false;
+  if (!isLocalHostname(target.hostname)) return false;
+  const origins = typeof loadOrigins === 'function' ? loadOrigins() : [];
+  return !(Array.isArray(origins) && origins.includes(target.origin));
+}
+
 /**
  * The guards of a session: permissions stay denied, a download is refused and
  * ends the window that asked, a frame request goes out only when the window's
@@ -41,8 +128,8 @@ export function requesterIdOf(details) {
  * web contents a request belongs to, or undefined. Returns what removes them.
  */
 export function guardIamSession(session, guardOf) {
-  session.setPermissionRequestHandler((_contents, permission, callback) => callback(permissionAllowed(permission)));
-  session.setPermissionCheckHandler(() => permissionAllowed());
+  session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  session.setPermissionCheckHandler(() => false);
   session.setDevicePermissionHandler(() => false);
   const denyDownload = (event, _item, contents) => {
     event.preventDefault();
@@ -58,11 +145,9 @@ export function guardIamSession(session, guardOf) {
       if (!allowed) guard?.blocked('REQUEST_BLOCKED');
       return;
     }
-    const webUrl = parseWebTarget(url);
     // The IdP may serve its own media or CDN assets. Keep its renderer from
     // using a subresource or background request to reach local services.
-    const local = webUrl && (isLoopbackLiteral(webUrl) || webUrl.hostname === 'localhost');
-    reply({ cancel: Boolean(local && !guard?.loadOrigins().includes(webUrl.origin)) });
+    reply({ cancel: subresourceBlocked(url, () => guard?.loadOrigins()) });
   });
   return () => {
     session.webRequest.onBeforeRequest(null);
@@ -119,10 +204,52 @@ export function createIamSession(electron, { onEvent = () => {} } = {}) {
   let iamOrigin = null;
   // The employee the Host reported for the session that is kept, once it has.
   let principal = null;
+  // The release under way, if any: one flight shared by concurrent callers and
+  // waited on before a new sign-in or window reuses the partition.
+  let releaseFlight = null;
+  let pendingSignIn = null;
 
   async function clear() {
     await session.closeAllConnections().catch(() => {});
     await Promise.allSettled([session.clearStorageData(), session.clearCache()]);
+  }
+
+  function stopWatch(entry) {
+    if (entry === null) return undefined;
+    try {
+      const reading = entry.stop();
+      if (reading && typeof reading.catch === 'function') void reading.catch(() => {});
+      return reading;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function startWatch(workspaceSession, origin) {
+    const entry = { workspaceSession, origin, stop: null };
+    const subscription = subscribeIamEvents(workspaceSession, origin, {
+      onView: (view) => {
+        if (watch === entry) kept.observe(view);
+      },
+      onError: (code) => {
+        if (watch === entry) onEvent({ type: 'stream-error', code });
+      },
+    });
+    entry.stop = subscription.stop;
+    return entry;
+  }
+
+  function applySignedIn({ iamOrigin: platform, workspaceSession, origin, principal: signedInPrincipal = null }) {
+    iamOrigin = platform;
+    principal = typeof signedInPrincipal === 'string' && signedInPrincipal !== '' ? signedInPrincipal : null;
+    // The stream is read from where the sign-in was made; a Host that starts again is read again.
+    if (watch !== null && watch.workspaceSession === workspaceSession && watch.origin === origin) return;
+    if (watch !== null) {
+      const previous = watch;
+      watch = null;
+      stopWatch(previous);
+    }
+    watch = startWatch(workspaceSession, origin);
   }
 
   const kept = {
@@ -138,16 +265,18 @@ export function createIamSession(electron, { onEvent = () => {} } = {}) {
       };
     },
 
-    /** The shell signed in: keep the identity platform it used, and read the Host's word on the session. */
-    signedIn({ iamOrigin: platform, workspaceSession, origin }) {
-      iamOrigin = platform;
-      // The stream is read from where the sign-in was made; a Host that starts again is read again.
-      if (watch === null) {
-        watch = subscribeIamEvents(workspaceSession, origin, {
-          onView: (view) => kept.observe(view),
-          onError: (code) => onEvent({ type: 'stream-error', code }),
+    /** The shell signed in: keep the identity platform and employee it used, and read the Host's word on the session. */
+    signedIn(params) {
+      if (releaseFlight !== null) {
+        pendingSignIn = params;
+        void releaseFlight.then(() => {
+          if (pendingSignIn !== params) return;
+          pendingSignIn = null;
+          applySignedIn(params);
         });
+        return;
       }
+      applySignedIn(params);
     },
 
     /** One view of the Host's stream: the kept session ends when the view says the employee's did. */
@@ -159,18 +288,58 @@ export function createIamSession(electron, { onEvent = () => {} } = {}) {
       return undefined;
     },
 
+    /** The release cleanup under way, or null when the session is not being released. */
+    settled() {
+      return releaseFlight;
+    },
+
+    /** Clear the partition when no sign-in has been kept in it (an attempt that ended before succeeding). */
+    async discard() {
+      if (releaseFlight !== null) await releaseFlight;
+      if (iamOrigin !== null) return;
+      await clear();
+    },
+
     /** Drop the kept session and end every window shown in it. Nothing is kept again until the next sign-in. */
-    async release(reason = 'released') {
+    release(reason = 'released') {
+      if (releaseFlight !== null) return releaseFlight;
+      if (iamOrigin === null && principal === null && watch === null && guards.size === 0) return Promise.resolve();
       const shown = [...guards.values()];
       guards.clear();
       iamOrigin = null;
       principal = null;
-      const reading = watch?.stop();
+      const reading = stopWatch(watch);
       watch = null;
-      onEvent({ type: 'released', reason });
-      for (const guard of shown) guard.released();
-      await clear();
-      await reading;
+      const flight = (async () => {
+        try {
+          onEvent({ type: 'released', reason });
+        } catch {
+          // An event sink failure must not skip ending windows or clearing the partition.
+        }
+        for (const guard of shown) {
+          try {
+            guard.released();
+          } catch {
+            // One window's failure must not skip the other windows or the cleanup below.
+          }
+        }
+        try {
+          await clear();
+        } catch {
+          // The partition is dropped as far as the Electron session allows.
+        }
+        if (reading !== undefined) {
+          try {
+            await reading;
+          } catch {
+            // A stopped stream that rejects does not keep the session.
+          }
+        }
+      })().finally(() => {
+        if (releaseFlight === flight) releaseFlight = null;
+      });
+      releaseFlight = flight;
+      return flight;
     },
 
     /** The identity platform a trusted window may go to, or null when no session is kept. */

@@ -30,16 +30,24 @@ const POLICY = {
 function host() {
   const iam = iamFetchFixture();
   const streams = [];
+  let sessionPrincipal = null;
   const fetch = (url, init) => {
-    const events = String(url).endsWith('/api/forge-iam/events');
+    const target = String(url);
+    if (target.endsWith('/api/forge-iam/session')) {
+      iam.requests.push({ url: target, init });
+      return Promise.resolve(Response.json(sessionPrincipal === null
+        ? { signedIn: false }
+        : { signedIn: true, principal: { issuer: 'https://iam.corp.example', subject: sessionPrincipal } }));
+    }
+    const events = target.endsWith('/api/forge-iam/events');
     if (!events) return iam.fetch(url, init);
-    iam.requests.push({ url: String(url), init });
+    iam.requests.push({ url: target, init });
     return Promise.resolve(new Response(new ReadableStream({
       start(controller) { streams.push(controller); },
     }), { status: 200 }));
   };
   const push = (view) => streams.at(-1)?.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(view)}\n\n`));
-  return { ...iam, fetch, push, get streams() { return streams; } };
+  return { ...iam, fetch, push, setPrincipal: (subject) => { sessionPrincipal = subject; }, get streams() { return streams; } };
 }
 
 /** The Host's end of the channel: what it sent, and a way to ask for a trusted open. */
@@ -129,6 +137,25 @@ test('with the switch the sign-in is kept: one partition for the process, left a
   t.after(() => runtime.streams.forEach((stream) => { try { stream.close(); } catch { /* the shell cancelled it when it dropped the session */ } }));
 });
 
+test('an attempt that ends before a kept session exists drops what it left in the partition', async (t) => {
+  const runtime = host();
+  const fx = world(t, { electron: { iamFetch: runtime.fetch }, desktopIam: POLICY });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin), true);
+  await tick();
+  const modal = fx.windows[1];
+  const session = modal.page.webContents.session;
+  assert.equal(session.partition, IAM_SESSION_PARTITION);
+  assert.equal(session.storageCleared, undefined);
+  modal.page.webContents.emit('render-process-gone', {}, { reason: 'killed', exitCode: 1 });
+  await tick();
+  assert.equal(modal.destroyed, true);
+  assert.equal(session.storageCleared, true);
+  assert.equal(session.connectionsClosed, true);
+  assert.equal(runtime.requests.some(({ url }) => url.endsWith('/api/forge-iam/events')), false);
+  assert.deepEqual(fx.entries.filter(([level, event]) => event === 'iam.session'), []);
+});
+
 test('the Host\'s base opens a plugin\'s authorization page in the kept session over its channel, and the Host\'s sign-out ends what was kept', async (t) => {
   const runtime = host();
   const channel = createIamChannel();
@@ -199,6 +226,19 @@ test('the Host naming another employee, or a changed client authentication, ends
       t.after(() => runtime.streams.forEach((stream) => { try { stream.close(); } catch { /* the shell cancelled it when it dropped the session */ } }));
     });
   }
+  await t.test('the sign-in employee is bound before the first stream view', async (t) => {
+    const runtime = host();
+    runtime.setPrincipal('employee-a');
+    const fx = world(t, { electron: { iamFetch: runtime.fetch }, desktopIam: POLICY });
+    const kept = await signIn(fx);
+    assert.equal(runtime.requests.some(({ url }) => url.endsWith('/api/forge-iam/session')), true);
+    runtime.push({ state: 'ready', principal: 'employee-b' });
+    await until(() => kept.storageCleared === true, 'the session to be dropped on a principal change from the first view');
+    assert.deepEqual(fx.entries.filter(([level, event]) => event === 'iam.session').map(([, , fields]) => fields), [
+      { event: 'released', reason: 'principal-changed' },
+    ]);
+    t.after(() => runtime.streams.forEach((stream) => { try { stream.close(); } catch { /* the shell cancelled it when it dropped the session */ } }));
+  });
 });
 
 test('a channel that is not the sign-in session\'s, or an ask that cannot be answered, is left alone', async (t) => {
@@ -222,4 +262,30 @@ test('a channel that is not the sign-in session\'s, or an ask that cannot be ans
   assert.deepEqual(base.sent, [], 'the handle that was replaced is not the Host any more');
   base.handle.emit('disconnect');
   await tick();
+});
+
+test('attaching the same handle twice handles each message once and replacing it detaches the old one', async () => {
+  const channel = createIamChannel();
+  const sent = [];
+  const makeHandle = () => Object.assign(new EventEmitter(), {
+    connected: true,
+    send(message, callback) {
+      sent.push(message);
+      callback?.(null);
+    },
+  });
+  const first = makeHandle();
+  channel.attach(first);
+  channel.attach(first);
+  first.emit('message', { channel: IAM_CHANNEL, type: 'open-trusted', id: '1', pluginId: '@heluo/forge-docs', url: AUTH_URL });
+  await tick();
+  assert.deepEqual(sent.filter((message) => message.id === '1').length, 1);
+  const second = makeHandle();
+  channel.attach(second);
+  first.emit('message', { channel: IAM_CHANNEL, type: 'open-trusted', id: '2', pluginId: '@heluo/forge-docs', url: AUTH_URL });
+  await tick();
+  assert.deepEqual(sent.filter((message) => message.id === '2'), []);
+  second.emit('message', { channel: IAM_CHANNEL, type: 'open-trusted', id: '3', pluginId: '@heluo/forge-docs', url: AUTH_URL });
+  await tick();
+  assert.equal(sent.filter((message) => message.id === '3').length, 1);
 });
