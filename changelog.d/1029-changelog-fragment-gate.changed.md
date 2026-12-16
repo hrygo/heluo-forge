@@ -1,1 +1,0 @@
-- 强制所有非发版 PR 通过 changelog.d/ 提交变更碎片，支持 no-changelog 受控豁免与 dependabot 自动豁免；支持从分支自动推断碎片 id 与 slug、本地零参数 check-pr 预检、防重命名绕过及发版预检零碎片残留校验（#1029）。
