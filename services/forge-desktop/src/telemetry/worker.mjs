@@ -33,7 +33,7 @@ function append(rows, shell = false) {
       event_id: event_id ?? randomUUID(), network_zone: network,
       ...(user_id == null ? {} : { user_id }),
     };
-    if (validEvent(event, { pendingZone: shell })) events.push(event);
+    if (validEvent(event, { pendingZone: shell, queued: true })) events.push(event);
   }
   if (events.length && queue.push(events) >= 50) request();
 }

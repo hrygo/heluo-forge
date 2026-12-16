@@ -1,4 +1,4 @@
-import { validEvent } from './schema.mjs';
+import { employeeLabels, validEvent } from './schema.mjs';
 
 export function bulkBody(events) {
   return events.map(event => {
@@ -28,23 +28,39 @@ export function classifyBatch(events, items) {
   return result;
 }
 
-export function createSender({ nodes, zone, credentials, currentUser, fetchImpl = fetch }) {
+export function createSender({ nodes, zone, credentials, currentUser, readProfile, warn, fetchImpl = fetch }) {
   let cursor = 0;
-  async function post(events, node, auth, stillCurrent, signal) {
+  async function post(events, node, auth, stillCurrent, signal, labels) {
     if (signal.aborted || !stillCurrent()) return retry();
+    const documents = labels ? events.map(event => event.user_id ? { ...event, ...labels } : event) : events;
     const response = await fetchImpl(node + '/_bulk', {
       method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
-      headers: { authorization: auth, 'content-type': 'application/x-ndjson' }, body: bulkBody(events),
+      headers: { authorization: auth, 'content-type': 'application/x-ndjson' }, body: bulkBody(documents),
     });
-    if (response.ok) return classifyBatch(events, (await response.json()).items);
+    if (response.ok) {
+      const { items } = await response.json();
+      const result = classifyBatch(events, items);
+      if (!labels || !result.dropped.length || result.pause) return result;
+      // Older monthly indices may still have the original strict mapping. Retry only those
+      // rejected documents, once, with the same IDs and without the optional fields.
+      const legacy = events.filter((event, i) => event.user_id
+        && result.dropped.includes(event.event_id) && items[i].create.error?.type === 'strict_dynamic_mapping_exception');
+      if (!legacy.length) return result;
+      warn?.('ES_PROFILE_UNMAPPED');
+      const next = await post(legacy, node, auth, stillCurrent, signal);
+      return {
+        ...next, retry: result.retry || next.retry, accepted: result.accepted.concat(next.accepted),
+        dropped: result.dropped.filter(id => !legacy.some(e => e.event_id === id)).concat(next.dropped),
+      };
+    }
     await response.body?.cancel();
     if (response.status === 401 || response.status === 403) return pause();
     if (response.status === 413) {
       if (events.length === 1) return { accepted: [], dropped: [events[0].event_id], retry: false };
       const mid = Math.floor(events.length / 2);
-      const left = await post(events.slice(0, mid), node, auth, stillCurrent, signal);
+      const left = await post(events.slice(0, mid), node, auth, stillCurrent, signal, labels);
       if (left.retry) return left;
-      const right = await post(events.slice(mid), node, auth, stillCurrent, signal);
+      const right = await post(events.slice(mid), node, auth, stillCurrent, signal, labels);
       return { ...right, accepted: left.accepted.concat(right.accepted), dropped: left.dropped.concat(right.dropped) };
     }
     return { ...retry(), rotate: response.status >= 500 };
@@ -52,7 +68,7 @@ export function createSender({ nodes, zone, credentials, currentUser, fetchImpl 
 
   return async function send(events, signal) {
     if (!Array.isArray(events) || !events.length || events.length > 50
-      || !events.every(event => validEvent(event) && event.network_zone === zone)) return retry();
+      || !events.every(event => validEvent(event, { queued: true }) && event.network_zone === zone)) return retry();
     const owner = currentUser();
     if (events.some(e => e.user_id && e.user_id !== owner)) return retry();
     const stillCurrent = () => currentUser() === owner;
@@ -63,7 +79,13 @@ export function createSender({ nodes, zone, credentials, currentUser, fetchImpl 
       const node = nodes[cursor];
       // Failover on the next scheduled retry keeps the timeout bounded independent of node count.
       try {
-        const result = await post(events, node, auth, stillCurrent, signal);
+        // Resolve only for the same live owner after async credential reads. Never mutate the queue or enrich app events.
+        if (signal.aborted || !stillCurrent()) return retry();
+        let labels;
+        if (owner && readProfile && events.some(event => event.user_id)) {
+          try { labels = employeeLabels(readProfile()); } catch { /* optional IAM profile unavailable */ }
+        }
+        const result = await post(events, node, auth, stillCurrent, signal, labels);
         if (result.rotate || !result.retry) cursor = (cursor + 1) % nodes.length;
         return result;
       } catch {

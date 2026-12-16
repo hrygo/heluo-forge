@@ -201,11 +201,11 @@
         },
         "userInfoEndpoint": {
           "type": "string",
-          "description": "UserInfo 端点，可选；Discovery 未返回或显式端点模式下需要工号与姓名时填写"
+          "description": "UserInfo 端点，可选。需要员工资料且 Discovery 未返回端点或采用显式端点模式时填写"
         },
         "profileFields": {
           "type": "string",
-          "description": "UserInfo 字段映射，格式为 键=claim 逗号分隔，键只允许 workNo 与 name 且不得重复，如 workNo=work_no,name=pinyin；未配置时不请求 UserInfo"
+          "description": "UserInfo 字段映射。键可选 workNo、name、email、oaAccount、department、departmentPath，不得重复。多个映射用英文逗号分隔，如 workNo=employeeNumber,name=displayName,department=orgName,departmentPath=orgPath。未配置时不请求 UserInfo"
         },
         "callbackAddress": {
           "type": "string",

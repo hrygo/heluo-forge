@@ -1,6 +1,7 @@
 // One protocol for producer, queue and sender. The desktop archive carries this exact file.
 const one = (...values) => value => values.includes(value);
 const version = value => typeof value === 'string' && /^\d+\.\d+\.\d+(?:-(?:rc|alpha|beta|corp|dev|pre)(?:[.-]?\d+)*(?:\.corp\.\d+)?)?$/u.test(value);
+const desktopVersion = value => version(value) || (typeof value === 'string' && /^\d+\.\d+\.\d+-test\.\d+$/u.test(value));
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(value);
 const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 2147483647;
 const duration = value => Number.isSafeInteger(value) && value >= 0;
@@ -24,7 +25,7 @@ const fields = {
   app: {
     action: one('install', 'launch', 'upgrade', 'crash'), outcome,
     os_version: value => typeof value === 'string' && /^\d+(\.\d+){0,3}$/u.test(value),
-    memory_bucket: one('lt8', '8-16', '16-32', '32-64', '64+'), previous_version: version,
+    memory_bucket: one('lt8', '8-16', '16-32', '32-64', '64+'), previous_version: desktopVersion,
     electron_version: version, duration_ms: duration, error_code: error,
   },
   conversation: {
@@ -57,10 +58,37 @@ const required = {
   inventory: ['snapshot_id', 'asset_type'], usage: ['feature_type', 'feature_id', 'action', 'count'],
 };
 
+// Only the verified IAM projection may contribute these fields to the ES document.
+const label = value => typeof value === 'string' && value.length <= 128 && value === value.trim()
+  && /\p{L}/u.test(value) && /^[\p{L}\p{M}\p{N} .·'’&()（）【】、，,_\-–—]+$/u.test(value);
+const employeeFields = {
+  user_name: label, department: label, parent_department: label,
+  work_no: value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/u.test(value),
+};
+export function employeeLabels(profile) {
+  const labels = {};
+  const selected = { user_name: profile?.name, department: profile?.department, work_no: profile?.workNo };
+  for (const [field, raw] of Object.entries(selected)) {
+    if (typeof raw !== 'string') continue;
+    const value = raw.trim();
+    if (employeeFields[field](value)) labels[field] = value;
+  }
+  // IAM paths run from the root to the employee's department. Never send the path
+  // or guess a parent when the last component disagrees with the current department.
+  const path = profile?.departmentPath;
+  if (labels.department && typeof path === 'string' && path.length <= 512) {
+    const parts = path.trim().replace(/^\/|\/$/gu, '').split('/').map(part => part.trim());
+    if (parts.every(Boolean) && parts.at(-1) === labels.department && label(parts.at(-2))) {
+      labels.parent_department = parts.at(-2);
+    }
+  }
+  return Object.keys(labels).length ? labels : undefined;
+}
+
 function valid(object, spec, keys) {
   return record(object) && keys.every(key => Object.hasOwn(object, key))
     && Object.entries(object).every(([key, value]) => Object.hasOwn(spec, key)
-      && (typeof value !== 'string' || Buffer.byteLength(value) <= 64) && spec[key](value));
+      && (typeof value !== 'string' || spec[key] === label || Buffer.byteLength(value) <= 64) && spec[key](value));
 }
 
 export function validData(type, data) {
@@ -74,15 +102,20 @@ export function validData(type, data) {
 
 const envelope = {
   schema_version: one(1), event_id: uuid, event_type: one(...Object.keys(fields)), timestamp: utc,
-  install_id: uuid, user_id: user, network_zone: zone, app_version: version, dsh_version: version,
+  install_id: uuid, user_id: user, network_zone: zone, app_version: desktopVersion, dsh_version: version,
   platform: one('darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'), data: record,
 };
 const requiredFields = Object.keys(envelope).filter(key => key !== 'user_id');
 const unboundShell = { ...envelope, network_zone: value => value === null };
-export function validEvent(event, { pendingZone = false } = {}) {
-  const pending = pendingZone && event?.event_type === 'app' && event.network_zone === null && !event.user_id;
-  return valid(event, pending ? unboundShell : envelope, requiredFields)
-    && (event.event_type === 'app' || user(event.user_id)) && validData(event.event_type, event.data);
+const documentFields = { ...envelope, ...employeeFields };
+export function validEvent(event, { pendingZone = false, queued = false } = {}) {
+  const app = event?.event_type === 'app';
+  const pending = pendingZone && app && event.network_zone === null;
+  const spec = pending ? unboundShell : (app || queued) ? envelope : documentFields;
+  return valid(event, spec, requiredFields)
+    && (app ? !Object.hasOwn(event, 'user_id') : user(event.user_id))
+    && (!Object.hasOwn(event, 'parent_department') || Object.hasOwn(event, 'department'))
+    && validData(event.event_type, event.data);
 }
 
 // The same fields drive the ES 7 index template. No dynamic asset names or arbitrary keys.
@@ -92,5 +125,5 @@ const mapping = spec => Object.fromEntries(Object.entries(spec).map(([key, check
 }]));
 export const mappings = {
   dynamic: 'strict',
-  properties: { ...mapping(envelope), data: { type: 'object', dynamic: 'strict', properties: mapping(Object.assign({}, ...Object.values(fields))) } },
+  properties: { ...mapping(documentFields), data: { type: 'object', dynamic: 'strict', properties: mapping(Object.assign({}, ...Object.values(fields))) } },
 };
