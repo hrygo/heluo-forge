@@ -215,7 +215,7 @@ export function noticeConfigOf(record = {}, { listed = false, secrets = [] } = {
 }
 ```
 
-调用处与 `xiaoyuanConfigOf` 相邻，形如 `noticeConfigOf(record, { listed: lists('notice'), secrets })`。`buildConfigKey` 来自 `scripts/lib/release-config.mjs`，把键在 `build` 段里的路径写成 `deploy/build.json: build.desktopExtensions`，随包列表的报错都用它。最后在 `composeEnterpriseConfig` 的 `config` 里加上 `notice` 一段。
+调用处与 `xiaoyuanConfigOf` 相邻，形如 `noticeConfigOf(record, { listed: lists('@heluo/forge-plugin-notice'), secrets })`（`lists` 比对完整包名）。`buildConfigKey` 来自 `scripts/lib/release-config.mjs`，把键在 `build` 段里的路径写成 `deploy/build.json: build.desktopExtensions`，随包列表的报错都用它。最后在 `composeEnterpriseConfig` 的 `config` 里加上 `notice` 一段。
 
 键只有一个名字：出包脚本收到的键记录、管理员写的文档与本地演练的文件用的都是文档里的路径，所以这段的报错不用转换，管理员与开发者看到的就是 `deploy/build.json: build.desktopExtensions lists forge-plugin-notice, so its two keys are required; not set: plugin.notice.apiBaseUrl`。没列出 `notice` 时，文档里留着它的键不报错，只是不交付，步骤摘要按路径列出。本地演练在开发机上跑同一个脚本，用 `--config <文件>` 读每行 `路径=取值` 的文件，或以 `--config-json <文件>`、`--config-from-env` 读一份文档，报错相同，见[配置规范 §5.3](../../../../docs/engineering/env-and-private-config-conventions.md#53-本机配置文件)。
 

@@ -48,9 +48,10 @@ name: release-bundle
 #     registry).
 #   Which extensions the package carries, and in which networks, is the one
 #   input that is not a value: `deploy/build.json` of the tagged checkout states
-#   it (`build.desktopExtensions`, with `engineering` adding the engineering
-#   suite and `xiaoyuan`, `skills-manager`, `experts`, `devops-workbench` and
-#   `egm` their plugins, and `build.extensionZones` limiting a role to
+#   it (`build.desktopExtensions`, with `forge-engineering-bundle` adding the
+#   engineering suite and `forge-plugin-xiaoyuan`, `forge-plugin-skills-manager`,
+#   `forge-plugin-experts`, `forge-plugin-devops-workbench` and `forge-plugin-egm`
+#   their plugins, and `build.extensionZones` limiting a plugin directory to
 #   networks). It changes with the code, under review; the document gives the
 #   values an extension needs, and a value whose extension is not listed is
 #   left out of the package.

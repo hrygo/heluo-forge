@@ -279,7 +279,7 @@ function validateCompanionSources({ withEngineering, companionsFrom, companionsN
     }
   }
   if (withEngineering === false && (companionsFrom !== undefined || companionsNpmRegistry !== undefined)) {
-    fail('BAD_ARGUMENT', '--companions-from and --companions-npm-registry require the engineering suite (the extension list of the configuration must name engineering)');
+    fail('BAD_ARGUMENT', '--companions-from and --companions-npm-registry require the engineering suite (deploy/build.json: build.desktopExtensions must list forge-engineering-bundle)');
   }
 }
 
@@ -428,7 +428,7 @@ function recordOfEntries(entries) {
  * refused or not. A file that could not be read is never touched.
  *
  * @param {{config?: object, configPath?: string, configJson?: string, removeConfigJson?: boolean, env?: object,
- *   document?: Record<string, string>, buildConfig?: Record<string, string>, secrets?: Array<object>}} [source] `secrets` are the delivered
+ *   document?: Record<string, string>, buildConfig?: Record<string, string>, repoRoot?: string, secrets?: Array<object>}} [source] `secrets` are the delivered
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
  * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null,
  *   networkZones: object|null, desktopExtensions: Array<{role: string, package: string, directory: string, networkZones?: string[]}>|null,
@@ -443,8 +443,10 @@ export function readReleaseConfiguration(source = {}) {
     : parsed !== undefined ? parsed
     : env !== undefined ? recordOf({ env })
     : undefined;
-  // A caller that names no build configuration has the one of the checkout a command runs in.
-  return judgeConfiguration({ ...source, document, buildConfig: source.buildConfig ?? buildConfigOf(repo) });
+  // A caller that names no build configuration has the one of the checkout a command runs in, or
+  // of the source being built. Read after the staged document, so a bad build configuration cannot
+  // leave the document on disk.
+  return judgeConfiguration({ ...source, document, buildConfig: source.buildConfig ?? buildConfigOf(source.repoRoot ?? repo) });
 }
 
 /** The text of the document a file holds, the file removed once read when the caller staged it. */
@@ -933,7 +935,7 @@ export function buildEmployeePackage(input) {
     config, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens, secrets: handed, inputs,
   } = readReleaseConfiguration({
     config: input.config, configPath: input.configPath, configJson: input.configJson, removeConfigJson: input.removeConfigJson === true,
-    env: input.env, secrets: input.secrets, buildConfig: input.buildConfig ?? buildConfigOf(root),
+    env: input.env, secrets: input.secrets, buildConfig: input.buildConfig, repoRoot: root,
   });
   // With the other sources the caller gives the license; there is no document to defer to.
   const license = input.license ?? inputs.license;

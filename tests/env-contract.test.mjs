@@ -47,9 +47,11 @@ import {
   declarationProblems,
   deliveredSecretsOf,
   desktopExtensionZonesPath,
+  buildConfigFromJsonText,
   desktopExtensionsOf,
   desktopPresentationOf,
   desktopUpdateOf,
+  extensionDelivers,
   fieldProblems,
   networkZonesOf,
   releaseConfigFromJsonText,
@@ -58,6 +60,7 @@ import {
   releaseEntryOf,
   releasePathOf,
   releaseSectionOf,
+  scopedToExtensions,
 } from '../scripts/lib/release-config.mjs';
 import { NACOS_KEYS as DECLARED_NACOS_KEYS } from '../scripts/lib/nacos-release.mjs';
 import { GITEE_VALIDATOR_MODULES, IAM_VALIDATOR_MODULES, RELEASE_SUPPORT_FILES, parseEnvConfig } from '../scripts/lib/private-bundle.mjs';
@@ -623,11 +626,21 @@ test('the document has two parts, common and plugin, a section per namespace und
   assert.deepEqual(releaseDocumentOf({ 'plugin.gitee.host': 'git.corp.example', 'plugin.nacos.password': 'synthetic', 'plugin.iam.secrets.clientSecretFile': '/run/secrets/x' }), {});
   // The extension list moved to the repository's build configuration: a document that still
   // carries it is refused by the path, told where the list is read now, and never with a value.
-  for (const path of ['common.build.desktopExtensions', 'common.build.extensionZones.forge-plugin-xiaoyuan']) {
+  for (const [path, expectedPath] of [
+    ['common.build.desktopExtensions', 'common.build.desktopExtensions'],
+    ['common.build.extensionZones.forge-plugin-xiaoyuan', 'common.build.extensionZones'],
+  ]) {
     const error = refusalOf(withLeaf(documentOf(), path, 'engineering-7c1d'));
     assert.equal(error.code, 'CONFIG_INVALID', error.message);
-    assert.equal(error.message, `${path} cannot come from the release configuration: ${releaseEntryOf(path).reason}`);
+    assert.equal(error.message, `${expectedPath} cannot come from the release configuration: ${releaseEntryOf(path).reason}`);
     assert.doesNotMatch(error.message, /engineering-7c1d/u);
+  }
+  // The whole extensionZones group is refused, empty or with old role short names, and points to the build configuration.
+  for (const value of [{}, { xiaoyuan: 'office' }]) {
+    const error = refusalOf(withLeaf(documentOf(), 'common.build.extensionZones', value));
+    assert.equal(error.code, 'CONFIG_INVALID', error.message);
+    assert.match(error.message, /^common\.build\.extensionZones cannot come from the release configuration: .*deploy\/build\.json/u);
+    assert.doesNotMatch(error.message, /office/u);
   }
 });
 
@@ -659,7 +672,7 @@ test('a key the document cannot carry is refused by its path, and never with a v
   // The office network is `office` in the document, as it is in the plugin's own configuration:
   // the name the plugin once used for that environment is not a place in the document.
   refused(leaf('plugin.xiaoyuan.oa.apiBaseUrl', 'https://xiaoyuan-2a7e.corp.example'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.xiaoyuan\.oa \(refusing to guess where it belongs\)/u);
-  refused(leaf('common.build.extensionZones.forge-plugin-tools', 'office'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: common\.build\.extensionZones\.forge-plugin-tools/u);
+  refused(leaf('common.build.extensionZones.forge-plugin-tools', 'office'), 'CONFIG_INVALID', /common\.build\.extensionZones cannot come from the release configuration: .*deploy\/build\.json/u);
   // Declared, but read from somewhere else: the reason is the declaration's.
   refused(leaf('plugin.gitee.host', 'git-9d2b.corp.example'), 'CONFIG_INVALID', /plugin\.gitee\.host cannot come from the release configuration: .*历史组合包/u);
   refused(leaf('plugin.iam.secrets.clientSecretFile', '/run/secrets/synthetic-path-3f8a'), 'CONFIG_INVALID', /plugin\.iam\.secrets\.clientSecretFile cannot come from the release configuration/u);
@@ -814,6 +827,17 @@ test('which desktop extensions ship, and in which networks, is stated by the rep
   assert.equal(extensionZonesPath('forge-engineering-bundle') in ENTERPRISE_CONFIG.build.keys, false);
   assert.equal(extensionZonesPath('forge-plugin-devops-workbench') in ENTERPRISE_CONFIG.build.keys, false);
   assert.equal(extensionZonesPath('forge-plugin-xiaoyuan') in ENTERPRISE_CONFIG.build.keys, true);
+  // The build configuration accepts a zone key by directory or full package name; both mean the same key.
+  const configOf = (zones) => buildConfigFromJsonText(JSON.stringify({ build: { desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: zones } }));
+  assert.deepEqual(configOf({ '@heluo/forge-plugin-xiaoyuan': 'office' }), configOf({ 'forge-plugin-xiaoyuan': 'office' }));
+  assert.equal(configOf({ '@heluo/forge-plugin-xiaoyuan': 'office' })[desktopExtensionZonesPath('forge-plugin-xiaoyuan')], 'office');
+  assert.throws(() => configOf({ 'forge-plugin-xiaoyuan': 'office', '@heluo/forge-plugin-xiaoyuan': 'dev' }),
+    (error) => error.code === 'CONFIG_INVALID' && /^deploy\/build\.json: build\.extensionZones names forge-plugin-xiaoyuan twice: as forge-plugin-xiaoyuan and @heluo\/forge-plugin-xiaoyuan$/u.test(error.message));
+  assert.throws(() => configOf({ xiaoyuan: 'office' }),
+    (error) => error.code === 'CONFIG_UNKNOWN_KEY' && /plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts/u.test(error.message));
+  // Exported scoping helpers tolerate a malformed secret or an unknown path instead of throwing.
+  assert.equal(extensionDelivers([{ role: 'xiaoyuan', networkZones: ['office'] }], 'xiaoyuan', undefined), true);
+  assert.deepEqual(scopedToExtensions({ 'unknown.path': 'kept' }).record, { 'unknown.path': 'kept' });
 });
 
 test('the Xiaoyuan namespace is nine scalar keys: seven land in the unified file, the two tokens are delivered by a reference of their own', () => {
@@ -1020,6 +1044,28 @@ test('the command judges a document with the build\'s own rules and prints no va
     assert.equal(accepted.status, 0, accepted.stderr);
     assert.match(accepted.stdout, /^release configuration: \d+ of \d+ keys set, none refused\n$/u);
   }
+  // The option may follow the file, come before it or use `=`, and a value that is itself a flag is refused.
+  const badConfig = buildConfigArgs(root, { 'common.build.desktopExtensions': 'tools' })[1];
+  for (const args of [
+    ['validate', document, `--build-config=${badConfig}`],
+    ['validate', '--build-config', badConfig, document],
+  ]) {
+    const result = run(...args);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.match(result.stderr, /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists tools/u);
+  }
+  for (const args of [
+    ['validate', document, '--build-config', '--json'],
+    ['validate', document, '--unknown'],
+    ['validate', document, '--output', 'staged.json'],
+    ['validate', '--build-config', badConfig, document, 'extra'],
+    ['report', 'unexpected'],
+    ['schema', '--json'],
+  ]) {
+    const result = run(...args);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.match(result.stderr, /BAD_ARGUMENT:/u);
+  }
   const refused = (source, expected, buildConfig = NONE) => {
     write(source);
     const result = run('validate', document, ...buildConfig);
@@ -1047,14 +1093,17 @@ test('the command judges a document with the build\'s own rules and prints no va
     /CONFIG_INVALID: common\.build\.companionNpmRegistry must be an http\(s\) URL/u, list('forge-engineering-bundle'));
   // The list moved to the repository: a document that still carries it is refused by the path and told where it is read now.
   refused(withLeaf(documentOf(), 'common.build.desktopExtensions', 'engineering'), /CONFIG_INVALID: common\.build\.desktopExtensions cannot come from the release configuration: .*deploy\/build\.json/u);
-  refused(withLeaf(documentOf(), 'common.build.extensionZones.forge-plugin-experts', 'office'), /CONFIG_INVALID: common\.build\.extensionZones\.forge-plugin-experts cannot come from the release configuration: .*deploy\/build\.json/u);
+  refused(withLeaf(documentOf(), 'common.build.extensionZones.forge-plugin-experts', 'office'), /CONFIG_INVALID: common\.build\.extensionZones cannot come from the release configuration: .*deploy\/build\.json/u);
   // A bad list is refused where it is written, naming the file and the key's place in it, and nothing of the document.
   refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository/u, list('tools'));
   // A role is not a name the list takes: the file names an extension by its plugin directory.
   refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists skills-manager, which is not a desktop extension of this repository/u, list('skills-manager'));
   refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-experts is set, but build\.desktopExtensions does not list forge-plugin-experts/u, list('forge-plugin-skills-manager', { 'common.build.extensionZones.forge-plugin-experts': 'office' }));
   refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-experts is set, but build\.desktopExtensions does not list forge-plugin-experts/u, buildConfigArgs(root, { 'common.build.extensionZones.forge-plugin-experts': 'office' }));
-  refused(documentOf(), /CONFIG_UNKNOWN_KEY: unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-engineering-bundle \(refusing to guess where it belongs\)/u, raw({ desktopExtensions: 'forge-engineering-bundle', extensionZones: { 'forge-engineering-bundle': 'dev' } }));
+  refused(documentOf(), /CONFIG_UNKNOWN_KEY: unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-engineering-bundle \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts\)/u, raw({ desktopExtensions: 'forge-engineering-bundle', extensionZones: { 'forge-engineering-bundle': 'dev' } }));
+  refused(documentOf(), /CONFIG_UNKNOWN_KEY: unknown configuration key in deploy\/build\.json: build\.extensionZones\.xiaoyuan \(refusing to guess where it belongs; plugin directories that can be limited to networks: /u, raw({ desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: { xiaoyuan: 'office' } }));
+  // Both the directory and the full package name address the same extension; naming both is one key twice.
+  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.extensionZones names forge-plugin-xiaoyuan twice/u, raw({ desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: { 'forge-plugin-xiaoyuan': 'office', '@heluo/forge-plugin-xiaoyuan': 'dev' } }));
   // The file has one section, `build`, and each of its keys is a string.
   refused(documentOf(), /CONFIG_UNKNOWN_KEY: unknown configuration key in deploy\/build\.json: common is not the section build/u, rawText('{"common":{"build":{"desktopExtensions":"engineering"}}}'));
   refused(documentOf(), /CONFIG_INVALID: build\.desktopExtensions must be a string/u, raw({ desktopExtensions: ['forge-engineering-bundle'] }));
@@ -1125,6 +1174,18 @@ test('staging reads the Secret, masks each value and writes the document for the
   assert.equal(absent.status, 1);
   assert.match(absent.stderr, /CONFIG_UNREADABLE: HELUO_RELEASE_CONFIG is not set: save the release configuration document as this Secret of the release-bundle environment/u);
   assert.equal(existsSync(output), false);
+  // A flag next to --output is refused before staging, so it cannot become a file name.
+  const adjacent = spawnSync(process.execPath, [COMMAND, 'stage', '--output', '--build-config', join(root, 'custom.json')], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, [RELEASE_CONFIG_SECRET]: JSON.stringify(source) },
+  });
+  assert.equal(adjacent.status, 1);
+  assert.match(adjacent.stderr, /BAD_ARGUMENT: --output needs the path of a staged file/u);
+  assert.equal(existsSync(join(root, '--build-config')), false);
+  // The build configuration option also accepts `=`.
+  const inlineStaged = spawnSync(process.execPath, [COMMAND, 'stage', '--output', join(root, 'staged', 'inline.json'), `--build-config=${buildConfigArgs(root)[1]}`], {
+    cwd: REPO, encoding: 'utf8', env: { ...process.env, [RELEASE_CONFIG_SECRET]: JSON.stringify(source) },
+  });
+  assert.equal(inlineStaged.status, 0, inlineStaged.stderr);
   // A document the build would refuse is not staged either: one that still carries the list, and
   // one judged against a list that is not well formed.
   for (const [document, values, expected] of [

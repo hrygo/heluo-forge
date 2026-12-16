@@ -270,6 +270,8 @@
 
 **口径变化（2026-12-15）**：发布配置键只以它在文档里的路径为名，`HELUO_` 键名不再存在，本地演练的本机文件也用路径；文档的形状由入库的 JSON Schema 给出，取代类型声明。本文各节与配置清单里的 `HELUO_DESKTOP_UPDATE_URL`、`HELUO_IAM_AUTH_MODE` 等写法是当时的记录，现在是 `common.desktop.feedUrl`、`plugin.iam.authMode` 等路径。现行规则见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)与 [CORP-DSH-PLAN-046 §18](2026-12-13-release-config-single-secret.md#18-键只以文档路径为名)、[§19](2026-12-13-release-config-single-secret.md#19-文档形状改为-json-schema)。
 
+**口径变化（2026-12-16，[#1042](https://github.com/hrygo/heluo-forge/issues/1042)）**：随包列表与区域键改由仓库的构建配置文件 `deploy/build.json` 给出，不再写在发布配置文档里，并按插件在 `packages/` 下的目录名写；现行规则见[规范 §4.4](../engineering/env-and-private-config-conventions.md#44-仓库的构建配置文件)，决策见 [ADR-41](../architecture/platform-architecture.md#14-架构决策记录)。
+
 **GB 出口判据**：`release-bundle` 统一构建通过 `pnpm check` 并完成首次推 tag 远端实测（含环境审批与 Secrets 读取） + forge-brand 双端外观覆盖实测通过（含缺失回退）+ 外层派生资产经 manifest 校验 + 安全提示 / 审批 / 审计入口未被品牌化隐藏。外层图标派生失败时仅外层材料回退中性命名，不阻塞插件级品牌化。
 
 ### 4.3 P2 壳工程核心实现与 Windows x64 打包（G2）

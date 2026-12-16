@@ -144,8 +144,8 @@ flowchart LR
     secrets-delivery.json         密钥清单
     <命名空间>-<字段>.txt          每个密钥一个加密文件，权限 0600
   enterprise-plugin/              企业底座与内件
-  engineering-plugin/             研发套件（列表列出 engineering 时）
-  xiaoyuan-plugin/                小原（列表列出 xiaoyuan 时）
+  engineering-plugin/             研发套件（列表列出 forge-engineering-bundle 时）
+  xiaoyuan-plugin/                小原（列表列出 forge-plugin-xiaoyuan 时）
   <role>-plugin/                  其余列出的桌面扩展，如 skills-manager-plugin/
   installer/                      安装器与各平台启动器
   INSTALL.md
@@ -343,5 +343,5 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | 小原的 9 个键由谁在何时写进发布配置文档 | 项目负责人 | 首次制包前。`deploy/build.json` 列出小原而文档里不写，出包停止并点名缺失的键；列表不列小原，出包就不带小原插件 |
 | 小原的取值在员工包作业里随统一配置文件与清单一并写出，各桌面作业只取 Pulsar SDK 与暂存 | 项目负责人 | 已按[实施方案 §10](../plans/2026-12-10-enterprise-config-single-source.md#10-开工前须裁定的选择)的建议实施，待确认 |
 | Windows x64、macOS ARM64 和 Linux 双架构按同一扩展清单随包交付小原插件 | 项目负责人 | 2026-12-15 确认平台范围。原生依赖与目标端验证见[小原插件设计](../design/plugins/forge-xiaoyuan.md#2026-12-15-四端桌面装配验证) |
-| 环境里逐键保存的 Secret、两个 Variable（`HELUO_PUBLIC_LICENSE`、`HELUO_WITH_ENGINEERING`），以及两条旧 JSON 形态的 Secret 与仓库级的同名 Variable（`HELUO_XIAOYUAN_DEV_CONFIG`、`HELUO_XIAOYUAN_OA_CONFIG`）何时删除 | 项目负责人 | 首次用文档出包成功之后。它们不再被读取，留着也不生效。并入时把 `HELUO_WITH_ENGINEERING` 的现行取值换成扩展列表里的一项 `engineering`（列表现在在仓库的构建配置文件 `deploy/build.json`）；文档里留着 `HELUO_WITH_ENGINEERING` 这个键会被拒绝 |
+| 环境里逐键保存的 Secret、两个 Variable（`HELUO_PUBLIC_LICENSE`、`HELUO_WITH_ENGINEERING`），以及两条旧 JSON 形态的 Secret 与仓库级的同名 Variable（`HELUO_XIAOYUAN_DEV_CONFIG`、`HELUO_XIAOYUAN_OA_CONFIG`）何时删除 | 项目负责人 | 首次用文档出包成功之后。它们不再被读取，留着也不生效。并入时把 `HELUO_WITH_ENGINEERING` 的现行取值换成扩展列表里的一项 `forge-engineering-bundle`（插件在 `packages/` 下的目录名；列表在仓库的构建配置文件 `deploy/build.json`）；文档里留着 `HELUO_WITH_ENGINEERING` 这个键会被拒绝 |
 | 独立制包器与本机文件入口的退役时点（#901） | 项目负责人 | 另行裁定 |

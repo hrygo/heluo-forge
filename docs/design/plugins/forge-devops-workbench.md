@@ -245,7 +245,7 @@ flowchart TD
 3. **升级与内网配置**：公版发布产物零企业地址且零内置 Mock；支持「本机连接配置覆写 > 企业私版预置包配置 > 环境变量 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS` > 安装期判定的网络区域入口」四层内网快速切换（兼容 `ekb` / `HELUO_EKB_*` 双轨配置），企业内网打包或切换环境变量即可直接联调上线，无切换分支风险。
 4. **回退策略**：无需改动 DSH 核心，卸载包或置 `enabled: false` 即时摘除入口，不影响 `@heluo/forge-plugin-devops`、`@heluo/forge-plugin-gitee` 与 `@heluo/forge-core-iam`；卸载前自动丢弃内存中 `_tk` 缓存。
 5. **未验证清单**：基线宿主（见 [.dsh-version](../../../.dsh-version)）右栏多页签 API 实机可用性、RMP `/sso` 参数 `<SSO token>` 与 IAM 令牌同源性、三大进展板精确列表筛选外链在目标企业实例中的实机跳页行为、Windows/麒麟/UOS 实机布局。
-6. **随员工包交付**：本包登记为桌面扩展 `devops-workbench`（[登记表](../../../services/forge-desktop/enterprise-config.mjs)，[#993](https://github.com/hrygo/heluo-forge/issues/993)）。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出它，员工包作业就用统一的出包器把它构建一次，四个桌面安装包照包原样暂存，安装器写入；不列出就不随包。它不限网络，没有自己的发布配置键：随包安装的终端没有做前三层配置时，地址按第 3 条取安装期判定的区域入口。单独安装的方式不变。
+6. **随员工包交付**：本包登记为桌面扩展 `devops-workbench`（[登记表](../../../services/forge-desktop/enterprise-config.mjs)，[#993](https://github.com/hrygo/heluo-forge/issues/993)）。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-devops-workbench`（插件在 `packages/` 下的目录名）时，员工包作业就用统一的出包器把它构建一次，四个桌面安装包照包原样暂存，安装器写入；不列出就不随包。它不限网络，没有自己的发布配置键：随包安装的终端没有做前三层配置时，地址按第 3 条取安装期判定的区域入口。单独安装的方式不变。
 
 ## 12. 未决事项
 

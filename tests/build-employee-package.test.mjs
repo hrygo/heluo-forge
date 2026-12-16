@@ -178,9 +178,11 @@ test('every extension besides the enterprise base is one role of the list: the e
   assert.deepEqual(enterpriseConfigOf(standard.output).install, {});
   assert.equal(standard.configKeys.includes('desktopExtensions'), false);
   assert.deepEqual(roles(stage(standard, 'standard-staged')), ['enterprise', 'skills-manager']);
-  // Its full package name is the same extension.
+  // Its full package name is the same extension, in the list and in a zone key.
   const named = build('named', { 'common.build.desktopExtensions': '@heluo/forge-plugin-skills-manager' });
   assert.deepEqual(named.packages.map(({ role }) => role), ['enterprise', 'skills-manager']);
+  const namedZoned = build('named-zoned', { 'common.build.desktopExtensions': '@heluo/forge-plugin-experts', [expertsZones]: 'office', ...rules });
+  assert.deepEqual(stage(namedZoned, 'named-zoned-staged').manifest.packages.find(({ role }) => role === 'experts')?.networkZones, ['office']);
   const toggled = build('toggled', { 'common.build.desktopExtensions': 'forge-plugin-experts, forge-plugin-skills-manager' });
   assert.deepEqual(enterpriseConfigOf(toggled.output).install, {});
   const toggledInspection = stage(toggled, 'toggled-staged');
@@ -236,9 +238,13 @@ test('every extension besides the enterprise base is one role of the list: the e
     [{ desktopExtensions: 'forge-plugin-experts', extensionZones: { 'forge-plugin-experts': 'office' } }, 'DESKTOP_CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.forge-plugin-experts limits forge-plugin-experts to networks, but the configuration gives no network zone entries$/u],
     // The suite and the workbench run in both networks: a zone key for either is not a key at all.
     [{ desktopExtensions: 'forge-plugin-skills-manager', extensionZones: { 'forge-engineering-bundle': 'dev' } }, 'CONFIG_UNKNOWN_KEY',
-      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-engineering-bundle \(refusing to guess where it belongs\)$/u],
+      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-engineering-bundle \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts\)$/u],
     [{ desktopExtensions: 'forge-plugin-devops-workbench', extensionZones: { 'forge-plugin-devops-workbench': 'office' } }, 'CONFIG_UNKNOWN_KEY',
-      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-plugin-devops-workbench \(refusing to guess where it belongs\)$/u],
+      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-plugin-devops-workbench \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts\)$/u],
+    [{ desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: { xiaoyuan: 'office' } }, 'CONFIG_UNKNOWN_KEY',
+      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.xiaoyuan \(refusing to guess where it belongs; plugin directories that can be limited to networks: /u],
+    [{ desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: { 'forge-plugin-xiaoyuan': 'office', '@heluo/forge-plugin-xiaoyuan': 'dev' } }, 'CONFIG_INVALID',
+      /^deploy\/build\.json: build\.extensionZones names forge-plugin-xiaoyuan twice: as forge-plugin-xiaoyuan and @heluo\/forge-plugin-xiaoyuan$/u],
     // Xiaoyuan is an extension like the others: listed, the package carries it and needs its keys (the next test).
     [{ desktopExtensions: 'forge-plugin-xiaoyuan' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl/u],
     // The file has one section, `build`, and its keys are strings.
@@ -263,6 +269,8 @@ test('every extension besides the enterprise base is one role of the list: the e
   // A file of keys lists no extension: the list is not one of its keys, and writing it there is refused by name.
   const listed = writeEnvFile(t, { ...VALUES, 'common.build.desktopExtensions': 'skills-manager' });
   assert.throws(() => parseEnvConfig(readFileSync(listed, 'utf8'), { allowSecret: true }), { code: 'CONFIG_UNKNOWN_KEY', message: /unknown key "common\.build\.desktopExtensions".*stated by deploy\/build\.json/u });
+  const oldZone = writeEnvFile(t, { ...VALUES, 'common.build.extensionZones.xiaoyuan': 'office' });
+  assert.throws(() => parseEnvConfig(readFileSync(oldZone, 'utf8'), { allowSecret: true }), { code: 'CONFIG_UNKNOWN_KEY', message: /unknown key "common\.build\.extensionZones\.xiaoyuan".*stated by deploy\/build\.json/u });
   // Any other key that is not a file key keeps the plain refusal.
   assert.throws(() => parseEnvConfig('common.build.publicLicense=Apache-2.0'), { code: 'CONFIG_UNKNOWN_KEY', message: /^\.env line 1: unknown key "common\.build\.publicLicense" \(refusing to guess where it belongs\)$/u });
 });
@@ -403,6 +411,10 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
   assert.deepEqual(unlisted.packages.map(({ role }) => role), ['enterprise']);
   assert.deepEqual(unlisted.deliveredSecrets, ['iam.clientSecret']);
   assert.deepEqual(readReleaseConfiguration({ env: documentEnv(VALUES), secrets: tokens, buildConfig: {} }).secrets, []);
+  // A malformed secret item is passed through for the builder to refuse by name, not split as a path.
+  const malformed = [{ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', value: 'synthetic-malformed-secret' }];
+  const malformedJudged = readReleaseConfiguration({ env: documentEnv({ ...VALUES, ...LISTED, ...XIAOYUAN }), secrets: malformed, buildConfig: selectionOf({ ...LISTED, ...XIAOYUAN }) });
+  assert.deepEqual(malformedJudged.secrets, malformed);
 });
 
 test('Xiaoyuan limited to networks carries the connection and the token of those networks alone, and its row says where it runs', (t) => {
@@ -2265,7 +2277,7 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
   writeFileSync(join(from, companionTarballName(suite)), companionBytes());
   assert.deepEqual(build('handed-over', stated, { companionsFrom: from }, listing('forge-engineering-bundle')).result.companions.map(({ name }) => name), [TEAMFLOW]);
   expectCode(() => build('handed-without-suite', stated, { companionsFrom: from }), 'BAD_ARGUMENT',
-    /--companions-from and --companions-npm-registry require the engineering suite \(the extension list of the configuration must name engineering\)/u);
+    /--companions-from and --companions-npm-registry require the engineering suite \(deploy\/build\.json: build\.desktopExtensions must list forge-engineering-bundle\)/u);
 });
 
 test('文档与 KEY=VALUE 文件一样只在对打包者私有时才读取；坏取值按它在文档里的路径拒绝，不回显取值，也不触发构建', (t) => {
@@ -2332,6 +2344,15 @@ test('暂存文件构建读完即删：带 --remove-config-json 时读完就删�
   });
   assert.equal(existsSync(staged), false);
   assert.ok(existsSync(result.archive), 'the package is still built');
+  // A broken build configuration of the checkout does not prevent the staged document from being removed once read.
+  const broken = temp(t, 'forge-employee-document-broken-build-');
+  mkdirSync(join(broken, 'deploy'), { recursive: true });
+  writeFileSync(join(broken, 'deploy', 'build.json'), '{"build":');
+  const brokenStaged = writeDocument(t, documentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED' }));
+  assert.throws(() => buildEmployeePackage({
+    repoRoot: broken, tag: TAG, output: join(out, 'broken'), configJson: brokenStaged, removeConfigJson: true,
+  }), (error) => error.code === 'CONFIG_INVALID' && /^deploy\/build\.json is not valid JSON$/u.test(error.message));
+  assert.equal(existsSync(brokenStaged), false);
 });
 
 test('随包交付 EGM：解析上游并记录 commit/version/SHA-256，同 commit 产物字节一致，校验失败阻断构建', (t) => {

@@ -343,35 +343,89 @@ function stage(output, options) {
   });
 }
 
-/** The options `--build-config <file>` gives a command that judges a document. */
-function optionsOf(rest) {
-  const at = rest.indexOf('--build-config');
-  return at === -1 ? {} : { buildConfig: namedBuildConfig(rest[at + 1]) };
+const argumentError = (message) => Object.assign(new Error(message), { code: 'BAD_ARGUMENT' });
+
+/**
+ * Parse a command's flags, valued options and positional arguments. A valued option takes the
+ * next token — or the text after `=` — refusing a value that is itself a flag, and an option or
+ * positional argument the command does not take.
+ */
+function parseCommandArguments(command, rest) {
+  const flags = command === 'report' ? new Set(['--json'])
+    : command === 'template' ? new Set(['--required']) : new Set();
+  const valued = new Map(command === 'stage'
+    ? [['--output', 'output'], ['--build-config', 'buildConfig']]
+    : command === 'validate' ? [['--build-config', 'buildConfig']] : []);
+  const options = {};
+  const positionals = [];
+  for (let index = 0; index < rest.length; index += 1) {
+    const argument = rest[index];
+    if (flags.has(argument)) {
+      options[argument.slice(2)] = true;
+      continue;
+    }
+    const equals = argument.indexOf('=');
+    const name = equals === -1 ? argument : argument.slice(0, equals);
+    if (valued.has(name)) {
+      const key = valued.get(name);
+      let value;
+      if (equals === -1) {
+        value = rest[index + 1];
+        if (value !== undefined && !value.startsWith('-')) index += 1;
+      } else {
+        value = argument.slice(equals + 1);
+      }
+      if (value === undefined || value === '' || value.startsWith('-')) {
+        throw argumentError(name === '--build-config'
+          ? '--build-config needs the path of a build configuration file'
+          : '--output needs the path of a staged file');
+      }
+      if (Object.hasOwn(options, key)) throw argumentError(`${name} given more than once`);
+      options[key] = key === 'buildConfig' ? namedBuildConfig(value) : value;
+      continue;
+    }
+    if (argument.startsWith('-')) throw argumentError(`unknown argument ${argument}`);
+    positionals.push(argument);
+  }
+  return { options, positionals };
+}
+
+function expectPositionals(positionals, most) {
+  if (positionals.length > most) throw argumentError(`unexpected argument ${positionals[most]}`);
 }
 
 async function main(argv) {
   const [command, ...rest] = argv;
   if (command === 'report') {
-    if (rest.includes('--json')) process.stdout.write(`${JSON.stringify(contract(), null, 2)}\n`);
+    const { options, positionals } = parseCommandArguments(command, rest);
+    expectPositionals(positionals, 0);
+    if (options.json) process.stdout.write(`${JSON.stringify(contract(), null, 2)}\n`);
     else process.stdout.write(report());
     return;
   }
   if (command === 'template') {
-    process.stdout.write(template({ required: rest.includes('--required') }));
+    const { options, positionals } = parseCommandArguments(command, rest);
+    expectPositionals(positionals, 0);
+    process.stdout.write(template({ required: options.required === true }));
     return;
   }
   if (command === 'schema') {
+    const { positionals } = parseCommandArguments(command, rest);
+    expectPositionals(positionals, 0);
     process.stdout.write(schemaText());
     return;
   }
   if (command === 'validate') {
-    const { values } = await validate(rest[0], optionsOf(rest));
+    const { options, positionals } = parseCommandArguments(command, rest);
+    expectPositionals(positionals, 1);
+    const { values } = await validate(positionals[0], options);
     console.log(`release configuration: ${Object.keys(values).length} of ${RELEASE_DOCUMENT_KEYS.length} keys set, none refused`);
     return;
   }
   if (command === 'stage') {
-    const at = rest.indexOf('--output');
-    await stage(at === -1 ? undefined : rest[at + 1], optionsOf(rest));
+    const { options, positionals } = parseCommandArguments(command, rest);
+    expectPositionals(positionals, 0);
+    await stage(options.output, options);
     return;
   }
   console.error('usage: node scripts/env-contract.mjs report [--json] | template [--required] | schema | validate <file> [--build-config <file>] | stage --output <file> [--build-config <file>]');

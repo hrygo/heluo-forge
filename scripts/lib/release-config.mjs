@@ -638,17 +638,29 @@ export function releaseConfigFromJsonText(text) {
   return Object.fromEntries(RELEASE_DOCUMENT_KEYS.filter((path) => found.has(path)).map((path) => [path, found.get(path)]));
 }
 
+/** Every leaf under a group of a section's tree, in the order the tree was built. */
+const leavesOfGroup = (tree) => [
+  ...tree.leaves.values(),
+  ...[...tree.groups.values()].flatMap((group) => leavesOfGroup(group)),
+];
+
 /**
  * Read a section or one group of it: every property is a key at its path, or a group of keys.
  * `source` is where it is read from, as a refusal of an unknown key says.
  */
-function readGroup(tree, prefix, body, found, source = 'the release configuration') {
+function readGroup(tree, prefix, body, found, source = 'the release configuration', groupOfDocument = false) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw configInvalid(`${prefix} must be a JSON object`);
+  if (groupOfDocument) {
+    const leaves = leavesOfGroup(tree);
+    if (leaves.length > 0 && leaves.every(({ ci }) => ci === false)) {
+      throw configInvalid(`${prefix} cannot come from the release configuration: ${leaves[0].reason}`);
+    }
+  }
   for (const [step, value] of Object.entries(body)) {
     const path = `${prefix}.${step}`;
     const group = tree.groups.get(step);
     if (group !== undefined) {
-      readGroup(group, path, value, found, source);
+      readGroup(group, path, value, found, source, true);
       continue;
     }
     const leaf = tree.leaves.get(step);
@@ -729,6 +741,35 @@ const BUILD_SELECTION_TREE = treeOf({
     .map((leaf) => ({ ...leaf, ci: true })),
 });
 
+const ZONED_EXTENSIONS = DESKTOP_EXTENSION_REGISTRY.filter(({ zoneKey }) => zoneKey);
+const ZONED_EXTENSION_DIRECTORIES = Object.freeze(ZONED_EXTENSIONS.map(({ directory }) => directory));
+/** A zone key is written by the extension's directory under `packages/`, or by its full package name. */
+const ZONE_KEY_DIRECTORY = new Map(ZONED_EXTENSIONS.flatMap(({ directory, package: packageName }) => [
+  [directory, directory], [packageName, directory],
+]));
+
+/** Normalize the keys of `build.extensionZones` to the registered plugin directories, refusing duplicates and unknown names. */
+function normalizedExtensionZones(zones) {
+  if (zones === null || typeof zones !== 'object' || Array.isArray(zones)) return zones;
+  const written = new Map();
+  const normalized = {};
+  for (const [key, value] of Object.entries(zones)) {
+    const directory = ZONE_KEY_DIRECTORY.get(key);
+    if (directory === undefined) {
+      throw configInvalid(
+        `unknown configuration key in ${BUILD_CONFIG_PATH}: build.extensionZones.${key} (refusing to guess where it belongs; plugin directories that can be limited to networks: ${ZONED_EXTENSION_DIRECTORIES.join(', ')})`,
+        'CONFIG_UNKNOWN_KEY',
+      );
+    }
+    if (written.has(directory)) {
+      throw configInvalid(`${BUILD_CONFIG_PATH}: build.extensionZones names ${directory} twice: as ${written.get(directory)} and ${key}`);
+    }
+    written.set(directory, key);
+    normalized[directory] = value;
+  }
+  return normalized;
+}
+
 /**
  * Parse the repository's build configuration: a JSON object whose one section is `build`, with
  * the extension list and a zone key per extension that can be limited to networks, each a
@@ -755,8 +796,13 @@ export function buildConfigFromJsonText(text) {
     }
   }
   if (!Object.hasOwn(file, 'build')) return {};
+  if (file.build === null || typeof file.build !== 'object' || Array.isArray(file.build)) {
+    throw configInvalid('build must be a JSON object');
+  }
+  const build = { ...file.build };
+  if (Object.hasOwn(build, 'extensionZones')) build.extensionZones = normalizedExtensionZones(build.extensionZones);
   const found = new Map();
-  readGroup(BUILD_SELECTION_TREE, 'build', file.build, found, BUILD_CONFIG_PATH);
+  readGroup(BUILD_SELECTION_TREE, 'build', build, found, BUILD_CONFIG_PATH);
   return Object.fromEntries(DESKTOP_EXTENSION_CONFIG_PATHS.filter((path) => found.has(path)).map((path) => [path, found.get(path)]));
 }
 
@@ -801,6 +847,7 @@ export function extensionDelivers(extensions, namespace, sectionPath) {
   if (role === undefined) return true;
   const listed = extensions?.find(({ role: name }) => name === role);
   if (listed === undefined) return false;
+  if (typeof sectionPath !== 'string') return true;
   const network = sectionPath.split('.')[0];
   return listed.networkZones === undefined || !NETWORKS.includes(network) || listed.networkZones.includes(network);
 }
@@ -825,6 +872,10 @@ export function scopedToExtensions(record = {}) {
       continue;
     }
     const namespace = NAMESPACE_ORDER.find((name) => path.startsWith(`${releaseSectionPath(name)}.`));
+    if (namespace === undefined) {
+      scoped[path] = value;
+      continue;
+    }
     const sectionPath = path.slice(releaseSectionPath(namespace).length + 1);
     if (extensionDelivers(extensions, namespace, sectionPath)) scoped[path] = value;
     else leftOut.push(path);
