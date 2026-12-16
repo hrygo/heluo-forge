@@ -18,7 +18,12 @@
 
 变基后按 `main` 的锁文件安装依赖并重跑：`check-generated`（31 个生成文件与源码一致）、`tsc --noEmit`、包内全量单测 248 例（含 `main` 新增的 1 例）、`check:docs`、`check:changelog`、`check:repo`、`check:skills` 与 `check:tarballs` 通过；根目录全量单测 8180 例中 8129 例通过、49 例跳过、2 例失败，失败的是 `tests/stage-primary-runtime.test.mjs` 在本机的固定两例（Homebrew Node 的动态库布局，未改动的 `main` 干净导出同样失败）；`check:version` 在干净导出上通过。
 
-待验：`verify-host.mjs` 与 `test:compat` 要求已安装的 DSH 与 `.dsh-version` 一致，本机只有 0.2.2-rc.5 宿主，这两项在 0.3.0-rc.2 基线上没有重跑。上一节的 14 项宿主验收结果取自 0.2.2-rc.5 宿主。
+本机装好 DSH 0.3.0-rc.2 宿主后，在 rc.2 真实 CLI 上补跑了宿主检查，取的是本分支头提交「fix(skills-manager): 修复 Nacos 大资源预览、无权回退与在途刷新」的构建，工作区无未提交修改：
+
+- `verify-host.mjs`（真实 CLI 加合成 Nacos）：技能管理器与同一提交构建的中性企业底座，14 项全部通过，含「版本详情接口返回 403 时回退为恰好一次计数下载，摘要与预览一致，未重新登录，其后的列表未再向上游核对」。
+- `test:compat`：2 例全部失败，与本分支的改动无关。`compat/disabled-external-native.case.mjs` 在宿主包 `@deepseek-ai/dsh-tool-skill` 的 `lookupFor` 处报 `ctx.workingDirectory.host is not a function`，`compat/query-tools-native.case.mjs` 读取 `ctx.tools.definitions()` 时 `ctx.tools` 为 undefined；把未改动的 `main` 干净导出后对该宿主单跑，同样 2 例失败。用例的替身上下文尚未跟上 0.3.0-rc.2 的宿主接口，需在 `main` 上另行修复；修好之前，带这一步的打包或验收流程都会在 `test:compat` 处中止。
+
+同一构建装进 rc.2 调试宿主的隔离 profile 后做 HTTP 冒烟（本机 Nacos）：列表返回 2 条，二次请求命中在线缓存而强制刷新重新向上游核对，查看详情后下载次数不变（63 → 63），IAM 已登录且模型可用。页面渲染与真实对话没有在浏览器里核验。
 
 ## 2026-12-15 评审修复：大 base64 资源、无权回退、预览时限与在途刷新
 
