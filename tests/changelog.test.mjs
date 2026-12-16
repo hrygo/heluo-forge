@@ -24,7 +24,7 @@ import {
   releaseBodySha256,
   releaseNoteForTag,
 } from '../scripts/lib/changelog.mjs';
-import { inferIssueIdFromBranch, listChangedFiles } from '../scripts/changelog.mjs';
+import { inferIssueIdFromBranch, inferSlugFromBranch, listChangedFileStatuses, listChangedFiles, readGitFileAtRevision } from '../scripts/changelog.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXAMPLE_REPO = ['https:', '', 'github.com', 'corp-example', 'heluo-forge'].join('/');
@@ -327,18 +327,67 @@ test('validateFragments validates and sorts fragment entries deterministically',
   assert.equal(bad.errors.length, 2);
 });
 
-test('checkPrChangelogPolicy blocks direct CHANGELOG.md edits except on release PRs', () => {
-  assert.equal(
-    checkPrChangelogPolicy({ changedFiles: ['changelog.d/1008.fixed.md', 'src/a.mjs'] }).ok,
-    true,
-  );
-  const blocked = checkPrChangelogPolicy({
-    changedFiles: ['CHANGELOG.md', 'src/a.mjs'],
+test('checkPrChangelogPolicy enforces fragment requirement with controlled exemptions', () => {
+  const validFrag = checkPrChangelogPolicy({
+    fileChanges: [
+      { status: 'A', path: 'changelog.d/1008-probe.fixed.md' },
+      { status: 'M', path: 'src/a.mjs' },
+    ],
+  });
+  assert.equal(validFrag.ok, true);
+  assert.deepEqual(validFrag.fragments, ['changelog.d/1008-probe.fixed.md']);
+
+  const missingFrag = checkPrChangelogPolicy({
+    fileChanges: [{ status: 'M', path: 'src/a.mjs' }],
     labels: ['bug'],
     branch: 'fix/issue-1008',
+    prNumber: '1042',
   });
-  assert.equal(blocked.ok, false);
-  assert.match(blocked.error, /changelog\.d\//);
+  assert.equal(missingFrag.ok, false);
+  assert.equal(missingFrag.code, 'PR_CHANGELOG_FRAGMENT_MISSING');
+  assert.match(missingFrag.error, /--id 1042/);
+  assert.match(missingFrag.error, /no-changelog/);
+
+  const deletedFragOnly = checkPrChangelogPolicy({
+    fileChanges: [
+      { status: 'D', path: 'changelog.d/1008-probe.fixed.md' },
+      { status: 'M', path: 'changelog.d/README.md' },
+    ],
+  });
+  assert.equal(deletedFragOnly.ok, false);
+  assert.equal(deletedFragOnly.code, 'PR_CHANGELOG_FRAGMENT_MISSING');
+
+  const invalidFragName = checkPrChangelogPolicy({
+    fileChanges: [{ status: 'A', path: 'changelog.d/bad-name.md' }],
+  });
+  assert.equal(invalidFragName.ok, false);
+  assert.equal(invalidFragName.code, 'PR_CHANGELOG_FRAGMENT_INVALID');
+
+  const noChangelogExempt = checkPrChangelogPolicy({
+    fileChanges: [{ status: 'M', path: 'tests/foo.test.mjs' }],
+    labels: ['no-changelog'],
+    branch: 'test/add-unit-cases',
+  });
+  assert.equal(noChangelogExempt.ok, true);
+  assert.match(noChangelogExempt.reason, /no-changelog/);
+
+  const botExempt = checkPrChangelogPolicy({
+    fileChanges: [{ status: 'M', path: 'pnpm-lock.yaml' }],
+    author: 'dependabot[bot]',
+    branch: 'dependabot/npm_and_yarn/foo',
+  });
+  assert.equal(botExempt.ok, true);
+  assert.match(botExempt.reason, /dependabot/);
+
+  const blockedDirectEdit = checkPrChangelogPolicy({
+    changedFiles: ['CHANGELOG.md', 'src/a.mjs'],
+    labels: ['no-changelog'],
+    branch: 'fix/issue-1008',
+    author: 'dependabot[bot]',
+  });
+  assert.equal(blockedDirectEdit.ok, false);
+  assert.equal(blockedDirectEdit.code, 'PR_CHANGELOG_DIRECT_EDIT');
+  assert.match(blockedDirectEdit.error, /changelog\.d\//);
 
   assert.equal(
     checkPrChangelogPolicy({
@@ -486,6 +535,15 @@ test('CLI add/check/release/check-pr workflows enforce fragment rules end-to-end
   assert.equal(checkRes.status, 0, checkRes.stderr);
   assert.match(checkRes.stdout, /1 fragment\(s\)/);
 
+  const checkEmptyFailRes = spawnSync('node', [
+    'scripts/changelog.mjs', 'check',
+    '--file', changelogFile,
+    '--fragments-dir', fragmentsDir,
+    '--require-empty-fragments',
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(checkEmptyFailRes.status, 1);
+  assert.match(checkEmptyFailRes.stderr, /unconsumed fragment\(s\)/);
+
   const dryRunRes = spawnSync('node', [
     'scripts/changelog.mjs', 'release',
     '--tag', 'v0.2.8', '--date', '2026-12-15',
@@ -510,6 +568,14 @@ test('CLI add/check/release/check-pr workflows enforce fragment rules end-to-end
   assert.equal(fs.existsSync(fragmentPath), false);
   assert.equal(fs.existsSync(path.join(fragmentsDir, 'README.md')), true);
 
+  const checkEmptyOkRes = spawnSync('node', [
+    'scripts/changelog.mjs', 'check',
+    '--file', changelogFile,
+    '--fragments-dir', fragmentsDir,
+    '--require-empty-fragments',
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(checkEmptyOkRes.status, 0, checkEmptyOkRes.stderr);
+
   const extractRes = spawnSync('node', [
     'scripts/changelog.mjs', 'extract',
     '--tag', 'v0.2.8', '--strict', '--file', changelogFile, '--json',
@@ -518,13 +584,22 @@ test('CLI add/check/release/check-pr workflows enforce fragment rules end-to-end
   const meta = JSON.parse(extractRes.stdout);
   assert.equal(meta.version, '0.2.8');
 
-  const checkPrOk = spawnSync('node', [
+  const checkPrMissing = spawnSync('node', [
     'scripts/changelog.mjs', 'check-pr',
     '--base', 'HEAD', '--head', 'HEAD',
-    '--labels', '', '--branch', 'feat/demo',
+    '--labels', '', '--branch', 'feat/demo', '--pr-number', '1042',
   ], { cwd: REPO_ROOT, encoding: 'utf8' });
-  assert.equal(checkPrOk.status, 0, checkPrOk.stderr);
-  assert.match(checkPrOk.stdout, /pr policy ok/);
+  assert.equal(checkPrMissing.status, 1);
+  assert.match(checkPrMissing.stderr, /PR_CHANGELOG_FRAGMENT_MISSING/);
+  assert.match(checkPrMissing.stderr, /--id 1042/);
+
+  const checkPrExempt = spawnSync('node', [
+    'scripts/changelog.mjs', 'check-pr',
+    '--base', 'HEAD', '--head', 'HEAD',
+    '--labels', 'no-changelog', '--branch', 'feat/demo',
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.equal(checkPrExempt.status, 0, checkPrExempt.stderr);
+  assert.match(checkPrExempt.stdout, /exempted by no-changelog label/);
 
   const checkPrBadRef = spawnSync('node', [
     'scripts/changelog.mjs', 'check-pr',
@@ -554,11 +629,26 @@ test('CLI add/check/release/check-pr workflows enforce fragment rules end-to-end
 
   const changed = listChangedFiles(gitRepo, baseSha, headSha);
   assert.deepEqual(changed, ['CHANGELOG.md']);
-  assert.equal(checkPrChangelogPolicy({ changedFiles: changed, labels: [], branch: 'feat/test' }).ok, false);
-  assert.equal(checkPrChangelogPolicy({ changedFiles: changed, labels: ['release'], branch: 'feat/test' }).ok, true);
+  const statuses = listChangedFileStatuses(gitRepo, baseSha, headSha);
+  assert.deepEqual(statuses, [{ status: 'M', path: 'CHANGELOG.md' }]);
+  assert.equal(checkPrChangelogPolicy({ fileChanges: statuses, labels: [], branch: 'feat/test' }).ok, false);
+  assert.equal(checkPrChangelogPolicy({ fileChanges: statuses, labels: ['release'], branch: 'feat/test' }).ok, true);
+
+  // Renaming CHANGELOG.md must still be caught as touching CHANGELOG.md, and non-ASCII paths must not be quoted.
+  runGit(['mv', 'CHANGELOG.md', 'CHANGELOG-旧版.md']);
+  runGit(['commit', '--no-gpg-sign', '-m', 'rename changelog']);
+  const renameHead = runGit(['rev-parse', 'HEAD']);
+  const renameStatuses = listChangedFileStatuses(gitRepo, headSha, renameHead);
+  assert.deepEqual(renameStatuses, [
+    { status: 'D', path: 'CHANGELOG.md' },
+    { status: 'A', path: 'CHANGELOG-旧版.md' },
+  ]);
+  const renameDecision = checkPrChangelogPolicy({ fileChanges: renameStatuses, labels: ['no-changelog'], branch: 'feat/test' });
+  assert.equal(renameDecision.ok, false);
+  assert.equal(renameDecision.code, 'PR_CHANGELOG_DIRECT_EDIT');
 });
 
-test('inferIssueIdFromBranch extracts issue or PR numbers from branch names safely', () => {
+test('inferIssueIdFromBranch and inferSlugFromBranch extract issue metadata from branch names safely', () => {
   assert.equal(inferIssueIdFromBranch('feat/1009-changelog-fragments'), '1009');
   assert.equal(inferIssueIdFromBranch('fix/issue-1008-network-probe'), '1008');
   assert.equal(inferIssueIdFromBranch('fix/pr-42'), '42');
@@ -568,4 +658,12 @@ test('inferIssueIdFromBranch extracts issue or PR numbers from branch names safe
   assert.equal(inferIssueIdFromBranch('feat/changelog-fragments'), null);
   assert.equal(inferIssueIdFromBranch('release/v0.2.8'), null);
   assert.equal(inferIssueIdFromBranch('feat/2026-12-15-cleanup'), null);
+
+  assert.equal(inferSlugFromBranch('feat/1009-changelog-fragments'), 'changelog-fragments');
+  assert.equal(inferSlugFromBranch('fix/issue-1008-Network_Probe'), 'network-probe');
+  assert.equal(inferSlugFromBranch('fix/pr-42'), null);
+  assert.equal(inferSlugFromBranch('1009-direct'), 'direct');
+  assert.equal(inferSlugFromBranch('feat/2026-12-15-cleanup'), null);
+  assert.equal(readGitFileAtRevision(REPO_ROOT, 'HEAD', 'changelog.d/README.md') !== null, true);
+  assert.equal(readGitFileAtRevision(REPO_ROOT, 'HEAD', 'changelog.d/nonexistent-file.md'), null);
 });

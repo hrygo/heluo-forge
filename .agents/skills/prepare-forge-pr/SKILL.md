@@ -8,7 +8,7 @@ description: 准备或更新 Heluo Forge 同仓 PR，核对 Issue 关联、提�
 ## 提交与 PR
 
 - 核对任务分支、基线和本次差异，使提交、必需检查和验收记录对应同一变更。
-- 涉及用户或运维可见变更时，按 [changelog-entry](../changelog-entry/SKILL.md) 在 `changelog.d/` 新增变更碎片，禁止在普通 PR 中直接修改 `CHANGELOG.md`。
+- 所有非发版 PR 严禁直接修改 `CHANGELOG.md`，默认必须按 [changelog-entry](../changelog-entry/SKILL.md) 在 `changelog.d/` 新增变更碎片（纯内部改动经 `no-changelog` 标签受控豁免）；推送前可运行 `node scripts/changelog.mjs check-pr` 本地预检。
 - PR 正文按模板描述范围、实测结果和未验项。 [PR 模板](../../../.github/PULL_REQUEST_TEMPLATE.md)
 - 正文单独一行关联本仓库已有 Issue：完整解决使用 `Closes #编号`，部分完成使用 `Part of #编号`。若尚无对应 Issue 确需补建，必须先按 [创建 Issue 前审查已有 Issue 与 PR](../plan-forge-change/SKILL.md#创建-issue-前审查已有-issue-与-pr) 核查当前已有 Issue 与 PR，确认无同源 Issue 或在途 PR 后再新建。
 - 提交前核对全量验证结果，推送前对待推送提交单独验签。 [验证流程](../../../AGENTS.md#71-阶梯式验证流程)

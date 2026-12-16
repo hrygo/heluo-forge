@@ -1,6 +1,7 @@
-# GitHub Auto-Generated Release Notes configuration
-# Complementary to CHANGELOG.md (Keep a Changelog 2.0.0) when maintainers
-# use the GitHub UI "Generate release notes" button.
+# GitHub Auto-Generated Release Notes configuration (reference only).
+# Single source of truth for Draft Release bodies is CHANGELOG.md (Keep a Changelog 2.0.0),
+# bound by SHA-256 in release-bundle.yml. Do NOT click "Generate release notes" in GitHub UI
+# to overwrite a bound Draft Release body.
 changelog:
   exclude:
     labels:

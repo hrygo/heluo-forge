@@ -28,12 +28,12 @@ node scripts/changelog.mjs release --tag vX.Y.Z --summary "<面向用户的单�
 
 ## 3. 终检闭环
 
-1. 运行 `node --run check:changelog`，确认 `CHANGELOG.md` 与剩余目录状态全部通过。
+1. 运行 `node scripts/changelog.mjs check --require-empty-fragments`，确认 `CHANGELOG.md` 校验通过且 `changelog.d/` **零残留未消费碎片**（与 `release-bundle.yml` 的 `release-preflight` 门禁一致）。
 2. 运行与 [release-bundle.yml](../../../.github/workflows/release-bundle.yml) 一致的严格提取校验：
 
 ```sh
 node scripts/changelog.mjs extract --tag vX.Y.Z --strict --json
 ```
 
-3. 核对 `git status --short`：已消费的 `changelog.d/*.md` 碎片已删除，`changelog.d/README.md` 保留，`## [Unreleased]` 已清空。
-4. 按 [CHANGELOG 与 Release Notes 联动](../../../CONTRIBUTING.md#41-changelog-与-release-notes-联动) 与 [统一构建技能](../heluo-forge-release-bundle/SKILL.md) 完成后续提交与发版流程。
+3. 核对 `git status --short`：已消费的 `changelog.d/*.md` 碎片已删除，`changelog.d/README.md` 保留且未修改，`## [Unreleased]` 已清空。
+4. 按 [CHANGELOG 与 Release Notes 联动](../../../CONTRIBUTING.md#41-changelog-与-release-notes-联动) 与 [统一构建技能](../heluo-forge-release-bundle/SKILL.md) 完成后续提交、打 tag 与发版流程；最终在 GitHub Releases 页面点击 Publish 时，**禁止点击 “Generate release notes” 覆盖已绑定的 Draft 正文**。
