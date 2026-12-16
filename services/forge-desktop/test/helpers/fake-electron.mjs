@@ -111,11 +111,14 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   const opened = [];
   const ipc = {};
   let answers = [...dialogAnswers];
+  let nextPageId = 1;
 
   /** What the shell uses of a page's web contents: what it loads, what it is told, and what it asks for. */
   class Page extends EventEmitter {
     constructor({ failLoads = false, failFiles = false, bridgeType = 'object' } = {}) {
       super();
+      // Every web contents has an id, as in Electron: a session finds a window's guard by it.
+      this.id = nextPageId++;
       this.failLoads = failLoads;
       this.failFiles = failFiles;
       this.bridgeType = bridgeType;
@@ -596,7 +599,7 @@ export function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, windowStatePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer } = {}) {
+export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, windowStatePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer, iamChannel, desktopIam } = {}) {
   const fx = fakeElectron({
     ...electron,
     ...(answers === undefined ? {} : { answers }),
@@ -606,9 +609,13 @@ export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', mar
   const shellLog = log ?? recordingLog();
   // `assets` reuses a package that already exists (typically one a first run consumed).
   const pkg = assets === undefined ? employeePackage(join(root, 'assets'), { version }) : { directory: assets, consumeSecret() {} };
-  // The sign-in toolbar's name travels in the packaged enterprise configuration file.
-  if (iamDisplayName !== undefined) {
-    const content = `${JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { desktop: { presentation: { iamDisplayName } } } })}\n`;
+  // The sign-in toolbar's name and the sign-in session's policy travel in the packaged enterprise configuration file.
+  const desktop = {
+    ...(iamDisplayName === undefined ? {} : { presentation: { iamDisplayName } }),
+    ...(desktopIam === undefined ? {} : { iam: desktopIam }),
+  };
+  if (Object.keys(desktop).length > 0) {
+    const content = `${JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { desktop } })}\n`;
     writeFileSync(join(pkg.directory, 'enterprise-config.json'), content);
     appendFileSync(join(pkg.directory, 'SHA256SUMS'), `${sha256Of(content)}  enterprise-config.json\n`);
   }
@@ -691,6 +698,7 @@ export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', mar
     ...(rendererForcedCrashWaitMs === undefined ? {} : { rendererForcedCrashWaitMs }),
     ...(setTimer === undefined ? {} : { setTimer }),
     ...(clearTimer === undefined ? {} : { clearTimer }),
+    ...(iamChannel === undefined ? {} : { iamChannel }),
   });
   return { ...fx, root, pkg, processes, installs, exec, shell, entries: shellLog.entries };
 }

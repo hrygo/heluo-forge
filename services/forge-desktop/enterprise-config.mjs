@@ -234,7 +234,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   desktop: {
     owner: '@heluo/forge-desktop',
     under: 'common',
-    description: '桌面壳的设置：更新源，以及登录页与工具栏上身份平台的名称',
+    description: '桌面壳的设置：更新源、登录页与工具栏上身份平台的名称，以及壳内企业登录会话的保留与受信打开登记',
     keys: {
       feedUrl: {
         sensitivity: 'private', kind: 'url', required: false,
@@ -255,6 +255,18 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       iamDisplayName: {
         sensitivity: 'private', kind: 'text', required: false,
         description: '登录页与工具栏上身份平台的名称，最长 40 个字符；不设则用内置名称',
+      },
+      'iam.sessionReuse': {
+        sensitivity: 'private', kind: 'boolean', required: false,
+        description: '是否让壳内企业登录的浏览会话在进程内保留，供插件经底座的 openTrusted 在自己的授权页复用统一登录，不再输入账号密码；只写 true 或 false，缺省关闭。会话不落盘，进程退出即失效，壳不设本地过期；登出、切换账号或客户端认证变化时清空。关闭时受信打开入口一律拒绝，插件按没有这个能力处理',
+      },
+      'iam.trustedOpenOrigins': {
+        sensitivity: 'private', kind: 'list', required: false,
+        description: '可在保留的登录会话中打开授权页的插件及其伙伴站点，逗号分隔，每项以第一个等号分隔插件包名与 origin，如 @heluo/forge-docs=https://docs.corp.example；插件包名最长 214 字符，一个插件可写多项。只认精确 origin（协议、主机、可选端口，不带路径、查询串与片段），不做通配与子域匹配。只在 common.desktop.iam.sessionReuse 为 true 时接受；身份平台的 origin 不在这里登记，由壳取自己登录时的观测值',
+      },
+      'iam.trustedOpenCallbacks': {
+        sensitivity: 'private', kind: 'list', required: false,
+        description: '这些插件自己的授权回调地址，逗号分隔，每项以第一个等号分隔插件包名与地址，为 插件包名=http://127.0.0.1:端口/路径 或 http://[::1]:端口/路径：回环字面量、固定端口与非根路径（路径段可含等号），不带查询串与片段；授权完成后受信窗口回到这个地址即自动关闭。插件须在 common.desktop.iam.trustedOpenOrigins 登记过 origin',
       },
     },
   },

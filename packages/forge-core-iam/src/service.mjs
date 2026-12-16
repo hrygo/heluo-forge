@@ -462,6 +462,10 @@ export function createIamService(rawConfig, options = {}) {
       scope: input?.scope,
     }),
     listTokenExchangeTargets: () => tokenExchange.listTargets(),
+    /** Lends the desktop shell's kept sign-in session to a plugin's authorization page (desktop-channel.mjs); never a token. */
+    openTrusted: (input) => (typeof options.openTrusted === 'function'
+      ? options.openTrusted(input)
+      : Promise.reject(new IamError('IAM_TRUSTED_OPEN_UNAVAILABLE', safeMessage('IAM_TRUSTED_OPEN_UNAVAILABLE')))),
     listExtCredentials: () => extTokens.listProjectedStatuses(),
     saveExtCredential: (input) => extTokens.saveToken(input),
     clearExtCredential: (input) => extTokens.clearToken(input),

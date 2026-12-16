@@ -1,4 +1,5 @@
 import { appendDiagnostic, iamLoginRecord } from './diagnostic.mjs';
+import { createIamSession } from './iam-session.mjs';
 import { closeAction } from './lifecycle.mjs';
 import { silentShellLog } from './log.mjs';
 import { assertBindHost } from './loopback.mjs';
@@ -41,6 +42,7 @@ export { guidanceFor } from './shell/messages.mjs';
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
  *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, windowStatePath?: string, log?: object, telemetry?: object, appVersion?: string,
+ *   iamChannel?: {serve: Function},
  *   locateEnterpriseAssetsAsync?: Function,
  *   rendererMaxAutoReloads?: number, rendererWindowMs?: number, rendererBackoffMs?: number[],
  *   rendererUnresponsiveGraceMs?: number, rendererStatusReloadDelayMs?: number, rendererNow?: Function,
@@ -60,6 +62,24 @@ export function startShell(electron, options) {
     return typeof options.diagnosticLog === 'string' && options.diagnosticLog !== '' ? appendDiagnostic(options.diagnosticLog, text) : false;
   }
 
+  // The identity windows' last user-chosen size: a missing or unreadable record is no
+  // preference, and a write that fails is reported once and changes nothing about a window.
+  let iamWindowSize = null;
+  const loadIamWindowSize = () => (iamWindowSize ??= typeof options.iamWindowSizePath === 'string' && options.iamWindowSizePath !== ''
+    ? import('./iam-window-size.mjs').then(({ createIamWindowSizeStore }) => createIamWindowSizeStore({
+      path: options.iamWindowSizePath,
+      onError: (code) => log.warn('iam.windowSize', { code }),
+    }))
+    : Promise.resolve(null));
+
+  // The sign-in session kept for the process (`iam-session.mjs`): made when the package asks
+  // for it, the same one for every sign-in and every trusted open after that, and dropped
+  // whole when the Host says the employee's session ended.
+  let iamSession = null;
+  const keptSession = () => (context.ui.trustedOpen?.sessionReuse === true
+    ? (iamSession ??= createIamSession(electron, { onEvent: ({ type, ...detail }) => log.info('iam.session', { event: type, ...detail }) }))
+    : null);
+
   // The sign-in is loaded when it is first asked for, and shared across asks.
   let iamLogin = null;
   let iamLoginLoading = null;
@@ -71,19 +91,12 @@ export function startShell(electron, options) {
       iamLogin = createDesktopIamLogin(electron, {
         allowMockIam: options.allowMockIam,
         platform,
-        // The window's last user-chosen size: a missing or unreadable record is no
-        // preference, and a write that fails is reported once and changes nothing
-        // about the sign-in.
-        windowSize: typeof options.iamWindowSizePath === 'string' && options.iamWindowSizePath !== ''
-          ? (await import('./iam-window-size.mjs')).createIamWindowSizeStore({
-            path: options.iamWindowSizePath,
-            onError: (code) => log.warn('iam.windowSize', { code }),
-          })
-          : null,
+        windowSize: await loadIamWindowSize(),
         // How a sign-in ended is for the log; of the addresses it went through,
         // only a verified target's origin is told.
         onEvent: ({ type, ...detail }) => log.info('iam.login', { event: type, ...detail }),
         getAllowedHttpOrigin: () => context.ui.allowedHttpOrigin,
+        getKeptSession: keptSession,
         onDiagnostic: (entry) => record(iamLoginRecord({ at: now(), ...entry })),
       });
       return iamLogin;
@@ -111,6 +124,34 @@ export function startShell(electron, options) {
     signInEpoch += 1;
     return iamLogin?.cancel();
   }
+
+  // A plugin's authorization page in the kept session, opened by the Host's base over its
+  // channel (`iam-channel.mjs`): loaded when it is first asked for, and shared across asks.
+  let trustedOpen = null;
+  let trustedOpenLoading = null;
+  function loadTrustedOpen() {
+    if (trustedOpenLoading !== null) return trustedOpenLoading;
+    const loading = Promise.all([import('./trusted-open.mjs'), loadIamWindowSize()]).then(([{ createTrustedOpen }, windowSize]) => {
+      trustedOpen = createTrustedOpen(electron, {
+        getPolicy: () => context.ui.trustedOpen,
+        getKeptSession: keptSession,
+        owner: () => context.ui.window,
+        displayName: () => context.ui.iamDisplayName ?? undefined,
+        onEvent: ({ type, ...detail }) => log.info('iam.trusted-open', { event: type, ...detail }),
+        platform,
+        windowSize,
+        now,
+      });
+      return trustedOpen;
+    });
+    trustedOpenLoading = loading.catch((error) => {
+      trustedOpenLoading = null;
+      throw error;
+    });
+    return trustedOpenLoading;
+  }
+  // Until the shell is assembled every ask is refused as unavailable; after that it is the trusted open's to judge.
+  options.iamChannel?.serve((request) => loadTrustedOpen().then((service) => service.open(request)));
 
   // The shell's state, one group per controller: a controller writes only its own group and asks the owner for any other change.
   const context = createShellContext({

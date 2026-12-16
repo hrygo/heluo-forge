@@ -57,12 +57,13 @@ export function createUpdateController({ electron, options, context, log, now, r
     if (context.update.updaterReady === null) {
       context.update.updaterReady = Promise.resolve().then(async () => {
         const needsUpdater = context.update.updater === null && typeof options.resolveUpdater === 'function';
-        if (context.ui.iamDisplayName === null || context.ui.allowedHttpOrigin === null || needsUpdater) {
+        if (context.ui.iamDisplayName === null || context.ui.allowedHttpOrigin === null || context.ui.trustedOpen === null || needsUpdater) {
           try {
             const assets = await verifiedAssets.verify();
-            const { iamDisplayName, allowedHttpOrigin } = verifiedAssets.settings(assets);
+            const { iamDisplayName, allowedHttpOrigin, trustedOpen } = verifiedAssets.settings(assets);
             bridge.setIamDisplayName(iamDisplayName);
             bridge.allowHttpOrigin(allowedHttpOrigin);
+            bridge.setTrustedOpenPolicy(trustedOpen);
             if (needsUpdater) context.update.updater = await options.resolveUpdater(assets.directory);
           } catch {
             // Optional package settings do not block an already-initialized workspace.

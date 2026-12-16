@@ -78,7 +78,7 @@
 | 条款 | 状态 | 依据 |
 |---|---|---|
 | §3 命名与分类 | 已实现 | 小原的键是 9 个标量键，一个键对应一个标量 |
-| §4 声明与发布配置文档 | 已实现 | 全部 65 个键登记在统一声明里（60 个声明键，5 个带旧形态标记的 Nacos 键），加载时自检；文档可携带其中 50 个，分布在两部分的 6 个段里；扩展列表与三个区域键从仓库的构建配置文件读取，文档写了即拒绝并指向该文件，有用例。文档的解析、渲染、骨架、逐类拒绝与按路径报错有离线用例；插件的段去掉 `secrets` 后原样进统一配置文件，密钥只写在所属分组的 `secrets` 里、引用名由路径推出，有用例与变异记录；键只以路径为名，文档、本机文件与读取方认同一路径，有用例；JSON Schema 与声明一致，有用例 |
+| §4 声明与发布配置文档 | 已实现 | 全部 69 个键登记在统一声明里（64 个声明键，5 个带旧形态标记的 Nacos 键），加载时自检；文档可携带其中 54 个，分布在两部分的 6 个段里；扩展列表与三个区域键从仓库的构建配置文件读取，文档写了即拒绝并指向该文件，有用例。文档的解析、渲染、骨架、逐类拒绝与按路径报错有离线用例；插件的段去掉 `secrets` 后原样进统一配置文件，密钥只写在所属分组的 `secrets` 里、引用名由路径推出，有用例与变异记录；键只以路径为名，文档、本机文件与读取方认同一路径，有用例；JSON Schema 与声明一致，有用例 |
 | §4.4 仓库的构建配置文件 | 已实现，离线验证 | 文件的解析与逐类拒绝、按列表裁剪键记录、文档与本机文件拒收扩展列表与区域键，都有离线用例；统一构建读 tag 里这份文件的实跑待发版时完成 |
 | §5.1 GitHub 环境 | 已实现 | 无 |
 | §5.2 工作流交接 | 已实现 | 全工作流只映射 `HELUO_RELEASE_CONFIG` 一个 Secret，不读 Variable；映射它的步骤运行暂存命令，不运行构建；构建步骤带 `--config-json` 与 `--remove-config-json`；同一作业在构建之后有一步无论成败都删除暂存文件；暂存与构建步骤都不带 `--build-config`。`check:repo` 核对工作流，用例对每一项约束做过变异 |
@@ -111,13 +111,14 @@
 
 ### 2.2 键目录
 
-共 66 个发布配置键，其中 61 个是声明键、5 个带旧形态标记；51 个经发布配置文档传入，4 个（扩展列表与三个区域键）由仓库的构建配置文件 `deploy/build.json` 给出（§4.4）。表中是键在文档里的路径，省略各行的共同前缀；本地演练的文件、读取方与报错用的也是它。
+共 69 个发布配置键，其中 64 个是声明键、5 个带旧形态标记；54 个经发布配置文档传入，4 个（扩展列表与三个区域键）由仓库的构建配置文件 `deploy/build.json` 给出（§4.4）。表中是键在文档里的路径，省略各行的共同前缀；本地演练的文件、读取方与报错用的也是它。
 
 | 模块 | 路径 | 数量 | 类别 | 文档 | 落点 |
 |---|---|---|---|---|---|
 | IAM 登录 | `plugin.iam.` 加 `authMode`、`issuer`、`discoveryUrl`、`revocationEndpoint`、`clientId`、`scopes`、`callbackPort`、`callbackAddress`、`clientAuthMethod`、`clientSecretRef`、`secrets.clientSecret`、`allowInsecureHttp`、`managedModels.baseURL`、`defaultProvider` | 14 | 私有配置 13，密钥 1 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份；密钥走员工包的密钥清单 |
 | IAM 其余 | `plugin.iam.` 加 `authorizationEndpoint`、`tokenEndpoint`、`jwksUri`、`userInfoEndpoint`、`endSessionEndpoint`、`profileFields`、`redirectPath`、`postLogoutRedirectUri`、`gatewayResource`、`gatewayConsoleUrl`、`gatewayCredentialGuideUrl`、`defaultModel`、`modelStreamIdleTimeoutMs`、`modelStreamMaxRetries` | 14 | 私有配置 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份 |
 | 登录页显示名 | `common.desktop.iamDisplayName` | 1 | 私有配置 | 是 | 统一配置文件的 `config.desktop.presentation` |
+| 壳内登录会话 | `common.desktop.iam.` 加 `sessionReuse`、`trustedOpenOrigins`、`trustedOpenCallbacks` | 3 | 私有配置 | 是 | 统一配置文件的 `config.desktop.iam`；后两项是 `插件包名=地址` 的列表，构建时按插件归组并交壳的读取器判定，登记而未开 `sessionReuse` 即拒绝 |
 | IAM 密钥文件 | `plugin.iam.secrets.clientSecretFile` | 1 | 密钥 | 否 | 与 `plugin.iam.secrets.clientSecret` 相同；只能经本机文件给出，退役见 issue #901 |
 | 桌面更新 | `common.desktop.` 加 `feedUrl`、`channel`、`publicKey`、`allowInsecureHttp` | 4 | 私有配置 | 是 | 统一配置文件的 `config.desktop.update` |
 | 网络区域 | `common.networkZones.dev`、`common.networkZones.office` | 2 | 私有配置 | 是 | 统一配置文件的 `install.networkZones` |
@@ -135,7 +136,7 @@
 | `plugin` | `iam` | `@heluo/forge-core-iam` | 字段名；客户端密钥在 `secrets.clientSecret`，它的文件变体 `secrets.clientSecretFile` 不进文档 | `plugin.iam.authMode`、`plugin.iam.secrets.clientSecret`、`plugin.iam.managedModels.baseURL` |
 | `plugin` | `telemetry` | `@heluo/forge-enterprise-bundle` | 采集按网络分组，写入账号和密码共用 | `plugin.telemetry.dev.clusterNodes` |
 | `plugin` | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | `<网络>.<字段>`，另有 `botName`；每个网络的令牌在 `<网络>.secrets.pulsarToken` | `plugin.xiaoyuan.dev.apiBaseUrl`、`plugin.xiaoyuan.office.secrets.pulsarToken` |
-| `common` | `desktop` | `@heluo/forge-desktop` | 字段名 | `common.desktop.feedUrl`、`common.desktop.allowInsecureHttp`、`common.desktop.iamDisplayName` |
+| `common` | `desktop` | `@heluo/forge-desktop` | 字段名；壳内登录会话的键在 `iam` 分组下 | `common.desktop.feedUrl`、`common.desktop.allowInsecureHttp`、`common.desktop.iamDisplayName`、`common.desktop.iam.sessionReuse` |
 | `common` | `networkZones` | 没有归属，只供安装器探测 | `dev`、`office` | `common.networkZones.dev` |
 | `common` | `build` | 没有归属，统一构建自己的输入 | 各键自己的路径 | `common.build.publicLicense`、`common.build.companionNpmRegistry`；扩展列表与区域键不进文档，见 §4.4 |
 | `plugin` | `gitee`、`nacos` | `@heluo/forge-plugin-gitee`、`@heluo/forge-plugin-skills-manager` | 文档不携带 | 写入即拒绝，并说明原因 |

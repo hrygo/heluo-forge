@@ -142,8 +142,8 @@ test('桌面入口从 ASAR 固定相对路径延迟加载同源核验器', async
   assert.equal(pairedVerifier(main.replaceAll("'./init-enterprise-plugin.mjs'", 'assets.installerPath')), false);
 });
 
-/** Loaded where each is first used — a sign-in asked for, a diagnosis run, an updater at hand — and never on the way to the window. */
-export const ON_DEMAND_MODULES = ['iam-login.mjs', 'iam-window-size.mjs', 'iam-probe.mjs', 'updater.mjs', 'update-notice-state.mjs'];
+/** Loaded where each is first used — a sign-in or a trusted open asked for, a diagnosis run, an updater at hand — and never on the way to the window. */
+export const ON_DEMAND_MODULES = ['iam-login.mjs', 'auth-frame.mjs', 'trusted-open.mjs', 'iam-window-size.mjs', 'iam-probe.mjs', 'updater.mjs', 'update-notice-state.mjs'];
 
 /** The modules a source imports as it is evaluated — `import … from`, `export … from`, a bare `import '…'` — and never `import(…)`. */
 export function staticImports(source) {

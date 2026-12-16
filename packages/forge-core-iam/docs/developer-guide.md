@@ -101,6 +101,7 @@ public 使用 V1，不采用或盲删 V2；confidential 使用 V2 和完整 auth
 | `signOut()` | 返回 `{view, logoutUrl, revocation, revocationError?}`；结果可能是已清理、撤销失败或未知。 |
 | `resolveToken()` | 返回 access token 字符串或拒绝；refresh token 不通过此方法交给调用方。 |
 | `getPrincipal()` | 返回最小 `{issuer, subject}` 或 `undefined`，供 Host 使用；不是独立的服务端授权证明。 |
+| `openTrusted({pluginId, url, reason?})` | 请求桌面壳在保留的登录会话中打开插件自己的授权页；返回 `{opened: true, origin}` 或抛出固定错误码，不返回任何凭据。只在桌面壳内、壳开启会话保留且员工包为该插件登记时可用：不在桌面壳内或壳未开启会话保留时以 `IAM_TRUSTED_OPEN_UNAVAILABLE` 拒绝，未登记、地址不在登记内等情形各有固定错误码，调用方走自己的既有路径；错误码与边界见仓库设计文档 `docs/design/plugins/forge-iam.md` §5.8。 |
 | `saveGatewayCredential({key, deviceLabel?, baseURL?, expectedPrincipal?})` | 在独立受信联合存储上保存新格式值及元数据，返回 view；还要求可取得会话主体和可变更的目标 pair。 |
 | `clearGatewayCredential()` / `loadGatewayCredential({force})` | 清除同样需要独立联合能力及可变更目标；读取不自动迁移，不探测网关。 |
 | `watch(signal)` / `dispose()` | Host 内部状态观察与释放运行时资源。 |

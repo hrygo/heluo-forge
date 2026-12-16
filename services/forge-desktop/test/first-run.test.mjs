@@ -35,6 +35,7 @@ import {
   readEmbeddedDshVersion,
   readDesktopIamPolicy,
   readDesktopPresentation,
+  readTrustedOpenPolicy,
   readFirstRunMarker,
   reconcileProfileToolchain,
   SECRETS_DELIVERY_FILE,
@@ -918,6 +919,82 @@ test('readDesktopIamPolicy accepts only an explicit http origin and rejects path
   for (const text of ['{not json', JSON.stringify({ schema: 'wrong/1', config: { desktop: { iam: { allowedHttpOrigin: 'http://iam.corp.example:8080' } } } })]) {
     writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), text);
     assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null }, text);
+  }
+});
+
+test('readTrustedOpenPolicy keeps the session only on the literal true and reads both trusted open sections as one registration', (t) => {
+  const dir = temp(t);
+  const unconfigured = { sessionReuse: false, trustedOpen: null };
+  assert.deepEqual(readTrustedOpenPolicy(dir), unconfigured);
+  // The file without the section, and a section without the values: unconfigured.
+  writeDesktopSections(dir, { update: { feedUrl: 'https://update.corp.example/feed' } });
+  assert.deepEqual(readTrustedOpenPolicy(dir), unconfigured);
+  writeDesktopSections(dir, { iam: {} });
+  assert.deepEqual(readTrustedOpenPolicy(dir), unconfigured);
+  for (const bad of [undefined, 'true', 1, 'TRUE', null]) {
+    writeDesktopSections(dir, { iam: { sessionReuse: bad } });
+    assert.deepEqual(readTrustedOpenPolicy(dir), unconfigured, JSON.stringify(bad));
+  }
+
+  writeDesktopSections(dir, { iam: { sessionReuse: true } });
+  assert.deepEqual(readTrustedOpenPolicy(dir), { sessionReuse: true, trustedOpen: null });
+
+  const registered = {
+    '@heluo/forge-docs': {
+      origins: ['https://docs.corp.example', 'http://docs-intranet.corp.example:8080'],
+      callbacks: ['http://127.0.0.1:53682/callback', 'http://[::1]:53682/callback'],
+    },
+    'forge-partner': { origins: ['https://partner.corp.example'], callbacks: [] },
+  };
+  writeDesktopSections(dir, {
+    iam: {
+      sessionReuse: true,
+      trustedOpenOrigins: { '@heluo/forge-docs': registered['@heluo/forge-docs'].origins, 'forge-partner': ['https://partner.corp.example'] },
+      trustedOpenCallbacks: { '@heluo/forge-docs': registered['@heluo/forge-docs'].callbacks },
+    },
+  });
+  const policy = readTrustedOpenPolicy(dir);
+  assert.deepEqual(policy, { sessionReuse: true, trustedOpen: registered });
+  // The registration is handed out frozen: a caller cannot add an origin to it.
+  assert.ok(Object.isFrozen(policy.trustedOpen) && Object.isFrozen(policy.trustedOpen['@heluo/forge-docs'].origins));
+
+  // One wrong plugin name, address or shape leaves the whole registration unconfigured. The
+  // switch and the HTTP policy beside it are judged on their own and stay as written.
+  const withCredentials = new URL('https://docs.corp.example');
+  withCredentials.username = 'user';
+  for (const bad of [
+    { trustedOpenOrigins: 'https://docs.corp.example' },
+    { trustedOpenOrigins: [] },
+    { trustedOpenOrigins: { Docs: ['https://docs.corp.example'] } },
+    { trustedOpenOrigins: { '@docs': ['https://docs.corp.example'] } },
+    { trustedOpenOrigins: { '@heluo/forge-docs': 'https://docs.corp.example' } },
+    { trustedOpenOrigins: { '@heluo/forge-docs': [] } },
+    { trustedOpenOrigins: { '@heluo/forge-docs': [42] } },
+    { trustedOpenOrigins: { '@heluo/forge-docs': ['https://docs.corp.example/path'] } },
+    { trustedOpenOrigins: { '@heluo/forge-docs': ['https://docs.corp.example?'] } },
+    { trustedOpenOrigins: { '@heluo/forge-docs': ['https://docs.corp.example:443'] } },
+    { trustedOpenOrigins: { '@heluo/forge-docs': ['https://*.corp.example'] } },
+    { trustedOpenOrigins: { '@heluo/forge-docs': [withCredentials.href] } },
+    { trustedOpenOrigins: { '@heluo/forge-docs': ['https://docs.corp.example', 'https://docs.corp.example'] } },
+    { trustedOpenOrigins: { '@heluo/forge-docs': ['https://docs.corp.example'], 'forge-partner': ['not a url'] } },
+    { trustedOpenCallbacks: { '@heluo/forge-docs': ['http://127.0.0.1:53682/callback'] } },
+    { trustedOpenCallbacks: { '@heluo/forge-docs': ['https://127.0.0.1:53682/callback'] } },
+    { trustedOpenCallbacks: { '@heluo/forge-docs': ['http://localhost:53682/callback'] } },
+    { trustedOpenCallbacks: { '@heluo/forge-docs': ['http://127.0.0.1/callback'] } },
+    { trustedOpenCallbacks: { '@heluo/forge-docs': ['http://127.0.0.1:80/callback'] } },
+    { trustedOpenCallbacks: { '@heluo/forge-docs': ['http://127.0.0.1:53682/'] } },
+    { trustedOpenCallbacks: { '@heluo/forge-docs': ['http://127.0.0.1:53682/callback?code=x'] } },
+    { trustedOpenCallbacks: { '@heluo/forge-docs': ['http://127.0.0.1:53682/callback#x'] } },
+    { trustedOpenCallbacks: 'http://127.0.0.1:53682/callback' },
+  ]) {
+    writeDesktopSections(dir, { iam: { sessionReuse: true, allowedHttpOrigin: 'http://iam.corp.example:8080', ...bad } });
+    assert.deepEqual(readTrustedOpenPolicy(dir), { sessionReuse: true, trustedOpen: null }, JSON.stringify(bad));
+    assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: 'http://iam.corp.example:8080' }, JSON.stringify(bad));
+  }
+  // A file that is not a well-formed enterprise configuration file leaves the policy unconfigured as a whole.
+  for (const text of ['{not json', JSON.stringify({ schema: 'wrong/1', config: { desktop: { iam: { sessionReuse: true } } } })]) {
+    writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), text);
+    assert.deepEqual(readTrustedOpenPolicy(dir), unconfigured, text);
   }
 });
 

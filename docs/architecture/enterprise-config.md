@@ -77,7 +77,7 @@
 | 命名空间 | 归属 | 键数 | 说明 |
 |---|---|---|---|
 | `iam` | `@heluo/forge-core-iam` | 28 | 认证模式、端点发现、客户端凭据与模型网关 |
-| `desktop` | `@heluo/forge-desktop` | 5 | 桌面更新源的 4 个键，加登录页显示名 `common.desktop.iamDisplayName` |
+| `desktop` | `@heluo/forge-desktop` | 8 | 桌面更新源的 4 个键，登录页显示名 `common.desktop.iamDisplayName`，以及壳内登录会话的保留开关与受信打开登记（`common.desktop.iam.` 下的 3 个键） |
 | `network` | 无 | 2 | 开发测试网与办公网的 DOP 入口 |
 | `gitee` | `@heluo/forge-plugin-gitee` | 5 | 连接参数，不进发布配置文档 |
 | `telemetry` | `@heluo/forge-enterprise-bundle` | 5 | 可选，集群名与双网地址进统一配置文件，账号与密码进密钥清单 |
@@ -210,7 +210,12 @@ Nacos 的键与字段对照表由声明派生。
     "iam": { "authMode": "confidential", "clientId": "dsh-desktop" },
     "desktop": {
       "update": { "feedUrl": "https://update.corp.example/", "channel": "stable" },
-      "presentation": { "iamDisplayName": "集团统一认证" }
+      "presentation": { "iamDisplayName": "集团统一认证" },
+      "iam": {
+        "sessionReuse": true,
+        "trustedOpenOrigins": { "@heluo/forge-docs": ["https://docs.corp.example"] },
+        "trustedOpenCallbacks": { "@heluo/forge-docs": ["http://127.0.0.1:53682/callback"] }
+      }
     },
     "xiaoyuan": {
       "dev": { "apiBaseUrl": "https://bind-dev.corp.example", "brokerUrl": "pulsar://broker-dev.corp.example:6650", "pulsarNamespace": "aim/dev-ns" },

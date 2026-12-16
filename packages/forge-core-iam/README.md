@@ -59,6 +59,7 @@
 | `src/service-ext-tokens.mjs` | 扩展托管令牌存储与凭据代理状态 | 管理受控扩展的加密托管令牌（如 DevOps/Gitee）与凭据 broker |
 | `src/service-token-exchange.mjs` | 内存不透明句柄表（≤256、TTL ≤300s） | Host 内部 RFC 8693 Token Exchange：将活跃 IAM 令牌换为受众绑定下游凭据句柄，不向业务插件/浏览器暴露原始令牌 |
 | `src/session-identity.mjs` | 无 | Host 与 CLI 共用的会话身份和刷新记录绑定纯逻辑 |
+| `src/desktop-channel.mjs` | 在途的受信打开请求与各自的计时器 | 桌面壳通道 `heluo-desktop-iam/1` 在宿主侧的一端：`ctx.iam.openTrusted` 的发送前判定、请求与答复的配对、超时与断连时结束在途请求；由 `src/index.mjs` 在桌面形态下装配并注入服务，不持有凭据 |
 
 ### CLI 入口（`bin/heluo-forge.mjs`）
 

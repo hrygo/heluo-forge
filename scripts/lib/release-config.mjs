@@ -46,6 +46,7 @@ import { join } from 'node:path';
 import { CONFIG_FIELDS } from '../../packages/forge-core-iam/src/config.mjs';
 import { CONFIG_KEYS as GITEE_CONFIG_KEYS } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 import { ENTERPRISE_CONFIG, extensionDirectoryOf, extensionZonesPath } from '../../services/forge-desktop/enterprise-config.mjs';
+import { trustedOpenRegistrationOf } from '../../services/forge-desktop/src/first-run.mjs';
 
 /** An extension's zone key where it sits in the `build` section: `forge-plugin-skills-manager` gives `extensionZones.forge-plugin-skills-manager`. */
 export { extensionDirectoryOf, extensionZonesPath };
@@ -688,6 +689,72 @@ function extensionZonesOf(path, raw) {
     throw configInvalid(`${path} must list dev, office or both, at most once each`);
   }
   return NETWORKS.filter((network) => zones.includes(network));
+}
+
+const TRUSTED_OPEN_PLUGIN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
+const MAX_TRUSTED_OPEN_PLUGIN_LENGTH = 214;
+
+/**
+ * The trusted open lists as the shell reads them: `{ [plugin]: [addresses] }`. An item is
+ * `<plugin>=<address>`, a package name, the first equals sign and the address as written;
+ * whether the address is one the shell matches is judged by the shell's own reader, on the
+ * whole result.
+ */
+function trustedOpenList(record, path, example) {
+  const raw = record[path];
+  const lists = {};
+  if (typeof raw !== 'string' || raw.trim() === '') return lists;
+  for (const item of splitList(raw)) {
+    const at = item.indexOf('=');
+    const plugin = at > 0 ? item.slice(0, at) : '';
+    const address = at > 0 ? item.slice(at + 1) : '';
+    if (plugin.length > MAX_TRUSTED_OPEN_PLUGIN_LENGTH || !TRUSTED_OPEN_PLUGIN.test(plugin) || address === '') {
+      throw configInvalid(`${path} must list <plugin>=<address> items, as ${example}`);
+    }
+    if (!Object.hasOwn(lists, plugin)) lists[plugin] = [];
+    lists[plugin].push(address);
+  }
+  return lists;
+}
+
+/**
+ * Extract the policy of the desktop sign-in session: whether it is kept for the process, and
+ * which partner origins and own callbacks each plugin may open in it. The lists are judged by
+ * the shell's reader, so a package never carries a registration the shell would leave
+ * unconfigured; a plugin with a callback and no origin is refused here, as is a list beside a
+ * switch that is not on. Null when none of the three keys is set.
+ *
+ * @param {Record<string, string>} record the release keys that were set, each under its path
+ */
+export function desktopTrustedOpenOf(record = {}) {
+  const { 'iam.sessionReuse': reusePath, 'iam.trustedOpenOrigins': originsPath, 'iam.trustedOpenCallbacks': callbacksPath } = DESKTOP_PATHS;
+  const rawSwitch = record[reusePath];
+  let sessionReuse = false;
+  if (rawSwitch !== undefined && typeof rawSwitch !== 'string') {
+    throw configInvalid(`${reusePath} must be true or false`);
+  }
+  const switchValue = typeof rawSwitch === 'string' ? rawSwitch.trim() : '';
+  if (switchValue !== '') {
+    if (switchValue !== 'true' && switchValue !== 'false') throw configInvalid(`${reusePath} must be true or false`);
+    sessionReuse = switchValue === 'true';
+  }
+  const trustedOpenOrigins = trustedOpenList(record, originsPath, '@heluo/forge-docs=https://docs.corp.example');
+  const trustedOpenCallbacks = trustedOpenList(record, callbacksPath, '@heluo/forge-docs=http://127.0.0.1:53682/callback');
+  if (!sessionReuse && (Object.keys(trustedOpenOrigins).length > 0 || Object.keys(trustedOpenCallbacks).length > 0)) {
+    throw configInvalid(`${originsPath} and ${callbacksPath} need ${reusePath}=true`);
+  }
+  if (Object.keys(trustedOpenOrigins).length === 0 && Object.keys(trustedOpenCallbacks).length === 0) {
+    return sessionReuse ? { sessionReuse } : null;
+  }
+  const registration = trustedOpenRegistrationOf({ trustedOpenOrigins, trustedOpenCallbacks });
+  if (registration === null) {
+    throw configInvalid(`${originsPath} and ${callbacksPath} must list, per plugin, exact http(s) origins and loopback callbacks with a fixed port and a path, each plugin with a callback named under the origins too`);
+  }
+  return {
+    sessionReuse,
+    trustedOpenOrigins,
+    ...(Object.keys(trustedOpenCallbacks).length === 0 ? {} : { trustedOpenCallbacks }),
+  };
 }
 
 /**

@@ -8,6 +8,7 @@ import { gunzipSync } from 'node:zlib';
 import { fail } from './errors.mjs';
 import { desktopSection, ENTERPRISE_CONFIG_FILE, readEnterpriseConfig } from './enterprise-config-file.mjs';
 import { ASSETS_DIR } from './layout.mjs';
+import { isLoopbackLiteral } from './navigation.mjs';
 
 // Same names as the unified build writes (`scripts/build-employee-package.mjs`
 // and `scripts/release-delivery.mjs`). The contract test beside the repository
@@ -682,6 +683,96 @@ export function readDesktopPresentation(directory) {
   if (iamDisplayName === '' || iamDisplayName.length > DISPLAY_NAME_MAX_LENGTH) return { iamDisplayName: null };
   if (DISPLAY_NAME_CONTROL_CHARS.test(iamDisplayName)) return { iamDisplayName: null };
   return { iamDisplayName };
+}
+
+/** A package name as npm writes it: an optional scope, and neither part starting with a dot, a dash or an underscore. */
+const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+/** Enough for every plugin an employee package names, and too many for a hand-edited file to hide in. */
+const MAX_TRUSTED_OPEN_PLUGINS = 64;
+const MAX_TRUSTED_OPEN_ADDRESSES = 16;
+/**
+ * A host as a registration may name it: lower-case labels, or a bracketed IPv6 literal.
+ * The URL parser accepts more than that in a host (`https://*.corp.example` is one
+ * it keeps), and an origin with a wildcard in it is not an origin.
+ */
+const WEB_HOSTNAME = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$|^\[(?:[0-9a-f]{0,4}:)+[0-9a-f]{0,4}\]$/u;
+
+/** An http(s) origin exactly as written: no path, query, fragment or credentials. */
+function webOriginOf(value, protocols) {
+  if (typeof value !== 'string') return null;
+  try {
+    const parsed = new URL(value);
+    if (!protocols.includes(parsed.protocol) || parsed.username !== '' || parsed.password !== ''
+      || !WEB_HOSTNAME.test(parsed.hostname)
+      || parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '' || parsed.origin !== value) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A plugin's own callback as it is registered: the loopback literal, an explicit
+ * port and a path, written exactly as the address serialises. The query is left
+ * to the protocol (the one-time code and the state) and is not part of the match.
+ */
+function loopbackCallbackOf(value) {
+  if (typeof value !== 'string') return null;
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' || !isLoopbackLiteral(parsed) || parsed.port === '' || parsed.pathname === '/'
+    || parsed.search !== '' || parsed.hash !== '' || parsed.username !== '' || parsed.password !== ''
+    || parsed.href !== value) return null;
+  return parsed.href;
+}
+
+/**
+ * The trusted open registration of `config.desktop.iam`: which partner origins
+ * and which own callbacks each plugin may open in the sign-in session. Both
+ * sections are read as one registration: any plugin name, address or shape that
+ * is not right leaves the whole of it unconfigured, so a window never opens on
+ * half a policy. A plugin with callbacks but no origin is not a flow, so it is
+ * not a registration either.
+ */
+export function trustedOpenRegistrationOf(raw) {
+  const { trustedOpenOrigins, trustedOpenCallbacks } = raw ?? {};
+  if (trustedOpenOrigins === undefined && trustedOpenCallbacks === undefined) return null;
+  const registration = Object.create(null);
+  const read = (section, field) => {
+    if (section === undefined) return true;
+    if (!isPlainObject(section) || Object.keys(section).length > MAX_TRUSTED_OPEN_PLUGINS) return false;
+    for (const [pluginId, list] of Object.entries(section)) {
+      if (!PACKAGE_NAME.test(pluginId) || !Array.isArray(list) || list.length === 0 || list.length > MAX_TRUSTED_OPEN_ADDRESSES) return false;
+      const entry = registration[pluginId] ??= { origins: [], callbacks: [] };
+      for (const item of list) {
+        const value = field === 'origins' ? webOriginOf(item, ['http:', 'https:']) : loopbackCallbackOf(item);
+        if (value === null || entry[field].includes(value)) return false;
+        entry[field].push(value);
+      }
+    }
+    return true;
+  };
+  if (!read(trustedOpenOrigins, 'origins') || !read(trustedOpenCallbacks, 'callbacks')) return null;
+  if (Object.values(registration).some(({ origins }) => origins.length === 0)) return null;
+  return Object.freeze(Object.fromEntries(Object.entries(registration).map(([pluginId, { origins, callbacks }]) =>
+    [pluginId, Object.freeze({ origins: Object.freeze(origins), callbacks: Object.freeze(callbacks) })])));
+}
+
+/**
+ * Read the trusted open policy (`config.desktop.iam`) from the packaged enterprise
+ * configuration file: `sessionReuse`, whether the sign-in session is kept for the
+ * process, and `trustedOpen`, the registration above, or null when there is none.
+ * Each is judged on its own, and neither widens anything: the session is kept only
+ * on the literal `true`, and the HTTP policy beside them is read by its own reader.
+ */
+export function readTrustedOpenPolicy(directory) {
+  const raw = desktopSection(readEnterpriseConfig(directory), 'iam');
+  return { sessionReuse: raw?.sessionReuse === true, trustedOpen: trustedOpenRegistrationOf(raw) };
 }
 
 /**
