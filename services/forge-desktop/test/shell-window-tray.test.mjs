@@ -15,8 +15,8 @@ import test from 'node:test';
 import { chromeInjectionCss, chromeInjectionScript, DARK_BACKGROUND, DARK_SYMBOL_COLOR, LIGHT_BACKGROUND, LIGHT_SYMBOL_COLOR, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
 import { LAUNCH, tick, temp, recordingLog, world, toldOf } from './helpers/fake-electron.mjs';
 
-test('the shell sets no application menu of its own: the window is its content, and the tray is its only menu', async (t) => {
-  for (const platform of ['darwin', 'win32', 'linux']) {
+test('on win32 and linux the shell sets no application menu of its own; on darwin it sets a localized Chinese menu', async (t) => {
+  for (const platform of ['win32', 'linux']) {
     const fx = world(t, { electron: { platform, tray: false } });
     assert.equal((await fx.shell.outcome).started, true);
     assert.deepEqual(fx.applicationMenus, [], `${platform}: nothing is put in a menu bar`);
@@ -28,6 +28,67 @@ test('the shell sets no application menu of its own: the window is its content, 
     // No dialog explains shortcuts, and nothing was asked.
     assert.deepEqual(fx.messages, []);
   }
+});
+
+test('on darwin the native application menu uses 小原 Work in Chinese, exposes About/Settings/Update, and keeps userData untouched', async (t) => {
+  const fx = world(t, {
+    electron: { platform: 'darwin', tray: false },
+    appVersion: '0.2.10',
+    dshVersion: '0.3.0-rc.2',
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  const menu = fx.applicationMenus.at(-1);
+  assert.ok(Array.isArray(menu), 'darwin sets an application menu');
+  assert.deepEqual(
+    menu.map((item) => item.label),
+    ['小原 Work', '文件', '编辑', '视图', '窗口', '帮助'],
+  );
+  const serialized = JSON.stringify(menu);
+  assert.equal(serialized.includes('@heluo/forge-desktop'), false, 'never leaks internal package name');
+  assert.equal(serialized.includes('"role":"appMenu"'), false, 'never falls back to Electron default appMenu');
+
+  const appSubmenu = menu[0].submenu;
+  assert.equal(appSubmenu[0].label, '关于 小原 Work');
+  assert.equal(appSubmenu[3].label, '设置…');
+  assert.equal(appSubmenu[3].accelerator, 'CommandOrControl+,');
+  assert.equal(appSubmenu[3].enabled, true);
+  assert.equal(appSubmenu.at(-1).label, '退出 小原 Work');
+  assert.equal(appSubmenu.at(-1).accelerator, 'CommandOrControl+Q');
+
+  // Clicking About shows desktop and embedded runtime versions.
+  appSubmenu[0].click();
+  await tick();
+  assert.equal(fx.messages.at(-1).title, '小原 Work');
+  assert.equal(fx.messages.at(-1).message, '小原 Work');
+  assert.match(fx.messages.at(-1).detail, /桌面端版本：v0\.2\.10/u);
+  assert.match(fx.messages.at(-1).detail, /运行时版本：v0\.3\.0-rc\.2/u);
+
+  // Clicking Settings reveals the window and triggers the workspace settings probe.
+  fx.windows[0].minimize();
+  appSubmenu[3].click();
+  await tick();
+  assert.equal(fx.windows[0].isMinimized(), false);
+  assert.equal(fx.views[0].webContents.probes?.some((script) => String(script).includes('settings-button')), true);
+});
+
+test('on darwin with a tray icon, the Chinese application menu is still set and About works even when the window is hidden', async (t) => {
+  const fx = world(t, {
+    electron: { platform: 'darwin', tray: true },
+    appVersion: '0.2.10',
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(fx.trays.length, 1);
+  const menu = fx.applicationMenus.at(-1);
+  assert.ok(Array.isArray(menu));
+  assert.equal(menu[0].label, '小原 Work');
+
+  // Hide window via close; About dialog must still open without attaching a sheet to a hidden window.
+  fx.windows[0].close();
+  assert.equal(fx.windows[0].visible, false);
+  menu[0].submenu[0].click();
+  await tick();
+  assert.equal(fx.messages.at(-1).title, '小原 Work');
+  assert.match(fx.messages.at(-1).detail, /桌面端版本：v0\.2\.10/u);
 });
 
 test('the macOS Dock and the tray bring back a closed or minimized workspace without restarting its task', async (t) => {
