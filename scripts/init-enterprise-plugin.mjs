@@ -2982,6 +2982,79 @@ function setDesktopXiaoyuanSelection(profile, index) {
   if (next !== manifest) writeAtomicContents(profile.manifestPath, `${JSON.stringify(next, null, 2)}\n`);
 }
 
+/**
+ * 随员工包交付但被构建配置禁用的扩展：只保留依赖安装，不留在 dsh.profile.bundles 中。
+ * 返回被移除的条目及原位置，供安装失败回滚时恢复原选择。
+ */
+function deselectExtensionBundles(profile, names) {
+  if (names.size === 0) return [];
+  if (!lstatSync(profile.manifestPath).isFile()) throw verifyFailure('无法安全更新随包禁用扩展的 profile 选择');
+  const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+  const bundles = manifest.dsh?.profile?.bundles;
+  if (!Array.isArray(bundles)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
+  const removed = [];
+  const next = bundles.filter((name, index) => {
+    if (typeof name === 'string' && names.has(name)) {
+      removed.push({ index, name });
+      return false;
+    }
+    return true;
+  });
+  if (removed.length > 0) {
+    const updated = { ...manifest, dsh: { ...manifest.dsh, profile: { ...manifest.dsh.profile, bundles: next } } };
+    writeAtomicContents(profile.manifestPath, `${JSON.stringify(updated, null, 2)}\n`);
+  }
+  return removed;
+}
+
+/** 安装失败回滚时，把本次为禁用而摘下的旧选择放回原位（仅当该依赖仍在 profile 中）。 */
+function restoreDeselectedExtensionBundles(profile, removed, beforeSelection, extraDependencies = null) {
+  if (removed.length === 0) return;
+  const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+  const bundles = manifest.dsh?.profile?.bundles;
+  if (!Array.isArray(bundles)) return;
+  const dependencies = extraDependencies ?? manifest.dependencies ?? {};
+  let changed = false;
+  for (const { index, name } of [...removed].sort((left, right) => left.index - right.index)) {
+    if (!beforeSelection.bundles.includes(name)) continue;
+    if (!Object.hasOwn(dependencies, name) || bundles.includes(name)) continue;
+    bundles.splice(Math.min(index, bundles.length), 0, name);
+    changed = true;
+  }
+  if (changed) {
+    const updated = { ...manifest, dsh: { ...manifest.dsh, profile: { ...manifest.dsh.profile, bundles } } };
+    writeAtomicContents(profile.manifestPath, `${JSON.stringify(updated, null, 2)}\n`);
+  }
+}
+
+/** 让本次交付中启用的附带扩展留在 profile 的选中列表里（已装依赖但先前未选中的情形也能恢复）。 */
+function selectExtensionBundles(profile, names) {
+  if (names.size === 0) return;
+  if (!lstatSync(profile.manifestPath).isFile()) throw verifyFailure('无法安全更新随包扩展的 profile 选择');
+  const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+  const bundles = manifest.dsh?.profile?.bundles;
+  if (!Array.isArray(bundles)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
+  const next = [...bundles];
+  let changed = false;
+  for (const name of names) {
+    if (next.includes(name)) continue;
+    next.push(name);
+    changed = true;
+  }
+  if (changed) {
+    const updated = { ...manifest, dsh: { ...manifest.dsh, profile: { ...manifest.dsh.profile, bundles: next } } };
+    writeAtomicContents(profile.manifestPath, `${JSON.stringify(updated, null, 2)}\n`);
+  }
+}
+
+function verifyDisabledExtensionsDeselected(profile, names) {
+  if (names.size === 0) return;
+  const selection = profileSelection(profile);
+  for (const name of names) {
+    if (selection.bundles.includes(name)) throw verifyFailure(`随包禁用的扩展 ${name} 仍在 dsh.profile.bundles 中`);
+  }
+}
+
 function planDesktopXiaoyuan(profile, delivery, digest, baseVersion) {
   const bundles = profile.manifest.dsh?.profile?.bundles ?? [];
   if (!Array.isArray(bundles) || bundles.filter((name) => name === XIAOYUAN_PACKAGE).length > 1) return null;
@@ -3742,7 +3815,7 @@ async function verifyUnmodifiedBeforeWrite({
 }
 
 async function installFoundation({
-  activePlans, recovery, extensionWrites = [], xiaoyuanPlan = null, standalone = [], packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines,
+  activePlans, recovery, extensionWrites = [], xiaoyuanPlan = null, standalone = [], disabledExtensions = new Set(), packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines,
   nextEngineeringState = null,
 }) {
   // 回滚要把清单还原成进入本次安装时的字节：成员 link 的重建会重排键序与缩进。
@@ -3755,6 +3828,7 @@ async function installFoundation({
   let xiaoyuanMerged = xiaoyuanPlan?.stagedBundle !== undefined && xiaoyuanPlan.code === undefined;
   let initialAddAttempted = false;
   let initialAddSucceeded = false;
+  let deselectedDisabledBundles = [];
   const add = ['plugin', '--profile', profile.name, 'add'];
   try {
     // Give native pnpm the complete peer set in a single package operation.
@@ -3782,6 +3856,7 @@ async function installFoundation({
     }
     lines.push('安装：受管组合 dsh 退出码 0');
     if (xiaoyuanMerged) setDesktopXiaoyuanSelection(profile, -1);
+    selectExtensionBundles(profile, new Set(extensionWrites.map((ext) => ext.manifest.name).filter((name) => !disabledExtensions.has(name))));
     const current = profileSelection(profile);
     const changed = new Set([
       ...recovery.map(({ plan }) => plan.packageName),
@@ -3818,6 +3893,18 @@ async function installFoundation({
         xiaoyuanPlan.preinstalled = false;
         xiaoyuanPlan.code = 'XIAOYUAN_INSTALL_UNVERIFIED';
       }
+    }
+    if (disabledExtensions.size > 0) {
+      const installedAfterAdd = profileSelection(profile);
+      for (const ext of extensionWrites) {
+        if (disabledExtensions.has(ext.manifest.name) && !Object.hasOwn(installedAfterAdd.dependencies, ext.manifest.name)) {
+          throw verifyFailure(`随包禁用的扩展 ${ext.manifest.name} 未安装`);
+        }
+      }
+      deselectedDisabledBundles = deselectExtensionBundles(profile, disabledExtensions)
+        .filter(({ name }) => before.bundles.includes(name));
+      verifyDisabledExtensionsDeselected(profile, disabledExtensions);
+      lines.push(`扩展：随包但未启用 ${[...disabledExtensions].join('、')}`);
     }
     let verification;
     if (xiaoyuanVerified && xiaoyuanPlan.index >= 0) {
@@ -3922,6 +4009,7 @@ async function installFoundation({
       if (wantedLinks.length > 0 && Object.hasOwn(profileSelection(profile).dependencies, ENGINEERING_PACKAGE)) {
         await pinSuiteMembers({ packageStep, profile, lines: [] });
       }
+      restoreDeselectedExtensionBundles(profile, deselectedDisabledBundles, before);
       for (const { plan, record } of previous) {
         if (installedVersionOf(profile, plan.packageName) !== record.version
           || installedTreeSha256(installedPackageDir(profile, plan.packageName)) !== record.installedTreeSha256) restored = false;
@@ -4886,24 +4974,33 @@ function writeNetworkZoneRecord(profileDir, { zone, entries }) {
 }
 
 /**
- * 读取员工包清单里为各扩展声明的适用区域（`networkZones`，缺省视为双网通用）。
- * 清单缺失或不可读时返回空映射：声明由构建校验并写入，安装器只做防御性裁剪。
+ * 读取员工包清单里为各扩展声明的适用区域（`networkZones`，缺省视为双网通用）与禁用标记
+ * （`disabled: true`，缺省视为启用）。清单缺失或不可读时返回空映射：声明由构建校验并写入，
+ * 安装器只做防御性裁剪。
  */
-function readEmployeeManifestExtensionZones(packageRoot) {
+function readEmployeeManifestExtensionState(packageRoot) {
+  const state = { networkZones: new Map(), disabled: new Set() };
   let parsed;
   try {
     parsed = JSON.parse(readFileSync(join(resolve(packageRoot), EMPLOYEE_MANIFEST_FILE), 'utf8'));
   } catch {
-    return new Map();
+    return state;
   }
-  const declared = new Map();
   const packages = Array.isArray(parsed?.packages) ? parsed.packages : [];
   for (const entry of packages) {
-    if (entry !== null && typeof entry === 'object' && typeof entry.name === 'string' && entry.networkZones !== undefined) {
-      declared.set(entry.name, entry.networkZones);
-    }
+    if (entry === null || typeof entry !== 'object' || typeof entry.name !== 'string') continue;
+    if (entry.networkZones !== undefined) state.networkZones.set(entry.name, entry.networkZones);
+    if (entry.disabled === true) state.disabled.add(entry.name);
   }
-  return declared;
+  return state;
+}
+
+function readEmployeeManifestExtensionZones(packageRoot) {
+  return readEmployeeManifestExtensionState(packageRoot).networkZones;
+}
+
+function readEmployeeManifestDisabledExtensions(packageRoot) {
+  return readEmployeeManifestExtensionState(packageRoot).disabled;
 }
 
 /**
@@ -5438,6 +5535,8 @@ export async function runInit(input = {}) {
       ? planDesktopXiaoyuan(profile, xiaoyuanDelivery, desktopArchiveDigest, release.version)
       : null;
     const incomingExtensions = foundation === null ? new Map() : readIncomingExtensions(input.extensions, release.version);
+    const manifestDisabledExtensions = foundation === null ? new Set() : readEmployeeManifestDisabledExtensions(dirname(release.dir));
+    const disabledExtensions = new Set([...incomingExtensions.keys()].filter((name) => manifestDisabledExtensions.has(name)));
     const retiredStandalone = [];
     let { standalone, inactiveStandalone } = foundation === null
       ? { standalone: [], inactiveStandalone: [] }
@@ -5448,9 +5547,11 @@ export async function runInit(input = {}) {
         incomingExtensions,
         ...(input.retireUnmatchedExtensions === true && Array.isArray(input.extensions) ? { retiredOut: retiredStandalone } : {}),
       });
+    standalone = standalone.filter((name) => !disabledExtensions.has(name));
     const deliveredExtensions = [...incomingExtensions.values()].filter((ext) => {
       const installed = installedVersionOf(profile, ext.manifest.name);
       const selected = (profile.manifest.dsh?.profile?.bundles ?? []).includes(ext.manifest.name);
+      if (disabledExtensions.has(ext.manifest.name)) return installed !== ext.version;
       return installed !== ext.version || !selected;
     });
     if (retiredStandalone.length > 0 && !options.dryRun) {
@@ -5459,6 +5560,9 @@ export async function runInit(input = {}) {
     }
     if (options.dryRun && (xiaoyuanPlan?.needsInstall || xiaoyuanPlan?.suspend)) {
       lines.push('dry-run：将核验随包小原AI助手，并按目标底座版本维护其安装和选择');
+    }
+    if (options.dryRun && disabledExtensions.size > 0) {
+      lines.push(`dry-run：随包但安装后不启用 ${[...disabledExtensions].join('、')}`);
     }
     if (foundation !== null && engineeringPlan === null && profile.manifest.dsh?.profile?.bundles?.includes(ENGINEERING_PACKAGE)) {
       verifiedPackages.push(ENGINEERING_PACKAGE);
@@ -5532,7 +5636,8 @@ export async function runInit(input = {}) {
     // 新增的扩展在 add 之后才进入 bundles；先把它纳入安装后门禁核验的集合。
     standalone = [...new Set([
       ...standalone,
-      ...extensionWrites.map((ext) => ext.manifest.name).filter((name) => name !== XIAOYUAN_PACKAGE && name !== ENTRY_PACKAGE && name !== ENGINEERING_PACKAGE),
+      ...extensionWrites.map((ext) => ext.manifest.name).filter((name) => !disabledExtensions.has(name)
+        && name !== XIAOYUAN_PACKAGE && name !== ENTRY_PACKAGE && name !== ENGINEERING_PACKAGE),
     ])];
     // 工具链是研发套件的**运行前置**：与插件依赖/bundle 选择无关，缺失只让 DOP/Gitee
     // 工具不可用，不阻断套件安装。保留原生安装/已卸载状态时安装器不接管 profile，
@@ -5711,6 +5816,14 @@ export async function runInit(input = {}) {
           throw new InitError('INSTALL_FAILED', formatPackageFailure('附带扩展安装失败', extResult), '停止目标 DSH，并检查宿主包管理日志后重试。');
         }
         lines.push(`扩展：已同批安装 ${extensionWrites.length} 个附带扩展`);
+      }
+      if (foundation !== null && extensionWrites.length > 0) {
+        selectExtensionBundles(profile, new Set(extensionWrites.map((ext) => ext.manifest.name).filter((name) => !disabledExtensions.has(name))));
+      }
+      if (disabledExtensions.size > 0) {
+        deselectExtensionBundles(profile, disabledExtensions);
+        verifyDisabledExtensionsDeselected(profile, disabledExtensions);
+        lines.push(`扩展：随包但未启用 ${[...disabledExtensions].join('、')}`);
       }
       if (foundation !== null && verifiedPackages.includes(ENGINEERING_PACKAGE)) {
         // 套件可能是此前用 dsh plugin add 原生装入的，没有成员链接；不补钉定，
@@ -5914,7 +6027,7 @@ export async function runInit(input = {}) {
       prefetchDiscovery();
       reportProgress('install');
       const installed = await installFoundation({
-        activePlans, recovery, extensionWrites, xiaoyuanPlan, standalone, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
+        activePlans, recovery, extensionWrites, xiaoyuanPlan, standalone, disabledExtensions, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
         verify: timed('verify', verify), readDump, oldDump: rollbackDump, provision: timed('provision', provision), foundation, lines,
         nextEngineeringState,
       });

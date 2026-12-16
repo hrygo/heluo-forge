@@ -6081,6 +6081,84 @@ test('managed desktop Xiaoyuan follows the zone its row declares: left out where
   assert.deepEqual(upgraded.fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE]);
 });
 
+test('a packaged extension marked disabled in the employee manifest is installed but not selected, stays so on reinstall, and is selected after the mark is removed', async (t) => {
+  const version = '0.2.0';
+  const name = '@heluo/forge-plugin-experts';
+  const extensionTgz = (fx) => {
+    const manifest = { name, version, peerDependencies: { [ENTRY_PACKAGE]: version } };
+    const file = join(fx.root, `heluo-forge-plugin-experts-${version}.tgz`);
+    writeFileSync(file, writeBundleTarball([{ path: 'package.json', body: JSON.stringify(manifest) }]));
+    fx.deliveries.set(file, { manifest });
+    return file;
+  };
+  const writeManifest = (fx, row) => writeFileSync(join(fx.root, 'employee-manifest.json'), JSON.stringify({
+    schema: 'heluo-employee-package/1', packages: [{ name, ...row }],
+  }));
+  const profileOf = (fx) => JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+
+  // Fresh install: the archive is installed as a dependency, but not selected in dsh.profile.bundles.
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const ext = extensionTgz(fx);
+  writeManifest(fx, { disabled: true });
+  fx.useInstaller((input) => runInit({ ...input, extensions: [ext] }));
+  const first = await fx.run(release);
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  const installed = profileOf(fx);
+  assert.equal(Object.hasOwn(installed.dependencies, name), true, 'the disabled extension is still installed in the profile');
+  assert.equal(installed.dsh.profile.bundles.includes(name), false, 'the disabled extension is not selected');
+  assert.ok(first.lines.includes(`扩展：随包但未启用 ${name}`));
+  assert.ok(fx.packageCalls.some((args) => args[3] === 'add' && args.includes(ext)), 'the extension archive was installed');
+  await fx.verify();
+
+  // Reinstalling the same delivery does not add or select it again.
+  const callsBefore = fx.packageCalls.length;
+  const second = await fx.run(release);
+  assert.equal(second.code, 0, JSON.stringify(second.result));
+  assert.equal(fx.packageCalls.length, callsBefore, 'a same-version disabled extension needs no another dsh plugin add');
+  assert.equal(profileOf(fx).dsh.profile.bundles.includes(name), false);
+  assert.equal(Object.hasOwn(profileOf(fx).dependencies, name), true);
+
+  // Removing the disabled mark selects the still-installed extension on the next delivery run.
+  writeManifest(fx, {});
+  const enabled = await fx.run(release);
+  assert.equal(enabled.code, 0, JSON.stringify(enabled.result));
+  assert.equal(profileOf(fx).dsh.profile.bundles.includes(name), true);
+  assert.equal(Object.hasOwn(profileOf(fx).dependencies, name), true);
+  await fx.verify();
+
+  // An already selected same-version extension becomes unselected when a later delivery marks it disabled, without reinstalling.
+  const existing = foundationFixture(t);
+  const existingRelease = writeFoundationRelease(existing.root);
+  const existingExt = extensionTgz(existing);
+  existing.useInstaller((input) => runInit({ ...input, extensions: [existingExt] }));
+  assert.equal((await existing.run(existingRelease)).code, 0);
+  assert.equal(profileOf(existing).dsh.profile.bundles.includes(name), true, 'selected without a disabled mark');
+  writeManifest(existing, { disabled: true });
+  const existingCalls = existing.packageCalls.length;
+  const disabledAgain = await existing.run(existingRelease);
+  assert.equal(disabledAgain.code, 0, JSON.stringify(disabledAgain.result));
+  assert.equal(existing.packageCalls.length, existingCalls, 'deselecting an existing same-version extension needs no dsh plugin add');
+  assert.equal(profileOf(existing).dsh.profile.bundles.includes(name), false);
+  assert.equal(Object.hasOwn(profileOf(existing).dependencies, name), true);
+  assert.ok(disabledAgain.lines.includes(`扩展：随包但未启用 ${name}`));
+  await existing.verify();
+
+  // A disabled extension that does not apply to the installed network is still left out entirely.
+  const officeOnly = foundationFixture(t, { fetchImpl: zoneFetch({ [ZONE_DEV]: 200 }).fetchImpl });
+  const officeRelease = writeFoundationRelease(officeOnly.root);
+  const officeExt = extensionTgz(officeOnly);
+  writeNetworkZoneRules(officeOnly.root);
+  writeFileSync(join(officeOnly.root, 'employee-manifest.json'), JSON.stringify({
+    schema: 'heluo-employee-package/1', packages: [{ name, networkZones: ['office'], disabled: true }],
+  }));
+  officeOnly.useInstaller((input) => runInit({ ...input, extensions: [officeExt] }));
+  const cut = await officeOnly.run(officeRelease);
+  assert.equal(cut.code, 0, JSON.stringify(cut.result));
+  assert.equal(Object.hasOwn(profileOf(officeOnly).dependencies, name), false, 'a disabled extension limited to another network is not installed');
+  assert.equal(profileOf(officeOnly).dsh.profile.bundles.includes(name), false);
+});
+
 test('伴随包与研发套件在同一次 add 中安装，各写一份回执并通过安装后核验', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);

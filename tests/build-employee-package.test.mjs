@@ -246,8 +246,20 @@ test('every extension besides the enterprise base is one role of the list: the e
       /^deploy\/build\.json: build\.extensionZones names forge-plugin-xiaoyuan twice: as forge-plugin-xiaoyuan and @heluo\/forge-plugin-xiaoyuan$/u],
     // Xiaoyuan is an extension like the others: listed, the package carries it and needs its keys (the next test).
     [{ desktopExtensions: 'forge-plugin-xiaoyuan' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl/u],
+    // A disabled list only names a listed extension, once each, and not those on a dedicated install path.
+    [{ desktopExtensions: 'forge-plugin-skills-manager', disabledExtensions: 'tools' }, 'CONFIG_INVALID',
+      /^deploy\/build\.json: build\.disabledExtensions lists tools, which is not a desktop extension of this repository/u],
+    [{ desktopExtensions: 'forge-plugin-experts', disabledExtensions: 'forge-plugin-experts, forge-plugin-experts' }, 'CONFIG_INVALID',
+      /^deploy\/build\.json: build\.disabledExtensions lists forge-plugin-experts twice$/u],
+    [{ desktopExtensions: 'forge-plugin-skills-manager', disabledExtensions: 'forge-plugin-experts' }, 'CONFIG_INVALID',
+      /^deploy\/build\.json: build\.disabledExtensions lists forge-plugin-experts, but deploy\/build\.json: build\.desktopExtensions does not list it$/u],
+    [{ desktopExtensions: 'forge-engineering-bundle', disabledExtensions: 'forge-engineering-bundle' }, 'CONFIG_INVALID',
+      /^deploy\/build\.json: build\.disabledExtensions lists forge-engineering-bundle, which installs through its own assembly channel/u],
+    [{ desktopExtensions: 'forge-plugin-xiaoyuan', disabledExtensions: 'forge-plugin-xiaoyuan' }, 'CONFIG_INVALID',
+      /^deploy\/build\.json: build\.disabledExtensions lists forge-plugin-xiaoyuan, which installs through its own assembly channel/u],
     // The file has one section, `build`, and its keys are strings.
     [{ desktopExtensions: ['forge-plugin-egm'] }, 'CONFIG_INVALID', /^build\.desktopExtensions must be a string$/u],
+    [{ desktopExtensions: 'forge-plugin-experts', disabledExtensions: ['forge-plugin-experts'] }, 'CONFIG_INVALID', /^build\.disabledExtensions must be a string$/u],
     ['engineering', 'CONFIG_INVALID', /^build must be a JSON object$/u],
   ]) {
     assert.throws(() => fromFile(source), (error) => {
@@ -520,7 +532,7 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry] = DESKTOP_EXTENSION_REGISTRY;
   assert.deepEqual(desktopExtensionsOf(repository), [
     engineering, { ...xiaoyuanEntry, networkZones: ['office'] }, skillsManager,
-    { ...expertsEntry, networkZones: ['dev'] }, workbench, egmEntry,
+    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry,
   ]);
   const stated = judgeReleaseConfiguration({ document: releaseConfigFromJsonText(documentTextOf({ ...VALUES, ...rules, ...OFFICE })), buildConfig: repository });
   assert.deepEqual(stated.undelivered, []);
@@ -553,6 +565,38 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
     assert.match(refusal.message, pattern);
     assert.equal(calls.length, 0, 'refused before the first build');
   }
+});
+
+test('a desktop extension listed as disabled is still built and staged, and its manifest row says disabled', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-private-disabled-');
+  copyExtensionSources(root);
+  const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers };
+  const configuration = {
+    'common.build.desktopExtensions': 'forge-plugin-experts, forge-plugin-devops-workbench',
+    'common.build.disabledExtensions': 'forge-plugin-devops-workbench, @heluo/forge-plugin-experts',
+  };
+  const built = buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, 'disabled'), env: documentEnv(VALUES),
+    buildConfig: selectionOf(configuration), ...builds,
+  });
+  const rows = built.packages.slice(1);
+  assert.deepEqual(rows.map(({ role, disabled }) => [role, disabled]), [['experts', true], ['devops-workbench', true]]);
+  assert.deepEqual(built.packages.map(({ role }) => role), ['enterprise', 'experts', 'devops-workbench']);
+  const staged = join(out, 'disabled-staged');
+  cpSync(built.output, staged, { recursive: true });
+  const inspection = inspectEmployeePackage(staged);
+  assert.equal(inspection.ok, true, inspection.problems?.join('，'));
+  assert.deepEqual(inspection.manifest.packages, built.packages);
+  assert.equal(inspection.extensions.length, 2, 'both disabled archives are still staged for the installer');
+  for (const row of rows) {
+    assert.equal(existsSync(join(built.output, row.file)), true, `${row.role} tarball remains in the package`);
+    assert.equal(sha256Of(readFileSync(join(built.output, row.file))), row.sha256);
+  }
+
+  // The repository's own build configuration disables the DOP workbench and experts, with experts still limited to dev.
+  assert.deepEqual(desktopExtensionsOf(buildConfigOf(TOOL_ROOT)).filter(({ disabled }) => disabled).map(({ directory }) => directory),
+    ['forge-plugin-experts', 'forge-plugin-devops-workbench']);
 });
 
 test('Xiaoyuan keys in a KEY=VALUE file build the package a document builds', (t) => {

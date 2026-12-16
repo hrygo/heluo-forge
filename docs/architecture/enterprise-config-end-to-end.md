@@ -34,7 +34,7 @@
 
 - 范围
   - 从管理员录入到终端读取的完整链路：配置、CI、制包、安装、运行。
-  - 现有 72 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
+  - 现有 73 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
 - 非目标
   - 统一配置文件的字段结构、底座的结构校验与防护范围，见[企业配置声明与读取机制](enterprise-config.md)。
   - 键名、文档形状的规则、数据分类与守卫，见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)。
@@ -82,13 +82,13 @@ flowchart LR
 
 ### 4.2 填写规则
 
-- 文档是一个 JSON 对象，分 `common` 与 `plugin` 两部分。不属于任何插件的取值在 `common`：构建自己的输入、桌面壳的设置与网络判定用的两个入口各占一段，即 `build`、`desktop` 与 `networkZones`。插件自己的取值在 `plugin`，一个插件一段，段名是插件的角色名。段里的取值按路径写，小原的两个网络与 IAM 的 `managedModels` 各是一组；每个取值是字符串。插件的段就是插件的配置：去掉各分组里的 `secrets` 后原样进员工包的统一配置文件，段里的名字就是插件配置里的名字。密钥只写在所属分组的 `secrets` 里：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在段里，如 `plugin.iam.secrets.clientSecret`。取值随网络变化的键按网络名 `dev`、`office` 分组，与网络判定入口、扩展的区域是同一组名称；两个网络的取值都写在这一个文档里，都随包交付，插件运行时按安装器判定的网络选用。全部取值都写在这一个文档里，不按类别分开保存；清单标明每个键的类别，它只决定取值能出现在哪里。哪些扩展随包、各自适用哪个网络不是取值，不在这个文档里：它们由仓库的构建配置文件 `deploy/build.json` 给出（[规范 §4.4](../engineering/env-and-private-config-conventions.md#44-仓库的构建配置文件)）。
+- 文档是一个 JSON 对象，分 `common` 与 `plugin` 两部分。不属于任何插件的取值在 `common`：构建自己的输入、桌面壳的设置与网络判定用的两个入口各占一段，即 `build`、`desktop` 与 `networkZones`。插件自己的取值在 `plugin`，一个插件一段，段名是插件的角色名。段里的取值按路径写，小原的两个网络与 IAM 的 `managedModels` 各是一组；每个取值是字符串。插件的段就是插件的配置：去掉各分组里的 `secrets` 后原样进员工包的统一配置文件，段里的名字就是插件配置里的名字。密钥只写在所属分组的 `secrets` 里：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在段里，如 `plugin.iam.secrets.clientSecret`。取值随网络变化的键按网络名 `dev`、`office` 分组，与网络判定入口、扩展的区域是同一组名称；两个网络的取值都写在这一个文档里，都随包交付，插件运行时按安装器判定的网络选用。全部取值都写在这一个文档里，不按类别分开保存；清单标明每个键的类别，它只决定取值能出现在哪里。哪些扩展随包、哪些安装后不启用、各自适用哪个网络不是取值，不在这个文档里：它们由仓库的构建配置文件 `deploy/build.json` 给出（[规范 §4.4](../engineering/env-and-private-config-conventions.md#44-仓库的构建配置文件)）。
 - 必填的键有三个：`plugin.iam.authMode`、`plugin.iam.clientId` 与 `common.build.publicLicense`。缺任何一个，构建失败并点名该路径。
 - 可选的键不写就是未配置，不需要占位取值；留空字符串与不写相同。清单上标“not in document”的键文档不携带，写进去会被拒绝并点名路径。
 - 每个键的含义与填写约束就是清单里它下面那一行，来自声明里的 `description`。
 - Secret 保存后读不回。在仓库之外保留文档的一份副本；改一个键时在副本上改，重新 `validate` 后再保存。录入前先确认取值的来源仍在。
 - 小原是桌面扩展的一个角色，它的 9 个键都是可选的。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 没有列出 `forge-plugin-xiaoyuan`（插件在 `packages/` 下的目录名）时，员工包不带小原，这 9 个键在文档里不交付，写了也不报错；列出时它的键必须齐全，两个令牌在内：区域键 `build.extensionZones.forge-plugin-xiaoyuan` 不写，9 个键都要；写了，只要列出的网络的 5 个，即机器人名称加那个网络的四个，别的网络的键不交付。不齐时出包以 `CONFIG_INVALID` 停止并点名文件与缺失的键。密钥只随员工包交付，没有在终端上补写的命令。
-- 桌面扩展：除企业底座外，随员工包交付的插件都是桌面扩展。哪些随包不在文档里，在仓库的构建配置文件 `deploy/build.json`：`build.desktopExtensions` 写随包的插件，逗号分隔，每项是它在 `packages/` 下的目录名，写完整包名也认；可以列出哪些见 `report` 末尾的登记表：研发套件、小原、技能管理器、专家、DOP 工作台与 EGM。不写时员工包只带企业底座。只在一个网络运行的扩展，再写它的区域 `build.extensionZones.<插件目录名>`，取值是 `dev`、`office` 或 `dev, office`；区域只对列表里有的插件有意义。文档里再写这两个键会被拒绝并指向该文件。
+- 桌面扩展：除企业底座外，随员工包交付的插件都是桌面扩展。哪些随包不在文档里，在仓库的构建配置文件 `deploy/build.json`：`build.desktopExtensions` 写随包的插件，逗号分隔，每项是它在 `packages/` 下的目录名，写完整包名也认；可以列出哪些见 `report` 末尾的登记表：研发套件、小原、技能管理器、专家、DOP 工作台与 EGM。不写时员工包只带企业底座。只在一个网络运行的扩展，再写它的区域 `build.extensionZones.<插件目录名>`，取值是 `dev`、`office` 或 `dev, office`；区域只对列表里有的插件有意义。随包但安装后不启用的扩展写进同一文件的 `build.disabledExtensions`，逗号分隔，每项必须同时在 `build.desktopExtensions` 中且不是研发套件或小原；安装器保留依赖安装但不把它写入 `dsh.profile.bundles`，再次安装与升级保持不选中。文档里再写扩展列表、禁用列表或区域键会被拒绝并指向该文件。
 
 ### 4.3 什么时候生效
 
@@ -127,7 +127,7 @@ flowchart LR
 |---|---|---|
 | 密钥 | 凭据库。IAM 客户端密钥沿用带绑定的保留记录域，引用名取自 `clientSecretRef`；其余密钥的引用名为 `<命名空间>_<名字>`，名字是它在文档里的路径去掉 `secrets` | `iam-client-secret-source` 端口，或 `ctx.credentials.resolve(引用)` |
 | 有归属的非密钥 | 统一配置文件的 `config.<命名空间>` | `forgeEnterpriseBase.<命名空间>` |
-| 没有归属的非密钥 | 网络区域的入口只供安装器使用，写进统一配置文件的 `install` 段；扩展列表与各扩展的区域（在仓库构建配置文件 `deploy/build.json` 里）决定员工包带哪些扩展，写进员工包清单的行 | 安装器、桌面作业 |
+| 没有归属的非密钥 | 网络区域的入口只供安装器使用，写进统一配置文件的 `install` 段；扩展列表、禁用列表与各扩展的区域（在仓库构建配置文件 `deploy/build.json` 里）决定员工包带哪些扩展以及哪些安装后不启用，写进员工包清单的行 | 安装器、桌面作业 |
 | 只在出包时用的输入 | 由构建从文档读取，不进任何文件 | 无 |
 | 终端上用户可改的设置 | 插件的行配置，例如 Gitee 的命令行路径与超时 | `apply(ctx, config)` |
 
@@ -279,6 +279,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `common.networkZones.dev` | `install.networkZones.dev` | 开发测试网的 DOP 入口，只供安装器探测 |
 | `common.networkZones.office` | `install.networkZones.office` | 办公网的 DOP 入口，只供安装器探测 |
 | `deploy/build.json` 的 `build.desktopExtensions`（不在文档里） | `employee-manifest.json` 的 `packages[].role` | 随员工包交付的扩展；不写时员工包只带企业底座。见 §9.2 |
+| `deploy/build.json` 的 `build.disabledExtensions`（不在文档里） | `employee-manifest.json` 的 `packages[].disabled` | 随包但安装后不启用的扩展，条目带 `disabled: true`；不写时列出的扩展均选中启用。安装器装入依赖但不写入 `dsh.profile.bundles` |
 | `deploy/build.json` 的 `build.extensionZones.<插件目录名>`（不在文档里） | `employee-manifest.json` 的 `packages[].networkZones` | 该扩展只适用的网络；不写为两个网络通用 |
 | `plugin.xiaoyuan.<网络>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace`（6 个，网络是 `dev` 或 `office`，统一配置文件里的键同名） | `config.xiaoyuan.<网络>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace`，原样 | 两个环境 DEV、OA 的连接信息；命名空间写出时带 `aim/` 租户前缀。见 §9.2 |
 | `plugin.xiaoyuan.botName` | `config.xiaoyuan.botName` | 机器人名称 |
@@ -295,7 +296,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 - **桌面采集**由底座装配，`plugin.telemetry` 五项同进同退，不占用扩展列表。配置与密钥分开交付，网络边界见[桌面数据采集与存储](../design/client-data-collection.md)。
 - **小原**：文档的 `plugin.xiaoyuan` 段去掉各分组里的 `secrets` 后原样是统一配置文件里的 `config.xiaoyuan`。每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<网络>`，另有机器人名称 `botName`。小原没有限定网络时，两个环境都随包交付，用哪个环境不由配置决定：插件按底座公布的 `network.zone` 选用一个，没有键也没有字段表示默认环境。两个网络在文档、统一配置文件和插件配置里都叫 `dev` 与 `office`；照小原以前的叫法写 `oa`，会作为未知路径被拒绝。两个 Pulsar 令牌各写在所属网络的 `secrets` 里（`plugin.xiaoyuan.dev.secrets.pulsarToken`、`plugin.xiaoyuan.office.secrets.pulsarToken`），经密钥清单交付；清单里的名字是 `xiaoyuan.dev.pulsarToken` 与 `xiaoyuan.office.pulsarToken`，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_office_pulsar_token`，都由路径推出。小原是桌面扩展的一个角色：仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 没有列出它时员工包不带小原插件，它在文档里的键不交付，写了也不报错；列出时它的键必须齐全：区域键 `build.extensionZones.forge-plugin-xiaoyuan` 不写即 9 个；限定了网络，只要那些网络的键，每个网络三个连接字段加一个令牌，别的网络的键不交付，安装器也只在那些网络的终端上装它（[安装期网络区域判定 CORP-DSH-ARCH-008 §4.3](network-zone.md#43-安装期裁剪不适用的扩展)）。不齐时出包以 `CONFIG_INVALID` 停止并点名。密钥只随员工包交付，没有在终端上补写的命令。插件在每次连接时按引用读取所在区域环境的令牌。
 - **网络区域**：两个入口只给安装器。底座公布的 `network` 来自安装器写下的探测记录，不是统一配置文件里的取值，机制见[安装期网络区域判定与消费机制](network-zone.md)。
-- **桌面扩展**：除企业底座外，随员工包交付的插件都是桌面扩展，登记在声明里，构建配置文件按插件在 `packages/` 下的目录名称呼它们：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）与 EGM（`forge-plugin-egm`）。哪些随包由仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 决定，各自适用哪个网络由同一文件的 `build.extensionZones.<插件目录名>` 决定；员工包作业把每个列出的扩展各构建一次，结论写进员工包清单的行，四个桌面目标照包原样暂存。终端资产只有企业底座，扩展不单独发布。
+- **桌面扩展**：除企业底座外，随员工包交付的插件都是桌面扩展，登记在声明里，构建配置文件按插件在 `packages/` 下的目录名称呼它们：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）与 EGM（`forge-plugin-egm`）。哪些随包由仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 决定，哪些安装后不启用由同一文件的 `build.disabledExtensions` 决定，各自适用哪个网络由同一文件的 `build.extensionZones.<插件目录名>` 决定；员工包作业把每个列出的扩展各构建一次，结论写进员工包清单的行（禁用的行带 `disabled: true`），四个桌面目标照包原样暂存。禁用只让安装器保留依赖安装而不写入 `dsh.profile.bundles`，不改变 tarball 内容；终端资产只有企业底座，扩展不单独发布。
 
 ## 10. 命名空间怎么划分
 
@@ -323,7 +324,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 可选：7 个进统一配置文件，2 个令牌进密钥清单 |
 | `skillsManager` | `@heluo/forge-plugin-skills-manager` | 8 | 可选（文档段 `skills-manager`）：4 个连接键进统一配置文件，4 个账号密码进密钥清单 |
 | `gitee` | `@heluo/forge-plugin-gitee` | 5 | 不进 |
-| `build` | 无 | 6 | 不进：构建自身的输入 2 个在文档里；扩展列表与区域键 4 个在仓库的构建配置文件 `deploy/build.json`，写进员工包清单的行 |
+| `build` | 无 | 7 | 不进：构建自身的输入 2 个在文档里；扩展列表、禁用列表与区域键 5 个在仓库的构建配置文件 `deploy/build.json`，写进员工包清单的行 |
 
 表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`skillsManager`（段名 `skills-manager`）、`telemetry`、`gitee` 在 `plugin` 部分，`desktop`、`network`、`build` 在 `common` 部分。
 

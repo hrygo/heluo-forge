@@ -10,7 +10,7 @@
  * 管理员在文档里写 `$schema` 指向它，编辑器即补全键名并标出不合形状的写法；管理员照同一命令 `report` 的清单，
  * 在 `template` 生成的骨架上填写。每个键的说明就是下面的 `description`，其中提到别的键时写它在文档里的路径。
  *
- * 唯一的例外是哪些扩展随员工包交付、各自适用哪个网络：它不是密钥，也不是内网地址，说明的是这个 tag 出什么包，
+ * 唯一的例外是哪些扩展随员工包交付、哪些安装后不启用、各自适用哪个网络：它不是密钥，也不是内网地址，说明的是这个 tag 出什么包，
  * 取值在仓库的构建配置文件 `deploy/build.json`，随代码一起评审。它在 `build` 命名空间里照常声明，带 `ci: false`。
  *
  * 按命名空间组织，每个命名空间写明 `owner`（所属包；没有归属时为 `null`）和它的键。键没有别的名字：
@@ -425,7 +425,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
     description: '统一构建自身的输入：决定出什么包，不进任何文件',
     // 构建自身的输入：它们决定出什么包，不进任何文件，所以没有 `field`。许可与伴随包的 npm 源从发布配置
     // 文档读取，不进 KEY=VALUE 文件，演练时经命令行参数给出。扩展列表与区域键从仓库的构建配置文件读取。
-    // 扩展登记表也在这里：`desktopExtensions` 列出插件在 `packages/` 下的目录名，登记表说出每个插件是哪个包、
+    // 扩展登记表也在这里：`desktopExtensions` 列出插件在 `packages/` 下的目录名，`disabledExtensions` 列出其中安装后不启用的，登记表说出每个插件是哪个包、
     // 在员工包里的短名与能否限定网络。
     extensions: DESKTOP_EXTENSIONS,
     keys: {
@@ -436,6 +436,10 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       desktopExtensions: {
         sensitivity: 'public', kind: 'list', required: false, ci: false, reason: EXTENSIONS_FROM_REPOSITORY,
         description: `随员工包交付的扩展，逗号分隔，写在 deploy/build.json 的 build.desktopExtensions，每项是一个插件在 packages/ 下的目录名，写完整包名也认：${EXTENSION_DIRECTORIES}；不写时员工包只带企业底座。列了 forge-engineering-bundle 时研发套件随包；列了 forge-plugin-xiaoyuan 时它在发布配置文档里的键必须齐全，几个键看 extensionZones.forge-plugin-xiaoyuan：不写即两个网络、九个键都要，限了网络则只有那些网络的键要。列表没列的扩展，它在文档里的键不交付`,
+      },
+      disabledExtensions: {
+        sensitivity: 'public', kind: 'list', required: false, ci: false, reason: EXTENSIONS_FROM_REPOSITORY,
+        description: `随员工包交付但安装后不启用的扩展，逗号分隔，写在 deploy/build.json 的 build.disabledExtensions，每项必须同时列在 build.desktopExtensions，写插件在 packages/ 下的目录名或完整包名：${EXTENSION_DIRECTORIES}；不写时列出的扩展安装后均选中启用。被禁用的扩展仍构建并随包交付，安装器只装入 profile 依赖，不写入 dsh.profile.bundles；研发套件与小原走专属装配通道，不能写在这里`,
       },
       ...Object.fromEntries(ZONED_EXTENSIONS.map(({ package: packageName }) => [extensionZonesPath(extensionDirectoryOf(packageName)), {
         sensitivity: 'public', kind: 'list', required: false, ci: false, reason: EXTENSIONS_FROM_REPOSITORY,

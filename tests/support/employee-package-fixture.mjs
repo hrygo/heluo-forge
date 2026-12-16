@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { writeBundleTarball } from '../../scripts/lib/bundle-write.mjs';
 import { GITEE_VALIDATOR_MODULES } from '../../scripts/lib/private-bundle.mjs';
 import {
-  DESKTOP_EXTENSION_CONFIG_PATHS, DESKTOP_EXTENSION_REGISTRY, DESKTOP_EXTENSIONS_PATH,
+  DESKTOP_EXTENSION_CONFIG_PATHS, DESKTOP_EXTENSION_REGISTRY, DESKTOP_EXTENSIONS_PATH, DISABLED_EXTENSIONS_PATH,
   RELEASE_CONFIG_SECRET, desktopExtensionZonesPath, releaseDocumentText,
 } from '../../scripts/lib/release-config.mjs';
 import {
@@ -126,6 +126,7 @@ export function buildConfigTextOf(values) {
   return `${JSON.stringify({ build: {
     ...(Object.hasOwn(selection, DESKTOP_EXTENSIONS_PATH) ? { desktopExtensions: selection[DESKTOP_EXTENSIONS_PATH] } : {}),
     ...(zoned.length === 0 ? {} : { extensionZones: Object.fromEntries(zoned.map(({ directory }) => [directory, selection[desktopExtensionZonesPath(directory)]])) }),
+    ...(Object.hasOwn(selection, DISABLED_EXTENSIONS_PATH) ? { disabledExtensions: selection[DISABLED_EXTENSIONS_PATH] } : {}),
   } }, null, 2)}\n`;
 }
 

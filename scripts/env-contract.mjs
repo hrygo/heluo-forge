@@ -254,7 +254,7 @@ async function judge(text, { buildConfig } = {}) {
   const { desktopExtensions, undelivered } = judgeReleaseConfiguration({ document: values, buildConfig });
   return {
     values,
-    extensions: (desktopExtensions ?? []).map(({ directory, networkZones }) => `${directory}${networkZones === undefined ? '' : ` (${networkZones.join(', ')})`}`),
+    extensions: (desktopExtensions ?? []).map(({ directory, networkZones, disabled }) => `${directory}${networkZones === undefined ? '' : ` (${networkZones.join(', ')})`}${disabled === true ? ' (disabled)' : ''}`),
     undelivered,
   };
 }
