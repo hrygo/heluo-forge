@@ -8,8 +8,9 @@
 |---|---|---|
 | [`registry/`](<registry/README.md>) | 企业私有 npm 的接入、公网同步、内部包发布与运维边界 | 来源已定；接入待核验 |
 | [`clients/`](<clients/README.md>) | Windows、macOS 与银河麒麟客户端分发、内网下载站配置与独立 App 集成指南 | 已有草稿资产与示例配置；目标终端待验 |
+| [`build.json`](<build.json>) | 员工包随包交付的桌面扩展与各自适用的网络，统一构建从检出的 tag 读取 | 已实现，离线验证；真实 tag 构建待验 |
 
-企业员工包与桌面安装包的取值只在 GitHub `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG` 里，它是一份分 `common` 与 `plugin` 两部分的 JSON 文档；部分、段、路径、键名与说明见[企业配置声明](<../services/forge-desktop/enterprise-config.mjs>)与[CI 环境变量与私有配置规范](<../docs/engineering/env-and-private-config-conventions.md>)。本目录不保存这份文档，也不保存取值。
+企业员工包与桌面安装包的取值只在 GitHub `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG` 里，它是一份分 `common` 与 `plugin` 两部分的 JSON 文档；部分、段、路径、键名与说明见[企业配置声明](<../services/forge-desktop/enterprise-config.mjs>)与[CI 环境变量与私有配置规范](<../docs/engineering/env-and-private-config-conventions.md>)。本目录不保存这份文档，也不保存取值，唯一的例外是 [`build.json`](<build.json>)：哪些扩展随包、各自适用哪个网络不是密钥，也不是内网地址，它说明这个 tag 出什么包，所以随代码评审，改它不动 Secret。可填的角色以 `node scripts/env-contract.mjs report` 末尾的登记表为准；列表没列的扩展，它在文档里的键不交付、不报错。管理员首次用新构建出包前，从文档里删掉 `common.build.desktopExtensions` 与 `common.build.extensionZones`，不删暂存步骤以 `CONFIG_INVALID` 停下。
 
 ## Delegra 专家运行时镜像
 
@@ -20,6 +21,6 @@ Heluo Forge 验证 `expert-images-release.json`，将 `images[].name` 和 OCI �
 ## 边界
 
 - 优先复用企业现有 registry 与分发通道，不默认自建基础设施。
-- 仓库内不保存真实地址、凭据、证书私钥或生产配置；使用占位与外部注入。
+- 仓库内不保存真实地址、凭据、证书私钥或生产环境的取值；使用占位与外部注入。随包的扩展列表不是取值，写在 `build.json`。
 - 部署资产进入仓库前须明确归属、审批人与回滚方式。
 - 本目录的存在不代表任何环境已部署；实机与生产验证记录另存门禁证据。

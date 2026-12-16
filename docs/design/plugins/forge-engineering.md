@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-019 |
 | 文档名称 | 企业研发工具套件详细设计 |
-| 版本 | V1.7.0 |
+| 版本 | V1.7.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -67,7 +67,7 @@
 
 只允许上述三个键，未知字段、重复包名、非法包名或版本都按声明错误失败。声明校验在 `scripts/lib/companion-manifest.mjs` 的 `readCompanionDeclarations(manifest, where)`，是纯函数、不碰文件系统；安装器是单文件自包含脚本，内置同源校验（`scripts/init-enterprise-plugin.mjs` 的 `companionDeclarationsOf`），两处必须同步修改。
 
-**交付目录结构**。发布配置文档 `common.build` 段的扩展列表（`desktopExtensions`）列出 `engineering` 时，员工包作业构建研发套件，套件目录除 `bundle-manifest.json` 与套件 tgz 外携带伴随清单与扁平命名的伴随 tgz。套件只随员工包交付，不作为独立的插件资产发布：
+**交付目录结构**。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `engineering` 时，员工包作业构建研发套件，套件目录除 `bundle-manifest.json` 与套件 tgz 外携带伴随清单与扁平命名的伴随 tgz。套件只随员工包交付，不作为独立的插件资产发布：
 
 ```
 engineering-plugin/

@@ -39,7 +39,9 @@ import {
   RELEASE_CONFIG_SECRET,
   RELEASE_DOCUMENT_KEYS,
   SECRET_RELEASE_PATHS,
+  buildConfigOf,
   desktopExtensionZonesPath,
+  desktopExtensionsOf,
   desktopPresentationOf,
   desktopUpdateOf,
   networkZonesOf,
@@ -50,7 +52,7 @@ import {
 import { NACOS_KEYS } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
-import { copyExtensionSources, documentEnv, documentTextOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, setSyntheticEgmLock, stageSyntheticEgmArchive, writeSyntheticEgmArchive, XIAOYUAN, XIAOYUAN_LISTED, XIAOYUAN_TOKENS } from './support/employee-package-fixture.mjs';
+import { copyExtensionSources, documentEnv, documentTextOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, selectionOf, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, setSyntheticEgmLock, stageSyntheticEgmArchive, writeSyntheticEgmArchive, XIAOYUAN, XIAOYUAN_LISTED, XIAOYUAN_TOKENS } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 import { inspectEmployeePackage, readDesktopIamPolicy, readDesktopPresentation } from '../services/forge-desktop/src/first-run.mjs';
 import { ENTERPRISE_FIELDS } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
@@ -116,8 +118,11 @@ test('every extension besides the enterprise base is one role of the list: the e
   const out = temp(t, 'forge-private-extensions-');
   copyExtensionSources(root);
   const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers };
+  // The extension keys of a configuration go to the build apart from its values: they are the
+  // repository's build configuration, which a document never carries.
   const build = (name, configuration) => buildEmployeePackage({
-    repoRoot: root, tag: 'v1.2.3', output: join(out, name), env: documentEnv({ ...VALUES, ...configuration }), ...builds,
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), env: documentEnv({ ...VALUES, ...configuration }),
+    buildConfig: selectionOf(configuration), ...builds,
   });
   /** What a desktop job does with a built package: it copies the package, inspects the copy and builds nothing. */
   const stage = (source, name) => {
@@ -132,9 +137,8 @@ test('every extension besides the enterprise base is one role of the list: the e
   const office = 'http://devopsbg.corp.example';
   const rules = { 'common.networkZones.dev': dev, 'common.networkZones.office': office };
   const expertsZones = desktopExtensionZonesPath('experts');
-  const skillsZones = desktopExtensionZonesPath('skills-manager');
 
-  // No extension key in the configuration: the package declares none, and a desktop job stages none.
+  // No extension key in the build configuration: the package declares none, and a desktop job stages none.
   const none = build('none', {});
   assert.deepEqual(enterpriseConfigOf(none.output).install, {});
   assert.equal(none.configKeys.includes('desktopExtensions'), false);
@@ -157,7 +161,8 @@ test('every extension besides the enterprise base is one role of the list: the e
 
   // One registry holds every plugin the package can carry besides the enterprise base: the
   // engineering suite and the DOP workbench are roles like the three that can be limited to networks.
-  // Which ship is the enterprise's choice in the configuration, one list for all of them; the
+  // Which ship is the repository's decision, in its build configuration, one list for all of them;
+  // the
   // build writes the list into the manifest's rows, in the order of the list, and a desktop job
   // follows the package. The configuration file carries the zone rules alone.
   assert.deepEqual(DESKTOP_EXTENSION_REGISTRY, [
@@ -203,32 +208,38 @@ test('every extension besides the enterprise base is one role of the list: the e
   assert.deepEqual(zonedInspection.manifest.packages.find(({ role }) => role === 'experts')?.networkZones, ['office']);
   assert.equal(Object.hasOwn(zonedInspection.manifest.packages.find(({ role }) => role === 'skills-manager'), 'networkZones'), false, '未声明的条目不带区域字段');
 
-  // A bad list is refused by name, before anything is built.
+  // A bad list is refused by name, before anything is built: where it is written, in the build
+  // configuration of the source. The builds below give none, so each reads the file the way the
+  // workflow's checkout has it, `deploy/build.json` under the root being built.
   const calls = [];
-  for (const [configuration, code, pattern] of [
-    [{ 'common.build.desktopExtensions': 'skills-manager, tools' }, 'CONFIG_INVALID', /common\.build\.desktopExtensions lists tools, which is not a registered desktop extension/u],
-    [{ 'common.build.desktopExtensions': 'experts,experts' }, 'CONFIG_INVALID', /common\.build\.desktopExtensions lists experts twice/u],
-    // A zone key counts only for an extension the list names.
-    [{ 'common.build.desktopExtensions': 'skills-manager', [expertsZones]: 'office' }, 'CONFIG_INVALID', /common\.build\.extensionZones\.experts is set, but common\.build\.desktopExtensions does not list experts/u],
-    [{ 'common.build.desktopExtensions': 'skills-manager', [skillsZones]: 'dev, intranet' }, 'CONFIG_INVALID', /common\.build\.extensionZones\.skills-manager must list dev, office or both/u],
-    // 区域要靠包内的判定规则才能确定：没有判定入口时出包即拒绝，不留到桌面作业才发现。
-    [{ 'common.build.desktopExtensions': 'experts', [expertsZones]: 'office' }, 'DESKTOP_CONFIG_INVALID', /common\.build\.extensionZones\.experts limits experts to networks, but the configuration gives no network zone entries/u],
-    // The suite and the workbench run in both networks: a zone path for either is not a path at all.
-    [{ 'common.build.desktopExtensions': 'skills-manager', 'common.build.extensionZones.engineering': 'dev' }, 'CONFIG_UNKNOWN_KEY',
-      /unknown configuration key in the release configuration: common\.build\.extensionZones\.engineering \(refusing to guess where it belongs\)/u],
-    [{ 'common.build.desktopExtensions': 'devops-workbench', 'common.build.extensionZones.devops-workbench': 'office' }, 'CONFIG_UNKNOWN_KEY',
-      /unknown configuration key in the release configuration: common\.build\.extensionZones\.devops-workbench \(refusing to guess where it belongs\)/u],
-    // Xiaoyuan is a role like the others: listed, the package carries it and needs its keys (the next test).
-    [{ 'common.build.desktopExtensions': 'xiaoyuan' }, 'CONFIG_INVALID', /common\.build\.desktopExtensions lists xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl/u],
-  ]) {
-    // A path the declaration does not know is written into the document as it is, and refused there.
-    const values = { ...VALUES, ...configuration };
-    const undeclared = Object.fromEntries(Object.entries(configuration).filter(([key]) => !RELEASE_DOCUMENT_KEYS.includes(key)));
-    const env = Object.keys(undeclared).length === 0 ? documentEnv(values) : envOf(withLeaves(documentTextOf(values), undeclared));
-    assert.throws(() => buildEmployeePackage({
-      repoRoot: root, tag: 'v1.2.3', output: join(out, 'refused'), env,
+  const fromFile = (source) => {
+    mkdirSync(join(root, 'deploy'), { recursive: true });
+    writeFileSync(join(root, 'deploy', 'build.json'), `${JSON.stringify({ build: source }, null, 2)}\n`);
+    return buildEmployeePackage({
+      repoRoot: root, tag: 'v1.2.3', output: join(out, 'refused'), env: documentEnv(VALUES),
       buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
-    }), (error) => {
+    });
+  };
+  for (const [source, code, pattern] of [
+    [{ desktopExtensions: 'skills-manager, tools' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.desktopExtensions lists tools, which is not a registered desktop extension/u],
+    [{ desktopExtensions: 'experts,experts' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.desktopExtensions lists experts twice/u],
+    // A zone key counts only for an extension the list names.
+    [{ desktopExtensions: 'skills-manager', extensionZones: { experts: 'office' } }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.experts is set, but build\.desktopExtensions does not list experts/u],
+    [{ desktopExtensions: 'skills-manager', extensionZones: { 'skills-manager': 'dev, intranet' } }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.skills-manager must list dev, office or both, at most once each$/u],
+    // 区域要靠包内的判定规则才能确定：没有判定入口时出包即拒绝，不留到桌面作业才发现。
+    [{ desktopExtensions: 'experts', extensionZones: { experts: 'office' } }, 'DESKTOP_CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.experts limits experts to networks, but the configuration gives no network zone entries$/u],
+    // The suite and the workbench run in both networks: a zone path for either is not a path at all.
+    [{ desktopExtensions: 'skills-manager', extensionZones: { engineering: 'dev' } }, 'CONFIG_UNKNOWN_KEY',
+      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.engineering \(refusing to guess where it belongs\)$/u],
+    [{ desktopExtensions: 'devops-workbench', extensionZones: { 'devops-workbench': 'office' } }, 'CONFIG_UNKNOWN_KEY',
+      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.devops-workbench \(refusing to guess where it belongs\)$/u],
+    // Xiaoyuan is a role like the others: listed, the package carries it and needs its keys (the next test).
+    [{ desktopExtensions: 'xiaoyuan' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.desktopExtensions lists xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl/u],
+    // The file has one section, `build`, and its keys are strings.
+    [{ desktopExtensions: ['egm'] }, 'CONFIG_INVALID', /^build\.desktopExtensions must be a string$/u],
+    ['engineering', 'CONFIG_INVALID', /^build must be a JSON object$/u],
+  ]) {
+    assert.throws(() => fromFile(source), (error) => {
       assert.equal(error.code, code, `${pattern.source}: got ${error.code}: ${error.message}`);
       assert.match(error.message, pattern);
       return true;
@@ -236,6 +247,18 @@ test('every extension besides the enterprise base is one role of the list: the e
   }
   assert.equal(calls.length, 0, 'refused before the first build');
   assert.equal(existsSync(join(out, 'refused')), false);
+  // The list is read from the source being built, whatever the source of the values: a file of
+  // keys lists no extension either, and a checkout without the file ships the enterprise base alone.
+  rmSync(join(root, 'deploy'), { recursive: true, force: true });
+  const bare = buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, 'bare'), configPath: writeEnvFile(t, VALUES), license: 'Apache-2.0', ...builds,
+  });
+  assert.deepEqual(bare.packages.map(({ role }) => role), ['enterprise']);
+  // A file of keys lists no extension: the list is not one of its keys, and writing it there is refused by name.
+  const listed = writeEnvFile(t, { ...VALUES, 'common.build.desktopExtensions': 'skills-manager' });
+  assert.throws(() => parseEnvConfig(readFileSync(listed, 'utf8'), { allowSecret: true }), { code: 'CONFIG_UNKNOWN_KEY', message: /unknown key "common\.build\.desktopExtensions".*stated by deploy\/build\.json/u });
+  // Any other key that is not a file key keeps the plain refusal.
+  assert.throws(() => parseEnvConfig('common.build.publicLicense=Apache-2.0'), { code: 'CONFIG_UNKNOWN_KEY', message: /^\.env line 1: unknown key "common\.build\.publicLicense" \(refusing to guess where it belongs\)$/u });
 });
 
 test('the employee package carries Xiaoyuan when the list names it: connection in the unified file, tokens in the secrets manifest, the row only on', (t) => {
@@ -244,18 +267,23 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
   copyExtensionSources(root);
   const build = (name, env, { secrets, calls } = {}) => buildEmployeePackage({
     repoRoot: root, tag: 'v1.2.3', output: join(out, name), env: documentEnv({ ...VALUES, ...env }), secrets,
+    buildConfig: selectionOf(env),
     buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   });
   const LISTED = { 'common.build.desktopExtensions': 'xiaoyuan' };
 
-  // Not listed, the package carries no Xiaoyuan plugin, so none of its keys may be set: a token
-  // set here would reach no terminal, as nothing would deliver it.
-  for (const key of ['plugin.xiaoyuan.botName', 'plugin.xiaoyuan.dev.apiBaseUrl', 'plugin.xiaoyuan.dev.secrets.pulsarToken', 'plugin.xiaoyuan.office.secrets.pulsarToken']) {
-    const calls = [];
-    expectCode(() => build('refused', { [key]: XIAOYUAN[key] }, { calls }), 'CONFIG_INVALID',
-      new RegExp(`^${key} is set, but common.build.desktopExtensions does not list xiaoyuan$`, 'u'));
-    assert.equal(calls.length, 0, 'refused before the first build');
+  // Not listed, the package carries no Xiaoyuan plugin and delivers none of its keys. They are the
+  // enterprise's values in the document for an extension this tag does not ship: left out with
+  // their tokens and named by path, and no refusal comes of it.
+  for (const [index, key] of ['plugin.xiaoyuan.botName', 'plugin.xiaoyuan.dev.apiBaseUrl', 'plugin.xiaoyuan.dev.secrets.pulsarToken', 'plugin.xiaoyuan.office.secrets.pulsarToken'].entries()) {
+    const leftOut = build(`left-out-${index}`, { [key]: XIAOYUAN[key] });
+    assert.deepEqual(leftOut.packages.map(({ role }) => role), ['enterprise'], key);
+    assert.equal(enterpriseConfigOf(leftOut.output).config.xiaoyuan, undefined, key);
+    assert.deepEqual(leftOut.deliveredSecrets, ['iam.clientSecret'], `${key} is not delivered`);
+    const judged = readReleaseConfiguration({ env: documentEnv({ ...VALUES, [key]: XIAOYUAN[key] }), buildConfig: {} });
+    assert.deepEqual(judged.undelivered, [key]);
+    assert.equal(judged.xiaoyuan, null);
   }
 
   // Listed, all nine keys are required. Both are refused before the first build runs, naming
@@ -352,8 +380,7 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
   assert.match(publicText, /企业助手/u, 'the bot name is configuration and is in the file');
 
   // A token may also be handed over beside the keys, as the build receives a delivered secret:
-  // it fills its key's field and travels exactly as a key's value does. Without the list it has
-  // no row to reach, and is refused like a key.
+  // it fills its key's field and travels exactly as a key's value does.
   const { 'plugin.xiaoyuan.dev.secrets.pulsarToken': dev, 'plugin.xiaoyuan.office.secrets.pulsarToken': office, ...connection } = XIAOYUAN;
   const tokenOf = (field, value) => ({ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field, value });
   const tokens = [tokenOf('dev.pulsarToken', dev), tokenOf('office.pulsarToken', office)];
@@ -364,10 +391,12 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
   assert.deepEqual(readSecretsDelivery(handed.output).entries.map(({ ref, bytes }) => [ref, bytes.toString('utf8')]), [
     [VALUES['plugin.iam.clientSecretRef'], VALUES['plugin.iam.secrets.clientSecret']], ['xiaoyuan_dev_pulsar_token', dev], ['xiaoyuan_office_pulsar_token', office],
   ]);
-  const calls = [];
-  expectCode(() => build('handed-unlisted', {}, { secrets: tokens, calls }), 'CONFIG_INVALID',
-    /^plugin\.xiaoyuan\.dev\.secrets\.pulsarToken is set, but common\.build\.desktopExtensions does not list xiaoyuan$/u);
-  assert.equal(calls.length, 0, 'refused before the first build');
+  // Without the list a handed-over token has no row to reach: it is left out like a key, and the
+  // package carries the IAM client secret alone.
+  const unlisted = build('handed-unlisted', {}, { secrets: tokens });
+  assert.deepEqual(unlisted.packages.map(({ role }) => role), ['enterprise']);
+  assert.deepEqual(unlisted.deliveredSecrets, ['iam.clientSecret']);
+  assert.deepEqual(readReleaseConfiguration({ env: documentEnv(VALUES), secrets: tokens, buildConfig: {} }).secrets, []);
 });
 
 test('Xiaoyuan limited to networks carries the connection and the token of those networks alone, and its row says where it runs', (t) => {
@@ -376,6 +405,7 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   copyExtensionSources(root);
   const build = (name, env, { secrets, calls } = {}) => buildEmployeePackage({
     repoRoot: root, tag: 'v1.2.3', output: join(out, name), env: documentEnv({ ...VALUES, ...env }), secrets,
+    buildConfig: selectionOf(env),
     buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   });
@@ -417,20 +447,25 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   assert.deepEqual(combined.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.office.pulsarToken', 'telemetry.username', 'telemetry.password']);
   assert.equal(inspectEmployeePackage(combined.output).ok, true);
 
-  // The other network's keys have no terminal left to reach, its token included: refused by name,
-  // a token handed over beside the keys like a key's own value.
-  for (const key of Object.keys(of('dev'))) {
-    const calls = [];
-    expectCode(() => build('refused', { ...LISTED, [zones]: 'office', ...OFFICE, [key]: XIAOYUAN[key] }, { calls }), 'CONFIG_INVALID',
-      new RegExp(`^${key} is set, but ${zones} limits xiaoyuan to office$`, 'u'));
-    assert.equal(calls.length, 0, 'refused before the first build');
+  // The other network's keys have no terminal left to reach, its token included. Written in the
+  // document, they are left out and the package is the one built without them, byte for byte in
+  // what it carries; a token handed over beside the keys is scoped like a key's own value.
+  for (const [index, key] of Object.keys(of('dev')).entries()) {
+    const env = { ...LISTED, [zones]: 'office', ...OFFICE, [key]: XIAOYUAN[key] };
+    const withOther = build(`other-${index}`, env);
+    assert.deepEqual(withOther.packages.map(({ role, networkZones }) => [role, networkZones]), [['enterprise', undefined], ['xiaoyuan', ['office']]]);
+    assert.deepEqual(enterpriseConfigOf(withOther.output).config.xiaoyuan, enterpriseConfigOf(office.output).config.xiaoyuan);
+    assert.deepEqual(withOther.deliveredSecrets, office.deliveredSecrets);
+    for (const file of [ENTERPRISE_CONFIG_FILE, EMPLOYEE_MANIFEST_FILE]) {
+      assert.equal(readFileSync(join(withOther.output, file), 'utf8').includes(XIAOYUAN[key]), false, `${key} is not in ${file}`);
+    }
+    assert.deepEqual(readReleaseConfiguration({ env: documentEnv({ ...VALUES, ...env }), buildConfig: selectionOf(env) }).undelivered, [key]);
   }
   {
-    const calls = [];
-    expectCode(() => build('refused-handed', { ...LISTED, [zones]: 'office', ...OFFICE }, { calls,
-      secrets: [{ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field: 'dev.pulsarToken', value: XIAOYUAN['plugin.xiaoyuan.dev.secrets.pulsarToken'] }] }), 'CONFIG_INVALID',
-      /^plugin\.xiaoyuan\.dev\.secrets\.pulsarToken is set, but common\.build\.extensionZones\.xiaoyuan limits xiaoyuan to office$/u);
-    assert.equal(calls.length, 0, 'refused before the first build');
+    const devToken = { plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field: 'dev.pulsarToken', value: XIAOYUAN['plugin.xiaoyuan.dev.secrets.pulsarToken'] };
+    const scoped = readReleaseConfiguration({ env: documentEnv({ ...VALUES, ...LISTED, ...OFFICE }), secrets: [devToken], buildConfig: selectionOf({ ...LISTED, [zones]: 'office' }) });
+    assert.deepEqual(scoped.secrets, [], 'the token of the network the extension is not limited to is not handed over');
+    assert.deepEqual(scoped.tokens.map(({ field }) => field), ['office.pulsarToken']);
   }
 
   // One of the five left out is refused by name, as one of the nine is when the extension is not limited.
@@ -438,8 +473,9 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
     [{ ...LISTED, [zones]: 'office', ...of('office') }, /five keys are required; not set: plugin\.xiaoyuan\.botName$/u],
     [{ ...LISTED, [zones]: 'office', ...OFFICE, 'plugin.xiaoyuan.office.secrets.pulsarToken': '' }, /five keys are required; not set: plugin\.xiaoyuan\.office\.secrets\.pulsarToken$/u],
     [{ ...LISTED, [zones]: 'dev', ...of('dev') }, /five keys are required; not set: plugin\.xiaoyuan\.botName$/u],
-    // A key of the network the extension is not limited to counts as set, and is refused, before any key is missed.
-    [{ ...LISTED, [zones]: 'dev', ...OFFICE }, /^plugin\.xiaoyuan\.office\.apiBaseUrl is set, but common\.build\.extensionZones\.xiaoyuan limits xiaoyuan to dev$/u],
+    // A key of the network the extension is not limited to does not count towards the five: the
+    // dev keys are what is missing, and are named.
+    [{ ...LISTED, [zones]: 'dev', ...OFFICE }, /^deploy\/build\.json: build\.desktopExtensions lists xiaoyuan, so its five keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl, plugin\.xiaoyuan\.dev\.brokerUrl, plugin\.xiaoyuan\.dev\.pulsarNamespace, plugin\.xiaoyuan\.dev\.secrets\.pulsarToken$/u],
   ]) {
     const calls = [];
     expectCode(() => build('refused', env, { calls }), 'CONFIG_INVALID', pattern);
@@ -459,7 +495,17 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
 
   // The production package the decision of #993 describes: every role of the registry listed,
   // Xiaoyuan limited to the office network and the experts to the dev network. The manifest
-  // carries five extension rows in the order of the list, the two limited ones with their networks.
+  // carries the extension rows in the order of the list, the two limited ones with their networks.
+  // The repository's own `deploy/build.json` states that list: it is the one the workflow reads
+  // from the tag, judged clean against a document that gives what its extensions need.
+  const repository = buildConfigOf(TOOL_ROOT);
+  assert.deepEqual(desktopExtensionsOf(repository), [
+    { role: 'engineering' }, { role: 'xiaoyuan', networkZones: ['office'] }, { role: 'skills-manager' },
+    { role: 'experts', networkZones: ['dev'] }, { role: 'devops-workbench' }, { role: 'egm' },
+  ]);
+  const stated = judgeReleaseConfiguration({ document: releaseConfigFromJsonText(documentTextOf({ ...VALUES, ...rules, ...OFFICE })), buildConfig: repository });
+  assert.deepEqual(stated.undelivered, []);
+  assert.deepEqual(stated.xiaoyuan, enterpriseConfigOf(office.output).config.xiaoyuan);
   const production = build('production', {
     'common.build.desktopExtensions': 'engineering, skills-manager, devops-workbench, xiaoyuan, experts',
     [desktopExtensionZonesPath('experts')]: 'dev', [zones]: 'office', ...rules, ...OFFICE,
@@ -473,12 +519,13 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   assert.equal(inspectEmployeePackage(production.output).ok, true);
 
   // The zone key is under the list's rules like every other one: it counts only for an extension
-  // the list names, and a limited extension needs the zone entries to be judged at all.
+  // the list names, and a limited extension needs the zone entries to be judged at all. A refusal
+  // names the file and the key's place in it.
   for (const [env, code, pattern] of [
-    [{ [zones]: 'office' }, 'CONFIG_INVALID', /^common\.build\.extensionZones\.xiaoyuan is set, but common\.build\.desktopExtensions does not list xiaoyuan$/u],
-    [{ 'common.build.desktopExtensions': 'skills-manager', [zones]: 'office', ...rules }, 'CONFIG_INVALID', /extensionZones\.xiaoyuan is set, but common\.build\.desktopExtensions does not list xiaoyuan/u],
-    [{ 'common.build.desktopExtensions': 'xiaoyuan', [zones]: 'office', ...OFFICE }, 'DESKTOP_CONFIG_INVALID', /common\.build\.extensionZones\.xiaoyuan limits xiaoyuan to networks, but the configuration gives no network zone entries/u],
-    [{ ...LISTED, [zones]: 'intranet', ...XIAOYUAN }, 'CONFIG_INVALID', /common\.build\.extensionZones\.xiaoyuan must list dev, office or both, at most once each/u],
+    [{ [zones]: 'office' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.xiaoyuan is set, but build\.desktopExtensions does not list xiaoyuan$/u],
+    [{ 'common.build.desktopExtensions': 'skills-manager', [zones]: 'office', ...rules }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.xiaoyuan is set, but build\.desktopExtensions does not list xiaoyuan$/u],
+    [{ 'common.build.desktopExtensions': 'xiaoyuan', [zones]: 'office', ...OFFICE }, 'DESKTOP_CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.xiaoyuan limits xiaoyuan to networks, but the configuration gives no network zone entries$/u],
+    [{ ...LISTED, [zones]: 'intranet', ...XIAOYUAN }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.xiaoyuan must list dev, office or both, at most once each$/u],
   ]) {
     // Three come from where the list is read, one from the build's own judgement of the entries.
     const calls = [];
@@ -496,8 +543,10 @@ test('Xiaoyuan keys in a KEY=VALUE file build the package a document builds', (t
   copyExtensionSources(root);
   const out = temp(t, 'forge-private-xiaoyuan-file-');
   const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers };
-  const values = { ...VALUES, 'common.build.desktopExtensions': 'xiaoyuan', ...XIAOYUAN };
-  const build = (name, source) => buildEmployeePackage({ repoRoot: root, tag: 'v1.2.3', output: join(out, name), ...builds, ...source });
+  // The list is no key of the file either: it comes from the build configuration for a file as
+  // for a document.
+  const values = { ...VALUES, ...XIAOYUAN };
+  const build = (name, source) => buildEmployeePackage({ repoRoot: root, tag: 'v1.2.3', output: join(out, name), buildConfig: selectionOf(XIAOYUAN_LISTED), ...builds, ...source });
   const fromFile = build('file', { configPath: writeEnvFile(t, values), license: 'Apache-2.0' });
   const fromDocument = build('document', { env: documentEnv(values) });
   // The same rows, the same connection, the same tokens: the source changes nothing but where the license is stated.
@@ -546,6 +595,11 @@ function legacySkillsConfig(env = VALUES) {
     .map(([key, value]) => `${key}=${key === 'plugin.nacos.username' || key === 'plugin.nacos.password' ? `"${value}"` : value}`).join('\n');
   return buildConfig(parseEnvConfig(text, { allowSecret: true }));
 }
+
+/** The build configuration of a package that lists these roles and nothing else: what the build reads from `deploy/build.json`, as a test states it to the build. */
+const listing = (...roles) => selectionOf({ 'common.build.desktopExtensions': roles.join(', ') });
+/** The build configuration of a package that carries the enterprise base alone. */
+const BASE_ONLY = {};
 
 function expectCode(fn, code, pattern) {
   assert.throws(fn, (error) => {
@@ -693,7 +747,7 @@ test('every configuration key reaches its field, from the environment and from a
   assert.deepEqual(resolveEmployeeConfig({ configPath: writeEnvFile(t, EVERY_KEY) }), explicit);
   // So do the same keys in a release configuration document, which also states the build's license.
   assert.deepEqual(
-    readReleaseConfiguration({ document: releaseConfigFromJsonText(JSON.stringify(documentOf({ ...IAM_ONLY, 'common.build.publicLicense': 'UNLICENSED' }))) }).config,
+    readReleaseConfiguration({ document: releaseConfigFromJsonText(JSON.stringify(documentOf({ ...IAM_ONLY, 'common.build.publicLicense': 'UNLICENSED' }))), buildConfig: {} }).config,
     explicit,
   );
 
@@ -938,7 +992,7 @@ test('the package is complete, self-verifying and carries the configuration wher
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv({ ...VALUES, 'common.build.desktopExtensions': 'engineering' }),
+    env: documentEnv(VALUES), buildConfig: listing('engineering'),
     buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   });
@@ -1195,7 +1249,7 @@ test('a secret of another extension travels under its own name, beside the IAM c
   const out = temp(t, 'forge-employee-secrets-');
   const output = join(out, 'package');
   const result = buildEmployeePackage({
-    repoRoot: root, tag: TAG, output, env: documentEnv({ ...VALUES, ...XIAOYUAN_LISTED }), secrets: PULSAR_SECRETS,
+    repoRoot: root, tag: TAG, output, env: documentEnv({ ...VALUES, ...XIAOYUAN_LISTED }), secrets: PULSAR_SECRETS, buildConfig: selectionOf(XIAOYUAN_LISTED),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   });
 
@@ -1262,7 +1316,7 @@ test('a package without the IAM client secret can still carry the other secrets'
   const out = temp(t, 'forge-employee-public-secrets-');
   const output = join(out, 'package');
   const result = buildEmployeePackage({
-    repoRoot: root, tag: TAG, output, env: documentEnv({ ...withoutSecret, 'plugin.iam.authMode': 'public', ...XIAOYUAN_LISTED }), secrets: PULSAR_SECRETS,
+    repoRoot: root, tag: TAG, output, env: documentEnv({ ...withoutSecret, 'plugin.iam.authMode': 'public', ...XIAOYUAN_LISTED }), secrets: PULSAR_SECRETS, buildConfig: selectionOf(XIAOYUAN_LISTED),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   });
   // The IAM flag keeps its meaning; the general one is what a gate has to read.
@@ -1285,12 +1339,9 @@ test('the build checks itself: a secret in the clear anywhere in the package sto
   const out = temp(t, 'forge-employee-exposed-');
   const output = join(out, 'package');
   // Xiaoyuan is listed and gives all nine keys: the two tokens travel like any key's value.
-  const env = {
-    ...VALUES, 'common.build.desktopExtensions': 'xiaoyuan', ...XIAOYUAN,
-    'plugin.xiaoyuan.dev.secrets.pulsarToken': PULSAR_TOKEN, 'plugin.xiaoyuan.office.secrets.pulsarToken': OA_PULSAR_TOKEN,
-  };
+  const env = { ...VALUES, ...XIAOYUAN, 'plugin.xiaoyuan.dev.secrets.pulsarToken': PULSAR_TOKEN, 'plugin.xiaoyuan.office.secrets.pulsarToken': OA_PULSAR_TOKEN };
   const build = (secrets, buildPublicReleaseImpl) => buildEmployeePackage({
-    repoRoot: root, tag: TAG, output, env: documentEnv(env), secrets, buildPublicReleaseImpl, buildCliLaunchersImpl: fakeCliLaunchers,
+    repoRoot: root, tag: TAG, output, env: documentEnv(env), secrets, buildConfig: listing('xiaoyuan'), buildPublicReleaseImpl, buildCliLaunchersImpl: fakeCliLaunchers,
   });
   const published = () => readdirSync(out);
 
@@ -1358,7 +1409,8 @@ test('a secret the build cannot deliver is refused by name, before anything is b
   for (const [configuration, secrets, pattern] of refused) {
     expectCode(
       () => buildEmployeePackage({
-        repoRoot: root, tag: TAG, output, env: documentEnv({ ...VALUES, ...configuration }), secrets, buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
+        repoRoot: root, tag: TAG, output, env: documentEnv({ ...VALUES, ...configuration }), secrets, buildConfig: selectionOf(configuration),
+        buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
       }),
       'CONFIG_INVALID', pattern,
     );
@@ -1367,7 +1419,7 @@ test('a secret the build cannot deliver is refused by name, before anything is b
   expectCode(
     () => buildEmployeePackage({
       repoRoot: root, tag: TAG, output, env: documentEnv({ ...VALUES, ...LISTED }), secrets: [{ ...PULSAR_SECRET, value: 'é'.repeat(8 * 1024 + 1) }],
-      buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
+      buildConfig: selectionOf(LISTED), buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
     }),
     'CONFIG_INVALID', /xiaoyuan\.dev\.pulsarToken is too large/,
   );
@@ -1882,7 +1934,7 @@ test('--companions-from 把伴随清单与 tgz 一起打进交付目录，并纳
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv({ ...VALUES, 'common.build.desktopExtensions': 'engineering' }),
+    env: documentEnv(VALUES), buildConfig: listing('engineering'),
     companionsFrom: from,
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
@@ -1934,7 +1986,7 @@ test('声明了 required 伴随包却没有来源时制包失败，且不留下�
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv({ ...VALUES, 'common.build.desktopExtensions': 'engineering' }),
+    env: documentEnv(VALUES), buildConfig: listing('engineering'),
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   }), 'COMPANION_SOURCE_MISSING', /dsh-plugin-teamflow@0\.3\.5/u);
@@ -1950,7 +2002,7 @@ test('可选伴随包没有来源时制包继续，产物不含伴随包', (t) =
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv({ ...VALUES, 'common.build.desktopExtensions': 'engineering' }),
+    env: documentEnv(VALUES), buildConfig: listing('engineering'),
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   });
@@ -1972,7 +2024,7 @@ test('伴随 tgz 的包名或版本与声明不符时拒绝打包', (t) => {
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv({ ...VALUES, 'common.build.desktopExtensions': 'engineering' }),
+    env: documentEnv(VALUES), buildConfig: listing('engineering'),
     companionsFrom: from,
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
@@ -1989,7 +2041,7 @@ test('--companions-npm-registry 只经注入的 pack 命令取包，命令形如
     repoRoot: root,
     tag: TAG,
     output,
-    configPath: writeEnvFile(t, { ...VALUES, 'common.build.desktopExtensions': 'engineering' }),
+    configPath: writeEnvFile(t, VALUES), buildConfig: listing('engineering'),
     license: 'Apache-2.0',
     companionsNpmRegistry: 'https://npm.corp.example/repository/npm',
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
@@ -2027,8 +2079,9 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-');
   copyExtensionSources(root);
-  // Every section the document carries, at once: IAM, the desktop shell, the network zones and
-  // the extension switches.
+  // Every section the document carries, at once: IAM, the desktop shell and the network zones. The
+  // extension list is the repository's, in its build configuration, and is the same for the three
+  // sources; a document and a file of keys carry none of it.
   const configuration = {
     ...VALUES,
     'common.desktop.feedUrl': 'https://update-5e2b.corp.example/feed/',
@@ -2036,8 +2089,6 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
     'common.desktop.iamDisplayName': '集团统一认证',
     'common.networkZones.dev': 'http://devops-4c8e.corp.example/',
     'common.networkZones.office': 'http://devopsbg-4c8e.corp.example',
-    'common.build.desktopExtensions': 'experts, skills-manager',
-    [desktopExtensionZonesPath('experts')]: 'office',
   };
   const calls = [];
   const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers };
@@ -2048,9 +2099,11 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
     file: { configPath: writeEnvFile(t, configuration), license: 'Apache-2.0' },
     environment: { env: documentEnv(configuration) },
   };
+  const buildConfig = listing('experts', 'skills-manager');
+  Object.assign(buildConfig, selectionOf({ [desktopExtensionZonesPath('experts')]: 'office' }));
   const built = {};
   for (const [name, source] of Object.entries(sources)) {
-    built[name] = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, name), ...builds, ...source });
+    built[name] = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, name), buildConfig, ...builds, ...source });
     assert.equal(inspectEmployeePackage(built[name].output).ok, true, name);
   }
   assert.deepEqual(calls.map((call) => call.license), ['Apache-2.0', 'Apache-2.0', 'Apache-2.0']);
@@ -2083,19 +2136,20 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
   }
 });
 
-test('统一构建自身的输入也只来自文档：许可与伴随包源由文档的键给出，研发套件由扩展列表给出；再以选项给出即拒绝', (t) => {
+test('统一构建自身的输入也只来自文档：许可与伴随包源由文档的键给出，研发套件由仓库构建配置的列表给出；再以选项给出即拒绝', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-inputs-');
   // The values as every source carries them; the document is written from them, by section.
   const base = Object.fromEntries(Object.entries(VALUES).filter(([key]) => RELEASE_DOCUMENT_KEYS.includes(key)));
   const stated = { ...base, 'common.build.publicLicense': 'Apache-2.0' };
-  // The suite is a role of the extension list, like every other plugin besides the enterprise base.
-  const listed = { ...stated, 'common.build.desktopExtensions': 'engineering' };
+  // The suite is a role of the extension list, like every other plugin besides the enterprise base:
+  // the build configuration lists it, and the document gives the companion registry it needs.
+  const listed = { ...stated, 'common.build.companionNpmRegistry': 'https://npm.corp.example/repository/npm' };
   const suite = { name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true };
-  const build = (name, values, extra = {}) => {
+  const build = (name, values, extra = {}, buildConfig = BASE_ONLY) => {
     const calls = [];
     const result = buildEmployeePackage({
-      repoRoot: root, tag: TAG, output: join(out, name), configJson: writeDocument(t, documentOf(values)),
+      repoRoot: root, tag: TAG, output: join(out, name), configJson: writeDocument(t, documentOf(values)), buildConfig,
       buildPublicReleaseImpl: builderWithCompanions({ commit, calls, companions: [suite] }),
       buildCliLaunchersImpl: fakeCliLaunchers, ...extra,
     });
@@ -2106,16 +2160,24 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
   expectCode(() => build('no-license', base), 'CONFIG_INVALID', /^common\.build\.publicLicense is not set/u);
   const plain = build('plain', stated);
   assert.deepEqual(plain.calls.map((call) => call.license), ['Apache-2.0'], 'the builder is asked for the stated license');
-  assert.deepEqual(plain.result.packages.map(({ role }) => role), ['enterprise'], 'the engineering suite ships only when the document\'s list names it');
+  assert.deepEqual(plain.result.packages.map(({ role }) => role), ['enterprise'], 'the engineering suite ships only when the build configuration lists it');
   assert.deepEqual(plain.result.companions, []);
-  // The suite, and with it the companions, come from keys of the same document.
+  // A registry in the document serves the suite alone: with the suite not listed it is not used,
+  // the package carries no companions, and the key is named among those left out.
+  const unused = build('registry-unlisted', listed);
+  assert.deepEqual(unused.result.packages.map(({ role }) => role), ['enterprise']);
+  assert.deepEqual(unused.result.companions, []);
+  assert.deepEqual(readReleaseConfiguration({
+    configJson: writeDocument(t, documentOf(listed)), buildConfig: BASE_ONLY,
+  }).undelivered, ['common.build.companionNpmRegistry']);
+  // The suite, and with it the companions, come from the build configuration and a key of the document together.
   const packed = [];
-  const engineering = build('engineering', { ...listed, 'common.build.companionNpmRegistry': 'https://npm.corp.example/repository/npm' }, {
+  const engineering = build('engineering', listed, {
     packCompanionImpl: (declaration, { registry, destination }) => {
       packed.push({ declaration, registry });
       writeFileSync(join(destination, companionTarballName(declaration)), companionBytes(declaration));
     },
-  });
+  }, listing('engineering'));
   assert.deepEqual(engineering.calls.map((call) => [call.license, call.entry ?? ENTRY]), [['Apache-2.0', ENTRY], ['Apache-2.0', ENGINEERING]]);
   assert.deepEqual(engineering.result.packages.map(({ role }) => role), ['enterprise', 'engineering']);
   assert.deepEqual(packed.map(({ declaration: { name, version, required }, registry }) => ({ name, version, required, registry })), [
@@ -2125,21 +2187,23 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
   // Stated wrongly, each is refused by name before anything is built; the parser's own words,
   // which quote the value, are not the message. A document is refused in the terms it is written.
   for (const [document, code, pattern] of [
-    [documentOf({ ...stated, 'common.build.companionNpmRegistry': 'https://npm.corp.example' }), 'CONFIG_INVALID', /^common\.build\.companionNpmRegistry is set, but common\.build\.desktopExtensions does not list engineering$/u],
     [documentOf({ ...listed, 'common.build.companionNpmRegistry': 'ftp://npm-7f3a.corp.example' }), 'CONFIG_INVALID', /^common\.build\.companionNpmRegistry must be an http\(s\) URL$/u],
     // The suite's old switch is not a key any more: a document that still carries it stops here, by name.
     [{ ...documentOf(listed), HELUO_WITH_ENGINEERING: 'true' }, 'CONFIG_UNKNOWN_KEY', /^unknown configuration key in the release configuration: HELUO_WITH_ENGINEERING is not one of the two parts of the document, common and plugin \(refusing to guess where it belongs\)$/u],
+    // The extension list is not a key of the document any more: one that still carries it stops here, told where it is read now.
+    [{ ...documentOf(listed), common: { ...documentOf(listed).common, build: { ...documentOf(listed).common.build, desktopExtensions: 'engineering' } } },
+      'CONFIG_INVALID', /^common\.build\.desktopExtensions cannot come from the release configuration: .*deploy\/build\.json/u],
     // The document is grouped by plugin: the flat document that came before it is refused as a whole.
     [stated, 'CONFIG_UNKNOWN_KEY', /^unknown configuration key in the release configuration: plugin\.iam\.authMode is not one of the two parts of the document, common and plugin \(refusing to guess where it belongs\)$/u],
   ]) {
     const calls = [];
     assert.throws(() => buildEmployeePackage({
-      repoRoot: root, tag: TAG, output: join(out, 'refused'), configJson: writeDocument(t, document),
+      repoRoot: root, tag: TAG, output: join(out, 'refused'), configJson: writeDocument(t, document), buildConfig: listing('engineering'),
       buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
     }), (error) => error.code === code && pattern.test(error.message), pattern.source);
     assert.deepEqual(calls, []);
   }
-  assert.deepEqual(readdirSync(out).sort(), ['engineering', 'engineering.zip', 'plain', 'plain.zip'], 'a refused build leaves nothing behind');
+  assert.deepEqual(readdirSync(out).sort(), ['engineering', 'engineering.zip', 'plain', 'plain.zip', 'registry-unlisted', 'registry-unlisted.zip'], 'a refused build leaves nothing behind');
 
   // The document is the whole configuration: whether passed by `--config-json` or by
   // `--config-from-env`, the same decisions given as options beside it would be a second opinion.
@@ -2157,16 +2221,15 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
   assert.equal(existsSync(join(out, 'beside')), false);
 
   // `--config-from-env` reads the same document and applies the same `common.build.*` inputs and
-  // refusals as `--config-json`: missing license, invalid companion registry, unlisted engineering,
-  // and passing the license and companion registry through to the builders.
+  // refusals as `--config-json`: missing license, invalid companion registry with the suite
+  // listed, and passing the license and companion registry through to the builders.
   for (const [values, code, pattern] of [
     [base, 'CONFIG_INVALID', /^common\.build\.publicLicense is not set/u],
-    [{ ...stated, 'common.build.companionNpmRegistry': 'https://npm.corp.example' }, 'CONFIG_INVALID', /^common\.build\.companionNpmRegistry is set, but common\.build\.desktopExtensions does not list engineering$/u],
     [{ ...listed, 'common.build.companionNpmRegistry': 'ftp://npm-7f3a.corp.example' }, 'CONFIG_INVALID', /^common\.build\.companionNpmRegistry must be an http\(s\) URL$/u],
   ]) {
     const calls = [];
     assert.throws(() => buildEmployeePackage({
-      repoRoot: root, tag: TAG, output: join(out, 'refused-env'), env: envOf(JSON.stringify(documentOf(values))),
+      repoRoot: root, tag: TAG, output: join(out, 'refused-env'), env: envOf(JSON.stringify(documentOf(values))), buildConfig: listing('engineering'),
       buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
     }), (error) => error.code === code && pattern.test(error.message), pattern.source);
     assert.deepEqual(calls, []);
@@ -2175,7 +2238,7 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
   const envPacked = [];
   const envEngineering = buildEmployeePackage({
     repoRoot: root, tag: TAG, output: join(out, 'env-engineering'),
-    env: envOf(JSON.stringify(documentOf({ ...listed, 'common.build.companionNpmRegistry': 'https://npm.corp.example/repository/npm' }))),
+    env: envOf(JSON.stringify(documentOf(listed))), buildConfig: listing('engineering'),
     buildPublicReleaseImpl: builderWithCompanions({ commit, calls: envCalls, companions: [suite] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
     packCompanionImpl: (declaration, { registry, destination }) => {
@@ -2189,10 +2252,10 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
   ]);
   assert.deepEqual(envEngineering.companions, engineering.result.companions);
   // A directory of companion tarballs is a handover path, not a value: it stays, and it needs
-  // the suite in the document's list.
+  // the suite in the build configuration's list.
   const from = temp(t, 'forge-companions-from-');
   writeFileSync(join(from, companionTarballName(suite)), companionBytes());
-  assert.deepEqual(build('handed-over', listed, { companionsFrom: from }).result.companions.map(({ name }) => name), [TEAMFLOW]);
+  assert.deepEqual(build('handed-over', stated, { companionsFrom: from }, listing('engineering')).result.companions.map(({ name }) => name), [TEAMFLOW]);
   expectCode(() => build('handed-without-suite', stated, { companionsFrom: from }), 'BAD_ARGUMENT',
     /--companions-from and --companions-npm-registry require the engineering suite \(the extension list of the configuration must name engineering\)/u);
 });
@@ -2202,13 +2265,13 @@ test('文档与 KEY=VALUE 文件一样只在对打包者私有时才读取；坏
   const out = temp(t, 'forge-employee-document-private-');
   const file = writeDocument(t, documentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED' }));
   chmodSync(file, 0o644);
-  expectCode(() => judgeReleaseConfiguration({ configJson: file }), 'CONFIG_PERMISSIONS', /chmod 600/u);
+  expectCode(() => judgeReleaseConfiguration({ configJson: file, buildConfig: BASE_ONLY }), 'CONFIG_PERMISSIONS', /chmod 600/u);
   chmodSync(file, 0o600);
-  judgeReleaseConfiguration({ configJson: file });
+  judgeReleaseConfiguration({ configJson: file, buildConfig: BASE_ONLY });
   // A directory, or nothing at all, where the file should be is refused the same way as for --config.
   const directory = temp(t, 'forge-employee-document-directory-');
-  expectCode(() => judgeReleaseConfiguration({ configJson: directory }), 'CONFIG_INVALID', /must be a regular file/u);
-  expectCode(() => judgeReleaseConfiguration({ configJson: join(out, 'absent.json') }), 'CONFIG_UNREADABLE', /cannot read configuration file/u);
+  expectCode(() => judgeReleaseConfiguration({ configJson: directory, buildConfig: BASE_ONLY }), 'CONFIG_INVALID', /must be a regular file/u);
+  expectCode(() => judgeReleaseConfiguration({ configJson: join(out, 'absent.json'), buildConfig: BASE_ONLY }), 'CONFIG_UNREADABLE', /cannot read configuration file/u);
 
   const calls = [];
   // A value of the document is one line: the parser refuses a line break by the key's path.
@@ -2232,19 +2295,19 @@ test('文档与 KEY=VALUE 文件一样只在对打包者私有时才读取；坏
 test('暂存文件构建读完即删：带 --remove-config-json 时读完就删，文档被拒时同样已删；不带时原样保留', (t) => {
   // 带标志：文档读完、判定之前文件就不在了，磁盘上不留整份配置。
   let file = writeDocument(t, documentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED' }));
-  judgeReleaseConfiguration({ configJson: file, removeConfigJson: true });
+  judgeReleaseConfiguration({ configJson: file, removeConfigJson: true, buildConfig: BASE_ONLY });
   assert.equal(existsSync(file), false);
   // 文档被拒：文件同样已删，被拒的文档不留在磁盘上。
   file = writeDocument(t, documentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED', 'plugin.iam.clientId': 'client-5b2e\n8d7f' }));
-  assert.throws(() => judgeReleaseConfiguration({ configJson: file, removeConfigJson: true }),
+  assert.throws(() => judgeReleaseConfiguration({ configJson: file, removeConfigJson: true, buildConfig: BASE_ONLY }),
     (error) => error.code === 'CONFIG_INVALID' && /plugin\.iam\.clientId must be a single line/u.test(error.message));
   assert.equal(existsSync(file), false);
   // 读不到就不删：没有东西被读过，文件本来也不在那里。
   const absent = join(temp(t, 'forge-employee-document-absent-'), 'absent.json');
-  expectCode(() => judgeReleaseConfiguration({ configJson: absent, removeConfigJson: true }), 'CONFIG_UNREADABLE', /cannot read configuration file/u);
+  expectCode(() => judgeReleaseConfiguration({ configJson: absent, removeConfigJson: true, buildConfig: BASE_ONLY }), 'CONFIG_UNREADABLE', /cannot read configuration file/u);
   // 不带标志：本地演练自带的文档是打包者自己的文件，原样保留。
   file = writeDocument(t, documentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED' }));
-  judgeReleaseConfiguration({ configJson: file });
+  judgeReleaseConfiguration({ configJson: file, buildConfig: BASE_ONLY });
   assert.equal(existsSync(file), true);
   // 标志只跟 --config-json 一起给：别的来源没有暂存文件可删。
   const parsed = parseArguments(['--tag', TAG, '--output', 'out', '--config-json', 'release-config.json', '--remove-config-json']);
@@ -2275,7 +2338,7 @@ test('随包交付 EGM：解析上游并记录 commit/version/SHA-256，同 comm
     repoRoot: root,
     tag: TAG,
     output: join(out, name),
-    env: documentEnv({ ...VALUES, 'common.build.desktopExtensions': 'egm' }),
+    env: documentEnv(VALUES), buildConfig: listing('egm'),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }),
     buildCliLaunchersImpl: fakeCliLaunchers,
     ...egmOptions,

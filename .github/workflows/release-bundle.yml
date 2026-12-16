@@ -42,13 +42,18 @@ name: release-bundle
 #   - its deployment branches and tags: restrict to the tag pattern `v*`;
 #   - environment secret: `HELUO_RELEASE_CONFIG`, a JSON document, among whose
 #     paths are `common.build.publicLicense` (the declared license of the
-#     build), `common.build.desktopExtensions` (the extensions the package
-#     carries besides the enterprise base: `engineering` adds the engineering
-#     suite, `xiaoyuan` the Xiaoyuan plugin, `skills-manager`, `experts`, and
-#     `egm` their plugins) and `common.build.companionNpmRegistry` (the internal
-#     registry the engineering suite's companion packages are packed from;
-#     empty means the build leaves the optional companions out instead of
-#     reaching for a public registry).
+#     build) and `common.build.companionNpmRegistry` (the internal registry the
+#     engineering suite's companion packages are packed from; empty means the
+#     build leaves the optional companions out instead of reaching for a public
+#     registry).
+#   Which extensions the package carries, and in which networks, is the one
+#   input that is not a value: `deploy/build.json` of the tagged checkout states
+#   it (`build.desktopExtensions`, with `engineering` adding the engineering
+#   suite and `xiaoyuan`, `skills-manager`, `experts`, `devops-workbench` and
+#   `egm` their plugins, and `build.extensionZones` limiting a role to
+#   networks). It changes with the code, under review; the document gives the
+#   values an extension needs, and a value whose extension is not listed is
+#   left out of the package.
 #   Companion tarballs are fetched from that registry at build time and shipped
 #   inside the package: the repository never carries them, and no employee
 #   machine is asked to reach a registry.

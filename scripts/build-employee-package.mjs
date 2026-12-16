@@ -8,9 +8,9 @@
  *     IAM, the Xiaoyuan and the desktop configuration in their run-time shape, and
  *     the network zone entries the installer probes. One file for every reader
  *   - `enterprise-plugin/` — the enterprise plugin tarball, beside the installer
- *   - `engineering-plugin/` — the engineering suite when it is listed
- *     (`build.desktopExtensions` in a document), plus `companions.json` and `companions/` when
- *     the suite declares companions
+ *   - `engineering-plugin/` — the engineering suite when the repository's build configuration
+ *     lists it (`build.desktopExtensions` of `deploy/build.json`), plus `companions.json` and
+ *     `companions/` when the suite declares companions
  *   - `<role>-plugin/` — every other extension the list names, built here as well:
  *     an extension reaches a terminal only inside this package, built once
  *   - `installer/`, `INSTALL.md` — the installer the desktop shell calls on first
@@ -47,13 +47,17 @@
  *
  * The release workflow hands the configuration over as a document (`--config-json <file>`): the
  * value of the `HELUO_RELEASE_CONFIG` Secret, which `env-contract.mjs stage` judged and wrote.
- * It is the one source that also gives the build's own inputs — the license, the extensions
- * (hence the engineering suite) and the companion registry — in the `common.build` section of
- * the document
+ * It is the one source that also gives the build's own inputs — the license and the companion
+ * registry — in the `common.build` section of the document
  * (`scripts/lib/release-config.mjs`). A local rehearsal passes the same document through the
  * environment (`--config-from-env` reads the `HELUO_RELEASE_CONFIG` variable, as the staging step
  * does), or writes the same keys as `path=value` lines in a file (`--config <file>`) and gives
  * the license and the companion registry as options.
+ *
+ * Which extensions the package carries, and in which networks, comes from none of these: it is
+ * the repository's build configuration, `deploy/build.json` of the source being built (the tag
+ * the workflow checks out). The document holds the enterprise's values; a value whose extension
+ * the list leaves out is not delivered, and is not an error either.
  *
  * `--remove-config-json` goes with a document the workflow staged: the file holds every value
  * of the configuration, so the build deletes it the moment it has read it, before the document
@@ -114,12 +118,14 @@ import {
 import {
   BUILD_INPUT_PATHS,
   DECLARED_RELEASE_KEYS,
+  buildConfigKey,
+  buildConfigOf,
   deliveredSecretsOf,
   desktopExtensionsOf,
-  desktopExtensionZonesPath,
   desktopPresentationOf,
   desktopUpdateOf,
-  DESKTOP_EXTENSIONS_PATH,
+  extensionDelivers,
+  extensionZonesPath,
   IAM_RELEASE_KEYS,
   NETWORKS,
   networkZonesOf,
@@ -127,6 +133,7 @@ import {
   registeredExtension,
   releaseConfigFromJsonText,
   releaseSectionOf,
+  scopedToExtensions,
 } from './lib/release-config.mjs';
 import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
 
@@ -301,13 +308,13 @@ const KEY_COUNTS = Object.freeze({ 5: 'five', 9: 'nine' });
 
 /**
  * The `xiaoyuan` namespace of the package's unified configuration file, or null when the
- * extension list does not name Xiaoyuan: the package then carries no Xiaoyuan plugin, and
- * none of its nine keys may be set. Listed, the bot's name and the keys of every network
- * the extension runs in are required (CORP-DSH-ARCH-010 §9.2): four keys for a network,
- * its three connection fields and its token. A token reaches a terminal only as the package
+ * extension list does not name Xiaoyuan: the package then carries no Xiaoyuan plugin and delivers
+ * none of its nine keys, whichever are set. Listed, the bot's name and the keys of every network
+ * the extension runs in are required (CORP-DSH-ARCH-010 §9.2): four keys for a network, its
+ * three connection fields and its token. A token reaches a terminal only as the package
  * delivers it, so one left blank could never be supplied later. `networks` is where the
  * package's manifest lets the extension run, both when its zone key is not set; a key of a
- * network outside them is refused, as its token would reach terminals that never use it.
+ * network outside them is left out, as its token would reach terminals that never use it.
  * Which of the two environments is in use is not stated here: the plugin takes it from the
  * network zone the installer determined (CORP-DSH-ARCH-008 §4.3). The plugin refuses a
  * configuration without a name, so none of them has a default here.
@@ -318,12 +325,13 @@ const KEY_COUNTS = Object.freeze({ 5: 'five', 9: 'nine' });
  * it, so what is written is exactly what it accepts.
  *
  * `secrets` are the delivered secrets a caller hands over beside the keys. A token among them fills
- * its key's field, and is under the same rule: it needs the list to name Xiaoyuan.
+ * its key's field, and is under the same rule.
  *
  * @param {Record<string, string>} record the release keys that were set, each under its path
  * @param {{listed?: boolean, networks?: string[], secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>}} [options]
  */
 export function xiaoyuanConfigOf(record = {}, { listed = false, networks = NETWORKS, secrets = [] } = {}) {
+  if (!listed) return null;
   const handed = Array.isArray(secrets) ? secrets : [];
   const runs = NETWORKS.filter((network) => networks.includes(network));
   // Whether a key is given, by its own value or by a handed-over secret that fills its field.
@@ -332,21 +340,14 @@ export function xiaoyuanConfigOf(record = {}, { listed = false, networks = NETWO
   // The bot's name is the plugin's whatever the network; a key of the `dev` or the `office` group
   // belongs to that network.
   const needed = ({ sectionPath }) => sectionPath === 'botName' || runs.includes(sectionPath.split('.')[0]);
-  if (!listed) {
-    // No key and no handed-over secret of Xiaoyuan has a row to reach.
-    const stray = XIAOYUAN_KEYS.find(given);
-    if (stray !== undefined) fail('CONFIG_INVALID', `${stray.path} is set, but ${DESKTOP_EXTENSIONS_PATH} does not list xiaoyuan`);
-    return null;
-  }
-  const outside = XIAOYUAN_KEYS.find((entry) => !needed(entry) && given(entry));
-  if (outside !== undefined) {
-    fail('CONFIG_INVALID', `${outside.path} is set, but ${desktopExtensionZonesPath('xiaoyuan')} limits xiaoyuan to ${runs.join(', ')}`);
-  }
   const missing = XIAOYUAN_KEYS.filter((entry) => needed(entry) && !given(entry)).map(({ path }) => path);
   if (missing.length > 0) {
-    fail('CONFIG_INVALID', `${DESKTOP_EXTENSIONS_PATH} lists xiaoyuan, so its ${KEY_COUNTS[1 + 4 * runs.length]} keys are required; not set: ${missing.join(', ')}`);
+    fail('CONFIG_INVALID', `${buildConfigKey('desktopExtensions')} lists xiaoyuan, so its ${KEY_COUNTS[1 + 4 * runs.length]} keys are required; not set: ${missing.join(', ')}`);
   }
-  const namespace = releaseSectionOf(record, 'xiaoyuan');
+  // Only the keys of the networks the extension runs in reach the namespace: a key of another
+  // network set in the document stays out, with the connection and the token it describes.
+  const neededPaths = new Set(XIAOYUAN_KEYS.filter(needed).map(({ path }) => path));
+  const namespace = releaseSectionOf(Object.fromEntries(Object.entries(record).filter(([path]) => neededPaths.has(path))), 'xiaoyuan');
   const checked = validateXiaoyuanEnterprise(namespace);
   if (checked.issues) fail('CONFIG_INVALID', `invalid Xiaoyuan configuration: ${checked.issues.map(({ path }) => path.join('.')).join(', ')}`);
   return checked.value;
@@ -410,18 +411,27 @@ function recordOfEntries(entries) {
  * gets it already parsed (`document`), which is how `env-contract.mjs` judges it without a build.
  * A `KEY=VALUE` file (`configPath`) carries the same keys. A document is also the one source that
  * gives the build its license and companion registry; they are returned under `inputs`, with
- * whether the engineering suite ships, which every source states the same way: the list names it.
+ * whether the engineering suite ships.
+ *
+ * Which extensions ship comes from the repository's build configuration whatever the source:
+ * `buildConfig` is its keys, already read; a caller that gives none has them read from the
+ * checkout a command runs in. The values of the source and the keys of the build configuration
+ * are laid into one record, which is then scoped to the list: a value of an extension the list
+ * leaves out, or of a network an extension is not limited to, is not delivered, and its path is
+ * returned under `undelivered` for the report. A secret a caller hands over is scoped alike and
+ * returned under `secrets`.
  *
  * A staged document is removed the moment it has been read when `removeConfigJson` is set:
  * the file holds every value of the configuration, so it is gone before the document is judged,
  * refused or not. A file that could not be read is never touched.
  *
  * @param {{config?: object, configPath?: string, configJson?: string, removeConfigJson?: boolean, env?: object,
- *   document?: Record<string, string>, secrets?: Array<object>}} [source] `secrets` are the delivered
+ *   document?: Record<string, string>, buildConfig?: Record<string, string>, secrets?: Array<object>}} [source] `secrets` are the delivered
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
  * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null,
  *   networkZones: object|null, desktopExtensions: Array<{role: string, networkZones?: string[]}>|null,
- *   xiaoyuan: object|null, telemetry: object|undefined, tokens: object[], document: Record<string, string>|undefined,
+ *   xiaoyuan: object|null, telemetry: object|undefined, tokens: object[], secrets: Array<object>|null|undefined,
+ *   undelivered: string[], document: Record<string, string>|undefined,
  *   inputs: {license?: string, withEngineering: boolean, companionsNpmRegistry?: string}}}
  */
 export function readReleaseConfiguration(source = {}) {
@@ -431,7 +441,8 @@ export function readReleaseConfiguration(source = {}) {
     : parsed !== undefined ? parsed
     : env !== undefined ? recordOf({ env })
     : undefined;
-  return judgeConfiguration({ ...source, document });
+  // A caller that names no build configuration has the one of the checkout a command runs in.
+  return judgeConfiguration({ ...source, document, buildConfig: source.buildConfig ?? buildConfigOf(repo) });
 }
 
 /** The text of the document a file holds, the file removed once read when the caller staged it. */
@@ -442,20 +453,34 @@ function stagedDocument(file, remove) {
   return text;
 }
 
-function judgeConfiguration({ config, configPath, env, document, secrets = [] }) {
+/**
+ * The secrets a caller hands over, reduced to those the package can deliver: a token belongs to
+ * an extension's namespace and, by its first step, to a network, as a key does. Whatever else the
+ * caller put in the list stays as given, for the builder to refuse by name.
+ */
+function shippedSecrets(secrets, record) {
+  if (!Array.isArray(secrets)) return secrets;
+  const extensions = desktopExtensionsOf(record);
+  return secrets.filter((secret) => secret === null || typeof secret !== 'object' || extensionDelivers(extensions, secret.namespace, secret.field));
+}
+
+function judgeConfiguration({ config, configPath, env, document, buildConfig, secrets = [] }) {
   // A snapshot was judged when it was made: it carries no record of keys, and nothing else is read.
-  const record = config !== undefined ? {} : recordOf({ configPath, env, document });
+  const source = config !== undefined ? {} : recordOf({ configPath, env, document });
+  // Which extensions ship besides the enterprise base, and in which networks, is the repository's
+  // decision, stated in its build configuration; the values are the enterprise's, in the source.
+  // The two are laid into one record and scoped to the list before any rule judges them.
+  const { record, leftOut } = scopedToExtensions({ ...source, ...buildConfig });
   const pluginConfig = resolveEmployeeConfig(config !== undefined ? { config } : { record });
   const desktopUpdate = desktopUpdateOf(record);
   const desktopPresentation = desktopPresentationOf(record);
   const networkZones = networkZonesOf(record);
-  // Which extensions ship besides the enterprise base, and in which networks, is the enterprise's
-  // choice: one list for all of them. The engineering suite and Xiaoyuan are two of its roles.
   const desktopExtensions = desktopExtensionsOf(record);
   const lists = (role) => desktopExtensions?.some(({ role: listed }) => listed === role) ?? false;
   // The networks a listed extension runs in: those its manifest row states, both when it states none.
   const networksOf = (role) => desktopExtensions?.find(({ role: listed }) => listed === role)?.networkZones ?? NETWORKS;
-  const xiaoyuan = xiaoyuanConfigOf(record, { listed: lists('xiaoyuan'), networks: networksOf('xiaoyuan'), secrets });
+  const shipped = shippedSecrets(secrets, record);
+  const xiaoyuan = xiaoyuanConfigOf(record, { listed: lists('xiaoyuan'), networks: networksOf('xiaoyuan'), secrets: shipped });
 
   const telemetryKeys = DECLARED_RELEASE_KEYS.filter(entry => entry.namespace === 'telemetry');
   const telemetry = releaseSectionOf(record, 'telemetry');
@@ -472,30 +497,34 @@ function judgeConfiguration({ config, configPath, env, document, secrets = [] })
   // 配置里没有判定入口时区域永远定不下来，在这里拒绝。
   const zoned = desktopExtensions?.find(({ networkZones: zones }) => zones !== undefined);
   if (zoned !== undefined && networkZones === null) {
-    fail('DESKTOP_CONFIG_INVALID', `${desktopExtensionZonesPath(zoned.role)} limits ${zoned.role} to networks, but the configuration gives no network zone entries`);
+    fail('DESKTOP_CONFIG_INVALID', `${buildConfigKey(extensionZonesPath(zoned.role))} limits ${zoned.role} to networks, but the configuration gives no network zone entries`);
   }
+  const inputs = buildInputsOfDocument(document, lists('engineering'));
   return {
     config: pluginConfig, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens,
-    document, inputs: buildInputsOfDocument(document, lists('engineering')),
+    secrets: shipped, undelivered: [...leftOut, ...inputs.undelivered], document, inputs: inputs.inputs,
   };
 }
 
 /** Judge a configuration source without building anything; see `readReleaseConfiguration`. */
 export function judgeReleaseConfiguration(source) {
-  readReleaseConfiguration(source);
+  return readReleaseConfiguration(source);
 }
 
 /**
- * The build's own inputs: whether the engineering suite ships comes from the extension list of
- * every source alike; the license and the companion registry come from the document alone, and
- * a rehearsal passes them as options. Each refusal names the path, never the value.
+ * The build's own inputs: whether the engineering suite ships comes from the extension list;
+ * the license and the companion registry come from the document alone, and a rehearsal passes
+ * them as options. Each refusal names the path, never the value.
+ *
+ * The companion registry serves the engineering suite alone: when the list leaves the suite out,
+ * the registry written in the document is not used, and is among the keys left out.
  */
 function buildInputsOfDocument(document, withEngineering) {
-  if (document === undefined) return { withEngineering };
+  if (document === undefined) return { inputs: { withEngineering }, undelivered: [] };
   const { publicLicense, companionNpmRegistry: registryPath } = BUILD_INPUT_PATHS;
   const license = document[publicLicense];
   if (license === undefined) fail('CONFIG_INVALID', `${publicLicense} is not set; the build needs an explicit license decision`);
-  const registry = document[registryPath];
+  const registry = withEngineering ? document[registryPath] : undefined;
   if (registry !== undefined) {
     let parsed = null;
     try {
@@ -504,12 +533,14 @@ function buildInputsOfDocument(document, withEngineering) {
       // Refused below by the key's path: the parser's error carries the value.
     }
     if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) fail('CONFIG_INVALID', `${registryPath} must be an http(s) URL`);
-    if (!withEngineering) fail('CONFIG_INVALID', `${registryPath} is set, but ${DESKTOP_EXTENSIONS_PATH} does not list engineering`);
   }
   return {
-    license,
-    withEngineering,
-    ...(registry === undefined ? {} : { companionsNpmRegistry: registry }),
+    inputs: {
+      license,
+      withEngineering,
+      ...(registry === undefined ? {} : { companionsNpmRegistry: registry }),
+    },
+    undelivered: !withEngineering && document[registryPath] !== undefined ? [registryPath] : [],
   };
 }
 
@@ -862,7 +893,7 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
  *   removeConfigJson?: boolean, env?: object,
  *   repoRoot?: string, license?: string, previousIssuers?: string[],
  *   allowDirty?: boolean, zipCommand?: string,
- *   companionsFrom?: string, companionsNpmRegistry?: string,
+ *   companionsFrom?: string, companionsNpmRegistry?: string, buildConfig?: Record<string, string>,
  *   secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>,
  *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function,
  *   buildCliLaunchersImpl?: Function, packCompanionImpl?: Function}} input
@@ -874,8 +905,8 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
  *   document as the source, the declared secrets of the other extensions are read from it
  *   as well (the Xiaoyuan Pulsar tokens). A document also gives the license and the
  *   companion registry, at their paths in the document's `common.build` section. Which extensions ship, the
- *   engineering suite included, comes from the extension list whatever the source: the
- *   `common.build.desktopExtensions` key of a document, of the environment or of a file.
+ *   engineering suite included, comes from the repository's build configuration, `deploy/build.json`
+ *   of `repoRoot`, whatever the source; `buildConfig` is its keys already read, for a rehearsal.
  *   `removeConfigJson` deletes the document's file the moment it has been read: the workflow
  *   stages the Secret as that file, and no value of it is to stay on the runner's disk.
  */
@@ -895,10 +926,10 @@ export function buildEmployeePackage(input) {
   // Judged before the first build runs: a bad key must not cost a build. `env-contract.mjs stage`
   // judges the workflow's document with the same function, before the build starts.
   const {
-    config, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens, inputs,
+    config, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens, secrets: handed, inputs,
   } = readReleaseConfiguration({
     config: input.config, configPath: input.configPath, configJson: input.configJson, removeConfigJson: input.removeConfigJson === true,
-    env: input.env, secrets: input.secrets,
+    env: input.env, secrets: input.secrets, buildConfig: input.buildConfig ?? buildConfigOf(root),
   });
   // With the other sources the caller gives the license; there is no document to defer to.
   const license = input.license ?? inputs.license;
@@ -908,9 +939,10 @@ export function buildEmployeePackage(input) {
   // The secrets too are validated here, before the first build runs: a secret that
   // cannot be delivered must not cost a build. Their values are kept for the check
   // the build makes of itself before it packages; they are not used in between.
-  // The caller's list stays as given, a bad one included, for the builder to refuse by name.
-  const delivered = tokens.length === 0 ? input.secrets
-    : input.secrets == null ? tokens : [...(Array.isArray(input.secrets) ? input.secrets : [input.secrets]), ...tokens];
+  // The caller's list stays as given, a bad one included, for the builder to refuse by name;
+  // the secrets of an extension the list leaves out are the one thing taken out of it.
+  const delivered = tokens.length === 0 ? handed
+    : handed == null ? tokens : [...(Array.isArray(handed) ? handed : [handed]), ...tokens];
   const secretValues = deliveredSecrets(config, { previousIssuers, secrets: delivered });
   const companionsFrom = input.companionsFrom;
   const companionsNpmRegistry = input.companionsNpmRegistry ?? inputs.companionsNpmRegistry;

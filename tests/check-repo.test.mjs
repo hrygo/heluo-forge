@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -440,6 +440,14 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
       '            --remove-config-json',
       `${extraFlags}\n            --config-from-env \\\n            --remove-config-json`,
     ), /must read the staged document with --config-json, not the environment or a file of its own/);
+    // Which extensions the package carries comes from `deploy/build.json` of the tag itself: a
+    // build configuration named in the workflow would be a second opinion, beside the tag.
+    rejected(RELEASE_BUNDLE.replace(STAGE_COMMAND, `${STAGE_COMMAND} --build-config "$RUNNER_TEMP/other-build.json"`), /the extension list comes from deploy\/build\.json of the checkout; the staging step names no --build-config/);
+    rejected(RELEASE_BUNDLE.replace(
+      '            --remove-config-json',
+      '            --build-config "$RUNNER_TEMP/other-build.json" \\\n            --remove-config-json',
+    ), /the extension list comes from deploy\/build\.json of the checkout; the build names no --build-config/);
+    assert.equal(readFileSync(new URL('../.github/workflows/release-bundle.yml', import.meta.url), 'utf8').includes('--build-config'), false, 'the live workflow names no build configuration');
     // The staging step must run in the build job before the build step.
     const stageStep = [
       '      - name: Stage the release configuration',

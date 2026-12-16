@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-028 |
 | 文档名称 | DOP 工作台插件详细设计 |
-| 版本 | V0.3.4 |
+| 版本 | V0.3.5 |
 | 文档状态 | 草案 |
 | 密级 | 内部 |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-15 |
+| 最后更新 | 2026-12-16 |
 | 门禁 | G1 接口事实；G2 策略与基线兼容性核验 |
 | 模块状态 | 可用（`src/shared/` 基础设施 + `brand-profile.mjs` 企业品牌与 `uiLabels` 动态档案 + `src/domains/{overview,requirement}/` 分域隔离 + `// §6.1`–`// §6.8` 前端 6 域与交付卡片注册 + `EXPOSED_DOMAINS` 默认展示「需求、研发、交付、洞察」4 域页签且隐藏「项目、测试」占位、连接配置静默继承，12 个工作台工具、随包 `req-clarify` Skill 与 2 份业务需求 `.template.json` + 22-part 脱敏 `.ooxml-shell.json` 模板壳及动态目录/原生图示渲染、支持分段草稿累加与渲染的 `doc-renderer.mjs`、`doc-inspector.mjs` 只读解析与抽图、顶栏轻量化分队选择器 `wb-team-select`、需求 5 阶段与项目进展 3×3 S 型流优化及静态 KPI/进行中胶囊零悬停收敛（U 型/S 型流节点实色背景与深色按钮悬停对比色修复）、工作台自管 5 秒自消 `notice` 提示、四层内网切换与可选 `ekb` 环境变量注入、可视化连接配置与实测外链闭环；含隔离基线 DSH `0.2.2-rc.5` Web 及 OpenCode Go 实机多轮评测验证，待基线实机与内网 DOP/RDP/AIC 验收） |
 
@@ -245,7 +245,7 @@ flowchart TD
 3. **升级与内网配置**：公版发布产物零企业地址且零内置 Mock；支持「本机连接配置覆写 > 企业私版预置包配置 > 环境变量 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS` > 安装期判定的网络区域入口」四层内网快速切换（兼容 `ekb` / `HELUO_EKB_*` 双轨配置），企业内网打包或切换环境变量即可直接联调上线，无切换分支风险。
 4. **回退策略**：无需改动 DSH 核心，卸载包或置 `enabled: false` 即时摘除入口，不影响 `@heluo/forge-plugin-devops`、`@heluo/forge-plugin-gitee` 与 `@heluo/forge-core-iam`；卸载前自动丢弃内存中 `_tk` 缓存。
 5. **未验证清单**：基线宿主（见 [.dsh-version](../../../.dsh-version)）右栏多页签 API 实机可用性、RMP `/sso` 参数 `<SSO token>` 与 IAM 令牌同源性、三大进展板精确列表筛选外链在目标企业实例中的实机跳页行为、Windows/麒麟/UOS 实机布局。
-6. **随员工包交付**：本包登记为桌面扩展 `devops-workbench`（[登记表](../../../services/forge-desktop/enterprise-config.mjs)，[#993](https://github.com/hrygo/heluo-forge/issues/993)）。发布配置文档 `common.build.desktopExtensions` 列出它，员工包作业就用统一的出包器把它构建一次，四个桌面安装包照包原样暂存，安装器写入；不列出就不随包。它不限网络，没有自己的发布配置键：随包安装的终端没有做前三层配置时，地址按第 3 条取安装期判定的区域入口。单独安装的方式不变。
+6. **随员工包交付**：本包登记为桌面扩展 `devops-workbench`（[登记表](../../../services/forge-desktop/enterprise-config.mjs)，[#993](https://github.com/hrygo/heluo-forge/issues/993)）。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出它，员工包作业就用统一的出包器把它构建一次，四个桌面安装包照包原样暂存，安装器写入；不列出就不随包。它不限网络，没有自己的发布配置键：随包安装的终端没有做前三层配置时，地址按第 3 条取安装期判定的区域入口。单独安装的方式不变。
 
 ## 12. 未决事项
 

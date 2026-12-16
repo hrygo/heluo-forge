@@ -15,16 +15,21 @@
  *   node scripts/env-contract.mjs schema                 print the document's shape as a JSON Schema, checked in under docs/contracts
  *   node scripts/env-contract.mjs validate <file>        judge a document with the build's own rules, before it is saved
  *   node scripts/env-contract.mjs stage --output <file>  read the Secret from the environment, judge it and write it for the build
+ *
+ * `validate` and `stage` take `--build-config <file>`, the repository's build configuration of a
+ * rehearsal: which extensions the package carries comes from `deploy/build.json` of this checkout,
+ * and a document is judged against that list. The workflow names no file and reads the checkout's.
  */
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  BUILD_CONFIG_PATH,
   DECLARED_RELEASE_KEYS,
-  DESKTOP_EXTENSION_CONFIG_PATHS,
   DESKTOP_EXTENSION_REGISTRY,
-  desktopExtensionZonesPath,
+  buildConfigFromJsonText,
+  extensionZonesPath,
   LEGACY_RELEASE_KEYS,
   RELEASE_CONFIG_SECRET,
   RELEASE_DOCUMENT_KEYS,
@@ -62,8 +67,9 @@ const carried = (section) => section.leaves.filter(({ ci }) => ci);
 /** The contract as data: paths, kinds and descriptions, for a tool that reads it. */
 export function contract() {
   return {
-    schema: 'heluo-release-config-contract/4',
+    schema: 'heluo-release-config-contract/5',
     secret: RELEASE_CONFIG_SECRET,
+    buildConfig: BUILD_CONFIG_PATH,
     declared: DECLARED_RELEASE_KEYS.map(({ path, namespace, sensitivity, kind, required, ci, reason }) => ({
       path, namespace, sensitivity, kind, required, ci, ...(reason === undefined ? {} : { reason }),
     })),
@@ -172,7 +178,7 @@ export function schema({ sections = RELEASE_DOCUMENT_SECTIONS } = {}) {
       'GitHub `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG` 的取值，这里只有名称与说明，没有取值。',
       '分 `common` 与 `plugin` 两部分，一个命名空间一段，每个键一个字符串，写在 `required` 里的键必填；可选键不写即未配置，空白字符串与未写相同。',
       `由 \`node scripts/env-contract.mjs schema\` 从声明 \`services/forge-desktop/enterprise-config.mjs\` 生成，不手改：改声明，再运行 \`node scripts/env-contract.mjs schema > ${SCHEMA_PATH}\`。`,
-      '要填写的骨架由 `node scripts/env-contract.mjs template` 给出。这里只有形状与说明：取值是否被接受由 `node scripts/env-contract.mjs validate <文件>` 按出包自己的规则判定，取决于别的键的规则也只在那里，如 `common.build.desktopExtensions` 列出 `xiaoyuan` 时小原的键必须齐全，几个键看 `common.build.extensionZones.xiaoyuan`。',
+      '要填写的骨架由 `node scripts/env-contract.mjs template` 给出。这里只有形状与说明：取值是否被接受由 `node scripts/env-contract.mjs validate <文件>` 按出包自己的规则判定，取决于别的键的规则也只在那里，如仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `xiaoyuan` 时小原的键必须齐全，几个键看它的 `extensionZones.xiaoyuan`。哪些扩展随包写在那个文件里，不在这份文档里。',
       '密钥只写在所属分组的 `secrets` 里，排在各分组的最后：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。',
     ].join('\n\n'),
     type: 'object',
@@ -201,6 +207,7 @@ function report() {
     'A plugin\'s section is its configuration as the plugin itself names it: the package carries it as it is written, without the secrets, which travel in the secrets manifest.',
     'A secret sits in the secrets group of the block it belongs to, a network\'s token in that network, and nowhere else: the package delivers it under the reference that follows from its place, as dev.secrets.pulsarToken under xiaoyuan_dev_pulsar_token.',
     'A value that differs by network is written under its network, dev or office: the package carries both, and the plugin uses the one for the network the installer found.',
+    `Which extensions the package carries is not a key of the document: it is the repository's build configuration, ${BUILD_CONFIG_PATH}, stated by its build.desktopExtensions and build.extensionZones.<role> and judged with the same rules when a document is judged. The values an extension needs stay in the document.`,
     `The shape of the document with every description is ${SCHEMA_PATH}, printed by: node scripts/env-contract.mjs schema`,
     'Write "$schema" at the top of the document, pointing at a copy of that file, and an editor completes the key names and marks what is out of shape.',
     `declared keys: ${DECLARED_RELEASE_KEYS.length}   legacy keys: ${Object.keys(LEGACY_RELEASE_KEYS).length}   keys the document may carry: ${RELEASE_DOCUMENT_KEYS.length}`,
@@ -225,9 +232,9 @@ function report() {
       }
     }
   }
-  lines.push('', `desktop extension registry — the roles ${DESKTOP_EXTENSION_CONFIG_PATHS[0]} may list. Everything the package carries besides the enterprise base is one of these; the employee package builds it and no desktop job builds it again.`);
+  lines.push('', `desktop extension registry — the roles build.desktopExtensions of ${BUILD_CONFIG_PATH} may list. Everything the package carries besides the enterprise base is one of these; the employee package builds it and no desktop job builds it again. A key of an extension the list leaves out is left out of the package, not refused.`);
   for (const { role, package: packageName, zoneKey } of DESKTOP_EXTENSION_REGISTRY) {
-    lines.push(`  ${role.padEnd(16)} ${packageName.padEnd(40)} ${zoneKey ? `zones: ${desktopExtensionZonesPath(role)}` : 'runs in both networks'}`);
+    lines.push(`  ${role.padEnd(16)} ${packageName.padEnd(40)} ${zoneKey ? `zones: build.${extensionZonesPath(role)}` : 'runs in both networks'}`);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -235,16 +242,38 @@ function report() {
 /**
  * Judge a document with the rules the build applies, without building anything. A bad document
  * stops here with the key's path in the document; the value is never part of what is printed.
+ * It is judged against the extension list of the build configuration, as the build judges it.
+ *
+ * @returns {{values: Record<string, string>, extensions: string[], undelivered: string[]}} the keys set,
+ *   the extensions the package carries, each with its networks, and the paths the list leaves out
  */
-async function judge(text) {
+async function judge(text, { buildConfig } = {}) {
   const values = releaseConfigFromJsonText(text);
   // Loaded here, not at the top: `report` and `template` answer from the declaration alone.
   const { judgeReleaseConfiguration } = await import('./build-employee-package.mjs');
-  judgeReleaseConfiguration({ document: values });
-  return values;
+  const { desktopExtensions, undelivered } = judgeReleaseConfiguration({ document: values, buildConfig });
+  return {
+    values,
+    extensions: (desktopExtensions ?? []).map(({ role, networkZones }) => `${role}${networkZones === undefined ? '' : ` (${networkZones.join(', ')})`}`),
+    undelivered,
+  };
 }
 
-async function validate(path) {
+/** The build configuration a rehearsal names with `--build-config <file>`, or undefined to read the checkout's. */
+function namedBuildConfig(path) {
+  if (typeof path !== 'string' || path === '') {
+    throw Object.assign(new Error('--build-config needs the path of a build configuration file'), { code: 'BAD_ARGUMENT' });
+  }
+  let text;
+  try {
+    text = readFileSync(resolve(path), 'utf8');
+  } catch {
+    throw Object.assign(new Error('cannot read the build configuration file; check that it exists and is accessible'), { code: 'CONFIG_UNREADABLE' });
+  }
+  return buildConfigFromJsonText(text);
+}
+
+async function validate(path, options) {
   if (typeof path !== 'string' || path === '') {
     throw Object.assign(new Error('validate needs the path of a release configuration document'), { code: 'BAD_ARGUMENT' });
   }
@@ -254,11 +283,11 @@ async function validate(path) {
   } catch {
     throw Object.assign(new Error('cannot read the release configuration document; check that it exists and is accessible'), { code: 'CONFIG_UNREADABLE' });
   }
-  return judge(text);
+  return judge(text, options);
 }
 
 /** The job summary, one row per section: which keys the document gave, at their paths. Names only. */
-function summaryOf(values) {
+function summaryOf({ values, extensions, undelivered }) {
   const lines = [
     '## Release configuration', '',
     `The document gives ${Object.keys(values).length} of the ${RELEASE_DOCUMENT_KEYS.length} keys it may carry. Values are not shown.`,
@@ -271,6 +300,12 @@ function summaryOf(values) {
     const paths = (list) => (list.length === 0 ? '—' : list.map(({ path }) => path).join(', '));
     lines.push(`| ${under}.${name} | ${paths(set)} | ${paths(keys.filter((leaf) => !set.includes(leaf)))} |`);
   }
+  // The list is the repository's, and what it leaves out of the document is said here: a registered
+  // extension whose values are in the document but which this tag does not ship is to be seen.
+  lines.push('', `Extensions the package carries (${BUILD_CONFIG_PATH}): ${extensions.length === 0 ? 'none, the enterprise base alone' : extensions.join(', ')}.`);
+  if (undelivered.length > 0) {
+    lines.push('', `Not delivered, their extension not listed or limited to other networks: ${undelivered.join(', ')}.`);
+  }
   return `${lines.join('\n')}\n`;
 }
 
@@ -278,7 +313,7 @@ function summaryOf(values) {
  * The workflow's step before the build: read the Secret, judge it, and hand the build a file.
  * Only this step's process sees the whole document.
  */
-function stage(output) {
+function stage(output, options) {
   if (typeof output !== 'string' || output === '') throw Object.assign(new Error('stage needs --output <file>'), { code: 'BAD_ARGUMENT' });
   const text = process.env[RELEASE_CONFIG_SECRET];
   if (typeof text !== 'string' || text.trim() === '') {
@@ -287,7 +322,8 @@ function stage(output) {
       { code: 'CONFIG_UNREADABLE' },
     );
   }
-  return judge(text).then((values) => {
+  return judge(text, options).then((judged) => {
+    const { values } = judged;
     // The runner masks the Secret as one whole string. A value that reached a log line on its own
     // would show, so each sensitive value is registered as a mask of its own: every secret
     // regardless of length, and any private value long enough not to strike common words. Public
@@ -302,9 +338,15 @@ function stage(output) {
     }
     // The build reads the document in the shape the Secret has: two parts, a section per namespace.
     writeFileSync(resolve(output), releaseDocumentText(values), { mode: 0o600, flag: 'wx' });
-    if (typeof process.env.GITHUB_STEP_SUMMARY === 'string') appendFileSync(process.env.GITHUB_STEP_SUMMARY, summaryOf(values));
+    if (typeof process.env.GITHUB_STEP_SUMMARY === 'string') appendFileSync(process.env.GITHUB_STEP_SUMMARY, summaryOf(judged));
     console.log(`staged ${Object.keys(values).length} of ${RELEASE_DOCUMENT_KEYS.length} release configuration keys`);
   });
+}
+
+/** The options `--build-config <file>` gives a command that judges a document. */
+function optionsOf(rest) {
+  const at = rest.indexOf('--build-config');
+  return at === -1 ? {} : { buildConfig: namedBuildConfig(rest[at + 1]) };
 }
 
 async function main(argv) {
@@ -323,16 +365,16 @@ async function main(argv) {
     return;
   }
   if (command === 'validate') {
-    const values = await validate(rest[0]);
+    const { values } = await validate(rest[0], optionsOf(rest));
     console.log(`release configuration: ${Object.keys(values).length} of ${RELEASE_DOCUMENT_KEYS.length} keys set, none refused`);
     return;
   }
   if (command === 'stage') {
     const at = rest.indexOf('--output');
-    await stage(at === -1 ? undefined : rest[at + 1]);
+    await stage(at === -1 ? undefined : rest[at + 1], optionsOf(rest));
     return;
   }
-  console.error('usage: node scripts/env-contract.mjs report [--json] | template [--required] | schema | validate <file> | stage --output <file>');
+  console.error('usage: node scripts/env-contract.mjs report [--json] | template [--required] | schema | validate <file> [--build-config <file>] | stage --output <file> [--build-config <file>]');
   process.exitCode = 1;
 }
 

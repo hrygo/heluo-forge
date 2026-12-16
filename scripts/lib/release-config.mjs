@@ -14,6 +14,12 @@
  * that was already judged. All three become the same record of paths and strings, so every
  * rule below judges them alike.
  *
+ * Which extensions the package carries, and in which networks, comes from none of them: it is
+ * the repository's build configuration, `deploy/build.json` of the checkout being built. The
+ * list says what the tag ships and changes with the code, under review; the document holds the
+ * enterprise's values. The build lays the two into one record, and the record is scoped to the
+ * list before it is judged: a value whose extension does not ship is left out, not refused.
+ *
  * The document alone is grouped (CORP-DSH-ENG-005 §4.3): two parts, `common` for what belongs
  * to no plugin and `plugin` for the plugins' own values, a section per namespace under its part,
  * and under it each key at the path its declaration names. A secret sits in no field: it is
@@ -34,6 +40,8 @@
  * standalone toolchain that carries it do not load that plugin.
  */
 import { createPublicKey } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { CONFIG_FIELDS } from '../../packages/forge-core-iam/src/config.mjs';
 import { CONFIG_KEYS as GITEE_CONFIG_KEYS } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
@@ -41,6 +49,16 @@ import { ENTERPRISE_CONFIG, extensionZonesPath } from '../../services/forge-desk
 
 /** An extension's zone key where it sits in the `build` section: `skills-manager` gives `extensionZones.skills-manager`. */
 export { extensionZonesPath };
+
+/**
+ * The repository's build configuration: the file of a checkout that states which desktop
+ * extensions its employee package carries and in which networks. It is the one exception to
+ * the values living in the Secret: the list is no credential and no intranet address, and it
+ * is to change with the code, under review.
+ */
+export const BUILD_CONFIG_PATH = 'deploy/build.json';
+/** How a refusal names a key of the build configuration: the file, then the key's place in its `build` section. */
+export const buildConfigKey = (sectionPath) => `${BUILD_CONFIG_PATH}: build.${sectionPath}`;
 
 /** Namespaces that hold keys, in the order every list below is built. */
 const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'telemetry', 'desktop', 'network', 'nacos', 'build']);
@@ -109,6 +127,18 @@ export function releasePathsOf(namespace) {
 const BUILD_PATHS = releasePathsOf('build');
 /** The path that lists the desktop extensions an employee package carries. */
 export const DESKTOP_EXTENSIONS_PATH = BUILD_PATHS.desktopExtensions;
+
+/**
+ * The extensions an employee package can carry besides the enterprise base: each role with the
+ * package that implements it, and whether it can be limited to networks.
+ */
+export const DESKTOP_EXTENSION_REGISTRY = Object.freeze(ENTERPRISE_CONFIG.build.extensions.map((entry) => Object.freeze({ zoneKey: true, ...entry })));
+/**
+ * The paths that decide which extensions an employee package carries, each under its name:
+ * the list, then a zone path per registered extension that can be limited to networks.
+ */
+export const DESKTOP_EXTENSION_CONFIG_PATHS = Object.freeze([DESKTOP_EXTENSIONS_PATH,
+  ...DESKTOP_EXTENSION_REGISTRY.filter(({ zoneKey }) => zoneKey).map(({ role }) => BUILD_PATHS[extensionZonesPath(role)])]);
 
 /**
  * Problems of the extension registry: an extension is a role with the package that implements it, one
@@ -390,11 +420,12 @@ export const RELEASE_DOCUMENT_KEYS = pathsOf(({ ci }) => ci);
 export const BUILD_INPUT_PATHS = Object.freeze({ publicLicense: BUILD_PATHS.publicLicense, companionNpmRegistry: BUILD_PATHS.companionNpmRegistry });
 /**
  * Every key a `KEY=VALUE` file may hold, each under its path: every key but the build's own
- * inputs, the legacy Nacos keys included. The Gitee and the Nacos keys are read from such a
- * file by the standalone makers, not by the employee build.
+ * inputs and the extension list, the legacy Nacos keys included. The Gitee and the Nacos keys
+ * are read from such a file by the standalone makers, not by the employee build. The list comes
+ * from the repository's build configuration alone, so a rehearsal states it there too.
  */
 export const FILE_RELEASE_KEYS = Object.freeze([...DECLARED_RELEASE_KEYS.map(({ path }) => path), ...Object.keys(LEGACY_RELEASE_KEYS)]
-  .filter((path) => !Object.values(BUILD_INPUT_PATHS).includes(path)));
+  .filter((path) => !Object.values(BUILD_INPUT_PATHS).includes(path) && !DESKTOP_EXTENSION_CONFIG_PATHS.includes(path)));
 
 /** The entry a key was declared with, declared or legacy. */
 export function releaseEntryOf(path) {
@@ -545,18 +576,6 @@ export const XIAOYUAN_PATHS = releasePathsOf('xiaoyuan');
 export const DESKTOP_PATHS = releasePathsOf('desktop');
 export const NETWORK_ZONE_PATHS = releasePathsOf('network');
 
-/**
- * The extensions an employee package can carry besides the enterprise base: each role with the
- * package that implements it, and whether it can be limited to networks.
- */
-export const DESKTOP_EXTENSION_REGISTRY = Object.freeze(ENTERPRISE_CONFIG.build.extensions.map((entry) => Object.freeze({ zoneKey: true, ...entry })));
-/**
- * The paths that decide which extensions an employee package carries: the list, then a zone path per
- * registered extension that can be limited to networks.
- */
-export const DESKTOP_EXTENSION_CONFIG_PATHS = Object.freeze([DESKTOP_EXTENSIONS_PATH,
-  ...DESKTOP_EXTENSION_REGISTRY.filter(({ zoneKey }) => zoneKey).map(({ role }) => BUILD_PATHS[extensionZonesPath(role)])]);
-
 const configInvalid = (message, code = 'CONFIG_INVALID') => Object.assign(new Error(message), { code });
 
 /**
@@ -611,19 +630,22 @@ export function releaseConfigFromJsonText(text) {
   return Object.fromEntries(RELEASE_DOCUMENT_KEYS.filter((path) => found.has(path)).map((path) => [path, found.get(path)]));
 }
 
-/** Read a section or one group of it: every property is a key at its path, or a group of keys. */
-function readGroup(tree, prefix, body, found) {
+/**
+ * Read a section or one group of it: every property is a key at its path, or a group of keys.
+ * `source` is where it is read from, as a refusal of an unknown key says.
+ */
+function readGroup(tree, prefix, body, found, source = 'the release configuration') {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw configInvalid(`${prefix} must be a JSON object`);
   for (const [step, value] of Object.entries(body)) {
     const path = `${prefix}.${step}`;
     const group = tree.groups.get(step);
     if (group !== undefined) {
-      readGroup(group, path, value, found);
+      readGroup(group, path, value, found, source);
       continue;
     }
     const leaf = tree.leaves.get(step);
     if (leaf === undefined) {
-      throw configInvalid(`unknown configuration key in the release configuration: ${path} (refusing to guess where it belongs)`, 'CONFIG_UNKNOWN_KEY');
+      throw configInvalid(`unknown configuration key in ${source}: ${path} (refusing to guess where it belongs)`, 'CONFIG_UNKNOWN_KEY');
     }
     if (leaf.ci === false) throw configInvalid(`${path} cannot come from the release configuration: ${leaf.reason}`);
     if (typeof value !== 'string') throw configInvalid(`${path} must be a string`);
@@ -649,22 +671,23 @@ function extensionZonesOf(path, raw) {
 }
 
 /**
- * The extensions the configuration enables, each with the networks it runs in when its zone key
- * is set, or null when none is enabled. They become rows of the employee package's manifest, in the
- * order of the list. A zone key counts only for an extension the list names: one set for another
- * role is a configuration error, not a value to keep. An extension that is not limited to networks
- * has no zone key and always runs in both.
+ * The extensions the repository's build configuration lists, each with the networks it runs in
+ * when its zone key is set, or null when it lists none. They become rows of the employee
+ * package's manifest, in the order of the list. A zone key counts only for an extension the list
+ * names: one set for another role is an error in the file, not a value to keep. An extension that
+ * is not limited to networks has no zone key and always runs in both.
  *
- * @param {Record<string, string>} record the release keys that were set, each under its path
+ * @param {Record<string, string>} record the keys the build configuration sets, each under its path
  */
 export function desktopExtensionsOf(record = {}) {
+  const list = buildConfigKey('desktopExtensions');
   const enabled = [];
   const raw = record[DESKTOP_EXTENSIONS_PATH];
   for (const role of typeof raw === 'string' ? splitList(raw) : []) {
     if (!DESKTOP_EXTENSION_REGISTRY.some((entry) => entry.role === role)) {
-      throw configInvalid(`${DESKTOP_EXTENSIONS_PATH} lists ${role}, which is not a registered desktop extension (registered: ${DESKTOP_EXTENSION_REGISTRY.map(({ role: name }) => name).join(', ')})`);
+      throw configInvalid(`${list} lists ${role}, which is not a registered desktop extension (registered: ${DESKTOP_EXTENSION_REGISTRY.map(({ role: name }) => name).join(', ')})`);
     }
-    if (enabled.includes(role)) throw configInvalid(`${DESKTOP_EXTENSIONS_PATH} lists ${role} twice`);
+    if (enabled.includes(role)) throw configInvalid(`${list} lists ${role} twice`);
     enabled.push(role);
   }
   const extensions = [];
@@ -675,19 +698,130 @@ export function desktopExtensionsOf(record = {}) {
       if (enabled.includes(role)) extensions.push({ role });
       continue;
     }
-    if (!enabled.includes(role)) throw configInvalid(`${path} is set, but ${DESKTOP_EXTENSIONS_PATH} does not list ${role}`);
-    extensions.push({ role, networkZones: extensionZonesOf(path, zones) });
+    // The file is named once: both keys are in it.
+    if (!enabled.includes(role)) throw configInvalid(`${BUILD_CONFIG_PATH}: build.${extensionZonesPath(role)} is set, but build.desktopExtensions does not list ${role}`);
+    extensions.push({ role, networkZones: extensionZonesOf(buildConfigKey(extensionZonesPath(role)), zones) });
   }
   // The list's order is the package's: an extension's zone key does not move it.
   extensions.sort((left, right) => enabled.indexOf(left.role) - enabled.indexOf(right.role));
   return enabled.length === 0 ? null : extensions;
 }
 
-/** The path of an extension's zone key in the document: `skills-manager` gives `common.build.extensionZones.skills-manager`. */
+/** The path of an extension's zone key, as the record names it: `skills-manager` gives `common.build.extensionZones.skills-manager`. */
 export const desktopExtensionZonesPath = (role) => BUILD_PATHS[extensionZonesPath(role)];
 
 /** The package that implements a role of the registry. The role was judged where the list was read. */
 export const registeredExtension = (role) => DESKTOP_EXTENSION_REGISTRY.find((entry) => entry.role === role)?.package;
+
+/** The `build` section of the build configuration as a tree, read the way the document reads a section. */
+const BUILD_SELECTION_TREE = treeOf({
+  leaves: RELEASE_DOCUMENT_SECTIONS.find(({ namespace }) => namespace === 'build').leaves
+    .filter(({ path }) => DESKTOP_EXTENSION_CONFIG_PATHS.includes(path))
+    .map((leaf) => ({ ...leaf, ci: true })),
+});
+
+/**
+ * Parse the repository's build configuration: a JSON object whose one section is `build`, with
+ * the extension list and a zone key per extension that can be limited to networks, each a
+ * string. It is read with the document's own reader, so an unknown key, a section that is not
+ * `build` or a value that is not a string is refused as the document refuses one, by its place
+ * in the file. A blank value is left out.
+ *
+ * @returns {Record<string, string>} the keys it sets, each under its path
+ */
+export function buildConfigFromJsonText(text) {
+  let file;
+  try {
+    file = JSON.parse(text);
+  } catch {
+    // The file is the repository's, with no credential in it; its position would say nothing more.
+    throw configInvalid(`${BUILD_CONFIG_PATH} is not valid JSON`);
+  }
+  if (file === null || typeof file !== 'object' || Array.isArray(file)) {
+    throw configInvalid(`${BUILD_CONFIG_PATH} must be a JSON object with one section, build`);
+  }
+  for (const name of Object.keys(file)) {
+    if (name !== 'build') {
+      throw configInvalid(`unknown configuration key in ${BUILD_CONFIG_PATH}: ${name} is not the section build (refusing to guess where it belongs)`, 'CONFIG_UNKNOWN_KEY');
+    }
+  }
+  if (!Object.hasOwn(file, 'build')) return {};
+  const found = new Map();
+  readGroup(BUILD_SELECTION_TREE, 'build', file.build, found, BUILD_CONFIG_PATH);
+  return Object.fromEntries(DESKTOP_EXTENSION_CONFIG_PATHS.filter((path) => found.has(path)).map((path) => [path, found.get(path)]));
+}
+
+/**
+ * The build configuration of a checkout, as the keys it sets. The workflow checks the tag out
+ * and runs from it, so the checkout it reads is the one it builds. A checkout without the file
+ * ships the enterprise base alone, as a list that is not written does.
+ *
+ * @param {string} root the root of the checkout
+ * @returns {Record<string, string>}
+ */
+export function buildConfigOf(root) {
+  const file = join(root, BUILD_CONFIG_PATH);
+  if (!existsSync(file)) return {};
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    throw configInvalid(`${BUILD_CONFIG_PATH} cannot be read`, 'CONFIG_UNREADABLE');
+  }
+  return buildConfigFromJsonText(text);
+}
+
+/** The role a namespace's keys belong to when their owner is a registered desktop extension: `xiaoyuan` is one, `iam` and `telemetry` are not. */
+const EXTENSION_OF_NAMESPACE = new Map(NAMESPACE_ORDER.flatMap((namespace) => {
+  const role = DESKTOP_EXTENSION_REGISTRY.find(({ package: packageName }) => packageName === ENTERPRISE_CONFIG[namespace]?.owner);
+  return role === undefined ? [] : [[namespace, role.role]];
+}));
+
+/**
+ * Whether the package delivers a value, given the extensions the list names. A namespace that is
+ * no extension's always delivers. An extension's delivers when it is listed, and a key of a
+ * network delivers when the extension runs in that network; a key of no network, as the bot's
+ * name, delivers whenever the extension is listed.
+ *
+ * @param {Array<{role: string, networkZones?: string[]}>|null} extensions what the list names
+ * @param {string} namespace the namespace the value is declared under
+ * @param {string} sectionPath the key's path in its section
+ */
+export function extensionDelivers(extensions, namespace, sectionPath) {
+  const role = EXTENSION_OF_NAMESPACE.get(namespace);
+  if (role === undefined) return true;
+  const listed = extensions?.find(({ role: name }) => name === role);
+  if (listed === undefined) return false;
+  const network = sectionPath.split('.')[0];
+  return listed.networkZones === undefined || !NETWORKS.includes(network) || listed.networkZones.includes(network);
+}
+
+/**
+ * The record as the package delivers it: the keys of an extension the list leaves out are left
+ * out, tokens included, and an extension limited to networks keeps only the keys of those
+ * networks. They are the enterprise's values for an extension this tag does not ship: nothing
+ * would deliver them, so nothing requires them either. What a listed extension needs is judged
+ * on the scoped record. The paths left out are returned for the report.
+ *
+ * @param {Record<string, string>} record the values of the sources, with the build configuration's keys
+ * @returns {{record: Record<string, string>, leftOut: string[]}}
+ */
+export function scopedToExtensions(record = {}) {
+  const extensions = desktopExtensionsOf(record);
+  const scoped = {};
+  const leftOut = [];
+  for (const [path, value] of Object.entries(record)) {
+    if (DESKTOP_EXTENSION_CONFIG_PATHS.includes(path)) {
+      scoped[path] = value;
+      continue;
+    }
+    const namespace = NAMESPACE_ORDER.find((name) => path.startsWith(`${releaseSectionPath(name)}.`));
+    const sectionPath = path.slice(releaseSectionPath(namespace).length + 1);
+    if (extensionDelivers(extensions, namespace, sectionPath)) scoped[path] = value;
+    else leftOut.push(path);
+  }
+  return { record: scoped, leftOut };
+}
 
 const CHANNEL_RE = /^[a-z0-9][a-z0-9-]*$/u;
 /** Long enough for a real platform name, short enough for the toolbar. */

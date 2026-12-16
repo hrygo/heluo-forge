@@ -1,0 +1,9 @@
+{
+  "build": {
+    "desktopExtensions": "engineering, xiaoyuan, skills-manager, experts, devops-workbench, egm",
+    "extensionZones": {
+      "xiaoyuan": "office",
+      "experts": "dev"
+    }
+  }
+}

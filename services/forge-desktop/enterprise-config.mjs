@@ -10,6 +10,9 @@
  * 管理员在文档里写 `$schema` 指向它，编辑器即补全键名并标出不合形状的写法；管理员照同一命令 `report` 的清单，
  * 在 `template` 生成的骨架上填写。每个键的说明就是下面的 `description`，其中提到别的键时写它在文档里的路径。
  *
+ * 唯一的例外是哪些扩展随员工包交付、各自适用哪个网络：它不是密钥，也不是内网地址，说明的是这个 tag 出什么包，
+ * 取值在仓库的构建配置文件 `deploy/build.json`，随代码一起评审。它在 `build` 命名空间里照常声明，带 `ci: false`。
+ *
  * 按命名空间组织，每个命名空间写明 `owner`（所属包；没有归属时为 `null`）和它的键。键没有别的名字：
  * `keys` 的属性名就是它在文档的段里的路径，支持点号，如 `dev.apiBaseUrl`、`secrets.clientSecret`；前面
  * 加上部分与段名，就是它在文档里的完整路径，如 `plugin.xiaoyuan.dev.apiBaseUrl`。声明、键记录、读取方、
@@ -41,13 +44,15 @@ const nonEmptySecret = (value) => typeof value === 'string' && value.length > 0 
 
 // Gitee 整组键共用一个不从文档给出的原因：它们同进同退。
 const GITEE_NOT_IN_CI = '员工包里的研发套件保持配置中性，底座没有 Gitee 行；只供含 Gitee 行的历史组合包经独立制包器出包时使用';
+// 扩展列表与区域键共用一个不从文档给出的原因：它们一起从仓库的构建配置文件读取。
+const EXTENSIONS_FROM_REPOSITORY = '哪些扩展随包与各自适用的网络由仓库的构建配置文件 deploy/build.json 给出，随代码评审，不从发布配置文档给出';
 
 /**
  * 企业底座之外随员工包交付的扩展，以及实现它的包。研发套件、小原、技能管理、DOP 工作台与专家都在这里，
- * 彼此只有一类：桌面扩展。是否启用、适用哪个网络是企业的取值，不在这里：它经文档 `build` 段的
- * `desktopExtensions` 与各扩展的 `extensionZones` 给出。
+ * 彼此只有一类：桌面扩展。哪些随包、各自适用哪个网络不在这里：它由仓库的构建配置文件 `deploy/build.json`
+ * 的 `build` 段给出，`desktopExtensions` 列出随包的角色，`extensionZones` 给出各扩展适用的网络。
  *
- * `zoneKey: true` 的扩展可以限定网络，声明为它多出一个区域键；管理员不填区域，它就在两个网络都装。
+ * `zoneKey: true` 的扩展可以限定网络，声明为它多出一个区域键；这个键不写，它就在两个网络都装。
  * `zoneKey: false` 的扩展不按网络限区，没有区域键：研发套件与 DOP 工作台在两个网络都装。小原限定了网络就只在
  * 那些网络装，必填的键也只算那些网络；不限定时两个网络的连接都随包交付，它运行时按网络区域选环境。
  */
@@ -287,9 +292,10 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
     },
   },
-  // 小原随包的条件只有一个：文档 build 段的 desktopExtensions 列了它；没列，一个键都不能设。列了，机器人名
-  // 与它适用的网络的键就必须齐全（CORP-DSH-ARCH-010 §9.2）：区域键 extensionZones.xiaoyuan 不填即两个网络，
-  // 九个键（两个令牌在内）都要；限了网络，只要那些网络的键，别的网络的键不能设。用哪个环境由安装器判定的
+  // 小原随包的条件只有一个：仓库构建配置文件 deploy/build.json 的 desktopExtensions 列了它；没列，它在文档里的
+  // 键都不交付。列了，机器人名与它适用的网络的键就必须齐全（CORP-DSH-ARCH-010 §9.2）：区域键
+  // extensionZones.xiaoyuan 不写即两个网络，九个键（两个令牌在内）都要；限了网络，只要那些网络的键，别的网络
+  // 的键不交付。用哪个环境由安装器判定的
   // 网络区域决定（CORP-DSH-ARCH-008 §4.3），这里没有默认环境。令牌只能随包交付：没有管理员预置。
   // 这一段原样进统一配置文件的 xiaoyuan 命名空间，只去掉各分组里的 `secrets`：每个令牌放在它所属网络
   // 的 `secrets` 里，引用名由路径推出（xiaoyuan_dev_pulsar_token、xiaoyuan_office_pulsar_token）。段里其余的
@@ -314,7 +320,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       'dev.secrets.pulsarToken': {
         sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
-        description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan、且 extensionZones.xiaoyuan 含 dev 或不填时必填，限在办公网时不能填',
+        description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 xiaoyuan、且 extensionZones.xiaoyuan 含 dev 或不写时必填；列表没列小原、或把它限在办公网时，这个键不交付',
       },
       'office.apiBaseUrl': {
         sensitivity: 'private', kind: 'url', required: false,
@@ -331,11 +337,11 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       'office.secrets.pulsarToken': {
         sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
-        description: '小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan、且 extensionZones.xiaoyuan 含 office 或不填时必填，限在开发测试网时不能填',
+        description: '小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 xiaoyuan、且 extensionZones.xiaoyuan 含 office 或不写时必填；列表没列小原、或把它限在开发测试网时，这个键不交付',
       },
       botName: {
         sensitivity: 'private', kind: 'text', required: false,
-        description: '此实例机器人的显示名，最长 256 个字符；common.build.desktopExtensions 列有 xiaoyuan 时必填',
+        description: '此实例机器人的显示名，最长 256 个字符；deploy/build.json 的 build.desktopExtensions 列有 xiaoyuan 时必填，没列时不交付',
       },
     },
   },
@@ -373,10 +379,9 @@ export const ENTERPRISE_CONFIG = Object.freeze({
     owner: null,
     under: 'common',
     description: '统一构建自身的输入：决定出什么包，不进任何文件',
-    // 构建自身的输入：它们决定出什么包，不进任何文件，所以没有 `field`。
-    // CI 从发布配置文档读取；本地演练用同一份文档，这几个键不进 KEY=VALUE 文件，演练时经命令行参数给出。
-    // 扩展登记表也在这里：
-    // `desktopExtensions` 只列出角色，登记表说出每个角色是哪个包。
+    // 构建自身的输入：它们决定出什么包，不进任何文件，所以没有 `field`。许可与伴随包的 npm 源从发布配置
+    // 文档读取，不进 KEY=VALUE 文件，演练时经命令行参数给出。扩展列表与区域键从仓库的构建配置文件读取。
+    // 扩展登记表也在这里：`desktopExtensions` 只列出角色，登记表说出每个角色是哪个包。
     extensions: DESKTOP_EXTENSIONS,
     keys: {
       publicLicense: {
@@ -384,16 +389,16 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         description: '公开制品声明的许可证标识',
       },
       desktopExtensions: {
-        sensitivity: 'private', kind: 'list', required: false,
-        description: `随员工包交付的扩展，逗号分隔的角色列表，可填的角色以 report 末尾的登记表为准：${EXTENSION_ROLES}；不填时员工包只带企业底座。列了 engineering 时研发套件随包；列了 xiaoyuan 时它的键必须齐全，几个键看 extensionZones.xiaoyuan：不填即两个网络、九个键都必填，限了网络则只有那些网络的键必填`,
+        sensitivity: 'public', kind: 'list', required: false, ci: false, reason: EXTENSIONS_FROM_REPOSITORY,
+        description: `随员工包交付的扩展，逗号分隔的角色列表，写在 deploy/build.json 的 build.desktopExtensions；可填的角色以 report 末尾的登记表为准：${EXTENSION_ROLES}；不写时员工包只带企业底座。列了 engineering 时研发套件随包；列了 xiaoyuan 时它在发布配置文档里的键必须齐全，几个键看 extensionZones.xiaoyuan：不写即两个网络、九个键都要，限了网络则只有那些网络的键要。列表没列的扩展，它在文档里的键不交付`,
       },
       ...Object.fromEntries(ZONED_EXTENSIONS.map(({ role }) => [extensionZonesPath(role), {
-        sensitivity: 'private', kind: 'list', required: false,
-        description: `${role} 只适用的网络：dev、office 或两者，逗号分隔，不填即双网通用；只在 common.build.desktopExtensions 列有 ${role} 时有效`,
+        sensitivity: 'public', kind: 'list', required: false, ci: false, reason: EXTENSIONS_FROM_REPOSITORY,
+        description: `${role} 只适用的网络：dev、office 或两者，逗号分隔，不写即双网通用；只在 build.desktopExtensions 列有 ${role} 时有效`,
       }])),
       companionNpmRegistry: {
         sensitivity: 'private', kind: 'url', required: false,
-        description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包。只在 common.build.desktopExtensions 列有 engineering 时有效',
+        description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包。只在 deploy/build.json 的 build.desktopExtensions 列有 engineering 时使用，没列时不交付',
       },
     },
   },

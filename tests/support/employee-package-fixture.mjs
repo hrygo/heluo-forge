@@ -13,7 +13,10 @@ import { fileURLToPath } from 'node:url';
 
 import { writeBundleTarball } from '../../scripts/lib/bundle-write.mjs';
 import { GITEE_VALIDATOR_MODULES } from '../../scripts/lib/private-bundle.mjs';
-import { RELEASE_CONFIG_SECRET, releaseDocumentText } from '../../scripts/lib/release-config.mjs';
+import {
+  DESKTOP_EXTENSION_CONFIG_PATHS, DESKTOP_EXTENSION_REGISTRY, DESKTOP_EXTENSIONS_PATH,
+  RELEASE_CONFIG_SECRET, desktopExtensionZonesPath, releaseDocumentText,
+} from '../../scripts/lib/release-config.mjs';
 import {
   EGM_UPSTREAM_LOCK_PATH,
   EGM_UPSTREAM_LOCK_SCHEMA,
@@ -86,11 +89,29 @@ export const XIAOYUAN = Object.freeze({
   'plugin.xiaoyuan.botName': '企业助手',
 });
 export const XIAOYUAN_TOKENS = Object.freeze(['plugin.xiaoyuan.dev.secrets.pulsarToken', 'plugin.xiaoyuan.office.secrets.pulsarToken']);
-/** The configuration that lists Xiaoyuan and gives the seven keys that are not tokens. */
+/** A configuration that lists Xiaoyuan and gives the seven keys that are not tokens. */
 export const XIAOYUAN_LISTED = Object.freeze({
   'common.build.desktopExtensions': 'xiaoyuan',
   ...Object.fromEntries(Object.entries(XIAOYUAN).filter(([key]) => !XIAOYUAN_TOKENS.includes(key))),
 });
+
+/**
+ * The extension keys of a values object, each under its path: what the build reads from the
+ * repository's build configuration. A document never carries them, so a test that lists an
+ * extension hands them to the build apart from its values.
+ */
+export const selectionOf = (values) => Object.fromEntries(
+  DESKTOP_EXTENSION_CONFIG_PATHS.filter((path) => Object.hasOwn(values, path)).map((path) => [path, values[path]]));
+
+/** The same keys as the repository's build configuration is written, a `build` section: a rehearsal's `--build-config <file>`. */
+export function buildConfigTextOf(values) {
+  const selection = selectionOf(values);
+  const zoned = DESKTOP_EXTENSION_REGISTRY.filter(({ role }) => Object.hasOwn(selection, desktopExtensionZonesPath(role)));
+  return `${JSON.stringify({ build: {
+    ...(Object.hasOwn(selection, DESKTOP_EXTENSIONS_PATH) ? { desktopExtensions: selection[DESKTOP_EXTENSIONS_PATH] } : {}),
+    ...(zoned.length === 0 ? {} : { extensionZones: Object.fromEntries(zoned.map(({ role }) => [role, selection[desktopExtensionZonesPath(role)]])) }),
+  } }, null, 2)}\n`;
+}
 
 /**
  * The source of the extensions the employee build turns into `<role>-plugin/`, copied into a
