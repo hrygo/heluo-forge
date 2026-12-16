@@ -16118,12 +16118,12 @@ function NacosDetailDialog(props) {
         h("span", { className: "dssm-nacos-version" }, t("nacos.version", { version: selected.version })),
         h("p", null, selected.description || t("nacos.noDescription"))
       ),
-      loading ? h("div", { className: "dssm-nacos-state", role: "status" }, t("nacos.detailLoading")) : null,
+      loading ? h("div", { className: "dssm-nacos-loading", role: "status" }, t("nacos.detailLoading")) : null,
       error ? h(
         "div",
         { className: "dssm-nacos-notice is-error", role: "alert" },
         h("span", null, error),
-        !detail && !loading ? h(Button2, { variant: "outline", size: "sm", onClick: props.onRetry }, t("nacos.retry")) : null
+        !loading && !installing ? props.staleVersion ? h(Button2, { variant: "outline", size: "sm", onClick: props.onRefreshList }, t("nacos.refreshList")) : !detail ? h(Button2, { variant: "outline", size: "sm", onClick: props.onRetry }, t("nacos.retry")) : null : null
       ) : null,
       detail ? h(
         React.Fragment,
@@ -17872,11 +17872,14 @@ var nacosCss = `
 .dssm-nacos-search>span,.dssm-nacos-search>div{flex:1;min-width:0}
 .dssm-nacos-search input{box-sizing:border-box;width:100%;min-width:0;font-size:13px}
 .dssm-nacos-tools button{flex:none}
+@keyframes dssm-nacos-spin{to{transform:rotate(360deg)}}
+.dssm-nacos-refresh.is-loading svg{animation:dssm-nacos-spin .9s linear infinite}
 .dssm-nacos-count,.dssm-nacos-note{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 .dssm-nacos-count{margin:0;min-height:18px}
 .dssm-nacos-summary{display:flex;align-items:baseline;justify-content:space-between;gap:6px 12px;flex-wrap:wrap}
 .dssm-nacos-sort{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
-.dssm-nacos-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+.dssm-nacos-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0;transition:opacity .15s ease}
+.dssm-nacos-grid[aria-busy="true"]{opacity:.6}
 .dssm-nacos-card{box-sizing:border-box;display:flex;flex-direction:column;gap:9px;min-width:0;padding:14px 16px;background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-2));border:0.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xl,16px);transition:border-color .15s ease}
 .dssm-nacos-card:hover{border-color:var(--dsw-alias-border-l3)}
 .dssm-nacos-card-head{display:flex;align-items:flex-start;gap:10px;min-width:0}
@@ -17898,12 +17901,14 @@ var nacosCss = `
 .dssm-nacos-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:28px 16px;text-align:center;border:0.5px dashed var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,16px);color:var(--dsw-alias-label-secondary);font-size:13px;line-height:21px;overflow-wrap:anywhere}
 .dssm-nacos-state strong{font-size:14px;color:var(--dsw-alias-label-primary)}
 .dssm-nacos-state p{margin:0}
+.dssm-nacos-loading{display:flex;align-items:center;justify-content:center;gap:8px;padding:24px 16px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
+.dssm-nacos-loading::before{content:"";width:14px;height:14px;border:1.5px solid var(--dsw-alias-border-l2);border-top-color:var(--dsw-alias-state-business-primary);border-radius:50%;animation:dssm-nacos-spin .9s linear infinite;flex:none}
 .dssm-nacos-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);border:0.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:19px;overflow-wrap:anywhere}
-.dssm-nacos-notice.is-error{color:var(--dsw-alias-state-error-primary)}
-.dssm-nacos-notice.is-warning{color:var(--dsw-alias-state-warning-primary,var(--dsw-alias-label-secondary))}
+.dssm-nacos-notice.is-error{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary,#ef7272)}
+.dssm-nacos-notice.is-warning{color:var(--dsw-alias-state-warn-primary,#d49245);border-color:var(--dsw-alias-state-warn-primary,#d49245)}
 .dssm-nacos-notice button{flex:none}
 .dssm-nacos-skeleton{pointer-events:none;min-height:120px}
-.dssm-nacos-skeleton span{display:block;height:12px;border-radius:4px;background:var(--dsw-alias-border-l1)}
+.dssm-nacos-skeleton span{display:block;height:12px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-border-l1)}
 .dssm-nacos-skeleton span:first-child{width:58%;height:16px;margin-bottom:8px}
 .dssm-nacos-skeleton span:last-child{width:72%}
 .dssm-modal.dssm-nacos-dialog{width:640px!important;max-width:calc(100vw - 32px)!important;max-height:calc(100dvh - 32px)!important;min-width:0;box-sizing:border-box;display:flex;flex-direction:column}
@@ -17923,7 +17928,7 @@ var nacosCss = `
 .dssm-nacos-markdown :is(p,ul,ol,pre,blockquote){margin:8px 0}
 .dssm-nacos-markdown :is(ul,ol){padding-left:22px}.dssm-nacos-markdown li+li{margin-top:4px}
 .dssm-nacos-markdown code,.dssm-nacos-resources code,.dssm-nacos-path code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
-.dssm-nacos-markdown :not(pre)>code{padding:2px 4px;border-radius:4px;background:var(--dsw-alias-bg-layer-1)}
+.dssm-nacos-markdown :not(pre)>code{padding:2px 4px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-layer-1)}
 .dssm-nacos-markdown pre{overflow:auto;max-width:100%;padding:12px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);white-space:pre;box-sizing:border-box}
 .dssm-nacos-markdown blockquote{margin-left:0;padding-left:12px;border-left:2px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary)}
 .dssm-nacos-markdown a{color:var(--dsw-alias-state-business-primary);text-decoration:underline}
@@ -17946,7 +17951,7 @@ var nacosCss = `
 .dssm-nacos :is(button,summary):focus-visible,.dssm-nacos-dialog :is(a,button,summary):focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px}
 @container (min-width:640px){.dssm-nacos-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dssm-nacos-card{min-height:154px}}
 @media(max-width:480px){.dssm-nacos-notice{align-items:flex-start;flex-direction:column}.dssm-nacos-tools{gap:6px}.dssm-nacos-card{padding:12px}.dssm-nacos-card-head{flex-wrap:wrap}.dssm-nacos-card-head h4{flex-basis:calc(100% - 42px)}.dssm-nacos-card-head .dssm-nacos-version{margin:0 0 0 40px;max-width:calc(100% - 40px)}}
-@media(prefers-reduced-motion:reduce){.dssm-nacos-card{transition:none}}
+@media(prefers-reduced-motion:reduce){.dssm-nacos-card,.dssm-nacos-grid{transition:none}.dssm-nacos-refresh.is-loading svg,.dssm-nacos-loading::before{animation:none}}
 `;
 
 // src/nacos-ui.ts
@@ -17959,6 +17964,8 @@ var nacosLocales = {
     "nacos.searchAction": "\u641C\u7D22",
     "nacos.clear": "\u6E05\u7A7A\u641C\u7D22",
     "nacos.retry": "\u91CD\u8BD5",
+    "nacos.refreshList": "\u5237\u65B0\u5217\u8868",
+    "nacos.refreshAction": "\u5237\u65B0\u4F01\u4E1A\u6280\u80FD\u5E93\uFF08\u91CD\u65B0\u6838\u5BF9\u6700\u65B0\u72B6\u6001\uFF09",
     "nacos.enableHint": "\u4E0B\u8F7D\u540E\u9700\u624B\u52A8\u542F\u7528",
     "nacos.localOnly": "\u672C\u5730\u4FEE\u6539\u4E0D\u4F1A\u4E0A\u4F20\u5230\u4F01\u4E1A\u6280\u80FD\u5E93\u3002",
     "nacos.unconfigured": "\u4F01\u4E1A\u6280\u80FD\u5E93\u5C1A\u672A\u914D\u7F6E\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458\u3002\u5168\u5C40\u3001\u9879\u76EE\u548C\u672C\u5730 Agent \u6280\u80FD\u4ECD\u53EF\u6B63\u5E38\u7BA1\u7406\u3002",
@@ -17974,7 +17981,7 @@ var nacosLocales = {
     "nacos.sortDownloads": "\u6309\u4E0B\u8F7D\u6B21\u6570\u6392\u5E8F",
     "nacos.namespace": "\u547D\u540D\u7A7A\u95F4\uFF1A{namespace}",
     "nacos.downloadCount": "{count} \u6B21\u4E0B\u8F7D",
-    "nacos.downloadCountHint": "Nacos \u8D44\u6E90\u4E0B\u8F7D\u7EDF\u8BA1\uFF0C\u6BCF\u6B21\u4E0B\u8F7D\u8BA1\u4E00\u6B21\uFF0C\u4E0D\u4EE3\u8868\u5B89\u88C5\u4EBA\u6570\u3002",
+    "nacos.downloadCountHint": "Nacos \u8D44\u6E90\u4E0B\u8F7D\u7EDF\u8BA1\uFF0C\u6BCF\u6B21\u4E0B\u8F7D\u8BA1\u4E00\u6B21\uFF1B\u4E0D\u652F\u6301\u8BE6\u60C5\u76F4\u8BFB\u7684\u5B9E\u4F8B\u67E5\u770B\u8BE6\u60C5\u4E5F\u4F1A\u8BA1\u5165\uFF0C\u4E0D\u4EE3\u8868\u5B89\u88C5\u4EBA\u6570\u3002",
     "nacos.loading": "\u6B63\u5728\u8BFB\u53D6\u4F01\u4E1A\u6280\u80FD\u5E93\u2026",
     "nacos.refreshing": "\u6B63\u5728\u5237\u65B0\uFF0C\u6682\u65F6\u663E\u793A\u4E0A\u6B21\u7ED3\u679C\u2026",
     "nacos.detailLoading": "\u6B63\u5728\u8BFB\u53D6\u6280\u80FD\u8BF4\u660E\u2026",
@@ -18017,7 +18024,7 @@ var nacosLocales = {
     "error.nacos.cancelled": "\u4E0B\u8F7D\u8BF7\u6C42\u5DF2\u53D6\u6D88\uFF1B\u8BF7\u5230\u6280\u80FD\u9875\u786E\u8BA4\u662F\u5426\u5DF2\u5B8C\u6210\u672C\u5730\u5199\u5165\u3002",
     "error.nacos.notFound": "\u8BE5\u6280\u80FD\u7248\u672C\u5DF2\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5237\u65B0\u4F01\u4E1A\u6280\u80FD\u5E93\u3002",
     "error.nacos.response": "\u4F01\u4E1A\u6280\u80FD\u5E93\u54CD\u5E94\u683C\u5F0F\u4E0D\u517C\u5BB9\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458\u3002",
-    "error.nacos.package": "\u6280\u80FD ZIP \u5305\u65E0\u6548\u3001\u5185\u5BB9\u4E0D\u5339\u914D\u6216\u5927\u5C0F\u8D85\u9650\u3002",
+    "error.nacos.package": "\u6280\u80FD\u8D44\u6E90\u5305\u65E0\u6548\u3001\u5185\u5BB9\u4E0D\u5339\u914D\u6216\u5927\u5C0F\u8D85\u9650\u3002",
     "error.nacos.size": "\u4F01\u4E1A\u6280\u80FD\u5E93\u54CD\u5E94\u8D85\u51FA\u5927\u5C0F\u9650\u5236\u3002",
     "error.nacos.unavailable": "\u4F01\u4E1A\u6280\u80FD\u5E93\u8FDE\u63A5\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u7A0D\u540E\u91CD\u8BD5\u3002"
   },
@@ -18029,6 +18036,8 @@ var nacosLocales = {
     "nacos.searchAction": "Search",
     "nacos.clear": "Clear search",
     "nacos.retry": "Retry",
+    "nacos.refreshList": "Refresh list",
+    "nacos.refreshAction": "Refresh enterprise skills (re-verify latest status)",
     "nacos.enableHint": "Enable manually after downloading",
     "nacos.localOnly": "Local changes are never uploaded to the enterprise library.",
     "nacos.unconfigured": "The enterprise library is not configured. Contact your administrator. Global, project and local Agent skills remain available.",
@@ -18044,7 +18053,7 @@ var nacosLocales = {
     "nacos.sortDownloads": "Most downloaded first",
     "nacos.namespace": "Namespace: {namespace}",
     "nacos.downloadCount": "{count} downloads",
-    "nacos.downloadCountHint": "Nacos resource downloads; each download counts once, not the number of people who installed this skill.",
+    "nacos.downloadCountHint": "Nacos resource downloads; each download counts once (viewing details also counts on instances without direct detail read), not the number of people who installed this skill.",
     "nacos.loading": "Loading enterprise skills\u2026",
     "nacos.refreshing": "Refreshing; showing previous results\u2026",
     "nacos.detailLoading": "Loading skill instructions\u2026",
@@ -18087,7 +18096,7 @@ var nacosLocales = {
     "error.nacos.cancelled": "Request cancelled. Check local skills in case the download was committed.",
     "error.nacos.notFound": "This skill version is unavailable. Refresh the enterprise library.",
     "error.nacos.response": "Incompatible enterprise library response.",
-    "error.nacos.package": "Invalid, mismatched, unsafe or oversized skill archive.",
+    "error.nacos.package": "Invalid, mismatched, unsafe or oversized skill package.",
     "error.nacos.size": "Enterprise library response exceeds the size limit.",
     "error.nacos.unavailable": "Could not connect to the enterprise library. Try again later."
   }
@@ -18108,6 +18117,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
     const [detail, setDetail] = react2.useState(null);
     const [detailLoading, setDetailLoading] = react2.useState(false);
     const [detailError, setDetailError] = react2.useState(null);
+    const [detailErrorCode, setDetailErrorCode] = react2.useState(null);
     const [detailRevision, setDetailRevision] = react2.useState(0);
     const [target, setTarget] = react2.useState(defaultDestination2);
     const [workspaces, setWorkspaces] = react2.useState([]);
@@ -18160,16 +18170,25 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       try {
         const outcome = decodeOperationOutcome(await api(`/nacos/install-status?operationId=${encodeURIComponent(pendingDownload.id)}`), (result) => isInstallReceipt(result) && result.name === pendingDownload.target.name);
         if (outcome.state === "pending") {
-          if (mounted.current && detailEpoch.current === epoch) setDetailError(t("nacos.pending"));
+          if (mounted.current && detailEpoch.current === epoch) {
+            setDetailError(t("nacos.pending"));
+            setDetailErrorCode(null);
+          }
           return;
         }
         pendingDownloads.delete(downloadKey);
         if (!mounted.current || detailEpoch.current !== epoch) return;
         setOperationRevision((previous3) => previous3 + 1);
         if (outcome.state === "succeeded") await complete(outcome.result, pendingDownload.target, true);
-        else setDetailError(translateError2(t, outcome.failure));
+        else {
+          setDetailError(translateError2(t, outcome.failure));
+          setDetailErrorCode(failureDetails(outcome.failure).code ?? null);
+        }
       } catch {
-        if (mounted.current && detailEpoch.current === epoch) setDetailError(t("nacos.pending"));
+        if (mounted.current && detailEpoch.current === epoch) {
+          setDetailError(t("nacos.pending"));
+          setDetailErrorCode(null);
+        }
       } finally {
         if (mounted.current) setChecking(false);
       }
@@ -18210,6 +18229,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       setWorkspaces([]);
       setDetailLoading(true);
       setDetailError(null);
+      setDetailErrorCode(null);
       Promise.all([
         api("/nacos/detail", { method: "POST", headers, body: JSON.stringify({ skillName: selected.name, version: selected.version }), signal: controller.signal }),
         api("/workspaces", { signal: controller.signal }),
@@ -18220,7 +18240,10 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         setWorkspaces(projects.items);
         setRoots(local.roots.filter((root4) => root4.key === "dsh").map((root4) => ({ key: "dsh", path: root4.path, label: "DSH", available: root4.mutable !== false })));
       }).catch((error) => {
-        if (epoch === detailEpoch.current && !controller.signal.aborted) setDetailError(translateError2(t, error));
+        if (epoch === detailEpoch.current && !controller.signal.aborted) {
+          setDetailError(translateError2(t, error));
+          setDetailErrorCode(failureDetails(error).code ?? null);
+        }
       }).finally(() => {
         if (epoch === detailEpoch.current && !controller.signal.aborted) setDetailLoading(false);
       });
@@ -18257,16 +18280,21 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       operation.current = controller;
       setInstalling(true);
       setDetailError(null);
+      setDetailErrorCode(null);
       try {
         const result = await api("/nacos/install", { method: "POST", headers, body: JSON.stringify({ skillName: selected.name, version: selected.version, ...destinationPayload2(target), operationId }), signal: controller.signal });
         if (!isInstallReceipt(result) || result.name !== installedTarget.name) {
-          if (mounted.current) setDetailError(t("nacos.pending"));
+          if (mounted.current) {
+            setDetailError(t("nacos.pending"));
+            setDetailErrorCode(null);
+          }
           return;
         }
         if (!controller.signal.aborted) pendingDownloads.delete(downloadKey);
         if (!mounted.current) return;
         if (controller.signal.aborted) {
           setDetailError(t("error.nacos.cancelled"));
+          setDetailErrorCode(null);
           return;
         }
         await complete(result, installedTarget);
@@ -18274,6 +18302,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         if (isConfirmedRejection(error)) pendingDownloads.delete(downloadKey);
         if (mounted.current) {
           setDetailError(controller.signal.aborted ? t("error.nacos.cancelled") : translateError2(t, error));
+          setDetailErrorCode(controller.signal.aborted ? null : failureDetails(error).code ?? null);
         }
       } finally {
         operation.current = null;
@@ -18285,12 +18314,15 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         detailEpoch.current++;
         setSelected(null);
         setDetail(null);
+        setDetailError(null);
+        setDetailErrorCode(null);
       }
     }
     function open(item) {
       if (operation.current) return;
       setDetail(null);
       setDetailError(null);
+      setDetailErrorCode(null);
       setDetailLoading(true);
       setTarget(defaultDestination2());
       setSelected(item);
@@ -18301,6 +18333,11 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
     }
     function refresh() {
       setRequested((previous3) => ({ ...previous3, revision: previous3.revision + 1, fresh: true }));
+    }
+    function refreshFromDetail() {
+      if (operation.current) return;
+      close();
+      refresh();
     }
     const button = (key, onClick, disabled = false) => h5(Button2, { variant: "outline", size: "sm", onClick, disabled }, t(key));
     const state = (title, text8, action) => h5(
@@ -18329,7 +18366,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
           query || requested.query ? h5(Button2, { variant: "ghost", size: "sm", type: "button", "aria-label": t("nacos.clear"), disabled: installing, onClick: () => search2("") }, icon("M6 6l12 12M18 6 6 18")) : null
         ),
         h5(Button2, { variant: "outline", size: "sm", type: "submit", disabled: installing }, t("nacos.searchAction")),
-        h5(Button2, { variant: "ghost", size: "sm", type: "button", "aria-label": t("btn.refresh"), title: t("btn.refresh"), disabled: listLoading || installing, onClick: refresh }, icon("M20 7v5h-5M4 17v-5h5M5.5 7a7 7 0 0 1 12-1L20 9M4 15l2.5 3a7 7 0 0 0 12-1"))
+        h5(Button2, { variant: "ghost", size: "sm", type: "button", className: "dssm-nacos-refresh" + (listLoading ? " is-loading" : ""), "aria-label": t("nacos.refreshAction"), title: t("nacos.refreshAction"), disabled: listLoading || installing, onClick: refresh }, icon("M20 7v5h-5M4 17v-5h5M5.5 7a7 7 0 0 1 12-1L20 9M4 15l2.5 3a7 7 0 0 0 12-1"))
       ),
       notice ? h5(
         "div",
@@ -18414,6 +18451,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         detail,
         loading: detailLoading,
         error: detailError,
+        staleVersion: detailErrorCode === "error.nacos.notFound",
         installing,
         uncertain,
         checking,
@@ -18429,6 +18467,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         onClose: close,
         onCancel: () => operation.current?.abort(),
         onRetry: () => setDetailRevision((previous3) => previous3 + 1),
+        onRefreshList: refreshFromDetail,
         onCheck: checkResult
       }) : null
     );

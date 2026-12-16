@@ -9,6 +9,7 @@ import { clientModule } from './fixtures/client-module.mjs';
 const { createNacosUI, nacosLocales, SkillDocument, skillDocumentUrl, defaultDestination, destinationPayload, destinationReady } = clientModule;
 const h = React.createElement;
 const skillVersion = '1.0.0';
+const refreshButton = '刷新企业技能库（重新核对最新状态）';
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const text = node => typeof node === 'string' ? node : !node || node.type === 'style' ? '' : Array.isArray(node) ? node.map(text).join('') : text(node.children);
 const translate = (key, params = {}) => (nacosLocales.zh[key] || ({ 'btn.detail': '查看详情', 'btn.refresh': '刷新', 'btn.close': '关闭', 'btn.cancel': '取消' })[key] || key)
@@ -54,7 +55,7 @@ test('卡片显示真实命名空间及下载次数，缺失不补零，保留�
     { ...ui.data.items[0], name: 'popular-skill', downloadCount: 12345 },
     { name: 'missing-count', version: '1', description: 'No count' },
   ];
-  await ui.click('刷新');
+  await ui.click(refreshButton);
   assert.deepEqual(ui.renderer.root.findAllByType('h4').map(node => text(node)), ['zero-skill', 'popular-skill', 'missing-count']);
   const counters = ui.renderer.root.findAllByProps({ className: 'dssm-nacos-downloads' });
   assert.equal(counters.length, 2);
@@ -78,7 +79,7 @@ async function harness(t, initial = {}) {
     }
     if (path === '/nacos/detail') {
       if (options.holdDetail) { const pending = deferred(); details.push(pending); return pending.promise; }
-      if (options.failDetail) throw { code: 'error.nacos.notFound' };
+      if (options.failDetail) throw { code: typeof options.failDetail === 'string' ? options.failDetail : 'error.nacos.unavailable' };
       return { ...JSON.parse(init.body), name: JSON.parse(init.body).skillName, description: 'Example', body: '# Instructions\n\nUse carefully.', files: ['SKILL.md', 'assets/binary.dat'], digest: 'a'.repeat(64),
         installations: structuredClone(data.items.find(item => item.name === JSON.parse(init.body).skillName && item.version === JSON.parse(init.body).version)?.installations || []) };
     }
@@ -142,7 +143,7 @@ test('下载后卡片即时显示 Host 状态，重入市场及重挂载后仍�
 test('项目下载和本地修改独立展示，选择已下载项目只允许前往本地管理', async context => {
   const ui = await harness(context);
   ui.data.items[0].installations = [{ workspace: '/project', state: 'modified' }];
-  await ui.click('刷新');
+  await ui.click(refreshButton);
   assert.ok(ui.body().includes('已下载 · 本地已修改 · 项目技能（1）'));
   await ui.click('查看详情');
   assert.equal(ui.button('下载到本地').props.disabled, false, 'project copy does not block global');
@@ -153,7 +154,7 @@ test('项目下载和本地修改独立展示，选择已下载项目只允许�
   assert.deepEqual(ui.navigated, [{ name: 'example-skill', scope: 'workspace', workspace: '/project' }]);
   await ui.click('关闭');
   ui.data.items[0].installations = [];
-  await ui.click('刷新');
+  await ui.click(refreshButton);
   assert.ok(!ui.body().includes('本地已修改'), 'removed/trash copy clears after Host refresh');
   await ui.click('查看详情');
   assert.equal(ui.button('下载到本地').props.disabled, false);
@@ -163,7 +164,7 @@ for (const [state, label] of [['pending', '下载待确认'], ['unavailable', '�
   test(`Host ${state} 状态不显示下载成功且不能重复下载`, async context => {
     const ui = await harness(context);
     ui.data.items[0].installations = [{ state }];
-    await ui.click('刷新'); await ui.remount();
+    await ui.click(refreshButton); await ui.remount();
     assert.ok(ui.body().includes(label));
     assert.ok(!ui.body().includes('已下载'));
     await ui.click('查看详情');
@@ -215,7 +216,7 @@ test('项目下载只传登记路径，成功定位不丢失所选项目', async
 });
 
 test('刷新保留卡片且详情加载独立，不冻结列表操作', async t => {
-  const ui = await harness(t); ui.options.holdList = true; await ui.click('刷新');
+  const ui = await harness(t); ui.options.holdList = true; await ui.click(refreshButton);
   assert.ok(ui.body().includes('example-skill')); assert.ok(ui.body().includes('暂时显示上次结果'));
   ui.options.holdDetail = true; await ui.click('查看详情');
   assert.ok(ui.body().includes('正在读取技能说明')); assert.equal(ui.button('查看详情').props.disabled, false);
@@ -226,7 +227,7 @@ test('名称搜索、翻页、刷新和清空使用一致的已提交条件', as
   const ui = await harness(t); ui.data.total = 60;
   await ui.search('report'); await ui.click('下一页');
   assert.ok(ui.calls.at(-1).path.includes('q=report&page=2'));
-  await ui.click('刷新'); assert.ok(ui.calls.at(-1).path.includes('q=report&page=2'));
+  await ui.click(refreshButton); assert.ok(ui.calls.at(-1).path.includes('q=report&page=2'));
   await ui.click('清空搜索'); assert.ok(ui.calls.at(-1).path.endsWith('q=&page=1'));
   assert.equal(ui.renderer.root.findByType('input').props.value, '');
 });
@@ -241,10 +242,10 @@ test('过期查询即使忽略 AbortSignal 也不能覆盖新结果或页码', a
 
 test('详情失败提供重试，关闭后的迟到详情不能替换新技能', async t => {
   const ui = await harness(t); ui.options.failDetail = true; await ui.click('查看详情');
-  assert.ok(ui.body().includes('版本已不可用')); assert.equal(ui.button('下载到本地').props.disabled, true);
+  assert.ok(ui.body().includes('连接失败')); assert.equal(ui.button('下载到本地').props.disabled, true);
   ui.options.failDetail = false; await ui.click('重试'); assert.equal(ui.button('下载到本地').props.disabled, false);
   await ui.click('关闭详情'); ui.options.holdDetail = true; await ui.click('查看详情'); await ui.click('关闭详情');
-  ui.data.items = [{ name: 'other-skill', version: '2', description: 'Other' }]; await ui.click('刷新'); await ui.click('查看详情');
+  ui.data.items = [{ name: 'other-skill', version: '2', description: 'Other' }]; await ui.click(refreshButton); await ui.click('查看详情');
   ui.details[1].resolve({ ...ui.data.items[0], body: '# Current detail', files: [], digest: 'b'.repeat(64) }); await ui.flush();
   ui.details[0].resolve({ name: 'example-skill', version: '1', body: '# Stale detail', files: [], digest: 'a'.repeat(64) }); await ui.flush();
   assert.ok(ui.body().includes('Current detail')); assert.ok(!ui.body().includes('Stale detail'));
@@ -281,7 +282,7 @@ test('离开发现页会取消下载，迟到成功不会触发刷新或成功�
 });
 
 test('未配置、连接失败、无匹配与被过滤的空页分别呈现，空页仍可翻页', async t => {
-  const ui = await harness(t); ui.data.configured = false; ui.data.items = []; await ui.click('刷新'); assert.ok(ui.body().includes('尚未配置'));
+  const ui = await harness(t); ui.data.configured = false; ui.data.items = []; await ui.click(refreshButton); assert.ok(ui.body().includes('尚未配置'));
   ui.data.configured = true; ui.options.failList = true; await ui.click('重试'); assert.ok(ui.body().includes('连接失败'));
   ui.options.failList = false; ui.data.total = 0; await ui.search('missing'); assert.ok(ui.body().includes('没有找到匹配'));
   ui.data.total = 60; await ui.click('清空搜索'); assert.ok(ui.body().includes('本页暂无可下载')); assert.ok(ui.body().includes('本页 0 项'));
@@ -354,7 +355,7 @@ test('首次加载显示骨架，首个连接失败有明确重试入口', async
 });
 
 test('列表刷新失败保留上次卡片和计数，可独立重试', async t => {
-  const ui = await harness(t); ui.options.failList = true; await ui.click('刷新');
+  const ui = await harness(t); ui.options.failList = true; await ui.click(refreshButton);
   assert.ok(ui.body().includes('example-skill')); assert.ok(ui.body().includes('本页 1 项')); assert.ok(ui.body().includes('连接失败'));
   ui.options.failList = false; await ui.click('重试'); assert.ok(!ui.body().includes('连接失败'));
 });
@@ -428,12 +429,12 @@ test('手动刷新才带 refresh=1，首次加载、搜索、翻页、切页重�
   assert.ok(lists().at(-1).endsWith('q=report&page=1'));
   await ui.click('下一页');
   assert.ok(lists().at(-1).endsWith('q=report&page=2'));
-  await ui.click('刷新');
+  await ui.click(refreshButton);
   assert.ok(lists().at(-1).endsWith('q=report&page=2&refresh=1'), 'a manual refresh bypasses the cache');
   await ui.stop();
   await ui.start();
   assert.ok(lists().at(-1).endsWith('q=report&page=2'), 're-entering the tab after a manual refresh reuses the cache');
-  await ui.click('刷新');
+  await ui.click(refreshButton);
   assert.ok(lists().at(-1).endsWith('q=report&page=2&refresh=1'), 'a second manual refresh bypasses the cache again');
   await ui.click('清空搜索');
   assert.ok(lists().at(-1).endsWith('q=&page=1'), 'clearing the search goes back to the cached path');
@@ -444,7 +445,7 @@ test('刷新在途时切走页签不丢掉这次手动刷新：重入后仍带 r
   const ui = await harness(t);
   const lists = () => ui.calls.filter(call => call.path.startsWith('/nacos/list?')).map(call => call.path);
   ui.options.holdList = true;
-  await ui.click('刷新');
+  await ui.click(refreshButton);
   assert.ok(lists().at(-1).endsWith('q=&page=1&refresh=1'));
   await ui.stop(); // 在途的刷新请求被中止
   assert.equal(ui.lists.length, 1, 'leaving the tab does not dispatch another request');
@@ -458,4 +459,60 @@ test('刷新在途时切走页签不丢掉这次手动刷新：重入后仍带 r
   await ui.start();
   assert.ok(lists().at(-1).endsWith('q=&page=1'), 're-entering after the refresh completed reuses the cache');
   assert.equal(lists().filter(path => path.includes('refresh=1')).length, 2);
+});
+
+test('详情遇到 error.nacos.notFound 时提供刷新列表动作，关闭弹窗并带 refresh=1 重新核对', async t => {
+  const ui = await harness(t);
+  const lists = () => ui.calls.filter(call => call.path.startsWith('/nacos/list?')).map(call => call.path);
+  ui.options.failDetail = 'error.nacos.notFound';
+  await ui.click('查看详情');
+  assert.ok(ui.body().includes('版本已不可用'));
+  assert.equal(ui.button('重试'), undefined, 'stale version does not offer blind retry on the same version');
+  assert.ok(ui.button('刷新列表'), 'stale version offers refreshing the list');
+  ui.options.failDetail = false;
+  ui.data.items = [{ name: 'example-skill', description: 'Updated', version: '2.0.0', namespaceId: 'public', downloadCount: 30 }];
+  await ui.click('刷新列表');
+  assert.equal(ui.renderer.root.findAllByProps({ role: 'dialog' }).length, 0, 'refreshing closes the stale detail dialog');
+  assert.ok(lists().at(-1).endsWith('q=&page=1&refresh=1'), 'refreshing bypasses the 60s online cache');
+  assert.ok(ui.body().includes('版本 2.0.0'));
+});
+
+test('下载统计提示保留回退计入说明，资源包错误不暴露 ZIP 术语', () => {
+  assert.ok(nacosLocales.zh['nacos.downloadCountHint'].includes('不支持详情直读的实例查看详情也会计入'));
+  assert.ok(nacosLocales.en['nacos.downloadCountHint'].includes('without direct detail read'));
+  assert.doesNotMatch(nacosLocales.zh['error.nacos.package'], /ZIP/i);
+  assert.ok(nacosLocales.zh['error.nacos.package'].includes('技能资源包'));
+  assert.doesNotMatch(nacosLocales.en['error.nacos.package'], /archive/i);
+  assert.ok(nacosLocales.en['error.nacos.package'].includes('skill package'));
+});
+
+test('刷新按钮反馈、列表忙碌过渡、详情加载样式与 Design Token 合规', async t => {
+  const ui = await harness(t);
+  const refresh = ui.button(refreshButton);
+  assert.equal(refresh.props.title, refreshButton);
+  assert.equal(refresh.props['aria-label'], refreshButton);
+  assert.equal(refresh.props.className.includes('is-loading'), false);
+  ui.options.holdList = true;
+  await ui.click(refreshButton);
+  assert.equal(ui.button(refreshButton).props.className.includes('is-loading'), true);
+  assert.equal(ui.renderer.root.findByProps({ className: 'dssm-nacos-grid' }).props['aria-busy'], true);
+  ui.options.holdList = false;
+  ui.lists[0].resolve({ ...structuredClone(ui.data) });
+  await ui.flush();
+  assert.equal(ui.button(refreshButton).props.className.includes('is-loading'), false);
+  assert.equal(ui.renderer.root.findByProps({ className: 'dssm-nacos-grid' }).props['aria-busy'], false);
+
+  ui.options.holdDetail = true;
+  await ui.click('查看详情');
+  const detailLoading = ui.renderer.root.findByProps({ className: 'dssm-nacos-loading' });
+  assert.equal(detailLoading.props.role, 'status');
+  assert.ok(text(detailLoading).includes('正在读取技能说明'));
+
+  const css = ui.renderer.root.findByType('style').children.join('');
+  assert.ok(css.includes('--dsw-alias-state-warn-primary'));
+  assert.doesNotMatch(css, /--dsw-alias-state-warning-primary/);
+  assert.doesNotMatch(css, /border-radius:4px/);
+  assert.ok(css.includes('.dssm-nacos-grid[aria-busy="true"]'));
+  assert.ok(css.includes('.dssm-nacos-refresh.is-loading svg'));
+  assert.ok(css.includes('prefers-reduced-motion:reduce'));
 });

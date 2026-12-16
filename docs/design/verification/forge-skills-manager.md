@@ -25,6 +25,8 @@
 
 同一构建装进 rc.2 调试宿主的隔离 profile 后做 HTTP 冒烟（本机 Nacos）：列表返回 2 条，二次请求命中在线缓存而强制刷新重新向上游核对，查看详情后下载次数不变（63 → 63），IAM 已登录且模型可用。页面渲染与真实对话没有在浏览器里核验。
 
+同日按 PR #1032 体验与 Design Token 评审意见补充修复并重建 `lib/client.js`：下载统计提示补齐不支持详情直读实例的回退计入条件；详情遇到 `error.nacos.notFound` 时弹窗提供「刷新列表」动作（关闭弹窗并带 `refresh=1` 重新核对）；手动刷新按钮补充明确语义与 `listLoading` 旋转反馈（遵循 `prefers-reduced-motion`）；资源包错误文案去 ZIP 术语；修复警告条 `--dsw-alias-state-warn-primary` Token 拼写并收敛硬编码圆角、列表 `aria-busy` 过渡及详情独立加载样式。验证：`spec/nacos-ui.case.mjs` 增至 38 例全过；`pnpm --filter @heluo/forge-plugin-skills-manager verify`（`check-generated` 31 文件一致、`tsc --noEmit`、包内 248 例单测）与 `tests/engineering-design-tokens.test.mjs` 2/2 通过；中性 TGZ 装入 `skills-debug` 隔离 profile（DSH 0.3.0-rc.2，`byteMatch: true`）并在本机 Nacos 上通过 HTTP 冒烟（缓存命中、强制刷新、不计数详情 `63 → 63` 与模拟 IAM 就绪）。
+
 ## 2026-12-15 评审修复：大 base64 资源、无权回退、预览时限与在途刷新
 
 对 2026-12-14 的实现做代码评审，确认五处问题并修复；修复本身再经一轮评审，改正两处回归（标「第二轮」的两条）。本节取代上一节的两个表述：版本详情接口的权限错误不再一律返回 `error.nacos.auth`；在途的手动刷新在切页重入后不再直接复用缓存。
