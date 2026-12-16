@@ -24,7 +24,6 @@ import { isConfigured, validateConfig } from '../../packages/forge-core-iam/src/
 import { validateGiteeConfig } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
-import { NACOS_KEYS, parseNacosConfig, checkNacosRelease, assertNacosReleaseConfig as assertNacosConfig } from './nacos-release.mjs';
 import {
   BUILD_CONFIG_PATH,
   DESKTOP_EXTENSION_CONFIG_PATHS,
@@ -59,7 +58,6 @@ export const RELEASE_SUPPORT_FILES = Object.freeze([
   ...GITEE_VALIDATOR_MODULES.map((name) => `packages/forge-plugin-gitee/src/${name}`),
   'services/forge-desktop/enterprise-config.mjs',
 ]);
-export { NACOS_KEYS, NACOS_RUNTIME_FILE } from './nacos-release.mjs';
 
 export class PrivateBundleError extends Error {
   constructor(code, message, details = undefined) {
@@ -88,8 +86,8 @@ const GITEE = GITEE_PATHS;
  */
 const FILE_KEYS = new Set(FILE_RELEASE_KEYS);
 // A key of the file this maker writes nowhere belongs to another build step: it writes
-// IAM, Gitee and Nacos, the client secret included.
-const MAKER_KEYS = new Set([...Object.keys(IAM_ENTRIES), ...Object.keys(GITEE_ENTRIES), ...Object.keys(NACOS_KEYS)]);
+// IAM and Gitee, the client secret included.
+const MAKER_KEYS = new Set([...Object.keys(IAM_ENTRIES), ...Object.keys(GITEE_ENTRIES)]);
 // Mirrors userinfo.PROFILE_FIELD_KEYS in the plugin config (#877). The maker
 // ships standalone, so it carries its own copy: keep the two lists in sync when
 // a key is added, or the maker refuses a mapping the plugin would accept.
@@ -247,7 +245,6 @@ export function buildConfig(source) {
   let clientSecret;
   const iam = {};
   const gitee = {};
-  const nacos = {};
   const problems = [];
   for (const { path, sectionPath, kind, sensitivity } of Object.values(IAM_ENTRIES)) {
     if (sensitivity === 'secret') continue;
@@ -333,7 +330,6 @@ export function buildConfig(source) {
     Object.assign(gitee, verifiedGitee.value);
   }
 
-  Object.assign(nacos, parseNacosConfig(record, problems));
   if (secretKeys.length > 1) {
     problems.push(`set only one of ${SECRET_RELEASE_PATHS.join(' and ')}`);
   } else if (secretKeys.length === 1) {
@@ -437,11 +433,9 @@ export function buildConfig(source) {
   const config = freezeConfig({
     iam,
     gitee,
-    nacos,
     keys: [
       ...Object.keys(iam).map((key) => `iam.${key}`),
       ...Object.keys(gitee).map((key) => `gitee.${key}`),
-      ...Object.keys(nacos).map((key) => `nacos.${key}`),
     ].sort(),
     // Kept out of `keys` on purpose: every redacted summary prints that list.
     ...(clientSecret === undefined ? {} : { secret: { clientSecret } }),
@@ -466,17 +460,6 @@ function requireValidatedConfig(config) {
 export function resolveBundleConfig({ config, configPath, allowSecret = false }) {
   if (config !== undefined) return requireValidatedConfig(config);
   return buildConfig(parseEnvConfig(readConfigFile(resolve(configPath)), { allowSecret }));
-}
-
-/** Explicit field check retained for callers validating deployment input alone. */
-export function assertNacosReleaseConfig(config) {
-  assertNacosConfig(config, fail);
-}
-
-/** Same plugin-specific gate for previews, CLI confirmation and final writes. */
-export function preflightNacosRelease(entries, config, options = {}) {
-  const installed = skillsPatchEntry(entries) !== undefined;
-  return checkNacosRelease(entries, config, { ...options, installed, fail });
 }
 
 /** Only double-quoted JSON strings are emitted; JSON escapes are valid YAML scalars. */
@@ -847,12 +830,9 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   const ownerOf = (id) => patchEntries.find((entry) => insertedIds(entry.content.toString('utf8')).has(id));
   const iamOwner = ownerOf('heluo-iam');
   const giteeOwner = ownerOf('heluo-gitee');
-  const skillsOwner = skillsPatchEntry(entries);
   const hasGiteeConfig = Object.keys(config.gitee ?? {}).length > 0;
   // Gitee values were validated with this toolchain's copy of the plugin validator.
   if (hasGiteeConfig) assertGiteeValidatorMatches(entries);
-  const hasNacosConfig = Object.keys(config.nacos ?? {}).length > 0;
-  const nacosRelease = preflightNacosRelease(entries, config);
   if (iamOwner === undefined || (hasGiteeConfig && giteeOwner === undefined)) {
     fail(
       'PUBLIC_TARBALL_INVALID',
@@ -870,9 +850,6 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
     if (giteeOwner !== undefined && entry === giteeOwner && hasGiteeConfig) {
       patch = injectPatchConfig(patch, 'heluo-gitee', config.gitee);
     }
-    if (skillsOwner !== undefined && entry === skillsOwner && hasNacosConfig) {
-      patch = injectPatchConfig(patch, 'heluo-skills-manager', { nacos: config.nacos });
-    }
     injectedPatches.set(entry.path, patch);
     // 只有真的被改写的层才进产物与 change 元数据：没改的层重写一遍只会让审计噪声变大。
     if (patch !== original) rewrittenLayers.set(entry.path, patch);
@@ -889,7 +866,7 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
     entry: { name: root.name, version },
     base: { version: root.version, tarballSha256: baseSha256 },
     tool: { name: TOOL_NAME, version: TOOL_VERSION },
-    config: { keys: config.keys, secretEmbedded: nacosRelease.secretEmbedded || config.secret !== undefined, clientSecretEmbedded: config.secret !== undefined, embeddedSecrets: nacosRelease.embeddedSecrets },
+    config: { keys: config.keys, secretEmbedded: config.secret !== undefined, clientSecretEmbedded: config.secret !== undefined, embeddedSecrets: [] },
   };
 
   const replaced = new Map([

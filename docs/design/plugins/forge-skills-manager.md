@@ -13,7 +13,7 @@
 | 需求确认 | 当前用户（项目负责人），2026-12-08：对话内查询扩展至已订阅 Git 技能仓库本地缓存（`scope: "git"`），新增四个经宿主 `userQuestions` 卡片确认的对话技能操作工具（安装/下载含三选一「安装并启用 / 仅安装（保持停用）/ 取消」、启停、卸载至回收站、Git 仓库更新/回退），不开放永久删除、任意目录 `create_skill` 或对话内自动订阅任意 Git URL；2026-12-07：新增顶层「技能仓库」页签（与「发现技能」同级），支持 HTTP/HTTPS 合法域名 Git 仓库拉取、默认停用安装、增量更新审查、备份回退与单副本卸载，不设主机白名单，不纳入公网目录、私有仓库凭据与批量操作 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-15 |
+| 最后更新 | 2026-12-16 |
 | 门禁 | 本地实现验证；企业环境与三目标联调待验 |
 | 模块状态 | 可用（本地实现与离线制品；企业环境待验） |
 
@@ -57,13 +57,13 @@ HTTP 生命周期为运行、关闭中、已关闭。关闭时停止新任务准
 
 ## 3. 配置与数据
 
-正式交付由本包的 `scripts/package.mjs` 在制包时预置 Nacos 连接：地址、命名空间和固定 `credentialsRef: bundled` 写入独立 TGZ 的 `cordis.patch.yml`，专用只读账号密码写入包内 `private/nacos-credentials.json`，归档模式为 0600。Host 的 Nacos 模块从自身包位置读取固定文件，不接受任意路径，不将凭据回填宿主配置；无需员工填写 profile。源码构建的中性 TGZ 不含部署值，仅用于开发与构建核验。开发联调可通过 profile 的 `heluo-skills-manager.config.nacos` 覆盖；未配置时本地管理仍可使用。字段及错误语义见[Nacos 契约](../../contracts/nacos-skills.md)。
+正式交付随员工包作为桌面扩展角色 `skills-manager`（`deploy/build.json` 中 `build.desktopExtensions` 列为 `forge-plugin-skills-manager`）交付，由 `HELUO_RELEASE_CONFIG` 的 `plugin.skills-manager`（含 `dev` 与 `office` 两个网络段）给出：列出 `forge-plugin-skills-manager` 时允许适用网络全部键留空（本地技能管理仍可用，发现页显示未配置）；填写任意一项则适用网络（未限区时双网、限区时仅 `build.extensionZones.forge-plugin-skills-manager` 所限网络）的服务根、命名空间和只读账号密码须齐全，未列或非适用网络的键不交付。统一构建将非密钥字段写入员工包统一配置文件 `config.skillsManager`，只读账号密码通过 `secrets/` 清单加密交付，由安装器按 `skills_manager_<zone>_username`、`skills_manager_<zone>_password` 写入系统凭据库。插件补丁行保持配置中性。
 
-制包入口只接受 Nacos 专用配置，不读取 enterprise/IAM 配置；使用 `--enterprise-version` 指定目标私版底座的精确版本，缺省匹配源码底座版本。不由通用员工包安装器装配本插件。复用现有 Nacos 字段校验、补丁注入、归档与独立校验器；配置按数据解析，四项缺失、未知键或配置权限过宽时在写入产物前拒绝。POSIX 要求配置权限 0600，Windows 要求禁用继承且 ACL 仅授权当前用户、SYSTEM 和 Administrators。输出必须为仓库外的新目录，先在临时目录构建与校验，全部通过后发布。交付版本须区别于中性包；回执只列字段名、摘要与 `nacos.password` 已内嵌声明，不含原配置文件、密码或令牌。企业安装器与交付器不负责本包。
+运行时插件优先从底座 `forgeEnterpriseBase.skillsManager` 与 `forgeEnterpriseBase.network.zone` 读取配置：仅当 `network.zone` 为 `'dev'` 或 `'office'` 且对应网络段存在时启用对应环境的 Nacos，并在请求时经 `ctx.get('credentials').resolve(...)` 解析凭据；`network.zone === null` 时 Nacos 视为未配置（发现页显示未配置，不猜测默认网络）。开发联调仍可通过 profile 的 `heluo-skills-manager.config.nacos` 进行行配置覆盖（直配或环境变量）。字段及错误语义见[Nacos 契约](../../contracts/nacos-skills.md)。
 
-DSH「打开配置文件」显示 profile 补丁；插件不提供 Nacos 配置表单，也不向浏览器返回地址、账号、密码或凭据变量名，技能命名空间仍可展示。本机配置可由同账户用户读取，不提供配置加密。
+DSH「打开配置文件」显示 profile 补丁；插件不提供 Nacos 配置表单，也不向浏览器返回地址、账号、密码或凭据变量名，技能命名空间仍可展示。
 
-Nacos 使用专用只读账号。`credentialsRef` 仅接受 `bundled`，不能与直配账号密码或环境变量名混用；文件缺失、损坏、链接、超限或凭据无效时返回固定 `error.nacos.config`，清除缓存令牌且不回落环境变量，本地管理仍可使用。无引用的旧开发配置保持兼容，显式任一凭据字段要求两项完整。每次远端操作重新读取并核对凭据指纹，变化后重新登录，令牌仅缓存于内存。插件不自行加载 `.env`，不接入个人 ACL 或 IAM 换票，不把 IAM 令牌发送给 Nacos。该机制隔离配置诊断，不能阻止持包人或同账户进程读文件；安装后的权限依赖包管理器及目标文件系统，不将归档模式当作 Windows ACL 保证。企业项目级安装器与交付器保持不变。包内专用凭据的授权及可读取边界见契约 §1.3。
+Nacos 使用专用只读账号，不接入个人 ACL 或 IAM 换票，不把 IAM 令牌发送给 Nacos。凭据缺失、不可用或未配置时返回固定 `error.nacos.config`（503），重置会话且不回落环境变量，本地管理仍可使用。显式直配 `username` 或 `password` 时要求两项完整，已退役的 `credentialsRef: 'bundled'` 不再接受。内存令牌按服务根、命名空间、网络区域与凭据来源隔离缓存；开发直配/环境变量凭据变化及系统钥匙串凭据在令牌过期或上游 401/403 重置后重新登录。
 
 管理状态、来源配置、安装记录、回收站、Git 仓库扫描缓存（`repository-cache/`）与更新回退备份（`repository-backups/`）存储于 `$DSH_HOME/skills-manager`，技能文件使用宿主全局/项目技能位置。插件以 `heluo-skills-manager` 行单次挂载；安装不自动清理已有数据，卸载不删除用户技能与状态。
 

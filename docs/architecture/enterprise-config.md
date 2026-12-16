@@ -40,7 +40,6 @@
   - 第三方命令行自己的登录态与凭据。它们只用于下游服务认证，调用前仍须通过 `forge-iam` 的员工身份校验。
   - 员工身份与授权。统一配置文件不承载身份，员工身份仍只经 `forge-iam` 校验。
   - 终端上用户可改的设置。它们留在插件的行配置里，例如 Gitee 的命令行路径与超时。
-  - 技能管理器独立包的 Nacos 交付方式。它的 5 个键登记在统一声明里，但不并入员工构建。
   - 随公版交付的独立制包器与只走本机文件的密钥键 `plugin.iam.secrets.clientSecretFile`。它们不是取值入口，退役的范围与风险见 [#901](https://github.com/hrygo/heluo-forge/issues/901)。
   - 包内密钥的加密密钥如何另行下发（[#437](https://github.com/hrygo/heluo-forge/issues/437)）。
   - 市场插件。它补齐底座门禁、令牌改走凭据库的工作见 [#891](https://github.com/hrygo/heluo-forge/issues/891)。
@@ -76,13 +75,13 @@
 
 | 命名空间 | 归属 | 键数 | 说明 |
 |---|---|---|---|
-| `iam` | `@heluo/forge-core-iam` | 28 | 认证模式、端点发现、客户端凭据与模型网关 |
+| `iam` | `@heluo/forge-core-iam` | 29 | 认证模式、端点发现、客户端凭据与模型网关 |
 | `desktop` | `@heluo/forge-desktop` | 8 | 桌面更新源的 4 个键，登录页显示名 `common.desktop.iamDisplayName`，以及壳内登录会话的保留开关与受信打开登记（`common.desktop.iam.` 下的 3 个键） |
 | `network` | 无 | 2 | 开发测试网与办公网的 DOP 入口 |
 | `gitee` | `@heluo/forge-plugin-gitee` | 5 | 连接参数，不进发布配置文档 |
 | `telemetry` | `@heluo/forge-enterprise-bundle` | 5 | 可选，集群名与双网地址进统一配置文件，账号与密码进密钥清单 |
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 两个环境各 3 个连接键，加机器人名称；另有两个 Pulsar 令牌，经密钥清单交付 |
-| `nacos` | `@heluo/forge-plugin-skills-manager` | 5 | 技能管理器独立包的输入，带旧形态标记，不进发布配置文档 |
+| `skillsManager` | `@heluo/forge-plugin-skills-manager` | 8 | 可选（文档段 `plugin.skills-manager`）：两个环境各 2 个非密钥连接键进统一配置文件，各 2 个只读账号密码进密钥清单 |
 | `build` | 无 | 6 | 构建自身的两个输入由构建从发布配置文档读取；扩展列表与三个区域键从仓库的构建配置文件读取（`ci: false`），类别是普通配置；另有扩展登记表 |
 
 声明里键的属性名是它在文档的段里的路径，前面加上部分与段名是它在文档里的完整路径，如 `authMode` 是 `plugin.iam.authMode`。这是键唯一的名字：读取方、报错与清单都认它，本地演练的 `路径=取值` 文件与键记录也用它。扩展列表与区域键沿用声明给它们的名字（如 `common.build.desktopExtensions`），只是写在仓库构建配置文件的 `build` 段下；区域键以插件目录名为名。拒绝点名文件与键在段里的位置，如 `deploy/build.json: build.desktopExtensions`。
@@ -128,13 +127,7 @@
 
 ### 5.4 旧形态标记
 
-仍按旧形态交付的键带 `legacy` 标记，登记在所属命名空间下，但不参与字段自检，清单报告把它们单列：
-
-| 形态 | 键 | 现状 | 去向 |
-|---|---|---|---|
-| `standalone-package` | Nacos 的 5 个键 | 技能管理器独立包的输入，不进发布配置文档 | 保持不变 |
-
-Nacos 的键与字段对照表由声明派生。
+当声明存在仍按旧形态交付且尚未并入统一载体/密钥清单的键时，可通过 `legacy` 标记单列管理；现有各扩展（含 `xiaoyuan`、`skillsManager`、`telemetry`）均已纳入统一声明与标准交付链路，当前无 `legacy` 键。
 
 ## 6. 发布配置文档与检查
 
@@ -142,7 +135,7 @@ Nacos 的键与字段对照表由声明派生。
 
 | 产物 | 由谁给出 | 内容 |
 |---|---|---|
-| 文档可携带的键 | 声明里 `ci` 为真的键，共 50 个 | `scripts/lib/release-config.mjs` 派生；文档里出现别的部分、段或路径即拒绝 |
+| 文档可携带的键 | 声明里 `ci` 为真的键，共 62 个 | `scripts/lib/release-config.mjs` 派生；文档里出现别的部分、段或路径即拒绝 |
 | 文档骨架 | `node scripts/env-contract.mjs template` | 按部分与段分组，每个可携带的键在自己的路径上，必填的三个键标 `<required>`，其余留空；加 `--required` 只列必填的键 |
 | JSON Schema | `node scripts/env-contract.mjs schema` | 入库为 `docs/contracts/release-config.schema.json`：两部分、各段与各分组都是封闭的对象，每个可携带的键在自己的路径上并带它的说明，必填的三个键带非空约束（`minLength: 1`、`pattern: "\\S"`）并沿对象树向上汇总到各段所属部分与根对象的 `required`；用例核对它与命令的输出逐字一致，并核对骨架通过、误写与空文档/缺段/空白必填键被标出 |
 | 清单报告 | `node scripts/env-contract.mjs report` | 按部分与段分组，每个键的路径、类别、是否必填、文档是否携带与说明，末尾是扩展登记表；扩展列表与区域键标为不进文档并说明来自 `deploy/build.json`；不含取值 |
@@ -233,6 +226,7 @@ Nacos 的键与字段对照表由声明派生。
 - 没有取值的命名空间与子项不写。密钥的取值不进这个文件，出包时自检每个密钥取值的字节都不在其中。
 - `config.telemetry` 由企业底座内件读取，按安装网络区域选择 ES 地址。账号和密码分别通过 `telemetry_username` 与 `telemetry_password` 引用取得。见[桌面数据采集与存储](../design/client-data-collection.md)。
 - `config.xiaoyuan` 是小原的命名空间：随包的网络各自的连接信息，加机器人名称。不限定时两个环境都有，用哪个由底座公布的网络区域决定；`deploy/build.json` 的 `build.extensionZones.forge-plugin-xiaoyuan` 限定了网络，就只有那些网络的。扩展列表没有列出小原时没有这一段，员工包也不带小原插件。两个 Pulsar 令牌不在其中，它们是密钥清单里的 `xiaoyuan.dev.pulsarToken` 与 `xiaoyuan.office.pulsarToken`。
+- `config.skillsManager` 是技能管理器的企业 Nacos 命名空间：`deploy/build.json` 列出 `forge-plugin-skills-manager` 时允许适用网络全部键留空（无此段，发现页显示未配置）；填写任意项时，适用网络（由 `build.extensionZones.forge-plugin-skills-manager` 决定，不写即双网）的 `serverUrl` 与 `namespaceId` 进该段，只读账号密码进密钥清单（`skills_manager_<zone>_username`、`skills_manager_<zone>_password`）；未列或非适用网络的键不交付；运行时按底座 `network.zone` 选用，`zone === null` 时 Nacos 视为未配置。
 - `install` 段只给安装器，运行期没有读取方。网络区域的两个入口写在这里，安装器据此探测并写区域记录，探测算法见[安装期网络区域判定与消费机制](network-zone.md)。哪些扩展随包、各自适用哪个网络不在这里：它们是员工包清单 `packages` 的行，一项一个扩展，带 `role` 与可选的 `networkZones`，次序是 `deploy/build.json` 里 `build.desktopExtensions` 的次序；包名不写，按登记表取。
 - 包内那份与其余包内文件权限相同，并列入 `SHA256SUMS`：Linux 的 deb 以 root 安装它，运行桌面壳的账号要读得到。profile 里那份权限 `0600`。
 - 安装器在写任何东西之前核对包内那份在 `SHA256SUMS` 里的那一行：读不出、摘要不符或不成形时以 `ENTERPRISE_CONFIG_INVALID` 停止，`--dry-run` 同样停止。核对通过后，在安装的成功路径上把它原样复制到 profile 根目录；包里没有该文件时，清掉 profile 里旧的那一份。
@@ -350,7 +344,7 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | 工作流为配置多开一个入口：多映射一个 Secret、读取 Variable、在映射 Secret 的步骤里运行构建，或让构建读环境与自带的文件，或给暂存、构建步骤带 `--build-config` | `check:repo` 失败，指出文件与行 |
 | 发布配置文档不是合法 JSON | 暂存步骤以 `CONFIG_INVALID` 停止，只给出行列位置，不回显内容 |
 | 文档带声明之外的部分、段或路径，段放错了部分，或仍按旧的写法给出（平铺的键名，或顶层直接是各段） | 暂存步骤以 `CONFIG_UNKNOWN_KEY` 停止，点名路径 |
-| 文档带声明里有、文档不能携带的键（Gitee、Nacos、`plugin.iam.secrets.clientSecretFile`，以及扩展列表与区域键） | 暂存步骤以 `CONFIG_INVALID` 停止，点名路径并说明原因；扩展列表的键被指向 `deploy/build.json` |
+| 文档带声明里有、文档不能携带的键（Gitee、`plugin.iam.secrets.clientSecretFile`，以及扩展列表与区域键） | 暂存步骤以 `CONFIG_INVALID` 停止，点名路径并说明原因；扩展列表与区域键被指向 `deploy/build.json` |
 | 文档的某个部分、某一段或某一组不是 JSON 对象，取值不是字符串、带换行，或通不过所属读取方的校验 | 暂存步骤停止，点名路径，不回显取值。错误码是各读取方自己的：绝大多数是 `CONFIG_INVALID`，扩展限定了网络而文档没给网络区域入口是 `DESKTOP_CONFIG_INVALID` |
 | 文档缺必填的键 | 暂存步骤以 `CONFIG_INVALID` 停止，点名路径；`common.build.publicLicense` 也是必填 |
 | 暂存要写出的文件已存在 | 暂存步骤失败，不覆盖已有文件 |

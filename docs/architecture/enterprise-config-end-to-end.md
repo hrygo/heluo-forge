@@ -34,7 +34,7 @@
 
 - 范围
   - 从管理员录入到终端读取的完整链路：配置、CI、制包、安装、运行。
-  - 现有 65 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
+  - 现有 72 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
 - 非目标
   - 统一配置文件的字段结构、底座的结构校验与防护范围，见[企业配置声明与读取机制](enterprise-config.md)。
   - 键名、文档形状的规则、数据分类与守卫，见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)。
@@ -283,8 +283,9 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `plugin.xiaoyuan.<网络>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace`（6 个，网络是 `dev` 或 `office`，统一配置文件里的键同名） | `config.xiaoyuan.<网络>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace`，原样 | 两个环境 DEV、OA 的连接信息；命名空间写出时带 `aim/` 租户前缀。见 §9.2 |
 | `plugin.xiaoyuan.botName` | `config.xiaoyuan.botName` | 机器人名称 |
 | `plugin.xiaoyuan.<网络>.secrets.pulsarToken`（2 个） | 凭据库引用 `xiaoyuan_dev_pulsar_token`、`xiaoyuan_office_pulsar_token` | 不进统一配置文件；随包以加密文件交付，安装时写入。列表列出小原时，区域内的网络必须给出 |
+| `plugin.skills-manager.<网络>.serverUrl`、`.namespaceId`（4 个，网络是 `dev` 或 `office`） | `config.skillsManager.<网络>.serverUrl`、`.namespaceId`，原样 | 企业 Nacos 服务根与命名空间；`deploy/build.json` 列出 `forge-plugin-skills-manager` 时可全部留空，填写任意项则适用网络与 `common.networkZones` 均须齐全，未列或非适用网络不交付；运行时仅在 `network.zone` 为 `dev`/`office` 时启用 |
+| `plugin.skills-manager.<网络>.secrets.username`、`.password`（4 个） | 凭据库引用 `skills_manager_<网络>_username`、`skills_manager_<网络>_password` | 不进统一配置文件；随包以加密文件交付，安装时写入 |
 | `gitee.*`（5 个） | 不进员工包 | 研发套件保持配置中性；Gitee 主机等在目标 profile 上配置。文档不携带 |
-| `nacos.*`（5 个） | 不进员工包 | 技能管理器独立包的输入，交付方式不变。文档不携带 |
 | `common.build.publicLicense`、`common.build.companionNpmRegistry` | 构建自己的输入 | 由构建从文档读取，不进任何文件，不进终端 |
 
 ### 9.2 需要单独说明的键
@@ -315,16 +316,16 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 
 | 命名空间 | 归属 | 键数 | 进不进员工包 |
 |---|---|---|---|
-| `iam` | `@heluo/forge-core-iam` | 28 | 进 |
-| `desktop` | `@heluo/forge-desktop` | 5 | 进，由桌面壳读 |
+| `iam` | `@heluo/forge-core-iam` | 29 | 进 |
+| `desktop` | `@heluo/forge-desktop` | 8 | 进，由桌面壳读 |
 | `network` | 无 | 2 | 进，只供安装器；在文档的 `common` 部分，段名是 `networkZones` |
 | `telemetry` | `@heluo/forge-enterprise-bundle` | 5 | 可选，集群名与双网地址进统一配置文件，账号与密码进密钥清单 |
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 可选：7 个进统一配置文件，2 个令牌进密钥清单 |
+| `skillsManager` | `@heluo/forge-plugin-skills-manager` | 8 | 可选（文档段 `skills-manager`）：4 个连接键进统一配置文件，4 个账号密码进密钥清单 |
 | `gitee` | `@heluo/forge-plugin-gitee` | 5 | 不进 |
-| `nacos` | `@heluo/forge-plugin-skills-manager` | 5 | 不进 |
 | `build` | 无 | 6 | 不进：构建自身的输入 2 个在文档里；扩展列表与区域键 4 个在仓库的构建配置文件 `deploy/build.json`，写进员工包清单的行 |
 
-表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`telemetry`、`gitee`、`nacos` 在 `plugin` 部分，`desktop`、`network`、`build` 在 `common` 部分。
+表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`skillsManager`（段名 `skills-manager`）、`telemetry`、`gitee` 在 `plugin` 部分，`desktop`、`network`、`build` 在 `common` 部分。
 
 新增一个扩展的企业配置时：在插件的 `Config` 里加字段，在声明的该扩展命名空间下（`under: 'plugin'`）加键并写明路径与说明。段里的名字就是插件配置里的名字：文档的段去掉各分组里的 `secrets` 后原样进统一配置文件的 `config.<命名空间>`，取值按网络分组时，插件配置里就用 `dev`、`office`。密钥不占字段，写在所属分组的 `secrets` 之下：属于某个网络的放 `<网络>.secrets.<名字>`，属于插件整体的放 `secrets.<名字>`，引用名由路径推出。运行 `node scripts/env-contract.mjs report` 核对，再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json` 重新生成 JSON Schema，然后运行 `pnpm check`。工作流不需要改动。扩展代码里读 `forgeEnterpriseBase.<命名空间>`，不需要改底座。
 

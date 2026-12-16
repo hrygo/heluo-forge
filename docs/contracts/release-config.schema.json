@@ -50,6 +50,9 @@
         "xiaoyuan": {
           "$ref": "#/$defs/xiaoyuan"
         },
+        "skills-manager": {
+          "$ref": "#/$defs/skills-manager"
+        },
         "telemetry": {
           "$ref": "#/$defs/telemetry"
         }
@@ -344,6 +347,71 @@
         "botName": {
           "type": "string",
           "description": "此实例机器人的显示名，最长 256 个字符；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-xiaoyuan 时必填，没列时不交付"
+        }
+      },
+      "additionalProperties": false
+    },
+    "skills-manager": {
+      "type": "object",
+      "description": "技能管理器：企业 Nacos 公共技能库，开发测试网与办公网各一套连接（@heluo/forge-plugin-skills-manager）",
+      "properties": {
+        "dev": {
+          "type": "object",
+          "properties": {
+            "serverUrl": {
+              "type": "string",
+              "description": "企业技能库 DEV 环境（开发测试网）的服务根地址，http 或 https，不含账号、查询串或片段；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-skills-manager（且未限在办公网）并在适用网络填写任意 Nacos 配置时必填；列表没列它或限在办公网时不交付"
+            },
+            "namespaceId": {
+              "type": "string",
+              "description": "企业技能库 DEV 环境的命名空间 ID，1 到 128 位字母数字、点、下划线或连字符，首位为字母数字"
+            },
+            "secrets": {
+              "type": "object",
+              "description": "这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时按引用 skills_manager_dev_username 写入凭据库、安装时按引用 skills_manager_dev_password 写入凭据库",
+              "properties": {
+                "username": {
+                  "type": "string",
+                  "description": "企业技能库 DEV 环境的只读账号用户名；不进统一配置文件，随员工包以加密文件交付，安装时按引用 skills_manager_dev_username 写入凭据库"
+                },
+                "password": {
+                  "type": "string",
+                  "description": "企业技能库 DEV 环境的只读账号密码；不进统一配置文件，随员工包以加密文件交付，安装时按引用 skills_manager_dev_password 写入凭据库"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "office": {
+          "type": "object",
+          "properties": {
+            "serverUrl": {
+              "type": "string",
+              "description": "企业技能库办公网（OA 环境）的服务根地址，约束同 DEV；列表没列它或限在开发测试网时不交付"
+            },
+            "namespaceId": {
+              "type": "string",
+              "description": "企业技能库办公网（OA 环境）的命名空间 ID，约束同 DEV"
+            },
+            "secrets": {
+              "type": "object",
+              "description": "这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时按引用 skills_manager_office_username 写入凭据库、安装时按引用 skills_manager_office_password 写入凭据库",
+              "properties": {
+                "username": {
+                  "type": "string",
+                  "description": "企业技能库办公网（OA 环境）的只读账号用户名；不进统一配置文件，随员工包以加密文件交付，安装时按引用 skills_manager_office_username 写入凭据库"
+                },
+                "password": {
+                  "type": "string",
+                  "description": "企业技能库办公网（OA 环境）的只读账号密码；不进统一配置文件，随员工包以加密文件交付，安装时按引用 skills_manager_office_password 写入凭据库"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

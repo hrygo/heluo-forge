@@ -95,6 +95,16 @@ export interface Agent {
 interface Services {
     forgeEnterpriseBase: {
         registerSkillInventory?: (read: () => Promise<Array<{name: string; scope: string; enabled: boolean; source: string}>>) => () => void;
+        network?: {
+            zone?: 'dev' | 'office' | null;
+        } | null;
+        skillsManager?: {
+            dev?: { serverUrl: string; namespaceId: string };
+            office?: { serverUrl: string; namespaceId: string };
+        };
+    };
+    credentials?: {
+        resolve?: (ref: string) => Promise<{ value?: unknown } | undefined>;
     };
     workspaceRegistry: WorkspaceRegistry;
     sessions: Sessions;
@@ -117,6 +127,9 @@ interface Services {
 
 }
 export interface HostContext {
+    fiber?: {
+        rawConfig?: unknown;
+    };
     inject?: (names: ['forgeEnterpriseBase'], apply: (scope: Pick<Services, 'forgeEnterpriseBase'>) => void | (() => void)) => unknown;
     get?: <K extends keyof Services>(key: K) => Services[K] | undefined;
     sessions?: Sessions;

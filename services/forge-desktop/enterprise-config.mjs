@@ -366,33 +366,56 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
     },
   },
-  // 这个命名空间的键还保持旧的形态，带 `legacy` 标记：不经已声明键的字段自检，清单报告单独
-  // 列出。它们不进发布配置文档，只供技能管理器独立包的制包按路径读取。
-  nacos: {
+  // 技能管理器（企业公共技能库）随包交付机制同小原（CORP-DSH-ARCH-009 §7.1、§7.3）：
+  // 当仓库构建配置文件 deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-skills-manager 时，
+  // plugin.skills-manager 可全部留空（本地技能管理仍可用，发现页显示未配置）；若在适用网络填写任一项，
+  // 则适用网络（未限区时 dev 与 office，限区时仅 build.extensionZones.forge-plugin-skills-manager 所列网络）
+  // 的 serverUrl、namespaceId 与 secrets.username / secrets.password 以及 common.networkZones 均须齐全，
+  // 非适用网络不交付（CORP-DSH-ARCH-010）。用哪个环境由安装器判定的网络区域决定，
+  // 区域未判定（zone === null）时 Nacos 视为未配置。账号密码不进统一配置文件，随员工包以加密文件交付，
+  // 安装时分别按引用 skills_manager_dev_username、skills_manager_dev_password、
+  // skills_manager_office_username、skills_manager_office_password 写入凭据库。
+  skillsManager: {
     owner: '@heluo/forge-plugin-skills-manager',
     under: 'plugin',
-    // 只供技能管理器独立包的制包读取，不进发布配置文档；账号密码按 Nacos 技能契约已确认的
-    // 要求预置在独立包里。不并入员工构建。
+    section: 'skills-manager',
+    description: '技能管理器：企业 Nacos 公共技能库，开发测试网与办公网各一套连接',
     keys: {
-      serverUrl: {
-        legacy: 'standalone-package', sensitivity: 'private', ci: false,
-        description: '技能管理器独立包的企业技能库服务根',
+      'dev.serverUrl': {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '企业技能库 DEV 环境（开发测试网）的服务根地址，http 或 https，不含账号、查询串或片段；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-skills-manager（且未限在办公网）并在适用网络填写任意 Nacos 配置时必填；列表没列它或限在办公网时不交付',
       },
-      namespaceId: {
-        legacy: 'standalone-package', sensitivity: 'private', ci: false,
-        description: '技能管理器独立包的技能库命名空间',
+      'dev.namespaceId': {
+        sensitivity: 'private', kind: 'text', required: false,
+        description: '企业技能库 DEV 环境的命名空间 ID，1 到 128 位字母数字、点、下划线或连字符，首位为字母数字',
       },
-      username: {
-        legacy: 'standalone-package', sensitivity: 'private', ci: false,
-        description: '技能管理器独立包读取技能库的专用只读账号',
+      'dev.secrets.username': {
+        sensitivity: 'secret', kind: 'text', required: false,
+        validate: nonEmptySecret,
+        description: '企业技能库 DEV 环境的只读账号用户名；不进统一配置文件，随员工包以加密文件交付，安装时按引用 skills_manager_dev_username 写入凭据库',
       },
-      password: {
-        legacy: 'standalone-package', sensitivity: 'secret', ci: false,
-        description: '技能管理器独立包读取技能库的专用只读账号密码，预置在独立包内',
+      'dev.secrets.password': {
+        sensitivity: 'secret', kind: 'text', required: false,
+        validate: nonEmptySecret,
+        description: '企业技能库 DEV 环境的只读账号密码；不进统一配置文件，随员工包以加密文件交付，安装时按引用 skills_manager_dev_password 写入凭据库',
       },
-      timeoutMs: {
-        legacy: 'standalone-package', sensitivity: 'private', ci: false,
-        description: '技能管理器独立包访问技能库的超时毫秒数',
+      'office.serverUrl': {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '企业技能库办公网（OA 环境）的服务根地址，约束同 DEV；列表没列它或限在开发测试网时不交付',
+      },
+      'office.namespaceId': {
+        sensitivity: 'private', kind: 'text', required: false,
+        description: '企业技能库办公网（OA 环境）的命名空间 ID，约束同 DEV',
+      },
+      'office.secrets.username': {
+        sensitivity: 'secret', kind: 'text', required: false,
+        validate: nonEmptySecret,
+        description: '企业技能库办公网（OA 环境）的只读账号用户名；不进统一配置文件，随员工包以加密文件交付，安装时按引用 skills_manager_office_username 写入凭据库',
+      },
+      'office.secrets.password': {
+        sensitivity: 'secret', kind: 'text', required: false,
+        validate: nonEmptySecret,
+        description: '企业技能库办公网（OA 环境）的只读账号密码；不进统一配置文件，随员工包以加密文件交付，安装时按引用 skills_manager_office_password 写入凭据库',
       },
     },
   },

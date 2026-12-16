@@ -20,7 +20,7 @@ export const inject = ['connection', 'skills', 'sessions', 'tools'];
 export interface PluginConfig { nacos?: NacosConfig; git?: GitRepoConfig }
 export function apply(ctx: HostContext, config?: PluginConfig) {
  const log = makeLog(local.logPath());
- const nacos = createNacosClient(config?.nacos, undefined, log);
+ const nacos = createNacosClient(config?.nacos, undefined, log, ctx);
  const operations = createInstallOperations();
  const gitRepos = createGitRepoClient(config?.git, { managerHomePath: local.managerHomePath, signal: operations.signal });
  const providers = installProviders(ctx, createProviderRuntime(local), notifyChatCatalog);

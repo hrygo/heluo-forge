@@ -121,7 +121,7 @@ flowchart LR
 
 **安装期网络区域判定**：同一个员工包投放到办公网与开发测试网，安装器在安装任何插件之前确定终端所在的网络区域，把结论写入 profile，不适用当前区域的随包扩展不装入；企业底座读取该记录，放进 `forgeEnterpriseBase` 的 `network` 字段向下游公布区域和当前区域的入口（[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>)）。判定规则、各中间文件的示例、插件取用方式与各方职责见[安装期网络区域判定与消费机制](network-zone.md)。
 
-完整公版发布器的入口限于企业底座与研发套件。制作其他配置中性的扩展时，通过 `node scripts/build-enterprise-bundle.mjs --entry <forge-package> --version <private-base-version> <output-dir>` 与目标私版底座配对。制品清单和组门同步钉住版本，不复制 IAM 配置。技能管理器私版制作使用 [独立入口的 `--enterprise-version`](../../packages/forge-plugin-skills-manager/docs/packaging.md#2-构建并核验) 指定底座版本；公版扩展与公版对应底座配对。
+完整公版发布器的入口限于企业底座与研发套件。制作其他配置中性的扩展时，通过 `node scripts/build-enterprise-bundle.mjs --entry <forge-package> --version <private-base-version> <output-dir>` 与目标私版底座配对。制品清单和组门同步钉住版本，不复制 IAM 配置；公版扩展与公版对应底座配对，构建核验参见[打包说明 §2](../../packages/forge-plugin-skills-manager/docs/packaging.md#2-构建并核验)。
 
 安装回执记录制品身份与核验范围，不代表实时挂载或登录；不得用回执、包文件或 dump 代替 Host 验收。只对已核验的本次底座与锁定宿主启用进程内原生管理保护；普通管理入口不可停用、卸载或替换受管底座，仍可选择、停用或卸载可选扩展。桌面验证底座回执；合法原生安装的可选套件仍须验证精确依赖、装配门和实际来源，但不要求受管维护回执。桌面重复首启不重新安装已明确卸载的套件，管理员可在维护入口显式安装。若整次操作不写包，重复首启可保留同版、精确配对的原生套件及其选择，不为它补造受管回执。升级、修复和回退不放宽员工角色权限。锁失效应诊断并修复，不能回落到官方账号、仅 Key 或公网能力。
 
