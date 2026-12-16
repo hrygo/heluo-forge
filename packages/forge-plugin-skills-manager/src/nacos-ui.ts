@@ -5,13 +5,14 @@ import type { DestinationKit, DestinationValue, UserDestination } from "./destin
 import type { NacosDetail, NacosPage, NacosSkill } from "./nacos.js";
 import { NacosDetailDialog } from "./nacos-detail.js";
 import { nacosCss } from "./nacos-styles.js";
-import { decodeOperationOutcome, isConfirmedRejection, isInstallReceipt } from "./api-errors.js";
+import { decodeOperationOutcome, failureDetails, isConfirmedRejection, isInstallReceipt } from "./api-errors.js";
 
 export const nacosLocales = {
   zh: {
     "scope.repositories": "发现技能",
     "nacos.title": "企业技能库", "nacos.subtitle": "发现适合工作的技能",
-    "nacos.search": "按技能名称搜索", "nacos.searchAction": "搜索", "nacos.clear": "清空搜索", "nacos.retry": "重试",
+    "nacos.search": "按技能名称搜索", "nacos.searchAction": "搜索", "nacos.clear": "清空搜索", "nacos.retry": "重试", "nacos.refreshList": "刷新列表",
+    "nacos.refreshAction": "刷新企业技能库（重新核对最新状态）",
 
     "nacos.enableHint": "下载后需手动启用", "nacos.localOnly": "本地修改不会上传到企业技能库。",
     "nacos.unconfigured": "企业技能库尚未配置，请联系维护人员。全局、项目和本地 Agent 技能仍可正常管理。",
@@ -20,8 +21,8 @@ export const nacosLocales = {
     "nacos.noResults": "没有找到匹配的技能", "nacos.noResultsHint": "请尝试其他技能名称，或清空搜索。",
     "nacos.noDescription": "暂无用途说明", "nacos.count": "本页 {count} 项", "nacos.resultsFor": "名称包含“{query}” · 本页 {count} 项",
     "nacos.sortDownloads": "按下载次数排序", "nacos.namespace": "命名空间：{namespace}", "nacos.downloadCount": "{count} 次下载",
-    "nacos.downloadCountHint": "Nacos 资源下载统计，包含详情读取，不代表安装人数。",
-    "nacos.loading": "正在读取企业技能库…", "nacos.refreshing": "正在刷新，暂时显示上次结果…", "nacos.detailLoading": "正在读取技能说明与完整资源…",
+    "nacos.downloadCountHint": "Nacos 资源下载统计，每次下载计一次；不支持详情直读的实例查看详情也会计入，不代表安装人数。",
+    "nacos.loading": "正在读取企业技能库…", "nacos.refreshing": "正在刷新，暂时显示上次结果…", "nacos.detailLoading": "正在读取技能说明…",
     "nacos.download": "下载到本地", "nacos.downloading": "正在下载…",
     "nacos.downloaded": "已下载", "nacos.modified": "已下载 · 本地已修改", "nacos.installPending": "下载待确认", "nacos.installUnavailable": "下载状态暂不可核验，请检查本地技能后刷新。", "nacos.projectCopies": "项目技能（{count}）",
     "nacos.checkResult": "核对下载结果", "nacos.pending": "下载结果尚待确认，请核对结果或到「全局技能」或「项目技能」页签查看，勿重复下载。",
@@ -39,12 +40,13 @@ export const nacosLocales = {
     "error.nacos.unconfigured": "企业技能库尚未配置，请联系维护人员。", "error.nacos.auth": "企业技能库暂时无法访问，请联系维护人员检查访问权限。",
     "error.nacos.timeout": "企业技能库请求超时，请重试。", "error.nacos.cancelled": "下载请求已取消；请到技能页确认是否已完成本地写入。",
     "error.nacos.notFound": "该技能版本已不可用，请刷新企业技能库。", "error.nacos.response": "企业技能库响应格式不兼容，请联系维护人员。",
-    "error.nacos.package": "技能 ZIP 包无效、内容不匹配或大小超限。", "error.nacos.size": "企业技能库响应超出大小限制。", "error.nacos.unavailable": "企业技能库连接失败，请检查网络或稍后重试。",
+    "error.nacos.package": "技能资源包无效、内容不匹配或大小超限。", "error.nacos.size": "企业技能库响应超出大小限制。", "error.nacos.unavailable": "企业技能库连接失败，请检查网络或稍后重试。",
   },
   en: {
     "scope.repositories": "Discover skills",
     "nacos.title": "Enterprise skills", "nacos.subtitle": "Discover skills for your work",
-    "nacos.search": "Search by skill name", "nacos.searchAction": "Search", "nacos.clear": "Clear search", "nacos.retry": "Retry",
+    "nacos.search": "Search by skill name", "nacos.searchAction": "Search", "nacos.clear": "Clear search", "nacos.retry": "Retry", "nacos.refreshList": "Refresh list",
+    "nacos.refreshAction": "Refresh enterprise skills (re-verify latest status)",
 
     "nacos.enableHint": "Enable manually after downloading", "nacos.localOnly": "Local changes are never uploaded to the enterprise library.",
     "nacos.unconfigured": "The enterprise library is not configured. Contact your administrator. Global, project and local Agent skills remain available.",
@@ -53,8 +55,8 @@ export const nacosLocales = {
     "nacos.noResults": "No matching skills", "nacos.noResultsHint": "Try another skill name or clear your search.",
     "nacos.noDescription": "No description available", "nacos.count": "{count} on this page", "nacos.resultsFor": "Names containing “{query}” · {count} on this page",
     "nacos.sortDownloads": "Most downloaded first", "nacos.namespace": "Namespace: {namespace}", "nacos.downloadCount": "{count} downloads",
-    "nacos.downloadCountHint": "Nacos resource downloads, including detail views; not the number of people who installed this skill.",
-    "nacos.loading": "Loading enterprise skills…", "nacos.refreshing": "Refreshing; showing previous results…", "nacos.detailLoading": "Loading skill instructions and complete resources…",
+    "nacos.downloadCountHint": "Nacos resource downloads; each download counts once (viewing details also counts on instances without direct detail read), not the number of people who installed this skill.",
+    "nacos.loading": "Loading enterprise skills…", "nacos.refreshing": "Refreshing; showing previous results…", "nacos.detailLoading": "Loading skill instructions…",
     "nacos.download": "Download locally", "nacos.downloading": "Downloading…",
     "nacos.downloaded": "Downloaded", "nacos.modified": "Downloaded · Modified locally", "nacos.installPending": "Download awaiting confirmation", "nacos.installUnavailable": "Download status unavailable. Check local skills and refresh.", "nacos.projectCopies": "Projects ({count})",
     "nacos.checkResult": "Check download result", "nacos.pending": "The download result is unconfirmed. Check its status or open the Global skills or Project skills tab; do not download again.",
@@ -72,7 +74,7 @@ export const nacosLocales = {
     "error.nacos.unconfigured": "The enterprise library is not configured.", "error.nacos.auth": "The enterprise library is unavailable. Ask your administrator to check access permissions.",
     "error.nacos.timeout": "Enterprise library request timed out.", "error.nacos.cancelled": "Request cancelled. Check local skills in case the download was committed.",
     "error.nacos.notFound": "This skill version is unavailable. Refresh the enterprise library.", "error.nacos.response": "Incompatible enterprise library response.",
-    "error.nacos.package": "Invalid, mismatched, unsafe or oversized skill archive.", "error.nacos.size": "Enterprise library response exceeds the size limit.", "error.nacos.unavailable": "Could not connect to the enterprise library. Try again later.",
+    "error.nacos.package": "Invalid, mismatched, unsafe or oversized skill package.", "error.nacos.size": "Enterprise library response exceeds the size limit.", "error.nacos.unavailable": "Could not connect to the enterprise library. Try again later.",
   },
 };
 
@@ -99,7 +101,8 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
   const icon = (path: string, size = 16) => h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, h("path", { d: path }));
   return function useNacosUI({ active, t, onInstalled, onNavigate, searchRequest }: Options) {
     const [query, setQuery] = react.useState("");
-    const [requested, setRequested] = react.useState({ query: "", page: 1, revision: 0 });
+    // fresh 只在手动刷新时为真：那一次列表请求要跳过 Host 的在线缓存。
+    const [requested, setRequested] = react.useState({ query: "", page: 1, revision: 0, fresh: false });
     const [listing, setListing] = react.useState<{ data: NacosPage; query: string } | null>(null);
     const [listLoading, setListLoading] = react.useState(true);
     const [listError, setListError] = react.useState<string | null>(null);
@@ -108,6 +111,7 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
     const [detail, setDetail] = react.useState<NacosDetail | null>(null);
     const [detailLoading, setDetailLoading] = react.useState(false);
     const [detailError, setDetailError] = react.useState<string | null>(null);
+    const [detailErrorCode, setDetailErrorCode] = react.useState<string | null>(null);
     const [detailRevision, setDetailRevision] = react.useState(0);
     const [target, setTarget] = react.useState<DestinationValue>(defaultDestination);
     const [workspaces, setWorkspaces] = react.useState<WorkspaceRow[]>([]);
@@ -116,6 +120,7 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
     const [, setOperationRevision] = react.useState(0);
     const [checking, setChecking] = react.useState(false);
     const listEpoch = react.useRef(0);
+    const consumedFreshRevision = react.useRef(0);
     const detailEpoch = react.useRef(0);
     const operation = react.useRef<AbortController | null>(null);
     const mounted = react.useRef(true);
@@ -150,7 +155,7 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
       setSelected(null); setDetail(null);
       const completed = { ...installedTarget, name: result.name };
       setNotice({ text: t(reconciled ? "nacos.confirmed" : "nacos.done", { name: result.name }), target: completed });
-      setRequested(previous => ({ ...previous, revision: previous.revision + 1 }));
+      setRequested(previous => ({ ...previous, revision: previous.revision + 1, fresh: false }));
       try { await onInstalled?.(completed); }
       catch { if (mounted.current) setNotice({ text: t(reconciled ? "nacos.confirmedRefreshWarning" : "nacos.refreshWarning"), target: completed, warning: true }); }
     }
@@ -161,15 +166,15 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
       try {
         const outcome = decodeOperationOutcome(await api(`/nacos/install-status?operationId=${encodeURIComponent(pendingDownload.id)}`), (result): result is { name: string; root: string } => isInstallReceipt(result) && result.name === pendingDownload.target.name);
         if (outcome.state === "pending") {
-          if (mounted.current && detailEpoch.current === epoch) setDetailError(t("nacos.pending"));
+          if (mounted.current && detailEpoch.current === epoch) { setDetailError(t("nacos.pending")); setDetailErrorCode(null); }
           return;
         }
         pendingDownloads.delete(downloadKey);
         if (!mounted.current || detailEpoch.current !== epoch) return;
         setOperationRevision(previous => previous + 1);
         if (outcome.state === "succeeded") await complete(outcome.result, pendingDownload.target, true);
-        else setDetailError(translateError(t, outcome.failure));
-      } catch { if (mounted.current && detailEpoch.current === epoch) setDetailError(t("nacos.pending")); }
+        else { setDetailError(translateError(t, outcome.failure)); setDetailErrorCode(failureDetails(outcome.failure).code ?? null); }
+      } catch { if (mounted.current && detailEpoch.current === epoch) { setDetailError(t("nacos.pending")); setDetailErrorCode(null); } }
       finally { if (mounted.current) setChecking(false); }
     }
 
@@ -181,10 +186,15 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
       if (pendingSearch()) return;
       const controller = new AbortController();
       const epoch = ++listEpoch.current;
+      // 手动刷新带 refresh=1。该次请求拿到结果才算消费：在途时被切页中止的刷新，重入后仍会重新核对。
+      const fresh = requested.fresh && consumedFreshRevision.current !== requested.revision;
+      const consumed = () => { if (fresh && !controller.signal.aborted) consumedFreshRevision.current = requested.revision; };
       setListLoading(true); setListError(null);
-      api(`/nacos/list?q=${encodeURIComponent(requested.query)}&page=${requested.page}`, { signal: controller.signal }).then(data => {
+      api(`/nacos/list?q=${encodeURIComponent(requested.query)}&page=${requested.page}${fresh ? "&refresh=1" : ""}`, { signal: controller.signal }).then(data => {
+        consumed();
         if (epoch === listEpoch.current && !controller.signal.aborted) setListing({ data, query: requested.query });
       }).catch(error => {
+        consumed();
         if (epoch === listEpoch.current && !controller.signal.aborted) setListError(translateError(t, error));
       }).finally(() => { if (epoch === listEpoch.current && !controller.signal.aborted) setListLoading(false); });
       return () => { listEpoch.current++; controller.abort(); };
@@ -194,7 +204,7 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
       if (!selected || !active) return;
       const controller = new AbortController();
       const epoch = ++detailEpoch.current;
-      setDetail(null); setRoots([]); setWorkspaces([]); setDetailLoading(true); setDetailError(null);
+      setDetail(null); setRoots([]); setWorkspaces([]); setDetailLoading(true); setDetailError(null); setDetailErrorCode(null);
       Promise.all([
         api("/nacos/detail", { method: "POST", headers, body: JSON.stringify({ skillName: selected.name, version: selected.version }), signal: controller.signal }),
         api("/workspaces", { signal: controller.signal }), api("/state", { signal: controller.signal }),
@@ -202,7 +212,12 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
         if (epoch !== detailEpoch.current || controller.signal.aborted) return;
         setDetail(value); setWorkspaces(projects.items);
         setRoots(local.roots.filter(root => root.key === "dsh").map(root => ({ key: "dsh", path: root.path, label: "DSH", available: root.mutable !== false })));
-      }).catch(error => { if (epoch === detailEpoch.current && !controller.signal.aborted) setDetailError(translateError(t, error)); })
+      }).catch(error => {
+        if (epoch === detailEpoch.current && !controller.signal.aborted) {
+          setDetailError(translateError(t, error));
+          setDetailErrorCode(failureDetails(error).code ?? null);
+        }
+      })
         .finally(() => { if (epoch === detailEpoch.current && !controller.signal.aborted) setDetailLoading(false); });
       return () => { detailEpoch.current++; controller.abort(); };
     }, [selected, active, detailRevision]);
@@ -227,38 +242,44 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
       const installedTarget: NacosInstalled = { name: selected.name, scope: target.scope === "workspace" ? "workspace" : "user", workspace: target.workspace };
       const operationId = crypto.randomUUID();
       pendingDownloads.set(downloadKey, { id: operationId, target: installedTarget });
-      operation.current = controller; setInstalling(true); setDetailError(null);
+      operation.current = controller; setInstalling(true); setDetailError(null); setDetailErrorCode(null);
       try {
         const result = await api("/nacos/install", { method: "POST", headers, body: JSON.stringify({ skillName: selected.name, version: selected.version, ...destinationPayload(target), operationId }), signal: controller.signal });
         if (!isInstallReceipt(result) || result.name !== installedTarget.name) {
-          if (mounted.current) setDetailError(t("nacos.pending"));
+          if (mounted.current) { setDetailError(t("nacos.pending")); setDetailErrorCode(null); }
           return;
         }
         if (!controller.signal.aborted) pendingDownloads.delete(downloadKey);
         if (!mounted.current) return;
         // An aborted transport may resolve after the Host commits. Never infer success.
-        if (controller.signal.aborted) { setDetailError(t("error.nacos.cancelled")); return; }
+        if (controller.signal.aborted) { setDetailError(t("error.nacos.cancelled")); setDetailErrorCode(null); return; }
         await complete(result, installedTarget);
       } catch (error) {
         if (isConfirmedRejection(error)) pendingDownloads.delete(downloadKey);
         if (mounted.current) {
           setDetailError(controller.signal.aborted ? t("error.nacos.cancelled") : translateError(t, error));
+          setDetailErrorCode(controller.signal.aborted ? null : failureDetails(error).code ?? null);
         }
       } finally {
         operation.current = null;
         if (mounted.current) setInstalling(false);
       }
     }
-    function close() { if (!operation.current) { detailEpoch.current++; setSelected(null); setDetail(null); } }
+    function close() { if (!operation.current) { detailEpoch.current++; setSelected(null); setDetail(null); setDetailError(null); setDetailErrorCode(null); } }
     function open(item: NacosSkill) {
       if (operation.current) return;
-      setDetail(null); setDetailError(null); setDetailLoading(true); setTarget(defaultDestination()); setSelected(item);
+      setDetail(null); setDetailError(null); setDetailErrorCode(null); setDetailLoading(true); setTarget(defaultDestination()); setSelected(item);
     }
     function search(value = query) {
       setQuery(value);
-      setRequested(previous => ({ query: value.trim(), page: 1, revision: previous.revision + 1 }));
+      setRequested(previous => ({ query: value.trim(), page: 1, revision: previous.revision + 1, fresh: false }));
     }
-    function refresh() { setRequested(previous => ({ ...previous, revision: previous.revision + 1 })); }
+    function refresh() { setRequested(previous => ({ ...previous, revision: previous.revision + 1, fresh: true })); }
+    function refreshFromDetail() {
+      if (operation.current) return;
+      close();
+      refresh();
+    }
     const button = (key: string, onClick: () => void, disabled = false) => h(Button, { variant: "outline", size: "sm", onClick, disabled }, t(key));
     const state = (title: string, text: string, action?: React.ReactNode) => h("div", { className: "dssm-nacos-state", role: "status" },
       h("span", { className: "dssm-nacos-icon" }, icon("M4 5h6l2 2h8v12H4z")), h("strong", null, t(title)), h("p", null, text), action);
@@ -271,7 +292,7 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
           h(Input, { value: query, maxLength: 100, placeholder: t("nacos.search"), "aria-label": t("nacos.search"), disabled: installing, onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value) }),
           query || requested.query ? h(Button, { variant: "ghost", size: "sm", type: "button", "aria-label": t("nacos.clear"), disabled: installing, onClick: () => search("") }, icon("M6 6l12 12M18 6 6 18")) : null),
         h(Button, { variant: "outline", size: "sm", type: "submit", disabled: installing }, t("nacos.searchAction")),
-        h(Button, { variant: "ghost", size: "sm", type: "button", "aria-label": t("btn.refresh"), title: t("btn.refresh"), disabled: listLoading || installing, onClick: refresh }, icon("M20 7v5h-5M4 17v-5h5M5.5 7a7 7 0 0 1 12-1L20 9M4 15l2.5 3a7 7 0 0 0 12-1"))),
+        h(Button, { variant: "ghost", size: "sm", type: "button", className: "dssm-nacos-refresh" + (listLoading ? " is-loading" : ""), "aria-label": t("nacos.refreshAction"), title: t("nacos.refreshAction"), disabled: listLoading || installing, onClick: refresh }, icon("M20 7v5h-5M4 17v-5h5M5.5 7a7 7 0 0 1 12-1L20 9M4 15l2.5 3a7 7 0 0 0 12-1"))),
       notice ? h("div", { className: "dssm-nacos-notice" + (notice.warning ? " is-warning" : ""), role: "status" },
         h("span", null, notice.text), onNavigate ? button(notice.target.scope === "workspace" ? "nacos.openProject" : "nacos.openGlobal", () => onNavigate(notice.target), installing) : null) : null,
       listError ? page ? h("div", { className: "dssm-nacos-notice is-error", role: "alert" }, h("span", null, listError), button("nacos.retry", refresh, listLoading))
@@ -300,15 +321,15 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
                 icon("M12 3v12m-5-5 5 5 5-5M5 16v5h14v-5", 14), t("nacos.downloadCount", { count: item.downloadCount.toLocaleString() })) : null),
             h(Button, { variant: "outline", size: "sm", disabled: installing, onClick: () => open(item) }, t("btn.detail")))))),
         page.page > 1 || page.total > page.pageSize ? h("nav", { className: "dssm-nacos-pagination", "aria-label": t("nacos.page", { page: page.page }) },
-          button("nacos.previous", () => setRequested(previous => ({ ...previous, query: listing!.query, page: page.page - 1 })), listLoading || installing || page.page <= 1),
+          button("nacos.previous", () => setRequested(previous => ({ ...previous, query: listing!.query, page: page.page - 1, fresh: false })), listLoading || installing || page.page <= 1),
           h("span", null, t("nacos.page", { page: page.page })),
-          button("nacos.next", () => setRequested(previous => ({ ...previous, query: listing!.query, page: page.page + 1 })), listLoading || installing || page.page * page.pageSize >= page.total)) : null) : null,
+          button("nacos.next", () => setRequested(previous => ({ ...previous, query: listing!.query, page: page.page + 1, fresh: false })), listLoading || installing || page.page * page.pageSize >= page.total)) : null) : null,
       selected && active ? h(NacosDetailDialog, {
-        Modal, Button, SourceSelect, t, selected, detail, loading: detailLoading, error: detailError, installing, uncertain, checking,
+        Modal, Button, SourceSelect, t, selected, detail, loading: detailLoading, error: detailError, staleVersion: detailErrorCode === "error.nacos.notFound", installing, uncertain, checking,
         target, workspaces, roots, ready: destinationReady(target, workspaces, roots) && !installation, onTarget: setTarget,
         installed, installationStatus: installation ? t(statusKey(installation.state)) : null,
         onNavigate: installed && onNavigate ? () => onNavigate({ name: selected.name, scope: target.scope === "workspace" ? "workspace" : "user", workspace: target.workspace }) : undefined,
-        onInstall: install, onClose: close, onCancel: () => operation.current?.abort(), onRetry: () => setDetailRevision(previous => previous + 1), onCheck: checkResult,
+        onInstall: install, onClose: close, onCancel: () => operation.current?.abort(), onRetry: () => setDetailRevision(previous => previous + 1), onRefreshList: refreshFromDetail, onCheck: checkResult,
       }) : null);
     return { content, actions: null };
   };

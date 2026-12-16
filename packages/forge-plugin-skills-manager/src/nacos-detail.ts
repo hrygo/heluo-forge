@@ -34,6 +34,7 @@ interface Props {
   detail: NacosDetail | null;
   loading: boolean;
   error: string | null;
+  staleVersion?: boolean;
   installing: boolean;
   uncertain: boolean;
   checking: boolean;
@@ -46,6 +47,7 @@ interface Props {
   onNavigate?: () => void;
   onTarget: (value: DestinationValue) => void;
   onRetry: () => void;
+  onRefreshList: () => void;
   onInstall: () => void;
   onClose: () => void;
   onCancel: () => void;
@@ -76,9 +78,14 @@ export function NacosDetailDialog(props: Props) {
     h("div", { className: "dssm-nacos-overview" },
       h("span", { className: "dssm-nacos-version" }, t("nacos.version", { version: selected.version })),
       h("p", null, selected.description || t("nacos.noDescription"))),
-    loading ? h("div", { className: "dssm-nacos-state", role: "status" }, t("nacos.detailLoading")) : null,
+    loading ? h("div", { className: "dssm-nacos-loading", role: "status" }, t("nacos.detailLoading")) : null,
     error ? h("div", { className: "dssm-nacos-notice is-error", role: "alert" },
-      h("span", null, error), !detail && !loading ? h(Button, { variant: "outline", size: "sm", onClick: props.onRetry }, t("nacos.retry")) : null) : null,
+      h("span", null, error),
+      !loading && !installing ? (
+        props.staleVersion
+          ? h(Button, { variant: "outline", size: "sm", onClick: props.onRefreshList }, t("nacos.refreshList"))
+          : !detail ? h(Button, { variant: "outline", size: "sm", onClick: props.onRetry }, t("nacos.retry")) : null
+      ) : null) : null,
     detail ? h(React.Fragment, null,
       h(SkillDocument, { body: detail.body }),
       h("details", { className: "dssm-nacos-resources" },
