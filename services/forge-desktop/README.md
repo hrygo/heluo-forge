@@ -1,6 +1,6 @@
 # 小原 Work 桌面壳
 
-状态：可用（本地逻辑与装配层离线单测完备；渲染进程崩溃自愈、无响应提示与状态页 CSP 已接入离线用例；已接入 `release-bundle` 统一构建生成四端草稿制品，macOS arm64 完成部分真机冒烟与窗口/日志探针；Windows/Linux 实机安装、真实企业 IAM 与产物签名待验收，真实崩溃/OOM 与 CSP 下的图片加载待目标机取证，见[未验证项](#未验证项)）。
+状态：可用（本地逻辑与装配层离线单测完备；渲染进程崩溃自愈、无响应提示、状态页 CSP、本地化右键菜单、工作台缩放、开机自启与全局唤起热键已接入离线用例；已接入 `release-bundle` 统一构建生成四端草稿制品，macOS arm64 完成部分真机冒烟与窗口/日志探针；Windows/Linux 实机安装、真实企业 IAM 与产物签名待验收，真实崩溃/OOM 与 CSP 下的图片加载待目标机取证，见[未验证项](#未验证项)）。
 
 > `@heluo/forge-desktop` 是河洛（Heluo Forge）自有的 Electron 桌面宿主工程：以单窗口加载本机独占的 `dsh --profile heluo-desktop`（回环端口 `30810`），配合系统托盘驻留、首启企业资产初始化、内置运行时托管、无边框窗口适配与按天事件日志，不修改 DSH 源码，也不编译上游 `apps/desktop`。
 
@@ -36,7 +36,7 @@
   - **macOS DMG**：`--target mac` 输出压缩 DMG，`afterPack` 仅保留中英文 `.lproj`（`Base`/`en`/`zh_CN`/`zh_TW`）。
   - **Linux（`--arch x64|arm64`）**：输出 `.deb` 并沿用 `electronLanguages` 语言集。
 
-## 模块结构（`src/` 全量 38 项）
+## 模块结构（`src/` 全量 49 项）
 
 模块间不互持状态，仅通过参数与回调传递；`shell.mjs` 接收注入的 Electron 接口以支持离线测试，仅 `main.mjs` 依赖真实 `electron`。壳内的状态集中在 `shell/context.mjs`，按唯一写入者分组：`shell/` 下的每个控制器只写自己的一组，要改另一组时经装配层给出的 `bridge` 请所有者动手，控制器之间不互相 import。
 
@@ -50,6 +50,7 @@
 | | `src/shell/workspace-controller.mjs` | 工作台的启动、停止、profile 核对与首个页面加载 |
 | | `src/shell/window-controller.mjs` | 主窗口与内容视图、状态页、导航与权限处理器 |
 | | `src/shell/tray-controller.mjs` | 托盘菜单与无托盘桌面上的 Help 菜单 |
+| | `src/shell/native-ux-controller.mjs` | 桌面原生交互装配：工作台右键菜单、缩放与偏好、开机自启、全局唤起热键 |
 | | `src/shell/update-controller.mjs` | 更新检查、下载（进度转达、取消）、提示与安装交接的状态机 |
 | | `src/shell/environment.mjs` | 登录 shell 环境的一次性解析与 profile 目录定位 |
 | | `src/shell/startup-timing.mjs` | 启动的分步耗时，`startup.timing` 只报一次 |
@@ -75,6 +76,8 @@
 | | `src/trusted-open-codes.mjs` | 受信打开拒绝码在壳侧的声明；与底座侧的声明由仓库契约用例核对一致 |
 | | `src/trusted-open.mjs` | 插件授权页的受信打开：开窗前依次判定开关、请求、插件登记、地址、origin 与会话；独立窗口的导航约束、命中回调自动关窗与审计事件；宿主首次经通道请求时加载 |
 | | `src/iam-channel.mjs` | 运行时子进程 IPC 句柄上受信打开通道（`heluo-desktop-iam/1`）在壳侧的一端：核对请求形状、转交开窗、以固定码答复 |
+| 桌面原生交互 | `src/native-ux.mjs` | 纯规则：本地化右键菜单模板、缩放步进与按键识别、登录项设置、Linux XDG 自启条目、默认全局热键常量 |
+| | `src/preferences.mjs` | `userData/preferences.json`（schema 1，0600 原子写入）的读取、校验与保存 |
 | 窗口、导航与更新 | `src/launch-url.mjs` | 解析 `dsh web: <url>` 行、识别端口冲突；`repeatable` 剥离查询串、片段与 `token=` 值 |
 | | `src/loopback.mjs` | 唯一回环地址判定（仅允许 `http://127.0.0.1:<port>`） |
 | | `src/navigation.mjs` | 导航与新窗口处置（外部 `http(s)` 交系统浏览器，其余与权限请求一律拒绝） |
@@ -131,6 +134,7 @@
 - **登录 shell 环境留存**：应用数据目录下的 `shell-env-cache.bin` 与 `shell-env-cache.key`（均 0600）留存登录 shell 相对图形进程环境的差量，整份记录经 AES-256-GCM 加密，任何环境变量都不以明文落盘；密钥与密文同目录，不阻止同账户进程解密。同一 shell 路径、同一主目录、启动文件（zsh 与 bash 的各启动文件）未变且未超过 24 小时才使用；其他 shell 每次实时询问。用了留存答案的启动在工作台加载 5 秒后后台再询问一次，答案只留给下一次启动。用户从托盘「修复命令行工具」时先重新询问登录 shell；`HELUO_DESKTOP_REFRESH_ENV=1` 让本次启动照常询问。
 - **原生无边框与托盘行为**：macOS 与 Windows 隐藏系统标题栏且不设壳自绘标题栏，内容视图铺满窗口，原生窗口控制按钮叠在内容上并由壳注入拖拽区与避让样式（macOS 侧栏上内边距 38px，该空间与窗口顶边 12px 整条为拖拽区，系统的双击在此缩放并还原；Windows 顶栏按 `env(titlebar-area-x)` 留空且不小于 144px）；Linux 沿用系统框架。关窗仅隐藏窗口，托盘「退出」直接停服务后退出。
 - **主窗口几何记忆**：正常态尺寸、位置与最大化标记写入 `userData/window-state.json`（schema 1，临时文件原子替换，0600），最小化与全屏几何不记录；启动时按连接显示器校验可见性（横跨多屏按最大交集选屏），不可见时回退主屏工作区并保留原尺寸偏好，启动回退与裁剪不覆盖已保存记录，仅真实移动、缩放或切换最大化才更新；最小化窗口与显示器热拔插不写入占位几何，归位应用最小宽高，Linux 仅恢复尺寸与最大化并交由窗口管理器放置。
+- **桌面原生交互**：工作台提供本地化中文右键菜单（编辑/选区/外链/复制链接；生产不含「检查元素」，仅 `HELUO_DESKTOP_DEVTOOLS=1` 时开放）与缩放（`Cmd/Ctrl +`/`-`/`0`，范围 `[0.8, 1.5]`，写入 `preferences.json` 且不影响 IAM 认证窗口/状态页/更新浮层）；打包版托盘提供「开机自动启动」（默认开启，三平台 `--hidden` 静默启动驻留托盘，首启/强制更新/失败仍显窗）与「全局快捷键唤起」（默认关闭，`CommandOrControl+Shift+X`，冲突降级、退出注销）。
 - **载荷 pnpm 与 store 自愈**：包操作统一经载荷 Node 运行载荷 `bin/pnpm.mjs`；壳先核对安装器 `CAPABILITIES`（缺少 `--pnpm-from-host` 或持久归档能力报 `INSTALLER_CAPABILITY_MISSING`），并通过 `--pnpm-store` 预检 + `--reinstall-on-store-mismatch` 授权清空恢复 store 错配。
 - **密钥入库与明文清理**：安装器经 `embeddedScriptExec` 直接运行 `@heluo/forge-core-iam/bin/heluo-forge.mjs` 写入凭据库并清除匹配摘要的明文密钥；无法核验凭据绑定或旧标记缺消费证据时保留文件并在首启日志提示管理员核对。
 - **内置运行时平台路径**：Windows 原地使用载荷不复制，macOS/Linux 首次调用复制到 `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`；载荷缺失或非本机构建报 `EMBEDDED_RUNTIME_MISSING`。
@@ -148,6 +152,7 @@
 - **启动耗时的真机对照**：启动链路并行化后首启与日常启动在目标终端的实际耗时（成品包、三平台、企业内网更新源与 IAM）尚无改动前后的对照，目前只有离线用例；取证读事件日志的 `startup.timing` 与首启日志的分步耗时。
 - **登录 shell 环境留存与按需加载的真机表现**：装有 nvm、conda、oh-my-zsh 的机器上命中留存答案时的 `envMs` 前后对照，启动文件之外的变化滞后一次启动的体感，托盘修复重新询问的等待，以及 Windows 冷盘与 Defender 扫描下开窗前解析量的变化。目前只有离线用例与本机探针（命中路径亚毫秒级；本机 Electron 44.7.0 下开窗前整图导入约 6.5ms 降到约 3.3ms，暖盘缓存、未打包运行）。取证读同一台机器连续两次启动的 `startup.timing`（`envMs`、`envSource`、`windowReadyMs`）。
 - **主窗口几何记忆的真机验收**：Windows、macOS 与 Linux 真机上 `unmaximize` 事件与窗口几何的时序、最大化状态下拔掉所在显示器、外接屏热拔插与 125%/150% DPI 切换，以及 Windows 上 `renameSync` 覆盖已存在文件的语义；目前只有离线用例。
+- **桌面原生交互的真机验收**：macOS/Windows 登录项与 `--hidden` 参数传递、Windows `titleBarOverlay` 在缩放倍率下的布局、银河麒麟/UOS 的 XDG 自启与托盘勾选、全局热键在目标桌面的注册/冲突/退出注销；目前只有离线单测与装配用例。
 
 ## 验证
 

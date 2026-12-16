@@ -9,6 +9,7 @@ import { createShellContext } from './shell/context.mjs';
 import { createEnvironment } from './shell/environment.mjs';
 import { createFirstRunController } from './shell/first-run-controller.mjs';
 import { createLifecycleController } from './shell/lifecycle-controller.mjs';
+import { createNativeUxController } from './shell/native-ux-controller.mjs';
 import { createStartupTiming } from './shell/startup-timing.mjs';
 import { createTrayController } from './shell/tray-controller.mjs';
 import { createUpdateController } from './shell/update-controller.mjs';
@@ -41,7 +42,9 @@ export { guidanceFor } from './shell/messages.mjs';
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, installTimingPath?: string, probeInstallEnvironment?: Function, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
- *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, windowStatePath?: string, log?: object, telemetry?: object, appVersion?: string,
+ *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, windowStatePath?: string, preferencesPath?: string,
+ *   isPackaged?: boolean, argv?: string[], allowDevTools?: boolean, userEnv?: object, homeDir?: string, execPath?: string,
+ *   log?: object, telemetry?: object, appVersion?: string,
  *   iamChannel?: {serve: Function},
  *   locateEnterpriseAssetsAsync?: Function,
  *   rendererMaxAutoReloads?: number, rendererWindowMs?: number, rendererBackoffMs?: number[],
@@ -182,6 +185,7 @@ export function startShell(electron, options) {
   // The controllers, each made with the same shared dependencies; what each one returns is what the others may ask of it.
   Object.assign(bridge,
     createLifecycleController(shared),
+    createNativeUxController(shared),
     createTrayController(shared),
     createUpdateController(shared),
     createFirstRunController(shared),
@@ -262,11 +266,15 @@ export function startShell(electron, options) {
     // What the app needs in order to exist at all, before anything is touched.
     options.preflight?.();
     assertBindHost(bindHost);
+    bridge.initializeNativeUx?.();
     let needed = bridge.requiresFirstRun();
+    if (needed) bridge.clearStartHidden?.();
     // The interface exists from the first moment; a bare default profile must
     // not (the official sign-in bypasses stay open until the patch is in).
     bridge.openWindow();
     bridge.refreshTray();
+    // Without a tray a hidden start would have no way back to the window.
+    if (context.menu.tray === null) bridge.clearStartHidden?.();
     mountPowerMonitor();
     bridge.showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
     // Beside the first run, once the window exists: the machine facts that
@@ -302,6 +310,7 @@ export function startShell(electron, options) {
       const resolvedNeeded = bridge.requiresFirstRun();
       if (resolvedNeeded !== needed) {
         needed = resolvedNeeded;
+        if (needed) bridge.clearStartHidden?.();
         bridge.showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
       }
       let cli = null;

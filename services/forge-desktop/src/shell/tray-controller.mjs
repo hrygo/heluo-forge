@@ -149,6 +149,20 @@ export function createTrayController({ electron, options, context, log, bridge }
     const divider = { type: 'separator' };
     // Where the logs are, when there are any: whoever is asked for them can be told "the tray".
     const logs = hasLogDirectory() ? [{ label: '打开日志文件夹', click: openLogDirectory }] : [];
+    const nativeItems = context.nativeUx.controlsAvailable ? [
+      {
+        label: '开机自动启动',
+        type: 'checkbox',
+        checked: context.nativeUx.openAtLogin,
+        click: () => { void bridge.setOpenAtLogin?.(!context.nativeUx.openAtLogin); },
+      },
+      {
+        label: '全局快捷键唤起',
+        type: 'checkbox',
+        checked: context.nativeUx.globalHotkeyEnabled,
+        click: () => { void bridge.setGlobalHotkeyEnabled?.(!context.nativeUx.globalHotkeyEnabled); },
+      },
+    ] : [];
     const template = [
       { label: statusSummary(), enabled: false },
       divider,
@@ -158,6 +172,8 @@ export function createTrayController({ electron, options, context, log, bridge }
       divider,
       ...logs,
       ...(logs.length > 0 ? [divider] : []),
+      ...nativeItems,
+      ...(nativeItems.length > 0 ? [divider] : []),
       { label: '退出', click: () => void bridge.quit({ reason: 'tray' }) },
     ];
     const menu = electron.Menu.buildFromTemplate(template);

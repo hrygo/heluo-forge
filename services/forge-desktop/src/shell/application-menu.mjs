@@ -35,6 +35,7 @@ export function buildDarwinApplicationMenuTemplate({
   onCheckForUpdates,
   onRevealUpdateNotice,
   onOpenSettings,
+  onZoomWorkspace,
   onOpenLogDirectory,
   onQuit,
 }) {
@@ -101,9 +102,9 @@ export function buildDarwinApplicationMenuTemplate({
     {
       label: '视图',
       submenu: [
-        { label: '实际大小', role: 'resetZoom' },
-        { label: '放大', role: 'zoomIn' },
-        { label: '缩小', role: 'zoomOut' },
+        { label: '实际大小', accelerator: 'CommandOrControl+0', enabled: canOpenSettings, click: () => onZoomWorkspace?.('reset') },
+        { label: '放大', accelerator: 'CommandOrControl+=', enabled: canOpenSettings, click: () => onZoomWorkspace?.('in') },
+        { label: '缩小', accelerator: 'CommandOrControl+-', enabled: canOpenSettings, click: () => onZoomWorkspace?.('out') },
         { type: 'separator' },
         { label: '切换全屏幕', role: 'togglefullscreen' },
       ],
@@ -182,6 +183,7 @@ export function createDarwinMenuSync({ electron, options, context, bridge, hasLo
       onCheckForUpdates: () => void bridge.runUpdateCheck({ manual: true }),
       onRevealUpdateNotice: () => bridge.revealUpdateNotice(),
       onOpenSettings: () => openSettingsInWorkspace(context, bridge),
+      onZoomWorkspace: (action) => bridge.zoomWorkspace?.(action),
       onOpenLogDirectory: () => void openLogDirectory(),
       onQuit: () => void bridge.quit({ reason: 'menu' }),
     });

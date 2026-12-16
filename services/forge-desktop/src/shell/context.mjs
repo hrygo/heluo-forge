@@ -51,6 +51,16 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
     // The tray controller alone.
     menu: { tray: null, fallbackMenu: null },
 
+    // The native-ux controller alone: persisted desktop preferences and silent-start state.
+    nativeUx: {
+      zoomFactor: 1,
+      openAtLogin: true,
+      globalHotkeyEnabled: false,
+      hotkeyRegistered: false,
+      startHidden: false,
+      controlsAvailable: false,
+    },
+
     // The workspace controller alone.
     workspace: {
       runtime: null,
