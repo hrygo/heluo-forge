@@ -8,6 +8,14 @@
 
 ## [Unreleased]
 
+## [0.2.10-test.6] - 2026-12-16
+
+修复 Windows 桌面端 NSIS 安装包构建阶段重试标签展开异常导致构建中止的问题，恢复 Windows x64 安装包产出并重新校验全端测试交付包。
+
+### Fixed
+
+- 修复 Windows 桌面安装包在生成 NSIS 安装器时因解压失败重试标签无法解析而构建中止的问题，Windows x64 安装包恢复产出（#1051）。
+
 ## [0.2.10-test.5] - 2026-12-16
 
 本版提供完整的四端带壳桌面安装包与中文化桌面菜单体验，支持首次启动强制完成企业认证与 256K 上下文模型配置、进程内企业会话复用、Git 与企业 Nacos 技能订阅、多网络小原 AI 助手与 EGM 交付，以及日志定量轮转与托盘状态展示；同时修复企业模型图文请求、Windows 研发套件首启安装隔离、离线强制更新及 Linux 打包兼容等问题，随包扩展与区域配置改由仓库构建配置统一管理。
@@ -291,7 +299,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.5...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.6...HEAD
+[0.2.10-test.6]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.5...v0.2.10-test.6
 [0.2.10-test.5]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...v0.2.10-test.5
 [0.2.7]: https://github.com/hrygo/heluo-forge/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/hrygo/heluo-forge/compare/v0.2.5...v0.2.6
