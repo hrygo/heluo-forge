@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-019 |
 | 文档名称 | 企业研发工具套件详细设计 |
-| 版本 | V1.6.0 |
+| 版本 | V1.6.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
+| 最后更新 | 2026-12-15 |
 | 门禁 | G2：包体与锁定版隔离 Host 装配已验证，伴随包（Teamflow）交付与安装离线验证；真实企业 CLI、系统凭据、内网伴随包源与双端 GUI 待联调 |
 | 模块状态 | 可用（研发设置、Issue 交付 Skill、DevOps 与 Gitee、伴随包 Teamflow 交付与受管安装；须在同一 profile 先选择精确匹配的企业底座；验证见 §7） |
 
@@ -112,7 +112,7 @@ engineering-plugin/
 
 `--maintenance` 允许自动升级伴随包；伴随包的更新与底座、套件的替换同属一次受管维护，不单独要求额外的确认参数。它只接管有受管回执的安装：市场或手工安装的包缺少旧制品归档，`--maintenance` 不会原位替换，需要先按宿主原生命令移除再从交付重装。
 
-**回滚与卸载**。伴随包的计划直接纳入现有恢复流程：`prepareRecovery` 按计划参数化，回滚时把已装版本还原为旧 tgz，并恢复旧回执。Windows 安装包的归档角色改为显式映射：底座 → `enterprise-plugin`，套件 → `engineering-plugin`，伴随包 → `engineering-plugin/companions`，不再按「不是底座就是套件」推断，避免把 Teamflow 归档当成套件角色。安装器不提供独立卸载命令；需要移除时用宿主原生命令 `dsh plugin --profile <profile> remove <package>`，并删除对应的 `.heluo-companion-*.json` 回执。`--preserve-engineering-state` 保留的是「已卸载」这一选择，不代为清理已安装的伴随包。
+**回滚与卸载**。伴随包的计划直接纳入现有恢复流程：`prepareRecovery` 按计划参数化，回滚时把已装版本还原为旧 tgz，并恢复旧回执与套件用户选择记录。Windows 安装包的归档角色改为显式映射：底座 → `enterprise-plugin`，套件 → `engineering-plugin`，伴随包 → `engineering-plugin/companions`，不再按「不是底座就是套件」推断，避免把 Teamflow 归档当成套件角色。安装器不提供独立卸载命令；需要移除时用宿主原生命令 `dsh plugin --profile <profile> remove <package>`，并删除对应的 `.heluo-companion-*.json` 回执。安装器以 `profile` 下的 `.heluo-engineering-state.json` 独立记录套件用户选择与曾经存在状态（与制品来源回执 `.heluo-engineering-install.json` 解耦）：`--preserve-engineering-state` 据此及历史回执／成员固定痕迹区分「从未安装」「明确卸载（含原生安装后卸载）」与「原生重装」；保留「已卸载」选择时不重装套件也不代为清理已安装的伴随包；在整次不写包的复跑中识别旧版本残留回执时，允许按 `preserved-native` 复用合法原生重装并继续校验精确底座依赖与成员固定，不补造回执，写包流程仍严格要求受管回执与原归档。
 
 **非受管通道与「不阻断」边界**。市场或手工安装 Teamflow 的用户不经过本安装器：profile 里可能已有同版本但没有受管回执，或已有另一版本。安装器对此只做版本策略判定，不把「没有回执」当作安装失败，也不删改非受管安装。`required:false` 的版本不一致只提示、不阻断套件安装；`required:true` 的版本冲突在写入前报错：先按宿主原生命令移除该包，再重跑受管交付；或改用匹配交付。市场/手动安装套件时的「请自行安装 Teamflow」引导由客户端设置界面负责（`packages/forge-engineering-bundle/client.js`），不属于本安装器；引导只提示，不替代受管交付，也不阻断套件启用。
 

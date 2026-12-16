@@ -828,6 +828,17 @@ test('createUpdater retains forced updates through timeouts and clears them afte
   assert.equal(stillForced.available.force, true);
   assert.equal(stillForced.available.fromPersistedPolicy, true);
 
+  // 3b. A feed whose manifest.version <= currentVersion still enforces minSupportedVersion > currentVersion and keeps policy.json.
+  reachableManifest = 'version: 0.1.0\npath: setup.exe\nsha512: abc==\nminSupportedVersion: 0.6.0\n';
+  const stillUnsupported = await offlineUpdater.checkForUpdates();
+  assert.equal(stillUnsupported.status, 'available');
+  assert.equal(stillUnsupported.available.force, true);
+  reachableManifest = null;
+  const offlineAfterUnsupported = await offlineUpdater.checkForUpdates();
+  assert.equal(offlineAfterUnsupported.status, 'available');
+  assert.equal(offlineAfterUnsupported.available.force, true);
+  assert.equal(offlineAfterUnsupported.available.fromPersistedPolicy, true);
+
   // 4. A successful check with no newer release clears the forced update.
   reachableManifest = 'version: 0.1.0\npath: setup.exe\nsha512: abc==\n';
   const cleared = await offlineUpdater.checkForUpdates();
@@ -838,6 +849,46 @@ test('createUpdater retains forced updates through timeouts and clears them afte
   const offlineAgain = await offlineUpdater.checkForUpdates();
   assert.equal(offlineAgain.status, 'error');
   assert.equal(offlineAgain.available, null);
+
+  // 5. Corrupted semver in policy.json fails cleanly as error instead of throwing, and cached verified installer works offline.
+  writeFileSync(join(cacheDir, 'policy.json'), JSON.stringify({
+    feedUrl: 'https://update.corp.example/desktop',
+    channel: 'stable',
+    targetVersion: 'not-a-semver',
+    forceUpdate: true,
+  }));
+  const badPolicyResult = await offlineUpdater.checkForUpdates();
+  assert.equal(badPolicyResult.status, 'error');
+
+  const payload = Buffer.from('cached-forced-installer');
+  const cachedUpdater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    resolveNsisScope: async () => '/currentuser',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir,
+    fetchText: async () => `version: 0.6.0\npath: setup-0.6.0.exe\nsha512: ${sha512Base64(payload)}\nforceUpdate: true\n`,
+    fetchBuffer: async () => Buffer.from('blockmap-bytes'),
+    downloadFile: async (_url, dest) => writeFileSync(dest, payload),
+  });
+  await cachedUpdater.checkForUpdates();
+  assert.equal((await cachedUpdater.downloadUpdate()).status, 'ready');
+
+  const offlineWithCachedPackage = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    resolveNsisScope: async () => '/currentuser',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir,
+    fetchText: async () => { throw new Error('ECONNREFUSED'); },
+  });
+  const forcedOffline = await offlineWithCachedPackage.checkForUpdates();
+  assert.equal(forcedOffline.status, 'available');
+  assert.equal(forcedOffline.available.force, true);
+  assert.equal(forcedOffline.available.fromPersistedPolicy, true);
+  const readyOffline = await offlineWithCachedPackage.downloadUpdate();
+  assert.equal(readyOffline.status, 'ready');
+  assert.equal(offlineWithCachedPackage.getAction(), 'install-nsis');
 });
 
 test('NSIS applyUpdate passes /D=<nsisInstallDir> and cache pruning removes old installers without duplicating baseline', async (t) => {

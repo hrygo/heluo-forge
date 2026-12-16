@@ -3,6 +3,7 @@ import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFi
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 
 import { fail } from './errors.mjs';
 import { desktopSection, ENTERPRISE_CONFIG_FILE, readEnterpriseConfig } from './enterprise-config-file.mjs';
@@ -47,6 +48,96 @@ const XIAOYUAN_PLATFORMS = new Set(['win32', 'darwin', 'linux']);
 const XIAOYUAN_PACKAGE = '@heluo/forge-plugin-xiaoyuan';
 const LEGACY_PACKAGE_NAMES = new Map([['enterprise', ENTRY_PACKAGE], ['engineering', '@heluo/forge-engineering-bundle']]);
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
+const FOUNDATION_ONLY_MARKERS = ['.heluo-xiaoyuan-install.json', '.heluo-engineering-state.json'];
+
+function readTarPackageManifest(tarballPath) {
+  const bytes = readFileSync(tarballPath);
+  const tar = gunzipSync(bytes, { maxOutputLength: 128 * 1024 * 1024 });
+  const text = (start, size) => tar.toString('utf8', start, start + size).split('\0', 1)[0];
+  let manifest;
+  let pax = false;
+  for (let offset = 0; offset + 512 <= tar.length; ) {
+    if (tar.subarray(offset, offset + 512).every((byte) => byte === 0)) {
+      if (!pax && manifest && typeof manifest.name === 'string' && typeof manifest.version === 'string') return manifest;
+      break;
+    }
+    const sizeText = text(offset + 124, 12).trim();
+    if (text(offset + 257, 6) !== 'ustar' || !/^[0-7]+$/u.test(sizeText)) break;
+    const size = Number.parseInt(sizeText, 8);
+    const start = offset + 512;
+    const next = start + Math.ceil(size / 512) * 512;
+    if (next > tar.length) break;
+    const type = tar[offset + 156];
+    const prefix = text(offset + 345, 155);
+    const name = `${prefix === '' ? '' : `${prefix}/`}${text(offset, 100)}`;
+    if (type === 120) {
+      const record = tar.toString('utf8', start, start + size);
+      if (pax || !/^\d+ path=package\/[^\n]+\n$/u.test(record) || record.includes('path=package/package.json\n')) break;
+      pax = true;
+    } else {
+      if (name === 'package/package.json') {
+        if (pax || manifest !== undefined || (type !== 0 && type !== 48) || size > 1024 * 1024) break;
+        manifest = JSON.parse(tar.toString('utf8', start, start + size));
+      }
+      pax = false;
+    }
+    offset = next;
+  }
+  return null;
+}
+
+function existingFoundationContract(profileDir) {
+  if (typeof profileDir !== 'string' || profileDir === '' || !existsSync(profileDir)) return false;
+  if (inspectFoundationLock(profileDir).locked) return true;
+  const basePkgPath = join(profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'), 'package.json');
+  if (existsSync(basePkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(basePkgPath, 'utf8'));
+      if (Object.hasOwn(pkg ?? {}, 'forgeEnterprise')) return true;
+    } catch {
+      return true;
+    }
+  }
+  const receiptPath = join(profileDir, INSTALL_RECORD);
+  if (lstatSync(receiptPath, { throwIfNoEntry: false })?.isFile()) {
+    try {
+      const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+      if (receipt?.forgeEnterprise !== undefined) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (FOUNDATION_ONLY_MARKERS.some((file) => existsSync(join(profileDir, file)))) return true;
+  try {
+    return readdirSync(profileDir).some((entry) => entry.startsWith('.heluo-companion-') && entry.endsWith('.json'));
+  } catch {
+    return true;
+  }
+}
+
+function incomingBundleMatchesFoundation(assets, installer) {
+  if (installer?.FOUNDATION_CONTRACT_VERSION !== 1
+    || typeof installer?.DEFAULT_HOST_VERSION !== 'string' || installer.DEFAULT_HOST_VERSION === '') {
+    return false;
+  }
+  if (typeof assets?.pluginDirectory !== 'string' || assets.pluginDirectory === '') return true;
+  const sidecarPath = join(assets.pluginDirectory, 'private-release.json');
+  if (!existsSync(sidecarPath)) return true;
+  try {
+    const sidecar = JSON.parse(readFileSync(sidecarPath, 'utf8'));
+    const tarballName = sidecar?.tarball?.name;
+    if (typeof tarballName !== 'string' || tarballName === '') return true;
+    const tarballPath = join(assets.pluginDirectory, tarballName);
+    if (!existsSync(tarballPath)) return true;
+    const manifest = readTarPackageManifest(tarballPath);
+    const marker = manifest?.forgeEnterprise;
+    return marker?.contractVersion === 1
+      && marker?.verifiedDsh === installer.DEFAULT_HOST_VERSION
+      && typeof marker?.verifiedPnpm === 'string' && marker.verifiedPnpm !== '';
+  } catch {
+    return false;
+  }
+}
 
 const SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
@@ -1271,12 +1362,25 @@ export async function profileCliRegistrationCurrent({ assets, installer, env, cl
  *   when maintaining the desktop profile.
  * @returns {Promise<{code: number, lines: string[], warnings: string[], result: object}>} the installer's outcome
  */
-export async function initializeProfile({ assets, installer, env, exec, scriptExec, toolExec = null, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, networkZone = null, runtimePatch = null, onProgress = null, platform = process.platform }) {
+export async function initializeProfile({ assets, installer, env, exec, scriptExec, toolExec = null, profile, profileDir, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, networkZone = null, runtimePatch = null, onProgress = null, platform = process.platform }) {
   if (typeof installer?.runInit !== 'function' || typeof dsh !== 'string' || dsh === '') {
     fail('BAD_ARGUMENT', 'initializing the profile needs the installer and the embedded runtime');
   }
   if (scriptExec !== undefined && typeof scriptExec !== 'function') {
     fail('BAD_ARGUMENT', 'the plugin script executor is a function or nothing');
+  }
+  const resolvedProfileDir = typeof profileDir === 'string' && profileDir !== ''
+    ? profileDir
+    : (typeof env?.DSH_HOME === 'string' && env.DSH_HOME.trim() !== '' ? join(resolve(env.DSH_HOME.trim()), 'profiles', profile) : null);
+  const existingFoundation = existingFoundationContract(resolvedProfileDir);
+  if (existingFoundation && !incomingBundleMatchesFoundation(assets, installer)) {
+    fail('FIRST_RUN_FAILED', 'the enterprise profile could not be initialized (FOUNDATION_CONTRACT_UNVERIFIED)', {
+      code: 'FOUNDATION_CONTRACT_UNVERIFIED',
+      reason: '旧交付不能覆盖已经采用底座契约的 profile',
+      next: '使用同一批受支持的宿主、企业底座和研发套件。',
+      lines: [],
+      warnings: [],
+    });
   }
   const capabilities = installerCapabilities(installer);
   if (!capabilities.has('pnpm-from-host')) {
@@ -1347,6 +1451,9 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   const result = outcome.result;
   const suite = result.engineering;
   const managed = installer.FOUNDATION_CONTRACT_VERSION === 1 && result.foundationStatus !== 'legacy-release';
+  if (existingFoundation && !managed) {
+    fail('FIRST_RUN_FOUNDATION_UNVERIFIED', 'the installer did not verify the selected Foundation, its artifact, and the pinned host; the first run is incomplete');
+  }
   const preserved = suite?.status === 'preserved-uninstalled' || suite?.status === 'preserved-native';
   const validPreservation = preserved && managed && preserveEngineering && suite.artifact === undefined
     && (suite.status === 'preserved-uninstalled' ? suite.selected === false

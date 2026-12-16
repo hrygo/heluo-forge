@@ -352,7 +352,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     const finishing = initializeProfile({
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec,
       ...(typeof options.toolExec === 'function' ? { toolExec: options.toolExec } : {}),
-      profile, dsh: embeddedCommand, pnpmStore,
+      profile, profileDir, dsh: embeddedCommand, pnpmStore,
       cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
       loginPath: options.loginPath?.(),
       networkZone: context.firstRun.selectedNetworkZone,

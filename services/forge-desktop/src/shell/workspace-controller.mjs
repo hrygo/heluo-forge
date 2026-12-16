@@ -366,7 +366,7 @@ export function createWorkspaceController({ electron, options, context, log, now
       bridge.refreshTray();
       checked = checkedUpdate === undefined ? await bridge.checkBeforeWorkspace() : checkedUpdate;
       if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
-      if (checked?.status === 'available' && checked.available?.force === true) {
+      if ((checked?.status === 'available' && checked.available?.force === true) || context.update.updateForce) {
         void bridge.stageDownloadedUpdate();
         return null;
       }
