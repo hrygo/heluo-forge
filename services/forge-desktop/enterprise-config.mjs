@@ -50,7 +50,10 @@ const EXTENSIONS_FROM_REPOSITORY = '哪些扩展随包与各自适用的网络�
 /**
  * 企业底座之外随员工包交付的扩展，以及实现它的包。研发套件、小原、技能管理、DOP 工作台与专家都在这里，
  * 彼此只有一类：桌面扩展。哪些随包、各自适用哪个网络不在这里：它由仓库的构建配置文件 `deploy/build.json`
- * 的 `build` 段给出，`desktopExtensions` 列出随包的角色，`extensionZones` 给出各扩展适用的网络。
+ * 的 `build` 段给出，列表与区域键用插件的目录名称呼一个插件（`packages/` 下的目录，写完整包名也认）。
+ *
+ * `role` 是它在员工包里的短名：清单的行与包内目录 `<role>-plugin/` 用它，终端上的桌面壳按它认包。写构建
+ * 配置文件的人用不到它。
  *
  * `zoneKey: true` 的扩展可以限定网络，声明为它多出一个区域键；这个键不写，它就在两个网络都装。
  * `zoneKey: false` 的扩展不按网络限区，没有区域键：研发套件与 DOP 工作台在两个网络都装。小原限定了网络就只在
@@ -65,10 +68,16 @@ const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'egm', package: '@heluo/forge-plugin-egm', zoneKey: false }),
 ]);
 const ZONED_EXTENSIONS = DESKTOP_EXTENSIONS.filter(({ zoneKey }) => zoneKey);
-const EXTENSION_ROLES = DESKTOP_EXTENSIONS.map(({ role }) => role).join('、');
 
-/** 扩展的区域键在 `build` 段里的路径：`skills-manager` 对应 `extensionZones.skills-manager`。 */
-export const extensionZonesPath = (role) => `extensionZones.${role}`;
+/**
+ * 插件的目录名：`packages/` 下的目录，即包名去掉作用域，如 `@heluo/forge-plugin-xiaoyuan` 是
+ * `forge-plugin-xiaoyuan`。构建配置文件的列表与区域键用它。
+ */
+export const extensionDirectoryOf = (packageName) => packageName.replace(/^@[^/]+\//u, '');
+const EXTENSION_DIRECTORIES = DESKTOP_EXTENSIONS.map(({ package: packageName }) => extensionDirectoryOf(packageName)).join('、');
+
+/** 扩展的区域键在 `build` 段里的路径：`forge-plugin-skills-manager` 对应 `extensionZones.forge-plugin-skills-manager`。 */
+export const extensionZonesPath = (directory) => `extensionZones.${directory}`;
 
 export const ENTERPRISE_CONFIG = Object.freeze({
   iam: {
@@ -294,7 +303,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   },
   // 小原随包的条件只有一个：仓库构建配置文件 deploy/build.json 的 desktopExtensions 列了它；没列，它在文档里的
   // 键都不交付。列了，机器人名与它适用的网络的键就必须齐全（CORP-DSH-ARCH-010 §9.2）：区域键
-  // extensionZones.xiaoyuan 不写即两个网络，九个键（两个令牌在内）都要；限了网络，只要那些网络的键，别的网络
+  // extensionZones.forge-plugin-xiaoyuan 不写即两个网络，九个键（两个令牌在内）都要；限了网络，只要那些网络的键，别的网络
   // 的键不交付。用哪个环境由安装器判定的
   // 网络区域决定（CORP-DSH-ARCH-008 §4.3），这里没有默认环境。令牌只能随包交付：没有管理员预置。
   // 这一段原样进统一配置文件的 xiaoyuan 命名空间，只去掉各分组里的 `secrets`：每个令牌放在它所属网络
@@ -320,7 +329,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       'dev.secrets.pulsarToken': {
         sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
-        description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 xiaoyuan、且 extensionZones.xiaoyuan 含 dev 或不写时必填；列表没列小原、或把它限在办公网时，这个键不交付',
+        description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-xiaoyuan、且 extensionZones.forge-plugin-xiaoyuan 含 dev 或不写时必填；列表没列小原、或把它限在办公网时，这个键不交付',
       },
       'office.apiBaseUrl': {
         sensitivity: 'private', kind: 'url', required: false,
@@ -337,11 +346,11 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       'office.secrets.pulsarToken': {
         sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
-        description: '小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 xiaoyuan、且 extensionZones.xiaoyuan 含 office 或不写时必填；列表没列小原、或把它限在开发测试网时，这个键不交付',
+        description: '小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-xiaoyuan、且 extensionZones.forge-plugin-xiaoyuan 含 office 或不写时必填；列表没列小原、或把它限在开发测试网时，这个键不交付',
       },
       botName: {
         sensitivity: 'private', kind: 'text', required: false,
-        description: '此实例机器人的显示名，最长 256 个字符；deploy/build.json 的 build.desktopExtensions 列有 xiaoyuan 时必填，没列时不交付',
+        description: '此实例机器人的显示名，最长 256 个字符；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-xiaoyuan 时必填，没列时不交付',
       },
     },
   },
@@ -381,7 +390,8 @@ export const ENTERPRISE_CONFIG = Object.freeze({
     description: '统一构建自身的输入：决定出什么包，不进任何文件',
     // 构建自身的输入：它们决定出什么包，不进任何文件，所以没有 `field`。许可与伴随包的 npm 源从发布配置
     // 文档读取，不进 KEY=VALUE 文件，演练时经命令行参数给出。扩展列表与区域键从仓库的构建配置文件读取。
-    // 扩展登记表也在这里：`desktopExtensions` 只列出角色，登记表说出每个角色是哪个包。
+    // 扩展登记表也在这里：`desktopExtensions` 列出插件在 `packages/` 下的目录名，登记表说出每个插件是哪个包、
+    // 在员工包里的短名与能否限定网络。
     extensions: DESKTOP_EXTENSIONS,
     keys: {
       publicLicense: {
@@ -390,15 +400,15 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
       desktopExtensions: {
         sensitivity: 'public', kind: 'list', required: false, ci: false, reason: EXTENSIONS_FROM_REPOSITORY,
-        description: `随员工包交付的扩展，逗号分隔的角色列表，写在 deploy/build.json 的 build.desktopExtensions；可填的角色以 report 末尾的登记表为准：${EXTENSION_ROLES}；不写时员工包只带企业底座。列了 engineering 时研发套件随包；列了 xiaoyuan 时它在发布配置文档里的键必须齐全，几个键看 extensionZones.xiaoyuan：不写即两个网络、九个键都要，限了网络则只有那些网络的键要。列表没列的扩展，它在文档里的键不交付`,
+        description: `随员工包交付的扩展，逗号分隔，写在 deploy/build.json 的 build.desktopExtensions，每项是一个插件在 packages/ 下的目录名，写完整包名也认：${EXTENSION_DIRECTORIES}；不写时员工包只带企业底座。列了 forge-engineering-bundle 时研发套件随包；列了 forge-plugin-xiaoyuan 时它在发布配置文档里的键必须齐全，几个键看 extensionZones.forge-plugin-xiaoyuan：不写即两个网络、九个键都要，限了网络则只有那些网络的键要。列表没列的扩展，它在文档里的键不交付`,
       },
-      ...Object.fromEntries(ZONED_EXTENSIONS.map(({ role }) => [extensionZonesPath(role), {
+      ...Object.fromEntries(ZONED_EXTENSIONS.map(({ package: packageName }) => [extensionZonesPath(extensionDirectoryOf(packageName)), {
         sensitivity: 'public', kind: 'list', required: false, ci: false, reason: EXTENSIONS_FROM_REPOSITORY,
-        description: `${role} 只适用的网络：dev、office 或两者，逗号分隔，不写即双网通用；只在 build.desktopExtensions 列有 ${role} 时有效`,
+        description: `${extensionDirectoryOf(packageName)} 只适用的网络：dev、office 或两者，逗号分隔，不写即双网通用；只在 build.desktopExtensions 列有 ${extensionDirectoryOf(packageName)} 时有效`,
       }])),
       companionNpmRegistry: {
         sensitivity: 'private', kind: 'url', required: false,
-        description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包。只在 deploy/build.json 的 build.desktopExtensions 列有 engineering 时使用，没列时不交付',
+        description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包。只在 deploy/build.json 的 build.desktopExtensions 列有 forge-engineering-bundle 时使用，没列时不交付',
       },
     },
   },

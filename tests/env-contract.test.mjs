@@ -24,7 +24,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ENTERPRISE_CONFIG, ENTERPRISE_CONFIG_SCHEMA, extensionZonesPath } from '../services/forge-desktop/enterprise-config.mjs';
+import { ENTERPRISE_CONFIG, ENTERPRISE_CONFIG_SCHEMA, extensionDirectoryOf, extensionZonesPath } from '../services/forge-desktop/enterprise-config.mjs';
 import {
   BUILD_INPUT_PATHS,
   DECLARED_RELEASE_KEYS,
@@ -77,7 +77,8 @@ const COMMAND = join(REPO, 'scripts/env-contract.mjs');
 const KINDS = ['url', 'host', 'path', 'integer', 'boolean', 'enum', 'list', 'mapping', 'text'];
 /** The three keys that are always required, where the administrator writes them. */
 const REQUIRED_PATHS = ['plugin.iam.authMode', 'plugin.iam.clientId', 'common.build.publicLicense'];
-const ROLES = new Set(DESKTOP_EXTENSION_REGISTRY.map(({ role }) => role));
+// How the build configuration names an extension: by its directory, or by its full package name.
+const DIRECTORY_OR_PACKAGE = new Set(DESKTOP_EXTENSION_REGISTRY.flatMap(({ package: packageName, directory }) => [packageName, directory]));
 const NACOS_KEYS = Object.keys(DECLARED_NACOS_KEYS);
 /** An update signing key made for the tests: the public key as a PEM, as the document carries it (one line), and without its BEGIN and END lines. */
 const UPDATE_KEY = (() => {
@@ -272,45 +273,49 @@ test('the declaration passes its own check, and the check refuses each malformat
   rejected({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, under: 'plugins' } }, /namespace desktop: say whether its section sits under common or plugin/u);
   // A key's path in the document is built from its section and its own path, and from nothing else.
   assert.equal(releasePathOf('build', 'publicLicense'), 'common.build.publicLicense');
-  assert.equal(releasePathOf('build', extensionZonesPath('experts')), 'common.build.extensionZones.experts');
+  assert.equal(releasePathOf('build', extensionZonesPath('forge-plugin-experts')), 'common.build.extensionZones.forge-plugin-experts');
   assert.equal(releasePathOf('network', 'office'), 'common.networkZones.office');
 });
 
-test('the desktop extension registry is well formed: every plugin besides the enterprise base is one role, with its two keys', () => {
+test('the desktop extension registry is well formed: every plugin besides the enterprise base is one package with its directory, its role and its two keys', () => {
   const registered = ENTERPRISE_CONFIG.build.extensions;
   assert.deepEqual(declarationProblems(declarationWithBuild({ extensions: [] })), ['build.extensions must list the extensions an employee package can carry besides the enterprise base']);
   assert.match(declarationProblems(declarationWithBuild({ extensions: undefined })).join('\n'), /build\.extensions must list/u);
   const one = (extensions) => declarationProblems(declarationWithBuild({ extensions })).join('\n');
-  assert.match(one([{ role: 'Skills_Manager', package: '@heluo/forge-plugin-skills-manager', zoneKey: true }]), /build\.extensions: a role is lower case with dashes/u);
-  assert.match(one([{ role: 7, package: '@heluo/forge-plugin-skills-manager', zoneKey: true }]), /build\.extensions: a role is lower case with dashes/u);
-  assert.match(one([{ role: 'tools', package: 'forge-plugin-tools', zoneKey: true }]), /build\.extensions: tools must name the package that implements it/u);
-  assert.match(one([{ role: 'tools', package: undefined, zoneKey: true }]), /build\.extensions: tools must name the package that implements it/u);
-  assert.match(one([...registered, { role: 'experts', package: '@heluo/forge-plugin-other', zoneKey: true }]), /build\.extensions: experts is registered twice/u);
+  // An extension is the package that implements it; everything it is called follows from that.
+  assert.match(one([{ role: 'tools', package: 'forge-plugin-tools', zoneKey: true }]), /build\.extensions: an extension names the package that implements it, as @heluo\/forge-plugin-xiaoyuan/u);
+  assert.match(one([{ role: 'tools', package: undefined, zoneKey: true }]), /build\.extensions: an extension names the package that implements it/u);
+  // Its role is what the package's manifest row and directory are named by: lower case, with dashes, and its own.
+  assert.match(one([{ role: 'Skills_Manager', package: '@heluo/forge-plugin-skills-manager', zoneKey: true }]), /build\.extensions: forge-plugin-skills-manager: a role is lower case with dashes/u);
+  assert.match(one([{ role: 7, package: '@heluo/forge-plugin-skills-manager', zoneKey: true }]), /build\.extensions: forge-plugin-skills-manager: a role is lower case with dashes/u);
+  assert.match(one([...registered, { role: 'experts', package: '@heluo/forge-plugin-other', zoneKey: true }]), /build\.extensions: forge-plugin-other: the role experts is that of another extension/u);
+  assert.match(one([...registered, { role: 'other', package: '@heluo/forge-plugin-experts', zoneKey: true }]), /build\.extensions: forge-plugin-experts is registered twice/u);
   assert.match(one([...registered, { role: 'other', package: '@heluo/forge-plugin-experts', zoneKey: true }]), /build\.extensions: @heluo\/forge-plugin-experts implements two roles/u);
-  assert.match(one([...registered, { role: 'tools', package: '@heluo/forge-plugin-tools', zoneKey: 'yes' }]), /build\.extensions: tools has a zoneKey that is not true or false/u);
-  // An extension that can be limited to a network needs its zone key; one that cannot takes none.
-  assert.match(one([...registered, { role: 'tools', package: '@heluo/forge-plugin-tools', zoneKey: true }]), /build\.extensions: tools has no extensionZones\.tools/u);
-  assert.match(one(registered.map((entry) => (entry.role === 'experts' ? { ...entry, zoneKey: false } : entry))), /build\.extensionZones\.experts: experts is not limited to networks and takes no zone key/u);
-  // A zone key without its extension in the registry names a role the package could never carry.
-  assert.match(one(registered.slice(0, 2)), /build\.extensionZones\.skills-manager: no registered extension has this role/u);
+  assert.match(one([...registered, { role: 'tools', package: '@heluo/forge-plugin-tools', zoneKey: 'yes' }]), /build\.extensions: forge-plugin-tools has a zoneKey that is not true or false/u);
+  // An extension that can be limited to a network needs its zone key, under its directory; one that cannot takes none.
+  assert.match(one([...registered, { role: 'tools', package: '@heluo/forge-plugin-tools', zoneKey: true }]), /build\.extensions: forge-plugin-tools has no extensionZones\.forge-plugin-tools/u);
+  assert.match(one(registered.map((entry) => (entry.role === 'experts' ? { ...entry, zoneKey: false } : entry))), /build\.extensionZones\.forge-plugin-experts: forge-plugin-experts is not limited to networks and takes no zone key/u);
+  // A zone key without its extension in the registry names a directory the package could never carry.
+  assert.match(one(registered.slice(0, 2)), /build\.extensionZones\.forge-plugin-skills-manager: no registered extension has this directory/u);
   const withoutList = Object.fromEntries(Object.entries(ENTERPRISE_CONFIG.build.keys).filter(([key]) => key !== 'desktopExtensions'));
   assert.match(declarationProblems(declarationWithBuild({ keys: withoutList })).join('\n'), /build\.keys must declare desktopExtensions/u);
   // The real registry: everything the package can carry besides the enterprise base, each a workspace
-  // package, and a zone key for each one that can be limited to networks.
-  assert.deepEqual(DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName, zoneKey }) => [role, packageName, zoneKey]), [
-    ['engineering', '@heluo/forge-engineering-bundle', false],
-    ['xiaoyuan', '@heluo/forge-plugin-xiaoyuan', true],
-    ['skills-manager', '@heluo/forge-plugin-skills-manager', true],
-    ['experts', '@heluo/forge-plugin-experts', true],
-    ['devops-workbench', '@heluo/forge-plugin-devops-workbench', false],
-    ['egm', '@heluo/forge-plugin-egm', false],
+  // package in the directory of its name without the scope, and a zone key for each one that can be
+  // limited to networks.
+  assert.deepEqual(DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName, directory, zoneKey }) => [role, packageName, directory, zoneKey]), [
+    ['engineering', '@heluo/forge-engineering-bundle', 'forge-engineering-bundle', false],
+    ['xiaoyuan', '@heluo/forge-plugin-xiaoyuan', 'forge-plugin-xiaoyuan', true],
+    ['skills-manager', '@heluo/forge-plugin-skills-manager', 'forge-plugin-skills-manager', true],
+    ['experts', '@heluo/forge-plugin-experts', 'forge-plugin-experts', true],
+    ['devops-workbench', '@heluo/forge-plugin-devops-workbench', 'forge-plugin-devops-workbench', false],
+    ['egm', '@heluo/forge-plugin-egm', 'forge-plugin-egm', false],
   ]);
-  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_PATHS, ['common.build.desktopExtensions', ...registered.filter(({ zoneKey }) => zoneKey).map(({ role }) => desktopExtensionZonesPath(role))]);
-  for (const { role, package: packageName } of registered) {
-    const manifest = join(REPO, 'packages', packageName.slice('@heluo/'.length), 'package.json');
-    assert.equal(existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).name === packageName, true, `${packageName} is a workspace package`);
+  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_PATHS, ['common.build.desktopExtensions', ...registered.filter(({ zoneKey }) => zoneKey).map(({ package: packageName }) => desktopExtensionZonesPath(extensionDirectoryOf(packageName)))]);
+  for (const { package: packageName, directory } of DESKTOP_EXTENSION_REGISTRY) {
+    const manifest = join(REPO, 'packages', directory, 'package.json');
+    assert.equal(existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).name === packageName, true, `${packageName} is the workspace package of packages/${directory}`);
   }
-  assert.equal(desktopExtensionZonesPath('skills-manager'), 'common.build.extensionZones.skills-manager');
+  assert.equal(desktopExtensionZonesPath('forge-plugin-skills-manager'), 'common.build.extensionZones.forge-plugin-skills-manager');
 });
 
 
@@ -618,7 +623,7 @@ test('the document has two parts, common and plugin, a section per namespace und
   assert.deepEqual(releaseDocumentOf({ 'plugin.gitee.host': 'git.corp.example', 'plugin.nacos.password': 'synthetic', 'plugin.iam.secrets.clientSecretFile': '/run/secrets/x' }), {});
   // The extension list moved to the repository's build configuration: a document that still
   // carries it is refused by the path, told where the list is read now, and never with a value.
-  for (const path of ['common.build.desktopExtensions', 'common.build.extensionZones.xiaoyuan']) {
+  for (const path of ['common.build.desktopExtensions', 'common.build.extensionZones.forge-plugin-xiaoyuan']) {
     const error = refusalOf(withLeaf(documentOf(), path, 'engineering-7c1d'));
     assert.equal(error.code, 'CONFIG_INVALID', error.message);
     assert.equal(error.message, `${path} cannot come from the release configuration: ${releaseEntryOf(path).reason}`);
@@ -654,7 +659,7 @@ test('a key the document cannot carry is refused by its path, and never with a v
   // The office network is `office` in the document, as it is in the plugin's own configuration:
   // the name the plugin once used for that environment is not a place in the document.
   refused(leaf('plugin.xiaoyuan.oa.apiBaseUrl', 'https://xiaoyuan-2a7e.corp.example'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.xiaoyuan\.oa \(refusing to guess where it belongs\)/u);
-  refused(leaf('common.build.extensionZones.tools', 'office'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: common\.build\.extensionZones\.tools/u);
+  refused(leaf('common.build.extensionZones.forge-plugin-tools', 'office'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: common\.build\.extensionZones\.forge-plugin-tools/u);
   // Declared, but read from somewhere else: the reason is the declaration's.
   refused(leaf('plugin.gitee.host', 'git-9d2b.corp.example'), 'CONFIG_INVALID', /plugin\.gitee\.host cannot come from the release configuration: .*历史组合包/u);
   refused(leaf('plugin.iam.secrets.clientSecretFile', '/run/secrets/synthetic-path-3f8a'), 'CONFIG_INVALID', /plugin\.iam\.secrets\.clientSecretFile cannot come from the release configuration/u);
@@ -770,33 +775,45 @@ test('network zone declarations name the entries of the packaged rules', () => {
   }
 });
 
-test('which desktop extensions ship, and in which networks, is stated by the repository\'s build configuration', () => {
+test('which desktop extensions ship, and in which networks, is stated by the repository\'s build configuration, each by its plugin directory', () => {
   const list = 'common.build.desktopExtensions';
-  const skills = desktopExtensionZonesPath('skills-manager');
-  const experts = desktopExtensionZonesPath('experts');
+  const skills = desktopExtensionZonesPath('forge-plugin-skills-manager');
+  const experts = desktopExtensionZonesPath('forge-plugin-experts');
+  // What the reader returns: the registry entry of a listed extension, with the networks it is limited to.
+  const entry = (directory, networkZones) => ({
+    ...DESKTOP_EXTENSION_REGISTRY.find(({ directory: name }) => name === directory),
+    ...(networkZones === undefined ? {} : { networkZones }),
+  });
   // Nothing listed: the package carries no desktop extension, and the build's input is null.
   assert.equal(desktopExtensionsOf({}), null);
   assert.equal(desktopExtensionsOf({ [list]: '  ', [skills]: '' }), null);
-  // The list's order is kept; an extension without a zone key runs in both networks.
-  assert.deepEqual(desktopExtensionsOf({ [list]: ' experts , skills-manager ' }), [{ role: 'experts' }, { role: 'skills-manager' }]);
+  // An extension is named by its directory under packages/, in the order of the list; without a
+  // zone key it runs in both networks. Its full package name is the same extension.
+  assert.deepEqual(desktopExtensionsOf({ [list]: ' forge-plugin-experts , forge-plugin-skills-manager ' }), [entry('forge-plugin-experts'), entry('forge-plugin-skills-manager')]);
+  assert.deepEqual(desktopExtensionsOf({ [list]: '@heluo/forge-plugin-experts, @heluo/forge-plugin-skills-manager' }), [entry('forge-plugin-experts'), entry('forge-plugin-skills-manager')]);
   // Zones are written in the network order, whichever way round they were listed.
-  assert.deepEqual(desktopExtensionsOf({ [list]: 'experts, skills-manager', [skills]: 'office, dev', [experts]: 'office' }),
-    [{ role: 'experts', networkZones: ['office'] }, { role: 'skills-manager', networkZones: ['dev', 'office'] }]);
+  assert.deepEqual(desktopExtensionsOf({ [list]: 'forge-plugin-experts, forge-plugin-skills-manager', [skills]: 'office, dev', [experts]: 'office' }),
+    [entry('forge-plugin-experts', ['office']), entry('forge-plugin-skills-manager', ['dev', 'office'])]);
   const refused = (source, expected) => assert.throws(() => desktopExtensionsOf(source), (caught) => caught.code === 'CONFIG_INVALID' && expected.test(caught.message));
   // A refusal names the file and the key's place in it, as the developer who edited the file wrote it.
-  refused({ [list]: 'skills-manager, tools' }, /^deploy\/build\.json: build\.desktopExtensions lists tools, which is not a registered desktop extension \(registered: engineering, xiaoyuan, skills-manager, experts, devops-workbench, egm\)$/u);
-  refused({ [list]: 'skills-manager,skills-manager' }, /^deploy\/build\.json: build\.desktopExtensions lists skills-manager twice$/u);
+  refused({ [list]: 'forge-plugin-skills-manager, tools' }, /^deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository \(plugin directories: forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm\)$/u);
+  // The role is the short name of the package's manifest row and directory, not how the file names an extension.
+  refused({ [list]: 'skills-manager' }, /lists skills-manager, which is not a desktop extension of this repository/u);
+  refused({ [list]: 'forge-plugin-skills-manager,forge-plugin-skills-manager' }, /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-skills-manager twice$/u);
+  refused({ [list]: 'forge-plugin-egm, @heluo/forge-plugin-egm' }, /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-egm twice$/u);
   // A zone key counts only for an extension the list names.
-  refused({ [list]: 'skills-manager', [experts]: 'dev' }, /^deploy\/build\.json: build\.extensionZones\.experts is set, but build\.desktopExtensions does not list experts$/u);
-  refused({ [experts]: 'dev' }, /^deploy\/build\.json: build\.extensionZones\.experts is set, but build\.desktopExtensions does not list experts$/u);
-  refused({ [list]: 'skills-manager', [skills]: 'dev, intranet' }, /^deploy\/build\.json: build\.extensionZones\.skills-manager must list dev, office or both, at most once each$/u);
-  refused({ [list]: 'skills-manager', [skills]: 'dev,dev' }, /^deploy\/build\.json: build\.extensionZones\.skills-manager must list dev, office or both, at most once each$/u);
-  // The engineering suite, Xiaoyuan and the DOP workbench are roles like the others. The suite and
+  const unlisted = /^deploy\/build\.json: build\.extensionZones\.forge-plugin-experts is set, but build\.desktopExtensions does not list forge-plugin-experts$/u;
+  refused({ [list]: 'forge-plugin-skills-manager', [experts]: 'dev' }, unlisted);
+  refused({ [experts]: 'dev' }, unlisted);
+  refused({ [list]: 'forge-plugin-skills-manager', [skills]: 'dev, intranet' }, /^deploy\/build\.json: build\.extensionZones\.forge-plugin-skills-manager must list dev, office or both, at most once each$/u);
+  refused({ [list]: 'forge-plugin-skills-manager', [skills]: 'dev,dev' }, /^deploy\/build\.json: build\.extensionZones\.forge-plugin-skills-manager must list dev, office or both, at most once each$/u);
+  // The engineering suite, Xiaoyuan and the DOP workbench are extensions like the others. The suite and
   // the workbench are never limited to a network; Xiaoyuan can be, and then has a zone key of its own.
-  assert.deepEqual(desktopExtensionsOf({ [list]: 'engineering, xiaoyuan, devops-workbench' }), [{ role: 'engineering' }, { role: 'xiaoyuan' }, { role: 'devops-workbench' }]);
-  assert.equal(extensionZonesPath('engineering') in ENTERPRISE_CONFIG.build.keys, false);
-  assert.equal(extensionZonesPath('devops-workbench') in ENTERPRISE_CONFIG.build.keys, false);
-  assert.equal(extensionZonesPath('xiaoyuan') in ENTERPRISE_CONFIG.build.keys, true);
+  assert.deepEqual(desktopExtensionsOf({ [list]: 'forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-devops-workbench' }),
+    [entry('forge-engineering-bundle'), entry('forge-plugin-xiaoyuan'), entry('forge-plugin-devops-workbench')]);
+  assert.equal(extensionZonesPath('forge-engineering-bundle') in ENTERPRISE_CONFIG.build.keys, false);
+  assert.equal(extensionZonesPath('forge-plugin-devops-workbench') in ENTERPRISE_CONFIG.build.keys, false);
+  assert.equal(extensionZonesPath('forge-plugin-xiaoyuan') in ENTERPRISE_CONFIG.build.keys, true);
 });
 
 test('the Xiaoyuan namespace is nine scalar keys: seven land in the unified file, the two tokens are delivered by a reference of their own', () => {
@@ -911,7 +928,7 @@ test('the command lists every key and prints the skeleton of the document', () =
   // extension list is one: it is read from the repository's build configuration.
   assert.match(report.stdout, /plugin\.iam\.secrets\.clientSecretFile\s+secret\s+path\s+optional\s+not in document: /u);
   assert.match(report.stdout, /common\.build\.desktopExtensions\s+public\s+list\s+optional\s+not in document: 哪些扩展随包与各自适用的网络由仓库的构建配置文件 deploy\/build\.json 给出/u);
-  assert.match(report.stdout, /common\.build\.extensionZones\.experts\s+public\s+list\s+optional\s+not in document: /u);
+  assert.match(report.stdout, /common\.build\.extensionZones\.forge-plugin-experts\s+public\s+list\s+optional\s+not in document: /u);
   assert.match(report.stdout, /Which extensions the package carries is not a key of the document: it is the repository's build configuration, deploy\/build\.json/u);
   // A secret is listed where it is written, in the `secrets` group of its block.
   assert.match(report.stdout, /plugin\.xiaoyuan\.dev\.secrets\.pulsarToken\s+secret\s+text\s+optional\s+document/u);
@@ -920,11 +937,13 @@ test('the command lists every key and prints the skeleton of the document', () =
   assert.match(report.stdout, new RegExp(`The shape of the document with every description is ${SCHEMA_PATH.replaceAll('.', '\\.')}, printed by: node scripts/env-contract\\.mjs schema`, 'u'));
   assert.match(report.stdout, /Write "\$schema" at the top of the document, pointing at a copy of that file/u);
   assert.match(report.stdout, /plugin\.nacos\.password\s+secret\s+-\s+optional\s+not in document: the employee build does not read it/u);
-  // The roles the extension list may name, with the package each one is and where its zones are written.
-  for (const { role, package: packageName, zoneKey } of DESKTOP_EXTENSION_REGISTRY) {
-    assert.match(report.stdout, new RegExp(`\\n  ${role}\\s+${packageName.replaceAll('.', '\\.')}\\s+${zoneKey ? `zones: build\\.extensionZones\\.${role}` : 'runs in both networks'}`, 'u'));
+  // The plugins the extension list may name, each by its directory, with the package it is and where
+  // its zones are written. The role is not shown: the file does not name an extension by it.
+  for (const { role, package: packageName, directory, zoneKey } of DESKTOP_EXTENSION_REGISTRY) {
+    assert.match(report.stdout, new RegExp(`\\n  ${directory}\\s+${packageName.replaceAll('.', '\\.')}\\s+${zoneKey ? `zones: build\\.extensionZones\\.${directory}` : 'runs in both networks'}`, 'u'));
+    if (role !== directory) assert.equal(new RegExp(`\\n  ${role}\\s`, 'u').test(report.stdout), false, `${role} is not a name the list takes`);
   }
-  assert.match(report.stdout, /desktop extension registry — the roles build\.desktopExtensions of deploy\/build\.json may list/u);
+  assert.match(report.stdout, /desktop extension registry — the plugins build\.desktopExtensions of deploy\/build\.json may list, by their directory under packages\//u);
   // The skeleton is the document with every key it may carry, in its two parts, and the three
   // that are required are marked.
   const skeleton = JSON.parse(run('template').stdout);
@@ -985,7 +1004,7 @@ test('the command judges a document with the build\'s own rules and prints no va
   // rehearsal names one with `--build-config`, as every run here does, so that the checkout's own
   // list decides nothing in this test; the workflow reads the checkout's.
   const NONE = buildConfigArgs(root);
-  const list = (roles, zones = {}) => buildConfigArgs(root, { 'common.build.desktopExtensions': roles, ...zones });
+  const list = (names, zones = {}) => buildConfigArgs(root, { 'common.build.desktopExtensions': names, ...zones });
   // A build configuration written as it is, with whatever a hand may put in it.
   const rawText = (text) => {
     const file = join(root, 'raw-build.json');
@@ -993,21 +1012,24 @@ test('the command judges a document with the build\'s own rules and prints no va
     return ['--build-config', file];
   };
   const raw = (build) => rawText(`${JSON.stringify({ build }, null, 2)}\n`);
-  // A document the build accepts, with skills-manager listed.
+  // A document the build accepts, with the skills manager listed, by its directory or by its
+  // full package name.
   write(documentOf());
-  const accepted = run('validate', document, ...list('skills-manager'));
-  assert.equal(accepted.status, 0, accepted.stderr);
-  assert.match(accepted.stdout, /^release configuration: \d+ of \d+ keys set, none refused\n$/u);
+  for (const listed of [list('forge-plugin-skills-manager'), list('@heluo/forge-plugin-skills-manager')]) {
+    const accepted = run('validate', document, ...listed);
+    assert.equal(accepted.status, 0, accepted.stderr);
+    assert.match(accepted.stdout, /^release configuration: \d+ of \d+ keys set, none refused\n$/u);
+  }
   const refused = (source, expected, buildConfig = NONE) => {
     write(source);
     const result = run('validate', document, ...buildConfig);
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, expected);
     // Every value of the document is absent from what was printed, and so is its text as a whole.
-    // A role of the extension list is a name from the registry, printed like a key's: the refusal
+    // A name of the extension list comes from the registry and is printed like a key's: the refusal
     // of a listed extension with keys missing names it.
     for (const [, value] of leavesOf(source)) {
-      if (typeof value === 'string' && value.trim().length >= 8 && !ROLES.has(value.trim())) {
+      if (typeof value === 'string' && value.trim().length >= 8 && !DIRECTORY_OR_PACKAGE.has(value.trim())) {
         assert.equal((result.stdout + result.stderr).includes(value.trim()), false, `a value of ${value.length} characters was printed`);
       }
     }
@@ -1022,23 +1044,25 @@ test('the command judges a document with the build\'s own rules and prints no va
   // so a suite nobody switched off cannot quietly leave the package.
   refused({ ...documentOf(), HELUO_WITH_ENGINEERING: 'true' }, /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: HELUO_WITH_ENGINEERING/u);
   refused(withLeaf(documentOf(), 'common.build.companionNpmRegistry', 'registry-4d1e.corp.example'),
-    /CONFIG_INVALID: common\.build\.companionNpmRegistry must be an http\(s\) URL/u, list('engineering'));
+    /CONFIG_INVALID: common\.build\.companionNpmRegistry must be an http\(s\) URL/u, list('forge-engineering-bundle'));
   // The list moved to the repository: a document that still carries it is refused by the path and told where it is read now.
   refused(withLeaf(documentOf(), 'common.build.desktopExtensions', 'engineering'), /CONFIG_INVALID: common\.build\.desktopExtensions cannot come from the release configuration: .*deploy\/build\.json/u);
-  refused(withLeaf(documentOf(), 'common.build.extensionZones.experts', 'office'), /CONFIG_INVALID: common\.build\.extensionZones\.experts cannot come from the release configuration: .*deploy\/build\.json/u);
+  refused(withLeaf(documentOf(), 'common.build.extensionZones.forge-plugin-experts', 'office'), /CONFIG_INVALID: common\.build\.extensionZones\.forge-plugin-experts cannot come from the release configuration: .*deploy\/build\.json/u);
   // A bad list is refused where it is written, naming the file and the key's place in it, and nothing of the document.
-  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists tools, which is not a registered desktop extension/u, list('tools'));
-  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.experts is set, but build\.desktopExtensions does not list experts/u, list('skills-manager', { 'common.build.extensionZones.experts': 'office' }));
-  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.experts is set, but build\.desktopExtensions does not list experts/u, buildConfigArgs(root, { 'common.build.extensionZones.experts': 'office' }));
-  refused(documentOf(), /CONFIG_UNKNOWN_KEY: unknown configuration key in deploy\/build\.json: build\.extensionZones\.engineering \(refusing to guess where it belongs\)/u, raw({ desktopExtensions: 'engineering', extensionZones: { engineering: 'dev' } }));
+  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository/u, list('tools'));
+  // A role is not a name the list takes: the file names an extension by its plugin directory.
+  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists skills-manager, which is not a desktop extension of this repository/u, list('skills-manager'));
+  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-experts is set, but build\.desktopExtensions does not list forge-plugin-experts/u, list('forge-plugin-skills-manager', { 'common.build.extensionZones.forge-plugin-experts': 'office' }));
+  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-experts is set, but build\.desktopExtensions does not list forge-plugin-experts/u, buildConfigArgs(root, { 'common.build.extensionZones.forge-plugin-experts': 'office' }));
+  refused(documentOf(), /CONFIG_UNKNOWN_KEY: unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-engineering-bundle \(refusing to guess where it belongs\)/u, raw({ desktopExtensions: 'forge-engineering-bundle', extensionZones: { 'forge-engineering-bundle': 'dev' } }));
   // The file has one section, `build`, and each of its keys is a string.
   refused(documentOf(), /CONFIG_UNKNOWN_KEY: unknown configuration key in deploy\/build\.json: common is not the section build/u, rawText('{"common":{"build":{"desktopExtensions":"engineering"}}}'));
-  refused(documentOf(), /CONFIG_INVALID: build\.desktopExtensions must be a string/u, raw({ desktopExtensions: ['engineering'] }));
+  refused(documentOf(), /CONFIG_INVALID: build\.desktopExtensions must be a string/u, raw({ desktopExtensions: ['forge-engineering-bundle'] }));
   refused(documentOf(), /CONFIG_INVALID: build must be a JSON object/u, raw('engineering'));
   refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json is not valid JSON/u, rawText('{"build":'));
   // A listed extension is held to its keys, naming the file that lists it and the paths the document leaves out.
-  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl, plugin\.xiaoyuan\.dev\.brokerUrl, plugin\.xiaoyuan\.dev\.pulsarNamespace, plugin\.xiaoyuan\.dev\.secrets\.pulsarToken, plugin\.xiaoyuan\.office\.apiBaseUrl, plugin\.xiaoyuan\.office\.brokerUrl, plugin\.xiaoyuan\.office\.pulsarNamespace, plugin\.xiaoyuan\.office\.secrets\.pulsarToken, plugin\.xiaoyuan\.botName\n$/u, list('xiaoyuan'));
-  refused(documentOf(), /DESKTOP_CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.experts limits experts to networks, but the configuration gives no network zone entries/u, list('experts', { 'common.build.extensionZones.experts': 'dev' }));
+  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists forge-plugin-xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl, plugin\.xiaoyuan\.dev\.brokerUrl, plugin\.xiaoyuan\.dev\.pulsarNamespace, plugin\.xiaoyuan\.dev\.secrets\.pulsarToken, plugin\.xiaoyuan\.office\.apiBaseUrl, plugin\.xiaoyuan\.office\.brokerUrl, plugin\.xiaoyuan\.office\.pulsarNamespace, plugin\.xiaoyuan\.office\.secrets\.pulsarToken, plugin\.xiaoyuan\.botName\n$/u, list('forge-plugin-xiaoyuan'));
+  refused(documentOf(), /DESKTOP_CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-experts limits forge-plugin-experts to networks, but the configuration gives no network zone entries/u, list('forge-plugin-experts', { 'common.build.extensionZones.forge-plugin-experts': 'dev' }));
   // What the list leaves out is not an error: the values of an extension this tag does not ship
   // stay in the document and are not delivered, whichever of its keys are written.
   for (const values of [{ 'plugin.xiaoyuan.botName': 'corp-helper' }, XIAOYUAN, { 'common.build.companionNpmRegistry': 'registry-4d1e.corp.example' }]) {
@@ -1095,7 +1119,7 @@ test('staging reads the Secret, masks each value and writes the document for the
   });
   // Which extensions the package carries is the repository's, in its build configuration; the
   // document below carries none of it.
-  const LIST = { 'common.build.desktopExtensions': 'engineering, skills-manager' };
+  const LIST = { 'common.build.desktopExtensions': 'forge-engineering-bundle, forge-plugin-skills-manager' };
   // Without the Secret nothing is staged, and the message names the Secret.
   const absent = run('');
   assert.equal(absent.status, 1);
@@ -1163,7 +1187,7 @@ test('staging reads the Secret, masks each value and writes the document for the
   assert.equal(text.includes('HELUO_'), false, 'the summary speaks of paths, not of the keys of the environment');
   // The summary says what the package carries, from the build configuration, and nothing about
   // keys left out when the document holds none.
-  assert.match(text, /\nExtensions the package carries \(deploy\/build\.json\): engineering, skills-manager\./u);
+  assert.match(text, /\nExtensions the package carries \(deploy\/build\.json\): forge-engineering-bundle, forge-plugin-skills-manager\./u);
   assert.equal(text.includes('Not delivered'), false);
   // A staged file is never replaced under a running build.
   const again = run(JSON.stringify(source));
@@ -1374,7 +1398,7 @@ test('the shape of the document is one JSON Schema, generated from the declarati
   // The extension list is not a key of the document: an editor marks it wherever it is written,
   // as it marks the list's zone keys and a list written as anything but a string.
   assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'common.build.desktopExtensions', 'xiaoyuan')), ['/common/build: desktopExtensions is not a key of the document']);
-  assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'common.build.extensionZones.experts', 'dev')), ['/common/build: extensionZones is not a key of the document']);
+  assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'common.build.extensionZones.forge-plugin-experts', 'dev')), ['/common/build: extensionZones is not a key of the document']);
   assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'common.build.extensionZones.engineering', 'dev')), ['/common/build: extensionZones is not a key of the document']);
   assert.deepEqual(markedBy(generated, { ...skeleton, HELUO_IAM_AUTH_MODE: 'confidential' }), [': HELUO_IAM_AUTH_MODE is not a key of the document']);
   const withoutMode = { ...skeleton, plugin: { ...skeleton.plugin, iam: { ...skeleton.plugin.iam } } };

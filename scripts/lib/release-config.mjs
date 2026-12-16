@@ -45,10 +45,10 @@ import { join } from 'node:path';
 
 import { CONFIG_FIELDS } from '../../packages/forge-core-iam/src/config.mjs';
 import { CONFIG_KEYS as GITEE_CONFIG_KEYS } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
-import { ENTERPRISE_CONFIG, extensionZonesPath } from '../../services/forge-desktop/enterprise-config.mjs';
+import { ENTERPRISE_CONFIG, extensionDirectoryOf, extensionZonesPath } from '../../services/forge-desktop/enterprise-config.mjs';
 
-/** An extension's zone key where it sits in the `build` section: `skills-manager` gives `extensionZones.skills-manager`. */
-export { extensionZonesPath };
+/** An extension's zone key where it sits in the `build` section: `forge-plugin-skills-manager` gives `extensionZones.forge-plugin-skills-manager`. */
+export { extensionDirectoryOf, extensionZonesPath };
 
 /**
  * The repository's build configuration: the file of a checkout that states which desktop
@@ -129,20 +129,24 @@ const BUILD_PATHS = releasePathsOf('build');
 export const DESKTOP_EXTENSIONS_PATH = BUILD_PATHS.desktopExtensions;
 
 /**
- * The extensions an employee package can carry besides the enterprise base: each role with the
- * package that implements it, and whether it can be limited to networks.
+ * The extensions an employee package can carry besides the enterprise base: the package that
+ * implements it, the plugin's directory under `packages/` (how the build configuration names it),
+ * the role (the short name of its row in the package's manifest and of its `<role>-plugin/`
+ * directory), and whether it can be limited to networks.
  */
-export const DESKTOP_EXTENSION_REGISTRY = Object.freeze(ENTERPRISE_CONFIG.build.extensions.map((entry) => Object.freeze({ zoneKey: true, ...entry })));
+export const DESKTOP_EXTENSION_REGISTRY = Object.freeze(ENTERPRISE_CONFIG.build.extensions.map((entry) => Object.freeze({
+  zoneKey: true, ...entry, directory: extensionDirectoryOf(entry.package),
+})));
 /**
  * The paths that decide which extensions an employee package carries, each under its name:
  * the list, then a zone path per registered extension that can be limited to networks.
  */
 export const DESKTOP_EXTENSION_CONFIG_PATHS = Object.freeze([DESKTOP_EXTENSIONS_PATH,
-  ...DESKTOP_EXTENSION_REGISTRY.filter(({ zoneKey }) => zoneKey).map(({ role }) => BUILD_PATHS[extensionZonesPath(role)])]);
+  ...DESKTOP_EXTENSION_REGISTRY.filter(({ zoneKey }) => zoneKey).map(({ directory }) => BUILD_PATHS[extensionZonesPath(directory)])]);
 
 /**
- * Problems of the extension registry: an extension is a role with the package that implements it, one
- * that can be limited to networks has a zone key of its own, and no zone key is left without its role.
+ * Problems of the extension registry: an extension is a package with its role, one that can be
+ * limited to networks has a zone key of its own, and no zone key is left without its extension.
  */
 function extensionProblems(group) {
   const keys = Object.keys(group.keys ?? {});
@@ -150,31 +154,35 @@ function extensionProblems(group) {
   if (!Array.isArray(extensions) || extensions.length === 0) return ['build.extensions must list the extensions an employee package can carry besides the enterprise base'];
   const problems = [];
   if (!keys.includes('desktopExtensions')) problems.push('build.keys must declare desktopExtensions');
+  const directories = new Set();
   const roles = new Set();
   const packages = new Set();
   for (const entry of extensions) {
-    if (entry === null || typeof entry !== 'object' || typeof entry.role !== 'string' || !ROLE_NAME.test(entry.role)) {
-      problems.push('build.extensions: a role is lower case with dashes');
+    if (entry === null || typeof entry !== 'object' || typeof entry.package !== 'string' || !entry.package.startsWith('@heluo/forge-')) {
+      problems.push('build.extensions: an extension names the package that implements it, as @heluo/forge-plugin-xiaoyuan');
       continue;
     }
-    if (typeof entry.package !== 'string' || !entry.package.startsWith('@heluo/forge-')) {
-      problems.push(`build.extensions: ${entry.role} must name the package that implements it`);
-    } else if (packages.has(entry.package)) {
-      problems.push(`build.extensions: ${entry.package} implements two roles`);
+    const name = extensionDirectoryOf(entry.package);
+    if (typeof entry.role !== 'string' || !ROLE_NAME.test(entry.role)) {
+      problems.push(`build.extensions: ${name}: a role is lower case with dashes`);
+    } else if (roles.has(entry.role)) {
+      problems.push(`build.extensions: ${name}: the role ${entry.role} is that of another extension`);
     }
-    if (roles.has(entry.role)) problems.push(`build.extensions: ${entry.role} is registered twice`);
     roles.add(entry.role);
+    if (packages.has(entry.package)) problems.push(`build.extensions: ${entry.package} implements two roles`);
+    if (directories.has(name)) problems.push(`build.extensions: ${name} is registered twice`);
+    directories.add(name);
     packages.add(entry.package);
-    if (entry.zoneKey !== undefined && typeof entry.zoneKey !== 'boolean') problems.push(`build.extensions: ${entry.role} has a zoneKey that is not true or false`);
-    const zonePath = extensionZonesPath(entry.role);
+    if (entry.zoneKey !== undefined && typeof entry.zoneKey !== 'boolean') problems.push(`build.extensions: ${name} has a zoneKey that is not true or false`);
+    const zonePath = extensionZonesPath(name);
     if (entry.zoneKey === false) {
-      if (keys.includes(zonePath)) problems.push(`build.${zonePath}: ${entry.role} is not limited to networks and takes no zone key`);
+      if (keys.includes(zonePath)) problems.push(`build.${zonePath}: ${name} is not limited to networks and takes no zone key`);
     } else if (!keys.includes(zonePath)) {
-      problems.push(`build.extensions: ${entry.role} has no ${zonePath}`);
+      problems.push(`build.extensions: ${name} has no ${zonePath}`);
     }
   }
   for (const key of keys.filter((name) => EXTENSION_ZONE_PATH.test(name))) {
-    if (![...roles].some((role) => extensionZonesPath(role) === key)) problems.push(`build.${key}: no registered extension has this role`);
+    if (![...directories].some((name) => extensionZonesPath(name) === key)) problems.push(`build.${key}: no registered extension has this directory`);
   }
   return problems;
 }
@@ -671,47 +679,48 @@ function extensionZonesOf(path, raw) {
 }
 
 /**
- * The extensions the repository's build configuration lists, each with the networks it runs in
- * when its zone key is set, or null when it lists none. They become rows of the employee
- * package's manifest, in the order of the list. A zone key counts only for an extension the list
- * names: one set for another role is an error in the file, not a value to keep. An extension that
- * is not limited to networks has no zone key and always runs in both.
+ * The extensions the repository's build configuration lists: their entries of the registry, each
+ * with the networks it runs in when its zone key is set, or null when it lists none. They become
+ * rows of the employee package's manifest, in the order of the list. The list names an extension by
+ * its directory under `packages/`, as `forge-plugin-xiaoyuan`; its full package name is read as the
+ * same extension. A zone key counts only for an extension the list names: one set for another
+ * extension is an error in the file, not a value to keep. An extension that is not limited to
+ * networks has no zone key and always runs in both.
  *
  * @param {Record<string, string>} record the keys the build configuration sets, each under its path
+ * @returns {Array<{role: string, package: string, directory: string, zoneKey: boolean, networkZones?: string[]}>|null}
  */
 export function desktopExtensionsOf(record = {}) {
   const list = buildConfigKey('desktopExtensions');
-  const enabled = [];
+  const listed = [];
   const raw = record[DESKTOP_EXTENSIONS_PATH];
-  for (const role of typeof raw === 'string' ? splitList(raw) : []) {
-    if (!DESKTOP_EXTENSION_REGISTRY.some((entry) => entry.role === role)) {
-      throw configInvalid(`${list} lists ${role}, which is not a registered desktop extension (registered: ${DESKTOP_EXTENSION_REGISTRY.map(({ role: name }) => name).join(', ')})`);
+  for (const name of typeof raw === 'string' ? splitList(raw) : []) {
+    const entry = DESKTOP_EXTENSION_REGISTRY.find(({ package: packageName, directory }) => packageName === name || directory === name);
+    if (entry === undefined) {
+      throw configInvalid(`${list} lists ${name}, which is not a desktop extension of this repository (plugin directories: ${DESKTOP_EXTENSION_REGISTRY.map(({ directory }) => directory).join(', ')})`);
     }
-    if (enabled.includes(role)) throw configInvalid(`${list} lists ${role} twice`);
-    enabled.push(role);
+    if (listed.includes(entry.directory)) throw configInvalid(`${list} lists ${entry.directory} twice`);
+    listed.push(entry.directory);
   }
   const extensions = [];
-  for (const { role, zoneKey } of DESKTOP_EXTENSION_REGISTRY) {
-    const path = desktopExtensionZonesPath(role);
-    const zones = zoneKey ? record[path] : undefined;
+  for (const entry of DESKTOP_EXTENSION_REGISTRY) {
+    const { directory, zoneKey } = entry;
+    const zones = zoneKey ? record[desktopExtensionZonesPath(directory)] : undefined;
     if (typeof zones !== 'string' || zones.trim() === '') {
-      if (enabled.includes(role)) extensions.push({ role });
+      if (listed.includes(directory)) extensions.push({ ...entry });
       continue;
     }
     // The file is named once: both keys are in it.
-    if (!enabled.includes(role)) throw configInvalid(`${BUILD_CONFIG_PATH}: build.${extensionZonesPath(role)} is set, but build.desktopExtensions does not list ${role}`);
-    extensions.push({ role, networkZones: extensionZonesOf(buildConfigKey(extensionZonesPath(role)), zones) });
+    if (!listed.includes(directory)) throw configInvalid(`${BUILD_CONFIG_PATH}: build.${extensionZonesPath(directory)} is set, but build.desktopExtensions does not list ${directory}`);
+    extensions.push({ ...entry, networkZones: extensionZonesOf(buildConfigKey(extensionZonesPath(directory)), zones) });
   }
   // The list's order is the package's: an extension's zone key does not move it.
-  extensions.sort((left, right) => enabled.indexOf(left.role) - enabled.indexOf(right.role));
-  return enabled.length === 0 ? null : extensions;
+  extensions.sort((left, right) => listed.indexOf(left.directory) - listed.indexOf(right.directory));
+  return listed.length === 0 ? null : extensions;
 }
 
-/** The path of an extension's zone key, as the record names it: `skills-manager` gives `common.build.extensionZones.skills-manager`. */
-export const desktopExtensionZonesPath = (role) => BUILD_PATHS[extensionZonesPath(role)];
-
-/** The package that implements a role of the registry. The role was judged where the list was read. */
-export const registeredExtension = (role) => DESKTOP_EXTENSION_REGISTRY.find((entry) => entry.role === role)?.package;
+/** The path of an extension's zone key, as the record names it: `forge-plugin-skills-manager` gives `common.build.extensionZones.forge-plugin-skills-manager`. */
+export const desktopExtensionZonesPath = (directory) => BUILD_PATHS[extensionZonesPath(directory)];
 
 /** The `build` section of the build configuration as a tree, read the way the document reads a section. */
 const BUILD_SELECTION_TREE = treeOf({
@@ -783,7 +792,7 @@ const EXTENSION_OF_NAMESPACE = new Map(NAMESPACE_ORDER.flatMap((namespace) => {
  * network delivers when the extension runs in that network; a key of no network, as the bot's
  * name, delivers whenever the extension is listed.
  *
- * @param {Array<{role: string, networkZones?: string[]}>|null} extensions what the list names
+ * @param {ReturnType<typeof desktopExtensionsOf>} extensions what the list names
  * @param {string} namespace the namespace the value is declared under
  * @param {string} sectionPath the key's path in its section
  */

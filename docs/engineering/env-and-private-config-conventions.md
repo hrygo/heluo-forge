@@ -55,8 +55,9 @@
 | 密钥 | 用于认证的取值，如客户端密钥、密码、令牌 |
 | 声明 | 登记全部发布配置键的唯一文件 `services/forge-desktop/enterprise-config.mjs`，只写键，不写取值 |
 | 命名空间 | 声明里按归属划分的一组键，如 `iam`、`gitee`、`desktop` |
-| 桌面扩展 | 员工包里除企业底座外的一个随包插件，研发套件与小原在内；登记为登记表里的一个角色 |
-| 登记表 | 声明里 `build.extensions` 一项：每个桌面扩展的角色、实现它的包，以及它能否限定网络 |
+| 桌面扩展 | 员工包里除企业底座外的一个随包插件，研发套件与小原在内；在登记表里占一行，构建配置文件按它在 `packages/` 下的目录名称呼它 |
+| 登记表 | 声明里 `build.extensions` 一项：每个桌面扩展的包名、它在员工包里的短名（`role`），以及它能否限定网络；插件目录名由包名去掉作用域得出 |
+| 插件目录名 | 插件的包名去掉作用域，即它在 `packages/` 下的目录，如 `@heluo/forge-plugin-xiaoyuan` 是 `forge-plugin-xiaoyuan`；构建配置文件用它称呼一个插件 |
 | 构建配置文件 | `deploy/build.json`：仓库里写明哪些桌面扩展随包、各自适用哪个网络的文件，随代码评审；它不是取值入口（§4.4） |
 | 终端资产 | 草稿 Release 上供终端单独下载的插件 tarball，只有企业底座一个 |
 | 员工包 | 统一构建产出的交付包，含插件、安装器和统一配置文件 |
@@ -120,7 +121,7 @@
 | IAM 密钥文件 | `plugin.iam.secrets.clientSecretFile` | 1 | 密钥 | 否 | 与 `plugin.iam.secrets.clientSecret` 相同；只能经本机文件给出，退役见 issue #901 |
 | 桌面更新 | `common.desktop.` 加 `feedUrl`、`channel`、`publicKey`、`allowInsecureHttp` | 4 | 私有配置 | 是 | 统一配置文件的 `config.desktop.update` |
 | 网络区域 | `common.networkZones.dev`、`common.networkZones.office` | 2 | 私有配置 | 是 | 统一配置文件的 `install.networkZones` |
-| 桌面扩展 | `common.build.desktopExtensions`，以及每个可以限定网络的扩展一个 `common.build.extensionZones.<角色>`，现在是 `common.build.extensionZones.xiaoyuan`、`common.build.extensionZones.skills-manager` 与 `common.build.extensionZones.experts`。这四个键不进文档，取值写在 `deploy/build.json` 的 `build` 段里（§4.4） | 4 | 普通配置 | 否 | 员工包清单 `packages` 里的行：角色与可选的 `networkZones`；不进任何配置文件 |
+| 桌面扩展 | `common.build.desktopExtensions`，以及每个可以限定网络的扩展一个 `common.build.extensionZones.<插件目录名>`，现在是 `common.build.extensionZones.forge-plugin-xiaoyuan`、`common.build.extensionZones.forge-plugin-skills-manager` 与 `common.build.extensionZones.forge-plugin-experts`。这四个键不进文档，取值写在 `deploy/build.json` 的 `build` 段里（§4.4） | 4 | 普通配置 | 否 | 员工包清单 `packages` 里的行：角色与可选的 `networkZones`；不进任何配置文件 |
 | Gitee | `plugin.gitee.` 加 `cliPath`、`host`、`timeoutMs`、`authEnv`、`persistentToken` | 5 | 私有配置 | 否 | 历史组合包的 `heluo-gitee` 补丁行；不进员工包 |
 | Nacos | `plugin.nacos.` 加 `serverUrl`、`namespaceId`、`username`、`timeoutMs`、`password` | 5 | 私有配置 4，密钥 1 | 否 | 技能管理器独立包的补丁行或包内文件；不进员工包 |
 | 桌面采集 | `plugin.telemetry.` 下的 `clusterName`、`dev.clusterNodes`、`office.clusterNodes`、`secrets.username`、`secrets.password` | 5 | 私有配置 3，密钥 2 | 是 | `config.telemetry` 与密钥清单，五项一起配置或全部省略 |
@@ -139,7 +140,7 @@
 | `common` | `build` | 没有归属，统一构建自己的输入 | 各键自己的路径 | `common.build.publicLicense`、`common.build.companionNpmRegistry`；扩展列表与区域键不进文档，见 §4.4 |
 | `plugin` | `gitee`、`nacos` | `@heluo/forge-plugin-gitee`、`@heluo/forge-plugin-skills-manager` | 文档不携带 | 写入即拒绝，并说明原因 |
 
-小原是桌面扩展的一个角色。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `xiaoyuan` 时，四端载荷都保留该扩展。默认填写两个网络的 9 项配置。限定单个网络时，只填写机器人名称和该网络的 4 项配置。未列出时小原的配置不交付，文档里写了也不报错（§4.4）。文档里的两个网络叫 `dev` 与 `office`，与网络判定入口、扩展的区域键是同一组名称；小原的配置里也叫这个名字，它的段去掉各分组里的 `secrets` 后原样是统一配置文件的 `config.xiaoyuan`（§5.4）。
+小原是桌面扩展的一个角色。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-xiaoyuan`（插件在 `packages/` 下的目录名）时，四端载荷都保留该扩展。默认填写两个网络的 9 项配置。限定单个网络时，只填写机器人名称和该网络的 4 项配置。未列出时小原的配置不交付，文档里写了也不报错（§4.4）。文档里的两个网络叫 `dev` 与 `office`，与网络判定入口、扩展的区域键是同一组名称；小原的配置里也叫这个名字，它的段去掉各分组里的 `secrets` 后原样是统一配置文件的 `config.xiaoyuan`（§5.4）。
 
 桌面采集是企业底座内件，`telemetry` 不加入桌面扩展列表，也不受小原的区域限制。启用采集时必须同时提供两个网络的 ES 地址和安装器的网络判定入口。
 
@@ -147,7 +148,7 @@
 
 密钥只写在所属分组的 `secrets` 里，别处不写：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`，与那个网络的连接信息放在一起；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。`secrets` 只放密钥，不是密钥的键写进去，声明加载即失败；每个分组里 `secrets` 排在最后。引用名不另行声明，由路径得出：去掉 `secrets` 是密钥在密钥清单里的名字（`xiaoyuan.office.pulsarToken`），`<命名空间>_<名字>` 转成小写下划线是凭据引用（`xiaoyuan_office_pulsar_token`）。只有插件自己的配置用一个字段给出引用名时例外，即 IAM 的 `clientSecretRef`，那时声明用 `refField` 指出那个字段。
 
-除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里：研发套件（`engineering`）、小原（`xiaoyuan`）、技能管理器（`skills-manager`）、专家（`experts`）、DOP 工作台（`devops-workbench`）与 EGM（`egm`，双网通用、没有配置键）。`deploy/build.json` 的 `build.desktopExtensions` 是逗号分隔的角色列表，取值只能取自登记表，这个键或整个文件不写时员工包只带企业底座（§4.4）。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。小原、技能管理器与专家可以限定网络，各有一个区域键 `build.extensionZones.<角色>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的角色有意义；小原限定了网络，必填的键也只有那些网络的（§5）。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
+除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里，括号里是插件在 `packages/` 下的目录名：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）与 EGM（`forge-plugin-egm`，双网通用、没有配置键）。`deploy/build.json` 的 `build.desktopExtensions` 是逗号分隔的插件目录名列表，写完整包名也认，取值只能是登记表里的插件，这个键或整个文件不写时员工包只带企业底座（§4.4）。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。小原、技能管理器与专家可以限定网络，各有一个区域键 `build.extensionZones.<插件目录名>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的插件有意义；小原限定了网络，必填的键也只有那些网络的（§5）。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
 Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取自用户的凭据库。员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，Gitee 主机配置在目标 profile 上，所以文档不携带这组键。Nacos 的 5 个键不并入员工构建，继续作为技能管理器独立包的输入；它的账号密码按 [Nacos 技能契约](../contracts/nacos-skills.md)已确认的要求随独立包预置，是本文之前已有的例外，不随本文改动。员工包构建不读这两组键。统一构建的两个输入由构建自己从文档读取：许可与伴随包的 npm 源。伴随包的 npm 源是内网地址，按 §3.1 归入私有配置；它在日志里被遮盖，只在列表列有研发套件时校验与使用，没列时不交付；不写时构建不带可选的伴随包。网络区域的两个键写进员工包统一配置文件的 `install.networkZones`：安装器在安装时探测两个入口并记录所在网络，插件不读取这两个键，机制见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
@@ -178,9 +179,9 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 
 ### 3.2 键名规则
 
-- 一个键只有一个名字：它在发布配置文档里的完整路径，由部分、段名与它在段里的路径三段组成，如 `plugin.iam.clientId`、`common.build.extensionZones.experts`。后一个不进文档：它在仓库构建配置文件里写成 `build.extensionZones.experts`，报错时写作 `deploy/build.json: build.extensionZones.experts`（§4.4）。声明以它在段里的路径登记它，部分与段名由所属命名空间的 `under` 与 `section` 给出。没有环境变量名，也没有第二种写法。
+- 一个键只有一个名字：它在发布配置文档里的完整路径，由部分、段名与它在段里的路径三段组成，如 `plugin.iam.clientId`、`common.build.extensionZones.forge-plugin-experts`。后一个不进文档：它在仓库构建配置文件里写成 `build.extensionZones.forge-plugin-experts`，报错时写作 `deploy/build.json: build.extensionZones.forge-plugin-experts`（§4.4）。声明以它在段里的路径登记它，部分与段名由所属命名空间的 `under` 与 `section` 给出。没有环境变量名，也没有第二种写法。
 - 键在段里的路径就是取值所填字段的路径，字段名保持插件配置里的写法，如 `callbackPort`、`managedModels.baseURL`。取值落在别处时，声明用 `field` 写明落点，现在只有两个网络判定入口，落在统一配置文件的 `install.networkZones` 下。
-- 路径的每一段是字母或数字开头的名字，可以带连字符，如角色 `skills-manager`；点号只用来分层。
+- 路径的每一段是字母或数字开头的名字，可以带连字符，如插件目录名 `forge-plugin-skills-manager`；点号只用来分层。
 - 一个键只对应一个标量取值，不使用 JSON 或其他结构化取值。发布配置文档分两部分、每个命名空间一段，段里可以分组，如小原的两个网络、IAM 的 `managedModels`；分组只是位置，不把几个键并成一个值，每个键仍是一个字符串。
 - 取值随网络变化的键，路径是 `<网络>.<字段>`，分组来自插件自己的配置：插件按网络分组时用 `dev` 与 `office`，与网络判定入口、扩展的区域键是同一组名称。扩展没有限定网络时，两个网络的取值都随包交付，由插件运行时按安装器判定的网络选用。文档里没有表示当前网络的键，也不为单个网络出包：扩展的区域键决定它在哪些网络装、交付哪些网络的取值。
 - 文档里的位置由声明给出：部分是键所属命名空间的 `under`，段名可由命名空间的 `section` 改写；密钥的路径含一层 `secrets`（§4.1）。文档、本地演练的 `路径=取值` 文件（§5.3）、读取方、报错、步骤摘要与骨架都用这一个路径点名。
@@ -217,7 +218,7 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 | `section` | 命名空间 | 否 | 这个命名空间在发布配置文档里的段名，缺省同命名空间名。小写，词间用连字符，可以取角色的名字 |
 | `description` | 命名空间 | 否 | 这个命名空间的段是什么，一句话；JSON Schema 把它写在段上。写了就不是空白 |
 | `keys` | 命名空间 | 是 | 该命名空间的键 |
-| `extensions` | 命名空间，只有 `build` 有 | 是 | 桌面扩展的登记表：除企业底座外每个可随员工包交付的插件。每项写 `role`（角色，小写加连字符）、`package`（实现它的包名）与 `zoneKey`（能否限定网络）。`zoneKey` 为真的角色对应 `keys` 里的一个区域键 `extensionZones.<角色>`，在声明里的路径是 `common.build.extensionZones.<角色>`，取值写在仓库构建配置文件的 `build.extensionZones.<角色>`（§4.4）；为假的角色不得有区域键 |
+| `extensions` | 命名空间，只有 `build` 有 | 是 | 桌面扩展的登记表：除企业底座外每个可随员工包交付的插件。每项写 `package`（实现它的包名）、`role`（它在员工包里的短名，小写加连字符，清单的行与 `<role>-plugin/` 目录用）与 `zoneKey`（能否限定网络）；构建配置文件按包名去掉作用域得到的目录名称呼它。`zoneKey` 为真的扩展对应 `keys` 里的一个区域键 `extensionZones.<插件目录名>`，在声明里的路径是 `common.build.extensionZones.<插件目录名>`，取值写在仓库构建配置文件的 `build.extensionZones.<插件目录名>`（§4.4）；为假的扩展不得有区域键 |
 | `sensitivity` | 键 | 是 | `public` 为普通配置，`private` 为私有配置，`secret` 为密钥 |
 | `kind` | 键 | 是 | `url`、`host`、`path`、`integer`、`boolean`、`enum`、`list`、`mapping`、`text` 之一 |
 | `field` | 键 | 否 | 取值的落点，只在它不是键自己的路径时写：相对所属命名空间的配置字段路径，支持点号。不写时取值落在它路径所指的字段上。密钥不占字段，构建自身的输入由构建读取，都没有这一项 |
@@ -239,7 +240,8 @@ const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'devops-workbench', package: '@heluo/forge-plugin-devops-workbench', zoneKey: false }),
 ]);
 
-const extensionZonesPath = (role) => `extensionZones.${role}`;
+const extensionDirectoryOf = (packageName) => packageName.replace(/^@[^/]+\//u, '');
+const extensionZonesPath = (directory) => `extensionZones.${directory}`;
 
 export const ENTERPRISE_CONFIG = Object.freeze({
   // 网络区域入口不属于任何插件，段在 common 之下，叫 networkZones，不叫命名空间的名字 network。
@@ -265,12 +267,12 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       // 哪些扩展随包由仓库的构建配置文件给出：文档不携带这个键，所以 ci 为假，并写 reason（§4.4）。
       desktopExtensions: {
         sensitivity: 'public', kind: 'list', required: false, ci: false, reason: EXTENSIONS_FROM_REPOSITORY,
-        description: `随员工包交付的扩展，逗号分隔的角色列表，写在 deploy/build.json 的 build.desktopExtensions；可填的角色以 report 末尾的登记表为准：${EXTENSION_ROLES}；不写时员工包只带企业底座。列了 engineering 时研发套件随包；列了 xiaoyuan 时它在发布配置文档里的键必须齐全，几个键看 extensionZones.xiaoyuan：不写即两个网络、九个键都要，限了网络则只有那些网络的键要。列表没列的扩展，它在文档里的键不交付`,
+        description: `随员工包交付的扩展，逗号分隔，写在 deploy/build.json 的 build.desktopExtensions，每项是一个插件在 packages/ 下的目录名，写完整包名也认：${EXTENSION_DIRECTORIES}；不写时员工包只带企业底座。列了 forge-engineering-bundle 时研发套件随包；列了 forge-plugin-xiaoyuan 时它在发布配置文档里的键必须齐全，几个键看 extensionZones.forge-plugin-xiaoyuan：不写即两个网络、九个键都要，限了网络则只有那些网络的键要。列表没列的扩展，它在文档里的键不交付`,
       },
-      // 每个 zoneKey 为真的角色一个区域键，键是 extensionZones.<角色>，写在 deploy/build.json 的 build.extensionZones.<角色>。
-      [extensionZonesPath('skills-manager')]: {
+      // 每个 zoneKey 为真的插件一个区域键，键是 extensionZones.<插件目录名>，写在 deploy/build.json 的 build.extensionZones.<插件目录名>。
+      [extensionZonesPath('forge-plugin-skills-manager')]: {
         sensitivity: 'public', kind: 'list', required: false, ci: false, reason: EXTENSIONS_FROM_REPOSITORY,
-        description: 'skills-manager 只适用的网络：dev、office 或两者，逗号分隔，不填即双网通用；只在 build.desktopExtensions 列有 skills-manager 时有效',
+        description: 'forge-plugin-skills-manager 只适用的网络：dev、office 或两者，逗号分隔，不填即双网通用；只在 build.desktopExtensions 列有 forge-plugin-skills-manager 时有效',
       },
     },
   },
@@ -287,7 +289,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 // 小原办公网的令牌属于办公网，放在那个网络的 secrets 下；引用名由路径推出，是 xiaoyuan_office_pulsar_token。
 'office.secrets.pulsarToken': {
   sensitivity: 'secret', kind: 'text', required: false, validate: nonEmptySecret,
-  description: '小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 xiaoyuan 时必填',
+  description: '小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-xiaoyuan 时必填',
 },
 ```
 
@@ -297,7 +299,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 - 键是它所在命名空间里的路径，一个键只属于一个命名空间。
 - 声明加载时自检，不通过即失败：键是点号分隔的路径，环境变量的写法不算；类别与类型合法；不进文档的键写明原因；密钥在所属分组的 `secrets` 之下，不占字段，不写引用名，并有校验函数；不是密钥的键不写在 `secrets` 之下，写了 `field` 时它与键的路径不同；每个键有 `description`。IAM 与 Gitee 的键，或它的 `field`，还须是所属插件 `Config` 接受的字段；小原的键须是它的企业命名空间接受的字段，由员工构建导入它的校验器核对。写入其他文件的键，用例证明取值到达该落点。
 - 路径自检，不通过即失败：两个密钥去掉 `secrets` 后路径不相同，否则凭据引用相撞；一个路径不同时是取值和分组；段名不重复，符合 §3.2 的写法；每个命名空间写明它的部分，且只有 `common` 与 `plugin` 两种。
-- 登记表自检：角色是小写加连字符；每个角色有实现它的包，包名以 `@heluo/forge-` 开头，一个包只实现一个角色；`zoneKey` 为真的角色在 `build` 的键里有自己的区域键，为假的没有，没有对应角色的区域键也不留。
+- 登记表自检：每个扩展有实现它的包，包名以 `@heluo/forge-` 开头，一个包只实现一个扩展，插件目录名不重复；角色是小写加连字符，不与别的扩展相同；`zoneKey` 为真的扩展在 `build` 的键里有自己的区域键，为假的没有，没有对应扩展的区域键也不留。
 - 文档里取值为空白的键按未设置处理，密钥也一样：可选密钥不写即未配置，不随包交付，空白取值不触发校验（与 §3.3 一致）。`required` 为真的键缺失即构建失败；取值给了而校验不过，构建同样失败。
 - 仍按旧形态交付的键带 `legacy` 标记，登记在所属命名空间下：现在只有 Nacos 的 5 个键。它们不经字段自检，在清单报告中单列，不再增加。
 - 同一组的键共用一个不进文档的原因，在声明文件里写成一处常量。
@@ -335,14 +337,14 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 ```json
 {
   "build": {
-    "desktopExtensions": "engineering, xiaoyuan, skills-manager, experts, devops-workbench, egm",
-    "extensionZones": { "xiaoyuan": "office", "experts": "dev" }
+    "desktopExtensions": "forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm",
+    "extensionZones": { "forge-plugin-xiaoyuan": "office", "forge-plugin-experts": "dev" }
   }
 }
 ```
 
-- 一个 JSON 对象，只有 `build` 一段。段里是 `desktopExtensions`，以及可以限定网络的每个角色一个 `extensionZones.<角色>`；取值都是字符串，写法与这两个键原先在文档里时相同。别的部分或别的键报 `CONFIG_UNKNOWN_KEY`；不是合法 JSON、不是对象、取值不是字符串，报 `CONFIG_INVALID`。报错点名文件与键在段里的位置，如 `deploy/build.json: build.desktopExtensions`，不回显取值。
-- 角色与区域的规则与文档携带它们时相同：角色取自登记表，至多一次；区域键只对列表里有的角色有意义，取值是 `dev`、`office` 或两者。
+- 一个 JSON 对象，只有 `build` 一段。段里是 `desktopExtensions`，以及可以限定网络的每个插件一个 `extensionZones.<插件目录名>`；取值都是字符串。列表与区域键用插件在 `packages/` 下的目录名称呼一个插件，如 `forge-plugin-xiaoyuan`，写完整包名 `@heluo/forge-plugin-xiaoyuan` 也认；登记表里的角色短名（如 `xiaoyuan`）不认，报错列出可以写的目录名。别的部分或别的键报 `CONFIG_UNKNOWN_KEY`；不是合法 JSON、不是对象、取值不是字符串，报 `CONFIG_INVALID`。报错点名文件与键在段里的位置，如 `deploy/build.json: build.desktopExtensions`，不回显取值。
+- 插件与区域的规则与文档携带它们时相同：插件取自登记表，至多一次；区域键只对列表里有的插件有意义，取值是 `dev`、`office` 或两者。
 - 统一构建从被构建的源码根目录读它，也就是打 tag 的那个提交里的那一份。`validate` 与 `stage` 读所在检出的那一份，本地演练可以 `--build-config <file>` 指定另一份。工作流不带这个参数：`check:repo` 对带它的暂存或构建步骤报错（§7 的 R2）。源码根目录没有这个文件时员工包只带企业底座。
 - 构建把文件的键与文档的取值并成一份键记录，再按列表裁剪。列表没列的扩展，它在文档里的键连同令牌都不交付，不报错；限了网络的扩展只取那些网络的键；研发套件没被列时，文档里的 `common.build.companionNpmRegistry` 不校验也不使用。裁掉的键由步骤摘要按路径列出，文档里登记了却没随包的扩展因此看得见。列出的扩展照旧判定：列了小原，它的键必须齐全（§5.4）。
 - 管理员首次用新构建出包前，从文档里删掉 `common.build.desktopExtensions` 与 `common.build.extensionZones`，其余不动。不删，暂存步骤以 `CONFIG_INVALID` 停下并指向本文件。
@@ -508,7 +510,7 @@ R4 与 R7 是静态检查，运行时动态拼接的名字检不出。R1 与 R2 
 5. 在包的 README 中写明字段用途，示例使用占位取值。
 6. 运行 `pnpm check`。
 
-新增一个随员工包交付的扩展时：先完成模块设计并经设计索引登记，再在登记表里加一项，写角色、实现它的包与能否限定网络；可以限定网络的在 `build` 的键里加上它的区域键（§4.1）。扩展由员工包作业构建，进员工包的 `<role>-plugin/`，不单独发布。是否随包由仓库的构建配置文件决定：在 `deploy/build.json` 的 `build.desktopExtensions` 里列出它的角色，随代码评审、对打 tag 的那个提交生效，改它不动 Secret；插件自己的键写在文档里以它命名的段里（§4.4）。
+新增一个随员工包交付的扩展时：先完成模块设计并经设计索引登记，再在登记表里加一项，写角色、实现它的包与能否限定网络；可以限定网络的在 `build` 的键里加上它的区域键（§4.1）。扩展由员工包作业构建，进员工包的 `<role>-plugin/`，不单独发布。是否随包由仓库的构建配置文件决定：在 `deploy/build.json` 的 `build.desktopExtensions` 里列出它的插件目录名，随代码评审、对打 tag 的那个提交生效，改它不动 Secret；插件自己的键写在文档里以它命名的段里（§4.4）。
 
 需要管理员录入时，把 `report` 里对应的行、`template` 的骨架与重新生成的 JSON Schema 交给管理员：路径、类别、是否必填与说明。管理员在自己的文档副本里所属部分之下、它的段里加上这个键，`validate` 核对后重新保存 Secret。保存后读不回，录入前先确认文档副本还在。
 
@@ -533,7 +535,7 @@ R4 与 R7 是静态检查，运行时动态拼接的名字检不出。R1 与 R2 
 - 列表列出的每个扩展由员工包作业构建一次，写进员工包清单的行；四个桌面目标照包原样暂存，不构建，也不做自己的判断。
 - 列表列出小原而它的键不全（不写区域键要九个，限了网络只要那些网络的五个），构建在第一次构建之前停止，点名文件与缺的键。没列的扩展在文档里有键、或小原被限了网络而文档里另有别的网络的键时，构建照常通过，包里没有这些键与令牌，步骤摘要按路径列出它们。
 - 文档或本机文件里写扩展列表或区域键即被拒绝：文档报 `CONFIG_INVALID`，本机文件报 `CONFIG_UNKNOWN_KEY`，都把它们指向 `deploy/build.json`。
-- `deploy/build.json` 不是合法 JSON、不是只有 `build` 一段的对象、含别的键、角色不在登记表、给不能限定网络的角色写了区域键，或区域键的取值不是 `dev`、`office` 的组合时，暂存与构建停止，点名文件与能定位到的键在 `build` 段里的位置；被构建的源码里没有这个文件时员工包只带企业底座。
+- `deploy/build.json` 不是合法 JSON、不是只有 `build` 一段的对象、含别的键、名字不是登记表里的插件目录名、给不能限定网络的插件写了区域键，或区域键的取值不是 `dev`、`office` 的组合时，暂存与构建停止，点名文件与能定位到的键在 `build` 段里的位置；被构建的源码里没有这个文件时员工包只带企业底座。
 - 草稿上出现扩展的 tarball 时导出与核对都拒绝；导出只发布企业底座。
 - `heluo-forge credential set` 被拒绝，退出码是用法的 64，凭据库不被创建；安装器写入交付密钥的命令行由真实的 CLI 接受，密钥落在安装器指定的凭据库。
 - 任一密钥的取值，其字节不出现在同一次构建的任何补丁与 tarball 中。

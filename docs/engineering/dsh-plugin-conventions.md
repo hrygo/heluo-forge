@@ -55,7 +55,7 @@
 - 单文件内部边界用固定锚点（`// §N`）表达，段与段之间单向依赖：纯函数与常量 ← IO 边界 ← 状态所有权 ← 视图与出口。
 - **不得为"文件更短"引入打包步骤**：新增构建期产物就要有"生成物与源一致"的校验，否则等于用构建复杂度换取评审便利。
 - 每个独立 Forge 扩展的 Host、Client 与 Skill 行放进声明 `forgeEnterpriseBase` 和 `forgeEnterpriseBase@<精确底座版本>` 的 `cordis:group`。npm peer、bundle 选择、运行时服务与每次动作授权不是同一判据；包已安装却未选择或服务不可用时，不导入下游行。套件和单装共用同一能力组 ID，不复制底座内件、共享策略行或绕过组门重新插入子行。
-- 随员工包交付的扩展先登记再出包。除企业底座外，每个随包交付的扩展都在统一声明 `services/forge-desktop/enterprise-config.mjs` 的扩展登记表里占一个角色，记下实现它的包与能否限定网络；是否随包由仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 决定，随代码评审。没有登记的包不进员工包，也不单独挂到草稿 Release；不为它另开开关、命令行参数或作业。新增角色的步骤见[桌面扩展统一通道实施方案 §6](../plans/2026-12-13-desktop-extensions-single-lane.md#6-新增一个扩展时改哪里)。
+- 随员工包交付的扩展先登记再出包。除企业底座外，每个随包交付的扩展都在统一声明 `services/forge-desktop/enterprise-config.mjs` 的扩展登记表里占一个角色，记下实现它的包与能否限定网络；是否随包由仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 决定，列表按插件在 `packages/` 下的目录名写，随代码评审。没有登记的包不进员工包，也不单独挂到草稿 Release；不为它另开开关、命令行参数或作业。新增角色的步骤见[桌面扩展统一通道实施方案 §6](../plans/2026-12-13-desktop-extensions-single-lane.md#6-新增一个扩展时改哪里)。
 
 反例：为拆分把 `client.js` 改成多文件并加 esbuild，随后每次改动都要先想"源还是产物"。
 

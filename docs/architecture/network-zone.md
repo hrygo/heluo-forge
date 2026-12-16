@@ -174,20 +174,20 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 
 | 构建配置文件里的键 | 取值 | 含义 |
 |---|---|---|
-| `build.desktopExtensions` | 逗号分隔的角色列表，取值只能取自声明里的登记表（`build.extensions`），每个角色至多一次 | 列出的扩展随员工包交付，次序就是包里的次序；不写时员工包只带企业底座 |
-| `build.extensionZones.<角色>` | `dev`、`office`，或两者以逗号分隔，各至多一次 | 该扩展只适用的网络，不写或留空即双网通用。只对列表里有的角色有效：列表里没有这个角色时写了即构建失败 |
+| `build.desktopExtensions` | 逗号分隔的插件目录名列表（`packages/` 下的目录，写完整包名也认），取值只能是声明里登记表（`build.extensions`）的插件，每个至多一次 | 列出的扩展随员工包交付，次序就是包里的次序；不写时员工包只带企业底座 |
+| `build.extensionZones.<插件目录名>` | `dev`、`office`，或两者以逗号分隔，各至多一次 | 该扩展只适用的网络，不写或留空即双网通用。只对列表里有的插件有效：列表里没有这个插件时写了即构建失败 |
 
-角色与实现它的包在登记表里，不是取值。除企业底座外，随员工包交付的插件都是桌面扩展，现在登记了研发套件 `engineering`、小原 `xiaoyuan`、技能管理器 `skills-manager`（`@heluo/forge-plugin-skills-manager`）、专家 `experts`（`@heluo/forge-plugin-experts`）、DOP 工作台 `devops-workbench`（`@heluo/forge-plugin-devops-workbench`）与 EGM `egm`（`@heluo/forge-plugin-egm`）。研发套件、DOP 工作台与 EGM 在两个网络都运行，没有区域键。小原、技能管理器与专家有区域键：`deploy/build.json` 不写它们的区域键，它们在两个网络都装；写了，由 §4.3 在安装期裁剪，小原不例外。小原的取值在文档的 `plugin.xiaoyuan` 段里按网络名 `dev` 与 `office` 分组，与判定规则、区域键用同一组网络名；不限定区域时两组各写一套，插件按区域选用，限定了区域就只有那些网络的随包交付，见[规范 §3.2](../engineering/env-and-private-config-conventions.md#32-键名规则)。
+角色与实现它的包在登记表里，不是取值。除企业底座外，随员工包交付的插件都是桌面扩展，现在登记了研发套件、小原、技能管理器、专家、DOP 工作台与 EGM，构建配置文件按插件在 `packages/` 下的目录名称呼它们：`forge-engineering-bundle`、`forge-plugin-xiaoyuan`、`forge-plugin-skills-manager`、`forge-plugin-experts`、`forge-plugin-devops-workbench` 与 `forge-plugin-egm`。研发套件、DOP 工作台与 EGM 在两个网络都运行，没有区域键。小原、技能管理器与专家有区域键：`deploy/build.json` 不写它们的区域键，它们在两个网络都装；写了，由 §4.3 在安装期裁剪，小原不例外。小原的取值在文档的 `plugin.xiaoyuan` 段里按网络名 `dev` 与 `office` 分组，与判定规则、区域键用同一组网络名；不限定区域时两组各写一套，插件按区域选用，限定了区域就只有那些网络的随包交付，见[规范 §3.2](../engineering/env-and-private-config-conventions.md#32-键名规则)。
 
-仓库构建配置文件 `deploy/build.json` 的一项。`office-tools` 与 `dev-tools` 是为说明适用区域而假设的扩展，这里假定它们已经登记：
+仓库构建配置文件 `deploy/build.json` 的一项。`forge-plugin-office-tools` 与 `forge-plugin-dev-tools` 是为说明适用区域而假设的插件，这里假定它们已经登记：
 
 ```json
 {
   "build": {
-    "desktopExtensions": "skills-manager, office-tools, dev-tools",
+    "desktopExtensions": "forge-plugin-skills-manager, forge-plugin-office-tools, forge-plugin-dev-tools",
     "extensionZones": {
-      "office-tools": "office",
-      "dev-tools": "dev"
+      "forge-plugin-office-tools": "office",
+      "forge-plugin-dev-tools": "dev"
     }
   }
 }

@@ -1,9 +1,9 @@
 {
   "build": {
-    "desktopExtensions": "engineering, xiaoyuan, skills-manager, experts, devops-workbench, egm",
+    "desktopExtensions": "forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm",
     "extensionZones": {
-      "xiaoyuan": "office",
-      "experts": "dev"
+      "forge-plugin-xiaoyuan": "office",
+      "forge-plugin-experts": "dev"
     }
   }
 }

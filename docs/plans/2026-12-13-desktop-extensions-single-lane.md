@@ -24,7 +24,7 @@
 
 > 口径变化（2026-12-15，#993）：小原改为可限区的角色，生产包把它限定在办公网；DOP 工作台登记为 `devops-workbench`，两个网络都装。§3 与 §5.1 里「小原不限区、两个网络都装」与四个角色的登记表是当时的记录；现行规则见规范 §3.2、§4 与 §5，做法与验收见 §12 与 §13。
 
-> 口径变化（2026-12-16，[#1042](https://github.com/hrygo/heluo-forge/issues/1042)）：随包列表与区域键改由仓库的构建配置文件 `deploy/build.json` 给出，不再并入发布配置文档；文档与本机文件里写这两个键即被拒绝并指向该文件；列表没列的扩展，它在文档里的键不交付、不报错。本文「管理员在发布配置文档里写出要随包的扩展」「没列却写了键即拒绝」与 §12 的切换步骤是当时的记录；现行规则见[规范 §4.4](../engineering/env-and-private-config-conventions.md#44-仓库的构建配置文件)，决策见 [ADR-41](../architecture/platform-architecture.md#14-架构决策记录)。
+> 口径变化（2026-12-16，[#1042](https://github.com/hrygo/heluo-forge/issues/1042)）：随包列表与区域键改由仓库的构建配置文件 `deploy/build.json` 给出，不再并入发布配置文档，并按插件在 `packages/` 下的目录名写（角色短名不认）；文档与本机文件里写这两个键即被拒绝并指向该文件；列表没列的扩展，它在文档里的键不交付、不报错。本文「管理员在发布配置文档里写出要随包的扩展」「没列却写了键即拒绝」与 §12 的切换步骤是当时的记录；现行规则见[规范 §4.4](../engineering/env-and-private-config-conventions.md#44-仓库的构建配置文件)，决策见 [ADR-41](../architecture/platform-architecture.md#14-架构决策记录)。
 
 > 编号变化（2026-12-15）：本文的文档编号由 CORP-DSH-PLAN-045 改为 CORP-DSH-PLAN-047，发布配置单一 Secret 实施方案同时由 CORP-DSH-PLAN-044 改为 CORP-DSH-PLAN-046。起因与做法见 [PLAN-046 §20](2026-12-13-release-config-single-secret.md#20-第二次更新基线与计划改号)。
 

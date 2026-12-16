@@ -100,7 +100,7 @@
 ### 5.1 桌面扩展登记
 
 - `services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS` 登记 `{ role: 'egm', package: '@heluo/forge-plugin-egm', zoneKey: false }`；双网通用，不新增配置键、密钥或内网调用。
-- 仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `egm`，员工包对该角色构建一次并随四个桌面目标交付。构建脚本与安装器只共用现有员工包/桌面通道。
+- 仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-egm`（插件在 `packages/` 下的目录名），员工包把它构建一次并随四个桌面目标交付。构建脚本与安装器只共用现有员工包/桌面通道。
 
 ### 5.2 仓库 lock 与下载准入
 
@@ -186,7 +186,7 @@ flowchart TD
 | 锁定 DSH 隔离 Host | 干净首启 9 入口、显式调用策略、相对资源、用户同名覆盖、停用/重启用零残留、旧 profile 升级、无快照 fail-closed | `DSH_HOST_PROBE_REQUIRED=1 node --test tests/forge-egm-host.test.mjs` |
 | 全仓门禁 | 文档、仓库边界、依赖闭包、敏感扫描、全部单测 | `pnpm check` |
 
-实机与真实发布未验：`deploy/build.json` 的 `build.desktopExtensions` 列出 `egm` 时的真实 `v*` tag 构建/回执；`mac-arm64`、`win-x64`、`linux-x64`、`linux-arm64` 四端真机首启与跨版本升级验收。
+实机与真实发布未验：`deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-egm` 时的真实 `v*` tag 构建/回执；`mac-arm64`、`win-x64`、`linux-x64`、`linux-arm64` 四端真机首启与跨版本升级验收。
 
 ## 10. 未决事项与最迟处理门禁
 

@@ -70,15 +70,15 @@ CI      出包：地址写进员工包的配置文件，令牌加密放进密钥
 
 没有登记的包不进员工包。代码上的完整步骤见[实施方案 §6](../../../docs/plans/2026-12-13-desktop-extensions-single-lane.md#6-新增一个扩展时改哪里)；该方案把随包列表写在发布配置文档里，现已改到仓库的 `deploy/build.json`，以本文为准。
 
-1. 在 [enterprise-config.mjs](../../../services/forge-desktop/enterprise-config.mjs) 的 `DESKTOP_EXTENSIONS` 加一行 `{ role, package, zoneKey }`。
-   - `zoneKey: false`：不按网络限区，没有区域这一项，列出来就在两个网络都装。开发者把它列进 `deploy/build.json` 的 `build.desktopExtensions`。
-   - `zoneKey: true`：可以限定只在某些网络装，声明自动多出一个区域键，取值写在 `deploy/build.json` 的 `build.extensionZones.<角色>`。不写区域就是两个网络都装；要限定就写 `dev`、`office` 或两者。
+1. 在 [enterprise-config.mjs](../../../services/forge-desktop/enterprise-config.mjs) 的 `DESKTOP_EXTENSIONS` 加一行 `{ role, package, zoneKey }`。`package` 是插件的包名，列表按它在 `packages/` 下的目录名称呼它；`role` 是它在员工包里的短名，清单的行与 `<role>-plugin/` 目录用，写配置的人用不到。
+   - `zoneKey: false`：不按网络限区，没有区域这一项，列出来就在两个网络都装。
+   - `zoneKey: true`：可以限定只在某些网络装，声明自动多出一个区域键，键是 `build.extensionZones.<插件目录名>`。不写区域就是两个网络都装；要限定就写 `dev`、`office` 或两者。
 2. 同步两处测试：[出包用例](../../../tests/build-employee-package.test.mjs)的第一条用例断言整张登记表；[测试夹具](../../../tests/support/employee-package-fixture.mjs)的 `copyExtensionSources` 里加上包目录名。
 3. 能用 [buildBundle](../../../scripts/build-enterprise-bundle.mjs) 按包名出包的插件不用改出包脚本。确有特殊处理时在扩展循环里加分支，并在 PR 里说明为什么不能靠扩展点。
 4. 带只在某个平台可用的原生库时，在 [stage-desktop-payload.mjs](../../../scripts/stage-desktop-payload.mjs)写明哪些桌面载荷保留它。
 5. 构建配置文件里写了区域时，文档里必须同时有两个网络判定入口（见「怎么放」），否则出包以 `DESKTOP_CONFIG_INVALID` 拒绝。
 
-随包列表在 `deploy/build.json`，是仓库里的文件：把角色写进 `build.desktopExtensions`，它才随包。这个改动随同一个 PR 评审，不进 Secret，也不用等管理员操作。
+随包列表在 `deploy/build.json`，是仓库里的文件：把插件的目录名（`packages/` 下，如 `forge-plugin-notice`，写完整包名也认）写进 `build.desktopExtensions`，它才随包。这个改动随同一个 PR 评审，不进 Secret，也不用等管理员操作。
 
 不要为它另开仓库变量、命令行参数或构建作业，仓库检查会拒绝。终端资产自动只有企业底座，草稿清理与终检按登记表认包，这两处不用管。
 
@@ -107,7 +107,7 @@ notice: {
   keys: {
     apiBaseUrl: {
       sensitivity: 'private', kind: 'url', required: false,
-      description: '公告服务的根地址，如 https://notice.corp.example；deploy/build.json 的 build.desktopExtensions 列有 notice 时必填',
+      description: '公告服务的根地址，如 https://notice.corp.example；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-notice 时必填',
     },
   },
 },
@@ -129,19 +129,19 @@ notice: {
 ### 管理员：填值并保存
 
 1. `node scripts/env-contract.mjs template > <仓库外的文件>` 得到分两部分的骨架，在 `plugin` 部分这个插件的段里对照 `report` 填写，文件权限设为 `0600`。整份文档长什么样，看入库的 JSON Schema [release-config.schema.json](../../../docs/contracts/release-config.schema.json)：用 `node scripts/env-contract.mjs schema` 把它写到文档旁边，在文档第一行写 `"$schema": "./release-config.schema.json"`，编辑器即补全键名并标出写错的键。
-2. 必填的键填齐。随不随包、在哪些网络装不在文档里：那是仓库 `deploy/build.json` 的 `build.desktopExtensions` 与 `build.extensionZones.<角色>`，由开发者随代码改；文档里写这两处会被拒绝，并指向该文件。
+2. 必填的键填齐。随不随包、在哪些网络装不在文档里：那是仓库 `deploy/build.json` 的 `build.desktopExtensions` 与 `build.extensionZones.<插件目录名>`，由开发者随代码改；文档里写这两处会被拒绝，并指向该文件。
 3. `node scripts/env-contract.mjs validate <文件>` 输出 `none refused`。它读所在检出的 `deploy/build.json`，用的就是出包的规则，下表的情况在这一步就会报出来，报的是文档里的路径；要按另一份随包范围演练，加 `--build-config <文件>`。
 4. `gh secret set HELUO_RELEASE_CONFIG --env release-bundle -R <仓库> < <文件>`，并把文档副本留在仓库之外。步骤的正文见[配置规范 §5.1](../../../docs/engineering/env-and-private-config-conventions.md#51-github-环境)。
 
-限定网络靠两处配合。`deploy/build.json` 的 `build.extensionZones.<角色>` 说明这个插件只在哪些网络装。文档里的网络判定入口 `common.networkZones.dev` 与 `common.networkZones.office` 是开发网、办公网各一个内网入口，安装器各探测一次，按应答的一方判定终端在哪个网络。写了区域，文档里就必须两个入口都填。
+限定网络靠两处配合。`deploy/build.json` 的 `build.extensionZones.<插件目录名>` 说明这个插件只在哪些网络装。文档里的网络判定入口 `common.networkZones.dev` 与 `common.networkZones.office` 是开发网、办公网各一个内网入口，安装器各探测一次，按应答的一方判定终端在哪个网络。写了区域，文档里就必须两个入口都填。
 
 | 写成 | 结果 |
 |---|---|
 | `deploy/build.json` 没有列出这个插件 | 不随包；文档里它的键不交付、不报错，步骤摘要列出这些键 |
 | 列了，必填的键没填 | `CONFIG_INVALID`，点名 `deploy/build.json: build.desktopExtensions` 与缺的路径 |
-| `deploy/build.json` 的角色不在登记表里，或区域不是 `dev`、`office` 的组合 | `CONFIG_INVALID`，点名文件与键 |
+| `deploy/build.json` 里的名字不是登记表里的插件目录名（`role` 短名也不认），或区域不是 `dev`、`office` 的组合 | `CONFIG_INVALID`，点名文件与键 |
 | 写了区域，文档里却没有两个网络判定入口 | `DESKTOP_CONFIG_INVALID`，点名区域 |
-| 文档里写了 `common.build.desktopExtensions` 或 `common.build.extensionZones.<角色>` | `CONFIG_INVALID`，指向 `deploy/build.json` |
+| 文档里写了 `common.build.desktopExtensions` 或 `common.build.extensionZones.<插件目录名>` | `CONFIG_INVALID`，指向 `deploy/build.json` |
 | 文档里写了声明里没有的部分、段或路径，或仍按旧的写法（平铺的键名，或把段直接放在顶层） | `CONFIG_UNKNOWN_KEY`，点名写错的部分、段或路径 |
 | 把令牌写在 `secrets` 之外，如直接写在网络的分组里 | `CONFIG_UNKNOWN_KEY`，点名写错的路径 |
 
@@ -211,4 +211,4 @@ const token = (await ctx.credentials.resolve('notice_api_token'))?.value;
 - 出包用例断言的是整张登记表，加了一行没同步用例，用例就失败。
 - 测试夹具里没加包目录名，出包用例找不到源码。
 - 密钥还按「留空、让管理员在各终端预置」来设计。现在密钥只能随包交付，包里没有的引用在终端上无处补写。
-- 登记了却没把角色写进 `deploy/build.json`，插件不随包；或者让管理员在文档里写 `common.build.desktopExtensions`，暂存步骤会拒绝并指向该文件。
+- 登记了却没把插件目录名写进 `deploy/build.json`，插件不随包；或者让管理员在文档里写 `common.build.desktopExtensions`，暂存步骤会拒绝并指向该文件。

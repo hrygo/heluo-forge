@@ -125,12 +125,12 @@ import {
   desktopPresentationOf,
   desktopUpdateOf,
   extensionDelivers,
+  extensionDirectoryOf,
   extensionZonesPath,
   IAM_RELEASE_KEYS,
   NETWORKS,
   networkZonesOf,
   RELEASE_CONFIG_SECRET,
-  registeredExtension,
   releaseConfigFromJsonText,
   releaseSectionOf,
   scopedToExtensions,
@@ -142,6 +142,8 @@ export const EMPLOYEE_PACKAGE_SCHEMA = 'heluo-employee-package/1';
 export const EMPLOYEE_MANIFEST_FILE = 'employee-manifest.json';
 export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise-bundle';
 export const ENGINEERING_ENTRY = '@heluo/forge-engineering-bundle';
+const XIAOYUAN_ENTRY = '@heluo/forge-plugin-xiaoyuan';
+const EGM_ENTRY = '@heluo/forge-plugin-egm';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
 const COMMIT = /^[0-9a-f]{40}$/u;
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
@@ -342,7 +344,7 @@ export function xiaoyuanConfigOf(record = {}, { listed = false, networks = NETWO
   const needed = ({ sectionPath }) => sectionPath === 'botName' || runs.includes(sectionPath.split('.')[0]);
   const missing = XIAOYUAN_KEYS.filter((entry) => needed(entry) && !given(entry)).map(({ path }) => path);
   if (missing.length > 0) {
-    fail('CONFIG_INVALID', `${buildConfigKey('desktopExtensions')} lists xiaoyuan, so its ${KEY_COUNTS[1 + 4 * runs.length]} keys are required; not set: ${missing.join(', ')}`);
+    fail('CONFIG_INVALID', `${buildConfigKey('desktopExtensions')} lists ${extensionDirectoryOf(XIAOYUAN_ENTRY)}, so its ${KEY_COUNTS[1 + 4 * runs.length]} keys are required; not set: ${missing.join(', ')}`);
   }
   // Only the keys of the networks the extension runs in reach the namespace: a key of another
   // network set in the document stays out, with the connection and the token it describes.
@@ -429,7 +431,7 @@ function recordOfEntries(entries) {
  *   document?: Record<string, string>, buildConfig?: Record<string, string>, secrets?: Array<object>}} [source] `secrets` are the delivered
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
  * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null,
- *   networkZones: object|null, desktopExtensions: Array<{role: string, networkZones?: string[]}>|null,
+ *   networkZones: object|null, desktopExtensions: Array<{role: string, package: string, directory: string, networkZones?: string[]}>|null,
  *   xiaoyuan: object|null, telemetry: object|undefined, tokens: object[], secrets: Array<object>|null|undefined,
  *   undelivered: string[], document: Record<string, string>|undefined,
  *   inputs: {license?: string, withEngineering: boolean, companionsNpmRegistry?: string}}}
@@ -476,11 +478,12 @@ function judgeConfiguration({ config, configPath, env, document, buildConfig, se
   const desktopPresentation = desktopPresentationOf(record);
   const networkZones = networkZonesOf(record);
   const desktopExtensions = desktopExtensionsOf(record);
-  const lists = (role) => desktopExtensions?.some(({ role: listed }) => listed === role) ?? false;
+  // An extension is told by its package here; the build configuration names it by its directory.
+  const lists = (packageName) => desktopExtensions?.some(({ package: listed }) => listed === packageName) ?? false;
   // The networks a listed extension runs in: those its manifest row states, both when it states none.
-  const networksOf = (role) => desktopExtensions?.find(({ role: listed }) => listed === role)?.networkZones ?? NETWORKS;
+  const networksOf = (packageName) => desktopExtensions?.find(({ package: listed }) => listed === packageName)?.networkZones ?? NETWORKS;
   const shipped = shippedSecrets(secrets, record);
-  const xiaoyuan = xiaoyuanConfigOf(record, { listed: lists('xiaoyuan'), networks: networksOf('xiaoyuan'), secrets: shipped });
+  const xiaoyuan = xiaoyuanConfigOf(record, { listed: lists(XIAOYUAN_ENTRY), networks: networksOf(XIAOYUAN_ENTRY), secrets: shipped });
 
   const telemetryKeys = DECLARED_RELEASE_KEYS.filter(entry => entry.namespace === 'telemetry');
   const telemetry = releaseSectionOf(record, 'telemetry');
@@ -497,9 +500,9 @@ function judgeConfiguration({ config, configPath, env, document, buildConfig, se
   // 配置里没有判定入口时区域永远定不下来，在这里拒绝。
   const zoned = desktopExtensions?.find(({ networkZones: zones }) => zones !== undefined);
   if (zoned !== undefined && networkZones === null) {
-    fail('DESKTOP_CONFIG_INVALID', `${buildConfigKey(extensionZonesPath(zoned.role))} limits ${zoned.role} to networks, but the configuration gives no network zone entries`);
+    fail('DESKTOP_CONFIG_INVALID', `${buildConfigKey(extensionZonesPath(zoned.directory))} limits ${zoned.directory} to networks, but the configuration gives no network zone entries`);
   }
-  const inputs = buildInputsOfDocument(document, lists('engineering'));
+  const inputs = buildInputsOfDocument(document, lists(ENGINEERING_ENTRY));
   return {
     config: pluginConfig, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens,
     secrets: shipped, undelivered: [...leftOut, ...inputs.undelivered], document, inputs: inputs.inputs,
@@ -589,8 +592,9 @@ function collectEgmUpstreamEntries(snapshotDir) {
 
 /**
  * Build one extension of the registry into `<role>-plugin/` and return its row of the employee
- * manifest. `role` names the package through the registry. The engineering suite is not built
- * here: its companions and its paired base version are the suite's own.
+ * manifest. The extension comes as its registry entry, with the networks the build configuration
+ * limits it to. The engineering suite is not built here: its companions and its paired base
+ * version are the suite's own.
  */
 function buildDesktopExtension({
   root, content, staging, version, role, packageName, networkZones,
@@ -601,7 +605,7 @@ function buildDesktopExtension({
   const file = join(directory, basename(built.tarball));
   mkdirSync(directory);
   let upstream;
-  if (role === 'xiaoyuan') {
+  if (packageName === XIAOYUAN_ENTRY) {
     const entries = readBundleEntries(built.tarball, { withContent: true });
     // The row only says the plugin is on. Every value comes from the package's unified
     // configuration file and its secrets manifest (CORP-DSH-ARCH-009 §7.2, §7.3).
@@ -613,7 +617,7 @@ function buildDesktopExtension({
         : entry.content,
     }));
     writeFileSync(file, writeBundleTarball(files), { mode: 0o600 });
-  } else if (role === 'egm') {
+  } else if (packageName === EGM_ENTRY) {
     const snapshotDir = join(staging, 'egm-upstream');
     const stageEgm = egmUpstreamImpl ?? defaultEgmUpstream;
     const lockPath = join(root, EGM_UPSTREAM_LOCK_PATH);
@@ -1000,10 +1004,10 @@ export function buildEmployeePackage(input) {
     // Every extension the list names is built here, once, and becomes a row of the manifest in
     // the order of the list. Whatever a terminal receives comes out of this package: a desktop
     // job stages what the package carries and builds nothing.
-    for (const { role, networkZones } of desktopExtensions ?? []) {
+    for (const { role, package: packageName, networkZones } of desktopExtensions ?? []) {
       // Engineering stays configuration-neutral, but its manifest and Loader gate must
       // identify the exact private base shipped in this employee package.
-      if (role === 'engineering') {
+      if (packageName === ENGINEERING_ENTRY) {
         const engineering = buildPublic({ ...publicInput, entry: ENGINEERING_ENTRY,
           pairedEnterpriseVersion: delivery.privateVersion, output: join(staging, 'engineering') });
         const engineeringRelease = readReleaseManifest(engineering.manifest);
@@ -1040,7 +1044,7 @@ export function buildEmployeePackage(input) {
         staging,
         version: delivery.privateVersion,
         role,
-        packageName: registeredExtension(role),
+        packageName,
         networkZones,
         egmUpstreamImpl: input.egmUpstreamImpl,
       }));

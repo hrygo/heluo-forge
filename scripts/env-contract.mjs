@@ -80,7 +80,7 @@ export function contract() {
       under, name, namespace, owner,
       leaves: leaves.map(({ path, ci, reason }) => ({ path, ci, ...(reason === undefined ? {} : { reason }) })),
     })),
-    desktopExtensions: DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName, zoneKey }) => ({ role, package: packageName, zoneKey })),
+    desktopExtensions: DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName, directory, zoneKey }) => ({ role, package: packageName, directory, zoneKey })),
   };
 }
 
@@ -178,7 +178,7 @@ export function schema({ sections = RELEASE_DOCUMENT_SECTIONS } = {}) {
       'GitHub `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG` 的取值，这里只有名称与说明，没有取值。',
       '分 `common` 与 `plugin` 两部分，一个命名空间一段，每个键一个字符串，写在 `required` 里的键必填；可选键不写即未配置，空白字符串与未写相同。',
       `由 \`node scripts/env-contract.mjs schema\` 从声明 \`services/forge-desktop/enterprise-config.mjs\` 生成，不手改：改声明，再运行 \`node scripts/env-contract.mjs schema > ${SCHEMA_PATH}\`。`,
-      '要填写的骨架由 `node scripts/env-contract.mjs template` 给出。这里只有形状与说明：取值是否被接受由 `node scripts/env-contract.mjs validate <文件>` 按出包自己的规则判定，取决于别的键的规则也只在那里，如仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `xiaoyuan` 时小原的键必须齐全，几个键看它的 `extensionZones.xiaoyuan`。哪些扩展随包写在那个文件里，不在这份文档里。',
+      '要填写的骨架由 `node scripts/env-contract.mjs template` 给出。这里只有形状与说明：取值是否被接受由 `node scripts/env-contract.mjs validate <文件>` 按出包自己的规则判定，取决于别的键的规则也只在那里，如仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-xiaoyuan` 时小原的键必须齐全，几个键看它的 `extensionZones.forge-plugin-xiaoyuan`。哪些扩展随包写在那个文件里，不在这份文档里。',
       '密钥只写在所属分组的 `secrets` 里，排在各分组的最后：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。',
     ].join('\n\n'),
     type: 'object',
@@ -207,7 +207,7 @@ function report() {
     'A plugin\'s section is its configuration as the plugin itself names it: the package carries it as it is written, without the secrets, which travel in the secrets manifest.',
     'A secret sits in the secrets group of the block it belongs to, a network\'s token in that network, and nowhere else: the package delivers it under the reference that follows from its place, as dev.secrets.pulsarToken under xiaoyuan_dev_pulsar_token.',
     'A value that differs by network is written under its network, dev or office: the package carries both, and the plugin uses the one for the network the installer found.',
-    `Which extensions the package carries is not a key of the document: it is the repository's build configuration, ${BUILD_CONFIG_PATH}, stated by its build.desktopExtensions and build.extensionZones.<role> and judged with the same rules when a document is judged. The values an extension needs stay in the document.`,
+    `Which extensions the package carries is not a key of the document: it is the repository's build configuration, ${BUILD_CONFIG_PATH}, written by its plugin directory under packages/, as forge-plugin-xiaoyuan, or by its full package name. The zone keys are build.extensionZones.<plugin directory>. A document is judged against that list with the same rules. The values an extension needs stay in the document.`,
     `The shape of the document with every description is ${SCHEMA_PATH}, printed by: node scripts/env-contract.mjs schema`,
     'Write "$schema" at the top of the document, pointing at a copy of that file, and an editor completes the key names and marks what is out of shape.',
     `declared keys: ${DECLARED_RELEASE_KEYS.length}   legacy keys: ${Object.keys(LEGACY_RELEASE_KEYS).length}   keys the document may carry: ${RELEASE_DOCUMENT_KEYS.length}`,
@@ -232,9 +232,9 @@ function report() {
       }
     }
   }
-  lines.push('', `desktop extension registry — the roles build.desktopExtensions of ${BUILD_CONFIG_PATH} may list. Everything the package carries besides the enterprise base is one of these; the employee package builds it and no desktop job builds it again. A key of an extension the list leaves out is left out of the package, not refused.`);
-  for (const { role, package: packageName, zoneKey } of DESKTOP_EXTENSION_REGISTRY) {
-    lines.push(`  ${role.padEnd(16)} ${packageName.padEnd(40)} ${zoneKey ? `zones: build.${extensionZonesPath(role)}` : 'runs in both networks'}`);
+  lines.push('', `desktop extension registry — the plugins build.desktopExtensions of ${BUILD_CONFIG_PATH} may list, by their directory under packages/. Everything the package carries besides the enterprise base is one of these; the employee package builds it and no desktop job builds it again. A key of an extension the list leaves out is left out of the package, not refused.`);
+  for (const { package: packageName, directory, zoneKey } of DESKTOP_EXTENSION_REGISTRY) {
+    lines.push(`  ${directory.padEnd(28)} ${packageName.padEnd(40)} ${zoneKey ? `zones: build.${extensionZonesPath(directory)}` : 'runs in both networks'}`);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -245,7 +245,7 @@ function report() {
  * It is judged against the extension list of the build configuration, as the build judges it.
  *
  * @returns {{values: Record<string, string>, extensions: string[], undelivered: string[]}} the keys set,
- *   the extensions the package carries, each with its networks, and the paths the list leaves out
+ *   the extensions the package carries, each by its plugin directory with its networks, and the paths the list leaves out
  */
 async function judge(text, { buildConfig } = {}) {
   const values = releaseConfigFromJsonText(text);
@@ -254,7 +254,7 @@ async function judge(text, { buildConfig } = {}) {
   const { desktopExtensions, undelivered } = judgeReleaseConfiguration({ document: values, buildConfig });
   return {
     values,
-    extensions: (desktopExtensions ?? []).map(({ role, networkZones }) => `${role}${networkZones === undefined ? '' : ` (${networkZones.join(', ')})`}`),
+    extensions: (desktopExtensions ?? []).map(({ directory, networkZones }) => `${directory}${networkZones === undefined ? '' : ` (${networkZones.join(', ')})`}`),
     undelivered,
   };
 }

@@ -67,7 +67,7 @@
 
 只允许上述三个键，未知字段、重复包名、非法包名或版本都按声明错误失败。声明校验在 `scripts/lib/companion-manifest.mjs` 的 `readCompanionDeclarations(manifest, where)`，是纯函数、不碰文件系统；安装器是单文件自包含脚本，内置同源校验（`scripts/init-enterprise-plugin.mjs` 的 `companionDeclarationsOf`），两处必须同步修改。
 
-**交付目录结构**。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `engineering` 时，员工包作业构建研发套件，套件目录除 `bundle-manifest.json` 与套件 tgz 外携带伴随清单与扁平命名的伴随 tgz。套件只随员工包交付，不作为独立的插件资产发布：
+**交付目录结构**。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-engineering-bundle`（插件在 `packages/` 下的目录名）时，员工包作业构建研发套件，套件目录除 `bundle-manifest.json` 与套件 tgz 外携带伴随清单与扁平命名的伴随 tgz。套件只随员工包交付，不作为独立的插件资产发布：
 
 ```
 engineering-plugin/
@@ -79,7 +79,7 @@ engineering-plugin/
 
 伴随 tgz 文件名固定为 `<basename>-<version>.tgz`（作用域包取 `basename`，如 `@a/b@1.0.0` → `b-1.0.0.tgz`）。`companions.json` 是 `formatVersion: 1` 的清单，每个伴随包记录 `name`、`version`、`required` 与 `tarball: { name, sha256, bytes }`，键序固定并以换行结尾；未知 `formatVersion` 在读取侧 fail-closed。
 
-来源二选一，只在扩展列表列出 `engineering` 时有效且互斥：
+来源二选一，只在扩展列表列出 `forge-engineering-bundle`（插件在 `packages/` 下的目录名）时有效且互斥：
 
 - `--companions-from <dir>`：目录里已有 `<basename>-<version>.tgz`；
 - `--companions-npm-registry <url>`：构建机执行 `npm pack <name>@<version> --registry <url> --pack-destination <tmp>`。

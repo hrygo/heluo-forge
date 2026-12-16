@@ -55,7 +55,7 @@ const PULSAR_SECRETS = Object.freeze([
 function builtPackage(t, { extensions = [] } = {}) {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-contract-out-');
-  const xiaoyuan = extensions.includes('xiaoyuan');
+  const xiaoyuan = extensions.includes('forge-plugin-xiaoyuan');
   if (xiaoyuan) copyExtensionSources(root);
   return buildEmployeePackage({
     repoRoot: root,
@@ -114,8 +114,8 @@ test('the shell names the package\'s secrets manifest, its directory and its sch
 });
 
 test('the shell accepts the finished employee package and matches its first-run marker', (t) => {
-  // With and without the engineering suite: a role of the extension list, like any other.
-  for (const extensions of [[], ['engineering']]) {
+  // With and without the engineering suite: one plugin directory of the list, like any other.
+  for (const extensions of [[], ['forge-engineering-bundle']]) {
     const built = builtPackage(t, { extensions });
     const inspected = inspectEmployeePackage(built.output);
     assert.equal(inspected.ok, true, inspected.problems?.join('\n'));
@@ -463,7 +463,7 @@ test('the provisioning command the shell hands the plugin CLI is that CLI itself
 });
 
 test('a secret of another extension reaches the plugin CLI by its reference, after the IAM client secret, through the same executor', async (t) => {
-  const built = builtPackage(t, { extensions: ['xiaoyuan'] });
+  const built = builtPackage(t, { extensions: ['forge-plugin-xiaoyuan'] });
   const inspected = inspectEmployeePackage(built.output);
   assert.equal(inspected.ok, true, inspected.problems?.join('\n'));
   assert.deepEqual(inspected.secretFiles, [
@@ -526,7 +526,7 @@ test('a secret of another extension reaches the plugin CLI by its reference, aft
 
 test('the shell refuses a secrets directory that is not what its manifest says', (t) => {
   const problemOf = (mutate) => {
-    const built = builtPackage(t, { extensions: ['xiaoyuan'] });
+    const built = builtPackage(t, { extensions: ['forge-plugin-xiaoyuan'] });
     mutate(built.output);
     const inspected = inspectEmployeePackage(built.output);
     assert.equal(inspected.ok, false, 'the package was accepted');
@@ -539,12 +539,12 @@ test('the shell refuses a secrets directory that is not what its manifest says',
   // The manifest itself altered.
   assert.match(problemOf((output) => writeFileSync(join(output, SHELL_SECRETS_DIRECTORY, SHELL_DELIVERY_FILE), '{}\n')), /secrets\/secrets-delivery\.json does not match its digest/u);
   // The manifest not covered by the digest list.
-  const uncovered = builtPackage(t, { extensions: ['xiaoyuan'] });
+  const uncovered = builtPackage(t, { extensions: ['forge-plugin-xiaoyuan'] });
   const sums = join(uncovered.output, 'SHA256SUMS');
   writeFileSync(sums, `${readFileSync(sums, 'utf8').trimEnd().split('\n').filter((line) => !line.endsWith(`  ${SHELL_SECRETS_DIRECTORY}/${SHELL_DELIVERY_FILE}`)).join('\n')}\n`);
   assert.match(inspectEmployeePackage(uncovered.output).problems.join('\n'), /secrets\/secrets-delivery\.json is not covered by SHA256SUMS/u);
   // A secret file named by the manifest but missing from the digest list.
-  const unlisted = builtPackage(t, { extensions: ['xiaoyuan'] });
+  const unlisted = builtPackage(t, { extensions: ['forge-plugin-xiaoyuan'] });
   const unlistedSums = join(unlisted.output, 'SHA256SUMS');
   writeFileSync(unlistedSums, `${readFileSync(unlistedSums, 'utf8').trimEnd().split('\n').filter((line) => !line.endsWith(`  ${SHELL_SECRETS_DIRECTORY}/xiaoyuan-dev-pulsar-token.txt`)).join('\n')}\n`);
   assert.match(inspectEmployeePackage(unlisted.output).problems.join('\n'), /secrets\/xiaoyuan-dev-pulsar-token\.txt is not covered by SHA256SUMS/u);

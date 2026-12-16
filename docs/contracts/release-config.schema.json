@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Heluo Forge 发布配置文档",
-  "description": "GitHub `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG` 的取值，这里只有名称与说明，没有取值。\n\n分 `common` 与 `plugin` 两部分，一个命名空间一段，每个键一个字符串，写在 `required` 里的键必填；可选键不写即未配置，空白字符串与未写相同。\n\n由 `node scripts/env-contract.mjs schema` 从声明 `services/forge-desktop/enterprise-config.mjs` 生成，不手改：改声明，再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json`。\n\n要填写的骨架由 `node scripts/env-contract.mjs template` 给出。这里只有形状与说明：取值是否被接受由 `node scripts/env-contract.mjs validate <文件>` 按出包自己的规则判定，取决于别的键的规则也只在那里，如仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `xiaoyuan` 时小原的键必须齐全，几个键看它的 `extensionZones.xiaoyuan`。哪些扩展随包写在那个文件里，不在这份文档里。\n\n密钥只写在所属分组的 `secrets` 里，排在各分组的最后：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。",
+  "description": "GitHub `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG` 的取值，这里只有名称与说明，没有取值。\n\n分 `common` 与 `plugin` 两部分，一个命名空间一段，每个键一个字符串，写在 `required` 里的键必填；可选键不写即未配置，空白字符串与未写相同。\n\n由 `node scripts/env-contract.mjs schema` 从声明 `services/forge-desktop/enterprise-config.mjs` 生成，不手改：改声明，再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json`。\n\n要填写的骨架由 `node scripts/env-contract.mjs template` 给出。这里只有形状与说明：取值是否被接受由 `node scripts/env-contract.mjs validate <文件>` 按出包自己的规则判定，取决于别的键的规则也只在那里，如仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-xiaoyuan` 时小原的键必须齐全，几个键看它的 `extensionZones.forge-plugin-xiaoyuan`。哪些扩展随包写在那个文件里，不在这份文档里。\n\n密钥只写在所属分组的 `secrets` 里，排在各分组的最后：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。",
   "type": "object",
   "properties": {
     "$schema": {
@@ -113,7 +113,7 @@
         },
         "companionNpmRegistry": {
           "type": "string",
-          "description": "研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包。只在 deploy/build.json 的 build.desktopExtensions 列有 engineering 时使用，没列时不交付"
+          "description": "研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包。只在 deploy/build.json 的 build.desktopExtensions 列有 forge-engineering-bundle 时使用，没列时不交付"
         }
       },
       "required": [
@@ -286,7 +286,7 @@
               "properties": {
                 "pulsarToken": {
                   "type": "string",
-                  "description": "小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 xiaoyuan、且 extensionZones.xiaoyuan 含 dev 或不写时必填；列表没列小原、或把它限在办公网时，这个键不交付"
+                  "description": "小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-xiaoyuan、且 extensionZones.forge-plugin-xiaoyuan 含 dev 或不写时必填；列表没列小原、或把它限在办公网时，这个键不交付"
                 }
               },
               "additionalProperties": false
@@ -315,7 +315,7 @@
               "properties": {
                 "pulsarToken": {
                   "type": "string",
-                  "description": "小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 xiaoyuan、且 extensionZones.xiaoyuan 含 office 或不写时必填；列表没列小原、或把它限在开发测试网时，这个键不交付"
+                  "description": "小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-xiaoyuan、且 extensionZones.forge-plugin-xiaoyuan 含 office 或不写时必填；列表没列小原、或把它限在开发测试网时，这个键不交付"
                 }
               },
               "additionalProperties": false
@@ -325,7 +325,7 @@
         },
         "botName": {
           "type": "string",
-          "description": "此实例机器人的显示名，最长 256 个字符；deploy/build.json 的 build.desktopExtensions 列有 xiaoyuan 时必填，没列时不交付"
+          "description": "此实例机器人的显示名，最长 256 个字符；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-xiaoyuan 时必填，没列时不交付"
         }
       },
       "additionalProperties": false

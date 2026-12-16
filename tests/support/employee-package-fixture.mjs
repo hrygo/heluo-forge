@@ -89,9 +89,9 @@ export const XIAOYUAN = Object.freeze({
   'plugin.xiaoyuan.botName': '企业助手',
 });
 export const XIAOYUAN_TOKENS = Object.freeze(['plugin.xiaoyuan.dev.secrets.pulsarToken', 'plugin.xiaoyuan.office.secrets.pulsarToken']);
-/** A configuration that lists Xiaoyuan and gives the seven keys that are not tokens. */
+/** A configuration that lists Xiaoyuan, by its plugin directory, and gives the seven keys that are not tokens. */
 export const XIAOYUAN_LISTED = Object.freeze({
-  'common.build.desktopExtensions': 'xiaoyuan',
+  'common.build.desktopExtensions': 'forge-plugin-xiaoyuan',
   ...Object.fromEntries(Object.entries(XIAOYUAN).filter(([key]) => !XIAOYUAN_TOKENS.includes(key))),
 });
 
@@ -103,13 +103,16 @@ export const XIAOYUAN_LISTED = Object.freeze({
 export const selectionOf = (values) => Object.fromEntries(
   DESKTOP_EXTENSION_CONFIG_PATHS.filter((path) => Object.hasOwn(values, path)).map((path) => [path, values[path]]));
 
-/** The same keys as the repository's build configuration is written, a `build` section: a rehearsal's `--build-config <file>`. */
+/**
+ * The same keys as the repository's build configuration is written, a `build` section: a rehearsal's
+ * `--build-config <file>`. A zone key is written under the plugin's directory, as the file is written.
+ */
 export function buildConfigTextOf(values) {
   const selection = selectionOf(values);
-  const zoned = DESKTOP_EXTENSION_REGISTRY.filter(({ role }) => Object.hasOwn(selection, desktopExtensionZonesPath(role)));
+  const zoned = DESKTOP_EXTENSION_REGISTRY.filter(({ directory }) => Object.hasOwn(selection, desktopExtensionZonesPath(directory)));
   return `${JSON.stringify({ build: {
     ...(Object.hasOwn(selection, DESKTOP_EXTENSIONS_PATH) ? { desktopExtensions: selection[DESKTOP_EXTENSIONS_PATH] } : {}),
-    ...(zoned.length === 0 ? {} : { extensionZones: Object.fromEntries(zoned.map(({ role }) => [role, selection[desktopExtensionZonesPath(role)]])) }),
+    ...(zoned.length === 0 ? {} : { extensionZones: Object.fromEntries(zoned.map(({ directory }) => [directory, selection[desktopExtensionZonesPath(directory)]])) }),
   } }, null, 2)}\n`;
 }
 
