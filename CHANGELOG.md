@@ -8,6 +8,18 @@
 
 ## [Unreleased]
 
+## [0.2.10-test.9] - 2026-12-17
+
+本版优化 Windows 升级安装耗时与首启诊断信息，并将随包扩展归档纳入升级回滚保留，修复旧版恢复后成员钉定可能失败的问题。
+
+### Changed
+
+- 优化 Windows 升级安装耗时：旧版安装目录改为顶层目录级改名搬移并在安装完成后分离删除旧文件，进程检测先走进程内插件并在运行时才回退按用户过滤，固定等待改为有界短轮询；安装耗时回执补充进程检测耗时与目录级搬运标记，首启日志补充安装盘类型与杀软产品（#1063）。
+
+### Fixed
+
+- 修复桌面升级回滚缺少旧版随包扩展归档导致的 ENOENT 与恢复未确认：随包扩展安装时归档到持久目录，升级前准备覆盖全部受管 file: 依赖归档，回滚从本地归档恢复旧扩展，旧套件恢复失败时不再执行成员钉定（#1072）。
+
 ## [0.2.10-test.8] - 2026-12-17
 
 本版新增 Windows 安装耗时记录并在首启日志输出安装统计，同时修复带研发 CLI 工具链依赖的旧 profile 离线升级失败问题，并提供更清晰的缺失离线元数据错误提示。
@@ -330,7 +342,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.8...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.9...HEAD
+[0.2.10-test.9]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.8...v0.2.10-test.9
 [0.2.10-test.8]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.7...v0.2.10-test.8
 [0.2.10-test.7]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.6...v0.2.10-test.7
 [0.2.10-test.6]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.5...v0.2.10-test.6
