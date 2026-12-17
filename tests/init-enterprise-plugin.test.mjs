@@ -2478,7 +2478,13 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
       if (args[3] === 'add') {
         const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
         for (const path of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
-          const delivery = deliveries.get(path);
+          let delivery = deliveries.get(path);
+          if (delivery === undefined) {
+            // Staged extension archives keep the original tarball name; map them
+            // back to the fixture delivery registered for the source archive.
+            const matches = [...deliveries.entries()].filter(([source]) => basename(source) === basename(path));
+            if (matches.length === 1) delivery = matches[0][1];
+          }
           assert.ok(delivery, 'installs a known input or the recorded rollback tarball');
           const { manifest: packageManifest, cliEntry } = delivery;
           if (!Object.hasOwn(manifest.dependencies, packageManifest.name)) manifest.dsh.profile.bundles.push(packageManifest.name);
@@ -2533,7 +2539,8 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
           continue;
         }
         // 伴随包也在同一次受管事务里卸载：第三方包是裸名，其余是 @heluo/ 下的一级目录。
-        assert.ok([ENTRY_PACKAGE, ENGINEERING_PACKAGE, COMPANION, '@heluo/forge-plugin-egm'].includes(name));
+        assert.ok([ENTRY_PACKAGE, ENGINEERING_PACKAGE, COMPANION, '@heluo/forge-plugin-egm'].includes(name)
+          || name.startsWith('@heluo/forge-'));
         const scope = name.startsWith('@') ? name.split('/')[0] : null;
         const parent = join(realpathSync(profile.profileDir), 'node_modules', ...(scope === null ? [] : [scope]));
         const path = join(parent, scope === null ? name : name.split('/')[1]);
@@ -4591,6 +4598,93 @@ test('legacy desktop verifies the Windows installer backup when the referenced o
   assert.deepEqual(fx.packageCalls.map((args) => args.slice(4)), [[next.tarballPath, '--offline', '--ignore-scripts']]);
 });
 
+test('issue #1072: legacy packaged extension is archived before App replacement and restored from the local rollback cache', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const live = join(fx.root, 'installed.app', 'Contents', 'Resources', 'enterprise-assets');
+  const oldVersion = '0.2.0-corp.1';
+  const newVersion = '0.2.0-corp.2';
+  const extName = '@heluo/forge-plugin-devops-workbench';
+  const writeExt = (directory, version) => {
+    const manifest = { name: extName, version, peerDependencies: { [ENTRY_PACKAGE]: version } };
+    const path = join(directory, `heluo-forge-plugin-devops-workbench-${version}.tgz`);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path, writeBundleTarball([
+      { path: 'package.json', body: JSON.stringify(manifest) },
+      { path: 'cordis.patch.yml', body: 'plugins: []\n' },
+    ]));
+    fx.deliveries.set(path, { manifest });
+    return { path, manifest };
+  };
+  const old = writeFoundationRelease(live, { version: oldVersion });
+  const oldSuite = writeFoundationSuite(fx, live, oldVersion);
+  const oldExtension = writeExt(join(live, 'devops-workbench-plugin'), oldVersion);
+  fx.dump(suiteFoundationDump(oldVersion));
+  fx.useInstaller((input) => runInit({ ...input, extensions: [oldExtension.path], retireUnmatchedExtensions: true }));
+  const initial = await fx.run(old, '--engineering', oldSuite.dir);
+  assert.equal(initial.code, 0, JSON.stringify(initial.result));
+
+  // 新版安装把扩展归档到持久目录；旧 profile 仍保留指向旧 App 内的 file: 引用。
+  const oldStaged = join(fx.home, '.dsh', 'enterprise-archives', old.metadata.tarball.sha256.slice(0, 12), 'devops-workbench-plugin', basename(oldExtension.path));
+  assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dependencies[extName], `file:${oldStaged}`);
+  rmSync(oldStaged, { force: true });
+  const legacyManifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  legacyManifest.dependencies[extName] = `file:${oldExtension.path}`;
+  writeFileSync(fx.manifestPath, JSON.stringify(legacyManifest));
+
+  const prepared = await fx.prepare();
+  assert.equal(prepared.result.status, 'desktop-rollback-prepared', JSON.stringify(prepared.result));
+  const extensionSha = sha256File(oldExtension.path);
+  const extensionBackup = join(fx.home, '.dsh', 'enterprise-archives', 'desktop-rollback', extensionSha, basename(oldExtension.path));
+  assert.deepEqual(readFileSync(extensionBackup), readFileSync(oldExtension.path));
+  assert.ok(prepared.result.archives.some((entry) => entry.package === extName && entry.sha256 === extensionSha));
+
+  // 覆盖旧 App 后旧 resources/enterprise-assets 不再存在；升级失败必须从本地归档恢复旧扩展。
+  rmSync(live, { recursive: true });
+  const nextLive = join(fx.root, 'new.app', 'Contents', 'Resources', 'enterprise-assets');
+  const next = writeFoundationRelease(nextLive, { version: newVersion });
+  const nextSuite = writeFoundationSuite(fx, nextLive, newVersion);
+  const nextExtension = writeExt(join(nextLive, 'devops-workbench-plugin'), newVersion);
+  fx.dump(suiteFoundationDump(newVersion));
+  fx.useInstaller((input) => runInit({ ...input, extensions: [nextExtension.path], retireUnmatchedExtensions: true }));
+  fx.rejectNext.add(next.tarballPath);
+  const stopped = await fx.run(next, '--engineering', nextSuite.dir, '--maintenance');
+  assert.equal(stopped.result.error?.code, 'INSTALL_FAILED', JSON.stringify(stopped.result));
+  assert.deepEqual(stopped.result.rollback, { status: 'restored' }, JSON.stringify({ progress: stopped.progress, error: stopped.result.error }));
+  const rollbackAdd = fx.packageCalls.filter((args) => args[3] === 'add').at(-1);
+  assert.ok(rollbackAdd.includes(extensionBackup), 'rollback reinstalls the old extension from its local archive');
+  const restored = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(restored.dependencies[extName], `file:${extensionBackup}`);
+  assert.doesNotMatch(restored.dependencies[extName], /installed\.app/u);
+  assert.equal(existsSync(oldExtension.path), false);
+});
+
+test('issue #1072: failed old suite restore skips pinSuiteMembers and keeps the first error', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const live = join(fx.root, 'installed.app', 'Contents', 'Resources', 'enterprise-assets');
+  const old = writeFoundationRelease(live, { version: '0.1.34-corp.1' });
+  const oldSuite = writeFoundationSuite(fx, live, '0.1.34-corp.1');
+  fx.dump(suiteFoundationDump('0.1.34-corp.1'));
+  assert.equal((await fx.run(old, '--engineering', oldSuite.dir)).code, 0);
+  const oldCache = legacyDesktopArchive(fx, old);
+  const oldSuiteCache = legacyDesktopArchive(fx, oldSuite);
+  assert.equal((await fx.prepare()).code, 0);
+  rmSync(live, { recursive: true });
+
+  const next = writeFoundationRelease(join(fx.root, 'new.app'), { version: '0.1.35-corp.1' });
+  const nextSuite = writeFoundationSuite(fx, join(fx.root, 'new.app'), '0.1.35-corp.1');
+  fx.rejectNext.add(next.tarballPath);
+  fx.rejectNext.add(oldCache);
+  fx.packageCalls.length = 0;
+  const outcome = await fx.run(next, '--engineering', nextSuite.dir, '--maintenance');
+  assert.equal(outcome.code, 1);
+  assert.equal(outcome.result.error?.code, 'INSTALL_FAILED');
+  assert.match(outcome.result.error.message, /dsh plugin add 失败/u);
+  assert.doesNotMatch(outcome.result.error.message, /钉定研发套件成员失败|ENOENT/u);
+  assert.equal(fx.packageCalls.some((args) => args[3] === 'install'), false, 'pinSuiteMembers must not run after old restore failed');
+  assert.equal(outcome.progress.some((line) => line.includes('钉定研发套件成员失败') || line.includes('回滚异常')), false);
+  assert.ok(oldSuiteCache.endsWith('.tgz'));
+});
+
 test('desktop maintenance moves a retained Foundation reference when adding Engineering', async (t) => {
   const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
   const old = writeFoundationRelease(join(fx.root, 'old.app'));
@@ -6130,7 +6224,9 @@ test('a packaged extension marked disabled in the employee manifest is installed
   assert.equal(Object.hasOwn(installed.dependencies, name), true, 'the disabled extension is still installed in the profile');
   assert.equal(installed.dsh.profile.bundles.includes(name), false, 'the disabled extension is not selected');
   assert.ok(first.lines.includes(`扩展：随包但未启用 ${name}`));
-  assert.ok(fx.packageCalls.some((args) => args[3] === 'add' && args.includes(ext)), 'the extension archive was installed');
+  const stagedExt = join(fx.home, '.dsh', 'enterprise-archives', release.metadata.tarball.sha256.slice(0, 12), 'experts-plugin', basename(ext));
+  assert.ok(fx.packageCalls.some((args) => args[3] === 'add' && args.includes(stagedExt)), 'the extension archive was installed from the persistent archive');
+  assert.equal(installed.dependencies[name], `file:${stagedExt}`, 'profile dependency does not point at the delivery directory');
   await fx.verify();
 
   // Reinstalling the same delivery does not add or select it again.

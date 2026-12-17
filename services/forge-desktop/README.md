@@ -120,7 +120,7 @@
     --prepare-desktop-rollback --profile heluo-desktop --maintenance --json
   ```
 
-以 `desktop-rollback-prepared` 为通过判据（归档保存在 `$DSH_HOME/enterprise-archives/desktop-rollback/`），通过后再覆盖安装并启动新版。若升级替换失败，可通过宿主恢复旧包并核对归档、配置与回执（Windows 旧 profile 另核对 `.heluo-archives`）；遇 `ROLLBACK_UNAVAILABLE` 按[安装与回退要求](../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)保留现场并恢复受信旧交付。
+以 `desktop-rollback-prepared` 为通过判据（受管底座、研发套件、随包扩展、小原与伴随包的 `file:` 归档保存在 `$DSH_HOME/enterprise-archives/desktop-rollback/`），通过后再覆盖安装并启动新版。回滚从本地归档恢复旧扩展，不再依赖旧 App 安装目录仍存在。若升级替换失败，可通过宿主恢复旧包并核对归档、配置与回执（Windows 旧 profile 另核对 `.heluo-archives`）；旧套件恢复失败时保留首个真实错误，不再执行成员钉定。遇 `ROLLBACK_UNAVAILABLE` 按[安装与回退要求](../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)保留现场并恢复受信旧交付。
 
 ## 运行边界
 
