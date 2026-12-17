@@ -37,6 +37,7 @@ export const RECEIPT_VARIABLE = 'HELUO_NSIS_DIRECT_EXTRACT';
 const PATCHED = Symbol.for('heluo.forge.desktop.nsisDirectExtract');
 const SELF_COPY_LINE = '      !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"';
 const ASSISTED_INCLUDE = '!include "assistedInstaller.nsh"';
+const ALLOW_ONLY_ONE_INCLUDE = '!include "allowOnlyOneInstallerInstance.nsh"';
 const DIRECTORY_CALLBACK = [
   '    Function instFilesPre',
   '      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR',
@@ -169,6 +170,105 @@ export function directExtractMacro() {
   ].join('\n');
 }
 
+/**
+ * The process check the stock templates expand before installing. Checking
+ * with the in-process nsProcess plugin first avoids spawning cmd, tasklist and
+ * find when the application is not running; only a running process falls back
+ * to the existing per-user filter, so instances of other users stay untouched.
+ * Fixed sleeps are replaced by bounded short-interval polling.
+ *
+ * @returns {string} NSIS source, included before allowOnlyOneInstallerInstance.nsh
+ */
+export function processCheckMacro() {
+  return [
+    '; Define customCheckAppRunning before allowOnlyOneInstallerInstance.nsh sees it.',
+    '!include "nsProcess.nsh"',
+    '!include "getProcessInfo.nsh"',
+    'Var pid',
+    '!macro heluoFindAppByUser RESULT',
+    '  !ifdef INSTALL_MODE_PER_ALL_USERS',
+    '    ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" ${RESULT}',
+    '  !else',
+    '    nsExec::Exec `"$SYSDIR\\cmd.exe" /c tasklist /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" /FO csv | "$SYSDIR\\find.exe" "${APP_EXECUTABLE_FILENAME}"`',
+    '    Pop ${RESULT}',
+    '  !endif',
+    '!macroend',
+    '!macro heluoWaitForProcessExit MAX_MS',
+    '  StrCpy $R1 0',
+    '  ${Do}',
+    '    ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0',
+    '    ${If} $R0 != 0',
+    '      ${ExitDo}',
+    '    ${EndIf}',
+    '    ${If} $R1 >= ${MAX_MS}',
+    '      ${ExitDo}',
+    '    ${EndIf}',
+    '    Sleep 50',
+    '    IntOp $R1 $R1 + 50',
+    '  ${Loop}',
+    '!macroend',
+    '!macro customCheckAppRunning',
+    '  ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0',
+    '  ${If} $R0 == 0',
+    '    ${GetProcessInfo} 0 $pid $1 $2 $3 $4',
+    '    ${If} $3 != "${APP_EXECUTABLE_FILENAME}"',
+    '      ${If} ${isUpdated}',
+    '        !insertmacro heluoWaitForProcessExit 300',
+    '      ${EndIf}',
+    '      ${If} $R0 == 0',
+    '        !insertmacro heluoFindAppByUser $R0',
+    '        ${If} $R0 == 0',
+    '          ${If} ${isUpdated}',
+    '            !insertmacro heluoWaitForProcessExit 1000',
+    '          ${Else}',
+    '            MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK heluoStopProcess',
+    '            Quit',
+    '          ${EndIf}',
+    '        ${EndIf}',
+    '      ${EndIf}',
+    '    ${EndIf}',
+    '  ${EndIf}',
+    '  ${If} $R0 == 0',
+    '    heluoStopProcess:',
+    '    DetailPrint `Closing running "${PRODUCT_NAME}"...`',
+    '    !ifdef INSTALL_MODE_PER_ALL_USERS',
+    '      nsExec::Exec `taskkill /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $pid"`',
+    '    !else',
+    '      nsExec::Exec `"$SYSDIR\\cmd.exe" /c taskkill /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $pid" /fi "USERNAME eq %USERNAME%"`',
+    '    !endif',
+    '    !insertmacro heluoWaitForProcessExit 300',
+    '    StrCpy $R1 0',
+    '    ${Do}',
+    '      IntOp $R1 $R1 + 1',
+    '      !insertmacro heluoFindAppByUser $R0',
+    '      ${If} $R0 == 0',
+    '        !insertmacro heluoWaitForProcessExit 1000',
+    '        ${If} $R0 == 0',
+    '          !ifdef INSTALL_MODE_PER_ALL_USERS',
+    '            nsExec::Exec `taskkill /f /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $pid"`',
+    '          !else',
+    '            nsExec::Exec `"$SYSDIR\\cmd.exe" /c taskkill /f /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $pid" /fi "USERNAME eq %USERNAME%"`',
+    '          !endif',
+    '          !insertmacro heluoWaitForProcessExit 2000',
+    '          ${If} $R0 == 0',
+    '            DetailPrint `Waiting for "${PRODUCT_NAME}" to close.`',
+    '          ${EndIf}',
+    '        ${EndIf}',
+    '      ${EndIf}',
+    '      ${If} $R0 != 0',
+    '        ${ExitDo}',
+    '      ${EndIf}',
+    '      ${If} $R1 > 1',
+    '        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY heluoWaitRetry',
+    '        Quit',
+    '        heluoWaitRetry:',
+    '      ${EndIf}',
+    '    ${Loop}',
+    '  ${EndIf}',
+    '!macroend',
+  ].join('\n');
+}
+
 /** Timing and receipt macros for the install section: the installer measures itself, with no external polling. */
 function installTimingMacros() {
   return [
@@ -198,7 +298,9 @@ function installTimingMacros() {
     '!macroend',
     '!macro heluoInstallTimingInit',
     '  !insertmacro heluoTick $heluoInstallStart',
+    '  StrCpy $heluoProcessCheckMs 0',
     '  StrCpy $heluoOldUninstallMs 0',
+    '  StrCpy $heluoOldDirMoved "false"',
     '  StrCpy $heluoExtractMs 0',
     '  StrCpy $heluoInstallFilesMs 0',
     '  StrCpy $heluoExtractAttempts 0',
@@ -220,7 +322,9 @@ function installTimingMacros() {
     '  FileWrite $heluoFile \'  "failedStage": "${STAGE}",$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "drive": "$heluoDrive",$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "totalMs": $heluoTotalMs,$\\r$\\n\'',
+    '  FileWrite $heluoFile \'  "processCheckMs": $heluoProcessCheckMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "oldUninstallMs": $heluoOldUninstallMs,$\\r$\\n\'',
+    '  FileWrite $heluoFile \'  "oldDirMoved": $heluoOldDirMoved,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "extractMs": $heluoExtractMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "installFilesMs": $heluoInstallFilesMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "extractAttempts": $heluoExtractAttempts,$\\r$\\n\'',
@@ -240,7 +344,10 @@ function installTimingSectionStart() {
     'Var /GLOBAL heluoInstallStart',
     'Var /GLOBAL heluoPhaseStart',
     'Var /GLOBAL heluoNow',
+    'Var /GLOBAL heluoProcessCheckMs',
     'Var /GLOBAL heluoOldUninstallMs',
+    'Var /GLOBAL heluoOldDirMoved',
+    'Var /GLOBAL heluoMoveOk',
     'Var /GLOBAL heluoExtractMs',
     'Var /GLOBAL heluoInstallFilesMs',
     'Var /GLOBAL heluoExtractAttempts',
@@ -300,6 +407,73 @@ function carryArchivesMacros() {
   ].join('\n');
 }
 
+/** Move the previous installation aside by renaming its top-level entries, and schedule the old tree's removal off the critical path. */
+function oldDirectoryMacros() {
+  return [
+    '!macro heluoMoveOldInstallAside',
+    '  StrCpy $heluoOldDirMoved "false"',
+    '  ${If} $heluoPreviousInstallDir != ""',
+    '  ${AndIf} ${FileExists} "$heluoPreviousInstallDir\\*.*"',
+    '    ${If} ${FileExists} "$heluoPreviousInstallDir.heluo-old\\*.*"',
+    '      RMDir /r "$heluoPreviousInstallDir.heluo-old"',
+    '    ${EndIf}',
+    '    ${IfNot} ${FileExists} "$heluoPreviousInstallDir.heluo-old\\*.*"',
+    '      ClearErrors',
+    '      CreateDirectory "$heluoPreviousInstallDir.heluo-old"',
+    '      ${IfNot} ${Errors}',
+    '        FindFirst $R8 $R9 "$heluoPreviousInstallDir\\*.*"',
+    '        StrCpy $heluoMoveOk "true"',
+    '        ${Do}',
+    '          ${If} ${Errors}',
+    '            ${ExitDo}',
+    '          ${EndIf}',
+    '          ${If} $R9 != "."',
+    '          ${AndIf} $R9 != ".."',
+    '          ${AndIf} $R9 != "${UNINSTALL_FILENAME}"',
+    '          ${AndIf} $R9 != "${APP_EXECUTABLE_FILENAME}"',
+    '            ClearErrors',
+    '            Rename "$heluoPreviousInstallDir\\$R9" "$heluoPreviousInstallDir.heluo-old\\$R9"',
+    '            ${If} ${Errors}',
+    '              StrCpy $heluoMoveOk "false"',
+    '              ${ExitDo}',
+    '            ${EndIf}',
+    '          ${EndIf}',
+    '          FindNext $R8 $R9',
+    '        ${Loop}',
+    '        FindClose $R8',
+    '        ${If} $heluoMoveOk == "true"',
+    '          StrCpy $heluoOldDirMoved "true"',
+    '        ${Else}',
+    '          FindFirst $R8 $R9 "$heluoPreviousInstallDir.heluo-old\\*.*"',
+    '          ${Do}',
+    '            ${If} ${Errors}',
+    '              ${ExitDo}',
+    '            ${EndIf}',
+    '            ${If} $R9 != "."',
+    '            ${AndIf} $R9 != ".."',
+    '              ClearErrors',
+    '              Rename "$heluoPreviousInstallDir.heluo-old\\$R9" "$heluoPreviousInstallDir\\$R9"',
+    '            ${EndIf}',
+    '            FindNext $R8 $R9',
+    '          ${Loop}',
+    '          FindClose $R8',
+    '        ${EndIf}',
+    '      ${EndIf}',
+    '    ${EndIf}',
+    '  ${EndIf}',
+    '  ClearErrors',
+    '!macroend',
+    '!macro heluoScheduleOldInstallCleanup',
+    '  ${If} $heluoPreviousInstallDir != ""',
+    '  ${AndIf} ${FileExists} "$heluoPreviousInstallDir.heluo-old\\*.*"',
+    '    ClearErrors',
+    '    ExecShell "open" "$SYSDIR\\cmd.exe" \'/c rmdir /s /q "$heluoPreviousInstallDir.heluo-old"\' SW_HIDE',
+    '    ClearErrors',
+    '  ${EndIf}',
+    '!macroend',
+  ].join('\n');
+}
+
 /**
  * The stock `include/installer.nsh` without copying the 200+ MB setup
  * executable into `$LOCALAPPDATA` (no update feed is shipped).
@@ -315,7 +489,7 @@ export function adaptInstallerHelpers(helpers) {
     '      ; Skipped: this installer ships no update feed, so do not copy itself into $LOCALAPPDATA.',
     'include/installer.nsh',
   );
-  return `${withoutSelfCopy}\n${carryArchivesMacros()}\n${installTimingMacros()}\n`;
+  return `${withoutSelfCopy}\n${carryArchivesMacros()}\n${oldDirectoryMacros()}\n${installTimingMacros()}\n`;
 }
 
 /**
@@ -331,7 +505,11 @@ export function adaptInstallSection(section, { helpersInclude } = {}) {
   const include = '!include installer.nsh\n';
   const targetInclude = helpersInclude === undefined ? include : `!include "${helpersInclude}"\n`;
   const withExtraction = replaceOnce(section, include, `${targetInclude}${directExtractMacro()}\n${installTimingSectionStart()}\n`, 'installSection.nsh');
-  const sameScope = replaceOnce(withExtraction, SECONDARY_SCOPE_UNINSTALL,
+  const withProcessCheckTiming = replaceOnce(withExtraction,
+    '  ${ifNot} ${UAC_IsInnerInstance}\n    !insertmacro CHECK_APP_RUNNING\n  ${endif}',
+    '  ${ifNot} ${UAC_IsInnerInstance}\n    !insertmacro heluoTick $heluoPhaseStart\n    !insertmacro CHECK_APP_RUNNING\n    !insertmacro heluoLap $heluoProcessCheckMs\n  ${endif}',
+    'installSection.nsh');
+  const sameScope = replaceOnce(withProcessCheckTiming, SECONDARY_SCOPE_UNINSTALL,
     '; Leave installations in another scope in place.', 'installSection.nsh');
   const recoveryKey = '${INSTALL_REGISTRY_KEY}.heluo-archives';
   const originalAssets = '$heluoPreviousInstallDir\\resources\\enterprise-assets';
@@ -373,6 +551,7 @@ export function adaptInstallSection(section, { helpersInclude } = {}) {
     ...retain('copy', originalAssets, saved),
     ...retain('copy', adjacentAssets, savedAdjacent),
     '!insertmacro heluoTick $heluoPhaseStart',
+    '!insertmacro heluoMoveOldInstallAside',
     PRIMARY_SCOPE_UNINSTALL,
   ].join('\n');
   const withBackup = replaceOnce(sameScope, PRIMARY_SCOPE_UNINSTALL, beforeUninstall, 'installSection.nsh');
@@ -393,6 +572,7 @@ export function adaptInstallSection(section, { helpersInclude } = {}) {
     'DeleteRegValue SHELL_CONTEXT "' + recoveryKey + '" InstallLocation',
     'DeleteRegKey /ifempty SHELL_CONTEXT "' + recoveryKey + '"',
     '!insertmacro heluoWriteInstallTiming success none true',
+    '!insertmacro heluoScheduleOldInstallCleanup',
     'ClearErrors',
   ].join('\n');
   return replaceOnce(withUninstallTiming, INSTALL_APPLICATION_FILES, afterExtract, 'installSection.nsh');
@@ -441,12 +621,14 @@ export function checkStockTemplates(stock) {
   replaceOnce(stock.section, PRIMARY_SCOPE_UNINSTALL, '', 'installSection.nsh');
   replaceOnce(stock.section, HANDLE_PRIMARY_UNINSTALL, '', 'installSection.nsh');
   replaceOnce(stock.section, SECONDARY_SCOPE_UNINSTALL, '', 'installSection.nsh');
+  replaceOnce(stock.section, '  ${ifNot} ${UAC_IsInnerInstance}\n    !insertmacro CHECK_APP_RUNNING\n  ${endif}', '', 'installSection.nsh');
   replaceOnce(stock.assisted, DIRECTORY_CALLBACK, '', 'assistedInstaller.nsh');
   replaceOnce(stock.helpers, '!include "extractAppPackage.nsh"', '', 'include/installer.nsh');
   replaceOnce(stock.helpers, '!insertmacro extractEmbeddedAppPackage', '', 'include/installer.nsh');
   replaceOnce(stock.helpers, SELF_COPY_LINE, '', 'include/installer.nsh');
   replaceOnce(stock.extract, '!macro extractUsing7za FILE', '', 'include/extractAppPackage.nsh');
   replaceOnce(stock.extract, '!insertmacro extractUsing7za "$PLUGINSDIR\\app-$packageArch.7z"', '', 'include/extractAppPackage.nsh');
+  replaceOnce(stock.installer, ALLOW_ONLY_ONE_INCLUDE, '', 'installer.nsi');
   replaceOnce(stock.installer, '!include "installSection.nsh"', '', 'installer.nsi');
   replaceOnce(stock.installer, ASSISTED_INCLUDE, '', 'installer.nsi');
 }
@@ -469,13 +651,16 @@ export function withDirectExtraction(script, { templates, directory, sevenZipPat
   const stock = readStockTemplates(templates);
   checkStockTemplates(stock);
   const withSection = replaceOnce(script, '!include "installSection.nsh"', `!include "${join(directory, 'installSection.nsh')}"`, 'the NSIS script');
+  const processCheckPath = join(directory, 'process-check.nsh');
+  const withProcessCheck = replaceOnce(withSection, ALLOW_ONLY_ONE_INCLUDE, `!include "${processCheckPath}"\n${ALLOW_ONLY_ONE_INCLUDE}`, 'the NSIS script');
   const assistedPath = join(directory, 'assistedInstaller.nsh');
-  const adapted = replaceOnce(withSection, ASSISTED_INCLUDE, `!include "${assistedPath}"`, 'the NSIS script');
+  const adapted = replaceOnce(withProcessCheck, ASSISTED_INCLUDE, `!include "${assistedPath}"`, 'the NSIS script');
   const helpersPath = join(directory, 'installer.nsh');
   const helpers = adaptInstallerHelpers(stock.helpers);
   const section = adaptInstallSection(stock.section, { helpersInclude: helpersPath });
   mkdirSync(directory, { recursive: true });
   writeFileSync(helpersPath, helpers);
+  writeFileSync(processCheckPath, processCheckMacro());
   writeFileSync(join(directory, 'installSection.nsh'), section);
   writeFileSync(assistedPath, adaptAssistedInstaller(stock.assisted));
   return `!define HELUO_SEVENZIP_PATH "${sevenZipPath}"\n${adapted}`;

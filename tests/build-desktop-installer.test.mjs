@@ -22,7 +22,7 @@ import { afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/deskt
 import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources, treeFilter, unpackedTrees } from '../scripts/lib/desktop-payload.mjs';
 import { isLicenceDocument } from '../scripts/lib/licence-documents.mjs';
 import { builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
-import { adaptInstallerHelpers, adaptInstallSection, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
+import { adaptInstallerHelpers, adaptInstallSection, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, processCheckMacro, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
 import { cliLayout } from '../scripts/lib/cli-registration.mjs';
 import { TRAY_ICON_2X_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { CLIENT_SECRET_CIPHER, encryptDeliverySecret, SECRETS_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
@@ -1021,7 +1021,8 @@ test('构建器入口取自包自身声明的 bin：任何平台都由当前 Nod
 function stockTemplates() {
   return {
     section: [
-      '!include installer.nsh', '', 'InitPluginsDir', '', 'Section "install" INSTALL_SECTION_ID',
+      '!include installer.nsh', '', 'InitPluginsDir', '', '!ifdef ONE_CLICK', '  !insertmacro CHECK_APP_RUNNING', '!else',
+      '  ${ifNot} ${UAC_IsInnerInstance}', '    !insertmacro CHECK_APP_RUNNING', '  ${endif}', '!endif', '', 'Section "install" INSTALL_SECTION_ID',
       '!insertmacro uninstallOldVersion SHELL_CONTEXT',
       '!insertmacro handleUninstallResult SHELL_CONTEXT', '',
       '${if} $installMode == "all"', '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER',
@@ -1037,7 +1038,7 @@ function stockTemplates() {
       '',
     ].join('\n'),
     extract: ['!macro decompress', '  !insertmacro extractUsing7za "$PLUGINSDIR\\app-$packageArch.7z"', '!macroend', '!macro extractUsing7za FILE', '  Nsis7z::Extract "${FILE}"', '!macroend', ''].join('\n'),
-    installer: ['!include "assistedInstaller.nsh"', '!ifndef BUILD_UNINSTALLER', '    !include "installSection.nsh"', '!endif', ''].join('\n'),
+    installer: ['!include "allowOnlyOneInstallerInstance.nsh"', '!include "assistedInstaller.nsh"', '!ifndef BUILD_UNINSTALLER', '    !include "installSection.nsh"', '!endif', ''].join('\n'),
     assisted: [
       '    Function instFilesPre',
       '      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR',
@@ -1127,7 +1128,7 @@ test('安装器时间回执：安装段、旧卸载器、解压与文件安装�
   assert.match(helpers, /kernel32::GetTickCount\(\)i \.R3/u, 'the installer measures itself with a tick counter');
   assert.match(helpers, /FileOpen \$heluoFile "\$INSTDIR\\resources\\install-timing\.json\.tmp" w/u, 'writes a temp receipt into resources');
   assert.match(helpers, /Rename "\$INSTDIR\\resources\\install-timing\.json\.tmp" "\$INSTDIR\\resources\\install-timing\.json"/u, 'renames it to the fixed receipt name');
-  for (const field of ['schema', 'ok', 'failedStage', 'drive', 'totalMs', 'oldUninstallMs', 'extractMs', 'installFilesMs', 'extractAttempts', 'extractExitCodes']) {
+  for (const field of ['schema', 'ok', 'failedStage', 'drive', 'totalMs', 'processCheckMs', 'oldUninstallMs', 'oldDirMoved', 'extractMs', 'installFilesMs', 'extractAttempts', 'extractExitCodes']) {
     assert.equal(helpers.includes(`"${field}"`), true, `receipt field ${field}`);
   }
   assert.ok(helpers.includes('"schema": "heluo-install-timing/1"'));
@@ -1143,7 +1144,10 @@ test('安装器时间回执：安装段、旧卸载器、解压与文件安装�
   });
   const section = readFileSync(join(directory, 'installSection.nsh'), 'utf8');
   const init = section.indexOf('!insertmacro heluoInstallTimingInit');
-  const phaseBeforeUninstall = section.indexOf('!insertmacro heluoTick $heluoPhaseStart');
+  const processCheckStart = section.indexOf('!insertmacro heluoTick $heluoPhaseStart\n    !insertmacro CHECK_APP_RUNNING');
+  const processCheckLap = section.indexOf('!insertmacro heluoLap $heluoProcessCheckMs');
+  const phaseBeforeUninstall = section.indexOf('!insertmacro heluoTick $heluoPhaseStart', processCheckLap);
+  const moveOld = section.indexOf('!insertmacro heluoMoveOldInstallAside');
   const uninstall = section.indexOf('!insertmacro uninstallOldVersion SHELL_CONTEXT');
   const handle = section.indexOf('!insertmacro handleUninstallResult SHELL_CONTEXT');
   const oldUninstallLap = section.indexOf('!insertmacro heluoLap $heluoOldUninstallMs');
@@ -1152,9 +1156,46 @@ test('安装器时间回执：安装段、旧卸载器、解压与文件安装�
   const installFilesLap = section.indexOf('!insertmacro heluoLap $heluoInstallFilesMs');
   const restore = section.indexOf('!insertmacro heluoCarryArchives restore');
   const success = section.indexOf('!insertmacro heluoWriteInstallTiming success none true');
-  assert.ok(init >= 0 && init < phaseBeforeUninstall && phaseBeforeUninstall < uninstall && uninstall < handle && handle < oldUninstallLap, 'install timing starts before the old uninstaller and laps after it');
-  assert.ok(oldUninstallLap < installPhase && installPhase < installFiles && installFiles < installFilesLap && installFilesLap < restore && restore < success, 'the new file installation is timed around installApplicationFiles and the receipt is written after archive restore');
+  const cleanup = section.indexOf('!insertmacro heluoScheduleOldInstallCleanup');
+  assert.ok(init >= 0 && processCheckStart > init && processCheckStart < processCheckLap, 'the process check is timed');
+  assert.ok(processCheckLap < phaseBeforeUninstall && phaseBeforeUninstall < moveOld && moveOld < uninstall && uninstall < handle && handle < oldUninstallLap, 'install timing starts before moving the old installation aside and the old uninstaller, and laps after it');
+  assert.ok(oldUninstallLap < installPhase && installPhase < installFiles && installFiles < installFilesLap && installFilesLap < restore && restore < success && success < cleanup, 'the new file installation is timed around installApplicationFiles, the receipt is written after archive restore and old files are removed after the receipt');
   assert.ok(helpers.includes('Delete "$INSTDIR\\resources\\install-timing.json"'));
+});
+
+test('旧版目录级搬运与进程检测：顶层改名、失败回滚、分离删除、进程内先查与有界短轮询（正反向）', (t) => {
+  const helpers = adaptInstallerHelpers(stockTemplates().helpers);
+  for (const macro of ['!macro heluoMoveOldInstallAside', '!macro heluoScheduleOldInstallCleanup']) {
+    assert.equal(helpers.includes(macro), true, `${macro} is defined before the section uses it`);
+  }
+  assert.ok(helpers.includes('Rename "$heluoPreviousInstallDir\\$R9" "$heluoPreviousInstallDir.heluo-old\\$R9"'), 'moves top-level entries with directory-level renames');
+  assert.ok(helpers.includes('Rename "$heluoPreviousInstallDir.heluo-old\\$R9" "$heluoPreviousInstallDir\\$R9"'), 'rolls moved entries back if any rename fails');
+  for (const kept of ['${UNINSTALL_FILENAME}', '${APP_EXECUTABLE_FILENAME}']) {
+    assert.ok(helpers.includes(`$R9 != "${kept}"`), `keeps ${kept} in place for the old uninstaller and shortcut decision`);
+  }
+  assert.ok(helpers.includes('RMDir /r "$heluoPreviousInstallDir.heluo-old"'), 'sweeps a stale moved-away tree at the start');
+  assert.ok(helpers.includes('ExecShell "open" "$SYSDIR\\cmd.exe" \'/c rmdir /s /q "$heluoPreviousInstallDir.heluo-old"\' SW_HIDE'), 'starts old-tree removal detached and hidden');
+  assert.equal(helpers.includes('RMDir /r $INSTDIR'), false, 'the new installer never recursively deletes the installation directory itself');
+
+  const processCheck = processCheckMacro();
+  assert.ok(processCheck.indexOf('${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0') >= 0, 'checks in-process first');
+  assert.ok(processCheck.indexOf('${nsProcess::FindProcess}') < processCheck.indexOf('${GetProcessInfo}'), 'the external per-user filter is reached only when the app is running');
+  assert.ok(processCheck.includes('!insertmacro heluoFindAppByUser $R0'), 'falls back to the existing per-user filtered lookup only when running');
+  assert.ok(processCheck.includes('tasklist /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" /FO csv | "$SYSDIR\\find.exe"'), 'the fallback keeps the per-user cmd/tasklist/find filter');
+  assert.ok(processCheck.includes('!macro heluoWaitForProcessExit MAX_MS'), 'sleeps become bounded polling');
+  assert.ok(processCheck.includes('Sleep 50') && processCheck.includes('$R1 >= ${MAX_MS}'), 'short interval with an upper bound');
+  assert.ok(processCheck.includes('!insertmacro heluoWaitForProcessExit 300') && processCheck.includes('!insertmacro heluoWaitForProcessExit 1000') && processCheck.includes('!insertmacro heluoWaitForProcessExit 2000'), 'the stock waits are bounded');
+  assert.equal(/^\s*Sleep (?:300|1000|2000)\s*$/mu.test(processCheck), false, 'no fixed multi-hundred-ms sleep remains in the custom check');
+
+  const directory = join(temp(t), 'adapted-move');
+  withDirectExtraction(stockTemplates().installer, {
+    directory, templates: stockTemplateDir(t), sevenZipPath: 'C:\\tools\\7za.exe',
+  });
+  const section = readFileSync(join(directory, 'installSection.nsh'), 'utf8');
+  const move = section.indexOf('!insertmacro heluoMoveOldInstallAside');
+  const uninstall = section.indexOf('!insertmacro uninstallOldVersion SHELL_CONTEXT');
+  assert.ok(move >= 0 && move < uninstall, 'the move happens before the old uninstaller runs');
+  assert.ok(section.includes('!insertmacro heluoScheduleOldInstallCleanup'), 'the detached cleanup is scheduled on the success path');
 });
 
 test('失效保护：模板里的每一处锚点缺失或重复都点名是哪个文件；读模板时 CRLF 按 LF 对待（变异证明）', (t) => {
@@ -1165,12 +1206,14 @@ test('失效保护：模板里的每一处锚点缺失或重复都点名是哪�
     ['section', '!insertmacro uninstallOldVersion SHELL_CONTEXT'],
     ['section', '!insertmacro handleUninstallResult SHELL_CONTEXT'],
     ['section', '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER'],
+    ['section', '  ${ifNot} ${UAC_IsInnerInstance}\n    !insertmacro CHECK_APP_RUNNING\n  ${endif}'],
     ['assisted', '      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR'],
     ['helpers', '!include "extractAppPackage.nsh"'],
     ['helpers', '!insertmacro extractEmbeddedAppPackage'],
     ['helpers', '      !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"'],
     ['extract', '!macro extractUsing7za FILE'],
     ['extract', '!insertmacro extractUsing7za "$PLUGINSDIR\\app-$packageArch.7z"'],
+    ['installer', '!include "allowOnlyOneInstallerInstance.nsh"'],
     ['installer', '!include "installSection.nsh"'],
     ['installer', '!include "assistedInstaller.nsh"'],
   ];
@@ -1203,6 +1246,10 @@ test('脚本改写：只把安装脚本的 section include 换成副本的绝对
   assert.equal(script.startsWith(`!define HELUO_SEVENZIP_PATH "${sevenZipPath}"\n`), true, 'HELUO_SEVENZIP_PATH is defined first');
   assert.ok(script.indexOf('!define HELUO_SEVENZIP_PATH') < script.indexOf(`!include "${copy}"`), 'before the section that reads it');
   assert.equal(existsSync(join(directory, 'count-files.nsh')), false, 'no recursive NSIS file counter is written');
+  const processCheck = join(directory, 'process-check.nsh');
+  assert.equal(readFileSync(processCheck, 'utf8'), processCheckMacro(), 'the process check macro is written for allowOnlyOneInstallerInstance.nsh');
+  assert.ok(script.indexOf(`!include "${processCheck}"`) < script.indexOf('!include "allowOnlyOneInstallerInstance.nsh"'), 'it is included before the stock macro decides whether a custom check exists');
+  assert.equal(script.includes('!include "allowOnlyOneInstallerInstance.nsh"'), true, 'the stock include stays in place');
 
   const marked = join(temp(t), "out $& $$ $` $' end");
   const markedScript = withDirectExtraction(stockTemplates().installer, { templates, directory: marked, sevenZipPath });

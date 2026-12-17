@@ -75,6 +75,7 @@ const stepTimings = (timings) => {
 };
 
 const INSTALL_TIMING_NUMBERS = Object.freeze(['totalMs', 'oldUninstallMs', 'extractMs', 'installFilesMs', 'extractAttempts']);
+const INSTALL_TIMING_OPTIONAL_NUMBERS = Object.freeze(['processCheckMs']);
 const INSTALL_TIMING_STAGES = new Set(['none', 'extract', 'missing-files']);
 const INSTALL_EXIT_CODES = /^[0-9A-Za-z,_-]{0,120}$/u;
 
@@ -86,7 +87,8 @@ const INSTALL_EXIT_CODES = /^[0-9A-Za-z,_-]{0,120}$/u;
  *
  * @param {string} path
  * @returns {{ok: boolean, failedStage: string, drive: string, totalMs: number, oldUninstallMs: number,
- *   extractMs: number, installFilesMs: number, extractAttempts: number, extractExitCodes: string}|null}
+ *   extractMs: number, installFilesMs: number, extractAttempts: number, extractExitCodes: string,
+ *   processCheckMs?: number, oldDirMoved?: boolean}|null}
  */
 export function readInstallTiming(path) {
   let raw;
@@ -103,6 +105,15 @@ export function readInstallTiming(path) {
     if (!Number.isInteger(raw[key]) || raw[key] < 0) return null;
     timing[key] = raw[key];
   }
+  for (const key of INSTALL_TIMING_OPTIONAL_NUMBERS) {
+    if (raw[key] === undefined) continue;
+    if (!Number.isInteger(raw[key]) || raw[key] < 0) return null;
+    timing[key] = raw[key];
+  }
+  if (raw.oldDirMoved !== undefined) {
+    if (typeof raw.oldDirMoved !== 'boolean') return null;
+    timing.oldDirMoved = raw.oldDirMoved;
+  }
   return timing;
 }
 
@@ -116,11 +127,31 @@ export function installTimingEntry({ at, timing }) {
   const fields = [
     `ok=${timing.ok}`,
     `drive=${timing.drive === '' ? '-' : timing.drive}`,
-    ...INSTALL_TIMING_NUMBERS.map((key) => `${key}=${timing[key]}`),
+    `totalMs=${timing.totalMs}`,
+    ...(timing.processCheckMs === undefined ? [] : [`processCheckMs=${timing.processCheckMs}`]),
+    `oldUninstallMs=${timing.oldUninstallMs}`,
+    ...(timing.oldDirMoved === undefined ? [] : [`oldDirMoved=${timing.oldDirMoved}`]),
+    ...INSTALL_TIMING_NUMBERS.filter((key) => key !== 'totalMs' && key !== 'oldUninstallMs').map((key) => `${key}=${timing[key]}`),
     `extractExitCodes=${timing.extractExitCodes === '' ? '-' : timing.extractExitCodes}`,
     `failedStage=${timing.failedStage}`,
   ].join(' ');
   return [`=== ${stamp(at)} install.timing ===`, `install.timing：${fields}`].join('\n');
+}
+
+/**
+ * What the first run saw of the machine after an upgrade: the install disk's
+ * media type and the antivirus products registered with Security Center. Only
+ * controlled words and clipped product names are kept; nothing else reaches the log.
+ *
+ * @param {{at: Date, environment?: {disk?: string, antivirus?: string[]}|null}} input
+ */
+export function installEnvironmentEntry({ at, environment }) {
+  if (environment === null || environment === undefined) return '';
+  const disk = environment.disk === 'ssd' || environment.disk === 'hdd' ? environment.disk : 'unknown';
+  const antivirus = Array.isArray(environment.antivirus)
+    ? environment.antivirus.map((item) => oneLine(item)).filter((item) => item !== '').slice(0, 4).map((item) => clipped(item, 60))
+    : [];
+  return [`=== ${stamp(at)} install.environment ===`, `install.environment：disk=${disk} antivirus=${antivirus.length === 0 ? 'none' : antivirus.join(', ')}`].join('\n');
 }
 
 const stamp = (at) => (at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : String(at));

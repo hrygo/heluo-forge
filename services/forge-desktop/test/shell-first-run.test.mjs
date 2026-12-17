@@ -115,7 +115,7 @@ test('the first-run log carries the installer timing receipt and ignores an abse
   const installTimingPath = join(resources, 'install-timing.json');
   writeFileSync(installTimingPath, JSON.stringify({
     schema: 'heluo-install-timing/1', ok: true, failedStage: 'none', drive: 'D:',
-    totalMs: 43210, oldUninstallMs: 120, extractMs: 30000, installFilesMs: 42000,
+    totalMs: 43210, processCheckMs: 888, oldUninstallMs: 120, oldDirMoved: true, extractMs: 30000, installFilesMs: 42000,
     extractAttempts: 1, extractExitCodes: '0',
   }));
   const diagnosticLog = join(root, 'logs', 'first-run.log');
@@ -124,7 +124,7 @@ test('the first-run log carries the installer timing receipt and ignores an abse
   assert.equal((await fx.shell.outcome).started, true);
   const logged = readFileSync(diagnosticLog, 'utf8');
   assert.match(logged, /install\.timing/u);
-  assert.match(logged, /install\.timing：ok=true drive=D: totalMs=43210 oldUninstallMs=120 extractMs=30000 installFilesMs=42000 extractAttempts=1 extractExitCodes=0 failedStage=none/u);
+  assert.match(logged, /install\.timing：ok=true drive=D: totalMs=43210 processCheckMs=888 oldUninstallMs=120 oldDirMoved=true extractMs=30000 installFilesMs=42000 extractAttempts=1 extractExitCodes=0 failedStage=none/u);
 
   // An invalid receipt is ignored: no line and the first run still completes.
   writeFileSync(installTimingPath, JSON.stringify({ schema: 'heluo-install-timing/1', ok: true, failedStage: 'none', totalMs: 'bad' }));
@@ -132,6 +132,36 @@ test('the first-run log carries the installer timing receipt and ignores an abse
   const ignored = world(t, { diagnosticLog: invalidLog, installTimingPath, now: () => at });
   assert.equal((await ignored.shell.outcome).started, true);
   assert.equal(existsSync(invalidLog) && readFileSync(invalidLog, 'utf8').includes('install.timing'), false);
+});
+
+test('the first-run log adds the install disk type and antivirus products from the Windows probe beside the timing receipt', async (t) => {
+  const root = temp(t);
+  const resources = join(root, 'resources');
+  mkdirSync(resources, { recursive: true });
+  const installTimingPath = join(resources, 'install-timing.json');
+  writeFileSync(installTimingPath, JSON.stringify({
+    schema: 'heluo-install-timing/1', ok: true, failedStage: 'none', drive: 'D:',
+    totalMs: 43210, processCheckMs: 888, oldUninstallMs: 120, oldDirMoved: true, extractMs: 30000, installFilesMs: 42000,
+    extractAttempts: 1, extractExitCodes: '0',
+  }));
+  const diagnosticLog = join(root, 'logs', 'first-run.log');
+  const at = new Date('2026-12-17T00:00:00.000Z');
+  const probes = [];
+  const fx = world(t, {
+    electron: { platform: 'win32' },
+    diagnosticLog,
+    installTimingPath,
+    now: () => at,
+    probeInstallEnvironment: async (input) => {
+      probes.push(input);
+      return { disk: 'ssd', antivirus: ['Windows Defender'] };
+    },
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  await until(() => readFileSync(diagnosticLog, 'utf8').includes('install.environment'), 'install.environment logged');
+  assert.deepEqual(probes, [{ platform: 'win32', drive: 'D:' }]);
+  const logged = readFileSync(diagnosticLog, 'utf8');
+  assert.match(logged, /install\.environment：disk=ssd antivirus=Windows Defender/u);
 });
 
 test('the store the shell\'s probe names reaches the installer that understands it, and only then', async (t) => {
