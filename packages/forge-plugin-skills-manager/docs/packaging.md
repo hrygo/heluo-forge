@@ -78,4 +78,4 @@ dsh plugin --profile skills-debug add <absolute-base.tgz> <absolute-skills-manag
 
 ## 5. 员工包构建中的校验
 
-统一构建（`scripts/build-employee-package.mjs`）在列出 `skills-manager` 时对 `plugin.skills-manager.*` 执行可选完整性校验：允许全部留空；若填写任意项，则适用网络的 `serverUrl`、`namespaceId`、`secrets.username`、`secrets.password` 均须通过 `validateEnterpriseConfig` 与密钥非空校验，校验在产出任何制品前完成。
+统一构建（`scripts/build-employee-package.mjs`）在列出 `skills-manager` 时对 `plugin.skills-manager.*` 执行可选完整性校验：允许全部留空；若填写任意项，则适用网络的 `serverUrl`、`namespaceId`、`secrets.username`、`secrets.password` 均须通过 `validateEnterpriseConfig` 与密钥非空校验，其中 `serverUrl` 路径须以 `/nacos` 结尾，校验在产出任何制品前完成。

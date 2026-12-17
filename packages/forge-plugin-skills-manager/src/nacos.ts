@@ -79,7 +79,7 @@ export function isValidNacosServerUrl(raw: unknown): raw is string {
   if (!/^https?:\/\//i.test(raw)) return false;
   try {
     const url = new URL(raw);
-    return ["http:", "https:"].includes(url.protocol) && Boolean(url.hostname) && !url.username && !url.password && !url.search && !url.hash;
+    return ["http:", "https:"].includes(url.protocol) && Boolean(url.hostname) && !url.username && !url.password && !url.search && !url.hash && url.pathname.endsWith("/nacos");
   } catch (caught) {
     if (caught instanceof TypeError && "code" in caught && caught.code === "ERR_INVALID_URL") return false;
     throw caught;
@@ -108,7 +108,7 @@ export function validateEnterpriseConfig(input: unknown): { value?: EnterpriseSk
       if (key !== "serverUrl" && key !== "namespaceId") issues.push({ path: [zone, key], message: `Unknown ${zone} Nacos field` });
     }
     if (!isValidNacosServerUrl(raw.serverUrl)) {
-      issues.push({ path: [zone, "serverUrl"], message: `${zone}.serverUrl must be an http or https URL without userinfo, query or fragment` });
+      issues.push({ path: [zone, "serverUrl"], message: `${zone}.serverUrl must be an http or https URL ending with /nacos, without userinfo, query or fragment` });
     }
     if (typeof raw.namespaceId !== "string" || !NAMESPACE_ID_RE.test(raw.namespaceId)) {
       issues.push({ path: [zone, "namespaceId"], message: `${zone}.namespaceId must be 1 to 128 valid characters` });

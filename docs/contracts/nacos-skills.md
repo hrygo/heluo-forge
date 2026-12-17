@@ -6,13 +6,13 @@
 |---|---|
 | 文档编号 | CORP-DSH-SKILLS-001 |
 | 文档名称 | Nacos 公共技能库契约 |
-| 版本 | V1.4.0 |
+| 版本 | V1.4.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-16 |
+| 最后更新 | 2026-12-17 |
 | 门禁 | 本地合成与独立实例验证；企业环境未验 |
 
 > 编制依据：本仓库的只读 Nacos 客户端、合成用例与本机历史实验；企业部署尚未联调。
@@ -21,7 +21,7 @@
 
 ## 1. 连接
 
-Host 连接 Nacos 3.2 AI Skill API，使用专用只读账号，不使用管理员账号，不映射 DSH 个人身份。服务根接受 HTTP 和 HTTPS，不设置 HTTP 开关；当前企业服务使用 HTTP，服务根示例为 `http://nacos.corp.example/nacos`。密码与令牌不进入 URL、客户端快照、日志或错误体。
+Host 连接 Nacos 3.2 AI Skill API，使用专用只读账号，不使用管理员账号，不映射 DSH 个人身份。服务根接受 HTTP 和 HTTPS，不设置 HTTP 开关；服务根必须包含 Nacos 上下文路径并以 `/nacos` 结尾，如 `http://nacos.corp.example/nacos`，可带反向代理前缀但不得为裸主机端口、尾斜杠或其他路径。当前企业服务使用 HTTP，服务根示例为 `http://nacos.corp.example/nacos`。密码与令牌不进入 URL、客户端快照、日志或错误体。
 
 | 配置 | 类型 | 默认 |
 |---|---|---|
@@ -40,7 +40,7 @@ Skill Manager 作为桌面扩展角色 `skills-manager` 纳入统一构建（`sc
 
 | 文档路径 | 写入载体 | 校验与规则 |
 |---|---|---|
-| `plugin.skills-manager.<zone>.serverUrl` | 统一配置文件 `config.skillsManager.<zone>.serverUrl` | HTTP/HTTPS 绝对 URL，不含 userinfo、query、fragment；不设置 HTTP 开关 |
+| `plugin.skills-manager.<zone>.serverUrl` | 统一配置文件 `config.skillsManager.<zone>.serverUrl` | HTTP/HTTPS 绝对 URL，路径须以 `/nacos` 结尾（如 `http://nacos.corp.example:8848/nacos`），不含 userinfo、query、fragment；不设置 HTTP 开关 |
 | `plugin.skills-manager.<zone>.namespaceId` | 统一配置文件 `config.skillsManager.<zone>.namespaceId` | 1–128 位字母数字、点、下划线或连字符，首位为字母数字；不默认补 `public` |
 | `plugin.skills-manager.<zone>.secrets.username` | 密钥清单（引用 `skills_manager_<zone>_username`） | 非空且非全空白的专用只读账号用户名；安装时写入系统凭据库 |
 | `plugin.skills-manager.<zone>.secrets.password` | 密钥清单（引用 `skills_manager_<zone>_password`） | 非空且非全空白的专用只读账号密码；安装时写入系统凭据库 |

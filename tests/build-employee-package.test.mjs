@@ -1102,10 +1102,14 @@ test('skills-manager allows omitting all Nacos keys when listed, enforces comple
     [VALUES['plugin.iam.clientSecretRef'], 'skills_manager_office_username', 'skills_manager_office_password'],
   );
 
-  // Incomplete inputs in applicable networks fail before any build.
+  // Incomplete inputs or Nacos addresses without the /nacos context path fail before any build.
   const partial = { ...zones, ...SKILLS_MANAGER_LISTED };
   delete partial['plugin.skills-manager.dev.secrets.password'];
   expectCode(() => buildWith('partial', partial), 'CONFIG_INVALID', /plugin\.skills-manager\.dev\.secrets\.password/);
+  for (const zone of ['dev', 'office']) {
+    const noContextPath = { ...zones, ...SKILLS_MANAGER_LISTED, [`plugin.skills-manager.${zone}.serverUrl`]: 'http://nacos.corp.example:8848' };
+    expectCode(() => buildWith(`no-nacos-path-${zone}`, noContextPath), 'CONFIG_INVALID', new RegExp(`${zone}\\.serverUrl`));
+  }
 
   // Unlisted extension or out-of-zone keys are scoped out without failing or delivering them.
   const unlistedResult = buildWith('not-listed', SKILLS_MANAGER);

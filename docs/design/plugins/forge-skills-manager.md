@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-027 |
 | 文档名称 | 企业技能管理器详细设计 |
-| 版本 | V1.6.1 |
+| 版本 | V1.6.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 需求确认 | 当前用户（项目负责人），2026-12-08：对话内查询扩展至已订阅 Git 技能仓库本地缓存（`scope: "git"`），新增四个经宿主 `userQuestions` 卡片确认的对话技能操作工具（安装/下载含三选一「安装并启用 / 仅安装（保持停用）/ 取消」、启停、卸载至回收站、Git 仓库更新/回退），不开放永久删除、任意目录 `create_skill` 或对话内自动订阅任意 Git URL；2026-12-07：新增顶层「技能仓库」页签（与「发现技能」同级），支持 HTTP/HTTPS 合法域名 Git 仓库拉取、默认停用安装、增量更新审查、备份回退与单副本卸载，不设主机白名单，不纳入公网目录、私有仓库凭据与批量操作 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-16 |
+| 最后更新 | 2026-12-17 |
 | 门禁 | 本地实现验证；企业环境与三目标联调待验 |
 | 模块状态 | 可用（本地实现与离线制品；企业环境待验） |
 
@@ -57,7 +57,7 @@ HTTP 生命周期为运行、关闭中、已关闭。关闭时停止新任务准
 
 ## 3. 配置与数据
 
-正式交付随员工包作为桌面扩展角色 `skills-manager`（`deploy/build.json` 中 `build.desktopExtensions` 列为 `forge-plugin-skills-manager`）交付，由 `HELUO_RELEASE_CONFIG` 的 `plugin.skills-manager`（含 `dev` 与 `office` 两个网络段）给出：列出 `forge-plugin-skills-manager` 时允许适用网络全部键留空（本地技能管理仍可用，发现页显示未配置）；填写任意一项则适用网络（未限区时双网、限区时仅 `build.extensionZones.forge-plugin-skills-manager` 所限网络）的服务根、命名空间和只读账号密码须齐全，未列或非适用网络的键不交付。统一构建将非密钥字段写入员工包统一配置文件 `config.skillsManager`，只读账号密码通过 `secrets/` 清单加密交付，由安装器按 `skills_manager_<zone>_username`、`skills_manager_<zone>_password` 写入系统凭据库。插件补丁行保持配置中性。
+正式交付随员工包作为桌面扩展角色 `skills-manager`（`deploy/build.json` 中 `build.desktopExtensions` 列为 `forge-plugin-skills-manager`）交付，由 `HELUO_RELEASE_CONFIG` 的 `plugin.skills-manager`（含 `dev` 与 `office` 两个网络段）给出：列出 `forge-plugin-skills-manager` 时允许适用网络全部键留空（本地技能管理仍可用，发现页显示未配置）；填写任意一项则适用网络（未限区时双网、限区时仅 `build.extensionZones.forge-plugin-skills-manager` 所限网络）的服务根、命名空间和只读账号密码须齐全，服务根路径须以 `/nacos` 结尾，未列或非适用网络的键不交付。统一构建将非密钥字段写入员工包统一配置文件 `config.skillsManager`，只读账号密码通过 `secrets/` 清单加密交付，由安装器按 `skills_manager_<zone>_username`、`skills_manager_<zone>_password` 写入系统凭据库。插件补丁行保持配置中性。
 
 运行时插件优先从底座 `forgeEnterpriseBase.skillsManager` 与 `forgeEnterpriseBase.network.zone` 读取配置：仅当 `network.zone` 为 `'dev'` 或 `'office'` 且对应网络段存在时启用对应环境的 Nacos，并在请求时经 `ctx.get('credentials').resolve(...)` 解析凭据；`network.zone === null` 时 Nacos 视为未配置（发现页显示未配置，不猜测默认网络）。开发联调仍可通过 profile 的 `heluo-skills-manager.config.nacos` 进行行配置覆盖（直配或环境变量）。字段及错误语义见[Nacos 契约](../../contracts/nacos-skills.md)。
 
