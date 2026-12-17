@@ -360,7 +360,7 @@
           "properties": {
             "serverUrl": {
               "type": "string",
-              "description": "企业技能库 DEV 环境（开发测试网）的服务根地址，http 或 https，不含账号、查询串或片段；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-skills-manager（且未限在办公网）并在适用网络填写任意 Nacos 配置时必填；列表没列它或限在办公网时不交付"
+              "description": "企业技能库 DEV 环境（开发测试网）的服务根地址，须包含 Nacos 上下文路径并以 /nacos 结尾，如 http://nacos-dev.corp.example:8848/nacos，http 或 https，不含账号、查询串或片段；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-skills-manager（且未限在办公网）并在适用网络填写任意 Nacos 配置时必填；列表没列它或限在办公网时不交付"
             },
             "namespaceId": {
               "type": "string",
@@ -389,7 +389,7 @@
           "properties": {
             "serverUrl": {
               "type": "string",
-              "description": "企业技能库办公网（OA 环境）的服务根地址，约束同 DEV；列表没列它或限在开发测试网时不交付"
+              "description": "企业技能库办公网（OA 环境）的服务根地址，须包含 Nacos 上下文路径并以 /nacos 结尾，如 http://nacos-oa.corp.example/nacos，约束同 DEV；列表没列它或限在开发测试网时不交付"
             },
             "namespaceId": {
               "type": "string",

@@ -222,7 +222,10 @@ test('validateEnterpriseConfig accepts dev and office Nacos endpoints and reject
     dev: { serverUrl: 'http://nacos-dev.corp.example:8848/nacos', namespaceId: 'public' },
     office: { serverUrl: 'https://nacos-oa.corp.example/nacos', namespaceId: 'corp-ns' },
   });
-  const userinfoUrl = new URL('http://nacos.corp.example');
+  assert.equal(validateEnterpriseConfig({
+    dev: { serverUrl: 'https://relay.corp.example/gateway/nacos', namespaceId: 'public' },
+  }).issues, undefined);
+  const userinfoUrl = new URL('http://nacos.corp.example/nacos');
   userinfoUrl.username = 'user';
   for (const bad of [
     null,
@@ -232,8 +235,12 @@ test('validateEnterpriseConfig accepts dev and office Nacos endpoints and reject
     { dev: { serverUrl: 'https:nacos.corp.example', namespaceId: 'public' } },
     { dev: { serverUrl: userinfoUrl.href, namespaceId: 'public' } },
     { dev: { serverUrl: 'http://nacos.corp.example?x=1', namespaceId: 'public' } },
-    { office: { serverUrl: 'http://nacos.corp.example', namespaceId: '' } },
-    { office: { serverUrl: 'http://nacos.corp.example', namespaceId: 'public', username: 'svc' } },
+    { dev: { serverUrl: 'http://nacos.corp.example:8848', namespaceId: 'public' } },
+    { dev: { serverUrl: 'http://nacos.corp.example:8848/nacos/', namespaceId: 'public' } },
+    { dev: { serverUrl: 'http://nacos.corp.example:8848/notnacos', namespaceId: 'public' } },
+    { office: { serverUrl: 'http://nacos.corp.example:8848', namespaceId: 'public' } },
+    { office: { serverUrl: 'http://nacos.corp.example/nacos', namespaceId: '' } },
+    { office: { serverUrl: 'http://nacos.corp.example/nacos', namespaceId: 'public', username: 'svc' } },
   ]) {
     assert.ok(validateEnterpriseConfig(bad).issues?.length, `expected rejection for ${JSON.stringify(bad)}`);
   }
@@ -242,6 +249,7 @@ test('validateEnterpriseConfig accepts dev and office Nacos endpoints and reject
 test('enterprise base skillsManager selects zone endpoint, caches keychain credentials per zone/endpoint, and rejects malformed URLs', async () => {
   for (const key of ['TEST_NACOS_USER', 'TEST_NACOS_PASSWORD', 'FORGE_NACOS_USERNAME', 'FORGE_NACOS_PASSWORD']) delete process.env[key];
   await denied(createNacosClient({ serverUrl: 'http:nacos.corp.example:8848', namespaceId: 'public', username: 'svc', password: 'pw' }).list());
+  await denied(createNacosClient({ serverUrl: 'http://nacos.corp.example:8848', namespaceId: 'public', username: 'svc', password: 'pw' }).list());
 
   const devFix = fakeNacos('http://nacos-dev.corp.example:8848');
   const oaFix = fakeNacos('https://nacos-oa.corp.example');

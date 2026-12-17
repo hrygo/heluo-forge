@@ -80,7 +80,7 @@
 
 ### Nacos 配置
 
-企业交付在发布配置文档的 `plugin.skills-manager`（`dev` 与 `office` 双网）配置 Nacos 服务根、命名空间及专用只读账号密码：非密钥字段写进员工包统一配置文件 `config.skillsManager` 并由底座公布，账号密码随 `secrets/` 清单加密交付并按引用 `skills_manager_<zone>_username`、`skills_manager_<zone>_password` 写入凭据库；插件运行期依据底座公布的 `network.zone` 选用对应网络并在请求时解析凭据（`zone === null` 时 Nacos 视为未配置）。当 `deploy/build.json` 列出 `forge-plugin-skills-manager` 且适用网络键全部留空时，发现页显示未配置，本地技能管理仍可用。源码中性包供开发使用，Nacos 接受 HTTP 和 HTTPS。
+企业交付在发布配置文档的 `plugin.skills-manager`（`dev` 与 `office` 双网）配置 Nacos 服务根、命名空间及专用只读账号密码，服务根路径须以 `/nacos` 结尾（如 `http://nacos.corp.example:8848/nacos`）：非密钥字段写进员工包统一配置文件 `config.skillsManager` 并由底座公布，账号密码随 `secrets/` 清单加密交付并按引用 `skills_manager_<zone>_username`、`skills_manager_<zone>_password` 写入凭据库；插件运行期依据底座公布的 `network.zone` 选用对应网络并在请求时解析凭据（`zone === null` 时 Nacos 视为未配置）。当 `deploy/build.json` 列出 `forge-plugin-skills-manager` 且适用网络键全部留空时，发现页显示未配置，本地技能管理仍可用。源码中性包供开发使用，Nacos 接受 HTTP 和 HTTPS。
 
 配置字段及错误语义见[Nacos 契约 §1](../../docs/contracts/nacos-skills.md#1-连接)，制包安装步骤见[安装说明](docs/packaging.md)。
 
