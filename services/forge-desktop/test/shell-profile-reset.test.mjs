@@ -827,3 +827,44 @@ test('INSTALL_FAILED with recoverable recovery.json offers reset-setup immediate
   await until(() => existsSync(markerPath), 'reset-setup to archive broken profile and succeed');
   assert.equal(existsSync(lockDir), false);
 });
+
+test('PROFILE_OFFLINE_META_MISSING with recoverable recovery.json offers reset-setup', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profileDir = join(root, '.dsh', 'profiles', 'heluo-desktop');
+  const lockDir = join(root, '.dsh', 'profiles', '.heluo-desktop.heluo-foundation-lock');
+  const pkg = employeePackage(join(root, 'assets'), { version: '1.0.0' });
+  mkdirSync(profileDir, { recursive: true });
+  let attempts = 0;
+  const fx = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    dshVersion: '0.2.2-rc.5',
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          mkdirSync(lockDir, { recursive: true });
+          writeFileSync(join(lockDir, 'recovery.json'), JSON.stringify({ status: 'unconfirmed', code: 'PROFILE_OFFLINE_META_MISSING' }));
+          return {
+            code: 1,
+            lines: [],
+            warnings: [],
+            result: { ok: false, error: { code: 'PROFILE_OFFLINE_META_MISSING', message: 'offline metadata missing' }, rollback: { status: 'unconfirmed' } },
+          };
+        }
+        return { code: 0, lines: ['ok'], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    }),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.action, 'reset-setup');
+  const reset = fx.trays[0].menu.find((item) => item.label === '重置桌面配置并重试');
+  assert.ok(reset);
+  reset.click();
+  await until(() => existsSync(markerPath), 'reset-setup archives broken profile and succeeds');
+  assert.equal(existsSync(lockDir), false);
+});

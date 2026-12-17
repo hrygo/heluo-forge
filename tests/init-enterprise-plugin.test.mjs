@@ -2373,7 +2373,7 @@ function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
   ].join('\n');
 }
 
-function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, pnpmResult, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {}, beforeRemove = () => {} } = {}) {
+function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, pnpmResult, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {}, beforeRemove = () => {}, registryConfig = { registry: 'https://corp.example/npm/', '@corp:registry': 'https://corp.example/scoped/' } } = {}) {
   const root = tempRoot(t);
   const profile = writeProfile(root, { profile: profileName, ...manifestOptions });
   if (scriptExec !== undefined) {
@@ -2394,6 +2394,9 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
   const registry = process.platform === 'win32' ? join(env.LOCALAPPDATA, 'HeluoForge', 'cli') : process.platform === 'darwin'
     ? join(profile.home, 'Library', 'Application Support', 'HeluoForge', 'cli') : join(profile.home, '.local', 'share', 'heluo-forge', 'cli');
   const packageCalls = [];
+  const packageEnvs = [];
+  const configQueryCalls = [];
+  const offlineMetaFailure = { enabled: false };
   const toolchainCalls = [];
   const npmCalls = [];
   const npmLatest = {};
@@ -2439,12 +2442,31 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
     if (args[0] === '--version') return { code: 0, stdout: `${hostVersion}\n`, stderr: '' };
     if (args[0] === 'plugin') {
       if (args[3] === '--version') return pnpmResult ?? { code: 0, stdout: `${pnpmVersion}\n`, stderr: '' };
+      if (args[3] === 'config' && args[4] === 'list' && args[5] === '--json') {
+        configQueryCalls.push(args);
+        return { code: 0, stdout: JSON.stringify(registryConfig), stderr: '' };
+      }
+      if (args[3] !== '--version') {
+        const configPath = options?.env?.npm_config_userconfig;
+        packageEnvs.push({
+          args,
+          env: { ...options?.env },
+          config: typeof configPath === 'string' && existsSync(configPath) ? readFileSync(configPath, 'utf8') : null,
+        });
+      }
       if (args[3] === 'add' && args.includes('@cli-tools/iam')) {
         toolchainCalls.push(args);
         if (rejectNext.delete('toolchain')) return { code: 1, stdout: '', stderr: 'simulated toolchain refusal' };
         const requested = args.filter((arg) => arg.startsWith('@cli-tools/'));
         writeToolchain(profile.profileDir, { names: TOOLCHAIN_FIXTURE.filter(([name]) => requested.includes(name)) });
         return { code: 0, stdout: '', stderr: '' };
+      }
+      if (offlineMetaFailure.enabled && args[3] === 'add') {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'ERR_PNPM_NO_OFFLINE_META\n[ERR_PNPM_NO_OFFLINE_META] Failed to resolve @cli-tools/gh@>=1.0.8 <2.0.0-0 in package mirror C:\\synthetic\\metadata\n',
+        };
       }
       packageCalls.push(args);
       cliRecordsAtWrite.push(cliRecords.map(existsSync));
@@ -2541,7 +2563,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
   };
   const verify = () => verifyInstalledFoundation({ profile: profileName, dsh: dshPath, env, exec });
   return {
-    root, ...profile, env, deliveries, rejectNext, rejectAll, packageCalls, toolchainCalls, npmCalls, npmLatest, toolchainProbes, cliRecordsAtWrite, cliRecords, run, verify, prepare,
+    root, ...profile, env, deliveries, rejectNext, rejectAll, packageCalls, packageEnvs, configQueryCalls, offlineMetaFailure, toolchainCalls, npmCalls, npmLatest, toolchainProbes, cliRecordsAtWrite, cliRecords, run, verify, prepare,
     useInstaller: (value) => { installer = value; },
     dump: (text) => { configured = text; },
   };
@@ -7447,7 +7469,7 @@ test('钉定研发套件成员强制使用 --offline，失败及回滚失败均�
 
   assert.equal(pinCalled, true);
   assert.equal(outcome.code, 1);
-  assert.equal(outcome.result.error?.code, 'INSTALL_FAILED');
+  assert.equal(outcome.result.error?.code, 'PROFILE_OFFLINE_META_MISSING');
   assert.equal(outcome.result.rollback?.status, 'unconfirmed');
   assert.match(outcome.result.error.message, /钉定研发套件成员失败（退出码 1）/u);
   assert.match(outcome.result.error.message, /ERR_PNPM_NO_OFFLINE_META/u);
@@ -7492,4 +7514,139 @@ test('withIsolatedPackageManagerEnv 在调用期间提供空 npmrc 并在结束�
     assert.equal(isolated.pnpm_config_registry, 'http://127.0.0.1:9');
   });
   assert.equal(existsSync(capturedPath), false);
+});
+
+test('withIsolatedPackageManagerEnv 为带 registry 依赖的 profile 写入最小 registry 配置并保持离线', async (t) => {
+  const root = tempRoot(t);
+  const profileDir = join(root, 'profile');
+  mkdirSync(profileDir, { recursive: true });
+  const manifestPath = join(profileDir, 'package.json');
+  writeFileSync(manifestPath, JSON.stringify({
+    dependencies: {
+      '@heluo/forge-enterprise-bundle': 'file:./local.tgz',
+      '@cli-tools/gh': '>=1.0.8 <2.0.0-0',
+    },
+  }));
+  const registryResult = {
+    registry: 'https://corp.example/npm/',
+    '@corp:registry': 'https://corp.example/scoped/',
+    '@jsr:registry': 'https://npm.jsr.org/',
+    '//corp.example/npm/:_authToken': '(protected)',
+  };
+  const queryCalls = [];
+  let capturedPath;
+  let capturedConfig;
+  let isolatedEnv;
+  await withIsolatedPackageManagerEnv({
+    PATH: '/usr/bin',
+    pnpm_config_registry: 'https://ignored.example/',
+  }, (isolated) => {
+    isolatedEnv = isolated;
+    capturedPath = isolated.npm_config_userconfig;
+    capturedConfig = readFileSync(capturedPath, 'utf8');
+  }, {
+    profile: { dir: profileDir, name: 'heluo-desktop', manifestPath },
+    exec: async (_bin, args) => {
+      queryCalls.push(args);
+      return { code: 0, stdout: JSON.stringify(registryResult), stderr: '' };
+    },
+    launch: { bin: 'dsh', prefix: [] },
+  });
+  assert.deepEqual(queryCalls, [['plugin', '--profile', 'heluo-desktop', 'config', 'list', '--json']]);
+  assert.match(capturedConfig, /^registry=https:\/\/corp\.example\/npm\/$/mu);
+  assert.match(capturedConfig, /^@corp:registry=https:\/\/corp\.example\/scoped\/$/mu);
+  assert.doesNotMatch(capturedConfig, /protected|authToken/u);
+  assert.equal(isolatedEnv.npm_config_offline, 'true');
+  assert.equal(isolatedEnv.pnpm_config_offline, 'true');
+  assert.equal(isolatedEnv.npm_config_registry, undefined);
+  assert.equal(isolatedEnv.pnpm_config_registry, undefined);
+  assert.equal(existsSync(capturedPath), false);
+});
+
+test('withIsolatedPackageManagerEnv 查询生效配置失败时从 npmrc 静态只取 registry 行', async (t) => {
+  const root = tempRoot(t);
+  const home = join(root, 'home');
+  const profileDir = join(root, 'profile');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(profileDir, { recursive: true });
+  const userNpmrc = join(home, '.npmrc');
+  writeFileSync(userNpmrc, [
+    'registry=https://corp.example/npm/',
+    '@corp:registry=https://corp.example/scoped/',
+    '//corp.example/npm/:_authToken=secret-token',
+    'this is not valid npmrc syntax',
+    'strict-peer-dependencies=true',
+    '',
+  ].join('\n'));
+  const manifestPath = join(profileDir, 'package.json');
+  writeFileSync(manifestPath, JSON.stringify({ dependencies: { '@cli-tools/gh': '1.0.0' } }));
+  let config;
+  await withIsolatedPackageManagerEnv({ HOME: home, npm_config_userconfig: userNpmrc }, (isolated) => {
+    config = readFileSync(isolated.npm_config_userconfig, 'utf8');
+  }, {
+    profile: { dir: profileDir, name: 'heluo-desktop', manifestPath },
+    exec: async () => ({ code: 1, stdout: '', stderr: 'invalid npmrc option' }),
+    launch: { bin: 'dsh', prefix: [] },
+  });
+  assert.match(config, /^registry=https:\/\/corp\.example\/npm\/$/mu);
+  assert.match(config, /^@corp:registry=https:\/\/corp\.example\/scoped\/$/mu);
+  assert.doesNotMatch(config, /secret-token|strict-peer/u);
+});
+
+test('受管升级会带上的 registry 依赖触发最小 registry 配置与独立缺元数据错误码', async (t) => {
+  const fx = foundationFixture(t);
+  const old = { ...writeFoundationRelease(fx.root, { version: '0.2.10-test.6' }), desktopArchiveDigest: 'a'.repeat(64) };
+  const oldSuite = writeFoundationSuite(fx, fx.root, old.metadata.entry.version);
+  const oldBaseArchive = desktopArchive(fx, old.desktopArchiveDigest, 'enterprise-plugin', old);
+  const oldSuiteArchive = desktopArchive(fx, old.desktopArchiveDigest, 'engineering-plugin', oldSuite);
+  fx.deliveries.set(oldBaseArchive, old);
+  fx.deliveries.set(oldSuiteArchive, fx.deliveries.get(oldSuite.tarballPath));
+  fx.dump(suiteFoundationDump(old.metadata.entry.version));
+  const initial = await runWithDesktopArchive(fx, old, '--engineering', oldSuite.dir);
+  assert.equal(initial.code, 0, JSON.stringify(initial.result));
+  const oldManifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  oldManifest.dependencies['@cli-tools/gh'] = '>=1.0.8 <2.0.0-0';
+  writeFileSync(fx.manifestPath, JSON.stringify(oldManifest));
+  fx.configQueryCalls.length = 0;
+  fx.packageEnvs.length = 0;
+
+  const nextRoot = join(fx.root, 'next');
+  const nextVersion = '0.2.10-test.7';
+  const next = { ...writeFoundationRelease(nextRoot, { version: nextVersion }), desktopArchiveDigest: 'b'.repeat(64) };
+  const nextSuite = writeFoundationSuite(fx, nextRoot, nextVersion);
+  const nextBaseArchive = desktopArchive(fx, next.desktopArchiveDigest, 'enterprise-plugin', next);
+  const nextSuiteArchive = desktopArchive(fx, next.desktopArchiveDigest, 'engineering-plugin', nextSuite);
+  fx.deliveries.set(nextBaseArchive, next);
+  fx.deliveries.set(nextSuiteArchive, fx.deliveries.get(nextSuite.tarballPath));
+  fx.dump(suiteFoundationDump(nextVersion));
+  const upgraded = await runWithDesktopArchive(fx, next, '--engineering', nextSuite.dir, '--maintenance');
+  assert.equal(upgraded.code, 0, JSON.stringify(upgraded.result));
+  assert.ok(fx.configQueryCalls.length >= 1, '升级前查询工具链使用的 registry 配置');
+  const add = fx.packageEnvs.find(({ args }) => args[3] === 'add' && args.includes(nextBaseArchive) && args.includes(nextSuiteArchive));
+  assert.ok(add, `执行受管 add：${JSON.stringify(fx.packageEnvs.map(({ args }) => args))}`);
+  assert.match(add.config, /^registry=https:\/\/corp\.example\/npm\/$/mu);
+  assert.match(add.config, /^@corp:registry=https:\/\/corp\.example\/scoped\/$/mu);
+  assert.equal(add.env.npm_config_offline, 'true');
+  assert.equal(add.env.pnpm_config_offline, 'true');
+  assert.equal(add.env.npm_config_registry, undefined);
+  assert.equal(add.env.pnpm_config_registry, undefined);
+  assert.equal(fx.packageEnvs.filter(({ args }) => args[3] !== 'install').every(({ env }) => env.npm_config_registry !== 'http://127.0.0.1:9'), true);
+
+  // 同一 profile 在缺少元数据时给出独立错误码与依赖/源诊断。
+  fx.packageEnvs.length = 0;
+  const nextAgainRoot = join(fx.root, 'next-again');
+  const nextAgain = { ...writeFoundationRelease(nextAgainRoot, { version: '0.2.10-test.8' }), desktopArchiveDigest: 'c'.repeat(64) };
+  const nextAgainSuite = writeFoundationSuite(fx, nextAgainRoot, '0.2.10-test.8');
+  const nextAgainBaseArchive = desktopArchive(fx, nextAgain.desktopArchiveDigest, 'enterprise-plugin', nextAgain);
+  const nextAgainSuiteArchive = desktopArchive(fx, nextAgain.desktopArchiveDigest, 'engineering-plugin', nextAgainSuite);
+  fx.deliveries.set(nextAgainBaseArchive, nextAgain);
+  fx.deliveries.set(nextAgainSuiteArchive, fx.deliveries.get(nextAgainSuite.tarballPath));
+  fx.dump(suiteFoundationDump('0.2.10-test.8'));
+  fx.offlineMetaFailure.enabled = true;
+  const noMeta = await runWithDesktopArchive(fx, nextAgain, '--engineering', nextAgainSuite.dir, '--maintenance');
+  assert.equal(noMeta.code, 1);
+  assert.equal(noMeta.result.error?.code, 'PROFILE_OFFLINE_META_MISSING');
+  assert.match(noMeta.result.error.message, /@cli-tools\/gh@>=1\.0\.8 <2\.0\.0-0/u);
+  assert.match(noMeta.result.error.message, /https:\/\/corp\.example\/npm\//u);
+  assert.match(noMeta.result.error.message, /ERR_PNPM_NO_OFFLINE_META/u);
 });

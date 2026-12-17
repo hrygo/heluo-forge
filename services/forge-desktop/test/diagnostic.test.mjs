@@ -549,6 +549,8 @@ test('失败页首屏指引匹配可用操作', () => {
     { params: { code: 'FIRST_RUN_MARKER', action: 'retry-setup' }, title: '小原 Work 还没准备好', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
     { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'FOUNDATION_TRANSACTION_LOCKED' }, title: '小原 Work 正在安装或被占用', button: '重试', summary: '请等待其他安装完成，或先关闭所有小原 Work 窗口后再点「重试」。' },
     { params: { code: 'FIRST_RUN_FAILED', action: 'reset-setup', installer: 'FOUNDATION_TRANSACTION_LOCKED' }, title: '上次初始化未完成，需要清理后重装', button: '重置并重试', summary: '点击「重置并重试」将自动备份旧配置并重新准备运行环境，不会删除你的个人文档和云端数据。' },
+    { params: { code: 'FIRST_RUN_FAILED', action: 'reset-setup', installer: 'PROFILE_OFFLINE_META_MISSING' }, title: '上次初始化未完成，需要清理后重装', button: '重置并重试', summary: '点击「重置并重试」将自动备份旧配置并重新准备运行环境，不会删除你的个人文档和云端数据。' },
+    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'PROFILE_OFFLINE_META_MISSING' }, title: '缺少离线安装组件', button: '重试', summary: '请把诊断信息发给管理员，确认企业 npm 源配置和本机缓存后再点「重试」；也可以使用「重置并重试」。' },
     { params: { code: 'FIRST_RUN_FAILED', action: 'reset-setup', installer: 'PNPM_VERSION_UNVERIFIED' }, title: '桌面配置状态异常，需要重置后重试', button: '重置并重试', summary: '点击「重置并重试」将自动备份旧配置并重新准备运行环境，不会删除你的个人文档和云端数据。' },
     { params: { code: 'FIRST_RUN_FAILED', action: 'reset-setup', installer: 'PROFILE_INVALID' }, title: '桌面配置状态异常，需要重置后重试', button: '重置并重试', summary: '点击「重置并重试」将自动备份旧配置并重新准备运行环境，不会删除你的个人文档和云端数据。' },
     { params: { code: 'START_TIMEOUT', action: 'retry-workspace' }, title: '工作台没能打开', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
