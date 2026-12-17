@@ -8,63 +8,16 @@
 
 ## [Unreleased]
 
-## [0.2.10-test.9] - 2026-12-17
+## [0.3.0] - 2026-12-17
 
-本版优化 Windows 升级安装耗时与首启诊断信息，并将随包扩展归档纳入升级回滚保留，修复旧版恢复后成员钉定可能失败的问题。
-
-### Changed
-
-- 优化 Windows 升级安装耗时：旧版安装目录改为顶层目录级改名搬移并在安装完成后分离删除旧文件，进程检测先走进程内插件并在运行时才回退按用户过滤，固定等待改为有界短轮询；安装耗时回执补充进程检测耗时与目录级搬运标记，首启日志补充安装盘类型与杀软产品（#1063）。
-
-### Fixed
-
-- 修复桌面升级回滚缺少旧版随包扩展归档导致的 ENOENT 与恢复未确认：随包扩展安装时归档到持久目录，升级前准备覆盖全部受管 file: 依赖归档，回滚从本地归档恢复旧扩展，旧套件恢复失败时不再执行成员钉定（#1072）。
-
-## [0.2.10-test.8] - 2026-12-17
-
-本版新增 Windows 安装耗时记录并在首启日志输出安装统计，同时修复带研发 CLI 工具链依赖的旧 profile 离线升级失败问题，并提供更清晰的缺失离线元数据错误提示。
+本版为 0.3.0 正式版，整合全部 0.2.10 测试版能力：提供完整的四端带壳桌面安装包与中文化桌面菜单体验，支持首次启动企业认证与 256K 上下文模型配置、进程内企业会话复用、Git 与企业 Nacos 技能订阅、多网络小原 AI 助手、EGM 与云端专家委派，以及 DOP 工作台 UAM OIDC 自动换票、双网客户端数据采集和企业模型图文请求修复；同时优化 Windows 升级安装耗时与回滚恢复，修复打包版 CLI 绑定、离线强制更新、Linux 打包兼容、Nacos 服务地址校验、设置页员工姓名展示与旧版扩展归档缺失等问题，随包扩展与区域配置由仓库构建配置统一管理。
 
 ### Added
 
 - Windows 安装器记录安装总耗时、旧卸载器与解压等分段耗时，并在首启日志输出 install.timing 一行便于排查安装慢的问题（#1069）。
-
-### Fixed
-
-- 修复带研发 CLI 工具链依赖的旧 profile 升级时因隔离环境哑源导致 ERR_PNPM_NO_OFFLINE_META 失败的问题：受管离线包操作按 profile 是否存在 registry 依赖选择空配置哑源或只含默认与 scoped registry 行的最小配置，继续 offline=true；缺失离线元数据以独立错误码 PROFILE_OFFLINE_META_MISSING 报告并保留重置并重试入口（#1071）。
-
-## [0.2.10-test.7] - 2026-12-17
-
-本版新增随包扩展禁用配置、云端专家委派与一次性沙箱执行、DOP 工作台企业内网 OIDC 自动换票能力，修复打包版 CLI 绑定失败和技能管理器 Nacos 地址校验问题，并支持开发测试网与办公网共用 HTTP/HTTPS 客户端数据采集地址。
-
-### Added
-
 - 员工包构建配置 deploy/build.json 支持 disabledExtensions：列出的桌面扩展照常随包并安装，但安装后不选中、不启用；仓库当前将 DOP 工作台与专家智能体设为随包禁用（#1054）。
 - 在 DSH 对话中输入 @ 即可选择云端专家，确认委派后可在同一会话追问，并从回复下方下载专家交付的文件（#1047）。
 - DOP 工作台新增 UAM OIDC 自动换票支持：使用企业账号令牌换取短期 DOP 会话并仅在进程内存按会话隔离缓存，解决企业内网登录后接口返回 403 的问题（#1056）。
-
-### Changed
-
-- 客户端数据采集支持开发测试网和办公网共用 Elasticsearch 地址。可配置 HTTP 或 HTTPS。HTTP 会明文传输写入凭据和事件数据，推荐使用 HTTPS。未配置上报时，桌面插件仍可注册统计接口，事件不落盘、不补传（#949）。
-
-### Fixed
-
-- 修复打包版小原 Work 启动时读取 app.asar 内置覆盖层失败导致终端 heluo-forge 报 IAM_CLI_BINDING_MISMATCH 的问题，并在覆盖层不可读时先撤回旧绑定（#1060）。
-- 修复技能管理器 Nacos 服务地址校验：dev 与 office 的 serverUrl 必须包含并以 /nacos 上下文路径结尾，缺失时在制包阶段拒绝并提示，避免出包后才在运行期发现企业技能库不可用（#1065）。
-
-## [0.2.10-test.6] - 2026-12-16
-
-修复 Windows 桌面端 NSIS 安装包构建阶段重试标签展开异常导致构建中止的问题，恢复 Windows x64 安装包产出并重新校验全端测试交付包。
-
-### Fixed
-
-- 修复 Windows 桌面安装包在生成 NSIS 安装器时因解压失败重试标签无法解析而构建中止的问题，Windows x64 安装包恢复产出（#1051）。
-
-## [0.2.10-test.5] - 2026-12-16
-
-本版提供完整的四端带壳桌面安装包与中文化桌面菜单体验，支持首次启动强制完成企业认证与 256K 上下文模型配置、进程内企业会话复用、Git 与企业 Nacos 技能订阅、多网络小原 AI 助手与 EGM 交付，以及日志定量轮转与托盘状态展示；同时修复企业模型图文请求、Windows 研发套件首启安装隔离、离线强制更新及 Linux 打包兼容等问题，随包扩展与区域配置改由仓库构建配置统一管理。
-
-### Added
-
 - 企业包可选启用桌面数据采集，记录应用运行、对话计数、任务时长、模型结果及插件与技能使用情况。断网时在本地限量暂存，恢复后按安装网络区域写入 ES 7.x 月索引。采集内容不含对话正文、业务文件或明文账号（#949）。
 - 小原AI助手支持随 macOS ARM64、Linux ARM64 和 Linux x86_64 桌面应用交付。与 Windows x64 一样，首次安装默认关闭，升级保留启停状态。绑定后在支持的平台上请求防止系统空闲休眠（#240）。
 - 内网下载页增加 macOS arm64 DMG 与 Linux x64、arm64 DEB，四端安装包随站点 ZIP 交付。下载和校验清单链接统一使用 `/heluo-forge/` 前缀（#921）。
@@ -81,6 +34,9 @@
 
 ### Changed
 
+- 将 `@mason-Wang` 与 `@wangdonghello` 加入全仓代码所有者，使其具备 `main` 的代码所有者审批资格（#1080）。
+- 优化 Windows 升级安装耗时：旧版安装目录改为顶层目录级改名搬移并在安装完成后分离删除旧文件，进程检测先走进程内插件并在运行时才回退按用户过滤，固定等待改为有界短轮询；安装耗时回执补充进程检测耗时与目录级搬运标记，首启日志补充安装盘类型与杀软产品（#1063）。
+- 客户端数据采集支持开发测试网和办公网共用 Elasticsearch 地址。可配置 HTTP 或 HTTPS。HTTP 会明文传输写入凭据和事件数据，推荐使用 HTTPS。未配置上报时，桌面插件仍可注册统计接口，事件不落盘、不补传（#949）。
 - DSH 基线升至 `0.3.0-rc.2`：同源守卫改用唯一的 owner `connection.admit`（来源策略与凭据一并校验），压缩默认值钩子在 Loader 兄弟行就绪后才公布底座服务，安装演练与锁定宿主用例在 rc.2 上复验（#963）。
 - 桌面壳 Electron 钉在 `44.11.5`：内置 Node 24.22.3 满足根工程 `>=24.22.3` 的运行时下限，并位于 dsh 原生加载器的 Electron 指纹白名单内；桌面钉版测试与锁文件同步更新。市场插件的 `engines.dsh` 下限在非零补丁基线上保持同线基础版本，`apply --engines` 与 `check` 使用同一公式。
 - Draft Release 正文改为严格取自 tag 中对应 `CHANGELOG.md` 版本正文，构建溯源移入独立清单资产；发布链路保持 Draft-only，并在终检复核正文摘要、草稿状态与 `published_at:null`。
@@ -114,6 +70,13 @@
 
 ### Fixed
 
+- 修复设置页企业账号卡片、左下角账号提示与引导摘要显示工号而非员工姓名的问题；已采集姓名时优先显示姓名，账号标识仍保留主体工号（#1033）。
+- 修复桌面端从旧版本覆盖升级后首启仍因旧随包扩展归档缺失报 ROLLBACK_UNAVAILABLE 的问题：在 heluo-desktop 维护并显式声明 --reinstall-without-rollback 时会告警清理失效扩展依赖并按当前已交付包向前重装，未声明时继续严格拒绝（#1082）。
+- 修复桌面升级回滚缺少旧版随包扩展归档导致的 ENOENT 与恢复未确认：随包扩展安装时归档到持久目录，升级前准备覆盖全部受管 file: 依赖归档，回滚从本地归档恢复旧扩展，旧套件恢复失败时不再执行成员钉定（#1072）。
+- 修复带研发 CLI 工具链依赖的旧 profile 升级时因隔离环境哑源导致 ERR_PNPM_NO_OFFLINE_META 失败的问题：受管离线包操作按 profile 是否存在 registry 依赖选择空配置哑源或只含默认与 scoped registry 行的最小配置，继续 offline=true；缺失离线元数据以独立错误码 PROFILE_OFFLINE_META_MISSING 报告并保留重置并重试入口（#1071）。
+- 修复打包版小原 Work 启动时读取 app.asar 内置覆盖层失败导致终端 heluo-forge 报 IAM_CLI_BINDING_MISMATCH 的问题，并在覆盖层不可读时先撤回旧绑定（#1060）。
+- 修复技能管理器 Nacos 服务地址校验：dev 与 office 的 serverUrl 必须包含并以 /nacos 上下文路径结尾，缺失时在制包阶段拒绝并提示，避免出包后才在运行期发现企业技能库不可用（#1065）。
+- 修复 Windows 桌面安装包在生成 NSIS 安装器时因解压失败重试标签无法解析而构建中止的问题，Windows x64 安装包恢复产出（#1051）。
 - 「自动电脑操作」按官方支持范围提供入口：只有 macOS 14 及以上版本和 Windows 11 x64 可开启；macOS 13、Windows 10、Windows ARM64、银河麒麟等 Linux 终端与 WSL 不再显示一个开启后无法工作的开关，核心桌面功能不受影响（#980）。
 - 停用依赖官方 Desktop 共享纹理链路的 `app-cast` 预览入口（带 `name` 守卫）；Computer use 权限页不再显示「显示实时预览」开关。核心 CUA 的权限、观察、截图与输入不受影响，`ui-cua` 用户配置与共享 `frame-forwarding` 行不改动（#979）。
 - 修复 `scripts/stage-desktop-payload.mjs` 的 `pruneRedundantOfficeEngine` 未识别 `@deepseek-ai/libreoffice-kit-linux-*-glibc` 导致 Linux DEB 暂存报错 `STAGE_LAYOUT_INVALID` 的问题，并补充正反向回归测试。
@@ -342,12 +305,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.9...HEAD
-[0.2.10-test.9]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.8...v0.2.10-test.9
-[0.2.10-test.8]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.7...v0.2.10-test.8
-[0.2.10-test.7]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.6...v0.2.10-test.7
-[0.2.10-test.6]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.5...v0.2.10-test.6
-[0.2.10-test.5]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...v0.2.10-test.5
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...v0.3.0
 [0.2.7]: https://github.com/hrygo/heluo-forge/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/hrygo/heluo-forge/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/hrygo/heluo-forge/compare/v0.2.4...v0.2.5
