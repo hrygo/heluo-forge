@@ -16,7 +16,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as electron from 'electron';
 
-import { diagnosticLogPath } from './diagnostic.mjs';
+import { INSTALL_TIMING_FILE, diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
 import { isManagedDebSecretSource, installerMatchesBundled, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
@@ -294,6 +294,8 @@ async function main() {
     windowStatePath: join(USER_DATA, 'window-state.json'),
     // The first run and every reported failure are written here; the status page names the file.
     diagnosticLog: diagnosticLogPath(USER_DATA),
+    // The Windows installer writes its own timings beside the resources it installs; startup copies them into the log.
+    installTimingPath: join(process.resourcesPath, INSTALL_TIMING_FILE),
     // What the shell did and when, beside that file.
     log: SHELL_LOG,
     appVersion: electron.app.getVersion(),

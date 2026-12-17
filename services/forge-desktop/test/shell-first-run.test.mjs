@@ -108,6 +108,32 @@ test('a loader that hands back a promise (the main.mjs wiring) is awaited before
   assert.equal(existsSync(fx.markerPath ?? join(fx.root, 'userData', 'first-run.json')), true);
 });
 
+test('the first-run log carries the installer timing receipt and ignores an absent or invalid one', async (t) => {
+  const root = temp(t);
+  const resources = join(root, 'resources');
+  mkdirSync(resources, { recursive: true });
+  const installTimingPath = join(resources, 'install-timing.json');
+  writeFileSync(installTimingPath, JSON.stringify({
+    schema: 'heluo-install-timing/1', ok: true, failedStage: 'none', drive: 'D:',
+    totalMs: 43210, oldUninstallMs: 120, extractMs: 30000, installFilesMs: 42000,
+    extractAttempts: 1, extractExitCodes: '0',
+  }));
+  const diagnosticLog = join(root, 'logs', 'first-run.log');
+  const at = new Date('2026-12-17T00:00:00.000Z');
+  const fx = world(t, { diagnosticLog, installTimingPath, now: () => at });
+  assert.equal((await fx.shell.outcome).started, true);
+  const logged = readFileSync(diagnosticLog, 'utf8');
+  assert.match(logged, /install\.timing/u);
+  assert.match(logged, /install\.timing：ok=true drive=D: totalMs=43210 oldUninstallMs=120 extractMs=30000 installFilesMs=42000 extractAttempts=1 extractExitCodes=0 failedStage=none/u);
+
+  // An invalid receipt is ignored: no line and the first run still completes.
+  writeFileSync(installTimingPath, JSON.stringify({ schema: 'heluo-install-timing/1', ok: true, failedStage: 'none', totalMs: 'bad' }));
+  const invalidLog = join(root, 'logs', 'invalid.log');
+  const ignored = world(t, { diagnosticLog: invalidLog, installTimingPath, now: () => at });
+  assert.equal((await ignored.shell.outcome).started, true);
+  assert.equal(existsSync(invalidLog) && readFileSync(invalidLog, 'utf8').includes('install.timing'), false);
+});
+
 test('the store the shell\'s probe names reaches the installer that understands it, and only then', async (t) => {
   // An installer in the current form, told the store the probe named.
   const installs = [];

@@ -1022,7 +1022,8 @@ function stockTemplates() {
   return {
     section: [
       '!include installer.nsh', '', 'InitPluginsDir', '', 'Section "install" INSTALL_SECTION_ID',
-      '!insertmacro uninstallOldVersion SHELL_CONTEXT', '',
+      '!insertmacro uninstallOldVersion SHELL_CONTEXT',
+      '!insertmacro handleUninstallResult SHELL_CONTEXT', '',
       '${if} $installMode == "all"', '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER',
       '  !insertmacro handleUninstallResult HKEY_CURRENT_USER', '${endIf}',
       '  SetOutPath $INSTDIR', '  !insertmacro installApplicationFiles', 'SectionEnd', '',
@@ -1095,9 +1096,65 @@ test('安装器直接解到安装目录：用 7za.exe 替代 Nsis7z，覆盖宏�
   assert.equal(adapted.filter((line) => line === '  !insertmacro installApplicationFiles').length, 1, 'the section still installs the application files, once');
   assert.ok(adapted.indexOf('!macroundef extractUsing7za') < adapted.indexOf('  !insertmacro installApplicationFiles'), 'and the override precedes that call');
 
+  const timing = macro.slice(macro.indexOf('IntOp $heluoExtractAttempts'), macro.indexOf('${if} $R0 != "0"'));
+  assert.match(timing, /IntOp \$heluoExtractAttempts \$heluoExtractAttempts \+ 1/u, 'counts every extraction attempt');
+  assert.match(timing, /heluoTick \$heluoAttemptStart/u, 'stops the clock before each 7za run');
+  assert.match(timing, /heluoAddElapsed \$heluoExtractMs \$heluoAttemptStart/u, 'adds each attempt duration to extractMs');
+  assert.match(timing, /StrCpy \$heluoExtractExitCodes "\$R0"/u, 'records the first exit code');
+  assert.match(timing, /StrCpy \$heluoExtractExitCodes "\$heluoExtractExitCodes,\$R0"/u, 'appends later exit codes');
+  assert.ok(macro.includes('Pop $R2\n        !insertmacro heluoWriteInstallTiming "extract_${HELUO_EXTRACT_ID}" "extract" "false"'), 'writes a receipt before quitting after cancellation');
+  assert.ok(macro.includes('!insertmacro heluoWriteInstallTiming "missing_${HELUO_EXTRACT_ID}" "missing-files" "false"'), 'writes a receipt before quitting when key files are missing');
+  for (const call of macro.split('\n').filter((line) => line.includes('!insertmacro heluoWriteInstallTiming'))) {
+    assert.equal(call.includes('$R1'), false, 'the receipt call never receives the raw 7za output');
+  }
+
   const templateChanged = (text) => (error) => error instanceof TemplateChangedError && error.code === 'TEMPLATE_CHANGED' && error.message.includes(text);
   assert.throws(() => adaptInstallSection('InitPluginsDir\n'), templateChanged('installSection.nsh'));
   assert.throws(() => adaptInstallSection('!include installer.nsh\n!include installer.nsh\n'), templateChanged('found 2'));
+});
+
+test('安装器时间回执：安装段、旧卸载器、解压与文件安装分别计时，只写脱敏字段并覆盖成功和失败路径（正反向）', (t) => {
+  const helpers = adaptInstallerHelpers(stockTemplates().helpers);
+  for (const macro of [
+    '!macro heluoTick OUT',
+    '!macro heluoLap OUT',
+    '!macro heluoAddElapsed TOTAL START',
+    '!macro heluoInstallTimingInit',
+    '!macro heluoWriteInstallTiming ID STAGE OK',
+  ]) {
+    assert.equal(helpers.includes(macro), true, `${macro} is defined before the section uses it`);
+  }
+  assert.match(helpers, /kernel32::GetTickCount\(\)i \.R3/u, 'the installer measures itself with a tick counter');
+  assert.match(helpers, /FileOpen \$heluoFile "\$INSTDIR\\resources\\install-timing\.json\.tmp" w/u, 'writes a temp receipt into resources');
+  assert.match(helpers, /Rename "\$INSTDIR\\resources\\install-timing\.json\.tmp" "\$INSTDIR\\resources\\install-timing\.json"/u, 'renames it to the fixed receipt name');
+  for (const field of ['schema', 'ok', 'failedStage', 'drive', 'totalMs', 'oldUninstallMs', 'extractMs', 'installFilesMs', 'extractAttempts', 'extractExitCodes']) {
+    assert.equal(helpers.includes(`"${field}"`), true, `receipt field ${field}`);
+  }
+  assert.ok(helpers.includes('"schema": "heluo-install-timing/1"'));
+  assert.ok(helpers.includes('StrCpy $heluoDrive "$INSTDIR" 2'), 'keeps only the drive prefix, not the installation path');
+  const receiptBody = helpers.slice(helpers.indexOf('!macro heluoWriteInstallTiming'), helpers.indexOf('!macroend', helpers.indexOf('!macro heluoWriteInstallTiming')));
+  assert.equal(receiptBody.includes('$R1'), false, 'raw 7za output never reaches the receipt');
+  assert.equal(receiptBody.includes('DetailPrint'), false, 'the receipt does not copy installer details');
+  assert.equal(receiptBody.includes('installApplicationFiles'), false);
+
+  const directory = join(temp(t), 'adapted-timing');
+  withDirectExtraction(stockTemplates().installer, {
+    directory, templates: stockTemplateDir(t), sevenZipPath: 'C:\\tools\\7za.exe',
+  });
+  const section = readFileSync(join(directory, 'installSection.nsh'), 'utf8');
+  const init = section.indexOf('!insertmacro heluoInstallTimingInit');
+  const phaseBeforeUninstall = section.indexOf('!insertmacro heluoTick $heluoPhaseStart');
+  const uninstall = section.indexOf('!insertmacro uninstallOldVersion SHELL_CONTEXT');
+  const handle = section.indexOf('!insertmacro handleUninstallResult SHELL_CONTEXT');
+  const oldUninstallLap = section.indexOf('!insertmacro heluoLap $heluoOldUninstallMs');
+  const installPhase = section.indexOf('!insertmacro heluoTick $heluoPhaseStart', oldUninstallLap);
+  const installFiles = section.indexOf('!insertmacro installApplicationFiles');
+  const installFilesLap = section.indexOf('!insertmacro heluoLap $heluoInstallFilesMs');
+  const restore = section.indexOf('!insertmacro heluoCarryArchives restore');
+  const success = section.indexOf('!insertmacro heluoWriteInstallTiming success none true');
+  assert.ok(init >= 0 && init < phaseBeforeUninstall && phaseBeforeUninstall < uninstall && uninstall < handle && handle < oldUninstallLap, 'install timing starts before the old uninstaller and laps after it');
+  assert.ok(oldUninstallLap < installPhase && installPhase < installFiles && installFiles < installFilesLap && installFilesLap < restore && restore < success, 'the new file installation is timed around installApplicationFiles and the receipt is written after archive restore');
+  assert.ok(helpers.includes('Delete "$INSTDIR\\resources\\install-timing.json"'));
 });
 
 test('失效保护：模板里的每一处锚点缺失或重复都点名是哪个文件；读模板时 CRLF 按 LF 对待（变异证明）', (t) => {
@@ -1106,6 +1163,7 @@ test('失效保护：模板里的每一处锚点缺失或重复都点名是哪�
     ['section', '!include installer.nsh\n'],
     ['section', '!insertmacro installApplicationFiles'],
     ['section', '!insertmacro uninstallOldVersion SHELL_CONTEXT'],
+    ['section', '!insertmacro handleUninstallResult SHELL_CONTEXT'],
     ['section', '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER'],
     ['assisted', '      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR'],
     ['helpers', '!include "extractAppPackage.nsh"'],

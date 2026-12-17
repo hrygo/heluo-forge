@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 
 import { repeatable } from './launch-url.mjs';
@@ -17,6 +17,9 @@ import { parseWebTarget } from './navigation.mjs';
 
 /** The log of the first run, relative to the application's user data directory. */
 export const DIAGNOSTIC_LOG_PARTS = ['logs', 'first-run.log'];
+/** The Windows installer's timing receipt, relative to the application's resources directory. */
+export const INSTALL_TIMING_FILE = 'install-timing.json';
+export const INSTALL_TIMING_SCHEMA = 'heluo-install-timing/1';
 /** How large the first-run log may become before it is rotated; the default of `maxBytes`. */
 export const DEFAULT_DIAGNOSTIC_MAX_BYTES = 2 * 1024 * 1024;
 /** How many rotated copies of the first-run log are kept beside it; the default of `maxRotations`. */
@@ -70,6 +73,55 @@ const stepTimings = (timings) => {
   const entries = Object.entries(steps(timings));
   return entries.length === 0 ? '' : `分步耗时（毫秒）：${entries.map(([step, ms]) => `${step}=${ms}`).join(' ')}`;
 };
+
+const INSTALL_TIMING_NUMBERS = Object.freeze(['totalMs', 'oldUninstallMs', 'extractMs', 'installFilesMs', 'extractAttempts']);
+const INSTALL_TIMING_STAGES = new Set(['none', 'extract', 'missing-files']);
+const INSTALL_EXIT_CODES = /^[0-9A-Za-z,_-]{0,120}$/u;
+
+/**
+ * Read the Windows installer's timing receipt as the installer wrote it, or
+ * null when it is absent or not that receipt. Only the fields named here are
+ * returned: a path or any other text the installer might have put in the file
+ * never reaches the log.
+ *
+ * @param {string} path
+ * @returns {{ok: boolean, failedStage: string, drive: string, totalMs: number, oldUninstallMs: number,
+ *   extractMs: number, installFilesMs: number, extractAttempts: number, extractExitCodes: string}|null}
+ */
+export function readInstallTiming(path) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return null;
+  }
+  if (raw?.schema !== INSTALL_TIMING_SCHEMA || typeof raw.ok !== 'boolean' || !INSTALL_TIMING_STAGES.has(raw.failedStage)) return null;
+  const drive = typeof raw.drive === 'string' && (raw.drive === '' || /^[A-Za-z]:$/u.test(raw.drive) || raw.drive === '\\') ? raw.drive : null;
+  if (drive === null || typeof raw.extractExitCodes !== 'string' || !INSTALL_EXIT_CODES.test(raw.extractExitCodes)) return null;
+  const timing = { ok: raw.ok, failedStage: raw.failedStage, drive, extractExitCodes: raw.extractExitCodes };
+  for (const key of INSTALL_TIMING_NUMBERS) {
+    if (!Number.isInteger(raw[key]) || raw[key] < 0) return null;
+    timing[key] = raw[key];
+  }
+  return timing;
+}
+
+/**
+ * The one line the first-run log keeps of the installer's own timings.
+ *
+ * @param {{at: Date, timing: ReturnType<typeof readInstallTiming>}} input
+ */
+export function installTimingEntry({ at, timing }) {
+  if (timing === null || timing === undefined) return '';
+  const fields = [
+    `ok=${timing.ok}`,
+    `drive=${timing.drive === '' ? '-' : timing.drive}`,
+    ...INSTALL_TIMING_NUMBERS.map((key) => `${key}=${timing[key]}`),
+    `extractExitCodes=${timing.extractExitCodes === '' ? '-' : timing.extractExitCodes}`,
+    `failedStage=${timing.failedStage}`,
+  ].join(' ');
+  return [`=== ${stamp(at)} install.timing ===`, `install.timing：${fields}`].join('\n');
+}
 
 const stamp = (at) => (at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : String(at));
 

@@ -15,6 +15,8 @@ import {
   DEFAULT_DIAGNOSTIC_MAX_BYTES,
   DEFAULT_DIAGNOSTIC_MAX_ROTATIONS,
   DIAGNOSTIC_LOG_PARTS,
+  INSTALL_TIMING_FILE,
+  INSTALL_TIMING_SCHEMA,
   REASON_LIMIT,
   REMEDY_LIMIT,
   appendDiagnostic,
@@ -26,9 +28,11 @@ import {
   firstRunDone,
   firstRunStopped,
   iamLoginRecord,
+  installTimingEntry,
   installerTimings,
   installerVerdict,
   readDiagnosisTarget,
+  readInstallTiming,
   rendererCrashRecord,
   statusQuery,
 } from '../src/diagnostic.mjs';
@@ -193,6 +197,71 @@ test('the first-run log says how long the installer\'s finished steps took, on s
   assert.equal(firstRunDone({ at: AT, outcome: { code: 0, result: { status: 'installed', timings: { host: 1.5 } } } }).includes('分步耗时'), false);
   assert.deepEqual(installerTimings({ host: 12, bad: -1, 'synthetic-secret-value': 1 }), { host: 12 });
   assert.equal(installerTimings({ bad: 'x', host: 1.5 }), undefined);
+});
+
+test('安装器时间回执：只接受格式正确的脱敏字段，首启日志一行 install.timing（正反向）', (t) => {
+  const root = temp(t);
+  const path = join(root, INSTALL_TIMING_FILE);
+  const timing = {
+    schema: INSTALL_TIMING_SCHEMA,
+    ok: true,
+    failedStage: 'none',
+    drive: 'D:',
+    totalMs: 12345,
+    oldUninstallMs: 321,
+    extractMs: 9000,
+    installFilesMs: 12000,
+    extractAttempts: 2,
+    extractExitCodes: '2,0',
+  };
+  writeFileSync(path, `${JSON.stringify(timing)}\n`);
+  const read = readInstallTiming(path);
+  assert.deepEqual(read, {
+    ok: true,
+    failedStage: 'none',
+    drive: 'D:',
+    totalMs: 12345,
+    oldUninstallMs: 321,
+    extractMs: 9000,
+    installFilesMs: 12000,
+    extractAttempts: 2,
+    extractExitCodes: '2,0',
+  });
+  assert.equal(installTimingEntry({ at: AT, timing: read }),
+    '=== 2026-11-25T12:00:00.000Z install.timing ===\n'
+    + 'install.timing：ok=true drive=D: totalMs=12345 oldUninstallMs=321 extractMs=9000 installFilesMs=12000 extractAttempts=2 extractExitCodes=2,0 failedStage=none');
+  const failed = readInstallTiming((() => {
+    const failedPath = join(root, 'failed.json');
+    writeFileSync(failedPath, JSON.stringify({ ...timing, ok: false, failedStage: 'extract', extractAttempts: 4, extractExitCodes: '2,2,2,2' }));
+    return failedPath;
+  })());
+  assert.equal(failed.failedStage, 'extract');
+  assert.equal(failed.extractAttempts, 4);
+  assert.equal(installTimingEntry({ at: AT, timing: failed }).includes('extractExitCodes=2,2,2,2'), true);
+
+  // Missing, unreadable or malformed receipts are ignored, not repeated.
+  assert.equal(readInstallTiming(join(root, 'missing.json')), null);
+  for (const bad of [
+    '{ not json',
+    JSON.stringify({ ...timing, schema: 'other' }),
+    JSON.stringify({ ...timing, ok: 'true' }),
+    JSON.stringify({ ...timing, failedStage: 'D:\\private' }),
+    JSON.stringify({ ...timing, drive: 'D:\\private' }),
+    JSON.stringify({ ...timing, totalMs: -1 }),
+    JSON.stringify({ ...timing, totalMs: 1.5 }),
+    JSON.stringify({ ...timing, extractAttempts: '1' }),
+    JSON.stringify({ ...timing, extractExitCodes: '2; D:\\private' }),
+    JSON.stringify({ ...timing, extractExitCodes: '2'.repeat(121) }),
+  ]) {
+    writeFileSync(path, bad);
+    assert.equal(readInstallTiming(path), null, bad);
+  }
+  // Extra text in the receipt never reaches the log.
+  writeFileSync(path, JSON.stringify({ ...timing, reason: 'D:\\private\\install', nested: { token: 'synthetic-secret-value' } }));
+  const clean = readInstallTiming(path);
+  assert.equal(Object.hasOwn(clean, 'reason'), false);
+  assert.equal(JSON.stringify(clean).includes('synthetic-secret-value'), false);
+  assert.equal(installTimingEntry({ at: AT, timing: null }), '');
 });
 
 test('反向：只有安装器说过的话进日志；结论之外的任何字段都不被重复', () => {
