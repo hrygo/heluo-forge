@@ -323,6 +323,46 @@ test('native finalized turn offers explicit draft recovery through the real inpu
   } finally { harness.dispose(); }
 });
 
+test('expert labels survive host text redraws and remounts without touching assistant replies', () => {
+  const start = clientSource.indexOf('function mountExpertMessageLabels()');
+  const end = clientSource.indexOf('function NativeSubmissionDock', start);
+  let notify;
+  const makeNode = () => {
+    const text = { data: '', replaceData(i, n, value) { this.data = value + this.data.slice(n); } };
+    const node = { nodeType: 1, text, closest: selector => selector.includes('data-slot')
+      ? node : { querySelector: () => node } };
+    text.parentElement = node;
+    return node;
+  };
+  const node = makeNode();
+  const document = { body: { nodeType: 1, closest: () => null, querySelectorAll: () => [node] },
+    createTreeWalker: el => ({ nextNode: () => el.text }) };
+  const observer = class {
+    constructor(fn) { notify = fn; }
+    observe() {}
+    disconnect() {}
+  };
+  const header = '<forge-experts-selection token="' + 'a'.repeat(48) + '" name="Demo%20Expert">\n';
+  node.text.data = header + 'draft';
+  const stop = new Function('document', 'MutationObserver', 'NodeFilter',
+    clientSource.slice(start, end) + '; return mountExpertMessageLabels()')(document, observer, { SHOW_TEXT: 4 });
+  try {
+    assert.equal(node.text.data, '@Demo Expert draft');
+    node.text.data = header + 'edited';
+    notify([{ type: 'characterData', target: node.text }]);
+    notify([{ type: 'characterData', target: node.text }]);
+    assert.equal(node.text.data, '@Demo Expert edited');
+    const restored = makeNode();
+    restored.text.data = header + 'history';
+    notify([{ type: 'childList', addedNodes: [restored] }]);
+    assert.equal(restored.text.data, '@Demo Expert history');
+    restored.closest = selector => selector.includes('data-slot') ? restored : null;
+    restored.text.data = header + 'quoted';
+    notify([{ type: 'childList', addedNodes: [restored] }]);
+    assert.equal(restored.text.data, header + 'quoted');
+  } finally { stop(); }
+});
+
 test('native task presentation registers supported keyed tool views and reads actual tool result content', () => {
   const harness = nativeSubmitHarness();
   try {
@@ -332,6 +372,12 @@ test('native task presentation registers supported keyed tool views and reads ac
     assert.equal(view.component({ phase: 'result', block: { isError: true, content: [] } }), null);
     assert.equal(view.component({ phase: 'running', block: { isError: false, content: [] } }), null);
     assert.equal(view.component({ phase: 'call', block: { isError: false, content: [] } }), null);
+    const wait = harness.registered.find(({ meta }) => meta.key === 'forge_experts_wait_result');
+    for (const state of ['failed', 'waiting_user', 'timeout']) {
+      const result = { taskId: 'task-1', status: state === 'timeout' ? 'running' : state, waitTimedOut: state === 'timeout' };
+      const notice = wait.component({ phase: 'result', block: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
+      assert.equal(notice.type(notice.props).props.role, 'status');
+    }
     const rendered = view.component({ phase: 'result', block: { isError: false, content: [
       { type: 'text', text: JSON.stringify({ taskId: 'task-1', requestId: 'request-1', status: 'running' }) },
     ] } });
@@ -5367,7 +5413,7 @@ test('sidebar.panellist + main registers forge-experts-directory, degrades grace
   assert.ok(mainSlot && mainSlot.meta.panelId === 'forge-experts-directory');
   assert.ok(panellistSlot && panellistSlot.meta.id === 'forge-experts-directory');
   assert.equal(modernSlots.some((s) => s.meta.name === 'shell.overlay'), false);
-  assert.equal(panellistSlot.meta.label(), '专家目录');
+  assert.equal(panellistSlot.meta.label(), '专家广场');
   assert.equal(panellistSlot.comp().props['aria-hidden'], 'true');
   assert.deepEqual(selectCalls, []);
   for (const d of modernDisposers) d();
@@ -5815,7 +5861,7 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
     assert.match(noticeText, /输入框 @ 仅用于文件与上下文引用/u);
     assert.doesNotMatch(noticeText, /聊天 @ 专家委派/u);
 
-    // 3. sidebar.panellist slot label matches button label '专家目录' (Major #8).
+    // 3. sidebar.panellist slot label matches button label '专家广场' (Major #8).
     const panelMetaBySlot = new Map();
     const layoutDisposers = [];
     exported.apply({
@@ -5830,7 +5876,7 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
       inputTriggers: { registerSource() { return () => {}; } },
       effect(fn) { layoutDisposers.push(fn()); },
     });
-    assert.equal(panelMetaBySlot.get('sidebar.panellist')?.meta?.label?.(), '专家目录');
+    assert.equal(panelMetaBySlot.get('sidebar.panellist')?.meta?.label?.(), '专家广场');
     for (const d of layoutDisposers) d();
 
     // 4. Shared plugin-level SSE bus (Major #5): apply() + ExpertsDirectoryPanel share ONE EventSource.
@@ -5904,7 +5950,7 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
     // Major #2: ARIA dialog semantics & no duplicate Escape onKeyDown prop.
     assert.equal(overlayTree.props.role, 'dialog');
     assert.equal(overlayTree.props['aria-modal'], 'true');
-    assert.equal(overlayTree.props['aria-label'], '专家目录');
+    assert.equal(overlayTree.props['aria-label'], '专家广场');
     assert.equal(overlayTree.props.onKeyDown, undefined, 'OverlayDrawer must not attach duplicate onKeyDown alongside document listener');
 
     // Attach mock DOM node to drawerRef for Tab focus trap verification (Major #2).

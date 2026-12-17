@@ -91,6 +91,24 @@ test('switching employees in one restored chat partitions history at approval an
   assert.deepEqual(delivered, approved);
 });
 
+test('history pins later generations and skips optional missing tasks', async (t) => {
+  let count = 0;
+  const host = await executionGateHarness(t, async (_, operation) => operation(() => {}), {
+    runBoundDelegation: (_, send) => send(),
+    createDelegraTask: async input => {
+      if (++count === 3) assert.deepEqual(input.reuseRefs, ['dsh-turn:task_0000000000000001:2']);
+      return { taskId: 'task_' + String(count).padStart(16, '0'), status: 'accepted' };
+    },
+    getDelegraTask: async ({ taskId }) => {
+      if (taskId.endsWith('2')) throw Object.assign(new Error('gone'), { code: 'EXPERT_TASK_NOT_FOUND' });
+      return { taskId, status: 'completed', runGeneration: 2 };
+    },
+  });
+  await host.send();
+  await host.send();
+  await host.send();
+});
+
 test('history takes six eligible turns by acceptance time even after a run of failures', async (t) => {
   const sent = [];
   const id = n => 'task_' + String(n).padStart(16, '0');

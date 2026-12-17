@@ -689,8 +689,8 @@ test('ExpertsManagementPanel injects DSH settings styles, renders capabilities &
     assert.deepEqual(allRows.map((r) => r.props['data-expert-id']), ['exp-1', 'exp-2', 'exp-3']);
     assert.ok(nodeText(allRows[2]).includes('仅可查看'));
 
-    // Switching to 专家目录 reloads directory view and resets filter
-    collectNodes(tree, (n) => n.type === 'button' && nodeText(n) === '专家目录')[0].props.onClick();
+    // Switching to 专家广场 reloads directory view and resets filter
+    collectNodes(tree, (n) => n.type === 'button' && nodeText(n) === '专家广场')[0].props.onClick();
     harness.render();
     await new Promise((r) => setTimeout(r, 25));
     assert.ok(catalogCalls.some((url) => url.includes('view=directory')));

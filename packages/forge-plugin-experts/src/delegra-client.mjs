@@ -177,6 +177,7 @@ export function computeFollowupPayloadDigest({ taskId, taskText, reuseRefs = [] 
  *   baseUrl?: string,
  *   orgId?: string,
  *   timeoutMs?: number,
+ *   attachmentTimeoutMs?: number,
  * }} options
  */
 export function createDelegraClient(options) {
@@ -219,7 +220,11 @@ export function createDelegraClient(options) {
 
     const url = buildUrl(baseUrl, path, query);
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    const budget = query?.attachmentId
+      ? (Number.isSafeInteger(options.attachmentTimeoutMs) && options.attachmentTimeoutMs > 0
+        ? options.attachmentTimeoutMs : Math.max(60_000, timeoutMs))
+      : timeoutMs;
+    const timer = controller ? setTimeout(() => controller.abort(), budget) : null;
 
     let status = 0;
     let parsed = null;
@@ -253,7 +258,7 @@ export function createDelegraClient(options) {
         }
         throw new ExpertsError(
           'EXPERT_DIRECTORY_UNAVAILABLE',
-          timedOut ? `Delegra request timed out after ${timeoutMs}ms` : 'Delegra upstream request failed',
+          timedOut ? `Delegra request timed out after ${budget}ms` : 'Delegra upstream request failed',
           { retryable: true },
         );
       }

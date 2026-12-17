@@ -315,12 +315,12 @@ export function createExpertsRoutes(ports) {
         const parts = tail.split('/');
         if (parts.length === 3 && parts[1] === 'attachments' && req.method === 'GET') {
           const taskId = decodePathSegment(parts[0], 'taskId');
-          const attachmentId = parts[2];
+          const attachmentId = parts[2].toLowerCase();
           if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(attachmentId)) {
             throw new ExpertsError('EXPERT_REQUEST_INVALID', 'Invalid attachment id');
           }
           const result = await ports.getTaskResult({ taskId, attachmentId });
-          const file = result.artifacts?.find(item => item.id === attachmentId && item.authorized === true);
+          const file = result.artifacts?.find(item => typeof item.id === 'string' && item.id.toLowerCase() === attachmentId && item.authorized === true);
           if (result.taskId !== taskId || result.status !== 'completed' || typeof file?.contentBase64 !== 'string') {
             throw new ExpertsError('EXPERT_TASK_NOT_FOUND', 'Attachment unavailable');
           }

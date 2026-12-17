@@ -58,7 +58,7 @@ function checkedPrompt(args, binding) {
     || Object.keys(args).some(key => key !== 'selectionToken' && key !== 'taskPrompt')
     || typeof args.taskPrompt !== 'string' || !args.taskPrompt.trim()
     || args.taskPrompt.includes(binding.selectionToken)
-    || /(?:token|secret|password|passwd|credential|bearer|cookie|api[-_ ]?key|密码|口令|密钥|验证码|身份证|私钥|授权码|https?:\/\/|[A-Za-z0-9_-]{28,}|[\w.+-]+@[\w.-]+\.\w+|1[3-9]\d{9}|<forge-|task_[a-f0-9]+|deliverable:)/iu.test(args.taskPrompt)) {
+    || /(?:<forge-|task_[a-f0-9]+|deliverable:)/iu.test(args.taskPrompt)) {
     throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Invalid or sensitive expert prompt');
   }
   return args.taskPrompt;
@@ -304,6 +304,9 @@ export function createNativeHostAdapter({ ctx, getHost, onRejected } = {}) {
     }
     const tool = adaptToolDefinition(definition);
     if (definition.name === EXPERT_TOOL_NAMES.STATUS) statusTool = tool;
+    if (definition.name === EXPERT_TOOL_NAMES.RESULT && !statusTool) {
+      throw new ExpertsError('EXPERT_HOST_UNAVAILABLE', 'Register expert status before result and wait tools');
+    }
     const remove = tools.register(tool);
     if (definition.name !== EXPERT_TOOL_NAMES.RESULT) return remove;
     try {

@@ -348,6 +348,12 @@ export function createGate({
         ...(content.readable ? { observations: observationsFromContent(content.value) } : {}),
       });
       // 正文读不到不是扫描器的返回值：在这里补一条同构的"未扫全"记录，交给调用方统一记账。
+      // Expert prompts may describe credentials, but must not transmit credential values or personal contacts.
+      if (isExpertEgressAction(action) && typeof args?.taskText === 'string'
+        && /(?:\b(?:token|secret|password|passwd|credential|cookie|api[-_ ]?key)\b|密码|口令|密钥|验证码|身份证|私钥|授权码)["']?\s*[:=：]\s*\S|\bbearer\s+[a-z0-9._~+/-]{12,}|[\w.+-]+@[\w.-]+\.\w+|(?:^|\D)1[3-9]\d{9}(?!\d)/iu.test(args.taskText)) {
+        const finding = { rule: 'EXPERT-PRIVATE-VALUE', severity: 'hard', field: 'taskText' };
+        return { ...scanned, hard: [...scanned.hard, finding], findings: [...scanned.findings, finding] };
+      }
       const skipped = [...scanned.skipped];
       if (content.readable === false) skipped.push({ field: 'content', reason: 'unreadable' });
       return Object.freeze({

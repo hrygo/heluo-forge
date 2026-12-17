@@ -445,7 +445,7 @@ test('DSH drafts the prompt while the bound session and original text stay under
   const picked = await harness.pick(agent, '只考虑短期');
   await harness.step(agent, [harness.message(picked, '只考虑短期')]);
   const input = { selectionToken: picked.selectionToken, taskPrompt: '为青松项目的80万元闲置资金提供低风险短期建议。' };
-  for (const extra of [{ expertId: 'other' }, { sessionId: 'other' }, { taskPrompt: ' ' }, { taskPrompt: '密码：不可外发' }]) {
+  for (const extra of [{ expertId: 'other' }, { sessionId: 'other' }, { taskPrompt: ' ' }, { taskPrompt: 'deliverable:internal' }]) {
     await assert.rejects(harness.execute(agent, { ...input, ...extra }), { code: 'EXPERT_SELECTION_INVALID' });
   }
   assert.equal(harness.calls.length, 0);
@@ -454,6 +454,18 @@ test('DSH drafts the prompt while the bound session and original text stay under
   assert.equal(sent.taskPrompt, input.taskPrompt);
   assert.equal(sent.sessionId, agent.id);
   harness.dispose();
+});
+
+test('native technical prompts reach the bound handler', async () => {
+  const harness = makeHarness();
+  try {
+    const agent = await harness.createAgent();
+    const picked = await harness.pick(agent);
+    await harness.step(agent, [harness.message(picked)]);
+    await harness.execute(agent, { ...delegateInput(agent, picked),
+      taskPrompt: 'Explain password and token rotation at https://corp.example/docs for abcdef0123456789abcdef0123456789' });
+    assert.equal(harness.calls.length, 1);
+  } finally { harness.dispose(); }
 });
 
 test('native wait reads a finished result and respects cancellation while pending', async () => {

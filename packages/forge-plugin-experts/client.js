@@ -43,10 +43,10 @@ window.__ModuleLoader__.load({
       EXPERT_MENTIONS_DISABLED: '专家候选列表预览当前未开放。',
       EXPERT_DISPATCH_DISABLED: '专家任务委派入口当前未开放。',
       EXPERT_RATE_LIMITED: '当前专家确认请求过多，请稍后重试，草稿已保留。',
-      EXPERT_UNAUTHENTICATED: '请先登录企业账号后再查看专家目录。',
+      EXPERT_UNAUTHENTICATED: '请先登录企业账号后再查看专家广场。',
       EXPERT_AUTH_INVALID: '企业登录状态无效，请重新登录。',
       EXPERT_AUTH_REVOKED: '企业授权已撤销，请重新登录。',
-      EXPERT_ORG_FORBIDDEN: '当前账号无权访问所选组织的专家目录。',
+      EXPERT_ORG_FORBIDDEN: '当前账号无权访问所选组织的专家广场。',
       EXPERT_CALL_FORBIDDEN: '当前账号仅具备查看权限，无法启停或委派该专家。',
       EXPERT_POLICY_DENIED: '当前外发委派已被企业策略拒绝，草稿已保留。',
       EXPERT_POLICY_CONFIRMATION_REQUIRED: '当前委派需要人工确认后方可发送，草稿已保留。',
@@ -62,7 +62,7 @@ window.__ModuleLoader__.load({
       EXPERT_EDIT_TOKEN_INVALID: '页面状态已过期，请刷新后重试。',
       EXPERT_EDIT_TOKEN_EXPIRED: '操作凭证已过期，请刷新后重试。',
       EXPERT_REVISION_CONFLICT: '该专家状态已在其他窗口更新，请核对最新状态。',
-      EXPERT_DIRECTORY_UNAVAILABLE: '专家目录服务暂不可达，已保留您原有的个人设置。',
+      EXPERT_DIRECTORY_UNAVAILABLE: '专家广场服务暂不可达，已保留您原有的个人设置。',
       EXPERT_STORAGE_UNAVAILABLE: '本地偏好存储暂不可用，请稍后重试。',
       EXPERT_PREF_SAVE_UNKNOWN: '保存结果尚未确认，正在回读服务端最新状态，请勿重复点击。',
       EXPERT_ISOLATION_UNVERIFIED: '目标运行环境隔离尚未验证，已暂停专家委派。',
@@ -2923,7 +2923,7 @@ window.__ModuleLoader__.load({
       if (state.phase === 'loading') {
         listBody = h('div', { className: 'fexp-state-box', 'data-testid': 'fexp-loading' },
           h('div', { className: 'fexp-spinner', 'aria-hidden': 'true' }),
-          h('span', null, '正在加载专家目录…'),
+          h('span', null, '正在加载专家广场…'),
         );
       } else if (state.items.length === 0) {
         const emptyText = view === 'callable' ? '暂无可用的专家。' : '暂无可见专家。';
@@ -2932,7 +2932,7 @@ window.__ModuleLoader__.load({
           query.trim()
             ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', onClick: () => setQuery('') }, '清除搜索条件')
             : (view === 'callable'
-              ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', onClick: () => switchView('directory') }, '查看专家目录')
+              ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', onClick: () => switchView('directory') }, '查看专家广场')
               : null),
         );
       } else if (visibleItems.length === 0) {
@@ -3057,7 +3057,7 @@ window.__ModuleLoader__.load({
                 className: 'fexp-btn fexp-btn-primary',
                 'data-testid': 'fexp-settings-open-directory',
                 onClick: () => props.onOpenDirectory(),
-              }, '前往专家目录')
+              }, '前往专家广场')
               : null,
           ),
         ),
@@ -3066,7 +3066,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'fexp-card-title-group' },
               h('div', { className: 'fexp-avatar', 'aria-hidden': 'true' }, expertAvatarIcon),
               h('div', null,
-                h('div', { className: 'fexp-card-title' }, view === 'callable' ? '我的专家' : '专家目录'),
+                h('div', { className: 'fexp-card-title' }, view === 'callable' ? '我的专家' : '专家广场'),
                 h('div', { className: 'fexp-card-subtitle' }, view === 'callable'
                   ? '显示当前组织内已获准调用的专家，默认全部未启用'
                   : '浏览当前组织内所有可见专家及其授权范围'),
@@ -3081,7 +3081,7 @@ window.__ModuleLoader__.load({
           },
             infoIcon,
             h('span', null, dispatchEnabled
-              ? '云端专家委派已开放，可在会话委派选择器或企业授权专家目录中选择已启用的专家；输入框 @ 仅用于文件与上下文引用。'
+              ? '云端专家委派已开放，可在会话委派选择器或企业授权专家广场中选择已启用的专家；输入框 @ 仅用于文件与上下文引用。'
               : '云端专家委派尚未开放，当前可在目录与设置页提前维护个人常用专家列表。'),
           ),
           h('div', { className: 'fexp-toolbar' },
@@ -3097,7 +3097,7 @@ window.__ModuleLoader__.load({
                 className: `fexp-tab${view === 'directory' ? ' fexp-tab-active' : ''}`,
                 onClick: () => switchView('directory'),
                 'aria-pressed': view === 'directory',
-              }, '专家目录'),
+              }, '专家广场'),
             ),
             h('div', { className: 'fexp-search-wrap' },
               searchIcon,
@@ -3144,7 +3144,7 @@ window.__ModuleLoader__.load({
                 type: 'button',
                 className: 'fexp-btn fexp-btn-compact',
                 disabled: state.refreshing || state.loadingMore,
-                'aria-label': '刷新专家目录',
+                'aria-label': '刷新专家广场',
                 onClick: () => load(view, query),
               }, refreshIcon, '刷新'),
             ),
@@ -3639,7 +3639,7 @@ window.__ModuleLoader__.load({
         bodyContent = h('div', { className: 'fexp-state-box', 'data-testid': 'fexp-dir-empty' },
           h('span', null, hasActiveFilters
             ? '当前筛选条件下没有匹配的专家。'
-            : (state.phase === 'error' ? '暂未能获取专家目录，请检查网络或企业登录状态后重试。' : '当前组织暂无可见专家。')),
+            : (state.phase === 'error' ? '暂未能获取专家广场，请检查网络或企业登录状态后重试。' : '当前组织暂无可见专家。')),
           hasActiveFilters
             ? h('button', {
               type: 'button',
@@ -3721,7 +3721,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'fexp-card-title-group' },
 
             h('div', { className: 'fexp-header' },
-              h('h2', null, '专家目录'),
+              h('h2', null, '专家广场'),
               h('p', { className: 'fexp-header-subtitle' }, '在对话中输入 @，邀请常用专家协作。'),
             ),
           ),
@@ -3747,7 +3747,7 @@ window.__ModuleLoader__.load({
               className: 'fexp-search-input',
               value: query,
               placeholder: '搜索专家名称或职责…',
-              'aria-label': '搜索专家目录',
+              'aria-label': '搜索专家广场',
               'data-testid': 'fexp-dir-search',
               onChange: (e) => setQuery(e?.target?.value ?? ''),
             }),
@@ -4691,7 +4691,7 @@ window.__ModuleLoader__.load({
           loadError ? h('div', { className: 'fexp-picker-menu-state is-error', role: 'status', 'data-testid': 'fexp-picker-load-error' }, loadError) : null,
           !loading && !loadError && filteredOptions.length === 0
             ? h('div', { className: 'fexp-picker-menu-state', 'data-testid': 'fexp-picker-empty' },
-              query.trim() ? '未找到匹配的专家，可调整搜索词。' : '当前会话暂无可选专家；请先在专家目录中启用常用专家。',
+              query.trim() ? '未找到匹配的专家，可调整搜索词。' : '当前会话暂无可选专家；请先在专家广场中启用常用专家。',
             )
             : null,
           ...filteredOptions.map((option, idx) => {
@@ -4722,7 +4722,7 @@ window.__ModuleLoader__.load({
                 dispatchPicker({ type: 'CLOSE_MENU' });
                 props.onOpenSettings();
               },
-            }, '打开企业授权专家目录…')
+            }, '打开企业授权专家广场…')
             : null,
         ), props.renderPortal)
         : null;
@@ -5414,7 +5414,7 @@ window.__ModuleLoader__.load({
       });
       return {
         requestExpert(expert) {
-          requestedExpert = { expert, revision: ++summonRevision, expires: Date.now() + 5000 };
+          requestedExpert = { expert, revision: ++summonRevision, expires: Date.now() + 15_000 };
           publish();
         },
         async attachExpert(sessionId, signal) {
@@ -5566,13 +5566,23 @@ window.__ModuleLoader__.load({
       return h('div', { ref, hidden: true, 'data-testid': 'fexp-chat-files' }, children);
     }
 
+    function WaitNotice({ state }) {
+      const label = { failed: '专家任务执行失败，请查看任务详情。', waiting_user: '专家需要补充信息，请查看任务详情。',
+        timeout: '专家仍在后台执行，可在任务卡刷新进度。', cancelled: '专家任务已取消。' }[state];
+      return label ? h('span', { role: 'status', className: 'fexp-task-callout' }, label) : null;
+    }
+
     function NativeExpertFiles(props = {}) {
       if (props.phase !== 'result' || props.block?.isError) return null;
       for (const part of props.block?.content ?? []) {
         if (part.type !== 'text') continue;
         let result;
         try { result = JSON.parse(part.text); } catch { continue; }
-        if (result?.status !== 'completed' || !normalizeCardId(result.taskId)) continue;
+        if (!normalizeCardId(result?.taskId)) continue;
+        if (result.waitTimedOut || ['failed', 'waiting_user', 'cancelled'].includes(result.status)) {
+          return h(WaitNotice, { state: result.waitTimedOut ? 'timeout' : result.status });
+        }
+        if (!['completed', 'succeeded'].includes(result.status)) continue;
         const files = filterAuthorizedCardItems(result.artifacts).filter(file => file.downloadable === true && file.id);
         if (!files.length) continue;
         return h(ReplyFiles, null,
@@ -5681,12 +5691,12 @@ window.__ModuleLoader__.load({
             className: 'fexp-nav-btn',
             'data-testid': 'fexp-footer-directory-btn',
             onClick: (e) => openDirectory(e?.currentTarget ?? null),
-          }, '专家目录'), '入口加载失败');
+          }, '专家广场'), '入口加载失败');
           const disposeFooter = ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
             name: 'sidebar.footer.action',
             id: 'forge-experts-directory-fallback',
             order: 25,
-            label: () => '专家目录',
+            label: () => '专家广场',
           }, FooterFallbackBtn));
           if (typeof disposeFooter === 'function') fallbackDisposers.push(disposeFooter);
 
@@ -5753,7 +5763,7 @@ window.__ModuleLoader__.load({
               className: 'fexp-overlay-backdrop',
               role: 'dialog',
               'aria-modal': 'true',
-              'aria-label': '专家目录',
+              'aria-label': '专家广场',
               'data-testid': 'fexp-overlay-drawer',
               tabIndex: -1,
               onPointerDown: (e) => { backdropPointerDownRef.current = Boolean(e?.target === e?.currentTarget); },
@@ -5772,7 +5782,7 @@ window.__ModuleLoader__.load({
               getCurrentDraft: props?.getCurrentDraft ?? (() => draftBridge.getCurrentDraft()),
               onBack: () => { setOverlayOpen(false); onCloseRef.current?.(); },
             })));
-          }, '专家目录抽屉加载失败');
+          }, '专家广场抽屉加载失败');
           const disposeOverlay = ctx.slots.inject('shell.overlay', () => ctx.slots.register({
             name: 'shell.overlay',
             id: 'forge-experts-directory-overlay',
@@ -5791,7 +5801,7 @@ window.__ModuleLoader__.load({
                 draftBridge,
                 getCurrentDraft: props?.getCurrentDraft ?? (() => draftBridge.getCurrentDraft()),
                 onBack: () => layoutRef?.selectPanel?.(null),
-              }), '专家目录加载失败');
+              }), '专家广场加载失败');
               const disposeMain = ctx.slots.inject('main', () => ctx.slots.register({
                 name: 'main',
                 key: 'forge-experts-directory',
@@ -5811,7 +5821,7 @@ window.__ModuleLoader__.load({
                 name: 'sidebar.panellist',
                 id: 'forge-experts-directory',
                 order: 25,
-                label: () => '专家目录',
+                label: () => '专家广场',
               }, PanellistBtn));
               if (typeof disposePanellist === 'function') localDisposers.push(disposePanellist);
             }

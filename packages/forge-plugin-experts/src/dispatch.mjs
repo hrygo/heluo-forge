@@ -349,6 +349,10 @@ export function createDispatchService(ports) {
     ports.assertScopeCurrent(scope.scopeEpoch, scope);
     if (result.taskId !== candidate.taskId || result.status !== 'completed'
       || result.runGeneration !== candidate.runGeneration || lookupTaskContext(scope, candidate.taskId) !== candidate) return null;
+    if (result.cancelRequested) return null;
+    if (candidate.status !== 'completed') {
+      rememberTaskContext(scope, candidate.taskId, { ...candidate, status: 'completed' });
+    }
     return Object.freeze({
       taskId: candidate.taskId,
       runGeneration: candidate.runGeneration,
@@ -684,19 +688,32 @@ export function createDispatchService(ports) {
         entry.delegationScope === binding.delegationScope &&
         lookupTaskContext(scope, entry.taskId) === entry &&
         /^task_[a-f0-9]{16}$/u.test(entry.taskId));
-      history.sort((a, b) => Date.parse(b.acceptedAt) - Date.parse(a.acceptedAt));
+      const acceptedTime = entry => Date.parse(entry.acceptedAt) || 0;
+      history.sort((a, b) => acceptedTime(b) - acceptedTime(a));
+      const deadline = Date.now() + 3500;
       const refs = [];
       for (const entry of history) {
         if (refs.length === 6) break;
         let state = entry;
         if (!['completed', 'cancelled', 'failed'].includes(entry.status)) {
-          state = await ports.getDelegraTask({ scope, taskId: entry.taskId });
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) continue;
+          try {
+            state = await withTimeout(ports.getDelegraTask({ scope, taskId: entry.taskId }), Math.min(1200, remaining));
+          } catch (error) {
+            if (['EXPERT_NOT_FOUND', 'EXPERT_TASK_NOT_FOUND'].includes(error?.code)
+              || (error?.code === 'EXPERT_DIRECTORY_UNAVAILABLE' && error.retryable !== false)) continue;
+            throw error;
+          }
+          ports.assertScopeCurrent(scope.scopeEpoch, scope);
+          if (lookupTaskContext(scope, entry.taskId) !== entry) continue;
           if (state.taskId !== entry.taskId) throw new ExpertsError('EXPERT_REQUEST_INVALID', 'Unexpected task receipt');
           rememberTaskContext(scope, entry.taskId, { ...entry, deliveredPrompt: undefined, status: state.status,
             runGeneration: state.runGeneration, cancelRequested: state.cancelRequested });
         }
-        if (state.status === 'completed' && state.runGeneration === 1 && !state.cancelRequested) {
-          refs.unshift('dsh-turn:' + entry.taskId);
+        if (state.status === 'completed' && Number.isSafeInteger(state.runGeneration)
+          && state.runGeneration >= 1 && !state.cancelRequested) {
+          refs.unshift('dsh-turn:' + entry.taskId + (state.runGeneration === 1 ? '' : ':' + state.runGeneration));
         }
       }
       input = { ...input, reuseRefs: Object.freeze(refs) };

@@ -96,6 +96,16 @@ test('real policy and expert adapter execute dispatch and followup only after na
   assert.equal('decideEgress' in host.policy, false);
 });
 
+test('technical vocabulary reaches confirmation while private values are refused', async (t) => {
+  const host = await mount(t);
+  await host.send('Explain token and password handling at https://corp.example/docs');
+  await assert.rejects(host.send('密码：不可外发'), { code: 'EXPERT_POLICY_DENIED' });
+  const syntheticAddress = ['svc-ci', 'corp.example'].join('@');
+  await assert.rejects(host.send('Email ' + syntheticAddress), { code: 'EXPERT_POLICY_DENIED' });
+  assert.equal(host.sends.length, 1);
+  assert.equal(host.cards.length, 1);
+});
+
 test('real policy hard content never reaches confirmation or delivery', async (t) => {
   const host = await mount(t);
   const privateKey = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ');
