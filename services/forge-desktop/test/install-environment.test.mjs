@@ -23,6 +23,9 @@ test('安装环境探测：只在 Windows 运行，经无壳 PowerShell 读取�
   assert.equal(seen[0].options.windowsHide, true);
   assert.equal(seen[0].options.env.HELUO_INSTALL_DRIVE, 'D:');
   assert.equal(seen[0].options.env.PATH, 'C:\\Windows');
+  const script = seen[0].args[seen[0].args.length - 1];
+  assert.match(script, /Get-Partition -DriveLetter \$Matches\[1\]/u, 'reads the disk that carries the install drive');
+  assert.equal(script.includes('Get-PhysicalDisk'), false, 'a drive that cannot be resolved is unknown, never another disk\'s media type');
 
   for (const [output, expected] of [
     [{ disk: 'HDD', antivirus: 'One Product' }, { disk: 'hdd', antivirus: ['One Product'] }],

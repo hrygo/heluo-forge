@@ -1,4 +1,4 @@
-import { appendDiagnostic, iamLoginRecord, installEnvironmentEntry, installTimingEntry, readInstallTiming } from './diagnostic.mjs';
+import { appendDiagnostic, consumeInstallTiming, iamLoginRecord, installEnvironmentEntry, installTimingEntry } from './diagnostic.mjs';
 import { createIamSession } from './iam-session.mjs';
 import { closeAction } from './lifecycle.mjs';
 import { silentShellLog } from './log.mjs';
@@ -257,24 +257,34 @@ export function startShell(electron, options) {
       ...(typeof options.dshVersion === 'string' ? { dsh: options.dshVersion } : {}),
     });
     const installTiming = typeof options.installTimingPath === 'string' && options.installTimingPath !== ''
-      ? readInstallTiming(options.installTimingPath) : null;
+      ? consumeInstallTiming(options.installTimingPath) : null;
     if (installTiming !== null) record(installTimingEntry({ at: now(), timing: installTiming }));
     // What the app needs in order to exist at all, before anything is touched.
     options.preflight?.();
     assertBindHost(bindHost);
     let needed = bridge.requiresFirstRun();
-    if (needed && platform === 'win32' && installTiming !== null) {
-      const probe = options.probeInstallEnvironment ?? ((input) => import('./install-environment.mjs').then(({ probeInstallEnvironment }) => probeInstallEnvironment(input)));
-      void Promise.resolve()
-        .then(() => probe({ platform, drive: installTiming.drive }))
-        .then((environment) => { if (environment !== null && environment !== undefined) record(installEnvironmentEntry({ at: now(), environment })); }, () => {});
-    }
     // The interface exists from the first moment; a bare default profile must
     // not (the official sign-in bypasses stay open until the patch is in).
     bridge.openWindow();
     bridge.refreshTray();
     mountPowerMonitor();
     bridge.showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
+    // Beside the first run, once the window exists: the machine facts that
+    // explain how long the installation took, measured so the log says what the
+    // probe itself cost. The window never waits for it.
+    if (needed && platform === 'win32' && installTiming !== null) {
+      const probe = options.probeInstallEnvironment ?? ((input) => import('./install-environment.mjs').then(({ probeInstallEnvironment }) => probeInstallEnvironment(input)));
+      const drive = installTiming.drive;
+      setImmediate(() => {
+        const startedAt = performance.now();
+        void Promise.resolve()
+          .then(() => probe({ platform, drive }))
+          .then((environment) => {
+            if (environment === null || environment === undefined) return;
+            record(installEnvironmentEntry({ at: now(), environment, probeMs: Math.max(0, Math.round(performance.now() - startedAt)) }));
+          }, () => {});
+      });
+    }
     // The update check needs nothing but the package, so it is under way while the
     // environment, a first run and the profile check proceed. Its answer is kept
     // for the workspace start, which consults it before any workspace appears; no

@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 
 import { repeatable } from './launch-url.mjs';
@@ -75,7 +75,7 @@ const stepTimings = (timings) => {
 };
 
 const INSTALL_TIMING_NUMBERS = Object.freeze(['totalMs', 'oldUninstallMs', 'extractMs', 'installFilesMs', 'extractAttempts']);
-const INSTALL_TIMING_OPTIONAL_NUMBERS = Object.freeze(['processCheckMs']);
+const INSTALL_TIMING_OPTIONAL_NUMBERS = Object.freeze(['processCheckMs', 'carryMs', 'moveMs', 'residualMs', 'archiveMs', 'uninstallerMs']);
 const INSTALL_TIMING_STAGES = new Set(['none', 'extract', 'missing-files']);
 const INSTALL_EXIT_CODES = /^[0-9A-Za-z,_-]{0,120}$/u;
 
@@ -88,7 +88,8 @@ const INSTALL_EXIT_CODES = /^[0-9A-Za-z,_-]{0,120}$/u;
  * @param {string} path
  * @returns {{ok: boolean, failedStage: string, drive: string, totalMs: number, oldUninstallMs: number,
  *   extractMs: number, installFilesMs: number, extractAttempts: number, extractExitCodes: string,
- *   processCheckMs?: number, oldDirMoved?: boolean}|null}
+ *   processCheckMs?: number, oldDirMoved?: boolean, carryMs?: number, moveMs?: number, residualMs?: number,
+ *   archiveMs?: number, uninstallerMs?: number}|null}
  */
 export function readInstallTiming(path) {
   let raw;
@@ -118,6 +119,25 @@ export function readInstallTiming(path) {
 }
 
 /**
+ * Read the installer's timing receipt once and remove it, so the next start
+ * does not log the same installation again. An absent or malformed receipt is
+ * left as it was: nothing was read from it.
+ *
+ * @param {string} path
+ * @returns {ReturnType<typeof readInstallTiming>}
+ */
+export function consumeInstallTiming(path) {
+  const timing = readInstallTiming(path);
+  if (timing === null) return null;
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // A receipt that cannot be removed is read again next start; it is never a start failure.
+  }
+  return timing;
+}
+
+/**
  * The one line the first-run log keeps of the installer's own timings.
  *
  * @param {{at: Date, timing: ReturnType<typeof readInstallTiming>}} input
@@ -131,7 +151,10 @@ export function installTimingEntry({ at, timing }) {
     ...(timing.processCheckMs === undefined ? [] : [`processCheckMs=${timing.processCheckMs}`]),
     `oldUninstallMs=${timing.oldUninstallMs}`,
     ...(timing.oldDirMoved === undefined ? [] : [`oldDirMoved=${timing.oldDirMoved}`]),
-    ...INSTALL_TIMING_NUMBERS.filter((key) => key !== 'totalMs' && key !== 'oldUninstallMs').map((key) => `${key}=${timing[key]}`),
+    ...['carryMs', 'moveMs', 'residualMs', 'archiveMs'].filter((key) => timing[key] !== undefined).map((key) => `${key}=${timing[key]}`),
+    `extractMs=${timing.extractMs}`,
+    ...(timing.uninstallerMs === undefined ? [] : [`uninstallerMs=${timing.uninstallerMs}`]),
+    ...INSTALL_TIMING_NUMBERS.filter((key) => !['totalMs', 'oldUninstallMs', 'extractMs'].includes(key)).map((key) => `${key}=${timing[key]}`),
     `extractExitCodes=${timing.extractExitCodes === '' ? '-' : timing.extractExitCodes}`,
     `failedStage=${timing.failedStage}`,
   ].join(' ');
@@ -140,18 +163,20 @@ export function installTimingEntry({ at, timing }) {
 
 /**
  * What the first run saw of the machine after an upgrade: the install disk's
- * media type and the antivirus products registered with Security Center. Only
- * controlled words and clipped product names are kept; nothing else reaches the log.
+ * media type, the antivirus products registered with Security Center and how
+ * long the probe took. Only controlled words, clipped product names and a
+ * duration are kept; nothing else reaches the log.
  *
- * @param {{at: Date, environment?: {disk?: string, antivirus?: string[]}|null}} input
+ * @param {{at: Date, environment?: {disk?: string, antivirus?: string[]}|null, probeMs?: number}} input
  */
-export function installEnvironmentEntry({ at, environment }) {
+export function installEnvironmentEntry({ at, environment, probeMs }) {
   if (environment === null || environment === undefined) return '';
   const disk = environment.disk === 'ssd' || environment.disk === 'hdd' ? environment.disk : 'unknown';
   const antivirus = Array.isArray(environment.antivirus)
     ? environment.antivirus.map((item) => oneLine(item)).filter((item) => item !== '').slice(0, 4).map((item) => clipped(item, 60))
     : [];
-  return [`=== ${stamp(at)} install.environment ===`, `install.environment：disk=${disk} antivirus=${antivirus.length === 0 ? 'none' : antivirus.join(', ')}`].join('\n');
+  const took = Number.isInteger(probeMs) && probeMs >= 0 ? ` probeMs=${probeMs}` : '';
+  return [`=== ${stamp(at)} install.environment ===`, `install.environment：disk=${disk} antivirus=${antivirus.length === 0 ? 'none' : antivirus.join(', ')}${took}`].join('\n');
 }
 
 const stamp = (at) => (at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : String(at));

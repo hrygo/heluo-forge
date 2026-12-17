@@ -2,7 +2,9 @@
  * The machine facts that explain how long a Windows installation took: the
  * install drive's media type and the antivirus products registered with the
  * operating system. The probe is best effort and runs beside the first run,
- * not on the way to the window; only controlled values reach the log.
+ * after the window exists, not on the way to the window; only controlled
+ * values reach the log. A drive whose disk cannot be named is `unknown`, never
+ * another disk's media type.
  */
 import { runCommand } from './process.mjs';
 
@@ -11,7 +13,6 @@ const PROBE_SCRIPT = [
   '$drive = $env:HELUO_INSTALL_DRIVE',
   "$disk = ''",
   "if ($drive -match '^([A-Za-z]):$') { $disk = (Get-Partition -DriveLetter $Matches[1] | Get-Disk | Select-Object -First 1 -ExpandProperty MediaType) }",
-  "if (-not $disk) { $disk = (Get-PhysicalDisk | Select-Object -First 1 -ExpandProperty MediaType) }",
   '$av = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | Select-Object -ExpandProperty displayName)',
   '[pscustomobject]@{ disk = [string]$disk; antivirus = @($av) } | ConvertTo-Json -Compress',
 ].join('; ');

@@ -21,6 +21,7 @@ import {
   REMEDY_LIMIT,
   appendDiagnostic,
   clipped,
+  consumeInstallTiming,
   diagnosisRecord,
   diagnosticLogPath,
   diagnosticRotatedLogPath,
@@ -267,6 +268,9 @@ test('安装器时间回执：只接受格式正确的脱敏字段，首启日�
     JSON.stringify({ ...timing, processCheckMs: -1 }),
     JSON.stringify({ ...timing, processCheckMs: '456' }),
     JSON.stringify({ ...timing, oldDirMoved: 'true' }),
+    JSON.stringify({ ...timing, moveMs: -1 }),
+    JSON.stringify({ ...timing, archiveMs: '500' }),
+    JSON.stringify({ ...timing, uninstallerMs: 1.5 }),
     JSON.stringify({ ...timing, extractExitCodes: '2; D:\\private' }),
     JSON.stringify({ ...timing, extractExitCodes: '2'.repeat(121) }),
   ]) {
@@ -281,6 +285,33 @@ test('安装器时间回执：只接受格式正确的脱敏字段，首启日�
   assert.equal(installTimingEntry({ at: AT, timing: null }), '');
 });
 
+test('安装回执的细分计时：搬移、残留清扫、归档搬运、写归档与写卸载器各自入日志，旧回执照旧解析；读后即删', (t) => {
+  const root = temp(t);
+  const path = join(root, INSTALL_TIMING_FILE);
+  const timing = {
+    schema: INSTALL_TIMING_SCHEMA, ok: true, failedStage: 'none', drive: 'C:',
+    totalMs: 50000, processCheckMs: 100, oldUninstallMs: 200, oldDirMoved: true,
+    carryMs: 300, moveMs: 400, residualMs: 50, archiveMs: 1500, extractMs: 30000, uninstallerMs: 700,
+    installFilesMs: 33000, extractAttempts: 1, extractExitCodes: '0',
+  };
+  writeFileSync(path, JSON.stringify(timing));
+  const read = readInstallTiming(path);
+  assert.equal(read.moveMs, 400);
+  assert.equal(installTimingEntry({ at: AT, timing: read }),
+    '=== 2026-11-25T12:00:00.000Z install.timing ===\n'
+    + 'install.timing：ok=true drive=C: totalMs=50000 processCheckMs=100 oldUninstallMs=200 oldDirMoved=true carryMs=300 moveMs=400 residualMs=50 archiveMs=1500 extractMs=30000 uninstallerMs=700 installFilesMs=33000 extractAttempts=1 extractExitCodes=0 failedStage=none');
+  // Only the new receipt is consumed: a valid one is read once and removed.
+  assert.equal(existsSync(path), true, 'reading does not remove the receipt');
+  const consumed = consumeInstallTiming(path);
+  assert.equal(consumed.totalMs, 50000);
+  assert.equal(existsSync(path), false, 'consuming removes the receipt');
+  assert.equal(consumeInstallTiming(path), null, 'a consumed receipt is not read again');
+  // An invalid receipt is not consumed: nothing was read from it.
+  writeFileSync(path, JSON.stringify({ ...timing, totalMs: 'bad' }));
+  assert.equal(consumeInstallTiming(path), null);
+  assert.equal(existsSync(path), true, 'an ignored receipt is left as it was');
+});
+
 test('首启环境补充：只保留受控磁盘类型与截断后的杀软产品名，不泄露路径', () => {
   assert.equal(installEnvironmentEntry({ at: AT, environment: null }), '');
   assert.equal(installEnvironmentEntry({ at: AT, environment: { disk: 'ssd', antivirus: ['Windows Defender', '  厂商\n产品  '] } }),
@@ -291,6 +322,11 @@ test('首启环境补充：只保留受控磁盘类型与截断后的杀软产�
     + 'install.environment：disk=unknown antivirus=none');
   assert.equal(installEnvironmentEntry({ at: AT, environment: { disk: 'hdd', antivirus: ['a'.repeat(100)] } }).includes(`${'a'.repeat(59)}…`), true);
   assert.equal(installEnvironmentEntry({ at: AT, environment: { disk: 'hdd', antivirus: ['a'.repeat(100)] } }).includes('a'.repeat(61)), false);
+  assert.equal(installEnvironmentEntry({ at: AT, environment: { disk: 'ssd', antivirus: [] }, probeMs: 123 }),
+    '=== 2026-11-25T12:00:00.000Z install.environment ===\n'
+    + 'install.environment：disk=ssd antivirus=none probeMs=123');
+  assert.equal(installEnvironmentEntry({ at: AT, environment: { disk: 'ssd', antivirus: [] }, probeMs: -1 }).includes('probeMs='), false);
+  assert.equal(installEnvironmentEntry({ at: AT, environment: { disk: 'ssd', antivirus: [] }, probeMs: 1.5 }).includes('probeMs='), false);
 });
 
 test('反向：只有安装器说过的话进日志；结论之外的任何字段都不被重复', () => {
