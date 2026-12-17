@@ -161,6 +161,7 @@ export function createWindowController({ electron, options, context, log, now, r
   // Held only while the user is actively playing the optional first-run mini-game
   // on a visible status page; never exposed on context or sent to the page.
   let pendingWorkspaceHandoff = null;
+  const isWaitGameDisabled = () => options.disableWaitGame === true || process.env.HELUO_DESKTOP_DISABLE_WAIT_GAME === '1';
 
   function clearPendingHandoff({ abortPage = false } = {}) {
     pendingWorkspaceHandoff = null;
@@ -224,10 +225,9 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.statusStep = query?.state === 'initializing' ? Number(query.step ?? 1) : null;
     context.ui.statusDetail = null;
     applyWindowTheme();
-    const disableWaitGame = options.disableWaitGame === true || process.env.HELUO_DESKTOP_DISABLE_WAIT_GAME === '1';
     const nextQuery = {
       platform, ...query,
-      ...(query?.state === 'initializing' && disableWaitGame ? { game: '0' } : {}),
+      ...(query?.state === 'initializing' && isWaitGameDisabled() ? { game: '0' } : {}),
       ...(context.menu.tray === null && ['failed', 'waiting-iam'].includes(query.state) ? { tray: '0' } : {}),
       ...(diagnosisTarget !== null ? { diagnose: '1' } : {}),
     };
@@ -455,7 +455,7 @@ export function createWindowController({ electron, options, context, log, now, r
           void runDiagnosis(context.ui.diagnosisTarget);
         }
       } else if (parsed.hash === '#heluo-game-active') {
-        if (context.ui.statusQuery?.state === 'initializing') {
+        if (context.ui.statusQuery?.state === 'initializing' && !isWaitGameDisabled()) {
           context.ui.statusGameActive = true;
         }
       } else if (parsed.hash === '#heluo-game-idle') {
@@ -976,6 +976,9 @@ export function createWindowController({ electron, options, context, log, now, r
     window.on('blur', () => syncWindowsChromeState({ focused: false }));
     window.on('hide', () => {
       context.update.updateNotice?.hide();
+      consumeWorkspaceHandoff();
+    });
+    window.on('minimize', () => {
       consumeWorkspaceHandoff();
     });
     window.on('closed', () => {

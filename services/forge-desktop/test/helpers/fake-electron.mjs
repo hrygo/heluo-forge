@@ -290,6 +290,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     }
     minimize() {
       this.minimized = true;
+      this.own.minimize?.();
     }
     isMinimized() {
       return this.minimized === true;
