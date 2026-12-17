@@ -8,6 +8,24 @@
 
 ## [Unreleased]
 
+## [0.2.10-test.7] - 2026-12-17
+
+本版新增随包扩展禁用配置与 DOP 工作台企业内网 OIDC 自动换票能力，修复打包版 CLI 绑定失败和技能管理器 Nacos 地址校验问题，并支持开发测试网与办公网共用 HTTP/HTTPS 客户端数据采集地址。
+
+### Added
+
+- 员工包构建配置 deploy/build.json 支持 disabledExtensions：列出的桌面扩展照常随包并安装，但安装后不选中、不启用；仓库当前将 DOP 工作台与专家智能体设为随包禁用（#1054）。
+- DOP 工作台新增 UAM OIDC 自动换票支持：使用企业账号令牌换取短期 DOP 会话并仅在进程内存按会话隔离缓存，解决企业内网登录后接口返回 403 的问题（#1056）。
+
+### Changed
+
+- 客户端数据采集支持开发测试网和办公网共用 Elasticsearch 地址。可配置 HTTP 或 HTTPS。HTTP 会明文传输写入凭据和事件数据，推荐使用 HTTPS。未配置上报时，桌面插件仍可注册统计接口，事件不落盘、不补传（#949）。
+
+### Fixed
+
+- 修复打包版小原 Work 启动时读取 app.asar 内置覆盖层失败导致终端 heluo-forge 报 IAM_CLI_BINDING_MISMATCH 的问题，并在覆盖层不可读时先撤回旧绑定（#1060）。
+- 修复技能管理器 Nacos 服务地址校验：dev 与 office 的 serverUrl 必须包含并以 /nacos 上下文路径结尾，缺失时在制包阶段拒绝并提示，避免出包后才在运行期发现企业技能库不可用（#1065）。
+
 ## [0.2.10-test.6] - 2026-12-16
 
 修复 Windows 桌面端 NSIS 安装包构建阶段重试标签展开异常导致构建中止的问题，恢复 Windows x64 安装包产出并重新校验全端测试交付包。
@@ -299,7 +317,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.6...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.7...HEAD
+[0.2.10-test.7]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.6...v0.2.10-test.7
 [0.2.10-test.6]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.5...v0.2.10-test.6
 [0.2.10-test.5]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...v0.2.10-test.5
 [0.2.7]: https://github.com/hrygo/heluo-forge/compare/v0.2.6...v0.2.7
