@@ -1710,16 +1710,15 @@ window.__ModuleLoader__.load({
       .fiam-stat-grid { display: grid; grid-template-columns: repeat(var(--stats-weeks), minmax(0,1fr)); gap: 3px; }
       .fiam-stat-day { padding: 0; appearance: none; aspect-ratio: 1; width: 100%; min-width: 0; border: 0;
         border-radius: var(--dsw-radius-xs); cursor: pointer; background: var(--dsw-alias-border-l4); }
-      .fiam-stat-day[data-level=future], .fiam-stat-day[aria-hidden] {
+      .fiam-stat-day[data-level="0"], .fiam-stat-day[aria-hidden] {
         background: color-mix(in srgb, var(--dsw-alias-border-l4) 42%, var(--surface)); }
       .fiam-stat-day[aria-hidden] { cursor: default; pointer-events: none; }
-      .fiam-stat-day[data-level=missing] { background: transparent; border: 1px dashed var(--line); }
       .fiam-stat-day[data-level="1"] { --amount: 20%; }
       .fiam-stat-day[data-level="2"] { --amount: 40%; }
       .fiam-stat-day[data-level="3"] { --amount: 60%; }
       .fiam-stat-day[data-level="4"] { --amount: 80%; }
       .fiam-stat-day[data-level="5"] { --amount: 100%; }
-      .fiam-stat-day[data-level]:not([data-level="0"],[data-level=missing],[data-level=future]) { background: color-mix(in srgb,var(--accent) var(--amount),var(--surface)); }
+      .fiam-stat-day[data-level]:not([data-level="0"]) { background: color-mix(in srgb,var(--accent) var(--amount),var(--surface)); }
       .fiam-stat-day:hover, .fiam-stats :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
       .fiam-stat-grid.fiam-stat-months { margin-top: 8px; font-size: 12px; color: var(--soft); white-space: nowrap; }
       .fiam-stat-models table { border-collapse: collapse; width: 100%; text-align: right; font-size: 13px; }
@@ -5517,13 +5516,16 @@ window.__ModuleLoader__.load({
           if ([401, 403].includes(result.status) || resultCode(result) === 'STATS_CONNECTION') {
             setState({ notice: '请确认企业账号和访问权限后再试。' });
           } else if (result.ok && result.body?.updatedAt && statsRanges.every(({ value }) => result.body[value]?.overview)) {
-            setState({ data: result.body });
+            setState({ data: result.body, activity: result.body.localActivity });
           } else {
-            throw new Error('STATS_UNAVAILABLE');
+            setState(previous => ({
+              data: previous.data, activity: result.body?.localActivity,
+              notice: previous.data ? '概览刷新失败，仍显示上次查询结果。' : '暂时无法获取使用概览，请重试。',
+            }));
           }
         } catch {
           if (request.current === controller) setState(previous => ({
-            pending: false, data: previous.data,
+            pending: false, data: previous.data, activity: previous.activity,
             notice: previous.data ? '刷新失败，仍显示上次查询结果。' : '暂时无法获取统计数据，请重试。',
           }));
         } finally {
@@ -5559,7 +5561,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (view && !ready && session.current) observe(null);
       }, [ready, view]);
-      return { ...state, data: ready ? state.data : null, ready, refresh };
+      return { ...state, data: ready ? state.data : null, activity: ready ? state.activity : null, ready, refresh };
     }
 
     function statsGlyph(name) {
@@ -5603,17 +5605,19 @@ window.__ModuleLoader__.load({
         status && h('small', { className: 'fiam-stat-status' }, status));
     }
 
-    function statsHeatmap(days, Tooltip) {
-      const first = (new Date(days[0].date).getUTCDay() + 6) % 7;
-      // Extend only the calendar. Usage, selected periods and color scale end today.
-      const last = new Date(days.at(-1).date);
-      const monthEnd = Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 1, 0);
+    function statsHeatmap(activity, Tooltip, pending) {
+      const heading = h('div', { className: 'fiam-stat-pair' }, h('h3', null, 'Token 活动'), h('small', null, '本机 · 近三个月'));
+      if (!activity) return h('section', null, heading, h('p', { role: 'status' },
+        pending ? '正在读取本机记录…' : '暂时无法读取本机记录，请刷新。'));
+      const { today, totals } = activity;
+      const last = new Date(today);
+      const start = Date.UTC(last.getUTCFullYear(), last.getUTCMonth() - 2, 1);
+      const end = Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 1, 1);
+      const first = (new Date(start).getUTCDay() + 6) % 7;
       const dayMs = 86400000;
-      const untilEnd = (monthEnd - last.getTime()) / dayMs;
-      const count = days.length + untilEnd;
+      const count = (end - start) / dayMs;
       const columns = Math.ceil((first + count) / 7);
-      const totals = days.map(d => Number.isSafeInteger(d.input) && Number.isSafeInteger(d.output) ? d.input + d.output : null);
-      const positive = totals.filter(n => n > 0).sort((a, b) => a - b);
+      const positive = Object.values(totals).filter(n => n > 0).sort((a, b) => a - b);
       const limits = [1, 2, 3, 4].map(q => positive[Math.ceil(q * positive.length / 5) - 1]);
       const months = [];
       const cells = Array.from({ length: columns * 7 }, (_, index) => {
@@ -5623,19 +5627,16 @@ window.__ModuleLoader__.load({
         if (i < 0 || i >= count) {
           return h('span', { key: index, className: 'fiam-stat-day', 'aria-hidden': true, style });
         }
-        const future = i >= days.length;
-        const date = future ? new Date(monthEnd - (count - 1 - i) * dayMs).toISOString().slice(0, 10) : days[i].date;
-        const value = totals[i];
-        const label = date.replace(/^(\d+)-(\d+)-(\d+)$/, '$1年$2月$3日') + '\n'
-          + (future ? '尚未到来' : value === null ? '暂无数据' : statsNumber(value) + ' Token');
-        const level = value ? 1 + limits.filter(limit => value > limit).length : 0;
+        const date = new Date(start + i * dayMs).toISOString().slice(0, 10);
+        const value = date <= today ? totals[date] ?? 0 : 0;
+        const label = date.replace(/^(\d+)-(\d+)-(\d+)$/, '$1年$2月$3日') + '\n' + statsNumber(value) + ' Token';
+        const level = !value ? 0 : positive[0] === positive.at(-1) ? 3 : 1 + limits.filter(limit => value > limit).length;
         if (date.endsWith('-01')) months.push(h('span', { key: date, style: { gridColumn: column } }, Number(date.slice(5, 7)) + '月'));
         return h(Tooltip, { key: date, label, portal: true, side: 'top', openOnClick: true },
           h('button', {
-            type: 'button', 'aria-label': label, 'aria-current': i === days.length - 1 ? 'date' : undefined,
-            className: 'fiam-stat-day',
-            'data-level': future ? 'future' : value === null ? 'missing' : level,
-            tabIndex: i === days.length - 1 ? 0 : -1, style,
+            type: 'button', 'aria-label': label, 'aria-current': date === today ? 'date' : undefined,
+            className: 'fiam-stat-day', 'data-level': level,
+            tabIndex: date === today ? 0 : -1, style,
             onKeyDown: event => {
               const step = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }[event.key];
               if (!step) return;
@@ -5644,8 +5645,7 @@ window.__ModuleLoader__.load({
             },
           }));
       });
-      return h('section', null,
-        h('div', { className: 'fiam-stat-pair' }, h('h3', null, 'Token 活动'), h('small', null, '最近三个月')),
+      return h('section', null, heading,
         h('div', { className: 'fiam-stat-calendar', style: { '--stats-weeks': columns } },
           h('div', { className: 'fiam-stat-grid' }, ...cells),
           h('div', { className: 'fiam-stat-grid fiam-stat-months' }, ...months)));
@@ -5721,7 +5721,7 @@ window.__ModuleLoader__.load({
 
     function StatsPanel({ sample, Tooltip, SegmentedControl }) {
       const [period, setPeriod] = React.useState('last7Days');
-      const { ready, pending, notice, data, refresh } = usePersonalStats();
+      const { ready, pending, notice, data, activity, refresh } = usePersonalStats();
       const length = statsRanges.find(r => r.value === period).days;
       const instant = data ? Date.parse(data.updatedAt) : Date.now();
       const local = new Date(instant + 8 * 3600000).toISOString();
@@ -5732,7 +5732,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'fiam-stat-heading' },
             h('div', null, h('h2', null, '我的统计'),
               data && h('time', { dateTime: data.updatedAt }, '更新于 ' + local.slice(5, 10) + ' ' + local.slice(11, 16))),
-            ready && h('small', null, '隔离预览 · Token 和预算为示例数据')),
+            ready && h('small', null, '隔离预览 · 顶部用量和预算为示例')),
           h(SegmentedControl, { id: 'fiam-period', label: '统计周期', options: statsRanges, value: period, onChange: setPeriod }),
           h(Tooltip, { label: '刷新', portal: true, side: 'bottom' },
             h('button', { type: 'button', className: 'fiam-stat-refresh', 'aria-label': '刷新', disabled: pending || !ready, onClick: refresh },
@@ -5744,7 +5744,7 @@ window.__ModuleLoader__.load({
           ready && statsSample(preview, length, Tooltip),
           notice && h('p', { role: 'status' }, notice),
           ready && h('div', { className: 'fiam-stat-card fiam-stat-columns fiam-stat-glance' },
-            statsHeatmap(preview.days, Tooltip),
+            statsHeatmap(activity, Tooltip, pending),
             !data && pending && h('div', { role: 'status', className: 'fiam-stat-loading' }, '正在获取统计数据…'),
             data && statsOverview(data[period], length)),
           data && !data[period].empty && statsReport(data[period])));

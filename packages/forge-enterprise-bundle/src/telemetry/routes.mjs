@@ -13,7 +13,7 @@ function reply(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-export function summaryRoute({ iam, getConnection, search, signal }) {
+export function summaryRoute({ iam, getConnection, search, activity, signal }) {
   return async (req, res) => {
     const refuse = (status, code) => reply(res, status, { error: { code } });
     const rejection = connectionRejection(req, getConnection);
@@ -35,18 +35,24 @@ export function summaryRoute({ iam, getConnection, search, signal }) {
     const closed = new AbortController();
     const cancel = () => closed.abort();
     res.once('close', cancel);
-    const timeout = AbortSignal.timeout(5000);
+    // Leave time for the local result to reach the client within its five-second deadline.
+    const timeout = AbortSignal.timeout(4500);
     const request = AbortSignal.any([closed.signal, timeout, signal]);
+    const now = Date.now();
+    let local;
     try {
       request.throwIfAborted();
-      const data = await querySummary(search, owner, request);
+      local = activity?.read(owner, now);
+      const data = await querySummary(search, owner, request, now);
       request.throwIfAborted();
       if (!current()) return refuse(401, 'STATS_SESSION');
-      return reply(res, 200, data);
+      return reply(res, 200, { ...data, localActivity: local });
     } catch {
       if (!current()) return refuse(401, 'STATS_SESSION');
-      if (timeout.aborted) return refuse(504, 'STATS_TIMEOUT');
-      return refuse(503, 'STATS_UNAVAILABLE');
+      if (closed.signal.aborted || signal.aborted) return;
+      return reply(res, timeout.aborted ? 504 : 503, {
+        error: { code: timeout.aborted ? 'STATS_TIMEOUT' : 'STATS_UNAVAILABLE' }, localActivity: local,
+      });
     } finally {
       res.off('close', cancel);
     }

@@ -24,7 +24,8 @@ function find(node, type) {
 async function mount(t, budget = { total: 50000, used: 17320, remaining: 32680 }, month = '2026-12') {
   let view = { state: 'ready', signedIn: true, sessionBinding: 'login-a' };
   const requests = [];
-  let answer = () => Response.json(summary);
+  const today = month + '-15';
+  let answer = () => Response.json({ ...summary, localActivity: { today, totals: { [today]: 1300, [month + '-14']: 1300 } } });
   const panel = await mountPanel((path, options) => {
     if (path === '/api/forge-iam/view') return Promise.resolve(Response.json(view));
     assert.equal(path, '/api/forge-telemetry/me/summary');
@@ -167,19 +168,46 @@ test('full calendar keeps identical styling for today and past days in every per
     const cells = p.calendar();
     assert.equal(cells.length % 7, 0);
     const dates = cells.filter(cell => cell.type === 'hint').map(cell => cell.children[0].props);
-    assert.equal(dates.length, count);
-    assert.equal(dates[14]['aria-current'], 'date');
+    const first = new Date(month + '-01');
+    first.setUTCMonth(first.getUTCMonth() - 2);
+    const before = (Date.parse(month + '-01') - first.getTime()) / 86400000;
+    assert.equal(dates.length, before + count);
+    assert.equal(dates[before + 14]['aria-current'], 'date');
+    assert.equal(dates[before + 14]['data-level'], dates[before + 13]['data-level']);
+    assert.match(dates[before + 14]['aria-label'], /1,300 Token$/);
     assert.ok(dates.every(d => d.className === 'fiam-stat-day'));
     p.period('today');
     assert.deepEqual(p.calendar().filter(cell => cell.type === 'hint').map(cell => cell.children[0].props.className), dates.map(d => d.className));
     p.period('last7Days');
-    for (const d of dates.slice(15)) {
-      assert.equal(d['data-level'], 'future');
-      assert.match(d['aria-label'], /尚未到来/);
-      assert.doesNotMatch(d['aria-label'], /Token/);
+    for (const d of [...dates.slice(0, before + 13), ...dates.slice(before + 15)]) {
+      assert.equal(d['data-level'], 0);
+      assert.match(d['aria-label'], /\n0 Token$/);
+      assert.doesNotMatch(d['aria-label'], /尚未到来|暂无/);
       assert.doesNotMatch(d.className, /selected/);
     }
     assert.match(p.text(), /Token 消耗105/);
     assert.equal(p.requests.length, 1);
   }
+});
+
+test('local activity survives ES failure and never falls back to the sample or zeros on a read error', async t => {
+  const p = await mount(t);
+  const todayLabel = () => p.calendar().find(c => c.children?.[0]?.props['aria-current'])?.props.label;
+  assert.match(todayLabel(), /1,300 Token/);
+  p.setAnswer(() => Response.json({
+    localActivity: { today: '2026-12-15', totals: { '2026-12-15': 37 } },
+  }, { status: 503 }));
+  await p.refresh();
+  assert.match(todayLabel(), /\n37 Token$/);
+  assert.match(p.text(), /概览刷新失败/);
+  p.setAnswer(() => Response.json({ ...summary, localActivity: null }));
+  await p.refresh();
+  assert.match(p.text(), /暂时无法读取本机记录/);
+  assert.match(p.text(), /完成轮次7/);
+  p.setAnswer(() => Response.json({ ...summary, localActivity: { today: '2026-12-15', totals: {} } }));
+  await p.refresh();
+  assert.match(todayLabel(), /\n0 Token$/);
+  await p.change({ state: 'ready', signedIn: true, sessionBinding: 'login-b' });
+  assert.match(p.text(), /账号状态已变化/);
+  assert.doesNotMatch(p.text(), /完成轮次7/);
 });

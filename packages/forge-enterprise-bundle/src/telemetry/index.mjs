@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { collect, employee } from './collector.mjs';
+import { localActivity } from './activity.mjs';
 import { inventory } from './inventory.mjs';
 import { parseTelemetryConfig } from './config.mjs';
 import { validData, zone } from './schema.mjs';
@@ -13,6 +14,12 @@ export function mountTelemetry(ctx, base, ipc = process) {
   const network = base.network.zone;
   if (!zone(network) || base.profile !== 'heluo-desktop'
     || ipc.env.DSH_TELEMETRY_DISABLED || ipc.env.HELUO_IAM_DESKTOP !== '1' || !ipc.connected) return;
+  const reported = new Set();
+  const warn = code => {
+    if (reported.has(code)) return;
+    reported.add(code);
+    try { ctx.logger?.warn?.('forge-telemetry: ' + code); } catch { /* unavailable on disposal */ }
+  };
   // Only the isolated probe supplies this port. The employee package has
   // no query credentials and its bulk writer is never used for reads.
   ctx.inject?.(['forgeStatsPreview', 'webServer'], host => {
@@ -20,13 +27,17 @@ export function mountTelemetry(ctx, base, ipc = process) {
     const { search } = host.forgeStatsPreview;
     const admission = bindConnectionAdmission(host);
     const active = new AbortController();
+    const activity = localActivity({ iam: ctx.iam, home: ipc.env.DSH_HOME, warn });
+    const stop = host.on('session/event', activity.observe);
     const unregister = host.webServer.register({
       kind: 'exact', path: summaryPath,
-      handler: summaryRoute({ iam: ctx.iam, getConnection: admission.getConnection, search, signal: active.signal }),
+      handler: summaryRoute({ iam: ctx.iam, getConnection: admission.getConnection, search, activity, signal: active.signal }),
     });
     return () => {
       active.abort();
       unregister();
+      stop();
+      activity.close();
       return admission.dispose();
     };
   });
@@ -35,12 +46,6 @@ export function mountTelemetry(ctx, base, ipc = process) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let assets, reader, sender, busy = false;
-  const reported = new Set();
-  const warn = code => {
-    if (reported.has(code)) return;
-    reported.add(code);
-    try { ctx.logger?.warn?.('forge-telemetry: ' + code); } catch { /* unavailable on disposal */ }
-  };
   const currentUser = () => signal.aborted ? null : employee(ctx.iam);
   // Register plugin hooks independently of the desktop's optional queue.
   const collector = collect(ctx, { currentUser, refresh: () => assets?.invalidate() });

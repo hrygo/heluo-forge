@@ -2,7 +2,7 @@
 
 本页区分仓库离线用例、本机探针、历史实机记录和待企业联调事项。设计约束见[IAM 接入详细设计](../plugins/forge-iam.md)，模块准入见[设计索引](../README.md#22-实现与验证入口)。
 
-**我的统计隔离预览**（2026-12-17，macOS arm64）。[隔离验证](../client-data-collection.md#54-个人统计隔离验证)覆盖从已登录头像菜单与设置分区进入、切换周期、查看日期与手动刷新。[客户端用例](../../../packages/forge-core-iam/test/client-stats.test.mjs)覆盖换号、卸载、刷新失败及无预览服务的菜单。用量和预算为合成数据，正式员工包不开放，个人网关计量与企业授权待验。
+**我的统计隔离预览**（2026-12-17，macOS arm64）。[隔离验证](../client-data-collection.md#54-个人统计隔离验证)覆盖从已登录头像菜单与设置分区进入、切换周期、查看日期与手动刷新。[客户端用例](../../../packages/forge-core-iam/test/client-stats.test.mjs)覆盖换号、卸载、刷新失败及无预览服务的菜单。热力图从本机日汇总读取，隔离会话中验证单次模型用量在刷新后显示且不重复累计。顶部用量和预算为合成数据，正式员工包不开放，个人网关计量与企业授权待验。
 
 **图片请求回归**（2026-12-16，macOS arm64，Node 24.22.3，DSH 0.3.0-rc.2，[#1039](https://github.com/hrygo/heluo-forge/issues/1039)）。[企业模型探针](../../../scripts/probe/run-iam-managed-models-probe.mjs)使用实际附件存储、模型适配器、合成 PNG、模拟 IAM 和回环网关。修复前图片字节上限为 `NaN`，附件服务报 `INVALID_ATTACHMENT_REF`，网关未收到图片请求。只改错误分类时，图片占位文本会触发探针失败。
 

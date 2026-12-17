@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { localActivity } from '../packages/forge-enterprise-bundle/src/telemetry/activity.mjs';
 import { employee } from '../packages/forge-enterprise-bundle/src/telemetry/collector.mjs';
 import { modelIds } from '../packages/forge-enterprise-bundle/src/telemetry/schema.mjs';
 import { summaryRequest } from '../packages/forge-enterprise-bundle/src/telemetry/query.mjs';
@@ -22,7 +27,7 @@ function emptyResult() {
   };
 }
 
-function setup() {
+function setup(activity) {
   const calls = [];
   const session = {
     signedIn: true, status: 'ready', accessExpiresAt: Date.now() + 60000,
@@ -34,11 +39,11 @@ function setup() {
   };
   const iam = { getSession: () => session, getView: () => ({ sessionBinding: fixture.binding }) };
   const handler = summaryRoute({
-    iam, signal: new AbortController().signal, getConnection: () => ({ admit: () => fixture.admission }),
+    iam, activity, signal: new AbortController().signal, getConnection: () => ({ admit: () => fixture.admission }),
     search(path, body, signal) { calls.push({ path, body, signal }); return fixture.read(); },
   });
   return Object.assign(fixture, {
-    owner: employee(iam),
+    iam, owner: employee(iam),
     async send(overrides) {
       const res = Object.assign(new EventEmitter(), {
         headers: {},
@@ -115,4 +120,142 @@ test('account switch, same employee re-login, interrupted reads, partial results
   f.read = () => { f.close(); return emptyResult(); };
   assert.equal((await f.send()).body, undefined);
   assert.equal(f.calls.at(-1).signal.aborted, true);
+});
+
+function activityFixture(t) {
+  const f = setup();
+  const home = mkdtempSync(join(tmpdir(), 'stats-activity-'));
+  const file = join(home, 'forge-stats', 'activity.sqlite');
+  const warnings = [];
+  let time = Date.parse('2026-12-31T15:59:59Z');
+  const open = () => localActivity({ home, iam: f.iam, now: () => time, warn: code => warnings.push(code) });
+  let activity = open();
+  t.after(() => { activity.close(); rmSync(home, { recursive: true, force: true }); });
+  const session = {};
+  let seq = 0;
+  function emit(type, data = {}) {
+    const event = { type, data: { turn: 1, step: 1, ...data }, seq: seq++ };
+    activity.observe(session, event);
+    return event;
+  }
+  return Object.assign(f, {
+    file, warnings, emit, setTime(value) { time = Date.parse(value); },
+    read: (owner = employee(f.iam)) => activity.read(owner),
+    replay: event => activity.observe(session, event),
+    close: () => activity.close(), reopen() { activity.close(); activity = open(); },
+  });
+}
+
+test('local activity counts only the final usage of each live attempt, cache included once, across Beijing midnight', t => {
+  const f = activityFixture(t);
+  const usage = { inputTokens: 800, outputTokens: 300, cacheReadTokens: 150, cacheWriteTokens: 50,
+    reasoningTokens: 75, totalTokens: 1300 };
+  const stream = [1, 7].map(n => ({ type: 'chunk', chunk: { type: 'usage', usage: { inputTokens: n, outputTokens: 3 } } }));
+  f.emit('assistant/message', { usage });
+  assert.equal(existsSync(f.file), false);
+  f.emit('turn/start');
+  const event = f.emit('assistant/message', { usage, stream, message: { content: 'private-example-text' } });
+  f.replay(event);
+  f.emit('assistant/message', { usage });
+  f.emit('assistant/attempt', { step: 2, stream });
+  f.emit('llm/retry-started', { step: 2 });
+  f.emit('assistant/message', { step: 2, usage: { inputTokens: 2, outputTokens: 5 } });
+  f.emit('assistant/message', { step: 3, usage: { inputTokens: -1, outputTokens: 9 } });
+  f.emit('assistant/message', { step: 4 });
+  assert.deepEqual(f.read(), { today: '2026-12-31', totals: { '2026-12-31': 1317 } });
+  f.setTime('2026-12-31T16:00:00Z');
+  f.emit('assistant/message', { step: 5, usage });
+  f.emit('turn/end');
+  f.emit('assistant/message', { step: 6, usage });
+  f.close();
+  assert.equal(f.read(), null);
+  assert.doesNotMatch(readFileSync(f.file).toString(), /private-example-text|example-a|iam\.corp\.example/);
+  const copy = f.file + '.backup';
+  copyFileSync(f.file, copy);
+  f.reopen();
+  assert.deepEqual(f.read().totals, { '2026-12-31': 1317, '2027-01-01': 1300 });
+  f.setTime('2027-02-28T16:00:00Z');
+  f.emit('turn/start');
+  f.emit('assistant/message', { usage });
+  assert.deepEqual(f.read().totals, { '2027-01-01': 1300, '2027-03-01': 1300 });
+  f.close();
+  const db = new DatabaseSync(f.file, { readOnly: true });
+  try { assert.equal(db.prepare('SELECT count(*) n FROM daily_tokens').get().n, 2); } finally { db.close(); }
+  copyFileSync(copy, f.file);
+  f.reopen();
+  f.setTime('2027-01-20T16:00:00Z');
+  assert.deepEqual(f.read().totals, { '2026-12-31': 1317, '2027-01-01': 1300 });
+  assert.deepEqual(f.warnings, []);
+});
+
+test('local usage cannot follow a login change or be read by another subject', t => {
+  const f = activityFixture(t);
+  const record = () => f.emit('assistant/message', { usage: { inputTokens: 12, outputTokens: 4 } });
+  f.session.signedIn = false;
+  f.emit('turn/start');
+  record();
+  assert.equal(f.read(), null);
+  assert.equal(existsSync(f.file), false);
+  f.session.signedIn = true;
+  f.emit('turn/start');
+  f.binding = 'new-login';
+  record();
+  assert.deepEqual(f.read().totals, {});
+  f.emit('turn/start');
+  record();
+  f.emit('turn/start');
+  f.session.principal.subject = 'other-example';
+  record();
+  assert.equal(f.read(f.owner), null);
+  assert.deepEqual(f.read().totals, {});
+  f.session.principal.subject = 'example-a';
+  assert.deepEqual(f.read().totals, { '2026-12-31': 16 });
+});
+
+test('local SQLite busy, failed commit and unsupported version leave the original totals intact', t => {
+  const f = activityFixture(t);
+  const record = () => f.emit('assistant/message', { usage: { inputTokens: 1, outputTokens: 4 } });
+  f.emit('turn/start');
+  record();
+  const db = new DatabaseSync(f.file);
+  try {
+    db.exec('BEGIN EXCLUSIVE');
+    f.emit('turn/start');
+    record();
+    assert.equal(f.read(), null);
+    db.exec('ROLLBACK');
+    assert.equal(f.read().totals['2026-12-31'], 5);
+    db.exec("CREATE TRIGGER fail_update BEFORE UPDATE ON daily_tokens BEGIN SELECT RAISE(ABORT, 'fail'); END");
+    f.emit('turn/start');
+    record();
+    assert.equal(f.read().totals['2026-12-31'], 5);
+    db.exec('DROP TRIGGER fail_update');
+    f.emit('turn/start');
+    record();
+    assert.equal(f.read().totals['2026-12-31'], 10);
+    f.close();
+    db.exec('PRAGMA user_version=2');
+  } finally { db.close(); }
+  assert.deepEqual(f.warnings, ['ACTIVITY_WRITE', 'ACTIVITY_READ', 'ACTIVITY_WRITE']);
+  const bytes = readFileSync(f.file);
+  f.reopen();
+  assert.equal(f.read(), null);
+  f.emit('turn/start');
+  record();
+  assert.deepEqual(readFileSync(f.file), bytes);
+});
+
+test('the local projection shares the admission and login gate but is independent of ES availability', async () => {
+  const owners = [];
+  const local = { today: '2026-12-17', totals: { '2026-12-17': 1300 } };
+  const f = setup({ read(owner) { owners.push(owner); return local; } });
+  assert.equal((await f.send({ headers: {} })).statusCode, 401);
+  assert.equal(owners.length, 0);
+  assert.deepEqual((await f.send()).body.localActivity, local);
+  assert.deepEqual(owners, [f.owner]);
+  assert.doesNotMatch(JSON.stringify(f.calls), /1300|localActivity|daily_tokens/);
+  f.read = () => { throw new Error('unavailable'); };
+  assert.deepEqual((await f.send()).body.localActivity, local);
+  f.read = () => { f.binding = 'new-login'; throw new Error('unavailable'); };
+  assert.deepEqual((await f.send()).body, { error: { code: 'STATS_SESSION' } });
 });

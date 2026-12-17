@@ -119,7 +119,7 @@ export async function preview(request, smoke) {
         clientId: 'dsh-desktop', callbackPort: 0, issuer: mock.issuer, authorizationEndpoint: mock.issuer + '/authorize',
         tokenEndpoint: mock.issuer + '/token', jwksUri: mock.issuer + '/jwks', revocationEndpoint: mock.issuer + '/revoke',
       } },
-      { insert: [{ id: 'stats-preview', name: 'stats-preview' }] },
+      { insert: [{ id: 'stats-preview', name: 'stats-preview', config: { exerciseActivity: smoke } }] },
     ]));
     const launch = await runtime.start();
     const executable = process.env.ELECTRON_BIN || createRequire(new URL('../../../services/forge-desktop/package.json', import.meta.url))('electron');

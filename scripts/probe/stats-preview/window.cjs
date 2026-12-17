@@ -77,7 +77,8 @@ async function start() {
     const grid = chart.querySelector('.fiam-stat-grid');
     const cells = grid.querySelectorAll('.fiam-stat-day');
     const today = grid.querySelector('[aria-current]').getAttribute('aria-label').match(/[0-9]+/g).slice(0, 3).map(Number);
-    const remaining = new Date(Date.UTC(today[0], today[1], 0)).getUTCDate() - today[2];
+    const count = (Date.UTC(today[0], today[1], 1) - Date.UTC(today[0], today[1] - 3, 1)) / 86400000;
+    const dates = [...grid.querySelectorAll('button')];
     const title = document.querySelector('.fiam-stat-heading h2').getBoundingClientRect();
     const updated = document.querySelector('.fiam-stat-heading time').getBoundingClientRect();
     const { height, right } = grid.getBoundingClientRect();
@@ -85,7 +86,8 @@ async function start() {
     return { height, beside: right < overview.getBoundingClientRect().left,
       aligned: chart.offsetTop === overview.offsetTop && rows.length === 4 && rows.every((row, i) =>
         Math.abs(row.right - rows[0].right) < 1 && (!i || rows[i - 1].bottom < row.top)),
-      complete: cells.length % 7 === 0 && grid.querySelectorAll('[data-level=future]').length === remaining,
+      complete: cells.length % 7 === 0 && dates.length === count && dates.every(day =>
+        day.dataset.level === '0' && day.getAttribute('aria-label').endsWith('\\n0 Token')),
       timestamp: updated.left > title.right && updated.top < title.bottom, summary: Boolean(overview.querySelector('p')) };
   })()`);
   assert.ok(layout.complete, 'full weeks through the last day of the month');
@@ -110,7 +112,7 @@ async function start() {
   })()`), 'today should not be singled out');
   await click('.fiam-stat-day[aria-current]');
   await until("!!document.querySelector('[role=tooltip]')");
-  assert.match(await run("document.querySelector('[role=tooltip]').textContent"), /[\d,]+ Token/u);
+  assert.match(await run("document.querySelector('[role=tooltip]').textContent"), /日\s*0 Token$/u);
   await capture('day');
   await click('.fiam-stat-day[aria-current]');
   await until("!document.querySelector('[role=tooltip]')");
@@ -121,6 +123,13 @@ async function start() {
   assert.equal(queries, 1);
   await click('.fiam-stat-refresh');
   await until("document.querySelector('.fiam-stat-refresh')?.disabled === false");
+  const recorded = "document.querySelector('.fiam-stat-day[aria-current]')?.getAttribute('aria-label').endsWith('1,300 Token')";
+  await until(recorded);
+  await click('.fiam-stat-day[aria-current]');
+  await until("document.querySelector('[role=tooltip]')?.textContent.endsWith('1,300 Token')");
+  await capture('activity');
+  await click('.fiam-stat-day[aria-current]');
+  await until("!document.querySelector('[role=tooltip]')");
   assert.equal(queries, 2);
   const section = label => "[...document.querySelectorAll('button')].find(b=>b.textContent===" + JSON.stringify(label) + ")";
   await run(section('企业账号') + '.click()');
@@ -128,6 +137,7 @@ async function start() {
   assert.equal(queries, 2);
   await run(section('我的统计') + '.click()');
   await until("!!document.querySelector('.fiam-stat-heading time')");
+  await until(recorded);
   assert.equal(queries, 3);
   window.setSize(960, 640);
   await capture('compact');
