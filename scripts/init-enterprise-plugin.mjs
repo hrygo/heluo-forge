@@ -524,6 +524,17 @@ function archiveManifest(path, packageName, version, sha256, preloadedBytes = nu
   throw new InitError('TARBALL_MANIFEST_INVALID', `init: ${packageName} ${version} 的归档根清单无法核验`, '请取得完整的交付包，核对包名、版本和摘要后重试。');
 }
 
+const EXTENSION_ARCHIVE_COMPONENT = /^[a-z][a-z0-9-]*-plugin$/u;
+
+/** 随包扩展在持久归档区里的角色目录；优先沿用交付包的 `<role>-plugin` 目录，否则由包名推导。 */
+function desktopExtensionArchiveComponent(path, packageName) {
+  const fromPath = basename(dirname(path));
+  if (EXTENSION_ARCHIVE_COMPONENT.test(fromPath)) return fromPath;
+  const short = packageName.replace(/^@heluo\/forge-/u, '');
+  const role = short.startsWith('plugin-') ? short.slice('plugin-'.length) : short.replace(/-bundle$/u, '');
+  return /^[a-z][a-z0-9-]*$/u.test(role) ? `${role}-plugin` : 'extensions';
+}
+
 function readIncomingExtensions(paths, baseVersion) {
   const incoming = new Map();
   if (!Array.isArray(paths)) return incoming;
@@ -541,7 +552,22 @@ function readIncomingExtensions(paths, baseVersion) {
     if (!grantsFoundationPeer(manifest, baseVersion)) {
       throw new InitError('EXTENSION_VERSION_MISMATCH', `init: 交付的 ${manifest.name} 不依赖此次交付的底座 ${baseVersion}`, '请使用与企业底座同批构建的扩展包。');
     }
-    incoming.set(manifest.name, { path: extPath, manifest, version: manifest.version });
+    let bytes;
+    try {
+      bytes = statSync(extPath).size;
+    } catch {
+      throw new InitError('TARBALL_MANIFEST_INVALID', `init: 扩展归档 ${basename(extPath)} 无法读取`, '请取得完整的交付包后重试。');
+    }
+    const sha256 = sha256File(extPath);
+    incoming.set(manifest.name, {
+      path: extPath,
+      manifest,
+      version: manifest.version,
+      tarballName: basename(extPath),
+      sha256,
+      bytes,
+      component: desktopExtensionArchiveComponent(extPath, manifest.name),
+    });
   }
   return incoming;
 }
@@ -3739,11 +3765,83 @@ function desktopRollbackPath(profile, record, { create = false } = {}) {
   return join(directory, tarballName);
 }
 
+/** 受管桌面扩展：随企业包交付、以独立包名留在 profile 的直接依赖（不含底座与研发套件）。 */
+function isManagedDesktopExtensionName(name) {
+  return typeof name === 'string' && name.startsWith('@heluo/forge-')
+    && name !== ENTRY_PACKAGE && name !== ENGINEERING_PACKAGE;
+}
+
+function desktopRollbackCandidates(profile, tarballName) {
+  const root = join(profile.dshHome, 'enterprise-archives', 'desktop-rollback');
+  let entries;
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory() && SHA256.test(entry.name))
+    .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+    .map((entry) => join(root, entry.name, tarballName));
+}
+
+// 旧版 profile 的随包扩展没有安装回执：从已安装清单、原 file: 归档和
+// 升级前保留的本地归档推导出与回执同形的记录，供准备与回滚共用。
+function resolveManagedDependencyArchive(profile, packageName, spec, recordFile = null) {
+  const original = archivePathFor(profile, spec);
+  if (original === null) return null;
+  if (recordFile !== null) {
+    const record = readInstallRecord(profile, packageName, recordFile);
+    if (record !== null) {
+      try {
+        return { ...recoveryArchive(profile, original, packageName, record), record };
+      } catch {
+        // Fall through to the current installation when the historical receipt
+        // is unavailable or no longer matches the retained archive.
+      }
+    }
+  }
+  const installed = installedManifestOf(profile, packageName);
+  const version = installed?.version;
+  if (typeof version !== 'string' || version === '') throw recoveryUnavailable(packageName);
+  const tarballName = basename(original);
+  let treeSha256 = '';
+  try {
+    treeSha256 = installedTreeSha256(installedPackageDir(profile, packageName));
+  } catch {
+    // A legacy extension may be missing its installed tree; the archive still
+    // pins the package name and version restored from the backup.
+  }
+  const candidates = [original, ...desktopRollbackCandidates(profile, tarballName)];
+  try {
+    const windows = windowsSetupRollbackPath(original, packageName, { tarballName });
+    if (windows !== null) candidates.push(windows);
+  } catch {
+    // The adjacent Windows stash is an optional fallback.
+  }
+  for (const candidate of candidates) {
+    try {
+      if (!lstatSync(candidate).isFile()) continue;
+      const tarballSha256 = sha256File(candidate);
+      archiveManifest(candidate, packageName, version, tarballSha256);
+      return {
+        path: candidate,
+        fromBackup: candidate !== original,
+        record: { schema: 1, package: packageName, version, tarballName, tarballSha256, installedTreeSha256: treeSha256 },
+      };
+    } catch {
+      // Try the next independently verified copy.
+    }
+  }
+  throw recoveryUnavailable(packageName);
+}
+
 /**
  * Windows 安装包在 `enterprise-assets/` 里按角色分目录存放本次 tgz，回滚归档在
  * `<app>.heluo-archives` 下镜像同样的角色目录。角色是显式映射：伴随包（如
  * dsh-plugin-teamflow）在 `engineering-plugin/companions` 下，绝不能按「不是底座
- * 就是研发套件」的旧默认值归到 engineering-plugin 角色里。
+ * 就是研发套件」的旧默认值归到 engineering-plugin 角色里；随包扩展沿用各自的
+ * `<role>-plugin` 目录。
  */
 const WINDOWS_ROLLBACK_ROLES = new Map([
   [ENTRY_PACKAGE, ['enterprise-plugin']],
@@ -3754,7 +3852,9 @@ const WINDOWS_COMPANION_ROLE = Object.freeze(['engineering-plugin', COMPANION_DI
 function windowsSetupRollbackPath(path, packageName, record) {
   const role = WINDOWS_ROLLBACK_ROLES.get(packageName)
     ?? (COMPANION_NAME.test(packageName) && packageName !== ENTRY_PACKAGE && packageName !== ENGINEERING_PACKAGE
-      ? WINDOWS_COMPANION_ROLE : null);
+      ? WINDOWS_COMPANION_ROLE
+      : (isManagedDesktopExtensionName(packageName) && EXTENSION_ARCHIVE_COMPONENT.test(basename(dirname(path)))
+        ? [basename(dirname(path))] : null));
   if (role === null) return null;
   const assets = dirname(dirname(path));
   if (basename(dirname(path)) !== role.at(-1) || basename(assets) !== 'enterprise-assets'
@@ -3833,6 +3933,22 @@ function recordAtomic(profile, plan, contents) {
   writeAtomicContents(installRecordPath(profile, plan.recordFile), contents);
 }
 
+function preserveDesktopRollbackArchive(profile, path, record) {
+  try {
+    const backup = desktopRollbackPath(profile, record, { create: true });
+    if (path !== backup) {
+      if (!pathAbsent(backup) && !lstatSync(backup).isFile()) throw recoveryUnavailable(record.package);
+      const contents = readFileSync(path);
+      if (createHash('sha256').update(contents).digest('hex') !== record.tarballSha256) throw recoveryUnavailable(record.package);
+      if (pathAbsent(backup) || sha256File(backup) !== record.tarballSha256) writeAtomicContents(backup, contents);
+    }
+    return { package: record.package, version: record.version, sha256: record.tarballSha256 };
+  } catch (error) {
+    if (error instanceof InitError && error.code === 'ROLLBACK_UNAVAILABLE') throw error;
+    throw recoveryUnavailable(record.package);
+  }
+}
+
 function prepareDesktopRollback(profile) {
   const selection = profileSelection(profile);
   const version = installedVersionOf(profile);
@@ -3848,20 +3964,40 @@ function prepareDesktopRollback(profile) {
     replacing: installedVersionOf(profile, packageName),
     selected: selection.bundles.includes(packageName),
   }));
-  return prepareRecovery(profile, plans, selection).map(({ path, record }) => {
-    try {
-      const backup = desktopRollbackPath(profile, record, { create: true });
-      if (path !== backup) {
-        if (!pathAbsent(backup) && !lstatSync(backup).isFile()) throw recoveryUnavailable(record.package);
-        const contents = readFileSync(path);
-        if (createHash('sha256').update(contents).digest('hex') !== record.tarballSha256) throw recoveryUnavailable(record.package);
-        if (pathAbsent(backup) || sha256File(backup) !== record.tarballSha256) writeAtomicContents(backup, contents);
-      }
-      return { package: record.package, version: record.version, sha256: record.tarballSha256 };
-    } catch {
-      throw recoveryUnavailable(record.package);
-    }
-  });
+  const archives = [];
+  const handled = new Set();
+  for (const { path, record } of prepareRecovery(profile, plans, selection)) {
+    archives.push(preserveDesktopRollbackArchive(profile, path, record));
+    handled.add(record.package);
+  }
+  // 覆盖所有受管 file: 依赖：小原、伴随包与其余随包扩展也要在覆盖 App 前
+  // 归档到持久目录，回滚时不再读取旧安装目录（issue #1072）。
+  const addManaged = (packageName, recordFile) => {
+    if (handled.has(packageName) || !Object.hasOwn(selection.dependencies, packageName)) return;
+    handled.add(packageName);
+    const spec = selection.dependencies[packageName];
+    if (archivePathFor(profile, spec) === null) return;
+    const resolved = resolveManagedDependencyArchive(profile, packageName, spec, recordFile);
+    archives.push(preserveDesktopRollbackArchive(profile, resolved.path, resolved.record));
+  };
+  addManaged(XIAOYUAN_PACKAGE, XIAOYUAN_INSTALL_RECORD);
+  for (const receipt of profileCompanionReceipts(profile)) addManaged(receipt.package, receipt.recordFile);
+  for (const packageName of Object.keys(selection.dependencies)) {
+    if (isManagedDesktopExtensionName(packageName)) addManaged(packageName, null);
+  }
+  return archives;
+}
+
+/** 升级前记录旧 profile 里所有受管随包扩展的回滚来源；旧恢复失败时不得再产生二次异常。 */
+function prepareExtensionRecovery(profile, selection, handled = new Set()) {
+  const items = [];
+  for (const [packageName, spec] of Object.entries(selection.dependencies ?? {})) {
+    if (!isManagedDesktopExtensionName(packageName) || handled.has(packageName)) continue;
+    if (archivePathFor(profile, spec) === null) continue;
+    const archive = resolveManagedDependencyArchive(profile, packageName, spec);
+    items.push({ plan: { packageName }, ...archive });
+  }
+  return items;
 }
 
 // If one member is changing, pnpm needs every retained file: source as well.
@@ -4021,7 +4157,7 @@ async function verifyUnmodifiedBeforeWrite({
 }
 
 async function installFoundation({
-  activePlans, recovery, extensionWrites = [], xiaoyuanPlan = null, standalone = [], disabledExtensions = new Set(), packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines,
+  activePlans, recovery, extensionRecovery = [], extensionWrites = [], xiaoyuanPlan = null, standalone = [], disabledExtensions = new Set(), packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines,
   nextEngineeringState = null,
 }) {
   // 回滚要把清单还原成进入本次安装时的字节：成员 link 的重建会重排键序与缩进。
@@ -4172,9 +4308,12 @@ async function installFoundation({
     }
     let restored = true;
     if (xiaoyuanPlan !== null) xiaoyuanPlan.preinstalled = false;
+    const extensionRecoveryNames = new Set(extensionRecovery.map(({ plan }) => plan.packageName));
     const xiaoyuanExtraRestore = xiaoyuanMerged && xiaoyuanPlan.rollbackSource !== undefined
+      && !extensionRecoveryNames.has(XIAOYUAN_PACKAGE)
       ? [{ plan: { packageName: XIAOYUAN_PACKAGE, recordFile: XIAOYUAN_INSTALL_RECORD }, path: xiaoyuanPlan.rollbackSource.path, record: xiaoyuanPlan.rollbackSource.record, fromBackup: true }]
       : [];
+    const extraRestores = [...extensionRecovery, ...xiaoyuanExtraRestore];
     // 升级前若已有成员 link，回滚后要按原样恢复，否则选择快照永远对不上。
     const entryDependencies = JSON.parse(manifestAtEntry);
     const wantedLinks = ENGINEERING_MEMBERS.filter((member) => entryDependencies.dependencies?.[member] === SUITE_MEMBER_LINKS[member]
@@ -4187,10 +4326,10 @@ async function installFoundation({
       const newlyAdded = [
         ...recovery.filter(({ path }) => path === null),
         ...extensionWrites
-          .filter((ext) => !before.bundles.includes(ext.manifest.name))
+          .filter((ext) => !Object.hasOwn(before.dependencies ?? {}, ext.manifest.name))
           .map((ext) => ({ plan: { packageName: ext.manifest.name } })),
       ];
-      const previous = [...recovery.filter(({ path }) => path !== null), ...xiaoyuanExtraRestore];
+      const previous = [...recovery.filter(({ path }) => path !== null), ...extraRestores];
       const now = profileSelection(profile);
       const remove = [
         ...newlyAdded.map(({ plan }) => plan.packageName),
@@ -4211,14 +4350,22 @@ async function installFoundation({
           lines.push(formatPackageFailure('回滚恢复旧包失败', readded));
         }
       }
-      // 恢复先前一代的成员固定：套件副本已回到原处，link 才能重新指向它。
-      if (wantedLinks.length > 0 && Object.hasOwn(profileSelection(profile).dependencies, ENGINEERING_PACKAGE)) {
+      // 恢复先前一代的成员固定：只有旧套件已成功恢复后才重钉；旧恢复失败时
+      // 不再触发第二次包操作，保留首个真实错误和现场（issue #1072）。
+      if (restored && wantedLinks.length > 0 && Object.hasOwn(profileSelection(profile).dependencies, ENGINEERING_PACKAGE)) {
         await pinSuiteMembers({ packageStep, profile, lines: [] });
       }
+      // Old disabled extensions were not in before.bundles; keep native add
+      // from re-selecting them during rollback.
+      const keepDeselected = extensionRecovery
+        .filter(({ plan }) => !before.bundles.includes(plan.packageName))
+        .map(({ plan }) => plan.packageName);
+      if (keepDeselected.length > 0) deselectExtensionBundles(profile, new Set(keepDeselected));
       restoreDeselectedExtensionBundles(profile, deselectedDisabledBundles, before);
       for (const { plan, record } of previous) {
         if (installedVersionOf(profile, plan.packageName) !== record.version
-          || installedTreeSha256(installedPackageDir(profile, plan.packageName)) !== record.installedTreeSha256) restored = false;
+          || (record.installedTreeSha256 !== '' && record.installedTreeSha256 !== undefined
+            && installedTreeSha256(installedPackageDir(profile, plan.packageName)) !== record.installedTreeSha256)) restored = false;
       }
       if (newlyAdded.some(({ plan }) => !pathAbsent(installedPackageDir(profile, plan.packageName)))) restored = false;
       if (xiaoyuanMerged && xiaoyuanPlan.rollbackSource === undefined && !pathAbsent(installedPackageDir(profile, XIAOYUAN_PACKAGE))) restored = false;
@@ -4242,7 +4389,7 @@ async function installFoundation({
     }
     try {
       const current = profileSelection(profile);
-      if (!restoredSelectionMatches(profile, before, current, recovery, xiaoyuanExtraRestore) || await readDump() !== oldDump
+      if (!restoredSelectionMatches(profile, before, current, recovery, extraRestores) || await readDump() !== oldDump
         || recovery.some(({ plan, receiptBytes }) => !isDeepStrictEqual(originalReceipt(profile, plan), receiptBytes))
         || !isDeepStrictEqual(originalEngineeringState(profile), engineeringStateAtEntry)) restored = false;
       for (const plan of activePlans) {
@@ -5758,8 +5905,12 @@ export async function runInit(input = {}) {
     const deliveredExtensions = [...incomingExtensions.values()].filter((ext) => {
       const installed = installedVersionOf(profile, ext.manifest.name);
       const selected = (profile.manifest.dsh?.profile?.bundles ?? []).includes(ext.manifest.name);
-      if (disabledExtensions.has(ext.manifest.name)) return installed !== ext.version;
-      return installed !== ext.version || !selected;
+      // A legacy file: reference inside an replaced App no longer resolves;
+      // reinstall from the verified delivery and its persistent archive.
+      const depPath = archivePathFor(profile, profile.manifest.dependencies?.[ext.manifest.name]);
+      const sourceMissing = depPath !== null && lstatSync(depPath, { throwIfNoEntry: false })?.isFile() !== true;
+      if (disabledExtensions.has(ext.manifest.name)) return installed !== ext.version || sourceMissing;
+      return installed !== ext.version || !selected || sourceMissing;
     });
     if (retiredStandalone.length > 0 && !options.dryRun) {
       retireStandaloneExtensions(profile, retiredStandalone);
@@ -5835,7 +5986,21 @@ export async function runInit(input = {}) {
     }
 
     // 环境确定后、任何扩展写入前，按员工包清单声明的适用区域裁剪（issue #776）。
-    const extensionWrites = cutExtensionsByNetworkZone(deliveredExtensions, resolvedNetworkPlan, dirname(release.dir));
+    let extensionWrites = cutExtensionsByNetworkZone(deliveredExtensions, resolvedNetworkPlan, dirname(release.dir));
+    // 与底座、研发套件、小原和伴随包一样，随包扩展也放进 DSH_HOME 的持久归档区；
+    // profile 依赖不能再指向会被覆盖的应用安装目录（issue #1072）。
+    if (foundation !== null && extensionWrites.length > 0 && !options.dryRun) {
+      const digest = desktopArchiveDigest ?? release.sha256;
+      extensionWrites = extensionWrites.map((ext) => {
+        const path = stageDesktopArchive(dshHome, digest, ext.component, {
+          tarballPath: ext.path,
+          tarballName: ext.tarballName,
+          sha256: ext.sha256,
+          bytes: ext.bytes,
+        });
+        return { ...ext, path, originalPath: ext.path };
+      });
+    }
     if (nativeSuite?.fromHistoricalReceipt && (xiaoyuanPlan?.needsInstall || extensionWrites.length > 0)) {
       throw new InitError('FOUNDATION_RECEIPT_UNVERIFIED', `init: ${ENGINEERING_PACKAGE} 存在旧安装回执，不能在同次写包流程中按原生重装复用`, '请先清理旧回执或提供与当前交付一致的安装证据，再执行本次维护。');
     }
@@ -6219,6 +6384,9 @@ export async function runInit(input = {}) {
         before = profileSelection(profile);
       }
       const recovery = prepareRecovery(profile, activePlans, before);
+      const extensionRecovery = prepareExtensionRecovery(
+        profile, before, new Set(recovery.map(({ plan }) => plan.packageName)),
+      );
       for (const plan of activePlans) {
         if (plan.unverified === true) continue;
         if (!plan.needsWrite) verifyRetainedPackage(profile, plan, before, foundation, { requireArchive: true });
@@ -6251,7 +6419,7 @@ export async function runInit(input = {}) {
       prefetchDiscovery();
       reportProgress('install');
       const installed = await installFoundation({
-        activePlans, recovery, extensionWrites, xiaoyuanPlan, standalone, disabledExtensions, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
+        activePlans, recovery, extensionRecovery, extensionWrites, xiaoyuanPlan, standalone, disabledExtensions, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
         verify: timed('verify', verify), readDump, oldDump: rollbackDump, provision: timed('provision', provision), foundation, lines,
         nextEngineeringState,
       });
