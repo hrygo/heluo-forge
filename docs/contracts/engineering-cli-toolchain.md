@@ -135,6 +135,7 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 
 - 工具链安装或探测失败**不阻断**研发套件安装：套件照常写入、核验、注册，结论带 `toolchain.status='degraded'` 与告警；
 - 失败**不触发**套件回滚，也不卸载已安装的 CLI；插件升级失败时工具链保持原样；
+- 受管插件离线安装、钉定与回滚执行时使用隔离的临时 npm 配置与 `offline=true`：profile 无 registry 依赖时保持空配置与哑源；profile 已存在工具链等 registry 依赖时，临时配置只保留当时使用的默认与 scoped registry 行（不含令牌、代理、store 或 peer 设置），使 pnpm 命中本机元数据缓存；缓存缺失或源不匹配以 `PROFILE_OFFLINE_META_MISSING` 报告；
 - 修复入口：修好 PATH 上的入口，或重跑安装器（`--maintenance` 视 profile 现状），或手工执行第 2.2 节命令。
 
 ## 5. 运行期解析

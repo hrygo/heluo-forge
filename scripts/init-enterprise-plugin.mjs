@@ -2014,38 +2014,243 @@ const PRESERVED_PM_CONFIG_KEYS = new Set([
   'npm_config_global_pnpmfile',
 ]);
 
+const NO_OFFLINE_META_CODE = 'ERR_PNPM_NO_OFFLINE_META';
+const DEFAULT_REGISTRY = 'https://registry.npmjs.org/';
+const REGISTRY_CONFIG_TIMEOUT_MS = 30_000;
+const LOCAL_DEPENDENCY_SPEC = /^(?:file:|link:|portal:)/iu;
+const REGISTRY_CONFIG_KEY = /^(?:registry|@[^:\s]+:registry)$/iu;
+const NPM_CONFIG_REGISTRY_ENV = /^(?:npm_config_|pnpm_config_)(registry|@[^:=\s]+:registry)$/iu;
+
+/**
+ * profile 清单里是否有需要向 registry 解析元数据的依赖。受管交付应只留下
+ * `file:`、`link:` 等本地依赖；工具链安装等非受管通道会写入 registry 依赖，
+ * 隔离环境需要为它们保留当初使用的 registry 配置，否则离线查询必然查不到缓存。
+ */
+function profileNeedsRegistryMetadata(profile) {
+  if (profile === undefined || profile === null) return false;
+  let manifest = profile.manifest;
+  if (typeof profile.manifestPath === 'string') {
+    try {
+      manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+    } catch {
+      // 保留 inspectProfile 读到的快照；清单不可读时按无 registry 依赖处理。
+    }
+  }
+  for (const field of ['dependencies', 'optionalDependencies']) {
+    const dependencies = manifest?.[field];
+    if (dependencies === null || typeof dependencies !== 'object' || Array.isArray(dependencies)) continue;
+    for (const spec of Object.values(dependencies)) {
+      if (typeof spec === 'string' && spec.trim() !== '' && !LOCAL_DEPENDENCY_SPEC.test(spec.trim())) return true;
+    }
+  }
+  return false;
+}
+
+function sanitizedRegistryUrl(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed === '' || /[\r\n\0]/u.test(trimmed)) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (url.username !== '' || url.password !== '') {
+      // 只保留源地址；鉴权信息不得进入临时配置或日志。
+      url.username = '';
+      url.password = '';
+      return url.toString();
+    }
+  } catch {
+    return null;
+  }
+  return trimmed;
+}
+
+function registryConfigFromEntries(entries) {
+  const values = new Map();
+  for (const [rawKey, rawValue] of entries) {
+    if (typeof rawKey !== 'string' || !REGISTRY_CONFIG_KEY.test(rawKey.trim())) continue;
+    const key = rawKey.trim().toLowerCase();
+    const value = sanitizedRegistryUrl(rawValue);
+    if (value !== null) values.set(key, value);
+  }
+  if (!values.has('registry')) values.set('registry', DEFAULT_REGISTRY);
+  const scoped = [...values.entries()].filter(([key]) => key !== 'registry').sort(([left], [right]) => left.localeCompare(right));
+  const lines = [`registry=${values.get('registry')}`, ...scoped.map(([key, value]) => `${key}=${value}`)];
+  return {
+    lines,
+    registries: [...new Set(values.values())],
+    defaultRegistry: values.get('registry'),
+    scoped: scoped.map(([key]) => key),
+  };
+}
+
+function readNpmrcRegistryEntries(path) {
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch {
+    return [];
+  }
+  const entries = [];
+  for (const rawLine of text.split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (line === '' || line.startsWith('#') || line.startsWith(';') || line.startsWith('[')) continue;
+    const equals = line.indexOf('=');
+    if (equals <= 0) continue;
+    const key = line.slice(0, equals).trim();
+    if (!REGISTRY_CONFIG_KEY.test(key)) continue;
+    let value = line.slice(equals + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+    entries.push([key, value]);
+  }
+  return entries;
+}
+
+function envValueOf(env, name) {
+  const target = name.toLowerCase();
+  for (const [key, value] of Object.entries(env ?? {})) {
+    if (key.toLowerCase() === target && typeof value === 'string' && value !== '') return value;
+  }
+  return null;
+}
+
+function registryConfigFromEnvironment(env, profile) {
+  const entries = [];
+  const home = envValueOf(env, 'HOME') ?? envValueOf(env, 'USERPROFILE') ?? homedir();
+  const globalConfig = envValueOf(env, 'npm_config_globalconfig') ?? envValueOf(env, 'pnpm_config_globalconfig');
+  if (globalConfig !== null) entries.push(...readNpmrcRegistryEntries(globalConfig));
+  const userConfig = envValueOf(env, 'npm_config_userconfig') ?? envValueOf(env, 'pnpm_config_userconfig') ?? join(home, '.npmrc');
+  entries.push(...readNpmrcRegistryEntries(userConfig));
+  if (typeof profile?.dir === 'string') entries.push(...readNpmrcRegistryEntries(join(profile.dir, '.npmrc')));
+  for (const [key, value] of Object.entries(env ?? {})) {
+    if (typeof value !== 'string' || value === '') continue;
+    const match = NPM_CONFIG_REGISTRY_ENV.exec(key);
+    if (match === null) continue;
+    entries.push([match[1], value]);
+  }
+  return registryConfigFromEntries(entries);
+}
+
+/**
+ * 解析工具链当初使用的 registry 配置（默认源与 scoped 源，均为脱敏地址）。
+ * 优先经宿主的 `dsh plugin ... config list --json` 读取实际生效配置；读取失败时
+ * 回退为只从 `.npmrc` 文件与环境变量中提取 registry 行，不启动包操作、不记录完整配置。
+ *
+ * @param {{profile?: object, env?: Record<string,string|undefined>, exec?: Function, launch?: object}} input
+ */
+export async function resolveEffectiveRegistryConfig({ profile = null, env = process.env, exec = null, launch = null } = {}) {
+  if (typeof exec === 'function' && launch !== null && typeof launch?.bin === 'string') {
+    try {
+      const result = await exec(launch.bin, [...launch.prefix, 'plugin', '--profile', profile.name, 'config', 'list', '--json'], {
+        timeout: REGISTRY_CONFIG_TIMEOUT_MS,
+        shell: false,
+        env,
+      });
+      if (result?.code === 0) {
+        const parsed = JSON.parse(String(result.stdout ?? '').trim());
+        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const entries = Object.entries(parsed).filter(([key]) => REGISTRY_CONFIG_KEY.test(key));
+          if (entries.length > 0) return registryConfigFromEntries(entries);
+        }
+      }
+    } catch {
+      // 用户配置可能含非法选项；下一次尝试静态提取 registry 行。
+    }
+  }
+  return registryConfigFromEnvironment(env, profile);
+}
+
+function createIsolatedPackageManagerRunner({ env, exec, launch, profile }) {
+  let registryPromise = null;
+  const loadRegistryConfig = () => {
+    if (registryPromise === null) {
+      registryPromise = resolveEffectiveRegistryConfig({ profile, env, exec, launch }).catch(() => null);
+    }
+    return registryPromise;
+  };
+  const runIsolated = (run) => withIsolatedPackageManagerEnv(env, run, {
+    needsRegistryMetadata: () => profileNeedsRegistryMetadata(profile),
+    loadRegistryConfig,
+  });
+  runIsolated.registryConfig = loadRegistryConfig;
+  return runIsolated;
+}
+
 /**
  * 为桌面/受管本地包操作隔离用户 `.npmrc` 与冲突的 `npm_config_*`/`pnpm_config_*` 环境变量。
  * 只用于离线安装、成员钉定、回滚与版本查询，不影响工具链源配置与用户日常终端环境。
  *
+ * profile 没有 registry 依赖时维持空配置 + 哑源；有 registry 依赖时（例如已装过
+ * 研发 CLI 工具链）生成只含 registry 行的最小配置，并继续用 `offline=true` 禁止联网。
+ *
  * @template T
  * @param {Record<string, string|undefined>} env
  * @param {(isolatedEnv: Record<string, string>) => Promise<T>|T} run
+ * @param {{profile?: object, exec?: Function, launch?: object, needsRegistryMetadata?: Function, loadRegistryConfig?: Function, registryConfig?: object}} [options]
  * @returns {Promise<T>}
  */
-export async function withIsolatedPackageManagerEnv(env, run) {
+export async function withIsolatedPackageManagerEnv(env, run, options = {}) {
   const scratch = mkdtempSync(join(tmpdir(), 'heluo-npmrc-'));
-  const emptyConfig = join(scratch, 'empty-npmrc');
-  writeFileSync(emptyConfig, '', { mode: 0o600 });
+  const configPath = join(scratch, 'isolated-npmrc');
+  const needsRegistry = options.registryConfig !== undefined
+    || (typeof options.needsRegistryMetadata === 'function'
+      ? options.needsRegistryMetadata() === true
+      : profileNeedsRegistryMetadata(options.profile));
+  let registryConfig = options.registryConfig ?? null;
+  if (needsRegistry && registryConfig === null) {
+    try {
+      if (typeof options.loadRegistryConfig === 'function') registryConfig = await options.loadRegistryConfig();
+      else if (options.profile !== undefined) {
+        registryConfig = await resolveEffectiveRegistryConfig({ profile: options.profile, env, exec: options.exec, launch: options.launch });
+      }
+    } catch {
+      registryConfig = null;
+    }
+  }
+  const registryLines = Array.isArray(registryConfig?.lines) ? registryConfig.lines.filter((line) => typeof line === 'string' && line !== '') : [];
+  const useRegistryConfig = needsRegistry && registryLines.length > 0;
+  writeFileSync(configPath, useRegistryConfig ? `${registryLines.join('\n')}\n` : '', { mode: 0o600 });
   const isolated = {};
   for (const [key, value] of Object.entries(env ?? {})) {
     if (value === undefined) continue;
     if (/^(?:npm|pnpm)_config_/iu.test(key) && !PRESERVED_PM_CONFIG_KEYS.has(key.toLowerCase())) continue;
     isolated[key] = value;
   }
-  isolated.npm_config_userconfig = emptyConfig;
-  isolated.pnpm_config_userconfig = emptyConfig;
-  isolated.npm_config_globalconfig = emptyConfig;
-  isolated.pnpm_config_globalconfig = emptyConfig;
+  isolated.npm_config_userconfig = configPath;
+  isolated.pnpm_config_userconfig = configPath;
+  isolated.npm_config_globalconfig = configPath;
+  isolated.pnpm_config_globalconfig = configPath;
   isolated.npm_config_offline = 'true';
   isolated.pnpm_config_offline = 'true';
-  isolated.npm_config_registry = 'http://127.0.0.1:9';
-  isolated.pnpm_config_registry = 'http://127.0.0.1:9';
+  if (!useRegistryConfig) {
+    isolated.npm_config_registry = 'http://127.0.0.1:9';
+    isolated.pnpm_config_registry = 'http://127.0.0.1:9';
+  }
   try {
     return await run(isolated);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+function offlineMetaError(action, result, registryConfig) {
+  const output = `${result?.stderr ?? ''}\n${result?.stdout ?? ''}`;
+  const match = /Failed to resolve (.+?) in package (?:mirror|directory)/u.exec(output);
+  const dependency = match === null ? 'registry 依赖' : match[1].trim();
+  const detail = reasonTail(result);
+  const sources = Array.isArray(registryConfig?.registries) && registryConfig.registries.length > 0
+    ? registryConfig.registries.join('、')
+    : '未解析到 registry 配置';
+  return new InitError(
+    'PROFILE_OFFLINE_META_MISSING',
+    `init: ${action}（退出码 ${result.code}）：本地缺少 ${dependency} 的离线元数据（${NO_OFFLINE_META_CODE}），本次使用的源：${sources}${detail === '' ? '' : `；${detail}`}`,
+    '确认该依赖使用的企业 npm 源未变化、本机 pnpm 元数据缓存未被清理后重试；也可以使用“重置并重试”重新准备 profile。',
+  );
+}
+
+function packageFailureError(action, result, { failureCode = 'INSTALL_FAILED', next = undefined, registryConfig = null } = {}) {
+  if (pnpmErrorCode(result) === NO_OFFLINE_META_CODE) return offlineMetaError(action, result, registryConfig);
+  return new InitError(failureCode, formatPackageFailure(action, result), next);
 }
 
 /**
@@ -3217,8 +3422,9 @@ async function verifyFoundationHost(exec, launch, env, foundation) {
 // Only ask the profile after the safe create-or-open step: the native plugin
 // command would otherwise create a profile itself. This is the same launcher
 // (including the app's embedded pnpm) and profile used for the ensuing add.
-async function verifyFoundationPnpm(exec, launch, env, profile, foundation, lines) {
-  const result = await withIsolatedPackageManagerEnv(env, (isolatedEnv) =>
+async function verifyFoundationPnpm(exec, launch, env, profile, foundation, lines, isolate = null) {
+  const runIsolated = isolate ?? ((run) => withIsolatedPackageManagerEnv(env, run, { profile, exec, launch }));
+  const result = await runIsolated((isolatedEnv) =>
     runStep(exec, launch, ['plugin', '--profile', profile.name, '--version'], VERIFY_TIMEOUT_MS, 'PNPM_VERSION_UNVERIFIED', { env: isolatedEnv }));
   if (result.code !== 0 || result.stdout.trim() !== foundation.verifiedPnpm) {
     const detail = reasonTail(result);
@@ -5377,8 +5583,9 @@ export async function runInit(input = {}) {
         profile = inspectProfile({ profile: profileName, env, home });
       }
     }
+    const isolated = createIsolatedPackageManagerRunner({ env, exec: cli, launch, profile });
     if (!options.dryRun && foundation !== null) {
-      await verifyFoundationPnpm(cli, launch, env, profile, foundation, lines);
+      await verifyFoundationPnpm(cli, launch, env, profile, foundation, lines, isolated);
       mark('profile');
     }
     if (desktopArchiveDigest !== undefined && !options.dryRun) {
@@ -5810,10 +6017,13 @@ export async function runInit(input = {}) {
       prefetchDiscovery();
       if (foundation !== null && extensionWrites.length > 0) {
         reportProgress('install');
-        const extResult = await withIsolatedPackageManagerEnv(env, (isolatedEnv) =>
+        const extResult = await isolated((isolatedEnv) =>
           runStep(cli, launch, ['plugin', '--profile', profile.name, 'add', ...extensionWrites.map((ext) => ext.path), '--offline', '--ignore-scripts'], INSTALL_TIMEOUT_MS, 'INSTALL_FAILED', { env: isolatedEnv }));
         if (extResult.code !== 0) {
-          throw new InitError('INSTALL_FAILED', formatPackageFailure('附带扩展安装失败', extResult), '停止目标 DSH，并检查宿主包管理日志后重试。');
+          throw packageFailureError('附带扩展安装失败', extResult, {
+            next: '停止目标 DSH，并检查宿主包管理日志后重试。',
+            registryConfig: await isolated.registryConfig(),
+          });
         }
         lines.push(`扩展：已同批安装 ${extensionWrites.length} 个附带扩展`);
       }
@@ -5828,8 +6038,15 @@ export async function runInit(input = {}) {
       if (foundation !== null && verifiedPackages.includes(ENGINEERING_PACKAGE)) {
         // 套件可能是此前用 dsh plugin add 原生装入的，没有成员链接；不补钉定，
         // 下面的核验会按设计拒绝就绪。这里只补链接，不补回执。
-        const pinStep = async (args, failureCode) => withIsolatedPackageManagerEnv(env, (isolatedEnv) =>
-          runStep(cli, launch, args, INSTALL_TIMEOUT_MS, failureCode, { env: isolatedEnv }));
+        const pinStep = async (args, failureCode) => {
+          const result = await isolated((isolatedEnv) =>
+            runStep(cli, launch, args, INSTALL_TIMEOUT_MS, failureCode, { env: isolatedEnv }));
+          if (result.code !== 0 && pnpmErrorCode(result) === NO_OFFLINE_META_CODE) {
+            const action = args[3] === 'install' ? '钉定研发套件成员失败' : args[3] === 'remove' ? 'dsh plugin remove 失败' : 'dsh plugin add 失败';
+            throw offlineMetaError(action, result, await isolated.registryConfig());
+          }
+          return result;
+        };
         await pinSuiteMembers({ packageStep: pinStep, profile, lines });
       }
       const verification = await timed('verify', verify)();
@@ -5981,9 +6198,16 @@ export async function runInit(input = {}) {
       const storeFailure = () => new InitError('PROFILE_STORE_MISMATCH', 'init: 受管安装的目标 profile 使用另一 pnpm store；未清理 node_modules', '退出目标宿主后使用创建该 profile 的 pnpm/store，或由管理员先核验并修复 profile。');
       if (preflight?.verdict === 'mismatch') throw storeFailure();
       const packageStep = async (args, failureCode) => {
-        const result = await withIsolatedPackageManagerEnv(env, (isolatedEnv) =>
+        const result = await isolated((isolatedEnv) =>
           runStep(cli, launch, args, INSTALL_TIMEOUT_MS, failureCode, { env: isolatedEnv }));
-        if (result.code !== 0 && pnpmErrorCode(result) === STORE_MISMATCH_CODE) throw storeFailure();
+        if (result.code !== 0) {
+          const code = pnpmErrorCode(result);
+          if (code === NO_OFFLINE_META_CODE) {
+            const action = args[3] === 'install' ? '钉定研发套件成员失败' : args[3] === 'remove' ? 'dsh plugin remove 失败' : 'dsh plugin add 失败';
+            throw offlineMetaError(action, result, await isolated.registryConfig());
+          }
+          if (code === STORE_MISMATCH_CODE) throw storeFailure();
+        }
         return result;
       };
       saveDesktopXiaoyuanSelection(xiaoyuanPlan);
