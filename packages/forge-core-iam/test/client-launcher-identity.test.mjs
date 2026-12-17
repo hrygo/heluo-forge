@@ -138,6 +138,13 @@ test('展开态不把明细重复塞进 tooltip', async (t) => {
   assert.doesNotMatch(button.props.title, /姓名 张三/);
 });
 
+test('展开态 tooltip 主身份跟随姓名优先，而不是 principal', async (t) => {
+  const panel = await launcher(t, baseView({ identity: { ...fullIdentity } }), { wide: true });
+  const button = launcherButton(panel.render());
+  assert.match(button.props.title, /^张三 · 已登录/);
+  assert.doesNotMatch(button.props.title, /E90210/);
+});
+
 test('未登录时不展示任何上一账号的画像', async (t) => {
   const panel = await launcher(t, baseView({
     state: 'signed-out', signedIn: false, canSignOut: false, canSignIn: true,

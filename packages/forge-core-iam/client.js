@@ -1889,8 +1889,8 @@ window.__ModuleLoader__.load({
       return Object.keys(fields).length === 0 ? null : fields;
     }
 
-    /** 主身份：姓名 → 工号 → principal → subject → 占位文案，逐级回退。 */
-    function identityPrimaryName(view) {
+    /** 主身份显示名：姓名 → 工号 → principal → subject → 调用方兜底文案，逐级回退。 */
+    function identityPrimaryName(view, fallback = '企业账号') {
       const fields = identityFields(view);
       if (fields?.name) return fields.name;
       if (fields?.workNo) return fields.workNo;
@@ -1898,7 +1898,7 @@ window.__ModuleLoader__.load({
       if (principal) return principal;
       const subject = typeof view?.subject === 'string' ? view.subject.trim() : '';
       if (subject) return subject;
-      return '企业账号';
+      return fallback;
     }
 
     /** 展开态副标题：工号优先，其次部门名称；都没有就返回 null，由调用方回退到状态文案。
@@ -1979,7 +1979,7 @@ window.__ModuleLoader__.load({
         return { kind: 'error', dotClass: 'error', label: '授权已失效', tooltip: '登录已失效，请重新登录' };
       }
       if (ui.ready) {
-        const name = view.principal || view.subject || '企业账号';
+        const name = identityPrimaryName(view);
         if (activation) {
           return { dotClass: 'warn', label: `已登录 · ${activation.label}`, tooltip: `${name} · 已登录 · ${activation.banner ?? activation.label}` };
         }
@@ -3198,7 +3198,7 @@ window.__ModuleLoader__.load({
               )
             ),
             h('div', null,
-              h('div', { className: 'fiam-card-title' }, ui.ready && view.principal ? view.principal : '企业账号认证'),
+              h('div', { className: 'fiam-card-title' }, ui.ready ? identityPrimaryName(view, '企业账号认证') : '企业账号认证'),
               h('div', { className: 'fiam-card-subtitle' }, ui.ready ? '已登录企业账号' : '单点登录至企业账号'),
             ),
           ),
@@ -6198,7 +6198,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'fiam-onboarding-summary-row' },
               h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, '企业身份认证'),
               h('span', { className: `fiam-badge fiam-badge-${sessionReady ? 'success' : 'warn'}` },
-                sessionReady ? (state.view.principal || '已认证') : '待登录'
+                sessionReady ? identityPrimaryName(state.view, '已认证') : '待登录'
               ),
             ),
             h('div', { className: 'fiam-onboarding-summary-row' },
