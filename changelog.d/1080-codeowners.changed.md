@@ -1,0 +1,1 @@
+- 将 `@mason-Wang` 与 `@wangdonghello` 加入全仓代码所有者，使其具备 `main` 的代码所有者审批资格（#1080）。
