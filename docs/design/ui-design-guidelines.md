@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-036 |
 | 文档名称 | 小原 Work 产品 UI 设计规范 |
-| 版本 | V1.0.0 |
+| 版本 | V1.1.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
+| 最后更新 | 2026-12-17 |
 | 门禁 | 新增与存量含前端 UI 的包准入与整改时对照复核，并接入 `test/design-tokens.test.mjs` |
 
 > 编制依据：基于仓库现行代码与设计基线提炼，统一 [产品品牌与员工体验规范](../architecture/product-brand-and-employee-experience.md)（CORP-DSH-ARCH-007）、[企业设置菜单统一与 Token 收敛详细设计](enterprise-menu-and-token-unification.md)（CORP-DSH-DESIGN-018）、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)（CORP-DSH-ENG-003）以及 `@heluo/forge-plugin-devops`、`@heluo/forge-plugin-gitee`、`@heluo/forge-engineering-bundle`、`@heluo/forge-plugin-devops-workbench`、`@heluo/forge-plugin-skills-manager` 的前端实现与守卫实践。
@@ -43,7 +43,7 @@
    - **对话流内嵌卡片**：紧凑排版、零横向溢出，优先自适应单列并遵循宿主气泡/卡片边界；
    - **独立桌面壳页**（`services/forge-desktop` 启动页、恢复页、独立登录/引导页）：脱离 DSH 宿主运行时无法消费 `--dsw-*`，统一采用 §2.1 品牌双模式自有 CSS 变量；遵守无边框窗口顶部安全区（标题栏拖拽与交通灯/窗口控制按钮）避让与 `960×640` 最小窗口尺寸下限。
 4. **单文件样式隔离与释放**：浏览器侧插件遵循 `CORP-DSH-ENG-003` P1 单 bundle 形态，须使用包级唯一类前缀（如 `.fdv-*`、`.fge-*`、`.dssm-*`、`.heluo-wb-*`）。样式注入支持两种规范方式：（a）向 `<head>` 注入 `<style data-plugin-css="@heluo/<pkg>/client.css">` 并通过 `ctx.effect` 返回显式清理函数在卸载时移除；（b）在 React 根组件内联渲染 `<style>` 随组件卸载自动释放（如 `@heluo/forge-plugin-devops`、`@heluo/forge-engineering-bundle`）。TypeScript 源码包（如 `@heluo/forge-plugin-skills-manager`）须同步维护 `src/` 与构建产物 `lib/client.js`，并配套 `test/build-output.test.mjs` 源码与产物一致性检查（`CORP-DSH-ENG-003` §3.1）。
-5. **一体双定位零耦合**：通用企业底座（`@heluo/forge-enterprise-bundle`）的任何界面、Onboarding 步骤和诊断抽屉中，严禁出现研发工具名词（`DevOps`、`Gitee`、`dop`、`gh`、`CLI`、`Token`）。研发工具仅在加载研发套件（`@heluo/forge-engineering-bundle`）或对应研发插件后出现。
+5. **一体双定位零耦合**：通用企业底座（`@heluo/forge-enterprise-bundle`）的任何界面、Onboarding 步骤和诊断抽屉中，严禁出现研发工具名词（`DevOps`、`Gitee`、`dop`、`gh`、`CLI`、`Token`）。「我的统计」中的模型用量单位写作 `Token`，该用法不指登录凭据。研发工具仅在加载研发套件（`@heluo/forge-engineering-bundle`）或对应研发插件后出现。
 
 ## 2. 主题与色彩系统（Design Tokens）
 
@@ -117,6 +117,7 @@
 | `order` | 分区 `id` | 显示名称 | 归属与出现条件 |
 |---|---|---|---|
 | `-10` | `forge-iam` | 企业账号 | `@heluo/forge-core-iam`，始终显示（纯通用视图，零研发项） |
+| `-5` | `forge-my-stats` | 我的统计 | 仅隔离预览，头像菜单可直达 |
 | `0` | `general` | 通用设置 | DSH 内置 |
 | `10` | `forge-models` | 企业模型 | `@heluo/forge-core-iam`，始终显示 |
 | `15` | `plugins` | 内置插件 | DSH 内置 |

@@ -1643,6 +1643,82 @@ window.__ModuleLoader__.load({
         flex-wrap: wrap;
       }
     `;
+    // §2.1 个人统计样式
+    const statsStyles = `
+      .fiam-stats {
+        --accent: var(--dsw-alias-state-business-primary);
+        --line: var(--dsw-alias-settings-card-stroke);
+        --surface: var(--dsw-alias-settings-card-fill);
+        --soft: var(--dsw-alias-label-secondary);
+        --stroke: .5px;
+        container-type: inline-size;
+        max-width: 720px; min-width: 0; padding: 8px 0 24px;
+        color: var(--dsw-alias-label-primary); font: var(--dsw-font-s-14); font-variant-numeric: tabular-nums;
+      }
+      .fiam-stats :is(h2,h3,dl,dd,p) { margin: 0; }
+      .fiam-stats :is(header,.fiam-stat-pair) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .fiam-stats header { flex-wrap: wrap; margin-bottom: 16px; }
+      .fiam-stats h2 { font: var(--dsw-font-m-18); font-weight: 600; margin-right: auto; }
+      .fiam-stats h3 { font: inherit; font-weight: 600; line-height: 22px; }
+      .fiam-stats :is(small,footer,dt) { font-size: 12px; line-height: 18px; color: var(--soft); }
+      .fiam-stat-hint { display: block; margin-bottom: 8px; }
+      .fiam-stat-refresh { color: var(--soft); display: grid; place-items: center; width: 32px; height: 32px;
+        border: 0; border-radius: var(--dsw-radius-md); background: transparent; cursor: pointer; }
+      .fiam-stat-refresh:hover { background: var(--dsw-alias-button-floating-hover); }
+      .fiam-stat-refresh:disabled { opacity: .5; cursor: default; }
+      .fiam-stats section { margin-top: 24px; display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
+      .fiam-stats p { font-size: 13px; color: var(--soft); }
+      .fiam-stats :is(footer,[role=status]) { margin-top: 20px; }
+      .fiam-stat-card { background: var(--surface); border: var(--stroke) solid var(--line);
+        border-radius: var(--dsw-radius-xl); padding: 0 16px; }
+      .fiam-stat-top, .fiam-stat-metrics { display: grid; grid-auto-columns: minmax(0,1fr); grid-auto-flow: column; padding: 18px 0; }
+      .fiam-stat-top > div { padding: 0 20px; font-size: 13px; font-weight: 500; }
+      .fiam-stat-top > div + div, .fiam-stat-metrics > div + div { border-inline-start: var(--stroke) solid var(--line); }
+      .fiam-stat-top strong { display: block; font-size: clamp(20px, 5.4cqi, 30px); line-height: 1.25;
+        letter-spacing: -.035em; font-weight: 600; margin: 6px 0 12px; overflow-wrap: anywhere; }
+      .fiam-stat-top .fiam-stat-pair { color: var(--soft); font-weight: 400; line-height: 22px; }
+      .fiam-stat-pair span { color: var(--dsw-alias-label-primary); }
+      .fiam-stat-bar { height: 5px; border-radius: var(--dsw-radius-xs); background: var(--dsw-alias-border-l4);
+        margin: 10px 0 6px; overflow: hidden; color: var(--accent); }
+      .fiam-stat-bar.split { background: color-mix(in srgb,var(--accent) 34%,var(--surface)); }
+      .fiam-stat-bar i { display: block; height: 100%; background: currentColor; }
+      .fiam-stats .warn { color: var(--dsw-alias-state-warn-primary); }
+      .fiam-stats .danger { color: var(--dsw-alias-state-error-primary); }
+      .fiam-stat-grid { display: grid; grid-template-columns: repeat(var(--stats-weeks), minmax(0,1fr)); gap: clamp(3px,1cqi,6px); }
+      .fiam-stat-day { padding: 0; appearance: none; aspect-ratio: 1; width: 100%; min-width: 0; border: 0;
+        border-radius: min(1.1cqi, var(--dsw-radius-sm)); cursor: pointer; background: var(--dsw-alias-border-l4); }
+      .fiam-stat-day[data-level=missing] { background: transparent; border: 1px dashed var(--line); }
+      .fiam-stat-day[data-level="1"] { --amount: 20%; }
+      .fiam-stat-day[data-level="2"] { --amount: 40%; }
+      .fiam-stat-day[data-level="3"] { --amount: 60%; }
+      .fiam-stat-day[data-level="4"] { --amount: 80%; }
+      .fiam-stat-day[data-level="5"] { --amount: 100%; }
+      .fiam-stat-day:not([data-level="0"],[data-level=missing]) { background: color-mix(in srgb,var(--accent) var(--amount),var(--surface)); }
+      .fiam-stat-day.selected { box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent); }
+      .fiam-stat-day:is(:hover,[aria-current]), .fiam-stats button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+      .fiam-stat-grid.fiam-stat-months { margin-top: 8px; font-size: 12px; color: var(--soft); white-space: nowrap; }
+      .fiam-stat-metrics > div { display: flex; flex-direction: column-reverse; text-align: center; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+      .fiam-stat-metrics dd { font-size: 20px; font-weight: 600; }
+      .fiam-stat-model { padding: 14px 0; font-size: 13px; font-weight: 500; }
+      .fiam-stat-model + div { border-top: var(--stroke) solid var(--line); }
+      .fiam-stat-loading { padding: 26px; text-align: center; color: var(--soft); background: var(--surface); border-radius: var(--dsw-radius-xl); }
+      @media (max-resolution: 1.5dppx) { .fiam-stats { --stroke: 1px; } }
+      @container (max-width: 519px) {
+        .fiam-stat-top { grid-auto-flow: row; gap: 16px; }
+        .fiam-stat-top > div + div { border: 0; border-top: var(--stroke) solid var(--line); padding-top: 16px; }
+        .fiam-stat-metrics:has(> :nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2,minmax(0,1fr)); row-gap: 16px; }
+        .fiam-stat-metrics > div:nth-child(3):has(+ div) { border: 0; }
+        .fiam-stats header [role=tablist] { order: 1; width: 100%; box-sizing: border-box; }
+        .fiam-stats header [role=tab] { padding: 0 4px; }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .fiam-stat-day { transition: outline-color 100ms; }
+        .fiam-stat-bar i { transition: width 160ms; }
+        .fiam-stats:has([aria-busy=true]) .fiam-stat-refresh svg { animation: fiam-stat-spin 1s linear infinite; }
+      }
+      @keyframes fiam-stat-spin { to { transform: rotate(1turn); } }
+    `;
+
     // §3 图标与纯工具
     const interactionStyle = () => h('style', null, interactionStyles);
 
@@ -2289,9 +2365,9 @@ window.__ModuleLoader__.load({
       return view;
     }
 
-    async function getJson(path, { signal } = {}) {
+    async function getJson(path, { signal, headers } = {}) {
       const startedAt = sessionMonotonicNow();
-      const response = signal ? await fetch(path, { signal }) : await fetch(path);
+      const response = headers || signal ? await fetch(path, { signal, ...(headers ? { headers } : {}) }) : await fetch(path);
       return { ok: response.ok, status: response.status, body: await readJson(response, startedAt) };
     }
 
@@ -5349,7 +5425,240 @@ window.__ModuleLoader__.load({
       );
     }
 
-    // §14.4 模型面板
+    // §14.4 我的统计（仅隔离预览装配数据源）
+    const statsRanges = [
+      { value: 'today', label: '今天', days: 1 },
+      { value: 'last7Days', label: '近 7 天', days: 7 },
+      { value: 'last30Days', label: '近 30 天', days: 30 },
+    ];
+    const statsNumber = n => n.toLocaleString('zh-CN');
+    const statsPercent = (n, total) => total > 0 ? (100 * n / total).toFixed(1) + '%' : '—';
+    const statsDuration = ms => ms == null ? '—' : (ms / 1000).toFixed(1) + ' 秒';
+    const statsMoney = cents => '¥' + (cents / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const statsModelNames = {
+      'deepseek-chat': 'DeepSeek Chat', 'deepseek-reasoner': 'DeepSeek Reasoner',
+      'deepseek-v4-pro': 'DeepSeek V4 Pro', 'deepseek-v4-flash': 'DeepSeek V4 Flash', other: '其他模型',
+    };
+
+    function StatsIcon({ size = 16 }) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 20 20', stroke: 'currentColor', fill: 'none',
+        strokeWidth: 1.6, strokeLinecap: 'round', 'aria-hidden': true },
+        h('path', { d: 'M3 16.5h14 M5 13V9 M10 13V3.5 M15 13V6' }));
+    }
+
+    // Watch existing IAM notifications for invalidation only. The first confirmed
+    // view on entry consumes the one automatic load, including on a login change.
+    function usePersonalStats() {
+      const [state, setState] = React.useState({ pending: true });
+      const [view, setView] = React.useState(null);
+      const session = React.useRef(null);
+      const request = React.useRef(null);
+      const entered = React.useRef(false);
+      const revision = React.useRef(0);
+      const cancel = () => {
+        request.current?.abort();
+        request.current = null;
+      };
+      const refresh = async () => {
+        const binding = session.current;
+        if (!binding || request.current) return;
+        const controller = new AbortController();
+        request.current = controller;
+        const timer = setTimeout(() => controller.abort(), 5000);
+        setState(previous => ({ ...previous, pending: true, notice: null }));
+        try {
+          const result = await getJson('/api/forge-telemetry/me/summary', {
+            signal: controller.signal, headers: { 'x-forge-session-binding': binding },
+          });
+          if (request.current !== controller) return;
+          controller.signal.throwIfAborted();
+          if ([401, 403].includes(result.status) || resultCode(result) === 'STATS_CONNECTION') {
+            setState({ notice: '请确认企业账号和访问权限后再试。' });
+          } else if (result.ok && result.body?.updatedAt && statsRanges.every(({ value }) => result.body[value]?.overview)) {
+            setState({ data: result.body });
+          } else {
+            throw new Error('STATS_UNAVAILABLE');
+          }
+        } catch {
+          if (request.current === controller) setState(previous => ({
+            pending: false, data: previous.data,
+            notice: previous.data ? '刷新失败，仍显示上次查询结果。' : '暂时无法获取统计数据，请重试。',
+          }));
+        } finally {
+          clearTimeout(timer);
+          if (request.current === controller) request.current = null;
+        }
+      };
+      function observe(next) {
+        const binding = presentSession(next).ready && next?.signedIn ? next.sessionBinding : null;
+        setView(next);
+        const first = !entered.current;
+        entered.current = true;
+        if (!first && session.current === binding) return;
+        cancel();
+        session.current = binding;
+        setState({ notice: binding ? '账号状态已变化，请刷新。' : '请先登录企业账号。' });
+        if (first && binding) void refresh();
+      }
+      const note = useSessionPoll(true, observe, undefined, revision);
+      React.useEffect(() => {
+        const initial = new AbortController();
+        const start = revision.current;
+        void fetchView({ signal: initial.signal }).then(next => {
+          if (initial.signal.aborted || start !== revision.current) return;
+          note(next);
+          observe(next);
+        }).catch(() => {
+          if (!initial.signal.aborted && start === revision.current) observe(null);
+        });
+        return () => { initial.abort(); cancel(); session.current = null; };
+      }, []);
+      const ready = presentSession(view).ready && Boolean(view?.signedIn && view.sessionBinding);
+      React.useEffect(() => {
+        if (view && !ready && session.current) observe(null);
+      }, [ready, view]);
+      return { ...state, data: ready ? state.data : null, ready, refresh };
+    }
+
+    function statsBar(share, tone = '', split = false) {
+      return h('div', { className: 'fiam-stat-bar ' + tone + (split ? ' split' : ''), 'aria-hidden': true },
+        h('i', { style: { width: Math.min(100, Math.max(0, share * 100)) + '%' } }));
+    }
+
+    function statsBudget(budget) {
+      if (!budget || ![budget.used, budget.remaining, budget.total].every(Number.isSafeInteger)) {
+        return h('div', null, '本月剩余预算', h('strong', null, '—'),
+          h('small', null, budget === null ? '未设置本月预算' : '预算暂不可用'));
+      }
+      const { used, remaining, total } = budget;
+      const ratio = total > 0 ? used / total : 1;
+      const tone = ratio >= 0.9 ? 'danger' : ratio >= 0.8 ? 'warn' : '';
+      const status = ratio >= 1 ? '本月预算已用完' : ratio >= 0.9 ? '剩余额度较少' : ratio >= 0.8 ? '预算即将用完' : '';
+      return h('div', null, '本月剩余预算',
+        h('strong', null, statsMoney(remaining)),
+        h('div', { className: 'fiam-stat-pair' }, '预算', h('span', null, statsMoney(total))),
+        h('div', { className: 'fiam-stat-pair' }, '已用', h('span', null, statsMoney(used))),
+        statsBar(ratio, tone),
+        h('small', { className: tone }, total ? '已使用 ' + statsPercent(used, total) : '预算为零', status && ' · ' + status));
+    }
+
+    function statsHeatmap(days, length, Tooltip) {
+      const first = (new Date(days[0].date).getUTCDay() + 6) % 7;
+      const columns = Math.ceil((first + days.length) / 7);
+      const totals = days.map(d => Number.isSafeInteger(d.input) && Number.isSafeInteger(d.output) ? d.input + d.output : null);
+      const positive = totals.filter(n => n > 0).sort((a, b) => a - b);
+      const limits = [1, 2, 3, 4].map(q => positive[Math.ceil(q * positive.length / 5) - 1]);
+      const months = [];
+      const cells = days.map(({ date }, i) => {
+        const column = Math.floor((first + i) / 7) + 1;
+        const value = totals[i];
+        const label = date.replace(/^(\d+)-(\d+)-(\d+)$/, '$1年$2月$3日') + '\n'
+          + (value === null ? '暂无数据' : statsNumber(value) + ' Token');
+        const level = value ? 1 + limits.filter(limit => value > limit).length : 0;
+        if (date.endsWith('-01')) months.push(h('span', { key: date, style: { gridColumn: column } }, Number(date.slice(5, 7)) + '月'));
+        return h(Tooltip, { key: date, label, portal: true, side: 'top', openOnClick: true },
+          h('button', {
+            type: 'button', 'aria-label': label, 'aria-current': i === days.length - 1 ? 'date' : undefined,
+            className: 'fiam-stat-day' + (i >= days.length - length ? ' selected' : ''),
+            'data-level': value === null ? 'missing' : level, tabIndex: i === days.length - 1 ? 0 : -1,
+            style: { gridColumn: column, gridRow: (first + i) % 7 + 1 },
+            onKeyDown: event => {
+              const step = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }[event.key];
+              if (!step) return;
+              event.preventDefault();
+              event.currentTarget.parentElement.querySelectorAll('button')[i + step]?.focus();
+            },
+          }));
+      });
+      return h('section', null,
+        h('div', { className: 'fiam-stat-pair' }, h('h3', null, 'Token 活动'), h('small', null, '最近三个月')),
+        h('div', { className: 'fiam-stat-calendar', style: { '--stats-weeks': columns } },
+          h('div', { className: 'fiam-stat-grid' }, ...cells),
+          h('div', { className: 'fiam-stat-grid fiam-stat-months' }, ...months)));
+    }
+
+    function statsSample({ days, budget }, length, Tooltip) {
+      const windowDays = days.slice(-length);
+      const complete = windowDays.every(d => Number.isSafeInteger(d.input) && Number.isSafeInteger(d.output));
+      const input = windowDays.reduce((sum, d) => sum + (d.input ?? 0), 0);
+      const output = windowDays.reduce((sum, d) => sum + (d.output ?? 0), 0);
+      const total = input + output;
+      return h('div', { className: 'fiam-stat-sample' },
+        h('div', { className: 'fiam-stat-card fiam-stat-top' },
+          h('div', null, 'Token 消耗',
+            h('strong', null, complete ? statsNumber(total) : '—'),
+            h('div', { className: 'fiam-stat-pair' }, '输入', h('span', null, complete ? statsNumber(input) : '—')),
+            h('div', { className: 'fiam-stat-pair' }, '输出', h('span', null, complete ? statsNumber(output) : '—')),
+            statsBar(total && complete ? input / total : 0, '', complete && total > 0),
+            h('small', null, complete ? '输入占比 ' + statsPercent(input, total) : '部分日期暂无数据')),
+          statsBudget(budget)),
+        statsHeatmap(days, length, Tooltip));
+    }
+
+    function statsMetrics(label, entries, subtitle) {
+      return h('section', null, h('h3', null, label),
+        subtitle && h('p', null, subtitle),
+        h('dl', { className: 'fiam-stat-card fiam-stat-metrics' },
+          ...entries.map(([name, value]) => h('div', { key: name }, h('dt', null, name),
+            h('dd', null, typeof value === 'number' ? statsNumber(value) : value)))));
+    }
+
+    function statsReport({ overview, tasks, models, usage, empty }, length) {
+      if (empty) return h('p', { role: 'status' }, '这段时间还没有收到使用记录。');
+      const { activeDays, sessions, messages } = overview;
+      const { completed, turns, durationMs, cancelled } = tasks;
+      const calls = models.reduce((sum, m) => sum + m.calls, 0);
+      const other = turns - completed - cancelled;
+      const incomplete = [cancelled && '已取消 ' + cancelled + ' 轮', other && '其他未完成 ' + other + ' 轮'].filter(Boolean).join('，');
+      const today = length === 1;
+      const summary = today
+        ? completed ? '今天，你和小原完成了 ' + completed + ' 轮对话，调用了 ' + usage.tools + ' 次工具。'
+          : messages ? '今天，你已经向小原发送了 ' + messages + ' 条消息。' : null
+        : '过去 ' + length + ' 天，你有 ' + activeDays + ' 天在使用小原，累计完成 ' + completed + ' 轮对话。';
+      return h('div', { className: 'fiam-stat-report' },
+        statsMetrics('使用概览', [
+          today ? ['工具调用', usage.tools] : ['活跃天数', activeDays + ' 天'],
+          ['新建会话', sessions], ['发送消息', messages], ['完成轮次', completed],
+        ], summary),
+        h('section', null, h('h3', null, '模型使用'),
+          calls ? h('div', { className: 'fiam-stat-card' }, ...models.map(model => h('div', { key: model.id, className: 'fiam-stat-model' },
+            h('div', { className: 'fiam-stat-pair' }, statsModelNames[model.id], h('span', null, statsPercent(model.calls, calls))),
+            statsBar(model.calls / calls),
+            h('small', null, statsNumber(model.calls) + ' 次调用 · 成功率 ' + statsPercent(model.successful, model.successful + model.failed)
+              + ' · 平均首响 ' + statsDuration(model.firstResponseMs))))) : h('p', null, '暂无模型调用记录')),
+        statsMetrics('任务表现', [
+          ['完成率', statsPercent(completed, turns)], ['完成轮次', completed], ['平均耗时', statsDuration(durationMs)],
+        ], incomplete || null),
+        statsMetrics('能力使用', [['工具调用', usage.tools], ['技能触发', usage.skills], ['专家委派', usage.experts]]));
+    }
+
+    function StatsPanel({ sample, Tooltip, SegmentedControl }) {
+      const [period, setPeriod] = React.useState('last7Days');
+      const { ready, pending, notice, data, refresh } = usePersonalStats();
+      const length = statsRanges.find(r => r.value === period).days;
+      const instant = data ? Date.parse(data.updatedAt) : Date.now();
+      const local = new Date(instant + 8 * 3600000).toISOString();
+      const today = local.slice(0, 10);
+      const preview = React.useMemo(() => ready ? sample(today) : null, [sample, ready, today]);
+      return h('div', { className: 'fiam-stats' }, h('style', null, statsStyles),
+        h('header', null, h('h2', null, '我的统计'),
+          h(SegmentedControl, { id: 'fiam-period', label: '统计周期', options: statsRanges, value: period, onChange: setPeriod }),
+          h(Tooltip, { label: '刷新', portal: true, side: 'bottom' },
+            h('button', { type: 'button', className: 'fiam-stat-refresh', 'aria-label': '刷新', disabled: pending || !ready, onClick: refresh },
+              h('svg', { width: 16, height: 16, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor',
+                strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+                h('path', { d: 'M17 4v5h-5 M17 9a7 7 0 1 0-1.1 5.1' }))))),
+        h('div', { role: 'tabpanel', id: 'fiam-period-' + period + '-panel', 'aria-labelledby': 'fiam-period-' + period,
+          'aria-busy': Boolean(pending) },
+          ready && h('small', { className: 'fiam-stat-hint' }, '隔离预览 · Token 和预算为示例数据'),
+          ready && statsSample(preview, length, Tooltip),
+          notice && h('p', { role: 'status' }, notice),
+          !data && pending && h('div', { role: 'status', className: 'fiam-stat-loading' }, '正在获取统计数据…'),
+          data && statsReport(data[period], length),
+          data && h('footer', null, '全部设备 · 北京时间 · 更新于 ' + local.slice(5, 10) + ' ' + local.slice(11, 16))));
+    }
+
+    // §14.5 模型面板
     function ModelsPanel(props) {
       const [state, setState] = React.useState({ phase: 'loading', view: null, error: null, notice: null, authorizationUrl: null });
       const viewBarrier = React.useRef({ epoch: 0, pending: false });
@@ -5447,6 +5756,7 @@ window.__ModuleLoader__.load({
     }
 
     // §15 启动器
+    let statsAvailable = false;
     function IamLauncherMenu(props) {
       const { view, writeState, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose } = props;
       const isSignedIn = deriveSessionUi(view).ready;
@@ -5559,6 +5869,10 @@ window.__ModuleLoader__.load({
         ),
         // Action List
         h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 } },
+          statsAvailable && isSignedIn && openSettings ? h('button', {
+            type: 'button', className: 'fiam-launcher-menu-item',
+            onClick: () => { onClose(); openSettings('forge-my-stats'); },
+          }, h(StatsIcon, { size: 15 }), h('span', null, '我的统计')) : null,
           h('button', {
             type: 'button',
             className: 'fiam-launcher-menu-item',
@@ -7239,6 +7553,23 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         const navigate = sectionNavigatorOf(ctx);
+        // No service in a normal install: no section, menu action or statistics request.
+        ctx.inject?.(['forgeStatsPreview', 'slots'], scope => {
+          if (typeof scope.forgeStatsPreview?.sample !== 'function') return;
+          const { sample } = scope.forgeStatsPreview;
+          const { Tooltip, SegmentedControl } = require('@deepseek-ai/dsh-client-ui-primitives');
+          scope.slots.inject('settings.section.icon', () => scope.slots.register({
+            name: 'settings.section.icon', id: 'forge-my-stats',
+          }, StatsIcon));
+          scope.slots.inject('settings.section', () => {
+            const off = scope.slots.register({
+              name: 'settings.section', id: 'forge-my-stats', order: -5, label: () => '我的统计',
+              inject: () => ({ sample, Tooltip, SegmentedControl }),
+            }, StatsPanel);
+            statsAvailable = true;
+            return () => { statsAvailable = false; off(); };
+          });
+        });
         ctx.slots.inject('settings.launcher', () => ctx.slots.register({
           name: 'settings.launcher',
           id: 'forge-iam-launcher',

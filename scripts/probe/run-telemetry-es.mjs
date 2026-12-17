@@ -26,7 +26,7 @@ const office = 'http://127.0.0.1:19201';
 async function request(path, data, auth = 'elastic:' + password, method = data ? 'PUT' : 'GET') {
   const res = await fetch(dev + path, { method, redirect: 'error', signal: AbortSignal.timeout(5000),
     headers: { authorization: 'Basic ' + Buffer.from(auth).toString('base64'), 'content-type': 'application/json' },
-    body: data ? JSON.stringify(data) : undefined });
+    body: typeof data === 'string' ? data : data ? JSON.stringify(data) : undefined });
   if (!res.ok) throw new Error('ES status ' + res.status);
   return res.json();
 }
@@ -107,6 +107,10 @@ try {
   }
   assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED']);
   await assert.rejects(request(index + '/_search', null, 'svc-ci:' + writer), /ES status 403/u);
+  if (process.argv.includes('--my-stats') || process.argv.includes('--stats-smoke')) {
+    const { preview } = await import('./stats-preview/run.mjs');
+    await preview(request, process.argv.includes('--stats-smoke'));
+  }
   console.log('ES 7.17.29: six types × two endpoints, IAM labels, strict index upgrade, replay, 401 and read denial passed');
 } finally {
   compose('down', '-v');

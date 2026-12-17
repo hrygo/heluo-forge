@@ -1,0 +1,106 @@
+// Runs only against the fresh loopback profile started by the ES probe.
+const { app, BrowserWindow, nativeTheme } = require('electron');
+const assert = require('node:assert/strict');
+const { join } = require('node:path');
+const { writeFileSync } = require('node:fs');
+const { setTimeout: delay } = require('node:timers/promises');
+const { once } = require('node:events');
+
+async function start() {
+  const [{ launch, issuer, smoke, screenshots }] = await once(process, 'message');
+  await app.whenReady();
+  const origin = new URL(launch).origin;
+  assert.equal(new URL(origin).hostname, '127.0.0.1');
+  const window = new BrowserWindow({ width: 1080, height: 920, show: !smoke, webPreferences: { partition: 'stats-preview' } });
+  const web = window.webContents;
+  const session = web.session;
+  let queries = 0;
+  session.webRequest.onBeforeRequest({ urls: [origin + '/api/forge-telemetry/*'] }, (_, next) => {
+    queries++;
+    next({});
+  });
+  const boot = await session.fetch(launch);
+  await boot.body?.cancel();
+  const signIn = await session.fetch(origin + '/api/forge-iam/sign-in', {
+    method: 'POST', headers: { 'x-forge-iam-request': '1', 'x-forge-iam-desktop': '1', 'content-type': 'application/json' }, body: '{}',
+  });
+  assert.equal(signIn.status, 200);
+  const { authorizationUrl } = await signIn.json();
+  assert.equal(new URL(authorizationUrl).origin, issuer);
+  const callback = await fetch(authorizationUrl);
+  assert.equal(callback.status, 200);
+  await callback.body?.cancel();
+  // Keep the mandatory credential step inside the same synthetic session.
+  const saved = await session.fetch(origin + '/api/forge-iam/credential', {
+    method: 'PUT', headers: { 'x-forge-iam-request': '1', 'content-type': 'application/json' },
+    body: JSON.stringify({ key: require('node:crypto').randomUUID(), baseURL: issuer + '/v1' }),
+  });
+  assert.equal(saved.status, 200);
+  await saved.body?.cancel();
+  await window.loadURL(origin);
+  const run = script => web.executeJavaScript(script);
+  async function until(condition) {
+    for (let step = 0; step < 100; step++) {
+      if (await run(condition)) return;
+      await delay(100);
+    }
+    throw new Error('Preview missing ' + condition);
+  }
+  const click = async selector => {
+    const element = 'document.querySelector(' + JSON.stringify(selector) + ')';
+    await until('!!' + element);
+    await run(element + '.click()');
+  };
+  await until("!!document.querySelector('.fiam-launcher-btn[aria-haspopup]')");
+  const finish = "[...document.querySelectorAll('button')].find(b => ['稍后设置', '完成'].includes(b.textContent))";
+  await until('!!' + finish);
+  await run(finish + '.click()');
+
+  await click('.fiam-launcher-btn');
+  const menu = "[...document.querySelectorAll('.fiam-launcher-menu-item')].find(b=>b.textContent==='我的统计')";
+  await until('!!' + menu);
+  assert.equal(queries, 0);
+  await run(menu + '.click()');
+  await until("!!document.querySelector('.fiam-stats footer')");
+  assert.equal(queries, 1);
+  if (!smoke) return;
+  const capture = async name => {
+    await delay(300);
+    const fits = await run("(() => { const root = document.querySelector('.fiam-stats'); return root.scrollWidth <= root.clientWidth; })()");
+    assert.ok(fits, 'statistics should fit the settings column');
+    if (screenshots) writeFileSync(join(screenshots, name + '.png'), (await web.capturePage()).toPNG());
+  };
+  for (const mode of ['light', 'dark']) {
+    nativeTheme.themeSource = mode;
+    await capture(mode);
+  }
+  await click('#fiam-period-today');
+  await until("document.querySelector('.fiam-stat-report')?.innerText.includes('16 轮对话')");
+  await click('.fiam-stat-day[aria-current]');
+  await until("!!document.querySelector('[role=tooltip]')");
+  assert.match(await run("document.querySelector('[role=tooltip]').textContent"), /[\d,]+ Token/u);
+  await capture('day');
+  await click('.fiam-stat-day[aria-current]');
+  await until("!document.querySelector('[role=tooltip]')");
+  await click('#fiam-period-last30Days');
+  await until("document.querySelector('.fiam-stat-report')?.innerText.includes('480 轮对话')");
+  await run("document.querySelector('.fiam-stats footer').scrollIntoView()");
+  await capture('report');
+  assert.equal(queries, 1);
+  await click('.fiam-stat-refresh');
+  await until("document.querySelector('.fiam-stat-refresh')?.disabled === false");
+  assert.equal(queries, 2);
+  const section = label => "[...document.querySelectorAll('button')].find(b=>b.textContent===" + JSON.stringify(label) + ")";
+  await run(section('企业账号') + '.click()');
+  await until("!document.querySelector('.fiam-stats')");
+  assert.equal(queries, 2);
+  await run(section('我的统计') + '.click()');
+  await until("!!document.querySelector('.fiam-stats footer')");
+  assert.equal(queries, 3);
+  window.setSize(960, 640);
+  await capture('compact');
+  console.log('Desktop stats: 1 query per entry, 0 on date/period changes, 1 on refresh');
+  app.exit(0);
+}
+process.once('disconnect', () => app.exit(1));
+start().catch(error => { console.error(error.message); app.exit(1); });

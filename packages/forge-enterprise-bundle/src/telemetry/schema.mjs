@@ -11,6 +11,7 @@ export const user = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const error = one('timeout', 'network', 'stream', 'auth', 'denied', 'budget', 'limited', 'gateway', 'content', 'invalid', 'other');
 const outcome = one('success', 'failed', 'cancelled', 'unknown');
+export const modelIds = Object.freeze(['deepseek-chat', 'deepseek-reasoner', 'deepseek-v4-pro', 'deepseek-v4-flash']);
 export const known = one(
   '@heluo/forge-enterprise-bundle', '@heluo/forge-engineering-bundle',
   '@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee', '@heluo/forge-plugin-devops-workbench',
@@ -18,7 +19,7 @@ export const known = one(
   'skills_search', 'skills_detail', 'skills_install', 'skills_toggle', 'skills_update', 'skills_uninstall',
   'forge_experts.delegate', 'forge_experts.followup', 'forge_experts.get_status', 'forge_experts.get_result',
   'forge_experts.reconcile', 'forge_experts.cancel', 'skill', 'bash', 'read', 'write', 'edit', 'grep', 'glob',
-  'deepseek-chat', 'deepseek-reasoner', 'deepseek-v4-pro', 'deepseek-v4-flash', 'coremail',
+  ...modelIds, 'coremail',
 );
 const id = value => known(value) || (typeof value === 'string' && /^(?:private|custom):[0-9a-f]{16}$/u.test(value));
 const fields = {

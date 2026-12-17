@@ -3,6 +3,8 @@ import { collect, employee } from './collector.mjs';
 import { inventory } from './inventory.mjs';
 import { parseTelemetryConfig } from './config.mjs';
 import { validData, zone } from './schema.mjs';
+import { bindConnectionAdmission } from '../connection-admission.mjs';
+import { summaryPath, summaryRoute } from './routes.mjs';
 import { createSender } from './transport.mjs';
 
 const channel = 'heluo-telemetry/1';
@@ -11,6 +13,23 @@ export function mountTelemetry(ctx, base, ipc = process) {
   const network = base.network.zone;
   if (!zone(network) || base.profile !== 'heluo-desktop'
     || ipc.env.DSH_TELEMETRY_DISABLED || ipc.env.HELUO_IAM_DESKTOP !== '1' || !ipc.connected) return;
+  // Only the isolated probe supplies this port. The employee package has
+  // no query credentials and its bulk writer is never used for reads.
+  ctx.inject?.(['forgeStatsPreview', 'webServer'], host => {
+    if (typeof host.forgeStatsPreview?.search !== 'function') return;
+    const { search } = host.forgeStatsPreview;
+    const admission = bindConnectionAdmission(host);
+    const active = new AbortController();
+    const unregister = host.webServer.register({
+      kind: 'exact', path: summaryPath,
+      handler: summaryRoute({ iam: ctx.iam, getConnection: admission.getConnection, search, signal: active.signal }),
+    });
+    return () => {
+      active.abort();
+      unregister();
+      return admission.dispose();
+    };
+  });
   const config = parseTelemetryConfig(base.telemetry);
 
   const lifetime = new AbortController();
