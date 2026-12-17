@@ -28,6 +28,7 @@ import {
   firstRunDone,
   firstRunStopped,
   iamLoginRecord,
+  installEnvironmentEntry,
   installTimingEntry,
   installerTimings,
   installerVerdict,
@@ -208,7 +209,9 @@ test('安装器时间回执：只接受格式正确的脱敏字段，首启日�
     failedStage: 'none',
     drive: 'D:',
     totalMs: 12345,
+    processCheckMs: 456,
     oldUninstallMs: 321,
+    oldDirMoved: true,
     extractMs: 9000,
     installFilesMs: 12000,
     extractAttempts: 2,
@@ -221,7 +224,9 @@ test('安装器时间回执：只接受格式正确的脱敏字段，首启日�
     failedStage: 'none',
     drive: 'D:',
     totalMs: 12345,
+    processCheckMs: 456,
     oldUninstallMs: 321,
+    oldDirMoved: true,
     extractMs: 9000,
     installFilesMs: 12000,
     extractAttempts: 2,
@@ -229,7 +234,16 @@ test('安装器时间回执：只接受格式正确的脱敏字段，首启日�
   });
   assert.equal(installTimingEntry({ at: AT, timing: read }),
     '=== 2026-11-25T12:00:00.000Z install.timing ===\n'
-    + 'install.timing：ok=true drive=D: totalMs=12345 oldUninstallMs=321 extractMs=9000 installFilesMs=12000 extractAttempts=2 extractExitCodes=2,0 failedStage=none');
+    + 'install.timing：ok=true drive=D: totalMs=12345 processCheckMs=456 oldUninstallMs=321 oldDirMoved=true extractMs=9000 installFilesMs=12000 extractAttempts=2 extractExitCodes=2,0 failedStage=none');
+  // Receipts from an older installer without the newer optional fields still read as before.
+  const legacy = { ...timing };
+  delete legacy.processCheckMs;
+  delete legacy.oldDirMoved;
+  writeFileSync(path, JSON.stringify(legacy));
+  const legacyRead = readInstallTiming(path);
+  assert.equal(Object.hasOwn(legacyRead, 'processCheckMs'), false);
+  assert.equal(Object.hasOwn(legacyRead, 'oldDirMoved'), false);
+  assert.equal(installTimingEntry({ at: AT, timing: legacyRead }).includes('processCheckMs='), false);
   const failed = readInstallTiming((() => {
     const failedPath = join(root, 'failed.json');
     writeFileSync(failedPath, JSON.stringify({ ...timing, ok: false, failedStage: 'extract', extractAttempts: 4, extractExitCodes: '2,2,2,2' }));
@@ -250,6 +264,9 @@ test('安装器时间回执：只接受格式正确的脱敏字段，首启日�
     JSON.stringify({ ...timing, totalMs: -1 }),
     JSON.stringify({ ...timing, totalMs: 1.5 }),
     JSON.stringify({ ...timing, extractAttempts: '1' }),
+    JSON.stringify({ ...timing, processCheckMs: -1 }),
+    JSON.stringify({ ...timing, processCheckMs: '456' }),
+    JSON.stringify({ ...timing, oldDirMoved: 'true' }),
     JSON.stringify({ ...timing, extractExitCodes: '2; D:\\private' }),
     JSON.stringify({ ...timing, extractExitCodes: '2'.repeat(121) }),
   ]) {
@@ -262,6 +279,18 @@ test('安装器时间回执：只接受格式正确的脱敏字段，首启日�
   assert.equal(Object.hasOwn(clean, 'reason'), false);
   assert.equal(JSON.stringify(clean).includes('synthetic-secret-value'), false);
   assert.equal(installTimingEntry({ at: AT, timing: null }), '');
+});
+
+test('首启环境补充：只保留受控磁盘类型与截断后的杀软产品名，不泄露路径', () => {
+  assert.equal(installEnvironmentEntry({ at: AT, environment: null }), '');
+  assert.equal(installEnvironmentEntry({ at: AT, environment: { disk: 'ssd', antivirus: ['Windows Defender', '  厂商\n产品  '] } }),
+    '=== 2026-11-25T12:00:00.000Z install.environment ===\n'
+    + 'install.environment：disk=ssd antivirus=Windows Defender, 厂商 产品');
+  assert.equal(installEnvironmentEntry({ at: AT, environment: { disk: 'D:\\private', antivirus: [] } }),
+    '=== 2026-11-25T12:00:00.000Z install.environment ===\n'
+    + 'install.environment：disk=unknown antivirus=none');
+  assert.equal(installEnvironmentEntry({ at: AT, environment: { disk: 'hdd', antivirus: ['a'.repeat(100)] } }).includes(`${'a'.repeat(59)}…`), true);
+  assert.equal(installEnvironmentEntry({ at: AT, environment: { disk: 'hdd', antivirus: ['a'.repeat(100)] } }).includes('a'.repeat(61)), false);
 });
 
 test('反向：只有安装器说过的话进日志；结论之外的任何字段都不被重复', () => {

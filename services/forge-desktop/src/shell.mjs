@@ -1,4 +1,4 @@
-import { appendDiagnostic, iamLoginRecord, installTimingEntry, readInstallTiming } from './diagnostic.mjs';
+import { appendDiagnostic, iamLoginRecord, installEnvironmentEntry, installTimingEntry, readInstallTiming } from './diagnostic.mjs';
 import { createIamSession } from './iam-session.mjs';
 import { closeAction } from './lifecycle.mjs';
 import { silentShellLog } from './log.mjs';
@@ -39,7 +39,7 @@ export { guidanceFor } from './shell/messages.mjs';
  *   createRuntime: Function, spawnProfile: Function, verifyWorkspace?: (signal?: AbortSignal) => Promise<{foundation: boolean}>,
  *   runtimeOptions?: object, trayIcon?: string,
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
- *   failureStopWaitMs?: number, diagnosticLog?: string, installTimingPath?: string, now?: Function, scriptExec?: Function,
+ *   failureStopWaitMs?: number, diagnosticLog?: string, installTimingPath?: string, probeInstallEnvironment?: Function, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
  *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, windowStatePath?: string, log?: object, telemetry?: object, appVersion?: string,
  *   iamChannel?: {serve: Function},
@@ -256,14 +256,19 @@ export function startShell(electron, options) {
       chrome: context.ui.chrome.frameless ? context.ui.chrome.controls : 'system',
       ...(typeof options.dshVersion === 'string' ? { dsh: options.dshVersion } : {}),
     });
-    if (typeof options.installTimingPath === 'string' && options.installTimingPath !== '') {
-      const installTiming = readInstallTiming(options.installTimingPath);
-      if (installTiming !== null) record(installTimingEntry({ at: now(), timing: installTiming }));
-    }
+    const installTiming = typeof options.installTimingPath === 'string' && options.installTimingPath !== ''
+      ? readInstallTiming(options.installTimingPath) : null;
+    if (installTiming !== null) record(installTimingEntry({ at: now(), timing: installTiming }));
     // What the app needs in order to exist at all, before anything is touched.
     options.preflight?.();
     assertBindHost(bindHost);
     let needed = bridge.requiresFirstRun();
+    if (needed && platform === 'win32' && installTiming !== null) {
+      const probe = options.probeInstallEnvironment ?? ((input) => import('./install-environment.mjs').then(({ probeInstallEnvironment }) => probeInstallEnvironment(input)));
+      void Promise.resolve()
+        .then(() => probe({ platform, drive: installTiming.drive }))
+        .then((environment) => { if (environment !== null && environment !== undefined) record(installEnvironmentEntry({ at: now(), environment })); }, () => {});
+    }
     // The interface exists from the first moment; a bare default profile must
     // not (the official sign-in bypasses stay open until the patch is in).
     bridge.openWindow();
