@@ -4,6 +4,7 @@
     "extensionZones": {
       "forge-plugin-xiaoyuan": "office",
       "forge-plugin-experts": "dev"
-    }
+    },
+    "disabledExtensions": "forge-plugin-devops-workbench, forge-plugin-experts"
   }
 }

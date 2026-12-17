@@ -30,6 +30,7 @@ import {
   DECLARED_RELEASE_KEYS,
   DELIVERED_SECRET_KEYS,
   DESKTOP_EXTENSION_CONFIG_PATHS,
+  DISABLED_EXTENSIONS_PATH,
   DESKTOP_EXTENSION_REGISTRY,
   DESKTOP_PATHS,
   GITEE_ENTRIES,
@@ -312,7 +313,8 @@ test('the desktop extension registry is well formed: every plugin besides the en
     ['devops-workbench', '@heluo/forge-plugin-devops-workbench', 'forge-plugin-devops-workbench', false],
     ['egm', '@heluo/forge-plugin-egm', 'forge-plugin-egm', false],
   ]);
-  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_PATHS, ['common.build.desktopExtensions', ...registered.filter(({ zoneKey }) => zoneKey).map(({ package: packageName }) => desktopExtensionZonesPath(extensionDirectoryOf(packageName)))]);
+  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_PATHS, ['common.build.desktopExtensions', 'common.build.disabledExtensions',
+    ...registered.filter(({ zoneKey }) => zoneKey).map(({ package: packageName }) => desktopExtensionZonesPath(extensionDirectoryOf(packageName)))]);
   for (const { package: packageName, directory } of DESKTOP_EXTENSION_REGISTRY) {
     const manifest = join(REPO, 'packages', directory, 'package.json');
     assert.equal(existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).name === packageName, true, `${packageName} is the workspace package of packages/${directory}`);
@@ -610,6 +612,7 @@ test('the document has two parts, common and plugin, a section per namespace und
   // carries it is refused by the path, told where the list is read now, and never with a value.
   for (const [path, expectedPath] of [
     ['common.build.desktopExtensions', 'common.build.desktopExtensions'],
+    ['common.build.disabledExtensions', 'common.build.disabledExtensions'],
     ['common.build.extensionZones.forge-plugin-xiaoyuan', 'common.build.extensionZones'],
   ]) {
     const error = refusalOf(withLeaf(documentOf(), path, 'engineering-7c1d'));
@@ -886,6 +889,22 @@ test('which desktop extensions ship, and in which networks, is stated by the rep
   refused({ [experts]: 'dev' }, unlisted);
   refused({ [list]: 'forge-plugin-skills-manager', [skills]: 'dev, intranet' }, /^deploy\/build\.json: build\.extensionZones\.forge-plugin-skills-manager must list dev, office or both, at most once each$/u);
   refused({ [list]: 'forge-plugin-skills-manager', [skills]: 'dev,dev' }, /^deploy\/build\.json: build\.extensionZones\.forge-plugin-skills-manager must list dev, office or both, at most once each$/u);
+  // A listed extension may be packaged and installed without being enabled: the disabled list
+  // names it by directory or package name, only for entries the list names, once each.
+  const disabled = 'common.build.disabledExtensions';
+  const disabledEntry = (directory, networkZones) => ({ ...entry(directory, networkZones), disabled: true });
+  assert.deepEqual(desktopExtensionsOf({ [list]: 'forge-plugin-experts, forge-plugin-skills-manager', [disabled]: 'forge-plugin-experts' }),
+    [disabledEntry('forge-plugin-experts'), entry('forge-plugin-skills-manager')]);
+  assert.deepEqual(desktopExtensionsOf({ [list]: '@heluo/forge-plugin-experts', [experts]: 'dev', [disabled]: '@heluo/forge-plugin-experts' }),
+    [disabledEntry('forge-plugin-experts', ['dev'])]);
+  refused({ [list]: 'forge-plugin-experts', [disabled]: 'tools' }, /^deploy\/build\.json: build\.disabledExtensions lists tools, which is not a desktop extension of this repository/u);
+  refused({ [list]: 'forge-plugin-experts', [disabled]: 'forge-plugin-experts, @heluo/forge-plugin-experts' }, /^deploy\/build\.json: build\.disabledExtensions lists forge-plugin-experts twice$/u);
+  refused({ [list]: 'forge-plugin-skills-manager', [disabled]: 'forge-plugin-experts' }, /^deploy\/build\.json: build\.disabledExtensions lists forge-plugin-experts, but deploy\/build\.json: build\.desktopExtensions does not list it$/u);
+  refused({ [list]: 'forge-engineering-bundle, forge-plugin-xiaoyuan', [disabled]: 'forge-engineering-bundle' }, /^deploy\/build\.json: build\.disabledExtensions lists forge-engineering-bundle, which installs through its own assembly channel and cannot be disabled there$/u);
+  refused({ [list]: 'forge-plugin-xiaoyuan', [disabled]: 'forge-plugin-xiaoyuan' }, /^deploy\/build\.json: build\.disabledExtensions lists forge-plugin-xiaoyuan, which installs through its own assembly channel/u);
+  const disabledConfig = buildConfigFromJsonText(JSON.stringify({ build: { desktopExtensions: 'forge-plugin-experts', disabledExtensions: '@heluo/forge-plugin-experts' } }));
+  assert.equal(disabledConfig[DISABLED_EXTENSIONS_PATH], '@heluo/forge-plugin-experts');
+  assert.equal(desktopExtensionsOf(disabledConfig)[0].disabled, true);
   // The engineering suite, Xiaoyuan and the DOP workbench are extensions like the others. The suite and
   // the workbench are never limited to a network; Xiaoyuan can be, and then has a zone key of its own.
   assert.deepEqual(desktopExtensionsOf({ [list]: 'forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-devops-workbench' }),
@@ -1025,6 +1044,7 @@ test('the command lists every key and prints the skeleton of the document', () =
   // extension list is one: it is read from the repository's build configuration.
   assert.match(report.stdout, /plugin\.iam\.secrets\.clientSecretFile\s+secret\s+path\s+optional\s+not in document: /u);
   assert.match(report.stdout, /common\.build\.desktopExtensions\s+public\s+list\s+optional\s+not in document: 哪些扩展随包与各自适用的网络由仓库的构建配置文件 deploy\/build\.json 给出/u);
+  assert.match(report.stdout, /common\.build\.disabledExtensions\s+public\s+list\s+optional\s+not in document: /u);
   assert.match(report.stdout, /common\.build\.extensionZones\.forge-plugin-experts\s+public\s+list\s+optional\s+not in document: /u);
   assert.match(report.stdout, /Which extensions the package carries is not a key of the document: it is the repository's build configuration, deploy\/build\.json/u);
   // A secret is listed where it is written, in the `secrets` group of its block.
@@ -1167,11 +1187,14 @@ test('the command judges a document with the build\'s own rules and prints no va
     /CONFIG_INVALID: common\.build\.companionNpmRegistry must be an http\(s\) URL/u, list('forge-engineering-bundle'));
   // The list moved to the repository: a document that still carries it is refused by the path and told where it is read now.
   refused(withLeaf(documentOf(), 'common.build.desktopExtensions', 'engineering'), /CONFIG_INVALID: common\.build\.desktopExtensions cannot come from the release configuration: .*deploy\/build\.json/u);
+  refused(withLeaf(documentOf(), 'common.build.disabledExtensions', 'forge-plugin-experts'), /CONFIG_INVALID: common\.build\.disabledExtensions cannot come from the release configuration: .*deploy\/build\.json/u);
   refused(withLeaf(documentOf(), 'common.build.extensionZones.forge-plugin-experts', 'office'), /CONFIG_INVALID: common\.build\.extensionZones cannot come from the release configuration: .*deploy\/build\.json/u);
   // A bad list is refused where it is written, naming the file and the key's place in it, and nothing of the document.
   refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository/u, list('tools'));
   // A role is not a name the list takes: the file names an extension by its plugin directory.
   refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists skills-manager, which is not a desktop extension of this repository/u, list('skills-manager'));
+  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.disabledExtensions lists forge-plugin-experts, but deploy\/build\.json: build\.desktopExtensions does not list it/u,
+    buildConfigArgs(root, { 'common.build.desktopExtensions': 'forge-plugin-skills-manager', 'common.build.disabledExtensions': 'forge-plugin-experts' }));
   refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-experts is set, but build\.desktopExtensions does not list forge-plugin-experts/u, list('forge-plugin-skills-manager', { 'common.build.extensionZones.forge-plugin-experts': 'office' }));
   refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-experts is set, but build\.desktopExtensions does not list forge-plugin-experts/u, buildConfigArgs(root, { 'common.build.extensionZones.forge-plugin-experts': 'office' }));
   refused(documentOf(), /CONFIG_UNKNOWN_KEY: unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-engineering-bundle \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts\)/u, raw({ desktopExtensions: 'forge-engineering-bundle', extensionZones: { 'forge-engineering-bundle': 'dev' } }));

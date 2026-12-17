@@ -176,6 +176,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 |---|---|---|
 | `build.desktopExtensions` | 逗号分隔的插件目录名列表（`packages/` 下的目录，写完整包名也认），取值只能是声明里登记表（`build.extensions`）的插件，每个至多一次 | 列出的扩展随员工包交付，次序就是包里的次序；不写时员工包只带企业底座 |
 | `build.extensionZones.<插件目录名>` | `dev`、`office`，或两者以逗号分隔，各至多一次 | 该扩展只适用的网络，不写或留空即双网通用。只对列表里有的插件有效：列表里没有这个插件时写了即构建失败 |
+| `build.disabledExtensions` | 逗号分隔的插件目录名列表（写完整包名也认），取值只能是已列在 `build.desktopExtensions` 中且走附带扩展安装通道的登记插件，每个至多一次 | 列出的扩展仍随包交付并安装依赖，但不写入 `dsh.profile.bundles`，不启用；不写时列出的扩展均选中启用。研发套件与小原走专属装配通道，不能写在这里 |
 
 角色与实现它的包在登记表里，不是取值。除企业底座外，随员工包交付的插件都是桌面扩展，现在登记了研发套件、小原、技能管理器、专家、DOP 工作台与 EGM，构建配置文件按插件在 `packages/` 下的目录名称呼它们：`forge-engineering-bundle`、`forge-plugin-xiaoyuan`、`forge-plugin-skills-manager`、`forge-plugin-experts`、`forge-plugin-devops-workbench` 与 `forge-plugin-egm`。研发套件、DOP 工作台与 EGM 在两个网络都运行，没有区域键。小原、技能管理器与专家有区域键：`deploy/build.json` 不写它们的区域键，它们在两个网络都装；写了，由 §4.3 在安装期裁剪，小原不例外。小原的取值在文档的 `plugin.xiaoyuan` 段里按网络名 `dev` 与 `office` 分组，与判定规则、区域键用同一组网络名；不限定区域时两组各写一套，插件按区域选用，限定了区域就只有那些网络的随包交付，见[规范 §3.2](../engineering/env-and-private-config-conventions.md#32-键名规则)。
 
@@ -193,7 +194,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 }
 ```
 
-统一构建校验这些键，把列出的每个扩展各构建一次，结论写进员工包清单的条目：一项一个扩展，带 `role` 与可选的 `networkZones`，次序是列表的次序。声明了区域而文档没有给两个入口时构建失败（`DESKTOP_CONFIG_INVALID`），因为区域永远定不下来。这一结论不进任何配置文件：员工包作业已经把扩展构建进包，桌面作业照包原样暂存，不再判断。
+统一构建校验这些键，把列出的每个扩展各构建一次，结论写进员工包清单的条目：一项一个扩展，带 `role`、可选的 `networkZones` 与可选的禁用标记 `disabled: true`，次序是列表的次序。声明了区域而文档没有给两个入口时构建失败（`DESKTOP_CONFIG_INVALID`），因为区域永远定不下来。这一结论不进任何配置文件：员工包作业已经把扩展构建进包，桌面作业照包原样暂存，不再判断。
 
 员工包清单（`heluo-employee-package/1`）的相关条目如下，包名取自登记表，`networkZones` 照构建配置文件原样写入，没有声明的条目没有该字段；尖括号代表实际的摘要与归档文件名：
 
@@ -308,7 +309,8 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 | 无法判定时在安装任何插件之前阻断，`--network-zone` 或交互选择可以兜底 | 同上 |
 | 声明的区域不含结论时，对应扩展不写入 | 同上 |
 | 两个键同时给出才写判定规则，只接受 origin；声明了区域而没有判定规则时构建失败，适用区域写入清单 | `tests/build-employee-package.test.mjs`、`tests/env-contract.test.mjs` |
-| 扩展列表与区域键从仓库构建配置文件 `deploy/build.json` 读取，列出的扩展各构建一次并写进员工包清单；四个桌面目标照包原样暂存，不构建 | `tests/build-employee-package.test.mjs`、`tests/stage-desktop-payload.test.mjs` |
+| 扩展列表、禁用列表与区域键从仓库构建配置文件 `deploy/build.json` 读取，列出的扩展各构建一次并写进员工包清单，禁用的行带 `disabled: true`；四个桌面目标照包原样暂存，不构建 | `tests/build-employee-package.test.mjs`、`tests/stage-desktop-payload.test.mjs` |
+| 清单标记为禁用的扩展安装归档依赖但不写入 `dsh.profile.bundles`，再次安装与升级保持不选中，解除禁用后恢复选中 | `tests/init-enterprise-plugin.test.mjs` |
 | 挂载时底座对象带四个身份字段和 `network`，`network` 带当前区域的 `entry`；没有统一配置文件时对象只有这几项；装配门不通过时不登记 | `packages/forge-enterprise-bundle/test/base.test.mjs` |
 | 记录缺失、有效、不可信三种读取结果 | `packages/forge-enterprise-bundle/test/network.test.mjs` |
 | 已配置的地址原样保留，底座晚到时接上区域入口，撤回时回退 | `packages/forge-plugin-devops/test/config.test.mjs`、`packages/forge-plugin-devops/test/wiring.test.mjs`、`packages/forge-plugin-devops-workbench/test/network-zone.test.mjs` |

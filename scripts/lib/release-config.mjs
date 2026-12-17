@@ -128,6 +128,8 @@ export function releasePathsOf(namespace) {
 const BUILD_PATHS = releasePathsOf('build');
 /** The path that lists the desktop extensions an employee package carries. */
 export const DESKTOP_EXTENSIONS_PATH = BUILD_PATHS.desktopExtensions;
+/** The path that lists the desktop extensions an employee package carries but does not enable after installation. */
+export const DISABLED_EXTENSIONS_PATH = BUILD_PATHS.disabledExtensions;
 
 /**
  * The extensions an employee package can carry besides the enterprise base: the package that
@@ -138,11 +140,15 @@ export const DESKTOP_EXTENSIONS_PATH = BUILD_PATHS.desktopExtensions;
 export const DESKTOP_EXTENSION_REGISTRY = Object.freeze(ENTERPRISE_CONFIG.build.extensions.map((entry) => Object.freeze({
   zoneKey: true, ...entry, directory: extensionDirectoryOf(entry.package),
 })));
+/** Extensions installed through dedicated assembly channels rather than the standalone desktop extension batch. */
+const DISABLED_EXTENSION_EXCLUSIONS = new Set(['forge-engineering-bundle', 'forge-plugin-xiaoyuan']);
+
 /**
- * The paths that decide which extensions an employee package carries, each under its name:
- * the list, then a zone path per registered extension that can be limited to networks.
+ * The paths that decide which extensions an employee package carries and whether they are enabled,
+ * each under its name: the list, the disabled list, then a zone path per registered extension that
+ * can be limited to networks.
  */
-export const DESKTOP_EXTENSION_CONFIG_PATHS = Object.freeze([DESKTOP_EXTENSIONS_PATH,
+export const DESKTOP_EXTENSION_CONFIG_PATHS = Object.freeze([DESKTOP_EXTENSIONS_PATH, DISABLED_EXTENSIONS_PATH,
   ...DESKTOP_EXTENSION_REGISTRY.filter(({ zoneKey }) => zoneKey).map(({ directory }) => BUILD_PATHS[extensionZonesPath(directory)])]);
 
 /**
@@ -782,17 +788,35 @@ export function desktopExtensionsOf(record = {}) {
     if (listed.includes(entry.directory)) throw configInvalid(`${list} lists ${entry.directory} twice`);
     listed.push(entry.directory);
   }
+  const disabledList = buildConfigKey('disabledExtensions');
+  const disabled = [];
+  const rawDisabled = record[DISABLED_EXTENSIONS_PATH];
+  for (const name of typeof rawDisabled === 'string' ? splitList(rawDisabled) : []) {
+    const entry = DESKTOP_EXTENSION_REGISTRY.find(({ package: packageName, directory }) => packageName === name || directory === name);
+    if (entry === undefined) {
+      throw configInvalid(`${disabledList} lists ${name}, which is not a desktop extension of this repository (plugin directories: ${DESKTOP_EXTENSION_REGISTRY.map(({ directory }) => directory).join(', ')})`);
+    }
+    if (disabled.includes(entry.directory)) throw configInvalid(`${disabledList} lists ${entry.directory} twice`);
+    if (!listed.includes(entry.directory)) {
+      throw configInvalid(`${disabledList} lists ${entry.directory}, but ${list} does not list it`);
+    }
+    if (DISABLED_EXTENSION_EXCLUSIONS.has(entry.directory)) {
+      throw configInvalid(`${disabledList} lists ${entry.directory}, which installs through its own assembly channel and cannot be disabled there`);
+    }
+    disabled.push(entry.directory);
+  }
   const extensions = [];
   for (const entry of DESKTOP_EXTENSION_REGISTRY) {
     const { directory, zoneKey } = entry;
     const zones = zoneKey ? record[desktopExtensionZonesPath(directory)] : undefined;
+    const withState = disabled.includes(directory) ? { ...entry, disabled: true } : entry;
     if (typeof zones !== 'string' || zones.trim() === '') {
-      if (listed.includes(directory)) extensions.push({ ...entry });
+      if (listed.includes(directory)) extensions.push(withState);
       continue;
     }
     // The file is named once: both keys are in it.
     if (!listed.includes(directory)) throw configInvalid(`${BUILD_CONFIG_PATH}: build.${extensionZonesPath(directory)} is set, but build.desktopExtensions does not list ${directory}`);
-    extensions.push({ ...entry, networkZones: extensionZonesOf(buildConfigKey(extensionZonesPath(directory)), zones) });
+    extensions.push({ ...withState, networkZones: extensionZonesOf(buildConfigKey(extensionZonesPath(directory)), zones) });
   }
   // The list's order is the package's: an extension's zone key does not move it.
   extensions.sort((left, right) => listed.indexOf(left.directory) - listed.indexOf(right.directory));

@@ -651,7 +651,7 @@ function collectEgmUpstreamEntries(snapshotDir) {
  * version are the suite's own.
  */
 function buildDesktopExtension({
-  root, content, staging, version, role, packageName, networkZones,
+  root, content, staging, version, role, packageName, networkZones, disabled,
   egmUpstreamImpl,
 }) {
   const built = buildBundle({ root, entry: packageName, destination: join(staging, role), version, enterpriseBaseVersion: version });
@@ -723,6 +723,7 @@ function buildDesktopExtension({
   return {
     role, name: packageName, version, file: relative(content, file).split(sep).join('/'), sha256: sha256OfFile(file),
     ...(networkZones === undefined ? {} : { networkZones }),
+    ...(disabled === true ? { disabled: true } : {}),
     ...(upstream === undefined ? {} : { upstream }),
   };
 }
@@ -1064,7 +1065,7 @@ export function buildEmployeePackage(input) {
     // Every extension the list names is built here, once, and becomes a row of the manifest in
     // the order of the list. Whatever a terminal receives comes out of this package: a desktop
     // job stages what the package carries and builds nothing.
-    for (const { role, package: packageName, networkZones } of desktopExtensions ?? []) {
+    for (const { role, package: packageName, networkZones, disabled } of desktopExtensions ?? []) {
       // Engineering stays configuration-neutral, but its manifest and Loader gate must
       // identify the exact private base shipped in this employee package.
       if (packageName === ENGINEERING_ENTRY) {
@@ -1106,6 +1107,7 @@ export function buildEmployeePackage(input) {
         role,
         packageName,
         networkZones,
+        disabled,
         egmUpstreamImpl: input.egmUpstreamImpl,
       }));
     }
