@@ -24,6 +24,11 @@
     --pill-border: #C0D6EC;
     --btn-secondary-bg: #F8FAFC;
     --btn-secondary-hover: #EEF4FA;
+    --ready-bg: #ECFDF5;
+    --ready-border: #86EFAC;
+    --ready-ink: #065F46;
+    --canvas-bg: #F8FBFF;
+    --canvas-grid: rgba(14, 42, 82, 0.06);
     --shadow: 0 16px 40px -12px rgba(14, 42, 82, 0.12), 0 4px 12px rgba(14, 42, 82, 0.05);
   }
   @media (prefers-color-scheme: dark) {
@@ -44,6 +49,11 @@
       --pill-border: rgba(56, 189, 248, 0.28);
       --btn-secondary-bg: rgba(30, 41, 59, 0.72);
       --btn-secondary-hover: rgba(51, 65, 85, 0.85);
+      --ready-bg: rgba(16, 185, 129, 0.14);
+      --ready-border: rgba(52, 211, 153, 0.4);
+      --ready-ink: #A7F3D0;
+      --canvas-bg: #0B1222;
+      --canvas-grid: rgba(148, 163, 184, 0.08);
       --shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.55);
     }
   }
@@ -220,12 +230,65 @@
     border: 1px solid var(--card-border); border-radius: 10px;
     background: var(--bg); color: var(--ink); font: 12px/1.6 ui-monospace, monospace;
   }
+  .card.is-playing { padding-top: 22px; padding-bottom: 22px; }
+  .card.is-playing .mascot { width: 56px; height: 56px; border-radius: 14px; }
+  .card.is-playing h1 { margin-top: 12px; font-size: 18px; }
+  .card.is-playing .progress { margin-top: 14px; }
+  .ready-banner {
+    margin: 16px auto 0; max-width: 480px; padding: 12px 14px;
+    border-radius: 12px; border: 1px solid var(--ready-border); background: var(--ready-bg);
+    color: var(--ready-ink); display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; text-align: left; font-size: 13px;
+  }
+  .ready-banner .btn { padding: 7px 14px; font-size: 13px; flex-shrink: 0; }
+  .game-invite { margin: 16px auto 0; max-width: 480px; }
+  .game-invite .btn {
+    border-radius: 999px; padding: 7px 16px; font-size: 12.5px;
+    border-color: var(--pill-border); background: var(--pill-bg); color: var(--navy);
+  }
+  .game-invite .btn:hover { background: var(--btn-secondary-hover); }
+  .game-stage { margin: 16px auto 0; max-width: 480px; }
+  .game-frame {
+    position: relative; width: 100%; max-width: 480px; height: 140px; margin: 0 auto;
+    border-radius: 12px; border: 1px solid var(--card-border);
+    background: var(--canvas-bg); overflow: hidden; user-select: none;
+  }
+  #game-canvas { display: block; width: 100%; height: 140px; cursor: pointer; touch-action: manipulation; }
+  .game-hud {
+    position: absolute; inset: 8px 10px auto; display: flex; align-items: center;
+    justify-content: space-between; pointer-events: none; font-size: 12px;
+    font-variant-numeric: tabular-nums; color: var(--muted);
+  }
+  .game-hud-score {
+    padding: 2px 8px; border-radius: 999px; background: var(--card);
+    border: 1px solid var(--card-border); color: var(--ink); font-weight: 600;
+  }
+  .game-hud-ready {
+    pointer-events: auto; appearance: none; border: 1px solid var(--ready-border);
+    background: var(--ready-bg); color: var(--ready-ink); border-radius: 999px;
+    padding: 3px 10px; font: 600 12px/1.4 inherit; cursor: pointer;
+  }
+  .game-toast {
+    position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
+    padding: 4px 12px; border-radius: 999px; background: var(--card);
+    border: 1px solid var(--card-border); color: var(--ink); font-size: 12px;
+    white-space: nowrap; pointer-events: none; box-shadow: 0 4px 12px rgba(14, 42, 82, 0.12);
+  }
+  .game-meta {
+    margin-top: 8px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; color: var(--subtle);
+  }
+  .link-btn {
+    appearance: none; background: transparent; border: none; padding: 2px 4px;
+    font: 12px/1.4 inherit; color: var(--muted); cursor: pointer; border-radius: 6px;
+  }
+  .link-btn:hover { color: var(--ink); text-decoration: underline; }
 </style>
 </head>
 <body>
 <div class="drag-region" aria-hidden="true"></div>
 <main>
-  <div class="card">
+  <div class="card" id="status-card">
     <div class="brand-head">
       <img id="mascot" class="mascot" src="./xiaoyuan.png" alt="">
     </div>
@@ -246,6 +309,27 @@
       <li class="progress-step" data-step="3">打开工作台</li>
     </ol>
     <p class="setup-hint" id="setup-hint" hidden></p>
+    <div class="ready-banner" id="ready-banner" hidden>
+      <span id="ready-banner-text">小原 Work 已准备就绪</span>
+      <button id="enter-workspace-btn" class="btn btn-primary" type="button">立即进入工作台</button>
+    </div>
+    <div class="game-invite" id="game-invite" hidden>
+      <button id="open-game-btn" class="btn btn-secondary" type="button">等待有点久？玩一局「小原星跃」</button>
+    </div>
+    <div class="game-stage" id="game-stage" hidden>
+      <div class="game-frame">
+        <canvas id="game-canvas" width="480" height="140" aria-label="小原星跃小游戏"></canvas>
+        <div class="game-hud">
+          <span class="game-hud-score" id="hud-score">得分 0</span>
+          <button id="hud-ready" class="game-hud-ready" type="button" hidden>已就绪 · 立即进入</button>
+        </div>
+        <div class="game-toast" id="game-toast" role="status" hidden></div>
+      </div>
+      <div class="game-meta">
+        <span id="game-meta-hint">空格 / 点击跳跃（支持二段跳）· 默认静音</span>
+        <button id="close-game-btn" class="link-btn" type="button">收起小游戏</button>
+      </div>
+    </div>
     <div class="actions" id="actions" hidden>
       <button id="zone-office-btn" class="btn btn-primary" type="button" hidden>我在办公网</button>
       <button id="zone-dev-btn" class="btn btn-secondary" type="button" hidden>我在开发测试网</button>
@@ -368,14 +452,384 @@
     if (typeof text === 'string') detail.textContent = text;
   };
 
+  window.__heluoSetWorkspaceReady = () => {};
+  window.__heluoAbortGame = () => {};
+
   if (state === 'initializing') {
     shimmer.hidden = false;
     setupHint.textContent = '首次准备仅需一次，完成后会自动打开工作台，后续启动将更快。';
     setupHint.hidden = false;
-    const slowTimer = setTimeout(() => {
-      setupHint.textContent = '首次装配组件较多，仍在正常进行中，请勿关闭窗口…';
-    }, 20_000);
-    slowTimer?.unref?.();
+
+    const statusCard = document.getElementById('status-card');
+    const readyBanner = document.getElementById('ready-banner');
+    const readyBannerText = document.getElementById('ready-banner-text');
+    const enterWorkspaceBtn = document.getElementById('enter-workspace-btn');
+    const gameInvite = document.getElementById('game-invite');
+    const openGameBtn = document.getElementById('open-game-btn');
+    const gameStage = document.getElementById('game-stage');
+    const gameCanvas = document.getElementById('game-canvas');
+    const hudScore = document.getElementById('hud-score');
+    const hudReady = document.getElementById('hud-ready');
+    const gameToast = document.getElementById('game-toast');
+    const closeGameBtn = document.getElementById('close-game-btn');
+
+    const reducedMotion = typeof window.matchMedia === 'function'
+      && Boolean(window.matchMedia('(prefers-reduced-motion: reduce)')?.matches);
+    const gameAllowed = query.get('game') !== '0' && !reducedMotion;
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null;
+    const caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null;
+    const unrefTimer = (id) => { id?.unref?.(); return id; };
+
+    let gameOpen = false;
+    let workspaceReady = false;
+    let aborted = false;
+    let degraded = false;
+    let roundEnded = false;
+    let rafId = null;
+    let maxCapTimer = null;
+    let idleTimer = null;
+    let roundEndTimer = null;
+
+    const slowTimer = unrefTimer(setTimeout(() => {
+      if (!workspaceReady && !aborted) {
+        setupHint.textContent = '首次装配组件较多，仍在正常进行中，请勿关闭窗口…';
+      }
+    }, 20_000));
+
+    const inviteTimer = gameAllowed
+      ? unrefTimer(setTimeout(() => {
+        if (!aborted && !workspaceReady && !gameOpen && !degraded) {
+          gameInvite.hidden = false;
+        }
+      }, 8_000))
+      : null;
+
+    function clearHandoffTimers() {
+      if (maxCapTimer !== null) { clearTimeout(maxCapTimer); maxCapTimer = null; }
+      if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; }
+      if (roundEndTimer !== null) { clearTimeout(roundEndTimer); roundEndTimer = null; }
+    }
+
+    function stopLoop() {
+      if (rafId !== null && caf) {
+        caf(rafId);
+      }
+      rafId = null;
+    }
+
+    function showToast(text) {
+      gameToast.textContent = text;
+      gameToast.hidden = !text;
+    }
+
+    function enterWorkspaceNow() {
+      if (aborted) return;
+      clearHandoffTimers();
+      stopLoop();
+      gameOpen = false;
+      gameStage.hidden = true;
+      gameInvite.hidden = true;
+      statusCard.classList.toggle('is-playing', false);
+      triggerShellSignal('#heluo-enter-workspace');
+    }
+
+    function scheduleRoundEndHandoff() {
+      if (!workspaceReady || aborted) return;
+      if (roundEndTimer !== null) clearTimeout(roundEndTimer);
+      showToast('小原 Work 已就绪，3 秒后自动进入工作台…');
+      roundEndTimer = unrefTimer(setTimeout(enterWorkspaceNow, 3_000));
+    }
+
+    function bumpIdleTimer() {
+      if (!workspaceReady || !gameOpen || aborted || roundEnded) return;
+      if (idleTimer !== null) clearTimeout(idleTimer);
+      idleTimer = unrefTimer(setTimeout(enterWorkspaceNow, 8_000));
+    }
+
+    // Minimal 30fps 480x140 canvas runner ("小原星跃"), zero external assets, muted by default.
+    const W = 480;
+    const H = 140;
+    const GROUND_Y = 114;
+    const FRAME_MS = 1000 / 30;
+    let score = 0;
+    let distAcc = 0;
+    let speed = 175;
+    let playerY = GROUND_Y - 22;
+    let playerVy = 0;
+    let jumpsUsed = 0;
+    let obstacles = [];
+    let stars = [];
+    let spawnTimer = 0.9;
+    let starTimer = 0.6;
+    let lastFrameAt = 0;
+    let slowFrames = 0;
+
+    function resetRound() {
+      roundEnded = false;
+      score = 0;
+      distAcc = 0;
+      speed = 175;
+      playerY = GROUND_Y - 22;
+      playerVy = 0;
+      jumpsUsed = 0;
+      obstacles = [];
+      stars = [];
+      spawnTimer = 0.9;
+      starTimer = 0.55;
+      slowFrames = 0;
+      hudScore.textContent = '得分 0';
+      showToast('');
+      if (roundEndTimer !== null) { clearTimeout(roundEndTimer); roundEndTimer = null; }
+      bumpIdleTimer();
+    }
+
+    function readTheme() {
+      const style = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+      const get = (name, fallback) => style?.getPropertyValue(name)?.trim() || fallback;
+      return {
+        bg: get('--canvas-bg', '#F8FBFF'),
+        grid: get('--canvas-grid', 'rgba(14, 42, 82, 0.06)'),
+        ink: get('--ink', '#0E2A52'),
+        accent: get('--accent', '#2563EB'),
+        cyan: get('--cyan', '#00D2FE'),
+        border: get('--card-border', '#D7E3F0'),
+      };
+    }
+
+    function stepGame(dtSec) {
+      if (roundEnded) return;
+      speed = Math.min(285, speed + dtSec * 3.5);
+      distAcc += dtSec;
+      if (distAcc >= 0.25) {
+        const ticks = Math.floor(distAcc / 0.25);
+        distAcc -= ticks * 0.25;
+        score += ticks;
+        hudScore.textContent = '得分 ' + score;
+      }
+
+      playerVy += 920 * dtSec;
+      playerY += playerVy * dtSec;
+      if (playerY >= GROUND_Y - 22) {
+        playerY = GROUND_Y - 22;
+        playerVy = 0;
+        jumpsUsed = 0;
+      }
+
+      spawnTimer -= dtSec;
+      if (spawnTimer <= 0) {
+        const h = 16 + Math.floor(Math.random() * 14);
+        obstacles.push({ x: W + 16, w: 14, h });
+        spawnTimer = Math.max(0.85, 1.55 - (speed - 175) / 260) + Math.random() * 0.45;
+      }
+
+      starTimer -= dtSec;
+      if (starTimer <= 0) {
+        stars.push({ x: W + 24, y: GROUND_Y - 30 - Math.floor(Math.random() * 44), taken: false });
+        starTimer = 1.1 + Math.random() * 0.8;
+      }
+
+      const px = 56;
+      const pw = 20;
+      const ph = 22;
+      for (const ob of obstacles) ob.x -= speed * dtSec;
+      obstacles = obstacles.filter((ob) => ob.x + ob.w > -10);
+
+      for (const st of stars) {
+        st.x -= speed * dtSec;
+        if (!st.taken && Math.abs(st.x - (px + pw / 2)) < 16 && Math.abs(st.y - (playerY + ph / 2)) < 18) {
+          st.taken = true;
+          score += 10;
+          hudScore.textContent = '得分 ' + score;
+        }
+      }
+      stars = stars.filter((st) => !st.taken && st.x > -10);
+
+      for (const ob of obstacles) {
+        const hitX = px + 3 < ob.x + ob.w - 2 && px + pw - 3 > ob.x + 2;
+        const hitY = playerY + ph - 2 > GROUND_Y - ob.h;
+        if (hitX && hitY) {
+          roundEnded = true;
+          if (workspaceReady) {
+            scheduleRoundEndHandoff();
+          } else {
+            showToast('本局得分 ' + score + ' · 按空格或点击再来一局');
+          }
+          break;
+        }
+      }
+    }
+
+    function drawGame(ctx) {
+      const t = readTheme();
+      ctx.fillStyle = t.bg;
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.strokeStyle = t.grid;
+      ctx.lineWidth = 1;
+      for (let x = 24; x < W; x += 32) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, GROUND_Y);
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = t.border;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, GROUND_Y);
+      ctx.lineTo(W, GROUND_Y);
+      ctx.stroke();
+
+      // Collectibles
+      ctx.fillStyle = t.cyan;
+      for (const st of stars) {
+        ctx.beginPath();
+        ctx.arc(st.x, st.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Obstacles
+      ctx.fillStyle = t.ink;
+      for (const ob of obstacles) {
+        ctx.fillRect(ob.x, GROUND_Y - ob.h, ob.w, ob.h);
+      }
+
+      // Player
+      ctx.fillStyle = t.accent;
+      ctx.fillRect(56, playerY, 20, 22);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(68, playerY + 5, 4, 4);
+    }
+
+    function startLoop() {
+      const ctx = typeof gameCanvas.getContext === 'function' ? gameCanvas.getContext('2d') : null;
+      if (!ctx || !raf) return;
+      lastFrameAt = 0;
+      const tick = (now) => {
+        if (!gameOpen || aborted) { rafId = null; return; }
+        rafId = raf(tick);
+        if (lastFrameAt === 0) {
+          lastFrameAt = now;
+          drawGame(ctx);
+          return;
+        }
+        const dtMs = now - lastFrameAt;
+        if (dtMs < FRAME_MS - 1) return;
+        lastFrameAt = now;
+        if (dtMs > 80 && dtMs < 500) {
+          slowFrames += 1;
+          if (slowFrames >= 10) {
+            degraded = true;
+            closeGame('degrade');
+            return;
+          }
+        } else {
+          slowFrames = 0;
+        }
+        stepGame(Math.min(0.05, dtMs / 1000));
+        drawGame(ctx);
+      };
+      rafId = raf(tick);
+    }
+
+    function handleJump() {
+      if (!gameOpen || aborted) return;
+      if (roundEnded) {
+        resetRound();
+        return;
+      }
+      if (jumpsUsed < 2) {
+        playerVy = jumpsUsed === 0 ? -340 : -290;
+        jumpsUsed += 1;
+      }
+      bumpIdleTimer();
+    }
+
+    function openGame() {
+      if (!gameAllowed || aborted || degraded || gameOpen) return;
+      gameOpen = true;
+      gameInvite.hidden = true;
+      gameStage.hidden = false;
+      statusCard.classList.toggle('is-playing', true);
+      resetRound();
+      triggerShellSignal('#heluo-game-active');
+      startLoop();
+    }
+
+    function closeGame(reason) {
+      if (!gameOpen) return;
+      gameOpen = false;
+      stopLoop();
+      clearHandoffTimers();
+      gameStage.hidden = true;
+      statusCard.classList.toggle('is-playing', false);
+      if (reason === 'degrade') {
+        setupHint.textContent = '已自动收起小游戏以保障安装流畅，准备好后会自动打开工作台。';
+        setupHint.hidden = false;
+      } else if (reason !== 'abort' && !workspaceReady && gameAllowed && !degraded) {
+        gameInvite.hidden = false;
+      }
+      if (reason !== 'abort') {
+        triggerShellSignal('#heluo-game-idle');
+      }
+    }
+
+    openGameBtn.addEventListener('click', openGame);
+    closeGameBtn.addEventListener('click', () => closeGame('user'));
+    enterWorkspaceBtn.addEventListener('click', enterWorkspaceNow);
+    hudReady.addEventListener('click', enterWorkspaceNow);
+    gameCanvas.addEventListener('pointerdown', handleJump);
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('keydown', (event) => {
+        if (!gameOpen || aborted) return;
+        if (event.code === 'Space' || event.code === 'ArrowUp') {
+          event.preventDefault?.();
+          handleJump();
+        } else if (event.code === 'Escape') {
+          closeGame('user');
+        }
+      });
+    }
+
+    window.__heluoSetWorkspaceReady = () => {
+      if (aborted || workspaceReady) return;
+      workspaceReady = true;
+      clearTimeout(slowTimer);
+      if (inviteTimer !== null) clearTimeout(inviteTimer);
+      applyStep(4);
+      title.textContent = '小原 Work 已就绪';
+      detail.textContent = '工作台已准备完成，随时可以进入。';
+      shimmer.hidden = true;
+      setupHint.hidden = true;
+      gameInvite.hidden = true;
+      readyBannerText.textContent = '小原 Work 已准备就绪';
+      readyBanner.hidden = false;
+      if (!gameOpen) {
+        enterWorkspaceNow();
+        return;
+      }
+      hudReady.hidden = false;
+      maxCapTimer = unrefTimer(setTimeout(enterWorkspaceNow, 30_000));
+      if (roundEnded) {
+        scheduleRoundEndHandoff();
+      } else {
+        bumpIdleTimer();
+      }
+    };
+
+    window.__heluoAbortGame = () => {
+      aborted = true;
+      clearTimeout(slowTimer);
+      if (inviteTimer !== null) clearTimeout(inviteTimer);
+      clearHandoffTimers();
+      stopLoop();
+      gameOpen = false;
+      gameInvite.hidden = true;
+      gameStage.hidden = true;
+      readyBanner.hidden = true;
+      hudReady.hidden = true;
+      statusCard.classList.toggle('is-playing', false);
+    };
   }
 
   if (state === 'finishing-setup') {

@@ -972,3 +972,91 @@ test('interactive pause (waiting-iam / retry) clears updatePrefetch so retry che
   assert.equal(checks, 2, 'retry after waiting-iam clears stale prefetch and performs a fresh update check');
   assert.equal(fx.processes.length, 0, 'forced update still blocks after retry');
 });
+
+test('first launch with active wait game defers workspace entry until #heluo-enter-workspace', async (t) => {
+  const setup = freshDesktop(t);
+  const installGate = Promise.withResolvers();
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    loadInstaller: async () => asInstallerModule(async () => {
+      await installGate.promise;
+      setup.pkg.consumeSecret();
+      return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+    }),
+  });
+  await settled(() => fx.windows[0]?.page.webContents.fileLoads.some(({ query }) => query.state === 'initializing'));
+  // User opens the optional wait mini-game during first-run setup.
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-game-active`, true);
+  installGate.resolve();
+
+  await settled(() => toldOf(fx, 'window.workspace-handoff-deferred').length === 1);
+  assert.equal(fx.processes.length, 1, 'workspace process is already running in the background');
+  assert.equal(fx.windows[0].page.webContents.loads.length, 0, 'workspace URL is deferred while game is active');
+  assert.equal(
+    fx.windows[0].page.webContents.probes.some((s) => s.includes('__heluoSetWorkspaceReady')),
+    true,
+    'status page is notified that workspace is ready',
+  );
+
+  // User clicks "立即进入工作台" (or auto-handoff fires) -> #heluo-enter-workspace completes entry.
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-enter-workspace`, true);
+  await settled(() => fx.windows[0].page.webContents.loads.length === 1);
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(new URL(fx.windows[0].page.webContents.loads[0]).origin, ORIGIN);
+});
+
+test('closing wait game (#heluo-game-idle) or hiding window completes deferred workspace handoff immediately', async (t) => {
+  for (const trigger of ['idle', 'hide']) {
+    const setup = freshDesktop(t);
+    const installGate = Promise.withResolvers();
+    const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+    const fx = world(t, {
+      assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+      loadInstaller: async () => asInstallerModule(async () => {
+        await installGate.promise;
+        setup.pkg.consumeSecret();
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      }),
+    });
+    await settled(() => fx.windows[0]?.page.webContents.fileLoads.some(({ query }) => query.state === 'initializing'));
+    fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-game-active`, true);
+    installGate.resolve();
+    await settled(() => toldOf(fx, 'window.workspace-handoff-deferred').length === 1);
+    assert.equal(fx.windows[0].page.webContents.loads.length, 0);
+
+    if (trigger === 'idle') {
+      fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-game-idle`, true);
+    } else {
+      fx.windows[0].hide();
+    }
+    await settled(() => fx.windows[0].page.webContents.loads.length === 1);
+    assert.equal((await fx.shell.outcome).started, true);
+  }
+});
+
+test('disableWaitGame passes game=0 and setup failure aborts an active wait game', async (t) => {
+  const setup = freshDesktop(t);
+  const installGate = Promise.withResolvers();
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    disableWaitGame: true,
+    loadInstaller: async () => asInstallerModule(async () => {
+      await installGate.promise;
+      return { code: 1, lines: [], warnings: [], result: { ok: false, error: { code: 'IAM_DISCOVERY_FAILED', message: 'offline' } } };
+    }),
+  });
+  await settled(() => fx.windows[0]?.page.webContents.fileLoads.some(({ query }) => query.state === 'initializing'));
+  const initLoad = fx.windows[0].page.webContents.fileLoads.find(({ query }) => query.state === 'initializing');
+  assert.equal(initLoad.query.game, '0', 'disableWaitGame forwards game=0 to status page');
+
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-game-active`, true);
+  installGate.resolve();
+  assert.equal((await fx.shell.outcome).started, false);
+  assert.equal(
+    fx.windows[0].page.webContents.probes.some((s) => s.includes('__heluoAbortGame')),
+    true,
+    'transitioning to failure status aborts any active game on the previous status page',
+  );
+});

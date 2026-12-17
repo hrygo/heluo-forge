@@ -34,6 +34,8 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
       statusLoad: null,
       statusStep: null,
       statusDetail: null,
+      // Whether the user opened the optional first-run waiting mini-game on status.html.
+      statusGameActive: false,
       // The query the status page was last loaded with, for a reload after its renderer ends.
       statusQuery: null,
       // The workspace address a crashed page was on, for a reload that keeps its route and token.

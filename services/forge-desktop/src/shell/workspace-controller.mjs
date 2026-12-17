@@ -457,23 +457,37 @@ export function createWorkspaceController({ electron, options, context, log, now
       await stopRuntimeBounded();
       return { started: false, code: 'STOPPED' };
     }
-    bridge.enterWorkspace(launch.origin);
-    bridge.withdrawWorkspaceRecovery();
-    if (platform === 'win32' && context.ui.window !== null) {
-      context.ui.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
-    }
-    bridge.refreshTray();
-    loadWorkspacePage(launch, () => {
-      bridge.confirmProfileStart();
-      bridge.workspacePageLoaded();
-      // The tray's first line says what the shell is doing: the workspace is up now.
+    const completeWorkspaceEntry = (deferred = false) => {
+      if (context.lifecycle.quitting) return;
+      if (deferred) {
+        const phase = context.workspace.runtime?.snapshot?.()?.phase;
+        if (typeof phase === 'string' && phase !== 'ready') {
+          void handleWorkspaceStartFailure({ code: 'EXITED', message: 'workspace exited before handoff' }, true);
+          return;
+        }
+      }
+      bridge.enterWorkspace(launch.origin);
+      bridge.withdrawWorkspaceRecovery();
+      if (platform === 'win32' && context.ui.window !== null) {
+        context.ui.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
+      }
       bridge.refreshTray();
-      bridge.updatePresentation();
-      bridge.schedulePeriodicUpdateCheck();
-      environment.scheduleLoginEnvRefresh();
-      void bridge.reconcileDeferredToolchain?.();
-      if (checked?.status === 'available') void bridge.stageDownloadedUpdate();
-    });
+      loadWorkspacePage(launch, () => {
+        bridge.confirmProfileStart();
+        bridge.workspacePageLoaded();
+        // The tray's first line says what the shell is doing: the workspace is up now.
+        bridge.refreshTray();
+        bridge.updatePresentation();
+        bridge.schedulePeriodicUpdateCheck();
+        environment.scheduleLoginEnvRefresh();
+        void bridge.reconcileDeferredToolchain?.();
+        if (checked?.status === 'available') void bridge.stageDownloadedUpdate();
+      });
+    };
+    if (!bridge.deferWorkspaceHandoff?.(() => completeWorkspaceEntry(true))) {
+      completeWorkspaceEntry(false);
+    }
+
     return launch;
   }
 
