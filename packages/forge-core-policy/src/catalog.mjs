@@ -6,7 +6,7 @@
  * 登记只带来一条审计，不新增拦截。
  */
 
-import { CATEGORY, PolicyClassifyError, classifyAction } from './classify.mjs';
+import { CATEGORY, PolicyClassifyError, classifyAction, isExpertEgressAction } from './classify.mjs';
 
 export class PolicyCatalogError extends Error {
   constructor(message, code, details = undefined) {
@@ -154,6 +154,9 @@ export function decideAction({ catalog, rules = {}, action, target } = {}) {
   }
   const entry = catalog.get(action);
   if (entry === undefined) {
+    if (isExpertEgressAction(action)) {
+      return deny('unregistered-action', `action "${action}" is not registered in the policy catalog`);
+    }
     // 未登记动作：读放行（不读身份、不写审计），写与无法归类按写处理。
     // 与门禁的 unknown-action/human-record 阶段同口径，避免服务面 `decide` 与门禁两套结论。
     const unregistered = classifyAction(action);
@@ -180,6 +183,9 @@ export function decideAction({ catalog, rules = {}, action, target } = {}) {
       return deny('human-record-action', 'a human record can only be written by a human, never by an agent');
     }
     return allow('out-of-scope', 'human record writes are not gated in this phase');
+  }
+  if (isExpertEgressAction(action)) {
+    return confirm('confirm-required', `action "${action}" requires a per-call confirmation`);
   }
   const confirmRule = action === 'gitee.git.push' ? 'confirmPush'
     : action === 'change.clarification.write' ? 'confirmDopWrite'

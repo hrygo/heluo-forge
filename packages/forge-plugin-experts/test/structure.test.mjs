@@ -145,7 +145,7 @@ test('P9 mutation proofs: every structural guard fails when deliberately violate
   assert.throws(() => assertSingleErrorReaderInClient(`import './src/scope.mjs';\n${clientSrc}`));
   assert.throws(() => assertNoAtMentionExpertCandidates(clientSrc.replace("id: 'forge-experts-submit-bridge'", "id: 'forge-experts-mentions'")));
   assert.throws(() => assertNoAtMentionExpertCandidates(clientSrc.replace(/async query\(\)\s*\{\s*return \[\];\s*\}/u, 'async query() { return [{ id: "exp-1" }]; }')));
-  assert.throws(() => assertComposerPickerSlotGuard(clientSrc.replace("ctx.slots.inject('conversation.input.right'", "ctx.slots.register({ name: 'conversation.input.right'")));
+  assert.throws(() => assertComposerPickerSlotGuard(clientSrc.replaceAll("ctx.slots.inject('conversation.input.right'", "ctx.slots.register({ name: 'conversation.input.right'")));
   assert.throws(() => assertComposerPickerSlotGuard(clientSrc.replace('if (pickerEnabled)', 'if (true)')));
   assert.throws(() => assertComposerPickerSlotGuard(clientSrc.replace(/if \(pickerEnabled\)\s*\{[\s\S]*?if \(typeof disposePicker === 'function'\) disposers\.push\(disposePicker\);\s*\}/u, "if (pickerEnabled) {} ctx.slots.inject('conversation.input.right', () => {});")));
   assert.throws(() => assertComposerPickerSlotGuard(`${clientSrc}\nctx.slots.inject('conversation.input.model', () => {});\n`));

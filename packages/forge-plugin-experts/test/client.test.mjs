@@ -70,6 +70,323 @@ function loadClientModule({ eventSources = [], fetchImpl = null, react = null } 
   return { moduleDef, exported, restore };
 }
 
+test('DSH native @ source uses the isolated preview without binding a submission', async () => {
+  const requests = [];
+  let previewEnabled = true;
+  const { exported, restore } = loadClientModule({
+    fetchImpl: async (url, options) => {
+      requests.push({ url: new URL(url, 'http://localhost'), signal: options?.signal });
+      if (!previewEnabled) return Response.json({ error: { code: 'EXPERT_MENTIONS_DISABLED' } }, { status: 404 });
+      return Response.json({ candidates: [{ expertId: 'research', displayName: 'Research expert' }] });
+    },
+  });
+  try {
+    let source;
+    let disposeSource;
+    let disposed = false;
+    exported.apply({
+      inject(services, apply) {
+        if (services[0] !== 'inputTriggers') return;
+        assert.deepEqual(services, ['inputTriggers']);
+        apply({
+          get: () => ({ registerSource(spec) { source = spec; return () => { disposed = true; }; } }),
+          effect(register) { disposeSource = register(); },
+        });
+      },
+      effect(register) { register(); },
+    }, { legacyNativeClaims: true });
+    assert.equal(source?.trigger, '@');
+    const signal = new AbortController().signal;
+    assert.deepEqual(await source.candidates({ sessionId: 'session-1' }, { query: 'research', signal }), [
+      { name: 'research', label: 'Research expert' },
+    ]);
+    assert.equal(requests[0].url.searchParams.get('sessionId'), 'session-1');
+    assert.equal(requests[0].url.searchParams.get('query'), 'research');
+    assert.equal(requests[0].url.searchParams.get('previewOnly'), '1');
+    assert.equal(requests[0].signal, signal);
+    previewEnabled = false;
+    assert.deepEqual(await source.candidates({ sessionId: 'session-1' }, { query: '' }), []);
+    assert.deepEqual(source.onPick({ candidate: { name: 'research', label: 'Research expert' } }), {
+      text: '@Research expert ',
+    });
+    assert.deepEqual(source.onPick({ candidate: { name: 'research' } }), { text: '@research ' });
+    assert.equal(source.onPick(), undefined);
+    assert.equal(source.onPick({ candidate: {} }), undefined);
+    assert.equal(source.prepareSubmit, undefined);
+    disposeSource();
+    assert.equal(disposed, true);
+  } finally {
+    restore();
+  }
+});
+
+test('native expert pick claims the real DSH submit and binds the exact draft before forwarding', async () => {
+  const requests = [];
+  const sent = [];
+  const { exported, restore } = loadClientModule({
+    fetchImpl: async (url, options = {}) => {
+      requests.push({ url, options });
+      if (String(url).includes('/mentions?')) return Response.json({
+        dispatchEnabled: true, scopeEpoch: 3, viewVersion: 7,
+        candidates: [{ expertId: 'ceo', displayName: 'CEO', scopeEpoch: 3, viewVersion: 7 }],
+      });
+      if (String(url).endsWith('/selections')) return Response.json({
+        selectionToken: 'a'.repeat(48), expertId: 'ceo', sessionId: 'session-1', scopeEpoch: 3,
+      }, { status: 201 });
+      throw new Error(`Unexpected request: ${url}`);
+    },
+  });
+  try {
+    let source;
+    exported.apply({
+      inject(_services, register) {
+        if (_services[0] !== 'inputTriggers') return;
+        register({
+          get: () => ({ registerSource(spec) { source = spec; return () => {}; } }),
+          effect(registerEffect) { registerEffect(); },
+        });
+      },
+      effect(registerEffect) { registerEffect(); },
+    }, { legacyNativeClaims: true });
+    const [candidate] = await source.candidates({ sessionId: 'session-1' }, { query: '', position: 'leading' });
+    const picked = source.onPick({ candidate, session: { sessionId: 'session-1' }, position: 'leading' });
+    assert.ok(picked.claim, 'A production pick must claim native submission rather than insert plain text');
+    assert.equal(picked.claim.token, '@CEO ');
+    assert.equal(requests.length, 1, 'Picking does not create a task');
+    const outcome = await picked.claim.submit('Calculate 17 * 23', {
+      get: (name) => name === 'conversation' ? { send: async (text) => { sent.push(text); } }
+        : name === 'sessions' ? { scopeOf: () => 'session-1' } : undefined,
+    }, []);
+    assert.deepEqual(outcome, { kind: 'success' });
+    assert.deepEqual(JSON.parse(requests[1].options.body), {
+      expertId: 'ceo', sessionId: 'session-1', scopeEpoch: 3, viewVersion: 7, taskText: 'Calculate 17 * 23',
+    });
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0].includes('a'.repeat(48)));
+    assert.ok(sent[0].includes('name="CEO"'));
+    assert.ok(sent[0].endsWith('Calculate 17 * 23'));
+    await assert.rejects(() => picked.claim.submit('task', {}, [{ type: 'file', receiptId: 'file-1' }]), /attachment/i);
+  } finally {
+    restore();
+  }
+});
+
+function nativeSubmitHarness({ send = async () => {}, prepare = null } = {}) {
+  const requests = [];
+  const eventSources = [];
+  const registered = [];
+  const effects = [];
+  const stateSlots = [];
+  let stateIndex = 0;
+  let sessionId = 'session-1';
+  let source;
+  const conversation = {
+    send,
+    input: {
+      requestDraftInitialization(binding, options) {
+        restored.push({ binding, options });
+        return 'applied';
+      },
+    },
+  };
+  const restored = [];
+  const binding = { sessionId: 'session-1' };
+  const sessions = { scopeOf: () => sessionId, binding: (id) => id === binding.sessionId ? binding : undefined };
+  const loaded = loadClientModule({
+    eventSources,
+    react: {
+      createElement: (type, props, ...children) => ({ type, props, children }),
+      useState(initial) {
+        const index = stateIndex++;
+        if (!(index in stateSlots)) stateSlots[index] = typeof initial === 'function' ? initial() : initial;
+        return [stateSlots[index], (next) => { stateSlots[index] = typeof next === 'function' ? next(stateSlots[index]) : next; }];
+      },
+      useRef: (initial) => ({ current: initial }),
+      useCallback: (callback) => callback,
+      useEffect(register) { const dispose = register(); if (typeof dispose === 'function') effects.push(dispose); },
+    },
+    fetchImpl: async (url, options = {}) => {
+      requests.push({ url: String(url), options });
+      if (String(url).includes('/mentions?')) return Response.json({
+        dispatchEnabled: true, scopeEpoch: 3, viewVersion: 7,
+        candidates: [{ expertId: 'ceo', displayName: 'CEO' }],
+      });
+      if (String(url).endsWith('/selections')) return prepare ? prepare() : Response.json({
+        selectionToken: 'a'.repeat(48), expertId: 'ceo', sessionId: 'session-1', scopeEpoch: 3,
+        draftRecoveryId: 'b'.repeat(32), draftDigest: 'digest-1',
+      }, { status: 201 });
+      if (String(url).endsWith('/turns/finalized')) return Response.json({ turns: [] });
+      if (String(url).endsWith('/tasks/reconcile')) return Response.json({ reconciled: [] });
+      throw new Error(`Unexpected request: ${url}`);
+    },
+  });
+  const actx = { get: (name) => name === 'conversation' ? conversation : name === 'sessions' ? sessions : undefined };
+  loaded.exported.apply({
+    slots: {
+      inject(_name, register) { register(); return () => {}; },
+      register(meta, component) { registered.push({ meta, component }); return () => {}; },
+    },
+    inject(_services, register) {
+      if (_services[0] !== 'inputTriggers') return;
+      register({
+        get: () => ({ registerSource(spec) { source = spec; return () => {}; } }),
+        effect(registerEffect) { const dispose = registerEffect(); if (typeof dispose === 'function') effects.push(dispose); },
+      });
+    },
+    effect(registerEffect) { const dispose = registerEffect(); if (typeof dispose === 'function') effects.push(dispose); },
+  }, { legacyNativeClaims: true });
+  return {
+    ...loaded, requests, eventSources, registered, actx, restored,
+    setSession(value) { sessionId = value; },
+    async pick() {
+      const [candidate] = await source.candidates({ sessionId: 'session-1' }, { query: '', position: 'leading' });
+      return source.onPick({ candidate, session: { sessionId: 'session-1' }, position: 'leading' }).claim;
+    },
+    renderDock() {
+      stateIndex = 0;
+      const entry = registered.find(({ meta }) => meta.name === 'conversation.composer.dock');
+      assert.ok(entry, 'Native submission status must have a real composer slot');
+      return entry.component({ sessionId: 'session-1', useSession: (select) => select({ sessionId: 'session-1' }) });
+    },
+    dispose() { for (const dispose of effects.splice(0)) dispose(); loaded.restore(); },
+  };
+}
+
+function findClientNodes(node, predicate, found = []) {
+  if (!node || typeof node !== 'object') return found;
+  if (predicate(node)) found.push(node);
+  for (const child of node.children ?? []) findClientNodes(child, predicate, found);
+  return found;
+}
+
+test('native submit verifies actual scope before preparing and after asynchronous preparation', async () => {
+  let finishPrepare;
+  let delayed = false;
+  const sent = [];
+  const harness = nativeSubmitHarness({
+    send: async (text) => sent.push(text),
+    prepare: () => delayed ? new Promise((resolve) => { finishPrepare = resolve; }) : Response.json({
+      selectionToken: 'a'.repeat(48), expertId: 'ceo', sessionId: 'session-1', scopeEpoch: 3,
+    }),
+  });
+  try {
+    const claim = await harness.pick();
+    harness.setSession('session-2');
+    await assert.rejects(() => claim.submit('cross-session task', harness.actx), /会话|选择/u);
+    assert.equal(harness.requests.filter(({ url }) => url.endsWith('/selections')).length, 0);
+    harness.setSession('session-1');
+    delayed = true;
+    const pending = claim.submit('original task', harness.actx);
+    await Promise.resolve();
+    harness.setSession('session-2');
+    finishPrepare(Response.json({ selectionToken: 'a'.repeat(48), expertId: 'ceo', sessionId: 'session-1', scopeEpoch: 3 }));
+    await assert.rejects(() => pending, /会话|选择/u);
+    assert.equal(sent.length, 0);
+  } finally { harness.dispose(); }
+});
+
+test('native acceptance-unknown blocks duplicate submission and a fresh pick without creating a second selection', async () => {
+  let sends = 0;
+  const harness = nativeSubmitHarness({ send: async () => { sends += 1; throw new TypeError('connection lost'); } });
+  try {
+    const claim = await harness.pick();
+    await assert.rejects(() => claim.submit('ambiguous task', harness.actx), /受理|确认|未知/u);
+    await assert.rejects(() => claim.submit('ambiguous task', harness.actx), /受理|确认|未知/u);
+    const repicked = await harness.pick();
+    await assert.rejects(() => repicked.submit('ambiguous task', harness.actx), /受理|确认|未知/u);
+    assert.equal(sends, 1);
+    assert.equal(harness.requests.filter(({ url }) => url.endsWith('/selections')).length, 1);
+    const dock = harness.renderDock();
+    assert.match(JSON.stringify(dock), /受理|确认|未知/u);
+    assert.equal(findClientNodes(dock, (node) => node.props?.['data-testid'] === 'fexp-native-recover').length, 0);
+  } finally { harness.dispose(); }
+});
+
+test('native finalized turn offers explicit draft recovery through the real input API and clears it on scope change', async () => {
+  const harness = nativeSubmitHarness();
+  try {
+    harness.renderDock();
+    const claim = await harness.pick();
+    assert.deepEqual(await claim.submit('recover this exact task', harness.actx), { kind: 'success' });
+    const stream = harness.eventSources[0];
+    stream.emit({ type: 'turn-finalized', sessionId: 'session-1', scopeEpoch: 3,
+      draftRecoveryId: 'b'.repeat(32), status: 'model_did_not_delegate', preserveDraft: true });
+    const recover = findClientNodes(harness.renderDock(), (node) => node.props?.['data-testid'] === 'fexp-native-recover')[0];
+    assert.ok(recover, 'A real composer action must recover an accepted draft');
+    assert.equal(harness.restored.length, 0, 'Recovery never overwrites input automatically');
+    recover.props.onClick();
+    assert.deepEqual(harness.restored[0].options, { prompt: 'recover this exact task', whenDraftExists: 'append' });
+    stream.emit({ type: 'scope-changed', scopeEpoch: 4 });
+    recover.props.onClick();
+    assert.equal(harness.restored.length, 1, 'An old recovery action cannot restore another identity’s draft');
+    assert.equal(harness.renderDock(), null);
+  } finally { harness.dispose(); }
+});
+
+test('expert labels survive host text redraws and remounts without touching assistant replies', () => {
+  const start = clientSource.indexOf('function mountExpertMessageLabels()');
+  const end = clientSource.indexOf('function NativeSubmissionDock', start);
+  let notify;
+  const makeNode = () => {
+    const text = { data: '', replaceData(i, n, value) { this.data = value + this.data.slice(n); } };
+    const node = { nodeType: 1, text, closest: selector => selector.includes('data-slot')
+      ? node : { querySelector: () => node } };
+    text.parentElement = node;
+    return node;
+  };
+  const node = makeNode();
+  const document = { body: { nodeType: 1, closest: () => null, querySelectorAll: () => [node] },
+    createTreeWalker: el => ({ nextNode: () => el.text }) };
+  const observer = class {
+    constructor(fn) { notify = fn; }
+    observe() {}
+    disconnect() {}
+  };
+  const header = '<forge-experts-selection token="' + 'a'.repeat(48) + '" name="Demo%20Expert">\n';
+  node.text.data = header + 'draft';
+  const stop = new Function('document', 'MutationObserver', 'NodeFilter',
+    clientSource.slice(start, end) + '; return mountExpertMessageLabels()')(document, observer, { SHOW_TEXT: 4 });
+  try {
+    assert.equal(node.text.data, '@Demo Expert draft');
+    node.text.data = header + 'edited';
+    notify([{ type: 'characterData', target: node.text }]);
+    notify([{ type: 'characterData', target: node.text }]);
+    assert.equal(node.text.data, '@Demo Expert edited');
+    const restored = makeNode();
+    restored.text.data = header + 'history';
+    notify([{ type: 'childList', addedNodes: [restored] }]);
+    assert.equal(restored.text.data, '@Demo Expert history');
+    restored.closest = selector => selector.includes('data-slot') ? restored : null;
+    restored.text.data = header + 'quoted';
+    notify([{ type: 'childList', addedNodes: [restored] }]);
+    assert.equal(restored.text.data, header + 'quoted');
+  } finally { stop(); }
+});
+
+test('native task presentation registers supported keyed tool views and reads actual tool result content', () => {
+  const harness = nativeSubmitHarness();
+  try {
+    assert.equal(harness.registered.some(({ meta }) => meta.name === 'chat.taskCard'), false);
+    const view = harness.registered.find(({ meta }) => meta.name === 'tool.call.toolview' && meta.key === 'forge_experts.delegate');
+    assert.ok(view);
+    assert.equal(view.component({ phase: 'result', block: { isError: true, content: [] } }), null);
+    assert.equal(view.component({ phase: 'running', block: { isError: false, content: [] } }), null);
+    assert.equal(view.component({ phase: 'call', block: { isError: false, content: [] } }), null);
+    const wait = harness.registered.find(({ meta }) => meta.key === 'forge_experts_wait_result');
+    for (const state of ['failed', 'waiting_user', 'timeout']) {
+      const result = { taskId: 'task-1', status: state === 'timeout' ? 'running' : state, waitTimedOut: state === 'timeout' };
+      const notice = wait.component({ phase: 'result', block: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
+      assert.equal(notice.type(notice.props).props.role, 'status');
+    }
+    const rendered = view.component({ phase: 'result', block: { isError: false, content: [
+      { type: 'text', text: JSON.stringify({ taskId: 'task-1', requestId: 'request-1', status: 'running' }) },
+    ] } });
+    assert.equal(rendered.type, harness.exported.ExpertTaskStatusCard);
+    assert.equal(rendered.props.initialTask.taskId, 'task-1');
+    assert.equal(rendered.props.initialTask.status, 'running');
+  } finally { harness.dispose(); }
+});
+
 test('client single bundle registers settings.section, keeps production @ trigger closed, and disposes cleanly', () => {
   const { moduleDef, exported, restore } = loadClientModule();
   try {
@@ -5096,8 +5413,9 @@ test('sidebar.panellist + main registers forge-experts-directory, degrades grace
   assert.ok(mainSlot && mainSlot.meta.panelId === 'forge-experts-directory');
   assert.ok(panellistSlot && panellistSlot.meta.id === 'forge-experts-directory');
   assert.equal(modernSlots.some((s) => s.meta.name === 'shell.overlay'), false);
-  panellistSlot.comp().props.onClick();
-  assert.deepEqual(selectCalls, ['forge-experts-directory']);
+  assert.equal(panellistSlot.meta.label(), '专家广场');
+  assert.equal(panellistSlot.comp().props['aria-hidden'], 'true');
+  assert.deepEqual(selectCalls, []);
   for (const d of modernDisposers) d();
 
   // Case B: Legacy host without layout.selectPanel degrades to sidebar.footer.action + shell.overlay with Esc & focus return.
@@ -5509,7 +5827,7 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
       viewVersion: catalogCalls,
       completeness: 'complete',
       domains: ['finance'],
-      items: [sampleItem],
+      items: [{ ...sampleItem, preference: { ...sampleItem.preference, enabled: false } }],
       page: { nextCursor: null, hasMore: false },
     });
   };
@@ -5543,7 +5861,7 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
     assert.match(noticeText, /输入框 @ 仅用于文件与上下文引用/u);
     assert.doesNotMatch(noticeText, /聊天 @ 专家委派/u);
 
-    // 3. sidebar.panellist slot label matches button label '专家目录' (Major #8).
+    // 3. sidebar.panellist slot label matches button label '专家广场' (Major #8).
     const panelMetaBySlot = new Map();
     const layoutDisposers = [];
     exported.apply({
@@ -5558,7 +5876,7 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
       inputTriggers: { registerSource() { return () => {}; } },
       effect(fn) { layoutDisposers.push(fn()); },
     });
-    assert.equal(panelMetaBySlot.get('sidebar.panellist')?.meta?.label?.(), '专家目录');
+    assert.equal(panelMetaBySlot.get('sidebar.panellist')?.meta?.label?.(), '专家广场');
     for (const d of layoutDisposers) d();
 
     // 4. Shared plugin-level SSE bus (Major #5): apply() + ExpertsDirectoryPanel share ONE EventSource.
@@ -5602,7 +5920,7 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
       viewVersion: 1,
       completeness: 'complete',
       domains: ['finance'],
-      items: [sampleItem],
+      items: [{ ...sampleItem, preference: { ...sampleItem.preference, enabled: false } }],
       page: { nextCursor: null, hasMore: false },
     }));
     await new Promise((r) => originalSetTimeout(r, 10));
@@ -5613,9 +5931,9 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
     await new Promise((r) => originalSetTimeout(r, 10));
     assert.equal(catalogCalls, callsBeforeSse + 1, 'shared SSE preference-updated must refresh directory');
 
-    // Filter to disabled -> empty state with 1-click reset button.
+    // Filter to favorites with no favorites -> empty state with 1-click reset button.
     const loadedTree = renderDir();
-    findByTestId(loadedTree, 'fexp-dir-filter-disabled').props.onClick();
+    findByTestId(loadedTree, 'fexp-dir-filter-enabled').props.onClick();
     const emptyTree = renderDir();
     assert.ok(findByTestId(emptyTree, 'fexp-dir-empty'));
     findByTestId(emptyTree, 'fexp-dir-reset-filters').props.onClick();
@@ -5632,7 +5950,7 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
     // Major #2: ARIA dialog semantics & no duplicate Escape onKeyDown prop.
     assert.equal(overlayTree.props.role, 'dialog');
     assert.equal(overlayTree.props['aria-modal'], 'true');
-    assert.equal(overlayTree.props['aria-label'], '专家目录');
+    assert.equal(overlayTree.props['aria-label'], '专家广场');
     assert.equal(overlayTree.props.onKeyDown, undefined, 'OverlayDrawer must not attach duplicate onKeyDown alongside document listener');
 
     // Attach mock DOM node to drawerRef for Tab focus trap verification (Major #2).

@@ -169,8 +169,8 @@ test('产物入口与工作区逐字节一致，缺失或被改动都能被测�
       .filter((line) => /^\s*-\s*\{\s*action:/u.test(line));
     assert.equal(
       catalogRows.length,
-      6,
-      `补丁层目录应为 6 条受控写（读动作不登记），实为 ${catalogRows.length} 条`,
+      8,
+      `补丁层目录应为 8 条受控写（读动作不登记），实为 ${catalogRows.length} 条`,
     );
     for (const readAction of [
       'change.read',
@@ -198,6 +198,7 @@ test('产物入口与工作区逐字节一致，缺失或被改动都能被测�
       'gitee.pr.write',
       'gitee.review.publish',
       'gitee.review.record',
+      'expert.dispatch', 'expert.followup',
       'gitee.git.push',
       'change.clarification.write',
     ]) {

@@ -1,7 +1,7 @@
 /**
  * Same-origin HTTP routes and SSE invalidation stream for @heluo/forge-plugin-experts (P2 / P5 / P8).
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
 import { ExpertsError, serializeError } from './errors.mjs';
 
@@ -218,9 +218,13 @@ export function createExpertsRoutes(ports) {
         }
         const sessionId = url.searchParams.get('sessionId') ?? '';
         const query = url.searchParams.get('query') ?? '';
+        const previewOnly = url.searchParams.get('previewOnly') === '1';
+        if (previewOnly && !ports.isIsolatedMentionsPreviewEnabled?.()) {
+          throw new ExpertsError('EXPERT_MENTIONS_DISABLED', 'Isolated expert mentions preview is disabled');
+        }
         const listCandidates = ports.listSessionCandidates ?? ports.listMentions;
         const projection = await listCandidates({ sessionId, query });
-        sendJson(res, 200, projection);
+        sendJson(res, 200, previewOnly ? { ...projection, dispatchEnabled: ports.isDispatchEnabled?.() === true } : projection);
         return true;
       }
 
@@ -309,6 +313,29 @@ export function createExpertsRoutes(ports) {
       if (url.pathname.startsWith(`${API_PREFIX}/tasks/`)) {
         const tail = url.pathname.slice(`${API_PREFIX}/tasks/`.length);
         const parts = tail.split('/');
+        if (parts.length === 3 && parts[1] === 'attachments' && req.method === 'GET') {
+          const taskId = decodePathSegment(parts[0], 'taskId');
+          const attachmentId = parts[2].toLowerCase();
+          if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(attachmentId)) {
+            throw new ExpertsError('EXPERT_REQUEST_INVALID', 'Invalid attachment id');
+          }
+          const result = await ports.getTaskResult({ taskId, attachmentId });
+          const file = result.artifacts?.find(item => typeof item.id === 'string' && item.id.toLowerCase() === attachmentId && item.authorized === true);
+          if (result.taskId !== taskId || result.status !== 'completed' || typeof file?.contentBase64 !== 'string') {
+            throw new ExpertsError('EXPERT_TASK_NOT_FOUND', 'Attachment unavailable');
+          }
+          const bytes = Buffer.from(file.contentBase64, 'base64');
+          if (bytes.length !== file.byteSize || createHash('sha256').update(bytes).digest('hex') !== file.sha256) {
+            throw new ExpertsError('EXPERT_REQUEST_INVALID', 'Attachment integrity check failed');
+          }
+          const name = (file.label || 'download').replace(/[\\/\x00-\x1f:]/g, '_');
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Content-Type', 'application/octet-stream');
+          res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(name).replaceAll("'", '%27'));
+          res.end(bytes);
+          return true;
+        }
         if (parts.length === 1) {
           const getTask = requireRoutePort(req, res, {
             method: 'GET',

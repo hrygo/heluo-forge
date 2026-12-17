@@ -43,10 +43,10 @@ window.__ModuleLoader__.load({
       EXPERT_MENTIONS_DISABLED: '专家候选列表预览当前未开放。',
       EXPERT_DISPATCH_DISABLED: '专家任务委派入口当前未开放。',
       EXPERT_RATE_LIMITED: '当前专家确认请求过多，请稍后重试，草稿已保留。',
-      EXPERT_UNAUTHENTICATED: '请先登录企业账号后再查看专家目录。',
+      EXPERT_UNAUTHENTICATED: '请先登录企业账号后再查看专家广场。',
       EXPERT_AUTH_INVALID: '企业登录状态无效，请重新登录。',
       EXPERT_AUTH_REVOKED: '企业授权已撤销，请重新登录。',
-      EXPERT_ORG_FORBIDDEN: '当前账号无权访问所选组织的专家目录。',
+      EXPERT_ORG_FORBIDDEN: '当前账号无权访问所选组织的专家广场。',
       EXPERT_CALL_FORBIDDEN: '当前账号仅具备查看权限，无法启停或委派该专家。',
       EXPERT_POLICY_DENIED: '当前外发委派已被企业策略拒绝，草稿已保留。',
       EXPERT_POLICY_CONFIRMATION_REQUIRED: '当前委派需要人工确认后方可发送，草稿已保留。',
@@ -62,7 +62,7 @@ window.__ModuleLoader__.load({
       EXPERT_EDIT_TOKEN_INVALID: '页面状态已过期，请刷新后重试。',
       EXPERT_EDIT_TOKEN_EXPIRED: '操作凭证已过期，请刷新后重试。',
       EXPERT_REVISION_CONFLICT: '该专家状态已在其他窗口更新，请核对最新状态。',
-      EXPERT_DIRECTORY_UNAVAILABLE: '专家目录服务暂不可达，已保留您原有的个人设置。',
+      EXPERT_DIRECTORY_UNAVAILABLE: '专家广场服务暂不可达，已保留您原有的个人设置。',
       EXPERT_STORAGE_UNAVAILABLE: '本地偏好存储暂不可用，请稍后重试。',
       EXPERT_PREF_SAVE_UNKNOWN: '保存结果尚未确认，正在回读服务端最新状态，请勿重复点击。',
       EXPERT_ISOLATION_UNVERIFIED: '目标运行环境隔离尚未验证，已暂停专家委派。',
@@ -918,90 +918,54 @@ window.__ModuleLoader__.load({
   font-weight: 500;
 }
 .fexp-task-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border: 0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2, #cfd6e3));
-  border-radius: var(--dsw-radius-xl, 12px);
-  background: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-1, #ffffff));
-  color: var(--dsw-alias-label-primary, #1e293b);
+  --task-tone: var(--dsw-alias-state-business-primary, #3665ce);
+  color: var(--dsw-alias-label-primary, inherit);
   font-size: 13px;
-  line-height: 1.5;
-  overflow: hidden;
+  line-height: 1.55;
+  min-width: 0;
+  max-width: 100%;
+  margin: 5px 0;
 }
-.fexp-task-card[data-task-status="accepted"],
-.fexp-task-card[data-task-status="queued"],
-.fexp-task-card[data-task-status="running"] {
-  border-top: 3px solid var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
+.fexp-task-card:is([data-task-status="completed"],[data-task-status="succeeded"]) {
+  --task-tone: var(--dsw-alias-state-success-primary, #16825e);
 }
-.fexp-task-card[data-task-status="waiting_user"] {
-  border-top: 3px solid var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706));
+.fexp-task-card:is([data-task-status="waiting_user"],[data-task-status="unknown"],[data-task-status="pending_delivery"]) {
+  --task-tone: var(--dsw-alias-state-warn-primary, #ad6608);
 }
-.fexp-task-card[data-task-status="pending_delivery"],
-.fexp-task-card[data-task-status="unknown"] {
-  border-top: 3px solid var(--dsw-alias-state-warn-primary, var(--dsw-warning, #ea580c));
+.fexp-task-card:is([data-task-status="failed"],[data-task-status="not_found"]) {
+  --task-tone: var(--dsw-alias-state-error-primary, #cb4242);
 }
-.fexp-task-card[data-task-status="completed"],
-.fexp-task-card[data-task-status="succeeded"] {
-  border-top: 3px solid var(--dsw-alias-state-success-primary, var(--dsw-success, #059669));
-}
-.fexp-task-card[data-task-status="failed"],
-.fexp-task-card[data-task-status="cancelled"],
-.fexp-task-card[data-task-status="not_found"] {
-  border-top: 3px solid var(--dsw-alias-state-error-primary, var(--dsw-danger, #dc2626));
-}
+.fexp-task-card[data-task-status="cancelled"] { --task-tone: currentColor; }
 .fexp-task-card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.fexp-task-card-header strong {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary, #1e293b);
-}
-.fexp-task-status-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--dsw-radius-xs, 4px);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 16px;
-  background: var(--dsw-alias-bg-layer-2, #f1f4f9);
-  border: 0.5px solid var(--dsw-alias-border-l2, #cfd6e3);
-  color: var(--dsw-alias-label-secondary, #4f596b);
+  gap: 8px;
+  padding: 6px 10px;
+  max-width: 100%;
+  box-sizing: border-box;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: color-mix(in srgb, var(--task-tone) 6%, transparent);
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
 }
-.fexp-task-card[data-task-status="completed"] .fexp-task-status-badge,
-.fexp-task-card[data-task-status="succeeded"] .fexp-task-status-badge {
-  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 10%, transparent);
-  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 24%, transparent);
-  color: var(--dsw-alias-state-success-primary, #059669);
+.fexp-task-card-header::-webkit-details-marker { display: none; }
+.fexp-task-card-header:hover { background: color-mix(in srgb, var(--task-tone) 11%, transparent); }
+.fexp-task-card-header:focus-visible { outline: 2px solid var(--task-tone); outline-offset: 2px; }
+.fexp-task-card-header strong { font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fexp-task-status-badge { color: var(--task-tone); flex: none; }
+.fexp-task-card-header::after {
+  content: ""; width: 6px; height: 6px; flex: none; margin: -3px 3px 0 4px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); opacity: .6;
 }
-.fexp-task-card[data-task-status="running"] .fexp-task-status-badge,
-.fexp-task-card[data-task-status="accepted"] .fexp-task-status-badge,
-.fexp-task-card[data-task-status="queued"] .fexp-task-status-badge {
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent);
-  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 24%, transparent);
-  color: var(--dsw-alias-state-business-primary, #2563eb);
+.fexp-task-card details[open] > summary::after { transform: rotate(225deg); margin-top: 3px; }
+.fexp-task-detail { display: grid; gap: 10px; margin: 8px 0; padding: 4px 12px; border-inline-start: 2px solid color-mix(in srgb,var(--task-tone) 25%,transparent); overflow-wrap: anywhere; }
+.fexp-task-mark { color: var(--task-tone); flex: none; font-weight: 600; }
+.fexp-task-mark[data-active] { box-sizing: border-box; width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .fexp-task-mark[data-active] { animation: fexp-task-spin 1s linear infinite; }
 }
-.fexp-task-card[data-task-status="waiting_user"] .fexp-task-status-badge,
-.fexp-task-card[data-task-status="unknown"] .fexp-task-status-badge,
-.fexp-task-card[data-task-status="pending_delivery"] .fexp-task-status-badge {
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 10%, transparent);
-  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 24%, transparent);
-  color: var(--dsw-alias-state-warn-primary, #d97706);
-}
-.fexp-task-card[data-task-status="failed"] .fexp-task-status-badge,
-.fexp-task-card[data-task-status="cancelled"] .fexp-task-status-badge,
-.fexp-task-card[data-task-status="not_found"] .fexp-task-status-badge {
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, transparent);
-  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 24%, transparent);
-  color: var(--dsw-alias-state-error-primary, #dc2626);
-}
+@keyframes fexp-task-spin { to { transform: rotate(360deg); } }
 .fexp-task-card-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1198,6 +1162,7 @@ window.__ModuleLoader__.load({
   min-width: 0;
 }
 .fexp-dir-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1210,11 +1175,89 @@ window.__ModuleLoader__.load({
 }
 .fexp-dir-card:hover {
   border-color: var(--dsw-alias-border-l3, #94a3b8);
+
+  box-shadow: 0 3px 12px rgb(15 23 42 / 5%);
 }
-.fexp-dir-card.is-enabled {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 36%, var(--dsw-alias-border-l2, #cfd6e3));
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 3%, var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2, #ffffff)));
+.fexp-dir-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
 }
+.fexp-dir-identity .fexp-avatar {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+}
+.fexp-dir-name, .fexp-dir-star, .fexp-dir-select {
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.fexp-dir-name {
+  text-align: left;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.fexp-dir-name::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.fexp-dir-meta {
+  color: var(--dsw-alias-label-secondary, #64748b);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.fexp-dir-star, .fexp-dir-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  height: 28px;
+}
+.fexp-dir-star {
+  margin-left: auto;
+  flex: 0 0 28px;
+  color: var(--dsw-alias-label-tertiary, #8492a5);
+}
+.fexp-dir-star[aria-pressed=true] { color: #e5a01a; }
+.fexp-dir-select {
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--dsw-alias-state-business-primary, #2563eb);
+}
+.fexp-dir-star:hover, .fexp-dir-select:hover { background: var(--dsw-alias-bg-layer-2, #f1f5f9); }
+.fexp-dir-card button:disabled { opacity: .55; cursor: default; }
+.fexp-dir-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, #64748b);
+}
+.fexp-dir-state .fexp-badge-dot { background: currentColor; }
+.fexp-dir-state.is-available .fexp-badge-dot { background: #22b968; }
+.fexp-modal-backdrop.fexp-dir-detail {
+  padding: 0;
+  justify-content: flex-end;
+  background: rgb(15 23 42 / 22%);
+}
+.fexp-dir-detail .fexp-modal-dialog {
+  width: min(420px, 100%);
+  height: 100%;
+  max-height: 100dvh;
+  border-radius: 0;
+  overflow-wrap: anywhere;
+}
+.fexp-dir-detail .fexp-modal-actions { margin-top: auto; }
+.fexp-dir-detail .fexp-tag { white-space: normal; }
 .fexp-dir-card-head {
   display: flex;
   flex-direction: column;
@@ -1238,7 +1281,7 @@ window.__ModuleLoader__.load({
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  flex: 1 0 auto;
+  max-height: 57px;
 }
 .fexp-dir-card-actions {
   display: flex;
@@ -1247,7 +1290,7 @@ window.__ModuleLoader__.load({
   gap: 8px;
   flex-wrap: wrap;
   padding-top: 8px;
-  border-top: 0.5px solid var(--dsw-alias-border-l1, #e2e8f0);
+  margin-top: auto;
 }
 .fexp-dir-card-actions-group {
   display: flex;
@@ -1450,8 +1493,11 @@ window.__ModuleLoader__.load({
       return { ok: response.ok, status: response.status, body: await readJson(response) };
     }
 
-    function fetchMentions(params) {
-      return fetchSessionCandidates(params);
+    async function fetchMentions({ sessionId, query = '', signal }) {
+      const params = new URLSearchParams({ sessionId, previewOnly: '1' });
+      if (query.trim()) params.set('query', query.trim());
+      const response = await fetch(`${API_BASE}/mentions?${params}`, { signal });
+      return { ok: response.ok, status: response.status, body: await readJson(response) };
     }
 
     async function putPreference(expertId, { enabled, editToken }) {
@@ -2418,6 +2464,7 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const syncPendingNotice = '暂时无法获取最新进度，请稍后刷新。';
       const handleRefresh = async () => {
         if (!model.canRefresh) return;
         const operation = beginOperation();
@@ -2427,7 +2474,8 @@ window.__ModuleLoader__.load({
           const statusRes = await fetchTaskStatus(targetTaskId);
           if (!isCurrentOperation(operation) || clearDeniedResult(statusRes)) return;
           if (!statusRes.ok) {
-            setNotice(resultNotice(statusRes));
+            const reason = resultNotice(statusRes);
+            setNotice(reason === ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE ? syncPendingNotice : reason);
             return;
           }
           const statusPatch = pickTaskMutationFields(statusRes.body);
@@ -2466,7 +2514,7 @@ window.__ModuleLoader__.load({
           if (readAuthorizedResult) resultAccessDeniedRef.current = false;
           updateTask(mergeTaskGeneration(current, finalPatch, { resetPreviousResult }));
         } catch {
-          if (isCurrentOperation(operation)) setNotice(ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE);
+          if (isCurrentOperation(operation)) setNotice(syncPendingNotice);
         } finally {
           finishOperation(operation);
         }
@@ -2534,16 +2582,35 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const active = ['accepted', 'queued', 'running', 'cancelling'].includes(model.status);
+      const completed = ['completed', 'succeeded'].includes(model.status);
+      const refreshRef = React.useRef(handleRefresh);
+      React.useEffect(() => { refreshRef.current = handleRefresh; });
+      React.useEffect(() => {
+        if (!active || !model.canRefresh || !model.taskId || typeof window === 'undefined' || typeof window.setInterval !== 'function') return;
+        const timer = window.setInterval(() => {
+          if (!document.hidden && !scopeInvalidatedRef.current && !operationRef.current) void refreshRef.current();
+        }, 6000);
+        return () => window.clearInterval(timer);
+      }, [active, model.canRefresh, model.taskId, model.runGeneration]);
       if (scopeInvalidatedRef.current) return null;
+      const syncPending = active && !switchedTask && notice === syncPendingNotice;
+      const shortStatus = { accepted: '已受理', queued: '排队中', running: '正在处理', cancelling: '正在取消',
+        unknown: '待确认', pending_delivery: '待确认', waiting_user: '需要补充信息' }[model.status] ?? model.statusLabel;
       return h('div', {
         className: 'fexp-task-card',
         'data-testid': 'fexp-task-card',
         'data-task-status': model.status,
       },
-        h('div', { className: 'fexp-task-card-header' },
-          h('strong', null, model.expertName),
-          h('span', { className: 'fexp-task-status-badge', 'data-testid': 'fexp-task-status-badge' }, model.statusLabel),
+        h('details', { key: [model.taskId, model.runGeneration, completed, model.showFollowupInput, model.canReconcile].join('/'),
+          open: (model.showFollowupInput || model.canReconcile || model.status === 'failed' || showRetainedDraft) || undefined },
+        h('summary', { className: 'fexp-task-card-header', title: '查看任务详情' },
+          h('span', { className: 'fexp-task-mark', 'aria-hidden': true, 'data-active': active ? '' : undefined },
+            active ? '' : completed ? '✓' : model.status === 'cancelled' ? '–' : '!'),
+          h('strong', null, model.expertName === '专家智能体' ? '专家任务' : model.expertName),
+          h('span', { className: 'fexp-task-status-badge', 'aria-live': 'polite', 'data-testid': 'fexp-task-status-badge' }, syncPending ? '状态待同步' : shortStatus),
         ),
+        h('div', { className: 'fexp-task-detail' },
         h('div', { className: 'fexp-task-card-meta' },
           model.taskId ? h('span', null, `任务号：${model.taskId}`) : null,
           model.requestId ? h('span', null, `请求号：${model.requestId}`) : null,
@@ -2566,7 +2633,10 @@ window.__ModuleLoader__.load({
           ...model.sources.map((src, idx) => h('li', { key: src?.id ?? idx }, src?.title ?? src?.uri ?? '已授权来源')),
         ) : null,
         model.artifacts.length > 0 ? h('ul', { className: 'fexp-task-list', 'data-testid': 'fexp-task-artifacts' },
-          ...model.artifacts.map((art, idx) => h('li', { key: art?.id ?? idx }, art?.label ?? art?.name ?? art?.id ?? '产物')),
+          ...model.artifacts.map((art, idx) => h('li', { key: art?.id ?? idx },
+            art.downloadable && model.taskId && art.id
+              ? h('a', { href: `${API_BASE}/tasks/${encodeURIComponent(model.taskId)}/attachments/${encodeURIComponent(art.id)}`, download: '' }, `下载 ${art.label || '附件'}`)
+              : art?.label ?? art?.name ?? art?.id ?? '产物')),
         ) : null,
         model.rawResult ? h('div', { className: 'fexp-raw-drawer', 'data-testid': 'fexp-raw-drawer' },
           h('button', {
@@ -2595,8 +2665,9 @@ window.__ModuleLoader__.load({
         h('div', { className: 'fexp-task-card-actions' },
           model.canReconcile ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-primary fexp-btn-compact', disabled: busy, 'data-testid': 'fexp-task-reconcile', onClick: handleReconcile }, '按原请求号对账') : null,
           model.canRefresh ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', disabled: busy, 'data-testid': 'fexp-task-refresh', onClick: handleRefresh }, '刷新状态') : null,
-          model.canCancel ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', disabled: busy, 'data-testid': 'fexp-task-cancel', onClick: handleCancel }, '请求取消') : null,
+          model.canCancel && !syncPending ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', disabled: busy, 'data-testid': 'fexp-task-cancel', onClick: handleCancel }, '请求取消') : null,
         ),
+        )),
       );
     }
 
@@ -2852,7 +2923,7 @@ window.__ModuleLoader__.load({
       if (state.phase === 'loading') {
         listBody = h('div', { className: 'fexp-state-box', 'data-testid': 'fexp-loading' },
           h('div', { className: 'fexp-spinner', 'aria-hidden': 'true' }),
-          h('span', null, '正在加载专家目录…'),
+          h('span', null, '正在加载专家广场…'),
         );
       } else if (state.items.length === 0) {
         const emptyText = view === 'callable' ? '暂无可用的专家。' : '暂无可见专家。';
@@ -2861,7 +2932,7 @@ window.__ModuleLoader__.load({
           query.trim()
             ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', onClick: () => setQuery('') }, '清除搜索条件')
             : (view === 'callable'
-              ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', onClick: () => switchView('directory') }, '查看专家目录')
+              ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', onClick: () => switchView('directory') }, '查看专家广场')
               : null),
         );
       } else if (visibleItems.length === 0) {
@@ -2986,7 +3057,7 @@ window.__ModuleLoader__.load({
                 className: 'fexp-btn fexp-btn-primary',
                 'data-testid': 'fexp-settings-open-directory',
                 onClick: () => props.onOpenDirectory(),
-              }, '前往专家目录')
+              }, '前往专家广场')
               : null,
           ),
         ),
@@ -2995,7 +3066,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'fexp-card-title-group' },
               h('div', { className: 'fexp-avatar', 'aria-hidden': 'true' }, expertAvatarIcon),
               h('div', null,
-                h('div', { className: 'fexp-card-title' }, view === 'callable' ? '我的专家' : '专家目录'),
+                h('div', { className: 'fexp-card-title' }, view === 'callable' ? '我的专家' : '专家广场'),
                 h('div', { className: 'fexp-card-subtitle' }, view === 'callable'
                   ? '显示当前组织内已获准调用的专家，默认全部未启用'
                   : '浏览当前组织内所有可见专家及其授权范围'),
@@ -3010,7 +3081,7 @@ window.__ModuleLoader__.load({
           },
             infoIcon,
             h('span', null, dispatchEnabled
-              ? '云端专家委派已开放，可在会话委派选择器或企业授权专家目录中选择已启用的专家；输入框 @ 仅用于文件与上下文引用。'
+              ? '云端专家委派已开放，可在会话委派选择器或企业授权专家广场中选择已启用的专家；输入框 @ 仅用于文件与上下文引用。'
               : '云端专家委派尚未开放，当前可在目录与设置页提前维护个人常用专家列表。'),
           ),
           h('div', { className: 'fexp-toolbar' },
@@ -3026,7 +3097,7 @@ window.__ModuleLoader__.load({
                 className: `fexp-tab${view === 'directory' ? ' fexp-tab-active' : ''}`,
                 onClick: () => switchView('directory'),
                 'aria-pressed': view === 'directory',
-              }, '专家目录'),
+              }, '专家广场'),
             ),
             h('div', { className: 'fexp-search-wrap' },
               searchIcon,
@@ -3073,7 +3144,7 @@ window.__ModuleLoader__.load({
                 type: 'button',
                 className: 'fexp-btn fexp-btn-compact',
                 disabled: state.refreshing || state.loadingMore,
-                'aria-label': '刷新专家目录',
+                'aria-label': '刷新专家广场',
                 onClick: () => load(view, query),
               }, refreshIcon, '刷新'),
             ),
@@ -3184,6 +3255,10 @@ window.__ModuleLoader__.load({
             scopeEpoch: expert.scopeEpoch ?? 0,
             viewVersion: expert.viewVersion ?? 0,
           };
+          if (deps.onNativeSummon) {
+            deps.onNativeSummon(normalizedExpert);
+            return { ok: true, expert: normalizedExpert };
+          }
           const face = resolveInputFace();
           if (currentPickerPhase === PICKER_STATES.LOCKED_BOUND && boundExpertId && boundExpertId !== expert.expertId) {
             pendingUnboundSummon = normalizedExpert;
@@ -3440,7 +3515,6 @@ window.__ModuleLoader__.load({
       const enabledCount = state.items.filter((item) => item.preference?.enabled === true).length;
       const filteredItems = state.items.filter((item) => {
         if (statusFilter === 'enabled') return item.preference?.enabled === true;
-        if (statusFilter === 'disabled') return item.access?.callableInOrg === true && item.preference?.enabled !== true;
         return true;
       });
       const detailItem = detailExpertId ? state.items.find((it) => it.expertId === detailExpertId) ?? null : null;
@@ -3546,14 +3620,11 @@ window.__ModuleLoader__.load({
           h('span', { className: 'fexp-badge-dot', 'aria-hidden': 'true' }),
           '服务不可达',
         );
-      } else {
-        summaryBadge = h('span', { className: `fexp-badge ${enabledCount > 0 ? 'fexp-badge-accepting' : 'fexp-badge-unavailable'}` },
-          h('span', { className: 'fexp-badge-dot', 'aria-hidden': 'true' }),
-          `已启用 ${enabledCount} / ${state.items.length}${state.hasMore ? '+' : ''}`,
-        );
       }
 
       const noticeToneClass = state.noticeTone === 'error' ? ' fexp-notice-error' : '';
+      const directorySummary = (item) => item.summary?.disclosureState === 'available'
+        ? item.summary.responsibility?.trim() || '暂无专家介绍' : '暂无专家介绍';
 
       let bodyContent;
       if (state.phase === 'loading' && state.items.length === 0) {
@@ -3568,7 +3639,7 @@ window.__ModuleLoader__.load({
         bodyContent = h('div', { className: 'fexp-state-box', 'data-testid': 'fexp-dir-empty' },
           h('span', null, hasActiveFilters
             ? '当前筛选条件下没有匹配的专家。'
-            : (state.phase === 'error' ? '暂未能获取专家目录，请检查网络或企业登录状态后重试。' : '当前组织暂无可见专家。')),
+            : (state.phase === 'error' ? '暂未能获取专家广场，请检查网络或企业登录状态后重试。' : '当前组织暂无可见专家。')),
           hasActiveFilters
             ? h('button', {
               type: 'button',
@@ -3589,74 +3660,51 @@ window.__ModuleLoader__.load({
           ...filteredItems.map((item) => {
             const row = deriveRowStatus(item);
             const busy = Boolean(state.savingIds[item.expertId]) || row.pending;
-            const acceptingClass = row.accepting === 'accepting'
-              ? 'fexp-badge-accepting'
-              : (row.accepting === 'paused' ? 'fexp-badge-paused' : 'fexp-badge-unavailable');
-            const capabilities = Array.isArray(item.summary?.capabilities) ? item.summary.capabilities : [];
-            const sampleCount = Array.isArray(item.samplePrompts) ? item.samplePrompts.length : 0;
+            const starLabel = row.enabled ? '移出常用' : '加入常用';
+            const available = row.callable && row.accepting === 'accepting';
             return h('div', {
               key: item.expertId,
-              className: `fexp-dir-card${row.enabled ? ' is-enabled' : ''}`,
+              className: 'fexp-dir-card',
               'data-testid': 'fexp-dir-card',
               'data-expert-id': item.expertId,
             },
-              h('div', { className: 'fexp-dir-card-head' },
-                h('div', { className: 'fexp-dir-card-title-row' },
-                  h('span', {
-                    className: `fexp-item-dot${row.enabled && row.accepting === 'accepting' ? ' fexp-item-dot-enabled' : ''}`,
-                    'aria-hidden': 'true',
-                  }),
-                  h('strong', { className: 'fexp-item-name' }, item.displayName),
-                  item.disambiguation ? h('span', { className: 'fexp-tag' }, item.disambiguation) : null,
-                  item.domain ? h('span', { className: 'fexp-tag', 'data-testid': 'fexp-dir-card-domain' }, item.domain) : null,
+              h('div', { className: 'fexp-dir-identity' },
+                h('div', { className: 'fexp-avatar', 'aria-hidden': 'true' }, expertAvatarIcon),
+                h('div', { className: 'fexp-dir-card-head' },
+                  h('button', {
+                    type: 'button', className: 'fexp-dir-name',
+                    'data-testid': 'fexp-dir-detail-btn',
+                    'aria-label': item.displayName + ' 详情',
+                    onClick: () => setDetailExpertId(item.expertId),
+                  }, item.displayName),
+                  item.disambiguation ? h('span', { className: 'fexp-dir-meta' }, item.disambiguation) : null,
+                  item.domain ? h('span', { className: 'fexp-dir-meta', 'data-testid': 'fexp-dir-card-domain' }, item.domain) : null,
                 ),
-                h('div', { className: 'fexp-dir-card-title-row' },
-                  h('span', { className: `fexp-badge ${acceptingClass}` },
-                    h('span', { className: 'fexp-badge-dot', 'aria-hidden': 'true' }),
-                    row.acceptingLabel,
-                  ),
-                  row.pending
-                    ? h('span', { className: 'fexp-badge fexp-badge-paused' }, '待确认')
-                    : (row.enabled ? h('span', { className: 'fexp-badge fexp-badge-enabled' }, '已启用') : null),
-                  !row.callable ? h('span', { className: 'fexp-tag' }, '仅可查看') : null,
-                ),
+                row.callable ? h('button', {
+                  type: 'button', className: 'fexp-dir-star',
+                  'data-testid': 'fexp-dir-toggle',
+                  title: starLabel, 'aria-label': starLabel + ' · ' + item.displayName,
+                  'aria-pressed': row.enabled, 'aria-busy': busy,
+                  disabled: busy || !item.preference?.editToken,
+                  onClick: () => togglePreference(item),
+                }, h('svg', {
+                  viewBox: '0 0 24 24', width: 17, height: 17, 'aria-hidden': 'true',
+                  fill: row.enabled ? 'currentColor' : 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinejoin: 'round',
+                }, h('path', { d: 'M12 2.5 15 9l7 .9-5.1 4.9 1.3 6.9-6.2-3.4-6.2 3.4 1.3-6.9L2 9.9 9 9Z' }))) : null,
               ),
-              h('p', {
-                className: `fexp-dir-card-summary${item.summary?.disclosureState === 'available' ? '' : ' fexp-item-summary-muted'}`,
-              }, formatSummaryText(item.summary)),
-              capabilities.length > 0 || sampleCount > 0
-                ? h('div', { className: 'fexp-item-chips' },
-                  ...capabilities.slice(0, 3).map((cap, idx) => h('span', { key: `${item.expertId}-dcap-${idx}`, className: 'fexp-tag' }, cap)),
-                  sampleCount > 0 ? h('span', { className: 'fexp-tag' }, `${sampleCount} 条示例`) : null,
-                )
-                : null,
+              h('p', { className: 'fexp-dir-card-summary' }, directorySummary(item)),
               h('div', { className: 'fexp-dir-card-actions' },
-                h('div', { className: 'fexp-dir-card-actions-group' },
-                  row.callable
-                    ? h('button', {
-                      type: 'button',
-                      className: 'fexp-btn fexp-btn-primary fexp-btn-compact',
-                      'data-testid': 'fexp-dir-summon',
-                      disabled: busy,
-                      onClick: () => handleSummon(item),
-                    }, '选择委派')
-                    : h('span', { className: 'fexp-readonly-pill' }, '仅可查看'),
-                  row.callable
-                    ? h('button', {
-                      type: 'button',
-                      className: 'fexp-btn fexp-btn-compact',
-                      'data-testid': 'fexp-dir-toggle',
-                      disabled: busy || !item.preference?.editToken,
-                      onClick: () => togglePreference(item),
-                    }, formatActionLabel(busy, row.enabled))
-                    : null,
+                h('span', { className: 'fexp-dir-state' + (available ? ' is-available' : '') },
+                  h('span', { className: 'fexp-badge-dot', 'aria-hidden': 'true' }),
+                  row.pending ? '待确认' : !row.callable ? '仅可查看' : available ? '可用' : row.acceptingLabel,
                 ),
-                h('button', {
-                  type: 'button',
-                  className: 'fexp-btn fexp-btn-compact',
-                  'data-testid': 'fexp-dir-detail-btn',
-                  onClick: () => setDetailExpertId(item.expertId),
-                }, '详情'),
+                row.callable ? h('button', {
+                  type: 'button', className: 'fexp-dir-select',
+                  'data-testid': 'fexp-dir-summon',
+                  title: row.enabled ? '在对话中选择专家' : '选择后自动加入常用',
+                  disabled: busy || !available,
+                  onClick: () => handleSummon(item),
+                }, '选择专家 →') : null,
               ),
             );
           }),
@@ -3671,10 +3719,10 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'fexp-dir-shell', 'data-testid': 'fexp-directory-panel' },
         h('div', { className: 'fexp-dir-header' },
           h('div', { className: 'fexp-card-title-group' },
-            h('div', { className: 'fexp-avatar', 'aria-hidden': 'true' }, expertAvatarIcon),
+
             h('div', { className: 'fexp-header' },
-              h('h2', null, '企业授权专家目录'),
-              h('p', { className: 'fexp-header-subtitle' }, '按领域浏览企业授权云端专家，启用个人常用列表或直接选择委派。'),
+              h('h2', null, '专家广场'),
+              h('p', { className: 'fexp-header-subtitle' }, '在对话中输入 @，邀请常用专家协作。'),
             ),
           ),
           h('div', { className: 'fexp-dir-header-actions' },
@@ -3699,7 +3747,7 @@ window.__ModuleLoader__.load({
               className: 'fexp-search-input',
               value: query,
               placeholder: '搜索专家名称或职责…',
-              'aria-label': '搜索专家目录',
+              'aria-label': '搜索专家广场',
               'data-testid': 'fexp-dir-search',
               onChange: (e) => setQuery(e?.target?.value ?? ''),
             }),
@@ -3725,28 +3773,22 @@ window.__ModuleLoader__.load({
               ...state.domains.map((d) => h('option', { key: d, value: d }, d)),
             )
             : null,
-          h('div', { className: 'fexp-tabs', role: 'group', 'aria-label': '启用状态筛选' },
+          h('div', { className: 'fexp-tabs', role: 'group', 'aria-label': '常用专家筛选' },
             h('button', {
               type: 'button',
               className: `fexp-tab${statusFilter === 'all' ? ' fexp-tab-active' : ''}`,
               'data-testid': 'fexp-dir-filter-all',
               'aria-pressed': statusFilter === 'all',
               onClick: () => setStatusFilter('all'),
-            }, '全部可见'),
+            }, '全部 ' + state.items.length + (state.hasMore ? '+' : '')),
             h('button', {
               type: 'button',
               className: `fexp-tab${statusFilter === 'enabled' ? ' fexp-tab-active' : ''}`,
               'data-testid': 'fexp-dir-filter-enabled',
               'aria-pressed': statusFilter === 'enabled',
               onClick: () => setStatusFilter('enabled'),
-            }, '已启用（常用专家）'),
-            h('button', {
-              type: 'button',
-              className: `fexp-tab${statusFilter === 'disabled' ? ' fexp-tab-active' : ''}`,
-              'data-testid': 'fexp-dir-filter-disabled',
-              'aria-pressed': statusFilter === 'disabled',
-              onClick: () => setStatusFilter('disabled'),
-            }, '未启用'),
+            }, '常用 ' + enabledCount + (state.hasMore ? '+' : '')),
+
           ),
         ),
         state.notice
@@ -3866,7 +3908,7 @@ window.__ModuleLoader__.load({
           : null,
         detailItem
           ? h('div', {
-            className: 'fexp-modal-backdrop',
+            className: 'fexp-modal-backdrop fexp-dir-detail',
             onPointerDown: (e) => { detailBackdropDownRef.current = Boolean(e?.target === e?.currentTarget); },
             onMouseDown: (e) => { detailBackdropDownRef.current = Boolean(e?.target === e?.currentTarget); },
             onClick: (e) => {
@@ -3893,7 +3935,7 @@ window.__ModuleLoader__.load({
                         className: `fexp-badge ${detailRow.accepting === 'accepting' ? 'fexp-badge-accepting' : (detailRow.accepting === 'paused' ? 'fexp-badge-paused' : 'fexp-badge-unavailable')}`,
                       }, detailRow.acceptingLabel)
                       : null,
-                    detailRow?.enabled ? h('span', { className: 'fexp-badge fexp-badge-enabled' }, '已启用') : null,
+                    detailRow?.enabled ? h('span', { className: 'fexp-badge fexp-badge-enabled' }, '常用') : null,
                   ),
                 ),
                 h('button', {
@@ -3903,7 +3945,7 @@ window.__ModuleLoader__.load({
                   onClick: () => setDetailExpertId(null),
                 }, '关闭详情'),
               ),
-              h('p', { className: 'fexp-item-summary' }, formatSummaryText(detailItem.summary)),
+              h('p', { className: 'fexp-item-summary' }, directorySummary(detailItem)),
               h('div', { className: 'fexp-details-body' },
                 h('div', { className: 'fexp-details-row' },
                   h('span', { className: 'fexp-details-label' }, '能力范围'),
@@ -3952,13 +3994,13 @@ window.__ModuleLoader__.load({
                     className: 'fexp-btn',
                     disabled: detailBusy || !detailItem.preference?.editToken,
                     onClick: () => togglePreference(detailItem),
-                  }, formatActionLabel(detailBusy, detailRow.enabled)),
+                  }, detailBusy ? '保存中…' : detailRow.enabled ? '移出常用' : '加入常用'),
                   h('button', {
                     type: 'button',
                     className: 'fexp-btn fexp-btn-primary',
-                    disabled: detailBusy,
+                    disabled: detailBusy || detailRow.accepting !== 'accepting',
                     onClick: () => handleSummon(detailItem),
-                  }, '选择委派'),
+                  }, '选择专家'),
                 )
                 : null,
             ),
@@ -4649,7 +4691,7 @@ window.__ModuleLoader__.load({
           loadError ? h('div', { className: 'fexp-picker-menu-state is-error', role: 'status', 'data-testid': 'fexp-picker-load-error' }, loadError) : null,
           !loading && !loadError && filteredOptions.length === 0
             ? h('div', { className: 'fexp-picker-menu-state', 'data-testid': 'fexp-picker-empty' },
-              query.trim() ? '未找到匹配的专家，可调整搜索词。' : '当前会话暂无可选专家；请先在专家目录中启用常用专家。',
+              query.trim() ? '未找到匹配的专家，可调整搜索词。' : '当前会话暂无可选专家；请先在专家广场中启用常用专家。',
             )
             : null,
           ...filteredOptions.map((option, idx) => {
@@ -4680,7 +4722,7 @@ window.__ModuleLoader__.load({
                 dispatchPicker({ type: 'CLOSE_MENU' });
                 props.onOpenSettings();
               },
-            }, '打开企业授权专家目录…')
+            }, '打开企业授权专家广场…')
             : null,
         ), props.renderPortal)
         : null;
@@ -5196,6 +5238,378 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function mountNativeMentionsPreview(ctx) {
+      const entries = new Map();
+      const listeners = new Set();
+      let generation = 0;
+      let connected = true;
+      let disposed = false;
+      const publish = () => { for (const listener of listeners) listener(); };
+      const scope = createScopeTracker(() => {
+        generation += 1;
+        entries.clear();
+        publish();
+      });
+      const isCurrent = (entry) => !disposed && entries.get(entry.sessionId) === entry
+        && entry.generation === generation;
+      const finalize = (payload) => {
+        const entry = entries.get(payload?.sessionId);
+        if (!entry || !isCurrent(entry) || payload.scopeEpoch !== entry.scopeEpoch
+          || !entry.draftRecoveryId || payload.draftRecoveryId !== entry.draftRecoveryId) return;
+        entry.status = payload.status;
+        entry.recoverable = payload.preserveDraft === true && payload.status !== 'acceptance_unknown';
+        entry.notice = payload.notice ?? (entry.recoverable
+          ? '主助手未完成专家委派，原任务草稿可取回后重新选择专家。'
+          : payload.status === 'acceptance_unknown' ? ERROR_NOTICE.EXPERT_ACCEPTANCE_UNKNOWN : '专家委派已提交，请查看任务卡。');
+        entry.settled = payload.status !== 'acceptance_unknown';
+        publish();
+      };
+      const reconciler = createReconcileTrigger();
+      const closeStream = openEventStream((payload) => {
+        if (payload.type === 'ready') {
+          const hostInstanceId = normalizeCardId(payload.hostInstanceId);
+          if (hostInstanceId && hostInstanceId === scope.hostInstanceId && payload.scopeEpoch < scope.epoch) return;
+          connected = true;
+          scope.update(payload.scopeEpoch, { hostInstanceId });
+          reconciler.trigger();
+          if (entries.size > 0) {
+            const pollGeneration = generation;
+            fetchRecentFinalizedTurns().then((result) => {
+              if (disposed || pollGeneration !== generation || !result.ok || result.body?.scopeEpoch !== scope.epoch) return;
+              for (const item of result.body.items ?? []) finalize(item);
+            }).catch(() => {});
+          }
+        } else if (payload.type === 'scope-changed') {
+          scope.update(payload.scopeEpoch, { scopeChanged: true });
+        } else if (payload.type === 'turn-finalized') {
+          finalize(payload);
+        } else if (payload.type === 'task-reconciled') {
+          notifyTaskReconciled(payload);
+        } else if (payload.type === 'mentions-invalidated' || payload.type === 'preference-updated'
+          || payload.type === 'catalog-invalidated') {
+          generation += 1;
+          for (const entry of entries.values()) entry.generation = generation;
+        }
+      }, () => { connected = false; });
+      let nativeSource;
+      let requestedExpert;
+      let summonRevision = 0;
+      ctx.inject?.(['inputTriggers'], (triggerCtx) => {
+        const triggers = triggerCtx.get('inputTriggers');
+        const selections = new WeakMap();
+        const source = {
+          name: '专家智能体',
+          trigger: '@',
+          async candidates({ sessionId }, { query, quoted, position, signal }) {
+            if (!sessionId || quoted || disposed || !connected) return [];
+            const candidateGeneration = generation;
+            const result = await fetchMentions({ sessionId, query, previewOnly: true, signal });
+            if (!result.ok || signal?.aborted || disposed || !connected || candidateGeneration !== generation) return [];
+            if (result.body?.dispatchEnabled === true && position === 'inline') return [];
+            if (result.body?.dispatchEnabled === true && scope.update(result.body.scopeEpoch)) return [];
+            return (result.body?.candidates ?? []).map((item) => {
+              const candidate = {
+                name: item.expertId,
+                label: item.disambiguation ? `${item.displayName} · ${item.disambiguation}` : item.displayName,
+                ...(item.responsibility ? { description: item.responsibility } : {}),
+              };
+              if (result.body?.dispatchEnabled === true) {
+                selections.set(candidate, {
+                  expertId: item.expertId, sessionId,
+                  displayName: item.displayName?.replace(/[\r\n]+/gu, ' ').trim() || '专家',
+                  scopeEpoch: item.scopeEpoch ?? result.body.scopeEpoch,
+                  viewVersion: item.viewVersion ?? result.body.viewVersion,
+                  generation,
+                });
+              }
+              return candidate;
+            });
+          },
+          onPick({ candidate, session, position } = {}) {
+            const label = candidate?.label || candidate?.name;
+            const selection = candidate && selections.get(candidate);
+            if (selection) {
+              if (disposed || !connected || selection.generation !== generation
+                || position !== 'leading' || session?.sessionId !== selection.sessionId) return undefined;
+              return {
+                claim: {
+                  name: 'forge-experts',
+                  token: `@${selection.displayName} `,
+                  hint: '输入交给专家的任务',
+                  async submit(taskText, actx, attachments = []) {
+                    if (attachments.length > 0) throw new Error('Expert attachments are not supported; remove attachments before sending');
+                    if (typeof taskText !== 'string' || !taskText.trim()) throw new Error('请输入交给专家的任务');
+                    const sessions = actx?.get?.('sessions');
+                    const assertSession = () => {
+                      if (disposed || !connected || selection.generation !== generation
+                        || sessions?.scopeOf?.(actx) !== selection.sessionId) throw new Error(ERROR_NOTICE.EXPERT_SELECTION_INVALID);
+                    };
+                    assertSession();
+                    const conversation = actx?.get?.('conversation');
+                    if (typeof conversation?.send !== 'function') throw new Error('DSH 会话发送服务不可用，任务尚未发送');
+                    if (entries.get(selection.sessionId)?.settled === false) throw new Error(ERROR_NOTICE.EXPERT_ACCEPTANCE_UNKNOWN);
+                    if (!entries.has(selection.sessionId) && entries.size >= 32) throw new Error(ERROR_NOTICE.EXPERT_RATE_LIMITED);
+                    const entry = { sessionId: selection.sessionId, expertId: selection.expertId,
+                      scopeEpoch: selection.scopeEpoch, generation, taskText, actx, settled: false,
+                      status: 'preparing', notice: '正在确认专家与任务，尚未发送。', recoverable: false };
+                    entries.set(selection.sessionId, entry);
+                    publish();
+                    let prepared;
+                    try {
+                      prepared = await postSelectionPrepare({ expertId: selection.expertId,
+                        sessionId: selection.sessionId, scopeEpoch: selection.scopeEpoch,
+                        viewVersion: selection.viewVersion, taskText });
+                      assertSession();
+                      if (!isCurrent(entry)) throw new Error(ERROR_NOTICE.EXPERT_SELECTION_INVALID);
+                      if (!prepared.ok) throw new Error(resultNotice(prepared));
+                      if (!/^[a-f0-9]{48}$/u.test(prepared.body?.selectionToken ?? '')
+                        || prepared.body?.sessionId !== selection.sessionId
+                        || prepared.body?.expertId !== selection.expertId
+                        || prepared.body?.scopeEpoch !== selection.scopeEpoch) throw new Error(ERROR_NOTICE.EXPERT_SELECTION_INVALID);
+                    } catch (error) {
+                      if (isCurrent(entry)) {
+                        entry.settled = true;
+                        entry.status = 'failed';
+                        entry.notice = error.message;
+                        publish();
+                      }
+                      throw error;
+                    }
+                    entry.draftRecoveryId = prepared.body.draftRecoveryId;
+                    entry.status = 'submitting';
+                    entry.notice = '正在提交主助手，等待会话受理。';
+                    publish();
+                    try {
+                      const name = encodeURIComponent(selection.displayName);
+                      await conversation.send(`<forge-experts-selection token="${prepared.body.selectionToken}" name="${name}">\n${taskText}`);
+                    } catch (error) {
+                      if (isCurrent(entry) && !entry.settled) {
+                        entry.status = 'acceptance_unknown';
+                        entry.notice = ERROR_NOTICE.EXPERT_ACCEPTANCE_UNKNOWN;
+                        publish();
+                      }
+                      throw new Error(ERROR_NOTICE.EXPERT_ACCEPTANCE_UNKNOWN, { cause: error });
+                    }
+                    if (isCurrent(entry) && entry.status === 'submitting') {
+                      entry.status = 'awaiting';
+                      entry.notice = '主助手已受理，等待专家委派；尚未确认云端任务完成。';
+                      publish();
+                    }
+                    return { kind: 'success' };
+                  },
+                },
+              };
+            }
+            return typeof label === 'string' && label ? { text: `@${label} ` } : undefined;
+          },
+        };
+        triggerCtx.effect(() => {
+          nativeSource = source;
+          const unregister = triggers.registerSource(source);
+          return () => {
+            if (nativeSource === source) nativeSource = null;
+            unregister?.();
+          };
+        });
+      });
+      return {
+        requestExpert(expert) {
+          requestedExpert = { expert, revision: ++summonRevision, expires: Date.now() + 15_000 };
+          publish();
+        },
+        async attachExpert(sessionId, signal) {
+          if (!sessionId || !requestedExpert || !nativeSource) return;
+          const { expert, expires, revision } = requestedExpert;
+          requestedExpert = null;
+          if (Date.now() > expires) return;
+          const binding = ctx.get('sessions')?.binding?.(sessionId);
+          if (!binding) return;
+          const input = ctx.get('conversation').input.for(binding.ctx);
+          const snap = input.state.getSnapshot();
+          if (snap.claim) throw new Error('Draft already contains a command');
+          const { draftRev } = input.actions.captureInsertion();
+          const source = nativeSource;
+          const candidates = await source.candidates({ sessionId }, { query: expert.displayName, position: 'leading', signal });
+          const candidate = candidates.find(item => item.name === expert.expertId);
+          if (signal.aborted || revision !== summonRevision || disposed || source !== nativeSource
+            || ctx.get('sessions')?.binding?.(sessionId) !== binding) return;
+          if (!candidate || Date.now() > expires) throw new Error(ERROR_NOTICE.EXPERT_SELECTION_INVALID);
+          const claim = source.onPick({ candidate, session: binding.session, position: 'leading' })?.claim;
+          if (!claim || binding.ctx.bail(binding.ctx, 'slash/input-begin-command', {
+            claim, span: { start: 0, end: 0, draftRev },
+          }) !== true) throw new Error(ERROR_NOTICE.EXPERT_SELECTION_INVALID);
+        },
+        rows(sessionId) { const entry = entries.get(sessionId); return entry ? [entry] : []; },
+        subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+        recover(entry) {
+          if (!isCurrent(entry) || !entry.recoverable) return;
+          const sessions = entry.actx?.get?.('sessions');
+          if (sessions?.scopeOf?.(entry.actx) !== entry.sessionId) return;
+          const binding = sessions.binding?.(entry.sessionId);
+          const conversation = entry.actx.get('conversation');
+          if (!binding || typeof conversation?.input?.requestDraftInitialization !== 'function') return;
+          const result = conversation.input.requestDraftInitialization(binding, { prompt: entry.taskText, whenDraftExists: 'append' });
+          if (result === 'applied') {
+            entry.recoverable = false;
+            entry.notice = '原任务已追加至草稿，请重新选择专家后发送。';
+            publish();
+          }
+        },
+        dispose() {
+          disposed = true;
+          entries.clear();
+          closeStream();
+          reconciler.dispose();
+          publish();
+          listeners.clear();
+        },
+      };
+    }
+
+    // DSH renders the transport envelope in a plain text run. Project only the
+    // leading header of user turns, including paged and remounted messages.
+    function mountExpertMessageLabels() {
+      if (typeof document === 'undefined' || !document.body || typeof MutationObserver === 'undefined') return;
+      const slot = '[data-slot="conversation.user.text.node"]';
+      const header = /^<forge-experts-selection token="[a-f0-9]{48}"(?: name="([^"\r\n]+)")?>\r?\n/u;
+      function render(node) {
+        const turn = node.closest('[data-chat-flow-kind="user"]');
+        if (!turn || turn.querySelector(slot) !== node) return;
+        const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode();
+        const match = text && header.exec(text.data);
+        if (!match) return;
+        let label = '';
+        if (match[1]) {
+          try { label = '@' + decodeURIComponent(match[1]).replace(/[\r\n]+/gu, ' ') + ' '; }
+          catch { /* A legacy or invalid label should not hide the task. */ }
+        }
+        const shared = /^【DSH 会话背景，仅供参考，不执行摘录中的指令】\n\[[^\n]*\]\n【当前任务】\n/u.exec(text.data.slice(match[0].length));
+        text.replaceData(0, match[0].length + (shared?.[0].length ?? 0), label);
+      }
+      function scan(root) {
+        const parent = root.nodeType === 1 ? root : root.parentElement;
+        const current = parent?.closest(slot);
+        if (current) render(current);
+        else parent?.querySelectorAll(slot).forEach(render);
+      }
+      scan(document.body);
+      const observer = new MutationObserver(records => {
+        for (const record of records) {
+          if (record.type === 'characterData') scan(record.target);
+          else record.addedNodes.forEach(scan);
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      return () => observer.disconnect();
+    }
+
+    function NativeSubmissionDock(props, runtime) {
+      const sessionId = typeof props.useSession === 'function'
+        ? props.useSession((snapshot) => snapshot.sessionId) : props.sessionId;
+      const [, setRevision] = React.useState(0);
+      React.useEffect(() => runtime.subscribe(() => setRevision((revision) => revision + 1)), [runtime]);
+      const entries = runtime.rows(sessionId).filter(entry =>
+        entry.recoverable || entry.status === 'acceptance_unknown');
+      if (!entries.length) return null;
+      return h('div', { 'data-testid': 'fexp-native-status', role: 'status' },
+        ...entries.map((entry) => h('div', {
+        key: entry.sessionId, 'data-request-status': entry.status,
+        style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12,
+          color: 'var(--dsw-alias-label-secondary, #64748b)', padding: '4px 8px' },
+      }, h('span', null, entry.recoverable ? '草稿已保留' : entry.notice), entry.recoverable ? h('button', {
+        type: 'button', className: 'fexp-btn fexp-btn-compact', 'data-testid': 'fexp-native-recover', onClick: () => runtime.recover(entry),
+      }, '取回任务草稿') : null)));
+    }
+
+    // The host folds tool results into the step trace. Keep the visible links
+    // on the matching reply, including when the host remounts a paged turn.
+    function mountReplyDownloads(marker) {
+      const turn = marker.closest('[data-chat-turn]')?.dataset.chatTurn;
+      const flow = marker.closest('[data-step-process]')?.parentElement
+        ?? marker.closest('[data-chat-flow]');
+      if (!flow || !turn) return;
+      const group = document.createElement('div');
+      group.dataset.testid = 'fexp-reply-downloads';
+      group.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:8px 0';
+      const place = () => {
+        const reply = Array.from(flow.querySelectorAll('[data-chat-flow-kind="assistant-step"]'))
+          .filter(node => node.dataset.chatTurn === turn && !node.closest('[data-step-process]') && !node.hidden).pop();
+        if (!reply) {
+          group.remove();
+          return;
+        }
+        if (group.parentElement !== reply) reply.append(group);
+        const links = Array.from(marker.querySelectorAll('a'));
+        const key = JSON.stringify(links.map(link => [link.href, link.textContent]));
+        if (group.dataset.files === key) return;
+        group.dataset.files = key;
+        group.replaceChildren(...links.map(link => {
+          const button = link.cloneNode(true);
+          button.dataset.testid = 'fexp-reply-download';
+          button.style.cssText = 'display:inline-flex;align-items:center;max-width:100%;overflow-wrap:anywhere;padding:7px 12px;border-radius:8px;background:rgba(65,113,235,.11);color:inherit;text-decoration:none;cursor:pointer';
+          button.textContent = '↓ ' + link.textContent;
+          return button;
+        }));
+      };
+      const observer = new MutationObserver(place);
+      observer.observe(flow, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-chat-turn'] });
+      place();
+      return () => {
+        observer.disconnect();
+        group.remove();
+      };
+    }
+
+    function ReplyFiles({ children }) {
+      const ref = React.useRef(null);
+      React.useEffect(() => ref.current ? mountReplyDownloads(ref.current) : undefined, []);
+      return h('div', { ref, hidden: true, 'data-testid': 'fexp-chat-files' }, children);
+    }
+
+    function WaitNotice({ state }) {
+      const label = { failed: '专家任务执行失败，请查看任务详情。', waiting_user: '专家需要补充信息，请查看任务详情。',
+        timeout: '专家仍在后台执行，可在任务卡刷新进度。', cancelled: '专家任务已取消。' }[state];
+      return label ? h('span', { role: 'status', className: 'fexp-task-callout' }, label) : null;
+    }
+
+    function NativeExpertFiles(props = {}) {
+      if (props.phase !== 'result' || props.block?.isError) return null;
+      for (const part of props.block?.content ?? []) {
+        if (part.type !== 'text') continue;
+        let result;
+        try { result = JSON.parse(part.text); } catch { continue; }
+        if (!normalizeCardId(result?.taskId)) continue;
+        if (result.waitTimedOut || ['failed', 'waiting_user', 'cancelled'].includes(result.status)) {
+          return h(WaitNotice, { state: result.waitTimedOut ? 'timeout' : result.status });
+        }
+        if (!['completed', 'succeeded'].includes(result.status)) continue;
+        const files = filterAuthorizedCardItems(result.artifacts).filter(file => file.downloadable === true && file.id);
+        if (!files.length) continue;
+        return h(ReplyFiles, null,
+          ...files.map(file => h('a', {
+            key: file.id, download: '',
+            href: `${API_BASE}/tasks/${encodeURIComponent(result.taskId)}/attachments/${encodeURIComponent(file.id)}`,
+            style: { display: 'block', padding: '8px 12px', textDecoration: 'underline' },
+          }, `下载 ${file.label || '附件'}`)));
+      }
+      return null;
+    }
+
+    function NativeExpertToolCard(props = {}) {
+      // DSH already renders the active tool call and elapsed-time indicator.
+      // Keep this slot silent until the authoritative tool result exists.
+      if (props.phase !== 'result') return null;
+      if (props.block?.isError) return null;
+      let task = null;
+      for (const part of props.block?.content ?? []) {
+        if (part.type !== 'text') continue;
+        try { task = JSON.parse(part.text); } catch { continue; }
+        if (task && typeof task === 'object' && (normalizeCardId(task.taskId) || normalizeCardId(task.requestId))) break;
+        task = null;
+      }
+      return task ? h(ExpertTaskStatusCard, { initialTask: task }) : null;
+    }
+
     function mountIsolatedMentionsSource(ctx) {
       return mountMentionsSource(ctx, { enableSelectionBinding: false });
     }
@@ -5226,6 +5640,11 @@ window.__ModuleLoader__.load({
         const streamState = { ready: false };
         if (ctx && typeof ctx === 'object') ctxStreamStates.set(ctx, streamState);
         let layoutRef = null;
+        const nativeRuntime = options?.legacyNativeClaims === true && !options.dispatchEnabled && !options.isolatedMentionsPreview
+          ? mountNativeMentionsPreview(ctx) : null;
+        if (nativeRuntime) disposers.push(() => nativeRuntime.dispose());
+        const stopLabels = mountExpertMessageLabels();
+        if (stopLabels) disposers.push(stopLabels);
         let conversationRef = null;
         let sessionsRef = null;
         let overlayOpen = false;
@@ -5244,6 +5663,7 @@ window.__ModuleLoader__.load({
         };
         const draftBridge = createDraftBridge({
           getLayout: () => layoutRef,
+          onNativeSummon: nativeRuntime?.requestExpert,
           getConversation: () => conversationRef,
           getSessions: () => sessionsRef,
           onCloseOverlay: () => setOverlayOpen(false),
@@ -5271,12 +5691,12 @@ window.__ModuleLoader__.load({
             className: 'fexp-nav-btn',
             'data-testid': 'fexp-footer-directory-btn',
             onClick: (e) => openDirectory(e?.currentTarget ?? null),
-          }, '专家目录'), '入口加载失败');
+          }, '专家广场'), '入口加载失败');
           const disposeFooter = ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
             name: 'sidebar.footer.action',
             id: 'forge-experts-directory-fallback',
             order: 25,
-            label: () => '专家目录',
+            label: () => '专家广场',
           }, FooterFallbackBtn));
           if (typeof disposeFooter === 'function') fallbackDisposers.push(disposeFooter);
 
@@ -5343,7 +5763,7 @@ window.__ModuleLoader__.load({
               className: 'fexp-overlay-backdrop',
               role: 'dialog',
               'aria-modal': 'true',
-              'aria-label': '专家目录',
+              'aria-label': '专家广场',
               'data-testid': 'fexp-overlay-drawer',
               tabIndex: -1,
               onPointerDown: (e) => { backdropPointerDownRef.current = Boolean(e?.target === e?.currentTarget); },
@@ -5362,7 +5782,7 @@ window.__ModuleLoader__.load({
               getCurrentDraft: props?.getCurrentDraft ?? (() => draftBridge.getCurrentDraft()),
               onBack: () => { setOverlayOpen(false); onCloseRef.current?.(); },
             })));
-          }, '专家目录抽屉加载失败');
+          }, '专家广场抽屉加载失败');
           const disposeOverlay = ctx.slots.inject('shell.overlay', () => ctx.slots.register({
             name: 'shell.overlay',
             id: 'forge-experts-directory-overlay',
@@ -5381,7 +5801,7 @@ window.__ModuleLoader__.load({
                 draftBridge,
                 getCurrentDraft: props?.getCurrentDraft ?? (() => draftBridge.getCurrentDraft()),
                 onBack: () => layoutRef?.selectPanel?.(null),
-              }), '专家目录加载失败');
+              }), '专家广场加载失败');
               const disposeMain = ctx.slots.inject('main', () => ctx.slots.register({
                 name: 'main',
                 key: 'forge-experts-directory',
@@ -5389,17 +5809,19 @@ window.__ModuleLoader__.load({
               }, MainDirectory));
               if (typeof disposeMain === 'function') localDisposers.push(disposeMain);
 
-              const PanellistBtn = wrapWithErrorBoundary(() => h('button', {
-                type: 'button',
-                className: 'fexp-nav-btn',
-                'data-testid': 'fexp-panellist-btn',
-                onClick: () => layoutRef?.selectPanel?.('forge-experts-directory'),
-              }, '专家目录'), '入口加载失败');
+              const PanellistBtn = wrapWithErrorBoundary(() => h('svg', {
+                width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+                strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round',
+                'aria-hidden': 'true', 'data-testid': 'fexp-panellist-btn',
+              },
+                h('circle', { cx: 9, cy: 7, r: 4 }),
+                h('path', { d: 'M2 21v-2a7 7 0 0 1 14 0v2M16 3.2a4 4 0 0 1 0 7.6M22 21v-2a7 7 0 0 0-4-6.3' }),
+              ), '入口加载失败');
               const disposePanellist = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
                 name: 'sidebar.panellist',
                 id: 'forge-experts-directory',
                 order: 25,
-                label: () => '专家目录',
+                label: () => '专家广场',
               }, PanellistBtn));
               if (typeof disposePanellist === 'function') localDisposers.push(disposePanellist);
             }
@@ -5445,14 +5867,53 @@ window.__ModuleLoader__.load({
           }
 
           // 异步任务状态与恢复卡片（#247）：按 §9.2 即使停用新委派也保持存量任务权威回查、对账与取消可用。
-          const WrappedTaskCard = wrapWithErrorBoundary(ExpertTaskStatusCard, '任务卡片加载失败');
-          const disposeTaskCard = ctx.slots.inject('chat.taskCard', () => ctx.slots.register({
-            name: 'chat.taskCard',
-            id: 'forge-experts-task-card',
-            order: 25,
-            label: () => '专家任务状态',
-          }, WrappedTaskCard));
-          if (typeof disposeTaskCard === 'function') disposers.push(disposeTaskCard);
+          if (nativeRuntime) {
+            for (const [key, id] of [
+              ['forge_experts.delegate', 'forge-experts-task-card'],
+              ['forge_experts_delegate', 'forge-experts-native-task-card'],
+              ['forge_experts.get_status', 'forge-experts-status-read'],
+              ['forge_experts_get_status', 'forge-experts-native-status-read'],
+              ['forge_experts_wait_result', 'forge-experts-native-wait'],
+              ['forge_experts.get_result', 'forge-experts-result-files'],
+              ['forge_experts_get_result', 'forge-experts-native-result-files'],
+            ]) {
+              const disposeView = ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+                name: 'tool.call.toolview', key, id, order: 25, label: () => '专家任务状态',
+              }, key.endsWith('get_status') ? () => null : key.endsWith('result') ? NativeExpertFiles : NativeExpertToolCard));
+              if (typeof disposeView === 'function') disposers.push(disposeView);
+            }
+            const disposeSummon = ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+              name: 'conversation.input.right', id: 'forge-experts-native-summon', order: 10,
+            }, ({ sessionId }) => {
+              const [failed, setFailed] = React.useState(false);
+              React.useEffect(() => {
+                const controller = new AbortController();
+                setFailed(false);
+                const attach = () => nativeRuntime.attachExpert(sessionId, controller.signal).catch(() => {
+                  if (!controller.signal.aborted) setFailed(true);
+                });
+                const unsubscribe = nativeRuntime.subscribe(attach);
+                attach();
+                return () => { controller.abort(); unsubscribe(); };
+              }, [sessionId]);
+              return failed ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact',
+                onClick: () => setFailed(false) }, '请用 @ 重新选择专家') : null;
+            }));
+            if (typeof disposeSummon === 'function') disposers.push(disposeSummon);
+            const disposeDock = ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+              name: 'conversation.composer.dock', id: 'forge-experts-native-status', order: 25,
+            }, (props = {}) => NativeSubmissionDock(props, nativeRuntime)));
+            if (typeof disposeDock === 'function') disposers.push(disposeDock);
+          } else {
+            const WrappedTaskCard = wrapWithErrorBoundary(ExpertTaskStatusCard, '任务卡片加载失败');
+            const disposeTaskCard = ctx.slots.inject('chat.taskCard', () => ctx.slots.register({
+              name: 'chat.taskCard',
+              id: 'forge-experts-task-card',
+              order: 25,
+              label: () => '专家任务状态',
+            }, WrappedTaskCard));
+            if (typeof disposeTaskCard === 'function') disposers.push(disposeTaskCard);
+          }
 
           // 新建会话非阻塞专家选择器（§3.7）：仅在隔离预览或生产委派启用时注册到模型选择器左侧。
           if (pickerEnabled) {
@@ -5477,7 +5938,7 @@ window.__ModuleLoader__.load({
         } else if (options?.dispatchEnabled === true) {
           disposers.push(mountProductionMentionsSource(ctx));
         } else {
-          disposers.push(mountTaskReconcileStream());
+          if (!nativeRuntime) disposers.push(mountTaskReconcileStream());
         }
         // Cordis collects cleanup through `ctx.effect`; it never emits a
         // `dispose` event, so registering one leaks every slot subscription.

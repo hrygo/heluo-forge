@@ -25,6 +25,7 @@ import {
 import { GITEE_READ_ACTIONS as READ_ACTIONS_FROM_READ, failureEnvelope, isReadEnvelope } from '../src/gitee-read.mjs';
 import { createFakeHost, readGiteeRows } from './helpers/fake-host.mjs';
 
+import { sep } from 'node:path';
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const SRC_DIR = fileURLToPath(new URL('../src/', import.meta.url));
 const PATCH_FILE = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url));
@@ -264,10 +265,10 @@ test('AC-1/AC-7: 真实补丁层可装配——11 个工具按固定顺序注册
 });
 
 // 受控写由底座登记，放行仍由内置分类和每次执行的授权承担。
-test('AC-7: 底座提供唯一的 6 条受控写目录与审计，Gitee 在独立门内消费', async () => {
+test('AC-7: 底座提供唯一的 8 条受控写目录与审计，Gitee 在独立门内消费', async () => {
   const { rows, policyRow } = await readGiteeRows();
   const catalog = policyRow.catalog;
-  assert.equal(catalog.length, 6, '目录恰好 6 条受控写；只读动作不登记（P0 / TECH-CHANGE §3.1）');
+  assert.equal(catalog.length, 8, '目录恰好 8 条受控写；只读动作不登记（P0 / TECH-CHANGE §3.1）');
   assert.deepEqual(
     catalog[0],
     { action: 'gitee.issue.write', target: 'issue', category: 'dev-write' },
@@ -280,7 +281,7 @@ test('AC-7: 底座提供唯一的 6 条受控写目录与审计，Gitee 在独�
     assert.equal(entry.egress, undefined, `${entry.action} 不得声明 egress（出网语义由类别与规则决定）`);
   }
   for (const entry of catalog) {
-    if (entry.action.startsWith('change.')) continue; // devops 侧的变更写仍留在自己的命名空间
+    if (entry.action.startsWith('change.') || entry.action.startsWith('expert.')) continue;
     assert.ok(entry.action.startsWith('gitee.'), `gitee 侧目录动作必须落在 gitee.* 命名空间：${entry.action}`);
   }
   assert.deepEqual(
@@ -292,8 +293,9 @@ test('AC-7: 底座提供唯一的 6 条受控写目录与审计，Gitee 在独�
       'gitee.review.publish',
       'gitee.git.push',
       'gitee.review.record',
+      'expert.dispatch', 'expert.followup',
     ],
-    '默认目录只登记六条受控写：读动作与判定按 out-of-scope 透传，不进入控制面',
+    '默认目录只登记八条受控写：读动作与判定按 out-of-scope 透传，不进入控制面',
   );
   for (const action of GITEE_READ_ACTIONS) {
     assert.equal(catalog.some((entry) => entry.action === action), false, `${action} 是只读动作，不得登记`);
@@ -311,7 +313,7 @@ test('AC-7: 底座提供唯一的 6 条受控写目录与审计，Gitee 在独�
   for (const action of ['change.read', 'change.list', ...GITEE_READ_ACTIONS, 'gitee.delivery.judge']) {
     assert.equal(mountedPolicy.policy.catalog.has(action), false, `${action} 是只读动作，编译后也不得出现`);
   }
-  // 六条写的默认决策逐条写死：这是"登记不等于放行"的可验证事实。
+  // 八条写的默认决策逐条写死：这是"登记不等于放行"的可验证事实。
   for (const [action, decision] of [
     ['gitee.issue.write', 'allow'],
     ['gitee.pr.write', 'allow'],
@@ -319,6 +321,8 @@ test('AC-7: 底座提供唯一的 6 条受控写目录与审计，Gitee 在独�
     ['gitee.review.publish', 'allow'],
     ['gitee.git.push', 'confirm'],
     ['gitee.review.record', 'deny'],
+    ['expert.dispatch', 'confirm'],
+    ['expert.followup', 'confirm'],
   ]) {
     assert.equal(
       mountedPolicy.policy.catalog.get(action)?.decision,
@@ -342,7 +346,7 @@ test('static: 源码里没有任何以 forge_gitee_ 为名的泛化执行入口'
   for (const forbidden of ['forge_gitee_run', 'forge_gitee_exec', 'forge_gitee_shell']) {
     assert.doesNotMatch(text, new RegExp(`name: '${forbidden}'`, 'u'), `不得注册泛化入口 ${forbidden}`);
   }
-  assert.ok(PACKAGE_ROOT.endsWith('/'));
+  assert.ok(PACKAGE_ROOT.endsWith(sep));
 });
 
 test('D-4: 蓝图 API 点名的 gitee 侧成员可从模块 import（文档与实现对齐）', async () => {

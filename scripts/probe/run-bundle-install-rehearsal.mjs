@@ -706,6 +706,7 @@ try {
   const expectedActions = [
     'gitee.issue.write', 'gitee.pr.write', 'change.clarification.write',
     'gitee.review.publish', 'gitee.git.push', 'gitee.review.record',
+    'expert.dispatch', 'expert.followup',
   ];
   record(
     'installed-patch-independent-manager-and-policy-union',

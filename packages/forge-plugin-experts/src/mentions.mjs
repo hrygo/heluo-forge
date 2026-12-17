@@ -117,6 +117,11 @@ export function createMentionsService(ports) {
       });
     }
 
+    // A restored profile can have enabled IDs before the settings page loads the directory.
+    if (ports.loadMentionNames && eligibleIds.some((id) => !ports.getKnownExpert?.(startEpoch, id))) {
+      await ports.loadMentionNames();
+      ports.assertScopeCurrent(startEpoch, scope);
+    }
     let checkResult;
     try {
       checkResult = await ports.checkDelegraSessionScope({

@@ -5,6 +5,186 @@ import test from 'node:test';
 import { createExpertsHost } from '../src/index.mjs';
 import { API_PREFIX, REQUEST_HEADER, createExpertsRoutes } from '../src/routes.mjs';
 import { ExpertsError } from '../src/errors.mjs';
+import { createDispatchService } from '../src/dispatch.mjs';
+
+async function executionGateHarness(t, executeEgress, overrides = {}) {
+  const storage = createMemoryStorage();
+  const scope = { instanceId: 'instance-1', orgId: 'org-1', issuer: 'https://iam.corp.example', subject: 'employee-1', scopeEpoch: 1 };
+  const sends = [];
+  let nextRequest = 0;
+  const dispatch = createDispatchService({
+    isDispatchEnabled: () => true,
+    resolveScope: async () => scope,
+    assertScopeCurrent() {},
+    assertIamIdentityCurrent: async () => {},
+    consumeSelection: () => ({ expertId: 'expert-1', delegationScope: 'project-1', sessionId: 'session-1' }),
+    runInPreferenceBoundary: (operation) => operation(),
+    listConfirmedEnabled: async () => [{ expertId: 'expert-1', authContinuityDigest: 'continuity-1' }],
+    checkDelegraSessionScope: async () => ({
+      scopeVerified: true,
+      results: [{ expertId: 'expert-1', callableInScope: true, authContinuityDigest: 'continuity-1', acceptingTasks: 'accepting' }],
+    }),
+    openStorageDomain: (spec) => storage.open(spec),
+    generateRequestId: () => `request-${++nextRequest}`,
+    evaluatePolicy: () => assert.fail('execution gate must replace the legacy verdict gate'),
+    executeEgress,
+    createDelegraTask: async (params) => { sends.push(params); return { taskId: 'task-1', status: 'accepted' }; },
+    createDelegraFollowup: async (params) => { sends.push(params); return { taskId: params.taskId, status: 'queued' }; },
+    ...overrides,
+  });
+  await dispatch.open();
+  t.after(() => dispatch.close());
+  return {
+    dispatch, sends,
+    send: (options) => dispatch.dispatchTask({ selectionToken: 'selection-1', sessionId: 'session-1', taskText: 'Approved task' }, options),
+  };
+}
+
+test('native turns bind only same-session task references to approval and delivery', async (t) => {
+  let sessionId = 'session-1';
+  const delivered = [];
+  const approved = [];
+  const host = await executionGateHarness(t, async (input, operation) => {
+    approved.push(input.reuseRefs);
+    return operation(() => {});
+  }, {
+    runBoundDelegation: (_, send) => send(),
+    getDelegraTask: async ({ taskId }) => ({ taskId, status: 'completed', runGeneration: 1 }),
+    consumeSelection: () => ({ expertId: 'expert-1', delegationScope: 'project-1', sessionId }),
+    createDelegraTask: async (input) => {
+      delivered.push(input);
+      return { taskId: 'task_' + String(delivered.length).padStart(16, '0'), status: 'accepted' };
+    },
+  });
+  await host.send();
+  await host.send();
+  sessionId = 'session-2';
+  await host.send();
+  assert.deepEqual(approved, [[], ['dsh-turn:task_0000000000000001'], []]);
+  assert.deepEqual(delivered.map(x => x.reuseRefs), approved);
+  assert.equal(delivered[1].taskText, 'Approved task');
+});
+
+test('switching employees in one restored chat partitions history at approval and delivery', async (t) => {
+  const approved = [];
+  const delivered = [];
+  let subject = 'employee-a';
+  const host = await executionGateHarness(t, async (input, operation) => {
+    approved.push(input.reuseRefs);
+    return operation(() => {});
+  }, {
+    resolveScope: async () => ({ issuer: 'https://iam.corp.example', instanceId: 'instance-1',
+      orgId: 'org-1', subject, scopeEpoch: delivered.length + 1 }),
+    runBoundDelegation: (_, send) => send(),
+    createDelegraTask: async (input) => {
+      delivered.push(input.reuseRefs);
+      return { taskId: 'task_' + String(delivered.length).padStart(16, '0'), status: 'completed', runGeneration: 1 };
+    },
+  });
+  await host.send();
+  subject = 'employee-b';
+  await host.send();
+  await host.send();
+  subject = 'employee-a';
+  await host.send();
+  assert.deepEqual(approved, [[], [], ['dsh-turn:task_0000000000000002'], ['dsh-turn:task_0000000000000001']]);
+  assert.deepEqual(delivered, approved);
+});
+
+test('history pins later generations and skips optional missing tasks', async (t) => {
+  let count = 0;
+  const host = await executionGateHarness(t, async (_, operation) => operation(() => {}), {
+    runBoundDelegation: (_, send) => send(),
+    createDelegraTask: async input => {
+      if (++count === 3) assert.deepEqual(input.reuseRefs, ['dsh-turn:task_0000000000000001:2']);
+      return { taskId: 'task_' + String(count).padStart(16, '0'), status: 'accepted' };
+    },
+    getDelegraTask: async ({ taskId }) => {
+      if (taskId.endsWith('2')) throw Object.assign(new Error('gone'), { code: 'EXPERT_TASK_NOT_FOUND' });
+      return { taskId, status: 'completed', runGeneration: 2 };
+    },
+  });
+  await host.send();
+  await host.send();
+  await host.send();
+});
+
+test('history takes six eligible turns by acceptance time even after a run of failures', async (t) => {
+  const sent = [];
+  const id = n => 'task_' + String(n).padStart(16, '0');
+  const host = await executionGateHarness(t, async (_, operation) => operation(() => {}), {
+    runBoundDelegation: (_, send) => send(),
+    createDelegraTask: async input => {
+      const n = sent.push(input);
+      return { taskId: id(n), status: 'accepted', acceptedAt: new Date(n === 1 ? 7500 : n * 1000).toISOString() };
+    },
+    getDelegraTask: async ({ taskId }) => ({ taskId, status: taskId > id(7) ? 'failed' : 'completed', runGeneration: 1 }),
+  });
+  for (let i = 0; i < 14; i++) await host.send();
+  assert.deepEqual(sent.at(-1).reuseRefs, [3, 4, 5, 6, 7, 1].map(n => 'dsh-turn:' + id(n)));
+});
+
+test('execution egress gate wraps persisted dispatch and followup and receives bound origin sessions', async (t) => {
+  const actions = [];
+  const host = await executionGateHarness(t, async (input, operation) => {
+    actions.push(input);
+    return operation(() => {});
+  });
+  const receipt = await host.send();
+  await host.dispatch.followupTask({ taskId: receipt.taskId, taskText: 'Approved followup' });
+  assert.equal(host.sends.length, 2);
+  assert.deepEqual(actions.map(({ action }) => action), ['expert.dispatch', 'expert.followup']);
+  assert.deepEqual(actions.map(({ sessionId }) => sessionId), ['session-1', 'session-1']);
+  assert.equal(actions[1].expertId, 'expert-1');
+});
+
+test('execution egress refusal never persists or dispatches an approved-looking no-op', async (t) => {
+  const failure = new ExpertsError('EXPERT_POLICY_DENIED', 'Native confirmation refused');
+  const host = await executionGateHarness(t, async () => { throw failure; });
+  await assert.rejects(() => host.send(), (error) => error === failure);
+  assert.equal(host.sends.length, 0);
+  assert.deepEqual((await host.dispatch.listPendingRequests()).items, []);
+});
+
+for (const change of ['policy-unloaded', 'cancelled']) {
+  test(`execution egress ${change} during final scope verification prevents dispatch and followup`, async (t) => {
+    let changed = false;
+    let interrupt = true;
+    const host = await executionGateHarness(t, async (input, operation) => operation(() => {
+      if (changed) throw new ExpertsError('EXPERT_POLICY_DENIED', change);
+    }), {
+      checkDelegraSessionScope: async () => {
+        if (interrupt) changed = true;
+        return {
+          scopeVerified: true,
+          results: [{ expertId: 'expert-1', callableInScope: true, authContinuityDigest: 'continuity-1', acceptingTasks: 'accepting' }],
+        };
+      },
+    });
+    await assert.rejects(() => host.send(), { code: 'EXPERT_POLICY_DENIED' });
+    assert.equal(host.sends.length, 0);
+    changed = false;
+    interrupt = false;
+    await host.send();
+    interrupt = true;
+    await assert.rejects(() => host.dispatch.followupTask({ taskId: 'task-1', taskText: 'Approved followup' }), { code: 'EXPERT_POLICY_DENIED' });
+    assert.equal(host.sends.length, 1);
+    assert.deepEqual((await host.dispatch.listPendingRequests()).items, []);
+  });
+}
+
+test('dispatch forwards the runtime abort signal through execution egress', async (t) => {
+  const controller = new AbortController();
+  const host = await executionGateHarness(t, async (input, operation) => {
+    assert.equal(input.signal, controller.signal);
+    controller.abort();
+    return operation(() => {
+      if (input.signal.aborted) throw new ExpertsError('EXPERT_POLICY_DENIED', 'cancelled');
+    });
+  });
+  await assert.rejects(() => host.send({ signal: controller.signal }), { code: 'EXPERT_POLICY_DENIED' });
+  assert.equal(host.sends.length, 0);
+});
 
 function createMemoryStorage({ asyncGet = false, failPutPredicate = null, beforeGet, beforePut, onPut } = {}) {
   const domains = new Map();

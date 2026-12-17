@@ -20,7 +20,7 @@ const SUITE_PATCH = fileURLToPath(new URL('../../forge-engineering-bundle/cordis
 
 const POLICY_NAME = '@heluo/forge-core-policy';
 const SHARED_POLICY_ID = 'heluo-policy';
-/** P0 目录：六条受控写（只读动作不登记）。 */
+/** P0 目录：八条受控写（只读动作不登记）。 */
 const UNION_ACTIONS = Object.freeze([
   'gitee.issue.write',
   'gitee.pr.write',
@@ -28,6 +28,7 @@ const UNION_ACTIONS = Object.freeze([
   'gitee.review.publish',
   'gitee.git.push',
   'gitee.review.record',
+  'expert.dispatch', 'expert.followup',
 ]);
 /** 只读动作：仍在词表里，但不再进目录、不进受控流水线。 */
 const READ_ACTIONS = Object.freeze([
@@ -98,7 +99,7 @@ function mountLayer(host, rows) {
 
 const failuresOf = (results) => results.filter((result) => result.ok !== true).map((result) => `${result.row.id}:${result.code ?? 'ok'}`);
 
-test('形态 A: 底座 + Gitee——11 个工具、6 条受控写目录、单实例落在 root 域', async () => {
+test('形态 A: 底座 + Gitee——11 个工具、8 条受控写目录、单实例落在 root 域', async () => {
   const { base, gitee } = await layers();
   const host = createFakeHost();
   const results = mountLayer(host, mergeRows([base, gitee]));
@@ -175,7 +176,7 @@ test('形态 B-: 底座删一条受控写时，业务层顺序不会补回该动
   }
 });
 
-test('形态 C: 研发套件叠加单装层——6 条受控写、15 个唯一工具；卸载归零', async () => {
+test('形态 C: 研发套件叠加单装层——8 条受控写、15 个唯一工具；卸载归零', async () => {
   const { base, gitee, devops, suite, policy: basePolicy } = await layers();
   const host = createFakeHost();
 
@@ -195,7 +196,7 @@ test('形态 C: 研发套件叠加单装层——6 条受控写、15 个唯一�
   assert.deepEqual(host.toolNames(), []);
   assert.equal(host.services.get('gitee'), undefined);
 
-  // 目录是 6 条受控写：登记只决定可见性，放行由内置分类决定。
+  // 目录是 8 条受控写：登记只决定可见性，放行由内置分类决定。
   assert.equal(policy.catalog.size, basePolicy.catalog.length);
   assert.equal(
     [...policy.catalog.values()].filter((entry) => entry.enabled === true || entry.enabled === false).length,

@@ -177,6 +177,7 @@ export function computeFollowupPayloadDigest({ taskId, taskText, reuseRefs = [] 
  *   baseUrl?: string,
  *   orgId?: string,
  *   timeoutMs?: number,
+ *   attachmentTimeoutMs?: number,
  * }} options
  */
 export function createDelegraClient(options) {
@@ -219,7 +220,11 @@ export function createDelegraClient(options) {
 
     const url = buildUrl(baseUrl, path, query);
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    const budget = query?.attachmentId
+      ? (Number.isSafeInteger(options.attachmentTimeoutMs) && options.attachmentTimeoutMs > 0
+        ? options.attachmentTimeoutMs : Math.max(60_000, timeoutMs))
+      : timeoutMs;
+    const timer = controller ? setTimeout(() => controller.abort(), budget) : null;
 
     let status = 0;
     let parsed = null;
@@ -253,12 +258,15 @@ export function createDelegraClient(options) {
         }
         throw new ExpertsError(
           'EXPERT_DIRECTORY_UNAVAILABLE',
-          timedOut ? `Delegra request timed out after ${timeoutMs}ms` : 'Delegra upstream request failed',
+          timedOut ? `Delegra request timed out after ${budget}ms` : 'Delegra upstream request failed',
           { retryable: true },
         );
       }
 
       status = Number(response?.status ?? 0);
+      if (status === 404 && query?.attachmentId) {
+        throw new ExpertsError('EXPERT_TASK_NOT_FOUND', 'Attachment unavailable');
+      }
       // Fail closed on any 3xx redirect (non-retryable security boundary) so
       // bearer credentials are never forwarded across origins.
       if (status >= 300 && status < 400) {
@@ -534,14 +542,14 @@ export function createDelegraClient(options) {
     return Object.freeze({ ...data, scope: verifiedScope });
   }
 
-  async function getTaskResult({ scope, taskId }) {
+  async function getTaskResult({ scope, taskId, attachmentId }) {
     if (!scope || !isNonEmptyString(scope.orgId) || !isNonEmptyString(taskId)) {
       throw new ExpertsError('EXPERT_REQUEST_INVALID', 'scope and taskId are required');
     }
     const { data, scope: verifiedScope } = await requestJson({
       method: 'GET',
       path: `${EMPLOYEE_API_PREFIX}/expert-tasks/${encodeURIComponent(taskId.trim())}/result`,
-      query: { orgId: scope.orgId },
+      query: { orgId: scope.orgId, ...(attachmentId ? { attachmentId } : {}) },
       orgId: scope.orgId,
       expectedScope: scope,
     });

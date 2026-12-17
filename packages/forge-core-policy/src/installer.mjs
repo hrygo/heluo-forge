@@ -4,6 +4,7 @@ import { createObservationRuntime } from './observe.mjs';
 
 import { compileCatalog, decideAction, PolicyCatalogError } from './catalog.mjs';
 import { compileContentRules } from './content-rules.mjs';
+import { isExpertEgressAction } from './classify.mjs';
 import { createConfirmationGateway } from './confirm.mjs';
 import { createGate } from './gate.mjs';
 import { createDecisionCache } from './reuse.mjs';
@@ -37,6 +38,20 @@ function hasConfirmationChannel(ctx) {
 // 受保护路径的默认配置为空：九类名称在会话工作区内恒生效，配置只能追加范围，
 // 不能再靠一个默认 `$DSH_HOME/**` 把"工作区内九类"覆盖掉或静默缩小。
 const DEFAULT_PROTECTED_PATHS = Object.freeze([]);
+
+function readExpertActor(ctx) {
+  try {
+    const session = ctx?.get?.('iam')?.getSession?.();
+    if (session?.status !== 'ready' || session.signedIn !== true) return undefined;
+    const { issuer, subject } = session.principal ?? {};
+    if (typeof issuer !== 'string' || !issuer.trim() || typeof subject !== 'string' || !subject.trim()) return undefined;
+    const expiresAt = typeof session.accessExpiresAt === 'number' ? session.accessExpiresAt : Date.parse(session.accessExpiresAt);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return undefined;
+    return JSON.stringify([issuer, subject]);
+  } catch {
+    return undefined;
+  }
+}
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -260,6 +275,10 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
     decisionCache,
     timeoutMs: config.confirmation.timeoutMs,
     maxContentBytes: config.content.maxBytes,
+    expertEgress: {
+      contentRules,
+      getActor: overrides.getActor ?? (() => readExpertActor(ctx)),
+    },
     protectedRoots,
     storeGuard,
   });
@@ -320,7 +339,9 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
   }
 
   // 全关后只留一条 observe-only 诊断：不是拦截，也不写盘。
-  if (isObserveOnly(config.rules)) warn?.(OBSERVE_ONLY_NOTICE);
+  if (isObserveOnly(config.rules)) warn?.([...catalog.keys()].some(isExpertEgressAction)
+    ? `${OBSERVE_ONLY_NOTICE} 专家外发仍强制执行身份、内容检查与逐次人工确认。`
+    : OBSERVE_ONLY_NOTICE);
   // 需要卡片的开关已开、宿主却没有确认通道：装载仍成功，但每次需要卡片的写都会拒绝。
   const injectedChannel = overrides.confirmations !== undefined;
   if ((config.rules.confirmPush === true || config.rules.confirmDopWrite === true) && !injectedChannel && !hasConfirmationChannel(ctx)) {

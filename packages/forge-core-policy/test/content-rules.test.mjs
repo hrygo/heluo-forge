@@ -111,7 +111,10 @@ test('内容字段按动作声明，未知动作退回全局白名单（D47）',
     ['summary', 'description', 'aiAc'],
   );
   assert.deepEqual(payloadsForAction('unknown.action', { body: 'x', unrelated: 'nope' }).map((item) => item.field), ['body']);
-  assert.equal(Object.keys(CONTENT_FIELDS).length, 6);
+  assert.deepEqual(payloadsForAction('expert.dispatch', { taskText: 'task', reuseRefs: ['artifact'] }), [
+    { field: 'taskText', text: 'task' }, { field: 'reuseRefs[0]', text: 'artifact' },
+  ]);
+  assert.equal(Object.keys(CONTENT_FIELDS).length, 8);
 });
 
 test('组织规则带 g 标志时逐次复扫，不因 lastIndex 残留漏检', () => {
