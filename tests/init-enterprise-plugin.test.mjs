@@ -4658,6 +4658,122 @@ test('issue #1072: legacy packaged extension is archived before App replacement 
   assert.equal(existsSync(oldExtension.path), false);
 });
 
+test('--reinstall-without-rollback forward-reinstalls a legacy packaged extension whose old archive disappeared', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const live = join(fx.root, 'installed.app', 'Contents', 'Resources', 'enterprise-assets');
+  const oldVersion = '0.2.0-corp.1';
+  const newVersion = '0.2.0-corp.2';
+  const extName = '@heluo/forge-plugin-devops-workbench';
+  const writeExt = (directory, version) => {
+    const manifest = { name: extName, version, peerDependencies: { [ENTRY_PACKAGE]: version } };
+    const path = join(directory, `heluo-forge-plugin-devops-workbench-${version}.tgz`);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path, writeBundleTarball([
+      { path: 'package.json', body: JSON.stringify(manifest) },
+      { path: 'cordis.patch.yml', body: 'plugins: []\n' },
+    ]));
+    fx.deliveries.set(path, { manifest });
+    return { path, manifest };
+  };
+  const old = writeFoundationRelease(live, { version: oldVersion });
+  const oldSuite = writeFoundationSuite(fx, live, oldVersion);
+  const oldExtension = writeExt(join(live, 'devops-workbench-plugin'), oldVersion);
+  fx.dump(suiteFoundationDump(oldVersion));
+  fx.useInstaller((input) => runInit({ ...input, extensions: [oldExtension.path], retireUnmatchedExtensions: true }));
+  const initial = await fx.run(old, '--engineering', oldSuite.dir);
+  assert.equal(initial.code, 0, JSON.stringify(initial.result));
+
+  // Old builds did not stage extensions under DSH_HOME: the profile referenced
+  // the archive inside the App directory, which the next installer replaces.
+  const prepared = await fx.prepare();
+  assert.equal(prepared.result.status, 'desktop-rollback-prepared', JSON.stringify(prepared.result));
+  // Simulate an old installer that archived only the base and suite, not the
+  // packaged extensions: the extension keeps its reference into the old App.
+  const oldExtensionSha = sha256File(oldExtension.path);
+  rmSync(join(fx.home, '.dsh', 'enterprise-archives', 'desktop-rollback', oldExtensionSha), { recursive: true, force: true });
+  const oldStaged = join(fx.home, '.dsh', 'enterprise-archives', old.metadata.tarball.sha256.slice(0, 12), 'devops-workbench-plugin', basename(oldExtension.path));
+  rmSync(oldStaged, { force: true });
+  const legacyManifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  legacyManifest.dependencies[extName] = `file:${oldExtension.path}`;
+  writeFileSync(fx.manifestPath, JSON.stringify(legacyManifest));
+  rmSync(live, { recursive: true });
+
+  const nextLive = join(fx.root, 'updated.app', 'Contents', 'Resources', 'enterprise-assets');
+  const next = writeFoundationRelease(nextLive, { version: newVersion });
+  const nextSuite = writeFoundationSuite(fx, nextLive, newVersion);
+  const nextExtension = writeExt(join(nextLive, 'devops-workbench-plugin'), newVersion);
+  fx.dump(suiteFoundationDump(newVersion));
+  fx.useInstaller((input) => runInit({ ...input, extensions: [nextExtension.path], retireUnmatchedExtensions: true }));
+
+  fx.packageCalls.length = 0;
+  const refused = await fx.run(next, '--engineering', nextSuite.dir, '--maintenance');
+  assert.equal(refused.result.error?.code, 'ROLLBACK_UNAVAILABLE', JSON.stringify(refused.result));
+  assert.match(refused.result.error?.message ?? '', /forge-plugin-devops-workbench/u);
+  assert.deepEqual(fx.packageCalls, [], 'refusal must not touch the profile');
+  assert.equal(
+    JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dependencies[extName],
+    `file:${oldExtension.path}`,
+  );
+
+  const recovered = await fx.run(next, '--engineering', nextSuite.dir, '--maintenance', '--reinstall-without-rollback');
+  assert.equal(recovered.code, 0, JSON.stringify({ result: recovered.result, progress: recovered.progress }));
+  assert.ok(recovered.warnings.some((line) => line.includes('--reinstall-without-rollback') && line.includes(extName)));
+  const updated = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  const stagedNew = join(fx.home, '.dsh', 'enterprise-archives', next.metadata.tarball.sha256.slice(0, 12), 'devops-workbench-plugin', basename(nextExtension.path));
+  assert.equal(updated.dependencies[extName], `file:${stagedNew}`);
+  assert.equal(updated.dsh.profile.bundles.includes(extName), true);
+  assert.equal(existsSync(join(fx.profileDir, 'node_modules', '@heluo', 'forge-plugin-devops-workbench', 'package.json')), true);
+});
+
+test('--reinstall-without-rollback failed forward extension reinstall restores the post-cleanup baseline', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const version = '0.2.0-corp.1';
+  const extName = '@heluo/forge-plugin-devops-workbench';
+  const live = join(fx.root, 'installed.app', 'Contents', 'Resources', 'enterprise-assets');
+  const oldExtDir = join(live, 'devops-workbench-plugin');
+  const oldExtPath = join(oldExtDir, `heluo-forge-plugin-devops-workbench-${version}.tgz`);
+  const manifest = { name: extName, version, peerDependencies: { [ENTRY_PACKAGE]: version } };
+  const extBytes = writeBundleTarball([
+    { path: 'package.json', body: JSON.stringify(manifest) },
+    { path: 'cordis.patch.yml', body: 'plugins: []\n' },
+  ]);
+  const release = writeFoundationRelease(live, { version });
+  const suite = writeFoundationSuite(fx, live, version);
+  mkdirSync(oldExtDir, { recursive: true });
+  writeFileSync(oldExtPath, extBytes);
+  fx.deliveries.set(oldExtPath, { manifest });
+  fx.dump(suiteFoundationDump(version));
+  fx.useInstaller((input) => runInit({ ...input, extensions: [oldExtPath], retireUnmatchedExtensions: true }));
+  const initial = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(initial.code, 0, JSON.stringify(initial.result));
+
+  // The old extension archive disappeared with the previous App; only the
+  // extension reference is stale while the base and suite stay in place.
+  rmSync(oldExtPath);
+  const oldStaged = join(fx.home, '.dsh', 'enterprise-archives', release.metadata.tarball.sha256.slice(0, 12), 'devops-workbench-plugin', basename(oldExtPath));
+  rmSync(oldStaged, { force: true });
+  const legacyManifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  legacyManifest.dependencies[extName] = `file:${oldExtPath}`;
+  writeFileSync(fx.manifestPath, JSON.stringify(legacyManifest));
+
+  const nextExtDir = join(fx.root, 'updated.app', 'devops-workbench-plugin');
+  const nextExtPath = join(nextExtDir, basename(oldExtPath));
+  mkdirSync(nextExtDir, { recursive: true });
+  writeFileSync(nextExtPath, extBytes);
+  fx.deliveries.delete(oldExtPath);
+  fx.deliveries.set(nextExtPath, { manifest });
+  fx.useInstaller((input) => runInit({ ...input, extensions: [nextExtPath], retireUnmatchedExtensions: true }));
+  const staged = join(fx.home, '.dsh', 'enterprise-archives', release.metadata.tarball.sha256.slice(0, 12), 'devops-workbench-plugin', basename(oldExtPath));
+  fx.rejectNext.add(staged);
+  const outcome = await fx.run(release, '--engineering', suite.dir, '--maintenance', '--reinstall-without-rollback');
+  assert.equal(outcome.result.error?.code, 'INSTALL_FAILED', JSON.stringify(outcome.result));
+  assert.deepEqual(outcome.result.rollback, { status: 'restored' }, JSON.stringify(outcome.result));
+  const restored = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(Object.hasOwn(restored.dependencies, extName), false);
+  assert.equal(restored.dsh.profile.bundles.includes(extName), false);
+  assert.equal(existsSync(join(fx.profileDir, 'node_modules', '@heluo', 'forge-plugin-devops-workbench')), false);
+});
+
 test('issue #1072: failed old suite restore skips pinSuiteMembers and keeps the first error', async (t) => {
   const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
   const live = join(fx.root, 'installed.app', 'Contents', 'Resources', 'enterprise-assets');

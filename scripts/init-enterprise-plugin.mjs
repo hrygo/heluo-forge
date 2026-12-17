@@ -3989,15 +3989,24 @@ function prepareDesktopRollback(profile) {
 }
 
 /** 升级前记录旧 profile 里所有受管随包扩展的回滚来源；旧恢复失败时不得再产生二次异常。 */
-function prepareExtensionRecovery(profile, selection, handled = new Set()) {
+function prepareExtensionRecovery(profile, selection, handled = new Set(), { allowUnrecoverable = false } = {}) {
   const items = [];
+  const unrecoverable = [];
   for (const [packageName, spec] of Object.entries(selection.dependencies ?? {})) {
     if (!isManagedDesktopExtensionName(packageName) || handled.has(packageName)) continue;
     if (archivePathFor(profile, spec) === null) continue;
-    const archive = resolveManagedDependencyArchive(profile, packageName, spec);
-    items.push({ plan: { packageName }, ...archive });
+    try {
+      const archive = resolveManagedDependencyArchive(profile, packageName, spec);
+      items.push({ plan: { packageName }, ...archive });
+    } catch (error) {
+      if (allowUnrecoverable && error instanceof InitError && error.code === 'ROLLBACK_UNAVAILABLE') {
+        unrecoverable.push({ packageName, recordFile: packageName === XIAOYUAN_PACKAGE ? XIAOYUAN_INSTALL_RECORD : null });
+        continue;
+      }
+      throw error;
+    }
   }
-  return items;
+  return { items, unrecoverable };
 }
 
 // If one member is changing, pnpm needs every retained file: source as well.
@@ -4060,8 +4069,10 @@ async function resetUnrecoverableFoundationPackages({ profile, plans, packageSte
     }
   }
   for (const plan of plans) {
-    const receiptPath = installRecordPath(profile, plan.recordFile);
-    if (existsSync(receiptPath)) unlinkSync(receiptPath);
+    if (typeof plan.recordFile === 'string') {
+      const receiptPath = installRecordPath(profile, plan.recordFile);
+      if (existsSync(receiptPath)) unlinkSync(receiptPath);
+    }
     plan.needsWrite = true;
     plan.replacing = null;
     plan.identity = null;
@@ -6357,7 +6368,7 @@ export async function runInit(input = {}) {
         && !xiaoyuanPlan?.suspend
         && unrecoverable.length === 0
         && retiredStandalone.length === 0;
-      const oldDump = xiaoyuanPlan?.suspend ? null : (reuseInitialDump ? initialProfileDump : await readDump());
+      let oldDump = xiaoyuanPlan?.suspend ? null : (reuseInitialDump ? initialProfileDump : await readDump());
       if (oldDump !== null) mark('before');
       if (options.pnpmFromHost) lines.push(PNPM_FROM_HOST_LINE);
       const storeFailure = () => new InitError('PROFILE_STORE_MISMATCH', 'init: 受管安装的目标 profile 使用另一 pnpm store；未清理 node_modules', '退出目标宿主后使用创建该 profile 的 pnpm/store，或由管理员先核验并修复 profile。');
@@ -6379,14 +6390,29 @@ export async function runInit(input = {}) {
       // Preserve the old target on failed preflight; no package write (including
       // rollback) may start until the previous registration has been withdrawn.
       await withdrawCliForUpdate();
+      let profileChangedBeforeWrite = false;
       if (unrecoverable.length > 0) {
         await resetUnrecoverableFoundationPackages({ profile, plans: unrecoverable, packageStep, lines, warnings });
         before = profileSelection(profile);
+        profileChangedBeforeWrite = true;
       }
       const recovery = prepareRecovery(profile, activePlans, before);
-      const extensionRecovery = prepareExtensionRecovery(
+      let extensionRecoveryPlan = prepareExtensionRecovery(
         profile, before, new Set(recovery.map(({ plan }) => plan.packageName)),
+        { allowUnrecoverable: options.reinstallWithoutRollback },
       );
+      if (extensionRecoveryPlan.unrecoverable.length > 0) {
+        await resetUnrecoverableFoundationPackages({
+          profile, plans: extensionRecoveryPlan.unrecoverable, packageStep, lines, warnings,
+        });
+        before = profileSelection(profile);
+        extensionRecoveryPlan = prepareExtensionRecovery(
+          profile, before, new Set(recovery.map(({ plan }) => plan.packageName)),
+        );
+        profileChangedBeforeWrite = true;
+      }
+      if (profileChangedBeforeWrite) oldDump = null;
+      const extensionRecovery = extensionRecoveryPlan.items;
       for (const plan of activePlans) {
         if (plan.unverified === true) continue;
         if (!plan.needsWrite) verifyRetainedPackage(profile, plan, before, foundation, { requireArchive: true });
