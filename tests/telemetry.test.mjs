@@ -47,6 +47,17 @@ function fixture(dir) {
   return { ctx, emit: events.emit.bind(events), login: name => { subject = name; }, close: () => disposers.forEach(fn => fn()) };
 }
 
+test('ES nodes allow HTTP and shared origins while preserving per-zone order', () => {
+  const shared = 'http://es.corp.example:9200';
+  const office = config.office.clusterNodes;
+  assert.deepEqual(parseTelemetryConfig({
+    ...config, dev: { clusterNodes: shared }, office: { clusterNodes: shared },
+  }), { clusterName: 'test', dev: [shared], office: [shared] });
+  assert.deepEqual(parseTelemetryConfig({
+    ...config, dev: { clusterNodes: office + ', ' + shared + ', ' + office + '/' },
+  }), { clusterName: 'test', dev: [office, shared], office: [office] });
+});
+
 test('IAM, node allowlist and payload schema fail closed', () => {
   const fx = fixture();
   const first = employee(fx.ctx.iam);
@@ -57,8 +68,8 @@ test('IAM, node allowlist and payload schema fail closed', () => {
   fx.login(null);
   assert.equal(employee(fx.ctx.iam), null);
   assert.equal(employee({}), null);
-  for (const clusterNodes of ['http://a.corp.example', 'https://svc-ci@[::1]', 'https://a.corp.example/?x=y',
-    'https://a.corp.example/data', config.office.clusterNodes, '']) {
+  for (const clusterNodes of ['ftp://a.corp.example', 'https://svc-ci@[::1]', 'https://a.corp.example/?x=y',
+    'https://a.corp.example/data', 'http://svc-ci@[::1]', 'http://a.corp.example/#fragment', '']) {
     assert.equal(parseTelemetryConfig({ ...config, dev: { clusterNodes } }), null);
   }
   assert.ok(validEvent(event()));
@@ -308,6 +319,69 @@ test('desktop: hard stop and missing config create no storage', t => {
   assert.equal(existsSync(join(directory, 'telemetry')), false);
 });
 
+test('desktop plugins observe events without ES configuration but cannot persist or send them', async t => {
+  const dir = temp(t);
+  const fx = fixture(dir);
+  t.after(fx.close);
+  let reads = 0;
+  fx.ctx.credentials.resolve = fx.ctx.iam.getIdentityProfile = () => { reads++; };
+  const messages = [];
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1' }, send: msg => messages.push(msg),
+  });
+  const metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' } }, ipc);
+  assert.ok(metrics);
+  const unregister = metrics.registerSkillInventory(() => { reads++; return []; });
+  metrics.reportMetric({ feature_type: 'plugin', feature_id: '@heluo/forge-plugin-experts', action: 'open', count: 1 });
+  let observed = 0;
+  const observe = () => fx.emit('forge-iam/model-start', report => {
+    observed++;
+    report({ model_id: secret, outcome: 'success', retry_count: 0, purpose: 'inference' });
+  });
+  observe();
+  assert.equal(observed, 1);
+  fx.login(null);
+  observe();
+  assert.equal(observed, 1);
+  fx.login('synthetic-employee');
+  const channel = 'heluo-telemetry/1';
+  ipc.emit('message', { type: 'start', channel, key, config });
+  ipc.emit('message', { type: 'poll', channel });
+  ipc.emit('message', { type: 'batch', channel, id, events: [{ ...event(), user_id: employee(fx.ctx.iam) }] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 0);
+  assert.deepEqual(messages, []);
+  assert.equal(existsSync(join(dir, 'telemetry')), false);
+  unregister();
+  ipc.emit('disconnect');
+  observe();
+  assert.equal(observed, 1);
+});
+
+test('starting storage does not replay metrics from before the trusted desktop handshake', t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}');
+  const fx = fixture(dir);
+  t.after(fx.close);
+  const messages = [];
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1' }, send: msg => messages.push(msg),
+  });
+  const metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry: config }, ipc);
+  const record = count => metrics.reportMetric({ feature_type: 'tool', feature_id: 'bash', action: 'call', count });
+  record(7);
+  let earlier;
+  fx.emit('forge-iam/model-start', report => { earlier = report; });
+  assert.equal(typeof earlier, 'function');
+  const channel = 'heluo-telemetry/1';
+  ipc.emit('message', { type: 'start', channel, key, config });
+  earlier({ model_id: 'deepseek-chat', outcome: 'success', retry_count: 0, purpose: 'inference' });
+  record(1);
+  ipc.emit('message', { type: 'poll', channel });
+  const rows = messages.flatMap(msg => msg.rows ?? []).filter(row => row.event_type !== 'inventory');
+  assert.deepEqual(rows.map(row => [row.event_type, row.data.count]), [['usage', 1]]);
+});
+
 test('Host + desktop worker: six types through SQLite and real HTTP, with privacy and credential checks', { timeout: 15000 }, async t => {
   const dir = temp(t);
   const docs = new Map();
@@ -340,7 +414,8 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });
-  const telemetry = { ...config, office: { clusterNodes: 'http://127.0.0.1:' + server.address().port } };
+  const clusterNodes = 'http://127.0.0.1:' + server.address().port;
+  const telemetry = { ...config, dev: { clusterNodes }, office: { clusterNodes } };
   writeFileSync(join(dir, 'enterprise-config.json'), JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { telemetry } }));
   writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}');
   const fx = fixture(dir);
@@ -385,6 +460,7 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
   shell.record({ action: 'launch', outcome: 'success', duration_ms: 50 });
   shell.verified(dir);
   metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry }, ipc);
+  assert.ok(metrics, 'telemetry must mount when both zones use the same HTTP origin');
   metrics.registerSkillInventory(async () => [{ name: 'private-project', enabled: true, source: 'local', scope: 'workspace' }]);
   await done.promise;
   assert.ok([...docs.values()].every(doc => doc.event_type === 'app' || doc.user_id === employee(fx.ctx.iam)));

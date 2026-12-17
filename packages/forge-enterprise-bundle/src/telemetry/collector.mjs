@@ -37,6 +37,14 @@ export function collect(ctx, { currentUser, key, submit, refresh, clock = () => 
   const active = new Set();
   let owner, day, increments = 0;
   let closed = false;
+  // The desktop supplies the installation key only after it has verified the
+  // package. No counters or in-flight observations cross that boundary.
+  function connect(destination) {
+    if (closed || submit) return;
+    key = destination.key;
+    submit = destination.submit;
+    owner = undefined;
+  }
   function identity() {
     if (closed) return null;
     const next = currentUser();
@@ -52,7 +60,7 @@ export function collect(ctx, { currentUser, key, submit, refresh, clock = () => 
     return next;
   }
   function emit(event_type, data, event_id, timestamp) {
-    if (owner && owner === currentUser() && validData(event_type, data)) {
+    if (submit && owner && owner === currentUser() && validData(event_type, data)) {
       submit([{ event_type, data, user_id: owner, event_id, timestamp }]);
     }
   }
@@ -64,7 +72,7 @@ export function collect(ctx, { currentUser, key, submit, refresh, clock = () => 
     if (rows.length) submit(rows);
   }
   function increment(type, group, increments) {
-    if (!owner) return;
+    if (!submit || !owner) return;
     const time = new Date(now()).toISOString();
     const index = JSON.stringify([type, time.slice(0, 10), group]);
     let row = counts.get(index);
@@ -77,6 +85,7 @@ export function collect(ctx, { currentUser, key, submit, refresh, clock = () => 
   }
   const message = field => increment('conversation', {}, { [field]: 1 });
   function usage(type, name, action, failed = false) {
+    if (!submit) return;
     const feature_id = privateId(key, type, name);
     if (feature_id) increment('usage', { feature_type: type, feature_id, action }, { count: 1, failure_count: Number(failed) });
   }
@@ -109,7 +118,7 @@ export function collect(ctx, { currentUser, key, submit, refresh, clock = () => 
     message('user_message_count');
     const today = new Date(now()).toISOString().slice(0, 10);
     if (day !== today) { day = today; active.clear(); }
-    if (!agent.session?.id || active.has(agent.session.id)) return;
+    if (!submit || !agent.session?.id || active.has(agent.session.id)) return;
     active.add(agent.session.id);
     // A deterministic, installation-keyed ID prevents double counting after Host restart.
     const hash = createHmac('sha256', key).update(JSON.stringify([day, owner, agent.session.id])).digest('hex');
@@ -176,12 +185,13 @@ export function collect(ctx, { currentUser, key, submit, refresh, clock = () => 
   });
   on('forge-iam/model-start', bind => {
     const actor = owner;
+    const connected = Boolean(submit);
     bind(row => {
-      if (identity() === actor) emit('model', { ...row, model_id: privateId(key, 'model', row.model_id) });
+      if (connected && identity() === actor) emit('model', { ...row, model_id: privateId(key, 'model', row.model_id) });
     });
   });
   return {
-    reportMetric, flush,
+    reportMetric, flush, connect,
     close() { closed = true; for (const stop of stops.reverse()) stop(); counts.clear(); running.clear(); turns.clear(); },
   };
 }

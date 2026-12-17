@@ -149,7 +149,16 @@ test('every extension besides the enterprise base is one role of the list: the e
   for (const key of Object.keys(es).filter(k => k.startsWith('plugin.'))) {
     expectCode(() => build('invalid', { ...es, [key]: '' }), 'CONFIG_INVALID', /plugin\.telemetry/u);
   }
-  expectCode(() => build('invalid', { ...es, 'plugin.telemetry.dev.clusterNodes': 'http://bad.corp.example' }), 'CONFIG_INVALID', /plugin\.telemetry/u);
+  expectCode(() => build('invalid', { ...es, 'plugin.telemetry.dev.clusterNodes': 'http://bad.corp.example/path' }), 'CONFIG_INVALID', /plugin\.telemetry/u);
+  expectCode(() => build('invalid', TELEMETRY), 'CONFIG_INVALID', /common\.networkZones/u);
+  const sharedNode = 'http://es.corp.example:9200';
+  const sharedEs = build('shared-es', {
+    ...es, 'plugin.telemetry.dev.clusterNodes': sharedNode, 'plugin.telemetry.office.clusterNodes': sharedNode,
+  });
+  assert.ok(stage(sharedEs, 'shared-es-staged').manifest.configKeys.includes('telemetry'));
+  assert.deepEqual(enterpriseConfigOf(sharedEs.output).config.telemetry, {
+    clusterName: 'forge-test', dev: { clusterNodes: sharedNode }, office: { clusterNodes: sharedNode },
+  });
   const builtEs = build('telemetry', es);
   assert.deepEqual(roles(stage(builtEs, 'es-staged')), ['enterprise']);
   assert.deepEqual(enterpriseConfigOf(builtEs.output).config.telemetry, {

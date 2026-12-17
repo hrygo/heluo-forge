@@ -9,14 +9,13 @@ const channel = 'heluo-telemetry/1';
 
 export function mountTelemetry(ctx, base, ipc = process) {
   const network = base.network.zone;
-  if (!base.telemetry || !zone(network) || base.profile !== 'heluo-desktop'
+  if (!zone(network) || base.profile !== 'heluo-desktop'
     || ipc.env.DSH_TELEMETRY_DISABLED || ipc.env.HELUO_IAM_DESKTOP !== '1' || !ipc.connected) return;
   const config = parseTelemetryConfig(base.telemetry);
-  if (!config) return;
 
   const lifetime = new AbortController();
   const { signal } = lifetime;
-  let collector, assets, reader, sender, busy = false;
+  let assets, reader, sender, busy = false;
   const reported = new Set();
   const warn = code => {
     if (reported.has(code)) return;
@@ -24,6 +23,8 @@ export function mountTelemetry(ctx, base, ipc = process) {
     try { ctx.logger?.warn?.('forge-telemetry: ' + code); } catch { /* unavailable on disposal */ }
   };
   const currentUser = () => signal.aborted ? null : employee(ctx.iam);
+  // Register plugin hooks independently of the desktop's optional queue.
+  const collector = collect(ctx, { currentUser, refresh: () => assets?.invalidate() });
   function post(message) {
     if (signal.aborted || !ipc.connected) return;
     try { ipc.send({ ...message, channel }, error => { if (error) warn('IPC'); }); }
@@ -47,11 +48,11 @@ export function mountTelemetry(ctx, base, ipc = process) {
         || !/^[a-f0-9]{64}$/u.test(message.key)) return;
       const options = { currentUser, submit, key: message.key };
       assets = inventory(ctx, { ...options, readSkills: () => reader, warn });
-      collector = collect(ctx, { ...options, refresh: assets.invalidate });
       sender = createSender({
         nodes: config[network], zone: network, credentials: ctx.credentials, currentUser,
         readProfile: () => ctx.iam.getIdentityProfile?.(), warn,
       });
+      collector.connect(options);
       poll();
     } else if (sender && message.type === 'poll') poll();
     else if (sender && message.type === 'batch' && !busy) {
@@ -71,19 +72,21 @@ export function mountTelemetry(ctx, base, ipc = process) {
     ipc.off('message', listen);
     ipc.off('disconnect', dispose);
     assets?.close();
-    collector?.close();
+    collector.close();
     reader = undefined;
   }
   ctx.effect(() => {
-    ipc.on('message', listen);
     ipc.once('disconnect', dispose);
-    ipc.channel?.unref();
-    post({ type: 'hello' });
+    if (config) {
+      ipc.on('message', listen);
+      ipc.channel?.unref();
+      post({ type: 'hello' });
+    }
     return dispose;
   });
   return {
     reportMetric(row) {
-      try { collector?.reportMetric(row); } catch { warn('METRIC'); }
+      try { collector.reportMetric(row); } catch { warn('METRIC'); }
     },
     registerSkillInventory(read) {
       reader = read;
