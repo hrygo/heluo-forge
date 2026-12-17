@@ -1,1 +1,0 @@
-- 修复桌面端从旧版本覆盖升级后首启仍因旧随包扩展归档缺失报 ROLLBACK_UNAVAILABLE 的问题：在 heluo-desktop 维护并显式声明 --reinstall-without-rollback 时会告警清理失效扩展依赖并按当前已交付包向前重装，未声明时继续严格拒绝（#1082）。
