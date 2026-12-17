@@ -8,6 +8,18 @@
 
 ## [Unreleased]
 
+## [0.2.10-test.8] - 2026-12-17
+
+本版新增 Windows 安装耗时记录并在首启日志输出安装统计，同时修复带研发 CLI 工具链依赖的旧 profile 离线升级失败问题，并提供更清晰的缺失离线元数据错误提示。
+
+### Added
+
+- Windows 安装器记录安装总耗时、旧卸载器与解压等分段耗时，并在首启日志输出 install.timing 一行便于排查安装慢的问题（#1069）。
+
+### Fixed
+
+- 修复带研发 CLI 工具链依赖的旧 profile 升级时因隔离环境哑源导致 ERR_PNPM_NO_OFFLINE_META 失败的问题：受管离线包操作按 profile 是否存在 registry 依赖选择空配置哑源或只含默认与 scoped registry 行的最小配置，继续 offline=true；缺失离线元数据以独立错误码 PROFILE_OFFLINE_META_MISSING 报告并保留重置并重试入口（#1071）。
+
 ## [0.2.10-test.7] - 2026-12-17
 
 本版新增随包扩展禁用配置、云端专家委派与一次性沙箱执行、DOP 工作台企业内网 OIDC 自动换票能力，修复打包版 CLI 绑定失败和技能管理器 Nacos 地址校验问题，并支持开发测试网与办公网共用 HTTP/HTTPS 客户端数据采集地址。
@@ -318,7 +330,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.7...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.8...HEAD
+[0.2.10-test.8]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.7...v0.2.10-test.8
 [0.2.10-test.7]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.6...v0.2.10-test.7
 [0.2.10-test.6]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.5...v0.2.10-test.6
 [0.2.10-test.5]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...v0.2.10-test.5
