@@ -356,12 +356,14 @@ export function createMockDopServer(options = {}) {
 
   /** 内存缓存 RMP `/sso` 签发的 `_tk` 会话，模拟 12h 有效期。 */
   const tkStore = new Map();
+  /** 内存缓存 `/uam/api/auth/oidcExchange` 签发的短期 DOP 会话令牌。 */
+  const exchangedDopTokens = new Set();
 
   const isValidRawToken = (token) => {
     if (typeof token !== 'string') return false;
     const trimmed = token.trim();
     if (trimmed.length === 0 || /^bearer\s+/iu.test(trimmed)) return false;
-    if (validTokens.has(trimmed)) return true;
+    if (validTokens.has(trimmed) || exchangedDopTokens.has(trimmed)) return true;
     return acceptAtPrefix && trimmed.startsWith('at-') && trimmed.length >= 10;
   };
 
@@ -504,11 +506,29 @@ export function createMockDopServer(options = {}) {
   };
 
   const handleDopRequest = async (req, res, url, emptyScenario) => {
+    const { pathname, searchParams } = url;
+
+    // OIDC 换票接口位于 /auth/** 白名单内，接收 Bearer IAM OIDC 令牌并签发短期 DOP 会话 UUID
+    if (req.method === 'POST' && pathname === '/uam/api/auth/oidcExchange') {
+      const auth = String(req.headers.authorization ?? '');
+      const m = /^Bearer\s+(\S+)$/iu.exec(auth.trim());
+      if (!m || !isValidRawToken(m[1])) {
+        return sendJson(res, 401, { error: 'invalid_token', message: 'OIDC access token invalid' });
+      }
+      const dopSessionToken = `dop-oidc-${randomBytes(12).toString('hex')}`;
+      exchangedDopTokens.add(dopSessionToken);
+      res.setHeader('Cache-Control', 'no-store');
+      return sendJson(res, 200, {
+        token: dopSessionToken,
+        loginCode: '000001',
+        expiresIn: 18000,
+        mode: 'oidc',
+      });
+    }
+
     if (!isValidRawToken(req.headers.authorization)) {
       return dopForbidden(res, fixtures, req, url.pathname);
     }
-
-    const { pathname, searchParams } = url;
 
     if (req.method === 'GET' && pathname === '/uam/api/user/myProfile') {
       return sendJson(res, 200, getFixture('uam_myProfile.json'));
