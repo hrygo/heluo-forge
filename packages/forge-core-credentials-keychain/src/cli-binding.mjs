@@ -212,6 +212,45 @@ function shippedManifest(path) {
   return bytes.length === info.size ? JSON.parse(bytes) : null;
 }
 
+/**
+ * The running app's `app.asar` root when `installAnchor` lives inside one, or
+ * `null` for an unpacked installation. Only a complete `app.asar` segment
+ * counts (never `app.asar.unpacked`), and `installAnchor` must lie inside it.
+ */
+function shippedArchiveRoot(installAnchor) {
+  if (typeof installAnchor !== 'string' || !isAbsolute(installAnchor)) return null;
+  let prefix = '';
+  for (const part of installAnchor.split(/(?=[\\/])/u)) {
+    const segment = part.replace(/^[\\/]/u, '');
+    const candidate = `${prefix}${part}`;
+    const isArchive = process.platform === 'win32' ? segment.toLowerCase() === 'app.asar' : segment === 'app.asar';
+    if (isArchive) {
+      try {
+        return isInside(candidate, installAnchor) ? candidate : null;
+      } catch {
+        return null;
+      }
+    }
+    prefix = candidate;
+  }
+  return null;
+}
+
+/**
+ * Read a launch-only overlay packed inside the running `app.asar`. Electron's
+ * ASAR wrapper synthesizes a monotonically increasing `ino` on every stat/fstat
+ * call and stamps `ctimeMs`/`mtimeMs` with module-init time (>= `performance.timeOrigin`),
+ * so editable-file `input()` always rejects packed overlays.
+ */
+function shippedOverlayBytes(path) {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (info === undefined) return null;
+  if (!info.isFile() || info.size > SOURCE_LIMIT) throw new Error('CLI binding overlay is not a bounded regular file');
+  const bytes = readFileSync(path);
+  if (bytes.length !== info.size) throw new Error('CLI binding overlay changed during read');
+  return bytes;
+}
+
 function stopStaleBinding(activationPath, targetPath, targetBytes, { lock, canWithdraw, schema }) {
   try {
     // Check the lease first. A writer that has released it already finished
@@ -494,12 +533,16 @@ function overlayRows(profile, resolution, bootTime) {
   if (paths.length === 0) return [];
   const host = hostResolution(profile, resolution);
   if (host === null) return null;
+  const archiveRoot = shippedArchiveRoot(profile.installAnchor);
   try {
     return paths.flatMap((file) => {
-      const before = input(file, bootTime);
+      const readBytes = archiveRoot !== null && isInside(archiveRoot, file)
+        ? () => shippedOverlayBytes(file)
+        : () => input(file, bootTime);
+      const before = readBytes();
       if (before === null) throw new Error('CLI binding overlay is missing');
       const rows = host.boot.loadOverlayPatches('dsh', file);
-      if (!input(file, bootTime)?.equals(before)) throw new Error('CLI binding overlay changed during Host startup');
+      if (!readBytes()?.equals(before)) throw new Error('CLI binding overlay changed during Host startup');
       return rows;
     });
   } catch {
@@ -514,11 +557,6 @@ export function prepareCliBinding(profile, {
 } = {}) {
   const session = cliSessionForProfile(profile);
   if (session === null) return null;
-  const overlays = overlayRows(profile, resolution, bootTime);
-  if (overlays === null) {
-    onUnavailable?.('overlay-unreadable');
-    return null;
-  }
   const targetPath = join(profile.dir, TARGET);
   const activationPath = join(profile.dir, ACTIVATION);
   const lock = bindingLease(profile.dir);
@@ -570,6 +608,11 @@ export function prepareCliBinding(profile, {
     return handleBindingFailure(cause, release !== undefined);
   } finally {
     release?.();
+  }
+  const overlays = overlayRows(profile, resolution, bootTime);
+  if (overlays === null) {
+    onUnavailable?.('overlay-unreadable');
+    return null;
   }
   if (desktop !== (session === 'desktop') || !allowedOverlays(overlays, desktop)) {
     onUnavailable?.('session-or-overlay-mismatch');

@@ -607,10 +607,95 @@ test('a Desktop overlay modified after Host startup cannot authorize a CLI bindi
   const file = f.writeOverlays(overlays);
   const profile = { ...f.profile, overlayPaths: [file] };
   const options = { ...f.options, desktop: true };
-  assert.equal(typeof prepareCliBinding(profile, options), 'function', 'unchanged startup snapshot is accepted');
+  assert.equal(prepareCliBinding(profile, options)(f.binding), true, 'unchanged startup snapshot is accepted');
   const afterBoot = new Date(options.bootTime + 500);
   utimesSync(file, afterBoot, afterBoot);
   assert.equal(prepareCliBinding(profile, options), null, 'an overlay rewritten after startup must not be re-parsed as the Host snapshot');
+  assert.equal(f.hasReceipt(), false, 'an unreadable overlay must revoke the previous binding');
+});
+
+test('a Desktop readiness overlay inside the running app.asar publishes a CLI binding despite synthesized ASAR stats', (t) => {
+  const f = fixture(t, 'heluo-desktop');
+  const overlays = [
+    { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', inject: ['webStartup', 'forgeEnterpriseBase'] },
+    { id: 'web-runtime', name: '@deepseek-ai/dsh-web-app', inject: ['webStartup', 'forgeEnterpriseBase'] },
+  ];
+  // Simulate the packaged Electron layout: <resources>/app.asar/dsh/package.json
+  // beside <resources>/app.asar/src/foundation-web.patch.yml.
+  const archiveRoot = join(f.home, 'resources', 'app.asar');
+  const installDir = join(archiveRoot, 'dsh');
+  const installAnchor = join(installDir, 'package.json');
+  const bootName = '@deepseek-ai/dsh-app-boot';
+  const bootDir = join(installDir, 'node_modules', bootName);
+  const baseDir = join(installDir, 'node_modules', baseName);
+  cpSync(join(f.home, 'dsh'), installDir, { recursive: true });
+  const overlayFile = join(archiveRoot, 'src', 'foundation-web.patch.yml');
+  mkdirSync(dirname(overlayFile), { recursive: true });
+  writeFileSync(overlayFile, JSON.stringify(overlays));
+
+  // Unpacked sibling and foreign app.asar must still go through the strict disk input() check.
+  const unpackedOverlay = join(f.home, 'resources', 'app.asar.unpacked', 'src', 'foundation-web.patch.yml');
+  mkdirSync(dirname(unpackedOverlay), { recursive: true });
+  writeFileSync(unpackedOverlay, JSON.stringify(overlays));
+  const foreignOverlay = join(f.home, 'other', 'app.asar', 'src', 'foundation-web.patch.yml');
+  mkdirSync(dirname(foreignOverlay), { recursive: true });
+  writeFileSync(foreignOverlay, JSON.stringify(overlays));
+
+  const resolution = {
+    profileDir: f.profile.dir,
+    entries: [
+      { name: baseName, packageDir: baseDir, version: dshVersion, declarer: installAnchor, scope: 'installation' },
+      { name: bootName, packageDir: bootDir, version: dshVersion, declarer: installAnchor, scope: 'installation' },
+    ],
+  };
+
+  // Emulate Electron ASAR fs wrapper: lstatSync returns synthesized inode/timestamps
+  // while openSync extracts the member to a temp file whose fstatSync differs.
+  const originalOpenSync = fs.openSync;
+  const originalFstatSync = fs.fstatSync;
+  const originalCloseSync = fs.closeSync;
+  const extractedOverlayFds = new Set();
+  t.mock.method(fs, 'openSync', (path, ...rest) => {
+    const fd = originalOpenSync(path, ...rest);
+    if (path === overlayFile || path === unpackedOverlay || path === foreignOverlay) {
+      extractedOverlayFds.add(fd);
+    }
+    return fd;
+  });
+  t.mock.method(fs, 'closeSync', (fd, ...rest) => {
+    extractedOverlayFds.delete(fd);
+    return originalCloseSync(fd, ...rest);
+  });
+  t.mock.method(fs, 'fstatSync', (fd, ...rest) => {
+    const stat = originalFstatSync(fd, ...rest);
+    if (!extractedOverlayFds.has(fd)) return stat;
+    return Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, {
+      ino: stat.ino + 99999,
+      mtimeMs: stat.mtimeMs + 1000,
+      ctimeMs: stat.ctimeMs + 1000,
+    });
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+
+  const reasons = [];
+  const profile = { ...f.profile, installAnchor, overlayPaths: [overlayFile] };
+  const options = { ...f.options, desktop: true, resolution, onUnavailable: (reason) => reasons.push(reason) };
+  const publish = prepareCliBinding(profile, options);
+  assert.equal(typeof publish, 'function', `expected ASAR readiness overlay to be accepted, got reasons: ${JSON.stringify(reasons)}`);
+  assert.equal(publish(f.binding), true);
+  assert.equal(f.hasReceipt(), true);
+
+  // Sibling app.asar.unpacked and a different app.asar must not bypass disk input() verification.
+  assert.equal(prepareCliBinding({ ...profile, overlayPaths: [unpackedOverlay] }, options), null);
+  assert.equal(f.hasReceipt(), false);
+  assert.equal(prepareCliBinding({ ...profile, overlayPaths: [foreignOverlay] }, options), null);
+  assert.equal(f.hasReceipt(), false);
+
+  // Even inside the running app.asar, an unexpected overlay payload is still refused.
+  const tampered = join(archiveRoot, 'src', 'extra.patch.yml');
+  writeFileSync(tampered, JSON.stringify([...overlays, { id: 'extra' }]));
+  assert.equal(prepareCliBinding({ ...profile, overlayPaths: [tampered] }, options), null);
   assert.equal(f.hasReceipt(), false);
 });
 
