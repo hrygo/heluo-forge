@@ -1,1 +1,0 @@
-- 修复带研发 CLI 工具链依赖的旧 profile 升级时因隔离环境哑源导致 ERR_PNPM_NO_OFFLINE_META 失败的问题：受管离线包操作按 profile 是否存在 registry 依赖选择空配置哑源或只含默认与 scoped registry 行的最小配置，继续 offline=true；缺失离线元数据以独立错误码 PROFILE_OFFLINE_META_MISSING 报告并保留重置并重试入口（#1071）。
