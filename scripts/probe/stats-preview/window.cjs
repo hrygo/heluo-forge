@@ -11,7 +11,8 @@ async function start() {
   await app.whenReady();
   const origin = new URL(launch).origin;
   assert.equal(new URL(origin).hostname, '127.0.0.1');
-  const window = new BrowserWindow({ width: 1080, height: 920, show: !smoke, webPreferences: { partition: 'stats-preview' } });
+  const window = new BrowserWindow({ width: 1080, height: 920, show: !smoke,
+    webPreferences: { partition: 'stats-preview', backgroundThrottling: !smoke } });
   const web = window.webContents;
   const session = web.session;
   let queries = 0;
@@ -65,6 +66,7 @@ async function start() {
   assert.equal(queries, 1);
   if (!smoke) return;
   const capture = async name => {
+    await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
     await delay(300);
     const fits = await run("(() => { const root = document.querySelector('.fiam-stats'); return root.scrollWidth <= root.clientWidth; })()");
     assert.ok(fits, 'statistics should fit the settings column');
@@ -79,17 +81,26 @@ async function start() {
     const title = document.querySelector('.fiam-stat-heading h2').getBoundingClientRect();
     const updated = document.querySelector('.fiam-stat-heading time').getBoundingClientRect();
     const { height, right } = grid.getBoundingClientRect();
+    const rows = [...overview.querySelectorAll('dd')].map(el => el.getBoundingClientRect());
     return { height, beside: right < overview.getBoundingClientRect().left,
+      aligned: chart.offsetTop === overview.offsetTop && rows.length === 4 && rows.every((row, i) =>
+        Math.abs(row.right - rows[0].right) < 1 && (!i || rows[i - 1].bottom < row.top)),
       complete: cells.length % 7 === 0 && grid.querySelectorAll('[data-level=future]').length === remaining,
       timestamp: updated.left > title.right && updated.top < title.bottom, summary: Boolean(overview.querySelector('p')) };
   })()`);
   assert.ok(layout.complete, 'full weeks through the last day of the month');
   assert.ok(layout.beside && layout.height <= 145, 'compact calendar and overview must share a row');
+  assert.ok(layout.aligned, 'overview should align with the calendar and list four right-aligned values');
   assert.ok(layout.timestamp && !layout.summary, 'timestamp beside title, metrics without summary');
   for (const mode of ['light', 'dark']) {
     nativeTheme.themeSource = mode;
+    await until("matchMedia('(prefers-color-scheme: " + mode + ")').matches");
     await capture(mode);
   }
+  await click('.fiam-stat-breakdown');
+  await until("document.querySelector('[role=tooltip]')?.textContent.includes('输入占比')");
+  await click('.fiam-stat-breakdown');
+  await until("!document.querySelector('[role=tooltip]')");
   await click('#fiam-period-today');
   await until("document.querySelector('.fiam-stat-glance .fiam-stat-metrics > div:last-child dd')?.textContent === '16'");
   assert.ok(await run(`(() => {
@@ -120,6 +131,14 @@ async function start() {
   assert.equal(queries, 3);
   window.setSize(960, 640);
   await capture('compact');
+  // Exercise the component's stacked layout independently of the host's minimum window size.
+  await run("document.querySelector('.fiam-stats').style.maxWidth = '380px'");
+  await capture('narrow');
+  assert.ok(await run(`(() => {
+    const [chart, overview] = document.querySelectorAll('.fiam-stat-glance section');
+    return chart.getBoundingClientRect().bottom < overview.getBoundingClientRect().top;
+  })()`), 'a narrow container should stack the overview below the calendar');
+  assert.equal(queries, 3);
   console.log('Desktop stats: 1 query per entry, 0 on date/period changes, 1 on refresh');
   app.exit(0);
 }

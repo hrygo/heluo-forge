@@ -1652,48 +1652,62 @@ window.__ModuleLoader__.load({
         --soft: var(--dsw-alias-label-secondary);
         --stroke: .5px;
         container-type: inline-size;
-        max-width: 720px; min-width: 0; padding: 8px 0 24px;
+        max-width: 720px; min-width: 0; padding-bottom: 16px;
         color: var(--dsw-alias-label-primary); font: var(--dsw-font-s-14); font-variant-numeric: tabular-nums;
       }
       .fiam-stats :is(h2,h3,dl,dd,p) { margin: 0; }
-      .fiam-stats :is(header,.fiam-stat-pair) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .fiam-stats :is(header,.fiam-stat-pair,.fiam-stat-metrics > div) {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       .fiam-stats header { flex-wrap: wrap; margin-bottom: 16px; }
-      .fiam-stat-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-right: auto; }
+      .fiam-stat-heading { margin-right: auto; }
+      .fiam-stat-heading > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; }
       .fiam-stats h2 { font: var(--dsw-font-m-18); font-weight: 600; }
-      .fiam-stats h3 { font: inherit; font-weight: 600; line-height: 22px; }
-      .fiam-stats :is(small,time,dt) { font-size: 12px; line-height: 18px; color: var(--soft); }
-      .fiam-stat-hint { display: block; margin-bottom: 8px; }
+      .fiam-stats h3 { font-size: 15px; font-weight: 600; line-height: 22px; }
+      .fiam-stats :is(small,time) { font-size: 12px; line-height: 18px; color: var(--soft); }
       .fiam-stat-refresh { color: var(--soft); display: grid; place-items: center; width: 32px; height: 32px;
         border: 0; border-radius: var(--dsw-radius-md); background: transparent; cursor: pointer; }
       .fiam-stat-refresh:hover { background: var(--dsw-alias-button-floating-hover); }
       .fiam-stat-refresh:disabled { opacity: .5; cursor: default; }
-      .fiam-stats section { margin-top: 24px; display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
+      .fiam-stats :is([role=tabpanel],.fiam-stat-details) { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
       .fiam-stats p { font-size: 13px; color: var(--soft); }
-      .fiam-stats [role=status] { margin-top: 20px; }
       .fiam-stat-card { background: var(--surface); border: var(--stroke) solid var(--line);
-        border-radius: var(--dsw-radius-xl); padding: 0 16px; }
-      .fiam-stat-top, .fiam-stat-metrics { display: grid; grid-auto-columns: minmax(0,1fr); grid-auto-flow: column; padding: 18px 0; }
-      .fiam-stat-top > div { padding: 0 20px; font-size: 13px; font-weight: 500; }
-      .fiam-stat-top > div + div, .fiam-stat-metrics > div + div { border-inline-start: var(--stroke) solid var(--line); }
-      .fiam-stat-top strong { display: block; font-size: clamp(20px, 5.4cqi, 30px); line-height: 1.25;
-        letter-spacing: -.035em; font-weight: 600; margin: 6px 0 12px; overflow-wrap: anywhere; }
-      .fiam-stat-top .fiam-stat-pair { color: var(--soft); font-weight: 400; line-height: 22px; }
-      .fiam-stat-pair span { color: var(--dsw-alias-label-primary); }
-      .fiam-stat-bar { height: 5px; border-radius: var(--dsw-radius-xs); background: var(--dsw-alias-border-l4);
-        margin: 10px 0 6px; overflow: hidden; color: var(--accent); }
-      .fiam-stat-bar.split { background: color-mix(in srgb,var(--accent) 34%,var(--surface)); }
-      .fiam-stat-bar i { display: block; height: 100%; background: currentColor; }
-      .fiam-stats .warn { color: var(--dsw-alias-state-warn-primary); }
-      .fiam-stats .danger { color: var(--dsw-alias-state-error-primary); }
-      .fiam-stat-glance { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 26px; }
-      .fiam-stat-glance section { grid-template-rows: 22px 1fr; }
-      .fiam-stat-glance .fiam-stat-metrics { grid-auto-flow: row; grid-template-columns: repeat(2,minmax(0,1fr));
-        row-gap: 12px; padding: 12px 0; }
-      .fiam-stat-glance .fiam-stat-metrics > div:nth-child(odd) { border: 0; }
-      .fiam-stat-glance .fiam-stat-metrics dd { font-size: 18px; line-height: 22px; }
-      .fiam-stat-glance .fiam-stat-metrics > div { justify-content: center; }
-      .fiam-stat-calendar { width: min(100%, calc(var(--stats-weeks) * 21px - 4px)); }
-      .fiam-stat-grid { display: grid; grid-template-columns: repeat(var(--stats-weeks), minmax(0,1fr)); gap: 4px; }
+        border-radius: var(--dsw-radius-xl); padding: 14px 18px; min-width: 0; }
+      .fiam-stats .fiam-stat-top, .fiam-stat-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+      .fiam-stat-top { gap: 12px; }
+      .fiam-stat-top .fiam-stat-card { display: grid; align-content: start; row-gap: 12px; }
+      .fiam-stat-top .fiam-stat-card:first-child {
+        background: linear-gradient(115deg,color-mix(in srgb,var(--accent) 7%,var(--surface)),var(--surface));
+        border-color: color-mix(in srgb,var(--accent) 12%,var(--line)); }
+      .fiam-stat-total { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+      .fiam-stat-total h3, .fiam-stat-metrics dt { display: flex; align-items: center; gap: 8px; }
+      .fiam-stat-total h3 { font-size: 14px; font-weight: 500; }
+      .fiam-stat-total svg { color: var(--accent); flex-shrink: 0; }
+      .fiam-stat-total strong { display: block; font-size: clamp(23px, 5.4cqi, 30px); line-height: 1.25;
+        letter-spacing: -.035em; font-weight: 600; margin-top: 6px; overflow-wrap: anywhere; }
+      .fiam-stat-breakdown { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; justify-content: space-between; }
+      .fiam-stat-breakdown[tabindex] { cursor: help; border-radius: var(--dsw-radius-xs); }
+      .fiam-stat-breakdown span { margin-left: 5px; color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 500; }
+      .fiam-stat-ring { flex: none; position: relative; width: 58px; aspect-ratio: 1; display: grid;
+        place-content: center; text-align: center; }
+      .fiam-stat-ring::before { content: ''; position: absolute; inset: 0;
+        background: conic-gradient(var(--accent) var(--used),var(--dsw-alias-border-l4) 0);
+        mask: radial-gradient(closest-side,transparent 82%,currentColor 85% 97%,transparent 100%); }
+      .fiam-stat-ring small { font-size: 10px; line-height: 14px; }
+      .fiam-stat-ring b { font-size: 11px; font-weight: 600; line-height: 14px; }
+      .fiam-stats .warn { --accent: var(--dsw-alias-state-warn-primary); }
+      .fiam-stats .danger { --accent: var(--dsw-alias-state-error-primary); }
+      .fiam-stat-top .fiam-stat-status { color: var(--accent); }
+      .fiam-stat-columns { padding-inline: 0; }
+      .fiam-stat-columns > section { padding-inline: 18px 24px; min-width: 0;
+        display: grid; grid-template-rows: auto 1fr; gap: 12px; }
+      .fiam-stat-columns > section + section { border-inline-start: var(--stroke) solid var(--line); padding-inline: 24px 18px; }
+      .fiam-stat-columns .fiam-stat-pair { flex-wrap: wrap; gap: 2px 8px; }
+      .fiam-stat-metrics { display: grid; grid-auto-rows: 1fr; gap: 8px; }
+      .fiam-stat-metrics dt { font-size: 13px; color: var(--soft); }
+      .fiam-stat-metrics dd { font-size: 16px; line-height: 22px; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+      .fiam-stat-glance .fiam-stat-metrics dd { font-size: 17px; }
+      .fiam-stat-calendar { width: min(100%, calc(var(--stats-weeks) * 20px - 3px)); align-self: center; }
+      .fiam-stat-grid { display: grid; grid-template-columns: repeat(var(--stats-weeks), minmax(0,1fr)); gap: 3px; }
       .fiam-stat-day { padding: 0; appearance: none; aspect-ratio: 1; width: 100%; min-width: 0; border: 0;
         border-radius: var(--dsw-radius-xs); cursor: pointer; background: var(--dsw-alias-border-l4); }
       .fiam-stat-day[data-level=future], .fiam-stat-day[aria-hidden] {
@@ -1706,23 +1720,38 @@ window.__ModuleLoader__.load({
       .fiam-stat-day[data-level="4"] { --amount: 80%; }
       .fiam-stat-day[data-level="5"] { --amount: 100%; }
       .fiam-stat-day[data-level]:not([data-level="0"],[data-level=missing],[data-level=future]) { background: color-mix(in srgb,var(--accent) var(--amount),var(--surface)); }
-      .fiam-stat-day:hover, .fiam-stats button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+      .fiam-stat-day:hover, .fiam-stats :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
       .fiam-stat-grid.fiam-stat-months { margin-top: 8px; font-size: 12px; color: var(--soft); white-space: nowrap; }
-      .fiam-stat-metrics > div { display: flex; flex-direction: column-reverse; text-align: center; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
-      .fiam-stat-metrics dd { font-size: 20px; font-weight: 600; }
-      .fiam-stat-model { padding: 14px 0; font-size: 13px; font-weight: 500; }
-      .fiam-stat-model + div { border-top: var(--stroke) solid var(--line); }
-      .fiam-stat-loading { padding: 26px; text-align: center; color: var(--soft); background: var(--surface); border-radius: var(--dsw-radius-xl); }
+      .fiam-stat-models table { border-collapse: collapse; width: 100%; text-align: right; font-size: 13px; }
+      .fiam-stat-models :is(th,td) { padding: 10px 0 10px 8px; }
+      .fiam-stat-models th { font-weight: 400; font-size: 12px; color: var(--soft); }
+      .fiam-stat-models th:first-child { color: inherit; }
+      .fiam-stat-models th:nth-child(2) { width: 24%; }
+      .fiam-stat-models .fiam-stat-pair span { min-width: 6ch; }
+      .fiam-stat-models tr > :first-child { padding-left: 0; text-align: left; }
+      .fiam-stat-models thead th { padding-top: 0; }
+      .fiam-stat-models tr:last-child td { padding-bottom: 0; }
+      .fiam-stat-models td { border-top: var(--stroke) solid var(--line); }
+      .fiam-stat-models td:first-child { font-weight: 500; }
+      .fiam-stat-bar { flex: 1; height: 5px; border-radius: var(--dsw-radius-xs); background: var(--dsw-alias-border-l4); overflow: hidden; }
+      .fiam-stat-bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+      .fiam-stat-loading { padding: 26px; align-self: center; text-align: center; color: var(--soft); }
       @media (max-resolution: 1.5dppx) { .fiam-stats { --stroke: 1px; } }
       @container (max-width: 519px) {
-        .fiam-stat-top { grid-auto-flow: row; gap: 16px; }
-        .fiam-stat-top > div + div { border: 0; border-top: var(--stroke) solid var(--line); padding-top: 16px; }
-        .fiam-stat-glance { gap: 16px; }
         .fiam-stats header [role=tablist] { order: 1; width: 100%; box-sizing: border-box; }
         .fiam-stats header [role=tab] { padding: 0 4px; }
+        .fiam-stat-bar { display: none; }
+        .fiam-stat-models .fiam-stat-pair { justify-content: flex-end; }
+        .fiam-stat-top .fiam-stat-card { padding: 14px 12px; }
+        .fiam-stat-columns > section, .fiam-stat-columns > section + section { padding-inline: 12px; }
       }
       @container (max-width: 459px) {
-        .fiam-stat-glance { grid-template-columns: minmax(0, 1fr); gap: 0; }
+        .fiam-stats .fiam-stat-top, .fiam-stat-columns { grid-template-columns: minmax(0,1fr); }
+        .fiam-stat-columns > section + section { border: 0; border-top: var(--stroke) solid var(--line); margin-top: 16px; padding-top: 16px; }
+        .fiam-stat-models :is(th,td) { font-size: 12px; padding-left: 4px; overflow-wrap: anywhere; }
+        .fiam-stat-models th, .fiam-stat-models th:nth-child(2) { width: 17%; }
+        .fiam-stat-models th:first-child { width: 32%; }
+        .fiam-stat-models table { table-layout: fixed; }
       }
       @media (prefers-reduced-motion: no-preference) {
         .fiam-stat-day { transition: outline-color 100ms; }
@@ -5533,26 +5562,45 @@ window.__ModuleLoader__.load({
       return { ...state, data: ready ? state.data : null, ready, refresh };
     }
 
-    function statsBar(share, tone = '', split = false) {
-      return h('div', { className: 'fiam-stat-bar ' + tone + (split ? ' split' : ''), 'aria-hidden': true },
-        h('i', { style: { width: Math.min(100, Math.max(0, share * 100)) + '%' } }));
+    function statsGlyph(name) {
+      const paths = {
+        tokens: 'M2 6l8-4 8 4-8 4z M2 10l8 4 8-4 M2 14l8 4 8-4',
+        wallet: 'M3 6V5a2 2 0 0 1 2-2h10 M3 6h13a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6z M17 10h-4a1.5 1.5 0 0 0 0 3h4',
+        calendar: 'M5 4h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M7 2v4m6-4v4M3 8h14M7 12l2 2 4-4',
+        chat: 'M10 3c-4.3 0-7.5 2.8-7.5 6.6 0 1.6.6 3 1.7 4.2L3.5 17l3.9-1.2c.8.3 1.7.4 2.6.4 4.3 0 7.5-2.8 7.5-6.6S14.3 3 10 3z M7 9.5h6m-3-3v6',
+        send: 'M2 8.5 18 2l-6.5 16-2.3-7.2z M9.2 10.8 18 2',
+        check: 'M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0z M6.5 10l2.4 2.4 4.6-4.8',
+        tool: 'M11 3a4.8 4.8 0 0 0-2.8 6L3 14.2a2 2 0 0 0 2.8 2.8L11 11.8A4.8 4.8 0 0 0 17 6l-3 3-3-3 3-3z',
+      };
+      return h('svg', { width: 16, height: 16, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: paths[name] }));
+    }
+
+    function statsTotal(icon, title, value, chart) {
+      return h('div', { className: 'fiam-stat-total' },
+        h('div', null, h('h3', null, statsGlyph(icon), title), h('strong', null, value)), chart);
+    }
+
+    function statsBreakdown(first, left, second, right, focusable = false) {
+      return h('div', { className: 'fiam-stat-breakdown', tabIndex: focusable ? 0 : undefined },
+        h('small', null, first, h('span', null, left)), h('small', null, second, h('span', null, right)));
     }
 
     function statsBudget(budget) {
       if (!budget || ![budget.used, budget.remaining, budget.total].every(Number.isSafeInteger)) {
-        return h('div', null, '本月剩余预算', h('strong', null, '—'),
+        return h('div', { className: 'fiam-stat-card' }, statsTotal('wallet', '本月剩余预算', '—'),
           h('small', null, budget === null ? '未设置本月预算' : '预算暂不可用'));
       }
       const { used, remaining, total } = budget;
       const ratio = total > 0 ? used / total : 1;
       const tone = ratio >= 0.9 ? 'danger' : ratio >= 0.8 ? 'warn' : '';
-      const status = ratio >= 1 ? '本月预算已用完' : ratio >= 0.9 ? '剩余额度较少' : ratio >= 0.8 ? '预算即将用完' : '';
-      return h('div', null, '本月剩余预算',
-        h('strong', null, statsMoney(remaining)),
-        h('div', { className: 'fiam-stat-pair' }, '预算', h('span', null, statsMoney(total))),
-        h('div', { className: 'fiam-stat-pair' }, '已用', h('span', null, statsMoney(used))),
-        statsBar(ratio, tone),
-        h('small', { className: tone }, total ? '已使用 ' + statsPercent(used, total) : '预算为零', status && ' · ' + status));
+      const status = !total ? '预算为零' : ratio >= 1 ? '本月预算已用完' : ratio >= 0.9 ? '剩余额度较少' : ratio >= 0.8 ? '预算即将用完' : '';
+      const ring = total > 0 && h('div', { className: 'fiam-stat-ring', style: { '--used': Math.min(100, ratio * 100) + '%' } },
+        h('small', null, '已用'), h('b', null, statsPercent(used, total)));
+      return h('div', { className: 'fiam-stat-card ' + tone },
+        statsTotal('wallet', '本月剩余预算', statsMoney(remaining), ring),
+        statsBreakdown('已用', statsMoney(used), '预算', statsMoney(total)),
+        status && h('small', { className: 'fiam-stat-status' }, status));
     }
 
     function statsHeatmap(days, Tooltip) {
@@ -5603,27 +5651,28 @@ window.__ModuleLoader__.load({
           h('div', { className: 'fiam-stat-grid fiam-stat-months' }, ...months)));
     }
 
-    function statsSample({ days, budget }, length) {
+    function statsSample({ days, budget }, length, Tooltip) {
       const windowDays = days.slice(-length);
       const complete = windowDays.every(d => Number.isSafeInteger(d.input) && Number.isSafeInteger(d.output));
       const input = windowDays.reduce((sum, d) => sum + (d.input ?? 0), 0);
       const output = windowDays.reduce((sum, d) => sum + (d.output ?? 0), 0);
       const total = input + output;
-      return h('div', { className: 'fiam-stat-card fiam-stat-top' },
-        h('div', null, 'Token 消耗',
-          h('strong', null, complete ? statsNumber(total) : '—'),
-          h('div', { className: 'fiam-stat-pair' }, '输入', h('span', null, complete ? statsNumber(input) : '—')),
-          h('div', { className: 'fiam-stat-pair' }, '输出', h('span', null, complete ? statsNumber(output) : '—')),
-          statsBar(total && complete ? input / total : 0, '', complete && total > 0),
-          h('small', null, complete ? '输入占比 ' + statsPercent(input, total) : '部分日期暂无数据')),
+      const breakdown = statsBreakdown('输入', complete ? statsNumber(input) : '—', '输出', complete ? statsNumber(output) : '—', complete && total > 0);
+      return h('div', { className: 'fiam-stat-top' },
+        h('div', { className: 'fiam-stat-card' },
+          statsTotal('tokens', 'Token 消耗', complete ? statsNumber(total) : '—'),
+          complete && total > 0 ? h(Tooltip, { portal: true, side: 'bottom', openOnClick: true,
+            label: '输入占比 ' + statsPercent(input, total) + ' · 输出占比 ' + statsPercent(output, total) }, breakdown) : breakdown,
+          !complete && h('small', null, '部分日期暂无数据')),
         statsBudget(budget));
     }
 
     function statsMetrics(label, entries, subtitle) {
-      return h('section', null, h('h3', null, label),
-        subtitle && h('p', null, subtitle),
-        h('dl', { className: 'fiam-stat-card fiam-stat-metrics' },
-          ...entries.map(([name, value]) => h('div', { key: name }, h('dt', null, name),
+      return h('section', null,
+        h('div', { className: 'fiam-stat-pair' }, h('h3', null, label), subtitle && h('small', null, subtitle)),
+        h('dl', { className: 'fiam-stat-metrics' },
+          ...entries.map(([name, value, icon]) => h('div', { key: name },
+            h('dt', null, icon && statsGlyph(icon), name),
             h('dd', null, typeof value === 'number' ? statsNumber(value) : value)))));
     }
 
@@ -5632,27 +5681,42 @@ window.__ModuleLoader__.load({
       const { activeDays, sessions, messages } = overview;
       const today = length === 1;
       return statsMetrics('使用概览', [
-        today ? ['工具调用', usage.tools] : ['活跃天数', activeDays + ' 天'],
-        ['新建会话', sessions], ['发送消息', messages], ['完成轮次', completed],
+        today ? ['工具调用', usage.tools, 'tool'] : ['活跃天数', activeDays + ' 天', 'calendar'],
+        ['新建会话', sessions, 'chat'], ['发送消息', messages, 'send'], ['完成轮次', completed, 'check'],
       ]);
+    }
+
+    function statsModels(models) {
+      const calls = models.reduce((sum, m) => sum + m.calls, 0);
+      const title = h('h3', null, '模型使用');
+      if (!calls) return h('section', { className: 'fiam-stat-card' }, title, h('p', null, '暂无模型调用记录'));
+      return h('section', { className: 'fiam-stat-card fiam-stat-models' },
+        h('table', { 'aria-label': '模型使用' },
+          h('thead', null, h('tr', null, ...[title, '调用占比', '调用次数', '成功率', '平均首响'].map((label, i) =>
+            h('th', { key: i, scope: 'col' }, label)))),
+          h('tbody', null, ...models.map(model => {
+            const share = statsPercent(model.calls, calls);
+            return h('tr', { key: model.id },
+              h('td', null, statsModelNames[model.id]),
+              h('td', null, h('div', { className: 'fiam-stat-pair' },
+                h('div', { className: 'fiam-stat-bar', 'aria-hidden': true }, h('i', { style: { width: share } })), h('span', null, share))),
+              h('td', null, statsNumber(model.calls)),
+              h('td', null, statsPercent(model.successful, model.successful + model.failed)),
+              h('td', null, statsDuration(model.firstResponseMs)));
+          }))));
     }
 
     function statsReport({ tasks, models, usage }) {
       const { completed, turns, durationMs, cancelled } = tasks;
-      const calls = models.reduce((sum, m) => sum + m.calls, 0);
       const other = turns - completed - cancelled;
       const incomplete = [cancelled && '已取消 ' + cancelled + ' 轮', other && '其他未完成 ' + other + ' 轮'].filter(Boolean).join('，');
       return h('div', { className: 'fiam-stat-details' },
-        h('section', null, h('h3', null, '模型使用'),
-          calls ? h('div', { className: 'fiam-stat-card' }, ...models.map(model => h('div', { key: model.id, className: 'fiam-stat-model' },
-            h('div', { className: 'fiam-stat-pair' }, statsModelNames[model.id], h('span', null, statsPercent(model.calls, calls))),
-            statsBar(model.calls / calls),
-            h('small', null, statsNumber(model.calls) + ' 次调用 · 成功率 ' + statsPercent(model.successful, model.successful + model.failed)
-              + ' · 平均首响 ' + statsDuration(model.firstResponseMs))))) : h('p', null, '暂无模型调用记录')),
-        statsMetrics('任务表现', [
-          ['完成率', statsPercent(completed, turns)], ['完成轮次', completed], ['平均耗时', statsDuration(durationMs)],
-        ], incomplete || null),
-        statsMetrics('工具与技能', [['工具调用', usage.tools], ['技能触发', usage.skills], ['专家委派', usage.experts]]));
+        statsModels(models),
+        h('div', { className: 'fiam-stat-card fiam-stat-columns' },
+          statsMetrics('任务表现', [
+            ['完成率', statsPercent(completed, turns)], ['完成轮次', completed], ['平均耗时', statsDuration(durationMs)],
+          ], incomplete || null),
+          statsMetrics('工具与技能', [['工具调用', usage.tools], ['技能触发', usage.skills], ['专家委派', usage.experts]])));
     }
 
     function StatsPanel({ sample, Tooltip, SegmentedControl }) {
@@ -5665,8 +5729,10 @@ window.__ModuleLoader__.load({
       const preview = React.useMemo(() => ready ? sample(today) : null, [sample, ready, today]);
       return h('div', { className: 'fiam-stats' }, h('style', null, statsStyles),
         h('header', null,
-          h('div', { className: 'fiam-stat-heading' }, h('h2', null, '我的统计'),
-            data && h('time', { dateTime: data.updatedAt }, '更新于 ' + local.slice(5, 10) + ' ' + local.slice(11, 16))),
+          h('div', { className: 'fiam-stat-heading' },
+            h('div', null, h('h2', null, '我的统计'),
+              data && h('time', { dateTime: data.updatedAt }, '更新于 ' + local.slice(5, 10) + ' ' + local.slice(11, 16))),
+            ready && h('small', null, '隔离预览 · Token 和预算为示例数据')),
           h(SegmentedControl, { id: 'fiam-period', label: '统计周期', options: statsRanges, value: period, onChange: setPeriod }),
           h(Tooltip, { label: '刷新', portal: true, side: 'bottom' },
             h('button', { type: 'button', className: 'fiam-stat-refresh', 'aria-label': '刷新', disabled: pending || !ready, onClick: refresh },
@@ -5675,11 +5741,10 @@ window.__ModuleLoader__.load({
                 h('path', { d: 'M17 4v5h-5 M17 9a7 7 0 1 0-1.1 5.1' }))))),
         h('div', { role: 'tabpanel', id: 'fiam-period-' + period + '-panel', 'aria-labelledby': 'fiam-period-' + period,
           'aria-busy': Boolean(pending) },
-          ready && h('small', { className: 'fiam-stat-hint' }, '隔离预览 · Token 和预算为示例数据'),
-          ready && statsSample(preview, length),
+          ready && statsSample(preview, length, Tooltip),
           notice && h('p', { role: 'status' }, notice),
-          h('div', { className: 'fiam-stat-glance' },
-            ready && statsHeatmap(preview.days, Tooltip),
+          ready && h('div', { className: 'fiam-stat-card fiam-stat-columns fiam-stat-glance' },
+            statsHeatmap(preview.days, Tooltip),
             !data && pending && h('div', { role: 'status', className: 'fiam-stat-loading' }, '正在获取统计数据…'),
             data && statsOverview(data[period], length)),
           data && !data[period].empty && statsReport(data[period])));

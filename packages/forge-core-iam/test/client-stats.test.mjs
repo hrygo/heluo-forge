@@ -131,6 +131,24 @@ test('zero budget, warning, exhausted and unavailable are distinct', async t => 
   ]) assert.ok((await mount(t, budget)).text().includes(message), message);
 });
 
+test('the model table compares call shares and keeps unknown success and response values distinct from zero', async t => {
+  const p = await mount(t);
+  assert.match(p.text(), /暂无模型调用记录/);
+  assert.match(p.text(), /已用34\.6%/);
+  const models = [
+    { id: 'deepseek-v4-pro', calls: 3, successful: 2, failed: 1, firstResponseMs: 1200 },
+    { id: 'other', calls: 1, successful: 0, failed: 0, firstResponseMs: null },
+  ];
+  p.setAnswer(() => Response.json({ ...summary, last7Days: { ...fixture, models } }));
+  await p.refresh();
+  assert.match(p.text(), /模型使用调用占比调用次数成功率平均首响/);
+  assert.match(p.text(), /DeepSeek V4 Pro75\.0%366\.7%1\.2 秒其他模型25\.0%1——/);
+  p.period('today');
+  assert.match(p.text(), /暂无模型调用记录/);
+  assert.doesNotMatch(p.text(), /DeepSeek V4 Pro/);
+  assert.equal(p.requests.length, 2);
+});
+
 test('normal client has no personal statistics section or menu entry', async t => {
   const launcher = await mountPanel(async path => {
     assert.equal(path, '/api/forge-iam/view');
