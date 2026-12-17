@@ -128,14 +128,14 @@ export function parsePatch(text) {
 
 /**
  * 唯一底座策略配置（P0 / TECH-CHANGE §3.1）：
- * 目录只登记六条受控写，条目只有 action/target/category；审计配置显式给出。
+ * 目录只登记八条受控写，条目只有 action/target/category；审计配置显式给出。
  * 旧事实（devops 要求两条读动作已登记且 enabled:true）已被本阶段取代。
  */
 function assertPolicyConfigComplete(patch, label) {
   const policies = patch.filter(row => row.name === '@heluo/forge-core-policy');
   assert.deepEqual(policies.map(row => row.id), ['heluo-policy'], `${label}：应恰有一份共享策略`);
   const [policy] = policies;
-  assert.equal(policy.catalog.length, 6, `${label}：策略行必须登记六条受控写`);
+  assert.equal(policy.catalog.length, 8, `${label}：策略行必须登记八条受控写`);
   const registered = new Map(policy.catalog.map((entry) => [entry.action, entry]));
   for (const action of READ_ACTIONS) {
     assert.equal(registered.has(action), false, `${label}：只读动作 ${action} 不得登记（读面按 out-of-scope 放行）`);
@@ -271,8 +271,8 @@ test('按补丁层配置真实装配策略 + devops：挂载不抛、4 工具、
   });
   const policy = host.services.get('policy');
   assert.ok(policy, '策略必须提供 policy 服务');
-  // 取代事实（TECH-CHANGE §3.1）：目录只有六条受控写；只读动作不登记，读面按 out-of-scope 放行。
-  assert.equal(policy.catalog.size, 6, '策略目录只登记六条受控写');
+  // 取代事实（TECH-CHANGE §3.1）：目录只有八条受控写；只读动作不登记，读面按 out-of-scope 放行。
+  assert.equal(policy.catalog.size, 8, '策略目录只登记八条受控写');
   for (const action of READ_ACTIONS) {
     assert.equal(policy.catalog.has(action), false, `${action} 是只读动作，不得登记`);
   }
@@ -301,9 +301,9 @@ test('按补丁层配置真实装配策略 + devops：挂载不抛、4 工具、
   host.services.delete('iam');
   assert.equal(policy.auditRecords().length, recordsBefore, '只读动作不登记、不审计');
 
-  // 4) 目录是跨包并集：六条写动作随包登记，但 devops 的读面仍只收只读动作。
+  // 4) 目录是跨包并集：八条写动作随包登记，但 devops 的读面仍只收只读动作。
   const writeEntries = [...policy.catalog.values()].filter((entry) => entry.category !== 'read');
-  assert.equal(writeEntries.length, 6, '六条写动作由底座统一登记，不由业务层复制');
+  assert.equal(writeEntries.length, 8, '八条写动作由底座统一登记，不由业务层复制');
   await assert.rejects(service.read({ action: 'change.clarification.write', target: 'CHG-2026-0042' }), {
     code: READ_REASONS.UNKNOWN_ACTION,
   });

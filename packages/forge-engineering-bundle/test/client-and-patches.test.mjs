@@ -166,7 +166,7 @@ test('suite and standalone share IDs, bare member names and pins; only the base 
   for (const patch of [suite, devops, gitee]) assert.doesNotMatch(patch, /heluo-policy|@heluo\/forge-core-policy|^\s*catalog:/mu);
   const enterprise = packagePatch('forge-enterprise-bundle');
   assert.equal([...enterprise.matchAll(/^ {6}name: '@heluo\/forge-core-policy'$/gmu)].length, 1);
-  assert.equal([...enterprise.matchAll(/^ {10}- \{ action: /gmu)].length, 6);
+  assert.equal([...enterprise.matchAll(/^ {10}- \{ action: /gmu)].length, 8);
 });
 
 test('client.js registers the section with a declared child slot, an icon, and no host-side leakage', () => {

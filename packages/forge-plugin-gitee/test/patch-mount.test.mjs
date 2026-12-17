@@ -140,11 +140,11 @@ async function mountWithAdmittingPolicy({ pluginConfig } = {}) {
   return { host, calls, mounted, pluginRow, policyRow };
 }
 
-test('AC-1: 用分发补丁层挂载后，6 条受控写随包登记；只读动作不登记、按 out-of-scope 透传', async () => {
+test('AC-1: 用分发补丁层挂载后，8 条受控写随包登记；只读动作不登记、按 out-of-scope 透传', async () => {
   const { host, real, mounted } = await mountWithRealPolicy();
   assert.equal(mounted.ok, true, `插件挂载失败：${mounted.error?.message ?? ''}`);
   assert.deepEqual(host.toolNames(), [...GITEE_TOOLS]);
-  assert.equal(real.catalog.size, 6, '默认目录 = 6 条受控写（只读动作不登记）');
+  assert.equal(real.catalog.size, 8, '默认目录 = 8 条受控写（只读动作不登记）');
 
   // 只读动作不在控制面：未登记即 out-of-scope 放行，且不产生受控执行记录。
   for (const action of ['change.read', 'change.list', ...GITEE_READ_ACTIONS, 'gitee.delivery.judge']) {
@@ -220,14 +220,20 @@ test('AC-3: 默认目录下 4 个写工具逐个 denied（登记不等于放行�
   assert.deepEqual(counter.actions, []);
 });
 
-test('AC-4: 默认目录恰好 6 条受控写：读动作不登记，写按内置分类受控（取代事实：旧实现登记 12 条并集并显式 enabled）', async () => {
+test('AC-4: 默认目录恰好 8 条受控写：读动作不登记，写按内置分类受控（取代事实：旧实现登记 12 条并集并显式 enabled）', async () => {
   const { real } = await mountWithRealPolicy();
-  assert.equal(real.catalog.size, 6, `默认目录应恰好 6 条受控写，实际 ${real.catalog.size}`);
+  assert.equal(real.catalog.size, 8, `默认目录应恰好 8 条受控写，实际 ${real.catalog.size}`);
   for (const action of ['change.read', 'change.list', ...GITEE_READ_ACTIONS, 'gitee.delivery.judge']) {
     assert.equal(real.catalog.has(action), false, `${action} 是只读动作，不得登记`);
   }
 
   const writes = ['gitee.issue.write', 'gitee.pr.write', 'change.clarification.write', 'gitee.review.publish', 'gitee.git.push', 'gitee.review.record'];
+  for (const [action, target] of [['expert.dispatch', 'expert'], ['expert.followup', 'expert-task']]) {
+    const entry = real.catalog.get(action);
+    assert.equal(entry.target, target);
+    assert.equal(entry.category, 'remote-write');
+    assert.equal(entry.decision, 'confirm');
+  }
   const wants = {
     'gitee.issue.write': ['issue', 'dev-write'],
     'gitee.pr.write': ['pull-request', 'dev-write'],
@@ -347,7 +353,7 @@ test('AC-7/AC-1: 全仓只有底座插入共享策略，所有 Gitee 行在底�
     ['forge-enterprise-bundle', 'heluo-policy', '@heluo/forge-core-policy'],
   ]);
   const [{ row: policyRow }] = policies;
-  assert.equal(policyRow.catalog.length, 6);
+  assert.equal(policyRow.catalog.length, 8);
   for (const entry of policyRow.catalog) {
     assert.equal(typeof entry.action, 'string');
     assert.equal(typeof entry.target, 'string');
