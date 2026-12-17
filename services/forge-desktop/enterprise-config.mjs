@@ -215,11 +215,11 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
       'dev.clusterNodes': {
         sensitivity: 'private', kind: 'list', required: false,
-        description: '开发测试网 ES HTTPS REST 地址，多个以英文逗号分隔，不带账号、查询串和片段',
+        description: '开发测试网 ES REST 地址，可与办公网共用，多个以英文逗号分隔。推荐 HTTPS，HTTP 会明文传输凭据和事件数据',
       },
       'office.clusterNodes': {
         sensitivity: 'private', kind: 'list', required: false,
-        description: '办公网 ES HTTPS REST 地址，多个以英文逗号分隔，与开发测试网分开',
+        description: '办公网 ES REST 地址，可与开发测试网共用，多个以英文逗号分隔。推荐 HTTPS，HTTP 会明文传输凭据和事件数据',
       },
       'secrets.username': {
         sensitivity: 'secret', kind: 'text', required: false, validate: nonEmptySecret,
