@@ -61,7 +61,7 @@ async function start() {
   await until('!!' + menu);
   assert.equal(queries, 0);
   await run(menu + '.click()');
-  await until("!!document.querySelector('.fiam-stats footer')");
+  await until("!!document.querySelector('.fiam-stat-heading time')");
   assert.equal(queries, 1);
   if (!smoke) return;
   const capture = async name => {
@@ -70,12 +70,33 @@ async function start() {
     assert.ok(fits, 'statistics should fit the settings column');
     if (screenshots) writeFileSync(join(screenshots, name + '.png'), (await web.capturePage()).toPNG());
   };
+  const layout = await run(`(() => {
+    const [chart, overview] = document.querySelectorAll('.fiam-stat-glance section');
+    const grid = chart.querySelector('.fiam-stat-grid');
+    const cells = grid.querySelectorAll('.fiam-stat-day');
+    const today = grid.querySelector('[aria-current]').getAttribute('aria-label').match(/[0-9]+/g).slice(0, 3).map(Number);
+    const remaining = new Date(Date.UTC(today[0], today[1], 0)).getUTCDate() - today[2];
+    const title = document.querySelector('.fiam-stat-heading h2').getBoundingClientRect();
+    const updated = document.querySelector('.fiam-stat-heading time').getBoundingClientRect();
+    const { height, right } = grid.getBoundingClientRect();
+    return { height, beside: right < overview.getBoundingClientRect().left,
+      complete: cells.length % 7 === 0 && grid.querySelectorAll('[data-level=future]').length === remaining,
+      timestamp: updated.left > title.right && updated.top < title.bottom, summary: Boolean(overview.querySelector('p')) };
+  })()`);
+  assert.ok(layout.complete, 'full weeks through the last day of the month');
+  assert.ok(layout.beside && layout.height <= 145, 'compact calendar and overview must share a row');
+  assert.ok(layout.timestamp && !layout.summary, 'timestamp beside title, metrics without summary');
   for (const mode of ['light', 'dark']) {
     nativeTheme.themeSource = mode;
     await capture(mode);
   }
   await click('#fiam-period-today');
-  await until("document.querySelector('.fiam-stat-report')?.innerText.includes('16 轮对话')");
+  await until("document.querySelector('.fiam-stat-glance .fiam-stat-metrics > div:last-child dd')?.textContent === '16'");
+  assert.ok(await run(`(() => {
+    const current = document.querySelector('.fiam-stat-day[aria-current]');
+    const style = getComputedStyle(current);
+    return style.outlineStyle === 'none' && style.boxShadow === 'none';
+  })()`), 'today should not be singled out');
   await click('.fiam-stat-day[aria-current]');
   await until("!!document.querySelector('[role=tooltip]')");
   assert.match(await run("document.querySelector('[role=tooltip]').textContent"), /[\d,]+ Token/u);
@@ -83,8 +104,8 @@ async function start() {
   await click('.fiam-stat-day[aria-current]');
   await until("!document.querySelector('[role=tooltip]')");
   await click('#fiam-period-last30Days');
-  await until("document.querySelector('.fiam-stat-report')?.innerText.includes('480 轮对话')");
-  await run("document.querySelector('.fiam-stats footer').scrollIntoView()");
+  await until("document.querySelector('.fiam-stat-glance .fiam-stat-metrics > div:last-child dd')?.textContent === '480'");
+  await run("document.querySelector('.fiam-stat-details').scrollIntoView({ block: 'end' })");
   await capture('report');
   assert.equal(queries, 1);
   await click('.fiam-stat-refresh');
@@ -95,7 +116,7 @@ async function start() {
   await until("!document.querySelector('.fiam-stats')");
   assert.equal(queries, 2);
   await run(section('我的统计') + '.click()');
-  await until("!!document.querySelector('.fiam-stats footer')");
+  await until("!!document.querySelector('.fiam-stat-heading time')");
   assert.equal(queries, 3);
   window.setSize(960, 640);
   await capture('compact');
