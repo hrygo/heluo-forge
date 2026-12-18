@@ -10,6 +10,7 @@ description: 实现 Heluo Forge 的 DSH 插件或桌面宿主集成。用于变�
 - 新模块先核对设计准入，确认已在设计索引登记。 [新增模块](../../../CONTRIBUTING.md#6-新增模块)
 - 修改 `@heluo/forge-*` 插件时先读插件规范与对应模块设计。 [插件规范](../../../docs/engineering/dsh-plugin-conventions.md)
 - 桌面入口的问题先沿桌面壳、`heluo-desktop` profile 和内置 DSH 的启动链定位第一处行为偏差。 [桌面壳设计](../../../docs/design/services/desktop-shell.md)
+- 不得在安装器、首启或插件 `apply` 主路径中引入同步联网、外部 CLI 安装或伴随包安装等额外阻塞动作；可选或外部依赖走后台异步、用户主动唤起或使用时按需加载，并补离线零调用单测。 [插件规范 P12](../../../docs/engineering/dsh-plugin-conventions.md#312-p12-安装与启动主路径零额外阻塞)
 - 变更 Host 状态时定位唯一写入模块和直接调用方，沿现有端口传递状态。 [宿主结构约定](../../../docs/engineering/development-conventions.md#41-结构约定宿主按轴客户端按段)
 - 验证持久化迁移时，在隔离目录构造受影响的旧版 profile，使用合成数据检查保留、迁移中断后的恢复和重试。按契约验证回退。
 - 凭据和 SQLite 变更沿既有接口与存储所有权处理。 [员工身份与凭据](../../../packages/forge-core-iam/docs/credential-access.md) · [SQLite 验证要求](../../../docs/engineering/sqlite-storage-conventions.md#7-验证要求)
