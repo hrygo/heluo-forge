@@ -83,9 +83,9 @@ window.__ModuleLoader__.load({
       const rootFold = foldCase(rootSlash);
       const targetFold = foldCase(targetSlash);
       if (targetFold === rootFold) return { inside: true, relative: '' };
-      if (rootFold === '/') {
-        if (!targetSlash.startsWith('/')) return { inside: false, relative: null };
-        return { inside: true, relative: targetSlash.slice(1) };
+      if (rootFold === '/' || /^[a-z]:\/$/u.test(rootFold)) {
+        if (!targetFold.startsWith(rootFold)) return { inside: false, relative: null };
+        return { inside: true, relative: targetSlash.slice(rootSlash.length) };
       }
       if (targetFold.startsWith(`${rootFold}/`)) {
         return { inside: true, relative: targetSlash.slice(rootSlash.length + 1) };

@@ -166,6 +166,8 @@ test('路径工具：引用格式、目录内判定、路径归一化与 Windows
   assert.deepEqual(plain(plugin.pathInside('/', '/a/b')), { inside: true, relative: 'a/b' });
 
   assert.deepEqual(plain(plugin.pathInside('C:\\Work', 'c:/work/src/a.ts')), { inside: true, relative: 'src/a.ts' });
+  assert.deepEqual(plain(plugin.pathInside('C:\\', 'C:\\Users\\alice\\a.txt')), { inside: true, relative: 'Users/alice/a.txt' });
+  assert.deepEqual(plain(plugin.pathInside('C:\\', 'D:\\Users\\alice\\a.txt')), { inside: false, relative: null });
 
   assert.equal(plugin.stripTrailingSlashes('/a/b/'), '/a/b');
   assert.equal(plugin.stripTrailingSlashes('/'), '/');
