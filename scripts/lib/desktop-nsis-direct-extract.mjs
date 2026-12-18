@@ -49,6 +49,8 @@ const DIRECTORY_CALLBACK = [
 const PRIMARY_SCOPE_UNINSTALL = '!insertmacro uninstallOldVersion SHELL_CONTEXT';
 const HANDLE_PRIMARY_UNINSTALL = '!insertmacro handleUninstallResult SHELL_CONTEXT';
 const INSTALL_APPLICATION_FILES = '!insertmacro installApplicationFiles';
+const UNINSTALLER_WRITE_LINE = '  File "/oname=${UNINSTALL_FILENAME}" "${UNINSTALLER_OUT_FILE}"';
+const START_APP_MACRO = '!macro doStartApp\n';
 const SECONDARY_SCOPE_UNINSTALL = [
   '${if} $installMode == "all"',
   '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER',
@@ -167,6 +169,30 @@ export function directExtractMacro() {
     '  ${endif}',
     '  !undef HELUO_EXTRACT_ID',
     '!macroend',
+  ].join('\n');
+}
+
+/**
+ * Time the embedded application archive as the installer writes it out of
+ * itself into `$PLUGINSDIR`, before 7za unpacks it into `$INSTDIR`. The three
+ * stock macros are redefined after the include that defines them, each around
+ * the one `File` instruction it carries.
+ *
+ * @returns {string} NSIS source, to be placed after the helpers include and
+ *   before the section expands `installApplicationFiles`
+ */
+export function archiveWriteMacros() {
+  return [
+    '; Time the embedded archive written out of the installer into $PLUGINSDIR.',
+    ...[['x64_app_files', '64', 'APP_64'], ['arm64_app_files', 'arm64', 'APP_ARM64'], ['ia32_app_files', '32', 'APP_32']]
+      .flatMap(([macro, arch, define]) => [
+        `!macroundef ${macro}`,
+        `!macro ${macro}`,
+        '  !insertmacro heluoTick $heluoAttemptStart',
+        `  File /oname=$PLUGINSDIR\\app-${arch}.\${COMPRESSION_METHOD} "\${${define}}"`,
+        '  !insertmacro heluoAddElapsed $heluoArchiveMs $heluoAttemptStart',
+        '!macroend',
+      ]),
   ].join('\n');
 }
 
@@ -301,6 +327,11 @@ function installTimingMacros() {
     '  StrCpy $heluoProcessCheckMs 0',
     '  StrCpy $heluoOldUninstallMs 0',
     '  StrCpy $heluoOldDirMoved "false"',
+    '  StrCpy $heluoCarryMs 0',
+    '  StrCpy $heluoMoveMs 0',
+    '  StrCpy $heluoResidualMs 0',
+    '  StrCpy $heluoArchiveMs 0',
+    '  StrCpy $heluoUninstallerMs 0',
     '  StrCpy $heluoExtractMs 0',
     '  StrCpy $heluoInstallFilesMs 0',
     '  StrCpy $heluoExtractAttempts 0',
@@ -325,7 +356,12 @@ function installTimingMacros() {
     '  FileWrite $heluoFile \'  "processCheckMs": $heluoProcessCheckMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "oldUninstallMs": $heluoOldUninstallMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "oldDirMoved": $heluoOldDirMoved,$\\r$\\n\'',
+    '  FileWrite $heluoFile \'  "carryMs": $heluoCarryMs,$\\r$\\n\'',
+    '  FileWrite $heluoFile \'  "moveMs": $heluoMoveMs,$\\r$\\n\'',
+    '  FileWrite $heluoFile \'  "residualMs": $heluoResidualMs,$\\r$\\n\'',
+    '  FileWrite $heluoFile \'  "archiveMs": $heluoArchiveMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "extractMs": $heluoExtractMs,$\\r$\\n\'',
+    '  FileWrite $heluoFile \'  "uninstallerMs": $heluoUninstallerMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "installFilesMs": $heluoInstallFilesMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "extractAttempts": $heluoExtractAttempts,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "extractExitCodes": "$heluoExtractExitCodes"$\\r$\\n\'',
@@ -347,6 +383,11 @@ function installTimingSectionStart() {
     'Var /GLOBAL heluoProcessCheckMs',
     'Var /GLOBAL heluoOldUninstallMs',
     'Var /GLOBAL heluoOldDirMoved',
+    'Var /GLOBAL heluoCarryMs',
+    'Var /GLOBAL heluoMoveMs',
+    'Var /GLOBAL heluoResidualMs',
+    'Var /GLOBAL heluoArchiveMs',
+    'Var /GLOBAL heluoUninstallerMs',
     'Var /GLOBAL heluoMoveOk',
     'Var /GLOBAL heluoExtractMs',
     'Var /GLOBAL heluoInstallFilesMs',
@@ -415,10 +456,13 @@ function oldDirectoryMacros() {
     '  ${If} $heluoPreviousInstallDir != ""',
     '  ${AndIf} ${FileExists} "$heluoPreviousInstallDir\\*.*"',
     '    ${If} ${FileExists} "$heluoPreviousInstallDir.heluo-old\\*.*"',
+    '      !insertmacro heluoTick $heluoAttemptStart',
     '      RMDir /r "$heluoPreviousInstallDir.heluo-old"',
+    '      !insertmacro heluoAddElapsed $heluoResidualMs $heluoAttemptStart',
     '    ${EndIf}',
     '    ${IfNot} ${FileExists} "$heluoPreviousInstallDir.heluo-old\\*.*"',
     '      ClearErrors',
+    '      !insertmacro heluoTick $heluoAttemptStart',
     '      CreateDirectory "$heluoPreviousInstallDir.heluo-old"',
     '      ${IfNot} ${Errors}',
     '        FindFirst $R8 $R9 "$heluoPreviousInstallDir\\*.*"',
@@ -459,6 +503,7 @@ function oldDirectoryMacros() {
     '          FindClose $R8',
     '        ${EndIf}',
     '      ${EndIf}',
+    '      !insertmacro heluoAddElapsed $heluoMoveMs $heluoAttemptStart',
     '    ${EndIf}',
     '  ${EndIf}',
     '  ClearErrors',
@@ -489,7 +534,13 @@ export function adaptInstallerHelpers(helpers) {
     '      ; Skipped: this installer ships no update feed, so do not copy itself into $LOCALAPPDATA.',
     'include/installer.nsh',
   );
-  return `${withoutSelfCopy}\n${carryArchivesMacros()}\n${oldDirectoryMacros()}\n${installTimingMacros()}\n`;
+  const withUninstallerTiming = replaceOnce(
+    withoutSelfCopy,
+    UNINSTALLER_WRITE_LINE,
+    `  !insertmacro heluoTick $heluoAttemptStart\n${UNINSTALLER_WRITE_LINE}\n  !insertmacro heluoAddElapsed $heluoUninstallerMs $heluoAttemptStart`,
+    'include/installer.nsh',
+  );
+  return `${withUninstallerTiming}\n${carryArchivesMacros()}\n${oldDirectoryMacros()}\n${installTimingMacros()}\n`;
 }
 
 /**
@@ -504,7 +555,7 @@ export function adaptInstallerHelpers(helpers) {
 export function adaptInstallSection(section, { helpersInclude } = {}) {
   const include = '!include installer.nsh\n';
   const targetInclude = helpersInclude === undefined ? include : `!include "${helpersInclude}"\n`;
-  const withExtraction = replaceOnce(section, include, `${targetInclude}${directExtractMacro()}\n${installTimingSectionStart()}\n`, 'installSection.nsh');
+  const withExtraction = replaceOnce(section, include, `${targetInclude}${directExtractMacro()}\n${archiveWriteMacros()}\n${installTimingSectionStart()}\n`, 'installSection.nsh');
   const withProcessCheckTiming = replaceOnce(withExtraction,
     '  ${ifNot} ${UAC_IsInnerInstance}\n    !insertmacro CHECK_APP_RUNNING\n  ${endif}',
     '  ${ifNot} ${UAC_IsInnerInstance}\n    !insertmacro heluoTick $heluoPhaseStart\n    !insertmacro CHECK_APP_RUNNING\n    !insertmacro heluoLap $heluoProcessCheckMs\n  ${endif}',
@@ -548,10 +599,12 @@ export function adaptInstallSection(section, { helpersInclude } = {}) {
     '  ${EndIf}',
     '${EndIf}',
     'ClearErrors',
+    '!insertmacro heluoTick $heluoAttemptStart',
     ...retain('copy', originalAssets, saved),
     ...retain('copy', adjacentAssets, savedAdjacent),
-    '!insertmacro heluoTick $heluoPhaseStart',
+    '!insertmacro heluoAddElapsed $heluoCarryMs $heluoAttemptStart',
     '!insertmacro heluoMoveOldInstallAside',
+    '!insertmacro heluoTick $heluoPhaseStart',
     PRIMARY_SCOPE_UNINSTALL,
   ].join('\n');
   const withBackup = replaceOnce(sameScope, PRIMARY_SCOPE_UNINSTALL, beforeUninstall, 'installSection.nsh');
@@ -561,8 +614,10 @@ export function adaptInstallSection(section, { helpersInclude } = {}) {
     '!insertmacro heluoTick $heluoPhaseStart',
     `  ${INSTALL_APPLICATION_FILES}`,
     '  !insertmacro heluoLap $heluoInstallFilesMs',
+    '!insertmacro heluoTick $heluoAttemptStart',
     ...retain('restore', saved, originalAssets),
     ...retain('restore', savedAdjacent, adjacentAssets),
+    '!insertmacro heluoAddElapsed $heluoCarryMs $heluoAttemptStart',
     'RMDir "' + savedAdjacent + '\\enterprise-plugin"',
     'RMDir "' + savedAdjacent + '\\engineering-plugin"',
     'RMDir "' + savedAdjacent + '"',
@@ -571,11 +626,16 @@ export function adaptInstallSection(section, { helpersInclude } = {}) {
     `RMDir "${saved}"`,
     'DeleteRegValue SHELL_CONTEXT "' + recoveryKey + '" InstallLocation',
     'DeleteRegKey /ifempty SHELL_CONTEXT "' + recoveryKey + '"',
+    'ClearErrors',
+  ].join('\n');
+  const withExtract = replaceOnce(withUninstallTiming, INSTALL_APPLICATION_FILES, afterExtract, 'installSection.nsh');
+  const endOfInstall = [
     '!insertmacro heluoWriteInstallTiming success none true',
     '!insertmacro heluoScheduleOldInstallCleanup',
     'ClearErrors',
+    START_APP_MACRO,
   ].join('\n');
-  return replaceOnce(withUninstallTiming, INSTALL_APPLICATION_FILES, afterExtract, 'installSection.nsh');
+  return replaceOnce(withExtract, START_APP_MACRO, endOfInstall, 'installSection.nsh');
 }
 
 function adaptAssistedInstaller(assisted) {
@@ -622,10 +682,12 @@ export function checkStockTemplates(stock) {
   replaceOnce(stock.section, HANDLE_PRIMARY_UNINSTALL, '', 'installSection.nsh');
   replaceOnce(stock.section, SECONDARY_SCOPE_UNINSTALL, '', 'installSection.nsh');
   replaceOnce(stock.section, '  ${ifNot} ${UAC_IsInnerInstance}\n    !insertmacro CHECK_APP_RUNNING\n  ${endif}', '', 'installSection.nsh');
+  replaceOnce(stock.section, START_APP_MACRO, '', 'installSection.nsh');
   replaceOnce(stock.assisted, DIRECTORY_CALLBACK, '', 'assistedInstaller.nsh');
   replaceOnce(stock.helpers, '!include "extractAppPackage.nsh"', '', 'include/installer.nsh');
   replaceOnce(stock.helpers, '!insertmacro extractEmbeddedAppPackage', '', 'include/installer.nsh');
   replaceOnce(stock.helpers, SELF_COPY_LINE, '', 'include/installer.nsh');
+  replaceOnce(stock.helpers, UNINSTALLER_WRITE_LINE, '', 'include/installer.nsh');
   replaceOnce(stock.extract, '!macro extractUsing7za FILE', '', 'include/extractAppPackage.nsh');
   replaceOnce(stock.extract, '!insertmacro extractUsing7za "$PLUGINSDIR\\app-$packageArch.7z"', '', 'include/extractAppPackage.nsh');
   replaceOnce(stock.installer, ALLOW_ONLY_ONE_INCLUDE, '', 'installer.nsi');

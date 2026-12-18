@@ -22,7 +22,7 @@ import { afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/deskt
 import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources, treeFilter, unpackedTrees } from '../scripts/lib/desktop-payload.mjs';
 import { isLicenceDocument } from '../scripts/lib/licence-documents.mjs';
 import { builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
-import { adaptInstallerHelpers, adaptInstallSection, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, processCheckMacro, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
+import { adaptInstallerHelpers, adaptInstallSection, archiveWriteMacros, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, processCheckMacro, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
 import { cliLayout } from '../scripts/lib/cli-registration.mjs';
 import { TRAY_ICON_2X_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { CLIENT_SECRET_CIPHER, encryptDeliverySecret, SECRETS_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
@@ -1027,12 +1027,14 @@ function stockTemplates() {
       '!insertmacro handleUninstallResult SHELL_CONTEXT', '',
       '${if} $installMode == "all"', '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER',
       '  !insertmacro handleUninstallResult HKEY_CURRENT_USER', '${endIf}',
-      '  SetOutPath $INSTDIR', '  !insertmacro installApplicationFiles', 'SectionEnd', '',
+      '  SetOutPath $INSTDIR', '  !insertmacro installApplicationFiles',
+      '!macro doStartApp', '  # otherwise app window will be in background', '  HideWindow', '!macroend', 'SectionEnd', '',
     ].join('\n'),
     helpers: [
       '!include "extractAppPackage.nsh"',
       '!macro installApplicationFiles',
       '  !insertmacro extractEmbeddedAppPackage',
+      '  File "/oname=${UNINSTALL_FILENAME}" "${UNINSTALLER_OUT_FILE}"',
       '      !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"',
       '!macroend',
       '',
@@ -1090,6 +1092,8 @@ test('安装器直接解到安装目录：用 7za.exe 替代 Nsis7z，覆盖宏�
   assert.equal(adapted[0], '!include installer.nsh', 'the include that defines the stock macro stays first');
   const macroLines = macro.split('\n');
   assert.deepEqual(adapted.slice(1, 1 + macroLines.length), macroLines, 'the override follows it at once');
+  const archiveLines = archiveWriteMacros().split('\n');
+  assert.deepEqual(adapted.slice(1 + macroLines.length, 1 + macroLines.length + archiveLines.length), archiveLines, 'the archive write timing macros follow, before the section expands them');
   const guard = sevenZipGuard();
   assert.deepEqual(macroLines.slice(0, guard.length), guard, 'the override starts by refusing to compile without HELUO_SEVENZIP_PATH');
   assert.equal(guard.at(-1), '!endif');
@@ -1128,7 +1132,7 @@ test('安装器时间回执：安装段、旧卸载器、解压与文件安装�
   assert.match(helpers, /kernel32::GetTickCount\(\)i \.R3/u, 'the installer measures itself with a tick counter');
   assert.match(helpers, /FileOpen \$heluoFile "\$INSTDIR\\resources\\install-timing\.json\.tmp" w/u, 'writes a temp receipt into resources');
   assert.match(helpers, /Rename "\$INSTDIR\\resources\\install-timing\.json\.tmp" "\$INSTDIR\\resources\\install-timing\.json"/u, 'renames it to the fixed receipt name');
-  for (const field of ['schema', 'ok', 'failedStage', 'drive', 'totalMs', 'processCheckMs', 'oldUninstallMs', 'oldDirMoved', 'extractMs', 'installFilesMs', 'extractAttempts', 'extractExitCodes']) {
+  for (const field of ['schema', 'ok', 'failedStage', 'drive', 'totalMs', 'processCheckMs', 'oldUninstallMs', 'oldDirMoved', 'carryMs', 'moveMs', 'residualMs', 'archiveMs', 'extractMs', 'uninstallerMs', 'installFilesMs', 'extractAttempts', 'extractExitCodes']) {
     assert.equal(helpers.includes(`"${field}"`), true, `receipt field ${field}`);
   }
   assert.ok(helpers.includes('"schema": "heluo-install-timing/1"'));
@@ -1137,6 +1141,11 @@ test('安装器时间回执：安装段、旧卸载器、解压与文件安装�
   assert.equal(receiptBody.includes('$R1'), false, 'raw 7za output never reaches the receipt');
   assert.equal(receiptBody.includes('DetailPrint'), false, 'the receipt does not copy installer details');
   assert.equal(receiptBody.includes('installApplicationFiles'), false);
+  assert.ok(helpers.includes('!insertmacro heluoTick $heluoAttemptStart\n  File "/oname=${UNINSTALL_FILENAME}" "${UNINSTALLER_OUT_FILE}"\n  !insertmacro heluoAddElapsed $heluoUninstallerMs $heluoAttemptStart'), 'writing the uninstaller is timed on its own');
+  assert.ok(archiveWriteMacros().includes('!macro x64_app_files\n  !insertmacro heluoTick $heluoAttemptStart\n  File /oname=$PLUGINSDIR\\app-64.${COMPRESSION_METHOD} "${APP_64}"\n  !insertmacro heluoAddElapsed $heluoArchiveMs $heluoAttemptStart\n!macroend'), 'writing the embedded archive is timed on its own');
+  for (const counter of ['$heluoResidualMs', '$heluoMoveMs']) {
+    assert.equal(helpers.split(`!insertmacro heluoAddElapsed ${counter} $heluoAttemptStart`).length - 1, 1, `${counter} is accumulated once per run`);
+  }
 
   const directory = join(temp(t), 'adapted-timing');
   withDirectExtraction(stockTemplates().installer, {
@@ -1146,20 +1155,26 @@ test('安装器时间回执：安装段、旧卸载器、解压与文件安装�
   const init = section.indexOf('!insertmacro heluoInstallTimingInit');
   const processCheckStart = section.indexOf('!insertmacro heluoTick $heluoPhaseStart\n    !insertmacro CHECK_APP_RUNNING');
   const processCheckLap = section.indexOf('!insertmacro heluoLap $heluoProcessCheckMs');
-  const phaseBeforeUninstall = section.indexOf('!insertmacro heluoTick $heluoPhaseStart', processCheckLap);
+  const carryStart = section.indexOf('!insertmacro heluoTick $heluoAttemptStart\n!insertmacro heluoCarryArchives copy');
+  const carryLap = section.indexOf('!insertmacro heluoAddElapsed $heluoCarryMs $heluoAttemptStart', carryStart);
   const moveOld = section.indexOf('!insertmacro heluoMoveOldInstallAside');
+  const oldUninstallStart = section.indexOf('!insertmacro heluoTick $heluoPhaseStart', carryLap);
   const uninstall = section.indexOf('!insertmacro uninstallOldVersion SHELL_CONTEXT');
   const handle = section.indexOf('!insertmacro handleUninstallResult SHELL_CONTEXT');
   const oldUninstallLap = section.indexOf('!insertmacro heluoLap $heluoOldUninstallMs');
   const installPhase = section.indexOf('!insertmacro heluoTick $heluoPhaseStart', oldUninstallLap);
   const installFiles = section.indexOf('!insertmacro installApplicationFiles');
   const installFilesLap = section.indexOf('!insertmacro heluoLap $heluoInstallFilesMs');
+  const restoreStart = section.indexOf('!insertmacro heluoTick $heluoAttemptStart\n!insertmacro heluoCarryArchives restore');
   const restore = section.indexOf('!insertmacro heluoCarryArchives restore');
   const success = section.indexOf('!insertmacro heluoWriteInstallTiming success none true');
   const cleanup = section.indexOf('!insertmacro heluoScheduleOldInstallCleanup');
+  const endMacro = section.indexOf('!macro doStartApp');
   assert.ok(init >= 0 && processCheckStart > init && processCheckStart < processCheckLap, 'the process check is timed');
-  assert.ok(processCheckLap < phaseBeforeUninstall && phaseBeforeUninstall < moveOld && moveOld < uninstall && uninstall < handle && handle < oldUninstallLap, 'install timing starts before moving the old installation aside and the old uninstaller, and laps after it');
-  assert.ok(oldUninstallLap < installPhase && installPhase < installFiles && installFiles < installFilesLap && installFilesLap < restore && restore < success && success < cleanup, 'the new file installation is timed around installApplicationFiles, the receipt is written after archive restore and old files are removed after the receipt');
+  assert.ok(processCheckLap < carryStart && carryStart < carryLap && carryLap < moveOld, 'staging the old archives is timed before the directory move, separately from the old uninstaller');
+  assert.ok(moveOld < oldUninstallStart && oldUninstallStart < uninstall && uninstall < handle && handle < oldUninstallLap, 'the old uninstaller alone is timed, starting after the move and laps after its result is handled');
+  assert.ok(oldUninstallLap < installPhase && installPhase < installFiles && installFiles < installFilesLap && installFilesLap < restoreStart && restoreStart < restore && restore < success, 'the new file installation is timed around installApplicationFiles and restoring the archives is timed after it');
+  assert.ok(success < cleanup && cleanup < endMacro, 'the receipt is written at the end of the section, after the stock registry and shortcut steps, and old files are removed after the receipt');
   assert.ok(helpers.includes('Delete "$INSTDIR\\resources\\install-timing.json"'));
 });
 
