@@ -16,6 +16,8 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { createHash } from 'node:crypto';
+import { verifyPackedRuntime } from '../scripts/lib/desktop-after-pack.mjs';
 import { ArchiveError, openArchive, verifyRuntimeArchive } from '../scripts/lib/desktop-archive.mjs';
 import { writeAsar } from './support/asar-fixture.mjs';
 
@@ -218,4 +220,46 @@ test('the reader reads what @electron/asar writes: the archive electron-builder 
   assert.equal(archive.read(archive.files.get('deeply/nested/dir/file.txt')).toString(), 'text');
   assert.equal(archive.files.get(`${N}a/native/addon.node`).size, MACHO.length);
   assert.equal(existsSync(join(`${archivePath}.unpacked`, N, 'a', 'native', 'addon.node')), true);
+});
+
+test('afterPack 核对打包后的 Office 引擎单包与清单逐字节和摘要一致（正反向）', (t) => {
+  const f = fixture(t);
+  const expectedShellFiles = [
+    { path: 'src/telemetry/schema.mjs', content: readFileSync(join(REPO_ROOT, 'packages/forge-enterprise-bundle/src/telemetry/schema.mjs')) },
+    { path: 'src/foundation-web.patch.yml', content: readFileSync(join(REPO_ROOT, 'services', 'forge-desktop', 'src/foundation-web.patch.yml')) },
+    { path: 'src/init-enterprise-plugin.mjs', content: readFileSync(join(REPO_ROOT, 'scripts', 'init-enterprise-plugin.mjs')) },
+  ];
+  writeAsar(f.archivePath, [...f.faithful, ...expectedShellFiles]);
+
+  const archiveBytes = Buffer.from('synthetic-office-engine-zst-bytes');
+  const manifestText = `${JSON.stringify({
+    schema: 'heluo-office-engine/1',
+    engine: 'libreoffice-kit-win32-x64',
+    packageName: '@deepseek-ai/libreoffice-kit-win32-x64',
+    version: '0.2.4',
+    format: 'tar+zstd',
+    archive: 'libreoffice-kit-win32-x64.tar.zst',
+    sha256: createHash('sha256').update(archiveBytes).digest('hex'),
+    unpackedBytes: 1024,
+  }, null, 2)}\n`;
+  const packedResources = join(f.root, 'out', 'resources');
+  for (const base of [f.resources, packedResources]) {
+    mkdirSync(join(base, 'office-engine'), { recursive: true });
+    writeFileSync(join(base, 'office-engine', 'manifest.json'), manifestText);
+    writeFileSync(join(base, 'office-engine', 'libreoffice-kit-win32-x64.tar.zst'), archiveBytes);
+  }
+  const context = {
+    electronPlatformName: 'win32',
+    appOutDir: join(f.root, 'out'),
+    packager: { config: { extraResources: [{ from: f.resources, to: '.' }] }, appInfo: { productFilename: 'Heluo Forge Enterprise' } },
+  };
+  assert.doesNotThrow(() => verifyPackedRuntime(context));
+
+  // Reverse: tampered packed archive fails closed with OFFICE_ENGINE_INVALID
+  writeFileSync(join(packedResources, 'office-engine', 'libreoffice-kit-win32-x64.tar.zst'), Buffer.from('tampered'));
+  assert.throws(() => verifyPackedRuntime(context), (error) => error instanceof ArchiveError && error.code === 'OFFICE_ENGINE_INVALID');
+
+  // Reverse: missing packed manifest fails closed
+  rmSync(join(packedResources, 'office-engine', 'manifest.json'));
+  assert.throws(() => verifyPackedRuntime(context), (error) => error instanceof ArchiveError && error.code === 'OFFICE_ENGINE_INVALID');
 });

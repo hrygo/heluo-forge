@@ -211,8 +211,13 @@ export function entryProblems(main, cli, layout) {
   // A runtime loaded from the archive hands the operating system physical paths. That layer is
   // installed before any of dsh is linked: a builtin's named exports are bound when their
   // importer is linked, so a later install would leave dsh with the original functions.
-  if (!/install = installPhysicalPaths, load = loadEntry/u.test(cli)) problems.push('the entry must install the physical path layer');
-  if (!/if \(archiveRoot !== null\) install\(\{ archiveRoot \}\);\n\s*const entry = await load\(dshEntry\);/u.test(cli)) problems.push('the physical path layer must be installed before dsh is loaded');
+  if (!/install = installPhysicalPaths/u.test(cli)) problems.push('the entry must install the physical path layer');
+  if (!/installOfficeEngine = installLazyOfficeEngine/u.test(cli)) problems.push('the entry must install the lazy Office engine hook');
+  const installAt = cli.indexOf('if (archiveRoot !== null) install({ archiveRoot });');
+  const officeAt = cli.indexOf('installOfficeEngine({ resourcesPath: resolvedResources });');
+  const loadAt = cli.indexOf('const entry = await load(dshEntry);');
+  if (installAt === -1 || loadAt === -1 || installAt > loadAt) problems.push('the physical path layer must be installed before dsh is loaded');
+  if (officeAt === -1 || loadAt === -1 || officeAt > loadAt) problems.push('the lazy Office engine hook must be installed before dsh is loaded');
   return problems;
 }
 
@@ -244,7 +249,7 @@ test('入口契约反向：绕过壳的入口、内联路径、入口内引用 e
     [main.replace('spawn(process.execPath, [EMBEDDED_ENTRY, ', 'spawn(process.execPath, [DSH_ENTRY, '), cli, layout, /must be started through EMBEDDED_ENTRY|\[DSH_ENTRY,/],
     [main.replace('entry: EMBEDDED_ENTRY, env', 'entry: DSH_ENTRY, env'), cli, layout, /must start EMBEDDED_ENTRY/],
     [main.replace(', PRIMARY_RUNTIME_PNPM_PARTS', ''), cli, layout, /must read the resource paths from layout\.mjs/],
-    [main, cli.replace("import { join } from 'node:path';", "import { join } from 'node:path';\nimport { app } from 'electron';"), layout, /must not import electron/],
+    [main, `import { app } from 'electron';\n${cli}`, layout, /must not import electron/],
     [main, cli.replace('{ APP_ARCHIVE_PARTS, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, primaryRuntimeNodeParts }', '{ APP_ARCHIVE_PARTS, DSH_ENTRY_PARTS, primaryRuntimeNodeParts }'), layout, /must read both entries from layout\.mjs/],
     [main, cli.replace('join(resources, ...PRIMARY_RUNTIME_PNPM_PARTS)', "join(resources, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs')"), layout, /not be inlined/],
     [main, cli, layout.replace('export const PRIMARY_RUNTIME_PNPM_PARTS', 'export const PACKAGE_MANAGER_PARTS'), /must export PRIMARY_RUNTIME_PNPM_PARTS/],
@@ -254,12 +259,19 @@ test('入口契约反向：绕过壳的入口、内联路径、入口内引用 e
     [main.replace('{ APP_ARCHIVE_PARTS, ASSETS_DIR,', '{ ASSETS_DIR,'), cli, layout, /must read the resource paths from layout\.mjs/],
     [main, cli, layout.replace('export const APP_ARCHIVE_PARTS', 'export const ARCHIVE_PARTS'), /must export APP_ARCHIVE_PARTS/],
     [main.replace('join(process.resourcesPath, ...APP_ARCHIVE_PARTS, ...DSH_ENTRY_PARTS)', "join(process.resourcesPath, 'app.asar', ...DSH_ENTRY_PARTS)"), cli, layout, /not be inlined/],
-    [main, cli.replace('install = installPhysicalPaths, load = loadEntry', 'load = loadEntry'), layout, /must install the physical path layer/],
+    [main, cli.replace('install = installPhysicalPaths,', ''), layout, /must install the physical path layer/],
+    [main, cli.replace('installOfficeEngine = installLazyOfficeEngine,', ''), layout, /must install the lazy Office engine hook/],
     [
       main,
-      cli.replace('if (archiveRoot !== null) install({ archiveRoot });\n  const entry = await load(dshEntry);', 'const entry = await load(dshEntry);\n  if (archiveRoot !== null) install({ archiveRoot });'),
+      cli.replace('if (archiveRoot !== null) install({ archiveRoot });', '').replace('const entry = await load(dshEntry);', 'const entry = await load(dshEntry);\n  if (archiveRoot !== null) install({ archiveRoot });'),
       layout,
-      /before dsh is loaded/,
+      /physical path layer must be installed before dsh is loaded/,
+    ],
+    [
+      main,
+      cli.replace('installOfficeEngine({ resourcesPath: resolvedResources });', '').replace('const entry = await load(dshEntry);', 'const entry = await load(dshEntry);\n  installOfficeEngine({ resourcesPath: resolvedResources });'),
+      layout,
+      /lazy Office engine hook must be installed before dsh is loaded/,
     ],
   ];
   for (const [variantMain, variantCli, variantLayout, pattern] of variants) {

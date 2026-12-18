@@ -79,6 +79,14 @@ export const STATUS_PAGE_PARTS = ['brand', 'status.html'];
 export const UPDATE_PAGE_PARTS = ['brand', 'update.html'];
 
 /**
+ * Where the Windows single-archive Office engine travels, resources-relative:
+ * `office-engine/manifest.json` and the compressed archive it names. Extracted
+ * on first Office use into `%LOCALAPPDATA%\heluo-forge\office-engine\`.
+ */
+export const OFFICE_ENGINE_DIR = 'office-engine';
+export const OFFICE_ENGINE_MANIFEST_PARTS = [OFFICE_ENGINE_DIR, 'manifest.json'];
+
+/**
  * Where the source of the Office engine is published, resources-relative: the
  * staging leaves the engine's sources out of the package, and this file names
  * the package that carries them. Nothing in the app reads it; it is for whoever
