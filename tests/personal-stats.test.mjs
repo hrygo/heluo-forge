@@ -14,12 +14,12 @@ import { summaryPath, summaryRoute } from '../packages/forge-enterprise-bundle/s
 function emptyResult() {
   const row = {
     doc_count: 0,
-    conversation: { active: { days: { buckets: [] } }, sessions: { value: 0 }, messages: { value: 0 } },
-    turns: { doc_count: 0, completed: { doc_count: 0, duration: { value: null } }, cancelled: { doc_count: 0 } },
+    conversation: { sessions: { value: 0 }, messages: { value: 0 } },
+    turns: { doc_count: 0, completed: { doc_count: 0, duration: { value: null }, total: { value: 0 } }, cancelled: { doc_count: 0 } },
     models: { doc_count: 0, names: { buckets: Object.fromEntries([...modelIds, 'other'].map(key => [key, {
       doc_count: 0, failed: { doc_count: 0 }, successful: { doc_count: 0, response: { value: null } },
     }])) } },
-    tools: { calls: { value: 0 } }, skills: { calls: { value: 0 } }, experts: { calls: { value: 0 } },
+    tools: { calls: { value: 0 } }, skills: { calls: { value: 0 }, kinds: { value: 0 } }, experts: { calls: { value: 0 } },
   };
   return {
     timed_out: false, _shards: { successful: 1, failed: 0 },
@@ -81,7 +81,31 @@ test('one owner-bound query, no event hits, no metadata in the projection', asyn
   assert.deepEqual(f.calls[0].body.query.bool.filter[0], { term: { user_id: f.owner } });
   assert.doesNotMatch(JSON.stringify(res.body), /work_no|user_id|login-a|example-a/);
   assert.equal(res.body.today.empty, true);
+  assert.deepEqual(res.body.today.overview, { sessions: 0, messages: 0, processingMs: 0, skillKinds: 0 });
   assert.equal(res.body.last7Days.tasks.durationMs, null);
+});
+
+test('overview sums completed main turns and counts skill kinds separately from triggers', async () => {
+  const f = setup();
+  const result = emptyResult();
+  const row = result.aggregations.periods.buckets.today;
+  row.doc_count = 8;
+  row.turns.doc_count = 3;
+  row.turns.completed = { doc_count: 2, total: { value: 92000 }, duration: { value: 46000 } };
+  row.skills = { calls: { value: 9 }, kinds: { value: 2 } };
+  f.read = () => result;
+  const { body } = await f.send();
+  const { turns, skills } = f.calls[0].body.aggs.periods.aggs;
+  assert.ok(turns.filter.bool.filter.some(item => item.term?.['data.task_type'] === 'turn'));
+  assert.ok(turns.aggs.completed.filter.bool.filter.some(item => item.term?.['data.outcome'] === 'completed'));
+  assert.equal(turns.aggs.completed.aggs.total.sum.field, 'data.duration_ms');
+  assert.equal(skills.aggs.kinds.cardinality.field, 'data.feature_id');
+  assert.equal(body.today.overview.processingMs, 92000);
+  assert.equal(body.today.tasks.durationMs, 46000);
+  assert.equal(body.today.overview.skillKinds, 2);
+  assert.equal(body.today.usage.skills, 9);
+  row.skills.kinds.value = -1;
+  assert.equal((await f.send()).statusCode, 503);
 });
 
 test('only the current owner can request the fixed summary', async () => {

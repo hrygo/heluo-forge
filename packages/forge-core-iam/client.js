@@ -5552,11 +5552,10 @@ window.__ModuleLoader__.load({
     function statsGlyph(name) {
       const paths = {
         tokens: 'M2 6l8-4 8 4-8 4z M2 10l8 4 8-4 M2 14l8 4 8-4',
-        calendar: 'M5 4h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M7 2v4m6-4v4M3 8h14M7 12l2 2 4-4',
         chat: 'M10 3c-4.3 0-7.5 2.8-7.5 6.6 0 1.6.6 3 1.7 4.2L3.5 17l3.9-1.2c.8.3 1.7.4 2.6.4 4.3 0 7.5-2.8 7.5-6.6S14.3 3 10 3z M7 9.5h6m-3-3v6',
         send: 'M2 8.5 18 2l-6.5 16-2.3-7.2z M9.2 10.8 18 2',
-        check: 'M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0z M6.5 10l2.4 2.4 4.6-4.8',
-        tool: 'M11 3a4.8 4.8 0 0 0-2.8 6L3 14.2a2 2 0 0 0 2.8 2.8L11 11.8A4.8 4.8 0 0 0 17 6l-3 3-3-3 3-3z',
+        clock: 'M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0z M10 5.5V10l3 2',
+        skills: 'M3 3h5v5H3z M12 3h5v5h-5z M3 12h5v5H3z M12 12h5v5h-5z',
       };
       return h('svg', { width: 16, height: 16, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor',
         strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: paths[name] }));
@@ -5638,14 +5637,21 @@ window.__ModuleLoader__.load({
             h('dd', null, typeof value === 'number' ? statsNumber(value) : value)))));
     }
 
-    function statsOverview({ overview, tasks: { completed }, usage, empty }, length) {
-      if (empty) return h('section', null, h('h3', null, '使用概览'), h('p', { role: 'status' }, '这段时间还没有收到使用记录。'));
-      const { activeDays, sessions, messages } = overview;
-      const today = length === 1;
+    function statsProcessingTime(ms) {
+      if (ms > 0 && ms < 1000) return '不足 1 秒';
+      const seconds = Math.floor(ms / 1000);
+      const minutes = Math.floor(seconds / 60);
+      if (minutes >= 60) return Math.floor(minutes / 60) + ' 小时' + (minutes % 60 ? ' ' + minutes % 60 + ' 分' : '');
+      if (minutes) return minutes + ' 分' + (seconds % 60 ? ' ' + seconds % 60 + ' 秒' : '');
+      return seconds + ' 秒';
+    }
+
+    function statsOverview({ overview, empty }) {
+      const { sessions, messages, processingMs, skillKinds } = overview;
       return statsMetrics('使用概览', [
-        today ? ['工具调用', usage.tools, 'tool'] : ['活跃天数', activeDays + ' 天', 'calendar'],
-        ['新建会话', sessions, 'chat'], ['发送消息', messages, 'send'], ['完成轮次', completed, 'check'],
-      ]);
+        ['新建会话', sessions, 'chat'], ['发送消息', messages, 'send'],
+        ['处理总时长', statsProcessingTime(processingMs), 'clock'], ['技能数', skillKinds, 'skills'],
+      ], empty ? '暂无使用记录' : null);
     }
 
     function statsModels(models) {
@@ -5701,7 +5707,7 @@ window.__ModuleLoader__.load({
           ready && statsTokenUsage(activity, length),
           notice && (!ready || data) && h('p', { role: 'status' }, notice),
           ready && h('div', { className: 'fiam-stat-card fiam-stat-columns fiam-stat-glance' },
-            data ? statsOverview(data[period], length) : h('section', null, h('h3', null, '使用概览'),
+            data ? statsOverview(data[period]) : h('section', null, h('h3', null, '使用概览'),
               h('p', { role: 'status', className: 'fiam-stat-loading' }, pending ? '正在获取统计数据…' : notice)),
             statsHeatmap(activity, Tooltip, pending)),
           data && !data[period].empty && statsReport(data[period])));

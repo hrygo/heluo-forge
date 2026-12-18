@@ -11,9 +11,10 @@ const avg = field => ({ avg: { field: 'data.' + field } });
 const filter = (...conditions) => ({ filter: { bool: { filter: conditions } } });
 const type = name => term('event_type', name);
 const outcome = name => term('data.outcome', name);
-const use = (feature, ...actions) => ({
-  ...filter(type('usage'), term('data.feature_type', feature), { terms: { 'data.action': actions } }),
-  aggs: { calls: sum('count') },
+const use = (feature, actions, metrics) => ({
+  ...filter(type('usage'), term('data.feature_type', feature), { terms: { 'data.action': actions } },
+    { range: { 'data.count': { gt: 0 } } }),
+  aggs: { calls: sum('count'), ...metrics },
 });
 
 export function summaryRequest(owner, now) {
@@ -33,22 +34,18 @@ export function summaryRequest(owner, now) {
   const aggs = {
     conversation: {
       ...filter(type('conversation')),
-      aggs: {
-        sessions: sum('session_created_count'), messages: sum('user_message_count'),
-        active: {
-          ...filter({ range: { 'data.user_message_count': { gt: 0 } } }),
-          aggs: { days: { date_histogram: { field: 'timestamp', calendar_interval: 'day', time_zone: 'Asia/Shanghai', min_doc_count: 1 } } },
-        },
-      },
+      aggs: { sessions: sum('session_created_count'), messages: sum('user_message_count') },
     },
     turns: {
       ...filter(type('task'), term('data.task_type', 'turn')),
       aggs: {
-        completed: { ...filter(outcome('completed')), aggs: { duration: avg('duration_ms') } },
+        completed: { ...filter(outcome('completed')), aggs: { duration: avg('duration_ms'), total: sum('duration_ms') } },
         cancelled: filter(outcome('cancelled')),
       },
     },
-    tools: use('tool', 'call'), skills: use('skill', 'explicit', 'auto'), experts: use('business', 'delegate'),
+    tools: use('tool', ['call']), experts: use('business', ['delegate']),
+    // Skill IDs are installation-specific. Return only their estimated distinct count.
+    skills: use('skill', ['explicit', 'auto'], { kinds: { cardinality: { field: 'data.feature_id' } } }),
     models: {
       ...filter(type('model')),
       aggs: {
@@ -100,11 +97,13 @@ function project(row) {
       failed: count(bucket.failed.doc_count), firstResponseMs: duration(bucket.successful.response.value),
     };
   }).filter(item => item.calls).sort((a, b) => b.calls - a.calls);
-  const days = conversation.active.days.buckets;
-  if (!Array.isArray(days) || list.reduce((n, item) => n + item.calls, 0) !== models.doc_count) throw new Error('STATS_INVALID');
+  if (list.reduce((n, item) => n + item.calls, 0) !== models.doc_count) throw new Error('STATS_INVALID');
   return {
     empty: count(row.doc_count) === 0,
-    overview: { activeDays: days.length, sessions: count(conversation.sessions.value), messages: count(conversation.messages.value) },
+    overview: {
+      sessions: count(conversation.sessions.value), messages: count(conversation.messages.value),
+      processingMs: count(turns.completed.total.value), skillKinds: count(row.skills.kinds.value),
+    },
     tasks: {
       turns: count(turns.doc_count), completed: count(turns.completed.doc_count),
       cancelled: count(turns.cancelled.doc_count), durationMs: duration(turns.completed.duration.value),

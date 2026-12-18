@@ -40,8 +40,10 @@ async function prepare(request, issuer, password) {
       add('model', { model_id: i < 11 ? 'deepseek-v4-pro' : 'deepseek-v4-flash', purpose: 'inference',
         outcome: i === 2 && day % 2 ? 'failed' : 'success', retry_count: 0, first_response_ms: i < 11 ? 1800 : 900 });
     }
+    add('task', { task_type: 'subagent', duration_ms: 90000, outcome: 'completed' });
     for (const [feature_type, feature_id, action, count] of [
-      ['skill', 'private:0000000000000000', 'auto', 11], ['tool', 'read', 'call', 38],
+      ['skill', 'private:0000000000000000', 'auto', 6], ['skill', 'private:0000000000000000', 'explicit', 1],
+      ['skill', 'private:' + String(1 + day % 5).padStart(16, '0'), 'auto', 4], ['tool', 'read', 'call', 38],
       ['business', 'forge_experts.delegate', 'delegate', 2],
     ]) add('usage', { feature_type, feature_id, action, count });
   }
@@ -58,7 +60,8 @@ async function prepare(request, issuer, password) {
   await request('/_security/user/stats-reader', { password, roles: ['preview'] });
   const data = await querySummary((path, body) => request(path, body, 'stats-reader:' + password, 'POST'), owner, undefined, now);
   assert.deepEqual([data.today, data.last7Days, data.last30Days].map(p => p.overview.messages), [18, 126, 540]);
-  assert.equal(data.last7Days.overview.activeDays, 7);
+  assert.deepEqual([data.today, data.last7Days, data.last30Days].map(p => p.overview.skillKinds), [2, 6, 6]);
+  assert.deepEqual([data.today, data.last7Days, data.last30Days].map(p => p.overview.processingMs), [288000, 2016000, 8640000]);
   assert.equal(data.last7Days.tasks.completed, 112);
   assert.equal(data.last7Days.models[0].calls, 77);
   assert.deepEqual(data.today.usage, { tools: 38, skills: 11, experts: 2 });

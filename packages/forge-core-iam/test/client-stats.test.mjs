@@ -4,13 +4,15 @@ import { mountPanel } from './support/client-panel.mjs';
 
 const immediate = () => new Promise(setImmediate);
 const fixture = {
-  empty: false, overview: { activeDays: 3, messages: 12, sessions: 2 },
+  empty: false, overview: { messages: 12, sessions: 2, processingMs: 32900, skillKinds: 2 },
   tasks: { completed: 7, turns: 8, cancelled: 1, durationMs: 4700 },
   usage: { tools: 17, skills: 3, experts: 1 }, models: [],
 };
 const summary = {
-  updatedAt: '2026-12-16T16:01:00Z', last7Days: fixture, today: { ...fixture, tasks: { ...fixture.tasks, completed: 1 } },
-  last30Days: { ...fixture, empty: true },
+  updatedAt: '2026-12-16T16:01:00Z', last7Days: fixture,
+  today: { ...fixture, overview: { sessions: 1, messages: 3, processingMs: 750, skillKinds: 1 },
+    tasks: { ...fixture.tasks, completed: 1, durationMs: 750 } },
+  last30Days: { ...fixture, empty: true, overview: { sessions: 0, messages: 0, processingMs: 0, skillKinds: 0 } },
 };
 
 function find(node, type, className) {
@@ -118,7 +120,7 @@ test('unmount cancels refresh and a late response cannot update the panel', asyn
   assert.equal(p.updates(), 0);
 });
 
-test('usage statistics shows local token counts without gateway estimates', async t => {
+test('usage statistics keeps four overview metrics for every period and omits gateway estimates', async t => {
   const p = await mount(t);
   for (const period of ['last7Days', 'today', 'last30Days']) {
     p.period(period);
@@ -126,6 +128,12 @@ test('usage statistics shows local token counts without gateway estimates', asyn
     assert.match(p.text(), period === 'today'
       ? /本机 Token 用量1,300输入1,000其中缓存命中200输出300/
       : /本机 Token 用量2,600输入2,000其中缓存命中400输出600/);
+    const overview = p.text().split('使用概览').at(-1).split('Token 活动')[0];
+    assert.match(overview, /新建会话.*发送消息.*处理总时长.*技能数/);
+    assert.doesNotMatch(overview, /完成轮次|工具调用|技能触发|NaN/);
+    if (period === 'today') assert.match(overview, /处理总时长不足 1 秒技能数1/);
+    if (period === 'last7Days') assert.match(overview, /处理总时长32 秒技能数2/);
+    if (period === 'last30Days') assert.match(overview, /处理总时长0 秒技能数0/);
     assert.match(p.text(), /使用概览.*Token 活动本机 · 近三个月/);
     assert.doesNotMatch(p.text(), /Token 消耗|预算|输入占比|示例|¥/);
   }

@@ -101,13 +101,21 @@ async function start() {
   assert.ok(layout.aligned, 'overview should align with the calendar and list four right-aligned values');
   assert.ok(layout.sameSize, 'overview and tools should use the same number size');
   assert.ok(layout.timestamp && !layout.summary, 'timestamp beside title, metrics without summary');
+  const checkOverview = async (values) => {
+    await until("document.querySelector('.fiam-stat-glance dd')?.textContent === " + JSON.stringify(values[0]));
+    assert.deepEqual(await run("[...document.querySelectorAll('.fiam-stat-glance dt')].map(el => el.textContent)"),
+      ['新建会话', '发送消息', '处理总时长', '技能数']);
+    assert.deepEqual(await run("[...document.querySelectorAll('.fiam-stat-glance dd')].map(el => el.textContent)"), values);
+    assert.equal(await run("document.querySelector('.fiam-stat-glance section:first-child [title]') === null"), true);
+  };
+  await checkOverview(['21', '126', '33 分 36 秒', '6']);
   for (const mode of ['light', 'dark']) {
     nativeTheme.themeSource = mode;
     await until("matchMedia('(prefers-color-scheme: " + mode + ")').matches");
     await capture(mode);
   }
   await click('#fiam-period-today');
-  await until("document.querySelector('.fiam-stat-glance .fiam-stat-metrics > div:last-child dd')?.textContent === '16'");
+  await checkOverview(['3', '18', '4 分 48 秒', '2']);
   assert.ok(await run(`(() => {
     const current = document.querySelector('.fiam-stat-day[aria-current]');
     const style = getComputedStyle(current);
@@ -120,7 +128,7 @@ async function start() {
   await click('.fiam-stat-day[aria-current]');
   await until("!document.querySelector('[role=tooltip]')");
   await click('#fiam-period-last30Days');
-  await until("document.querySelector('.fiam-stat-glance .fiam-stat-metrics > div:last-child dd')?.textContent === '480'");
+  await checkOverview(['90', '540', '2 小时 24 分', '6']);
   await run("document.querySelector('.fiam-stat-details').scrollIntoView({ block: 'end' })");
   await capture('report');
   assert.equal(queries, 1);
