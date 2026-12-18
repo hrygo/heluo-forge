@@ -80,7 +80,9 @@ test('a cold launch queues its action and delivers it only after the workspace p
 });
 
 test('a warm action reaches the owner through second-instance, reveals the window and keeps one process', async (t) => {
+  const accepted = [];
   const fx = world(t, {
+    telemetry: { desktopAction: (...args) => accepted.push(args), record() {}, verified() {} },
     contextActionRetryDelayMs: 1,
     executeJavaScript: (expression) => (expression.includes('__heluoDesktopAction') ? true : undefined),
   });
@@ -90,6 +92,7 @@ test('a warm action reaches the owner through second-instance, reveals the windo
   assert.equal(window.visible, false);
   fx.handlers['second-instance'][0]({}, ['/apps/electron', CONTEXT_ACTION_FLAG, 'folder', '/tmp/work/project']);
   await until(() => toldOf(fx, 'context-action.delivered').length > 0, 'the second-instance action');
+  assert.deepEqual(accepted, [[]]);
   assert.equal(window.visible, true);
   assert.equal(fx.processes.length, 1);
   assert.match(toldOf(fx, 'context-action.received').join('\n'), /"action":"folder","count":1/u);

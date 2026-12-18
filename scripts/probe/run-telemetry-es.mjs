@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readDshVersion } from '../lib/dsh-version.mjs';
-import { mappings, validEvent } from '../../packages/forge-enterprise-bundle/src/telemetry/schema.mjs';
+import { catalogSkill, mappings, validEvent } from '../../packages/forge-enterprise-bundle/src/telemetry/schema.mjs';
 import { createSender } from '../../packages/forge-enterprise-bundle/src/telemetry/transport.mjs';
 
 const template = { index_patterns: ['heluo-telemetry-*'], settings: { number_of_shards: 1 }, mappings };
@@ -43,7 +43,9 @@ try {
   await request('/_security/user/svc-ci', { password: writer, roles: ['metrics'] });
   template.settings.number_of_replicas = 0;
   const oldIndex = '/heluo-telemetry-2026.01';
-  const { user_name, department, parent_department, work_no, ...original } = mappings.properties;
+  const { user_name, department, parent_department, work_no, data, ...original } = mappings.properties;
+  const { hourly_active_session_count, skill_name, ...legacyData } = data.properties;
+  original.data = { ...data, properties: legacyData };
   await request(oldIndex, { settings: template.settings, mappings: { ...mappings, properties: original } });
   await request('/_template/heluo-telemetry', template);
   const index = '/heluo-telemetry-2026.02';
@@ -68,18 +70,28 @@ try {
   assert.deepEqual((await resend([previous], signal)).accepted, [previous.event_id]);
   assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED']);
   assert.deepEqual((await request(oldIndex + '/_doc/' + previous.event_id))._source, previous);
-  await request(oldIndex + '/_mapping', { properties: { user_name, department, parent_department, work_no } });
-  const upgraded = { ...previous, event_id: randomUUID() };
+  await request(oldIndex + '/_mapping', { properties: {
+    user_name, department, parent_department, work_no,
+    data: { properties: { hourly_active_session_count, skill_name } },
+  } });
+  const upgraded = { ...previous, event_id: randomUUID(), data: { hourly_active_session_count: 1 } };
   assert.deepEqual((await resend([upgraded], signal)).accepted, [upgraded.event_id]);
   assert.deepEqual((await request(oldIndex + '/_doc/' + upgraded.event_id))._source,
     { ...upgraded, user_name: profile.name, department: profile.department, parent_department: '合成中心', work_no: profile.workNo });
+  const skill = catalogSkill('nacos', 'example-review');
+  const activation = { ...previous, event_id: randomUUID(), event_type: 'usage', data: {
+    feature_type: 'skill', feature_id: skill.skill_id, skill_name: skill.skill_name, action: 'explicit', count: 1,
+  } };
+  assert.deepEqual((await resend([activation], signal)).accepted, [activation.event_id]);
+  assert.deepEqual((await request(oldIndex + '/_doc/' + activation.event_id))._source.data, activation.data);
   for (const [zone, address] of [['dev', dev], ['office', office]]) {
     const events = Object.entries({
       app: { action: 'launch', outcome: 'success', duration_ms: 301 },
       task: { task_type: 'turn', duration_ms: 200, outcome: 'completed' },
       conversation: { user_message_count: 2, assistant_reply_count: 1 },
       model: { model_id: 'deepseek-chat', purpose: 'inference', retry_count: 1, outcome: 'success' },
-      inventory: { snapshot_id: randomUUID(), asset_type: 'skill', asset_count: 0 },
+      inventory: { snapshot_id: randomUUID(), asset_type: 'skill', asset_id: skill.skill_id,
+        skill_name: skill.skill_name, enabled: true, source: 'nacos', scope: 'global' },
       usage: { feature_type: 'tool', feature_id: 'skill', action: 'call', count: 2 },
     }).map(([event_type, data]) => ({
       schema_version: 1, event_id: randomUUID(), network_zone: zone, install_id: install, platform: 'linux-arm64',

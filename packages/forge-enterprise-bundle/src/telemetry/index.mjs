@@ -45,19 +45,23 @@ export function mountTelemetry(ctx, base, ipc = process) {
 
   const lifetime = new AbortController();
   const { signal } = lifetime;
-  let assets, reader, sender, busy = false;
+  let assets, reader, sender, bundled = [], busy = false;
   const currentUser = () => signal.aborted ? null : employee(ctx.iam);
   // Register plugin hooks independently of the desktop's optional queue.
-  const collector = collect(ctx, { currentUser, refresh: () => assets?.invalidate() });
+  const collector = collect(ctx, {
+    currentUser, refresh: () => assets?.invalidate(),
+    resolveSkill: (owner, name) => assets?.resolveSkill(owner, name),
+  });
   function post(message) {
     if (signal.aborted || !ipc.connected) return;
     try { ipc.send({ ...message, channel }, error => { if (error) warn('IPC'); }); }
     catch { warn('IPC'); }
   }
-  function submit(rows, digest) {
+  function submit(rows, digest, urgent) {
     const owner = currentUser();
     if (!owner || !rows.every(row => row.user_id === owner && validData(row.event_type, row.data))) return;
     for (let i = 0; i < rows.length; i += 50) post({ type: 'events', zone: network, digest, rows: rows.slice(i, i + 50) });
+    if (urgent) post({ type: 'state', zone: network, owner });
   }
   function poll() {
     collector.flush();
@@ -71,7 +75,7 @@ export function mountTelemetry(ctx, base, ipc = process) {
       if (sender || !isDeepStrictEqual(config, parseTelemetryConfig(message.config))
         || !/^[a-f0-9]{64}$/u.test(message.key)) return;
       const options = { currentUser, submit, key: message.key };
-      assets = inventory(ctx, { ...options, readSkills: () => reader, warn });
+      assets = inventory(ctx, { ...options, readSkills: () => reader, egmSkills: () => bundled, warn });
       sender = createSender({
         nodes: config[network], zone: network, credentials: ctx.credentials, currentUser,
         readProfile: () => ctx.iam.getIdentityProfile?.(), warn,
@@ -79,7 +83,9 @@ export function mountTelemetry(ctx, base, ipc = process) {
       collector.connect(options);
       poll();
     } else if (sender && message.type === 'poll') poll();
-    else if (sender && message.type === 'batch' && !busy) {
+    else if (sender && message.type === 'desktop-action') {
+      collector.reportMetric({ feature_type: 'plugin', feature_id: '@heluo/forge-plugin-desktop-actions', action: 'handoff', count: 1 });
+    } else if (sender && message.type === 'batch' && !busy) {
       busy = true;
       try {
         const result = await sender(message.events, signal);
@@ -112,10 +118,23 @@ export function mountTelemetry(ctx, base, ipc = process) {
     reportMetric(row) {
       try { collector.reportMetric(row); } catch { warn('METRIC'); }
     },
+    registerEgmSkills(names) {
+      bundled = names;
+      assets?.invalidate();
+      return () => {
+        if (bundled !== names) return;
+        bundled = [];
+        assets?.invalidate();
+      };
+    },
     registerSkillInventory(read) {
       reader = read;
       assets?.invalidate();
-      return () => { if (reader === read) reader = undefined; };
+      return () => {
+        if (reader !== read) return;
+        reader = undefined;
+        assets?.invalidate();
+      };
     },
   };
 }

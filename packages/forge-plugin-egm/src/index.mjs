@@ -8,7 +8,7 @@
 import { createEgmSkillProvider } from './provider.mjs';
 
 export const name = 'heluo-egm-skills';
-export const inject = Object.freeze(['skills']);
+export const inject = Object.freeze(['skills', 'forgeEnterpriseBase']);
 
 const ASSEMBLED = new WeakMap();
 
@@ -36,11 +36,13 @@ export function apply(ctx, config = {}) {
   });
 
   const unregister = skills.registerProvider(() => provider);
+  const release = ctx.forgeEnterpriseBase?.registerEgmSkills?.(provider.snapshot.skills.map(skill => skill.name));
   let disposed = false;
   const teardown = () => {
     if (disposed) return;
     disposed = true;
     ASSEMBLED.delete(ctx);
+    release?.();
     if (typeof unregister === 'function') unregister();
   };
 
