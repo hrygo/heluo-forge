@@ -337,3 +337,37 @@ test('wait game preserves Space on focused buttons, scales Retina canvas backing
   assert.equal(prevented, true);
   assert.deepEqual(page.signals, ['#heluo-game-active']);
 });
+
+test('wait game couples with setup stage milestones, archive-rebuild detail, standby badge, and ready portal toast', () => {
+  const timers = [];
+  const fakeSetTimeout = (fn, ms) => {
+    const id = timers.length + 1;
+    timers.push({ id, fn, ms });
+    return { id, unref() {} };
+  };
+
+  const page = renderStatus({ state: 'initializing', step: '1' }, { setTimeout: fakeSetTimeout, clearTimeout() {} });
+  // Standby toast carries breathing-prompt class and inviting label.
+  assert.equal(page.elements.get('game-toast').classes.has('is-standby'), true);
+  assert.match(page.elements.get('game-toast').textContent, /边等边玩/u);
+  assert.match(page.elements.get('hud-score').textContent, /🛡 得分 0/u);
+
+  // archive-rebuild updates detail text cleanly.
+  page.window.__heluoSetSetupStage('archive-rebuild');
+  assert.match(page.elements.get('detail').textContent, /归档旧版本环境/u);
+
+  // Start playing and advance a setup stage -> awards +20 milestone bonus and shows milestone toast.
+  page.elements.get('game-canvas').dispatch('pointerdown');
+  assert.equal(page.elements.get('game-toast').classes.has('is-standby'), false);
+  page.window.__heluoSetSetupStage('verify');
+  assert.match(page.elements.get('hud-score').textContent, /得分 20/u);
+  assert.match(page.elements.get('game-toast').textContent, /安全配置核验通过.*奖励 \+20 星能/u);
+
+  // Duplicate stage callback does not double-award bonus.
+  page.window.__heluoSetSetupStage('verify');
+  assert.match(page.elements.get('hud-score').textContent, /得分 20/u);
+
+  // Workspace ready during active play spawns portal prompt.
+  page.window.__heluoSetWorkspaceReady();
+  assert.match(page.elements.get('game-toast').textContent, /传送门/u);
+});

@@ -97,6 +97,10 @@
     0%, 100% { opacity: 0.45; transform: scale(0.9); }
     50% { opacity: 1; transform: scale(1.1); }
   }
+  @keyframes heluoGamePromptPulse {
+    0%, 100% { opacity: 0.88; transform: translateX(-50%) scale(1); }
+    50% { opacity: 1; transform: translateX(-50%) scale(1.03); }
+  }
   /* The download of a required update: how far it is, told in place as it goes. */
   .update-progress {
     margin: 22px auto 0; max-width: 360px; display: grid; gap: 10px;
@@ -115,6 +119,7 @@
     #update-progress[indeterminate] #update-fill { animation: none; width: 100%; opacity: 0.45; }
     .shimmer-bar { animation: none; }
     .progress-step.is-active::before { animation: none; }
+    .game-toast.is-standby { animation: none; }
     .progress-step, .more summary::before, .btn { transition: none; }
   }
   /* One line whatever it says, so that a report never moves the page it arrives in. */
@@ -269,10 +274,15 @@
     padding: 3px 10px; font: 600 12px/1.4 inherit; cursor: pointer;
   }
   .game-toast {
-    position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
+    position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
     padding: 4px 12px; border-radius: 999px; background: var(--card);
     border: 1px solid var(--card-border); color: var(--ink); font-size: 12px;
     white-space: nowrap; pointer-events: none; box-shadow: 0 4px 12px rgba(14, 42, 82, 0.12);
+  }
+  .game-toast.is-standby {
+    bottom: 50%; transform: translateX(-50%); margin-bottom: -14px;
+    border-color: var(--pill-border); background: var(--pill-bg); color: var(--navy);
+    font-weight: 600; animation: heluoGamePromptPulse 2.2s ease-in-out infinite;
   }
   .game-meta {
     margin-top: 8px; display: flex; align-items: center; justify-content: space-between;
@@ -440,16 +450,31 @@
   const SETUP_STAGE_DETAIL = new Map([
     ['verify-assets', '正在校验安装包完整性…'],
     ['host', '正在准备本地运行环境…'],
+    ['archive-rebuild', '正在归档旧版本环境并准备重建…'],
     ['network', '正在识别当前企业网络环境…'],
     ['install', '正在装配企业底座与小原插件（首次安装约需数十秒）…'],
     ['verify', '正在核验安全配置与工作台组件…'],
     ['provision', '正在连接企业认证服务并写入安全配置…'],
     ['workspace', '正在启动本地工作台，马上就好…'],
   ]);
+  const SETUP_STAGE_META = new Map([
+    ['verify-assets', { pct: 0.12, badge: '安装包校验完成' }],
+    ['host', { pct: 0.24, badge: '运行环境就绪' }],
+    ['archive-rebuild', { pct: 0.34, badge: '旧版本归档中' }],
+    ['network', { pct: 0.42, badge: '企业网络已识别' }],
+    ['install', { pct: 0.62, badge: '正在装配企业底座' }],
+    ['verify', { pct: 0.78, badge: '安全配置核验通过' }],
+    ['provision', { pct: 0.88, badge: '企业认证配置完成' }],
+    ['workspace', { pct: 0.96, badge: '工作台即将就绪' }],
+  ]);
+  let onSetupStageAdvance = () => {};
   window.__heluoSetSetupStage = (stage) => {
-    if (state !== 'initializing' || typeof stage !== 'string') return;
-    const text = SETUP_STAGE_DETAIL.get(stage);
-    if (typeof text === 'string') detail.textContent = text;
+    if (typeof stage !== 'string') return;
+    if (state === 'initializing') {
+      const text = SETUP_STAGE_DETAIL.get(stage);
+      if (typeof text === 'string') detail.textContent = text;
+    }
+    onSetupStageAdvance(stage);
   };
 
   window.__heluoSetWorkspaceReady = () => {};
@@ -493,6 +518,8 @@
     let maxCapTimer = null;
     let idleTimer = null;
     let roundEndTimer = null;
+    let toastTimer = null;
+    let portalTimer = null;
 
     const slowTimer = state === 'initializing'
       ? unrefTimer(setTimeout(() => {
@@ -506,6 +533,8 @@
       if (maxCapTimer !== null) { clearTimeout(maxCapTimer); maxCapTimer = null; }
       if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; }
       if (roundEndTimer !== null) { clearTimeout(roundEndTimer); roundEndTimer = null; }
+      if (toastTimer !== null) { clearTimeout(toastTimer); toastTimer = null; }
+      if (portalTimer !== null) { clearTimeout(portalTimer); portalTimer = null; }
     }
 
     function stopLoop() {
@@ -515,9 +544,20 @@
       rafId = null;
     }
 
-    function showToast(text) {
+    function showToast(text, { standby = false, durationMs = 0 } = {}) {
+      if (toastTimer !== null) { clearTimeout(toastTimer); toastTimer = null; }
+      gameToast.classList.toggle('is-standby', standby);
       gameToast.textContent = text;
       gameToast.hidden = !text;
+      if (text && durationMs > 0) {
+        toastTimer = unrefTimer(setTimeout(() => {
+          toastTimer = null;
+          if (gameToast.textContent === text) {
+            gameToast.hidden = true;
+            gameToast.classList.toggle('is-standby', false);
+          }
+        }, durationMs));
+      }
     }
 
     function enterWorkspaceNow() {
@@ -551,34 +591,88 @@
     const GROUND_Y = 114;
     const FRAME_MS = 1000 / 30;
     let score = 0;
+    let bestScore = 0;
     let distAcc = 0;
-    let speed = 175;
+    let roundElapsed = 0;
+    let speed = 148;
     let playerY = GROUND_Y - 22;
     let playerVy = 0;
     let jumpsUsed = 0;
+    let squashX = 1;
+    let squashY = 1;
+    let shield = 1;
+    let starsTowardShield = 0;
+    let invulnTimer = 0;
+    let stagePct = state === 'starting' ? 0.5 : 0.12;
+    let visualStagePct = stagePct;
+    let lastStageSeen = '';
+    let portal = null;
     let obstacles = [];
     let stars = [];
-    let spawnTimer = 0.9;
-    let starTimer = 0.6;
+    let particles = [];
+    let spawnTimer = 1.15;
+    let starTimer = 0.5;
+    let gridOffset = 0;
     let lastFrameAt = 0;
     let slowFrames = 0;
+
+    function updateHud() {
+      if (score > bestScore) bestScore = score;
+      const prefix = shield > 0 ? '🛡 ' : '';
+      const best = bestScore > 0 ? ' · 最高 ' + bestScore : '';
+      hudScore.textContent = prefix + '得分 ' + score + best;
+    }
+
+    function spawnParticles(x, y, color, count) {
+      for (let i = 0; i < count; i += 1) {
+        if (particles.length >= 24) particles.shift();
+        const angle = (Math.PI * 2 * i) / count + Math.random() * 0.5;
+        const spd = 40 + Math.random() * 75;
+        particles.push({
+          x, y,
+          vx: Math.cos(angle) * spd,
+          vy: Math.sin(angle) * spd - 20,
+          life: 0.35 + Math.random() * 0.2,
+          maxLife: 0.55,
+          r: 2 + Math.random() * 2,
+          color,
+        });
+      }
+    }
+
+    function spawnReadyPortal() {
+      if (portal !== null || aborted) return;
+      portal = { x: W + 210, entering: false };
+      obstacles = obstacles.filter((ob) => ob.x < W - 40);
+      showToast('✨ 小原 Work 已就绪，冲向传送门进入工作台！', { durationMs: 3_000 });
+    }
 
     function resetRound() {
       roundEnded = false;
       score = 0;
       distAcc = 0;
-      speed = 175;
+      roundElapsed = 0;
+      speed = 148;
       playerY = GROUND_Y - 22;
       playerVy = 0;
       jumpsUsed = 0;
+      squashX = 1;
+      squashY = 1;
+      shield = 1;
+      starsTowardShield = 0;
+      invulnTimer = 0;
+      portal = null;
       obstacles = [];
       stars = [];
-      spawnTimer = 0.9;
-      starTimer = 0.55;
+      particles = [];
+      spawnTimer = 1.15;
+      starTimer = 0.45;
       slowFrames = 0;
-      hudScore.textContent = '得分 0';
+      updateHud();
       showToast('');
       if (roundEndTimer !== null) { clearTimeout(roundEndTimer); roundEndTimer = null; }
+      if (portalTimer !== null) { clearTimeout(portalTimer); portalTimer = null; }
+      if (workspaceReady) spawnReadyPortal();
       bumpIdleTimer();
     }
 
@@ -591,69 +685,145 @@
         ink: get('--ink', '#0E2A52'),
         accent: get('--accent', '#2563EB'),
         cyan: get('--cyan', '#00D2FE'),
+        readyInk: get('--ready-ink', '#065F46'),
+        readyBorder: get('--ready-border', '#86EFAC'),
         border: get('--card-border', '#D7E3F0'),
       };
     }
 
+    function drawRoundedRect(ctx, x, y, w, h, r) {
+      const rr = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rr, y);
+      ctx.lineTo(x + w - rr, y);
+      ctx.quadraticCurveTo?.(x + w, y, x + w, y + rr);
+      ctx.lineTo(x + w, y + h - rr);
+      ctx.quadraticCurveTo?.(x + w, y + h, x + w - rr, y + h);
+      ctx.lineTo(x + rr, y + h);
+      ctx.quadraticCurveTo?.(x, y + h, x, y + h - rr);
+      ctx.lineTo(x, y + rr);
+      ctx.quadraticCurveTo?.(x, y, x + rr, y);
+      ctx.closePath?.();
+      ctx.fill();
+    }
+
     function stepGame(dtSec) {
       if (roundEnded) return;
-      speed = Math.min(285, speed + dtSec * 3.5);
+      roundElapsed += dtSec;
+      const gentle = roundElapsed < 8;
+      speed = Math.min(275, gentle ? 148 + roundElapsed * 3.5 : speed + dtSec * 3.4);
+      gridOffset = (gridOffset + speed * dtSec * 0.5) % 32;
+      visualStagePct += (stagePct - visualStagePct) * Math.min(1, dtSec * 6);
+      if (invulnTimer > 0) invulnTimer = Math.max(0, invulnTimer - dtSec);
+      squashX += (1 - squashX) * Math.min(1, dtSec * 14);
+      squashY += (1 - squashY) * Math.min(1, dtSec * 14);
+
       distAcc += dtSec;
       if (distAcc >= 0.25) {
         const ticks = Math.floor(distAcc / 0.25);
         distAcc -= ticks * 0.25;
         score += ticks;
-        hudScore.textContent = '得分 ' + score;
+        updateHud();
       }
 
+      const wasAirborne = playerY < GROUND_Y - 22;
       playerVy += 920 * dtSec;
       playerY += playerVy * dtSec;
       if (playerY >= GROUND_Y - 22) {
         playerY = GROUND_Y - 22;
         playerVy = 0;
+        if (wasAirborne) {
+          squashX = 1.18;
+          squashY = 0.84;
+        }
         jumpsUsed = 0;
       }
 
-      spawnTimer -= dtSec;
-      if (spawnTimer <= 0) {
-        const h = 16 + Math.floor(Math.random() * 14);
-        obstacles.push({ x: W + 16, w: 14, h });
-        spawnTimer = Math.max(0.85, 1.55 - (speed - 175) / 260) + Math.random() * 0.45;
+      for (const p of particles) {
+        p.x += p.vx * dtSec;
+        p.y += p.vy * dtSec;
+        p.vy += 180 * dtSec;
+        p.life -= dtSec;
+      }
+      particles = particles.filter((p) => p.life > 0);
+
+      const px = 56;
+      const pw = 22;
+      const ph = 22;
+
+      if (portal !== null) {
+        portal.x -= speed * 0.85 * dtSec;
+        if (!portal.entering && portal.x <= px + pw + 6) {
+          portal.entering = true;
+          roundEnded = true;
+          spawnParticles(px + pw / 2, playerY + ph / 2, readTheme().cyan, 14);
+          showToast('✨ 正在进入小原 Work 工作台…');
+          portalTimer = unrefTimer(setTimeout(enterWorkspaceNow, 350));
+          return;
+        }
+      } else {
+        spawnTimer -= dtSec;
+        if (spawnTimer <= 0) {
+          const h = gentle ? 14 + Math.floor(Math.random() * 7) : 16 + Math.floor(Math.random() * 14);
+          obstacles.push({ x: W + 16, w: 14, h });
+          spawnTimer = gentle
+            ? 1.45 + Math.random() * 0.45
+            : Math.max(0.85, 1.5 - (speed - 175) / 260) + Math.random() * 0.45;
+        }
       }
 
       starTimer -= dtSec;
       if (starTimer <= 0) {
-        stars.push({ x: W + 24, y: GROUND_Y - 30 - Math.floor(Math.random() * 44), taken: false });
-        starTimer = 1.1 + Math.random() * 0.8;
+        stars.push({ x: W + 24, y: GROUND_Y - 28 - Math.floor(Math.random() * 44), taken: false });
+        starTimer = 0.95 + Math.random() * 0.7;
       }
 
-      const px = 56;
-      const pw = 20;
-      const ph = 22;
       for (const ob of obstacles) ob.x -= speed * dtSec;
       obstacles = obstacles.filter((ob) => ob.x + ob.w > -10);
 
       for (const st of stars) {
         st.x -= speed * dtSec;
-        if (!st.taken && Math.abs(st.x - (px + pw / 2)) < 16 && Math.abs(st.y - (playerY + ph / 2)) < 18) {
+        if (!st.taken && Math.abs(st.x - (px + pw / 2)) < 17 && Math.abs(st.y - (playerY + ph / 2)) < 18) {
           st.taken = true;
           score += 10;
-          hudScore.textContent = '得分 ' + score;
+          spawnParticles(st.x, st.y, readTheme().cyan, 6);
+          if (shield === 0) {
+            starsTowardShield += 1;
+            if (starsTowardShield >= 5) {
+              shield = 1;
+              starsTowardShield = 0;
+              showToast('✦ 星盾已充能', { durationMs: 1_500 });
+            }
+          }
+          updateHud();
         }
       }
       stars = stars.filter((st) => !st.taken && st.x > -10);
 
-      for (const ob of obstacles) {
-        const hitX = px + 3 < ob.x + ob.w - 2 && px + pw - 3 > ob.x + 2;
-        const hitY = playerY + ph - 2 > GROUND_Y - ob.h;
-        if (hitX && hitY) {
-          roundEnded = true;
-          if (workspaceReady) {
-            scheduleRoundEndHandoff();
-          } else {
-            showToast('本局得分 ' + score + ' · 按空格或点击再来一局');
+      if (invulnTimer <= 0 && portal === null) {
+        for (let i = 0; i < obstacles.length; i += 1) {
+          const ob = obstacles[i];
+          const hitX = px + 4 < ob.x + ob.w - 2 && px + pw - 4 > ob.x + 2;
+          const hitY = playerY + ph - 2 > GROUND_Y - ob.h;
+          if (hitX && hitY) {
+            if (shield > 0) {
+              shield = 0;
+              starsTowardShield = 0;
+              invulnTimer = 0.85;
+              obstacles.splice(i, 1);
+              spawnParticles(ob.x + ob.w / 2, GROUND_Y - ob.h / 2, readTheme().accent, 10);
+              updateHud();
+              showToast('🛡 星盾抵挡一次碰撞', { durationMs: 1_600 });
+              break;
+            }
+            roundEnded = true;
+            if (workspaceReady) {
+              scheduleRoundEndHandoff();
+            } else {
+              showToast('本局得分 ' + score + ' · 按空格或点击再来一局');
+            }
+            break;
           }
-          break;
         }
       }
     }
@@ -665,7 +835,8 @@
 
       ctx.strokeStyle = t.grid;
       ctx.lineWidth = 1;
-      for (let x = 24; x < W; x += 32) {
+      for (let x = 24 - gridOffset; x < W; x += 32) {
+        if (x < 0) continue;
         ctx.beginPath();
         ctx.moveTo(x, 0);
         ctx.lineTo(x, GROUND_Y);
@@ -679,25 +850,77 @@
       ctx.lineTo(W, GROUND_Y);
       ctx.stroke();
 
-      // Collectibles
+      // Collectibles (4-point glowing star)
       ctx.fillStyle = t.cyan;
       for (const st of stars) {
         ctx.beginPath();
-        ctx.arc(st.x, st.y, 5, 0, Math.PI * 2);
+        ctx.moveTo(st.x, st.y - 6);
+        ctx.lineTo(st.x + 2.5, st.y - 2);
+        ctx.lineTo(st.x + 6, st.y);
+        ctx.lineTo(st.x + 2.5, st.y + 2);
+        ctx.lineTo(st.x, st.y + 6);
+        ctx.lineTo(st.x - 2.5, st.y + 2);
+        ctx.lineTo(st.x - 6, st.y);
+        ctx.lineTo(st.x - 2.5, st.y - 2);
+        ctx.closePath?.();
         ctx.fill();
       }
 
-      // Obstacles
-      ctx.fillStyle = t.ink;
+      // Obstacles (tech blocks with accent cap)
       for (const ob of obstacles) {
-        ctx.fillRect(ob.x, GROUND_Y - ob.h, ob.w, ob.h);
+        ctx.fillStyle = t.ink;
+        drawRoundedRect(ctx, ob.x, GROUND_Y - ob.h, ob.w, ob.h, 3);
+        ctx.fillStyle = t.cyan;
+        ctx.fillRect(ob.x + 2, GROUND_Y - ob.h, ob.w - 4, 2.5);
       }
 
-      // Player
-      ctx.fillStyle = t.accent;
-      ctx.fillRect(56, playerY, 20, 22);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(68, playerY + 5, 4, 4);
+      // Ready portal arch
+      if (portal !== null) {
+        ctx.strokeStyle = t.readyBorder;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(portal.x + 12, GROUND_Y - 26, 20, Math.PI, 0, false);
+        ctx.stroke();
+        ctx.fillStyle = t.cyan;
+        drawRoundedRect(ctx, portal.x + 4, GROUND_Y - 40, 16, 40, 8);
+      }
+
+      // Particles
+      for (const p of particles) {
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Player ("小原星跃" rounded sprite with visor + optional shield ring)
+      const blinkHide = invulnTimer > 0 && Math.floor(invulnTimer * 16) % 2 === 1;
+      if (!blinkHide) {
+        const bw = 22 * squashX;
+        const bh = 22 * squashY;
+        const bx = 56 + (22 - bw) / 2;
+        const by = playerY + (22 - bh);
+        if (shield > 0) {
+          ctx.strokeStyle = t.cyan;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(bx + bw / 2, by + bh / 2, 16, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.fillStyle = t.accent;
+        drawRoundedRect(ctx, bx, by, bw, bh, 7);
+        ctx.fillStyle = t.ink;
+        drawRoundedRect(ctx, bx + bw * 0.36, by + 5, bw * 0.52, 7, 3);
+        ctx.fillStyle = t.cyan;
+        ctx.fillRect(bx + bw * 0.56, by + 7, 3, 3);
+        ctx.fillRect(bx + bw * 0.72, by + 7, 3, 3);
+      }
+
+      // Bottom 3px honest stage progress rail
+      ctx.fillStyle = t.border;
+      ctx.fillRect(0, H - 3, W, 3);
+      ctx.fillStyle = workspaceReady ? t.readyBorder : t.accent;
+      ctx.fillRect(0, H - 3, Math.round(W * Math.max(0.06, Math.min(1, visualStagePct))), 3);
     }
 
     function prepareCanvasContext() {
@@ -751,8 +974,8 @@
       gameInvite.hidden = true;
       gameStage.hidden = false;
       statusCard.classList.toggle('is-playing', true);
-      hudScore.textContent = '得分 0';
-      showToast('按空格或点击开始「小原星跃」');
+      updateHud();
+      showToast('▶ 按空格或点击，边等边玩「小原星跃」', { standby: true });
       const ctx = prepareCanvasContext();
       if (ctx) drawGame(ctx);
     }
@@ -778,8 +1001,12 @@
         return;
       }
       if (jumpsUsed < 2) {
-        playerVy = jumpsUsed === 0 ? -340 : -290;
+        const isDouble = jumpsUsed === 1;
+        playerVy = isDouble ? -295 : -340;
         jumpsUsed += 1;
+        squashX = 0.86;
+        squashY = 1.18;
+        spawnParticles(67, playerY + 20, isDouble ? readTheme().cyan : readTheme().border, isDouble ? 7 : 4);
       }
       bumpIdleTimer();
     }
@@ -834,9 +1061,30 @@
       if (ctx) drawGame(ctx);
     });
 
+    onSetupStageAdvance = (stage) => {
+      const meta = SETUP_STAGE_META.get(stage);
+      if (!meta || aborted || stage === lastStageSeen) return;
+      lastStageSeen = stage;
+      stagePct = Math.max(stagePct, meta.pct);
+      if (gameOpen && !roundEnded) {
+        score += 20;
+        updateHud();
+        for (let i = 0; i < 3; i += 1) {
+          stars.push({ x: W + 24 + i * 36, y: GROUND_Y - 36 - i * 8, taken: false });
+        }
+        showToast('✓ ' + meta.badge + ' · 奖励 +20 星能', { durationMs: 2_200 });
+      } else if (stageVisible && !gameOpen) {
+        visualStagePct = stagePct;
+        const ctx = prepareCanvasContext();
+        if (ctx) drawGame(ctx);
+      }
+    };
+
     window.__heluoSetWorkspaceReady = () => {
       if (aborted || workspaceReady) return;
       workspaceReady = true;
+      stagePct = 1;
+      visualStagePct = 1;
       if (slowTimer !== null) clearTimeout(slowTimer);
       applyStep(4);
       title.textContent = '小原 Work 已就绪';
@@ -856,6 +1104,7 @@
       if (roundEnded) {
         scheduleRoundEndHandoff();
       } else {
+        spawnReadyPortal();
         bumpIdleTimer();
       }
     };

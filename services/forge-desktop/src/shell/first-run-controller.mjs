@@ -340,6 +340,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     if (!needsRebuild) invalidatePreviousFirstRunMarker(markerPath, assets.manifestDigest);
     if (canRebuild) {
       if (needsRebuild) {
+        bridge.updateStatusStage?.('archive-rebuild');
         await archiveProfileForRebuild({
           assets, env: resolvedEnv, profileDir, markerPath, now, canArchive: () => !context.lifecycle.quitting,
         });
