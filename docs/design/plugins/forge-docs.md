@@ -1,11 +1,11 @@
-# 云文档接入插件（heluo-plugin-wps）详细设计
+# 云文档接入插件（@heluo/forge-plugin-wps）详细设计
 
 ## 文档信息
 
 | 项 | 内容 |
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-037 |
-| 文档名称 | 云文档接入插件（heluo-plugin-wps）详细设计 |
+| 文档名称 | 云文档接入插件（@heluo/forge-plugin-wps）详细设计 |
 | 版本 | V0.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-18 |
 | 门禁 | 设计：索引登记与评审；实机：目标内网 WPS 365 私有化实例；发布：`forge-policy` 写动作登记与凭据预置（见 §12） |
-| 模块状态 | 可用（独立插件；源码树 207 项离线用例通过，仓库包 200 通过 / 7 跳过；目标内网验收与发布前置见 §12） |
+| 模块状态 | 可用（下游插件；源码树 207 项离线用例通过，仓库包 200 项通过（不含内部安装脚本探针）；目标内网验收与发布前置见 §12） |
 
 > 编制依据：目标宿主 DSH 以仓库根 `.dsh-version` 基线为准的宿主接口（`tools`、`credentials`、`webServer`、`slots`、`locale`、`ctx.inject`/`ctx.effect`），以及 WPS 365 私有化 OpenAPI 的授权、换票、签名与 `/v7` 文件接口。接口字段、错误码与处理路径以本插件源码与测试为当前事实；真实内网实例的接口返回、`items[]` 包裹层、`Kso-Date` 容差与登出后 token 是否即时失效属未验项，登记于 §12。
 >
@@ -23,9 +23,9 @@
 
 ## 1. 结论
 
-`heluo-plugin-wps` 是面向企业内网 WPS 365（KSO）私有化部署的 DSH 独立插件，给个人助手提供六个工具：`forge_docs_whoami`、`forge_docs_list`、`forge_docs_search`、`forge_docs_meta`、`forge_docs_download` 与 `forge_docs_upload`。它把「列目录、搜索、看元信息、下载、上传并返回分享链接」收进对话，不代理任何云文档数据，也不修改 DSH 核心。
+`@heluo/forge-plugin-wps` 是面向企业内网 WPS 365（KSO）私有化部署的 DSH 下游插件，给个人助手提供六个工具：`forge_docs_whoami`、`forge_docs_list`、`forge_docs_search`、`forge_docs_meta`、`forge_docs_download` 与 `forge_docs_upload`。它把「列目录、搜索、看元信息、下载、上传并返回分享链接」收进对话，不代理任何云文档数据，也不修改 DSH 核心。
 
-插件是单个安装单元（Host + Client 双半），不经企业底座扩展清单交付，包名保持 `heluo-plugin-wps`（独立插件，无 `@heluo/forge-` 前缀），由 `cordis.patch.yml` 注入宿主。首次授权走企业统一认证的 OAuth 授权码回环（固定 `127.0.0.1:17890`）；换票与业务请求签名都在本进程完成，APPKEY 只存在本机凭据库（默认引用 `docs_appKey`），每次使用时现取，不写进配置、日志或回复。
+插件是单个安装单元（Host + Client 双半），作为 `@heluo/forge-*` 下游扩展交付，包名与目录按仓库规范为 `@heluo/forge-plugin-wps` / `packages/forge-plugin-wps`；补丁层以 `cordis:group` 版本化装配门（`forgeEnterpriseBase@<baseVersion>`）约束子行，只有同一 Profile 中版本匹配且已就绪的企业底座才装载，可经 `dsh plugin add` 或插件页单独安装。首次授权走企业统一认证的 OAuth 授权码回环（固定 `127.0.0.1:17890`）；换票与业务请求签名都在本进程完成，APPKEY 只存在本机凭据库（默认引用 `docs_appKey`），每次使用时现取，不写进配置、日志或回复。
 
 0.4.0 起移除了 CS 中转（不再需要 `csBaseUrl`）；0.4.7 起移除了右侧预览页签、预览中转回环与输入框快捷入口——界面只保留设置页「设置 → 云文档」、文档列表/详情/下载/上传卡片以及列表内可点击的分享链接。上传是同名冲突先停先给证据、由用户拍板的受控写动作；其 `forge-policy` 动作分类尚未登记，是发布前硬前置。
 
@@ -61,6 +61,7 @@
 
 | 依赖 | 类型 | 版本约束 | 缺失时的行为 |
 |---|---|---|---|
+| 企业底座 `@heluo/forge-enterprise-bundle` | peer / 装配门 | 源码 `workspace:*`；产物精确到 `0.1.0`，补丁门 `forgeEnterpriseBase@0.1.0` | 目标 Profile 缺底座或版本不匹配时 `cordis:group` 门不装配插件行；工具与设置页均不出现 |
 | DSH 宿主 `tools` | 宿主服务 | `engines.dsh` 跟随仓库根 `.dsh-version` 基线（见 `package.json`） | 不注册工具；日志记录注册失败，不抛装配异常 |
 | DSH 宿主 `credentials` | 宿主服务 | 同上 | 工具仍注册；调用时返回 `DOCS_CREDENTIALS_UNAVAILABLE` |
 | DSH 宿主 `webServer` | 宿主服务 | 同上 | 不注册 `/api/forge-docs/*`，设置页无法查询授权状态 |
@@ -74,12 +75,12 @@
 
 | 项 | 内容 |
 |---|---|
-| 形态 | 独立单安装单元：Host 插件（`src/index.mjs`）+ Client 插件（`client.js`），随 `cordis.patch.yml` 注入；不属企业底座扩展清单 |
+| 形态 | 下游单安装单元：Host 插件（`src/index.mjs`）+ Client 插件（`client.js`），由 `cordis.patch.yml` 以 `cordis:group` 版本化企业底座装配门包住插件子行（`id: heluo-wps`，包根名 `@heluo/forge-plugin-wps`）；角色为 consumer，由 `@heluo/forge-enterprise-bundle` peer 配对，可单独经 `dsh plugin add` 或插件页安装到已有匹配底座的 Profile |
 | 运行位置 | Host 在本机 DSH Host 进程；Client 在浏览器/桌面渲染端；OAuth 回环只监听 `127.0.0.1:17890` |
 | 目标 DSH 与 SDK | 目标版本见仓库根 `.dsh-version`（本插件 `engines.dsh` 跟随该基线）；Node `>= 18`（使用 `AbortSignal.timeout`）；纯 ESM |
 | 使用的 seam 或服务 | `tools`（注册工具）、`credentials`（token、下载基线、APPKEY 引用读取）、`webServer`（设置页接口）、`slots`（`tool.call.toolview`、`settings.section`）、`locale`（文案）、`iam`（可选身份比对） |
 | 不修改的核心 | 不改 DSH 宿主、底座 bundle、其他插件；不提供后台常驻进程 |
-| 装配方式 | `inject = []`，全部依赖用 `ctx.inject` 动态获取；`apply()` 不返回业务对象（清理通过 `ctx.effect` 注册），避免 Cordis 将其当无效 effect 导致整条 entry 卸载 |
+| 装配方式 | `cordis.patch.yml` 只插入一个 `cordis:group` 门：`group: true`、`inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@<baseVersion>': true }`，其 `config:` 下挂插件子行（`id: heluo-wps`）；子行显式写 `config: {}` 或预置值，避免宿主校验收到 `undefined` 导致整条 entry 失活。代码侧 `inject = []`，全部依赖走 `ctx.inject` 动态获取；`apply()` 不返回业务对象（清理通过 `ctx.effect` 注册），避免 Cordis 将其当无效 effect 导致整条 entry 卸载 |
 
 **对外导出面**（`package.json` `exports`）：`.`（Host 入口）、`./client`、`./config`、`./errors`、`./sign`、`./tools`、`./locale/*.json`、`./icon`。其中 `./sign` 只导出签名纯函数，不持有密钥；客户端注册的卡片组件不额外导出数据通路。
 
@@ -241,15 +242,15 @@ flowchart TD
 | 契约/装配 | 宿主 `apply()` 返回 `undefined`、工具注册六个、配置缺失降级、`ctx.inject` 动态到达、`webServer` 路由挂载与卸载 | `node --test test/host.test.mjs test/tools.test.mjs test/integration.test.mjs` |
 | 客户端 | 卡片与设置页渲染数据、分享链接与「在浏览器打开」、授权跳转落点；确认无预览页签与输入框入口 | `node --test test/client-preview.test.mjs` |
 | 上传链路 | `request_upload`/`commit_upload` 报文、覆盖参数、补查链接、403 权限文案、多文件冲突 | `node --test test/upload.test.mjs test/upload-wire.test.mjs test/tools.test.mjs` |
-| 全量 | 源码树 `node --test` 应 207 项全通过；仓库包内因不随仓库分发历史 `cs/`，安装脚本测试 7 项自动跳过，应 200 通过 / 7 跳过 | `node --test` |
+| 全量 | 源码树 `node --test` 应 207 项全通过；仓库包剔除内部安装脚本探针用例后应 200 项全通过（0 跳过） | `node --test` |
 | 实机 | 目标内网实例完成授权、列目录、搜索、详情、下载、上传与冲突、撤权后拒绝；见 §12 未验项 | 目标环境人工/联调取证 |
 
 ## 11. 打包、升级与回退
 
-- 包名 `heluo-plugin-wps`，独立插件（无 `@heluo/forge-` 前缀），`private: true`；`files` 只含 `src`、`client.js`、`cordis.patch.yml`、`locale`、`docs/DETAIL*.md`、`README.md`、`icon.svg`。
-- `cordis.patch.yml` 在源码树保持中性（`config: {}`）：插入 `id: heluo-plugin-wps` 行并显式给出空配置；工具照常注册，调用时提示缺失配置。真实 `ksoBaseUrl` / `appId` 由 `scripts/configure.mjs --pack` 写入产物副本，不改源码树。
+- 包名 `@heluo/forge-plugin-wps`、目录 `packages/forge-plugin-wps`（按仓库 `packages/forge-*` 与 `@heluo/forge-*` 规范），角色为下游 consumer，`private: true`；`peerDependencies` 声明 `@heluo/forge-enterprise-bundle: workspace:*`（产物写成精确版本）与可选 `react`；`files` 只含 `src`、`client.js`、`cordis.patch.yml`、`locale`、`docs/DETAIL*.md`、`README.md`、`icon.svg`。
+- `cordis.patch.yml` 在源码树保持中性（子行 `config: {}`）：只插入一个 `cordis:group` 门（`id: heluo-wps-gate`、`inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }`），其 `config:` 下挂 `id: heluo-wps`、`name: '@heluo/forge-plugin-wps'` 子行并显式给出空配置；工具照常注册，调用时提示缺失配置。真实 `ksoBaseUrl` / `appId` 由 `scripts/configure.mjs --pack` 写入产物副本（同时把 peer 写成底座精确版本），不改源码树。
 - 正式包不含 `testAppKey`；APPKEY 由目标机凭据库按 `docs_appKey` 提供。内网测试可用 `--test-app-key` 生成带 `-test` 后缀的临时包，验证后轮换密钥并改用正式包，临时包不得分发或提交。
-- 升级：替换安装包并重启 DSH；凭据记录与基线保留，版本兼容以 `engines.dsh` 为准。若旧 Profile 仍写 `csBaseUrl` / `appKey` / `credentialRefs.csToken`，启动后调用会明确报移除原因，需删除旧键并按新配置补 `ksoBaseUrl` 与 `appId`。
+- 升级：替换安装包并重启 DSH；凭据记录与基线保留，版本兼容以 `engines.dsh` 与所配对企业底座版本为准（补丁门与 peer 为精确版本，换底座版本需同步重打插件包）。若旧 Profile 仍写 `csBaseUrl` / `appKey` / `credentialRefs.csToken`，启动后调用会明确报移除原因，需删除旧键并按新配置补 `ksoBaseUrl` 与 `appId`。
 - 回退：卸载插件并重启 DSH；本机凭据库中的 token 与基线不会自动删除，用户可在设置页先断开授权再卸载。重新安装旧版时需确认其配置字段与本版不冲突。
 
 ## 12. 未决事项
@@ -266,6 +267,6 @@ flowchart TD
 ## 实现与验证记录
 
 - 源码树离线回归（2026-12-17）：`node --test` 207 项通过；覆盖配置、签名（与 `openssl` 交叉验证）、OAuth、token broker、上传协议与冲突决策、宿主装配、客户端预览移除与分享链接、安装脚本。
-- 仓库包离线回归：`node --test` 200 项通过、7 项跳过（`test/install-script.test.mjs` 在缺少历史 `cs/` 时整体跳过）。
+- 仓库包离线回归（2026-12-18）：`node --test` 200 项通过、0 跳过（仓库包不含历史 `cs/` 与内部安装脚本探针 `test/install-script.test.mjs`）；`node scripts/check-repo.mjs`、`node scripts/dsh-version.mjs check`、`node scripts/check-bundle-tarballs.mjs` 通过（底座门与 peer 改写经闭包审计）。
 - 目标内网人工验证（2026-12-15 至 2026-12-17，测试实例）：完成企业授权、工具列表可见、列目录与上传流程；曾定位并修复「`apply()` 返回普通对象导致工具不可见」「默认 scope 缺 `kso.file.readwrite` 且换票空 scope 覆盖导致上传 403」「列表与上传缺分享链接」三类问题。上述实测未保留脱敏截图与请求日志，仓库不以此为完整验收证据；完整实机验收仍按 §12 未决项补齐。
 - 未验：真实实例响应包裹层与字段差异、`Kso-Date` 容差、登出后 token 失效、撤权后访问拒绝、Windows/银河麒麟目标终端安装与升级。
