@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
-export async function mountPanel(fetch, { open = () => null, navigator, componentId = 'forge-iam', componentSlot, componentProps = {}, storage, abortSignal = globalThis.AbortSignal, ctxExtras = {}, eventSource } = {}) {
+export async function mountPanel(fetch, { open = () => null, navigator, componentId = 'forge-iam', componentSlot, componentProps = {}, storage, abortSignal = globalThis.AbortSignal, ctxExtras = {}, clientModules = {}, eventSource } = {}) {
   const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
   const cells = [];
   const effects = [];
@@ -48,6 +48,7 @@ export async function mountPanel(fetch, { open = () => null, navigator, componen
       if (!(index in cells)) cells[index] = { current: initial };
       return cells[index];
     },
+    useMemo(create) { recordHook('useMemo'); cursor++; return create(); },
     useCallback(fn) { recordHook('useCallback'); cursor++; return fn; },
     useEffect(fn) {
       recordHook('useEffect');
@@ -58,19 +59,20 @@ export async function mountPanel(fetch, { open = () => null, navigator, componen
   const window = {
     __ModuleLoader__: { load(definition) {
       const plugin = definition.factory((name) => {
+        if (Object.hasOwn(clientModules, name)) return clientModules[name];
         assert.equal(name, 'react');
         return React;
       });
       plugin.apply({ ...ctxExtras, slots: {
         inject(_name, register) { register(); },
         register(options, component) {
+          components.set(options.id, component);
           const slotMatch = componentSlot ? options.name === componentSlot : options.name !== 'settings.section.icon';
           if (options.id === componentId && slotMatch) {
             Panel = component;
             PanelOptions = options;
           }
         },
-        register(options, component) { components.set(options.id, component); if (options.id === componentId) Panel = component; },
       } });
     } },
     location: { assign: (url) => locations.push(url) },
