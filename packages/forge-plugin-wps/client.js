@@ -1,0 +1,727 @@
+/**
+ * `@heluo/forge-plugin-wps` — 浏览器单文件客户端插件。
+ *
+ * 严格约束：
+ *   1. 零相对 ESM import/export，只用 `require('react')` 取宿主 React；单文件，无构建。
+ *   2. **卡片数据只来自 `block.meta`**（Host 侧 `presentationMeta` 的快照）。渲染时
+ *      不读文件、不读时钟、不发请求——这段数据会进会话日志，历史回放要按它重建卡片。
+ *   3. 菜单与设置页只操作**草稿**与本地端点，绝不直接调工具、绝不自动发送消息。
+ *      绕过模型拉数据会让用户看不到"模型查了什么"，历史也无法复现。
+ *   4. 不写侧栏常驻面板（v2 再做），不在 `conversation.input.overlay` 上挂东西
+ *      （那个槽位被斜杠命令弹窗占用，key 为 `command-popup`）。
+ */
+window.__ModuleLoader__.load({
+  id: '@heluo/forge-plugin-wps',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+    const { useState, useEffect, useCallback, useRef } = React;
+
+    const PLUGIN_ID = '@heluo/forge-plugin-wps';
+    const NS = 'forgeDocs';
+    const API = '/api/forge-docs';
+    const STYLE_ID = 'heluo-forge-docs-style';
+    const SLOT_TOOLVIEW = 'tool.call.toolview';
+    const SLOT_SETTINGS = 'settings.section';
+    /** 宿主内置浏览器页签的 kind（`@deepseek-ai/dsh-client-ui-sidebar-browser` 注册的那个）。 */
+    const BROWSER_TAB = 'browser';
+
+    /** apply 时记下来：授权按钮自己拿不到 ctx，要靠它开右侧浏览器页签。 */
+    let hostCtx = null;
+    /** sidebarRight 只能从 inject 回调里取，直接读 ctx 在严格代理下会抛。 */
+    let sidebarRightRef = null;
+    /** 页签注册表：用它判断宿主内置的 `browser` 页签在不在。 */
+    let sidebarTabsRef = null;
+
+    const zh = {
+      'nav': '云文档',
+      'card.loading': '正在查询云文档…',
+      'card.empty': '没有找到匹配的文档',
+      'card.total': '共 {n} 条',
+      'card.more': '仅显示前 3 条',
+      'card.shareLink': '分享链接',
+      'card.dir': '文件夹',
+      'card.open': '在浏览器打开',
+      'card.copyPath': '复制路径',
+      'card.copied': '已复制',
+      'card.savedTo': '已保存到',
+      'card.owner': '创建者',
+      'card.mtime': '更新时间',
+      'card.path': '位置',
+      'card.revision': '版本',
+      'account.title': '云文档',
+      'account.site': '站点',
+      'account.user': '账号',
+      'account.status': '状态',
+      'account.expires': '有效期至',
+      'account.login': '登录云文档',
+      'account.relogin': '重新授权',
+      'account.disconnect': '彻底断开',
+      'account.connected': '已连接',
+      'account.disconnected': '未连接',
+      'account.expired': '授权已失效',
+      'account.mismatch': '账号不一致',
+      'account.identity': '身份',
+      'account.binding.verified': '已核验（工号一致）',
+      'account.binding.tagged': '未核验（该实例不返回工号）',
+      'account.binding.unverified': '未接入统一身份',
+      'account.openedTab': '授权页已在内置浏览器页签打开（通常在右侧）。若没看到，请先关闭本设置页。',
+      'account.openedExternal': '已在系统默认浏览器打开授权页，完成后回到这里。',
+      'account.openBlocked': '无法自动打开授权页，请手动复制下面的链接到浏览器打开：',
+      'account.openHere': '点这里打开授权页',
+      'account.useExternal': '改用系统浏览器打开',
+      'account.hint': '断开只删除本机保存的授权，不会撤销服务端会话。',
+      'account.env': '需要管理员先写入应用密钥才能登录；写入方式见安装说明。',
+      'upload.done': '已上传',
+      'upload.mode.new': '新建',
+      'upload.mode.overwrite': '覆盖（生成新版本）',
+      'upload.mode.copy': '保留两者',
+      'upload.conflict.title': '云端已有同名文件',
+      'upload.conflict.version': '云端版本',
+      'upload.conflict.mtime': '最后修改',
+      'upload.conflict.count': '版本数',
+      'upload.conflict.choose': '请选择处理方式，然后把下面这句话发给助手：',
+      'upload.option.overwrite': '覆盖',
+      'upload.option.copy': '保留两者',
+      'upload.ask.overwrite': '覆盖云端那份，用我本地的 {name}',
+      'upload.ask.copy': '保留两者，把我这份另存为副本',
+      'upload.copy': '复制',
+      'upload.copied': '已复制',
+      'upload.size': '大小',
+      'upload.mode': '方式',
+      'upload.link': '文档链接',
+    };
+
+    const en = {
+      'nav': 'Cloud Docs',
+      'card.loading': 'Querying cloud docs…',
+      'card.empty': 'No matching documents',
+      'card.total': '{n} results',
+      'card.more': 'Showing first 3',
+      'card.shareLink': 'Share link',
+      'card.dir': 'Folder',
+      'card.open': 'Open in browser',
+      'card.copyPath': 'Copy path',
+      'card.copied': 'Copied',
+      'card.savedTo': 'Saved to',
+      'card.owner': 'Owner',
+      'card.mtime': 'Updated',
+      'card.path': 'Location',
+      'card.revision': 'Revision',
+      'account.title': 'Cloud Docs',
+      'account.site': 'Site',
+      'account.user': 'Account',
+      'account.status': 'Status',
+      'account.expires': 'Valid until',
+      'account.login': 'Sign in',
+      'account.relogin': 'Re-authorize',
+      'account.disconnect': 'Disconnect',
+      'account.connected': 'Connected',
+      'account.disconnected': 'Not connected',
+      'account.expired': 'Authorization expired',
+      'account.mismatch': 'Different account',
+      'account.identity': 'Identity',
+      'account.binding.verified': 'Verified (employee ID matches)',
+      'account.binding.tagged': 'Unverified (no employee ID returned)',
+      'account.binding.unverified': 'No enterprise identity',
+      'account.openedTab': 'The authorization page opened in the built-in browser tab (usually on the right). Close this settings page if you do not see it.',
+      'account.openedExternal': 'The authorization page opened in your default browser; come back here when done.',
+      'account.openBlocked': 'The authorization page could not be opened automatically. Copy this link into a browser:',
+      'account.openHere': 'Open the authorization page',
+      'account.useExternal': 'Open in the system browser instead',
+      'account.hint': 'Disconnecting only removes the local grant; the server session stays alive.',
+      'account.env': 'An administrator must add the app key before you can sign in.',
+      'upload.done': 'Uploaded',
+      'upload.mode.new': 'New file',
+      'upload.mode.overwrite': 'Overwritten (new version)',
+      'upload.mode.copy': 'Both kept',
+      'upload.conflict.title': 'A file with this name already exists',
+      'upload.conflict.version': 'Cloud version',
+      'upload.conflict.mtime': 'Last modified',
+      'upload.conflict.count': 'Versions',
+      'upload.conflict.choose': 'Choose how to proceed, then send the line below to the assistant:',
+      'upload.option.overwrite': 'Overwrite',
+      'upload.option.copy': 'Keep both',
+      'upload.ask.overwrite': 'Overwrite the cloud copy with my local {name}',
+      'upload.ask.copy': 'Keep both and save mine as a copy',
+      'upload.copy': 'Copy',
+      'upload.copied': 'Copied',
+      'upload.size': 'Size',
+      'upload.mode': 'Mode',
+      'upload.link': 'Document link',
+    };
+
+    const CSS = `
+.hfd-card{display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.5}
+.hfd-head{display:flex;align-items:baseline;gap:8px;font-weight:500}
+.hfd-sub{font-size:12px;opacity:.66;font-weight:400}
+.hfd-list{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
+.hfd-row{display:flex;align-items:baseline;gap:8px;padding:5px 0;border-top:1px solid rgba(127,127,127,.16)}
+.hfd-row:first-child{border-top:0}
+.hfd-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hfd-meta{flex:0 0 auto;font-size:12px;opacity:.66;font-variant-numeric:tabular-nums}
+.hfd-note{font-size:12px;opacity:.6}
+.hfd-fallback{margin-top:2px}
+.hfd-link{color:#3b6d11;text-decoration:underline;word-break:break-all}
+.hfd-error{font-size:12px;color:#a32d2d}
+.hfd-btn{font:inherit;font-size:12px;padding:3px 10px;border-radius:6px;border:1px solid rgba(127,127,127,.3);background:transparent;color:inherit;cursor:pointer}
+.hfd-btn:hover{border-color:rgba(127,127,127,.55)}
+.hfd-btn[disabled]{opacity:.45;cursor:default}
+.hfd-btn-primary{border-color:rgba(99,153,34,.55);color:#3b6d11}
+.hfd-share{flex:0 1 auto;min-width:60px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.hfd-url{word-break:break-all}
+.hfd-state{display:inline-flex;align-items:center;gap:6px;font-size:12px;opacity:.7}
+.hfd-dot{width:7px;height:7px;border-radius:50%;background:#9a9a92}
+.hfd-dot.on{background:#639922}
+.hfd-dot.warn{background:#e2a33a}
+.hfd-sec{display:flex;flex-direction:column;gap:12px;font-size:13px}
+.hfd-kv{display:grid;grid-template-columns:88px 1fr;gap:6px 12px;font-size:13px}
+.hfd-k{opacity:.6}
+.hfd-v{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hfd-actions{display:flex;gap:8px;flex-wrap:wrap}
+.hfd-btn-mini{font-size:11px;padding:1px 7px;border-radius:5px}
+`;
+
+    /**
+     * 从块里取卡片数据：优先 `meta`（Host 快照），退回到 content 里的 JSON。
+     * 回退分支只在对方宿主版本不提供 `presentationMeta` 时走，不能作为常态。
+     */
+    function viewOf(block) {
+      if (block && block.meta && typeof block.meta === 'object') return block.meta;
+      const content = block && block.content;
+      if (Array.isArray(content)) {
+        for (const part of content) {
+          if (part && part.type === 'text' && typeof part.text === 'string') {
+            try {
+              return JSON.parse(part.text);
+            } catch {
+              return null;
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    function fmtSize(bytes) {
+      const n = Number(bytes ?? 0);
+      if (!Number.isFinite(n) || n <= 0) return '';
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+      return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+    }
+
+    /** 时间只格式化 Host 已经给好的字符串，不在渲染期读时钟（会话回放要可复现）。 */
+    function fmtTime(raw) {
+      const text = String(raw ?? '');
+      if (text === '') return '';
+      const ms = Date.parse(text);
+      if (!Number.isFinite(ms)) return text.length > 16 ? text.slice(0, 16) : text;
+      const d = new Date(ms);
+      const pad = (v) => String(v).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function ErrorLine({ message, t }) {
+      return h('div', { className: 'hfd-error' }, message || t('card.empty'));
+    }
+
+    function DocListCard(props) {
+      const t = props.t;
+      const phase = props.phase;
+      const view = viewOf(props.block);
+      if (phase !== 'result') {
+        return h('div', { className: 'hfd-card' }, h('div', { className: 'hfd-note' }, t('card.loading')));
+      }
+      if (!view || view.ok === false || view.kind === 'doc-error') {
+        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, t }));
+      }
+      const items = Array.isArray(view.items) ? view.items : [];
+      const source = String(view.source ?? '');
+      const total = Number(view.total ?? items.length);
+      if (items.length === 0) {
+        return h('div', { className: 'hfd-card' },
+          h('div', { className: 'hfd-head' }, t('nav'), source ? h('span', { className: 'hfd-sub' }, source) : null),
+          h('div', { className: 'hfd-note' }, t('card.empty')));
+      }
+      return h('div', { className: 'hfd-card' },
+        h('div', { className: 'hfd-head' },
+          t('nav'),
+          source ? h('span', { className: 'hfd-sub' }, source) : null,
+          h('span', { className: 'hfd-sub' }, t('card.total').replace('{n}', String(total)))),
+        h('ul', { className: 'hfd-list' },
+          items.map((item, index) => h('li', { key: `${item.id || index}`, className: 'hfd-row' },
+            h('span', { className: 'hfd-name' }, item.name || ''),
+            h('span', { className: 'hfd-meta' },
+              item.isDir ? t('card.dir') : fmtSize(item.size) || '',
+              item.mtime ? ` · ${fmtTime(item.mtime)}` : ''),
+            item.url
+              ? h('a', {
+                className: 'hfd-link hfd-share',
+                href: item.url,
+                target: '_blank',
+                rel: 'noreferrer noopener',
+                title: item.url,
+              }, item.url)
+              : null,
+            item.url
+              ? h('a', {
+                className: 'hfd-btn hfd-btn-mini',
+                href: item.url,
+                target: '_blank',
+                rel: 'noreferrer noopener',
+              }, t('card.open'))
+              : null))),
+        (total > items.length || view.hasMore)
+          ? h('div', { className: 'hfd-note' }, t('card.more'))
+          : null);
+    }
+
+    function DocCard(props) {
+      const t = props.t;
+      const phase = props.phase;
+      const view = viewOf(props.block);
+      if (phase !== 'result') {
+        return h('div', { className: 'hfd-card' }, h('div', { className: 'hfd-note' }, t('card.loading')));
+      }
+      if (!view || view.ok === false || view.kind === 'doc-error') {
+        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, t }));
+      }
+      const rows = [
+        [t('card.path'), view.path],
+        [t('card.owner'), view.owner],
+        [t('card.mtime'), view.mtime ? fmtTime(view.mtime) : ''],
+        [t('card.revision'), view.revision],
+      ].filter(([, value]) => value);
+      return h('div', { className: 'hfd-card' },
+        h('div', { className: 'hfd-head' },
+          String(view.name ?? ''),
+          view.size ? h('span', { className: 'hfd-sub' }, fmtSize(view.size)) : null),
+        h('div', { className: 'hfd-kv' },
+          rows.map(([key, value]) => h(React.Fragment, { key },
+            h('span', { className: 'hfd-k' }, key),
+            h('span', { className: 'hfd-v', title: String(value) }, String(value))))),
+        view.url
+          ? h('div', { className: 'hfd-actions' },
+            h('a', { className: 'hfd-btn', href: String(view.url), target: '_blank', rel: 'noreferrer noopener' }, t('card.open')))
+          : null);
+    }
+
+    function DownloadCard(props) {
+      const t = props.t;
+      const phase = props.phase;
+      const view = viewOf(props.block);
+      const [copied, setCopied] = useState(false);
+      if (phase !== 'result') {
+        return h('div', { className: 'hfd-card' }, h('div', { className: 'hfd-note' }, t('card.loading')));
+      }
+      if (!view || view.ok === false || view.kind === 'doc-error') {
+        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, t }));
+      }
+      const onCopy = () => {
+        const path = String(view.filePath ?? '');
+        if (path === '') return;
+        try {
+          globalThis.navigator?.clipboard?.writeText(path);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        } catch {
+          setCopied(false);
+        }
+      };
+      return h('div', { className: 'hfd-card' },
+        h('div', { className: 'hfd-head' },
+          String(view.name ?? ''),
+          view.bytes ? h('span', { className: 'hfd-sub' }, fmtSize(view.bytes)) : null),
+        h('div', { className: 'hfd-kv' },
+          h('span', { className: 'hfd-k' }, t('card.savedTo')),
+          h('span', { className: 'hfd-v', title: String(view.filePath ?? '') }, String(view.filePath ?? ''))),
+        h('div', { className: 'hfd-actions' },
+          h('button', { className: 'hfd-btn', onClick: onCopy, type: 'button' },
+            copied ? t('card.copied') : t('card.copyPath'))));
+    }
+
+    /**
+     * 上传结果卡。两种形态：
+     *
+     *   - `uploaded`：一行结论（新建 / 覆盖 / 副本）+ 落点。
+     *   - `conflict`：**不是错误**，是需要用户拍板。卡片把「云端那份是什么状态」摆出来，
+     *     再给两个选项，每个选项配一句可直接发出去的话。
+     *
+     * 为什么不放「覆盖 / 保留两者」两个真按钮：工具卡片槽位拿不到 `sessionId`，
+     * 写不进会话草稿；而伪造一次工具调用等于让界面绕过模型直接改云端数据，
+     * 与设计 §5.5「界面不代理云文档操作」冲突。所以按钮只做「复制这句话」，
+     * 用户粘进输入框发出去，模型再带着 decisionToken 重调工具——决定权始终在用户手上，
+     * 而且这次决定会留在会话历史里。
+     */
+    function UploadCard(props) {
+      const t = props.t;
+      const phase = props.phase;
+      const view = viewOf(props.block);
+      const [copied, setCopied] = useState('');
+      if (phase !== 'result') {
+        return h('div', { className: 'hfd-card' }, h('div', { className: 'hfd-note' }, t('card.loading')));
+      }
+      if (!view || view.ok === false || view.kind === 'doc-error') {
+        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, t }));
+      }
+
+      const name = String(view.fileName ?? '');
+      const conflict = view.conflict && typeof view.conflict === 'object' ? view.conflict : null;
+
+      const copyAsk = (action) => {
+        const text = t(action === 'overwrite' ? 'upload.ask.overwrite' : 'upload.ask.copy')
+          .replace('{name}', name);
+        try {
+          globalThis.navigator?.clipboard?.writeText(text);
+          setCopied(action);
+          setTimeout(() => setCopied(''), 1500);
+        } catch {
+          setCopied('');
+        }
+      };
+
+      if (String(view.status ?? '') === 'conflict' && conflict) {
+        const high = String(conflict.level ?? '') === 'others_after_download';
+        const rows = [
+          [t('upload.conflict.version'), conflict.existingVersion === null || conflict.existingVersion === undefined
+            ? '—'
+            : String(conflict.existingVersion)],
+          [t('upload.conflict.mtime'), conflict.existingMtime ? fmtTime(conflict.existingMtime) : '—'],
+          [t('upload.conflict.count'), String(conflict.versionCount ?? 0)],
+        ];
+        return h('div', { className: 'hfd-card' },
+          h('div', { className: 'hfd-head' },
+            t('upload.conflict.title'),
+            h('span', { className: 'hfd-sub' }, name)),
+          // 冲突结论单独一行，用 error 色只在「别人改过」这一档：把最危险的情况显眼标出来，
+          // 其余档位用普通注释色，避免"到处都是红的"导致用户脱敏。
+          high
+            ? h('div', { className: 'hfd-error' }, String(conflict.message ?? ''))
+            : h('div', { className: 'hfd-note' }, String(conflict.message ?? '')),
+          h('div', { className: 'hfd-kv' },
+            rows.map(([key, value]) => h(React.Fragment, { key },
+              h('span', { className: 'hfd-k' }, key),
+              h('span', { className: 'hfd-v' }, value)))),
+          h('div', { className: 'hfd-note' }, t('upload.conflict.choose')),
+          h('div', { className: 'hfd-actions' },
+            h('button', { className: 'hfd-btn', type: 'button', onClick: () => copyAsk('overwrite') },
+              copied === 'overwrite' ? t('upload.copied') : `${t('upload.option.overwrite')} · ${t('upload.copy')}`),
+            h('button', { className: 'hfd-btn hfd-btn-primary', type: 'button', onClick: () => copyAsk('copy') },
+              copied === 'copy' ? t('upload.copied') : `${t('upload.option.copy')} · ${t('upload.copy')}`)));
+      }
+
+      const mode = String(view.mode ?? '');
+      const modeLabel = mode === 'overwrite'
+        ? t('upload.mode.overwrite')
+        : mode === 'copy' ? t('upload.mode.copy') : t('upload.mode.new');
+      const docUrl = String(view.url ?? '');
+      return h('div', { className: 'hfd-card' },
+        h('div', { className: 'hfd-head' },
+          t('upload.done'),
+          h('span', { className: 'hfd-sub' }, name)),
+        h('div', { className: 'hfd-kv' },
+          h('span', { className: 'hfd-k' }, t('upload.size')),
+          h('span', { className: 'hfd-v' }, fmtSize(view.bytes) || '—'),
+          h('span', { className: 'hfd-k' }, t('upload.mode')),
+          h('span', { className: 'hfd-v' }, modeLabel),
+          docUrl !== '' ? h('span', { className: 'hfd-k' }, t('upload.link')) : null,
+          docUrl !== '' ? h('span', { className: 'hfd-v hfd-url' },
+            h('a', {
+              className: 'hfd-link',
+              href: docUrl,
+              target: '_blank',
+              rel: 'noreferrer noopener',
+              title: docUrl,
+            }, docUrl)) : null));
+    }
+
+    /**
+     * 打开授权页：**优先壳内浏览器页签**，其次系统浏览器，最后把链接交给用户手动打开。
+     *
+     * 为什么不能只写 `window.open`：桌面壳把工作区发出的 `window.open` 一律拒掉
+     * （`setWindowOpenHandler` 返回 deny），再按目标分类判成 external 交给
+     * `electron.shell.openExternal`。也就是说在壳里 `window.open` 的**唯一**结局
+     * 就是系统默认浏览器——内网精简镜像上没登记默认浏览器时表现为"点了没反应"，
+     * 用户看不到任何提示，日志里只有一句 external.open-failed。
+     *
+     * 壳内页签走宿主内置 browser 页签（`sidebarRight.openTab('browser', { params: { url } })`），
+     * 不新增宿主协议、不依赖宿主版本。**不退回自建 iframe 页签**：授权页是顶层导航，
+     * 放进 iframe 会被站点拒绝，看着"打开了"其实是空白，比不开更糟。
+     *
+     * @returns {'tab'|'external'|'blocked'} 实际落在哪里，界面据此说不同的话
+     */
+    function openAuthorization(url) {
+      const target = String(url ?? '');
+      if (target === '') return 'blocked';
+
+      const right = sidebarRightRef ?? safeService(hostCtx, 'sidebarRight');
+      const tabs = sidebarTabsRef ?? safeService(hostCtx, 'sidebarRightTabs');
+      if (right && typeof right.openTab === 'function'
+          && hasTab(tabs, BROWSER_TAB) && tryOpen(right, BROWSER_TAB, { params: { url: target } })) {
+        return 'tab';
+      }
+
+      try {
+        const opened = globalThis.open?.(target, '_blank', 'noopener,noreferrer');
+        if (opened !== null && opened !== undefined) return 'external';
+      } catch {
+        // 弹窗被拦
+      }
+      return 'blocked';
+    }
+
+    /** 严格注入代理下读未注入的服务会抛，统一吞掉。 */
+    function safeService(ctx, key) {
+      try {
+        return ctx?.[key] ?? null;
+      } catch {
+        return null;
+      }
+    }
+
+    /** 页签类型是否已注册。拿不到注册表时按"有"处理，让 openTab 自己给结论。 */
+    function hasTab(tabs, kind) {
+      if (!tabs || typeof tabs.get !== 'function') return true;
+      try {
+        return tabs.get(kind) !== undefined;
+      } catch {
+        return true;
+      }
+    }
+
+    function tryOpen(right, kind, options) {
+      try {
+        if (options) right.openTab(kind, options);
+        else right.openTab(kind);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    async function apiCall(path, method = 'GET') {
+      const res = await fetch(`${API}${path}`, { method, headers: { 'content-type': 'application/json' } });
+      let body = null;
+      try {
+        body = await res.json();
+      } catch {
+        body = null;
+      }
+      if (!body) return { ok: false, error: { message: `HTTP ${res.status}` } };
+      return body;
+    }
+
+    function AccountSection(props) {
+      const t = props.t;
+      const [state, setState] = useState({ loading: true });
+      const [busy, setBusy] = useState('');
+      const [message, setMessage] = useState('');
+      /** 自动打开失败时留着的授权地址：界面就地渲染成可点链接，不能让"点了没反应"发生。 */
+      const [blockedUrl, setBlockedUrl] = useState('');
+      /**
+       * 已在壳内页签打开时的备用出口。
+       *
+       * 企业统一认证不一定肯在 Electron 内置浏览会话里跑（要求指定浏览器、客户端证书、
+       * 桌面 SSO 插件都会让页面停住）。这类问题只能在使用现场发现，所以给用户一个
+       * 一键切系统浏览器的退路，而不是让他去改配置或找 IT。
+       */
+      const [fallbackUrl, setFallbackUrl] = useState('');
+      const aliveRef = useRef(true);
+
+      const refresh = useCallback(async () => {
+        const res = await apiCall('/status');
+        if (!aliveRef.current) return;
+        if (res.ok) setState({ loading: false, ...res.value });
+        else setState({ loading: false, error: res.error });
+      }, []);
+
+      useEffect(() => {
+        aliveRef.current = true;
+        refresh();
+        return () => {
+          aliveRef.current = false;
+        };
+      }, [refresh]);
+
+      // 授权是浏览器里的动作，Host 侧靠回调收尾；这里做一个温和的轮询，等用户回来。
+      useEffect(() => {
+        if (!state.pending) return undefined;
+        const timer = setInterval(refresh, 1500);
+        return () => clearInterval(timer);
+      }, [state.pending, refresh]);
+
+      const onLogin = async () => {
+        setBusy('login');
+        setMessage('');
+        setBlockedUrl('');
+        setFallbackUrl('');
+        try {
+          const res = await apiCall('/login', 'POST');
+          if (res.ok && res.value?.authorizeUrl) {
+            // 壳内优先：桌面壳会把 window.open 转成"系统默认浏览器"，而内网终端
+            // 常常没有默认浏览器——那种机器上"登录"按钮就是死的。见 openAuthorization。
+            const where = openAuthorization(res.value.authorizeUrl);
+            if (where === 'blocked') setBlockedUrl(res.value.authorizeUrl);
+            if (where === 'tab') setFallbackUrl(res.value.authorizeUrl);
+            setMessage(
+              where === 'tab' ? t('account.openedTab')
+                : where === 'external' ? t('account.openedExternal')
+                  : t('account.openBlocked'),
+            );
+            await refresh();
+          } else {
+            setMessage(res.error?.message || t('account.env'));
+          }
+        } catch (err) {
+          setMessage(String(err?.message || err));
+        } finally {
+          setBusy('');
+        }
+      };
+
+      const onDisconnect = async () => {
+        setBusy('logout');
+        setMessage('');
+        try {
+          await apiCall('/logout', 'POST');
+          await refresh();
+        } finally {
+          setBusy('');
+        }
+      };
+
+      if (state.loading) {
+        return h('div', { className: 'hfd-sec' }, h('div', { className: 'hfd-note' }, t('card.loading')));
+      }
+
+      const connected = state.connected === true;
+      const statusText = connected
+        ? t('account.connected')
+        : state.state === 'mismatch' ? t('account.mismatch')
+          : state.state === 'expired' ? t('account.expired')
+            : t('account.disconnected');
+
+      return h('div', { className: 'hfd-sec' },
+        h('div', { className: 'hfd-head' }, t('account.title'),
+          h('span', { className: 'hfd-state' },
+            h('span', { className: `hfd-dot${connected ? ' on' : state.state === 'expired' || state.state === 'mismatch' ? ' warn' : ''}` }),
+            statusText)),
+        h('div', { className: 'hfd-kv' },
+          h('span', { className: 'hfd-k' }, t('account.site')),
+          h('span', { className: 'hfd-v', title: String(state.site ?? '') }, String(state.site ?? '—')),
+          h('span', { className: 'hfd-k' }, t('account.user')),
+          // 姓名优先（人最直观），没有就用脱敏工号，再没有才落到内部 id。
+          h('span', { className: 'hfd-v' }, state.userName || state.account || state.userId || '—'),
+          h('span', { className: 'hfd-k' }, t('account.identity')),
+          // 这一行是 issue #260 的落地：把「核验到什么程度」直接摆给用户，
+          // 而不是用一个「已连接」把「没核验」也盖过去。
+          h('span', { className: 'hfd-v' }, t(`account.binding.${state.binding || 'unverified'}`)),
+          h('span', { className: 'hfd-k' }, t('account.expires')),
+          h('span', { className: 'hfd-v' }, state.expiresAt ? fmtTime(new Date(state.expiresAt).toISOString()) : '—')),
+        h('div', { className: 'hfd-actions' },
+          h('button', {
+            className: 'hfd-btn hfd-btn-primary',
+            type: 'button',
+            disabled: busy !== '',
+            onClick: onLogin,
+          }, connected ? t('account.relogin') : t('account.login')),
+          connected
+            ? h('button', { className: 'hfd-btn', type: 'button', disabled: busy !== '', onClick: onDisconnect }, t('account.disconnect'))
+            : null),
+        message ? h('div', { className: 'hfd-note' }, message) : null,
+        // 自动打开全失败时，链接必须就地露出来：这是"点了没反应"的唯一出口。
+        blockedUrl !== ''
+          ? h('div', { className: 'hfd-note' },
+            h('a', { href: blockedUrl, target: '_blank', rel: 'noopener noreferrer' }, t('account.openHere')))
+          : null,
+        // 壳内页签已经打开，但认证站可能在壳里跑不起来；给一个不改配置的退路。
+        fallbackUrl !== ''
+          ? h('div', { className: 'hfd-note' },
+            h('button', {
+              className: 'hfd-btn',
+              type: 'button',
+              onClick: () => {
+                try {
+                  globalThis.open?.(fallbackUrl, '_blank', 'noopener,noreferrer');
+                } catch {
+                  // 弹窗被拦时上面的链接仍在，不额外报错
+                }
+              },
+            }, t('account.useExternal')))
+          : null,
+        state.error ? h(ErrorLine, { message: state.error.message, t }) : null,
+        h('div', { className: 'hfd-note' }, t('account.hint')));
+    }
+
+    function apply(ctx) {
+      hostCtx = ctx;
+      const t = ctx.locale.bind(NS);
+      ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'forge-docs: dictionaries');
+      ctx.effect(() => {
+        if (typeof document === 'undefined') return () => {};
+        const existing = document.querySelector(`style[data-plugin-css="${STYLE_ID}"]`);
+        if (existing) return () => {};
+        const tag = document.createElement('style');
+        tag.dataset.plugin = PLUGIN_ID;
+        tag.dataset.pluginCss = STYLE_ID;
+        tag.textContent = CSS;
+        document.head.appendChild(tag);
+        return () => tag.remove();
+      }, 'forge-docs: styles');
+
+      const cards = [
+        ['forge_docs_search', DocListCard],
+        ['forge_docs_list', DocListCard],
+        ['forge_docs_meta', DocCard],
+        ['forge_docs_download', DownloadCard],
+        ['forge_docs_upload', UploadCard],
+      ];
+
+      for (const [key, Component] of cards) {
+        ctx.effect(
+          () => ctx.slots.inject(SLOT_TOOLVIEW, () => ctx.slots.register({
+            name: SLOT_TOOLVIEW,
+            key,
+            locale: NS,
+            inject: () => ({ t }),
+          }, Component)),
+          `forge-docs: card ${key}`,
+        );
+      }
+
+      ctx.effect(
+        () => ctx.slots.inject(SLOT_SETTINGS, () => ctx.slots.register({
+          name: SLOT_SETTINGS,
+          id: 'forge-docs',
+          order: 60,
+          label: () => t('nav'),
+          locale: NS,
+          inject: () => ({ t }),
+        }, AccountSection)),
+        'forge-docs: settings section',
+      );
+
+      // 授权页优先在壳体内置的 browser 页签打开；这里只记录服务引用。
+      if (typeof ctx.inject === 'function') {
+        ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
+          sidebarRightRef = scope.sidebarRight ?? null;
+          sidebarTabsRef = scope.sidebarRightTabs ?? null;
+          return () => {
+            if (sidebarRightRef === scope.sidebarRight) sidebarRightRef = null;
+            if (sidebarTabsRef === scope.sidebarRightTabs) sidebarTabsRef = null;
+          };
+        });
+      }
+    }
+
+    const inject = ['slots', 'locale'];
+
+    // `openAuthorization` 导出：登录落在哪个浏览器是用户可感知的行为，必须可测。
+    return {
+      apply, inject, openAuthorization, DocListCard, DocCard, DownloadCard, UploadCard,
+      AccountSection,
+    };
+  },
+});
