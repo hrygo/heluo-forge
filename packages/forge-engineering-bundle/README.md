@@ -22,9 +22,9 @@
 
 Issue 交付流程调用 Teamflow 工具，而 Teamflow 必须作为独立 bundle 挂在同一 profile 里，因此套件在 `heluo.companions` 声明它（当前 `dsh-plugin-teamflow@^0.3.5`，`required` 省略即 `false`）：[详细设计 §2.2](../../docs/design/plugins/forge-engineering.md#22-伴随包teamflow)。
 
-- 范围声明不随研发套件打包，也不要求构建机提供伴随包来源。套件首次经受管安装器装入后，安装器通过 profile 已配置的受管 `dsh plugin` 查询 npm 源，在范围内按语义版本从高到低选择 `engines.dsh` 兼容当前宿主且带 `dsh.bundle.patch` 的最高版本，再以 `dsh plugin add ... --save-exact` 安装；不覆盖已有依赖、安装目录或停用选择。
-- 解析、源认证、兼容性、安装或结果核验失败只写入 `.heluo-engineering-auto-companions.json` 并输出告警，不回滚已完成的研发套件安装，也不让安装器失败。设置页可读取状态并显式重试，不展示复制命令或手写安装指南。
-- [client.js](client.js) 通过同源的 `./teamflow` 服务路由显示 Teamflow 的真实状态：未安装可安装、安装中禁用、失败显示原因并可重试、成功显示已安装版本；`applied` 直接刷新生效，`restart-required` 时由桌面工作区桥提供一键重启。没有桌面桥的浏览器环境不宣称可以重启宿主。
+- 范围声明不随研发套件打包，也不要求构建机提供伴随包来源。套件首次经受管安装器装入后，安装器仅在本地离线写入 `pending` 状态（零联网、不调用包管理器）；已有依赖、安装目录或停用选择直接跳过并记 `skipped`。
+- 宿主启动并加载 `./teamflow` 后，在后台异步消费 `pending` 状态一次，经宿主 `PluginManager`（`inspect`/`installBundle`）按声明范围解析兼容当前宿主的最高版本并完成受管安装；失败只写入 `.heluo-engineering-auto-companions.json`，不回滚研发套件，也不阻塞宿主启动。
+- [client.js](client.js) 通过同源的 `./teamflow` 服务路由在设置页卡片与 `shell.overlay` 全局横幅间共享真实状态：后台自动安装进行中横幅静默不弹窗；未安装可安装、安装中禁用、失败显示可操作原因并可重试、成功显示已安装版本；`applied` 直接刷新生效，`restart-required` 时由桌面工作区桥提供一键重启。没有桌面桥的浏览器环境不宣称可以重启宿主，页面不展示复制命令或手写安装指南。
 - 精确版本声明仍保留原有交付形态：员工包构建机取得 tgz，把 `companions.json` 与伴随 tgz 随套件交付，由安装器在同一事务中暂存、安装、写回执和回滚；不支持把精确版本声明写成 `latest`。真实内网源认证、双端实机安装与重启尚未联调。
 
 ## 验证与已知限制

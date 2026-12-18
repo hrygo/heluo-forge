@@ -2956,42 +2956,6 @@ export function autoCompanionEngineAllows(hostVersion, enginesRange) {
   return typeof enginesRange === 'string' && companionSatisfies(hostVersion, enginesRange);
 }
 
-/** 从包管理器/CLI 输出中提取第一个完整 JSON 值；日志行不参与解析。 */
-function cliJsonValue(output) {
-  const text = String(output ?? '');
-  const starts = [...text.matchAll(/[\[{]/gu)].map((match) => match.index);
-  for (const start of starts) {
-    const stack = [];
-    let inString = false;
-    let escaped = false;
-    for (let index = start; index < text.length; index += 1) {
-      const char = text[index];
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (char === '\\') escaped = true;
-        else if (char === '"') inString = false;
-        continue;
-      }
-      if (char === '"') { inString = true; continue; }
-      if (char === '{' || char === '[') stack.push(char);
-      else if (char === '}' || char === ']') {
-        const expected = char === '}' ? '{' : '[';
-        if (stack.pop() !== expected) break;
-        if (stack.length === 0) {
-          try { return JSON.parse(text.slice(start, index + 1)); } catch { break; }
-        }
-      }
-    }
-  }
-  return null;
-}
-
-function autoCompanionField(value, field) {
-  if (value === null || typeof value !== 'object') return undefined;
-  if (Object.hasOwn(value, field)) return value[field];
-  return field.split('.').reduce((current, key) => (current !== null && typeof current === 'object' ? current[key] : undefined), value);
-}
-
 const TEAMFLOW_AUTO_STATE_FILE = '.heluo-engineering-auto-companions.json';
 const TEAMFLOW_AUTO_STATE_SCHEMA = 1;
 const TEAMFLOW_AUTO_PACKAGE = 'dsh-plugin-teamflow';

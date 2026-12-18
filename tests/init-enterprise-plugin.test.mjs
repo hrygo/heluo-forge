@@ -2398,8 +2398,6 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
   const configQueryCalls = [];
   const offlineMetaFailure = { enabled: false };
   const autoCompanionCalls = [];
-  const autoCompanionEnvs = [];
-  const autoCompanionAddEnvs = [];
   const toolchainCalls = [];
   const npmCalls = [];
   const npmLatest = {};
@@ -2449,10 +2447,8 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
         configQueryCalls.push(args);
         return { code: 0, stdout: JSON.stringify(registryConfig), stderr: '' };
       }
-      if (args[3] === 'add' && /^dsh-plugin-teamflow@.+$/u.test(args[4] ?? '')) autoCompanionAddEnvs.push(options?.env);
       if (args[3] === 'view' && autoCompanionRegistry !== undefined) {
         autoCompanionCalls.push(args);
-        autoCompanionEnvs.push(options?.env);
         const requested = args[4];
         if (requested === COMPANION) {
           return { code: 0, stdout: `${JSON.stringify(Object.keys(autoCompanionRegistry))}\n`, stderr: '' };
@@ -2606,7 +2602,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
   };
   const verify = () => verifyInstalledFoundation({ profile: profileName, dsh: dshPath, env, exec });
   return {
-    root, ...profile, env, deliveries, rejectNext, rejectAll, packageCalls, packageEnvs, configQueryCalls, offlineMetaFailure, autoCompanionCalls, autoCompanionEnvs, autoCompanionAddEnvs, toolchainCalls, npmCalls, npmLatest, toolchainProbes, cliRecordsAtWrite, cliRecords, run, verify, prepare,
+    root, ...profile, env, deliveries, rejectNext, rejectAll, packageCalls, packageEnvs, configQueryCalls, offlineMetaFailure, autoCompanionCalls, toolchainCalls, npmCalls, npmLatest, toolchainProbes, cliRecordsAtWrite, cliRecords, run, verify, prepare,
     useInstaller: (value) => { installer = value; },
     dump: (text) => { configured = text; },
   };
