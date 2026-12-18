@@ -1,1 +1,0 @@
-- 修复 macOS arm64 安装包在 afterPack 修改 Info.plist 与裁剪语言包后未补做 ad-hoc 重签导致原有封签失效的问题，并在内网下载页补充浏览器下载后的 Gatekeeper 首开解除隔离命令指引（#1118）。

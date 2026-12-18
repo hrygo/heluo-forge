@@ -1,1 +1,0 @@
-- 桌面端为内置 DSH 宿主及子进程启用版本隔离的本机非漫游盘 V8 编译缓存（`NODE_COMPILE_CACHE`），加速 Windows 虚拟桌面慢盘环境下的日常启动，支持通过 `HELUO_DESKTOP_DISABLE_COMPILE_CACHE=1` 关闭（#1109）。
