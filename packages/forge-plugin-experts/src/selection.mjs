@@ -347,6 +347,14 @@ export function createSelectionService(ports) {
     return verifyEntry(params, { consumeEntry: false });
   }
 
+  // Only a verified, live turn may retain its selection through model inference.
+  function bindTurn(entry, expiresAt) {
+    if (pending.get(entry.selectionToken) !== entry || now() >= entry.expiresAt) {
+      throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Selection expired before turn binding');
+    }
+    pending.set(entry.selectionToken, Object.freeze({ ...entry, expiresAt }));
+  }
+
   function consume(params) {
     return verifyEntry(params, { consumeEntry: true });
   }
@@ -359,6 +367,7 @@ export function createSelectionService(ports) {
   return Object.freeze({
     prepare,
     inspect,
+    bindTurn,
     consume,
     discard,
     invalidateScope,

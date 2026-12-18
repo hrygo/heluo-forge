@@ -2257,16 +2257,32 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // A remount can replay the original receipt after a newer poll or SSE update.
+    // Keep only phase metadata, scoped to one request and one execution generation.
+    const recentTaskPhases = new Map();
+    taskScopeChangedListeners.add(() => recentTaskPhases.clear());
+    function visibleTaskPhase(task) {
+      const id = normalizeCardId(task?.requestId);
+      const previous = id && recentTaskPhases.get(id);
+      if (!previous || advancesTaskGeneration(previous, task)) return task;
+      const earlyReceipt = task.status === 'accepted' || task.status === 'queued';
+      const terminal = ['completed', 'succeeded', 'failed', 'cancelled'].includes(previous.status);
+      if (earlyReceipt || (terminal && ['running', 'cancelling'].includes(task.status))) {
+        return { ...task, status: previous.status };
+      }
+      return task;
+    }
+
     function ExpertTaskStatusCard(props = {}) {
       const initial = props.initialTask ?? props.task ?? null;
-      const [task, setTask] = React.useState(initial);
+      const [task, setTask] = React.useState(visibleTaskPhase(initial));
       const initialRef = React.useRef(initial);
       const [rawExpanded, setRawExpanded] = React.useState(false);
       const [followupText, setFollowupText] = React.useState('');
       const [busy, setBusy] = React.useState(false);
       const [notice, setNotice] = React.useState(null);
       const pendingFollowupRef = React.useRef(null);
-      const taskRef = React.useRef(initial);
+      const taskRef = React.useRef(task);
       const operationRef = React.useRef(null);
       const reconcileVersionRef = React.useRef(0);
       const resultAccessDeniedRef = React.useRef(false);
@@ -2275,7 +2291,18 @@ window.__ModuleLoader__.load({
       const switchedTask = initial !== initialRef.current
         && !sameCardTask(initialRef.current, initial)
         && !sameCardTask(taskRef.current, initial);
-      const model = deriveTaskCardModel(switchedTask ? initial : task);
+      const displayedTask = visibleTaskPhase(switchedTask ? initial : task);
+      const model = deriveTaskCardModel(displayedTask);
+      React.useEffect(() => {
+        const id = normalizeCardId(displayedTask?.requestId);
+        if (!id || scopeInvalidatedRef.current) return;
+        if (['queued', 'running', 'cancelling', 'completed', 'succeeded', 'cancelled', 'failed', 'waiting_user'].includes(displayedTask.status)) {
+          recentTaskPhases.set(id, { status: displayedTask.status, runGeneration: displayedTask.runGeneration });
+          if (recentTaskPhases.size > 256) recentTaskPhases.delete(recentTaskPhases.keys().next().value);
+        } else if (displayedTask.status === 'not_found' || displayedTask.status === 'accepted') {
+          recentTaskPhases.delete(id);
+        }
+      }, [displayedTask?.requestId, displayedTask?.status, displayedTask?.runGeneration]);
       const stages = deriveTaskStageProgress(model.status);
       const activeRequestId = model.requestId;
       const showRetainedDraft = !switchedTask && model.status === 'not_found'

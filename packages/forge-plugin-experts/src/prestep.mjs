@@ -47,6 +47,7 @@ function snapshotDraft({ taskText, draftVersion, reuseRefs }) {
  * @param {{
  *   isDispatchEnabled: () => boolean,
  *   resolveScope: () => Promise<object>,
+ *   bindTurnSelection?: (entry: object, expiresAt: number) => void,
  *   inspectSelection: (params: object) => object,
  *   discardSelection?: (selectionToken: string) => void,
  *   onTurnFinalized?: (event: object) => void,
@@ -352,6 +353,7 @@ export function createPreStepGuard(ports) {
       && DRAFT_RECOVERY_ID_RE.test(binding.draftRecoveryId)
       ? binding.draftRecoveryId
       : null;
+    ports.bindTurnSelection?.(binding, createdAt + turnTtlMs);
     activeTurns.set(turnId, {
       turnId,
       selectionToken: binding.selectionToken,

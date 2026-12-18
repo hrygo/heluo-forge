@@ -335,3 +335,26 @@ test('selection defaults to <= 60s TTL and binds payloadDigest and policyVersion
   );
   assert.equal(selection.pendingCount(), 0);
 });
+
+test('only selections bound to a live turn survive slow inference and remain single use', async () => {
+  let time = 1_700_000_000_000;
+  const scope = makeScope();
+  const selection = createSelectionService({
+    isDispatchEnabled: () => true,
+    resolveScope: async () => scope,
+    assertScopeCurrent: () => {},
+    resolveSessionScope: async () => ({ delegationScope: 'proj-alpha' }),
+    now: () => time,
+  });
+  const draft = { expertId: 'exp-1', sessionId: 'sess-1', scopeEpoch: 1, taskText: 'slow inference' };
+  const { selectionToken } = await selection.prepare(draft);
+  const input = { ...draft, scope, selectionToken };
+  selection.bindTurn(selection.inspect(input), time + 300_000);
+  time += 75_000;
+  assert.equal(selection.consume(input).expertId, draft.expertId);
+  assert.throws(() => selection.consume(input), { code: 'EXPERT_SELECTION_INVALID' });
+  const next = { ...input, selectionToken: (await selection.prepare(draft)).selectionToken };
+  selection.bindTurn(selection.inspect(next), time + 300_000);
+  time += 300_001;
+  assert.throws(() => selection.consume(next), { code: 'EXPERT_SELECTION_INVALID' });
+});

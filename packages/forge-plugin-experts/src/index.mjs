@@ -223,6 +223,7 @@ export function createExpertsHost(ports) {
     isDispatchEnabled: () => dispatchEnabled,
     resolveScope: () => scope.resolveForRequest(),
     inspectSelection: (params) => selection.inspect(params),
+    bindTurnSelection: selection.bindTurn,
     discardSelection: (token) => selection.discard(token),
     onTurnFinalized: async (event) => {
       const { scope: targetScope, ...wireEvent } = event ?? {};
