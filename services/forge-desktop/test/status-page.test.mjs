@@ -253,15 +253,56 @@ test('initializing wait game is immediately ready on open, activates on interact
   assert.equal(abortPage.signals.length, beforeAbort);
 });
 
-test('wait game respects game=0 kill-switch, prefers-reduced-motion, allows starting, and stays hidden in non-wait states', () => {
-  const timers = [];
-  const fakeSetTimeout = (fn, ms) => {
-    const id = timers.length + 1;
-    timers.push({ id, fn, ms });
-    return { id, unref() {} };
+function gameCanvasContext(overrides = {}) {
+  return {
+    setTransform() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
+    quadraticCurveTo() {}, closePath() {}, stroke() {}, arc() {}, fill() {},
+    ...overrides,
   };
+}
 
-  const disabled = renderStatus({ state: 'initializing', step: '1', game: '0' }, { setTimeout: fakeSetTimeout, clearTimeout() {} });
+for (const state of ['initializing', 'starting']) {
+  test(`wait game shows a static, playable standby with reduced motion during ${state}`, () => {
+    const listeners = new Map();
+    let draws = 0;
+    let frame = null;
+    const matchMedia = (q) => ({ matches: q === '(prefers-reduced-motion: reduce)' });
+    const page = renderStatus({ state }, {
+      window: {
+        matchMedia,
+        addEventListener(type, fn) { listeners.set(type, fn); },
+      },
+      canvasContext: gameCanvasContext({ fillRect() { draws += 1; } }),
+      requestAnimationFrame(cb) { frame = cb; return 1; },
+      cancelAnimationFrame() { frame = null; },
+    });
+    assert.equal(page.elements.get('game-stage').hidden, false);
+    assert.equal(page.elements.get('game-invite').hidden, true);
+    assert.ok(draws > 0, 'draws the standby frame');
+    assert.equal(frame, null, 'no animation loop before user input');
+    assert.deepEqual(page.signals, [], 'standby does not delay workspace entry');
+
+    const untouched = renderStatus({ state }, { window: { matchMedia } });
+    untouched.window.__heluoSetWorkspaceReady();
+    assert.deepEqual(untouched.signals, ['#heluo-enter-workspace']);
+
+    if (state === 'initializing') page.elements.get('game-canvas').dispatch('pointerdown');
+    else listeners.get('keydown')({ code: 'Space' });
+    assert.equal(typeof frame, 'function');
+    assert.deepEqual(page.signals, ['#heluo-game-active']);
+    const standbyDraws = draws;
+    frame(100);
+    assert.ok(draws > standbyDraws, 'the game renders after user input');
+    page.elements.get('close-game-btn').click();
+    assert.equal(frame, null);
+    assert.equal(page.elements.get('game-invite').hidden, false);
+    page.elements.get('open-game-btn').click();
+    assert.deepEqual(page.signals, ['#heluo-game-active', '#heluo-game-idle', '#heluo-game-active']);
+  });
+}
+
+test('wait game respects game=0 kill-switch, allows starting, and stays hidden in non-wait states', () => {
+  const disabled = renderStatus({ state: 'initializing', step: '1', game: '0' });
   assert.equal(disabled.elements.get('game-stage').hidden, true, 'game=0 keeps stage hidden');
   assert.equal(disabled.elements.get('game-invite').hidden, true, 'game=0 keeps invite hidden');
   disabled.elements.get('game-canvas').dispatch('pointerdown');
@@ -269,24 +310,8 @@ test('wait game respects game=0 kill-switch, prefers-reduced-motion, allows star
   assert.equal(disabled.elements.get('game-stage').hidden, true);
   assert.deepEqual(disabled.signals, []);
 
-  timers.length = 0;
-  const reduced = renderStatus(
-    { state: 'initializing', step: '1' },
-    {
-      setTimeout: fakeSetTimeout,
-      clearTimeout() {},
-      window: { matchMedia: (q) => ({ matches: q === '(prefers-reduced-motion: reduce)' }) },
-    },
-  );
-  assert.equal(reduced.elements.get('game-stage').hidden, true, 'prefers-reduced-motion keeps stage hidden');
-  assert.equal(reduced.elements.get('game-invite').hidden, true, 'prefers-reduced-motion keeps invite hidden');
-  reduced.elements.get('game-canvas').dispatch('pointerdown');
-  reduced.elements.get('open-game-btn').click();
-  assert.equal(reduced.elements.get('game-stage').hidden, true);
-  assert.deepEqual(reduced.signals, []);
-
   // Reinstall / normal startup (state=starting) also renders the standby game immediately.
-  const starting = renderStatus({ state: 'starting' }, { setTimeout: fakeSetTimeout, clearTimeout() {} });
+  const starting = renderStatus({ state: 'starting' });
   assert.equal(starting.elements.get('game-stage').hidden, false, 'starting shows standby stage immediately');
   assert.equal(starting.elements.get('game-invite').hidden, true);
   assert.deepEqual(starting.signals, [], 'starting standby does not defer workspace handoff');
@@ -312,12 +337,10 @@ test('wait game preserves Space on focused buttons, scales Retina canvas backing
   let themeChangeListener = null;
   let drawCalls = 0;
   let lastTransform = null;
-  const fakeCtx = {
-    fillStyle: '', strokeStyle: '', lineWidth: 1,
+  const fakeCtx = gameCanvasContext({
     setTransform(...args) { lastTransform = args; },
     fillRect() { drawCalls += 1; },
-    beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, closePath() {}, stroke() {}, arc() {}, fill() {},
-  };
+  });
 
   const page = renderStatus(
     { state: 'initializing', step: '1' },
@@ -428,18 +451,13 @@ test('wait game loop verifies shield absorption, round-end rAF stop, portal entr
   };
   let nextRaf = null;
   let rafCount = 0;
-  const fakeCtx = {
-    fillStyle: '', strokeStyle: '', lineWidth: 1,
-    setTransform() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
-    quadraticCurveTo() {}, closePath() {}, stroke() {}, arc() {}, fill() {},
-  };
   const deterministicMath = Object.create(Math);
   deterministicMath.random = () => 0;
 
   const page = renderStatus(
     { state: 'initializing', step: '1' },
     {
-      canvasContext: fakeCtx,
+      canvasContext: gameCanvasContext(),
       setTimeout: fakeSetTimeout,
       clearTimeout: fakeClearTimeout,
       requestAnimationFrame: (cb) => { rafCount += 1; nextRaf = cb; return rafCount; },
