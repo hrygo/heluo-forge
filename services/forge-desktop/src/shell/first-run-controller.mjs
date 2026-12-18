@@ -313,9 +313,9 @@ export function createFirstRunController({ electron, options, context, log, now,
   async function performFirstRun() {
     const resolvedEnv = await environment.ensureEnv();
     if (context.lifecycle.quitting) return false;
+    if (!requiresFirstRun()) return true;
     bridge.updateStatusStep(1);
     bridge.updateStatusStage?.('verify-assets');
-    if (!requiresFirstRun()) return true;
     context.firstRun.deferredToolchainReconcile = false;
     const assets = await verifiedAssets.verify();
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });

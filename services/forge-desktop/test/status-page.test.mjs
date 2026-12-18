@@ -29,9 +29,17 @@ function renderStatus(params, overrides = {}) {
       },
       setAttribute(name, value) { this.attributes.set(name, value); },
       removeAttribute(name) { this.attributes.delete(name); },
-      addEventListener(type, listener) { listeners.set(type, listener); },
-      dispatch(type, event = {}) { listeners.get(type)?.(event); },
-      click() { listeners.get('click')?.({}); },
+      addEventListener(type, listener) {
+        const list = listeners.get(type) ?? [];
+        list.push(listener);
+        listeners.set(type, list);
+      },
+      dispatch(type, event = {}) {
+        for (const fn of listeners.get(type) ?? []) fn(event);
+      },
+      click() {
+        for (const fn of listeners.get('click') ?? []) fn({});
+      },
       append(...children) { this.children.push(...children); },
       replaceChildren() { this.children = []; },
       select() {},
@@ -41,32 +49,49 @@ function renderStatus(params, overrides = {}) {
   for (const [, id, attributes] of page.matchAll(/ id="([\w-]+)"([^>]*)>/gu)) {
     elements.set(id, Object.assign(element(), { hidden: /\bhidden\b/u.test(attributes) }));
   }
+  if (overrides.canvasContext && elements.has('game-canvas')) {
+    elements.get('game-canvas').getContext = () => overrides.canvasContext;
+  }
   const search = `?${new URLSearchParams(params)}`;
   const location = {
     pathname: '/brand/status.html',
     search,
     _hash: '',
     get hash() { return this._hash; },
-    set hash(hash) { this._hash = hash; signals.push(hash); },
+    set hash(hash) {
+      if (this._hash === hash) return;
+      this._hash = hash;
+      signals.push(hash);
+    },
   };
   const document = {
     activeElement: null,
+    documentElement: {},
     getElementById: (id) => elements.get(id),
     querySelectorAll: () => [],
     createElement: element,
   };
   const window = { ...(overrides.window ?? {}) };
-  runInNewContext(script, {
+  const context = {
     document,
     location,
-    history: { replaceState() {} },
+    history: {
+      replaceState(_state, _title, url) {
+        if (typeof url === 'string' && !url.includes('#')) location._hash = '';
+      },
+    },
     URL,
     URLSearchParams,
     window,
     setTimeout: overrides.setTimeout ?? setTimeout,
     clearTimeout: overrides.clearTimeout ?? clearTimeout,
-  });
-  return { elements, signals, window };
+  };
+  if (overrides.requestAnimationFrame) context.requestAnimationFrame = overrides.requestAnimationFrame;
+  if (overrides.cancelAnimationFrame) context.cancelAnimationFrame = overrides.cancelAnimationFrame;
+  if (overrides.getComputedStyle) context.getComputedStyle = overrides.getComputedStyle;
+  if (overrides.Math) context.Math = overrides.Math;
+  runInNewContext(script, context);
+  return { elements, signals, window, document };
 }
 
 const required = (params) => renderStatus({ state: 'failed', code: 'UPDATE_REQUIRED', updateVersion: '0.3.0', ...params });
@@ -200,12 +225,12 @@ test('initializing wait game is immediately ready on open, activates on interact
   assert.equal(page.elements.get('game-invite').hidden, false);
   assert.deepEqual(page.signals, ['#heluo-game-active', '#heluo-game-idle']);
 
-  // Re-open and transition to ready-handoff.
+  // Re-open and transition to ready-handoff (banner stays hidden during active play to avoid layout shift; HUD ready button shows).
   page.elements.get('open-game-btn').click();
-  page.window.__heluoSetWorkspaceReady();
+  assert.equal(page.window.__heluoSetWorkspaceReady(), true);
   assert.equal(page.elements.get('title').textContent, '小原 Work 已就绪');
   assert.equal(page.elements.get('shimmer').hidden, true);
-  assert.equal(page.elements.get('ready-banner').hidden, false);
+  assert.equal(page.elements.get('ready-banner').hidden, true);
   assert.equal(page.elements.get('hud-ready').hidden, false);
 
   page.elements.get('enter-workspace-btn').click();
@@ -228,7 +253,7 @@ test('initializing wait game is immediately ready on open, activates on interact
   assert.equal(abortPage.signals.length, beforeAbort);
 });
 
-test('wait game respects game=0 kill-switch, prefers-reduced-motion, and stays hidden outside initializing', () => {
+test('wait game respects game=0 kill-switch, prefers-reduced-motion, allows starting, and stays hidden in non-wait states', () => {
   const timers = [];
   const fakeSetTimeout = (fn, ms) => {
     const id = timers.length + 1;
@@ -247,7 +272,11 @@ test('wait game respects game=0 kill-switch, prefers-reduced-motion, and stays h
   timers.length = 0;
   const reduced = renderStatus(
     { state: 'initializing', step: '1' },
-    { setTimeout: fakeSetTimeout, clearTimeout() {}, window: { matchMedia: () => ({ matches: true }) } },
+    {
+      setTimeout: fakeSetTimeout,
+      clearTimeout() {},
+      window: { matchMedia: (q) => ({ matches: q === '(prefers-reduced-motion: reduce)' }) },
+    },
   );
   assert.equal(reduced.elements.get('game-stage').hidden, true, 'prefers-reduced-motion keeps stage hidden');
   assert.equal(reduced.elements.get('game-invite').hidden, true, 'prefers-reduced-motion keeps invite hidden');
@@ -263,9 +292,10 @@ test('wait game respects game=0 kill-switch, prefers-reduced-motion, and stays h
   assert.deepEqual(starting.signals, [], 'starting standby does not defer workspace handoff');
   starting.elements.get('game-canvas').dispatch('pointerdown');
   assert.deepEqual(starting.signals, ['#heluo-game-active']);
-  starting.window.__heluoSetWorkspaceReady();
+  assert.equal(starting.window.__heluoSetWorkspaceReady(), true);
   assert.equal(starting.elements.get('detail').hidden, false);
-  assert.equal(starting.elements.get('ready-banner').hidden, false);
+  assert.equal(starting.elements.get('ready-banner').hidden, true);
+  assert.equal(starting.elements.get('hud-ready').hidden, false);
 
   for (const state of ['finishing-setup', 'failed', 'waiting-iam']) {
     const other = renderStatus({ state });
@@ -286,12 +316,13 @@ test('wait game preserves Space on focused buttons, scales Retina canvas backing
     fillStyle: '', strokeStyle: '', lineWidth: 1,
     setTransform(...args) { lastTransform = args; },
     fillRect() { drawCalls += 1; },
-    beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, closePath() {}, stroke() {}, arc() {}, fill() {},
   };
 
   const page = renderStatus(
     { state: 'initializing', step: '1' },
     {
+      canvasContext: fakeCtx,
       window: {
         devicePixelRatio: 2,
         addEventListener(type, fn) { windowListeners.set(type, fn); },
@@ -308,9 +339,7 @@ test('wait game preserves Space on focused buttons, scales Retina canvas backing
     },
   );
 
-  // Wire canvas getContext and trigger theme change to verify HiDPI backing store + standby redraw.
   const canvas = page.elements.get('game-canvas');
-  canvas.getContext = () => fakeCtx;
   assert.ok(typeof themeChangeListener === 'function', 'subscribes to prefers-color-scheme changes');
   themeChangeListener();
   assert.equal(canvas.width, 960, 'scales canvas width by 2x DPR');
@@ -318,15 +347,21 @@ test('wait game preserves Space on focused buttons, scales Retina canvas backing
   assert.deepEqual(lastTransform, [2, 0, 0, 2, 0, 0], 'applies DPR transform for logical 480x140 coords');
   assert.ok(drawCalls > 0, 'redraws standby frame on theme change');
 
-  // Space on a focused button is NOT hijacked by the game.
+  // Space / ArrowUp on focused interactive elements and modifier/repeat chords are NOT hijacked.
   let prevented = false;
-  windowListeners.get('keydown')({
-    code: 'Space',
-    target: { tagName: 'BUTTON' },
-    preventDefault() { prevented = true; },
-  });
-  assert.equal(prevented, false, 'does not preventDefault Space on a focused button');
-  assert.deepEqual(page.signals, [], 'does not activate game when pressing Space on a button');
+  for (const chord of [
+    { code: 'Space', target: { tagName: 'BUTTON' } },
+    { code: 'ArrowUp', target: { tagName: 'SUMMARY' } },
+    { code: 'Space', ctrlKey: true, target: { tagName: 'BODY' } },
+    { code: 'Space', metaKey: true, target: { tagName: 'BODY' } },
+    { code: 'Space', altKey: true, target: { tagName: 'BODY' } },
+    { code: 'Space', repeat: true, target: { tagName: 'BODY' } },
+  ]) {
+    windowListeners.get('keydown')({ ...chord, preventDefault() { prevented = true; } });
+  }
+  page.elements.get('game-canvas').dispatch('pointerdown', { button: 2 });
+  assert.equal(prevented, false, 'does not preventDefault Space/ArrowUp on interactive controls or modifier chords');
+  assert.deepEqual(page.signals, [], 'does not activate game on interactive controls, modifier chords, or right-click');
 
   // Space outside interactive controls activates the game immediately.
   windowListeners.get('keydown')({
@@ -361,13 +396,114 @@ test('wait game couples with setup stage milestones, archive-rebuild detail, sta
   assert.equal(page.elements.get('game-toast').classes.has('is-standby'), false);
   page.window.__heluoSetSetupStage('verify');
   assert.match(page.elements.get('hud-score').textContent, /得分 20/u);
-  assert.match(page.elements.get('game-toast').textContent, /安全配置核验通过.*奖励 \+20 星能/u);
+  assert.match(page.elements.get('game-toast').textContent, /正在核验安全配置.*奖励 \+20 星能/u);
 
-  // Duplicate stage callback does not double-award bonus.
+  // Duplicate or out-of-order earlier stage callbacks do not double-award bonus.
   page.window.__heluoSetSetupStage('verify');
+  page.window.__heluoSetSetupStage('host');
   assert.match(page.elements.get('hud-score').textContent, /得分 20/u);
 
-  // Workspace ready during active play spawns portal prompt.
-  page.window.__heluoSetWorkspaceReady();
+  // Workspace ready during active play spawns portal prompt and ignores late stages.
+  assert.equal(page.window.__heluoSetWorkspaceReady(), true);
   assert.match(page.elements.get('game-toast').textContent, /传送门/u);
+  page.window.__heluoSetSetupStage('workspace');
+  assert.match(page.elements.get('game-toast').textContent, /传送门/u);
+
+  // Closing the game after workspaceReady immediately enters the workspace instead of stranding on status page.
+  page.elements.get('close-game-btn').click();
+  assert.equal(page.signals.at(-1), '#heluo-enter-workspace');
+});
+
+test('wait game loop verifies shield absorption, round-end rAF stop, portal entry input lock, and workspace handoff', () => {
+  const timers = [];
+  const fakeSetTimeout = (fn, ms) => {
+    const entry = { id: timers.length + 1, fn, ms, cleared: false };
+    timers.push(entry);
+    return { id: entry.id, unref() {} };
+  };
+  const fakeClearTimeout = (handle) => {
+    const id = typeof handle === 'object' ? handle?.id : handle;
+    const entry = timers.find((t) => t.id === id);
+    if (entry) entry.cleared = true;
+  };
+  let nextRaf = null;
+  let rafCount = 0;
+  const fakeCtx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 1,
+    setTransform() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
+    quadraticCurveTo() {}, closePath() {}, stroke() {}, arc() {}, fill() {},
+  };
+  const deterministicMath = Object.create(Math);
+  deterministicMath.random = () => 0;
+
+  const page = renderStatus(
+    { state: 'initializing', step: '1' },
+    {
+      canvasContext: fakeCtx,
+      setTimeout: fakeSetTimeout,
+      clearTimeout: fakeClearTimeout,
+      requestAnimationFrame: (cb) => { rafCount += 1; nextRaf = cb; return rafCount; },
+      cancelAnimationFrame: () => { nextRaf = null; },
+      Math: deterministicMath,
+    },
+  );
+
+  // Start playing; first obstacle spawns at t=1.15s and hits the grounded player around t~3.9s.
+  page.elements.get('game-canvas').dispatch('pointerdown', { button: 0 });
+  assert.deepEqual(page.signals, ['#heluo-game-active']);
+  let now = 1000;
+  const stepFrames = (count) => {
+    for (let i = 0; i < count && nextRaf; i += 1) {
+      const cb = nextRaf;
+      nextRaf = null;
+      now += 40;
+      cb(now);
+    }
+  };
+
+  // Step until first shield absorption occurs (player stays grounded).
+  let shieldAbsorbed = false;
+  for (let i = 0; i < 160 && nextRaf; i += 1) {
+    stepFrames(1);
+    if (page.elements.get('game-toast').textContent.includes('星盾抵挡一次碰撞')) {
+      shieldAbsorbed = true;
+      break;
+    }
+  }
+  assert.equal(shieldAbsorbed, true, 'first obstacle collision is absorbed by shield');
+  assert.equal(page.elements.get('hud-score').textContent.includes('🛡'), false, 'HUD removes shield badge after absorption');
+
+  // Continue grounded until second obstacle ends the round and stops the rAF loop.
+  let roundEndedSeen = false;
+  for (let i = 0; i < 200 && nextRaf; i += 1) {
+    stepFrames(1);
+    if (page.elements.get('game-toast').textContent.includes('再来一局')) {
+      roundEndedSeen = true;
+      break;
+    }
+  }
+  assert.equal(roundEndedSeen, true, 'second collision without shield ends the round');
+  assert.equal(nextRaf, null, 'rAF loop stops cleanly once the round ends');
+
+  // Restart round, mark workspace ready, step until player enters the ready portal.
+  page.elements.get('game-canvas').dispatch('pointerdown', { button: 0 });
+  assert.ok(nextRaf !== null, 'restarting the round resumes the rAF loop');
+  assert.equal(page.window.__heluoSetWorkspaceReady(), true);
+  let enteredPortal = false;
+  for (let i = 0; i < 200 && nextRaf; i += 1) {
+    stepFrames(1);
+    if (page.elements.get('game-toast').textContent.includes('正在进入小原 Work 工作台')) {
+      enteredPortal = true;
+      break;
+    }
+  }
+  assert.equal(enteredPortal, true, 'player reaches ready portal');
+
+  // Pressing pointerdown during the 350ms portal transition must NOT cancel portalTimer or reset the round.
+  const portalEntry = timers.find((t) => !t.cleared && t.ms === 350);
+  assert.ok(portalEntry, 'schedules 350ms portal entry timer');
+  page.elements.get('game-canvas').dispatch('pointerdown', { button: 0 });
+  assert.equal(portalEntry.cleared, false, 'input during portal transition does not cancel portalTimer');
+  portalEntry.fn();
+  assert.equal(page.signals.at(-1), '#heluo-enter-workspace', 'portal timer completes workspace handoff');
 });

@@ -131,6 +131,9 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     executeJavaScript(expression) {
       this.probes ??= [];
       this.probes.push(expression);
+      if (typeof this.onExecuteJavaScript === 'function') {
+        return this.onExecuteJavaScript(expression);
+      }
       return Promise.resolve(undefined);
     }
     on(event, handler) {

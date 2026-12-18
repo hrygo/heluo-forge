@@ -29,6 +29,7 @@
     --ready-ink: #065F46;
     --canvas-bg: #F8FBFF;
     --canvas-grid: rgba(14, 42, 82, 0.06);
+    --visor: #0E2A52;
     --shadow: 0 16px 40px -12px rgba(14, 42, 82, 0.12), 0 4px 12px rgba(14, 42, 82, 0.05);
   }
   @media (prefers-color-scheme: dark) {
@@ -54,6 +55,7 @@
       --ready-ink: #A7F3D0;
       --canvas-bg: #0B1222;
       --canvas-grid: rgba(148, 163, 184, 0.08);
+      --visor: #0E2A52;
       --shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.55);
     }
   }
@@ -253,12 +255,15 @@
   }
   .game-invite .btn:hover { background: var(--btn-secondary-hover); }
   .game-stage { margin: 16px auto 0; max-width: 480px; }
+  .btn:focus-visible, .link-btn:focus-visible, .game-hud-ready:focus-visible, .more summary:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
   .game-frame {
-    position: relative; width: 100%; max-width: 480px; height: 140px; margin: 0 auto;
+    position: relative; width: 100%; max-width: 480px; aspect-ratio: 480 / 140; margin: 0 auto;
     border-radius: 12px; border: 1px solid var(--card-border);
     background: var(--canvas-bg); overflow: hidden; user-select: none;
   }
-  #game-canvas { display: block; width: 100%; height: 140px; cursor: pointer; touch-action: manipulation; }
+  #game-canvas { display: block; width: 100%; aspect-ratio: 480 / 140; height: auto; cursor: pointer; touch-action: manipulation; }
   .game-hud {
     position: absolute; inset: 8px 10px auto; display: flex; align-items: center;
     justify-content: space-between; pointer-events: none; font-size: 12px;
@@ -275,10 +280,13 @@
   }
   .game-toast {
     position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+    max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis;
     padding: 4px 12px; border-radius: 999px; background: var(--card);
     border: 1px solid var(--card-border); color: var(--ink); font-size: 12px;
     white-space: nowrap; pointer-events: none; box-shadow: 0 4px 12px rgba(14, 42, 82, 0.12);
+    transition: opacity 0.16s ease;
   }
+  .game-toast.is-hidden { opacity: 0; visibility: hidden; }
   .game-toast.is-standby {
     bottom: 50%; transform: translateX(-50%); margin-bottom: -14px;
     border-color: var(--pill-border); background: var(--pill-bg); color: var(--navy);
@@ -333,7 +341,7 @@
           <span class="game-hud-score" id="hud-score">得分 0</span>
           <button id="hud-ready" class="game-hud-ready" type="button" hidden>已就绪 · 立即进入</button>
         </div>
-        <div class="game-toast" id="game-toast" role="status" hidden></div>
+        <div class="game-toast is-hidden" id="game-toast" role="status"></div>
       </div>
       <div class="game-meta">
         <span id="game-meta-hint">空格 / 点击跳跃（支持二段跳）· 默认静音</span>
@@ -458,14 +466,14 @@
     ['workspace', '正在启动本地工作台，马上就好…'],
   ]);
   const SETUP_STAGE_META = new Map([
-    ['verify-assets', { pct: 0.12, badge: '安装包校验完成' }],
-    ['host', { pct: 0.24, badge: '运行环境就绪' }],
-    ['archive-rebuild', { pct: 0.34, badge: '旧版本归档中' }],
-    ['network', { pct: 0.42, badge: '企业网络已识别' }],
-    ['install', { pct: 0.62, badge: '正在装配企业底座' }],
-    ['verify', { pct: 0.78, badge: '安全配置核验通过' }],
-    ['provision', { pct: 0.88, badge: '企业认证配置完成' }],
-    ['workspace', { pct: 0.96, badge: '工作台即将就绪' }],
+    ['verify-assets', { order: 1, pct: 0.12, badge: '正在校验安装包完整性' }],
+    ['host', { order: 2, pct: 0.24, badge: '正在检查运行环境' }],
+    ['archive-rebuild', { order: 3, pct: 0.34, badge: '正在归档旧版本环境' }],
+    ['network', { order: 4, pct: 0.42, badge: '正在识别企业网络环境' }],
+    ['install', { order: 5, pct: 0.62, badge: '正在装配企业底座' }],
+    ['verify', { order: 6, pct: 0.78, badge: '正在核验安全配置' }],
+    ['provision', { order: 7, pct: 0.88, badge: '正在配置企业认证' }],
+    ['workspace', { order: 8, pct: 0.96, badge: '正在启动本地工作台' }],
   ]);
   let onSetupStageAdvance = () => {};
   window.__heluoSetSetupStage = (stage) => {
@@ -477,7 +485,7 @@
     onSetupStageAdvance(stage);
   };
 
-  window.__heluoSetWorkspaceReady = () => {};
+  window.__heluoSetWorkspaceReady = () => false;
   window.__heluoAbortGame = () => {};
 
   if (state === 'initializing') {
@@ -548,12 +556,12 @@
       if (toastTimer !== null) { clearTimeout(toastTimer); toastTimer = null; }
       gameToast.classList.toggle('is-standby', standby);
       gameToast.textContent = text;
-      gameToast.hidden = !text;
+      gameToast.classList.toggle('is-hidden', !text);
       if (text && durationMs > 0) {
         toastTimer = unrefTimer(setTimeout(() => {
           toastTimer = null;
           if (gameToast.textContent === text) {
-            gameToast.hidden = true;
+            gameToast.classList.toggle('is-hidden', true);
             gameToast.classList.toggle('is-standby', false);
           }
         }, durationMs));
@@ -603,9 +611,10 @@
     let shield = 1;
     let starsTowardShield = 0;
     let invulnTimer = 0;
-    let stagePct = state === 'starting' ? 0.5 : 0.12;
+    let stagePct = state === 'initializing' ? 0.12 : 0;
     let visualStagePct = stagePct;
-    let lastStageSeen = '';
+    const seenStages = new Set();
+    let maxStageOrder = 0;
     let portal = null;
     let obstacles = [];
     let stars = [];
@@ -643,7 +652,10 @@
     function spawnReadyPortal() {
       if (portal !== null || aborted) return;
       portal = { x: W + 210, entering: false };
-      obstacles = obstacles.filter((ob) => ob.x < W - 40);
+      for (const ob of obstacles) {
+        spawnParticles(ob.x + ob.w / 2, GROUND_Y - ob.h / 2, cachedTheme.cyan, 4);
+      }
+      obstacles = [];
       showToast('✨ 小原 Work 已就绪，冲向传送门进入工作台！', { durationMs: 3_000 });
     }
 
@@ -683,6 +695,7 @@
         bg: get('--canvas-bg', '#F8FBFF'),
         grid: get('--canvas-grid', 'rgba(14, 42, 82, 0.06)'),
         ink: get('--ink', '#0E2A52'),
+        visor: get('--visor', '#0E2A52'),
         accent: get('--accent', '#2563EB'),
         cyan: get('--cyan', '#00D2FE'),
         readyInk: get('--ready-ink', '#065F46'),
@@ -690,6 +703,7 @@
         border: get('--card-border', '#D7E3F0'),
       };
     }
+    let cachedTheme = readTheme();
 
     function drawRoundedRect(ctx, x, y, w, h, r) {
       const rr = Math.min(r, w / 2, h / 2);
@@ -707,7 +721,21 @@
       ctx.fill();
     }
 
+    function stepParticles(dtSec) {
+      for (const p of particles) {
+        p.x += p.vx * dtSec;
+        p.y += p.vy * dtSec;
+        p.vy += 180 * dtSec;
+        p.life -= dtSec;
+      }
+      particles = particles.filter((p) => p.life > 0);
+    }
+
     function stepGame(dtSec) {
+      if (portal?.entering) {
+        stepParticles(dtSec);
+        return;
+      }
       if (roundEnded) return;
       roundElapsed += dtSec;
       const gentle = roundElapsed < 8;
@@ -729,6 +757,10 @@
       const wasAirborne = playerY < GROUND_Y - 22;
       playerVy += 920 * dtSec;
       playerY += playerVy * dtSec;
+      if (playerY < 4) {
+        playerY = 4;
+        if (playerVy < 0) playerVy = 0;
+      }
       if (playerY >= GROUND_Y - 22) {
         playerY = GROUND_Y - 22;
         playerVy = 0;
@@ -739,13 +771,7 @@
         jumpsUsed = 0;
       }
 
-      for (const p of particles) {
-        p.x += p.vx * dtSec;
-        p.y += p.vy * dtSec;
-        p.vy += 180 * dtSec;
-        p.life -= dtSec;
-      }
-      particles = particles.filter((p) => p.life > 0);
+      stepParticles(dtSec);
 
       const px = 56;
       const pw = 22;
@@ -756,7 +782,7 @@
         if (!portal.entering && portal.x <= px + pw + 6) {
           portal.entering = true;
           roundEnded = true;
-          spawnParticles(px + pw / 2, playerY + ph / 2, readTheme().cyan, 14);
+          spawnParticles(px + pw / 2, playerY + ph / 2, cachedTheme.cyan, 14);
           showToast('✨ 正在进入小原 Work 工作台…');
           portalTimer = unrefTimer(setTimeout(enterWorkspaceNow, 350));
           return;
@@ -786,7 +812,7 @@
         if (!st.taken && Math.abs(st.x - (px + pw / 2)) < 17 && Math.abs(st.y - (playerY + ph / 2)) < 18) {
           st.taken = true;
           score += 10;
-          spawnParticles(st.x, st.y, readTheme().cyan, 6);
+          spawnParticles(st.x, st.y, cachedTheme.cyan, 6);
           if (shield === 0) {
             starsTowardShield += 1;
             if (starsTowardShield >= 5) {
@@ -811,7 +837,7 @@
               starsTowardShield = 0;
               invulnTimer = 0.85;
               obstacles.splice(i, 1);
-              spawnParticles(ob.x + ob.w / 2, GROUND_Y - ob.h / 2, readTheme().accent, 10);
+              spawnParticles(ob.x + ob.w / 2, GROUND_Y - ob.h / 2, cachedTheme.accent, 10);
               updateHud();
               showToast('🛡 星盾抵挡一次碰撞', { durationMs: 1_600 });
               break;
@@ -829,7 +855,7 @@
     }
 
     function drawGame(ctx) {
-      const t = readTheme();
+      const t = cachedTheme;
       ctx.fillStyle = t.bg;
       ctx.fillRect(0, 0, W, H);
 
@@ -909,18 +935,20 @@
         }
         ctx.fillStyle = t.accent;
         drawRoundedRect(ctx, bx, by, bw, bh, 7);
-        ctx.fillStyle = t.ink;
+        ctx.fillStyle = t.visor;
         drawRoundedRect(ctx, bx + bw * 0.36, by + 5, bw * 0.52, 7, 3);
         ctx.fillStyle = t.cyan;
         ctx.fillRect(bx + bw * 0.56, by + 7, 3, 3);
         ctx.fillRect(bx + bw * 0.72, by + 7, 3, 3);
       }
 
-      // Bottom 3px honest stage progress rail
-      ctx.fillStyle = t.border;
-      ctx.fillRect(0, H - 3, W, 3);
-      ctx.fillStyle = workspaceReady ? t.readyBorder : t.accent;
-      ctx.fillRect(0, H - 3, Math.round(W * Math.max(0.06, Math.min(1, visualStagePct))), 3);
+      // Bottom 3px honest stage progress rail (shown only when real stages drive progress)
+      if (state === 'initializing' || workspaceReady) {
+        ctx.fillStyle = t.border;
+        ctx.fillRect(0, H - 3, W, 3);
+        ctx.fillStyle = workspaceReady ? t.readyBorder : t.accent;
+        ctx.fillRect(0, H - 3, Math.round(W * Math.max(0.06, Math.min(1, visualStagePct))), 3);
+      }
     }
 
     function prepareCanvasContext() {
@@ -939,20 +967,24 @@
 
     function startLoop() {
       const ctx = prepareCanvasContext();
-      if (!ctx || !raf) return;
+      if (!ctx || !raf) return false;
+      stopLoop();
       lastFrameAt = 0;
       const tick = (now) => {
         if (!gameOpen || aborted) { rafId = null; return; }
-        rafId = raf(tick);
         if (lastFrameAt === 0) {
           lastFrameAt = now;
           drawGame(ctx);
+          rafId = raf(tick);
           return;
         }
         const dtMs = now - lastFrameAt;
-        if (dtMs < FRAME_MS - 1) return;
+        if (dtMs < FRAME_MS - 1) {
+          rafId = raf(tick);
+          return;
+        }
         lastFrameAt = now;
-        if (dtMs > 80 && dtMs < 500) {
+        if (!roundEnded && dtMs > 80 && dtMs < 500) {
           slowFrames += 1;
           if (slowFrames >= 10) {
             degraded = true;
@@ -964,8 +996,14 @@
         }
         stepGame(Math.min(0.05, dtMs / 1000));
         drawGame(ctx);
+        if (roundEnded && !portal?.entering) {
+          rafId = null;
+          return;
+        }
+        rafId = raf(tick);
       };
       rafId = raf(tick);
+      return true;
     }
 
     function showStandbyStage() {
@@ -988,16 +1026,21 @@
       gameStage.hidden = false;
       statusCard.classList.toggle('is-playing', true);
       resetRound();
-      triggerShellSignal('#heluo-game-active');
-      startLoop();
+      const started = startLoop();
+      if (started || !raf) {
+        triggerShellSignal('#heluo-game-active');
+      } else {
+        gameOpen = false;
+      }
     }
 
     function handleJump() {
-      if (!stageVisible || aborted || degraded) return;
+      if (!stageVisible || aborted || degraded || portal?.entering) return;
       if (!gameOpen) {
         openGame();
       } else if (roundEnded) {
         resetRound();
+        startLoop();
         return;
       }
       if (jumpsUsed < 2) {
@@ -1006,13 +1049,17 @@
         jumpsUsed += 1;
         squashX = 0.86;
         squashY = 1.18;
-        spawnParticles(67, playerY + 20, isDouble ? readTheme().cyan : readTheme().border, isDouble ? 7 : 4);
+        spawnParticles(67, playerY + 20, isDouble ? cachedTheme.cyan : cachedTheme.border, isDouble ? 7 : 4);
       }
       bumpIdleTimer();
     }
 
     function closeGame(reason) {
       if (!stageVisible && !gameOpen) return;
+      if (workspaceReady && reason !== 'abort') {
+        enterWorkspaceNow();
+        return;
+      }
       const wasActive = gameOpen;
       stageVisible = false;
       gameOpen = false;
@@ -1021,7 +1068,9 @@
       gameStage.hidden = true;
       statusCard.classList.toggle('is-playing', false);
       if (reason === 'degrade') {
-        setupHint.textContent = '已自动收起小游戏以保障安装流畅，准备好后会自动打开工作台。';
+        setupHint.textContent = state === 'initializing'
+          ? '已自动收起小游戏以保障安装流畅，准备好后会自动打开工作台。'
+          : '已自动收起小游戏以保障启动流畅，准备好后会自动打开工作台。';
         setupHint.hidden = false;
       } else if (reason !== 'abort' && !workspaceReady && gameAllowed && !degraded) {
         gameInvite.hidden = false;
@@ -1035,36 +1084,46 @@
     closeGameBtn.addEventListener('click', () => closeGame('user'));
     enterWorkspaceBtn.addEventListener('click', enterWorkspaceNow);
     hudReady.addEventListener('click', enterWorkspaceNow);
-    gameCanvas.addEventListener('pointerdown', handleJump);
+    gameCanvas.addEventListener('pointerdown', (event) => {
+      if (typeof event?.button === 'number' && event.button !== 0) return;
+      handleJump();
+    });
     const isInteractiveElement = (el) => Boolean(el && /^(?:BUTTON|SUMMARY|A|INPUT|TEXTAREA|SELECT)$/u.test(el.tagName ?? ''));
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('keydown', (event) => {
         if (!stageVisible || aborted) return;
-        if (event.code === 'Space') {
+        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.code === 'Space' || event.code === 'ArrowUp') {
           if (isInteractiveElement(event.target) || isInteractiveElement(document.activeElement)) return;
-          event.preventDefault?.();
-          handleJump();
-        } else if (event.code === 'ArrowUp') {
           event.preventDefault?.();
           handleJump();
         } else if (event.code === 'Escape') {
           closeGame('user');
         }
       });
+      window.addEventListener('resize', () => {
+        if (!stageVisible || aborted) return;
+        const ctx = prepareCanvasContext();
+        if (ctx && (!gameOpen || roundEnded)) drawGame(ctx);
+      });
     }
     const themeMedia = typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-color-scheme: dark)')
       : null;
     themeMedia?.addEventListener?.('change', () => {
-      if (!stageVisible || gameOpen || aborted) return;
-      const ctx = prepareCanvasContext();
-      if (ctx) drawGame(ctx);
+      cachedTheme = readTheme();
+      if (!stageVisible || aborted) return;
+      if (!gameOpen || roundEnded) {
+        const ctx = prepareCanvasContext();
+        if (ctx) drawGame(ctx);
+      }
     });
 
     onSetupStageAdvance = (stage) => {
       const meta = SETUP_STAGE_META.get(stage);
-      if (!meta || aborted || stage === lastStageSeen) return;
-      lastStageSeen = stage;
+      if (!meta || aborted || workspaceReady || seenStages.has(stage) || meta.order < maxStageOrder) return;
+      seenStages.add(stage);
+      maxStageOrder = meta.order;
       stagePct = Math.max(stagePct, meta.pct);
       if (gameOpen && !roundEnded) {
         score += 20;
@@ -1072,7 +1131,7 @@
         for (let i = 0; i < 3; i += 1) {
           stars.push({ x: W + 24 + i * 36, y: GROUND_Y - 36 - i * 8, taken: false });
         }
-        showToast('✓ ' + meta.badge + ' · 奖励 +20 星能', { durationMs: 2_200 });
+        showToast('⚡ ' + meta.badge + ' · 奖励 +20 星能', { durationMs: 2_200 });
       } else if (stageVisible && !gameOpen) {
         visualStagePct = stagePct;
         const ctx = prepareCanvasContext();
@@ -1081,7 +1140,7 @@
     };
 
     window.__heluoSetWorkspaceReady = () => {
-      if (aborted || workspaceReady) return;
+      if (aborted || workspaceReady) return false;
       workspaceReady = true;
       stagePct = 1;
       visualStagePct = 1;
@@ -1094,11 +1153,12 @@
       setupHint.hidden = true;
       gameInvite.hidden = true;
       readyBannerText.textContent = '小原 Work 已准备就绪';
-      readyBanner.hidden = false;
       if (!gameOpen) {
+        readyBanner.hidden = false;
         enterWorkspaceNow();
-        return;
+        return true;
       }
+      readyBanner.hidden = true;
       hudReady.hidden = false;
       maxCapTimer = unrefTimer(setTimeout(enterWorkspaceNow, 30_000));
       if (roundEnded) {
@@ -1107,6 +1167,7 @@
         spawnReadyPortal();
         bumpIdleTimer();
       }
+      return true;
     };
 
     window.__heluoAbortGame = () => {
