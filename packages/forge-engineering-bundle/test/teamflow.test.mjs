@@ -8,6 +8,7 @@ import {
   createTeamflowService,
   registerTeamflowRoute,
   TEAMFLOW_API_PREFIX,
+  TEAMFLOW_AUTO_INSTALL_DELAY_MS,
   TEAMFLOW_INSTALL_STATE_FILE,
   TEAMFLOW_PACKAGE,
   TEAMFLOW_RANGE,
@@ -573,6 +574,7 @@ test('teamflow maybeAutoInstall runs once asynchronously only when pending state
     join(pendingDir, TEAMFLOW_INSTALL_STATE_FILE),
     `${JSON.stringify({ schema: 1, package: TEAMFLOW_PACKAGE, range: '^0.3.5', source: 'npm', status: 'pending', error: null, retryable: true }, null, 2)}\n`,
   );
+  assert.equal(TEAMFLOW_AUTO_INSTALL_DELAY_MS, 4000, '默认延后 4s 避开首启渲染与 IAM 握手高峰');
   const pendingHost = fakeHost({ application: 'applied' });
   const mounted = registerTeamflowRoute({
     get: (key) => {
@@ -580,12 +582,34 @@ test('teamflow maybeAutoInstall runs once asynchronously only when pending state
       if (key === 'profileContext') return { dir: pendingDir, startedBundles: [] };
       return undefined;
     },
-  });
-  // 等待下一事件循环触发后台异步自动安装并完成
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  }, { autoInstallDelayMs: 40 });
+  // 延迟窗口内不得立即触发，避免与首启初始化抢占资源
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(pendingHost.calls.inspect.length, 0);
+  // 超过延迟窗口后自动完成一次安装
+  await new Promise((resolve) => setTimeout(resolve, 60));
   assert.equal(pendingHost.calls.inspect.length, 1);
   assert.equal(pendingHost.calls.install.length, 1);
   assert.equal(readStored(pendingDir).status, 'installed');
   assert.deepEqual(await mounted.service.maybeAutoInstall(), { triggered: false, reason: 'not-pending' });
   mounted.dispose();
+
+  // 延迟窗口内 dispose 必须取消后台安装
+  const cancelDir = tempProfile(t);
+  writeFileSync(
+    join(cancelDir, TEAMFLOW_INSTALL_STATE_FILE),
+    `${JSON.stringify({ schema: 1, package: TEAMFLOW_PACKAGE, range: '^0.3.5', source: 'npm', status: 'pending', error: null, retryable: true }, null, 2)}\n`,
+  );
+  const cancelHost = fakeHost({ application: 'applied' });
+  const cancelled = registerTeamflowRoute({
+    get: (key) => {
+      if (key === 'pluginManager') return cancelHost;
+      if (key === 'profileContext') return { dir: cancelDir, startedBundles: [] };
+      return undefined;
+    },
+  }, { autoInstallDelayMs: 30 });
+  cancelled.dispose();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(cancelHost.calls.inspect.length, 0);
+  assert.equal(readStored(cancelDir).status, 'pending');
 });

@@ -262,7 +262,7 @@ test('teamflow view models every host status without guessing missing from unkno
   assert.equal(exports.TEAMFLOW_PACKAGE, 'dsh-plugin-teamflow');
   assert.equal(exports.TEAMFLOW_API, '/api/forge-engineering/teamflow');
   assert.equal(view({ status: 'not-installed' }).canInstall, true);
-  assert.equal(view({ status: 'not-installed' }).showBanner, true);
+  assert.equal(view({ status: 'not-installed' }).showBanner, false, 'not-installed 仅在设置页卡片与按需流程提示，不弹全局横幅');
   assert.equal(view({ status: 'installed', installedVersion: '0.3.7' }).title, 'teamflowInstalledLabel 0.3.7');
   assert.equal(view({ status: 'installed', installedVersion: '0.3.7' }).canInstall, false);
   assert.equal(view({ status: 'installed', installedVersion: '0.3.7' }).version, '0.3.7');
@@ -317,32 +317,29 @@ test('teamflow banner shows real states, never raw install commands, and exposes
   });
 
   assert.equal(exports.renderTeamflowBanner(teamflowT, controller({ status: 'unknown' }), () => {}), null, 'unknown 不得误报为缺失');
+  assert.equal(exports.renderTeamflowBanner(teamflowT, controller({ status: 'not-installed' }), () => {}), null, 'not-installed 不弹全局横幅打扰用户');
   assert.equal(exports.renderTeamflowBanner(teamflowT, controller({ status: 'installed', installedVersion: '0.3.7' }), () => {}), null);
   assert.equal(exports.renderTeamflowBanner(teamflowT, controller({ status: 'disabled', installedVersion: '0.3.7' }), () => {}), null);
   assert.equal(exports.renderTeamflowBanner(teamflowT, controller({ status: 'incompatible', installedVersion: '0.4.0' }), () => {}), null);
-
-  const banner = exports.renderTeamflowBanner(teamflowT, controller({ status: 'not-installed' }), () => {});
-  assert.ok(banner, 'not-installed 时横幅必须渲染');
-  assert.equal(banner.type, 'div');
-  assert.equal(banner.props.style.pointerEvents, 'auto', 'shell.overlay 默认点击穿透，横幅必须 opt-in');
-  assert.equal(banner.props.role, 'region');
-  assert.equal(banner.props['aria-label'], 'teamflowBannerAria');
-  const serialized = JSON.stringify(banner);
-  assert.match(serialized, /teamflowTitle/);
-  assert.match(serialized, /teamflowNotInstalledLabel/);
-  assert.doesNotMatch(serialized, /dsh plugin add|teamflowCopy|teamflowCommand|teamflowRestartHint/);
-  const installButton = findButtons(banner).find((button) => JSON.stringify(button.children).includes('teamflowInstall'));
-  assert.ok(installButton);
-  installButton.props.onClick();
-  assert.equal(installs, 1);
 
   const failedBanner = exports.renderTeamflowBanner(teamflowT, controller({
     status: 'failed',
     error: { code: 'registry-unavailable', detail: '401 Unauthorized', retryable: true },
   }), () => {});
+  assert.ok(failedBanner, 'failed 时横幅必须渲染');
+  assert.equal(failedBanner.type, 'div');
+  assert.equal(failedBanner.props.style.pointerEvents, 'auto', 'shell.overlay 默认点击穿透，横幅必须 opt-in');
+  assert.equal(failedBanner.props.role, 'region');
+  assert.equal(failedBanner.props['aria-label'], 'teamflowBannerAria');
   const failedText = JSON.stringify(failedBanner);
+  assert.match(failedText, /teamflowTitle/);
   assert.match(failedText, /teamflowErrorRegistry: 401 Unauthorized/);
   assert.match(failedText, /teamflowRetry/);
+  assert.doesNotMatch(failedText, /dsh plugin add|teamflowCopy|teamflowCommand|teamflowRestartHint/);
+  const retryButton = findButtons(failedBanner).find((button) => JSON.stringify(button.children).includes('teamflowRetry'));
+  assert.ok(retryButton);
+  retryButton.props.onClick();
+  assert.equal(installs, 1);
   const alertNodes = [];
   walkTree(failedBanner, (node) => { if (node.props?.role === 'alert') alertNodes.push(node); });
   assert.equal(alertNodes.length, 1);

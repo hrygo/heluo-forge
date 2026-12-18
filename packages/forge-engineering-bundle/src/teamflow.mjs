@@ -19,6 +19,7 @@ export const TEAMFLOW_RANGE = (() => {
 const TEAMFLOW_MIN_VERSION = TEAMFLOW_RANGE.replace(/^[^0-9]*/u, '').replace(/[<>=~^ ].*$/u, '');
 export const TEAMFLOW_INSTALL_STATE_FILE = '.heluo-engineering-auto-companions.json';
 export const TEAMFLOW_API_PREFIX = '/api/forge-engineering/teamflow';
+export const TEAMFLOW_AUTO_INSTALL_DELAY_MS = 4000;
 
 const EXACT_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 const COMPARATOR = /^(>=|<=|>|<|=|\^|~)?\s*([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)?$/u;
@@ -594,12 +595,13 @@ const readContextService = (target, key) => {
 };
 
 /** 把路由接到当前 profile；webServer/pluginManager 缺失时只是没有 HTTP 入口。 */
-export function registerTeamflowRoute(ctx) {
+export function registerTeamflowRoute(ctx, { autoInstallDelayMs = TEAMFLOW_AUTO_INSTALL_DELAY_MS } = {}) {
   const service = createTeamflowService({
     resolvePluginManager: () => readContextService(ctx, 'pluginManager'),
     resolveProfileDir: () => readContextService(ctx, 'profileContext')?.dir,
     resolveStartedBundles: () => readContextService(ctx, 'profileContext')?.startedBundles,
   });
+  const delayMs = Number.isFinite(autoInstallDelayMs) && autoInstallDelayMs >= 0 ? autoInstallDelayMs : TEAMFLOW_AUTO_INSTALL_DELAY_MS;
   let dispose = null;
   let disposed = false;
   let autoInstallScheduled = false;
@@ -622,7 +624,7 @@ export function registerTeamflowRoute(ctx) {
       autoInstallTimer = null;
       if (disposed) return;
       void service.maybeAutoInstall().catch(() => {});
-    }, 0);
+    }, delayMs);
     autoInstallTimer.unref?.();
   };
   const mount = (scope) => {

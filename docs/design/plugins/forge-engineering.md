@@ -93,7 +93,7 @@ engineering-plugin/
 
 **范围声明的首次安装与状态**。`runInit` 仅在本次写入事务首次安装研发套件（`engineeringPlan.needsWrite && engineeringPlan.installed === null`）且底座与核心包安装成功后处理范围伴随包；不写入的复跑、dry-run、已有研发套件的升级、核心安装失败均不触发。安装器在本地离线执行，不发起网络请求也不调用包管理器：若 `dsh-plugin-teamflow` 已安装、已列于 `dependencies` 或存在 `node_modules/dsh-plugin-teamflow` 目录，直接记录 `skipped` 并跳过，不覆盖、不降级、不改用户选择；否则原子写入 `status: 'pending'` 到 `<profile>/.heluo-engineering-auto-companions.json`。该路径读取套件清单 `heluo.companions` 中 `dsh-plugin-teamflow` 的任意合法范围声明，不硬编码版本字面量。
 
-宿主启动并装配 `./teamflow` 后，在 `pluginManager` 与 `profileContext` 就绪时通过 `setTimeout(..., 0)`（`unref()`）异步调度一次 `maybeAutoInstall()`：
+宿主启动并装配 `./teamflow` 后，在 `pluginManager` 与 `profileContext` 就绪时延迟约 4 秒（`TEAMFLOW_AUTO_INSTALL_DELAY_MS`，`unref()`）异步调度一次 `maybeAutoInstall()`，避免与首启渲染、IAM 握手及其他插件初始化争抢资源：
 
 1. 仅当状态文件为 `status: 'pending'` 时触发；若此时检测到 Teamflow 已安装、已停用、版本不兼容或已存在 `node_modules/dsh-plugin-teamflow` 目录，立即写入 `status: 'skipped'` 消费 `pending` 并返回，后续启动不再重复触发。
 2. 否则复用同一受管 `install()` 流程：经宿主 `pluginManager.inspect` 按声明范围解析兼容 bundle（遇 `incompatible-version` 时按 `<version` 逐版下降，遇超出范围、非递减版本或网络故障立即按对应错误码失败），并经 `pluginManager.installBundle`（`saveExact: true`、`expected: { name, version }`）完成安装与核验，沿用宿主已配置的企业 npm 源与认证。

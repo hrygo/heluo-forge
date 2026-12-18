@@ -450,9 +450,10 @@ window.__ModuleLoader__.load({
         installLabel: status === 'failed' ? t('teamflowRetry') : t('teamflowInstall'),
         showRestart,
         restartLabel: t('teamflowRestart'),
-        // 宿主启动后的后台静默安装（installing 且非用户点击发起）不弹全局横幅打扰；
-        // 仅在未安装、失败、用户主动点击安装中或需要重启生效时展示横幅。
-        showBanner: status === 'not-installed' || status === 'failed' || (status === 'installing' && controller?.pending === true) || showRestart,
+        // 仅在安装失败、用户主动点击安装中或需要重启生效时展示全局横幅；
+        // 后台静默安装（installing 且非用户触发）与普通 not-installed 不打扰全局视图，
+        // 未安装时可在「设置 → 企业研发工具」卡片或后续按需流程中主动安装。
+        showBanner: status === 'failed' || (status === 'installing' && controller?.pending === true) || showRestart,
       };
     }
 
@@ -527,8 +528,8 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 全局窄条提示：只对“未安装 / 上次失败 / 安装中 / 需重启生效”展示，
-     * present、已停用、版本不兼容与检测未知不误报为缺失。按钮复用同一受管安装控制器。
+     * 全局窄条提示：仅对“安装失败 / 用户主动安装中 / 需重启生效”展示，
+     * 未安装（含首启后台安装等待期）、后台静默安装、已停用、版本不兼容与检测未知均不打扰全局视图。
      */
     function renderTeamflowBanner(t, controller, onDismiss) {
       const view = teamflowView(t, controller);

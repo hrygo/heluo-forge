@@ -22,7 +22,10 @@ import {
   readCompanionDeclarations,
   readCompanionDelivery,
   serializeCompanionManifest,
+  versionSatisfiesRange,
 } from '../scripts/lib/companion-manifest.mjs';
+import { versionSatisfiesRange as teamflowSatisfiesRange } from '../packages/forge-engineering-bundle/src/teamflow.mjs';
+import { autoCompanionEngineAllows } from '../scripts/init-enterprise-plugin.mjs';
 
 const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -201,4 +204,37 @@ test('a missing, misplaced or corrupted companion tarball is refused with contex
 
   const notBytes = (path) => (path.startsWith(join('/delivery', COMPANION_DIRECTORY) + '/') ? 'text' : good.files.get(path));
   expectFailure(() => readCompanionDelivery({ directory: '/delivery', readFile: notBytes }), /tarball reader did not return bytes|tarball is/u);
+});
+
+test('semver range evaluators stay aligned across manifest, teamflow service, and standalone installer', () => {
+  const cases = [
+    ['0.3.5', '^0.3.5', true],
+    ['0.3.9', '^0.3.5', true],
+    ['0.3.4', '^0.3.5', false],
+    ['0.4.0', '^0.3.5', false],
+    ['0.0.3', '^0.0.3', true],
+    ['0.0.4', '^0.0.3', false],
+    ['1.2.3', '^1.2.0', true],
+    ['2.0.0', '^1.2.0', false],
+    ['0.3.7', '~0.3.5', true],
+    ['0.4.0', '~0.3.5', false],
+    ['0.3.6', '>=0.3.5 <0.3.7', true],
+    ['0.3.7', '>=0.3.5 <0.3.7', false],
+    ['0.3.7', '0.3.5 - 0.3.8', true],
+    ['0.3.9', '0.3.5 - 0.3.8', false],
+    ['0.4.1', '^0.3.5 || ^0.4.0', true],
+    ['0.5.0', '^0.3.5 || ^0.4.0', false],
+    ['0.3.7', '*', true],
+    ['0.3.7-rc.1', '^0.3.5', false],
+    ['0.3.5-rc.2', '>=0.3.5-rc.1 <0.4.0', true],
+    ['0.3.6-rc.1', '>=0.3.5-rc.1 <0.4.0', false],
+    ['not-a-version', '^0.3.5', false],
+    ['0.3.5', 'not-a-range', false],
+  ];
+  for (const [version, range, expected] of cases) {
+    const label = `${version} satisfies ${range}`;
+    assert.equal(versionSatisfiesRange(version, range), expected, `companion-manifest: ${label}`);
+    assert.equal(teamflowSatisfiesRange(version, range), expected, `teamflow: ${label}`);
+    assert.equal(autoCompanionEngineAllows(version, range), expected, `init-enterprise-plugin: ${label}`);
+  }
 });
