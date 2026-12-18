@@ -1,0 +1,1 @@
+- 拆分桌面壳详细设计 `docs/design/services/desktop-shell.md` 为主索引与 6 份专题子文档（`CORP-DSH-DESIGN-025A`–`025F`），保留原 §4–§12 兼容跳转锚点并明确并行 PR 维护规则，消除多条桌面端 PR 并行更新设计文档时的合并冲突（#1115）。
