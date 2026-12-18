@@ -48,6 +48,12 @@ export function catalogSkill(source, name) {
 const fields = {
   app: {
     action: one('install', 'launch', 'upgrade', 'crash', 'unclean_exit'), outcome,
+    crash_source: one('workspace', 'status', 'runtime'),
+    crash_reason: one('RENDERER_CRASHED', 'RENDERER_OOM', 'RENDERER_KILLED', 'RENDERER_ABNORMAL_EXIT',
+      'RENDERER_LAUNCH_FAILED', 'RENDERER_INTEGRITY_FAILURE', 'RENDERER_GONE',
+      'RUNTIME_EXIT', 'RUNTIME_SIGNAL', 'RUNTIME_SIGABRT', 'RUNTIME_SIGBUS', 'RUNTIME_SIGFPE',
+      'RUNTIME_SIGILL', 'RUNTIME_SIGKILL', 'RUNTIME_SIGSEGV', 'RUNTIME_SIGTERM', 'RUNTIME_SIGTRAP'),
+    exit_code: value => Number.isInteger(value) && value >= -2147483648 && value <= 4294967295,
     os_version: value => typeof value === 'string' && /^\d+(\.\d+){0,3}$/u.test(value),
     memory_bucket: one('lt8', '8-16', '16-32', '32-64', '64+'), previous_version: desktopVersion,
     electron_version: version, duration_ms: duration, error_code: error,
@@ -118,6 +124,10 @@ function valid(object, spec, keys) {
 
 export function validData(type, data) {
   if (!Object.hasOwn(fields, type) || !valid(data, fields[type], required[type])) return false;
+  if (type === 'app' && (data.crash_source || data.crash_reason || data.exit_code !== undefined)) {
+    return data.action === 'crash' && data.outcome === 'failed' && Boolean(data.crash_source && data.crash_reason)
+      && (data.crash_source === 'runtime') === data.crash_reason.startsWith('RUNTIME_');
+  }
   if (type === 'inventory' || type === 'usage') {
     const inventory = type === 'inventory';
     const asset = inventory ? data.asset_id : data.feature_id;
@@ -157,7 +167,7 @@ export function validEvent(event, { pendingZone = false, queued = false } = {}) 
 
 // The same fields drive the ES 7 index template. No dynamic asset names or arbitrary keys.
 const mapping = spec => Object.fromEntries(Object.entries(spec).map(([key, check]) => [key, {
-  type: check === count || check === duration ? 'long' : key === 'timestamp' ? 'date'
+  type: check === count || check === duration || key === 'exit_code' ? 'long' : key === 'timestamp' ? 'date'
     : key === 'enabled' ? 'boolean' : key === 'schema_version' || key === 'http_status' ? 'integer' : 'keyword',
 }]));
 export const mappings = {

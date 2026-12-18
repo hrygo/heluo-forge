@@ -47,13 +47,21 @@ export function createSender({ nodes, zone, credentials, currentUser, readProfil
     if (response.ok) {
       const { items } = await response.json();
       const result = classifyBatch(events, items);
-      if (!labels || !result.dropped.length || result.pause) return result;
+      if (!result.dropped.length || result.pause) return result;
       // Older monthly indices may still have the original strict mapping. Retry only those
       // rejected documents, once, with the same IDs and without the optional fields.
-      const legacy = events.filter((event, i) => event.user_id
-        && result.dropped.includes(event.event_id) && items[i].create.error?.type === 'strict_dynamic_mapping_exception');
+      const legacy = [];
+      for (const [i, event] of events.entries()) {
+        if (!result.dropped.includes(event.event_id) || items[i].create.error?.type !== 'strict_dynamic_mapping_exception') continue;
+        if (labels && event.user_id) legacy.push(event);
+        if (event.event_type === 'app' && event.data.crash_reason) {
+          const { crash_source, crash_reason, exit_code, ...data } = event.data;
+          legacy.push({ ...event, data });
+        }
+      }
       if (!legacy.length) return result;
-      warn?.('ES_PROFILE_UNMAPPED');
+      if (legacy.some(event => event.user_id)) warn?.('ES_PROFILE_UNMAPPED');
+      if (legacy.some(event => event.event_type === 'app')) warn?.('ES_CRASH_UNMAPPED');
       const next = await post(legacy, node, auth, stillCurrent, signal);
       return {
         ...next, retry: result.retry || next.retry, accepted: result.accepted.concat(next.accepted),

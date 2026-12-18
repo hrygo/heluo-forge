@@ -15,6 +15,7 @@ import { employeeLabels, validEvent, validData, mappings } from '../packages/for
 import { parseTelemetryConfig } from '../packages/forge-enterprise-bundle/src/telemetry/config.mjs';
 import { createSender, classifyBatch, bulkBody } from '../packages/forge-enterprise-bundle/src/telemetry/transport.mjs';
 import { openQueue } from '../services/forge-desktop/src/telemetry/store.mjs';
+import { crashEvent } from '../services/forge-desktop/src/telemetry/crash.mjs';
 import { desktopTelemetry } from '../services/forge-desktop/src/telemetry/index.mjs';
 
 const schemaURL = new URL('../packages/forge-enterprise-bundle/src/telemetry/schema.mjs', import.meta.url).href;
@@ -473,11 +474,13 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
   });
   shell.attach(child);
   shell.record({ action: 'launch', outcome: 'success', duration_ms: 50 });
+  shell.record(crashEvent('workspace', { reason: 'oom', exitCode: 137, message: secret }));
   shell.verified(dir);
   metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry }, ipc);
   assert.ok(metrics, 'telemetry must mount when both zones use the same HTTP origin');
   metrics.registerSkillInventory(async () => [{ name: 'private-project', enabled: true, source: 'local', scope: 'workspace' }]);
   await done.promise;
+  assert.ok([...docs.values()].some(doc => doc.data.crash_reason === 'RENDERER_OOM' && doc.data.exit_code === 137));
   assert.ok([...docs.values()].every(doc => doc.event_type === 'app' || doc.user_id === employee(fx.ctx.iam)));
   for (const doc of docs.values()) {
     assert.equal(doc.user_name, doc.event_type === 'app' ? undefined : '测试员工甲');
@@ -784,4 +787,49 @@ test('desktop stats stay local until the trusted IPC start and dispose on discon
   ipc.emit('disconnect');
   assert.equal(route, undefined);
   assert.equal(visible, false);
+});
+
+test('crash details accept only consistent anonymous categories and integer exit codes', () => {
+  const legacy = { action: 'crash', outcome: 'failed' };
+  const crash = crashEvent('status', { reason: 'integrity-failure', exitCode: -1073741819 });
+  assert.equal(crash.crash_reason, 'RENDERER_INTEGRITY_FAILURE');
+  assert.ok(validData('app', legacy));
+  assert.ok(validData('app', crash));
+  assert.equal(mappings.properties.data.properties.exit_code.type, 'long');
+  for (const signal of ['SIGABRT', 'SIGBUS', 'SIGFPE', 'SIGILL', 'SIGKILL', 'SIGSEGV', 'SIGTERM', 'SIGTRAP', secret]) {
+    const data = crashEvent('runtime', { signal });
+    assert.ok(validData('app', data));
+    assert.ok(!JSON.stringify(data).includes(secret));
+  }
+  for (const reason of ['crashed', 'oom', 'killed', 'abnormal-exit', 'launch-failed', 'integrity-failure', 'constructor', secret]) {
+    const data = crashEvent('workspace', { reason, exitCode: 4294967295 });
+    assert.ok(validData('app', data));
+    assert.ok(!JSON.stringify(data).includes(secret));
+  }
+  for (const bad of [{ crash_source: 'runtime' }, { crash_reason: secret }, { action: 'launch' }, { action: 'unclean_exit' },
+    { outcome: 'success' }, { exit_code: '1' }, { exit_code: 4294967296 }, { stack: secret }]) {
+    assert.equal(validData('app', { ...crash, ...bad }), false);
+  }
+  assert.equal(validData('app', { ...legacy, crash_source: 'status' }), false);
+});
+
+test('strict legacy indices retry only the rejected anonymous crash without optional fields, once', async () => {
+  const { user_id, ...app } = event();
+  const crash = { ...app, event_type: 'app', data: crashEvent('runtime', { signal: 'SIGSEGV' }) };
+  const sent = [], warnings = [];
+  const send = createSender({
+    nodes: ['https://es.corp.example'], zone: 'office', currentUser: () => null,
+    credentials: fixture().ctx.credentials, warn: code => warnings.push(code),
+    fetchImpl: async (_, { body }) => {
+      const docs = body.trim().split('\n').filter((_, i) => i % 2).map(line => JSON.parse(line));
+      sent.push(docs);
+      return Response.json({ items: docs.map((doc, i) => ({ create: { _id: doc.event_id,
+        status: i ? 201 : 400, error: { type: 'strict_dynamic_mapping_exception' } } })) });
+    },
+  });
+  const second = { ...crash, event_id: randomUUID() };
+  const result = await send([crash, second], new AbortController().signal);
+  assert.deepEqual(sent, [[crash, second], [{ ...crash, data: { action: 'crash', outcome: 'failed' } }]]);
+  assert.deepEqual(result, { accepted: [second.event_id], dropped: [crash.event_id], retry: false });
+  assert.deepEqual(warnings, ['ES_CRASH_UNMAPPED']);
 });

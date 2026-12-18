@@ -49,6 +49,14 @@
 - 插件使用只取 `usage.feature_type=plugin`。DevOps、Gitee、技能管理、专家、市场按对应工具调用计，DOP 工作台按页面成功加载计。小原渠道按交办被认领和交付工具调用分别计，系统右键操作按工作台接受的批次计，EGM 按随包技能触发计。工具、技能与插件指标不能互相累加。不上报工具参数、文件路径、聊天内容。
 - 崩溃率为 `app.action=crash` 次数除以全部 `launch` 次数，分母为零时不可用。受影响实例按发生崩溃的 `install_id` 去重。队列就绪后主进程在遥测目录写入仅含版本号的 `running` 标记，正常退出时删除。下次启用采集发现遗留标记时，以发现时间记匿名 `unclean_exit` 和上次版本。断电或强制关机也可能留下标记，不能据此推断崩溃时间或计入崩溃率。
 
+#### 进程退出与模型错误
+
+`app.action=crash` 仅记录观察到的异常退出。桌面壳把工作台渲染进程、状态页渲染进程和工作区运行时分别标为 `crash_source=workspace`、`status`、`runtime`。前两者按 [Electron 退出分类](../../services/forge-desktop/src/renderer-health.mjs)写入 `crash_reason`，区分内存不足、崩溃、被终止、异常退出、启动失败、完整性校验失败和原因未知。用户选择重新加载无响应页面时，壳主动终止的渲染进程不计入。正常关闭和退出流程不计入。
+
+运行时在工作台加载成功后意外退出，非零退出码记为 `RUNTIME_EXIT`，已知信号按 [固定分类](../../services/forge-desktop/src/telemetry/crash.mjs)记录，其他信号记为 `RUNTIME_SIGNAL`。可用时附整数 `exit_code`，兼容有符号及无符号 32 位退出码。信号和退出码描述进程如何终止，不能推断操作人、内存泄漏或其他根因。主进程遗留标记保持独立。不上报进程参数、异常文本、堆栈、转储、文件名和路径。
+
+模型错误按 [调用观察](../../packages/forge-core-iam/src/model-observation.mjs)的 `outcome=failed` 和最终 `error_code` 聚合。重试恢复的请求不计入最终失败，`first_error_code` 仅用于首次错误分析。模型及崩溃分类缺失时保留未记录组，各自合计与失败次数及崩溃次数一致。
+
 ### 2.2 员工与组织
 
 员工事件通过 `ctx.iam.getSession()` 核验就绪状态和有效期，按 SHA-256(JSON([域标记,issuer,subject])) 生成稳定 `user_id`。只有原账号重新通过验证后才能补传。应用事件 `app` 始终匿名。安装标识 `install_id` 由应用首次采集时随机生成，随正常升级延续。匿名标识使用每个安装独立的 HMAC。诊断不输出载荷、身份、地址、请求头或原始错误。
@@ -124,7 +132,7 @@ Host 独占管理 `$DSH_HOME/forge-stats/activity.sqlite`，与凭据库和待�
 ### 4.1 已有部署的员工资料与统计字段
 
 1. 在原有 `plugin.iam.profileFields` 字符串中核对姓名、工号、部门和组织路径的映射。若企业 IAM 对应声明为 `displayName`、`employeeNumber`、`orgName` 和 `orgPath`，可填写 `workNo=employeeNumber,name=displayName,department=orgName,departmentPath=orgPath`。保留已有的其他映射，同一键只写一次。确认 IAM 提供 UserInfo 端点和相应声明。无需增加 `plugin.telemetry` 配置键。
-2. 发布前，ES 管理员将 `node scripts/probe/run-telemetry-es.mjs --template` 输出的员工资料、会话键、小时会话数和技能名字段合入现有模板，保留企业分片与保留策略。模板只影响新建索引。对当前、已预建和仍可补传的已有月索引逐个核对字段类型并添加映射。下例以 2026 年 12 月为例。
+2. 发布前，ES 管理员将 `node scripts/probe/run-telemetry-es.mjs --template` 输出的员工资料、会话键、小时会话数、技能名和崩溃字段合入现有模板，保留企业分片与保留策略。模板只影响新建索引。对当前、已预建和仍可补传的已有月索引逐个核对字段类型并添加映射。下例以 2026 年 12 月为例。
 
 ```http
 PUT heluo-telemetry-2026.12/_mapping
@@ -138,16 +146,21 @@ PUT heluo-telemetry-2026.12/_mapping
       "properties": {
         "hourly_active_session_count": { "type": "long" },
         "session_key": { "type": "keyword" },
-        "skill_name": { "type": "keyword" }
+        "skill_name": { "type": "keyword" },
+        "crash_source": { "type": "keyword" },
+        "crash_reason": { "type": "keyword" },
+        "exit_code": { "type": "long" }
       }
     }
   }
 }
 ```
 
-3. 安装新版并重新登录，完成一次对话。授权查询账号按 `event_type=task` 检查新事件的四个字段，核对 `app` 事件不带员工信息。确认带会话键的日、小时事件和具名技能能写入全部目标索引后再扩量，缺少这三个嵌套字段的严格映射会拒绝相应文档。旧索引以 `strict_dynamic_mapping_exception` 拒绝员工资料字段时，客户端记录 `ES_PROFILE_UNMAPPED`，只对被拒的文档去掉这四个字段后用原 ID 重试一次。已入库的历史事件不回填。
+3. 安装新版并重新登录，完成一次对话。授权查询账号按 `event_type=task` 检查新事件的四个字段，核对 `app` 事件不带员工信息。确认带会话键的日、小时事件和具名技能能写入全部目标索引后再扩量，缺少这三个嵌套字段的严格映射会拒绝相应文档。旧索引以 `strict_dynamic_mapping_exception` 拒绝员工资料字段时，客户端记录 `ES_PROFILE_UNMAPPED`，只对被拒的文档去掉这四个字段后用原 ID 重试一次。对缺少崩溃字段的旧严格映射，客户端记录 `ES_CRASH_UNMAPPED`，仅对被拒的崩溃事件去掉三个可选字段、保留原 ID 重试一次。已入库的历史事件不回填。
 
 ## 5. 验证记录
+
+2026-12-18，macOS arm64，Node 24.22.3。[桌面回归](../../services/forge-desktop/test/shell-workspace.test.mjs)通过 Electron 替身注入内存不足、未知原因、状态页退出、运行时信号与主动重载。原实现只记录崩溃次数，新实现输出白名单分类。[遥测用例](../../tests/telemetry.test.mjs)覆盖匿名事件、非法字段、Worker、SQLite、回环 HTTP 和严格映射拒绝的一次重试。本机独立 ES 7.17.29 单节点验证旧索引仅保留计数及升级后保存分类。实际系统崩溃、企业 ES 和双网制品仍待验。
 
 2026-12-18，macOS arm64，Node 24.22.3。[遥测回归用例](../../tests/telemetry.test.mjs)覆盖满 50 次增量、北京时间跨日与跨 UTC 月重启、换号、目录技能跨安装归并、私有名称隔离、插件使用及退出标记。旧实现满 50 次未提交，跨小时的四条消息合并为一条计数，修正后按三个小时分别累计 2、1、1。隔离 Docker ES 7.17.29 已验证会话键、小时计数和技能名称的新旧索引映射、双入口重放和只写账号拒读。同一会话跨两个北京时间自然日、两个安装实例和两个 UTC 月索引，7 天窗口内聚合得到 1 个会话，日趋势各 1 个。未验证生产配置、企业数据保留期和实际操作系统强制终止。
 
