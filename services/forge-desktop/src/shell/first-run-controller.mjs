@@ -10,6 +10,8 @@
  * writes only the `firstRun` and `cli` groups of the state.
  */
 
+import { pathToFileURL } from 'node:url';
+
 import { firstRunDone, installerTimings, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
 import { fail } from '../errors.mjs';
 import { archiveIncompatibleProfile, archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, exposeProfileCli, firstRunNeeded, hasRetiredEnterpriseProfile, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, profileCliRegistrationCurrent, profileExistsForReset, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
@@ -122,8 +124,32 @@ export function createFirstRunController({ electron, options, context, log, now,
     const repair = Promise.resolve().then(async () => {
       const input = await cliRepairContext(candidate, { notify, freshEnv });
       if (input === null) return;
-      const outcome = await repairProfileCli(input);
-      reportCliOutcome(outcome, { notify });
+      try {
+        const outcome = await repairProfileCli(input);
+        reportCliOutcome(outcome, { notify });
+      } catch (error) {
+        if (!notify || context.lifecycle.quitting || error?.code !== 'IAM_CLI_TARGET_CONFLICT'
+            || typeof input.assets.cliRegistrationPath !== 'string') {
+          throw error;
+        }
+        const { response } = await electron.dialog.showMessageBox({
+          type: 'question',
+          title: TITLE,
+          message: '本机已有其他命令行工具登记',
+          detail: '当前系统存在旧目录或其他安装留下的命令行工具登记记录。如需让当前小原 Work 重新接管命令行工具，请点「重新接管」；否则小原 Work 桌面端仍可照常使用。',
+          buttons: ['重新接管', '取消'],
+          cancelId: 1,
+        });
+        if (response !== 0 || context.lifecycle.quitting) {
+          reportCliOutcome({ code: 'IAM_CLI_TARGET_CONFLICT' }, { notify: false, note: typeof error?.details?.note === 'string' ? error.details.note : '' });
+          return;
+        }
+        const { unregisterCli } = await import(pathToFileURL(input.assets.cliRegistrationPath).href);
+        if (typeof unregisterCli !== 'function') throw error;
+        unregisterCli({ session: 'desktop', profileDir: input.profileDir, env: input.env, force: true });
+        const outcome = await repairProfileCli(input);
+        reportCliOutcome(outcome, { notify: true });
+      }
     }).catch((error) => {
       reportCliOutcome({ code: error?.code }, { notify, note: typeof error?.details?.note === 'string' ? error.details.note : '' });
     }).finally(() => {

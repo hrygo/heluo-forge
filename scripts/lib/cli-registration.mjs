@@ -284,6 +284,26 @@ function registrationProfile(session, requestedDir) {
   return { schema: REGISTRATION_SCHEMA, session, profileDir, profileRootIdentity };
 }
 
+function sameInodeAfterRemount(record, { profileDir, profileRootIdentity }, hasLocalProof) {
+  if (!hasLocalProof || record.schema !== REGISTRATION_SCHEMA || record.profileDir !== profileDir
+      || typeof record.profileRootIdentity !== 'string' || typeof profileRootIdentity !== 'string'
+      || !DIRECTORY_ID.test(record.profileRootIdentity) || !DIRECTORY_ID.test(profileRootIdentity)) {
+    return false;
+  }
+  const [, recordedIno] = record.profileRootIdentity.split(':');
+  const [, currentIno] = profileRootIdentity.split(':');
+  return recordedIno === currentIno;
+}
+
+function isOrphanedRegistration(record, session) {
+  if (record === null || record.session !== session || typeof record.profileDir !== 'string' || !isAbsolute(record.profileDir)) {
+    return false;
+  }
+  // A registration whose recorded DSH_HOME root no longer exists on disk is
+  // orphaned (for example after deleting an old DSH_HOME) and may be reclaimed.
+  return statIfPresent(dirname(dirname(record.profileDir))) === null;
+}
+
 function assertSameProfile(record, { session, profileDir, profileRootIdentity }, hasLocalProof) {
   if (record === null) return false;
   if (record.session !== session || typeof record.profileDir !== 'string' || !isAbsolute(record.profileDir)) {
@@ -294,12 +314,20 @@ function assertSameProfile(record, { session, profileDir, profileRootIdentity },
       && DIRECTORY_ID.test(record.profileRootIdentity)
       && (record.profileRootIdentity === profileRootIdentity
         || (profileRootIdentity === undefined && record.profileDir === profileDir))) return true;
+  // Overlayfs, NFS, FUSE and encrypted-home mounts can assign a new st_dev on
+  // reboot while keeping the same physical path, inode and matching local copy.
+  if (sameInodeAfterRemount(record, { profileDir, profileRootIdentity }, hasLocalProof)) return false;
   fail('IAM_CLI_TARGET_CONFLICT');
 }
 
-function readOwnedRegistration(currentBytes, localBytes, profile) {
+function readOwnedRegistration(currentBytes, localBytes, profile, { force = false } = {}) {
   const current = objectOf(currentBytes);
   const local = objectOf(localBytes);
+  if (force) return current;
+  if (isOrphanedRegistration(current, profile.session)) {
+    assertSameProfile(local, profile, true);
+    return current;
+  }
   const pinned = assertSameProfile(current, profile, localBytes !== null && currentBytes?.equals(localBytes));
   // An interrupted migration leaves the original generation at the already pinned root.
   const pinnedLegacyCopy = pinned && local?.schema === 1 && typeof local.profileDir === 'string' && isAbsolute(local.profileDir)
@@ -312,22 +340,32 @@ function readOwnedRegistration(currentBytes, localBytes, profile) {
 
 function pinRegistrationRoot(path, currentBytes, current, profile) {
   if (current === null || profile.profileRootIdentity === undefined
-      || (current.schema === profile.schema && current.profileDir === profile.profileDir)) return currentBytes;
+      || (current.schema === profile.schema && current.profileDir === profile.profileDir
+        && current.profileRootIdentity === profile.profileRootIdentity)) return currentBytes;
   const pinned = Buffer.from(json({ ...current, ...profile }));
   publish(path, pinned, 0o600, currentBytes);
   return pinned;
 }
 
-function withdraw(root, session, requestedDir, { keepRegistryRecord = false } = {}) {
-  const profile = registrationProfile(session, requestedDir);
+function withdraw(root, session, requestedDir, { keepRegistryRecord = false, force = false } = {}) {
   const path = registrationPath(root, session);
-  const target = join(profile.profileDir, TARGET_FILE);
   const currentBytes = read(path);
-  const localBytes = read(target);
-  const current = readOwnedRegistration(currentBytes, localBytes, profile);
+  let profile = null;
+  try {
+    profile = registrationProfile(session, requestedDir);
+  } catch (error) {
+    if (!force || error?.code !== 'IAM_CLI_TARGET_CONFLICT') throw error;
+  }
+  const target = profile === null ? null : join(profile.profileDir, TARGET_FILE);
+  const localBytes = target === null ? null : read(target);
+  const current = profile === null
+    ? objectOf(currentBytes)
+    : readOwnedRegistration(currentBytes, localBytes, profile, { force });
   // Preserve the physical ownership proof until the local registration is gone.
-  pinRegistrationRoot(path, currentBytes, current, profile);
-  if (localBytes !== null) rmSync(target);
+  if (!force && profile !== null && !isOrphanedRegistration(current, session)) {
+    pinRegistrationRoot(path, currentBytes, current, profile);
+  }
+  if (localBytes !== null && target !== null) rmSync(target);
   if (current !== null && !keepRegistryRecord) rmSync(path);
 }
 
@@ -855,25 +893,35 @@ export function cliRegistrationCurrent(input = {}) {
 }
 
 /** Remove this installation's registration, then clean the shared owned files. */
-export function unregisterCli({ session, profileDir, env, home = homedir(), expectedNode, editPath = editWindowsPath, startedAt = processStartedAt }) {
+export function unregisterCli({ session, profileDir, env, home = homedir(), expectedNode, force = false, editPath = editWindowsPath, startedAt = processStartedAt }) {
   assertSession({ session, profileDir });
   const { root, bin, commandPath } = cliLayout(env, home);
   const release = acquire(root, session, startedAt);
   try {
     return withLock(root, 'launcher', () => {
       const current = objectOf(read(registrationPath(root, session)));
+      let verifiedOwner = force === true;
       if (expectedNode !== undefined) {
         if (typeof current?.node !== 'string' || !equalPath(current.node, checkedNode(expectedNode))) return false;
         profileDir = current.profileDir;
         assertSession({ session, profileDir });
+        verifiedOwner = true;
       }
       // The launcher, PATH fragment and ownership record are shared by every installation.
       // Without a desktop registration (registry record or local target) they belong to a
       // legacy install or to nobody, so there is nothing of this app's to clean up.
-      if (current === null && read(join(registrationProfile(session, profileDir).profileDir, TARGET_FILE)) === null) return false;
+      if (current === null) {
+        let local = null;
+        try {
+          local = read(join(registrationProfile(session, profileDir).profileDir, TARGET_FILE));
+        } catch (error) {
+          if (!verifiedOwner || error?.code !== 'IAM_CLI_TARGET_CONFLICT') throw error;
+        }
+        if (local === null) return false;
+      }
       // Both copies are required to launch. Keep the registry record as
       // proof of ownership for the same uninstaller until cleanup succeeds.
-      withLock(root, 'registry', () => withdraw(root, session, profileDir, { keepRegistryRecord: true }), startedAt);
+      withLock(root, 'registry', () => withdraw(root, session, profileDir, { keepRegistryRecord: true, force: verifiedOwner }), startedAt);
       const ownerPath = join(root, 'launcher.json');
       const owner = objectOf(read(ownerPath));
       if (owner?.schema === 1 && SHA256.test(owner.sha256) && Array.isArray(owner.shellFiles)) {
@@ -887,7 +935,7 @@ export function unregisterCli({ session, profileDir, env, home = homedir(), expe
         }
         rmSync(ownerPath);
       }
-      withLock(root, 'registry', () => withdraw(root, session, profileDir), startedAt);
+      withLock(root, 'registry', () => withdraw(root, session, profileDir, { force: verifiedOwner }), startedAt);
       return true;
     }, startedAt);
   } finally { release(); }
