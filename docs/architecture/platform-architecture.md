@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-001 |
 | 文档名称 | 河洛企业级智能研发平台总体架构设计 |
-| 版本 | V4.1.2 |
+| 版本 | V4.1.3 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-16 |
+| 最后更新 | 2026-12-18 |
 | 门禁 | G0 |
 | 文档层级 | L1 总体架构；字段级契约与运行手册由子文档承担（见 §12） |
 
@@ -264,6 +264,7 @@ flowchart TB
 | `@heluo/forge-plugin-gitee` | 可选 CLI 扩展 | 复用 Gitee 的 `gh` 兼容 CLI；不自建 MCP 或交叉编译 | 企业底座；`policy`、凭据注入、工具注册 |
 | `@heluo/forge-plugin-devops-workbench` | 可选 Host + Client 扩展 | DOP 工作台，复用企业 IAM 会话读取平台数据 | 企业底座；同源路由、宿主右侧页签 |
 | `@heluo/forge-plugin-egm` | 可选 Host bundle（Skill Provider） | 随包 EGM：9 个 `/egm*` 技能与只读上游快照、DSH 适配 | 企业底座能力门控；`skills.registerProvider` |
+| `@heluo/forge-plugin-workspace-recency` | 可选 Host 扩展 | 最近活跃会话所属工作区自动前置到工作区列表首位 | 企业底座能力门控；`workspaceRegistry`、`sessionController`、`session/event` |
 | `@heluo/forge-plugin-experts` | 可选 Host + Client 扩展 | 企业专家目录、个人启停与按阶段开放的委派入口 | 企业底座；IAM、宿主会话与设置 |
 | `@heluo/forge-gateway` | 设计与配置入口 | 企业模型路由由 IAM 受控运行时承载，不作为独立安装单元 | `llm-pi-ai` 协议 |
 | `@heluo/forge-sdd` | 已退役 | 历史规则与 freeze/verify 语义仅留档，见[退役设计](../design/plugins/forge-sdd.md) | — |

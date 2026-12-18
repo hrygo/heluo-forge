@@ -157,6 +157,12 @@ importers:
         specifier: 3.4.0
         version: 3.4.0
 
+  packages/forge-plugin-workspace-recency:
+    dependencies:
+      '@heluo/forge-enterprise-bundle':
+        specifier: workspace:*
+        version: link:../forge-enterprise-bundle
+
   packages/forge-plugin-xiaoyuan:
     dependencies:
       '@heluo/forge-enterprise-bundle':

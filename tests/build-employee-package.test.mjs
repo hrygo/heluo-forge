@@ -181,6 +181,7 @@ test('every extension besides the enterprise base is one role of the list: the e
     { role: 'experts', package: '@heluo/forge-plugin-experts', directory: 'forge-plugin-experts', zoneKey: true },
     { role: 'devops-workbench', package: '@heluo/forge-plugin-devops-workbench', directory: 'forge-plugin-devops-workbench', zoneKey: false },
     { role: 'egm', package: '@heluo/forge-plugin-egm', directory: 'forge-plugin-egm', zoneKey: false },
+    { role: 'workspace-recency', package: '@heluo/forge-plugin-workspace-recency', directory: 'forge-plugin-workspace-recency', zoneKey: false },
   ]);
   const standard = build('standard', { 'common.build.desktopExtensions': 'forge-plugin-skills-manager' });
   assert.deepEqual(enterpriseConfigOf(standard.output).install, {});
@@ -538,10 +539,10 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   // reads from the tag, judged clean against a document that gives what its extensions need. What
   // the reader returns is the registry's own entry of each, with the networks it is limited to.
   const repository = buildConfigOf(TOOL_ROOT);
-  const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry] = DESKTOP_EXTENSION_REGISTRY;
+  const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry, workspaceRecencyEntry] = DESKTOP_EXTENSION_REGISTRY;
   assert.deepEqual(desktopExtensionsOf(repository), [
     engineering, { ...xiaoyuanEntry, networkZones: ['office'] }, skillsManager,
-    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry,
+    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, workspaceRecencyEntry,
   ]);
   const stated = judgeReleaseConfiguration({ document: releaseConfigFromJsonText(documentTextOf({ ...VALUES, ...rules, ...OFFICE })), buildConfig: repository });
   assert.deepEqual(stated.undelivered, []);

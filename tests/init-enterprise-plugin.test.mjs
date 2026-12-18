@@ -2511,7 +2511,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
           continue;
         }
         // 伴随包也在同一次受管事务里卸载：第三方包是裸名，其余是 @heluo/ 下的一级目录。
-        assert.ok([ENTRY_PACKAGE, ENGINEERING_PACKAGE, COMPANION, '@heluo/forge-plugin-egm'].includes(name));
+        assert.ok([ENTRY_PACKAGE, ENGINEERING_PACKAGE, COMPANION, '@heluo/forge-plugin-egm', '@heluo/forge-plugin-workspace-recency'].includes(name));
         const scope = name.startsWith('@') ? name.split('/')[0] : null;
         const parent = join(realpathSync(profile.profileDir), 'node_modules', ...(scope === null ? [] : [scope]));
         const path = join(parent, scope === null ? name : name.split('/')[1]);
@@ -4320,6 +4320,49 @@ test('foundation v1 requires bare member names and independent literal off switc
   const legacy = foundationDump().replace(`- id: heluo-enterprise-base\n  name: '${ENTRY_PACKAGE}'\n`, '');
   assert.doesNotThrow(() => verifyFoundationDump(legacy, { legacy: true }));
   assert.throws(() => verifyFoundationDump(legacy.replace('id: credentials\n  disabled: true', 'id: credentials\n  disabled: false'), { legacy: true }), { code: 'VERIFY_FAILED' });
+});
+
+test('workspace-recency gate requires the selected extension gate and rejects stale or duplicate rows', () => {
+  const version = '0.2.0';
+  const dump = foundationDump({ version });
+  const packageName = '@heluo/forge-plugin-workspace-recency';
+  const gateOf = ({ id = 'heluo-workspace-recency-gate', childId = 'heluo-workspace-recency', base = true, baseVersion = version, name = packageName } = {}) => [
+    `- id: ${id}`,
+    '  name: cordis:group',
+    '  group: true',
+    '  inject:',
+    ...(base ? ['    forgeEnterpriseBase: true'] : []),
+    `    forgeEnterpriseBase@${baseVersion}: true`,
+    '  config:',
+    `    - id: ${childId}`,
+    `      name: '${name}'`,
+    '',
+  ].join('\n');
+  const options = { version, standalone: [packageName] };
+  assert.doesNotThrow(() => verifyFoundationDump(`${dump}${gateOf()}`, options));
+  assert.throws(() => verifyFoundationDump(dump, options), (error) => error.code === 'VERIFY_FAILED'
+    && /heluo-workspace-recency-gate/u.test(error.message));
+  for (const [label, gate, pattern] of [
+    ['stale base version', gateOf({ baseVersion: '0.1.9' }), /未依赖此版本的底座/u],
+    ['missing base dependency', gateOf({ base: false }), /未依赖此版本的底座/u],
+    ['wrong package name', gateOf({ name: '@heluo/forge-plugin-other' }), /heluo-workspace-recency/u],
+    ['wrong child id', gateOf({ childId: 'heluo-workspace-recency-other' }), /heluo-workspace-recency/u],
+  ]) {
+    assert.throws(() => verifyFoundationDump(`${dump}${gate}`, options), (error) => error.code === 'VERIFY_FAILED'
+      && pattern.test(error.message), label);
+  }
+  assert.throws(() => verifyFoundationDump(`${dump}${gateOf()}${gateOf({ id: 'heluo-workspace-recency-gate-2', childId: 'heluo-workspace-recency-2' })}`, options),
+    (error) => error.code === 'VERIFY_FAILED' && /重复装配/u.test(error.message));
+  assert.throws(() => verifyFoundationDump(`${dump}${gateOf()}${gateOf()}`, options),
+    (error) => error.code === 'VERIFY_FAILED' && /缺失、重复/u.test(error.message));
+  assert.throws(() => verifyFoundationDump(`${dump}${gateOf()}`, { version }),
+    (error) => error.code === 'VERIFY_FAILED' && /未选中的扩展/u.test(error.message));
+  assert.doesNotThrow(() => verifyFoundationDump(`${dump}${gateOf({ baseVersion: '0.1.9' })}`, {
+    version, inactiveStandalone: [packageName],
+  }));
+  assert.throws(() => verifyFoundationDump(`${dump}${gateOf()}`, {
+    version, inactiveStandalone: [packageName],
+  }), (error) => error.code === 'VERIFY_FAILED' && /未启用的扩展/u.test(error.message));
 });
 
 test('workspace gate requires both native start rows to await the enterprise base', () => {
@@ -7089,6 +7132,30 @@ function writeEgmExtension(fx, version) {
   return path;
 }
 
+function writeWorkspaceRecencyExtension(fx, version) {
+  const name = '@heluo/forge-plugin-workspace-recency';
+  const manifest = { name, version, peerDependencies: { [ENTRY_PACKAGE]: version } };
+  const path = join(fx.root, `heluo-forge-plugin-workspace-recency-${version}.tgz`);
+  writeFileSync(path, writeBundleTarball([{ path: 'package.json', body: JSON.stringify(manifest) }]));
+  fx.deliveries.set(path, { manifest });
+  return path;
+}
+
+function foundationDumpWithWorkspaceRecency(dump, version = '0.2.0') {
+  return dump.replace(/\n$/u, '\n') + [
+    '- id: heluo-workspace-recency-gate',
+    '  name: cordis:group',
+    '  group: true',
+    '  inject:',
+    '    forgeEnterpriseBase: true',
+    `    forgeEnterpriseBase@${version}: true`,
+    '  config:',
+    '    - id: heluo-workspace-recency',
+    "      name: '@heluo/forge-plugin-workspace-recency'",
+    '',
+  ].join('\n');
+}
+
 test('升级首次携带 egm 扩展时安装后核验拒绝缺少门禁的有效配置，并回滚清掉新增扩展', async (t) => {
   const fx = foundationFixture(t);
   const v1 = '0.2.0';
@@ -7145,6 +7212,41 @@ test('同版底座不需要写入时，仅新增 egm 扩展仍经过安装后门
   const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
   assert.equal(manifest.dsh.profile.bundles.includes('@heluo/forge-plugin-egm'), true);
   assert.equal(Object.hasOwn(manifest.dependencies, '@heluo/forge-plugin-egm'), true);
+});
+
+test('升级首次携带 workspace-recency 扩展时安装后核验拒绝缺少门禁的有效配置，并回滚清掉新增扩展', async (t) => {
+  const fx = foundationFixture(t);
+  const v1 = '0.2.0';
+  const v2 = '0.2.1';
+  const r1 = writeFoundationRelease(fx.root, { version: v1 });
+  assert.equal((await fx.run(r1)).code, 0);
+  const before = readFileSync(fx.manifestPath);
+  const ext = writeWorkspaceRecencyExtension(fx, v2);
+  const r2 = writeFoundationRelease(fx.root, { version: v2 });
+  fx.useInstaller((input) => runInit({ ...input, extensions: [ext], retireUnmatchedExtensions: true }));
+  const outcome = await fx.run(r2, '--maintenance');
+  assert.equal(outcome.code, 1, JSON.stringify(outcome.result));
+  assert.equal(outcome.result.error?.code, 'VERIFY_FAILED', JSON.stringify(outcome.result));
+  assert.match(outcome.result.error.message, /heluo-workspace-recency-gate/u);
+  assert.deepEqual(outcome.result.rollback, { status: 'restored' }, JSON.stringify(outcome.result));
+  assert.deepEqual(readFileSync(fx.manifestPath), before);
+  assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles.includes('@heluo/forge-plugin-workspace-recency'), false);
+  assert.equal(existsSync(join(fx.profileDir, 'node_modules', '@heluo', 'forge-plugin-workspace-recency')), false);
+});
+
+test('同版底座不需要写入时，仅新增 workspace-recency 扩展仍经过安装后门禁核验', async (t) => {
+  const fx = foundationFixture(t);
+  const version = '0.2.0';
+  const release = writeFoundationRelease(fx.root, { version });
+  assert.equal((await fx.run(release)).code, 0);
+  const ext = writeWorkspaceRecencyExtension(fx, version);
+  fx.dump(foundationDumpWithWorkspaceRecency(foundationDump({ version }), version));
+  fx.useInstaller((input) => runInit({ ...input, extensions: [ext], retireUnmatchedExtensions: true }));
+  const added = await fx.run(release);
+  assert.equal(added.code, 0, JSON.stringify(added.result));
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(manifest.dsh.profile.bundles.includes('@heluo/forge-plugin-workspace-recency'), true);
+  assert.equal(Object.hasOwn(manifest.dependencies, '@heluo/forge-plugin-workspace-recency'), true);
 });
 
 test('retireUnmatchedExtensions 为 true 但未传 extensions 数组时，保留同版已安装的独立扩展', async (t) => {

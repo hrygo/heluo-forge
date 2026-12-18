@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-002 |
 | 文档名称 | 逐模块设计索引 |
-| 版本 | V0.55.1 |
+| 版本 | V0.56.0 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-16 |
+| 最后更新 | 2026-12-18 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -41,6 +41,7 @@
 | `@heluo/forge-plugin-gitee` | CLI 接入（工具面 + 设置页） | [plugins/forge-gitee.md](plugins/forge-gitee.md) |
 | `@heluo/forge-plugin-experts` | Host + Client 插件 | [专家智能体管理插件详细设计](plugins/forge-experts.md) |
 | `@heluo/forge-plugin-egm` | Host 插件（EGM 技能集随包交付） | [plugins/forge-egm.md](plugins/forge-egm.md) |
+| `@heluo/forge-plugin-workspace-recency` | Host 插件（最近活跃会话所属工作区自动前置） | [plugins/forge-workspace-recency.md](plugins/forge-workspace-recency.md) |
 | `@heluo/forge-sdd` | 已退役（包与 CLI 已删除；非 Host） | [plugins/forge-sdd.md](plugins/forge-sdd.md) |
 | 原生插件市场 | DSH 内置 + AIHUB 索引 | [plugins/forge-market.md](plugins/forge-market.md) |
 
@@ -85,6 +86,7 @@ Delegra 侧的专家执行面横跨运行时镜像与 Kubernetes 沙箱，同属
 | `forge-policy` | [策略与审计实测边界](verification/forge-policy.md) |
 | `forge-experts` | [专家智能体实现与验证记录](verification/forge-experts.md) |
 | `forge-egm` | [EGM 随包技能插件](plugins/forge-egm.md#实现与验证记录) |
+| `forge-workspace-recency` | [最近会话工作区前置插件](plugins/forge-workspace-recency.md#实现与验证记录) |
 | `forge-enterprise` | [企业账号与模型组合](plugins/forge-enterprise.md#实现与验证记录) |
 | `forge-brand` | [品牌与外观实现与验证记录](plugins/forge-brand.md#实现与验证记录) |
 | `forge-engineering` | [研发工具组合](plugins/forge-engineering.md#实现与验证记录) |

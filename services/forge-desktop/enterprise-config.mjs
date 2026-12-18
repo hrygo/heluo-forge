@@ -66,6 +66,7 @@ const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'experts', package: '@heluo/forge-plugin-experts', zoneKey: true }),
   Object.freeze({ role: 'devops-workbench', package: '@heluo/forge-plugin-devops-workbench', zoneKey: false }),
   Object.freeze({ role: 'egm', package: '@heluo/forge-plugin-egm', zoneKey: false }),
+  Object.freeze({ role: 'workspace-recency', package: '@heluo/forge-plugin-workspace-recency', zoneKey: false }),
 ]);
 const ZONED_EXTENSIONS = DESKTOP_EXTENSIONS.filter(({ zoneKey }) => zoneKey);
 

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Recent Workspace First",
+    "description": "Automatically moves the workspace of your most recently active session to the front of the workspace list.",
+    "detail": "docs/DETAIL.md"
+  }
+}

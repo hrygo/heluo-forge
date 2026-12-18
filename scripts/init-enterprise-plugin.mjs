@@ -41,6 +41,7 @@ export const ENTRY_PACKAGE = '@heluo/forge-enterprise-bundle';
 /** 研发扩展插件在 profile 中的包名；与公开仓 bundle-manifest 同源。 */
 export const ENGINEERING_PACKAGE = '@heluo/forge-engineering-bundle';
 const EGM_PACKAGE = '@heluo/forge-plugin-egm';
+const WORKSPACE_RECENCY_PACKAGE = '@heluo/forge-plugin-workspace-recency';
 const DEVOPS_PACKAGE = '@heluo/forge-plugin-devops';
 const GITEE_PACKAGE = '@heluo/forge-plugin-gitee';
 const XIAOYUAN_PACKAGE = '@heluo/forge-plugin-xiaoyuan';
@@ -2220,6 +2221,9 @@ export function verifyFoundationDump(text, { version, engineering = false, stand
   gate('heluo-egm-gate', 'heluo-egm-skills', EGM_PACKAGE,
     standalone.includes(EGM_PACKAGE),
     inactiveStandalone.includes(EGM_PACKAGE));
+  gate('heluo-workspace-recency-gate', 'heluo-workspace-recency', WORKSPACE_RECENCY_PACKAGE,
+    standalone.includes(WORKSPACE_RECENCY_PACKAGE),
+    inactiveStandalone.includes(WORKSPACE_RECENCY_PACKAGE));
   if (standalone.includes(XIAOYUAN_PACKAGE)) gate('heluo-xiaoyuan-gate', 'heluo-xiaoyuan', XIAOYUAN_PACKAGE, true);
   // 不匹配的扩展不是不检查就放行：有效配置里凡是有它的行，都必须在某个
   // 只认旧版本底座别名的装配门之下（或已按字面量停用）。否则，一个没有

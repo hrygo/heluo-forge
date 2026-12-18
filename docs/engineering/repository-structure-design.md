@@ -112,7 +112,7 @@ heluo-forge/
 │   ├── engineering/         # 本设计、开发、测试、发布约定
 │   ├── templates/           # 受控文档及逐插件设计模板
 │   └── assets/              # 受版本管理的 HTML 等阅读资源
-├── packages/                # 九个包目录（含凭据支撑包；SDD 已于 2026-11-03 删除）
+├── packages/                # 十六个包目录（含凭据支撑包；SDD 已于 2026-11-03 删除）
 ├── services/                # 两个规划服务；逐服务 README
 ├── deploy/                  # 市场、registry、服务及双端分发入口
 ├── scripts/                 # 可执行工程检查与维护工具
@@ -132,6 +132,7 @@ heluo-forge/
 | `@heluo/forge-core-policy` | `packages/forge-core-policy/` | Host 策略、执行前门禁与决策审计 | `docs/design/plugins/forge-policy.md` |
 | `@heluo/forge-plugin-devops` | `packages/forge-plugin-devops/` | 复用现有 DevOps CLI，读取系统变更及独立验收；查询基线 + 受控写目标（待批/默认禁用），MCP 另评 | `docs/design/plugins/forge-devops.md` |
 | `@heluo/forge-plugin-gitee` | `packages/forge-plugin-gitee/` | 复用现有 `gh` 兼容 CLI，提供查询基线及常规研发/评审写目标（待批/默认禁用） | `docs/design/plugins/forge-gitee.md` |
+| `@heluo/forge-plugin-workspace-recency` | `packages/forge-plugin-workspace-recency/` | Host 插件；随员工包交付，按最近用户会话活动把所属工作区前置到工作区列表首位 | `docs/design/plugins/forge-workspace-recency.md` |
 | `@heluo/forge-sdd` | `packages/forge-sdd/`（已删除） | 历史库／CLI；2026-11-03 按用户决定全量退役，目录与命令已移除；已安装 profile／发布制品不动 | `docs/design/plugins/forge-sdd.md` |
 | `@heluo/forge-plugin-market` | `packages/forge-plugin-market/` | 历史参考包：Host + Client、十个工具、面板、bundle 与测试；不属轻量模式目标 | `docs/design/plugins/forge-market.md` |
 | `@heluo/forge-core-brand` | `packages/forge-core-brand/` | 品牌配置；不隐含白标客户端发行授权 | `docs/design/plugins/forge-brand.md` |

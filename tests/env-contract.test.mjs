@@ -312,6 +312,7 @@ test('the desktop extension registry is well formed: every plugin besides the en
     ['experts', '@heluo/forge-plugin-experts', 'forge-plugin-experts', true],
     ['devops-workbench', '@heluo/forge-plugin-devops-workbench', 'forge-plugin-devops-workbench', false],
     ['egm', '@heluo/forge-plugin-egm', 'forge-plugin-egm', false],
+    ['workspace-recency', '@heluo/forge-plugin-workspace-recency', 'forge-plugin-workspace-recency', false],
   ]);
   assert.deepEqual(DESKTOP_EXTENSION_CONFIG_PATHS, ['common.build.desktopExtensions', 'common.build.disabledExtensions',
     ...registered.filter(({ zoneKey }) => zoneKey).map(({ package: packageName }) => desktopExtensionZonesPath(extensionDirectoryOf(packageName)))]);
@@ -878,7 +879,7 @@ test('which desktop extensions ship, and in which networks, is stated by the rep
     [entry('forge-plugin-experts', ['office']), entry('forge-plugin-skills-manager', ['dev', 'office'])]);
   const refused = (source, expected) => assert.throws(() => desktopExtensionsOf(source), (caught) => caught.code === 'CONFIG_INVALID' && expected.test(caught.message));
   // A refusal names the file and the key's place in it, as the developer who edited the file wrote it.
-  refused({ [list]: 'forge-plugin-skills-manager, tools' }, /^deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository \(plugin directories: forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm\)$/u);
+  refused({ [list]: 'forge-plugin-skills-manager, tools' }, /^deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository \(plugin directories: forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm, forge-plugin-workspace-recency\)$/u);
   // The role is the short name of the package's manifest row and directory, not how the file names an extension.
   refused({ [list]: 'skills-manager' }, /lists skills-manager, which is not a desktop extension of this repository/u);
   refused({ [list]: 'forge-plugin-skills-manager,forge-plugin-skills-manager' }, /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-skills-manager twice$/u);
