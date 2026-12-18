@@ -431,6 +431,9 @@ export function createWorkspaceController({ electron, options, context, log, now
           if (!context.lifecycle.quitting && context.ui.workspaceLoaded && !context.workspace.reloading && (event.signal || event.code)) {
             options.telemetry?.record({ action: 'crash', outcome: 'failed' });
           }
+          if (!context.lifecycle.quitting && !context.ui.workspaceLoaded) {
+            bridge.consumeWorkspaceHandoff?.();
+          }
           handleRuntimeExitAfterReady();
         }
       },
@@ -461,7 +464,7 @@ export function createWorkspaceController({ electron, options, context, log, now
       if (context.lifecycle.quitting) return;
       if (deferred) {
         const phase = context.workspace.runtime?.snapshot?.()?.phase;
-        if (typeof phase === 'string' && phase !== 'ready') {
+        if (phase !== 'ready') {
           void handleWorkspaceStartFailure({ code: 'EXITED', message: 'workspace exited before handoff' }, true);
           return;
         }

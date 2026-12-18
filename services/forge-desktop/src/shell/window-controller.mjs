@@ -33,6 +33,8 @@ const originOf = (target) => {
 
 /** How long a burst of move/resize events waits before the geometry is written. */
 const WINDOW_STATE_DEBOUNCE_MS = 300;
+/** Main-process ceiling for deferred workspace handoff if the status renderer stops responding. */
+const WORKSPACE_HANDOFF_CEILING_MS = 35_000;
 
 export function createWindowController({ electron, options, context, log, now, record, iamLogin, probeIam, timing, bridge }) {
   const { platform } = options;
@@ -108,11 +110,17 @@ export function createWindowController({ electron, options, context, log, now, r
     return parsed;
   }
 
+  function runStatusScript(code) {
+    const wc = context.ui.content?.webContents;
+    if (!wc || wc.isDestroyed?.() || typeof wc.executeJavaScript !== 'function') {
+      return Promise.resolve(undefined);
+    }
+    return Promise.resolve().then(() => wc.executeJavaScript(code));
+  }
+
   function replayStatusStep() {
     if (!context.ui.onStatusPage || context.ui.statusStep === null || context.lifecycle.quitting) return;
-    void Promise.resolve(
-      context.ui.content?.webContents.executeJavaScript?.(`window.__heluoSetStep?.(${context.ui.statusStep})`),
-    ).catch(() => {});
+    void runStatusScript(`window.__heluoSetStep?.(${context.ui.statusStep})`).catch(() => {});
   }
 
   function updateStatusStep(step) {
@@ -123,9 +131,7 @@ export function createWindowController({ electron, options, context, log, now, r
 
   function replayStatusStage() {
     if (!context.ui.onStatusPage || context.ui.statusDetail === null || context.lifecycle.quitting) return;
-    void Promise.resolve(
-      context.ui.content?.webContents.executeJavaScript?.(`window.__heluoSetSetupStage?.(${JSON.stringify(context.ui.statusDetail)})`),
-    ).catch(() => {});
+    void runStatusScript(`window.__heluoSetSetupStage?.(${JSON.stringify(context.ui.statusDetail)})`).catch(() => {});
   }
 
   function updateStatusStage(stage) {
@@ -161,21 +167,42 @@ export function createWindowController({ electron, options, context, log, now, r
   // Held only while the user is actively playing the optional first-run mini-game
   // on a visible status page; never exposed on context or sent to the page.
   let pendingWorkspaceHandoff = null;
+  let pendingHandoffTimer = null;
+  let statusReloadTimer = null;
+  let currentStatusSeq = 0;
+  const handoffSetTimer = options.setTimer ?? setTimeout;
+  const handoffClearTimer = options.clearTimer ?? clearTimeout;
+  const isWaitGameState = (state) => state === 'initializing' || state === 'starting';
   const isWaitGameDisabled = () => options.disableWaitGame === true || process.env.HELUO_DESKTOP_DISABLE_WAIT_GAME === '1';
 
+  function clearStatusReloadTimer() {
+    if (statusReloadTimer !== null) {
+      handoffClearTimer(statusReloadTimer);
+      statusReloadTimer = null;
+    }
+  }
+
+  function clearPendingHandoffTimer() {
+    if (pendingHandoffTimer !== null) {
+      handoffClearTimer(pendingHandoffTimer);
+      pendingHandoffTimer = null;
+    }
+  }
+
   function clearPendingHandoff({ abortPage = false } = {}) {
+    clearPendingHandoffTimer();
     pendingWorkspaceHandoff = null;
     context.ui.statusGameActive = false;
     if (abortPage && !context.lifecycle.quitting) {
-      void Promise.resolve(
-        context.ui.content?.webContents.executeJavaScript?.('window.__heluoAbortGame?.()'),
-      ).catch(() => {});
+      void runStatusScript('window.__heluoAbortGame?.()').catch(() => {});
     }
   }
 
   function consumeWorkspaceHandoff() {
     const proceed = pendingWorkspaceHandoff;
     if (proceed === null) return false;
+    clearStatusReloadTimer();
+    clearPendingHandoffTimer();
     pendingWorkspaceHandoff = null;
     context.ui.statusGameActive = false;
     proceed();
@@ -185,6 +212,7 @@ export function createWindowController({ electron, options, context, log, now, r
   /** Defer navigating to the workspace only while the user is actively playing on a visible status page. */
   function deferWorkspaceHandoff(proceed) {
     const win = context.ui.window;
+    const wc = context.ui.content?.webContents;
     if (
       !context.ui.onStatusPage
       || !context.ui.statusGameActive
@@ -193,22 +221,40 @@ export function createWindowController({ electron, options, context, log, now, r
       || win.isDestroyed?.()
       || !win.isVisible?.()
       || win.isMinimized?.()
+      || !wc
+      || wc.isDestroyed?.()
+      || typeof wc.executeJavaScript !== 'function'
     ) {
       return false;
     }
+    clearPendingHandoffTimer();
     pendingWorkspaceHandoff = proceed;
+    const ceilingMs = options.waitGameHandoffCeilingMs ?? WORKSPACE_HANDOFF_CEILING_MS;
+    pendingHandoffTimer = handoffSetTimer(() => {
+      pendingHandoffTimer = null;
+      consumeWorkspaceHandoff();
+    }, ceilingMs);
+    pendingHandoffTimer?.unref?.();
     log.info('window.workspace-handoff-deferred');
-    void Promise.resolve(
-      context.ui.content?.webContents.executeJavaScript?.('window.__heluoSetWorkspaceReady?.()'),
-    ).catch(() => {});
+    void runStatusScript('window.__heluoSetWorkspaceReady?.()')
+      .then((handled) => {
+        if (handled === false && pendingWorkspaceHandoff === proceed) {
+          consumeWorkspaceHandoff();
+        }
+      })
+      .catch(() => {
+        if (pendingWorkspaceHandoff === proceed) consumeWorkspaceHandoff();
+      });
     return true;
   }
 
   /** The status page with what is known about the current state; nothing else is loaded before the workspace. */
   function showStatus(query, diagnosisTarget = null) {
     if (context.lifecycle.quitting) return;
+    clearStatusReloadTimer();
     clearPendingRecovery(query?.action !== 'reload-workspace');
     clearPendingHandoff({ abortPage: context.ui.onStatusPage });
+    currentStatusSeq += 1;
     context.ui.workspaceLoaded = false;
     context.update.updateNotice?.hide();
     void iamLogin.cancel();
@@ -227,7 +273,8 @@ export function createWindowController({ electron, options, context, log, now, r
     applyWindowTheme();
     const nextQuery = {
       platform, ...query,
-      ...(query?.state === 'initializing' && isWaitGameDisabled() ? { game: '0' } : {}),
+      ...(isWaitGameState(query?.state) ? { seq: String(currentStatusSeq) } : {}),
+      ...(isWaitGameState(query?.state) && isWaitGameDisabled() ? { game: '0' } : {}),
       ...(context.menu.tray === null && ['failed', 'waiting-iam'].includes(query.state) ? { tray: '0' } : {}),
       ...(diagnosisTarget !== null ? { diagnose: '1' } : {}),
     };
@@ -303,9 +350,7 @@ export function createWindowController({ electron, options, context, log, now, r
       record(diagnosisRecord({ at: now(), result }));
       log.info('iam.diagnosis', { verdict: result?.verdict ?? null });
       if (context.ui.statusLoad === load && context.ui.onStatusPage && !context.lifecycle.quitting) {
-        void Promise.resolve(
-          context.ui.content?.webContents.executeJavaScript?.(`window.__heluoSetDiagnosis?.(${JSON.stringify(result)})`),
-        ).catch(() => {});
+        void runStatusScript(`window.__heluoSetDiagnosis?.(${JSON.stringify(result)})`).catch(() => {});
       }
     } catch {
       // Unexpected probe errors must not disturb the shell's retry state.
@@ -455,7 +500,9 @@ export function createWindowController({ electron, options, context, log, now, r
           void runDiagnosis(context.ui.diagnosisTarget);
         }
       } else if (parsed.hash === '#heluo-game-active') {
-        if (context.ui.statusQuery?.state === 'initializing' && !isWaitGameDisabled()) {
+        const seq = parsed.searchParams.get('seq');
+        const seqMatches = seq === null || seq === String(currentStatusSeq);
+        if (seqMatches && isWaitGameState(context.ui.statusQuery?.state) && !isWaitGameDisabled()) {
           context.ui.statusGameActive = true;
         }
       } else if (parsed.hash === '#heluo-game-idle') {
@@ -600,17 +647,21 @@ export function createWindowController({ electron, options, context, log, now, r
       const exitCode = Number.isInteger(details?.exitCode) ? details.exitCode : undefined;
       const decision = statusHealth.onGone(details);
       if (decision.action === 'ignore') return;
+      if (consumeWorkspaceHandoff()) return;
+      clearPendingHandoff();
       if (decision.action === 'reload') {
+        clearStatusReloadTimer();
         log.warn('renderer.status-reload', {
           code: decision.code, reason, exitCode: exitCode ?? null, attempt: decision.attempt, delayMs: decision.delayMs,
         });
-        const timer = setTimer(() => {
+        statusReloadTimer = setTimer(() => {
+          statusReloadTimer = null;
           if (context.lifecycle.quitting || window.isDestroyed() || !context.ui.onStatusPage) return;
           // The same query: a failed setup or update must keep its account.
           showStatus(context.ui.statusQuery ?? { state: 'starting' }, context.ui.diagnosisTarget);
           log.info('renderer.status-reloaded', { code: decision.code });
         }, decision.delayMs);
-        timer?.unref?.();
+        statusReloadTimer?.unref?.();
         return;
       }
       log.error('renderer.status-crash-loop', { code: decision.code, reason, exitCode: exitCode ?? null, attempt: decision.attempt });
@@ -782,7 +833,14 @@ export function createWindowController({ electron, options, context, log, now, r
           || classifyTarget(event.initiator.url, { origin }) !== 'load') return;
       iamLogin.open({ owner: window, workspace, origin, displayName: context.ui.iamDisplayName ?? undefined });
     });
-    workspace.on('destroyed', () => void iamLogin.cancel());
+    workspace.on('did-navigate', () => {
+      if (context.ui.onStatusPage) context.ui.statusGameActive = false;
+    });
+    workspace.on('destroyed', () => {
+      clearStatusReloadTimer();
+      clearPendingHandoff();
+      void iamLogin.cancel();
+    });
     // The local web profile loads in this view. Ordinary external web links
     // go to the system browser and legacy IAM authorization links are blocked.
     const guard = (target) => {
@@ -982,6 +1040,7 @@ export function createWindowController({ electron, options, context, log, now, r
       consumeWorkspaceHandoff();
     });
     window.on('closed', () => {
+      clearStatusReloadTimer();
       clearPendingHandoff();
       if (reloadTimer !== null) {
         clearTimer(reloadTimer);
@@ -1049,6 +1108,7 @@ export function createWindowController({ electron, options, context, log, now, r
   /** The workspace is served: the view trusts its origin and is no longer on the status page. */
   function enterWorkspace(origin) {
     // A healthy entry supersedes any prompt a previous page left pending.
+    clearStatusReloadTimer();
     clearPendingRecovery(true);
     clearPendingHandoff();
     bridge.stopIamWatch?.();
@@ -1092,6 +1152,6 @@ export function createWindowController({ electron, options, context, log, now, r
 
   return {
     openWindow, present, reveal, showStatus, showFailure, updateStatusStep, updateStatusStage, setIamDisplayName,
-    allowHttpOrigin, setTrustedOpenPolicy, deferWorkspaceHandoff, enterWorkspace, workspacePageLoaded, workspaceLeft, resumeRendererRecovery,
+    allowHttpOrigin, setTrustedOpenPolicy, deferWorkspaceHandoff, consumeWorkspaceHandoff, enterWorkspace, workspacePageLoaded, workspaceLeft, resumeRendererRecovery,
   };
 }

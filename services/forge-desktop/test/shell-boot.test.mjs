@@ -756,7 +756,7 @@ async function settled(ready) {
 }
 
 /** A desktop after its first run whose start used the kept answer of the login shell, and that can be asked again. */
-async function keptAnswerDesktop(t, { refreshEnv, envSource = () => 'cache', envRefreshDelayMs, resolveEnv, loginPath } = {}) {
+async function keptAnswerDesktop(t, { refreshEnv, envSource = () => 'cache', envRefreshDelayMs, resolveEnv, loginPath, disableWaitGame } = {}) {
   const setup = await initializedDesktop(t);
   const repairs = [];
   const installer = {
@@ -771,7 +771,7 @@ async function keptAnswerDesktop(t, { refreshEnv, envSource = () => 'cache', env
     assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
     resolveEnv: resolveEnv ?? (async () => ({ PATH: '/usr/bin', DSH_HOME: setup.root })),
     envSource, refreshEnv, envRefreshDelayMs,
-    loginPathVerified: () => true, loginPath,
+    loginPathVerified: () => true, loginPath, disableWaitGame,
     loadInstaller: async () => installer,
   });
   return { ...setup, fx, installer, repairs };
@@ -1081,4 +1081,172 @@ test('setup failure aborts an active wait game on the previous status page', asy
     true,
     'transitioning to failure status aborts any active game on the previous status page',
   );
+});
+
+test('wait game also activates and defers workspace handoff during starting state (reinstall over existing profile)', async (t) => {
+  const envGate = Promise.withResolvers();
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  const { fx, root } = await keptAnswerDesktop(t, {
+    resolveEnv: () => envGate.promise,
+  });
+  await settled(() => fx.windows[0]?.page.webContents.fileLoads.some(({ query }) => query.state === 'starting'));
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-game-active`, true);
+  envGate.resolve({ PATH: '/usr/bin', DSH_HOME: root });
+  await settled(() => toldOf(fx, 'window.workspace-handoff-deferred').length === 1);
+  assert.equal(fx.windows[0].page.webContents.loads.length, 0, 'workspace waits while user is playing during starting state');
+
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-enter-workspace`, true);
+  await settled(() => fx.windows[0].page.webContents.loads.length === 1);
+  assert.equal((await fx.shell.outcome).started, true);
+});
+
+test('deferred wait-game handoff recovers via main-process ceiling timer if status page never responds', async (t) => {
+  const setup = freshDesktop(t);
+  const installGate = Promise.withResolvers();
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  const scheduled = [];
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    waitGameHandoffCeilingMs: 35_000,
+    setTimer: (fn, ms) => {
+      const entry = { fn, ms, cleared: false };
+      scheduled.push(entry);
+      return { entry, unref() {} };
+    },
+    clearTimer: (handle) => {
+      if (handle?.entry) handle.entry.cleared = true;
+    },
+    loadInstaller: async () => asInstallerModule(async () => {
+      await installGate.promise;
+      setup.pkg.consumeSecret();
+      return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+    }),
+  });
+  await settled(() => fx.windows[0]?.page.webContents.fileLoads.some(({ query }) => query.state === 'initializing'));
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-game-active`, true);
+  installGate.resolve();
+  await settled(() => toldOf(fx, 'window.workspace-handoff-deferred').length === 1);
+  assert.equal(fx.windows[0].page.webContents.loads.length, 0, 'workspace stays deferred before ceiling timer fires');
+  const ceiling = scheduled.find((e) => !e.cleared && e.ms === 35_000);
+  assert.ok(ceiling, 'schedules main-process 35s ceiling timer');
+  ceiling.fn();
+  await settled(() => fx.windows[0].page.webContents.loads.length === 1);
+  assert.equal((await fx.shell.outcome).started, true, 'main-process ceiling completes workspace entry without renderer signal');
+});
+
+test('status renderer crash while workspace handoff is deferred enters the ready workspace immediately', async (t) => {
+  const setup = freshDesktop(t);
+  const installGate = Promise.withResolvers();
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    loadInstaller: async () => asInstallerModule(async () => {
+      await installGate.promise;
+      setup.pkg.consumeSecret();
+      return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+    }),
+  });
+  await settled(() => fx.windows[0]?.page.webContents.fileLoads.some(({ query }) => query.state === 'initializing'));
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-game-active`, true);
+  installGate.resolve();
+  await settled(() => toldOf(fx, 'window.workspace-handoff-deferred').length === 1);
+  assert.equal(fx.windows[0].page.webContents.loads.length, 0);
+
+  // Status page renderer crashes while workspace is already serving in the background.
+  fx.windows[0].page.webContents.own['render-process-gone']({}, { reason: 'crashed', exitCode: 1 });
+  await settled(() => fx.windows[0].page.webContents.loads.length === 1);
+  assert.equal((await fx.shell.outcome).started, true, 'status crash completes pending handoff instead of reloading stale status page');
+});
+
+test('status crash before workspace ready clears statusGameActive so reload timer cannot drop handoff', async (t) => {
+  const setup = freshDesktop(t);
+  const installGate = Promise.withResolvers();
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  const scheduled = [];
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    rendererStatusReloadDelayMs: 500,
+    setTimer: (fn, ms) => {
+      const entry = { fn, ms, cleared: false };
+      scheduled.push(entry);
+      return { entry, unref() {} };
+    },
+    clearTimer: (handle) => {
+      if (handle?.entry) handle.entry.cleared = true;
+    },
+    loadInstaller: async () => asInstallerModule(async () => {
+      await installGate.promise;
+      setup.pkg.consumeSecret();
+      return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+    }),
+  });
+  await settled(() => fx.windows[0]?.page.webContents.fileLoads.some(({ query }) => query.state === 'initializing'));
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-game-active`, true);
+
+  // Crash happens BEFORE workspace is ready, scheduling the 500ms status reload timer.
+  fx.windows[0].page.webContents.own['render-process-gone']({}, { reason: 'crashed', exitCode: 1 });
+  const reloadEntry = scheduled.find((e) => !e.cleared && e.ms === 500);
+  assert.ok(reloadEntry, 'schedules status reload timer');
+
+  // Workspace becomes ready inside the 500ms window: must enter workspace directly and cancel the stale reload timer.
+  installGate.resolve();
+  await settled(() => fx.windows[0].page.webContents.loads.length === 1);
+  assert.equal(toldOf(fx, 'window.workspace-handoff-deferred').length, 0, 'does not defer handoff onto a crashed status page');
+  assert.equal(reloadEntry.cleared, true, 'entering workspace cancels pending status reload timer');
+  assert.equal((await fx.shell.outcome).started, true);
+});
+
+test('deferWorkspaceHandoff falls back immediately when executeJavaScript rejects or returns false', async (t) => {
+  for (const mode of ['reject', 'false']) {
+    const setup = freshDesktop(t);
+    const installGate = Promise.withResolvers();
+    const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+    const fx = world(t, {
+      assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+      waitGameHandoffCeilingMs: 60_000,
+      loadInstaller: async () => asInstallerModule(async () => {
+        await installGate.promise;
+        setup.pkg.consumeSecret();
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      }),
+    });
+    await settled(() => fx.windows[0]?.page.webContents.fileLoads.some(({ query }) => query.state === 'initializing'));
+    fx.windows[0].page.webContents.onExecuteJavaScript = (expr) => {
+      if (expr.includes('__heluoSetWorkspaceReady')) {
+        return mode === 'reject' ? Promise.reject(new Error('renderer gone')) : Promise.resolve(false);
+      }
+      return Promise.resolve(undefined);
+    };
+    fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-game-active`, true);
+    installGate.resolve();
+    await settled(() => fx.windows[0].page.webContents.loads.length === 1);
+    assert.equal((await fx.shell.outcome).started, true, `immediate fallback works when executeJavaScript returns ${mode}`);
+  }
+});
+
+test('stale statusSeq #heluo-game-active signal and starting disableWaitGame do not defer workspace handoff', async (t) => {
+  const envGate = Promise.withResolvers();
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  const { fx } = await keptAnswerDesktop(t, {
+    resolveEnv: () => envGate.promise,
+  });
+  await settled(() => fx.windows[0]?.page.webContents.fileLoads.some(({ query }) => query.state === 'starting'));
+  // Emit a stale seq (0) that does not match the current status load seq (1).
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}?seq=0#heluo-game-active`, true);
+  envGate.resolve();
+  await settled(() => fx.windows[0].page.webContents.loads.length === 1);
+  assert.equal(toldOf(fx, 'window.workspace-handoff-deferred').length, 0, 'stale seq signal is ignored');
+  assert.equal((await fx.shell.outcome).started, true);
+
+  const envGate2 = Promise.withResolvers();
+  const { fx: fxDisabled } = await keptAnswerDesktop(t, {
+    disableWaitGame: true,
+    resolveEnv: () => envGate2.promise,
+  });
+  await settled(() => fxDisabled.windows[0]?.page.webContents.fileLoads.some(({ query }) => query.state === 'starting' && query.game === '0'));
+  fxDisabled.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-game-active`, true);
+  envGate2.resolve();
+  await settled(() => fxDisabled.windows[0].page.webContents.loads.length === 1);
+  assert.equal(toldOf(fxDisabled, 'window.workspace-handoff-deferred').length, 0, 'starting disableWaitGame ignores game activation');
+  assert.equal((await fxDisabled.shell.outcome).started, true);
 });
