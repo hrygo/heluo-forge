@@ -72,7 +72,7 @@ xiaoyuan_office_pulsar_token=replace-with-office-token
 
 四个桌面作业从同次运行的员工包清单判断是否包含小原插件。包含时保留插件、连接配置和加密令牌，并按目标平台装配 Pulsar SDK。各桌面作业只读交付物，不读取发布配置的原始取值。带令牌的员工包和桌面制品仅经受限草稿交付。
 
-`scripts/prepare-pulsar-sdk.mjs` 根据目标平台选取 [Apache Pulsar Node SDK 1.18.0](https://downloads.apache.org/pulsar/pulsar-client-node/pulsar-client-node-1.18.0/) 对应的预编译包。构建核验归档 SHA-512、原生库架构和 SHA-256。Linux 使用 glibc 版本的库，要求系统提供 `GLIBC_2.30` 和 `GLIBCXX_3.4.26` 等所需符号。构建机可交叉装配 Linux ARM64。 [桌面运行时锁文件](../../services/forge-desktop/runtime-lock.json)
+`scripts/prepare-pulsar-sdk.mjs` 根据目标平台选取 [Apache Pulsar Node SDK 1.18.0](https://downloads.apache.org/pulsar/pulsar-client-node/pulsar-client-node-1.18.0/) 对应的预编译包。构建核验归档 SHA-512、原生库架构和 SHA-256，安装后对上游绑定与证书路径做 fail-closed 锚点检查并改写为固定位置，再用 esbuild 按运行时依赖图（含 `protobufjs`）打成单个 `node_modules/pulsar-client/index.js`，保留原 `package.json`、原生库 `lib/binding/pulsar.node`、`src/cert.pem`、上游 `LICENSE`/`NOTICE` 与第三方声明；暂存校验封闭的 7 个文件、12 个条目布局（预算 16 条目、24 MiB）并写入暂存记录 `pulsarSdk`。Linux 使用 glibc 版本的库，要求系统提供 `GLIBC_2.30` 和 `GLIBCXX_3.4.26` 等所需符号。构建机可交叉装配 Linux ARM64。 [桌面运行时锁文件](../../services/forge-desktop/runtime-lock.json)
 
 Host 在实例数据目录生成并保存 `botId`，重启时复用。企业登录有效时，`userId` 优先取当前工号。工号不可用时使用 DSH 左下角显示的登录用户名。设置页会显示本次采用的值，扫码者在小原AI助手的 `userId` 须与之相同。只有当前 Profile 未装配企业账号组件时才开放手填工号。所有账号标识均保留前导零。
 

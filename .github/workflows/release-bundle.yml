@@ -563,7 +563,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/release-pulsar-sdk-win-x64
-          key: release-pulsar-win-x64-${{ hashFiles('services/forge-desktop/runtime-lock.json', 'services/forge-desktop/pulsar-sdk/package-lock.json') }}
+          key: release-pulsar-win-x64-${{ hashFiles('services/forge-desktop/runtime-lock.json', 'services/forge-desktop/pulsar-sdk/package-lock.json', 'scripts/prepare-pulsar-sdk.mjs', 'scripts/lib/pulsar-sdk.mjs', 'package.json') }}
       - name: Stage the desktop payload
         shell: bash
         env:
@@ -572,7 +572,7 @@ jobs:
           options=()
           if [[ "$XIAOYUAN" == 'true' ]]; then
             sdk="$RUNNER_TEMP/release-pulsar-sdk-win-x64"
-            if [[ ! -f "$sdk/node_modules/pulsar-client/lib/binding/pulsar.node" ]]; then
+            if [[ ! -f "$sdk/node_modules/pulsar-client/index.js" || ! -f "$sdk/node_modules/pulsar-client/package.json" || ! -f "$sdk/node_modules/pulsar-client/lib/binding/pulsar.node" ]]; then
               rm -rf "$sdk"
               node scripts/prepare-pulsar-sdk.mjs win-x64 "$sdk"
             else

@@ -53,3 +53,17 @@ test('release-bundle.yml isolates pnpm stores by OS/arch and fails fast on missi
   );
   assert.match(releaseWorkflow, /sdk="\$RUNNER_TEMP\/release-pulsar-sdk-win-x64"/u);
 });
+
+test('release-bundle.yml invalidates the Windows Pulsar SDK cache when the slim packer changes', () => {
+  const key = /^\s*key:\s*(release-pulsar-win-x64-.+)$/gmu.exec(releaseWorkflow)?.[1] ?? '';
+  for (const input of [
+    'services/forge-desktop/runtime-lock.json',
+    'services/forge-desktop/pulsar-sdk/package-lock.json',
+    'scripts/prepare-pulsar-sdk.mjs',
+    'scripts/lib/pulsar-sdk.mjs',
+    'package.json',
+  ]) {
+    assert.ok(key.includes(`'${input}'`), `cache key includes ${input}`);
+  }
+  assert.match(releaseWorkflow, /! -f "\$sdk\/node_modules\/pulsar-client\/index\.js"/u);
+});

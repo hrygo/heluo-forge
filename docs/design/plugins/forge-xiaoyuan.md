@@ -6,13 +6,13 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-031 |
 | 文档名称 | 小原AI助手通道插件详细设计 |
-| 版本 | V0.35.4 |
+| 版本 | V0.35.5 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-16 |
+| 最后更新 | 2026-12-18 |
 | 门禁 | G1 对端报文、身份映射、SDK 与装配取证。G2 企业链路与目标平台联调 |
 | 确认人 | 项目负责人（当前用户） |
 | 文件交付与桌面同步确认范围 | 2026-11-26，限小原AI助手创建的 DSH 会话，复用 `input`、`interaction`、`result`。文件列表随最终回包交付。 |
@@ -102,7 +102,7 @@ Host 挂载时读取 `forgeEnterpriseBase.network.zone`。`dev` 使用 `DEV`，`
 
 每个环境包含绑定服务地址、Pulsar 地址、命名空间和 Pulsar 令牌。连接信息是配置，令牌是凭据，两者分开交付。员工包把适用环境的连接信息和机器人名称写在统一配置文件的 `xiaoyuan` 段，企业底座读出后以 `forgeEnterpriseBase.xiaoyuan` 公布，插件的行只写 `enabled: true`。两个令牌经员工包的密钥清单交付，安装器按引用 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_office_pulsar_token` 写入凭据库；这是两个引用唯一的来源，没有供管理员预置的命令。小原是桌面扩展的一个角色：仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-xiaoyuan`（插件在 `packages/` 下的目录名）时员工包带小原插件，它在发布配置文档里的键必须齐全；没有列出时这些键不交付，写了也不报错。小原可以限定网络：区域键 `build.extensionZones.forge-plugin-xiaoyuan` 不写，两个环境都随包交付，9 个键都要，用哪个由网络区域决定；写 `office`，它只在办公网的终端上装，包里只有办公网的连接与令牌，5 个键都要，`dev` 的键不交付。安装器按清单行的区域裁剪，与其它扩展同一条规则（[安装期网络区域判定 CORP-DSH-ARCH-008 §4.3](../../architecture/network-zone.md#43-安装期裁剪不适用的扩展)）。发布配置文档 `plugin.xiaoyuan` 段就是这一段：两个令牌各写在所属网络的 `secrets` 里（`plugin.xiaoyuan.dev.secrets.pulsarToken`、`plugin.xiaoyuan.office.secrets.pulsarToken`），出包时去掉各分组里的 `secrets`，原样写进统一配置文件；`dev` 与 `office` 两个网络各三个连接键。`office` 即 OA 环境，配置里的键也叫 `office`；照以前的叫法写 `oa`，文档与配置都作为不认识的字段拒绝。
 
-Host 装配时把底座公布的命名空间与原始行配置合并后交给自己的校验器：对象逐键合并，数组与标量整体替换，行里写出的字段优先。没有命名空间的行必须自己写全。每次连接时经 `ctx.credentials` 按引用读取当前环境的令牌，启动时不读写凭据库；凭据库里没有这个引用时连接以 `CREDENTIALS_UNAVAILABLE` 结束，令牌更新后下一次连接用新的。开发 Profile 没有底座公布的命名空间，连接信息直接写在行里，写出环境时同样按 Profile 的网络区域选用一个，令牌按同一引用写入该 Profile 的凭据服务。员工包内的令牌是密文，连接信息是明文，整个包按敏感制品管理。开发网和办公网的绑定地址均可使用 HTTP 或 HTTPS。地址可以包含网关路径前缀，探测、取码、查状态和解绑均保留该前缀。Pulsar 支持单地址和同一协议的 Broker 列表。DEV 和 OA 的回包 Topic 采用 `persistent://aim/<命名空间>/aim-yai-bot-response`。配置填命名空间，也兼容已保存的 `aim/命名空间`。请求 Topic 由绑定状态接口下发。四端保留同一员工包的插件、连接配置和加密令牌。构建按目标架构选取锁定的 Pulsar 库，交叉构建时不执行目标原生代码。 [插件配置说明](../../../packages/forge-plugin-xiaoyuan/README.md#安装与配置) [企业配置端到端方案](../../architecture/enterprise-config-end-to-end.md)
+Host 装配时把底座公布的命名空间与原始行配置合并后交给自己的校验器：对象逐键合并，数组与标量整体替换，行里写出的字段优先。没有命名空间的行必须自己写全。每次连接时经 `ctx.credentials` 按引用读取当前环境的令牌，启动时不读写凭据库；凭据库里没有这个引用时连接以 `CREDENTIALS_UNAVAILABLE` 结束，令牌更新后下一次连接用新的。开发 Profile 没有底座公布的命名空间，连接信息直接写在行里，写出环境时同样按 Profile 的网络区域选用一个，令牌按同一引用写入该 Profile 的凭据服务。员工包内的令牌是密文，连接信息是明文，整个包按敏感制品管理。开发网和办公网的绑定地址均可使用 HTTP 或 HTTPS。地址可以包含网关路径前缀，探测、取码、查状态和解绑均保留该前缀。Pulsar 支持单地址和同一协议的 Broker 列表。DEV 和 OA 的回包 Topic 采用 `persistent://aim/<命名空间>/aim-yai-bot-response`。配置填命名空间，也兼容已保存的 `aim/命名空间`。请求 Topic 由绑定状态接口下发。四端保留同一员工包的插件、连接配置和加密令牌。构建按目标架构选取锁定的 Pulsar 库，交叉构建时不执行目标原生代码。安装后由 esbuild 按运行时依赖图把 `pulsar-client` 打成单个 JS 入口，固定定位 `lib/binding/pulsar.node` 与 `src/cert.pem`，保留上游 `LICENSE`、`NOTICE` 与第三方声明；暂存校验封闭布局、目标架构、摘要及条目/字节预算并写入暂存记录。 [插件配置说明](../../../packages/forge-plugin-xiaoyuan/README.md#安装与配置) [企业配置端到端方案](../../architecture/enterprise-config-end-to-end.md)
 
 已有单环境部署在尚未提供新版环境配置时沿用原 Profile 的显式地址、保存记录与凭据。环境与单连接是两种写法，同时写出时配置无效。旧版企业包在凭据库的 `HELUO_XIAOYUAN_DEV_CONFIG` 与 `HELUO_XIAOYUAN_OA_CONFIG` 两个引用下保存含令牌的 JSON，随插件包携带 `private-environments.json`，并在 Profile 层的行里写出 `defaultEnvironment`；当前版本不读取这三处，行里的这个字段被丢弃，升级后的终端由新员工包按新引用交付令牌。旧设置保存的命名空间只替换原回包 Topic 的命名空间段，租户沿用该 Topic 的原值。DEV 和 OA 的数据、绑定和订阅按环境与身份隔离。设置接口提供选中的环境、配置状态，以及可选择的环境和待重启状态。
 
@@ -534,3 +534,11 @@ Host 在 `result.data.files` 中提供每份成品的显示名和访问地址，
 | 桌面装配 | 使用合成配置与 CLI 测试替身，锁定 DSH 0.3.0-rc.2 的 Linux 双架构与 macOS ARM64 资源暂存通过。两个 Linux 应用目录经 Electron 打包并通过 `afterPack` 核验，已对照清单复核随包插件、两条令牌记录与原生库摘要。macOS 结合已合入的 [#995](https://github.com/hrygo/heluo-forge/pull/995) CUA 解包修正通过 `afterPack` 核验，未签名应用目录内的 Electron 以 Node 模式加载了随包 SDK。 |
 | Host 与电源 | DSH 0.3.0-rc.2 隔离 Host 的底座、区域记录和小原配置用例通过。macOS 上通过 `pmset -g assertions` 观察到阻止系统空闲休眠的请求，释放后辅助进程退出。Linux 电源请求仅验证进程参数与生命周期。 |
 | 待验 | 统一构建的最终安装包、真实企业 IAM、扫码绑定、真实 Pulsar 收发和锁屏后接单仍待目标环境验证。 |
+
+### 2026-12-18 随包 SDK 单文件裁剪验证
+
+| 验证层级 | 结果 |
+|---|---|
+| 离线回归 | `node --test tests/stage-desktop-payload.test.mjs tests/build-desktop-installer.test.mjs tests/ci-phase4-release-cache.test.mjs` 通过。四目标暂存校验布局、目标架构、原生库摘要与 7 个文件/12 个条目的预算（上限 16 条目、24 MiB）；打包器对上游绑定与证书锚点 fail-closed，生成的单文件跨目录字节一致，剥离 npm 依赖树并保留上游许可与第三方声明；`afterPack` 逐字节核对 SDK 全部文件且不删除其许可文本。 |
+| 本机裁剪与加载 | macOS arm64 使用运行时锁定的 `pulsar-client` 1.18.0 与真实 `pulsar.node`（归档 SHA-512 匹配）经 `slimPulsarSdk` 生成 155,864 字节的 `index.js`，SDK 共 7 个文件、12 个条目、14,291,628 字节。Node 24.21.0 加载成功并导出全部 11 个公共属性，`ProtobufNativeSchema` 的两个入口可用，默认证书路径创建和关闭 `Client` 成功。 |
+| 待验 | Windows 安装回执中的文件数和 `extractMs` 前后对照、其余目标真实归档的构建下载与运行，以及办公网真实 Pulsar 连接/Token/TLS 下的 producer/consumer、ack/negativeAck 和 `getPartitionsForTopic` 仍未实机验收。 |
