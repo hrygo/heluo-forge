@@ -186,6 +186,18 @@ test('the log entry of a completed first run carries the installer\'s conclusion
   assert.equal(firstRunDone({ at: AT, outcome: undefined }), '=== 2026-11-25T12:00:00.000Z 企业配置初始化：完成 ===\n安装器结论：UNKNOWN（退出码 UNKNOWN）');
 });
 
+test('the first-run log includes the shell-side stage timings when given, without leaking unknown fields', () => {
+  const done = firstRunDone({
+    at: AT,
+    outcome: { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed', timings: { host: 12 } } },
+    shellTimings: { assets: 5, prepare: 7, installer: 345, finish: 3, 'synthetic-secret-value': 1, bad: -1 },
+  });
+  assert.equal(done.includes('分步耗时（毫秒）：host=12'), true);
+  assert.equal(done.includes('壳侧耗时（毫秒）：assets=5 prepare=7 installer=345 finish=3'), true);
+  assert.equal(done.includes('synthetic-secret-value'), false);
+  assert.equal(done.includes('bad='), false);
+});
+
 test('the first-run log says how long the installer\'s finished steps took, on success and on failure', () => {
   const timings = { host: 12, install: 345, provision: 20 };
   const done = firstRunDone({ at: AT, outcome: { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed', timings } } });
@@ -267,6 +279,9 @@ test('安装器时间回执：只接受格式正确的脱敏字段，首启日�
     JSON.stringify({ ...timing, extractAttempts: '1' }),
     JSON.stringify({ ...timing, processCheckMs: -1 }),
     JSON.stringify({ ...timing, processCheckMs: '456' }),
+    JSON.stringify({ ...timing, processPrompted: 'true' }),
+    JSON.stringify({ ...timing, processPromptMs: -1 }),
+    JSON.stringify({ ...timing, finalizeMs: '80' }),
     JSON.stringify({ ...timing, oldDirMoved: 'true' }),
     JSON.stringify({ ...timing, moveMs: -1 }),
     JSON.stringify({ ...timing, archiveMs: '500' }),
@@ -290,16 +305,24 @@ test('安装回执的细分计时：搬移、残留清扫、归档搬运、写�
   const path = join(root, INSTALL_TIMING_FILE);
   const timing = {
     schema: INSTALL_TIMING_SCHEMA, ok: true, failedStage: 'none', drive: 'C:',
-    totalMs: 50000, processCheckMs: 100, oldUninstallMs: 200, oldDirMoved: true,
+    totalMs: 50000, processCheckMs: 100, processPrompted: false, processPromptMs: 0, oldUninstallMs: 200, oldDirMoved: true,
     carryMs: 300, moveMs: 400, residualMs: 50, archiveMs: 1500, extractMs: 30000, uninstallerMs: 700,
-    installFilesMs: 33000, extractAttempts: 1, extractExitCodes: '0',
+    installFilesMs: 33000, finalizeMs: 80, extractAttempts: 1, extractExitCodes: '0',
   };
   writeFileSync(path, JSON.stringify(timing));
   const read = readInstallTiming(path);
   assert.equal(read.moveMs, 400);
   assert.equal(installTimingEntry({ at: AT, timing: read }),
     '=== 2026-11-25T12:00:00.000Z install.timing ===\n'
-    + 'install.timing：ok=true drive=C: totalMs=50000 processCheckMs=100 oldUninstallMs=200 oldDirMoved=true carryMs=300 moveMs=400 residualMs=50 archiveMs=1500 extractMs=30000 uninstallerMs=700 installFilesMs=33000 extractAttempts=1 extractExitCodes=0 failedStage=none');
+    + 'install.timing：ok=true drive=C: totalMs=50000 processCheckMs=100 processPrompted=false processPromptMs=0 oldUninstallMs=200 oldDirMoved=true carryMs=300 moveMs=400 residualMs=50 archiveMs=1500 extractMs=30000 uninstallerMs=700 installFilesMs=33000 finalizeMs=80 extractAttempts=1 extractExitCodes=0 failedStage=none');
+  const prompted = readInstallTiming((() => {
+    const promptedPath = join(root, 'prompted.json');
+    writeFileSync(promptedPath, JSON.stringify({ ...timing, processPrompted: true, processPromptMs: 1750 }));
+    return promptedPath;
+  })());
+  assert.equal(prompted.processPrompted, true);
+  assert.equal(prompted.processPromptMs, 1750);
+  assert.match(installTimingEntry({ at: AT, timing: prompted }), /processPrompted=true processPromptMs=1750/u);
   // Only the new receipt is consumed: a valid one is read once and removed.
   assert.equal(existsSync(path), true, 'reading does not remove the receipt');
   const consumed = consumeInstallTiming(path);

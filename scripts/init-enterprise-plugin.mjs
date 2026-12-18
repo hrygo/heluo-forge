@@ -119,6 +119,7 @@ export const IAM_SECRET_PLUGIN = '@heluo/forge-core-iam';
  * 所以在契约用例里与真实的 CLI 对上。
  */
 const DELIVER_SECRET_ARG = '--deliver-secret';
+const DELIVER_SECRETS_ARG = '--deliver-secrets';
 const DELIVERY_SECRET_FILE = /^[a-z0-9][a-z0-9.-]*\.txt$/u;
 const DELIVERY_SECRET_REF = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const DELIVERY_SECRET_PLUGIN = /^@heluo\/forge-[a-z][a-z0-9-]*$/u;
@@ -1658,24 +1659,22 @@ async function provisionIamClientSecret({ scriptExec, exec, profile, release, li
 
 /**
  * 把密钥清单里不属于 IAM 客户端密钥的各条写入本机凭据库：每条经已安装插件 CLI 的内部入口
- * （`--deliver-secret --ref`）由标准输入送入。这是此类引用唯一的写入途径——员工包交付的密钥
- * 没有供管理员手工预置的命令。成功后删除交付目录里的密钥文件；任何一条失败都保留它及后面
- * 的文件并以错误码中止，不留下半完成的状态。
+ * （单条 `--deliver-secret --ref`，多条 `--deliver-secrets`）由标准输入送入。这是此类引用
+ * 唯一的写入途径——员工包交付的密钥没有供管理员手工预置的命令。多条合并只发生在 Windows
+ * 一次交付多个这类密钥时，经一个进程依次写入并逐条回报结果；IAM 客户端密钥有自己的命令、
+ * 记录域与维护锁语义，不进入此入口。成功后删除交付目录里的密钥文件；任何一条失败都保留文件
+ * 并以错误码中止。
  *
  * @returns {Promise<Array<{ref: string, status: 'provisioned'|'already-removed'}>>}
  */
 async function provisionDeliveredCredentials({ scriptExec, exec, profile, release, lines, storeDirectory, retainSecretSource = false }) {
   const entries = release.credentials ?? [];
   if (entries.length === 0) return [];
-  const results = [];
-  let target;
-  for (const entry of entries) {
-    if (entry.path === null) {
-      lines.push(`密钥「${entry.ref}」：交付目录内已无密钥文件，跳过预置（视为已预置）。`);
-      results.push({ ref: entry.ref, status: 'already-removed' });
-      continue;
-    }
-    target ??= await provisionTarget({ scriptExec, exec, profile, storeDirectory, lines });
+  const pending = entries.filter((entry) => entry.path !== null);
+  const target = pending.length > 0 ? await provisionTarget({ scriptExec, exec, profile, storeDirectory, lines }) : null;
+  const delivered = new Set();
+  if (pending.length === 1) {
+    const entry = pending[0];
     let result;
     // 不调用 `onCredentialWrite`：它标记的是 IAM 客户端凭据是否已经开始写入，安装器据此
     // 在写入状态不明时保留维护锁。这里每一条都是单条事务、可以重跑的写入，失败时状态
@@ -1702,6 +1701,62 @@ async function provisionDeliveredCredentials({ scriptExec, exec, profile, releas
         '密钥文件仍保留在交付目录；修复凭据存储（磁盘空间、权限、keyring）后重跑本脚本。',
       );
     }
+    delivered.add(entry.ref);
+  } else if (pending.length > 1) {
+    const payload = JSON.stringify({
+      schema: 'heluo-delivered-secrets/1',
+      entries: pending.map((entry) => ({ ref: entry.ref, valueBase64: Buffer.from(entry.bytes).toString('base64') })),
+    });
+    let result;
+    try {
+      result = await target.runScript([target.cli, DELIVER_SECRETS_ARG, '--if-unchanged'], {
+        timeout: PROVISION_TIMEOUT_MS,
+        shell: false,
+        input: payload,
+        env: { ...process.env, HELUO_FORGE_STORE_DIRECTORY: target.store },
+      });
+    } catch (error) {
+      throw new InitError(
+        'SECRET_PROVISION_FAILED',
+        `init: 写入凭据「${pending[0].ref}」失败（${error?.code ?? error?.message ?? 'UNKNOWN'}）`,
+        '密钥文件仍保留在交付目录；按提示修复后重跑本脚本即可重新预置。',
+      );
+    }
+    const reported = new Map();
+    for (const line of String(result?.stdout ?? '').split('\n')) {
+      if (line.trim() === '') continue;
+      try {
+        const parsed = JSON.parse(line);
+        if (typeof parsed?.ref === 'string' && (parsed.status === 'written' || parsed.status === 'unchanged') && !reported.has(parsed.ref)) {
+          reported.set(parsed.ref, parsed.status);
+        }
+      } catch {
+        // Only structured result lines are accepted; raw output never names a written reference.
+      }
+    }
+    let failed = pending.find((entry) => !reported.has(entry.ref)) ?? null;
+    if (result?.code !== 0 || failed !== null) {
+      const entry = failed ?? pending.at(-1);
+      const reason = reasonTail(result);
+      const detail = result?.code !== 0
+        ? `（退出码 ${typeof result?.code === 'number' ? result.code : '未知'}）${reason === '' ? '' : `：${reason}`}`
+        : '（执行器未报告该引用的写入结果）';
+      throw new InitError(
+        'SECRET_PROVISION_FAILED',
+        `init: 写入凭据「${entry.ref}」失败${detail}`,
+        '密钥文件仍保留在交付目录；修复凭据存储（磁盘空间、权限、keyring）后重跑本脚本。',
+      );
+    }
+    for (const entry of pending) delivered.add(entry.ref);
+  }
+  const results = [];
+  for (const entry of entries) {
+    if (entry.path === null) {
+      lines.push(`密钥「${entry.ref}」：交付目录内已无密钥文件，跳过预置（视为已预置）。`);
+      results.push({ ref: entry.ref, status: 'already-removed' });
+      continue;
+    }
+    if (!delivered.has(entry.ref)) continue;
     if (!retainSecretSource) rmSync(entry.path, { force: true });
     lines.push(`密钥「${entry.ref}」：已写入本机凭据库，${retainSecretSource ? '系统包继续管理原交付文件' : '交付目录内密钥文件已删除'}`);
     results.push({ ref: entry.ref, status: 'provisioned' });
@@ -3448,6 +3503,9 @@ async function verifyFoundationHost(exec, launch, env, foundation) {
 // Only ask the profile after the safe create-or-open step: the native plugin
 // command would otherwise create a profile itself. This is the same launcher
 // (including the app's embedded pnpm) and profile used for the ensuing add.
+// Audit: this is the only check before profile mutation that proves the exact
+// pinned pnpm is in use; host --version and plugin add do not report it, so this
+// probe is kept as a separate step rather than merged into later calls.
 async function verifyFoundationPnpm(exec, launch, env, profile, foundation, lines, isolate = null) {
   const runIsolated = isolate ?? ((run) => withIsolatedPackageManagerEnv(env, run, { profile, exec, launch }));
   const result = await runIsolated((isolatedEnv) =>
@@ -5541,9 +5599,8 @@ export async function runInit(input = {}) {
     steps.spent[step] = (steps.spent[step] ?? 0) + Math.round(at - steps.at);
     steps.at = at;
   };
-  /** 这一步成功返回后记下它的用时；抛出时不记，它的用时也不算到下一步头上。 */
+  /** 这一步成功返回后记下它的用时；抛出时不记，它的用时也不算到下一步头上；间隔不丢失，计入紧随其后的步骤。 */
   const timed = (step, run) => async (...args) => {
-    if (steps !== null) steps.at = performance.now();
     try {
       const result = await run(...args);
       mark(step);
@@ -5892,6 +5949,7 @@ export async function runInit(input = {}) {
             prefetchedPlan: networkPlanPromise,
           });
         })());
+    mark('zoneplan');
     // 小原随包走自己的装配，但适用与否是同一条规则：清单为它声明了区域，而当前区域未判定或不在其中时，
     // 这次交付按包里没有小原处理。此前已经装好的小原不动，与其它扩展一致。
     const xiaoyuanDelivery = input.desktopXiaoyuan !== undefined && foundation !== null
@@ -6247,13 +6305,16 @@ export async function runInit(input = {}) {
         throw refusal;
       }
       const xiaoyuan = await completeXiaoyuan();
+      mark('xiaoyuan');
       const network = await networkZone();
+      mark('zone');
       if (nextEngineeringState !== null) writeEngineeringState(profile, nextEngineeringState);
       const waitingForIam = secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       if (!waitingForIam) lines.push(nextStepLine());
+      mark('finish');
       return {
         code: 0,
         lines,
@@ -6443,6 +6504,7 @@ export async function runInit(input = {}) {
         }
       }
       prefetchDiscovery();
+      mark('prepare');
       reportProgress('install');
       const installed = await installFoundation({
         activePlans, recovery, extensionRecovery, extensionWrites, xiaoyuanPlan, standalone, disabledExtensions, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
@@ -6459,13 +6521,16 @@ export async function runInit(input = {}) {
         }
       }
       const xiaoyuan = await completeXiaoyuan();
+      mark('xiaoyuan');
       const network = await networkZone();
+      mark('zone');
       if (nextEngineeringState !== null) writeEngineeringState(profile, nextEngineeringState);
       const waitingForIam = installed.secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       if (!waitingForIam) lines.push(nextStepLine());
+      mark('finish');
       return {
         code: 0, lines, warnings,
         result: {

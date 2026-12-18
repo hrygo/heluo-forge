@@ -311,6 +311,13 @@ export function createFirstRunController({ electron, options, context, log, now,
 
   /** The installer-driven part: verify the package, install, record the run. */
   async function performFirstRun() {
+    const shellTimings = {};
+    let shellLap = performance.now();
+    const lap = (name) => {
+      const at = performance.now();
+      shellTimings[name] = Math.round(at - shellLap);
+      shellLap = at;
+    };
     const resolvedEnv = await environment.ensureEnv();
     if (context.lifecycle.quitting) return false;
     if (!requiresFirstRun()) return true;
@@ -318,6 +325,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     bridge.updateStatusStage?.('verify-assets');
     context.firstRun.deferredToolchainReconcile = false;
     const assets = await verifiedAssets.verify();
+    lap('assets');
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.ui.allowedHttpOrigin === null) bridge.allowHttpOrigin(verifiedAssets.settings(assets).allowedHttpOrigin);
     if (context.ui.trustedOpen === null) bridge.setTrustedOpenPolicy(verifiedAssets.settings(assets).trustedOpen);
@@ -351,6 +359,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     bridge.dropWorkspaceVerification();
     const canReuseInitVerification = typeof options.runtimePatch === 'string' && options.runtimePatch !== ''
       && options.installerMatchesBundled?.(assets.installerPath) === true;
+    lap('prepare');
     const finishing = initializeProfile({
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec,
       ...(typeof options.toolExec === 'function' ? { toolExec: options.toolExec } : {}),
@@ -363,12 +372,14 @@ export function createFirstRunController({ electron, options, context, log, now,
         if (!context.lifecycle.quitting) bridge.updateStatusStage?.(stage);
       },
     }).then(async (outcome) => {
+      lap('installer');
       if (outcome.result.clientSecret === 'pending-discovery') {
         bridge.clearUpdatePrefetch?.();
         await bridge.checkedProfile();
+        lap('finish');
         const verdict = installerVerdict(outcome.result.iamDiscovery);
         context.firstRun.pendingRetry = true;
-        record(firstRunDone({ at: now(), outcome }));
+        record(firstRunDone({ at: now(), outcome, shellTimings }));
         log.info('first-run.waiting-iam', { code: verdict.code });
         bridge.refreshTray();
         const query = statusQuery({ state: 'waiting-iam', code: verdict.code, verdict, log: options.diagnosticLog, action: 'retry-setup' });
@@ -396,7 +407,8 @@ export function createFirstRunController({ electron, options, context, log, now,
       }) === null) {
         fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
       }
-      record(firstRunDone({ at: now(), outcome }));
+      lap('finish');
+      record(firstRunDone({ at: now(), outcome, shellTimings }));
       const timings = installerTimings(outcome?.result?.timings);
       // The installer's own account is the first-run log's; here is only how it ended and how long its steps took.
       log.info('first-run.done', {

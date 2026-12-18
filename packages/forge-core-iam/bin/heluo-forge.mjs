@@ -46,6 +46,9 @@ const MANAGED_SECRET_ARG = '--managed-client-secret';
  * for an administrator to supply one (CORP-DSH-ARCH-009 §7.3).
  */
 const DELIVER_SECRET_ARG = '--deliver-secret';
+const DELIVER_SECRETS_ARG = '--deliver-secrets';
+const DELIVERED_SECRETS_SCHEMA = 'heluo-delivered-secrets/1';
+const STORAGE_REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const MANAGED_USAGE_EXIT = 65; // The launcher reserves 64 for unrecognized child entry points.
 
 function safeUnderlyingCode(error) {
@@ -215,6 +218,86 @@ async function deliverSecret(args, managedInvocation) {
   return EXIT.OK;
 }
 
+/**
+ * The installer's internal entry for several delivered secrets at once: one
+ * child process writes every non-IAM reference sequentially, reports one JSON
+ * line per written reference on stdout, and stops at the first failure.
+ * Values arrive only on stdin as base64 inside JSON; no value reaches argv,
+ * environment, logs or output. IAM client secrets keep their own command,
+ * record scope and maintenance-lock callback.
+ */
+async function deliverSecrets(args, managedInvocation) {
+  let preserveIfUnchanged = false;
+  let malformed = false;
+  try {
+    const { values, tokens } = parseArgs({
+      args, tokens: true, options: { 'if-unchanged': { type: 'boolean' } },
+    });
+    const seen = new Set();
+    malformed = tokens.some((token) => token.kind !== 'option' || token.name !== 'if-unchanged' || seen.has(token.name) || !seen.add(token.name));
+    preserveIfUnchanged = values['if-unchanged'] === true;
+  } catch {
+    // parseArgs diagnostics can contain argument text.
+    malformed = true;
+  }
+  if (malformed || managedInvocation || process.stdin.isTTY) {
+    process.stderr.write(USAGE);
+    return EXIT.USAGE;
+  }
+  let entries;
+  try {
+    const chunks = [];
+    let bytes = 0;
+    for await (const chunk of process.stdin) {
+      bytes += chunk.length;
+      if (bytes > 1024 * 1024) {
+        fail('IAM_CREDENTIAL_PROVISION_FAILED', '标准输入超出允许长度', false);
+        return EXIT.UNAVAILABLE;
+      }
+      chunks.push(chunk);
+    }
+    const input = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks)));
+    if (input?.schema !== DELIVERED_SECRETS_SCHEMA || !Array.isArray(input.entries)
+      || input.entries.length < 1 || input.entries.length > 64) throw new Error('shape');
+    const seen = new Set();
+    entries = [];
+    for (const raw of input.entries) {
+      const ref = raw?.ref;
+      const valueBase64 = raw?.valueBase64;
+      if (typeof ref !== 'string' || !STORAGE_REF_PATTERN.test(ref) || seen.has(ref)) throw new Error('ref');
+      if (typeof valueBase64 !== 'string' || valueBase64.length === 0 || valueBase64.length % 4 !== 0
+        || !/^[A-Za-z0-9+/]*={0,2}$/u.test(valueBase64) || Buffer.from(valueBase64, 'base64').toString('base64') !== valueBase64) throw new Error('value');
+      const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(valueBase64, 'base64'));
+      if (value.length === 0) throw new Error('empty');
+      seen.add(ref);
+      entries.push({ ref, value });
+    }
+  } catch {
+    fail('IAM_CREDENTIAL_PROVISION_FAILED', '标准输入不是有效的交付密钥清单', false);
+    return EXIT.UNAVAILABLE;
+  }
+  let currentRef = entries[0].ref;
+  try {
+    const keychain = await import('@heluo/forge-core-credentials-keychain');
+    if (typeof keychain.setCredential !== 'function') throw Object.assign(new Error('credential writer unavailable'), { code: 'IAM_CREDENTIALS_UNAVAILABLE' });
+    for (const entry of entries) {
+      currentRef = entry.ref;
+      const { changed } = await keychain.setCredential(entry.ref, entry.value, { ...storeOptions(), preserveIfUnchanged });
+      const status = preserveIfUnchanged && changed === false ? 'unchanged' : 'written';
+      process.stdout.write(`${JSON.stringify({ ref: entry.ref, status })}\n`);
+    }
+  } catch (error) {
+    if (error.code === 'KEYCHAIN_REF_INVALID') {
+      process.stderr.write('引用名只接受字母、数字与下划线，且不以数字开头。\n');
+      return EXIT.USAGE;
+    }
+    const detail = safeUnderlyingCode(error);
+    fail('IAM_CREDENTIAL_PROVISION_FAILED', detail ? `无法预置凭据（引用 ${currentRef}），请核对输入与凭据存储（${detail}）` : `无法预置凭据（引用 ${currentRef}），请核对输入与凭据存储`, false);
+    return EXIT.UNAVAILABLE;
+  }
+  return EXIT.OK;
+}
+
 function sessionClientSecretBinding(record) {
   const { grant } = classifySessionRecord(record);
   if (grant?.version !== 2) return undefined;
@@ -276,6 +359,7 @@ async function main(argv) {
     return managedInvocation && code === EXIT.USAGE ? MANAGED_USAGE_EXIT : code;
   }
   if (args[0] === DELIVER_SECRET_ARG) return deliverSecret(args.slice(1), managedInvocation);
+  if (args[0] === DELIVER_SECRETS_ARG) return deliverSecrets(args.slice(1), managedInvocation);
   const [command, action, format] = args;
   // auth 只读取桌面会话：`--session` 连同其他未知选项在这里按用法错误拒绝，
   // 早于打开凭据库。

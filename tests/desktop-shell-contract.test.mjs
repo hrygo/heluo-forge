@@ -418,7 +418,7 @@ function witnessingCli(t, home, cli) {
   const witnessed = join(home, 'witness.json');
   process.env.FORGE_WITNESS = witnessed;
   t.after(() => { delete process.env.FORGE_WITNESS; });
-  writeFileSync(cli, "import { appendFileSync } from 'node:fs';\nlet stdin = '';\nprocess.stdin.setEncoding('utf8');\nprocess.stdin.on('data', (chunk) => { stdin += chunk; });\nprocess.stdin.on('end', () => { appendFileSync(process.env.FORGE_WITNESS, JSON.stringify({ argv: process.argv.slice(1), stdin, store: process.env.HELUO_FORGE_STORE_DIRECTORY }) + '\\n'); });\n");
+  writeFileSync(cli, "import { appendFileSync } from 'node:fs';\nlet stdin = '';\nprocess.stdin.setEncoding('utf8');\nprocess.stdin.on('data', (chunk) => { stdin += chunk; });\nprocess.stdin.on('end', () => { appendFileSync(process.env.FORGE_WITNESS, JSON.stringify({ argv: process.argv.slice(1), stdin, store: process.env.HELUO_FORGE_STORE_DIRECTORY }) + '\\n'); if (process.argv.includes('--deliver-secrets')) { for (const entry of JSON.parse(stdin).entries) process.stdout.write(JSON.stringify({ ref: entry.ref, status: 'written' }) + '\\n'); } });\n");
   return witnessed;
 }
 
@@ -500,16 +500,22 @@ test('a secret of another extension reaches the plugin CLI by its reference, aft
     { ref: 'xiaoyuan_dev_pulsar_token', status: 'provisioned' },
     { ref: 'xiaoyuan_office_pulsar_token', status: 'provisioned' },
   ]);
-  // One command per secret through the one executor, in the one order: the IAM client
-  // secret first, then every other secret through the CLI's installer entry, by its reference.
+  // The IAM client secret keeps its own command; the delivered secrets of this package
+  // are written together by one internal batch call through the same executor and store.
   const witnesses = readFileSync(witnessed, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line));
-  assert.deepEqual(witnesses.map(({ argv }) => [argv[0], ...argv.slice(1, 3), argv[argv.indexOf('--ref') + 1]]), [
-    [cli, 'client-secret', 'set', release.secret.binding.clientSecretRef],
-    [cli, '--deliver-secret', '--ref', 'xiaoyuan_dev_pulsar_token'],
-    [cli, '--deliver-secret', '--ref', 'xiaoyuan_office_pulsar_token'],
+  assert.deepEqual(witnesses.map(({ argv }) => [argv[0], ...argv.slice(1, 3)]), [
+    [cli, 'client-secret', 'set'],
+    [cli, '--deliver-secrets', '--if-unchanged'],
   ]);
-  for (const witness of witnesses.slice(1)) assert.ok(witness.argv.includes('--if-unchanged'));
-  assert.deepEqual(witnesses.map(({ stdin }) => stdin), [VALUES['plugin.iam.secrets.clientSecret'], ...PULSAR_SECRETS.map(({ value }) => value)]);
+  assert.equal(witnesses[0].argv[witnesses[0].argv.indexOf('--ref') + 1], release.secret.binding.clientSecretRef);
+  assert.equal(witnesses[0].stdin, VALUES['plugin.iam.secrets.clientSecret']);
+  assert.ok(witnesses[1].argv.includes('--if-unchanged'));
+  const delivered = JSON.parse(witnesses[1].stdin);
+  assert.equal(delivered.schema, 'heluo-delivered-secrets/1');
+  assert.deepEqual(delivered.entries.map(({ ref, valueBase64 }) => [ref, Buffer.from(valueBase64, 'base64').toString('utf8')]), [
+    ['xiaoyuan_dev_pulsar_token', PULSAR_SECRETS[0].value],
+    ['xiaoyuan_office_pulsar_token', PULSAR_SECRETS[1].value],
+  ]);
   // One credential store for all of them, the one the caller named.
   assert.deepEqual([...new Set(witnesses.map(({ store: at }) => at))], [store]);
   assert.equal(files.some(existsSync), false, 'the file of every stored secret is removed');

@@ -51,6 +51,7 @@ const HANDLE_PRIMARY_UNINSTALL = '!insertmacro handleUninstallResult SHELL_CONTE
 const INSTALL_APPLICATION_FILES = '!insertmacro installApplicationFiles';
 const UNINSTALLER_WRITE_LINE = '  File "/oname=${UNINSTALL_FILENAME}" "${UNINSTALLER_OUT_FILE}"';
 const START_APP_MACRO = '!macro doStartApp\n';
+const REGISTRY_ADD_INSTALL_INFO = '!insertmacro registryAddInstallInfo';
 const SECONDARY_SCOPE_UNINSTALL = [
   '${if} $installMode == "all"',
   '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER',
@@ -199,15 +200,20 @@ export function archiveWriteMacros() {
 /**
  * The process check the stock templates expand before installing. Checking
  * with the in-process nsProcess plugin first avoids spawning cmd, tasklist and
- * find when the application is not running; only a running process falls back
- * to the existing per-user filter, so instances of other users stay untouched.
- * Fixed sleeps are replaced by bounded short-interval polling.
+ * find when the application is not running. An upgrade detected by the
+ * installed registry record (or the updater's --updated flag) closes the
+ * current user's instance automatically: graceful exit first, then a forced
+ * kill filtered to the current user, without an interactive prompt. Only a
+ * fresh installation asks before closing a running application. Instances of
+ * other users are never touched.
  *
  * @returns {string} NSIS source, included before allowOnlyOneInstallerInstance.nsh
  */
 export function processCheckMacro() {
   return [
     '; Define customCheckAppRunning before allowOnlyOneInstallerInstance.nsh sees it.',
+    '; The uninstaller keeps the stock check: a manual uninstall asks before closing a running app.',
+    '!ifndef BUILD_UNINSTALLER',
     '!include "nsProcess.nsh"',
     '!include "getProcessInfo.nsh"',
     'Var pid',
@@ -218,6 +224,24 @@ export function processCheckMacro() {
     '    nsExec::Exec `"$SYSDIR\\cmd.exe" /c tasklist /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" /FO csv | "$SYSDIR\\find.exe" "${APP_EXECUTABLE_FILENAME}"`',
     '    Pop ${RESULT}',
     '  !endif',
+    '!macroend',
+    '!macro heluoKillApp RESULT',
+    '  !ifdef INSTALL_MODE_PER_ALL_USERS',
+    '    nsExec::Exec `"$SYSDIR\\taskkill.exe" /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $pid"`',
+    '  !else',
+    '    ReadEnvStr $R2 USERNAME',
+    '    nsExec::Exec `"$SYSDIR\\taskkill.exe" /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $pid" /fi "USERNAME eq $R2"`',
+    '  !endif',
+    '  Pop ${RESULT}',
+    '!macroend',
+    '!macro heluoForceKillApp RESULT',
+    '  !ifdef INSTALL_MODE_PER_ALL_USERS',
+    '    nsExec::Exec `"$SYSDIR\\taskkill.exe" /f /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $pid"`',
+    '  !else',
+    '    ReadEnvStr $R2 USERNAME',
+    '    nsExec::Exec `"$SYSDIR\\taskkill.exe" /f /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $pid" /fi "USERNAME eq $R2"`',
+    '  !endif',
+    '  Pop ${RESULT}',
     '!macroend',
     '!macro heluoWaitForProcessExit MAX_MS',
     '  StrCpy $R1 0',
@@ -234,64 +258,63 @@ export function processCheckMacro() {
     '  ${Loop}',
     '!macroend',
     '!macro customCheckAppRunning',
+    '  StrCpy $heluoProcessPrompted "false"',
     '  ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0',
     '  ${If} $R0 == 0',
     '    ${GetProcessInfo} 0 $pid $1 $2 $3 $4',
     '    ${If} $3 != "${APP_EXECUTABLE_FILENAME}"',
+    '      StrCpy $heluoProcessUpgrade "false"',
     '      ${If} ${isUpdated}',
-    '        !insertmacro heluoWaitForProcessExit 300',
-    '      ${EndIf}',
-    '      ${If} $R0 == 0',
-    '        !insertmacro heluoFindAppByUser $R0',
-    '        ${If} $R0 == 0',
-    '          ${If} ${isUpdated}',
-    '            !insertmacro heluoWaitForProcessExit 1000',
-    '          ${Else}',
-    '            MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK heluoStopProcess',
-    '            Quit',
-    '          ${EndIf}',
+    '        StrCpy $heluoProcessUpgrade "true"',
+    '      ${Else}',
+    '        ReadRegStr $R9 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation',
+    '        ${If} $R9 == ""',
+    '          ReadRegStr $R9 SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" UninstallString',
     '        ${EndIf}',
+    '        ${If} $R9 != ""',
+    '          StrCpy $heluoProcessUpgrade "true"',
+    '        ${EndIf}',
+    '      ${EndIf}',
+    '      ${If} $heluoProcessUpgrade == "true"',
+    '        !insertmacro heluoWaitForProcessExit 300',
+    '      ${Else}',
+    '        StrCpy $heluoProcessPrompted "true"',
+    '        !insertmacro heluoTick $heluoAttemptStart',
+    '        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK heluoStopProcess',
+    '        Quit',
     '      ${EndIf}',
     '    ${EndIf}',
     '  ${EndIf}',
     '  ${If} $R0 == 0',
     '    heluoStopProcess:',
+    '    ${If} $heluoProcessPrompted == "true"',
+    '    ${AndIf} $heluoProcessPromptCounted != "true"',
+    '      !insertmacro heluoAddElapsed $heluoProcessPromptMs $heluoAttemptStart',
+    '      StrCpy $heluoProcessPromptCounted "true"',
+    '    ${EndIf}',
     '    DetailPrint `Closing running "${PRODUCT_NAME}"...`',
-    '    !ifdef INSTALL_MODE_PER_ALL_USERS',
-    '      nsExec::Exec `taskkill /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $pid"`',
-    '    !else',
-    '      nsExec::Exec `"$SYSDIR\\cmd.exe" /c taskkill /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $pid" /fi "USERNAME eq %USERNAME%"`',
-    '    !endif',
-    '    !insertmacro heluoWaitForProcessExit 300',
-    '    StrCpy $R1 0',
-    '    ${Do}',
-    '      IntOp $R1 $R1 + 1',
+    '    !insertmacro heluoKillApp $R0',
+    '    !insertmacro heluoWaitForProcessExit 500',
+    '    ${If} $R0 == 0',
+    '      !insertmacro heluoForceKillApp $R0',
+    '      !insertmacro heluoWaitForProcessExit 1000',
+    '    ${EndIf}',
+    '    ${If} $R0 == 0',
+    '      ; nsProcess also sees instances of other users: the per-user check guards the fallback.',
     '      !insertmacro heluoFindAppByUser $R0',
     '      ${If} $R0 == 0',
-    '        !insertmacro heluoWaitForProcessExit 1000',
+    '        !insertmacro heluoForceKillApp $R0',
+    '        !insertmacro heluoWaitForProcessExit 500',
+    '        !insertmacro heluoFindAppByUser $R0',
     '        ${If} $R0 == 0',
-    '          !ifdef INSTALL_MODE_PER_ALL_USERS',
-    '            nsExec::Exec `taskkill /f /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $pid"`',
-    '          !else',
-    '            nsExec::Exec `"$SYSDIR\\cmd.exe" /c taskkill /f /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $pid" /fi "USERNAME eq %USERNAME%"`',
-    '          !endif',
-    '          !insertmacro heluoWaitForProcessExit 2000',
-    '          ${If} $R0 == 0',
-    '            DetailPrint `Waiting for "${PRODUCT_NAME}" to close.`',
-    '          ${EndIf}',
+    '          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY heluoStopProcess',
+    '          Quit',
     '        ${EndIf}',
     '      ${EndIf}',
-    '      ${If} $R0 != 0',
-    '        ${ExitDo}',
-    '      ${EndIf}',
-    '      ${If} $R1 > 1',
-    '        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY heluoWaitRetry',
-    '        Quit',
-    '        heluoWaitRetry:',
-    '      ${EndIf}',
-    '    ${Loop}',
+    '    ${EndIf}',
     '  ${EndIf}',
     '!macroend',
+    '!endif',
   ].join('\n');
 }
 
@@ -325,6 +348,10 @@ function installTimingMacros() {
     '!macro heluoInstallTimingInit',
     '  !insertmacro heluoTick $heluoInstallStart',
     '  StrCpy $heluoProcessCheckMs 0',
+    '  StrCpy $heluoProcessPrompted "false"',
+    '  StrCpy $heluoProcessPromptCounted "false"',
+    '  StrCpy $heluoProcessPromptMs 0',
+    '  StrCpy $heluoProcessUpgrade "false"',
     '  StrCpy $heluoOldUninstallMs 0',
     '  StrCpy $heluoOldDirMoved "false"',
     '  StrCpy $heluoCarryMs 0',
@@ -334,6 +361,7 @@ function installTimingMacros() {
     '  StrCpy $heluoUninstallerMs 0',
     '  StrCpy $heluoExtractMs 0',
     '  StrCpy $heluoInstallFilesMs 0',
+    '  StrCpy $heluoFinalizeMs 0',
     '  StrCpy $heluoExtractAttempts 0',
     '  StrCpy $heluoExtractExitCodes ""',
     '!macroend',
@@ -354,6 +382,8 @@ function installTimingMacros() {
     '  FileWrite $heluoFile \'  "drive": "$heluoDrive",$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "totalMs": $heluoTotalMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "processCheckMs": $heluoProcessCheckMs,$\\r$\\n\'',
+    '  FileWrite $heluoFile \'  "processPrompted": $heluoProcessPrompted,$\\r$\\n\'',
+    '  FileWrite $heluoFile \'  "processPromptMs": $heluoProcessPromptMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "oldUninstallMs": $heluoOldUninstallMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "oldDirMoved": $heluoOldDirMoved,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "carryMs": $heluoCarryMs,$\\r$\\n\'',
@@ -363,6 +393,7 @@ function installTimingMacros() {
     '  FileWrite $heluoFile \'  "extractMs": $heluoExtractMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "uninstallerMs": $heluoUninstallerMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "installFilesMs": $heluoInstallFilesMs,$\\r$\\n\'',
+    '  FileWrite $heluoFile \'  "finalizeMs": $heluoFinalizeMs,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "extractAttempts": $heluoExtractAttempts,$\\r$\\n\'',
     '  FileWrite $heluoFile \'  "extractExitCodes": "$heluoExtractExitCodes"$\\r$\\n\'',
     "  FileWrite $heluoFile '}$\\r$\\n'",
@@ -381,6 +412,10 @@ function installTimingSectionStart() {
     'Var /GLOBAL heluoPhaseStart',
     'Var /GLOBAL heluoNow',
     'Var /GLOBAL heluoProcessCheckMs',
+    'Var /GLOBAL heluoProcessPrompted',
+    'Var /GLOBAL heluoProcessPromptCounted',
+    'Var /GLOBAL heluoProcessPromptMs',
+    'Var /GLOBAL heluoProcessUpgrade',
     'Var /GLOBAL heluoOldUninstallMs',
     'Var /GLOBAL heluoOldDirMoved',
     'Var /GLOBAL heluoCarryMs',
@@ -391,6 +426,7 @@ function installTimingSectionStart() {
     'Var /GLOBAL heluoMoveOk',
     'Var /GLOBAL heluoExtractMs',
     'Var /GLOBAL heluoInstallFilesMs',
+    'Var /GLOBAL heluoFinalizeMs',
     'Var /GLOBAL heluoExtractAttempts',
     'Var /GLOBAL heluoExtractExitCodes',
     'Var /GLOBAL heluoAttemptStart',
@@ -629,13 +665,15 @@ export function adaptInstallSection(section, { helpersInclude } = {}) {
     'ClearErrors',
   ].join('\n');
   const withExtract = replaceOnce(withUninstallTiming, INSTALL_APPLICATION_FILES, afterExtract, 'installSection.nsh');
+  const withFinalizeStart = replaceOnce(withExtract, REGISTRY_ADD_INSTALL_INFO, `!insertmacro heluoTick $heluoAttemptStart\n${REGISTRY_ADD_INSTALL_INFO}`, 'installSection.nsh');
   const endOfInstall = [
+    '!insertmacro heluoAddElapsed $heluoFinalizeMs $heluoAttemptStart',
     '!insertmacro heluoWriteInstallTiming success none true',
     '!insertmacro heluoScheduleOldInstallCleanup',
     'ClearErrors',
     START_APP_MACRO,
   ].join('\n');
-  return replaceOnce(withExtract, START_APP_MACRO, endOfInstall, 'installSection.nsh');
+  return replaceOnce(withFinalizeStart, START_APP_MACRO, endOfInstall, 'installSection.nsh');
 }
 
 function adaptAssistedInstaller(assisted) {
@@ -683,6 +721,7 @@ export function checkStockTemplates(stock) {
   replaceOnce(stock.section, SECONDARY_SCOPE_UNINSTALL, '', 'installSection.nsh');
   replaceOnce(stock.section, '  ${ifNot} ${UAC_IsInnerInstance}\n    !insertmacro CHECK_APP_RUNNING\n  ${endif}', '', 'installSection.nsh');
   replaceOnce(stock.section, START_APP_MACRO, '', 'installSection.nsh');
+  replaceOnce(stock.section, REGISTRY_ADD_INSTALL_INFO, '', 'installSection.nsh');
   replaceOnce(stock.assisted, DIRECTORY_CALLBACK, '', 'assistedInstaller.nsh');
   replaceOnce(stock.helpers, '!include "extractAppPackage.nsh"', '', 'include/installer.nsh');
   replaceOnce(stock.helpers, '!insertmacro extractEmbeddedAppPackage', '', 'include/installer.nsh');
