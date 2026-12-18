@@ -1038,6 +1038,7 @@ function stockTemplates() {
       '${if} $installMode == "all"', '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER',
       '  !insertmacro handleUninstallResult HKEY_CURRENT_USER', '${endIf}',
       '  SetOutPath $INSTDIR', '  !insertmacro installApplicationFiles',
+      '  !insertmacro registryAddInstallInfo',
       '!macro doStartApp', '  # otherwise app window will be in background', '  HideWindow', '!macroend', 'SectionEnd', '',
     ].join('\n'),
     helpers: [
@@ -1142,7 +1143,7 @@ test('安装器时间回执：安装段、旧卸载器、解压与文件安装�
   assert.match(helpers, /kernel32::GetTickCount\(\)i \.R3/u, 'the installer measures itself with a tick counter');
   assert.match(helpers, /FileOpen \$heluoFile "\$INSTDIR\\resources\\install-timing\.json\.tmp" w/u, 'writes a temp receipt into resources');
   assert.match(helpers, /Rename "\$INSTDIR\\resources\\install-timing\.json\.tmp" "\$INSTDIR\\resources\\install-timing\.json"/u, 'renames it to the fixed receipt name');
-  for (const field of ['schema', 'ok', 'failedStage', 'drive', 'totalMs', 'processCheckMs', 'oldUninstallMs', 'oldDirMoved', 'carryMs', 'moveMs', 'residualMs', 'archiveMs', 'extractMs', 'uninstallerMs', 'installFilesMs', 'extractAttempts', 'extractExitCodes']) {
+  for (const field of ['schema', 'ok', 'failedStage', 'drive', 'totalMs', 'processCheckMs', 'processPrompted', 'processPromptMs', 'oldUninstallMs', 'oldDirMoved', 'carryMs', 'moveMs', 'residualMs', 'archiveMs', 'extractMs', 'uninstallerMs', 'installFilesMs', 'finalizeMs', 'extractAttempts', 'extractExitCodes']) {
     assert.equal(helpers.includes(`"${field}"`), true, `receipt field ${field}`);
   }
   assert.ok(helpers.includes('"schema": "heluo-install-timing/1"'));
@@ -1177,6 +1178,8 @@ test('安装器时间回执：安装段、旧卸载器、解压与文件安装�
   const installFilesLap = section.indexOf('!insertmacro heluoLap $heluoInstallFilesMs');
   const restoreStart = section.indexOf('!insertmacro heluoTick $heluoAttemptStart\n!insertmacro heluoCarryArchives restore');
   const restore = section.indexOf('!insertmacro heluoCarryArchives restore');
+  const finalizeStart = section.indexOf('!insertmacro heluoTick $heluoAttemptStart\n!insertmacro registryAddInstallInfo');
+  const finalizeLap = section.indexOf('!insertmacro heluoAddElapsed $heluoFinalizeMs $heluoAttemptStart');
   const success = section.indexOf('!insertmacro heluoWriteInstallTiming success none true');
   const cleanup = section.indexOf('!insertmacro heluoScheduleOldInstallCleanup');
   const endMacro = section.indexOf('!macro doStartApp');
@@ -1184,6 +1187,7 @@ test('安装器时间回执：安装段、旧卸载器、解压与文件安装�
   assert.ok(processCheckLap < carryStart && carryStart < carryLap && carryLap < moveOld, 'staging the old archives is timed before the directory move, separately from the old uninstaller');
   assert.ok(moveOld < oldUninstallStart && oldUninstallStart < uninstall && uninstall < handle && handle < oldUninstallLap, 'the old uninstaller alone is timed, starting after the move and laps after its result is handled');
   assert.ok(oldUninstallLap < installPhase && installPhase < installFiles && installFiles < installFilesLap && installFilesLap < restoreStart && restoreStart < restore && restore < success, 'the new file installation is timed around installApplicationFiles and restoring the archives is timed after it');
+  assert.ok(finalizeStart > restore && finalizeStart < finalizeLap && finalizeLap < success, 'the registry, shortcut and finalize steps after file installation are timed separately');
   assert.ok(success < cleanup && cleanup < endMacro, 'the receipt is written at the end of the section, after the stock registry and shortcut steps, and old files are removed after the receipt');
   assert.ok(helpers.includes('Delete "$INSTDIR\\resources\\install-timing.json"'));
 });
@@ -1205,12 +1209,23 @@ test('旧版目录级搬运与进程检测：顶层改名、失败回滚、分�
   const processCheck = processCheckMacro();
   assert.ok(processCheck.indexOf('${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0') >= 0, 'checks in-process first');
   assert.ok(processCheck.indexOf('${nsProcess::FindProcess}') < processCheck.indexOf('${GetProcessInfo}'), 'the external per-user filter is reached only when the app is running');
-  assert.ok(processCheck.includes('!insertmacro heluoFindAppByUser $R0'), 'falls back to the existing per-user filtered lookup only when running');
+  assert.ok(processCheck.includes('!macro heluoKillApp RESULT') && processCheck.includes('!macro heluoForceKillApp RESULT'), 'closes the running app gracefully and then forces it with a direct taskkill filtered to the current user');
+  assert.ok(processCheck.includes('"$SYSDIR\\taskkill.exe"'), 'calls taskkill.exe directly without a cmd wrapper');
+  assert.equal(processCheck.includes('cmd.exe" /c taskkill'), false, 'never wraps taskkill in cmd');
+  assert.ok(processCheck.includes('!insertmacro heluoFindAppByUser $R0'), 'keeps the per-user filtered lookup for the fallback confirmation');
   assert.ok(processCheck.includes('tasklist /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" /FO csv | "$SYSDIR\\find.exe"'), 'the fallback keeps the per-user cmd/tasklist/find filter');
   assert.ok(processCheck.includes('!macro heluoWaitForProcessExit MAX_MS'), 'sleeps become bounded polling');
   assert.ok(processCheck.includes('Sleep 50') && processCheck.includes('$R1 >= ${MAX_MS}'), 'short interval with an upper bound');
-  assert.ok(processCheck.includes('!insertmacro heluoWaitForProcessExit 300') && processCheck.includes('!insertmacro heluoWaitForProcessExit 1000') && processCheck.includes('!insertmacro heluoWaitForProcessExit 2000'), 'the stock waits are bounded');
-  assert.equal(/^\s*Sleep (?:300|1000|2000)\s*$/mu.test(processCheck), false, 'no fixed multi-hundred-ms sleep remains in the custom check');
+  assert.ok(processCheck.includes('!insertmacro heluoWaitForProcessExit 300') && processCheck.includes('!insertmacro heluoWaitForProcessExit 500') && processCheck.includes('!insertmacro heluoWaitForProcessExit 1000'), 'the waits are bounded');
+  assert.equal(processCheck.includes('!insertmacro heluoWaitForProcessExit 2000'), false, 'no two-second fixed poll remains');
+  assert.ok(processCheck.includes('!ifndef BUILD_UNINSTALLER'), 'the custom check is confined to the installer; manual uninstall keeps the stock confirmation');
+  assert.ok(processCheck.includes('ReadRegStr $R9 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation'), 'detects an existing installation as an upgrade');
+  assert.ok(processCheck.includes('StrCpy $heluoProcessUpgrade "true"') && processCheck.includes('${If} ${isUpdated}'), 'the updater flag also marks an upgrade');
+  const promptIndex = processCheck.indexOf('MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)"');
+  const upgradeIndex = processCheck.indexOf('${If} $heluoProcessUpgrade == "true"');
+  assert.ok(upgradeIndex >= 0 && upgradeIndex < promptIndex, 'an upgrade skips the app-running prompt; only a fresh install asks');
+  assert.ok(processCheck.includes('StrCpy $heluoProcessPrompted "true"') && processCheck.includes('heluoAddElapsed $heluoProcessPromptMs $heluoAttemptStart'), 'the receipt accounts for whether and how long the prompt waited');
+  assert.equal(/^\s*Sleep (?:300|500|1000|2000)\s*$/mu.test(processCheck), false, 'no fixed multi-hundred-ms sleep remains in the custom check');
 
   const directory = join(temp(t), 'adapted-move');
   withDirectExtraction(stockTemplates().installer, {
@@ -1232,6 +1247,7 @@ test('失效保护：模板里的每一处锚点缺失或重复都点名是哪�
     ['section', '!insertmacro handleUninstallResult SHELL_CONTEXT'],
     ['section', '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER'],
     ['section', '  ${ifNot} ${UAC_IsInnerInstance}\n    !insertmacro CHECK_APP_RUNNING\n  ${endif}'],
+    ['section', '!insertmacro registryAddInstallInfo'],
     ['assisted', '      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR'],
     ['helpers', '!include "extractAppPackage.nsh"'],
     ['helpers', '!insertmacro extractEmbeddedAppPackage'],

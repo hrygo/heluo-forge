@@ -296,12 +296,16 @@ export function startShell(electron, options) {
     if (context.menu.tray === null) bridge.clearStartHidden?.();
     mountPowerMonitor();
     bridge.showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
-    // Beside the first run, once the window exists: the machine facts that
-    // explain how long the installation took, measured so the log says what the
-    // probe itself cost. The window never waits for it.
-    if (needed && platform === 'win32' && installTiming !== null) {
+    // The machine facts that explain how long the installation took run once
+    // the window exists, after the first run and workspace start have finished,
+    // so the PowerShell/WMI probe does not compete with the critical path and
+    // the log still says what the probe itself cost.
+    let deferredEnvironmentProbe = null;
+    const scheduleEnvironmentProbe = () => {
+      if (deferredEnvironmentProbe === null || context.lifecycle.quitting) return;
+      const drive = deferredEnvironmentProbe;
+      deferredEnvironmentProbe = null;
       const probe = options.probeInstallEnvironment ?? ((input) => import('./install-environment.mjs').then(({ probeInstallEnvironment }) => probeInstallEnvironment(input)));
-      const drive = installTiming.drive;
       setImmediate(() => {
         const startedAt = performance.now();
         void Promise.resolve()
@@ -311,7 +315,8 @@ export function startShell(electron, options) {
             record(installEnvironmentEntry({ at: now(), environment, probeMs: Math.max(0, Math.round(performance.now() - startedAt)) }));
           }, () => {});
       });
-    }
+    };
+    if (needed && platform === 'win32' && installTiming !== null) deferredEnvironmentProbe = installTiming.drive;
     // The update check needs nothing but the package, so it is under way while the
     // environment, a first run and the profile check proceed. Its answer is kept
     // for the workspace start, which consults it before any workspace appears; no
@@ -354,6 +359,7 @@ export function startShell(electron, options) {
       if (cli !== null) await cli.finish;
       if (launch === null) return { started: false, code: 'UPDATE_REQUIRED' };
       if (launch.started === false) return launch;
+      scheduleEnvironmentProbe();
       return { started: true, origin: launch.origin };
     } catch (error) {
       if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };

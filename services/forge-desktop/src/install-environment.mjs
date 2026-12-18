@@ -10,9 +10,12 @@ import { runCommand } from './process.mjs';
 
 const PROBE_SCRIPT = [
   "$ErrorActionPreference = 'SilentlyContinue'",
+  '$utf8 = New-Object System.Text.UTF8Encoding($false)',
+  '[Console]::OutputEncoding = $utf8',
+  '$OutputEncoding = $utf8',
   '$drive = $env:HELUO_INSTALL_DRIVE',
   "$disk = ''",
-  "if ($drive -match '^([A-Za-z]):$') { $disk = (Get-Partition -DriveLetter $Matches[1] | Get-Disk | Select-Object -First 1 -ExpandProperty MediaType) }",
+  "if ($drive -match '^([A-Za-z]):$') { $letter = $Matches[1]; $disk = (Get-Partition -DriveLetter $letter | Get-Disk | Select-Object -First 1 -ExpandProperty MediaType); if (-not $disk) { $part = Get-CimInstance -Namespace root/Microsoft/Windows/Storage -ClassName MSFT_Partition | Where-Object { [string]$_.DriveLetter -eq $letter } | Select-Object -First 1; if ($part) { $disk = (Get-PhysicalDisk -Number $part.DiskNumber | Select-Object -First 1 -ExpandProperty MediaType) } } }",
   '$av = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | Select-Object -ExpandProperty displayName)',
   '[pscustomobject]@{ disk = [string]$disk; antivirus = @($av) } | ConvertTo-Json -Compress',
 ].join('; ');

@@ -69,13 +69,13 @@ export function installerTimings(timings) {
   return Object.keys(cleaned).length === 0 ? undefined : cleaned;
 }
 
-const stepTimings = (timings) => {
+const stepTimings = (timings, label = '分步耗时（毫秒）') => {
   const entries = Object.entries(steps(timings));
-  return entries.length === 0 ? '' : `分步耗时（毫秒）：${entries.map(([step, ms]) => `${step}=${ms}`).join(' ')}`;
+  return entries.length === 0 ? '' : `${label}：${entries.map(([step, ms]) => `${step}=${ms}`).join(' ')}`;
 };
 
 const INSTALL_TIMING_NUMBERS = Object.freeze(['totalMs', 'oldUninstallMs', 'extractMs', 'installFilesMs', 'extractAttempts']);
-const INSTALL_TIMING_OPTIONAL_NUMBERS = Object.freeze(['processCheckMs', 'carryMs', 'moveMs', 'residualMs', 'archiveMs', 'uninstallerMs']);
+const INSTALL_TIMING_OPTIONAL_NUMBERS = Object.freeze(['processCheckMs', 'processPromptMs', 'carryMs', 'moveMs', 'residualMs', 'archiveMs', 'uninstallerMs', 'finalizeMs']);
 const INSTALL_TIMING_STAGES = new Set(['none', 'extract', 'missing-files']);
 const INSTALL_EXIT_CODES = /^[0-9A-Za-z,_-]{0,120}$/u;
 
@@ -88,8 +88,9 @@ const INSTALL_EXIT_CODES = /^[0-9A-Za-z,_-]{0,120}$/u;
  * @param {string} path
  * @returns {{ok: boolean, failedStage: string, drive: string, totalMs: number, oldUninstallMs: number,
  *   extractMs: number, installFilesMs: number, extractAttempts: number, extractExitCodes: string,
- *   processCheckMs?: number, oldDirMoved?: boolean, carryMs?: number, moveMs?: number, residualMs?: number,
- *   archiveMs?: number, uninstallerMs?: number}|null}
+ *   processCheckMs?: number, processPrompted?: boolean, processPromptMs?: number, oldDirMoved?: boolean,
+ *   carryMs?: number, moveMs?: number, residualMs?: number, archiveMs?: number, uninstallerMs?: number,
+ *   finalizeMs?: number}|null}
  */
 export function readInstallTiming(path) {
   let raw;
@@ -114,6 +115,10 @@ export function readInstallTiming(path) {
   if (raw.oldDirMoved !== undefined) {
     if (typeof raw.oldDirMoved !== 'boolean') return null;
     timing.oldDirMoved = raw.oldDirMoved;
+  }
+  if (raw.processPrompted !== undefined) {
+    if (typeof raw.processPrompted !== 'boolean') return null;
+    timing.processPrompted = raw.processPrompted;
   }
   return timing;
 }
@@ -149,12 +154,16 @@ export function installTimingEntry({ at, timing }) {
     `drive=${timing.drive === '' ? '-' : timing.drive}`,
     `totalMs=${timing.totalMs}`,
     ...(timing.processCheckMs === undefined ? [] : [`processCheckMs=${timing.processCheckMs}`]),
+    ...(timing.processPrompted === undefined ? [] : [`processPrompted=${timing.processPrompted}`]),
+    ...(timing.processPromptMs === undefined ? [] : [`processPromptMs=${timing.processPromptMs}`]),
     `oldUninstallMs=${timing.oldUninstallMs}`,
     ...(timing.oldDirMoved === undefined ? [] : [`oldDirMoved=${timing.oldDirMoved}`]),
     ...['carryMs', 'moveMs', 'residualMs', 'archiveMs'].filter((key) => timing[key] !== undefined).map((key) => `${key}=${timing[key]}`),
     `extractMs=${timing.extractMs}`,
     ...(timing.uninstallerMs === undefined ? [] : [`uninstallerMs=${timing.uninstallerMs}`]),
-    ...INSTALL_TIMING_NUMBERS.filter((key) => !['totalMs', 'oldUninstallMs', 'extractMs'].includes(key)).map((key) => `${key}=${timing[key]}`),
+    `installFilesMs=${timing.installFilesMs}`,
+    ...(timing.finalizeMs === undefined ? [] : [`finalizeMs=${timing.finalizeMs}`]),
+    `extractAttempts=${timing.extractAttempts}`,
     `extractExitCodes=${timing.extractExitCodes === '' ? '-' : timing.extractExitCodes}`,
     `failedStage=${timing.failedStage}`,
   ].join(' ');
@@ -204,7 +213,7 @@ export function installerVerdict(details) {
 }
 
 /** A verified local installation, with IAM complete or waiting for Discovery. */
-export function firstRunDone({ at, outcome }) {
+export function firstRunDone({ at, outcome, shellTimings }) {
   const status = typeof outcome?.result?.status === 'string' ? outcome.result.status : 'UNKNOWN';
   const waiting = outcome?.result?.clientSecret === 'pending-discovery';
   const iam = waiting ? installerVerdict(outcome.result.iamDiscovery) : null;
@@ -212,6 +221,7 @@ export function firstRunDone({ at, outcome }) {
     `=== ${stamp(at)} 企业配置初始化：${waiting ? '等待 IAM' : '完成'} ===`,
     `安装器结论：${status}（退出码 ${typeof outcome?.code === 'number' ? outcome.code : 'UNKNOWN'}）`,
     stepTimings(outcome?.result?.timings),
+    shellTimings === undefined || shellTimings === null ? '' : stepTimings(shellTimings, '壳侧耗时（毫秒）'),
     iam?.reason ? `原因：${iam.reason}` : '',
     iam?.remedy ? `处理：${iam.remedy}` : '',
     section('回显', strings(outcome?.lines)),

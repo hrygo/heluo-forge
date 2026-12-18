@@ -14,6 +14,7 @@ import { openCredentialReader } from '@heluo/forge-core-credentials-keychain';
 const bin = fileURLToPath(new URL('../bin/heluo-forge.mjs', import.meta.url));
 const REF = 'xiaoyuan_dev_pulsar_token';
 const ENTRY = '--deliver-secret';
+const ENTRIES = '--deliver-secrets';
 
 function runner(env) {
   return (args, input) => new Promise((resolveRun) => {
@@ -53,6 +54,67 @@ test('--deliver-secret reads the value from stdin, writes the reference and echo
   for (const output of [first, unchanged, replaced, rewritten]) {
     assert.doesNotMatch(`${output.stdout}${output.stderr}`, /synthetic-/u, 'the value never appears in the output');
   }
+});
+
+test('--deliver-secrets writes several delivered references in one process and reports each status without values', async (t) => {
+  const store = await mkdtemp(join(tmpdir(), 'forge-credential-set-batch-'));
+  t.after(() => rm(store, { recursive: true, force: true }));
+  const run = runner({ HELUO_FORGE_STORE_DIRECTORY: store, HELUO_FORGE_KEYCHAIN_SERVICE: 'heluo-forge', HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX: 'iam' });
+  const payload = (entries) => JSON.stringify({ schema: 'heluo-delivered-secrets/1', entries });
+  const first = await run([ENTRIES, '--if-unchanged'], payload([
+    { ref: REF, valueBase64: Buffer.from('synthetic-token').toString('base64') },
+    { ref: 'xiaoyuan_office_pulsar_token', valueBase64: Buffer.from('synthetic-office').toString('base64') },
+  ]));
+  assert.equal(first.code, 0, first.stderr);
+  assert.equal(first.stderr, '');
+  assert.deepEqual(first.stdout.trim().split('\n').map((line) => JSON.parse(line)), [
+    { ref: REF, status: 'written' },
+    { ref: 'xiaoyuan_office_pulsar_token', status: 'written' },
+  ]);
+  const unchanged = await run([ENTRIES, '--if-unchanged'], payload([
+    { ref: REF, valueBase64: Buffer.from('synthetic-token').toString('base64') },
+    { ref: 'xiaoyuan_office_pulsar_token', valueBase64: Buffer.from('synthetic-office').toString('base64') },
+  ]));
+  assert.equal(unchanged.code, 0, unchanged.stderr);
+  assert.deepEqual(unchanged.stdout.trim().split('\n').map((line) => JSON.parse(line)), [
+    { ref: REF, status: 'unchanged' },
+    { ref: 'xiaoyuan_office_pulsar_token', status: 'unchanged' },
+  ]);
+  const reader = await openCredentialReader({ directory: store });
+  t.after(() => reader.close());
+  assert.equal((await reader.resolve(REF))?.value, 'synthetic-token');
+  assert.equal((await reader.resolve('xiaoyuan_office_pulsar_token'))?.value, 'synthetic-office');
+  await reader.close();
+  for (const output of [first, unchanged]) {
+    assert.doesNotMatch(`${output.stdout}${output.stderr}`, /synthetic-/u, 'values never appear in the output');
+  }
+});
+
+test('--deliver-secrets refuses malformed input, duplicate or invalid references and empty values before writing', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'forge-credential-set-batch-refused-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = join(root, 'store');
+  const run = runner({ HELUO_FORGE_STORE_DIRECTORY: store });
+  const value = Buffer.from('synthetic-token').toString('base64');
+  for (const [args, input, code, pattern] of [
+    [[ENTRIES, '--unknown'], '{}', 64, /用法/u],
+    [[ENTRIES, '--managed-client-secret'], '{}', 64, /用法/u],
+    [['--managed-client-secret', ENTRIES], '{}', 64, /用法/u],
+    [[ENTRIES], 'not json', 4, /IAM_CREDENTIAL_PROVISION_FAILED/u],
+    [[ENTRIES], JSON.stringify({ schema: 'other', entries: [] }), 4, /IAM_CREDENTIAL_PROVISION_FAILED/u],
+    [[ENTRIES], JSON.stringify({ schema: 'heluo-delivered-secrets/1', entries: [] }), 4, /IAM_CREDENTIAL_PROVISION_FAILED/u],
+    [[ENTRIES], JSON.stringify({ schema: 'heluo-delivered-secrets/1', entries: [{ ref: 'valid_ref', valueBase64: value }, { ref: 'valid_ref', valueBase64: value }] }), 4, /IAM_CREDENTIAL_PROVISION_FAILED/u],
+    [[ENTRIES], JSON.stringify({ schema: 'heluo-delivered-secrets/1', entries: [{ ref: 'has-dash', valueBase64: value }] }), 4, /IAM_CREDENTIAL_PROVISION_FAILED/u],
+    [[ENTRIES], JSON.stringify({ schema: 'heluo-delivered-secrets/1', entries: [{ ref: 'valid_ref', valueBase64: '***' }] }), 4, /IAM_CREDENTIAL_PROVISION_FAILED/u],
+    [[ENTRIES], JSON.stringify({ schema: 'heluo-delivered-secrets/1', entries: [{ ref: 'valid_ref', valueBase64: '' }] }), 4, /IAM_CREDENTIAL_PROVISION_FAILED/u],
+  ]) {
+    const result = await run(args, input);
+    assert.equal(result.code, code, `${args.join(' ')} ${input}: ${result.stderr}`);
+    assert.equal(result.stdout, '', `${args.join(' ')} prints nothing`);
+    assert.match(result.stderr, pattern, `${args.join(' ')}`);
+    assert.doesNotMatch(result.stderr, /synthetic-token/u);
+  }
+  await assert.rejects(readFile(join(store, 'credentials.sqlite'), 'utf8'), { code: 'ENOENT' });
 });
 
 test('--deliver-secret refuses a malformed command, an unusable reference and an empty value', async (t) => {

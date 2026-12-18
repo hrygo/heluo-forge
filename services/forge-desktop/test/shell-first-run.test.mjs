@@ -115,9 +115,9 @@ test('the first-run log carries the installer timing receipt and ignores an abse
   const installTimingPath = join(resources, 'install-timing.json');
   writeFileSync(installTimingPath, JSON.stringify({
     schema: 'heluo-install-timing/1', ok: true, failedStage: 'none', drive: 'D:',
-    totalMs: 43210, processCheckMs: 888, oldUninstallMs: 120, oldDirMoved: true,
+    totalMs: 43210, processCheckMs: 888, processPrompted: false, processPromptMs: 0, oldUninstallMs: 120, oldDirMoved: true,
     carryMs: 40, moveMs: 60, residualMs: 5, archiveMs: 1500, extractMs: 30000, uninstallerMs: 450,
-    installFilesMs: 42000, extractAttempts: 1, extractExitCodes: '0',
+    installFilesMs: 42000, finalizeMs: 80, extractAttempts: 1, extractExitCodes: '0',
   }));
   const diagnosticLog = join(root, 'logs', 'first-run.log');
   const at = new Date('2026-12-17T00:00:00.000Z');
@@ -125,7 +125,7 @@ test('the first-run log carries the installer timing receipt and ignores an abse
   assert.equal((await fx.shell.outcome).started, true);
   const logged = readFileSync(diagnosticLog, 'utf8');
   assert.match(logged, /install\.timing/u);
-  assert.match(logged, /install\.timing：ok=true drive=D: totalMs=43210 processCheckMs=888 oldUninstallMs=120 oldDirMoved=true carryMs=40 moveMs=60 residualMs=5 archiveMs=1500 extractMs=30000 uninstallerMs=450 installFilesMs=42000 extractAttempts=1 extractExitCodes=0 failedStage=none/u);
+  assert.match(logged, /install\.timing：ok=true drive=D: totalMs=43210 processCheckMs=888 processPrompted=false processPromptMs=0 oldUninstallMs=120 oldDirMoved=true carryMs=40 moveMs=60 residualMs=5 archiveMs=1500 extractMs=30000 uninstallerMs=450 installFilesMs=42000 finalizeMs=80 extractAttempts=1 extractExitCodes=0 failedStage=none/u);
   assert.equal(existsSync(installTimingPath), false, 'the receipt is consumed once read');
   // The next start finds no receipt: the same installation is never logged twice.
   const again = world(t, { diagnosticLog, installTimingPath, now: () => at });
@@ -161,13 +161,13 @@ test('the first-run log adds the install disk type and antivirus products from t
     installTimingPath,
     now: () => at,
     probeInstallEnvironment: async (input) => {
-      probes.push({ ...input, windows: fx.windows.length });
+      probes.push({ ...input, windows: fx.windows.length, processes: fx.processes.length });
       return { disk: 'ssd', antivirus: ['Windows Defender'] };
     },
   });
   assert.equal((await fx.shell.outcome).started, true);
   await until(() => readFileSync(diagnosticLog, 'utf8').includes('install.environment'), 'install.environment logged');
-  assert.deepEqual(probes, [{ platform: 'win32', drive: 'D:', windows: 1 }], 'the probe starts after the window exists, once');
+  assert.deepEqual(probes, [{ platform: 'win32', drive: 'D:', windows: 1, processes: 1 }], 'the probe starts after the first run and workspace start, once');
   const logged = readFileSync(diagnosticLog, 'utf8');
   assert.match(logged, /install\.environment：disk=ssd antivirus=Windows Defender probeMs=\d+/u);
 });
@@ -763,7 +763,7 @@ test('a completed first run is written to the log with the installer\'s conclusi
   });
   assert.equal((await fx.shell.outcome).started, true);
   const entry = readFileSync(log, 'utf8');
-  assert.match(entry, /^=== 2026-11-25T12:30:00\.000Z 企业配置初始化：完成 ===\n安装器结论：already-installed（退出码 0）\n回显：\n  状态：已安装同版本 1\.2\.3-corp\.1，本次不写入\n  核验：L1 退出码 0$/mu);
+  assert.match(entry, /^=== 2026-11-25T12:30:00\.000Z 企业配置初始化：完成 ===\n安装器结论：already-installed（退出码 0）\n壳侧耗时（毫秒）：assets=\d+ prepare=\d+ installer=\d+ finish=\d+\n回显：\n  状态：已安装同版本 1\.2\.3-corp\.1，本次不写入\n  核验：L1 退出码 0$/mu);
   // A workspace that started shows no failure, so the page never carries the log's path.
   assert.equal(fx.windows[0].page.webContents.fileLoads.some((load) => load.query.log !== undefined), false);
 });

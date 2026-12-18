@@ -3895,6 +3895,76 @@ test('secrets delivery: a package without the IAM client secret has its other se
   assert.equal(Object.hasOwn(none.result, 'secrets'), false);
 });
 
+test('secrets delivery: several delivered secrets use one internal batch call, report each reference, and stop before deleting files on failure', async (t) => {
+  const root = tempRoot(t);
+  const profileDir = join(root, 'profile');
+  const cli = join(profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'), 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
+  mkdirSync(dirname(cli), { recursive: true });
+  writeFileSync(cli, '// fixture cli\n');
+  const first = join(root, 'first.txt');
+  const second = join(root, 'second.txt');
+  writeFileSync(first, 'first-value');
+  writeFileSync(second, 'second-value');
+  const release = {
+    secret: null,
+    credentials: [
+      { ref: 'xiaoyuan_dev_pulsar_token', path: first, bytes: Buffer.from('first-value') },
+      { ref: 'xiaoyuan_office_pulsar_token', path: second, bytes: Buffer.from('second-value') },
+    ],
+  };
+  const calls = [];
+  const lines = [];
+  const status = await provisionClientSecret({
+    profile: { dir: profileDir },
+    release,
+    lines,
+    storeDirectory: join(root, 'store'),
+    scriptExec: async (args, options) => {
+      calls.push({ args, input: JSON.parse(options.input), store: options.env.HELUO_FORGE_STORE_DIRECTORY });
+      return {
+        code: 0,
+        stdout: `${JSON.stringify({ ref: 'xiaoyuan_dev_pulsar_token', status: 'unchanged' })}\n${JSON.stringify({ ref: 'xiaoyuan_office_pulsar_token', status: 'written' })}\n`,
+        stderr: '',
+      };
+    },
+  });
+  assert.equal(status.status, 'absent');
+  assert.deepEqual(status.secrets, [
+    { ref: 'xiaoyuan_dev_pulsar_token', status: 'provisioned' },
+    { ref: 'xiaoyuan_office_pulsar_token', status: 'provisioned' },
+  ]);
+  assert.equal(calls.length, 1, 'one child process writes all delivered secrets');
+  assert.deepEqual(calls[0].args.slice(1), ['--deliver-secrets', '--if-unchanged']);
+  assert.equal(calls[0].input.schema, 'heluo-delivered-secrets/1');
+  assert.deepEqual(calls[0].input.entries, [
+    { ref: 'xiaoyuan_dev_pulsar_token', valueBase64: Buffer.from('first-value').toString('base64') },
+    { ref: 'xiaoyuan_office_pulsar_token', valueBase64: Buffer.from('second-value').toString('base64') },
+  ]);
+  assert.equal(existsSync(first), false);
+  assert.equal(existsSync(second), false);
+  assert.ok(lines.includes('密钥「xiaoyuan_dev_pulsar_token」：已写入本机凭据库，交付目录内密钥文件已删除'));
+  assert.ok(lines.includes('密钥「xiaoyuan_office_pulsar_token」：已写入本机凭据库，交付目录内密钥文件已删除'));
+
+  writeFileSync(first, 'first-value');
+  writeFileSync(second, 'second-value');
+  await assert.rejects(
+    provisionClientSecret({
+      profile: { dir: profileDir },
+      release,
+      lines: [],
+      storeDirectory: join(root, 'store'),
+      scriptExec: async () => ({
+        code: 0,
+        stdout: `${JSON.stringify({ ref: 'xiaoyuan_dev_pulsar_token', status: 'written' })}\n`,
+        stderr: '',
+      }),
+    }),
+    (error) => error.code === 'SECRET_PROVISION_FAILED' && /写入凭据「xiaoyuan_office_pulsar_token」失败/u.test(error.message),
+  );
+  assert.equal(existsSync(first), true, 'a failed batch leaves its files until a successful retry');
+  assert.equal(existsSync(second), true, 'a failed batch leaves its files until a successful retry');
+});
+
 test('secrets delivery: the command line the installer builds is one the real CLI accepts, and the secret lands in the store it named', { skip: process.platform === 'win32' }, async (t) => {
   // 安装器随包单独分发，引不到 CLI 的模块：入口参数两边各写一次。这里不用替身执行器应答——
   // 安装器照常拼出命令行，由真的子进程运行仓库里真实的 CLI，写进真的凭据库。
@@ -5433,7 +5503,7 @@ test('timings: 声明时回传各步整数耗时，失败时也带回已完成�
   fx2.useInstaller((input) => runInit({ ...input, timings: true }));
   const timed = await fx2.run(release2);
   assert.equal(timed.code, 0, JSON.stringify(timed.result));
-  for (const step of ['host', 'profile', 'before', 'install', 'verify', 'provision', 'cli']) {
+  for (const step of ['host', 'profile', 'zoneplan', 'before', 'prepare', 'install', 'verify', 'provision', 'xiaoyuan', 'zone', 'cli', 'finish']) {
     assert.equal(Number.isInteger(timed.result.timings?.[step]), true, `应记录 ${step} 耗时`);
     assert.ok(timed.result.timings[step] >= 0);
   }
