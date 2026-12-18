@@ -18,11 +18,9 @@
 | 门禁 | 方案签批；范围基线同步；Phase 1 单元测试与 Phase 2 `n >= 40` 离线评测及设置页冒烟达标 |
 | 模块状态 | 规划（V0.5 签批通过前不建包） |
 
-> 编制依据：基于 [总体架构设计](../../architecture/platform-architecture.md)（V4.1.1）、[需求与场景基线](../../requirements/requirements-baseline.md)（V4.0.4）、[员工个人记忆插件详细设计](forge-hindsight.md)（CORP-DSH-DESIGN-026），并融合 2025–2026 行业最佳实践（`AGENTS.md` + 路径 `globs` 作用域规则 + 可调用 Skill 三层分工、Palantir AIP 确定性上下文注入原则、防自演化退化 / Skill Misevolution 干净会话回归测试与人类可读只读索引视图）。相对仓库通用模板 `docs/templates/_template.md`，本文档按插件工程落地需要新增 §5.3（配置/错误码矩阵/生命周期与轻量 UI 契约）与 §8.2（离线对照评测）。
+> 编制依据（核验日期：2026-12-18）：基于 [总体架构设计](../../architecture/platform-architecture.md)（`CORP-DSH-ARCH-001` V4.1.2）、[需求与场景基线](../../requirements/requirements-baseline.md)（`CORP-DSH-REQ-001` V4.0.3）、[员工个人记忆插件详细设计](forge-hindsight.md)（`CORP-DSH-DESIGN-026` V0.6，模块状态 `规划`），并结合当前代码基线 `.dsh-version` `0.3.0-rc.2`、`tests/plugin-patch-layers.test.mjs`、`packages/forge-plugin-skills-manager` 与 `services/forge-desktop/enterprise-config.mjs` 的只读静态核对结果起草，同时吸收 2025–2026 行业实践（`AGENTS.md` + `globs` 路径规则 + Skill 三层分工、确定性上下文注入、防误演化干净会话回归与只读目录索引）。相对通用模板 `docs/templates/_template.md`，按插件落地需要新增 §5.3（配置/错误码/生命周期与轻量 UI 契约）与 §8.2（离线对照评测）。**未核验**：本包尚未创建，Phase 1 单元测试、Phase 2 `n >= 40` 离线评测、设置页真机挂载及 Windows x64 / 银河麒麟 aarch64 / macOS arm64 三端离线冒烟均未实测。
 >
-> **关键术语与治理编码速查**：`DSH`（小原 Work 桌面宿主）；`IAM sub`（企业统一身份主体标识）；`EKB/RDP`（企业知识库与需求研发平台）；`RSI`（受控自我改进）；`P1/P3/P6/P7`（总体架构原则：P1 不改宿主核心、P3 插件边界清晰、P6 故障安全 Fail-Closed、P7 最小权限）；`C1–C4`（合规边界：C1 数据不出机构边界、C2 身份与作用域隔离、C3 操作可审计且不留存正文、C4 离线自包含运行）；`N1`（非目标：不做中心化多租户图服务）；`ADR-12`（三端零现场编译离线打包）、`ADR-27/28/29`（唯一共享 `heluo-policy` 动作目录与审计边界）、`ADR-34`（插件对企业底座单向依赖）、`ADR-38/39/40`（三端离线交付与桌面扩展登记规范）。
->
-> 关联文档：[总体架构设计](../../architecture/platform-architecture.md)、[需求与场景基线](../../requirements/requirements-baseline.md)、[员工个人记忆插件详细设计](forge-hindsight.md)、[技能管理插件详细设计](forge-skills-manager.md)、[DOP 工作台详细设计](forge-devops-workbench.md)、[EGM 随包技能插件详细设计](forge-egm.md)、[策略与审计详细设计](forge-policy.md)、[TeamFlow 团队约定](../../teamflow/memory.md)、[仓库根 AGENTS.md](../../../AGENTS.md)。
+> 关联文档：[总体架构设计](../../architecture/platform-architecture.md) · [需求与场景基线](../../requirements/requirements-baseline.md) · [员工个人记忆插件详细设计](forge-hindsight.md) · [技能管理插件详细设计](forge-skills-manager.md) · [DOP 工作台详细设计](forge-devops-workbench.md) · [EGM 随包技能插件详细设计](forge-egm.md) · [策略与审计详细设计](forge-policy.md) · [TeamFlow 团队约定](../../teamflow/memory.md) · [仓库根 AGENTS.md](../../../AGENTS.md)
 
 ## 1. 结论
 
@@ -44,6 +42,19 @@
 1. **纯 JS 内存索引**：零外部图数据库、零磁盘 SQLite/FTS5、零现场编译（ADR-12/38）。启动或工作区切换时直接从 `.heluo/ontology/` YAML（严格 1 卡 1 文件，`<id>.yaml`）在 `< 500 ms` 内重建纯 JS 内存索引（CJK bigram + 空白分词 + POSIX `globs[]` 路径匹配），三端行为一致。
 2. **两工具 LLM 接口 + `globs[]` 确定性命中 + 随包 Skill**：向 Agent 暴露只读检索工具 `ontology_query`（`search`/`by_path` 绑定 `summary` 视图，`get` 绑定 `detail` 视图）和受控提案工具 `ontology_propose`。通过 `globs[]` 路径作用域匹配与随包 Skill（`skills/ontology-workflow/SKILL.md`），在修改匹配文件前确定性浮现相关概念卡与反例，避免 Agent“盲启动”遗忘查本体。
 3. **不侵入 `heluo-policy` + 宿主设置页轻量融合**：遵循 `tests/plugin-patch-layers.test.mjs` 的 6 动作锁死契约（ADR-27/28/29），本地写提案**不登记** `heluo-policy` 动作，改由宿主 `userQuestions` 确认卡片（120s 超时、Fail-Closed、确定性拒绝子代理写操作）+ 路径/敏感信息硬拦截门禁控制，先落盘至 gitignored 本地收件箱（`$DSH_HOME/cache/ontology/inbox/<repo-hash>/<proposal_id>-<card_id>.yaml`）；Phase 1 通过非 LLM CLI（`promote.mjs`，同步刷新只读 `INDEX.md`）提升至 `.heluo/ontology/`，Phase 2 沿用 `skills-manager` 同款 `settings.section` 槽位在小原 Work 设置页提供**工作区信任一键开关 + 收件箱一键 Promote/Discard + 只读健康概览**。
+
+### 1.3 术语与治理编码速查
+
+| 编码 / 术语 | 含义与本方案对应约束 |
+|---|---|
+| `DSH` / `IAM sub` | 小原 Work 桌面宿主 / 企业统一身份主体标识 |
+| `EKB` / `RDP` / `RSI` | 企业知识库 / 需求研发平台 / 受控自我改进 |
+| `P1 / P3 / P6 / P7` | 总体架构原则：P1 不改宿主核心、P3 插件边界清晰、P6 故障安全（Fail-Closed）、P7 最小权限 |
+| `C1–C4` | 合规边界：C1 数据不出机构边界、C2 身份与作用域隔离、C3 审计不留存正文、C4 离线自包含运行 |
+| `N1` | 非目标约束：不建中心化多租户图服务 |
+| `ADR-12 / 38 / 39 / 40` | 三端零现场编译离线打包、静态依赖交付与桌面扩展登记规范 |
+| `ADR-27 / 28 / 29` | 唯一共享 `heluo-policy` 6 动作目录与审计边界（本插件不新增动作） |
+| `ADR-34` | 插件对 `@heluo/forge-enterprise-bundle` 单向依赖 |
 
 ## 2. 目标与非目标
 
@@ -167,7 +178,7 @@ globs:
   - "tests/cli-entry-parity.test.mjs"
 source_refs:
   - type: doc
-    ref: "docs/teamflow/memory.md#cli-entry"
+    ref: "docs/teamflow/memory.md#约定" # 参见「CLI 入口与配置面」
 not_applicable_when:
   - "仅做离线文档校验，不涉及本地子进程启动时"
 confused_with:
@@ -203,7 +214,7 @@ globs:
   - "packages/forge-plugin-*/client.js"
 source_refs:
   - type: doc
-    ref: "docs/teamflow/memory.md#插件交付形态"
+    ref: "docs/teamflow/memory.md#约定" # 参见「插件交付形态」
 not_applicable_when:
   - "纯 Host 无 Client UI 的插件"
 code_mappings:
@@ -213,7 +224,7 @@ symptom: "插件单测通过、宿主启动无报错，但设置页看不到对�
 root_cause: "宿主按 register.name 匹配槽位，插件标识只能放 id 字段。"
 resolution: "核对 inject 参数与 register.name 逐字等于宿主槽位名，并以独立 profile 真实启动验收。"
 incidents:
-  - ref: "docs/teamflow/memory.md#插件交付形态"
+  - ref: "docs/teamflow/memory.md#约定" # 参见「插件交付形态」
     date: "2026-12-01"
     note: "历史 UI 挂载静默失效复盘"
 promote_to_check: false
@@ -397,11 +408,11 @@ V0.5 将**持久化认知状态（`status`）**与**运行时代码新鲜度（`
 | 与 `AGENTS.md` 三层分工、只读 `INDEX.md`、双轨路径守卫、防 ReDoS、防误演化回归、随包 Skill 与设置页轻量槽位齐备 | — | §1.1、§4.1–4.4、§5.1–5.3、§6、§7.1、§8.2 全部无冲突无缺口 | 已就绪（两轮 EGM 复审 + 行业最佳实践与体系融合收口） |
 | 离线评测语料归档与 V0.5 签批 | OPEN-04 | V0.5 签批通过后启动 Phase 1 建包 | 待签批 |
 
-## Detailed Implementation Plan
+## 10. 分阶段实施计划
 
 V0.5 实施严格分为两个可独立验收的阶段。Phase 1 先交付 Host 核心、随包 Skill 与 CLI 闭环并保持 `docs/teamflow/memory.md` 原文不变（影子试点）；Phase 2 补齐小原 Work 设置页轻量分区（`settings.section`）、`n >= 40` 离线评测（含防误演化回归）与桌面装配，全部达标后再将 `docs/teamflow/memory.md` 的 `## 约定 → 插件交付形态` 单域正式切换为指向 `.heluo/ontology/` 的指针桩。
 
-### Phase 1：MVP 核心插件、随包 Skill、静态打包与影子试点（不改 `memory.md` 原文）
+### 10.1 Phase 1：MVP 核心插件、随包 Skill、静态打包与影子试点（不改 `memory.md` 原文）
 
 **目标**：交付零原生依赖、静态内联 `yaml` 的 `@heluo/forge-plugin-ontology` Host 核心、随包工作流 Skill 与非 LLM `promote.mjs` CLI，在 `.heluo/ontology/` 建立 `plugin-runtime` 单域影子试点卡片（对应 `docs/teamflow/memory.md` 中 `## 约定 → 插件交付形态`）并自动生成只读 `INDEX.md`，跑通全部单元测试与补丁层守卫。
 
@@ -435,7 +446,7 @@ V0.5 实施严格分为两个可独立验收的阶段。Phase 1 先交付 Host �
 4. **回滚与卸载步骤**：
    - 还原 `pnpm-lock.yaml`，删除 `.heluo/ontology/` 与 `packages/forge-plugin-ontology/`，清理本机 `$DSH_HOME/cache/ontology/` 目录，重跑 `pnpm check` 确认工作区无残留。
 
-### Phase 2：设置页轻量 UI、离线评测、桌面扩展装配、三端验收与 `memory.md` 正式切换
+### 10.2 Phase 2：设置页轻量 UI、离线评测、桌面扩展装配、三端验收与 `memory.md` 正式切换
 
 **目标**：在小原 Work 设置页补齐工作区信任开关与收件箱一键 Promote/Discard 轻量分区，验证检索、拒答与防误演化达到 Go/No-Go 门禁，完成桌面出包通道装配与三端离线验收，并在此之后执行 `docs/teamflow/memory.md` 中 `## 约定 → 插件交付形态` 的正式指针桩切换。
 
