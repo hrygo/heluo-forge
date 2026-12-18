@@ -1079,6 +1079,11 @@
       "sha256": "80408206cd207ff0b5a2d03718e1716c5d410839b53d24dd6e58a0cd08eddabf"
     },
     {
+      "path": "components/forge-wps-symbol.svg",
+      "bytes": 309,
+      "sha256": "0ce079edcb205189386857ddd1b7fa5deb6d93e0cbabaeed338db7d3faf776cd"
+    },
+    {
       "path": "components/forge-xiaoyuan-app-icon.png",
       "bytes": 35558,
       "sha256": "b1facd4c4fd24e194dbd3eb46d2f1271427f140aa8fd18e6269c79a7dfc2f357"
