@@ -98,7 +98,7 @@ export function employeePackage(directory, { version = '1.2.3', cli = false, cli
 }
 
 /** A stand-in for the Electron interface that records what the shell does with it. */
-function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, displays, foreground = true, iamFetch, answers: dialogAnswers = [], dialogGate, userDataDir } = {}) {
+function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, displays, foreground = true, iamFetch, answers: dialogAnswers = [], dialogGate, userDataDir, isPackaged = false, shortcutFails = false, loginItemFails = false, exePath = '/apps/electron' } = {}) {
   const log = [];
   const handlers = {};
   const windows = [];
@@ -109,9 +109,15 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   const copies = [];
   const externals = [];
   const opened = [];
+  const popups = [];
+  const loginItems = [];
+  const shortcuts = new Map();
   const ipc = {};
   let answers = [...dialogAnswers];
   let nextPageId = 1;
+  let shortcutRefused = shortcutFails;
+  let loginItemRefused = loginItemFails;
+  let unregisterAllCount = 0;
 
   /** What the shell uses of a page's web contents: what it loads, what it is told, and what it asks for. */
   class Page extends EventEmitter {
@@ -171,6 +177,10 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     }
     setZoomMode(mode) {
       this.zoomMode = mode;
+    }
+    inspectElement(x, y) {
+      this.inspections ??= [];
+      this.inspections.push([x, y]);
     }
     insertCSS(css) {
       this.insertedCss ??= [];
@@ -412,7 +422,12 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     nativeTheme,
     screen,
     app: {
-      getPath: (name) => (name === 'userData' ? (userDataDir ?? '') : ''),
+      isPackaged,
+      getPath: (name) => {
+        if (name === 'userData') return userDataDir ?? '';
+        if (name === 'exe') return exePath;
+        return '';
+      },
       requestSingleInstanceLock: () => lock,
       whenReady: () => {
         log.push('ready');
@@ -422,6 +437,11 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       on: (event, handler) => {
         (handlers[event] ??= []).push(handler);
       },
+      setLoginItemSettings: (settings) => {
+        if (loginItemRefused) throw new Error('setLoginItemSettings failed');
+        loginItems.push(settings);
+      },
+      getLoginItemSettings: () => loginItems.at(-1) ?? { openAtLogin: false },
     },
     BrowserWindow: class Recorded extends Window {
       constructor(options) {
@@ -438,8 +458,28 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     Tray,
     // The shell builds the tray's menu and sets no application menu; a test says so.
     Menu: {
-      buildFromTemplate: (template) => template,
+      buildFromTemplate: (template) => {
+        Object.defineProperty(template, 'popup', {
+          value: (options) => popups.push({ template, options }),
+          enumerable: false,
+          configurable: true,
+        });
+        return template;
+      },
       setApplicationMenu: (menu) => applicationMenus.push(menu),
+    },
+    globalShortcut: {
+      register: (accelerator, callback) => {
+        if (shortcutRefused || shortcuts.has(accelerator)) return false;
+        shortcuts.set(accelerator, callback);
+        return true;
+      },
+      unregister: (accelerator) => shortcuts.delete(accelerator),
+      unregisterAll: () => {
+        unregisterAllCount += 1;
+        shortcuts.clear();
+      },
+      isRegistered: (accelerator) => shortcuts.has(accelerator),
     },
     nativeImage: { createFromPath: (path) => ({ path }) },
     session,
@@ -481,6 +521,13 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     session,
     sessions,
     ipc,
+    popups,
+    loginItems,
+    shortcuts,
+    unregisterAllCount: () => unregisterAllCount,
+    setShortcutFails: (value) => { shortcutRefused = Boolean(value); },
+    setLoginItemFails: (value) => { loginItemRefused = Boolean(value); },
+    triggerShortcut: (accelerator) => shortcuts.get(accelerator)?.(),
     emitThemeUpdated: (dark) => {
       nativeTheme.shouldUseDarkColors = dark;
       for (const listener of nativeThemeListeners) listener();
@@ -603,7 +650,7 @@ export function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, installTimingPath, probeInstallEnvironment, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, windowStatePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer, iamChannel, desktopIam, disableWaitGame, waitGameHandoffCeilingMs } = {}) {
+export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, installTimingPath, probeInstallEnvironment, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, windowStatePath, preferencesPath, argv, isPackaged, allowDevTools, userEnv, homeDir, execPath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer, iamChannel, desktopIam, disableWaitGame, waitGameHandoffCeilingMs } = {}) {
   const fx = fakeElectron({
     ...electron,
     ...(answers === undefined ? {} : { answers }),
@@ -632,6 +679,15 @@ export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', mar
     markerPath: markerPath ?? join(root, 'userData', 'first-run.json'),
     iamWindowSizePath,
     windowStatePath,
+    preferencesPath,
+    ...(argv === undefined ? {} : { argv }),
+    ...(isPackaged === undefined
+      ? (electron.isPackaged === undefined ? {} : { isPackaged: electron.isPackaged })
+      : { isPackaged }),
+    ...(allowDevTools === undefined ? {} : { allowDevTools }),
+    ...(userEnv === undefined ? {} : { userEnv }),
+    ...(homeDir === undefined ? {} : { homeDir }),
+    ...(execPath === undefined ? {} : { execPath }),
     profile,
     ...(profileDir === undefined ? {} : { profileDir }),
     ...(resolveProfileDir === undefined ? {} : { resolveProfileDir }),

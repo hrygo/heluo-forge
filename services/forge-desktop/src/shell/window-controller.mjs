@@ -144,6 +144,8 @@ export function createWindowController({ electron, options, context, log, now, r
   function present({ requested = false } = {}) {
     const { window } = context.ui;
     if ((context.lifecycle.quitting && context.firstRun.firstRunInstall === null) || window === null || window.isDestroyed()) return;
+    if (requested) bridge.clearStartHidden?.();
+    if (context.nativeUx.startHidden && !requested) return;
     if (requested || !context.ui.windowPresented) {
       context.ui.windowPresented = true;
       timing.windowReady();
@@ -266,6 +268,8 @@ export function createWindowController({ electron, options, context, log, now, r
     if (query?.state !== 'waiting-iam') bridge.stopIamWatch?.();
     context.ui.trustedOrigin = null;
     context.ui.onStatusPage = true;
+    if (query?.state !== 'starting') bridge.clearStartHidden?.();
+    bridge.resetWorkspaceZoom?.();
     appDarkTheme = null;
     syncNativeThemeSource('system');
     context.ui.statusStep = query?.state === 'initializing' ? Number(query.step ?? 1) : null;
@@ -292,6 +296,7 @@ export function createWindowController({ electron, options, context, log, now, r
       () => {
         if (context.ui.statusLoad !== load) return;
         log.warn('window.status-load-failed');
+        bridge.clearStartHidden?.();
         present();
       },
     );
@@ -883,6 +888,7 @@ export function createWindowController({ electron, options, context, log, now, r
       }
       return { action: 'deny' };
     });
+    bridge.attachNativeUx?.({ window, workspace, openExternal: guard });
     const isTrustedClipboardPage = (url) => context.ui.onStatusPage
       ? parseShellPageUrl(url, options.statusPage) !== null
       : context.ui.workspaceLoaded && classifyTarget(url, { origin: context.ui.trustedOrigin }) === 'load';

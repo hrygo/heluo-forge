@@ -34,6 +34,7 @@ export function createLifecycleController({ electron, options, context, log, now
     record(failureRecord({ at: now(), code, message: error?.message, service: context.workspace.runtime?.snapshot() }));
     log.error('app.fatal', { code, ...(error?.message === undefined ? {} : { message: error.message }) });
     context.lifecycle.quitting = true;
+    bridge.stopNativeUx?.();
     if (context.menu.tray !== null) bridge.refreshTray();
     // No workspace will start from here: a check under way is ended, unless the
     // first run is still waiting for it, and the boot's stages are told.
@@ -81,6 +82,7 @@ export function createLifecycleController({ electron, options, context, log, now
     log.info('app.quit', { reason, firstRun: finishing !== null, runtime: context.workspace.runtime !== null });
     if (finishing !== null) bridge.showStatus({ state: 'finishing-setup' });
     context.lifecycle.quitting = true;
+    bridge.stopNativeUx?.();
     if (context.menu.tray !== null) bridge.refreshTray();
     // A profile check that no workspace start will read is ended now. The one a
     // first run is still waiting for is not: that run finishes with its answer.
@@ -114,6 +116,7 @@ export function createLifecycleController({ electron, options, context, log, now
    */
   function leaveForUpdate(version) {
     context.lifecycle.quitting = true;
+    bridge.stopNativeUx?.();
     if (context.menu.tray !== null) bridge.refreshTray();
     bridge.stopPeriodicUpdateCheck();
     log.info('app.quit', { reason: 'update', version });

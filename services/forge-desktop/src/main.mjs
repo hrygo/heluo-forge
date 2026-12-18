@@ -280,7 +280,10 @@ async function main() {
     electronVersion: process.versions.electron, platform: process.platform + '-' + process.arch,
     onError: code => SHELL_LOG.warn('telemetry.unavailable', { code }),
   });
-  electron.app.on('will-quit', () => telemetry?.stop());
+  electron.app.on('will-quit', () => {
+    electron.globalShortcut?.unregisterAll?.();
+    telemetry?.stop();
+  });
   iamChannel = createIamChannel({ onEvent: ({ code }) => SHELL_LOG.warn('iam.channel', { code }) });
   await startShell(electron, {
     telemetry,
@@ -292,6 +295,11 @@ async function main() {
     iamWindowSizePath: join(USER_DATA, 'iam-window-size.json'),
     // Where the main window's last geometry is remembered.
     windowStatePath: join(USER_DATA, 'window-state.json'),
+    // Where desktop-native preferences (zoom, login item, global hotkey) are remembered.
+    preferencesPath: join(USER_DATA, 'preferences.json'),
+    isPackaged: electron.app.isPackaged === true,
+    argv: process.argv,
+    allowDevTools: process.env.HELUO_DESKTOP_DEVTOOLS === '1',
     // The first run and every reported failure are written here; the status page names the file.
     diagnosticLog: diagnosticLogPath(USER_DATA),
     // The Windows installer writes its own timings beside the resources it installs; startup copies them into the log.
