@@ -610,7 +610,7 @@ test('a manual command-line repair verifies the package again', async (t) => {
   });
   assert.equal((await fx.shell.outcome).started, true);
   assert.equal(verifications, 1, 'the first run verifies the package once');
-  const action = findTrayItem(fx, ({ label }) => label?.startsWith('修复命令行工具'));
+  const action = findTrayItem(fx, ({ label }) => label?.startsWith('修复命令行'));
   action.click();
   await until(() => verifications === 2, 'the manual repair to verify the package again');
   assert.equal(verifications, 2);

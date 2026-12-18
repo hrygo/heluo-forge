@@ -660,7 +660,7 @@ test('packaged tray uses 3-group layout with 更多 submenu and promotes urgent 
   assert.ok(topLabels.includes('修复命令行（不可用）'), 'urgent CLI repair is promoted to the top group');
   const urgentMore = urgentMenu.find(({ label }) => label === '更多');
   assert.equal(
-    urgentMore.submenu.some(({ label }) => label?.startsWith('修复命令行工具')),
+    urgentMore.submenu.some(({ label }) => label?.startsWith('修复命令行')),
     false,
     'promoted CLI repair is not duplicated inside 更多',
   );
