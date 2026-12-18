@@ -192,12 +192,13 @@ export function createWindowController({ electron, options, context, log, now, r
     }
   }
 
-  function clearPendingHandoff({ abortPage = false } = {}) {
+  function clearPendingHandoff({ abortPage = false, seq = currentStatusSeq } = {}) {
     clearPendingHandoffTimer();
     pendingWorkspaceHandoff = null;
     context.ui.statusGameActive = false;
     if (abortPage && !context.lifecycle.quitting) {
-      void runStatusScript('window.__heluoAbortGame?.()').catch(() => {});
+      const arg = Number.isInteger(seq) && seq > 0 ? String(seq) : '';
+      void runStatusScript(`window.__heluoAbortGame?.(${arg})`).catch(() => {});
     }
   }
 
@@ -239,7 +240,8 @@ export function createWindowController({ electron, options, context, log, now, r
     }, ceilingMs);
     pendingHandoffTimer?.unref?.();
     log.info('window.workspace-handoff-deferred');
-    void runStatusScript('window.__heluoSetWorkspaceReady?.()')
+    const handoffSeq = currentStatusSeq;
+    void runStatusScript(`window.__heluoSetWorkspaceReady?.(${handoffSeq})`)
       .then((handled) => {
         if (handled === false && pendingWorkspaceHandoff === proceed) {
           consumeWorkspaceHandoff();
@@ -256,7 +258,9 @@ export function createWindowController({ electron, options, context, log, now, r
     if (context.lifecycle.quitting) return;
     clearStatusReloadTimer();
     clearPendingRecovery(query?.action !== 'reload-workspace');
-    clearPendingHandoff({ abortPage: context.ui.onStatusPage });
+    const hadWaitGamePage = context.ui.onStatusPage && isWaitGameState(context.ui.statusQuery?.state);
+    const previousSeq = currentStatusSeq;
+    clearPendingHandoff({ abortPage: hadWaitGamePage, seq: previousSeq });
     currentStatusSeq += 1;
     context.ui.workspaceLoaded = false;
     context.update.updateNotice?.hide();
