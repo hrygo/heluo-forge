@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "小原 Work 右键菜单",
+    "description": "在系统文件管理器中右键文件或文件夹，直接在小原 Work 新对话中引用该文件或切到该目录并对话，只写草稿、不自动发送。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

@@ -48,7 +48,7 @@ const GITEE_NOT_IN_CI = '员工包里的研发套件保持配置中性，底座�
 const EXTENSIONS_FROM_REPOSITORY = '哪些扩展随包与各自适用的网络由仓库的构建配置文件 deploy/build.json 给出，随代码评审，不从发布配置文档给出';
 
 /**
- * 企业底座之外随员工包交付的扩展，以及实现它的包。研发套件、小原、技能管理、DOP 工作台与专家都在这里，
+ * 企业底座之外随员工包交付的扩展，以及实现它的包。研发套件、小原、技能管理、DOP 工作台、专家与右键菜单都在这里，
  * 彼此只有一类：桌面扩展。哪些随包、各自适用哪个网络不在这里：它由仓库的构建配置文件 `deploy/build.json`
  * 的 `build` 段给出，列表与区域键用插件的目录名称呼一个插件（`packages/` 下的目录，写完整包名也认）。
  *
@@ -66,6 +66,7 @@ const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'experts', package: '@heluo/forge-plugin-experts', zoneKey: true }),
   Object.freeze({ role: 'devops-workbench', package: '@heluo/forge-plugin-devops-workbench', zoneKey: false }),
   Object.freeze({ role: 'egm', package: '@heluo/forge-plugin-egm', zoneKey: false }),
+  Object.freeze({ role: 'desktop-actions', package: '@heluo/forge-plugin-desktop-actions', zoneKey: false }),
 ]);
 const ZONED_EXTENSIONS = DESKTOP_EXTENSIONS.filter(({ zoneKey }) => zoneKey);
 

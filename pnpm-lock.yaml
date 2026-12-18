@@ -68,6 +68,15 @@ importers:
         specifier: workspace:*
         version: link:../forge-core-policy
 
+  packages/forge-plugin-desktop-actions:
+    dependencies:
+      '@heluo/forge-enterprise-bundle':
+        specifier: workspace:*
+        version: link:../forge-enterprise-bundle
+      react:
+        specifier: '>=18'
+        version: 19.3.1
+
   packages/forge-plugin-devops:
     dependencies:
       '@heluo/forge-enterprise-bundle':

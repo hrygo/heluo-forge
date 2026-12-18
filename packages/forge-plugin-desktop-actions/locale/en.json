@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "XiaoYuan Work Context Menu",
+    "description": "Right-click a file or folder in your system file manager to open a new XiaoYuan Work conversation that references it, writing only to the draft and never sending.",
+    "detail": "docs/DETAIL.md"
+  }
+}

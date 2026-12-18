@@ -138,7 +138,7 @@ export function copyExtensionSources(root) {
   mkdirSync(join(root, 'packages', 'forge-enterprise-bundle'), { recursive: true });
   cpSync(join(TOOL_ROOT, 'packages', 'forge-enterprise-bundle', 'package.json'),
     join(root, 'packages', 'forge-enterprise-bundle', 'package.json'));
-  for (const slug of ['forge-plugin-skills-manager', 'forge-plugin-experts', 'forge-plugin-xiaoyuan', 'forge-plugin-devops-workbench', 'forge-plugin-egm']) {
+  for (const slug of ['forge-plugin-skills-manager', 'forge-plugin-experts', 'forge-plugin-xiaoyuan', 'forge-plugin-devops-workbench', 'forge-plugin-egm', 'forge-plugin-desktop-actions']) {
     const source = join(TOOL_ROOT, 'packages', slug);
     const destination = join(root, 'packages', slug);
     const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));

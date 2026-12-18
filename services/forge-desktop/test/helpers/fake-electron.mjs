@@ -98,7 +98,7 @@ export function employeePackage(directory, { version = '1.2.3', cli = false, cli
 }
 
 /** A stand-in for the Electron interface that records what the shell does with it. */
-function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, displays, foreground = true, iamFetch, answers: dialogAnswers = [], dialogGate, userDataDir, isPackaged = false, shortcutFails = false, loginItemFails = false, exePath = '/apps/electron' } = {}) {
+function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, displays, foreground = true, iamFetch, answers: dialogAnswers = [], dialogGate, userDataDir, isPackaged = false, shortcutFails = false, loginItemFails = false, exePath = '/apps/electron', executeJavaScript: executeJavaScriptImpl } = {}) {
   const log = [];
   const handlers = {};
   const windows = [];
@@ -121,13 +121,14 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
 
   /** What the shell uses of a page's web contents: what it loads, what it is told, and what it asks for. */
   class Page extends EventEmitter {
-    constructor({ failLoads = false, failFiles = false, bridgeType = 'object' } = {}) {
+    constructor({ failLoads = false, failFiles = false, bridgeType = 'object', executeJavaScript: executeJavaScriptHook } = {}) {
       super();
       // Every web contents has an id, as in Electron: a session finds a window's guard by it.
       this.id = nextPageId++;
       this.failLoads = failLoads;
       this.failFiles = failFiles;
       this.bridgeType = bridgeType;
+      this.executeJavaScriptHook = executeJavaScriptHook;
       this.own = {};
       this.sent = [];
       this.loads = [];
@@ -137,9 +138,8 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     executeJavaScript(expression) {
       this.probes ??= [];
       this.probes.push(expression);
-      if (typeof this.onExecuteJavaScript === 'function') {
-        return this.onExecuteJavaScript(expression);
-      }
+      if (typeof this.onExecuteJavaScript === 'function') return this.onExecuteJavaScript(expression);
+      if (typeof this.executeJavaScriptHook === 'function') return Promise.resolve().then(() => this.executeJavaScriptHook(expression, this));
       return Promise.resolve(undefined);
     }
     on(event, handler) {
@@ -219,7 +219,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       this.own = {};
       this.size = [options.width, options.height];
       // The window's own page: nothing is ever loaded in it, and the tests say so.
-      this.webContents = new Page();
+      this.webContents = new Page({ executeJavaScript: executeJavaScriptImpl });
       this.contentView = { children: [], addChildView: (view) => this.contentView.children.push(view) };
     }
     on(event, handler) {
@@ -332,7 +332,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   class View {
     constructor(options) {
       this.options = options;
-      this.webContents = new Page({ failLoads: loadFails });
+      this.webContents = new Page({ failLoads: loadFails, executeJavaScript: executeJavaScriptImpl });
       this.webContents.session = options.webPreferences.session ?? session.defaultSession;
       views.push(this);
     }
@@ -650,9 +650,10 @@ export function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, installTimingPath, probeInstallEnvironment, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, windowStatePath, preferencesPath, argv, isPackaged, allowDevTools, userEnv, homeDir, execPath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer, iamChannel, desktopIam, disableWaitGame, waitGameHandoffCeilingMs } = {}) {
+export function world(t, { electron = {}, installer, executeJavaScript, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, installTimingPath, probeInstallEnvironment, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, windowStatePath, preferencesPath, argv, isPackaged, allowDevTools, userEnv, homeDir, execPath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer, iamChannel, desktopIam, disableWaitGame, waitGameHandoffCeilingMs, contextActionRetryDelayMs, contextActionMaxAttempts, contextActionCoalesceMs } = {}) {
   const fx = fakeElectron({
     ...electron,
+    ...(executeJavaScript === undefined ? {} : { executeJavaScript }),
     ...(answers === undefined ? {} : { answers }),
     ...(dialogGate === undefined ? {} : { dialogGate }),
   });
@@ -675,6 +676,9 @@ export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', mar
   const exec = customExec ?? (() => {});
   const shell = startShell(fx.electron, {
     platform: electron.platform ?? 'linux',
+    ...(contextActionRetryDelayMs === undefined ? {} : { contextActionRetryDelayMs }),
+    ...(contextActionMaxAttempts === undefined ? {} : { contextActionMaxAttempts }),
+    ...(contextActionCoalesceMs === undefined ? {} : { contextActionCoalesceMs }),
     assetsCandidates: candidates ?? [pkg.directory],
     markerPath: markerPath ?? join(root, 'userData', 'first-run.json'),
     iamWindowSizePath,
