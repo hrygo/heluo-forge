@@ -30,6 +30,7 @@ function renderStatus(params, overrides = {}) {
       setAttribute(name, value) { this.attributes.set(name, value); },
       removeAttribute(name) { this.attributes.delete(name); },
       addEventListener(type, listener) { listeners.set(type, listener); },
+      dispatch(type, event = {}) { listeners.get(type)?.(event); },
       click() { listeners.get('click')?.({}); },
       append(...children) { this.children.push(...children); },
       replaceChildren() { this.children = []; },
@@ -169,7 +170,7 @@ test('waiting-iam and NETWORK_ZONE_UNDETERMINED present plain-language recovery 
   assert.match(net.elements.get('detail').textContent, /办公 Wi-Fi 请选「我在办公网」.*研发测试环境请选「我在开发测试网」/u);
 });
 
-test('initializing wait game opts in after 8s, emits active/idle signals, hands off on workspace ready, and aborts silently', () => {
+test('initializing wait game is immediately ready on open, activates on interaction, hands off on workspace ready, and aborts silently', () => {
   const timers = [];
   const cleared = new Set();
   const fakeSetTimeout = (fn, ms) => {
@@ -181,25 +182,17 @@ test('initializing wait game opts in after 8s, emits active/idle signals, hands 
     if (handle && typeof handle === 'object') cleared.add(handle.id);
     else cleared.add(handle);
   };
-  const fireTimer = (ms) => {
-    const entry = timers.find((t) => t.ms === ms && !cleared.has(t.id));
-    assert.ok(entry, `expected active timer for ${ms}ms`);
-    cleared.add(entry.id);
-    entry.fn();
-  };
 
   const page = renderStatus({ state: 'initializing', step: '1' }, { setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout });
+  assert.equal(page.elements.get('game-stage').hidden, false, 'game stage is visible immediately on open');
   assert.equal(page.elements.get('game-invite').hidden, true);
-  assert.equal(page.elements.get('game-stage').hidden, true);
   assert.equal(page.elements.get('ready-banner').hidden, true);
-
-  fireTimer(8_000);
-  assert.equal(page.elements.get('game-invite').hidden, false);
-
-  page.elements.get('open-game-btn').click();
-  assert.equal(page.elements.get('game-invite').hidden, true);
-  assert.equal(page.elements.get('game-stage').hidden, false);
   assert.equal(page.elements.get('status-card').classes.has('is-playing'), true);
+  assert.equal(timers.some((t) => t.ms === 8_000), false, 'no 8s delay timer is scheduled');
+  assert.deepEqual(page.signals, [], 'standby stage does not defer workspace handoff before user plays');
+
+  // First canvas tap activates the game immediately.
+  page.elements.get('game-canvas').dispatch('pointerdown');
   assert.deepEqual(page.signals, ['#heluo-game-active']);
 
   page.elements.get('close-game-btn').click();
@@ -219,9 +212,15 @@ test('initializing wait game opts in after 8s, emits active/idle signals, hands 
   assert.equal(page.elements.get('game-stage').hidden, true);
   assert.equal(page.signals.at(-1), '#heluo-enter-workspace');
 
+  // Untouched standby stage hands off immediately when workspace becomes ready.
+  const untouched = renderStatus({ state: 'initializing', step: '1' }, { setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout });
+  untouched.window.__heluoSetWorkspaceReady();
+  assert.equal(untouched.elements.get('game-stage').hidden, true);
+  assert.deepEqual(untouched.signals, ['#heluo-enter-workspace']);
+
   // Abort clears UI silently without emitting #heluo-game-idle.
   const abortPage = renderStatus({ state: 'initializing', step: '1' }, { setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout });
-  abortPage.elements.get('open-game-btn').click();
+  abortPage.elements.get('game-canvas').dispatch('pointerdown');
   const beforeAbort = abortPage.signals.length;
   abortPage.window.__heluoAbortGame();
   assert.equal(abortPage.elements.get('game-stage').hidden, true);
@@ -238,7 +237,9 @@ test('wait game respects game=0 kill-switch, prefers-reduced-motion, and stays h
   };
 
   const disabled = renderStatus({ state: 'initializing', step: '1', game: '0' }, { setTimeout: fakeSetTimeout, clearTimeout() {} });
-  assert.equal(timers.some((t) => t.ms === 8_000), false, 'game=0 schedules no invite timer');
+  assert.equal(disabled.elements.get('game-stage').hidden, true, 'game=0 keeps stage hidden');
+  assert.equal(disabled.elements.get('game-invite').hidden, true, 'game=0 keeps invite hidden');
+  disabled.elements.get('game-canvas').dispatch('pointerdown');
   disabled.elements.get('open-game-btn').click();
   assert.equal(disabled.elements.get('game-stage').hidden, true);
   assert.deepEqual(disabled.signals, []);
@@ -248,12 +249,25 @@ test('wait game respects game=0 kill-switch, prefers-reduced-motion, and stays h
     { state: 'initializing', step: '1' },
     { setTimeout: fakeSetTimeout, clearTimeout() {}, window: { matchMedia: () => ({ matches: true }) } },
   );
-  assert.equal(timers.some((t) => t.ms === 8_000), false, 'prefers-reduced-motion schedules no invite timer');
+  assert.equal(reduced.elements.get('game-stage').hidden, true, 'prefers-reduced-motion keeps stage hidden');
+  assert.equal(reduced.elements.get('game-invite').hidden, true, 'prefers-reduced-motion keeps invite hidden');
+  reduced.elements.get('game-canvas').dispatch('pointerdown');
   reduced.elements.get('open-game-btn').click();
   assert.equal(reduced.elements.get('game-stage').hidden, true);
   assert.deepEqual(reduced.signals, []);
 
-  for (const state of ['starting', 'finishing-setup', 'failed', 'waiting-iam']) {
+  // Reinstall / normal startup (state=starting) also renders the standby game immediately.
+  const starting = renderStatus({ state: 'starting' }, { setTimeout: fakeSetTimeout, clearTimeout() {} });
+  assert.equal(starting.elements.get('game-stage').hidden, false, 'starting shows standby stage immediately');
+  assert.equal(starting.elements.get('game-invite').hidden, true);
+  assert.deepEqual(starting.signals, [], 'starting standby does not defer workspace handoff');
+  starting.elements.get('game-canvas').dispatch('pointerdown');
+  assert.deepEqual(starting.signals, ['#heluo-game-active']);
+  starting.window.__heluoSetWorkspaceReady();
+  assert.equal(starting.elements.get('detail').hidden, false);
+  assert.equal(starting.elements.get('ready-banner').hidden, false);
+
+  for (const state of ['finishing-setup', 'failed', 'waiting-iam']) {
     const other = renderStatus({ state });
     assert.equal(other.elements.get('game-invite').hidden, true, `${state} keeps invite hidden`);
     assert.equal(other.elements.get('game-stage').hidden, true, `${state} keeps stage hidden`);
@@ -261,4 +275,65 @@ test('wait game respects game=0 kill-switch, prefers-reduced-motion, and stays h
     other.window.__heluoAbortGame();
     assert.deepEqual(other.signals, []);
   }
+});
+
+test('wait game preserves Space on focused buttons, scales Retina canvas backing store, and redraws standby on theme change', () => {
+  const windowListeners = new Map();
+  let themeChangeListener = null;
+  let drawCalls = 0;
+  let lastTransform = null;
+  const fakeCtx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 1,
+    setTransform(...args) { lastTransform = args; },
+    fillRect() { drawCalls += 1; },
+    beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {},
+  };
+
+  const page = renderStatus(
+    { state: 'initializing', step: '1' },
+    {
+      window: {
+        devicePixelRatio: 2,
+        addEventListener(type, fn) { windowListeners.set(type, fn); },
+        matchMedia(q) {
+          if (q === '(prefers-color-scheme: dark)') {
+            return {
+              matches: false,
+              addEventListener(type, fn) { if (type === 'change') themeChangeListener = fn; },
+            };
+          }
+          return { matches: false };
+        },
+      },
+    },
+  );
+
+  // Wire canvas getContext and trigger theme change to verify HiDPI backing store + standby redraw.
+  const canvas = page.elements.get('game-canvas');
+  canvas.getContext = () => fakeCtx;
+  assert.ok(typeof themeChangeListener === 'function', 'subscribes to prefers-color-scheme changes');
+  themeChangeListener();
+  assert.equal(canvas.width, 960, 'scales canvas width by 2x DPR');
+  assert.equal(canvas.height, 280, 'scales canvas height by 2x DPR');
+  assert.deepEqual(lastTransform, [2, 0, 0, 2, 0, 0], 'applies DPR transform for logical 480x140 coords');
+  assert.ok(drawCalls > 0, 'redraws standby frame on theme change');
+
+  // Space on a focused button is NOT hijacked by the game.
+  let prevented = false;
+  windowListeners.get('keydown')({
+    code: 'Space',
+    target: { tagName: 'BUTTON' },
+    preventDefault() { prevented = true; },
+  });
+  assert.equal(prevented, false, 'does not preventDefault Space on a focused button');
+  assert.deepEqual(page.signals, [], 'does not activate game when pressing Space on a button');
+
+  // Space outside interactive controls activates the game immediately.
+  windowListeners.get('keydown')({
+    code: 'Space',
+    target: { tagName: 'BODY' },
+    preventDefault() { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.deepEqual(page.signals, ['#heluo-game-active']);
 });

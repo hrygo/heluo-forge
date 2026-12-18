@@ -33,6 +33,8 @@ const originOf = (target) => {
 
 /** How long a burst of move/resize events waits before the geometry is written. */
 const WINDOW_STATE_DEBOUNCE_MS = 300;
+/** Main-process ceiling for deferred workspace handoff if the status renderer stops responding. */
+const WORKSPACE_HANDOFF_CEILING_MS = 35_000;
 
 export function createWindowController({ electron, options, context, log, now, record, iamLogin, probeIam, timing, bridge }) {
   const { platform } = options;
@@ -161,9 +163,21 @@ export function createWindowController({ electron, options, context, log, now, r
   // Held only while the user is actively playing the optional first-run mini-game
   // on a visible status page; never exposed on context or sent to the page.
   let pendingWorkspaceHandoff = null;
+  let pendingHandoffTimer = null;
+  const handoffSetTimer = options.setTimer ?? setTimeout;
+  const handoffClearTimer = options.clearTimer ?? clearTimeout;
+  const isWaitGameState = (state) => state === 'initializing' || state === 'starting';
   const isWaitGameDisabled = () => options.disableWaitGame === true || process.env.HELUO_DESKTOP_DISABLE_WAIT_GAME === '1';
 
+  function clearPendingHandoffTimer() {
+    if (pendingHandoffTimer !== null) {
+      handoffClearTimer(pendingHandoffTimer);
+      pendingHandoffTimer = null;
+    }
+  }
+
   function clearPendingHandoff({ abortPage = false } = {}) {
+    clearPendingHandoffTimer();
     pendingWorkspaceHandoff = null;
     context.ui.statusGameActive = false;
     if (abortPage && !context.lifecycle.quitting) {
@@ -176,6 +190,7 @@ export function createWindowController({ electron, options, context, log, now, r
   function consumeWorkspaceHandoff() {
     const proceed = pendingWorkspaceHandoff;
     if (proceed === null) return false;
+    clearPendingHandoffTimer();
     pendingWorkspaceHandoff = null;
     context.ui.statusGameActive = false;
     proceed();
@@ -196,11 +211,20 @@ export function createWindowController({ electron, options, context, log, now, r
     ) {
       return false;
     }
+    clearPendingHandoffTimer();
     pendingWorkspaceHandoff = proceed;
+    const ceilingMs = options.waitGameHandoffCeilingMs ?? WORKSPACE_HANDOFF_CEILING_MS;
+    pendingHandoffTimer = handoffSetTimer(() => {
+      pendingHandoffTimer = null;
+      consumeWorkspaceHandoff();
+    }, ceilingMs);
+    pendingHandoffTimer?.unref?.();
     log.info('window.workspace-handoff-deferred');
-    void Promise.resolve(
-      context.ui.content?.webContents.executeJavaScript?.('window.__heluoSetWorkspaceReady?.()'),
-    ).catch(() => {});
+    void Promise.resolve()
+      .then(() => context.ui.content?.webContents.executeJavaScript?.('window.__heluoSetWorkspaceReady?.()'))
+      .catch(() => {
+        if (pendingWorkspaceHandoff === proceed) consumeWorkspaceHandoff();
+      });
     return true;
   }
 
@@ -227,7 +251,7 @@ export function createWindowController({ electron, options, context, log, now, r
     applyWindowTheme();
     const nextQuery = {
       platform, ...query,
-      ...(query?.state === 'initializing' && isWaitGameDisabled() ? { game: '0' } : {}),
+      ...(isWaitGameState(query?.state) && isWaitGameDisabled() ? { game: '0' } : {}),
       ...(context.menu.tray === null && ['failed', 'waiting-iam'].includes(query.state) ? { tray: '0' } : {}),
       ...(diagnosisTarget !== null ? { diagnose: '1' } : {}),
     };
@@ -455,7 +479,7 @@ export function createWindowController({ electron, options, context, log, now, r
           void runDiagnosis(context.ui.diagnosisTarget);
         }
       } else if (parsed.hash === '#heluo-game-active') {
-        if (context.ui.statusQuery?.state === 'initializing' && !isWaitGameDisabled()) {
+        if (isWaitGameState(context.ui.statusQuery?.state) && !isWaitGameDisabled()) {
           context.ui.statusGameActive = true;
         }
       } else if (parsed.hash === '#heluo-game-idle') {
@@ -600,6 +624,7 @@ export function createWindowController({ electron, options, context, log, now, r
       const exitCode = Number.isInteger(details?.exitCode) ? details.exitCode : undefined;
       const decision = statusHealth.onGone(details);
       if (decision.action === 'ignore') return;
+      if (consumeWorkspaceHandoff()) return;
       if (decision.action === 'reload') {
         log.warn('renderer.status-reload', {
           code: decision.code, reason, exitCode: exitCode ?? null, attempt: decision.attempt, delayMs: decision.delayMs,

@@ -314,7 +314,7 @@
       <button id="enter-workspace-btn" class="btn btn-primary" type="button">立即进入工作台</button>
     </div>
     <div class="game-invite" id="game-invite" hidden>
-      <button id="open-game-btn" class="btn btn-secondary" type="button">等待有点久？玩一局「小原星跃」</button>
+      <button id="open-game-btn" class="btn btn-secondary" type="button">玩一局「小原星跃」</button>
     </div>
     <div class="game-stage" id="game-stage" hidden>
       <div class="game-frame">
@@ -459,6 +459,9 @@
     shimmer.hidden = false;
     setupHint.textContent = '首次准备仅需一次，完成后会自动打开工作台，后续启动将更快。';
     setupHint.hidden = false;
+  }
+
+  if (state === 'initializing' || state === 'starting') {
 
     const statusCard = document.getElementById('status-card');
     const readyBanner = document.getElementById('ready-banner');
@@ -480,6 +483,7 @@
     const caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null;
     const unrefTimer = (id) => { id?.unref?.(); return id; };
 
+    let stageVisible = false;
     let gameOpen = false;
     let workspaceReady = false;
     let aborted = false;
@@ -490,18 +494,12 @@
     let idleTimer = null;
     let roundEndTimer = null;
 
-    const slowTimer = unrefTimer(setTimeout(() => {
-      if (!workspaceReady && !aborted) {
-        setupHint.textContent = '首次装配组件较多，仍在正常进行中，请勿关闭窗口…';
-      }
-    }, 20_000));
-
-    const inviteTimer = gameAllowed
+    const slowTimer = state === 'initializing'
       ? unrefTimer(setTimeout(() => {
-        if (!aborted && !workspaceReady && !gameOpen && !degraded) {
-          gameInvite.hidden = false;
+        if (!workspaceReady && !aborted) {
+          setupHint.textContent = '首次装配组件较多，仍在正常进行中，请勿关闭窗口…';
         }
-      }, 8_000))
+      }, 20_000))
       : null;
 
     function clearHandoffTimers() {
@@ -526,6 +524,7 @@
       if (aborted) return;
       clearHandoffTimers();
       stopLoop();
+      stageVisible = false;
       gameOpen = false;
       gameStage.hidden = true;
       gameInvite.hidden = true;
@@ -701,8 +700,22 @@
       ctx.fillRect(68, playerY + 5, 4, 4);
     }
 
-    function startLoop() {
+    function prepareCanvasContext() {
       const ctx = typeof gameCanvas.getContext === 'function' ? gameCanvas.getContext('2d') : null;
+      if (!ctx) return null;
+      const dpr = Math.min(Math.max(Number(window.devicePixelRatio) || 1, 1), 2);
+      const targetW = Math.round(W * dpr);
+      const targetH = Math.round(H * dpr);
+      if (gameCanvas.width !== targetW) gameCanvas.width = targetW;
+      if (gameCanvas.height !== targetH) gameCanvas.height = targetH;
+      if (typeof ctx.setTransform === 'function') {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      return ctx;
+    }
+
+    function startLoop() {
+      const ctx = prepareCanvasContext();
       if (!ctx || !raf) return;
       lastFrameAt = 0;
       const tick = (now) => {
@@ -732,9 +745,35 @@
       rafId = raf(tick);
     }
 
+    function showStandbyStage() {
+      if (!gameAllowed || aborted || degraded || workspaceReady) return;
+      stageVisible = true;
+      gameInvite.hidden = true;
+      gameStage.hidden = false;
+      statusCard.classList.toggle('is-playing', true);
+      hudScore.textContent = '得分 0';
+      showToast('按空格或点击开始「小原星跃」');
+      const ctx = prepareCanvasContext();
+      if (ctx) drawGame(ctx);
+    }
+
+    function openGame() {
+      if (!gameAllowed || aborted || degraded || gameOpen) return;
+      stageVisible = true;
+      gameOpen = true;
+      gameInvite.hidden = true;
+      gameStage.hidden = false;
+      statusCard.classList.toggle('is-playing', true);
+      resetRound();
+      triggerShellSignal('#heluo-game-active');
+      startLoop();
+    }
+
     function handleJump() {
-      if (!gameOpen || aborted) return;
-      if (roundEnded) {
+      if (!stageVisible || aborted || degraded) return;
+      if (!gameOpen) {
+        openGame();
+      } else if (roundEnded) {
         resetRound();
         return;
       }
@@ -745,19 +784,10 @@
       bumpIdleTimer();
     }
 
-    function openGame() {
-      if (!gameAllowed || aborted || degraded || gameOpen) return;
-      gameOpen = true;
-      gameInvite.hidden = true;
-      gameStage.hidden = false;
-      statusCard.classList.toggle('is-playing', true);
-      resetRound();
-      triggerShellSignal('#heluo-game-active');
-      startLoop();
-    }
-
     function closeGame(reason) {
-      if (!gameOpen) return;
+      if (!stageVisible && !gameOpen) return;
+      const wasActive = gameOpen;
+      stageVisible = false;
       gameOpen = false;
       stopLoop();
       clearHandoffTimers();
@@ -769,7 +799,7 @@
       } else if (reason !== 'abort' && !workspaceReady && gameAllowed && !degraded) {
         gameInvite.hidden = false;
       }
-      if (reason !== 'abort') {
+      if (reason !== 'abort' && wasActive) {
         triggerShellSignal('#heluo-game-idle');
       }
     }
@@ -779,10 +809,15 @@
     enterWorkspaceBtn.addEventListener('click', enterWorkspaceNow);
     hudReady.addEventListener('click', enterWorkspaceNow);
     gameCanvas.addEventListener('pointerdown', handleJump);
+    const isInteractiveElement = (el) => Boolean(el && /^(?:BUTTON|SUMMARY|A|INPUT|TEXTAREA|SELECT)$/u.test(el.tagName ?? ''));
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('keydown', (event) => {
-        if (!gameOpen || aborted) return;
-        if (event.code === 'Space' || event.code === 'ArrowUp') {
+        if (!stageVisible || aborted) return;
+        if (event.code === 'Space') {
+          if (isInteractiveElement(event.target) || isInteractiveElement(document.activeElement)) return;
+          event.preventDefault?.();
+          handleJump();
+        } else if (event.code === 'ArrowUp') {
           event.preventDefault?.();
           handleJump();
         } else if (event.code === 'Escape') {
@@ -790,15 +825,23 @@
         }
       });
     }
+    const themeMedia = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null;
+    themeMedia?.addEventListener?.('change', () => {
+      if (!stageVisible || gameOpen || aborted) return;
+      const ctx = prepareCanvasContext();
+      if (ctx) drawGame(ctx);
+    });
 
     window.__heluoSetWorkspaceReady = () => {
       if (aborted || workspaceReady) return;
       workspaceReady = true;
-      clearTimeout(slowTimer);
-      if (inviteTimer !== null) clearTimeout(inviteTimer);
+      if (slowTimer !== null) clearTimeout(slowTimer);
       applyStep(4);
       title.textContent = '小原 Work 已就绪';
       detail.textContent = '工作台已准备完成，随时可以进入。';
+      detail.hidden = false;
       shimmer.hidden = true;
       setupHint.hidden = true;
       gameInvite.hidden = true;
@@ -819,10 +862,10 @@
 
     window.__heluoAbortGame = () => {
       aborted = true;
-      clearTimeout(slowTimer);
-      if (inviteTimer !== null) clearTimeout(inviteTimer);
+      if (slowTimer !== null) clearTimeout(slowTimer);
       clearHandoffTimers();
       stopLoop();
+      stageVisible = false;
       gameOpen = false;
       gameInvite.hidden = true;
       gameStage.hidden = true;
@@ -830,6 +873,8 @@
       hudReady.hidden = true;
       statusCard.classList.toggle('is-playing', false);
     };
+
+    showStandbyStage();
   }
 
   if (state === 'finishing-setup') {
