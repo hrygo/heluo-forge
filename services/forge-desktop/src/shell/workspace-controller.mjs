@@ -255,6 +255,7 @@ export function createWorkspaceController({ electron, options, context, log, now
       || context.firstRun.retrying
       || context.firstRun.firstRunInstall !== null
       || context.workspace.powerProbeInFlight
+      || context.workspace.reloading
     ) {
       return;
     }
@@ -636,6 +637,7 @@ export function createWorkspaceController({ electron, options, context, log, now
     }
     context.workspace.reloading = true;
     try {
+      bridge.workspaceLeft();
       const stopped = await stopRuntimeBounded();
       if (context.lifecycle.quitting) return false;
       if (!stopped) {
@@ -645,7 +647,6 @@ export function createWorkspaceController({ electron, options, context, log, now
       }
       context.workspace.runtime = null;
       context.workspace.runtimeStopAttempted = null;
-      bridge.workspaceLeft();
       bridge.refreshTray();
       log.info('workspace.host-restart');
       await bridge.retryWorkspaceStart();

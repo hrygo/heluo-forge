@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -504,4 +504,74 @@ test('teamflow status keeps restart-required until a new process started the bun
   assert.equal(hotResult.restartRequired, false);
   assert.equal(readStored(hotDir).restartRequired, false);
   assert.equal((await hot.status()).restartRequired, false, 'HMR-applied install remains active without a restart');
+});
+
+test('teamflow install preserves registry-unavailable on network error after incompatibility and fails fast on out-of-range', async (t) => {
+  const netDir = tempProfile(t);
+  let inspectCount = 0;
+  const netHost = fakeHost();
+  const netService = createTeamflowService({
+    resolvePluginManager: () => netHost,
+    resolveProfileDir: () => netDir,
+    now: fixedClock(),
+    inspect: async () => {
+      inspectCount += 1;
+      if (inspectCount === 1) return { status: 'accepted', bundle: true, name: TEAMFLOW_PACKAGE, version: '0.3.7' };
+      return { status: 'refused', problem: 'network', reason: 'ECONNRESET' };
+    },
+    installBundle: async () => ({ application: 'failed', error: { code: 'incompatible-version', message: 'requires newer dsh' } }),
+  });
+  const netResult = await netService.install();
+  assert.equal(netResult.status, 'failed');
+  assert.equal(netResult.error.code, 'registry-unavailable', '降级过程中断网不得被误报为 no-compatible-version');
+
+  const outDir = tempProfile(t);
+  let outInspects = 0;
+  const outHost = fakeHost();
+  const outService = createTeamflowService({
+    resolvePluginManager: () => outHost,
+    resolveProfileDir: () => outDir,
+    now: fixedClock(),
+    inspect: async () => {
+      outInspects += 1;
+      return { status: 'accepted', bundle: true, name: TEAMFLOW_PACKAGE, version: '0.4.0' };
+    },
+  });
+  const outResult = await outService.install();
+  assert.equal(outResult.status, 'failed');
+  assert.equal(outResult.error.code, 'invalid-package');
+  assert.equal(outInspects, 1, '源返回范围外版本时应直接快速失败，不得拼出更宽松的上界重试');
+});
+
+test('teamflow maybeAutoInstall runs once asynchronously only when pending state is recorded', async (t) => {
+  const idleDir = tempProfile(t);
+  const idleHost = fakeHost();
+  const idleService = createTeamflowService({
+    resolvePluginManager: () => idleHost,
+    resolveProfileDir: () => idleDir,
+    now: fixedClock(),
+  });
+  assert.deepEqual(await idleService.maybeAutoInstall(), { triggered: false, reason: 'not-pending' });
+  assert.equal(idleHost.calls.inspect.length, 0, '无 pending 状态时启动阶段零网络开销');
+
+  const pendingDir = tempProfile(t);
+  writeFileSync(
+    join(pendingDir, TEAMFLOW_INSTALL_STATE_FILE),
+    `${JSON.stringify({ schema: 1, package: TEAMFLOW_PACKAGE, range: '^0.3.5', source: 'npm', status: 'pending', error: null, retryable: true }, null, 2)}\n`,
+  );
+  const pendingHost = fakeHost({ application: 'applied' });
+  const mounted = registerTeamflowRoute({
+    get: (key) => {
+      if (key === 'pluginManager') return pendingHost;
+      if (key === 'profileContext') return { dir: pendingDir, startedBundles: [] };
+      return undefined;
+    },
+  });
+  // 等待下一事件循环触发后台异步自动安装并完成
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(pendingHost.calls.inspect.length, 1);
+  assert.equal(pendingHost.calls.install.length, 1);
+  assert.equal(readStored(pendingDir).status, 'installed');
+  assert.deepEqual(await mounted.service.maybeAutoInstall(), { triggered: false, reason: 'not-pending' });
+  mounted.dispose();
 });

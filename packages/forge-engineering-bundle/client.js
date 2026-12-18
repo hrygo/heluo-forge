@@ -222,16 +222,65 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 页面级共享状态：让全局横幅（Banner）与设置页卡片（TeamflowCard）使用同一份状态，
+     * 避免两边各自发请求或一侧点击安装后另一侧滞后；单测传入自定义 request 时仍隔离。
+     */
+    const sharedTeamflow = {
+      state: { status: 'loading' },
+      pending: false,
+      restartRequired: false,
+      restartFailed: false,
+      listeners: new Set(),
+    };
+
+    function updateSharedTeamflow(patch) {
+      Object.assign(sharedTeamflow, patch);
+      for (const listener of sharedTeamflow.listeners) listener();
+    }
+
+    /**
      * 控制器 hook：GET 读取状态，POST 安装/重试；安装中锁定按钮并继续轮询宿主状态。
-     * 安装成功且宿主无需重启时以服务端返回的状态刷新页面；需要重启时保留标记并展示按钮。
+     * 安装成功时直接采纳 POST 返回的已验证状态与 restartRequired，避免紧接 GET 冲掉重启提示。
      */
     function useTeamflowController(options = {}) {
-      const [state, setState] = React.useState({ status: 'loading' });
-      const [pending, setPending] = React.useState(false);
-      const [restartRequired, setRestartRequired] = React.useState(false);
-      const [restartFailed, setRestartFailed] = React.useState(false);
+      const customRequest = typeof options.request === 'function';
+      const request = customRequest ? options.request : teamflowRequest;
+      const [local, setLocal] = React.useState(() => (customRequest ? {
+        state: { status: 'loading' },
+        pending: false,
+        restartRequired: false,
+        restartFailed: false,
+      } : {
+        state: sharedTeamflow.state,
+        pending: sharedTeamflow.pending,
+        restartRequired: sharedTeamflow.restartRequired,
+        restartFailed: sharedTeamflow.restartFailed,
+      }));
       const [refreshToken, setRefreshToken] = React.useState(0);
-      const request = typeof options.request === 'function' ? options.request : teamflowRequest;
+
+      const applyPatch = (patch) => {
+        if (customRequest) {
+          setLocal((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
+        } else {
+          const resolved = typeof patch === 'function' ? patch(sharedTeamflow) : patch;
+          updateSharedTeamflow(resolved);
+        }
+      };
+
+      React.useEffect(() => {
+        if (customRequest) return undefined;
+        const sync = () => {
+          setLocal({
+            state: sharedTeamflow.state,
+            pending: sharedTeamflow.pending,
+            restartRequired: sharedTeamflow.restartRequired,
+            restartFailed: sharedTeamflow.restartFailed,
+          });
+        };
+        sharedTeamflow.listeners.add(sync);
+        sync();
+        return () => { sharedTeamflow.listeners.delete(sync); };
+      }, [customRequest]);
 
       React.useEffect(() => {
         let cancelled = false;
@@ -240,30 +289,37 @@ window.__ModuleLoader__.load({
           const stateResult = normalizeTeamflowState(result) ?? {
             status: 'unknown', error: { code: 'status-unavailable', retryable: true },
           };
-          setState(stateResult);
-          setRestartRequired(stateResult.status === 'installed' && stateResult.restartRequired === true);
-          if (stateResult.status === 'installed') setRestartFailed(false);
+          applyPatch((prev) => ({
+            state: stateResult,
+            restartRequired: stateResult.status === 'installed'
+              ? (stateResult.restartRequired === true || (prev.restartRequired === true && stateResult.restartRequired !== false))
+              : false,
+            ...(stateResult.status === 'installed' ? { restartFailed: false } : {}),
+          }));
         }, () => {
           if (cancelled) return;
-          setState({ status: 'unknown', error: { code: 'status-unavailable', retryable: true } });
+          applyPatch({ state: { status: 'unknown', error: { code: 'status-unavailable', retryable: true } } });
         });
         return () => { cancelled = true; };
       }, [refreshToken]);
 
       React.useEffect(() => {
-        if (state.status !== 'installing' || typeof setTimeout !== 'function') return undefined;
+        if (local.state.status !== 'installing' || typeof setTimeout !== 'function') return undefined;
         const timer = setTimeout(() => { setRefreshToken((value) => value + 1); }, 1500);
         return () => { clearTimeout(timer); };
-      }, [state.status, refreshToken]);
+      }, [local.state.status, refreshToken]);
 
       const install = () => {
-        if (pending || state.status === 'installing' || state.status === 'installed' || state.status === 'disabled'
-          || state.status === 'incompatible') return Promise.resolve();
-        setPending(true);
-        setRestartFailed(false);
-        setState((current) => ({
-          status: 'installing',
-          ...(typeof current?.installedVersion === 'string' ? { installedVersion: current.installedVersion } : {}),
+        const snapshot = customRequest ? local : sharedTeamflow;
+        if (snapshot.pending || snapshot.state.status === 'installing' || snapshot.state.status === 'installed'
+          || snapshot.state.status === 'disabled' || snapshot.state.status === 'incompatible') return Promise.resolve();
+        applyPatch((current) => ({
+          pending: true,
+          restartFailed: false,
+          state: {
+            status: 'installing',
+            ...(typeof current?.state?.installedVersion === 'string' ? { installedVersion: current.state.installedVersion } : {}),
+          },
         }));
         return Promise.resolve(request('POST')).then((result) => {
           const next = normalizeTeamflowState(result) ?? {
@@ -271,35 +327,36 @@ window.__ModuleLoader__.load({
             error: { code: 'install-failed', detail: 'invalid-response', retryable: true },
             retryable: true,
           };
-          setPending(false);
-          setState(next);
-          if (next.status === 'installed') {
-            setRestartRequired(next.restartRequired === true);
-            setRefreshToken((value) => value + 1);
-          } else if (next.status !== 'installing') {
-            setRestartRequired(false);
-          }
+          applyPatch({
+            pending: false,
+            state: next,
+            ...(next.status === 'installed'
+              ? { restartRequired: next.restartRequired === true, restartFailed: false }
+              : (next.status !== 'installing' ? { restartRequired: false } : {})),
+          });
         }, () => {
-          setPending(false);
-          setState({
-            status: 'failed',
-            error: { code: 'network-error', retryable: true },
-            retryable: true,
+          applyPatch({
+            pending: false,
+            state: {
+              status: 'failed',
+              error: { code: 'network-error', retryable: true },
+              retryable: true,
+            },
           });
         });
       };
 
       const restart = () => {
         const restarted = restartTeamflowHost();
-        setRestartFailed(!restarted);
+        applyPatch({ restartFailed: !restarted });
         return restarted;
       };
 
       return {
-        state,
-        pending,
-        restartRequired,
-        restartFailed,
+        state: local.state,
+        pending: local.pending,
+        restartRequired: local.restartRequired,
+        restartFailed: local.restartFailed,
         install,
         refresh: () => setRefreshToken((value) => value + 1),
         restart,
@@ -393,7 +450,9 @@ window.__ModuleLoader__.load({
         installLabel: status === 'failed' ? t('teamflowRetry') : t('teamflowInstall'),
         showRestart,
         restartLabel: t('teamflowRestart'),
-        showBanner: status === 'not-installed' || status === 'failed' || status === 'installing' || showRestart,
+        // 宿主启动后的后台静默安装（installing 且非用户点击发起）不弹全局横幅打扰；
+        // 仅在未安装、失败、用户主动点击安装中或需要重启生效时展示横幅。
+        showBanner: status === 'not-installed' || status === 'failed' || (status === 'installing' && controller?.pending === true) || showRestart,
       };
     }
 
@@ -488,6 +547,7 @@ window.__ModuleLoader__.load({
           'data-teamflow-state': view.status,
           style: { pointerEvents: 'auto' },
         },
+        h('style', { key: 'style' }, CSS),
         h('span', { className: 'heluo-engineering-teamflow-banner-text' }, `${t('teamflowTitle')} · ${view.title}`),
         view.errorText !== ''
           ? h('span', { className: 'heluo-engineering-teamflow-banner-detail', role: 'alert' }, view.errorText)

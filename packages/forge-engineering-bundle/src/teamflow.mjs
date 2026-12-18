@@ -389,7 +389,7 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
         let error;
         if (inspected?.status === 'accepted') {
           error = errorRecord('invalid-package', '宿主返回的元数据不是可安装的 bundle', true);
-        } else if (hadIncompatible && (inspected?.problem === 'not-found' || inspected?.problem === 'network' || inspected?.problem === 'invalid-spec' || inspected?.problem === 'unknown')) {
+        } else if (hadIncompatible && (inspected?.problem === 'not-found' || inspected?.problem === 'no-matching-version' || inspected?.problem === 'invalid-spec' || inspected?.problem === 'unknown')) {
           error = lastReason ?? errorRecord('no-compatible-version', safeMessage(inspected?.reason), true);
         } else {
           error = refusalError(inspected, hadIncompatible);
@@ -406,12 +406,6 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
       }
       const lowerThanBelow = below === null || compareVersion(parsedVersion, parseVersion(below)) < 0;
       if (!versionSatisfiesRange(version, TEAMFLOW_RANGE) || !lowerThanBelow) {
-        if (!attempted.has('outside')) {
-          attempted.add('outside');
-          lastReason = errorRecord('no-compatible-version', '', true);
-          below = version;
-          continue;
-        }
         const error = lastReason ?? errorRecord('invalid-package', '', true);
         writeState(dir, { status: 'failed', error, retryable: true }, now);
         return failure('failed', error);
@@ -518,7 +512,48 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
     active = run;
     return run;
   };
-  return { status, install, isInstalling: () => active !== null };
+  /**
+   * 仅当安装脚本在首次安装时登记了 pending 状态时，在宿主启动后异步触发一次受管安装。
+   * 已有安装/停用/不兼容或存在残留目录时一律跳过并消费 pending，避免后续启动重复联网。
+   */
+  const maybeAutoInstall = async () => {
+    const dir = profileDir();
+    if (typeof dir !== 'string' || dir === '') return { triggered: false, reason: 'profile-unavailable' };
+    const stored = existsSync(statePath(dir)) ? readState(dir) : null;
+    if (stored?.status !== 'pending') return { triggered: false, reason: 'not-pending' };
+    if (active !== null) return { triggered: false, reason: 'installing' };
+    const pluginManager = manager();
+    if (!pluginManager || typeof pluginManager.listBundles !== 'function'
+      || typeof pluginManager.inspect !== 'function' || typeof pluginManager.installBundle !== 'function') {
+      return { triggered: false, reason: 'manager-unavailable' };
+    }
+    const current = await teamflowStatus({
+      pluginManager, profileDir: dir, startedBundles: startedBundles(), now,
+    });
+    if (current.status !== 'not-installed') {
+      if (current.status === 'installed' || current.status === 'disabled' || current.status === 'incompatible') {
+        writeState(dir, {
+          status: 'skipped',
+          reason: current.status,
+          error: null,
+          retryable: false,
+        }, now);
+      }
+      return { triggered: false, reason: current.status };
+    }
+    if (existsSync(join(dir, 'node_modules', ...TEAMFLOW_PACKAGE.split('/')))) {
+      writeState(dir, {
+        status: 'skipped',
+        reason: 'existing-installation',
+        error: null,
+        retryable: false,
+      }, now);
+      return { triggered: false, reason: 'existing-installation' };
+    }
+    const result = await install();
+    return { triggered: true, result };
+  };
+  return { status, install, maybeAutoInstall, isInstalling: () => active !== null };
 }
 
 function respond(res, status, payload) {
@@ -559,6 +594,30 @@ export function registerTeamflowRoute(ctx) {
     resolveStartedBundles: () => (typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined)?.startedBundles ?? ctx.profileContext?.startedBundles,
   });
   let dispose = null;
+  let disposed = false;
+  let autoInstallScheduled = false;
+  let autoInstallTimer = null;
+  const cancelAutoInstall = () => {
+    disposed = true;
+    if (autoInstallTimer !== null) {
+      clearTimeout(autoInstallTimer);
+      autoInstallTimer = null;
+    }
+  };
+  const scheduleAutoInstall = (scope) => {
+    if (disposed || autoInstallScheduled) return;
+    const target = scope ?? ctx;
+    const pluginManager = (typeof target?.get === 'function' ? target.get('pluginManager') : undefined) ?? ctx.pluginManager;
+    const dir = (typeof target?.get === 'function' ? target.get('profileContext') : undefined)?.dir ?? ctx.profileContext?.dir;
+    if (!pluginManager || typeof dir !== 'string' || dir === '') return;
+    autoInstallScheduled = true;
+    autoInstallTimer = setTimeout(() => {
+      autoInstallTimer = null;
+      if (disposed) return;
+      void service.maybeAutoInstall().catch(() => {});
+    }, 0);
+    autoInstallTimer.unref?.();
+  };
   const mount = (scope) => {
     if (dispose !== null) return;
     const server = (scope ?? ctx)?.get?.('webServer') ?? null;
@@ -586,11 +645,17 @@ export function registerTeamflowRoute(ctx) {
       dispose = null;
     }
   };
+  if (typeof ctx.effect === 'function') ctx.effect(() => cancelAutoInstall);
   mount(ctx);
-  if (typeof ctx.inject === 'function') ctx.inject(['webServer'], (host) => mount(host));
+  scheduleAutoInstall(ctx);
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['webServer'], (host) => mount(host));
+    ctx.inject(['pluginManager', 'profileContext'], (host) => scheduleAutoInstall(host));
+  }
   return {
     service,
     dispose: () => {
+      cancelAutoInstall();
       dispose?.();
     },
   };

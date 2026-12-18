@@ -2994,10 +2994,7 @@ function autoCompanionField(value, field) {
 
 const TEAMFLOW_AUTO_STATE_FILE = '.heluo-engineering-auto-companions.json';
 const TEAMFLOW_AUTO_STATE_SCHEMA = 1;
-const TEAMFLOW_AUTO_VIEW_TIMEOUT_MS = 60_000;
-const TEAMFLOW_AUTO_QUERY_FETCH_TIMEOUT_MS = 15_000;
 const TEAMFLOW_AUTO_PACKAGE = 'dsh-plugin-teamflow';
-const TEAMFLOW_AUTO_RANGE = '^0.3.5';
 
 function writeAutoCompanionState(profileDir, record, now) {
   try {
@@ -3018,52 +3015,24 @@ function autoCompanionError(code, detail = '', retryable = true) {
   return { code, ...(detail === '' ? {} : { detail: String(detail).slice(0, 240) }), retryable };
 }
 
-function safeRegistryOrigin(value) {
-  if (typeof value !== 'string') return undefined;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
-    url.username = '';
-    url.password = '';
-    return `${url.origin}${url.pathname}`.replace(/\/$/u, '');
-  } catch {
-    return undefined;
-  }
-}
-
-function autoQueryFailureKind(result) {
-  const text = `${result?.stdout ?? ''}\n${result?.stderr ?? ''}`;
-  if (/E401|E403|ENEEDAUTH|ERR_PNPM_.*AUTH|not authorized|forbidden|authentication/iu.test(text)) return 'registry-auth';
-  if (/ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ERR_PNPM_META_FETCH_FAIL|network/iu.test(text)) return 'registry-unavailable';
-  return 'registry-query-failed';
-}
-
 /**
- * 首次安装后按套件的 range 声明自动安装伴随包。每次只尝试一个自动包；
- * 已有依赖/安装目录一律保留不动且不联网。兼容版本由 registry 元数据判定：
- * 依次检查范围内从高到低候选的 `engines.dsh`，任一步失败只写状态、不抛出。
- * 查询和安装都走调用方提供的受管 pnpm 入口（经 dsh plugin），沿用 profile 配置。
+ * 首次安装研发套件时离线登记范围伴随包的待安装意图（status: 'pending'），
+ * 不在安装主路径执行任何联网查询或安装，由宿主启动后通过 PluginManager 后台异步完成。
+ * 已有依赖或安装目录一律跳过且不覆盖。
  */
 export async function autoInstallRangeCompanions({
-  profile, hostVersion, declarations = [], run, now = () => new Date(),
+  profile, declarations = [], now = () => new Date(),
 }) {
   const records = [];
   for (const companion of declarations) {
     if (
       companion?.range !== true
       || companion.name !== TEAMFLOW_AUTO_PACKAGE
-      || companion.version !== TEAMFLOW_AUTO_RANGE
+      || typeof companion.version !== 'string'
+      || companion.version.trim() === ''
     ) continue;
     const name = companion.name;
-    const range = companion.version;
-    const saveFailure = (error) => {
-      const state = {
-        package: name, range, status: 'failed', error, retryable: error.retryable !== false,
-      };
-      writeAutoCompanionState(profile.dir, state, now);
-      records.push(state);
-      return records;
-    };
+    const range = companion.version.trim();
     try {
       const existingVersion = installedVersionOf(profile, name);
       const dependencies = Object.keys(profileSelection(profile).dependencies ?? {});
@@ -3077,98 +3046,35 @@ export async function autoInstallRangeCompanions({
         });
         continue;
       }
-      const versionsResult = await run(['plugin', '--profile', profile.name, 'view', name, 'versions', '--json'], TEAMFLOW_AUTO_VIEW_TIMEOUT_MS);
-      if (versionsResult?.code !== 0) {
-        return saveFailure(autoCompanionError(autoQueryFailureKind(versionsResult), '', true));
-      }
-      const parsedVersions = cliJsonValue(versionsResult.stdout);
-      const versions = Array.isArray(parsedVersions) ? parsedVersions : (typeof parsedVersions === 'string' ? [parsedVersions] : []);
-      const candidates = autoCompanionCandidates(versions, range);
-      if (candidates.length === 0) return saveFailure(autoCompanionError('no-matching-version', '', true));
-      let selected = null;
-      let lastIncompatible = null;
-      for (const version of candidates) {
-        const metadata = await run([
-          'plugin', '--profile', profile.name, 'view', `${name}@${version}`,
-          'name', 'version', 'engines.dsh', 'dsh.bundle', '--json',
-        ], TEAMFLOW_AUTO_VIEW_TIMEOUT_MS);
-        if (metadata?.code !== 0) {
-          return saveFailure(autoCompanionError(autoQueryFailureKind(metadata), '', true));
-        }
-        const value = cliJsonValue(metadata.stdout);
-        if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-          return saveFailure(autoCompanionError('invalid-package-metadata', '', true));
-        }
-        const returnedName = autoCompanionField(value, 'name');
-        const returnedVersion = autoCompanionField(value, 'version');
-        // pnpm view 返回的是 package.json 原始形状（`dsh.bundle.patch`），不是
-        // PluginManager 规范化后的 `bundle: true`。
-        const bundle = autoCompanionField(value, 'dsh.bundle');
-        const isBundle = bundle === true
-          || (bundle !== null && typeof bundle === 'object' && typeof bundle.patch === 'string' && bundle.patch !== '');
-        if (returnedName !== name || returnedVersion !== version || !isBundle) {
-          return saveFailure(autoCompanionError('invalid-package', '', true));
-        }
-        const enginesDsh = autoCompanionField(value, 'engines.dsh');
-        if (!autoCompanionEngineAllows(hostVersion, enginesDsh)) {
-          lastIncompatible = autoCompanionError('no-compatible-version', '', true);
-          continue;
-        }
-        selected = { version, enginesDsh, registry: safeRegistryOrigin(autoCompanionField(value, 'registry')) };
-        break;
-      }
-      if (selected === null) {
-        return saveFailure(lastIncompatible ?? autoCompanionError('no-compatible-version', '', true));
-      }
-      const installResult = await run([
-        'plugin', '--profile', profile.name, 'add', `${name}@${selected.version}`, '--save-exact',
-      ], INSTALL_TIMEOUT_MS);
-      if (installResult?.code !== 0) {
-        const state = {
-          package: name,
-          range,
-          status: 'failed',
-          resolvedVersion: selected.version,
-          ...(selected.registry === undefined ? {} : { registry: selected.registry }),
-          error: autoCompanionError('install-failed', '', true),
-          retryable: true,
-        };
-        writeAutoCompanionState(profile.dir, state, now);
-        records.push(state);
-        return records;
-      }
-      const installedVersion = installedVersionOf(profile, name);
-      const selection = profileSelection(profile);
-      if (installedVersion !== selected.version || !selection.bundles?.includes(name)) {
-        const error = autoCompanionError('verification-failed', '', true);
-        const state = {
-          package: name,
-          range,
-          status: 'failed',
-          resolvedVersion: selected.version,
-          ...(selected.registry === undefined ? {} : { registry: selected.registry }),
-          error,
-          retryable: true,
-        };
-        writeAutoCompanionState(profile.dir, state, now);
-        records.push(state);
-        return records;
-      }
       const state = {
         package: name,
         range,
-        status: 'installed',
-        resolvedVersion: selected.version,
-        installedVersion,
-        ...(selected.registry === undefined ? {} : { registry: selected.registry }),
-        resolvedAt: now().toISOString(),
+        status: 'pending',
         error: null,
-        retryable: false,
+        retryable: true,
+      };
+      if (!writeAutoCompanionState(profile.dir, state, now)) {
+        records.push({
+          package: name,
+          range,
+          status: 'failed',
+          error: autoCompanionError('state-write-failed', '', true),
+          retryable: true,
+        });
+        continue;
+      }
+      records.push(state);
+    } catch {
+      const state = {
+        package: name,
+        range,
+        status: 'failed',
+        error: autoCompanionError('state-write-failed', '', true),
+        retryable: true,
       };
       writeAutoCompanionState(profile.dir, state, now);
       records.push(state);
-    } catch {
-      return saveFailure(autoCompanionError('install-failed', '', true));
+      continue;
     }
   }
   return records;
@@ -6783,11 +6689,9 @@ export async function runInit(input = {}) {
         ? []
         : companionDeclarationsOf(engineering.packageManifest).filter((item) => item.range === true);
       let autoCompanionOutcome = null;
-      // 自动伴随包只发生在本次真正首次安装研发套件的成功路径上；失败只记状态与
-      // 告警，不回滚已完成的底座安装，也不阻断后续收尾。dry-run/无写入路径不调用。
+      // 首次安装研发套件时仅离线登记待安装伴随包，不阻断安装与启动；
+      // 真正联网安装由宿主启动后通过 PluginManager 在后台异步执行。dry-run/升级路径不登记。
       const installFirstInstallCompanions = async () => {
-        // 只在研发套件首次安装时解析范围伴随包；套件升级不是首次安装，
-        // 不能因为本次需要写入研发套件就顺带联网安装一个原本未安装的伴随包。
         if (
           engineering === null
           || engineeringPlan?.needsWrite !== true
@@ -6795,27 +6699,16 @@ export async function runInit(input = {}) {
           || autoCompanionDeclarations.length === 0
         ) return;
         try {
-          // 可用版本与兼容性查询是可选增强。pnpm 默认会在源不可达时重试数轮，
-          // 足以把首次安装拖到宿主探针超时；仅查询不重试，安装仍沿用原配置。
-          const queryEnv = {
-            ...env,
-            pnpm_config_fetch_retries: '0',
-            pnpm_config_fetch_timeout: String(TEAMFLOW_AUTO_QUERY_FETCH_TIMEOUT_MS),
-          };
           const records = await autoInstallRangeCompanions({
             profile,
-            hostVersion: foundation.verifiedDsh ?? DEFAULT_HOST_VERSION,
             declarations: autoCompanionDeclarations,
-            run: (args, timeout) => runStep(cli, launch, args, timeout, 'AUTO_COMPANION_FAILED', {
-              env: args[3] === 'view' ? queryEnv : env,
-            }),
           });
           autoCompanionOutcome = records;
           for (const record of records) {
-            if (record.status === 'installed') {
-              lines.push(`伴随包：${record.package}@${record.installedVersion} 已从企业源自动安装（兼容范围 ${record.range}）`);
+            if (record.status === 'pending') {
+              lines.push(`伴随包：${record.package}（兼容范围 ${record.range}）已登记，将在宿主启动后后台异步安装`);
             } else if (record.status === 'failed') {
-              warnings.push(`warn: 可选伴随包 ${record.package} 自动安装未完成（${record.error?.code ?? 'install-failed'}），研发套件不受影响；可在「设置 → 企业研发工具」重试。`);
+              warnings.push(`warn: 可选伴随包 ${record.package} 待安装状态登记失败（${record.error?.code ?? 'state-write-failed'}），研发套件不受影响；可在「设置 → 企业研发工具」手动安装。`);
             }
           }
         } catch {
@@ -6823,11 +6716,11 @@ export async function runInit(input = {}) {
             package: declaration.name,
             range: declaration.version,
             status: 'failed',
-            error: autoCompanionError('install-failed', '', true),
+            error: autoCompanionError('state-write-failed', '', true),
             retryable: true,
           }));
           for (const declaration of autoCompanionDeclarations) {
-            warnings.push(`warn: 可选伴随包 ${declaration.name} 自动安装未完成（install-failed），研发套件不受影响；可在「设置 → 企业研发工具」重试。`);
+            warnings.push(`warn: 可选伴随包 ${declaration.name} 待安装状态登记失败（state-write-failed），研发套件不受影响；可在「设置 → 企业研发工具」手动安装。`);
           }
         }
       };

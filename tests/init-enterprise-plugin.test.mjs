@@ -7897,8 +7897,9 @@ test('受管升级会带上的 registry 依赖触发最小 registry 配置与独
   assert.match(noMeta.result.error.message, /@cli-tools\/gh@>=1\.0\.8 <2\.0\.0-0/u);
   assert.match(noMeta.result.error.message, /https:\/\/corp\.example\/npm\//u);
   assert.match(noMeta.result.error.message, /ERR_PNPM_NO_OFFLINE_META/u);
+});
 
-test('runInit 首次安装研发套件后按范围从已配置源自动安装最高兼容 Teamflow，并记录回执', async (t) => {
+test('runInit 首次安装研发套件仅离线登记 Teamflow 待安装状态，不阻塞安装主路径且重跑幂等', async (t) => {
   const autoCompanionRegistry = {
     '0.3.5': { engines: { dsh: '>=0.3.0-rc.2' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
     '0.3.7': { engines: { dsh: '>=0.3.0-rc.2' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
@@ -7914,7 +7915,7 @@ test('runInit 首次安装研发套件后按范围从已配置源自动安装最
   const dry = await fx.run(release, '--engineering', suite.dir, '--dry-run');
   assert.equal(dry.code, 0, JSON.stringify(dry.result));
   assert.equal(dry.result.status, 'dry-run');
-  assert.equal(fx.autoCompanionCalls.length, 0, 'dry-run 不查询企业源也不自动安装');
+  assert.equal(fx.autoCompanionCalls.length, 0, 'dry-run 不查询企业源也不登记状态');
   assert.equal(fx.packageCalls.length, 0);
 
   const first = await fx.run(release, '--engineering', suite.dir);
@@ -7922,94 +7923,35 @@ test('runInit 首次安装研发套件后按范围从已配置源自动安装最
   assert.equal(first.result.status, 'installed');
   assert.equal(first.result.engineering.status, 'installed');
   assert.equal(first.result.autoCompanions.length, 1);
-  assert.equal(first.result.autoCompanions[0].status, 'installed');
-  assert.equal(first.result.autoCompanions[0].resolvedVersion, '0.3.7');
-  assert.equal(first.result.autoCompanions[0].installedVersion, '0.3.7');
+  assert.equal(first.result.autoCompanions[0].status, 'pending');
+  assert.equal(first.result.autoCompanions[0].package, COMPANION);
   assert.equal(first.result.autoCompanions[0].range, '^0.3.5');
-  assert.match(first.lines.join('\n'), /伴随包：dsh-plugin-teamflow@0\.3\.7 已从企业源自动安装/u);
+  assert.match(first.lines.join('\n'), /伴随包：dsh-plugin-teamflow（兼容范围 \^0\.3\.5）已登记，将在宿主启动后后台异步安装/u);
 
-  assert.deepEqual(fx.autoCompanionCalls.map((args) => args.slice(3)), [
-    ['view', COMPANION, 'versions', '--json'],
-    ['view', `${COMPANION}@0.3.7`, 'name', 'version', 'engines.dsh', 'dsh.bundle', '--json'],
-  ]);
-  assert.equal(fx.autoCompanionEnvs.length, 2);
-  for (const queryEnv of fx.autoCompanionEnvs) {
-    assert.equal(queryEnv.pnpm_config_fetch_retries, '0', '可选查询不得按 pnpm 默认退避重试并阻塞主安装');
-    assert.equal(queryEnv.pnpm_config_fetch_timeout, '15000');
-    assert.equal(queryEnv.DSH_HOME, fx.env.DSH_HOME, '查询沿用调用方环境，只收紧 fetch 重试与超时');
-  }
-  const teamflowAdds = fx.packageCalls.filter((args) => args[3] === 'add' && args[4] === `${COMPANION}@0.3.7`);
-  assert.equal(teamflowAdds.length, 1);
-  assert.equal(fx.autoCompanionAddEnvs.length, 1);
-  assert.equal(fx.autoCompanionAddEnvs[0].pnpm_config_fetch_retries, undefined, '真正安装仍沿用 profile 的 pnpm 重试配置');
-  assert.equal(fx.autoCompanionAddEnvs[0].pnpm_config_fetch_timeout, undefined);
-  assert.deepEqual(teamflowAdds[0].slice(5), ['--save-exact']);
-  assert.equal(teamflowAdds[0].includes('--offline'), false, '自动伴随包必须走已配置的企业源，不能离线');
+  assert.equal(fx.autoCompanionCalls.length, 0, '安装主路径零联网查询');
+  assert.equal(fx.packageCalls.filter((args) => args[3] === 'add' && args[4]?.startsWith(COMPANION)).length, 0, '安装主路径不执行同步伴随包安装');
   const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-  assert.equal(manifest.dependencies[COMPANION], '0.3.7');
-  assert.ok(manifest.dsh.profile.bundles.includes(COMPANION));
+  assert.equal(manifest.dependencies[COMPANION], undefined);
+  assert.equal(manifest.dsh.profile.bundles.includes(COMPANION), false);
   const statePath = join(fx.profileDir, '.heluo-engineering-auto-companions.json');
   const state = JSON.parse(readFileSync(statePath, 'utf8'));
-  assert.equal(state.status, 'installed');
-  assert.equal(state.resolvedVersion, '0.3.7');
+  assert.equal(state.status, 'pending');
+  assert.equal(state.package, COMPANION);
+  assert.equal(state.range, '^0.3.5');
+  assert.equal(state.retryable, true);
   assert.equal(state.coreInstalled, undefined);
   const stateRaw = readFileSync(statePath, 'utf8');
 
   const second = await fx.run(release, '--engineering', suite.dir);
   assert.equal(second.code, 0, JSON.stringify(second.result));
   assert.equal(second.result.status, 'already-installed');
-  assert.equal(second.result.autoCompanions, undefined, '非首次安装不重跑自动安装');
-  assert.equal(fx.autoCompanionCalls.length, 2, '重跑幂等，不再联网查询或覆盖已装版本');
+  assert.equal(second.result.autoCompanions, undefined, '非首次安装不重复登记');
+  assert.equal(fx.autoCompanionCalls.length, 0);
   assert.equal(readFileSync(statePath, 'utf8'), stateRaw);
-});
-
-test('runInit 自动安装遇到最新范围内版本不兼容时降级到下一兼容版本', async (t) => {
-  const autoCompanionRegistry = {
-    '0.3.5': { engines: { dsh: '>=0.3.0-rc.2' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
-    '0.3.7': { engines: { dsh: '>=0.9.0' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
-    '0.4.0': { engines: { dsh: '>=0.3.0-rc.2' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
-  };
-  const fx = foundationFixture(t, { autoCompanionRegistry });
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, fx.root, '0.2.0', {
-    companions: [{ name: COMPANION, version: '^0.3.5', required: false }],
-  });
-  fx.dump(suiteFoundationDump());
-  const outcome = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.equal(outcome.result.autoCompanions[0].status, 'installed');
-  assert.equal(outcome.result.autoCompanions[0].resolvedVersion, '0.3.5');
-  assert.deepEqual(fx.packageCalls.filter((args) => args[3] === 'add').map((args) => args[4]).at(-1), `${COMPANION}@0.3.5`);
-  assert.equal(JSON.parse(readFileSync(join(fx.profileDir, '.heluo-engineering-auto-companions.json'), 'utf8')).error, null);
-});
-
-test('runInit 自动伴随包源失败只记录可重试告警，不回滚或阻断已装好的企业底座与研发套件', async (t) => {
-  // 空版本列表模拟企业源没有可匹配版本；查询本身返回成功，安装阶段不应发生。
-  const fx = foundationFixture(t, { autoCompanionRegistry: {} });
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, fx.root, '0.2.0', {
-    companions: [{ name: COMPANION, version: '^0.3.5', required: false }],
-  });
-  fx.dump(suiteFoundationDump());
-  const outcome = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.equal(outcome.result.status, 'installed');
-  assert.equal(outcome.result.engineering.status, 'installed');
-  assert.equal(outcome.result.autoCompanions[0].status, 'failed');
-  assert.equal(outcome.result.autoCompanions[0].error.code, 'no-matching-version');
-  assert.equal(fx.packageCalls.filter((args) => args[3] === 'add').length, 1, '只安装底座与研发套件，不装范围外版本');
-  assert.match(outcome.warnings.join('\n'), /可选伴随包 dsh-plugin-teamflow 自动安装未完成/u);
-  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-  assert.equal(manifest.dependencies[COMPANION], undefined);
-  assert.equal(manifest.dsh.profile.bundles.includes(COMPANION), false);
-  assert.equal(existsSync(join(fx.profileDir, 'node_modules', COMPANION)), false);
-  const state = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-engineering-auto-companions.json'), 'utf8'));
-  assert.equal(state.status, 'failed');
-  assert.equal(state.error.retryable, true);
   await fx.verify();
 });
 
-test('runInit 自动伴随包不覆盖已存在但停用的安装，也不把失败误记为成功', async (t) => {
+test('runInit 自动伴随包不覆盖已存在但停用的安装，也不写入 pending 状态', async (t) => {
   const autoCompanionRegistry = {
     '0.3.7': { engines: { dsh: '>=0.3.0-rc.2' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
   };
@@ -8040,7 +7982,7 @@ test('runInit 自动伴随包不覆盖已存在但停用的安装，也不把失
   assert.equal(existsSync(join(fx.profileDir, '.heluo-engineering-auto-companions.json')), false);
 });
 
-test('runInit 升级已有研发套件时不把范围伴随包当作首次安装自动安装', async (t) => {
+test('runInit 升级已有研发套件时不把范围伴随包当作首次安装登记', async (t) => {
   const autoCompanionRegistry = {
     '0.3.7': { engines: { dsh: '>=0.3.0-rc.2' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
   };

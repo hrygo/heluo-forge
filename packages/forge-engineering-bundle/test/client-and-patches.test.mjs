@@ -347,7 +347,14 @@ test('teamflow banner shows real states, never raw install commands, and exposes
   walkTree(failedBanner, (node) => { if (node.props?.role === 'alert') alertNodes.push(node); });
   assert.equal(alertNodes.length, 1);
 
-  const installingBanner = exports.renderTeamflowBanner(teamflowT, controller({ status: 'installing' }), () => {});
+  assert.equal(
+    exports.renderTeamflowBanner(teamflowT, controller({ status: 'installing' }), () => {}),
+    null,
+    '宿主启动后的后台静默安装（pending: false）不弹全局横幅打扰',
+  );
+  const installingBanner = exports.renderTeamflowBanner(teamflowT, controller({ status: 'installing' }, { pending: true }), () => {});
+  assert.ok(installingBanner, '用户主动触发安装时横幅保持可见并禁用按钮');
+  assert.equal(installingBanner.children[0]?.type, 'style', '横幅自带样式表，未打开设置页时也能正确定位');
   const installingButtons = findButtons(installingBanner);
   assert.equal(installingButtons.find((button) => JSON.stringify(button.children).includes('teamflowInstallingAction')).props.disabled, true);
   installingButtons.find((button) => JSON.stringify(button.children).includes('teamflowInstallingAction')).props.onClick();
