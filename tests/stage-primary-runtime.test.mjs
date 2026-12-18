@@ -33,7 +33,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { LEDGER_SCHEMA, TARGETS, lockedArchives, lockProblems, readPinnedLock } from '../scripts/lib/primary-runtime.mjs';
-import { measure, packStdlibArchive, parseArguments, prunePythonRuntime, pruneSitePackagesDevFiles, smokePayload, stagePrimaryRuntime, tarPlatformOptions, verifyPinnedLock, verifyStdlibArchive } from '../scripts/stage-primary-runtime.mjs';
+import { measure, packStdlibArchive, parseArguments, prunePythonRuntime, pruneSitePackagesBytecode, pruneSitePackagesDevFiles, smokePayload, stagePrimaryRuntime, tarPlatformOptions, verifyPinnedLock, verifyStdlibArchive } from '../scripts/stage-primary-runtime.mjs';
 import { PRIMARY_RUNTIME_DIR } from '../services/forge-desktop/src/layout.mjs';
 import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 import * as helpers from './fixtures/primary-runtime-helpers.mjs';
@@ -467,9 +467,13 @@ test('win-x64 载荷布局：从 Windows Node zip 根目录取 node.exe 落到 b
     const nodeEntry = cached(cache, nodeBytes, `https://nodejs.example.invalid/dist/v${nodeVersion}/${nodeRoot}.zip`);
 
     const pythonSource = join(root, 'win-python');
-    mkdirSync(join(pythonSource, 'Lib'), { recursive: true });
+    mkdirSync(join(pythonSource, 'Lib', 'site-packages', 'pip', '__pycache__'), { recursive: true });
+    mkdirSync(join(pythonSource, 'Lib', 'site-packages', 'pip-26.2.1.dist-info'), { recursive: true });
     writeFileSync(join(pythonSource, 'python.exe'), 'MZ-standin-python');
     writeFileSync(join(pythonSource, 'Lib', 'os.py'), '# stand-in stdlib\n');
+    writeFileSync(join(pythonSource, 'Lib', 'site-packages', 'pip', '__init__.py'), '__version__ = "26.2.1"\n');
+    writeFileSync(join(pythonSource, 'Lib', 'site-packages', 'pip', '__pycache__', '__init__.cpython-312.pyc'), 'pyc-bytes');
+    writeFileSync(join(pythonSource, 'Lib', 'site-packages', 'pip-26.2.1.dist-info', 'RECORD'), 'pip/__init__.py,sha256=a,21\npip/__pycache__/__init__.cpython-312.pyc,,\npip-26.2.1.dist-info/RECORD,,\n');
     // What the real archive carries beside the interpreter: each directory with a file of its own, and each file of the list.
     for (const directory of pythonDirs) {
       mkdirSync(join(pythonSource, ...directory.split('/')), { recursive: true });
@@ -529,6 +533,10 @@ test('win-x64 载荷布局：从 Windows Node zip 根目录取 node.exe 落到 b
   for (const path of pruned) assert.equal(existsSync(join(pythonHome, ...path.split('/'))), false, path);
   assert.equal(readFileSync(join(pythonHome, 'DLLs', '_ssl.pyd'), 'utf8'), 'kept: an extension the payload runs\n', 'an extension not on the list stays');
   assert.equal(readFileSync(join(pythonHome, 'Lib', 'os.py'), 'utf8'), '# stand-in stdlib\n', 'the standard library itself stays');
+  assert.deepEqual(record.prunedSitePackagesBytecode, { directories: 1, files: 1, bytes: 'pyc-bytes'.length });
+  assert.equal(existsSync(join(paths.pythonPackages, 'pip', '__pycache__')), false, 'pre-compiled pip bytecode cache is pruned');
+  assert.equal(existsSync(join(paths.pythonPackages, 'pip', '__init__.py')), true, 'pip runtime source stays');
+  assert.equal(readFileSync(join(paths.pythonPackages, 'pip-26.2.1.dist-info', 'RECORD'), 'utf8'), 'pip/__init__.py,sha256=a,21\npip-26.2.1.dist-info/RECORD,,\n');
 
   // Reverse: a Windows zip missing `<root>/node.exe` (e.g. only under `bin/`) fails closed.
   const wrongLayout = buildWinFixture((nodeRoot) => [
@@ -1059,6 +1067,56 @@ test('全平台 site-packages 裁剪开发用件：去掉头文件、类型桩�
     const record = readFileSync(join(siteDir, 'numpy-2.0.0.dist-info', 'RECORD'), 'utf8');
     assert.equal(record, 'numpy/__init__.py,sha256=a,5\n', platform);
   }
+});
+
+test('全平台 site-packages 裁剪预编译字节码缓存：删除嵌套 __pycache__ 并同步更新 RECORD，保留源码、原生扩展与元数据，无缓存或目录缺失时安全无操作', (t) => {
+  const root = temp(t);
+  const siteDir = join(root, 'site-packages');
+  const files = [
+    ['pip/__init__.py', 'v = 1\n'],
+    ['pip/__pycache__/__init__.cpython-312.pyc', '12345'],
+    ['pip/_internal/cli/main.py', 'pass\n'],
+    ['pip/_internal/cli/__pycache__/main.cpython-312.pyc', '1234567'],
+    ['numpy/_core/_multiarray.pyd', 'pyd'],
+    ['pip-26.2.1.dist-info/METADATA', 'Name: pip\n'],
+    ['pip-26.2.1.dist-info/__pycache__/ignored.pyc', 'keep-metadata-dir'],
+    ['pip-26.2.1.dist-info/RECORD', [
+      'pip/__init__.py,sha256=a,6',
+      'pip/__pycache__/__init__.cpython-312.pyc,,',
+      'pip/_internal/cli/main.py,sha256=b,5',
+      'pip/_internal/cli/__pycache__/main.cpython-312.pyc,,',
+      'pip-26.2.1.dist-info/RECORD,,',
+    ].join('\n') + '\n'],
+  ];
+  for (const [rel, content] of files) {
+    const full = join(siteDir, ...rel.split('/'));
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  }
+
+  const pruned = pruneSitePackagesBytecode(siteDir);
+  assert.deepEqual(pruned, { directories: 2, files: 2, bytes: 12 });
+  assert.equal(existsSync(join(siteDir, 'pip', '__pycache__')), false);
+  assert.equal(existsSync(join(siteDir, 'pip', '_internal', 'cli', '__pycache__')), false);
+  for (const kept of [
+    'pip/__init__.py',
+    'pip/_internal/cli/main.py',
+    'numpy/_core/_multiarray.pyd',
+    'pip-26.2.1.dist-info/METADATA',
+    'pip-26.2.1.dist-info/__pycache__/ignored.pyc',
+  ]) {
+    assert.equal(existsSync(join(siteDir, ...kept.split('/'))), true, `${kept} must stay`);
+  }
+  const record = readFileSync(join(siteDir, 'pip-26.2.1.dist-info', 'RECORD'), 'utf8');
+  assert.equal(record, [
+    'pip/__init__.py,sha256=a,6',
+    'pip/_internal/cli/main.py,sha256=b,5',
+    'pip-26.2.1.dist-info/RECORD,,',
+  ].join('\n') + '\n');
+
+  // Re-running on an already clean directory or a missing directory is a safe no-op.
+  assert.deepEqual(pruneSitePackagesBytecode(siteDir), { directories: 0, files: 0, bytes: 0 });
+  assert.deepEqual(pruneSitePackagesBytecode(join(root, 'missing-site')), { directories: 0, files: 0, bytes: 0 });
 });
 
 test('许可与声明文件不进载荷：按文件名判定，代码不动，wheel 的 RECORD 同步；解释器、Node 与 pnpm 自带的许可也一样', { skip: !POSIX }, async (t) => {
