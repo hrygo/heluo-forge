@@ -452,7 +452,7 @@ Nacos 目录仅展示已启用、latest 精确版本状态为 `online` 的条目
 | `build-enterprise-bundle.mjs`：manager、engineering 两个独立入口；`verify-enterprise-bundle.mjs` 与摘要复核 | 均通过；manager 31 文件，无运行时依赖成员；engineering 制包约 4.9 秒，manager 制包及独立核验约 3.9 秒 |
 | enterprise 默认构建 | 约 5.2 秒后因 Windows 下 IAM bin 归档模式 0644 失败；原始制包路径仍受此限制 |
 | enterprise 本地 Windows 适配后构建、独立校验及 0644 反向控制 | 通过，约 3.9 秒；仅在仓库外构建进程中按 Git 的 100755 恢复 IAM bin 归档执行位，逐文件验证内容和其他模式不变。原有校验器仍拒绝 0644；132 文件，四个依赖成员，不包含 manager 文件或挂载 |
-| 现有 `release-delivery.mjs` 的 `buildDelivery`：预览、生成私版、独立校验、ZIP 与逐文件摘要核验 | 通过，生成约 1.1 秒，ZIP 22 文件与输出目录逐字节一致。Windows 使用本地 .NET ZIP 适配，交付器源码未改 |
+| 现有 `release-delivery.mjs`（现为 `scripts/lib/delivery.mjs`）的 `buildDelivery`：预览、生成私版、独立校验、ZIP 与逐文件摘要核验 | 通过，生成约 1.1 秒，ZIP 22 文件与输出目录逐字节一致。Windows 使用本地 .NET ZIP 适配，交付器源码未改 |
 | manager `verify-host.mjs`，仅在仓库外适配为官方 Electron 执行 ASAR CLI | 11 项全部通过，约 25.3 秒；新 HOME/profile、空 npm 缓存离线安装，真实 DSH 0.2.2-rc.2 与合成 Nacos，覆盖 HTTP 准入、响应丢失回执、并发写入、重启、热禁用/启用及卸载保留数据 |
 | 三个实际 TGZ 的全新 profile 离线安装、配置 dump 与真实 DSH HTTP 启动 | 通过，约 14.3 秒；enterprise 单独安装不安装或挂载 manager；三包共存时 manager、IAM、研发 UI 各一行，manager 已认证接口可用 |
 | enterprise 补丁/包形状、manager 独立包、同 Host IAM 用例 | 10 项全部通过、无跳过，约 0.5 秒 |

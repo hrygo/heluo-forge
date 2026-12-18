@@ -394,7 +394,7 @@ test('the verifier names budget and corruption as distinct categories (issue #40
 test('every product entry verifies through the shared function (issue #402)', () => {
   // Same budget and same diagnostics for the CLI, the private-build preflight
   // and the delivery preflight: they must all call `verifyBundle()`.
-  for (const relative of ['scripts/lib/private-bundle.mjs', 'scripts/release-delivery.mjs', 'scripts/build-public-release.mjs']) {
+  for (const relative of ['scripts/lib/private-bundle.mjs', 'scripts/lib/delivery.mjs', 'scripts/build-public-release.mjs']) {
     const text = readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
     assert.match(text, /verifyBundle/u, `${relative} must verify through the shared entry`);
   }

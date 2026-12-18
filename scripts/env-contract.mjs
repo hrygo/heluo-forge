@@ -16,9 +16,8 @@
  *   node scripts/env-contract.mjs validate <file>        judge a document with the build's own rules, before it is saved
  *   node scripts/env-contract.mjs stage --output <file>  read the Secret from the environment, judge it and write it for the build
  *
- * `validate` and `stage` take `--build-config <file>`, the repository's build configuration of a
- * rehearsal: which extensions the package carries comes from `deploy/build.json` of this checkout,
- * and a document is judged against that list. The workflow names no file and reads the checkout's.
+ * A document is judged against the extension list of the checkout's `deploy/build.json`: which
+ * extensions the package carries comes from it, and the workflow reads the checkout's.
  */
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -28,7 +27,6 @@ import {
   BUILD_CONFIG_PATH,
   DECLARED_RELEASE_KEYS,
   DESKTOP_EXTENSION_REGISTRY,
-  buildConfigFromJsonText,
   extensionZonesPath,
   LEGACY_RELEASE_KEYS,
   RELEASE_CONFIG_SECRET,
@@ -212,7 +210,7 @@ function report() {
     'Write "$schema" at the top of the document, pointing at a copy of that file, and an editor completes the key names and marks what is out of shape.',
     `declared keys: ${DECLARED_RELEASE_KEYS.length}   legacy keys: ${Object.keys(LEGACY_RELEASE_KEYS).length}   keys the document may carry: ${RELEASE_DOCUMENT_KEYS.length}`,
     'Each row is the key at its path in the document, then its sensitivity, kind, whether it is required and where it may come from.',
-    'A key has this one name: the document, a KEY=VALUE file of a local drill and every refusal name it by the same path.',
+    'A key has this one name: the document and every refusal name it by the same path.',
   ];
   for (const part of RELEASE_DOCUMENT_PARTS) {
     lines.push('', `${part} — ${PART_TITLES[part]}`);
@@ -242,16 +240,16 @@ function report() {
 /**
  * Judge a document with the rules the build applies, without building anything. A bad document
  * stops here with the key's path in the document; the value is never part of what is printed.
- * It is judged against the extension list of the build configuration, as the build judges it.
+ * It is judged against the extension list of the checkout's build configuration, as the build judges it.
  *
  * @returns {{values: Record<string, string>, extensions: string[], undelivered: string[]}} the keys set,
  *   the extensions the package carries, each by its plugin directory with its networks, and the paths the list leaves out
  */
-async function judge(text, { buildConfig } = {}) {
+async function judge(text) {
   const values = releaseConfigFromJsonText(text);
   // Loaded here, not at the top: `report` and `template` answer from the declaration alone.
   const { judgeReleaseConfiguration } = await import('./build-employee-package.mjs');
-  const { desktopExtensions, undelivered } = judgeReleaseConfiguration({ document: values, buildConfig });
+  const { desktopExtensions, undelivered } = judgeReleaseConfiguration({ document: values });
   return {
     values,
     extensions: (desktopExtensions ?? []).map(({ directory, networkZones, disabled }) => `${directory}${networkZones === undefined ? '' : ` (${networkZones.join(', ')})`}${disabled === true ? ' (disabled)' : ''}`),
@@ -259,21 +257,7 @@ async function judge(text, { buildConfig } = {}) {
   };
 }
 
-/** The build configuration a rehearsal names with `--build-config <file>`, or undefined to read the checkout's. */
-function namedBuildConfig(path) {
-  if (typeof path !== 'string' || path === '') {
-    throw Object.assign(new Error('--build-config needs the path of a build configuration file'), { code: 'BAD_ARGUMENT' });
-  }
-  let text;
-  try {
-    text = readFileSync(resolve(path), 'utf8');
-  } catch {
-    throw Object.assign(new Error('cannot read the build configuration file; check that it exists and is accessible'), { code: 'CONFIG_UNREADABLE' });
-  }
-  return buildConfigFromJsonText(text);
-}
-
-async function validate(path, options) {
+async function validate(path) {
   if (typeof path !== 'string' || path === '') {
     throw Object.assign(new Error('validate needs the path of a release configuration document'), { code: 'BAD_ARGUMENT' });
   }
@@ -283,7 +267,7 @@ async function validate(path, options) {
   } catch {
     throw Object.assign(new Error('cannot read the release configuration document; check that it exists and is accessible'), { code: 'CONFIG_UNREADABLE' });
   }
-  return judge(text, options);
+  return judge(text);
 }
 
 /** The job summary, one row per section: which keys the document gave, at their paths. Names only. */
@@ -313,7 +297,7 @@ function summaryOf({ values, extensions, undelivered }) {
  * The workflow's step before the build: read the Secret, judge it, and hand the build a file.
  * Only this step's process sees the whole document.
  */
-function stage(output, options) {
+function stage(output) {
   if (typeof output !== 'string' || output === '') throw Object.assign(new Error('stage needs --output <file>'), { code: 'BAD_ARGUMENT' });
   const text = process.env[RELEASE_CONFIG_SECRET];
   if (typeof text !== 'string' || text.trim() === '') {
@@ -322,7 +306,7 @@ function stage(output, options) {
       { code: 'CONFIG_UNREADABLE' },
     );
   }
-  return judge(text, options).then((judged) => {
+  return judge(text).then((judged) => {
     const { values } = judged;
     // The runner masks the Secret as one whole string. A value that reached a log line on its own
     // would show, so each sensitive value is registered as a mask of its own: every secret
@@ -353,9 +337,7 @@ const argumentError = (message) => Object.assign(new Error(message), { code: 'BA
 function parseCommandArguments(command, rest) {
   const flags = command === 'report' ? new Set(['--json'])
     : command === 'template' ? new Set(['--required']) : new Set();
-  const valued = new Map(command === 'stage'
-    ? [['--output', 'output'], ['--build-config', 'buildConfig']]
-    : command === 'validate' ? [['--build-config', 'buildConfig']] : []);
+  const valued = new Map(command === 'stage' ? [['--output', 'output']] : []);
   const options = {};
   const positionals = [];
   for (let index = 0; index < rest.length; index += 1) {
@@ -376,12 +358,10 @@ function parseCommandArguments(command, rest) {
         value = argument.slice(equals + 1);
       }
       if (value === undefined || value === '' || value.startsWith('-')) {
-        throw argumentError(name === '--build-config'
-          ? '--build-config needs the path of a build configuration file'
-          : '--output needs the path of a staged file');
+        throw argumentError('--output needs the path of a staged file');
       }
       if (Object.hasOwn(options, key)) throw argumentError(`${name} given more than once`);
-      options[key] = key === 'buildConfig' ? namedBuildConfig(value) : value;
+      options[key] = value;
       continue;
     }
     if (argument.startsWith('-')) throw argumentError(`unknown argument ${argument}`);
@@ -416,19 +396,19 @@ async function main(argv) {
     return;
   }
   if (command === 'validate') {
-    const { options, positionals } = parseCommandArguments(command, rest);
+    const { positionals } = parseCommandArguments(command, rest);
     expectPositionals(positionals, 1);
-    const { values } = await validate(positionals[0], options);
+    const { values } = await validate(positionals[0]);
     console.log(`release configuration: ${Object.keys(values).length} of ${RELEASE_DOCUMENT_KEYS.length} keys set, none refused`);
     return;
   }
   if (command === 'stage') {
     const { options, positionals } = parseCommandArguments(command, rest);
     expectPositionals(positionals, 0);
-    await stage(options.output, options);
+    await stage(options.output);
     return;
   }
-  console.error('usage: node scripts/env-contract.mjs report [--json] | template [--required] | schema | validate <file> [--build-config <file>] | stage --output <file> [--build-config <file>]');
+  console.error('usage: node scripts/env-contract.mjs report [--json] | template [--required] | schema | validate <file> | stage --output <file>');
   process.exitCode = 1;
 }
 

@@ -6,7 +6,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ENTERPRISE_CONFIG_FILE, parseEnterpriseConfig } from '../../scripts/lib/enterprise-config-file.mjs';
 import { PrivateBundleError } from '../../scripts/lib/private-bundle.mjs';
-import { RELEASE_CONFIG_SECRET, RELEASE_DOCUMENT_KEYS, releaseDocumentOf } from '../../scripts/lib/release-config.mjs';
+import { RELEASE_DOCUMENT_KEYS, releaseDocumentOf } from '../../scripts/lib/release-config.mjs';
 import { selectionOf, temp } from './employee-package-fixture.mjs';
 
 export const TAG = 'v1.2.3';
@@ -41,9 +41,6 @@ export function writeDocument(t, values, { text } = {}) {
  * and the keys it can carry at their paths and no other.
  */
 export const documentOf = (values) => releaseDocumentOf(Object.fromEntries(Object.entries(values).filter(([key]) => RELEASE_DOCUMENT_KEYS.includes(key))));
-
-/** The environment of a rehearsal that hands a document over: the one variable the staging step reads. */
-export const envOf = (text) => ({ [RELEASE_CONFIG_SECRET]: text });
 
 /** The build configuration of a package that lists these plugin directories and nothing else: what the build reads from `deploy/build.json`, as a test states it to the build. */
 export const listing = (...directories) => selectionOf({ 'common.build.desktopExtensions': directories.join(', ') });
@@ -82,11 +79,4 @@ export function filesUnder(directory) {
   };
   walk(directory);
   return files.sort();
-}
-
-export function writeEnvFile(t, values) {
-  const root = temp(t ?? { after() {} }, 'forge-employee-env-');
-  const file = join(root, 'employee.env');
-  writeFileSync(file, `${Object.entries(values).map(([key, value]) => `${key}=${value}`).join('\n')}\n`, { mode: 0o600 });
-  return file;
 }

@@ -16,10 +16,10 @@ import { basename, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { APP_IDENTITY, buildDelivery, writeBrandingAssets } from '../scripts/release-delivery.mjs';
+import { APP_IDENTITY, buildDelivery, writeBrandingAssets } from '../scripts/lib/delivery.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
-import { buildConfig, GITEE_VALIDATOR_MODULES, parseEnvConfig, PrivateBundleError } from '../scripts/lib/private-bundle.mjs';
+import { buildConfig, PrivateBundleError } from '../scripts/lib/private-bundle.mjs';
 import { zipDirectory } from '../scripts/lib/release-support.mjs';
 import { readEmbeddedClientSecret } from '../scripts/init-enterprise-plugin.mjs';
 import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
@@ -68,34 +68,26 @@ function publicTarball() {
       path: `node_modules/@heluo/forge-core-iam/src/${name}`,
       body: readFileSync(new URL(`../packages/forge-core-iam/src/${name}`, import.meta.url)),
     })),
-    ...GITEE_VALIDATOR_MODULES.map((name) => ({
-      path: `node_modules/@heluo/forge-plugin-gitee/src/${name}`,
-      body: readFileSync(new URL(`../packages/forge-plugin-gitee/src/${name}`, import.meta.url)),
-    })),
   ]);
 }
+
+/** The IAM configuration of every test, as a record and as the snapshot the builder takes. */
+const VALUES = Object.freeze({
+  'plugin.iam.authMode': 'public',
+  'plugin.iam.discoveryUrl': 'https://iam.corp.example/.well-known/openid-configuration',
+  'plugin.iam.clientId': 'test-client',
+  'plugin.iam.scopes': 'openid profile',
+  'plugin.iam.callbackPort': '17321',
+  'plugin.iam.managedModels.baseURL': 'https://gateway.corp.example/v1',
+  'plugin.iam.defaultProvider': 'route-1',
+});
 
 function fixture(t) {
   const root = temp(t);
   const publicPath = join(root, 'public.tgz');
   const bytes = publicTarball();
   writeFileSync(publicPath, bytes);
-  const configPath = join(root, 'enterprise.env');
-  writeFileSync(
-    configPath,
-    [
-      'plugin.iam.authMode=public',
-      'plugin.iam.discoveryUrl=https://iam.corp.example/.well-known/openid-configuration',
-      'plugin.iam.clientId=test-client',
-      'plugin.iam.scopes=openid profile',
-      'plugin.iam.callbackPort=17321',
-      'plugin.iam.managedModels.baseURL=https://gateway.corp.example/v1',
-      'plugin.iam.defaultProvider=route-1',
-      '',
-    ].join('\n'),
-  );
-  chmodSync(configPath, 0o600);
-  return { root, publicPath, configPath, sha256: sha256Of(bytes) };
+  return { root, publicPath, config: buildConfig(VALUES), values: VALUES, sha256: sha256Of(bytes) };
 }
 
 function sha256Of(bytes) {
@@ -110,22 +102,21 @@ function expectCode(fn, code) {
   });
 }
 
-test('delivery plan distinguishes Nacos password from an explicitly embedded IAM client secret', t => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
-  const baseEnv = readFileSync(configPath, 'utf8').split('\n').filter(line => !line.startsWith('plugin.iam.authMode='));
+test('delivery plan distinguishes Nacos password from an explicitly embedded IAM client secret', (t) => {
+  const { root, publicPath, values, sha256 } = fixture(t);
+  const { 'plugin.iam.authMode': _mode, ...baseValues } = values;
   for (const withClientSecret of [false, true]) {
-    const config = buildConfig(parseEnvConfig([
-      ...baseEnv,
-      `plugin.iam.authMode=${withClientSecret ? 'confidential' : 'public'}`,
-      ...(withClientSecret ? [
-        'plugin.iam.clientAuthMethod=client_secret_post',
-        'plugin.iam.clientSecretRef=enterprise-oidc',
-        'plugin.iam.secrets.clientSecret=synthetic-client-secret',
-      ] : []),
-    ].join('\n'), { allowSecret: true }));
+    const config = buildConfig({
+      ...baseValues,
+      'plugin.iam.authMode': withClientSecret ? 'confidential' : 'public',
+      ...(withClientSecret ? {
+        'plugin.iam.clientAuthMethod': 'client_secret_post',
+        'plugin.iam.clientSecretRef': 'enterprise-oidc',
+        'plugin.iam.secrets.clientSecret': 'synthetic-client-secret',
+      } : {}),
+    });
     const result = buildDelivery({ publicPath, publicSha256: sha256, config,
-      embedClientSecret: withClientSecret, version: '0.1.0-corp.1',
-      output: join(root, 'delivery'), toolRoot: TOOL_ROOT, dryRun: true });
+      version: '0.1.0-corp.1', output: join(root, 'delivery'), toolRoot: TOOL_ROOT, dryRun: true });
     assert.equal(result.plan.clientSecretEmbedded, withClientSecret);
     assert.deepEqual(result.plan.embeddedSecrets, []);
     assert.doesNotMatch(JSON.stringify(result.plan), /synthetic-client-secret|synthetic-password/);
@@ -133,12 +124,12 @@ test('delivery plan distinguishes Nacos password from an explicitly embedded IAM
 });
 
 test('dry-run prints the redacted plan and writes nothing', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
+  const { root, publicPath, config, sha256 } = fixture(t);
   const output = join(root, 'delivery');
   const result = buildDelivery({
     publicPath,
     publicSha256: sha256,
-    configPath,
+    config,
     version: '0.1.0-corp.1',
     output,
     toolRoot: TOOL_ROOT,
@@ -159,22 +150,21 @@ test('dry-run prints the redacted plan and writes nothing', (t) => {
   assert.match(result.digest, /^[0-9a-f]{64}$/u);
 });
 
-test('delivery rejects unvalidated snapshots and preserves the preview digest for validated input', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
+test('delivery rejects unvalidated snapshots and gives one configuration one preview digest', (t) => {
+  const { root, publicPath, config, values, sha256 } = fixture(t);
   const output = join(root, 'delivery');
-  const input = { publicPath, publicSha256: sha256, configPath, version: '0.1.0-corp.1', output, dryRun: true };
-  const config = buildConfig(parseEnvConfig(readFileSync(configPath, 'utf8')));
+  const input = { publicPath, publicSha256: sha256, config, version: '0.1.0-corp.1', output, dryRun: true };
+  // A copy is not the snapshot validation issued, however equal it looks.
   expectCode(() => buildDelivery({ ...input, config: structuredClone(config) }), 'CONFIG_INVALID');
-  assert.equal(buildDelivery({ ...input, configPath: undefined, config }).digest, buildDelivery(input).digest);
+  // The same values, judged again, are the same configuration: the digest does not depend on which run judged them.
+  assert.equal(buildDelivery({ ...input, config: buildConfig(values) }).digest, buildDelivery(input).digest);
   assert.equal(existsSync(output), false);
 });
 
 test('a login-only plan reports that gateway and revocation are not configured', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
-  const config = readFileSync(configPath, 'utf8').split('\n')
-    .filter((line) => !line.startsWith('plugin.iam.managedModels.baseURL=') && !line.startsWith('plugin.iam.defaultProvider='));
-  writeFileSync(configPath, config.join('\n'));
-  const result = buildDelivery({ publicPath, publicSha256: sha256, configPath, version: '0.1.0-corp.1', output: join(root, 'delivery'), toolRoot: TOOL_ROOT, dryRun: true });
+  const { root, publicPath, values, sha256 } = fixture(t);
+  const { 'plugin.iam.managedModels.baseURL': _base, 'plugin.iam.defaultProvider': _provider, ...loginOnly } = values;
+  const result = buildDelivery({ publicPath, publicSha256: sha256, config: buildConfig(loginOnly), version: '0.1.0-corp.1', output: join(root, 'delivery'), toolRoot: TOOL_ROOT, dryRun: true });
   assert.equal(result.plan.loginReady, true);
   assert.equal(result.plan.gatewayConfigured, false);
   assert.equal(result.plan.revocationConfigured, false);
@@ -182,90 +172,45 @@ test('a login-only plan reports that gateway and revocation are not configured',
 
 // --- properties first pinned through the retired maker CLIs, now at the builder entry ---
 
-test('a git-ignored configuration inside a checkout is accepted and never packed; the checkout stays a forbidden output', (t) => {
-  const { root, publicPath, sha256 } = fixture(t);
+test('the checkout the builder is pointed at stays a forbidden output', (t) => {
+  const { publicPath, config, sha256 } = fixture(t);
   const outside = temp(t);
-  const ignoredConfig = join(root, '.env');
-  writeFileSync(ignoredConfig, readFileSync(join(root, 'enterprise.env')), { mode: 0o600 });
-  writeFileSync(join(root, '.gitignore'), readFileSync(join(TOOL_ROOT, '.gitignore')));
-  execFileSync('git', ['init', '-q', root]);
-  execFileSync('git', ['check-ignore', '-q', '--', '.env'], { cwd: root });
-  mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
+  const checkout = temp(t);
+  mkdirSync(join(checkout, 'scripts', 'lib'), { recursive: true });
   for (const file of ['init-enterprise-plugin.mjs', 'lib/cli-registration.mjs']) {
-    writeFileSync(join(root, 'scripts', file), readFileSync(join(TOOL_ROOT, 'scripts', file)));
+    writeFileSync(join(checkout, 'scripts', file), readFileSync(join(TOOL_ROOT, 'scripts', file)));
   }
 
-  const input = { publicPath, publicSha256: sha256, configPath: ignoredConfig, version: '0.1.0-corp.1', toolRoot: root };
+  const input = { publicPath, publicSha256: sha256, config, version: '0.1.0-corp.1', toolRoot: checkout };
   const output = join(outside, 'delivery');
   const plan = buildDelivery({ ...input, output, dryRun: true });
   const result = buildDelivery({ ...input, output, confirm: plan.digest.slice(0, 16) });
   assert.equal(result.written, true);
-  const files = readBundleEntries(readFileSync(result.privateTarball), { withContent: true });
-  assert.equal(files.some((file) => file.path.split('/').includes('.env')), false);
 
-  const forbiddenOutput = join(root, 'forbidden-output');
+  const forbiddenOutput = join(checkout, 'forbidden-output');
   expectCode(() => buildDelivery({ ...input, output: forbiddenOutput, dryRun: true }), 'OUTPUT_INSIDE_REPO');
   assert.equal(existsSync(forbiddenOutput), false);
 });
 
 test('a configuration changed between preview and confirmation is refused', (t) => {
   // The plan digest binds the configuration: what was previewed is the only thing a confirmation can build.
-  const { root, publicPath, configPath, sha256 } = fixture(t);
+  const { root, publicPath, values, sha256 } = fixture(t);
   const output = join(root, 'delivery');
-  const input = { publicPath, publicSha256: sha256, configPath, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT };
-  const { digest } = buildDelivery({ ...input, dryRun: true });
-  writeFileSync(configPath, readFileSync(configPath, 'utf8').replace('plugin.iam.clientId=test-client', 'plugin.iam.clientId=other-client'));
-  expectCode(() => buildDelivery({ ...input, confirm: digest.slice(0, 16) }), 'CONFIRM_MISMATCH');
+  const input = { publicPath, publicSha256: sha256, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT };
+  const { digest } = buildDelivery({ ...input, config: buildConfig(values), dryRun: true });
+  const changed = buildConfig({ ...values, 'plugin.iam.clientId': 'other-client' });
+  expectCode(() => buildDelivery({ ...input, config: changed, confirm: digest.slice(0, 16) }), 'CONFIRM_MISMATCH');
   assert.equal(existsSync(output), false);
   assert.equal(existsSync(`${output}.zip`), false);
 });
 
-test('a missing configuration file is refused without its path in the error', (t) => {
-  const { root, publicPath, sha256 } = fixture(t);
-  const marker = 'sensitive-config-path-marker';
-  assert.throws(
-    () => buildDelivery({ publicPath, publicSha256: sha256, configPath: join(root, marker), version: '0.1.0-corp.1',
-      output: join(root, 'delivery'), toolRoot: TOOL_ROOT, dryRun: true }),
-    (error) => error.code === 'CONFIG_UNREADABLE' && error.message.includes(marker) === false,
-  );
-});
-
-test('a package without complete IAM login config is refused before writing', (t) => {
-  const { root, publicPath, sha256 } = fixture(t);
-  const configPath = join(root, 'incomplete.env');
-  writeFileSync(
-    configPath,
-    [
-      'plugin.iam.authMode=public',
-      'plugin.iam.issuer=https://iam.corp.example',
-      'plugin.iam.clientId=test-client',
-      '',
-    ].join('\n'),
-  );
-  chmodSync(configPath, 0o600);
-  const output = join(root, 'delivery');
-  expectCode(
-    () => buildDelivery({
-      publicPath,
-      publicSha256: sha256,
-      configPath,
-      version: '0.1.0-corp.1',
-      output,
-      toolRoot: TOOL_ROOT,
-      dryRun: true,
-    }),
-    'CONFIG_INVALID',
-  );
-  assert.equal(existsSync(output), false);
-});
-
 test('builder writes the asset package and a zip, with no employee launcher', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
+  const { root, publicPath, config, sha256 } = fixture(t);
   const output = join(root, 'delivery');
   const plan = buildDelivery({
     publicPath,
     publicSha256: sha256,
-    configPath,
+    config,
     version: '0.1.0-corp.1',
     output,
     toolRoot: TOOL_ROOT,
@@ -274,7 +219,7 @@ test('builder writes the asset package and a zip, with no employee launcher', (t
   const result = buildDelivery({
     publicPath,
     publicSha256: sha256,
-    configPath,
+    config,
     version: '0.1.0-corp.1',
     output,
     toolRoot: TOOL_ROOT,
@@ -335,13 +280,13 @@ test('builder writes the asset package and a zip, with no employee launcher', (t
 });
 
 test('a wrong confirmation writes nothing', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
+  const { root, publicPath, config, sha256 } = fixture(t);
   const output = join(root, 'delivery');
   expectCode(
     () => buildDelivery({
       publicPath,
       publicSha256: sha256,
-      configPath,
+      config,
       version: '0.1.0-corp.1',
       output,
       toolRoot: TOOL_ROOT,
@@ -353,50 +298,13 @@ test('a wrong confirmation writes nothing', (t) => {
   assert.equal(existsSync(`${output}.zip`), false);
 });
 
-test('a world-readable configuration is refused before any write', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
-  chmodSync(configPath, 0o644);
-  const output = join(root, 'delivery');
-  expectCode(
-    () => buildDelivery({
-      publicPath,
-      publicSha256: sha256,
-      configPath,
-      version: '0.1.0-corp.1',
-      output,
-      toolRoot: TOOL_ROOT,
-      confirm: 'aaaaaaaaaaaa',
-    }),
-    'CONFIG_PERMISSIONS',
-  );
-  assert.equal(existsSync(output), false);
-});
-
-test('a secret in the configuration cannot become part of the delivery', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
-  writeFileSync(configPath, 'plugin.iam.secrets.clientSecret=leaked-value\n');
-  chmodSync(configPath, 0o600);
-  expectCode(
-    () => buildDelivery({
-      publicPath,
-      publicSha256: sha256,
-      configPath,
-      version: '0.1.0-corp.1',
-      output: join(root, 'delivery'),
-      toolRoot: TOOL_ROOT,
-      confirm: 'aaaaaaaaaaaa',
-    }),
-    'BUNDLE_SECRET_EMBED_UNSUPPORTED',
-  );
-});
-
 test('a mismatched public digest is refused', (t) => {
-  const { root, publicPath, configPath } = fixture(t);
+  const { root, publicPath, config } = fixture(t);
   expectCode(
     () => buildDelivery({
       publicPath,
       publicSha256: '0'.repeat(64),
-      configPath,
+      config,
       version: '0.1.0-corp.1',
       output: join(root, 'delivery'),
       toolRoot: TOOL_ROOT,
@@ -407,12 +315,12 @@ test('a mismatched public digest is refused', (t) => {
 });
 
 test('output inside the source checkout is refused', (t) => {
-  const { publicPath, configPath, sha256 } = fixture(t);
+  const { publicPath, config, sha256 } = fixture(t);
   expectCode(
     () => buildDelivery({
       publicPath,
       publicSha256: sha256,
-      configPath,
+      config,
       version: '0.1.0-corp.1',
       output: join(TOOL_ROOT, 'dist', 'delivery'),
       toolRoot: TOOL_ROOT,
@@ -423,14 +331,14 @@ test('output inside the source checkout is refused', (t) => {
 });
 
 test('an out-of-checkout symlink that points back in is refused', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
+  const { root, publicPath, config, sha256 } = fixture(t);
   const link = join(root, 'into-checkout');
   symlinkSync(TOOL_ROOT, link, 'dir');
   expectCode(
     () => buildDelivery({
       publicPath,
       publicSha256: sha256,
-      configPath,
+      config,
       version: '0.1.0-corp.1',
       output: join(link, 'delivery'),
       toolRoot: TOOL_ROOT,
@@ -441,12 +349,12 @@ test('an out-of-checkout symlink that points back in is refused', (t) => {
 });
 
 test('a sibling directory named like a parent reference is not mistaken for the checkout', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
+  const { root, publicPath, config, sha256 } = fixture(t);
   const output = join(root, '..delivery');
   const plan = buildDelivery({
     publicPath,
     publicSha256: sha256,
-    configPath,
+    config,
     version: '0.1.0-corp.1',
     output,
     toolRoot: TOOL_ROOT,
@@ -456,14 +364,14 @@ test('a sibling directory named like a parent reference is not mistaken for the 
 });
 
 test('a non-empty output directory is refused', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
+  const { root, publicPath, config, sha256 } = fixture(t);
   const output = join(root, 'delivery');
   mkdirSync(output);
   writeFileSync(join(output, 'keep.txt'), 'keep');
   const plan = buildDelivery({
     publicPath,
     publicSha256: sha256,
-    configPath,
+    config,
     version: '0.1.0-corp.1',
     output,
     toolRoot: TOOL_ROOT,
@@ -473,7 +381,7 @@ test('a non-empty output directory is refused', (t) => {
     () => buildDelivery({
       publicPath,
       publicSha256: sha256,
-      configPath,
+      config,
       version: '0.1.0-corp.1',
       output,
       toolRoot: TOOL_ROOT,
@@ -484,12 +392,12 @@ test('a non-empty output directory is refused', (t) => {
   assert.equal(readFileSync(join(output, 'keep.txt'), 'utf8'), 'keep');
 });
 
-/** 先演练拿确认码，再真正打包；extra 用来注入测试用参数（如 zipCommand）。 */
-function packageDelivery({ publicPath, configPath, sha256 }, output, extra = {}) {
+/** 先预览拿确认码，再真正打包；extra 用来注入测试用参数（如 zipCommand）。 */
+function packageDelivery({ publicPath, config, sha256 }, output, extra = {}) {
   const base = {
     publicPath,
     publicSha256: sha256,
-    configPath,
+    config,
     version: '0.1.0-corp.1',
     output,
     toolRoot: TOOL_ROOT,
@@ -500,9 +408,9 @@ function packageDelivery({ publicPath, configPath, sha256 }, output, extra = {})
 }
 
 test('zip failure publishes nothing, so a retry is not blocked by OUTPUT_EXISTS', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
+  const { root, publicPath, config, sha256 } = fixture(t);
   const output = join(root, 'delivery');
-  const input = { publicPath, configPath, sha256 };
+  const input = { publicPath, config, sha256 };
   expectCode(
     () => packageDelivery(input, output, { zipCommand: join(root, 'missing', 'zip-not-here') }),
     'ARCHIVE_FAILED',
@@ -517,11 +425,11 @@ test('zip failure publishes nothing, so a retry is not blocked by OUTPUT_EXISTS'
 });
 
 test('zip failure keeps a pre-existing empty output directory and never deletes user files', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
+  const { root, publicPath, config, sha256 } = fixture(t);
   const output = join(root, 'delivery');
   mkdirSync(output);
   expectCode(
-    () => packageDelivery({ publicPath, configPath, sha256 }, output, { zipCommand: join(root, 'missing', 'zip') }),
+    () => packageDelivery({ publicPath, config, sha256 }, output, { zipCommand: join(root, 'missing', 'zip') }),
     'ARCHIVE_FAILED',
   );
   assert.equal(existsSync(output), true, '用户原有的空目录必须原样保留');
@@ -572,12 +480,12 @@ test(
   'an archive created by another process during the build is never deleted (PR #256 R4)',
   { skip: process.platform === 'win32' ? 'needs a POSIX shell to fake the zip step' : false },
   (t) => {
-    const { root, publicPath, configPath, sha256 } = fixture(t);
+    const { root, publicPath, config, sha256 } = fixture(t);
     const output = join(root, 'delivery');
     const archive = `${output}.zip`;
     const warnings = [];
     expectCode(
-      () => packageDelivery({ publicPath, configPath, sha256 }, output, {
+      () => packageDelivery({ publicPath, config, sha256 }, output, {
         zipCommand: zipReplacedByAnotherProcess(root, archive),
         warn: (message) => warnings.push(message),
       }),
@@ -596,11 +504,11 @@ test(
   'a delivery directory published by a concurrent run survives this run failing (PR #256 R4)',
   { skip: process.platform === 'win32' ? 'needs a POSIX shell to fake the zip step' : false },
   (t) => {
-    const { root, publicPath, configPath, sha256 } = fixture(t);
+    const { root, publicPath, config, sha256 } = fixture(t);
     const output = join(root, 'delivery');
     const warnings = [];
     expectCode(
-      () => packageDelivery({ publicPath, configPath, sha256 }, output, {
+      () => packageDelivery({ publicPath, config, sha256 }, output, {
         zipCommand: zipWhileAnotherProcessPublishes(root, output),
         warn: (message) => warnings.push(message),
       }),
@@ -618,12 +526,12 @@ test(
   'a failure still removes the artifacts this run created (PR #256 R4)',
   { skip: process.platform === 'win32' ? 'needs a POSIX shell to fake the zip step' : false },
   (t) => {
-    const { root, publicPath, configPath, sha256 } = fixture(t);
+    const { root, publicPath, config, sha256 } = fixture(t);
     const output = join(root, 'delivery');
     const archive = `${output}.zip`;
     const warnings = [];
     expectCode(
-      () => packageDelivery({ publicPath, configPath, sha256 }, output, {
+      () => packageDelivery({ publicPath, config, sha256 }, output, {
         zipCommand: zipFailingAfterWrite(root),
         warn: (message) => warnings.push(message),
       }),
@@ -711,35 +619,35 @@ test(
   },
 );
 
+/** A confidential configuration, with or without the client secret the package delivers. */
+function confidentialValues({ clientSecret, clientAuthMethod = 'client_secret_post' } = {}) {
+  return {
+    'plugin.iam.authMode': 'confidential',
+    'plugin.iam.discoveryUrl': 'https://iam.corp.example/.well-known/openid-configuration',
+    'plugin.iam.clientId': 'DSH',
+    'plugin.iam.clientAuthMethod': clientAuthMethod,
+    'plugin.iam.clientSecretRef': 'enterprise-oidc',
+    'plugin.iam.scopes': 'openid profile offline_access',
+    ...(clientSecret === undefined ? {} : { 'plugin.iam.secrets.clientSecret': clientSecret }),
+  };
+}
+
 test('内嵌客户端密钥：写进交付目录，但不进插件包、不进 plan、不落 zip 之外的明文清单', (t) => {
   const { root, publicPath, sha256 } = fixture(t);
   const secret = 'corp-secret-value-abcdef';
-  const configPath = join(root, 'confidential.env');
-  writeFileSync(configPath, [
-    'plugin.iam.authMode=confidential',
-    'plugin.iam.discoveryUrl=https://iam.corp.example/.well-known/openid-configuration',
-    'plugin.iam.clientId=DSH',
-    'plugin.iam.clientAuthMethod=client_secret_post',
-    'plugin.iam.clientSecretRef=enterprise-oidc',
-    'plugin.iam.scopes=openid profile offline_access',
-    '',
-  ].join('\n'));
-  chmodSync(configPath, 0o600);
-  const withSecret = `${configPath}.secret`;
-  writeFileSync(withSecret, `${readFileSync(configPath, 'utf8')}plugin.iam.secrets.clientSecret=${secret}\n`);
-  chmodSync(withSecret, 0o600);
   const output = join(root, 'delivery');
-  const base = { publicPath, publicSha256: sha256, configPath: withSecret, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT };
+  const base = { publicPath, publicSha256: sha256, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT };
 
-  // 默认仍然拒绝：内嵌密钥必须由构建显式选择。
-  expectCode(() => buildDelivery({ ...base, dryRun: true }), 'BUNDLE_SECRET_EMBED_UNSUPPORTED');
+  // 密钥只随校验签发的配置快照交来：一个在外面拼出来的对象，预览之前就被拒绝。
+  expectCode(() => buildDelivery({ ...base, config: { ...buildConfig(confidentialValues()), secret: { clientSecret: secret } }, dryRun: true }), 'CONFIG_INVALID');
   assert.equal(existsSync(output), false);
 
-  const plan = buildDelivery({ ...base, embedClientSecret: true, dryRun: true });
+  const config = buildConfig(confidentialValues({ clientSecret: secret }));
+  const plan = buildDelivery({ ...base, config, dryRun: true });
   assert.equal(plan.plan.clientSecretEmbedded, true);
   assert.equal(JSON.stringify(plan.plan).includes(secret), false, 'plan 只报摘要口径，不能带密钥原文');
 
-  const result = buildDelivery({ ...base, embedClientSecret: true, confirm: plan.digest.slice(0, 16) });
+  const result = buildDelivery({ ...base, config, confirm: plan.digest.slice(0, 16) });
   assert.equal(result.written, true);
 
   const pluginDir = join(output, 'enterprise-plugin');
@@ -790,13 +698,10 @@ test('内嵌客户端密钥：写进交付目录，但不进插件包、不进 p
   assert.match(command, /--method client_secret_post/u, '手工预置命令使用本包登记的认证方法');
 
   // 认证方法按包写入，不写死。
-  const basicConfig = `${configPath}.basic`;
-  writeFileSync(basicConfig, readFileSync(withSecret, 'utf8')
-    .replace('plugin.iam.clientAuthMethod=client_secret_post', 'plugin.iam.clientAuthMethod=client_secret_basic'));
-  chmodSync(basicConfig, 0o600);
+  const basicConfig = buildConfig(confidentialValues({ clientSecret: secret, clientAuthMethod: 'client_secret_basic' }));
   const basicOutput = join(root, 'delivery-basic');
-  const basicPlan = buildDelivery({ ...base, configPath: basicConfig, output: basicOutput, embedClientSecret: true, dryRun: true });
-  buildDelivery({ ...base, configPath: basicConfig, output: basicOutput, embedClientSecret: true, confirm: basicPlan.digest.slice(0, 16) });
+  const basicPlan = buildDelivery({ ...base, config: basicConfig, output: basicOutput, dryRun: true });
+  buildDelivery({ ...base, config: basicConfig, output: basicOutput, confirm: basicPlan.digest.slice(0, 16) });
   const basicGuide = readFileSync(join(basicOutput, 'INSTALL.md'), 'utf8');
   assert.match(basicGuide, /--method client_secret_basic/u);
   assert.doesNotMatch(basicGuide, /--method client_secret_post/u);
@@ -806,30 +711,17 @@ test('历史 issuer 写进 client-secret.json，供安装器在换环境后更�
   // 同一 ref 在旧交付里绑定过别的 issuer 时，目标机的 set 会被凭据库拒绝；构建方知道旧值，
   // 就以 --previous-issuer 传入，安装器据此逐个 replace。
   const { root, publicPath, sha256 } = fixture(t);
-  const configPath = join(root, 'confidential.env');
-  writeFileSync(configPath, [
-    'plugin.iam.authMode=confidential',
-    'plugin.iam.discoveryUrl=https://iam.corp.example/.well-known/openid-configuration',
-    'plugin.iam.clientId=DSH',
-    'plugin.iam.clientAuthMethod=client_secret_post',
-    'plugin.iam.clientSecretRef=enterprise-oidc',
-    'plugin.iam.scopes=openid profile offline_access',
-    'plugin.iam.secrets.clientSecret=corp-secret-value-abcdef',
-    '',
-  ].join('\n'));
-  chmodSync(configPath, 0o600);
   const output = join(root, 'delivery');
   const result = packageDelivery(
-    { publicPath, configPath, sha256 },
+    { publicPath, config: buildConfig(confidentialValues({ clientSecret: 'corp-secret-value-abcdef' })), sha256 },
     output,
-    { embedClientSecret: true, previousIssuers: ['https://old.corp.example/oidc'] },
+    { previousIssuers: ['https://old.corp.example/oidc'] },
   );
   assert.equal(result.written, true);
   const binding = JSON.parse(readFileSync(join(output, 'enterprise-plugin', 'client-secret.json'), 'utf8'));
   assert.deepEqual(binding.previousIssuers, ['https://old.corp.example/oidc']);
   assert.equal(JSON.stringify(binding).includes('corp-secret-value-abcdef'), false, '绑定文件不含密钥原文');
 });
-
 // ---- outer brand materials -----------------------------------------------------
 
 const BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');

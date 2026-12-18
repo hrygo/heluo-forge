@@ -9,8 +9,8 @@ import { RESERVED_REQUEST_HEADERS } from './header-contract.mjs';
 // being smuggled in through configuration.
 const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
 
-// Mirrors userinfo.PROFILE_FIELD_KEYS. config.mjs also ships in the standalone
-// maker toolchain, which deliberately carries only the validator closure, so it
+// Mirrors userinfo.PROFILE_FIELD_KEYS. config.mjs also ships in the private
+// bundle maker's toolchain, which deliberately carries only the validator closure, so it
 // must not import the UserInfo client; a unit test keeps the two lists equal.
 // 内部键（issue #877）与 IAM 实测声明：workNo=工号(employeeNumber)、
 // name=姓名(displayName)、oaAccount=OA 账号(giveName)、email=邮箱(email)、

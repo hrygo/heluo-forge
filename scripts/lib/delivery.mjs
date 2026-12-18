@@ -43,24 +43,24 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { readBundleEntries } from './lib/bundle-archive.mjs';
-import { verifyBundle } from './verify-enterprise-bundle.mjs';
-import { readManifest, readProductIcons, verifyAsset } from './derive-brand-icons.mjs';
+import { readBundleEntries } from './bundle-archive.mjs';
+import { verifyBundle } from '../verify-enterprise-bundle.mjs';
+import { readManifest, readProductIcons, verifyAsset } from '../derive-brand-icons.mjs';
 import {
   inspectPublicTarball,
   isLoginConfigured,
   makePrivateBundle,
   planDigest,
   PrivateBundleError,
-  resolveBundleConfig,
+  requireValidatedConfig,
   SUPPORTED_PLATFORMS,
-} from './lib/private-bundle.mjs';
-import { credentialRefOf, deliveredSecretFileOf } from './lib/release-config.mjs';
-import { assertOutsideDirectory, sha256, zipDirectory } from './lib/release-support.mjs';
+} from './private-bundle.mjs';
+import { credentialRefOf, deliveredSecretFileOf } from './release-config.mjs';
+import { assertOutsideDirectory, sha256, zipDirectory } from './release-support.mjs';
 import {
   CLIENT_SECRET_CIPHER, CLIENT_SECRET_ENCRYPTED_SCHEMA, encryptClientSecretEnvelope, encryptDeliverySecret,
   IAM_SECRET_PLUGIN, SECRETS_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA, SECRETS_DIRECTORY,
-} from './init-enterprise-plugin.mjs';
+} from '../init-enterprise-plugin.mjs';
 
 const INSTALLER_SCRIPT = 'init-enterprise-plugin.mjs';
 const CLI_HELPER = 'cli-registration.mjs';
@@ -391,8 +391,8 @@ node "$DSH_HOME/profiles/heluo-desktop/node_modules/@heluo/forge-enterprise-bund
 /**
  * Build the delivery directory and zip.
  *
- * @param {{publicPath: string, publicSha256: string, configPath?: string,
- *   config?: ReturnType<typeof import('./lib/private-bundle.mjs').buildConfig>, version: string,
+ * @param {{publicPath: string, publicSha256: string,
+ *   config: ReturnType<typeof import('./private-bundle.mjs').buildConfig>, version: string,
  *   output: string, toolRoot?: string, dryRun?: boolean, confirm?: string, zipCommand?: string,
  *   iamConfigCarrier?: 'patch' | 'unified-file', secretsCarrier?: 'binding-file' | 'manifest',
  *   secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>,
@@ -413,19 +413,15 @@ export function buildDelivery(input) {
   if (publicInfo.sha256 !== input.publicSha256.toLowerCase()) {
     fail('PUBLIC_DIGEST_MISMATCH', `public tarball digest ${publicInfo.sha256} does not match ${input.publicSha256}`);
   }
-  const toolRoot = resolve(input.toolRoot ?? join(dirname(fileURLToPath(import.meta.url)), '..'));
+  const toolRoot = resolve(input.toolRoot ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..'));
   const installerFiles = installerSources(toolRoot);
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
-  const config = resolveBundleConfig({
-    config: input.config,
-    configPath: input.configPath,
-    allowSecret: input.embedClientSecret === true,
-  });
+  const config = requireValidatedConfig(input.config);
   // 密钥在打包时加密写入交付目录、不进 tgz（插件拒收内联密钥）：安装器装完后在内存中
   // 解密并写入目标机凭据库，然后按交付形态清理或保留。
   // 员工构建写密钥清单：`secrets/` 下每个密钥一个加密文件，清单逐条列出，IAM 客户端
-  // 密钥的绑定字段也在清单里。未指定时沿用 tarball 旁的绑定文件（#901）。
-  // 演练也走这段校验：演练通过而正式打包才被拒，说明预览没有说出全部条件。
+  // 密钥的绑定字段也在清单里。未指定时沿用 tarball 旁的绑定文件。
+  // 预览（dryRun）也走这段校验：预览通过而正式打包才被拒，说明预览没有说出全部条件。
   const secretsCarrier = input.secretsCarrier ?? 'binding-file';
   if (!['binding-file', 'manifest'].includes(secretsCarrier)) fail('CONFIG_INVALID', `unknown secrets carrier "${String(secretsCarrier)}"`);
   if (secretsCarrier !== 'manifest' && (input.secrets ?? []).length > 0) {

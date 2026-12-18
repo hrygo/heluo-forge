@@ -14,12 +14,12 @@ import { ENTERPRISE_CONFIG_FILE } from '../../scripts/lib/enterprise-config-file
 import { RELEASE_DOCUMENT_KEYS, desktopExtensionZonesPath } from '../../scripts/lib/release-config.mjs';
 import { releaseManifestOf } from '../../scripts/lib/release-manifest.mjs';
 import { inspectEmployeePackage } from '../../services/forge-desktop/src/first-run.mjs';
-import { BASE_ONLY, ENTRY, ENGINEERING, TAG, documentOf, enterpriseConfigOf, envOf, expectCode, filesUnder, listing, writeDocument, writeEnvFile } from '../support/build-employee-package-harness.mjs';
-import { copyExtensionSources, documentEnv, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, selectionOf, setSyntheticEgmLock, sha256Of, sourceRepo, stageSyntheticEgmArchive, temp, VALUES, writeSyntheticEgmArchive } from '../support/employee-package-fixture.mjs';
+import { BASE_ONLY, ENTRY, ENGINEERING, TAG, documentOf, enterpriseConfigOf, expectCode, filesUnder, listing, writeDocument } from '../support/build-employee-package-harness.mjs';
+import { copyExtensionSources, recordOf, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, selectionOf, setSyntheticEgmLock, sha256Of, sourceRepo, stageSyntheticEgmArchive, temp, VALUES, writeSyntheticEgmArchive } from '../support/employee-package-fixture.mjs';
 
 /* ── 伴随包（Teamflow）────────────────────────────────────────────────────
  * 伴随包在制包机取得并放进交付目录，而不是进仓库：`--companions-from` 读现成
- * tgz，`--companions-npm-registry` 经注入的 pack 命令取得。两种来源都要复核
+ * tgz，文档的 `common.build.companionNpmRegistry` 经注入的 pack 命令取得。两种来源都要复核
  * 归档里的 name/version，并把清单与 tgz 一起纳入 SHA256SUMS。
  */
 
@@ -91,7 +91,7 @@ test('--companions-from 把伴随清单与 tgz 一起打进交付目录，并纳
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv(VALUES), buildConfig: listing('forge-engineering-bundle'),
+    document: recordOf(VALUES), buildConfig: listing('forge-engineering-bundle'),
     companionsFrom: from,
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
@@ -143,7 +143,7 @@ test('声明了 required 伴随包却没有来源时制包失败，且不留下�
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv(VALUES), buildConfig: listing('forge-engineering-bundle'),
+    document: recordOf(VALUES), buildConfig: listing('forge-engineering-bundle'),
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   }), 'COMPANION_SOURCE_MISSING', /dsh-plugin-teamflow@0\.3\.5/u);
@@ -159,7 +159,7 @@ test('可选伴随包没有来源时制包继续，产物不含伴随包', (t) =
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv(VALUES), buildConfig: listing('forge-engineering-bundle'),
+    document: recordOf(VALUES), buildConfig: listing('forge-engineering-bundle'),
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   });
@@ -181,7 +181,7 @@ test('伴随 tgz 的包名或版本与声明不符时拒绝打包', (t) => {
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv(VALUES), buildConfig: listing('forge-engineering-bundle'),
+    document: recordOf(VALUES), buildConfig: listing('forge-engineering-bundle'),
     companionsFrom: from,
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
@@ -189,7 +189,7 @@ test('伴随 tgz 的包名或版本与声明不符时拒绝打包', (t) => {
   assert.equal(existsSync(output), false);
 });
 
-test('--companions-npm-registry 只经注入的 pack 命令取包，命令形如 npm pack name@version --registry --pack-destination', (t) => {
+test('伴随包仓库地址由文档的 common.build.companionNpmRegistry 给出，只经注入的 pack 命令取包，命令形如 npm pack name@version --registry --pack-destination', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-companions-registry-');
   const output = join(out, 'heluo-forge-employee-1.2.3-assets');
@@ -198,9 +198,7 @@ test('--companions-npm-registry 只经注入的 pack 命令取包，命令形如
     repoRoot: root,
     tag: TAG,
     output,
-    configPath: writeEnvFile(t, VALUES), buildConfig: listing('forge-engineering-bundle'),
-    license: 'Apache-2.0',
-    companionsNpmRegistry: 'https://npm.corp.example/repository/npm',
+    document: recordOf({ ...VALUES, 'common.build.companionNpmRegistry': 'https://npm.corp.example/repository/npm' }), buildConfig: listing('forge-engineering-bundle'),
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
     packCompanionImpl: (declaration, { registry, destination }) => {
@@ -220,25 +218,31 @@ test('--companions-npm-registry 只经注入的 pack 命令取包，命令形如
   assert.equal(existsSync(join(output, 'engineering-plugin', COMPANION_DIRECTORY, companionTarballName({ name: TEAMFLOW, version: TEAMFLOW_VERSION }))), true);
 });
 
-test('伴随包来源参数互斥，也没有自己的开关：研发套件是否随包由配置的扩展列表决定', () => {
-  const base = ['--tag', TAG, '--output', 'out', '--config', 'enterprise.env'];
+test('伴随包来源互斥，也没有自己的开关：研发套件是否随包由构建配置的扩展列表决定', (t) => {
+  const base = ['--tag', TAG, '--output', 'out', '--config-json', 'release-config.json'];
   // The suite had a flag of its own; with one list deciding, the flag is an unknown argument.
   expectCode(() => parseArguments([...base, '--with-engineering']), 'BAD_ARGUMENT', /unknown argument --with-engineering/u);
   expectCode(() => parseArguments([...base, '--with-desktop-extensions']), 'BAD_ARGUMENT', /unknown argument --with-desktop-extensions/u);
-  // The two sources exclude each other; whether the suite ships is judged with the configuration.
-  expectCode(() => parseArguments([...base, '--companions-from', 'dir', '--companions-npm-registry', 'https://npm.corp.example']), 'BAD_ARGUMENT', /at most one of/u);
-  expectCode(() => parseArguments([...base, '--companions-npm-registry', 'ftp://npm.corp.example']), 'BAD_ARGUMENT', /http\(s\) URL/u);
   assert.equal(parseArguments([...base, '--companions-from', 'dir']).companionsFrom, 'dir');
-  assert.equal(parseArguments([...base, '--companions-npm-registry', 'https://npm.corp.example']).companionsNpmRegistry, 'https://npm.corp.example');
+  // 仓库地址写在文档里。两处都给时不取其一，在构建前拒绝。
+  const { root, commit } = sourceRepo(t);
+  const calls = [];
+  expectCode(() => buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(temp(t, 'forge-employee-out-'), 'package'),
+    document: recordOf({ ...VALUES, 'common.build.companionNpmRegistry': 'https://npm.corp.example/repository/npm' }),
+    buildConfig: listing('forge-engineering-bundle'), companionsFrom: 'dir',
+    buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
+  }), 'BAD_ARGUMENT', /at most one of --companions-from and the companion registry/u);
+  assert.equal(calls.length, 0);
 });
 
-test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALUE 文件与环境出包，写出同一个包', (t) => {
+test('发布配置文档是唯一入口：同一份配置经文档文件与已解析的文档记录出包，写出同一个包', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-');
   copyExtensionSources(root);
   // Every section the document carries, at once: IAM, the desktop shell and the network zones. The
-  // extension list is the repository's, in its build configuration, and is the same for the three
-  // sources; a document and a file of keys carry none of it.
+  // extension list is the repository's, in its build configuration, the same whatever hands the
+  // document over; the document carries none of it.
   const configuration = {
     ...VALUES,
     'common.desktop.feedUrl': 'https://update-5e2b.corp.example/feed/',
@@ -249,12 +253,11 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
   };
   const calls = [];
   const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers };
-  // Both document entries (`--config-json` and `--config-from-env`) carry the license under their
-  // own key; the `KEY=VALUE` file alone takes it as an option.
+  // The document carries the license under its own key, wherever it is handed over from: the file
+  // the staging step wrote, or the same document already parsed.
   const sources = {
     document: { configJson: writeDocument(t, documentOf({ ...configuration, 'common.build.publicLicense': 'Apache-2.0' })) },
-    file: { configPath: writeEnvFile(t, configuration), license: 'Apache-2.0' },
-    environment: { env: documentEnv(configuration) },
+    record: { document: recordOf(configuration) },
   };
   const buildConfig = listing('forge-plugin-experts', 'forge-plugin-skills-manager');
   Object.assign(buildConfig, selectionOf({ [desktopExtensionZonesPath('forge-plugin-experts')]: 'office' }));
@@ -263,8 +266,8 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
     built[name] = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, name), buildConfig, ...builds, ...source });
     assert.equal(inspectEmployeePackage(built[name].output).ok, true, name);
   }
-  assert.deepEqual(calls.map((call) => call.license), ['Apache-2.0', 'Apache-2.0', 'Apache-2.0']);
-  // One file carries every non-secret value: from the document it is the same file, byte for byte.
+  assert.deepEqual(calls.map((call) => call.license), ['Apache-2.0', 'Apache-2.0']);
+  // One file carries every non-secret value: from the record it is the same file, byte for byte.
   // The zone rules are in it, under `install`; the extension plan is in the manifest's rows, as
   // the desktop jobs read them.
   const fileOf = (result) => readFileSync(join(result.output, ENTERPRISE_CONFIG_FILE), 'utf8');
@@ -273,25 +276,22 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
   });
   const planOf = (result) => result.packages.map(({ role, networkZones }) => ({ role, networkZones }));
   assert.deepEqual(planOf(built.document), [{ role: 'enterprise', networkZones: undefined }, { role: 'experts', networkZones: ['office'] }, { role: 'skills-manager', networkZones: undefined }]);
-  assert.equal(fileOf(built.document), fileOf(built.file));
-  assert.equal(fileOf(built.document), fileOf(built.environment));
+  assert.equal(fileOf(built.document), fileOf(built.record));
   // The secret travels sealed, so its file is never twice the same bytes: what it holds is.
   const secrets = (result) => readSecretsDelivery(result.output).entries
     .map(({ plugin, namespace, ref, file, bytes }) => [plugin, namespace, ref, file, bytes.toString('utf8')]);
   assert.deepEqual(secrets(built.document), [[
     '@heluo/forge-core-iam', 'iam', VALUES['plugin.iam.clientSecretRef'], 'iam-client-secret.txt', VALUES['plugin.iam.secrets.clientSecret'],
   ]]);
-  for (const name of ['file', 'environment']) {
-    assert.deepEqual(secrets(built.document), secrets(built[name]), name);
-    assert.deepEqual(built.document.configKeys, built[name].configKeys, name);
-    assert.deepEqual(planOf(built.document), planOf(built[name]), name);
-  }
+  assert.deepEqual(secrets(built.document), secrets(built.record));
+  assert.deepEqual(built.document.configKeys, built.record.configKeys);
+  assert.deepEqual(planOf(built.document), planOf(built.record));
 });
 
 test('统一构建自身的输入也只来自文档：许可与伴随包源由文档的键给出，研发套件由仓库构建配置的列表给出；再以选项给出即拒绝', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-inputs-');
-  // The values as every source carries them; the document is written from them, by section.
+  // The values as the document carries them.
   const base = Object.fromEntries(Object.entries(VALUES).filter(([key]) => RELEASE_DOCUMENT_KEYS.includes(key)));
   const stated = { ...base, 'common.build.publicLicense': 'Apache-2.0' };
   // The suite is a role of the extension list, like every other plugin besides the enterprise base:
@@ -357,62 +357,30 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
   }
   assert.deepEqual(readdirSync(out).sort(), ['engineering', 'engineering.zip', 'plain', 'plain.zip', 'registry-unlisted', 'registry-unlisted.zip'], 'a refused build leaves nothing behind');
 
-  // The document is the whole configuration: whether passed by `--config-json` or by
-  // `--config-from-env`, the same decisions given as options beside it would be a second opinion.
+  // The document is the whole configuration: whether the file or the parsed record is handed
+  // over, the same decisions given as options beside it would be a second opinion.
   const document = writeDocument(t, documentOf(stated));
-  const envStated = envOf(JSON.stringify(documentOf(stated)));
   const beside = (source, extra) => () => buildEmployeePackage({
     repoRoot: root, tag: TAG, output: join(out, 'beside'), ...source,
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers, ...extra,
   });
-  for (const source of [{ configJson: document }, { env: envStated }]) {
+  for (const source of [{ configJson: document }, { document: recordOf(stated) }]) {
     for (const extra of [{ license: 'MIT' }, { companionsNpmRegistry: 'https://npm.corp.example' }]) {
-      expectCode(beside(source, extra), 'BAD_ARGUMENT', /do not pass them as options beside --config-json or --config-from-env/u);
+      expectCode(beside(source, extra), 'BAD_ARGUMENT', /do not pass them as options beside --config-json/u);
     }
   }
   assert.equal(existsSync(join(out, 'beside')), false);
 
-  // `--config-from-env` reads the same document and applies the same `common.build.*` inputs and
-  // refusals as `--config-json`: missing license, invalid companion registry with the suite
-  // listed, and passing the license and companion registry through to the builders.
-  for (const [values, code, pattern] of [
-    [base, 'CONFIG_INVALID', /^common\.build\.publicLicense is not set/u],
-    [{ ...listed, 'common.build.companionNpmRegistry': 'ftp://npm-7f3a.corp.example' }, 'CONFIG_INVALID', /^common\.build\.companionNpmRegistry must be an http\(s\) URL$/u],
-  ]) {
-    const calls = [];
-    assert.throws(() => buildEmployeePackage({
-      repoRoot: root, tag: TAG, output: join(out, 'refused-env'), env: envOf(JSON.stringify(documentOf(values))), buildConfig: listing('forge-engineering-bundle'),
-      buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
-    }), (error) => error.code === code && pattern.test(error.message), pattern.source);
-    assert.deepEqual(calls, []);
-  }
-  const envCalls = [];
-  const envPacked = [];
-  const envEngineering = buildEmployeePackage({
-    repoRoot: root, tag: TAG, output: join(out, 'env-engineering'),
-    env: envOf(JSON.stringify(documentOf(listed))), buildConfig: listing('forge-engineering-bundle'),
-    buildPublicReleaseImpl: builderWithCompanions({ commit, calls: envCalls, companions: [suite] }),
-    buildCliLaunchersImpl: fakeCliLaunchers,
-    packCompanionImpl: (declaration, { registry, destination }) => {
-      envPacked.push({ declaration, registry });
-      writeFileSync(join(destination, companionTarballName(declaration)), companionBytes(declaration));
-    },
-  });
-  assert.deepEqual(envCalls.map((call) => [call.license, call.entry ?? ENTRY]), [['Apache-2.0', ENTRY], ['Apache-2.0', ENGINEERING]]);
-  assert.deepEqual(envPacked.map(({ declaration: { name, version, required }, registry }) => ({ name, version, required, registry })), [
-    { ...suite, registry: 'https://npm.corp.example/repository/npm' },
-  ]);
-  assert.deepEqual(envEngineering.companions, engineering.result.companions);
   // A directory of companion tarballs is a handover path, not a value: it stays, and it needs
   // the suite in the build configuration's list.
   const from = temp(t, 'forge-companions-from-');
   writeFileSync(join(from, companionTarballName(suite)), companionBytes());
   assert.deepEqual(build('handed-over', stated, { companionsFrom: from }, listing('forge-engineering-bundle')).result.companions.map(({ name }) => name), [TEAMFLOW]);
   expectCode(() => build('handed-without-suite', stated, { companionsFrom: from }), 'BAD_ARGUMENT',
-    /--companions-from and --companions-npm-registry require the engineering suite \(deploy\/build\.json: build\.desktopExtensions must list forge-engineering-bundle\)/u);
+    /--companions-from and the companion registry require the engineering suite \(deploy\/build\.json: build\.desktopExtensions must list forge-engineering-bundle\)/u);
 });
 
-test('文档与 KEY=VALUE 文件一样只在对打包者私有时才读取；坏取值按它在文档里的路径拒绝，不回显取值，也不触发构建', (t) => {
+test('文档只在对打包者私有时才读取；坏取值按它在文档里的路径拒绝，不回显取值，也不触发构建', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-private-');
   const file = writeDocument(t, documentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED' }));
@@ -420,7 +388,7 @@ test('文档与 KEY=VALUE 文件一样只在对打包者私有时才读取；坏
   expectCode(() => judgeReleaseConfiguration({ configJson: file, buildConfig: BASE_ONLY }), 'CONFIG_PERMISSIONS', /chmod 600/u);
   chmodSync(file, 0o600);
   judgeReleaseConfiguration({ configJson: file, buildConfig: BASE_ONLY });
-  // A directory, or nothing at all, where the file should be is refused the same way as for --config.
+  // A directory, or nothing at all, where the file should be is refused.
   const directory = temp(t, 'forge-employee-document-directory-');
   expectCode(() => judgeReleaseConfiguration({ configJson: directory, buildConfig: BASE_ONLY }), 'CONFIG_INVALID', /must be a regular file/u);
   expectCode(() => judgeReleaseConfiguration({ configJson: join(out, 'absent.json'), buildConfig: BASE_ONLY }), 'CONFIG_UNREADABLE', /cannot read configuration file/u);
@@ -457,15 +425,15 @@ test('暂存文件构建读完即删：带 --remove-config-json 时读完就删�
   // 读不到就不删：没有东西被读过，文件本来也不在那里。
   const absent = join(temp(t, 'forge-employee-document-absent-'), 'absent.json');
   expectCode(() => judgeReleaseConfiguration({ configJson: absent, removeConfigJson: true, buildConfig: BASE_ONLY }), 'CONFIG_UNREADABLE', /cannot read configuration file/u);
-  // 不带标志：本地演练自带的文档是打包者自己的文件，原样保留。
+  // 不带标志：文件不是工作流暂存的那一份，原样保留。
   file = writeDocument(t, documentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED' }));
   judgeReleaseConfiguration({ configJson: file, buildConfig: BASE_ONLY });
   assert.equal(existsSync(file), true);
-  // 标志只跟 --config-json 一起给：别的来源没有暂存文件可删。
+  // 标志只跟 --config-json 一起给：没有文档文件，就没有可删的东西。
   const parsed = parseArguments(['--tag', TAG, '--output', 'out', '--config-json', 'release-config.json', '--remove-config-json']);
   assert.equal(parsed.removeConfigJson, true);
   assert.equal(parseArguments(['--tag', TAG, '--output', 'out', '--config-json', 'release-config.json']).removeConfigJson, false);
-  expectCode(() => parseArguments(['--tag', TAG, '--output', 'out', '--config-from-env', '--remove-config-json']), 'BAD_ARGUMENT', /--remove-config-json goes with --config-json/u);
+  expectCode(() => parseArguments(['--tag', TAG, '--output', 'out', '--remove-config-json']), 'BAD_ARGUMENT', /give the release configuration document with --config-json/u);
   // 整个构建跑完：文件不在了，包照常产出。
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-removed-');
@@ -499,7 +467,7 @@ test('随包交付 EGM：解析上游并记录 commit/version/SHA-256，同 comm
     repoRoot: root,
     tag: TAG,
     output: join(out, name),
-    env: documentEnv(VALUES), buildConfig: listing('forge-plugin-egm'),
+    document: recordOf(VALUES), buildConfig: listing('forge-plugin-egm'),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }),
     buildCliLaunchersImpl: fakeCliLaunchers,
     ...egmOptions,
@@ -559,7 +527,7 @@ test('pluginMarket dev and office indexes are optional per-network lists with th
   const out = temp(t, 'forge-plugin-market-');
   const build = (name, configuration) => buildEmployeePackage({
     repoRoot: root, tag: 'v1.2.3', output: join(out, name),
-    env: documentEnv({ ...VALUES, ...configuration }),
+    document: recordOf({ ...VALUES, ...configuration }),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   });
   const zones = { 'common.networkZones.dev': 'http://devops.corp.example', 'common.networkZones.office': 'http://devopsbg.corp.example' };

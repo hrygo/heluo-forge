@@ -6,17 +6,17 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.22 |
+| 版本 | V0.23 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-18 |
+| 最后更新 | 2026-12-19 |
 | 门禁 | 修改取值入口、发布配置文档、仓库构建配置文件 `deploy/build.json`、统一配置文件的结构、安装器的预置步骤或底座公布命名空间的方式时对照复核；各环节是否已实现以[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)为准 |
 
-> 编制依据：2026-12-10 与 2026-12-11 对统一构建、员工安装器、桌面壳、站点包构建、企业底座、IAM、小原插件与凭据存储的现行代码的核验。取值入口只有 GitHub CI、没有发布机，以及所有扩展都依赖企业底座，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；文档分 `common` 与 `plugin` 两部分、每个命名空间在所属部分里有一段、段里按路径写取值，是项目负责人 2026-12-14 确认的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；插件的段直接用这份 JSON 传递、去掉各分组里的 `secrets` 后原样进统一配置文件，是项目负责人同日裁定的；密钥只写在所属分组的 `secrets` 里、引用名由路径推出，是同日裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；发布配置键只以它在文档里的路径为名、没有 `HELUO_` 键名，文档的形状由入库的 JSON Schema 给出，是项目负责人 2026-12-15 裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座、密钥只随包交付，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](platform-architecture.md#14-架构决策记录)）；哪些包进最终员工包不再由 CI 的文档决定、改由仓库的配置文件给出，是项目负责人 2026-12-16 裁定的（[#1042](https://github.com/hrygo/heluo-forge/issues/1042)，[ADR-41](platform-architecture.md#14-架构决策记录)），文件是 `deploy/build.json`、各扩展适用的网络一并移入，是随 ADR-41 落地的解读；列表没列的扩展，它在文档里的键不交付也不报错，是项目负责人 2026-12-16 确认的。各环节已有的证据见[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)。发布工作流没有带这些改动实跑，目标机的安装、首启与首次企业登录未验证。
+> 编制依据：2026-12-10 与 2026-12-11 对统一构建、员工安装器、桌面壳、站点包构建、企业底座、IAM、小原插件与凭据存储的现行代码的核验。取值入口只有 GitHub CI、没有发布机，以及所有扩展都依赖企业底座，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；文档分 `common` 与 `plugin` 两部分、每个命名空间在所属部分里有一段、段里按路径写取值，是项目负责人 2026-12-14 确认的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；插件的段直接用这份 JSON 传递、去掉各分组里的 `secrets` 后原样进统一配置文件，是项目负责人同日裁定的；密钥只写在所属分组的 `secrets` 里、引用名由路径推出，是同日裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；发布配置键只以它在文档里的路径为名、没有 `HELUO_` 键名，文档的形状由入库的 JSON Schema 给出，是项目负责人 2026-12-15 裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座、密钥只随包交付，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](platform-architecture.md#14-架构决策记录)）；哪些包进最终员工包不再由 CI 的文档决定、改由仓库的配置文件给出，是项目负责人 2026-12-16 裁定的（[#1042](https://github.com/hrygo/heluo-forge/issues/1042)，[ADR-41](platform-architecture.md#14-架构决策记录)），文件是 `deploy/build.json`、各扩展适用的网络一并移入，是随 ADR-41 落地的解读；列表没列的扩展，它在文档里的键不交付也不报错，是项目负责人 2026-12-16 确认的；独立制包器与本机专用的配置入口退役、不设读合成取值的 CI 演练入口，制包只经统一构建并以 `--config-json` 读文档，是项目负责人 2026-12-19 裁定的（[#901](https://github.com/hrygo/heluo-forge/issues/901)）。各环节已有的证据见[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)。发布工作流没有带这些改动实跑，目标机的安装、首启与首次企业登录未验证。
 >
 > 关联文档：[企业配置声明与读取机制](enterprise-config.md)（统一配置文件的结构、读取次序与防护范围只见该文）、[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（键名、分类与守卫）、[安装期网络区域判定与消费机制](network-zone.md)、[企业账号与模型组合包详细设计](../design/plugins/forge-enterprise.md)、[IAM 接入详细设计](../design/plugins/forge-iam.md)、[桌面壳详细设计](../design/services/desktop-shell.md)、[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)、[发布配置单一 Secret 实施方案](../plans/2026-12-13-release-config-single-secret.md)、[随包插件统一归桌面扩展实施方案](../plans/2026-12-13-desktop-extensions-single-lane.md)（步骤与验收）。
 
@@ -34,12 +34,11 @@
 
 - 范围
   - 从管理员录入到终端读取的完整链路：配置、CI、制包、安装、运行。
-  - 现有 75 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
+  - 现有 69 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
 - 非目标
   - 统一配置文件的字段结构、底座的结构校验与防护范围，见[企业配置声明与读取机制](enterprise-config.md)。
   - 键名、文档形状的规则、数据分类与守卫，见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)。
   - 实施步骤、验收判据与证据，见[实施方案](../plans/2026-12-10-enterprise-config-single-source.md)与[发布配置单一 Secret 实施方案](../plans/2026-12-13-release-config-single-secret.md)。
-  - 随公版交付的独立制包器的退役，见 [#901](https://github.com/hrygo/heluo-forge/issues/901)。
 
 ## 3. 角色与总览
 
@@ -229,7 +228,7 @@ export async function apply(ctx, config = {}) {
 
 ### 9.1 对照表
 
-两张表的第一列是键在发布配置文档里的路径，也是它唯一的名字：本地演练的 `路径=取值` 文件、读取方与报错用的同一路径。对照见 `node scripts/env-contract.mjs report`。
+两张表的第一列是键在发布配置文档里的路径，也是它唯一的名字：读取方与报错用的同一路径。对照见 `node scripts/env-contract.mjs report`。
 
 IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段相同。
 
@@ -287,7 +286,6 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `plugin.skills-manager.<网络>.serverUrl`、`.namespaceId`（4 个，网络是 `dev` 或 `office`） | `config.skillsManager.<网络>.serverUrl`、`.namespaceId`，原样 | 企业 Nacos 服务根与命名空间；`deploy/build.json` 列出 `forge-plugin-skills-manager` 时可全部留空，填写任意项则适用网络与 `common.networkZones` 均须齐全，未列或非适用网络不交付；运行时仅在 `network.zone` 为 `dev`/`office` 时启用 |
 | `plugin.skills-manager.<网络>.secrets.username`、`.password`（4 个） | 凭据库引用 `skills_manager_<网络>_username`、`skills_manager_<网络>_password` | 不进统一配置文件；随包以加密文件交付，安装时写入 |
 | `common.pluginMarket.<网络>.indexes`（2 个） | `config.pluginMarket.<网络>.indexes` | 原生插件市场按网络的企业默认索引源，通用配置，不是原生插件的 `Config`。逗号分隔的字符串在出包时按锁定宿主规则校验规范化，写成该网络数组。安装器默认选择原生市场 bundle；底座按 `network.zone` 选当前网络，用 profile 侧预置记录区分企业默认与用户选择，经原生 `setIndexes` 写入、换网络时更新或清除，用户保存或清空后不覆盖 |
-| `gitee.*`（5 个） | 不进员工包 | 研发套件保持配置中性；Gitee 主机等在目标 profile 上配置。文档不携带 |
 | `common.build.publicLicense`、`common.build.companionNpmRegistry` | 构建自己的输入 | 由构建从文档读取，不进任何文件，不进终端 |
 
 ### 9.2 需要单独说明的键
@@ -319,17 +317,16 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 
 | 命名空间 | 归属 | 键数 | 进不进员工包 |
 |---|---|---|---|
-| `iam` | `@heluo/forge-core-iam` | 29 | 进 |
+| `iam` | `@heluo/forge-core-iam` | 28 | 进 |
 | `desktop` | `@heluo/forge-desktop` | 8 | 进，由桌面壳读 |
 | `network` | 无 | 2 | 进，只供安装器；在文档的 `common` 部分，段名是 `networkZones` |
 | `telemetry` | `@heluo/forge-enterprise-bundle` | 5 | 可选，集群名与双网地址进统一配置文件，账号与密码进密钥清单 |
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 可选：7 个进统一配置文件，2 个令牌进密钥清单 |
 | `pluginMarket` | `@heluo/forge-enterprise-bundle` | 2 | 进：通用配置，可选，按网络写成 `config.pluginMarket.dev.indexes`、`config.pluginMarket.office.indexes`，供原生插件市场；由底座按当前网络和用户选择预置/清除企业默认值，并要求 `common.networkZones` |
 | `skillsManager` | `@heluo/forge-plugin-skills-manager` | 8 | 可选（文档段 `skills-manager`）：4 个连接键进统一配置文件，4 个账号密码进密钥清单 |
-| `gitee` | `@heluo/forge-plugin-gitee` | 5 | 不进 |
 | `build` | 无 | 7 | 不进：构建自身的输入 2 个在文档里；扩展列表、禁用列表与区域键 5 个在仓库的构建配置文件 `deploy/build.json`，写进员工包清单的行 |
 
-表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`skillsManager`（段名 `skills-manager`）、`telemetry`、`gitee` 在 `plugin` 部分，`desktop`、`network`、`pluginMarket`、`build` 在 `common` 部分。
+表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`skillsManager`（段名 `skills-manager`）、`telemetry` 在 `plugin` 部分，`desktop`、`network`、`pluginMarket`、`build` 在 `common` 部分。
 
 新增一个扩展的企业配置时：在插件的 `Config` 里加字段，在声明的该扩展命名空间下（`under: 'plugin'`）加键并写明路径与说明。段里的名字就是插件配置里的名字：文档的段去掉各分组里的 `secrets` 后原样进统一配置文件的 `config.<命名空间>`，取值按网络分组时，插件配置里就用 `dev`、`office`。密钥不占字段，写在所属分组的 `secrets` 之下：属于某个网络的放 `<网络>.secrets.<名字>`，属于插件整体的放 `secrets.<名字>`，引用名由路径推出。运行 `node scripts/env-contract.mjs report` 核对，再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json` 重新生成 JSON Schema，然后运行 `pnpm check`。工作流不需要改动。扩展代码里读 `forgeEnterpriseBase.<命名空间>`，不需要改底座。
 
@@ -352,4 +349,4 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | 小原的取值在员工包作业里随统一配置文件与清单一并写出，各桌面作业只取 Pulsar SDK 与暂存 | 项目负责人 | 已按[实施方案 §10](../plans/2026-12-10-enterprise-config-single-source.md#10-开工前须裁定的选择)的建议实施，待确认 |
 | Windows x64、macOS ARM64 和 Linux 双架构按同一扩展清单随包交付小原插件 | 项目负责人 | 2026-12-15 确认平台范围。原生依赖与目标端验证见[小原插件设计](../design/plugins/forge-xiaoyuan.md#2026-12-15-四端桌面装配验证) |
 | 环境里逐键保存的 Secret、两个 Variable（`HELUO_PUBLIC_LICENSE`、`HELUO_WITH_ENGINEERING`），以及两条旧 JSON 形态的 Secret 与仓库级的同名 Variable（`HELUO_XIAOYUAN_DEV_CONFIG`、`HELUO_XIAOYUAN_OA_CONFIG`）何时删除 | 项目负责人 | 首次用文档出包成功之后。它们不再被读取，留着也不生效。并入时把 `HELUO_WITH_ENGINEERING` 的现行取值换成扩展列表里的一项 `forge-engineering-bundle`（插件在 `packages/` 下的目录名；列表在仓库的构建配置文件 `deploy/build.json`）；文档里留着 `HELUO_WITH_ENGINEERING` 这个键会被拒绝 |
-| 独立制包器与本机文件入口的退役时点（#901） | 项目负责人 | 另行裁定 |
+| 独立制包器与本机文件入口的退役（#901） | 项目负责人 | 2026-12-19 裁定：退役，不设读合成取值的 CI 演练入口。本机运行与 CI 走同一个入口，构建只以 `--config-json` 读文档 |

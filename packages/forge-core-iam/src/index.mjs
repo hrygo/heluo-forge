@@ -52,8 +52,8 @@ function rowConfigOf(ctx, rawConfig) {
 /**
  * The configuration the validator sees. A row that names the unified enterprise
  * configuration file as its carrier makes that file required (./enterprise-config-file.mjs);
- * any other row — the public edition, a package of the standalone maker — is
- * validated as it was handed over.
+ * any other row — the public edition, a package whose values a maker wrote
+ * into the row — is validated as it was handed over.
  *
  * @returns {{ config: unknown } | { issues: Array<{ message: string, path: string[] }> }}
  */

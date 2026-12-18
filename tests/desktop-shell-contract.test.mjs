@@ -35,7 +35,7 @@ import {
 } from '../services/forge-desktop/src/first-run.mjs';
 import { readDiagnosisTarget } from '../services/forge-desktop/src/diagnostic.mjs';
 import { embeddedExec, embeddedScriptExec } from '../services/forge-desktop/src/process.mjs';
-import { copyExtensionSources, documentEnv, fakeCliLaunchers, fakePublicBuilder, selectionOf, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
+import { copyExtensionSources, recordOf, fakeCliLaunchers, fakePublicBuilder, selectionOf, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
 
 const TAG = 'v1.2.3';
 const IAM_SECRET_PLUGIN = '@heluo/forge-core-iam';
@@ -62,7 +62,7 @@ function builtPackage(t, { extensions = [] } = {}) {
     tag: TAG,
     output: join(out, 'heluo-forge-employee-1.2.3-assets'),
     // The document through the environment, the way the staging step hands it to the build.
-    env: documentEnv({
+    document: recordOf({
       ...VALUES,
       ...(xiaoyuan ? XIAOYUAN_LISTED : {}),
     }),

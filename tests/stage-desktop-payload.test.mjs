@@ -19,7 +19,7 @@ import { inspectEmployeePackage } from '../services/forge-desktop/src/first-run.
 import { CLIENT_SECRET_CIPHER, encryptDeliverySecret, readPrivateRelease, SECRETS_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
 import { pngSize } from '../scripts/derive-brand-icons.mjs';
 import { bundleOfficeEngineArchive, dedupeDshClosure, inspectDshClosure, officeEngineSourceNotice, parseArguments, pruneForeignPrebuilds, pruneOfficeEngineData, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
-import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
+import { APP_IDENTITY } from '../scripts/lib/delivery.mjs';
 import { installPulsarAddon, slimPulsarSdk } from '../scripts/prepare-pulsar-sdk.mjs';
 import { PULSAR_SDK_BUDGET, PULSAR_SDK_FILES, PulsarSdkError, verifyPulsarSdk } from '../scripts/lib/pulsar-sdk.mjs';
 import { fakeCliLauncherBytes, fakeCliLaunchers } from './support/employee-package-fixture.mjs';
