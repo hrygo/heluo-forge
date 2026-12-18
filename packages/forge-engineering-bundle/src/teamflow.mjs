@@ -586,12 +586,19 @@ export function createTeamflowHandler(service) {
   };
 }
 
+const readContextService = (target, key) => {
+  if (target === null || target === undefined) return undefined;
+  // Cordis Context 在未声明 inject 时直接读取 ctx.<service> 会抛错；有 get() 时只走 get()。
+  if (typeof target.get === 'function') return target.get(key);
+  return target[key];
+};
+
 /** 把路由接到当前 profile；webServer/pluginManager 缺失时只是没有 HTTP 入口。 */
 export function registerTeamflowRoute(ctx) {
   const service = createTeamflowService({
-    resolvePluginManager: () => (typeof ctx.get === 'function' ? ctx.get('pluginManager') : undefined) ?? ctx.pluginManager,
-    resolveProfileDir: () => (typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined)?.dir ?? ctx.profileContext?.dir,
-    resolveStartedBundles: () => (typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined)?.startedBundles ?? ctx.profileContext?.startedBundles,
+    resolvePluginManager: () => readContextService(ctx, 'pluginManager'),
+    resolveProfileDir: () => readContextService(ctx, 'profileContext')?.dir,
+    resolveStartedBundles: () => readContextService(ctx, 'profileContext')?.startedBundles,
   });
   let dispose = null;
   let disposed = false;
@@ -607,8 +614,8 @@ export function registerTeamflowRoute(ctx) {
   const scheduleAutoInstall = (scope) => {
     if (disposed || autoInstallScheduled) return;
     const target = scope ?? ctx;
-    const pluginManager = (typeof target?.get === 'function' ? target.get('pluginManager') : undefined) ?? ctx.pluginManager;
-    const dir = (typeof target?.get === 'function' ? target.get('profileContext') : undefined)?.dir ?? ctx.profileContext?.dir;
+    const pluginManager = readContextService(target, 'pluginManager');
+    const dir = readContextService(target, 'profileContext')?.dir;
     if (!pluginManager || typeof dir !== 'string' || dir === '') return;
     autoInstallScheduled = true;
     autoInstallTimer = setTimeout(() => {
@@ -620,7 +627,7 @@ export function registerTeamflowRoute(ctx) {
   };
   const mount = (scope) => {
     if (dispose !== null) return;
-    const server = (scope ?? ctx)?.get?.('webServer') ?? null;
+    const server = readContextService(scope ?? ctx, 'webServer') ?? null;
     if (!server || typeof server.register !== 'function') return;
     try {
       const off = server.register({

@@ -461,6 +461,20 @@ test('registerTeamflowRoute mounts a prefix once and disposes it with the contex
   const silent = registerTeamflowRoute({});
   assert.equal(typeof silent.service.install, 'function');
   silent.dispose();
+
+  // 复现真实 Cordis 宿主行为：未声明 inject 时直接读取 ctx.pluginManager / ctx.profileContext 会抛错
+  const strictCordis = {
+    get: () => undefined,
+    inject: () => {},
+    effect: () => {},
+    get pluginManager() { throw new Error('cannot get property "pluginManager" without inject'); },
+    get profileContext() { throw new Error('cannot get property "profileContext" without inject'); },
+    get webServer() { throw new Error('cannot get property "webServer" without inject'); },
+  };
+  assert.doesNotThrow(() => {
+    const guarded = registerTeamflowRoute(strictCordis);
+    guarded.dispose();
+  });
 });
 
 test('teamflow status keeps restart-required until a new process started the bundle or HMR applied it', async (t) => {
