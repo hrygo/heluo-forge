@@ -8124,3 +8124,86 @@ test('runInit 升级已有研发套件时不把范围伴随包当作首次安装
   assert.equal(manifest.dependencies[COMPANION], undefined);
   assert.equal(manifest.dsh.profile.bundles.includes(COMPANION), false);
 });
+
+test('runInit 在已有底座 profile 上并发探测宿主与 pnpm 版本，双失败时保持宿主错误优先，缺失 profile 仍先校验宿主', async (t) => {
+  // 1) Existing profile: verifyFoundationHost (--version) and verifyFoundationPnpm (plugin ... --version) overlap.
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const events = [];
+  const hostGate = Promise.withResolvers();
+  const pnpmGate = Promise.withResolvers();
+  const baseRun = fx.run;
+  let concurrentSeen = false;
+  let inFlightHost = false;
+  let inFlightPnpm = false;
+  const trackingExec = async (bin, args, options) => {
+    if (args[0] === '--version') {
+      inFlightHost = true;
+      events.push('host:start');
+      if (inFlightPnpm) concurrentSeen = true;
+      await hostGate.promise;
+      inFlightHost = false;
+      events.push('host:end');
+      return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
+    }
+    if (args[0] === 'plugin' && args[3] === '--version') {
+      inFlightPnpm = true;
+      events.push('pnpm:start');
+      if (inFlightHost) concurrentSeen = true;
+      hostGate.resolve();
+      await pnpmGate.promise;
+      inFlightPnpm = false;
+      events.push('pnpm:end');
+      return { code: 0, stdout: `${pinnedPnpm}\n`, stderr: '' };
+    }
+    if (args[0] === 'plugin' && args[3] === 'add') {
+      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+      manifest.dependencies[ENTRY_PACKAGE] = `file:${release.tarballPath}`;
+      manifest.dsh.profile.bundles = [ENTRY_PACKAGE];
+      writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+      const installed = join(fx.profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'));
+      mkdirSync(installed, { recursive: true });
+      writeFileSync(join(installed, 'package.json'), JSON.stringify(release.manifest));
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    return { code: 0, stdout: foundationDump(), stderr: '' };
+  };
+  pnpmGate.resolve();
+  const dshPath = writeDsh(fx.root);
+  const parallelOutcome = await runInit({
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--json'],
+    env: fx.env,
+    home: fx.home,
+    exec: trackingExec,
+    timings: true,
+  });
+  assert.equal(parallelOutcome.code, 0, JSON.stringify(parallelOutcome.result));
+  assert.equal(concurrentSeen, true, `expected host and pnpm probes to overlap, saw: ${events.join(', ')}`);
+  assert.equal(Number.isInteger(parallelOutcome.result.timings?.host), true);
+  assert.equal(Number.isInteger(parallelOutcome.result.timings?.profile), true);
+
+  // 2) Both host and pnpm fail on existing profile: host error takes precedence.
+  const bothFail = foundationFixture(t, { hostVersion: '0.0.1', pnpmVersion: '0.0.1' });
+  const bothFailOutcome = await bothFail.run(writeFoundationRelease(bothFail.root));
+  assert.equal(bothFailOutcome.code, 1);
+  assert.equal(bothFailOutcome.result.error?.code, 'HOST_VERSION_UNVERIFIED');
+
+  // 3) Missing profile: host check fails closed BEFORE createProfile is ever invoked.
+  const freshRoot = tempRoot(t);
+  const freshRelease = writeFoundationRelease(freshRoot);
+  const freshHome = join(freshRoot, 'home');
+  const freshCalls = [];
+  const freshOutcome = await runInit({
+    argv: ['--release', freshRelease.dir, '--profile', 'heluo-desktop', '--dsh', writeDsh(freshRoot), '--pnpm-from-host', '--json'],
+    env: { DSH_HOME: join(freshHome, '.dsh') },
+    home: freshHome,
+    exec: async (_bin, args) => {
+      freshCalls.push(args);
+      return { code: 0, stdout: '0.0.1\n', stderr: '' };
+    },
+  });
+  assert.equal(freshOutcome.code, 1);
+  assert.equal(freshOutcome.result.error?.code, 'HOST_VERSION_UNVERIFIED');
+  assert.deepEqual(freshCalls, [['--version']], 'must not create a missing profile when host verification fails');
+  assert.equal(existsSync(join(freshHome, '.dsh', 'profiles', 'heluo-desktop')), false);
+});

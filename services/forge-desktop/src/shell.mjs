@@ -1,3 +1,5 @@
+import { dirname, join } from 'node:path';
+
 import { appendDiagnostic, consumeInstallTiming, iamLoginRecord, installEnvironmentEntry, installTimingEntry } from './diagnostic.mjs';
 import { hasContextActionFlag, parseContextAction } from './context-action.mjs';
 import { createIamSession } from './iam-session.mjs';
@@ -279,8 +281,10 @@ export function startShell(electron, options) {
       chrome: context.ui.chrome.frameless ? context.ui.chrome.controls : 'system',
       ...(typeof options.dshVersion === 'string' ? { dsh: options.dshVersion } : {}),
     });
+    const installTimingDedupPath = typeof options.diagnosticLog === 'string' && options.diagnosticLog !== ''
+      ? join(dirname(options.diagnosticLog), '.install-timing-consumed.json') : null;
     const installTiming = typeof options.installTimingPath === 'string' && options.installTimingPath !== ''
-      ? consumeInstallTiming(options.installTimingPath) : null;
+      ? consumeInstallTiming(options.installTimingPath, { dedupPath: installTimingDedupPath }) : null;
     if (installTiming !== null) record(installTimingEntry({ at: now(), timing: installTiming }));
     // What the app needs in order to exist at all, before anything is touched.
     options.preflight?.();

@@ -1286,6 +1286,8 @@ test('旧版目录级搬运与进程检测：顶层改名、失败回滚、分�
   assert.ok(processCheck.indexOf('${nsProcess::FindProcess}') < processCheck.indexOf('${GetProcessInfo}'), 'the external per-user filter is reached only when the app is running');
   assert.ok(processCheck.includes('!macro heluoKillApp RESULT') && processCheck.includes('!macro heluoForceKillApp RESULT'), 'closes the running app gracefully and then forces it with a direct taskkill filtered to the current user');
   assert.ok(processCheck.includes('"$SYSDIR\\taskkill.exe"'), 'calls taskkill.exe directly without a cmd wrapper');
+  assert.ok(processCheck.includes('/t /im "${APP_EXECUTABLE_FILENAME}"'), 'terminates the app process tree so helper children do not keep files locked');
+  assert.ok(processCheck.includes('/t /f /im "${APP_EXECUTABLE_FILENAME}"'), 'force-kills the full app process tree when graceful close times out');
   assert.equal(processCheck.includes('cmd.exe" /c taskkill'), false, 'never wraps taskkill in cmd');
   assert.ok(processCheck.includes('!insertmacro heluoFindAppByUser $R0'), 'keeps the per-user filtered lookup for the fallback confirmation');
   assert.ok(processCheck.includes('tasklist /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" /FO csv | "$SYSDIR\\find.exe"'), 'the fallback keeps the per-user cmd/tasklist/find filter');
@@ -1300,6 +1302,9 @@ test('旧版目录级搬运与进程检测：顶层改名、失败回滚、分�
   const upgradeIndex = processCheck.indexOf('${If} $heluoProcessUpgrade == "true"');
   assert.ok(upgradeIndex >= 0 && upgradeIndex < promptIndex, 'an upgrade skips the app-running prompt; only a fresh install asks');
   assert.ok(processCheck.includes('StrCpy $heluoProcessPrompted "true"') && processCheck.includes('heluoAddElapsed $heluoProcessPromptMs $heluoAttemptStart'), 'the receipt accounts for whether and how long the prompt waited');
+  const retryPromptIndex = processCheck.indexOf('MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)"');
+  const retryElapsedIndex = processCheck.indexOf('!insertmacro heluoAddElapsed $heluoProcessPromptMs $heluoAttemptStart', retryPromptIndex);
+  assert.ok(retryPromptIndex > 0 && retryElapsedIndex > retryPromptIndex, 'the appCannotBeClosed retry dialog also accounts for prompt wait time');
   assert.equal(/^\s*Sleep (?:300|500|1000|2000)\s*$/mu.test(processCheck), false, 'no fixed multi-hundred-ms sleep remains in the custom check');
 
   const directory = join(temp(t), 'adapted-move');

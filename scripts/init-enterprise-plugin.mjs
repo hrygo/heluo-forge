@@ -5996,11 +5996,6 @@ export async function runInit(input = {}) {
       }
     }
 
-    if (!options.dryRun && foundation !== null) {
-      reportProgress('host');
-      await verifyFoundationHost(cli, launch, env, foundation);
-      mark('host');
-    }
     const profileName = options.profile;
     const dshHome = dshHomeOf(env, home);
     const target = { name: profileName, dir: join(dshHome, 'profiles', profileName), dshHome };
@@ -6017,39 +6012,62 @@ export async function runInit(input = {}) {
         return pending;
       })()
       : null;
+    const existingProfile = profileExists(profileName, { env, home });
     let profile;
     let initialProfileDump = null;
     let plannedProfileCreate = false;
-    if (foundation !== null && !options.dryRun) releaseLock = acquireFoundationLock(target);
-    if (profileExists(profileName, { env, home })) {
+    let isolated;
+    if (!options.dryRun && foundation !== null && existingProfile) {
+      // Existing profile: host version and profile pnpm probes are both read-only
+      // and independent, so overlap them while keeping host-first error precedence.
+      releaseLock = acquireFoundationLock(target);
       profile = inspectProfile({ profile: profileName, env, home });
-      if (foundation === null && hasExistingFoundationContract(profile)) {
-        throw new InitError('FOUNDATION_CONTRACT_UNVERIFIED', 'init: 旧交付不能覆盖已经采用底座契约的 profile', '使用同一批受支持的宿主、企业底座和研发套件。');
-      }
-    } else {
-      // Native --from-default-profile replaces an existing directory. An absent
-      // manifest does not prove that it is safe to replace (or delete) one.
-      try {
-        lstatSync(target.dir);
-        throw new InitError('PROFILE_INVALID', `init: profile「${profileName}」目录已存在但缺少 package.json`, '保留现有目录和其中的数据；请管理员修复原 profile 后重试。');
-      } catch (error) {
-        if (error?.code !== 'ENOENT') throw error;
-      }
-      if (foundation === null && existsSync(foundationLockPath(target))) {
-        throw new InitError('FOUNDATION_CONTRACT_UNVERIFIED', 'init: 旧交付不能覆盖已经采用底座契约的 profile', '使用同一批受支持的宿主、企业底座和研发套件。');
-      }
-      if (options.dryRun) {
-        plannedProfileCreate = true;
-        profile = { ...target, manifestPath: join(target.dir, 'package.json'), manifest: {} };
-      } else {
-        initialProfileDump = await createProfile({ exec: cli, launch, name: profileName, lines, env: { ...env, DSH_HOME: dshHome } });
-        profile = inspectProfile({ profile: profileName, env, home });
-      }
-    }
-    const isolated = createIsolatedPackageManagerRunner({ env, exec: cli, launch, profile });
-    if (!options.dryRun && foundation !== null) {
-      await verifyFoundationPnpm(cli, launch, env, profile, foundation, lines, isolated);
+      isolated = createIsolatedPackageManagerRunner({ env, exec: cli, launch, profile });
+      reportProgress('host');
+      const [hostResult, pnpmResult] = await Promise.allSettled([
+        verifyFoundationHost(cli, launch, env, foundation).then(() => { mark('host'); }),
+        verifyFoundationPnpm(cli, launch, env, profile, foundation, lines, isolated),
+      ]);
+      if (hostResult.status === 'rejected') throw hostResult.reason;
+      if (pnpmResult.status === 'rejected') throw pnpmResult.reason;
       mark('profile');
+    } else {
+      if (!options.dryRun && foundation !== null) {
+        reportProgress('host');
+        await verifyFoundationHost(cli, launch, env, foundation);
+        mark('host');
+      }
+      if (foundation !== null && !options.dryRun) releaseLock = acquireFoundationLock(target);
+      if (existingProfile) {
+        profile = inspectProfile({ profile: profileName, env, home });
+        if (foundation === null && hasExistingFoundationContract(profile)) {
+          throw new InitError('FOUNDATION_CONTRACT_UNVERIFIED', 'init: 旧交付不能覆盖已经采用底座契约的 profile', '使用同一批受支持的宿主、企业底座和研发套件。');
+        }
+      } else {
+        // Native --from-default-profile replaces an existing directory. An absent
+        // manifest does not prove that it is safe to replace (or delete) one.
+        try {
+          lstatSync(target.dir);
+          throw new InitError('PROFILE_INVALID', `init: profile「${profileName}」目录已存在但缺少 package.json`, '保留现有目录和其中的数据；请管理员修复原 profile 后重试。');
+        } catch (error) {
+          if (error?.code !== 'ENOENT') throw error;
+        }
+        if (foundation === null && existsSync(foundationLockPath(target))) {
+          throw new InitError('FOUNDATION_CONTRACT_UNVERIFIED', 'init: 旧交付不能覆盖已经采用底座契约的 profile', '使用同一批受支持的宿主、企业底座和研发套件。');
+        }
+        if (options.dryRun) {
+          plannedProfileCreate = true;
+          profile = { ...target, manifestPath: join(target.dir, 'package.json'), manifest: {} };
+        } else {
+          initialProfileDump = await createProfile({ exec: cli, launch, name: profileName, lines, env: { ...env, DSH_HOME: dshHome } });
+          profile = inspectProfile({ profile: profileName, env, home });
+        }
+      }
+      isolated = createIsolatedPackageManagerRunner({ env, exec: cli, launch, profile });
+      if (!options.dryRun && foundation !== null) {
+        await verifyFoundationPnpm(cli, launch, env, profile, foundation, lines, isolated);
+        mark('profile');
+      }
     }
     if (desktopArchiveDigest !== undefined && !options.dryRun) {
       release.tarballPath = stageDesktopArchive(dshHome, desktopArchiveDigest, 'enterprise-plugin', release);
@@ -6667,27 +6685,37 @@ export async function runInit(input = {}) {
       if (activePlans.some((plan) => plan.replacing !== null) && !options.maintenance) {
         throw new InitError('MAINTENANCE_REQUIRED', 'init: 替换已有企业底座或研发套件需要停宿主维护', '退出占用目标 profile 的 DSH 后，管理员用原命令加 --maintenance 重试。');
       }
-      let before = profileSelection(profile);
-      const unrecoverable = options.reinstallWithoutRollback
-        ? unrecoverableFoundationPlans(profile, corePlans, before, foundation, { requireRetainedArchive: true })
-        : [];
-      if (unrecoverable.length === 0) {
-        prepareRecovery(profile, activePlans, before);
-        for (const plan of activePlans) {
-          if (plan.unverified === true) continue;
-          if (!plan.needsWrite) verifyRetainedPackage(profile, plan, before, foundation, { requireArchive: true });
-        }
-      }
       const readDump = async () => {
         const result = await runStep(cli, launch, ['--profile', profile.name, '--dump-config'], VERIFY_TIMEOUT_MS, 'VERIFY_FAILED', { env });
         if (result.code !== 0) throw verifyFailure('无法在写入前读取目标 profile 的有效配置');
         return result.stdout;
       };
+      let before = profileSelection(profile);
+      const unrecoverable = options.reinstallWithoutRollback
+        ? unrecoverableFoundationPlans(profile, corePlans, before, foundation, { requireRetainedArchive: true })
+        : [];
       const reuseInitialDump = initialProfileDump !== null
         && !xiaoyuanPlan?.suspend
         && unrecoverable.length === 0
         && retiredStandalone.length === 0;
-      let oldDump = xiaoyuanPlan?.suspend ? null : (reuseInitialDump ? initialProfileDump : await readDump());
+      let preflightDumpPromise = null;
+      if (!xiaoyuanPlan?.suspend && !reuseInitialDump) {
+        preflightDumpPromise = readDump();
+        void preflightDumpPromise.catch(() => {});
+      }
+      try {
+        if (unrecoverable.length === 0) {
+          prepareRecovery(profile, activePlans, before);
+          for (const plan of activePlans) {
+            if (plan.unverified === true) continue;
+            if (!plan.needsWrite) verifyRetainedPackage(profile, plan, before, foundation, { requireArchive: true });
+          }
+        }
+      } catch (error) {
+        if (preflightDumpPromise !== null) await preflightDumpPromise.catch(() => {});
+        throw error;
+      }
+      let oldDump = xiaoyuanPlan?.suspend ? null : (reuseInitialDump ? initialProfileDump : await preflightDumpPromise);
       if (oldDump !== null) mark('before');
       if (options.pnpmFromHost) lines.push(PNPM_FROM_HOST_LINE);
       const storeFailure = () => new InitError('PROFILE_STORE_MISMATCH', 'init: 受管安装的目标 profile 使用另一 pnpm store；未清理 node_modules', '退出目标宿主后使用创建该 profile 的 pnpm/store，或由管理员先核验并修复 profile。');

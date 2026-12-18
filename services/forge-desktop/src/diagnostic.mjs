@@ -131,13 +131,41 @@ export function readInstallTiming(path) {
  * @param {string} path
  * @returns {ReturnType<typeof readInstallTiming>}
  */
-export function consumeInstallTiming(path) {
+export function consumeInstallTiming(path, { dedupPath = null } = {}) {
   const timing = readInstallTiming(path);
   if (timing === null) return null;
+  const fingerprint = JSON.stringify(timing);
+  if (typeof dedupPath === 'string' && dedupPath !== '') {
+    try {
+      if (readFileSync(dedupPath, 'utf8') === fingerprint) {
+        try { rmSync(path, { force: true }); } catch {}
+        return null;
+      }
+    } catch {
+      // No prior fingerprint recorded yet.
+    }
+  }
+  let removed = false;
   try {
     rmSync(path, { force: true });
+    removed = true;
   } catch {
-    // A receipt that cannot be removed is read again next start; it is never a start failure.
+    // A receipt that cannot be removed (e.g. AV lock or read-only dir) falls back
+    // to the dedup fingerprint when provided so subsequent starts do not repeat it.
+  }
+  if (typeof dedupPath === 'string' && dedupPath !== '') {
+    if (removed) {
+      try { rmSync(dedupPath, { force: true }); } catch {}
+    } else {
+      try {
+        mkdirSync(dirname(dedupPath), { recursive: true, mode: 0o700 });
+        const temp = `${dedupPath}.${process.pid}.tmp`;
+        appendFileSync(temp, fingerprint, { mode: 0o600, flag: 'wx' });
+        renameSync(temp, dedupPath);
+      } catch {
+        // Dedup persistence is best effort and never blocks startup.
+      }
+    }
   }
   return timing;
 }
@@ -181,9 +209,17 @@ export function installTimingEntry({ at, timing }) {
 export function installEnvironmentEntry({ at, environment, probeMs }) {
   if (environment === null || environment === undefined) return '';
   const disk = environment.disk === 'ssd' || environment.disk === 'hdd' ? environment.disk : 'unknown';
-  const antivirus = Array.isArray(environment.antivirus)
-    ? environment.antivirus.map((item) => oneLine(item)).filter((item) => item !== '').slice(0, 4).map((item) => clipped(item, 60))
-    : [];
+  const antivirus = [];
+  if (Array.isArray(environment.antivirus)) {
+    const seen = new Set();
+    for (const item of environment.antivirus) {
+      const cleaned = clipped(item, 60);
+      if (cleaned === '' || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      antivirus.push(cleaned);
+      if (antivirus.length >= 4) break;
+    }
+  }
   const took = Number.isInteger(probeMs) && probeMs >= 0 ? ` probeMs=${probeMs}` : '';
   return [`=== ${stamp(at)} install.environment ===`, `install.environment：disk=${disk} antivirus=${antivirus.length === 0 ? 'none' : antivirus.join(', ')}${took}`].join('\n');
 }

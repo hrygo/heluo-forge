@@ -1904,3 +1904,51 @@ test('P1-2 & P1-3: retryWorkspaceStart recovers deferred CLI+toolchain and abort
   await tick();
   assert.equal(dailyCalls, 2, 'third launch sees cleared flag and skips reconcile');
 });
+
+test('first-run skips pnpmStore probe when profile needs rebuild, and overlaps pnpmStore with loadInstaller otherwise', async (t) => {
+  // 1) needsRebuild = true (dshVersion changed): pnpmStore() must NOT be called.
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'pkg'));
+  const markerPath = join(root, 'first-run.json');
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ name: 'dsh-profile-heluo-desktop' }));
+  writeFirstRunMarker(markerPath, { manifestDigest: 'old-digest', profile: 'heluo-desktop', dshVersion: '0.2.0' });
+
+  let rebuildPnpmCalls = 0;
+  const fxRebuild = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    dshVersion: '0.3.0',
+    pnpmStore: async () => {
+      rebuildPnpmCalls += 1;
+      return '/dsh/store/v10';
+    },
+  });
+  assert.equal((await fxRebuild.shell.outcome).started, true);
+  assert.equal(rebuildPnpmCalls, 0, 'skips wasted pnpmStore probe when archiving and rebuilding profile');
+
+  // 2) needsRebuild = false: pnpmStore() starts before loadInstaller() settles.
+  const loaderGate = Promise.withResolvers();
+  let pnpmStartedWhileLoading = false;
+  let loaderResolved = false;
+  const fxOverlap = world(t, {
+    loadInstaller: async () => {
+      await loaderGate.promise;
+      loaderResolved = true;
+      return {
+        CAPABILITIES: ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store'],
+        runInit: async () => ({ code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } }),
+      };
+    },
+    pnpmStore: async () => {
+      if (!loaderResolved) pnpmStartedWhileLoading = true;
+      loaderGate.resolve();
+      return '/dsh/store/v10';
+    },
+  });
+  assert.equal((await fxOverlap.shell.outcome).started, true);
+  assert.equal(pnpmStartedWhileLoading, true, 'pnpmStore probe overlaps with dynamic-importing the installer');
+});
