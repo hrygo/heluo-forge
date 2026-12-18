@@ -16,7 +16,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
+import { APP_IDENTITY } from '../scripts/lib/delivery.mjs';
 import { ALL_PNG_SIZES, buildIcns, buildIco, ICNS_ENTRIES, ICO_SIZES, readManifest, verifyAsset } from '../scripts/derive-brand-icons.mjs';
 import { adHocSignMacApp, afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/desktop-after-pack.mjs';
 import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources, treeFilter, unpackedTrees } from '../scripts/lib/desktop-payload.mjs';

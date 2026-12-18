@@ -10,7 +10,7 @@ import {
   releaseConfigFromJsonText,
 } from '../scripts/lib/release-config.mjs';
 import { readReleaseConfiguration, skillsManagerConfigOf } from '../scripts/build-employee-package.mjs';
-import { SKILLS_MANAGER, SKILLS_MANAGER_LISTED, SKILLS_MANAGER_SECRETS, VALUES, documentEnv, selectionOf } from './support/employee-package-fixture.mjs';
+import { SKILLS_MANAGER, SKILLS_MANAGER_LISTED, SKILLS_MANAGER_SECRETS, VALUES, recordOf, selectionOf } from './support/employee-package-fixture.mjs';
 
 const NETWORK_ZONES = {
   'common.networkZones.dev': 'http://devops-dev.corp.example',
@@ -78,13 +78,13 @@ test('skillsManagerConfigOf permits empty configuration when listed, enforces co
     },
   );
 
-  const unlisted = readReleaseConfiguration({ env: documentEnv({ ...VALUES, ...SKILLS_MANAGER }), buildConfig: {} });
+  const unlisted = readReleaseConfiguration({ document: recordOf({ ...VALUES, ...SKILLS_MANAGER }), buildConfig: {} });
   assert.equal(unlisted.skillsManager, null);
   assert.deepEqual(unlisted.undelivered, Object.keys(SKILLS_MANAGER));
 
   assert.throws(
     () => readReleaseConfiguration({
-      env: documentEnv({ ...VALUES, ...SKILLS_MANAGER }),
+      document: recordOf({ ...VALUES, ...SKILLS_MANAGER }),
       buildConfig: selectionOf(SKILLS_MANAGER_LISTED),
     }),
     (error) => error.code === 'CONFIG_INVALID' && error.message.includes('common.networkZones'),
@@ -96,7 +96,7 @@ test('skillsManagerConfigOf permits empty configuration when listed, enforces co
   );
 
   const officeOnly = readReleaseConfiguration({
-    env: documentEnv({ ...VALUES, ...NETWORK_ZONES, ...SKILLS_MANAGER }),
+    document: recordOf({ ...VALUES, ...NETWORK_ZONES, ...SKILLS_MANAGER }),
     buildConfig: selectionOf({ ...SKILLS_MANAGER_LISTED, 'common.build.extensionZones.forge-plugin-skills-manager': 'office' }),
   });
   assert.deepEqual(officeOnly.undelivered, Object.keys(SKILLS_MANAGER).filter((key) => key.startsWith('plugin.skills-manager.dev.')));

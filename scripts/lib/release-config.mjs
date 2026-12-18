@@ -7,12 +7,10 @@
  * in the release configuration document, as `plugin.iam.clientId`. No environment
  * variable name and no hand-written key table lives anywhere else.
  *
- * The values reach the employee build from one of three sources: the release configuration
+ * The values reach the employee build from one of two sources: the release configuration
  * document, which is the value of the `HELUO_RELEASE_CONFIG` Secret and the only source the
- * workflow uses, given as a file or through that one variable of the environment; a
- * `KEY=VALUE` file of a local rehearsal, keyed by the same paths; or a configuration snapshot
- * that was already judged. All three become the same record of paths and strings, so every
- * rule below judges them alike.
+ * workflow uses, given as a file; or a configuration snapshot that was already judged. Both
+ * become the same record of paths and strings, so every rule below judges them alike.
  *
  * Which extensions the package carries, and in which networks, comes from none of them: it is
  * the repository's build configuration, `deploy/build.json` of the checkout being built. The
@@ -36,15 +34,14 @@
  * The Nacos keys are read from the skill manager's own configuration file: they are declared
  * with a `legacy` marker and are listed apart from the declared keys. The Xiaoyuan keys are
  * declared like the others; its validator is run by the employee build, which is the only
- * build that reads them (`scripts/build-employee-package.mjs`), so this module and the
- * standalone toolchain that carries it do not load that plugin.
+ * build that reads them (`scripts/build-employee-package.mjs`), so this module does not load
+ * that plugin.
  */
 import { createPublicKey } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { CONFIG_FIELDS } from '../../packages/forge-core-iam/src/config.mjs';
-import { CONFIG_KEYS as GITEE_CONFIG_KEYS } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 import { ENTERPRISE_CONFIG, extensionDirectoryOf, extensionZonesPath } from '../../services/forge-desktop/enterprise-config.mjs';
 import { trustedOpenRegistrationOf } from '../../services/forge-desktop/src/first-run.mjs';
 
@@ -62,7 +59,7 @@ export const BUILD_CONFIG_PATH = 'deploy/build.json';
 export const buildConfigKey = (sectionPath) => `${BUILD_CONFIG_PATH}: build.${sectionPath}`;
 
 /** Namespaces that hold keys, in the order every list below is built. */
-const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'skillsManager', 'telemetry', 'desktop', 'network', 'pluginMarket', 'build']);
+const NAMESPACE_ORDER = Object.freeze(['iam', 'xiaoyuan', 'skillsManager', 'telemetry', 'desktop', 'network', 'pluginMarket', 'build']);
 
 // `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
 // is a maker-side switch kept in the configuration snapshot and written into the patch
@@ -319,9 +316,6 @@ export function fieldProblems(config = ENTERPRISE_CONFIG) {
       problems.push(`iam.${landing} is not a field the IAM configuration accepts`);
     }
   }
-  for (const landing of landings('gitee')) {
-    if (!GITEE_CONFIG_KEYS.includes(landing)) problems.push(`gitee.${landing} is not a field the Gitee configuration accepts`);
-  }
   return problems;
 }
 
@@ -377,17 +371,13 @@ export const LEGACY_RELEASE_KEYS = Object.freeze(Object.fromEntries(NAMESPACE_OR
 const LEGACY_REASON = 'the employee build does not read it';
 
 const pathsOf = (predicate) => Object.freeze(DECLARED_RELEASE_KEYS.filter(predicate).map(({ path }) => path));
-const pathsOfNamespace = (namespace) => pathsOf((entry) => entry.namespace === namespace);
 
 /** Every IAM key the employee build hands the maker: each field of its configuration and the client secret, those the document carries. */
 export const IAM_RELEASE_KEYS = pathsOf(({ namespace, ci }) => namespace === 'iam' && ci);
-/** Every Gitee key, for the standalone maker alone: the employee package ships the suite configuration-neutral. */
-export const GITEE_RELEASE_KEYS = pathsOfNamespace('gitee');
 
 /**
- * The secrets the maker reads, by path: the IAM client secret, and the file a local rehearsal
- * keeps it in. Either is carried beside the plugin tarball for first-run provisioning and never
- * enters the patch layer.
+ * The secret the maker reads, by path: the IAM client secret. It is carried beside the plugin
+ * tarball for first-run provisioning and never enters the patch layer.
  */
 export const SECRET_RELEASE_PATHS = pathsOf(({ namespace, sensitivity }) => namespace === 'iam' && sensitivity === 'secret');
 
@@ -421,26 +411,11 @@ export const RELEASE_TOKEN_SECRET = 'GITHUB_TOKEN';
 /** The one Secret of the `release-bundle` environment: the release configuration document, as JSON text. */
 export const RELEASE_CONFIG_SECRET = 'HELUO_RELEASE_CONFIG';
 
-/**
- * Keys the release configuration document may carry: every declared key the CI can give. The Gitee
- * keys are declared but never carried: the employee package ships the engineering suite
- * configuration-neutral, so there is no Gitee row for their values to reach.
- */
+/** Keys the release configuration document may carry: every declared key the CI can give. */
 export const RELEASE_DOCUMENT_KEYS = pathsOf(({ ci }) => ci);
 
-/**
- * The build's own inputs, which no file carries: a rehearsal gives the license and the companion
- * registry as options, and the workflow reads them from the document.
- */
+/** The build's own inputs, which the document alone gives: the license and the companion registry. */
 export const BUILD_INPUT_PATHS = Object.freeze({ publicLicense: BUILD_PATHS.publicLicense, companionNpmRegistry: BUILD_PATHS.companionNpmRegistry });
-/**
- * Every key a `KEY=VALUE` file may hold, each under its path: every key but the build's own
- * inputs and the extension list, the legacy Nacos keys included. The Gitee and the Nacos keys
- * are read from such a file by the standalone makers, not by the employee build. The list comes
- * from the repository's build configuration alone, so a rehearsal states it there too.
- */
-export const FILE_RELEASE_KEYS = Object.freeze([...DECLARED_RELEASE_KEYS.map(({ path }) => path), ...Object.keys(LEGACY_RELEASE_KEYS)]
-  .filter((path) => !Object.values(BUILD_INPUT_PATHS).includes(path) && !DESKTOP_EXTENSION_CONFIG_PATHS.includes(path)));
 
 /** The entry a key was declared with, declared or legacy. */
 export function releaseEntryOf(path) {
@@ -577,15 +552,13 @@ export function releaseSectionOf(record = {}, namespace) {
   return Object.keys(body).length === 0 ? undefined : body;
 }
 
-/** The declared entries of one namespace as the makers read them: path -> entry. */
+/** The declared entries of one namespace as the maker reads them: path -> entry. */
 const entriesOf = (namespace) => Object.freeze(Object.fromEntries(
   DECLARED_RELEASE_KEYS.filter((entry) => entry.namespace === namespace).map((entry) => [entry.path, entry]),
 ));
 export const IAM_ENTRIES = entriesOf('iam');
-export const GITEE_ENTRIES = entriesOf('gitee');
-/** The document paths of the IAM and the Gitee keys, by the path they have in their section. */
+/** The document paths of the IAM keys, by the path they have in their section. */
 export const IAM_PATHS = releasePathsOf('iam');
-export const GITEE_PATHS = releasePathsOf('gitee');
 export const XIAOYUAN_PATHS = releasePathsOf('xiaoyuan');
 export const SKILLS_MANAGER_PATHS = releasePathsOf('skillsManager');
 /** The document paths of the desktop keys and of the network zone entries, by the name each has in its section. */
@@ -1145,7 +1118,7 @@ export function pluginMarketIndexesOf(record = {}) {
 /**
  * The update public key the way the shell verifies with it: an Ed25519 key in a standard SPKI
  * PEM. A value of the document is one line, so the key is written there without its line breaks,
- * with or without the BEGIN and END lines; a file of a local rehearsal may hold the PEM as it is.
+ * with or without the BEGIN and END lines; one written with its line breaks is read as well.
  * Whatever comes in is read as a key and written back in the standard form: what is not an Ed25519
  * public key is refused here, by name, and not by the first update check on a terminal.
  */

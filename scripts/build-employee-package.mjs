@@ -31,30 +31,25 @@
  * encrypted file for first-run provisioning and never enters the patch layer either.
  *
  * The protected environment's approval is the human confirmation of a build;
- * the maker's interactive `--confirm` digest is therefore supplied by this
- * script from the very inputs it passes to the delivery builder.
+ * the delivery builder's confirmation digest is therefore supplied by this
+ * script from the very inputs it passes to the builder.
  *
  * Discovery is not checked here: a runner cannot reach the enterprise IAM.
  * The receipt records it as not run; the first enterprise login verifies it.
  *
  * 用法：
  *   node scripts/build-employee-package.mjs --tag <v-semver> --output <dir> \
- *     (--config <file> | --config-from-env | --config-json <file> [--remove-config-json]) [--repo-root <dir>] \
- *     [--license <SPDX>] \
- *     [--companions-from <dir> | --companions-npm-registry <url>] \
+ *     --config-json <file> [--remove-config-json] [--repo-root <dir>] \
+ *     [--companions-from <dir>] \
  *     [--previous-issuer <issuer>]... \
  *     [--allow-dirty] [--json]
  *
- * The release workflow hands the configuration over as a document (`--config-json <file>`): the
- * value of the `HELUO_RELEASE_CONFIG` Secret, which `env-contract.mjs stage` judged and wrote.
- * It is the one source that also gives the build's own inputs — the license and the companion
- * registry — in the `common.build` section of the document
- * (`scripts/lib/release-config.mjs`). A local rehearsal passes the same document through the
- * environment (`--config-from-env` reads the `HELUO_RELEASE_CONFIG` variable, as the staging step
- * does), or writes the same keys as `path=value` lines in a file (`--config <file>`) and gives
- * the license and the companion registry as options.
+ * The configuration reaches the build as one document (`--config-json <file>`): the value of the
+ * `HELUO_RELEASE_CONFIG` Secret, which `env-contract.mjs stage` judged and wrote. The document
+ * is the one source of the build's own inputs as well, the license and the companion registry,
+ * in the `common.build` section (`scripts/lib/release-config.mjs`).
  *
- * Which extensions the package carries, and in which networks, comes from none of these: it is
+ * Which extensions the package carries, and in which networks, comes from neither: it is
  * the repository's build configuration, `deploy/build.json` of the source being built (the tag
  * the workflow checks out). The document holds the enterprise's values; a value whose extension
  * the list leaves out is not delivered, and is not an error either.
@@ -62,7 +57,7 @@
  * `--remove-config-json` goes with a document the workflow staged: the file holds every value
  * of the configuration, so the build deletes it the moment it has read it, before the document
  * is judged. The workflow's job removes it once more at its end whatever the outcome, for a run
- * that stopped before the build got that far. A rehearsal leaves the flag out and keeps its own file. */
+ * that stopped before the build got that far. */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -90,7 +85,7 @@ import { validateEnterpriseConfig as validateSkillsManagerEnterprise } from '../
 import { parseTelemetryConfig } from '../packages/forge-enterprise-bundle/src/telemetry/config.mjs';
 import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
-import { assertNoSecretValues, buildDelivery, deliveredSecrets } from './release-delivery.mjs';
+import { assertNoSecretValues, buildDelivery, deliveredSecrets } from './lib/delivery.mjs';
 import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
 import { ENTERPRISE_CONFIG_FILE, composeEnterpriseConfig } from './lib/enterprise-config-file.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
@@ -109,10 +104,9 @@ import { EGM_UPSTREAM_LOCK_PATH, readEgmUpstreamLock } from './lib/egm-upstream.
 import {
   buildConfig,
   injectPatchConfig,
-  parseEnvConfig,
   planDigest,
   readConfigFile,
-  resolveBundleConfig,
+  requireValidatedConfig,
   runtimeIamConfig,
   SUPPORTED_PLATFORMS,
 } from './lib/private-bundle.mjs';
@@ -135,7 +129,6 @@ import {
   networkZonesOf,
   PLUGIN_MARKET_PATHS,
   pluginMarketIndexesOf,
-  RELEASE_CONFIG_SECRET,
   releaseConfigFromJsonText,
   releaseSectionOf,
   scopedToExtensions,
@@ -185,33 +178,25 @@ export function parseArguments(argv) {
   const options = {
     tag: undefined,
     output: undefined,
-    config: undefined,
     configJson: undefined,
     removeConfigJson: false,
-    configFromEnv: false,
     repoRoot: undefined,
-    license: undefined,
     allowDirty: false,
     previousIssuers: [],
     // Named for the scan rules: a field called `corp` reads as an internal host.
     privateBuild: 1,
     json: false,
     companionsFrom: undefined,
-    companionsNpmRegistry: undefined,
   };
   const valued = new Map([
     ['--tag', 'tag'],
     ['--output', 'output'],
-    ['--config', 'config'],
     ['--config-json', 'configJson'],
     ['--repo-root', 'repoRoot'],
-    ['--license', 'license'],
     ['--companions-from', 'companionsFrom'],
-    ['--companions-npm-registry', 'companionsNpmRegistry'],
   ]);
   const FLAGS = {
     '--remove-config-json': 'removeConfigJson',
-    '--config-from-env': 'configFromEnv',
     '--allow-dirty': 'allowDirty',
     '--json': 'json',
   };
@@ -248,16 +233,11 @@ export function parseArguments(argv) {
   for (const [flag, key] of [['--tag', 'tag'], ['--output', 'output']]) {
     if (typeof options[key] !== 'string' || options[key].trim() === '') fail('BAD_ARGUMENT', `${flag} is required`);
   }
-  // Two configuration sources at once would leave it undecided which one won.
-  const sources = [options.config, options.configJson, options.configFromEnv].filter((given) => given !== undefined && given !== false);
-  if (sources.length !== 1) {
-    fail('BAD_ARGUMENT', 'give exactly one of --config <file>, --config-from-env and --config-json <file>');
+  // The document is the one configuration source: a build without it has nothing to judge.
+  if (options.configJson === undefined) {
+    fail('BAD_ARGUMENT', 'give the release configuration document with --config-json <file>');
   }
-  // Only a staged document is removed once read: the other sources have no file of the build's to delete.
-  if (options.removeConfigJson && options.configJson === undefined) {
-    fail('BAD_ARGUMENT', '--remove-config-json goes with --config-json <file>');
-  }
-  validateCompanionSources({ companionsFrom: options.companionsFrom, companionsNpmRegistry: options.companionsNpmRegistry });
+  validateCompanionSources({ companionsFrom: options.companionsFrom });
   return options;
 }
 
@@ -271,7 +251,7 @@ export function parseArguments(argv) {
  */
 function validateCompanionSources({ withEngineering, companionsFrom, companionsNpmRegistry }) {
   if (companionsFrom !== undefined && companionsNpmRegistry !== undefined) {
-    fail('BAD_ARGUMENT', 'give at most one of --companions-from and --companions-npm-registry');
+    fail('BAD_ARGUMENT', 'give at most one of --companions-from and the companion registry (common.build.companionNpmRegistry)');
   }
   if (companionsNpmRegistry !== undefined) {
     let url;
@@ -281,11 +261,11 @@ function validateCompanionSources({ withEngineering, companionsFrom, companionsN
       url = null;
     }
     if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
-      fail('BAD_ARGUMENT', '--companions-npm-registry must be an http(s) URL');
+      fail('BAD_ARGUMENT', 'the companion registry (common.build.companionNpmRegistry) must be an http(s) URL');
     }
   }
   if (withEngineering === false && (companionsFrom !== undefined || companionsNpmRegistry !== undefined)) {
-    fail('BAD_ARGUMENT', '--companions-from and --companions-npm-registry require the engineering suite (deploy/build.json: build.desktopExtensions must list forge-engineering-bundle)');
+    fail('BAD_ARGUMENT', '--companions-from and the companion registry require the engineering suite (deploy/build.json: build.desktopExtensions must list forge-engineering-bundle)');
   }
 }
 
@@ -401,59 +381,35 @@ function pick(record, paths) {
 }
 
 /**
- * The validated configuration, from a snapshot or from a source of release keys. Validation is the
+ * The validated configuration, from a snapshot or from a record of release keys. Validation is the
  * maker's: a value the plugin would refuse at load time is refused here, by path, before anything
  * is built.
  *
  * The record holds every key of the source alike. The maker judges the IAM keys and only those:
  * the desktop keys and the network zone keys go to the package's unified configuration file, the
- * Xiaoyuan keys to that file's `xiaoyuan` namespace and the secrets manifest, and the Nacos and
- * the Gitee keys belong to the standalone makers, which this build does not run.
+ * Xiaoyuan keys to that file's `xiaoyuan` namespace and the secrets manifest; the Nacos keys are
+ * the skill manager's own, read from its configuration file.
  *
- * @param {{config?: object, record?: Record<string, string>, document?: Record<string, string>,
- *   configPath?: string, env?: object}} [source] a snapshot, a record already read, or a source to read
+ * @param {{config?: object, record?: Record<string, string>}} [source] a snapshot, or a record already read
  */
-export function resolveEmployeeConfig({ config, record, ...source } = {}) {
-  if (config !== undefined) return resolveBundleConfig({ config, allowSecret: true });
-  return buildConfig(pick(record ?? recordOf(source), IAM_RELEASE_KEYS));
+export function resolveEmployeeConfig({ config, record } = {}) {
+  if (config !== undefined) return requireValidatedConfig(config);
+  return buildConfig(pick(record ?? {}, IAM_RELEASE_KEYS));
 }
 
 /**
- * The record of a source: a document already parsed, a `KEY=VALUE` file, or the environment. The
- * environment holds the document itself, in the one variable named after the Secret, which is
- * what the workflow's staging step reads; a file is the same document written flat, one
- * `path=value` a line.
- */
-function recordOf({ configPath, env, document }) {
-  if (document !== undefined) return document;
-  if (env !== undefined) {
-    const text = env[RELEASE_CONFIG_SECRET];
-    if (typeof text !== 'string' || text.trim() === '') {
-      fail('CONFIG_UNREADABLE', `${RELEASE_CONFIG_SECRET} is not set: it holds the release configuration document, as the workflow's staging step reads it`);
-    }
-    return releaseConfigFromJsonText(text);
-  }
-  return recordOfEntries(parseEnvConfig(readConfigFile(resolve(configPath)), { allowSecret: true }));
-}
-
-/** The record of parsed entries: each value under its path. */
-function recordOfEntries(entries) {
-  return Object.fromEntries(entries.map(({ key, value }) => [key, value]));
-}
-
-/**
- * Read one configuration source and judge it with every rule the build applies: the IAM keys by
+ * Read the configuration document and judge it with every rule the build applies: the IAM keys by
  * the maker, the desktop, network zone, desktop extension and Xiaoyuan keys by their own
  * validators. Nothing here builds, writes or prints a value, so `env-contract.mjs` judges a
  * document with it before the build starts.
  *
  * Every source becomes the same record of paths and strings, and a refusal names the path the
  * administrator wrote. A document is the value of the `HELUO_RELEASE_CONFIG` Secret: the build
- * reads it from a mode-600 file (`configJson`), from that variable of the environment (`env`), or
- * gets it already parsed (`document`), which is how `env-contract.mjs` judges it without a build.
- * A `KEY=VALUE` file (`configPath`) carries the same keys. A document is also the one source that
- * gives the build its license and companion registry; they are returned under `inputs`, with
- * whether the engineering suite ships.
+ * reads it from a mode-600 file (`configJson`), or gets it already parsed (`document`), which is
+ * how `env-contract.mjs` judges it without a build. A snapshot (`config`) was judged when it was
+ * made and carries no record of keys. A document is also the one source that gives the build
+ * its license and companion registry; they are returned under `inputs`, with whether the
+ * engineering suite ships.
  *
  * Which extensions ship comes from the repository's build configuration whatever the source:
  * `buildConfig` is its keys, already read; a caller that gives none has them read from the
@@ -467,7 +423,7 @@ function recordOfEntries(entries) {
  * the file holds every value of the configuration, so it is gone before the document is judged,
  * refused or not. A file that could not be read is never touched.
  *
- * @param {{config?: object, configPath?: string, configJson?: string, removeConfigJson?: boolean, env?: object,
+ * @param {{config?: object, configJson?: string, removeConfigJson?: boolean,
  *   document?: Record<string, string>, buildConfig?: Record<string, string>, repoRoot?: string, secrets?: Array<object>}} [source] `secrets` are the delivered
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
  * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null, desktopTrustedOpen: object|null,
@@ -477,12 +433,14 @@ function recordOfEntries(entries) {
  *   inputs: {license?: string, withEngineering: boolean, companionsNpmRegistry?: string}}}
  */
 export function readReleaseConfiguration(source = {}) {
-  const { config, configJson, env, document: parsed, removeConfigJson = false } = source;
+  const { config, configJson, document: parsed, removeConfigJson = false } = source;
+  // Nothing to judge from: the refusal names what is missing, not the first key it would need.
+  if (config === undefined && configJson === undefined && parsed === undefined) {
+    fail('BAD_ARGUMENT', 'the configuration is a document (--config-json <file>) or a snapshot that was judged already');
+  }
   const document = config !== undefined ? undefined
     : configJson !== undefined ? releaseConfigFromJsonText(stagedDocument(configJson, removeConfigJson))
-    : parsed !== undefined ? parsed
-    : env !== undefined ? recordOf({ env })
-    : undefined;
+    : parsed;
   // A caller that names no build configuration has the one of the checkout a command runs in, or
   // of the source being built. Read after the staged document, so a bad build configuration cannot
   // leave the document on disk.
@@ -508,9 +466,9 @@ function shippedSecrets(secrets, record) {
   return secrets.filter((secret) => secret === null || typeof secret !== 'object' || extensionDelivers(extensions, secret.namespace, secret.field));
 }
 
-function judgeConfiguration({ config, configPath, env, document, buildConfig, secrets = [] }) {
+function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
   // A snapshot was judged when it was made: it carries no record of keys, and nothing else is read.
-  const source = config !== undefined ? {} : recordOf({ configPath, env, document });
+  const source = config !== undefined ? {} : document;
   // Which extensions ship besides the enterprise base, and in which networks, is the repository's
   // decision, stated in its build configuration; the values are the enterprise's, in the source.
   // The two are laid into one record and scoped to the list before any rule judges them.
@@ -567,8 +525,8 @@ export function judgeReleaseConfiguration(source) {
 
 /**
  * The build's own inputs: whether the engineering suite ships comes from the extension list;
- * the license and the companion registry come from the document alone, and a rehearsal passes
- * them as options. Each refusal names the path, never the value.
+ * the license and the companion registry come from the document alone, and a caller that
+ * gives a snapshot passes them itself. Each refusal names the path, never the value.
  *
  * The companion registry serves the engineering suite alone: when the list leaves the suite out,
  * the registry written in the document is not used, and is among the keys left out.
@@ -900,7 +858,7 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
     const required = declarations.filter((declaration) => declaration.required);
     if (required.length > 0) {
       const list = required.map((declaration) => `${declaration.name}@${declaration.version}`).join(', ');
-      fail('COMPANION_SOURCE_MISSING', `the engineering suite declares required companion(s) ${list}; give --companions-from or --companions-npm-registry`);
+      fail('COMPANION_SOURCE_MISSING', `the engineering suite declares required companion(s) ${list}; give --companions-from or set common.build.companionNpmRegistry in the release configuration document`);
     }
     return { entries: [], skipped: true };
   }
@@ -956,24 +914,26 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
 /**
  * Build the employee package of a tag.
  *
- * @param {{tag: string, output: string, config?: object, configPath?: string, configJson?: string,
- *   removeConfigJson?: boolean, env?: object,
+ * @param {{tag: string, output: string, config?: object, configJson?: string, document?: Record<string, string>,
+ *   removeConfigJson?: boolean,
  *   repoRoot?: string, license?: string, previousIssuers?: string[],
  *   allowDirty?: boolean, zipCommand?: string,
  *   companionsFrom?: string, companionsNpmRegistry?: string, buildConfig?: Record<string, string>,
  *   secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>,
  *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function,
  *   buildCliLaunchersImpl?: Function, packCompanionImpl?: Function}} input
- *   The `*Impl` options are injection points for tests. `secrets` are the secrets of
+ *   The configuration is a document: the build reads it from a file (`configJson`, the staged
+ *   file of the workflow), or gets it already parsed (`document`), as `judgeReleaseConfiguration`
+ *   takes it. The `*Impl` options are injection points for tests. `secrets` are the secrets of
  *   extensions other than IAM, each by owning package, namespace and field: they travel
  *   in the package's secrets manifest, one encrypted file each (CORP-DSH-ARCH-009 §7.3).
  *   They are read here and in the delivery builder, and nowhere else: what the build
- *   returns and prints names them, never their values. With a file, an environment or a
- *   document as the source, the declared secrets of the other extensions are read from it
- *   as well (the Xiaoyuan Pulsar tokens). A document also gives the license and the
- *   companion registry, at their paths in the document's `common.build` section. Which extensions ship, the
- *   engineering suite included, comes from the repository's build configuration, `deploy/build.json`
- *   of `repoRoot`, whatever the source; `buildConfig` is its keys already read, for a rehearsal.
+ *   returns and prints names them, never their values. With a document as the source, the
+ *   declared secrets of the other extensions are read from it as well (the Xiaoyuan Pulsar
+ *   tokens), and so are the license and the companion registry, at their paths in the document's
+ *   `common.build` section. Which extensions ship, the engineering suite included, comes from the
+ *   repository's build configuration, `deploy/build.json` of `repoRoot`, whatever the source;
+ *   `buildConfig` is its keys already read, for a test.
  *   `removeConfigJson` deletes the document's file the moment it has been read: the workflow
  *   stages the Secret as that file, and no value of it is to stay on the runner's disk.
  */
@@ -985,20 +945,20 @@ export function buildEmployeePackage(input) {
   const archive = `${output}.zip`;
   const privateBuild = input.privateBuild ?? 1;
   const { packageVersion, pluginVersion } = employeeVersionOf(input.tag, privateBuild);
-  // A document is the whole configuration. With one as the source, the build's own inputs come
-  // from it alone: the caller's would be a second opinion on what the package ships.
-  if ((input.configJson !== undefined || input.env !== undefined) && (input.license !== undefined || input.companionsNpmRegistry !== undefined)) {
-    fail('BAD_ARGUMENT', 'a release configuration document gives the license and the companion registry itself (common.build.publicLicense and common.build.companionNpmRegistry): do not pass them as options beside --config-json or --config-from-env');
+  // A document is the whole configuration: the build's own inputs come from it alone, and the
+  // caller's would be a second opinion on what the package ships.
+  if ((input.configJson !== undefined || input.document !== undefined) && (input.license !== undefined || input.companionsNpmRegistry !== undefined)) {
+    fail('BAD_ARGUMENT', 'a release configuration document gives the license and the companion registry itself (common.build.publicLicense and common.build.companionNpmRegistry): do not pass them as options beside --config-json');
   }
   // Judged before the first build runs: a bad key must not cost a build. `env-contract.mjs stage`
   // judges the workflow's document with the same function, before the build starts.
   const {
     config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, skillsManager, pluginMarket, telemetry, tokens, secrets: handed, inputs,
   } = readReleaseConfiguration({
-    config: input.config, configPath: input.configPath, configJson: input.configJson, removeConfigJson: input.removeConfigJson === true,
-    env: input.env, secrets: input.secrets, buildConfig: input.buildConfig, repoRoot: root,
+    config: input.config, configJson: input.configJson, document: input.document, removeConfigJson: input.removeConfigJson === true,
+    secrets: input.secrets, buildConfig: input.buildConfig, repoRoot: root,
   });
-  // With the other sources the caller gives the license; there is no document to defer to.
+  // With a snapshot the caller gives the license; there is no document to defer to.
   const license = input.license ?? inputs.license;
   // The engineering suite is an extension like the others: it ships when the list names it.
   const withEngineering = inputs.withEngineering;
@@ -1056,7 +1016,6 @@ export function buildEmployeePackage(input) {
       // client secret's binding included (CORP-DSH-ARCH-009 §7.3).
       secretsCarrier: 'manifest',
       secrets: delivered,
-      embedClientSecret: true,
       previousIssuers,
       discovery: DISCOVERY_NOT_RUN,
       zipCommand: input.zipCommand,
@@ -1236,14 +1195,9 @@ function main() {
     repoRoot: options.repoRoot,
     tag: options.tag,
     output: options.output,
-    configPath: options.config,
     configJson: options.configJson,
     removeConfigJson: options.removeConfigJson,
-    env: options.configFromEnv ? process.env : undefined,
-    // A document gives the license under its own path; a file leaves it to the option.
-    license: options.license,
     companionsFrom: options.companionsFrom,
-    companionsNpmRegistry: options.companionsNpmRegistry,
     previousIssuers: options.previousIssuers,
     privateBuild: options.privateBuild,
     allowDirty: options.allowDirty,
