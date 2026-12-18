@@ -62,7 +62,7 @@ export const BUILD_CONFIG_PATH = 'deploy/build.json';
 export const buildConfigKey = (sectionPath) => `${BUILD_CONFIG_PATH}: build.${sectionPath}`;
 
 /** Namespaces that hold keys, in the order every list below is built. */
-const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'skillsManager', 'telemetry', 'desktop', 'network', 'build']);
+const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'skillsManager', 'telemetry', 'desktop', 'network', 'pluginMarket', 'build']);
 
 // `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
 // is a maker-side switch kept in the configuration snapshot and written into the patch
@@ -591,6 +591,7 @@ export const SKILLS_MANAGER_PATHS = releasePathsOf('skillsManager');
 /** The document paths of the desktop keys and of the network zone entries, by the name each has in its section. */
 export const DESKTOP_PATHS = releasePathsOf('desktop');
 export const NETWORK_ZONE_PATHS = releasePathsOf('network');
+export const PLUGIN_MARKET_PATHS = releasePathsOf('pluginMarket');
 
 const configInvalid = (message, code = 'CONFIG_INVALID') => Object.assign(new Error(message), { code });
 
@@ -1034,6 +1035,111 @@ export function networkZonesOf(record = {}) {
     throw configInvalid(`${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office} must be different entries`);
   }
   return { dev, office };
+}
+
+/** The address syntax of the locked DSH native plugin-market (see `.dsh-version`). */
+const GIT_MARKET_INDEX_ADDRESS = /^git\+(?:https|ssh):\/\//u;
+const GIT_MARKET_INDEX_SSH_USER = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/u;
+const GIT_MARKET_INDEX_GITHUB_REPOSITORY = /^\/[\w.-]+\/[\w.-]+\/?$/u;
+const GIT_MARKET_INDEX_DEFAULT_PATH = 'index.json';
+
+/**
+ * Normalize an explicit `git+https` or `git+ssh` index address the way the locked Host's
+ * `parseGitMarketIndexSource` does, or return null when it is not one. The repository and file
+ * path must be recognizable without contacting the remote: SSH addresses name their user,
+ * GitHub addresses name an owner and repository, and the optional `path` and `ref` options are
+ * each allowed once with a repository-relative path and a branch name or full commit SHA.
+ */
+function normalizedGitPluginMarketIndex(text) {
+  if (!GIT_MARKET_INDEX_ADDRESS.test(text)) return null;
+  let remote;
+  try {
+    remote = new URL(text.slice(4));
+  } catch {
+    return null;
+  }
+  const ssh = remote.protocol === 'ssh:';
+  if (remote.href.includes('#') || remote.password !== ''
+    || (ssh ? !GIT_MARKET_INDEX_SSH_USER.test(remote.username) : remote.username !== '')) return null;
+  if (remote.hostname === '' || remote.pathname === '' || remote.pathname === '/'
+    || /[\s\\]/u.test(text)) return null;
+  if (remote.host === 'github.com') {
+    if (!GIT_MARKET_INDEX_GITHUB_REPOSITORY.test(remote.pathname)) return null;
+    const project = remote.pathname.replace(/\/$/u, '');
+    remote.pathname = project.endsWith('.git') ? project : `${project}.git`;
+  }
+  const options = remote.searchParams;
+  const path = options.get('path') ?? GIT_MARKET_INDEX_DEFAULT_PATH;
+  const requestedRef = options.get('ref') ?? undefined;
+  if ([...options].some(([key]) => key !== 'path' && key !== 'ref')
+    || options.getAll('path').length > 1 || options.getAll('ref').length > 1) return null;
+  if (/[\u0000-\u001f\u007f\\]/u.test(path)
+    || path.split('/').some((part) => part === '' || part === '.' || part === '..')) return null;
+  if (requestedRef !== undefined && (/[\u0000-\u0020\u007f~^:?*[\\]/u.test(requestedRef) || requestedRef === '@' || requestedRef === 'HEAD'
+    || requestedRef.startsWith('-') || requestedRef.includes('..') || requestedRef.includes('@{') || requestedRef.endsWith('.')
+    || requestedRef.split('/').some((part) => part === '' || part.startsWith('.') || part.endsWith('.lock')))) return null;
+  const ref = requestedRef !== undefined && /^[0-9a-f]{40}$/iu.test(requestedRef) ? requestedRef.toLowerCase() : requestedRef;
+  remote.search = '';
+  if (path !== GIT_MARKET_INDEX_DEFAULT_PATH) remote.searchParams.set('path', path);
+  if (ref !== undefined) remote.searchParams.set('ref', ref);
+  return `git+${remote.href}`;
+}
+
+/**
+ * Validate and normalize one configured index source with the locked Host's rules: an HTTP(S)
+ * URL without credentials or fragment, or a `git+https` / `git+ssh` repository address.
+ * @param {string} text
+ * @returns {string|null} the canonical address, or null when the Host would refuse it.
+ */
+export function normalizePluginMarketIndexUrl(text) {
+  if (typeof text !== 'string') return null;
+  const trimmed = text.trim();
+  if (trimmed.startsWith('git+')) return normalizedGitPluginMarketIndex(trimmed);
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  if (parsed.username !== '' || parsed.password !== '' || parsed.href.includes('#')) return null;
+  return parsed.href;
+}
+
+/**
+ * Extract the index sources that pre-seed the native plugin market, or null when neither network
+ * sets a key. Each network has its own comma-separated leaf: the installer records the network
+ * zone, so the unified configuration file keeps a `dev` and an `office` group, each with its
+ * `indexes` array, and the base picks the current zone's group before calling the native setter.
+ * Each source is validated and normalized before the build with the locked Host's address rules;
+ * a refusal names only the key and never repeats the address. The two networks are independent:
+ * the same source may be configured for both, but a repeated source within one network is
+ * refused after normalization.
+ *
+ * @param {Record<string, string>} record the release keys that were set, each under its path
+ * @returns {{ dev?: { indexes: string[] }, office?: { indexes: string[] } } | null}
+ */
+export function pluginMarketIndexesOf(record = {}) {
+  const section = {};
+  for (const network of NETWORKS) {
+    const path = PLUGIN_MARKET_PATHS[`${network}.indexes`];
+    const raw = record[path];
+    if (typeof raw !== 'string' || raw.trim() === '') continue;
+    const sources = splitList(raw);
+    if (sources.length === 0) continue;
+    const invalid = () => configInvalid(`${path} must list absolute http(s) index URLs or git+https and git+ssh repository URLs accepted by the native plugin market, separated by commas`);
+    const indexes = [];
+    const seen = new Set();
+    for (const source of sources) {
+      const canonical = normalizePluginMarketIndexUrl(source);
+      if (canonical === null) throw invalid();
+      if (seen.has(canonical)) throw configInvalid(`${path} must not list an index source twice`);
+      seen.add(canonical);
+      indexes.push(canonical);
+    }
+    section[network] = { indexes };
+  }
+  return Object.keys(section).length === 0 ? null : section;
 }
 
 /**

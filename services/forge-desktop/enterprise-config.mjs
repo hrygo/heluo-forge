@@ -420,6 +420,25 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
     },
   },
+  // DSH 原生插件市场的默认索引源。它是企业给原生市场准备的预置输入，不是原生插件市场的
+  // Config，也不属于任何随包 Forge 插件的配置，所以放在通用配置里，由企业底座按网络区域
+  // 选用并经原生 pluginMarket.setIndexes 写入。底座记录自己写入过的值，以便区分企业预置与
+  // 用户保存的索引源：换网络时更新或清除企业预置值，用户保存过（含显式清空）则永久保留。
+  pluginMarket: {
+    owner: '@heluo/forge-enterprise-bundle',
+    under: 'common',
+    description: 'DSH 原生插件市场的企业默认索引源，按开发测试网与办公网分别配置',
+    keys: {
+      'dev.indexes': {
+        sensitivity: 'private', kind: 'list', required: false,
+        description: '开发测试网（DEV）的 DSH 原生插件市场默认索引源，多个以英文逗号分隔；每项是 http(s) 索引 JSON 地址或带一个可选 path、ref 参数的 git+https、git+ssh 仓库地址。统一配置文件的 config.pluginMarket.dev.indexes 为数组；安装后仅当安装器判定本机为开发测试网且用户尚未保存或修改索引源时，底座经原生 pluginMarket.setIndexes 写入；不填则本网络没有企业默认索引',
+      },
+      'office.indexes': {
+        sensitivity: 'private', kind: 'list', required: false,
+        description: '办公网（OA）的 DSH 原生插件市场默认索引源，多个以英文逗号分隔；每项是 http(s) 索引 JSON 地址或带一个可选 path、ref 参数的 git+https、git+ssh 仓库地址。统一配置文件的 config.pluginMarket.office.indexes 为数组；安装后仅当安装器判定本机为办公网且用户尚未保存或修改索引源时，底座经原生 pluginMarket.setIndexes 写入；不填则本网络没有企业默认索引',
+      },
+    },
+  },
   build: {
     owner: null,
     under: 'common',

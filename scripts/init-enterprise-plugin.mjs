@@ -38,6 +38,9 @@ import { gunzipSync } from 'node:zlib';
 /** 本插件在 profile 中的包名；与私版清单、补丁层同源。 */
 export const ENTRY_PACKAGE = '@heluo/forge-enterprise-bundle';
 
+/** DSH 随附的原生插件市场组合包；它没有 profile 依赖，启用即在 dsh.profile.bundles 里选它。 */
+export const PLUGIN_MARKET_BUNDLE = '@deepseek-ai/dsh-experimental-plugin-market-bundle';
+
 /** 研发扩展插件在 profile 中的包名；与公开仓 bundle-manifest 同源。 */
 export const ENGINEERING_PACKAGE = '@heluo/forge-engineering-bundle';
 const EGM_PACKAGE = '@heluo/forge-plugin-egm';
@@ -3231,6 +3234,39 @@ function profileSelection(profile) {
   return { dependencies: current.dependencies ?? {}, bundles: current.dsh?.profile?.bundles ?? [] };
 }
 
+function writeMarketSelectionManifest(profile, manifest, originalText) {
+  // 保留原清单的缩进风格：安装器只改选择，不因格式重排让后续包操作或回滚的字节比较失真。
+  const formatted = originalText.includes('\n') ? `${JSON.stringify(manifest, null, 2)}\n` : JSON.stringify(manifest);
+  writeAtomicContents(profile.manifestPath, formatted);
+  profile.manifest = manifest;
+}
+
+/**
+ * 让官方原生插件市场组合包成为 profile 的默认选择。它由 DSH 自带，只写选择，不写
+ * dependencies（写依赖会让它被当作普通已安装插件），也不动其他选择。返回是否写入了清单。
+ */
+export function enablePluginMarketBundle(profile) {
+  const originalText = readFileSync(profile.manifestPath, 'utf8');
+  const manifest = JSON.parse(originalText);
+  const bundles = manifest.dsh?.profile?.bundles;
+  if (!Array.isArray(bundles)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
+  if (bundles.includes(PLUGIN_MARKET_BUNDLE)) return false;
+  manifest.dsh = { ...manifest.dsh, profile: { ...manifest.dsh.profile, bundles: [...bundles, PLUGIN_MARKET_BUNDLE] } };
+  writeMarketSelectionManifest(profile, manifest, originalText);
+  return true;
+}
+
+/** 撤销事务入口补上的默认市场选择；只用于安装失败后的回滚核验。 */
+function removePluginMarketBundle(profile) {
+  const originalText = readFileSync(profile.manifestPath, 'utf8');
+  const manifest = JSON.parse(originalText);
+  const bundles = manifest.dsh?.profile?.bundles;
+  if (!Array.isArray(bundles) || !bundles.includes(PLUGIN_MARKET_BUNDLE)) return false;
+  manifest.dsh = { ...manifest.dsh, profile: { ...manifest.dsh.profile, bundles: bundles.filter((name) => name !== PLUGIN_MARKET_BUNDLE) } };
+  writeMarketSelectionManifest(profile, manifest, originalText);
+  return true;
+}
+
 function grantsFoundationPeer(manifest, version) {
   return manifest?.peerDependencies?.[ENTRY_PACKAGE] === version
     && manifest?.peerDependenciesMeta?.[ENTRY_PACKAGE]?.optional !== true
@@ -4233,6 +4269,9 @@ async function installFoundation({
   const manifestAtEntry = readFileSync(profile.manifestPath);
   const engineeringStateAtEntry = originalEngineeringState(profile);
   let engineeringStateUpdated = false;
+  // 原生市场的默认选择属于这次安装事务：在首次包操作成功后才写入清单，成功时随安装保留，
+  // 后续失败时随原选择一起恢复；首次包操作失败时清单保持入口原字节，不破坏未修改核验。
+  let pluginMarketBundleAdded = false;
   const identities = new Map();
   const published = [];
   let credentialStateUnknown = false;
@@ -4268,6 +4307,8 @@ async function installFoundation({
     lines.push('安装：受管组合 dsh 退出码 0');
     if (xiaoyuanMerged) setDesktopXiaoyuanSelection(profile, -1);
     selectExtensionBundles(profile, new Set(extensionWrites.map((ext) => ext.manifest.name).filter((name) => !disabledExtensions.has(name))));
+    pluginMarketBundleAdded = enablePluginMarketBundle(profile);
+    if (pluginMarketBundleAdded) lines.push(`插件市场：已默认启用 ${PLUGIN_MARKET_BUNDLE}`);
     const current = profileSelection(profile);
     const changed = new Set([
       ...recovery.map(({ plan }) => plan.packageName),
@@ -4277,6 +4318,7 @@ async function installFoundation({
     const newlyInstalled = new Set([
       ...recovery.filter(({ path }) => path === null).map(({ plan }) => plan.packageName),
       ...extensionWrites.filter((ext) => !before.bundles.includes(ext.manifest.name)).map((ext) => ext.manifest.name),
+      ...(pluginMarketBundleAdded ? [PLUGIN_MARKET_BUNDLE] : []),
     ]);
     const unchangedDependencies = ({ dependencies }) => Object.fromEntries(Object.entries(dependencies).filter(([name]) => !changed.has(name)));
     if (!isDeepStrictEqual(unchangedDependencies(current), unchangedDependencies(before))
@@ -4457,6 +4499,7 @@ async function installFoundation({
       }
     }
     try {
+      if (pluginMarketBundleAdded) removePluginMarketBundle(profile);
       const current = profileSelection(profile);
       if (!restoredSelectionMatches(profile, before, current, recovery, extraRestores) || await readDump() !== oldDump
         || recovery.some(({ plan, receiptBytes }) => !isDeepStrictEqual(originalReceipt(profile, plan), receiptBytes))
@@ -6080,6 +6123,12 @@ export async function runInit(input = {}) {
       ...extensionWrites.map((ext) => ext.manifest.name).filter((name) => !disabledExtensions.has(name)
         && name !== XIAOYUAN_PACKAGE && name !== ENTRY_PACKAGE && name !== ENGINEERING_PACKAGE),
     ])];
+    // 原生插件市场是官方可选组合包：默认只选择它，不安装或依赖任何 Forge 市场插件。
+    // dry-run 只报告；真正写入在目标分支的安装事务里，核验与失败回滚都以它为准。
+    if (options.dryRun && foundation !== null
+      && !(profile.manifest.dsh?.profile?.bundles ?? []).includes(PLUGIN_MARKET_BUNDLE)) {
+      lines.push(`dry-run：将默认启用 ${PLUGIN_MARKET_BUNDLE}`);
+    }
     // 工具链是研发套件的**运行前置**：与插件依赖/bundle 选择无关，缺失只让 DOP/Gitee
     // 工具不可用，不阻断套件安装。保留原生安装/已卸载状态时安装器不接管 profile，
     // 也就不准备工具链。
@@ -6312,6 +6361,10 @@ export async function runInit(input = {}) {
       const waitingForIam = secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');
+      // 同版本维护的全部核验与写入已成功：最后才提交新增的市场选择，任何失败路径都不留下它。
+      if (foundation !== null && enablePluginMarketBundle(profile)) {
+        lines.push(`插件市场：已默认启用 ${PLUGIN_MARKET_BUNDLE}`);
+      }
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       if (!waitingForIam) lines.push(nextStepLine());
       mark('finish');

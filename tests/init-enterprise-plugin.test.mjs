@@ -14,6 +14,7 @@ import {
   CAPABILITIES,
   DEFAULT_HOST_VERSION,
   ENTRY_PACKAGE,
+  PLUGIN_MARKET_BUNDLE,
   InitError,
   CLIENT_SECRET_BINDING_FILE,
   CLIENT_SECRET_SCHEMA,
@@ -3047,7 +3048,7 @@ test('managed desktop Xiaoyuan installs disabled, retains the matching installat
   assert.equal(setup.result.status, 'installed', JSON.stringify(setup.result));
   assert.deepEqual(setup.result.xiaoyuan, { status: 'installed', version: '0.2.0', enabled: false });
   assert.equal(fx.readProfile().dependencies[DESKTOP_XIAOYUAN], `file:${packageDelivery.stagedPath}`);
-  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
+  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
   assert.deepEqual(fx.readInstalled(DESKTOP_XIAOYUAN), packageDelivery.manifest);
   assert.equal(fx.packageCalls.length, 1);
   fx.select();
@@ -3072,8 +3073,8 @@ test('managed desktop Xiaoyuan pauses a selected same-version copy before reinst
   retrying = true;
   const repaired = await fx.run(delivery);
   assert.deepEqual(repaired.result.xiaoyuan, { status: 'installed', version: '0.2.0', enabled: true });
-  assert.deepEqual(bundlesDuringAdd, [ENTRY_PACKAGE]);
-  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE]);
+  assert.deepEqual(bundlesDuringAdd, [ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
+  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
   await fx.verify();
 });
 
@@ -3135,7 +3136,7 @@ for (const newDelivery of [false, true]) {
     const upgraded = await fx.run(next);
     assert.equal(upgraded.result.status, 'installed', JSON.stringify(upgraded.result));
     assert.deepEqual(upgraded.result.xiaoyuan, { status: 'failed', code: 'XIAOYUAN_INSTALL_FAILED', enabled: false });
-    assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
+    assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
     assert.equal(fx.readInstalled(ENTRY_PACKAGE).version, '0.2.1');
     assert.equal(fx.readInstalled(DESKTOP_XIAOYUAN).version, '0.2.0');
     await fx.verify();
@@ -3144,7 +3145,7 @@ for (const newDelivery of [false, true]) {
     const repaired = newDelivery ? fx.delivery('0.2.1', 'c'.repeat(64)) : next;
     const retry = await fx.run(repaired);
     assert.deepEqual(retry.result.xiaoyuan, { status: 'installed', version: '0.2.1', enabled: true });
-    assert.deepEqual(fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE]);
+    assert.deepEqual(fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
     assert.equal(existsSync(fx.pendingPath), false);
     await fx.verify();
   });
@@ -3161,7 +3162,7 @@ test('managed desktop Xiaoyuan falls back to isolated install and succeeds when 
   const upgraded = await fx.run(next);
   assert.equal(upgraded.result.status, 'installed', JSON.stringify(upgraded.result));
   assert.deepEqual(upgraded.result.xiaoyuan, { status: 'installed', version: '0.2.1', enabled: true });
-  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE]);
+  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
   assert.equal(fx.readInstalled(ENTRY_PACKAGE).version, '0.2.1');
   assert.equal(fx.readInstalled(DESKTOP_XIAOYUAN).version, '0.2.1');
   const mergedCalls = fx.packageCalls.filter((args) => args[3] === 'add' && args.includes(next.stagedPath) && args.slice(4).filter((a) => !a.startsWith('-')).length === 2);
@@ -3185,7 +3186,7 @@ for (const [label, archive, code] of [
     const upgrade = await fx.run({ ...next, xiaoyuan: archive(old) });
     assert.equal(upgrade.code, 0, JSON.stringify(upgrade.result));
     assert.deepEqual(upgrade.result.xiaoyuan, { status: 'failed', code, enabled: false });
-    assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
+    assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
     assert.equal(fx.readInstalled(ENTRY_PACKAGE).version, '0.2.1');
     assert.equal(fx.readInstalled(DESKTOP_XIAOYUAN).version, '0.2.0');
     assert.equal(JSON.parse(readFileSync(fx.pendingPath, 'utf8')).index, 0);
@@ -3193,7 +3194,7 @@ for (const [label, archive, code] of [
 
     const repair = await fx.run(fx.delivery('0.2.1', 'c'.repeat(64)));
     assert.deepEqual(repair.result.xiaoyuan, { status: 'installed', version: '0.2.1', enabled: true });
-    assert.deepEqual(fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE]);
+    assert.deepEqual(fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
   });
 }
 
@@ -3220,7 +3221,7 @@ test('managed desktop Xiaoyuan keeps the base ready if saving an initially disab
   const result = await fx.run(fx.delivery('0.2.0', 'a'.repeat(64)));
   assert.equal(result.code, 0, JSON.stringify(result.result));
   assert.deepEqual(result.result.xiaoyuan, { status: 'failed', code: 'XIAOYUAN_SELECTION_WRITE_FAILED', enabled: false });
-  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
+  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
   assert.equal(fx.readInstalled(DESKTOP_XIAOYUAN), null);
   await fx.verify();
 });
@@ -3240,7 +3241,7 @@ for (const [label, changeGate] of [
     assert.equal(upgrade.code, 0, JSON.stringify(upgrade.result));
     assert.deepEqual(upgrade.result.xiaoyuan, { status: 'failed', code: 'XIAOYUAN_INSTALL_UNVERIFIED', enabled: false });
     assert.deepEqual(fx.readInstalled(DESKTOP_XIAOYUAN), next.manifest);
-    assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
+    assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
     assert.equal(JSON.parse(readFileSync(fx.pendingPath, 'utf8')).index, 0);
     await fx.verify();
 
@@ -3267,7 +3268,7 @@ test('managed desktop Xiaoyuan rejects a different installed version after nativ
   assert.equal(result.code, 0, JSON.stringify(result.result));
   assert.equal(nativeSelected, true);
   assert.deepEqual(result.result.xiaoyuan, { status: 'failed', code: 'XIAOYUAN_INSTALL_UNVERIFIED', enabled: false });
-  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
+  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
   assert.equal(JSON.parse(readFileSync(fx.pendingPath, 'utf8')).index, -1);
   await fx.verify();
 });
@@ -3283,7 +3284,7 @@ for (const newDelivery of [false, true]) {
     const retry = newDelivery ? fx.delivery('0.2.0', 'b'.repeat(64)) : delivery;
     const retried = await fx.run(retry);
     assert.deepEqual(retried.result.xiaoyuan, { status: 'installed', version: '0.2.0', enabled: false });
-    assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
+    assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
   });
 }
 
@@ -5051,7 +5052,7 @@ test('foundation upgrades a disabled engineering suite with its pair without re-
   assert.equal(upgraded.result.engineering.status, 'installed', 'disabled, not removed');
   assert.equal(upgraded.result.engineering.selected, false);
   assert.equal(JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).version, '0.2.1');
-  assert.deepEqual(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles, [ENTRY_PACKAGE]);
+  assert.deepEqual(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles, [ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
 });
 
 test('foundation v1 refuses duplicate standalone DOP/Gitee while selecting engineering', async (t) => {
@@ -6341,7 +6342,7 @@ test('managed desktop Xiaoyuan follows the zone its row declares: left out where
   assert.equal(cut.code, 0, JSON.stringify(cut.result));
   assert.equal(cut.result.xiaoyuan, undefined, '没有小原可装配，结果里就没有它');
   assert.equal(dev.fx.readInstalled(DESKTOP_XIAOYUAN), null, '声明的区域不含当前网络时不装');
-  assert.deepEqual(dev.fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
+  assert.deepEqual(dev.fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
   assert.equal(readNetworkZoneRecord(dev.fx.profileDir)?.zone, 'dev');
   // 安装器提到这个插件时只说「小原AI助手」；「小原 Work」是应用名，另当别论。
   assert.deepEqual(cut.lines.filter((line) => line.includes('小原AI助手')), [], '不适用即静默裁剪，不提示');
@@ -6380,7 +6381,7 @@ test('managed desktop Xiaoyuan follows the zone its row declares: left out where
   assert.equal(again.code, 0, JSON.stringify(again.result));
   assert.equal(again.result.xiaoyuan, undefined, '这次没有小原可装配');
   assert.equal(upgraded.fx.packageCalls.length, callsBefore, '不重装，也不动选择');
-  assert.deepEqual(upgraded.fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE]);
+  assert.deepEqual(upgraded.fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE, PLUGIN_MARKET_BUNDLE]);
 });
 
 test('a packaged extension marked disabled in the employee manifest is installed but not selected, stays so on reinstall, and is selected after the mark is removed', async (t) => {
@@ -7594,11 +7595,41 @@ test('issue #671 item 3: engineering user choice decouples from receipt across n
   assert.deepEqual(readFileSync(oldSuiteReceiptPath), oldSuiteReceiptBytes, 'must not fabricate or overwrite receipt');
 });
 
+test('same-version maintenance failure leaves the market selection unchanged, whether it was absent or already present', async (t) => {
+  for (const existingMarket of [false, true]) {
+    const fx = foundationFixture(t);
+    const release = writeFoundationRelease(fx.root);
+    assert.equal((await fx.run(release)).code, 0);
+    const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+    manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((name) => name !== PLUGIN_MARKET_BUNDLE);
+    if (existingMarket) manifest.dsh.profile.bundles.push(PLUGIN_MARKET_BUNDLE);
+    writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+    const before = readFileSync(fx.manifestPath);
+    fx.dump(foundationDump().replace("name: '@heluo/forge-core-iam'", "name: '@heluo/forge-core-iam'\n  disabled: true"));
+
+    const failed = await fx.run(release);
+    assert.equal(failed.result.error?.code, 'VERIFY_FAILED', JSON.stringify(failed.result));
+    assert.deepEqual(readFileSync(fx.manifestPath), before, 'a same-version verification failure neither adds nor removes the market selection');
+
+    fx.dump(foundationDump());
+    const succeeded = await fx.run(release);
+    assert.equal(succeeded.code, 0, JSON.stringify(succeeded.result));
+    assert.equal(succeeded.result.status, 'already-installed');
+    assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles.includes(PLUGIN_MARKET_BUNDLE), true);
+  }
+});
+
 test('issue #671 item 4: ERR_PNPM_UNEXPECTED_STORE on first write verifies unchanged state, skips redundant reinstall, and allows retry', async (t) => {
   const fx = foundationFixture(t);
   const old = writeFoundationRelease(join(fx.root, 'old'));
   const newer = writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' });
   assert.equal((await fx.run(old)).code, 0);
+  // 模拟升级前的旧 profile：清单里还没有原生插件市场的默认选择。首次包操作失败时
+  // 安装器不能提前改写清单，否则未修改核验失败，会向不一致的 store 再次调用包操作并留下维护锁。
+  const oldManifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  oldManifest.dsh.profile.bundles = oldManifest.dsh.profile.bundles.filter((name) => name !== PLUGIN_MARKET_BUNDLE);
+  writeFileSync(fx.manifestPath, JSON.stringify(oldManifest));
+  const oldManifestBytes = readFileSync(fx.manifestPath);
 
   let storeMismatch = true;
   let dumpState = foundationDump('0.2.0');
@@ -7644,6 +7675,8 @@ test('issue #671 item 4: ERR_PNPM_UNEXPECTED_STORE on first write verifies uncha
   assert.equal(failed.result.error?.code, 'PROFILE_STORE_MISMATCH');
   assert.deepEqual(failed.result.rollback, { status: 'restored' });
   assert.equal(packageCalls.length, 1, 'must not issue redundant remove/reinstall when first write fails with unmodified state');
+  assert.deepEqual(readFileSync(fx.manifestPath), oldManifestBytes, 'the old profile manifest without the market selection stays byte-identical');
+  assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles.includes(PLUGIN_MARKET_BUNDLE), false);
   assert.equal(existsSync(lockPath), false, 'maintenance lock must be released once unmodified state is verified');
 
   // Retrying after fixing pnpm store succeeds cleanly without FOUNDATION_TRANSACTION_LOCKED.
@@ -7656,6 +7689,7 @@ test('issue #671 item 4: ERR_PNPM_UNEXPECTED_STORE on first write verifies uncha
   });
   assert.equal(retried.code, 0, JSON.stringify(retried.result));
   assert.equal(retried.result.status, 'installed');
+  assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles.includes(PLUGIN_MARKET_BUNDLE), true);
 
   // Negative case: if dump-config or profile state changed/unclear on ERR_PNPM_UNEXPECTED_STORE, lock MUST remain retained.
   const fxUnclear = foundationFixture(t);
