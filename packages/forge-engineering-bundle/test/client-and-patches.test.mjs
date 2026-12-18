@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = join(PKG_ROOT, '..', '..');
 
-function loadClientModule() {
+function loadClientModule(windowOverrides = {}) {
   const code = readFileSync(join(PKG_ROOT, 'client.js'), 'utf8');
   let loaded = null;
   const fakeWindow = {
@@ -17,6 +17,7 @@ function loadClientModule() {
       },
     },
   };
+  Object.assign(fakeWindow, windowOverrides);
   const fn = new Function('window', code);
   fn(fakeWindow);
   assert.ok(loaded && typeof loaded.factory === 'function', 'client.js must call window.__ModuleLoader__.load');
@@ -239,102 +240,211 @@ test('the section renders the child slot through the props face and keeps diagno
   assert.match(JSON.stringify(bare), /heluo-engineering-empty/);
 });
 
-test('detectTeamflow reports present only from a recognizable module list', () => {
+const teamflowT = (key) => key;
+
+const findButtons = (tree) => {
+  const buttons = [];
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { for (const child of node) visit(child); return; }
+    if (typeof node.type === 'function') { visit(node.type(node.props)); return; }
+    if (node.type === 'button') buttons.push(node);
+    if (Array.isArray(node.children)) visit(node.children);
+  };
+  visit(tree);
+  return buttons;
+};
+
+test('teamflow view models every host status without guessing missing from unknown', () => {
   const { exports } = loadClientModule();
+  const view = (state, extra = {}) => exports.teamflowView(teamflowT, { state, ...extra });
+
   assert.equal(exports.TEAMFLOW_PACKAGE, 'dsh-plugin-teamflow');
-  assert.equal(exports.TEAMFLOW_VERSION, '0.3.5');
-  assert.equal(exports.TEAMFLOW_COMMAND, 'dsh plugin add dsh-plugin-teamflow@0.3.5');
+  assert.equal(exports.TEAMFLOW_API, '/api/forge-engineering/teamflow');
+  assert.equal(view({ status: 'not-installed' }).canInstall, true);
+  assert.equal(view({ status: 'not-installed' }).showBanner, false, 'not-installed 仅在设置页卡片与按需流程提示，不弹全局横幅');
+  assert.equal(view({ status: 'installed', installedVersion: '0.3.7' }).title, 'teamflowInstalledLabel 0.3.7');
+  assert.equal(view({ status: 'installed', installedVersion: '0.3.7' }).canInstall, false);
+  assert.equal(view({ status: 'installed', installedVersion: '0.3.7' }).version, '0.3.7');
+  assert.equal(view({ status: 'disabled', installedVersion: '0.3.7' }).canInstall, false);
+  assert.equal(view({ status: 'disabled', installedVersion: '0.3.7' }).errorText, '');
+  assert.equal(view({ status: 'incompatible', installedVersion: '0.4.0' }).canInstall, false);
+  assert.equal(view({ status: 'incompatible', installedVersion: '0.4.0' }).errorText, '');
+  assert.equal(view({ status: 'unknown' }).canInstall, false);
+  assert.equal(view({ status: 'unknown' }).showBanner, false);
+  assert.equal(view({ status: 'unknown' }).errorText, 'teamflowUnknownDetail');
+  assert.equal(view({ status: 'loading' }).showBanner, false);
+  assert.equal(view({ status: 'installing' }).installing, true);
+  assert.equal(view({ status: 'installing' }).canInstall, false);
+  assert.equal(view({ status: 'not-installed' }, { pending: true }).title, 'teamflowInstallingLabel');
 
-  // unknown：没有 boot，或 boot 没有可识别清单。
-  assert.equal(exports.detectTeamflow(undefined), 'unknown');
-  assert.equal(exports.detectTeamflow(null), 'unknown');
-  assert.equal(exports.detectTeamflow({}), 'unknown');
-  assert.equal(exports.detectTeamflow({ modules: 'dsh-plugin-teamflow' }), 'unknown');
-  assert.equal(exports.detectTeamflow({ profile: { bundles: 'dsh-plugin-teamflow' } }), 'unknown');
-  assert.equal(exports.detectTeamflow({ get modules() { throw new Error('boom'); } }), 'unknown');
-
-  // present：任一可识别清单里出现目标包（字符串或对象条目、带版本/子路径均可）。
-  assert.equal(exports.detectTeamflow({ modules: ['dsh-plugin-teamflow'] }), 'present');
-  assert.equal(exports.detectTeamflow({ modules: ['dsh-plugin-teamflow@0.3.5'] }), 'present');
-  assert.equal(exports.detectTeamflow({ modules: [{ name: 'dsh-plugin-teamflow' }] }), 'present');
-  assert.equal(exports.detectTeamflow({ bundles: ['other', { id: 'dsh-plugin-teamflow' }] }), 'present');
-  assert.equal(exports.detectTeamflow({ clientModules: ['dsh-plugin-teamflow/lib/client.js'] }), 'present');
-  assert.equal(exports.detectTeamflow({ profile: { bundles: ['dsh-plugin-teamflow'] } }), 'present');
-
-  // missing：清单可识别，但里面没有目标包。
-  assert.equal(exports.detectTeamflow({ modules: [] }), 'missing');
-  assert.equal(exports.detectTeamflow({ modules: ['dsh-plugin-teamflow-extra'] }), 'missing');
-  assert.equal(exports.detectTeamflow({ bundles: ['@heluo/forge-engineering'] }), 'missing');
-});
-
-test('the guide command comes from the same companion declaration the installer reads', () => {
-  const { exports } = loadClientModule();
-  const manifest = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'));
-  const declared = manifest.heluo?.companions ?? [];
-  assert.equal(declared.length, 1, 'the suite declares exactly one companion');
-  const [companion] = declared;
-  assert.equal(companion.name, exports.TEAMFLOW_PACKAGE);
-  assert.equal(companion.version, exports.TEAMFLOW_VERSION);
-  assert.equal(companion.required ?? false, false);
-  assert.equal(exports.TEAMFLOW_COMMAND, `dsh plugin add ${companion.name}@${companion.version}`);
-});
-
-test('the teamflow banner shows only for a missing dependency and keeps a11y hooks', () => {
-  const { exports } = loadClientModule();
-  const t = (key) => key;
-
-  assert.equal(exports.Banner({ t, teamflowState: 'unknown' }), null, 'unknown 不得误报为缺失');
-  assert.equal(exports.Banner({ t, teamflowState: 'present' }), null, 'present 不得再提示安装');
-
-  const banner = exports.Banner({ t, teamflowState: 'missing' });
-  assert.ok(banner, 'missing 时横幅必须渲染');
-  assert.equal(banner.type, 'div');
-  assert.equal(banner.props.style.position, 'fixed');
-  assert.equal(banner.props.style.top, 12);
-  assert.equal(banner.props.style.left, '50%');
-  assert.equal(banner.props.style.transform, 'translateX(-50%)');
-  assert.equal(banner.props.style.zIndex, 20);
-  assert.equal(banner.props.style.pointerEvents, 'auto', 'shell.overlay 默认点击穿透，横幅必须 opt-in');
-
-  const serialized = JSON.stringify(banner);
-  for (const key of ['teamflowTitle', 'teamflowRestartHint', 'teamflowCopy', 'teamflowBannerAck', 'teamflowBannerDismiss']) {
-    assert.match(serialized, new RegExp(key), `横幅缺少文案 ${key}`);
+  const failed = view({ status: 'failed', resolvedVersion: '0.3.7', error: { code: 'registry-unavailable', detail: '连接超时', retryable: true }, retryable: true });
+  assert.equal(failed.canInstall, true);
+  assert.equal(failed.installLabel, 'teamflowRetry');
+  assert.equal(failed.version, '0.3.7');
+  assert.match(failed.errorText, /^teamflowErrorRegistry: 连接超时$/u);
+  const notRetryable = view({ status: 'failed', error: { code: 'invalid-package', retryable: false }, retryable: false });
+  assert.equal(notRetryable.canInstall, false);
+  assert.equal(notRetryable.errorText, 'teamflowErrorInvalid');
+  assert.equal(notRetryable.showBanner, true, '不可重试的失败仍需在应用内可见，但不显示重试按钮');
+  assert.equal(view({ status: 'failed', error: { code: 'no-matching-version' } }).errorText, 'teamflowErrorNoVersion');
+  assert.equal(view({ status: 'failed', error: { code: 'verification-failed' } }).errorText, 'teamflowErrorInstall');
+  assert.equal(view({ status: 'failed', error: { code: 'unsupported-platform' } }).errorText, 'teamflowErrorUnsupported');
+  for (const code of ['registry-auth', 'registry-query-failed']) {
+    assert.equal(view({ status: 'failed', error: { code } }).errorText, 'teamflowErrorRegistry', code);
   }
-  assert.match(serialized, /dsh plugin add dsh-plugin-teamflow@0\.3\.5/);
+  for (const code of ['invalid-package-metadata', 'invalid-spec']) {
+    assert.equal(view({ status: 'failed', error: { code } }).errorText, 'teamflowErrorInvalid', code);
+  }
 
-  const statusNodes = [];
-  walkTree(banner, (node) => {
-    if (node.props?.role === 'status') statusNodes.push(node);
-  });
-  assert.ok(statusNodes.length > 0, '复制结果必须通过 role="status" 容器播报');
-  assert.equal(statusNodes[0].props['aria-live'], 'polite');
+  const restart = view({ status: 'installed', installedVersion: '0.3.7' }, { restartRequired: true });
+  assert.equal(restart.showRestart, true);
+  assert.equal(restart.showBanner, true);
+  assert.equal(view({ status: 'installed', installedVersion: '0.3.7' }).showRestart, false);
 });
 
-test('the section renders the always-on teamflow card before the child slot', () => {
+test('teamflow banner shows real states, never raw install commands, and exposes actions', () => {
   const { exports } = loadClientModule();
-  const tree = exports.EngineeringSection({ t: (key) => key });
+  let installs = 0;
+  let restarts = 0;
+  const controller = (state, extra = {}) => ({
+    state,
+    pending: false,
+    restartRequired: false,
+    install: () => { installs += 1; },
+    restart: () => { restarts += 1; },
+    ...extra,
+  });
 
+  assert.equal(exports.renderTeamflowBanner(teamflowT, controller({ status: 'unknown' }), () => {}), null, 'unknown 不得误报为缺失');
+  assert.equal(exports.renderTeamflowBanner(teamflowT, controller({ status: 'not-installed' }), () => {}), null, 'not-installed 不弹全局横幅打扰用户');
+  assert.equal(exports.renderTeamflowBanner(teamflowT, controller({ status: 'installed', installedVersion: '0.3.7' }), () => {}), null);
+  assert.equal(exports.renderTeamflowBanner(teamflowT, controller({ status: 'disabled', installedVersion: '0.3.7' }), () => {}), null);
+  assert.equal(exports.renderTeamflowBanner(teamflowT, controller({ status: 'incompatible', installedVersion: '0.4.0' }), () => {}), null);
+
+  const failedBanner = exports.renderTeamflowBanner(teamflowT, controller({
+    status: 'failed',
+    error: { code: 'registry-unavailable', detail: '401 Unauthorized', retryable: true },
+  }), () => {});
+  assert.ok(failedBanner, 'failed 时横幅必须渲染');
+  assert.equal(failedBanner.type, 'div');
+  assert.equal(failedBanner.props.style.pointerEvents, 'auto', 'shell.overlay 默认点击穿透，横幅必须 opt-in');
+  assert.equal(failedBanner.props.role, 'region');
+  assert.equal(failedBanner.props['aria-label'], 'teamflowBannerAria');
+  const failedText = JSON.stringify(failedBanner);
+  assert.match(failedText, /teamflowTitle/);
+  assert.match(failedText, /teamflowErrorRegistry: 401 Unauthorized/);
+  assert.match(failedText, /teamflowRetry/);
+  assert.doesNotMatch(failedText, /dsh plugin add|teamflowCopy|teamflowCommand|teamflowRestartHint/);
+  const retryButton = findButtons(failedBanner).find((button) => JSON.stringify(button.children).includes('teamflowRetry'));
+  assert.ok(retryButton);
+  retryButton.props.onClick();
+  assert.equal(installs, 1);
+  const alertNodes = [];
+  walkTree(failedBanner, (node) => { if (node.props?.role === 'alert') alertNodes.push(node); });
+  assert.equal(alertNodes.length, 1);
+
+  assert.equal(
+    exports.renderTeamflowBanner(teamflowT, controller({ status: 'installing' }), () => {}),
+    null,
+    '宿主启动后的后台静默安装（pending: false）不弹全局横幅打扰',
+  );
+  const installingBanner = exports.renderTeamflowBanner(teamflowT, controller({ status: 'installing' }, { pending: true }), () => {});
+  assert.ok(installingBanner, '用户主动触发安装时横幅保持可见并禁用按钮');
+  assert.equal(installingBanner.children[0]?.type, 'style', '横幅自带样式表，未打开设置页时也能正确定位');
+  const installingButtons = findButtons(installingBanner);
+  assert.equal(installingButtons.find((button) => JSON.stringify(button.children).includes('teamflowInstallingAction')).props.disabled, true);
+  installingButtons.find((button) => JSON.stringify(button.children).includes('teamflowInstallingAction')).props.onClick();
+  assert.equal(installs, 1, '安装中按钮必须禁用，不重复提交');
+
+  const restartBanner = exports.renderTeamflowBanner(teamflowT, controller(
+    { status: 'installed', installedVersion: '0.3.7' },
+    { restartRequired: true },
+  ), () => {});
+  const restartButton = findButtons(restartBanner).find((button) => JSON.stringify(button.children).includes('teamflowRestart'));
+  assert.ok(restartButton);
+  restartButton.props.onClick();
+  assert.equal(restarts, 1);
+});
+
+test('the section renders the status-driven teamflow card before the child slot with no command UI', () => {
+  const { exports } = loadClientModule();
+  const tree = exports.EngineeringSection({ t: teamflowT });
   const serialized = JSON.stringify(tree);
-  assert.match(serialized, /teamflowTitle/);
-  assert.match(serialized, /teamflowRestartHint/);
-  assert.match(serialized, /dsh plugin add dsh-plugin-teamflow@0\.3\.5/);
-  assert.match(serialized, /teamflowStateUnknown/, '无 boot 时状态文案必须是 unknown，而不是 missing');
+  assert.doesNotMatch(serialized, /dsh plugin add|teamflowCopy|teamflowCommand|teamflowRestartHint|stateUnknown/u);
 
   const classes = tree.children.map((child) => child?.props?.className ?? '');
   const cardIndex = classes.indexOf('heluo-engineering-teamflow');
   const slotIndex = classes.indexOf('heluo-engineering-slot');
-  assert.ok(cardIndex >= 0, '卡片必须渲染');
-  assert.equal(slotIndex, cardIndex + 1, '卡片必须位于子槽位之前');
+  assert.equal(cardIndex, -1, '卡片是独立组件单元，由 React 渲染而非把组件函数结果混入 slot 列表');
+  const cardNode = tree.children.find((child) => child?.type === exports.TeamflowCard);
+  assert.ok(cardNode, '状态卡片必须渲染');
+  assert.equal(tree.children.indexOf(cardNode) + 1, tree.children.findIndex((child) => child?.props?.className === 'heluo-engineering-slot'), '卡片必须位于子槽位之前');
+  assert.equal(exports.teamflowView(teamflowT, cardNode.props.controller).title, 'teamflowLoadingLabel');
 
-  const controls = [];
-  walkTree(tree, (node) => {
-    if (node.type === exports.TeamflowCopyControl) controls.push(node);
+  let installs = 0;
+  const failedCard = exports.TeamflowCard({
+    t: teamflowT,
+    controller: {
+      state: { status: 'failed', error: { code: 'registry-unavailable', detail: 'ECONNREFUSED', retryable: true } },
+      pending: false,
+      install: () => { installs += 1; },
+    },
   });
-  assert.equal(controls.length, 1, '卡片必须包含一个复制控件');
-  const control = exports.TeamflowCopyControl({ t: (key) => key });
-  assert.equal(control.children[0].type, 'button');
-  assert.equal(control.children[0].children[0], 'teamflowCopy');
-  assert.equal(control.children[0].props['aria-label'], 'teamflowCopy');
+  const failedButtons = findButtons(failedCard);
+  assert.equal(failedButtons.length, 1);
+  assert.equal(failedButtons[0].props.disabled, false);
+  failedButtons[0].props.onClick();
+  assert.equal(installs, 1);
+  assert.match(JSON.stringify(failedCard), /teamflowErrorRegistry: ECONNREFUSED/);
+
+  const installedCard = exports.TeamflowCard({
+    t: teamflowT,
+    controller: {
+      state: { status: 'installed', installedVersion: '0.3.7' },
+      pending: false,
+      restartRequired: true,
+      restart: () => {},
+    },
+  });
+  const installedTree = JSON.stringify(installedCard);
+  assert.match(installedTree, /0\.3\.7/);
+  const statusNodes = [];
+  walkTree(installedCard, (node) => { if (node.props?.className === 'heluo-engineering-teamflow-status') statusNodes.push(node); });
+  assert.equal(statusNodes.length, 1);
+  assert.deepEqual(statusNodes[0].children, ['teamflowInstalledLabel 0.3.7'], '版本只在安装状态标题展示一次');
+  assert.match(installedTree, /teamflowRestartRequired/);
+  assert.doesNotMatch(installedTree, /heluo-engineering-teamflow-body|teamflowBody/, '设置卡片不展示首次安装/失败重试说明段');
+  assert.doesNotMatch(installedTree, /heluo-engineering-teamflow-version|teamflowVersionLabel/, '设置卡片不再单独展示版本文案');
+  assert.ok(findButtons(installedCard).some((button) => JSON.stringify(button.children).includes('teamflowRestart')));
+
+  const disabledCard = exports.TeamflowCard({
+    t: teamflowT,
+    controller: { state: { status: 'disabled', installedVersion: '0.3.7' }, pending: false },
+  });
+  assert.equal(findButtons(disabledCard).length, 0, '用户停用时不得提供覆盖安装按钮');
+
+  const installingCard = exports.TeamflowCard({
+    t: teamflowT,
+    controller: { state: { status: 'installing' }, pending: false, install: () => { installs += 1; } },
+  });
+  const busyButtons = findButtons(installingCard);
+  assert.equal(busyButtons.length, 1);
+  assert.equal(busyButtons[0].props.disabled, true);
+  busyButtons[0].props.onClick();
+  assert.equal(installs, 1);
+});
+
+test('the teamflow companion declaration remains a range without any client-side package command', () => {
+  const { exports } = loadClientModule();
+  const manifest = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'));
+  const raw = read('client.js');
+  const declared = manifest.heluo?.companions ?? [];
+  assert.deepEqual(declared, [{ name: 'dsh-plugin-teamflow', version: '^0.3.5' }]);
+  assert.equal(declared.length, 1, 'the suite declares exactly one companion');
+  assert.equal(declared[0].name, exports.TEAMFLOW_PACKAGE);
+  assert.doesNotMatch(raw, /dsh plugin add|TEAMFLOW_COMMAND|TEAMFLOW_VERSION|TeamflowCopyControl|detectTeamflow/u);
+  assert.doesNotMatch(JSON.stringify(exports), /TEAMFLOW_VERSION|TEAMFLOW_COMMAND/);
 });
 
 test('the navigation icon is a sized vector that follows the active state', () => {
@@ -347,4 +457,33 @@ test('the navigation icon is a sized vector that follows the active state', () =
   assert.equal(active.props.strokeWidth, 1.9);
   assert.notEqual(idle.props.strokeWidth, active.props.strokeWidth);
   assert.equal(idle.props['aria-hidden'], 'true');
+});
+
+test('restart calls only the desktop bridge and reports when no real restart is available', () => {
+  let restarts = 0;
+  const bridged = loadClientModule({
+    heluoDesktop: { restartWorkspace: () => { restarts += 1; } },
+  });
+  assert.equal(bridged.exports.restartTeamflowHost(), true);
+  assert.equal(restarts, 1);
+
+  let reloads = 0;
+  const browserOnly = loadClientModule({
+    location: { reload: () => { reloads += 1; } },
+  });
+  assert.equal(browserOnly.exports.restartTeamflowHost(), false);
+  assert.equal(reloads, 0, 'refreshing the page does not restart the host');
+
+  const unavailable = browserOnly.exports.TeamflowCard({
+    t: teamflowT,
+    controller: {
+      state: { status: 'installed', installedVersion: '0.3.7' },
+      pending: false,
+      restartRequired: true,
+      restartFailed: true,
+    },
+  });
+  assert.match(JSON.stringify(unavailable), /teamflowRestartUnavailable/);
+  const raw = read('client.js');
+  assert.doesNotMatch(raw, /location\.reload\s*\(/u, 'the client never presents a page reload as a host restart');
 });

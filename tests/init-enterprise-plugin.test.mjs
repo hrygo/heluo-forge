@@ -2374,7 +2374,7 @@ function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
   ].join('\n');
 }
 
-function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, pnpmResult, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {}, beforeRemove = () => {}, registryConfig = { registry: 'https://corp.example/npm/', '@corp:registry': 'https://corp.example/scoped/' } } = {}) {
+function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, pnpmResult, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {}, beforeRemove = () => {}, registryConfig = { registry: 'https://corp.example/npm/', '@corp:registry': 'https://corp.example/scoped/' }, autoCompanionRegistry } = {}) {
   const root = tempRoot(t);
   const profile = writeProfile(root, { profile: profileName, ...manifestOptions });
   if (scriptExec !== undefined) {
@@ -2398,6 +2398,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
   const packageEnvs = [];
   const configQueryCalls = [];
   const offlineMetaFailure = { enabled: false };
+  const autoCompanionCalls = [];
   const toolchainCalls = [];
   const npmCalls = [];
   const npmLatest = {};
@@ -2447,6 +2448,22 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
         configQueryCalls.push(args);
         return { code: 0, stdout: JSON.stringify(registryConfig), stderr: '' };
       }
+      if (args[3] === 'view' && autoCompanionRegistry !== undefined) {
+        autoCompanionCalls.push(args);
+        const requested = args[4];
+        if (requested === COMPANION) {
+          return { code: 0, stdout: `${JSON.stringify(Object.keys(autoCompanionRegistry))}\n`, stderr: '' };
+        }
+        const at = requested.lastIndexOf('@');
+        const version = requested.slice(at + 1);
+        const metadata = autoCompanionRegistry[version];
+        if (metadata === undefined) return { code: 1, stdout: '', stderr: 'ERR_PNPM_NO_MATCHING_VERSION' };
+        return {
+          code: 0,
+          stdout: `${JSON.stringify({ name: COMPANION, version, ...metadata })}\n`,
+          stderr: '',
+        };
+      }
       if (args[3] !== '--version') {
         const configPath = options?.env?.npm_config_userconfig;
         packageEnvs.push({
@@ -2478,6 +2495,21 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
       }
       if (args[3] === 'add') {
         const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+        const automatic = autoCompanionRegistry === undefined
+          ? null
+          : /^dsh-plugin-teamflow@(.+)$/u.exec(args[4]);
+        if (automatic !== null) {
+          const metadata = autoCompanionRegistry[automatic[1]];
+          if (metadata === undefined) return { code: 1, stdout: '', stderr: 'ERR_PNPM_NO_MATCHING_VERSION' };
+          const installed = join(profile.profileDir, 'node_modules', ...COMPANION.split('/'));
+          mkdirSync(installed, { recursive: true });
+          writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: COMPANION, version: automatic[1] }));
+          manifest.dependencies[COMPANION] = automatic[1];
+          if (!manifest.dsh.profile.bundles.includes(COMPANION)) manifest.dsh.profile.bundles.push(COMPANION);
+          writeFileSync(profile.manifestPath, JSON.stringify(manifest));
+          afterAdd(profile);
+          return { code: 0, stdout: '', stderr: '' };
+        }
         for (const path of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
           let delivery = deliveries.get(path);
           if (delivery === undefined) {
@@ -2486,7 +2518,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
             const matches = [...deliveries.entries()].filter(([source]) => basename(source) === basename(path));
             if (matches.length === 1) delivery = matches[0][1];
           }
-          assert.ok(delivery, 'installs a known input or the recorded rollback tarball');
+          assert.ok(delivery, `installs a known input or the recorded rollback tarball: ${path}`);
           const { manifest: packageManifest, cliEntry } = delivery;
           if (!Object.hasOwn(manifest.dependencies, packageManifest.name)) manifest.dsh.profile.bundles.push(packageManifest.name);
           manifest.dependencies[packageManifest.name] = fileSpec(path);
@@ -2571,7 +2603,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
   };
   const verify = () => verifyInstalledFoundation({ profile: profileName, dsh: dshPath, env, exec });
   return {
-    root, ...profile, env, deliveries, rejectNext, rejectAll, packageCalls, packageEnvs, configQueryCalls, offlineMetaFailure, toolchainCalls, npmCalls, npmLatest, toolchainProbes, cliRecordsAtWrite, cliRecords, run, verify, prepare,
+    root, ...profile, env, deliveries, rejectNext, rejectAll, packageCalls, packageEnvs, configQueryCalls, offlineMetaFailure, autoCompanionCalls, toolchainCalls, npmCalls, npmLatest, toolchainProbes, cliRecordsAtWrite, cliRecords, run, verify, prepare,
     useInstaller: (value) => { installer = value; },
     dump: (text) => { configured = text; },
   };
@@ -7965,4 +7997,130 @@ test('受管升级会带上的 registry 依赖触发最小 registry 配置与独
   assert.match(noMeta.result.error.message, /@cli-tools\/gh@>=1\.0\.8 <2\.0\.0-0/u);
   assert.match(noMeta.result.error.message, /https:\/\/corp\.example\/npm\//u);
   assert.match(noMeta.result.error.message, /ERR_PNPM_NO_OFFLINE_META/u);
+});
+
+test('runInit 首次安装研发套件仅离线登记 Teamflow 待安装状态，不阻塞安装主路径且重跑幂等', async (t) => {
+  const autoCompanionRegistry = {
+    '0.3.5': { engines: { dsh: '>=0.3.0-rc.2' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
+    '0.3.7': { engines: { dsh: '>=0.3.0-rc.2' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
+    '0.4.0': { engines: { dsh: '>=0.3.0-rc.2' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
+  };
+  const fx = foundationFixture(t, { autoCompanionRegistry });
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, fx.root, '0.2.0', {
+    companions: [{ name: COMPANION, version: '^0.3.5', required: false }],
+  });
+  fx.dump(suiteFoundationDump());
+
+  const dry = await fx.run(release, '--engineering', suite.dir, '--dry-run');
+  assert.equal(dry.code, 0, JSON.stringify(dry.result));
+  assert.equal(dry.result.status, 'dry-run');
+  assert.equal(fx.autoCompanionCalls.length, 0, 'dry-run 不查询企业源也不登记状态');
+  assert.equal(fx.packageCalls.length, 0);
+
+  const first = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  assert.equal(first.result.status, 'installed');
+  assert.equal(first.result.engineering.status, 'installed');
+  assert.equal(first.result.autoCompanions.length, 1);
+  assert.equal(first.result.autoCompanions[0].status, 'pending');
+  assert.equal(first.result.autoCompanions[0].package, COMPANION);
+  assert.equal(first.result.autoCompanions[0].range, '^0.3.5');
+  assert.match(first.lines.join('\n'), /伴随包：dsh-plugin-teamflow（兼容范围 \^0\.3\.5）已登记，将在宿主启动后后台异步安装/u);
+
+  assert.equal(fx.autoCompanionCalls.length, 0, '安装主路径零联网查询');
+  assert.equal(fx.packageCalls.filter((args) => args[3] === 'add' && args[4]?.startsWith(COMPANION)).length, 0, '安装主路径不执行同步伴随包安装');
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(manifest.dependencies[COMPANION], undefined);
+  assert.equal(manifest.dsh.profile.bundles.includes(COMPANION), false);
+  const statePath = join(fx.profileDir, '.heluo-engineering-auto-companions.json');
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  assert.equal(state.status, 'pending');
+  assert.equal(state.package, COMPANION);
+  assert.equal(state.range, '^0.3.5');
+  assert.equal(state.retryable, true);
+  assert.equal(state.coreInstalled, undefined);
+  const stateRaw = readFileSync(statePath, 'utf8');
+
+  const second = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(second.code, 0, JSON.stringify(second.result));
+  assert.equal(second.result.status, 'already-installed');
+  assert.equal(second.result.autoCompanions, undefined, '非首次安装不重复登记');
+  assert.equal(fx.autoCompanionCalls.length, 0);
+  assert.equal(readFileSync(statePath, 'utf8'), stateRaw);
+  await fx.verify();
+});
+
+test('runInit 自动伴随包不覆盖已存在但停用的安装，也不写入 pending 状态', async (t) => {
+  const autoCompanionRegistry = {
+    '0.3.7': { engines: { dsh: '>=0.3.0-rc.2' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
+  };
+  const fx = foundationFixture(t, { autoCompanionRegistry });
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, fx.root, '0.2.0', {
+    companions: [{ name: COMPANION, version: '^0.3.5', required: false }],
+  });
+  fx.dump(suiteFoundationDump());
+  const installed = join(fx.profileDir, 'node_modules', ...COMPANION.split('/'));
+  mkdirSync(installed, { recursive: true });
+  writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: COMPANION, version: '0.3.5' }));
+  const before = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  before.dependencies[COMPANION] = '0.3.5';
+  // 依赖存在但不在 dsh.profile.bundles 中：用户停用了它。不得悄悄重新启用或替换版本。
+  writeFileSync(fx.manifestPath, JSON.stringify(before, null, 2));
+
+  const outcome = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.equal(outcome.result.autoCompanions[0].status, 'skipped');
+  assert.equal(outcome.result.autoCompanions[0].reason, 'already-installed');
+  assert.equal(fx.autoCompanionCalls.length, 0);
+  assert.equal(fx.packageCalls.filter((args) => args[3] === 'add' && args[4]?.startsWith(COMPANION)).length, 0);
+  const after = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(after.dependencies[COMPANION], '0.3.5');
+  assert.equal(after.dsh.profile.bundles.includes(COMPANION), false);
+  assert.equal(JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).version, '0.3.5');
+  assert.equal(existsSync(join(fx.profileDir, '.heluo-engineering-auto-companions.json')), false);
+});
+
+test('runInit 升级已有研发套件时不把范围伴随包当作首次安装登记', async (t) => {
+  const autoCompanionRegistry = {
+    '0.3.7': { engines: { dsh: '>=0.3.0-rc.2' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
+  };
+  const fx = foundationFixture(t, { autoCompanionRegistry });
+  const oldVersion = '0.1.34-corp.1';
+  const nextVersion = '0.1.35-corp.1';
+  let installedSuiteVersion = oldVersion;
+  fx.dump(() => suiteFoundationDump(installedSuiteVersion));
+  const oldRoot = join(fx.root, 'old');
+  const oldRelease = { ...writeFoundationRelease(oldRoot, { version: oldVersion }), desktopArchiveDigest: 'a'.repeat(64) };
+  const oldSuite = writeFoundationSuite(fx, oldRoot, oldVersion);
+  const oldBaseArchive = desktopArchive(fx, oldRelease.desktopArchiveDigest, 'enterprise-plugin', oldRelease);
+  const oldSuiteArchive = desktopArchive(fx, oldRelease.desktopArchiveDigest, 'engineering-plugin', oldSuite);
+  fx.deliveries.set(oldBaseArchive, oldRelease);
+  fx.deliveries.set(oldSuiteArchive, fx.deliveries.get(oldSuite.tarballPath));
+  const first = await runWithDesktopArchive(fx, oldRelease, '--engineering', oldSuite.dir);
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  assert.equal(first.result.status, 'installed');
+  assert.equal(fx.autoCompanionCalls.length, 0);
+
+  rmSync(oldRoot, { recursive: true, force: true });
+  installedSuiteVersion = nextVersion;
+  const nextRoot = join(fx.root, 'next');
+  const nextRelease = { ...writeFoundationRelease(nextRoot, { version: nextVersion }), desktopArchiveDigest: 'b'.repeat(64) };
+  const nextSuite = writeFoundationSuite(fx, nextRoot, nextVersion, {
+    companions: [{ name: COMPANION, version: '^0.3.5', required: false }],
+  });
+  fx.deliveries.set(desktopArchive(fx, nextRelease.desktopArchiveDigest, 'enterprise-plugin', nextRelease), nextRelease);
+  fx.deliveries.set(desktopArchive(fx, nextRelease.desktopArchiveDigest, 'engineering-plugin', nextSuite), fx.deliveries.get(nextSuite.tarballPath));
+  const upgrade = await runWithDesktopArchive(fx, nextRelease, '--engineering', nextSuite.dir, '--maintenance');
+  assert.equal(upgrade.code, 0, JSON.stringify(upgrade.result));
+  assert.equal(upgrade.result.status, 'installed');
+  assert.equal(upgrade.result.previousVersion, oldVersion);
+  assert.equal(upgrade.result.autoCompanions, undefined);
+  assert.equal(fx.autoCompanionCalls.length, 0, '升级不查询企业源');
+  assert.equal(fx.packageCalls.filter((args) => args[3] === 'add' && args[4]?.startsWith(COMPANION)).length, 0);
+  assert.equal(existsSync(join(fx.profileDir, '.heluo-engineering-auto-companions.json')), false);
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(manifest.dependencies[COMPANION], undefined);
+  assert.equal(manifest.dsh.profile.bundles.includes(COMPANION), false);
 });

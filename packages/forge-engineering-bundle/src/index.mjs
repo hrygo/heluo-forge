@@ -23,11 +23,27 @@ export {
   selectClauses,
 } from './skills.mjs';
 
+export {
+  createTeamflowHandler,
+  createTeamflowService,
+  registerTeamflowRoute,
+  teamflowStatus,
+  TEAMFLOW_API_PREFIX,
+  TEAMFLOW_INSTALL_STATE_FILE,
+  TEAMFLOW_PACKAGE,
+  TEAMFLOW_RANGE,
+  versionSatisfiesRange,
+} from './teamflow.mjs';
+
+import { registerTeamflowRoute } from './teamflow.mjs';
+
 export const name = 'forge-engineering';
 
 /**
- * 纯容器插件的最小宿主入口（CORP-DSH-DESIGN-018 §3 / CORP-DSH-DESIGN-019）：
- * 服务端无状态、不持有凭据；工作台容器完全由 `./client.js` 承载。
+ * 宿主入口：接入 Teamflow 伴随包的只读状态与受管安装路由。服务端不持有凭据，
+ * 包名和版本范围由套件固定声明，浏览器只触发安装或重试。
  */
-export function apply() {}
-
+export function apply(ctx) {
+  if (ctx === null || typeof ctx !== 'object') return undefined;
+  return registerTeamflowRoute(ctx);
+}

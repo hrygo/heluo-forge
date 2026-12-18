@@ -301,6 +301,27 @@ export function workspaceThemeSyncScript() {
 }
 
 /**
+ * The narrow restart bridge the workspace page may use after a bundle install
+ * reports that a process restart is required. The page only asks by changing
+ * the fragment; the shell validates it on the trusted workspace origin and
+ * owns the actual stop/start. No Node or Electron object is exposed.
+ *
+ * @returns {string}
+ */
+export function workspaceDesktopBridgeScript() {
+  return [
+    '(() => {',
+    "  if (Object.prototype.hasOwnProperty.call(window, 'heluoDesktop')) return;",
+    '  const restartWorkspace = () => {',
+    '    try { window.history.replaceState(null, "", "#heluo-restart-idle"); } catch {}',
+    '    window.location.hash = "#heluo-restart-host";',
+    '  };',
+    "  try { Object.defineProperty(window, 'heluoDesktop', { value: Object.freeze({ restartWorkspace }), configurable: false, enumerable: true, writable: false }); } catch {}",
+    '})();',
+  ].join('\n');
+}
+
+/**
  * Script injected into the content WebContentsView on Windows so DSH's
  * built-in `[data-windows-titlebar]` layout reserves the top caption strip
  * across all columns and syncs fullscreen, maximized, and focus state, without

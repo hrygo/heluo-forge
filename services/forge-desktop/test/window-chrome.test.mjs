@@ -26,6 +26,7 @@ import {
   titleBarOverlayOptions,
   TOP_EDGE_HEIGHT,
   windowChrome,
+  workspaceDesktopBridgeScript,
 } from '../src/window-chrome.mjs';
 
 const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -272,6 +273,39 @@ test('a platform that keeps its system frame is given the drag rules and no clea
     assert.match(css, /-webkit-app-region:\s*drag/u);
     assert.doesNotMatch(css, /padding-right|padding-top/u);
   }
+});
+
+test('the workspace restart bridge stays frozen and requests a fresh navigation on every retry', () => {
+  let hash = '#before';
+  let requests = 0;
+  const replaced = [];
+  const window = {
+    history: {
+      replaceState(_state, _title, url) {
+        replaced.push(url);
+        if (url.startsWith('#')) hash = url;
+      },
+    },
+    location: {
+      get hash() { return hash; },
+      set hash(value) {
+        if (hash === value) return;
+        hash = value;
+        requests += 1;
+      },
+    },
+  };
+  const script = workspaceDesktopBridgeScript();
+  vm.runInNewContext(script, { window });
+  vm.runInNewContext(script, { window });
+  assert.equal(Object.isFrozen(window.heluoDesktop), true);
+  window.heluoDesktop.restartWorkspace();
+  window.heluoDesktop.restartWorkspace();
+  assert.deepEqual(replaced, ['#heluo-restart-idle', '#heluo-restart-idle']);
+  assert.equal(hash, '#heluo-restart-host');
+  assert.equal(requests, 2, 'an already-requested hash must be reset before the next retry');
+  assert.equal(Reflect.set(window, 'heluoDesktop', null), false, 'the guarded bridge cannot be overwritten');
+  assert.equal(typeof window.heluoDesktop.restartWorkspace, 'function');
 });
 
 test('status.html includes an integrated top drag region, shimmer progressbar, and in-page self-heal controls', () => {

@@ -2895,8 +2895,212 @@ function planPackageInstall(profile, { packageName, recordFile, bundle }) {
  */
 
 const COMPANION_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
-const COMPANION_VERSION = /^[0-9][0-9A-Za-z.+_-]*$/u;
+const COMPANION_EXACT_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
+const COMPANION_VERSION = COMPANION_EXACT_VERSION;
 const COMPANION_FIELDS = new Set(['name', 'version', 'required']);
+const COMPANION_COMPARATOR = /^(>=|<=|>|<|=|\^|~)?\s*([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)?$/u;
+
+const companionSemver = (value) => {
+  if (typeof value !== 'string') return null;
+  const match = COMPANION_EXACT_VERSION.exec(value);
+  if (match === null) return null;
+  return {
+    major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]),
+    prerelease: match[4] === undefined ? [] : match[4].split('.'),
+  };
+};
+const companionSemverOrder = (left, right) => {
+  for (const key of ['major', 'minor', 'patch']) {
+    if (left[key] !== right[key]) return left[key] < right[key] ? -1 : 1;
+  }
+  if (left.prerelease.length === 0 || right.prerelease.length === 0) return left.prerelease.length === right.prerelease.length ? 0 : (left.prerelease.length === 0 ? 1 : -1);
+  for (let index = 0; index < Math.max(left.prerelease.length, right.prerelease.length); index += 1) {
+    if (left.prerelease[index] === undefined) return -1;
+    if (right.prerelease[index] === undefined) return 1;
+    const a = left.prerelease[index];
+    const b = right.prerelease[index];
+    if (a === b) continue;
+    if (/^\d+$/u.test(a) && /^\d+$/u.test(b)) return Number(a) < Number(b) ? -1 : 1;
+    if (/^\d+$/u.test(a)) return -1;
+    if (/^\d+$/u.test(b)) return 1;
+    return a < b ? -1 : 1;
+  }
+  return 0;
+};
+const companionBound = (major, minor, patch, prerelease = []) => ({ major, minor, patch, prerelease });
+function companionExpandComparator(token) {
+  if (token === '*' || token.toLowerCase() === 'x') return [{ operator: '>=', version: companionBound(0, 0, 0) }];
+  const match = COMPANION_COMPARATOR.exec(token);
+  if (match === null) return null;
+  const operator = match[1] ?? '=';
+  const major = Number(match[2]);
+  const minor = match[3] === undefined ? null : Number(match[3]);
+  const patch = match[4] === undefined ? null : Number(match[4]);
+  const prerelease = match[5] === undefined ? [] : match[5].split('.');
+  const lower = companionBound(major, minor ?? 0, patch ?? 0, prerelease);
+  if (operator === '^') {
+    const upper = major > 0 ? companionBound(major + 1, 0, 0)
+      : (minor === null ? companionBound(1, 0, 0) : (minor > 0 ? companionBound(0, minor + 1, 0) : companionBound(0, 0, (patch ?? 0) + 1)));
+    return [{ operator: '>=', version: lower }, { operator: '<', version: upper }];
+  }
+  if (operator === '~') {
+    return [{ operator: '>=', version: lower }, { operator: '<', version: minor === null ? companionBound(major + 1, 0, 0) : companionBound(major, minor + 1, 0) }];
+  }
+  if (operator === '=' && (minor === null || patch === null)) {
+    return [{ operator: '>=', version: lower }, { operator: '<', version: minor === null ? companionBound(major + 1, 0, 0) : companionBound(major, minor + 1, 0) }];
+  }
+  if (minor !== null && patch === null) {
+    if (operator === '>=') return [{ operator: '>=', version: lower }];
+    if (operator === '<') return [{ operator: '<', version: lower }];
+    if (operator === '>') return [{ operator: '>=', version: companionBound(major, minor + 1, 0) }];
+    if (operator === '<=') return [{ operator: '<', version: companionBound(major, minor + 1, 0) }];
+  }
+  return [{ operator, version: lower }];
+}
+function companionRangeClause(clause) {
+  const hyphen = /^(\S+)\s+-\s+(\S+)$/u.exec(clause);
+  if (hyphen !== null) {
+    const lower = companionSemver(hyphen[1]);
+    const upper = companionSemver(hyphen[2]);
+    return lower === null || upper === null ? null : [{ operator: '>=', version: lower }, { operator: '<=', version: upper }];
+  }
+  const tokens = clause.replace(/(>=|<=|>|<|=|\^|~)\s+/gu, '$1').split(/\s+/u).filter(Boolean);
+  if (tokens.length === 0) return null;
+  const expanded = [];
+  for (const token of tokens) {
+    const part = companionExpandComparator(token);
+    if (part === null) return null;
+    expanded.push(...part);
+  }
+  return expanded;
+}
+function companionRangeOf(value) {
+  return typeof value === 'string' && value.trim() !== '' && value === value.trim()
+    && !COMPANION_EXACT_VERSION.test(value)
+    && value.split('||').every((clause) => companionRangeClause(clause.trim()) !== null);
+}
+/** npm `engines.dsh` 与套件声明的兼容性判定；无有效范围视为不兼容。 */
+function companionSatisfies(value, range) {
+  const parsed = companionSemver(value);
+  if (parsed === null || typeof range !== 'string') return false;
+  return range.split('||').some((clause) => {
+    const comparators = companionRangeClause(clause.trim());
+    if (comparators === null) return false;
+    const allowed = comparators.every(({ operator, version: bound }) => {
+      const order = companionSemverOrder(parsed, bound);
+      return operator === '>=' ? order >= 0 : operator === '<=' ? order <= 0 : operator === '>' ? order > 0 : operator === '<' ? order < 0 : order === 0;
+    });
+    if (!allowed || parsed.prerelease.length === 0) return allowed;
+    return comparators.some(({ version: bound }) => bound.prerelease.length > 0 && bound.major === parsed.major && bound.minor === parsed.minor && bound.patch === parsed.patch);
+  });
+}
+
+/** 自动伴随包：从 registry 返回的全部版本里挑出范围内的候选，按语义版本从高到低。 */
+export function autoCompanionCandidates(versions, range = null) {
+  if (!Array.isArray(versions) || typeof range !== 'string' || !companionRangeOf(range)) return [];
+  const unique = new Set();
+  for (const value of versions) {
+    const parsed = companionSemver(value);
+    if (parsed !== null && companionSatisfies(value, range)) unique.add(value);
+  }
+  return [...unique]
+    .map((value) => ({ value, parsed: companionSemver(value) }))
+    .sort((left, right) => companionSemverOrder(right.parsed, left.parsed))
+    .map(({ value }) => value);
+}
+
+/** `engines.dsh` 是宿主版本允许范围；缺失或不合法时不允许自动安装。 */
+export function autoCompanionEngineAllows(hostVersion, enginesRange) {
+  return typeof enginesRange === 'string' && companionSatisfies(hostVersion, enginesRange);
+}
+
+const TEAMFLOW_AUTO_STATE_FILE = '.heluo-engineering-auto-companions.json';
+const TEAMFLOW_AUTO_STATE_SCHEMA = 1;
+const TEAMFLOW_AUTO_PACKAGE = 'dsh-plugin-teamflow';
+
+function writeAutoCompanionState(profileDir, record, now) {
+  try {
+    const target = join(profileDir, TEAMFLOW_AUTO_STATE_FILE);
+    writeAtomicContents(target, `${JSON.stringify({
+      schema: TEAMFLOW_AUTO_STATE_SCHEMA,
+      source: 'npm',
+      ...record,
+      updatedAt: now().toISOString(),
+    }, null, 2)}\n`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function autoCompanionError(code, detail = '', retryable = true) {
+  return { code, ...(detail === '' ? {} : { detail: String(detail).slice(0, 240) }), retryable };
+}
+
+/**
+ * 首次安装研发套件时离线登记范围伴随包的待安装意图（status: 'pending'），
+ * 不在安装主路径执行任何联网查询或安装，由宿主启动后通过 PluginManager 后台异步完成。
+ * 已有依赖或安装目录一律跳过且不覆盖。
+ */
+export async function autoInstallRangeCompanions({
+  profile, declarations = [], now = () => new Date(),
+}) {
+  const records = [];
+  for (const companion of declarations) {
+    if (
+      companion?.range !== true
+      || companion.name !== TEAMFLOW_AUTO_PACKAGE
+      || typeof companion.version !== 'string'
+      || companion.version.trim() === ''
+    ) continue;
+    const name = companion.name;
+    const range = companion.version.trim();
+    try {
+      const existingVersion = installedVersionOf(profile, name);
+      const dependencies = Object.keys(profileSelection(profile).dependencies ?? {});
+      const installDir = join(profile.dir, 'node_modules', ...name.split('/'));
+      if (existingVersion !== null || dependencies.includes(name) || existsSync(installDir)) {
+        records.push({
+          package: name,
+          range,
+          status: 'skipped',
+          reason: existingVersion !== null || dependencies.includes(name) ? 'already-installed' : 'existing-installation',
+        });
+        continue;
+      }
+      const state = {
+        package: name,
+        range,
+        status: 'pending',
+        error: null,
+        retryable: true,
+      };
+      if (!writeAutoCompanionState(profile.dir, state, now)) {
+        records.push({
+          package: name,
+          range,
+          status: 'failed',
+          error: autoCompanionError('state-write-failed', '', true),
+          retryable: true,
+        });
+        continue;
+      }
+      records.push(state);
+    } catch {
+      const state = {
+        package: name,
+        range,
+        status: 'failed',
+        error: autoCompanionError('state-write-failed', '', true),
+        retryable: true,
+      };
+      writeAutoCompanionState(profile.dir, state, now);
+      records.push(state);
+      continue;
+    }
+  }
+  return records;
+}
 
 /** 伴随包 tgz 的扁平文件名：作用域包取 basename，`@a/b@1.0.0` → `b-1.0.0.tgz`。 */
 function companionTarballNameOf(name, version) {
@@ -2929,11 +3133,12 @@ function companionDeclarationsOf(manifest) {
     if (name === ENTRY_PACKAGE || name === ENGINEERING_PACKAGE || name.startsWith('@heluo/')) {
       throw companionInvalid(`${where}.name 是底座/套件或 @heluo 包（${name}）；这些走 workspace 与 bundledDependencies，不能声明为伴随包`);
     }
-    if (typeof version !== 'string' || !COMPANION_VERSION.test(version)) throw companionInvalid(`${where}.version 不是合法版本号`);
+    const range = companionRangeOf(version);
+    if (typeof version !== 'string' || (!range && !COMPANION_VERSION.test(version))) throw companionInvalid(`${where}.version 不是合法版本号或 semver 范围`);
     if (typeof required !== 'boolean') throw companionInvalid(`${where}.required 只能是布尔值`);
     if (seen.has(name)) throw companionInvalid(`重复声明伴随包 ${name}`);
     seen.add(name);
-    return { name, version, required };
+    return range ? { name, version, range: true, required } : { name, version, required };
   });
 }
 
@@ -2945,7 +3150,7 @@ function companionDeclarationsOf(manifest) {
  */
 function companionDeliveryOf(engineering, { warn = () => {} } = {}) {
   const directory = dirname(engineering.tarballPath);
-  const declared = companionDeclarationsOf(engineering.packageManifest);
+  const declared = companionDeclarationsOf(engineering.packageManifest).filter((companion) => companion.range !== true);
   const path = join(directory, COMPANION_MANIFEST_FILE);
   if (!existsSync(path)) {
     // 没有清单就是「这次交付不带伴随包」：可选伴随包的缺席不阻断它随行的套件安装，
@@ -6559,6 +6764,45 @@ export async function runInit(input = {}) {
       prefetchDiscovery();
       mark('prepare');
       reportProgress('install');
+      const autoCompanionDeclarations = engineering === null
+        ? []
+        : companionDeclarationsOf(engineering.packageManifest).filter((item) => item.range === true);
+      let autoCompanionOutcome = null;
+      // 首次安装研发套件时仅离线登记待安装伴随包，不阻断安装与启动；
+      // 真正联网安装由宿主启动后通过 PluginManager 在后台异步执行。dry-run/升级路径不登记。
+      const installFirstInstallCompanions = async () => {
+        if (
+          engineering === null
+          || engineeringPlan?.needsWrite !== true
+          || engineeringPlan.installed !== null
+          || autoCompanionDeclarations.length === 0
+        ) return;
+        try {
+          const records = await autoInstallRangeCompanions({
+            profile,
+            declarations: autoCompanionDeclarations,
+          });
+          autoCompanionOutcome = records;
+          for (const record of records) {
+            if (record.status === 'pending') {
+              lines.push(`伴随包：${record.package}（兼容范围 ${record.range}）已登记，将在宿主启动后后台异步安装`);
+            } else if (record.status === 'failed') {
+              warnings.push(`warn: 可选伴随包 ${record.package} 待安装状态登记失败（${record.error?.code ?? 'state-write-failed'}），研发套件不受影响；可在「设置 → 企业研发工具」手动安装。`);
+            }
+          }
+        } catch {
+          autoCompanionOutcome = autoCompanionDeclarations.map((declaration) => ({
+            package: declaration.name,
+            range: declaration.version,
+            status: 'failed',
+            error: autoCompanionError('state-write-failed', '', true),
+            retryable: true,
+          }));
+          for (const declaration of autoCompanionDeclarations) {
+            warnings.push(`warn: 可选伴随包 ${declaration.name} 待安装状态登记失败（state-write-failed），研发套件不受影响；可在「设置 → 企业研发工具」手动安装。`);
+          }
+        }
+      };
       const installed = await installFoundation({
         activePlans, recovery, extensionRecovery, extensionWrites, xiaoyuanPlan, standalone, disabledExtensions, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
         verify: timed('verify', verify), readDump, oldDump: rollbackDump, provision: timed('provision', provision), foundation, lines,
@@ -6578,6 +6822,7 @@ export async function runInit(input = {}) {
       const network = await networkZone();
       mark('zone');
       if (nextEngineeringState !== null) writeEngineeringState(profile, nextEngineeringState);
+      await installFirstInstallCompanions();
       const waitingForIam = installed.secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');
@@ -6602,6 +6847,7 @@ export async function runInit(input = {}) {
           ...(installed.secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: installed.secret.scopeDigest }),
           companions: companionResult(),
           ...companionCleanup(),
+          ...(autoCompanionOutcome === null ? {} : { autoCompanions: autoCompanionOutcome }),
           ...engineeringResultOf(installed.identities.get(ENGINEERING_PACKAGE)?.identity),
           ...xiaoyuan,
           ...(toolchain === null ? {} : { toolchain }),

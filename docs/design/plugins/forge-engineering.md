@@ -6,16 +6,16 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-019 |
 | 文档名称 | 企业研发工具套件详细设计 |
-| 版本 | V1.7.1 |
+| 版本 | V1.8.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-16 |
-| 门禁 | G2：包体与锁定版隔离 Host 装配已验证，伴随包（Teamflow）交付与安装离线验证；真实企业 CLI、系统凭据、内网伴随包源与双端 GUI 待联调 |
-| 模块状态 | 可用（研发设置、Issue 交付 Skill、DevOps 与 Gitee、伴随包 Teamflow 交付与受管安装；须在同一 profile 先选择精确匹配的企业底座；验证见 §7） |
+| 最后更新 | 2026-12-17 |
+| 门禁 | G2：包体与锁定版隔离 Host 装配已验证，伴随包（Teamflow）范围首次安装离线登记与宿主后台异步安装、设置页状态与受控重启离线验证；真实企业 CLI、系统凭据、内网伴随包源与双端 GUI 待联调 |
+| 模块状态 | 可用（研发设置、Issue 交付 Skill、DevOps 与 Gitee、伴随包 Teamflow 首次安装离线登记与宿主后台异步安装/设置页安装/重试/重启；须在同一 profile 先选择精确匹配的企业底座；验证见 §7） |
 
 > 编制依据：依据 [总体架构](../../architecture/platform-architecture.md)、[企业组合包详细设计](forge-enterprise.md)、[企业设置菜单统一与 Token 收敛详细设计](../enterprise-menu-and-token-unification.md)、[DevOps 接入设计](forge-devops.md) 与 [Gitee 接入设计](forge-gitee.md) 编制；装配门基于 [ADR-34](../../architecture/platform-architecture.md#14-架构决策记录) 与锁定版隔离 Host 回归。真实企业 DevOps / Gitee CLI、OS 凭据库与双端 GUI 实机联调尚未完成。
 >
@@ -30,6 +30,8 @@
 1. **统一研发设置入口（`heluo-engineering-ui`）**：在 DSH「设置」导航注册独立分区 `forge-engineering`（`order: 30`，中文「企业研发工具」），声明子槽位 `heluo.engineering.tab`，收纳 `DevOps`（`order: 10`）与 `Gitee`（`order: 20`）两个工具面板，并注册矢量分区图标。
 2. **企业平台工具能力**：宿主在装配门内挂载制品随带的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-gitee`，两者消费底座唯一的 `policy`。本机工具就绪、凭据配置与企业动作授权分别核对。
 3. **按需 Issue 交付技能（`heluo-issue-delivery-skill`）**：导出 `./issue-delivery-skill`、`./skills`、`./switches` 与标准 Agent Skill 资源 `skills/issue-delivery/`，以 `enterprise-issue-delivery` 向 DSH 注册可按需加载的 Issue 交付工作流与条款装配能力；指令显式点名 `issue-delivery` 时模型可加载该入口，交接执行前仍需用户确认。正式流程沿用宿主随包技能的 `rank: 600`；技能管理器在自己的创建、导入及 provider 路径拒绝 `enterprise-*` 个人候选，既有文件保留。管理器不改变原生 provider 的同名候选选择规则，也不提供同权插件隔离。
+
+套件还通过 `./teamflow` 导出向宿主提供 Teamflow 的后台自动安装、设置页服务与状态接口：研发套件首次受管安装时由安装器离线登记待安装状态（不联网、不阻断主包），宿主启动后按 `heluo.companions` 范围声明在后台异步完成一次受管安装；用户在「企业研发工具」内查看状态、显式安装/重试，并在需要时一键重启。实现契约见 §2.2、§3.1 与 §4.1。
 
 **责任边界**：套件不禁用 DSH 官方账号、模型或凭据行，不向「设置 → 企业账号」注入研发条目；在同一 profile 的底座就绪后挂载，业务权限仍由各动作判定。
 
@@ -51,23 +53,26 @@
 
 ### 2.2 伴随包（Teamflow）
 
-研发套件可以要求另一个插件随它一起进入 profile。当前唯一的伴随包是 Teamflow（`dsh-plugin-teamflow`）：套件的研发动作要调 Teamflow 工具，但 DSH bundle 的补丁只能挂载自己包内的行，且同一扩展不能被两个 Loader 源同时挂载——因此 Teamflow 必须作为独立 bundle 装在 profile 里，由套件声明、由交付包携带，与套件在同一次安装事务中写入。
+研发套件可以要求另一个插件进入同一 profile。当前唯一的伴随包是 Teamflow（`dsh-plugin-teamflow`）：套件的研发动作要调 Teamflow 工具，但 DSH bundle 的补丁只能挂载自己包内的行，且同一扩展不能被两个 Loader 源同时挂载，因此 Teamflow 作为独立 bundle 装在 profile 里，由套件声明。交付分为两种路径：
+
+- **精确版本声明（既有事务路径）**：由制包机取得伴随 tgz 并随研发套件交付，在套件安装的同一事务中写入、核验与回滚。
+- **语义化版本范围声明（首次安装离线登记 + 宿主后台异步路径）**：当前套件声明 `"version": "^0.3.5"`。范围只是兼容要求，不随研发套件打包；研发套件首次通过受管安装器装入后，安装器仅在本地离线写入待安装状态（零联网、不调用包管理器）；宿主启动加载套件时消费该状态，通过宿主 `PluginManager` 在后台异步解析范围内与当前 DSH 兼容的最高版本并完成一次受管安装。该路径不依赖构建机的伴随包来源，也不是每次启动都重复联网的任务。
 
 **声明面**。`packages/forge-engineering/package.json` 用 `heluo.companions` 声明交付要求：
 
 ```json
-"heluo": { "companions": [{ "name": "dsh-plugin-teamflow", "version": "0.3.5" }] }
+"heluo": { "companions": [{ "name": "dsh-plugin-teamflow", "version": "^0.3.5" }] }
 ```
 
 | 字段 | 取值 | 语义 |
 |---|---|---|
 | `name` | npm 包名 | 只能是非 `@heluo/` 包；底座、套件与其它 workspace 包走 `bundledDependencies`，不能声明为伴随包 |
-| `version` | 精确已发布版本 | 不接受 `latest` 等飘逸 tag；交付目录里的 tgz 必须与此完全一致 |
-| `required` | 布尔，可省略（默认 `false`） | 只表示「已安装版本与交付版本冲突时是否阻断本次安装」；不表示可以少交付。`required:false` 的伴随包同样随套件打包，缺来源或摘要不符一律失败 |
+| `version` | 精确已发布版本或语义化范围 | 精确版本要求交付目录的 tgz 与此完全一致；范围（如 `^0.3.5`）由首次安装自动路径解析，不打包伴随 tgz；两者都不接受 `latest` 等飘逸 tag |
+| `required` | 布尔，可省略（默认 `false`） | 精确版本中表示「已安装版本与交付版本冲突时是否阻断本次安装」，不表示可以少交付。范围路径的查询或安装失败只写状态与告警，不阻断主包，`required` 不改变该边界 |
 
-只允许上述三个键，未知字段、重复包名、非法包名或版本都按声明错误失败。声明校验在 `scripts/lib/companion-manifest.mjs` 的 `readCompanionDeclarations(manifest, where)`，是纯函数、不碰文件系统；安装器是单文件自包含脚本，内置同源校验（`scripts/init-enterprise-plugin.mjs` 的 `companionDeclarationsOf`），两处必须同步修改。
+只允许上述三个键，未知字段、重复包名、非法包名或版本都按声明错误失败。声明校验在 `scripts/lib/companion-manifest.mjs` 的 `readCompanionDeclarations(manifest, where)`，是纯函数、不碰文件系统；安装器是单文件自包含脚本，内置同源校验（`scripts/init-enterprise-plugin.mjs` 的 `companionDeclarationsOf`），两处必须同步修改；服务端与安装器的范围/兼容性计算也使用同一语义版本规则。
 
-**交付目录结构**。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-engineering-bundle`（插件在 `packages/` 下的目录名）时，员工包作业构建研发套件，套件目录除 `bundle-manifest.json` 与套件 tgz 外携带伴随清单与扁平命名的伴随 tgz。套件只随员工包交付，不作为独立的插件资产发布：
+**交付目录结构**。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-engineering-bundle`（插件在 `packages/` 下的目录名）时，员工包作业构建研发套件。精确版本声明在套件目录除 `bundle-manifest.json` 与套件 tgz 外携带伴随清单与扁平命名的伴随 tgz；范围声明被交付打包过滤，不生成 `companions.json` 或伴随目录。套件只随员工包交付，不作为独立的插件资产发布：
 
 ```
 engineering-plugin/
@@ -79,59 +84,32 @@ engineering-plugin/
 
 伴随 tgz 文件名固定为 `<basename>-<version>.tgz`（作用域包取 `basename`，如 `@a/b@1.0.0` → `b-1.0.0.tgz`）。`companions.json` 是 `formatVersion: 1` 的清单，每个伴随包记录 `name`、`version`、`required` 与 `tarball: { name, sha256, bytes }`，键序固定并以换行结尾；未知 `formatVersion` 在读取侧 fail-closed。
 
-来源二选一，只在扩展列表列出 `forge-engineering-bundle`（插件在 `packages/` 下的目录名）时有效且互斥：
+精确版本的来源二选一，只在扩展列表列出 `forge-engineering-bundle`（插件在 `packages/` 下的目录名）时有效且互斥；范围声明不需要来源：
 
 - `--companions-from <dir>`：目录里已有 `<basename>-<version>.tgz`；
 - `--companions-npm-registry <url>`：构建机执行 `npm pack <name>@<version> --registry <url> --pack-destination <tmp>`。
 
-两者都不给时，套件声明了 `required: true` 的伴随包即失败 `COMPANION_SOURCE_MISSING`；只声明可选伴随包则跳过并在结果里标记 `companionsSkipped`，输出一行「未提供伴随包来源，产物不含伴随包」。`--companions-npm-registry` 要求该源对构建机匿名只读可达：本安装器不配置 npm 凭据，需要认证时先走凭据注入方案再启用该参数。发布侧的 `common.build.companionNpmRegistry` 只在 `deploy/build.json` 的列表列出 `forge-engineering-bundle`（插件在 `packages/` 下的目录名）时有效：文档给了它而列表没有列出研发套件时，构建以 `CONFIG_INVALID` 停止并点名这个路径，避免「给了来源却没带研发套件」。本地演练经命令行给出伴随包来源、而配置里没有列出研发套件时，构建以 `BAD_ARGUMENT` 拒绝，不产出「有 `companions.json`、没有套件」的资产。打包后按 tgz 内 `package/package.json` 复核 `name`/`version` 与声明一致，否则 `COMPANION_MISMATCH`。仓库与产物目录都不出现 Teamflow 的二进制或源码：伴随包由构建机从内网源取得，只有 tgz 进入交付包。`companions.json` 与伴随 tgz 都进 `SHA256SUMS`，失败清理与 `--allow-dirty`、私有构建号等既有路径一致；构建结果 JSON 的 `companions` 数组为 `[{ name, version, required, sha256, bytes }]`，空数组表示未打包。
+精确版本两者都不给时，套件声明了 `required: true` 的伴随包即失败 `COMPANION_SOURCE_MISSING`；只声明可选伴随包则跳过并在结果里标记 `companionsSkipped`，输出一行「未提供伴随包来源，产物不含伴随包」。`--companions-npm-registry` 要求该源对构建机匿名只读可达：本安装器不配置 npm 凭据，需要认证时先走凭据注入方案再启用该参数。发布侧的 `common.build.companionNpmRegistry` 只在 `deploy/build.json` 的列表列出 `forge-engineering-bundle`（插件在 `packages/` 下的目录名）时有效：文档给了它而列表没有列出研发套件时，构建以 `CONFIG_INVALID` 停止并点名这个路径，避免「给了来源却没带研发套件」。本地演练经命令行给出伴随包来源、而配置里没有列出研发套件时，构建以 `BAD_ARGUMENT` 拒绝，不产出「有 `companions.json`、没有套件」的资产。打包后按 tgz 内 `package/package.json` 复核 `name`/`version` 与声明一致，否则 `COMPANION_MISMATCH`。仓库与精确版本产物目录都不出现 Teamflow 的二进制或源码：伴随包由构建机从内网源取得，只有 tgz 进入交付包。`companions.json` 与伴随 tgz 都进 `SHA256SUMS`，失败清理与 `--allow-dirty`、私有构建号等既有路径一致；构建结果 JSON 的 `companions` 数组为 `[{ name, version, required, sha256, bytes }]`，空数组表示未打包。
 
-**同事务安装与回执**。安装器在 dry-run 或任何写入之前完成伴随包读取：`companions.json` 与 `bundle-manifest.json` 同级，逐个复核 tgz 的字节数、sha256、归档内 `package/package.json` 的 `name`/`version`，以及与套件声明的版本与 `required` 一致；任何不符都在改 profile 之前失败。
+**范围声明的首次安装与状态**。`runInit` 仅在本次写入事务首次安装研发套件（`engineeringPlan.needsWrite && engineeringPlan.installed === null`）且底座与核心包安装成功后处理范围伴随包；不写入的复跑、dry-run、已有研发套件的升级、核心安装失败均不触发。安装器在本地离线执行，不发起网络请求也不调用包管理器：若 `dsh-plugin-teamflow` 已安装、已列于 `dependencies` 或存在 `node_modules/dsh-plugin-teamflow` 目录，直接记录 `skipped` 并跳过，不覆盖、不降级、不改用户选择；否则原子写入 `status: 'pending'` 到 `<profile>/.heluo-engineering-auto-companions.json`。该路径读取套件清单 `heluo.companions` 中 `dsh-plugin-teamflow` 的任意合法范围声明，不硬编码版本字面量。
 
-清单缺失与清单不符分开处理。制包机在没有任何来源时会产出一个不含 `companions.json` 的交付（可选声明的合法形态），因此安装器对缺失清单的判定是：全部声明均可选时只记一条警告并跳过伴随包，安装照常完成；只有 `required: true` 的声明缺席才失败 `COMPANION_MANIFEST_MISSING`。清单存在但内容不全、摘要不符或与套件声明不一致，仍一律 fail-closed。
+宿主启动并装配 `./teamflow` 后，在 `pluginManager` 与 `profileContext` 就绪时延迟约 4 秒（`TEAMFLOW_AUTO_INSTALL_DELAY_MS`，`unref()`）异步调度一次 `maybeAutoInstall()`，避免与首启渲染、IAM 握手及其他插件初始化争抢资源：
 
-- **暂存**：真正需要写入的伴随 tgz 暂存到 `$DSH_HOME/enterprise-archives/<digest12>/engineering-plugin/companions/`（`digest12` 对桌面安装取归档摘要、对 CLI 安装取套件摘要），profile 依赖写成相对 profile 目录的 `file:` 路径，保证 `archivePathFor` 能定位。
-- **计划**：复用 `planPackageInstall` 的形状；`selected` 按 profile 现状推导——首次安装或已选时保持 `true`，依赖已在但 `dsh.profile.bundles` 未选（用户停用）时保持 `false`，安装器不替用户重新启用伴随包。伴随包 package.json 必须声明 `dsh.bundle.patch`，否则 `COMPANION_NOT_BUNDLE`——核验要求 profile 的 `dependencies` 与 `dsh.profile.bundles` 同时包含该包。
-- **一次 add**：底座、套件与需要写入的伴随包在同一条 `dsh plugin add` 里安装，没有第二次包操作；回滚与核验沿用同一事务。
-- **回执**：每个伴随包写一份 `.heluo-companion-<sanitize>.json`（`@a/b` → `.heluo-companion-a--b.json`），在该事务核验通过后随其它回执倒序写入；内容复用 schema 1 的 `package`、`version`、`tarballName`、`tarballSha256`、`installedTreeSha256`、`installedAt`、`schema`。
-- **结果**：`runInit` 结果新增 `companions: [{ name, version, required, action, recordFile }]`，人类可读输出逐包一行。
+1. 仅当状态文件为 `status: 'pending'` 时触发；若此时检测到 Teamflow 已安装、已停用、版本不兼容或已存在 `node_modules/dsh-plugin-teamflow` 目录，立即写入 `status: 'skipped'` 消费 `pending` 并返回，后续启动不再重复触发。
+2. 否则复用同一受管 `install()` 流程：经宿主 `pluginManager.inspect` 按声明范围解析兼容 bundle（遇 `incompatible-version` 时按 `<version` 逐版下降，遇超出范围、非递减版本或网络故障立即按对应错误码失败），并经 `pluginManager.installBundle`（`saveExact: true`、`expected: { name, version }`）完成安装与核验，沿用宿主已配置的企业 npm 源与认证。
+3. 任一步失败只记录 `status: 'failed'` 与脱敏错误码，不回滚已成功的底座/研发套件，也不阻塞宿主启动；用户可在「设置 → 企业研发工具」或全局告警横幅中查看原因并显式重试。
 
-**版本策略**：
+状态写入 `<profile>/.heluo-engineering-auto-companions.json`（原子替换，无凭据）：`{ schema: 1, package, range, source: 'npm', status: 'pending' | 'skipped' | 'installed' | 'failed', resolvedVersion?, installedVersion?, registry?, resolvedAt?, restartRequired?, reason?, error: { code, detail?, retryable } | null, retryable?, updatedAt }`。失败码包括 `profile-unavailable`、`manager-unavailable`、`existing-installation`、`registry-unavailable`、`no-matching-version`、`no-compatible-version`、`invalid-spec`、`invalid-package`、`already-installed`、`package-mismatch`、`unsupported-platform`、`package-integrity`、`install-failed`、`install-cancelled`、`verification-failed` 与 `state-write-failed`；`registry` 仅在源返回可解析的 HTTP(S) 地址时去除凭据后记录，否则只记录 `source: 'npm'`。
 
-| profile 状态 | `--maintenance` | 结果 `action` | 写入 |
-|---|---|---|---|
-| 未安装 | — | `installed` | 暂存并入同一次 add |
-| 已安装同版本且回执可核验 | — | `retained` | 不写；按回执与已安装目录核验 |
-| 已安装同版本但无回执（市场通道手工装） | — | `retained` | 不写；只核对依赖与选择对齐，不拿交付摘要判失败 |
-| 已安装但版本不同，`required:true` | 否 | 失败 `COMPANION_VERSION_CONFLICT` | 不写、不改 |
-| 已安装但版本不同，`required:false` | 否 | `retained-version-mismatch` | 不写；输出一行提示保留已安装版本 |
-| 已安装但版本不同，且有受管回执 | 是 | `upgraded` | 卸载旧版、安装交付版本并重写回执 |
-| 已安装但被用户停用（`dsh.profile.bundles` 未选） | — | `retained` 或 `upgraded` | 只按需写入；保留停用，不替用户重新启用 |
-| 研发套件保留已卸载状态（`--preserve-engineering-state`） | — | `skipped` | 不写、不选、不参与核验 |
-| 本次交付带研发套件但未声明该包，profile 仍有它的回执且包还在 | — | 失败 `COMPANION_RECEIPT_UNDELIVERED` | 按 `required:true` 处理，避免无主回执被静默忽略；底座单装（不带研发套件）时不做此判定 |
+**设置页服务与交互**。`@heluo/forge-engineering-bundle` 的 `./teamflow` 导出向 DSH webserver 注册同源、需宿主认证的 `/api/forge-engineering/teamflow`：`GET` 返回当前状态，`POST` 执行安装或重试，其它方法 405；进行中的安装互斥（包含后台自动安装），重复 POST 返回 409。服务通过宿主 `pluginManager` 的 `listBundles`/`inspect`/`installBundle` 读取与安装，不自行写 profile 清单：
 
-`--maintenance` 允许自动升级伴随包；伴随包的更新与底座、套件的替换同属一次受管维护，不单独要求额外的确认参数。它只接管有受管回执的安装：市场或手工安装的包缺少旧制品归档，`--maintenance` 不会原位替换，需要先按宿主原生命令移除再从交付重装。
+- 状态为 `not-installed`、`installing`、`installed`（附版本）、`failed`（附原因与可重试标记）、`disabled`（已安装但用户停用）、`incompatible`（已安装版本超出范围）或 `unknown`（宿主服务暂不可用）。已安装且被停用或版本不兼容时不自动覆盖，设置页说明原因。
+- 设置页在「企业研发工具」内呈现 Teamflow 卡片与实际版本/操作，并与 `shell.overlay` 全局横幅共享状态：后台自动安装进行中静默不弹窗；未安装与失败可点击安装/重试，安装中禁用按钮；失败按 `registry-unavailable`/无兼容版本/校验失败等显示可操作原因，不显示复制命令或手写 `dsh plugin add` 指南。
+- `installBundle` 返回 `application: 'applied'` 时页面刷新状态即可生效（`restartRequired: false`）；返回 `restart-required` 时记录 `restartRequired: true` 并由卡片与全局横幅提供一键重启。桌面工作区由主进程向工作区页面注入 `window.heluoDesktop.restartWorkspace()` 受控桥，页面只切到当前工作区页内锚点 `#heluo-restart-host`；主进程仅接受来自已信任工作区 URL 的主框架页内导航，随后终止并重启本地工作区宿主进程。桥不启用 Node 集成、不加载 preload、不暴露任意 IPC；普通浏览器没有桌面桥时仅保留宿主提示，不宣称重启完成。
 
-**回滚与卸载**。伴随包的计划直接纳入现有恢复流程：`prepareRecovery` 按计划参数化，回滚时把已装版本还原为旧 tgz，并恢复旧回执与套件用户选择记录。Windows 安装包的归档角色改为显式映射：底座 → `enterprise-plugin`，套件 → `engineering-plugin`，伴随包 → `engineering-plugin/companions`，不再按「不是底座就是套件」推断，避免把 Teamflow 归档当成套件角色。安装器不提供独立卸载命令；需要移除时用宿主原生命令 `dsh plugin --profile <profile> remove <package>`，并删除对应的 `.heluo-companion-*.json` 回执。安装器以 `profile` 下的 `.heluo-engineering-state.json` 独立记录套件用户选择与曾经存在状态（与制品来源回执 `.heluo-engineering-install.json` 解耦）：`--preserve-engineering-state` 据此及历史回执／成员固定痕迹区分「从未安装」「明确卸载（含原生安装后卸载）」与「原生重装」；保留「已卸载」选择时不重装套件也不代为清理已安装的伴随包；在整次不写包的复跑中识别旧版本残留回执时，允许按 `preserved-native` 复用合法原生重装并继续校验精确底座依赖与成员固定，不补造回执，写包流程仍严格要求受管回执与原归档。
+**回执、清理与旧路径**。范围自动安装失败回执可由下一次显式重试覆盖；成功后被用户卸载时，状态仍以宿主实际安装列表为准。既有精确版本路径保留在安装器与构建脚本中：其 tgz 暂存、`companions.json` 校验、同一次 `dsh plugin add`、`.heluo-companion-<sanitize>.json` 回执、版本冲突与回滚规则不变，但当前范围声明不会进入这些分支。精确版本仍须核对交付 tgz 的字节数、sha256、归档内 `package/package.json` 的 `name`/`version` 与声明一致；全部声明可选时缺少 `companions.json` 只警告并跳过，`required: true` 缺席失败 `COMPANION_MANIFEST_MISSING`。精确版本的回执、升级、卸载与 `--maintenance` 策略沿用原交付契约，失败码包括 `COMPANION_DECLARATION_INVALID`、`COMPANION_SOURCE_MISSING`、`COMPANION_MISMATCH`、`COMPANION_MANIFEST_MISSING`、`COMPANION_MANIFEST_INVALID`、`COMPANION_TARBALL_MISSING`、`COMPANION_TARBALL_MISMATCH`、`COMPANION_NOT_BUNDLE`、`COMPANION_VERSION_CONFLICT` 与 `COMPANION_RECEIPT_UNDELIVERED`。
 
-**非受管通道与「不阻断」边界**。市场或手工安装 Teamflow 的用户不经过本安装器：profile 里可能已有同版本但没有受管回执，或已有另一版本。安装器对此只做版本策略判定，不把「没有回执」当作安装失败，也不删改非受管安装。`required:false` 的版本不一致只提示、不阻断套件安装；`required:true` 的版本冲突在写入前报错：先按宿主原生命令移除该包，再重跑受管交付；或改用匹配交付。市场/手动安装套件时的「请自行安装 Teamflow」引导由客户端设置界面负责（`packages/forge-engineering-bundle/client.js`），不属于本安装器；引导只提示，不替代受管交付，也不阻断套件启用。
-
-**失败码**：
-
-| 码 | 触发点 |
-|---|---|
-| `COMPANION_DECLARATION_INVALID` | 构建时套件 `heluo.companions` 声明非法 |
-| `COMPANION_SOURCE_MISSING` | 声明了 `required:true` 但未给来源，或目录/包内缺 tgz、`npm pack` 失败 |
-| `COMPANION_MISMATCH` | 伴随 tgz 内容与声明的 `name`/`version` 不符 |
-| `COMPANION_MANIFEST_MISSING` | 声明为 `required:true` 的伴随包缺少交付目录的 `companions.json`；仅有可选声明时只告警并继续安装 |
-| `COMPANION_MANIFEST_INVALID` | 清单格式、版本、`required`、tgz 名称或套件声明不一致 |
-| `COMPANION_TARBALL_MISSING` | 清单指向的伴随 tgz 不存在 |
-| `COMPANION_TARBALL_MISMATCH` | 伴随 tgz 的字节数或 sha256 与清单不符 |
-| `COMPANION_NOT_BUNDLE` | 伴随包没有声明 `dsh.bundle.patch` |
-| `COMPANION_VERSION_CONFLICT` | `required:true` 的伴随包版本冲突且未提供 `--maintenance` |
-| `COMPANION_RECEIPT_UNDELIVERED` | profile 有该包回执且仍安装，但本次交付未声明 |
-
-离线验证覆盖 `tests/companion-manifest.test.mjs`、`tests/build-employee-package.test.mjs` 与 `tests/init-enterprise-plugin.test.mjs`；真实内网 `npm pack`、Windows 安装包回滚目录与实机安装待验。
+离线验证覆盖 `tests/companion-manifest.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/init-enterprise-plugin.test.mjs`、`packages/forge-engineering-bundle/test/*.test.mjs` 与 `services/forge-desktop/test/shell-workspace.test.mjs`；真实内网 `npm pack`、企业 npm 源认证、双端实机安装与真实重启交互待验。
 
 ## 3. 清单、导出与补丁架构
 
@@ -146,6 +124,7 @@ engineering-plugin/
 | `dsh.bundle.patch` | `./cordis.patch.yml` | 组合层 `insert:` 定义 |
 | `engines.dsh` | 见包清单 | 宿主兼容声明；受管保护另核验实际 DSH 和 pnpm 的锁定版本 |
 | `dsh.client` | `{ platform: 'web', immediately: true, inject: ['slots', 'locale'] }` | Web 设置页容器注册入口（`exports['./client'] = './client.js'`） |
+| `exports['./teamflow']` | `./src/teamflow.mjs` | Teamflow 伴随包后台一次自动安装、状态查询、设置页安装/重试与宿主路由 |
 | `exports['./issue-delivery-skill']` | `./src/issue-delivery-skill.mjs` | DSH Host Skill Provider 插件入口 |
 | `exports['./skills']` | `./src/skills.mjs` | 条款包加载、预算校验与 Skill 装配工具 |
 | `exports['./switches']` | `./src/switches.mjs` | 企业研发五类开关状态与角色预设纯计算 |
@@ -175,6 +154,7 @@ engineering-plugin/
    - `children: { 'heluo.engineering.tab': { kind: 'list', scope: 'root' } }`。
 2. `settings.section.icon`：匹配 `id: 'forge-engineering'` 的 SVG 终端锐角标识。
 3. 页首说明：只有标题与一句「调整本机研发平台与代码托管工具的执行路径、超时时间与访问凭据」，不设步进引导条，也不复述各工具的就绪状态；未安装任何研发子插件或子槽位为空时，容器内呈现明确占位引导而非静默空白。
+4. Teamflow 卡片与全局横幅：卡片通过 `./teamflow` 注册的同源接口读取实际安装状态，提供安装、重试及在宿主要求时的重启操作；`shell.overlay` 全局横幅与其共享状态，在后台自动安装进行中保持静默，仅在失败或需要重启时提示；不展示复制安装命令的指引，不在页面自行推断安装成功。
 
 ### 4.2 工具面板与访问凭证
 
@@ -199,13 +179,13 @@ DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）不再向「企业账号
 
 ## 7. 验证基线与未覆盖事项
 
-- **包结构与闭环门禁**：由 `pnpm check:repo`、`pnpm check:tarballs`、`node scripts/check-skills.mjs`、`tests/plugin-patch-layers.test.mjs`、`tests/ui-contract.test.mjs` 及 `packages/forge-engineering-bundle/test/*.test.mjs` 执行离线覆盖；伴随包的声明校验、打包、同事务安装、版本策略与回执由 `tests/companion-manifest.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/init-enterprise-plugin.test.mjs` 覆盖，均离线运行；
+- **包结构与闭环门禁**：由 `pnpm check:repo`、`pnpm check:tarballs`、`node scripts/check-skills.mjs`、`tests/plugin-patch-layers.test.mjs`、`tests/ui-contract.test.mjs` 及 `packages/forge-engineering-bundle/test/*.test.mjs` 执行离线覆盖；伴随包的范围声明、首次安装解析与失败状态由 `tests/companion-manifest.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/init-enterprise-plugin.test.mjs` 覆盖，设置页状态机/路由/交互由套件测试覆盖，桌面重启桥由 `services/forge-desktop/test/shell-workspace.test.mjs` 覆盖，均离线运行；
 - **隔离 Host 装配验证**：锁定 DSH 的[Host 回归](../../../tests/forge-enterprise-host.test.mjs)核对无匹配底座时无下游行或 Client、就绪时单策略且套件与单装不重复挂载、必要服务撤出后卸载；配置 dump 不单独算挂载。
 - **未联调外部项**：真实企业 DevOps CLI、Gitee 内网 `gh` CLI、企业 OS 凭据库联动及双端桌面 GUI 交互流程仍待外部环境实机联调。
 
 ## 实现与验证记录
 
-**实现边界**：`forge-engineering` 研发容器、`heluo.engineering.tab`、按需 `issue-delivery` Skill、DevOps、Gitee 与五类开关；底座拥有共享策略，套件不复制身份或策略。伴随包（Teamflow）由 `heluo.companions` 声明、随交付包携带并由受管安装器在同一次事务中安装。
+**实现边界**：`forge-engineering` 研发容器、`heluo.engineering.tab`、按需 `issue-delivery` Skill、DevOps、Gitee 与五类开关；底座拥有共享策略，套件不复制身份或策略。伴随包（Teamflow）由 `heluo.companions` 声明：当前范围版本在研发套件首次受管安装时离线登记 `pending`，由宿主启动后后台异步完成一次受管安装，并由设置页与全局横幅提供状态、重试与重启；精确版本仍沿用交付 tgz 与同事务安装。
 
 **验证结果与限制**：以 §7 的离线守卫及原生 Host 探针为根据；不能据此判断目标端 GUI 或研发服务端可用。
 

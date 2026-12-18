@@ -255,6 +255,7 @@ export function createWorkspaceController({ electron, options, context, log, now
       || context.firstRun.retrying
       || context.firstRun.firstRunInstall !== null
       || context.workspace.powerProbeInFlight
+      || context.workspace.reloading
     ) {
       return;
     }
@@ -616,8 +617,47 @@ export function createWorkspaceController({ electron, options, context, log, now
     }
   }
 
+  /**
+   * Restart the local host service on request of the trusted workspace page
+   * (for example, after a plugin was installed but can only activate on a new
+   * process). The shell owns the child process and keeps the window alive;
+   * unlike reloadWorkspacePage a ready host is always stopped first.
+   */
+  async function restartWorkspaceHost() {
+    if (context.lifecycle.quitting || context.firstRun.retrying || context.workspace.reloading
+        || context.ui.content === null || context.ui.content.webContents.isDestroyed?.()
+        || context.update.updateOperation || context.update.updateStopPending
+        || context.workspace.runtime === null) {
+      log.warn('workspace.host-restart-skipped', { reason: context.lifecycle.quitting ? 'quitting'
+        : context.firstRun.retrying ? 'workspace-starting'
+          : context.workspace.reloading ? 'already-reloading'
+            : context.ui.content === null || context.ui.content.webContents.isDestroyed?.() ? 'no-window'
+              : context.update.updateOperation || context.update.updateStopPending ? 'update' : 'no-runtime' });
+      return false;
+    }
+    context.workspace.reloading = true;
+    try {
+      bridge.workspaceLeft();
+      const stopped = await stopRuntimeBounded();
+      if (context.lifecycle.quitting) return false;
+      if (!stopped) {
+        log.warn('workspace.host-restart-failed');
+        await handleWorkspaceStartFailure({ code: 'EXITED', message: 'the workspace process did not stop for a host restart' }, true);
+        return false;
+      }
+      context.workspace.runtime = null;
+      context.workspace.runtimeStopAttempted = null;
+      bridge.refreshTray();
+      log.info('workspace.host-restart');
+      await bridge.retryWorkspaceStart();
+      return true;
+    } finally {
+      context.workspace.reloading = false;
+    }
+  }
+
   return {
     startWorkspace, stopRuntimeBounded, dropWorkspaceVerification, checkedProfile, seedWorkspaceVerification, releaseRuntime, handleResumeProbe,
-    reloadWorkspacePage,
+    reloadWorkspacePage, restartWorkspaceHost,
   };
 }
