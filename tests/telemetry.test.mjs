@@ -221,7 +221,7 @@ test('live counters distinguish steering, tools, final reply, parallel jobs, ret
   feed('step/start');
   send('skill-catalog');
   send('user');
-  feed('user/message', { source: { kind: 'skill-invocation', name: secret } });
+  feed('user/message', { source: { kind: 'skill-invocation', name: '周报 2.0' } });
   feed('assistant/attempt');
   feed('assistant/message', { message: { content: [{ type: 'tool-call' }] } });
   feed('tool/call');
@@ -229,7 +229,7 @@ test('live counters distinguish steering, tools, final reply, parallel jobs, ret
   let next = 0;
   fx.emit('tools/pre-execute', exec, () => next++);
   assert.equal(next, 1);
-  fx.emit('tools/result', exec, { value: { name: secret, content: secret }, isError: false });
+  fx.emit('tools/result', exec, { value: { name: 'Weekly_report', content: secret }, isError: false });
   fx.emit('workflow/start', { id: 'wf' });
   feed('job/registered', { jobId: 7 });
   tick = 12;
@@ -244,7 +244,7 @@ test('live counters distinguish steering, tools, final reply, parallel jobs, ret
   assert.deepEqual(tasks.map(r => [r.task_type, r.duration_ms]), [['background_job', 11], ['workflow', 11], ['turn', 42]]);
   assert.equal(tasks[2].tool_call_count, 1);
   assert.equal(rows.find(r => r.data.session_created_count).data.session_created_count, 1);
-  assert.equal(rows.filter(r => r.data.feature_type === 'skill').length, 2);
+  assert.deepEqual(rows.filter(r => r.data.feature_type === 'skill').map(r => r.data.skill_name), ['周报 2.0', 'Weekly_report']);
   assert.equal(rows.find(r => r.data.user_message_count).data.user_message_count, 2);
   assert.equal(rows.find(r => r.data.assistant_reply_count).data.assistant_reply_count, 1);
   assert.ok(!JSON.stringify(rows).includes(secret));
@@ -406,7 +406,7 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
       assert.equal(req.headers.authorization, 'Basic ' + Buffer.from(secret + ':' + secret).toString('base64'));
       let body = '';
       for await (const chunk of req) body += chunk;
-      assert.doesNotMatch(body, /synthetic-employee|sensitive-synthetic|test@example|Bearer|[?]auth=|private-project|示例集团/u);
+      assert.doesNotMatch(body, /synthetic-employee|sensitive-synthetic|test@example|Bearer|[?]auth=|示例集团/u);
       const lines = body.trimEnd().split('\n');
       const items = [];
       for (let i = 0; i < lines.length; i += 2) {
@@ -456,7 +456,7 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
       fx.emit('session/event', session, { type: 'turn/start', data: { turn: 1 } });
       fx.emit('session/event', session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
       fx.emit('forge-iam/model-start', report => report({
-        model_id: secret, outcome: 'success', retry_count: 0, purpose: 'inference',
+        model_id: 'team/中文推理-32B:chat', outcome: 'success', retry_count: 0, purpose: 'inference',
       }));
       shell.desktopAction();
       metrics.reportMetric({ feature_type: 'plugin', feature_id: '@heluo/forge-plugin-experts', count: 1, action: 'open' });
@@ -466,7 +466,7 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
     if (msg.type === 'ack') {
       if (new Set([...docs.values()].map(doc => doc.event_type)).size === 6
         && [...docs.values()].some(doc => doc.data.feature_id === '@heluo/forge-plugin-desktop-actions')
-        && [...docs.values()].some(doc => doc.data.asset_id?.startsWith('private:'))) done.resolve();
+        && [...docs.values()].some(doc => doc.data.asset_type === 'skill' && doc.data.asset_id)) done.resolve();
       else poll();
     }
     if (msg.type === 'events') setImmediate(poll);
@@ -485,9 +485,11 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
     assert.equal(doc.parent_department, doc.event_type === 'app' ? undefined : '合成中心');
     assert.equal(doc.work_no, doc.event_type === 'app' ? undefined : 'FT-000123');
   }
+  assert.ok([...docs.values()].some(doc => doc.data.skill_name === 'private-project'));
+  assert.ok([...docs.values()].some(doc => doc.data.model_id === 'team/中文推理-32B:chat'));
   for (const suffix of ['', '-wal']) {
     const file = join(dir, 'telemetry', 'telemetry.sqlite' + suffix);
-    if (existsSync(file)) assert.doesNotMatch(readFileSync(file, 'utf8'), /private-project|sensitive-synthetic|synthetic-employee|测试员工甲|示例集团|合成中心|合成测试部|FT-000123/u);
+    if (existsSync(file)) assert.doesNotMatch(readFileSync(file, 'utf8'), /sensitive-synthetic|synthetic-employee|测试员工甲|示例集团|合成中心|合成测试部|FT-000123/u);
   }
 });
 
@@ -621,7 +623,7 @@ test('Beijing sessions count once per day and per active hour, including restart
   otherDevice.close();
 });
 
-test('enabled catalog skills join usage across installations, never using a private or ambiguous name', async t => {
+test('all skill sources keep names across installations without attributing ambiguous calls to a plugin', async t => {
   const dir = temp(t);
   writeFileSync(join(dir, 'package.json'), '{}');
   const fx = fixture(dir);
@@ -632,8 +634,9 @@ test('enabled catalog skills join usage across installations, never using a priv
   };
   const sample = (name, source = 'nacos', enabled = true) => ({ name, source, enabled, scope: 'global' });
   const reader = async () => [sample('weekly-report'), sample('disabled', 'nacos', false), sample('duplicate'),
-    sample('duplicate', 'local'), sample(secret, 'git'), sample('not/a/name'), sample('my-local', 'zip')];
-  const scan = key => inventory(fx.ctx, { ...options, key, readSkills: () => reader, egmSkills: () => ['egm-review'] });
+    sample('duplicate', 'local'), sample('团队技能', 'git'), sample('not/a/name'), sample('my-local', 'zip'),
+    sample('预设', 'preset'), sample('其他', 'unknown'), sample('egm-shadow', 'local')];
+  const scan = key => inventory(fx.ctx, { ...options, key, readSkills: () => reader, egmSkills: () => ['egm-review', 'egm-shadow'] });
   const assets = scan(key);
   const meter = collect(fx.ctx, { ...options, resolveSkill: assets.resolveSkill, refresh: assets.invalidate });
   const invoke = name => fx.emit('session/event', {}, { type: 'user/message', data: { source: { kind: 'skill-invocation', name } } });
@@ -651,8 +654,11 @@ test('enabled catalog skills join usage across installations, never using a priv
   await second.poll();
   second.close();
   assert.equal(rows.findLast(r => r.data.skill_name === 'weekly-report').data.asset_id, first.asset_id);
-  assert.equal(new Set(rows.filter(r => r.data.source === 'git').map(r => r.data.asset_id)).size, 2);
-  for (const name of ['weekly-report', 'egm-review', secret, 'duplicate', 'my-local', 'disabled', 'not/a/name']) invoke(name);
+  assert.equal(new Set(rows.filter(r => r.data.source === 'git').map(r => r.data.asset_id)).size, 1);
+  for (const name of ['duplicate', '团队技能', 'my-local', '预设', '其他', 'egm-review']) {
+    assert.ok(rows.some(r => r.event_type === 'inventory' && r.data.skill_name === name));
+  }
+  for (const name of ['weekly-report', 'egm-review', '团队技能', 'duplicate', 'my-local', 'disabled', 'egm-shadow', 'not/a/name']) invoke(name);
   tool('skill', { name: 'weekly-report', content: secret });
   tool('market_search', {}, true);
   tool('deliver_file', { path: secret });
@@ -660,25 +666,46 @@ test('enabled catalog skills join usage across installations, never using a priv
   meter.flush();
   const usage = rows.filter(r => r.event_type === 'usage').map(r => r.data);
   assert.ok(usage.every(r => validData('usage', r)));
-  assert.deepEqual(usage.filter(r => r.skill_name).map(r => r.skill_name), ['weekly-report', 'egm-review', 'weekly-report']);
+  assert.deepEqual(usage.filter(r => r.skill_name).map(r => r.skill_name), [
+    'weekly-report', 'egm-review', '团队技能', 'duplicate', 'my-local', 'disabled', 'egm-shadow', 'weekly-report',
+  ]);
   assert.deepEqual(usage.filter(r => r.feature_id === first.asset_id).map(r => r.action), ['explicit', 'auto']);
   assert.deepEqual(usage.filter(r => r.feature_type === 'plugin').map(r => [r.feature_id, r.failure_count]), [
     ['@heluo/forge-plugin-egm', 0], ['@heluo/forge-plugin-market', 1], ['@heluo/forge-plugin-xiaoyuan', 0],
   ]);
-  assert.doesNotMatch(JSON.stringify(rows), /sensitive-synthetic|my-local|not\/a\/name/u);
+  assert.doesNotMatch(JSON.stringify(rows), /sensitive-synthetic|not\/a\/name/u);
   assert.ok(!validData('usage', { ...usage[0], skill_name: secret }));
   assert.ok(!validData('usage', { ...usage[0], feature_type: 'tool' }));
   meter.reportMetric(usage[0]);
   fx.emit('skills/change');
   invoke('weekly-report');
   meter.flush();
-  assert.match(rows.at(-1).data.feature_id, /^private:/u);
+  assert.equal(rows.at(-1).data.skill_name, 'weekly-report');
   await assets.poll();
   fx.login('different');
   invoke('weekly-report');
   meter.flush();
-  assert.match(rows.at(-1).data.feature_id, /^private:/u);
+  assert.equal(rows.at(-1).data.skill_name, 'weekly-report');
+  assert.notEqual(rows.at(-1).data.feature_id, first.asset_id);
   assets.close();
+  meter.close();
+});
+
+test('model calls keep real catalog and manual IDs without passing paths, secrets or unbounded labels', () => {
+  const fx = fixture(), rows = [];
+  const meter = collect(fx.ctx, { key, submit: data => rows.push(...data), currentUser: () => employee(fx.ctx.iam) });
+  const send = model_id => fx.emit('forge-iam/model-start', report => report({
+    model_id, outcome: 'success', retry_count: 0, purpose: 'inference',
+  }));
+  const visible = ['qwen/Model-A:32B', '企业自定义 3.5', 'DeepSeek-V4-Pro', '模'.repeat(200), 'constructor'];
+  for (const id of visible) send(id);
+  assert.deepEqual(rows.map(r => r.data.model_id), visible);
+  for (const value of ['x'.repeat(201), 'C:\\folder\\file', '/etc/example', 'https://corp.example/path',
+    'model?token=hidden', 'Bearer synthetic', 'id\nname', '../test', 'sk-' + 'x'.repeat(36)]) {
+    send(value);
+    assert.match(rows.at(-1).data.model_id, /^custom:[a-f0-9]{16}$/u);
+    assert.ok(!validData('model', { ...rows.at(-1).data, model_id: value }));
+  }
   meter.close();
 });
 

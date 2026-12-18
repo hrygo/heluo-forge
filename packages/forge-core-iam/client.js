@@ -5468,7 +5468,7 @@ window.__ModuleLoader__.load({
     const statsDuration = ms => ms == null ? '—' : (ms / 1000).toFixed(1) + ' 秒';
     const statsModelNames = {
       'deepseek-chat': 'DeepSeek Chat', 'deepseek-reasoner': 'DeepSeek Reasoner',
-      'deepseek-v4-pro': 'DeepSeek V4 Pro', 'deepseek-v4-flash': 'DeepSeek V4 Flash', other: '其他模型',
+      'deepseek-v4-pro': 'DeepSeek V4 Pro', 'deepseek-v4-flash': 'DeepSeek V4 Flash',
     };
 
     function StatsIcon({ size = 16 }) {
@@ -5671,8 +5671,10 @@ window.__ModuleLoader__.load({
             h('th', { key: i, scope: 'col' }, label)))),
           h('tbody', null, ...models.map(model => {
             const share = statsPercent(model.calls, calls);
-            return h('tr', { key: model.id },
-              h('td', null, statsModelNames[model.id]),
+            const label = model.id == null ? '其他模型'
+              : Object.hasOwn(statsModelNames, model.id) ? statsModelNames[model.id] : model.id;
+            return h('tr', { key: JSON.stringify(model.id) },
+              h('td', { style: { overflowWrap: 'anywhere' } }, label),
               h('td', null, h('div', { className: 'fiam-stat-pair' },
                 h('div', { className: 'fiam-stat-bar', 'aria-hidden': true }, h('i', { style: { width: share } })), h('span', null, share))),
               h('td', null, statsNumber(model.calls)),

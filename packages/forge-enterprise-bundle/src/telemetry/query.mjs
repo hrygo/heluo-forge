@@ -1,6 +1,6 @@
 // A single, fixed aggregation built in the Host;
 // neither an index name nor a user selector comes from the renderer.
-import { modelIds, user } from './schema.mjs';
+import { modelName, user } from './schema.mjs';
 
 const day = 86400000;
 const offset = 8 * 3600000;
@@ -10,7 +10,7 @@ const sum = field => ({ sum: { field: 'data.' + field } });
 const avg = field => ({ avg: { field: 'data.' + field } });
 const filter = (...conditions) => ({ filter: { bool: { filter: conditions } } });
 const exactFields = ['user_id', 'event_type', 'data.outcome', 'data.task_type', 'data.model_id',
-  'data.action', 'data.feature_type', 'data.feature_id'];
+  'data.action', 'data.feature_type', 'data.feature_id', 'data.skill_name'];
 
 export function capabilitiesPath(now) {
   const names = exactFields.flatMap(name => [name, name + '.keyword']).join(',');
@@ -72,20 +72,20 @@ export function summaryRequest(owner, now, field = name => name) {
       },
     },
     tools: use('tool', ['call']), experts: use('business', ['delegate']),
-    // Catalog IDs are shared, private IDs are installation-specific. Only the count is returned.
-    skills: use('skill', ['explicit', 'auto'], { kinds: { cardinality: { field: field('data.feature_id') } } }),
+    skills: use('skill', ['explicit', 'auto'], {
+      kinds: { cardinality: { field: field('data.skill_name') } },
+      legacy: {
+        filter: { bool: { must_not: { exists: { field: field('data.skill_name') } } } },
+        aggs: { kinds: { cardinality: { field: field('data.feature_id') } } },
+      },
+    }),
     models: {
       ...filter(type('model')),
       aggs: {
-        // Fixed buckets keep every private model in one group, with exact counts
-        // across shards and no private IDs in the response.
         names: {
-          filters: {
-            filters: Object.fromEntries(modelIds.map(id => [id, term(field('data.model_id'), id)])),
-            other_bucket_key: 'other',
-          },
+          terms: { field: field('data.model_id'), size: 1024 },
           aggs: {
-            successful: { ...filter(outcome('success')), aggs: { response: avg('first_response_ms') } },
+            successful: { ...filter(outcome('success')), aggs: { response: { stats: { field: 'data.first_response_ms' } } } },
             failed: filter(outcome('failed')),
           },
         },
@@ -116,28 +116,43 @@ function duration(value) {
   return Math.round(value);
 }
 
+function modelRows(models) {
+  const names = new Map();
+  if (models.names.sum_other_doc_count !== 0) throw new Error('STATS_INCOMPLETE');
+  for (const bucket of models.names.buckets) {
+    // Do not expose old per-installation hashes. Weight the combined latency
+    // by actual samples, as not every successful call supplies a first token.
+    const id = modelName(bucket.key) ? bucket.key : null;
+    const row = names.get(id) ?? { id, calls: 0, successful: 0, failed: 0, samples: 0, total: 0 };
+    const response = bucket.successful.response;
+    row.calls += count(bucket.doc_count);
+    row.successful += count(bucket.successful.doc_count);
+    row.failed += count(bucket.failed.doc_count);
+    row.samples += count(response.count);
+    row.total += count(response.sum);
+    names.set(id, row);
+  }
+  const list = [...names.values()].map(({ samples, total, ...row }) => ({
+    ...row, firstResponseMs: samples ? duration(total / samples) : null,
+  })).sort((a, b) => b.calls - a.calls);
+  if (list.reduce((n, item) => n + item.calls, 0) !== models.doc_count) throw new Error('STATS_INVALID');
+  return list;
+}
+
 function project(row) {
   const { conversation, turns, models } = row;
-  const list = [...modelIds, 'other'].map(id => {
-    const bucket = models.names.buckets[id];
-    return {
-      id, calls: count(bucket.doc_count), successful: count(bucket.successful.doc_count),
-      failed: count(bucket.failed.doc_count), firstResponseMs: duration(bucket.successful.response.value),
-    };
-  }).filter(item => item.calls).sort((a, b) => b.calls - a.calls);
-  if (list.reduce((n, item) => n + item.calls, 0) !== models.doc_count) throw new Error('STATS_INVALID');
   return {
     empty: count(row.doc_count) === 0,
     overview: {
       sessions: count(conversation.sessions.value), messages: count(conversation.messages.value),
-      processingMs: count(turns.completed.total.value), skillKinds: count(row.skills.kinds.value),
+      processingMs: count(turns.completed.total.value), skillKinds: count(row.skills.kinds.value) + count(row.skills.legacy.kinds.value),
     },
     tasks: {
       turns: count(turns.doc_count), completed: count(turns.completed.doc_count),
       cancelled: count(turns.cancelled.doc_count), durationMs: duration(turns.completed.duration.value),
     },
     usage: { tools: count(row.tools.calls.value), skills: count(row.skills.calls.value), experts: count(row.experts.calls.value) },
-    models: list,
+    models: modelRows(models),
   };
 }
 

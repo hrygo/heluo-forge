@@ -26,14 +26,23 @@ export const known = one(
   ...modelIds, 'coremail',
 );
 const id = value => known(value) || (typeof value === 'string' && /^(?:private|custom):[0-9a-f]{16}$/u.test(value));
-const skillName = value => typeof value === 'string' && value.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value);
-const catalogId = value => typeof value === 'string' && /^(nacos|egm):[a-f0-9]{32}$/u.test(value);
+// Accept actual names, never paths, request URLs, multiline text or credential-shaped strings.
+const name = (value, limit) => typeof value === 'string' && value.length > 0 && value.length <= limit
+  && value === value.trim() && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\\?<>|]/u.test(value)
+  && !/^(?:Bearer |Basic |sk-[\w-]{16}|(?:api[-_]?key|token|password)\s*[:=])/iu.test(value);
+const skillName = value => name(value, 128) && !/^[.]|[/:*"]|[.]$/u.test(value);
+export const modelName = value => name(value, 200) && !/^(?:[./~]|[a-z]:\/)|\/\/|(?:^|\/)\.\.?(?:\/|$)/iu.test(value)
+  && !/^(?:private|custom):[0-9a-f]{16}$/u.test(value);
+const modelId = value => id(value) || modelName(value);
+const catalogId = value => typeof value === 'string' && /^(nacos|egm|skill):[a-f0-9]{32}$/u.test(value);
 const assetId = value => id(value) || catalogId(value);
 
-// The source and canonical name identify a catalog entry across versions and installations.
+// Preserve the two existing catalog namespaces. Other sources and invocations
+// before inventory is available share a stable name without claiming a provider.
 export function catalogSkill(source, name) {
-  if ((source !== 'nacos' && source !== 'egm') || !skillName(name)) return;
-  return { skill_name: name, skill_id: source + ':' + createHash('sha256').update(name).digest('hex').slice(0, 32) };
+  if (!skillName(name)) return;
+  const prefix = source === 'nacos' || source === 'egm' ? source : 'skill';
+  return { skill_name: name, skill_id: prefix + ':' + createHash('sha256').update(name).digest('hex').slice(0, 32) };
 }
 
 const fields = {
@@ -53,7 +62,7 @@ const fields = {
     duration_ms: duration, step_count: count, tool_call_count: count, error_code: error,
   },
   model: {
-    model_id: id, purpose: one('inference', 'compaction'), duration_ms: duration, first_response_ms: duration,
+    model_id: modelId, purpose: one('inference', 'compaction'), duration_ms: duration, first_response_ms: duration,
     outcome, retry_count: count, first_error_code: error, error_code: error,
     http_status: value => count(value) && value >= 100 && value <= 599,
   },
@@ -104,7 +113,7 @@ export function employeeLabels(profile) {
 function valid(object, spec, keys) {
   return record(object) && keys.every(key => Object.hasOwn(object, key))
     && Object.entries(object).every(([key, value]) => Object.hasOwn(spec, key)
-      && (typeof value !== 'string' || spec[key] === label || Buffer.byteLength(value) <= 64) && spec[key](value));
+      && (typeof value !== 'string' || [label, modelId, skillName].includes(spec[key]) || Buffer.byteLength(value) <= 64) && spec[key](value));
 }
 
 export function validData(type, data) {

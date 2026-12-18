@@ -97,6 +97,7 @@ async function start() {
       timestamp: updated.left > title.right && updated.top < title.bottom, summary: Boolean(overview.querySelector('p')) };
   })()`);
   assert.ok(layout.complete, 'full weeks through the last day of the month');
+  assert.ok(await run("document.querySelector('.fiam-stat-details').textContent.includes('team/推理-32B:chat')"));
   assert.ok(layout.beside && layout.height <= 145, 'compact calendar should sit to the right of the overview');
   assert.ok(layout.aligned, 'overview should align with the calendar and list four right-aligned values');
   assert.ok(layout.sameSize, 'overview and tools should use the same number size');

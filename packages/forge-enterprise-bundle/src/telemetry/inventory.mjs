@@ -38,9 +38,11 @@ function describeSkills(rows, key) {
   const ambiguous = new Set();
   const entries = rows.map(({ name, scope, source, enabled }) => {
     const skill = catalogSkill(source, name);
-    // The invocation carries only a name. Never attribute a private or shadowed copy to a catalog.
-    if (!skill || (catalog.has(name) && catalog.get(name).skill_id !== skill.skill_id)) ambiguous.add(name);
-    else if (enabled) catalog.set(name, skill);
+    // Source attribution (not the name) requires one unambiguous enabled origin.
+    if (enabled && skill) {
+      if (catalog.has(name) && catalog.get(name).skill_id !== skill.skill_id) ambiguous.add(name);
+      else catalog.set(name, skill);
+    }
     return {
       asset_id: skill?.skill_id ?? privateId(key, 'skill', name), scope, source, enabled,
       ...(skill && { skill_name: skill.skill_name }),
