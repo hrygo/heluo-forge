@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { collect, employee } from './collector.mjs';
 import { localActivity } from './activity.mjs';
@@ -6,6 +8,7 @@ import { parseTelemetryConfig } from './config.mjs';
 import { validData, zone } from './schema.mjs';
 import { bindConnectionAdmission } from '../connection-admission.mjs';
 import { summaryPath, summaryRoute } from './routes.mjs';
+import { createSummaryReader } from './reader.mjs';
 import { createSender } from './transport.mjs';
 
 const channel = 'heluo-telemetry/1';
@@ -20,31 +23,37 @@ export function mountTelemetry(ctx, base, ipc = process) {
     reported.add(code);
     try { ctx.logger?.warn?.('forge-telemetry: ' + code); } catch { /* unavailable on disposal */ }
   };
-  // Only the isolated probe supplies this port. The employee package has
-  // no query credentials and its bulk writer is never used for reads.
-  ctx.inject?.(['forgeStatsPreview', 'webServer'], host => {
-    if (typeof host.forgeStatsPreview?.search !== 'function') return;
-    const { search } = host.forgeStatsPreview;
+  const config = parseTelemetryConfig(base.telemetry);
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  let read;
+  ctx.inject?.(['webServer'], host => {
+    if (signal.aborted) return;
     const admission = bindConnectionAdmission(host);
     const active = new AbortController();
-    const activity = localActivity({ iam: ctx.iam, home: ipc.env.DSH_HOME, warn });
+    const activity = localActivity({ iam: ctx.iam, home: ipc.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), warn });
     const stop = host.on('session/event', activity.observe);
     const unregister = host.webServer.register({
       kind: 'exact', path: summaryPath,
-      handler: summaryRoute({ iam: ctx.iam, getConnection: admission.getConnection, search, activity, signal: active.signal }),
+      handler: summaryRoute({
+        iam: ctx.iam, getConnection: admission.getConnection, activity, signal: active.signal,
+        readSummary(...args) { return read?.(...args); },
+      }),
     });
-    return () => {
+    const hide = ctx.iam.exposePersonalStats();
+    function close() {
+      if (active.signal.aborted) return;
       active.abort();
+      signal.removeEventListener('abort', close);
+      hide();
       unregister();
       stop();
       activity.close();
       return admission.dispose();
-    };
+    }
+    signal.addEventListener('abort', close, { once: true });
+    return close;
   });
-  const config = parseTelemetryConfig(base.telemetry);
-
-  const lifetime = new AbortController();
-  const { signal } = lifetime;
   let assets, reader, sender, bundled = [], busy = false;
   const currentUser = () => signal.aborted ? null : employee(ctx.iam);
   // Register plugin hooks independently of the desktop's optional queue.
@@ -76,6 +85,7 @@ export function mountTelemetry(ctx, base, ipc = process) {
         || !/^[a-f0-9]{64}$/u.test(message.key)) return;
       const options = { currentUser, submit, key: message.key };
       assets = inventory(ctx, { ...options, readSkills: () => reader, egmSkills: () => bundled, warn });
+      read = createSummaryReader({ nodes: config[network], credentials: ctx.credentials });
       sender = createSender({
         nodes: config[network], zone: network, credentials: ctx.credentials, currentUser,
         readProfile: () => ctx.iam.getIdentityProfile?.(), warn,

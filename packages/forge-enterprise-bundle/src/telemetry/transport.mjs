@@ -28,6 +28,13 @@ export function classifyBatch(events, items) {
   return result;
 }
 
+// Both operations use the two existing delivery references, never a renderer-supplied credential.
+export async function telemetryAuthorization(credentials) {
+  const [name, password] = await Promise.all(['telemetry_username', 'telemetry_password'].map(ref => credentials.resolve(ref)));
+  if (!name?.value || !password?.value || /[:\r\n]/u.test(name.value)) return null;
+  return 'Basic ' + Buffer.from(name.value + ':' + password.value).toString('base64');
+}
+
 export function createSender({ nodes, zone, credentials, currentUser, readProfile, warn, fetchImpl = fetch }) {
   let cursor = 0;
   async function post(events, node, auth, stillCurrent, signal, labels) {
@@ -73,9 +80,8 @@ export function createSender({ nodes, zone, credentials, currentUser, readProfil
     if (events.some(e => e.user_id && e.user_id !== owner)) return retry();
     const stillCurrent = () => currentUser() === owner;
     try {
-      const [name, password] = await Promise.all(['telemetry_username', 'telemetry_password'].map(ref => credentials.resolve(ref)));
-      if (!name?.value || !password?.value || /[:\r\n]/u.test(name.value)) return pause();
-      const auth = 'Basic ' + Buffer.from(name.value + ':' + password.value).toString('base64');
+      const auth = await telemetryAuthorization(credentials);
+      if (!auth) return pause();
       const node = nodes[cursor];
       // Failover on the next scheduled retry keeps the timeout bounded independent of node count.
       try {

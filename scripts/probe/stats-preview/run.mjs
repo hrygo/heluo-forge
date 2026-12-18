@@ -56,9 +56,9 @@ async function prepare(request, issuer, password) {
   const bulk = await request('/_bulk?refresh=true', bulkBody([...events, events[0]]), undefined, 'POST');
   assert.ok(bulk.items.slice(0, -1).every(row => row.create.status === 201));
   assert.equal(bulk.items.at(-1).create.status, 409);
-  await request('/_security/role/preview', { indices: [{ names: ['heluo-telemetry-*'], privileges: ['read'] }] });
-  await request('/_security/user/stats-reader', { password, roles: ['preview'] });
-  const data = await querySummary((path, body) => request(path, body, 'stats-reader:' + password, 'POST'), owner, undefined, now);
+  await request('/_security/role/preview', { indices: [{ names: ['heluo-telemetry-*'], privileges: ['create_doc', 'read'] }] });
+  await request('/_security/user/stats-probe', { password, roles: ['preview'] });
+  const data = await querySummary((path, body) => request(path, body, 'stats-probe:' + password, 'POST'), owner, undefined, now);
   assert.deepEqual([data.today, data.last7Days, data.last30Days].map(p => p.overview.messages), [18, 126, 540]);
   assert.deepEqual([data.today, data.last7Days, data.last30Days].map(p => p.overview.skillKinds), [2, 6, 6]);
   assert.deepEqual([data.today, data.last7Days, data.last30Days].map(p => p.overview.processingMs), [288000, 2016000, 8640000]);
@@ -68,10 +68,13 @@ async function prepare(request, issuer, password) {
   console.log('Stats: two devices, another owner, duplicate delivery, three windows OK');
 }
 
-export async function preview(request, smoke) {
+export async function preview(request, smoke, port = 19200) {
   const mock = await startMockOidc();
   const root = mkdtempSync(join(tmpdir(), 'forge-stats-'));
   const reader = randomUUID();
+  const node = { clusterNodes: 'http://127.0.0.1:' + port };
+  const telemetry = { clusterName: 'heluo-telemetry-test', dev: node, office: node };
+  let host, electron;
   const dsh = process.env.DSH_BIN || 'dsh';
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: root, USERPROFILE: root,
@@ -85,6 +88,13 @@ export async function preview(request, smoke) {
     spawn() {
       const child = spawn(dsh, ['--profile', profile, '--patch', patch, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
         cwd: root, env: { ...env, HELUO_IAM_DESKTOP: '1' }, stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'ipc'],
+      });
+      host = child;
+      child.on('message', message => {
+        if (message?.channel === 'heluo-telemetry/1' && message.type === 'hello') {
+          child.send({ channel: message.channel, type: 'start', config: telemetry, key: 'a'.repeat(64) });
+        }
+        if (message?.type === 'stats-probe-recorded') electron?.send(message);
       });
       child.stdio[3].end(reader);
       return {
@@ -103,16 +113,18 @@ export async function preview(request, smoke) {
     run('plugin', '--profile', profile, 'add', tarball, '--offline', '--ignore-scripts');
     const fixture = join(dir, 'node_modules', 'stats-preview');
     mkdirSync(fixture, { recursive: true });
-    for (const file of ['host.mjs', 'client.js']) copyFileSync(new URL(file, import.meta.url), join(fixture, file));
+    copyFileSync(new URL('host.mjs', import.meta.url), join(fixture, 'host.mjs'));
     writeFileSync(join(fixture, 'package.json'), JSON.stringify({
       name: 'stats-preview', version: '1.0.0', type: 'module', main: './host.mjs',
-      exports: { '.': './host.mjs', './client': './client.js', './package.json': './package.json' },
-      dsh: { client: { platform: 'web', immediately: true, inject: [] } },
+      exports: { '.': './host.mjs', './package.json': './package.json' },
     }));
     const manifest = join(dir, 'package.json');
     const pkg = JSON.parse(readFileSync(manifest));
     pkg.dsh.profile.bundles = [...new Set([...pkg.dsh.profile.bundles, base])];
     writeFileSync(manifest, JSON.stringify(pkg));
+    writeFileSync(join(dir, '.heluo-enterprise-config.json'), JSON.stringify({
+      schema: 'heluo-enterprise-config/1', config: { telemetry },
+    }));
     writeFileSync(join(dir, '.heluo-network-zone.json'), JSON.stringify({
       schema: 1, zone: 'office', detectedAt: new Date().toISOString(),
       entries: { dev: 'https://dev.corp.example', office: 'https://office.corp.example' },
@@ -127,8 +139,11 @@ export async function preview(request, smoke) {
     const launch = await runtime.start();
     const executable = process.env.ELECTRON_BIN || createRequire(new URL('../../../services/forge-desktop/package.json', import.meta.url))('electron');
     const screenshots = smoke && process.argv.includes('--screenshots') ? mkdtempSync(join(tmpdir(), 'forge-stats-images-')) : null;
-    const electron = spawn(executable, ['--lang=zh-CN', fileURLToPath(new URL('window.cjs', import.meta.url)), '--user-data-dir=' + join(root, 'userData')], {
+    electron = spawn(executable, ['--lang=zh-CN', fileURLToPath(new URL('window.cjs', import.meta.url)), '--user-data-dir=' + join(root, 'userData')], {
       cwd: root, env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    });
+    electron.on('message', message => {
+      if (message?.type === 'stats-probe-turn') host.send(message);
     });
     electron.send({ launch: launch.href, issuer: mock.issuer, smoke, screenshots });
     const [code] = await once(electron, 'exit');

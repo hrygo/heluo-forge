@@ -24,7 +24,7 @@ function find(node, type, className) {
 }
 
 async function mount(t, month = '2026-12') {
-  let view = { state: 'ready', signedIn: true, sessionBinding: 'login-a' };
+  let view = { state: 'ready', signedIn: true, sessionBinding: 'login-a', personalStats: true };
   const requests = [];
   const today = month + '-15';
   const day = { input: 1000, output: 300, cacheRead: 200 };
@@ -35,13 +35,11 @@ async function mount(t, month = '2026-12') {
     requests.push(options);
     return Promise.resolve(answer(options.signal));
   }, {
-    componentId: 'forge-my-stats',
+    componentId: 'forge-iam-launcher',
     clientModules: { '@deepseek-ai/dsh-client-ui-primitives': { SegmentedControl: 'segments', Tooltip: 'hint' } },
-    ctxExtras: {
-      inject(keys, use) { if (keys.includes('forgeStatsPreview')) use(this); },
-      forgeStatsPreview: { enabled: true },
-    },
   });
+  assert.equal(requests.length, 0, 'no ES reads while registering the launcher');
+  await panel.switchComponent('forge-my-stats');
   t.after(() => { if (!closed) panel.close(); });
   let closed = false;
   return {
@@ -174,7 +172,7 @@ test('the model table compares call shares and keeps unknown success and respons
   assert.equal(p.requests.length, 2);
 });
 
-test('normal client has no personal statistics section or menu entry', async t => {
+test('a client without a registered Host summary has no personal statistics section or menu entry', async t => {
   const launcher = await mountPanel(async path => {
     assert.equal(path, '/api/forge-iam/view');
     return Response.json({ state: 'ready', signedIn: true, sessionBinding: 'a' });
@@ -183,6 +181,7 @@ test('normal client has no personal statistics section or menu entry', async t =
   find(launcher.render(), 'button').props.onClick({ stopPropagation() {} });
   const menu = launcher.render().children.find(c => c?.type?.name === 'IamLauncherMenu');
   assert.ok(menu);
+  assert.equal(launcher.hasComponent('forge-my-stats'), false);
   assert.doesNotMatch(launcher.text(menu.type(menu.props)), /使用统计/);
 });
 
@@ -235,5 +234,44 @@ test('local activity survives ES failure and never falls back to zeros on a read
   assert.match(p.text(), /本机 Token 用量0输入0其中缓存命中0输出0/);
   await p.change({ state: 'ready', signedIn: true, sessionBinding: 'login-b' });
   assert.match(p.text(), /账号状态已变化/);
+  assert.doesNotMatch(p.text(), /完成轮次7/);
+});
+
+test('the managed desktop advertises both entries only for the signed-in session and never preloads stats', async t => {
+  let view = { state: 'ready', signedIn: true, sessionBinding: 'login-a', personalStats: true };
+  const opened = [];
+  const launcher = await mountPanel(async path => {
+    assert.equal(path, '/api/forge-iam/view');
+    return Response.json(view);
+  }, { componentId: 'forge-iam-launcher', componentProps: { wide: true, openSettings: id => opened.push(id) } });
+  t.after(() => launcher.close());
+  assert.equal(launcher.hasComponent('forge-my-stats'), true);
+  find(launcher.render(), 'button').props.onClick({ stopPropagation() {} });
+  const menu = launcher.render().children.find(c => c?.type?.name === 'IamLauncherMenu');
+  launcher.findButton(menu.type(menu.props), '使用统计').props.onClick();
+  assert.deepEqual(opened, ['forge-my-stats']);
+  view = { state: 'signed-out', signedIn: false };
+  await launcher.tick();
+  await immediate();
+  assert.equal(launcher.hasComponent('forge-my-stats'), false);
+});
+
+test('an ES read denial explains the missing overview and keeps local Tokens', async t => {
+  const p = await mount(t);
+  await p.change({ state: 'ready', signedIn: true, sessionBinding: 'next' });
+  p.setAnswer(() => Response.json({
+    error: { code: 'STATS_READ_DENIED' },
+    localActivity: { today: '2026-12-15', days: { '2026-12-15': { input: 20, output: 10, cacheRead: 1 } } },
+  }, { status: 503 }));
+  await p.refresh();
+  assert.match(p.text(), /统计账号没有查询权限/);
+  assert.match(p.text(), /本机 Token 用量30输入20其中缓存命中1输出10/);
+  p.setAnswer(() => Response.json({
+    error: { code: 'STATS_INDEX_UNAVAILABLE' },
+    localActivity: { today: '2026-12-15', days: { '2026-12-15': { input: 20, output: 10, cacheRead: 1 } } },
+  }, { status: 503 }));
+  await p.refresh();
+  assert.match(p.text(), /请联系管理员检查统计索引和读取权限/);
+  assert.match(p.text(), /本机 Token 用量30输入20其中缓存命中1输出10/);
   assert.doesNotMatch(p.text(), /完成轮次7/);
 });

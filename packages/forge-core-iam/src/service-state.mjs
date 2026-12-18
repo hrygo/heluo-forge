@@ -48,6 +48,7 @@ export function createServiceState(env) {
   let sessionAuthentication = null;
   let disposed = false;
   let expiry = null;
+  let personalStats;
   let publishedState;
   let publishedError;
   const listeners = new Set();
@@ -144,6 +145,8 @@ export function createServiceState(env) {
           : {}),
       },
     });
+    // A presentation hint only. The statistics route checks the live IAM session itself.
+    if (personalStats && options.loginPresentation === 'desktop' && snapshot.signedIn) snapshot.personalStats = true;
     // Sampling time accompanies the browser transport. Internal equality and
     // observer projections continue to compare the account state itself.
     return Object.defineProperties(snapshot, {
@@ -237,6 +240,16 @@ export function createServiceState(env) {
     get exclusive() { return exclusive; },
     set exclusive(next) { exclusive = next; },
 
+    exposePersonalStats() {
+      const token = {};
+      personalStats = token;
+      if (!disposed) notify();
+      return () => {
+        if (personalStats !== token) return;
+        personalStats = undefined;
+        if (!disposed) notify();
+      };
+    },
     view,
     notify,
     publish,

@@ -8,7 +8,8 @@ import test from 'node:test';
 import { localActivity } from '../packages/forge-enterprise-bundle/src/telemetry/activity.mjs';
 import { employee } from '../packages/forge-enterprise-bundle/src/telemetry/collector.mjs';
 import { modelIds } from '../packages/forge-enterprise-bundle/src/telemetry/schema.mjs';
-import { summaryRequest } from '../packages/forge-enterprise-bundle/src/telemetry/query.mjs';
+import { createSummaryReader } from '../packages/forge-enterprise-bundle/src/telemetry/reader.mjs';
+import { querySummary, summaryRequest } from '../packages/forge-enterprise-bundle/src/telemetry/query.mjs';
 import { summaryPath, summaryRoute } from '../packages/forge-enterprise-bundle/src/telemetry/routes.mjs';
 
 function emptyResult() {
@@ -27,7 +28,7 @@ function emptyResult() {
   };
 }
 
-function setup(activity) {
+function setup(activity, reader) {
   const calls = [];
   const session = {
     signedIn: true, status: 'ready', accessExpiresAt: Date.now() + 60000,
@@ -40,7 +41,10 @@ function setup(activity) {
   const iam = { getSession: () => session, getView: () => ({ sessionBinding: fixture.binding }) };
   const handler = summaryRoute({
     iam, activity, signal: new AbortController().signal, getConnection: () => ({ admit: () => fixture.admission }),
-    search(path, body, signal) { calls.push({ path, body, signal }); return fixture.read(); },
+    readSummary: reader ?? ((owner, signal, now) => querySummary((path, body) => {
+      calls.push({ path, body, signal });
+      return fixture.read();
+    }, owner, signal, now)),
   });
   return Object.assign(fixture, {
     iam, owner: employee(iam),
@@ -61,7 +65,7 @@ test('Beijing date boundaries include the proper UTC indices, including leaps an
   const owner = 'a'.repeat(64);
   const instant = Date.parse('2027-01-01T00:00:00Z');
   const { path, body } = summaryRequest(owner, instant);
-  assert.equal(path, '/heluo-telemetry-2026.12,heluo-telemetry-2027.01/_search?allow_partial_search_results=false');
+  assert.equal(path, '/heluo-telemetry-2026.12,heluo-telemetry-2027.01/_search?allow_partial_search_results=false&ignore_unavailable=true&allow_no_indices=false');
   const ranges = body.aggs.periods.filters.filters;
   assert.equal(ranges.today.range.timestamp.gte, Date.parse('2026-12-31T16:00:00Z'));
   assert.equal(ranges.last7Days.range.timestamp.gte, Date.parse('2026-12-25T16:00:00Z'));
@@ -297,4 +301,97 @@ test('the local projection shares the admission and login gate but is independen
   assert.deepEqual((await f.send()).body.localActivity, local);
   f.read = () => { f.binding = 'new-login'; throw new Error('unavailable'); };
   assert.deepEqual((await f.send()).body, { error: { code: 'STATS_SESSION' } });
+});
+
+const keyword = { keyword: { searchable: true, aggregatable: true } };
+function readerFixture(fetchImpl, onResolve = () => {}) {
+  const refs = [];
+  const credentials = { async resolve(ref) {
+    refs.push(ref);
+    await onResolve();
+    return { value: ref === 'telemetry_username' ? 'fixture-writer' : 'fixture-secret' };
+  } };
+  const read = createSummaryReader({ credentials, nodes: ['https://office.corp.example', 'https://other.corp.example'], fetchImpl });
+  return { read, refs };
+}
+
+test('personal stats uses upload references with exact text subfields, no alternate identity or query parameters', async () => {
+  const fields = {};
+  for (const field of ['user_id', 'event_type', 'data.feature_id', 'data.action', 'data.feature_type', 'data.outcome', 'data.task_type', 'data.model_id']) {
+    fields[field] = { text: { searchable: true, aggregatable: false } };
+    fields[field + '.keyword'] = keyword;
+  }
+  const requests = [];
+  const { read, refs } = readerFixture(async (url, options) => {
+    requests.push({ url, ...options });
+    return Response.json(options.method === 'GET' ? { fields } : emptyResult());
+  });
+  const f = setup(undefined, read);
+  assert.equal((await f.send({ headers: {} })).statusCode, 401);
+  assert.deepEqual(refs, []);
+  assert.equal((await f.send()).statusCode, 200);
+  assert.deepEqual(refs, ['telemetry_username', 'telemetry_password']);
+  assert.deepEqual(requests.map(r => r.method), ['GET', 'POST']);
+  for (const request of requests) {
+    assert.equal(request.redirect, 'error');
+    assert.equal(request.headers.authorization, 'Basic ' + Buffer.from('fixture-writer:fixture-secret').toString('base64'));
+    assert.match(request.url, /^https:\/\/office\.corp\.example\/heluo-telemetry-/u);
+  }
+  assert.match(requests[0].url, /\/_field_caps\?/u);
+  assert.match(requests[1].url, /\/_search\?/u);
+  const query = JSON.parse(requests[1].body);
+  assert.equal(query.size, 0);
+  assert.deepEqual(query.query.bool.filter[0], { term: { 'user_id.keyword': f.owner } });
+  for (const field of Object.keys(fields).filter(k => k.endsWith('.keyword'))) {
+    assert.ok(requests[1].body.includes(JSON.stringify(field)), field);
+  }
+  assert.ok(!requests[1].body.includes('duration_ms.keyword'));
+});
+
+for (const [status, code] of [[401, 'STATS_READ_DENIED'], [403, 'STATS_READ_DENIED'], [404, 'STATS_INDEX_UNAVAILABLE']]) {
+  test(`ES ${status} on either endpoint preserves local activity and allows the next manual read`, async () => {
+    const local = { today: '2026-12-18', days: {} };
+    for (const denied of ['GET', 'POST']) {
+      let reject = true;
+      const { read } = readerFixture(async (_, { method }) => {
+        if (method === denied && reject) return new Response('private-ES-error', { status });
+        return Response.json(method === 'GET' ? { fields: { user_id: keyword } } : emptyResult());
+      });
+      const f = setup({ read: () => local }, read);
+      const res = await f.send();
+      assert.equal(res.statusCode, 503);
+      assert.deepEqual(res.body, { error: { code }, localActivity: local });
+      reject = false;
+      assert.equal((await f.send()).statusCode, 200);
+    }
+  });
+}
+
+test('incompatible ES account mappings never fall back to an analyzed field or an unfiltered search', async () => {
+  for (const fields of [{}, { user_id: { text: {} } }, { user_id: { text: {}, ...keyword }, 'user_id.keyword': keyword }]) {
+    const methods = [];
+    const { read } = readerFixture(async (_, { method }) => {
+      methods.push(method);
+      return Response.json({ fields });
+    });
+    assert.equal((await setup(undefined, read).send()).statusCode, 503);
+    assert.deepEqual(methods, ['GET']);
+  }
+});
+
+test('a sign-out or re-login while resolving credentials or capabilities prevents search and suppresses local results', async () => {
+  for (const during of ['credential', 'mapping']) {
+    let f;
+    const methods = [];
+    const { read } = readerFixture(async (_, { method }) => {
+      methods.push(method);
+      f.session.signedIn = false;
+      return Response.json({ fields: { user_id: keyword } });
+    }, () => { if (during === 'credential') f.binding = 'replacement'; });
+    f = setup({ read: () => ({ days: {} }) }, read);
+    const response = await f.send();
+    assert.equal(response.statusCode, 401);
+    assert.deepEqual(response.body, { error: { code: 'STATS_SESSION' } });
+    assert.deepEqual(methods, during === 'credential' ? [] : ['GET']);
+  }
 });

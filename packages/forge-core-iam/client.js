@@ -5451,8 +5451,13 @@ window.__ModuleLoader__.load({
       );
     }
 
-    // §14.4 使用统计（仅隔离预览装配数据源）
+    // §14.4 使用统计
     const statsLabel = '使用统计';
+    const STATS_ERROR_NOTICE = Object.freeze(Object.assign(Object.create(null), {
+      STATS_READ_DENIED: '统计账号没有查询权限。请联系管理员。',
+      STATS_INDEX_UNAVAILABLE: '请联系管理员检查统计索引和读取权限。',
+      STATS_NOT_CONFIGURED: '尚未配置使用概览，当前仅显示本机统计。',
+    }));
     const statsRanges = [
       { value: 'today', label: '今天', days: 1 },
       { value: 'last7Days', label: '近 7 天', days: 7 },
@@ -5503,9 +5508,11 @@ window.__ModuleLoader__.load({
           } else if (result.ok && result.body?.updatedAt && statsRanges.every(({ value }) => result.body[value]?.overview)) {
             setState({ data: result.body, activity: result.body.localActivity });
           } else {
+            const reason = STATS_ERROR_NOTICE[resultCode(result)];
             setState(previous => ({
               data: previous.data, activity: result.body?.localActivity,
-              notice: previous.data ? '概览刷新失败，仍显示上次查询结果。' : '暂时无法获取使用概览，请重试。',
+              notice: previous.data ? (reason ?? '概览刷新失败，') + '仍显示上次查询结果。'
+                : reason ?? '暂时无法获取使用概览，请重试。',
             }));
           }
         } catch {
@@ -5811,7 +5818,27 @@ window.__ModuleLoader__.load({
     }
 
     // §15 启动器
+    // The regular IAM view announces a mounted statistics route. No feature probe or ES read on startup.
     let statsAvailable = false;
+    const statsSlots = new Set();
+    function syncStats(view) {
+      const enabled = view?.personalStats === true && view.signedIn && !!view.sessionBinding && presentSession(view).ready;
+      if (enabled === statsAvailable) return;
+      statsAvailable = enabled;
+      for (const update of statsSlots) update();
+    }
+    function statsSlot(slots, name, options, component) {
+      slots.inject(name, () => {
+        let dispose;
+        function update() {
+          if (statsAvailable && !dispose) dispose = slots.register({ name, id: 'forge-my-stats', ...options }, component);
+          if (!statsAvailable && dispose) { dispose(); dispose = undefined; }
+        }
+        statsSlots.add(update);
+        update();
+        return () => { statsSlots.delete(update); dispose?.(); };
+      });
+    }
     function IamLauncherMenu(props) {
       const { view, writeState, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose } = props;
       const isSignedIn = deriveSessionUi(view).ready;
@@ -5924,7 +5951,7 @@ window.__ModuleLoader__.load({
         ),
         // Action List
         h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 } },
-          statsAvailable && isSignedIn && openSettings ? h('button', {
+          statsAvailable && view?.personalStats && isSignedIn && openSettings ? h('button', {
             type: 'button', className: 'fiam-launcher-menu-item',
             onClick: () => { onClose(); openSettings('forge-my-stats'); },
           }, h(StatsIcon, { size: 15 }), h('span', null, statsLabel)) : null,
@@ -5960,7 +5987,11 @@ window.__ModuleLoader__.load({
 
     function IamLauncher(props) {
       const { wide, settingsOpen, settingsShortcut, openSettings } = props;
-      const [view, setView] = React.useState(null);
+      const [view, updateView] = React.useState(null);
+      const setView = next => {
+        syncStats(next);
+        updateView(next);
+      };
       const [menuOpen, setMenuOpen] = React.useState(false);
       const [notice, setNotice] = React.useState(null);
       const [confirmSignOut, setConfirmSignOut] = React.useState(false);
@@ -7625,22 +7656,14 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         const navigate = sectionNavigatorOf(ctx);
-        // No service in a normal install: no section, menu action or statistics request.
-        ctx.inject?.(['forgeStatsPreview', 'slots'], scope => {
-          if (scope.forgeStatsPreview?.enabled !== true) return;
-          const { Tooltip, SegmentedControl } = require('@deepseek-ai/dsh-client-ui-primitives');
-          scope.slots.inject('settings.section.icon', () => scope.slots.register({
-            name: 'settings.section.icon', id: 'forge-my-stats',
-          }, StatsIcon));
-          scope.slots.inject('settings.section', () => {
-            const off = scope.slots.register({
-              name: 'settings.section', id: 'forge-my-stats', order: -5, label: () => statsLabel,
-              inject: () => ({ Tooltip, SegmentedControl }),
-            }, StatsPanel);
-            statsAvailable = true;
-            return () => { statsAvailable = false; off(); };
-          });
-        });
+        statsSlot(ctx.slots, 'settings.section.icon', {}, StatsIcon);
+        statsSlot(ctx.slots, 'settings.section', {
+          order: -5, label: () => statsLabel,
+          inject: () => {
+            const { Tooltip, SegmentedControl } = require('@deepseek-ai/dsh-client-ui-primitives');
+            return { Tooltip, SegmentedControl };
+          },
+        }, StatsPanel);
         ctx.slots.inject('settings.launcher', () => ctx.slots.register({
           name: 'settings.launcher',
           id: 'forge-iam-launcher',

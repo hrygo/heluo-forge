@@ -66,12 +66,14 @@ export async function mountPanel(fetch, { open = () => null, navigator, componen
       plugin.apply({ ...ctxExtras, slots: {
         inject(_name, register) { register(); },
         register(options, component) {
-          components.set(options.id, component);
+          const entry = { component, options };
+          if (options.name !== 'settings.section.icon') components.set(options.id, entry);
           const slotMatch = componentSlot ? options.name === componentSlot : options.name !== 'settings.section.icon';
           if (options.id === componentId && slotMatch) {
             Panel = component;
             PanelOptions = options;
           }
+          return () => { if (components.get(options.id) === entry) components.delete(options.id); };
         },
       } });
     } },
@@ -113,7 +115,7 @@ export async function mountPanel(fetch, { open = () => null, navigator, componen
     return undefined;
   };
   return {
-    render, text, findButton, locations, storage: persisted, window,
+    render, text, findButton, locations, storage: persisted, window, hasComponent: id => components.has(id),
     tick() { assert.equal(timers.size, 1); return [...timers.values()][0](); },
     advanceTime(ms) {
       clock += ms;
@@ -127,7 +129,9 @@ export async function mountPanel(fetch, { open = () => null, navigator, componen
       cells.length = 0;
       effects.length = 0;
       hookSequence = null;
-      Panel = components.get(id);
+      const entry = components.get(id);
+      Panel = entry?.component;
+      PanelOptions = entry?.options;
       assert.ok(Panel, `unknown component ${id}`);
       closed = false;
       render();

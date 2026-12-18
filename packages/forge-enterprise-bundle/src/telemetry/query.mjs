@@ -1,4 +1,4 @@
-// A single, fixed aggregation. The transport is supplied by the isolated profile;
+// A single, fixed aggregation built in the Host;
 // neither an index name nor a user selector comes from the renderer.
 import { modelIds, user } from './schema.mjs';
 
@@ -9,16 +9,31 @@ const term = (field, value) => ({ term: { [field]: value } });
 const sum = field => ({ sum: { field: 'data.' + field } });
 const avg = field => ({ avg: { field: 'data.' + field } });
 const filter = (...conditions) => ({ filter: { bool: { filter: conditions } } });
-const type = name => term('event_type', name);
-const outcome = name => term('data.outcome', name);
-const use = (feature, actions, metrics) => ({
-  ...filter(type('usage'), term('data.feature_type', feature), { terms: { 'data.action': actions } },
-    { range: { 'data.count': { gt: 0 } } }),
-  aggs: { calls: sum('count'), ...metrics },
-});
+const exactFields = ['user_id', 'event_type', 'data.outcome', 'data.task_type', 'data.model_id',
+  'data.action', 'data.feature_type', 'data.feature_id'];
 
-export function summaryRequest(owner, now) {
-  if (!user(owner)) throw new TypeError('STATS_OWNER');
+export function capabilitiesPath(now) {
+  const names = exactFields.flatMap(name => [name, name + '.keyword']).join(',');
+  return periods(now).indices + '/_field_caps?ignore_unavailable=true&allow_no_indices=false&fields=' + names;
+}
+
+// A dynamically mapped text field is unsuitable even for the account filter.
+// Fail closed on conflicts rather than matching analyzed tokens or silently omitting months.
+export function exactFieldsFor({ fields }) {
+  if (!fields?.user_id) throw new Error('STATS_MAPPING');
+  const aliases = new Map();
+  const usable = info => info?.searchable === true && info.aggregatable === true;
+  for (const name of exactFields) {
+    const spec = fields[name];
+    if (!spec) continue;
+    if (Object.keys(spec).length !== 1) throw new Error('STATS_MAPPING');
+    if (spec.text && usable(fields[name + '.keyword']?.keyword)) aliases.set(name, name + '.keyword');
+    else if (!usable(spec.keyword ?? spec.constant_keyword)) throw new Error('STATS_MAPPING');
+  }
+  return name => aliases.get(name) ?? name;
+}
+
+function periods(now) {
   const today = Math.floor((now + offset) / day) * day - offset;
   const ranges = Object.fromEntries(Object.entries(windows).map(([key, days]) => [
     key, { range: { timestamp: { gte: today - (days - 1) * day, lte: now } } },
@@ -31,13 +46,26 @@ export function summaryRequest(owner, now) {
   for (; month.getTime() <= now; month.setUTCMonth(month.getUTCMonth() + 1)) {
     months.push('heluo-telemetry-' + month.toISOString().slice(0, 7).replace('-', '.'));
   }
+  return { indices: '/' + months.join(','), ranges };
+}
+
+export function summaryRequest(owner, now, field = name => name) {
+  if (!user(owner)) throw new TypeError('STATS_OWNER');
+  const { indices, ranges } = periods(now);
+  const type = name => term(field('event_type'), name);
+  const outcome = name => term(field('data.outcome'), name);
+  const use = (feature, actions, metrics) => ({
+    ...filter(type('usage'), term(field('data.feature_type'), feature), { terms: { [field('data.action')]: actions } },
+      { range: { 'data.count': { gt: 0 } } }),
+    aggs: { calls: sum('count'), ...metrics },
+  });
   const aggs = {
     conversation: {
       ...filter(type('conversation')),
       aggs: { sessions: sum('session_created_count'), messages: sum('user_message_count') },
     },
     turns: {
-      ...filter(type('task'), term('data.task_type', 'turn')),
+      ...filter(type('task'), term(field('data.task_type'), 'turn')),
       aggs: {
         completed: { ...filter(outcome('completed')), aggs: { duration: avg('duration_ms'), total: sum('duration_ms') } },
         cancelled: filter(outcome('cancelled')),
@@ -45,7 +73,7 @@ export function summaryRequest(owner, now) {
     },
     tools: use('tool', ['call']), experts: use('business', ['delegate']),
     // Catalog IDs are shared, private IDs are installation-specific. Only the count is returned.
-    skills: use('skill', ['explicit', 'auto'], { kinds: { cardinality: { field: 'data.feature_id' } } }),
+    skills: use('skill', ['explicit', 'auto'], { kinds: { cardinality: { field: field('data.feature_id') } } }),
     models: {
       ...filter(type('model')),
       aggs: {
@@ -53,7 +81,7 @@ export function summaryRequest(owner, now) {
         // across shards and no private IDs in the response.
         names: {
           filters: {
-            filters: Object.fromEntries(modelIds.map(id => [id, term('data.model_id', id)])),
+            filters: Object.fromEntries(modelIds.map(id => [id, term(field('data.model_id'), id)])),
             other_bucket_key: 'other',
           },
           aggs: {
@@ -65,12 +93,12 @@ export function summaryRequest(owner, now) {
     },
   };
   return {
-    path: '/' + months.join(',') + '/_search?allow_partial_search_results=false',
+    path: indices + '/_search?allow_partial_search_results=false&ignore_unavailable=true&allow_no_indices=false',
     body: {
       size: 0, track_total_hits: false,
       query: { bool: { filter: [
-        term('user_id', owner), term('schema_version', 1), ranges.last30Days,
-        { terms: { event_type: ['conversation', 'model', 'task', 'usage'] } },
+        term(field('user_id'), owner), term('schema_version', 1), ranges.last30Days,
+        { terms: { [field('event_type')]: ['conversation', 'model', 'task', 'usage'] } },
       ] } },
       aggs: { periods: { filters: { filters: ranges }, aggs } },
     },
@@ -113,8 +141,8 @@ function project(row) {
   };
 }
 
-export async function querySummary(search, owner, signal, now = Date.now()) {
-  const { path, body } = summaryRequest(owner, now);
+export async function querySummary(search, owner, signal, now = Date.now(), field) {
+  const { path, body } = summaryRequest(owner, now, field);
   const result = await search(path, body, signal);
   if (result?.timed_out !== false || result._shards?.failed !== 0 || !result._shards.successful) throw new Error('STATS_INCOMPLETE');
   const buckets = result.aggregations.periods.buckets;
