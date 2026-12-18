@@ -62,7 +62,7 @@ export const BUILD_CONFIG_PATH = 'deploy/build.json';
 export const buildConfigKey = (sectionPath) => `${BUILD_CONFIG_PATH}: build.${sectionPath}`;
 
 /** Namespaces that hold keys, in the order every list below is built. */
-const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'skillsManager', 'telemetry', 'desktop', 'network', 'build']);
+const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'skillsManager', 'telemetry', 'desktop', 'network', 'pluginMarket', 'build']);
 
 // `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
 // is a maker-side switch kept in the configuration snapshot and written into the patch
@@ -591,6 +591,7 @@ export const SKILLS_MANAGER_PATHS = releasePathsOf('skillsManager');
 /** The document paths of the desktop keys and of the network zone entries, by the name each has in its section. */
 export const DESKTOP_PATHS = releasePathsOf('desktop');
 export const NETWORK_ZONE_PATHS = releasePathsOf('network');
+export const PLUGIN_MARKET_PATHS = releasePathsOf('pluginMarket');
 
 const configInvalid = (message, code = 'CONFIG_INVALID') => Object.assign(new Error(message), { code });
 
@@ -1034,6 +1035,50 @@ export function networkZonesOf(record = {}) {
     throw configInvalid(`${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office} must be different entries`);
   }
   return { dev, office };
+}
+
+/** An index source: the two URL shapes the native plugin-market accepts (http(s) and git transport). */
+const PLUGIN_MARKET_INDEX_URL = /^(?:https?|git\+(?:https|ssh)):\/\/\S+$/u;
+
+/**
+ * Extract the index sources that pre-seed the native plugin market, or null when neither network
+ * sets a key. Each network has its own comma-separated leaf: the installer records the network
+ * zone, so the unified configuration file keeps a `dev` and an `office` group, each with its
+ * `indexes` array, and the base picks the current zone's group before calling the native setter.
+ * Each source is an HTTP(S) index JSON address or a `git+https`/`git+ssh` repository. The two
+ * networks are independent: the same source may be configured for both, but a repeated source
+ * within one network is refused.
+ *
+ * @param {Record<string, string>} record the release keys that were set, each under its path
+ * @returns {{ dev?: { indexes: string[] }, office?: { indexes: string[] } } | null}
+ */
+export function pluginMarketIndexesOf(record = {}) {
+  const section = {};
+  for (const network of NETWORKS) {
+    const path = PLUGIN_MARKET_PATHS[`${network}.indexes`];
+    const raw = record[path];
+    if (typeof raw !== 'string' || raw.trim() === '') continue;
+    const sources = splitList(raw);
+    if (sources.length === 0) continue;
+    const invalid = () => configInvalid(`${path} must list absolute http(s) index URLs or git+https and git+ssh repository URLs, separated by commas`);
+    const indexes = [];
+    const seen = new Set();
+    for (const source of sources) {
+      if (!PLUGIN_MARKET_INDEX_URL.test(source)) throw invalid();
+      let canonical = source;
+      if (!source.startsWith('git+')) {
+        let parsed;
+        try { parsed = new URL(source); } catch { throw invalid(); }
+        if (parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') throw invalid();
+        canonical = parsed.href;
+      }
+      if (seen.has(canonical)) throw configInvalid(`${path} must not list an index source twice`);
+      seen.add(canonical);
+      indexes.push(canonical);
+    }
+    section[network] = { indexes };
+  }
+  return Object.keys(section).length === 0 ? null : section;
 }
 
 /**

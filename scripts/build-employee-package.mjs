@@ -131,7 +131,10 @@ import {
   extensionZonesPath,
   IAM_RELEASE_KEYS,
   NETWORKS,
+  NETWORK_ZONE_PATHS,
   networkZonesOf,
+  PLUGIN_MARKET_PATHS,
+  pluginMarketIndexesOf,
   RELEASE_CONFIG_SECRET,
   releaseConfigFromJsonText,
   releaseSectionOf,
@@ -469,7 +472,7 @@ function recordOfEntries(entries) {
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
  * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null, desktopTrustedOpen: object|null,
  *   networkZones: object|null, desktopExtensions: Array<{role: string, package: string, directory: string, networkZones?: string[]}>|null,
- *   xiaoyuan: object|null, skillsManager: object|null, telemetry: object|undefined, tokens: object[], secrets: Array<object>|null|undefined,
+ *   xiaoyuan: object|null, skillsManager: object|null, pluginMarket: object|null, telemetry: object|undefined, tokens: object[], secrets: Array<object>|null|undefined,
  *   undelivered: string[], document: Record<string, string>|undefined,
  *   inputs: {license?: string, withEngineering: boolean, companionsNpmRegistry?: string}}}
  */
@@ -528,6 +531,10 @@ function judgeConfiguration({ config, configPath, env, document, buildConfig, se
   if (skillsManager !== null && networkZones === null) {
     fail('CONFIG_INVALID', 'plugin.skills-manager requires common.networkZones.dev and common.networkZones.office so the installer can select the active network');
   }
+  const pluginMarket = pluginMarketIndexesOf(record);
+  if (pluginMarket !== null && networkZones === null) {
+    fail('CONFIG_INVALID', `${PLUGIN_MARKET_PATHS['dev.indexes']} and ${PLUGIN_MARKET_PATHS['office.indexes']} require ${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office} to select the current network`);
+  }
 
   const telemetryKeys = DECLARED_RELEASE_KEYS.filter(entry => entry.namespace === 'telemetry');
   const telemetry = releaseSectionOf(record, 'telemetry');
@@ -548,7 +555,7 @@ function judgeConfiguration({ config, configPath, env, document, buildConfig, se
   }
   const inputs = buildInputsOfDocument(document, lists(ENGINEERING_ENTRY));
   return {
-    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, skillsManager, telemetry, tokens,
+    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, skillsManager, pluginMarket, telemetry, tokens,
     secrets: shipped, undelivered: [...leftOut, ...inputs.undelivered], document, inputs: inputs.inputs,
   };
 }
@@ -985,7 +992,7 @@ export function buildEmployeePackage(input) {
   // Judged before the first build runs: a bad key must not cost a build. `env-contract.mjs stage`
   // judges the workflow's document with the same function, before the build starts.
   const {
-    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, skillsManager, telemetry, tokens, secrets: handed, inputs,
+    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, skillsManager, pluginMarket, telemetry, tokens, secrets: handed, inputs,
   } = readReleaseConfiguration({
     config: input.config, configPath: input.configPath, configJson: input.configJson, removeConfigJson: input.removeConfigJson === true,
     env: input.env, secrets: input.secrets, buildConfig: input.buildConfig, repoRoot: root,
@@ -1129,6 +1136,7 @@ export function buildEmployeePackage(input) {
         ...(telemetry ? { telemetry } : {}),
         ...(xiaoyuan === null ? {} : { xiaoyuan }),
         ...(skillsManager === null ? {} : { skillsManager }),
+        ...(pluginMarket === null ? {} : { pluginMarket }),
       },
       install: { networkZones },
     });
@@ -1144,7 +1152,8 @@ export function buildEmployeePackage(input) {
     // said by the rows above, each with its role.
     const configKeys = [...delivery.configKeys, ...(desktopUpdate === null ? [] : ['desktopUpdate']), ...(networkZones === null ? [] : ['networkZones']),
       ...(desktopTrustedOpen === null ? [] : ['desktopIam']),
-      ...(telemetry ? ['telemetry'] : []), ...(xiaoyuan === null ? [] : ['xiaoyuan']), ...(skillsManager === null ? [] : ['skillsManager'])];
+      ...(telemetry ? ['telemetry'] : []), ...(xiaoyuan === null ? [] : ['xiaoyuan']), ...(skillsManager === null ? [] : ['skillsManager']),
+      ...(pluginMarket === null ? [] : ['pluginMarket'])];
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,
       tag: input.tag,

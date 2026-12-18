@@ -1,0 +1,1 @@
+- 小原 Work 员工安装器默认启用 DSH 原生插件市场，并可按安装器判定的开发测试网或办公网，从发布配置 `plugin.pluginMarket.dev.indexes`、`plugin.pluginMarket.office.indexes` 预置对应的内网索引源；用户保存或清空索引源后保留用户选择。

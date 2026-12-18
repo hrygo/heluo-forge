@@ -43,6 +43,21 @@ export function apply(ctx) {
       const input = JSON.parse(process.env.FORGE_HOST_INPUT);
       if (input.waitForReady) await new Promise(resolve => root.get('appReady').onReady(resolve));
       const result = { before: snapshot(root) };
+      if (input.setPluginMarketIndexes) {
+        await root.get('pluginMarket').setIndexes(input.setPluginMarketIndexes);
+      }
+      if (input.pluginMarket) {
+        if (input.pluginMarket.waitForIndexes) {
+          const deadline = Date.now() + 5000;
+          while (root.get('pluginMarket').listIndexes().length === 0 && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+        }
+        result.pluginMarket = {
+          indexes: root.get('pluginMarket').listIndexes().map(({ url }) => url),
+          user: root.get('settings').describe().find(({ ns }) => ns === 'plugin-market')?.user ?? null,
+        };
+      }
       if (input.waitForReady) {
         result.credentialsMounted = Boolean(root.get('credentials'));
         result.iamSignedIn = root.get('iam')?.getSession().signedIn ?? null;

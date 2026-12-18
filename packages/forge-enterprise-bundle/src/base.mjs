@@ -98,7 +98,7 @@ export function selectedEnterpriseBase(profile, ownManifest = manifestPath) {
 export function mountEnterpriseBase(ctx) {
   const selected = selectedEnterpriseBase(ctx.profileContext);
   if (selected === null || hasDirectPrivateMember(ctx.profileContext) || hasUnpinnedSuiteMembers(ctx.profileContext)
-    || ctx['iam-atomic-store'].verify(ctx.credentials) !== true) return;
+    || ctx['iam-atomic-store'].verify(ctx.credentials) !== true) return null;
   // The network zone is a record the installer wrote (issue #776). It rides on the admission object,
   // so a dependent admitted by the gate reads it at once and needs no service of its own. With no
   // record, or an untrusted one, zone and entry are null (source none/invalid) and each downstream
@@ -125,4 +125,5 @@ export function mountEnterpriseBase(ctx) {
   // disposes the dependent groups (and with them the Host and Client entries).
   ctx.provide(BASE_SERVICE, status);
   ctx.provide(`${BASE_SERVICE}@${status.version}`, status);
+  return status;
 }

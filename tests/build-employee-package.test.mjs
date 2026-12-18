@@ -2583,3 +2583,40 @@ test('随包交付 EGM：解析上游并记录 commit/version/SHA-256，同 comm
   );
   assert.equal(existsSync(join(out, 'broken')), false);
 });
+
+test('pluginMarket dev and office indexes are optional per-network lists with the matching native index arrays, refused by path before any build', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-plugin-market-');
+  const build = (name, configuration) => buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name),
+    env: documentEnv({ ...VALUES, ...configuration }),
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  const zones = { 'common.networkZones.dev': 'http://devops.corp.example', 'common.networkZones.office': 'http://devopsbg.corp.example' };
+  const devIndexes = ['https://market-dev.corp.example/index.json', ['git+ssh://', 'git', '@git-dev.corp.example/team/index.git'].join('')];
+  const officeIndexes = ['https://market-office.corp.example/index.json'];
+  const devPath = 'plugin.pluginMarket.dev.indexes';
+  const officePath = 'plugin.pluginMarket.office.indexes';
+  const built = build('market', {
+    ...zones,
+    [devPath]: devIndexes.join(', '),
+    [officePath]: officeIndexes.join(', '),
+  });
+  assert.deepEqual(enterpriseConfigOf(built.output).config.pluginMarket, { dev: { indexes: devIndexes }, office: { indexes: officeIndexes } });
+  assert.equal(built.configKeys.includes('pluginMarket'), true);
+  const onlyOffice = build('office-market', { ...zones, [officePath]: officeIndexes.join(', ') });
+  assert.deepEqual(enterpriseConfigOf(onlyOffice.output).config.pluginMarket, { office: { indexes: officeIndexes } });
+  const absent = build('no-market', zones);
+  assert.equal(enterpriseConfigOf(absent.output).config.pluginMarket, undefined);
+  assert.equal(absent.configKeys.includes('pluginMarket'), false);
+  for (const path of [devPath, officePath]) {
+    for (const value of ['ftp://market.corp.example/index.json', 'https://market.corp.example/index.json, https://market.corp.example/index.json']) {
+      assert.throws(() => build('bad-market', { ...zones, [path]: value }),
+        (error) => error.code === 'CONFIG_INVALID' && error.message.includes(path), path);
+    }
+  }
+  assert.throws(() => build('market-without-zones', { [devPath]: devIndexes.join(', ') }),
+    (error) => error.code === 'CONFIG_INVALID' && error.message.includes('common.networkZones.dev'));
+  assert.equal(existsSync(join(out, 'bad-market')), false, 'the bad value stops before any output is made');
+  assert.equal(existsSync(join(out, 'market-without-zones')), false, 'the missing network zone stops before any output is made');
+});

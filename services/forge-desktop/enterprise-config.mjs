@@ -366,6 +366,25 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
     },
   },
+  // DSH 原生插件市场的索引源。企业底座在选定官方市场 bundle 的 profile 里，按安装器在网络
+  // 区域记录里写下的 dev（开发测试网）或 office（办公网），把当前网络那一组的 `indexes` 写成
+  // 默认索引；用户已在「插件市场 → 索引源」里保存过时保留用户的值。分组里字段名与
+  // @deepseek-ai/dsh-plugin-market 的 Config 同名；这里不另建市场插件。
+  pluginMarket: {
+    owner: '@heluo/forge-enterprise-bundle',
+    under: 'plugin',
+    description: 'DSH 原生插件市场的默认索引源，按开发测试网与办公网分别配置',
+    keys: {
+      'dev.indexes': {
+        sensitivity: 'private', kind: 'list', required: false,
+        description: '开发测试网（DEV）的 DSH 原生插件市场默认索引源，多个以英文逗号分隔；每项是 http(s) 索引 JSON 地址或 git+https、git+ssh 仓库地址。统一配置文件的 config.pluginMarket.dev.indexes 为数组；安装后仅当安装器判定本机为开发测试网且 profile 尚无用户保存的索引源时，底座经原生 pluginMarket.setIndexes 写入；不填则该网络不预置索引',
+      },
+      'office.indexes': {
+        sensitivity: 'private', kind: 'list', required: false,
+        description: '办公网（OA）的 DSH 原生插件市场默认索引源，多个以英文逗号分隔；每项是 http(s) 索引 JSON 地址或 git+https、git+ssh 仓库地址。统一配置文件的 config.pluginMarket.office.indexes 为数组；安装后仅当安装器判定本机为办公网且 profile 尚无用户保存的索引源时，底座经原生 pluginMarket.setIndexes 写入；不填则该网络不预置索引',
+      },
+    },
+  },
   // 技能管理器（企业公共技能库）随包交付机制同小原（CORP-DSH-ARCH-009 §7.1、§7.3）：
   // 当仓库构建配置文件 deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-skills-manager 时，
   // plugin.skills-manager 可全部留空（本地技能管理仍可用，发现页显示未配置）；若在适用网络填写任一项，

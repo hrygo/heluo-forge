@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-009 |
 | 文档名称 | 企业配置声明与读取机制 |
-| 版本 | V0.21 |
+| 版本 | V0.22 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-16 |
+| 最后更新 | 2026-12-18 |
 | 门禁 | 新增或修改发布配置键、登记可交付的桌面扩展、改动仓库构建配置文件 `deploy/build.json` 的形状或读取方式、发布配置文档与暂存步骤、统一配置文件与密钥清单的结构、底座公布命名空间的方式时对照复核；各环节是否已实现以 §9 为准 |
 
 > 编制依据：[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)（CORP-DSH-PLAN-043）记录的裁定与基线差距，以及 2026-12-10 对统一构建、员工安装器、桌面壳、企业底座、IAM 与各插件的现行代码的核验；[发布配置单一 Secret 实施方案](../plans/2026-12-13-release-config-single-secret.md)（CORP-DSH-PLAN-046）记录的裁定、步骤与切换。取值入口只有 GitHub CI、没有发布机，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[ADR-39](platform-architecture.md#14-架构决策记录)）；哪些包进最终员工包不再由 CI 的文档决定、改由仓库的配置文件给出，改动随包范围时不动 CI 变量，是项目负责人 2026-12-16 裁定的（[#1042](https://github.com/hrygo/heluo-forge/issues/1042)，[ADR-41](platform-architecture.md#14-架构决策记录)），取代 ADR-39 中扩展开关并入文档的一项；文件是 `deploy/build.json`、各扩展适用的网络一并移入，是随 ADR-41 落地的解读；列表没列的扩展，它在文档里的键不交付也不报错，是项目负责人 2026-12-16 确认的；角色只留在员工包内部、不另行去掉，也是项目负责人同日的裁定；文档分 `common` 与 `plugin` 两部分、每个命名空间一段，是项目负责人 2026-12-14 确认的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；插件的段直接用这份 JSON 传递、去掉密钥后原样进统一配置文件，是项目负责人同日裁定的；密钥只写在所属分组的 `secrets` 里、引用名由路径推出、也是同日裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；发布配置键只以它在文档里的路径为名、没有 `HELUO_` 键名，文档的形状由入库的 JSON Schema 给出，是项目负责人 2026-12-15 裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座、密钥只随包交付，是项目负责人 2026-12-13 裁定的（[ADR-40](platform-architecture.md#14-架构决策记录)，[随包插件统一归桌面扩展实施方案](../plans/2026-12-13-desktop-extensions-single-lane.md)，CORP-DSH-PLAN-047）。声明、发布配置文档、暂存步骤与检查器有离线用例，并对真实文件做过变异记录；统一配置文件在出包、安装器、桌面壳与站点包这一段有离线用例；运行期的读取有离线用例，并在锁定的 DSH `0.2.2-rc.5` 上核对过宿主装配，§7.2 所列的宿主行为以那次核对为据。密钥清单在出包、安装器、桌面壳、Linux 暂存、桌面回执与站点资格各段有离线用例，其中 deb 成品的回执检查用替身完成；小原读自己命名空间、按引用读令牌的做法在出包、桌面暂存与锁定宿主上核对过。未触发发布工作流，未在目标机验证，已投放终端的现状未核验。
@@ -81,10 +81,13 @@
 | `gitee` | `@heluo/forge-plugin-gitee` | 5 | 连接参数，不进发布配置文档 |
 | `telemetry` | `@heluo/forge-enterprise-bundle` | 5 | 可选，集群名与双网地址进统一配置文件，账号与密码进密钥清单 |
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 两个环境各 3 个连接键，加机器人名称；另有两个 Pulsar 令牌，经密钥清单交付 |
+| `pluginMarket` | `@heluo/forge-enterprise-bundle` | 2 | 开发测试网与办公网各自的默认索引源，可选；已选原生市场、区域已判定且用户尚未设置索引源时由底座写入当前网络的一组 |
 | `skillsManager` | `@heluo/forge-plugin-skills-manager` | 8 | 可选（文档段 `plugin.skills-manager`）：两个环境各 2 个非密钥连接键进统一配置文件，各 2 个只读账号密码进密钥清单 |
 | `build` | 无 | 7 | 构建自身的两个输入由构建从发布配置文档读取；扩展列表、禁用列表与三个区域键从仓库的构建配置文件读取（`ci: false`），类别是普通配置；另有扩展登记表 |
 
 声明里键的属性名是它在文档的段里的路径，前面加上部分与段名是它在文档里的完整路径，如 `authMode` 是 `plugin.iam.authMode`。这是键唯一的名字：读取方、报错与清单都认它，本地演练的 `路径=取值` 文件与键记录也用它。扩展列表、禁用列表与区域键沿用声明给它们的名字（如 `common.build.desktopExtensions`），只是写在仓库构建配置文件的 `build` 段下；区域键以插件目录名为名。拒绝点名文件与键在段里的位置，如 `deploy/build.json: build.desktopExtensions`。
+
+`pluginMarket` 命名空间按网络分组（`dev`、`office`），每组有一个 `indexes`，值是 DSH 官方 `@deepseek-ai/dsh-plugin-market` 的 `Config.indexes` 默认数组；企业底座按 `forgeEnterpriseBase.network.zone` 选当前网络那一组，在运行时经原生 `pluginMarket.setIndexes` 写入，不另建 Forge 市场插件。员工安装器在选有企业底座的 profile 中默认把官方 `@deepseek-ai/dsh-experimental-plugin-market-bundle` 选入 `dsh.profile.bundles`（不写 `dependencies`）；市场服务就绪且当前 profile 尚无用户保存的 `indexes` 时写入当前网络那一组默认数组，用户保存过任何索引源（包括显式清空）后不覆盖。区域未判定或当前网络未配置时不写入；发布配置里的两组键需要 `common.networkZones` 的两个入口才能确定区域。
 
 登录页显示名由桌面壳读取，所以归 `desktop`：它写在统一配置文件的 `config.desktop.presentation` 里，IAM 插件看不到这个键。Gitee 的 5 个键只供含 Gitee 行的历史组合包经独立制包器出包时使用，员工包里的研发套件保持配置中性，所以不进发布配置文档。
 
@@ -135,7 +138,7 @@
 
 | 产物 | 由谁给出 | 内容 |
 |---|---|---|
-| 文档可携带的键 | 声明里 `ci` 为真的键，共 62 个 | `scripts/lib/release-config.mjs` 派生；文档里出现别的部分、段或路径即拒绝 |
+| 文档可携带的键 | 声明里 `ci` 为真的键，共 64 个 | `scripts/lib/release-config.mjs` 派生；文档里出现别的部分、段或路径即拒绝 |
 | 文档骨架 | `node scripts/env-contract.mjs template` | 按部分与段分组，每个可携带的键在自己的路径上，必填的三个键标 `<required>`，其余留空；加 `--required` 只列必填的键 |
 | JSON Schema | `node scripts/env-contract.mjs schema` | 入库为 `docs/contracts/release-config.schema.json`：两部分、各段与各分组都是封闭的对象，每个可携带的键在自己的路径上并带它的说明，必填的三个键带非空约束（`minLength: 1`、`pattern: "\\S"`）并沿对象树向上汇总到各段所属部分与根对象的 `required`；用例核对它与命令的输出逐字一致，并核对骨架通过、误写与空文档/缺段/空白必填键被标出 |
 | 清单报告 | `node scripts/env-contract.mjs report` | 按部分与段分组，每个键的路径、类别、是否必填、文档是否携带与说明，末尾是扩展登记表；扩展列表、禁用列表与区域键标为不进文档并说明来自 `deploy/build.json`；不含取值 |
@@ -385,6 +388,7 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | 随包插件统一归桌面扩展 | 已实现，离线验证 | CORP-DSH-PLAN-046、CORP-DSH-PLAN-047。哪些扩展随包、各自适用哪个网络由仓库构建配置文件的键给出，研发套件与小原是登记表里的角色；统一构建把每个列出的扩展各构建一次，写进员工包清单的行，终端资产只有企业底座，桌面作业照包原样暂存。`tests/build-employee-package.test.mjs` 核对登记表、列表、区域与每一类坏取值在第一次构建之前被拒绝；`tests/stage-desktop-payload.test.mjs` 核对四个目标照包暂存、自己不构建；`tests/extract-plugin-assets.test.mjs` 与 `tests/verify-draft-release.test.mjs` 核对扩展不作为资产发布、草稿上残留的扩展 tarball 被拒绝。发布工作流未实跑 |
 | 随包范围改由仓库的构建配置文件给出 | 已实现，离线验证 | [#1042](https://github.com/hrygo/heluo-forge/issues/1042)。`deploy/build.json` 的 `build` 段给出扩展列表与区域键；文档与 `KEY=VALUE` 文件不再携带它们，写了即拒绝并指向该文件。统一构建、`validate` 与 `stage` 把文件的键与文档的取值并成一份键记录并按列表裁剪，没列的扩展的键与令牌不交付，暂存摘要列出它们；`check:repo` 拒绝工作流里的 `--build-config`。`tests/env-contract.test.mjs`、`tests/build-employee-package.test.mjs` 与 `tests/check-repo.test.mjs` 核对，含对真实工作流的变异记录。仓库这一份按 #993 的裁定取值，用例核对它判定通过。真实 tag 构建、以及管理员从文档里删去两个键的迁移待验 |
 | 随包但安装后不启用 | 已实现，离线验证 | [#1054](https://github.com/hrygo/heluo-forge/issues/1054)。`deploy/build.json` 的 `build.disabledExtensions` 列出已随包的登记扩展，统一构建把 `disabled: true` 写进员工包清单对应行，安装器仍安装归档依赖但不写入 `dsh.profile.bundles`，再次安装与升级保持不选中；从列表移除后下一次安装恢复选中。研发套件与小原走专属装配通道，不能写进禁用列表。`tests/env-contract.test.mjs`、`tests/build-employee-package.test.mjs` 与 `tests/init-enterprise-plugin.test.mjs` 核对；真实 tag 构建与目标机安装未实测 |
+| 原生插件市场默认启用与索引预置 | 已实现，离线与锁定宿主验证 | 员工安装器把官方实验性插件市场 bundle 默认选入有企业底座的 profile（不写 dependency）；统一构建把 `plugin.pluginMarket.dev.indexes` 与 `.office.indexes` 写成 `config.pluginMarket.dev.indexes` 与 `.office.indexes`，底座按 `network.zone` 选当前网络那一组，在原生市场服务就绪且 profile 没有用户保存的索引源时调用其 `setIndexes`，保存过（含清空）则不覆盖，区域未判定时不预置。`tests/plugin-market-config.test.mjs`、`packages/forge-enterprise-bundle/test/plugin-market-defaults.test.mjs` 与 `tests/forge-enterprise-host.test.mjs` 在锁定 DSH `0.3.0-rc.2` 上核对；企业内网索引与三平台安装未实测 |
 | 目标机的安装、首启与首次企业登录 | 待验证 | 步骤 2 起按 `verify-app-regressions` 技能在三个平台取证 |
 
 ## 10. 验收
