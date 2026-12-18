@@ -42,8 +42,6 @@ export const ENTERPRISE_CONFIG_SCHEMA = 'heluo-enterprise-config/1';
 /** 密钥的取值必须是非空字符串，且不含空字节。 */
 const nonEmptySecret = (value) => typeof value === 'string' && value.length > 0 && !value.includes('\0');
 
-// Gitee 整组键共用一个不从文档给出的原因：它们同进同退。
-const GITEE_NOT_IN_CI = '员工包里的研发套件保持配置中性，底座没有 Gitee 行；只供含 Gitee 行的历史组合包经独立制包器出包时使用';
 // 扩展列表与区域键共用一个不从文档给出的原因：它们一起从仓库的构建配置文件读取。
 const EXTENSIONS_FROM_REPOSITORY = '哪些扩展随包与各自适用的网络由仓库的构建配置文件 deploy/build.json 给出，随代码评审，不从发布配置文档给出';
 
@@ -101,11 +99,6 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       'secrets.clientSecret': {
         refField: 'clientSecretRef', sensitivity: 'secret', kind: 'text', required: false, validate: nonEmptySecret,
         description: 'IAM 客户端密钥；不进包内配置文件，随员工包以加密文件交付，安装时按 plugin.iam.clientSecretRef 给出的引用名写入系统凭据库',
-      },
-      'secrets.clientSecretFile': {
-        refField: 'clientSecretRef', sensitivity: 'secret', kind: 'path', required: false, validate: nonEmptySecret,
-        ci: false, reason: '统一构建在 CI 上只读发布配置文档，密钥经 plugin.iam.secrets.clientSecret 给出；这个键读的是本机上的另一个文件，只供独立制包器使用',
-        description: '与 plugin.iam.secrets.clientSecret 是同一个密钥，取值是保存它的另一个 0600 文件的路径，两者只能设其中一个',
       },
       clientId: {
         sensitivity: 'private', kind: 'text', required: true,
@@ -285,32 +278,6 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       office: {
         field: 'networkZones.office', sensitivity: 'private', kind: 'url', required: false,
         description: '办公网的 DOP 入口，约束同上；两个入口须同时给出且不同，都不给时包内没有判定规则，安装器不做网络判定',
-      },
-    },
-  },
-  gitee: {
-    owner: '@heluo/forge-plugin-gitee',
-    under: 'plugin',
-    keys: {
-      host: {
-        sensitivity: 'private', kind: 'host', required: false, ci: false, reason: GITEE_NOT_IN_CI,
-        description: '企业 Gitee 主机名，可带端口；不写协议、路径或账号密码',
-      },
-      cliPath: {
-        sensitivity: 'private', kind: 'path', required: false, ci: false, reason: GITEE_NOT_IN_CI,
-        description: 'Gitee CLI 可执行文件名或路径；不接受 URL 与 Windows 包装脚本',
-      },
-      timeoutMs: {
-        sensitivity: 'private', kind: 'integer', required: false, ci: false, reason: GITEE_NOT_IN_CI,
-        description: 'Gitee CLI 调用超时的毫秒数，1000 到 600000',
-      },
-      authEnv: {
-        sensitivity: 'private', kind: 'list', required: false, ci: false, reason: GITEE_NOT_IN_CI,
-        description: '允许读取的 Gitee 认证环境变量名，逗号分隔，最多 8 个',
-      },
-      persistentToken: {
-        sensitivity: 'private', kind: 'enum', required: false, ci: false, reason: GITEE_NOT_IN_CI,
-        description: '检测到 CLI 配置目录里有持久令牌时的策略：warn 或 block',
       },
     },
   },

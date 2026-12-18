@@ -26,14 +26,12 @@ import { fileURLToPath } from 'node:url';
 
 import { ENTERPRISE_CONFIG, ENTERPRISE_CONFIG_SCHEMA, extensionDirectoryOf, extensionZonesPath } from '../services/forge-desktop/enterprise-config.mjs';
 import {
-  BUILD_INPUT_PATHS,
   DECLARED_RELEASE_KEYS,
   DELIVERED_SECRET_KEYS,
   DESKTOP_EXTENSION_CONFIG_PATHS,
   DISABLED_EXTENSIONS_PATH,
   DESKTOP_EXTENSION_REGISTRY,
   DESKTOP_PATHS,
-  GITEE_ENTRIES,
   IAM_ENTRIES,
   LEGACY_RELEASE_KEYS,
   NETWORK_ZONE_PATHS,
@@ -49,6 +47,7 @@ import {
   deliveredSecretsOf,
   desktopExtensionZonesPath,
   buildConfigFromJsonText,
+  buildConfigOf,
   desktopExtensionsOf,
   desktopPresentationOf,
   desktopTrustedOpenOf,
@@ -64,12 +63,12 @@ import {
   releaseSectionOf,
   scopedToExtensions,
 } from '../scripts/lib/release-config.mjs';
-import { GITEE_VALIDATOR_MODULES, IAM_VALIDATOR_MODULES, RELEASE_SUPPORT_FILES, parseEnvConfig } from '../scripts/lib/private-bundle.mjs';
 import { RELEASE_CONFIG_READ } from '../scripts/lib/repo-rules.mjs';
+import { IAM_VALIDATOR_MODULES } from '../scripts/lib/private-bundle.mjs';
 import { SCHEMA_DIALECT, SCHEMA_PATH, contract, schema, template } from '../scripts/env-contract.mjs';
 import { ENVIRONMENT_TOKEN_REFS } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
 import { CONFIG_FIELDS } from '../packages/forge-core-iam/src/config.mjs';
-import { VALUES, XIAOYUAN, XIAOYUAN_LISTED, buildConfigTextOf } from './support/employee-package-fixture.mjs';
+import { VALUES, XIAOYUAN, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
 
 const REPO = fileURLToPath(new URL('../', import.meta.url));
 const DECLARATION_PATH = 'services/forge-desktop/enterprise-config.mjs';
@@ -81,8 +80,13 @@ const COMMAND = join(REPO, 'scripts/env-contract.mjs');
 const KINDS = ['url', 'host', 'path', 'integer', 'boolean', 'enum', 'list', 'mapping', 'text'];
 /** The three keys that are always required, where the administrator writes them. */
 const REQUIRED_PATHS = ['plugin.iam.authMode', 'plugin.iam.clientId', 'common.build.publicLicense'];
-// How the build configuration names an extension: by its directory, or by its full package name.
-const DIRECTORY_OR_PACKAGE = new Set(DESKTOP_EXTENSION_REGISTRY.flatMap(({ package: packageName, directory }) => [packageName, directory]));
+const USAGE = /^usage: node scripts\/env-contract\.mjs report \[--json\] \| template \[--required\] \| schema \| validate <file> \| stage --output <file>/u;
+/** The keys of the retired local rehearsal, each with how the refusal names the place it was written at. */
+const RETIRED_KEYS = Object.freeze([
+  ['plugin.iam.secrets.clientSecretFile', 'plugin\\.iam\\.secrets\\.clientSecretFile'],
+  ['plugin.gitee.host', 'plugin\\.gitee is not a section of plugin'],
+  ['plugin.gitee.cliPath', 'plugin\\.gitee is not a section of plugin'],
+]);
 /** An update signing key made for the tests: the public key as a PEM, as the document carries it (one line), and without its BEGIN and END lines. */
 const UPDATE_KEY = (() => {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -97,10 +101,24 @@ const UPDATE_KEY = (() => {
 /** The fixture's values as every source carries them. */
 const flatOf = (extra = {}) => ({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED', ...extra });
 
-/** A document the build accepts: the same values, in the two parts of the document the way the Secret is written. */
+/** A document the parser accepts: the same values, in the two parts of the document the way the Secret is written. The build asks for the keys of the extensions it carries: `acceptedOf`. */
 function documentOf(extra = {}) {
   return releaseDocumentOf(flatOf(extra));
 }
+
+/** The network zone entries: the repository's build configuration limits extensions to networks, so a document the build accepts gives both. */
+const ZONES = Object.freeze({ 'common.networkZones.dev': 'http://devops-dev.corp.example', 'common.networkZones.office': 'http://devops-oa.corp.example' });
+/**
+ * The Xiaoyuan keys the repository's build configuration makes a document give: it lists the plugin
+ * for the office network alone, so its office block and the bot's name. The dev block is not delivered.
+ */
+const OFFICE = Object.freeze(Object.fromEntries(Object.entries(XIAOYUAN).filter(([path]) => path.startsWith('plugin.xiaoyuan.office.') || path === 'plugin.xiaoyuan.botName')));
+/**
+ * A document the build accepts under the repository's extension list: the fixture's values, the
+ * license, the network zone entries and the keys of the extensions the list names. A command judges
+ * against the checkout's list and no other, so this is every document a command accepts.
+ */
+const acceptedOf = (extra = {}) => releaseDocumentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED', ...ZONES, ...OFFICE, ...extra });
 
 /** The same document with one leaf added or replaced, at its path: `withLeaf(source, 'plugin.xiaoyuan.dev.secrets.pulsarToken', 'x')`. */
 function withLeaf(source, path, value) {
@@ -110,19 +128,6 @@ function withLeaf(source, path, value) {
   for (const step of steps.slice(0, -1)) at = (at[step] = { ...at[step] });
   at[steps.at(-1)] = value;
   return document;
-}
-
-/**
- * The repository's build configuration as a rehearsal names it, `--build-config <file>`: the
- * extension keys of a values object, written the way `deploy/build.json` is. The arguments name
- * the file; the command reads the checkout's own when they are left out.
- */
-/** Each file of its own: arguments taken earlier keep naming the list they were made with. */
-let buildConfigFiles = 0;
-function buildConfigArgs(root, values = {}) {
-  const file = join(root, `build-${buildConfigFiles++}.json`);
-  writeFileSync(file, buildConfigTextOf(values));
-  return ['--build-config', file];
 }
 
 /** Every string leaf of a document with its path, in the order it is written. */
@@ -233,7 +238,7 @@ test('the declaration passes its own check, and the check refuses each malformat
   rejected({ ...ENTERPRISE_CONFIG, iam: { ...ENTERPRISE_CONFIG.iam, description: ['身份'] } }, /namespace iam: the description of its section is a line of text/u);
   assert.deepEqual(declarationProblems({ ...ENTERPRISE_CONFIG, iam: { ...ENTERPRISE_CONFIG.iam, description: undefined } }), []);
   // A key the document cannot carry says why: otherwise nobody can tell an omission from a decision.
-  rejected(declarationWith('gitee', 'host', { reason: undefined }), /gitee\.host: a key the document cannot carry says why/u);
+  rejected(declarationWith('build', 'desktopExtensions', { reason: undefined }), /build\.desktopExtensions: a key the document cannot carry says why/u);
   // The report is the administrator's only guidance: a key without a description would
   // leave a blank line in it, in a legacy shape or not.
   rejected(declarationWith('iam', 'issuer', { description: '  ' }), /iam\.issuer: description is required/u);
@@ -256,7 +261,6 @@ test('the declaration passes its own check, and the check refuses each malformat
   // A key whose path, or whose landing, is not a field its owner's configuration accepts would be
   // written nowhere.
   assert.match(fieldProblems(declarationMoving('iam', 'issuer', 'issuerUrl')).join('\n'), /iam\.issuerUrl is not a field the IAM configuration accepts/u);
-  assert.match(fieldProblems(declarationMoving('gitee', 'host', 'hostname')).join('\n'), /gitee\.hostname is not a field the Gitee configuration accepts/u);
   assert.match(fieldProblems(declarationWith('iam', 'issuer', { field: 'issuerUrl' })).join('\n'), /iam\.issuerUrl is not a field the IAM configuration accepts/u);
   // The spelling of an environment variable names no field the plugin's configuration accepts.
   assert.match(fieldProblems(declarationMoving('iam', 'issuer', 'HELUO_IAM_ISSUER')).join('\n'), /iam\.HELUO_IAM_ISSUER is not a field the IAM configuration accepts/u);
@@ -324,13 +328,15 @@ test('the desktop extension registry is well formed: every plugin besides the en
 });
 
 
-test('the makers read the declaration: no key table is kept a second time', () => {
-  // The declaration is data: the standalone toolchain carries it without any import closure.
+test('the maker reads the declaration: no key table is kept a second time', () => {
+  // The declaration is data: it imports nothing, so it is read without any import closure.
   assert.doesNotMatch(readFileSync(join(REPO, DECLARATION_PATH), 'utf8'), /^\s*import\s/mu);
   assert.equal(ENTERPRISE_CONFIG_SCHEMA, 'heluo-enterprise-config/1');
-  // The entries the makers read are the declaration's own keys, each with the document path built
+  // The entries the maker reads are the declaration's own keys, each with the document path built
   // from its section and its own path.
-  for (const [namespace, entries] of [['iam', IAM_ENTRIES], ['gitee', GITEE_ENTRIES]]) {
+  {
+    const namespace = 'iam';
+    const entries = IAM_ENTRIES;
     assert.deepEqual(Object.keys(entries), Object.keys(ENTERPRISE_CONFIG[namespace].keys).map((key) => releasePathOf(namespace, key)));
     for (const [key, declared] of Object.entries(ENTERPRISE_CONFIG[namespace].keys)) {
       const entry = entries[releasePathOf(namespace, key)];
@@ -362,10 +368,12 @@ test('the report is the administrator\'s only guidance: every key says what it m
     assert.equal(typeof entry.reason, 'string', entry.path);
     assert.equal(RELEASE_DOCUMENT_KEYS.includes(entry.path), false, entry.path);
   }
-  // The client secret reaches CI in the document; the file variant is the standalone maker's alone.
+  // The client secret reaches CI in the document. It has one key: none points at a file that holds it.
   assert.equal(RELEASE_DOCUMENT_KEYS.includes('plugin.iam.secrets.clientSecret'), true);
-  assert.equal(RELEASE_DOCUMENT_KEYS.includes('plugin.iam.secrets.clientSecretFile'), false);
-  assert.match(ENTERPRISE_CONFIG.iam.keys['secrets.clientSecretFile'].reason, /只供独立制包器/u);
+  assert.deepEqual(Object.keys(ENTERPRISE_CONFIG.iam.keys).filter((key) => key.startsWith('secrets.')), ['secrets.clientSecret']);
+  // No key is held back for a packager of its own: the ones the document cannot carry are the
+  // extension list's, which the repository's build configuration gives.
+  assert.deepEqual(new Set(DECLARED_RELEASE_KEYS.filter(({ ci }) => ci === false).map(({ path }) => path)), new Set(DESKTOP_EXTENSION_CONFIG_PATHS));
 });
 
 
@@ -437,20 +445,20 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
   }
   // The engineering suite has no switch of its own: it is one role of the extension list.
   assert.equal(RELEASE_DOCUMENT_KEYS.includes('common.build.withEngineering'), false);
-  // The Gitee keys have no row in the employee package to reach and the file variant of the
-  // client secret is the standalone maker's alone: neither comes from the document.
-  for (const key of [...Object.keys(GITEE_ENTRIES), 'plugin.iam.secrets.clientSecretFile']) {
+  // The Gitee keys and the file variant of the client secret are retired: neither is declared.
+  for (const key of ['plugin.gitee.host', 'plugin.gitee.cliPath', 'plugin.iam.secrets.clientSecretFile']) {
+    assert.equal(DECLARED_RELEASE_KEYS.some(({ path }) => path === key), false, key);
     assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), false, key);
   }
   // The document has one section per namespace, and every key sits at exactly one path of its
   // section: carried by the document exactly when the declaration says it may be.
-  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'gitee', 'xiaoyuan', 'skills-manager', 'telemetry', 'desktop', 'networkZones', 'pluginMarket', 'build']);
+  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'xiaoyuan', 'skills-manager', 'telemetry', 'desktop', 'networkZones', 'pluginMarket', 'build']);
   const placed = new Set();
   // Each namespace says which part of the document holds its section: the plugins' own values
   // under `plugin`, what belongs to no plugin under `common`, which is written first.
   assert.deepEqual(RELEASE_DOCUMENT_PARTS, ['common', 'plugin']);
   assert.deepEqual(Object.fromEntries(RELEASE_DOCUMENT_SECTIONS.map(({ namespace, under }) => [namespace, under])), {
-    iam: 'plugin', gitee: 'plugin', xiaoyuan: 'plugin', skillsManager: 'plugin', telemetry: 'plugin', desktop: 'common', network: 'common', pluginMarket: 'common', build: 'common',
+    iam: 'plugin', xiaoyuan: 'plugin', skillsManager: 'plugin', telemetry: 'plugin', desktop: 'common', network: 'common', pluginMarket: 'common', build: 'common',
   });
   for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
     for (const { path, steps, ci } of leaves) {
@@ -477,34 +485,6 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
   assert.equal(RELEASE_DOCUMENT_KEYS.includes(RELEASE_CONFIG_SECRET), false, 'the name of the Secret is not a key of the document');
 });
 
-
-test('the configuration file a local drill still uses accepts what the declaration knows, and nothing else', () => {
-  // CI is the only entry for a value. The file parser remains for local drills and for the
-  // standalone toolchain, so what it accepts is held to the declaration here, by calling it: no
-  // second list of file keys is kept. A line of the file is a path and its value, as a document
-  // is; the build's own inputs are the exception, which a rehearsal gives as options.
-  const accepted = (key) => {
-    try {
-      parseEnvConfig(`${key}=value`, { allowSecret: true });
-      return true;
-    } catch (error) {
-      if (error.code === 'CONFIG_UNKNOWN_KEY') return false;
-      throw error;
-    }
-  };
-  const entries = [...DECLARED_RELEASE_KEYS, ...Object.entries(LEGACY_RELEASE_KEYS).map(([path, entry]) => ({ path, ...entry }))];
-  for (const { path } of entries) {
-    // Every key that configures a package is read from a file, the Xiaoyuan keys included; only the
-    // license and the companion registry are not, and they are not paths of a file key either.
-    assert.equal(accepted(path), !Object.values(BUILD_INPUT_PATHS).includes(path) && !DESKTOP_EXTENSION_CONFIG_PATHS.includes(path), path);
-  }
-  // The extension list and its zone keys decide what the package carries, and come from the
-  // repository's build configuration alone: a drill states them there, not in a file of keys.
-  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_PATHS.filter(accepted), []);
-  // A mistyped path is refused by name, and so is the spelling of an environment variable.
-  assert.throws(() => parseEnvConfig('plugin.iam.issuerUrl=value'), { code: 'CONFIG_UNKNOWN_KEY', message: /unknown key "plugin\.iam\.issuerUrl"/u });
-  assert.throws(() => parseEnvConfig('HELUO_IAM_ISSUER_URL=value'), { code: 'CONFIG_INVALID', message: /\.env line 1: a key is the path of its value in the release configuration, as plugin\.iam\.clientId/u });
-});
 
 test('the release workflow carries the configuration as one document and hands the build a file', () => {
   // The configuration Secret is the only secret the workflow maps: the runner token comes
@@ -608,7 +588,7 @@ test('the document has two parts, common and plugin, a section per namespace und
   // The skeleton is written from a record that holds blanks: one is kept, not dropped.
   assert.deepEqual(releaseDocumentOf({ 'plugin.iam.issuer': '' }), { plugin: { iam: { issuer: '' } } });
   // A key the document cannot carry is never written into one.
-  assert.deepEqual(releaseDocumentOf({ 'plugin.gitee.host': 'git.corp.example', 'plugin.iam.secrets.clientSecretFile': '/run/secrets/x' }), {});
+  assert.deepEqual(releaseDocumentOf({ 'common.build.desktopExtensions': 'engineering', 'common.build.disabledExtensions': 'forge-plugin-experts' }), {});
   // The extension list moved to the repository's build configuration: a document that still
   // carries it is refused by the path, told where the list is read now, and never with a value.
   for (const [path, expectedPath] of [
@@ -659,9 +639,11 @@ test('a key the document cannot carry is refused by its path, and never with a v
   // the name the plugin once used for that environment is not a place in the document.
   refused(leaf('plugin.xiaoyuan.oa.apiBaseUrl', 'https://xiaoyuan-2a7e.corp.example'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.xiaoyuan\.oa \(refusing to guess where it belongs\)/u);
   refused(leaf('common.build.extensionZones.forge-plugin-tools', 'office'), 'CONFIG_INVALID', /common\.build\.extensionZones cannot come from the release configuration: .*deploy\/build\.json/u);
-  // Declared, but read from somewhere else: the reason is the declaration's.
-  refused(leaf('plugin.gitee.host', 'git-9d2b.corp.example'), 'CONFIG_INVALID', /plugin\.gitee\.host cannot come from the release configuration: .*历史组合包/u);
-  refused(leaf('plugin.iam.secrets.clientSecretFile', '/run/secrets/synthetic-path-3f8a'), 'CONFIG_INVALID', /plugin\.iam\.secrets\.clientSecretFile cannot come from the release configuration/u);
+  // The keys of the retired local rehearsal are keys nobody declared any more: the file the
+  // client secret was read from, and the Gitee CLI's connection. Each is named where it was written.
+  for (const [path, expected] of RETIRED_KEYS) {
+    refused(leaf(path, 'synthetic-retired-sentinel-4e1b'), 'CONFIG_UNKNOWN_KEY', new RegExp(`unknown configuration key in the release configuration: ${expected} \\(refusing to guess where it belongs\\)$`, 'u'));
+  }
   // A secret sits in the `secrets` group of its block: where it was written before that group
   // existed is a key nobody declared, and a name under `secrets` is declared like any other.
   const oldPlace = 'synthetic-old-place-sentinel-91de';
@@ -1005,19 +987,13 @@ test('no run-time source reads the release configuration document from the envir
   }
 });
 
-test('the standalone toolchain carries every validator and the declaration the maker loads', () => {
-  for (const path of RELEASE_SUPPORT_FILES) {
-    assert.match(path, /^(?:packages|services)\/[^/]+\/(?:src\/)?[^/]+\.mjs$/u, path);
-    assert.equal(existsSync(join(REPO, path)) && statSync(join(REPO, path)).isFile(), true, `${path} is missing`);
-  }
-  // The declaration is one file at the shell's root: no per-package key table ships any more.
-  assert.equal(RELEASE_SUPPORT_FILES.includes(DECLARATION_PATH), true);
-  assert.equal(RELEASE_SUPPORT_FILES.some((path) => path.endsWith('/private-config.mjs')), false);
-  assert.equal(RELEASE_SUPPORT_FILES.includes(`packages/forge-core-iam/src/${IAM_VALIDATOR_MODULES[0]}`), true);
-  for (const name of GITEE_VALIDATOR_MODULES) assert.equal(RELEASE_SUPPORT_FILES.includes(`packages/forge-plugin-gitee/src/${name}`), true);
-  // The build tools read the declaration alone: no run-time source imports it.
+test('no run-time source imports the declaration the build tools read', () => {
+  // The declaration is read by the build tools alone, from the one file at the shell's root.
   const importers = runtimeSources().filter((file) => /enterprise-config\.mjs/u.test(readFileSync(file, 'utf8')));
   assert.deepEqual(importers, []);
+  // The IAM validator a terminal still carries is the plugin's own module, declared by the
+  // maker that compares it with the one it is paired with.
+  assert.equal(existsSync(join(REPO, `packages/forge-core-iam/src/${IAM_VALIDATOR_MODULES[0]}`)), true);
 });
 
 test('the command lists every key and prints the skeleton of the document', () => {
@@ -1025,8 +1001,8 @@ test('the command lists every key and prints the skeleton of the document', () =
   const report = run('report');
   assert.equal(report.status, 0, report.stderr);
   // An administrator works from this list: every section with what owns it, every key at its path,
-  // its description, and whether the document carries it. The key of the environment and of the
-  // local drill's file is named last, for the one who runs a drill.
+  // its description, and whether the document carries it. The key of the environment is named
+  // last, for the one who saves the document as that Secret.
   assert.match(report.stdout, /The only entry is the HELUO_RELEASE_CONFIG Secret of the release-bundle environment/u);
   // The two parts come first, common before plugin, and each section sits under its part.
   assert.match(report.stdout, /^common — /mu);
@@ -1043,7 +1019,6 @@ test('the command lists every key and prints the skeleton of the document', () =
   }
   // A key the document cannot carry says so, so that nobody puts it in the document. The
   // extension list is one: it is read from the repository's build configuration.
-  assert.match(report.stdout, /plugin\.iam\.secrets\.clientSecretFile\s+secret\s+path\s+optional\s+not in document: /u);
   assert.match(report.stdout, /common\.build\.desktopExtensions\s+public\s+list\s+optional\s+not in document: 哪些扩展随包与各自适用的网络由仓库的构建配置文件 deploy\/build\.json 给出/u);
   assert.match(report.stdout, /common\.build\.disabledExtensions\s+public\s+list\s+optional\s+not in document: /u);
   assert.match(report.stdout, /common\.build\.extensionZones\.forge-plugin-experts\s+public\s+list\s+optional\s+not in document: /u);
@@ -1120,113 +1095,94 @@ test('the command judges a document with the build\'s own rules and prints no va
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const document = join(root, 'release-config.json');
   const write = (source) => writeFileSync(document, JSON.stringify(source, null, 2), { mode: 0o600 });
-  // Which extensions the package carries is judged from the repository's build configuration. A
-  // rehearsal names one with `--build-config`, as every run here does, so that the checkout's own
-  // list decides nothing in this test; the workflow reads the checkout's.
-  const NONE = buildConfigArgs(root);
-  const list = (names, zones = {}) => buildConfigArgs(root, { 'common.build.desktopExtensions': names, ...zones });
-  // A build configuration written as it is, with whatever a hand may put in it.
-  const rawText = (text) => {
-    const file = join(root, 'raw-build.json');
-    writeFileSync(file, text);
-    return ['--build-config', file];
-  };
-  const raw = (build) => rawText(`${JSON.stringify({ build }, null, 2)}\n`);
-  // A document the build accepts, with the skills manager listed, by its directory or by its
-  // full package name.
-  write(documentOf());
-  for (const listed of [list('forge-plugin-skills-manager'), list('@heluo/forge-plugin-skills-manager')]) {
-    const accepted = run('validate', document, ...listed);
-    assert.equal(accepted.status, 0, accepted.stderr);
-    assert.match(accepted.stdout, /^release configuration: \d+ of \d+ keys set, none refused\n$/u);
-  }
-  // The option may follow the file, come before it or use `=`, and a value that is itself a flag is refused.
-  const badConfig = buildConfigArgs(root, { 'common.build.desktopExtensions': 'tools' })[1];
-  for (const args of [
-    ['validate', document, `--build-config=${badConfig}`],
-    ['validate', '--build-config', badConfig, document],
+  // Which extensions the package carries is judged from the repository's build configuration. The
+  // command reads the checkout's own, as the workflow does, and takes no list of its own: there is
+  // no other list for a document to be judged against. The cases below follow what the file lists,
+  // Xiaoyuan for the office network and the engineering suite; they change with `deploy/build.json`.
+  const repository = desktopExtensionsOf(buildConfigOf(REPO));
+  const followsTheFile = 'this case follows the repository\'s build configuration: change it with deploy/build.json';
+  assert.deepEqual(repository.find(({ package: packageName }) => packageName === '@heluo/forge-plugin-xiaoyuan')?.networkZones, ['office'], followsTheFile);
+  assert.equal(repository.some(({ package: packageName }) => packageName === '@heluo/forge-engineering-bundle'), true, followsTheFile);
+  // A document the build accepts.
+  write(acceptedOf());
+  const judged = run('validate', document);
+  assert.equal(judged.status, 0, judged.stderr);
+  assert.match(judged.stdout, /^release configuration: \d+ of \d+ keys set, none refused\n$/u);
+  for (const [args, expected] of [
+    // The entries of the retired local rehearsal are gone with it: neither command reads a line
+    // file or the environment, and neither names a build configuration of its own, so `stage`
+    // stages for the build `validate` judged.
+    ...['--config', '--config-from-env', '--build-config'].flatMap((option) => [
+      [['validate', document, option, join(root, 'retired')], new RegExp(`BAD_ARGUMENT: unknown argument ${option}\\n$`, 'u')],
+      [['stage', '--output', join(root, 'staged.json'), option, join(root, 'retired')], new RegExp(`BAD_ARGUMENT: unknown argument ${option}\\n$`, 'u')],
+    ]),
+    ...[
+      ['validate', document, '--unknown'],
+      ['validate', document, '--output', 'staged.json'],
+      ['validate', document, 'extra'],
+      ['report', 'unexpected'],
+      ['schema', '--json'],
+    ].map((args) => [args, /BAD_ARGUMENT:/u]),
   ]) {
     const result = run(...args);
     assert.equal(result.status, 1, args.join(' '));
-    assert.match(result.stderr, /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists tools/u);
+    assert.match(result.stderr, expected);
   }
-  for (const args of [
-    ['validate', document, '--build-config', '--json'],
-    ['validate', document, '--unknown'],
-    ['validate', document, '--output', 'staged.json'],
-    ['validate', '--build-config', badConfig, document, 'extra'],
-    ['report', 'unexpected'],
-    ['schema', '--json'],
-  ]) {
-    const result = run(...args);
-    assert.equal(result.status, 1, args.join(' '));
-    assert.match(result.stderr, /BAD_ARGUMENT:/u);
-  }
-  const refused = (source, expected, buildConfig = NONE) => {
+  const refused = (source, expected) => {
     write(source);
-    const result = run('validate', document, ...buildConfig);
+    const result = run('validate', document);
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, expected);
-    // Every value of the document is absent from what was printed, and so is its text as a whole.
-    // A name of the extension list comes from the registry and is printed like a key's: the refusal
-    // of a listed extension with keys missing names it.
+    // Every value of the document is absent from what was printed: a refusal names paths, and the
+    // names of the extension list come from the repository's file.
     for (const [, value] of leavesOf(source)) {
-      if (typeof value === 'string' && value.trim().length >= 8 && !DIRECTORY_OR_PACKAGE.has(value.trim())) {
+      if (typeof value === 'string' && value.trim().length >= 8) {
         assert.equal((result.stdout + result.stderr).includes(value.trim()), false, `a value of ${value.length} characters was printed`);
       }
     }
   };
   // The document's own refusals.
-  refused(withLeaf(documentOf(), 'plugin.iam.discoveryUr', 'synthetic-typo-sentinel-30bc'), /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: plugin\.iam\.discoveryUr/u);
-  refused(withLeaf(documentOf(), 'plugin.nacos.password', 'synthetic-nacos-sentinel-88ad'), /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: plugin\.nacos/u);
+  refused(withLeaf(acceptedOf(), 'plugin.iam.discoveryUr', 'synthetic-typo-sentinel-30bc'), /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: plugin\.iam\.discoveryUr/u);
+  refused(withLeaf(acceptedOf(), 'plugin.nacos.password', 'synthetic-nacos-sentinel-88ad'), /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: plugin\.nacos/u);
+  // The keys of the retired local rehearsal, a file the client secret was read from and the Gitee
+  // CLI's connection, are keys nobody declared any more: each is refused where it was written.
+  for (const [path, expected] of RETIRED_KEYS) {
+    refused(withLeaf(acceptedOf(), path, 'synthetic-retired-sentinel-4e1b'), new RegExp(`CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: ${expected} \\(refusing to guess where it belongs\\)\\n$`, 'u'));
+  }
   // The build's: a required key the document leaves out, and a value its validator refuses. They
   // name the path the administrator wrote, not the key the build reads.
-  refused(withLeaf(documentOf(), 'common.build.publicLicense', ''), /CONFIG_INVALID: common\.build\.publicLicense is not set; the build needs an explicit license decision/u);
+  refused(withLeaf(acceptedOf(), 'common.build.publicLicense', ''), /CONFIG_INVALID: common\.build\.publicLicense is not set; the build needs an explicit license decision/u);
   // The engineering suite's old switch is gone: a document that still carries it is refused by name,
   // so a suite nobody switched off cannot quietly leave the package.
-  refused({ ...documentOf(), HELUO_WITH_ENGINEERING: 'true' }, /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: HELUO_WITH_ENGINEERING/u);
-  refused(withLeaf(documentOf(), 'common.build.companionNpmRegistry', 'registry-4d1e.corp.example'),
-    /CONFIG_INVALID: common\.build\.companionNpmRegistry must be an http\(s\) URL/u, list('forge-engineering-bundle'));
+  refused({ ...acceptedOf(), HELUO_WITH_ENGINEERING: 'true' }, /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: HELUO_WITH_ENGINEERING/u);
+  // The companion registry serves the engineering suite, which the file lists: one that is not an
+  // http(s) URL is refused by its path.
+  refused(withLeaf(acceptedOf(), 'common.build.companionNpmRegistry', 'registry-4d1e.corp.example'), /CONFIG_INVALID: common\.build\.companionNpmRegistry must be an http\(s\) URL/u);
   // The list moved to the repository: a document that still carries it is refused by the path and told where it is read now.
-  refused(withLeaf(documentOf(), 'common.build.desktopExtensions', 'engineering'), /CONFIG_INVALID: common\.build\.desktopExtensions cannot come from the release configuration: .*deploy\/build\.json/u);
-  refused(withLeaf(documentOf(), 'common.build.disabledExtensions', 'forge-plugin-experts'), /CONFIG_INVALID: common\.build\.disabledExtensions cannot come from the release configuration: .*deploy\/build\.json/u);
-  refused(withLeaf(documentOf(), 'common.build.extensionZones.forge-plugin-experts', 'office'), /CONFIG_INVALID: common\.build\.extensionZones cannot come from the release configuration: .*deploy\/build\.json/u);
-  // A bad list is refused where it is written, naming the file and the key's place in it, and nothing of the document.
-  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository/u, list('tools'));
-  // A role is not a name the list takes: the file names an extension by its plugin directory.
-  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists skills-manager, which is not a desktop extension of this repository/u, list('skills-manager'));
-  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.disabledExtensions lists forge-plugin-experts, but deploy\/build\.json: build\.desktopExtensions does not list it/u,
-    buildConfigArgs(root, { 'common.build.desktopExtensions': 'forge-plugin-skills-manager', 'common.build.disabledExtensions': 'forge-plugin-experts' }));
-  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-experts is set, but build\.desktopExtensions does not list forge-plugin-experts/u, list('forge-plugin-skills-manager', { 'common.build.extensionZones.forge-plugin-experts': 'office' }));
-  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-experts is set, but build\.desktopExtensions does not list forge-plugin-experts/u, buildConfigArgs(root, { 'common.build.extensionZones.forge-plugin-experts': 'office' }));
-  refused(documentOf(), /CONFIG_UNKNOWN_KEY: unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-engineering-bundle \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts\)/u, raw({ desktopExtensions: 'forge-engineering-bundle', extensionZones: { 'forge-engineering-bundle': 'dev' } }));
-  refused(documentOf(), /CONFIG_UNKNOWN_KEY: unknown configuration key in deploy\/build\.json: build\.extensionZones\.xiaoyuan \(refusing to guess where it belongs; plugin directories that can be limited to networks: /u, raw({ desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: { xiaoyuan: 'office' } }));
-  // Both the directory and the full package name address the same extension; naming both is one key twice.
-  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.extensionZones names forge-plugin-xiaoyuan twice/u, raw({ desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: { 'forge-plugin-xiaoyuan': 'office', '@heluo/forge-plugin-xiaoyuan': 'dev' } }));
-  // The file has one section, `build`, and each of its keys is a string.
-  refused(documentOf(), /CONFIG_UNKNOWN_KEY: unknown configuration key in deploy\/build\.json: common is not the section build/u, rawText('{"common":{"build":{"desktopExtensions":"engineering"}}}'));
-  refused(documentOf(), /CONFIG_INVALID: build\.desktopExtensions must be a string/u, raw({ desktopExtensions: ['forge-engineering-bundle'] }));
-  refused(documentOf(), /CONFIG_INVALID: build must be a JSON object/u, raw('engineering'));
-  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json is not valid JSON/u, rawText('{"build":'));
-  // A listed extension is held to its keys, naming the file that lists it and the paths the document leaves out.
-  refused(documentOf(), /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists forge-plugin-xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl, plugin\.xiaoyuan\.dev\.brokerUrl, plugin\.xiaoyuan\.dev\.pulsarNamespace, plugin\.xiaoyuan\.dev\.secrets\.pulsarToken, plugin\.xiaoyuan\.office\.apiBaseUrl, plugin\.xiaoyuan\.office\.brokerUrl, plugin\.xiaoyuan\.office\.pulsarNamespace, plugin\.xiaoyuan\.office\.secrets\.pulsarToken, plugin\.xiaoyuan\.botName\n$/u, list('forge-plugin-xiaoyuan'));
-  refused(documentOf(), /DESKTOP_CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-experts limits forge-plugin-experts to networks, but the configuration gives no network zone entries/u, list('forge-plugin-experts', { 'common.build.extensionZones.forge-plugin-experts': 'dev' }));
-  // What the list leaves out is not an error: the values of an extension this tag does not ship
-  // stay in the document and are not delivered, whichever of its keys are written.
-  for (const values of [{ 'plugin.xiaoyuan.botName': 'corp-helper' }, XIAOYUAN, { 'common.build.companionNpmRegistry': 'registry-4d1e.corp.example' }]) {
-    write(documentOf(values));
-    const leftOut = run('validate', document, ...NONE);
+  refused(withLeaf(acceptedOf(), 'common.build.desktopExtensions', 'engineering'), /CONFIG_INVALID: common\.build\.desktopExtensions cannot come from the release configuration: .*deploy\/build\.json/u);
+  refused(withLeaf(acceptedOf(), 'common.build.disabledExtensions', 'forge-plugin-experts'), /CONFIG_INVALID: common\.build\.disabledExtensions cannot come from the release configuration: .*deploy\/build\.json/u);
+  refused(withLeaf(acceptedOf(), 'common.build.extensionZones.forge-plugin-experts', 'office'), /CONFIG_INVALID: common\.build\.extensionZones cannot come from the release configuration: .*deploy\/build\.json/u);
+  // A listed extension is held to its keys, naming the file that lists it and the paths the
+  // document leaves out.
+  refused(releaseDocumentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED', ...ZONES, 'plugin.xiaoyuan.botName': XIAOYUAN['plugin.xiaoyuan.botName'] }),
+    /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists forge-plugin-xiaoyuan, so its five keys are required; not set: plugin\.xiaoyuan\.office\.apiBaseUrl, plugin\.xiaoyuan\.office\.brokerUrl, plugin\.xiaoyuan\.office\.pulsarNamespace, plugin\.xiaoyuan\.office\.secrets\.pulsarToken\n$/u);
+  // What the list leaves out is not an error: the values of a network an extension is not limited
+  // to stay in the document and are not delivered, and so does a registry, whichever of its keys
+  // are written.
+  for (const extra of [XIAOYUAN, { 'common.build.companionNpmRegistry': 'https://registry-4d1e.corp.example' }]) {
+    write(acceptedOf(extra));
+    const leftOut = run('validate', document);
     assert.equal(leftOut.status, 0, `${leftOut.stderr}`);
   }
-  refused(documentOf({ 'common.desktop.feedUrl': 'ftp://update-7c2a.corp.example/feed' }), /CONFIG_INVALID: common\.desktop\.feedUrl must use https/u);
+  refused(withLeaf(acceptedOf(), 'common.desktop.feedUrl', 'ftp://update-7c2a.corp.example/feed'), /CONFIG_INVALID: common\.desktop\.feedUrl must use https/u);
   // The update public key is written on one line and judged as a key; the refusal names the path and keeps the value out.
-  const feed = withLeaf(documentOf(), 'common.desktop.feedUrl', 'https://update-7c2a.corp.example/feed');
+  const feed = withLeaf(acceptedOf(), 'common.desktop.feedUrl', 'https://update-7c2a.corp.example/feed');
   write(withLeaf(feed, 'common.desktop.publicKey', UPDATE_KEY.body));
-  const keyed = run('validate', document, ...NONE);
+  const keyed = run('validate', document);
   assert.equal(keyed.status, 0, keyed.stderr);
   refused(withLeaf(feed, 'common.desktop.publicKey', 'c3ludGhldGljLW5vdC1hLWtleQ'), /CONFIG_INVALID: common\.desktop\.publicKey must be/u);
   // A value the plugin's own validator refuses is named the same way.
-  refused(withLeaf(documentOf(), 'plugin.iam.callbackPort', 'abc'), /CONFIG_INVALID: configuration is invalid:\n- plugin\.iam\.callbackPort must be a non-negative integer/u);
+  refused(withLeaf(acceptedOf(), 'plugin.iam.callbackPort', 'abc'), /CONFIG_INVALID: configuration is invalid:\n- plugin\.iam\.callbackPort must be a non-negative integer/u);
   // A document that is not JSON is reported by its position.
   writeFileSync(document, '{"iam": {"clientSecret": "synthetic-unquoted-sentinel-9f3c",}\n');
   const malformed = run('validate', document);
@@ -1240,14 +1196,11 @@ test('the command judges a document with the build\'s own rules and prints no va
   for (const [args, expected] of [
     [['validate'], /BAD_ARGUMENT: validate needs the path of a release configuration document/u],
     [['stage'], /BAD_ARGUMENT: stage needs --output <file>/u],
-    [['write'], /^usage: node scripts\/env-contract\.mjs report \[--json\] \| template \[--required\] \| schema \| validate <file> \[--build-config <file>\] \| stage --output <file> \[--build-config <file>\]/u],
+    [['write'], USAGE],
     // The command that printed the type declaration is gone with it.
-    [['types'], /^usage: node scripts\/env-contract\.mjs report \[--json\] \| template \[--required\] \| schema \| validate <file> \[--build-config <file>\] \| stage --output <file> \[--build-config <file>\]/u],
+    [['types'], USAGE],
     [['check-sync'], /^usage: node scripts\/env-contract\.mjs report/u],
     [['check-template'], /^usage: node scripts\/env-contract\.mjs report/u],
-    // A build configuration a rehearsal names must be a file there is to read.
-    [['validate', document, '--build-config'], /BAD_ARGUMENT: --build-config needs the path of a build configuration file/u],
-    [['validate', document, '--build-config', join(root, 'absent-build.json')], /CONFIG_UNREADABLE: cannot read the build configuration file/u],
   ]) {
     const result = run(...args);
     assert.equal(result.status, 1, args.join(' '));
@@ -1261,41 +1214,30 @@ test('staging reads the Secret, masks each value and writes the document for the
   const output = join(root, 'staged', 'release-config.json');
   mkdirSync(dirname(output));
   const summary = join(root, 'summary.md');
-  const source = documentOf();
-  const run = (document, extra = {}, buildConfig = LIST) => spawnSync(process.execPath, [COMMAND, 'stage', '--output', output, ...buildConfigArgs(root, buildConfig)], {
+  // A document the build accepts under the repository's extension list: it carries nothing of the list.
+  const source = acceptedOf();
+  const run = (document, extra = {}) => spawnSync(process.execPath, [COMMAND, 'stage', '--output', output], {
     cwd: REPO, encoding: 'utf8', env: { ...process.env, [RELEASE_CONFIG_SECRET]: document, ...extra },
   });
-  // Which extensions the package carries is the repository's, in its build configuration; the
-  // document below carries none of it.
-  const LIST = { 'common.build.desktopExtensions': 'forge-engineering-bundle, forge-plugin-skills-manager' };
+  const secretOf = (document) => ({ ...process.env, [RELEASE_CONFIG_SECRET]: JSON.stringify(document) });
   // Without the Secret nothing is staged, and the message names the Secret.
   const absent = run('');
   assert.equal(absent.status, 1);
   assert.match(absent.stderr, /CONFIG_UNREADABLE: HELUO_RELEASE_CONFIG is not set: save the release configuration document as this Secret of the release-bundle environment/u);
   assert.equal(existsSync(output), false);
   // A flag next to --output is refused before staging, so it cannot become a file name.
-  const adjacent = spawnSync(process.execPath, [COMMAND, 'stage', '--output', '--build-config', join(root, 'custom.json')], {
-    cwd: root, encoding: 'utf8', env: { ...process.env, [RELEASE_CONFIG_SECRET]: JSON.stringify(source) },
-  });
+  const adjacent = spawnSync(process.execPath, [COMMAND, 'stage', '--output', '--json'], { cwd: root, encoding: 'utf8', env: secretOf(source) });
   assert.equal(adjacent.status, 1);
   assert.match(adjacent.stderr, /BAD_ARGUMENT: --output needs the path of a staged file/u);
-  assert.equal(existsSync(join(root, '--build-config')), false);
-  // The build configuration option also accepts `=`.
-  const inlineStaged = spawnSync(process.execPath, [COMMAND, 'stage', '--output', join(root, 'staged', 'inline.json'), `--build-config=${buildConfigArgs(root)[1]}`], {
-    cwd: REPO, encoding: 'utf8', env: { ...process.env, [RELEASE_CONFIG_SECRET]: JSON.stringify(source) },
-  });
+  assert.equal(existsSync(join(root, '--json')), false);
+  // The option also accepts `=`.
+  const inlineStaged = spawnSync(process.execPath, [COMMAND, 'stage', `--output=${join(root, 'staged', 'inline.json')}`], { cwd: REPO, encoding: 'utf8', env: secretOf(source) });
   assert.equal(inlineStaged.status, 0, inlineStaged.stderr);
-  // A document the build would refuse is not staged either: one that still carries the list, and
-  // one judged against a list that is not well formed.
-  for (const [document, values, expected] of [
-    [JSON.stringify(withLeaf(source, 'common.build.desktopExtensions', 'tools')), LIST, /CONFIG_INVALID: common\.build\.desktopExtensions cannot come from the release configuration/u],
-    [JSON.stringify(source), { 'common.build.desktopExtensions': 'tools' }, /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists tools/u],
-  ]) {
-    const refused = run(document, {}, values);
-    assert.equal(refused.status, 1, refused.stdout);
-    assert.match(refused.stderr, expected);
-    assert.equal(existsSync(output), false);
-  }
+  // A document the build would refuse is not staged either: one that still carries the list.
+  const refused = run(JSON.stringify(withLeaf(source, 'common.build.desktopExtensions', 'tools')));
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stderr, /CONFIG_INVALID: common\.build\.desktopExtensions cannot come from the release configuration/u);
+  assert.equal(existsSync(output), false);
   // A malformed one is refused without a word of its content, before any value is printed.
   const malformed = run('{"iam": {"clientSecret": "synthetic-stage-sentinel-62d4",}');
   assert.equal(malformed.status, 1);
@@ -1322,9 +1264,8 @@ test('staging reads the Secret, masks each value and writes the document for the
   // A short secret (< 8 characters) is still masked so it cannot leak in job logs.
   const shortOutput = join(root, 'staged', 'short-secret.json');
   const shortSecret = 'sec-5';
-  const shortStaged = spawnSync(process.execPath, [COMMAND, 'stage', '--output', shortOutput, ...buildConfigArgs(root)], {
-    cwd: REPO, encoding: 'utf8',
-    env: { ...process.env, [RELEASE_CONFIG_SECRET]: JSON.stringify(withLeaf(source, 'plugin.iam.secrets.clientSecret', shortSecret)) },
+  const shortStaged = spawnSync(process.execPath, [COMMAND, 'stage', '--output', shortOutput], {
+    cwd: REPO, encoding: 'utf8', env: secretOf(withLeaf(source, 'plugin.iam.secrets.clientSecret', shortSecret)),
   });
   assert.equal(shortStaged.status, 0, shortStaged.stderr);
   assert.equal(shortStaged.stdout.split('\n').includes(`::add-mask::${shortSecret}`), true);
@@ -1333,8 +1274,8 @@ test('staging reads the Secret, masks each value and writes the document for the
   assert.equal(statSync(output).mode & 0o077, 0);
   assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), source);
   assert.deepEqual(Object.keys(source), ['common', 'plugin']);
-  assert.deepEqual(Object.keys(source.common), ['build']);
-  assert.deepEqual(Object.keys(source.plugin), ['iam']);
+  assert.deepEqual(Object.keys(source.common), ['networkZones', 'build']);
+  assert.deepEqual(Object.keys(source.plugin), ['iam', 'xiaoyuan']);
   // The job summary names the keys the document gave, at their paths, and none of their values.
   const text = readFileSync(summary, 'utf8');
   assert.match(text, /^## Release configuration\n/u);
@@ -1345,24 +1286,27 @@ test('staging reads the Secret, masks each value and writes the document for the
     assert.equal(text.includes(value.trim()), false, `the summary shows a value of ${value.length} characters`);
   }
   assert.equal(text.includes('HELUO_'), false, 'the summary speaks of paths, not of the keys of the environment');
-  // The summary says what the package carries, from the build configuration, and nothing about
-  // keys left out when the document holds none.
-  assert.match(text, /\nExtensions the package carries \(deploy\/build\.json\): forge-engineering-bundle, forge-plugin-skills-manager\./u);
+  // The summary says what the package carries, from the build configuration, in the order of its
+  // list, and nothing about keys left out when the document holds none.
+  const carried = text.match(/\nExtensions the package carries \(deploy\/build\.json\): ([^\n]*)\.\n/u)?.[1] ?? '';
+  const listed = desktopExtensionsOf(buildConfigOf(REPO)).map(({ directory }) => directory);
+  assert.equal(carried.startsWith(listed[0]), true, carried);
+  for (const directory of listed) assert.equal(carried.includes(directory), true, `${directory} is not named: ${carried}`);
   assert.equal(text.includes('Not delivered'), false);
   // A staged file is never replaced under a running build.
   const again = run(JSON.stringify(source));
   assert.equal(again.status, 1);
   assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), source);
-  // A registered extension whose values are in the document and which the list leaves out is to
-  // be seen: the document is staged, and the summary names the keys not delivered, by path only.
+  // The values of a network an extension is not limited to are to be seen all the same: the
+  // document is staged, and the summary names the keys not delivered, by path only.
   const leftSummary = join(root, 'left-summary.md');
-  const noticed = spawnSync(process.execPath, [COMMAND, 'stage', '--output', join(root, 'staged', 'noticed.json'), ...buildConfigArgs(root)], {
-    cwd: REPO, encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: leftSummary, [RELEASE_CONFIG_SECRET]: JSON.stringify(documentOf(XIAOYUAN)) },
+  const devKeys = Object.keys(XIAOYUAN).filter((path) => path.startsWith('plugin.xiaoyuan.dev.'));
+  const noticed = spawnSync(process.execPath, [COMMAND, 'stage', '--output', join(root, 'staged', 'noticed.json')], {
+    cwd: REPO, encoding: 'utf8', env: { ...secretOf(acceptedOf(XIAOYUAN)), GITHUB_STEP_SUMMARY: leftSummary },
   });
   assert.equal(noticed.status, 0, noticed.stderr);
   const noticedText = readFileSync(leftSummary, 'utf8');
-  assert.match(noticedText, /\nExtensions the package carries \(deploy\/build\.json\): none, the enterprise base alone\./u);
-  assert.match(noticedText, new RegExp(`\\nNot delivered, their extension not listed or limited to other networks: ${Object.keys(XIAOYUAN).join(', ')}\\.\\n`, 'u'));
+  assert.match(noticedText, new RegExp(`\\nNot delivered, their extension not listed or limited to other networks: ${devKeys.map((path) => path.replaceAll('.', '\\.')).join(', ')}\\.\\n`, 'u'));
   for (const value of Object.values(XIAOYUAN)) assert.equal(noticedText.includes(value), false, 'the summary names the keys left out, never a value');
 });
 
@@ -1389,7 +1333,7 @@ test('the command runs from a path with a space and non-ASCII characters in it',
   assert.equal(printed.stdout, readFileSync(join(REPO, SCHEMA_PATH), 'utf8'));
   const usage = run('check-template');
   assert.equal(usage.status, 1);
-  assert.match(usage.stderr, /^usage: node scripts\/env-contract\.mjs report \[--json\] \| template \[--required\] \| schema \| validate <file> \[--build-config <file>\] \| stage --output <file> \[--build-config <file>\]/u);
+  assert.match(usage.stderr, USAGE);
 });
 
 
@@ -1406,7 +1350,7 @@ test('the contract report lists every section, key and path, and no value', () =
   assert.deepEqual(reported.desktopExtensions, DESKTOP_EXTENSION_REGISTRY);
   // Every section with what owns it, and every key the document carries listed in its section.
   assert.deepEqual(reported.sections.map(({ under, name, namespace, owner }) => [under, name, namespace, owner]), [
-    ['plugin', 'iam', 'iam', '@heluo/forge-core-iam'], ['plugin', 'gitee', 'gitee', '@heluo/forge-plugin-gitee'], ['plugin', 'xiaoyuan', 'xiaoyuan', '@heluo/forge-plugin-xiaoyuan'],
+    ['plugin', 'iam', 'iam', '@heluo/forge-core-iam'], ['plugin', 'xiaoyuan', 'xiaoyuan', '@heluo/forge-plugin-xiaoyuan'],
     ['plugin', 'skills-manager', 'skillsManager', '@heluo/forge-plugin-skills-manager'],
     ['plugin', 'telemetry', 'telemetry', '@heluo/forge-enterprise-bundle'],
     ['common', 'desktop', 'desktop', '@heluo/forge-desktop'], ['common', 'networkZones', 'network', null], ['common', 'pluginMarket', 'pluginMarket', '@heluo/forge-enterprise-bundle'], ['common', 'build', 'build', null],
@@ -1563,7 +1507,7 @@ test('the shape of the document is one JSON Schema, generated from the declarati
   assert.deepEqual(markedBy(generated, { $schema: './release-config.schema.json', ...skeleton }), []);
   assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'plugin.iam.discoveryUr', 'x')), ['/plugin/iam: discoveryUr is not a key of the document']);
   assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'plugin.iam.callbackPort', 17321)), ['/plugin/iam/callbackPort: must be a string']);
-  assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'plugin.gitee.host', 'git-9d2b.corp.example')), ['/plugin: gitee is not a key of the document']);
+  assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'plugin.inventory.host', 'inventory-9d2b.corp.example')), ['/plugin: inventory is not a key of the document']);
   assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'plugin.xiaoyuan.dev.pulsarToken', 'x')), ['/plugin/xiaoyuan/dev: pulsarToken is not a key of the document']);
   // The extension list is not a key of the document: an editor marks it wherever it is written,
   // as it marks the list's zone keys and a list written as anything but a string.

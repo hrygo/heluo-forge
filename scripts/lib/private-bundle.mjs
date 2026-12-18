@@ -7,33 +7,24 @@
  *
  *   1. prove the public input is the one the caller expects (the expected
  *      digest the caller supplies);
- *   2. read the enterprise `.env` as **data** -- no shell, no `eval`, no whole-file
- *      substitution into the artifact;
+ *   2. take the configuration the employee build judged already, as a snapshot;
  *   3. change the documented locations inside the package (the plugin config of
  *      whichever patch layer declares each row, and `package.json` version) plus
  *      add a redacted `heluo-private-release.json`;
  *   4. rebuild the archive from the original bytes and recompute the manifest.
  *
- * Confidential IAM settings carry only the method and non-secret reference.
- * The endpoint administrator supplies the secret outside the artifact.
+ * Confidential IAM settings in the plugin's row carry only the method and the
+ * non-secret reference. The client secret itself is never written here: it
+ * travels in the employee package's secrets manifest, as an encrypted file the
+ * delivery builder writes.
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isConfigured, validateConfig } from '../../packages/forge-core-iam/src/config.mjs';
-import { validateGiteeConfig } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
-import {
-  BUILD_CONFIG_PATH,
-  DESKTOP_EXTENSION_CONFIG_PATHS,
-  FILE_RELEASE_KEYS,
-  GITEE_ENTRIES,
-  GITEE_PATHS,
-  IAM_ENTRIES,
-  IAM_PATHS,
-  SECRET_RELEASE_PATHS,
-} from './release-config.mjs';
+import { IAM_ENTRIES, IAM_PATHS, SECRET_RELEASE_PATHS } from './release-config.mjs';
 import { readBundleEntries } from './bundle-archive.mjs';
 import { createBundleManifest, serializeBundleManifest, serializeSha256Sums } from './bundle-manifest.mjs';
 import { writeBundleTarball } from './bundle-write.mjs';
@@ -46,18 +37,6 @@ export const TOOL_NAME = 'heluo-forge-release-tools';
 export const TOOL_VERSION = '1.0.0';
 export const SUPPORTED_PLATFORMS = Object.freeze(['windows-x64', 'linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64']);
 export const IAM_VALIDATOR_MODULES = Object.freeze(['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']);
-export const GITEE_VALIDATOR_MODULES = Object.freeze(['runtime-config.mjs', 'entry-form.mjs']);
-/**
- * Source files the maker loads from outside `scripts/`: the validators it runs and
- * the release configuration declaration it reads. The standalone release toolchain
- * must carry all of them, and the public artifacts pair their bundled validators
- * with these copies.
- */
-export const RELEASE_SUPPORT_FILES = Object.freeze([
-  ...IAM_VALIDATOR_MODULES.map((name) => `packages/forge-core-iam/src/${name}`),
-  ...GITEE_VALIDATOR_MODULES.map((name) => `packages/forge-plugin-gitee/src/${name}`),
-  'services/forge-desktop/enterprise-config.mjs',
-]);
 
 export class PrivateBundleError extends Error {
   constructor(code, message, details = undefined) {
@@ -72,25 +51,15 @@ const fail = (code, message, details) => {
   throw new PrivateBundleError(code, message, details);
 };
 
-/** The document paths of the IAM and the Gitee keys, by the name each has in its section. */
+/** The document paths of the IAM keys, by the name each has in its section. */
 const IAM = IAM_PATHS;
-const GITEE = GITEE_PATHS;
 
-/**
- * The keys of a `KEY=VALUE` file are the paths of the release configuration
- * (`services/forge-desktop/enterprise-config.mjs`): a file is the document written flat.
- *
- * The declaration is the schema: an unknown key is an error, not something silently
- * ignored, because a typo would otherwise ship a bundle that looks configured but
- * runs with public-auth defaults.
- */
-const FILE_KEYS = new Set(FILE_RELEASE_KEYS);
-// A key of the file this maker writes nowhere belongs to another build step: it writes
-// IAM and Gitee, the client secret included.
-const MAKER_KEYS = new Set([...Object.keys(IAM_ENTRIES), ...Object.keys(GITEE_ENTRIES)]);
+// This step writes the IAM keys alone, the client secret included: a key of any
+// other section would be dropped without a word, so it is refused by name.
+const MAKER_KEYS = new Set(Object.keys(IAM_ENTRIES));
 // Mirrors userinfo.PROFILE_FIELD_KEYS in the plugin config (#877). The maker
-// ships standalone, so it carries its own copy: keep the two lists in sync when
-// a key is added, or the maker refuses a mapping the plugin would accept.
+// carries its own copy of the list: keep the two in sync when a key is added,
+// or the maker refuses a mapping the plugin would accept.
 const PROFILE_FIELD_KEYS = new Set(['workNo', 'name', 'email', 'oaAccount', 'department', 'departmentPath']);
 const validatedConfigs = new WeakSet();
 // Mirror the plugin's callbackAddress enum. `auto` tries 127.0.0.1 first and
@@ -111,69 +80,6 @@ export function isLoginConfigured(iam) {
   if (typeof iam?.clientId !== 'string' || iam.clientId.trim() === '') return false;
   const validated = validateConfig(iam);
   return !validated.issues && isConfigured(validated.value).ok;
-}
-
-/**
- * Parse one `.env` file strictly. No `export`, no escapes, no continuation lines.
- * Each key is the path of its value in the release configuration document.
- *
- * Secret-bearing keys stay refused by default. `allowSecret` is the explicit,
- * per-run opt-in of the unified employee build that carries one client secret
- * into the asset package for the desktop first run to provision into the
- * target credential store.
- */
-export function parseEnvConfig(text, { allowSecret = false } = {}) {
-  if (typeof text !== 'string') fail('CONFIG_INVALID', 'configuration must be text');
-  const entries = [];
-  const seen = new Set();
-  for (const [index, raw] of text.split('\n').entries()) {
-    const line = raw.replace(/\r$/u, '');
-    const trimmed = line.trim();
-    if (trimmed === '' || trimmed.startsWith('#')) continue;
-    if (/^export\s/u.test(trimmed)) {
-      fail('CONFIG_INVALID', `.env line ${index + 1}: "export" is not accepted; write KEY=VALUE so the file is parsed as data`);
-    }
-    const equals = trimmed.indexOf('=');
-    if (equals <= 0) fail('CONFIG_INVALID', `.env line ${index + 1}: expected KEY=VALUE`);
-    const key = trimmed.slice(0, equals).trim();
-    let value = trimmed.slice(equals + 1).trim();
-    // The part, the section, and the path of the value in it: `plugin.iam.clientId`.
-    if (!/^[a-z]+(?:-[a-z0-9]+)*(?:\.[A-Za-z0-9_-]+)+$/u.test(key)) {
-      fail('CONFIG_INVALID', `.env line ${index + 1}: a key is the path of its value in the release configuration, as plugin.iam.clientId`);
-    }
-    if (seen.has(key)) fail('CONFIG_INVALID', `.env line ${index + 1}: duplicate key "${key}"`);
-    seen.add(key);
-    if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
-      value = value.slice(1, -1);
-    }
-    if (value.includes('$(') || value.includes('${') || value.includes('`')) {
-      fail('CONFIG_INVALID', `.env line ${index + 1}: command/expansion syntax is not accepted in "${key}"`);
-    }
-    if (value.includes('\0')) fail('CONFIG_INVALID', `.env line ${index + 1}: NUL byte in "${key}"`);
-    entries.push({ key, value, line: index + 1 });
-  }
-  if (entries.length === 0) fail('CONFIG_EMPTY', 'configuration contains no KEY=VALUE entries');
-  for (const entry of entries) {
-    if (!FILE_KEYS.has(entry.key)) {
-      // Which extensions ship is the repository's to say: a rehearsal file that still carries
-      // the key — an old role short name under extensionZones included — is told where it lives now.
-      const moved = DESKTOP_EXTENSION_CONFIG_PATHS.includes(entry.key) || entry.key.startsWith('common.build.extensionZones.')
-        ? `; it is stated by ${BUILD_CONFIG_PATH} of the repository` : '';
-      fail('CONFIG_UNKNOWN_KEY', `.env line ${entry.line}: unknown key "${entry.key}" (refusing to guess where it belongs)${moved}`);
-    }
-    if (SECRET_RELEASE_PATHS.includes(entry.key) && !allowSecret) {
-      fail(
-        'BUNDLE_SECRET_EMBED_UNSUPPORTED',
-        `${entry.key} is read only by the employee package build, which opts into embedding it. Without it, provision the client's secret separately in the target credential store.`,
-      );
-    }
-  }
-  return entries;
-}
-
-/** The record of release keys that parsed entries hold: each value under its path. */
-export function recordOf(entries) {
-  return Object.fromEntries(entries.map(({ key, value }) => [key, value]));
 }
 
 function isHttpUrl(value, { allowInsecureHttp = false, allowQueryOrHash = false } = {}) {
@@ -232,11 +138,9 @@ const put = (target, path, value) => {
  * is read under its path and lands in the configuration field of the same name, so a
  * refusal names the path and never the value.
  *
- * @param {Record<string, string>|Array<{key: string, value: string}>} source the release keys
- *   that were set, each under its path, as a record or as parsed entries
+ * @param {Record<string, string>} record the release keys that were set, each under its path
  */
-export function buildConfig(source) {
-  const record = Array.isArray(source) ? recordOf(source) : source;
+export function buildConfig(record) {
   const allowInsecureHttp = record[IAM.allowInsecureHttp] === 'true';
   // The client secret never joins `iam`, so it cannot reach the patch layer: the
   // Host plugin refuses an inline secret. It is carried beside the configuration
@@ -244,7 +148,6 @@ export function buildConfig(source) {
   const secretKeys = SECRET_RELEASE_PATHS.filter((path) => record[path] !== undefined);
   let clientSecret;
   const iam = {};
-  const gitee = {};
   const problems = [];
   for (const { path, sectionPath, kind, sensitivity } of Object.values(IAM_ENTRIES)) {
     if (sensitivity === 'secret') continue;
@@ -310,40 +213,11 @@ export function buildConfig(source) {
     }
     put(iam, sectionPath, raw);
   }
-  // The Gitee plugin's own validator decides: a value it refuses at load time is
-  // refused here, under its path, with the plugin's reason. The maker bakes
-  // these values into `cordis.patch.yml`, and it used to keep a mirror of the
-  // rules that could disagree with the plugin.
-  const giteeCandidate = {};
-  for (const { path, sectionPath, kind } of Object.values(GITEE_ENTRIES)) {
-    const raw = record[path];
-    if (raw === undefined) continue;
-    giteeCandidate[sectionPath] = kind === 'list' ? raw.split(/[,\s]+/u).filter(Boolean) : raw;
-  }
-  const verifiedGitee = validateGiteeConfig(giteeCandidate);
-  if (verifiedGitee.issues) {
-    for (const { message, path } of verifiedGitee.issues) {
-      const at = GITEE[path?.[0]] ?? 'plugin.gitee configuration';
-      problems.push(`${at} is rejected by the Gitee plugin: ${message}`);
-    }
-  } else {
-    Object.assign(gitee, verifiedGitee.value);
-  }
 
-  if (secretKeys.length > 1) {
-    problems.push(`set only one of ${SECRET_RELEASE_PATHS.join(' and ')}`);
-  } else if (secretKeys.length === 1) {
+  // The declaration names one key that carries the client secret.
+  if (secretKeys.length === 1) {
     const path = secretKeys[0];
-    let value = record[path];
-    if (path === IAM['secrets.clientSecretFile']) {
-      const file = resolve(value);
-      try {
-        value = readFileSync(file, 'utf8').replace(/\r?\n$/u, '');
-      } catch {
-        problems.push(`${path} must point at a readable file`);
-        value = '';
-      }
-    }
+    const value = record[path];
     if (value === '') problems.push(`${path} must contain the client secret`);
     else if (value.includes('\0')) problems.push(`${path} must not contain a NUL byte`);
     else clientSecret = value;
@@ -412,7 +286,7 @@ export function buildConfig(source) {
   // Report only known paths, never issue messages that may contain values.
   // A key declared as required has no default: a blank or missing value is refused
   // by name instead of producing a bundle that quietly runs without it.
-  for (const { path, required } of [...Object.values(IAM_ENTRIES), ...Object.values(GITEE_ENTRIES)]) {
+  for (const { path, required } of Object.values(IAM_ENTRIES)) {
     if (required === true && record[path] === undefined) problems.push(`${path} is required`);
   }
   const runtime = validateConfig(iam);
@@ -420,8 +294,6 @@ export function buildConfig(source) {
     const fields = new Set(runtime.issues.map((item) => item.path?.[0]).filter((field) => Object.values(IAM_ENTRIES).some((entry) => entry.sectionPath === field)));
     problems.push(`IAM runtime validation rejected ${fields.size > 0 ? [...fields].sort().join(', ') : 'configuration'}`);
   }
-  // The file parser also accepts the desktop keys, which only the employee build
-  // reads. Here they would be dropped without a word, so they are refused by name.
   for (const path of Object.keys(record)) {
     if (!MAKER_KEYS.has(path)) problems.push(`${path} is not written by this build step; only the employee package build reads it`);
   }
@@ -432,11 +304,7 @@ export function buildConfig(source) {
 
   const config = freezeConfig({
     iam,
-    gitee,
-    keys: [
-      ...Object.keys(iam).map((key) => `iam.${key}`),
-      ...Object.keys(gitee).map((key) => `gitee.${key}`),
-    ].sort(),
+    keys: Object.keys(iam).map((key) => `iam.${key}`).sort(),
     // Kept out of `keys` on purpose: every redacted summary prints that list.
     ...(clientSecret === undefined ? {} : { secret: { clientSecret } }),
   });
@@ -451,15 +319,10 @@ function freezeConfig(config) {
   return Object.freeze(config);
 }
 
-function requireValidatedConfig(config) {
+/** The validated configuration of a build: a snapshot this module issued, never anything read here. */
+export function requireValidatedConfig(config) {
   if (!validatedConfigs.has(config)) fail('CONFIG_INVALID', 'configuration snapshot must come from buildConfig');
   return config;
-}
-
-/** Use the validated configuration from the caller or read it once from the file. */
-export function resolveBundleConfig({ config, configPath, allowSecret = false }) {
-  if (config !== undefined) return requireValidatedConfig(config);
-  return buildConfig(parseEnvConfig(readConfigFile(resolve(configPath)), { allowSecret }));
 }
 
 /** Only double-quoted JSON strings are emitted; JSON escapes are valid YAML scalars. */
@@ -762,13 +625,6 @@ export function assertIamValidatorMatches(entries, { toolRoot } = {}) {
   });
 }
 
-/** The same binding for the Gitee validator the maker runs directly. */
-export function assertGiteeValidatorMatches(entries, { toolRoot } = {}) {
-  assertValidatorMatches(entries, {
-    toolRoot, packageName: 'forge-plugin-gitee', modules: GITEE_VALIDATOR_MODULES, code: 'GITEE_VALIDATOR_MISMATCH', label: 'Gitee runtime validator',
-  });
-}
-
 /**
  * The IAM configuration as the plugin receives it at run time, from whichever
  * carrier brings it: the patch row, or the unified configuration file the employee
@@ -786,9 +642,10 @@ export function runtimeIamConfig(config) {
 
 /**
  * Where the IAM configuration reaches the plugin from. `patch` puts it in the plugin's
- * row, as the standalone maker does. `unified-file` is the employee build: the values
- * travel in the package's unified configuration file (CORP-DSH-ARCH-009 §7.1) and the
- * row only names that file as the carrier, which makes it required where the plugin loads.
+ * own row: the form that predates the unified file, which the runtime still accepts.
+ * `unified-file` is the employee build: the values travel in the package's unified
+ * configuration file (CORP-DSH-ARCH-009 §7.1) and the row only names that file as the
+ * carrier, which makes it required where the plugin loads.
  */
 export const IAM_CONFIG_CARRIERS = Object.freeze(['patch', 'unified-file']);
 
@@ -829,27 +686,13 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   // row in whichever patch carries it and rewrite there.
   const ownerOf = (id) => patchEntries.find((entry) => insertedIds(entry.content.toString('utf8')).has(id));
   const iamOwner = ownerOf('heluo-iam');
-  const giteeOwner = ownerOf('heluo-gitee');
-  const hasGiteeConfig = Object.keys(config.gitee ?? {}).length > 0;
-  // Gitee values were validated with this toolchain's copy of the plugin validator.
-  if (hasGiteeConfig) assertGiteeValidatorMatches(entries);
-  if (iamOwner === undefined || (hasGiteeConfig && giteeOwner === undefined)) {
-    fail(
-      'PUBLIC_TARBALL_INVALID',
-      iamOwner === undefined
-        ? 'public tarball does not declare the IAM insert row'
-        : 'public tarball does not declare the Gitee insert row required by Gitee configuration',
-    );
-  }
+  if (iamOwner === undefined) fail('PUBLIC_TARBALL_INVALID', 'public tarball does not declare the IAM insert row');
   const injectedPatches = new Map();
   const rewrittenLayers = new Map();
   for (const entry of patchEntries) {
     const original = entry.content.toString('utf8');
     let patch = original;
     if (entry === iamOwner) patch = injectPatchConfig(patch, 'heluo-iam', iamRowConfig);
-    if (giteeOwner !== undefined && entry === giteeOwner && hasGiteeConfig) {
-      patch = injectPatchConfig(patch, 'heluo-gitee', config.gitee);
-    }
     injectedPatches.set(entry.path, patch);
     // 只有真的被改写的层才进产物与 change 元数据：没改的层重写一遍只会让审计噪声变大。
     if (patch !== original) rewrittenLayers.set(entry.path, patch);
@@ -910,8 +753,8 @@ function assertArtifactClosure(bytes, { code, label }) {
 /**
  * Full maker flow. Returns the written paths and a redacted summary.
  *
- * @param {{publicPath: string, expectedSha256: string, configPath?: string,
- *   config?: ReturnType<typeof buildConfig>, version: string,
+ * @param {{publicPath: string, expectedSha256: string,
+ *   config: ReturnType<typeof buildConfig>, version: string,
  *   output: string, repoRoot?: string, requireVersionChange?: boolean,
  *   iamConfigCarrier?: 'patch' | 'unified-file'}} input
  */
@@ -944,8 +787,8 @@ export function makePrivateBundle(input) {
     const entries = readdirSync(output);
     if (entries.length > 0) fail('OUTPUT_EXISTS', `output directory is not empty: ${output}`);
   }
-  // The CLI passes the validated configuration used for Discovery and confirmation.
-  const config = resolveBundleConfig(input);
+  // The caller passes the validated configuration, used for Discovery and confirmation.
+  const config = requireValidatedConfig(input.config);
   const privateEntries = readBundleEntries(publicBytes, { withContent: true });
   const built = buildPrivateTarball({
     entries: privateEntries,
@@ -1039,7 +882,7 @@ export function safeConfigSummary(config) {
   return { keys: config.keys, values: undefined };
 }
 
-/** Used by tests and by the CLI's "public input" preflight. */
+/** Used by tests and by the delivery builder's preflight of the public input. */
 export function inspectPublicTarball(publicPath) {
   const bytes = readFileSync(publicPath);
   const entries = readBundleEntries(bytes, { withContent: true });

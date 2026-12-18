@@ -28,15 +28,13 @@ import { releaseManifestOf } from '../scripts/lib/release-manifest.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { buildConfig, parseEnvConfig, PrivateBundleError, resolveBundleConfig } from '../scripts/lib/private-bundle.mjs';
+import { buildConfig, PrivateBundleError } from '../scripts/lib/private-bundle.mjs';
 import {
   DECLARED_RELEASE_KEYS,
   DESKTOP_EXTENSION_REGISTRY,
-  GITEE_ENTRIES as GITEE_PRIVATE_CONFIG,
   IAM_ENTRIES as IAM_PRIVATE_CONFIG,
   IAM_RELEASE_KEYS,
   NETWORK_ZONE_PATHS,
-  RELEASE_CONFIG_SECRET,
   RELEASE_DOCUMENT_KEYS,
   SECRET_RELEASE_PATHS,
   buildConfigOf,
@@ -49,9 +47,9 @@ import {
   releaseDocumentOf,
   releaseSectionOf,
 } from '../scripts/lib/release-config.mjs';
-import { buildDelivery } from '../scripts/release-delivery.mjs';
+import { buildDelivery } from '../scripts/lib/delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
-import { copyExtensionSources, documentEnv, documentTextOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, selectionOf, sha256Of, SKILLS_MANAGER, SKILLS_MANAGER_LISTED, SKILLS_MANAGER_SECRETS, sourceRepo, temp, TOOL_ROOT, VALUES, setSyntheticEgmLock, stageSyntheticEgmArchive, writeSyntheticEgmArchive, XIAOYUAN, XIAOYUAN_LISTED, XIAOYUAN_TOKENS } from './support/employee-package-fixture.mjs';
+import { copyExtensionSources, recordOf, documentTextOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, selectionOf, sha256Of, SKILLS_MANAGER, SKILLS_MANAGER_LISTED, SKILLS_MANAGER_SECRETS, sourceRepo, temp, TOOL_ROOT, VALUES, setSyntheticEgmLock, stageSyntheticEgmArchive, writeSyntheticEgmArchive, XIAOYUAN, XIAOYUAN_LISTED, XIAOYUAN_TOKENS } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 import { inspectEmployeePackage, readDesktopIamPolicy, readDesktopPresentation, readTrustedOpenPolicy } from '../services/forge-desktop/src/first-run.mjs';
 import { ENTERPRISE_FIELDS } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
@@ -86,8 +84,6 @@ function withLeaves(text, leaves) {
   }
   return `${JSON.stringify(document, null, 2)}\n`;
 }
-/** The environment of a rehearsal that hands a document over: the one variable the staging step reads. */
-const envOf = (text) => ({ [RELEASE_CONFIG_SECRET]: text });
 
 /**
  * Every IAM value of the fixture, the client secret included. Each is unlike anything a
@@ -120,7 +116,7 @@ test('every extension besides the enterprise base is one role of the list: the e
   // The extension keys of a configuration go to the build apart from its values: they are the
   // repository's build configuration, which a document never carries.
   const build = (name, configuration) => buildEmployeePackage({
-    repoRoot: root, tag: 'v1.2.3', output: join(out, name), env: documentEnv({ ...VALUES, ...configuration }),
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), document: recordOf({ ...VALUES, ...configuration }),
     buildConfig: selectionOf(configuration), ...builds,
   });
   /** What a desktop job does with a built package: it copies the package, inspects the copy and builds nothing. */
@@ -227,15 +223,17 @@ test('every extension besides the enterprise base is one role of the list: the e
   // configuration of the source. The builds below give none, so each reads the file the way the
   // workflow's checkout has it, `deploy/build.json` under the root being built.
   const calls = [];
-  const fromFile = (source) => {
+  // The fourth element of a case is the file as text, for one written in a shape the `build`
+  // section alone cannot stand for.
+  const fromFile = (source, text) => {
     mkdirSync(join(root, 'deploy'), { recursive: true });
-    writeFileSync(join(root, 'deploy', 'build.json'), `${JSON.stringify({ build: source }, null, 2)}\n`);
+    writeFileSync(join(root, 'deploy', 'build.json'), text ?? `${JSON.stringify({ build: source }, null, 2)}\n`);
     return buildEmployeePackage({
-      repoRoot: root, tag: 'v1.2.3', output: join(out, 'refused'), env: documentEnv(VALUES),
+      repoRoot: root, tag: 'v1.2.3', output: join(out, 'refused'), document: recordOf(VALUES),
       buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
     });
   };
-  for (const [source, code, pattern] of [
+  for (const [source, code, pattern, text] of [
     [{ desktopExtensions: 'forge-plugin-skills-manager, tools' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository/u],
     [{ desktopExtensions: 'forge-plugin-experts,forge-plugin-experts' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-experts twice$/u],
     // A role is not a name the list takes: the file names an extension by its plugin directory.
@@ -271,8 +269,10 @@ test('every extension besides the enterprise base is one role of the list: the e
     [{ desktopExtensions: ['forge-plugin-egm'] }, 'CONFIG_INVALID', /^build\.desktopExtensions must be a string$/u],
     [{ desktopExtensions: 'forge-plugin-experts', disabledExtensions: ['forge-plugin-experts'] }, 'CONFIG_INVALID', /^build\.disabledExtensions must be a string$/u],
     ['engineering', 'CONFIG_INVALID', /^build must be a JSON object$/u],
+    // The file has one section, `build`: another one is a key nobody declared, named with its place.
+    [null, 'CONFIG_UNKNOWN_KEY', /^unknown configuration key in deploy\/build\.json: common is not the section build \(refusing to guess where it belongs\)$/u, '{"common":{"build":{"desktopExtensions":"engineering"}}}'],
   ]) {
-    assert.throws(() => fromFile(source), (error) => {
+    assert.throws(() => fromFile(source, text), (error) => {
       assert.equal(error.code, code, `${pattern.source}: got ${error.code}: ${error.message}`);
       assert.match(error.message, pattern);
       return true;
@@ -280,20 +280,13 @@ test('every extension besides the enterprise base is one role of the list: the e
   }
   assert.equal(calls.length, 0, 'refused before the first build');
   assert.equal(existsSync(join(out, 'refused')), false);
-  // The list is read from the source being built, whatever the source of the values: a file of
-  // keys lists no extension either, and a checkout without the file ships the enterprise base alone.
+  // The list is read from the source being built, whatever the source of the values: a document
+  // lists no extension either, and a checkout without the file ships the enterprise base alone.
   rmSync(join(root, 'deploy'), { recursive: true, force: true });
   const bare = buildEmployeePackage({
-    repoRoot: root, tag: 'v1.2.3', output: join(out, 'bare'), configPath: writeEnvFile(t, VALUES), license: 'Apache-2.0', ...builds,
+    repoRoot: root, tag: 'v1.2.3', output: join(out, 'bare'), document: recordOf(VALUES), ...builds,
   });
   assert.deepEqual(bare.packages.map(({ role }) => role), ['enterprise']);
-  // A file of keys lists no extension: the list is not one of its keys, and writing it there is refused by name.
-  const listed = writeEnvFile(t, { ...VALUES, 'common.build.desktopExtensions': 'skills-manager' });
-  assert.throws(() => parseEnvConfig(readFileSync(listed, 'utf8'), { allowSecret: true }), { code: 'CONFIG_UNKNOWN_KEY', message: /unknown key "common\.build\.desktopExtensions".*stated by deploy\/build\.json/u });
-  const oldZone = writeEnvFile(t, { ...VALUES, 'common.build.extensionZones.xiaoyuan': 'office' });
-  assert.throws(() => parseEnvConfig(readFileSync(oldZone, 'utf8'), { allowSecret: true }), { code: 'CONFIG_UNKNOWN_KEY', message: /unknown key "common\.build\.extensionZones\.xiaoyuan".*stated by deploy\/build\.json/u });
-  // Any other key that is not a file key keeps the plain refusal.
-  assert.throws(() => parseEnvConfig('common.build.publicLicense=Apache-2.0'), { code: 'CONFIG_UNKNOWN_KEY', message: /^\.env line 1: unknown key "common\.build\.publicLicense" \(refusing to guess where it belongs\)$/u });
 });
 
 test('the employee package carries Xiaoyuan when the list names it: connection in the unified file, tokens in the secrets manifest, the row only on', (t) => {
@@ -301,7 +294,7 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
   const out = temp(t, 'forge-private-xiaoyuan-');
   copyExtensionSources(root);
   const build = (name, env, { secrets, calls } = {}) => buildEmployeePackage({
-    repoRoot: root, tag: 'v1.2.3', output: join(out, name), env: documentEnv({ ...VALUES, ...env }), secrets,
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), document: recordOf({ ...VALUES, ...env }), secrets,
     buildConfig: selectionOf(env),
     buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
     buildCliLaunchersImpl: fakeCliLaunchers,
@@ -316,7 +309,7 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
     assert.deepEqual(leftOut.packages.map(({ role }) => role), ['enterprise'], key);
     assert.equal(enterpriseConfigOf(leftOut.output).config.xiaoyuan, undefined, key);
     assert.deepEqual(leftOut.deliveredSecrets, ['iam.clientSecret'], `${key} is not delivered`);
-    const judged = readReleaseConfiguration({ env: documentEnv({ ...VALUES, [key]: XIAOYUAN[key] }), buildConfig: {} });
+    const judged = readReleaseConfiguration({ document: recordOf({ ...VALUES, [key]: XIAOYUAN[key] }), buildConfig: {} });
     assert.deepEqual(judged.undelivered, [key]);
     assert.equal(judged.xiaoyuan, null);
   }
@@ -431,10 +424,10 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
   const unlisted = build('handed-unlisted', {}, { secrets: tokens });
   assert.deepEqual(unlisted.packages.map(({ role }) => role), ['enterprise']);
   assert.deepEqual(unlisted.deliveredSecrets, ['iam.clientSecret']);
-  assert.deepEqual(readReleaseConfiguration({ env: documentEnv(VALUES), secrets: tokens, buildConfig: {} }).secrets, []);
+  assert.deepEqual(readReleaseConfiguration({ document: recordOf(VALUES), secrets: tokens, buildConfig: {} }).secrets, []);
   // A malformed secret item is passed through for the builder to refuse by name, not split as a path.
   const malformed = [{ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', value: 'synthetic-malformed-secret' }];
-  const malformedJudged = readReleaseConfiguration({ env: documentEnv({ ...VALUES, ...LISTED, ...XIAOYUAN }), secrets: malformed, buildConfig: selectionOf({ ...LISTED, ...XIAOYUAN }) });
+  const malformedJudged = readReleaseConfiguration({ document: recordOf({ ...VALUES, ...LISTED, ...XIAOYUAN }), secrets: malformed, buildConfig: selectionOf({ ...LISTED, ...XIAOYUAN }) });
   assert.deepEqual(malformedJudged.secrets, malformed);
 });
 
@@ -443,7 +436,7 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   const out = temp(t, 'forge-private-xiaoyuan-zone-');
   copyExtensionSources(root);
   const build = (name, env, { secrets, calls } = {}) => buildEmployeePackage({
-    repoRoot: root, tag: 'v1.2.3', output: join(out, name), env: documentEnv({ ...VALUES, ...env }), secrets,
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), document: recordOf({ ...VALUES, ...env }), secrets,
     buildConfig: selectionOf(env),
     buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
     buildCliLaunchersImpl: fakeCliLaunchers,
@@ -498,11 +491,11 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
     for (const file of [ENTERPRISE_CONFIG_FILE, EMPLOYEE_MANIFEST_FILE]) {
       assert.equal(readFileSync(join(withOther.output, file), 'utf8').includes(XIAOYUAN[key]), false, `${key} is not in ${file}`);
     }
-    assert.deepEqual(readReleaseConfiguration({ env: documentEnv({ ...VALUES, ...env }), buildConfig: selectionOf(env) }).undelivered, [key]);
+    assert.deepEqual(readReleaseConfiguration({ document: recordOf({ ...VALUES, ...env }), buildConfig: selectionOf(env) }).undelivered, [key]);
   }
   {
     const devToken = { plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field: 'dev.pulsarToken', value: XIAOYUAN['plugin.xiaoyuan.dev.secrets.pulsarToken'] };
-    const scoped = readReleaseConfiguration({ env: documentEnv({ ...VALUES, ...LISTED, ...OFFICE }), secrets: [devToken], buildConfig: selectionOf({ ...LISTED, [zones]: 'office' }) });
+    const scoped = readReleaseConfiguration({ document: recordOf({ ...VALUES, ...LISTED, ...OFFICE }), secrets: [devToken], buildConfig: selectionOf({ ...LISTED, [zones]: 'office' }) });
     assert.deepEqual(scoped.secrets, [], 'the token of the network the extension is not limited to is not handed over');
     assert.deepEqual(scoped.tokens.map(({ field }) => field), ['office.pulsarToken']);
   }
@@ -587,7 +580,7 @@ test('a desktop extension listed as disabled is still built and staged, and its 
     'common.build.disabledExtensions': 'forge-plugin-devops-workbench, @heluo/forge-plugin-experts',
   };
   const built = buildEmployeePackage({
-    repoRoot: root, tag: 'v1.2.3', output: join(out, 'disabled'), env: documentEnv(VALUES),
+    repoRoot: root, tag: 'v1.2.3', output: join(out, 'disabled'), document: recordOf(VALUES),
     buildConfig: selectionOf(configuration), ...builds,
   });
   const rows = built.packages.slice(1);
@@ -609,32 +602,19 @@ test('a desktop extension listed as disabled is still built and staged, and its 
     ['forge-plugin-experts', 'forge-plugin-devops-workbench']);
 });
 
-test('Xiaoyuan keys in a KEY=VALUE file build the package a document builds', (t) => {
-  // The file used to hand every key it holds to the IAM maker, which refused a Xiaoyuan key as
-  // one it does not write: a rehearsal from a file could not build the package a document builds.
+test('a refused Xiaoyuan value is refused by its path, before the first build', (t) => {
   const { root, commit } = sourceRepo(t);
   copyExtensionSources(root);
-  const out = temp(t, 'forge-private-xiaoyuan-file-');
+  const out = temp(t, 'forge-private-xiaoyuan-refused-');
   const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers };
-  // The list is no key of the file either: it comes from the build configuration for a file as
-  // for a document.
   const values = { ...VALUES, ...XIAOYUAN };
-  const build = (name, source) => buildEmployeePackage({ repoRoot: root, tag: 'v1.2.3', output: join(out, name), buildConfig: selectionOf(XIAOYUAN_LISTED), ...builds, ...source });
-  const fromFile = build('file', { configPath: writeEnvFile(t, values), license: 'Apache-2.0' });
-  const fromDocument = build('document', { env: documentEnv(values) });
-  // The same rows, the same connection, the same tokens: the source changes nothing but where the license is stated.
-  assert.deepEqual(fromFile.packages, fromDocument.packages);
-  assert.deepEqual(enterpriseConfigOf(fromFile.output), enterpriseConfigOf(fromDocument.output));
-  assert.deepEqual(fromFile.configKeys, fromDocument.configKeys);
-  // Each delivery is encrypted for its own package, so the tokens are compared as delivered, by reference.
-  const delivered = (output) => readSecretsDelivery(output).entries.map(({ plugin, namespace, ref, file, bytes }) => [plugin, namespace, ref, file, bytes.toString('utf8')]);
-  assert.deepEqual(delivered(fromFile.output), delivered(fromDocument.output));
-  assert.deepEqual(fromFile.deliveredSecrets, fromDocument.deliveredSecrets);
-  assert.equal(inspectEmployeePackage(fromFile.output).ok, true);
-  // A refused value is refused the same way from a file, by its path.
+  const built = buildEmployeePackage({ repoRoot: root, tag: 'v1.2.3', output: join(out, 'document'), document: recordOf(values), buildConfig: selectionOf(XIAOYUAN_LISTED), ...builds });
+  assert.equal(inspectEmployeePackage(built.output).ok, true);
   const calls = [];
-  expectCode(() => build('refused', {
-    configPath: writeEnvFile(t, { ...values, 'plugin.xiaoyuan.botName': 'x'.repeat(257) }), license: 'Apache-2.0', buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
+  expectCode(() => buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, 'refused'),
+    document: recordOf({ ...values, 'plugin.xiaoyuan.botName': 'x'.repeat(257) }), buildConfig: selectionOf(XIAOYUAN_LISTED),
+    buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
   }), 'CONFIG_INVALID', /invalid Xiaoyuan configuration: botName/u);
   assert.equal(calls.length, 0, 'refused before the first build');
 });
@@ -721,31 +701,33 @@ test('the corp parameter is still validated for CLI compatibility', () => {
   }
 });
 
-test('arguments demand a tag, an output and exactly one configuration source', () => {
+test('arguments demand a tag, an output and the configuration document', () => {
   const base = ['--tag', TAG, '--output', 'out'];
-  assert.equal(parseArguments([...base, '--config', 'enterprise.env']).config, 'enterprise.env');
-  assert.equal(parseArguments([...base, '--config-from-env']).configFromEnv, true);
-  assert.equal(parseArguments([...base, '--config-json', 'release-config.json']).configJson, 'release-config.json');
-  assert.deepEqual(parseArguments([...base, '--config', 'e.env', '--previous-issuer', 'https://old', '--previous-issuer', 'https://older']).previousIssuers, [
+  const withDocument = [...base, '--config-json', 'release-config.json'];
+  assert.equal(parseArguments(withDocument).configJson, 'release-config.json');
+  assert.deepEqual(parseArguments([...withDocument, '--previous-issuer', 'https://old', '--previous-issuer', 'https://older']).previousIssuers, [
     'https://old',
     'https://older',
   ]);
   expectCode(() => parseArguments(['--output', 'out']), 'BAD_ARGUMENT', /--tag is required/);
   expectCode(() => parseArguments(['--tag', TAG]), 'BAD_ARGUMENT', /--output is required/);
-  expectCode(() => parseArguments(base), 'BAD_ARGUMENT', /exactly one of --config/);
-  expectCode(() => parseArguments([...base, '--config', 'e.env', '--config-from-env']), 'BAD_ARGUMENT', /exactly one of --config/);
-  expectCode(() => parseArguments([...base, '--config', 'e.env', '--config-json', 'c.json']), 'BAD_ARGUMENT', /exactly one of --config/);
-  expectCode(() => parseArguments([...base, '--config-from-env', '--config-json', 'c.json']), 'BAD_ARGUMENT', /exactly one of --config/);
-  expectCode(() => parseArguments([...base, '--config', 'e.env', '--config-stdin']), 'BAD_ARGUMENT', /unknown argument --config-stdin/);
-  assert.equal(parseArguments([...base, '--config', 'e.env']).privateBuild, 1);
-  assert.equal(parseArguments([...base, '--config', 'e.env', '--corp', '3']).privateBuild, 3);
-  expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp', '0']), 'CORP_INVALID');
-  expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp', 'abc']), 'CORP_INVALID');
+  expectCode(() => parseArguments(base), 'BAD_ARGUMENT', /give the release configuration document with --config-json/);
+  // The document is the one source. The entries that stood beside it are gone with it: the line
+  // file, the environment, the build configuration a rehearsal named, and the options that
+  // stated the build's own inputs beside those.
+  for (const argument of ['--config', '--config-from-env', '--build-config', '--license', '--companions-npm-registry']) {
+    expectCode(() => parseArguments([...withDocument, argument, 'x']), 'BAD_ARGUMENT', new RegExp(`unknown argument ${argument}`));
+  }
+  expectCode(() => parseArguments([...withDocument, '--config-stdin']), 'BAD_ARGUMENT', /unknown argument --config-stdin/);
+  assert.equal(parseArguments(withDocument).privateBuild, 1);
+  assert.equal(parseArguments([...withDocument, '--corp', '3']).privateBuild, 3);
+  expectCode(() => parseArguments([...withDocument, '--corp', '0']), 'CORP_INVALID');
+  expectCode(() => parseArguments([...withDocument, '--corp', 'abc']), 'CORP_INVALID');
   // 9007199254740993 rounds to 9007199254740992 as a Number: refusing it keeps two
   // build numbers from naming one version.
-  expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp', '9007199254740993']), 'CORP_INVALID');
-  expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp', '99999999999999999999']), 'CORP_INVALID');
-  expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp']), 'BAD_ARGUMENT', /--corp requires a value/);
+  expectCode(() => parseArguments([...withDocument, '--corp', '9007199254740993']), 'CORP_INVALID');
+  expectCode(() => parseArguments([...withDocument, '--corp', '99999999999999999999']), 'CORP_INVALID');
+  expectCode(() => parseArguments([...withDocument, '--corp']), 'BAD_ARGUMENT', /--corp requires a value/);
 });
 
 test('the configuration list is part of the maker schema, in both directions', () => {
@@ -754,19 +736,17 @@ test('the configuration list is part of the maker schema, in both directions', (
   const judged = new Set([...Object.keys(IAM_PRIVATE_CONFIG), ...SECRET_RELEASE_PATHS]);
   assert.deepEqual(IAM_RELEASE_KEYS.filter((key) => !judged.has(key)), []);
   assert.equal(new Set(IAM_RELEASE_KEYS).size, IAM_RELEASE_KEYS.length);
-  // The file-only secret pointer is the one key the maker reads and the document cannot carry.
-  assert.deepEqual(
-    [...judged].filter((key) => key !== 'plugin.iam.secrets.clientSecretFile' && !RELEASE_DOCUMENT_KEYS.includes(key)),
-    [],
-  );
-  // The Gitee keys are the maker's too, but no row in the employee package could carry them.
-  assert.deepEqual(Object.keys(GITEE_PRIVATE_CONFIG).filter((key) => RELEASE_DOCUMENT_KEYS.includes(key)), []);
+  // Every key the maker judges comes from the document: the build reads no file of its own.
+  assert.deepEqual([...judged].filter((key) => !RELEASE_DOCUMENT_KEYS.includes(key)), []);
+  // The client secret has one key. None points at a file that holds it.
+  assert.deepEqual(SECRET_RELEASE_PATHS, ['plugin.iam.secrets.clientSecret']);
+  // Nothing is left out of the document but the extension list, which the repository's build
+  // configuration gives: no key is held back for a packager of its own.
+  assert.deepEqual([...new Set(DECLARED_RELEASE_KEYS.filter(({ ci }) => !ci).map(({ namespace }) => namespace))], ['build']);
 });
 
-// One valid value for every IAM and Gitee key. Explicit-endpoint mode is the only form
-// in which the issuer and the three endpoint keys are all legal, so it is the form that
-// exercises the keys. The Gitee keys are a file's alone: the document has no section for
-// the standalone makers, so they are left out of every document here.
+// One valid value for every IAM key. Explicit-endpoint mode is the only form in which the
+// issuer and the endpoint keys are all legal, so it is the form that exercises the keys.
 const EVERY_KEY = Object.freeze({
   ...Object.fromEntries(Object.entries(VALUES).filter(([key]) => key !== 'plugin.iam.discoveryUrl')),
   'plugin.iam.issuer': 'https://idp-7f3a.corp.example',
@@ -784,39 +764,23 @@ const EVERY_KEY = Object.freeze({
   'plugin.iam.defaultModel': 'model-3e9b',
   'plugin.iam.modelStreamIdleTimeoutMs': '610000',
   'plugin.iam.modelStreamMaxRetries': '2',
-  'plugin.gitee.host': 'gitee-7f3a.corp.example',
-  'plugin.gitee.cliPath': 'gitee',
-  'plugin.gitee.timeoutMs': '15000',
-  'plugin.gitee.authEnv': 'GITEE_TOKEN,HELUO_GITEE_TOKEN',
-  'plugin.gitee.persistentToken': 'warn',
 });
-const DECLARED = { ...IAM_PRIVATE_CONFIG, ...GITEE_PRIVATE_CONFIG };
 
-function writeEnvFile(t, values) {
-  const root = temp(t ?? { after() {} }, 'forge-employee-env-');
-  const file = join(root, 'employee.env');
-  writeFileSync(file, `${Object.entries(values).map(([key, value]) => `${key}=${value}`).join('\n')}\n`, { mode: 0o600 });
-  return file;
-}
-
-test('every configuration key reaches its field, from the environment and from a file alike', (t) => {
-  // A declared key needs a sample in one of the two forms; adding a key means proving it lands.
-  for (const key of [...IAM_RELEASE_KEYS, ...Object.keys(GITEE_PRIVATE_CONFIG)]) {
+test('every IAM key reaches its field', () => {
+  // A declared key needs a sample; adding a key means proving it lands.
+  for (const key of IAM_RELEASE_KEYS) {
     assert.equal(typeof (EVERY_KEY[key] ?? VALUES[key]), 'string', `${key} has no sample value`);
   }
-  const IAM_ONLY = Object.fromEntries(Object.entries(EVERY_KEY).filter(([key]) => key.startsWith('plugin.iam.')));
-  const explicit = resolveEmployeeConfig({ env: documentEnv(IAM_ONLY) });
-  const discovery = resolveEmployeeConfig({ env: documentEnv(VALUES) });
-  // The same lines in a mode-600 file give the same configuration, whatever else the file carries.
-  assert.deepEqual(resolveEmployeeConfig({ configPath: writeEnvFile(t, EVERY_KEY) }), explicit);
-  // So do the same keys in a release configuration document, which also states the build's license.
+  const explicit = resolveEmployeeConfig({ record: recordOf(EVERY_KEY) });
+  const discovery = resolveEmployeeConfig({ record: recordOf(VALUES) });
+  // The same keys in a release configuration document, which also states the build's license.
   assert.deepEqual(
-    readReleaseConfiguration({ document: releaseConfigFromJsonText(JSON.stringify(documentOf({ ...IAM_ONLY, 'common.build.publicLicense': 'UNLICENSED' }))), buildConfig: {} }).config,
+    readReleaseConfiguration({ document: releaseConfigFromJsonText(JSON.stringify(documentOf({ ...EVERY_KEY, 'common.build.publicLicense': 'UNLICENSED' }))), buildConfig: {} }).config,
     explicit,
   );
 
   for (const key of IAM_RELEASE_KEYS) {
-    const entry = DECLARED[key];
+    const entry = IAM_PRIVATE_CONFIG[key];
     const sample = EVERY_KEY[key] ?? VALUES[key];
     const config = EVERY_KEY[key] === undefined ? discovery : explicit;
     if (entry.refField !== undefined) {
@@ -836,25 +800,6 @@ test('every configuration key reaches its field, from the environment and from a
   assert.equal(explicit.iam.allowInsecureHttp, true);
   assert.equal(explicit.iam.managedModels.baseURL, VALUES['plugin.iam.managedModels.baseURL']);
   assert.equal(Object.hasOwn(explicit.iam, 'clientSecret'), false);
-
-  // The Gitee keys reach their fields through the standalone maker, which reads a file.
-  const standalone = resolveBundleConfig({ configPath: writeEnvFile(t, EVERY_KEY), allowSecret: true });
-  for (const key of Object.keys(GITEE_PRIVATE_CONFIG)) {
-    const value = GITEE_PRIVATE_CONFIG[key].sectionPath.split('.').reduce((holder, part) => holder?.[part], standalone.gitee);
-    assert.notEqual(value, undefined, `${key} did not reach ${GITEE_PRIVATE_CONFIG[key].sectionPath}`);
-  }
-  assert.deepEqual(standalone.gitee, {
-    host: 'gitee-7f3a.corp.example', cliPath: 'gitee', timeoutMs: 15000, authEnv: ['GITEE_TOKEN', 'HELUO_GITEE_TOKEN'], persistentToken: 'warn',
-  });
-});
-
-test('the employee package build does not read the Gitee keys from either source', (t) => {
-  // The engineering suite ships configuration-neutral and the base has no Gitee row: a
-  // Gitee value has nowhere to land here, and from a file it used to fail late, after packing.
-  const withGitee = { ...VALUES, 'plugin.gitee.host': 'not a host at all', 'plugin.gitee.timeoutMs': '1' };
-  const fromFile = resolveEmployeeConfig({ configPath: writeEnvFile(t, withGitee) });
-  assert.deepEqual(fromFile.gitee, {});
-  assert.deepEqual(fromFile, resolveEmployeeConfig({ env: documentEnv(withGitee) }));
 });
 
 test('a bad value is refused by name, before anything is built', () => {
@@ -888,97 +833,76 @@ test('a bad value is refused by name, before anything is built', () => {
     // A value of the document is one line: a line break in it is refused before anyone reads the secret.
     ['plugin.iam.secrets.clientSecret', 'line-one-9e2f\nline-two-7b4c', /plugin\.iam\.secrets\.clientSecret must be a single line/],
   ];
-  // Gitee values are refused by the plugin's own validator, under the key's name, on the
-  // maker path that reads them.
-  for (const [key, value] of [
-    ['plugin.gitee.host', 'https://gitee-7f3a.corp.example'], ['plugin.gitee.cliPath', 'gitee.cmd'], ['plugin.gitee.timeoutMs', '999'],
-    ['plugin.gitee.authEnv', '1TOKEN'], ['plugin.gitee.persistentToken', 'ignore'],
-  ]) {
-    expectCode(() => buildConfig(parseEnvConfig(`${key}=${value}`)), 'CONFIG_INVALID', new RegExp(`${key} is rejected by the Gitee plugin`));
-  }
   for (const [key, value, pattern] of refused) {
-    const values = { ...VALUES, [key]: value };
-    const env = documentEnv(values);
-    const failure = refusalOf(() => resolveEmployeeConfig({ env }));
+    const failure = refusalOf(() => resolveEmployeeConfig({ record: recordOf({ ...VALUES, [key]: value }) }));
     assert.equal(failure.code, 'CONFIG_INVALID', failure.message);
     assert.match(failure.message, pattern);
     // Refused by name: neither the value nor its first line is repeated, in the message or in the details.
     const said = `${failure.message} ${JSON.stringify(failure.details ?? null)}`;
     for (const part of [value, value.split('\n')[0]]) assert.equal(said.includes(part), false, `${key}: the refusal repeats its value`);
-    // The same key and value as a line of a `KEY=VALUE` file: the same refusal, by the same path.
-    // A line break cannot be inside a line: there the file's own parser refuses the line, by no value either.
-    const file = writeEnvFile(undefined, values);
-    const inFile = value.includes('\n') ? /^\.env line \d+: expected KEY=VALUE$/u : pattern;
-    expectCode(() => resolveEmployeeConfig({ configPath: file }), 'CONFIG_INVALID', inFile);
   }
   // plugin.iam.gatewayConsoleUrl accepts SPA hash routes and query parameters from HELUO_RELEASE_CONFIG.
   const spaConsole = 'https://gw-3e9b.corp.example/console?tab=keys#/tokens';
-  const withSpaConsole = resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.gatewayConsoleUrl': spaConsole }) });
+  const withSpaConsole = resolveEmployeeConfig({ record: recordOf({ ...VALUES, 'plugin.iam.gatewayConsoleUrl': spaConsole }) });
   assert.equal(withSpaConsole.iam.gatewayConsoleUrl, spaConsole);
   // Userinfo in gatewayConsoleUrl is still refused.
   expectCode(
-    () => resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.gatewayConsoleUrl': ['https://', 'user:pass', '@gw-3e9b.corp.example/console'].join('') }) }),
+    () => resolveEmployeeConfig({ record: recordOf({ ...VALUES, 'plugin.iam.gatewayConsoleUrl': ['https://', 'user:pass', '@gw-3e9b.corp.example/console'].join('') }) }),
     'CONFIG_INVALID',
     /plugin\.iam\.gatewayConsoleUrl must be an https URL/,
   );
   // plugin.iam.gatewayCredentialGuideUrl accepts SPA hash routes and query parameters and refuses userinfo.
   const spaGuide = 'https://docs-3e9b.corp.example/guide?section=key#/create';
-  const withSpaGuide = resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.gatewayCredentialGuideUrl': spaGuide }) });
+  const withSpaGuide = resolveEmployeeConfig({ record: recordOf({ ...VALUES, 'plugin.iam.gatewayCredentialGuideUrl': spaGuide }) });
   assert.equal(withSpaGuide.iam.gatewayCredentialGuideUrl, spaGuide);
   expectCode(
-    () => resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.gatewayCredentialGuideUrl': ['https://', 'user:pass', '@docs-3e9b.corp.example/guide'].join('') }) }),
+    () => resolveEmployeeConfig({ record: recordOf({ ...VALUES, 'plugin.iam.gatewayCredentialGuideUrl': ['https://', 'user:pass', '@docs-3e9b.corp.example/guide'].join('') }) }),
     'CONFIG_INVALID',
     /plugin\.iam\.gatewayCredentialGuideUrl must be an https URL/,
   );
   // A client secret only belongs to confidential authentication.
-  expectCode(() => resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.authMode': 'public' }) }), 'CONFIG_INVALID',
+  expectCode(() => resolveEmployeeConfig({ record: recordOf({ ...VALUES, 'plugin.iam.authMode': 'public' }) }), 'CONFIG_INVALID',
     /plugin\.iam\.secrets\.clientSecret is only valid with plugin\.iam\.authMode=confidential/u);
   // Without the insecure opt-in an HTTP gateway is refused.
   expectCode(
-    () => resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.allowInsecureHttp': 'false', 'plugin.iam.managedModels.baseURL': 'http://gw-3e9b.corp.example/v1' }) }),
+    () => resolveEmployeeConfig({ record: recordOf({ ...VALUES, 'plugin.iam.allowInsecureHttp': 'false', 'plugin.iam.managedModels.baseURL': 'http://gw-3e9b.corp.example/v1' }) }),
     'CONFIG_INVALID',
     /plugin\.iam\.managedModels\.baseURL must be an https URL/,
   );
-  // Nothing handed over: the variable that holds the document is not set, or holds nothing.
-  expectCode(() => resolveEmployeeConfig({ env: { PATH: '/usr/bin' } }), 'CONFIG_UNREADABLE', /HELUO_RELEASE_CONFIG is not set/u);
-  expectCode(() => resolveEmployeeConfig({ env: { HELUO_RELEASE_CONFIG: '   ' } }), 'CONFIG_UNREADABLE');
-  // A file with no entry at all is refused as it always was.
-  expectCode(() => resolveEmployeeConfig({ configPath: writeEnvFile(undefined, {}) }), 'CONFIG_EMPTY');
+  // Nothing handed over: there is no key to judge, and the first required one is named.
+  expectCode(() => resolveEmployeeConfig({}), 'CONFIG_INVALID', /plugin\.iam\.authMode is required/u);
   // A blank value means the key is not set: it is neither an error nor a configuration.
-  const blank = resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.gatewayResource': '   ', 'plugin.iam.defaultModel': '' }) });
+  const blank = resolveEmployeeConfig({ record: recordOf({ ...VALUES, 'plugin.iam.gatewayResource': '   ', 'plugin.iam.defaultModel': '' }) });
   assert.equal(blank.iam.gatewayResource, undefined);
   assert.equal(blank.iam.defaultModel, undefined);
 });
 
-test('the authentication mode is stated, never defaulted', (t) => {
+test('the authentication mode is stated, never defaulted', () => {
   // A missing mode used to build a public-auth employee package without a word.
   const {
     'plugin.iam.authMode': _mode, 'plugin.iam.clientAuthMethod': _method, 'plugin.iam.clientSecretRef': _ref, 'plugin.iam.secrets.clientSecret': _secret,
     ...withoutMode
   } = VALUES;
-  for (const source of [{ env: documentEnv(withoutMode) }, { configPath: writeEnvFile(t, withoutMode) }]) {
-    expectCode(() => resolveEmployeeConfig(source), 'CONFIG_INVALID', /plugin\.iam\.authMode is required: public or confidential/);
-  }
+  expectCode(() => resolveEmployeeConfig({ record: recordOf(withoutMode) }), 'CONFIG_INVALID', /plugin\.iam\.authMode is required: public or confidential/);
   // Stating public keeps the patch as it was: no authMode line, which is the plugin's own default.
-  const stated = resolveEmployeeConfig({ env: documentEnv({ ...withoutMode, 'plugin.iam.authMode': 'public' }) });
+  const stated = resolveEmployeeConfig({ record: recordOf({ ...withoutMode, 'plugin.iam.authMode': 'public' }) });
   assert.equal(Object.hasOwn(stated.iam, 'authMode'), false);
   // An unset secret arrives empty from the workflow: that is a missing key, not a value.
-  expectCode(() => resolveEmployeeConfig({ env: documentEnv({ ...VALUES, 'plugin.iam.authMode': '' }) }), 'CONFIG_INVALID', /plugin\.iam\.authMode is required/);
+  expectCode(() => resolveEmployeeConfig({ record: recordOf({ ...VALUES, 'plugin.iam.authMode': '' }) }), 'CONFIG_INVALID', /plugin\.iam\.authMode is required/);
   // Requiredness is the declaration's, not a special case for one key.
   const { 'plugin.iam.clientId': _clientId, ...withoutClientId } = VALUES;
   assert.equal(IAM_PRIVATE_CONFIG['plugin.iam.clientId'].required, true);
-  expectCode(() => resolveEmployeeConfig({ env: documentEnv(withoutClientId) }), 'CONFIG_INVALID', /plugin\.iam\.clientId is required/);
+  expectCode(() => resolveEmployeeConfig({ record: recordOf(withoutClientId) }), 'CONFIG_INVALID', /plugin\.iam\.clientId is required/);
 });
 
 test('an issuer alone cannot complete a login; the explicit endpoints make it one', () => {
   const { 'plugin.iam.discoveryUrl': _discovery, ...withoutDiscovery } = VALUES;
-  expectCode(() => resolveEmployeeConfig({ env: documentEnv(withoutDiscovery) }), 'CONFIG_INVALID', /plugin\.iam\.issuer is required when plugin\.iam\.discoveryUrl is not set/);
+  expectCode(() => resolveEmployeeConfig({ record: recordOf(withoutDiscovery) }), 'CONFIG_INVALID', /plugin\.iam\.issuer is required when plugin\.iam\.discoveryUrl is not set/);
   // Issuer without the endpoints is incomplete.
-  expectCode(() => resolveEmployeeConfig({ env: documentEnv({ ...withoutDiscovery, 'plugin.iam.issuer': 'https://idp-7f3a.corp.example' }) }), 'CONFIG_INVALID', /IAM login is incomplete/);
-  // The keys the explicit-endpoint mode requires are ordinary mapped keys now: the
-  // environment used to carry only the issuer, so CI could build Discovery mode alone.
+  expectCode(() => resolveEmployeeConfig({ record: recordOf({ ...withoutDiscovery, 'plugin.iam.issuer': 'https://idp-7f3a.corp.example' }) }), 'CONFIG_INVALID', /IAM login is incomplete/);
+  // The keys the explicit-endpoint mode requires are ordinary keys of the document.
   const explicit = resolveEmployeeConfig({
-    env: documentEnv({
+    record: recordOf({
       ...withoutDiscovery,
       'plugin.iam.issuer': 'https://idp-7f3a.corp.example',
       'plugin.iam.authorizationEndpoint': 'https://idp-7f3a.corp.example/authorize',
@@ -990,26 +914,21 @@ test('an issuer alone cannot complete a login; the explicit endpoints make it on
   assert.equal(explicit.iam.tokenEndpoint, 'https://idp-7f3a.corp.example/token');
 });
 
-test('a key no declaration knows is refused from a document, from the environment and from a file alike, by what it was written as', (t) => {
-  // A misspelt path, and one from a group the declaration does not have.
-  for (const key of ['plugin.iam.discoveryUr', 'plugin.gitee.hostname', 'common.desktop.updateUrls', 'plugin.nothing']) {
+test('a key no declaration knows is refused from the document, by what it was written as', (t) => {
+  // A leaf of a section the document has is named by its path: a misspelt one, and the key that
+  // used to point at a file holding the client secret, which is retired.
+  for (const key of ['plugin.iam.discoveryUr', 'plugin.iam.secrets.clientSecretFile', 'common.desktop.updateUrls']) {
     assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), false);
-    // Written into the document as it is: refused by the parser, as unknown.
-    const env = envOf(withLeaves(documentTextOf(VALUES), { [key]: 'x' }));
-    const unknown = refusalOf(() => resolveEmployeeConfig({ env }));
+    const unknown = refusalOf(() => readReleaseConfiguration({ configJson: writeDocument(t, VALUES, { text: withLeaves(documentTextOf(VALUES), { [key]: 'x' }) }) }));
     assert.equal(unknown.code, 'CONFIG_UNKNOWN_KEY', unknown.message);
-    assert.match(unknown.message, new RegExp(`unknown configuration key in the release configuration: ${key.replaceAll('.', '\\.')}`));
-    // A line of a file: the same.
-    const file = writeEnvFile(t, { ...VALUES, [key]: 'x' });
-    assert.throws(() => resolveEmployeeConfig({ configPath: file }), (error) => error.code === 'CONFIG_UNKNOWN_KEY' && error.message.includes(key));
+    assert.match(unknown.message, new RegExp(`^unknown configuration key in the release configuration: ${key.replaceAll('.', '\\.')}`));
   }
-  // The spelling of the environment variables of the per-key Secrets is not a path: a line of a
-  // file in it says so, instead of being taken for a key.
-  const old = writeEnvFile(t, { ...VALUES, HELUO_IAM_CLIENT_ID: 'x' });
-  expectCode(() => resolveEmployeeConfig({ configPath: old }), 'CONFIG_INVALID', /a key is the path of its value/u);
-  // A variable of the environment other than the document's is not read at all: the FORGE_ prefix
-  // belongs to the terminal.
-  assert.equal(resolveEmployeeConfig({ env: { ...documentEnv(VALUES), HELUO_FORGE_STORE_DIRECTORY: '/unused' } }).iam.clientId, VALUES['plugin.iam.clientId']);
+  // A section the document does not have is named as such: the Gitee keys are retired with it.
+  for (const section of ['plugin.gitee', 'plugin.nothing']) {
+    const unknown = refusalOf(() => readReleaseConfiguration({ configJson: writeDocument(t, VALUES, { text: withLeaves(documentTextOf(VALUES), { [`${section}.host`]: 'x' }) }) }));
+    assert.equal(unknown.code, 'CONFIG_UNKNOWN_KEY', unknown.message);
+    assert.match(unknown.message, new RegExp(`^unknown configuration key in the release configuration: ${section.replaceAll('.', '\\.')} is not a section of plugin`));
+  }
 });
 
 test('skills-manager allows omitting all Nacos keys when listed, enforces completeness when started, and delivers config + secrets via unified carriers', (t) => {
@@ -1025,7 +944,7 @@ test('skills-manager allows omitting all Nacos keys when listed, enforces comple
     const documentValues = Object.fromEntries(Object.entries(extra).filter(([key]) => !Object.hasOwn(buildConfig, key)));
     return buildEmployeePackage({
       repoRoot: root, tag: TAG, output: join(out, name),
-      env: documentEnv({ ...VALUES, ...documentValues }),
+      document: recordOf({ ...VALUES, ...documentValues }),
       buildConfig,
       buildPublicReleaseImpl: fakePublicBuilder({ commit }),
       buildCliLaunchersImpl: fakeCliLaunchers,
@@ -1140,7 +1059,7 @@ test('the package is complete, self-verifying and carries the configuration wher
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv(VALUES), buildConfig: listing('forge-engineering-bundle'),
+    document: recordOf(VALUES), buildConfig: listing('forge-engineering-bundle'),
     buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   });
@@ -1302,7 +1221,7 @@ test('the package is complete, self-verifying and carries the configuration wher
   assert.notEqual(statSync(join(output, ENTERPRISE_CONFIG_FILE)).mode & 0o044, 0, 'a root-owned deb payload must stay readable by the account that runs the shell');
   assert.deepEqual(Object.keys(unified.config), ['iam']);
   assert.deepEqual(unified.install, {}, 'no network zone entries were given');
-  const { allowInsecureHttp, ...runtimeIam } = resolveEmployeeConfig({ env: documentEnv(VALUES) }).iam;
+  const { allowInsecureHttp, ...runtimeIam } = resolveEmployeeConfig({ record: recordOf(VALUES) }).iam;
   if (runtimeIam.authMode === 'confidential' && allowInsecureHttp === true) runtimeIam.allowInsecureClientAuthHttp = true;
   assert.deepEqual(unified.config.iam, runtimeIam);
   assert.equal(unified.config.iam.allowInsecureClientAuthHttp, true);
@@ -1397,7 +1316,7 @@ test('a secret of another extension travels under its own name, beside the IAM c
   const out = temp(t, 'forge-employee-secrets-');
   const output = join(out, 'package');
   const result = buildEmployeePackage({
-    repoRoot: root, tag: TAG, output, env: documentEnv({ ...VALUES, ...XIAOYUAN_LISTED }), secrets: PULSAR_SECRETS, buildConfig: selectionOf(XIAOYUAN_LISTED),
+    repoRoot: root, tag: TAG, output, document: recordOf({ ...VALUES, ...XIAOYUAN_LISTED }), secrets: PULSAR_SECRETS, buildConfig: selectionOf(XIAOYUAN_LISTED),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   });
 
@@ -1464,7 +1383,7 @@ test('a package without the IAM client secret can still carry the other secrets'
   const out = temp(t, 'forge-employee-public-secrets-');
   const output = join(out, 'package');
   const result = buildEmployeePackage({
-    repoRoot: root, tag: TAG, output, env: documentEnv({ ...withoutSecret, 'plugin.iam.authMode': 'public', ...XIAOYUAN_LISTED }), secrets: PULSAR_SECRETS, buildConfig: selectionOf(XIAOYUAN_LISTED),
+    repoRoot: root, tag: TAG, output, document: recordOf({ ...withoutSecret, 'plugin.iam.authMode': 'public', ...XIAOYUAN_LISTED }), secrets: PULSAR_SECRETS, buildConfig: selectionOf(XIAOYUAN_LISTED),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   });
   // The IAM flag keeps its meaning; the general one is what a gate has to read.
@@ -1489,7 +1408,7 @@ test('the build checks itself: a secret in the clear anywhere in the package sto
   // Xiaoyuan is listed and gives all nine keys: the two tokens travel like any key's value.
   const env = { ...VALUES, ...XIAOYUAN, 'plugin.xiaoyuan.dev.secrets.pulsarToken': PULSAR_TOKEN, 'plugin.xiaoyuan.office.secrets.pulsarToken': OA_PULSAR_TOKEN };
   const build = (secrets, buildPublicReleaseImpl) => buildEmployeePackage({
-    repoRoot: root, tag: TAG, output, env: documentEnv(env), secrets, buildConfig: listing('forge-plugin-xiaoyuan'), buildPublicReleaseImpl, buildCliLaunchersImpl: fakeCliLaunchers,
+    repoRoot: root, tag: TAG, output, document: recordOf(env), secrets, buildConfig: listing('forge-plugin-xiaoyuan'), buildPublicReleaseImpl, buildCliLaunchersImpl: fakeCliLaunchers,
   });
   const published = () => readdirSync(out);
 
@@ -1557,7 +1476,7 @@ test('a secret the build cannot deliver is refused by name, before anything is b
   for (const [configuration, secrets, pattern] of refused) {
     expectCode(
       () => buildEmployeePackage({
-        repoRoot: root, tag: TAG, output, env: documentEnv({ ...VALUES, ...configuration }), secrets, buildConfig: selectionOf(configuration),
+        repoRoot: root, tag: TAG, output, document: recordOf({ ...VALUES, ...configuration }), secrets, buildConfig: selectionOf(configuration),
         buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
       }),
       'CONFIG_INVALID', pattern,
@@ -1566,7 +1485,7 @@ test('a secret the build cannot deliver is refused by name, before anything is b
   // The limit counts bytes, not characters.
   expectCode(
     () => buildEmployeePackage({
-      repoRoot: root, tag: TAG, output, env: documentEnv({ ...VALUES, ...LISTED }), secrets: [{ ...PULSAR_SECRET, value: 'é'.repeat(8 * 1024 + 1) }],
+      repoRoot: root, tag: TAG, output, document: recordOf({ ...VALUES, ...LISTED }), secrets: [{ ...PULSAR_SECRET, value: 'é'.repeat(8 * 1024 + 1) }],
       buildConfig: selectionOf(LISTED), buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
     }),
     'CONFIG_INVALID', /xiaoyuan\.dev\.pulsarToken is too large/,
@@ -1583,7 +1502,7 @@ test('without the engineering extension the package holds the enterprise plugin 
     repoRoot: root,
     tag: TAG,
     output: join(out, 'package'),
-    env: documentEnv(VALUES),
+    document: recordOf(VALUES),
     buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   });
@@ -1608,7 +1527,7 @@ test('no configuration value reaches the manifest, release provenance or the rec
     repoRoot: root,
     tag: TAG,
     output: join(out, 'package'),
-    env: documentEnv(VALUES),
+    document: recordOf(VALUES),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   });
@@ -1639,7 +1558,7 @@ test('a configuration the plugins would refuse is refused before anything is bui
         repoRoot: root,
         tag: TAG,
         output,
-        env: documentEnv({ ...VALUES, 'plugin.iam.issuer': 'https://issuer-7f3a.corp.example' }),
+        document: recordOf({ ...VALUES, 'plugin.iam.issuer': 'https://issuer-7f3a.corp.example' }),
         buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
       }),
     'CONFIG_INVALID',
@@ -1647,28 +1566,15 @@ test('a configuration the plugins would refuse is refused before anything is bui
   );
   assert.equal(calls.length, 0);
   assert.deepEqual(readdirSync(out), []);
-  expectCode(() => buildEmployeePackage({ tag: '1.2.3', output, env: documentEnv(VALUES), repoRoot: root }), 'TAG_INVALID');
-  // A document without the required keys, and an environment without the document: both refused before the first build.
-  expectCode(() => buildEmployeePackage({ tag: TAG, output, repoRoot: root, env: documentEnv({}) }), 'CONFIG_INVALID', /plugin\.iam\.authMode is required/u);
-  expectCode(() => buildEmployeePackage({ tag: TAG, output, repoRoot: root, env: {} }), 'CONFIG_UNREADABLE');
+  expectCode(() => buildEmployeePackage({ tag: '1.2.3', output, document: recordOf(VALUES), repoRoot: root }), 'TAG_INVALID');
+  // A document without the required keys, and no document at all: both refused before the first build.
+  expectCode(() => buildEmployeePackage({ tag: TAG, output, repoRoot: root, document: recordOf({}) }), 'CONFIG_INVALID', /plugin\.iam\.authMode is required/u);
+  expectCode(() => buildEmployeePackage({ tag: TAG, output, repoRoot: root }), 'BAD_ARGUMENT', /the configuration is a document/u);
   expectCode(
     () => buildEmployeePackage({ tag: TAG, output, repoRoot: root, config: { iam: { clientId: 'unvalidated-5b2e' } } }),
     'CONFIG_INVALID',
   );
   assert.equal(calls.length, 0);
-});
-
-test('a configuration file is read only when it is private to the packager', (t) => {
-  const dir = temp(t, 'forge-employee-config-');
-  const configPath = join(dir, 'enterprise.env');
-  const text = Object.entries(VALUES)
-    .map(([key, value]) => `${key}=${value}`)
-    .join('\n');
-  writeFileSync(configPath, `${text}\n`, { mode: 0o600 });
-  chmodSync(configPath, 0o600);
-  assert.equal(resolveEmployeeConfig({ configPath }).iam.clientId, VALUES['plugin.iam.clientId']);
-  chmodSync(configPath, 0o644);
-  expectCode(() => resolveEmployeeConfig({ configPath }), 'CONFIG_PERMISSIONS', /chmod 600/);
 });
 
 test('an occupied destination is never replaced', (t) => {
@@ -1677,7 +1583,7 @@ test('an occupied destination is never replaced', (t) => {
   const output = join(out, 'package');
   const build = (target = output) =>
     buildEmployeePackage({
-      repoRoot: root, tag: TAG, output: target, env: documentEnv(VALUES),
+      repoRoot: root, tag: TAG, output: target, document: recordOf(VALUES),
       buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
     });
   mkdirSync(output);
@@ -1700,7 +1606,7 @@ test('a build whose record does not match the request is refused before the pack
   const out = temp(t, 'forge-employee-out-');
   const output = join(out, 'package');
   const buildWith = (buildPublicReleaseImpl) =>
-    buildEmployeePackage({ repoRoot: root, tag: TAG, output, env: documentEnv(VALUES), buildPublicReleaseImpl });
+    buildEmployeePackage({ repoRoot: root, tag: TAG, output, document: recordOf(VALUES), buildPublicReleaseImpl });
 
   // No source commit: the package could not say what it was built from.
   const withoutCommit = (input) => {
@@ -1718,7 +1624,7 @@ test('a missing entry in the private tarball prevents CLI compilation and public
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-out-');
   assert.throws(() => buildEmployeePackage({
-    repoRoot: root, tag: TAG, output: join(out, 'package'), env: documentEnv(VALUES),
+    repoRoot: root, tag: TAG, output: join(out, 'package'), document: recordOf(VALUES),
     buildPublicReleaseImpl: fakePublicBuilder({ commit, cli: false }),
     buildCliLaunchersImpl: () => assert.fail('entry digest must be known before compiling'),
   }), { code: 'CLI_ENTRY_MISSING', message: /no bundled IAM CLI entry/ });
@@ -1729,7 +1635,7 @@ test('the employee package build rejects a launcher compiled for the wrong archi
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-out-');
   assert.throws(() => buildEmployeePackage({
-    repoRoot: root, tag: TAG, output: join(out, 'package'), env: documentEnv(VALUES),
+    repoRoot: root, tag: TAG, output: join(out, 'package'), document: recordOf(VALUES),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }),
     buildCliLaunchersImpl: (input) => {
       const binaries = fakeCliLaunchers(input);
@@ -1775,7 +1681,7 @@ test('平台名写进员工包的统一配置文件，并且不改动 IAM 插件
   const out = temp(t, 'forge-employee-out-');
   const result = buildEmployeePackage({
     repoRoot: root, tag: TAG, output: join(out, 'package'),
-    env: documentEnv({ ...VALUES, 'common.desktop.iamDisplayName': '集团统一认证' }),
+    document: recordOf({ ...VALUES, 'common.desktop.iamDisplayName': '集团统一认证' }),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   });
   // The shell reads the desktop section of the one file; it is in the package's sums.
@@ -1798,7 +1704,7 @@ test('壳内登录会话的保留与受信打开登记写进员工包的统一�
   const out = temp(t, 'forge-employee-out-');
   const result = buildEmployeePackage({
     repoRoot: root, tag: TAG, output: join(out, 'package'),
-    env: documentEnv({
+    document: recordOf({
       ...VALUES,
       'common.desktop.iam.sessionReuse': 'true',
       'common.desktop.iam.trustedOpenOrigins': '@heluo/forge-docs=https://docs.corp.example, @heluo/forge-docs=http://docs-intranet.corp.example:8080',
@@ -1826,7 +1732,7 @@ test('壳内登录会话的保留与受信打开登记写进员工包的统一�
   assert.equal(result.configKeys.includes('desktopIam'), true);
   // A list beside a switch that is not on is refused before anything is built.
   const refusal = refusalOf(() => readReleaseConfiguration({
-    env: documentEnv({ ...VALUES, 'common.desktop.iam.trustedOpenOrigins': '@heluo/forge-docs=https://docs.corp.example' }),
+    document: recordOf({ ...VALUES, 'common.desktop.iam.trustedOpenOrigins': '@heluo/forge-docs=https://docs.corp.example' }),
   }));
   assert.equal(refusal.code, 'CONFIG_INVALID');
   assert.match(refusal.message, /need common\.desktop\.iam\.sessionReuse=true/u);
@@ -1861,7 +1767,7 @@ test('网络区域规则：两个入口同时给出才生效，只接受 origin�
   const out = temp(t, 'forge-employee-out-');
   const result = buildEmployeePackage({
     repoRoot: root, tag: TAG, output: join(out, 'package'),
-    env: documentEnv({ ...VALUES, 'common.networkZones.dev': dev, 'common.networkZones.office': office }),
+    document: recordOf({ ...VALUES, 'common.networkZones.dev': dev, 'common.networkZones.office': office }),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   });
   // The two origins go into the install section of the unified configuration file as they are.
@@ -1875,7 +1781,7 @@ test('网络区域规则：两个入口同时给出才生效，只接受 origin�
   assert.deepEqual(readNetworkZoneRules(result.output), { entries: { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' } });
 });
 
-test('桌面更新与登录页名称也能从配置文件出包，两个入口写出同一份统一配置文件', async (t) => {
+test('桌面更新与登录页名称随文档出包，文档记录与文档文件写出同一份统一配置文件', async (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-out-');
   const desktop = {
@@ -1883,109 +1789,91 @@ test('桌面更新与登录页名称也能从配置文件出包，两个入口�
     'common.desktop.channel': 'canary',
     'common.desktop.iamDisplayName': '集团统一认证',
   };
-  // 更新公钥在三个来源里都写成一行：出包时还原为标准 PEM，写出同一份文件，壳拿到的都是能验签的 PEM。
+  // 更新公钥在文档里写成一行：出包时还原为标准 PEM，写出同一份文件，壳拿到的是能验签的 PEM。
   const signing = generateKeyPairSync('ed25519');
   const pem = signing.publicKey.export({ type: 'spki', format: 'pem' });
   const onLine = pem.replace(/[\r\n]+/gu, '');
   const builds = {
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   };
-  const fromFile = buildEmployeePackage({
-    repoRoot: root, tag: TAG, output: join(out, 'file'),
-    configPath: writeEnvFile(t, { ...VALUES, ...desktop, 'common.desktop.publicKey': onLine }), ...builds,
-  });
-  const fromEnvironment = buildEmployeePackage({
-    repoRoot: root, tag: TAG, output: join(out, 'env'), env: documentEnv({ ...VALUES, ...desktop, 'common.desktop.publicKey': onLine }), ...builds,
+  const fromRecord = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'record'),
+    document: recordOf({ ...VALUES, ...desktop, 'common.desktop.publicKey': onLine }), ...builds,
   });
   const fromDocument = buildEmployeePackage({
     repoRoot: root, tag: TAG, output: join(out, 'document'),
     configJson: writeDocument(t, documentOf({ ...VALUES, ...desktop, 'common.build.publicLicense': 'UNLICENSED', 'common.desktop.publicKey': onLine })), ...builds,
   });
-  for (const result of [fromEnvironment, fromDocument]) {
-    assert.equal(
-      readFileSync(join(fromFile.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
-      readFileSync(join(result.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
-    );
-  }
+  assert.equal(
+    readFileSync(join(fromRecord.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
+    readFileSync(join(fromDocument.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
+  );
   // The shell's two sections sit under the desktop namespace, in the run-time shape each reader validates.
-  assert.deepEqual(enterpriseConfigOf(fromFile.output).config.desktop, {
+  assert.deepEqual(enterpriseConfigOf(fromRecord.output).config.desktop, {
     update: { feedUrl: 'https://update-5e2b.corp.example/feed', channel: 'canary', publicKey: pem },
     presentation: { iamDisplayName: '集团统一认证' },
   });
   // 壳读取时去掉首尾空白，其余与文件里的一样。
-  const update = await readUpdateConfig(fromFile.output);
+  const update = await readUpdateConfig(fromRecord.output);
   assert.deepEqual(update, {
     schema: 'heluo-desktop-update/1', feedUrl: 'https://update-5e2b.corp.example/feed', channel: 'canary', publicKey: pem.trim(),
   });
   const payload = Buffer.from('latest.yml');
   assert.equal(verify(null, payload, update.publicKey, sign(null, payload, signing.privateKey)), true);
-  assert.deepEqual(readDesktopPresentation(fromFile.output), { iamDisplayName: '集团统一认证' });
+  assert.deepEqual(readDesktopPresentation(fromRecord.output), { iamDisplayName: '集团统一认证' });
   // The desktop keys are shell configuration: none of them reaches the plugin's key list.
-  for (const result of [fromFile, fromEnvironment, fromDocument]) {
+  for (const result of [fromRecord, fromDocument]) {
     assert.deepEqual(result.configKeys.filter((key) => key.startsWith('desktop')), ['desktopUpdate']);
     assert.equal(result.configKeys.some((key) => key.startsWith('iam.iamDisplayName')), false);
   }
 });
 
-test('the file source is refused like the environment when a desktop value is bad, before any build runs', (t) => {
+test('a bad desktop value is refused by its path before any build runs; outside the employee build the key has no landing place', (t) => {
   const { root, commit } = sourceRepo(t);
   const calls = [];
-  const configPath = writeEnvFile(t, { ...VALUES, 'common.desktop.feedUrl': 'http://update.corp.example/feed/' });
-  // The sidecar validators raise a coded error of their own, as they do for the environment source.
+  // The sidecar validators raise a coded error of their own, before the first build runs.
   assert.throws(
     () => buildEmployeePackage({
-      repoRoot: root, tag: TAG, output: join(temp(t, 'forge-employee-out-'), 'package'), configPath,
+      repoRoot: root, tag: TAG, output: join(temp(t, 'forge-employee-out-'), 'package'),
+      document: recordOf({ ...VALUES, 'common.desktop.feedUrl': 'http://update.corp.example/feed/' }),
       buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
     }),
     (error) => error.code === 'CONFIG_INVALID' && /common\.desktop\.feedUrl must use https/u.test(error.message),
   );
   assert.equal(calls.length, 0, 'a bad desktop value must not cost a build');
-  // Outside the employee build the same key has no landing place and is refused by name.
-  const entries = parseEnvConfig(readFileSync(configPath, 'utf8'), { allowSecret: true });
-  expectCode(() => buildConfig(entries), 'CONFIG_INVALID', /common\.desktop\.feedUrl is not written by this build step/);
+  // Inside the employee build the desktop keys go to the unified configuration file. Handed to
+  // the maker directly they would be dropped without a word, so it refuses them by name.
+  const iam = Object.fromEntries(Object.entries(recordOf(VALUES)).filter(([key]) => key.startsWith('plugin.iam.')));
+  expectCode(() => buildConfig({ ...iam, 'common.desktop.feedUrl': 'https://update.corp.example/feed/' }), 'CONFIG_INVALID', /common\.desktop\.feedUrl is not written by this build step/u);
+  expectCode(() => buildConfig({ ...iam, 'common.networkZones.office': 'https://devopsbg.corp.example' }), 'CONFIG_INVALID', /common\.networkZones\.office is not written by this build step/u);
 });
 
-test('网络区域入口也能从配置文件出包，两个入口写出同一份判定规则，坏取值在构建前被拒绝', (t) => {
+test('网络区域入口是安装器的输入，不进插件的键表；只给一个入口时在构建前被拒绝', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-out-');
   const zones = { 'common.networkZones.dev': 'http://devops-4c8e.corp.example/', 'common.networkZones.office': 'http://devopsbg-4c8e.corp.example' };
   const builds = {
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   };
-  const fromFile = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, 'file'), configPath: writeEnvFile(t, { ...VALUES, ...zones }), ...builds });
-  const fromEnvironment = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, 'env'), env: documentEnv({ ...VALUES, ...zones }), ...builds });
-  assert.equal(
-    readFileSync(join(fromFile.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
-    readFileSync(join(fromEnvironment.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
-  );
-  assert.deepEqual(enterpriseConfigOf(fromFile.output).install, {
-    networkZones: { dev: 'http://devops-4c8e.corp.example', office: 'http://devopsbg-4c8e.corp.example' },
-  });
+  const built = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, 'document'), document: recordOf({ ...VALUES, ...zones }), ...builds });
   // The entries are installer input: none of them reaches the plugin's key list.
-  for (const result of [fromFile, fromEnvironment]) {
-    assert.deepEqual(result.configKeys.filter((key) => key.startsWith('network')), ['networkZones']);
-    assert.deepEqual(readNetworkZoneRules(result.output), { entries: { dev: 'http://devops-4c8e.corp.example', office: 'http://devopsbg-4c8e.corp.example' } });
-  }
+  assert.deepEqual(built.configKeys.filter((key) => key.startsWith('network')), ['networkZones']);
+  assert.deepEqual(readNetworkZoneRules(built.output), { entries: { dev: 'http://devops-4c8e.corp.example', office: 'http://devopsbg-4c8e.corp.example' } });
   // One entry alone can never decide a zone: refused by name, before any build runs.
   const calls = [];
-  const half = writeEnvFile(t, { ...VALUES, 'common.networkZones.dev': zones['common.networkZones.dev'] });
   assert.throws(
     () => buildEmployeePackage({
-      repoRoot: root, tag: TAG, output: join(temp(t, 'forge-employee-out-'), 'package'), configPath: half,
+      repoRoot: root, tag: TAG, output: join(temp(t, 'forge-employee-out-'), 'package'),
+      document: recordOf({ ...VALUES, 'common.networkZones.dev': zones['common.networkZones.dev'] }),
       buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
     }),
     (error) => error.code === 'CONFIG_INVALID' && /common\.networkZones\.dev needs common\.networkZones\.office/u.test(error.message),
   );
   assert.equal(calls.length, 0, 'a half-given rule must not cost a build');
-  // Outside the employee build the same keys have no landing place and are refused by name.
-  const entries = parseEnvConfig(readFileSync(writeEnvFile(t, { ...VALUES, ...zones }), 'utf8'), { allowSecret: true });
-  expectCode(() => buildConfig(entries), 'CONFIG_INVALID', /common\.networkZones\.office is not written by this build step/);
 });
 
-test('retired plugin.nacos keys are rejected by the document parser and file parser', (t) => {
+test('retired plugin.nacos keys are rejected by the document parser', () => {
   assert.throws(() => releaseConfigFromJsonText(JSON.stringify({ plugin: { nacos: { serverUrl: 'http://nacos.corp.example' } } })), { code: 'CONFIG_UNKNOWN_KEY' });
-  const file = writeEnvFile(t, { ...VALUES, 'plugin.nacos.serverUrl': 'http://nacos.corp.example' });
-  expectCode(() => resolveEmployeeConfig({ configPath: file }), 'CONFIG_UNKNOWN_KEY');
 });
 
 test('内网 http 更新源要有桌面更新自己的显式开关，并把这一决定写进包内更新配置', () => {
@@ -2122,7 +2010,7 @@ test('--companions-from 把伴随清单与 tgz 一起打进交付目录，并纳
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv(VALUES), buildConfig: listing('forge-engineering-bundle'),
+    document: recordOf(VALUES), buildConfig: listing('forge-engineering-bundle'),
     companionsFrom: from,
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
@@ -2174,7 +2062,7 @@ test('声明了 required 伴随包却没有来源时制包失败，且不留下�
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv(VALUES), buildConfig: listing('forge-engineering-bundle'),
+    document: recordOf(VALUES), buildConfig: listing('forge-engineering-bundle'),
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   }), 'COMPANION_SOURCE_MISSING', /dsh-plugin-teamflow@0\.3\.5/u);
@@ -2190,7 +2078,7 @@ test('可选伴随包没有来源时制包继续，产物不含伴随包', (t) =
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv(VALUES), buildConfig: listing('forge-engineering-bundle'),
+    document: recordOf(VALUES), buildConfig: listing('forge-engineering-bundle'),
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   });
@@ -2212,7 +2100,7 @@ test('伴随 tgz 的包名或版本与声明不符时拒绝打包', (t) => {
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv(VALUES), buildConfig: listing('forge-engineering-bundle'),
+    document: recordOf(VALUES), buildConfig: listing('forge-engineering-bundle'),
     companionsFrom: from,
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
@@ -2220,7 +2108,7 @@ test('伴随 tgz 的包名或版本与声明不符时拒绝打包', (t) => {
   assert.equal(existsSync(output), false);
 });
 
-test('--companions-npm-registry 只经注入的 pack 命令取包，命令形如 npm pack name@version --registry --pack-destination', (t) => {
+test('伴随包仓库地址由文档的 common.build.companionNpmRegistry 给出，只经注入的 pack 命令取包，命令形如 npm pack name@version --registry --pack-destination', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-companions-registry-');
   const output = join(out, 'heluo-forge-employee-1.2.3-assets');
@@ -2229,9 +2117,7 @@ test('--companions-npm-registry 只经注入的 pack 命令取包，命令形如
     repoRoot: root,
     tag: TAG,
     output,
-    configPath: writeEnvFile(t, VALUES), buildConfig: listing('forge-engineering-bundle'),
-    license: 'Apache-2.0',
-    companionsNpmRegistry: 'https://npm.corp.example/repository/npm',
+    document: recordOf({ ...VALUES, 'common.build.companionNpmRegistry': 'https://npm.corp.example/repository/npm' }), buildConfig: listing('forge-engineering-bundle'),
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
     packCompanionImpl: (declaration, { registry, destination }) => {
@@ -2251,25 +2137,31 @@ test('--companions-npm-registry 只经注入的 pack 命令取包，命令形如
   assert.equal(existsSync(join(output, 'engineering-plugin', COMPANION_DIRECTORY, companionTarballName({ name: TEAMFLOW, version: TEAMFLOW_VERSION }))), true);
 });
 
-test('伴随包来源参数互斥，也没有自己的开关：研发套件是否随包由配置的扩展列表决定', () => {
-  const base = ['--tag', TAG, '--output', 'out', '--config', 'enterprise.env'];
+test('伴随包来源互斥，也没有自己的开关：研发套件是否随包由构建配置的扩展列表决定', (t) => {
+  const base = ['--tag', TAG, '--output', 'out', '--config-json', 'release-config.json'];
   // The suite had a flag of its own; with one list deciding, the flag is an unknown argument.
   expectCode(() => parseArguments([...base, '--with-engineering']), 'BAD_ARGUMENT', /unknown argument --with-engineering/u);
   expectCode(() => parseArguments([...base, '--with-desktop-extensions']), 'BAD_ARGUMENT', /unknown argument --with-desktop-extensions/u);
-  // The two sources exclude each other; whether the suite ships is judged with the configuration.
-  expectCode(() => parseArguments([...base, '--companions-from', 'dir', '--companions-npm-registry', 'https://npm.corp.example']), 'BAD_ARGUMENT', /at most one of/u);
-  expectCode(() => parseArguments([...base, '--companions-npm-registry', 'ftp://npm.corp.example']), 'BAD_ARGUMENT', /http\(s\) URL/u);
   assert.equal(parseArguments([...base, '--companions-from', 'dir']).companionsFrom, 'dir');
-  assert.equal(parseArguments([...base, '--companions-npm-registry', 'https://npm.corp.example']).companionsNpmRegistry, 'https://npm.corp.example');
+  // 仓库地址写在文档里。两处都给时不取其一，在构建前拒绝。
+  const { root, commit } = sourceRepo(t);
+  const calls = [];
+  expectCode(() => buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(temp(t, 'forge-employee-out-'), 'package'),
+    document: recordOf({ ...VALUES, 'common.build.companionNpmRegistry': 'https://npm.corp.example/repository/npm' }),
+    buildConfig: listing('forge-engineering-bundle'), companionsFrom: 'dir',
+    buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
+  }), 'BAD_ARGUMENT', /at most one of --companions-from and the companion registry/u);
+  assert.equal(calls.length, 0);
 });
 
-test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALUE 文件与环境出包，写出同一个包', (t) => {
+test('发布配置文档是唯一入口：同一份配置经文档文件与已解析的文档记录出包，写出同一个包', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-');
   copyExtensionSources(root);
   // Every section the document carries, at once: IAM, the desktop shell and the network zones. The
-  // extension list is the repository's, in its build configuration, and is the same for the three
-  // sources; a document and a file of keys carry none of it.
+  // extension list is the repository's, in its build configuration, the same whatever hands the
+  // document over; the document carries none of it.
   const configuration = {
     ...VALUES,
     'common.desktop.feedUrl': 'https://update-5e2b.corp.example/feed/',
@@ -2280,12 +2172,11 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
   };
   const calls = [];
   const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers };
-  // Both document entries (`--config-json` and `--config-from-env`) carry the license under their
-  // own key; the `KEY=VALUE` file alone takes it as an option.
+  // The document carries the license under its own key, wherever it is handed over from: the file
+  // the staging step wrote, or the same document already parsed.
   const sources = {
     document: { configJson: writeDocument(t, documentOf({ ...configuration, 'common.build.publicLicense': 'Apache-2.0' })) },
-    file: { configPath: writeEnvFile(t, configuration), license: 'Apache-2.0' },
-    environment: { env: documentEnv(configuration) },
+    record: { document: recordOf(configuration) },
   };
   const buildConfig = listing('forge-plugin-experts', 'forge-plugin-skills-manager');
   Object.assign(buildConfig, selectionOf({ [desktopExtensionZonesPath('forge-plugin-experts')]: 'office' }));
@@ -2294,8 +2185,8 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
     built[name] = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, name), buildConfig, ...builds, ...source });
     assert.equal(inspectEmployeePackage(built[name].output).ok, true, name);
   }
-  assert.deepEqual(calls.map((call) => call.license), ['Apache-2.0', 'Apache-2.0', 'Apache-2.0']);
-  // One file carries every non-secret value: from the document it is the same file, byte for byte.
+  assert.deepEqual(calls.map((call) => call.license), ['Apache-2.0', 'Apache-2.0']);
+  // One file carries every non-secret value: from the record it is the same file, byte for byte.
   // The zone rules are in it, under `install`; the extension plan is in the manifest's rows, as
   // the desktop jobs read them.
   const fileOf = (result) => readFileSync(join(result.output, ENTERPRISE_CONFIG_FILE), 'utf8');
@@ -2304,25 +2195,22 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
   });
   const planOf = (result) => result.packages.map(({ role, networkZones }) => ({ role, networkZones }));
   assert.deepEqual(planOf(built.document), [{ role: 'enterprise', networkZones: undefined }, { role: 'experts', networkZones: ['office'] }, { role: 'skills-manager', networkZones: undefined }]);
-  assert.equal(fileOf(built.document), fileOf(built.file));
-  assert.equal(fileOf(built.document), fileOf(built.environment));
+  assert.equal(fileOf(built.document), fileOf(built.record));
   // The secret travels sealed, so its file is never twice the same bytes: what it holds is.
   const secrets = (result) => readSecretsDelivery(result.output).entries
     .map(({ plugin, namespace, ref, file, bytes }) => [plugin, namespace, ref, file, bytes.toString('utf8')]);
   assert.deepEqual(secrets(built.document), [[
     '@heluo/forge-core-iam', 'iam', VALUES['plugin.iam.clientSecretRef'], 'iam-client-secret.txt', VALUES['plugin.iam.secrets.clientSecret'],
   ]]);
-  for (const name of ['file', 'environment']) {
-    assert.deepEqual(secrets(built.document), secrets(built[name]), name);
-    assert.deepEqual(built.document.configKeys, built[name].configKeys, name);
-    assert.deepEqual(planOf(built.document), planOf(built[name]), name);
-  }
+  assert.deepEqual(secrets(built.document), secrets(built.record));
+  assert.deepEqual(built.document.configKeys, built.record.configKeys);
+  assert.deepEqual(planOf(built.document), planOf(built.record));
 });
 
 test('统一构建自身的输入也只来自文档：许可与伴随包源由文档的键给出，研发套件由仓库构建配置的列表给出；再以选项给出即拒绝', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-inputs-');
-  // The values as every source carries them; the document is written from them, by section.
+  // The values as the document carries them.
   const base = Object.fromEntries(Object.entries(VALUES).filter(([key]) => RELEASE_DOCUMENT_KEYS.includes(key)));
   const stated = { ...base, 'common.build.publicLicense': 'Apache-2.0' };
   // The suite is a role of the extension list, like every other plugin besides the enterprise base:
@@ -2388,62 +2276,30 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
   }
   assert.deepEqual(readdirSync(out).sort(), ['engineering', 'engineering.zip', 'plain', 'plain.zip', 'registry-unlisted', 'registry-unlisted.zip'], 'a refused build leaves nothing behind');
 
-  // The document is the whole configuration: whether passed by `--config-json` or by
-  // `--config-from-env`, the same decisions given as options beside it would be a second opinion.
+  // The document is the whole configuration: whether the file or the parsed record is handed
+  // over, the same decisions given as options beside it would be a second opinion.
   const document = writeDocument(t, documentOf(stated));
-  const envStated = envOf(JSON.stringify(documentOf(stated)));
   const beside = (source, extra) => () => buildEmployeePackage({
     repoRoot: root, tag: TAG, output: join(out, 'beside'), ...source,
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers, ...extra,
   });
-  for (const source of [{ configJson: document }, { env: envStated }]) {
+  for (const source of [{ configJson: document }, { document: recordOf(stated) }]) {
     for (const extra of [{ license: 'MIT' }, { companionsNpmRegistry: 'https://npm.corp.example' }]) {
-      expectCode(beside(source, extra), 'BAD_ARGUMENT', /do not pass them as options beside --config-json or --config-from-env/u);
+      expectCode(beside(source, extra), 'BAD_ARGUMENT', /do not pass them as options beside --config-json/u);
     }
   }
   assert.equal(existsSync(join(out, 'beside')), false);
 
-  // `--config-from-env` reads the same document and applies the same `common.build.*` inputs and
-  // refusals as `--config-json`: missing license, invalid companion registry with the suite
-  // listed, and passing the license and companion registry through to the builders.
-  for (const [values, code, pattern] of [
-    [base, 'CONFIG_INVALID', /^common\.build\.publicLicense is not set/u],
-    [{ ...listed, 'common.build.companionNpmRegistry': 'ftp://npm-7f3a.corp.example' }, 'CONFIG_INVALID', /^common\.build\.companionNpmRegistry must be an http\(s\) URL$/u],
-  ]) {
-    const calls = [];
-    assert.throws(() => buildEmployeePackage({
-      repoRoot: root, tag: TAG, output: join(out, 'refused-env'), env: envOf(JSON.stringify(documentOf(values))), buildConfig: listing('forge-engineering-bundle'),
-      buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
-    }), (error) => error.code === code && pattern.test(error.message), pattern.source);
-    assert.deepEqual(calls, []);
-  }
-  const envCalls = [];
-  const envPacked = [];
-  const envEngineering = buildEmployeePackage({
-    repoRoot: root, tag: TAG, output: join(out, 'env-engineering'),
-    env: envOf(JSON.stringify(documentOf(listed))), buildConfig: listing('forge-engineering-bundle'),
-    buildPublicReleaseImpl: builderWithCompanions({ commit, calls: envCalls, companions: [suite] }),
-    buildCliLaunchersImpl: fakeCliLaunchers,
-    packCompanionImpl: (declaration, { registry, destination }) => {
-      envPacked.push({ declaration, registry });
-      writeFileSync(join(destination, companionTarballName(declaration)), companionBytes(declaration));
-    },
-  });
-  assert.deepEqual(envCalls.map((call) => [call.license, call.entry ?? ENTRY]), [['Apache-2.0', ENTRY], ['Apache-2.0', ENGINEERING]]);
-  assert.deepEqual(envPacked.map(({ declaration: { name, version, required }, registry }) => ({ name, version, required, registry })), [
-    { ...suite, registry: 'https://npm.corp.example/repository/npm' },
-  ]);
-  assert.deepEqual(envEngineering.companions, engineering.result.companions);
   // A directory of companion tarballs is a handover path, not a value: it stays, and it needs
   // the suite in the build configuration's list.
   const from = temp(t, 'forge-companions-from-');
   writeFileSync(join(from, companionTarballName(suite)), companionBytes());
   assert.deepEqual(build('handed-over', stated, { companionsFrom: from }, listing('forge-engineering-bundle')).result.companions.map(({ name }) => name), [TEAMFLOW]);
   expectCode(() => build('handed-without-suite', stated, { companionsFrom: from }), 'BAD_ARGUMENT',
-    /--companions-from and --companions-npm-registry require the engineering suite \(deploy\/build\.json: build\.desktopExtensions must list forge-engineering-bundle\)/u);
+    /--companions-from and the companion registry require the engineering suite \(deploy\/build\.json: build\.desktopExtensions must list forge-engineering-bundle\)/u);
 });
 
-test('文档与 KEY=VALUE 文件一样只在对打包者私有时才读取；坏取值按它在文档里的路径拒绝，不回显取值，也不触发构建', (t) => {
+test('文档只在对打包者私有时才读取；坏取值按它在文档里的路径拒绝，不回显取值，也不触发构建', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-private-');
   const file = writeDocument(t, documentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED' }));
@@ -2451,7 +2307,7 @@ test('文档与 KEY=VALUE 文件一样只在对打包者私有时才读取；坏
   expectCode(() => judgeReleaseConfiguration({ configJson: file, buildConfig: BASE_ONLY }), 'CONFIG_PERMISSIONS', /chmod 600/u);
   chmodSync(file, 0o600);
   judgeReleaseConfiguration({ configJson: file, buildConfig: BASE_ONLY });
-  // A directory, or nothing at all, where the file should be is refused the same way as for --config.
+  // A directory, or nothing at all, where the file should be is refused.
   const directory = temp(t, 'forge-employee-document-directory-');
   expectCode(() => judgeReleaseConfiguration({ configJson: directory, buildConfig: BASE_ONLY }), 'CONFIG_INVALID', /must be a regular file/u);
   expectCode(() => judgeReleaseConfiguration({ configJson: join(out, 'absent.json'), buildConfig: BASE_ONLY }), 'CONFIG_UNREADABLE', /cannot read configuration file/u);
@@ -2488,15 +2344,15 @@ test('暂存文件构建读完即删：带 --remove-config-json 时读完就删�
   // 读不到就不删：没有东西被读过，文件本来也不在那里。
   const absent = join(temp(t, 'forge-employee-document-absent-'), 'absent.json');
   expectCode(() => judgeReleaseConfiguration({ configJson: absent, removeConfigJson: true, buildConfig: BASE_ONLY }), 'CONFIG_UNREADABLE', /cannot read configuration file/u);
-  // 不带标志：本地演练自带的文档是打包者自己的文件，原样保留。
+  // 不带标志：文件不是工作流暂存的那一份，原样保留。
   file = writeDocument(t, documentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED' }));
   judgeReleaseConfiguration({ configJson: file, buildConfig: BASE_ONLY });
   assert.equal(existsSync(file), true);
-  // 标志只跟 --config-json 一起给：别的来源没有暂存文件可删。
+  // 标志只跟 --config-json 一起给：没有文档文件，就没有可删的东西。
   const parsed = parseArguments(['--tag', TAG, '--output', 'out', '--config-json', 'release-config.json', '--remove-config-json']);
   assert.equal(parsed.removeConfigJson, true);
   assert.equal(parseArguments(['--tag', TAG, '--output', 'out', '--config-json', 'release-config.json']).removeConfigJson, false);
-  expectCode(() => parseArguments(['--tag', TAG, '--output', 'out', '--config-from-env', '--remove-config-json']), 'BAD_ARGUMENT', /--remove-config-json goes with --config-json/u);
+  expectCode(() => parseArguments(['--tag', TAG, '--output', 'out', '--remove-config-json']), 'BAD_ARGUMENT', /give the release configuration document with --config-json/u);
   // 整个构建跑完：文件不在了，包照常产出。
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-removed-');
@@ -2530,7 +2386,7 @@ test('随包交付 EGM：解析上游并记录 commit/version/SHA-256，同 comm
     repoRoot: root,
     tag: TAG,
     output: join(out, name),
-    env: documentEnv(VALUES), buildConfig: listing('forge-plugin-egm'),
+    document: recordOf(VALUES), buildConfig: listing('forge-plugin-egm'),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }),
     buildCliLaunchersImpl: fakeCliLaunchers,
     ...egmOptions,
@@ -2590,7 +2446,7 @@ test('pluginMarket dev and office indexes are optional per-network lists with th
   const out = temp(t, 'forge-plugin-market-');
   const build = (name, configuration) => buildEmployeePackage({
     repoRoot: root, tag: 'v1.2.3', output: join(out, name),
-    env: documentEnv({ ...VALUES, ...configuration }),
+    document: recordOf({ ...VALUES, ...configuration }),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   });
   const zones = { 'common.networkZones.dev': 'http://devops.corp.example', 'common.networkZones.office': 'http://devopsbg.corp.example' };

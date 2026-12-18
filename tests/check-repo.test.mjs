@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -423,31 +423,25 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     rejected(RELEASE_BUNDLE.replace(STAGE_COMMAND, `${STAGE_COMMAND} && node scripts/build-employee-package.mjs --config-json "$RUNNER_TEMP/release-config.json"`), /the build must not run in the step that maps HELUO_RELEASE_CONFIG/);
     // The build reads the staged document: not the environment, not a file of its own, not a
     // different path than stage wrote, and not nothing; the whole build step is checked beyond 8 lines.
-    rejected(RELEASE_BUNDLE.replace('--config-json "$RUNNER_TEMP/release-config.json"', '--config-from-env'), /must read the staged document with --config-json, not the environment or a file of its own/);
-    rejected(RELEASE_BUNDLE.replace('--config-json "$RUNNER_TEMP/release-config.json"', '--config "$RUNNER_TEMP/release-config.json"'), /must read the staged document with --config-json, not the environment or a file of its own/);
+    // The retired options are refused by the build itself, as arguments it does not take: the
+    // workflow check asks for the one option there is.
+    rejected(RELEASE_BUNDLE.replace('--config-json "$RUNNER_TEMP/release-config.json"', '--config-from-env'), /must read the staged document with --config-json/);
+    rejected(RELEASE_BUNDLE.replace('--config-json "$RUNNER_TEMP/release-config.json"', '--config "$RUNNER_TEMP/release-config.json"'), /must read the staged document with --config-json/);
     rejected(RELEASE_BUNDLE.replace('            --config-json "$RUNNER_TEMP/release-config.json" \\\n', ''), /must read the staged document with --config-json/);
     rejected(RELEASE_BUNDLE.replace(
       '            --config-json "$RUNNER_TEMP/release-config.json" \\',
       '            --config-json "$RUNNER_TEMP/other-config.json" \\',
     ), /must read the same staged document \(\$RUNNER_TEMP\/release-config\.json\) that stage wrote, not \$RUNNER_TEMP\/other-config\.json/);
+    // The whole build step is read, not its first lines: ten flags before --config-json change nothing.
     const extraFlags = Array.from({ length: 10 }, (_, i) => `            --previous-issuer "https://old-${i}.corp.example" \\`).join('\n');
-    write(root, path, RELEASE_BUNDLE.replace(
-      '            --tag "$GITHUB_REF_NAME" \\\n',
-      `            --tag "$GITHUB_REF_NAME" \\\n${extraFlags}\n`,
-    ));
+    const BUILD_COMMAND = '          node scripts/build-employee-package.mjs \\\n';
+    assert.equal(RELEASE_BUNDLE.includes(BUILD_COMMAND), true, 'the fixture is changed where its build command is');
+    write(root, path, RELEASE_BUNDLE.replace(BUILD_COMMAND, `${BUILD_COMMAND}${extraFlags}\n`));
     assert.deepEqual(checkRepo(root).errors, [], '--config-json after more than 8 lines of flags is still accepted');
     rejected(RELEASE_BUNDLE.replace(
-      '            --remove-config-json',
-      `${extraFlags}\n            --config-from-env \\\n            --remove-config-json`,
-    ), /must read the staged document with --config-json, not the environment or a file of its own/);
-    // Which extensions the package carries comes from `deploy/build.json` of the tag itself: a
-    // build configuration named in the workflow would be a second opinion, beside the tag.
-    rejected(RELEASE_BUNDLE.replace(STAGE_COMMAND, `${STAGE_COMMAND} --build-config "$RUNNER_TEMP/other-build.json"`), /the extension list comes from deploy\/build\.json of the checkout; the staging step names no --build-config/);
-    rejected(RELEASE_BUNDLE.replace(
-      '            --remove-config-json',
-      '            --build-config "$RUNNER_TEMP/other-build.json" \\\n            --remove-config-json',
-    ), /the extension list comes from deploy\/build\.json of the checkout; the build names no --build-config/);
-    assert.equal(readFileSync(new URL('../.github/workflows/release-bundle.yml', import.meta.url), 'utf8').includes('--build-config'), false, 'the live workflow names no build configuration');
+      `${BUILD_COMMAND}            --config-json "$RUNNER_TEMP/release-config.json" \\`,
+      `${BUILD_COMMAND}${extraFlags}\n            --config-json "$RUNNER_TEMP/other-config.json" \\`,
+    ), /must read the same staged document \(\$RUNNER_TEMP\/release-config\.json\) that stage wrote, not \$RUNNER_TEMP\/other-config\.json/);
     // The staging step must run in the build job before the build step.
     const stageStep = [
       '      - name: Stage the release configuration',

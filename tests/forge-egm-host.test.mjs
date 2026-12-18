@@ -13,7 +13,7 @@ import { sha256 } from '../scripts/lib/release-support.mjs';
 import { inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
 import {
   copyExtensionSources,
-  documentEnv,
+  recordOf,
   fakeCliLaunchers,
   selectionOf,
   setSyntheticEgmLock,
@@ -128,7 +128,7 @@ function buildEmployeeAssetsWith(t, { withEgm = true, egmCommit = 'a'.repeat(40)
     repoRoot: root,
     tag: 'v1.2.3',
     output: join(out, 'assets'),
-    env: documentEnv(OFFLINE_IAM_VALUES),
+    document: recordOf(OFFLINE_IAM_VALUES),
     // Whether EGM ships is the repository's build configuration; a document carries none of it.
     buildConfig: selectionOf(withEgm ? { 'common.build.desktopExtensions': 'forge-plugin-egm' } : {}),
     buildPublicReleaseImpl: realPublicEnterpriseBuilder(commit),

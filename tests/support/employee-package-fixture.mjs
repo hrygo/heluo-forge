@@ -12,10 +12,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { writeBundleTarball } from '../../scripts/lib/bundle-write.mjs';
-import { GITEE_VALIDATOR_MODULES } from '../../scripts/lib/private-bundle.mjs';
 import {
-  DESKTOP_EXTENSION_CONFIG_PATHS, DESKTOP_EXTENSION_REGISTRY, DESKTOP_EXTENSIONS_PATH, DISABLED_EXTENSIONS_PATH,
-  RELEASE_CONFIG_SECRET, desktopExtensionZonesPath, releaseDocumentText,
+  DESKTOP_EXTENSION_CONFIG_PATHS, releaseConfigFromJsonText, releaseDocumentText,
 } from '../../scripts/lib/release-config.mjs';
 import {
   EGM_UPSTREAM_LOCK_PATH,
@@ -45,13 +43,10 @@ export const VALUES = Object.freeze({
   'plugin.iam.secrets.clientSecret': 'synthetic-client-secret-9e2f-7b4c',
 });
 
-/**
- * The release configuration document of these values, as text. A document gives the license
- * itself; a `KEY=VALUE` file does not carry it, and a rehearsal passes it as an option.
- */
+/** The release configuration document of these values, as text: it gives the license itself. */
 export const documentTextOf = (values) => releaseDocumentText({ 'common.build.publicLicense': 'Apache-2.0', ...values });
-/** The environment of a rehearsal that hands the document over: the one variable the staging step reads. */
-export const documentEnv = (values) => ({ [RELEASE_CONFIG_SECRET]: documentTextOf(values) });
+/** The same document, parsed: the record of paths and strings the build judges, as `env-contract.mjs` hands it over. */
+export const recordOf = (values) => releaseConfigFromJsonText(documentTextOf(values));
 
 // Free-form values: the ones whose presence elsewhere would be a disclosure.
 export const FREE_FORM = Object.freeze(
@@ -115,20 +110,6 @@ export const XIAOYUAN_LISTED = Object.freeze({
  */
 export const selectionOf = (values) => Object.fromEntries(
   DESKTOP_EXTENSION_CONFIG_PATHS.filter((path) => Object.hasOwn(values, path)).map((path) => [path, values[path]]));
-
-/**
- * The same keys as the repository's build configuration is written, a `build` section: a rehearsal's
- * `--build-config <file>`. A zone key is written under the plugin's directory, as the file is written.
- */
-export function buildConfigTextOf(values) {
-  const selection = selectionOf(values);
-  const zoned = DESKTOP_EXTENSION_REGISTRY.filter(({ directory }) => Object.hasOwn(selection, desktopExtensionZonesPath(directory)));
-  return `${JSON.stringify({ build: {
-    ...(Object.hasOwn(selection, DESKTOP_EXTENSIONS_PATH) ? { desktopExtensions: selection[DESKTOP_EXTENSIONS_PATH] } : {}),
-    ...(zoned.length === 0 ? {} : { extensionZones: Object.fromEntries(zoned.map(({ directory }) => [directory, selection[desktopExtensionZonesPath(directory)]])) }),
-    ...(Object.hasOwn(selection, DISABLED_EXTENSIONS_PATH) ? { disabledExtensions: selection[DISABLED_EXTENSIONS_PATH] } : {}),
-  } }, null, 2)}\n`;
-}
 
 /**
  * The source of the extensions the employee build turns into `<role>-plugin/`, copied into a
@@ -285,10 +266,6 @@ export function publicTarball(name = '@heluo/forge-enterprise-bundle', { skills 
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((module) => ({
       path: `node_modules/@heluo/forge-core-iam/src/${module}`,
       body: readFileSync(join(TOOL_ROOT, 'packages/forge-core-iam/src', module)),
-    })),
-    ...GITEE_VALIDATOR_MODULES.map((module) => ({
-      path: `node_modules/@heluo/forge-plugin-gitee/src/${module}`,
-      body: readFileSync(join(TOOL_ROOT, 'packages/forge-plugin-gitee/src', module)),
     })),
     ...extra,
   ]);
