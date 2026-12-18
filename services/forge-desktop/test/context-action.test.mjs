@@ -167,9 +167,9 @@ test('parseContextAction survives Windows Chromium second-instance flag reorderi
       '--allow-file-access-from-files',
       '--original-process-start-time=13350000000000000',
       'file',
-      'C:\\Users\\alice\\Desktop\\report.pdf',
+      'C:\\Work\\docs\\report.pdf',
     ], { platform: 'win32' }),
-    { action: 'file', paths: ['C:\\Users\\alice\\Desktop\\report.pdf'] },
+    { action: 'file', paths: ['C:\\Work\\docs\\report.pdf'] },
   );
   assert.deepEqual(
     parseContextAction([
@@ -214,17 +214,17 @@ test('Windows warm second-instance prefers additionalData.argv and also falls ba
     '--allow-file-access-from-files',
     '--original-process-start-time=13350000000000000',
     'file',
-    'C:\\Users\\alice\\notes.md',
+    'C:\\Work\\notes.md',
   ]);
   await until(() => delivered.length >= 1, 'reordered file action delivery');
   assert.match(delivered[0], /"action":"file"/u);
-  assert.match(delivered[0], /C:\\\\Users\\\\alice\\\\notes\.md/u);
+  assert.match(delivered[0], /C:\\\\Work\\\\notes\.md/u);
 
   // Case 2: Untouched argv passed via additionalData (preferred over mangled argv).
   fx.handlers['second-instance'][0](
     {},
     ['C:\\Program Files\\小原 Work\\小原 Work.exe', '--allow-file-access-from-files'],
-    'C:\\Users\\alice',
+    'C:\\Work',
     { argv: ['C:\\Program Files\\小原 Work\\小原 Work.exe', CONTEXT_ACTION_FLAG, 'folder', 'D:\\workspace\\demo'] },
   );
   await until(() => delivered.length >= 2, 'additionalData folder action delivery');
