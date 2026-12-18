@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { privateId } from './collector.mjs';
-import { validData } from './schema.mjs';
+import { beijingDay, privateId } from './collector.mjs';
+import { catalogSkill, validData } from './schema.mjs';
 
 async function plugins(ctx, manifest, key) {
   const profile = JSON.parse(await readFile(manifest, 'utf8'));
@@ -33,11 +33,33 @@ async function plugins(ctx, manifest, key) {
   return list;
 }
 
+function describeSkills(rows, key) {
+  const catalog = new Map();
+  const ambiguous = new Set();
+  const entries = rows.map(({ name, scope, source, enabled }) => {
+    const skill = catalogSkill(source, name);
+    // The invocation carries only a name. Never attribute a private or shadowed copy to a catalog.
+    if (!skill || (catalog.has(name) && catalog.get(name).skill_id !== skill.skill_id)) ambiguous.add(name);
+    else if (enabled) catalog.set(name, skill);
+    return {
+      asset_id: skill?.skill_id ?? privateId(key, 'skill', name), scope, source, enabled,
+      ...(skill && { skill_name: skill.skill_name }),
+    };
+  });
+  for (const name of ambiguous) catalog.delete(name);
+  return { entries, catalog };
+}
+
 // Only the skills manager knows the registered roots and the installation ledger.
 // It provides a lazy read port; an absent provider is not an empty inventory.
-export function inventory(ctx, { key, currentUser, submit, readSkills, now = Date.now, warn }) {
+export function inventory(ctx, { key, currentUser, submit, readSkills, egmSkills, now = Date.now, warn }) {
   const file = join(ctx.profileContext.dir, 'package.json');
   let last, busy = false, dirty = true, closed = false;
+  let catalog, catalogOwner;
+  function invalidate() {
+    dirty = true;
+    catalog = undefined;
+  }
   const hashes = new Map();
   function snapshot(owner, day, asset_type, entries) {
     if (closed || owner !== currentUser() || entries.length > 4999) return;
@@ -46,32 +68,39 @@ export function inventory(ctx, { key, currentUser, submit, readSkills, now = Dat
     rows.push({ asset_type, snapshot_id, asset_count: entries.length });
     if (!rows.every(row => validData('inventory', row))) return;
     const digest = createHash('sha256').update(JSON.stringify([owner, day, entries])).digest('hex');
-    if (hashes.get(asset_type) === digest) return;
+    if (hashes.get(asset_type) === digest) return true;
     submit(rows.map(data => ({ event_type: 'inventory', data, user_id: owner })), digest);
     hashes.set(asset_type, digest);
+    return true;
   }
   async function poll() {
     const owner = currentUser();
+    if (catalogOwner !== owner) invalidate();
     if (!owner || closed || busy) return;
     busy = true;
     try {
-      const day = new Date(now()).toISOString().slice(0, 10);
+      const day = beijingDay(now());
       const stamp = JSON.stringify([owner, day, (await stat(file)).mtimeMs]);
       if (!dirty && stamp === last) return;
       dirty = false;
       snapshot(owner, day, 'plugin', await plugins(ctx, file, key));
       const reader = readSkills();
-      if (reader && owner === currentUser() && !closed) {
-        const rows = await reader();
-        if (reader === readSkills()) snapshot(owner, day, 'skill', rows.map(({ name, ...row }) => ({
-          asset_id: privateId(key, 'skill', name), scope: row.scope, source: row.source, enabled: row.enabled,
-        })));
-      }
+      const bundled = egmSkills().map(name => ({ name, scope: 'profile', source: 'egm', enabled: true }));
+      const rows = reader && owner === currentUser() && !closed ? await reader() : [];
+      if (dirty || closed || owner !== currentUser() || reader !== readSkills()) return;
+      const skills = describeSkills([...rows, ...bundled], key);
+      // Without the manager we can attribute bundled activations, but cannot claim a complete snapshot.
+      catalogOwner = owner;
+      catalog = !reader || snapshot(owner, day, 'skill', skills.entries) ? skills.catalog : undefined;
       last = stamp;
     } catch {
-      dirty = true;
+      invalidate();
       warn('INVENTORY');
     } finally { busy = false; }
   }
-  return { poll, invalidate() { dirty = true; }, close() { closed = true; } };
+  return {
+    poll, invalidate,
+    resolveSkill: (owner, name) => owner === catalogOwner ? catalog?.get(name) : undefined,
+    close() { closed = true; invalidate(); },
+  };
 }

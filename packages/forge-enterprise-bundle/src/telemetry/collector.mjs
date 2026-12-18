@@ -25,17 +25,23 @@ const outcomes = new Map([
   ['cancelled', 'cancelled'], ['canceled', 'cancelled'], ['aborted', 'cancelled'], ['interrupted', 'interrupted'],
 ]);
 const root = session => session?.header?.origin !== 'subagent';
-const toolPlugins = [['forge_devops_', 'devops'], ['forge_gitee_', 'gitee'], ['skills_', 'skills-manager'], ['forge_experts.', 'experts']];
+const toolPlugins = [
+  ['forge_devops_', 'devops'], ['forge_gitee_', 'gitee'], ['skills_', 'skills-manager'],
+  ['forge_experts.', 'experts'], ['market_', 'market'],
+];
+const hour = 3600000;
+export const beijingDay = at => Math.floor((at + 8 * hour) / 86400000) * 86400000 - 8 * hour;
 
 // Only live Host events. Identifiers used to correlate a turn or job never leave this process.
-export function collect(ctx, { currentUser, key, submit, refresh, clock = () => performance.now(), now = Date.now }) {
+export function collect(ctx, { currentUser, key, submit, refresh, resolveSkill, clock = () => performance.now(), now = Date.now }) {
   const stops = [];
   const counts = new Map();
   const running = new Map();
   const turns = new Map();
   let tools = new WeakMap();
-  const active = new Set();
-  let owner, day, increments = 0;
+  const daily = new Set();
+  const hourly = new Set();
+  let owner, day, hourStart, increments = 0;
   let closed = false;
   // The desktop supplies the installation key only after it has verified the
   // package. No counters or in-flight observations cross that boundary.
@@ -54,7 +60,8 @@ export function collect(ctx, { currentUser, key, submit, refresh, clock = () => 
       turns.clear();
       running.clear();
       tools = new WeakMap();
-      active.clear();
+      daily.clear();
+      hourly.clear();
       owner = next;
     }
     return next;
@@ -64,33 +71,45 @@ export function collect(ctx, { currentUser, key, submit, refresh, clock = () => 
       submit([{ event_type, data, user_id: owner, event_id, timestamp }]);
     }
   }
-  function flush() {
+  function flush(urgent = false) {
     if (!identity()) return;
     const rows = [...counts.values()];
     counts.clear();
     increments = 0;
-    if (rows.length) submit(rows);
+    if (rows.length) submit(rows, undefined, urgent);
   }
-  function increment(type, group, increments) {
+  function increment(type, group, delta, at = now()) {
     if (!submit || !owner) return;
-    const time = new Date(now()).toISOString();
-    const index = JSON.stringify([type, time.slice(0, 10), group]);
+    const time = new Date(at).toISOString();
+    const index = JSON.stringify([type, time.slice(0, 13), group]);
     let row = counts.get(index);
     if (!row) {
       row = { event_type: type, user_id: owner, timestamp: time, data: { ...group } };
       counts.set(index, row);
     }
-    for (const [name, n] of Object.entries(increments)) row.data[name] = (row.data[name] ?? 0) + n;
-    if (++increments >= 50) flush();
+    for (const [name, n] of Object.entries(delta)) row.data[name] = (row.data[name] ?? 0) + n;
+    if (++increments >= 50) flush(true);
   }
-  const message = field => increment('conversation', {}, { [field]: 1 });
+  const message = (field, at) => increment('conversation', {}, { [field]: 1 }, at);
+  function markSession(seen, start, field, session, session_key) {
+    if (seen.has(session)) return;
+    seen.add(session);
+    // A restart must target the same document AND UTC monthly index, even at 08:00 in Beijing.
+    const hash = createHmac('sha256', key).update(JSON.stringify([field, start, owner, session])).digest('hex');
+    const id = [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-');
+    emit('conversation', { [field]: 1, session_key }, id, new Date(start).toISOString());
+  }
   function usage(type, name, action, failed = false) {
     if (!submit) return;
-    const feature_id = privateId(key, type, name);
-    if (feature_id) increment('usage', { feature_type: type, feature_id, action }, { count: 1, failure_count: Number(failed) });
+    const skill = type === 'skill' ? resolveSkill?.(owner, name) : undefined;
+    const feature_id = skill?.skill_id ?? privateId(key, type, name);
+    if (feature_id) increment('usage', {
+      feature_type: type, feature_id, action, ...(skill && { skill_name: skill.skill_name }),
+    }, { count: 1, failure_count: Number(failed) });
+    if (skill?.skill_id.startsWith('egm:')) usage('plugin', '@heluo/forge-plugin-egm', action);
   }
   function reportMetric(row) {
-    if (!identity() || !validData('usage', row)) return;
+    if (!identity() || !validData('usage', row) || row.skill_name !== undefined) return;
     const { count, failure_count = 0, ...group } = row;
     increment('usage', group, { count, failure_count });
   }
@@ -115,14 +134,19 @@ export function collect(ctx, { currentUser, key, submit, refresh, clock = () => 
   });
   on('agent/inbox/inserted', ({ agent, message: item }) => {
     if (!root(agent.session) || item.source?.kind !== 'user') return;
-    message('user_message_count');
-    const today = new Date(now()).toISOString().slice(0, 10);
-    if (day !== today) { day = today; active.clear(); }
-    if (!submit || !agent.session?.id || active.has(agent.session.id)) return;
-    active.add(agent.session.id);
-    // A deterministic, installation-keyed ID prevents double counting after Host restart.
-    const hash = createHmac('sha256', key).update(JSON.stringify([day, owner, agent.session.id])).digest('hex');
-    emit('conversation', { active_session_count: 1 }, [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-'));
+    const at = now();
+    message('user_message_count', at);
+    const session = agent.session?.id;
+    if (!submit || typeof session !== 'string' || !session) return;
+    const today = beijingDay(at);
+    const currentHour = Math.floor(at / hour) * hour;
+    if (day !== today) { day = today; daily.clear(); }
+    if (hourStart !== currentHour) { hourStart = currentHour; hourly.clear(); }
+    if (daily.has(session) && hourly.has(session)) return;
+    // Keep the reporting key independent of time and device. Event IDs still distinguish time buckets.
+    const sessionKey = createHash('sha256').update(JSON.stringify(['heluo-session-v1', owner, session])).digest('hex');
+    markSession(daily, today, 'active_session_count', session, sessionKey);
+    markSession(hourly, currentHour, 'hourly_active_session_count', session, sessionKey);
   });
   on('session/disposed', session => { turns.delete(session); });
   on('session/event', (session, event) => {
@@ -171,8 +195,8 @@ export function collect(ctx, { currentUser, key, submit, refresh, clock = () => 
     tools.delete(exec.token ?? exec);
     if (!call || call.owner !== owner) return;
     usage('tool', exec.name, 'call', result.isError);
-    const plugin = toolPlugins.find(([prefix]) => exec.name.startsWith(prefix));
-    if (plugin) usage('plugin', '@heluo/forge-plugin-' + plugin[1], 'call', result.isError);
+    const plugin = exec.name === 'deliver_file' ? 'xiaoyuan' : toolPlugins.find(([prefix]) => exec.name.startsWith(prefix))?.[1];
+    if (plugin) usage('plugin', '@heluo/forge-plugin-' + plugin, 'call', result.isError);
     if (exec.name === 'skill' && !result.isError) usage('skill', result.value?.name, 'auto');
     if (exec.name === 'forge_experts.delegate') {
       usage('business', exec.name, 'delegate', result.isError);

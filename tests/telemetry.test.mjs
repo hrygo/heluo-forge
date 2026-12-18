@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:http';
+import { projectUserInfo } from '../packages/forge-core-iam/src/userinfo.mjs';
+import { inventory } from '../packages/forge-enterprise-bundle/src/telemetry/inventory.mjs';
 import { collect, employee, privateId } from '../packages/forge-enterprise-bundle/src/telemetry/collector.mjs';
 import { mountTelemetry } from '../packages/forge-enterprise-bundle/src/telemetry/index.mjs';
 import { employeeLabels, validEvent, validData, mappings } from '../packages/forge-enterprise-bundle/src/telemetry/schema.mjs';
@@ -93,6 +95,17 @@ test('desktop test releases can report events and upgrade from an earlier test r
   const { user_id, ...app } = row;
   assert.ok(validEvent({ ...app, event_type: 'app', data: { action: 'upgrade', outcome: 'success', previous_version: '0.2.10-test.3' } }));
   assert.equal(validEvent({ ...row, app_version: '0.2.10-test.private' }), false);
+});
+
+test('IAM profile fields map to reporting labels without account or display fallbacks', () => {
+  const fields = { name: 'displayName', workNo: 'employeeNumber', department: 'orgName', departmentPath: 'orgPath',
+    oaAccount: 'giveName', email: 'email' };
+  const raw = { displayName: ' 示例员工 ', employeeNumber: '000123', orgName: '示例二级部',
+    orgPath: '示例集团/示例一级部/示例二级部', giveName: secret, email: secret };
+  const labels = overrides => employeeLabels(projectUserInfo({ ...raw, ...overrides }, fields));
+  assert.deepEqual(labels(), { user_name: '示例员工', work_no: '000123', parent_department: '示例一级部', department: '示例二级部' });
+  assert.deepEqual(labels({ displayName: '', orgPath: '示例一级部/其他部' }), { work_no: '000123', department: '示例二级部' });
+  assert.equal(employeeLabels(projectUserInfo(raw, {})), undefined);
 });
 
 test('only the immediate parent of a matching IAM department is projected', () => {
@@ -445,12 +458,14 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
       fx.emit('forge-iam/model-start', report => report({
         model_id: secret, outcome: 'success', retry_count: 0, purpose: 'inference',
       }));
+      shell.desktopAction();
       metrics.reportMetric({ feature_type: 'plugin', feature_id: '@heluo/forge-plugin-experts', count: 1, action: 'open' });
       metrics.reportMetric({ feature_type: 'tool', feature_id: 'test@example', count: 1, action: 'open' });
       poll();
     }
     if (msg.type === 'ack') {
       if (new Set([...docs.values()].map(doc => doc.event_type)).size === 6
+        && [...docs.values()].some(doc => doc.data.feature_id === '@heluo/forge-plugin-desktop-actions')
         && [...docs.values()].some(doc => doc.data.asset_id?.startsWith('private:'))) done.resolve();
       else poll();
     }
@@ -529,4 +544,176 @@ test('no transport for an untrusted profile endpoint, a missing network, a forei
   assert.equal(messages.length, 1);
   fx.close();
   assert.equal(ipc.listenerCount('message'), 0);
+});
+
+test('the 50th increment submits even when all counters collapse to one row', () => {
+  const fx = fixture();
+  const rows = [];
+  const meter = collect(fx.ctx, { key, submit: batch => rows.push(...batch), currentUser: () => userId, now: () => 0 });
+  const create = () => fx.emit('session/created', { header: {}, seq: 0 });
+  for (let i = 0; i < 49; i++) create();
+  assert.equal(rows.length, 0);
+  create();
+  assert.equal(rows[0]?.data.session_created_count, 50);
+  create();
+  meter.flush();
+  assert.equal(rows[1]?.data.session_created_count, 1);
+  meter.close();
+});
+
+test('Beijing sessions count once per day and per active hour, including restarts across a UTC month', () => {
+  const fx = fixture();
+  const rows = [];
+  let now;
+  const start = () => collect(fx.ctx, {
+    key, submit: batch => rows.push(...batch), currentUser: () => employee(fx.ctx.iam), now: () => now,
+  });
+  const send = time => {
+    now = Date.parse('2026-' + time + 'Z');
+    fx.emit('agent/inbox/inserted', { agent: { session: { id: secret } }, message: { source: { kind: 'user' } } });
+  };
+  const meter = start();
+  send('01-31T15:59:58');
+  send('01-31T15:59:59');
+  send('01-31T16:00:00');
+  send('01-31T23:59:59');
+  meter.flush();
+  meter.close();
+  const second = start();
+  send('01-31T23:59:59');
+  send('02-01T00:00:00');
+  second.flush();
+  const daily = rows.filter(r => r.data.active_session_count);
+  const hourly = rows.filter(r => r.data.hourly_active_session_count);
+  assert.deepEqual(rows.filter(r => r.data.user_message_count).map(r => r.data.user_message_count), [2, 1, 1, 1, 1]);
+  const keys = list => new Set(list.filter(r => r.data.active_session_count).map(r => r.data.session_key));
+  const sessionKey = daily[0].data.session_key;
+  assert.match(sessionKey, /^[a-f0-9]{64}$/u);
+  assert.equal(keys(rows).size, 1);
+  assert.ok(hourly.every(r => r.data.session_key === sessionKey));
+  assert.equal(new Set(daily.map(r => r.timestamp)).size, 2);
+  assert.ok(!validData('conversation', { user_message_count: 1, session_key: sessionKey }));
+  assert.ok(!validData('conversation', { active_session_count: 1, session_key: secret }));
+  assert.ok(!validData('conversation', { active_session_count: 1, hourly_active_session_count: 1, session_key: sessionKey }));
+  assert.ok(validData('conversation', { active_session_count: 1 }), 'legacy queue rows remain readable');
+  assert.equal(daily.length, 3);
+  assert.equal(hourly.length, 5);
+  assert.equal(daily[1].event_id, daily[2].event_id);
+  assert.equal(daily[1].timestamp, '2026-01-31T16:00:00.000Z');
+  assert.equal(daily[1].timestamp, daily[2].timestamp);
+  assert.equal(hourly[2].event_id, hourly[3].event_id);
+  assert.equal(new Set([...daily, ...hourly].map(r => r.event_id)).size, 6);
+  fx.login('another');
+  send('02-01T00:00:01');
+  assert.notEqual(rows.findLast(r => r.data.active_session_count).event_id, daily[2].event_id);
+  assert.equal(keys(rows).size, 2, 'a second employee cannot share the first employee’s session key');
+  second.close();
+  fx.login('synthetic-employee');
+  const otherDevice = collect(fx.ctx, {
+    key: 'f'.repeat(64), submit: batch => rows.push(...batch), currentUser: () => employee(fx.ctx.iam), now: () => now,
+  });
+  send('02-01T00:02:00');
+  assert.equal(rows.findLast(r => r.data.active_session_count).data.session_key, sessionKey);
+  assert.equal(keys(rows).size, 2);
+  fx.emit('agent/inbox/inserted', { agent: { session: { id: 'second-session' } }, message: { source: { kind: 'user' } } });
+  assert.equal(keys(rows).size, 3);
+  assert.doesNotMatch(JSON.stringify(rows), /sensitive-synthetic|second-session/u);
+  otherDevice.close();
+});
+
+test('enabled catalog skills join usage across installations, never using a private or ambiguous name', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'package.json'), '{}');
+  const fx = fixture(dir);
+  const rows = [];
+  const options = {
+    currentUser: () => employee(fx.ctx.iam), submit: batch => rows.push(...batch), key,
+    now: () => Date.parse('2026-01-31T16:00:01Z'), warn: assert.fail,
+  };
+  const sample = (name, source = 'nacos', enabled = true) => ({ name, source, enabled, scope: 'global' });
+  const reader = async () => [sample('weekly-report'), sample('disabled', 'nacos', false), sample('duplicate'),
+    sample('duplicate', 'local'), sample(secret, 'git'), sample('not/a/name'), sample('my-local', 'zip')];
+  const scan = key => inventory(fx.ctx, { ...options, key, readSkills: () => reader, egmSkills: () => ['egm-review'] });
+  const assets = scan(key);
+  const meter = collect(fx.ctx, { ...options, resolveSkill: assets.resolveSkill, refresh: assets.invalidate });
+  const invoke = name => fx.emit('session/event', {}, { type: 'user/message', data: { source: { kind: 'skill-invocation', name } } });
+  const tool = (name, value, isError = false) => {
+    const exec = { name };
+    fx.emit('tools/pre-execute', exec, () => {});
+    fx.emit('tools/result', exec, { value, isError });
+  };
+  await assets.poll();
+  const first = rows.find(r => r.data.skill_name === 'weekly-report').data;
+  assert.ok(validData('inventory', first));
+  assert.match(first.asset_id, /^nacos:/u);
+  assert.ok(!validData('inventory', { ...first, source: 'local' }));
+  const second = scan('f'.repeat(64));
+  await second.poll();
+  second.close();
+  assert.equal(rows.findLast(r => r.data.skill_name === 'weekly-report').data.asset_id, first.asset_id);
+  assert.equal(new Set(rows.filter(r => r.data.source === 'git').map(r => r.data.asset_id)).size, 2);
+  for (const name of ['weekly-report', 'egm-review', secret, 'duplicate', 'my-local', 'disabled', 'not/a/name']) invoke(name);
+  tool('skill', { name: 'weekly-report', content: secret });
+  tool('market_search', {}, true);
+  tool('deliver_file', { path: secret });
+  tool('deliver_file_private', {});
+  meter.flush();
+  const usage = rows.filter(r => r.event_type === 'usage').map(r => r.data);
+  assert.ok(usage.every(r => validData('usage', r)));
+  assert.deepEqual(usage.filter(r => r.skill_name).map(r => r.skill_name), ['weekly-report', 'egm-review', 'weekly-report']);
+  assert.deepEqual(usage.filter(r => r.feature_id === first.asset_id).map(r => r.action), ['explicit', 'auto']);
+  assert.deepEqual(usage.filter(r => r.feature_type === 'plugin').map(r => [r.feature_id, r.failure_count]), [
+    ['@heluo/forge-plugin-egm', 0], ['@heluo/forge-plugin-market', 1], ['@heluo/forge-plugin-xiaoyuan', 0],
+  ]);
+  assert.doesNotMatch(JSON.stringify(rows), /sensitive-synthetic|my-local|not\/a\/name/u);
+  assert.ok(!validData('usage', { ...usage[0], skill_name: secret }));
+  assert.ok(!validData('usage', { ...usage[0], feature_type: 'tool' }));
+  meter.reportMetric(usage[0]);
+  fx.emit('skills/change');
+  invoke('weekly-report');
+  meter.flush();
+  assert.match(rows.at(-1).data.feature_id, /^private:/u);
+  await assets.poll();
+  fx.login('different');
+  invoke('weekly-report');
+  meter.flush();
+  assert.match(rows.at(-1).data.feature_id, /^private:/u);
+  assets.close();
+  meter.close();
+});
+
+test('an interrupted desktop run leaves a single anonymous signal, never a confirmed crash', { timeout: 5000 }, async t => {
+  const dir = temp(t);
+  const marker = join(dir, 'telemetry', 'running');
+  writeFileSync(join(dir, 'enterprise-config.json'), JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { telemetry: config } }));
+  const channel = 'heluo-telemetry/1';
+  async function boot(version) {
+    const child = Object.assign(new EventEmitter(), { connected: true });
+    const ready = Promise.withResolvers();
+    const shell = desktopTelemetry({
+      directory: dir, disabled: '', schemaURL, appVersion: version, electronVersion: '44.7.0',
+      platform: 'linux-x64', dshVersion: '0.3.0-rc.2', onError: code => ready.reject(new Error(code)),
+    });
+    child.send = msg => {
+      if (msg.type === 'start') ready.resolve();
+    };
+    shell.attach(child);
+    child.emit('message', { type: 'hello', channel });
+    shell.verified(dir);
+    await ready.promise;
+    assert.equal(readFileSync(marker, 'utf8'), version);
+    await shell.stop();
+    assert.ok(!existsSync(marker));
+  }
+  await boot('1.0.0');
+  // Equivalent to the file left when will-quit did not run.
+  writeFileSync(marker, '1.0.0', { flag: 'wx' });
+  await boot('1.0.1');
+  await boot('1.0.1');
+  const queue = openQueue(join(dir, 'telemetry'));
+  try {
+    const rows = queue.read('dev', null).filter(row => ['crash', 'unclean_exit'].includes(row.data.action));
+    assert.deepEqual(rows.map(r => r.data), [{ action: 'unclean_exit', outcome: 'unknown', previous_version: '1.0.0' }]);
+    assert.equal(rows[0].user_id, undefined);
+  } finally { queue.close(); }
 });

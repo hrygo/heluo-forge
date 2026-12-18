@@ -1,3 +1,4 @@
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { join } from 'node:path';
 import { readEnterpriseConfig } from '../enterprise-config-file.mjs';
@@ -10,6 +11,8 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
   if (disabled) return null;
   let worker, child, config, key, hello, timer, stopped;
   let pending = [];
+  const marker = join(directory, 'telemetry', 'running');
+  let marked = false;
   function post(msg) {
     if (child?.connected && hello && key) {
       try { child.send({ ...msg, channel }, error => { if (error) onError('IPC'); }); }
@@ -32,12 +35,22 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
   }
   function stop() {
     stopped = true;
+    if (marked) {
+      marked = false;
+      try { unlinkSync(marker); } catch { onError('MARKER'); }
+    }
     pending = [];
     detach();
     return worker?.terminate();
   }
   function receive(msg) {
+    if (stopped) return;
     if (msg.type === 'ready') {
+      // Start tracking only after the worker has checked the directory and consumed any stale marker.
+      try {
+        writeFileSync(marker, appVersion, { flag: 'wx', mode: 0o600 });
+        marked = true;
+      } catch { onError('MARKER'); }
       key = msg.key;
       start();
     } else if (msg.type === 'storage-error') {
@@ -76,6 +89,7 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
         pending = [];
       } catch { stop(); onError('WORKER'); }
     },
+    desktopAction() { post({ type: 'desktop-action' }); },
     record(data) {
       if (stopped) return;
       const msg = { type: 'shell', data, timestamp: new Date().toISOString() };

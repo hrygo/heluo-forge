@@ -109,6 +109,7 @@ export function createContextActionController({ options, context, log, bridge })
       while (!context.lifecycle.quitting && context.ui.workspaceLoaded && context.actions.pending[0] === request) {
         if (await deliver(request)) {
           remove(request);
+          options.telemetry?.desktopAction?.();
           log.info('context-action.delivered', { action: request.action, count: request.paths.length });
           break;
         }

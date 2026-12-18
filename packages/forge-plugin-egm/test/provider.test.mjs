@@ -83,8 +83,10 @@ test('apply registers idempotently per context, cleans up via ctx.effect, and fa
   const registered = [];
   const cleanups = [];
   let active = true;
+  let names;
 
   const ctx = {
+    forgeEnterpriseBase: { registerEgmSkills(list) { names = list; return () => { names = undefined; }; } },
     skills: {
       registerProvider(factory) {
         const provider = factory();
@@ -105,7 +107,9 @@ test('apply registers idempotently per context, cleans up via ctx.effect, and fa
   assert.equal(registered.length, 1);
   assert.equal(active, true);
 
+  assert.deepEqual(names.sort(), [...EGM_SKILL_NAMES].sort());
   cleanups[0]();
+  assert.equal(names, undefined);
   assert.equal(active, false);
 
   // After disposal, the same ctx can register cleanly again if re-enabled.

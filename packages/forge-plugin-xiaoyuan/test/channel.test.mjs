@@ -305,6 +305,7 @@ async function fixture(t, options = {}) {
   }
 
   const ctx = {
+    forgeEnterpriseBase: { reportMetric: options.reportMetric },
     connection: interactions?.connection,
     get(name) {
       if (name === 'subagents') return { interrupt: (id, authority) => {
@@ -774,7 +775,8 @@ test('停止本轮尚在上传的 present 成品，回复取消', async (t) => {
 });
 
 test('小原会话同步桌面提问、跳过追问和最终回复，普通桌面会话保留本地', async (t) => {
-  const env = await fixture(t, { bound: true, interactions: true });
+  const metrics = [];
+  const env = await fixture(t, { bound: true, interactions: true, reportMetric: row => metrics.push(row) });
   await env.tick();
   await env.receive(input(10, '小原创建会话'));
   await until(() => env.submitted.length === 1);
@@ -797,6 +799,7 @@ test('小原会话同步桌面提问、跳过追问和最终回复，普通桌�
   assert.match(sent.requestId, UUID_V4);
   assert.deepEqual(sent.data, { content: { type: 'text', text: '桌面继续提问' } });
   const active = await env.claimDesktop(desktop);
+  assert.deepEqual(metrics, [{ feature_type: 'plugin', feature_id: '@heluo/forge-plugin-xiaoyuan', action: 'handoff', count: 1 }]);
   const wait = env.ask(desktop, 'user-questions/request', { questions: [{ id: 'range', question: '选择范围？' }] });
   await until(() => env.deliveries.some(({ type }) => type === 'interaction'));
   const open = env.deliveries.find(({ type }) => type === 'interaction');

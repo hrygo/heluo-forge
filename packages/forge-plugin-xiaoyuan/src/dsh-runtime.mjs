@@ -57,6 +57,13 @@ export function createNativeRuntime(ctx, report, createInteractions) {
       if (owner || settled) return;
       owner = agent;
       turn = claimedTurn;
+      if (submit) {
+        try {
+          ctx.forgeEnterpriseBase?.reportMetric?.({
+            feature_type: 'plugin', feature_id: '@heluo/forge-plugin-xiaoyuan', action: 'handoff', count: 1,
+          });
+        } catch { /* A missing observer must not interrupt a claimed request. */ }
+      }
       delegations = followDelegatedWork(ctx, agent, turn, () => !settled && turnToolCalls.size > 0, signal, report);
       try { fileTurn = onClaim?.(agent); } catch (error) { report(error); }
       if (cancelRequested) queueMicrotask(cancelTurn);

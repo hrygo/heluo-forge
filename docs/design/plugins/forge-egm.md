@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-033 |
 | 文档名称 | Forge EGM 随包技能插件详细设计 |
-| 版本 | V0.3 |
+| 版本 | V0.4 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-16 |
+| 最后更新 | 2026-12-18 |
 | 门禁 | 设计：逐模块设计索引登记；出包：锁定摘要、归档摘要、Apache-2.0 与结构与断链校验通过；上线：四端真实员工包安装升级验收 |
 | 模块状态 | 实现与离线验证进行中；真实 `v*` tag 构建与四端实机尚未验收 |
 
@@ -134,7 +134,7 @@ flowchart TD
 
 - 运行时只读包内 `upstream/`，不写 `~/.dsh/skills` 或 `~/.dsh/egm`，不声明、不读取凭据。构建期仅使用仓库工作流既有 GitHub 读凭据下载公开归档，不新增配置键或秘密文件。
 - 构建日志/回执记录 repository、ref、commit、version、archiveSha256 与 skillCount；`employee-manifest.json` 的 EGM 行带相同 upstream 溯源；运行时错误用 `EgmSnapshotError` 的 `code`（如 `SNAPSHOT_MISSING`、`SNAPSHOT_INVALID`、`SOURCE_INVALID`、`BROKEN_LINK`）定位。
-- 无遥测、无上传、无用户数据采集。
+- 插件仅向可用的企业底座登记校验通过的随包技能名，卸载时撤销登记。底座按[桌面数据采集](../client-data-collection.md#21-统计口径)归集技能与插件使用。插件不读取员工信息，不自行上传。
 
 ## 6. 信任边界、风险与缓解
 

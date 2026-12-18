@@ -118,7 +118,7 @@ export function mountEnterpriseBase(ctx) {
     network: readNetworkZone(ctx.profileContext.dir),
     ...(enterprise.status === 'ok' ? enterprise.namespaces : {}),
   };
-  for (const method of ['reportMetric', 'registerSkillInventory']) delete status[method];
+  for (const method of ['reportMetric', 'registerSkillInventory', 'registerEgmSkills']) delete status[method];
   Object.assign(status, mountTelemetry(ctx, status));
   Object.freeze(status);
   // Cordis owns both services: losing a required provider revokes both, which

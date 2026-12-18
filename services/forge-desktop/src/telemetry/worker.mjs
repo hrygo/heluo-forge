@@ -1,4 +1,6 @@
 import { parentPort as port, workerData } from 'node:worker_threads';
+import { lstatSync, readFileSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { release, totalmem } from 'node:os';
 import { openQueue, installation } from './store.mjs';
@@ -37,6 +39,18 @@ function append(rows, shell = false) {
   }
   if (events.length && queue.push(events) >= 50) request();
 }
+// Persist the observation before announcing readiness. Power loss and forced
+// shutdown also leave this marker, so it cannot establish a crash or its time.
+const marker = join(directory, 'running');
+try {
+  const prior = lstatSync(marker, { throwIfNoEntry: false });
+  if (prior?.isFile() && prior.nlink === 1 && prior.size <= 64) {
+    const previous_version = readFileSync(marker, 'utf8');
+    append([{ event_type: 'app', data: { action: 'unclean_exit', outcome: 'unknown', previous_version } }], true);
+    unlinkSync(marker);
+  }
+} catch { /* A marker failure must not prevent the rest of the queue from starting. */ }
+
 if (instance.version !== appVersion) {
   append([{ event_type: 'app', data: {
     action: instance.version ? 'upgrade' : 'install', outcome: 'success',

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // One protocol for producer, queue and sender. The desktop archive carries this exact file.
 const one = (...values) => value => values.includes(value);
 const version = value => typeof value === 'string' && /^\d+\.\d+\.\d+(?:-(?:rc|alpha|beta|corp|dev|pre)(?:[.-]?\d+)*(?:\.corp\.\d+)?)?$/u.test(value);
@@ -7,7 +9,8 @@ const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 214
 const duration = value => Number.isSafeInteger(value) && value >= 0;
 const utc = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 export const zone = one('dev', 'office');
-export const user = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
+const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
+export const user = digest;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const error = one('timeout', 'network', 'stream', 'auth', 'denied', 'budget', 'limited', 'gateway', 'content', 'invalid', 'other');
 const outcome = one('success', 'failed', 'cancelled', 'unknown');
@@ -16,21 +19,33 @@ export const known = one(
   '@heluo/forge-enterprise-bundle', '@heluo/forge-engineering-bundle',
   '@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee', '@heluo/forge-plugin-devops-workbench',
   '@heluo/forge-plugin-skills-manager', '@heluo/forge-plugin-experts', '@heluo/forge-plugin-xiaoyuan',
+  '@heluo/forge-plugin-egm', '@heluo/forge-plugin-desktop-actions', '@heluo/forge-plugin-market',
   'skills_search', 'skills_detail', 'skills_install', 'skills_toggle', 'skills_update', 'skills_uninstall',
   'forge_experts.delegate', 'forge_experts.followup', 'forge_experts.get_status', 'forge_experts.get_result',
   'forge_experts.reconcile', 'forge_experts.cancel', 'skill', 'bash', 'read', 'write', 'edit', 'grep', 'glob',
   ...modelIds, 'coremail',
 );
 const id = value => known(value) || (typeof value === 'string' && /^(?:private|custom):[0-9a-f]{16}$/u.test(value));
+const skillName = value => typeof value === 'string' && value.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value);
+const catalogId = value => typeof value === 'string' && /^(nacos|egm):[a-f0-9]{32}$/u.test(value);
+const assetId = value => id(value) || catalogId(value);
+
+// The source and canonical name identify a catalog entry across versions and installations.
+export function catalogSkill(source, name) {
+  if ((source !== 'nacos' && source !== 'egm') || !skillName(name)) return;
+  return { skill_name: name, skill_id: source + ':' + createHash('sha256').update(name).digest('hex').slice(0, 32) };
+}
+
 const fields = {
   app: {
-    action: one('install', 'launch', 'upgrade', 'crash'), outcome,
+    action: one('install', 'launch', 'upgrade', 'crash', 'unclean_exit'), outcome,
     os_version: value => typeof value === 'string' && /^\d+(\.\d+){0,3}$/u.test(value),
     memory_bucket: one('lt8', '8-16', '16-32', '32-64', '64+'), previous_version: desktopVersion,
     electron_version: version, duration_ms: duration, error_code: error,
   },
   conversation: {
-    session_created_count: count, active_session_count: count, user_message_count: count, assistant_reply_count: count,
+    session_created_count: count, active_session_count: count, hourly_active_session_count: count, session_key: digest,
+    user_message_count: count, assistant_reply_count: count,
   },
   task: {
     task_type: one('turn', 'background_job', 'workflow', 'subagent', 'expert'),
@@ -43,13 +58,13 @@ const fields = {
     http_status: value => count(value) && value >= 100 && value <= 599,
   },
   inventory: {
-    snapshot_id: uuid, asset_type: one('plugin', 'skill'), asset_id: id, version,
+    snapshot_id: uuid, asset_type: one('plugin', 'skill'), asset_id: assetId, skill_name: skillName, version,
     scope: one('profile', 'global', 'agents', 'preset', 'workspace'),
-    source: one('bundle', 'suite', 'local', 'preset', 'nacos', 'git', 'zip', 'unknown'),
+    source: one('bundle', 'suite', 'local', 'preset', 'nacos', 'egm', 'git', 'zip', 'unknown'),
     enabled: value => typeof value === 'boolean', asset_count: count,
   },
   usage: {
-    feature_type: one('plugin', 'skill', 'tool', 'business'), feature_id: id,
+    feature_type: one('plugin', 'skill', 'tool', 'business'), feature_id: assetId, skill_name: skillName,
     action: one('open', 'call', 'explicit', 'auto', 'delegate', 'handoff', 'download'), count, failure_count: count,
   },
 };
@@ -94,10 +109,22 @@ function valid(object, spec, keys) {
 
 export function validData(type, data) {
   if (!Object.hasOwn(fields, type) || !valid(data, fields[type], required[type])) return false;
+  if (type === 'inventory' || type === 'usage') {
+    const inventory = type === 'inventory';
+    const asset = inventory ? data.asset_id : data.feature_id;
+    if (data.skill_name !== undefined || catalogId(asset)) {
+      const source = inventory ? data.source : asset.split(':')[0];
+      if ((inventory ? data.asset_type : data.feature_type) !== 'skill'
+        || !catalogId(asset) || catalogSkill(source, data.skill_name)?.skill_id !== asset) return false;
+    }
+  }
   if (type === 'inventory') return data.asset_count === undefined
     ? Boolean(data.asset_id && data.scope && data.source) : Object.keys(data).length === 3;
   if (type === 'usage') return data.count > 0 && (data.failure_count ?? 0) <= data.count;
-  if (type === 'conversation') return Object.values(data).some(value => value > 0);
+  if (type === 'conversation') {
+    if (data.session_key === undefined) return Object.values(data).some(value => value > 0);
+    return Object.keys(data).length === 2 && (data.active_session_count === 1 || data.hourly_active_session_count === 1);
+  }
   return true;
 }
 

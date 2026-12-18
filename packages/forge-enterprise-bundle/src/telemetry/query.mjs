@@ -44,7 +44,7 @@ export function summaryRequest(owner, now) {
       },
     },
     tools: use('tool', ['call']), experts: use('business', ['delegate']),
-    // Skill IDs are installation-specific. Return only their estimated distinct count.
+    // Catalog IDs are shared, private IDs are installation-specific. Only the count is returned.
     skills: use('skill', ['explicit', 'auto'], { kinds: { cardinality: { field: 'data.feature_id' } } }),
     models: {
       ...filter(type('model')),
