@@ -9,6 +9,7 @@
  * `electron-builder` 26 looks for `*.lproj` in `Contents/Resources`, while
  * Electron 44 stores them inside `Electron Framework.framework/Versions/A/Resources`.
  */
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
@@ -16,7 +17,7 @@ import { ArchiveError, verifyRuntimeArchive } from './desktop-archive.mjs';
 import { DSH_DIR } from './desktop-payload.mjs';
 import { isLicenceDocument } from './licence-documents.mjs';
 import { PULSAR_SDK_FILES } from './pulsar-sdk.mjs';
-import { APP_ARCHIVE_PARTS, ASSETS_DIR, PRIMARY_RUNTIME_DIR, PULSAR_SDK_DIR, TRAY_ICON_PARTS } from '../../services/forge-desktop/src/layout.mjs';
+import { APP_ARCHIVE_PARTS, ASSETS_DIR, OFFICE_ENGINE_DIR, OFFICE_ENGINE_MANIFEST_PARTS, PRIMARY_RUNTIME_DIR, PULSAR_SDK_DIR, TRAY_ICON_PARTS } from '../../services/forge-desktop/src/layout.mjs';
 
 export const KEEP_MAC_LPROJ = Object.freeze(['Base.lproj', 'en.lproj', 'zh_CN.lproj', 'zh_TW.lproj']);
 const KEEP_SET = new Set(KEEP_MAC_LPROJ);
@@ -151,6 +152,36 @@ export function verifyPackedRuntime(context) {
       if (!existsSync(source) || !existsSync(copy) || !readFileSync(source).equals(readFileSync(copy))) {
         throw new ArchiveError('PULSAR_SDK_INVALID', `packaged Pulsar SDK missing or changed: ${file}`);
       }
+    }
+  }
+  const stagedOfficeManifest = join(resourcesDir, ...OFFICE_ENGINE_MANIFEST_PARTS);
+  if (existsSync(stagedOfficeManifest)) {
+    const packedOfficeManifest = join(resources, ...OFFICE_ENGINE_MANIFEST_PARTS);
+    const stagedManifestBytes = readFileSync(stagedOfficeManifest);
+    if (!existsSync(packedOfficeManifest) || !stagedManifestBytes.equals(readFileSync(packedOfficeManifest))) {
+      throw new ArchiveError('OFFICE_ENGINE_INVALID', 'packaged Office engine manifest missing or changed');
+    }
+    let manifest;
+    try {
+      manifest = JSON.parse(stagedManifestBytes.toString('utf8'));
+    } catch {
+      throw new ArchiveError('OFFICE_ENGINE_INVALID', 'staged Office engine manifest is not valid JSON');
+    }
+    if (typeof manifest?.archive !== 'string' || manifest.archive === '' || manifest.archive.includes('/') || manifest.archive.includes('\\') || typeof manifest?.sha256 !== 'string') {
+      throw new ArchiveError('OFFICE_ENGINE_INVALID', 'staged Office engine manifest is missing archive or sha256');
+    }
+    const stagedArchive = join(resourcesDir, OFFICE_ENGINE_DIR, manifest.archive);
+    const packedArchive = join(resources, OFFICE_ENGINE_DIR, manifest.archive);
+    if (!existsSync(stagedArchive) || !existsSync(packedArchive)) {
+      throw new ArchiveError('OFFICE_ENGINE_INVALID', `packaged Office engine archive missing: ${manifest.archive}`);
+    }
+    const packedArchiveBytes = readFileSync(packedArchive);
+    if (!readFileSync(stagedArchive).equals(packedArchiveBytes)) {
+      throw new ArchiveError('OFFICE_ENGINE_INVALID', `packaged Office engine archive changed: ${manifest.archive}`);
+    }
+    const actualSha256 = createHash('sha256').update(packedArchiveBytes).digest('hex');
+    if (actualSha256 !== manifest.sha256) {
+      throw new ArchiveError('OFFICE_ENGINE_INVALID', `packaged Office engine archive digest mismatch: ${manifest.archive}`);
     }
   }
   return verifyRuntimeArchive({ archivePath: join(resources, ...APP_ARCHIVE_PARTS), resourcesDir, requireFoundationShell: true });

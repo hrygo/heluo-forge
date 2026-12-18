@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { fail } from './errors.mjs';
 import { APP_ARCHIVE_PARTS, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
+import { installLazyOfficeEngine } from './office-engine.mjs';
 import { archiveRootOf, installPhysicalPaths } from './physical-paths.mjs';
 
 /**
@@ -40,15 +41,27 @@ const loadEntry = (path) => import(pathToFileURL(path).href);
  * manager. dsh's public entry takes the package manager as an option, which is
  * how the install reaches pnpm: nothing of dsh is modified or wrapped.
  *
- * @param {{dshEntry: string, nodeEntry: string, pnpmEntry: string, install?: Function, load?: Function}} input
- *   `install` and `load` are injection points for tests.
+ * @param {{dshEntry: string, nodeEntry: string, pnpmEntry: string, resourcesPath?: string, install?: Function, installOfficeEngine?: Function, load?: Function}} input
+ *   `install`, `installOfficeEngine`, and `load` are injection points for tests.
  */
-export async function runEmbeddedCli({ dshEntry, nodeEntry, pnpmEntry, install = installPhysicalPaths, load = loadEntry }) {
+export async function runEmbeddedCli({
+  dshEntry,
+  nodeEntry,
+  pnpmEntry,
+  resourcesPath,
+  install = installPhysicalPaths,
+  installOfficeEngine = installLazyOfficeEngine,
+  load = loadEntry,
+}) {
   // Before any of dsh is linked. A builtin's named exports are bound to the
   // functions an importer finds at that moment, so a runtime loaded from inside
   // the archive must have the physical path layer in place first.
   const archiveRoot = archiveRootOf(dshEntry);
   if (archiveRoot !== null) install({ archiveRoot });
+  const resolvedResources = resourcesPath ?? (archiveRoot !== null ? dirname(archiveRoot) : process.resourcesPath);
+  if (typeof resolvedResources === 'string' && resolvedResources !== '') {
+    installOfficeEngine({ resourcesPath: resolvedResources });
+  }
   const entry = await load(dshEntry);
   if (typeof entry?.runCli !== 'function') fail('EMBEDDED_RUNTIME_MISSING', 'the embedded runtime does not provide the command line entry');
   await entry.runCli({ packageManager: packageManagerFor({ nodeEntry, pnpmEntry }) });

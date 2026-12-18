@@ -61,7 +61,8 @@ import { stableJson } from './lib/release-support.mjs';
 import { ENTERPRISE_CONFIG_FILE, composeEnterpriseConfig, readEnterpriseConfig } from './lib/enterprise-config-file.mjs';
 import { IAM_SECRET_PLUGIN, SECRETS_DELIVERY_FILE, SECRETS_DIRECTORY, listSecretsDelivery, readPrivateRelease } from './init-enterprise-plugin.mjs';
 import { CLIENT_SECRET_BINDING_PATH, CLIENT_SECRET_PATH, MANIFEST_FILE, SUMS_FILE, employeePackageHasCli, inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
-import { ASSETS_DIR, DSH_ENTRY_PARTS, PULSAR_SDK_DIR, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, OFFICE_ENGINE_DIR, OFFICE_ENGINE_MANIFEST_PARTS, PULSAR_SDK_DIR, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { OFFICE_ENGINE_SCHEMA, packOfficeEngineArchive } from '../services/forge-desktop/src/office-engine.mjs';
 import { pngSize, readManifest, verifyAsset } from './derive-brand-icons.mjs';
 
 const DEFAULT_BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
@@ -700,6 +701,60 @@ export function pruneOfficeEngineData(rootNodeModules, target = defaultStagingTa
  * @param {{engine: string, version: string|null}} engine what the closure keeps
  * @returns {string} the text of `THIRD-PARTY-SOURCES.txt`
  */
+/**
+ * Pack the Windows Office engine into one compressed archive under
+ * `resources/office-engine/` and remove the unpacked directory from
+ * `dsh/node_modules/@deepseek-ai/`, so NSIS installs and upgrades write two
+ * files instead of hundreds and defer extracting `dsoffice.exe` until first
+ * Office use.
+ *
+ * Non-Windows targets keep the unpacked engine beside `app.asar` and return null.
+ *
+ * @param {string} rootNodeModules the closure's `node_modules`
+ * @param {string} resourcesDir the staged `resources/` directory
+ * @param {string} [target] the staging target
+ * @param {{format?: 'tar+zstd'|'tar+gzip', compressionLevel?: number}} [options]
+ * @returns {object|null} the written manifest record, or null when not applicable
+ */
+export function bundleOfficeEngineArchive(rootNodeModules, resourcesDir, target = defaultStagingTarget(), options = {}) {
+  if (target !== 'win-x64') return null;
+  const root = resolve(rootNodeModules);
+  const engine = 'libreoffice-kit-win32-x64';
+  const packageName = `${FIRST_PARTY_SCOPE}/${engine}`;
+  const engineDir = join(root, FIRST_PARTY_SCOPE, engine);
+  if (!isDirectory(engineDir)) return null;
+
+  const pkg = readPackageManifest(engineDir);
+  if (pkg === null || pkg.name !== packageName) {
+    fail('STAGE_LAYOUT_INVALID', `${packageName} is missing a valid package.json before archiving`);
+  }
+  if (!existsSync(join(engineDir, 'prebuilds.json'))) {
+    fail('STAGE_LAYOUT_INVALID', `${packageName} is missing prebuilds.json before archiving`);
+  }
+
+  const format = options.format ?? 'tar+zstd';
+  const extension = format === 'tar+gzip' ? 'tar.gz' : 'tar.zst';
+  const archive = `${engine}.${extension}`;
+  const archivePath = join(resourcesDir, OFFICE_ENGINE_DIR, archive);
+  const packed = packOfficeEngineArchive(engineDir, archivePath, { format, compressionLevel: options.compressionLevel });
+  const manifest = {
+    schema: OFFICE_ENGINE_SCHEMA,
+    engine,
+    packageName,
+    version: pkg.version,
+    format: packed.format,
+    archive,
+    sha256: packed.sha256,
+    compressedBytes: packed.compressedBytes,
+    unpackedBytes: packed.unpackedBytes,
+    fileCount: packed.fileCount,
+  };
+  writeFileSync(join(resourcesDir, ...OFFICE_ENGINE_MANIFEST_PARTS), `${JSON.stringify(manifest, null, 2)}
+`);
+  rmSync(engineDir, { recursive: true, force: true });
+  return manifest;
+}
+
 export function officeEngineSourceNotice({ engine, version }) {
   return [
     'Source code of the Office engine',
@@ -1038,6 +1093,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
 
     const dshNodeModules = join(dshDir, 'node_modules');
     verifyDshIdentity(dshNodeModules, lock.dsh.version);
+    const officeEngineArchive = bundleOfficeEngineArchive(dshNodeModules, resources, resolvedTarget);
     const closure = inspectDshClosure(dshNodeModules);
     verifyDshClosureLock(closure, lock);
     verifyDshBudget(closure, {
@@ -1138,6 +1194,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       updatePage: { source: UPDATE_PAGE_PARTS.join('/'), bytes: readFileSync(join(resources, ...UPDATE_PAGE_PARTS)).length },
       // Where the source of the Office engine is published: written when the staging left the engine's sources out.
       thirdPartySources: sourceNotice === null ? null : THIRD_PARTY_SOURCES_PARTS.join('/'),
+      officeEngineArchive,
       assets,
       pulsarSdk: pulsar,
       prunedCli,

@@ -14,11 +14,11 @@ import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, OFFICE_ENGINE_DIR, OFFICE_ENGINE_MANIFEST_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
 import { CLIENT_SECRET_CIPHER, encryptDeliverySecret, readPrivateRelease, SECRETS_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
 import { pngSize } from '../scripts/derive-brand-icons.mjs';
-import { dedupeDshClosure, inspectDshClosure, officeEngineSourceNotice, parseArguments, pruneForeignPrebuilds, pruneOfficeEngineData, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
+import { bundleOfficeEngineArchive, dedupeDshClosure, inspectDshClosure, officeEngineSourceNotice, parseArguments, pruneForeignPrebuilds, pruneOfficeEngineData, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
 import { installPulsarAddon, slimPulsarSdk } from '../scripts/prepare-pulsar-sdk.mjs';
 import { PULSAR_SDK_BUDGET, PULSAR_SDK_FILES, PulsarSdkError, verifyPulsarSdk } from '../scripts/lib/pulsar-sdk.mjs';
@@ -1650,6 +1650,52 @@ function putMacBundle(directory) {
   mkdirSync(join(directory, 'program', 'LibreOfficeDev.app', 'Contents', 'MacOS'), { recursive: true });
   writeFileSync(join(directory, 'program', 'LibreOfficeDev.app', 'Contents', 'MacOS', 'soffice'), 'bundle');
 }
+
+test('win-x64 暂存将 Office 引擎打包为单一归档并移除散装目录；非 Windows 目标保持散装；缺 prebuilds.json 时 fail-closed', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const put = (dir, name, content) => {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), content);
+  };
+  const installer = (tgz, dest) => {
+    fakeInstaller()(tgz, dest);
+    const scope = join(dest, 'node_modules', '@deepseek-ai');
+    installedPackage(join(scope, 'libreoffice-kit'), OFFICE_KIT);
+    const engine = installedPackage(join(scope, 'libreoffice-kit-win32-x64'), { name: '@deepseek-ai/libreoffice-kit-win32-x64', version: '0.2.4-test' });
+    put(engine, 'prebuilds.json', JSON.stringify({ schemaVersion: 1, status: 'built', platform: 'win32-x64', engine: { executable: 'bin/dsoffice.exe', programDirectory: 'program' } }));
+    put(engine, 'bin/dsoffice.exe', 'MZfake-dsoffice');
+    put(engine, 'sources/core-changes.patch', 'patch\n');
+    for (const path of OFFICE_SHARE_PRUNED) put(engine, `program/share/${path}/data`, 'ui');
+    put(engine, 'program/share/registry/main.xcd', '<oor/>');
+    installedPackage(join(scope, 'libreoffice-kit-wasm'), { name: '@deepseek-ai/libreoffice-kit-wasm', version: '0.2.4-test' });
+  };
+  const args = { ...stageArgs(root, artifact), target: 'win-x64', installer };
+  writeFileSync(args.lockPath, `${JSON.stringify(ledger(artifact), null, 2)}\n`);
+  const record = stagePayload(args);
+  const resources = join(root, 'out', 'resources');
+
+  assert.equal(existsSync(join(resources, 'dsh', 'node_modules', '@deepseek-ai', 'libreoffice-kit-win32-x64')), false, 'unpacked engine directory must be removed after archiving');
+  assert.equal(existsSync(join(resources, ...OFFICE_ENGINE_MANIFEST_PARTS)), true);
+  assert.equal(record.officeEngineArchive?.engine, 'libreoffice-kit-win32-x64');
+  assert.equal(record.officeEngineArchive?.format, 'tar+zstd');
+  const archivePath = join(resources, OFFICE_ENGINE_DIR, record.officeEngineArchive.archive);
+  assert.equal(existsSync(archivePath), true);
+  assert.equal(sha256(readFileSync(archivePath)), record.officeEngineArchive.sha256);
+
+  // Non-Windows targets keep the unpacked engine and do not produce an archive.
+  const macRoot = temp(t);
+  const macScope = join(macRoot, 'node_modules', '@deepseek-ai');
+  installedPackage(join(macScope, 'libreoffice-kit-darwin-arm64'), { name: '@deepseek-ai/libreoffice-kit-darwin-arm64', version: '0.2.4-test' });
+  assert.equal(bundleOfficeEngineArchive(join(macRoot, 'node_modules'), join(macRoot, 'res'), 'mac-arm64'), null);
+  assert.equal(existsSync(join(macScope, 'libreoffice-kit-darwin-arm64')), true);
+
+  // Reverse: missing prebuilds.json fails closed.
+  const badRoot = temp(t);
+  const badScope = join(badRoot, 'node_modules', '@deepseek-ai');
+  installedPackage(join(badScope, 'libreoffice-kit-win32-x64'), { name: '@deepseek-ai/libreoffice-kit-win32-x64', version: '0.2.4-test' });
+  assert.throws(() => bundleOfficeEngineArchive(join(badRoot, 'node_modules'), join(badRoot, 'res'), 'win-x64'), refused('STAGE_LAYOUT_INVALID'));
+});
 
 test('源码说明文件：写出引擎的包名与版本，以及源码在包里的位置', () => {
   const text = officeEngineSourceNotice({ engine: 'libreoffice-kit-win32-x64', version: '0.2.2-rc.5' });
