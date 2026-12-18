@@ -158,3 +158,76 @@ test('a page that never accepts the action is told as undelivered after the boun
   assert.match(toldOf(fx, 'context-action.undelivered').join('\n'), /"action":"file","reason":"timeout"/u);
   assert.equal(toldOf(fx, 'context-action.delivered').length, 0);
 });
+
+test('parseContextAction survives Windows Chromium second-instance flag reordering and drive-root quote escaping', () => {
+  assert.deepEqual(
+    parseContextAction([
+      'C:\\Program Files\\小原 Work\\小原 Work.exe',
+      CONTEXT_ACTION_FLAG,
+      '--allow-file-access-from-files',
+      '--original-process-start-time=13350000000000000',
+      'file',
+      'C:\\Work\\docs\\report.pdf',
+    ], { platform: 'win32' }),
+    { action: 'file', paths: ['C:\\Work\\docs\\report.pdf'] },
+  );
+  assert.deepEqual(
+    parseContextAction([
+      'C:\\Program Files\\小原 Work\\小原 Work.exe',
+      `${CONTEXT_ACTION_FLAG}=folder`,
+      '--allow-file-access-from-files',
+      'D:\\code\\project\\',
+    ], { platform: 'win32' }),
+    { action: 'folder', paths: ['D:\\code\\project'] },
+  );
+  // Windows Explorer expands `"%V"` on a drive root to `"C:\"`, which CommandLineToArgvW parses as `C:"`.
+  assert.deepEqual(
+    parseContextAction([
+      'C:\\Program Files\\小原 Work\\小原 Work.exe',
+      CONTEXT_ACTION_FLAG,
+      '--allow-file-access-from-files',
+      'folder',
+      'C:"',
+    ], { platform: 'win32' }),
+    { action: 'folder', paths: ['C:\\'] },
+  );
+});
+
+test('Windows warm second-instance prefers additionalData.argv and also falls back when Chromium reorders argv', async (t) => {
+  const delivered = [];
+  const fx = world(t, {
+    electron: { platform: 'win32' },
+    contextActionRetryDelayMs: 1,
+    contextActionCoalesceMs: 5,
+    executeJavaScript: (expression) => {
+      if (!expression.includes('__heluoDesktopAction')) return undefined;
+      delivered.push(expression);
+      return true;
+    },
+  });
+  await fx.shell.outcome;
+
+  // Case 1: Chromium reordered argv without additionalData.
+  fx.handlers['second-instance'][0]({}, [
+    'C:\\Program Files\\小原 Work\\小原 Work.exe',
+    CONTEXT_ACTION_FLAG,
+    '--allow-file-access-from-files',
+    '--original-process-start-time=13350000000000000',
+    'file',
+    'C:\\Work\\notes.md',
+  ]);
+  await until(() => delivered.length >= 1, 'reordered file action delivery');
+  assert.match(delivered[0], /"action":"file"/u);
+  assert.match(delivered[0], /C:\\\\Work\\\\notes\.md/u);
+
+  // Case 2: Untouched argv passed via additionalData (preferred over mangled argv).
+  fx.handlers['second-instance'][0](
+    {},
+    ['C:\\Program Files\\小原 Work\\小原 Work.exe', '--allow-file-access-from-files'],
+    'C:\\Work',
+    { argv: ['C:\\Program Files\\小原 Work\\小原 Work.exe', CONTEXT_ACTION_FLAG, 'folder', 'D:\\workspace\\demo'] },
+  );
+  await until(() => delivered.length >= 2, 'additionalData folder action delivery');
+  assert.match(delivered[1], /"action":"folder"/u);
+  assert.match(delivered[1], /D:\\\\workspace\\\\demo/u);
+});

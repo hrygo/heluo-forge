@@ -198,7 +198,12 @@ export function startShell(electron, options) {
     createContextActionController(shared),
   );
 
-  if (app.requestSingleInstanceLock() === false) {
+  // Pass the untouched process argv in `additionalData` so the primary instance
+  // does not have to rely solely on Chromium's reordered `second-instance` argv
+  // on Windows (where Chromium injects internal switches between `--heluo-action`
+  // and its positional arguments).
+  const singleInstanceData = Array.isArray(options.argv) ? { argv: [...options.argv] } : {};
+  if (app.requestSingleInstanceLock(singleInstanceData) === false) {
     // Another copy owns the profile; starting a second web profile would collide with it.
     // A warm context-menu action reaches the owner through `second-instance` below instead.
     log.info('app.another-instance');
@@ -208,20 +213,23 @@ export function startShell(electron, options) {
 
   // A launch that carried a context-menu action queues it before the boot: the
   // window opens as usual and the action is handed over once the page is loaded.
-  const launchedAction = parseContextAction(options.argv ?? []);
+  const launchedAction = parseContextAction(options.argv ?? [], { platform });
   if (launchedAction !== null) {
     bridge.receiveContextAction(launchedAction);
   } else if (hasContextActionFlag(options.argv ?? [])) {
     log.warn('context-action.rejected', { source: 'launch', reason: 'invalid-arguments' });
   }
 
-  app.on('second-instance', (_event, argv) => {
+  app.on('second-instance', (_event, argv, _workingDirectory, additionalData) => {
     log.info('app.launched-again');
-    const request = parseContextAction(Array.isArray(argv) ? argv : []);
+    const candidateArgv = Array.isArray(additionalData?.argv) && additionalData.argv.length > 0
+      ? additionalData.argv
+      : (Array.isArray(argv) ? argv : []);
+    const request = parseContextAction(candidateArgv, { platform });
     if (request !== null) {
       bridge.receiveContextAction(request);
     } else {
-      if (hasContextActionFlag(argv)) log.warn('context-action.rejected', { source: 'second-instance', reason: 'invalid-arguments' });
+      if (hasContextActionFlag(candidateArgv)) log.warn('context-action.rejected', { source: 'second-instance', reason: 'invalid-arguments' });
       bridge.reveal();
     }
   });

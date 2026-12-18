@@ -19,7 +19,10 @@ export function createContextActionController({ options, context, log, bridge })
   const setTimer = options.setTimer ?? setTimeout;
   const clearTimer = options.clearTimer ?? clearTimeout;
   const retryDelayMs = options.contextActionRetryDelayMs ?? 250;
-  const maxAttempts = options.contextActionMaxAttempts ?? 40;
+  // Cold starts on slower Windows machines can spend >10s hydrating the SPA and
+  // workspace list before the plugin reports ready; 120 * 250ms gives a 30s ceiling
+  // with no extra delay once ready.
+  const maxAttempts = options.contextActionMaxAttempts ?? 120;
   // Windows Explorer launches one process per selected file; requests arriving
   // within this window are merged into one multi-file action before delivery.
   const coalesceMs = options.contextActionCoalesceMs ?? 300;
