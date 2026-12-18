@@ -113,7 +113,7 @@ export async function mountPanel(fetch, { open = () => null, navigator, componen
     return undefined;
   };
   return {
-    render, text, findButton, locations, storage: persisted,
+    render, text, findButton, locations, storage: persisted, window,
     tick() { assert.equal(timers.size, 1); return [...timers.values()][0](); },
     advanceTime(ms) {
       clock += ms;

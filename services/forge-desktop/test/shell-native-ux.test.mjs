@@ -311,7 +311,7 @@ test('packaged controls are not shown in an unpackaged shell', async (t) => {
   assert.equal((await fx.shell.outcome).started, true);
   assert.equal(trayItem(fx, '开机自动启动'), undefined);
   assert.equal(trayItem(fx, '全局快捷键唤起'), undefined);
-  assert.deepEqual(fx.trays[0].menu.map((item) => item.label ?? item.type), ['小原 Work · 运行中', 'separator', '显示窗口', 'separator', '退出']);
+  assert.deepEqual(fx.trays[0].menu.map((item) => item.label ?? item.type), ['小原 Work · 运行中', 'separator', '显示窗口', '设置…', 'separator', '关于 小原 Work', 'separator', '退出']);
 });
 
 test('--hidden stays in the tray for a daily start, while first run and failures still show the window', async (t) => {

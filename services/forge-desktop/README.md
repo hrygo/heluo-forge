@@ -36,7 +36,7 @@
   - **macOS DMG**：`--target mac` 输出压缩 DMG，`afterPack` 仅保留中英文 `.lproj`（`Base`/`en`/`zh_CN`/`zh_TW`）。
   - **Linux（`--arch x64|arm64`）**：输出 `.deb` 并沿用 `electronLanguages` 语言集。
 
-## 模块结构（`src/` 全量 49 项）
+## 模块结构（`src/` 核心模块）
 
 模块间不互持状态，仅通过参数与回调传递；`shell.mjs` 接收注入的 Electron 接口以支持离线测试，仅 `main.mjs` 依赖真实 `electron`。壳内的状态集中在 `shell/context.mjs`，按唯一写入者分组：`shell/` 下的每个控制器只写自己的一组，要改另一组时经装配层给出的 `bridge` 请所有者动手，控制器之间不互相 import。
 
@@ -49,7 +49,9 @@
 | | `src/shell/first-run-controller.mjs` | 首启、命令行工具的登记与修复，以及各项重试 |
 | | `src/shell/workspace-controller.mjs` | 工作台的启动、停止、profile 核对与首个页面加载 |
 | | `src/shell/window-controller.mjs` | 主窗口与内容视图、状态页、导航与权限处理器 |
-| | `src/shell/tray-controller.mjs` | 托盘菜单与无托盘桌面上的 Help 菜单 |
+| | `src/desktop-commands.mjs` | 桌面端统一命令模型（纯模块）：声明跨平台命令、启用谓词、版本号格式化、修订键与显式工作台设置契约脚本（`window.__heluoDesktopCommand` v1） |
+| | `src/shell/application-menu.mjs` | macOS 原生中文应用菜单适配层：消费命令模型、保留原生 `role` 并按修订键缓存重建 |
+| | `src/shell/tray-controller.mjs` | 统一菜单与托盘控制器：单一刷新入口（`syncMenus` / `refreshTray`）与统一命令分发器（`dispatchCommand`），同步托盘、macOS 应用菜单与 Windows/Linux 无托盘「帮助」菜单 |
 | | `src/shell/native-ux-controller.mjs` | 桌面原生交互装配：工作台右键菜单、缩放与偏好、开机自启、全局唤起热键 |
 | | `src/shell/update-controller.mjs` | 更新检查、下载（进度转达、取消）、提示与安装交接的状态机 |
 | | `src/shell/environment.mjs` | 登录 shell 环境的一次性解析与 profile 目录定位 |
@@ -132,7 +134,7 @@
 - **渲染进程异常自愈**：工作台渲染进程结束（`crashed`/`oom`/`killed` 等，`clean-exit` 除外）时在 60 秒滑动窗口内至多自动重载 2 次（退避 1 秒、3 秒）；第 3 次停在 `status.html`，错误码 `RENDERER_CRASH_LOOP`，主操作「重新加载工作台」。重载只换页面，不停止仍在运行的 `dsh` 服务；服务已退出时改走工作台重试。加载期间发生的渲染进程结束也走同一恢复路径，不会误判为致命启动失败。更新操作期间的结束先挂起，更新流程结束而应用未退出时立即重载。工作台持续无响应超过 15 秒时照常计时；窗口在前台立即弹出「继续等待」/「重新加载工作台」，不在前台则等窗口重新获得焦点再提示。提示打开期间页面恢复，两个选项都不再生效。挂起的渲染进程在用户选择重载后先被强制结束，再走同一恢复路径立即重载页面，服务不重启；强制结束标记在一个短等待后自行失效。状态页自身渲染进程结束只重载一次，避免状态页循环。`status.html` 带严格 CSP 与 `prefers-reduced-motion` 适配。
 - **启动链路**：窗口与托盘先出现；更新检查随窗口发起、工作台启动前读取结论（命中强制更新不启动工作台；开窗时的答案超过 30 秒即重新请求）；profile 核对与更新检查并行，同一次启动只做一次并保留到工作台门禁；命令行登记文件先于 Host 启动落盘，PATH 暴露与工作台启动并行，缺失、陈旧或撤销的登记先于工作台补发，已与安装证据一致的登记不被并行核对改写。每次启动在工作台页面加载或失败后记一行 `startup.timing`（各阶段耗时，以及窗口首次显示的时刻 `windowReadyMs`）。登录 shell 按交互式登录读取（与终端一致），每次尝试至多 5 秒；它的答案加密留存给下一次启动（见下一条），`startup.timing` 的 `envSource` 记下本次用的是留存答案（`cache`）、本次询问（`live`）还是沿用图形进程环境（`fallback`）。企业登录、IAM 连通性诊断与升级模块在首次用到时才加载，开窗之前不解析。
 - **登录 shell 环境留存**：应用数据目录下的 `shell-env-cache.bin` 与 `shell-env-cache.key`（均 0600）留存登录 shell 相对图形进程环境的差量，整份记录经 AES-256-GCM 加密，任何环境变量都不以明文落盘；密钥与密文同目录，不阻止同账户进程解密。同一 shell 路径、同一主目录、启动文件（zsh 与 bash 的各启动文件）未变且未超过 24 小时才使用；其他 shell 每次实时询问。用了留存答案的启动在工作台加载 5 秒后后台再询问一次，答案只留给下一次启动。用户从托盘「修复命令行工具」时先重新询问登录 shell；`HELUO_DESKTOP_REFRESH_ENV=1` 让本次启动照常询问。
-- **原生无边框与托盘行为**：macOS 与 Windows 隐藏系统标题栏且不设壳自绘标题栏，内容视图铺满窗口，原生窗口控制按钮叠在内容上并由壳注入拖拽区与避让样式（macOS 侧栏上内边距 38px，该空间与窗口顶边 12px 整条为拖拽区，系统的双击在此缩放并还原；Windows 顶栏按 `env(titlebar-area-x)` 留空且不小于 144px）；Linux 沿用系统框架。关窗仅隐藏窗口，托盘「退出」直接停服务后退出。
+- **原生无边框与跨平台菜单/托盘入口**：macOS 与 Windows 隐藏系统标题栏且不设壳自绘标题栏，内容视图铺满窗口，原生窗口控制按钮叠在内容上并由壳注入拖拽区与避让样式（macOS 侧栏上内边距 38px，该空间与窗口顶边 12px 整条为拖拽区，系统的双击在此缩放并还原；Windows 顶栏按 `env(titlebar-area-x)` 留空且不小于 144px）；Linux 沿用系统框架。macOS 提供本地化中文应用菜单（「小原 Work」等，保留系统原生 `role`），Windows/Linux 有托盘时不挂窗口应用菜单栏并在托盘提供「设置…」「关于 小原 Work」等对等入口，无托盘时以窗口「帮助」菜单兜底恢复、日志与关于入口。「设置…」通过工作台显式版本化契约 `window.__heluoDesktopCommand`（v1）触发并在不可用时禁用或弹窗提示。关窗仅隐藏窗口，托盘或菜单「退出」直接停服务后退出。
 - **主窗口几何记忆**：正常态尺寸、位置与最大化标记写入 `userData/window-state.json`（schema 1，临时文件原子替换，0600），最小化与全屏几何不记录；启动时按连接显示器校验可见性（横跨多屏按最大交集选屏），不可见时回退主屏工作区并保留原尺寸偏好，启动回退与裁剪不覆盖已保存记录，仅真实移动、缩放或切换最大化才更新；最小化窗口与显示器热拔插不写入占位几何，归位应用最小宽高，Linux 仅恢复尺寸与最大化并交由窗口管理器放置。
 - **桌面原生交互**：工作台提供本地化中文右键菜单（编辑/选区/外链/复制链接；生产不含「检查元素」，仅 `HELUO_DESKTOP_DEVTOOLS=1` 时开放）与缩放（`Cmd/Ctrl +`/`-`/`0`，范围 `[0.8, 1.5]`，写入 `preferences.json` 且不影响 IAM 认证窗口/状态页/更新浮层）；打包版托盘提供「开机自动启动」（默认开启，三平台 `--hidden` 静默启动驻留托盘，首启/强制更新/失败仍显窗）与「全局快捷键唤起」（默认关闭，`CommandOrControl+Shift+X`，冲突降级、退出注销）。
 - **载荷 pnpm 与 store 自愈**：包操作统一经载荷 Node 运行载荷 `bin/pnpm.mjs`；壳先核对安装器 `CAPABILITIES`（缺少 `--pnpm-from-host` 或持久归档能力报 `INSTALLER_CAPABILITY_MISSING`），并通过 `--pnpm-store` 预检 + `--reinstall-on-store-mismatch` 授权清空恢复 store 错配。
@@ -152,6 +154,7 @@
 - **启动耗时的真机对照**：启动链路并行化后首启与日常启动在目标终端的实际耗时（成品包、三平台、企业内网更新源与 IAM）尚无改动前后的对照，目前只有离线用例；取证读事件日志的 `startup.timing` 与首启日志的分步耗时。
 - **登录 shell 环境留存与按需加载的真机表现**：装有 nvm、conda、oh-my-zsh 的机器上命中留存答案时的 `envMs` 前后对照，启动文件之外的变化滞后一次启动的体感，托盘修复重新询问的等待，以及 Windows 冷盘与 Defender 扫描下开窗前解析量的变化。目前只有离线用例与本机探针（命中路径亚毫秒级；本机 Electron 44.7.0 下开窗前整图导入约 6.5ms 降到约 3.3ms，暖盘缓存、未打包运行）。取证读同一台机器连续两次启动的 `startup.timing`（`envMs`、`envSource`、`windowReadyMs`）。
 - **主窗口几何记忆的真机验收**：Windows、macOS 与 Linux 真机上 `unmaximize` 事件与窗口几何的时序、最大化状态下拔掉所在显示器、外接屏热拔插与 125%/150% DPI 切换，以及 Windows 上 `renameSync` 覆盖已存在文件的语义；目前只有离线用例。
+- **跨平台菜单命令模型与设置契约的真机验收**：macOS 原生中文菜单与工作台 `window.__heluoDesktopCommand`（v1）「设置…」实机联调，以及 Windows/Linux 托盘设置/关于入口与无托盘「帮助」菜单兜底；目前只有离线用例。
 - **桌面原生交互的真机验收**：macOS/Windows 登录项与 `--hidden` 参数传递、Windows `titleBarOverlay` 在缩放倍率下的布局、银河麒麟/UOS 的 XDG 自启与托盘勾选、全局热键在目标桌面的注册/冲突/退出注销；目前只有离线单测与装配用例。
 
 ## 验证
