@@ -25,6 +25,7 @@ const PRINTED = [
   'HTTPS_PROXY=http://proxy.corp.example:8080',
   'MOTD=first line\nsecond line',
   'NODE_OPTIONS=--require ./x.js',
+  'NODE_COMPILE_CACHE=/tmp/external-compile-cache',
 ].join('\0') + '\0';
 // Another answer, for a start or a refresh that is told something new.
 const PRINTED_AGAIN = PRINTED.replace('/opt/tools/bin:/usr/bin:/bin', '/opt/other-tools/bin:/usr/bin:/bin');
@@ -130,6 +131,8 @@ test('the first start asks the shell and keeps its answer; the next uses it and 
   assert.deepEqual(childEnvironment(gui, second.layer, { prepend: ['/app/bin'] }), childEnvironment(gui, parseNulEnv(PRINTED), { prepend: ['/app/bin'] }));
   assert.equal(childEnvironment(gui, second.layer).GITHUB_TOKEN, TOKEN, 'what a terminal has, the children have');
   assert.equal(childEnvironment(gui, second.layer).NODE_OPTIONS, undefined, 'the shell keeps its own knobs');
+  assert.equal(childEnvironment(gui, second.layer).NODE_COMPILE_CACHE, undefined, 'the shell owns its own compile cache');
+  assert.equal(childEnvironment({ NODE_COMPILE_CACHE: '/roaming/cache' }, { NODE_COMPILE_CACHE: '/login/cache' }).NODE_COMPILE_CACHE, undefined);
   assert.deepEqual(desk.kept(), [CACHE_FILE, KEY_FILE], 'two files, and no temporary one left behind');
 });
 

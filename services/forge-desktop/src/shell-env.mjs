@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { userInfo } from 'node:os';
 import { basename, delimiter as pathDelimiter, dirname, isAbsolute, join } from 'node:path';
 
+import { COMPILE_CACHE_VARIABLE } from './compile-cache.mjs';
 import { PRIMARY_RUNTIME_VARIABLE, PULSAR_SDK_DIR } from './layout.mjs';
 
 // Node and Electron knobs are set by the shell for its own children, and so is
@@ -11,7 +12,7 @@ import { PRIMARY_RUNTIME_VARIABLE, PULSAR_SDK_DIR } from './layout.mjs';
 // change the mode of, the embedded runtime, nor point the web profile at a
 // payload the app did not ship.
 const PULSAR_SDK_VARIABLE = 'HELUO_XIAOYUAN_SDK_DIRECTORY';
-const SHELL_OWNED = new Set(['NODE_OPTIONS', 'NODE_PATH', 'ELECTRON_RUN_AS_NODE', PRIMARY_RUNTIME_VARIABLE, PULSAR_SDK_VARIABLE]);
+const SHELL_OWNED = new Set(['NODE_OPTIONS', 'NODE_PATH', 'ELECTRON_RUN_AS_NODE', COMPILE_CACHE_VARIABLE, PRIMARY_RUNTIME_VARIABLE, PULSAR_SDK_VARIABLE]);
 const VARIABLE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/u;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 

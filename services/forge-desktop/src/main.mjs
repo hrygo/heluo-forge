@@ -16,6 +16,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as electron from 'electron';
 
+import { COMPILE_CACHE_VARIABLE, compileCacheDirectory, compileCacheEnvironment, pruneStaleCompileCaches } from './compile-cache.mjs';
 import { INSTALL_TIMING_FILE, diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
@@ -208,6 +209,24 @@ async function main() {
   // only evidence that a directory already on it needs no startup edit; the installer
   // never guesses this from its own inherited environment.
   let loginPath = null;
+  const dshVersion = readEmbeddedDshVersion(RUNTIME_LOCK);
+  const compileCache = compileCacheDirectory({
+    platform: process.platform,
+    env: process.env,
+    userData: USER_DATA,
+    appVersion: electron.app.getVersion(),
+    dshVersion,
+    nodeVersion: process.versions.node,
+    arch: process.arch,
+  });
+  const compileCacheEnv = compileCacheEnvironment({ env: process.env, directory: compileCache.directory });
+  if (compileCacheEnv[COMPILE_CACHE_VARIABLE] !== undefined) {
+    const pruneTimer = setTimeout(() => {
+      void pruneStaleCompileCaches(compileCache.root, compileCache.key);
+    }, 10_000);
+    pruneTimer.unref?.();
+    electron.app.once('before-quit', () => clearTimeout(pruneTimer));
+  }
 
   /**
    * The environment of the app's children, once the login shell's part of it is had.
@@ -222,6 +241,7 @@ async function main() {
       ...childEnvironment(process.env, layer, { prepend: [join(process.resourcesPath, BIN_DIR)] }),
       ...primaryRuntimeVariable(process.resourcesPath),
       ...bundledPulsarEnvironment(process.resourcesPath),
+      ...compileCacheEnv,
     };
   }
   async function environmentForChildren() {
@@ -274,7 +294,6 @@ async function main() {
     const env = requireResolvedEnv();
     return embeddedExec({ command: process.execPath, entry: EMBEDDED_ENTRY, env })(...args);
   };
-  const dshVersion = readEmbeddedDshVersion(RUNTIME_LOCK);
   telemetry = desktopTelemetry({
     directory: USER_DATA, appVersion: electron.app.getVersion(), dshVersion,
     electronVersion: process.versions.electron, platform: process.platform + '-' + process.arch,
