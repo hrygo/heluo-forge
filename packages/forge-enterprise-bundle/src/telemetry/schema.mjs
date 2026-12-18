@@ -9,7 +9,8 @@ const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 214
 const duration = value => Number.isSafeInteger(value) && value >= 0;
 const utc = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 export const zone = one('dev', 'office');
-export const user = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
+const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
+export const user = digest;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const error = one('timeout', 'network', 'stream', 'auth', 'denied', 'budget', 'limited', 'gateway', 'content', 'invalid', 'other');
 const outcome = one('success', 'failed', 'cancelled', 'unknown');
@@ -43,7 +44,7 @@ const fields = {
     electron_version: version, duration_ms: duration, error_code: error,
   },
   conversation: {
-    session_created_count: count, active_session_count: count, hourly_active_session_count: count,
+    session_created_count: count, active_session_count: count, hourly_active_session_count: count, session_key: digest,
     user_message_count: count, assistant_reply_count: count,
   },
   task: {
@@ -120,7 +121,10 @@ export function validData(type, data) {
   if (type === 'inventory') return data.asset_count === undefined
     ? Boolean(data.asset_id && data.scope && data.source) : Object.keys(data).length === 3;
   if (type === 'usage') return data.count > 0 && (data.failure_count ?? 0) <= data.count;
-  if (type === 'conversation') return Object.values(data).some(value => value > 0);
+  if (type === 'conversation') {
+    if (data.session_key === undefined) return Object.values(data).some(value => value > 0);
+    return Object.keys(data).length === 2 && (data.active_session_count === 1 || data.hourly_active_session_count === 1);
+  }
   return true;
 }
 

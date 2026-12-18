@@ -91,13 +91,13 @@ export function collect(ctx, { currentUser, key, submit, refresh, resolveSkill, 
     if (++increments >= 50) flush(true);
   }
   const message = (field, at) => increment('conversation', {}, { [field]: 1 }, at);
-  function markSession(seen, start, field, session) {
+  function markSession(seen, start, field, session, session_key) {
     if (seen.has(session)) return;
     seen.add(session);
     // A restart must target the same document AND UTC monthly index, even at 08:00 in Beijing.
     const hash = createHmac('sha256', key).update(JSON.stringify([field, start, owner, session])).digest('hex');
     const id = [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-');
-    emit('conversation', { [field]: 1 }, id, new Date(start).toISOString());
+    emit('conversation', { [field]: 1, session_key }, id, new Date(start).toISOString());
   }
   function usage(type, name, action, failed = false) {
     if (!submit) return;
@@ -136,13 +136,17 @@ export function collect(ctx, { currentUser, key, submit, refresh, resolveSkill, 
     if (!root(agent.session) || item.source?.kind !== 'user') return;
     const at = now();
     message('user_message_count', at);
-    if (!submit || !agent.session?.id) return;
+    const session = agent.session?.id;
+    if (!submit || typeof session !== 'string' || !session) return;
     const today = beijingDay(at);
     const currentHour = Math.floor(at / hour) * hour;
     if (day !== today) { day = today; daily.clear(); }
     if (hourStart !== currentHour) { hourStart = currentHour; hourly.clear(); }
-    markSession(daily, today, 'active_session_count', agent.session.id);
-    markSession(hourly, currentHour, 'hourly_active_session_count', agent.session.id);
+    if (daily.has(session) && hourly.has(session)) return;
+    // Keep the reporting key independent of time and device. Event IDs still distinguish time buckets.
+    const sessionKey = createHash('sha256').update(JSON.stringify(['heluo-session-v1', owner, session])).digest('hex');
+    markSession(daily, today, 'active_session_count', session, sessionKey);
+    markSession(hourly, currentHour, 'hourly_active_session_count', session, sessionKey);
   });
   on('session/disposed', session => { turns.delete(session); });
   on('session/event', (session, event) => {

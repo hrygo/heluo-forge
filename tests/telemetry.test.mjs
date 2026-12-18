@@ -586,6 +586,16 @@ test('Beijing sessions count once per day and per active hour, including restart
   const daily = rows.filter(r => r.data.active_session_count);
   const hourly = rows.filter(r => r.data.hourly_active_session_count);
   assert.deepEqual(rows.filter(r => r.data.user_message_count).map(r => r.data.user_message_count), [2, 1, 1, 1, 1]);
+  const keys = list => new Set(list.filter(r => r.data.active_session_count).map(r => r.data.session_key));
+  const sessionKey = daily[0].data.session_key;
+  assert.match(sessionKey, /^[a-f0-9]{64}$/u);
+  assert.equal(keys(rows).size, 1);
+  assert.ok(hourly.every(r => r.data.session_key === sessionKey));
+  assert.equal(new Set(daily.map(r => r.timestamp)).size, 2);
+  assert.ok(!validData('conversation', { user_message_count: 1, session_key: sessionKey }));
+  assert.ok(!validData('conversation', { active_session_count: 1, session_key: secret }));
+  assert.ok(!validData('conversation', { active_session_count: 1, hourly_active_session_count: 1, session_key: sessionKey }));
+  assert.ok(validData('conversation', { active_session_count: 1 }), 'legacy queue rows remain readable');
   assert.equal(daily.length, 3);
   assert.equal(hourly.length, 5);
   assert.equal(daily[1].event_id, daily[2].event_id);
@@ -596,8 +606,19 @@ test('Beijing sessions count once per day and per active hour, including restart
   fx.login('another');
   send('02-01T00:00:01');
   assert.notEqual(rows.findLast(r => r.data.active_session_count).event_id, daily[2].event_id);
-  assert.ok(!JSON.stringify(rows).includes(secret));
+  assert.equal(keys(rows).size, 2, 'a second employee cannot share the first employee’s session key');
   second.close();
+  fx.login('synthetic-employee');
+  const otherDevice = collect(fx.ctx, {
+    key: 'f'.repeat(64), submit: batch => rows.push(...batch), currentUser: () => employee(fx.ctx.iam), now: () => now,
+  });
+  send('02-01T00:02:00');
+  assert.equal(rows.findLast(r => r.data.active_session_count).data.session_key, sessionKey);
+  assert.equal(keys(rows).size, 2);
+  fx.emit('agent/inbox/inserted', { agent: { session: { id: 'second-session' } }, message: { source: { kind: 'user' } } });
+  assert.equal(keys(rows).size, 3);
+  assert.doesNotMatch(JSON.stringify(rows), /sensitive-synthetic|second-session/u);
+  otherDevice.close();
 });
 
 test('enabled catalog skills join usage across installations, never using a private or ambiguous name', async t => {

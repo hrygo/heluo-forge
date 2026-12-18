@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-035 |
 | 文档名称 | 桌面数据采集与存储 |
-| 版本 | V0.7.0 |
+| 版本 | V0.7.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -39,7 +39,9 @@
 
 ### 2.1 统计口径
 
-- 活跃会话包括收到用户消息的已有主会话。按安装实例、员工、主会话和北京时间自然日去重，`active_session_count` 日内只记一次，跨天累加。今天的小时趋势单独取 `hourly_active_session_count`，同一会话在两个小时内都有消息时各计一次。两种计数不得相加。只打开会话、系统注入和子代理不计。去重事件以时间段起点作为时间戳，安装密钥对指标名、时间段起点、员工和会话做 HMAC 生成事件 ID。重启后同一时段仍写同一月索引和文档，不上报会话标识。
+- 活跃会话包括收到用户消息的已有主会话。只打开会话、系统注入和子代理不计。同一员工的同一主会话在所选周期只算一次。概览、组织或网络对比和导出分别在筛选范围内取 `active_session_count=1` 的记录，按 `data.session_key` 去重。全局值独立计算，不累加分组。日趋势在北京时间各自然日内去重，今天的小时趋势取 `hourly_active_session_count=1` 在各小时内去重。同一会话连续两天活跃，近 7 天计 1 个，每天各计 1 个。
+- 仅活跃会话标记带 `session_key`，取 SHA-256(JSON([`heluo-session-v1`, user_id, 主会话 ID])) 的 64 位十六进制摘要，跨天和跨安装保持一致。不同员工或不同会话产生不同标识。该字段可关联同一员工的跨日活跃情况，受员工事件查询和保留策略约束，不下发到界面或明细导出。原始会话 ID 不上传。事件 ID 另用安装密钥对指标名、时间段起点、员工和会话做 HMAC，以时间段起点为时间戳。重启仍命中同一月索引和文档。
+- 精确统计通过 ES composite 聚合按键分页，读取所有分桶并计数。按组织或时间分组时将对应维度与会话键组合。旧事件没有稳定会话键，无法补算。缺少覆盖时报告不可用或标明有效区间，不能用每日计数之和代替。
 - 消息和使用增量按北京时间小时分开合并，取窗口首次增量的实际时间。每日盘点也按北京时间切日。报表只在完成升级的版本和有效覆盖时段内使用新口径。旧版按 UTC 日记录的活跃会话无法回推准确的小时或北京时间日值。
 - 技能管理器安装账本确认的 Nacos 技能和已装配的 EGM 快照技能以来源及规范名标识。盘点的 `asset_id` 和触发的 `feature_id` 取相同的来源前缀与规范名 SHA-256 前 32 位十六进制字符，`skill_name` 为目录名，跨版本和安装实例共用。仅在已启用、来源明确且盘点有效时按名称归因。私有技能、无法归属的触发和其他来源仅留安装级匿名标识。全员技能数按员工和安装实例取最新完整盘点，筛选 `enabled=true` 的目录技能并按标识去重。榜单合计显式和自动触发。私有技能不进入具名榜单。
 - 插件使用只取 `usage.feature_type=plugin`。DevOps、Gitee、技能管理、专家、市场按对应工具调用计，DOP 工作台按页面成功加载计。小原渠道按交办被认领和交付工具调用分别计，系统右键操作按工作台接受的批次计，EGM 按随包技能触发计。工具、技能与插件指标不能互相累加。不上报工具参数、文件路径、聊天内容。
@@ -95,7 +97,7 @@ Host 独占管理 `$DSH_HOME/forge-stats/activity.sqlite`，与凭据库和待�
 
 ## 4. 字段与联调
 
-事件公共字段为 `schema_version=1`、`event_id`、UTC `timestamp`、`event_type`、`install_id`、可选 `user_id`、`network_zone`、`app_version`、`dsh_version`、`platform` 和 `data`。字段与 ES Mapping 共用[白名单](../../packages/forge-enterprise-bundle/src/telemetry/schema.mjs)。ES 文档可选的姓名、部门和中心各限 128 个 UTF-16 代码单元，其他字符串最多 64 字节。工号按字符串处理，保留前导零，以英文字母或数字开头，后续还允许点、下划线和短横线。未观测到的字段省略。消息计数是短窗口增量，工单和历史消息不回扫。主任务执行时长按单调时钟计算，工具耗时不与主轮相加。专家受理仅表示已进入队列，可配对的终态回查才结束计时。
+事件公共字段为 `schema_version=1`、`event_id`、UTC `timestamp`、`event_type`、`install_id`、可选 `user_id`、`network_zone`、`app_version`、`dsh_version`、`platform` 和 `data`。字段与 ES Mapping 共用[白名单](../../packages/forge-enterprise-bundle/src/telemetry/schema.mjs)。ES 文档可选的姓名、二级部和一级部各限 128 个 UTF-16 代码单元，其他字符串最多 64 字节。工号按字符串处理，保留前导零，以英文字母或数字开头，后续还允许点、下划线和短横线。未观测到的字段省略。消息计数是短窗口增量，工单和历史消息不回扫。主任务执行时长按单调时钟计算，工具耗时不与主轮相加。专家受理仅表示已进入队列，可配对的终态回查才结束计时。
 
 在已有发布文档的 `plugin` 里添加下列 `telemetry` 段。以下均为占位符，不是完整发布配置。集群名供部署方与两个入口分别核对，凭据库引用为 `telemetry_username` 和 `telemetry_password`。
 
@@ -118,7 +120,7 @@ Host 独占管理 `$DSH_HOME/forge-stats/activity.sqlite`，与凭据库和待�
 ### 4.1 已有部署的员工资料与统计字段
 
 1. 在原有 `plugin.iam.profileFields` 字符串中核对姓名、工号、部门和组织路径的映射。若企业 IAM 对应声明为 `displayName`、`employeeNumber`、`orgName` 和 `orgPath`，可填写 `workNo=employeeNumber,name=displayName,department=orgName,departmentPath=orgPath`。保留已有的其他映射，同一键只写一次。确认 IAM 提供 UserInfo 端点和相应声明。无需增加 `plugin.telemetry` 配置键。
-2. 发布前，ES 管理员将 `node scripts/probe/run-telemetry-es.mjs --template` 输出的员工资料、小时会话数和技能名字段合入现有模板，保留企业分片与保留策略。模板只影响新建索引。对当前、已预建和仍可补传的已有月索引逐个核对字段类型并添加映射。下例以 2026 年 12 月为例。
+2. 发布前，ES 管理员将 `node scripts/probe/run-telemetry-es.mjs --template` 输出的员工资料、会话键、小时会话数和技能名字段合入现有模板，保留企业分片与保留策略。模板只影响新建索引。对当前、已预建和仍可补传的已有月索引逐个核对字段类型并添加映射。下例以 2026 年 12 月为例。
 
 ```http
 PUT heluo-telemetry-2026.12/_mapping
@@ -131,6 +133,7 @@ PUT heluo-telemetry-2026.12/_mapping
     "data": {
       "properties": {
         "hourly_active_session_count": { "type": "long" },
+        "session_key": { "type": "keyword" },
         "skill_name": { "type": "keyword" }
       }
     }
@@ -138,11 +141,11 @@ PUT heluo-telemetry-2026.12/_mapping
 }
 ```
 
-3. 安装新版并重新登录，完成一次对话。授权查询账号按 `event_type=task` 检查新事件的四个字段，核对 `app` 事件不带员工信息。确认小时事件和具名技能能写入全部目标索引后再扩量，缺少这两个嵌套字段的严格映射会拒绝相应文档。旧索引以 `strict_dynamic_mapping_exception` 拒绝员工资料字段时，客户端记录 `ES_PROFILE_UNMAPPED`，只对被拒的文档去掉这四个字段后用原 ID 重试一次。已入库的历史事件不回填。
+3. 安装新版并重新登录，完成一次对话。授权查询账号按 `event_type=task` 检查新事件的四个字段，核对 `app` 事件不带员工信息。确认带会话键的日、小时事件和具名技能能写入全部目标索引后再扩量，缺少这三个嵌套字段的严格映射会拒绝相应文档。旧索引以 `strict_dynamic_mapping_exception` 拒绝员工资料字段时，客户端记录 `ES_PROFILE_UNMAPPED`，只对被拒的文档去掉这四个字段后用原 ID 重试一次。已入库的历史事件不回填。
 
 ## 5. 验证记录
 
-2026-12-18，macOS arm64，Node 24.22.3。[遥测回归用例](../../tests/telemetry.test.mjs)覆盖满 50 次增量、北京时间跨日与跨 UTC 月重启、换号、目录技能跨安装归并、私有名称隔离、插件使用及退出标记。旧实现满 50 次未提交，跨小时的四条消息合并为一条计数，修正后按三个小时分别累计 2、1、1。隔离 Docker ES 7.17.29 已验证小时会话和技能名称的新旧索引映射、双入口重放和只写账号拒读。未验证生产配置、企业数据保留期和实际操作系统强制终止。
+2026-12-18，macOS arm64，Node 24.22.3。[遥测回归用例](../../tests/telemetry.test.mjs)覆盖满 50 次增量、北京时间跨日与跨 UTC 月重启、换号、目录技能跨安装归并、私有名称隔离、插件使用及退出标记。旧实现满 50 次未提交，跨小时的四条消息合并为一条计数，修正后按三个小时分别累计 2、1、1。隔离 Docker ES 7.17.29 已验证会话键、小时计数和技能名称的新旧索引映射、双入口重放和只写账号拒读。同一会话跨两个北京时间自然日、两个安装实例和两个 UTC 月索引，7 天窗口内聚合得到 1 个会话，日趋势各 1 个。未验证生产配置、企业数据保留期和实际操作系统强制终止。
 
 2026-12-15，macOS arm64。本地 Docker ES 7.17.29 两个回环端口连接同一节点，六类合成事件重放后共 12 条，错误密码返回 401，仅写账号搜索返回 403。两个端口的测试不证明企业双网可达。锁定版 [Host 用例](../../tests/forge-enterprise-host.test.mjs)验证真实子进程的区域握手；[队列联调用例](../../tests/telemetry.test.mjs)使用合成 IAM、隔离目录、真实 Worker 和回环 HTTP，验证六类事件与敏感字段排除。实际企业身份、四端安装包、首启性能及生产 ES 小版本待测。尚未装配的邮件融合模块没有产生邮件使用事件。
 

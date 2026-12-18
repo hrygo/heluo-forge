@@ -44,7 +44,7 @@ try {
   template.settings.number_of_replicas = 0;
   const oldIndex = '/heluo-telemetry-2026.01';
   const { user_name, department, parent_department, work_no, data, ...original } = mappings.properties;
-  const { hourly_active_session_count, skill_name, ...legacyData } = data.properties;
+  const { hourly_active_session_count, session_key, skill_name, ...legacyData } = data.properties;
   original.data = { ...data, properties: legacyData };
   await request(oldIndex, { settings: template.settings, mappings: { ...mappings, properties: original } });
   await request('/_template/heluo-telemetry', template);
@@ -72,9 +72,9 @@ try {
   assert.deepEqual((await request(oldIndex + '/_doc/' + previous.event_id))._source, previous);
   await request(oldIndex + '/_mapping', { properties: {
     user_name, department, parent_department, work_no,
-    data: { properties: { hourly_active_session_count, skill_name } },
+    data: { properties: { hourly_active_session_count, session_key, skill_name } },
   } });
-  const upgraded = { ...previous, event_id: randomUUID(), data: { hourly_active_session_count: 1 } };
+  const upgraded = { ...previous, event_id: randomUUID(), data: { hourly_active_session_count: 1, session_key: 'b'.repeat(64) } };
   assert.deepEqual((await resend([upgraded], signal)).accepted, [upgraded.event_id]);
   assert.deepEqual((await request(oldIndex + '/_doc/' + upgraded.event_id))._source,
     { ...upgraded, user_name: profile.name, department: profile.department, parent_department: '合成中心', work_no: profile.workNo });
@@ -119,11 +119,33 @@ try {
   }
   assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED']);
   await assert.rejects(request(index + '/_search', null, 'svc-ci:' + writer), /ES status 403/u);
+  // One session, two Beijing dates, two installations and two UTC monthly indices.
+  // The hourly marker must not inflate either the seven-day total or the daily buckets.
+  const activity = ['2026-01-31T16:00:00.000Z', '2026-02-01T16:00:00.000Z'].map(timestamp => ({
+    ...previous, event_id: randomUUID(), install_id: randomUUID(), timestamp,
+    data: { active_session_count: 1, session_key: upgraded.data.session_key },
+  }));
+  assert.equal((await resend(activity, signal)).accepted.length, 2);
+  const both = oldIndex + ',' + index.slice(1);
+  await request(both + '/_refresh', null, undefined, 'POST');
+  const report = await request(both + '/_search', {
+    size: 0,
+    query: { bool: { filter: [
+      { term: { event_type: 'conversation' } }, { term: { 'data.active_session_count': 1 } },
+      { range: { timestamp: { gte: activity[0].timestamp, lt: '2026-02-07T16:00:00.000Z' } } },
+    ] } },
+    aggs: {
+      sessions: { composite: { sources: [{ session: { terms: { field: 'data.session_key' } } }] } },
+      days: { date_histogram: { field: 'timestamp', calendar_interval: 'day', time_zone: '+08:00' } },
+    },
+  }, undefined, 'POST');
+  assert.equal(report.aggregations.sessions.buckets.length, 1);
+  assert.deepEqual(report.aggregations.days.buckets.map(day => day.doc_count), [1, 1]);
   if (process.argv.includes('--my-stats') || process.argv.includes('--stats-smoke')) {
     const { preview } = await import('./stats-preview/run.mjs');
     await preview(request, process.argv.includes('--stats-smoke'));
   }
-  console.log('ES 7.17.29: six types × two endpoints, IAM labels, strict index upgrade, replay, 401 and read denial passed');
+  console.log('ES 7.17.29: six types × two endpoints, IAM labels, strict index upgrade, period session deduplication, replay, 401 and read denial passed');
 } finally {
   compose('down', '-v');
 }
