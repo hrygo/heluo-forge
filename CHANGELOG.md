@@ -8,6 +8,18 @@
 
 ## [Unreleased]
 
+## [0.3.1-test.1] - 2026-12-18
+
+本版补充 Windows 安装耗时回执的细分计时与首启安装环境探测优化，并在首次初始化等待页内置可选的「小原星跃」轻量小游戏与优雅工作台交接，减少等待枯燥并便于排查安装耗时。
+
+### Added
+
+- 桌面端首次初始化等待页内置「小原星跃」轻量等待小游戏与优雅工作台交接，支持 8 秒后可选开启、默认静音、浅深主题适配、低帧率自动降级与熔断开关（#1088）。
+
+### Changed
+
+- Windows 安装耗时回执补齐旧归档搬运与恢复、目录搬移、残留清扫、归档写出、写卸载器与安装段收尾计时，应用读取回执后即删除不再重复记录；首启安装环境探测移到窗口创建之后并记录探测耗时，安装盘解析不到时返回未知（#1063）。
+
 ## [0.3.0] - 2026-12-17
 
 本版为 0.3.0 正式版，整合全部 0.2.10 测试版能力：提供完整的四端带壳桌面安装包与中文化桌面菜单体验，支持首次启动企业认证与 256K 上下文模型配置、进程内企业会话复用、Git 与企业 Nacos 技能订阅、多网络小原 AI 助手、EGM 与云端专家委派，以及 DOP 工作台 UAM OIDC 自动换票、双网客户端数据采集和企业模型图文请求修复；同时优化 Windows 升级安装耗时与回滚恢复，修复打包版 CLI 绑定、离线强制更新、Linux 打包兼容、Nacos 服务地址校验、设置页员工姓名展示与旧版扩展归档缺失等问题，随包扩展与区域配置由仓库构建配置统一管理。
@@ -305,7 +317,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.1...HEAD
+[0.3.1-test.1]: https://github.com/hrygo/heluo-forge/compare/v0.3.0...v0.3.1-test.1
 [0.3.0]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...v0.3.0
 [0.2.7]: https://github.com/hrygo/heluo-forge/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/hrygo/heluo-forge/compare/v0.2.5...v0.2.6
