@@ -33,6 +33,9 @@
  *   - all four release targets retain the employee package's optional Xiaoyuan
  *     plugin and require the matching, digest- and architecture-checked Pulsar
  *     SDK in its slimmed single-entry layout within the recorded entry/byte budget;
+ *   - when the employee package carries enterprise CLI launchers, staging keeps
+ *     only the launcher for the desktop target, removes the foreign targets,
+ *     updates the staged manifest and SHA256SUMS, and re-verifies fail-closed;
  *   - the staged layout is re-checked against layout.mjs and swapped into place
  *     atomically only after every gate passes.
  *
@@ -249,6 +252,45 @@ function dropXiaoyuanPlugin(destination) {
   const inspected = inspectEmployeePackage(destination);
   if (!inspected.ok) fail('ASSETS_INVALID', `without the Xiaoyuan plugin: ${inspected.problems.join('; ')}`);
   return true;
+}
+
+/**
+ * Keep only the current desktop target's enterprise CLI launcher in the staged
+ * employee package, removing foreign-target binaries and their empty target
+ * directories, then rewriting the staged manifest and SHA256SUMS and
+ * re-verifying fail-closed.
+ */
+function pruneForeignCliBinaries(destination, cliTarget) {
+  const manifestPath = join(destination, MANIFEST_FILE);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const binaries = Array.isArray(manifest?.cli?.binaries) ? manifest.cli.binaries : [];
+  const kept = binaries.filter(({ target }) => target === cliTarget);
+  if (kept.length !== 1) fail('ASSETS_INVALID', 'employee assets carry no CLI launcher for the desktop target');
+  const foreign = binaries.filter(({ target }) => target !== cliTarget);
+  if (foreign.length === 0) return { kept: cliTarget, removed: [] };
+
+  const changed = new Map();
+  const removed = [];
+  for (const { target, file } of foreign) {
+    const path = join(destination, file);
+    const bytes = statSync(path).size;
+    rmSync(path, { force: true });
+    try {
+      rmdirSync(dirname(path));
+    } catch (error) {
+      if (error?.code !== 'ENOTEMPTY' && error?.code !== 'ENOENT') throw error;
+    }
+    changed.set(file, null);
+    removed.push({ target, file, bytes });
+  }
+
+  const body = stableJson({ ...manifest, cli: { ...manifest.cli, binaries: kept } });
+  writeFileSync(manifestPath, body);
+  changed.set(MANIFEST_FILE, body);
+  rewriteAssetSums(join(destination, SUMS_FILE), changed);
+  const inspected = inspectEmployeePackage(destination);
+  if (!inspected.ok) fail('ASSETS_INVALID', `after pruning foreign CLI launchers: ${inspected.problems.join('; ')}`);
+  return { kept: cliTarget, removed };
 }
 
 function parsePositiveInt(raw, flag) {
@@ -1029,6 +1071,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
     }
 
     let assets = null;
+    let prunedCli = null;
     if (employeeAssets !== undefined) {
       const source = resolve(employeeAssets);
       if (!existsSync(join(source, MANIFEST_FILE))) fail('ASSETS_INVALID', 'employee assets directory carries no employee-manifest.json');
@@ -1052,6 +1095,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
             fail('ASSETS_INVALID', `CLI launcher has the wrong architecture for ${target}`);
           }
         }
+        prunedCli = pruneForeignCliBinaries(destination, cliTarget);
       }
       assets = ASSETS_DIR;
     }
@@ -1096,6 +1140,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       thirdPartySources: sourceNotice === null ? null : THIRD_PARTY_SOURCES_PARTS.join('/'),
       assets,
       pulsarSdk: pulsar,
+      prunedCli,
       layout: {
         dshEntry: DSH_ENTRY_PARTS.join('/'),
         trayIcon: TRAY_ICON_PARTS.join('/'),

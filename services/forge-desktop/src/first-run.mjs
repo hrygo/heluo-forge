@@ -264,7 +264,12 @@ async function digestFileAsync(filePath) {
 
 function cliBinaries(manifest) {
   const { cli } = manifest;
-  if (cli?.protocol !== 1 || !SHA256.test(cli.entrySha256 ?? '') || !Array.isArray(cli.binaries) || cli.binaries.length !== CLI_TARGETS.size) return null;
+  if (
+    cli?.protocol !== 1
+    || !SHA256.test(cli.entrySha256 ?? '')
+    || !Array.isArray(cli.binaries)
+    || (cli.binaries.length !== 1 && cli.binaries.length !== CLI_TARGETS.size)
+  ) return null;
   const targets = new Set();
   for (const binary of cli.binaries) {
     const target = binary?.target;

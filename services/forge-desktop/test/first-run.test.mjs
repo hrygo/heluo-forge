@@ -1628,3 +1628,104 @@ test('initializeProfile refuses historical employee packages before writing when
   assert.equal(legacyRan, true);
   assert.equal(legacyDone.result.status, 'installed');
 });
+
+test('inspectEmployeePackage and inspectEmployeePackageAsync accept 4-target and 1-target CLI packages and fail closed on invalid CLI metadata', async (t) => {
+  const allTargets = ['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'];
+  const cliFileOf = (target) => `installer/cli/${target}/heluo-forge${target === 'win32-x64' ? '.exe' : ''}`;
+  const buildCliPackage = ({ targets = allTargets, mutateManifest, mutateAfterSums } = {}) => {
+    const dir = employeePackage(t, {
+      beforeSums: ({ dir: root, put, writeSums, entries }) => {
+        put('installer/cli-registration.mjs', 'export {}\n');
+        const binaries = targets.map((target) => {
+          const file = cliFileOf(target);
+          const body = `cli-${target}`;
+          put(file, body);
+          return { target, file, sha256: sha256Of(body) };
+        });
+        const manifest = JSON.parse(readFileSync(join(root, 'employee-manifest.json'), 'utf8'));
+        manifest.cli = { protocol: 1, entrySha256: sha256Of('IAM entry'), binaries };
+        if (mutateManifest !== undefined) mutateManifest(manifest, { put, binaries });
+        put('employee-manifest.json', `${JSON.stringify(manifest, null, 2)}\n`);
+        writeSums(entries());
+      },
+    });
+    if (mutateAfterSums !== undefined) mutateAfterSums(dir);
+    return dir;
+  };
+  const assertSameVerdict = async (dir, expectedOk, pattern) => {
+    const sync = inspectEmployeePackage(dir);
+    const asyncRes = await inspectEmployeePackageAsync(dir);
+    assert.deepEqual(asyncRes, sync);
+    assert.equal(sync.ok, expectedOk, sync.ok ? 'expected refusal' : sync.problems.join('\n'));
+    if (pattern !== undefined) assert.match(sync.problems.join('\n'), pattern);
+    return sync;
+  };
+
+  // Full 4-target multi-platform employee package passes.
+  const full = await assertSameVerdict(buildCliPackage({ targets: allTargets }), true);
+  assert.equal(full.manifest.cli.binaries.length, 4);
+  assert.equal(typeof full.cliRegistrationPath, 'string');
+
+  // Single-target desktop-staged package passes for each of the 4 valid targets.
+  for (const target of allTargets) {
+    const single = await assertSameVerdict(buildCliPackage({ targets: [target] }), true);
+    assert.deepEqual(single.manifest.cli.binaries.map((b) => b.target), [target]);
+    assert.equal(typeof single.cliRegistrationPath, 'string');
+  }
+
+  // Invalid binary counts (0, 2, 3, or duplicate entries) are refused.
+  for (const badTargets of [[], ['darwin-arm64', 'win32-x64'], ['darwin-arm64', 'win32-x64', 'linux-x64']]) {
+    await assertSameVerdict(buildCliPackage({ targets: badTargets }), false, /invalid CLI launcher metadata/u);
+  }
+  await assertSameVerdict(buildCliPackage({
+    targets: ['darwin-arm64'],
+    mutateManifest: (manifest) => {
+      manifest.cli.binaries = Array.from({ length: 4 }, () => ({ ...manifest.cli.binaries[0] }));
+    },
+  }), false, /invalid CLI launcher metadata/u);
+
+  // Unknown target or wrong binary path is refused.
+  await assertSameVerdict(buildCliPackage({
+    targets: ['darwin-arm64'],
+    mutateManifest: (manifest) => {
+      manifest.cli.binaries[0].target = 'darwin-x64';
+      manifest.cli.binaries[0].file = 'installer/cli/darwin-x64/heluo-forge';
+    },
+  }), false, /invalid CLI launcher metadata/u);
+  await assertSameVerdict(buildCliPackage({
+    targets: ['darwin-arm64'],
+    mutateManifest: (manifest) => {
+      manifest.cli.binaries[0].file = 'installer/cli/darwin-arm64/wrong';
+    },
+  }), false, /invalid CLI launcher metadata/u);
+
+  // Missing binary file or tampered bytes on disk is refused.
+  await assertSameVerdict(buildCliPackage({
+    targets: ['linux-x64'],
+    mutateAfterSums: (dir) => rmSync(join(dir, cliFileOf('linux-x64'))),
+  }), false, /is missing, or reached through a symbolic link/u);
+  await assertSameVerdict(buildCliPackage({
+    targets: ['win32-x64'],
+    mutateAfterSums: (dir) => writeFileSync(join(dir, cliFileOf('win32-x64')), 'tampered'),
+  }), false, /does not match its digest/u);
+
+  // Manifest digest mismatch against SHA256SUMS is refused.
+  await assertSameVerdict(buildCliPackage({
+    targets: ['linux-arm64'],
+    mutateManifest: (manifest) => {
+      manifest.cli.binaries[0].sha256 = '0'.repeat(64);
+    },
+  }), false, /does not match its manifest digest/u);
+
+  // Symlink escape on the kept CLI binary is refused even when bytes match.
+  const linkedDir = buildCliPackage({ targets: ['darwin-arm64'] });
+  const outside = join(temp(t), 'outside-cli');
+  writeFileSync(outside, 'cli-darwin-arm64');
+  rmSync(join(linkedDir, cliFileOf('darwin-arm64')));
+  try {
+    symlinkSync(outside, join(linkedDir, cliFileOf('darwin-arm64')));
+    await assertSameVerdict(linkedDir, false, /symbolic link/u);
+  } catch {
+    // Symbolic links unavailable on this filesystem.
+  }
+});

@@ -692,7 +692,7 @@ test('每个桌面目标都原样暂存员工包携带的扩展，自己不构�
   assert.deepEqual(bare.manifest.packages.map(({ role }) => role), ['enterprise']);
 });
 
-test('四种桌面载荷都带有对应 CLI，保留员工包完整校验清单', (t) => {
+test('四种桌面载荷只保留当前目标平台的企业 CLI，同步更新暂存清单与 SHA256SUMS 且不修改源员工包', (t) => {
   const root = temp(t);
   const artifact = fixtureTgz(root);
   const assets = join(root, 'employee');
@@ -728,14 +728,33 @@ test('四种桌面载荷都带有对应 CLI，保留员工包完整校验清单'
   const sums = publishManifestAndSums();
   const args = { ...stageArgs(root, artifact), employeeAssets: assets };
   writeFileSync(args.lockPath, JSON.stringify(ledger(artifact)));
+  let lastStagedSums = null;
   for (const [target, cliTarget] of [
     ['mac-arm64', 'darwin-arm64'], ['win-x64', 'win32-x64'], ['linux-x64', 'linux-x64'], ['linux-arm64', 'linux-arm64'],
   ]) {
     const record = stagePayload({ ...args, target });
     const staged = join(args.output, 'resources', record.assets);
     const binary = binaries.find(({ target: name }) => name === cliTarget);
+    const foreign = binaries.filter(({ target: name }) => name !== cliTarget);
+    const inspected = inspectEmployeePackage(staged);
+    assert.equal(inspected.ok, true, inspected.problems?.join('; '));
+    assert.deepEqual(inspected.manifest.cli.binaries, [binary]);
     assert.equal(sha256(readFileSync(join(staged, binary.file))), binary.sha256);
-    assert.equal(readFileSync(join(staged, 'SHA256SUMS'), 'utf8'), sums);
+    const stagedSums = readFileSync(join(staged, 'SHA256SUMS'), 'utf8');
+    lastStagedSums = stagedSums;
+    assert.equal(stagedSums.includes(`  ${binary.file}\n`), true);
+    for (const item of foreign) {
+      assert.equal(existsSync(join(staged, item.file)), false, `${target} must prune ${item.file}`);
+      assert.equal(existsSync(join(staged, dirname(item.file))), false, `${target} must remove empty ${dirname(item.file)}`);
+      assert.equal(stagedSums.includes(item.file), false, `${target} SHA256SUMS must drop ${item.file}`);
+    }
+    assert.deepEqual(record.prunedCli, {
+      kept: cliTarget,
+      removed: foreign.map((item) => ({ target: item.target, file: item.file, bytes: statSync(join(assets, item.file)).size })),
+    });
+    // Source multi-platform employee package must remain untouched.
+    assert.equal(readFileSync(join(assets, 'SHA256SUMS'), 'utf8'), sums);
+    for (const item of binaries) assert.equal(existsSync(join(assets, item.file)), true);
   }
   assert.throws(() => stagePayload({ ...args, target: 'mac-x64' }), refused('ASSETS_INVALID'));
   const win = binaries.find(({ target }) => target === 'win32-x64');
@@ -745,7 +764,7 @@ test('四种桌面载荷都带有对应 CLI，保留员工包完整校验清单'
   win.sha256 = covered.get(win.file);
   publishManifestAndSums();
   assert.throws(() => stagePayload({ ...args, target: 'win-x64' }), { code: 'ASSETS_INVALID', message: /wrong architecture.*win32-x64/u });
-  assert.equal(readFileSync(join(args.output, 'resources', ASSETS_DIR, 'SHA256SUMS'), 'utf8'), sums, 'refusal preserves the previous stage');
+  assert.equal(readFileSync(join(args.output, 'resources', ASSETS_DIR, 'SHA256SUMS'), 'utf8'), lastStagedSums, 'refusal preserves the previous stage');
 
   put(win.file, fakeCliLauncherBytes(win.target));
   win.sha256 = covered.get(win.file);
@@ -1023,7 +1042,14 @@ for (const target of pulsarTargets) {
       for (const file of ['enterprise-config.json', 'xiaoyuan-plugin/forge-plugin-xiaoyuan.tgz', ...inspected.secretFiles]) {
         assert.deepEqual(readFileSync(join(staged, file)), readFileSync(join(source, file)));
       }
-      assert.equal(readFileSync(join(staged, 'SHA256SUMS'), 'utf8'), sourceSums);
+      const expectedCliTarget = ({ 'win-x64': 'win32-x64', 'mac-arm64': 'darwin-arm64' })[target] ?? target;
+      assert.deepEqual(inspected.manifest.cli.binaries.map(({ target: name }) => name), [expectedCliTarget]);
+      const stagedSums = readFileSync(join(staged, 'SHA256SUMS'), 'utf8');
+      assert.equal(stagedSums.includes(`installer/cli/${expectedCliTarget}/`), true);
+      for (const other of ['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'].filter((name) => name !== expectedCliTarget)) {
+        assert.equal(stagedSums.includes(`installer/cli/${other}/`), false);
+        assert.equal(existsSync(join(staged, 'installer/cli', other)), false);
+      }
       assert.equal(readFileSync(join(source, 'SHA256SUMS'), 'utf8'), sourceSums);
     }
     const broken = employeeAssetsFixture(root, 'broken', { secrets: ['iam', 'xiaoyuan'], xiaoyuan: true });
