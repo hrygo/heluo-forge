@@ -11,10 +11,11 @@ const DEV_INDEX = PLUGIN_MARKET_PATHS['dev.indexes'];
 const OFFICE_INDEX = PLUGIN_MARKET_PATHS['office.indexes'];
 // Build the SSH user@host URL from parts so the repository's email-shaped test data does not trip the secret scanner.
 const GIT_SSH_INDEX = ['git+ssh://', 'git', '@git.corp.example/team/index.git'].join('');
+const GIT_SSH_BASE = ['git+ssh://', 'git', '@git.corp.example'].join('');
 
 test('pluginMarket has one declared release-config path per network and each becomes that network indexes array', () => {
-  assert.equal(DEV_INDEX, 'plugin.pluginMarket.dev.indexes');
-  assert.equal(OFFICE_INDEX, 'plugin.pluginMarket.office.indexes');
+  assert.equal(DEV_INDEX, 'common.pluginMarket.dev.indexes');
+  assert.equal(OFFICE_INDEX, 'common.pluginMarket.office.indexes');
   assert.ok(RELEASE_DOCUMENT_KEYS.includes(DEV_INDEX));
   assert.ok(RELEASE_DOCUMENT_KEYS.includes(OFFICE_INDEX));
   assert.equal(pluginMarketIndexesOf({}), null);
@@ -47,6 +48,33 @@ test('pluginMarket indexes refuse an invalid, authenticated, fragmental or repea
       (error) => error?.code === 'CONFIG_INVALID' && error.message.includes(path) && error.message.includes('twice'),
     );
   }
+});
+
+test('pluginMarket indexes normalize Git sources with the locked Host rules and refuse forms it would reject', () => {
+  const github = pluginMarketIndexesOf({ [DEV_INDEX]: 'git+https://github.com/team/repo' });
+  assert.deepEqual(github, { dev: { indexes: ['git+https://github.com/team/repo.git'] } });
+  const pinned = pluginMarketIndexesOf({ [DEV_INDEX]: `${GIT_SSH_BASE}/team/index.git?path=market/index.json&ref=${'A'.repeat(40)}` });
+  assert.deepEqual(pinned, { dev: { indexes: [`${GIT_SSH_BASE}/team/index.git?path=market%2Findex.json&ref=${'a'.repeat(40)}`] } });
+  for (const value of [
+    'git+ssh://git.corp.example/team/index.git',
+    'git+https://git.corp.example/team/index.git?mode=raw',
+    'git+https://github.com/team',
+    'git+https://git.corp.example/team/index.git?path=../secret.json',
+    'git+https://git.corp.example/team/index.git?ref=HEAD',
+    ['git+https://', 'user:pass', '@git.corp.example/team/index.git'].join(''),
+  ]) {
+    assert.throws(() => pluginMarketIndexesOf({ [DEV_INDEX]: value }), (error) => {
+      assert.equal(error?.code, 'CONFIG_INVALID');
+      assert.ok(error.message.includes(DEV_INDEX));
+      assert.equal(error.message.includes('secret.json') || error.message.includes('mode=raw') || error.message.includes('user:pass'), false, 'refusal does not echo the address');
+      return true;
+    }, value);
+  }
+  assert.throws(
+    () => pluginMarketIndexesOf({ [DEV_INDEX]: 'git+https://github.com/team/repo, git+https://github.com/team/repo.git?path=index.json' }),
+    (error) => error?.code === 'CONFIG_INVALID' && error.message.includes(DEV_INDEX) && error.message.includes('twice'),
+    'normalized duplicate repository sources are refused',
+  );
 });
 
 test('the installer adds the official market bundle to the profile selection, never to dependencies', (t) => {

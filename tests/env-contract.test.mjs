@@ -449,7 +449,7 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
   // under `plugin`, what belongs to no plugin under `common`, which is written first.
   assert.deepEqual(RELEASE_DOCUMENT_PARTS, ['common', 'plugin']);
   assert.deepEqual(Object.fromEntries(RELEASE_DOCUMENT_SECTIONS.map(({ namespace, under }) => [namespace, under])), {
-    iam: 'plugin', gitee: 'plugin', xiaoyuan: 'plugin', skillsManager: 'plugin', telemetry: 'plugin', desktop: 'common', network: 'common', pluginMarket: 'plugin', build: 'common',
+    iam: 'plugin', gitee: 'plugin', xiaoyuan: 'plugin', skillsManager: 'plugin', telemetry: 'plugin', desktop: 'common', network: 'common', pluginMarket: 'common', build: 'common',
   });
   for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
     for (const { path, steps, ci } of leaves) {
@@ -1066,8 +1066,8 @@ test('the command lists every key and prints the skeleton of the document', () =
   // that are required are marked.
   const skeleton = JSON.parse(run('template').stdout);
   assert.deepEqual(Object.keys(skeleton), ['common', 'plugin']);
-  assert.deepEqual(Object.keys(skeleton.common), ['desktop', 'networkZones', 'build']);
-  assert.deepEqual(Object.keys(skeleton.plugin), ['iam', 'xiaoyuan', 'skills-manager', 'telemetry', 'pluginMarket']);
+  assert.deepEqual(Object.keys(skeleton.common), ['desktop', 'networkZones', 'pluginMarket', 'build']);
+  assert.deepEqual(Object.keys(skeleton.plugin), ['iam', 'xiaoyuan', 'skills-manager', 'telemetry']);
   assert.equal(leavesOf(skeleton).length, RELEASE_DOCUMENT_KEYS.length);
   // The order is the document's: common before plugin, and under a part the declaration's order.
   const documentOrder = RELEASE_DOCUMENT_PARTS.flatMap((part) => RELEASE_DOCUMENT_SECTIONS.filter((section) => section.under === part)
@@ -1079,8 +1079,8 @@ test('the command lists every key and prints the skeleton of the document', () =
   assert.deepEqual(documentOrder.filter((path) => path.startsWith('plugin.xiaoyuan.dev.')), [
     'plugin.xiaoyuan.dev.apiBaseUrl', 'plugin.xiaoyuan.dev.brokerUrl', 'plugin.xiaoyuan.dev.pulsarNamespace', 'plugin.xiaoyuan.dev.secrets.pulsarToken',
   ]);
-  assert.deepEqual(documentOrder.filter((path) => path.startsWith('plugin.pluginMarket.')), ['plugin.pluginMarket.dev.indexes', 'plugin.pluginMarket.office.indexes']);
-  assert.equal(documentOrder.at(-1), 'plugin.pluginMarket.office.indexes');
+  assert.deepEqual(documentOrder.filter((path) => path.startsWith('common.pluginMarket.')), ['common.pluginMarket.dev.indexes', 'common.pluginMarket.office.indexes']);
+  assert.equal(documentOrder.at(-1), 'plugin.telemetry.secrets.password');
   assert.equal(documentOrder.filter((path) => path.startsWith('plugin.iam.')).at(-1), 'plugin.iam.secrets.clientSecret');
   assert.deepEqual(leavesOf(skeleton).filter(([, value]) => value !== ''), [
     ['common.build.publicLicense', '<required>'], ['plugin.iam.authMode', '<required>'], ['plugin.iam.clientId', '<required>'],
@@ -1408,7 +1408,7 @@ test('the contract report lists every section, key and path, and no value', () =
     ['plugin', 'iam', 'iam', '@heluo/forge-core-iam'], ['plugin', 'gitee', 'gitee', '@heluo/forge-plugin-gitee'], ['plugin', 'xiaoyuan', 'xiaoyuan', '@heluo/forge-plugin-xiaoyuan'],
     ['plugin', 'skills-manager', 'skillsManager', '@heluo/forge-plugin-skills-manager'],
     ['plugin', 'telemetry', 'telemetry', '@heluo/forge-enterprise-bundle'],
-    ['common', 'desktop', 'desktop', '@heluo/forge-desktop'], ['common', 'networkZones', 'network', null], ['plugin', 'pluginMarket', 'pluginMarket', '@heluo/forge-enterprise-bundle'], ['common', 'build', 'build', null],
+    ['common', 'desktop', 'desktop', '@heluo/forge-desktop'], ['common', 'networkZones', 'network', null], ['common', 'pluginMarket', 'pluginMarket', '@heluo/forge-enterprise-bundle'], ['common', 'build', 'build', null],
   ]);
   assert.deepEqual(reported.sections.flatMap(({ leaves }) => leaves.filter(({ ci }) => ci).map(({ path }) => path)).sort(), [...RELEASE_DOCUMENT_KEYS].sort());
   for (const { leaves } of reported.sections) {

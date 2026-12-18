@@ -81,13 +81,13 @@
 | `gitee` | `@heluo/forge-plugin-gitee` | 5 | 连接参数，不进发布配置文档 |
 | `telemetry` | `@heluo/forge-enterprise-bundle` | 5 | 可选，集群名与双网地址进统一配置文件，账号与密码进密钥清单 |
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 两个环境各 3 个连接键，加机器人名称；另有两个 Pulsar 令牌，经密钥清单交付 |
-| `pluginMarket` | `@heluo/forge-enterprise-bundle` | 2 | 开发测试网与办公网各自的默认索引源，可选；已选原生市场、区域已判定且用户尚未设置索引源时由底座写入当前网络的一组 |
+| `pluginMarket` | `@heluo/forge-enterprise-bundle` | 2 | 通用配置：开发测试网与办公网各自的企业默认索引源，可选；已选原生市场、区域已判定且用户尚未设置自定义索引源时，由底座写入当前网络的一组 |
 | `skillsManager` | `@heluo/forge-plugin-skills-manager` | 8 | 可选（文档段 `plugin.skills-manager`）：两个环境各 2 个非密钥连接键进统一配置文件，各 2 个只读账号密码进密钥清单 |
 | `build` | 无 | 7 | 构建自身的两个输入由构建从发布配置文档读取；扩展列表、禁用列表与三个区域键从仓库的构建配置文件读取（`ci: false`），类别是普通配置；另有扩展登记表 |
 
 声明里键的属性名是它在文档的段里的路径，前面加上部分与段名是它在文档里的完整路径，如 `authMode` 是 `plugin.iam.authMode`。这是键唯一的名字：读取方、报错与清单都认它，本地演练的 `路径=取值` 文件与键记录也用它。扩展列表、禁用列表与区域键沿用声明给它们的名字（如 `common.build.desktopExtensions`），只是写在仓库构建配置文件的 `build` 段下；区域键以插件目录名为名。拒绝点名文件与键在段里的位置，如 `deploy/build.json: build.desktopExtensions`。
 
-`pluginMarket` 命名空间按网络分组（`dev`、`office`），每组有一个 `indexes`，值是 DSH 官方 `@deepseek-ai/dsh-plugin-market` 的 `Config.indexes` 默认数组；企业底座按 `forgeEnterpriseBase.network.zone` 选当前网络那一组，在运行时经原生 `pluginMarket.setIndexes` 写入，不另建 Forge 市场插件。员工安装器在选有企业底座的 profile 中默认把官方 `@deepseek-ai/dsh-experimental-plugin-market-bundle` 选入 `dsh.profile.bundles`（不写 `dependencies`）；市场服务就绪且当前 profile 尚无用户保存的 `indexes` 时写入当前网络那一组默认数组，用户保存过任何索引源（包括显式清空）后不覆盖。区域未判定或当前网络未配置时不写入；发布配置里的两组键需要 `common.networkZones` 的两个入口才能确定区域。
+`pluginMarket` 是通用配置，不属于任何随包 Forge 插件的配置：它按网络分组（`dev`、`office`），每组有一个 `indexes`，值是 DSH 官方 `@deepseek-ai/dsh-plugin-market` 的企业默认索引源，不是原生市场的 `Config` 形状；企业底座按 `forgeEnterpriseBase.network.zone` 选当前网络那一组，在运行时经原生 `pluginMarket.setIndexes` 写入，不另建 Forge 市场插件。员工安装器在选有企业底座的 profile 中默认把官方 `@deepseek-ai/dsh-experimental-plugin-market-bundle` 选入 `dsh.profile.bundles`（不写 `dependencies`）。原生 `setIndexes` 写入 Settings 用户层，底座把最近一次企业预置的列表记在 profile 根目录的 `.heluo-plugin-market-defaults.json`（`0600`）：当前用户层仍等于该记录时，换网络会改用当前网络的默认值，当前网络没有默认值时写入空列表清除旧预置；用户保存或显式清空后，用户层与记录不同，视为用户选择并删除记录，之后不再覆盖。区域未判定时不预置也不改写；Settings 读不出时按 fail-closed 不写入。发布配置里的两组键需要 `common.networkZones` 的两个入口才能确定区域。
 
 登录页显示名由桌面壳读取，所以归 `desktop`：它写在统一配置文件的 `config.desktop.presentation` 里，IAM 插件看不到这个键。Gitee 的 5 个键只供含 Gitee 行的历史组合包经独立制包器出包时使用，员工包里的研发套件保持配置中性，所以不进发布配置文档。
 
@@ -388,7 +388,7 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | 随包插件统一归桌面扩展 | 已实现，离线验证 | CORP-DSH-PLAN-046、CORP-DSH-PLAN-047。哪些扩展随包、各自适用哪个网络由仓库构建配置文件的键给出，研发套件与小原是登记表里的角色；统一构建把每个列出的扩展各构建一次，写进员工包清单的行，终端资产只有企业底座，桌面作业照包原样暂存。`tests/build-employee-package.test.mjs` 核对登记表、列表、区域与每一类坏取值在第一次构建之前被拒绝；`tests/stage-desktop-payload.test.mjs` 核对四个目标照包暂存、自己不构建；`tests/extract-plugin-assets.test.mjs` 与 `tests/verify-draft-release.test.mjs` 核对扩展不作为资产发布、草稿上残留的扩展 tarball 被拒绝。发布工作流未实跑 |
 | 随包范围改由仓库的构建配置文件给出 | 已实现，离线验证 | [#1042](https://github.com/hrygo/heluo-forge/issues/1042)。`deploy/build.json` 的 `build` 段给出扩展列表与区域键；文档与 `KEY=VALUE` 文件不再携带它们，写了即拒绝并指向该文件。统一构建、`validate` 与 `stage` 把文件的键与文档的取值并成一份键记录并按列表裁剪，没列的扩展的键与令牌不交付，暂存摘要列出它们；`check:repo` 拒绝工作流里的 `--build-config`。`tests/env-contract.test.mjs`、`tests/build-employee-package.test.mjs` 与 `tests/check-repo.test.mjs` 核对，含对真实工作流的变异记录。仓库这一份按 #993 的裁定取值，用例核对它判定通过。真实 tag 构建、以及管理员从文档里删去两个键的迁移待验 |
 | 随包但安装后不启用 | 已实现，离线验证 | [#1054](https://github.com/hrygo/heluo-forge/issues/1054)。`deploy/build.json` 的 `build.disabledExtensions` 列出已随包的登记扩展，统一构建把 `disabled: true` 写进员工包清单对应行，安装器仍安装归档依赖但不写入 `dsh.profile.bundles`，再次安装与升级保持不选中；从列表移除后下一次安装恢复选中。研发套件与小原走专属装配通道，不能写进禁用列表。`tests/env-contract.test.mjs`、`tests/build-employee-package.test.mjs` 与 `tests/init-enterprise-plugin.test.mjs` 核对；真实 tag 构建与目标机安装未实测 |
-| 原生插件市场默认启用与索引预置 | 已实现，离线与锁定宿主验证 | 员工安装器把官方实验性插件市场 bundle 默认选入有企业底座的 profile（不写 dependency）；统一构建把 `plugin.pluginMarket.dev.indexes` 与 `.office.indexes` 写成 `config.pluginMarket.dev.indexes` 与 `.office.indexes`，底座按 `network.zone` 选当前网络那一组，在原生市场服务就绪且 profile 没有用户保存的索引源时调用其 `setIndexes`，保存过（含清空）则不覆盖，区域未判定时不预置。`tests/plugin-market-config.test.mjs`、`packages/forge-enterprise-bundle/test/plugin-market-defaults.test.mjs` 与 `tests/forge-enterprise-host.test.mjs` 在锁定 DSH `0.3.0-rc.2` 上核对；企业内网索引与三平台安装未实测 |
+| 原生插件市场默认启用与索引预置 | 已实现，离线与锁定宿主验证 | 员工安装器把官方实验性插件市场 bundle 选入有企业底座的 profile 的 `dsh.profile.bundles`（不写 dependency），选择在首次包操作成功后写入、失败时随安装事务回滚，首次操作因 store 不一致失败时清单保持原字节；统一构建按锁定宿主规则校验并规范化地址，把 `common.pluginMarket.dev.indexes` 与 `.office.indexes` 写成 `config.pluginMarket.dev.indexes` 与 `.office.indexes`；底座按 `network.zone` 选当前网络那一组，通过 profile 侧预置记录区分企业默认值与用户选择，换网络时更新或清除企业默认值，用户保存或显式清空后不覆盖，Settings 读不出时 fail-closed。`tests/plugin-market-config.test.mjs`、`packages/forge-enterprise-bundle/test/plugin-market-defaults.test.mjs`、`tests/init-enterprise-plugin.test.mjs` 与 `tests/forge-enterprise-host.test.mjs` 在锁定 DSH `0.3.0-rc.2` 上核对；企业内网索引与三平台安装未实测 |
 | 目标机的安装、首启与首次企业登录 | 待验证 | 步骤 2 起按 `verify-app-regressions` 技能在三个平台取证 |
 
 ## 10. 验收

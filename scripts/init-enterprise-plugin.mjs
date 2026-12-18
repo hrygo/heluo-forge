@@ -3179,29 +3179,36 @@ function profileSelection(profile) {
   return { dependencies: current.dependencies ?? {}, bundles: current.dsh?.profile?.bundles ?? [] };
 }
 
+function writeMarketSelectionManifest(profile, manifest, originalText) {
+  // 保留原清单的缩进风格：安装器只改选择，不因格式重排让后续包操作或回滚的字节比较失真。
+  const formatted = originalText.includes('\n') ? `${JSON.stringify(manifest, null, 2)}\n` : JSON.stringify(manifest);
+  writeAtomicContents(profile.manifestPath, formatted);
+  profile.manifest = manifest;
+}
+
 /**
  * 让官方原生插件市场组合包成为 profile 的默认选择。它由 DSH 自带，只写选择，不写
  * dependencies（写依赖会让它被当作普通已安装插件），也不动其他选择。返回是否写入了清单。
  */
 export function enablePluginMarketBundle(profile) {
-  const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+  const originalText = readFileSync(profile.manifestPath, 'utf8');
+  const manifest = JSON.parse(originalText);
   const bundles = manifest.dsh?.profile?.bundles;
   if (!Array.isArray(bundles)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
   if (bundles.includes(PLUGIN_MARKET_BUNDLE)) return false;
   manifest.dsh = { ...manifest.dsh, profile: { ...manifest.dsh.profile, bundles: [...bundles, PLUGIN_MARKET_BUNDLE] } };
-  writeAtomicContents(profile.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  profile.manifest = manifest;
+  writeMarketSelectionManifest(profile, manifest, originalText);
   return true;
 }
 
 /** 撤销事务入口补上的默认市场选择；只用于安装失败后的回滚核验。 */
 function removePluginMarketBundle(profile) {
-  const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+  const originalText = readFileSync(profile.manifestPath, 'utf8');
+  const manifest = JSON.parse(originalText);
   const bundles = manifest.dsh?.profile?.bundles;
   if (!Array.isArray(bundles) || !bundles.includes(PLUGIN_MARKET_BUNDLE)) return false;
   manifest.dsh = { ...manifest.dsh, profile: { ...manifest.dsh.profile, bundles: bundles.filter((name) => name !== PLUGIN_MARKET_BUNDLE) } };
-  writeAtomicContents(profile.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  profile.manifest = manifest;
+  writeMarketSelectionManifest(profile, manifest, originalText);
   return true;
 }
 
@@ -4204,9 +4211,9 @@ async function installFoundation({
   const manifestAtEntry = readFileSync(profile.manifestPath);
   const engineeringStateAtEntry = originalEngineeringState(profile);
   let engineeringStateUpdated = false;
-  // 原生市场的默认选择属于这次安装事务：成功时随安装保留，失败时随原选择一起恢复。
-  const pluginMarketBundleAdded = enablePluginMarketBundle(profile);
-  if (pluginMarketBundleAdded) lines.push(`插件市场：已默认启用 ${PLUGIN_MARKET_BUNDLE}`);
+  // 原生市场的默认选择属于这次安装事务：在首次包操作成功后才写入清单，成功时随安装保留，
+  // 后续失败时随原选择一起恢复；首次包操作失败时清单保持入口原字节，不破坏未修改核验。
+  let pluginMarketBundleAdded = false;
   const identities = new Map();
   const published = [];
   let credentialStateUnknown = false;
@@ -4242,6 +4249,8 @@ async function installFoundation({
     lines.push('安装：受管组合 dsh 退出码 0');
     if (xiaoyuanMerged) setDesktopXiaoyuanSelection(profile, -1);
     selectExtensionBundles(profile, new Set(extensionWrites.map((ext) => ext.manifest.name).filter((name) => !disabledExtensions.has(name))));
+    pluginMarketBundleAdded = enablePluginMarketBundle(profile);
+    if (pluginMarketBundleAdded) lines.push(`插件市场：已默认启用 ${PLUGIN_MARKET_BUNDLE}`);
     const current = profileSelection(profile);
     const changed = new Set([
       ...recovery.map(({ plan }) => plan.packageName),
@@ -6220,9 +6229,6 @@ export async function runInit(input = {}) {
           result: { ...base, status: 'dry-run', command, verified: null, companions: companionResult(), ...companionCleanup(), ...dryRunEngineering, ...dryRunToolchain, ...(network === null ? {} : { networkZone: network }) },
         };
       }
-      if (foundation !== null && enablePluginMarketBundle(profile)) {
-        lines.push(`插件市场：已默认启用 ${PLUGIN_MARKET_BUNDLE}`);
-      }
       if (foundation !== null) {
         const current = profileSelection(profile);
         for (const plan of activePlans) {
@@ -6295,6 +6301,10 @@ export async function runInit(input = {}) {
       const waitingForIam = secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');
+      // 同版本维护的全部核验与写入已成功：最后才提交新增的市场选择，任何失败路径都不留下它。
+      if (foundation !== null && enablePluginMarketBundle(profile)) {
+        lines.push(`插件市场：已默认启用 ${PLUGIN_MARKET_BUNDLE}`);
+      }
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       if (!waitingForIam) lines.push(nextStepLine());
       return {

@@ -20,7 +20,7 @@
 >
 > 关联文档：[索引契约](<../services/market-index.md>)、[ADR-11／13](<../../architecture/plugin-registry-source-decision.md>)、[需求与场景基线](<../../requirements/requirements-baseline.md>)、[P0 取证单](<../../plans/market-p0-verification.md>)。
 >
-> 核验边界：2026-10-21 只读核对 DSH `0.2.1-rc.2` 的 `pluginMarket`、`pluginManager` 与索引解析器；2026-12-17 在锁定的 DSH `0.3.0-rc.2` 宿主上核对原生市场 bundle 的默认选择、索引源预置与用户保存值优先（`tests/forge-enterprise-host.test.mjs`）。未做企业 Artifactory 拉包、三目标安装或 AIHUB 索引实机验收。本文是评审稿，不代表企业已批准或安装已开放。
+> 核验边界：2026-10-21 只读核对 DSH `0.2.1-rc.2` 的 `pluginMarket`、`pluginManager` 与索引解析器；2026-12-17 在锁定的 DSH `0.3.0-rc.2` 宿主上核对原生市场 bundle 的默认选择、索引源预置与用户保存值优先；2026-12-18 补充核对 Git 地址校验规范化、换网络时更新或清除企业预置值，以及用户保存和显式清空跨换网络保留（`tests/plugin-market-config.test.mjs`、`tests/forge-enterprise-host.test.mjs`）。未做企业 Artifactory 拉包、三目标安装或 AIHUB 索引实机验收。本文是评审稿，不代表企业已批准或安装已开放。
 
 ## 1. 一页速览
 
@@ -44,7 +44,7 @@ flowchart LR
   C -->|安装/启用| E[用户 profile]
 ```
 
-一句话：**AIHUB 给目录，DSH 原生市场给入口，Artifactory 给包体；员工安装器默认选择原生市场，企业底座在用户尚未设置索引源时预置内网地址。**
+一句话：**AIHUB 给目录，DSH 原生市场给入口，Artifactory 给包体；员工安装器默认选择原生市场，企业底座在用户尚未设置索引源时预置内网地址，换网络时更新或清除企业预置值。**
 
 ## 2. 目标与非目标
 
@@ -77,7 +77,7 @@ flowchart LR
 
 ### 4.1 添加索引
 
-员工安装器在安装或维护已选企业底座的 profile 时，默认把 DSH 自带的 `@deepseek-ai/dsh-experimental-plugin-market-bundle` 选入 `dsh.profile.bundles`，不加入 `dependencies`。发布配置按网络分别给出默认索引源：`plugin.pluginMarket.dev.indexes` 用于开发测试网，`plugin.pluginMarket.office.indexes` 用于办公网（均为英文逗号分隔）。统一构建把它们分别写成 `config.pluginMarket.dev.indexes` 与 `config.pluginMarket.office.indexes` 数组，安装器写入的区域记录确定当前网络；原生市场随 profile 启动后，若该 profile 尚无用户保存的索引源，企业底座经原生 `pluginMarket.setIndexes` 写入当前网络那一组。用户已在「插件市场 → 索引源」保存过索引源（包括显式清空）时保留用户的值；网络区域未判定或当前网络未配置时索引源保持为空，按以下步骤手动添加。
+员工安装器在安装或维护已选企业底座的 profile 时，默认把 DSH 自带的 `@deepseek-ai/dsh-experimental-plugin-market-bundle` 选入 `dsh.profile.bundles`，不加入 `dependencies`。发布配置按网络分别给出默认索引源：`common.pluginMarket.dev.indexes` 用于开发测试网，`common.pluginMarket.office.indexes` 用于办公网（均为英文逗号分隔）。统一构建按锁定宿主规则校验并规范化地址后，把它们分别写成 `config.pluginMarket.dev.indexes` 与 `config.pluginMarket.office.indexes` 数组，安装器写入的区域记录确定当前网络。企业底座把最近一次企业预置的列表记在 profile 根目录的 `.heluo-plugin-market-defaults.json`（`0600`）：原生市场随 profile 启动后，若 Settings 用户层仍等于企业预置值，经原生 `pluginMarket.setIndexes` 写入当前网络那一组默认数组；换网络时更新为当前网络默认值，当前网络没有默认值时写入空列表清除旧预置。用户已在「插件市场 → 索引源」保存过索引源（包括显式清空）时，用户层与记录不同，底座删除记录并永久保留用户的值；Settings 读不出时不写入。网络区域未判定时不预置也不改写，当前网络未配置索引源时保持为空，按以下步骤手动添加。
 
 1. 打开「插件市场 → 索引源」。
 2. 粘贴 AIHUB 提供的只读 URL。

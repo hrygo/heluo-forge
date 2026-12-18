@@ -2595,8 +2595,8 @@ test('pluginMarket dev and office indexes are optional per-network lists with th
   const zones = { 'common.networkZones.dev': 'http://devops.corp.example', 'common.networkZones.office': 'http://devopsbg.corp.example' };
   const devIndexes = ['https://market-dev.corp.example/index.json', ['git+ssh://', 'git', '@git-dev.corp.example/team/index.git'].join('')];
   const officeIndexes = ['https://market-office.corp.example/index.json'];
-  const devPath = 'plugin.pluginMarket.dev.indexes';
-  const officePath = 'plugin.pluginMarket.office.indexes';
+  const devPath = 'common.pluginMarket.dev.indexes';
+  const officePath = 'common.pluginMarket.office.indexes';
   const built = build('market', {
     ...zones,
     [devPath]: devIndexes.join(', '),
@@ -2610,7 +2610,11 @@ test('pluginMarket dev and office indexes are optional per-network lists with th
   assert.equal(enterpriseConfigOf(absent.output).config.pluginMarket, undefined);
   assert.equal(absent.configKeys.includes('pluginMarket'), false);
   for (const path of [devPath, officePath]) {
-    for (const value of ['ftp://market.corp.example/index.json', 'https://market.corp.example/index.json, https://market.corp.example/index.json']) {
+    for (const value of [
+      'ftp://market.corp.example/index.json',
+      'https://market.corp.example/index.json, https://market.corp.example/index.json',
+      'https://market.corp.example/index.json, git+ssh://git.corp.example/team/index.git',
+    ]) {
       assert.throws(() => build('bad-market', { ...zones, [path]: value }),
         (error) => error.code === 'CONFIG_INVALID' && error.message.includes(path), path);
     }

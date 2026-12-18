@@ -5,6 +5,17 @@ import { join } from 'node:path';
 export const inject = ['loader'];
 
 const base = 'forgeEnterpriseBase';
+const PLUGIN_MARKET_STATE_FILE = '.heluo-plugin-market-defaults.json';
+const sameStrings = (left, right) => Array.isArray(left) && Array.isArray(right)
+  && left.length === right.length && left.every((value, index) => value === right[index]);
+async function readPluginMarketSeeded(profileDir) {
+  try {
+    const raw = JSON.parse(await readFile(join(profileDir, PLUGIN_MARKET_STATE_FILE), 'utf8'));
+    return raw?.schema === 1 && Array.isArray(raw.seeded) && raw.seeded.every((url) => typeof url === 'string') ? raw.seeded : null;
+  } catch {
+    return null;
+  }
+}
 const packages = [
   '@heluo/forge-engineering-bundle', '@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee',
   '@heluo/forge-plugin-devops-workbench', '@heluo/forge-plugin-skills-manager', '@heluo/forge-plugin-experts',
@@ -47,6 +58,19 @@ export function apply(ctx) {
         await root.get('pluginMarket').setIndexes(input.setPluginMarketIndexes);
       }
       if (input.pluginMarket) {
+        const profileDir = root.get('profileContext').dir;
+        if (Object.hasOwn(input.pluginMarket, 'waitForSeeded')) {
+          const expected = input.pluginMarket.waitForSeeded;
+          const deadline = Date.now() + 5000;
+          while (Date.now() < deadline) {
+            const seeded = await readPluginMarketSeeded(profileDir);
+            const matches = expected === null
+              ? seeded === null
+              : sameStrings(seeded, expected);
+            if (matches) break;
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+        }
         if (input.pluginMarket.waitForIndexes) {
           const deadline = Date.now() + 5000;
           while (root.get('pluginMarket').listIndexes().length === 0 && Date.now() < deadline) {
@@ -56,6 +80,7 @@ export function apply(ctx) {
         result.pluginMarket = {
           indexes: root.get('pluginMarket').listIndexes().map(({ url }) => url),
           user: root.get('settings').describe().find(({ ns }) => ns === 'plugin-market')?.user ?? null,
+          seeded: await readPluginMarketSeeded(profileDir),
         };
       }
       if (input.waitForReady) {

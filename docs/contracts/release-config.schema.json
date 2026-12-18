@@ -31,6 +31,9 @@
         "networkZones": {
           "$ref": "#/$defs/networkZones"
         },
+        "pluginMarket": {
+          "$ref": "#/$defs/pluginMarket"
+        },
         "build": {
           "$ref": "#/$defs/build"
         }
@@ -55,9 +58,6 @@
         },
         "telemetry": {
           "$ref": "#/$defs/telemetry"
-        },
-        "pluginMarket": {
-          "$ref": "#/$defs/pluginMarket"
         }
       },
       "required": [
@@ -121,6 +121,33 @@
         "office": {
           "type": "string",
           "description": "办公网的 DOP 入口，约束同上；两个入口须同时给出且不同，都不给时包内没有判定规则，安装器不做网络判定"
+        }
+      },
+      "additionalProperties": false
+    },
+    "pluginMarket": {
+      "type": "object",
+      "description": "DSH 原生插件市场的企业默认索引源，按开发测试网与办公网分别配置（@heluo/forge-enterprise-bundle）",
+      "properties": {
+        "dev": {
+          "type": "object",
+          "properties": {
+            "indexes": {
+              "type": "string",
+              "description": "开发测试网（DEV）的 DSH 原生插件市场默认索引源，多个以英文逗号分隔；每项是 http(s) 索引 JSON 地址或带一个可选 path、ref 参数的 git+https、git+ssh 仓库地址。统一配置文件的 config.pluginMarket.dev.indexes 为数组；安装后仅当安装器判定本机为开发测试网且用户尚未保存或修改索引源时，底座经原生 pluginMarket.setIndexes 写入；不填则本网络没有企业默认索引"
+            }
+          },
+          "additionalProperties": false
+        },
+        "office": {
+          "type": "object",
+          "properties": {
+            "indexes": {
+              "type": "string",
+              "description": "办公网（OA）的 DSH 原生插件市场默认索引源，多个以英文逗号分隔；每项是 http(s) 索引 JSON 地址或带一个可选 path、ref 参数的 git+https、git+ssh 仓库地址。统一配置文件的 config.pluginMarket.office.indexes 为数组；安装后仅当安装器判定本机为办公网且用户尚未保存或修改索引源时，底座经原生 pluginMarket.setIndexes 写入；不填则本网络没有企业默认索引"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -458,33 +485,6 @@
             "password": {
               "type": "string",
               "description": "ES 写入密码，随密钥清单交付到凭据库"
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "additionalProperties": false
-    },
-    "pluginMarket": {
-      "type": "object",
-      "description": "DSH 原生插件市场的默认索引源，按开发测试网与办公网分别配置（@heluo/forge-enterprise-bundle）",
-      "properties": {
-        "dev": {
-          "type": "object",
-          "properties": {
-            "indexes": {
-              "type": "string",
-              "description": "开发测试网（DEV）的 DSH 原生插件市场默认索引源，多个以英文逗号分隔；每项是 http(s) 索引 JSON 地址或 git+https、git+ssh 仓库地址。统一配置文件的 config.pluginMarket.dev.indexes 为数组；安装后仅当安装器判定本机为开发测试网且 profile 尚无用户保存的索引源时，底座经原生 pluginMarket.setIndexes 写入；不填则该网络不预置索引"
-            }
-          },
-          "additionalProperties": false
-        },
-        "office": {
-          "type": "object",
-          "properties": {
-            "indexes": {
-              "type": "string",
-              "description": "办公网（OA）的 DSH 原生插件市场默认索引源，多个以英文逗号分隔；每项是 http(s) 索引 JSON 地址或 git+https、git+ssh 仓库地址。统一配置文件的 config.pluginMarket.office.indexes 为数组；安装后仅当安装器判定本机为办公网且 profile 尚无用户保存的索引源时，底座经原生 pluginMarket.setIndexes 写入；不填则该网络不预置索引"
             }
           },
           "additionalProperties": false

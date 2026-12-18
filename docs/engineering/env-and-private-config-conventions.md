@@ -107,7 +107,7 @@
 | 解析 | 文档按 JSON 解析并展开成键记录；未知的部分、段或路径、放错了部分的段、文档不能携带的键按路径拒绝。文档来源的后续报错同样点路径。本地演练的两个来源——环境里的 `HELUO_RELEASE_CONFIG` 变量（就是文档）与每行 `路径=取值` 的文件——同样展开成键记录，报错点路径 |
 | 校验 | IAM、Gitee 与小原都复用插件的校验器；IAM 与 Gitee 的校验器与制品按字节绑定 |
 | 落点 | 非密钥写入员工包根的统一配置文件。IAM 的补丁行只留 `configFrom: "unified-file"`，小原的补丁行只留 `enabled: true`，都不带取值。IAM 客户端密钥与小原的两个令牌写入员工包的密钥清单；哪些扩展随包、各自适用哪个网络写进员工包清单的行 |
-| 运行期 | 安装器把统一配置文件复制到 profile 根。IAM 读它，企业底座读同一份并把每个命名空间公布在 `forgeEnterpriseBase` 上；小原读其中自己的命名空间；企业底座按 `network.zone` 选当前网络的一组 `pluginMarket.<网络>.indexes`，在原生市场的 profile 尚无用户保存的索引源时经原生 `pluginMarket.setIndexes` 写入默认值 |
+| 运行期 | 安装器把统一配置文件复制到 profile 根。IAM 读它，企业底座读同一份并把每个命名空间公布在 `forgeEnterpriseBase` 上；小原读其中自己的命名空间；企业底座按 `network.zone` 选当前网络的一组 `pluginMarket.<网络>.indexes`，结合 profile 侧预置记录在原生市场用户层仍为企业预置时经原生 `pluginMarket.setIndexes` 写入或清除默认值，用户保存或清空后保留用户选择 |
 
 ### 2.2 键目录
 
@@ -126,18 +126,18 @@
 | Gitee | `plugin.gitee.` 加 `cliPath`、`host`、`timeoutMs`、`authEnv`、`persistentToken` | 5 | 私有配置 | 否 | 历史组合包的 `heluo-gitee` 补丁行；不进员工包 |
 | 技能管理器 | `plugin.skills-manager.` 加 `dev.`、`office.` 各接 `serverUrl`、`namespaceId`、`secrets.username`、`secrets.password` | 8 | 私有配置 4，密钥 4 | 是 | 统一配置文件的 `config.skillsManager`；四个只读账号密码走员工包的密钥清单 |
 | 桌面采集 | `plugin.telemetry.` 下的 `clusterName`、`dev.clusterNodes`、`office.clusterNodes`、`secrets.username`、`secrets.password` | 5 | 私有配置 3，密钥 2 | 是 | `config.telemetry` 与密钥清单，五项一起配置或全部省略 |
-| 原生插件市场 | `plugin.pluginMarket.dev.indexes`、`plugin.pluginMarket.office.indexes` | 2 | 私有配置 | 是 | 统一配置文件的 `config.pluginMarket.dev.indexes`、`config.pluginMarket.office.indexes`；文档里英文逗号分隔，写进统一配置文件为该网络数组；底座按网络区域选当前网络，在 profile 尚无用户保存的索引源时经原生 `pluginMarket.setIndexes` 写入；要求 `common.networkZones` 两个入口 |
+| 原生插件市场 | `common.pluginMarket.dev.indexes`、`common.pluginMarket.office.indexes` | 2 | 私有配置 | 是 | 通用配置：统一配置文件的 `config.pluginMarket.dev.indexes`、`config.pluginMarket.office.indexes`；文档里英文逗号分隔，出包按锁定宿主规则校验规范化后为该网络数组；底座按网络区域选当前网络，以 profile 侧预置记录区分企业默认与用户选择并经原生 `pluginMarket.setIndexes` 写入、更换或清除；要求 `common.networkZones` 两个入口 |
 | 小原 | `plugin.xiaoyuan.` 加 `dev.`、`office.` 各接 `apiBaseUrl`、`brokerUrl`、`pulsarNamespace`、`secrets.pulsarToken`，以及 `botName` | 9 | 私有配置 7，密钥 2 | 是 | 统一配置文件的 `config.xiaoyuan`；两个令牌走员工包的密钥清单 |
 | 统一构建 | `common.build.publicLicense`、`common.build.companionNpmRegistry` | 2 | 普通配置 1，私有配置 1 | 是 | 构建自己的输入，不进任何文件 |
 
-发布配置文档分两部分。`common` 放不属于任何插件的取值：出包自己的输入、桌面壳的设置与两个网络判定入口。`plugin` 放插件自己的取值，一个插件一段。每个命名空间在所属部分里有一段，段里每个键在它的路径上：
+发布配置文档分两部分。`common` 放不属于任何插件的取值：出包自己的输入、桌面壳的设置、两个网络判定入口与原生插件市场的企业默认索引源。`plugin` 放插件自己的取值，一个插件一段。每个命名空间在所属部分里有一段，段里每个键在它的路径上：
 
 | 部分 | 段 | 归属 | 路径 | 例 |
 |---|---|---|---|---|
 | `plugin` | `iam` | `@heluo/forge-core-iam` | 字段名；客户端密钥在 `secrets.clientSecret`，它的文件变体 `secrets.clientSecretFile` 不进文档 | `plugin.iam.authMode`、`plugin.iam.secrets.clientSecret`、`plugin.iam.managedModels.baseURL` |
 | `plugin` | `telemetry` | `@heluo/forge-enterprise-bundle` | 采集按网络分组，写入账号和密码共用 | `plugin.telemetry.dev.clusterNodes` |
 | `plugin` | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | `<网络>.<字段>`，另有 `botName`；每个网络的令牌在 `<网络>.secrets.pulsarToken` | `plugin.xiaoyuan.dev.apiBaseUrl`、`plugin.xiaoyuan.office.secrets.pulsarToken` |
-| `plugin` | `pluginMarket` | `@heluo/forge-enterprise-bundle` | `<网络>.indexes`：各网络的英文逗号分隔索引源；统一配置文件中该网络是数组 | `plugin.pluginMarket.dev.indexes`、`plugin.pluginMarket.office.indexes` |
+| `common` | `pluginMarket` | `@heluo/forge-enterprise-bundle` | 通用配置：`<网络>.indexes` 是各网络的英文逗号分隔索引源，不是原生插件配置；统一配置文件中该网络是数组 | `common.pluginMarket.dev.indexes`、`common.pluginMarket.office.indexes` |
 | `plugin` | `skills-manager` | `@heluo/forge-plugin-skills-manager` | `<网络>.<字段>`；只读凭据在 `<网络>.secrets.username`、`<网络>.secrets.password` | `plugin.skills-manager.dev.serverUrl`、`plugin.skills-manager.office.secrets.password` |
 | `common` | `desktop` | `@heluo/forge-desktop` | 字段名；壳内登录会话的键在 `iam` 分组下 | `common.desktop.feedUrl`、`common.desktop.allowInsecureHttp`、`common.desktop.iamDisplayName`、`common.desktop.iam.sessionReuse` |
 | `common` | `networkZones` | 没有归属，只供安装器探测 | `dev`、`office` | `common.networkZones.dev` |
@@ -148,7 +148,7 @@
 
 桌面采集是企业底座内件，`telemetry` 不加入桌面扩展列表，也不受小原的区域限制。启用采集时必须同时提供两个网络的 ES 地址和安装器的网络判定入口。
 
-小原与桌面采集把各自的网络配置分成 `dev`、`office` 两组，文档的段里就是这两组，名字与插件配置里的相同。原生插件市场默认索引也分 `dev`、`office` 两组，但这两组是发布配置和企业底座为原生市场准备的输入，不是原生市场的配置形状：底座按网络区域取当前网络的一组数组，通过 `pluginMarket.setIndexes` 写入。扩展没有限定网络时，两个网络的取值都随包交付，因为出包时不知道包会装到哪个网络；插件在运行时按安装器判定的网络选用。管理员用扩展的区域键限定了网络，就只交付那些网络的取值，别的网络的键不能写（§5）。不拆成按网络的两份文档：那样两个网络共用的取值要写两遍，出包也要跑两次。
+小原与桌面采集把各自的网络配置分成 `dev`、`office` 两组，文档的段里就是这两组，名字与插件配置里的相同。原生插件市场默认索引也分 `dev`、`office` 两组，但这两组是通用配置里企业底座为原生市场准备的输入，不是原生插件配置形状：底座按网络区域取当前网络的一组数组，通过 `pluginMarket.setIndexes` 写入，并用 profile 侧的预置记录区分企业默认与用户选择。扩展没有限定网络时，两个网络的取值都随包交付，因为出包时不知道包会装到哪个网络；插件在运行时按安装器判定的网络选用。管理员用扩展的区域键限定了网络，就只交付那些网络的取值，别的网络的键不能写（§5）。不拆成按网络的两份文档：那样两个网络共用的取值要写两遍，出包也要跑两次。
 
 密钥只写在所属分组的 `secrets` 里，别处不写：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`，与那个网络的连接信息放在一起；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。`secrets` 只放密钥，不是密钥的键写进去，声明加载即失败；每个分组里 `secrets` 排在最后。引用名不另行声明，由路径得出：去掉 `secrets` 是密钥在密钥清单里的名字（`xiaoyuan.office.pulsarToken`），`<命名空间>_<名字>` 转成小写下划线是凭据引用（`xiaoyuan_office_pulsar_token`）。只有插件自己的配置用一个字段给出引用名时例外，即 IAM 的 `clientSecretRef`，那时声明用 `refField` 指出那个字段。
 
@@ -326,7 +326,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 
 文档是 Secret `HELUO_RELEASE_CONFIG` 的取值，由 `scripts/lib/release-config.mjs` 的 `releaseConfigFromJsonText` 解析：
 
-- 一个 JSON 对象，分 `common` 与 `plugin` 两部分：`common` 放不属于任何插件的取值，`plugin` 放插件自己的取值。每个命名空间在所属部分里有一段，段名是声明给的，缺省同命名空间名；段里每个键在它的路径上，取值是字符串；随网络变化的键在段里按网络再分一层，如 `plugin.xiaoyuan.office.apiBaseUrl`；密钥只写在所属分组的 `secrets` 里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`（§2.2）。现在有 8 个段携带取值：`common` 里的 `desktop`、`networkZones` 与 `build`，`plugin` 里的 `iam`、`xiaoyuan`、`skills-manager`、`telemetry` 与 `pluginMarket`。没有取值的部分可以不写，写了的部分必须是 JSON 对象。顶层还可以有 `$schema`，写文档形状的 JSON Schema 的地址：它只给编辑器用，构建不读它，键记录与暂存写出的文件都不带它；它不是字符串时拒绝。
+- 一个 JSON 对象，分 `common` 与 `plugin` 两部分：`common` 放不属于任何插件的取值，`plugin` 放插件自己的取值。每个命名空间在所属部分里有一段，段名是声明给的，缺省同命名空间名；段里每个键在它的路径上，取值是字符串；随网络变化的键在段里按网络再分一层，如 `plugin.xiaoyuan.office.apiBaseUrl`；密钥只写在所属分组的 `secrets` 里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`（§2.2）。现在有 8 个段携带取值：`common` 里的 `desktop`、`networkZones`、`pluginMarket` 与 `build`，`plugin` 里的 `iam`、`xiaoyuan`、`skills-manager` 与 `telemetry`。没有取值的部分可以不写，写了的部分必须是 JSON 对象。顶层还可以有 `$schema`，写文档形状的 JSON Schema 的地址：它只给编辑器用，构建不读它，键记录与暂存写出的文件都不带它；它不是字符串时拒绝。
 - 可携带的键是声明中 `ci` 为真的键，共 64 个。其余键写入即拒绝：声明里有、文档不携带的 11 个报 `CONFIG_INVALID` 并说明原因（Gitee 5 个、`plugin.iam.secrets.clientSecretFile`、扩展列表、禁用列表与三个区域键），声明里没有的报 `CONFIG_UNKNOWN_KEY`。两类拒绝都不猜测键的归属。扩展列表、禁用列表与区域键的报错把它们指向仓库的构建配置文件（§4.4）。
 - 未知的部分、未知的段与未知的路径报 `CONFIG_UNKNOWN_KEY` 并点名。段写在另一个部分之下，或仍按没有部分时的写法直接写在顶层，同样算未知，报错指出它所在的部分。部分、段与分组不是 JSON 对象，或取值不是字符串、带换行与空字节，报 `CONFIG_INVALID` 并点名路径。
 - 取值为空白的键按未设置处理，不进入暂存文件。
