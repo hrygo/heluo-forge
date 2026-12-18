@@ -12,7 +12,7 @@
 
 import { firstRunDone, installerTimings, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
 import { fail } from '../errors.mjs';
-import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, exposeProfileCli, firstRunNeeded, hasRetiredEnterpriseProfile, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, profileCliRegistrationCurrent, profileExistsForReset, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
+import { archiveIncompatibleProfile, archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, exposeProfileCli, firstRunNeeded, hasRetiredEnterpriseProfile, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, profileCliRegistrationCurrent, profileExistsForReset, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
 import { TITLE } from './messages.mjs';
 
 const DEFAULT_IAM_WATCH_BACKOFF_MS = Object.freeze([10_000, 15_000, 20_000, 30_000]);
@@ -309,6 +309,29 @@ export function createFirstRunController({ electron, options, context, log, now,
     scheduleNext();
   }
 
+  /**
+   * Archive an incompatible or retired profile before rebuilding it.
+   * A CLI target conflict means the shared CLI registry does not belong to this
+   * physical profile (e.g. stale desktop.json after recreating/migrating
+   * DSH_HOME, or another installation's registration). Leaving that registry
+   * untouched and continuing the archive lets the desktop workbench recover
+   * instead of deadlocking first-run; CLI availability is reconciled
+   * non-blockingly afterwards.
+   */
+  async function archiveForRebuild({ assets, env, profileDir, clearRecoveryLock = false }) {
+    try {
+      await archiveProfileForRebuild({
+        assets, env, profileDir, markerPath, clearRecoveryLock, now, canArchive: () => !context.lifecycle.quitting,
+      });
+    } catch (error) {
+      if (error?.code !== 'IAM_CLI_TARGET_CONFLICT') throw error;
+      log.warn('first-run.cli-withdraw-conflict', { code: error.code });
+      record(`=== ${now().toISOString()} 重建桌面配置时跳过冲突的命令行工具登记 (${error.code}) ===`);
+      if (context.lifecycle.quitting) return;
+      archiveIncompatibleProfile({ profileDir, markerPath, clearRecoveryLock, now });
+    }
+  }
+
   /** The installer-driven part: verify the package, install, record the run. */
   async function performFirstRun() {
     const shellTimings = {};
@@ -349,9 +372,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     if (canRebuild) {
       if (needsRebuild) {
         bridge.updateStatusStage?.('archive-rebuild');
-        await archiveProfileForRebuild({
-          assets, env: resolvedEnv, profileDir, markerPath, now, canArchive: () => !context.lifecycle.quitting,
-        });
+        await archiveForRebuild({ assets, env: resolvedEnv, profileDir });
         if (context.lifecycle.quitting) return;
       }
     }
@@ -479,9 +500,7 @@ export function createFirstRunController({ electron, options, context, log, now,
         if (context.lifecycle.quitting) return;
         options.preflightDesktopDelivery(installer, assets.pluginDirectory);
       }
-      await archiveProfileForRebuild({
-        assets, env, profileDir: environment.resolvedProfileDir(), markerPath, clearRecoveryLock: true, now, canArchive: () => !context.lifecycle.quitting,
-      });
+      await archiveForRebuild({ assets, env, profileDir: environment.resolvedProfileDir(), clearRecoveryLock: true });
       if (context.lifecycle.quitting) return;
     } catch (error) {
       context.firstRun.pendingProfileReset = true;
