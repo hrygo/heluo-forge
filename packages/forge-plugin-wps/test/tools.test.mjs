@@ -1,0 +1,235 @@
+/**
+ * 工具定义契约：镜像宿主 `tools.register()` 的判据。
+ *
+ * 宿主会拒的东西必须在这层就挡住——`register()` 抛错时插件里只少一个工具，
+ * 而"少了一个工具"在界面上没有任何痕迹（gitee 的 fake-host 也是这么守的）。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { buildDocsTools, DOCS_TOOLS, safeFileName } from '../src/tools.mjs';
+import { DocsError } from '../src/errors.mjs';
+
+const HOST_CONSTRAINTS = new Set([
+  'type', 'oneOf', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'const',
+]);
+const HOST_ANNOTATIONS = new Set(['description', 'title', 'default', 'examples']);
+
+function schemaViolations(node, path) {
+  if (node === undefined) return [`${path} 缺失`];
+  if (node === null || typeof node !== 'object' || Array.isArray(node)) return [`${path} 必须是对象`];
+  const out = [];
+  for (const key of Object.keys(node)) {
+    if (!HOST_CONSTRAINTS.has(key) && !HOST_ANNOTATIONS.has(key)) out.push(`${path}.${key} 不是宿主支持的关键字`);
+  }
+  if (node.properties && typeof node.properties === 'object') {
+    for (const [k, v] of Object.entries(node.properties)) out.push(...schemaViolations(v, `${path}.properties.${k}`));
+  }
+  if (node.items !== undefined) out.push(...schemaViolations(node.items, `${path}.items`));
+  return out;
+}
+
+function fakeKso() {
+  return {
+    async whoami() {
+      return { id: 'u1', name: '张三', scopes: ['kso.file.read'] };
+    },
+    async listDrives() {
+      return { items: [{ id: 'd1', name: '我的云盘' }], nextCursor: '' };
+    },
+    async listChildren() {
+      return {
+        items: [
+          { id: '1', name: 'a.docx', size: 100, mtime: '2026-11-30T10:00:00Z', isDir: false, url: 'http://kso.example.com/v7/files/1' },
+          { id: '2', name: 'b', size: 0, mtime: '', isDir: true },
+          { id: '3', name: 'c.pdf', size: 300, mtime: '', isDir: false },
+          { id: '4', name: 'd.xlsx', size: 400, mtime: '', isDir: false },
+        ],
+        total: 4,
+        nextCursor: 'n1',
+      };
+    },
+    async search() {
+      return { items: [{ id: '9', name: '命中.docx', size: 10, mtime: '' }], total: 1 };
+    },
+    async meta() {
+      return { id: '9', name: '命中.docx', size: 10, mtime: '', owner: '张三', path: '/x', revision: '3' };
+    },
+    async download() {
+      return { url: 'http://example.invalid/f', name: '命中.docx' };
+    },
+    async fetchBytes() {
+      return { bytes: Buffer.from('hello'), sha256: 'abc' };
+    },
+  };
+}
+
+function tools() {
+  return buildDocsTools({
+    kso: fakeKso(),
+    broker: { async status() { return { connected: true, state: 'connected', userName: '张三' }; } },
+    config: {},
+  });
+}
+
+test('恰好 6 个工具，名字与导出常量一致', () => {
+  const list = tools();
+  assert.equal(list.length, 6);
+  assert.deepEqual(list.map((d) => d.name), [...DOCS_TOOLS]);
+});
+
+test('每个工具都满足 output { schema, render, presentationMeta }', () => {
+  for (const def of tools()) {
+    assert.equal(typeof def.name, 'string');
+    assert.equal(typeof def.description, 'string');
+    assert.equal(typeof def.parameters, 'object');
+    assert.equal(typeof def.execute, 'function');
+    assert.equal(typeof def.output?.render, 'function', `${def.name} render`);
+    assert.equal(typeof def.output?.presentationMeta, 'function', `${def.name} presentationMeta`);
+    assert.deepEqual(def.output.schema, { type: 'object' });
+  }
+});
+
+test('参数与输出 schema 只用宿主支持的关键字，否则 register() 直接抛', () => {
+  for (const def of tools()) {
+    const violations = [...schemaViolations(def.parameters, `${def.name}.parameters`), ...schemaViolations(def.output.schema, `${def.name}.output.schema`)];
+    assert.deepEqual(violations, [], violations.join('; '));
+  }
+});
+
+test('列表类卡片只放前 3 条——meta 会写进会话日志，长列表会撑大日志', async () => {
+  const def = tools().find((d) => d.name === 'forge_docs_list');
+  const value = await def.execute({ parentId: '0' });
+  const meta = def.output.presentationMeta({ parentId: '0' }, value);
+  assert.equal(meta.kind, 'doc-list');
+  assert.equal(meta.items.length, 3);
+  assert.equal(meta.total, 4);
+  assert.equal(meta.hasMore, true);
+});
+
+test('卡片元数据不含 token 与内部字段', async () => {
+  for (const def of tools()) {
+    const value = await def.execute({ parentId: '0', keyword: 'kw', fileId: '9', destDir: '/tmp' });
+    const meta = def.output.presentationMeta({}, value);
+    const text = JSON.stringify(meta);
+    assert.equal(/eyJ|accessToken|refreshToken|client_secret|APPKEY/iu.test(text), false, `${def.name} 泄露字段`);
+  }
+});
+
+test('搜索卡片带来源词，用户才知道模型按什么查的', async () => {
+  const def = tools().find((d) => d.name === 'forge_docs_search');
+  const value = await def.execute({ keyword: '周报' });
+  const meta = def.output.presentationMeta({ keyword: '周报' }, value);
+  assert.equal(meta.source, '周报');
+  assert.equal(meta.total, 1);
+});
+
+test('空关键词不发请求，直接回错误信封', async () => {
+  const def = tools().find((d) => d.name === 'forge_docs_search');
+  const value = await def.execute({ keyword: '   ' });
+  assert.equal(value.ok, false);
+  assert.equal(value.tool, 'forge_docs_search');
+});
+
+test('工具内部异常被收敛成信封，不会把原始堆栈抛给宿主', async () => {
+  const bad = buildDocsTools({
+    kso: { async search() { throw new Error('boom'); } },
+    broker: { async status() { return {}; } },
+    config: {},
+  }).find((d) => d.name === 'forge_docs_search');
+  const value = await bad.execute({ keyword: 'x' });
+  assert.equal(value.ok, false);
+  assert.equal(value.code, 'DOCS_INTERNAL');
+});
+
+test('文件名清洗：远端名字里的路径分隔符不能逃出目标目录', () => {
+  assert.equal(safeFileName('../../etc/passwd'), 'passwd');
+  assert.equal(safeFileName('a/b\\c.docx'), 'c.docx');
+  assert.equal(safeFileName('   '), 'download');
+  assert.equal(safeFileName('a\u0000b.docx'), 'a_b.docx');
+});
+
+test('用户接口 404 时用个人盘归属人当身份，并标注 identitySource=drives', async () => {
+  // 某些私有化版本没有 /v7 用户接口，但盘接口是通的。此时不能把 404 说成
+  // 「没登录」——那会把用户引去重新授权，而问题根本不在授权。
+  const def = buildDocsTools({
+    kso: {
+      async whoami() {
+        const err = new Error('文档不存在或已被删除');
+        err.status = 404;
+        err.code = 'KSO_404';
+        err.reason = 'NOT_FOUND';
+        throw err;
+      },
+      async listDrives() {
+        return {
+          items: [
+            { id: 'd-team', name: '部门盘', alloteeType: 'group', alloteeId: 'g-1', owner: '' },
+            { id: 'd-me', name: '我的云盘', alloteeType: 'user', alloteeId: 'u-9', owner: '王五' },
+          ],
+          nextCursor: '',
+        };
+      },
+    },
+    broker: { async status() { return { connected: true, state: 'connected' }; } },
+    config: {},
+  }).find((d) => d.name === 'forge_docs_whoami');
+
+  const value = await def.execute();
+  assert.equal(value.ok, true);
+  assert.equal(value.identitySource, 'drives');
+  assert.equal(value.degraded, true);
+  assert.equal(value.driveId, 'd-me');
+  // 这条路径拿不到工号，绑定最多是 tagged，不能冒充 verified。
+  assert.equal(value.binding, 'unverified');
+  // 身份字段不再回传给模型：姓名与工号都是 PII（issue #260 的边界）。
+  assert.equal(value.user, undefined);
+  assert.equal(value.status.userName, undefined);
+});
+
+test('whoami 的非 404 失败仍按错误信封返回，不掩盖授权问题', async () => {
+  const def = buildDocsTools({
+    kso: {
+      async whoami() {
+        throw new DocsError('KSO_401', '授权已失效', {
+          kind: 'auth',
+          reason: 'NEED_REAUTH',
+          status: 401,
+        });
+      },
+    },
+    broker: { async status() { return {}; } },
+    config: {},
+  }).find((d) => d.name === 'forge_docs_whoami');
+
+  const value = await def.execute();
+  assert.equal(value.ok, false);
+  assert.equal(value.code, 'KSO_401');
+});
+
+test('列表卡片带上 link_url：列表项必须带可点击的分享链接', async () => {
+  const def = tools().find((d) => d.name === 'forge_docs_list');
+  const value = await def.execute({ parentId: '0' });
+  const meta = def.output.presentationMeta({ parentId: '0' }, value);
+  assert.equal(meta.items[0].url, 'http://kso.example.com/v7/files/1');
+});
+
+test('列表与搜索返回的每一条都带分享链接，缺失时用 meta 补查', async () => {
+  const kso = {
+    async listDrives() { return { items: [{ id: 'd1', name: '我的云盘' }], nextCursor: '' }; },
+    async listChildren() {
+      return { items: [{ id: 'f1', name: 'a.docx', url: '' }, { id: 'f2', name: 'b.docx' }], total: 2 };
+    },
+    async search() {
+      return { items: [{ id: 'f3', name: 'c.docx' }], total: 1 };
+    },
+    async meta({ fileId }) {
+      return { id: fileId, name: `${fileId}.docx`, url: `http://kso.example.com/l/${fileId}` };
+    },
+  };
+  const defs = buildDocsTools({ kso, broker: { async status() { return {}; } }, config: {} });
+  const listOut = await defs.find((d) => d.name === 'forge_docs_list').execute({ parentId: '0' });
+  assert.equal(listOut.items.every((item) => item.url.startsWith('http://kso.example.com/l/')), true);
+  const searchOut = await defs.find((d) => d.name === 'forge_docs_search').execute({ keyword: 'c' });
+  assert.equal(searchOut.items[0].url, 'http://kso.example.com/l/f3');
+});

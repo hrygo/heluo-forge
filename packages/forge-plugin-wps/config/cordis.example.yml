@@ -1,0 +1,56 @@
+# @heluo/forge-plugin-wps 的 profile 配置片段（**只在要覆盖包内预置值时才用**）
+#
+# 默认不需要这个文件：ksoBaseUrl 与 appId 在打包时写进了产物副本的 cordis.patch.yml，
+# 装完即用。只有"某台机器要指向别的环境"时，才把它追加到
+#   ~/.dsh/profiles/<profile>/cordis.patch.yml
+# 是 **cordis.patch.yml**（用户补丁层，在包内层之后应用）。同 id 的条目会合并到包内
+# 那一行上，所以 `name` 不用重写；也不能写成 cordis.yml，那一层宿主不读。
+#
+# 覆盖时**整块写全你要给的键**，别指望深层合并——合并语义不由我们控制。
+# 两项必填都给全：只覆盖其中一项，另一项会沿用包里的值，跨环境时最容易踩。
+#
+# 字段以 src/config.mjs 的 CONFIG_KEYS 为准，多一个未知键装配就会报
+# 「未知配置项：xxx」而不是静默忽略——这是故意的：拼错 ksoBaseUrl 会连到错误环境，
+# 而日志里看不出用户写过什么。
+#
+# **APPKEY 不写在这里**。它和 client_secret 是同一个值，只存在于凭据库：
+#   heluo-forge credential set --ref docs_appKey
+# 配置里出现 appKey 会被直接拒绝：它一旦进来，就会随 profile、--dump-config、日志外泄。
+
+- id: heluo-wps
+  config:
+    ksoBaseUrl: 'http://kso.example.com'        # 云文档站点，**不带** /openapi、不带尾斜杠
+    appId: 'AKxxxxxxxxxxxxxxxx'                   # 开发者后台的 APPID（= OAuth 的 client_id）
+
+    # 必须与后台登记值逐字符一致，端口也要一致；同一个 entry 只登记了 17890
+    redirectUri: 'http://127.0.0.1:17890/callback'
+    loopbackPort: 17890
+
+    # 默认六项：含下载/上传所需；kso.drive.readwrite 是列盘必需，kso.file.readwrite 是上传必需。
+    # 去掉用不到的项可以减少 403000001；但后台必须勾选并审批，否则授权页报 invalid scope。
+    scopes:
+      - kso.user_base.read
+      - kso.drive.read
+      - kso.drive.readwrite
+      - kso.file.read
+      - kso.file.readwrite
+      - kso.file.search
+
+    # 同一 method+uri+bodySha256 的签名头复用窗口。
+    # Kso-Date 容差未核验前保持 0；确认有容差后再提到 60，可省掉重复 list 的一轮 RTT。
+    # 注意 TTL>0 时轮换密钥，最长 ttl 秒内仍用旧值签（表现为"改了密钥还 401 一会儿"）。
+    signCacheTtlSeconds: 0
+
+    httpTimeoutMs: 15000
+    # 单次上传上限（字节）。超过直接拒绝，不做分块上传。
+    uploadMaxBytes: 104857600
+
+    # 身份硬校验：要求云文档返回的 ex_user_id（工号）等于 IAM 的 principal.subject。
+    # 默认开。**只有一种情况该关**：该环境的 IAM subject 不是工号（换成了 UUID 之类），
+    # 硬校验无从谈起，关掉后退到「发起授权的人」这一层标签比对，界面会标「未核验」。
+    # 关掉之后「浏览器 SSO 是别人的会话」这类串号就检测不到了，属于明确的安全降级。
+    identityStrict: true
+
+    # 密钥的引用名。只有"这个部署把 APPKEY 存在别的名字下"时才需要改。
+    # credentialRefs:
+    #   appKey: docs_appKey

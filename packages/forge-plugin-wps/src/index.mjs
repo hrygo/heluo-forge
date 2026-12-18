@@ -1,0 +1,407 @@
+/**
+ * `@heluo/forge-plugin-wps` 的 DSH Host 入口（Cordis Plugin）。
+ *
+ * 装配顺序与三条纪律：
+ *   1. `inject = []`，全部依赖走 `ctx.inject` 动态可选绑定。理由与 forge-devops-workbench 相同：
+ *      宿主服务到达顺序不定，静态注入会让插件卡在 pending，而本插件的工具面即使没有
+ *      `webServer` 也应该可用（只是没有界面）。
+ *   2. **配置不完整不抛装配期异常**。设计 §5.1 原本写"装配期抛 `DOCS_CONFIG_INCOMPLETE`"，
+ *      但真实后果比这严重：宿主把 `apply` 抛出的异常当成整条 entry 失败，插件与 5 个工具一起
+ *      消失，`--dump-config` 也看不出原因（forge-gitee 的补丁层注释里踩过这个坑）。
+ *      所以这里改成**降级**：工具照常注册，每次调用返回带缺失键名的错误信封（REQ-17）。
+ *   3. 卸载只做两件事：关回环、清签名缓存。token 留在凭据 seam 里——`apply` 抛错或热重载
+ *      不该把用户刚登录的授权抹掉。
+ */
+
+import { Config, resolveConfig, validateConfig } from './config.mjs';
+import { createDocsApi, toNodeRoute, DOCS_API_PREFIX } from './http.mjs';
+import { createKsoClient } from './kso-client.mjs';
+import { createLoginFlow } from './login.mjs';
+import { createOAuthClient } from './oauth.mjs';
+import { createSigner } from './signer.mjs';
+import { createTokenBroker } from './token-broker.mjs';
+import { createTokenStore, createBaselineStore, readSecret } from './store.mjs';
+import { buildDocsTools } from './tools.mjs';
+import { DocsError, KIND, REASON, normalizeError } from './errors.mjs';
+
+export const name = 'forge-wps';
+export const inject = [];
+export { Config, validateConfig };
+
+/** 可选服务查找：`ctx.get` 优先，`ctx[name]` 兜底（严格注入代理下后者会抛，故包一层）。 */
+function pickService(ctx, serviceName) {
+  if (!ctx) return null;
+  if (typeof ctx.get === 'function') {
+    try {
+      const svc = ctx.get(serviceName);
+      if (svc && typeof svc === 'object') return svc;
+    } catch {
+      // 服务未注册，继续试属性访问
+    }
+  }
+  try {
+    if (ctx[serviceName] && typeof ctx[serviceName] === 'object') return ctx[serviceName];
+  } catch {
+    // 严格注入代理：未声明 inject 时读 ctx[name] 会抛
+  }
+  return null;
+}
+
+/**
+ * @param {object} ctx Cordis Context
+ * @param {object} [rawConfig]
+ */
+export function apply(ctx, rawConfig = {}) {
+  const log = (event, fields) => {
+    try {
+      ctx?.logger?.info?.({ event, ...fields });
+    } catch {
+      // logger 不可用不影响功能
+    }
+  };
+  const warn = (event, fields) => {
+    try {
+      ctx?.logger?.warn?.({ event, ...fields });
+    } catch {
+      // 同上
+    }
+  };
+
+  let config = null;
+  let configError = null;
+  try {
+    config = resolveConfig(rawConfig);
+  } catch (err) {
+    configError = normalizeError(err);
+    warn('docs.config.incomplete', { code: configError.code, detail: configError.detail });
+  }
+
+  let credentialsRef = pickService(ctx, 'credentials');
+  let iamRef = pickService(ctx, 'iam');
+
+  /**
+   * 给 broker / login 用的身份视图。
+   *
+   * 为什么不直接把 `iamRef` 传进去：`iam` 服务可能比 `credentials` 晚到，
+   * 若在装配时捕获快照，晚到之后整个 runtime 要重建。包一层 getter，每次现取，
+   * 两种到达顺序都能工作。
+   *
+   * 也不缓存 principal：`getSession()` 本身是快照且不刷新，用户可能在别处登出，
+   * 缓存等于让「已登出」这个事实晚一步生效。
+   */
+  const iamView = {
+    getSession() {
+      try {
+        return iamRef?.getSession?.() ?? null;
+      } catch {
+        // 严格注入代理下读未声明服务会抛；这里已经声明了 iam，仍兜一层防宿主异常
+        return null;
+      }
+    },
+  };
+
+  /**
+   * 惰性装配：只有真的要用时才建客户端，配置缺失时把错误留给调用点。
+   *
+   * **装配不再需要网络**：CS 下线后，`ksoBaseUrl` / `appId` 由配置直接给出，
+   * 没有"问谁要配置"这一步，所以这里没有 await fetch、没有单飞、没有失败重试。
+   * 唯一还是异步的是凭据服务——它可能比本插件晚到。
+   */
+  let runtime = null;
+  let runtimePromise = null;
+  let runtimeError = configError;
+
+  async function ensureRuntime() {
+    if (runtime !== null) return runtime;
+    if (runtimeError) throw runtimeError;
+    if (!credentialsRef) {
+      throw new DocsError('DOCS_CREDENTIALS_UNAVAILABLE', '凭据服务不可用，无法保存或读取授权', {
+        kind: KIND.AUTH,
+        reason: REASON.CREDENTIALS_UNAVAILABLE,
+      });
+    }
+    if (runtimePromise !== null) return runtimePromise;
+
+    runtimePromise = (async () => {
+      const store = createTokenStore({ credentials: credentialsRef });
+      // 下载基线单独一条记录：断开连接要清 token，但基线属于工作上下文，不该一起消失。
+      const baselines = createBaselineStore({ credentials: credentialsRef });
+
+      /*
+       * 密钥**按引用现取**，两处共用同一个 getter：签名与换票用同一把 key，
+       * 也就不会出现"签名对、换票错"这种只在某一跳暴露的不一致。
+       * getter 每次调用都去凭据库读，轮换后下一次请求立即生效（P11 末条）。
+       */
+      const resolveAppKey = async () => {
+        const fromStore = await readSecret({
+          credentials: credentialsRef,
+          refName: config.credentialRefs.appKey,
+        });
+        if (fromStore !== '') return fromStore;
+        // 仅测试构建会带 testAppKey：凭据库没有值时回退到包内预置值；
+        // 正式包不含该字段，仍严格以凭据库为唯一来源。
+        return typeof config.testAppKey === 'string' ? config.testAppKey : '';
+      };
+
+      const oauth = createOAuthClient({
+        ksoBaseUrl: config.ksoBaseUrl,
+        apiPrefix: config.apiPrefix,
+        appId: config.appId,
+        resolveAppKey,
+        timeoutMs: config.httpTimeoutMs,
+        logger: log,
+      });
+
+      const broker = createTokenBroker({
+        store, oauth, iam: iamView, identityStrict: config.identityStrict,
+        fallbackScope: config.scopes.join(','), logger: log,
+      });
+      const signer = createSigner({
+        appId: config.appId,
+        resolveAppKey,
+        ttlSeconds: config.signCacheTtlSeconds,
+        logger: log,
+      });
+      const kso = createKsoClient({ config, broker, signer, logger: log });
+      const login = createLoginFlow({
+        config,
+        oauth,
+        broker,
+        kso,
+        iam: iamView,
+        identityStrict: config.identityStrict,
+        logger: log,
+      });
+
+      /**
+       * 给老记录补昵称。登录链路修好之前落库的 grant 里 `userName` 是空的，
+       * 设置页会一直显示"—"，除非用户重新授权一次。
+       *
+       * 节流 60 秒：`/status` 在授权等待期间每 1.5 秒被轮询一次，不节流等于拿界面
+       * 刷新频率去打 KSO。失败也返回 false 且不抛——缺昵称是缺信息，不是故障。
+       */
+      let identityRepairAt = 0;
+      let identityRepairInflight = null;
+      const repairIdentity = async () => {
+        const now = Date.now();
+        if (now - identityRepairAt < 60 * 1000) return false;
+        if (identityRepairInflight !== null) return identityRepairInflight;
+        identityRepairAt = now;
+        identityRepairInflight = (async () => {
+          try {
+            const me = await kso.whoami();
+            if (!me.name && !me.id) return false;
+            await broker.patchIdentity({
+              ...(me.name ? { userName: me.name } : {}),
+              ...(me.id ? { userId: me.id, userKey: me.id } : {}),
+            });
+            log('docs.identity.repaired', { hasName: Boolean(me.name), hasId: Boolean(me.id) });
+            return Boolean(me.name || me.id);
+          } catch (err) {
+            log('docs.identity.repair_failed', { reason: err?.reason ?? 'UNKNOWN' });
+            return false;
+          } finally {
+            identityRepairInflight = null;
+          }
+        })();
+        return identityRepairInflight;
+      };
+
+      const api = createDocsApi({
+        config,
+        broker,
+        login,
+        probe: () => oauth.probe(),
+        signMode: signer.mode,
+        repairIdentity,
+        logger: log,
+      });
+
+      log('docs.runtime.ready', {
+        ksoBaseUrl: config.ksoBaseUrl,
+        appId: config.appId,
+        // 只记模式，不记密钥：日志会落盘。
+        signMode: signer.mode,
+      });
+      return { store, baselines, oauth, broker, signer, kso, login, api, config };
+    })();
+
+    try {
+      runtime = await runtimePromise;
+    } catch (err) {
+      runtimePromise = null;
+      throw err;
+    }
+    runtimePromise = null;
+    return runtime;
+  }
+
+  /**
+   * 工具面用的代理：任何一个方法调用都会先逼出运行时。
+   * 这样"配置缺失"发生在工具调用时，而不是让整个包从宿主里消失。
+   * 这里的方法本身都返回 promise，所以包一层 await 不改变调用方看到的东西。
+   */
+  function lazy(target, methods) {
+    const out = {};
+    for (const method of methods) {
+      out[method] = async (...args) => {
+        const rt = await ensureRuntime();
+        return rt[target][method](...args);
+      };
+    }
+    return out;
+  }
+
+  const ksoProxy = lazy('kso', [
+    'whoami', 'listDrives', 'listChildren', 'listAllChildren', 'search', 'meta',
+    'download', 'fetchBytes', 'versions', 'requestUpload', 'putObject', 'commitUpload',
+  ]);
+  const brokerProxy = lazy('broker', ['status', 'getAccessToken', 'saveGrant', 'patchIdentity', 'disconnect']);
+  // 基线也要惰性：它和 kso 一样依赖 credentials 服务到齐，不能在 apply 期就建。
+  const baselinesProxy = {
+    get: async (fileId) => (await ensureRuntime()).baselines.get(fileId),
+    set: async (fileId, data) => (await ensureRuntime()).baselines.set(fileId, data),
+  };
+
+  const toolDefs = buildDocsTools({
+    kso: ksoProxy, broker: brokerProxy, baselines: baselinesProxy, config, logger: log,
+  });
+
+  // ---- 工具面 ----------------------------------------------------------------
+  let mountedTools = null;
+  const mountTools = (toolsSvc) => {
+    if (!toolsSvc || typeof toolsSvc.register !== 'function') return null;
+    if (mountedTools === toolsSvc) return null;
+    mountedTools = toolsSvc;
+    const disposers = toolDefs.map((def) => {
+      try {
+        return toolsSvc.register(def);
+      } catch (err) {
+        // 单个工具注册失败不该带垮其余几个；错误必须留痕，否则"少了一个工具"无从查起。
+        warn('docs.tools.register_failed', { tool: def.name, reason: String(err?.message ?? err) });
+        return null;
+      }
+    });
+    return () => {
+      for (const dispose of disposers) {
+        try {
+          dispose?.();
+        } catch {
+          // 重复注销，忽略
+        }
+      }
+      if (mountedTools === toolsSvc) mountedTools = null;
+    };
+  };
+
+  // ---- 界面数据端点 -----------------------------------------------------------
+  let mountedWebServer = null;
+  const mountRoute = (webServer) => {
+    if (!webServer || typeof webServer.register !== 'function') return;
+    if (mountedWebServer === webServer) return;
+    mountedWebServer = webServer;
+
+    // 路由处理器必须能在配置缺失时也回答：界面要靠它显示"缺什么配置"。
+    const handler = async (req, res) => {
+      let api;
+      try {
+        api = (await ensureRuntime()).api;
+      } catch (err) {
+        const e = normalizeError(err);
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(JSON.stringify({
+          ok: false,
+          error: { code: e.code, message: e.message, kind: e.kind, reason: e.reason, retryable: false },
+        }));
+        return;
+      }
+      await toNodeRoute(api)(req, res);
+    };
+
+    const reg = webServer.register({
+      kind: 'prefix',
+      path: DOCS_API_PREFIX,
+      handler,
+      description: 'Heluo Forge cloud docs API',
+    });
+    if (typeof reg === 'function') {
+      const disposer = () => {
+        try {
+          reg();
+        } catch {
+          // 已注销
+        }
+      };
+      if (typeof ctx?.effect === 'function') ctx.effect(() => disposer);
+    }
+  };
+
+  // ---- 动态注入 ---------------------------------------------------------------
+  if (typeof ctx?.inject === 'function') {
+    ctx.inject(['credentials'], (scope) => {
+      credentialsRef = scope.credentials;
+      // 凭据服务晚到时，之前记录下来的"不可用"要失效，允许重新装配。
+      if (runtimeError?.reason === REASON.CREDENTIALS_UNAVAILABLE) runtimeError = configError;
+      return () => {
+        if (credentialsRef === scope.credentials) credentialsRef = null;
+      };
+    });
+    /*
+     * `iam` **必须单独 inject**，不能和 credentials 写进同一个数组。
+     * 同一数组的语义是「这些服务都到齐才回调」：在没接统一认证的旧宿主上 `iam` 永远不到，
+     * 连带 credentials 也不触发，插件与 6 个工具会整条消失，而 `--dump-config` 看不出原因。
+     * 分开之后，iam 缺席只影响校验强度（降级为 unverified），不影响可用性。
+     */
+    ctx.inject(['iam'], (scope) => {
+      iamRef = scope.iam;
+      return () => {
+        if (iamRef === scope.iam) iamRef = null;
+      };
+    });
+    ctx.inject(['tools'], (scope) => {
+      const disposeAll = mountTools(scope.tools);
+      return () => disposeAll?.();
+    });
+    ctx.inject(['webServer'], (scope) => {
+      mountRoute(scope.webServer);
+      return () => {
+        if (mountedWebServer === scope.webServer) mountedWebServer = null;
+      };
+    });
+  }
+
+  // 服务可能已经在场，先尝试挂一次，再让 inject 处理后续变化。
+  const initialTools = pickService(ctx, 'tools');
+  if (initialTools) {
+    const dispose = mountTools(initialTools);
+    if (typeof dispose === 'function' && typeof ctx?.effect === 'function') ctx.effect(() => dispose);
+  }
+  const initialWebServer = pickService(ctx, 'webServer');
+  if (initialWebServer) mountRoute(initialWebServer);
+
+  if (typeof ctx?.effect === 'function') {
+    ctx.effect(() => () => {
+      // 只关回环与缓存：token 属于用户，不随插件生命周期清除。
+      try {
+        runtime?.login?.stop();
+      } catch {
+        // 未装配过，忽略
+      }
+      try {
+        runtime?.signer?.clearCache();
+      } catch {
+        // 同上
+      }
+      runtime = null;
+    });
+  }
+
+  /*
+   * 必须返回 undefined（或清理函数/清理函数集合）：
+   * Cordis 的 `Fiber._execute` 把 `apply` 的返回值当作 effect 处理，普通对象
+   * 会直接抛 `TypeError: Invalid effect`，整条 entry 启动失败，前面注册的工具
+   * 随 fiber 卸载一起消失——表现是"插件能显示、能授权，但模型工具列表里空无一物"。
+   * 清理逻辑已经通过 `ctx.effect` 注册，这里不再返回业务对象。
+   */
+  return undefined;
+}

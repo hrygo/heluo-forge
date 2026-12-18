@@ -42,7 +42,7 @@ test('every active downstream bundle declares a required profile-supplied base a
     }
   }
   assert.deepEqual(active.sort(), [
-    'forge-engineering-bundle', 'forge-plugin-devops', 'forge-plugin-devops-workbench', 'forge-plugin-egm', 'forge-plugin-experts', 'forge-plugin-gitee', 'forge-plugin-skills-manager',
+    'forge-engineering-bundle', 'forge-plugin-devops', 'forge-plugin-devops-workbench', 'forge-plugin-egm', 'forge-plugin-experts', 'forge-plugin-gitee', 'forge-plugin-skills-manager', 'forge-plugin-wps',
     'forge-plugin-xiaoyuan',
   ]);
   for (const name of internal) assert.equal(manifestOf(name).dsh?.bundle, undefined, name);
