@@ -8,6 +8,24 @@
 
 ## [Unreleased]
 
+## [0.3.1-test.3] - 2026-12-18
+
+本版启用面向已登录员工的桌面使用统计并补充技能名称、实际模型 ID 与桌面异常退出原因采集，优化 Windows 首次启动并发探测与安装进程树清理，改进系统托盘菜单分组、拆分桌面壳设计文档，并修复 Windows 右键菜单热唤起投递与「小原星跃」等待小游戏竞态无法显示的问题。
+
+### Changed
+
+- 拆分桌面壳详细设计 `docs/design/services/desktop-shell.md` 为主索引与 6 份专题子文档（`CORP-DSH-DESIGN-025A`–`025F`），保留原 §4–§12 兼容跳转锚点并明确并行 PR 维护规则，消除多条桌面端 PR 并行更新设计文档时的合并冲突（#1115）。
+- 优化 Windows 安装进程树清理、首启并发探测以及安装诊断日志去重（#1129）。
+- 桌面端系统托盘菜单改为三段式分组：更新与紧急恢复项置顶，设置与「更多」子菜单居中收纳原生入口及常规维护项，退出置底，菜单层级更清晰（#1135）。
+- 桌面异常退出记录区分工作台页面、状态页和运行时，补充内存不足、进程终止等原因及退出码，排除用户主动重载无响应页面产生的退出（#949）。
+- 已登录员工可从头像菜单或设置打开「使用统计」。本机记录 Token 用量和活动，使用概览复用上报账号按本人查询，账号没有读取权限时仍可查看本机用量（#949）。
+- 启用桌面采集后，各来源技能名称和实际调用的模型 ID 会进入本机待发送队列和统计索引。使用统计可区分自定义模型，历史匿名记录保留汇总（#949）。
+
+### Fixed
+
+- 修复 Windows 右键菜单在应用已运行时因 Chromium 重排 `second-instance` 参数导致文件/文件夹未能添加到对话的问题，并同步修复盘符根目录转义、工作区包含判定与冷启动投递超时窗口（#1130）。
+- 修复桌面端启动等待小游戏「小原星跃」因跨页异步中止调用竞态而无法显示的问题，启动等待界面可正常展示小游戏（#1137）。
+
 ## [0.3.1-test.2] - 2026-12-18
 
 本版新增桌面原生交互、文件管理器右键快速对话、默认启用并按网络预置索引的原生插件市场及使用统计，支持研发套件首装后后台安装 Teamflow 与失败重试；同时通过 V8 编译缓存、Windows Office 引擎按需解压、Python 字节码裁剪、Pulsar SDK 精简与目标平台 CLI 裁剪优化安装与启动性能，并完善升级自动关闭、等待页小游戏与 macOS 安装包重签及 Gatekeeper 指引，修复配置重建 CLI 冲突阻塞等问题。
@@ -346,7 +364,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.2...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.3...HEAD
+[0.3.1-test.3]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.2...v0.3.1-test.3
 [0.3.1-test.2]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.1...v0.3.1-test.2
 [0.3.1-test.1]: https://github.com/hrygo/heluo-forge/compare/v0.3.0...v0.3.1-test.1
 [0.3.0]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...v0.3.0
