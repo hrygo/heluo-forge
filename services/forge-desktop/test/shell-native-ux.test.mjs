@@ -131,20 +131,20 @@ test('login item defaults on, syncs at packaged startup, and can be turned off a
   const fx = world(t, { electron: { platform: 'darwin', isPackaged: true }, preferencesPath });
   assert.equal((await fx.shell.outcome).started, true);
   assert.deepEqual(fx.loginItems, [{ openAtLogin: true, openAsHidden: true, args: ['--hidden'] }]);
-  assert.equal(trayItem(fx, '开机自动启动').type, 'checkbox');
-  assert.equal(trayItem(fx, '开机自动启动').checked, true);
-  assert.equal(trayItem(fx, '全局快捷键唤起').checked, false);
+  assert.equal(trayItem(fx, '开机自启').type, 'checkbox');
+  assert.equal(trayItem(fx, '开机自启').checked, true);
+  assert.equal(trayItem(fx, '全局快捷键').checked, false);
 
-  trayItem(fx, '开机自动启动').click();
+  trayItem(fx, '开机自启').click();
   await tick();
   assert.deepEqual(fx.loginItems.at(-1), { openAtLogin: false, openAsHidden: true, args: ['--hidden'] });
-  assert.equal(trayItem(fx, '开机自动启动').checked, false);
+  assert.equal(trayItem(fx, '开机自启').checked, false);
   assert.equal(JSON.parse(readFileSync(preferencesPath, 'utf8')).openAtLogin, false);
 
-  trayItem(fx, '开机自动启动').click();
+  trayItem(fx, '开机自启').click();
   await tick();
   assert.deepEqual(fx.loginItems.at(-1), { openAtLogin: true, openAsHidden: true, args: ['--hidden'] });
-  assert.equal(trayItem(fx, '开机自动启动').checked, true);
+  assert.equal(trayItem(fx, '开机自启').checked, true);
   assert.equal(JSON.parse(readFileSync(preferencesPath, 'utf8')).openAtLogin, true);
 });
 
@@ -156,7 +156,7 @@ test('login item failure rolls the checkbox and preference back and warns', asyn
     preferencesPath,
   });
   assert.equal((await fx.shell.outcome).started, true);
-  assert.equal(trayItem(fx, '开机自动启动').checked, false);
+  assert.equal(trayItem(fx, '开机自启').checked, false);
   assert.equal(JSON.parse(readFileSync(preferencesPath, 'utf8')).openAtLogin, false);
   assert.equal(fx.messages.at(-1).message, '无法设置开机自动启动');
   assert.equal(toldOf(fx, 'openAtLogin.failed').length, 1);
@@ -169,9 +169,9 @@ test('global hotkey is off by default, toggles from the tray, hides/reveals the 
   assert.equal((await fx.shell.outcome).started, true);
   const window = fx.windows[0];
 
-  trayItem(fx, '全局快捷键唤起').click();
+  trayItem(fx, '全局快捷键').click();
   await tick();
-  assert.equal(trayItem(fx, '全局快捷键唤起').checked, true);
+  assert.equal(trayItem(fx, '全局快捷键').checked, true);
   assert.equal(fx.shortcuts.has('CommandOrControl+Shift+X'), true);
   assert.equal(JSON.parse(readFileSync(preferencesPath, 'utf8')).globalHotkeyEnabled, true);
 
@@ -180,13 +180,13 @@ test('global hotkey is off by default, toggles from the tray, hides/reveals the 
   fx.triggerShortcut('CommandOrControl+Shift+X');
   assert.equal(window.visible, true);
 
-  trayItem(fx, '全局快捷键唤起').click();
+  trayItem(fx, '全局快捷键').click();
   await tick();
-  assert.equal(trayItem(fx, '全局快捷键唤起').checked, false);
+  assert.equal(trayItem(fx, '全局快捷键').checked, false);
   assert.equal(fx.shortcuts.has('CommandOrControl+Shift+X'), false);
   assert.equal(JSON.parse(readFileSync(preferencesPath, 'utf8')).globalHotkeyEnabled, false);
 
-  trayItem(fx, '全局快捷键唤起').click();
+  trayItem(fx, '全局快捷键').click();
   await tick();
   assert.equal(fx.shortcuts.has('CommandOrControl+Shift+X'), true);
   trayItem(fx, '退出').click();
@@ -204,9 +204,9 @@ test('hotkey registration conflict degrades without crashing and keeps the switc
     preferencesPath,
   });
   assert.equal((await fx.shell.outcome).started, true);
-  trayItem(fx, '全局快捷键唤起').click();
+  trayItem(fx, '全局快捷键').click();
   await tick();
-  assert.equal(trayItem(fx, '全局快捷键唤起').checked, false);
+  assert.equal(trayItem(fx, '全局快捷键').checked, false);
   assert.equal(JSON.parse(readFileSync(preferencesPath, 'utf8')).globalHotkeyEnabled, false);
   assert.equal(toldOf(fx, 'hotkey.conflict').length, 1);
   assert.equal(fx.messages.at(-1).message, '全局唤起快捷键不可用');
@@ -231,16 +231,16 @@ test('Linux autostart follows XDG_CONFIG_HOME and removes the desktop entry when
   assert.match(content, /^Name=小原 Work$/mu);
   assert.match(content, /^Exec="\/opt\/heluo\/heluo-forge-enterprise" --hidden$/mu);
 
-  trayItem(fx, '开机自动启动').click();
+  trayItem(fx, '开机自启').click();
   await tick();
   assert.equal(existsSync(entry), false);
-  assert.equal(trayItem(fx, '开机自动启动').checked, false);
+  assert.equal(trayItem(fx, '开机自启').checked, false);
   assert.equal(JSON.parse(readFileSync(preferencesPath, 'utf8')).openAtLogin, false);
 
-  trayItem(fx, '开机自动启动').click();
+  trayItem(fx, '开机自启').click();
   await tick();
   assert.equal(existsSync(entry), true);
-  assert.equal(trayItem(fx, '开机自动启动').checked, true);
+  assert.equal(trayItem(fx, '开机自启').checked, true);
 });
 
 test('Linux autostart falls back to ~/.config/autostart when XDG_CONFIG_HOME is unset and cleans temp files on error', async (t) => {
@@ -268,7 +268,7 @@ test('Linux autostart falls back to ~/.config/autostart when XDG_CONFIG_HOME is 
     execPath: '/opt/heluo/heluo-forge-enterprise',
   });
   assert.equal((await failing.shell.outcome).started, true);
-  assert.equal(trayItem(failing, '开机自动启动').checked, false);
+  assert.equal(trayItem(failing, '开机自启').checked, false);
   assert.deepEqual(readdirSync(autostartDir), ['heluo-forge-enterprise.desktop']);
 });
 
@@ -309,9 +309,9 @@ test('macOS application menu View zoom routes through native-ux clamping, persis
 test('packaged controls are not shown in an unpackaged shell', async (t) => {
   const fx = world(t, { electron: { platform: 'win32' } });
   assert.equal((await fx.shell.outcome).started, true);
-  assert.equal(trayItem(fx, '开机自动启动'), undefined);
-  assert.equal(trayItem(fx, '全局快捷键唤起'), undefined);
-  assert.deepEqual(fx.trays[0].menu.map((item) => item.label ?? item.type), ['小原 Work · 运行中', 'separator', '设置…', 'separator', '退出']);
+  assert.equal(trayItem(fx, '开机自启'), undefined);
+  assert.equal(trayItem(fx, '全局快捷键'), undefined);
+  assert.deepEqual(fx.trays[0].menu.map((item) => item.label ?? item.type), ['小原 Work', 'separator', '设置…', 'separator', '退出']);
 });
 
 test('--hidden stays in the tray for a daily start, while first run and failures still show the window', async (t) => {

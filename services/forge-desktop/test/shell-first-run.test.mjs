@@ -460,7 +460,7 @@ test('desktop CLI with a manual path stays quiet until the user requests and cop
     assert.equal((await fx.shell.outcome).started, true);
     assert.deepEqual(fx.messages, []);
     assert.deepEqual(fx.copies, []);
-    const action = fx.trays[0].menu.find(({ label }) => label === '修复命令行工具（需用完整命令）');
+    const action = fx.trays[0].menu.find(({ label }) => label === '修复命令行（需手动）');
     assert.equal(action?.enabled, true);
     fx.answerNext(1, 0);
     action.click();
@@ -507,7 +507,7 @@ test('a busy registration lock is put on record with its owner for the administr
   assert.match(diagnostic, /命令行工具未启用 \(IAM_CLI_REGISTRATION_BUSY\)/u);
   assert.ok(diagnostic.includes(note), 'the lock and its owner are on record');
   assert.equal(fx.messages.length, 0, 'a busy lock during startup stays quiet');
-  assert.ok(fx.trays[0].menu.some(({ label }) => label === '修复命令行工具（暂不可用）'));
+  assert.ok(fx.trays[0].menu.some(({ label }) => label === '修复命令行（不可用）'));
 });
 
 test('desktop CLI failures stay quiet during startup and manual repair still reports its result', async (t) => {
@@ -559,7 +559,7 @@ test('desktop CLI failures stay quiet during startup and manual repair still rep
   const diagnostic = readFileSync(diagnosticLog, 'utf8');
   assert.match(diagnostic, /IAM_CLI_TARGET_UNAVAILABLE/);
   assert.doesNotMatch(diagnostic, /do not echo the underlying value/);
-  const action = second.trays[0].menu.find(({ label }) => label === '修复命令行工具（暂不可用）');
+  const action = second.trays[0].menu.find(({ label }) => label === '修复命令行（不可用）');
   assert.equal(action?.enabled, true);
   action.click();
   await until(() => second.messages.length === 1, 'the failed repair result');
@@ -647,7 +647,7 @@ test('a desktop without a tray can repair and copy the CLI command from Help wit
   assert.deepEqual(fx.messages, []);
   assert.deepEqual(fx.trays, []);
   const help = fx.windows[0].menu?.find(({ label }) => label === '帮助');
-  const repair = help?.submenu.find(({ label }) => label === '修复命令行工具（需用完整命令）');
+  const repair = help?.submenu.find(({ label }) => label === '修复命令行（需手动）');
   assert.equal(repair?.enabled, true);
   fx.answerNext(0);
   repair.click();

@@ -78,7 +78,7 @@ test('the update notice opens from the tray and from its shortcut, each only onc
   assert.equal(fx.views.length, 1);
   pending.resolve({ status: 'ready', available: { version: '0.3.0', force: false } });
   await tick();
-  assert.equal(fx.trays[0].menu.find(({ label }) => label === '更新待安装 v0.3.0').accelerator, 'CommandOrControl+Alt+U');
+  assert.equal(fx.trays[0].menu.find(({ label }) => label === '更新待安装 v0.3.0').accelerator, undefined);
   assert.equal(Boolean(findTrayItem(fx, '检查更新')), false);
 
   // From the tray: a closed window comes back with the notice expanded and focused.
@@ -276,7 +276,7 @@ test('a download retry rechecks the offer, reflects a new required policy, and k
   await fx.shell.outcome;
   await tick();
   assert.notEqual(fx.views[1]?.visible, true);
-  fx.trays[0].menu.find(({ label }) => label === '更新未完成，点击处理').click();
+  fx.trays[0].menu.find(({ label }) => label === '更新未完成').click();
   await tick();
   const view = fx.views[1].webContents;
   assert.equal(view.fileLoads.at(-1).query.phase, 'download-error');
