@@ -26,26 +26,30 @@ function open(home) {
   const db = new DatabaseSync(file, { timeout: 0 });
   try {
     const version = db.prepare('PRAGMA user_version').get().user_version;
-    if (version !== 1 && (version !== 0 || db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get())) {
+    if (version !== 2 && (version !== 0 || db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get())) {
       throw new Error('ACTIVITY_VERSION');
     }
     db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF');
     if (version === 0) db.exec(`BEGIN IMMEDIATE;
       CREATE TABLE daily_tokens (
-        owner TEXT NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL CHECK(tokens BETWEEN 0 AND 9007199254740991),
+        owner TEXT NOT NULL, day TEXT NOT NULL,
+        input INTEGER NOT NULL CHECK(input >= 0), output INTEGER NOT NULL CHECK(output >= 0),
+        cache_read INTEGER NOT NULL CHECK(cache_read BETWEEN 0 AND input),
+        CHECK(input + output <= 9007199254740991),
         PRIMARY KEY (owner, day)
       ) STRICT, WITHOUT ROWID;
-      PRAGMA user_version=1; COMMIT`);
-    const add = db.prepare(`INSERT INTO daily_tokens (owner,day,tokens) VALUES (?,?,?)
-      ON CONFLICT(owner,day) DO UPDATE SET tokens = tokens + excluded.tokens`);
+      PRAGMA user_version=2; COMMIT`);
+    const add = db.prepare(`INSERT INTO daily_tokens (owner,day,input,output,cache_read) VALUES (?,?,?,?,?)
+      ON CONFLICT(owner,day) DO UPDATE SET input = input + excluded.input,
+        output = output + excluded.output, cache_read = cache_read + excluded.cache_read`);
     const prune = db.prepare('DELETE FROM daily_tokens WHERE day < ?');
-    const read = db.prepare('SELECT day,tokens FROM daily_tokens WHERE owner=? AND day BETWEEN ? AND ?');
+    const read = db.prepare('SELECT day,input,output,cache_read AS cacheRead FROM daily_tokens WHERE owner=? AND day BETWEEN ? AND ?');
     return {
-      append(owner, tokens, now) {
+      append(owner, { input, output, cacheRead }, now) {
         const { start, today } = calendar(now);
         db.exec('BEGIN IMMEDIATE');
         try {
-          add.run(owner, today, tokens);
+          add.run(owner, today, input, output, cacheRead);
           prune.run(start);
           db.exec('COMMIT');
         } catch (error) {
@@ -56,7 +60,7 @@ function open(home) {
       read(owner, now) {
         const { start, today } = calendar(now);
         const rows = read.all(owner, start, today);
-        return { today, totals: Object.fromEntries(rows.map(row => [row.day, row.tokens])) };
+        return { today, days: Object.fromEntries(rows.map(({ day, ...counts }) => [day, counts])) };
       },
       close() { db.close(); },
     };
@@ -67,12 +71,12 @@ function open(home) {
 }
 
 // DSH reports disjoint input/cache buckets. Reasoning is already included in output.
-function tokenCount(usage) {
+function tokenCounts(usage) {
   if (!usage) return;
-  const counts = [usage.inputTokens, usage.outputTokens, usage.cacheReadTokens ?? 0, usage.cacheWriteTokens ?? 0];
-  if (!counts.every(n => Number.isSafeInteger(n) && n >= 0)) return;
-  const total = counts.reduce((a, b) => a + b, 0);
-  return Number.isSafeInteger(total) ? total : undefined;
+  const { inputTokens, outputTokens: output, cacheReadTokens: cacheRead = 0, cacheWriteTokens: cacheWrite = 0 } = usage;
+  if (![inputTokens, output, cacheRead, cacheWrite].every(n => Number.isSafeInteger(n) && n >= 0)) return;
+  const input = inputTokens + cacheRead + cacheWrite;
+  if (input + output > 0 && Number.isSafeInteger(input + output)) return { input, output, cacheRead };
 }
 
 export function localActivity({ iam, home, now = Date.now, warn }) {
@@ -98,7 +102,7 @@ export function localActivity({ iam, home, now = Date.now, warn }) {
       if (turn.step === data.step) return;
       // A settlement can include both a final usage and its cumulative stream samples.
       const usage = data.usage ?? data.stream?.findLast(row => row.chunk?.type === 'usage')?.chunk.usage;
-      const tokens = tokenCount(usage);
+      const tokens = tokenCounts(usage);
       if (!tokens) return;
       turn.step = data.step;
       (store ??= open(home)).append(owner, tokens, now());

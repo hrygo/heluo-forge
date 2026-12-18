@@ -1659,8 +1659,7 @@ window.__ModuleLoader__.load({
       .fiam-stats :is(header,.fiam-stat-pair,.fiam-stat-metrics > div) {
         display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       .fiam-stats header { flex-wrap: wrap; margin-bottom: 16px; }
-      .fiam-stat-heading { margin-right: auto; }
-      .fiam-stat-heading > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; }
+      .fiam-stat-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; margin-right: auto; }
       .fiam-stats h2 { font: var(--dsw-font-m-18); font-weight: 600; }
       .fiam-stats h3 { font-size: 15px; font-weight: 600; line-height: 22px; }
       .fiam-stats :is(small,time) { font-size: 12px; line-height: 18px; color: var(--soft); }
@@ -1672,40 +1671,24 @@ window.__ModuleLoader__.load({
       .fiam-stats p { font-size: 13px; color: var(--soft); }
       .fiam-stat-card { background: var(--surface); border: var(--stroke) solid var(--line);
         border-radius: var(--dsw-radius-xl); padding: 14px 18px; min-width: 0; }
-      .fiam-stats .fiam-stat-top, .fiam-stat-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
-      .fiam-stat-top { gap: 12px; }
-      .fiam-stat-top .fiam-stat-card { display: grid; align-content: start; row-gap: 12px; }
-      .fiam-stat-top .fiam-stat-card:first-child {
-        background: linear-gradient(115deg,color-mix(in srgb,var(--accent) 7%,var(--surface)),var(--surface));
-        border-color: color-mix(in srgb,var(--accent) 12%,var(--line)); }
-      .fiam-stat-total { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
-      .fiam-stat-total h3, .fiam-stat-metrics dt { display: flex; align-items: center; gap: 8px; }
-      .fiam-stat-total h3 { font-size: 14px; font-weight: 500; }
-      .fiam-stat-total svg { color: var(--accent); flex-shrink: 0; }
-      .fiam-stat-total strong { display: block; font-size: clamp(23px, 5.4cqi, 30px); line-height: 1.25;
-        letter-spacing: -.035em; font-weight: 600; margin-top: 6px; overflow-wrap: anywhere; }
-      .fiam-stat-breakdown { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; justify-content: space-between; }
-      .fiam-stat-breakdown[tabindex] { cursor: help; border-radius: var(--dsw-radius-xs); }
-      .fiam-stat-breakdown span { margin-left: 5px; color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 500; }
-      .fiam-stat-ring { flex: none; position: relative; width: 58px; aspect-ratio: 1; display: grid;
-        place-content: center; text-align: center; }
-      .fiam-stat-ring::before { content: ''; position: absolute; inset: 0;
-        background: conic-gradient(var(--accent) var(--used),var(--dsw-alias-border-l4) 0);
-        mask: radial-gradient(closest-side,transparent 82%,currentColor 85% 97%,transparent 100%); }
-      .fiam-stat-ring small { font-size: 10px; line-height: 14px; }
-      .fiam-stat-ring b { font-size: 11px; font-weight: 600; line-height: 14px; }
-      .fiam-stats .warn { --accent: var(--dsw-alias-state-warn-primary); }
-      .fiam-stats .danger { --accent: var(--dsw-alias-state-error-primary); }
-      .fiam-stat-top .fiam-stat-status { color: var(--accent); }
-      .fiam-stat-columns { padding-inline: 0; }
+      .fiam-stat-tokens { display: grid; grid-template-columns: minmax(0,1.55fr) repeat(3,minmax(0,1fr)); align-items: center;
+        gap: 12px; background: linear-gradient(110deg,color-mix(in srgb,var(--accent) 7%,var(--surface)),var(--surface) 65%); }
+      .fiam-stat-tokens dt { font-size: 13px; color: var(--soft); }
+      .fiam-stat-tokens dd { font-size: clamp(15px,3.2cqi,19px); font-weight: 600; line-height: 1.3;
+        margin-top: 6px; overflow-wrap: anywhere; letter-spacing: -.02em; }
+      .fiam-stat-tokens > div:first-child { border-inline-end: var(--stroke) solid var(--line); padding-inline-end: 10px; }
+      .fiam-stat-tokens > div:first-child dt { color: inherit; display: flex; align-items: center; gap: 6px; font-weight: 500; }
+      .fiam-stat-tokens > div:first-child dd { font-size: clamp(22px,4.7cqi,28px); }
+      .fiam-stat-tokens > div:not(:first-child) { text-align: right; }
+      .fiam-stat-tokens svg { color: var(--accent); flex-shrink: 0; }
+      .fiam-stat-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); padding-inline: 0; }
       .fiam-stat-columns > section { padding-inline: 18px 24px; min-width: 0;
         display: grid; grid-template-rows: auto 1fr; gap: 12px; }
       .fiam-stat-columns > section + section { border-inline-start: var(--stroke) solid var(--line); padding-inline: 24px 18px; }
       .fiam-stat-columns .fiam-stat-pair { flex-wrap: wrap; gap: 2px 8px; }
       .fiam-stat-metrics { display: grid; grid-auto-rows: 1fr; gap: 8px; }
-      .fiam-stat-metrics dt { font-size: 13px; color: var(--soft); }
+      .fiam-stat-metrics dt { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--soft); }
       .fiam-stat-metrics dd { font-size: 16px; line-height: 22px; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
-      .fiam-stat-glance .fiam-stat-metrics dd { font-size: 17px; }
       .fiam-stat-calendar { width: min(100%, calc(var(--stats-weeks) * 20px - 3px)); align-self: center; }
       .fiam-stat-grid { display: grid; grid-template-columns: repeat(var(--stats-weeks), minmax(0,1fr)); gap: 3px; }
       .fiam-stat-day { padding: 0; appearance: none; aspect-ratio: 1; width: 100%; min-width: 0; border: 0;
@@ -1737,15 +1720,17 @@ window.__ModuleLoader__.load({
       .fiam-stat-loading { padding: 26px; align-self: center; text-align: center; color: var(--soft); }
       @media (max-resolution: 1.5dppx) { .fiam-stats { --stroke: 1px; } }
       @container (max-width: 519px) {
+        .fiam-stat-tokens { grid-template-columns: repeat(3,minmax(0,1fr)); }
+        .fiam-stat-tokens > div:first-child { grid-column: 1 / -1; border: 0; padding: 0; }
+        .fiam-stat-tokens > div:not(:first-child) { text-align: left; }
         .fiam-stats header [role=tablist] { order: 1; width: 100%; box-sizing: border-box; }
         .fiam-stats header [role=tab] { padding: 0 4px; }
         .fiam-stat-bar { display: none; }
         .fiam-stat-models .fiam-stat-pair { justify-content: flex-end; }
-        .fiam-stat-top .fiam-stat-card { padding: 14px 12px; }
         .fiam-stat-columns > section, .fiam-stat-columns > section + section { padding-inline: 12px; }
       }
       @container (max-width: 459px) {
-        .fiam-stats .fiam-stat-top, .fiam-stat-columns { grid-template-columns: minmax(0,1fr); }
+        .fiam-stat-columns { grid-template-columns: minmax(0,1fr); }
         .fiam-stat-columns > section + section { border: 0; border-top: var(--stroke) solid var(--line); margin-top: 16px; padding-top: 16px; }
         .fiam-stat-models :is(th,td) { font-size: 12px; padding-left: 4px; overflow-wrap: anywhere; }
         .fiam-stat-models th, .fiam-stat-models th:nth-child(2) { width: 17%; }
@@ -5466,7 +5451,8 @@ window.__ModuleLoader__.load({
       );
     }
 
-    // §14.4 我的统计（仅隔离预览装配数据源）
+    // §14.4 使用统计（仅隔离预览装配数据源）
+    const statsLabel = '使用统计';
     const statsRanges = [
       { value: 'today', label: '今天', days: 1 },
       { value: 'last7Days', label: '近 7 天', days: 7 },
@@ -5475,7 +5461,6 @@ window.__ModuleLoader__.load({
     const statsNumber = n => n.toLocaleString('zh-CN');
     const statsPercent = (n, total) => total > 0 ? (100 * n / total).toFixed(1) + '%' : '—';
     const statsDuration = ms => ms == null ? '—' : (ms / 1000).toFixed(1) + ' 秒';
-    const statsMoney = cents => '¥' + (cents / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const statsModelNames = {
       'deepseek-chat': 'DeepSeek Chat', 'deepseek-reasoner': 'DeepSeek Reasoner',
       'deepseek-v4-pro': 'DeepSeek V4 Pro', 'deepseek-v4-flash': 'DeepSeek V4 Flash', other: '其他模型',
@@ -5567,7 +5552,6 @@ window.__ModuleLoader__.load({
     function statsGlyph(name) {
       const paths = {
         tokens: 'M2 6l8-4 8 4-8 4z M2 10l8 4 8-4 M2 14l8 4 8-4',
-        wallet: 'M3 6V5a2 2 0 0 1 2-2h10 M3 6h13a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6z M17 10h-4a1.5 1.5 0 0 0 0 3h4',
         calendar: 'M5 4h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M7 2v4m6-4v4M3 8h14M7 12l2 2 4-4',
         chat: 'M10 3c-4.3 0-7.5 2.8-7.5 6.6 0 1.6.6 3 1.7 4.2L3.5 17l3.9-1.2c.8.3 1.7.4 2.6.4 4.3 0 7.5-2.8 7.5-6.6S14.3 3 10 3z M7 9.5h6m-3-3v6',
         send: 'M2 8.5 18 2l-6.5 16-2.3-7.2z M9.2 10.8 18 2',
@@ -5578,38 +5562,32 @@ window.__ModuleLoader__.load({
         strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: paths[name] }));
     }
 
-    function statsTotal(icon, title, value, chart) {
-      return h('div', { className: 'fiam-stat-total' },
-        h('div', null, h('h3', null, statsGlyph(icon), title), h('strong', null, value)), chart);
-    }
+    const statsTokenTotal = day => day.input + day.output;
 
-    function statsBreakdown(first, left, second, right, focusable = false) {
-      return h('div', { className: 'fiam-stat-breakdown', tabIndex: focusable ? 0 : undefined },
-        h('small', null, first, h('span', null, left)), h('small', null, second, h('span', null, right)));
-    }
-
-    function statsBudget(budget) {
-      if (!budget || ![budget.used, budget.remaining, budget.total].every(Number.isSafeInteger)) {
-        return h('div', { className: 'fiam-stat-card' }, statsTotal('wallet', '本月剩余预算', '—'),
-          h('small', null, budget === null ? '未设置本月预算' : '预算暂不可用'));
+    function statsTokenUsage(activity, length) {
+      const counts = { input: 0, cacheRead: 0, output: 0 };
+      if (activity) {
+        // The host supplies Beijing date keys. Do not shift these into the device time zone.
+        const first = new Date(Date.parse(activity.today) - (length - 1) * 86400000).toISOString().slice(0, 10);
+        for (const [date, day] of Object.entries(activity.days)) {
+          if (date < first || date > activity.today) continue;
+          counts.input += day.input;
+          counts.cacheRead += day.cacheRead;
+          counts.output += day.output;
+        }
       }
-      const { used, remaining, total } = budget;
-      const ratio = total > 0 ? used / total : 1;
-      const tone = ratio >= 0.9 ? 'danger' : ratio >= 0.8 ? 'warn' : '';
-      const status = !total ? '预算为零' : ratio >= 1 ? '本月预算已用完' : ratio >= 0.9 ? '剩余额度较少' : ratio >= 0.8 ? '预算即将用完' : '';
-      const ring = total > 0 && h('div', { className: 'fiam-stat-ring', style: { '--used': Math.min(100, ratio * 100) + '%' } },
-        h('small', null, '已用'), h('b', null, statsPercent(used, total)));
-      return h('div', { className: 'fiam-stat-card ' + tone },
-        statsTotal('wallet', '本月剩余预算', statsMoney(remaining), ring),
-        statsBreakdown('已用', statsMoney(used), '预算', statsMoney(total)),
-        status && h('small', { className: 'fiam-stat-status' }, status));
+      const metric = (name, value, icon) => h('div', null,
+        h('dt', null, icon, name), h('dd', null, activity ? statsNumber(value) : '—'));
+      return h('dl', { className: 'fiam-stat-card fiam-stat-tokens' },
+        metric('本机 Token 用量', statsTokenTotal(counts), statsGlyph('tokens')),
+        metric('输入', counts.input), metric('其中缓存命中', counts.cacheRead), metric('输出', counts.output));
     }
 
     function statsHeatmap(activity, Tooltip, pending) {
       const heading = h('div', { className: 'fiam-stat-pair' }, h('h3', null, 'Token 活动'), h('small', null, '本机 · 近三个月'));
       if (!activity) return h('section', null, heading, h('p', { role: 'status' },
         pending ? '正在读取本机记录…' : '暂时无法读取本机记录，请刷新。'));
-      const { today, totals } = activity;
+      const { today, days } = activity;
       const last = new Date(today);
       const start = Date.UTC(last.getUTCFullYear(), last.getUTCMonth() - 2, 1);
       const end = Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 1, 1);
@@ -5617,7 +5595,7 @@ window.__ModuleLoader__.load({
       const dayMs = 86400000;
       const count = (end - start) / dayMs;
       const columns = Math.ceil((first + count) / 7);
-      const positive = Object.values(totals).filter(n => n > 0).sort((a, b) => a - b);
+      const positive = Object.values(days).map(statsTokenTotal).filter(n => n > 0).sort((a, b) => a - b);
       const limits = [1, 2, 3, 4].map(q => positive[Math.ceil(q * positive.length / 5) - 1]);
       const months = [];
       const cells = Array.from({ length: columns * 7 }, (_, index) => {
@@ -5628,7 +5606,7 @@ window.__ModuleLoader__.load({
           return h('span', { key: index, className: 'fiam-stat-day', 'aria-hidden': true, style });
         }
         const date = new Date(start + i * dayMs).toISOString().slice(0, 10);
-        const value = date <= today ? totals[date] ?? 0 : 0;
+        const value = date <= today && days[date] ? statsTokenTotal(days[date]) : 0;
         const label = date.replace(/^(\d+)-(\d+)-(\d+)$/, '$1年$2月$3日') + '\n' + statsNumber(value) + ' Token';
         const level = !value ? 0 : positive[0] === positive.at(-1) ? 3 : 1 + limits.filter(limit => value > limit).length;
         if (date.endsWith('-01')) months.push(h('span', { key: date, style: { gridColumn: column } }, Number(date.slice(5, 7)) + '月'));
@@ -5649,22 +5627,6 @@ window.__ModuleLoader__.load({
         h('div', { className: 'fiam-stat-calendar', style: { '--stats-weeks': columns } },
           h('div', { className: 'fiam-stat-grid' }, ...cells),
           h('div', { className: 'fiam-stat-grid fiam-stat-months' }, ...months)));
-    }
-
-    function statsSample({ days, budget }, length, Tooltip) {
-      const windowDays = days.slice(-length);
-      const complete = windowDays.every(d => Number.isSafeInteger(d.input) && Number.isSafeInteger(d.output));
-      const input = windowDays.reduce((sum, d) => sum + (d.input ?? 0), 0);
-      const output = windowDays.reduce((sum, d) => sum + (d.output ?? 0), 0);
-      const total = input + output;
-      const breakdown = statsBreakdown('输入', complete ? statsNumber(input) : '—', '输出', complete ? statsNumber(output) : '—', complete && total > 0);
-      return h('div', { className: 'fiam-stat-top' },
-        h('div', { className: 'fiam-stat-card' },
-          statsTotal('tokens', 'Token 消耗', complete ? statsNumber(total) : '—'),
-          complete && total > 0 ? h(Tooltip, { portal: true, side: 'bottom', openOnClick: true,
-            label: '输入占比 ' + statsPercent(input, total) + ' · 输出占比 ' + statsPercent(output, total) }, breakdown) : breakdown,
-          !complete && h('small', null, '部分日期暂无数据')),
-        statsBudget(budget));
     }
 
     function statsMetrics(label, entries, subtitle) {
@@ -5719,20 +5681,15 @@ window.__ModuleLoader__.load({
           statsMetrics('工具与技能', [['工具调用', usage.tools], ['技能触发', usage.skills], ['专家委派', usage.experts]])));
     }
 
-    function StatsPanel({ sample, Tooltip, SegmentedControl }) {
+    function StatsPanel({ Tooltip, SegmentedControl }) {
       const [period, setPeriod] = React.useState('last7Days');
       const { ready, pending, notice, data, activity, refresh } = usePersonalStats();
       const length = statsRanges.find(r => r.value === period).days;
-      const instant = data ? Date.parse(data.updatedAt) : Date.now();
-      const local = new Date(instant + 8 * 3600000).toISOString();
-      const today = local.slice(0, 10);
-      const preview = React.useMemo(() => ready ? sample(today) : null, [sample, ready, today]);
+      const local = data && new Date(Date.parse(data.updatedAt) + 8 * 3600000).toISOString();
       return h('div', { className: 'fiam-stats' }, h('style', null, statsStyles),
         h('header', null,
-          h('div', { className: 'fiam-stat-heading' },
-            h('div', null, h('h2', null, '我的统计'),
-              data && h('time', { dateTime: data.updatedAt }, '更新于 ' + local.slice(5, 10) + ' ' + local.slice(11, 16))),
-            ready && h('small', null, '隔离预览 · 顶部用量和预算为示例')),
+          h('div', { className: 'fiam-stat-heading' }, h('h2', null, statsLabel),
+            data && h('time', { dateTime: data.updatedAt }, '更新于 ' + local.slice(5, 10) + ' ' + local.slice(11, 16))),
           h(SegmentedControl, { id: 'fiam-period', label: '统计周期', options: statsRanges, value: period, onChange: setPeriod }),
           h(Tooltip, { label: '刷新', portal: true, side: 'bottom' },
             h('button', { type: 'button', className: 'fiam-stat-refresh', 'aria-label': '刷新', disabled: pending || !ready, onClick: refresh },
@@ -5741,12 +5698,12 @@ window.__ModuleLoader__.load({
                 h('path', { d: 'M17 4v5h-5 M17 9a7 7 0 1 0-1.1 5.1' }))))),
         h('div', { role: 'tabpanel', id: 'fiam-period-' + period + '-panel', 'aria-labelledby': 'fiam-period-' + period,
           'aria-busy': Boolean(pending) },
-          ready && statsSample(preview, length, Tooltip),
-          notice && h('p', { role: 'status' }, notice),
+          ready && statsTokenUsage(activity, length),
+          notice && (!ready || data) && h('p', { role: 'status' }, notice),
           ready && h('div', { className: 'fiam-stat-card fiam-stat-columns fiam-stat-glance' },
-            statsHeatmap(activity, Tooltip, pending),
-            !data && pending && h('div', { role: 'status', className: 'fiam-stat-loading' }, '正在获取统计数据…'),
-            data && statsOverview(data[period], length)),
+            data ? statsOverview(data[period], length) : h('section', null, h('h3', null, '使用概览'),
+              h('p', { role: 'status', className: 'fiam-stat-loading' }, pending ? '正在获取统计数据…' : notice)),
+            statsHeatmap(activity, Tooltip, pending)),
           data && !data[period].empty && statsReport(data[period])));
     }
 
@@ -5964,7 +5921,7 @@ window.__ModuleLoader__.load({
           statsAvailable && isSignedIn && openSettings ? h('button', {
             type: 'button', className: 'fiam-launcher-menu-item',
             onClick: () => { onClose(); openSettings('forge-my-stats'); },
-          }, h(StatsIcon, { size: 15 }), h('span', null, '我的统计')) : null,
+          }, h(StatsIcon, { size: 15 }), h('span', null, statsLabel)) : null,
           h('button', {
             type: 'button',
             className: 'fiam-launcher-menu-item',
@@ -7647,16 +7604,15 @@ window.__ModuleLoader__.load({
         const navigate = sectionNavigatorOf(ctx);
         // No service in a normal install: no section, menu action or statistics request.
         ctx.inject?.(['forgeStatsPreview', 'slots'], scope => {
-          if (typeof scope.forgeStatsPreview?.sample !== 'function') return;
-          const { sample } = scope.forgeStatsPreview;
+          if (scope.forgeStatsPreview?.enabled !== true) return;
           const { Tooltip, SegmentedControl } = require('@deepseek-ai/dsh-client-ui-primitives');
           scope.slots.inject('settings.section.icon', () => scope.slots.register({
             name: 'settings.section.icon', id: 'forge-my-stats',
           }, StatsIcon));
           scope.slots.inject('settings.section', () => {
             const off = scope.slots.register({
-              name: 'settings.section', id: 'forge-my-stats', order: -5, label: () => '我的统计',
-              inject: () => ({ sample, Tooltip, SegmentedControl }),
+              name: 'settings.section', id: 'forge-my-stats', order: -5, label: () => statsLabel,
+              inject: () => ({ Tooltip, SegmentedControl }),
             }, StatsPanel);
             statsAvailable = true;
             return () => { statsAvailable = false; off(); };

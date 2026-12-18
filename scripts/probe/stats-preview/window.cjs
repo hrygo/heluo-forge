@@ -58,12 +58,16 @@ async function start() {
   await run(finish + '.click()');
 
   await click('.fiam-launcher-btn');
-  const menu = "[...document.querySelectorAll('.fiam-launcher-menu-item')].find(b=>b.textContent==='我的统计')";
+  const menu = "[...document.querySelectorAll('.fiam-launcher-menu-item')].find(b=>b.textContent==='使用统计')";
   await until('!!' + menu);
   assert.equal(queries, 0);
   await run(menu + '.click()');
   await until("!!document.querySelector('.fiam-stat-heading time')");
   assert.equal(queries, 1);
+  assert.equal(await run("document.querySelector('.fiam-stat-heading h2').textContent"), '使用统计');
+  assert.doesNotMatch(await run("document.querySelector('.fiam-stats').innerText"), /Token 消耗|预算|输入占比|示例/);
+  const usage = () => run("[...document.querySelectorAll('.fiam-stat-tokens dd')].map(el => el.textContent)");
+  assert.deepEqual(await usage(), ['0', '0', '0', '0']);
   if (!smoke) return;
   const capture = async name => {
     await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
@@ -73,7 +77,7 @@ async function start() {
     if (screenshots) writeFileSync(join(screenshots, name + '.png'), (await web.capturePage()).toPNG());
   };
   const layout = await run(`(() => {
-    const [chart, overview] = document.querySelectorAll('.fiam-stat-glance section');
+    const [overview, chart] = document.querySelectorAll('.fiam-stat-glance section');
     const grid = chart.querySelector('.fiam-stat-grid');
     const cells = grid.querySelectorAll('.fiam-stat-day');
     const today = grid.querySelector('[aria-current]').getAttribute('aria-label').match(/[0-9]+/g).slice(0, 3).map(Number);
@@ -81,9 +85,11 @@ async function start() {
     const dates = [...grid.querySelectorAll('button')];
     const title = document.querySelector('.fiam-stat-heading h2').getBoundingClientRect();
     const updated = document.querySelector('.fiam-stat-heading time').getBoundingClientRect();
-    const { height, right } = grid.getBoundingClientRect();
+    const { height, left } = grid.getBoundingClientRect();
     const rows = [...overview.querySelectorAll('dd')].map(el => el.getBoundingClientRect());
-    return { height, beside: right < overview.getBoundingClientRect().left,
+    const toolsSize = getComputedStyle(document.querySelector('.fiam-stat-details section:last-child dd')).fontSize;
+    return { height, beside: overview.getBoundingClientRect().right < left,
+      sameSize: [...overview.querySelectorAll('dd')].every(el => getComputedStyle(el).fontSize === toolsSize),
       aligned: chart.offsetTop === overview.offsetTop && rows.length === 4 && rows.every((row, i) =>
         Math.abs(row.right - rows[0].right) < 1 && (!i || rows[i - 1].bottom < row.top)),
       complete: cells.length % 7 === 0 && dates.length === count && dates.every(day =>
@@ -91,18 +97,15 @@ async function start() {
       timestamp: updated.left > title.right && updated.top < title.bottom, summary: Boolean(overview.querySelector('p')) };
   })()`);
   assert.ok(layout.complete, 'full weeks through the last day of the month');
-  assert.ok(layout.beside && layout.height <= 145, 'compact calendar and overview must share a row');
+  assert.ok(layout.beside && layout.height <= 145, 'compact calendar should sit to the right of the overview');
   assert.ok(layout.aligned, 'overview should align with the calendar and list four right-aligned values');
+  assert.ok(layout.sameSize, 'overview and tools should use the same number size');
   assert.ok(layout.timestamp && !layout.summary, 'timestamp beside title, metrics without summary');
   for (const mode of ['light', 'dark']) {
     nativeTheme.themeSource = mode;
     await until("matchMedia('(prefers-color-scheme: " + mode + ")').matches");
     await capture(mode);
   }
-  await click('.fiam-stat-breakdown');
-  await until("document.querySelector('[role=tooltip]')?.textContent.includes('输入占比')");
-  await click('.fiam-stat-breakdown');
-  await until("!document.querySelector('[role=tooltip]')");
   await click('#fiam-period-today');
   await until("document.querySelector('.fiam-stat-glance .fiam-stat-metrics > div:last-child dd')?.textContent === '16'");
   assert.ok(await run(`(() => {
@@ -125,6 +128,7 @@ async function start() {
   await until("document.querySelector('.fiam-stat-refresh')?.disabled === false");
   const recorded = "document.querySelector('.fiam-stat-day[aria-current]')?.getAttribute('aria-label').endsWith('1,300 Token')";
   await until(recorded);
+  assert.deepEqual(await usage(), ['1,300', '1,000', '200', '300']);
   await click('.fiam-stat-day[aria-current]');
   await until("document.querySelector('[role=tooltip]')?.textContent.endsWith('1,300 Token')");
   await capture('activity');
@@ -135,9 +139,10 @@ async function start() {
   await run(section('企业账号') + '.click()');
   await until("!document.querySelector('.fiam-stats')");
   assert.equal(queries, 2);
-  await run(section('我的统计') + '.click()');
+  await run(section('使用统计') + '.click()');
   await until("!!document.querySelector('.fiam-stat-heading time')");
   await until(recorded);
+  assert.deepEqual(await usage(), ['1,300', '1,000', '200', '300']);
   assert.equal(queries, 3);
   window.setSize(960, 640);
   await capture('compact');
@@ -145,9 +150,9 @@ async function start() {
   await run("document.querySelector('.fiam-stats').style.maxWidth = '380px'");
   await capture('narrow');
   assert.ok(await run(`(() => {
-    const [chart, overview] = document.querySelectorAll('.fiam-stat-glance section');
-    return chart.getBoundingClientRect().bottom < overview.getBoundingClientRect().top;
-  })()`), 'a narrow container should stack the overview below the calendar');
+    const [overview, chart] = document.querySelectorAll('.fiam-stat-glance section');
+    return overview.getBoundingClientRect().bottom < chart.getBoundingClientRect().top;
+  })()`), 'a narrow container should stack the calendar below the overview');
   assert.equal(queries, 3);
   console.log('Desktop stats: 1 query per entry, 0 on date/period changes, 1 on refresh');
   app.exit(0);

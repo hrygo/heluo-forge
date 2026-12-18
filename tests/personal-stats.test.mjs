@@ -162,7 +162,10 @@ test('local activity counts only the final usage of each live attempt, cache inc
   f.emit('assistant/message', { step: 2, usage: { inputTokens: 2, outputTokens: 5 } });
   f.emit('assistant/message', { step: 3, usage: { inputTokens: -1, outputTokens: 9 } });
   f.emit('assistant/message', { step: 4 });
-  assert.deepEqual(f.read(), { today: '2026-12-31', totals: { '2026-12-31': 1317 } });
+  const firstDay = { input: 1009, output: 308, cacheRead: 150 };
+  const single = { input: 1000, output: 300, cacheRead: 150 };
+  assert.deepEqual(f.read(), { today: '2026-12-31', days: { '2026-12-31': firstDay } });
+  assert.equal(firstDay.input + firstDay.output, 1317);
   f.setTime('2026-12-31T16:00:00Z');
   f.emit('assistant/message', { step: 5, usage });
   f.emit('turn/end');
@@ -173,19 +176,31 @@ test('local activity counts only the final usage of each live attempt, cache inc
   const copy = f.file + '.backup';
   copyFileSync(f.file, copy);
   f.reopen();
-  assert.deepEqual(f.read().totals, { '2026-12-31': 1317, '2027-01-01': 1300 });
+  assert.deepEqual(f.read().days, { '2026-12-31': firstDay, '2027-01-01': single });
   f.setTime('2027-02-28T16:00:00Z');
   f.emit('turn/start');
   f.emit('assistant/message', { usage });
-  assert.deepEqual(f.read().totals, { '2027-01-01': 1300, '2027-03-01': 1300 });
+  assert.deepEqual(f.read().days, { '2027-01-01': single, '2027-03-01': single });
   f.close();
   const db = new DatabaseSync(f.file, { readOnly: true });
   try { assert.equal(db.prepare('SELECT count(*) n FROM daily_tokens').get().n, 2); } finally { db.close(); }
   copyFileSync(copy, f.file);
   f.reopen();
   f.setTime('2027-01-20T16:00:00Z');
-  assert.deepEqual(f.read().totals, { '2026-12-31': 1317, '2027-01-01': 1300 });
+  assert.deepEqual(f.read().days, { '2026-12-31': firstDay, '2027-01-01': single });
   assert.deepEqual(f.warnings, []);
+});
+
+test('cache reads are a subset of input, distinct from cache writes and unaffected by replay', t => {
+  const f = activityFixture(t);
+  f.emit('turn/start');
+  for (const step of [1, 2]) {
+    const usage = { inputTokens: 12, outputTokens: 4, cacheReadTokens: 8, cacheWriteTokens: 5 };
+    f.replay(f.emit('assistant/message', { step, usage }));
+  }
+  f.emit('assistant/message', { step: 3, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: -1 } });
+  f.reopen();
+  assert.deepEqual(f.read().days['2026-12-31'], { input: 50, output: 8, cacheRead: 16 });
 });
 
 test('local usage cannot follow a login change or be read by another subject', t => {
@@ -200,16 +215,16 @@ test('local usage cannot follow a login change or be read by another subject', t
   f.emit('turn/start');
   f.binding = 'new-login';
   record();
-  assert.deepEqual(f.read().totals, {});
+  assert.deepEqual(f.read().days, {});
   f.emit('turn/start');
   record();
   f.emit('turn/start');
   f.session.principal.subject = 'other-example';
   record();
   assert.equal(f.read(f.owner), null);
-  assert.deepEqual(f.read().totals, {});
+  assert.deepEqual(f.read().days, {});
   f.session.principal.subject = 'example-a';
-  assert.deepEqual(f.read().totals, { '2026-12-31': 16 });
+  assert.deepEqual(f.read().days, { '2026-12-31': { input: 12, output: 4, cacheRead: 0 } });
 });
 
 test('local SQLite busy, failed commit and unsupported version leave the original totals intact', t => {
@@ -224,17 +239,17 @@ test('local SQLite busy, failed commit and unsupported version leave the origina
     record();
     assert.equal(f.read(), null);
     db.exec('ROLLBACK');
-    assert.equal(f.read().totals['2026-12-31'], 5);
+    assert.deepEqual(f.read().days['2026-12-31'], { input: 1, output: 4, cacheRead: 0 });
     db.exec("CREATE TRIGGER fail_update BEFORE UPDATE ON daily_tokens BEGIN SELECT RAISE(ABORT, 'fail'); END");
     f.emit('turn/start');
     record();
-    assert.equal(f.read().totals['2026-12-31'], 5);
+    assert.deepEqual(f.read().days['2026-12-31'], { input: 1, output: 4, cacheRead: 0 });
     db.exec('DROP TRIGGER fail_update');
     f.emit('turn/start');
     record();
-    assert.equal(f.read().totals['2026-12-31'], 10);
+    assert.deepEqual(f.read().days['2026-12-31'], { input: 2, output: 8, cacheRead: 0 });
     f.close();
-    db.exec('PRAGMA user_version=2');
+    db.exec('PRAGMA user_version=3');
   } finally { db.close(); }
   assert.deepEqual(f.warnings, ['ACTIVITY_WRITE', 'ACTIVITY_READ', 'ACTIVITY_WRITE']);
   const bytes = readFileSync(f.file);
@@ -247,13 +262,13 @@ test('local SQLite busy, failed commit and unsupported version leave the origina
 
 test('the local projection shares the admission and login gate but is independent of ES availability', async () => {
   const owners = [];
-  const local = { today: '2026-12-17', totals: { '2026-12-17': 1300 } };
+  const local = { today: '2026-12-17', days: { '2026-12-17': { input: 1000, output: 300, cacheRead: 200 } } };
   const f = setup({ read(owner) { owners.push(owner); return local; } });
   assert.equal((await f.send({ headers: {} })).statusCode, 401);
   assert.equal(owners.length, 0);
   assert.deepEqual((await f.send()).body.localActivity, local);
   assert.deepEqual(owners, [f.owner]);
-  assert.doesNotMatch(JSON.stringify(f.calls), /1300|localActivity|daily_tokens/);
+  assert.doesNotMatch(JSON.stringify(f.calls), /cacheRead|localActivity|daily_tokens/);
   f.read = () => { throw new Error('unavailable'); };
   assert.deepEqual((await f.send()).body.localActivity, local);
   f.read = () => { f.binding = 'new-login'; throw new Error('unavailable'); };

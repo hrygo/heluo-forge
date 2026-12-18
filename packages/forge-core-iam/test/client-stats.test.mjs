@@ -13,19 +13,20 @@ const summary = {
   last30Days: { ...fixture, empty: true },
 };
 
-function find(node, type) {
-  if (node?.type === type) return node;
+function find(node, type, className) {
+  if (node?.type === type && (!className || node.props.className === className)) return node;
   for (const item of node?.children ?? []) {
-    const result = find(item, type);
+    const result = find(item, type, className);
     if (result) return result;
   }
 }
 
-async function mount(t, budget = { total: 50000, used: 17320, remaining: 32680 }, month = '2026-12') {
+async function mount(t, month = '2026-12') {
   let view = { state: 'ready', signedIn: true, sessionBinding: 'login-a' };
   const requests = [];
   const today = month + '-15';
-  let answer = () => Response.json({ ...summary, localActivity: { today, totals: { [today]: 1300, [month + '-14']: 1300 } } });
+  const day = { input: 1000, output: 300, cacheRead: 200 };
+  let answer = () => Response.json({ ...summary, localActivity: { today, days: { [today]: day, [month + '-14']: day } } });
   const panel = await mountPanel((path, options) => {
     if (path === '/api/forge-iam/view') return Promise.resolve(Response.json(view));
     assert.equal(path, '/api/forge-telemetry/me/summary');
@@ -36,16 +37,13 @@ async function mount(t, budget = { total: 50000, used: 17320, remaining: 32680 }
     clientModules: { '@deepseek-ai/dsh-client-ui-primitives': { SegmentedControl: 'segments', Tooltip: 'hint' } },
     ctxExtras: {
       inject(keys, use) { if (keys.includes('forgeStatsPreview')) use(this); },
-      forgeStatsPreview: { sample: () => ({
-        days: Array.from({ length: 15 }, (_, n) => ({ date: month + '-' + String(n + 1).padStart(2, '0'), input: 10, output: 5 })),
-        budget,
-      }) },
+      forgeStatsPreview: { enabled: true },
     },
   });
   t.after(() => { if (!closed) panel.close(); });
   let closed = false;
   return {
-    calendar: () => find(panel.render(), 'section').children[1].children[0].children,
+    calendar: () => find(panel.render(), 'div', 'fiam-stat-grid').children,
     requests, advance: panel.advanceTime, text: () => panel.text(panel.render()), refresh: () => find(panel.render(), 'button').props.onClick(),
     period: value => find(panel.render(), 'segments').props.onChange(value),
     setAnswer: fn => { answer = fn; },
@@ -63,14 +61,11 @@ test('one query per entry or refresh, all periods and IAM updates reuse the same
   assert.match(p.text(), /工具与技能/);
   assert.match(p.text(), /更新于 12-17 00:01/);
   assert.doesNotMatch(p.text(), /全部设备|北京时间|能力使用|累计完成/);
-  assert.match(p.text(), /Token 消耗105/);
   p.period('today');
   assert.match(p.text(), /完成轮次1/);
   assert.doesNotMatch(p.text(), /今天，你|轮对话/);
-  assert.match(p.text(), /Token 消耗15/);
   p.period('last30Days');
   assert.match(p.text(), /暂无|还没有收到使用记录/);
-  assert.match(p.text(), /¥326.80/);
   await p.change({ state: 'ready', signedIn: true, sessionBinding: 'login-a' });
   assert.equal(p.requests.length, 1);
   const pending = Promise.withResolvers();
@@ -107,7 +102,7 @@ test('a changed login cancels pending work and never adopts the previous respons
   await p.refresh();
   assert.equal(p.requests[2].headers['x-forge-session-binding'], 'login-b');
   await p.change({ state: 'signed-out', signedIn: false });
-  assert.doesNotMatch(p.text(), /完成轮次|¥326/);
+  assert.doesNotMatch(p.text(), /完成轮次|Token 活动/);
   assert.equal(p.requests.length, 3);
 });
 
@@ -123,19 +118,40 @@ test('unmount cancels refresh and a late response cannot update the panel', asyn
   assert.equal(p.updates(), 0);
 });
 
-test('zero budget, warning, exhausted and unavailable are distinct', async t => {
-  for (const [budget, message] of [
-    [null, '未设置本月预算'], [{}, '预算暂不可用'], [{ total: 0, used: 0, remaining: 0 }, '预算为零'],
-    [{ total: 100, used: 80, remaining: 20 }, '预算即将用完'],
-    [{ total: 100, used: 90, remaining: 10 }, '剩余额度较少'],
-    [{ total: 100, used: 100, remaining: 0 }, '本月预算已用完'],
-  ]) assert.ok((await mount(t, budget)).text().includes(message), message);
+test('usage statistics shows local token counts without gateway estimates', async t => {
+  const p = await mount(t);
+  for (const period of ['last7Days', 'today', 'last30Days']) {
+    p.period(period);
+    assert.match(p.text(), /使用统计更新于/);
+    assert.match(p.text(), period === 'today'
+      ? /本机 Token 用量1,300输入1,000其中缓存命中200输出300/
+      : /本机 Token 用量2,600输入2,000其中缓存命中400输出600/);
+    assert.match(p.text(), /使用概览.*Token 活动本机 · 近三个月/);
+    assert.doesNotMatch(p.text(), /Token 消耗|预算|输入占比|示例|¥/);
+  }
+  assert.equal(p.requests.length, 1);
+});
+
+test('period totals include the first Beijing date and exclude older days across the new year', async t => {
+  const p = await mount(t);
+  const day = { input: 10, output: 2, cacheRead: 6 };
+  p.setAnswer(() => Response.json({ ...summary, localActivity: {
+    today: '2027-01-02', days: {
+      '2026-12-03': day, '2026-12-04': day, '2026-12-26': day, '2026-12-27': day, '2027-01-02': day,
+    },
+  } }));
+  await p.refresh();
+  assert.match(p.text(), /本机 Token 用量24输入20其中缓存命中12输出4/);
+  p.period('today');
+  assert.match(p.text(), /本机 Token 用量12输入10其中缓存命中6输出2/);
+  p.period('last30Days');
+  assert.match(p.text(), /本机 Token 用量48输入40其中缓存命中24输出8/);
+  assert.equal(p.requests.length, 2);
 });
 
 test('the model table compares call shares and keeps unknown success and response values distinct from zero', async t => {
   const p = await mount(t);
   assert.match(p.text(), /暂无模型调用记录/);
-  assert.match(p.text(), /已用34\.6%/);
   const models = [
     { id: 'deepseek-v4-pro', calls: 3, successful: 2, failed: 1, firstResponseMs: 1200 },
     { id: 'other', calls: 1, successful: 0, failed: 0, firstResponseMs: null },
@@ -159,12 +175,12 @@ test('normal client has no personal statistics section or menu entry', async t =
   find(launcher.render(), 'button').props.onClick({ stopPropagation() {} });
   const menu = launcher.render().children.find(c => c?.type?.name === 'IamLauncherMenu');
   assert.ok(menu);
-  assert.doesNotMatch(launcher.text(menu.type(menu.props)), /我的统计/);
+  assert.doesNotMatch(launcher.text(menu.type(menu.props)), /使用统计/);
 });
 
 test('full calendar keeps identical styling for today and past days in every period', async t => {
   for (const [month, count] of [['2024-02', 29], ['2026-02', 28], ['2026-12', 31]]) {
-    const p = await mount(t, null, month);
+    const p = await mount(t, month);
     const cells = p.calendar();
     assert.equal(cells.length % 7, 0);
     const dates = cells.filter(cell => cell.type === 'hint').map(cell => cell.children[0].props);
@@ -185,28 +201,30 @@ test('full calendar keeps identical styling for today and past days in every per
       assert.doesNotMatch(d['aria-label'], /尚未到来|暂无/);
       assert.doesNotMatch(d.className, /selected/);
     }
-    assert.match(p.text(), /Token 消耗105/);
     assert.equal(p.requests.length, 1);
   }
 });
 
-test('local activity survives ES failure and never falls back to the sample or zeros on a read error', async t => {
+test('local activity survives ES failure and never falls back to zeros on a read error', async t => {
   const p = await mount(t);
   const todayLabel = () => p.calendar().find(c => c.children?.[0]?.props['aria-current'])?.props.label;
   assert.match(todayLabel(), /1,300 Token/);
   p.setAnswer(() => Response.json({
-    localActivity: { today: '2026-12-15', totals: { '2026-12-15': 37 } },
+    localActivity: { today: '2026-12-15', days: { '2026-12-15': { input: 30, output: 7, cacheRead: 15 } } },
   }, { status: 503 }));
   await p.refresh();
   assert.match(todayLabel(), /\n37 Token$/);
   assert.match(p.text(), /概览刷新失败/);
+  assert.match(p.text(), /本机 Token 用量37输入30其中缓存命中15输出7/);
   p.setAnswer(() => Response.json({ ...summary, localActivity: null }));
   await p.refresh();
   assert.match(p.text(), /暂时无法读取本机记录/);
+  assert.match(p.text(), /本机 Token 用量—输入—其中缓存命中—输出—/);
   assert.match(p.text(), /完成轮次7/);
-  p.setAnswer(() => Response.json({ ...summary, localActivity: { today: '2026-12-15', totals: {} } }));
+  p.setAnswer(() => Response.json({ ...summary, localActivity: { today: '2026-12-15', days: {} } }));
   await p.refresh();
   assert.match(todayLabel(), /\n0 Token$/);
+  assert.match(p.text(), /本机 Token 用量0输入0其中缓存命中0输出0/);
   await p.change({ state: 'ready', signedIn: true, sessionBinding: 'login-b' });
   assert.match(p.text(), /账号状态已变化/);
   assert.doesNotMatch(p.text(), /完成轮次7/);
