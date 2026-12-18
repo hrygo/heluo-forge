@@ -37,7 +37,10 @@ test('the first run installs the package, then a window shows the local service 
   assert.deepEqual(window.page.webContents.loads, [LAUNCH]);
   assert.equal(window.visible, true);
   assert.equal(fx.trays.length, 1);
-  assert.deepEqual(fx.trays[0].menu.map((item) => item.label ?? item.type), ['小原 Work · 运行中', 'separator', '显示窗口', 'separator', '退出']);
+  assert.deepEqual(
+    fx.trays[0].menu.map((item) => item.label ?? item.type),
+    ['小原 Work · 运行中', 'separator', '显示窗口', '设置…', 'separator', '关于 小原 Work', 'separator', '退出'],
+  );
   // Only the local service is loaded; other web addresses go out; the rest is stopped.
   const navigated = (target) => {
     const event = { prevented: false, preventDefault: () => { event.prevented = true; } };

@@ -5985,6 +5985,23 @@ window.__ModuleLoader__.load({
       }, []);
 
       React.useEffect(() => {
+        if (typeof window === 'undefined' || typeof openSettings !== 'function') return undefined;
+        const contract = Object.freeze({
+          version: 1,
+          openSettings() {
+            openSettings();
+            return { ok: true, version: 1 };
+          },
+        });
+        window.__heluoDesktopCommand = contract;
+        return () => {
+          if (window.__heluoDesktopCommand === contract) {
+            delete window.__heluoDesktopCommand;
+          }
+        };
+      }, [openSettings]);
+
+      React.useEffect(() => {
         let live = true;
         const revision = viewRevision.current;
         fetchView()

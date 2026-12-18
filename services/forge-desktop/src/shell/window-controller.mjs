@@ -264,7 +264,10 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.statusAction = query?.action ?? null;
     context.ui.statusQuery = query ?? null;
     context.ui.diagnosisTarget = diagnosisTarget;
-    if (typeof options.statusPage !== 'string' || context.ui.window === null) return;
+    if (typeof options.statusPage !== 'string' || context.ui.window === null) {
+      bridge.refreshTray?.();
+      return;
+    }
     if (query?.state !== 'waiting-iam') bridge.stopIamWatch?.();
     context.ui.trustedOrigin = null;
     context.ui.onStatusPage = true;
@@ -275,6 +278,7 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.statusStep = query?.state === 'initializing' ? Number(query.step ?? 1) : null;
     context.ui.statusDetail = null;
     applyWindowTheme();
+    bridge.refreshTray?.();
     const nextQuery = {
       platform, ...query,
       ...(isWaitGameState(query?.state) ? { seq: String(currentStatusSeq) } : {}),
@@ -1127,6 +1131,7 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.statusQuery = null;
     context.ui.recoveryUrl = null;
     context.ui.recoveryPending = false;
+    bridge.refreshTray?.();
   }
 
   /** The first workspace page has loaded: from here on the window shows the workspace. */
@@ -1134,11 +1139,13 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.workspaceLoaded = true;
     context.ui.recoveryUrl = null;
     bridge.contextActionReady?.();
+    bridge.refreshTray?.();
   }
 
   /** The workspace service is being recovered after sleep: the page is no longer live. */
   function workspaceLeft() {
     context.ui.workspaceLoaded = false;
+    bridge.refreshTray?.();
   }
 
   /** An update flow ended without leaving: a crash it deferred is recovered now. */

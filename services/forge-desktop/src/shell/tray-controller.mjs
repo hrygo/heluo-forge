@@ -1,205 +1,28 @@
 /**
- * The tray: the shell's only menu, kept in step with what the user can do
- * right now — recover a setup or a workspace, repair the command-line tool,
- * take an update, open the logs, leave. On a desktop that cannot create a tray
- * icon the same recovery stays reachable from the window's Help menu.
+ * Unified menu & tray controller: the single refresh entry point (`syncMenus` /
+ * `refreshTray`) and single command dispatcher (`dispatchCommand`) for macOS
+ * native application menus, cross-platform system trays, and Windows/Linux
+ * no-tray fallback Help menus.
+ *
+ * All command visibility, enabled predicates, labels, version formatting, and
+ * revision keys come from `desktop-commands.mjs`. Every user click is
+ * re-validated against live state before execution and guarded with sync/async
+ * error handling plus controlled logging.
  *
  * Assembled by `shell.mjs` with the Electron interface, the shell's state
  * (`context.mjs`) and a `bridge` to the other controllers; this controller
- * writes only the `tray` group of the state.
+ * writes only the `menu` group of the state.
  */
 
+import { COMMAND_IDS, resolveDesktopCommands, workbenchOpenSettingsScript } from '../desktop-commands.mjs';
+import { classifyTarget } from '../navigation.mjs';
 import { createDarwinMenuSync } from './application-menu.mjs';
 import { TITLE } from './messages.mjs';
 
 export function createTrayController({ electron, options, context, log, bridge }) {
   const { platform } = options;
-  const syncDarwinApplicationMenu = createDarwinMenuSync({
-    electron,
-    options,
-    context,
-    bridge,
-    hasLogDirectory,
-    openLogDirectory,
-  });
-
-  function cliRepairLabel() {
-    if (context.cli.cliOutcome?.status === 'unavailable') return '修复命令行工具（暂不可用）';
-    if (context.cli.cliOutcome?.status === 'path-manual') return '修复命令行工具（需用完整命令）';
-    return '修复命令行工具';
-  }
-
-  /** Keep recovery reachable on desktops that cannot create a tray icon. */
-  function syncFallbackMenu(actions) {
-    if (platform === 'darwin') return;
-    const previous = context.menu.fallbackMenu;
-    const key = JSON.stringify(actions.map(({ label, enabled }) => [label, enabled]));
-    if (previous?.key === key || (previous === null && actions.length === 0)) return;
-    const original = previous === null ? null : previous.original;
-    const help = { label: '帮助', submenu: actions };
-    const menu = actions.length === 0 ? original : electron.Menu.buildFromTemplate([help]);
-    context.ui.window?.setMenu(menu);
-    context.menu.fallbackMenu = actions.length === 0 ? null : { key, original };
-  }
-
-  function trayNoticeLabel(model) {
-    const version = model.version ? ` v${String(model.version).replace(/^v/u, '')}` : '';
-    switch (model.phase) {
-      case 'available': return `发现新版本${version}`;
-      case 'downloading': return `正在下载更新${version}…`;
-      case 'ready':
-      case 'opened': return `更新待安装${version}`;
-      case 'installing':
-      case 'pending': return `等待安装${version} 完成`;
-      case 'download-error':
-      case 'apply-error':
-      case 'open-error': return '更新未完成，点击处理';
-      default: return '检查更新';
-    }
-  }
-
-  /** The version this shell is, as it is written beside the product's name. */
-  function versionLabel() {
-    const version = typeof options.appVersion === 'string' ? options.appVersion.trim().replace(/^v/u, '') : '';
-    return version === '' ? '' : ` v${version}`;
-  }
-
-  function workspaceUnready() {
-    return context.firstRun.pendingWorkspaceRetry
-      || (context.ui.onStatusPage && context.ui.statusAction === 'reload-workspace');
-  }
-
-  /**
-   * What the shell is doing right now, in the user's words: the first line of
-   * the tray menu says it, and it cannot be clicked.
-   */
-  function statusSummary() {
-    const state = context.lifecycle.quitting ? '正在退出'
-      : context.ui.workspaceLoaded ? '运行中'
-        : (context.firstRun.firstRunInstall !== null || context.firstRun.pendingRetry || context.firstRun.pendingProfileReset) ? '初始化中'
-          : workspaceUnready() ? '工作台未就绪'
-            : '启动中';
-    return `${TITLE}${versionLabel()} · ${state}`;
-  }
-
-  /**
-   * What the tray icon says when it is hovered: what there is to know, in one
-   * line, or just the product's name when there is nothing.
-   */
-  function trayToolTip(model) {
-    const version = model?.version ? ` v${String(model.version).replace(/^v/u, '')}` : '';
-    switch (model?.phase) {
-      case 'available':
-      case 'ready': return `${TITLE} — 有可用更新${version}`;
-      case 'downloading': return `${TITLE} — 正在下载更新${version}`;
-      case 'opened':
-      case 'installing':
-      case 'pending': return `${TITLE} — 等待安装更新${version}`;
-      case 'download-error':
-      case 'apply-error':
-      case 'open-error': return `${TITLE} — 更新未完成`;
-      default: break;
-    }
-    if (context.firstRun.pendingProfileReset || context.firstRun.pendingRetry) return `${TITLE} — 需要处理配置`;
-    if (workspaceUnready()) return `${TITLE} — 工作台未就绪`;
-    return TITLE;
-  }
-
-  /** Keep the tray in sync with update and recovery availability. */
-  function refreshTray() {
-    const model = bridge.updateModel();
-    const hasActiveUpdate = model !== null && model.phase !== 'updated';
-    const hasNotice = bridge.canShowUpdateNotice() && hasActiveUpdate;
-
-    const action = model?.primary;
-    const label = {
-      download: '下载更新', 'retry-install': '重试安装', 'retry-open': '重试打开', exit: '退出小原 Work',
-      'retry-download': '重试下载更新', 'locate-package': '查看安装包',
-    }[action] ?? bridge.packageActionLabel();
-    const trayUpdate = hasNotice
-      ? { label: trayNoticeLabel(model), accelerator: 'CommandOrControl+Alt+U', click: bridge.revealUpdateNotice }
-      : (hasActiveUpdate && action && action !== 'none' && label && (action !== 'retry-download' || bridge.canRetryUpdate()) ? {
-        label: action === 'install' ? `${label} ${model.version}`.trim() : label,
-        click: () => {
-          const current = bridge.updateModel();
-          if (current?.version === model.version && current?.primary === action) void bridge.handleUpdateAction('primary');
-        },
-      } : null);
-    const profileReset = context.firstRun.pendingProfileReset
-      ? [{ label: '重置桌面配置并重试', click: () => void bridge.resetAndRetryProfile() }] : [];
-    const cliRepair = context.cli.cliOutcome === null ? [] : [{
-      label: cliRepairLabel(),
-      enabled: context.cli.cliRepair === null && context.firstRun.firstRunInstall === null && !context.lifecycle.quitting,
-      click: () => void bridge.repairCli({ notify: true }),
-    }];
-    // Update actions are offered once a workspace start has consulted the updater, not while a first run is still ahead.
-    const checkUpdate = context.update.updaterReachable && context.update.updater && !context.update.updateForce && trayUpdate === null ? [{
-      label: context.update.checkingUpdate ? '正在检查更新…' : '检查更新',
-      enabled: !context.update.checkingUpdate && !context.update.updateDownloading && !context.update.updateOperation && !context.update.retryingUpdate && !context.lifecycle.quitting,
-      click: () => void bridge.runUpdateCheck({ manual: true }),
-    }] : [];
-    const actions = [
-      ...profileReset,
-      ...(context.firstRun.pendingRetry ? [{ label: '重试企业配置', click: () => void bridge.retryFirstRun() }] : []),
-      ...(context.firstRun.pendingWorkspaceRetry ? [{ label: '重新启动工作台', click: () => void bridge.retryWorkspaceStart() }] : []),
-      ...cliRepair,
-      ...checkUpdate,
-      ...(trayUpdate === null ? [] : [trayUpdate]),
-    ];
-    const divider = { type: 'separator' };
-    // Where the logs are, when there are any: whoever is asked for them can be told "the tray".
-    const logs = hasLogDirectory() ? [{ label: '打开日志文件夹', click: openLogDirectory }] : [];
-    const nativeItems = context.nativeUx.controlsAvailable ? [
-      {
-        label: '开机自动启动',
-        type: 'checkbox',
-        checked: context.nativeUx.openAtLogin,
-        click: () => { void bridge.setOpenAtLogin?.(!context.nativeUx.openAtLogin); },
-      },
-      {
-        label: '全局快捷键唤起',
-        type: 'checkbox',
-        checked: context.nativeUx.globalHotkeyEnabled,
-        click: () => { void bridge.setGlobalHotkeyEnabled?.(!context.nativeUx.globalHotkeyEnabled); },
-      },
-    ] : [];
-    const template = [
-      { label: statusSummary(), enabled: false },
-      divider,
-      { label: '显示窗口', click: bridge.reveal },
-      ...(actions.length > 0 ? [divider] : []),
-      ...actions,
-      divider,
-      ...logs,
-      ...(logs.length > 0 ? [divider] : []),
-      ...nativeItems,
-      ...(nativeItems.length > 0 ? [divider] : []),
-      { label: '退出', click: () => void bridge.quit({ reason: 'tray' }) },
-    ];
-    const menu = electron.Menu.buildFromTemplate(template);
-    const fallbackActions = context.menu.tray === null ? [...profileReset, ...cliRepair] : [];
-    const hasActiveUpdateNotice = hasNotice && trayUpdate !== null;
-    if (context.menu.tray !== null) {
-      context.menu.tray.setToolTip(trayToolTip(model));
-      context.menu.tray.setContextMenu(menu);
-      syncDarwinApplicationMenu({ fallbackActions, hasActiveUpdateNotice });
-      return;
-    }
-    if (typeof electron.Tray === 'function' && options.trayIcon !== undefined) {
-      try {
-        const tray = new electron.Tray(electron.nativeImage.createFromPath(options.trayIcon));
-        tray.setToolTip(trayToolTip(model));
-        tray.setContextMenu(menu);
-        tray.on('click', bridge.reveal);
-        context.menu.tray = tray;
-      } catch {
-        // The window's Help menu remains available when a desktop has no tray.
-      }
-    }
-    const nextFallbackActions = context.menu.tray === null ? [...profileReset, ...cliRepair] : [];
-    syncFallbackMenu(nextFallbackActions);
-    syncDarwinApplicationMenu({ fallbackActions: nextFallbackActions, hasActiveUpdateNotice });
-  }
+  let lastTrayRevision = null;
+  let lastToolTip = null;
 
   function hasLogDirectory() {
     return typeof log.directory === 'string' && log.directory !== '';
@@ -215,5 +38,301 @@ export function createTrayController({ electron, options, context, log, bridge }
     }
   }
 
-  return { refreshTray, hasLogDirectory, openLogDirectory };
+  function dialogOwnerWindow() {
+    const window = context.ui.window;
+    return window && !window.isDestroyed?.() && window.isVisible?.() ? window : null;
+  }
+
+  async function showSafeMessageBox(dialogOptions) {
+    const owner = dialogOwnerWindow();
+    if (owner) return electron.dialog.showMessageBox(owner, dialogOptions);
+    return electron.dialog.showMessageBox(dialogOptions);
+  }
+
+  async function showAboutDialog(versionDetails) {
+    const dialogOptions = {
+      type: 'info',
+      title: TITLE,
+      message: TITLE,
+      ...(versionDetails.length > 0 ? { detail: versionDetails.join('\n') } : {}),
+    };
+    await showSafeMessageBox(dialogOptions);
+  }
+
+  async function notifySettingsUnavailable({ code, source }) {
+    log.warn('menu.settings-open-failed', { code, source });
+    try {
+      await showSafeMessageBox({
+        type: 'info',
+        title: TITLE,
+        message: '无法打开设置',
+        detail: '当前工作台页面暂未就绪或不支持从菜单打开设置，请在工作台左下角点击设置图标。',
+      });
+    } catch (error) {
+      log.warn('menu.command-failed', {
+        command: COMMAND_IDS.APP_SETTINGS,
+        source,
+        message: error?.message ?? String(error),
+      });
+    }
+  }
+
+  /**
+   * Open workbench settings via the explicit versioned contract (`window.__heluoDesktopCommand`, v1).
+   * Never guesses DOM selectors and never bypasses trusted-origin or IAM checks.
+   */
+  async function openSettingsInWorkspace({ source }) {
+    const webContents = context.ui.content?.webContents;
+    const trustedOrigin = context.ui.trustedOrigin;
+    const currentUrl = typeof webContents?.getURL === 'function' ? webContents.getURL() : '';
+    if (typeof currentUrl === 'string' && currentUrl !== '' && trustedOrigin !== null) {
+      if (classifyTarget(currentUrl, { origin: trustedOrigin }) !== 'load') {
+        await notifySettingsUnavailable({ code: 'SETTINGS_ORIGIN_UNTRUSTED', source });
+        return;
+      }
+    }
+    bridge.reveal();
+    if (typeof webContents?.executeJavaScript !== 'function') {
+      await notifySettingsUnavailable({ code: 'SETTINGS_EXECUTION_UNAVAILABLE', source });
+      return;
+    }
+    let result;
+    try {
+      result = await webContents.executeJavaScript(workbenchOpenSettingsScript());
+    } catch (error) {
+      log.warn('menu.settings-open-failed', {
+        code: 'SETTINGS_EXECUTION_FAILED',
+        source,
+        message: error?.message ?? String(error),
+      });
+      await notifySettingsUnavailable({ code: 'SETTINGS_EXECUTION_FAILED', source });
+      return;
+    }
+    if (result?.ok !== true) {
+      const code = typeof result?.code === 'string' && result.code !== ''
+        ? result.code
+        : 'SETTINGS_CONTRACT_UNAVAILABLE';
+      await notifySettingsUnavailable({ code, source });
+    }
+  }
+
+  function buildCommandModel({ trayAttached = context.menu.tray !== null } = {}) {
+    const updateModel = bridge.updateModel();
+    return resolveDesktopCommands({
+      platform,
+      title: TITLE,
+      appVersion: options.appVersion,
+      dshVersion: options.dshVersion,
+      quitting: context.lifecycle.quitting,
+      workspaceLoaded: context.ui.workspaceLoaded,
+      onStatusPage: context.ui.onStatusPage,
+      statusAction: context.ui.statusAction,
+      firstRunInstallActive: context.firstRun.firstRunInstall !== null,
+      pendingRetry: context.firstRun.pendingRetry,
+      pendingProfileReset: context.firstRun.pendingProfileReset,
+      pendingWorkspaceRetry: context.firstRun.pendingWorkspaceRetry,
+      cliOutcome: context.cli.cliOutcome,
+      cliRepairActive: context.cli.cliRepair !== null,
+      updaterReachable: context.update.updaterReachable,
+      hasUpdater: Boolean(context.update.updater),
+      updateForce: context.update.updateForce,
+      checkingUpdate: context.update.checkingUpdate,
+      updateDownloading: context.update.updateDownloading,
+      updateOperation: context.update.updateOperation,
+      retryingUpdate: context.update.retryingUpdate,
+      updateModel,
+      canShowUpdateNotice: bridge.canShowUpdateNotice(),
+      canRetryUpdate: bridge.canRetryUpdate(),
+      packageActionLabel: bridge.packageActionLabel(),
+      hasLogDirectory: hasLogDirectory(),
+      trayAttached,
+      controlsAvailable: context.nativeUx.controlsAvailable,
+      openAtLogin: context.nativeUx.openAtLogin,
+      globalHotkeyEnabled: context.nativeUx.globalHotkeyEnabled,
+    });
+  }
+
+  const commandHandlers = {
+    [COMMAND_IDS.APP_ABOUT]: (cmd) => showAboutDialog(cmd.meta?.versionDetails ?? []),
+    [COMMAND_IDS.APP_SETTINGS]: (_cmd, meta) => openSettingsInWorkspace(meta),
+    [COMMAND_IDS.WINDOW_REVEAL]: () => bridge.reveal(),
+    [COMMAND_IDS.RECOVERY_RESET_PROFILE]: () => bridge.resetAndRetryProfile(),
+    [COMMAND_IDS.RECOVERY_RETRY_SETUP]: () => bridge.retryFirstRun(),
+    [COMMAND_IDS.RECOVERY_RETRY_WORKSPACE]: () => bridge.retryWorkspaceStart(),
+    [COMMAND_IDS.CLI_REPAIR]: () => bridge.repairCli({ notify: true }),
+    [COMMAND_IDS.UPDATE_CHECK]: () => bridge.runUpdateCheck({ manual: true }),
+    [COMMAND_IDS.UPDATE_REVEAL_NOTICE]: () => bridge.revealUpdateNotice(),
+    [COMMAND_IDS.UPDATE_ACTION]: () => bridge.handleUpdateAction('primary'),
+    [COMMAND_IDS.VIEW_ZOOM_RESET]: () => bridge.zoomWorkspace?.('reset'),
+    [COMMAND_IDS.VIEW_ZOOM_IN]: () => bridge.zoomWorkspace?.('in'),
+    [COMMAND_IDS.VIEW_ZOOM_OUT]: () => bridge.zoomWorkspace?.('out'),
+    [COMMAND_IDS.NATIVE_OPEN_AT_LOGIN]: () => bridge.setOpenAtLogin?.(!context.nativeUx.openAtLogin),
+    [COMMAND_IDS.NATIVE_GLOBAL_HOTKEY]: () => bridge.setGlobalHotkeyEnabled?.(!context.nativeUx.globalHotkeyEnabled),
+    [COMMAND_IDS.LOGS_OPEN]: () => openLogDirectory(),
+    [COMMAND_IDS.APP_QUIT]: (_cmd, { source }) => bridge.quit({ reason: source === 'tray' ? 'tray' : 'menu' }),
+  };
+
+  /**
+   * Unified command dispatcher: re-validates the command against live state,
+   * guards both synchronous throws and asynchronous rejections, and logs
+   * controlled warnings on rejection or failure.
+   */
+  async function dispatchCommand(commandId, { source = 'menu', expectedMeta } = {}) {
+    const resolved = buildCommandModel();
+    const liveCommand = resolved.byId.get(commandId);
+    if (!liveCommand || !liveCommand.visible || !liveCommand.enabled) {
+      log.warn('menu.command-rejected', { command: commandId, source, reason: 'unavailable' });
+      return { ok: false, reason: 'unavailable' };
+    }
+    if (commandId === COMMAND_IDS.UPDATE_ACTION && expectedMeta) {
+      if (liveCommand.meta?.version !== expectedMeta.version || liveCommand.meta?.primary !== expectedMeta.primary) {
+        log.warn('menu.command-rejected', { command: commandId, source, reason: 'stale' });
+        return { ok: false, reason: 'stale' };
+      }
+    }
+    const handler = commandHandlers[commandId];
+    if (typeof handler !== 'function') {
+      log.warn('menu.command-rejected', { command: commandId, source, reason: 'unknown' });
+      return { ok: false, reason: 'unknown' };
+    }
+    try {
+      await handler(liveCommand, { source });
+      return { ok: true };
+    } catch (error) {
+      log.warn('menu.command-failed', {
+        command: commandId,
+        source,
+        message: error?.message ?? String(error),
+      });
+      return { ok: false, reason: 'failed' };
+    }
+  }
+
+  const syncDarwinApplicationMenu = createDarwinMenuSync({
+    electron,
+    options,
+    dispatchCommand,
+  });
+
+  function toTrayItem(command) {
+    const item = {
+      label: command.trayLabel ?? command.label,
+      ...(command.meta?.type === 'checkbox' ? { type: 'checkbox', checked: Boolean(command.checked) } : {}),
+      ...(command.trayAccelerator ? { accelerator: command.trayAccelerator } : {}),
+      ...(command.enabled === false ? { enabled: false } : {}),
+      click: () => void dispatchCommand(command.id, { source: 'tray', expectedMeta: command.meta }),
+    };
+    // Preserve explicit `enabled: true` on actionable items that tests check (e.g. CLI repair / settings).
+    if (command.group === 'recovery' || command.group === 'update' || command.group === 'settings' || command.group === 'native') {
+      item.enabled = command.enabled;
+    }
+    return item;
+  }
+
+  function buildTrayTemplate(resolved) {
+    const trayCommands = resolved.surfaces.tray;
+    const windowCmd = trayCommands.find((cmd) => cmd.id === COMMAND_IDS.WINDOW_REVEAL);
+    const settingsCmd = trayCommands.find((cmd) => cmd.id === COMMAND_IDS.APP_SETTINGS);
+    const actionCommands = trayCommands.filter((cmd) => cmd.group === 'recovery' || cmd.group === 'update');
+    const aboutCmd = trayCommands.find((cmd) => cmd.id === COMMAND_IDS.APP_ABOUT);
+    const logsCmd = trayCommands.find((cmd) => cmd.id === COMMAND_IDS.LOGS_OPEN);
+    const nativeCommands = trayCommands.filter((cmd) => cmd.group === 'native');
+    const quitCmd = trayCommands.find((cmd) => cmd.id === COMMAND_IDS.APP_QUIT);
+    const divider = { type: 'separator' };
+
+    return [
+      { label: resolved.statusSummary, enabled: false },
+      divider,
+      ...(windowCmd ? [toTrayItem(windowCmd)] : []),
+      ...(settingsCmd ? [toTrayItem(settingsCmd)] : []),
+      ...(actionCommands.length > 0 ? [divider, ...actionCommands.map(toTrayItem)] : []),
+      divider,
+      ...(aboutCmd ? [toTrayItem(aboutCmd)] : []),
+      divider,
+      ...(logsCmd ? [toTrayItem(logsCmd), divider] : []),
+      ...(nativeCommands.length > 0 ? [...nativeCommands.map(toTrayItem), divider] : []),
+      ...(quitCmd ? [toTrayItem(quitCmd)] : []),
+    ];
+  }
+
+  /** Keep recovery, logs, and About reachable on non-macOS desktops without a tray icon. */
+  function syncFallbackMenu(resolved) {
+    if (platform === 'darwin') return;
+    const commands = resolved.surfaces.fallbackHelp;
+    const previous = context.menu.fallbackMenu;
+    const key = resolved.revisions.fallbackHelp;
+    if (previous?.key === key || (previous === null && commands.length === 0)) return;
+    const original = previous === null ? null : previous.original;
+    if (commands.length === 0) {
+      context.ui.window?.setMenu(original);
+      context.menu.fallbackMenu = null;
+      return;
+    }
+    const recovery = commands.filter((cmd) => cmd.group === 'recovery');
+    const logs = commands.filter((cmd) => cmd.group === 'logs');
+    const about = commands.filter((cmd) => cmd.group === 'about');
+    const toHelpItem = (cmd) => ({
+      label: cmd.label,
+      enabled: cmd.enabled,
+      click: () => void dispatchCommand(cmd.id, { source: 'fallback-help', expectedMeta: cmd.meta }),
+    });
+    const submenu = [];
+    if (recovery.length > 0) submenu.push(...recovery.map(toHelpItem));
+    if (logs.length > 0) {
+      if (submenu.length > 0) submenu.push({ type: 'separator' });
+      submenu.push(...logs.map(toHelpItem));
+    }
+    if (about.length > 0) {
+      if (submenu.length > 0) submenu.push({ type: 'separator' });
+      submenu.push(...about.map(toHelpItem));
+    }
+    const menu = electron.Menu.buildFromTemplate([{ label: '帮助', submenu }]);
+    context.ui.window?.setMenu(menu);
+    context.menu.fallbackMenu = { key, original };
+  }
+
+  /** Single entry point to synchronize tray, macOS application menu, and fallback Help menu. */
+  function syncMenus() {
+    let createdTray = false;
+    if (
+      context.menu.tray === null
+      && !context.lifecycle.quitting
+      && typeof electron.Tray === 'function'
+      && options.trayIcon !== undefined
+    ) {
+      try {
+        const tray = new electron.Tray(electron.nativeImage.createFromPath(options.trayIcon));
+        tray.on('click', () => void dispatchCommand(COMMAND_IDS.WINDOW_REVEAL, { source: 'tray-icon' }));
+        context.menu.tray = tray;
+        createdTray = true;
+      } catch {
+        // The window's Help menu remains available when a desktop has no tray.
+      }
+    }
+
+    const resolved = buildCommandModel({ trayAttached: context.menu.tray !== null });
+
+    if (context.menu.tray !== null) {
+      if (createdTray || resolved.toolTip !== lastToolTip) {
+        context.menu.tray.setToolTip(resolved.toolTip);
+        lastToolTip = resolved.toolTip;
+      }
+      if (createdTray || resolved.revisions.tray !== lastTrayRevision) {
+        const menu = electron.Menu.buildFromTemplate(buildTrayTemplate(resolved));
+        context.menu.tray.setContextMenu(menu);
+        lastTrayRevision = resolved.revisions.tray;
+      }
+    }
+
+    syncFallbackMenu(resolved);
+    syncDarwinApplicationMenu(resolved);
+  }
+
+  return {
+    syncMenus,
+    refreshTray: syncMenus,
+    dispatchCommand,
+    hasLogDirectory,
+    openLogDirectory,
+  };
 }

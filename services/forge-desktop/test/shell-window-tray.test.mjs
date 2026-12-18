@@ -63,12 +63,14 @@ test('on darwin the native application menu uses 小原 Work in Chinese, exposes
   assert.match(fx.messages.at(-1).detail, /桌面端版本：v0\.2\.10/u);
   assert.match(fx.messages.at(-1).detail, /运行时版本：v0\.3\.0-rc\.2/u);
 
-  // Clicking Settings reveals the window and triggers the workspace settings probe.
+  // Clicking Settings reveals the window and invokes the explicit versioned workbench command contract.
   fx.windows[0].minimize();
   appSubmenu[3].click();
   await tick();
   assert.equal(fx.windows[0].isMinimized(), false);
-  assert.equal(fx.views[0].webContents.probes?.some((script) => String(script).includes('settings-button')), true);
+  const settingsProbes = (fx.views[0].webContents.probes ?? []).filter((script) => String(script).includes('__heluoDesktopCommand'));
+  assert.equal(settingsProbes.length, 1, 'invokes explicit versioned contract instead of DOM selector guessing');
+  assert.equal(settingsProbes[0].includes('querySelector'), false, 'never uses fuzzy DOM selectors');
 });
 
 test('on darwin with a tray icon, the Chinese application menu is still set and About works even when the window is hidden', async (t) => {
@@ -449,4 +451,141 @@ test('all platforms including linux sync window and content backgroundColor on n
   assert.equal(window.backgroundColors?.at(-1), DARK_BACKGROUND);
   assert.equal(content.backgroundColors?.at(-1), DARK_BACKGROUND);
   assert.equal(window.titleBarOverlays, undefined, 'linux must not call setTitleBarOverlay');
+});
+
+test('darwin app menu syncs 设置… enabled state across status page, workspace load, crash recovery, and quit even without a tray', async (t) => {
+  let releaseEnv;
+  const envPromise = new Promise((settle) => { releaseEnv = settle; });
+  const fx = world(t, {
+    electron: { platform: 'darwin', tray: false },
+    appVersion: '0.2.10',
+    resolveEnv: () => envPromise,
+  });
+  await tick();
+  await tick();
+  const findSettings = () => fx.applicationMenus.at(-1)?.[0]?.submenu?.find(({ label }) => label === '设置…');
+  assert.equal(findSettings()?.enabled, false, 'disabled while status page is showing during startup');
+
+  releaseEnv({ PATH: '/usr/bin' });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(findSettings()?.enabled, true, 'enabled once workspace page is loaded');
+
+  // Renderer crash returns to status page; Settings must be disabled again.
+  fx.views[0].webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+  await tick();
+  assert.equal(findSettings()?.enabled, false, 'disabled when workspace leaves for crash recovery');
+});
+
+test('win32 and linux expose Settings and About in tray without a window menu bar, and include recovery/logs/About in no-tray fallback Help menu', async (t) => {
+  for (const platform of ['win32', 'linux']) {
+    const logs = join(temp(t), `logs-${platform}`);
+    const withTray = world(t, {
+      electron: { platform, tray: true },
+      appVersion: '0.2.10',
+      dshVersion: '0.3.0-rc.2',
+      log: recordingLog({ directory: logs }),
+    });
+    assert.equal((await withTray.shell.outcome).started, true);
+    assert.deepEqual(withTray.applicationMenus, [], `${platform} with tray keeps no window application menu`);
+    const trayLabels = withTray.trays[0].menu.map((item) => item.label ?? item.type);
+    assert.ok(trayLabels.includes('设置…'), `${platform} tray includes 设置…`);
+    assert.ok(trayLabels.includes('关于 小原 Work'), `${platform} tray includes 关于 小原 Work`);
+
+    // Clicking About in tray works on Windows/Linux.
+    withTray.trays[0].menu.find(({ label }) => label === '关于 小原 Work').click();
+    await tick();
+    assert.equal(withTray.messages.at(-1).title, '小原 Work');
+    assert.match(withTray.messages.at(-1).detail, /桌面端版本：v0\.2\.10/u);
+
+    // Without a tray, recovery + logs + About appear in the fallback Help menu.
+    const noTray = world(t, {
+      electron: { platform, tray: false },
+      appVersion: '0.2.10',
+      log: recordingLog({ directory: logs }),
+      installer: async () => ({ code: 1, result: { ok: false, error: { code: 'IAM_DISCOVERY_FAILED', message: 'offline' } } }),
+    });
+    assert.equal((await noTray.shell.outcome).started, false);
+    const fallbackMenu = noTray.windows[0].menu;
+    assert.ok(Array.isArray(fallbackMenu) && fallbackMenu[0]?.label === '帮助', `${platform} no-tray fallback uses 帮助 menu`);
+    const helpLabels = fallbackMenu[0].submenu.map((item) => item.label ?? item.type);
+    assert.ok(helpLabels.includes('重试企业配置'), `${platform} fallback Help menu includes recovery action`);
+    assert.ok(helpLabels.includes('打开日志文件夹'), `${platform} fallback Help menu includes log folder`);
+    assert.ok(helpLabels.includes('关于 小原 Work'), `${platform} fallback Help menu includes About`);
+  }
+});
+
+test('stale menu click is rejected cleanly and async dialog failures are caught without unhandled rejections', async (t) => {
+  const fx = world(t, {
+    electron: { platform: 'darwin', tray: true, dialogFails: true },
+    appVersion: '0.2.10',
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+
+  // Capture Settings click handler while workspace is loaded, then leave workspace.
+  const staleSettings = fx.applicationMenus.at(-1)[0].submenu.find(({ label }) => label === '设置…');
+  assert.equal(staleSettings.enabled, true);
+  fx.views[0].webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+  await tick();
+
+  // Clicking the stale Settings item must be rejected by live validation, not execute JS.
+  const probesBefore = (fx.views[0].webContents.probes ?? []).length;
+  staleSettings.click();
+  await tick();
+  assert.equal((fx.views[0].webContents.probes ?? []).length, probesBefore);
+  assert.ok(toldOf(fx, 'menu.command-rejected').some((line) => line.includes('"command":"app.settings"')));
+
+  // Clicking About when dialog.showMessageBox rejects must be caught and logged as menu.command-failed.
+  const aboutItem = fx.applicationMenus.at(-1)[0].submenu.find(({ label }) => label === '关于 小原 Work');
+  aboutItem.click();
+  await tick();
+  assert.ok(toldOf(fx, 'menu.command-failed').some((line) => line.includes('"command":"app.about"')));
+});
+
+test('openSettingsInWorkspace logs menu.settings-open-failed and shows observable feedback on contract failure or untrusted origin', async (t) => {
+  const fx = world(t, {
+    electron: { platform: 'darwin', tray: false },
+    appVersion: '0.2.10',
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+
+  // Simulate workbench returning contract-missing failure.
+  fx.views[0].webContents.executeJavaScript = async (expression) => {
+    fx.views[0].webContents.probes ??= [];
+    fx.views[0].webContents.probes.push(expression);
+    return { ok: false, code: 'SETTINGS_CONTRACT_UNAVAILABLE' };
+  };
+  const settingsItem = fx.applicationMenus.at(-1)[0].submenu.find(({ label }) => label === '设置…');
+  settingsItem.click();
+  await tick();
+  assert.ok(toldOf(fx, 'menu.settings-open-failed').some((line) => line.includes('"code":"SETTINGS_CONTRACT_UNAVAILABLE"')));
+  assert.equal(fx.messages.at(-1).message, '无法打开设置');
+
+  // Simulate untrusted origin in the workspace view.
+  const messagesBefore = fx.messages.length;
+  fx.views[0].webContents.currentUrl = 'https://untrusted.example/page';
+  settingsItem.click();
+  await tick();
+  assert.ok(toldOf(fx, 'menu.settings-open-failed').some((line) => line.includes('"code":"SETTINGS_ORIGIN_UNTRUSTED"')));
+  assert.equal(fx.messages.length, messagesBefore + 1);
+  assert.equal(fx.messages.at(-1).message, '无法打开设置');
+});
+
+test('darwin app menu exposes non-notice active update action when updatePage is not configured', async (t) => {
+  const fx = world(t, {
+    electron: { platform: 'darwin', tray: true },
+    appVersion: '0.1.27',
+    updater: {
+      getAction: () => 'open-dmg',
+      getScopeKey: () => 'example-feed-stable',
+      getState: () => ({ currentVersion: '0.1.27' }),
+      checkForUpdates: async () => ({ status: 'available', available: { version: '0.1.28', force: false } }),
+      downloadUpdate: async () => ({ status: 'ready', available: { version: '0.1.28', force: false } }),
+    },
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  await new Promise((settle) => setTimeout(settle, 20));
+  const appSubmenu = fx.applicationMenus.at(-1)[0].submenu;
+  const updateItem = appSubmenu.find(({ label }) => label === '打开安装包');
+  assert.ok(updateItem, 'darwin app menu reflects active non-notice update action');
+  assert.equal(updateItem.enabled, true);
 });

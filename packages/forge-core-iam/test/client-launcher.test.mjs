@@ -291,3 +291,25 @@ test('launcher sign-out clears the cached catalogue for that person', async t =>
   // The shortcut people actually use must leave no other identity's list behind.
   assert.equal(panel.storage.has(key), false);
 });
+
+test('launcher exposes frozen versioned window.__heluoDesktopCommand contract and cleans it up on unmount', async (t) => {
+  const { mountPanel } = await import('./support/client-panel.mjs');
+  let opened = 0;
+  const panel = await mountPanel(async () => Response.json({ state: 'ready', principal: 'E1001' }), {
+    componentId: 'forge-iam-launcher',
+    componentProps: { wide: true, openSettings: () => { opened += 1; } },
+  });
+  t.after(() => panel.close());
+
+  const bridge = panel.window.__heluoDesktopCommand;
+  assert.ok(bridge, 'window.__heluoDesktopCommand is registered while IamLauncher is mounted');
+  assert.equal(Object.isFrozen(bridge), true, 'desktop command contract object is frozen');
+  assert.equal(bridge.version, 1);
+  const result = bridge.openSettings();
+  assert.equal(result.ok, true);
+  assert.equal(result.version, 1);
+  assert.equal(opened, 1);
+
+  panel.close();
+  assert.equal(panel.window.__heluoDesktopCommand, undefined, 'desktop command contract is cleaned up on unmount');
+});
