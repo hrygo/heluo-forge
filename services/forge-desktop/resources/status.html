@@ -511,6 +511,7 @@
 
     const reducedMotion = typeof window.matchMedia === 'function'
       && Boolean(window.matchMedia('(prefers-reduced-motion: reduce)')?.matches);
+    const pageSeq = query.get('seq');
     const gameAllowed = query.get('game') !== '0' && !reducedMotion;
     const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null;
     const caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null;
@@ -1139,7 +1140,10 @@
       }
     };
 
-    window.__heluoSetWorkspaceReady = () => {
+    window.__heluoSetWorkspaceReady = (expectedSeq) => {
+      if (expectedSeq !== undefined && expectedSeq !== null && pageSeq !== null && String(expectedSeq) !== pageSeq) {
+        return false;
+      }
       if (aborted || workspaceReady) return false;
       workspaceReady = true;
       stagePct = 1;
@@ -1170,7 +1174,10 @@
       return true;
     };
 
-    window.__heluoAbortGame = () => {
+    window.__heluoAbortGame = (expectedSeq) => {
+      if (expectedSeq !== undefined && expectedSeq !== null && pageSeq !== null && String(expectedSeq) !== pageSeq) {
+        return;
+      }
       aborted = true;
       if (slowTimer !== null) clearTimeout(slowTimer);
       clearHandoffTimers();

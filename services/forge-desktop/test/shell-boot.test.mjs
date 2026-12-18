@@ -1250,3 +1250,64 @@ test('stale statusSeq #heluo-game-active signal and starting disableWaitGame do 
   assert.equal(toldOf(fxDisabled, 'window.workspace-handoff-deferred').length, 0, 'starting disableWaitGame ignores game activation');
   assert.equal((await fxDisabled.shell.outcome).started, true);
 });
+
+test('showStatus scopes __heluoAbortGame to previous seq and skips it when leaving a non-game status page', async (t) => {
+  // Case 1: boot starts in starting (seq=1) then flips to initializing (seq=2) after env resolves a missing profile dir.
+  const setup = await initializedDesktop(t);
+  const missingProfileDir = join(setup.root, 'profiles', 'missing-profile');
+  const installGate = Promise.withResolvers();
+  const fx = world(t, {
+    assets: setup.pkg.directory,
+    profile: setup.profile,
+    profileDir: undefined,
+    resolveEnv: async () => ({ PATH: '/usr/bin' }),
+    resolveProfileDir: () => missingProfileDir,
+    markerPath: setup.markerPath,
+    cliNode: setup.cliNode,
+    loadInstaller: async () => asInstallerModule(async () => {
+      await installGate.promise;
+      setup.pkg.consumeSecret();
+      return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+    }),
+  });
+  await settled(() => fx.windows[0]?.page.webContents.fileLoads.some(({ query }) => query.state === 'initializing'));
+  const loads = fx.windows[0].page.webContents.fileLoads;
+  assert.equal(loads[0].query.state, 'starting');
+  assert.equal(loads[0].query.seq, '1');
+  assert.equal(loads[1].query.state, 'initializing');
+  assert.equal(loads[1].query.seq, '2');
+  const abortProbes = fx.windows[0].page.webContents.probes.filter((s) => s.includes('__heluoAbortGame'));
+  assert.deepEqual(abortProbes, ['window.__heluoAbortGame?.(1)'], 'abort targets only seq=1, never seq=2');
+  installGate.resolve();
+  assert.equal((await fx.shell.outcome).started, true);
+
+  // Case 2: retrying from a failed status page does not emit __heluoAbortGame onto the new initializing page.
+  const retrySetup = freshDesktop(t);
+  let attempts = 0;
+  const retryGate = Promise.withResolvers();
+  const fxRetry = world(t, {
+    assets: retrySetup.pkg.directory,
+    profile: retrySetup.profile,
+    profileDir: retrySetup.profileDir,
+    markerPath: retrySetup.markerPath,
+    cliNode: retrySetup.cliNode,
+    loadInstaller: async () => asInstallerModule(async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return { code: 1, lines: [], warnings: [], result: { ok: false, error: { code: 'IAM_DISCOVERY_FAILED', message: 'offline' } } };
+      }
+      await retryGate.promise;
+      retrySetup.pkg.consumeSecret();
+      return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+    }),
+  });
+  assert.deepEqual(await fxRetry.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  const probesBeforeRetry = fxRetry.windows[0].page.webContents.probes.length;
+  fxRetry.trays[0].menu.find((item) => item.label === '重试企业配置').click();
+  await settled(() => fxRetry.windows[0].page.webContents.fileLoads.filter(({ query }) => query.state === 'initializing').length === 2);
+  const retryAbortProbes = fxRetry.windows[0].page.webContents.probes.slice(probesBeforeRetry).filter((s) => s.includes('__heluoAbortGame'));
+  assert.deepEqual(retryAbortProbes, [], 'leaving a failed status page does not schedule __heluoAbortGame');
+  retryGate.resolve();
+  await settled(() => fxRetry.processes.length === 1);
+});
+

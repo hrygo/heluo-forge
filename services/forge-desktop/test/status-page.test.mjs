@@ -507,3 +507,26 @@ test('wait game loop verifies shield absorption, round-end rAF stop, portal entr
   portalEntry.fn();
   assert.equal(page.signals.at(-1), '#heluo-enter-workspace', 'portal timer completes workspace handoff');
 });
+
+test('stale seq __heluoAbortGame and __heluoSetWorkspaceReady calls do not kill a newly loaded status page', () => {
+  const page = renderStatus({ state: 'initializing', step: '1', seq: '2' });
+  assert.equal(page.elements.get('game-stage').hidden, false);
+
+  // Stale abort/ready calls from previous status page (seq=1) must be ignored.
+  page.window.__heluoAbortGame(1);
+  assert.equal(page.elements.get('game-stage').hidden, false, 'stale seq abort leaves game stage visible');
+  assert.equal(page.window.__heluoSetWorkspaceReady(1), false, 'stale seq ready is rejected');
+  assert.deepEqual(page.signals, []);
+
+  // User can still activate the game and hand off with the matching seq (2).
+  page.elements.get('game-canvas').dispatch('pointerdown');
+  assert.deepEqual(page.signals, ['#heluo-game-active']);
+  assert.equal(page.window.__heluoSetWorkspaceReady(2), true, 'matching seq ready is accepted');
+  assert.equal(page.elements.get('hud-ready').hidden, false);
+
+  // Matching seq abort still hides the game cleanly.
+  page.window.__heluoAbortGame(2);
+  assert.equal(page.elements.get('game-stage').hidden, true);
+  assert.equal(page.elements.get('game-invite').hidden, true);
+});
+
