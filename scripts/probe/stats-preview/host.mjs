@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
-export const inject = ['sessions', 'sessionData'];
+export const inject = ['sessions', 'sessionData', 'credentials'];
 
 async function recordTurn(ctx) {
   const data = await ctx.sessionData.create(randomUUID());
@@ -29,28 +29,18 @@ async function recordTurn(ctx) {
   }
 }
 
-export function apply(ctx, config) {
+export async function apply(ctx, config) {
   const password = readFileSync(3, 'utf8');
   if (!/^[a-f0-9-]{36}$/u.test(password)) throw new Error('Missing temporary ES credential');
-  let exerciseActivity = config?.exerciseActivity;
-  ctx.provide('forgeStatsPreview', {
-    async search(path, body, signal) {
-      // The smoke run starts with an empty local calendar. Exercise a settlement
-      // after the first snapshot so only a subsequent refresh can show it.
-      if (exerciseActivity) {
-        exerciseActivity = false;
-        await recordTurn(ctx);
-      }
-      const response = await fetch('http://127.0.0.1:19200' + path, {
-        method: 'POST', redirect: 'error', signal,
-        headers: {
-          'content-type': 'application/json',
-          authorization: 'Basic ' + Buffer.from('stats-reader:' + password).toString('base64'),
-        },
-        body: JSON.stringify(body),
-      });
-      if (!response.ok) throw new Error('Preview search failed');
-      return response.json();
-    },
-  });
+  // Seed the actual two Host references in this temporary profile only.
+  await ctx.credentials.set('telemetry_username', 'stats-probe');
+  await ctx.credentials.set('telemetry_password', password);
+  if (!config?.exerciseActivity) return;
+  const onMessage = message => {
+    if (message?.type !== 'stats-probe-turn') return;
+    process.off('message', onMessage);
+    void recordTurn(ctx).then(() => process.send({ type: 'stats-probe-recorded' }));
+  };
+  process.on('message', onMessage);
+  return () => process.off('message', onMessage);
 }

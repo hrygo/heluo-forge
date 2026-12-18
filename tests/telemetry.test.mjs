@@ -717,3 +717,44 @@ test('an interrupted desktop run leaves a single anonymous signal, never a confi
     assert.equal(rows[0].user_id, undefined);
   } finally { queue.close(); }
 });
+
+test('desktop stats stay local until the trusted IPC start and dispose on disconnect', async t => {
+  const dir = temp(t);
+  const fx = fixture(dir);
+  t.after(fx.close);
+  writeFileSync(join(dir, 'package.json'), '{}');
+  const channel = 'heluo-telemetry/1';
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1', DSH_HOME: dir }, send() {},
+  });
+  let route, visible = false;
+  const reads = [];
+  fx.ctx.credentials.resolve = async ref => { reads.push(ref); return null; };
+  fx.ctx.iam.getView = () => ({ sessionBinding: 'login-a' });
+  fx.ctx.iam.exposePersonalStats = () => { visible = true; return () => { visible = false; }; };
+  fx.ctx.webServer = { register(entry) { route = entry; return () => { route = undefined; }; } };
+  fx.ctx.connection = { admit: () => ({ peer: { principal: { kind: 'owner' } } }) };
+  fx.ctx.inject = (keys, use) => { if (keys.every(k => k === 'connection.authentication' || fx.ctx[k])) return use(fx.ctx); };
+  mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry: config }, ipc);
+  assert.ok(visible);
+  assert.equal(route.path, '/api/forge-telemetry/me/summary');
+  assert.deepEqual(reads, []);
+  assert.equal(existsSync(join(dir, 'forge-stats')), false);
+  async function get() {
+    const res = Object.assign(new EventEmitter(), { setHeader() {}, end(data) { this.body = JSON.parse(data); } });
+    await route.handler({ method: 'GET', url: route.path, headers: { 'x-forge-session-binding': 'login-a' } }, res);
+    return res.body;
+  }
+  ipc.emit('message', { channel, type: 'start', config: { ...config, clusterName: 'different' }, key });
+  const local = await get();
+  assert.equal(local.error.code, 'STATS_NOT_CONFIGURED');
+  assert.deepEqual(local.localActivity.days, {});
+  assert.deepEqual(reads, []);
+  ipc.emit('message', { channel, type: 'start', config, key });
+  assert.deepEqual(reads, []);
+  assert.equal((await get()).error.code, 'STATS_UNAVAILABLE');
+  assert.deepEqual(reads, ['telemetry_username', 'telemetry_password']);
+  ipc.emit('disconnect');
+  assert.equal(route, undefined);
+  assert.equal(visible, false);
+});

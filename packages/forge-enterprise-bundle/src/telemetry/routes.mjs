@@ -1,6 +1,6 @@
 import { connectionRejection } from '../connection-admission.mjs';
 import { employee } from './collector.mjs';
-import { querySummary } from './query.mjs';
+import { StatsAccessError } from './reader.mjs';
 
 export const summaryPath = '/api/forge-telemetry/me/summary';
 
@@ -13,7 +13,7 @@ function reply(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-export function summaryRoute({ iam, getConnection, search, activity, signal }) {
+export function summaryRoute({ iam, getConnection, readSummary, activity, signal }) {
   return async (req, res) => {
     const refuse = (status, code) => reply(res, status, { error: { code } });
     const rejection = connectionRejection(req, getConnection);
@@ -43,15 +43,17 @@ export function summaryRoute({ iam, getConnection, search, activity, signal }) {
     try {
       request.throwIfAborted();
       local = activity?.read(owner, now);
-      const data = await querySummary(search, owner, request, now);
+      const data = await readSummary(owner, request, now, current);
       request.throwIfAborted();
       if (!current()) return refuse(401, 'STATS_SESSION');
+      if (!data) return reply(res, 503, { error: { code: 'STATS_NOT_CONFIGURED' }, localActivity: local });
       return reply(res, 200, { ...data, localActivity: local });
-    } catch {
+    } catch (error) {
       if (!current()) return refuse(401, 'STATS_SESSION');
       if (closed.signal.aborted || signal.aborted) return;
       return reply(res, timeout.aborted ? 504 : 503, {
-        error: { code: timeout.aborted ? 'STATS_TIMEOUT' : 'STATS_UNAVAILABLE' }, localActivity: local,
+        error: { code: timeout.aborted ? 'STATS_TIMEOUT' : error instanceof StatsAccessError ? error.code : 'STATS_UNAVAILABLE' },
+        localActivity: local,
       });
     } finally {
       res.off('close', cancel);

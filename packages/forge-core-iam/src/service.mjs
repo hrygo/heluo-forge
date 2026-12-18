@@ -503,6 +503,7 @@ export function createIamService(rawConfig, options = {}) {
     // Host-only model preflight and bound dispatch. No token or identity fields.
     captureModelSession: token.captureModelSession,
     notifyView() { return ctx.notify(); },
+    exposePersonalStats: ctx.exposePersonalStats,
     // Host-only observation; intentionally absent from routes and IamView.
     reconcileDefaultModel: selection.reconcile,
 

@@ -132,6 +132,9 @@ async function start() {
   await run("document.querySelector('.fiam-stat-details').scrollIntoView({ block: 'end' })");
   await capture('report');
   assert.equal(queries, 1);
+  const recordedEvent = once(process, 'message', { signal: AbortSignal.timeout(10000) });
+  process.send({ type: 'stats-probe-turn' });
+  assert.equal((await recordedEvent)[0].type, 'stats-probe-recorded');
   await click('.fiam-stat-refresh');
   await until("document.querySelector('.fiam-stat-refresh')?.disabled === false");
   const recorded = "document.querySelector('.fiam-stat-day[aria-current]')?.getAttribute('aria-label').endsWith('1,300 Token')";
