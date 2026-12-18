@@ -1970,12 +1970,12 @@ window.__ModuleLoader__.load({
     // ---- 左下角身份展示（issue #877）-------------------------------------
     // 视图里的 identity 来自 Host 白名单投影，只有这六个键；这里再守一次形状，
     // 免得一个非字符串值把 React 渲染成 "[object Object]" 或直接抛错。
-    // 顺序即展示顺序：部门名称在前，部门路径是它的完整层级放明细区。
+    // 顺序即展示顺序。部门路径不进展示白名单（issue #1112）：多级机构串联
+    // 可达 60+ 字符撑爆身份卡，profileFields 仍可采集映射，但展示层不消费。
     const IDENTITY_FIELD_LABELS = Object.freeze([
       ['name', '姓名'],
       ['workNo', '工号'],
       ['department', '部门'],
-      ['departmentPath', '部门路径'],
       ['email', '邮箱'],
       ['oaAccount', 'OA 账号'],
     ]);
@@ -2001,16 +2001,6 @@ window.__ModuleLoader__.load({
       const subject = typeof view?.subject === 'string' ? view.subject.trim() : '';
       if (subject) return subject;
       return fallback;
-    }
-
-    /** 展开态副标题：工号优先，其次部门名称；都没有就返回 null，由调用方回退到状态文案。
-     *  部门路径是多级机构串联，放明细区不进来，免得把副标题撑成两行。
-     *  姓名缺失时主标题已回退到工号，摘要不再重复拼入工号（评审 P2）。 */
-    function identitySummary(view) {
-      const fields = identityFields(view);
-      if (!fields) return null;
-      const parts = [fields.name ? fields.workNo : null, fields.department].filter(Boolean);
-      return parts.length > 0 ? parts.join(' · ') : null;
     }
 
     /** 菜单信息区明细行：只列已采集到的字段，没有就不渲染这一段。 */
@@ -5852,7 +5842,6 @@ window.__ModuleLoader__.load({
         : writeState === 'unknown' ? '保存结果待核对'
             : gwConfigured ? '已就绪' : gatewayLabel(gwState, '状态待核对');
       const principalName = identityPrimaryName(view);
-      const identitySummaryText = identitySummary(view);
       const identityRows = identityDetailRows(view);
 
       // Professional Feather/Lucide-style micro SVGs
@@ -5901,13 +5890,6 @@ window.__ModuleLoader__.load({
               dotSvg(isSignedIn ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)'),
               h('span', null, isSignedIn ? '小原守护 · 企业账号已登录' : '小原守护 · 未登录企业账号'),
             ),
-            // 姓名之外的身份摘要（工号 · 部门）；没有采集到就不占位。
-            // 与展开态同一道 isSignedIn 门（评审 P2）：会话过期时身份整体退场，
-            // 不能「未登录企业账号」与旧画像同屏并存。
-            isSignedIn && identitySummaryText ? h('div', {
-              className: 'fiam-launcher-menu-subtitle',
-              title: identitySummaryText,
-            }, identitySummaryText) : null,
           ),
         ),
         // 已采集到的身份明细；只列实际拿到的字段，未登录或未采集时整段不渲染。
@@ -6158,7 +6140,6 @@ window.__ModuleLoader__.load({
 
       const rootClassName = `fiam-launcher-root forge-iam-ui${wide ? '' : ' fiam-launcher-rail'}`;
       const principalName = identityPrimaryName(view);
-      const identitySummaryText = identitySummary(view);
       // 收起态的 tooltip 明细与展开态同一道 isSignedIn 门（评审 P2）：过期会话
       // 的身份不进任何文案，避免「未登录」状态提示与旧画像同屏并存。
       const identityDetail = sessionUi.ready ? identityTooltipDetail(view) : '';
@@ -6193,9 +6174,8 @@ window.__ModuleLoader__.load({
           wide ? h('div', { className: 'fiam-launcher-details' },
             h('span', { className: 'fiam-launcher-title', title: isSignedIn ? principalName : undefined },
               isSignedIn ? principalName : '企业账号'),
-            // 副标题与主标题一样以 title 兜底完整内容，CSS 负责省略号。
-            h('span', { className: 'fiam-launcher-subtitle', title: identitySummaryText && isSignedIn ? identitySummaryText : undefined },
-              identitySummaryText && isSignedIn ? identitySummaryText : status.label),
+            // 副标题只显示登录状态（issue #1112）：工号·部门摘要与明细区重复，不再展示。
+            h('span', { className: 'fiam-launcher-subtitle' }, status.label),
           ) : null,
         ),
         wide ? h('span', { className: 'fiam-launcher-sep', 'aria-hidden': 'true' }) : null,

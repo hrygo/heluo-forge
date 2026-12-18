@@ -65,13 +65,15 @@ const openMenuTree = (panel) => {
 };
 const identitySection = (tree) => find(tree, (node) => node.props?.className === 'fiam-launcher-identity-section');
 
-test('展开态主标题优先展示姓名，副标题展示工号与部门名称', async (t) => {
+test('展开态主标题优先展示姓名，副标题只显示登录状态（#1112）', async (t) => {
   const panel = await launcher(t, baseView({ identity: { ...fullIdentity } }));
   const text = panel.text(panel.render());
   assert.match(text, /张三/);
-  assert.match(text, /A0001 · 审计部/);
-  // 部门路径是多级机构串联，只进明细区，不撑进副标题。
-  assert.doesNotMatch(panel.text(launcherButton(panel.render())), /示例集团/);
+  // 工号·部门摘要与明细区重复（#1112），副标题不再展示。
+  assert.doesNotMatch(text, /A0001 · 审计部/);
+  const subtitle = find(panel.render(), (node) => node.props?.className === 'fiam-launcher-subtitle');
+  assert.match(panel.text(subtitle), /^已登录/);
+  assert.doesNotMatch(panel.text(subtitle), /A0001|审计部/);
   // 主标题就是姓名本身：principal 只作逐级回退，有姓名时不得顶替主标题。
   const titleNode = find(panel.render(), (node) => node.props?.className === 'fiam-launcher-title');
   assert.ok(titleNode, '展开态应有主标题节点');
@@ -111,11 +113,12 @@ test('展开菜单列出已采集字段的明细，未采集字段不出现', as
   assert.doesNotMatch(text, /部门|OA 账号/);
 });
 
-test('展开菜单把部门名称与部门路径分成两行，路径不塞进摘要', async (t) => {
+test('明细区不再展示部门路径，即使已采集（#1112）', async (t) => {
   const panel = await launcher(t, baseView({ identity: { ...fullIdentity } }));
   const text = panel.text(identitySection(openMenuTree(panel)));
   assert.match(text, /部门审计部/);
-  assert.match(text, /部门路径示例集团\/二级机构\/审计部/);
+  // 部门路径无论是否采集到都不渲染（#1112）。
+  assert.doesNotMatch(text, /部门路径|示例集团/);
   // IAM 没有岗位声明，界面不得出现岗位行。
   assert.doesNotMatch(text, /岗位/);
 });
@@ -127,7 +130,8 @@ test('收起态把身份明细放进 tooltip 与无障碍名称', async (t) => {
   assert.match(button.props.title, /姓名 张三/);
   assert.match(button.props.title, /工号 A0001/);
   assert.match(button.props.title, /部门 审计部/);
-  assert.match(button.props.title, /部门路径 示例集团\/二级机构\/审计部/);
+  // 部门路径不进任何文案（#1112）。
+  assert.doesNotMatch(button.props.title, /部门路径|示例集团/);
   // 收起态只有图标，文字不在正文里。
   assert.doesNotMatch(panel.text(panel.render()), /张三/);
 });
@@ -162,12 +166,15 @@ test('切换账号后只显示新账号画像', async (t) => {
   }));
   const text = panel.text(panel.render());
   assert.match(text, /李四/);
-  assert.match(text, /B0002 · 数据智能部/);
+  // 工号·部门摘要不再展示（#1112）：收起态宽卡副标题只有登录状态，工号在明细区。
+  assert.doesNotMatch(text, /B0002 · 数据智能部/);
   assert.doesNotMatch(text, /张三|A0001|审计部/);
 });
 
 test('画像里混入非字符串值时整段忽略，不渲染成 [object Object]', async (t) => {
   const panel = await launcher(t, baseView({
+    // departmentPath 是唯一合法字段，但展示层不消费它（#1112）：
+    // 非法字段全部被忽略后，画像为空，明细区整段不渲染。
     identity: { name: { nested: 'x' }, workNo: 42, department: ['a'], departmentPath: '示例集团/二级机构/审计部' },
   }));
   const tree = panel.render();
@@ -175,13 +182,7 @@ test('画像里混入非字符串值时整段忽略，不渲染成 [object Objec
   assert.doesNotMatch(panel.text(launcherButton(tree)), /object Object/);
   // 非法字段被忽略后，主标题回退到 principal，而不是把对象渲染出来。
   assert.match(panel.text(launcherButton(tree)), /E90210/);
-  // 非法字段不产生明细行，合法字段照常展示。
-  const text = panel.text(identitySection(openMenuTree(panel)));
-  assert.equal(text.includes('姓名'), false);
-  assert.equal(text.includes('工号'), false);
-  assert.equal(text.includes('部门审计部'), false);
-  assert.match(text, /部门路径/);
-  assert.match(text, /示例集团\/二级机构\/审计部/);
+  assert.equal(identitySection(openMenuTree(panel)), undefined);
 });
 
 test('排障诊断快照不含任何画像字段', async () => {
@@ -207,32 +208,31 @@ test('会话过期后收起态 tooltip 不再携带旧画像明细', async (t) =
   assert.match(launcherButton(readyRail.render()).props.title, /姓名 张三/);
 });
 
-test('只有工号没有姓名时，主标题与副标题不重复展示同一工号', async (t) => {
+test('只有工号没有姓名时，主标题回退工号，副标题不展示身份摘要（#1112）', async (t) => {
   const panel = await launcher(t, baseView({ identity: { workNo: 'A0001', department: '审计部' } }));
   const tree = panel.render();
   const title = find(tree, (node) => node.props?.className === 'fiam-launcher-title');
   assert.equal(panel.text(title), 'A0001');
   const subtitle = find(tree, (node) => node.props?.className === 'fiam-launcher-subtitle');
-  // 工号已在主标题：副标题只补部门，不再重复拼同一工号。
-  assert.equal(panel.text(subtitle), '审计部');
-  assert.equal(subtitle.props.title, '审计部');
+  // 副标题只显示登录状态，工号与部门只留在明细区（#1112）。
+  assert.match(panel.text(subtitle), /^已登录/);
+  assert.doesNotMatch(panel.text(subtitle), /A0001|审计部/);
 });
 
 test('长文本走省略排版且不撑破布局', async (t) => {
-  const longPath = `${'示例集团/'.repeat(40)}审计部`;
-  const panel = await launcher(t, baseView({ identity: { name: '张三', workNo: 'A0001', department: '审计部', departmentPath: longPath } }));
+  const longDepartment = `${'示例集团/'.repeat(40)}审计部`;
+  const panel = await launcher(t, baseView({ identity: { name: '张三', workNo: 'A0001', department: longDepartment } }));
   const tree = panel.render();
   const title = find(tree, (node) => node.props?.className === 'fiam-launcher-title');
   assert.ok(title, '展开态标题应带 title 属性以便悬停看全名');
-  // 摘要过长时以 title 兜底完整内容，CSS 负责省略号：title 与渲染文本一致。
+  // 副标题只显示登录状态（#1112），长部门名不再进入副标题。
   const subtitle = find(tree, (node) => node.props?.className === 'fiam-launcher-subtitle');
-  assert.ok(subtitle);
-  assert.equal(subtitle.props.title, panel.text(subtitle), '副标题应以 title 兜底完整摘要');
-  assert.match(subtitle.props.title, /A0001 · 审计部/);
-  // 部门路径只在明细区，且整条以 title 兜底，悬停可看全路径。
+  assert.match(panel.text(subtitle), /^已登录/);
+  assert.doesNotMatch(panel.text(subtitle), /A0001|审计部/);
+  // 长部门名进明细区，整条以 title 兜底，悬停可看全称。
   const value = find(identitySection(openMenuTree(panel)), (node) => node.props?.className === 'fiam-launcher-identity-value'
-    && node.props?.title === longPath);
-  assert.ok(value, '明细值应带完整路径的 title');
+    && node.props?.title === longDepartment);
+  assert.ok(value, '明细值应带完整内容的 title');
 });
 
 test('身份展示遵循宿主 --dsw-* Token，不写死颜色', async () => {
