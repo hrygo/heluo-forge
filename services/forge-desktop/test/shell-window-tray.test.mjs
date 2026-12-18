@@ -8,12 +8,12 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { chromeInjectionCss, chromeInjectionScript, DARK_BACKGROUND, DARK_SYMBOL_COLOR, LIGHT_BACKGROUND, LIGHT_SYMBOL_COLOR, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
-import { LAUNCH, tick, temp, recordingLog, world, toldOf } from './helpers/fake-electron.mjs';
+import { LAUNCH, tick, temp, employeePackage, recordingLog, world, toldOf, findTrayItem } from './helpers/fake-electron.mjs';
 
 test('on win32 and linux the shell sets no application menu of its own; on darwin it sets a localized Chinese menu', async (t) => {
   for (const platform of ['win32', 'linux']) {
@@ -102,7 +102,7 @@ test('the macOS Dock and the tray bring back a closed or minimized workspace wit
   fx.handlers.activate[0]({}, false);
   assert.equal(window.visible, true);
   window.minimize();
-  fx.trays[0].menu.find(({ label }) => label === '显示窗口').click();
+  fx.trays[0].own.click();
   assert.equal(window.isMinimized(), false);
   assert.equal(window.visible, true);
   assert.deepEqual(window.page.webContents.loads, [LAUNCH]);
@@ -114,25 +114,25 @@ test('the tray shows the way to the logs when there are any, and says when they 
   const fx = world(t, { log: recordingLog({ directory: logs }) });
   await fx.shell.outcome;
   const menu = fx.trays[0].menu;
-  const item = menu.findIndex(({ label }) => label === '打开日志文件夹');
-  assert.ok(item > 0, 'the way to the logs is in the tray');
-  assert.deepEqual(menu[item - 1], { type: 'separator' }, 'after what the shell can do for the user');
-  assert.deepEqual(menu[item + 1], { type: 'separator' }, 'and before the way out');
+  const more = menu.find(({ label }) => label === '更多');
+  assert.ok(Array.isArray(more?.submenu), 'log folder lives inside the 更多 submenu');
+  const item = more.submenu.find(({ label }) => label === '打开日志文件夹');
+  assert.ok(item, 'the way to the logs is in the tray submenu');
   assert.equal(menu.at(-1).label, '退出');
-  menu[item].click();
+  item.click();
   await tick();
   assert.deepEqual(fx.opened, [logs]);
   assert.deepEqual(toldOf(fx, 'log.open-failed'), []);
   // Electron answers with why when the folder could not be opened.
   fx.electron.shell.openPath = async () => 'The system cannot find the file specified. (0x2)';
-  menu[item].click();
+  item.click();
   await tick();
   assert.deepEqual(toldOf(fx, 'log.open-failed'), ['warn log.open-failed {"message":"The system cannot find the file specified. (0x2)"}']);
 
   // Without a log there is no way to show.
   const silent = world(t);
   await silent.shell.outcome;
-  assert.equal(silent.trays[0].menu.some(({ label }) => label === '打开日志文件夹'), false);
+  assert.equal(findTrayItem(silent, '打开日志文件夹'), undefined);
 });
 
 test('the tray opens with what the shell is and which version it is, and says what there is to know', async (t) => {
@@ -171,7 +171,7 @@ test('the tooltip says what there is to know: an update to take, or a setup to h
   assert.equal((await downloading.shell.outcome).started, true);
   await new Promise((settle) => setTimeout(settle, 20));
   assert.equal(downloading.trays[0].toolTip, '小原 Work');
-  downloading.trays[0].menu.find(({ label }) => label === '检查更新').click();
+  findTrayItem(downloading, '检查更新').click();
   await new Promise((settle) => setTimeout(settle, 20));
   assert.equal(downloading.trays[0].toolTip, '小原 Work — 正在下载更新 v0.1.28');
   assert.deepEqual(downloading.trays[0].menu[0], { label: '小原 Work v0.1.27 · 运行中', enabled: false });
@@ -476,7 +476,7 @@ test('darwin app menu syncs 设置… enabled state across status page, workspac
   assert.equal(findSettings()?.enabled, false, 'disabled when workspace leaves for crash recovery');
 });
 
-test('win32 and linux expose Settings and About in tray without a window menu bar, and include recovery/logs/About in no-tray fallback Help menu', async (t) => {
+test('win32 and linux expose minimal tray menu without About or Show Window, and include recovery/logs/About in no-tray fallback Help menu', async (t) => {
   for (const platform of ['win32', 'linux']) {
     const logs = join(temp(t), `logs-${platform}`);
     const withTray = world(t, {
@@ -488,14 +488,10 @@ test('win32 and linux expose Settings and About in tray without a window menu ba
     assert.equal((await withTray.shell.outcome).started, true);
     assert.deepEqual(withTray.applicationMenus, [], `${platform} with tray keeps no window application menu`);
     const trayLabels = withTray.trays[0].menu.map((item) => item.label ?? item.type);
-    assert.ok(trayLabels.includes('设置…'), `${platform} tray includes 设置…`);
-    assert.ok(trayLabels.includes('关于 小原 Work'), `${platform} tray includes 关于 小原 Work`);
-
-    // Clicking About in tray works on Windows/Linux.
-    withTray.trays[0].menu.find(({ label }) => label === '关于 小原 Work').click();
-    await tick();
-    assert.equal(withTray.messages.at(-1).title, '小原 Work');
-    assert.match(withTray.messages.at(-1).detail, /桌面端版本：v0\.2\.10/u);
+    assert.deepEqual(trayLabels, ['小原 Work v0.2.10 · 运行中', 'separator', '设置…', '更多', 'separator', '退出'], `${platform} tray uses compact 3-group layout`);
+    assert.equal(findTrayItem(withTray, '显示窗口'), undefined, `${platform} tray omits 显示窗口`);
+    assert.equal(findTrayItem(withTray, '关于 小原 Work'), undefined, `${platform} tray omits 关于 小原 Work`);
+    assert.ok(findTrayItem(withTray, '打开日志文件夹'), `${platform} tray places log folder inside 更多`);
 
     // Without a tray, recovery + logs + About appear in the fallback Help menu.
     const noTray = world(t, {
@@ -588,4 +584,84 @@ test('darwin app menu exposes non-notice active update action when updatePage is
   const updateItem = appSubmenu.find(({ label }) => label === '打开安装包');
   assert.ok(updateItem, 'darwin app menu reflects active non-notice update action');
   assert.equal(updateItem.enabled, true);
+});
+
+test('packaged tray uses 3-group layout with 更多 submenu and promotes urgent update or CLI repair to top without duplication', async (t) => {
+  const root = temp(t);
+  const logs = join(root, 'logs');
+  const prefsPath = join(root, 'userData', 'native-preferences.json');
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  let cliStatus = 'registered';
+  let updateResult = { status: 'idle', available: null };
+
+  const fx = world(t, {
+    electron: { platform: 'win32', isPackaged: true },
+    appVersion: '0.3.1',
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    profileDir,
+    cliNode: join(root, 'resources', 'node'),
+    log: recordingLog({ directory: logs }),
+    nativePreferencesPath: prefsPath,
+    updatePage: '/brand/update.html',
+    updater: {
+      getAction: () => 'install-nsis',
+      getScopeKey: () => 'example-feed-stable',
+      getState: () => ({ currentVersion: '0.3.1' }),
+      checkForUpdates: async () => updateResult,
+      downloadUpdate: async () => ({ status: 'ready', available: { version: '0.3.2', force: false } }),
+    },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      runInit: async () => ({ code: 0, result: { ok: true, status: 'installed', cli: { status: cliStatus, session: 'desktop', commandPath: join(root, 'bin', 'heluo-forge') } } }),
+      repairCli: async () => ({ status: cliStatus, session: 'desktop', commandPath: join(root, 'bin', 'heluo-forge') }),
+    }),
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  await new Promise((settle) => setTimeout(settle, 20));
+
+  // Steady-state packaged tray: 3 groups, no 显示窗口 / 关于 小原 Work, native + maintenance inside 更多.
+  const menu = fx.trays[0].menu;
+  assert.deepEqual(
+    menu.map((item) => item.label ?? item.type),
+    ['小原 Work v0.3.1 · 运行中', 'separator', '设置…', '更多', 'separator', '退出'],
+  );
+  assert.equal(findTrayItem(fx, '显示窗口'), undefined);
+  assert.equal(findTrayItem(fx, '关于 小原 Work'), undefined);
+  const more = menu.find(({ label }) => label === '更多');
+  assert.deepEqual(
+    more.submenu.map((item) => item.label ?? item.type),
+    ['开机自动启动', '全局快捷键唤起', 'separator', '检查更新', '修复命令行工具', '打开日志文件夹'],
+  );
+  const hotkeyItem = more.submenu.find(({ label }) => label === '全局快捷键唤起');
+  assert.equal(hotkeyItem.accelerator, 'CommandOrControl+Shift+X');
+
+  // Trigger an available update: promoted directly below status line, and 检查更新 is hidden from 更多.
+  updateResult = { status: 'available', available: { version: '0.3.2', force: false } };
+  findTrayItem(fx, '检查更新').click();
+  await new Promise((settle) => setTimeout(settle, 30));
+  const promotedMenu = fx.trays[0].menu;
+  assert.equal(promotedMenu[0].label, '小原 Work v0.3.1 · 运行中');
+  assert.match(promotedMenu[1].label, /^更新待安装 v0\.3\.2|^发现新版本 v0\.3\.2/u);
+  assert.equal(promotedMenu[2].type, 'separator');
+  const promotedMore = promotedMenu.find(({ label }) => label === '更多');
+  assert.equal(promotedMore.submenu.some(({ label }) => label === '检查更新'), false);
+  assert.equal(promotedMore.submenu.some(({ label }) => label?.includes('0.3.2')), false);
+
+  // Trigger abnormal CLI repair: promoted to top group and not duplicated in 更多.
+  cliStatus = 'unavailable';
+  findTrayItem(fx, '修复命令行工具').click();
+  await new Promise((settle) => setTimeout(settle, 30));
+  const urgentMenu = fx.trays[0].menu;
+  const firstSep = urgentMenu.findIndex(({ type }) => type === 'separator');
+  const topLabels = urgentMenu.slice(0, firstSep).map(({ label }) => label);
+  assert.ok(topLabels.includes('修复命令行工具（暂不可用）'), 'urgent CLI repair is promoted to the top group');
+  const urgentMore = urgentMenu.find(({ label }) => label === '更多');
+  assert.equal(
+    urgentMore.submenu.some(({ label }) => label?.startsWith('修复命令行工具')),
+    false,
+    'promoted CLI repair is not duplicated inside 更多',
+  );
 });

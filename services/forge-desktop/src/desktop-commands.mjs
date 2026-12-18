@@ -241,13 +241,13 @@ export function resolveDesktopCommands(snapshot) {
    * }>} */
   const commands = [];
 
-  // 1. About
+  // 1. About (macOS app menu and no-tray fallback Help menu; omitted from tray)
   commands.push({
     id: COMMAND_IDS.APP_ABOUT,
     label: `关于 ${title}`,
     enabled: true,
     visible: true,
-    surfaces: ['appMenu', 'tray', 'fallbackHelp'],
+    surfaces: ['appMenu', 'fallbackHelp'],
     group: 'about',
     meta: { versionDetails: aboutDetails },
   });
@@ -280,13 +280,13 @@ export function resolveDesktopCommands(snapshot) {
     });
   }
 
-  // 3. Reveal window
+  // 3. Reveal window (invoked by tray icon click; omitted from tray context menu)
   commands.push({
     id: COMMAND_IDS.WINDOW_REVEAL,
     label: '显示窗口',
     enabled: !quitting || firstRunInstallActive,
     visible: true,
-    surfaces: ['tray'],
+    surfaces: [],
     group: 'window',
   });
 
@@ -325,6 +325,7 @@ export function resolveDesktopCommands(snapshot) {
   }
 
   if (cliOutcome !== null) {
+    const cliUrgent = cliOutcome?.status === 'unavailable' || cliOutcome?.status === 'path-manual';
     commands.push({
       id: COMMAND_IDS.CLI_REPAIR,
       label: cliRepairLabel(cliOutcome),
@@ -332,6 +333,7 @@ export function resolveDesktopCommands(snapshot) {
       visible: true,
       surfaces: ['tray', 'fallbackHelp', 'appMenuHelp'],
       group: 'recovery',
+      meta: { cliStatus: cliOutcome?.status ?? null, urgent: cliUrgent },
     });
   }
 
@@ -394,6 +396,7 @@ export function resolveDesktopCommands(snapshot) {
       enabled: !quitting,
       visible: true,
       checked: globalHotkeyEnabled,
+      trayAccelerator: 'CommandOrControl+Shift+X',
       surfaces: ['tray'],
       group: 'native',
       meta: { type: 'checkbox', checked: globalHotkeyEnabled },

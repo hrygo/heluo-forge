@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ShellError } from '../src/errors.mjs';
 import { locateEnterpriseAssetsAsync } from '../src/first-run.mjs';
 import { guidanceFor } from '../src/shell.mjs';
-import { ORIGIN, tick, temp, employeePackage, asInstallerModule, recordingLog, webProfile, world, told, toldOf } from './helpers/fake-electron.mjs';
+import { ORIGIN, tick, temp, employeePackage, asInstallerModule, recordingLog, webProfile, world, told, toldOf, findTrayItem } from './helpers/fake-electron.mjs';
 
 test('a missing embedded runtime is said before anything is touched', async (t) => {
   const fx = world(t, {
@@ -178,7 +178,7 @@ test('a daily launch begins the update check with the window, checks the profile
   assert.equal(verifications, 1, 'one check serves the start');
   repairGate.resolve();
   assert.equal((await daily.shell.outcome).started, true);
-  assert.ok(daily.trays[0].menu.some(({ label }) => label === '检查更新'), 'update actions are offered once the start has consulted the updater');
+  assert.ok(findTrayItem(daily, '检查更新'), 'update actions are offered once the start has consulted the updater');
   assert.equal(toldOf(daily, 'startup.timing').length, 1);
   const timing = JSON.parse(toldOf(daily, 'startup.timing')[0].slice('info startup.timing '.length));
   assert.equal(timing.outcome, 'loaded');
@@ -247,7 +247,7 @@ test('a first launch checks the profile once after the installer and registers t
   await settled(() => checks === 1);
   assert.equal(checks, 1, 'the update check is under way while the installer runs');
   assert.equal(verifications.length, 0, 'nothing checks the profile before the installer is done');
-  assert.equal(fx.trays[0].menu.some(({ label }) => label === '检查更新'), false, 'no update is offered while setup runs');
+  assert.equal(Boolean(findTrayItem(fx, '检查更新')), false, 'no update is offered while setup runs');
   assert.equal(repairs, 0, 'the launcher waits for the record of the first run');
   installGate.resolve();
   await settled(() => fx.processes.length === 1 && repairs === 1 && verifications.length === 1);
@@ -375,7 +375,7 @@ test('retryWorkspaceStart waits for an in-flight manual repairCli before startin
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'PORT_CONFLICT', retryable: true });
   assert.equal(spawnAttempts, 1);
 
-  fx.trays[0].menu.find((item) => item.label === '修复命令行工具').click();
+  findTrayItem(fx, '修复命令行工具').click();
   await settled(() => repairs === 1);
   fx.trays[0].menu.find((item) => item.label === '重新启动工作台').click();
   await tick();
@@ -777,7 +777,7 @@ async function keptAnswerDesktop(t, { refreshEnv, envSource = () => 'cache', env
   return { ...setup, fx, installer, repairs };
 }
 
-const repairAction = (fx) => fx.trays[0].menu.find(({ label }) => label?.startsWith('修复命令行工具'));
+const repairAction = (fx) => findTrayItem(fx, ({ label }) => label?.startsWith('修复命令行工具'));
 
 test('the timing line says where the login shell\u2019s part of the environment came from, and says nothing where there is none', async (t) => {
   const setup = await initializedDesktop(t);

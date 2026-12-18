@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url';
 import { ShellError } from '../src/errors.mjs';
 import { createUpdateNoticeState } from '../src/update-notice-state.mjs';
 import { createUpdater } from '../src/updater.mjs';
-import { ORIGIN, LAUNCH, tick, temp, employeePackage, world, toldOf, desktopLogin, iamNavigation, iamFetchFixture } from './helpers/fake-electron.mjs';
+import { ORIGIN, LAUNCH, tick, temp, employeePackage, world, toldOf, desktopLogin, iamNavigation, iamFetchFixture, findTrayItem, trayItems } from './helpers/fake-electron.mjs';
 
 function readyUpdate(action, { currentVersion = '0.2.0', target = '0.3.0', force = false, open, apply } = {}) {
   const available = { version: target, force };
@@ -79,7 +79,7 @@ test('the update notice opens from the tray and from its shortcut, each only onc
   pending.resolve({ status: 'ready', available: { version: '0.3.0', force: false } });
   await tick();
   assert.equal(fx.trays[0].menu.find(({ label }) => label === '更新待安装 v0.3.0').accelerator, 'CommandOrControl+Alt+U');
-  assert.equal(fx.trays[0].menu.some(({ label }) => label === '检查更新'), false);
+  assert.equal(Boolean(findTrayItem(fx, '检查更新')), false);
 
   // From the tray: a closed window comes back with the notice expanded and focused.
   window.close();
@@ -845,7 +845,7 @@ test('periodic background check and tray manual check detect updates and report 
   await tick();
   assert.equal(checks, 1);
 
-  const checkItem = () => fx.trays[0].menu.find((item) => item.label === '检查更新');
+  const checkItem = () => findTrayItem(fx, '检查更新');
   assert.ok(checkItem(), 'tray exposes manual check item when updater is active');
   fx.answerNext(0);
   checkItem().click();
@@ -861,7 +861,7 @@ test('periodic background check and tray manual check detect updates and report 
   assert.equal(notice.fileLoads.at(-1).query.phase, 'available');
   assert.equal(notice.fileLoads.at(-1).query.version, '0.3.0');
   assert.equal(notice.fileLoads.at(-1).query.primary, 'download');
-  assert.equal(fx.trays[0].menu.filter(({ label }) => label === '检查更新' || label?.startsWith('发现新版本')).length, 1);
+  assert.equal(trayItems(fx).filter(({ label }) => label === '检查更新' || label?.startsWith('发现新版本')).length, 1);
   assert.ok(fx.trays[0].menu.some(({ label }) => label === '发现新版本 v0.3.0'));
 
   signalUpdate(fx, 'primary');
@@ -935,7 +935,7 @@ test('forced update hides tray manual check and status page renders rollback pro
   });
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
   await tick();
-  assert.equal(fx.trays[0].menu.find((item) => item.label === '检查更新'), undefined, 'forced update gate must hide manual check');
+  assert.equal(findTrayItem(fx, '检查更新'), undefined, 'forced update gate must hide manual check');
 
   fx.answerNext(0);
   const page = fx.windows[0].page.webContents;
@@ -983,7 +983,7 @@ test('collapsing notice during download still auto-expands on ready, retry switc
   await tick();
 
   // Trigger manual check -> available.
-  fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+  findTrayItem(fx, '检查更新').click();
   await new Promise((r) => setTimeout(r, 20));
   const notice = fx.views[1].webContents;
   assert.equal(notice.fileLoads.at(-1).query.phase, 'available');
@@ -1052,7 +1052,7 @@ test('a download in progress is told in place with the system progress bar, and 
   assert.equal((await fx.shell.outcome).started, true);
   await tick();
   // A check asked for by hand finds the update and opens the notice on it.
-  fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+  findTrayItem(fx, '检查更新').click();
   await new Promise((resolve) => setTimeout(resolve, 20));
   const [window] = fx.windows;
   const notice = fx.views[1].webContents;
@@ -1123,7 +1123,7 @@ test('a notice that has no summary to show says nothing of one, and a report of 
   const fx = world(t, { updatePage: '/brand/update.html', updater });
   assert.equal((await fx.shell.outcome).started, true);
   await tick();
-  fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+  findTrayItem(fx, '检查更新').click();
   await new Promise((resolve) => setTimeout(resolve, 20));
   const notice = fx.views[1].webContents;
   assert.equal(notice.fileLoads.at(-1).query.phase, 'available');
@@ -1228,7 +1228,7 @@ test('a notice still loading is told where the download is once it has loaded, a
   const fx = world(t, { updatePage: '/brand/update.html', updater });
   assert.equal((await fx.shell.outcome).started, true);
   await tick();
-  fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+  findTrayItem(fx, '检查更新').click();
   await new Promise((resolve) => setTimeout(resolve, 20));
   const notice = fx.views[1].webContents;
   const loaded = Promise.withResolvers();
@@ -1258,7 +1258,7 @@ test('what the update changes stays with the offer until the update is ready to 
   const fx = world(t, { updatePage: '/brand/update.html', updater });
   assert.equal((await fx.shell.outcome).started, true);
   await tick();
-  fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+  findTrayItem(fx, '检查更新').click();
   await new Promise((resolve) => setTimeout(resolve, 20));
   const notice = fx.views[1].webContents;
   assert.equal(notice.fileLoads.at(-1).query.phase, 'available');
@@ -1277,7 +1277,7 @@ test('a notice that lists what the update changes may grow taller than one that 
     const fx = world(t, { updatePage: '/brand/update.html', updater: downloadingUpdate({ available, cancelled: [] }) });
     assert.equal((await fx.shell.outcome).started, true);
     await tick();
-    fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+    findTrayItem(fx, '检查更新').click();
     await new Promise((resolve) => setTimeout(resolve, 20));
     const notice = fx.views[1];
     notice.webContents.executeJavaScript = async () => 400;

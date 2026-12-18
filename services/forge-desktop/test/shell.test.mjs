@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { createShellLog, shellLogFileName } from '../src/log.mjs';
-import { TOKEN, ORIGIN, LAUNCH, sha256Of, tick, temp, world, shownAndOpened, told, toldOf } from './helpers/fake-electron.mjs';
+import { TOKEN, ORIGIN, LAUNCH, sha256Of, tick, temp, world, shownAndOpened, told, toldOf, findTrayItem } from './helpers/fake-electron.mjs';
 
 test('the first run installs the package, then a window shows the local service and nothing else', async (t) => {
   const fx = world(t);
@@ -39,7 +39,7 @@ test('the first run installs the package, then a window shows the local service 
   assert.equal(fx.trays.length, 1);
   assert.deepEqual(
     fx.trays[0].menu.map((item) => item.label ?? item.type),
-    ['小原 Work · 运行中', 'separator', '显示窗口', '设置…', 'separator', '关于 小原 Work', 'separator', '退出'],
+    ['小原 Work · 运行中', 'separator', '设置…', 'separator', '退出'],
   );
   // Only the local service is loaded; other web addresses go out; the rest is stopped.
   const navigated = (target) => {
@@ -111,7 +111,7 @@ test('first-run completion and retryable failure respect a window left in the ba
       if (blocked) assert.equal(page.fileLoads.at(-1).query.action, 'retry-setup');
       else assert.deepEqual(page.loads, [LAUNCH]);
 
-      fx.trays[0].menu.find(({ label }) => label === '显示窗口').click();
+      fx.trays[0].own.click();
       assert.equal(window.visible, true);
       assert.equal(window.isMinimized(), false);
       assert.equal(window.isFocused(), true);
@@ -129,7 +129,7 @@ test('closing the window hides it with a tray; without a tray it quits, and nobo
   assert.deepEqual(fx.processes[0].kills, [], 'closing is not quitting: the web profile keeps running');
   assert.deepEqual(toldOf(fx, 'window.close'), ['info window.close {"action":"hide"}']);
   assert.equal(told(fx).some((line) => line.includes('app.quit')), false);
-  fx.trays[0].menu.find(({ label }) => label === '显示窗口').click();
+  fx.trays[0].own.click();
   assert.equal(window.visible, true);
 
   // No tray to come back to: the close asks to quit without destroying the finishing window.
@@ -248,7 +248,7 @@ test('with a real log the same events are lines of the day\'s file, with the que
   assert.equal(said.at(-1), 'ERROR renderer.console page=workspace text=Refused to load http://127.0.0.1:43210/?… token=…');
   assert.equal(said.join('\n').includes(TOKEN), false, 'the query of the launch address and the value of a token are not in the file');
   // The tray shows where that file is.
-  assert.equal(fx.trays[0].menu.some(({ label }) => label === '打开日志文件夹'), true);
+  assert.equal(Boolean(findTrayItem(fx, '打开日志文件夹')), true);
 });
 
 test('window opens immediately with status.html before resolveEnv finishes; daily start uses state=starting and first-run advances steps 1->2->3', async (t) => {
