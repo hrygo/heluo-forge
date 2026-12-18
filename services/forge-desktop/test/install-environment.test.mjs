@@ -26,12 +26,20 @@ test('安装环境探测：只在 Windows 运行，经无壳 PowerShell 读取�
   const script = seen[0].args[seen[0].args.length - 1];
   assert.match(script, /Get-Partition -DriveLetter \$letter/u, 'reads the disk that carries the install drive');
   assert.match(script, /MSFT_Partition/u, 'falls back to the storage partition associated with the same drive letter');
+  assert.match(script, /MSFT_PhysicalDisk/u, 'queries physical disk metadata for MediaType and SpindleSpeed');
+  assert.match(script, /SpindleSpeed/u, 'falls back to SpindleSpeed when MediaType is unspecified');
   assert.match(script, /\[Console\]::OutputEncoding = \$utf8/u, 'forces UTF-8 output for non-ASCII antivirus product names');
-  assert.ok(script.includes('Get-PhysicalDisk -Number $part.DiskNumber'), 'the fallback maps the drive letter to its own partition disk, never an arbitrary disk');
+  assert.ok(script.includes('Get-PhysicalDisk -DeviceNumber $_.Number'), 'the fallback maps the drive letter to its own partition disk, never an arbitrary disk');
   assert.equal(script.includes('Get-PhysicalDisk |'), false, 'no arbitrary first-disk fallback');
 
   for (const [output, expected] of [
     [{ disk: 'HDD', antivirus: 'One Product' }, { disk: 'hdd', antivirus: ['One Product'] }],
+    [{ disk: 4, antivirus: ['Windows Defender', 'Corp AV', 'Windows Defender', 'Corp AV', 'Third AV'] }, { disk: 'ssd', antivirus: ['Windows Defender', 'Corp AV', 'Third AV'] }],
+    [{ disk: 5, antivirus: [] }, { disk: 'ssd', antivirus: [] }],
+    [{ disk: 3, antivirus: [] }, { disk: 'hdd', antivirus: [] }],
+    [{ disk: '4', antivirus: [] }, { disk: 'ssd', antivirus: [] }],
+    [{ disk: '3', antivirus: [] }, { disk: 'hdd', antivirus: [] }],
+    [{ disk: '0', antivirus: [] }, { disk: 'unknown', antivirus: [] }],
     [{ disk: 'Unspecified', antivirus: [] }, { disk: 'unknown', antivirus: [] }],
     [{ disk: 'NVMe', antivirus: ['1', '2', '3', '4', '5'] }, { disk: 'ssd', antivirus: ['1', '2', '3', '4'] }],
   ]) {

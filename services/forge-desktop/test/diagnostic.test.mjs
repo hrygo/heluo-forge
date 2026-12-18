@@ -4,7 +4,7 @@
  * and the rules the page itself keeps.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -764,4 +764,56 @@ test('readDiagnosisTarget rejects missing, unsupported, or credential-bearing en
   assert.equal(readDiagnosisTarget({ reason: 'init: 读取 IAM Discovery 失败（unsupported URL）：file:///example' }), null);
   const withUserinfo = ['https://', 'demo', ':value', '@iam.corp.example/.well-known/openid-configuration'].join('');
   assert.equal(readDiagnosisTarget({ reason: `init: 读取 IAM Discovery 失败（invalid URL）：${withUserinfo}` }), null);
+});
+
+test('consumeInstallTiming 在原文件无法删除时通过 dedupPath 去重，避免重复写入 install.timing', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'heluo-timing-dedup-'));
+  t.after(() => {
+    try { chmodSync(dir, 0o700); } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const timingDir = join(dir, 'resources');
+  mkdirSync(timingDir, { recursive: true });
+  const timingPath = join(timingDir, 'install.timing');
+  const dedupPath = join(dir, '.install-timing-consumed.json');
+  const firstPayload = JSON.stringify({
+    schema: INSTALL_TIMING_SCHEMA, ok: true, failedStage: 'none', drive: 'C:',
+    totalMs: 12345, processCheckMs: 100, oldUninstallMs: 200, oldDirMoved: true,
+    extractMs: 9000, installFilesMs: 11000, extractAttempts: 1, extractExitCodes: '0',
+  });
+  writeFileSync(timingPath, firstPayload);
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    chmodSync(timingDir, 0o500);
+    try {
+      const first = consumeInstallTiming(timingPath, { dedupPath });
+      assert.equal(first?.totalMs, 12345);
+      assert.equal(existsSync(timingPath), true, 'fixture: timing file survived unlink');
+      assert.equal(existsSync(dedupPath), true, 'writes dedup fingerprint when unlink fails');
+      assert.equal(consumeInstallTiming(timingPath, { dedupPath }), null, 'second boot skips already-consumed receipt');
+    } finally {
+      chmodSync(timingDir, 0o700);
+    }
+  }
+  const secondPayload = JSON.stringify({
+    schema: INSTALL_TIMING_SCHEMA, ok: true, failedStage: 'none', drive: 'C:',
+    totalMs: 23456, processCheckMs: 100, oldUninstallMs: 200, oldDirMoved: true,
+    extractMs: 18000, installFilesMs: 21000, extractAttempts: 1, extractExitCodes: '0',
+  });
+  writeFileSync(timingPath, secondPayload);
+  const second = consumeInstallTiming(timingPath, { dedupPath });
+  assert.equal(second?.totalMs, 23456);
+  assert.equal(existsSync(timingPath), false);
+  assert.equal(existsSync(dedupPath), false);
+});
+
+test('installEnvironmentEntry 对重复的杀软产品名去重并保持首次出现顺序', () => {
+  const entry = installEnvironmentEntry({
+    at: AT,
+    environment: { disk: 'ssd', antivirus: ['Windows Defender', 'Corp AV', 'Windows Defender', 'Corp AV'] },
+    probeMs: 320,
+  });
+  assert.equal(entry, [
+    '=== 2026-11-25T12:00:00.000Z install.environment ===',
+    'install.environment：disk=ssd antivirus=Windows Defender, Corp AV probeMs=320',
+  ].join('\n'));
 });

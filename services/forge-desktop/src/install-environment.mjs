@@ -15,26 +15,36 @@ const PROBE_SCRIPT = [
   '$OutputEncoding = $utf8',
   '$drive = $env:HELUO_INSTALL_DRIVE',
   "$disk = ''",
-  "if ($drive -match '^([A-Za-z]):$') { $letter = $Matches[1]; $disk = (Get-Partition -DriveLetter $letter | Get-Disk | Select-Object -First 1 -ExpandProperty MediaType); if (-not $disk) { $part = Get-CimInstance -Namespace root/Microsoft/Windows/Storage -ClassName MSFT_Partition | Where-Object { [string]$_.DriveLetter -eq $letter } | Select-Object -First 1; if ($part) { $disk = (Get-PhysicalDisk -Number $part.DiskNumber | Select-Object -First 1 -ExpandProperty MediaType) } } }",
+  "if ($drive -match '^([A-Za-z]):$') { $letter = $Matches[1]; $part = Get-CimInstance -Namespace root/Microsoft/Windows/Storage -ClassName MSFT_Partition | Where-Object { [string]$_.DriveLetter -eq $letter } | Select-Object -First 1; if ($part) { $pd = Get-CimInstance -Namespace root/Microsoft/Windows/Storage -ClassName MSFT_PhysicalDisk | Where-Object { [string]$_.DeviceId -eq [string]$part.DiskNumber } | Select-Object -First 1; if ($pd) { $disk = [string]$pd.MediaType; if (-not $disk -or $disk -eq '0' -or $disk -eq 'Unspecified') { if ($pd.SpindleSpeed -eq 0) { $disk = 'SSD' } elseif ($pd.SpindleSpeed -gt 0) { $disk = 'HDD' } } } }; if (-not $disk -or $disk -eq '0' -or $disk -eq 'Unspecified') { $disk = (Get-Partition -DriveLetter $letter | Get-Disk | ForEach-Object { Get-PhysicalDisk -DeviceNumber $_.Number } | Select-Object -First 1 -ExpandProperty MediaType) } }",
   '$av = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | Select-Object -ExpandProperty displayName)',
   '[pscustomobject]@{ disk = [string]$disk; antivirus = @($av) } | ConvertTo-Json -Compress',
 ].join('; ');
 
 const diskType = (value) => {
+  if (typeof value === 'number') {
+    if (value === 4 || value === 5) return 'ssd';
+    if (value === 3) return 'hdd';
+    return 'unknown';
+  }
   const text = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  if (text.includes('ssd') || text.includes('nvme')) return 'ssd';
-  if (text.includes('hdd') || text.includes('hard disk')) return 'hdd';
+  if (text === '4' || text === '5' || text.includes('ssd') || text.includes('nvme')) return 'ssd';
+  if (text === '3' || text.includes('hdd') || text.includes('hard disk')) return 'hdd';
   return 'unknown';
 };
 
 const antivirusNames = (value) => {
   const raw = Array.isArray(value) ? value : typeof value === 'string' && value !== '' ? [value] : [];
-  return raw
-    .filter((item) => typeof item === 'string')
-    .map((item) => item.replace(/\s+/gu, ' ').trim())
-    .filter((item) => item !== '')
-    .slice(0, 4)
-    .map((item) => item.slice(0, 60));
+  const seen = new Set();
+  const names = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item.replace(/\s+/gu, ' ').trim().slice(0, 60);
+    if (cleaned === '' || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    names.push(cleaned);
+    if (names.length >= 4) break;
+  }
+  return names;
 };
 
 /**

@@ -380,20 +380,25 @@ export function createFirstRunController({ electron, options, context, log, now,
     if (context.ui.trustedOpen === null) bridge.setTrustedOpenPolicy(verifiedAssets.settings(assets).trustedOpen);
     bridge.updateStatusStep(2);
     bridge.updateStatusStage?.('host');
-    // main.mjs resolves the installer module through a dynamic import: await
-    // it, or the profile initializer receives a Promise instead of a module.
-    const installer = await loadInstaller(assets.installerPath);
-    if (context.lifecycle.quitting) return;
-    options.preflightDesktopDelivery?.(installer, assets.pluginDirectory);
-    // Resolve pnpm before archiving so quit during that probe leaves the old
-    // profile in place.
-    const pnpmStore = typeof options.pnpmStore === 'function' ? await options.pnpmStore() : undefined;
-    if (context.lifecycle.quitting) return;
     const profileDir = environment.resolvedProfileDir();
     const recordedDshVersion = readFirstRunMarker(markerPath)?.dshVersion;
     const canRebuild = typeof profileDir === 'string' && profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '';
     const dshVersionChanged = typeof recordedDshVersion === 'string' && recordedDshVersion !== '' && recordedDshVersion !== options.dshVersion;
     const needsRebuild = canRebuild && (dshVersionChanged || hasRetiredEnterpriseProfile(profileDir));
+    // Rebuilding archives the existing profile before creating a fresh one, so
+    // probing its old pnpm store is wasted work. Otherwise overlap the read-only
+    // pnpm store probe with dynamic-importing the installer module.
+    const pnpmStorePromise = !needsRebuild && typeof options.pnpmStore === 'function'
+      ? Promise.resolve().then(() => options.pnpmStore())
+      : null;
+    if (pnpmStorePromise !== null) void pnpmStorePromise.catch(() => {});
+    // main.mjs resolves the installer module through a dynamic import: await
+    // it, or the profile initializer receives a Promise instead of a module.
+    const installer = await loadInstaller(assets.installerPath);
+    if (context.lifecycle.quitting) return;
+    options.preflightDesktopDelivery?.(installer, assets.pluginDirectory);
+    const pnpmStore = pnpmStorePromise === null ? undefined : await pnpmStorePromise;
+    if (context.lifecycle.quitting) return;
     if (!needsRebuild) invalidatePreviousFirstRunMarker(markerPath, assets.manifestDigest);
     if (canRebuild) {
       if (needsRebuild) {
