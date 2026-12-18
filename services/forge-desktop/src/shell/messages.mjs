@@ -41,6 +41,7 @@ const GUIDANCE = Object.freeze({
   IAM_SECRET_DELIVERY_NOT_WRITABLE: '请联系管理员检查安装文件的权限，处理后重试。',
   IAM_SECRET_DELIVERY_CHANGED: '请联系管理员核对安装文件，处理后重试。',
   IAM_CLI_REGISTRATION_BUSY: '命令行工具正在安装或修复。请稍后再试。',
+  IAM_CLI_TARGET_CONFLICT: '本机命令行工具登记与其他安装或旧目录记录冲突。请清理冲突的 CLI 登记文件后重试，或联系管理员。',
   IAM_CLI_TARGET_INCOMPATIBLE: '命令行工具与当前版本不匹配。请在小原 Work 的托盘菜单选择「修复命令行工具」。',
   UPDATE_NOTICE_STATE_FAILED: '无法保存更新状态。请检查应用数据目录是否可写。',
   UPDATE_ROLLBACK_PREPARE_FAILED: '无法保留旧版回滚归档。请确认磁盘空间与目录权限后重试。',
