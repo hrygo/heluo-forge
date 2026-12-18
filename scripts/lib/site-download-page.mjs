@@ -1195,7 +1195,7 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
     '            <ol class="steps">',
     '              <li><span class="step-num">1</span><div><strong>选择系统与架构</strong>',
     '                Windows x64：双击 <code>.exe</code>，按向导安装，可选择安装目录。<br>',
-    '                macOS arm64：在 Apple 芯片 Mac 上打开 <code>.dmg</code>，把「小原 Work」拖入「应用程序」。<br>',
+    '                macOS arm64：在 Apple 芯片 Mac 上打开 <code>.dmg</code>，把「小原 Work」拖入「应用程序」；若浏览器下载后首次打开提示“已损坏，无法打开”，在终端执行 <code>xattr -crs /Applications/heluo-forge-enterprise.app</code> 后重新打开。<br>',
     '                Linux：选择与终端架构匹配的 <code>.deb</code>（x64 对应 amd64），在下载目录执行 <code>sudo apt install ./&lt;文件名&gt;.deb</code>。</div></li>',
     '              <li><span class="step-num">2</span><div><strong>用企业账号一键登录</strong>启动「小原 Work」，使用企业统一账号登录并选择已授权的企业模型，即可进入个人工作空间。</div></li>',
     '              <li><span class="step-num">3</span><div><strong>打开小原 Code 开始第一项任务</strong>在「设置 → 企业研发工具」确认 DevOps 与 Gitee 就绪，从右侧工作台挑一条需求或直接说出开发任务，交给小原 Code 陪你推进。</div></li>',

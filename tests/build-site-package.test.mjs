@@ -216,6 +216,7 @@ test('离线组装：通道目录收录四端安装包，保留 Windows 更新�
   assert.match(html, /小原.*Work/u);
   assert.match(html, /小原 Code 核心能力/u);
   assert.match(html, /本站通道为 stable/u);
+  assert.ok(html.includes('xattr -crs /Applications/heluo-forge-enterprise.app'));
   assert.doesNotMatch(html, /<script|<link(?! rel="icon" )|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
 
   assert.deepEqual(
