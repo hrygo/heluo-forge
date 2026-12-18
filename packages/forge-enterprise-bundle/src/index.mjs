@@ -6,6 +6,7 @@
  */
 import { mountEnterpriseBase, waitForCompactionDefaults } from './base.mjs';
 import { applyPluginMarketDefaults, pluginMarketDefaultsForZone, pluginMarketDefaultsState } from './plugin-market.mjs';
+import { schedulePythonRuntimePrompt } from './python-runtime-prompt.mjs';
 
 export {
   detectOfficialRowReflow,
@@ -21,6 +22,10 @@ export {
   PLUGIN_MARKET_DEFAULTS_STATE_FILE, PLUGIN_MARKET_ROW, applyPluginMarketDefaults,
   pluginMarketDefaultsForZone, pluginMarketDefaultsState, readPluginMarketDefaultsState,
 } from './plugin-market.mjs';
+export {
+  PYTHON_RUNTIME_PROMPT_ORDER, PYTHON_RUNTIME_PROMPT_SECTION, PYTHON_RUNTIME_PROMPT_TEXT,
+  schedulePythonRuntimePrompt,
+} from './python-runtime-prompt.mjs';
 
 /**
  * Publish the base only after the sibling budget hook is in place, so the root compaction
@@ -31,6 +36,7 @@ export async function apply(ctx) {
   await waitForCompactionDefaults(ctx);
   const status = mountEnterpriseBase(ctx);
   schedulePluginMarketDefaults(ctx, pluginMarketDefaultsForZone(status?.pluginMarket, status?.network?.zone));
+  schedulePythonRuntimePrompt(ctx);
 }
 
 /**
