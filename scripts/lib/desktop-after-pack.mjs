@@ -8,7 +8,12 @@
  *
  * `electron-builder` 26 looks for `*.lproj` in `Contents/Resources`, while
  * Electron 44 stores them inside `Electron Framework.framework/Versions/A/Resources`.
+ * Because `writeMacDisplayName` and `pruneMacLocales` modify the `.app` bundle
+ * after Electron's prebuilt signature was sealed, macOS builds without a
+ * Developer ID certificate then re-seal the bundle with an ad-hoc signature
+ * (`codesign --force --deep --sign -`) and verify it.
  */
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -234,6 +239,40 @@ export function removeLicencesOutsideArchive(appOutDir, resources) {
 }
 
 /**
+ * Re-seal a macOS `.app` bundle with an ad-hoc signature after `afterPack`
+ * edits `Info.plist` and `.lproj` directories, when no Developer ID identity
+ * is configured. Fails loud if `codesign` signing or strict verification fails.
+ *
+ * @param {string} appBundlePath
+ * @param {{exec?: typeof spawnSync, platform?: string, env?: NodeJS.ProcessEnv, macIdentity?: string | null}} [options]
+ * @returns {{signed: true, verified: true} | {signed: false, reason: 'non-darwin-host' | 'developer-id-configured' | 'no-macos-executable'}}
+ */
+export function adHocSignMacApp(
+  appBundlePath,
+  { exec = spawnSync, platform = process.platform, env = process.env, macIdentity } = {},
+) {
+  if (platform !== 'darwin') return { signed: false, reason: 'non-darwin-host' };
+  const hasIdentity = typeof macIdentity === 'string' && macIdentity.trim() !== '';
+  const hasCscLink = typeof env?.CSC_LINK === 'string' && env.CSC_LINK.trim() !== '';
+  if (hasIdentity || hasCscLink) return { signed: false, reason: 'developer-id-configured' };
+  if (!existsSync(join(appBundlePath, 'Contents', 'MacOS'))) {
+    return { signed: false, reason: 'no-macos-executable' };
+  }
+
+  const runCodesign = (args, phase) => {
+    const result = exec('codesign', args, { encoding: 'utf8' });
+    if (result?.error || result?.status !== 0) {
+      const detail = result?.error?.message || result?.stderr?.trim() || result?.stdout?.trim() || `exit status ${result?.status ?? 'unknown'}`;
+      throw new ArchiveError('MAC_ADHOC_SIGN_FAILED', `macOS ad-hoc codesign ${phase} failed for ${appBundlePath}: ${detail}`);
+    }
+  };
+
+  runCodesign(['--force', '--deep', '--sign', '-', appBundlePath], 'signing');
+  runCodesign(['--verify', '--deep', '--strict', appBundlePath], 'verification');
+  return { signed: true, verified: true };
+}
+
+/**
  * `electron-builder` `afterPack` entrypoint.
  *
  * @param {Parameters<typeof verifyPackedRuntime>[0]} context
@@ -242,6 +281,8 @@ export function removeLicencesOutsideArchive(appOutDir, resources) {
 export const ARCHIVE_VERIFIED_PREFIX = 'heluo-archive-verified ';
 /** What the build log keeps of the licence documents removed outside the archive. */
 export const LICENCES_REMOVED_PREFIX = 'heluo-licences-removed ';
+/** What the build log keeps of the macOS ad-hoc signature step. */
+export const MAC_ADHOC_SIGNED_PREFIX = 'heluo-mac-adhoc-signed ';
 
 export async function afterPack(context) {
   const archive = verifyPackedRuntime(context);
@@ -256,7 +297,10 @@ export async function afterPack(context) {
   if (!existsSync(appBundle)) return { archive, licences };
   const { heluoDisplayName, heluoDisplayNameEn } = context.packager.config.extraMetadata ?? {};
   writeMacDisplayName(join(appBundle, 'Contents'), product, heluoDisplayName, heluoDisplayNameEn);
-  return { archive, licences, ...pruneMacLocales(appBundle) };
+  const locales = pruneMacLocales(appBundle);
+  const adHocSign = adHocSignMacApp(appBundle, { macIdentity: context?.packager?.config?.mac?.identity });
+  console.log(`${MAC_ADHOC_SIGNED_PREFIX}${JSON.stringify(adHocSign)}`);
+  return { archive, licences, ...locales, adHocSign };
 }
 
 export default afterPack;

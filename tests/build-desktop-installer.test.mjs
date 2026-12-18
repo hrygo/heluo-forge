@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
 import { ALL_PNG_SIZES, buildIcns, buildIco, ICNS_ENTRIES, ICO_SIZES, readManifest, verifyAsset } from '../scripts/derive-brand-icons.mjs';
-import { afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/desktop-after-pack.mjs';
+import { adHocSignMacApp, afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/desktop-after-pack.mjs';
 import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources, treeFilter, unpackedTrees } from '../scripts/lib/desktop-payload.mjs';
 import { isLicenceDocument } from '../scripts/lib/licence-documents.mjs';
 import { PULSAR_SDK_FILES } from '../scripts/lib/pulsar-sdk.mjs';
@@ -736,9 +736,84 @@ test('afterPack：macOS 本地化 Finder 名取自发布身份，基础名称与
 test('afterPack：旧打包配置缺少英文显示名时沿用其既有展示名', async (t) => {
   const mac = packedApp(t, 'darwin', { displayName: '旧版显示名' });
   delete mac.context.packager.config.extraMetadata.heluoDisplayNameEn;
-  await afterPack(mac.context);
+  const summary = await afterPack(mac.context);
   const english = readFileSync(join(resourcesOf(mac, 'darwin'), 'en.lproj', 'InfoPlist.strings'), 'utf8');
   assert.match(english, /<key>CFBundleDisplayName<\/key>\s*<string>旧版显示名<\/string>/u);
+  assert.deepEqual(summary.adHocSign, {
+    signed: false,
+    reason: process.platform === 'darwin' ? 'no-macos-executable' : 'non-darwin-host',
+  });
+});
+
+test('adHocSignMacApp：无 Developer ID 证书时在 darwin 宿主上对完整 .app 执行 ad-hoc 重签并严格验签，异常即阻断', (t) => {
+  const root = temp(t);
+  const appBundle = join(root, 'Heluo Forge Enterprise.app');
+  mkdirSync(join(appBundle, 'Contents', 'MacOS'), { recursive: true });
+  writeFileSync(join(appBundle, 'Contents', 'MacOS', 'heluo-forge-enterprise'), MACHO);
+
+  const calls = [];
+  const okExec = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  assert.deepEqual(adHocSignMacApp(appBundle, { exec: okExec, platform: 'darwin', env: {} }), {
+    signed: true,
+    verified: true,
+  });
+  assert.deepEqual(calls, [
+    ['codesign', '--force', '--deep', '--sign', '-', appBundle],
+    ['codesign', '--verify', '--deep', '--strict', appBundle],
+  ]);
+
+  // 跳过条件：非 darwin 宿主、已配置 Developer ID（CSC_LINK 或 mac.identity）、缺少 Contents/MacOS。
+  const neverCalled = () => {
+    throw new Error('codesign should not be invoked when skipped');
+  };
+  assert.deepEqual(adHocSignMacApp(appBundle, { exec: neverCalled, platform: 'linux', env: {} }), {
+    signed: false,
+    reason: 'non-darwin-host',
+  });
+  assert.deepEqual(adHocSignMacApp(appBundle, { exec: neverCalled, platform: 'darwin', env: { CSC_LINK: 'file:///cert.p12' } }), {
+    signed: false,
+    reason: 'developer-id-configured',
+  });
+  assert.deepEqual(adHocSignMacApp(appBundle, { exec: neverCalled, platform: 'darwin', env: {}, macIdentity: 'Developer ID Application: Example' }), {
+    signed: false,
+    reason: 'developer-id-configured',
+  });
+  const withoutExec = join(root, 'NoExec.app');
+  mkdirSync(join(withoutExec, 'Contents'), { recursive: true });
+  assert.deepEqual(adHocSignMacApp(withoutExec, { exec: neverCalled, platform: 'darwin', env: {} }), {
+    signed: false,
+    reason: 'no-macos-executable',
+  });
+
+  // 失败阻断：重签失败、验签失败、或 codesign 启动失败都抛出 MAC_ADHOC_SIGN_FAILED。
+  assert.throws(
+    () => adHocSignMacApp(appBundle, {
+      exec: () => ({ status: 1, stderr: 'sign error' }),
+      platform: 'darwin',
+      env: {},
+    }),
+    (error) => error.code === 'MAC_ADHOC_SIGN_FAILED' && /signing failed.*sign error/u.test(error.message),
+  );
+  let step = 0;
+  assert.throws(
+    () => adHocSignMacApp(appBundle, {
+      exec: () => (step++ === 0 ? { status: 0, stderr: '' } : { status: 1, stderr: 'sealed resource is missing' }),
+      platform: 'darwin',
+      env: {},
+    }),
+    (error) => error.code === 'MAC_ADHOC_SIGN_FAILED' && /verification failed.*sealed resource is missing/u.test(error.message),
+  );
+  assert.throws(
+    () => adHocSignMacApp(appBundle, {
+      exec: () => ({ error: new Error('spawnSync codesign ENOENT'), status: null }),
+      platform: 'darwin',
+      env: {},
+    }),
+    (error) => error.code === 'MAC_ADHOC_SIGN_FAILED' && /ENOENT/u.test(error.message),
+  );
 });
 
 test('afterPack 反向：暂存的树里还留着许可文件，任何平台的构建都失败，且一个文件都不先动；品牌、员工包与名字像许可的代码不在此列', async (t) => {
