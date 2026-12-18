@@ -17,7 +17,7 @@
 | 门禁 | 设计：索引登记与评审；实机：目标内网 WPS 365 私有化实例；发布：`forge-policy` 写动作登记与凭据预置（见 §12） |
 | 模块状态 | 可用（独立插件；源码树 207 项离线用例通过，仓库包 200 通过 / 7 跳过；目标内网验收与发布前置见 §12） |
 
-> 编制依据：目标宿主 DSH `0.2.2-rc.5` 及以上的宿主接口（`tools`、`credentials`、`webServer`、`slots`、`locale`、`ctx.inject`/`ctx.effect`），以及 WPS 365 私有化 OpenAPI 的授权、换票、签名与 `/v7` 文件接口。接口字段、错误码与处理路径以本插件源码与测试为当前事实；真实内网实例的接口返回、`items[]` 包裹层、`Kso-Date` 容差与登出后 token 是否即时失效属未验项，登记于 §12。
+> 编制依据：目标宿主 DSH 以仓库根 `.dsh-version` 基线为准的宿主接口（`tools`、`credentials`、`webServer`、`slots`、`locale`、`ctx.inject`/`ctx.effect`），以及 WPS 365 私有化 OpenAPI 的授权、换票、签名与 `/v7` 文件接口。接口字段、错误码与处理路径以本插件源码与测试为当前事实；真实内网实例的接口返回、`items[]` 包裹层、`Kso-Date` 容差与登出后 token 是否即时失效属未验项，登记于 §12。
 >
 > 关联文档：[总体架构](../../architecture/platform-architecture.md)、[需求基线](../../requirements/requirements-baseline.md)、[逐模块设计索引](../README.md)、[企业产物发布与分享设计](../enterprise-artifact-publishing.md)（CORP-DSH-DESIGN-021）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)。
 
@@ -61,7 +61,7 @@
 
 | 依赖 | 类型 | 版本约束 | 缺失时的行为 |
 |---|---|---|---|
-| DSH 宿主 `tools` | 宿主服务 | `engines.dsh >= 0.2.2-rc.5` | 不注册工具；日志记录注册失败，不抛装配异常 |
+| DSH 宿主 `tools` | 宿主服务 | `engines.dsh` 跟随仓库根 `.dsh-version` 基线（见 `package.json`） | 不注册工具；日志记录注册失败，不抛装配异常 |
 | DSH 宿主 `credentials` | 宿主服务 | 同上 | 工具仍注册；调用时返回 `DOCS_CREDENTIALS_UNAVAILABLE` |
 | DSH 宿主 `webServer` | 宿主服务 | 同上 | 不注册 `/api/forge-docs/*`，设置页无法查询授权状态 |
 | DSH 宿主 `slots`、`locale` | 宿主服务 | 同上 | 不渲染设置页与卡片，工具面不受影响 |
@@ -76,7 +76,7 @@
 |---|---|
 | 形态 | 独立单安装单元：Host 插件（`src/index.mjs`）+ Client 插件（`client.js`），随 `cordis.patch.yml` 注入；不属企业底座扩展清单 |
 | 运行位置 | Host 在本机 DSH Host 进程；Client 在浏览器/桌面渲染端；OAuth 回环只监听 `127.0.0.1:17890` |
-| 目标 DSH 与 SDK | `engines.dsh >= 0.2.2-rc.5`；Node `>= 18`（使用 `AbortSignal.timeout`）；纯 ESM |
+| 目标 DSH 与 SDK | 目标版本见仓库根 `.dsh-version`（本插件 `engines.dsh` 跟随该基线）；Node `>= 18`（使用 `AbortSignal.timeout`）；纯 ESM |
 | 使用的 seam 或服务 | `tools`（注册工具）、`credentials`（token、下载基线、APPKEY 引用读取）、`webServer`（设置页接口）、`slots`（`tool.call.toolview`、`settings.section`）、`locale`（文案）、`iam`（可选身份比对） |
 | 不修改的核心 | 不改 DSH 宿主、底座 bundle、其他插件；不提供后台常驻进程 |
 | 装配方式 | `inject = []`，全部依赖用 `ctx.inject` 动态获取；`apply()` 不返回业务对象（清理通过 `ctx.effect` 注册），避免 Cordis 将其当无效 effect 导致整条 entry 卸载 |
