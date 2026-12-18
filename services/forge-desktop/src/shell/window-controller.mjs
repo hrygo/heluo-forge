@@ -158,11 +158,57 @@ export function createWindowController({ electron, options, context, log, now, r
    * dropped: their page is gone.
    */
   let clearPendingRecovery = () => {};
+  // Held only while the user is actively playing the optional first-run mini-game
+  // on a visible status page; never exposed on context or sent to the page.
+  let pendingWorkspaceHandoff = null;
+  const isWaitGameDisabled = () => options.disableWaitGame === true || process.env.HELUO_DESKTOP_DISABLE_WAIT_GAME === '1';
+
+  function clearPendingHandoff({ abortPage = false } = {}) {
+    pendingWorkspaceHandoff = null;
+    context.ui.statusGameActive = false;
+    if (abortPage && !context.lifecycle.quitting) {
+      void Promise.resolve(
+        context.ui.content?.webContents.executeJavaScript?.('window.__heluoAbortGame?.()'),
+      ).catch(() => {});
+    }
+  }
+
+  function consumeWorkspaceHandoff() {
+    const proceed = pendingWorkspaceHandoff;
+    if (proceed === null) return false;
+    pendingWorkspaceHandoff = null;
+    context.ui.statusGameActive = false;
+    proceed();
+    return true;
+  }
+
+  /** Defer navigating to the workspace only while the user is actively playing on a visible status page. */
+  function deferWorkspaceHandoff(proceed) {
+    const win = context.ui.window;
+    if (
+      !context.ui.onStatusPage
+      || !context.ui.statusGameActive
+      || context.lifecycle.quitting
+      || win === null
+      || win.isDestroyed?.()
+      || !win.isVisible?.()
+      || win.isMinimized?.()
+    ) {
+      return false;
+    }
+    pendingWorkspaceHandoff = proceed;
+    log.info('window.workspace-handoff-deferred');
+    void Promise.resolve(
+      context.ui.content?.webContents.executeJavaScript?.('window.__heluoSetWorkspaceReady?.()'),
+    ).catch(() => {});
+    return true;
+  }
 
   /** The status page with what is known about the current state; nothing else is loaded before the workspace. */
   function showStatus(query, diagnosisTarget = null) {
     if (context.lifecycle.quitting) return;
     clearPendingRecovery(query?.action !== 'reload-workspace');
+    clearPendingHandoff({ abortPage: context.ui.onStatusPage });
     context.ui.workspaceLoaded = false;
     context.update.updateNotice?.hide();
     void iamLogin.cancel();
@@ -181,6 +227,7 @@ export function createWindowController({ electron, options, context, log, now, r
     applyWindowTheme();
     const nextQuery = {
       platform, ...query,
+      ...(query?.state === 'initializing' && isWaitGameDisabled() ? { game: '0' } : {}),
       ...(context.menu.tray === null && ['failed', 'waiting-iam'].includes(query.state) ? { tray: '0' } : {}),
       ...(diagnosisTarget !== null ? { diagnose: '1' } : {}),
     };
@@ -407,6 +454,15 @@ export function createWindowController({ electron, options, context, log, now, r
         if (context.ui.diagnosisTarget !== null) {
           void runDiagnosis(context.ui.diagnosisTarget);
         }
+      } else if (parsed.hash === '#heluo-game-active') {
+        if (context.ui.statusQuery?.state === 'initializing' && !isWaitGameDisabled()) {
+          context.ui.statusGameActive = true;
+        }
+      } else if (parsed.hash === '#heluo-game-idle') {
+        context.ui.statusGameActive = false;
+        consumeWorkspaceHandoff();
+      } else if (parsed.hash === '#heluo-enter-workspace') {
+        consumeWorkspaceHandoff();
       }
     });
     const stay = (event) => event.preventDefault();
@@ -918,8 +974,15 @@ export function createWindowController({ electron, options, context, log, now, r
       bridge.refreshUpdateNotice({ allowAutomatic: true });
     });
     window.on('blur', () => syncWindowsChromeState({ focused: false }));
-    window.on('hide', () => context.update.updateNotice?.hide());
+    window.on('hide', () => {
+      context.update.updateNotice?.hide();
+      consumeWorkspaceHandoff();
+    });
+    window.on('minimize', () => {
+      consumeWorkspaceHandoff();
+    });
     window.on('closed', () => {
+      clearPendingHandoff();
       if (reloadTimer !== null) {
         clearTimer(reloadTimer);
         reloadTimer = null;
@@ -987,6 +1050,7 @@ export function createWindowController({ electron, options, context, log, now, r
   function enterWorkspace(origin) {
     // A healthy entry supersedes any prompt a previous page left pending.
     clearPendingRecovery(true);
+    clearPendingHandoff();
     bridge.stopIamWatch?.();
     context.ui.trustedOrigin = origin;
     context.ui.onStatusPage = false;
@@ -1028,6 +1092,6 @@ export function createWindowController({ electron, options, context, log, now, r
 
   return {
     openWindow, present, reveal, showStatus, showFailure, updateStatusStep, updateStatusStage, setIamDisplayName,
-    allowHttpOrigin, setTrustedOpenPolicy, enterWorkspace, workspacePageLoaded, workspaceLeft, resumeRendererRecovery,
+    allowHttpOrigin, setTrustedOpenPolicy, deferWorkspaceHandoff, enterWorkspace, workspacePageLoaded, workspaceLeft, resumeRendererRecovery,
   };
 }

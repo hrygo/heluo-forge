@@ -4,17 +4,29 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
 /** The startup and recovery page, run as the shell shows it: one load, then what the shell tells it. */
-function renderStatus(params) {
+function renderStatus(params, overrides = {}) {
   const page = readFileSync(new URL('../resources/status.html', import.meta.url), 'utf8');
   const script = /<script>([\s\S]+)<\/script>/u.exec(page)[1];
   const elements = new Map();
   const signals = [];
   const element = () => {
     const listeners = new Map();
+    const classes = new Set();
     return {
       hidden: false, disabled: false, src: '', textContent: '', style: {}, dataset: {}, children: [],
       attributes: new Map(),
-      classList: { toggle() {} },
+      classes,
+      classList: {
+        toggle(name, force) {
+          if (force === undefined) {
+            if (classes.has(name)) classes.delete(name); else classes.add(name);
+          } else if (force) {
+            classes.add(name);
+          } else {
+            classes.delete(name);
+          }
+        },
+      },
       setAttribute(name, value) { this.attributes.set(name, value); },
       removeAttribute(name) { this.attributes.delete(name); },
       addEventListener(type, listener) { listeners.set(type, listener); },
@@ -42,8 +54,17 @@ function renderStatus(params) {
     querySelectorAll: () => [],
     createElement: element,
   };
-  const window = {};
-  runInNewContext(script, { document, location, history: { replaceState() {} }, URL, URLSearchParams, window, setTimeout, clearTimeout });
+  const window = { ...(overrides.window ?? {}) };
+  runInNewContext(script, {
+    document,
+    location,
+    history: { replaceState() {} },
+    URL,
+    URLSearchParams,
+    window,
+    setTimeout: overrides.setTimeout ?? setTimeout,
+    clearTimeout: overrides.clearTimeout ?? clearTimeout,
+  });
   return { elements, signals, window };
 }
 
@@ -146,4 +167,98 @@ test('waiting-iam and NETWORK_ZONE_UNDETERMINED present plain-language recovery 
   assert.equal(net.elements.get('zone-office-btn').hidden, false);
   assert.equal(net.elements.get('zone-dev-btn').hidden, false);
   assert.match(net.elements.get('detail').textContent, /办公 Wi-Fi 请选「我在办公网」.*研发测试环境请选「我在开发测试网」/u);
+});
+
+test('initializing wait game opts in after 8s, emits active/idle signals, hands off on workspace ready, and aborts silently', () => {
+  const timers = [];
+  const cleared = new Set();
+  const fakeSetTimeout = (fn, ms) => {
+    const id = timers.length + 1;
+    timers.push({ id, fn, ms });
+    return { id, unref() {} };
+  };
+  const fakeClearTimeout = (handle) => {
+    if (handle && typeof handle === 'object') cleared.add(handle.id);
+    else cleared.add(handle);
+  };
+  const fireTimer = (ms) => {
+    const entry = timers.find((t) => t.ms === ms && !cleared.has(t.id));
+    assert.ok(entry, `expected active timer for ${ms}ms`);
+    cleared.add(entry.id);
+    entry.fn();
+  };
+
+  const page = renderStatus({ state: 'initializing', step: '1' }, { setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout });
+  assert.equal(page.elements.get('game-invite').hidden, true);
+  assert.equal(page.elements.get('game-stage').hidden, true);
+  assert.equal(page.elements.get('ready-banner').hidden, true);
+
+  fireTimer(8_000);
+  assert.equal(page.elements.get('game-invite').hidden, false);
+
+  page.elements.get('open-game-btn').click();
+  assert.equal(page.elements.get('game-invite').hidden, true);
+  assert.equal(page.elements.get('game-stage').hidden, false);
+  assert.equal(page.elements.get('status-card').classes.has('is-playing'), true);
+  assert.deepEqual(page.signals, ['#heluo-game-active']);
+
+  page.elements.get('close-game-btn').click();
+  assert.equal(page.elements.get('game-stage').hidden, true);
+  assert.equal(page.elements.get('game-invite').hidden, false);
+  assert.deepEqual(page.signals, ['#heluo-game-active', '#heluo-game-idle']);
+
+  // Re-open and transition to ready-handoff.
+  page.elements.get('open-game-btn').click();
+  page.window.__heluoSetWorkspaceReady();
+  assert.equal(page.elements.get('title').textContent, '小原 Work 已就绪');
+  assert.equal(page.elements.get('shimmer').hidden, true);
+  assert.equal(page.elements.get('ready-banner').hidden, false);
+  assert.equal(page.elements.get('hud-ready').hidden, false);
+
+  page.elements.get('enter-workspace-btn').click();
+  assert.equal(page.elements.get('game-stage').hidden, true);
+  assert.equal(page.signals.at(-1), '#heluo-enter-workspace');
+
+  // Abort clears UI silently without emitting #heluo-game-idle.
+  const abortPage = renderStatus({ state: 'initializing', step: '1' }, { setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout });
+  abortPage.elements.get('open-game-btn').click();
+  const beforeAbort = abortPage.signals.length;
+  abortPage.window.__heluoAbortGame();
+  assert.equal(abortPage.elements.get('game-stage').hidden, true);
+  assert.equal(abortPage.elements.get('game-invite').hidden, true);
+  assert.equal(abortPage.signals.length, beforeAbort);
+});
+
+test('wait game respects game=0 kill-switch, prefers-reduced-motion, and stays hidden outside initializing', () => {
+  const timers = [];
+  const fakeSetTimeout = (fn, ms) => {
+    const id = timers.length + 1;
+    timers.push({ id, fn, ms });
+    return { id, unref() {} };
+  };
+
+  const disabled = renderStatus({ state: 'initializing', step: '1', game: '0' }, { setTimeout: fakeSetTimeout, clearTimeout() {} });
+  assert.equal(timers.some((t) => t.ms === 8_000), false, 'game=0 schedules no invite timer');
+  disabled.elements.get('open-game-btn').click();
+  assert.equal(disabled.elements.get('game-stage').hidden, true);
+  assert.deepEqual(disabled.signals, []);
+
+  timers.length = 0;
+  const reduced = renderStatus(
+    { state: 'initializing', step: '1' },
+    { setTimeout: fakeSetTimeout, clearTimeout() {}, window: { matchMedia: () => ({ matches: true }) } },
+  );
+  assert.equal(timers.some((t) => t.ms === 8_000), false, 'prefers-reduced-motion schedules no invite timer');
+  reduced.elements.get('open-game-btn').click();
+  assert.equal(reduced.elements.get('game-stage').hidden, true);
+  assert.deepEqual(reduced.signals, []);
+
+  for (const state of ['starting', 'finishing-setup', 'failed', 'waiting-iam']) {
+    const other = renderStatus({ state });
+    assert.equal(other.elements.get('game-invite').hidden, true, `${state} keeps invite hidden`);
+    assert.equal(other.elements.get('game-stage').hidden, true, `${state} keeps stage hidden`);
+    other.window.__heluoSetWorkspaceReady();
+    other.window.__heluoAbortGame();
+    assert.deepEqual(other.signals, []);
+  }
 });
