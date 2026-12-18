@@ -647,6 +647,55 @@ export function pruneSitePackagesDevFiles(sitePackages, _platform = process.plat
 }
 
 /**
+ * Remove pre-compiled `__pycache__` bytecode caches under `site-packages`
+ * (notably `pip` bytecode caches left in the Windows standalone CPython
+ * archive) and synchronize `*.dist-info/RECORD` so no dangling `.pyc` rows
+ * remain. Runs safely across all platforms (no-op when none exist).
+ *
+ * @param {string} sitePackages path to `site-packages`
+ * @returns {{directories: number, files: number, bytes: number}}
+ */
+export function pruneSitePackagesBytecode(sitePackages) {
+  if (!isDirectory(sitePackages)) return { directories: 0, files: 0, bytes: 0 };
+  const removedPaths = new Set();
+  let directories = 0;
+  let files = 0;
+  let bytes = 0;
+
+  const collectAndMeasure = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const full = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        collectAndMeasure(full);
+      } else {
+        files += 1;
+        if (!entry.isSymbolicLink()) bytes += lstatSync(full).size;
+        removedPaths.add(relative(sitePackages, full).split('\\').join('/'));
+      }
+    }
+  };
+
+  const walk = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      if (entry.name.endsWith('.dist-info') || entry.name.endsWith('.egg-info')) continue;
+      const full = join(directory, entry.name);
+      if (entry.name === '__pycache__') {
+        collectAndMeasure(full);
+        rmSync(full, { recursive: true, force: true });
+        directories += 1;
+        continue;
+      }
+      walk(full);
+    }
+  };
+  walk(sitePackages);
+
+  rewriteRecords(sitePackages, removedPaths);
+  return { directories, files, bytes };
+}
+
+/**
  * Take out of every wheel's RECORD the rows that name a removed file, and
  * write back the ones that changed. Both a row's path and `removed` are
  * counted from `site-packages`; a row is dropped when its path is one of them.
@@ -1030,6 +1079,7 @@ export async function stagePrimaryRuntime({
     stageWheels(archives.filter((archive) => archive.kind === 'wheel'), paths.pythonPackages);
     const pruned = prunePythonTests(paths.pythonPackages, lock.pythonPackages);
     const prunedDevFiles = pruneSitePackagesDevFiles(paths.pythonPackages, platform);
+    const prunedBytecode = pruneSitePackagesBytecode(paths.pythonPackages);
     const prunedLicences = pruneLicenceDocuments(payload);
     // A wheel's RECORD stays true to what is installed: the rows of the licence files taken out beside it go with them.
     const sitePackages = relative(payload, paths.pythonPackages).split(sep).join('/');
@@ -1087,6 +1137,7 @@ export async function stagePrimaryRuntime({
       prunedPythonTests: pruned,
       prunedPython: prunedPython,
       prunedSitePackagesDevFiles: prunedDevFiles,
+      prunedSitePackagesBytecode: prunedBytecode,
       prunedLicences: { files: prunedLicences.files, bytes: prunedLicences.bytes, examples: prunedLicences.examples },
       stdlibArchive: stdlib === null ? null : { path: relative(payload, archivePath).split(sep).join('/'), ...packedArchive },
       payload: { directory: PRIMARY_RUNTIME_DIR, ...staged },

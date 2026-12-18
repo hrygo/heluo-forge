@@ -4,7 +4,7 @@
 
 **实现边界**：
 
-- 载荷由 `scripts/stage-primary-runtime.mjs` 组装，输入是 `services/forge-desktop/primary-runtime-lock.json` 里逐字节钉住的上游锁：Node.js、CPython、13 个 wheel 与 `runtime-lock.json` 已锁定的同一个 pnpm 制品，每个归档按 SHA-256 核对，布局取自暂存好的 dsh 闭包里上游自己导出的函数。`--verify-lock` 把钉住的锁与上游为当前 dsh 版本发布的文件比对。zip 读取（`scripts/lib/zip-archive.mjs`）不依赖外部解压工具，逐成员校验 CRC-32。Windows、macOS 与 Linux（x64/arm64）目标均把解释器带着而载荷用不到的目录与文件留在外面：Windows 裁剪 `tcl`、`include`、`libs`、`Lib/idlelib`、`Lib/lib2to3`、`Lib/turtledemo`、`Lib/tkinter` 与 `DLLs/` 里的 12 个测试扩展及 Tcl/Tk 文件；macOS 与 Linux 裁剪 `include`、`lib/tcl9`、`lib/tcl9.0`、`lib/tk9.0`、`lib/itcl4.3.8`、`lib/thread3.0.6`、`lib/python3.12/{idlelib,lib2to3,turtledemo,tkinter}` 以及目标平台对应的 `libtcl9.0.*`、`libtcl9tk9.0.*` 和 `_tkinter` 扩展（保留 `libpython3.12.*`、`libpython3.so`、Linux `share/terminfo` 与 `config-3.12-*`）；清单里的每个路径都须与所列类型一致才删，缺一个或类型不符即拒绝暂存、一个都不删。`site-packages` 下的开发用件（`.h/.hpp/.pyi/.lib/.pxd/.pxi/.pyx`）在全平台裁剪并同步 wheel `RECORD`。`--stdlib-archive` 让载荷自己的解释器把标准库的纯 Python 打成一个归档（`scripts/lib/primary-runtime-stdlib-archive.py`），对符号链接路径规范化后与载荷目录比对，只在构建机自己的目标上执行，`release-bundle` 的原生桌面任务（`build-desktop-macos-arm64`、`build-desktop-windows-x64`、`build-desktop-linux-x64-deb`）传入，交叉构建的 `build-desktop-linux-arm64-deb` 保持散装标准库。许可与声明文件不随包（`scripts/lib/licence-documents.mjs` 按文件名判定，只认文档）：两个暂存器在暂存阶段删除 dsh 闭包与载荷里的许可文档，wheel 的 RECORD 同步。
+- 载荷由 `scripts/stage-primary-runtime.mjs` 组装，输入是 `services/forge-desktop/primary-runtime-lock.json` 里逐字节钉住的上游锁：Node.js、CPython、13 个 wheel 与 `runtime-lock.json` 已锁定的同一个 pnpm 制品，每个归档按 SHA-256 核对，布局取自暂存好的 dsh 闭包里上游自己导出的函数。`--verify-lock` 把钉住的锁与上游为当前 dsh 版本发布的文件比对。zip 读取（`scripts/lib/zip-archive.mjs`）不依赖外部解压工具，逐成员校验 CRC-32。Windows、macOS 与 Linux（x64/arm64）目标均把解释器带着而载荷用不到的目录与文件留在外面：Windows 裁剪 `tcl`、`include`、`libs`、`Lib/idlelib`、`Lib/lib2to3`、`Lib/turtledemo`、`Lib/tkinter` 与 `DLLs/` 里的 12 个测试扩展及 Tcl/Tk 文件；macOS 与 Linux 裁剪 `include`、`lib/tcl9`、`lib/tcl9.0`、`lib/tk9.0`、`lib/itcl4.3.8`、`lib/thread3.0.6`、`lib/python3.12/{idlelib,lib2to3,turtledemo,tkinter}` 以及目标平台对应的 `libtcl9.0.*`、`libtcl9tk9.0.*` 和 `_tkinter` 扩展（保留 `libpython3.12.*`、`libpython3.so`、Linux `share/terminfo` 与 `config-3.12-*`）；清单里的每个路径都须与所列类型一致才删，缺一个或类型不符即拒绝暂存、一个都不删。`site-packages` 下的开发用件（`.h/.hpp/.pyi/.lib/.pxd/.pxi/.pyx`）与预编译字节码缓存（`__pycache__`）在全平台裁剪并同步 wheel `RECORD`。`--stdlib-archive` 让载荷自己的解释器把标准库的纯 Python 打成一个归档（`scripts/lib/primary-runtime-stdlib-archive.py`），对符号链接路径规范化后与载荷目录比对，只在构建机自己的目标上执行，`release-bundle` 的原生桌面任务（`build-desktop-macos-arm64`、`build-desktop-windows-x64`、`build-desktop-linux-x64-deb`）传入，交叉构建的 `build-desktop-linux-arm64-deb` 保持散装标准库。许可与声明文件不随包（`scripts/lib/licence-documents.mjs` 按文件名判定，只认文档）：两个暂存器在暂存阶段删除 dsh 闭包与载荷里的许可文档，wheel 的 RECORD 同步。
 - 两行覆盖位于 `packages/forge-enterprise-bundle/cordis.patch.yml`：按 id 命中上游的 `workspace-dependencies` 与 `skill-office`，带 `name` 守卫，只在 `DSH_PRIMARY_RUNTIME` 有值时生效；`root` 按平台取值，Windows 不设（原地使用载荷），macOS 与 Linux 为 Harness home 下的 `dsh-runtimes/dsh-primary-runtime`（首次调用时复制）。
 - 壳只交出位置：`layout.mjs` 的两个常量、`src/primary-runtime.mjs` 的校验、`shell-env.mjs` 对继承环境里同名变量的剥离、`main.mjs` 合并环境后的一处写入。载荷缺失、清单不可读或不是为本机构建时拒绝启动。
 - 打包与流水线：内置运行时所在的目录随包（许可文档除外）；`release-bundle` 的四个桌面任务先核对台账与上游一致，再在 dsh 闭包之后、打包之前暂存载荷；`afterPack` 在核对归档之后拒绝暂存树里的许可残留，并清掉 Electron 自己的两份许可文件。dsh 闭包的暂存另从留下的 Office 引擎里去掉 `sources/` 与 Windows 布局下 `program/share` 的界面数据，并写出 `THIRD-PARTY-SOURCES.txt`。
@@ -94,3 +94,31 @@
 **未验**：
 
 - `release-bundle` 在真实 `win-x64`、`mac-arm64` 与 `linux-x64` 原生 runner 上的全量打包及 `linux-arm64` 交叉暂存运行（须合入后经 tag 构建复核）。
+
+**补充记录：Windows Python 运行时剩余小文件清点与安全治理（Issue #1098）**：2026-12-18，分支 `perf/1098-win-python-small-files`，取证于 macOS arm64（Node 26.3.0）；对 `services/forge-desktop/primary-runtime-lock.json` 锁定的 `win-x64` 全量 15 个归档（CPython `3.12.14+20260901` `x86_64-pc-windows-msvc-install_only_stripped.tar.gz` 与 14 个 wheel）按 SHA-256 核验后解包，复现完整暂存裁剪链与 `--stdlib-archive` 打包。
+
+1. **既有规则覆盖与逐阶段文件数对照**：
+   - 原始解包（Stage 0）：**7,348 个文件、172,960,597 字节（164.95 MiB）**。
+   - 既有裁剪后（Stage 1，标准库打包前）：**3,517 个文件、134,118,772 字节（127.91 MiB）**——`prunePythonRuntime('win32', 'x64')` 裁去 7 个目录与 12 个 `DLLs/` 文件（-1,726 文件、-14.23 MiB）；`prunePythonTests` 裁去 `numpy`/`pandas` 共 14 个 `tests/` 目录（-1,610 文件、-18.70 MiB）；`pruneSitePackagesDevFiles('win32')` 裁去 `.h/.hpp/.pyi/.lib/.pxd/.pxi/.pyx`（-432 文件、-3.58 MiB）；`pruneLicenceDocuments` 裁去许可文档（-63 文件、-0.34 MiB）。
+   - `--stdlib-archive` 后（Stage 2，本次修复前）：打包 517 个 `.py` 与 5 个数据文件、移除 681 个散装与缓存文件（-13.28 MiB）并生成 1 个 `python312.zip`，剩余 **2,837 个文件**（2,836 个散装文件，120,194,516 字节 / 114.63 MiB + 1 个 `python312.zip`）。
+2. **修复前剩余 2,837 个文件的子树清点**：
+
+| 子树 | 文件数 | 占比 | 体积 | 性质与治理结论 |
+|---|---:|---:|---:|---|
+| `Lib/site-packages/pip/`（`__pycache__/*.pyc`） | 404 | 14.2% | 4.79 MiB | **已安全裁剪**：Windows 独立 CPython 归档未像 POSIX 版那样剥离 `pip` 预编译字节码（52 个 `__pycache__` 目录）；`pruneSitePackagesBytecode` 删除后同步 `pip-26.2.1.dist-info/RECORD`（844 → 440 行，残留 `.pyc` 行归零） |
+| `Lib/site-packages/pip/`（源码与数据） | 430 | 15.2% | 5.22 MiB | 结构下限 / 需架构评审：随解释器提供 `pip` 运行能力与 `pip check` 冒烟 |
+| `Lib/site-packages/tzdata/` | 627 | 22.1% | 0.49 MiB | 结构下限：600 个无扩展名 IANA 时区数据文件 + 27 个 `.py`/`.zi`，Windows 下标准库 `zoneinfo` 与 `pandas` 依赖 |
+| 其余 13 个 wheel 运行时文件（`pandas` 353、`numpy` 208、`openpyxl` 190、`docx` 119、`pptx` 110、`PIL` 106、`pypdf` 60、`lxml` 45、`xlsxwriter` 43、`dateutil` 19、`et_xmlfile` 3、`pandas.libs` 1、`numpy.libs` 2、顶层模块 3） | 1,262 | 44.5% | 81.12 MiB | 结构下限：核心运行时源码、原生 `.pyd`/`.dll` 及 `python-docx`/`python-pptx` 磁盘模板；不采用 #970 已否决的 `site-packages` zip 方案 |
+| `Lib/site-packages/*.dist-info/`（15 个目录） | 64 | 2.3% | 0.36 MiB | 结构下限：PEP 376 元数据，支撑 `importlib.metadata` 与 `pip check` |
+| `DLLs/`（21 个 `.pyd` + 4 个 `.dll`） | 25 | 0.9% | 13.31 MiB | 结构下限：运行期原生扩展与 `libcrypto`/`libssl`/`libffi`/`sqlite3` |
+| `Lib/venv/` + `Lib/ensurepip/` + 根目录 7 项 + `Scripts/.empty` | 22 | 0.8% | 9.35 MiB（不含 `python312.zip`） | 结构下限：`venv`/`ensurepip`（含内置 `pip-25.0.1` wheel）、解释器二进制与 `python312.zip` |
+
+3. **本次安全修复效果与边界**：
+   - `scripts/stage-primary-runtime.mjs` 新增 `pruneSitePackagesBytecode(sitePackages)` 并接入 `stagePrimaryRuntime`，在全平台清除 `site-packages` 下非 `*.dist-info`/`*.egg-info` 的 `__pycache__` 目录并同步 `*.dist-info/RECORD`。
+   - 真实 `win-x64` 解包目录实测：移除 **52 个目录、404 个文件、5,019,551 字节（4.79 MiB）**，`pip-26.2.1.dist-info/RECORD` 由 844 行同步至 440 行（另省 24,554 字节）；`dependencies/python` 总文件数由 **2,837 降至 2,433（-404 文件，-14.2%）**，散装文件总字节由 **120,194,516 降至 115,150,411（-5,044,105 字节 / -4.81 MiB）**。
+   - 其余微小残余（`numpy/f2py` 25 文件，声明于 `entry_points.txt`；`numpy/testing` 6 文件与 `pandas/_testing` 7 文件，均属公共/内部测试辅助 API；`numpy/random/_examples` 5 文件、`numpy/_core/include` 2 个 `.c` 文件、`numpy/doc/ufuncs.py` 1 文件，合计约 46 个文件、收益 <1.6% 且紧耦合上游 wheel 内部布局）保持原样，不引入脆性白名单。
+   - 剩余 2,433 个文件以运行期必需的 `.py`/`.pyd`/`.dll`、IANA 时区文件（`tzdata/` 627 个）与 `pip` 源码（430 个）为主体，构成当前架构（不打包 `site-packages`、保留 `pip`/`venv`/`ensurepip`）下的结构下限；若未来需进一步下探文件数，属于上游依赖选型或安装器架构层评审议题（例如评估是否随包提供 `pip`），而非安全裁剪范围。
+
+**未验**：
+
+- Windows 真机 / CI 原生 runner 上的全量 `win-x64` 暂存、`primary-runtime-smoke.py`（含 `pip check`、`venv`、Office 文档读写与 `python312.zip` 校验）及 NSIS 打包安装实测（待合入后经 Windows runner 复核）。

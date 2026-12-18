@@ -1,0 +1,1 @@
+- 桌面内置运行时暂存裁剪 site-packages 预编译 __pycache__ 字节码缓存并同步更新 RECORD，同时补齐 Windows Python 剩余小文件基线与治理边界记录
