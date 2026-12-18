@@ -7,10 +7,11 @@
  * files is slow, an installer that writes one archive is not. What the runtime
  * hands to the operating system is unpacked beside the archive, under the same
  * relative path (`services/forge-desktop/src/physical-paths.mjs`). The bundled
- * runtime travels as it was staged; the brand and the employee package travel
- * as their manifests hand them over. Licence and notice documents are left out
- * of the runtime's tree and of the primary runtime, wherever in them they lie
- * (`isLicenceDocument`); the brand and the employee package are not that rule's.
+ * runtime travels as it was staged; the brand, the employee package and the
+ * slimmed Pulsar SDK travel as their manifests hand them over. Licence and
+ * notice documents are left out of the runtime's tree and of the primary
+ * runtime, wherever in them they lie (`isLicenceDocument`); the brand, the
+ * employee package and the Pulsar SDK are not that rule's.
  *
  * One rule, two projections. `isPackaged` and `isUnpacked` decide for a
  * `/`-separated path from the resources root; the filters and `ASAR_UNPACK` say
@@ -153,9 +154,10 @@ const LICENCE_FREE_TREES = Object.freeze([DSH_DIR, PRIMARY_RUNTIME_DIR]);
  *
  * A licence or notice document never does, in the runtime's tree or in the
  * primary runtime: staging removes it before the filters run, and the check
- * after packing refuses an archive that holds one. The filters are not told
- * about it — a pattern that names `LICENSE` also names a directory so called,
- * and the packager prunes what its patterns exclude.
+ * after packing refuses an archive that holds one. The slimmed Pulsar SDK is
+ * handed over outside the archive with its own licence files kept. The filters
+ * are not told about it — a pattern that names `LICENSE` also names a directory
+ * so called, and the packager prunes what its patterns exclude.
  *
  * Beside the archive, the staged resources travel as they were staged. Inside
  * the runtime's tree, in order: the verbatim directory as it is; then the file

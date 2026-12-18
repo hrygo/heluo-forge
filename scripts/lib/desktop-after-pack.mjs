@@ -15,13 +15,14 @@ import { join, relative, sep } from 'node:path';
 import { ArchiveError, verifyRuntimeArchive } from './desktop-archive.mjs';
 import { DSH_DIR } from './desktop-payload.mjs';
 import { isLicenceDocument } from './licence-documents.mjs';
+import { PULSAR_SDK_FILES } from './pulsar-sdk.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, PRIMARY_RUNTIME_DIR, PULSAR_SDK_DIR, TRAY_ICON_PARTS } from '../../services/forge-desktop/src/layout.mjs';
 
 export const KEEP_MAC_LPROJ = Object.freeze(['Base.lproj', 'en.lproj', 'zh_CN.lproj', 'zh_TW.lproj']);
 const KEEP_SET = new Set(KEEP_MAC_LPROJ);
 const MAC_DISPLAY_LOCALES = ['en.lproj', 'zh_CN.lproj', 'zh_TW.lproj'];
 /** What is handed over as its manifest describes it and is not the licence rule's, by its directory under the resources. */
-const HANDED_OVER = Object.freeze([ASSETS_DIR, TRAY_ICON_PARTS[0]]);
+const HANDED_OVER = Object.freeze([ASSETS_DIR, PULSAR_SDK_DIR, TRAY_ICON_PARTS[0]]);
 /** How many of the licence documents still packed are named. */
 const SHOWN = 5;
 
@@ -144,7 +145,7 @@ export function verifyPackedRuntime(context) {
   // cannot tell whether electron-builder filtered out its node_modules.
   if (existsSync(join(resourcesDir, PULSAR_SDK_DIR))) {
     const client = join(PULSAR_SDK_DIR, 'node_modules', 'pulsar-client');
-    for (const file of ['package.json', 'lib/binding/pulsar.node', 'src/cert.pem']) {
+    for (const file of PULSAR_SDK_FILES) {
       const source = join(resourcesDir, client, file);
       const copy = join(resources, client, file);
       if (!existsSync(source) || !existsSync(copy) || !readFileSync(source).equals(readFileSync(copy))) {
@@ -161,8 +162,8 @@ export function verifyPackedRuntime(context) {
  * The staged trees must hold none: one still there says the staging and the
  * rule disagree, and the build stops instead of shipping it. Electron's own —
  * beside the executable on Windows and Linux — are removed and counted. The
- * brand and the employee package are handed over as their manifests describe
- * them, and are not looked at.
+ * brand, the employee package and the Pulsar SDK (including its licence files)
+ * are handed over as their manifests describe them, and are not looked at.
  *
  * @param {string} appOutDir the packed app
  * @param {string} resources where its resources were packed

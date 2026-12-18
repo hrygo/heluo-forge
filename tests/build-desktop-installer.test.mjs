@@ -21,6 +21,7 @@ import { ALL_PNG_SIZES, buildIcns, buildIco, ICNS_ENTRIES, ICO_SIZES, readManife
 import { afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/desktop-after-pack.mjs';
 import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources, treeFilter, unpackedTrees } from '../scripts/lib/desktop-payload.mjs';
 import { isLicenceDocument } from '../scripts/lib/licence-documents.mjs';
+import { PULSAR_SDK_FILES } from '../scripts/lib/pulsar-sdk.mjs';
 import { builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
 import { adaptInstallerHelpers, adaptInstallSection, archiveWriteMacros, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, processCheckMacro, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
 import { cliLayout } from '../scripts/lib/cli-registration.mjs';
@@ -647,18 +648,25 @@ test('afterPack checks the staged Pulsar client outside the Electron archive on 
   for (const platform of ['darwin', 'linux', 'win32']) {
     const app = packedApp(t, platform);
     const client = 'pulsar-sdk/node_modules/pulsar-client';
-    for (const file of ['package.json', 'src/cert.pem', 'lib/binding/pulsar.node']) {
+    for (const file of PULSAR_SDK_FILES) {
       for (const base of [app.resourcesDir, resourcesOf(app, platform)]) {
         const path = join(base, client, file);
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, file);
       }
     }
-    await afterPack(app.context);
+    assert.deepEqual((await afterPack(app.context)).licences, { removed: 0, bytes: 0 }, 'the SDK licence files stay outside the archive');
+    for (const file of ['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt']) {
+      assert.equal(existsSync(join(resourcesOf(app, platform), client, file)), true, `${file} preserved`);
+    }
     const binding = join(resourcesOf(app, platform), client, 'lib/binding/pulsar.node');
     writeFileSync(binding, 'changed');
     await assert.rejects(afterPack(app.context), { code: 'PULSAR_SDK_INVALID' });
     rmSync(binding);
+    await assert.rejects(afterPack(app.context), { code: 'PULSAR_SDK_INVALID' });
+    writeFileSync(binding, 'lib/binding/pulsar.node');
+    const entry = join(resourcesOf(app, platform), client, 'index.js');
+    rmSync(entry);
     await assert.rejects(afterPack(app.context), { code: 'PULSAR_SDK_INVALID' });
   }
 });
@@ -759,6 +767,8 @@ test('afterPack 反向：暂存的树里还留着许可文件，任何平台的�
     'brand/NOTICE',
     'enterprise-assets/LICENSE',
     'enterprise-assets/engineering-plugin/licenses/MIT.txt',
+    'pulsar-sdk/node_modules/pulsar-client/LICENSE',
+    'pulsar-sdk/node_modules/pulsar-client/NOTICE',
     'primary-runtime/dependencies/python/Lib/site-packages/pip/_vendor/packaging/licenses/__init__.py',
   ];
   for (const rel of untouched) {

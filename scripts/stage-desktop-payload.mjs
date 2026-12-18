@@ -31,7 +31,8 @@
  *     they lie;
  *   - tray icons must match their expected sizes and the brand manifest ledger;
  *   - all four release targets retain the employee package's optional Xiaoyuan
- *     plugin and require the matching, digest-pinned Pulsar SDK when selected;
+ *     plugin and require the matching, digest- and architecture-checked Pulsar
+ *     SDK in its slimmed single-entry layout within the recorded entry/byte budget;
  *   - the staged layout is re-checked against layout.mjs and swapped into place
  *     atomically only after every gate passes.
  *
@@ -50,7 +51,7 @@ import { fileURLToPath } from 'node:url';
 import { ArchiveError, readBundleEntries } from './lib/bundle-archive.mjs';
 import { execNpm } from './lib/bundle-rules.mjs';
 import { carriesXiaoyuan } from './lib/desktop-update-feed.mjs';
-import { verifyPulsarAddon } from './lib/pulsar-sdk.mjs';
+import { verifyPulsarSdk } from './lib/pulsar-sdk.mjs';
 import { cliLauncherTarget } from './lib/cli-launcher-architecture.mjs';
 import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
 import { stableJson } from './lib/release-support.mjs';
@@ -945,15 +946,26 @@ function stageStatusMark(brand, byPath, source, destination) {
 }
 
 function stagePulsarSdk(source, resources, target, lock) {
-  const module = join(source, 'node_modules', 'pulsar-client');
-  const manifest = join(module, 'package.json');
-  const addon = join(module, 'lib', 'binding', 'pulsar.node');
-  try {
-    verifyPulsarAddon(JSON.parse(readFileSync(manifest, 'utf8')), readFileSync(addon), target, lock);
-  } catch (error) {
-    fail('PULSAR_SDK_INVALID', error.message);
-  }
-  cpSync(source, join(resources, PULSAR_SDK_DIR), { recursive: true });
+  const verify = (directory) => {
+    try {
+      return verifyPulsarSdk(directory, target, lock);
+    } catch (error) {
+      fail(error?.code === 'PULSAR_SDK_BUDGET_EXCEEDED' ? 'PULSAR_SDK_BUDGET_EXCEEDED' : 'PULSAR_SDK_INVALID', error.message);
+    }
+  };
+  verify(source);
+  const destination = join(resources, PULSAR_SDK_DIR);
+  cpSync(source, destination, { recursive: true });
+  const staged = verify(destination);
+  return {
+    version: staged.version,
+    entry: 'node_modules/pulsar-client/index.js',
+    files: staged.files,
+    entries: staged.entries,
+    bytes: staged.bytes,
+    budget: staged.budget,
+    nativeSha256: lock.targets[target].nativeSha256,
+  };
 }
 
 export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, pulsarSdk, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
@@ -1043,7 +1055,8 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       }
       assets = ASSETS_DIR;
     }
-    if (pulsarSdk !== undefined) stagePulsarSdk(resolve(pulsarSdk), resources, resolvedTarget, lock.pulsar);
+    let pulsar = null;
+    if (pulsarSdk !== undefined) pulsar = stagePulsarSdk(resolve(pulsarSdk), resources, resolvedTarget, lock.pulsar);
 
     // The engine's sources were left out: the package says where they are published instead.
     let sourceNotice = null;
@@ -1082,6 +1095,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       // Where the source of the Office engine is published: written when the staging left the engine's sources out.
       thirdPartySources: sourceNotice === null ? null : THIRD_PARTY_SOURCES_PARTS.join('/'),
       assets,
+      pulsarSdk: pulsar,
       layout: {
         dshEntry: DSH_ENTRY_PARTS.join('/'),
         trayIcon: TRAY_ICON_PARTS.join('/'),
@@ -1115,7 +1129,7 @@ async function main() {
     maxDshFiles: options.maxDshFiles,
   });
   if (options.json) process.stdout.write(`${JSON.stringify(record, null, 2)}\n`);
-  else process.stdout.write(`staged: ${resolve(options.output)} (dsh ${record.dsh.version}, closure ${record.dshClosure.packages} pkgs / ${record.dshClosure.bytes} B, tray ${record.tray.source}${record.assets ? `, assets ${record.assets}` : ''})\n`);
+  else process.stdout.write(`staged: ${resolve(options.output)} (dsh ${record.dsh.version}, closure ${record.dshClosure.packages} pkgs / ${record.dshClosure.bytes} B, tray ${record.tray.source}${record.assets ? `, assets ${record.assets}` : ''}${record.pulsarSdk ? `, pulsar ${record.pulsarSdk.entries} entries / ${record.pulsarSdk.bytes} B` : ''})\n`);
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

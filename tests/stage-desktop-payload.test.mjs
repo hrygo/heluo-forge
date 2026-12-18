@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
@@ -20,7 +20,8 @@ import { CLIENT_SECRET_CIPHER, encryptDeliverySecret, readPrivateRelease, SECRET
 import { pngSize } from '../scripts/derive-brand-icons.mjs';
 import { dedupeDshClosure, inspectDshClosure, officeEngineSourceNotice, parseArguments, pruneForeignPrebuilds, pruneOfficeEngineData, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
-import { installPulsarAddon } from '../scripts/prepare-pulsar-sdk.mjs';
+import { installPulsarAddon, slimPulsarSdk } from '../scripts/prepare-pulsar-sdk.mjs';
+import { PULSAR_SDK_BUDGET, PULSAR_SDK_FILES, PulsarSdkError, verifyPulsarSdk } from '../scripts/lib/pulsar-sdk.mjs';
 import { fakeCliLauncherBytes, fakeCliLaunchers } from './support/employee-package-fixture.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -108,24 +109,115 @@ function ledger(dsh, { dsh: varied = {} } = {}) {
 
 const pulsarTargets = ['win-x64', 'mac-arm64', 'linux-x64', 'linux-arm64'];
 
-/** Minimal native headers, with the same file types as the four official addons. */
+/** A slimmed SDK layout with minimal native headers carrying the same file types as the four official addons. */
 function pulsarSdk(root, target) {
   const directory = join(root, 'pulsar-sdk-' + target);
   const module = join(directory, 'node_modules', 'pulsar-client');
   const binding = join(module, 'lib', 'binding');
   mkdirSync(binding, { recursive: true });
-  writeFileSync(join(module, 'package.json'), JSON.stringify({ name: 'pulsar-client', version: '1.18.0' }));
+  mkdirSync(join(module, 'src'), { recursive: true });
+  writeFileSync(join(module, 'package.json'), JSON.stringify({ name: 'pulsar-client', version: '1.18.0', main: 'index.js' }));
+  writeFileSync(join(module, 'index.js'), 'module.exports = {};\n');
+  writeFileSync(join(module, 'LICENSE'), 'Apache License 2.0\n');
+  writeFileSync(join(module, 'NOTICE'), 'Apache Pulsar Client Node.js\n');
+  writeFileSync(join(module, 'THIRD-PARTY-NOTICES.txt'), 'Third-party notices\n');
+  writeFileSync(join(module, 'src', 'cert.pem'), '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n');
   const bytes = fakeCliLauncherBytes(({ 'win-x64': 'win32-x64', 'mac-arm64': 'darwin-arm64' })[target] ?? target);
   if (target === 'win-x64') bytes.writeUInt16LE(0x2002, bytes.readUInt32LE(60) + 22); // DLL
   else if (target === 'mac-arm64') bytes.writeUInt32LE(8, 12); // MH_BUNDLE
   else bytes.writeUInt16LE(3, 16); // ET_DYN
   const file = join(binding, 'pulsar.node');
   writeFileSync(file, bytes);
-  return { directory, file, bytes, digest: sha256(bytes) };
+  return { directory, module, file, bytes, digest: sha256(bytes) };
 }
 
 function pulsarLock(target, digest) {
   return { version: '1.18.0', targets: { [target]: { nativeSha256: digest } } };
+}
+
+function listTree(directory) {
+  return readdirSync(directory, { recursive: true, withFileTypes: true })
+    .map((entry) => `${entry.parentPath.slice(directory.length + 1).replaceAll('\\', '/')}/${entry.name}`.replace(/^\//u, ''))
+    .sort();
+}
+
+/** An installed pulsar-client npm tree with the upstream anchor sources, protobufjs, long and unrelated packages. */
+function installedPulsarFixture(root) {
+  const directory = join(root, 'installed');
+  const module = join(directory, 'node_modules', 'pulsar-client');
+  mkdirSync(join(module, 'src'), { recursive: true });
+  mkdirSync(join(module, 'lib', 'binding'), { recursive: true });
+  writeFileSync(join(module, 'package.json'), JSON.stringify({
+    name: 'pulsar-client', version: '1.18.0', main: 'index.js', license: 'Apache-2.0',
+    dependencies: { '@mapbox/node-pre-gyp': '^2.0.0', protobufjs: '^8.4.2' },
+  }));
+  writeFileSync(join(module, 'LICENSE'), 'Apache License 2.0\n');
+  writeFileSync(join(module, 'NOTICE'), 'Apache Pulsar Client Node.js\n');
+  writeFileSync(join(module, 'src', 'pulsar-binding.js'), [
+    "const path = require('path');",
+    "const binary = require('@mapbox/node-pre-gyp');",
+    '',
+    "const bindingPath = binary.find(path.resolve(path.join(__dirname, '../package.json')));",
+    '// eslint-disable-next-line import/no-dynamic-require',
+    'const binding = require(bindingPath);',
+    '// eslint-disable-next-line no-multi-assign',
+    'module.exports = exports = binding;',
+    '',
+  ].join('\n'));
+  writeFileSync(join(module, 'src', 'Client.js'), [
+    "const fs = require('fs');",
+    "const PulsarBinding = require('./pulsar-binding');",
+    '',
+    'const certsFilePath = `${__dirname}/cert.pem`;',
+    '',
+    'module.exports = { fs, PulsarBinding, certsFilePath };',
+    '',
+  ].join('\n'));
+  writeFileSync(join(module, 'src', 'ProtobufNativeSchema.js'), [
+    "const protobuf = require('protobufjs');",
+    "const descriptor = require('protobufjs/ext/descriptor');",
+    'module.exports = { protobuf, descriptor };',
+    '',
+  ].join('\n'));
+  writeFileSync(join(module, 'index.js'), [
+    "const PulsarBinding = require('./src/pulsar-binding');",
+    "const Client = require('./src/Client');",
+    "const ProtobufNativeSchema = require('./src/ProtobufNativeSchema');",
+    'module.exports = { PulsarBinding, Client, ProtobufNativeSchema };',
+    '',
+  ].join('\n'));
+  writeFileSync(join(module, 'lib', 'binding', 'pulsar.node'), 'native placeholder\n');
+  writeFileSync(join(module, 'src', 'cert.pem'), '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n');
+
+  const protobuf = join(directory, 'node_modules', 'protobufjs');
+  mkdirSync(join(protobuf, 'ext'), { recursive: true });
+  mkdirSync(join(protobuf, 'google'), { recursive: true });
+  writeFileSync(join(protobuf, 'package.json'), JSON.stringify({
+    name: 'protobufjs', version: '8.8.1', license: 'BSD-3-Clause', main: 'index.js', dependencies: { long: '^5.3.2' },
+  }));
+  writeFileSync(join(protobuf, 'index.js'), "module.exports = { long: require('long'), descriptor: require('protobufjs/ext/descriptor') };\n");
+  writeFileSync(join(protobuf, 'ext', 'descriptor.js'), 'module.exports = { FileDescriptorSet: {} };\n');
+  const authorAddress = ['synthetic-author', 'corp.example'].join('@');
+  writeFileSync(join(protobuf, 'LICENSE'), `BSD 3-Clause License\n\nContact ${authorAddress}\n`);
+  writeFileSync(join(protobuf, 'google', 'LICENSE'), 'Google BSD License\n');
+
+  const long = join(directory, 'node_modules', 'long');
+  mkdirSync(long, { recursive: true });
+  writeFileSync(join(long, 'package.json'), JSON.stringify({ name: 'long', version: '5.3.2', license: 'Apache-2.0', main: 'index.js' }));
+  writeFileSync(join(long, 'index.js'), 'module.exports = { Long: true };\n');
+  writeFileSync(join(long, 'LICENSE'), 'Apache License 2.0\n');
+
+  for (const [name, manifest] of [
+    ['tar', { name: 'tar', version: '7.5.8', license: 'ISC' }],
+    ['@mapbox/node-pre-gyp', { name: '@mapbox/node-pre-gyp', version: '2.0.3', license: 'BSD-3-Clause' }],
+  ]) {
+    const packageDir = join(directory, 'node_modules', ...name.split('/'));
+    mkdirSync(packageDir, { recursive: true });
+    writeFileSync(join(packageDir, 'package.json'), JSON.stringify(manifest));
+    writeFileSync(join(packageDir, 'index.js'), `module.exports = ${JSON.stringify(name)};\n`);
+    writeFileSync(join(packageDir, 'LICENSE'), `${name} license\n`);
+  }
+  return { directory, module };
 }
 
 /** Stage the dsh fixture against a ledger written to disk: the matching row, with any field to vary. */
@@ -154,7 +246,6 @@ test('Pulsar preparation refuses a modified archive before extracting and never 
   const target = 'linux-arm64';
   const sdk = pulsarSdk(root, target);
   const module = join(sdk.directory, 'node_modules/pulsar-client');
-  mkdirSync(join(module, 'src'));
   const { bytes } = archive(dirname(sdk.file), 'binding', join(root, 'arm.tgz'));
   const lock = pulsarLock(target, sdk.digest);
   lock.targets[target].archiveSha512 = createHash('sha512').update(bytes).digest('hex');
@@ -174,8 +265,27 @@ for (const [index, target] of pulsarTargets.entries()) {
     const args = { ...stageArgs(root, artifact), target, pulsarSdk: sdk.directory };
     const pin = (digest) => writeFileSync(args.lockPath, JSON.stringify({ ...ledger(artifact), pulsar: pulsarLock(target, digest) }));
     pin(sdk.digest);
-    stagePayload(args);
-    const copy = join(args.output, 'resources', 'pulsar-sdk', 'node_modules', 'pulsar-client', 'lib', 'binding', 'pulsar.node');
+    const record = stagePayload(args);
+    const staged = join(args.output, 'resources', 'pulsar-sdk');
+    const client = join(staged, 'node_modules', 'pulsar-client');
+    for (const file of PULSAR_SDK_FILES) assert.equal(existsSync(join(client, file)), true, `${target} stages ${file}`);
+    assert.equal(record.pulsarSdk.version, '1.18.0');
+    assert.equal(record.pulsarSdk.entry, 'node_modules/pulsar-client/index.js');
+    assert.equal(record.pulsarSdk.files, PULSAR_SDK_FILES.length);
+    assert.equal(record.pulsarSdk.entries, 12, 'seven files and five directories');
+    assert.deepEqual(record.pulsarSdk.budget, PULSAR_SDK_BUDGET);
+    assert.equal(record.pulsarSdk.nativeSha256, sdk.digest);
+    const stagedBytes = PULSAR_SDK_FILES.reduce((total, file) => total + statSync(join(client, file)).size, 0);
+    assert.equal(record.pulsarSdk.bytes, stagedBytes);
+    assert.throws(
+      () => verifyPulsarSdk(sdk.directory, target, pulsarLock(target, sdk.digest), { budget: { ...PULSAR_SDK_BUDGET, maxEntries: 11 } }),
+      (error) => error instanceof PulsarSdkError && error.code === 'PULSAR_SDK_BUDGET_EXCEEDED' && /12 entries/u.test(error.message),
+    );
+    assert.throws(
+      () => verifyPulsarSdk(sdk.directory, target, pulsarLock(target, sdk.digest), { budget: { ...PULSAR_SDK_BUDGET, maxBytes: record.pulsarSdk.bytes - 1 } }),
+      (error) => error instanceof PulsarSdkError && error.code === 'PULSAR_SDK_BUDGET_EXCEEDED' && /exceeding budget/u.test(error.message),
+    );
+    const copy = join(client, 'lib', 'binding', 'pulsar.node');
     assert.deepEqual(readFileSync(copy), sdk.bytes);
     const altered = Buffer.concat([sdk.bytes, Buffer.of(1)]);
     writeFileSync(sdk.file, altered);
@@ -190,6 +300,113 @@ for (const [index, target] of pulsarTargets.entries()) {
     assert.deepEqual(readFileSync(copy), sdk.bytes, 'a bad SDK leaves the previous staging intact');
   });
 }
+
+test('Pulsar 暂存拒绝缺件、额外条目或符号链接，不通过白名单以外的散件；预算与布局校验 fail-closed', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const target = 'linux-x64';
+  const sdk = pulsarSdk(root, target);
+  const args = { ...stageArgs(root, artifact), target, pulsarSdk: sdk.directory };
+  writeFileSync(args.lockPath, JSON.stringify({ ...ledger(artifact), pulsar: pulsarLock(target, sdk.digest) }));
+  const lock = pulsarLock(target, sdk.digest);
+  assert.equal(verifyPulsarSdk(sdk.directory, target, lock).files, PULSAR_SDK_FILES.length);
+
+  const extra = join(sdk.module, 'lib', 'binding', 'extra.txt');
+  writeFileSync(extra, 'stray\n');
+  assert.throws(() => verifyPulsarSdk(sdk.directory, target, lock), { code: 'PULSAR_SDK_INVALID', message: /unexpected entries/u });
+  assert.throws(() => stagePayload(args), { code: 'PULSAR_SDK_INVALID', message: /unexpected entries/u });
+  rmSync(extra);
+
+  const missing = join(sdk.module, 'src', 'cert.pem');
+  const cert = readFileSync(missing);
+  rmSync(missing);
+  assert.throws(() => stagePayload(args), { code: 'PULSAR_SDK_INVALID', message: /missing: node_modules\/pulsar-client\/src\/cert\.pem/u });
+  writeFileSync(missing, cert);
+
+  const legal = join(sdk.module, 'LICENSE');
+  const license = readFileSync(legal);
+  rmSync(legal);
+  assert.throws(() => stagePayload(args), { code: 'PULSAR_SDK_INVALID', message: /missing: node_modules\/pulsar-client\/LICENSE/u });
+  writeFileSync(legal, license);
+
+  // Replacing a file with a simulator-side link is refused rather than followed.
+  const real = join(sdk.module, 'NOTICE.real');
+  writeFileSync(real, 'notice\n');
+  rmSync(join(sdk.module, 'NOTICE'));
+  symlinkSync(real, join(sdk.module, 'NOTICE'));
+  assert.throws(() => verifyPulsarSdk(sdk.directory, target, lock), { code: 'PULSAR_SDK_INVALID', message: /symbolic link/u });
+});
+
+test('Pulsar 打包器生成单文件入口、固定原生库与证书路径，剥离 npm 依赖树并保留许可文件', async (t) => {
+  const root = temp(t, 'forge-pulsar-bundle-test-');
+  const fixture = installedPulsarFixture(root);
+  const source = join(fixture.module, 'src');
+  await slimPulsarSdk(fixture.directory);
+  assert.deepEqual(listTree(fixture.directory), [
+    'node_modules',
+    'node_modules/pulsar-client',
+    'node_modules/pulsar-client/LICENSE',
+    'node_modules/pulsar-client/NOTICE',
+    'node_modules/pulsar-client/THIRD-PARTY-NOTICES.txt',
+    'node_modules/pulsar-client/index.js',
+    'node_modules/pulsar-client/lib',
+    'node_modules/pulsar-client/lib/binding',
+    'node_modules/pulsar-client/lib/binding/pulsar.node',
+    'node_modules/pulsar-client/package.json',
+    'node_modules/pulsar-client/src',
+    'node_modules/pulsar-client/src/cert.pem',
+  ]);
+  assert.equal(existsSync(join(fixture.module, 'node_modules')), false, 'the npm dependency tree is gone');
+  assert.equal(existsSync(join(source, 'pulsar-binding.js')), false, 'upstream sources are gone');
+  const manifest = JSON.parse(readFileSync(join(fixture.module, 'package.json'), 'utf8'));
+  assert.equal(manifest.version, '1.18.0');
+  const bundle = readFileSync(join(fixture.module, 'index.js'), 'utf8');
+  assert.match(bundle, /pulsar\.node/u);
+  assert.match(bundle, /cert\.pem/u);
+  assert.match(bundle, /ProtobufNativeSchema/u);
+  assert.match(bundle, /FileDescriptorSet/u);
+  assert.doesNotMatch(bundle, /@mapbox\/node-pre-gyp/u);
+  assert.doesNotMatch(bundle, /node_modules\/tar/u);
+  assert.match(readFileSync(join(fixture.module, 'LICENSE'), 'utf8'), /Apache License 2\.0/u);
+  assert.match(readFileSync(join(fixture.module, 'NOTICE'), 'utf8'), /Apache Pulsar Client Node\.js/u);
+  const notices = readFileSync(join(fixture.module, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+  assert.match(notices, /protobufjs@8\.8\.1/u);
+  assert.match(notices, /long@5\.3\.2/u);
+  assert.match(notices, /google\/LICENSE/u);
+  assert.doesNotMatch(notices, /tar@/u);
+  assert.doesNotMatch(notices, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/u, 'notices carry no author addresses');
+
+  // The same inputs bundle to the same bytes in another checkout path.
+  const other = installedPulsarFixture(temp(t, 'forge-pulsar-bundle-other-'));
+  await slimPulsarSdk(other.directory);
+  assert.deepEqual(readFileSync(join(other.module, 'index.js')), readFileSync(join(fixture.module, 'index.js')));
+});
+
+test('Pulsar 打包器对上游绑定与证书源码锚点 fail-closed，不改写未通过检查的安装树', async (t) => {
+  const cases = [
+    (module) => {
+      const path = join(module, 'src', 'pulsar-binding.js');
+      writeFileSync(path, readFileSync(path, 'utf8').replace("binary.find(path.resolve(path.join(__dirname, '../package.json')))", "binary.find(path.resolve(__dirname, '../package.json'))"));
+    },
+    (module) => {
+      const path = join(module, 'src', 'Client.js');
+      writeFileSync(path, readFileSync(path, 'utf8').replace('`${__dirname}/cert.pem`', '`${__dirname}/cert.pem.bak`'));
+    },
+  ];
+  for (const [index, mutate] of cases.entries()) {
+    const fixture = installedPulsarFixture(temp(t, `forge-pulsar-anchor-${index}-`));
+    mutate(fixture.module);
+    const bindingBefore = readFileSync(join(fixture.module, 'src', 'pulsar-binding.js'), 'utf8');
+    const clientBefore = readFileSync(join(fixture.module, 'src', 'Client.js'), 'utf8');
+    await assert.rejects(slimPulsarSdk(fixture.directory), {
+      code: 'PULSAR_SDK_INVALID',
+      message: /Unexpected pulsar-client src\/(?:pulsar-binding|Client)\.js: expected the locked upstream source anchor exactly once/u,
+    });
+    assert.equal(readFileSync(join(fixture.module, 'src', 'pulsar-binding.js'), 'utf8'), bindingBefore);
+    assert.equal(readFileSync(join(fixture.module, 'src', 'Client.js'), 'utf8'), clientBefore);
+    assert.equal(existsSync(join(fixture.directory, 'node_modules', 'protobufjs')), true, 'the installed tree is left intact');
+  }
+});
 
 test('暂存布局与 layout.mjs 双向契约：dsh 入口与托盘图标落在 main.mjs 读取的路径，pnpm 只随内置运行时一份', (t) => {
   const root = temp(t);
@@ -230,6 +447,7 @@ test('暂存布局与 layout.mjs 双向契约：dsh 入口与托盘图标落在 
   );
   assert.equal(record.dsh.version, '0.0.0-test');
   assert.equal(record.assets, null);
+  assert.equal(record.pulsarSdk, null);
   // The pnpm the package operations run is the bundled runtime's one copy:
   // this stager unpacks none, so nothing sits at the place the old one did.
   assert.equal(existsSync(join(resources, 'pnpm')), false, 'no pnpm of its own is staged here');
