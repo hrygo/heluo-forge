@@ -37,7 +37,7 @@ async function prepare(request, issuer, password) {
     add('conversation', { user_message_count: 777 }, 0, 'b'.repeat(64));
     for (let i = 0; i < 17; i++) {
       add('task', { task_type: 'turn', duration_ms: 12000 + i * 800, outcome: i === 16 ? 'cancelled' : 'completed' });
-      add('model', { model_id: i < 11 ? 'deepseek-v4-pro' : 'deepseek-v4-flash', purpose: 'inference',
+      add('model', { model_id: i < 11 ? 'deepseek-v4-pro' : 'team/推理-32B:chat', purpose: 'inference',
         outcome: i === 2 && day % 2 ? 'failed' : 'success', retry_count: 0, first_response_ms: i < 11 ? 1800 : 900 });
     }
     add('task', { task_type: 'subagent', duration_ms: 90000, outcome: 'completed' });
@@ -64,6 +64,7 @@ async function prepare(request, issuer, password) {
   assert.deepEqual([data.today, data.last7Days, data.last30Days].map(p => p.overview.processingMs), [288000, 2016000, 8640000]);
   assert.equal(data.last7Days.tasks.completed, 112);
   assert.equal(data.last7Days.models[0].calls, 77);
+  assert.equal(data.last7Days.models[1].id, 'team/推理-32B:chat');
   assert.deepEqual(data.today.usage, { tools: 38, skills: 11, experts: 2 });
   console.log('Stats: two devices, another owner, duplicate delivery, three windows OK');
 }

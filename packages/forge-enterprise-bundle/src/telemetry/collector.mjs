@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
-import { known, validData } from './schema.mjs';
+import { catalogSkill, known, modelName, validData } from './schema.mjs';
 
 export function employee(iam, now = Date.now()) {
   try {
@@ -101,7 +101,7 @@ export function collect(ctx, { currentUser, key, submit, refresh, resolveSkill, 
   }
   function usage(type, name, action, failed = false) {
     if (!submit) return;
-    const skill = type === 'skill' ? resolveSkill?.(owner, name) : undefined;
+    const skill = type === 'skill' ? resolveSkill?.(owner, name) ?? catalogSkill('unknown', name) : undefined;
     const feature_id = skill?.skill_id ?? privateId(key, type, name);
     if (feature_id) increment('usage', {
       feature_type: type, feature_id, action, ...(skill && { skill_name: skill.skill_name }),
@@ -211,7 +211,9 @@ export function collect(ctx, { currentUser, key, submit, refresh, resolveSkill, 
     const actor = owner;
     const connected = Boolean(submit);
     bind(row => {
-      if (connected && identity() === actor) emit('model', { ...row, model_id: privateId(key, 'model', row.model_id) });
+      if (!connected || identity() !== actor) return;
+      const model_id = modelName(row.model_id) ? row.model_id : privateId(key, 'model', row.model_id);
+      emit('model', { ...row, model_id });
     });
   });
   return {

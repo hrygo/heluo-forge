@@ -89,7 +89,7 @@ try {
       app: { action: 'launch', outcome: 'success', duration_ms: 301 },
       task: { task_type: 'turn', duration_ms: 200, outcome: 'completed' },
       conversation: { user_message_count: 2, assistant_reply_count: 1 },
-      model: { model_id: 'deepseek-chat', purpose: 'inference', retry_count: 1, outcome: 'success' },
+      model: { model_id: 'team/推理-32B:chat', purpose: 'inference', retry_count: 1, outcome: 'success' },
       inventory: { snapshot_id: randomUUID(), asset_type: 'skill', asset_id: skill.skill_id,
         skill_name: skill.skill_name, enabled: true, source: 'nacos', scope: 'global' },
       usage: { feature_type: 'tool', feature_id: 'skill', action: 'call', count: 2 },
@@ -111,6 +111,7 @@ try {
   const result = await request(index + '/_search?size=20');
   assert.equal(result.hits.total.value, 12);
   assert.ok(result.hits.hits.every(hit => validEvent(hit._source)));
+  assert.ok(result.hits.hits.some(hit => hit._source.data.model_id === 'team/推理-32B:chat'));
   for (const { _source: row } of result.hits.hits) {
     assert.equal(row.user_name, row.event_type === 'app' ? undefined : profile.name);
     assert.equal(row.department, row.event_type === 'app' ? undefined : profile.department);

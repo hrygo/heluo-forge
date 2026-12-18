@@ -7,7 +7,6 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { localActivity } from '../packages/forge-enterprise-bundle/src/telemetry/activity.mjs';
 import { employee } from '../packages/forge-enterprise-bundle/src/telemetry/collector.mjs';
-import { modelIds } from '../packages/forge-enterprise-bundle/src/telemetry/schema.mjs';
 import { createSummaryReader } from '../packages/forge-enterprise-bundle/src/telemetry/reader.mjs';
 import { querySummary, summaryRequest } from '../packages/forge-enterprise-bundle/src/telemetry/query.mjs';
 import { summaryPath, summaryRoute } from '../packages/forge-enterprise-bundle/src/telemetry/routes.mjs';
@@ -17,10 +16,8 @@ function emptyResult() {
     doc_count: 0,
     conversation: { sessions: { value: 0 }, messages: { value: 0 } },
     turns: { doc_count: 0, completed: { doc_count: 0, duration: { value: null }, total: { value: 0 } }, cancelled: { doc_count: 0 } },
-    models: { doc_count: 0, names: { buckets: Object.fromEntries([...modelIds, 'other'].map(key => [key, {
-      doc_count: 0, failed: { doc_count: 0 }, successful: { doc_count: 0, response: { value: null } },
-    }])) } },
-    tools: { calls: { value: 0 } }, skills: { calls: { value: 0 }, kinds: { value: 0 } }, experts: { calls: { value: 0 } },
+    models: { doc_count: 0, names: { buckets: [], sum_other_doc_count: 0 } },
+    tools: { calls: { value: 0 } }, skills: { calls: { value: 0 }, kinds: { value: 0 }, legacy: { kinds: { value: 0 } } }, experts: { calls: { value: 0 } },
   };
   return {
     timed_out: false, _shards: { successful: 1, failed: 0 },
@@ -96,19 +93,41 @@ test('overview sums completed main turns and counts skill kinds separately from 
   row.doc_count = 8;
   row.turns.doc_count = 3;
   row.turns.completed = { doc_count: 2, total: { value: 92000 }, duration: { value: 46000 } };
-  row.skills = { calls: { value: 9 }, kinds: { value: 2 } };
+  row.skills = { calls: { value: 9 }, kinds: { value: 1 }, legacy: { kinds: { value: 1 } } };
   f.read = () => result;
   const { body } = await f.send();
   const { turns, skills } = f.calls[0].body.aggs.periods.aggs;
   assert.ok(turns.filter.bool.filter.some(item => item.term?.['data.task_type'] === 'turn'));
   assert.ok(turns.aggs.completed.filter.bool.filter.some(item => item.term?.['data.outcome'] === 'completed'));
   assert.equal(turns.aggs.completed.aggs.total.sum.field, 'data.duration_ms');
-  assert.equal(skills.aggs.kinds.cardinality.field, 'data.feature_id');
+  assert.equal(skills.aggs.kinds.cardinality.field, 'data.skill_name');
+  assert.equal(skills.aggs.legacy.aggs.kinds.cardinality.field, 'data.feature_id');
   assert.equal(body.today.overview.processingMs, 92000);
   assert.equal(body.today.tasks.durationMs, 46000);
   assert.equal(body.today.overview.skillKinds, 2);
   assert.equal(body.today.usage.skills, 9);
   row.skills.kinds.value = -1;
+  assert.equal((await f.send()).statusCode, 503);
+});
+
+test('personal statistics preserve model IDs and merge anonymous history without exposing hashes', async () => {
+  const f = setup();
+  const result = emptyResult();
+  const row = result.aggregations.periods.buckets.today;
+  const bucket = (key, calls, samples, sum) => ({ key, doc_count: calls,
+    successful: { doc_count: calls, response: { count: samples, sum } }, failed: { doc_count: 0 } });
+  row.doc_count = 8;
+  row.models = { doc_count: 8, names: { sum_other_doc_count: 0, buckets: [
+    bucket('team/推理-A:32B', 5, 4, 1200), bucket('custom:1234567890abcdef', 2, 1, 999),
+    bucket('custom:abcdef1234567890', 1, 0, 0),
+  ] } };
+  f.read = () => result;
+  const { body } = await f.send();
+  assert.deepEqual(body.today.models.map(({ id, calls, firstResponseMs }) => [id, calls, firstResponseMs]), [
+    ['team/推理-A:32B', 5, 300], [null, 3, 999],
+  ]);
+  assert.doesNotMatch(JSON.stringify(body), /custom:/);
+  row.models.names.sum_other_doc_count = 1;
   assert.equal((await f.send()).statusCode, 503);
 });
 
@@ -317,7 +336,7 @@ function readerFixture(fetchImpl, onResolve = () => {}) {
 
 test('personal stats uses upload references with exact text subfields, no alternate identity or query parameters', async () => {
   const fields = {};
-  for (const field of ['user_id', 'event_type', 'data.feature_id', 'data.action', 'data.feature_type', 'data.outcome', 'data.task_type', 'data.model_id']) {
+  for (const field of ['user_id', 'event_type', 'data.feature_id', 'data.skill_name', 'data.action', 'data.feature_type', 'data.outcome', 'data.task_type', 'data.model_id']) {
     fields[field] = { text: { searchable: true, aggregatable: false } };
     fields[field + '.keyword'] = keyword;
   }
