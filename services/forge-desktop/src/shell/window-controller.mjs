@@ -17,6 +17,7 @@ import { diagnosisRecord, externalOpenFailed, failureRecord, firstRunStopped, in
 import { closeAction } from '../lifecycle.mjs';
 import { consoleLevel } from '../log.mjs';
 import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from '../navigation.mjs';
+import { crashEvent } from '../telemetry/crash.mjs';
 import { createRendererHealth } from '../renderer-health.mjs';
 import { WINDOW_STATE_DEFAULT, createWindowStateStore, isWindowVisible, resolveInitialBounds } from '../window-state.mjs';
 import { chromeInjectionCss, chromeInjectionScript, contentBounds, themeBackgroundColor, titleBarOverlayOptions, workspaceDesktopBridgeScript, workspaceThemeSyncScript } from '../window-chrome.mjs';
@@ -820,7 +821,9 @@ export function createWindowController({ electron, options, context, log, now, r
       const which = page();
       log.error('renderer.gone', { page: which, reason: details?.reason ?? null, exitCode: details?.exitCode ?? null });
       if (context.lifecycle.quitting) return;
-      if (details?.reason !== 'clean-exit') options.telemetry?.record({ action: 'crash', outcome: 'failed' });
+      if (details?.reason !== 'clean-exit' && !(which === 'workspace' && crashForReload)) {
+        options.telemetry?.record(crashEvent(which, details));
+      }
       if (which === 'status') handleStatusGone(details);
       else handleWorkspaceGone(details);
     });

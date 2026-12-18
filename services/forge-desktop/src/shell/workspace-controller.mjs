@@ -12,6 +12,7 @@
 
 import { portConflictRecord } from '../diagnostic.mjs';
 import { discardRestoredDeliverySecret } from '../first-run.mjs';
+import { crashEvent } from '../telemetry/crash.mjs';
 import { classifyTarget } from '../navigation.mjs';
 import { titleBarOverlayOptions } from '../window-chrome.mjs';
 
@@ -430,7 +431,7 @@ export function createWorkspaceController({ electron, options, context, log, now
         if (type === 'exit') {
           runtimePidStore?.clear?.();
           if (!context.lifecycle.quitting && context.ui.workspaceLoaded && !context.workspace.reloading && (event.signal || event.code)) {
-            options.telemetry?.record({ action: 'crash', outcome: 'failed' });
+            options.telemetry?.record(crashEvent('runtime', event));
           }
           if (!context.lifecycle.quitting && !context.ui.workspaceLoaded) {
             bridge.consumeWorkspaceHandoff?.();

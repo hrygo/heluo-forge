@@ -44,7 +44,7 @@ try {
   template.settings.number_of_replicas = 0;
   const oldIndex = '/heluo-telemetry-2026.01';
   const { user_name, department, parent_department, work_no, data, ...original } = mappings.properties;
-  const { hourly_active_session_count, session_key, skill_name, ...legacyData } = data.properties;
+  const { hourly_active_session_count, session_key, skill_name, crash_source, crash_reason, exit_code, ...legacyData } = data.properties;
   original.data = { ...data, properties: legacyData };
   await request(oldIndex, { settings: template.settings, mappings: { ...mappings, properties: original } });
   await request('/_template/heluo-telemetry', template);
@@ -70,10 +70,20 @@ try {
   assert.deepEqual((await resend([previous], signal)).accepted, [previous.event_id]);
   assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED']);
   assert.deepEqual((await request(oldIndex + '/_doc/' + previous.event_id))._source, previous);
+  const { user_id, ...anonymous } = previous;
+  const crash = { ...anonymous, event_id: randomUUID(), event_type: 'app', data: {
+    action: 'crash', outcome: 'failed', crash_source: 'workspace', crash_reason: 'RENDERER_OOM', exit_code: 137,
+  } };
+  assert.deepEqual((await resend([crash], signal)).accepted, [crash.event_id]);
+  assert.deepEqual((await request(oldIndex + '/_doc/' + crash.event_id))._source,
+    { ...crash, data: { action: 'crash', outcome: 'failed' } });
   await request(oldIndex + '/_mapping', { properties: {
     user_name, department, parent_department, work_no,
-    data: { properties: { hourly_active_session_count, session_key, skill_name } },
+    data: { properties: { hourly_active_session_count, session_key, skill_name, crash_source, crash_reason, exit_code } },
   } });
+  const detailed = { ...crash, event_id: randomUUID() };
+  assert.deepEqual((await resend([detailed], signal)).accepted, [detailed.event_id]);
+  assert.deepEqual((await request(oldIndex + '/_doc/' + detailed.event_id))._source, detailed);
   const upgraded = { ...previous, event_id: randomUUID(), data: { hourly_active_session_count: 1, session_key: 'b'.repeat(64) } };
   assert.deepEqual((await resend([upgraded], signal)).accepted, [upgraded.event_id]);
   assert.deepEqual((await request(oldIndex + '/_doc/' + upgraded.event_id))._source,
@@ -117,7 +127,7 @@ try {
     assert.equal(row.parent_department, row.event_type === 'app' ? undefined : '合成中心');
     assert.equal(row.work_no, row.event_type === 'app' ? undefined : profile.workNo);
   }
-  assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED']);
+  assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED', 'ES_CRASH_UNMAPPED']);
   await assert.rejects(request(index + '/_search', null, 'svc-ci:' + writer), /ES status 403/u);
   // One session, two Beijing dates, two installations and two UTC monthly indices.
   // The hourly marker must not inflate either the seven-day total or the daily buckets.

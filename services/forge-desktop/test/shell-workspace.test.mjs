@@ -533,7 +533,9 @@ test('a crashed page whose service has exited starts the service again instead o
 
 test('an unresponsive workbench waits out its grace period, then offers a reload that keeps the service', async (t) => {
   const clock = manualClock();
+  const crashes = [];
   const fx = world(t, {
+    telemetry: { verified() {}, record(row) { if (row.action === 'crash') crashes.push(row); } },
     answers: [1], rendererUnresponsiveGraceMs: 15, setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
   });
   await fx.shell.outcome;
@@ -549,6 +551,7 @@ test('an unresponsive workbench waits out its grace period, then offers a reload
   assert.deepEqual(fx.messages[0].buttons, ['继续等待', '重新加载工作台']);
   await settle(0);
   assert.equal(page.forcedCrashes, 1, 'the hung renderer is crashed so the reload can start');
+  assert.deepEqual(crashes, [], 'a deliberate reload is not a crash');
   assert.equal(page.loads.length, loads + 1);
   assert.equal(fx.processes.length, 1);
   assert.deepEqual(toldOf(fx, 'renderer.unresponsive-reload'), ['info renderer.unresponsive-reload']);
@@ -734,7 +737,9 @@ test('a status page whose renderer ends is reloaded once, not in a loop', async 
   // The initial boot is on the status page until the environment resolves.
   const startup = Promise.withResolvers();
   const clock = manualClock();
+  const crashes = [];
   const early = world(t, {
+    telemetry: { verified() {}, record(row) { if (row.action === 'crash') crashes.push(row); } },
     resolveEnv: () => startup.promise, rendererStatusReloadDelayMs: 0,
     setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
   });
@@ -749,6 +754,8 @@ test('a status page whose renderer ends is reloaded once, not in a loop', async 
   await settle(0);
   assert.equal(clock.runNext(), false);
   assert.equal(earlyPage.fileLoads.length, fileLoads + 1, 'a second ending is not reloaded');
+  assert.equal(crashes.length, 2);
+  assert.equal(crashes[0].crash_source, 'status');
   startup.resolve({});
   await early.shell.outcome;
   t.after(() => early.processes[0]?.exit());
@@ -1258,4 +1265,31 @@ test('a host exit before the workspace page loaded is left to the load path', as
   await tick();
   await tick();
   assert.equal(page.fileLoads.some(({ query }) => query?.code === 'EXITED' && query?.action === 'retry-workspace'), false);
+});
+
+test('crash telemetry separates renderer reasons and runtime signals without reporting clean exits or diagnostic text', async t => {
+  const crashes = [];
+  const telemetry = { verified() {}, record(row) { if (row.action === 'crash') crashes.push(row); } };
+  const clock = manualClock();
+  const fx = world(t, { telemetry, setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now });
+  await fx.shell.outcome;
+  const page = fx.windows[0].page.webContents;
+  page.emit('render-process-gone', {}, { reason: 'clean-exit', exitCode: 0 });
+  assert.deepEqual(crashes, []);
+  page.emit('render-process-gone', {}, { reason: 'oom', exitCode: 137, message: 'private detail' });
+  page.emit('render-process-gone', {}, { reason: 'private detail', exitCode: 'private detail' });
+  assert.deepEqual(crashes, [
+    { action: 'crash', outcome: 'failed', crash_source: 'workspace', crash_reason: 'RENDERER_OOM', exit_code: 137 },
+    { action: 'crash', outcome: 'failed', crash_source: 'workspace', crash_reason: 'RENDERER_GONE' },
+  ]);
+  for (const [code, signal, reason] of [[null, 'SIGSEGV', 'RUNTIME_SIGSEGV'], [null, 'private detail', 'RUNTIME_SIGNAL'],
+    [1, null, 'RUNTIME_EXIT'], [0, null, null]]) {
+    crashes.length = 0;
+    const rt = world(t, { telemetry });
+    await rt.shell.outcome;
+    rt.processes[0].exit({ code, signal });
+    await tick();
+    assert.deepEqual(crashes, reason ? [{ action: 'crash', outcome: 'failed', crash_source: 'runtime',
+      crash_reason: reason, ...(code === null ? {} : { exit_code: code }) }] : []);
+  }
 });

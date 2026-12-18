@@ -33,7 +33,7 @@ const RENDERER_CODES = Object.freeze({
 
 /** The code a renderer ending is shown and logged by. */
 export function rendererGoneCode(reason) {
-  return RENDERER_CODES[reason] ?? 'RENDERER_GONE';
+  return Object.hasOwn(RENDERER_CODES, reason) ? RENDERER_CODES[reason] : 'RENDERER_GONE';
 }
 
 /** The code of a renderer that ended too often in the window to be reloaded again. */
