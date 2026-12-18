@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-002 |
 | 文档名称 | 逐模块设计索引 |
-| 版本 | V0.55.1 |
+| 版本 | V0.55.2 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-16 |
+| 最后更新 | 2026-12-18 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -33,6 +33,7 @@
 | `@heluo/forge-enterprise-bundle` | umbrella bundle（通用底座：企业账号与模型） | [plugins/forge-enterprise.md](plugins/forge-enterprise.md) |
 | `@heluo/forge-engineering-bundle` | umbrella bundle（企业研发工具套件） | [plugins/forge-engineering.md](plugins/forge-engineering.md) |
 | `@heluo/forge-plugin-xiaoyuan` | Host + Client 插件（小原AI助手通道） | [plugins/forge-xiaoyuan.md](plugins/forge-xiaoyuan.md) |
+| `heluo-plugin-wps` | 独立插件（Host + Client 双半；云文档接入：列目录、搜索、详情、下载、上传） | [plugins/forge-docs.md](plugins/forge-docs.md) |
 | `@heluo/forge-gateway` | 配置 bundle | [plugins/forge-gateway.md](plugins/forge-gateway.md) |
 | `@heluo/forge-hindsight` | Host + Client 插件 | [plugins/forge-hindsight.md](plugins/forge-hindsight.md) |
 | `@heluo/forge-core-brand` | 配置 bundle | [plugins/forge-brand.md](plugins/forge-brand.md) |
@@ -89,6 +90,7 @@ Delegra 侧的专家执行面横跨运行时镜像与 Kubernetes 沙箱，同属
 | `forge-brand` | [品牌与外观实现与验证记录](plugins/forge-brand.md#实现与验证记录) |
 | `forge-engineering` | [研发工具组合](plugins/forge-engineering.md#实现与验证记录) |
 | `forge-xiaoyuan` | [小原AI助手通道](plugins/forge-xiaoyuan.md#实现与验证记录) |
+| `heluo-plugin-wps` | [云文档接入实现与验证记录](plugins/forge-docs.md#实现与验证记录) |
 | `forge-devops` | [DevOps 接入](plugins/forge-devops.md#实现与验证记录) |
 | `forge-devops-workbench` | [DOP 工作台实现与验证记录](plugins/forge-devops-workbench.md#实现与验证记录) |
 | `forge-gitee` | [Gitee 接入](plugins/forge-gitee.md#实现与验证记录) |
