@@ -116,14 +116,6 @@
   }
   /* A download whose length is not known yet: the bar moves, and says nothing of how far it is. */
   #update-progress[indeterminate] #update-fill { width: 36%; animation: heluoShimmer 1.4s ease-in-out infinite; }
-  @media (prefers-reduced-motion: reduce) {
-    #update-fill { transition: none; }
-    #update-progress[indeterminate] #update-fill { animation: none; width: 100%; opacity: 0.45; }
-    .shimmer-bar { animation: none; }
-    .progress-step.is-active::before { animation: none; }
-    .game-toast.is-standby { animation: none; }
-    .progress-step, .more summary::before, .btn { transition: none; }
-  }
   /* One line whatever it says, so that a report never moves the page it arrives in. */
   #update-progress-detail {
     margin: 0; overflow: hidden; font-size: 13px; color: var(--muted);
@@ -301,6 +293,14 @@
     font: 12px/1.4 inherit; color: var(--muted); cursor: pointer; border-radius: 6px;
   }
   .link-btn:hover { color: var(--ink); text-decoration: underline; }
+  @media (prefers-reduced-motion: reduce) {
+    #update-fill { transition: none; }
+    #update-progress[indeterminate] #update-fill { animation: none; width: 100%; opacity: 0.45; }
+    .shimmer-bar { animation: none; }
+    .progress-step.is-active::before { animation: none; }
+    .game-toast.is-standby { animation: none; }
+    .game-toast, .progress-step, .more summary::before, .btn { transition: none; }
+  }
 </style>
 </head>
 <body>
@@ -509,10 +509,9 @@
     const gameToast = document.getElementById('game-toast');
     const closeGameBtn = document.getElementById('close-game-btn');
 
-    const reducedMotion = typeof window.matchMedia === 'function'
-      && Boolean(window.matchMedia('(prefers-reduced-motion: reduce)')?.matches);
     const pageSeq = query.get('seq');
-    const gameAllowed = query.get('game') !== '0' && !reducedMotion;
+    const gameAllowed = query.get('game') !== '0';
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null;
     const caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null;
     const unrefTimer = (id) => { id?.unref?.(); return id; };
@@ -634,6 +633,7 @@
     }
 
     function spawnParticles(x, y, color, count) {
+      if (reducedMotion?.matches) return;
       for (let i = 0; i < count; i += 1) {
         if (particles.length >= 24) particles.shift();
         const angle = (Math.PI * 2 * i) / count + Math.random() * 0.5;
@@ -741,7 +741,7 @@
       roundElapsed += dtSec;
       const gentle = roundElapsed < 8;
       speed = Math.min(275, gentle ? 148 + roundElapsed * 3.5 : speed + dtSec * 3.4);
-      gridOffset = (gridOffset + speed * dtSec * 0.5) % 32;
+      if (!reducedMotion?.matches) gridOffset = (gridOffset + speed * dtSec * 0.5) % 32;
       visualStagePct += (stagePct - visualStagePct) * Math.min(1, dtSec * 6);
       if (invulnTimer > 0) invulnTimer = Math.max(0, invulnTimer - dtSec);
       squashX += (1 - squashX) * Math.min(1, dtSec * 14);
@@ -921,7 +921,7 @@
       }
 
       // Player ("小原星跃" rounded sprite with visor + optional shield ring)
-      const blinkHide = invulnTimer > 0 && Math.floor(invulnTimer * 16) % 2 === 1;
+      const blinkHide = !reducedMotion?.matches && invulnTimer > 0 && Math.floor(invulnTimer * 16) % 2 === 1;
       if (!blinkHide) {
         const bw = 22 * squashX;
         const bh = 22 * squashY;
