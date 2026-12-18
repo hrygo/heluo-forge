@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { employeePackage } from './helpers/fake-electron.mjs';
-import { ORIGIN, tick, temp, world, toldOf } from './helpers/fake-electron.mjs';
+import { ORIGIN, tick, temp, world, toldOf, findTrayItem } from './helpers/fake-electron.mjs';
 
 function zoomEvent(key, { meta = false, control = false, code } = {}) {
   return {
@@ -31,7 +31,7 @@ function lastPopup(fx) {
 }
 
 function trayItem(fx, label) {
-  return fx.trays[0].menu.find((item) => item.label === label);
+  return findTrayItem(fx, label);
 }
 
 test('workspace context menu is localized, blocks unsafe links, and opens external links through the guarded path', async (t) => {
@@ -311,7 +311,7 @@ test('packaged controls are not shown in an unpackaged shell', async (t) => {
   assert.equal((await fx.shell.outcome).started, true);
   assert.equal(trayItem(fx, '开机自动启动'), undefined);
   assert.equal(trayItem(fx, '全局快捷键唤起'), undefined);
-  assert.deepEqual(fx.trays[0].menu.map((item) => item.label ?? item.type), ['小原 Work · 运行中', 'separator', '显示窗口', '设置…', 'separator', '关于 小原 Work', 'separator', '退出']);
+  assert.deepEqual(fx.trays[0].menu.map((item) => item.label ?? item.type), ['小原 Work · 运行中', 'separator', '设置…', 'separator', '退出']);
 });
 
 test('--hidden stays in the tray for a daily start, while first run and failures still show the window', async (t) => {
@@ -333,7 +333,7 @@ test('--hidden stays in the tray for a daily start, while first run and failures
   assert.equal((await hidden.shell.outcome).started, true);
   assert.equal(hidden.windows[0].visible, false, 'a normal hidden start stays in the tray');
   // The tray can reveal it, which ends the hidden start state.
-  trayItem(hidden, '显示窗口').click();
+  hidden.trays[0].own.click();
   assert.equal(hidden.windows[0].visible, true);
 
   // A desktop without a tray cannot stay hidden: there would be no way back.

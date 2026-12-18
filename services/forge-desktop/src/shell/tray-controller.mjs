@@ -231,26 +231,43 @@ export function createTrayController({ electron, options, context, log, bridge }
 
   function buildTrayTemplate(resolved) {
     const trayCommands = resolved.surfaces.tray;
-    const windowCmd = trayCommands.find((cmd) => cmd.id === COMMAND_IDS.WINDOW_REVEAL);
     const settingsCmd = trayCommands.find((cmd) => cmd.id === COMMAND_IDS.APP_SETTINGS);
-    const actionCommands = trayCommands.filter((cmd) => cmd.group === 'recovery' || cmd.group === 'update');
-    const aboutCmd = trayCommands.find((cmd) => cmd.id === COMMAND_IDS.APP_ABOUT);
-    const logsCmd = trayCommands.find((cmd) => cmd.id === COMMAND_IDS.LOGS_OPEN);
-    const nativeCommands = trayCommands.filter((cmd) => cmd.group === 'native');
     const quitCmd = trayCommands.find((cmd) => cmd.id === COMMAND_IDS.APP_QUIT);
+
+    const promotedUpdate = trayCommands.filter(
+      (cmd) => cmd.id === COMMAND_IDS.UPDATE_REVEAL_NOTICE || cmd.id === COMMAND_IDS.UPDATE_ACTION,
+    );
+    const promotedRecovery = trayCommands.filter(
+      (cmd) => cmd.group === 'recovery' && (cmd.id !== COMMAND_IDS.CLI_REPAIR || cmd.meta?.urgent === true),
+    );
+    const promotedCommands = [...promotedUpdate, ...promotedRecovery];
+
+    const nativeCommands = trayCommands.filter((cmd) => cmd.group === 'native');
+    const routineUpdate = trayCommands.filter((cmd) => cmd.id === COMMAND_IDS.UPDATE_CHECK);
+    const routineCliRepair = trayCommands.filter(
+      (cmd) => cmd.id === COMMAND_IDS.CLI_REPAIR && cmd.meta?.urgent !== true,
+    );
+    const logsCmd = trayCommands.find((cmd) => cmd.id === COMMAND_IDS.LOGS_OPEN);
+    const maintenanceCommands = [
+      ...routineUpdate,
+      ...routineCliRepair,
+      ...(logsCmd ? [logsCmd] : []),
+    ];
+
     const divider = { type: 'separator' };
+    const moreSubmenu = [
+      ...nativeCommands.map(toTrayItem),
+      ...(nativeCommands.length > 0 && maintenanceCommands.length > 0 ? [divider] : []),
+      ...maintenanceCommands.map(toTrayItem),
+    ];
 
     return [
       { label: resolved.statusSummary, enabled: false },
+      ...promotedCommands.map(toTrayItem),
       divider,
-      ...(windowCmd ? [toTrayItem(windowCmd)] : []),
       ...(settingsCmd ? [toTrayItem(settingsCmd)] : []),
-      ...(actionCommands.length > 0 ? [divider, ...actionCommands.map(toTrayItem)] : []),
+      ...(moreSubmenu.length > 0 ? [{ label: '更多', submenu: moreSubmenu }] : []),
       divider,
-      ...(aboutCmd ? [toTrayItem(aboutCmd)] : []),
-      divider,
-      ...(logsCmd ? [toTrayItem(logsCmd), divider] : []),
-      ...(nativeCommands.length > 0 ? [...nativeCommands.map(toTrayItem), divider] : []),
       ...(quitCmd ? [toTrayItem(quitCmd)] : []),
     ];
   }

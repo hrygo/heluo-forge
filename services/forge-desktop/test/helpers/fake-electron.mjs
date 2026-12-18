@@ -780,6 +780,17 @@ export const told = (fx) => fx.entries.map(([level, event, fields]) => `${level}
 
 export const toldOf = (fx, event) => told(fx).filter((line) => line.endsWith(` ${event}`) || line.includes(` ${event} `));
 
+/** Flatten a tray menu template (top-level items and any submenu entries) for test lookups. */
+export function trayItems(menuOrFx) {
+  const menu = Array.isArray(menuOrFx) ? menuOrFx : (menuOrFx?.trays?.[0]?.menu ?? []);
+  return menu.flatMap((item) => (Array.isArray(item.submenu) ? [item, ...item.submenu] : [item]));
+}
+
+export function findTrayItem(menuOrFx, match) {
+  const predicate = typeof match === 'function' ? match : ((item) => item.label === match);
+  return trayItems(menuOrFx).find(predicate);
+}
+
 export const desktopLogin = `${ORIGIN}/__heluo_desktop_iam__/sign-in`;
 
 export const iamCallback = 'http://127.0.0.1:43211/iam/callback';

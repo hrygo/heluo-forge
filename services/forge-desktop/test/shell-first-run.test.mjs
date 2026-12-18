@@ -20,7 +20,7 @@ import { identifyEmployeePackage, locateEnterpriseAssetsAsync, readFirstRunMarke
 import { probeIam } from '../src/iam-probe.mjs';
 import { embeddedExec, embeddedToolchainExec } from '../src/process.mjs';
 import { guidanceFor } from '../src/shell.mjs';
-import { LAUNCH, TARBALL, SECRET, sha256Of, tick, until, temp, employeePackage, webProfile, asInstallerModule, world, assertPermission, toldOf } from './helpers/fake-electron.mjs';
+import { LAUNCH, TARBALL, SECRET, sha256Of, tick, until, temp, employeePackage, webProfile, asInstallerModule, world, assertPermission, toldOf, findTrayItem } from './helpers/fake-electron.mjs';
 
 function workspaceVerifierFixture(t, contract = 'legacy') {
   const home = temp(t);
@@ -575,7 +575,7 @@ test('desktop CLI failures stay quiet during startup and manual repair still rep
   assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair', 'repair', 'repair']);
   assert.equal(second.messages[1].message, '命令行工具可以用了');
   assert.match(second.messages[1].detail, /heluo-forge --version/);
-  assert.ok(second.trays[0].menu.some(({ label }) => label === '修复命令行工具'));
+  assert.ok(findTrayItem(second, '修复命令行工具'));
   assert.equal(second.processes.length, 1);
 
   writeFileSync(join(pkg.directory, 'installer', 'cli-registration.mjs'), 'tampered helper');
@@ -610,7 +610,7 @@ test('a manual command-line repair verifies the package again', async (t) => {
   });
   assert.equal((await fx.shell.outcome).started, true);
   assert.equal(verifications, 1, 'the first run verifies the package once');
-  const action = fx.trays[0].menu.find(({ label }) => label?.startsWith('修复命令行工具'));
+  const action = findTrayItem(fx, ({ label }) => label?.startsWith('修复命令行工具'));
   action.click();
   await until(() => verifications === 2, 'the manual repair to verify the package again');
   assert.equal(verifications, 2);
