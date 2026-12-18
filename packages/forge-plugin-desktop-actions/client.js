@@ -15,6 +15,7 @@ window.__ModuleLoader__.load({
       'dialog.description': '所选目录位于一个已注册工作区内部，请选择处理方式。',
       'dialog.workspaceLabel': '所在工作区',
       'dialog.folderLabel': '所选文件夹',
+      'dialog.labelSeparator': '：',
       'dialog.reuse': '复用现有工作区',
       'dialog.independent': '添加为独立工作区',
       'dialog.cancel': '取消',
@@ -29,6 +30,7 @@ window.__ModuleLoader__.load({
       'dialog.description': 'The selected folder is inside a registered workspace. Choose how to continue.',
       'dialog.workspaceLabel': 'Workspace',
       'dialog.folderLabel': 'Selected folder',
+      'dialog.labelSeparator': ': ',
       'dialog.reuse': 'Reuse existing workspace',
       'dialog.independent': 'Add as separate workspace',
       'dialog.cancel': 'Cancel',
@@ -350,11 +352,19 @@ window.__ModuleLoader__.load({
         const canWriteDraft = typeof input?.requestDraftInitialization === 'function'
           || typeof input?.setDraft === 'function'
           || typeof input?.for === 'function';
+        const workspaceList = services.workspaces?.list?.getSnapshot?.();
+        // On a cold start the host hydrates the workspace list after the page
+        // mounts; waiting for its ready phase avoids a false "no workspace" toast.
+        const workspacesReady = workspaceList !== null
+          && workspaceList !== undefined
+          && (workspaceList.phase === undefined || workspaceList.phase === 'ready')
+          && Array.isArray(workspaceList.items);
         return typeof services.uiWorkspace?.openWorkspace === 'function'
           && typeof services.sessions?.binding === 'function'
           && canWriteDraft
           && typeof services.workspaces?.create === 'function'
-          && typeof services.workspaces?.list?.getSnapshot === 'function';
+          && typeof services.workspaces?.list?.getSnapshot === 'function'
+          && workspacesReady;
       }
 
       /** The page dispatcher: answers true only after taking the action into its queue. */
@@ -442,9 +452,9 @@ window.__ModuleLoader__.load({
             h('div', { style: { fontSize: '16px', fontWeight: 600, marginBottom: '8px' } }, t('dialog.title')),
             h('div', { style: { fontSize: '13px', lineHeight: 1.6, marginBottom: '12px' } }, t('dialog.description')),
             h('div', { style: { fontSize: '12px', lineHeight: 1.6, marginBottom: '4px', opacity: 0.85 } },
-              `${t('dialog.folderLabel')}：${dialog.folder}`),
+              `${t('dialog.folderLabel')}${t('dialog.labelSeparator')}${dialog.folder}`),
             h('div', { style: { fontSize: '12px', lineHeight: 1.6, marginBottom: '16px', opacity: 0.85 } },
-              `${t('dialog.workspaceLabel')}：${dialog.workspacePath}`),
+              `${t('dialog.workspaceLabel')}${t('dialog.labelSeparator')}${dialog.workspacePath}`),
             h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'flex-end' } },
               h('button', { type: 'button', style: secondaryButtonStyle, 'data-action': 'cancel', onClick: () => dialog.choose('cancel') }, t('dialog.cancel')),
               h('button', { type: 'button', style: secondaryButtonStyle, 'data-action': 'independent', onClick: () => dialog.choose('independent') }, t('dialog.independent')),

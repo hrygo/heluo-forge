@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-037 |
 | 文档名称 | 小原 Work 系统文件管理器右键菜单详细设计 |
-| 版本 | V0.1 |
+| 版本 | V0.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-16 |
+| 最后更新 | 2026-12-18 |
 | 门禁 | 逐模块设计索引登记；本地离线单测；四端实机安装与菜单联调待验收 |
 | 模块状态 | 可用（本地离线单测与桌面壳用例通过；四端目标机实机待验） |
 
@@ -35,7 +35,7 @@
 - 右键文件夹：未注册目录自动创建工作区并新开对话；目录属于已注册工作区（等于工作区根或位于其子目录）时弹窗三选一：复用现有工作区、添加为独立工作区、取消。
 - 小原 Work 未运行时自动启动，待工作区页面就绪后执行动作；已运行时经单实例通道转发到现有窗口并置前。
 - 只写草稿并聚焦输入框，绝不自动发送。
-- 系统菜单为当前用户级登记，无需管理员权限；重复启动幂等，更新可重写，卸载清理。
+- 系统菜单为当前用户级登记，无需管理员权限；重复启动幂等，更新可重写，卸载清理；Windows 提供文件夹空白处右键入口并支持多选文件合并到同一新会话。
 
 **非目标**
 
@@ -56,7 +56,7 @@
 |---|---|---|---|
 | `@heluo/forge-enterprise-bundle` | 包（必选 peer） | `workspace:*`，随 profile 精确底座版本 | 底座门控不成立时不加载插件；调度器不接受动作 |
 | `react` | 客户端运行时（可选 peer） | `>=18` | 不加载浮层组件与控制器 |
-| DSH 客户端服务 | 宿主接口 | `>=0.3.0-rc.2` | 所需服务不可用时 `ready()` 为假，动作返回 `false` 等待投递重试；超时记 `context-action.undelivered` |
+| DSH 客户端服务 | 宿主接口 | `>=0.3.0-rc.2` | 所需服务不可用、或工作区列表 `phase` 尚未到 `ready` 时 `ready()` 为假，动作返回 `false` 等待投递重试；超时记 `context-action.undelivered` |
 | 系统文件管理器 | 终端环境 | Windows x64、macOS arm64、Linux ARM64（UOS / 麒麟）、Linux x86_64 | 菜单不出现；未知桌面不写登记文件 |
 
 ## 4. 扩展形态与边界
@@ -71,16 +71,17 @@
 
 ### 4.1 系统菜单与启动参数
 
-- 统一动作参数：`<小原 Work 可执行文件> --heluo-action file|folder <绝对路径...>`；`folder` 只接受 1 个路径，`file` 最多 16 个。解析为纯函数 `services/forge-desktop/src/context-action.mjs`，拒绝相对路径、含控制字符的路径与超长参数；非法参数整体拒绝并记 `context-action.rejected`（不记路径）。
-- Windows：用户级注册表 `HKCU\Software\Classes\*\shell\HeluoWorkContextAction` 与 `Directory\shell\HeluoWorkContextAction`，`command` 为 `"<exec>" --heluo-action file|folder "%1"`；卸载由 NSIS `customUnInstall` 删除这两个键。
-- macOS：免签名 Quick Action `.workflow` 写入 `~/Library/Services/`（文件与文件夹各一个），由 `pbs -update` 刷新；经 `/usr/bin/open -n "<app>" --args --heluo-action ...` 调起应用。
-- Linux：麒麟（UKUI/Peony）写 `~/.local/share/file-manager/actions/*.desktop`（`Type=Action`、`Exec=... --heluo-action <kind> %F`）；UOS（dde-file-manager）写 `~/.local/share/deepin/dde-file-manager/oem-menuextensions/`（`X-DFM-MenuTypes=SingleFile;` / `SingleDir;`）。按 `XDG_CURRENT_DESKTOP` 等环境识别桌面类型，未知桌面不写。
-- 登记仅发生在打包模式（`electron.app.isPackaged`）；只通过注入的进程执行接口运行 `reg.exe` / `pbs`，失败记日志且不写标记文件。
+- 统一动作参数：`<小原 Work 可执行文件> --heluo-action file|folder <绝对路径...>`；`folder` 只接受 1 个路径，`file` 最多 16 个。解析为纯函数 `services/forge-desktop/src/context-action.mjs`，归一化并去掉单次参数内的重复路径，拒绝相对路径、含控制字符的路径与超长参数；非法参数整体拒绝并记 `context-action.rejected`（不记路径）。
+- Windows：用户级注册表 `HKCU\Software\Classes\*\shell\HeluoWorkContextAction`、`Directory\shell\HeluoWorkContextAction` 与 `Directory\Background\shell\HeluoWorkContextAction`；文件夹菜单与空白处菜单分别传 `"%1"` 和 `"%V"`，`command` 为 `"<exec>" --heluo-action file|folder "<token>"`，文件菜单文案「小原 Work 打开并对话」，文件夹与空白处菜单文案「小原 Work 作为工作区打开」；卸载由 NSIS `customUnInstall` 删除这三个键。标记命中时额外用 `reg.exe query` 核验三个键仍存在，被清理工具删除的键在下次启动自动重写。
+- macOS：免签名 Quick Action `.workflow` 写入 `~/Library/Services/`（文件与文件夹各一个，各自使用独立的 UUID），由 `pbs -update` 刷新；文件 Quick Action 的 `NSSendFileTypes` 用 `public.data`（`public.folder` 继承自 `public.item`，避免右键文件夹同时出现文件菜单），文件夹用 `public.folder`；经 `/usr/bin/open -n '<单引号安全转义的 app>' --args --heluo-action ...` 调起应用。
+- Linux：麒麟（UKUI/Peony）写 `~/.local/share/file-manager/actions/*.desktop`（`Type=Action`、`Exec=... --heluo-action <kind> %F`）；UOS（dde-file-manager）写 `~/.local/share/deepin/dde-file-manager/oem-menuextensions/`（`X-DFM-MenuTypes=SingleFile;` / `SingleDir;`）；文件与文件夹菜单文案与 macOS 一致。按 `XDG_CURRENT_DESKTOP` 等环境识别桌面类型，未知桌面不写。
+- 登记仅发生在打包模式（`electron.app.isPackaged`），在 `whenReady` 后通过异步 `execFile` 执行（`ensureAsync`），不阻塞首帧；只通过注入的进程执行接口运行 `reg.exe` / `pbs`，失败记日志且不写标记文件。
 
 ### 4.2 动作排队与投递
 
 - 冷启动：壳通过单实例锁后解析 `process.argv`，入队并继续正常开窗；工作区页面加载完成时（`workspacePageLoaded`）通知控制器立即投递。
 - 热启动：`second-instance` 事件解析参数，入队并置前现有窗口；不另开窗口。
+- 文件动作合并：Windows 资源管理器对多选文件按选中数量分别拉起进程（每次只带一个路径），控制器把短时间窗口内（`coalesceMs`，默认 300ms）连续到达的 `file` 动作合并为一次请求，按到达顺序去重并受 `MAX_CONTEXT_ACTION_PATHS = 16` 上限约束；`folder` 动作不与文件合并，并在入队前先提交已收集的文件批次以保持顺序。
 - 投递脚本调用页面 `window.__heluoDesktopAction({ id, action, paths })`，仅当插件接受进队列返回 `true`；插件就绪前返回 `false`，控制器按 `retryDelayMs`（默认 250ms）有界重试 `maxAttempts`（默认 40 次），超时移除并记 `context-action.undelivered`。日志只记动作类型、路径数量与排队/重复标记，不记路径。
 - 同一动作（类型与去重后路径列表相同）仍在队列时不重复入队。
 
@@ -153,6 +154,7 @@ flowchart TD
 |---|---|---|---|
 | 启动参数非法 | 整体拒绝并记 `context-action.rejected`，正常开窗/置前 | 无动作 | 重新点击菜单 |
 | 页面插件未就绪超过 40 次尝试 | 丢弃动作并记 `context-action.undelivered` | 无动作 | 重新点击菜单 |
+| 冷启动时工作区列表尚未水合（`phase` 非 `ready`） | `ready()` 返回 `false`，按投递重试等待就绪 | 不弹错误提示 | 列表就绪后自动接受，无需重试菜单 |
 | 无可用工作区且右键文件 | 提示 `error.noWorkspace` | 右上角提示 | 添加工作区后重试 |
 | 路径含控制字符/双引号或非绝对路径 | 提示 `error.invalidPath`，不打开会话 | 右上角提示 | 更换路径 |
 | 创建工作区失败 | 提示 `error.createWorkspace` | 右上角提示 | 检查目录权限后重试 |
@@ -173,8 +175,8 @@ flowchart TD
 
 | 层级 | 覆盖 | 命令 |
 |---|---|---|
-| 单元（插件） | 路径工具、文件/文件夹行为矩阵、弹窗三选一、去重与排队、非法载荷、草稿阻塞、浮层渲染、客户端注册与回收、包形态与显示信息守卫 | `node --test packages/forge-plugin-desktop-actions/test/*.test.mjs` |
-| 单元（桌面壳） | 参数解析与拒绝、冷/热启动入队、页面加载后投递、超时丢弃、Windows/macOS/麒麟/UOS 菜单文件生成、幂等与清理、未知桌面不写 | `node --test services/forge-desktop/test/context-action.test.mjs services/forge-desktop/test/desktop-integration.test.mjs` |
+| 单元（插件） | 路径工具、文件/文件夹行为矩阵、弹窗三选一、工作区列表未就绪拒绝、去重与排队、非法载荷、草稿阻塞、浮层渲染与语言分隔符、客户端注册与回收、包形态/显示信息守卫 | `node --test packages/forge-plugin-desktop-actions/test/*.test.mjs` |
+| 单元（桌面壳） | 参数解析、单次路径去重与拒绝、冷/热启动入队、多文件窗口合并与 16 路径上限、页面加载后投递、超时丢弃、Windows 文件/文件夹/空白处菜单及注册表存在性核验、异步登记、macOS 文件类型与转义/UUID 独立性、麒麟/UOS 菜单文件生成、幂等与清理、未知桌面不写 | `node --test services/forge-desktop/test/context-action.test.mjs services/forge-desktop/test/desktop-integration.test.mjs` |
 | 契约（出包与登记） | 扩展登记表、员工包构建夹具、品牌图标逐字节闭环、显示信息元数据、环境契约清单 | `node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs tests/brand-assets-closure.test.mjs tests/plugin-display-metadata.test.mjs` |
 | 端到端（实机） | 四端目标机右键菜单出现、冷/热启动、首次对话草稿、更新与卸载清理 | 待实机验收，见[验证记录](../verification/forge-plugin-desktop-actions.md) |
 
@@ -191,4 +193,4 @@ flowchart TD
 | macOS 免签名 Quick Action 在目标终端首次使用时是否需要用户确认 | 目标终端实机验证 | 菜单项可用性 |
 | UOS 与银河麒麟实际文件管理器的菜单文件目录与刷新行为 | 目标终端实机验证 | 菜单项出现与刷新时机 |
 | macOS/Linux 卸载时用户级菜单文件是否随安装包卸载器一并清理 | 平台组与打包负责人 | 卸载残留 |
-| 多文件右键（若目标平台菜单仅传单文件）的 `file` 多路径动作是否能触发 | 目标终端实机验证 | 动作输入范围 |
+| Windows 资源管理器多选文件时逐进程转发能否在目标机稳定合并、空白处右键 `%V` 传递路径与 macOS 文件夹菜单不再重复 | 目标终端实机验证 | 动作输入范围与菜单显示 |

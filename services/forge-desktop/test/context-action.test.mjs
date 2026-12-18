@@ -19,6 +19,9 @@ test('parseContextAction accepts the one menu form every platform launches with'
   assert.deepEqual(parseContextAction(['--other', `${CONTEXT_ACTION_FLAG}=folder`, '/tmp/dir', '--next']), {
     action: 'folder', paths: ['/tmp/dir'],
   });
+  assert.deepEqual(parseContextAction([CONTEXT_ACTION_FLAG, 'file', '/tmp/a', '/tmp/b/', '/tmp/a']), {
+    action: 'file', paths: ['/tmp/a', '/tmp/b'],
+  });
   assert.equal(stripTrailingSeparator('/'), '/');
   assert.equal(stripTrailingSeparator('/tmp/dir///'), '/tmp/dir');
 });
@@ -110,6 +113,34 @@ test('an invalid action is refused with a log entry and never reaches the page',
   assert.equal(fx.windows.length, 1);
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(pageCalls, 0);
+});
+
+test('rapid file actions from multiple launches merge into one deduplicated request capped at 16 paths', async (t) => {
+  const delivered = [];
+  const fx = world(t, {
+    contextActionRetryDelayMs: 1,
+    contextActionCoalesceMs: 25,
+    executeJavaScript: (expression) => {
+      if (!expression.includes('__heluoDesktopAction')) return undefined;
+      delivered.push(expression);
+      return true;
+    },
+  });
+  await fx.shell.outcome;
+  const paths = Array.from({ length: 19 }, (_, index) => `/tmp/work/file-${index}.md`);
+  const launch = (path) => fx.handlers['second-instance'][0]({}, ['/apps/electron', CONTEXT_ACTION_FLAG, 'file', path]);
+  for (const path of paths.slice(0, 17)) launch(path);
+  launch(paths[0]);
+  await until(() => toldOf(fx, 'context-action.delivered').length > 0, 'the merged file action');
+  const calls = delivered.filter((expression) => expression.includes('__heluoDesktopAction'));
+  assert.equal(calls.length, 1, 'one merged request reaches the page');
+  const line = calls[0].split('\n').find((entry) => entry.includes('dispatch('));
+  const payloadText = line.slice(line.indexOf('dispatch(') + 'dispatch('.length, line.lastIndexOf(') === true'));
+  const payload = JSON.parse(payloadText);
+  assert.equal(payload.action, 'file');
+  assert.deepEqual(payload.paths, paths.slice(0, 16));
+  assert.equal(new Set(payload.paths).size, 16);
+  assert.match(toldOf(fx, 'context-action.delivered').join('\n'), /"action":"file","count":16/u);
 });
 
 test('a page that never accepts the action is told as undelivered after the bounded retry', async (t) => {

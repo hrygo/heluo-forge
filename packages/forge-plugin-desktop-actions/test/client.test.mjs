@@ -54,7 +54,7 @@ async function waitFor(predicate, rounds = 50) {
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 function createHarness({ workspaces = [], sessionsById = {} } = {}) {
-  const list = { items: workspaces.map((workspace) => ({ ...workspace })) };
+  const list = { phase: 'ready', items: workspaces.map((workspace) => ({ ...workspace })) };
   const drafts = [];
   const openAttempts = [];
   const opened = [];
@@ -102,7 +102,7 @@ function createHarness({ workspaces = [], sessionsById = {} } = {}) {
         list.items.push(workspace);
         return workspace;
       },
-      list: { getSnapshot: () => ({ items: list.items }) },
+      list: { getSnapshot: () => ({ phase: list.phase, items: list.items }) },
     },
   };
 
@@ -130,6 +130,9 @@ function createHarness({ workspaces = [], sessionsById = {} } = {}) {
     notifications,
     setInitStatus(status) {
       initStatus = status;
+    },
+    setWorkspacePhase(phase) {
+      list.phase = phase;
     },
     addWorkspace(workspace) {
       list.items.push(workspace);
@@ -303,6 +306,21 @@ test('右键文件夹：等于现有工作区直接复用，位于工作区内�
   assert.deepEqual(cancelled.drafts, []);
 });
 
+test('工作区列表尚未就绪时拒绝动作，就绪后恢复接受', async () => {
+  const harness = createHarness({
+    workspaces: [{ workspaceId: 'w1', path: '/work/proj', sessionIds: [] }],
+  });
+  harness.setWorkspacePhase('pending');
+  assert.equal(harness.controller.handle({ action: 'file', paths: ['/work/proj/src/a.ts'] }), false);
+  assert.equal(harness.notifications.length, 0);
+  assert.equal(harness.openAttempts.length, 0);
+  harness.setWorkspacePhase('ready');
+  assert.equal(harness.controller.handle({ action: 'file', paths: ['/work/proj/src/a.ts'] }), true);
+  await waitFor(() => harness.drafts.length === 1);
+  assert.deepEqual(draftPrompts(harness), ['@src/a.ts']);
+  assert.deepEqual(harness.notifications, []);
+});
+
 test('同动作去重且并发动作排队执行', async () => {
   const harness = createHarness({
     workspaces: [{ workspaceId: 'w1', path: '/work/proj', sessionIds: [] }],
@@ -364,6 +382,7 @@ test('浮层渲染：冲突弹窗含三种选择，提示可关闭', () => {
     .filter((node) => node?.type === 'button' && node.props?.['data-action'])
     .map((node) => node.props['data-action']);
   assert.deepEqual(actions, ['cancel', 'independent', 'reuse']);
+  assert.ok(tree.some((node) => typeof node === 'string' && node.includes('dialog.labelSeparator')));
   const reuse = tree.find((node) => node?.props?.['data-action'] === 'reuse');
   reuse.props.onClick();
   assert.equal(store.getSnapshot().dialog, null);
@@ -448,6 +467,8 @@ test('客户端注册：注入宿主槽位、登记文案、安装并回收页�
   assert.equal(registeredLocales.length, 1);
   assert.equal(registeredLocales[0].ns, 'desktop-actions');
   assert.deepEqual(Object.keys(registeredLocales[0].dictionaries.zh).sort(), Object.keys(registeredLocales[0].dictionaries.en).sort());
+  assert.equal(registeredLocales[0].dictionaries.zh['dialog.labelSeparator'], '：');
+  assert.equal(registeredLocales[0].dictionaries.en['dialog.labelSeparator'], ': ');
   const slot = registeredSlots.find((entry) => entry.descriptor);
   assert.equal(slot.descriptor.name, 'shell.overlay');
   assert.equal(slot.descriptor.id, 'heluo-desktop-actions');

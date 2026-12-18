@@ -2,7 +2,7 @@
  * The operating system's file-manager context-menu entries that hand an action
  * to this shell:
  *
- *   Windows   HKCU\Software\Classes\*\shell\... and Directory\shell\...
+ *   Windows   HKCU\Software\Classes\*\shell\..., Directory\shell\... and Directory\Background\shell\...
  *   macOS     Quick Action workflows under ~/Library/Services (no signature)
  *   Kylin     Peony action .desktop files under ~/.local/share/file-manager/actions
  *   UOS       dde-file-manager extension menus under ~/.local/share/deepin/dde-file-manager/oem-menuextensions
@@ -18,7 +18,7 @@
  * can be tested offline.
  */
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -28,7 +28,9 @@ export const INTEGRATION_MARKER = 'desktop-integration.json';
 
 export const WINDOWS_FILE_KEY = 'HKCU\\Software\\Classes\\*\\shell\\HeluoWorkContextAction';
 export const WINDOWS_FOLDER_KEY = 'HKCU\\Software\\Classes\\Directory\\shell\\HeluoWorkContextAction';
+export const WINDOWS_FOLDER_BACKGROUND_KEY = 'HKCU\\Software\\Classes\\Directory\\Background\\shell\\HeluoWorkContextAction';
 export const CONTEXT_MENU_LABEL = '小原 Work 打开并对话';
+export const CONTEXT_MENU_FOLDER_LABEL = '小原 Work 作为工作区打开';
 export const MAC_FILE_WORKFLOW = 'XiaoYuanWorkOpenFile.workflow';
 export const MAC_FOLDER_WORKFLOW = 'XiaoYuanWorkOpenFolder.workflow';
 export const KYLIN_FILE_ACTION = 'heluo-work-file.desktop';
@@ -41,6 +43,17 @@ export const defaultExec = (command, args) => {
   const result = spawnSync(command, args, { encoding: 'utf8', windowsHide: true });
   return { status: typeof result.status === 'number' ? result.status : 1, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 };
+
+/** The asynchronous runner used on the app start path so registry commands do not block a frame. */
+export const defaultExecAsync = (command, args) => new Promise((resolve) => {
+  execFile(command, args, { encoding: 'utf8', windowsHide: true }, (error, stdout, stderr) => {
+    resolve({
+      status: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+      stdout: stdout ?? '',
+      stderr: stderr ?? '',
+    });
+  });
+});
 
 /** Which Linux file manager the session runs under, or null when unknown. */
 export function detectLinuxFlavor(env = process.env) {
@@ -75,10 +88,10 @@ function fingerprintOf({ platform, flavor, execPath, appBundlePath }) {
   return createHash('sha256').update(material).digest('hex');
 }
 
-function emitWindowsEntries({ action, key, execPath }) {
-  const command = `"${execPath}" --heluo-action ${action} "%1"`;
+function emitWindowsEntries({ action, key, execPath, label = CONTEXT_MENU_LABEL, placeholder = '%1' }) {
+  const command = `"${execPath}" --heluo-action ${action} "${placeholder}"`;
   return [
-    { command: 'reg.exe', args: ['add', key, '/ve', '/d', CONTEXT_MENU_LABEL, '/f'] },
+    { command: 'reg.exe', args: ['add', key, '/ve', '/d', label, '/f'] },
     { command: 'reg.exe', args: ['add', key, '/v', 'Icon', '/d', execPath, '/f'] },
     { command: 'reg.exe', args: ['add', `${key}\\command`, '/ve', '/d', command, '/f'] },
   ];
@@ -90,10 +103,29 @@ function emitWindowsRemoval(key) {
   ];
 }
 
+function shellSingleQuote(text) {
+  return `'${String(text).replaceAll("'", "'\\''")}'`;
+}
+
+const WORKFLOW_UUIDS = Object.freeze({
+  file: Object.freeze({
+    input: '6E2D0A1E-6C55-4E83-9A50-0D6FEE52B101',
+    output: '6E2D0A1E-6C55-4E83-9A50-0D6FEE52B102',
+    action: '6E2D0A1E-6C55-4E83-9A50-0D6FEE52B103',
+  }),
+  folder: Object.freeze({
+    input: '6E2D0A1E-6C55-4E83-9A50-0D6FEE52C101',
+    output: '6E2D0A1E-6C55-4E83-9A50-0D6FEE52C102',
+    action: '6E2D0A1E-6C55-4E83-9A50-0D6FEE52C103',
+  }),
+});
+
 function workflowInfoPlist({ identifier, label, kind }) {
+  // public.folder inherits from public.item, so public.item would also offer the
+  // file action on folders; public.data keeps the file action on files only.
   const fileTypes = kind === 'folder'
     ? '<string>public.folder</string>'
-    : '<string>public.item</string>';
+    : '<string>public.data</string>';
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -129,7 +161,8 @@ function workflowInfoPlist({ identifier, label, kind }) {
 }
 
 function workflowDocument({ kind, bundlePath }) {
-  const script = `/usr/bin/open -n ${JSON.stringify(bundlePath)} --args --heluo-action ${kind} "$@"`;
+  const uuids = WORKFLOW_UUIDS[kind] ?? WORKFLOW_UUIDS.file;
+  const script = `/usr/bin/open -n ${shellSingleQuote(bundlePath)} --args --heluo-action ${kind} "$@"`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -197,11 +230,11 @@ function workflowDocument({ kind, bundlePath }) {
         <key>Class Name</key>
         <string>RunShellScriptAction</string>
         <key>InputUUID</key>
-        <string>6E2D0A1E-6C55-4E83-9A50-0D6FEE52B101</string>
+        <string>${uuids.input}</string>
         <key>OutputUUID</key>
-        <string>6E2D0A1E-6C55-4E83-9A50-0D6FEE52B102</string>
+        <string>${uuids.output}</string>
         <key>UUID</key>
-        <string>6E2D0A1E-6C55-4E83-9A50-0D6FEE52B103</string>
+        <string>${uuids.action}</string>
         <key>UnlocalizedApplications</key>
         <array>
           <string>Automator</string>
@@ -292,17 +325,19 @@ X-DFM-MenuTypes=${isFolder ? 'SingleDir' : 'SingleFile'};
  */
 export function planIntegration({ platform, flavor, execPath, appBundlePath, homeDir = homedir(), env = process.env }) {
   if (platform === 'win32') {
+    const keys = [WINDOWS_FILE_KEY, WINDOWS_FOLDER_KEY, WINDOWS_FOLDER_BACKGROUND_KEY];
     return {
       files: [],
       commands: [
-        ...emitWindowsEntries({ action: 'file', key: WINDOWS_FILE_KEY, execPath }),
-        ...emitWindowsEntries({ action: 'folder', key: WINDOWS_FOLDER_KEY, execPath }),
+        ...emitWindowsEntries({ action: 'file', key: WINDOWS_FILE_KEY, execPath, label: CONTEXT_MENU_LABEL, placeholder: '%1' }),
+        ...emitWindowsEntries({ action: 'folder', key: WINDOWS_FOLDER_KEY, execPath, label: CONTEXT_MENU_FOLDER_LABEL, placeholder: '%1' }),
+        ...emitWindowsEntries({ action: 'folder', key: WINDOWS_FOLDER_BACKGROUND_KEY, execPath, label: CONTEXT_MENU_FOLDER_LABEL, placeholder: '%V' }),
       ],
+      // A marker alone cannot prove the user's registry still holds the keys; a
+      // lightweight query repairs keys removed by cleanup tools on the next start.
+      verifyCommands: keys.map((key) => ({ command: 'reg.exe', args: ['query', key] })),
       removePaths: [],
-      removalCommands: [
-        ...emitWindowsRemoval(WINDOWS_FILE_KEY),
-        ...emitWindowsRemoval(WINDOWS_FOLDER_KEY),
-      ],
+      removalCommands: keys.flatMap(emitWindowsRemoval),
     };
   }
   if (platform === 'darwin') {
@@ -397,8 +432,8 @@ function fileMatches(file) {
 
 /**
  * The install/remove runner used by the shell at start and by packaging hooks.
- * Every side effect outside this module goes through `exec`, and every file
- * root through the injected `homeDir`/`userDataDir`.
+ * Every side effect outside this module goes through `exec` (or `execAsync`),
+ * and every file root through the injected `homeDir`/`userDataDir`.
  */
 export function createDesktopIntegration({
   platform,
@@ -409,9 +444,14 @@ export function createDesktopIntegration({
   homeDir = homedir(),
   env = process.env,
   exec = defaultExec,
+  execAsync = defaultExecAsync,
 } = {}) {
   const markerPath = typeof userDataDir === 'string' && userDataDir !== '' ? join(userDataDir, INTEGRATION_MARKER) : null;
   const context = { platform, flavor, execPath, appBundlePath, homeDir, env };
+
+  function failureOf(command, error) {
+    return { command, status: typeof error?.status === 'number' ? error.status : null };
+  }
 
   function runCommands(commands) {
     const failures = [];
@@ -420,36 +460,100 @@ export function createDesktopIntegration({
         const result = exec(command, args);
         if (result?.status !== 0) failures.push({ command, status: result?.status ?? null });
       } catch (error) {
-        failures.push({ command, status: typeof error?.status === 'number' ? error.status : null });
+        failures.push(failureOf(command, error));
       }
     }
     return failures;
   }
 
-  /** Write entries when missing or changed; a current marker means nothing is touched. */
-  function ensure() {
-    const plan = planIntegration(context);
-    if (plan.files.length === 0 && plan.commands.length === 0) return { changed: false, status: 'unsupported' };
-    const fingerprint = fingerprintOf(context);
-    const marker = readMarker(markerPath);
-    if (marker?.fingerprint === fingerprint && plan.files.every(fileMatches)) {
-      return { changed: false, status: 'current' };
+  async function runCommandsAsync(commands) {
+    const failures = [];
+    for (const { command, args } of commands) {
+      try {
+        const result = await execAsync(command, args);
+        if (result?.status !== 0) failures.push({ command, status: result?.status ?? null });
+      } catch (error) {
+        failures.push(failureOf(command, error));
+      }
     }
+    return failures;
+  }
+
+  function markerMatches(plan, fingerprint) {
+    const marker = readMarker(markerPath);
+    return marker?.fingerprint === fingerprint && plan.files.every(fileMatches);
+  }
+
+  function verifyCommandsSync(plan) {
+    for (const { command, args } of plan.verifyCommands ?? []) {
+      try {
+        if (exec(command, args)?.status !== 0) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function verifyCommandsAsync(plan) {
+    for (const { command, args } of plan.verifyCommands ?? []) {
+      try {
+        if ((await execAsync(command, args))?.status !== 0) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function writeFiles(plan) {
     for (const file of plan.files) {
       if (fileMatches(file)) continue;
       mkdirSync(dirname(file.path), { recursive: true });
       writeFileSync(file.path, file.content, { mode: 0o644 });
     }
-    const failures = runCommands(plan.commands);
-    if (failures.length === 0 && markerPath !== null) {
-      mkdirSync(dirname(markerPath), { recursive: true });
-      writeFileSync(markerPath, `${JSON.stringify({
-        schema: INTEGRATION_SCHEMA,
-        fingerprint,
-        platform: platform ?? null,
-        flavor: flavor ?? (platform === 'linux' ? detectLinuxFlavor(env) : null),
-      }, null, 2)}\n`, { mode: 0o600 });
+  }
+
+  function writeMarker(fingerprint) {
+    if (markerPath === null) return;
+    mkdirSync(dirname(markerPath), { recursive: true });
+    writeFileSync(markerPath, `${JSON.stringify({
+      schema: INTEGRATION_SCHEMA,
+      fingerprint,
+      platform: platform ?? null,
+      flavor: flavor ?? (platform === 'linux' ? detectLinuxFlavor(env) : null),
+    }, null, 2)}\n`, { mode: 0o600 });
+  }
+
+  function unsupported(plan) {
+    return plan.files.length === 0 && plan.commands.length === 0;
+  }
+
+  /** Write entries when missing or changed; a current marker means nothing is touched. */
+  function ensure() {
+    const plan = planIntegration(context);
+    if (unsupported(plan)) return { changed: false, status: 'unsupported' };
+    const fingerprint = fingerprintOf(context);
+    if (markerMatches(plan, fingerprint) && verifyCommandsSync(plan)) {
+      return { changed: false, status: 'current' };
     }
+    writeFiles(plan);
+    const failures = runCommands(plan.commands);
+    if (failures.length === 0) writeMarker(fingerprint);
+    return { changed: true, status: failures.length === 0 ? 'installed' : 'partial', failures };
+  }
+
+  /** The same registration without blocking the caller's thread on external commands. */
+  async function ensureAsync() {
+    const plan = planIntegration(context);
+    if (unsupported(plan)) return { changed: false, status: 'unsupported' };
+    const fingerprint = fingerprintOf(context);
+    if (markerMatches(plan, fingerprint) && await verifyCommandsAsync(plan)) {
+      return { changed: false, status: 'current' };
+    }
+    writeFiles(plan);
+    const failures = await runCommandsAsync(plan.commands);
+    if (failures.length === 0) writeMarker(fingerprint);
     return { changed: true, status: failures.length === 0 ? 'installed' : 'partial', failures };
   }
 
@@ -462,7 +566,7 @@ export function createDesktopIntegration({
     return { changed: true, status: failures.length === 0 ? 'removed' : 'partial', failures };
   }
 
-  return { ensure, remove };
+  return { ensure, ensureAsync, remove };
 }
 
 /** The marker path under the shell's user data directory. */

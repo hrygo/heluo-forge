@@ -16,6 +16,7 @@
   ${IfNot} ${isUpdated}
     DeleteRegKey HKCU "Software\Classes\*\shell\HeluoWorkContextAction"
     DeleteRegKey HKCU "Software\Classes\Directory\shell\HeluoWorkContextAction"
+    DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\HeluoWorkContextAction"
   ${EndIf}
   ${IfNot} ${isUpdated}
     ${If} $installMode == "CurrentUser"

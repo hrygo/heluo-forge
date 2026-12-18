@@ -70,7 +70,8 @@ export function parseContextAction(argv) {
     if (token.length === 0 || token.length > MAX_CONTEXT_ACTION_PATH_LENGTH) return null;
     if (CONTROL_CHARACTERS.test(token)) return null;
     if (!isAbsolute(token)) return null;
-    paths.push(stripTrailingSeparator(normalize(token)));
+    const normalized = stripTrailingSeparator(normalize(token));
+    if (!paths.includes(normalized)) paths.push(normalized);
   }
   return { action, paths };
 }

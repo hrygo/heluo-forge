@@ -12,7 +12,7 @@
 - **工作区判定依赖页面宿主服务**：经 `conversation`、`sessions`、`workspaces`、`uiWorkspace` 四个宿主服务读取工作区列表、会话绑定与输入框，不维护另一份工作区表。
 - **路径安全**：只接受绝对路径且不含控制字符与双引号；写入草稿的引用统一由 `formatFileMention` 生成，含空白路径使用 `@"..."` 形式。
 - **草稿即止**：草稿经宿主 `requestDraftInitialization(binding, { prompt, whenDraftExists: 'replace' })` 写入新会话输入框并聚焦；代码中没有任何发送调用。
-- **桌面壳投递**：桌面壳在 `workspacePageLoaded` 后调用 `window.__heluoDesktopAction({ id, action, paths })`，仅当动作被本插件接受队列后返回 `true`；插件未就绪时返回 `false`，由壳按有界重试投递。
+- **桌面壳投递**：桌面壳在 `workspacePageLoaded` 后调用 `window.__heluoDesktopAction({ id, action, paths })`，仅当动作被本插件接受队列后返回 `true`；插件未就绪或工作区列表 `phase` 尚未到 `ready` 时返回 `false`，由壳按有界重试投递。
 
 ## 目录结构
 
