@@ -9,6 +9,7 @@ description: 在发版切 tag 前聚合 changelog.d/ 全部碎片到 CHANGELOG.m
 
 - 仅在发版专用分支（`release/<版本号>` 或 `chore/release-*`）或带有 `release` 标签的发版 PR 中修改 [CHANGELOG.md](../../../CHANGELOG.md)。
 - 确认当前分支已同步目标基线，且无未决的发版前合并项。
+- **正式标签默认启用红线**：拟切正式 `vX.Y.Z` 标签时，须先核对随包内置默认启用功能满足[平台化拓展指导纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)的**开箱即用与 UI 零困扰**红线；不达标者严禁默认启用或写入正式版可用宣称。
 
 ## 1. 盘点待发版碎片
 
@@ -36,4 +37,4 @@ node scripts/changelog.mjs extract --tag vX.Y.Z --strict --json
 ```
 
 3. 核对 `git status --short`：已消费的 `changelog.d/*.md` 碎片已删除，`changelog.d/README.md` 保留且未修改，`## [Unreleased]` 已清空。
-4. 按 [CHANGELOG 与 Release Notes 联动](../../../CONTRIBUTING.md#41-changelog-与-release-notes-联动) 与 [统一构建技能](../heluo-forge-release-bundle/SKILL.md) 完成后续提交、打 tag 与发版流程；最终在 GitHub Releases 页面点击 Publish 时，**禁止点击 “Generate release notes” 覆盖已绑定的 Draft 正文**。
+4. 按 [CHANGELOG 与 Release Notes 联动](../../../CONTRIBUTING.md#41-changelog-与-release-notes-联动) 与 [统一构建技能](../heluo-forge-release-bundle/SKILL.md) 完成后续提交、正式标签开箱即用与 UI 零困扰核验、打 tag 与发版流程；最终在 GitHub Releases 页面点击 Publish 时，**禁止点击 “Generate release notes” 覆盖已绑定的 Draft 正文**。

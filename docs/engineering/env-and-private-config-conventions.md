@@ -6,15 +6,19 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V0.26 |
-| 文档状态 | 草案 |
+| 版本 | V1.0.0 |
+| 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-18 |
+| 最后更新 | 2026-12-19 |
 | 门禁 | 新增、改名或退役发布配置键，登记可随员工包交付的桌面扩展，改动仓库构建配置文件 `deploy/build.json` 的形状或读取方式，或修改制包脚本的配置入口时对照复核；改声明后运行 `node scripts/env-contract.mjs report` 核对清单，并运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json` 重新生成 JSON Schema。各条款的实现状态见 §1.3 |
+| 确认人 | 项目负责人（当前用户） |
+| 确认日期 | 2026-12-19 |
+| 确认事项 | 将 CI 环境变量与私有配置规范转为正式生效基线；真实环境 Secret 与发布工作流实跑仍按正文边界取证 |
+| 适用范围 | `release-bundle` 工作流、制包脚本及接收私有输入或交付密钥的扩展包 |
 
 > 编制依据：2026-12-09 至 2026-12-11 对 `.github/workflows/release-bundle.yml`、统一声明 `services/forge-desktop/enterprise-config.mjs`、`scripts/lib/release-config.mjs`、`scripts/lib/private-bundle.mjs`、`scripts/lib/nacos-release.mjs`、`scripts/lib/repo-rules.mjs`、`scripts/build-employee-package.mjs`、`scripts/stage-desktop-payload.mjs` 与相关用例的核验，以及随本规范落地的离线用例和对真实文件的变异记录。2026-12-10 项目负责人确认取值入口只有 GitHub CI，没有发布机。2026-12-11 在锁定的 DSH `0.2.2-rc.5` 的隔离 Host 上核对了宿主对行配置的处理（§6.1），并对照 cordis `4.1.0` 与 `dsh-app-boot` 的源码。2026-12-13 项目负责人确认取值入口是环境里的一个 Secret、一份 JSON 文档，并把桌面扩展开关并入（[#783](https://github.com/hrygo/heluo-forge/issues/783)）；同日裁定除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座，并收掉密钥的管理员手工预置入口（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)）。2026-12-14 项目负责人确认发布配置文档按插件分组、保留显式的扩展列表、文档来源的报错用文档里的路径；同日进一步确认文档提升一级，分 `common` 与 `plugin` 两部分；同日就插件的取值如何交给插件裁定直接用这份 JSON 传递，文档不拆分：插件的段去掉密钥后原样进员工包的统一配置文件，两个网络的取值都随包交付，由插件按安装器判定的网络选用，小原的办公网在配置里改叫 `office`；同日裁定密钥只写在所属分组的 `secrets` 里，引用名由路径推出。2026-12-15 项目负责人裁定：保持单一 Secret，`credential set` 保持删除，暂存文件构建读完即删、作业末尾无论成败清理；发布配置键只以它在文档里的路径为名，去掉 `HELUO_` 键名；文档的形状由入库的 JSON Schema 给出，取代类型声明；实跑在合入之后（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。2026-12-16 项目负责人裁定哪些包进最终员工包不再由 CI 的文档决定，改由仓库的配置文件给出，改动随包范围时不动 CI 变量（[#1042](https://github.com/hrygo/heluo-forge/issues/1042)）；文件是 `deploy/build.json`、各扩展适用的网络一并移入，是随 [ADR-41](../architecture/platform-architecture.md#14-架构决策记录) 落地的解读；列表没列的扩展，它在文档里的键不交付也不报错，是项目负责人 2026-12-16 确认的；角色只留在员工包内部、不另行去掉，也是项目负责人同日的裁定。决策见 [ADR-39、ADR-40、ADR-41](../architecture/platform-architecture.md#14-架构决策记录)。发布工作流没有带暂存步骤与真实的 Secret 实跑；GitHub 的 Secret 只按名称核对，取值不可读。未核验项：已投放终端的现状。
 >
