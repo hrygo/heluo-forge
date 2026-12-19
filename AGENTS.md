@@ -67,6 +67,7 @@
 | 修改现有插件或桌面宿主集成 | [implement-forge-integration](.agents/skills/implement-forge-integration/SKILL.md) |
 | 复测缺陷、员工包首启或交付场景 | [verify-app-regressions](.agents/skills/verify-app-regressions/SKILL.md) |
 | 日常 PR 记录用户可见变更碎片（`changelog.d/`） | [changelog-entry](.agents/skills/changelog-entry/SKILL.md) |
+| macOS 本地模拟 IAM 登录、续期与模型验收 | [mock-iam-testing](.agents/skills/mock-iam-testing/SKILL.md) |
 | 提交、验签、PR 与必需检查 | [prepare-forge-pr](.agents/skills/prepare-forge-pr/SKILL.md) |
 | PR 代码与文档审查、P0–P3 判定与发 RC | [review-forge-pr](.agents/skills/review-forge-pr/SKILL.md) |
 | 发版聚合变更碎片、撰写版本摘要与校验 tag 日志 | [changelog-release](.agents/skills/changelog-release/SKILL.md) |
@@ -78,7 +79,7 @@
 - **市场与索引**。按[市场设计](docs/design/plugins/forge-market.md)与[索引契约](docs/design/services/market-index.md)核对 AIHUB、市场面板和私有制品源职责。索引校验走 `services/market-index` 测试，新增服务或写入口按需求基线核对范围。 [issue #12](https://github.com/hrygo/heluo-forge/issues/12)
 - **SQLite 存储**。变更凭据或业务存储时，核对存储所有权、敏感数据边界及适用的验证要求。 [SQLite 存储扩展与使用规范](docs/engineering/sqlite-storage-conventions.md)
 - **检查器与 CI**。规则变更配正反向用例，遵循离线闭环、最小权限和固定 Action SHA。 [工程检查约定](docs/engineering/development-conventions.md#6-检查与-ci)
-- **发布配置**。改配置键、登记桌面扩展或改制包配置入口前，先读[私有配置规范](docs/engineering/env-and-private-config-conventions.md)与[企业配置机制](docs/architecture/enterprise-config.md)。唯一载体为 `release-bundle` 环境 Secret `HELUO_RELEASE_CONFIG`（分 `common`/`plugin` JSON）；唯一声明为 `services/forge-desktop/enterprise-config.mjs`（键名即路径，无 `HELUO_` 前缀，密钥归分组 `secrets`）。改声明后运行 `node scripts/env-contract.mjs report` 与 `schema` 更新 `docs/contracts/release-config.schema.json`，`check:repo` 校验单入口与运行时隔离。
+- **发布配置**。新增或修改发布配置键、登记可交付的桌面扩展、改动仓库构建配置文件 `deploy/build.json`，或改制包脚本的配置入口前，先读[CI 环境变量与私有配置规范](docs/engineering/env-and-private-config-conventions.md)，载体与读取方式见[企业配置声明与读取机制](docs/architecture/enterprise-config.md)。取值只在 GitHub `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG` 里，它是一份分 `common` 与 `plugin` 两部分的 JSON 文档，没有发布机；工作流只映射这一个 Secret，不逐键映射，也不读 Variable。唯一的例外是哪些桌面扩展随包、各自适用哪个网络：它们不是取值，写在仓库的构建配置文件 `deploy/build.json` 的 `build` 段（列表按插件在 `packages/` 下的目录名写，完整包名也认），随代码评审，改它不动 Secret；文档与本机文件里写这两个键会被拒绝并指向该文件。发布配置键只在 `services/forge-desktop/enterprise-config.mjs` 声明，一个键只有一个名字，就是它在文档里的路径（如 `plugin.iam.clientId`），没有 `HELUO_` 键名；每个键写明 `description`；密钥只写在所属分组的 `secrets` 里，引用名由路径推出，不另行声明。改声明后运行 `node scripts/env-contract.mjs report` 核对清单，并用 `schema` 重新生成入库的 JSON Schema `docs/contracts/release-config.schema.json`，工作流不用改。`report` 是管理员录入时对照的清单，`template` 给出文档骨架，`schema` 给出带说明的 JSON Schema（管理员在文档里写 `$schema` 指向它，编辑器即补全键名并标出不合形状的写法），`check:repo` 校验工作流只经这一个入口与运行时不读取这份文档。
 - **文档与部署**。按[文档编写约定](docs/README.md#6-编写约定)和[文档清单](docs/DOCUMENT-REGISTER.md)归档，移动用 `git mv` 并更新引用。部署、试点与外部依赖查[部署说明](deploy/README.md)、[运维索引](docs/operations/README.md)、[推广方案](docs/plans/rollout-plan.md)及[问询函](docs/collaboration/team-confirmation-letters.md)。运行手册记录已实测的步骤，外部回函作为依赖证据，批准按实际授权记录。
 
 ---
@@ -86,6 +87,10 @@
 ## 4. 工程实现与代码修改约定
 
 - **产品定位与设计尺度**：应用是面向个人使用的助手，按实际使用场景和负载设计，不以高并发服务为默认目标；优先解决真实、常见的问题，不为极低概率事件引入复杂架构、额外依赖或保护机制。缺乏发生概率的证据时，应说明不确定性，不凭猜测扩大设计。
+- **安装与启动主路径零额外阻塞**。安装器（如 `scripts/init-enterprise-plugin.mjs`）、桌面壳首启与启动链路（`services/forge-desktop`）及宿主插件装配入口（`apply`）只执行核心运行所需的离线最小动作；**严禁**在安装或启动主路径中同步执行联网下载、外部 CLI 安装或探测、伴随包安装（如 Teamflow）或其他非核心依赖准备。此类可选或外部依赖一律采用以下三种方式之一，并保留可观测状态与失败重试入口：
+  - **后台异步**：安装期仅离线写入轻量待处理状态，待宿主或工作台就绪后在后台单次异步执行，静默进行、失败时应用内轻提示并支持重试，不阻塞安装与启动；
+  - **用户主动唤起**：通过设置页或明确操作入口由用户按需触发安装、修复或重试；
+  - **使用时按需加载**：在能力实际被调用（如触发特定 Skill、命令或工具）时再执行前置检查与按需补齐。
 - **包目录与依赖引用**：
   - `packages/` 存放面向 DSH 宿主安装的产品扩展包（`@heluo/forge-*`）；
   - `services/` 存放独立服务与工具（`market-index` 仅保留只读校验器，不建服务或独立清单）；
@@ -147,7 +152,7 @@
 2. **提交前全量验收**。运行 `pnpm check`，它包含静态检查、`check:pr` 本地 changelog 预检与自动发现的单元测试；`check:pr` 按 `origin/main` 的 merge-base 到当前工作区（含未提交与未跟踪文件）判定碎片，无差异时跳过，`no-changelog` 用 `CHANGELOG_PR_LABELS=no-changelog pnpm check` 传入标签。已有同一变更的有效结果可复用。 [变更流程](CONTRIBUTING.md#3-变更流程)
 3. **推送前单独验签**。用 `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD` 校验待推送提交。
 4. **托管检查**。按当前保护规则核对确切 PR head、适用基线与 `gh pr checks <PR号> --required` 的结果。额外平台取证按需选用 `ci:macos` 或对应手动工作流。 `ocr:review` 及其他外部评审触发依 [§2.3](#23-决策授权与审批边界) 执行。 [GitHub Actions 入口](CONTRIBUTING.md#71-github-actions)
-5. **制品与实机**。打标签前须完成对应版本 CHANGELOG 摘要与分类条目并通过 `node scripts/changelog.mjs check --require-empty-fragments`。打正式 `vX.Y.Z` 标签前须核验内置默认启用功能全部满足[开箱即用与 UI 零困扰红线](docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)，未达标能力严禁默认启用或正式发布。统一构建只维护 Draft Release，正文逐字取自 tag 对应 CHANGELOG 章节，构建溯源写入独立清单资产；无正式发布步骤。用实际制品与普通用户入口验收。目标机模拟 IAM Discovery 按三端 SOP 使用静态 `hosts` 与合成身份并记录清理结果；真实企业 IAM 实测后更新状态。 [统一构建](.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复) · [目标机 IAM 模拟 SOP](packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)
+5. **制品与实机**。打版本标签前，按 [CHANGELOG 规范](CONTRIBUTING.md#41-changelog-与-release-notes-联动)完成该版本的用户价值摘要与详细分类条目，并通过 `node scripts/changelog.mjs check --require-empty-fragments`；缺少对应版本条目或残留未消费碎片时不得打标签。打正式 `vX.Y.Z` 标签前须核验内置默认启用功能全部满足[开箱即用与 UI 零困扰红线](docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)，未达标能力严禁默认启用或正式发布。统一构建只维护 Draft Release，正文必须逐字取自 tag 中对应 CHANGELOG 章节，构建溯源写入独立清单资产；不存在正式发布步骤。发版核对同一 tag 提交的全量检查和统一构建终检。用实际制品和普通用户入口验收。目标机模拟 IAM Discovery 时按三端 SOP 使用静态 `hosts` 和合成身份，记录 Discovery、JWKS 及清理结果。真实企业 IAM 在实际服务和网络完成验证后更新状态。 [统一构建](.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复) · [目标机 IAM 模拟 SOP](packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)
 
 ### 7.2 交付报告规范
 

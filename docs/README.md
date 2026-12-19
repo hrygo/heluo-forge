@@ -47,8 +47,8 @@
 | **L0 根入口与执行宪法** | [AGENTS.md](../AGENTS.md)、本总览、[CONTRIBUTING.md](../CONTRIBUTING.md)、[SECURITY.md](../SECURITY.md) | Agent 最高执行约束、文档治理与冲突裁决、人类协作门禁、安全底线 |
 | **L1 平台演进与总体架构** | [平台化拓展指导纲领](architecture/platform-extensibility-charter.md)（持续演进顶层宪法）、[总体架构设计](architecture/platform-architecture.md)（ADR 总账）、[品牌与体验规范](architecture/product-brand-and-employee-experience.md)及专项架构文档 | 平台边界与 R1–R12 铁律、开箱即用红线唯一权威定义、总体架构与信任边界 |
 | **L2 范围与需求真源** | [需求与场景基线](requirements/requirements-baseline.md) | 业务范围 S1–S10 / N1–N12、需求 REQ、指标 M1–M6 唯一真源 |
-| **L3 工程与插件专项规范** | `docs/engineering/`（仓库结构、开发发布约定、DSH 插件高阶规范 P1–P11、SQLite 存储、发布配置） | 包边界、装配、准入、存储、发版与静态守卫细则 |
-| **L4 可执行护栏与记忆** | `.agents/skills/`（10 个核心研发交付技能 + 1 个宣传视频技能）、`pnpm check`、敏感扫描验签、[`.pr_agent.toml`](../.pr_agent.toml)、[teamflow 记忆](teamflow/memory.md) | SOP 落地、Review 发 RC 拦截、机检闭环与长期工程备忘 |
+| **L3 工程与插件专项规范** | `docs/engineering/`（仓库结构、开发发布约定、DSH 插件高阶规范 P1–P12、SQLite 存储、发布配置） | 包边界、装配、准入、存储、发版与静态守卫细则 |
+| **L4 可执行护栏与记忆** | `.agents/skills/`（11 个核心研发交付技能 + 1 个宣传视频技能）、`pnpm check`、敏感扫描验签、[`.pr_agent.toml`](../.pr_agent.toml)、[teamflow 记忆](teamflow/memory.md) | SOP 落地、Review 发 RC 拦截、机检闭环与长期工程备忘 |
 
 ### 2.2 领域文档职责
 
