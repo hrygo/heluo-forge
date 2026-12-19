@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { ENTERPRISE_CONFIG, ENTERPRISE_CONFIG_SCHEMA, extensionDirectoryOf, extensionZonesPath } from '../services/forge-desktop/enterprise-config.mjs';
 import {
   BUILD_INPUT_PATHS,
+  BUILD_CONFIG_PATHS,
   DECLARED_RELEASE_KEYS,
   DELIVERED_SECRET_KEYS,
   DESKTOP_EXTENSION_CONFIG_PATHS,
@@ -496,11 +497,11 @@ test('the configuration file a local drill still uses accepts what the declarati
   for (const { path } of entries) {
     // Every key that configures a package is read from a file, the Xiaoyuan keys included; only the
     // license and the companion registry are not, and they are not paths of a file key either.
-    assert.equal(accepted(path), !Object.values(BUILD_INPUT_PATHS).includes(path) && !DESKTOP_EXTENSION_CONFIG_PATHS.includes(path), path);
+    assert.equal(accepted(path), !Object.values(BUILD_INPUT_PATHS).includes(path) && !BUILD_CONFIG_PATHS.includes(path), path);
   }
   // The extension list and its zone keys decide what the package carries, and come from the
   // repository's build configuration alone: a drill states them there, not in a file of keys.
-  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_PATHS.filter(accepted), []);
+  assert.deepEqual(BUILD_CONFIG_PATHS.filter(accepted), []);
   // A mistyped path is refused by name, and so is the spelling of an environment variable.
   assert.throws(() => parseEnvConfig('plugin.iam.issuerUrl=value'), { code: 'CONFIG_UNKNOWN_KEY', message: /unknown key "plugin\.iam\.issuerUrl"/u });
   assert.throws(() => parseEnvConfig('HELUO_IAM_ISSUER_URL=value'), { code: 'CONFIG_INVALID', message: /\.env line 1: a key is the path of its value in the release configuration, as plugin\.iam\.clientId/u });

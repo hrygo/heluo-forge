@@ -61,7 +61,7 @@
 | 密钥 | 凭据库。IAM 客户端密钥沿用带绑定的保留记录域，引用名取自 `clientSecretRef`；其余密钥的引用名为 `<命名空间>_<名字>`，名字是它在文档里的路径去掉 `secrets` | `iam-client-secret-source` 端口，或 `ctx.credentials.resolve(引用)` |
 | 有归属的非密钥 | 统一配置文件的 `config.<命名空间>` | `forgeEnterpriseBase.<命名空间>` |
 | 没有归属的非密钥 | 网络区域的两个入口只供安装器探测；底座公布的 `network` 取自探测记录 | `forgeEnterpriseBase.network` |
-| 仓库构建配置文件 `deploy/build.json` 的扩展列表、禁用列表与区域键 | 员工包清单 `employee-manifest.json` 的 `packages` 行，说出哪些扩展随包、各自适用的网络以及是否安装后不启用；不进任何配置文件。它们不是文档的键，见 §6.1 | 无 |
+| 仓库构建配置文件 `deploy/build.json` 的扩展列表、禁用列表、区域键与 Coremail 开关 | 员工包清单 `employee-manifest.json` 的 `packages` 行，说出哪些扩展随包、各自适用的网络以及是否安装后不启用；`coremail` 开关说出是否带 Coremail 完整套件（清单的 `coremail`）；不进任何配置文件。它们不是文档的键，见 §6.1 | 无 |
 | 只在出包时用的输入 | 文档的两个构建键，由构建读取，不进终端 | 无 |
 | 终端上用户可改的设置 | 插件的行配置 | `apply(ctx, config)` |
 
@@ -83,15 +83,15 @@
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 两个环境各 3 个连接键，加机器人名称；另有两个 Pulsar 令牌，经密钥清单交付 |
 | `pluginMarket` | `@heluo/forge-enterprise-bundle` | 2 | 通用配置：开发测试网与办公网各自的企业默认索引源，可选；已选原生市场、区域已判定且用户尚未设置自定义索引源时，由底座写入当前网络的一组 |
 | `skillsManager` | `@heluo/forge-plugin-skills-manager` | 8 | 可选（文档段 `plugin.skills-manager`）：两个环境各 2 个非密钥连接键进统一配置文件，各 2 个只读账号密码进密钥清单 |
-| `build` | 无 | 7 | 构建自身的两个输入由构建从发布配置文档读取；扩展列表、禁用列表与三个区域键从仓库的构建配置文件读取（`ci: false`），类别是普通配置；另有扩展登记表 |
+| `build` | 无 | 8 | 构建自身的两个输入由构建从发布配置文档读取；扩展列表、禁用列表、三个区域键与 Coremail 开关从仓库的构建配置文件读取（`ci: false`），类别是普通配置；另有扩展登记表 |
 
-声明里键的属性名是它在文档的段里的路径，前面加上部分与段名是它在文档里的完整路径，如 `authMode` 是 `plugin.iam.authMode`。这是键唯一的名字：读取方、报错与清单都认它，本地演练的 `路径=取值` 文件与键记录也用它。扩展列表、禁用列表与区域键沿用声明给它们的名字（如 `common.build.desktopExtensions`），只是写在仓库构建配置文件的 `build` 段下；区域键以插件目录名为名。拒绝点名文件与键在段里的位置，如 `deploy/build.json: build.desktopExtensions`。
+声明里键的属性名是它在文档的段里的路径，前面加上部分与段名是它在文档里的完整路径，如 `authMode` 是 `plugin.iam.authMode`。这是键唯一的名字：读取方、报错与清单都认它，本地演练的 `路径=取值` 文件与键记录也用它。扩展列表、禁用列表、区域键与 Coremail 开关沿用声明给它们的名字（如 `common.build.desktopExtensions`），只是写在仓库构建配置文件的 `build` 段下；区域键以插件目录名为名。拒绝点名文件与键在段里的位置，如 `deploy/build.json: build.desktopExtensions`。
 
 `pluginMarket` 是通用配置，不属于任何随包 Forge 插件的配置：它按网络分组（`dev`、`office`），每组有一个 `indexes`，值是 DSH 官方 `@deepseek-ai/dsh-plugin-market` 的企业默认索引源，不是原生市场的 `Config` 形状；企业底座按 `forgeEnterpriseBase.network.zone` 选当前网络那一组，在运行时经原生 `pluginMarket.setIndexes` 写入，不另建 Forge 市场插件。员工安装器在选有企业底座的 profile 中默认把官方 `@deepseek-ai/dsh-experimental-plugin-market-bundle` 选入 `dsh.profile.bundles`（不写 `dependencies`）。原生 `setIndexes` 写入 Settings 用户层，底座把最近一次企业预置的列表记在 profile 根目录的 `.heluo-plugin-market-defaults.json`（`0600`）：当前用户层仍等于该记录时，换网络会改用当前网络的默认值，当前网络没有默认值时写入空列表清除旧预置；用户保存或显式清空后，用户层与记录不同，视为用户选择并删除记录，之后不再覆盖。区域未判定时不预置也不改写；Settings 读不出时按 fail-closed 不写入。发布配置里的两组键需要 `common.networkZones` 的两个入口才能确定区域。
 
 登录页显示名由桌面壳读取，所以归 `desktop`：它写在统一配置文件的 `config.desktop.presentation` 里，IAM 插件看不到这个键。Gitee 的 5 个键只供含 Gitee 行的历史组合包经独立制包器出包时使用，员工包里的研发套件保持配置中性，所以不进发布配置文档。
 
-`build` 命名空间另有一张登记表 `extensions`：除企业底座外每个可随员工包交付的插件，即桌面扩展，每项写实现它的包、它在员工包里的短名（角色）与能否限定网络，现在是研发套件、小原、技能管理器、专家、DOP 工作台、EGM 与桌面右键菜单七项。哪些随包、哪些安装后不启用、各自适用哪个网络由仓库的构建配置文件 `deploy/build.json` 给出（`build.desktopExtensions`、`build.disabledExtensions`，以及可以限定网络的每个插件一个 `build.extensionZones.<插件目录名>`），不进 Secret 文档：它说明这个 tag 出什么包，随代码评审。构建配置文件按插件在 `packages/` 下的目录名称呼插件，目录名由包名去掉作用域得出；角色只是员工包清单的行与包内目录用的短名，写配置的人用不到它，包与角色的对应留在声明里。
+`build` 命名空间另有一张登记表 `extensions`：除企业底座外每个可随员工包交付的插件，即桌面扩展，每项写实现它的包、它在员工包里的短名（角色）与能否限定网络，现在是研发套件、小原、技能管理器、专家、DOP 工作台、EGM 与桌面右键菜单七项。哪些随包、哪些安装后不启用、各自适用哪个网络，以及是否随包交付 Coremail 完整套件，由仓库的构建配置文件 `deploy/build.json` 给出（`build.desktopExtensions`、`build.disabledExtensions`、`build.coremail`，以及可以限定网络的每个插件一个 `build.extensionZones.<插件目录名>`），不进 Secret 文档：它说明这个 tag 出什么包，随代码评审。构建配置文件按插件在 `packages/` 下的目录名称呼插件，目录名由包名去掉作用域得出；角色只是员工包清单的行与包内目录用的短名，写配置的人用不到它，包与角色的对应留在声明里。
 
 ### 5.2 属性
 
@@ -141,7 +141,7 @@
 | 文档可携带的键 | 声明里 `ci` 为真的键，共 64 个 | `scripts/lib/release-config.mjs` 派生；文档里出现别的部分、段或路径即拒绝 |
 | 文档骨架 | `node scripts/env-contract.mjs template` | 按部分与段分组，每个可携带的键在自己的路径上，必填的三个键标 `<required>`，其余留空；加 `--required` 只列必填的键 |
 | JSON Schema | `node scripts/env-contract.mjs schema` | 入库为 `docs/contracts/release-config.schema.json`：两部分、各段与各分组都是封闭的对象，每个可携带的键在自己的路径上并带它的说明，必填的三个键带非空约束（`minLength: 1`、`pattern: "\\S"`）并沿对象树向上汇总到各段所属部分与根对象的 `required`；用例核对它与命令的输出逐字一致，并核对骨架通过、误写与空文档/缺段/空白必填键被标出 |
-| 清单报告 | `node scripts/env-contract.mjs report` | 按部分与段分组，每个键的路径、类别、是否必填、文档是否携带与说明，末尾是扩展登记表；扩展列表、禁用列表与区域键标为不进文档并说明来自 `deploy/build.json`；不含取值 |
+| 清单报告 | `node scripts/env-contract.mjs report` | 按部分与段分组，每个键的路径、类别、是否必填、文档是否携带与说明，末尾是扩展登记表；扩展列表、禁用列表、区域键与 Coremail 开关标为不进文档并说明来自 `deploy/build.json`；不含取值 |
 | 暂存文件 | `node scripts/env-contract.mjs stage --output <file>` | 与文档同形的两部分 JSON，只含写了取值的键，权限 `0600`；构建以 `--config-json <file>` 读它，带 `--remove-config-json` 时读完即删。`validate` 与 `stage` 另接受 `--build-config <file>`，供本地演练指定另一份构建配置 |
 
 仓库里没有取值，也没有存好的文档：骨架只有部分、段与路径，JSON Schema 另带每个键的说明。管理员在文档顶层写 `$schema` 指向这份 schema 的一份副本，编辑器即补全键名并标出不合形状的写法；构建不读它，暂存文件不带它。schema 只写形状与说明，取值与取决于别的键的规则由暂存与构建判定。
@@ -165,7 +165,7 @@
 
 ### 6.1 仓库的构建配置文件
 
-哪些扩展随员工包交付、其中哪些安装后不启用、各自适用哪个网络，由 `deploy/build.json` 给出，不由 Secret 文档给出：
+哪些扩展随员工包交付、其中哪些安装后不启用、各自适用哪个网络，以及是否随包交付 Coremail 完整套件，由 `deploy/build.json` 给出，不由 Secret 文档给出：
 
 ```jsonc
 {
@@ -179,7 +179,8 @@
 
 | 项 | 规则 |
 |---|---|
-| 形状 | 一个 JSON 对象，只有 `build` 一段；段里是 `desktopExtensions`、可选的 `disabledExtensions`，与可以限定网络的每个插件一个 `extensionZones.<插件目录名>`，取值都是字符串。别的段、别的键与不是字符串的取值，按它在文件里的位置拒绝 |
+| 形状 | 一个 JSON 对象，只有 `build` 一段；段里是 `desktopExtensions`、可选的 `disabledExtensions`、可选的 `coremail`，与可以限定网络的每个插件一个 `extensionZones.<插件目录名>`，取值都是字符串。`coremail` 只认字符串 `true` 或 `false`，不写即 `false`。别的段、别的键与不是字符串的取值，按它在文件里的位置拒绝 |
+| Coremail 开关 | `build.coremail` 为 `true` 时员工包带 Coremail Host 插件与 `components/coremail` 运行时（员工包清单的 `coremail`），`false` 或不写时不带。它还需要提供锁、签名材料与 profile 的受控渠道：`HELUO_COREMAIL_BUILD_MODE` 为 `private` 或 `private-test`；公开 `release-bundle` 的 `rehearsal` 渠道列了 `true` 会以 `COREMAIL_BUILD_CONFIG` 停下。开关为 `false` 或不写时，受控渠道仍照常出不含 Coremail 的员工包，不报错 |
 | 怎么称呼插件 | 列表与区域键写插件在 `packages/` 下的目录名，如 `forge-plugin-xiaoyuan`，写完整包名 `@heluo/forge-plugin-xiaoyuan` 也认。登记表里的角色短名（如 `xiaoyuan`）不认：它只是员工包清单的行与包内目录用的名字，写了会被拒绝并列出可以写的目录名 |
 | 读取 | 统一构建从被构建的源码根目录读它，工作流检出的 tag 就是它自己；`validate` 与 `stage` 读所在检出的那一份。本地演练可以 `--build-config <file>` 指定另一份；工作流不带这个参数，`check:repo` 对带它的步骤报错 |
 | 缺失 | 源码根目录没有这个文件时，员工包只带企业底座，与列表不写相同。仓库的这一份由用例核对：它判定通过，并与给出其扩展所需取值的文档一起判定通过 |
@@ -348,7 +349,7 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | 工作流为配置多开一个入口：多映射一个 Secret、读取 Variable、在映射 Secret 的步骤里运行构建，或让构建读环境与自带的文件，或给暂存、构建步骤带 `--build-config` | `check:repo` 失败，指出文件与行 |
 | 发布配置文档不是合法 JSON | 暂存步骤以 `CONFIG_INVALID` 停止，只给出行列位置，不回显内容 |
 | 文档带声明之外的部分、段或路径，段放错了部分，或仍按旧的写法给出（平铺的键名，或顶层直接是各段） | 暂存步骤以 `CONFIG_UNKNOWN_KEY` 停止，点名路径 |
-| 文档带声明里有、文档不能携带的键（Gitee、`plugin.iam.secrets.clientSecretFile`，以及扩展列表、禁用列表与区域键） | 暂存步骤以 `CONFIG_INVALID` 停止，点名路径并说明原因；扩展列表、禁用列表与区域键被指向 `deploy/build.json` |
+| 文档带声明里有、文档不能携带的键（Gitee、`plugin.iam.secrets.clientSecretFile`，以及扩展列表、禁用列表、区域键与 Coremail 开关） | 暂存步骤以 `CONFIG_INVALID` 停止，点名路径并说明原因；扩展列表、禁用列表、区域键与 Coremail 开关被指向 `deploy/build.json` |
 | 文档的某个部分、某一段或某一组不是 JSON 对象，取值不是字符串、带换行，或通不过所属读取方的校验 | 暂存步骤停止，点名路径，不回显取值。错误码是各读取方自己的：绝大多数是 `CONFIG_INVALID`，扩展限定了网络而文档没给网络区域入口是 `DESKTOP_CONFIG_INVALID` |
 | 文档缺必填的键 | 暂存步骤以 `CONFIG_INVALID` 停止，点名路径；`common.build.publicLicense` 也是必填 |
 | 暂存要写出的文件已存在 | 暂存步骤失败，不覆盖已有文件 |

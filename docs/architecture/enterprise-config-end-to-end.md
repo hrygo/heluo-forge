@@ -34,7 +34,7 @@
 
 - 范围
   - 从管理员录入到终端读取的完整链路：配置、CI、制包、安装、运行。
-  - 现有 75 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
+  - 现有 76 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
 - 非目标
   - 统一配置文件的字段结构、底座的结构校验与防护范围，见[企业配置声明与读取机制](enterprise-config.md)。
   - 键名、文档形状的规则、数据分类与守卫，见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)。
@@ -127,7 +127,7 @@ flowchart LR
 |---|---|---|
 | 密钥 | 凭据库。IAM 客户端密钥沿用带绑定的保留记录域，引用名取自 `clientSecretRef`；其余密钥的引用名为 `<命名空间>_<名字>`，名字是它在文档里的路径去掉 `secrets` | `iam-client-secret-source` 端口，或 `ctx.credentials.resolve(引用)` |
 | 有归属的非密钥 | 统一配置文件的 `config.<命名空间>` | `forgeEnterpriseBase.<命名空间>` |
-| 没有归属的非密钥 | 网络区域的入口只供安装器使用，写进统一配置文件的 `install` 段；扩展列表、禁用列表与各扩展的区域（在仓库构建配置文件 `deploy/build.json` 里）决定员工包带哪些扩展以及哪些安装后不启用，写进员工包清单的行 | 安装器、桌面作业 |
+| 没有归属的非密钥 | 网络区域的入口只供安装器使用，写进统一配置文件的 `install` 段；扩展列表、禁用列表、各扩展的区域与 Coremail 随包开关（在仓库构建配置文件 `deploy/build.json` 里）决定员工包带哪些扩展、哪些安装后不启用以及是否带 Coremail 完整套件，写进员工包清单的行 | 安装器、桌面作业 |
 | 只在出包时用的输入 | 由构建从文档读取，不进任何文件 | 无 |
 | 终端上用户可改的设置 | 插件的行配置，例如 Gitee 的命令行路径与超时 | `apply(ctx, config)` |
 
@@ -281,6 +281,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `deploy/build.json` 的 `build.desktopExtensions`（不在文档里） | `employee-manifest.json` 的 `packages[].role` | 随员工包交付的扩展；不写时员工包只带企业底座。见 §9.2 |
 | `deploy/build.json` 的 `build.disabledExtensions`（不在文档里） | `employee-manifest.json` 的 `packages[].disabled` | 随包但安装后不启用的扩展，条目带 `disabled: true`；不写时列出的扩展均选中启用。安装器装入依赖但不写入 `dsh.profile.bundles` |
 | `deploy/build.json` 的 `build.extensionZones.<插件目录名>`（不在文档里） | `employee-manifest.json` 的 `packages[].networkZones` | 该扩展只适用的网络；不写为两个网络通用 |
+| `deploy/build.json` 的 `build.coremail`（不在文档里） | `employee-manifest.json` 的 `coremail` 与文件 `components/coremail/` | 写 `true` 时员工包带 Coremail 完整套件，且 `HELUO_COREMAIL_BUILD_MODE` 须为 `private` 或 `private-test`，提供锁、签名材料与 profile 的受控渠道；不写或 `false` 时不带，受控渠道也照常出员工包。公开 `release-bundle` 的 `rehearsal` 渠道列 `true` 会被 `COREMAIL_BUILD_CONFIG` 拒绝 |
 | `plugin.xiaoyuan.<网络>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace`（6 个，网络是 `dev` 或 `office`，统一配置文件里的键同名） | `config.xiaoyuan.<网络>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace`，原样 | 两个环境 DEV、OA 的连接信息；命名空间写出时带 `aim/` 租户前缀。见 §9.2 |
 | `plugin.xiaoyuan.botName` | `config.xiaoyuan.botName` | 机器人名称 |
 | `plugin.xiaoyuan.<网络>.secrets.pulsarToken`（2 个） | 凭据库引用 `xiaoyuan_dev_pulsar_token`、`xiaoyuan_office_pulsar_token` | 不进统一配置文件；随包以加密文件交付，安装时写入。列表列出小原时，区域内的网络必须给出 |
@@ -327,7 +328,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `pluginMarket` | `@heluo/forge-enterprise-bundle` | 2 | 进：通用配置，可选，按网络写成 `config.pluginMarket.dev.indexes`、`config.pluginMarket.office.indexes`，供原生插件市场；由底座按当前网络和用户选择预置/清除企业默认值，并要求 `common.networkZones` |
 | `skillsManager` | `@heluo/forge-plugin-skills-manager` | 8 | 可选（文档段 `skills-manager`）：4 个连接键进统一配置文件，4 个账号密码进密钥清单 |
 | `gitee` | `@heluo/forge-plugin-gitee` | 5 | 不进 |
-| `build` | 无 | 7 | 不进：构建自身的输入 2 个在文档里；扩展列表、禁用列表与区域键 5 个在仓库的构建配置文件 `deploy/build.json`，写进员工包清单的行 |
+| `build` | 无 | 8 | 不进：构建自身的输入 2 个在文档里；扩展列表、禁用列表、区域键 5 个与 Coremail 开关 1 个在仓库的构建配置文件 `deploy/build.json`，写进员工包清单的行 |
 
 表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`skillsManager`（段名 `skills-manager`）、`telemetry`、`gitee` 在 `plugin` 部分，`desktop`、`network`、`pluginMarket`、`build` 在 `common` 部分。
 

@@ -19,6 +19,7 @@ description: 通过 GitHub Actions 的 release-bundle 工作流制作或核对 H
 1. 确认仓库、发版授权与版本号。刷新远端 `main`，记录此次发版的完整提交 SHA。核对该提交的合并证据和 `repository checks` 在 `main` 上的成功运行，保留对应链接。签名校验针对引入变更的 PR 提交范围，远端 `main` 与发版目标相同时使用该提交的合并证据。
 2. 推送或重建前，从仓库的 GitHub 环境设置核对 `release-bundle` 只允许 `v*` tag，以及实际配置的部署审批。按本次发版授权判断规则是否满足要求。手动运行须选择已核对的 tag。
 3. 核对发布配置文档。环境里须有 Secret `HELUO_RELEASE_CONFIG`，只核对名字，不读取值。文档本身读不回，由管理员在仓库外的副本上运行 `node scripts/env-contract.mjs validate <文件>`，须输出 `none refused`。副本须包含本次发版要用的路径：`common.build.publicLicense` 必填。文档里不得再有 `common.build.desktopExtensions` 与 `common.build.extensionZones`：哪些桌面扩展随包由 tag 里 `deploy/build.json` 的 `build` 段决定，改它是一次代码改动，不动 Secret；文档里留着这两个键会被拒绝并指向该文件。
+   `build.coremail` 与扩展列表同源，决定是否随员工包交付 Coremail 完整套件：写 `true` 时要求 `HELUO_COREMAIL_BUILD_MODE` 为 `private` 或 `private-test` 并给出锁、签名材料与 profile，公开 `release-bundle` 的 `rehearsal` 渠道会以 `COREMAIL_BUILD_CONFIG` 停下；不写或 `false` 时不带，受控渠道也照常出员工包。含 Coremail 的包由私有制包工作流制作，不由公开 `release-bundle` 输出。
 4. **核对正式标签红线（正式 `vX.Y.Z` tag 必检）**：逐项核对随包内置默认启用的全部功能（含内核、企业底座内置能力及 `deploy/build.json` 的 `build.desktopExtensions`），确认满足[平台化拓展指导纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)的**开箱即用与 UI 零困扰**红线；不达标项严禁默认启用或正式发布，发现即停止打正式 tag。
 5. 确认远端 tag 是否已存在。新 tag 指向已核对的提交，按批准的版本号打附注 tag 并推送完整 refspec。已有 tag 则核对实际提交，按批准的重建流程执行。附注 tag 取远端 `^{}` 行中的提交 SHA。
 

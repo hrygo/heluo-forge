@@ -19,6 +19,7 @@ import { ENTERPRISE_CONFIG_FILE, ENTERPRISE_CONFIG_SCHEMA, parseEnterpriseConfig
 import {
   buildCoremailEmployeePackage,
   buildEmployeePackage,
+  coremailBuildChannel,
   EMPLOYEE_MANIFEST_FILE,
   employeeVersionOf,
   judgeReleaseConfiguration,
@@ -43,6 +44,8 @@ import {
   RELEASE_DOCUMENT_KEYS,
   SECRET_RELEASE_PATHS,
   buildConfigOf,
+  buildConfigFromJsonText,
+  coremailBundledOf,
   desktopExtensionZonesPath,
   desktopExtensionsOf,
   desktopPresentationOf,
@@ -789,6 +792,65 @@ test('the employee CLI rejects an unknown build mode and preserves the ordinary 
   assert.equal(result.packages[0].version, enterprise.version);
   const plugin = readBundleEntries(files.get(`employee/${enterprise.file}`), { withContent: true });
   assert.equal(JSON.parse(plugin.find(({ path }) => path === 'package.json').content).version, enterprise.version);
+});
+
+test('whether Coremail ships is a build configuration switch, read like the desktop extension list', () => {
+  const path = 'common.build.coremail';
+  // Only deploy/build.json carries the switch; a release configuration document has no such key.
+  assert.equal(RELEASE_DOCUMENT_KEYS.includes(path), false);
+  assert.deepEqual(buildConfigFromJsonText('{"build":{"coremail":"true"}}'), { [path]: 'true' });
+  assert.deepEqual(buildConfigFromJsonText('{"build":{"coremail":"false"}}'), { [path]: 'false' });
+  assert.deepEqual(buildConfigFromJsonText('{"build":{}}'), {});
+  assert.equal(coremailBundledOf({}), false);
+  assert.equal(coremailBundledOf({ [path]: 'false' }), false);
+  assert.equal(coremailBundledOf({ [path]: 'true' }), true);
+  assert.throws(() => coremailBundledOf({ [path]: 'yes' }), {
+    code: 'CONFIG_INVALID', message: /^deploy\/build\.json: build\.coremail must be true or false$/u,
+  });
+  // The channel is named by the environment, not the choice: with the switch absent or false a
+  // controlled dispatcher still builds the ordinary package, as an unlisted extension is left out.
+  assert.equal(coremailBuildChannel({}, { mode: 'rehearsal' }), null);
+  assert.equal(coremailBuildChannel({}, { mode: 'private-test' }), null);
+  assert.equal(coremailBuildChannel({ [path]: 'false' }, { mode: 'private' }), null);
+  assert.equal(coremailBuildChannel({ [path]: 'true' }, { mode: 'private' }), 'private');
+  assert.equal(coremailBuildChannel({ [path]: 'true' }, { mode: 'private-test' }), 'private-test');
+  // Listed, the switch asks for a controlled channel; rehearsal cannot supply the verified inputs.
+  assert.throws(() => coremailBuildChannel({ [path]: 'true' }, { mode: 'rehearsal' }), {
+    code: 'COREMAIL_BUILD_CONFIG', message: /build\.coremail=true.*rehearsal/u,
+  });
+  assert.throws(() => coremailBuildChannel({}, { mode: 'private-test', recipe: 'recipe.mjs' }), { code: 'COREMAIL_BUILD_INVALID' });
+  assert.throws(() => coremailBuildChannel({}, { mode: 'privtae' }), { code: 'COREMAIL_BUILD_CONFIG' });
+  // Judging a configuration reports the switch and validates its value for every caller.
+  const document = documentEnv(VALUES);
+  assert.equal(readReleaseConfiguration({ env: document, buildConfig: {} }).coremail, false);
+  assert.equal(readReleaseConfiguration({ env: document, buildConfig: { [path]: 'true' } }).coremail, true);
+  assert.throws(() => readReleaseConfiguration({ env: document, buildConfig: { [path]: 'yes' } }), {
+    code: 'CONFIG_INVALID', message: /^deploy\/build\.json: build\.coremail must be true or false$/u,
+  });
+});
+
+test('the build CLI reads the Coremail switch from the checkout build configuration', (t) => {
+  const { root } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-coremail-out-');
+  const writeBuild = (coremail) => {
+    mkdirSync(join(root, 'deploy'), { recursive: true });
+    writeFileSync(join(root, 'deploy', 'build.json'), `${JSON.stringify({ build: { coremail } })}\n`);
+  };
+  const args = [join(TOOL_ROOT, 'scripts', 'build-employee-package.mjs'),
+    '--repo-root', root, '--tag', TAG, '--output', join(out, 'package'), '--config-json', join(out, 'document.json'), '--json'];
+  const run = () => execFileSync(process.execPath, args, {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, HELUO_COREMAIL_BUILD_MODE: 'rehearsal' },
+  });
+  // Listed in the checkout's build configuration, Coremail needs a controlled channel: rehearsal
+  // is refused before any value is read, and nothing is published.
+  writeBuild('true');
+  assert.throws(run, (error) => error.status === 1 && /^COREMAIL_BUILD_CONFIG: .*build\.coremail=true.*rehearsal/u.test(error.stderr));
+  assert.equal(existsSync(join(out, 'package')), false);
+  assert.equal(existsSync(join(out, 'package.zip')), false);
+  // A value other than true or false is refused by its path in the build configuration.
+  writeBuild('yes');
+  assert.throws(run, (error) => error.status === 1 && /^CONFIG_INVALID: deploy\/build\.json: build\.coremail must be true or false/u.test(error.stderr));
 });
 
 test('the configuration list is part of the maker schema, in both directions', () => {

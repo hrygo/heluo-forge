@@ -131,6 +131,7 @@ import {
   DECLARED_RELEASE_KEYS,
   buildConfigKey,
   buildConfigOf,
+  coremailBundledOf,
   deliveredSecretsOf,
   desktopExtensionsOf,
   desktopPresentationOf,
@@ -483,6 +484,7 @@ function recordOfEntries(entries) {
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
  * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null, desktopTrustedOpen: object|null,
  *   networkZones: object|null, desktopExtensions: Array<{role: string, package: string, directory: string, networkZones?: string[]}>|null,
+  *   coremail: boolean,
  *   xiaoyuan: object|null, skillsManager: object|null, pluginMarket: object|null, telemetry: object|undefined, tokens: object[], secrets: Array<object>|null|undefined,
  *   undelivered: string[], document: Record<string, string>|undefined,
  *   inputs: {license?: string, withEngineering: boolean, companionsNpmRegistry?: string}}}
@@ -532,6 +534,10 @@ function judgeConfiguration({ config, configPath, env, document, buildConfig, se
   const desktopTrustedOpen = desktopTrustedOpenOf(record);
   const networkZones = networkZonesOf(record);
   const desktopExtensions = desktopExtensionsOf(record);
+  // The switch is the repository's, in the same build configuration as the extension list: it is
+  // judged here for every configuration a build reads, so an invalid value is refused before a
+  // package is assembled. Whether a controlled channel is present is the CLI's gate.
+  const coremail = coremailBundledOf(record);
   // An extension is told by its package here; the build configuration names it by its directory.
   const lists = (packageName) => desktopExtensions?.some(({ package: listed }) => listed === packageName) ?? false;
   // The networks a listed extension runs in: those its manifest row states, both when it states none.
@@ -566,7 +572,7 @@ function judgeConfiguration({ config, configPath, env, document, buildConfig, se
   }
   const inputs = buildInputsOfDocument(document, lists(ENGINEERING_ENTRY));
   return {
-    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, skillsManager, pluginMarket, telemetry, tokens,
+    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, coremail, xiaoyuan, skillsManager, pluginMarket, telemetry, tokens,
     secrets: shipped, undelivered: [...leftOut, ...inputs.undelivered], document, inputs: inputs.inputs,
   };
 }
@@ -1278,6 +1284,28 @@ function coremailBuildInvalid() {
   fail('COREMAIL_BUILD_INVALID', 'the approved target files or Coremail profile are invalid');
 }
 
+/**
+ * Which Coremail build channel this invocation takes. Whether the package carries Coremail is
+ * the repository's decision in deploy/build.json, like the desktop extension list: a missing
+ * value (or false) leaves it out without an error, exactly as an unlisted extension. `true` asks
+ * for the controlled build and so needs a channel that can supply its verified inputs; rehearsal
+ * cannot. `mode` names the channel (HELUO_COREMAIL_BUILD_MODE). Returns 'private' or 'private-test'
+ * for the controlled build, null for an ordinary one.
+ */
+export function coremailBuildChannel(buildConfig = {}, { mode = 'rehearsal', recipe = undefined } = {}) {
+  if (!['rehearsal', 'private', 'private-test'].includes(mode)) {
+    fail('COREMAIL_BUILD_CONFIG', 'HELUO_COREMAIL_BUILD_MODE must be rehearsal, private or private-test');
+  }
+  if (!coremailBundledOf(buildConfig)) {
+    if (recipe !== undefined) coremailBuildInvalid();
+    return null;
+  }
+  if (mode === 'rehearsal') {
+    fail('COREMAIL_BUILD_CONFIG', 'deploy/build.json lists build.coremail=true, but HELUO_COREMAIL_BUILD_MODE is rehearsal; the Coremail build needs a controlled channel: private or private-test');
+  }
+  return mode;
+}
+
 function copyCoremailMaterial(directory, target, { name, bytes, sha256: checksum }, purpose) {
   if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(name)
       || !Number.isSafeInteger(bytes) || bytes <= 0 || !/^[a-f0-9]{64}$/u.test(checksum ?? '')) coremailBuildInvalid();
@@ -1431,11 +1459,11 @@ async function main() {
   };
   let result;
   const coremailMode = process.env.HELUO_COREMAIL_BUILD_MODE ?? 'rehearsal';
-  if (!['rehearsal', 'private', 'private-test'].includes(coremailMode)) {
-    fail('COREMAIL_BUILD_CONFIG', 'HELUO_COREMAIL_BUILD_MODE must be rehearsal, private or private-test');
-  }
-  const controlledBuild = coremailMode === 'private' || coremailMode === 'private-test';
-  if (!controlledBuild && options.coremailBuild !== undefined) coremailBuildInvalid();
+  // Whether the package carries Coremail is the repository's build configuration of the checkout
+  // being built, read like the extension list; the environment variable names the controlled
+  // channel that supplies what a controlled Coremail build needs (lock, materials, profile).
+  const channel = coremailBuildChannel(buildConfigOf(input.repoRoot ?? repo), { mode: coremailMode, recipe: options.coremailBuild });
+  const controlledBuild = channel !== null;
   if (controlledBuild) {
     const env = { ...process.env, HELUO_COREMAIL_PROBE_URL: await coremailActionsInput('HELUO_COREMAIL_PROBE_URL') };
     if (options.coremailBuild === undefined) {
@@ -1458,7 +1486,7 @@ async function main() {
     // Operator-facing notice on stderr: with --json, stdout stays pure JSON.
     process.stderr.write('未提供伴随包来源，产物不含伴随包\n');
   }
-  const summary = employeePackageSummary(result, { coremailMode });
+  const summary = employeePackageSummary(result, { coremailMode: channel ?? 'rehearsal' });
   if (options.json) {
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
   } else {

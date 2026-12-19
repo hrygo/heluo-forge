@@ -46,6 +46,8 @@ const nonEmptySecret = (value) => typeof value === 'string' && value.length > 0 
 const GITEE_NOT_IN_CI = '员工包里的研发套件保持配置中性，底座没有 Gitee 行；只供含 Gitee 行的历史组合包经独立制包器出包时使用';
 // 扩展列表与区域键共用一个不从文档给出的原因：它们一起从仓库的构建配置文件读取。
 const EXTENSIONS_FROM_REPOSITORY = '哪些扩展随包与各自适用的网络由仓库的构建配置文件 deploy/build.json 给出，随代码评审，不从发布配置文档给出';
+// Coremail 的随包开关也从同一份构建配置文件读取：与扩展列表同源，随代码评审。
+const COREMAIL_FROM_REPOSITORY = '是否随包交付 Coremail 完整套件由仓库的构建配置文件 deploy/build.json 的 build.coremail 给出，随代码评审，不从发布配置文档给出';
 
 /**
  * 企业底座之外随员工包交付的扩展，以及实现它的包。研发套件、小原、技能管理、DOP 工作台、专家与右键菜单都在这里，
@@ -465,6 +467,10 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         sensitivity: 'public', kind: 'list', required: false, ci: false, reason: EXTENSIONS_FROM_REPOSITORY,
         description: `${extensionDirectoryOf(packageName)} 只适用的网络：dev、office 或两者，逗号分隔，不写即双网通用；只在 build.desktopExtensions 列有 ${extensionDirectoryOf(packageName)} 时有效`,
       }])),
+      coremail: {
+        sensitivity: 'public', kind: 'boolean', required: false, ci: false, reason: COREMAIL_FROM_REPOSITORY,
+        description: '是否随员工包交付 Coremail 完整套件（Coremail Host 插件与 components/coremail 运行时组件），写在 deploy/build.json 的 build.coremail，写 true 时随包，不写或写 false 时不随包。与 desktopExtensions 同一份构建配置文件，从被构建的提交读取、随代码评审；写 true 的 tag 须经提供受控制品输入的 Coremail 构建渠道（HELUO_COREMAIL_BUILD_MODE 为 private 或 private-test）制作，rehearsal 渠道不能列 true',
+      },
       companionNpmRegistry: {
         sensitivity: 'private', kind: 'url', required: false,
         description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包。只在 deploy/build.json 的 build.desktopExtensions 列有 forge-engineering-bundle 时使用，没列时不交付',

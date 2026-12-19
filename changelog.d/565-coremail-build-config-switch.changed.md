@@ -1,0 +1,1 @@
+- 员工包是否带 Coremail 完整套件改由被构建提交的 deploy/build.json 的 build.coremail 决定，与 build.desktopExtensions 同源：写 true 且受控渠道为 private 或 private-test 时才随包，不写或写 false 时不随包（rehearsal 渠道列 true 会以 COREMAIL_BUILD_CONFIG 停下）。

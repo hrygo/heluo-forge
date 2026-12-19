@@ -130,6 +130,8 @@ const BUILD_PATHS = releasePathsOf('build');
 export const DESKTOP_EXTENSIONS_PATH = BUILD_PATHS.desktopExtensions;
 /** The path that lists the desktop extensions an employee package carries but does not enable after installation. */
 export const DISABLED_EXTENSIONS_PATH = BUILD_PATHS.disabledExtensions;
+/** The path that says whether the employee package carries the Coremail suite, read from the same build configuration as the extension list. */
+export const COREMAIL_BUILD_PATH = BUILD_PATHS.coremail;
 
 /**
  * The extensions an employee package can carry besides the enterprise base: the package that
@@ -150,6 +152,8 @@ const DISABLED_EXTENSION_EXCLUSIONS = new Set(['forge-engineering-bundle', 'forg
  */
 export const DESKTOP_EXTENSION_CONFIG_PATHS = Object.freeze([DESKTOP_EXTENSIONS_PATH, DISABLED_EXTENSIONS_PATH,
   ...DESKTOP_EXTENSION_REGISTRY.filter(({ zoneKey }) => zoneKey).map(({ directory }) => BUILD_PATHS[extensionZonesPath(directory)])]);
+/** Every key read from the repository build configuration: the extension lists and the Coremail switch. */
+export const BUILD_CONFIG_PATHS = Object.freeze([...DESKTOP_EXTENSION_CONFIG_PATHS, COREMAIL_BUILD_PATH]);
 
 /**
  * Problems of the extension registry: an extension is a package with its role, one that can be
@@ -442,7 +446,7 @@ export const BUILD_INPUT_PATHS = Object.freeze({ publicLicense: BUILD_PATHS.publ
  * from the repository's build configuration alone, so a rehearsal states it there too.
  */
 export const FILE_RELEASE_KEYS = Object.freeze([...DECLARED_RELEASE_KEYS.map(({ path }) => path), ...Object.keys(LEGACY_RELEASE_KEYS)]
-  .filter((path) => !Object.values(BUILD_INPUT_PATHS).includes(path) && !DESKTOP_EXTENSION_CONFIG_PATHS.includes(path)));
+  .filter((path) => !Object.values(BUILD_INPUT_PATHS).includes(path) && !BUILD_CONFIG_PATHS.includes(path)));
 
 /** The entry a key was declared with, declared or legacy. */
 export function releaseEntryOf(path) {
@@ -826,13 +830,30 @@ export function desktopExtensionsOf(record = {}) {
   return listed.length === 0 ? null : extensions;
 }
 
+/**
+ * Whether the repository's build configuration asks for the Coremail suite. Like an extension
+ * the list does not name, a missing value (or `false`) leaves Coremail out of the package without
+ * an error; the switch is read from the same build configuration file as the extension list.
+ * Anything other than true or false is refused, naming its key in deploy/build.json.
+ *
+ * @param {Record<string, string>} record the keys the build configuration sets, each under its path
+ */
+export function coremailBundledOf(record = {}) {
+  const raw = record[COREMAIL_BUILD_PATH];
+  if (raw === undefined) return false;
+  if (raw !== 'true' && raw !== 'false') {
+    throw configInvalid(`${buildConfigKey('coremail')} must be true or false`);
+  }
+  return raw === 'true';
+}
+
 /** The path of an extension's zone key, as the record names it: `forge-plugin-skills-manager` gives `common.build.extensionZones.forge-plugin-skills-manager`. */
 export const desktopExtensionZonesPath = (directory) => BUILD_PATHS[extensionZonesPath(directory)];
 
 /** The `build` section of the build configuration as a tree, read the way the document reads a section. */
 const BUILD_SELECTION_TREE = treeOf({
   leaves: RELEASE_DOCUMENT_SECTIONS.find(({ namespace }) => namespace === 'build').leaves
-    .filter(({ path }) => DESKTOP_EXTENSION_CONFIG_PATHS.includes(path))
+    .filter(({ path }) => BUILD_CONFIG_PATHS.includes(path))
     .map((leaf) => ({ ...leaf, ci: true })),
 });
 
@@ -898,7 +919,7 @@ export function buildConfigFromJsonText(text) {
   if (Object.hasOwn(build, 'extensionZones')) build.extensionZones = normalizedExtensionZones(build.extensionZones);
   const found = new Map();
   readGroup(BUILD_SELECTION_TREE, 'build', build, found, BUILD_CONFIG_PATH);
-  return Object.fromEntries(DESKTOP_EXTENSION_CONFIG_PATHS.filter((path) => found.has(path)).map((path) => [path, found.get(path)]));
+  return Object.fromEntries(BUILD_CONFIG_PATHS.filter((path) => found.has(path)).map((path) => [path, found.get(path)]));
 }
 
 /**
@@ -962,7 +983,7 @@ export function scopedToExtensions(record = {}) {
   const scoped = {};
   const leftOut = [];
   for (const [path, value] of Object.entries(record)) {
-    if (DESKTOP_EXTENSION_CONFIG_PATHS.includes(path)) {
+    if (BUILD_CONFIG_PATHS.includes(path)) {
       scoped[path] = value;
       continue;
     }
