@@ -1,0 +1,159 @@
+/**
+ * 随包浏览器自动化 Skill 的注册契约（issue #1149）。
+ *
+ * 只证明发现面与按需正文：provider 挂载、摘要不带正文、get 取正文、dispose 只撤自己、
+ * 无 skills 服务时安静跳过。真实宿主装配与目标机网络/浏览器验收另由 Host 探针与实机负责。
+ */
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import {
+  DESCRIPTION,
+  INVOCATION,
+  PROVIDER_NAME,
+  RESOURCE_BASE,
+  SKILL_NAME,
+  SKILL_PATH,
+  WHEN_TO_USE,
+  apply,
+  inject,
+  name,
+} from '../src/browser-automation-skill.mjs';
+
+function fakeHost({ withProvider = true, withRegister = true } = {}) {
+  const providers = new Map();
+  const entries = [];
+  const effects = [];
+  const ctx = { effect: (fn) => { effects.push(fn); } };
+  if (withProvider || withRegister) {
+    ctx.skills = {};
+    if (withProvider) {
+      ctx.skills.registerProvider = (create) => {
+        const provider = create();
+        providers.set(provider.name, provider);
+        return () => providers.delete(provider.name);
+      };
+    }
+    if (withRegister) {
+      ctx.skills.register = (entry) => {
+        entries.push(entry);
+        return () => {
+          const at = entries.indexOf(entry);
+          if (at >= 0) entries.splice(at, 1);
+        };
+      };
+    }
+  }
+  return { ctx, providers, entries, effects };
+}
+
+test('装载形状：name/inject/apply 与 Skill 常量一致，且声明 skills 依赖', () => {
+  assert.equal(name, 'enterprise-browser-automation');
+  assert.deepEqual([...inject], ['skills']);
+  assert.equal(typeof apply, 'function');
+  assert.equal(SKILL_NAME, 'enterprise-browser-automation');
+  assert.equal(PROVIDER_NAME, 'enterprise-browser-automation');
+  assert.deepEqual({ ...INVOCATION }, { modelInvocable: true, userInvocable: true });
+  assert.equal(Object.isFrozen(INVOCATION), true);
+});
+
+test('发现面只有摘要：provider、来源、优先级与按需读取都符合宿主契约', async () => {
+  const host = fakeHost();
+  const teardown = apply(host.ctx);
+  assert.equal(typeof teardown, 'function');
+  assert.deepEqual([...host.providers.keys()], [PROVIDER_NAME]);
+  const provider = host.providers.get(PROVIDER_NAME);
+  const list = await provider.list();
+  assert.equal(list.length, 1);
+  const [summary] = list;
+  assert.equal(summary.name, SKILL_NAME);
+  assert.equal(summary.provider, PROVIDER_NAME);
+  assert.equal(summary.source, 'bundled');
+  assert.equal(summary.rank, 600);
+  assert.equal(summary.invocation.modelInvocable, true);
+  assert.equal(summary.invocation.userInvocable, true);
+  assert.equal(summary.description, DESCRIPTION);
+  assert.equal(summary.whenToUse, WHEN_TO_USE);
+  assert.match(summary.whenToUse, /需用户明确确认/u);
+  assert.match(summary.description, /playwright-core/u);
+  assert.equal(summary.content, undefined, '发现面不得展开正文');
+  assert.ok(JSON.stringify(summary).length < 1600, '摘要有界');
+  assert.deepEqual(summary.locator, { skill: 'browser-automation' });
+  assert.equal(summary.resourceBase.kind, 'directory');
+  assert.equal(summary.resourceBase.path, RESOURCE_BASE);
+  assert.equal(summary.path, SKILL_PATH);
+  assert.equal(existsSync(summary.path), true);
+  assert.equal(existsSync(join(RESOURCE_BASE, 'references', 'windows-notes.md')), true);
+
+  const full = await provider.get(summary);
+  const byName = await provider.get(SKILL_NAME);
+  assert.equal(typeof full.content, 'string');
+  assert.equal(full.content, byName.content);
+  assert.equal(full.content.startsWith('# 内网 Windows 浏览器自动化'), true);
+  assert.equal(/^---/mu.test(full.content), false, '正文不带 frontmatter');
+  assert.equal(await provider.get('enterprise-unknown'), undefined);
+  assert.equal(await provider.get({ name: 'enterprise-unknown' }), undefined);
+});
+
+test('随包资源覆盖 registry 前置、锁定安装、系统浏览器与安全边界', () => {
+  const text = readFileSync(SKILL_PATH, 'utf8');
+  for (const needle of [
+    'DSH_PRIMARY_RUNTIME',
+    'pnpm config get registry',
+    'pnpm config set registry',
+    'playwright-core',
+    '--ignore-scripts',
+    'launchPersistentContext',
+    'channel',
+    '不复用',
+    'references/windows-notes.md',
+  ]) {
+    assert.equal(text.includes(needle), true, `SKILL.md 必须包含 ${needle}`);
+  }
+  assert.match(text, /不要.*playwright install|不要.*playwright.*install/u);
+  assert.match(text, /不要向用户索要 token/u);
+  assert.match(text, /已配置企业 npm 源|企业源/u);
+  assert.equal(text.includes('registry.npmjs.org'), true, '要识别并停下公网默认源');
+  const reference = readFileSync(join(RESOURCE_BASE, 'references', 'windows-notes.md'), 'utf8');
+  assert.match(reference, /E401/u);
+});
+
+test('重复 apply 幂等，dispose 撤掉自己的 provider 后可重新装配', async () => {
+  const host = fakeHost();
+  const first = apply(host.ctx);
+  const second = apply(host.ctx);
+  assert.equal(second, first);
+  assert.equal(host.providers.size, 1);
+  assert.equal(host.effects.length, 1);
+  second();
+  assert.equal(host.providers.size, 0);
+  const third = apply(host.ctx);
+  assert.notEqual(third, first);
+  assert.equal(host.providers.size, 1);
+  third();
+  third();
+  assert.equal(host.providers.size, 0);
+});
+
+test('没有 skills 服务时安静跳过；只有 register 时退回直接注册', async () => {
+  const none = fakeHost({ withProvider: false, withRegister: false });
+  assert.equal(apply(none.ctx), undefined);
+  assert.equal(apply(undefined), undefined);
+
+  const direct = fakeHost({ withProvider: false, withRegister: true });
+  apply(direct.ctx);
+  assert.equal(direct.providers.size, 0);
+  assert.equal(direct.entries.length, 1);
+  assert.equal(direct.entries[0].name, SKILL_NAME);
+  assert.equal(direct.entries[0].source, 'custom');
+  assert.match(direct.entries[0].content, /内网 Windows 浏览器自动化/u);
+});
+
+test('注册入口不执行安装：源码不含子进程或网络 API', () => {
+  const source = readFileSync(new URL('../src/browser-automation-skill.mjs', import.meta.url), 'utf8');
+  for (const forbidden of ['child_process', 'execFile(', 'spawn(', 'writeFileSync', 'fetch(', 'http.request']) {
+    assert.equal(source.includes(forbidden), false, `注册入口不该出现 ${forbidden}`);
+  }
+});

@@ -37,8 +37,11 @@
     "./skills": "./src/skills.mjs",
     "./switches": "./src/switches.mjs",
     "./issue-delivery-skill": "./src/issue-delivery-skill.mjs",
+    "./browser-automation-skill": "./src/browser-automation-skill.mjs",
     "./issue-delivery-skill/locale/*.json": "./locale/issue-delivery-skill/*.json",
     "./issue-delivery-skill/icon": "./icon.svg",
+    "./browser-automation-skill/locale/*.json": "./locale/browser-automation-skill/*.json",
+    "./browser-automation-skill/icon": "./icon.svg",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },

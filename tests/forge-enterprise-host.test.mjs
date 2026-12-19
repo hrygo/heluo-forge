@@ -214,7 +214,7 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
 }
 
 const pipelinePackages = consumers.map((name) => `@heluo/${name}`);
-const childIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee', 'heluo-devops-workbench', 'heluo-skills-manager', 'forge-experts'];
+const childIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'heluo-browser-automation-skill', 'forge-devops', 'heluo-gitee', 'heluo-devops-workbench', 'heluo-skills-manager', 'forge-experts'];
 
 test('strict native Host verification fails rather than skipping a wrong DSH executable', () => {
   const env = { ...process.env, DSH_BIN: process.execPath };

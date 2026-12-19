@@ -116,6 +116,7 @@ test('engineering UI, skill, DevOps and Gitee are nested under matching base gat
     ['heluo-engineering-gate', [
       ['heluo-engineering-ui', '@heluo/forge-engineering-bundle'],
       ['heluo-issue-delivery-skill', '@heluo/forge-engineering-bundle/issue-delivery-skill'],
+      ['heluo-browser-automation-skill', '@heluo/forge-engineering-bundle/browser-automation-skill'],
     ]],
     ['heluo-devops-gate', [['forge-devops', '@heluo/forge-plugin-devops']]],
     ['heluo-gitee-gate', [['heluo-gitee', '@heluo/forge-plugin-gitee']]],
@@ -136,7 +137,7 @@ test('engineering UI, skill, DevOps and Gitee are nested under matching base gat
 test('every inserted package exists, is private, and resolves within the repo', () => {
   const patch = read('cordis.patch.yml');
   const names = [...patch.matchAll(/^\s*name:\s*'([^']+)'$/gmu)].map((m) => m[1]);
-  assert.equal(names.length, 4);
+  assert.equal(names.length, 5);
   for (const name of names) {
     const embedded = /^\.\/node_modules\/(.+)\/src\/index\.mjs$/u.exec(name);
     const segments = (embedded?.[1] ?? name).split('/');

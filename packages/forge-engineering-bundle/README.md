@@ -15,6 +15,7 @@
 - [cordis.patch.yml](cordis.patch.yml) 在 `forgeEnterpriseBase` 和 `forgeEnterpriseBase@<version>` 装配门内放置以下条目；共享策略只由底座提供，套件不放置 `heluo-policy` 或任何官方行禁用：
   - `heluo-engineering-ui`（`@heluo/forge-engineering-bundle`）：由 [client.js](client.js) 提供 `设置 → 企业研发工具` 分区（`order: 30`）、导航图标及 `heluo.engineering.tab` 子槽位。
   - `heluo-issue-delivery-skill`（`@heluo/forge-engineering-bundle/issue-delivery-skill`）：注册可按需加载的 [skills/issue-delivery/SKILL.md](skills/issue-delivery/SKILL.md)（指令显式点名 `issue-delivery` 时模型可加载，交接执行前需用户确认）（资源与索引见 [skills/clauses.json](skills/clauses.json)）。
+  - `heluo-browser-automation-skill`（`@heluo/forge-engineering-bundle/browser-automation-skill`）：注册可按需加载的 [skills/browser-automation/SKILL.md](skills/browser-automation/SKILL.md)（指令点名 `browser-automation` / `enterprise-browser-automation` 时模型可加载，安装依赖与启动浏览器前需用户确认）：引导定位随包 Node/pnpm，先检查企业 npm 源，再以 `playwright-core` + 系统 Edge/Chrome 做浏览器级自动化。本包不携带该依赖，注册契约仅经离线验证，目标 Windows 10 虚机的真实 npm 源、浏览器与页面任务未验。
   - `forge-devops`（`@heluo/forge-plugin-devops`，`config: {}`）：提供 DevOps（DOP）工作流能力及内嵌在工具面板中的 `DEVOPS_API_KEY` 凭据条目。
   - `heluo-gitee`（`@heluo/forge-plugin-gitee`，`config: {}`）：提供 Gitee 代码托管与评审工作流能力及内嵌在工具面板中的 `GITEE_TOKEN` 凭据条目。
 
