@@ -384,8 +384,6 @@ export const IAM_RELEASE_KEYS = pathsOf(({ namespace, ci }) => namespace === 'ia
 /** Every Gitee key, for the standalone maker alone: the employee package ships the suite configuration-neutral. */
 export const GITEE_RELEASE_KEYS = pathsOfNamespace('gitee');
 
-export const DESKTOP_UPDATE_CONFIG_FILE = 'desktop-update.json';
-
 /**
  * The secrets the maker reads, by path: the IAM client secret, and the file a local rehearsal
  * keeps it in. Either is carried beside the plugin tarball for first-run provisioning and never

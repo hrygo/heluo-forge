@@ -18,10 +18,9 @@ import * as electron from 'electron';
 
 import { COMPILE_CACHE_VARIABLE, compileCacheDirectory, compileCacheEnvironment, pruneStaleCompileCaches } from './compile-cache.mjs';
 import { INSTALL_TIMING_FILE, diagnosticLogPath } from './diagnostic.mjs';
-import { runCoremailRuntimePreflight } from './coremail-runtime.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
-import { INSTALLER_PATH, isManagedDebSecretSource, installerMatchesBundled, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
+import { isManagedDebSecretSource, installerMatchesBundled, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
@@ -33,7 +32,7 @@ import { createRuntimePidStore } from './runtime-pid.mjs';
 import { createIamChannel } from './iam-channel.mjs';
 import { desktopTelemetry } from './telemetry/index.mjs';
 import { startShell } from './shell.mjs';
-import { bundledPulsarEnvironment, childEnvironment, coremailPreparationEnvironment, createLoginEnvironment } from './shell-env.mjs';
+import { bundledPulsarEnvironment, childEnvironment, createLoginEnvironment } from './shell-env.mjs';
 
 // The updater (`./updater.mjs`) and the IAM connectivity probe
 // (`./iam-probe.mjs`) are loaded where they are first needed — an update
@@ -74,7 +73,6 @@ const RUNTIME_LOCK = join(dirname(fileURLToPath(import.meta.url)), '..', 'runtim
 const FOUNDATION_WEB_PATCH = fileURLToPath(new URL('./foundation-web.patch.yml', import.meta.url));
 const BUNDLED_INSTALLER = fileURLToPath(new URL('./init-enterprise-plugin.mjs', import.meta.url));
 const USER_DATA = electron.app.getPath('userData');
-const COREMAIL_LOCAL_DIR = join(USER_DATA, 'coremail-local');
 /**
  * The shell's own log (`log.mjs`): a file per day under the user data, made
  * before anything else so that whatever happens next has a place to be
@@ -135,12 +133,6 @@ function profileDirectory(env) {
 
 let telemetry;
 let iamChannel;
-async function prepareCoremail(directory, env, signal) {
-  const installer = await import(pathToFileURL(join(directory, INSTALLER_PATH)).href);
-  return installer.preparePackagedCoremail?.({ directory, dshHome: dirname(dirname(profileDirectory(env))), profile: PROFILE,
-    env: coremailPreparationEnvironment(env), node: RUNTIME_NODE, signal });
-}
-
 /**
  * The shell's profile process: this app's binary as Node, running the embedded
  * dsh through the shell's entry. It listens on the shell's own fixed port, so a
@@ -150,7 +142,7 @@ function spawnProfile(env) {
   return (foundation = false) => {
     const guard = foundation ? ['--patch', FOUNDATION_WEB_PATCH] : [];
     const child = spawn(process.execPath, [EMBEDDED_ENTRY, '--profile', PROFILE, ...guard, '--host', BIND_HOST, '--port', PORT, '--no-open'], {
-      env: { ...env, ELECTRON_RUN_AS_NODE: '1', HELUO_IAM_DESKTOP: '1', COREMAIL_LOCAL_DIR },
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1', HELUO_IAM_DESKTOP: '1' },
       // The IPC handle carries the channels the shell and the Host's base speak on: telemetry's
       // and the sign-in session's. Each decides for itself, from the verified package, whether it is in use.
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
@@ -429,29 +421,6 @@ async function main() {
           return verifyInstalledFoundation(input);
         },
       });
-    },
-    preflightCoremail: ({ signal }) => runCoremailRuntimePreflight({ nodeEntry: RUNTIME_NODE, signal }),
-    prepareCoremail: (directory, { signal }) => prepareCoremail(directory, requireResolvedEnv(), signal),
-    authBrokerEnabled: true,
-    authBrokerLocalDir: COREMAIL_LOCAL_DIR,
-    authBrokerSocketPath: process.platform === 'win32' ? undefined : join(USER_DATA, 'coremail-auth-broker.sock'),
-    authBrokerPipeName: process.platform === 'win32' ? `heluo-coremail-auth-${process.pid}` : undefined,
-    getCoremailAuthConfig: () => {
-      const env = resolvedEnv ?? process.env;
-      const coremailUrl = (env.HELUO_COREMAIL_URL || env.COREMAIL_URL || '').trim();
-      if (coremailUrl) return { coremailUrl };
-      try {
-        const home = resolve(env.DSH_HOME?.trim() || join(homedir(), '.dsh'));
-        const pointer = JSON.parse(readFileSync(join(home, 'profiles', PROFILE, 'forge-coremail.json'), 'utf8'));
-        if (pointer?.version && pointer?.protocol) {
-          const ep = JSON.parse(readFileSync(join(home, pointer.protocol, 'versions', pointer.version, 'enterprise-profile.json'), 'utf8'));
-          const webmailUrl = typeof ep?.webmail_url === 'string' ? ep.webmail_url.trim() : '';
-          if (webmailUrl) return { coremailUrl: webmailUrl };
-        }
-      } catch {
-        // Ignore missing/unreadable installation; fall back to request-provided target.
-      }
-      return {};
     },
     createRuntime,
     spawnProfile: (foundation) => spawnProfile(requireResolvedEnv())(foundation),

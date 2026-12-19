@@ -12,11 +12,9 @@
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
-| 门禁 | 按 [CORP-DSH-PLAN-049](../../plans/2026-12-14-coremail-standalone-decoupling-change-plan.md)（V1.1.1）收敛为单态融合门禁：小原 Work 构建期零 Playwright Chromium 门禁（`scanFusionBundle`）、融合态离线回归（`T-04..T-08`、`T-13..T-20` 融合项）及内网/办公网实机取证全绿前不开放生产分发 |
+| 最后更新 | 2026-12-12 |
+| 门禁 | 构建期门禁（独立包零 DSH + 双包零 Playwright）、离线故障注入与融合态扩展验收用例（`T-01..T-20`）与三网实机验收证据全绿前不开放生产分发 |
 
-> **2026-12-14 范围收敛说明**：公网独立邮件 APP 制包清单（`electron-builder.coremail.yml`）、零 DSH 载荷扫描（`scanStandaloneBundle`）、独立态用例（`T-01..T-03`、`T-09..T-12` 及 `T-16` 独立态子项）及干净公网机实机验收已按 `CORP-DSH-PLAN-049` V1.1.1 取消；当前打包门禁 `services/forge-desktop/scripts/check-packaging-gates.mjs` 仅放行 `fusion` 模式（`scanFusionBundle` 零 Playwright 扫描），验证基线见 [Coremail 融合态解耦与范围收敛验证记录](../verification/coremail-dual-mode.md)。
->
 > 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 对应阶段：Phase 2 / Phase 3 · 关联议题：`hrygo/heluo-forge#928`、上游 Coremail 套件 `#146`。
 
 ---

@@ -12,11 +12,9 @@
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
-| 门禁 | 仅保留融合态目录规范与冷启动契约；`@heluo/iam-core` 与 `RuntimeDriver` 已按 [CORP-DSH-PLAN-049](../../plans/2026-12-14-coremail-standalone-decoupling-change-plan.md)（V1.1.1）回收拆平 |
+| 最后更新 | 2026-12-12 |
+| 门禁 | 底座抽离完成后须保持小原 Work 既有离线单测 100% 通过；冷启动与端口容错故障注入全过前不进入公网打包 |
 
-> **2026-12-14 范围收敛说明**：按 `CORP-DSH-PLAN-049` V1.1.1（决策 D-1a / D-1b），`packages/iam-core/`（`@heluo/iam-core`）已回收至自包含的 `packages/forge-core-iam/`，`services/forge-desktop/drivers/`（`RuntimeDriver`、`DshWorkspaceDriver`、`CoremailStandaloneDriver`）及 `public-profile.json` 已拆平移除；小原 Work 融合态沿用原生 `main.mjs` / `shell.mjs` 装配与 `AuthBroker` / `RuntimeStdinHandshake` 契约，不执行公网独立态打包。
->
 > 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 对应阶段：Phase 0 / Phase 2 · 核心改造范围：`packages/iam-core/`、`services/forge-desktop/src/`、`services/forge-desktop/drivers/`。
 
 ---

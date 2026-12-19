@@ -12,11 +12,9 @@
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
+| 最后更新 | 2026-12-12 |
 | 门禁 | 单主控避让、同源租约代理 Cookie 隔离、三类下载白名单、正文沙箱剪贴板拒绝与休眠唤醒 SSE 自愈全过前不进入生产 |
 
-> **2026-12-14 范围收敛说明**：按 [CORP-DSH-PLAN-049](../../plans/2026-12-14-coremail-standalone-decoupling-change-plan.md)（V1.1.1），本子方案中涉及公网独立 APP 态的 `CoremailStandaloneDriver`、`localApiToken` `webRequest` 注入与 `?embed=desktop` 独立壳条款已停用；小原 Work 内置融合态（`?embed=dsh`）单主控面板、同源反向代理、`heluo-dsh-mail/v1`、三类流式下载白名单、正文沙箱剪贴板守卫及休眠唤醒 SSE 自愈全部保留生效。
->
 > 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 对应阶段：Phase 1 · 核心改造范围：`scripts/lib/coremail-host/`、`services/forge-desktop/src/navigation.mjs`、`services/forge-desktop/src/shell/window-controller.mjs`、`services/forge-desktop/src/power-monitor.mjs`、上游 Coremail 套件（`src/managed/dsh-host.js` [Modify]、`src/managed/local-session.js` [Modify]、`packages/dsh-mail/client.js` [Modify]、`webui/src/navigation.ts` [Modify] 及 `webui/`）。
 
 ---

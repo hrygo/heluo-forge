@@ -10,10 +10,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -36,11 +35,10 @@ function temp(t, prefix = 'forge-delivery-test-') {
   return root;
 }
 
-function neutralPatch({ managedActivation = false } = {}) {
+function neutralPatch() {
   return [
     '# fixture composition',
     '- insert:',
-    ...(managedActivation ? ['    - id: heluo-enterprise-base', "      name: '@heluo/forge-enterprise-bundle'"] : []),
     '    - id: heluo-iam',
     "      name: '@heluo/forge-core-iam'",
     '    - id: heluo-gitee',
@@ -56,15 +54,14 @@ function neutralPatch({ managedActivation = false } = {}) {
   ].join('\n');
 }
 
-function publicTarball({ managedActivation = false } = {}) {
+function publicTarball() {
   return writeBundleTarball([
     {
       path: 'package.json',
       body: `${JSON.stringify({ name: '@heluo/forge-enterprise-bundle', version: '0.1.0', license: 'Apache-2.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }, null, 2)}\n`,
     },
-    { path: 'cordis.patch.yml', body: neutralPatch({ managedActivation }) },
+    { path: 'cordis.patch.yml', body: neutralPatch() },
     { path: 'README.md', body: '# fixture\n' },
-    ...(managedActivation ? [{ path: 'src/managed-activation.mjs', body: 'export function runManagedActivation() {}\n' }] : []),
     { path: 'node_modules/@heluo/forge-plugin-skills-manager/lib/nacos.js',
       body: readFileSync(new URL('../packages/forge-plugin-skills-manager/lib/nacos.js', import.meta.url)) },
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((name) => ({
@@ -78,10 +75,10 @@ function publicTarball({ managedActivation = false } = {}) {
   ]);
 }
 
-function fixture(t, options) {
+function fixture(t) {
   const root = temp(t);
   const publicPath = join(root, 'public.tgz');
-  const bytes = publicTarball(options);
+  const bytes = publicTarball();
   writeFileSync(publicPath, bytes);
   const configPath = join(root, 'enterprise.env');
   writeFileSync(
@@ -133,50 +130,6 @@ test('delivery plan distinguishes Nacos password from an explicitly embedded IAM
     assert.deepEqual(result.plan.embeddedSecrets, []);
     assert.doesNotMatch(JSON.stringify(result.plan), /synthetic-client-secret|synthetic-password/);
   }
-});
-
-test('Coremail confirmation binds the approved inputs recorded in the written private artifact', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t, { managedActivation: true });
-  const output = join(root, 'delivery');
-  const coremail = {
-    releaseLockSha256: 'a'.repeat(64),
-    target: 'macos-arm64',
-    closureSha256: 'e'.repeat(64),
-    enterpriseProfileSha256: 'b'.repeat(64),
-    enterpriseProfileContentSha256: 'f'.repeat(64),
-    recipientPolicySha256: 'c'.repeat(64),
-  };
-  const input = { publicPath, publicSha256: sha256, configPath, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT, coremail };
-  expectCode(() => buildDelivery({ ...input, coremail: { ...coremail, closureSha256: undefined }, dryRun: true }),
-    'COREMAIL_BUILD_INVALID');
-  const preview = buildDelivery({ ...input, dryRun: true });
-  for (const field of Object.keys(coremail)) {
-    const changed = { ...coremail, [field]: field === 'target' ? 'windows-x64' : 'd'.repeat(64) };
-    assert.notEqual(buildDelivery({ ...input, coremail: changed, dryRun: true }).digest, preview.digest, field);
-    expectCode(() => buildDelivery({ ...input, coremail: changed, confirm: preview.digest }), 'CONFIRM_MISMATCH');
-    assert.equal(existsSync(output), false);
-    assert.equal(existsSync(`${output}.zip`), false);
-  }
-  const delivered = buildDelivery({ ...input, confirm: preview.digest });
-  const entries = readBundleEntries(readFileSync(delivered.privateTarball), { withContent: true });
-  assert.deepEqual(preview.plan.coremail, coremail);
-  const { name, exports, dsh } = JSON.parse(entries.find(({ path }) => path === 'package.json').content);
-  const patch = entries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
-  assert.match(patch, new RegExp(`- id: heluo-enterprise-base\\n +name: '${name}'\\n`, 'u'));
-  assert.equal([...patch.matchAll(new RegExp(`^ +name: '${name}'$`, 'gmu'))].length, 1);
-  assert.equal(dsh.client.platform, 'web');
-  const entry = entries.find(({ path }) => path === exports['.'].slice(2));
-  assert.match(entry.content.toString('utf8'), /mountEnterpriseBase\(ctx\);\s*ctx\.plugin\(\{ \.\.\.coremail, inject: \['forgeEnterpriseBase', \.\.\.coremail\.inject\] \}\);/u);
-  const host = entries.find(({ path }) => path === exports['./coremail'].slice(2));
-  assert.match(host.content.toString('utf8'), /from '\.\.\/heluo-private-release\.json' with \{ type: 'json' \}/u);
-  assert.deepEqual(JSON.parse(entries.find(({ path }) => path === 'heluo-private-release.json').content).coremail, coremail);
-  assert.deepEqual(JSON.parse(readFileSync(join(dirname(delivered.privateTarball), 'private-release.json'))).coremail, coremail);
-
-  for (const name of ['install-macos.command', 'install-linux.sh', 'install-windows.cmd']) {
-    assert.equal(existsSync(join(output, 'installer', name)), false, `${name} should be retired`);
-  }
-  const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
-  assert.match(guide, /## Coremail 目标说明[\s\S]*本包的 Coremail 目标为 `macos-arm64`/u);
 });
 
 test('dry-run prints the redacted plan and writes nothing', (t) => {
@@ -545,7 +498,6 @@ function packageDelivery({ publicPath, configPath, sha256 }, output, extra = {})
   const plan = buildDelivery({ ...base, dryRun: true, ...extra });
   return buildDelivery({ ...base, confirm: plan.digest.slice(0, 16), ...extra });
 }
-
 
 test('zip failure publishes nothing, so a retry is not blocked by OUTPUT_EXISTS', (t) => {
   const { root, publicPath, configPath, sha256 } = fixture(t);

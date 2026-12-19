@@ -12,11 +12,9 @@
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
+| 最后更新 | 2026-12-12 |
 | 门禁 | 仅写入草稿绝不自动发送（CI 静态扫描零 `.submit(`/`requestSubmit(`/`conversation.send(`/合成 `Enter` + 运行时 Spy 断言）、非空及未知草稿防覆盖确认、`handoffToAgentAck` 两阶段握手、`origin`/`event.source` 严格校验及 `T-17..T-20` 验收全绿前不合并 |
 
-> **2026-12-14 范围收敛说明**：按 [CORP-DSH-PLAN-049](../../plans/2026-12-14-coremail-standalone-decoupling-change-plan.md)（V1.1.1），本子方案面向小原 Work 内置融合态（`?embed=dsh`）的「交给 Agent」聊天框直连联动规范全部保留生效；文中提及的公网独立 APP（`?embed=desktop`）条款已不再规划，传统 Web 态降级剪贴板能力继续保持零回归。
->
 > 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 对应阶段：Phase 1（融合态闭环增量） · 关联子方案：[子方案 4：小原 Work 内置融合、前端双态适配与安全隔离闭环](04-workspace-fusion-and-web-security.md)（CORP-DSH-DESIGN-032D）、[子方案 6：双制包流水线、门禁校验与三网全量验收矩阵](06-packaging-ci-and-verification-matrix.md)（CORP-DSH-DESIGN-032F）、[子方案 7：前端双态响应式布局、防双侧栏挤压与容器查询适配规范](07-responsive-layout-and-embed-adaptation.md)（CORP-DSH-DESIGN-032G） · 关联议题：`hrygo/heluo-forge#928`、上游 Coremail 套件 `#146`。
 
 ---
