@@ -69,12 +69,12 @@ test('version formatting is normalized consistently across About, status summary
   ]);
   assert.deepEqual(formatAboutDetails({ appVersion: '', dshVersion: undefined }), []);
 
-  assert.equal(formatStatusSummary(baseSnapshot({ appVersion: 'v0.2.10' })), '小原 Work v0.2.10 · 运行中');
-  assert.equal(formatStatusSummary(baseSnapshot({ appVersion: undefined })), '小原 Work · 运行中');
-  assert.equal(formatStatusSummary(baseSnapshot({ quitting: true })), '小原 Work v0.2.10 · 正在退出');
-  assert.equal(formatStatusSummary(baseSnapshot({ workspaceLoaded: false, pendingRetry: true })), '小原 Work v0.2.10 · 初始化中');
-  assert.equal(formatStatusSummary(baseSnapshot({ workspaceLoaded: false, pendingWorkspaceRetry: true })), '小原 Work v0.2.10 · 工作台未就绪');
-  assert.equal(formatStatusSummary(baseSnapshot({ workspaceLoaded: false })), '小原 Work v0.2.10 · 启动中');
+  assert.equal(formatStatusSummary(baseSnapshot({ appVersion: 'v0.2.10' })), '小原 Work v0.2.10');
+  assert.equal(formatStatusSummary(baseSnapshot({ appVersion: undefined })), '小原 Work');
+  assert.equal(formatStatusSummary(baseSnapshot({ quitting: true })), '小原 Work v0.2.10');
+  assert.equal(formatStatusSummary(baseSnapshot({ workspaceLoaded: false, pendingRetry: true })), '小原 Work v0.2.10');
+  assert.equal(formatStatusSummary(baseSnapshot({ workspaceLoaded: false, pendingWorkspaceRetry: true })), '小原 Work v0.2.10');
+  assert.equal(formatStatusSummary(baseSnapshot({ workspaceLoaded: false })), '小原 Work v0.2.10');
 
   assert.equal(
     formatTrayToolTip(baseSnapshot({ updateModel: { phase: 'available', version: 'v0.2.11' } })),
@@ -174,7 +174,7 @@ test('recovery, CLI repair, logs, and About propagate to fallbackHelp when tray 
   );
   assert.equal(
     withoutTray.byId.get(COMMAND_IDS.CLI_REPAIR).label,
-    '修复命令行工具（需用完整命令）',
+    '修复命令行（需手动）',
   );
 });
 

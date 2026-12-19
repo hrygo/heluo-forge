@@ -261,10 +261,14 @@ export function createTrayController({ electron, options, context, log, bridge }
       ...maintenanceCommands.map(toTrayItem),
     ];
 
-    return [
-      { label: resolved.statusSummary, enabled: false },
+    const topItems = [
+      ...(resolved.statusSummary ? [{ label: resolved.statusSummary, enabled: false }] : []),
       ...promotedCommands.map(toTrayItem),
-      divider,
+    ];
+
+    return [
+      ...topItems,
+      ...(topItems.length > 0 ? [divider] : []),
       ...(settingsCmd ? [toTrayItem(settingsCmd)] : []),
       ...(moreSubmenu.length > 0 ? [{ label: '更多', submenu: moreSubmenu }] : []),
       divider,

@@ -116,7 +116,7 @@ test('the tray shows the way to the logs when there are any, and says when they 
   const menu = fx.trays[0].menu;
   const more = menu.find(({ label }) => label === '更多');
   assert.ok(Array.isArray(more?.submenu), 'log folder lives inside the 更多 submenu');
-  const item = more.submenu.find(({ label }) => label === '打开日志文件夹');
+  const item = more.submenu.find(({ label }) => label === '打开日志');
   assert.ok(item, 'the way to the logs is in the tray submenu');
   assert.equal(menu.at(-1).label, '退出');
   item.click();
@@ -132,7 +132,7 @@ test('the tray shows the way to the logs when there are any, and says when they 
   // Without a log there is no way to show.
   const silent = world(t);
   await silent.shell.outcome;
-  assert.equal(findTrayItem(silent, '打开日志文件夹'), undefined);
+  assert.equal(findTrayItem(silent, '打开日志'), undefined);
 });
 
 test('the tray opens with what the shell is and which version it is, and says what there is to know', async (t) => {
@@ -141,22 +141,22 @@ test('the tray opens with what the shell is and which version it is, and says wh
   const fx = world(t, { appVersion: '0.1.27', resolveEnv: () => envPromise });
   await tick();
   await tick();
-  assert.deepEqual(fx.trays[0].menu[0], { label: '小原 Work v0.1.27 · 启动中', enabled: false });
+  assert.deepEqual(fx.trays[0].menu[0], { label: '小原 Work v0.1.27', enabled: false });
   assert.equal(fx.trays[0].toolTip, '小原 Work');
 
   releaseEnv({ PATH: '/usr/bin' });
   assert.equal((await fx.shell.outcome).started, true);
   await tick();
-  assert.deepEqual(fx.trays[0].menu[0], { label: '小原 Work v0.1.27 · 运行中', enabled: false });
-  assert.equal(fx.trays[0].menu[0].click, undefined, 'the status line is not an action');
+  assert.deepEqual(fx.trays[0].menu[0], { label: '小原 Work v0.1.27', enabled: false });
+  assert.equal(fx.trays[0].menu[0].click, undefined, 'the version header is not an action');
 
   const bare = world(t);
   await bare.shell.outcome;
-  assert.deepEqual(bare.trays[0].menu[0], { label: '小原 Work · 运行中', enabled: false });
+  assert.deepEqual(bare.trays[0].menu[0], { label: '小原 Work', enabled: false });
 
   const prefixed = world(t, { appVersion: 'v0.1.27' });
   await prefixed.shell.outcome;
-  assert.equal(prefixed.trays[0].menu[0].label, '小原 Work v0.1.27 · 运行中');
+  assert.equal(prefixed.trays[0].menu[0].label, '小原 Work v0.1.27');
 });
 
 test('the tooltip says what there is to know: an update to take, or a setup to handle', async (t) => {
@@ -174,7 +174,7 @@ test('the tooltip says what there is to know: an update to take, or a setup to h
   findTrayItem(downloading, '检查更新').click();
   await new Promise((settle) => setTimeout(settle, 20));
   assert.equal(downloading.trays[0].toolTip, '小原 Work — 正在下载更新 v0.1.28');
-  assert.deepEqual(downloading.trays[0].menu[0], { label: '小原 Work v0.1.27 · 运行中', enabled: false });
+  assert.deepEqual(downloading.trays[0].menu[0], { label: '小原 Work v0.1.27', enabled: false });
 
   const ready = world(t, {
     appVersion: '0.1.27',
@@ -191,7 +191,7 @@ test('the tooltip says what there is to know: an update to take, or a setup to h
   });
   assert.equal((await stopped.shell.outcome).started, false);
   assert.equal(stopped.trays[0].toolTip, '小原 Work — 需要处理配置');
-  assert.deepEqual(stopped.trays[0].menu[0], { label: '小原 Work v0.1.27 · 初始化中', enabled: false });
+  assert.deepEqual(stopped.trays[0].menu[0], { label: '小原 Work v0.1.27', enabled: false });
 });
 
 for (const platform of ['darwin', 'win32']) {
@@ -488,10 +488,10 @@ test('win32 and linux expose minimal tray menu without About or Show Window, and
     assert.equal((await withTray.shell.outcome).started, true);
     assert.deepEqual(withTray.applicationMenus, [], `${platform} with tray keeps no window application menu`);
     const trayLabels = withTray.trays[0].menu.map((item) => item.label ?? item.type);
-    assert.deepEqual(trayLabels, ['小原 Work v0.2.10 · 运行中', 'separator', '设置…', '更多', 'separator', '退出'], `${platform} tray uses compact 3-group layout`);
+    assert.deepEqual(trayLabels, ['小原 Work v0.2.10', 'separator', '设置…', '更多', 'separator', '退出'], `${platform} tray uses compact 3-group layout`);
     assert.equal(findTrayItem(withTray, '显示窗口'), undefined, `${platform} tray omits 显示窗口`);
     assert.equal(findTrayItem(withTray, '关于 小原 Work'), undefined, `${platform} tray omits 关于 小原 Work`);
-    assert.ok(findTrayItem(withTray, '打开日志文件夹'), `${platform} tray places log folder inside 更多`);
+    assert.ok(findTrayItem(withTray, '打开日志'), `${platform} tray places log folder inside 更多`);
 
     // Without a tray, recovery + logs + About appear in the fallback Help menu.
     const noTray = world(t, {
@@ -505,7 +505,7 @@ test('win32 and linux expose minimal tray menu without About or Show Window, and
     assert.ok(Array.isArray(fallbackMenu) && fallbackMenu[0]?.label === '帮助', `${platform} no-tray fallback uses 帮助 menu`);
     const helpLabels = fallbackMenu[0].submenu.map((item) => item.label ?? item.type);
     assert.ok(helpLabels.includes('重试企业配置'), `${platform} fallback Help menu includes recovery action`);
-    assert.ok(helpLabels.includes('打开日志文件夹'), `${platform} fallback Help menu includes log folder`);
+    assert.ok(helpLabels.includes('打开日志'), `${platform} fallback Help menu includes log folder`);
     assert.ok(helpLabels.includes('关于 小原 Work'), `${platform} fallback Help menu includes About`);
   }
 });
@@ -626,16 +626,16 @@ test('packaged tray uses 3-group layout with 更多 submenu and promotes urgent 
   const menu = fx.trays[0].menu;
   assert.deepEqual(
     menu.map((item) => item.label ?? item.type),
-    ['小原 Work v0.3.1 · 运行中', 'separator', '设置…', '更多', 'separator', '退出'],
+    ['小原 Work v0.3.1', 'separator', '设置…', '更多', 'separator', '退出'],
   );
   assert.equal(findTrayItem(fx, '显示窗口'), undefined);
   assert.equal(findTrayItem(fx, '关于 小原 Work'), undefined);
   const more = menu.find(({ label }) => label === '更多');
   assert.deepEqual(
     more.submenu.map((item) => item.label ?? item.type),
-    ['开机自动启动', '全局快捷键唤起', 'separator', '检查更新', '修复命令行工具', '打开日志文件夹'],
+    ['开机自启', '全局快捷键', 'separator', '检查更新', '修复命令行工具', '打开日志'],
   );
-  const hotkeyItem = more.submenu.find(({ label }) => label === '全局快捷键唤起');
+  const hotkeyItem = more.submenu.find(({ label }) => label === '全局快捷键');
   assert.equal(hotkeyItem.accelerator, 'CommandOrControl+Shift+X');
 
   // Trigger an available update: promoted directly below status line, and 检查更新 is hidden from 更多.
@@ -643,7 +643,7 @@ test('packaged tray uses 3-group layout with 更多 submenu and promotes urgent 
   findTrayItem(fx, '检查更新').click();
   await new Promise((settle) => setTimeout(settle, 30));
   const promotedMenu = fx.trays[0].menu;
-  assert.equal(promotedMenu[0].label, '小原 Work v0.3.1 · 运行中');
+  assert.equal(promotedMenu[0].label, '小原 Work v0.3.1');
   assert.match(promotedMenu[1].label, /^更新待安装 v0\.3\.2|^发现新版本 v0\.3\.2/u);
   assert.equal(promotedMenu[2].type, 'separator');
   const promotedMore = promotedMenu.find(({ label }) => label === '更多');
@@ -657,10 +657,10 @@ test('packaged tray uses 3-group layout with 更多 submenu and promotes urgent 
   const urgentMenu = fx.trays[0].menu;
   const firstSep = urgentMenu.findIndex(({ type }) => type === 'separator');
   const topLabels = urgentMenu.slice(0, firstSep).map(({ label }) => label);
-  assert.ok(topLabels.includes('修复命令行工具（暂不可用）'), 'urgent CLI repair is promoted to the top group');
+  assert.ok(topLabels.includes('修复命令行（不可用）'), 'urgent CLI repair is promoted to the top group');
   const urgentMore = urgentMenu.find(({ label }) => label === '更多');
   assert.equal(
-    urgentMore.submenu.some(({ label }) => label?.startsWith('修复命令行工具')),
+    urgentMore.submenu.some(({ label }) => label?.startsWith('修复命令行')),
     false,
     'promoted CLI repair is not duplicated inside 更多',
   );

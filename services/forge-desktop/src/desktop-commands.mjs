@@ -93,17 +93,7 @@ function isWorkspaceUnready(snapshot) {
 export function formatStatusSummary(snapshot) {
   const title = snapshot.title ?? '小原 Work';
   const versionTag = formatVersionTag(snapshot.appVersion);
-  const versionSuffix = versionTag === '' ? '' : ` ${versionTag}`;
-  const state = snapshot.quitting
-    ? '正在退出'
-    : snapshot.workspaceLoaded
-      ? '运行中'
-      : (snapshot.firstRunInstallActive || snapshot.pendingRetry || snapshot.pendingProfileReset)
-        ? '初始化中'
-        : isWorkspaceUnready(snapshot)
-          ? '工作台未就绪'
-          : '启动中';
-  return `${title}${versionSuffix} · ${state}`;
+  return versionTag === '' ? title : `${title} ${versionTag}`;
 }
 
 /** Format the tray icon hover tooltip for the current state snapshot. */
@@ -141,14 +131,14 @@ function trayUpdateNoticeLabel(model) {
     case 'pending': return `等待安装${versionSuffix} 完成`;
     case 'download-error':
     case 'apply-error':
-    case 'open-error': return '更新未完成，点击处理';
+    case 'open-error': return '更新未完成';
     default: return '检查更新';
   }
 }
 
 function cliRepairLabel(cliOutcome) {
-  if (cliOutcome?.status === 'unavailable') return '修复命令行工具（暂不可用）';
-  if (cliOutcome?.status === 'path-manual') return '修复命令行工具（需用完整命令）';
+  if (cliOutcome?.status === 'unavailable') return '修复命令行（不可用）';
+  if (cliOutcome?.status === 'path-manual') return '修复命令行（需手动）';
   return '修复命令行工具';
 }
 
@@ -345,7 +335,6 @@ export function resolveDesktopCommands(snapshot) {
       trayLabel: trayUpdateNoticeLabel(updateModel),
       enabled: !quitting,
       visible: true,
-      trayAccelerator: 'CommandOrControl+Alt+U',
       surfaces: ['appMenu', 'tray'],
       group: 'update',
       meta: { phase: updateModel.phase, version: updateModel.version ?? null },
@@ -382,7 +371,7 @@ export function resolveDesktopCommands(snapshot) {
   if (controlsAvailable) {
     commands.push({
       id: COMMAND_IDS.NATIVE_OPEN_AT_LOGIN,
-      label: '开机自动启动',
+      label: '开机自启',
       enabled: !quitting,
       visible: true,
       checked: openAtLogin,
@@ -392,7 +381,7 @@ export function resolveDesktopCommands(snapshot) {
     });
     commands.push({
       id: COMMAND_IDS.NATIVE_GLOBAL_HOTKEY,
-      label: '全局快捷键唤起',
+      label: '全局快捷键',
       enabled: !quitting,
       visible: true,
       checked: globalHotkeyEnabled,
@@ -407,7 +396,7 @@ export function resolveDesktopCommands(snapshot) {
   if (hasLogDirectory) {
     commands.push({
       id: COMMAND_IDS.LOGS_OPEN,
-      label: '打开日志文件夹',
+      label: '打开日志',
       enabled: true,
       visible: true,
       surfaces: ['tray', 'fallbackHelp', 'appMenuHelp'],
