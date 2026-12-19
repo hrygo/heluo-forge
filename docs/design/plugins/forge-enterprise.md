@@ -153,7 +153,7 @@ O3 要求企业 IAM 是唯一登录，因此本包在补丁层默认关闭以下
 
 #### 5.1.1 禁用实验（本机实测 2026-10-24）
 
-[cordis.patch.yml](../../../packages/forge-enterprise-bundle/cordis.patch.yml) 通过 `dsh.bundle.patch` 装配通用企业底座，停用七个官方账号、模型与明文凭据行。研发设置、Issue 交付 Skill、DevOps 和 Gitee 由独立研发套件装配。 [企业研发工具套件详细设计](forge-engineering.md)
+[cordis.patch.yml](../../../packages/forge-enterprise-bundle/cordis.patch.yml) 通过 `dsh.bundle.patch` 装配通用企业底座，停用七个官方账号、模型与明文凭据行。研发设置、Issue 交付 Skill、内网浏览器自动化 Skill、DevOps 和 Gitee 由独立研发套件装配。 [企业研发工具套件详细设计](forge-engineering.md)
 
 | 步骤 | 命令 | 结果 |
 |---|---|---|

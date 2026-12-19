@@ -199,7 +199,7 @@ flowchart TB
   SMAN -->|"只读发现与下载"| NACOS
 ```
 
-> 图：客户端 / DSH 运行时 / 企业能力 / 企业平台四层；能力格是职责视图，不等于现有 Host 挂载行。企业语义由 Skill 提供，研发执行归 Teamflow。通用底座 `@heluo/forge-enterprise-bundle` 插入 credentials-keychain、policy、IAM、brand 四个 Host；可选研发套件 `@heluo/forge-engineering-bundle` 通过底座装配门提供 `heluo-engineering-ui`、`heluo-issue-delivery-skill`、`forge-devops` 和 `forge-gitee`，复用底座唯一的 `heluo-policy`；SDD 已于 2026-11-03 退役，不是 Host。运行时中未逐一展开的 `authorization`、`settings`、`webServer` 见 §5。
+> 图：客户端 / DSH 运行时 / 企业能力 / 企业平台四层；能力格是职责视图，不等于现有 Host 挂载行。企业语义由 Skill 提供，研发执行归 Teamflow。通用底座 `@heluo/forge-enterprise-bundle` 插入 credentials-keychain、policy、IAM、brand 四个 Host；可选研发套件 `@heluo/forge-engineering-bundle` 通过底座装配门提供 `heluo-engineering-ui`、`heluo-issue-delivery-skill`、`heluo-browser-automation-skill`、`forge-devops` 和 `forge-gitee`，复用底座唯一的 `heluo-policy`；SDD 已于 2026-11-03 退役，不是 Host。运行时中未逐一展开的 `authorization`、`settings`、`webServer` 见 §5。
 
 五条请求路径：
 
@@ -260,7 +260,7 @@ flowchart TB
 |---|---|---|---|
 | `@heluo/forge-enterprise-bundle` | 唯一企业根组合包 | 独占企业身份、凭据、策略、品牌、压缩默认值与官方入口覆盖；不依赖、不装配任何业务扩展 | `cordis.patch.yml`、`forgeEnterpriseBase` |
 | `@heluo/forge-plugin-skills-manager` | 可选 Host + Client 扩展 | 本地技能管理与 Nacos 只读发现、下载 | 企业底座；宿主技能、会话与连接服务 |
-| `@heluo/forge-engineering-bundle` | 可选研发组合包 | `heluo-engineering-ui`、`heluo-issue-delivery-skill` 与所随带的 DevOps／Gitee 能力 | 企业底座；`cordis.patch.yml` |
+| `@heluo/forge-engineering-bundle` | 可选研发组合包 | `heluo-engineering-ui`、`heluo-issue-delivery-skill`、`heluo-browser-automation-skill` 与所随带的 DevOps／Gitee 能力 | 企业底座；`cordis.patch.yml` |
 | `@heluo/forge-core-iam` | 底座内件（Host + Client） | 企业 IAM 登录、刷新、登录态与网关凭据录入、账户 UI；不是官方 DSH 内置插件 | `credentials`、`webServer`、`settings`、`llm-pi-ai`（消费方）、`agentDefaultModel`；`authorization` 仅作后续通用凭据 UI 适配 |
 | `@heluo/forge-core-credentials-keychain` | 底座内件（Host） | 值级加密凭据存储与 IAM 原子事务能力 | `credentials`、`iam-atomic-store` |
 | `@heluo/forge-core-policy` | 底座内件（Host） | 唯一 `heluo-policy` 行及共享动作目录；工具门禁、路径规则、客户数据外发确认和决策审计 | `tools/pre-execute`、`tools.guard`、`otel` |

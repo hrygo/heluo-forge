@@ -124,6 +124,8 @@ test('随包资源覆盖 registry 前置、锁定安装、系统浏览器与安�
   assert.match(text, /不要向用户索要 token/u);
   assert.match(text, /已配置企业 npm 源|企业源/u);
   assert.equal(text.includes('registry.npmjs.org'), true, '要识别并停下公网默认源');
+  assert.equal(text.includes('textContent()'), true, '冒烟脚本必须实际读取 DOM 文本');
+  assert.match(text, /heading !== 'ok'/u);
   const reference = readFileSync(join(RESOURCE_BASE, 'references', 'windows.md'), 'utf8');
   assert.match(reference, /E401/u);
 });
@@ -157,6 +159,22 @@ test('三平台预设分别给出运行时、registry、浏览器与冒烟命令
   assert.equal(presets.linux.includes('node.exe'), false, 'Linux 不得沿用 Windows 的 node.exe');
   assert.equal(presets.macos.includes('node.exe'), false, 'macOS 不得沿用 Windows 的 node.exe');
   assert.equal(presets.windows.includes('XDG_STATE_HOME'), false, 'Windows 不得沿用 Linux 的 XDG 路径');
+});
+
+test('三平台 registry 检查、view 与安装都使用同一专用目录', () => {
+  const preset = (name) => readFileSync(join(RESOURCE_BASE, 'references', name), 'utf8');
+  const windows = preset('windows.md');
+  const macos = preset('macos.md');
+  const linux = preset('linux.md');
+  const windowsDir = windows.indexOf('Push-Location $dir');
+  assert.ok(windowsDir >= 0 && windowsDir < windows.indexOf('& $node $pnpm config get registry'), 'Windows 必须先进入专用目录再检查 registry');
+  assert.ok(windowsDir < windows.indexOf('& $node $pnpm view playwright-core'), 'Windows view 必须留在专用目录');
+  assert.ok(windowsDir < windows.indexOf('& $node $pnpm add playwright-core'), 'Windows add 必须留在专用目录');
+  for (const [platform, text] of [['macOS', macos], ['Linux', linux]]) {
+    for (const command of ['config get registry', 'view playwright-core', 'add playwright-core']) {
+      assert.equal(text.includes(`( cd "$dir" && "$node" "$pnpm" ${command}`), true, `${platform}: ${command} 必须在专用目录执行`);
+    }
+  }
 });
 
 test('重复 apply 幂等，dispose 撤掉自己的 provider 后可重新装配', async () => {

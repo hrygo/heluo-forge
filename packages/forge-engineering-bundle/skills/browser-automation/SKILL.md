@@ -46,9 +46,9 @@ description: 在已配置企业 npm 源的内网 Windows、macOS 或 Linux 主�
 
 若变量为空，尝试 PATH 上的 `node`（macOS/Linux 亦可 `command -v`）与 `pnpm` 并记录实际使用的绝对路径；找不到就停，不自行安装 Node。始终用找到的 Node 执行 pnpm 入口。
 
-## 2. 检查 pnpm 的 registry（必须先做）
+## 2. 在专用工作目录中检查 pnpm 的 registry（必须先做）
 
-用对应平台参考中的 Node 与 pnpm 变量检查 **`pnpm config get registry`** 的结果；在 POSIX shell 中是 `"$node" "$pnpm" config get registry`，PowerShell 中是 `& $node $pnpm config get registry`。
+先按平台参考定义并创建专用工作目录 `$dir`，**进入该目录后**再检查 **`pnpm config get registry`**（POSIX：`"$node" "$pnpm" config get registry`；PowerShell：`& $node $pnpm config get registry`）。`pnpm` 会按当前目录读取 `.npmrc`：在仓库里检查、再切到 `$dir` 安装，可能得到不同的源。后文的 `view` 与 `add` 也必须在同一个 `$dir` 内执行；中途换过目录就回到 `$dir` 重新检查。
 
 - 为空、或仍是 `https://registry.npmjs.org/` 等公网默认源：**不要安装任何包**。把对应平台参考中的 `pnpm config set registry` 命令交给用户执行（地址由用户/IT 给出，技能不猜、不写死），等用户确认设置完再继续。
 - 需要认证时，由用户在本机终端完成 npm 凭据配置；**不要向用户索要 token，也不要写进命令行、技能、日志或截图**。
@@ -56,7 +56,7 @@ description: 在已配置企业 npm 源的内网 Windows、macOS 或 Linux 主�
 
 ## 3. 只读确认包，再从企业源装精确版本
 
-先执行 `view playwright-core@<精确版本> version`（具体引用语法见平台参考）。只读探测失败时先区分：网络错、认证错、版本不存在。然后在一个**专用工作目录**（不在仓库里、不提交）安装：
+仍在上面的同一专用工作目录 `$dir` 中，先执行 `view playwright-core@<精确版本> version`（具体引用语法见平台参考）。只读探测失败时先区分：网络错、认证错、版本不存在。然后在该**专用工作目录**（不在仓库里、不提交）安装：
 
 - Windows：`%LOCALAPPDATA%\heluo-forge\browser-automation`；
 - macOS：`~/Library/Application Support/heluo-forge/browser-automation`；
@@ -72,14 +72,14 @@ description: 在已配置企业 npm 源的内网 Windows、macOS 或 Linux 主�
 cd "$dir" && "$node" "$pnpm" add playwright-core@<精确版本> --save-exact --ignore-scripts
 ```
 
-- 都进入专用目录后执行；目录内 `package.json` 的种子写法与版本核对见对应平台参考。
+- 以上 `view`、`add` 都必须在已验证 registry 的同一 `$dir` 内执行；目录内 `package.json` 的种子写法与版本核对见对应平台参考。
 - 版本要**精确锁定**并经用户/IT 认可；技能不写死会过期的版本号。
 - 只装 `playwright-core`。**不要**装完整 `playwright`、**不要**跑 `playwright install` / `pnpm exec playwright install`，不要从公网 CDN 或 GitHub 下浏览器；也不要并行装 Puppeteer 或 Chrome DevTools。
 - 源里没有该包或版本，报给用户/IT，不换公网源。
 
 ## 4. 用系统浏览器做冒烟
 
-先按平台参考定位系统浏览器（Windows / macOS 通常有 Edge 或 Chrome；Linux 可为 Chrome、Chromium 或 Edge）。用专用目录内的 `smoke.mjs` 启动**无头**系统浏览器并打开本地内容，必须拿到 title 与截图才算成功：
+先按平台参考定位系统浏览器（Windows / macOS 通常有 Edge 或 Chrome；Linux 可为 Chrome、Chromium 或 Edge）。用专用目录内的 `smoke.mjs` 启动**无头**系统浏览器并打开本地内容，必须拿到 title、DOM 文本与截图才算成功：
 
 ```js
 import { chromium } from 'playwright-core';
@@ -94,9 +94,11 @@ try {
   const page = await browserInstance.newPage({ viewport: { width: 1366, height: 900 } });
   await page.setContent('<title>heluo browser smoke</title><h1>ok</h1>');
   const title = await page.title();
-  await page.screenshot({ path: shot });
+  const heading = (await page.locator('h1').textContent())?.trim();
   if (title !== 'heluo browser smoke') throw new Error(`unexpected title: ${title}`);
-  console.log(JSON.stringify({ title, shot }));
+  if (heading !== 'ok') throw new Error(`unexpected heading: ${heading}`);
+  await page.screenshot({ path: shot });
+  console.log(JSON.stringify({ title, heading, shot }));
 } finally {
   await browserInstance.close();
 }

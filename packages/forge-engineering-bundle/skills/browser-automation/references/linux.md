@@ -21,10 +21,14 @@ fi
 
 变量为空时，只回退到 PATH 上已存在的 `node` / `pnpm`，记录实际绝对路径；都没有就停下，不安装 Node。
 
-## 2. registry 检查与用户侧设置
+## 2. 专用目录与 registry 检查
+
+专用目录使用 XDG state 路径（未设置 `XDG_STATE_HOME` 时用 `$HOME/.local/state`），不在仓库里。pnpm 会按当前目录读取 `.npmrc`：先建并进入该目录，后续 `config get registry`、`view`、`add` 都使用同一 `$dir`，避免换目录后源或凭据配置变化：
 
 ```bash
-"$node" "$pnpm" config get registry
+dir="${XDG_STATE_HOME:-$HOME/.local/state}/heluo-forge/browser-automation"
+mkdir -p "$dir"
+( cd "$dir" && "$node" "$pnpm" config get registry )
 ```
 
 结果为空或是公网默认 registry（如 `https://registry.npmjs.org/`）时停下，把设置命令交给用户（地址由用户或 IT 给，仓库与技能里不写真实内网地址）：
@@ -33,21 +37,19 @@ fi
 "$node" "$pnpm" config set registry https://registry.corp.example/npm/
 ```
 
-设置后再检查一次。需要认证时由用户在本机终端完成 npm 凭据配置，不索要、不回显、不记录 token。
+设置后再在同一 `$dir` 检查一次。需要认证时由用户在本机终端完成 npm 凭据配置，不索要、不回显、不记录 token。
 
-只读确认可用版本：
+只读确认可用版本（仍在同一 `$dir`）：
 
 ```bash
-"$node" "$pnpm" view playwright-core@<精确版本> version
+( cd "$dir" && "$node" "$pnpm" view playwright-core@<精确版本> version )
 ```
 
-## 3. 专用目录与最小 package.json
+## 3. 最小 package.json 与精确安装
 
-专用目录使用 XDG state 路径（未设置 `XDG_STATE_HOME` 时用 `$HOME/.local/state`），不在仓库里：
+仍在第 2 步的 `$dir` 中写入最小 `package.json` 并从同一目录安装：
 
 ```bash
-dir="${XDG_STATE_HOME:-$HOME/.local/state}/heluo-forge/browser-automation"
-mkdir -p "$dir"
 cat > "$dir/package.json" <<'JSON'
 {"name":"heluo-browser-automation","private":true,"type":"module"}
 JSON
@@ -73,7 +75,7 @@ browser=$(command -v google-chrome || command -v chromium || command -v microsof
 test -n "$browser" && "$node" "$dir/smoke.mjs" "$browser" "$dir/smoke.png"
 ```
 
-期望 stdout 含 `heluo browser smoke` 且截图存在。只有 title 与截图都对，才继续打开真实内网页面。Linux 的 `channel` 仅在平台实际确认支持时传；`google-chrome` 是命令名不是 `channel`，检测到的绝对路径走 `executablePath`。缺系统库、无显示会话或 AppArmor / SELinux / userns 沙箱阻止时报告 blocked：不运行会自动装系统包的 `playwright install-deps`，不默认加 `--no-sandbox`，不改安全策略。
+期望 stdout 含 title `heluo browser smoke`、DOM 文本 `ok` 且截图存在。只有 title、DOM 与截图都对，才继续打开真实内网页面。Linux 的 `channel` 仅在平台实际确认支持时传；`google-chrome` 是命令名不是 `channel`，检测到的绝对路径走 `executablePath`。缺系统库、无显示会话或 AppArmor / SELinux / userns 沙箱阻止时报告 blocked：不运行会自动装系统包的 `playwright install-deps`，不默认加 `--no-sandbox`，不改安全策略。
 
 ## 5. 常见失败
 

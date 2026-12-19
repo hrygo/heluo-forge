@@ -20,9 +20,14 @@ if ((Test-Path $node) -and (Test-Path $pnpm)) { & $node --version; & $node $pnpm
 
 变量为空时，只回退到 PATH 上已存在的 `node` / `pnpm`（`Get-Command`），记录实际绝对路径；都没有就停下，不安装 Node。
 
-## 2. registry 检查与用户侧设置
+## 2. 专用目录与 registry 检查
+
+pnpm 会按当前目录读取 `.npmrc`：先在工作区之外建专用目录并进入，后续 `config get registry`、`view`、`add` 都留在这个目录里执行，避免换目录后源或凭据配置变化。不要把 node_modules 与浏览器 profile 提交进仓库：
 
 ```powershell
+$dir = Join-Path $env:LOCALAPPDATA 'heluo-forge\browser-automation'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+Push-Location $dir
 & $node $pnpm config get registry
 ```
 
@@ -32,28 +37,25 @@ if ((Test-Path $node) -and (Test-Path $pnpm)) { & $node --version; & $node $pnpm
 & $node $pnpm config set registry https://registry.corp.example/npm/
 ```
 
-设置后再执行一次 `config get registry` 确认。需要认证时由用户在本机终端完成 npm 凭据配置，不索要、不回显、不记录 token。
+设置后再在同一 `$dir` 检查一次。需要认证时由用户在本机终端完成 npm 凭据配置，不索要、不回显、不记录 token。
 
-只读确认可用版本：
+只读确认可用版本（仍在同一 `$dir`）：
 
 ```powershell
 & $node $pnpm view playwright-core@<精确版本> version
 ```
 
-## 3. 专用目录与最小 package.json
+## 3. 最小 package.json 与精确安装
 
-在工作区之外建专用目录，避免把 node_modules 与浏览器 profile 提交进仓库：
+仍在第 2 步的 `$dir` 中写入最小 `package.json`，从同一目录安装并在完成后返回原目录：
 
 ```powershell
-$dir = Join-Path $env:LOCALAPPDATA 'heluo-forge\browser-automation'
-New-Item -ItemType Directory -Force -Path $dir | Out-Null
 @'
 {"name":"heluo-browser-automation","private":true,"type":"module"}
 '@ | Set-Content -Path (Join-Path $dir 'package.json') -Encoding utf8
-Push-Location $dir
 & $node $pnpm add playwright-core@<精确版本> --save-exact --ignore-scripts
-Pop-Location
 Get-Content (Join-Path $dir 'node_modules\playwright-core\package.json') | ConvertFrom-Json | Select-Object -ExpandProperty version
+Pop-Location
 ```
 
 `--ignore-scripts` 阻止依赖生命周期脚本；只装 `playwright-core`，它不下载浏览器。不装完整 `playwright`，不调用 `playwright install`。
@@ -81,7 +83,7 @@ Pop-Location
 Test-Path (Join-Path $dir 'smoke.png')
 ```
 
-如果浏览器不在标准位置，把检测到的绝对路径作为 `smoke.mjs` 的第一个参数，不要猜 `channel`。期望 stdout 含 `heluo browser smoke` 且截图存在。只有 title 与截图都对，才继续打开真实内网页面。
+如果浏览器不在标准位置，把检测到的绝对路径作为 `smoke.mjs` 的第一个参数，不要猜 `channel`。期望 stdout 含 title `heluo browser smoke`、DOM 文本 `ok` 且截图存在。只有 title、DOM 与截图都对，才继续打开真实内网页面。
 
 ## 5. 常见失败
 

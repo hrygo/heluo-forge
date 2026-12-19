@@ -23,10 +23,14 @@ fi
 
 变量为空时，只回退到 PATH 上已存在的 `node` / `pnpm`，记录实际绝对路径；都没有就停下，不安装 Node。
 
-## 2. registry 检查与用户侧设置
+## 2. 专用目录与 registry 检查
+
+pnpm 会按当前目录读取 `.npmrc`：先在工作区之外建专用目录并从其中检查，后续 `config get registry`、`view`、`add` 都使用同一 `$dir`，避免换目录后源或凭据配置变化。路径可能含空格，变量引用必须加引号：
 
 ```bash
-"$node" "$pnpm" config get registry
+dir="$HOME/Library/Application Support/heluo-forge/browser-automation"
+mkdir -p "$dir"
+( cd "$dir" && "$node" "$pnpm" config get registry )
 ```
 
 结果为空或是公网默认 registry（如 `https://registry.npmjs.org/`）时停下，把设置命令交给用户（地址由用户或 IT 给，仓库与技能里不写真实内网地址）：
@@ -35,21 +39,19 @@ fi
 "$node" "$pnpm" config set registry https://registry.corp.example/npm/
 ```
 
-设置后再检查一次。需要认证时由用户在本机终端完成 npm 凭据配置，不索要、不回显、不记录 token。
+设置后再在同一 `$dir` 检查一次。需要认证时由用户在本机终端完成 npm 凭据配置，不索要、不回显、不记录 token。
 
-只读确认可用版本：
+只读确认可用版本（仍在同一 `$dir`）：
 
 ```bash
-"$node" "$pnpm" view playwright-core@<精确版本> version
+( cd "$dir" && "$node" "$pnpm" view playwright-core@<精确版本> version )
 ```
 
-## 3. 专用目录与最小 package.json
+## 3. 最小 package.json 与精确安装
 
-专用目录在 `$HOME/Library/Application Support/heluo-forge/browser-automation`，不在仓库里：
+仍在第 2 步的 `$dir` 中写入最小 `package.json` 并从同一目录安装：
 
 ```bash
-dir="$HOME/Library/Application Support/heluo-forge/browser-automation"
-mkdir -p "$dir"
 cat > "$dir/package.json" <<'JSON'
 {"name":"heluo-browser-automation","private":true,"type":"module"}
 JSON
@@ -79,7 +81,7 @@ done
 "$node" "$dir/smoke.mjs" msedge "$dir/smoke.png"
 ```
 
-其它安装位置或 Chromium 传检测到的绝对路径（脚本会转成 `executablePath`）。期望 stdout 含 `heluo browser smoke` 且截图存在。只有 title 与截图都对，才继续打开真实内网页面。macOS 若以 Gatekeeper / 权限设置拒绝启动，报告 blocked，不修改安全设置。
+其它安装位置或 Chromium 传检测到的绝对路径（脚本会转成 `executablePath`）。期望 stdout 含 title `heluo browser smoke`、DOM 文本 `ok` 且截图存在。只有 title、DOM 与截图都对，才继续打开真实内网页面。macOS 若以 Gatekeeper / 权限设置拒绝启动，报告 blocked，不修改安全设置。
 
 ## 5. 常见失败
 
