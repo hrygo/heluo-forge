@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-001 |
 | 文档名称 | 文档总览 |
-| 版本 | V1.60.8 |
+| 版本 | V1.60.9 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-18 |
+| 最后更新 | 2026-12-19 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -26,7 +26,7 @@
 
 本总览负责文档导航、内容归属与治理规则。文档编号、版本、状态与责任信息只在正文维护；[文档清单](DOCUMENT-REGISTER.md)提供分类导航、只读查询入口及无正文的保留编号。
 
-当前仓库已从纯方案推进到轻量市场接入准备：索引契约、P0 取证单与 AIHUB issue #12 已建立，市场模式与当前状态见[索引契约 §1](<design/services/market-index.md#1-一页速览>)；代码存在或本地检查通过不代表 G0–G3 获批。DevOps/Gitee 按现有 CLI 只读基线评审，MCP 服务与核心补丁为条件项。
+当前轻量市场索引契约、P0 取证单与 AIHUB issue #12 已建立，市场模式与当前状态见[索引契约 §1](<design/services/market-index.md#1-一页速览>)；代码存在或本地检查通过不代表 G0–G3 获批。DevOps/Gitee 按现有 CLI 只读基线评审，MCP 服务与核心补丁为条件项。
 
 ## 2. 文档地图
 
@@ -40,13 +40,23 @@
 | [SECURITY.md](../SECURITY.md) | 安全报告、敏感信息处理与支持范围 | 不虚构联系人，不承载业务系统的完整安全设计 |
 | 本总览 / [文档清单](DOCUMENT-REGISTER.md) | 总览管导航与治理；清单提供查询入口和保留编号 | 分类、阅读路径或规则改变时才更新对应入口 |
 
+### 2.1.1 宪法与治理分层总览
+
+| 层级 | 核心载体 | 治理职责 |
+|---|---|---|
+| **L0 根入口与执行宪法** | [AGENTS.md](../AGENTS.md)、本总览、[CONTRIBUTING.md](../CONTRIBUTING.md)、[SECURITY.md](../SECURITY.md) | Agent 最高执行约束、文档治理与冲突裁决、人类协作门禁、安全底线 |
+| **L1 平台演进与总体架构** | [平台化拓展指导纲领](architecture/platform-extensibility-charter.md)（持续演进顶层宪法）、[总体架构设计](architecture/platform-architecture.md)（ADR 总账）、[品牌与体验规范](architecture/product-brand-and-employee-experience.md)及专项架构文档 | 平台边界与 R1–R12 铁律、开箱即用红线唯一权威定义、总体架构与信任边界 |
+| **L2 范围与需求真源** | [需求与场景基线](requirements/requirements-baseline.md) | 业务范围 S1–S10 / N1–N12、需求 REQ、指标 M1–M6 唯一真源 |
+| **L3 工程与插件专项规范** | `docs/engineering/`（仓库结构、开发发布约定、DSH 插件高阶规范 P1–P11、SQLite 存储、发布配置） | 包边界、装配、准入、存储、发版与静态守卫细则 |
+| **L4 可执行护栏与记忆** | `.agents/skills/`（10 个核心研发交付技能 + 1 个宣传视频技能）、`pnpm check`、敏感扫描验签、[`.pr_agent.toml`](../.pr_agent.toml)、[teamflow 记忆](teamflow/memory.md) | SOP 落地、Review 发 RC 拦截、机检闭环与长期工程备忘 |
+
 ### 2.2 领域文档职责
 
 | 目录 | 内容 | 入口 | 主要读者 |
 |---|---|---|---|
 | `requirements/` | 范围、画像、场景、需求与指标 | [需求与场景基线](<requirements/requirements-baseline.md>) | 业务方、PM、安全、试点用户 |
-| `architecture/` | 跨域决策、信任边界、领域设计、ADR | [总体架构设计](<architecture/platform-architecture.md>)；[小原 Work 平台化拓展与能力有序生长指导纲领](architecture/platform-extensibility-charter.md)；[产品品牌与员工体验规范](architecture/product-brand-and-employee-experience.md)；[专用访问评审](architecture/gateway-identity-review.md)，[静态 Key 接入](architecture/gateway-static-key-option.md)仅保留历史依据 | 架构评审、各团队负责人 |
-| `plans/` | 关键路径、门禁证据、验收与试点运行 | [推广实施方案](<plans/rollout-plan.md>)；[平台化拓展执行实施方案](plans/2026-12-18-platform-extensibility-execution-plan.md)；市场侧 [P0 接入取证单](<plans/market-p0-verification.md>)；本地实施记录 [IAM 联合变更计划](<plans/2026-11-02-iam-gateway-atomic.md>)、[默认模型只读编排计划](<plans/2026-11-02-iam-default-model-readonly.md>)、[隔离消费实施计划](<plans/2026-11-02-iam-consumer-isolated.md>)、[收尾计划](<plans/2026-11-03-iam-mock-closeout.md>)；[多端凭据存储方案](<plans/2026-11-03-credential-multiplatform.md>)（默认组合止血、非生产样机与生产门禁分开）；执行侧 [IAM Issue 实施计划](<plans/2026-11-04-iam-issues-implementation.md>)、[双端验收矩阵](<plans/2026-11-04-iam-dual-platform-acceptance.md>)、[账号启动器计划](<plans/2026-11-04-iam-launcher.md>)；历史记账 [修复验收台账](<plans/fix-acceptance-ledger.md>)；[Issue #254 审查处置与覆盖台账](<plans/2026-11-12-issue-254-review-ledger.md>) | PM、实施团队 |
+| `architecture/` | 跨域决策、信任边界、领域设计、ADR | [总体架构设计](<architecture/platform-architecture.md>)；[平台化拓展与能力有序生长指导纲领](<architecture/platform-extensibility-charter.md>)；[产品品牌与员工体验规范](architecture/product-brand-and-employee-experience.md)；[专用访问评审](architecture/gateway-identity-review.md)，[静态 Key 接入](architecture/gateway-static-key-option.md)仅保留历史依据 | 架构评审、各团队负责人 |
+| `plans/` | 关键路径、门禁证据、验收与试点运行 | [推广实施方案](<plans/rollout-plan.md>)；[平台化拓展执行实施方案](<plans/2026-12-18-platform-extensibility-execution-plan.md>)；市场侧 [P0 接入取证单](<plans/market-p0-verification.md>)；本地实施记录 [IAM 联合变更计划](<plans/2026-11-02-iam-gateway-atomic.md>)、[默认模型只读编排计划](<plans/2026-11-02-iam-default-model-readonly.md>)、[隔离消费实施计划](<plans/2026-11-02-iam-consumer-isolated.md>)、[收尾计划](<plans/2026-11-03-iam-mock-closeout.md>)；[多端凭据存储方案](<plans/2026-11-03-credential-multiplatform.md>)（默认组合止血、非生产样机与生产门禁分开）；执行侧 [IAM Issue 实施计划](<plans/2026-11-04-iam-issues-implementation.md>)、[双端验收矩阵](<plans/2026-11-04-iam-dual-platform-acceptance.md>)、[账号启动器计划](<plans/2026-11-04-iam-launcher.md>)；历史记账 [修复验收台账](<plans/fix-acceptance-ledger.md>)；[Issue #254 审查处置与覆盖台账](<plans/2026-11-12-issue-254-review-ledger.md>) | PM、实施团队 |
 | `design/` | 逐模块详细设计的索引与状态 | [设计索引](<design/README.md>) | 插件与服务开发者 |
 | `contracts/` | 外部系统字段级契约与限定范围的私有隔离契约 | [AI 网关契约](<contracts/gateway-contract.md>)；[IAM 消费隔离契约](<contracts/iam-consumer-isolated.md>)（source/mock见证/许可/合成工具与模型已分段验收；根联合已实现，本地验收已完成，真实准入未开放）；[IAM 只读订阅隔离契约](<contracts/iam-view-observer-isolated.md>)（私有source/mock接缝已验收；真实注册关闭） | 网关、模型与安全团队 |
 | `operations/` | 分发、发布、回滚、支持和运行手册 | [运维索引](<operations/README.md>) | 平台运维、IT |
