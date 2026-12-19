@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-002 |
 | 文档名称 | 逐模块设计索引 |
-| 版本 | V0.55.2 |
+| 版本 | V0.56.0 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-16 |
+| 最后更新 | 2026-12-18 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -42,6 +42,7 @@
 | `@heluo/forge-plugin-experts` | Host + Client 插件 | [专家智能体管理插件详细设计](plugins/forge-experts.md) |
 | `@heluo/forge-plugin-egm` | Host 插件（EGM 技能集随包交付） | [plugins/forge-egm.md](plugins/forge-egm.md) |
 | `@heluo/forge-plugin-desktop-actions` | Client 插件（系统文件管理器右键菜单动作） | [plugins/forge-plugin-desktop-actions.md](plugins/forge-plugin-desktop-actions.md) |
+| `@heluo/forge-plugin-ontology` | Host + Client 插件（项目本体与团队经验层，随包 Skill） | [plugins/forge-ontology.md](plugins/forge-ontology.md) |
 | `@heluo/forge-sdd` | 已退役（包与 CLI 已删除；非 Host） | [plugins/forge-sdd.md](plugins/forge-sdd.md) |
 | 原生插件市场 | DSH 内置 + AIHUB 索引 | [plugins/forge-market.md](plugins/forge-market.md) |
 
