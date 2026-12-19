@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { chromeInjectionCss, chromeInjectionScript, DARK_BACKGROUND, DARK_SYMBOL_COLOR, LIGHT_BACKGROUND, LIGHT_SYMBOL_COLOR, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
-import { LAUNCH, tick, temp, employeePackage, recordingLog, world, toldOf, findTrayItem } from './helpers/fake-electron.mjs';
+import { LAUNCH, tick, temp, employeePackage, recordingLog, world, toldOf, findTrayItem, until } from './helpers/fake-electron.mjs';
 
 test('on win32 and linux the shell sets no application menu of its own; on darwin it sets a localized Chinese menu', async (t) => {
   for (const platform of ['win32', 'linux']) {
@@ -616,7 +616,12 @@ test('packaged tray uses 3-group layout with 更多 submenu and promotes urgent 
     loadInstaller: async () => ({
       CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
       runInit: async () => ({ code: 0, result: { ok: true, status: 'installed', cli: { status: cliStatus, session: 'desktop', commandPath: join(root, 'bin', 'heluo-forge') } } }),
-      repairCli: async () => ({ status: cliStatus, session: 'desktop', commandPath: join(root, 'bin', 'heluo-forge') }),
+      repairCli: async () => {
+        // A real repair awaits env refresh, asset verification and the installer; keep
+        // that asynchronous gap visible so a fixed-delay wait cannot pass by accident.
+        await new Promise((settle) => setTimeout(settle, 80));
+        return { status: cliStatus, session: 'desktop', commandPath: join(root, 'bin', 'heluo-forge') };
+      },
     }),
   });
   assert.equal((await fx.shell.outcome).started, true);
@@ -641,7 +646,7 @@ test('packaged tray uses 3-group layout with 更多 submenu and promotes urgent 
   // Trigger an available update: promoted directly below status line, and 检查更新 is hidden from 更多.
   updateResult = { status: 'available', available: { version: '0.3.2', force: false } };
   findTrayItem(fx, '检查更新').click();
-  await new Promise((settle) => setTimeout(settle, 30));
+  await until(() => fx.trays[0].menu[1]?.label?.match(/^更新待安装 v0\.3\.2|^发现新版本 v0\.3\.2/u), 'the update result to be promoted in the tray');
   const promotedMenu = fx.trays[0].menu;
   assert.equal(promotedMenu[0].label, '小原 Work v0.3.1 · 运行中');
   assert.match(promotedMenu[1].label, /^更新待安装 v0\.3\.2|^发现新版本 v0\.3\.2/u);
@@ -653,7 +658,11 @@ test('packaged tray uses 3-group layout with 更多 submenu and promotes urgent 
   // Trigger abnormal CLI repair: promoted to top group and not duplicated in 更多.
   cliStatus = 'unavailable';
   findTrayItem(fx, '修复命令行工具').click();
-  await new Promise((settle) => setTimeout(settle, 30));
+  await until(() => {
+    const current = fx.trays[0].menu;
+    const firstSeparator = current.findIndex(({ type }) => type === 'separator');
+    return firstSeparator >= 0 && current.slice(0, firstSeparator).some(({ label }) => label === '修复命令行工具（暂不可用）');
+  }, 'the failed CLI repair to be promoted to the top group');
   const urgentMenu = fx.trays[0].menu;
   const firstSep = urgentMenu.findIndex(({ type }) => type === 'separator');
   const topLabels = urgentMenu.slice(0, firstSep).map(({ label }) => label);
