@@ -193,7 +193,7 @@ window.__ModuleLoader__.load({
 .fge-tab-label{font-size:${METRICS.labelSize}px;font-weight:${METRICS.labelWeight};line-height:${METRICS.labelLine}px;color:var(--dsw-alias-label-primary)}
 .fge-tab-input-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .fge-tab-input-row .fge-input{flex:1 1 200px;min-width:0}
-.fge-tab-scalar{width:${METRICS.scalarInputWidth}px;max-width:100%}
+.fge-tab-scalar{width:${METRICS.scalarInputWidth}px;max-width:100%;font-variant-numeric:tabular-nums}
 .fge-tab-file-hidden{display:none}
 .fge-tab-feedback{font-size:${METRICS.hintSize}px;line-height:${METRICS.hintLine}px;color:var(--dsw-alias-label-secondary)}
 .fge-tab-feedback-ok{color:var(--dsw-alias-state-success-primary)}
@@ -1866,7 +1866,7 @@ window.__ModuleLoader__.load({
                     onChange: (event) => setCliPathDraft(event?.target?.value ?? ''),
                     onBlur: (event) => commitCliPath(event?.target?.value ?? cliPathDraft),
                     onKeyDown: (event) => {
-                      if (event?.key === 'Enter') commitCliPath(event?.target?.value ?? cliPathDraft);
+                      if (event?.key === 'Enter' && !event?.isComposing) commitCliPath(event?.target?.value ?? cliPathDraft);
                     },
                   }),
                   h('input', {
@@ -1929,7 +1929,7 @@ window.__ModuleLoader__.load({
                   onChange: (event) => setTimeoutDraft(event?.target?.value ?? ''),
                   onBlur: (event) => commitTimeoutSeconds(event?.target?.value ?? timeoutDraft),
                   onKeyDown: (event) => {
-                    if (event?.key === 'Enter') commitTimeoutSeconds(event?.target?.value ?? timeoutDraft);
+                    if (event?.key === 'Enter' && !event?.isComposing) commitTimeoutSeconds(event?.target?.value ?? timeoutDraft);
                   },
                 }),
                 h('span', { className: 'fge-hint' }, t('tab.field.timeoutSeconds.hint')),

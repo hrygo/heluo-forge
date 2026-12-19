@@ -470,7 +470,7 @@ window.__ModuleLoader__.load({
 .fdv-tab-path-row .fdv-input{flex:1 1 200px;margin-top:0}
 .fdv-tab-file-input{display:none}
 .fdv-tab-timeout-row{display:flex;align-items:center;gap:8px}
-.fdv-tab-timeout-row .fdv-input{width:120px;margin-top:0;font-variant-numeric:tabular-nums}
+.fdv-tab-timeout-row .fdv-input{width:${METRICS.scalarInputWidth}px;max-width:100%;margin-top:0;font-variant-numeric:tabular-nums}
 .fdv-tab-unit{font-size:${METRICS.hintSize}px;color:var(--dsw-alias-label-secondary)}
 .fdv-tab-feedback{margin:0;font-size:${METRICS.hintSize}px;line-height:${METRICS.hintLine}px;color:var(--dsw-alias-label-secondary)}
 .fdv-tab-feedback[data-tone="ok"]{color:var(--dsw-alias-state-success-primary)}
@@ -3500,7 +3500,7 @@ window.__ModuleLoader__.load({
                       setFieldErrors((prev) => omit(prev, 'dopBin'));
                     },
                     onBlur: () => commitPath(pathDraft),
-                    onKeyDown: (event) => { if (event.key === 'Enter') commitPath(pathDraft); },
+                    onKeyDown: (event) => { if (event?.key === 'Enter' && !event?.isComposing) commitPath(pathDraft); },
                   }),
                   h('input', {
                     ref: fileInputRef,
@@ -3560,7 +3560,7 @@ window.__ModuleLoader__.load({
                       setFieldErrors((prev) => omit(prev, 'timeoutMs'));
                     },
                     onBlur: () => commitTimeout(timeoutDraft),
-                    onKeyDown: (event) => { if (event.key === 'Enter') commitTimeout(timeoutDraft); },
+                    onKeyDown: (event) => { if (event?.key === 'Enter' && !event?.isComposing) commitTimeout(timeoutDraft); },
                   }),
                   h('span', { className: 'fdv-tab-unit' }, t('tab.field.timeoutUnit')),
                 ),
