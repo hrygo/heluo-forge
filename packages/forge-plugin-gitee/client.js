@@ -80,6 +80,7 @@ window.__ModuleLoader__.load({
       tagSize: 11,
       codeSize: 12,
       skeletonRow: 108,
+      scalarInputWidth: 160,
       ease: 'var(--ds-ease-in-out)',
       fast: 100,
       swap: 160,
@@ -169,6 +170,35 @@ window.__ModuleLoader__.load({
 .fge-primary:active:not(:disabled){opacity:.9}
 .fge-primary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .fge-primary:disabled{opacity:.45;cursor:default}
+.fge-tab-card{display:flex;flex-direction:column;gap:${METRICS.cardGap}px;padding:${METRICS.cardPadY}px ${METRICS.cardPadX}px;border-radius:${METRICS.radiusXl};background:var(--dsw-alias-settings-card-fill);border:${METRICS.separator}px solid var(--dsw-alias-settings-card-stroke);box-sizing:border-box}
+.fge-tab-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.fge-tab-identity{display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1 1 auto}
+.fge-tab-title-wrap{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 auto}
+.fge-tab-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fge-tab-title{margin:0;font-size:${METRICS.titleSize}px;font-weight:${METRICS.titleWeight};line-height:${METRICS.titleLine}px;color:var(--dsw-alias-label-primary)}
+.fge-tab-desc{margin:0;font-size:${METRICS.introSize}px;line-height:${METRICS.introLine}px;color:var(--dsw-alias-label-secondary)}
+.fge-tab-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:0 0 auto}
+.fge-pill{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:999px;font-size:${METRICS.tagSize}px;font-weight:${METRICS.labelWeight};line-height:16px;white-space:nowrap}
+.fge-pill-dot{width:${METRICS.dotSize}px;height:${METRICS.dotSize}px;border-radius:50%;flex:0 0 auto}
+.fge-pill-ok{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 12%,transparent);color:var(--dsw-alias-state-success-primary)}
+.fge-pill-ok .fge-pill-dot{background:var(--dsw-alias-state-success-primary)}
+.fge-pill-warn{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 12%,transparent);color:var(--dsw-alias-state-warn-primary)}
+.fge-pill-warn .fge-pill-dot{background:var(--dsw-alias-state-warn-primary)}
+.fge-pill-err{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 12%,transparent);color:var(--dsw-alias-state-error-primary)}
+.fge-pill-err .fge-pill-dot{background:var(--dsw-alias-state-error-primary)}
+.fge-pill-unset{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary)}
+.fge-pill-unset .fge-pill-dot{background:var(--dsw-alias-label-tertiary)}
+.fge-tab-panel{display:flex;flex-direction:column;gap:12px;padding-top:12px;border-top:${METRICS.separator}px solid var(--dsw-alias-border-l4)}
+.fge-tab-field{display:flex;flex-direction:column;gap:6px}
+.fge-tab-label{font-size:${METRICS.labelSize}px;font-weight:${METRICS.labelWeight};line-height:${METRICS.labelLine}px;color:var(--dsw-alias-label-primary)}
+.fge-tab-input-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fge-tab-input-row .fge-input{flex:1 1 200px;min-width:0}
+.fge-tab-scalar{width:${METRICS.scalarInputWidth}px;max-width:100%;font-variant-numeric:tabular-nums}
+.fge-tab-file-hidden{display:none}
+.fge-tab-feedback{font-size:${METRICS.hintSize}px;line-height:${METRICS.hintLine}px;color:var(--dsw-alias-label-secondary)}
+.fge-tab-feedback-ok{color:var(--dsw-alias-state-success-primary)}
+.fge-tab-feedback-warn{color:var(--dsw-alias-state-warn-primary)}
+.fge-tab-feedback-err{color:var(--dsw-alias-state-error-primary)}
 @container (max-width:519px){
   .fge-status{height:auto;min-height:${METRICS.statusHeight}px;padding:6px ${METRICS.statusPadX}px;flex-wrap:wrap}
   .fge-status-actions{width:100%;justify-content:flex-start}
@@ -176,6 +206,8 @@ window.__ModuleLoader__.load({
   .fge-card-actions{width:100%}
   .fge-cred-head{flex-direction:column;align-items:flex-start}
   .fge-footer-actions{width:100%;justify-content:flex-end}
+  .fge-tab-head{flex-direction:column;align-items:stretch}
+  .fge-tab-actions{width:100%;justify-content:flex-start}
 }
 @media (prefers-reduced-motion:reduce){
   .fge-dot,.fge-primary,.fge-btn,.fge-input{transition:none}
@@ -280,6 +312,35 @@ window.__ModuleLoader__.load({
       'credential.fail.ownerMismatch': '存在其他企业账号遗留凭据，请先清除旧配置或使用当前账号重设',
       'credential.fail.notFound': '尚未登记 Gitee 凭据扩展，请确认企业账号服务已就绪',
       'credential.fail.generic': '凭据操作未能完成，请稍后重试',
+      'tab.title': 'Gitee 工具',
+      'tab.pill.ready': '已就绪',
+      'tab.pill.missing': '未检测到',
+      'tab.pill.unconfigured': '待配置',
+      'tab.pill.loading': '检测中…',
+      'tab.pill.unavailable': '暂不可用',
+      'tab.desc.ready': '用于连接代码仓库与合并请求，已自动就绪。',
+      'tab.desc.missing': '未在本机检测到 Gitee 工具，可在高级设置中手动选择位置。',
+      'tab.desc.unconfigured': '尚未完成工具配置，可在高级设置中手动指定位置。',
+      'tab.desc.loading': '正在自动检测本机 Gitee 工具状态…',
+      'tab.desc.unavailable': '暂时无法连接 Gitee 服务，请稍后重试或点击顶部重新检测。',
+      'tab.advanced.open': '高级设置',
+      'tab.advanced.close': '收起高级设置',
+      'tab.action.pickNow': '手动选择位置',
+      'tab.action.browse': '选择文件',
+      'tab.action.resetAuto': '恢复自动查找',
+      'tab.field.cliPath': '自定义工具位置',
+      'tab.field.cliPath.placeholder': '留空则自动查找，或点击右侧选择文件',
+      'tab.field.cliPath.hint': '仅当系统自动找不到时才需要指定，修改后会自动保存并验证。',
+      'tab.field.timeoutSeconds': '等待超时（秒）',
+      'tab.field.timeoutSeconds.placeholder': '默认 {seconds} 秒',
+      'tab.field.timeoutSeconds.hint': '单次操作最长等待时间（1～600 秒），修改后自动保存。',
+      'tab.invalid.timeoutSeconds': '请输入 1 到 600 之间的整数秒数。',
+      'tab.feedback.saving': '正在保存并验证…',
+      'tab.feedback.saved': '已自动保存并验证通过。',
+      'tab.feedback.checkWarn': '已保存，但工具暂未通过验证，请检查所选文件是否正确。',
+      'tab.feedback.conflict': '配置刚刚发生变化，已为您重新读取最新状态。',
+      'tab.feedback.failed': '保存未完成，请稍后再试。',
+      'tab.feedback.readonly': '当前配置为只读状态，暂时无法修改。',
     };
 
     const en = {
@@ -379,6 +440,35 @@ window.__ModuleLoader__.load({
       'credential.fail.ownerMismatch': 'An older credential belongs to another enterprise account; clear or replace it below',
       'credential.fail.notFound': 'Gitee credential extension is not registered yet; verify account services',
       'credential.fail.generic': 'Credential update failed; retry in a moment',
+      'tab.title': 'Gitee Tools',
+      'tab.pill.ready': 'Ready',
+      'tab.pill.missing': 'Not found',
+      'tab.pill.unconfigured': 'Needs setup',
+      'tab.pill.loading': 'Checking…',
+      'tab.pill.unavailable': 'Unavailable',
+      'tab.desc.ready': 'Connects code repositories and pull requests. Ready automatically.',
+      'tab.desc.missing': 'Gitee tool was not found on this machine. Choose its location in Advanced settings.',
+      'tab.desc.unconfigured': 'Gitee tool is not configured yet. Choose its location in Advanced settings.',
+      'tab.desc.loading': 'Checking local Gitee tool status…',
+      'tab.desc.unavailable': 'Gitee service is temporarily unreachable. Try Recheck above in a moment.',
+      'tab.advanced.open': 'Advanced settings',
+      'tab.advanced.close': 'Hide advanced settings',
+      'tab.action.pickNow': 'Choose location',
+      'tab.action.browse': 'Browse file',
+      'tab.action.resetAuto': 'Use auto-detect',
+      'tab.field.cliPath': 'Custom tool location',
+      'tab.field.cliPath.placeholder': 'Leave blank for auto-detect, or browse for a file',
+      'tab.field.cliPath.hint': 'Only needed when auto-detect cannot find the tool. Changes save and verify automatically.',
+      'tab.field.timeoutSeconds': 'Timeout (seconds)',
+      'tab.field.timeoutSeconds.placeholder': 'Default {seconds} s',
+      'tab.field.timeoutSeconds.hint': 'Maximum wait time per operation (1–600 seconds). Saves automatically.',
+      'tab.invalid.timeoutSeconds': 'Enter a whole number between 1 and 600 seconds.',
+      'tab.feedback.saving': 'Saving and verifying…',
+      'tab.feedback.saved': 'Saved and verified automatically.',
+      'tab.feedback.checkWarn': 'Saved, but verification did not pass yet. Please check the selected file.',
+      'tab.feedback.conflict': 'Settings changed elsewhere; refreshed the latest status.',
+      'tab.feedback.failed': 'Could not save right now. Please try again.',
+      'tab.feedback.readonly': 'Settings are currently read-only and cannot be changed.',
     };
 
     function normalize(value) {
@@ -1446,12 +1536,430 @@ window.__ModuleLoader__.load({
       if (typeof handle === 'function') handle();
     }
 
+    const RECHECK_EVENT = 'heluo:engineering:recheck';
+
+    /**
+     * 研发工具容器子槽位组件（`heluo.engineering.tab`）：
+     * 面向非工程用户的小白降噪视图——默认仅展示单状态胶囊与一句话说明，
+     * 自定义路径（含文件选择）、超时（秒）与访问凭据全部收纳至可折叠「高级设置」，
+     * 修改后自动保存并即时验证，无底部检查/保存按钮栏。
+     */
+    function GiteeEngineeringTab(props) {
+      const t = props?.t ?? ((key) => key);
+      const explicitDeadline = Number(props?.requestDeadlineMs);
+      const [reading, setReading] = React.useState({ mode: 'loading', snapshot: null });
+      const [expanded, setExpanded] = React.useState(false);
+      const [cliPathDraft, setCliPathDraft] = React.useState('');
+      const [timeoutDraft, setTimeoutDraft] = React.useState('');
+      const [feedback, setFeedback] = React.useState(null);
+      const [busy, setBusy] = React.useState(false);
+      const busyRef = React.useRef(false);
+      const mountedRef = React.useRef(true);
+      const snapshotRef = React.useRef(null);
+      const readSeqRef = React.useRef(0);
+      const abortRef = React.useRef(null);
+      const fileInputRef = React.useRef(null);
+
+      const syncDrafts = React.useCallback((snapshot) => {
+        const entries = snapshot?.entries ?? {};
+        const cliOverride = entries.cliPath?.override;
+        const timeoutOverride = entries.timeoutMs?.override;
+        setCliPathDraft(cliOverride === null || cliOverride === undefined ? '' : normalize(cliOverride));
+        setTimeoutDraft(
+          timeoutOverride === null || timeoutOverride === undefined || !Number.isFinite(Number(timeoutOverride))
+            ? ''
+            : String(secondsOf(Number(timeoutOverride))),
+        );
+      }, []);
+
+      const load = React.useCallback(async () => {
+        const seq = readSeqRef.current + 1;
+        readSeqRef.current = seq;
+        if (!mountedRef.current) return;
+        setReading((prev) => (prev.snapshot === null ? { mode: 'loading', snapshot: null } : prev));
+        try {
+          const outcome = await fetchWithDeadline(
+            CLI_ENDPOINT,
+            { method: 'GET', headers: READ_HEADERS, credentials: 'same-origin' },
+            {
+              deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0
+                ? explicitDeadline
+                : deadlineOf(snapshotRef.current),
+              signal: abortRef.current?.signal ?? null,
+            },
+          );
+          if (seq !== readSeqRef.current || !mountedRef.current || outcome.kind === 'aborted') return;
+          if (outcome.kind !== 'ok' || outcome.response.ok !== true) {
+            setReading({ mode: 'failed', snapshot: null });
+            return;
+          }
+          let body = null;
+          try {
+            body = await outcome.response.json();
+          } catch {
+            body = null;
+          }
+          if (seq !== readSeqRef.current || !mountedRef.current) return;
+          if (body === null || typeof body !== 'object') {
+            setReading({ mode: 'failed', snapshot: null });
+            return;
+          }
+          snapshotRef.current = body;
+          syncDrafts(body);
+          const writable = !(body?.writable && body.writable.ok === false);
+          setReading({ mode: writable ? 'ready' : 'degraded', snapshot: body });
+        } catch {
+          if (seq !== readSeqRef.current || !mountedRef.current) return;
+          setReading({ mode: 'failed', snapshot: null });
+        }
+      }, [explicitDeadline, syncDrafts]);
+
+      React.useEffect(() => {
+        mountedRef.current = true;
+        abortRef.current = typeof AbortController === 'function' ? new AbortController() : null;
+        void load();
+        const onRecheck = () => { void load(); };
+        const eventTarget = (typeof window !== 'undefined' && typeof window.addEventListener === 'function')
+          ? window
+          : (typeof globalThis !== 'undefined' && typeof globalThis.window?.addEventListener === 'function'
+            ? globalThis.window
+            : null);
+        if (eventTarget !== null) {
+          eventTarget.addEventListener(RECHECK_EVENT, onRecheck);
+        }
+        return () => {
+          mountedRef.current = false;
+          if (eventTarget !== null && typeof eventTarget.removeEventListener === 'function') {
+            eventTarget.removeEventListener(RECHECK_EVENT, onRecheck);
+          }
+          const controller = abortRef.current;
+          abortRef.current = null;
+          if (controller !== null) controller.abort('unmount');
+        };
+      }, [load]);
+
+      async function saveFields(fields) {
+        const current = snapshotRef.current;
+        if (current === null || busyRef.current) return;
+        if (current.writable && current.writable.ok === false) {
+          setFeedback({ tone: 'warn', text: t('tab.feedback.readonly') });
+          return;
+        }
+        busyRef.current = true;
+        setBusy(true);
+        setFeedback({ tone: 'info', text: t('tab.feedback.saving') });
+        try {
+          const outcome = await fetchWithDeadline(
+            CLI_ENDPOINT,
+            {
+              method: 'POST',
+              headers: REQUEST_HEADERS,
+              credentials: 'same-origin',
+              body: JSON.stringify({ revision: current.revision, fields }),
+            },
+            {
+              deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0
+                ? explicitDeadline
+                : deadlineOf(snapshotRef.current),
+              signal: abortRef.current?.signal ?? null,
+            },
+          );
+          if (!mountedRef.current || outcome.kind === 'aborted') return;
+          if (outcome.kind !== 'ok') {
+            setFeedback({ tone: 'err', text: t('tab.feedback.failed') });
+            return;
+          }
+          let body = null;
+          try {
+            body = await outcome.response.json();
+          } catch {
+            body = null;
+          }
+          if (!mountedRef.current) return;
+          if (outcome.response.status === 409) {
+            setFeedback({ tone: 'warn', text: t('tab.feedback.conflict') });
+            void load();
+            return;
+          }
+          if (outcome.response.ok !== true || body?.ok !== true) {
+            setFeedback({ tone: 'err', text: t('tab.feedback.failed') });
+            return;
+          }
+          if (body.snapshot !== null && typeof body.snapshot === 'object') {
+            snapshotRef.current = body.snapshot;
+            syncDrafts(body.snapshot);
+            const writable = !(body.snapshot?.writable && body.snapshot.writable.ok === false);
+            setReading({ mode: writable ? 'ready' : 'degraded', snapshot: body.snapshot });
+          }
+          const checkOk = body.selfcheck === undefined || body.selfcheck === null || body.selfcheck.ok === true;
+          setFeedback({
+            tone: checkOk ? 'ok' : 'warn',
+            text: checkOk ? t('tab.feedback.saved') : t('tab.feedback.checkWarn'),
+          });
+        } catch {
+          if (!mountedRef.current) return;
+          setFeedback({ tone: 'err', text: t('tab.feedback.failed') });
+        } finally {
+          busyRef.current = false;
+          if (mountedRef.current) setBusy(false);
+        }
+      }
+
+      function commitCliPath(rawValue) {
+        const current = snapshotRef.current;
+        if (current === null) return;
+        const next = normalize(rawValue);
+        const base = normalize(current.entries?.cliPath?.override);
+        if (next === base) return;
+        void saveFields({ cliPath: next === '' ? null : next });
+      }
+
+      function commitTimeoutSeconds(rawValue) {
+        const current = snapshotRef.current;
+        if (current === null) return;
+        const trimmed = normalize(rawValue);
+        const baseOverride = current.entries?.timeoutMs?.override;
+        const baseSec = baseOverride === null || baseOverride === undefined ? '' : String(secondsOf(Number(baseOverride)));
+        if (trimmed === baseSec) return;
+        if (trimmed === '') {
+          void saveFields({ timeoutMs: null });
+          return;
+        }
+        if (!/^[1-9][0-9]*$/u.test(trimmed)) {
+          setFeedback({ tone: 'err', text: t('tab.invalid.timeoutSeconds') });
+          return;
+        }
+        const seconds = Number(trimmed);
+        if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) {
+          setFeedback({ tone: 'err', text: t('tab.invalid.timeoutSeconds') });
+          return;
+        }
+        void saveFields({ timeoutMs: seconds * 1000 });
+      }
+
+      async function openFilePicker() {
+        const bridge = typeof window !== 'undefined' ? window.heluoDesktop : null;
+        const picker = typeof bridge?.selectFile === 'function'
+          ? bridge.selectFile
+          : (typeof bridge?.openFileDialog === 'function' ? bridge.openFileDialog : null);
+        if (picker !== null) {
+          try {
+            const picked = await picker({ title: t('tab.field.cliPath') });
+            const resolved = typeof picked === 'string' ? picked : (typeof picked?.path === 'string' ? picked.path : '');
+            if (resolved !== '' && mountedRef.current) {
+              setCliPathDraft(resolved);
+              commitCliPath(resolved);
+            }
+            return;
+          } catch {
+            // 桌面桥不可用时退回浏览器文件选择
+          }
+        }
+        if (fileInputRef.current && typeof fileInputRef.current.click === 'function') {
+          fileInputRef.current.click();
+        }
+      }
+
+      const snapshot = reading.snapshot;
+      const cliEntry = snapshot?.entries?.cliPath ?? null;
+      const timeoutEntry = snapshot?.entries?.timeoutMs ?? null;
+      const isMissing = reading.mode !== 'loading' && reading.mode !== 'failed' && Boolean(cliEntry?.reason);
+      const isNotReady = reading.mode !== 'loading' && reading.mode !== 'failed' && !isMissing && snapshot?.ready === false;
+      const isReadOnly = reading.mode === 'degraded';
+      const defaultSeconds = secondsOf(Number(timeoutEntry?.value ?? 20000));
+      const hasCustomPath = normalize(cliEntry?.override) !== '' || normalize(cliPathDraft) !== '';
+
+      let pillTone = 'ok';
+      let pillText = t('tab.pill.ready');
+      let descText = t('tab.desc.ready');
+      if (reading.mode === 'loading') {
+        pillTone = 'unset';
+        pillText = t('tab.pill.loading');
+        descText = t('tab.desc.loading');
+      } else if (reading.mode === 'failed') {
+        pillTone = 'err';
+        pillText = t('tab.pill.unavailable');
+        descText = t('tab.desc.unavailable');
+      } else if (isMissing) {
+        pillTone = 'warn';
+        pillText = t('tab.pill.missing');
+        descText = t('tab.desc.missing');
+      } else if (isNotReady) {
+        pillTone = 'warn';
+        pillText = t('tab.pill.unconfigured');
+        descText = t('tab.desc.unconfigured');
+      }
+
+      const feedbackClass = feedback === null
+        ? 'fge-tab-feedback'
+        : (feedback.tone === 'ok'
+          ? 'fge-tab-feedback fge-tab-feedback-ok'
+          : (feedback.tone === 'warn'
+            ? 'fge-tab-feedback fge-tab-feedback-warn'
+            : (feedback.tone === 'err' ? 'fge-tab-feedback fge-tab-feedback-err' : 'fge-tab-feedback')));
+
+      return h(
+        'div',
+        { className: 'fge-root', 'data-testid': 'gitee-engineering-tab' },
+        h(
+          'div',
+          { className: 'fge-tab-card' },
+          h(
+            'div',
+            { className: 'fge-tab-head' },
+            h(
+              'div',
+              { className: 'fge-tab-identity' },
+              h('span', { className: 'fge-avatar', 'aria-hidden': 'true' }, h(GitBranchIcon)),
+              h(
+                'div',
+                { className: 'fge-tab-title-wrap' },
+                h(
+                  'div',
+                  { className: 'fge-tab-title-row' },
+                  h('h3', { className: 'fge-tab-title' }, t('tab.title')),
+                  h(
+                    'span',
+                    { className: `fge-pill fge-pill-${pillTone}`, role: 'status' },
+                    h('span', { className: 'fge-pill-dot', 'aria-hidden': 'true' }),
+                    pillText,
+                  ),
+                ),
+                h('p', { className: 'fge-tab-desc' }, descText),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'fge-tab-actions' },
+              (isMissing || isNotReady) && !expanded && !isReadOnly
+                ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'fge-primary',
+                    onClick: () => {
+                      setExpanded(true);
+                      void openFilePicker();
+                    },
+                  },
+                  t('tab.action.pickNow'),
+                )
+                : null,
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'fge-btn',
+                  'aria-expanded': expanded ? 'true' : 'false',
+                  onClick: () => setExpanded((prev) => !prev),
+                },
+                expanded ? t('tab.advanced.close') : t('tab.advanced.open'),
+              ),
+            ),
+          ),
+          expanded
+            ? h(
+              'div',
+              { className: 'fge-tab-panel' },
+              h(
+                'div',
+                { className: 'fge-tab-field' },
+                h('label', { className: 'fge-tab-label', htmlFor: 'fge-tab-cli-path' }, t('tab.field.cliPath')),
+                h(
+                  'div',
+                  { className: 'fge-tab-input-row' },
+                  h('input', {
+                    id: 'fge-tab-cli-path',
+                    type: 'text',
+                    className: 'fge-input',
+                    value: cliPathDraft,
+                    disabled: busy || isReadOnly || reading.mode !== 'ready',
+                    placeholder: t('tab.field.cliPath.placeholder'),
+                    onChange: (event) => setCliPathDraft(event?.target?.value ?? ''),
+                    onBlur: (event) => commitCliPath(event?.target?.value ?? cliPathDraft),
+                    onKeyDown: (event) => {
+                      if (event?.key === 'Enter' && !event?.isComposing) commitCliPath(event?.target?.value ?? cliPathDraft);
+                    },
+                  }),
+                  h('input', {
+                    ref: fileInputRef,
+                    type: 'file',
+                    className: 'fge-tab-file-hidden',
+                    tabIndex: -1,
+                    'aria-hidden': 'true',
+                    onChange: (event) => {
+                      const file = event?.target?.files?.[0];
+                      const pickedPath = typeof file?.path === 'string' && file.path !== '' ? file.path : (file?.name ?? '');
+                      if (pickedPath !== '') {
+                        setCliPathDraft(pickedPath);
+                        commitCliPath(pickedPath);
+                      }
+                    },
+                  }),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'fge-btn',
+                      disabled: busy || isReadOnly || reading.mode !== 'ready',
+                      onClick: () => { void openFilePicker(); },
+                    },
+                    t('tab.action.browse'),
+                  ),
+                  hasCustomPath
+                    ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'fge-btn',
+                        disabled: busy || isReadOnly || reading.mode !== 'ready',
+                        onClick: () => {
+                          setCliPathDraft('');
+                          void saveFields({ cliPath: null });
+                        },
+                      },
+                      t('tab.action.resetAuto'),
+                    )
+                    : null,
+                ),
+                h('span', { className: 'fge-hint' }, t('tab.field.cliPath.hint')),
+              ),
+              h(
+                'div',
+                { className: 'fge-tab-field' },
+                h('label', { className: 'fge-tab-label', htmlFor: 'fge-tab-timeout-sec' }, t('tab.field.timeoutSeconds')),
+                h('input', {
+                  id: 'fge-tab-timeout-sec',
+                  type: 'number',
+                  min: 1,
+                  max: 600,
+                  step: 1,
+                  className: 'fge-input fge-tab-scalar',
+                  value: timeoutDraft,
+                  disabled: busy || isReadOnly || reading.mode !== 'ready',
+                  placeholder: t('tab.field.timeoutSeconds.placeholder', { seconds: defaultSeconds }),
+                  onChange: (event) => setTimeoutDraft(event?.target?.value ?? ''),
+                  onBlur: (event) => commitTimeoutSeconds(event?.target?.value ?? timeoutDraft),
+                  onKeyDown: (event) => {
+                    if (event?.key === 'Enter' && !event?.isComposing) commitTimeoutSeconds(event?.target?.value ?? timeoutDraft);
+                  },
+                }),
+                h('span', { className: 'fge-hint' }, t('tab.field.timeoutSeconds.hint')),
+              ),
+              feedback !== null ? h('div', { className: feedbackClass, role: 'status' }, feedback.text) : null,
+              h(GiteeCredentialItem, { t, requestDeadlineMs: explicitDeadline }),
+            )
+            : null,
+        ),
+      );
+    }
+
     function apply(ctx) {
       const t = ctx.locale.bind(NS);
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'forge-gitee: copy');
       ctx.effect(() => ensureStyle(), 'forge-gitee: styles');
       // 研发组合同时装了容器（`@heluo/forge-enterprise-bundle` 的 `forge-engineering` 分区）时，
-      // 本插件不另占侧栏分区，而是把同一面板挂进容器的子槽位 `heluo.engineering.tab`
+      // 本插件不另占侧栏分区，而是把小白降噪面板挂进容器的子槽位 `heluo.engineering.tab`
       // （order 20，设计 §6.3）；单独安装单包（ADR-0012）时容器缺席，保留独立分区。
       //
       // 两个槽位的声明先后不定（容器可能晚于本插件 apply 声明，也可能在运行期被禁用而塌陷），
@@ -1473,7 +1981,7 @@ window.__ModuleLoader__.load({
             label: () => t('nav'),
             locale: NS,
             inject: () => ({ t }),
-          }, GiteeSection)
+          }, GiteeEngineeringTab)
           : ctx.slots.register({
             name: SECTION_SLOT,
             id: 'gitee',
@@ -1530,6 +2038,6 @@ window.__ModuleLoader__.load({
 
     const inject = ['slots', 'locale'];
 
-    return { apply, inject, GiteeSection, GiteeCredentialItem, StatusLine };
+    return { apply, inject, GiteeSection, GiteeEngineeringTab, GiteeCredentialItem, StatusLine };
   },
 });

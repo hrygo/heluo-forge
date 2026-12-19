@@ -85,6 +85,10 @@ test('container section renders IAM-aligned style tokens and a title-only header
     '--dsw-alias-settings-card-stroke',
     '--dsw-alias-border-l4',
     '--dsw-alias-bg-layer-2',
+    '--dsw-alias-button-primary-fill',
+    '--dsw-alias-button-primary-hover',
+    '--dsw-alias-button-floating-hover',
+    '--dsw-alias-label-primary-foreground',
     '--dsw-alias-state-business-primary',
     '--dsw-radius-xl',
     '--dsw-radius-lg',
@@ -92,11 +96,17 @@ test('container section renders IAM-aligned style tokens and a title-only header
     '--dsw-font-s-14',
     '--dsw-font-xxs-12',
     'max-width:720px',
+    'container-type:inline-size',
+    'prefers-reduced-motion:reduce',
   ]) {
     assert.ok(css.includes(token), `expected IAM token or layout rule ${token} in forge-engineering CSS`);
   }
 
-  assert.doesNotMatch(css, /--dsw-static-|--dsw-alias-brand-primary|#[0-9a-fA-F]{3,8}/u, 'no static or hex colors allowed');
+  assert.doesNotMatch(
+    css,
+    /--dsw-static-|--dsw-alias-brand-primary|--dsw-alias-label-primary-inverted|--dsw-alias-interactive-bg-hover|--dsw-alias-state-warning-primary|--dsw-alias-border-subtle|rgba?\(|#[0-9a-fA-F]{3,8}/u,
+    'no static, legacy, non-standard, rgb/rgba, or hex colors allowed',
+  );
   assert.equal(stepNodes.length, 0, 'page header must not carry a step-by-step bar');
   assert.doesNotMatch(css, /heluo-engineering-(journey|arrow|step)/u, 'journey bar styles must be gone');
   assert.ok(hasSlotWrapper, 'child slot should be wrapped in .heluo-engineering-slot');

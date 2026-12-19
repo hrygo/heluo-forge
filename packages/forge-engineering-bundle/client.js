@@ -6,9 +6,9 @@
  *      `heluo.engineering.tab`（供 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-gitee` 注册各自条目）
  *      以及该分区的 `settings.section.icon` 图标。
  *   2. 纯 UI 容器：不 import `src/*.mjs`，不持有业务状态，不读取任何凭据、密钥或环境变量。
- *      Teamflow 的安装状态与安装动作全部经宿主同源接口取得，页面不拼装安装命令。
- *   3. 子槽位条目按 `order` 纵向排列（宿主只向容器暴露 `renderSlot(key, owner)`，不暴露条目
- *      枚举），页首只有标题与一句本机配置说明，底部折叠展示「工具配置如何生效」。
+ *      Teamflow 的安装与更新状态全部经宿主同源接口取得，页面不拼装安装命令。
+ *   3. 顶部提供统一的「版本与更新」控制条（自动更新开关、检查更新、立即更新与重试），
+ *      页首提供轻量「重新检测」入口联动子槽位刷新，每个工具仅保留单一状态胶囊。
  *   4. 在同一 profile 的企业底座服务就绪后装载。
  */
 window.__ModuleLoader__.load({
@@ -24,15 +24,46 @@ window.__ModuleLoader__.load({
     const ICON_SLOT = 'settings.section.icon';
     const OVERLAY_SLOT = 'shell.overlay';
     const BANNER_ID = 'forge-engineering-teamflow';
+    const RECHECK_EVENT = 'heluo:engineering:recheck';
 
     const TEAMFLOW_PACKAGE = 'dsh-plugin-teamflow';
     const TEAMFLOW_API = '/api/forge-engineering/teamflow';
 
     const CSS = `
-.heluo-engineering-section{box-sizing:border-box;width:100%;max-width:720px;padding:0 0 24px;display:flex;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14)}
-.heluo-engineering-header{margin:0}
+.heluo-engineering-section{box-sizing:border-box;width:100%;max-width:720px;padding:0 0 24px;display:flex;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14);container-type:inline-size}
+.heluo-engineering-header{margin:0;display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.heluo-engineering-header-main{min-width:0;flex:1 1 auto}
 .heluo-engineering-header h2{margin:0;font:var(--dsw-font-m-18);font-weight:600;color:var(--dsw-alias-label-primary)}
 .heluo-engineering-header p{margin:6px 0 0;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}
+.heluo-engineering-recheck{appearance:none;flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;min-height:26px;padding:0 10px;border-radius:var(--dsw-radius-md,8px);border:0.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);font-weight:500;cursor:pointer;transition:background-color 100ms var(--ds-ease-in-out),color 100ms var(--ds-ease-in-out)}
+.heluo-engineering-recheck:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-button-floating-hover)}
+.heluo-engineering-recheck:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.heluo-engineering-recheck:disabled{opacity:0.6;cursor:not-allowed}
+.heluo-engineering-update-bar{box-sizing:border-box;display:flex;flex-direction:column;gap:10px;padding:12px 16px;border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-2));border:0.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4))}
+.heluo-engineering-update-bar[data-update-state="update-available"]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,transparent)}
+.heluo-engineering-update-bar[data-update-state="error"]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 45%,transparent)}
+.heluo-engineering-update-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.heluo-engineering-update-info{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 200px}
+.heluo-engineering-update-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.heluo-engineering-update-title{margin:0;font:var(--dsw-font-s-14);font-weight:600;color:var(--dsw-alias-label-primary)}
+.heluo-engineering-update-pill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font:var(--dsw-font-xxs-12);font-weight:500;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary)}
+.heluo-engineering-update-pill[data-tone="ok"]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-state-success-primary)}
+.heluo-engineering-update-pill[data-tone="accent"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);color:var(--dsw-alias-state-business-primary)}
+.heluo-engineering-update-pill[data-tone="error"]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 14%,transparent);color:var(--dsw-alias-state-error-primary)}
+.heluo-engineering-update-sub{margin:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);line-height:1.5}
+.heluo-engineering-update-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.heluo-engineering-switch-label{display:inline-flex;align-items:center;gap:6px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);cursor:pointer;user-select:none}
+.heluo-engineering-switch{position:relative;appearance:none;width:32px;height:18px;padding:0;border:0.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);cursor:pointer;transition:background-color 160ms var(--ds-ease-in-out),border-color 160ms var(--ds-ease-in-out)}
+.heluo-engineering-switch[aria-checked="true"]{background:var(--dsw-alias-button-primary-fill);border-color:var(--dsw-alias-button-primary-fill)}
+.heluo-engineering-switch-thumb{position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:999px;background:var(--dsw-alias-label-primary-foreground);transition:transform 160ms var(--ds-ease-in-out)}
+.heluo-engineering-switch[aria-checked="true"] .heluo-engineering-switch-thumb{transform:translateX(14px)}
+.heluo-engineering-switch:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.heluo-engineering-switch:disabled{opacity:0.6;cursor:not-allowed}
+.heluo-engineering-progress{width:100%;height:4px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
+.heluo-engineering-progress-fill{height:100%;width:60%;border-radius:999px;background:var(--dsw-alias-state-business-primary)}
+.heluo-engineering-update-error{display:flex;flex-direction:column;gap:4px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-state-error-primary)}
+.heluo-engineering-update-error details{color:var(--dsw-alias-label-secondary)}
+.heluo-engineering-update-error summary{cursor:pointer;user-select:none}
 .heluo-engineering-slot{display:flex;flex-direction:column;gap:14px;min-width:0}
 .heluo-engineering-empty{margin:0;padding:16px;border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-settings-card-fill);border:0.5px solid var(--dsw-alias-settings-card-stroke);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}
 .heluo-engineering-diagnostics{padding:10px 14px;border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-2);border:0.5px solid var(--dsw-alias-border-l4);font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}
@@ -44,16 +75,19 @@ window.__ModuleLoader__.load({
 .heluo-engineering-teamflow{box-sizing:border-box;display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-2));border:0.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4))}
 .heluo-engineering-teamflow[data-teamflow-state="failed"]{border-color:var(--dsw-alias-state-error-primary)}
 .heluo-engineering-teamflow[data-teamflow-state="incompatible"]{border-color:var(--dsw-alias-state-warn-primary)}
+.heluo-engineering-teamflow-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
 .heluo-engineering-teamflow-title{margin:0;font:var(--dsw-font-s-14);font-weight:600;color:var(--dsw-alias-label-primary)}
-.heluo-engineering-teamflow-status{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0;font:var(--dsw-font-xxs-12);line-height:1.6;color:var(--dsw-alias-label-primary);font-weight:600}
-.heluo-engineering-teamflow[data-teamflow-state="failed"] .heluo-engineering-teamflow-status{color:var(--dsw-alias-state-error-primary)}
-.heluo-engineering-teamflow[data-teamflow-state="incompatible"] .heluo-engineering-teamflow-status{color:var(--dsw-alias-state-warn-primary)}
+.heluo-engineering-teamflow-status{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0;padding:2px 9px;border-radius:999px;font:var(--dsw-font-xxs-12);line-height:1.5;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-weight:500}
+.heluo-engineering-teamflow[data-teamflow-state="installed"] .heluo-engineering-teamflow-status{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-state-success-primary)}
+.heluo-engineering-teamflow[data-teamflow-state="failed"] .heluo-engineering-teamflow-status{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 14%,transparent);color:var(--dsw-alias-state-error-primary)}
+.heluo-engineering-teamflow[data-teamflow-state="incompatible"] .heluo-engineering-teamflow-status,.heluo-engineering-teamflow[data-teamflow-state="not-installed"] .heluo-engineering-teamflow-status{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 14%,transparent);color:var(--dsw-alias-state-warn-primary)}
 .heluo-engineering-teamflow-detail{margin:0;font:var(--dsw-font-xxs-12);line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .heluo-engineering-teamflow-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:2px}
-.heluo-engineering-teamflow-button{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:500;padding:4px 12px;cursor:pointer}
-.heluo-engineering-teamflow-button.primary{border-color:var(--dsw-alias-state-business-primary);font-weight:600}
+.heluo-engineering-teamflow-button{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:500;padding:0 12px;cursor:pointer;transition:background-color 100ms var(--ds-ease-in-out),border-color 100ms var(--ds-ease-in-out)}
+.heluo-engineering-teamflow-button:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover)}
+.heluo-engineering-teamflow-button.primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:600}
+.heluo-engineering-teamflow-button.primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}
 .heluo-engineering-teamflow-button.restart{border-color:var(--dsw-alias-state-warn-primary)}
-.heluo-engineering-teamflow-button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2))}
 .heluo-engineering-teamflow-button:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .heluo-engineering-teamflow-button:disabled{opacity:0.6;cursor:not-allowed}
 .heluo-engineering-teamflow-banner{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:20;pointer-events:auto;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;box-sizing:border-box;width:max-content;max-width:calc(100vw - 24px);padding:8px 14px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-prominent);font:var(--dsw-font-xs-13,13px/1.5 sans-serif)}
@@ -61,24 +95,44 @@ window.__ModuleLoader__.load({
 .heluo-engineering-teamflow-banner[data-teamflow-state="installing"]{border-color:var(--dsw-alias-state-business-primary)}
 .heluo-engineering-teamflow-banner-text{font-weight:500}
 .heluo-engineering-teamflow-banner-detail{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);overflow-wrap:anywhere}
+@media (prefers-reduced-motion:reduce){.heluo-engineering-recheck,.heluo-engineering-switch,.heluo-engineering-switch-thumb,.heluo-engineering-teamflow-button{transition:none}}
 `;
 
     const zh = {
       nav: '企业研发工具',
       title: '企业研发工具',
-      subtitle: '调整本机研发平台与代码托管工具的执行路径、超时时间与访问凭据。',
+      subtitle: '自动管理本机研发套件与访问凭据，通常无需手动配置。',
+      recheck: '重新检测',
+      rechecking: '检测中…',
+      updateBarTitle: '版本与更新',
+      updateUpToDate: '已是最新版本',
+      updateChecking: '正在检查更新…',
+      updateAvailable: '发现新版本',
+      updateUpdating: '正在更新…',
+      updateError: '检查更新失败',
+      updateAutoLabel: '自动更新',
+      updateAutoOnHint: '发现兼容新版本时自动保持最新',
+      updateAutoOffHint: '已关闭自动更新，可随时手动检查',
+      updateCheckAction: '检查更新',
+      updateCheckingAction: '检查中…',
+      updateNowAction: '立即更新',
+      updateUpdatingAction: '更新中…',
+      updateRetryAction: '重试',
+      updateErrorDetailToggle: '查看失败原因',
+      updateLastChecked: '上次检查',
+      updateRestartHint: '新版本已安装，重启后生效。',
       empty: '当前未启用任何研发扩展工具，可在插件市场启用后使用。',
       diagSummary: '工作方式与常见调整',
-      diagNote: '各研发工具默认跟随企业策略与本机登录状态自动运行，通常无需手动配置。仅当需要指定特定工具路径、调整超时时间或单独设置访问凭据时再展开对应项调整。',
-      teamflowTitle: '研发套件的 Issue 交付流程依赖 Teamflow',
-      teamflowInstalledLabel: '已安装 Teamflow',
-      teamflowNotInstalledLabel: '尚未安装 Teamflow',
-      teamflowInstallingLabel: '正在安装 Teamflow…',
-      teamflowFailedLabel: 'Teamflow 安装失败',
-      teamflowDisabledLabel: 'Teamflow 已停用',
-      teamflowIncompatibleLabel: 'Teamflow 版本不满足兼容范围',
-      teamflowUnknownLabel: '无法确认 Teamflow 安装状态',
-      teamflowLoadingLabel: '正在读取 Teamflow 状态…',
+      diagNote: '各研发工具默认跟随企业策略与本机登录状态自动运行，通常无需手动配置。仅当需要指定特定工具位置、调整等待时间或单独设置访问凭据时再展开对应项的「高级设置」。',
+      teamflowTitle: 'Teamflow',
+      teamflowInstalledLabel: '已就绪',
+      teamflowNotInstalledLabel: '未安装',
+      teamflowInstallingLabel: '正在安装…',
+      teamflowFailedLabel: '安装失败',
+      teamflowDisabledLabel: '已停用',
+      teamflowIncompatibleLabel: '版本不兼容',
+      teamflowUnknownLabel: '无法确认',
+      teamflowLoadingLabel: '检测中…',
       teamflowResolvedLabel: '已解析版本',
       teamflowInstall: '安装 Teamflow',
       teamflowRetry: '重试安装',
@@ -86,21 +140,21 @@ window.__ModuleLoader__.load({
       teamflowRestartRequired: 'Teamflow 已安装。重新加载宿主后生效，请点击一键重启。',
       teamflowRestart: '一键重启',
       teamflowRestartUnavailable: '当前页面无法直接重启宿主，请在桌面应用中打开本页后重试。',
-      teamflowInstalledDetail: '当前已启用，研发套件的 Issue 交付流程可直接使用。',
-      teamflowNotInstalledDetail: '可点击按钮由宿主立即从已配置的软件源解析并安装兼容版本。',
-      teamflowInstallingDetail: '正在从已配置的软件源解析兼容版本并核验安装，请稍候。',
-      teamflowDisabledDetail: '你已停用该插件，系统不会自动重新安装或启用；如需使用请先在插件管理中启用。',
-      teamflowIncompatibleDetail: '当前已安装版本不在研发套件声明的兼容范围内，系统不会覆盖现有版本；请按团队指引处理。',
-      teamflowUnknownDetail: '宿主服务暂不可用，无法确认 Teamflow 是否已安装。可稍后重试。',
-      teamflowErrorRegistry: '无法从已配置的软件源取得 Teamflow',
-      teamflowErrorNoVersion: '软件源中没有与当前宿主兼容的 Teamflow 版本',
+      teamflowInstalledDetail: '已启用，Issue 交付流程可直接使用。',
+      teamflowNotInstalledDetail: 'Issue 交付流程需要 Teamflow，点击即可自动安装。',
+      teamflowInstallingDetail: '正在自动下载并完成校验，请稍候。',
+      teamflowDisabledDetail: '你已停用该组件，如需使用请先在插件管理中启用。',
+      teamflowIncompatibleDetail: '当前版本不在兼容范围内，请按团队指引处理。',
+      teamflowUnknownDetail: '暂无法确认安装状态，可点击上方「重新检测」重试。',
+      teamflowErrorRegistry: '无法从软件源取得 Teamflow',
+      teamflowErrorNoVersion: '软件源中暂无兼容的 Teamflow 版本',
       teamflowErrorInvalid: 'Teamflow 软件包校验未通过',
-      teamflowErrorUnavailable: '宿主安装服务暂不可用',
+      teamflowErrorUnavailable: '安装服务暂不可用',
       teamflowErrorInstall: 'Teamflow 安装或核验失败',
-      teamflowErrorUnsupported: '当前平台不支持安装此 Teamflow 版本',
-      teamflowErrorExisting: '检测到已有 Teamflow 安装目录，未自动覆盖；请在插件管理中检查处理',
+      teamflowErrorUnsupported: '当前平台不支持此 Teamflow 版本',
+      teamflowErrorExisting: '检测到已有安装目录，请在插件管理中检查处理',
       teamflowErrorGeneric: 'Teamflow 安装失败',
-      teamflowErrorNetwork: '无法连接到宿主安装服务',
+      teamflowErrorNetwork: '无法连接到本地安装服务',
       teamflowBannerAria: 'Teamflow 安装状态',
       teamflowBannerDismiss: '暂时关闭',
     };
@@ -108,19 +162,38 @@ window.__ModuleLoader__.load({
     const en = {
       nav: 'Enterprise Engineering',
       title: 'Enterprise Engineering Tools',
-      subtitle: 'Adjust local DevOps and Gitee tool paths, timeouts, and access credentials.',
+      subtitle: 'Automatically manages local engineering tools and access credentials with minimal setup.',
+      recheck: 'Recheck',
+      rechecking: 'Checking…',
+      updateBarTitle: 'Version & Updates',
+      updateUpToDate: 'Up to date',
+      updateChecking: 'Checking for updates…',
+      updateAvailable: 'Update available',
+      updateUpdating: 'Updating…',
+      updateError: 'Update check failed',
+      updateAutoLabel: 'Auto-update',
+      updateAutoOnHint: 'Automatically keeps compatible versions up to date',
+      updateAutoOffHint: 'Auto-update is off; check manually anytime',
+      updateCheckAction: 'Check for updates',
+      updateCheckingAction: 'Checking…',
+      updateNowAction: 'Update now',
+      updateUpdatingAction: 'Updating…',
+      updateRetryAction: 'Retry',
+      updateErrorDetailToggle: 'View error details',
+      updateLastChecked: 'Last checked',
+      updateRestartHint: 'New version installed. Restart to apply.',
       empty: 'No engineering extensions are currently active. Enable DevOps or Gitee modules in Plugin Manager to configure them.',
       diagSummary: 'How settings work',
-      diagNote: 'Engineering tools follow organization defaults and your existing local sign-in automatically. Adjust tool paths, timeouts, or dedicated credentials below only when needed.',
-      teamflowTitle: 'The engineering suite Issue delivery flow depends on Teamflow',
-      teamflowInstalledLabel: 'Teamflow installed',
-      teamflowNotInstalledLabel: 'Teamflow is not installed',
-      teamflowInstallingLabel: 'Installing Teamflow…',
-      teamflowFailedLabel: 'Teamflow installation failed',
-      teamflowDisabledLabel: 'Teamflow is disabled',
-      teamflowIncompatibleLabel: 'The installed Teamflow version is outside the compatible range',
-      teamflowUnknownLabel: 'Cannot confirm whether Teamflow is installed',
-      teamflowLoadingLabel: 'Reading Teamflow status…',
+      diagNote: 'Engineering tools follow organization defaults and your existing local sign-in automatically. Expand Advanced Settings only when you need a custom location, timeout, or dedicated credentials.',
+      teamflowTitle: 'Teamflow',
+      teamflowInstalledLabel: 'Ready',
+      teamflowNotInstalledLabel: 'Not installed',
+      teamflowInstallingLabel: 'Installing…',
+      teamflowFailedLabel: 'Install failed',
+      teamflowDisabledLabel: 'Disabled',
+      teamflowIncompatibleLabel: 'Incompatible',
+      teamflowUnknownLabel: 'Unavailable',
+      teamflowLoadingLabel: 'Checking…',
       teamflowResolvedLabel: 'Resolved version',
       teamflowInstall: 'Install Teamflow',
       teamflowRetry: 'Retry installation',
@@ -128,41 +201,49 @@ window.__ModuleLoader__.load({
       teamflowRestartRequired: 'Teamflow is installed. Restart the host to activate it. Click to restart.',
       teamflowRestart: 'Restart now',
       teamflowRestartUnavailable: 'This page cannot restart the host directly. Reopen it in the desktop app and try again.',
-      teamflowInstalledDetail: 'Enabled and ready. The engineering suite Issue delivery flow can use it now.',
-      teamflowNotInstalledDetail: 'Use the button to have the host resolve and install a compatible version from the configured software source now.',
-      teamflowInstallingDetail: 'Resolving a compatible version from the configured software source and verifying the installation. Please wait.',
-      teamflowDisabledDetail: 'You disabled this plugin. It will not be reinstalled or enabled automatically; enable it in Plugin Manager when needed.',
-      teamflowIncompatibleDetail: 'The installed version is outside the range declared by the engineering suite and will not be overwritten automatically. Follow your team guidance to resolve it.',
-      teamflowUnknownDetail: 'The host service is unavailable, so Teamflow status cannot be confirmed. Try again later.',
-      teamflowErrorRegistry: 'Teamflow could not be obtained from the configured software source',
-      teamflowErrorNoVersion: 'The software source has no Teamflow version compatible with this host',
+      teamflowInstalledDetail: 'Enabled and ready for the Issue delivery flow.',
+      teamflowNotInstalledDetail: 'Required for the Issue delivery flow. Click to install automatically.',
+      teamflowInstallingDetail: 'Downloading and verifying a compatible version. Please wait.',
+      teamflowDisabledDetail: 'You disabled this component. Enable it in Plugin Manager when needed.',
+      teamflowIncompatibleDetail: 'The installed version is outside the compatible range. Follow your team guidance to resolve it.',
+      teamflowUnknownDetail: 'Status cannot be confirmed right now. Click Recheck to try again.',
+      teamflowErrorRegistry: 'Teamflow could not be obtained from the software source',
+      teamflowErrorNoVersion: 'No compatible Teamflow version is available',
       teamflowErrorInvalid: 'Teamflow package verification failed',
-      teamflowErrorUnavailable: 'The host installation service is unavailable',
+      teamflowErrorUnavailable: 'The installation service is unavailable',
       teamflowErrorInstall: 'Teamflow installation or verification failed',
-      teamflowErrorUnsupported: 'This platform does not support the Teamflow version',
-      teamflowErrorExisting: 'An existing Teamflow installation directory was found and left untouched. Check it in Plugin Manager.',
+      teamflowErrorUnsupported: 'This platform does not support this Teamflow version',
+      teamflowErrorExisting: 'An existing installation directory was found. Check it in Plugin Manager.',
       teamflowErrorGeneric: 'Teamflow installation failed',
-      teamflowErrorNetwork: 'Cannot reach the host installation service',
+      teamflowErrorNetwork: 'Cannot reach the local installation service',
       teamflowBannerAria: 'Teamflow installation status',
       teamflowBannerDismiss: 'Dismiss for now',
     };
+
+    /** 通知所有子槽位工具同步重新检测本机状态。 */
+    function dispatchEngineeringRecheck() {
+      try {
+        if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return false;
+        const event = typeof CustomEvent === 'function'
+          ? new CustomEvent(RECHECK_EVENT)
+          : { type: RECHECK_EVENT };
+        window.dispatchEvent(event);
+        return true;
+      } catch {
+        return false;
+      }
+    }
 
     /** The child slot renders through the component props face; no enumeration exists. */
     function renderTabArea(props, t) {
       const renderSlot = props?.renderSlot;
       const empty = h('p', { className: 'heluo-engineering-empty' }, t('empty'));
       if (typeof renderSlot !== 'function') return empty;
-      // `renderSlot` 返回的是 `<SlotOutlet>` 元素，不是条目数组：空集只能靠第三个
-      // 参数里的 `fallback` 表达，否则没有子条目时是一片无法解释的空白。
       return renderSlot(ENGINEERING_TAB_SLOT, {}, { fallback: empty });
     }
 
     // ---------------------------------------------------------------------
-    // Teamflow 宿主状态与受管安装
-    //
-    // 页面只调用同一 profile 的宿主接口：GET 读取由 PluginManager 判定的真实状态，
-    // POST 请求宿主按套件声明范围安装或重试。页面不接收包名/版本输入，也不拼装
-    // 安装命令；未注入服务或宿主返回未知时只显示“无法确认”，不误报为未安装。
+    // Teamflow 宿主状态、受管安装与统一更新控制
     // ---------------------------------------------------------------------
 
     const TEAMFLOW_STATUSES = new Set([
@@ -176,21 +257,23 @@ window.__ModuleLoader__.load({
       return value;
     }
 
-    /** 同源请求宿主安装接口；仅使用固定地址，不发送用户输入。 */
-    async function teamflowRequest(method) {
+    /** 同源请求宿主安装与更新接口；仅使用固定路径，不发送任意包名。 */
+    async function teamflowRequest(method, subpath = '', bodyPayload = undefined) {
       try {
         if (typeof fetch !== 'function') {
           return { status: 'unknown', error: { code: 'status-unavailable', retryable: true } };
         }
-        const response = await fetch(TEAMFLOW_API, {
+        const url = subpath ? `${TEAMFLOW_API}/${subpath}` : TEAMFLOW_API;
+        const hasBody = method === 'POST';
+        const response = await fetch(url, {
           method,
           credentials: 'same-origin',
           cache: 'no-store',
           headers: {
             accept: 'application/json',
-            ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
+            ...(hasBody ? { 'content-type': 'application/json' } : {}),
           },
-          ...(method === 'POST' ? { body: '{}' } : {}),
+          ...(hasBody ? { body: JSON.stringify(bodyPayload ?? {}) } : {}),
         });
         let payload = null;
         try {
@@ -200,6 +283,7 @@ window.__ModuleLoader__.load({
         }
         const normalized = normalizeTeamflowState(payload);
         if (normalized !== null) return normalized;
+        if (payload && typeof payload === 'object' && subpath !== '') return payload;
         return {
           status: 'unknown',
           error: {
@@ -210,7 +294,8 @@ window.__ModuleLoader__.load({
         };
       } catch (error) {
         return {
-          status: method === 'POST' ? 'failed' : 'unknown',
+          status: method === 'POST' && subpath === '' ? 'failed' : 'unknown',
+          ok: false,
           error: {
             code: 'network-error',
             ...(typeof error?.message === 'string' && error.message !== '' ? { detail: error.message.slice(0, 160) } : {}),
@@ -222,12 +307,15 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 页面级共享状态：让全局横幅（Banner）与设置页卡片（TeamflowCard）使用同一份状态，
-     * 避免两边各自发请求或一侧点击安装后另一侧滞后；单测传入自定义 request 时仍隔离。
+     * 页面级共享状态：让全局横幅（Banner）、版本更新条（UpdateBar）与设置页卡片（TeamflowCard）
+     * 使用同一份状态；单测传入自定义 request 时仍隔离。
      */
     const sharedTeamflow = {
-      state: { status: 'loading' },
+      state: { status: 'loading', autoUpdate: true, updateAvailable: false },
       pending: false,
+      updatePhase: 'idle', // 'idle' | 'up-to-date' | 'checking' | 'update-available' | 'updating' | 'error'
+      updateError: null,
+      autoUpdateBusy: false,
       restartRequired: false,
       restartFailed: false,
       listeners: new Set(),
@@ -238,21 +326,33 @@ window.__ModuleLoader__.load({
       for (const listener of sharedTeamflow.listeners) listener();
     }
 
+    function deriveUpdatePhase(state, currentPhase = 'idle') {
+      if (currentPhase === 'checking' || currentPhase === 'updating' || currentPhase === 'error') return currentPhase;
+      if (state?.status !== 'installed') return 'idle';
+      if (state?.updateAvailable === true) return 'update-available';
+      return 'up-to-date';
+    }
+
     /**
-     * 控制器 hook：GET 读取状态，POST 安装/重试；安装中锁定按钮并继续轮询宿主状态。
-     * 安装成功时直接采纳 POST 返回的已验证状态与 restartRequired，避免紧接 GET 冲掉重启提示。
+     * 控制器 hook：GET 读取状态，POST 安装/重试/检查更新/立即更新/自动更新开关。
      */
     function useTeamflowController(options = {}) {
       const customRequest = typeof options.request === 'function';
       const request = customRequest ? options.request : teamflowRequest;
       const [local, setLocal] = React.useState(() => (customRequest ? {
-        state: { status: 'loading' },
+        state: { status: 'loading', autoUpdate: true, updateAvailable: false },
         pending: false,
+        updatePhase: 'idle',
+        updateError: null,
+        autoUpdateBusy: false,
         restartRequired: false,
         restartFailed: false,
       } : {
         state: sharedTeamflow.state,
         pending: sharedTeamflow.pending,
+        updatePhase: sharedTeamflow.updatePhase,
+        updateError: sharedTeamflow.updateError,
+        autoUpdateBusy: sharedTeamflow.autoUpdateBusy,
         restartRequired: sharedTeamflow.restartRequired,
         restartFailed: sharedTeamflow.restartFailed,
       }));
@@ -273,6 +373,9 @@ window.__ModuleLoader__.load({
           setLocal({
             state: sharedTeamflow.state,
             pending: sharedTeamflow.pending,
+            updatePhase: sharedTeamflow.updatePhase,
+            updateError: sharedTeamflow.updateError,
+            autoUpdateBusy: sharedTeamflow.autoUpdateBusy,
             restartRequired: sharedTeamflow.restartRequired,
             restartFailed: sharedTeamflow.restartFailed,
           });
@@ -291,6 +394,7 @@ window.__ModuleLoader__.load({
           };
           applyPatch((prev) => ({
             state: stateResult,
+            updatePhase: deriveUpdatePhase(stateResult, prev.updatePhase === 'error' ? 'idle' : prev.updatePhase),
             restartRequired: stateResult.status === 'installed'
               ? (stateResult.restartRequired === true || (prev.restartRequired === true && stateResult.restartRequired !== false))
               : false,
@@ -318,6 +422,7 @@ window.__ModuleLoader__.load({
           restartFailed: false,
           state: {
             status: 'installing',
+            autoUpdate: current?.state?.autoUpdate !== false,
             ...(typeof current?.state?.installedVersion === 'string' ? { installedVersion: current.state.installedVersion } : {}),
           },
         }));
@@ -330,6 +435,8 @@ window.__ModuleLoader__.load({
           applyPatch({
             pending: false,
             state: next,
+            updatePhase: deriveUpdatePhase(next, 'idle'),
+            updateError: null,
             ...(next.status === 'installed'
               ? { restartRequired: next.restartRequired === true, restartFailed: false }
               : (next.status !== 'installing' ? { restartRequired: false } : {})),
@@ -342,7 +449,103 @@ window.__ModuleLoader__.load({
               error: { code: 'network-error', retryable: true },
               retryable: true,
             },
+            updatePhase: 'idle',
           });
+        });
+      };
+
+      const checkUpdate = () => {
+        const snapshot = customRequest ? local : sharedTeamflow;
+        if (snapshot.updatePhase === 'checking' || snapshot.updatePhase === 'updating' || snapshot.pending) {
+          return Promise.resolve();
+        }
+        applyPatch({ updatePhase: 'checking', updateError: null });
+        return Promise.resolve(request('POST', 'check-update')).then((result) => {
+          if (result && result.ok === true) {
+            const nextState = normalizeTeamflowState(result) ?? snapshot.state;
+            applyPatch({
+              state: {
+                ...nextState,
+                latestVersion: result.latestVersion ?? nextState.latestVersion,
+                updateAvailable: result.updateAvailable === true,
+                lastCheckedAt: result.lastCheckedAt ?? nextState.lastCheckedAt,
+              },
+              updatePhase: result.updateAvailable === true
+                ? 'update-available'
+                : (nextState.status === 'installed' ? 'up-to-date' : 'idle'),
+              updateError: null,
+            });
+            return result;
+          }
+          applyPatch({
+            updatePhase: 'error',
+            updateError: result?.error ?? { code: 'registry-unavailable', retryable: true },
+          });
+          return result;
+        }, (error) => {
+          applyPatch({
+            updatePhase: 'error',
+            updateError: { code: 'network-error', detail: String(error?.message ?? '').slice(0, 160), retryable: true },
+          });
+        });
+      };
+
+      const runUpdate = () => {
+        const snapshot = customRequest ? local : sharedTeamflow;
+        if (snapshot.updatePhase === 'updating' || snapshot.pending) return Promise.resolve();
+        applyPatch({ updatePhase: 'updating', updateError: null, restartFailed: false });
+        return Promise.resolve(request('POST', 'update')).then((result) => {
+          if (result && result.ok === true) {
+            const nextState = normalizeTeamflowState(result) ?? snapshot.state;
+            applyPatch({
+              state: {
+                ...nextState,
+                updateAvailable: false,
+                latestVersion: result.latestVersion ?? nextState.installedVersion,
+                lastCheckedAt: result.lastCheckedAt ?? nextState.lastCheckedAt,
+              },
+              updatePhase: nextState.status === 'installed' ? 'up-to-date' : 'idle',
+              updateError: null,
+              restartRequired: result.restartRequired === true,
+              restartFailed: false,
+            });
+            return result;
+          }
+          applyPatch({
+            updatePhase: 'error',
+            updateError: result?.error ?? { code: 'install-failed', retryable: true },
+          });
+          return result;
+        }, (error) => {
+          applyPatch({
+            updatePhase: 'error',
+            updateError: { code: 'network-error', detail: String(error?.message ?? '').slice(0, 160), retryable: true },
+          });
+        });
+      };
+
+      const toggleAutoUpdate = (nextEnabled) => {
+        const snapshot = customRequest ? local : sharedTeamflow;
+        if (snapshot.autoUpdateBusy) return Promise.resolve();
+        const enabled = typeof nextEnabled === 'boolean' ? nextEnabled : snapshot.state?.autoUpdate === false;
+        applyPatch((prev) => ({
+          autoUpdateBusy: true,
+          state: { ...prev.state, autoUpdate: enabled },
+        }));
+        return Promise.resolve(request('POST', 'auto-update', { enabled })).then((result) => {
+          applyPatch((prev) => ({
+            autoUpdateBusy: false,
+            state: {
+              ...prev.state,
+              autoUpdate: typeof result?.autoUpdate === 'boolean' ? result.autoUpdate : enabled,
+            },
+          }));
+          return result;
+        }, () => {
+          applyPatch((prev) => ({
+            autoUpdateBusy: false,
+            state: { ...prev.state, autoUpdate: !enabled },
+          }));
         });
       };
 
@@ -355,9 +558,16 @@ window.__ModuleLoader__.load({
       return {
         state: local.state,
         pending: local.pending,
+        updatePhase: local.updatePhase,
+        updateError: local.updateError,
+        autoUpdate: local.state?.autoUpdate !== false,
+        autoUpdateBusy: local.autoUpdateBusy,
         restartRequired: local.restartRequired,
         restartFailed: local.restartFailed,
         install,
+        checkUpdate,
+        runUpdate,
+        toggleAutoUpdate,
         refresh: () => setRefreshToken((value) => value + 1),
         restart,
       };
@@ -397,6 +607,210 @@ window.__ModuleLoader__.load({
       return detail === '' ? base : `${base}: ${detail}`;
     }
 
+    /** 顶部统一「版本与更新」条展示模型（完整覆盖 5 种更新状态与非安装态兜底）。 */
+    function updateBarView(t, controller) {
+      const state = normalizeTeamflowState(controller?.state) ?? { status: 'unknown' };
+      const phase = typeof controller?.updatePhase === 'string'
+        ? controller.updatePhase
+        : (state.status !== 'installed' ? 'idle' : (state.updateAvailable === true ? 'update-available' : 'up-to-date'));
+      const autoUpdate = controller?.autoUpdate !== undefined
+        ? controller.autoUpdate !== false
+        : state.autoUpdate !== false;
+      const latestVersion = typeof state.latestVersion === 'string' ? state.latestVersion : '';
+      const installedVersion = typeof state.installedVersion === 'string' ? state.installedVersion : '';
+      const lastCheckedAt = typeof state.lastCheckedAt === 'string' ? state.lastCheckedAt : '';
+      const showRestart = controller?.restartRequired === true && state.status === 'installed';
+      let pillText = t('updateUpToDate');
+      let pillTone = 'ok';
+      if (phase === 'checking') {
+        pillText = t('updateChecking');
+        pillTone = 'neutral';
+      } else if (phase === 'update-available') {
+        pillText = latestVersion !== '' ? `${t('updateAvailable')} v${latestVersion}` : t('updateAvailable');
+        pillTone = 'accent';
+      } else if (phase === 'updating') {
+        pillText = latestVersion !== '' ? `${t('updateUpdating')} v${latestVersion}` : t('updateUpdating');
+        pillTone = 'accent';
+      } else if (phase === 'error') {
+        pillText = t('updateError');
+        pillTone = 'error';
+      } else if (state.status !== 'installed') {
+        const nonInstalledLabels = {
+          loading: 'teamflowLoadingLabel',
+          'not-installed': 'teamflowNotInstalledLabel',
+          installing: 'teamflowInstallingLabel',
+          failed: 'teamflowFailedLabel',
+          disabled: 'teamflowDisabledLabel',
+          incompatible: 'teamflowIncompatibleLabel',
+          unknown: 'teamflowUnknownLabel',
+        };
+        pillText = t(nonInstalledLabels[state.status] ?? 'teamflowUnknownLabel');
+        pillTone = state.status === 'failed' || state.status === 'incompatible'
+          ? 'error'
+          : (state.status === 'installing' ? 'accent' : 'neutral');
+      }
+      const errorText = phase === 'error' ? teamflowReasonText(t, controller?.updateError) : '';
+      const subText = showRestart
+        ? t('updateRestartHint')
+        : (autoUpdate ? t('updateAutoOnHint') : t('updateAutoOffHint'));
+      return {
+        phase,
+        autoUpdate,
+        latestVersion,
+        installedVersion,
+        lastCheckedAt,
+        pillText,
+        pillTone,
+        subText,
+        errorText,
+        showRestart,
+        busy: phase === 'checking' || phase === 'updating' || controller?.pending === true,
+      };
+    }
+
+    /** 顶部统一「版本与更新」控制条组件。 */
+    function UpdateBar(props) {
+      const t = props?.t ?? ((key) => zh[key] ?? key);
+      const controller = props?.controller ?? {};
+      const view = props?.view ?? updateBarView(t, controller);
+      let actionButton = null;
+      if (view.showRestart) {
+        actionButton = h(
+          'button',
+          {
+            type: 'button',
+            className: 'heluo-engineering-teamflow-button restart',
+            onClick: () => { controller?.restart?.(); },
+          },
+          t('teamflowRestart'),
+        );
+      } else if (view.phase === 'update-available') {
+        actionButton = h(
+          'button',
+          {
+            type: 'button',
+            className: 'heluo-engineering-teamflow-button primary',
+            disabled: view.busy,
+            onClick: () => { controller?.runUpdate?.(); },
+          },
+          t('updateNowAction'),
+        );
+      } else if (view.phase === 'updating') {
+        actionButton = h(
+          'button',
+          {
+            type: 'button',
+            className: 'heluo-engineering-teamflow-button primary',
+            disabled: true,
+            'aria-busy': 'true',
+          },
+          t('updateUpdatingAction'),
+        );
+      } else if (view.phase === 'error') {
+        actionButton = h(
+          'button',
+          {
+            type: 'button',
+            className: 'heluo-engineering-teamflow-button',
+            onClick: () => {
+              if (controller?.state?.updateAvailable === true) controller?.runUpdate?.();
+              else controller?.checkUpdate?.();
+            },
+          },
+          t('updateRetryAction'),
+        );
+      } else {
+        actionButton = h(
+          'button',
+          {
+            type: 'button',
+            className: 'heluo-engineering-teamflow-button',
+            disabled: view.busy,
+            'aria-busy': view.phase === 'checking' ? 'true' : undefined,
+            onClick: () => { controller?.checkUpdate?.(); },
+          },
+          view.phase === 'checking' ? t('updateCheckingAction') : t('updateCheckAction'),
+        );
+      }
+      return h(
+        'div',
+        {
+          className: 'heluo-engineering-update-bar',
+          'data-update-state': view.phase,
+        },
+        h(
+          'div',
+          { className: 'heluo-engineering-update-row' },
+          h(
+            'div',
+            { className: 'heluo-engineering-update-info' },
+            h(
+              'div',
+              { className: 'heluo-engineering-update-title-row' },
+              h('span', { className: 'heluo-engineering-update-title' }, t('updateBarTitle')),
+              h(
+                'span',
+                {
+                  className: 'heluo-engineering-update-pill',
+                  'data-tone': view.pillTone,
+                  role: 'status',
+                  'aria-live': 'polite',
+                },
+                view.pillText,
+              ),
+            ),
+            h('p', { className: 'heluo-engineering-update-sub' }, view.subText),
+          ),
+          h(
+            'div',
+            { className: 'heluo-engineering-update-controls' },
+            h(
+              'label',
+              { className: 'heluo-engineering-switch-label' },
+              h('span', null, t('updateAutoLabel')),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  role: 'switch',
+                  className: 'heluo-engineering-switch',
+                  'aria-checked': view.autoUpdate ? 'true' : 'false',
+                  'aria-label': t('updateAutoLabel'),
+                  disabled: controller?.autoUpdateBusy === true,
+                  onClick: () => { controller?.toggleAutoUpdate?.(!view.autoUpdate); },
+                },
+                h('span', { className: 'heluo-engineering-switch-thumb', 'aria-hidden': 'true' }),
+              ),
+            ),
+            actionButton,
+          ),
+        ),
+        view.phase === 'updating'
+          ? h(
+            'div',
+            {
+              className: 'heluo-engineering-progress',
+              role: 'progressbar',
+              'aria-valuetext': view.pillText,
+            },
+            h('div', { className: 'heluo-engineering-progress-fill' }),
+          )
+          : null,
+        view.phase === 'error' && view.errorText !== ''
+          ? h(
+            'div',
+            { className: 'heluo-engineering-update-error', role: 'alert' },
+            h(
+              'details',
+              null,
+              h('summary', null, t('updateErrorDetailToggle')),
+              h('span', null, view.errorText),
+            ),
+          )
+          : null,
+      );
+    }
+
     /** 状态展示模型：由宿主返回的状态生成文案、版本、错误与可用动作。 */
     function teamflowView(t, controller) {
       const state = normalizeTeamflowState(controller?.state) ?? { status: 'unknown' };
@@ -434,7 +848,6 @@ window.__ModuleLoader__.load({
       else if (status === 'disabled') detail = t('teamflowDisabledDetail');
       else if (status === 'incompatible') detail = t('teamflowIncompatibleDetail');
       else if (status === 'loading') detail = '';
-      else if (status === 'unknown') detail = t('teamflowUnknownDetail');
 
       const installing = status === 'installing';
       const canInstall = status === 'not-installed' || (status === 'failed' && retryable);
@@ -450,9 +863,6 @@ window.__ModuleLoader__.load({
         installLabel: status === 'failed' ? t('teamflowRetry') : t('teamflowInstall'),
         showRestart,
         restartLabel: t('teamflowRestart'),
-        // 仅在安装失败、用户主动点击安装中或需要重启生效时展示全局横幅；
-        // 后台静默安装（installing 且非用户触发）与普通 not-installed 不打扰全局视图，
-        // 未安装时可在「设置 → 企业研发工具」卡片或后续按需流程中主动安装。
         showBanner: status === 'failed' || (status === 'installing' && controller?.pending === true) || showRestart,
       };
     }
@@ -491,7 +901,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** 设置页常驻卡片：真实状态、版本、失败原因与受管动作；不展示任何安装命令。 */
+    /** 设置页常驻卡片：单一状态胶囊 + 简洁描述 + 按需动作；不展示任何安装命令。 */
     function TeamflowCard(props) {
       const t = props?.t ?? ((key) => zh[key] ?? key);
       const controller = props?.controller ?? {};
@@ -503,16 +913,20 @@ window.__ModuleLoader__.load({
           'data-teamflow-state': view.status,
           'data-teamflow-package': TEAMFLOW_PACKAGE,
         },
-        h('h3', { className: 'heluo-engineering-teamflow-title' }, t('teamflowTitle')),
         h(
-          'p',
-          {
-            className: 'heluo-engineering-teamflow-status',
-            role: 'status',
-            'aria-live': 'polite',
-            'aria-busy': view.installing ? 'true' : undefined,
-          },
-          view.title,
+          'div',
+          { className: 'heluo-engineering-teamflow-head' },
+          h('h3', { className: 'heluo-engineering-teamflow-title' }, t('teamflowTitle')),
+          h(
+            'p',
+            {
+              className: 'heluo-engineering-teamflow-status',
+              role: 'status',
+              'aria-live': 'polite',
+              'aria-busy': view.installing ? 'true' : undefined,
+            },
+            view.title,
+          ),
         ),
         view.errorText !== ''
           ? h('p', { className: 'heluo-engineering-teamflow-detail', role: 'alert' }, view.errorText)
@@ -528,8 +942,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 全局窄条提示：仅对“安装失败 / 用户主动安装中 / 需重启生效”展示，
-     * 未安装（含首启后台安装等待期）、后台静默安装、已停用、版本不兼容与检测未知均不打扰全局视图。
+     * 全局窄条提示：仅对“安装失败 / 用户主动安装中 / 需重启生效”展示。
      */
     function renderTeamflowBanner(t, controller, onDismiss) {
       const view = teamflowView(t, controller);
@@ -586,11 +999,35 @@ window.__ModuleLoader__.load({
     function EngineeringSection(props) {
       const t = props?.t ?? ((k) => zh[k] ?? k);
       const controller = useTeamflowController(props);
+      const onRecheck = () => {
+        controller.refresh();
+        dispatchEngineeringRecheck();
+      };
       return h(
         'section',
         { className: 'heluo-engineering-section', 'data-section-id': SECTION_ID },
         h('style', { key: 'style' }, CSS),
-        h('header', { className: 'heluo-engineering-header' }, h('h2', null, t('title')), h('p', null, t('subtitle'))),
+        h(
+          'header',
+          { className: 'heluo-engineering-header' },
+          h(
+            'div',
+            { className: 'heluo-engineering-header-main' },
+            h('h2', null, t('title')),
+            h('p', null, t('subtitle')),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'heluo-engineering-recheck',
+              disabled: controller.pending === true,
+              onClick: onRecheck,
+            },
+            controller.state?.status === 'loading' ? t('rechecking') : t('recheck'),
+          ),
+        ),
+        h(UpdateBar, { t, controller }),
         h(TeamflowCard, { t, controller }),
         h('div', { className: 'heluo-engineering-slot' }, renderTabArea(props, t)),
         h(
@@ -639,8 +1076,6 @@ window.__ModuleLoader__.load({
                 order: SECTION_ORDER,
                 label: () => t('nav'),
                 locale: NS,
-                // Child slots are declared in the registration's children table;
-                // a `slots` array here would be ignored (that option is factory-only).
                 children: { [ENGINEERING_TAB_SLOT]: { kind: 'list', scope: 'root' } },
                 inject: () => ({ t }),
               },
@@ -659,7 +1094,6 @@ window.__ModuleLoader__.load({
           ),
         'forge-engineering: icon',
       );
-      // 页面级告警与设置页共用同一受管安装接口，仅缺失/失败等状态渲染。
       ctx.effect(
         () =>
           ctx.slots.inject(OVERLAY_SLOT, () =>
@@ -682,13 +1116,17 @@ window.__ModuleLoader__.load({
       ENGINEERING_TAB_SLOT,
       ICON_SLOT,
       OVERLAY_SLOT,
+      RECHECK_EVENT,
       TEAMFLOW_PACKAGE,
       TEAMFLOW_API,
+      dispatchEngineeringRecheck,
       normalizeTeamflowState,
       teamflowView,
       teamflowReasonText,
+      updateBarView,
       useTeamflowController,
       restartTeamflowHost,
+      UpdateBar,
       TeamflowCard,
       TeamflowActionButtons,
       renderTeamflowBanner,

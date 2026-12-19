@@ -488,3 +488,130 @@ test('restart calls only the desktop bridge and reports when no real restart is 
   const raw = read('client.js');
   assert.doesNotMatch(raw, /location\.reload\s*\(/u, 'the client never presents a page reload as a host restart');
 });
+
+test('UpdateBar covers all 5 states, default-on auto-update switch, and header recheck event', () => {
+  const dispatched = [];
+  const { exports } = loadClientModule({
+    dispatchEvent: (event) => { dispatched.push(event?.type ?? event); return true; },
+  });
+
+  // 1. up-to-date + default-on auto-update switch
+  let toggledTo = null;
+  let checkedCount = 0;
+  const upToDate = exports.UpdateBar({
+    t: teamflowT,
+    controller: {
+      state: { status: 'installed', installedVersion: '0.3.7', autoUpdate: true, updateAvailable: false },
+      updatePhase: 'up-to-date',
+      autoUpdate: true,
+      toggleAutoUpdate: (val) => { toggledTo = val; },
+      checkUpdate: () => { checkedCount += 1; },
+    },
+  });
+  assert.equal(upToDate.props['data-update-state'], 'up-to-date');
+  const upButtons = findButtons(upToDate);
+  const switchBtn = upButtons.find((btn) => btn.props?.role === 'switch');
+  assert.ok(switchBtn, '自动更新开关必须存在');
+  assert.equal(switchBtn.props['aria-checked'], 'true', '自动更新默认开启');
+  switchBtn.props.onClick();
+  assert.equal(toggledTo, false);
+  const checkBtn = upButtons.find((btn) => JSON.stringify(btn.children).includes('updateCheckAction'));
+  assert.ok(checkBtn);
+  checkBtn.props.onClick();
+  assert.equal(checkedCount, 1);
+
+  // 2. checking
+  const checking = exports.UpdateBar({
+    t: teamflowT,
+    controller: {
+      state: { status: 'installed', installedVersion: '0.3.7', autoUpdate: true },
+      updatePhase: 'checking',
+      autoUpdate: true,
+    },
+  });
+  assert.equal(checking.props['data-update-state'], 'checking');
+  const checkingBtn = findButtons(checking).find((btn) => JSON.stringify(btn.children).includes('updateCheckingAction'));
+  assert.equal(checkingBtn.props.disabled, true);
+
+  // 3. update-available
+  let updatedCount = 0;
+  const available = exports.UpdateBar({
+    t: teamflowT,
+    controller: {
+      state: { status: 'installed', installedVersion: '0.3.7', latestVersion: '0.3.8', updateAvailable: true },
+      updatePhase: 'update-available',
+      autoUpdate: true,
+      runUpdate: () => { updatedCount += 1; },
+    },
+  });
+  assert.equal(available.props['data-update-state'], 'update-available');
+  assert.match(JSON.stringify(available), /v0\.3\.8/);
+  const updateBtn = findButtons(available).find((btn) => JSON.stringify(btn.children).includes('updateNowAction'));
+  assert.ok(updateBtn);
+  updateBtn.props.onClick();
+  assert.equal(updatedCount, 1);
+
+  // 4. updating (with progressbar)
+  const updating = exports.UpdateBar({
+    t: teamflowT,
+    controller: {
+      state: { status: 'installed', installedVersion: '0.3.7', latestVersion: '0.3.8' },
+      updatePhase: 'updating',
+      autoUpdate: true,
+    },
+  });
+  assert.equal(updating.props['data-update-state'], 'updating');
+  const progressBars = [];
+  walkTree(updating, (node) => { if (node.props?.role === 'progressbar') progressBars.push(node); });
+  assert.equal(progressBars.length, 1, '更新中必须展示进度反馈');
+
+  // 5. error (with retry + collapsible details)
+  let retried = 0;
+  const failed = exports.UpdateBar({
+    t: teamflowT,
+    controller: {
+      state: { status: 'installed', installedVersion: '0.3.7' },
+      updatePhase: 'error',
+      updateError: { code: 'registry-unavailable', detail: 'timeout' },
+      autoUpdate: true,
+      checkUpdate: () => { retried += 1; },
+    },
+  });
+  assert.equal(failed.props['data-update-state'], 'error');
+  assert.match(JSON.stringify(failed), /"type":"details"/);
+  const retryBtn = findButtons(failed).find((btn) => JSON.stringify(btn.children).includes('updateRetryAction'));
+  assert.ok(retryBtn);
+  retryBtn.props.onClick();
+  assert.equal(retried, 1);
+
+  // Header recheck button dispatches heluo:engineering:recheck
+  const section = exports.EngineeringSection({ t: teamflowT });
+  const recheckBtn = findButtons(section).find((btn) => btn.props?.className === 'heluo-engineering-recheck');
+  assert.ok(recheckBtn, '页首必须有轻量重新检测入口');
+  recheckBtn.props.onClick();
+  assert.deepEqual(dispatched, [exports.RECHECK_EVENT]);
+});
+
+test('UAT Bug #3: UpdateBar never reports up-to-date when Teamflow is not installed, failed, unknown, or loading', () => {
+  const { exports } = loadClientModule();
+  const cases = [
+    ['not-installed', 'teamflowNotInstalledLabel'],
+    ['failed', 'teamflowFailedLabel'],
+    ['unknown', 'teamflowUnknownLabel'],
+    ['loading', 'teamflowLoadingLabel'],
+    ['installing', 'teamflowInstallingLabel'],
+  ];
+  for (const [status, expectedLabel] of cases) {
+    const bar = exports.UpdateBar({
+      t: teamflowT,
+      controller: {
+        state: { status, autoUpdate: true },
+        updatePhase: 'idle',
+        autoUpdate: true,
+      },
+    });
+    const text = JSON.stringify(bar);
+    assert.doesNotMatch(text, /updateUpToDate/, `${status} 态不得误报「已是最新版本」`);
+    assert.match(text, new RegExp(expectedLabel), `${status} 态应展示对应的真实状态标签 ${expectedLabel}`);
+  }
+});
