@@ -12,9 +12,11 @@
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-12 |
-| 门禁 | `1440px` / `1280px` / `1024px` / `960px` 四档典型窗口双态布局、防双侧栏挤压、容器查询窄屏自愈及 `T-13..T-16` 自动化用例全绿前不进入生产 |
+| 最后更新 | 2026-12-14 |
+| 门禁 | 小原 Work 融合态（`?embed=dsh`）`1440px` / `1280px` / `1024px` / `960px` 四档窗口防双侧栏挤压、容器查询窄屏自愈及 `T-13..T-16`（融合态项）自动化用例全绿前不进入生产 |
 
+> **2026-12-14 范围收敛说明**：按 [CORP-DSH-PLAN-049](../../plans/2026-12-14-coremail-standalone-decoupling-change-plan.md)（V1.1.1），本子方案 Phase 2 涉及的公网独立 APP 桌面壳 `window-chrome.mjs` 独立态安全区注入已取消；Phase 1 融合态（`?embed=dsh`）防双侧栏挤压、Token 覆写、`@container` 窄屏自愈及 `mail-panel-bridge.mjs` `sync` 协议全部保留生效。
+>
 > 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 衔接子方案：[子方案 4：小原 Work 内置融合、前端双态适配与安全隔离闭环](04-workspace-fusion-and-web-security.md)（CORP-DSH-DESIGN-032D）、[子方案 6：双制包流水线、门禁校验与三网全量验收矩阵](06-packaging-ci-and-verification-matrix.md)（CORP-DSH-DESIGN-032F） · 阶段归属：**Phase 1**（核心响应式、Token、容器查询、融合态桥接与 `T-13..T-16` 门禁） + **Phase 2**（独立 APP 桌面壳 `window-chrome.mjs` 平台安全区联调） · 核心改造范围：上游 Coremail 套件 `webui/src/`（`embed-mode.ts`、`main.tsx`、`styles/tokens.css`、`index.css`、`styles/today.css`、`styles/mail-workspace.css`、`styles/search.css`、`App.tsx`、`navigation.ts`、`components/Header.tsx`）与 `HeLuoForge`（`scripts/lib/coremail-host/mail-panel-bridge.mjs`、`services/forge-desktop/src/window-chrome.mjs`）。
 
 ---

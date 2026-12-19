@@ -28,10 +28,10 @@ export function createFirstRunController({ electron, options, context, log, now,
     : DEFAULT_IAM_WATCH_BACKOFF_MS;
   const resolveProbeIam = probeIam ?? options.probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
 
-  function requiresFirstRun() {
+  function requiresFirstRun(current = identifyEmployeePackage({ candidates: assetsCandidates })) {
     return firstRunNeeded({
       markerPath,
-      manifestDigest: identifyEmployeePackage({ candidates: assetsCandidates })?.manifestDigest ?? null,
+      manifestDigest: current?.manifestDigest ?? null,
       profile,
       dshVersion: options.dshVersion,
       profileDir: environment.resolvedProfileDir(),
@@ -97,7 +97,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   async function cliRepairContext(candidate, { notify = false, freshEnv = notify } = {}) {
     const env = freshEnv ? ((await environment.refreshEnv()) ?? await environment.ensureEnv()) : await environment.ensureEnv();
     const profileDir = environment.resolvedProfileDir();
-    const assets = await verifiedAssets.verify({ candidates: [candidate.directory], fresh: notify });
+    const assets = await verifiedAssets.verify({ candidates: [candidate.directory], fresh: notify, deferCoremail: true });
     if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
       fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the desktop profile has no matching installation record');
     }
@@ -235,7 +235,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     const task = Promise.resolve().then(async () => {
       const env = await environment.ensureEnv();
       if (controller.signal.aborted || context.lifecycle.quitting) return;
-      const assets = await verifiedAssets.verify();
+      const assets = await verifiedAssets.verify({ deferCoremail: true });
       if (controller.signal.aborted || context.lifecycle.quitting) return;
       const installer = await loadInstaller(assets.installerPath);
       if (controller.signal.aborted || context.lifecycle.quitting) return;
@@ -373,7 +373,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     bridge.updateStatusStep(1);
     bridge.updateStatusStage?.('verify-assets');
     context.firstRun.deferredToolchainReconcile = false;
-    const assets = await verifiedAssets.verify();
+    const assets = await verifiedAssets.verify({ deferCoremail: true });
     lap('assets');
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.ui.allowedHttpOrigin === null) bridge.allowHttpOrigin(verifiedAssets.settings(assets).allowedHttpOrigin);
@@ -479,7 +479,8 @@ export function createFirstRunController({ electron, options, context, log, now,
     });
     context.firstRun.firstRunInstall = finishing;
     try {
-      return await finishing;
+      const ready = await finishing;
+      return ready ? assets : false;
     } finally {
       context.firstRun.firstRunInstall = null;
     }
@@ -559,8 +560,8 @@ export function createFirstRunController({ electron, options, context, log, now,
     try {
       await environment.ensureEnv();
       if (context.lifecycle.quitting) return;
-      const ready = await performFirstRun();
-      if (!ready || context.lifecycle.quitting) return;
+      const assets = await performFirstRun();
+      if (!assets || context.lifecycle.quitting) return;
       // A registration left for later is published before the workspace starts; PATH exposure follows beside it.
       const cli = reconcileDeferredCli();
       if (cli !== null) await cli.ready;
@@ -568,7 +569,7 @@ export function createFirstRunController({ electron, options, context, log, now,
         if (cli !== null) await cli.finish;
         return;
       }
-      await bridge.startWorkspace({ advanceStep: true });
+      await bridge.startWorkspace({ advanceStep: true, assets });
       if (cli !== null) await cli.finish;
     } catch (error) {
       if (context.lifecycle.quitting) return;

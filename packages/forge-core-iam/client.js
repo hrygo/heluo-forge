@@ -6566,7 +6566,7 @@ window.__ModuleLoader__.load({
 
     // §16.2 引导步骤详情
     function renderOnboardingStepDetail(ctx) {
-      const { h, state, setState, onSelectDefaultModel, onRefreshModels, onCheckModelSelection, onCopyPrompt, onCopyTroubleshoot } = ctx;
+      const { h, state, setState, renderSlot, onSelectDefaultModel, onRefreshModels, onCheckModelSelection, onCopyPrompt, onCopyTroubleshoot } = ctx;
       if (state.step === 0) {
         return h('div', { style: { marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
           h('div', { className: 'fiam-onboarding-preview' },
@@ -6627,6 +6627,13 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
+          sessionReady && typeof renderSlot === 'function'
+            ? renderSlot('forge-iam.onboarding.step3', {
+              sessionReady,
+              principal: state.view?.principal ?? null,
+              closing: state.closing,
+            }, { fallback: null })
+            : null,
           canSetupModel && (modelUi.loading || state.modelAction === 'refresh' || state.modelAction === 'select' || state.modelAction === 'auto-select')
             ? h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite' },
               h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 8 } },
@@ -6878,7 +6885,7 @@ window.__ModuleLoader__.load({
     }
 
     // §16.3 引导流程
-    function Onboarding() {
+    function Onboarding(props) {
       const [state, setState] = React.useState({
         phase: 'loading', view: null, step: 0, notice: null, modelNotice: null, open: false,
         ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT, ...EMPTY_LOGIN_LINK, showAdvanced: false,
@@ -7627,7 +7634,7 @@ window.__ModuleLoader__.load({
           h('h2', { style: { margin: '0 0 10px', font: 'var(--dsw-font-l-20)' } }, step.title),
           h('p', { style: { margin: 0, color: 'var(--dsw-alias-label-secondary)', maxWidth: '42em' } }, step.body),
           renderOnboardingStepDetail({
-            h, state, setState, onSelectDefaultModel: selectDefaultModel, onRefreshModels: refreshModels,
+            h, state, setState, renderSlot: props?.renderSlot, onSelectDefaultModel: selectDefaultModel, onRefreshModels: refreshModels,
             onCheckModelSelection: checkModelSelection, onCopyPrompt: copyPrompt, onCopyTroubleshoot: copyTroubleshoot,
           }),
           (writeState === 'unknown' || state.notice) ? h('p', { role: 'status', 'aria-live': 'polite', style: { margin: '12px 0 0', color: 'var(--dsw-alias-state-warn-primary)' } }, writeState === 'unknown' ? CREDENTIAL_SAVE_UNKNOWN_NOTICE : state.notice) : null,
@@ -7705,6 +7712,7 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
           id: 'forge-iam-onboarding',
+          children: { 'forge-iam.onboarding.step3': { kind: 'list', scope: 'root' } },
         }, Onboarding));
       },
     };

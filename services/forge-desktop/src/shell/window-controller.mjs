@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { diagnosisRecord, externalOpenFailed, failureRecord, firstRunStopped, installerVerdict, readDiagnosisTarget, rendererCrashRecord, statusQuery } from '../diagnostic.mjs';
 import { closeAction } from '../lifecycle.mjs';
 import { consoleLevel } from '../log.mjs';
-import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from '../navigation.mjs';
+import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isAllowedCoremailDownload, isAllowedSubframeNavigation, isBlockedMailWindowOpen, isDesktopIamTarget, permissionAllowed } from '../navigation.mjs';
 import { crashEvent } from '../telemetry/crash.mjs';
 import { createRendererHealth } from '../renderer-health.mjs';
 import { WINDOW_STATE_DEFAULT, createWindowStateStore, isWindowVisible, resolveInitialBounds } from '../window-state.mjs';
@@ -37,7 +37,7 @@ const WINDOW_STATE_DEBOUNCE_MS = 300;
 /** Main-process ceiling for deferred workspace handoff if the status renderer stops responding. */
 const WORKSPACE_HANDOFF_CEILING_MS = 35_000;
 
-export function createWindowController({ electron, options, context, log, now, record, iamLogin, probeIam, timing, bridge }) {
+export function createWindowController({ electron, options, context, log, now, record, iamLogin, coremailConnect, probeIam, timing, bridge }) {
   const { platform } = options;
   const probe = probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
   // The main window's geometry is remembered across restarts in the user data
@@ -265,6 +265,7 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.workspaceLoaded = false;
     context.update.updateNotice?.hide();
     void iamLogin.cancel();
+    coremailConnect?.cancel();
     log.info('window.status', { state: query?.state, ...(query?.code === undefined ? {} : { code: query.code }) });
     context.ui.statusAction = query?.action ?? null;
     context.ui.statusQuery = query ?? null;
@@ -822,6 +823,7 @@ export function createWindowController({ electron, options, context, log, now, r
       if (level !== null && typeof text === 'string') log[level]('renderer.console', { page: page(), text });
     });
     workspace.on('render-process-gone', (_event, details) => {
+      coremailConnect?.cancel();
       const which = page();
       log.error('renderer.gone', { page: which, reason: details?.reason ?? null, exitCode: details?.exitCode ?? null });
       if (context.lifecycle.quitting) return;
@@ -857,15 +859,24 @@ export function createWindowController({ electron, options, context, log, now, r
       bridge.revealUpdateNotice();
     });
     workspace.on('will-frame-navigate', (event) => {
-      if (!isDesktopIamTarget(event.url)) return;
-      event.preventDefault();
-      const origin = context.ui.trustedOrigin;
-      if (context.lifecycle.quitting || context.update.updateFeedback?.phase === 'installing' || context.update.updateStopPending
-          || context.ui.onStatusPage || origin === null
-          || event.url !== `${origin}${DESKTOP_IAM_SIGN_IN_PATH}` || event.isMainFrame !== true
-          || !event.frame || event.frame !== workspace.mainFrame || event.initiator !== event.frame
-          || classifyTarget(event.initiator.url, { origin }) !== 'load') return;
-      iamLogin.open({ owner: window, workspace, origin, displayName: context.ui.iamDisplayName ?? undefined });
+      if (isDesktopIamTarget(event.url)) {
+        event.preventDefault();
+        const origin = context.ui.trustedOrigin;
+        if (context.lifecycle.quitting || context.update.updateFeedback?.phase === 'installing' || context.update.updateStopPending
+            || context.ui.onStatusPage || origin === null
+            || event.url !== `${origin}${DESKTOP_IAM_SIGN_IN_PATH}` || event.isMainFrame !== true
+            || !event.frame || event.frame !== workspace.mainFrame || event.initiator !== event.frame
+            || classifyTarget(event.initiator.url, { origin }) !== 'load') return;
+        iamLogin.open({ owner: window, workspace, origin, displayName: context.ui.iamDisplayName ?? undefined });
+        return;
+      }
+      if (event.isMainFrame === false) {
+        const targetUrl = event.url;
+        if (!isAllowedSubframeNavigation(targetUrl, { origin: context.ui.trustedOrigin })) {
+          event.preventDefault();
+          log.warn('navigation.subframe-blocked', { origin: originOf(targetUrl) });
+        }
+      }
     });
     workspace.on('did-navigate', () => {
       if (context.ui.onStatusPage) context.ui.statusGameActive = false;
@@ -874,18 +885,36 @@ export function createWindowController({ electron, options, context, log, now, r
       clearStatusReloadTimer();
       clearPendingHandoff();
       void iamLogin.cancel();
+      coremailConnect?.cancel();
     });
-    // The local web profile loads in this view. Ordinary external web links
-    // go to the system browser and legacy IAM authorization links are blocked.
+    workspace.on('did-start-navigation', (event) => {
+      if (event.isMainFrame && !event.isSameDocument
+          && classifyTarget(event.url, { origin: context.ui.trustedOrigin }) === 'load') coremailConnect?.cancel();
+    });
+    const canOpenCoremail = (origin) => origin !== null && context.ui.trustedOrigin === origin
+      && context.ui.workspaceLoaded && !context.ui.onStatusPage && !context.lifecycle.quitting
+      && !window.isDestroyed() && !workspace.isDestroyed()
+      && context.update.updateFeedback?.phase !== 'installing' && !context.update.updateStopPending
+      && originOf(workspace.getURL()) === origin;
+    // The local web profile loads in this view. Managed Coremail connect
+    // opens in an isolated desktop modal, ordinary external links go to
+    // the system browser, and legacy IAM authorization links are blocked.
     const guard = (target) => {
-      const action = classifyTarget(target, { origin: context.ui.trustedOrigin ?? undefined });
-      if (action === 'external') {
+      const origin = context.ui.trustedOrigin;
+      const action = classifyTarget(target, { origin: origin ?? undefined });
+      if (action === 'coremail-connect') {
+        if (canOpenCoremail(origin)) {
+          coremailConnect?.open({ owner: window, url: target, workspace: {
+            origin, session: workspace.session, isCurrent: () => canOpenCoremail(origin) && !workspace.isLoadingMainFrame?.(),
+          } });
+        }
+      } else if (action === 'external') {
         // The origin is the log's; the address may carry a one-time code.
-        const origin = originOf(target);
-        log.info('external.open', { origin });
+        const externalOrigin = originOf(target);
+        log.info('external.open', { origin: externalOrigin });
         const logOpenFailure = (error) => {
           record(externalOpenFailed({ at: now(), target, error }));
-          log.warn('external.open-failed', { origin, ...(typeof error?.code === 'string' ? { code: error.code } : {}) });
+          log.warn('external.open-failed', { origin: externalOrigin, ...(typeof error?.code === 'string' ? { code: error.code } : {}) });
         };
         try {
           void Promise.resolve(electron.shell.openExternal(target)).catch(logOpenFailure);
@@ -904,10 +933,14 @@ export function createWindowController({ electron, options, context, log, now, r
     content.webContents.on('will-redirect', (event, url) => {
       if (classifyTarget(url, { origin: context.ui.trustedOrigin ?? undefined }) !== 'load') event.preventDefault();
     });
-    workspace.setWindowOpenHandler(({ url, postBody }) => {
+    workspace.setWindowOpenHandler(({ url, postBody, referrer }) => {
       const action = guard(url);
       if (action === 'load' && postBody == null && context.ui.workspaceLoaded && !context.ui.onStatusPage
           && !context.lifecycle.quitting && context.update.updateFeedback?.phase !== 'installing' && !context.update.updateStopPending) {
+        if (isBlockedMailWindowOpen({ url, referrerUrl: referrer?.url ?? '', trustedOrigin: context.ui.trustedOrigin })) {
+          log.warn('workspace.subframe-window-open-blocked', { origin: originOf(url) });
+          return { action: 'deny' };
+        }
         // Reuse the workbench view and its session for same-origin links.
         void workspace.loadURL(url).catch((error) => {
           if (error?.code !== 'ERR_ABORTED') {
@@ -922,15 +955,45 @@ export function createWindowController({ electron, options, context, log, now, r
       ? parseShellPageUrl(url, options.statusPage) !== null
       : context.ui.workspaceLoaded && classifyTarget(url, { origin: context.ui.trustedOrigin }) === 'load';
     const allowsPermission = (contents, permission, details) => contents === workspace
-      && !context.lifecycle.quitting && permissionAllowed(permission, details, isTrustedClipboardPage);
+      && !context.lifecycle.quitting
+      && permissionAllowed(permission, details, isTrustedClipboardPage, { trustedOrigin: context.ui.trustedOrigin });
     electron.session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
       callback(allowsPermission(contents, permission, details));
     });
     electron.session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
       return allowsPermission(contents, permission, details);
     });
+    const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+    const downloadSession = workspace.session ?? electron.session.defaultSession;
+    downloadSession?.on?.('will-download', (event, item, webContents) => {
+      if (webContents && webContents !== workspace) return;
+      const downloadUrl = item?.getURL?.() ?? '';
+      const origin = context.ui.trustedOrigin;
+      if (!context.ui.workspaceLoaded || context.lifecycle.quitting || !isAllowedCoremailDownload(downloadUrl, { trustedOrigin: origin })) {
+        event?.preventDefault?.();
+        item?.cancel?.();
+        log.warn('download.blocked', { origin: originOf(downloadUrl) });
+        return;
+      }
+      const totalBytes = Number(item?.getTotalBytes?.() ?? 0);
+      if (totalBytes > MAX_DOWNLOAD_BYTES) {
+        event?.preventDefault?.();
+        item?.cancel?.();
+        log.warn('download.size-exceeded', { totalBytes, limit: MAX_DOWNLOAD_BYTES });
+        return;
+      }
+      item?.on?.('updated', () => {
+        const receivedBytes = Number(item?.getReceivedBytes?.() ?? 0);
+        const updatedTotal = Number(item?.getTotalBytes?.() ?? 0);
+        if (receivedBytes > MAX_DOWNLOAD_BYTES || updatedTotal > MAX_DOWNLOAD_BYTES) {
+          item?.cancel?.();
+          log.warn('download.size-exceeded', { receivedBytes, totalBytes: updatedTotal, limit: MAX_DOWNLOAD_BYTES });
+        }
+      });
+    });
     window.on('close', (event) => {
       void iamLogin.cancel();
+      coremailConnect?.cancel();
       const action = closeAction({ platform, trayAttached: context.menu.tray !== null });
       if (context.firstRun.firstRunInstall === null && context.lifecycle.quitting) return;
       event.preventDefault();
@@ -1170,7 +1233,9 @@ export function createWindowController({ electron, options, context, log, now, r
   /** The workspace service is being recovered after sleep: the page is no longer live. */
   function workspaceLeft() {
     context.ui.workspaceLoaded = false;
+    context.ui.workspaceLoaded = false;
     bridge.refreshTray?.();
+    coremailConnect?.cancel();
   }
 
   /** An update flow ended without leaving: a crash it deferred is recovered now. */
