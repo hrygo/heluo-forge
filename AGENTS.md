@@ -73,6 +73,7 @@
 | 发版聚合变更碎片、撰写版本摘要与校验 tag 日志 | [changelog-release](.agents/skills/changelog-release/SKILL.md) |
 | 制作员工包、核对草稿与产物来源 | [heluo-forge-release-bundle](.agents/skills/heluo-forge-release-bundle/SKILL.md) |
 | 试点上线、扩量及在服实例恢复 | [operate-forge-rollout](.agents/skills/operate-forge-rollout/SKILL.md) |
+| 升级或评审 DSH 锁定版本（`.dsh-version`） | [dsh-baseline-upgrade](.agents/skills/dsh-baseline-upgrade/SKILL.md) |
 
 - **平台演进与增量接入**。规划新增平台机制、多团队能力接入、L0–L3 选型评审或申请新增扩展插件时，先读[平台化拓展指导纲领](docs/architecture/platform-extensibility-charter.md)核验 R1–R12 铁律、“增量市场优先”红线与“三不做”边界，再按[平台化拓展执行实施方案](docs/plans/2026-12-18-platform-extensibility-execution-plan.md)落实分级选型、标准契约模板、风险梯度门禁与红蓝量化验收标准。
 - **首页和品牌**。首页事实对照[模块实测记录](docs/design/README.md#22-实现与验证入口)，保留已有导航锚点。视觉资产按[品牌设计](docs/design/plugins/forge-brand.md)、[品牌全景](docs/assets/branding/cyber-long/index.html)与[生图规范](docs/assets/branding/prompts.md)执行。内置图标与源文件保持逐字节一致，由 `package-shape` 测试验证。
