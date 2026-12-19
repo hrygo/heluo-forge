@@ -12,12 +12,10 @@
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
-| 目标集成基线 | 按 [CORP-DSH-PLAN-049](../../plans/2026-12-14-coremail-standalone-decoupling-change-plan.md)（V1.1.1）切换为融合态干净分支 `codex/coremail-fusion-only`（合入 `main`，替代历史分支 `codex/coremail-platform-handoff` 与草案 PR `#942`） |
-| 门禁 | 仅执行融合态交付波次（Phase 1 + 融合态零 Playwright 打包门禁 + 内网/办公网实机验收）；Wave 0 底座拆包（PR-01/PR-02）与 Wave 2 公网独立 APP（PR-07/PR-08 独立包部分）已正式取消 |
+| 最后更新 | 2026-12-12 |
+| 目标集成基线 | `HeLuoForge` 侧统一以 `codex/coremail-platform-handoff` 为目标分支（所有 Forge 侧 PR 均从该分支拉取并合并回该分支） |
+| 门禁 | 严格按 Wave 0 → Wave 3 跨仓依赖门禁推进；每波 PR 须满足对应自动化单测、CI 静态扫描与 `T-01..T-20` 验收判据，前序门禁未绿不解锁后序合入与生产分发 |
 
-> **2026-12-14 范围收敛说明**：按 `CORP-DSH-PLAN-049` V1.1.1，本路线图已收敛为**小原 Work 融合态单线交付**：Wave 0（`@heluo/iam-core` 拆包与 `RuntimeDriver` 抽离）已回收拆平，Phase 2 公网独立 APP（PR-07 及 PR-08 独立包清单）已取消，仅保留融合态零 Playwright 打包门禁（`scanFusionBundle`）与 Phase 1 融合态闭环交付至 `codex/coremail-fusion-only`。
->
 > 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 统筹阶段：Phase 0–3 全周期 · 关联子方案：[子方案 2](02-shell-core-and-runtime-driver.md)（CORP-DSH-DESIGN-032B）、[子方案 3](03-iam-gate-and-native-coremail-auth.md)（CORP-DSH-DESIGN-032C）、[子方案 4](04-workspace-fusion-and-web-security.md)（CORP-DSH-DESIGN-032D）、[子方案 5](05-coexistence-lifecycle-and-cross-network.md)（CORP-DSH-DESIGN-032E）、[子方案 6](06-packaging-ci-and-verification-matrix.md)（CORP-DSH-DESIGN-032F）、[子方案 7](07-responsive-layout-and-embed-adaptation.md)（CORP-DSH-DESIGN-032G）、[子方案 8](08-agent-handoff-and-chat-bridge.md)（CORP-DSH-DESIGN-032H） · 跨仓议题：`hrygo/heluo-forge#928`、上游 Coremail 套件 `#146`。
 
 ---

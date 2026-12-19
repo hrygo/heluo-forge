@@ -12,11 +12,9 @@
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
-| 门禁 | 本子方案主体（跨壳同机共存锁、独立壳看门狗回退与双壳跨网切换）已按 [CORP-DSH-PLAN-049](../../plans/2026-12-14-coremail-standalone-decoupling-change-plan.md)（V1.1.1）终止，仅保留小原 Work 原生 `orphan-reclaim.mjs` 与 `CORP-DSH-ARCH-008` 不跨网静默回退原则 |
+| 最后更新 | 2026-12-12 |
+| 门禁 | 同机双文件 OS 排他锁与本地控制通道接管、双壳 SQLite Expand-Contract 兼容、分平台看门狗回退、卸载数据保护与三网切换不静默回退全过前不进入生产 |
 
-> **2026-12-14 范围收敛说明**：按 `CORP-DSH-PLAN-049` V1.1.1（决策 D-2），跨壳双文件排他锁 `coexistence-lock.mjs`、`orphan-reclaim.mjs` 尾部的 `isHeldByLiveCoexistenceLock`、独立壳 `boot-watchdog.json` 回退及公网独立 APP 跨网切换回路均已移除；小原 Work 融合态保留原生 `orphan-reclaim.mjs` 进程清理与既有桌面更新器，不再维护跨壳并发锁协议。
->
 > 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 对应阶段：Phase 2 / Phase 3 · 核心改造范围：`services/forge-desktop/src/updater.mjs`、`services/forge-desktop/src/shell/update-controller.mjs`、`services/forge-desktop/drivers/`、跨进程排他锁与本地控制通道模块。
 
 ---

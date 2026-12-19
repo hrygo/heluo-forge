@@ -14,7 +14,7 @@ import { windowChrome } from '../window-chrome.mjs';
 export function createShellContext({ platform, dark, allowedHttpOrigin, updater }) {
   return {
     // The lifecycle controller alone: whether the app is on its way out.
-    lifecycle: { quitting: false, powerMonitor: null, authBroker: null },
+    lifecycle: { quitting: false, powerMonitor: null },
 
     // The window controller alone: the window, its content view, and what the view shows and trusts.
     ui: {
@@ -65,8 +65,6 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
     workspace: {
       runtime: null,
       runtimeStopAttempted: null,
-      // The Coremail check that begins with the workspace page, kept until it settles.
-      coremailTask: null,
       // The read-only check of the installed profile, kept for the workspace start at hand.
       workspaceVerify: null,
       powerProbeInFlight: false,

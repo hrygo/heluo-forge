@@ -10,9 +10,8 @@
  * writes only the `runtime` group of the state.
  */
 
-import { isCoremailRuntimeReady } from '../coremail-runtime.mjs';
-import { coremailIntegrityRecord, coremailPreparationRecord, coremailRuntimeRecord, portConflictRecord } from '../diagnostic.mjs';
-import { discardRestoredDeliverySecret, identifyEmployeePackage, verifyCoremailPayload } from '../first-run.mjs';
+import { portConflictRecord } from '../diagnostic.mjs';
+import { discardRestoredDeliverySecret } from '../first-run.mjs';
 import { crashEvent } from '../telemetry/crash.mjs';
 import { classifyTarget } from '../navigation.mjs';
 import { titleBarOverlayOptions } from '../window-chrome.mjs';
@@ -40,7 +39,7 @@ const WORKSPACE_CONNECTION_FAILURES = new Set([
   'ERR_CONNECTION_TIMED_OUT',
 ]);
 
-export function createWorkspaceController({ electron, options, context, log, now, record, coremailLogin, authBroker, sessionImportToken, importSessionToBackend, environment, verifiedAssets, timing, bridge }) {
+export function createWorkspaceController({ electron, options, context, log, now, record, environment, verifiedAssets, timing, bridge }) {
   const { platform, assetsCandidates, markerPath, profile, embeddedCommand, verifyWorkspace, createRuntime, spawnProfile } = options;
   const port = typeof options.port === 'string' && options.port !== '' ? options.port : null;
   const runtimePidStore = options.runtimePidStore ?? null;
@@ -352,57 +351,8 @@ export function createWorkspaceController({ electron, options, context, log, now
     }
   }
 
-  /**
-   * Coremail's own check, begun once the workspace page has loaded: the package
-   * bytes are verified, the bundled runtime is probed, and the desktop profile's
-   * preparation entry is run. Each stage records its own diagnostic; a stage that
-   * does not pass leaves the rest to a later start. The task is kept after it
-   * settles, so it starts once per process and a quit or an update hand-over can
-   * wait for it.
-   */
-  function startCoremailTask(directory) {
-    if (!directory || context.lifecycle.quitting || context.workspace.coremailTask !== null || typeof options.preflightCoremail !== 'function') return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    let failedStageRecord = coremailIntegrityRecord;
-    const running = Promise.resolve().then(async () => {
-      if (signal.aborted) return;
-      const verify = options.verifyCoremailPayload ?? verifyCoremailPayload;
-      const integrity = await verify(directory, { signal });
-      if (signal.aborted || integrity === null || integrity?.status === 'absent') return;
-      record(coremailIntegrityRecord(integrity));
-      if (integrity?.status !== 'passed') return;
-
-      failedStageRecord = coremailRuntimeRecord;
-      const runtime = await options.preflightCoremail({ signal });
-      if (signal.aborted || runtime === null) return;
-      record(coremailRuntimeRecord(runtime));
-      if (profile !== 'heluo-desktop' || !isCoremailRuntimeReady(runtime) || typeof options.prepareCoremail !== 'function') return;
-
-      failedStageRecord = coremailPreparationRecord;
-      const preparation = await options.prepareCoremail(directory, { signal });
-      if (!signal.aborted) record(coremailPreparationRecord(preparation));
-    }).catch(() => {
-      if (signal.aborted) return;
-      try {
-        record(failedStageRecord());
-      } catch {
-        // A diagnostic failure must also leave the task settled for shutdown.
-      }
-    });
-    context.workspace.coremailTask = { controller, running };
-  }
-
-  /** End the Coremail task and wait for it; null when there is none. */
-  function stopCoremailTask() {
-    const task = context.workspace.coremailTask;
-    if (task === null) return null;
-    task.controller.abort();
-    return task.running;
-  }
-
   /** Start the web profile and move the window onto it, unless a forced update blocks entry. */
-  async function startWorkspace({ advanceStep = false, checkedUpdate, assets = identifyEmployeePackage({ candidates: assetsCandidates }) } = {}) {
+  async function startWorkspace({ advanceStep = false, checkedUpdate } = {}) {
     await environment.ensureEnv();
     if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
     // The profile check begins now. It runs beside the update answer, and the
@@ -438,15 +388,6 @@ export function createWorkspaceController({ electron, options, context, log, now
     context.workspace.runtimeStopAttempted = null;
     await reclaimLeaseOrphan();
     if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
-    if (authBroker !== null && authBroker !== undefined) {
-      try {
-        const brokerInfo = await authBroker.start();
-        log.info('coremail.auth-broker-started', { transport: brokerInfo.transport });
-      } catch (error) {
-        log.warn('coremail.auth-broker-start-failed', { ...(typeof error?.code === 'string' ? { code: error.code } : {}) });
-      }
-    }
-    if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
     const runtimeStart = performance.now();
     context.workspace.runtime = createRuntime({
       ...options.runtimeOptions,
@@ -472,7 +413,7 @@ export function createWorkspaceController({ electron, options, context, log, now
           candidates: assetsCandidates, markerPath, profile, profileDir: environment.resolvedProfileDir(),
           credentialStoreUsesDefaults: verified?.credentialStoreUsesDefaults, scriptExec: options.scriptExec, signal,
           // Reuse the boot's verification instead of hashing the package again.
-          locateAssets: ({ candidates, deferCoremail }) => verifiedAssets.verify({ candidates, deferCoremail }),
+          locateAssets: ({ candidates }) => verifiedAssets.verify({ candidates }),
         });
         if (discarded === false) record('覆盖安装的 IAM 交付文件已保留。请管理员核查当前凭据及交付绑定。');
         return verified;
@@ -543,7 +484,6 @@ export function createWorkspaceController({ electron, options, context, log, now
         bridge.refreshTray();
         bridge.updatePresentation();
         bridge.schedulePeriodicUpdateCheck();
-        startCoremailTask(assets?.directory);
         environment.scheduleLoginEnvRefresh();
         void bridge.reconcileDeferredToolchain?.();
         if (checked?.status === 'available') void bridge.stageDownloadedUpdate();
@@ -717,75 +657,8 @@ export function createWorkspaceController({ electron, options, context, log, now
     }
   }
 
-  async function handleResumeSseRecover({ sleepDurationMs = 0, attempt = 0 } = {}) {
-    if (
-      context.lifecycle.quitting
-      || !context.ui.workspaceLoaded
-      || context.ui.onStatusPage
-      || context.firstRun.retrying
-      || context.update.updateOperation
-      || context.firstRun.firstRunInstall !== null
-    ) {
-      return true;
-    }
-    const origin = context.ui.trustedOrigin;
-    if (typeof options.recoverMailSse === 'function') {
-      try {
-        return Boolean(await options.recoverMailSse({ origin, sleepDurationMs, attempt }));
-      } catch {
-        return false;
-      }
-    }
-    if (typeof options.probeLocalService === 'function') {
-      try {
-        const alive = Boolean(await options.probeLocalService());
-        if (!alive) return false;
-      } catch {
-        return false;
-      }
-    }
-    const webContents = context.ui.content?.webContents;
-    if (!origin || !webContents || webContents.isDestroyed?.()) return true;
-    try {
-      await Promise.resolve(webContents.executeJavaScript?.(
-        `window.dispatchEvent(new CustomEvent('heluo:power-resume', { detail: ${JSON.stringify({ sleepDurationMs, attempt })} }));`,
-      ));
-      log.info('power.sse-recover', { sleepDurationMs, attempt });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  async function runInteractiveCoremailLogin({ coremailUrl, accountHash, accountHint = '', sessionKeyPresent = true } = {}) {
-    if (!coremailLogin) return { ok: false, code: 'COREMAIL_LOGIN_UNAVAILABLE' };
-    const outcome = await coremailLogin.runInteractive({
-      owner: context.ui.window,
-      coremailUrl,
-      accountHash,
-      accountHint,
-      sessionKeyPresent,
-    });
-    if (!outcome?.ok) return outcome;
-    const origin = context.ui.trustedOrigin;
-    if (origin && sessionImportToken && typeof importSessionToBackend === 'function') {
-      try {
-        const imported = await importSessionToBackend({
-          origin,
-          sessionImportToken,
-          payload: outcome,
-        });
-        log.info('coremail.session-import', { ok: Boolean(imported?.ok), status: imported?.status ?? null });
-        return { ...outcome, imported };
-      } catch (error) {
-        log.warn('coremail.session-import-failed', { ...(typeof error?.code === 'string' ? { code: error.code } : {}) });
-        return { ...outcome, imported: { ok: false, status: 0 } };
-      }
-    }
-    return outcome;
-  }
   return {
     startWorkspace, stopRuntimeBounded, dropWorkspaceVerification, checkedProfile, seedWorkspaceVerification, releaseRuntime, handleResumeProbe,
-    handleResumeSseRecover, runInteractiveCoremailLogin, reloadWorkspacePage, restartWorkspaceHost, stopCoremailTask,
+    reloadWorkspacePage, restartWorkspaceHost,
   };
 }

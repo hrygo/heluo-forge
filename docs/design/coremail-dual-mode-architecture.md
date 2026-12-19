@@ -13,12 +13,10 @@
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
-| 门禁 | 按 [变更方案 CORP-DSH-PLAN-049](../plans/2026-12-14-coremail-standalone-decoupling-change-plan.md)（V1.1.1）收敛为「小原 Work 内置融合态单线交付」：构建期零 Playwright Chromium 门禁（`scanFusionBundle`）、融合态离线回归及内网/办公网实机取证通过前不开放全员生产分发 |
-| 模块状态 | 范围收敛（融合态单线实施中） |
+| 最后更新 | 2026-12-12 |
+| 门禁 | 阶段零至三按 [子方案 6](coremail-dual-mode/06-packaging-ci-and-verification-matrix.md) 逐阶段验收；双桌面构建期零 DSH（独立包）与零 Playwright Chromium（双包）门禁及三网真机取证通过前不开放全员生产分发 |
+| 模块状态 | 规划 |
 
-> **2026-12-14 范围收敛声明（`CORP-DSH-PLAN-049` V1.1.1 生效）**：依据项目负责人 2026-12-14 拍板，公网独立邮件桌面 APP（`CoremailStandaloneDriver` / `electron-builder.coremail.yml`）、零 DSH 独立包拆包（`@heluo/iam-core` 回收至 `packages/forge-core-iam/`）、`RuntimeDriver` / `DshWorkspaceDriver` 抽象层（拆平回归原生 `main.mjs`/`shell.mjs`）以及跨壳同机共存锁（`coexistence-lock.mjs`）均已**终止并从融合态主线移除**，历史代码归档于只读标签 `archive/coremail-standalone-pre-decouple-2026-12-14`。本文档及子方案中保留的历史双态论述仅作决策溯源；当前唯一有效交付基线为**小原 Work 内置融合态**（零 Playwright 原生隔离窗认证、`AuthBroker`、`coremail-host` 单主控面板、融合态安全导航与「交给 Agent」聊天框直连），验收记录见 [Coremail 融合态解耦与范围收敛验证记录](verification/coremail-dual-mode.md)。
->
 > 编制依据：项目负责人就公网独立形态（选项 A：复用 `forge-desktop` 公共底座的独立 Electron APP）与「桌面双态彻底去 Playwright、统一由壳内原生持久化隔离窗承担 Coremail 首登与后台静默续期」两项架构拍板，以及对 `HeLuoForge`（`services/forge-desktop` Electron `44.7.0` / `electron-builder 26.0.12`、既有内嵌面板与租约基线 PR `#729`、ADR-38 `#831`、`CORP-DSH-ARCH-008` `#893`）与上游 Coremail 套件（Node 24 LTS + Fastify + `node:sqlite` + 纯 `fetch()` `api-session.js` + `webui/dist`）的静态读码核验。其中 PR `#729` 为小原 Work 融合面板与租约框架既有基线，本次新建范围涵盖 `desktop-shell-core` 底座抽离、零 DSH 共享包 `@heluo/iam-core` 抽离、壳内原生隔离认证窗 `coremail-login.mjs` / `auth-broker.mjs` 及公网独立驱动 `CoremailStandaloneDriver`。
 >
 > 关联文档：[河洛 Forge 企业版桌面壳设计](services/desktop-shell.md)（CORP-DSH-DESIGN-025）、[小原 Work 员工启用与首项任务旅程设计](employee-activation-journey.md)（CORP-DSH-DESIGN-030）、[IAM 机密客户端认证设计](iam-confidential-isolated.md)（CORP-DSH-DESIGN-016）。跨仓库跟踪见 `hrygo/heluo-forge#928` 与上游 Coremail 套件 `#146`。

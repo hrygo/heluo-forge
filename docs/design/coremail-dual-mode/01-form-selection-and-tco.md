@@ -12,11 +12,9 @@
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
-| 门禁 | 历史双态选型已被 [CORP-DSH-PLAN-049](../../plans/2026-12-14-coremail-standalone-decoupling-change-plan.md)（V1.1.1）取代；仅保留「小原 Work 融合态去 Playwright」结论 |
+| 最后更新 | 2026-12-12 |
+| 门禁 | 选型裁决已锁定，作为 Phase 0–2 工程实现的决策基线 |
 
-> **2026-12-14 范围收敛说明**：本子方案中关于「公网独立 Electron APP（选项 A1）」的选型裁决已被 `CORP-DSH-PLAN-049` V1.1.1 正式取代并终止实施；小原 Work 融合态彻底去 Playwright（减重 ~150 MB 压缩 / ~500 MB 解压）的决策继续生效，其余双态对比内容仅作历史归档参考。
->
 > 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 关联议题：`hrygo/heluo-forge#928`、上游 Coremail 套件 `#146`。
 
 ---
