@@ -1050,3 +1050,127 @@ test('请求截止按配置预算推算并限幅（#406 复审）', async () => 
     }
   }
 });
+
+test('issue #1126: heluo.engineering.tab 注册 GiteeEngineeringTab，默认小白降噪并自动保存秒级超时', async () => {
+  const registrations = [];
+  const ctx = {
+    effect: (fn) => fn(),
+    locale: {
+      bind: () => zhTranslate(),
+      register: () => () => {},
+    },
+    slots: {
+      inject: (name, callback) => (name === 'heluo.engineering.tab' ? callback() : () => {}),
+      register: (options, component) => {
+        registrations.push({ options, component });
+        return () => {};
+      },
+    },
+  };
+  CLIENT.module.apply(ctx);
+  assert.equal(registrations.length, 1);
+  assert.equal(registrations[0].options.name, 'heluo.engineering.tab');
+  assert.equal(registrations[0].component, CLIENT.module.GiteeEngineeringTab);
+
+  const posts = [];
+  let getCount = 0;
+  const previousFetch = globalThis.fetch;
+  const listeners = new Map();
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    addEventListener: (name, fn) => {
+      const list = listeners.get(name) ?? [];
+      list.push(fn);
+      listeners.set(name, list);
+    },
+    removeEventListener: (name, fn) => {
+      const list = listeners.get(name) ?? [];
+      listeners.set(name, list.filter((item) => item !== fn));
+    },
+  };
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).startsWith('/api/forge-iam/ext-credentials')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ credentials: [{ extensionId: 'gitee', state: 'UNSET_NO_HOSTED', envHitNames: [] }] }),
+      };
+    }
+    if ((init.method ?? 'GET') === 'POST') {
+      const parsed = JSON.parse(init.body);
+      posts.push(parsed);
+      const nextSnapshot = JSON.parse(JSON.stringify(SNAPSHOT));
+      if (parsed.fields?.timeoutMs !== undefined) {
+        nextSnapshot.entries.timeoutMs.override = parsed.fields.timeoutMs;
+        nextSnapshot.entries.timeoutMs.value = parsed.fields.timeoutMs ?? 20000;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, snapshot: nextSnapshot, selfcheck: { ok: true } }),
+      };
+    }
+    getCount += 1;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => JSON.parse(JSON.stringify(SNAPSHOT)),
+    };
+  };
+
+  const t = zhTranslate();
+  runtime.resetAll();
+  const render = () => {
+    runtime.reset();
+    return CLIENT.module.GiteeEngineeringTab({ t });
+  };
+  try {
+    render();
+    await runtime.flushEffects();
+    await waitFor(() => getCount >= 1);
+    await tick();
+    const collapsedTree = render();
+    const collapsedText = flatten(collapsedTree).join('\n');
+    assert.ok(collapsedText.includes('Gitee 工具'));
+    assert.ok(collapsedText.includes('已就绪'));
+    assert.ok(!collapsedText.includes('PATH'), '默认视图不应暴露 PATH');
+    assert.ok(!collapsedText.includes('--version'), '默认视图不应暴露 --version');
+    assert.ok(!collapsedText.includes('本机覆盖'), '默认视图不应暴露 本机覆盖');
+    assert.ok(!collapsedText.includes('自定义工具位置'), '高级设置默认应折叠');
+
+    // 展开高级设置并修改秒级超时，失焦自动保存为毫秒
+    const advBtn = findButton(collapsedTree, '高级设置');
+    assert.ok(advBtn, '应提供高级设置折叠按钮');
+    advBtn.props.onClick();
+    await tick();
+    const expandedTree = render();
+    const findById = (node, id) => {
+      if (!node || typeof node !== 'object') return null;
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          const hit = findById(item, id);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      if (node.props?.id === id) return node;
+      return findById(node.children, id);
+    };
+    const timeoutInput = findById(expandedTree, 'fge-tab-timeout-sec');
+    assert.ok(timeoutInput, '展开后应展示秒级超时输入框');
+    timeoutInput.props.onChange({ target: { value: '30' } });
+    timeoutInput.props.onBlur({ target: { value: '30' } });
+    await waitFor(() => posts.length >= 1);
+    assert.deepEqual(posts[0].fields, { timeoutMs: 30000 });
+
+    // 触发容器顶部「重新检测」事件应重新拉取快照
+    const beforeRecheck = getCount;
+    for (const fn of listeners.get('heluo:engineering:recheck') ?? []) fn();
+    await waitFor(() => getCount > beforeRecheck);
+    assert.ok(getCount > beforeRecheck, '收到 heluo:engineering:recheck 事件后应重新拉取状态');
+  } finally {
+    globalThis.fetch = previousFetch;
+    globalThis.window = prevWindow;
+    runtime.resetAll();
+  }
+});

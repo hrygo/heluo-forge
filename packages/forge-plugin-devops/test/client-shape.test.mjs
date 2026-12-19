@@ -282,16 +282,20 @@ test('装配注册双语字典与样式，且 effect 可整体回收', () => {
  * 离线 Node 无 document 走 `return null` 合法分支，所以旧单测全绿也看不出来；
  * 本用例补上「有 document」的浏览器分支：伪造 document 首挂载，逐条校验 effect 返回值。
  */
-test('容器条目：只渲染 DevOps 配置面板，页首不再叠跨工具就绪总览', () => {
-  const { DevopsEngineeringTab, ReadinessSection, DevopsSection } = CLIENT.module;
+test('容器条目：渲染小白友好的 DevOps 精简卡片，默认隐藏高级设置且不叠跨工具就绪总览', () => {
+  const { DevopsEngineeringTab, ReadinessSection } = CLIENT.module;
   assert.equal(typeof DevopsEngineeringTab, 'function');
   const t = (key) => key;
   const navigate = () => {};
   const tree = DevopsEngineeringTab({ t, navigate });
-  assert.equal(tree.type, DevopsSection, '容器条目直接渲染 DevOps 配置面板');
-  assert.equal(tree.props.t, t, '容器注入的 props 原样转交配置面板');
-  assert.equal(tree.props.navigate, navigate);
+  assert.equal(tree.type, 'div');
+  assert.equal(tree.props['data-engineering-tab'], 'devops', '容器条目渲染精简 DevOps 卡片');
   assert.notEqual(tree.type, ReadinessSection, '就绪总览只留给容器缺席时的独立分区 devops-readiness');
+  const serialized = JSON.stringify(tree);
+  assert.match(serialized, /fdv-tab-pill/, '默认视图展示单一状态胶囊');
+  assert.match(serialized, /tab\.action\.advanced/, '高级设置默认折叠');
+  assert.doesNotMatch(serialized, /data-advanced-panel/, '默认视图不展开自定义路径与超时');
+  assert.doesNotMatch(serialized, /selfcheck\.action|receipt\.saveHint|receipt\.checkHint/, '默认视图不含底部检查/保存按钮栏与独立启动自检');
 });
 
 test('浏览器分支：有 document 时样式 effect 返回 disposer，不抛 Invalid effect（boot 回归）', () => {

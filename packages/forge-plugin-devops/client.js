@@ -456,6 +456,26 @@ window.__ModuleLoader__.load({
 .fdv-picker-empty{padding:12px 8px;color:var(--dsw-alias-label-secondary);font-size:${METRICS.hintSize}px;line-height:${METRICS.hintLine}px}
 .fdv-picker-note{padding:6px 8px;color:var(--dsw-alias-label-secondary);font-size:${METRICS.tagSize}px;line-height:${METRICS.tagLine}px}
 .fdv-picker-note-error{color:var(--dsw-alias-state-error-primary)}
+.fdv-tab-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;min-width:0}
+.fdv-tab-main{display:flex;align-items:center;gap:${METRICS.cardGap}px;min-width:0;flex:1 1 ${METRICS.scalarInputWidth}px}
+.fdv-tab-title-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.fdv-tab-pill{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:${METRICS.tagSize}px;font-weight:${METRICS.labelWeight};line-height:${METRICS.tagLine}px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.fdv-tab-pill[data-tone="ok"]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-state-success-primary)}
+.fdv-tab-pill[data-tone="warn"]{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 14%,transparent);color:var(--dsw-alias-state-warn-primary)}
+.fdv-tab-pill[data-tone="error"]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 14%,transparent);color:var(--dsw-alias-state-error-primary)}
+.fdv-tab-actions{display:flex;align-items:center;gap:8px;flex:none}
+.fdv-tab-panel{display:flex;flex-direction:column;gap:12px;padding-top:12px;border-top:${METRICS.separator}px solid var(--dsw-alias-border-l4)}
+.fdv-tab-field{display:flex;flex-direction:column;gap:6px}
+.fdv-tab-path-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fdv-tab-path-row .fdv-input{flex:1 1 200px;margin-top:0}
+.fdv-tab-file-input{display:none}
+.fdv-tab-timeout-row{display:flex;align-items:center;gap:8px}
+.fdv-tab-timeout-row .fdv-input{width:120px;margin-top:0;font-variant-numeric:tabular-nums}
+.fdv-tab-unit{font-size:${METRICS.hintSize}px;color:var(--dsw-alias-label-secondary)}
+.fdv-tab-feedback{margin:0;font-size:${METRICS.hintSize}px;line-height:${METRICS.hintLine}px;color:var(--dsw-alias-label-secondary)}
+.fdv-tab-feedback[data-tone="ok"]{color:var(--dsw-alias-state-success-primary)}
+.fdv-tab-feedback[data-tone="warn"]{color:var(--dsw-alias-state-warn-primary)}
+.fdv-tab-feedback[data-tone="error"]{color:var(--dsw-alias-state-error-primary)}
 @media (prefers-reduced-motion:reduce){.fdv-skeleton-group,.fdv-skeleton-row{animation:none}.fdv-candidates{animation:none}.fdv-caret,.fdv-dot,.fdv-input,.fdv-primary,.fdv-btn,.fdv-link{transition:none}}
 `;
 
@@ -712,6 +732,34 @@ window.__ModuleLoader__.load({
       'credential.fail.ownerMismatch': '存在其他企业账号遗留凭据，请先清除旧配置或使用当前账号重设',
       'credential.fail.notFound': '尚未登记 DevOps 凭据扩展，请确认企业账号服务已就绪',
       'credential.fail.generic': '凭据操作未能完成，请稍后重试',
+      'tab.title': 'DevOps 工具',
+      'tab.pill.ready': '已就绪',
+      'tab.pill.missing': '未找到',
+      'tab.pill.checking': '检测中…',
+      'tab.pill.unavailable': '暂不可用',
+      'tab.desc.ready': '已自动发现并就绪，无需手动配置。',
+      'tab.desc.custom': '已使用自定义程序位置，工作正常。',
+      'tab.desc.missing': '未在本机自动找到 DevOps 工具，点击「手动选择位置」指定程序即可。',
+      'tab.desc.checking': '正在自动检测本机工具状态…',
+      'tab.desc.unavailable': '暂时无法读取配置状态，请点击上方「重新检测」重试。',
+      'tab.action.locate': '手动选择位置',
+      'tab.action.advanced': '高级设置',
+      'tab.action.collapse': '收起高级设置',
+      'tab.action.browse': '选择文件',
+      'tab.action.restoreAuto': '恢复自动查找',
+      'tab.field.path': '程序位置（可选）',
+      'tab.field.pathPlaceholder': '留空即自动查找，或点击右侧选择文件',
+      'tab.field.pathHint': '修改或选择文件后自动保存并立即验证。',
+      'tab.field.timeout': '等待超时（秒）',
+      'tab.field.timeoutUnit': '秒',
+      'tab.field.timeoutHint': '默认 20 秒，可设置 1–600 秒；失焦或回车后自动保存。',
+      'tab.invalid.timeoutSeconds': '请输入 1–600 之间的整数（秒）',
+      'tab.feedback.saving': '正在自动保存并验证…',
+      'tab.feedback.savedVerified': '已自动保存并验证通过',
+      'tab.feedback.saved': '已自动保存',
+      'tab.feedback.restored': '已恢复自动查找并保存',
+      'tab.feedback.verifyFailed': '已保存，但程序暂无法启动，请检查所选文件',
+      'tab.feedback.saveFailed': '自动保存失败：{reason}',
     };
 
     const en = {
@@ -963,6 +1011,34 @@ window.__ModuleLoader__.load({
       'credential.fail.ownerMismatch': 'An older credential belongs to another enterprise account; clear or replace it below',
       'credential.fail.notFound': 'DevOps credential extension is not registered yet; verify account services',
       'credential.fail.generic': 'Credential update failed; retry in a moment',
+      'tab.title': 'DevOps Tool',
+      'tab.pill.ready': 'Ready',
+      'tab.pill.missing': 'Not found',
+      'tab.pill.checking': 'Checking…',
+      'tab.pill.unavailable': 'Unavailable',
+      'tab.desc.ready': 'Detected automatically and ready to use.',
+      'tab.desc.custom': 'Using your custom tool location and ready to use.',
+      'tab.desc.missing': 'Not found automatically. Click Locate to select the program.',
+      'tab.desc.checking': 'Checking local tool status…',
+      'tab.desc.unavailable': 'Unable to read tool status right now. Click Recheck above to retry.',
+      'tab.action.locate': 'Locate',
+      'tab.action.advanced': 'Advanced settings',
+      'tab.action.collapse': 'Hide advanced settings',
+      'tab.action.browse': 'Choose file',
+      'tab.action.restoreAuto': 'Restore auto-detect',
+      'tab.field.path': 'Program location (optional)',
+      'tab.field.pathPlaceholder': 'Leave empty for auto-detect, or choose a file',
+      'tab.field.pathHint': 'Changes auto-save and verify immediately.',
+      'tab.field.timeout': 'Timeout (seconds)',
+      'tab.field.timeoutUnit': 's',
+      'tab.field.timeoutHint': 'Default 20 s (1–600 s). Auto-saves on blur or Enter.',
+      'tab.invalid.timeoutSeconds': 'Enter an integer between 1 and 600 (seconds)',
+      'tab.feedback.saving': 'Saving and verifying…',
+      'tab.feedback.savedVerified': 'Saved and verified',
+      'tab.feedback.saved': 'Saved automatically',
+      'tab.feedback.restored': 'Restored auto-detect and saved',
+      'tab.feedback.verifyFailed': 'Saved, but the program could not start. Check the selected file.',
+      'tab.feedback.saveFailed': 'Auto-save failed: {reason}',
     };
 
     /* ------------------------------------------------------------------ *
@@ -3081,11 +3157,423 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** 容器子槽位条目：只渲染 DevOps 配置面板（设计 §6.3）。 */
+    const RECHECK_EVENT = 'heluo:engineering:recheck';
+
+    /** 秒 ↔ 毫秒换算（超时在高级设置中以秒呈现给用户，持久化仍写 timeoutMs）。 */
+    function timeoutSecondsFromEntry(entry) {
+      const ms = Number(entry?.value);
+      if (!Number.isFinite(ms) || ms <= 0) return '20';
+      return String(Math.max(1, Math.round(ms / 1000)));
+    }
+
+    /** 尝试调用桌面壳文件选择器；不可用时由组件回退到原生 `<input type="file">`。 */
+    async function pickDesktopExecutable() {
+      try {
+        const bridge = typeof window !== 'undefined' ? window.heluoDesktop : undefined;
+        if (bridge && typeof bridge.selectFile === 'function') {
+          const picked = await bridge.selectFile({ title: '选择可执行文件' });
+          return typeof picked === 'string' && picked.trim() !== '' ? picked.trim() : null;
+        }
+        if (bridge && typeof bridge.openFileDialog === 'function') {
+          const picked = await bridge.openFileDialog({ properties: ['openFile'] });
+          if (typeof picked === 'string' && picked.trim() !== '') return picked.trim();
+          if (Array.isArray(picked) && typeof picked[0] === 'string' && picked[0].trim() !== '') return picked[0].trim();
+        }
+      } catch {
+        // 桌面桥不可用时静默回退到浏览器文件选择器。
+      }
+      return undefined;
+    }
+
+    /**
+     * 容器子槽位条目：小白友好精简卡片（Issue #1126）。
+     * - 默认视图零工程术语、单一状态胶囊；
+     * - 自定义路径（含文件选择器）与超时（秒）收纳进「高级设置」折叠区；
+     * - 修改即自动保存并静默验证，无底部检查/保存按钮栏与独立启动自检入口；
+     * - 监听容器页首 `heluo:engineering:recheck` 事件同步重新检测。
+     */
     function DevopsEngineeringTab(props) {
-      // 页首不再叠跨工具就绪总览：工具状态在各自面板里各出现一次，容器首屏直接进入配置。
-      // `ReadinessSection` 仍保留给容器缺席时的独立回退分区 `devops-readiness`（ADR-0012）。
-      return React.createElement(DevopsSection, props);
+      const t = typeof props?.t === 'function' ? props.t : (key) => zh[key] ?? key;
+      const [view, setView] = React.useState({ mode: 'loading', snapshot: null, reason: null });
+      const [advancedOpen, setAdvancedOpen] = React.useState(false);
+      const [pathDraft, setPathDraft] = React.useState('');
+      const [timeoutDraft, setTimeoutDraft] = React.useState('20');
+      const [fieldErrors, setFieldErrors] = React.useState({});
+      const [busy, setBusy] = React.useState(false);
+      const [feedback, setFeedback] = React.useState(null);
+
+      const mounted = React.useRef(true);
+      const snapshotRef = React.useRef(null);
+      const fileInputRef = React.useRef(null);
+      const pathInputRef = React.useRef(null);
+      const abortRef = React.useRef(null);
+      const explicitDeadline = Number(props?.requestDeadlineMs);
+
+      function syncDraftsFromSnapshot(snapshot) {
+        snapshotRef.current = snapshot;
+        const dopEntry = snapshot?.entries?.dopBin ?? {};
+        setPathDraft(dopEntry.origin === 'config' ? normalize(dopEntry.path) : '');
+        setTimeoutDraft(timeoutSecondsFromEntry(snapshot?.entries?.timeoutMs));
+      }
+
+      async function loadSnapshot(refresh) {
+        setBusy(true);
+        const outcome = await fetchWithDeadline(
+          refresh ? refreshUrl() : CLI_ENDPOINT,
+          { headers: READ_HEADERS, cache: 'no-store' },
+          {
+            deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0
+              ? explicitDeadline
+              : requestDeadlineOf(snapshotRef.current),
+            signal: abortRef.current?.signal ?? null,
+          },
+        );
+        if (!mounted.current || outcome.kind === 'aborted') return;
+        setBusy(false);
+        if (outcome.kind !== 'ok') {
+          setView((prev) => (prev.snapshot ? prev : { mode: 'error', snapshot: null, reason: t('error.load') }));
+          return;
+        }
+        const body = await readJsonBody(outcome.response);
+        if (!mounted.current) return;
+        if (!outcome.response.ok || !body || typeof body !== 'object' || !body.entries) {
+          setView((prev) => (prev.snapshot ? prev : { mode: 'error', snapshot: null, reason: errorCode(body) ?? `HTTP ${outcome.response.status}` }));
+          return;
+        }
+        syncDraftsFromSnapshot(body);
+        const writable = !(body.writable && body.writable.ok === false);
+        setView({ mode: writable ? 'form' : 'degraded', snapshot: body, reason: null });
+      }
+
+      React.useEffect(() => {
+        mounted.current = true;
+        abortRef.current = typeof AbortController === 'function' ? new AbortController() : null;
+        void loadSnapshot(false);
+        const onRecheck = () => { void loadSnapshot(true); };
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener(RECHECK_EVENT, onRecheck);
+        }
+        return () => {
+          mounted.current = false;
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener(RECHECK_EVENT, onRecheck);
+          }
+          const pending = abortRef.current;
+          abortRef.current = null;
+          if (pending !== null) pending.abort('unmount');
+        };
+      }, []);
+
+      async function autoSaveFields(fields, { verifyPath = false, restored = false } = {}) {
+        const snapshot = snapshotRef.current;
+        if (!snapshot || view.mode !== 'form') return;
+        setBusy(true);
+        setFieldErrors({});
+        setFeedback({ tone: 'quiet', text: t('tab.feedback.saving') });
+        const outcome = await fetchWithDeadline(
+          CLI_ENDPOINT,
+          {
+            method: 'POST',
+            headers: REQUEST_HEADERS,
+            body: JSON.stringify({ revision: snapshot.revision ?? '', fields }),
+          },
+          {
+            deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0
+              ? explicitDeadline
+              : requestDeadlineOf(snapshot),
+            signal: abortRef.current?.signal ?? null,
+          },
+        );
+        if (!mounted.current || outcome.kind === 'aborted') return;
+        if (outcome.kind !== 'ok') {
+          setBusy(false);
+          setFeedback({ tone: 'error', text: t('tab.feedback.saveFailed', { reason: t('error.load') }) });
+          return;
+        }
+        const body = await readJsonBody(outcome.response);
+        if (!mounted.current) return;
+        if (!outcome.response.ok || !body || !body.snapshot) {
+          setBusy(false);
+          if (outcome.response.status === 422 && body?.errors && typeof body.errors === 'object') {
+            const nextErrors = {};
+            for (const key of Object.keys(body.errors)) {
+              if (PAGE_FIELDS.includes(key)) nextErrors[key] = fieldMessage(t, body.errors[key]);
+            }
+            setFieldErrors(nextErrors);
+            setFeedback(null);
+            return;
+          }
+          const reason = errorCode(body) ?? `HTTP ${outcome.response.status}`;
+          setFeedback({ tone: 'error', text: t('tab.feedback.saveFailed', { reason }) });
+          return;
+        }
+        syncDraftsFromSnapshot(body.snapshot);
+        if (verifyPath && body.snapshot.ready === true) {
+          try {
+            const verifyRes = await fetch(SELFCHECK_ENDPOINT, {
+              method: 'POST',
+              headers: REQUEST_HEADERS,
+              body: '{}',
+            });
+            const verifyBody = await readJsonBody(verifyRes);
+            if (!mounted.current) return;
+            setBusy(false);
+            if (verifyBody?.selfcheck?.ok === true) {
+              setFeedback({ tone: 'ok', text: t('tab.feedback.savedVerified') });
+            } else {
+              setFeedback({ tone: 'warn', text: t('tab.feedback.verifyFailed') });
+            }
+            return;
+          } catch {
+            if (!mounted.current) return;
+            setBusy(false);
+            setFeedback({ tone: 'warn', text: t('tab.feedback.verifyFailed') });
+            return;
+          }
+        }
+        setBusy(false);
+        setFeedback({ tone: 'ok', text: restored ? t('tab.feedback.restored') : t('tab.feedback.saved') });
+      }
+
+      function commitPath(rawValue) {
+        const snapshot = snapshotRef.current;
+        if (!snapshot || view.mode !== 'form') return;
+        const next = normalize(rawValue);
+        const entry = snapshot.entries?.dopBin ?? {};
+        const current = entry.origin === 'config' ? normalize(entry.path) : '';
+        if (next === current) return;
+        const errKey = validateField('dopBin', next);
+        if (errKey) {
+          setFieldErrors((prev) => ({ ...prev, dopBin: t(errKey) }));
+          return;
+        }
+        void autoSaveFields({ dopBin: next === '' ? null : next }, { verifyPath: next !== '', restored: next === '' });
+      }
+
+      function commitTimeout(rawSeconds) {
+        const snapshot = snapshotRef.current;
+        if (!snapshot || view.mode !== 'form') return;
+        const trimmed = normalize(rawSeconds);
+        if (trimmed === '') {
+          const currentOrigin = snapshot.entries?.timeoutMs?.origin;
+          if (currentOrigin === 'config') void autoSaveFields({ timeoutMs: null });
+          else setTimeoutDraft(timeoutSecondsFromEntry(snapshot.entries?.timeoutMs));
+          return;
+        }
+        const seconds = Number(trimmed);
+        if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) {
+          setFieldErrors((prev) => ({ ...prev, timeoutMs: t('tab.invalid.timeoutSeconds') }));
+          return;
+        }
+        const nextMs = seconds * 1000;
+        const currentMs = Number(snapshot.entries?.timeoutMs?.value);
+        if (nextMs === currentMs && snapshot.entries?.timeoutMs?.origin === 'config') return;
+        void autoSaveFields({ timeoutMs: nextMs });
+      }
+
+      async function onBrowseClick() {
+        const picked = await pickDesktopExecutable();
+        if (picked !== undefined) {
+          if (typeof picked === 'string' && picked !== '') {
+            setPathDraft(picked);
+            commitPath(picked);
+          }
+          return;
+        }
+        if (fileInputRef.current && typeof fileInputRef.current.click === 'function') {
+          fileInputRef.current.click();
+        }
+      }
+
+      function onFileSelected(event) {
+        const file = event?.target?.files?.[0];
+        if (!file) return;
+        const chosen = typeof file.path === 'string' && file.path.trim() !== '' ? file.path.trim() : String(file.name ?? '').trim();
+        if (chosen !== '') {
+          setPathDraft(chosen);
+          commitPath(chosen);
+        }
+        if (event?.target) event.target.value = '';
+      }
+
+      const snapshot = view.snapshot;
+      const dopEntry = snapshot?.entries?.dopBin ?? {};
+      const hasCustomPath = dopEntry.origin === 'config';
+      const locked = view.mode !== 'form';
+      let pillTone = 'quiet';
+      let pillText = t('tab.pill.checking');
+      let descText = t('tab.desc.checking');
+      if (view.mode === 'error') {
+        pillTone = 'error';
+        pillText = t('tab.pill.unavailable');
+        descText = t('tab.desc.unavailable');
+      } else if (view.mode !== 'loading') {
+        if (snapshot?.ready === true) {
+          pillTone = 'ok';
+          pillText = t('tab.pill.ready');
+          descText = hasCustomPath ? t('tab.desc.custom') : t('tab.desc.ready');
+        } else {
+          pillTone = 'warn';
+          pillText = t('tab.pill.missing');
+          descText = t('tab.desc.missing');
+        }
+      }
+
+      return h(
+        'div',
+        { className: 'fdv-root', 'data-engineering-tab': 'devops' },
+        h(
+          'div',
+          { className: 'fdv-surface' },
+          h(
+            'div',
+            { className: 'fdv-tab-head' },
+            h(
+              'div',
+              { className: 'fdv-tab-main' },
+              h('span', { className: 'fdv-avatar', 'aria-hidden': 'true' }, h(TerminalIcon)),
+              h(
+                'div',
+                { className: 'fdv-card-head-text' },
+                h(
+                  'div',
+                  { className: 'fdv-tab-title-row' },
+                  h('h3', { className: 'fdv-title' }, t('tab.title')),
+                  h('span', { className: 'fdv-tab-pill', 'data-tone': pillTone, role: 'status', 'aria-live': 'polite' }, pillText),
+                ),
+                h('p', { className: 'fdv-intro' }, descText),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'fdv-tab-actions' },
+              pillTone === 'warn' && !advancedOpen && !locked
+                ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'fdv-primary',
+                    onClick: () => {
+                      setAdvancedOpen(true);
+                      if (pathInputRef.current && typeof pathInputRef.current.focus === 'function') pathInputRef.current.focus();
+                    },
+                  },
+                  t('tab.action.locate'),
+                )
+                : null,
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'fdv-btn',
+                  'aria-expanded': advancedOpen ? 'true' : 'false',
+                  onClick: () => setAdvancedOpen((prev) => !prev),
+                },
+                advancedOpen ? t('tab.action.collapse') : t('tab.action.advanced'),
+              ),
+            ),
+          ),
+          advancedOpen
+            ? h(
+              'div',
+              { className: 'fdv-tab-panel', 'data-advanced-panel': 'devops' },
+              h(
+                'div',
+                { className: 'fdv-tab-field' },
+                h('label', { className: 'fdv-label', htmlFor: 'fdv-tab-dop-path' }, t('tab.field.path')),
+                h(
+                  'div',
+                  { className: 'fdv-tab-path-row' },
+                  h('input', {
+                    id: 'fdv-tab-dop-path',
+                    ref: pathInputRef,
+                    className: 'fdv-input',
+                    type: 'text',
+                    value: pathDraft,
+                    placeholder: t('tab.field.pathPlaceholder'),
+                    disabled: locked || busy,
+                    spellCheck: false,
+                    autoComplete: 'off',
+                    'aria-invalid': fieldErrors.dopBin ? 'true' : undefined,
+                    onChange: (event) => {
+                      setPathDraft(event.target.value);
+                      setFieldErrors((prev) => omit(prev, 'dopBin'));
+                    },
+                    onBlur: () => commitPath(pathDraft),
+                    onKeyDown: (event) => { if (event.key === 'Enter') commitPath(pathDraft); },
+                  }),
+                  h('input', {
+                    ref: fileInputRef,
+                    type: 'file',
+                    className: 'fdv-tab-file-input',
+                    tabIndex: -1,
+                    'aria-hidden': 'true',
+                    onChange: onFileSelected,
+                  }),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'fdv-btn fdv-btn-md',
+                      disabled: locked || busy,
+                      onClick: () => void onBrowseClick(),
+                    },
+                    t('tab.action.browse'),
+                  ),
+                  hasCustomPath && !locked
+                    ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'fdv-link',
+                        disabled: busy,
+                        onClick: () => {
+                          setPathDraft('');
+                          void autoSaveFields({ dopBin: null }, { restored: true });
+                        },
+                      },
+                      t('tab.action.restoreAuto'),
+                    )
+                    : null,
+                ),
+                h('p', { className: fieldErrors.dopBin ? 'fdv-tab-feedback' : 'fdv-hint', 'data-tone': fieldErrors.dopBin ? 'error' : undefined }, fieldErrors.dopBin ?? t('tab.field.pathHint')),
+              ),
+              h(
+                'div',
+                { className: 'fdv-tab-field' },
+                h('label', { className: 'fdv-label', htmlFor: 'fdv-tab-timeout-sec' }, t('tab.field.timeout')),
+                h(
+                  'div',
+                  { className: 'fdv-tab-timeout-row' },
+                  h('input', {
+                    id: 'fdv-tab-timeout-sec',
+                    className: 'fdv-input',
+                    type: 'number',
+                    min: 1,
+                    max: 600,
+                    step: 1,
+                    value: timeoutDraft,
+                    disabled: locked || busy,
+                    'aria-invalid': fieldErrors.timeoutMs ? 'true' : undefined,
+                    onChange: (event) => {
+                      setTimeoutDraft(event.target.value);
+                      setFieldErrors((prev) => omit(prev, 'timeoutMs'));
+                    },
+                    onBlur: () => commitTimeout(timeoutDraft),
+                    onKeyDown: (event) => { if (event.key === 'Enter') commitTimeout(timeoutDraft); },
+                  }),
+                  h('span', { className: 'fdv-tab-unit' }, t('tab.field.timeoutUnit')),
+                ),
+                h('p', { className: fieldErrors.timeoutMs ? 'fdv-tab-feedback' : 'fdv-hint', 'data-tone': fieldErrors.timeoutMs ? 'error' : undefined }, fieldErrors.timeoutMs ?? t('tab.field.timeoutHint')),
+              ),
+              feedback
+                ? h('p', { className: 'fdv-tab-feedback', 'data-tone': feedback.tone, role: 'status', 'aria-live': 'polite' }, feedback.text)
+                : null,
+              h(DevopsCredentialItem, { key: 'credential', t }),
+            )
+            : null,
+        ),
+      );
     }
 
 
