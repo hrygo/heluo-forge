@@ -89,7 +89,7 @@ function readPaxRecords(buffer) {
   return records;
 }
 
-/** npm pack roots every archive at `package/`; anything else is not our artifact. */
+/** npm pack uses `package/`; root-relative release archives use an empty prefix. */
 function normalizePath(raw, rootPrefix = PACKAGE_PREFIX) {
   if (typeof raw !== 'string' || raw === '' || raw.includes('\0')) fail(`unsafe path "${raw}"`);
   if (raw.includes('\\')) fail(`unsafe path "${raw}"`);
@@ -110,7 +110,9 @@ function normalizePath(raw, rootPrefix = PACKAGE_PREFIX) {
  * @returns {Array<{ path: string, size: number, sha256: string, mode: string, content?: Buffer }>}
  */
 export function readBundleEntries(source, { withContent = false, prefix: rootPrefix = PACKAGE_PREFIX, limits = ARCHIVE_LIMITS } = {}) {
-  if (!rootPrefix.endsWith('/') || rootPrefix.startsWith('/') || rootPrefix.includes('..')) fail(`invalid archive root ${JSON.stringify(rootPrefix)}`);
+  if (rootPrefix !== '' && (!rootPrefix.endsWith('/') || rootPrefix.startsWith('/') || rootPrefix.includes('..'))) {
+    fail(`invalid archive root ${JSON.stringify(rootPrefix)}`);
+  }
   if (!Number.isSafeInteger(limits?.compressedBytes) || !Number.isSafeInteger(limits?.totalBytes) || !Number.isSafeInteger(limits?.fileBytes)) {
     fail('invalid archive budget');
   }

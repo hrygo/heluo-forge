@@ -12,9 +12,11 @@
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-12 |
-| 门禁 | 零明文密码、IAM Fail-Closed 撤权熔断、隐藏窗静默续期与 30 天信任到期升级 2FA 全部通过单测与实机验证前不开放生产 |
+| 最后更新 | 2026-12-14 |
+| 门禁 | 小原 Work 融合态零明文密码、IAM Fail-Closed 撤权熔断、隐藏窗静默续期与 30 天信任到期升级 2FA 全部通过单测与实机验证前不开放生产 |
 
+> **2026-12-14 范围收敛说明**：按 [CORP-DSH-PLAN-049](../../plans/2026-12-14-coremail-standalone-decoupling-change-plan.md)（V1.1.1，决策 D-1a），独立包零 DSH 共享包 `@heluo/iam-core` 与 `EmbeddedIamAdapter` 已回收移除，小原 Work 融合态继续使用自包含的 `packages/forge-core-iam/` 与既有 DSH IAM 门禁；本子方案 §2 关于 `coremail-login.mjs` 原生持久化隔离窗、`AuthBroker` 与 `POST /api/auth/session-import` 的融合态认证闭环完全保留生效。
+>
 > 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 对应阶段：Phase 0 / Phase 1 · 核心改造范围：`packages/iam-core/`、`services/forge-desktop/src/iam-login.mjs`、`services/forge-desktop/src/coremail-login.mjs`、`services/forge-desktop/src/auth-broker.mjs`、上游 Coremail 套件 `src/auth/`（`browser-session.js`、`login.js`、`api-session.js`、`login-state.js`、`session-verification.js`）及 `src/managed/local-session.js`。
 
 ---

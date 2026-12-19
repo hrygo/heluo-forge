@@ -1,6 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
-import { appendDiagnostic, consumeInstallTiming, iamLoginRecord, installEnvironmentEntry, installTimingEntry } from './diagnostic.mjs';
+import { createAuthBroker, importSessionToBackend } from './auth-broker.mjs';
+import { appendDiagnostic, consumeInstallTiming, iamLoginRecord, installEnvironmentEntry, installTimingEntry, readInstallTiming } from './diagnostic.mjs';
 import { hasContextActionFlag, parseContextAction } from './context-action.mjs';
 import { createIamSession } from './iam-session.mjs';
 import { closeAction } from './lifecycle.mjs';
@@ -45,7 +47,8 @@ export { guidanceFor } from './shell/messages.mjs';
  *   runtimeOptions?: object, trayIcon?: string,
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, installTimingPath?: string, probeInstallEnvironment?: Function, now?: Function, scriptExec?: Function,
- *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
+ *   pnpmStore?: Function, verifyCoremailPayload?: Function, preflightCoremail?: Function, prepareCoremail?: Function,
+ *   profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
  *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, windowStatePath?: string, preferencesPath?: string,
  *   isPackaged?: boolean, argv?: string[], allowDevTools?: boolean, userEnv?: object, homeDir?: string, execPath?: string,
  *   log?: object, telemetry?: object, appVersion?: string,
@@ -132,6 +135,44 @@ export function startShell(electron, options) {
     return iamLogin?.cancel();
   }
 
+  function createLazyModal(loadFactory, failureEvent) {
+    let instance = null;
+    let loading = null;
+    let epoch = 0;
+    const load = () => {
+      if (loading !== null) return loading;
+      loading = loadFactory().then((modal) => {
+        instance = modal;
+        return modal;
+      }).catch((error) => {
+        loading = null;
+        throw error;
+      });
+      return loading;
+    };
+    return {
+      open(input) {
+        if (instance !== null) {
+          instance.open(input);
+          return;
+        }
+        const at = epoch;
+        void load().then((modal) => {
+          if (at === epoch && !context.lifecycle.quitting) modal.open(input);
+        }, (error) => log.error(failureEvent, { ...(typeof error?.code === 'string' ? { code: error.code } : {}) }));
+      },
+      cancel() {
+        epoch += 1;
+        return instance?.cancel();
+      },
+    };
+  }
+
+  const coremailConnect = createLazyModal(() => import('./coremail-connect.mjs').then(({ createDesktopCoremailConnect }) => createDesktopCoremailConnect(electron, {
+    platform,
+    onEvent: ({ type, ...detail }) => log.info('coremail.connect', { event: type, ...detail }),
+  })), 'coremail.connect-load-failed');
+
   // A plugin's authorization page in the kept session, opened by the Host's base over its
   // channel (`iam-channel.mjs`): loaded when it is first asked for, and shared across asks.
   let trustedOpen = null;
@@ -159,6 +200,71 @@ export function startShell(electron, options) {
   }
   // Until the shell is assembled every ask is refused as unavailable; after that it is the trusted open's to judge.
   options.iamChannel?.serve((request) => loadTrustedOpen().then((service) => service.open(request)));
+  // Native zero-Playwright Coremail login & silent renewal manager, loaded lazily on demand.
+  let coremailLoginInstance = null;
+  let coremailLoginLoading = null;
+  const loadCoremailLogin = () => {
+    if (coremailLoginInstance !== null) return Promise.resolve(coremailLoginInstance);
+    if (coremailLoginLoading !== null) return coremailLoginLoading;
+    const factory = typeof options.createCoremailLogin === 'function'
+      ? async () => options.createCoremailLogin(electron, {
+        platform,
+        windowSize: await loadIamWindowSize(),
+        onEvent: ({ type, ...detail }) => log.info('coremail.login', { event: type, ...detail }),
+      })
+      : async () => {
+        const [{ createDesktopCoremailLogin }, windowSize] = await Promise.all([
+          import('./coremail-login.mjs'),
+          loadIamWindowSize(),
+        ]);
+        return createDesktopCoremailLogin(electron, {
+          platform,
+          windowSize,
+          onEvent: ({ type, ...detail }) => log.info('coremail.login', { event: type, ...detail }),
+        });
+      };
+    coremailLoginLoading = factory().then((instance) => {
+      coremailLoginInstance = instance;
+      return instance;
+    }).catch((error) => {
+      coremailLoginLoading = null;
+      log.error('coremail.login-load-failed', { ...(typeof error?.code === 'string' ? { code: error.code } : {}) });
+      throw error;
+    });
+    return coremailLoginLoading;
+  };
+  const coremailLogin = {
+    open: (request) => loadCoremailLogin().then((instance) => instance.open(request)),
+    runSilent: (request) => loadCoremailLogin().then((instance) => instance.runSilent(request)),
+    runInteractive: (request) => loadCoremailLogin().then((instance) => instance.runInteractive(request)),
+    cancelAll: () => coremailLoginInstance?.cancelAll?.(),
+  };
+
+  const sessionImportToken = options.sessionImportToken ?? randomBytes(32).toString('hex');
+  const shouldEnableAuthBroker = Boolean(
+    options.authBrokerEnabled
+    || options.authBrokerSocketPath
+    || options.authBrokerPipeName
+    || typeof options.createAuthBroker === 'function',
+  );
+  const authBrokerFactory = options.createAuthBroker ?? createAuthBroker;
+  const authBroker = shouldEnableAuthBroker
+    ? authBrokerFactory({
+      brokerToken: options.authBrokerToken,
+      instanceLockDir: options.authBrokerLocalDir ?? null,
+      socketPath: options.authBrokerSocketPath ?? null,
+      pipeName: options.authBrokerPipeName ?? null,
+      transport: options.authBrokerTransport,
+      coremailLogin,
+      getRuntimeConfig: () => ({
+        owner: context.ui.window,
+        ...(typeof options.getCoremailAuthConfig === 'function' ? options.getCoremailAuthConfig() : {}),
+      }),
+      isSuspended: () => Boolean(context.lifecycle.powerMonitor?.isSuspended?.()),
+      onEvent: ({ type, ...detail }) => log.info('coremail.auth-broker', { event: type, ...detail }),
+      log,
+    })
+    : null;
 
   // The shell's state, one group per controller: a controller writes only its own group and asks the owner for any other change.
   const context = createShellContext({
@@ -167,6 +273,7 @@ export function startShell(electron, options) {
     allowedHttpOrigin: options.allowedHttpOrigin ?? null,
     updater: options.updater ?? null,
   });
+  context.lifecycle.authBroker = authBroker;
   // The login shell's environment, resolved once and shared by every stage that starts something.
   const environment = createEnvironment(options);
   // How long the boot took, stage by stage; told once, when the workspace page has loaded or failed to.
@@ -185,7 +292,13 @@ export function startShell(electron, options) {
   const probeIam = options.probeIam ?? (async (url) => (await import('./iam-probe.mjs')).probeIam(url));
   // What one controller may ask of another: the same functions by name, whoever owns them.
   const bridge = {};
-  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, environment, verifiedAssets, probeIam, timing, bridge };
+  const shared = {
+    electron, options, context, log, now, record, elapsedMs,
+    iamLogin: { open: openIamLogin, cancel: cancelIamLogin },
+    coremailConnect, coremailLogin, authBroker, sessionImportToken,
+    importSessionToBackend: options.importSessionToBackend ?? importSessionToBackend,
+    environment, verifiedAssets, probeIam, timing, bridge,
+  };
   // The controllers, each made with the same shared dependencies; what each one returns is what the others may ask of it.
   Object.assign(bridge,
     createLifecycleController(shared),
@@ -271,6 +384,7 @@ export function startShell(electron, options) {
       onResumeProbe: (info) => {
         void bridge.handleResumeProbe(info);
       },
+      onResumeSseRecover: (info) => bridge.handleResumeSseRecover(info),
       onResumeUpdateCheck: () => {
         if (context.ui.workspaceLoaded && !context.lifecycle.quitting) void bridge.runUpdateCheck({ manual: false });
       },
@@ -349,12 +463,13 @@ export function startShell(electron, options) {
         if (needed) bridge.clearStartHidden?.();
         bridge.showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
       }
+      let assets = null;
       let cli = null;
       if (needed) {
         const firstRunStart = performance.now();
-        const ready = await bridge.performFirstRun();
+        assets = await bridge.performFirstRun();
         timing.stage('firstRunMs', firstRunStart);
-        if (!ready && !context.lifecycle.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
+        if (!assets && !context.lifecycle.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
         // A registration the first run left for later is published before the workspace starts.
         cli = bridge.reconcileDeferredCli();
       } else {
@@ -367,7 +482,7 @@ export function startShell(electron, options) {
         if (cli !== null) await cli.finish;
         return { started: false, code: 'STOPPED' };
       }
-      const launch = await bridge.startWorkspace({ advanceStep: needed });
+      const launch = await bridge.startWorkspace({ advanceStep: needed, assets: assets ?? undefined });
       if (cli !== null) await cli.finish;
       if (launch === null) return { started: false, code: 'UPDATE_REQUIRED' };
       if (launch.started === false) return launch;

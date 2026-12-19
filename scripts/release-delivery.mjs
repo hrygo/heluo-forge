@@ -47,6 +47,7 @@ import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
 import { readManifest, readProductIcons, verifyAsset } from './derive-brand-icons.mjs';
 import {
+  coremailReleaseOf,
   inspectPublicTarball,
   isLoginConfigured,
   makePrivateBundle,
@@ -386,8 +387,8 @@ node "$DSH_HOME/profiles/heluo-desktop/node_modules/@heluo/forge-enterprise-bund
 
 安全边界：封装的解密材料随安装器分发，能读取安装目录的人可以还原密钥；它防的是包被解包或
 转发后的直接读取，不是对持包人的保密。分发、拷贝、终端日志与备份都应把它当作密钥对待；本机凭据库同样无法阻止同账号进程读取（见凭据存储说明）。
-`}
-
+`;
+}
 /**
  * Build the delivery directory and zip.
  *
@@ -396,6 +397,7 @@ node "$DSH_HOME/profiles/heluo-desktop/node_modules/@heluo/forge-enterprise-bund
  *   output: string, toolRoot?: string, dryRun?: boolean, confirm?: string, zipCommand?: string,
  *   iamConfigCarrier?: 'patch' | 'unified-file', secretsCarrier?: 'binding-file' | 'manifest',
  *   secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>,
+ *   coremail?: ReturnType<typeof coremailReleaseOf>,
  *   warn?: (message: string) => void}} input
  *   `secretsCarrier` is where the IAM client secret's binding travels: `binding-file` (the
  *   default) or `manifest` (the employee build, CORP-DSH-ARCH-009 §7.3). `secrets`
@@ -437,11 +439,13 @@ export function buildDelivery(input) {
   // in the tarball, which only the Nacos insert ever had.)
   const secretEmbedded = secrets.length > 0;
   const delivered = secrets.map(({ name }) => name);
+  const coremail = coremailReleaseOf(input.coremail);
   const digest = planDigest({
     publicSha256: publicInfo.sha256,
     version: input.version,
     config,
     platforms: SUPPORTED_PLATFORMS,
+    coremail,
   });
   const output = resolve(input.output);
   assertOutsideRepo(output, toolRoot, 'output');
@@ -465,6 +469,7 @@ export function buildDelivery(input) {
     revocationConfigured: Boolean(config.iam.revocationEndpoint),
     discovery: input.discovery ?? { checked: false, reason: 'not-run' },
     platforms: [...SUPPORTED_PLATFORMS],
+    ...(coremail ? { coremail } : {}),
     planDigest: digest,
   };
   if (input.dryRun) return { plan, digest, written: false };
@@ -514,6 +519,7 @@ export function buildDelivery(input) {
       repoRoot: toolRoot,
       ...(input.requireVersionChange === undefined ? {} : { requireVersionChange: input.requireVersionChange }),
       ...(input.iamConfigCarrier === undefined ? {} : { iamConfigCarrier: input.iamConfigCarrier }),
+      coremail,
     });
     const verified = verifyBundle(made.tarball, { manifestPath: join(pluginDir, 'bundle-manifest.json') });
     if (!verified.ok) {
@@ -577,6 +583,9 @@ export function buildDelivery(input) {
     const branding = writeBrandingAssets(content, toolRoot, input.version);
     // 内嵌密钥的包多一节密钥说明；未内嵌时整篇不含该节。
     let guide = packageGuide();
+    if (coremail) {
+      guide = `${guide}\n## Coremail 目标说明\n\n本包的 Coremail 目标为 \x60${coremail.target}\x60，使用与目标架构一致的 Node.js 24 LTS。企业将 Coremail 信任材料单独配发到当前用户 DSH 数据目录下的 \x60trust/coremail/\x60，桌面应用启动后会在后台检查并准备 Coremail。\n`;
+    }
     if (clientSecretFile !== null) {
       guide = `${guide}${embeddedSecretNote({ manifest: secretsCarrier === 'manifest', others: secrets.length > 1, method: clientSecretMethod })}`;
     } else if (secretEmbedded) {
@@ -638,6 +647,7 @@ export function buildDelivery(input) {
       clientSecretEmbedded: made.clientSecretEmbedded,
       secretEmbedded,
       deliveredSecrets: delivered,
+      ...(made.coremail ? { coremail: made.coremail } : {}),
       verified: verified.ok,
       branding,
     };

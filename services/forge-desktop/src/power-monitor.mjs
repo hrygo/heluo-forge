@@ -2,33 +2,37 @@
  * System power and screen-lock event coordinator for the desktop shell.
  *
  * Isolates Electron `powerMonitor` subscription, sleep duration tracking,
- * debounce timers, and cleanup from Electron/OS primitives so all timing rules
- * can be verified deterministically with a fake clock in offline tests.
+ * debounce timers, SSE/auth resume recovery coordination, and cleanup from
+ * Electron/OS primitives so all timing rules can be verified deterministically
+ * with a fake clock in offline tests.
  */
 
 const DEFAULT_PROBE_DELAY_MS = 3_000;
 const DEFAULT_UPDATE_DELAY_MS = 12_000;
+const DEFAULT_SSE_RECOVER_BACKOFF_MS = [1_500, 3_000, 6_000, 12_000, 30_000];
 
 /**
  * Attach power/lock/shutdown listeners to `powerMonitor` when supported.
  *
- * Returns a `{ dispose() }` handle, or `null` when `powerMonitor` does not
- * expose `.on()` (e.g. headless test stand-ins that omit it).
+ * Returns a `{ dispose(), isSuspended(), retrySseRecovery() }` handle, or `null`
+ * when `powerMonitor` does not expose `.on()` (e.g. headless test stand-ins that omit it).
  *
  * @param {{
  *   powerMonitor?: { on?: Function, off?: Function, removeListener?: Function } | null,
- *   log?: { info?: Function, debug?: Function },
+ *   log?: { info?: Function, debug?: Function, warn?: Function },
  *   now?: () => number,
  *   setTimer?: (fn: Function, ms: number) => unknown,
  *   clearTimer?: (id: unknown) => void,
  *   onSuspend?: () => void,
  *   onResume?: (info: { sleepDurationMs: number }) => void,
  *   onResumeProbe?: (info: { sleepDurationMs: number }) => void,
+ *   onResumeSseRecover?: (info: { sleepDurationMs: number, attempt: number }) => Promise<boolean> | boolean,
  *   onResumeUpdateCheck?: () => void,
  *   onOsShutdown?: () => void,
  *   probeDelayMs?: number,
  *   updateDelayMs?: number,
  *   updateIntervalMs?: number,
+ *   sseBackoffMs?: number[],
  * }} input
  */
 export function createPowerMonitor({
@@ -40,18 +44,23 @@ export function createPowerMonitor({
   onSuspend,
   onResume,
   onResumeProbe,
+  onResumeSseRecover,
   onResumeUpdateCheck,
   onOsShutdown,
   probeDelayMs = DEFAULT_PROBE_DELAY_MS,
   updateDelayMs = DEFAULT_UPDATE_DELAY_MS,
   updateIntervalMs,
+  sseBackoffMs = DEFAULT_SSE_RECOVER_BACKOFF_MS,
 } = {}) {
   if (typeof powerMonitor?.on !== 'function') return null;
 
   let disposed = false;
+  let suspended = false;
   let suspendedAt = null;
   let probeTimer = null;
   let updateTimer = null;
+  let sseTimer = null;
+  let sseEpoch = 0;
 
   function clearPendingTimers() {
     if (probeTimer !== null) {
@@ -62,6 +71,11 @@ export function createPowerMonitor({
       clearTimer(updateTimer);
       updateTimer = null;
     }
+    if (sseTimer !== null) {
+      clearTimer(sseTimer);
+      sseTimer = null;
+    }
+    sseEpoch += 1;
   }
 
   function scheduleTimer(delayMs, callback, assign) {
@@ -73,8 +87,35 @@ export function createPowerMonitor({
     assign(timer);
   }
 
+  function scheduleSseRecovery(sleepDurationMs, attempt = 0) {
+    if (disposed || suspended || typeof onResumeSseRecover !== 'function') return;
+    const epoch = sseEpoch;
+    const delayMs = sseBackoffMs[Math.min(attempt, sseBackoffMs.length - 1)] ?? 30_000;
+    scheduleTimer(
+      delayMs,
+      () => {
+        if (disposed || suspended || epoch !== sseEpoch) return;
+        Promise.resolve(onResumeSseRecover({ sleepDurationMs, attempt }))
+          .then((recovered) => {
+            if (disposed || suspended || epoch !== sseEpoch) return;
+            if (recovered !== true && attempt + 1 < sseBackoffMs.length) {
+              scheduleSseRecovery(sleepDurationMs, attempt + 1);
+            }
+          })
+          .catch(() => {
+            if (disposed || suspended || epoch !== sseEpoch) return;
+            if (attempt + 1 < sseBackoffMs.length) {
+              scheduleSseRecovery(sleepDurationMs, attempt + 1);
+            }
+          });
+      },
+      (id) => { sseTimer = id; },
+    );
+  }
+
   function handleSuspend() {
     if (disposed) return;
+    suspended = true;
     suspendedAt = now();
     log?.info?.('power.suspend');
     clearPendingTimers();
@@ -83,6 +124,7 @@ export function createPowerMonitor({
 
   function handleResume() {
     if (disposed) return;
+    suspended = false;
     const sleepDurationMs = suspendedAt !== null ? Math.max(0, now() - suspendedAt) : 0;
     suspendedAt = null;
     log?.info?.('power.resume', { sleepDurationMs });
@@ -99,6 +141,15 @@ export function createPowerMonitor({
         () => onResumeProbe({ sleepDurationMs }),
         (id) => { probeTimer = id; },
       );
+    }
+
+    if (typeof onResumeSseRecover === 'function') {
+      if (sseTimer !== null) {
+        clearTimer(sseTimer);
+        sseTimer = null;
+      }
+      sseEpoch += 1;
+      scheduleSseRecovery(sleepDurationMs, 0);
     }
 
     if (
@@ -159,5 +210,18 @@ export function createPowerMonitor({
     }
   }
 
-  return { dispose };
+  return {
+    dispose,
+    isSuspended: () => suspended,
+    retrySseRecovery: () => {
+      if (!disposed && !suspended) {
+        if (sseTimer !== null) {
+          clearTimer(sseTimer);
+          sseTimer = null;
+        }
+        sseEpoch += 1;
+        scheduleSseRecovery(0, 0);
+      }
+    },
+  };
 }
