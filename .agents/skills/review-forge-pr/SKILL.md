@@ -18,7 +18,7 @@ description: 对 Heluo Forge 同仓 PR 执行只读代码与文档审查，按�
 | 改动面 | 必查真源 |
 |---|---|
 | 需求、平台机制、新增扩展、默认启用 | [需求基线](../../../docs/requirements/requirements-baseline.md#2-范围边界唯一真源) · [平台化拓展指导纲领](../../../docs/architecture/platform-extensibility-charter.md)（R1–R12、“三不做”、L0–L3、§3 第 3 条开箱即用与 UI 零困扰红线） |
-| `@heluo/forge-*` 插件、补丁层、详情页、UI 入口 | [DSH 插件高阶规范](../../../docs/engineering/dsh-plugin-conventions.md)（P1–P11 与 §4 复核清单） · [纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先) |
+| `@heluo/forge-*` 插件、补丁层、详情页、UI 入口 | [DSH 插件高阶规范](../../../docs/engineering/dsh-plugin-conventions.md)（P1–P12 与 §4 复核清单） · [纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先) |
 | 员工身份、凭据、SQLite、安全边界 | [AGENTS.md §4](../../../AGENTS.md#4-工程实现与代码修改约定) · [凭据接入指南](../../../packages/forge-core-iam/docs/credential-access.md) · [SQLite 规范](../../../docs/engineering/sqlite-storage-conventions.md) |
 | 发布配置、工作流、制包、`vX.Y.Z` 正式标签 | [私有配置规范](../../../docs/engineering/env-and-private-config-conventions.md) · [工程检查与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci) · [纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先) |
 | 架构、契约、受控文档、技能 | [宪法分层总览](../../../docs/README.md#211-宪法与治理分层总览) · [AGENTS.md §2.2](../../../AGENTS.md#22-文档终态与事实化表述默认) · [文档编写约定](../../../docs/README.md#6-编写约定) |
@@ -29,7 +29,7 @@ description: 对 Heluo Forge 同仓 PR 执行只读代码与文档审查，按�
 | 级别 | 判据 | 审查动作 |
 |---|---|---|
 | **P0** | 凭据/敏感信息泄露、绕过 `forge-iam` 或越权放行、破坏受保护分支/签发链 | 阻塞，提交 `Request Changes` |
-| **P1** | 违背 R1–R12 / P1–P11 铁律、正式 `vX.Y.Z` 默认启用不满足开箱即用或 UI 造成困扰、缺回归/契约破坏 | 阻塞，提交 `Request Changes` |
+| **P1** | 违背 R1–R12 / P1–P12 铁律、正式 `vX.Y.Z` 默认启用不满足开箱即用或 UI 造成困扰、缺回归/契约破坏 | 阻塞，提交 `Request Changes` |
 | **P2** | 违背 DRY/SOLID 造成明显维护债、单源重复漂移、缺失非关键边界测试 | 非阻塞评论，建议本 PR 或后续修正 |
 | **P3** | 命名、可读性或局部表达优化建议 | 非阻塞评论，不阻断合入 |
 
