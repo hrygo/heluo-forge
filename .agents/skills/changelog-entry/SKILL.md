@@ -37,3 +37,4 @@ node scripts/changelog.mjs add \
 
 1. 运行 `node --run check:changelog`，确认新碎片通过命名、分类与正文校验。
 2. 运行 `git status --short` 或 `git diff --name-only origin/main`，确认**未修改 `CHANGELOG.md` 与 `changelog.d/README.md`**。
+3. 运行 `pnpm check:pr`（`pnpm check` 已包含）按 `origin/main` 的 merge-base 与当前工作区（含未提交与未跟踪文件）的差异预检；无差异时自动跳过。PR 拥有 `no-changelog` 标签时，本地用 `CHANGELOG_PR_LABELS=no-changelog pnpm check` 复现同一豁免。

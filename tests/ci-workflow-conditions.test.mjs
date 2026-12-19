@@ -34,6 +34,19 @@ test('ordinary PRs and main pushes do not start the optional Mac workflow', () =
   assert.match(mac, /steps\.compatibility\.outcome/u);
 });
 
+test('changelog policy denial fails the classify job before the routing guard', () => {
+  const job = jobsOf(workflow).get('classify-and-route');
+  const steps = stepBlocks(stepsOf(workflow, job));
+  const policy = steps.find((step) => stepField(step, 'id') === 'changelog_policy');
+  assert.ok(policy);
+  assert.equal(stepField(policy, 'continue-on-error'), undefined);
+  const script = bashScript(policy);
+  assert.ok(script);
+  assert.match(script, /GITHUB_STEP_SUMMARY[\s\S]*echo 'ok=false' >> "\$GITHUB_OUTPUT"[\s\S]*exit 1/u);
+  const routingIndex = steps.findIndex((step) => step.startsWith('      - name: Validate routing decisions\n'));
+  assert.ok(routingIndex > steps.indexOf(policy));
+});
+
 test('the required Ubuntu summary fails closed unless exactly the chosen lane passes', { skip: process.platform === 'win32' }, () => {
   const jobs = jobsOf(workflow);
   const verify = jobs.get('require-verification-result');

@@ -13,10 +13,11 @@
     "esbuild": "0.25.0"
   },
   "scripts": {
-    "check": "node --run check:static && node --run test:unit",
+    "check": "node --run check:static && node --run check:pr && node --run test:unit",
     "check:static": "node scripts/link-workspace.mjs && node --run check:skills-manager && node scripts/check-docs.mjs && node scripts/check-repo.mjs && node scripts/check-skills.mjs && node scripts/check-bundle-tarballs.mjs && node scripts/dsh-version.mjs check && node scripts/changelog.mjs check",
     "check:docs": "node scripts/check-docs.mjs",
     "check:changelog": "node scripts/changelog.mjs check",
+    "check:pr": "node scripts/changelog.mjs check-pr --worktree",
     "changelog:add": "node scripts/changelog.mjs add",
     "changelog:draft": "node scripts/changelog.mjs draft",
     "changelog:release": "node scripts/changelog.mjs release",

@@ -201,7 +201,7 @@ const token = (await ctx.credentials.resolve('notice_api_token'))?.value;
 
 ## 提交与 PR
 
-走 [prepare-forge-pr](../prepare-forge-pr/SKILL.md)。随发布交付的包都取 tag 版本，不用手工改版本号。
+走 [prepare-forge-pr](../prepare-forge-pr/SKILL.md)。随发布交付的包都取 tag 版本，不用手工改版本号。用户可感知的新增插件与行为变更按 [changelog-entry](../changelog-entry/SKILL.md) 写 `changelog.d/` 碎片，本地 `pnpm check` 已做主路径预检。
 
 ## 最容易漏的三处
 

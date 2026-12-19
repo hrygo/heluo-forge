@@ -5,7 +5,7 @@
  * Subcommands:
  *   node scripts/changelog.mjs check [--file <path>] [--fragments-dir <dir>] [--no-fragments] [--require-empty-fragments]
  *   node scripts/changelog.mjs add --id <issue-or-pr> --type <added|changed|deprecated|removed|fixed|security> --text <entry> [--slug <slug>] [--fragments-dir <dir>]
- *   node scripts/changelog.mjs check-pr --base <rev> --head <rev> [--labels <csv>] [--branch <name>] [--author <login>] [--pr-number <num>]
+ *   node scripts/changelog.mjs check-pr --base <rev> --head <rev> [--labels <csv>] [--branch <name>] [--author <login>] [--pr-number <num>] [--worktree]
  *   node scripts/changelog.mjs extract --tag <vX.Y.Z> --strict [--file <path>] [--output <path>] [--json]
  *   node scripts/changelog.mjs draft [--from <ref>] [--to <ref>] [--include-internal]
  *   node scripts/changelog.mjs release --tag <vX.Y.Z> [--date YYYY-MM-DD] [--summary <text>] [--file <path>] [--fragments-dir <dir>] [--dry-run] [--allow-empty]
@@ -63,10 +63,10 @@ function parseFlags(argv) {
     text: undefined,
     base: undefined,
     head: undefined,
-    labels: '',
     branch: '',
     author: '',
     prNumber: '',
+    worktree: false,
   };
   const valued = new Map([
     ['--file', 'file'],
@@ -97,6 +97,7 @@ function parseFlags(argv) {
     ['--allow-empty', 'allowEmpty'],
     ['--strict', 'strict'],
     ['--json', 'json'],
+    ['--worktree', 'worktree'],
   ]);
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -178,40 +179,71 @@ export function listChangedFiles(root, baseRef, headRef = 'HEAD') {
   }
 }
 
+function parseNameStatus(raw) {
+  if (!raw) return [];
+  const tokens = raw.split('\0');
+  if (tokens.length > 0 && tokens[tokens.length - 1] === '') tokens.pop();
+  const entries = [];
+  for (let i = 0; i < tokens.length; ) {
+    const status = tokens[i]?.trim() ?? '';
+    i += 1;
+    if (!status) continue;
+    if (status.startsWith('R')) {
+      const oldPath = tokens[i] ?? '';
+      const newPath = tokens[i + 1] ?? '';
+      i += 2;
+      if (oldPath) entries.push({ status: 'D', path: oldPath });
+      if (newPath) entries.push({ status: 'A', path: newPath });
+    } else if (status.startsWith('C')) {
+      const newPath = tokens[i + 1] ?? '';
+      i += 2;
+      if (newPath) entries.push({ status: 'A', path: newPath });
+    } else {
+      const filePath = tokens[i] ?? '';
+      i += 1;
+      if (filePath) entries.push({ status, path: filePath });
+    }
+  }
+  return entries;
+}
+
 export function listChangedFileStatuses(root, baseRef, headRef = 'HEAD') {
   try {
     const raw = execFileSync('git', ['-C', root, 'diff', '--name-status', '-M', '-z', `${baseRef}...${headRef}`], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    if (!raw) return [];
-    const tokens = raw.split('\0');
-    if (tokens.length > 0 && tokens[tokens.length - 1] === '') tokens.pop();
-    const entries = [];
-    for (let i = 0; i < tokens.length; ) {
-      const status = tokens[i]?.trim() ?? '';
-      i += 1;
-      if (!status) continue;
-      if (status.startsWith('R')) {
-        const oldPath = tokens[i] ?? '';
-        const newPath = tokens[i + 1] ?? '';
-        i += 2;
-        if (oldPath) entries.push({ status: 'D', path: oldPath });
-        if (newPath) entries.push({ status: 'A', path: newPath });
-      } else if (status.startsWith('C')) {
-        const newPath = tokens[i + 1] ?? '';
-        i += 2;
-        if (newPath) entries.push({ status: 'A', path: newPath });
-      } else {
-        const filePath = tokens[i] ?? '';
-        i += 1;
-        if (filePath) entries.push({ status, path: filePath });
-      }
+    return parseNameStatus(raw);
+  } catch (error) {
+    const detail = error?.stderr ? String(error.stderr).trim() : (error instanceof Error ? error.message : String(error));
+    fail('GIT_DIFF_FAILED', `git diff ${baseRef}...${headRef} failed: ${detail}`);
+  }
+}
+
+/** List branch changes since the merge base plus the current working-tree edits and untracked files. */
+export function listWorktreeFileStatuses(root, baseRef) {
+  try {
+    const mergeBase = execFileSync('git', ['-C', root, 'merge-base', baseRef, 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+    const raw = execFileSync('git', ['-C', root, 'diff', '--name-status', '-M', '-z', mergeBase], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const entries = parseNameStatus(raw);
+    const untracked = execFileSync('git', ['-C', root, 'ls-files', '--others', '--exclude-standard', '-z'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const seen = new Set(entries.map((entry) => entry.path));
+    for (const filePath of untracked.split('\0')) {
+      if (filePath && !seen.has(filePath)) entries.push({ status: 'A', path: filePath });
     }
     return entries;
   } catch (error) {
     const detail = error?.stderr ? String(error.stderr).trim() : (error instanceof Error ? error.message : String(error));
-    fail('GIT_DIFF_FAILED', `git diff ${baseRef}...${headRef} failed: ${detail}`);
+    fail('GIT_DIFF_FAILED', `git diff ${baseRef}...working tree failed: ${detail}`);
   }
 }
 
@@ -345,8 +377,14 @@ function runCheckPr(options) {
   const base = options.base ?? 'origin/main';
   const head = options.head ?? 'HEAD';
   const branch = options.branch || (getCurrentGitBranch(REPO_ROOT) ?? '');
-  const fileChanges = listChangedFileStatuses(REPO_ROOT, base, head);
-  const labels = String(options.labels ?? '')
+  const fileChanges = options.worktree
+    ? listWorktreeFileStatuses(REPO_ROOT, base)
+    : listChangedFileStatuses(REPO_ROOT, base, head);
+  if (options.worktree && fileChanges.length === 0) {
+    console.log(`changelog: no changes against ${base}; PR changelog policy not evaluated`);
+    return;
+  }
+  const labels = String(options.labels ?? process.env.CHANGELOG_PR_LABELS ?? '')
     .split(',')
     .map((label) => label.trim())
     .filter(Boolean);
@@ -366,17 +404,15 @@ function runCheckPr(options) {
     const entries = [];
     const missing = [];
     for (const fragmentPath of decision.fragments) {
-      const blobContent = readGitFileAtRevision(REPO_ROOT, head, fragmentPath);
-      if (blobContent !== null) {
-        entries.push({ filename: basename(fragmentPath), content: blobContent });
-        continue;
-      }
       const fullPath = resolve(REPO_ROOT, fragmentPath);
-      if (!existsSync(fullPath)) {
+      const content = options.worktree
+        ? (existsSync(fullPath) ? readFileSync(fullPath, 'utf8') : null)
+        : (readGitFileAtRevision(REPO_ROOT, head, fragmentPath) ?? (existsSync(fullPath) ? readFileSync(fullPath, 'utf8') : null));
+      if (content === null) {
         missing.push(`${fragmentPath}: fragment file not found at ${head} or in working tree`);
         continue;
       }
-      entries.push({ filename: basename(fragmentPath), content: readFileSync(fullPath, 'utf8') });
+      entries.push({ filename: basename(fragmentPath), content });
     }
     const fragValidation = validateFragments(entries);
     const fragErrors = [...missing, ...fragValidation.errors];
@@ -486,7 +522,7 @@ function main() {
       'Usage:',
       '  node scripts/changelog.mjs check [--file <path>] [--fragments-dir <dir>] [--no-fragments] [--require-empty-fragments]',
       '  node scripts/changelog.mjs add --id <issue-or-pr> --type <added|changed|deprecated|removed|fixed|security> --text <entry> [--slug <slug>] [--fragments-dir <dir>]',
-      '  node scripts/changelog.mjs check-pr --base <rev> --head <rev> [--labels <csv>] [--branch <name>] [--author <login>] [--pr-number <num>]',
+      '  node scripts/changelog.mjs check-pr --base <rev> --head <rev> [--labels <csv>] [--branch <name>] [--author <login>] [--pr-number <num>] [--worktree]',
       '  node scripts/changelog.mjs extract --tag <vX.Y.Z> --strict [--file <path>] [--output <path>] [--json]',
       '  node scripts/changelog.mjs draft [--from <ref>] [--to <ref>] [--include-internal]',
       '  node scripts/changelog.mjs release --tag <vX.Y.Z> [--date YYYY-MM-DD] [--summary <text>] [--file <path>] [--fragments-dir <dir>] [--dry-run] [--allow-empty]',
