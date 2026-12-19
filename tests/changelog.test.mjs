@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,7 +25,7 @@ import {
   releaseBodySha256,
   releaseNoteForTag,
 } from '../scripts/lib/changelog.mjs';
-import { inferIssueIdFromBranch, inferSlugFromBranch, listChangedFileStatuses, listChangedFiles, readGitFileAtRevision } from '../scripts/changelog.mjs';
+import { inferIssueIdFromBranch, inferSlugFromBranch, listChangedFileStatuses, listChangedFiles, listWorktreeFileStatuses, readGitFileAtRevision } from '../scripts/changelog.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXAMPLE_REPO = ['https:', '', 'github.com', 'corp-example', 'heluo-forge'].join('/');
@@ -646,6 +647,57 @@ test('CLI add/check/release/check-pr workflows enforce fragment rules end-to-end
   const renameDecision = checkPrChangelogPolicy({ fileChanges: renameStatuses, labels: ['no-changelog'], branch: 'feat/test' });
   assert.equal(renameDecision.ok, false);
   assert.equal(renameDecision.code, 'PR_CHANGELOG_DIRECT_EDIT');
+});
+
+test('check-pr --worktree catches uncommitted and untracked fragments, skips clean worktrees, and keeps label exemption', (t) => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'heluo-changelog-worktree-')));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const runGit = (args) => {
+    const res = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout.trim();
+  };
+  fs.mkdirSync(path.join(repo, 'scripts', 'lib'), { recursive: true });
+  fs.copyFileSync(path.join(REPO_ROOT, 'scripts/changelog.mjs'), path.join(repo, 'scripts/changelog.mjs'));
+  fs.copyFileSync(path.join(REPO_ROOT, 'scripts/lib/changelog.mjs'), path.join(repo, 'scripts/lib/changelog.mjs'));
+  fs.writeFileSync(path.join(repo, 'README.md'), 'base\n');
+  runGit(['init']);
+  runGit(['config', 'user.email', 'test-user']);
+  runGit(['config', 'user.name', 'Test']);
+  runGit(['add', '.']);
+  runGit(['commit', '--no-gpg-sign', '-m', 'init']);
+  const base = runGit(['rev-parse', 'HEAD']);
+  const runCheck = (extraEnv = {}) => spawnSync(process.execPath, [
+    path.join(repo, 'scripts/changelog.mjs'), 'check-pr', '--worktree', '--base', base,
+    '--branch', 'feat/1159-changelog-preflight', '--pr-number', '1159',
+  ], { cwd: repo, encoding: 'utf8', env: { ...process.env, CHANGELOG_PR_LABELS: '', ...extraEnv } });
+
+  let res = runCheck();
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /no changes against/u);
+  assert.deepEqual(listWorktreeFileStatuses(repo, base), []);
+
+  fs.appendFileSync(path.join(repo, 'README.md'), 'change\n');
+  assert.deepEqual(listWorktreeFileStatuses(repo, base), [{ status: 'M', path: 'README.md' }]);
+  res = runCheck();
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /PR_CHANGELOG_FRAGMENT_MISSING/);
+
+  const fragment = 'changelog.d/1159-changelog-preflight.changed.md';
+  fs.mkdirSync(path.join(repo, 'changelog.d'), { recursive: true });
+  fs.writeFileSync(path.join(repo, fragment), '- 本地 `pnpm check` 也预检 changelog 碎片（#1159）。\n');
+  const statuses = listWorktreeFileStatuses(repo, base);
+  assert.deepEqual(statuses.find((entry) => entry.path === fragment), { status: 'A', path: fragment });
+  assert.deepEqual(statuses.find((entry) => entry.path === 'README.md'), { status: 'M', path: 'README.md' });
+  assert.equal(checkPrChangelogPolicy({ fileChanges: statuses, labels: [], branch: 'feat/1159-changelog-preflight' }).ok, true);
+  res = runCheck();
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /pr policy ok/u);
+
+  fs.unlinkSync(path.join(repo, fragment));
+  res = runCheck({ CHANGELOG_PR_LABELS: 'no-changelog' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /exempted by no-changelog label/u);
 });
 
 test('inferIssueIdFromBranch and inferSlugFromBranch extract issue metadata from branch names safely', () => {

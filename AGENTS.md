@@ -1,6 +1,6 @@
 # AGENTS.md — Heluo Forge agent 工作约定
 
-> 适用范围：仓库根目录及全部子目录。版本：V1.48。最后更新：2026-12-19。
+> 适用范围：仓库根目录及全部子目录。版本：V1.49。最后更新：2026-12-19。
 >
 > 职责：面向 AI Agent 的最高执行约定（任务路由、授权边界、技术纪律与验收交付）。状态、契约字段、元数据规范与命令细节留在各自正文，本文件仅写核心约束与入口（文档分工见[文档总览 §2.1](docs/README.md#21-仓库入口职责)）。系统、开发者与当前用户指令优先。
 
@@ -144,7 +144,7 @@
 ### 7.1 阶梯式验证流程
 
 1. **迭代自检**。先运行覆盖改动的检查器和用例。文档改动优先检查编号、链接和锚点，缺陷修复按 [§4.1](#41-缺陷修复与防回归) 做行为回归。 [检查命令](CONTRIBUTING.md#7-检查命令)
-2. **提交前全量验收**。运行 `pnpm check`，它包含静态检查与自动发现的单元测试。已有同一变更的有效结果可复用。 [变更流程](CONTRIBUTING.md#3-变更流程)
+2. **提交前全量验收**。运行 `pnpm check`，它包含静态检查、`check:pr` 本地 changelog 预检与自动发现的单元测试；`check:pr` 按 `origin/main` 的 merge-base 到当前工作区（含未提交与未跟踪文件）判定碎片，无差异时跳过，`no-changelog` 用 `CHANGELOG_PR_LABELS=no-changelog pnpm check` 传入标签。已有同一变更的有效结果可复用。 [变更流程](CONTRIBUTING.md#3-变更流程)
 3. **推送前单独验签**。用 `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD` 校验待推送提交。
 4. **托管检查**。按当前保护规则核对确切 PR head、适用基线与 `gh pr checks <PR号> --required` 的结果。额外平台取证按需选用 `ci:macos` 或对应手动工作流。 `ocr:review` 及其他外部评审触发依 [§2.3](#23-决策授权与审批边界) 执行。 [GitHub Actions 入口](CONTRIBUTING.md#71-github-actions)
 5. **制品与实机**。打标签前须完成对应版本 CHANGELOG 摘要与分类条目并通过 `node scripts/changelog.mjs check --require-empty-fragments`。打正式 `vX.Y.Z` 标签前须核验内置默认启用功能全部满足[开箱即用与 UI 零困扰红线](docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)，未达标能力严禁默认启用或正式发布。统一构建只维护 Draft Release，正文逐字取自 tag 对应 CHANGELOG 章节，构建溯源写入独立清单资产；无正式发布步骤。用实际制品与普通用户入口验收。目标机模拟 IAM Discovery 按三端 SOP 使用静态 `hosts` 与合成身份并记录清理结果；真实企业 IAM 实测后更新状态。 [统一构建](.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复) · [目标机 IAM 模拟 SOP](packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)

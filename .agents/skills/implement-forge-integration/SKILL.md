@@ -20,5 +20,6 @@ description: 实现 Heluo Forge 的 DSH 插件或桌面宿主集成。用于变�
 - 用隔离 Host 观察同一 profile 的装载和就绪。 [隔离 Host 回归](../../../tests/forge-enterprise-host.test.mjs)
 - 员工入口使用底座提供的当前 IAM 会话；验证底座或会话不可用时入口拒绝，且下游工具没有执行。
 - 复用能观察用户动作的既有测试，按影响范围执行回归和提交前检查。 [缺陷修复与防回归](../../../AGENTS.md#41-缺陷修复与防回归) · [验证流程](../../../AGENTS.md#71-阶梯式验证流程)
+- 用户或运维可感知的变更按 [changelog-entry](../changelog-entry/SKILL.md) 在 `changelog.d/` 留碎片；`pnpm check` 的 `check:pr` 会按工作区差异预检，不要等 CI 提醒。
 - 涉及随包运行时、首启或系统交互时，补充对应架构的成品实测。 [回归与交付验收](../verify-app-regressions/SKILL.md)
 - 修改涉及默认启用行为或用户可见 UI 入口时，提交前自检满足[平台化拓展指导纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)的**开箱即用与 UI 零困扰**红线；未达标项不得默认启用或暴露未就绪 UI，否则 Review 阶段按 P1 发 RC 拦截。

@@ -101,6 +101,8 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             echo 'ok=false' >> "$GITHUB_OUTPUT"
+            echo 'Changelog policy failed; failing classify-and-route so the PR check does not look green while all lanes skip.' >&2
+            exit 1
           fi
       - name: Validate routing decisions
         env:
