@@ -7,6 +7,7 @@ An optional suite for the XiaoYuan Work desktop app that brings together DevOps 
 - **Engineering settings** (`Settings → Enterprise Engineering`): View DevOps and Gitee connection status and configure options in one place.
 - **DevOps & Gitee Collaboration**: Query changes, repositories, issues, and PRs, and assist with reviews and controlled commits.
 - **Issue Delivery Skill** (`enterprise-issue-delivery`): Guide single-issue verification and delivery checks in chat.
+- **Intranet Browser Automation Skill** (`enterprise-browser-automation`): On Windows, macOS, or Linux, follow the matching platform preset to check the configured enterprise npm registry, guide a pinned `playwright-core` install, and run browser-level automation with the system Edge/Chrome; it does not replace CUA or change its platform gate.
 
 ## Usage
 

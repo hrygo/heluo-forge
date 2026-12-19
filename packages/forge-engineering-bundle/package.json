@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Enterprise engineering workbench bundle for DeepSeek Harness: workbench settings, DevOps (DOP), Gitee workflow, and issue-delivery skill; uses the enterprise foundation",
+  "description": "Enterprise engineering workbench bundle for DeepSeek Harness: workbench settings, DevOps (DOP), Gitee workflow, issue-delivery skill, and intranet browser-automation skill; uses the enterprise foundation",
   "icon": "./icon.svg",
   "engines": {
     "dsh": ">=0.3.0-rc.2"
@@ -37,8 +37,11 @@
     "./skills": "./src/skills.mjs",
     "./switches": "./src/switches.mjs",
     "./issue-delivery-skill": "./src/issue-delivery-skill.mjs",
+    "./browser-automation-skill": "./src/browser-automation-skill.mjs",
     "./issue-delivery-skill/locale/*.json": "./locale/issue-delivery-skill/*.json",
     "./issue-delivery-skill/icon": "./icon.svg",
+    "./browser-automation-skill/locale/*.json": "./locale/browser-automation-skill/*.json",
+    "./browser-automation-skill/icon": "./icon.svg",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },

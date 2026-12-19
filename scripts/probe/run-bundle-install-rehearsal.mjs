@@ -438,14 +438,14 @@ async function activateInstalled(label, host) {
     await ctx.loader.await();
     record(
       `${label}-patch-mounts-base-and-overlay`,
-      patch.inserted.length === 12 && new Set(patch.inserted.map((row) => row.id)).size === 12
-        && resolved.length === 12 && new Set(resolved.map((row) => row.id)).size === 12,
+      patch.inserted.length === 13 && new Set(patch.inserted.map((row) => row.id)).size === 13
+        && resolved.length === 13 && new Set(resolved.map((row) => row.id)).size === 13,
       { ids: patch.inserted.map((row) => row.id) },
     );
     const baseIds = enterprisePatch.inserted.map((row) => row.id);
     const engineeringIdsAll = engineeringPatch.inserted.map((row) => row.id);
     const skillsManagerIds = skillsManagerPatch.inserted.map((row) => row.id);
-    const engineeringOnlyIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee'];
+    const engineeringOnlyIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'heluo-browser-automation-skill', 'forge-devops', 'heluo-gitee'];
     const baseOnlyIds = ['heluo-credentials-keychain', 'heluo-policy', 'heluo-iam', 'heluo-brand', 'heluo-compaction-defaults', 'heluo-enterprise-base', 'heluo-enterprise-management'];
     record(
       `${label}-layers-are-disjoint`,
@@ -507,6 +507,27 @@ async function activateInstalled(label, host) {
         && typeof skillBody?.content === 'string'
         && skillBody.content.includes('单 Issue 可信待验收交付'),
       { providers: [...skillProviders.keys()], listed: listed.map((entry) => ({ name: entry.name, invocation: entry.invocation })) },
+    );
+    const browserProvider = skillProviders.get('enterprise-browser-automation');
+    const browserListed = browserProvider === undefined ? [] : await browserProvider.list();
+    const browserCandidate = browserListed.length === 1 ? browserListed[0] : undefined;
+    const browserBody = browserCandidate === undefined ? undefined : await browserProvider.get(browserCandidate);
+    record(
+      `${label}-browser-automation-skill-discoverable`,
+      browserProvider !== undefined
+        && browserListed.length === 1
+        && browserCandidate.name === 'enterprise-browser-automation'
+        && browserCandidate.provider === 'enterprise-browser-automation'
+        && browserCandidate.source === 'bundled'
+        && browserCandidate.rank === 600
+        && browserCandidate.invocation?.modelInvocable === true
+        && browserCandidate.invocation?.userInvocable === true
+        && browserCandidate.resourceBase?.kind === 'directory'
+        && browserCandidate.resourceBase.path === join(engineeringInstalledPath, 'skills', 'browser-automation')
+        && typeof browserBody?.content === 'string'
+        && browserBody.content.includes('playwright-core')
+        && !('content' in browserCandidate),
+      { providers: [...skillProviders.keys()], browserListed: browserListed.map((entry) => ({ name: entry.name, provider: entry.provider })) },
     );
     // D-1：候选把宿主校验的字段带齐（source/rank/provider/locator），并按需给正文路径；
     // 发现面不含正文——正文只在 `get()` 时取，避免一次装配把全部条款读进上下文。
@@ -713,7 +734,7 @@ try {
     patched.status === 0 && sections.length === 3
       && policyRows.map((rows) => rows.length).join() === '1,0,0' && actions?.join() === expectedActions.join()
       && ownerCounts('heluo-skills-manager').join() === '0,0,1'
-      && ['forge-devops', 'heluo-gitee', 'heluo-engineering-ui', 'heluo-issue-delivery-skill'].every((id) => ownerCounts(id).join() === '0,1,0')
+      && ['forge-devops', 'heluo-gitee', 'heluo-engineering-ui', 'heluo-issue-delivery-skill', 'heluo-browser-automation-skill'].every((id) => ownerCounts(id).join() === '0,1,0')
       && sections.slice(1).every((roots) => roots.every((row) => row.group === true && row.inject?.forgeEnterpriseBase === true))
       && !sections.flat().some(({ isolate }) => isolate !== undefined)
       && !leavesByLayer.flat().some(({ isolate }) => isolate !== undefined),

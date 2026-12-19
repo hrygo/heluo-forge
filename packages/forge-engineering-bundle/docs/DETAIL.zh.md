@@ -7,6 +7,7 @@
 - **企业研发工具**（`设置 → 企业研发工具`）：统一查看 DevOps 与 Gitee 工具连接状态并管理参数。
 - **DevOps 与 Gitee 协同**：支持变更查询、仓库与 Issue/PR 检索、评审辅助及受控提交。
 - **问题交付 Skill**（`enterprise-issue-delivery`）：在对话中辅助完成单 Issue 核实与交付验证。
+- **内网浏览器自动化 Skill**（`enterprise-browser-automation`）：在已配置企业 npm 源的 Windows、macOS 或 Linux 主机上，按当前 OS 的平台预设引导检查 pnpm 源、按需安装 `playwright-core` 并用系统 Edge/Chrome 做浏览器级自动化；不替代 CUA，不改变平台准入。
 
 ## 使用方式
 

@@ -72,7 +72,7 @@ Heluo Forge 的通用底座提供**智能个人助理**的账号和模型入口�
 底座与扩展独立打包；扩展对底座采用精确版本的非可选 peer 和同 profile 装配门，不手工叠加补丁：
 
 1. **通用企业底座 `@heluo/forge-enterprise-bundle`（「企业账号与模型」）**：禁用七项官方行（`deepseek-account` / `ui-settings-account` / `llm-deepseek-account` / `llm-deepseek` / `llm-pi-ai` / `ui-settings-models` / `credentials`），挂载全员共用基础组件：`heluo-credentials-keychain`、`heluo-policy`（唯一六条受控写目录，无 `isolate`）、`heluo-iam` 与 `heluo-brand`。包体内**零研发代码、零研发导出与零研发补丁行**，通用侧栏仅呈现 `-10 / 0 / 10 / 15 / 20`。
-2. **研发能力套件 `@heluo/forge-engineering-bundle`（「企业研发工具套件」）**：不禁用任何官方账号或模型行，不复制底座策略，挂载`heluo-engineering-ui`（`forge-engineering` `order: 30` 纯展示容器）、`heluo-issue-delivery-skill`、`@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-gitee`。Host 与 Client 只在匹配底座服务就绪时挂载；DOP/Gitee 仍可随底座单独选择，但不与同一套件重复选择。
+2. **研发能力套件 `@heluo/forge-engineering-bundle`（「企业研发工具套件」）**：不禁用任何官方账号或模型行，不复制底座策略，挂载`heluo-engineering-ui`（`forge-engineering` `order: 30` 纯展示容器）、`heluo-issue-delivery-skill`、`heluo-browser-automation-skill`、`@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-gitee`。Host 与 Client 只在匹配底座服务就绪时挂载；DOP/Gitee 仍可随底座单独选择，但不与同一套件重复选择。
 
 ### 3.3 `企业研发工具` 容器与内置凭据条目装配
 

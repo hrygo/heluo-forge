@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Intranet Browser Automation",
+    "description": "Use playwright-core with the system Edge/Chrome for intranet browser automation on Windows, macOS, or Linux, with enterprise npm registry checks, platform presets, and a browser smoke test."
+  }
+}

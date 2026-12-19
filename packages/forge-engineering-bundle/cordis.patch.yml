@@ -12,6 +12,8 @@
           name: '@heluo/forge-engineering-bundle'
         - id: heluo-issue-delivery-skill
           name: '@heluo/forge-engineering-bundle/issue-delivery-skill'
+        - id: heluo-browser-automation-skill
+          name: '@heluo/forge-engineering-bundle/browser-automation-skill'
     - id: heluo-devops-gate
       name: cordis:group
       group: true

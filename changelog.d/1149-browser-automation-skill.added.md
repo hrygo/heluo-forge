@@ -1,0 +1,1 @@
+- 新增内网浏览器自动化技能 enterprise-browser-automation：Windows、macOS、Linux 按平台预设先检查企业 npm 源，再按需安装 playwright-core 并用系统 Edge/Chrome 做浏览器级自动化（#1149）。
