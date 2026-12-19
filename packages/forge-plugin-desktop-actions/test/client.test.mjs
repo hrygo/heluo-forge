@@ -246,27 +246,29 @@ test('右键文件：工作区不存在、非法路径与含空白路径分别�
   assert.deepEqual(draftPrompts(quoted), ['@"src/my file.txt"']);
 });
 
-test('右键文件夹：未注册自动创建工作区并新开对话', async () => {
+test('右键文件夹：未注册自动创建工作区并新开对话，不预填 @ 引用', async () => {
   const harness = createHarness({
     workspaces: [{ workspaceId: 'w1', path: '/work/proj', sessionIds: [] }],
   });
   assert.equal(harness.controller.handle({ action: 'folder', paths: ['/work/new'] }), true);
-  await waitFor(() => harness.drafts.length === 1);
+  await waitFor(() => harness.opened.length === 1);
   assert.deepEqual(harness.created, ['/work/new']);
   assert.deepEqual(harness.opened, [{ workspaceId: 'new-1', sessionId: 'session-1' }]);
-  assert.deepEqual(draftPrompts(harness), ['@./']);
+  assert.deepEqual(harness.drafts, []);
+  assert.equal(harness.focused.length, 1);
   assert.equal(harness.store.getSnapshot().dialog, null);
 });
 
-test('右键文件夹：等于现有工作区直接复用，位于工作区内部弹窗三选一', async () => {
+test('右键文件夹：等于现有工作区直接打开不预填引用，位于工作区内部弹窗三选一', async () => {
   const exact = createHarness({
     workspaces: [{ workspaceId: 'w1', path: '/work/proj', sessionIds: [] }],
   });
   assert.equal(exact.controller.handle({ action: 'folder', paths: ['/work/proj'] }), true);
-  await waitFor(() => exact.drafts.length === 1);
+  await waitFor(() => exact.opened.length === 1);
   assert.equal(exact.store.getSnapshot().dialog, null);
   assert.deepEqual(exact.opened, [{ workspaceId: 'w1', sessionId: 'session-1' }]);
-  assert.deepEqual(draftPrompts(exact), ['@./']);
+  assert.deepEqual(exact.drafts, []);
+  assert.equal(exact.focused.length, 1);
 
   const nested = createHarness({
     workspaces: [{ workspaceId: 'w1', path: '/work/proj', sessionIds: [] }],
@@ -290,10 +292,11 @@ test('右键文件夹：等于现有工作区直接复用，位于工作区内�
   assert.equal(independent.controller.handle({ action: 'folder', paths: ['/work/proj/src'] }), true);
   await waitFor(() => independent.store.getSnapshot().dialog !== null);
   independent.store.getSnapshot().dialog.choose('independent');
-  await waitFor(() => independent.drafts.length === 1);
+  await waitFor(() => independent.opened.length === 1);
   assert.deepEqual(independent.created, ['/work/proj/src']);
   assert.deepEqual(independent.opened, [{ workspaceId: 'new-1', sessionId: 'session-1' }]);
-  assert.deepEqual(draftPrompts(independent), ['@./']);
+  assert.deepEqual(independent.drafts, []);
+  assert.equal(independent.focused.length, 1);
 
   const cancelled = createHarness({
     workspaces: [{ workspaceId: 'w1', path: '/work/proj', sessionIds: [] }],
