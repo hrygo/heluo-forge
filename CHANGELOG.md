@@ -8,6 +8,21 @@
 
 ## [Unreleased]
 
+## [0.3.1-test.4] - 2026-12-19
+
+本版为小原 Work 桌面端内置 Coremail 邮箱深度融合能力，支持首装引导一步连接、壳内隔离登录与静默续期，并新增「邮件」工作台与「交给 Agent」草稿协同；同时新增内网浏览器自动化与 DSH 基线升级两项技能，改进 changelog 本地预检，让关闭系统动画的用户也能正常体验「小原星跃」等待小游戏。
+
+### Added
+
+- 新增 DSH 锁定版本升级技能与检查清单，覆盖相邻版本升级指南、版本单一真源、宿主接口、实验性 bundle 与锁定宿主验收（#1111）。
+- 新增内网浏览器自动化技能 enterprise-browser-automation：Windows、macOS、Linux 按平台预设先检查企业 npm 源，再按需安装 playwright-core 并用系统 Edge/Chrome 做浏览器级自动化（#1149）。
+- 小原 Work 桌面端内置 Coremail 深度融合：支持首装引导「准备就绪」页一键连接企业邮箱、仿 IAM 壳内隔离登录窗与零 Playwright `AuthBroker` 一步连接及静默续期、左侧「邮件」入口与全幅工作台和「交给 Agent」草稿协同，支持四端桌面安装包与离线准备（#964）。
+
+### Changed
+
+- 关闭系统动画后，小原 Work 的初始化和启动等待页仍会显示「小原星跃」，点击画面或按空格即可开玩（#1088）。
+- 日常 PR 的 changelog 碎片预检已接入本地 `pnpm check`；碎片策略失败会直接使 CI 分类作业失败，不再只在泛化汇总门禁报错（#1159）。
+
 ## [0.3.1-test.3] - 2026-12-18
 
 本版启用面向已登录员工的桌面使用统计并补充技能名称、实际模型 ID 与桌面异常退出原因采集，优化 Windows 首次启动并发探测与安装进程树清理，改进系统托盘菜单分组、拆分桌面壳设计文档，并修复 Windows 右键菜单热唤起投递与「小原星跃」等待小游戏竞态无法显示的问题。
@@ -364,7 +379,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.3...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.4...HEAD
+[0.3.1-test.4]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.3...v0.3.1-test.4
 [0.3.1-test.3]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.2...v0.3.1-test.3
 [0.3.1-test.2]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.1...v0.3.1-test.2
 [0.3.1-test.1]: https://github.com/hrygo/heluo-forge/compare/v0.3.0...v0.3.1-test.1
