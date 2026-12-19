@@ -315,10 +315,12 @@ window.__ModuleLoader__.load({
       'tab.title': 'Gitee 工具',
       'tab.pill.ready': '已就绪',
       'tab.pill.missing': '未检测到',
+      'tab.pill.unconfigured': '待配置',
       'tab.pill.loading': '检测中…',
       'tab.pill.unavailable': '暂不可用',
       'tab.desc.ready': '用于连接代码仓库与合并请求，已自动就绪。',
       'tab.desc.missing': '未在本机检测到 Gitee 工具，可在高级设置中手动选择位置。',
+      'tab.desc.unconfigured': '尚未完成工具配置，可在高级设置中手动指定位置。',
       'tab.desc.loading': '正在自动检测本机 Gitee 工具状态…',
       'tab.desc.unavailable': '暂时无法连接 Gitee 服务，请稍后重试或点击顶部重新检测。',
       'tab.advanced.open': '高级设置',
@@ -441,10 +443,12 @@ window.__ModuleLoader__.load({
       'tab.title': 'Gitee Tools',
       'tab.pill.ready': 'Ready',
       'tab.pill.missing': 'Not found',
+      'tab.pill.unconfigured': 'Needs setup',
       'tab.pill.loading': 'Checking…',
       'tab.pill.unavailable': 'Unavailable',
       'tab.desc.ready': 'Connects code repositories and pull requests. Ready automatically.',
       'tab.desc.missing': 'Gitee tool was not found on this machine. Choose its location in Advanced settings.',
+      'tab.desc.unconfigured': 'Gitee tool is not configured yet. Choose its location in Advanced settings.',
       'tab.desc.loading': 'Checking local Gitee tool status…',
       'tab.desc.unavailable': 'Gitee service is temporarily unreachable. Try Recheck above in a moment.',
       'tab.advanced.open': 'Advanced settings',
@@ -1549,6 +1553,7 @@ window.__ModuleLoader__.load({
       const [timeoutDraft, setTimeoutDraft] = React.useState('');
       const [feedback, setFeedback] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
+      const busyRef = React.useRef(false);
       const mountedRef = React.useRef(true);
       const snapshotRef = React.useRef(null);
       const readSeqRef = React.useRef(0);
@@ -1635,11 +1640,12 @@ window.__ModuleLoader__.load({
 
       async function saveFields(fields) {
         const current = snapshotRef.current;
-        if (current === null || busy) return;
+        if (current === null || busyRef.current) return;
         if (current.writable && current.writable.ok === false) {
           setFeedback({ tone: 'warn', text: t('tab.feedback.readonly') });
           return;
         }
+        busyRef.current = true;
         setBusy(true);
         setFeedback({ tone: 'info', text: t('tab.feedback.saving') });
         try {
@@ -1694,6 +1700,7 @@ window.__ModuleLoader__.load({
           if (!mountedRef.current) return;
           setFeedback({ tone: 'err', text: t('tab.feedback.failed') });
         } finally {
+          busyRef.current = false;
           if (mountedRef.current) setBusy(false);
         }
       }
@@ -1757,6 +1764,7 @@ window.__ModuleLoader__.load({
       const cliEntry = snapshot?.entries?.cliPath ?? null;
       const timeoutEntry = snapshot?.entries?.timeoutMs ?? null;
       const isMissing = reading.mode !== 'loading' && reading.mode !== 'failed' && Boolean(cliEntry?.reason);
+      const isNotReady = reading.mode !== 'loading' && reading.mode !== 'failed' && !isMissing && snapshot?.ready === false;
       const isReadOnly = reading.mode === 'degraded';
       const defaultSeconds = secondsOf(Number(timeoutEntry?.value ?? 20000));
       const hasCustomPath = normalize(cliEntry?.override) !== '' || normalize(cliPathDraft) !== '';
@@ -1776,6 +1784,10 @@ window.__ModuleLoader__.load({
         pillTone = 'warn';
         pillText = t('tab.pill.missing');
         descText = t('tab.desc.missing');
+      } else if (isNotReady) {
+        pillTone = 'warn';
+        pillText = t('tab.pill.unconfigured');
+        descText = t('tab.desc.unconfigured');
       }
 
       const feedbackClass = feedback === null
@@ -1819,7 +1831,7 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'fge-tab-actions' },
-              isMissing && !expanded && !isReadOnly
+              (isMissing || isNotReady) && !expanded && !isReadOnly
                 ? h(
                   'button',
                   {

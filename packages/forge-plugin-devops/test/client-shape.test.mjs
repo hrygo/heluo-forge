@@ -1528,3 +1528,154 @@ test('写超时后回查失败：保存恢复可用，且不把「待确认」�
     globalThis.fetch = original;
   }
 });
+
+test('UAT Bugs #4/#6/#7/#8: DevopsEngineeringTab 保存/恢复刷新描述、防 Enter+blur 双发、重检清错误、校验失败清旧成功提示', async () => {
+  const listeners = new Map();
+  let postResolve = null;
+  let holdFirstPost = false;
+  let currentSnapshot = { ...snapshotOf(), ready: true };
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const href = String(url);
+    if (href.startsWith('/api/forge-iam/ext-credentials')) {
+      return { ok: false, status: 404, json: async () => null };
+    }
+    const method = init.method ?? 'GET';
+    calls.push({ url: href, method, body: init.body ? JSON.parse(init.body) : null });
+    if (href.endsWith('/selfcheck')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, selfcheck: { ok: true } }) };
+    }
+    if (method === 'POST') {
+      const parsed = JSON.parse(init.body);
+      if (holdFirstPost) {
+        holdFirstPost = false;
+        await new Promise((resolve) => { postResolve = resolve; });
+      }
+      const nextEntries = { ...currentSnapshot.entries };
+      if ('dopBin' in parsed.fields) {
+        nextEntries.dopBin = parsed.fields.dopBin === null
+          ? { origin: 'discovered', path: PATH_DOP, candidates: [] }
+          : { origin: 'config', path: parsed.fields.dopBin, candidates: [] };
+      }
+      if ('timeoutMs' in parsed.fields) {
+        nextEntries.timeoutMs = parsed.fields.timeoutMs === null
+          ? { origin: 'default', value: 20000 }
+          : { origin: 'config', value: parsed.fields.timeoutMs };
+      }
+      currentSnapshot = { ...currentSnapshot, revision: `rev-${calls.length}`, entries: nextEntries, ready: true };
+      return { ok: true, status: 200, json: async () => ({ ok: true, snapshot: currentSnapshot }) };
+    }
+    return { ok: true, status: 200, json: async () => currentSnapshot };
+  };
+
+  const harness = createHookReact();
+  const captures = [];
+  const fakeWindow = {
+    __ModuleLoader__: { load: (definition) => captures.push(definition) },
+    addEventListener: (name, fn) => {
+      const list = listeners.get(name) ?? [];
+      list.push(fn);
+      listeners.set(name, list);
+    },
+    removeEventListener: (name, fn) => {
+      listeners.set(name, (listeners.get(name) ?? []).filter((item) => item !== fn));
+    },
+  };
+  new Function('window', 'require', SOURCE)(fakeWindow, () => harness.react);
+  const client = { module: captures[0].factory(() => harness.react) };
+  let tree = null;
+  const expand = (node, path = 'root', index = 0) => {
+    if (node === null || node === undefined || node === false) return null;
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map((child, idx) => expand(child, path, idx)).filter((child) => child !== null);
+    if (typeof node.type === 'function') {
+      const childKey = `${path}/${node.type.name || 'fn'}#${String(node.props?.key ?? index)}`;
+      return expand(harness.renderWith(childKey, () => node.type(node.props)), childKey, 0);
+    }
+    return {
+      kind: 'element',
+      type: node.type,
+      props: node.props,
+      children: node.children.map((child, idx) => expand(child, path, idx)).filter((child) => child !== null),
+    };
+  };
+  const drain = async () => {
+    for (let i = 0; i < 3; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  const settle = async () => {
+    for (let pass = 0; pass < 40; pass += 1) {
+      harness.beginRender();
+      tree = expand(client.module.DevopsEngineeringTab({ t: tZh }));
+      harness.runEffects();
+      await drain();
+      if (!harness.isDirty()) return;
+      harness.clearDirty();
+    }
+  };
+  const findById = (id) => {
+    let hit = null;
+    walkTree(tree, (node) => { if (node.props?.id === id) hit = node; });
+    return hit;
+  };
+  const findButtonByText = (label) => {
+    let hit = null;
+    walkTree(tree, (node) => { if (node.type === 'button' && textOf(node).trim() === label) hit = node; });
+    return hit;
+  };
+
+  try {
+    await settle();
+    assert.ok(textOf(tree).includes(tZh('tab.desc.ready')), '初始自动发现态显示 ready 描述');
+
+    // 展开高级设置
+    findButtonByText(tZh('tab.action.advanced')).props.onClick();
+    await settle();
+
+    // Bug #7 + Bug #4：修改路径后连续触发 Enter 与 blur，只应发 1 次 POST；完成后描述切到 custom 且出现「恢复自动查找」
+    holdFirstPost = true;
+    const pathInput = findById('fdv-tab-dop-path');
+    pathInput.props.onChange({ target: { value: PATH_NEW } });
+    await settle();
+    const updatedPathInput = findById('fdv-tab-dop-path');
+    updatedPathInput.props.onKeyDown({ key: 'Enter', isComposing: false });
+    updatedPathInput.props.onBlur();
+    await drain();
+    assert.equal(calls.filter((c) => c.method === 'POST' && c.url === '/api/forge-devops/cli').length, 1, 'Enter+blur 只能触发一次 POST 保存');
+    postResolve();
+    await settle();
+    assert.ok(textOf(tree).includes(tZh('tab.desc.custom')), 'Bug #4：保存自定义路径后描述应立即切换为 custom');
+    const restoreBtn = findButtonByText(tZh('tab.action.restoreAuto'));
+    assert.ok(restoreBtn, 'Bug #4：保存自定义路径后应立即出现「恢复自动查找」按钮');
+
+    // Bug #4 恢复自动查找 -> 描述切回 ready 且隐藏恢复按钮
+    restoreBtn.props.onClick();
+    await settle();
+    assert.ok(textOf(tree).includes(tZh('tab.desc.ready')), 'Bug #4：恢复自动查找后描述应立即切回 ready');
+    assert.equal(findButtonByText(tZh('tab.action.restoreAuto')), null, 'Bug #4：恢复自动查找后按钮应隐藏');
+
+    // Bug #8：先触发一次成功保存（超时改 30 秒），再输入非法超时 0 -> 必须清除旧的成功反馈并展示校验错误
+    findById('fdv-tab-timeout-sec').props.onChange({ target: { value: '30' } });
+    await settle();
+    findById('fdv-tab-timeout-sec').props.onBlur();
+    await settle();
+    assert.ok(textOf(tree).includes(tZh('tab.feedback.saved')), '前置条件：成功保存后展示成功提示');
+
+    findById('fdv-tab-timeout-sec').props.onChange({ target: { value: '0' } });
+    await settle();
+    findById('fdv-tab-timeout-sec').props.onBlur();
+    await settle();
+    assert.ok(textOf(tree).includes(tZh('tab.invalid.timeoutSeconds')), '非法超时应展示校验错误');
+    assert.ok(!textOf(tree).includes(tZh('tab.feedback.saved')), 'Bug #8：校验失败时必须清除旧的成功反馈');
+
+    // Bug #6：触发顶栏重新检测事件 -> 必须清除残留的 fieldErrors
+    const recheckHandlers = listeners.get('heluo:engineering:recheck') ?? [];
+    assert.equal(recheckHandlers.length, 1, '应注册 heluo:engineering:recheck 监听器');
+    for (const fn of recheckHandlers) fn();
+    await settle();
+    assert.ok(!textOf(tree).includes(tZh('tab.invalid.timeoutSeconds')), 'Bug #6：重新检测后应清除残留的字段错误');
+  } finally {
+    harness.unmount();
+    globalThis.fetch = originalFetch;
+  }
+});

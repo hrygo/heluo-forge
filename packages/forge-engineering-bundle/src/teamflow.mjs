@@ -21,6 +21,7 @@ const TEAMFLOW_MIN_VERSION = TEAMFLOW_RANGE.replace(/^[^0-9]*/u, '').replace(/[<
 export const TEAMFLOW_INSTALL_STATE_FILE = '.heluo-engineering-auto-companions.json';
 export const TEAMFLOW_API_PREFIX = '/api/forge-engineering/teamflow';
 export const TEAMFLOW_AUTO_INSTALL_DELAY_MS = 4000;
+export const TEAMFLOW_AUTO_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 const EXACT_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 const COMPARATOR = /^(>=|<=|>|<|=|\^|~)?\s*([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)?$/u;
@@ -293,7 +294,7 @@ function writeState(profileDir, record, now) {
       ...record,
       updatedAt: now().toISOString(),
     };
-    const temporary = `${statePath(profileDir)}.${process.pid}.tmp`;
+    const temporary = `${statePath(profileDir)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
     writeFileAtomic(temporary, `${JSON.stringify(next, null, 2)}\n`, statePath(profileDir));
     return true;
   } catch {
@@ -335,7 +336,7 @@ function installFailureError(result) {
  * 查询 registry 并按范围安装固定伴随包。并发调用在同一个 service 内串行化；
  * 只允许套件声明的一个包名，始终由 PluginManager 处理版本与宿主兼容性。
  */
-export function createTeamflowService({ resolvePluginManager, resolveProfileDir, resolveStartedBundles, now = () => new Date(), inspect, installBundle } = {}) {
+export function createTeamflowService({ resolvePluginManager, resolveProfileDir, resolveStartedBundles, now = () => new Date(), inspect, installBundle, listVersions, updateBundle } = {}) {
   let active = null;
   const manager = () => {
     try {
@@ -562,6 +563,18 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
     active = run;
     return run;
   };
+  const selectCompatibleNewerVersions = (versions, installedVersion) => {
+    if (!Array.isArray(versions)) return [];
+    const installedParsed = parseVersion(installedVersion);
+    return versions
+      .filter((item) => {
+        if (!item || item.bundle !== true || item.incompatible) return false;
+        const parsed = parseVersion(item.version);
+        if (parsed === null || !versionSatisfiesRange(item.version, TEAMFLOW_RANGE)) return false;
+        return installedParsed === null || compareVersion(parsed, installedParsed) > 0;
+      })
+      .sort((a, b) => compareVersion(parseVersion(b.version), parseVersion(a.version)));
+  };
   const setAutoUpdate = async (enabled) => {
     if (typeof enabled !== 'boolean') {
       return { ok: false, error: errorRecord('invalid-argument', 'autoUpdate must be boolean', false) };
@@ -577,6 +590,9 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
         autoUpdate: enabled,
       }, now);
     }
+    if (enabled === true && current.status === 'installed' && active === null) {
+      void maybeAutoUpdate().catch(() => {});
+    }
     return {
       ...current,
       ok: true,
@@ -590,6 +606,53 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
       pluginManager: manager(), profileDir: dir, startedBundles: startedBundles(), now,
     });
     const pluginManager = manager();
+    const doListVersions = typeof listVersions === 'function'
+      ? listVersions
+      : (typeof pluginManager?.listVersions === 'function'
+        ? (name, options) => pluginManager.listVersions(name, options)
+        : null);
+    if (current.status === 'installed' && doListVersions !== null) {
+      let listed;
+      try {
+        listed = await doListVersions(TEAMFLOW_PACKAGE);
+      } catch (error) {
+        return {
+          ...current,
+          ok: false,
+          checkStatus: 'error',
+          lastCheckedAt: checkedAt,
+          error: errorRecord('registry-unavailable', safeMessage(error), true),
+        };
+      }
+      if (listed?.status !== 'listed') {
+        return {
+          ...current,
+          ok: false,
+          checkStatus: 'error',
+          lastCheckedAt: checkedAt,
+          error: refusalError(listed, false),
+        };
+      }
+      const candidates = selectCompatibleNewerVersions(listed.versions, current.installedVersion);
+      const latestVersion = candidates.length > 0 ? candidates[0].version : current.installedVersion;
+      const updateAvailable = candidates.length > 0;
+      if (typeof dir === 'string' && dir !== '') {
+        const prev = existsSync(statePath(dir)) ? readState(dir) : null;
+        writeState(dir, {
+          ...(prev ?? { status: 'installed', installedVersion: current.installedVersion, error: null, retryable: false }),
+          latestVersion,
+          lastCheckedAt: checkedAt,
+        }, now);
+      }
+      return {
+        ...current,
+        ok: true,
+        checkStatus: updateAvailable ? 'update-available' : 'up-to-date',
+        latestVersion,
+        updateAvailable,
+        lastCheckedAt: checkedAt,
+      };
+    }
     const doInspect = typeof inspect === 'function'
       ? inspect
       : (typeof pluginManager?.inspect === 'function' ? (spec) => pluginManager.inspect(spec) : null);
@@ -671,6 +734,138 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
       return { ...current, ok: false };
     }
     const pluginManager = manager();
+    const doListVersions = typeof listVersions === 'function'
+      ? listVersions
+      : (typeof pluginManager?.listVersions === 'function'
+        ? (name, options) => pluginManager.listVersions(name, options)
+        : null);
+    const doUpdateBundle = typeof updateBundle === 'function'
+      ? updateBundle
+      : (typeof pluginManager?.updateBundle === 'function'
+        ? (name, version, options) => pluginManager.updateBundle(name, version, options)
+        : null);
+    if (doListVersions !== null && doUpdateBundle !== null) {
+      let listed;
+      try {
+        listed = await doListVersions(TEAMFLOW_PACKAGE);
+      } catch (error) {
+        return {
+          ...current,
+          ok: false,
+          updateStatus: 'error',
+          error: errorRecord('registry-unavailable', safeMessage(error), true),
+        };
+      }
+      if (listed?.status !== 'listed') {
+        return {
+          ...current,
+          ok: false,
+          updateStatus: 'error',
+          error: refusalError(listed, false),
+        };
+      }
+      const candidates = selectCompatibleNewerVersions(listed.versions, current.installedVersion);
+      if (candidates.length === 0) {
+        const checkedAt = now().toISOString();
+        const prev = existsSync(statePath(dir)) ? readState(dir) : null;
+        writeState(dir, {
+          ...(prev ?? { status: 'installed', installedVersion: current.installedVersion, error: null, retryable: false }),
+          latestVersion: current.installedVersion,
+          lastCheckedAt: checkedAt,
+        }, now);
+        return {
+          ...current,
+          ok: true,
+          updateStatus: 'up-to-date',
+          latestVersion: current.installedVersion,
+          updateAvailable: false,
+          lastCheckedAt: checkedAt,
+        };
+      }
+      const rawRegistry = typeof listed.registry === 'string' && listed.registry !== '' ? listed.registry : undefined;
+      const registry = safeRegistry(rawRegistry);
+      let lastReason = null;
+      for (const candidate of candidates) {
+        const version = candidate.version;
+        let updated;
+        try {
+          updated = await doUpdateBundle(TEAMFLOW_PACKAGE, version, rawRegistry ? { registry: rawRegistry } : undefined);
+        } catch (error) {
+          if (error?.code === 'incompatible-version') {
+            lastReason = errorRecord('no-compatible-version', safeMessage(error), true);
+            continue;
+          }
+          return {
+            ...current,
+            ok: false,
+            updateStatus: 'error',
+            error: errorRecord('install-failed', safeMessage(error), true),
+          };
+        }
+        const result = updated?.result ?? updated;
+        if (result?.application === 'failed') {
+          if (result.error?.code === 'incompatible-version') {
+            lastReason = errorRecord('no-compatible-version', safeMessage(result.error), true);
+            continue;
+          }
+          return {
+            ...current,
+            ok: false,
+            updateStatus: 'error',
+            error: installFailureError(result),
+          };
+        }
+        if (result?.application === 'cancelled' || result?.application === 'overridden') {
+          return {
+            ...current,
+            ok: false,
+            updateStatus: 'error',
+            error: errorRecord('install-cancelled', '', true),
+          };
+        }
+        const verified = await teamflowStatus({
+          pluginManager: manager(), profileDir: dir, startedBundles: startedBundles(), now,
+        });
+        const requiresRestart = result?.application === 'restart-required';
+        const nextVersion = verified.installedVersion ?? version;
+        const checkedAt = now().toISOString();
+        writeState(dir, {
+          status: 'installed',
+          installedVersion: nextVersion,
+          resolvedVersion: nextVersion,
+          latestVersion: nextVersion,
+          lastCheckedAt: checkedAt,
+          resolvedAt: checkedAt,
+          ...(registry === undefined ? {} : { registry }),
+          error: null,
+          retryable: false,
+          restartRequired: requiresRestart,
+        }, now);
+        return {
+          ...verified,
+          ok: verified.status === 'installed',
+          updateStatus: 'updated',
+          updatedFrom: current.installedVersion,
+          installedVersion: nextVersion,
+          resolvedVersion: nextVersion,
+          latestVersion: nextVersion,
+          updateAvailable: false,
+          lastCheckedAt: checkedAt,
+          source: 'npm',
+          ...(registry === undefined ? {} : { registry }),
+          restartRequired: requiresRestart,
+          ...(requiresRestart && typeof result?.restartReason === 'string'
+            ? { restartReason: result.restartReason }
+            : {}),
+        };
+      }
+      return {
+        ...current,
+        ok: false,
+        updateStatus: 'error',
+        error: lastReason ?? errorRecord('no-compatible-version', '', true),
+      };
+    }
     const doInspect = typeof inspect === 'function'
       ? inspect
       : (typeof pluginManager?.inspect === 'function' ? (spec) => pluginManager.inspect(spec) : null);
@@ -993,22 +1188,28 @@ const readContextService = (target, key) => {
 };
 
 /** 把路由接到当前 profile；webServer/pluginManager 缺失时只是没有 HTTP 入口。 */
-export function registerTeamflowRoute(ctx, { autoInstallDelayMs = TEAMFLOW_AUTO_INSTALL_DELAY_MS } = {}) {
+export function registerTeamflowRoute(ctx, { autoInstallDelayMs = TEAMFLOW_AUTO_INSTALL_DELAY_MS, autoUpdateIntervalMs = TEAMFLOW_AUTO_UPDATE_INTERVAL_MS } = {}) {
   const service = createTeamflowService({
     resolvePluginManager: () => readContextService(ctx, 'pluginManager'),
     resolveProfileDir: () => readContextService(ctx, 'profileContext')?.dir,
     resolveStartedBundles: () => readContextService(ctx, 'profileContext')?.startedBundles,
   });
   const delayMs = Number.isFinite(autoInstallDelayMs) && autoInstallDelayMs >= 0 ? autoInstallDelayMs : TEAMFLOW_AUTO_INSTALL_DELAY_MS;
+  const intervalMs = Number.isFinite(autoUpdateIntervalMs) && autoUpdateIntervalMs > 0 ? autoUpdateIntervalMs : 0;
   let dispose = null;
   let disposed = false;
   let autoInstallScheduled = false;
   let autoInstallTimer = null;
+  let autoUpdateTimer = null;
   const cancelAutoInstall = () => {
     disposed = true;
     if (autoInstallTimer !== null) {
       clearTimeout(autoInstallTimer);
       autoInstallTimer = null;
+    }
+    if (autoUpdateTimer !== null) {
+      clearInterval(autoUpdateTimer);
+      autoUpdateTimer = null;
     }
   };
   const scheduleAutoInstall = (scope) => {
@@ -1021,9 +1222,19 @@ export function registerTeamflowRoute(ctx, { autoInstallDelayMs = TEAMFLOW_AUTO_
     autoInstallTimer = setTimeout(() => {
       autoInstallTimer = null;
       if (disposed) return;
-      void service.maybeAutoInstall().catch(() => {});
+      void service.maybeAutoInstall().then((outcome) => {
+        if (disposed || outcome?.triggered === true) return;
+        return service.maybeAutoUpdate();
+      }).catch(() => {});
     }, delayMs);
     autoInstallTimer.unref?.();
+    if (intervalMs > 0) {
+      autoUpdateTimer = setInterval(() => {
+        if (disposed) return;
+        void service.maybeAutoUpdate().catch(() => {});
+      }, intervalMs);
+      autoUpdateTimer.unref?.();
+    }
   };
   const mount = (scope) => {
     if (dispose !== null) return;

@@ -590,3 +590,27 @@ test('UpdateBar covers all 5 states, default-on auto-update switch, and header r
   recheckBtn.props.onClick();
   assert.deepEqual(dispatched, [exports.RECHECK_EVENT]);
 });
+
+test('UAT Bug #3: UpdateBar never reports up-to-date when Teamflow is not installed, failed, unknown, or loading', () => {
+  const { exports } = loadClientModule();
+  const cases = [
+    ['not-installed', 'teamflowNotInstalledLabel'],
+    ['failed', 'teamflowFailedLabel'],
+    ['unknown', 'teamflowUnknownLabel'],
+    ['loading', 'teamflowLoadingLabel'],
+    ['installing', 'teamflowInstallingLabel'],
+  ];
+  for (const [status, expectedLabel] of cases) {
+    const bar = exports.UpdateBar({
+      t: teamflowT,
+      controller: {
+        state: { status, autoUpdate: true },
+        updatePhase: 'idle',
+        autoUpdate: true,
+      },
+    });
+    const text = JSON.stringify(bar);
+    assert.doesNotMatch(text, /updateUpToDate/, `${status} 态不得误报「已是最新版本」`);
+    assert.match(text, new RegExp(expectedLabel), `${status} 态应展示对应的真实状态标签 ${expectedLabel}`);
+  }
+});

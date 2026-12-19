@@ -313,7 +313,7 @@ window.__ModuleLoader__.load({
     const sharedTeamflow = {
       state: { status: 'loading', autoUpdate: true, updateAvailable: false },
       pending: false,
-      updatePhase: 'up-to-date', // 'up-to-date' | 'checking' | 'update-available' | 'updating' | 'error'
+      updatePhase: 'idle', // 'idle' | 'up-to-date' | 'checking' | 'update-available' | 'updating' | 'error'
       updateError: null,
       autoUpdateBusy: false,
       restartRequired: false,
@@ -326,8 +326,9 @@ window.__ModuleLoader__.load({
       for (const listener of sharedTeamflow.listeners) listener();
     }
 
-    function deriveUpdatePhase(state, currentPhase = 'up-to-date') {
-      if (currentPhase === 'checking' || currentPhase === 'updating') return currentPhase;
+    function deriveUpdatePhase(state, currentPhase = 'idle') {
+      if (currentPhase === 'checking' || currentPhase === 'updating' || currentPhase === 'error') return currentPhase;
+      if (state?.status !== 'installed') return 'idle';
       if (state?.updateAvailable === true) return 'update-available';
       return 'up-to-date';
     }
@@ -341,7 +342,7 @@ window.__ModuleLoader__.load({
       const [local, setLocal] = React.useState(() => (customRequest ? {
         state: { status: 'loading', autoUpdate: true, updateAvailable: false },
         pending: false,
-        updatePhase: 'up-to-date',
+        updatePhase: 'idle',
         updateError: null,
         autoUpdateBusy: false,
         restartRequired: false,
@@ -393,7 +394,7 @@ window.__ModuleLoader__.load({
           };
           applyPatch((prev) => ({
             state: stateResult,
-            updatePhase: deriveUpdatePhase(stateResult, prev.updatePhase === 'error' ? 'up-to-date' : prev.updatePhase),
+            updatePhase: deriveUpdatePhase(stateResult, prev.updatePhase === 'error' ? 'idle' : prev.updatePhase),
             restartRequired: stateResult.status === 'installed'
               ? (stateResult.restartRequired === true || (prev.restartRequired === true && stateResult.restartRequired !== false))
               : false,
@@ -434,7 +435,7 @@ window.__ModuleLoader__.load({
           applyPatch({
             pending: false,
             state: next,
-            updatePhase: deriveUpdatePhase(next, 'up-to-date'),
+            updatePhase: deriveUpdatePhase(next, 'idle'),
             updateError: null,
             ...(next.status === 'installed'
               ? { restartRequired: next.restartRequired === true, restartFailed: false }
@@ -448,6 +449,7 @@ window.__ModuleLoader__.load({
               error: { code: 'network-error', retryable: true },
               retryable: true,
             },
+            updatePhase: 'idle',
           });
         });
       };
@@ -468,7 +470,9 @@ window.__ModuleLoader__.load({
                 updateAvailable: result.updateAvailable === true,
                 lastCheckedAt: result.lastCheckedAt ?? nextState.lastCheckedAt,
               },
-              updatePhase: result.updateAvailable === true ? 'update-available' : 'up-to-date',
+              updatePhase: result.updateAvailable === true
+                ? 'update-available'
+                : (nextState.status === 'installed' ? 'up-to-date' : 'idle'),
               updateError: null,
             });
             return result;
@@ -500,7 +504,7 @@ window.__ModuleLoader__.load({
                 latestVersion: result.latestVersion ?? nextState.installedVersion,
                 lastCheckedAt: result.lastCheckedAt ?? nextState.lastCheckedAt,
               },
-              updatePhase: 'up-to-date',
+              updatePhase: nextState.status === 'installed' ? 'up-to-date' : 'idle',
               updateError: null,
               restartRequired: result.restartRequired === true,
               restartFailed: false,
@@ -603,12 +607,12 @@ window.__ModuleLoader__.load({
       return detail === '' ? base : `${base}: ${detail}`;
     }
 
-    /** 顶部统一「版本与更新」条展示模型（完整覆盖 5 种状态）。 */
+    /** 顶部统一「版本与更新」条展示模型（完整覆盖 5 种更新状态与非安装态兜底）。 */
     function updateBarView(t, controller) {
       const state = normalizeTeamflowState(controller?.state) ?? { status: 'unknown' };
       const phase = typeof controller?.updatePhase === 'string'
         ? controller.updatePhase
-        : (state.updateAvailable === true ? 'update-available' : 'up-to-date');
+        : (state.status !== 'installed' ? 'idle' : (state.updateAvailable === true ? 'update-available' : 'up-to-date'));
       const autoUpdate = controller?.autoUpdate !== undefined
         ? controller.autoUpdate !== false
         : state.autoUpdate !== false;
@@ -630,6 +634,20 @@ window.__ModuleLoader__.load({
       } else if (phase === 'error') {
         pillText = t('updateError');
         pillTone = 'error';
+      } else if (state.status !== 'installed') {
+        const nonInstalledLabels = {
+          loading: 'teamflowLoadingLabel',
+          'not-installed': 'teamflowNotInstalledLabel',
+          installing: 'teamflowInstallingLabel',
+          failed: 'teamflowFailedLabel',
+          disabled: 'teamflowDisabledLabel',
+          incompatible: 'teamflowIncompatibleLabel',
+          unknown: 'teamflowUnknownLabel',
+        };
+        pillText = t(nonInstalledLabels[state.status] ?? 'teamflowUnknownLabel');
+        pillTone = state.status === 'failed' || state.status === 'incompatible'
+          ? 'error'
+          : (state.status === 'installing' ? 'accent' : 'neutral');
       }
       const errorText = phase === 'error' ? teamflowReasonText(t, controller?.updateError) : '';
       const subText = showRestart

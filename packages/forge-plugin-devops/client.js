@@ -3204,6 +3204,7 @@ window.__ModuleLoader__.load({
 
       const mounted = React.useRef(true);
       const snapshotRef = React.useRef(null);
+      const busyRef = React.useRef(false);
       const fileInputRef = React.useRef(null);
       const pathInputRef = React.useRef(null);
       const abortRef = React.useRef(null);
@@ -3217,6 +3218,7 @@ window.__ModuleLoader__.load({
       }
 
       async function loadSnapshot(refresh) {
+        busyRef.current = true;
         setBusy(true);
         const outcome = await fetchWithDeadline(
           refresh ? refreshUrl() : CLI_ENDPOINT,
@@ -3228,7 +3230,11 @@ window.__ModuleLoader__.load({
             signal: abortRef.current?.signal ?? null,
           },
         );
-        if (!mounted.current || outcome.kind === 'aborted') return;
+        if (!mounted.current || outcome.kind === 'aborted') {
+          busyRef.current = false;
+          return;
+        }
+        busyRef.current = false;
         setBusy(false);
         if (outcome.kind !== 'ok') {
           setView((prev) => (prev.snapshot ? prev : { mode: 'error', snapshot: null, reason: t('error.load') }));
@@ -3241,6 +3247,8 @@ window.__ModuleLoader__.load({
           return;
         }
         syncDraftsFromSnapshot(body);
+        setFieldErrors({});
+        if (refresh) setFeedback(null);
         const writable = !(body.writable && body.writable.ok === false);
         setView({ mode: writable ? 'form' : 'degraded', snapshot: body, reason: null });
       }
@@ -3266,78 +3274,81 @@ window.__ModuleLoader__.load({
 
       async function autoSaveFields(fields, { verifyPath = false, restored = false } = {}) {
         const snapshot = snapshotRef.current;
-        if (!snapshot || view.mode !== 'form') return;
+        if (busyRef.current || !snapshot || view.mode !== 'form') return;
+        busyRef.current = true;
         setBusy(true);
         setFieldErrors({});
         setFeedback({ tone: 'quiet', text: t('tab.feedback.saving') });
-        const outcome = await fetchWithDeadline(
-          CLI_ENDPOINT,
-          {
-            method: 'POST',
-            headers: REQUEST_HEADERS,
-            body: JSON.stringify({ revision: snapshot.revision ?? '', fields }),
-          },
-          {
-            deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0
-              ? explicitDeadline
-              : requestDeadlineOf(snapshot),
-            signal: abortRef.current?.signal ?? null,
-          },
-        );
-        if (!mounted.current || outcome.kind === 'aborted') return;
-        if (outcome.kind !== 'ok') {
-          setBusy(false);
-          setFeedback({ tone: 'error', text: t('tab.feedback.saveFailed', { reason: t('error.load') }) });
-          return;
-        }
-        const body = await readJsonBody(outcome.response);
-        if (!mounted.current) return;
-        if (!outcome.response.ok || !body || !body.snapshot) {
-          setBusy(false);
-          if (outcome.response.status === 422 && body?.errors && typeof body.errors === 'object') {
-            const nextErrors = {};
-            for (const key of Object.keys(body.errors)) {
-              if (PAGE_FIELDS.includes(key)) nextErrors[key] = fieldMessage(t, body.errors[key]);
-            }
-            setFieldErrors(nextErrors);
-            setFeedback(null);
-            return;
-          }
-          const reason = errorCode(body) ?? `HTTP ${outcome.response.status}`;
-          setFeedback({ tone: 'error', text: t('tab.feedback.saveFailed', { reason }) });
-          return;
-        }
-        syncDraftsFromSnapshot(body.snapshot);
-        if (verifyPath && body.snapshot.ready === true) {
-          try {
-            const verifyRes = await fetch(SELFCHECK_ENDPOINT, {
+        try {
+          const outcome = await fetchWithDeadline(
+            CLI_ENDPOINT,
+            {
               method: 'POST',
               headers: REQUEST_HEADERS,
-              body: '{}',
-            });
-            const verifyBody = await readJsonBody(verifyRes);
-            if (!mounted.current) return;
-            setBusy(false);
-            if (verifyBody?.selfcheck?.ok === true) {
-              setFeedback({ tone: 'ok', text: t('tab.feedback.savedVerified') });
-            } else {
-              setFeedback({ tone: 'warn', text: t('tab.feedback.verifyFailed') });
-            }
-            return;
-          } catch {
-            if (!mounted.current) return;
-            setBusy(false);
-            setFeedback({ tone: 'warn', text: t('tab.feedback.verifyFailed') });
+              body: JSON.stringify({ revision: snapshot.revision ?? '', fields }),
+            },
+            {
+              deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0
+                ? explicitDeadline
+                : requestDeadlineOf(snapshot),
+              signal: abortRef.current?.signal ?? null,
+            },
+          );
+          if (!mounted.current || outcome.kind === 'aborted') return;
+          if (outcome.kind !== 'ok') {
+            setFeedback({ tone: 'error', text: t('tab.feedback.saveFailed', { reason: t('error.load') }) });
             return;
           }
+          const body = await readJsonBody(outcome.response);
+          if (!mounted.current) return;
+          if (!outcome.response.ok || !body || !body.snapshot) {
+            if (outcome.response.status === 422 && body?.errors && typeof body.errors === 'object') {
+              const nextErrors = {};
+              for (const key of Object.keys(body.errors)) {
+                if (PAGE_FIELDS.includes(key)) nextErrors[key] = fieldMessage(t, body.errors[key]);
+              }
+              setFieldErrors(nextErrors);
+              setFeedback(null);
+              return;
+            }
+            const reason = errorCode(body) ?? `HTTP ${outcome.response.status}`;
+            setFeedback({ tone: 'error', text: t('tab.feedback.saveFailed', { reason }) });
+            return;
+          }
+          syncDraftsFromSnapshot(body.snapshot);
+          const writable = !(body.snapshot.writable && body.snapshot.writable.ok === false);
+          setView({ mode: writable ? 'form' : 'degraded', snapshot: body.snapshot, reason: null });
+          if (verifyPath && body.snapshot.ready === true) {
+            try {
+              const verifyRes = await fetch(SELFCHECK_ENDPOINT, {
+                method: 'POST',
+                headers: REQUEST_HEADERS,
+                body: '{}',
+              });
+              const verifyBody = await readJsonBody(verifyRes);
+              if (!mounted.current) return;
+              if (verifyBody?.selfcheck?.ok === true) {
+                setFeedback({ tone: 'ok', text: t('tab.feedback.savedVerified') });
+              } else {
+                setFeedback({ tone: 'warn', text: t('tab.feedback.verifyFailed') });
+              }
+              return;
+            } catch {
+              if (!mounted.current) return;
+              setFeedback({ tone: 'warn', text: t('tab.feedback.verifyFailed') });
+              return;
+            }
+          }
+          setFeedback({ tone: 'ok', text: restored ? t('tab.feedback.restored') : t('tab.feedback.saved') });
+        } finally {
+          busyRef.current = false;
+          if (mounted.current) setBusy(false);
         }
-        setBusy(false);
-        setFeedback({ tone: 'ok', text: restored ? t('tab.feedback.restored') : t('tab.feedback.saved') });
       }
 
       function commitPath(rawValue) {
         const snapshot = snapshotRef.current;
-        if (!snapshot || view.mode !== 'form') return;
+        if (busyRef.current || !snapshot || view.mode !== 'form') return;
         const next = normalize(rawValue);
         const entry = snapshot.entries?.dopBin ?? {};
         const current = entry.origin === 'config' ? normalize(entry.path) : '';
@@ -3345,6 +3356,7 @@ window.__ModuleLoader__.load({
         const errKey = validateField('dopBin', next);
         if (errKey) {
           setFieldErrors((prev) => ({ ...prev, dopBin: t(errKey) }));
+          setFeedback(null);
           return;
         }
         void autoSaveFields({ dopBin: next === '' ? null : next }, { verifyPath: next !== '', restored: next === '' });
@@ -3352,7 +3364,7 @@ window.__ModuleLoader__.load({
 
       function commitTimeout(rawSeconds) {
         const snapshot = snapshotRef.current;
-        if (!snapshot || view.mode !== 'form') return;
+        if (busyRef.current || !snapshot || view.mode !== 'form') return;
         const trimmed = normalize(rawSeconds);
         if (trimmed === '') {
           const currentOrigin = snapshot.entries?.timeoutMs?.origin;
@@ -3363,6 +3375,7 @@ window.__ModuleLoader__.load({
         const seconds = Number(trimmed);
         if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) {
           setFieldErrors((prev) => ({ ...prev, timeoutMs: t('tab.invalid.timeoutSeconds') }));
+          setFeedback(null);
           return;
         }
         const nextMs = seconds * 1000;

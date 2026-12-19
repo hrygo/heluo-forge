@@ -1174,3 +1174,48 @@ test('issue #1126: heluo.engineering.tab 注册 GiteeEngineeringTab，默认小�
     runtime.resetAll();
   }
 });
+
+test('UAT Bug #5: GiteeEngineeringTab renders 待配置 warn state when snapshot.ready === false without cliEntry.reason', async () => {
+  const notReadySnapshot = JSON.parse(JSON.stringify(SNAPSHOT));
+  notReadySnapshot.ready = false;
+  notReadySnapshot.reason = 'HOST_UNSET';
+  delete notReadySnapshot.entries.cliPath.reason;
+
+  const previousFetch = globalThis.fetch;
+  let fetched = false;
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith('/api/forge-iam/ext-credentials')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ credentials: [{ extensionId: 'gitee', state: 'UNSET_NO_HOSTED', envHitNames: [] }] }),
+      };
+    }
+    fetched = true;
+    return { ok: true, status: 200, json: async () => notReadySnapshot };
+  };
+
+  const t = zhTranslate();
+  runtime.resetAll();
+  const render = () => {
+    runtime.reset();
+    return CLIENT.module.GiteeEngineeringTab({ t });
+  };
+  try {
+    render();
+    await runtime.flushEffects();
+    await waitFor(() => fetched);
+    await tick();
+    const tree = render();
+    const text = flatten(tree).join('\n');
+    assert.ok(text.includes('待配置'), 'ready=false 时必须展示「待配置」而非「已就绪」');
+    assert.ok(!text.includes('已就绪'), 'ready=false 时不得误报「已就绪」');
+    const warnPill = collectNodes(tree).find((node) => String(node.props?.className ?? '').includes('fge-pill-warn'));
+    assert.ok(warnPill, 'ready=false 时状态胶囊应为 warn 样式');
+    const pickBtn = findButton(tree, '手动选择位置');
+    assert.ok(pickBtn, 'ready=false 时应展示「手动选择位置」引导按钮');
+  } finally {
+    globalThis.fetch = previousFetch;
+    runtime.resetAll();
+  }
+});
