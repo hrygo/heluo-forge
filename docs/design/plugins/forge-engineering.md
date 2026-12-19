@@ -14,8 +14,8 @@
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 最后更新 | 2026-12-19 |
-| 门禁 | G2：包体与锁定版隔离 Host 装配已验证，伴随包（Teamflow）范围首次安装离线登记与宿主后台异步安装、设置页状态与受控重启离线验证，内网浏览器自动化 Skill 的注册契约与资源文本离线验证通过；真实企业 CLI、系统凭据、内网伴随包源、真实 npm 源与系统浏览器以及双端 GUI 待联调 |
-| 模块状态 | 可用（研发设置、Issue 交付 Skill、内网浏览器自动化 Skill 的注册与装配、DevOps 与 Gitee、伴随包 Teamflow 首次安装离线登记与宿主后台异步安装/设置页安装/重试/重启；须在同一 profile 先选择精确匹配的企业底座；验证见 §7；浏览器自动化在目标 Windows 10 虚机上的真实 npm 源与浏览器实测未验） |
+| 门禁 | G2：包体与锁定版隔离 Host 装配已验证，伴随包（Teamflow）范围首次安装离线登记与宿主后台异步安装、设置页状态与受控重启离线验证，内网浏览器自动化 Skill 的注册契约与资源文本离线验证通过；真实企业 CLI、系统凭据、内网伴随包源、三平台真实 npm 源与系统浏览器以及双端 GUI 待联调 |
+| 模块状态 | 可用（研发设置、Issue 交付 Skill、内网浏览器自动化 Skill 的注册与装配、DevOps 与 Gitee、伴随包 Teamflow 首次安装离线登记与宿主后台异步安装/设置页安装/重试/重启；须在同一 profile 先选择精确匹配的企业底座；验证见 §7；浏览器自动化在 Windows 10、macOS、Linux 目标环境的真实 npm 源与浏览器实测未验） |
 
 > 编制依据：依据 [总体架构](../../architecture/platform-architecture.md)、[企业组合包详细设计](forge-enterprise.md)、[企业设置菜单统一与 Token 收敛详细设计](../enterprise-menu-and-token-unification.md)、[DevOps 接入设计](forge-devops.md) 与 [Gitee 接入设计](forge-gitee.md) 编制；装配门基于 [ADR-34](../../architecture/platform-architecture.md#14-架构决策记录) 与锁定版隔离 Host 回归。真实企业 DevOps / Gitee CLI、OS 凭据库与双端 GUI 实机联调尚未完成。
 >
@@ -30,7 +30,7 @@
 1. **统一研发设置入口（`heluo-engineering-ui`）**：在 DSH「设置」导航注册独立分区 `forge-engineering`（`order: 30`，中文「企业研发工具」），声明子槽位 `heluo.engineering.tab`，收纳 `DevOps`（`order: 10`）与 `Gitee`（`order: 20`）两个工具面板，并注册矢量分区图标。
 2. **企业平台工具能力**：宿主在装配门内挂载制品随带的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-gitee`，两者消费底座唯一的 `policy`。本机工具就绪、凭据配置与企业动作授权分别核对。
 3. **按需 Issue 交付技能（`heluo-issue-delivery-skill`）**：导出 `./issue-delivery-skill`、`./skills`、`./switches` 与标准 Agent Skill 资源 `skills/issue-delivery/`，以 `enterprise-issue-delivery` 向 DSH 注册可按需加载的 Issue 交付工作流与条款装配能力；指令显式点名 `issue-delivery` 时模型可加载该入口，交接执行前仍需用户确认。正式流程沿用宿主随包技能的 `rank: 600`；技能管理器在自己的创建、导入及 provider 路径拒绝 `enterprise-*` 个人候选，既有文件保留。管理器不改变原生 provider 的同名候选选择规则，也不提供同权插件隔离。
-4. **内网浏览器自动化技能（`heluo-browser-automation-skill`）**：导出 `./browser-automation-skill` 与 `skills/browser-automation/`，以 `enterprise-browser-automation` 向 DSH 注册可按需加载的 L1 技能。它只给步骤，不注册浏览器工具、不安装依赖、不新增配置键，也不改变 `ui-cua` 的 Windows 版本准入。
+4. **内网浏览器自动化技能（`heluo-browser-automation-skill`）**：导出 `./browser-automation-skill` 与 `skills/browser-automation/`，以 `enterprise-browser-automation` 向 DSH 注册可按需加载的 L1 技能。它只给步骤，不注册浏览器工具、不安装依赖、不新增配置键，也不改变 `ui-cua` 的平台准入。
 
 套件还通过 `./teamflow` 导出向宿主提供 Teamflow 的后台自动安装、设置页服务与状态接口：研发套件首次受管安装时由安装器离线登记待安装状态（不联网、不阻断主包），宿主启动后按 `heluo.companions` 范围声明在后台异步完成一次受管安装；用户在「企业研发工具」内查看状态、显式安装/重试，并在需要时一键重启。实现契约见 §2.2、§3.1 与 §4.1。
 
@@ -170,7 +170,7 @@ DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）不再向「企业账号
 - **Skill 资源与分发**：`skills/issue-delivery/` 包含主正文 `SKILL.md` 与按需参考手册 `references/handoff.md`、`references/evidence.md`；由 `src/issue-delivery-skill.mjs` 注册为 provider `enterprise-clauses` / skill `enterprise-issue-delivery`。
 - **调用边界**：`invocation.modelInvocable = true`、`invocation.userInvocable = true`，模型可在指令显式点名本技能时按需加载，交接执行前仍需用户确认；`list()` 只暴露轻量摘要与定位信息，`get()` 按需读取正文与目录引用。宿主的技能目录只决定可见性、不拦任何工具：`teamflow_start` 的授权仍由用户与 `heluo-policy` 决定，隐藏说明书既拦不住起 run，又让模型看不到「该走技能、不手动执行」的提示。
 - **开关与条款模型**：`src/skills.mjs` 负责规范条款加载与冲突显式暴露；`src/switches.mjs` 以 fail-closed 方式计算 `read` / `research-write` / `ai-publish` / `human-review` / `observe` 五类开关及角色收窄矩阵（角色 preset 仅收紧权限，绝不放大已批准范围）。
-- **内网浏览器自动化 Skill**：`skills/browser-automation/SKILL.md` 与 `references/windows-notes.md` 由 `src/browser-automation-skill.mjs` 注册为 provider `enterprise-browser-automation` / skill `enterprise-browser-automation`（`bundled`、`rank: 600`，模型与用户均可触发）。正文先定位 `DSH_PRIMARY_RUNTIME` 提供的 Node 与 pnpm，检查 `pnpm config get registry`（为空或公网默认源时停下并引导用户设置企业源，不索要令牌），只读探测后用精确版本从企业源安装 `playwright-core`（`--ignore-scripts`，不安装完整 `playwright`、不下载浏览器），再以系统 Edge/Chrome 的 `channel` 冒烟并留证。需要登录态时用专用 `launchPersistentContext`，不复用用户日常浏览器 profile 或 Cookie。该技能只走 `playwright-core` + 系统浏览器一条链，Puppeteer 与 Chrome DevTools 不在范围内。**边界**：离线只验证注册契约与文本；真实内网 npm 源、Windows 10 目标机、EDR/AppLocker 与页面自动化仍待实测。
+- **内网浏览器自动化 Skill**：`skills/browser-automation/SKILL.md` 与 `references/windows.md`、`references/macos.md`、`references/linux.md` 由 `src/browser-automation-skill.mjs` 注册为 provider `enterprise-browser-automation` / skill `enterprise-browser-automation`（`bundled`、`rank: 600`，模型与用户均可触发）。正文先定位 `DSH_PRIMARY_RUNTIME` 提供的 Node 与 pnpm，按当前操作系统只读对应平台预设；检查 `pnpm config get registry`（为空或公网默认源时停下并引导用户设置企业源，不索要令牌），只读探测后用精确版本从企业源安装 `playwright-core`（`--ignore-scripts`，不安装完整 `playwright`、不下载浏览器），再以系统 Edge/Chrome（Linux 可为 Chromium）冒烟并留证。需要登录态时用专用 `launchPersistentContext`，不复用用户日常浏览器 profile 或 Cookie。该技能只走 `playwright-core` + 系统浏览器一条链，Puppeteer 与 Chrome DevTools 不在范围内。**边界**：离线只验证注册契约与文本；真实内网 npm 源、Windows 10 / macOS / Linux 目标环境、EDR/AppLocker 与页面自动化仍待实测。
 
 ## 6. 图标、双语简介与插件市场呈现
 
@@ -185,7 +185,7 @@ DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）不再向「企业账号
 - **包结构与闭环门禁**：由 `pnpm check:repo`、`pnpm check:tarballs`、`node scripts/check-skills.mjs`、`tests/plugin-patch-layers.test.mjs`、`tests/ui-contract.test.mjs` 及 `packages/forge-engineering-bundle/test/*.test.mjs` 执行离线覆盖；伴随包的范围声明、首次安装解析与失败状态由 `tests/companion-manifest.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/init-enterprise-plugin.test.mjs` 覆盖，设置页状态机/路由/交互由套件测试覆盖，桌面重启桥由 `services/forge-desktop/test/shell-workspace.test.mjs` 覆盖，均离线运行；
 - **隔离 Host 装配验证**：锁定 DSH 的[Host 回归](../../../tests/forge-enterprise-host.test.mjs)核对无匹配底座时无下游行或 Client、就绪时单策略且套件与单装不重复挂载、必要服务撤出后卸载；配置 dump 不单独算挂载。
 - **未联调外部项**：真实企业 DevOps CLI、Gitee 内网 `gh` CLI、企业 OS 凭据库联动及双端桌面 GUI 交互流程仍待外部环境实机联调。
-- **内网浏览器自动化 Skill**：`packages/forge-engineering-bundle/test/browser-automation-skill.test.mjs` 覆盖 provider 注册、摘要无正文、`get()` 按 candidate 与 name 取正文、幂等卸载、无 skills 服务安静跳过与直接注册回退、资源文本必需项；`node scripts/check-skills.mjs` 校验 frontmatter 与内部链接。**未验**：Windows 10 目标机的企业 npm registry 可达与认证、Edge/Chrome 存在与版本兼容、`pwsh` 受 EDR/AppLocker 约束、真实页面与登录态自动化。
+- **内网浏览器自动化 Skill**：`packages/forge-engineering-bundle/test/browser-automation-skill.test.mjs` 覆盖 provider 注册、摘要无正文、`get()` 按 candidate 与 name 取正文、幂等卸载、无 skills 服务安静跳过与直接注册回退、资源文本必需项与三平台预设；`node scripts/check-skills.mjs` 校验 frontmatter 与内部链接。**未验**：Windows 10、macOS、Linux 目标环境的 npm registry 可达与认证、Edge/Chrome/Chromium 存在与版本兼容、平台 shell 与安全策略（`pwsh` 与 EDR/AppLocker、macOS Gatekeeper、Linux 系统库/显示/沙箱）、真实页面与登录态自动化。
 
 ## 实现与验证记录
 
@@ -201,4 +201,4 @@ DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）不再向「企业账号
 
 **准入关注点**：双端、真实 DevOps/Gitee CLI 与企业 OSS 凭据库、`ai-publish`/`human-review` 业务行、角色 preset 粒度。
 
-**浏览器自动化准入关注点**：Windows 10 x64 目标机、企业 npm 源可达与认证、系统 Edge/Chrome 可启动、`pwsh` 与进程权限；真实内网实测前只把注册契约与引导文本视为已交付，不把浏览器自动化写成已可用能力。
+**浏览器自动化准入关注点**：Windows 10/11 x64、macOS、Linux 目标环境，企业 npm 源可达与认证，系统 Edge/Chrome（Linux 可为 Chromium）可启动，平台 shell 与进程权限；真实内网实测前只把注册契约与引导文本视为已交付，不把浏览器自动化写成已可用能力。

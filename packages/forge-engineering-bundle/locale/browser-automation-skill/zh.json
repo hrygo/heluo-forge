@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "内网浏览器自动化",
-    "description": "用 playwright-core 和系统 Edge/Chrome 做内网 Windows 浏览器自动化，含企业 npm 源检查与浏览器冒烟。"
+    "description": "用 playwright-core 和系统 Edge/Chrome 在 Windows、macOS 或 Linux 上做内网浏览器自动化，含企业 npm 源检查、平台预设与浏览器冒烟。"
   }
 }

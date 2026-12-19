@@ -78,6 +78,7 @@ test('发现面只有摘要：provider、来源、优先级与按需读取都符
   assert.equal(summary.whenToUse, WHEN_TO_USE);
   assert.match(summary.whenToUse, /需用户明确确认/u);
   assert.match(summary.description, /playwright-core/u);
+  assert.match(summary.description, /Windows、macOS 或 Linux/u);
   assert.equal(summary.content, undefined, '发现面不得展开正文');
   assert.ok(JSON.stringify(summary).length < 1600, '摘要有界');
   assert.deepEqual(summary.locator, { skill: 'browser-automation' });
@@ -85,13 +86,15 @@ test('发现面只有摘要：provider、来源、优先级与按需读取都符
   assert.equal(summary.resourceBase.path, RESOURCE_BASE);
   assert.equal(summary.path, SKILL_PATH);
   assert.equal(existsSync(summary.path), true);
-  assert.equal(existsSync(join(RESOURCE_BASE, 'references', 'windows-notes.md')), true);
+  for (const preset of ['windows.md', 'macos.md', 'linux.md']) {
+    assert.equal(existsSync(join(RESOURCE_BASE, 'references', preset)), true, `缺少平台预设 ${preset}`);
+  }
 
   const full = await provider.get(summary);
   const byName = await provider.get(SKILL_NAME);
   assert.equal(typeof full.content, 'string');
   assert.equal(full.content, byName.content);
-  assert.equal(full.content.startsWith('# 内网 Windows 浏览器自动化'), true);
+  assert.equal(full.content.startsWith('# 内网浏览器自动化'), true);
   assert.equal(/^---/mu.test(full.content), false, '正文不带 frontmatter');
   assert.equal(await provider.get('enterprise-unknown'), undefined);
   assert.equal(await provider.get({ name: 'enterprise-unknown' }), undefined);
@@ -108,16 +111,52 @@ test('随包资源覆盖 registry 前置、锁定安装、系统浏览器与安�
     'launchPersistentContext',
     'channel',
     '不复用',
-    'references/windows-notes.md',
+    'references/windows.md',
+    'references/macos.md',
+    'references/linux.md',
   ]) {
     assert.equal(text.includes(needle), true, `SKILL.md 必须包含 ${needle}`);
+  }
+  for (const platform of ['Windows', 'macOS', 'Linux']) {
+    assert.equal(text.includes(platform), true, `SKILL.md 必须给出 ${platform} 平台预设`);
   }
   assert.match(text, /不要.*playwright install|不要.*playwright.*install/u);
   assert.match(text, /不要向用户索要 token/u);
   assert.match(text, /已配置企业 npm 源|企业源/u);
   assert.equal(text.includes('registry.npmjs.org'), true, '要识别并停下公网默认源');
-  const reference = readFileSync(join(RESOURCE_BASE, 'references', 'windows-notes.md'), 'utf8');
+  const reference = readFileSync(join(RESOURCE_BASE, 'references', 'windows.md'), 'utf8');
   assert.match(reference, /E401/u);
+});
+
+test('三平台预设分别给出运行时、registry、浏览器与冒烟命令', () => {
+  const preset = (name) => readFileSync(join(RESOURCE_BASE, 'references', name), 'utf8');
+  const presets = { windows: preset('windows.md'), macos: preset('macos.md'), linux: preset('linux.md') };
+  assert.match(presets.windows, /^# Windows 预设/u);
+  assert.match(presets.macos, /^# macOS 预设/u);
+  assert.match(presets.linux, /^# Linux 预设/u);
+  for (const [platform, text] of Object.entries(presets)) {
+    assert.equal(text.includes('DSH_PRIMARY_RUNTIME'), true, `${platform}: 运行时变量`);
+    assert.equal(text.includes('config get registry'), true, `${platform}: registry 前置`);
+    assert.equal(text.includes('--save-exact'), true, `${platform}: 精确锁定`);
+    assert.equal(text.includes('--ignore-scripts'), true, `${platform}: 忽略生命周期脚本`);
+    assert.equal(text.includes('smoke.mjs'), true, `${platform}: 冒烟入口`);
+    assert.equal(text.includes('playwright-core'), true, `${platform}: 唯一包链`);
+  }
+  assert.match(presets.windows, /node\.exe/u);
+  assert.match(presets.windows, /PowerShell/u);
+  assert.equal(presets.windows.includes('LOCALAPPDATA'), true, 'Windows 使用专用 LOCALAPPDATA 目录');
+  assert.match(presets.macos, /dependencies\/node\/bin\/node/u);
+  assert.match(presets.macos, /Library\/Application Support\/heluo-forge\/browser-automation/u);
+  assert.match(presets.macos, /Microsoft Edge\.app/u);
+  assert.match(presets.macos, /Google Chrome\.app/u);
+  assert.match(presets.linux, /XDG_STATE_HOME/u);
+  assert.match(presets.linux, /google-chrome/u);
+  assert.match(presets.linux, /chromium/u);
+  assert.match(presets.linux, /microsoft-edge/u);
+  assert.match(presets.linux, /--no-sandbox/u);
+  assert.equal(presets.linux.includes('node.exe'), false, 'Linux 不得沿用 Windows 的 node.exe');
+  assert.equal(presets.macos.includes('node.exe'), false, 'macOS 不得沿用 Windows 的 node.exe');
+  assert.equal(presets.windows.includes('XDG_STATE_HOME'), false, 'Windows 不得沿用 Linux 的 XDG 路径');
 });
 
 test('重复 apply 幂等，dispose 撤掉自己的 provider 后可重新装配', async () => {
@@ -148,7 +187,7 @@ test('没有 skills 服务时安静跳过；只有 register 时退回直接注�
   assert.equal(direct.entries.length, 1);
   assert.equal(direct.entries[0].name, SKILL_NAME);
   assert.equal(direct.entries[0].source, 'custom');
-  assert.match(direct.entries[0].content, /内网 Windows 浏览器自动化/u);
+  assert.match(direct.entries[0].content, /内网浏览器自动化/u);
 });
 
 test('注册入口不执行安装：源码不含子进程或网络 API', () => {

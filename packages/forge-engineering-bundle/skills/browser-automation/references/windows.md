@@ -1,4 +1,6 @@
-# Windows 细节：运行时、registry 与冒烟
+# Windows 预设
+
+适用于 Windows 10/11 x64 的 PowerShell（`pwsh`）。只在 Windows 使用本页路径；不要共用 macOS / Linux 的 POSIX 命令。
 
 ## 1. 运行时位置
 
@@ -13,11 +15,10 @@
 $rt = $env:DSH_PRIMARY_RUNTIME
 $node = Join-Path $rt 'dependencies\node\bin\node.exe'
 $pnpm = Join-Path $rt 'dependencies\pnpm\bin\pnpm.mjs'
-& $node --version
-& $node $pnpm --version
+if ((Test-Path $node) -and (Test-Path $pnpm)) { & $node --version; & $node $pnpm --version }
 ```
 
-变量为空时，只回退到 PATH 上已存在的 `node` / `pnpm`，记录实际绝对路径；都没有就停下，不安装 Node。
+变量为空时，只回退到 PATH 上已存在的 `node` / `pnpm`（`Get-Command`），记录实际绝对路径；都没有就停下，不安装 Node。
 
 ## 2. registry 检查与用户侧设置
 
@@ -32,6 +33,12 @@ $pnpm = Join-Path $rt 'dependencies\pnpm\bin\pnpm.mjs'
 ```
 
 设置后再执行一次 `config get registry` 确认。需要认证时由用户在本机终端完成 npm 凭据配置，不索要、不回显、不记录 token。
+
+只读确认可用版本：
+
+```powershell
+& $node $pnpm view playwright-core@<精确版本> version
+```
 
 ## 3. 专用目录与最小 package.json
 
@@ -51,18 +58,30 @@ Get-Content (Join-Path $dir 'node_modules\playwright-core\package.json') | Conve
 
 `--ignore-scripts` 阻止依赖生命周期脚本；只装 `playwright-core`，它不下载浏览器。不装完整 `playwright`，不调用 `playwright install`。
 
-## 4. 冒烟脚本的调用方式
+## 4. 浏览器定位与冒烟脚本
 
-把 SKILL.md 第 4 步的脚本保存为 `$dir\smoke.mjs` 后：
+通常已装 Edge，否则 Chrome：
 
 ```powershell
+@(
+  "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+  "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
+  "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+  "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
+) | Where-Object { Test-Path $_ }
+```
+
+把 SKILL.md 第 4 步的脚本保存为 `$dir\smoke.mjs`，用检测到的 `channel`（`'msedge'` 或 `'chrome'`）调用：
+
+```powershell
+$channel = 'msedge'
 Push-Location $dir
-& $node (Join-Path $dir 'smoke.mjs') (Join-Path $dir 'smoke.png')
+& $node (Join-Path $dir 'smoke.mjs') $channel (Join-Path $dir 'smoke.png')
 Pop-Location
 Test-Path (Join-Path $dir 'smoke.png')
 ```
 
-期望 stdout 含 `heluo browser smoke` 且截图存在。只有 title 与截图都对，才继续打开真实内网页面。
+如果浏览器不在标准位置，把检测到的绝对路径作为 `smoke.mjs` 的第一个参数，不要猜 `channel`。期望 stdout 含 `heluo browser smoke` 且截图存在。只有 title 与截图都对，才继续打开真实内网页面。
 
 ## 5. 常见失败
 

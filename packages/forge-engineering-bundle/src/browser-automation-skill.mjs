@@ -36,9 +36,9 @@ export const INVOCATION = Object.freeze({ modelInvocable: true, userInvocable: t
 /** 与宿主 `BUNDLED_SKILL_RANK` 同值（不 import 宿主包，离线用例也能装载）。 */
 const BUNDLED_SKILL_RANK = 600;
 
-export const DESCRIPTION = '在已配置企业 npm 源的内网 Windows 主机上，用 playwright-core 与系统 Edge/Chrome 做浏览器级自动化；先查 pnpm registry，再按需安装锁定版本并冒烟。不绕过来源与登录边界，不替代 CUA。';
+export const DESCRIPTION = '在已配置企业 npm 源的内网 Windows、macOS 或 Linux 主机上，用 playwright-core 与系统 Edge/Chrome 做浏览器级自动化；按平台预设先查 pnpm registry，再按需安装锁定版本并冒烟。不绕过来源与登录边界，不替代 CUA。';
 
-export const WHEN_TO_USE = '当用户要求在内网 Windows 浏览器中打开、操作、采集或核验指定网页，或指令点名 browser-automation / enterprise-browser-automation 时按需加载；安装依赖与启动浏览器前需用户明确确认。';
+export const WHEN_TO_USE = '当用户要求在内网浏览器中打开、操作、采集或核验指定网页，或指令点名 browser-automation / enterprise-browser-automation 时按需加载；安装依赖与启动浏览器前需用户明确确认。';
 
 export class BrowserAutomationSkillError extends Error {
   constructor(message, code) {
