@@ -263,11 +263,6 @@ function isDshRehearsalInput(path) {
   return scope === 'packages' && file === 'cordis.patch.yml';
 }
 
-function hasFullDshLabel(event) {
-  const labels = event?.pull_request?.labels;
-  return Array.isArray(labels) && labels.some((label) => label?.name === 'ci:full-dsh');
-}
-
 function isHostProbeInput(path) {
   if (HOST_PROBE_INPUTS.has(path)) return true;
   const [scope, name, section] = path.split('/', 3);
@@ -373,8 +368,7 @@ export function classifyChanges({ eventName, event, githubSha, cwd = process.cwd
     ], cwd);
     const changes = parseRawDiff(output);
     if (changes.length === 0) return full('empty diff');
-    const fullDshRequested = hasFullDshLabel(event);
-    const docsCandidate = !fullDshRequested && changes.every(isDocsLaneEdit);
+    const docsCandidate = changes.every(isDocsLaneEdit);
     const tree = (docsCandidate || changes.some(({ status }) => status === 'A'))
       ? createTreeIndex(nulFields(gitRunner(['ls-tree', '-r', '-z', '--name-only', '--full-tree', checkout], cwd)))
       : null;
@@ -384,7 +378,7 @@ export function classifyChanges({ eventName, event, githubSha, cwd = process.cwd
     if (docsCandidate && changes.some(({ path }) => collidesWithTree(tree, path))) {
       return full('documentation path collides in the checkout');
     }
-    const runDshRehearsal = fullDshRequested || changes.some(({ path }) => isDshRehearsalInput(path));
+    const runDshRehearsal = changes.some(({ path }) => isDshRehearsalInput(path));
     const runDshHostProbe = runDshRehearsal || changes.some(({ path }) => isHostProbeInput(path));
     const runPlatforms = runDshHostProbe || changes.some(({ path }) => !isIsolatedNonPlatformPath(path));
     return {
@@ -393,10 +387,8 @@ export function classifyChanges({ eventName, event, githubSha, cwd = process.cwd
       run_dsh_host_probe: runDshHostProbe,
       run_dsh_rehearsal: runDshRehearsal,
       run_windows_git: runPlatforms && changes.some(({ path }) => isWindowsGitInput(path)),
-      reason: fullDshRequested
-        ? 'ci:full-dsh label requested full DSH rehearsal'
-        : runPlatforms ? 'platform-relevant changes' : changes.every(({ path }) => isApprovedDocPath(path))
-          ? 'documentation-only changes' : 'isolated non-platform changes',
+      reason: runPlatforms ? 'platform-relevant changes' : changes.every(({ path }) => isApprovedDocPath(path))
+        ? 'documentation-only changes' : 'isolated non-platform changes',
     };
   } catch {
     return full('Git comparison unavailable or invalid');

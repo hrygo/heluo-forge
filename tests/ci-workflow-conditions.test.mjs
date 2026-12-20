@@ -188,19 +188,33 @@ test('Windows ARM64 is unsupported: no workflow is dedicated to it or runs on it
   }
 });
 
-test('v* tags, main, merge groups and manual verification select full coverage', () => {
+test('v* tags, main, merge groups, manual runs and base revalidation select full coverage', () => {
   assert.match(workflow, /^  push:\n    branches: \[main\]\n    tags: \['v\*'\]/mu);
-  assert.match(workflow, /^  pull_request:\n(?:    #[^\n]*\n)*    types: \[opened, synchronize, reopened, labeled, unlabeled\]/mu);
+  assert.match(workflow, /^  pull_request:\n(?:    #[^\n]*\n)*    types: \[opened, synchronize, reopened\]/mu);
   assert.match(workflow, /^  merge_group:\n    types: \[checks_requested\]/mu);
   assert.match(workflow, /^  workflow_dispatch:/mu);
   const changes = jobsOf(workflow).get('classify-and-route');
   const full = stepBlocks(stepsOf(workflow, changes)).find((step) => stepField(step, 'id') === 'full');
-  for (const event of ['push', 'merge_group', 'workflow_dispatch', 'pull_request']) {
-    assert.equal(expressionValue(expressionBody(stepField(full, 'if')), { event }), event !== 'pull_request');
+  for (const event of ['push', 'merge_group', 'workflow_dispatch', 'pull_request', 'pull_request_target']) {
+    assert.equal(expressionValue(expressionBody(stepField(full, 'if')), { event }), !['pull_request', 'pull_request_target'].includes(event));
   }
   for (const output of ['test_suite=full', 'run_platforms=true', 'run_dsh_host_probe=true', 'run_windows_git=true', 'changelog_policy_ok=true']) {
     assert.ok(bashScript(full).includes(`echo '${output}' >> "$GITHUB_OUTPUT"`));
   }
+  const revalidate = stepBlocks(stepsOf(workflow, changes)).find((step) => stepField(step, 'id') === 'revalidate');
+  assert.ok(revalidate, 'base revalidation must select full routing without claiming a manual changelog pass');
+  for (const [event, input, expected] of [
+    ['pull_request_target', true, true],
+    ['pull_request_target', false, false],
+    ['pull_request', true, false],
+    ['push', true, false],
+  ]) {
+    assert.equal(expressionValue(expressionBody(stepField(revalidate, 'if')), { event, revalidateBase: input }), expected);
+  }
+  for (const output of ['test_suite=full', 'run_platforms=true', 'run_dsh_host_probe=true', 'run_windows_git=true']) {
+    assert.ok(bashScript(revalidate).includes(`echo '${output}' >> "$GITHUB_OUTPUT"`));
+  }
+  assert.doesNotMatch(bashScript(revalidate), /changelog_policy_ok=true/u);
 });
 
 // Only the workflow's job-level mappings are needed here. Do not interpret
@@ -310,6 +324,7 @@ function expressionValue(expression, scenario, { caseInsensitive = true } = {}) 
     if (token === 'needs.classify-and-route.outputs.run_windows_git') return scenario.windowsGit;
     if (token === 'inputs.architecture') return scenario.architecture;
     if (token === 'needs.classify-and-route.outputs.run_dsh_host_probe') return scenario.hostProbe;
+    if (token === 'inputs.revalidate_base') return scenario.revalidateBase;
     if (token === 'github.event_name') return scenario.event;
     if (token === 'github.event.action') return scenario.action;
     if (token === 'github.event.label.name') return scenario.label;
@@ -382,12 +397,15 @@ function forkGuardProblems(steps) {
       // A deleted or moved fork head has no repo, and must stay on the rejection side.
       ['pull_request', undefined, true],
       ['pull_request', 'owner/repo', false],
+      ['pull_request_target', 'other/fork', true, true],
+      ['pull_request_target', 'owner/repo', false, true],
+      ['pull_request_target', 'other/fork', false, false],
       ['push', undefined, false],
       ['merge_group', undefined, false],
       ['workflow_dispatch', undefined, false],
     ];
-    for (const [event, headRepo, expected] of scenarios) {
-      const actual = expressionValue(condition, { event, headRepo, repository: 'owner/repo', result: 'success', output: 'true', cancelled: false });
+    for (const [event, headRepo, expected, revalidateBase = false] of scenarios) {
+      const actual = expressionValue(condition, { event, headRepo, repository: 'owner/repo', result: 'success', output: 'true', cancelled: false, revalidateBase });
       if (actual !== expected) errors.push(`verify: fork rejection is wrong for ${event}/${headRepo ?? '(no head)'}`);
     }
   } catch (error) { errors.push(`verify: cannot interpret the fork rejection condition: ${error.message}`); }
@@ -399,13 +417,15 @@ export function replaceJob(source, id, transform) {
   assert.ok(job, `mutation requires job ${id}`);
   const changed = transform(job);
   assert.notEqual(changed, job, `mutation did not change job ${id}`);
-  return source.replace(job, changed);
+  // A string replacement interprets $&, $' and $` sequences inside workflow
+  // shell scripts. Use a function so the mutated job is inserted literally.
+  return source.replace(job, () => changed);
 }
 
 test('the required Linux x64 check runs the locked DSH host probe only when needed', () => {
   const jobs = jobsOf(workflow);
   const changes = jobs.get('classify-and-route');
-  const output = '$' + '{{ steps.classify.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}';
+  const output = '$' + '{{ steps.classify.outputs.run_dsh_host_probe || steps.revalidate.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}';
   assert.ok(changes.includes('      run_dsh_host_probe: ' + output));
   assert.match(changes, /run_dsh_host_probe=true/u);
 
@@ -529,7 +549,7 @@ test('check.yml omits pull_request.edited while sensitive-attestation.yml still 
 test('all workflow jobs use unique explicit display names, verb-prefixed IDs, and valid needs references', () => {
   const directory = new URL('../.github/workflows/', import.meta.url);
   const files = readdirSync(directory).filter((name) => /\.ya?ml$/u.test(name)).sort();
-  const verbPrefix = /^(?:attach|auto-approve|build|check|classify|publish|rehearse|require|run|signal|sync|test|validate|verify)-/u;
+  const verbPrefix = /^(?:attach|auto-approve|build|check|classify|finalize|invalidate|publish|rehearse|require|run|signal|sync|test|validate|verify)-/u;
   const globalNames = new Map();
   assert.ok(files.length > 0);
   for (const file of files) {

@@ -56,7 +56,7 @@ test('ordinary business package PRs run L1 host probe without L2 install rehears
   assert.equal(result.run_dsh_rehearsal, false);
 });
 
-test('install-chain sensitive paths and ci:full-dsh label trigger L2 rehearsal', (t) => {
+test('install-chain sensitive paths trigger L2 rehearsal and ci:full-dsh labels are ignored', (t) => {
   const repo = createGitFixture(t);
   const sensitivePaths = [
     'packages/forge-plugin-devops/cordis.patch.yml',
@@ -79,14 +79,15 @@ test('install-chain sensitive paths and ci:full-dsh label trigger L2 rehearsal',
     base = head;
   }
 
-  // Even a docs-only edit forces full L2 rehearsal when ci:full-dsh label is present.
+  // Label events no longer trigger or influence routing; only the explicit
+  // manual dispatch path can request full rehearsal outside a sensitive diff.
   repo.write('docs/engineering/guide.md', '# v2\n');
   const docHead = repo.commit('edit doc');
   const forced = classify(repo, base, docHead, ['ci:full-dsh']);
-  assert.equal(forced.test_suite, 'full');
-  assert.equal(forced.run_platforms, true);
-  assert.equal(forced.run_dsh_host_probe, true);
-  assert.equal(forced.run_dsh_rehearsal, true);
+  assert.equal(forced.test_suite, 'docs');
+  assert.equal(forced.run_platforms, false);
+  assert.equal(forced.run_dsh_host_probe, false);
+  assert.equal(forced.run_dsh_rehearsal, false);
 });
 
 test('non-PR events always run L2 rehearsal', () => {
@@ -102,7 +103,7 @@ test('check.yml uses exact-key read-only actions/cache and nightly workflow runs
   assert.match(checkYml, /uses: actions\/cache@[0-9a-f]{40} # v6\.1\.0/u);
   assert.match(checkYml, /key: dsh-probe-npm-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('\.dsh-version', 'services\/forge-desktop\/runtime-lock\.json'\) \}\}/u);
   assert.doesNotMatch(checkYml, /restore-keys:/u);
-  assert.match(checkYml, /run_dsh_rehearsal: \$\{\{ steps\.classify\.outputs\.run_dsh_rehearsal \|\| steps\.full\.outputs\.run_dsh_rehearsal \}\}/u);
+  assert.match(checkYml, /run_dsh_rehearsal: \$\{\{ steps\.classify\.outputs\.run_dsh_rehearsal \|\| steps\.revalidate\.outputs\.run_dsh_rehearsal \|\| steps\.full\.outputs\.run_dsh_rehearsal \}\}/u);
   assert.match(checkYml, /\[dsh-probe timing\] install\+verify:/u);
   assert.match(checkYml, /\[dsh-probe timing\] L1 contract probes:/u);
   assert.match(checkYml, /\[dsh-probe timing\] L2 web rehearsal:/u);
