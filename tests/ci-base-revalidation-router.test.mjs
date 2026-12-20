@@ -188,6 +188,7 @@ test('finalizer waits for post-edit attestation, rechecks metadata and publishes
   assert.match(finalize, /EVENT_UPDATED_AT:/u);
   assert.match(finalize, /commits\/\$HEAD_SHA\/check-runs\?check_name=sensitive-attestation-verify&filter=all/u);
   assert.match(finalize, /if \[ "\$id" = "\$ATTESTATION_ID" \]; then continue; fi/u);
+  assert.ok(finalize.includes('select((.external_id // "") | startswith("pr-base-revalidation:") | not)'));
   assert.match(finalize, /if \[\[ "\$started" < "\$EVENT_UPDATED_AT" \]\]; then continue; fi/u);
   assert.match(finalize, /if \[ -z "\$latest_started" \] \|\| \[\[ "\$started" > "\$latest_started" \]\]; then/u);
   assert.match(finalize, /if \[ "\$latest_status" = "completed" \]; then/u);
@@ -201,6 +202,37 @@ test('finalizer waits for post-edit attestation, rechecks metadata and publishes
   assert.match(finalize, /remaining pending contexts stay blocking/u);
 });
 
+test('attestation polling excludes synthetic base-revalidation check runs', { skip: !canRunShellMock }, () => {
+  const finalize = jobBlock(router, 'finalize-base-revalidation');
+  const query = finalize.split('\n').find((line) => line.includes('check_name=sensitive-attestation-verify'));
+  assert.ok(query);
+  const filter = /--jq '([^']+)'/u.exec(query)?.[1];
+  assert.ok(filter);
+  const result = spawnSync('jq', ['-r', filter], {
+    encoding: 'utf8',
+    input: JSON.stringify({
+      check_runs: [
+        {
+          id: 1001,
+          external_id: 'pr-base-revalidation:77:2:old:attestation',
+          started_at: '2099-01-01T00:00:00Z',
+          status: 'completed',
+          conclusion: 'failure',
+        },
+        {
+          id: 999,
+          external_id: null,
+          started_at: '2026-12-20T00:00:00Z',
+          status: 'completed',
+          conclusion: 'success',
+        },
+      ],
+    }),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '999\t2026-12-20T00:00:00Z\tcompleted\tsuccess\n');
+});
+
 test('router invalidation creates all five pending contexts and marks partial failures blocking', { skip: !canRunShellMock }, (t) => {
   const invalidate = stepScript(router, 'Block old required contexts on the exact PR head');
 
@@ -208,6 +240,10 @@ test('router invalidation creates all five pending contexts and marks partial fa
   const okRun = runShell(invalidate, ok.env);
   assert.equal(okRun.status, 0, `${okRun.stdout}${okRun.stderr}`);
   const values = outputValues(ok.output);
+  const summaryStep = runShell(stepScript(router, 'Summarize blocked contexts'), ok.env);
+  assert.equal(summaryStep.status, 0, `${summaryStep.stdout}${summaryStep.stderr}`);
+  const expectedRange = 'on `' + ok.env.BASE_SHA.slice(0, 12) + '...' + ok.env.HEAD_SHA.slice(0, 12) + '` (base...head)';
+  assert.ok(readFileSync(join(ok.root, 'summary'), 'utf8').includes(expectedRange));
   assert.deepEqual(JSON.parse(values.verification_run_ids), ['101', '102', '103', '104']);
   assert.equal(values.attestation_run_id, '105');
   const posts = readFileSync(ok.log, 'utf8').split('\n').filter((line) => line.includes('--method POST'));
@@ -232,6 +268,7 @@ test('router finalizer publishes success only for verification plus a fresh succ
   const values = outputValues(fixture.output);
   writeFileSync(fixture.output, '');
   writeFileSync(fixture.log, '');
+  writeFileSync(join(fixture.root, 'summary'), '');
   const env = {
     ...fixture.env,
     VERIFY_RESULT: 'success',
@@ -241,6 +278,8 @@ test('router finalizer publishes success only for verification plus a fresh succ
   };
   const result = runShell(stepScript(router, 'Publish exact-base verification and attestation results'), env);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  const expectedRange = 'on `' + fixture.env.BASE_SHA.slice(0, 12) + '...' + fixture.env.HEAD_SHA.slice(0, 12) + '` (base...head)';
+  assert.ok(readFileSync(join(fixture.root, 'summary'), 'utf8').includes(expectedRange));
   const log = readFileSync(fixture.log, 'utf8');
   const patches = log.split('\n').filter((line) => line.includes('--method PATCH'));
   assert.equal(patches.length, 5);

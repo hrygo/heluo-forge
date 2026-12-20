@@ -136,7 +136,7 @@ jobs:
           {
             echo '### PR base revalidation started'
             echo ''
-            printf 'Blocked all five required contexts on `%s` until full verification and sensitive attestation complete for `%s...%s` on `%s...%s`.\n' "$HEAD_SHA" "${BASE_SHA:0:12}" "${HEAD_SHA:0:12}" "${BASE_SHA:0:12}" "${HEAD_SHA:0:12}"
+            printf 'Blocked all five required contexts on `%s` until full verification and sensitive attestation complete on `%s...%s` (base...head).\n' "$HEAD_SHA" "${BASE_SHA:0:12}" "${HEAD_SHA:0:12}"
           } >> "$GITHUB_STEP_SUMMARY"
 
   verify-exact-base:
@@ -208,7 +208,7 @@ jobs:
                     latest_status=$status
                     latest_conclusion=$conclusion
                   fi
-                done < <(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?check_name=sensitive-attestation-verify&filter=all&per_page=100" --jq '.check_runs[] | select(.started_at != null) | [.id,.started_at,.status,(.conclusion // "")] | @tsv')
+                done < <(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?check_name=sensitive-attestation-verify&filter=all&per_page=100" --jq '.check_runs[] | select(.started_at != null) | select((.external_id // "") | startswith("pr-base-revalidation:") | not) | [.id,.started_at,.status,(.conclusion // "")] | @tsv')
                 if [ "$latest_status" = "completed" ]; then
                   if [ "$latest_conclusion" = "success" ]; then
                     attestation_conclusion=success
@@ -254,5 +254,5 @@ jobs:
           {
             echo '### PR base revalidation completed'
             echo ''
-            printf 'Verification: `%s`; sensitive attestation: `%s` for `%s...%s` on `%s...%s`.\n' "$verification_conclusion" "$attestation_conclusion" "${HEAD_SHA:0:12}" "${HEAD_SHA:0:12}" "${BASE_SHA:0:12}" "${BASE_SHA:0:12}"
+            printf 'Verification: `%s`; sensitive attestation: `%s` on `%s...%s` (base...head).\n' "$verification_conclusion" "$attestation_conclusion" "${BASE_SHA:0:12}" "${HEAD_SHA:0:12}"
           } >> "$GITHUB_STEP_SUMMARY"
