@@ -25,6 +25,7 @@ export const L1_TEST_FILES = Object.freeze([
   'tests/forge-enterprise-host-market.test.mjs',
   'tests/forge-egm-host.test.mjs',
 ]);
+export const L1_TEST_CONCURRENCY = Math.min(8, L1_TEST_FILES.length);
 export const L2_PROFILES = Object.freeze(['web', 'sdk']);
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -227,7 +228,7 @@ export function runDshProbeSuite({
     const probeRunEnv = { ...probeEnv, DSH_BIN: dshBin, DSH_HOST_PROBE_REQUIRED: '1' };
     runTimed('L1 contract probes', {
       command: process.execPath,
-      args: ['--test', ...L1_TEST_FILES],
+      args: ['--test', `--test-concurrency=${L1_TEST_CONCURRENCY}`, ...L1_TEST_FILES],
       commandEnv: probeRunEnv,
     });
 

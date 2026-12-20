@@ -13,6 +13,8 @@ import { SUITE_MEMBER_LINKS, locateDsh } from '../../scripts/init-enterprise-plu
 
 export const base = '@heluo/forge-enterprise-bundle';
 export const consumers = ['forge-engineering-bundle', 'forge-plugin-devops', 'forge-plugin-gitee', 'forge-plugin-devops-workbench', 'forge-plugin-skills-manager', 'forge-plugin-experts'];
+export const pipelinePackages = consumers.map((name) => `@heluo/${name}`);
+export const childIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'heluo-browser-automation-skill', 'forge-devops', 'heluo-gitee', 'heluo-devops-workbench', 'heluo-skills-manager', 'forge-experts'];
 // Not a suite member: the one extension whose configuration is the namespace the base publishes for it.
 export const xiaoyuan = 'forge-plugin-xiaoyuan';
 export const dsh = process.env.DSH_BIN ?? locateDsh(process.env) ?? 'dsh';
