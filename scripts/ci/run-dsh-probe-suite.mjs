@@ -27,6 +27,7 @@ export const L1_TEST_FILES = Object.freeze([
 ]);
 export const L1_TEST_CONCURRENCY = Math.min(8, L1_TEST_FILES.length);
 export const L2_PROFILES = Object.freeze(['web', 'sdk']);
+const HOST_TEST_BUNDLES_SCRIPT = 'scripts/ci/prepare-host-test-bundles.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const probePrefix = 'dsh-probe-suite-';
@@ -225,11 +226,22 @@ export function runDshProbeSuite({
     }).stdout ?? '').trim();
     if (actualDsh !== dshVersion) throw new Error(`Expected DSH ${dshVersion} but found ${actualDsh || 'unknown'}`);
 
-    const probeRunEnv = { ...probeEnv, DSH_BIN: dshBin, DSH_HOST_PROBE_REQUIRED: '1' };
+    const hostTestBundlesDir = join(probeDir, 'host-test-bundles');
+    runTimed('prepare host test bundles', {
+      command: process.execPath,
+      args: [HOST_TEST_BUNDLES_SCRIPT, hostTestBundlesDir],
+      commandEnv: probeEnv,
+    });
+
+    const probeRunEnv = {
+      ...probeEnv,
+      DSH_BIN: dshBin,
+      DSH_HOST_PROBE_REQUIRED: '1',
+    };
     runTimed('L1 contract probes', {
       command: process.execPath,
       args: ['--test', `--test-concurrency=${L1_TEST_CONCURRENCY}`, ...L1_TEST_FILES],
-      commandEnv: probeRunEnv,
+      commandEnv: { ...probeRunEnv, DSH_HOST_TEST_BUNDLES_DIR: hostTestBundlesDir },
     });
 
     if (mode === 'rehearsal') {
