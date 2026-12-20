@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { inspectDocsLane, isSafeDocsPath, isSpecialDocsPath, SPECIAL_DOC_PATHS } from './ci/check-docs-lane-guard.mjs';
 import { parseFragmentFilename } from './lib/changelog.mjs';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -127,21 +128,6 @@ function collidesWithTree(index, path) {
 }
 
 const APPROVED_ROOT_DOCS = new Set(['README.md', 'CONTRIBUTING.md', 'SECURITY.md']);
-const DOCS_LANE_PREFIXES = [
-  'docs/architecture/',
-  'docs/design/',
-  'docs/engineering/',
-  'docs/collaboration/',
-  'docs/operations/',
-  'docs/plans/',
-];
-const DOCS_LANE_EXCLUDED_PATHS = new Set([
-  'docs/design/README.md',
-]);
-const DOCS_LANE_EXCLUDED_PREFIXES = [
-  'docs/design/plugins/',
-  'docs/design/services/',
-];
 
 const WINDOWS_GIT_INPUTS = new Set([
   '.gitattributes', '.gitignore', '.node-version', '.dsh-version',
@@ -216,7 +202,9 @@ function isDshL1SafeInput(path) {
 }
 
 function isApprovedDocPath(path) {
-  return APPROVED_ROOT_DOCS.has(path) || (path.startsWith('docs/') && path.endsWith('.md'));
+  return APPROVED_ROOT_DOCS.has(path) || SPECIAL_DOC_PATHS.includes(path)
+    || (path.startsWith('docs/') && path.endsWith('.md'))
+    || isChangelogFragmentPath(path);
 }
 
 function isChangelogFragmentPath(path) {
@@ -225,13 +213,13 @@ function isChangelogFragmentPath(path) {
   return name.length > 0 && !name.includes('/') && parseFragmentFilename(name) !== null;
 }
 
-function isDocsLaneEdit({ path, status }) {
-  if (path.startsWith('changelog.d/') && path.endsWith('.md')) return true;
-  return status === 'M' && (path === 'README.md'
-    || (path.endsWith('.md')
-      && DOCS_LANE_PREFIXES.some((prefix) => path.startsWith(prefix))
-      && !DOCS_LANE_EXCLUDED_PATHS.has(path)
-      && !DOCS_LANE_EXCLUDED_PREFIXES.some((prefix) => path.startsWith(prefix))));
+function isDocsLaneEdit({ path, status }, inspection) {
+  const allowsFragmentDeletion = [...inspection.specialPolicies.values()]
+    .some((policy) => policy.allowedOperations?.includes('delete-changelog-fragments'));
+  if (status === 'M' && isSpecialDocsPath(path, inspection)) return true;
+  if (status === 'M') return isSafeDocsPath(path, inspection);
+  if (status === 'D') return allowsFragmentDeletion && isChangelogFragmentPath(path);
+  return false;
 }
 
 function isNonPlatformAsset(path) {
@@ -327,7 +315,14 @@ export function classifyChanges({ eventName, event, githubSha, cwd = process.cwd
     ], cwd);
     const changes = parseRawDiff(output);
     if (changes.length === 0) return full('empty diff');
-    const docsCandidate = changes.every(isDocsLaneEdit);
+    // Only documentation-shaped diffs pay for the full consumer scan. A mixed
+    // code/documentation diff is already full and must not depend on manifest
+    // state to reach that decision.
+    const documentationShaped = changes.every(({ path }) => SPECIAL_DOC_PATHS.includes(path)
+      || path.startsWith('changelog.d/')
+      || path.startsWith('docs/'));
+    const docsInspection = documentationShaped ? inspectDocsLane(cwd) : null;
+    const docsCandidate = Boolean(docsInspection) && changes.every((entry) => isDocsLaneEdit(entry, docsInspection));
     const tree = (docsCandidate || changes.some(({ status }) => status === 'A'))
       ? createTreeIndex(nulFields(gitRunner(['ls-tree', '-r', '-z', '--name-only', '--full-tree', checkout], cwd)))
       : null;

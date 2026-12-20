@@ -288,7 +288,7 @@ jobs:
       - name: Link workspace packages
         run: node scripts/link-workspace.mjs
       - name: Run unit and integration tests (1/2)
-        run: node scripts/run-unit-shard.mjs --shard=1/2
+        run: node --test --test-shard=1/2 --test-timeout=120000
 
   run-static-and-tests-shard-2:
     name: run static checks, PR-Agent coverage, and tests (ubuntu-x64, shard 2/2)
@@ -306,7 +306,7 @@ jobs:
       - name: Verify PR-Agent coverage adapter
         run: python3 -B tests/pr-agent-coverage.test.py
       - name: Run unit and integration tests (2/2)
-        run: node scripts/run-unit-shard.mjs --shard=2/2
+        run: node --test --test-shard=2/2 --test-timeout=120000
 
   # Keep the required platform contexts stable even when their jobs skip.
   verify-linux-x64-platform-and-bundle:

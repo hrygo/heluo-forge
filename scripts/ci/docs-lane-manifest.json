@@ -1,0 +1,880 @@
+{
+  "schemaVersion": 1,
+  "description": "Reviewed documentation consumers for the docs-only CI lane. Regenerate only after reviewing every consumer and dynamic reader.",
+  "documents": [
+    {
+      "path": "docs/architecture/enterprise-config-end-to-end.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/architecture/enterprise-config.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/architecture/gateway-identity-review.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/architecture/gateway-static-key-option.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/architecture/network-zone.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/architecture/platform-architecture.md",
+      "consumers": [
+        "scripts/lib/dsh-version.mjs",
+        "tests/check-docs.test.mjs",
+        "tests/dsh-version.test.mjs"
+      ]
+    },
+    {
+      "path": "docs/architecture/platform-extensibility-charter.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/architecture/plugin-market-research.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/architecture/plugin-registry-source-decision.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/architecture/product-brand-and-employee-experience.md",
+      "consumers": [
+        "tests/brand-assets-closure.test.mjs"
+      ]
+    },
+    {
+      "path": "docs/architecture/public-enterprise-bundle.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/collaboration/gateway-confirmation-letter.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/collaboration/gitee-market-clarification.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/collaboration/iam-access-confirmation.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/collaboration/iam-confirmation-letter.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/collaboration/iam-review-feedback.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/collaboration/team-confirmation-letters.md",
+      "consumers": [
+        "scripts/lib/doc-rules.mjs",
+        "tests/check-docs.test.mjs"
+      ]
+    },
+    {
+      "path": "docs/design/README.md",
+      "consumers": [
+        "scripts/lib/doc-rules.mjs",
+        "scripts/lib/repo-rules.mjs",
+        "tests/bundle-gitee.test.mjs",
+        "tests/check-repo.test.mjs",
+        "tests/ci-classify-changes.test.mjs"
+      ]
+    },
+    {
+      "path": "docs/design/ci-pipeline-staged-optimization.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/client-data-collection.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/client-identification.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/conflict-resolution.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/coremail-dual-mode-architecture.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/coremail-dual-mode/01-form-selection-and-tco.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/coremail-dual-mode/02-shell-core-and-runtime-driver.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/coremail-dual-mode/03-iam-gate-and-native-coremail-auth.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/coremail-dual-mode/04-workspace-fusion-and-web-security.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/coremail-dual-mode/05-coexistence-lifecycle-and-cross-network.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/coremail-dual-mode/06-packaging-ci-and-verification-matrix.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/coremail-dual-mode/07-responsive-layout-and-embed-adaptation.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/coremail-dual-mode/08-agent-handoff-and-chat-bridge.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/coremail-dual-mode/09-implementation-roadmap.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/credential-modes.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/delegra-k8s-scheduling.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/delegra-k8s-scheduling/01-profile-routing-arm64.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/delegra-k8s-scheduling/02-warm-pool-sandbox-claim.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/delegra-k8s-scheduling/03-cluster-gateway-proxy-authz.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/delegra-k8s-scheduling/04-cilium-isolation-kata-fc.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/delegra-k8s-scheduling/05-ssa-quota-backpressure.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/delegra-runtime-images.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/employee-activation-journey.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/enterprise-artifact-publishing.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/enterprise-menu-and-token-unification.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/expert-runtime-policy-hitl.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/iam-confidential-isolated.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/iam-consumer-isolated.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-brand.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-devops-lifecycle.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-devops-workbench-dev-guide.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-devops-workbench-req-clarify.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-devops-workbench.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-devops.md",
+      "consumers": [
+        "packages/forge-plugin-devops/src/index.mjs",
+        "tests/plugin-patch-layers.test.mjs"
+      ]
+    },
+    {
+      "path": "docs/design/plugins/forge-egm.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-engineering.md",
+      "consumers": [
+        "scripts/init-enterprise-plugin.mjs"
+      ]
+    },
+    {
+      "path": "docs/design/plugins/forge-enterprise.md",
+      "consumers": [
+        "packages/forge-enterprise-bundle/cordis.patch.yml",
+        "scripts/lib/bundle-rules.mjs",
+        "tests/plugin-patch-layers.test.mjs"
+      ]
+    },
+    {
+      "path": "docs/design/plugins/forge-experts.md",
+      "consumers": [
+        "scripts/probe/run-forge-experts-host-preflight.mjs"
+      ]
+    },
+    {
+      "path": "docs/design/plugins/forge-gateway.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-gitee.md",
+      "consumers": [
+        "tests/bundle-gitee.test.mjs",
+        "tests/plugin-patch-layers.test.mjs"
+      ]
+    },
+    {
+      "path": "docs/design/plugins/forge-hindsight.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-iam.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-market.md",
+      "consumers": [
+        "packages/forge-plugin-market/test/module-map.test.mjs",
+        "packages/forge-plugin-market/test/policy-wiring.test.mjs",
+        "packages/forge-plugin-market/test/protected-ids.test.mjs",
+        "packages/forge-plugin-market/test/reasons.test.mjs",
+        "scripts/lib/dsh-version.mjs"
+      ]
+    },
+    {
+      "path": "docs/design/plugins/forge-ontology.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-plugin-desktop-actions.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-policy.md",
+      "consumers": [
+        "packages/forge-core-policy/src/config.mjs",
+        "packages/forge-core-policy/test/write-register.test.mjs"
+      ]
+    },
+    {
+      "path": "docs/design/plugins/forge-sdd.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-skills-manager.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/plugins/forge-xiaoyuan.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/policy-model.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/services/desktop-shell.md",
+      "consumers": [
+        "packages/forge-enterprise-bundle/cordis.patch.yml"
+      ]
+    },
+    {
+      "path": "docs/design/services/desktop-shell/01-architecture-and-modules.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/services/desktop-shell/02-iam-security-and-data.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/services/desktop-shell/03-lifecycle-and-failure-modes.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/services/desktop-shell/04-observability.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/services/desktop-shell/05-packaging-and-updater.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/services/desktop-shell/06-testing-and-open-issues.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/services/devops-mcp.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/services/market-index.md",
+      "consumers": [
+        "packages/forge-plugin-market/test/contract.test.mjs",
+        "packages/forge-plugin-market/test/error-codes.test.mjs",
+        "scripts/lib/dsh-version.mjs"
+      ]
+    },
+    {
+      "path": "docs/design/ui-design-guidelines.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/verification/delegra-k8s-scheduling.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/verification/delegra-runtime-images.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/verification/desktop-primary-runtime.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/verification/forge-credentials-keychain.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/verification/forge-experts.md",
+      "consumers": [
+        "tests/support/pr-agent-review-harness.mjs"
+      ]
+    },
+    {
+      "path": "docs/design/verification/forge-iam.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/verification/forge-plugin-desktop-actions.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/verification/forge-policy.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/verification/forge-skills-manager.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/verification/iam-store-access-p0.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/verification/iam-store-access-p1.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/verification/iam-store-access-task.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/development-conventions.md",
+      "consumers": [
+        "scripts/link-workspace.mjs"
+      ]
+    },
+    {
+      "path": "docs/engineering/dsh-plugin-conventions.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/env-and-private-config-conventions.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/repository-structure-design.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-16-drift-report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-delegra-runtime-images-concepts-brief.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-delegra-runtime-images/comprehension_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-delegra-runtime-images/consolidated_review_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-delegra-runtime-images/critic_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-delegra-runtime-images/goldfish_review_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-delegra-runtime-images/implementation_readiness_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-delegra-runtime-images/intermediate_zoom_out_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-delegra-runtime-images/zoom_out_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-forge-expert-manager-concepts-brief.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-forge-expert-manager-design-review/comprehension_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-forge-expert-manager-design-review/consolidated_review_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-forge-expert-manager-design-review/critic_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-forge-expert-manager-design-review/implementation_readiness_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-forge-expert-manager-design-review/intermediate_zoom_out_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-forge-expert-manager-design-review/zoom_out_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-20-forge-expert-manager-working-hypothesis.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-23-iam-external-design-review.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-27-iam-session-model-boundary/comprehension_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-27-iam-session-model-boundary/consolidated_review_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-27-iam-session-model-boundary/critic_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-27-iam-session-model-boundary/implementation_readiness_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-27-iam-session-model-boundary/intermediate_zoom_out_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-27-iam-session-model-boundary/v0.2.0/implementation_readiness_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-27-iam-session-model-boundary/zoom_out_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-11-28-issue-530-egm.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-12-05-desktop-iam-presentation-egm.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/2026-12-10-forge-experts-v1-design-review/consolidated_review_report.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/reviews/enterprise-artifact-publishing-egm.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/spikes/2026-11-20-delegra-runtime-images/README.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/sqlite-storage-conventions.md",
+      "consumers": [
+        "packages/forge-core-iam/src/profile-store.mjs"
+      ]
+    },
+    {
+      "path": "docs/operations/README.md",
+      "consumers": [
+        "scripts/lib/doc-rules.mjs",
+        "scripts/lib/repo-rules.mjs",
+        "tests/check-repo.test.mjs"
+      ]
+    },
+    {
+      "path": "docs/operations/approval-channel-checklist.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/operations/enterprise-uat-2026-11/README.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/operations/enterprise-uat-2026-11/安装与启动.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/operations/enterprise-uat-2026-11/验收测试清单.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-02-iam-confidential-isolated.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-02-iam-consumer-isolated.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-02-iam-default-model-readonly.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-02-iam-gateway-atomic.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-03-credential-multiplatform.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-03-iam-mock-closeout.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-03-sdd-retirement-implementation.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-04-devops-plugin-stage-handoff.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-04-iam-dual-platform-acceptance.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-04-iam-issues-implementation.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-04-iam-launcher.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-05-forge-iam-structure.md",
+      "consumers": [
+        "packages/forge-core-iam/test/client-structure.test.mjs",
+        "packages/forge-core-iam/test/service-state-structure.test.mjs"
+      ]
+    },
+    {
+      "path": "docs/plans/2026-11-09-enterprise-bundle-native-addon.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-12-ci-platform-verification.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-12-credential-storage-clean-arch.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-12-credential-storage-execution.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-12-iam-call-failure-recovery.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-12-issue-254-review-ledger.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-13-enterprise-manual-model-add-luna-guide.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-13-enterprise-settings-and-manual-model-master-plan.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-18-forge-experts-integration-proposal.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-19-desktop-bundle-packaging.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-19-policy-minimal-gates.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-23-iam-fast-launch-and-iteration.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-23-issue-375-iam-store-access-luna-guide.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-27-iam-session-freshness.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-27-iam-session-model-boundary.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-11-28-issue-530-luoshen-review.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-01-app-launch-journey-and-ux-upgrade.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-01-brand-influence-and-adoption-upgrade.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-01-luoshen-pr-agent-optimization-plan.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-03-ci-pragmatic-optimization.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-04-forge-enterprise-foundation.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-04-iam-cli-distribution.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-05-desktop-iam-presentation.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-07-forge-experts-architecture-journey-ux-plan.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-07-issue-688-luoshen-pr-agent-051-migration.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-09-env-and-private-config-standardization.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-10-enterprise-config-single-source.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-10-policy-sensitive-and-system-paths.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-13-desktop-extensions-single-lane.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-13-release-config-single-secret.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-18-platform-extensibility-execution-plan.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/dsh-plugin-tools/README.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/dsh-plugin-tools/dsh-plugin-tool-review.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/dsh-plugin-tools/dsh-plugin-tool-solution.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/dsh-plugin-tools/dsh-plugin-tool-target-2027.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/dsh-plugin-tools/iam-to-aigs-evolution.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/fix-acceptance-ledger.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/market-p0-verification.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/rollout-plan.md",
+      "consumers": [
+        "scripts/lib/doc-rules.mjs",
+        "tests/check-docs.test.mjs"
+      ]
+    }
+  ],
+  "specialPolicies": [
+    {
+      "path": "CHANGELOG.md",
+      "allowedOperations": [
+        "modified",
+        "delete-changelog-fragments"
+      ],
+      "validation": "node --run check:changelog",
+      "policy": "issue #1050",
+      "consumers": [
+        ".github/release.yml",
+        "scripts/changelog.mjs",
+        "scripts/lib/changelog.mjs",
+        "scripts/lib/release-manifest.mjs",
+        "scripts/lib/repo-rules.mjs",
+        "scripts/verify-draft-release.mjs",
+        "tests/build-desktop-installer.test.mjs",
+        "tests/changelog.test.mjs",
+        "tests/ci-classify-changes.test.mjs",
+        "tests/ci-docs-lane-guard.test.mjs",
+        "tests/release-manifest.test.mjs",
+        "tests/verify-draft-release.test.mjs"
+      ]
+    }
+  ],
+  "dynamicReaders": [
+    {
+      "kind": "docs",
+      "source": "scripts/lib/doc-rules.mjs",
+      "scope": "docs/",
+      "readerExports": [
+        "checkDocs"
+      ],
+      "importers": [
+        {
+          "source": "scripts/check-docs.mjs",
+          "runtime": "docs-lane"
+        },
+        {
+          "source": "tests/check-docs.test.mjs",
+          "runtime": "fixture-only"
+        },
+        {
+          "source": "tests/register-consistency.test.mjs",
+          "runtime": "docs-lane"
+        }
+      ]
+    },
+    {
+      "kind": "docs",
+      "source": "scripts/lib/dsh-version.mjs",
+      "scope": "docs/",
+      "readerExports": [
+        "checkTargetDeclarations",
+        "listDocOccurrences"
+      ],
+      "importers": [
+        {
+          "source": "scripts/dsh-version.mjs",
+          "runtime": "docs-lane"
+        },
+        {
+          "source": "tests/dsh-version.test.mjs",
+          "runtime": "fixture-only"
+        }
+      ]
+    },
+    {
+      "kind": "repository",
+      "source": "scripts/lib/repo-rules.mjs",
+      "scope": "docs/",
+      "readerExports": [
+        "checkRepo"
+      ],
+      "importers": [
+        {
+          "source": "scripts/check-repo.mjs",
+          "runtime": "docs-lane"
+        },
+        {
+          "source": "tests/bundle-closure.test.mjs",
+          "runtime": "fixture-only"
+        },
+        {
+          "source": "tests/check-repo.test.mjs",
+          "runtime": "fixture-only"
+        }
+      ]
+    }
+  ]
+}

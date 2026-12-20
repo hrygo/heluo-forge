@@ -9,6 +9,29 @@ import test from 'node:test';
 import { classifyChanges, parseRawDiff } from '../scripts/ci-classify-changes.mjs';
 
 const script = fileURLToPath(new URL('../scripts/ci-classify-changes.mjs', import.meta.url));
+const MANIFEST_PATH = 'scripts/ci/docs-lane-manifest.json';
+const SAFE_DOCS = [
+  'docs/engineering/conventions.md',
+  'docs/design/verification/sample.md',
+  'docs/collaboration/notes.md',
+  'docs/operations/runbook.md',
+  'docs/plans/plan.md',
+];
+
+function docsManifest({ documents, specialPolicies, dynamicReaders = [] } = {}) {
+  return {
+    schemaVersion: 1,
+    documents: documents ?? SAFE_DOCS.map((path) => ({ path, consumers: [] })),
+    specialPolicies: specialPolicies ?? [{
+      path: 'CHANGELOG.md',
+      allowedOperations: ['modified', 'delete-changelog-fragments'],
+      validation: 'node --run check:changelog',
+      policy: 'issue #1050',
+      consumers: [],
+    }],
+    dynamicReaders,
+  };
+}
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'forge-ci-classifier-'));
@@ -43,11 +66,14 @@ function fixture(t) {
   git('init', '--quiet', '--initial-branch=main');
   write('docs/guide.md', '# original\n');
   write('docs/deleted.md', '# original\n');
+  for (const path of SAFE_DOCS) write(path, '# original\n');
+  write('CHANGELOG.md', '# Changelog\n\n## [Unreleased]\n');
   write('README.md');
   write('CONTRIBUTING.md');
   write('SECURITY.md');
   write('packages/example/README.md');
   write('src/app.js', 'initial\n');
+  write(MANIFEST_PATH, `${JSON.stringify(docsManifest(), null, 2)}\n`);
   const base = commit();
   return { root, env, git, write, commit, commitStaged, base };
 }
@@ -70,7 +96,7 @@ function classify(repo, base, head, extra = {}) {
   });
 }
 
-test('allows ordinary Markdown edits and deletions in the approved locations', (t) => {
+test('keeps ordinary Markdown edits and deletions isolated from platform checks', (t) => {
   const repo = fixture(t);
   repo.write('docs/guide.md', '# revised\n');
   repo.write('README.md', '# revised\n');
@@ -109,10 +135,13 @@ test('desktop-only changes skip shared platform checks and keep full Ubuntu', (t
   assert.equal(result.test_suite, 'full');
 });
 
-test('only regular updates to existing, allowlisted Markdown take the docs lane', (t) => {
+test('only manifest-proven existing Markdown updates take the docs lane', (t) => {
   const repo = fixture(t);
-  const prose = ['README.md', 'docs/engineering/conventions.md', 'docs/design/verification/sample.md', 'docs/collaboration/notes.md', 'docs/operations/runbook.md', 'docs/plans/plan.md'];
-  const consumers = ['CONTRIBUTING.md', 'SECURITY.md', 'docs/design/README.md', 'docs/contracts/identity.md', 'docs/teamflow/contract.md'];
+  const prose = [...SAFE_DOCS];
+  const consumers = [
+    'README.md', 'CONTRIBUTING.md', 'SECURITY.md',
+    'docs/design/README.md', 'docs/contracts/identity.md', 'docs/teamflow/contract.md',
+  ];
   for (const path of [...prose, ...consumers]) repo.write(path, '# initial\n');
   let base = repo.commit();
   for (const path of [...prose, ...consumers]) {
@@ -135,25 +164,99 @@ test('only regular updates to existing, allowlisted Markdown take the docs lane'
   assert.equal(classify(repo, added, renamed).test_suite, 'full');
   rmSync(join(repo.root, 'docs/plans/renamed.md'));
   assert.equal(classify(repo, renamed, repo.commit()).test_suite, 'full');
+});
 
-  // Adding, editing, or deleting portable changelog.d/*.md fragments stays in the fast docs lane.
-  const fragBase = repo.git('rev-parse', 'HEAD');
-  repo.write('changelog.d/1009-fast-lane.added.md', '- 新增碎片快车道校验（#1009）。\n');
-  const fragAdded = repo.commit();
-  const fragAddedDecision = classify(repo, fragBase, fragAdded);
-  assert.equal(fragAddedDecision.test_suite, 'docs');
-  assert.equal(fragAddedDecision.run_platforms, false);
+test('CHANGELOG and permitted changelog fragment deletions stay in the docs lane', (t) => {
+  const repo = fixture(t);
+  const fragment = 'changelog.d/1009-fast-lane.added.md';
+  const second = 'changelog.d/1010-release.fixed.md';
+  const invalid = 'changelog.d/bad-name.md';
+  const nested = 'changelog.d/nested/1011-release.changed.md';
+  for (const path of [fragment, second, invalid, nested, 'changelog.d/README.md']) {
+    repo.write(path, path.endsWith('README.md') ? '# Fragments\n' : '- entry\n');
+  }
+  const fragmentsBase = repo.commit();
 
-  repo.write('docs/engineering/conventions.md', '# revised with fragment\n');
-  repo.write('changelog.d/1009-fast-lane.added.md', '- 更新碎片内容（#1009）。\n');
-  const fragMixed = repo.commit();
-  const fragMixedDecision = classify(repo, fragAdded, fragMixed);
-  assert.equal(fragMixedDecision.test_suite, 'docs');
-  assert.equal(fragMixedDecision.run_platforms, false);
+  repo.write('CHANGELOG.md', '# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Fast lane.\n');
+  const changelogOnly = repo.commit();
+  assert.equal(classify(repo, fragmentsBase, changelogOnly).test_suite, 'docs');
 
-  rmSync(join(repo.root, 'changelog.d/1009-fast-lane.added.md'));
-  const fragDeleted = repo.commit();
-  assert.equal(classify(repo, fragMixed, fragDeleted).test_suite, 'docs');
+  repo.write('CHANGELOG.md', '# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Fast lane plus release.\n');
+  rmSync(join(repo.root, fragment));
+  const releaseCombo = repo.commit();
+  const combo = classify(repo, changelogOnly, releaseCombo);
+  assert.equal(combo.test_suite, 'docs');
+  assert.equal(combo.run_platforms, false);
+  assert.equal(combo.dsh_mode, 'none');
+  assert.equal(combo.run_windows_git, false);
+
+  rmSync(join(repo.root, second));
+  const deletionOnly = repo.commit();
+  assert.equal(classify(repo, releaseCombo, deletionOnly).test_suite, 'docs');
+
+  repo.write('changelog.d/1012-new.added.md', '- new fragment\n');
+  const added = repo.commit();
+  assert.equal(classify(repo, deletionOnly, added).test_suite, 'full');
+
+  repo.write('changelog.d/1012-new.added.md', '- edited fragment\n');
+  const edited = repo.commit();
+  assert.equal(classify(repo, added, edited).test_suite, 'full');
+
+  repo.write('CHANGELOG.md', '# Changelog\n\n## [Unreleased]\n\n- plus new fragment.\n');
+  repo.write('changelog.d/1013-third.security.md', '- security\n');
+  const changelogPlusNew = repo.commit();
+  assert.equal(classify(repo, edited, changelogPlusNew).test_suite, 'full');
+
+  rmSync(join(repo.root, 'changelog.d/README.md'));
+  const readmeDeleted = repo.commit();
+  assert.equal(classify(repo, changelogPlusNew, readmeDeleted).test_suite, 'full');
+
+  rmSync(join(repo.root, invalid));
+  const invalidDeleted = repo.commit();
+  assert.equal(classify(repo, readmeDeleted, invalidDeleted).test_suite, 'full');
+
+  rmSync(join(repo.root, nested));
+  const nestedDeleted = repo.commit();
+  assert.equal(classify(repo, invalidDeleted, nestedDeleted).test_suite, 'full');
+
+  renameSync(join(repo.root, 'CHANGELOG.md'), join(repo.root, 'CHANGELOG.old.md'));
+  const renamed = repo.commit();
+  assert.equal(classify(repo, nestedDeleted, renamed).test_suite, 'full');
+
+  repo.git('mv', 'CHANGELOG.old.md', 'CHANGELOG.md');
+  const restored = repo.commit();
+  repo.git('update-index', '--chmod=+x', 'CHANGELOG.md');
+  const executable = repo.commitStaged();
+  assert.equal(classify(repo, restored, executable).test_suite, 'full');
+
+  repo.git('update-index', '--chmod=-x', 'CHANGELOG.md');
+  repo.write('packages/example/src/app.mjs', 'export const changed = true;\n');
+  const mixed = repo.commit();
+  const mixedDecision = classify(repo, executable, mixed);
+  assert.equal(mixedDecision.test_suite, 'full');
+  assert.equal(mixedDecision.run_platforms, true);
+});
+
+test('a manifest consumer blocks only the document it reads', (t) => {
+  const repo = fixture(t);
+  const consumer = 'tests/reader.test.mjs';
+  repo.write(consumer, "import { readFileSync } from 'node:fs';\nreadFileSync('docs/design/verification/sample.md');\n");
+  repo.write(MANIFEST_PATH, `${JSON.stringify(docsManifest({
+    documents: SAFE_DOCS.map((path) => ({
+      path,
+      consumers: path === 'docs/design/verification/sample.md' ? [consumer] : [],
+    })),
+  }), null, 2)}\n`);
+  const base = repo.commit();
+  repo.write('docs/design/verification/sample.md', '# read by a test\n');
+  const consumed = repo.commit();
+  const blocked = classify(repo, base, consumed);
+  assert.equal(blocked.test_suite, 'full');
+  assert.equal(blocked.run_platforms, false);
+
+  repo.write('docs/engineering/conventions.md', '# still unread\n');
+  const safe = repo.commit();
+  assert.equal(classify(repo, consumed, safe).test_suite, 'docs');
 });
 
 test('pure market format changes skip native suites while Git inputs and unknown diffs enable Windows Git', (t) => {

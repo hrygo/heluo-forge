@@ -36,6 +36,12 @@ function createGitFixture(t) {
     return git('rev-parse', 'HEAD');
   };
   write('docs/engineering/guide.md', '# initial\n');
+  write('scripts/ci/docs-lane-manifest.json', JSON.stringify({
+    schemaVersion: 1,
+    documents: [{ path: 'docs/engineering/guide.md', consumers: [] }],
+    specialPolicies: [],
+    dynamicReaders: [],
+  }, null, 2) + '\n');
   const base = commit('seed');
   return { root, env, git, write, commit, base };
 }
