@@ -237,8 +237,35 @@ async function prepare(target, destination) {
   verifyPulsarSdk(directory, target, runtimeLock.pulsar);
 }
 
+/** Parse the two accepted CLI forms without accepting a target other than the locked one. */
+export function parsePulsarArguments(argv) {
+  if (argv[0] === '--verify') {
+    if (argv.length !== 3 || !argv[1] || !argv[2] || argv[1].startsWith('--') || argv[2].startsWith('--')) {
+      throw new Error('Usage: prepare-pulsar-sdk.mjs --verify <target> <sdk-directory>');
+    }
+    return { mode: 'verify', target: argv[1], directory: argv[2] };
+  }
+  if (argv.length !== 2 || argv.some((value) => !value || value.startsWith('--'))) {
+    throw new Error('Usage: prepare-pulsar-sdk.mjs <target> <sdk-directory>');
+  }
+  return { mode: 'prepare', target: argv[0], directory: argv[1] };
+}
+
+/** Re-run the complete Pulsar SDK closure, target, digest and budget verification. */
+export function verifyPreparedPulsarSdk(target, directory, lock = runtimeLock.pulsar) {
+  const checked = verifyPulsarSdk(directory, target, lock);
+  return { schema: 'heluo-pulsar-sdk-verification/1', target, directory: resolve(directory), ...checked };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  prepare(...process.argv.slice(2)).catch((error) => {
+  Promise.resolve().then(async () => {
+    const command = parsePulsarArguments(process.argv.slice(2));
+    if (command.mode === 'verify') {
+      process.stdout.write(`${JSON.stringify(verifyPreparedPulsarSdk(command.target, command.directory))}\n`);
+    } else {
+      await prepare(command.target, command.directory);
+    }
+  }).catch((error) => {
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;
   });

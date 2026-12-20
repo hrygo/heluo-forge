@@ -1719,7 +1719,7 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   };
   const receiptPath = '--source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json"';
   const checkDraftSource = (block, command, id) => {
-    assert.match(block, /^    needs: build-employee-bundle$/mu, id);
+    assert.match(block, /^    needs: (?:build-employee-bundle|\[build-employee-bundle, run-desktop-runtime-preparation\])$/mu, id);
     const downloads = [...block.matchAll(/      - name: Download the employee source receipt\n        uses: actions\/download-artifact@[^\n]+\n        with:\n          name: employee-source-receipt\n          path: \$\{\{ runner\.temp \}\}\/employee-handoff\n/gu)];
     assert.equal(downloads.length, 1, id);
     assert.ok(command?.includes(receiptPath) && downloads[0].index < block.indexOf(command), id);
@@ -1738,6 +1738,11 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       const employeeStages = commands(block, 'stage-release-employee-package');
       assert.equal(employeeStages.length, 1, job.id);
       checkDraftSource(block, employeeStages[0], job.id);
+      const runtimeDownload = block.indexOf('name: desktop-runtime-artifacts');
+      const runtimeVerify = block.indexOf('node scripts/prepare-desktop-runtime.mjs --verify "$RUNNER_TEMP/desktop-runtime"');
+      const payloadStager = block.indexOf('node scripts/stage-desktop-payload.mjs');
+      assert.ok(runtimeDownload >= 0 && runtimeDownload < runtimeVerify && runtimeVerify < payloadStager,
+        `${job.id} re-verifies the downloaded runtime artifacts before staging`);
       const toolchain = block.indexOf('      - name: Install the pinned build toolchain');
       assert.ok(toolchain > block.indexOf(employeeStages[0]), `${job.id} verifies the employee source before toolchain setup`);
       assert.doesNotMatch(block, /build-employee-package\.mjs/u);
@@ -1799,7 +1804,7 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
     const [header, ...steps] = jobBlock(text, 'build-desktop-macos-arm64').split(/^      - /mu);
     assert.doesNotMatch(header, /^    continue-on-error:/mu, 'the Mac release job must fail on smoke test failure');
     const nodeSetup = steps.findIndex((step) => step.includes('node-version-file: .node-version'));
-    const toolchain = steps.findIndex((step) => step.includes('pnpm install --frozen-lockfile'));
+    const toolchain = steps.findIndex((step) => step.includes('node scripts/ci/install-release-toolchain.mjs'));
     const smoke = steps.findIndex((step) => step.startsWith('name: Run macOS release smoke tests\n'));
     const installer = steps.findIndex((step) => step.includes('node scripts/build-desktop-installer.mjs'));
     assert.equal(steps[smoke]?.trimEnd(), smokeStep, 'the Mac release smoke suite must run without a skip or failure override');
@@ -1842,7 +1847,7 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   assert.equal(commands(workflow, 'build-employee-package').length, 1);
   const employee = jobBlock(workflow, 'build-employee-bundle');
   const uploads = [...workflow.matchAll(/      - name: Upload the employee source receipt\n        uses: actions\/upload-artifact@[^\n]+\n        with:\n          name: employee-source-receipt\n          path: \$\{\{ runner\.temp \}\}\/employee-source-receipt\.json\n          if-no-files-found: error\n          retention-days: 7\n          overwrite: true\n/gu)];
-  assert.equal(count(workflow, /uses: actions\/upload-artifact@/gu), 2, 'uploads the receipt and the bound Release note');
+  assert.equal(count(workflow, /uses: actions\/upload-artifact@/gu), 3, 'uploads the receipt, desktop runtime artifacts, and the bound Release note');
   assert.equal(uploads.length, 1, 'uploads the one receipt file');
   assert.ok(employee.indexOf(uploads[0][0]) > employee.indexOf(commands(employee, 'upload-draft-release')[0]));
   assert.doesNotMatch(workflow, /archive_sha256|\$\{\{ github\.run_attempt \}\}/u);
@@ -1877,8 +1882,8 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   const stagings = commands(workflow, 'stage-desktop-payload');
   assert.equal(stagings.length, 4, 'one desktop job per platform');
   assert.equal(/ditto -c -k/u.test(workflow), false, 'mac job no longer repacks .app with ditto zip');
-  assert.equal(count(workflow, /node -p "require\('\.\/services\/forge-desktop\/runtime-lock\.json'\)\.pnpm\.version"/gu), stagings.length, 'the version comes from the ledger');
-  assert.equal(count(workflow, /echo "PNPM_TGZ=/gu), stagings.length, 'the artifact path is published to the later steps');
+  assert.equal(count(workflow, /node scripts\/prepare-desktop-runtime\.mjs --verify "\$RUNNER_TEMP\/desktop-runtime"/gu), stagings.length, 'each desktop job re-verifies the locked runtime artifacts');
+  assert.equal(count(workflow, /--github-env "\$GITHUB_ENV"/gu), stagings.length, 'the verified artifact paths are published to later steps');
   const handed = (command) => /--pnpm-tgz "\$PNPM_TGZ"/u.test(command);
   // The payload is the one place pnpm is unpacked: every runtime staging hands the artifact over...
   const runtimes = commands(workflow, 'stage-primary-runtime');
@@ -1906,7 +1911,7 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   const linuxUpload = commands(linuxJob, 'upload-draft-release')[0];
   const missingUpload = workflow.replace(linuxJob, linuxJob.replace(linuxUpload, ''));
   assert.throws(() => checkDesktopJobs(missingUpload), /build-desktop-linux-x64-deb must attach its artifact/u);
-  const wrongRunner = workflow.replace('  build-desktop-linux-x64-deb:\n    name: build and upload Linux x64 desktop .deb to draft Release (ubuntu-24.04)\n    needs: build-employee-bundle\n    runs-on: ubuntu-24.04\n', '  build-desktop-linux-x64-deb:\n    name: build and upload Linux x64 desktop .deb to draft Release (ubuntu-24.04)\n    needs: build-employee-bundle\n    runs-on: ubuntu-24.04-arm\n');
+  const wrongRunner = workflow.replace('  build-desktop-linux-x64-deb:\n    name: build and upload Linux x64 desktop .deb to draft Release (ubuntu-24.04)\n    needs: [build-employee-bundle, run-desktop-runtime-preparation]\n    runs-on: ubuntu-24.04\n', '  build-desktop-linux-x64-deb:\n    name: build and upload Linux x64 desktop .deb to draft Release (ubuntu-24.04)\n    needs: [build-employee-bundle, run-desktop-runtime-preparation]\n    runs-on: ubuntu-24.04-arm\n');
   assert.throws(() => checkDesktopJobs(wrongRunner), /build-desktop-linux-x64-deb runner/u);
 });
 

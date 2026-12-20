@@ -926,6 +926,17 @@ function workflowProblems(workflow) {
   // A staged command is a first line ending in a backslash and the lines it is joined to; the one-line lock check is not one.
   const stagings = (block) => [...block.matchAll(/stage-primary-runtime\.mjs[^\n]*\n(?:[^\S\n]+[^\n]*\\\n)+[^\S\n]+[^\n]*/gu)].map((match) => ({ command: match[0], at: match.index }));
   const problems = [];
+  const prepare = jobs['run-desktop-runtime-preparation'];
+  if (prepare === undefined) {
+    problems.push('run-desktop-runtime-preparation: no such job');
+  } else {
+    const verified = prepare.indexOf('stage-primary-runtime.mjs --verify-lock');
+    const packed = prepare.indexOf('prepare-desktop-runtime.mjs --output');
+    const uploaded = prepare.indexOf('name: desktop-runtime-artifacts');
+    if (!(0 <= verified && verified < packed && packed < uploaded)) {
+      problems.push('run-desktop-runtime-preparation: the pinned lock must be compared with upstream before packing and uploading the runtime artifacts');
+    }
+  }
   // One entry per desktop job of the workflow; a job that is not listed here is not checked.
   for (const [name, target] of [['build-desktop-macos-arm64', 'mac-arm64'], ['build-desktop-windows-x64', 'win-x64'], ['build-desktop-linux-x64-deb', 'linux-x64'], ['build-desktop-linux-arm64-deb', 'linux-arm64']]) {
     const block = jobs[name];
@@ -944,10 +955,11 @@ function workflowProblems(workflow) {
     } else {
       problems.push(`${name}: exactly one staging of the bundled runtime`);
     }
-    // A ledger that is not upstream's for this dsh version must stop the job before anything is built.
-    const verified = block.indexOf('stage-primary-runtime.mjs --verify-lock');
-    if (verified === -1 || verified > block.indexOf('stage-desktop-payload.mjs')) {
-      problems.push(`${name}: the pinned lock must be compared with upstream before anything is staged`);
+    // The downloaded workflow artifact must be re-verified before it is unpacked.
+    const downloaded = block.indexOf('name: desktop-runtime-artifacts');
+    const reverified = block.indexOf('prepare-desktop-runtime.mjs --verify "$RUNNER_TEMP/desktop-runtime"');
+    if (!(0 <= downloaded && downloaded < reverified && reverified < block.indexOf('stage-desktop-payload.mjs'))) {
+      problems.push(`${name}: the downloaded runtime artifacts must be re-verified before staging`);
     }
     // Inside the app directory: electron-builder counts the paths it matches from there, and packs only what really lies inside it.
     if (!block.includes('echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"')) {
@@ -967,7 +979,7 @@ function workflowProblems(workflow) {
   return problems;
 }
 
-test('流水线契约：macOS、Windows 与两个 Linux 四个桌面任务先核对台账与上游一致，再在 dsh 闭包之后、打包之前为目标平台暂存运行时，暂存位于应用目录之内', () => {
+test('流水线契约：前置任务核对台账并分发运行时制品，四个桌面任务复审后按目标暂存运行时，暂存位于应用目录之内', () => {
   const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   assert.deepEqual(workflowProblems(workflow), []);
 });
@@ -975,7 +987,8 @@ test('流水线契约：macOS、Windows 与两个 Linux 四个桌面任务先核
 test('反向：流水线里运行时暂缺的任何一环都被识别（变异证明）', () => {
   const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   const variants = [
-    ['the lock is not compared with upstream', workflow.replace('      - name: Verify the pinned runtime lock against upstream\n        run: node scripts/stage-primary-runtime.mjs --verify-lock\n', ''), /build-desktop-macos-arm64: the pinned lock must be compared with upstream/u],
+    ['the lock is not compared with upstream', workflow.replace('      - name: Verify the pinned runtime lock against upstream\n        run: node scripts/stage-primary-runtime.mjs --verify-lock\n', ''), /run-desktop-runtime-preparation: the pinned lock must be compared with upstream/u],
+    ['the macOS job does not re-verify its downloaded runtime artifacts', workflow.replace('          node scripts/prepare-desktop-runtime.mjs --verify "$RUNNER_TEMP/desktop-runtime" --github-env "$GITHUB_ENV" --github-summary "$GITHUB_STEP_SUMMARY"\n', ''), /build-desktop-macos-arm64: the downloaded runtime artifacts must be re-verified/u],
     ['the Windows job builds the wrong payload', workflow.replace(/(stage-primary-runtime\.mjs[^\n]*\n\s+)--target win-x64/u, '$1--target linux-x64'), /build-desktop-windows-x64: the staging must pass --target win-x64/u],
     ['the macOS job stages before the dsh closure', workflow.replace(/(      - name: Stage the desktop payload\n(?:        [^\n]*\n)*?)(      - name: Stage the bundled runtime\n        run: \|\n(?:[^\n]*\n)*?[^\n]*primary-runtime-record\.json"(?: \\\n[^\n]*--stdlib-archive)?\n)/u, '$2$1'), /build-desktop-macos-arm64: the bundled runtime must be staged after the dsh closure/u],
     ['the runtime is not staged at all', workflow.replace(/      - name: Stage the bundled runtime\n        run: \|\n(?:[^\n]*\n)*?[^\n]*primary-runtime-record\.json"(?: \\\n[^\n]*--stdlib-archive)?\n/u, ''), /build-desktop-macos-arm64: exactly one staging/u],
