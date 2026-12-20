@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { structuralProblems } from '../scripts/structure.mjs';
-import { baselineProblems, files, problemCounts } from './support/structure-fixture.mjs';
+import { baselineProblems, files, problemCounts } from '../../../tests/support/structure-fixture.mjs';
 
 for (const [title, file, mutate, expected] of [
   ['entry state', 'index.ts', text => text + '\nlet cache = new Map();'],
