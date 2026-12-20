@@ -45,28 +45,38 @@ function classify(repo, base, head) {
   });
 }
 
-test('Phase 1 docs lane expands to non-test-read architecture and design Markdown while excluding consumer paths', (t) => {
+function writeManifest(repo, documents, extra = {}) {
+  repo.write('scripts/ci/docs-lane-manifest.json', `${JSON.stringify({
+    schemaVersion: 1,
+    documents,
+    specialPolicies: [],
+    dynamicReaders: [],
+    ...extra,
+  }, null, 2)}\n`);
+}
+
+test('the docs lane comes from reviewed consumer evidence and defaults unlisted paths to full', (t) => {
   const repo = createGitFixture(t);
-  const docsFastPath = [
-    'docs/architecture/platform-architecture.md',
-    'docs/design/ci-pipeline-staged-optimization.md',
-    'docs/design/verification/sample.md',
+  const safeDocs = [
+    'docs/architecture/safe.md',
+    'docs/design/verification/safe.md',
   ];
-  const excludedToFull = [
-    'docs/design/README.md',
-    'docs/design/plugins/forge-gitee.md',
-    'docs/design/services/desktop-shell.md',
-    'docs/contracts/identity.md',
-    'docs/teamflow/contract.md',
-  ];
-  for (const path of [...docsFastPath, ...excludedToFull]) repo.write(path, '# initial\n');
+  const blockedDoc = 'docs/design/blocked.md';
+  const unlistedDoc = 'docs/design/unlisted.md';
+  const consumer = 'tests/guard-consumer.test.mjs';
+  for (const path of [...safeDocs, blockedDoc, unlistedDoc]) repo.write(path, '# initial\n');
+  repo.write(consumer, "readFileSync('docs/design/blocked.md', 'utf8');\n");
+  writeManifest(repo, [
+    ...safeDocs.map((path) => ({ path, consumers: [] })),
+    { path: blockedDoc, consumers: [consumer] },
+  ]);
   let base = repo.commit('seed');
 
-  for (const path of [...docsFastPath, ...excludedToFull]) {
+  for (const path of [...safeDocs, blockedDoc, unlistedDoc]) {
     repo.write(path, '# changed\n');
     const head = repo.commit(`edit ${path}`);
     const decision = classify(repo, base, head);
-    const expectedSuite = docsFastPath.includes(path) ? 'docs' : 'full';
+    const expectedSuite = safeDocs.includes(path) ? 'docs' : 'full';
     assert.equal(decision.test_suite, expectedSuite, path);
     assert.equal(decision.run_platforms, false, path);
     assert.equal(decision.dsh_mode, 'none', path);
@@ -74,19 +84,37 @@ test('Phase 1 docs lane expands to non-test-read architecture and design Markdow
     base = head;
   }
 
-  // Adding a new Markdown file under docs/architecture or docs/design stays fail-closed on full.
+  // A new Markdown file or a mixed code change never borrows the docs fast path.
   repo.write('docs/design/brand-new-doc.md', '# new\n');
   const addedHead = repo.commit('add design doc');
   const addedDecision = classify(repo, base, addedHead);
   assert.equal(addedDecision.test_suite, 'full');
   assert.equal(addedDecision.run_platforms, false);
+
+  repo.write('docs/architecture/safe.md', '# mixed\n');
+  repo.write('packages/example/src/app.mjs', 'export const changed = true;\n');
+  const mixedDecision = classify(repo, addedHead, repo.commit('mixed'));
+  assert.equal(mixedDecision.test_suite, 'full');
+  assert.equal(mixedDecision.run_platforms, true);
+});
+
+test('a missing manifest fails closed even for an ordinary Markdown update', (t) => {
+  const repo = createGitFixture(t);
+  repo.write('docs/architecture/safe.md', '# initial\n');
+  const base = repo.commit('seed');
+  repo.write('docs/architecture/safe.md', '# changed\n');
+  const decision = classify(repo, base, repo.commit('edit'));
+  assert.equal(decision.test_suite, 'full');
+  assert.equal(decision.run_platforms, false);
 });
 
 test('CLI writes a structured routing summary when GITHUB_STEP_SUMMARY is set', (t) => {
   const repo = createGitFixture(t);
-  repo.write('docs/architecture/overview.md', '# initial\n');
+  const overview = 'docs/architecture/overview.md';
+  repo.write(overview, '# initial\n');
+  writeManifest(repo, [{ path: overview, consumers: [] }]);
   const base = repo.commit('seed');
-  repo.write('docs/architecture/overview.md', '# updated\n');
+  repo.write(overview, '# updated\n');
   const head = repo.commit('edit architecture doc');
   const eventPath = join(repo.root, 'event.json');
   const outputPath = join(repo.root, 'output.txt');
