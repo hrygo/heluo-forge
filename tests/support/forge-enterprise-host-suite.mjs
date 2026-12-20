@@ -315,3 +315,25 @@ export function setup(t, rawOptions = {}) {
 }
 
 export const namedRow = (patch) => injectPatchConfig(patch, 'heluo-iam', { configFrom: 'unified-file' });
+
+/** The paths a probe asks the Host about, and what each answered. */
+export const PROBE_PATHS = [fileIam.redirectPath, '/iam/callback', '/enterprise/callback', '/own/callback', '/probe-not-a-route'];
+export const control = '/probe-not-a-route';
+export function observe(fx, ...extra) {
+  const { before, routes } = fx.boot({ probePaths: PROBE_PATHS }, ...extra);
+  const status = Object.fromEntries(routes.map(({ path, status }) => [path, status]));
+  // IAM's callback route answers a GET that carries no code with 400; a path nobody registered
+  // gets the Host's own answer for it.
+  const registered = (path) => status[path] === 400;
+  assert.notEqual(status[control], 400, `the control path is not an IAM route (status ${status[control]})`);
+  return { ...before, status, registered };
+}
+export const identityKeys = ['contractVersion', 'network', 'packageName', 'profile', 'version'];
+
+/** The `xiaoyuan` namespace of a unified file, as the employee build writes it from the nine keys. */
+export const fileXiaoyuan = Object.freeze({
+  dev: { apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://broker-dev.corp.example:6650', pulsarNamespace: 'aim/dev-ns' },
+  office: { apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar+ssl://broker-oa.corp.example:6651', pulsarNamespace: 'aim/oa-ns' },
+  botName: 'corp-helper',
+});
+export const xiaoyuanApi = '/api/forge-xiaoyuan';

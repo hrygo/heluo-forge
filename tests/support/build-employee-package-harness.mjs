@@ -1,0 +1,71 @@
+/**
+ * Shared fixtures for the employee package builder tests.
+ */
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ENTERPRISE_CONFIG_FILE, parseEnterpriseConfig } from '../../scripts/lib/enterprise-config-file.mjs';
+import { PrivateBundleError } from '../../scripts/lib/private-bundle.mjs';
+import { RELEASE_CONFIG_SECRET, RELEASE_DOCUMENT_KEYS, releaseDocumentOf } from '../../scripts/lib/release-config.mjs';
+import { selectionOf, temp } from './employee-package-fixture.mjs';
+
+export const TAG = 'v1.2.3';
+export const ENTRY = '@heluo/forge-enterprise-bundle';
+export const ENGINEERING = '@heluo/forge-engineering-bundle';
+export const BASE_ONLY = {};
+
+/** The unified configuration file of a built package, parsed. */
+export const enterpriseConfigOf = (output) => {
+  const parsed = parseEnterpriseConfig(readFileSync(join(output, ENTERPRISE_CONFIG_FILE), 'utf8'));
+  assert.equal(parsed.ok, true, `the package's ${ENTERPRISE_CONFIG_FILE} is not well-formed: ${parsed.reason ?? ''}`);
+  return parsed.value;
+};
+
+/** The release configuration document as the staging step hands it to the build: a mode-600 file. */
+export function writeDocument(t, values, { text } = {}) {
+  const file = join(temp(t, 'forge-employee-document-'), 'release-config.json');
+  writeFileSync(file, text ?? `${JSON.stringify(values, null, 2)}\n`, { mode: 0o600 });
+  return file;
+}
+
+/**
+ * The document an administrator saves for these values: its two parts, a section per namespace,
+ * and the keys it can carry at their paths and no other.
+ */
+export const documentOf = (values) => releaseDocumentOf(Object.fromEntries(Object.entries(values).filter(([key]) => RELEASE_DOCUMENT_KEYS.includes(key))));
+
+/** The environment of a rehearsal that hands a document over: the one variable the staging step reads. */
+export const envOf = (text) => ({ [RELEASE_CONFIG_SECRET]: text });
+
+/** The build configuration of a package that lists these plugin directories and nothing else: what the build reads from `deploy/build.json`, as a test states it to the build. */
+export const listing = (...directories) => selectionOf({ 'common.build.desktopExtensions': directories.join(', ') });
+
+export function expectCode(fn, code, pattern) {
+  assert.throws(fn, (error) => {
+    assert.equal(error instanceof PrivateBundleError || error?.name === 'EmployeePackageError', true, `expected a coded error, got ${error?.message}`);
+    assert.equal(error.code, code, `expected ${code}, got ${error.code}: ${error.message}`);
+    if (pattern !== undefined) assert.match(error.message, pattern);
+    return true;
+  });
+}
+
+/** Every file under `directory`, relative to it with forward slashes. */
+export function filesUnder(directory) {
+  const files = [];
+  const walk = (current) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const path = join(current, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else files.push(path.slice(directory.length + 1).split('\\').join('/'));
+    }
+  };
+  walk(directory);
+  return files.sort();
+}
+
+export function writeEnvFile(t, values) {
+  const root = temp(t ?? { after() {} }, 'forge-employee-env-');
+  const file = join(root, 'employee.env');
+  writeFileSync(file, `${Object.entries(values).map(([key, value]) => `${key}=${value}`).join('\n')}\n`, { mode: 0o600 });
+  return file;
+}
