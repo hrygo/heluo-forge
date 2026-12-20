@@ -14,6 +14,14 @@ export const ENTRY = '@heluo/forge-enterprise-bundle';
 export const ENGINEERING = '@heluo/forge-engineering-bundle';
 export const BASE_ONLY = {};
 
+export const TELEMETRY = {
+  'plugin.telemetry.clusterName': 'forge-test',
+  'plugin.telemetry.dev.clusterNodes': 'https://es-dev.corp.example',
+  'plugin.telemetry.office.clusterNodes': 'https://es-office.corp.example',
+  'plugin.telemetry.secrets.username': 'synthetic-es-writer',
+  'plugin.telemetry.secrets.password': 'synthetic-es-credential',
+};
+
 /** The unified configuration file of a built package, parsed. */
 export const enterpriseConfigOf = (output) => {
   const parsed = parseEnterpriseConfig(readFileSync(join(output, ENTERPRISE_CONFIG_FILE), 'utf8'));
@@ -47,6 +55,19 @@ export function expectCode(fn, code, pattern) {
     if (pattern !== undefined) assert.match(error.message, pattern);
     return true;
   });
+}
+
+/**
+ * What `fn` refused with. The parser of the document states its refusals as errors that carry a
+ * code and no class of their own, so a test that must read the message takes the error itself.
+ */
+export function refusalOf(fn) {
+  try {
+    fn();
+  } catch (error) {
+    return error;
+  }
+  return assert.fail('expected a refusal');
 }
 
 /** Every file under `directory`, relative to it with forward slashes. */
