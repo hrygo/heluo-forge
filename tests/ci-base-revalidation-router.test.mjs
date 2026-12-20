@@ -176,7 +176,9 @@ test('base revalidation checks out the exact merge and verifies SHA, parents, me
   assert.match(checkWorkflow, /Select full verification for a revalidated PR base/u);
   assert.match(checkWorkflow, /id: changelog_policy[\s\S]*?github\.event_name == 'pull_request_target' && inputs\.revalidate_base == true/u);
   assert.match(checkWorkflow, /ref: \$\{\{ needs\.classify-and-route\.outputs\.checkout_ref \|\| github\.sha \}\}/u);
-  assert.match(checkWorkflow, /Cache locked DSH and pnpm packages[\s\S]*?github\.event_name == 'pull_request_target' && inputs\.revalidate_base == true/u);
+  assert.match(checkWorkflow, /Restore DSH npm cache \(read-only\)[\s\S]*?github\.event_name == 'pull_request_target' && inputs\.revalidate_base == true/u);
+  assert.match(checkWorkflow, /REVALIDATE_BASE: \$\{\{ github\.event_name == 'pull_request_target' && inputs\.revalidate_base == true \}\}/u);
+  assert.match(checkWorkflow, /if \[ "\$\{REVALIDATE_BASE:-false\}" = "true" \]; then cache=off; fi/u);
 });
 
 test('finalizer waits for post-edit attestation, rechecks metadata and publishes exact check outcomes', () => {
