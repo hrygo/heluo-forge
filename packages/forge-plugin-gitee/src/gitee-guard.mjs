@@ -91,7 +91,7 @@ function repoOf(target) {
   return cut === -1 ? raw : raw.slice(0, cut);
 }
 
-// CI L1 hosted validation probe for issue #1204 after splitting the Host suite.
+// CI L1 hosted validation probe for issue #1204 with bounded test-file concurrency.
 
 function denial({ status = 'denied', action, target, tool, rule, reason, detail = null, mayHaveSideEffect = false, calls = 0, policyCode }) {
   return Object.freeze({
