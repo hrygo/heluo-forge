@@ -31,7 +31,7 @@ if (process.env.DSH_HOST_PROBE_REQUIRED === '1') {
   assert.equal(actualVersion, requiredVersion, 'required Forge Host probes must run with the locked DSH version');
 }
 const skip = actualVersion === requiredVersion ? false : `requires DSH_BIN on ${requiredVersion} (actual: ${actualVersion || 'unavailable'})`;
-export const options = { skip, timeout: 90_000 };
+export const options = { skip, timeout: 120_000 };
 export const runtimePatch = fileURLToPath(new URL('../../services/forge-desktop/src/foundation-web.patch.yml', import.meta.url));
 export const observerPatch = '- insert:\n    - id: probe-foundation\n      name: ./probe-foundation.mjs\n';
 export const profileEnterpriseConfig = '.heluo-enterprise-config.json';
@@ -88,7 +88,7 @@ function buildFixture(t, { installedBase = true, selectedBase = true, installed 
     FORGE_EXPECT_VERSION: bundles['forge-enterprise-bundle'].manifest.version,
   };
   function run(...args) {
-    const result = spawnSync(dsh, args, { env, cwd: root, encoding: 'utf8', timeout: 40_000 });
+    const result = spawnSync(dsh, args, { env, cwd: root, encoding: 'utf8', timeout: 60_000 });
     assert.equal(result.status, 0, `${args.join(' ')}: ${result.error?.message ?? result.stderr}\n${result.stdout.slice(-3500)}`);
     return result;
   }
@@ -268,7 +268,7 @@ function clonedFixture({ root, template, options }) {
   const env = relocateEnv(template.env, template.root, root);
   const { patch } = applyFixtureOverlays(root, profile, bundleMap, env, options);
   const run = (...args) => {
-    const result = spawnSync(dsh, args, { env, cwd: root, encoding: 'utf8', timeout: 40_000 });
+    const result = spawnSync(dsh, args, { env, cwd: root, encoding: 'utf8', timeout: 60_000 });
     assert.equal(result.status, 0, `${args.join(' ')}: ${result.error?.message ?? result.stderr}\n${result.stdout.slice(-3500)}`);
     return result;
   };

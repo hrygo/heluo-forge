@@ -83,7 +83,7 @@ function run(repo, options, runner, logs = []) {
 test('probe arguments and enums are closed', () => {
   assert.deepEqual([...DSH_PROBE_MODES], ['contract', 'rehearsal']);
   assert.deepEqual([...DSH_PROBE_CACHE_MODES], ['on', 'off']);
-  assert.equal(L1_TEST_CONCURRENCY, 4, 'L1 must stay within the four-vCPU hosted runner budget');
+  assert.equal(L1_TEST_CONCURRENCY, 6, 'L1 must stay below the oversubscribed eight-file concurrency');
   assert.deepEqual(parseDshProbeArgs(['--mode=contract', '--cache=off']), { mode: 'contract', cache: 'off' });
   assert.deepEqual(parseDshProbeArgs(['--mode', 'rehearsal', '--cache', 'on']), { mode: 'rehearsal', cache: 'on' });
   for (const argv of [
