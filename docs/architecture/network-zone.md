@@ -331,3 +331,5 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 | 哪些随包扩展只适用单一网络 | 各扩展负责人，经仓库构建配置文件 `deploy/build.json` 里该扩展的区域键给出，随代码评审；扩展先由平台组登记进声明 | 同上 |
 | 终端换网络后重跑安装器时，已装入的单区域扩展是否应当停用 | 项目负责人 | 首个单区域扩展交付前 |
 | 目标 dop 是否遵从 `--api-endpoint` | DevOps CLI 提供方 | DevOps 接入联调前 |
+
+<!-- CI docs-lane hosted validation probe for issue #1204. -->
