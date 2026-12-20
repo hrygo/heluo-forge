@@ -74,8 +74,8 @@ test('the required Ubuntu summary fails closed unless exactly the chosen lane pa
     'node --run check:changelog', 'node scripts/check-skills.mjs', 'node --test tests/register-consistency.test.mjs',
   ]);
   const [first, second] = fullLanes.map((id) => jobs.get(id));
-  assert.match(first, /run: node --test --test-shard=1\/2 --test-timeout=120000$/mu);
-  assert.match(second, /run: node --test --test-shard=2\/2 --test-timeout=120000$/mu);
+  assert.match(first, /run: node --test --test-shard=1\/2 --test-concurrency=4 --test-timeout=120000$/mu);
+  assert.match(second, /run: node --test --test-shard=2\/2 --test-concurrency=4 --test-timeout=120000$/mu);
   assert.doesNotMatch(first, /run-unit-shard\.mjs/u);
   assert.doesNotMatch(second, /run-unit-shard\.mjs/u);
   assert.doesNotMatch(first, /check:static|pr-agent-coverage/u);
