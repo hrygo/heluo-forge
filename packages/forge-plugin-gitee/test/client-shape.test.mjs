@@ -1329,3 +1329,92 @@ test('UAT Run2 Gitee #1/#2: 恢复自动查找且 ready=false 不误报验证通
     runtime.resetAll();
   }
 });
+
+test('UAT Run3 Gitee: 仅剩超时 override 且清空超时后 ready=false 时，不显示绿色「已自动保存并验证通过。」', async () => {
+  const baseSnapshot = JSON.parse(JSON.stringify(SNAPSHOT));
+  baseSnapshot.ready = false;
+  baseSnapshot.entries.cliPath.override = null;
+  baseSnapshot.entries.cliPath.value = null;
+  baseSnapshot.entries.cliPath.path = null;
+  baseSnapshot.entries.timeoutMs.override = 30000;
+  baseSnapshot.entries.timeoutMs.value = 30000;
+
+  let currentSnapshot = JSON.parse(JSON.stringify(baseSnapshot));
+  let getCount = 0;
+  const posts = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).startsWith('/api/forge-iam/ext-credentials')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ credentials: [{ extensionId: 'gitee', state: 'UNSET_NO_HOSTED', envHitNames: [] }] }),
+      };
+    }
+    if ((init.method ?? 'GET') === 'POST') {
+      const parsed = JSON.parse(init.body);
+      posts.push(parsed);
+      if (parsed.fields?.timeoutMs === null) {
+        currentSnapshot = JSON.parse(JSON.stringify(currentSnapshot));
+        currentSnapshot.ready = false;
+        currentSnapshot.entries.timeoutMs.override = null;
+        currentSnapshot.entries.timeoutMs.value = 20000;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, snapshot: currentSnapshot }),
+      };
+    }
+    getCount += 1;
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(currentSnapshot)) };
+  };
+
+  const t = zhTranslate();
+  runtime.resetAll();
+  const render = () => {
+    runtime.reset();
+    return CLIENT.module.GiteeEngineeringTab({ t });
+  };
+  const findById = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findById(item, id);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (node.props?.id === id) return node;
+    return findById(node.children, id);
+  };
+
+  try {
+    render();
+    await runtime.flushEffects();
+    await waitFor(() => getCount >= 1);
+    await tick();
+
+    findButton(render(), '高级设置').props.onClick();
+    await tick();
+
+    const timeoutInput = findById(render(), 'fge-tab-timeout-sec');
+    assert.equal(timeoutInput?.props?.value, '30');
+    timeoutInput.props.onChange({ target: { value: '' } });
+    timeoutInput.props.onBlur({ target: { value: '' } });
+    await waitFor(() => posts.length >= 1);
+    await tick();
+
+    assert.deepEqual(posts[0].fields, { timeoutMs: null });
+    const tree = render();
+    const text = flatten(tree).join('\n');
+    assert.ok(text.includes('待配置'), '顶部应保持待配置');
+    assert.ok(text.includes('已自动保存。'), '应显示中性的「已自动保存。」');
+    assert.ok(!text.includes('已自动保存并验证通过。'), 'ready=false 时清空超时不得显示「已自动保存并验证通过。」');
+    const okFeedback = collectNodes(tree).find((node) => String(node.props?.className ?? '').includes('fge-tab-feedback-ok'));
+    assert.equal(okFeedback, undefined, 'ready=false 时清空超时反馈不得使用绿色 ok 样式');
+  } finally {
+    globalThis.fetch = previousFetch;
+    runtime.resetAll();
+  }
+});

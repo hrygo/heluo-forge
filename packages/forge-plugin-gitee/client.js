@@ -337,6 +337,7 @@ window.__ModuleLoader__.load({
       'tab.invalid.timeoutSeconds': '请输入 1 到 600 之间的整数秒数。',
       'tab.feedback.saving': '正在保存并验证…',
       'tab.feedback.saved': '已自动保存并验证通过。',
+      'tab.feedback.savedOnly': '已自动保存。',
       'tab.feedback.restored': '已恢复自动查找并保存。',
       'tab.feedback.checkWarn': '已保存，但工具暂未通过验证，请检查所选文件是否正确。',
       'tab.feedback.conflict': '配置刚刚发生变化，已为您重新读取最新状态。',
@@ -466,6 +467,7 @@ window.__ModuleLoader__.load({
       'tab.invalid.timeoutSeconds': 'Enter a whole number between 1 and 600 seconds.',
       'tab.feedback.saving': 'Saving and verifying…',
       'tab.feedback.saved': 'Saved and verified automatically.',
+      'tab.feedback.savedOnly': 'Saved automatically.',
       'tab.feedback.restored': 'Restored auto-detect and saved.',
       'tab.feedback.checkWarn': 'Saved, but verification did not pass yet. Please check the selected file.',
       'tab.feedback.conflict': 'Settings changed elsewhere; refreshed the latest status.',
@@ -1695,6 +1697,7 @@ window.__ModuleLoader__.load({
             setReading({ mode: writable ? 'ready' : 'degraded', snapshot: body.snapshot });
           }
           const isRestored = Object.prototype.hasOwnProperty.call(fields, 'cliPath') && fields.cliPath === null;
+          const selfcheckPassed = body.selfcheck !== undefined && body.selfcheck !== null && body.selfcheck.ok === true;
           const selfcheckFailed = body.selfcheck !== undefined && body.selfcheck !== null && body.selfcheck.ok !== true;
           const snapNotReady = body.snapshot !== null && typeof body.snapshot === 'object'
             && (body.snapshot.ready === false || Boolean(body.snapshot.entries?.cliPath?.reason));
@@ -1705,8 +1708,10 @@ window.__ModuleLoader__.load({
             });
           } else if (selfcheckFailed || (Object.prototype.hasOwnProperty.call(fields, 'cliPath') && snapNotReady)) {
             setFeedback({ tone: 'warn', text: t('tab.feedback.checkWarn') });
+          } else if (snapNotReady) {
+            setFeedback({ tone: 'info', text: t('tab.feedback.savedOnly') });
           } else {
-            setFeedback({ tone: 'ok', text: t('tab.feedback.saved') });
+            setFeedback({ tone: 'ok', text: selfcheckPassed ? t('tab.feedback.saved') : t('tab.feedback.savedOnly') });
           }
         } catch {
           if (!mountedRef.current) return;
