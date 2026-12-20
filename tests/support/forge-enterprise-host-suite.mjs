@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readBundleEntries } from '../../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../../scripts/lib/bundle-write.mjs';
@@ -57,7 +57,7 @@ function variantOf(t, tarball, rewrite) {
 }
 
 let bundles;
-export function setup(t, { installedBase = true, selectedBase = true, installed = consumers, selected = installed, oldBase = false, disabledIam = false, managed = false, disableHmr = false, existingHooks = false, shadowed = false, directInternal = false, hostProbe = true, profile = 'forgeharnessprobe', basePatch, profilePatch = '', xiaoyuanOn = false } = {}) {
+function buildFixture(t, { installedBase = true, selectedBase = true, installed = consumers, selected = installed, oldBase = false, disabledIam = false, managed = false, disableHmr = false, existingHooks = false, shadowed = false, directInternal = false, hostProbe = true, profile = 'forgeharnessprobe', basePatch, profilePatch = '', xiaoyuanOn = false } = {}) {
   bundles ??= (() => {
     const output = mkdtempSync(join(tmpdir(), 'forge-host-artifacts-'));
     process.on('exit', () => rmSync(output, { recursive: true, force: true }));
@@ -156,6 +156,29 @@ export function setup(t, { installedBase = true, selectedBase = true, installed 
   const manifest = JSON.parse(readFileSync(path, 'utf8'));
   manifest.dsh.profile.bundles = [...original.dsh.profile.bundles, ...selectedBase ? [base] : [], ...selected.map((name) => `@heluo/${name}`)];
   writeFileSync(path, JSON.stringify(manifest));
+  const { patch } = applyFixtureOverlays(root, profile, bundles, env, { managed, disableHmr, disabledIam, hostProbe, profilePatch, existingHooks });
+  // What the last boot wrote to stderr, where the Host and the plugins report a failed activation.
+  const output = { stderr: '' };
+  return {
+    env, dir, root, profile, bundles, manifest,
+    // The profile's own patch layer, as the fixture wrote it.
+    patch: patch || '[]\n',
+    dump: () => run('--profile', profile, '--dump-config').stdout,
+    // The profile's isolated pnpm env is offline for both commands; only add accepts these flags.
+    plugin: (action, ...args) => run('plugin', '--profile', profile, action, ...args, ...(action === 'add' ? ['--offline', '--ignore-scripts'] : [])),
+    output,
+    boot(input = {}, ...overlays) {
+      env.FORGE_HOST_INPUT = JSON.stringify(input);
+      const result = run('--profile', profile, ...overlays, '--host', '127.0.0.1', '--port', '0', '--no-open');
+      output.stderr = result.stderr;
+      assert.ok(existsSync(env.FORGE_HOST_RESULT), 'Host probe ran');
+      return JSON.parse(readFileSync(env.FORGE_HOST_RESULT, 'utf8'));
+    },
+  };
+}
+
+function applyFixtureOverlays(root, profile, bundleMap, env, { managed, disableHmr, disabledIam, hostProbe, profilePatch, existingHooks }) {
+  const dir = join(root, 'home', 'profiles', profile);
   const patch = [
     managed && '- id: plugin-manager\n  disabled: false\n',
     disableHmr && '- id: hmr\n  disabled: true\n',
@@ -166,7 +189,7 @@ export function setup(t, { installedBase = true, selectedBase = true, installed 
   writeFileSync(join(dir, 'cordis.patch.yml'), patch || '[]\n');
   if (hostProbe) writeFileSync(join(dir, 'probe-foundation.mjs'), readFileSync(new URL('./forge-enterprise-host.mjs', import.meta.url)));
   if (managed) {
-    const { manifest: pkg, tarball } = bundles['forge-enterprise-bundle'];
+    const { manifest: pkg, tarball } = bundleMap['forge-enterprise-bundle'];
     writeFileSync(join(dir, '.heluo-enterprise-install.json'), JSON.stringify({
       schema: 1, package: base, version: pkg.version,
       tarballSha256: createHash('sha256').update(readFileSync(tarball)).digest('hex'),
@@ -191,14 +214,71 @@ export function setup(t, { installedBase = true, selectedBase = true, installed 
       writeFileSync(local, makeHook('local'));
     }
   }
-  // What the last boot wrote to stderr, where the Host and the plugins report a failed activation.
+  return { patch: patch || '[]\n' };
+}
+
+const profileTemplates = new Map();
+
+function normalizeSetupOptions({
+  installedBase = true,
+  selectedBase = true,
+  installed = consumers,
+  selected = installed,
+  oldBase = false,
+  disabledIam = false,
+  managed = false,
+  disableHmr = false,
+  existingHooks = false,
+  shadowed = false,
+  directInternal = false,
+  hostProbe = true,
+  profile = 'forgeharnessprobe',
+  basePatch,
+  profilePatch = '',
+  xiaoyuanOn = false,
+} = {}) {
+  return { installedBase, selectedBase, installed, selected, oldBase, disabledIam, managed, disableHmr, existingHooks, shadowed, directInternal, hostProbe, profile, basePatch, profilePatch, xiaoyuanOn };
+}
+
+function profileTemplateKey(options) {
+  return JSON.stringify([
+    options.installedBase,
+    options.selectedBase,
+    options.installed,
+    options.selected,
+    options.oldBase,
+    options.shadowed,
+    options.directInternal,
+    options.profile,
+    typeof options.basePatch === 'function' ? Function.prototype.toString.call(options.basePatch) : options.basePatch,
+    options.xiaoyuanOn,
+  ]);
+}
+
+function relocateEnv(env, fromRoot, toRoot) {
+  const prefix = `${fromRoot}${sep}`;
+  return Object.fromEntries(Object.entries(env).map(([key, value]) => [
+    key,
+    key !== 'pnpm_config_store_dir' && typeof value === 'string' && (value === fromRoot || value.startsWith(prefix))
+      ? `${toRoot}${value.slice(fromRoot.length)}`
+      : value,
+  ]));
+}
+
+function clonedFixture({ root, template, options }) {
+  const { bundles: bundleMap, profile, manifest } = template;
+  const dir = join(root, 'home', 'profiles', profile);
+  const env = relocateEnv(template.env, template.root, root);
+  const { patch } = applyFixtureOverlays(root, profile, bundleMap, env, options);
+  const run = (...args) => {
+    const result = spawnSync(dsh, args, { env, cwd: root, encoding: 'utf8', timeout: 40_000 });
+    assert.equal(result.status, 0, `${args.join(' ')}: ${result.error?.message ?? result.stderr}\n${result.stdout.slice(-3500)}`);
+    return result;
+  };
   const output = { stderr: '' };
   return {
-    env, dir, root, profile, bundles, manifest,
-    // The profile's own patch layer, as the fixture wrote it.
-    patch: patch || '[]\n',
+    env, dir, root, profile, bundles: bundleMap, manifest: structuredClone(manifest), patch,
     dump: () => run('--profile', profile, '--dump-config').stdout,
-    // The profile's isolated pnpm env is offline for both commands; only add accepts these flags.
     plugin: (action, ...args) => run('plugin', '--profile', profile, action, ...args, ...(action === 'add' ? ['--offline', '--ignore-scripts'] : [])),
     output,
     boot(input = {}, ...overlays) {
@@ -209,6 +289,32 @@ export function setup(t, { installedBase = true, selectedBase = true, installed 
       return JSON.parse(readFileSync(env.FORGE_HOST_RESULT, 'utf8'));
     },
   };
+}
+
+export function setup(t, rawOptions = {}) {
+  const options = normalizeSetupOptions(rawOptions);
+  const key = profileTemplateKey(options);
+  let template = profileTemplates.get(key);
+  if (template === undefined) {
+    // Profiles that differ only in patch, receipt or hook overlays share one installed base.
+    // The template outlives individual tests; every test receives its own copied profile tree.
+    const exitScope = { after(callback) { process.once('exit', callback); } };
+    template = buildFixture(exitScope, {
+      ...options, managed: false, disableHmr: false, disabledIam: false, existingHooks: false, hostProbe: false, profilePatch: '',
+    });
+    profileTemplates.set(key, template);
+  }
+  const root = mkdtempSync(join(tmpdir(), 'forge-foundation-host-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  rmSync(root, { recursive: true, force: true });
+  const templateStore = join(template.root, 'store');
+  // pnpm records its absolute store path in node_modules/.modules.yaml; keep every
+  // clone on the template store so offline reinstall stays valid without copying cache bytes.
+  cpSync(template.root, root, {
+    recursive: true, verbatimSymlinks: true, preserveTimestamps: true,
+    filter: (source) => source !== templateStore && !source.startsWith(`${templateStore}${sep}`),
+  });
+  return clonedFixture({ root, template, options });
 }
 
 export const namedRow = (patch) => injectPatchConfig(patch, 'heluo-iam', { configFrom: 'unified-file' });
