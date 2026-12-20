@@ -8,12 +8,9 @@ import { NETWORK_ZONE_RECORD_FILE } from '../packages/forge-enterprise-bundle/sr
 import { createRuntime } from '../services/forge-desktop/src/runtime.mjs';
 
 import {
-  base, consumers, xiaoyuan, dsh, options, runtimePatch,
+  base, pipelinePackages, childIds, xiaoyuan, dsh, options, runtimePatch,
   profileEnterpriseConfig, fileIam, fileDesktop, unifiedFile, setup, namedRow,
 } from './support/forge-enterprise-host-suite.mjs';
-
-const pipelinePackages = consumers.map((name) => `@heluo/${name}`);
-const childIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'heluo-browser-automation-skill', 'forge-devops', 'heluo-gitee', 'heluo-devops-workbench', 'heluo-skills-manager', 'forge-experts'];
 
 test('strict native Host verification fails rather than skipping a wrong DSH executable', () => {
   const env = { ...process.env, DSH_BIN: process.execPath };

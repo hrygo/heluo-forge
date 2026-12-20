@@ -10,6 +10,7 @@ import { readDshVersion } from '../scripts/lib/dsh-version.mjs';
 import {
   DSH_PROBE_CACHE_MODES,
   DSH_PROBE_MODES,
+  L1_TEST_CONCURRENCY,
   L1_TEST_FILES,
   L2_PROFILES,
   parseDshProbeArgs,
@@ -113,7 +114,7 @@ test('contract mode runs one uncached install, verifies exact versions, runs L1 
   assert.equal(result.cacheIntegrity, 'ephemeral');
 
   const l1 = calls.find((call) => call.command === process.execPath);
-  assert.deepEqual(l1.args, ['--test', ...L1_TEST_FILES]);
+  assert.deepEqual(l1.args, ['--test', `--test-concurrency=${L1_TEST_CONCURRENCY}`, ...L1_TEST_FILES]);
   assert.equal(l1.env.DSH_HOST_PROBE_REQUIRED, '1');
   assert.ok(!calls.some((call) => call.env?.DSH_INSTALL_REHEARSAL === '1'), 'contract mode must not run L2');
   assert.ok(logs.some((line) => line.includes('[dsh-probe timing] L1 contract probes:')));
@@ -135,7 +136,7 @@ test('rehearsal mode verifies a cache hit, then runs L1 and L2 web/sdk in order'
   assert.equal(existsSync(join(cacheDir, 'marker')), true, 'a verified cache is not discarded');
 
   const nodeCalls = calls.filter((call) => call.command === process.execPath);
-  assert.deepEqual(nodeCalls[0].args, ['--test', ...L1_TEST_FILES]);
+  assert.deepEqual(nodeCalls[0].args, ['--test', `--test-concurrency=${L1_TEST_CONCURRENCY}`, ...L1_TEST_FILES]);
   assert.deepEqual(nodeCalls.slice(1).map((call) => call.env.DSH_HOST_PROBE_PROFILE), [...L2_PROFILES]);
   assert.ok(nodeCalls.slice(1).every((call) => call.args[0] === '--test' && call.args[1] === 'tests/bundle-install-rehearsal.test.mjs'));
   assert.equal(result.cacheIntegrity, 'verified');

@@ -6,7 +6,7 @@ import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { SUITE_MEMBER_LINKS } from '../scripts/init-enterprise-plugin.mjs';
 
 import {
-  base, dsh, options, setup,
+  base, childIds, dsh, options, pipelinePackages, setup,
 } from './support/forge-enterprise-host-suite.mjs';
 
 test('one current base gates every downstream, deduplicates suite members, and withdraws on live dependency loss', options, (t) => {
