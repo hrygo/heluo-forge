@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseFragmentFilename } from './lib/changelog.mjs';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
 export const DSH_MODES = Object.freeze(['none', 'contract', 'rehearsal']);
@@ -183,8 +184,9 @@ const ISOLATED_NON_PLATFORM_FILES = new Set([
 ]);
 
 // Only these explicitly reviewed business-package source prefixes may take the
-// L1 contract route. Manifests, patch files, tests, packaging scripts and any
-// new or unknown path are outside this allowlist and default to rehearsal.
+// L1 contract route. A regular PR may also add or update a valid changelog
+// fragment; manifests, patch files, tests, packaging scripts and any other path
+// are outside this allowlist and default to rehearsal.
 export const DSH_L1_SAFE_INPUTS = Object.freeze([
   'packages/forge-core-brand/src/',
   'packages/forge-core-credentials-keychain/src/',
@@ -215,6 +217,12 @@ function isDshL1SafeInput(path) {
 
 function isApprovedDocPath(path) {
   return APPROVED_ROOT_DOCS.has(path) || (path.startsWith('docs/') && path.endsWith('.md'));
+}
+
+function isChangelogFragmentPath(path) {
+  if (!path.startsWith('changelog.d/')) return false;
+  const name = path.slice('changelog.d/'.length);
+  return name.length > 0 && !name.includes('/') && parseFragmentFilename(name) !== null;
 }
 
 function isDocsLaneEdit({ path, status }) {
@@ -254,7 +262,10 @@ function isPortableRegularChange({ path, status, oldMode, newMode }, tree) {
 }
 
 function classifyDshMode(changes) {
-  if (changes.every(({ path }) => isDshL1SafeInput(path))) return 'contract';
+  const hasBusinessSource = changes.some(({ path }) => isDshL1SafeInput(path));
+  const onlySafeChanges = changes.every(({ path, status }) => isDshL1SafeInput(path)
+    || ((status === 'A' || status === 'M') && isChangelogFragmentPath(path)));
+  if (hasBusinessSource && onlySafeChanges) return 'contract';
   const isolatedOnly = changes.every(({ path }) => isIsolatedNonPlatformPath(path));
   const touchesDshIsolatedInput = changes.some(({ path }) => DSH_REHEARSAL_ISOLATED_INPUTS.has(path));
   return isolatedOnly && !touchesDshIsolatedInput ? 'none' : 'rehearsal';

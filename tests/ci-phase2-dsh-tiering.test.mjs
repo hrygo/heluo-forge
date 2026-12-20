@@ -108,6 +108,41 @@ test('only the explicit safe business-source allowlist takes contract mode', (t)
   }
 });
 
+test('valid changelog fragments accompanying safe business sources keep the contract route', (t) => {
+  const repo = createGitFixture(t);
+  let base = repo.base;
+  repo.write('packages/forge-plugin-devops/src/index.mjs', 'export const changed = 1;\n');
+  repo.write('changelog.d/1204-dsh-l1.added.md', '- 安全业务变更。\n');
+  const withFragment = repo.commit('safe source plus valid fragment');
+  const contract = classify(repo, base, withFragment);
+  assert.equal(contract.test_suite, 'full');
+  assert.equal(contract.run_platforms, true);
+  assert.equal(contract.dsh_mode, 'contract');
+
+  base = withFragment;
+  repo.write('packages/forge-plugin-devops/src/index.mjs', 'export const changed = 2;\n');
+  repo.write('changelog.d/1204-dsh-l1.added.md', '- 更新安全业务变更。\n');
+  const editedFragment = repo.commit('safe source plus fragment edit');
+  assert.equal(classify(repo, base, editedFragment).dsh_mode, 'contract');
+
+  base = editedFragment;
+  repo.write('packages/forge-plugin-devops/src/index.mjs', 'export const changed = 3;\n');
+  rmSync(join(repo.root, 'changelog.d/1204-dsh-l1.added.md'));
+  const deletedFragment = repo.commit('safe source plus fragment deletion');
+  assert.equal(classify(repo, base, deletedFragment).dsh_mode, 'rehearsal');
+
+  base = deletedFragment;
+  repo.write('packages/forge-plugin-devops/src/index.mjs', 'export const changed = 4;\n');
+  repo.write('changelog.d/not-a-fragment.md', '- invalid\n');
+  const invalidFragment = repo.commit('safe source plus invalid fragment');
+  assert.equal(classify(repo, base, invalidFragment).dsh_mode, 'rehearsal');
+
+  const fragmentRepo = createGitFixture(t);
+  fragmentRepo.write('changelog.d/1204-only.added.md', '- only fragment\n');
+  const fragmentOnly = classify(fragmentRepo, fragmentRepo.base, fragmentRepo.commit('valid fragment only'));
+  assert.equal(fragmentOnly.dsh_mode, 'none');
+});
+
 test('DSH lifecycle, package closure, tests, fixtures and unknown paths all default to rehearsal', (t) => {
   const repo = createGitFixture(t);
   const rehearsalPaths = [
