@@ -34,7 +34,10 @@ export const L1_TEST_FILES = Object.freeze([
   'tests/forge-enterprise-host-xiaoyuan.test.mjs',
   'tests/host-probe.test.mjs',
 ]);
-export const L1_TEST_CONCURRENCY = Math.min(8, L1_TEST_FILES.length);
+// Each file starts one or more DSH Host processes. Keep the file concurrency
+// within the four-vCPU hosted runner so boot work does not trip the Host
+// fixture's fixed 40s child-process timeout under CPU contention.
+export const L1_TEST_CONCURRENCY = Math.min(4, L1_TEST_FILES.length);
 export const L2_PROFILES = Object.freeze(['web', 'sdk']);
 const HOST_TEST_BUNDLES_SCRIPT = 'scripts/ci/prepare-host-test-bundles.mjs';
 
