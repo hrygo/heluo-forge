@@ -26,7 +26,7 @@ jobs:
       - name: Print runner capacity
         run: node -e "const os=require('node:os'); console.log({availableParallelism:os.availableParallelism(),cpus:os.cpus().length})"
       - name: Time native shard 1/2
-        run: node --test --test-shard=1/2 --test-timeout=120000 --test-reporter=./scripts/ci/file-timings-reporter.mjs
+        run: node --test --test-shard=1/2 --test-timeout=120000 --test-reporter=dot
 
   shard-2:
     name: time shard 2/2
@@ -45,4 +45,4 @@ jobs:
       - name: Print runner capacity
         run: node -e "const os=require('node:os'); console.log({availableParallelism:os.availableParallelism(),cpus:os.cpus().length})"
       - name: Time native shard 2/2
-        run: node --test --test-shard=2/2 --test-timeout=120000 --test-reporter=./scripts/ci/file-timings-reporter.mjs
+        run: node --test --test-shard=2/2 --test-timeout=120000 --test-reporter=dot
