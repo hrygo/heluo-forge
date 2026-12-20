@@ -161,6 +161,29 @@ function workflowFiles(root) {
     .map((name) => join(dir, name));
 }
 
+function workflowJobBlock(text, id) {
+  const start = new RegExp(`^  ${id}:[ \\t]*$`, 'm').exec(text);
+  if (!start) return '';
+  const rest = text.slice(start.index + start[0].length).replace(/^\n/u, '');
+  const next = /^  [a-z][a-z0-9-]*:[ \t]*$/m.exec(rest);
+  return rest.slice(0, next?.index ?? rest.length);
+}
+
+function workflowTriggers(text, event) {
+  const inline = /^on:[ \t]*([^#\n]*)/m.exec(text)?.[1] ?? '';
+  if (new RegExp(`(?:^|[\\s,\\[{])${event}\\b`).test(inline)) return true;
+  const lines = text.split('\n');
+  const start = lines.findIndex((line) => /^on:[ \t]*$/u.test(line));
+  if (start < 0) return false;
+  const block = [];
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line && !/^\s/u.test(line)) break;
+    block.push(line);
+  }
+  return new RegExp(`^  ${event}:[ \\t]*$`, 'm').test(block.join('\n'));
+}
+
 // The unified build is the one workflow that writes to the repository: it
 // creates the draft Release and uploads assets (CORP-DSH-PLAN-026 §4.0). Every
 // other workflow stays read-only. The write grant is admitted only under the
@@ -521,14 +544,17 @@ export function checkRepo(root) {
   }
 
   const sensitiveAttestationWorkflow = '.github/workflows/sensitive-attestation.yml';
+  const prBaseRevalidationWorkflow = '.github/workflows/pr-base-revalidation.yml';
+  const pullRequestTargetWorkflows = new Set([sensitiveAttestationWorkflow, prBaseRevalidationWorkflow]);
   for (const file of workflowFiles(root)) {
     counts.workflows += 1;
     const name = posix(relative(root, file));
     const text = readFileSync(file, 'utf8');
-    if (text.includes('pull_request_target') && name !== sensitiveAttestationWorkflow) {
+    const triggersPullRequestTarget = workflowTriggers(text, 'pull_request_target');
+    if (triggersPullRequestTarget && !pullRequestTargetWorkflows.has(name)) {
       errors.push(`repo: ${name} must not use pull_request_target`);
     }
-    if (name === sensitiveAttestationWorkflow && text.includes('pull_request_target')) {
+    if (name === sensitiveAttestationWorkflow && triggersPullRequestTarget) {
       // This exception is intentionally narrow: base-only checkout, no PR code
       // checkout/execution, no secrets. The verifier reads git objects only.
       const checkoutUses = [...text.matchAll(/^\s*-?\s*uses:\s*actions\/checkout@/gm)].length;
@@ -548,6 +574,48 @@ export function checkRepo(root) {
         errors.push(`repo: ${name} must not check out code at runtime`);
       }
       if (/secrets\./.test(text)) errors.push(`repo: ${name} must not read secrets`);
+    }
+    if (name === prBaseRevalidationWorkflow && triggersPullRequestTarget) {
+      // This router may call the Checks API and one local reusable workflow,
+      // but it must never check out or execute PR code in a privileged job.
+      // The reusable workflow call is restricted to a read-only job token.
+      const uses = [...text.matchAll(/^[ \t]*(?:-[ \t]*)?uses:[ \t]*([^\s#]+)/gm)].map((match) => match[1]);
+      if (JSON.stringify(uses) !== JSON.stringify(['./.github/workflows/check.yml'])) {
+        errors.push(`repo: ${name} must call exactly the local check.yml reusable workflow and no external action`);
+      }
+      const verifyJob = workflowJobBlock(text, 'verify-exact-base');
+      if (!/^    uses:\s*\.\/\.github\/workflows\/check\.yml\s*$/m.test(verifyJob)) {
+        errors.push(`repo: ${name} must keep the reusable workflow call in verify-exact-base`);
+      }
+      const verifyPermissionBlock = /^    permissions:\s*\n((?:      [a-z-]+:\s*(?:read|write)\s*\n)+)/m.exec(verifyJob);
+      const verifyPermissions = verifyPermissionBlock
+        ? verifyPermissionBlock[1].trimEnd().split('\n').map((line) => line.trim()).sort()
+        : [];
+      if (JSON.stringify(verifyPermissions) !== JSON.stringify(['contents: read', 'pull-requests: read'])) {
+        errors.push(`repo: ${name} must run PR code with only contents: read and pull-requests: read`);
+      }
+      if (/git\s+(?:checkout|switch|worktree)\b/.test(text)) {
+        errors.push(`repo: ${name} must not check out code at runtime`);
+      }
+      if (/secrets\./.test(text)) errors.push(`repo: ${name} must not read secrets`);
+      if (!/github\.event\.changes\.base\s*!=\s*null/.test(text)) {
+        errors.push(`repo: ${name} must only act when pull_request.base changed`);
+      }
+      if (!/^on:\s*\n  pull_request_target:\s*\n    types:\s*\[edited\]\s*$/m.test(text)) {
+        errors.push(`repo: ${name} must listen only to pull_request_target edited events`);
+      }
+      const permissionBlock = /^permissions:\s*\n((?:  [a-z-]+:\s*(?:read|write)\s*\n)+)/m.exec(text);
+      const permissions = permissionBlock
+        ? permissionBlock[1].trimEnd().split('\n').map((line) => line.trim()).sort()
+        : [];
+      const expectedPermissions = [
+        'checks: write',
+        'contents: read',
+        'pull-requests: read',
+      ];
+      if (JSON.stringify(permissions) !== JSON.stringify(expectedPermissions)) {
+        errors.push(`repo: ${name} must grant exactly checks: write, contents: read and pull-requests: read`);
+      }
     }
     if (name === RELEASE_BUNDLE_WORKFLOW) {
       errors.push(...checkReleaseBundleWorkflow(text.replace(/\r$/gm, '').split('\n')));

@@ -1,0 +1,258 @@
+name: PR base revalidation
+
+# pull_request_target loads this router from the trusted base branch. The router
+# itself never checks out or executes PR code. It blocks the old required
+# contexts on the exact head, calls the trusted reusable check.yml with a
+# read-only job token, and publishes the aggregate result after verification.
+on:
+  pull_request_target:
+    types: [edited]
+
+permissions:
+  checks: write
+  contents: read
+  pull-requests: read
+
+concurrency:
+  # Serialize base revalidation for one PR so an older result can never be
+  # published after a newer base change. Title/body edits use a unique no-op
+  # group so they can never replace a pending base-change run.
+  group: ${{ github.event.changes.base != null && format('pr-base-revalidation-{0}', github.event.pull_request.number) || format('pr-base-revalidation-noop-{0}-{1}', github.event.pull_request.number, github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  invalidate-previous-results:
+    name: invalidate previous PR results after target branch change (ubuntu-x64)
+    if: ${{ github.event.changes.base != null }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      verification_run_ids: ${{ steps.block.outputs.verification_run_ids }}
+      attestation_run_id: ${{ steps.block.outputs.attestation_run_id }}
+      event_updated_at: ${{ steps.block.outputs.event_updated_at }}
+    steps:
+      - name: Block old required contexts on the exact PR head
+        id: block
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name }}
+          PR_STATE: ${{ github.event.pull_request.state }}
+          EVENT_UPDATED_AT: ${{ github.event.pull_request.updated_at }}
+        run: |
+          set -euo pipefail
+          created_ids=()
+          finished=false
+          fail_created_checks() {
+            local rc=$?
+            set +e
+            if [ "$finished" != "true" ]; then
+              for id in "${created_ids[@]}"; do
+                gh api --method PATCH "repos/$GITHUB_REPOSITORY/check-runs/$id" \
+                  -f status=completed \
+                  -f conclusion=failure \
+                  -f 'output[title]=PR base revalidation did not start' \
+                  -f 'output[summary]=The trusted base-change router could not establish the new pending contexts. The PR remains blocked until an exact-base verification completes.' >/dev/null 2>&1 || true
+              done
+            fi
+            exit "$rc"
+          }
+          trap fail_created_checks ERR
+
+          case "$PR_NUMBER" in ''|*[!0-9]*) echo 'Invalid or missing PR number.' >&2; exit 1 ;; esac
+          if [ "$PR_STATE" != "open" ]; then
+            echo "PR state is $PR_STATE, not open." >&2
+            exit 1
+          fi
+          if [ "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ] || [ "$BASE_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+            echo "Refusing base revalidation outside $GITHUB_REPOSITORY." >&2
+            exit 1
+          fi
+          for sha in "$HEAD_SHA" "$BASE_SHA"; do
+            if [[ ! "$sha" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+              echo "Invalid event object ID: $sha" >&2
+              exit 1
+            fi
+          done
+          if [[ ! "$EVENT_UPDATED_AT" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+            echo "Invalid PR update timestamp: $EVENT_UPDATED_AT" >&2
+            exit 1
+          fi
+
+          meta=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.state,.head.sha,.base.sha,.head.repo.full_name,.base.repo.full_name]|@tsv')
+          IFS=$'\t' read -r api_state api_head api_base api_head_repo api_base_repo <<< "$meta"
+          if [ "$api_state" != "open" ] || [ "$api_head" != "$HEAD_SHA" ] || [ "$api_base" != "$BASE_SHA" ] || [ "$api_head_repo" != "$GITHUB_REPOSITORY" ] || [ "$api_base_repo" != "$GITHUB_REPOSITORY" ]; then
+            echo 'PR metadata no longer matches the edited event; refusing to block a stale base/head pair.' >&2
+            exit 1
+          fi
+
+          # Make every old required result unusable before the reusable check
+          # workflow starts. A later failure before publication remains blocking.
+          started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          external_id="pr-base-revalidation:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}:${BASE_SHA}"
+          required_contexts=(
+            'require selected documentation or test lane to pass (ubuntu-x64)'
+            'run Linux x64 platform, CLI launcher, enterprise bundle install, and DSH host checks (ubuntu-24.04)'
+            'run Linux arm64 SQLite, credential, and CLI installation checks (ubuntu-24.04-arm)'
+            'require Windows x64 SQLite, credential, and IAM test results (ubuntu-x64)'
+          )
+          create_pending_check() {
+            local context=$1 kind=$2
+            gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" \
+              -f name="$context" \
+              -f head_sha="$HEAD_SHA" \
+              -f status=in_progress \
+              -f started_at="$started_at" \
+              -f external_id="$external_id:$kind" \
+              -f 'output[title]=PR base revalidation pending' \
+              -f "output[summary]=The PR target branch changed. A fresh full verification must pass for head ${HEAD_SHA} on base ${BASE_SHA} before this context can pass." \
+              --jq '.id'
+          }
+
+          verification_ids=()
+          for context in "${required_contexts[@]}"; do
+            id=$(create_pending_check "$context" verification)
+            created_ids+=("$id")
+            verification_ids+=("$id")
+          done
+          attestation_id=$(create_pending_check 'sensitive-attestation-verify' attestation)
+          created_ids+=("$attestation_id")
+
+          verification_json=$(printf '%s\n' "${verification_ids[@]}" | jq -R . | jq -s -c .)
+          echo "verification_run_ids=$verification_json" >> "$GITHUB_OUTPUT"
+          echo "attestation_run_id=$attestation_id" >> "$GITHUB_OUTPUT"
+          echo "event_updated_at=$EVENT_UPDATED_AT" >> "$GITHUB_OUTPUT"
+          finished=true
+          trap - ERR
+
+      - name: Summarize blocked contexts
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          {
+            echo '### PR base revalidation started'
+            echo ''
+            printf 'Blocked all five required contexts on `%s` until full verification and sensitive attestation complete for `%s...%s` on `%s...%s`.\n' "$HEAD_SHA" "${BASE_SHA:0:12}" "${HEAD_SHA:0:12}" "${BASE_SHA:0:12}" "${HEAD_SHA:0:12}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  verify-exact-base:
+    name: verify exact PR after target branch change (ubuntu-x64)
+    needs: invalidate-previous-results
+    if: ${{ github.event.changes.base != null && needs.invalidate-previous-results.result == 'success' }}
+    # PR code runs only in this read-only job. checks: write stays in the
+    # trusted invalidation and publication jobs and is never passed to it.
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/check.yml
+    with:
+      revalidate_base: true
+
+  finalize-base-revalidation:
+    name: finalize PR checks after target branch change (ubuntu-x64)
+    needs: [invalidate-previous-results, verify-exact-base]
+    if: ${{ always() && github.event.changes.base != null && needs.invalidate-previous-results.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      checks: write
+      pull-requests: read
+    steps:
+      - name: Publish exact-base verification and attestation results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          VERIFY_RESULT: ${{ needs.verify-exact-base.result }}
+          VERIFICATION_IDS: ${{ needs.invalidate-previous-results.outputs.verification_run_ids }}
+          ATTESTATION_ID: ${{ needs.invalidate-previous-results.outputs.attestation_run_id }}
+          EVENT_UPDATED_AT: ${{ needs.invalidate-previous-results.outputs.event_updated_at }}
+        run: |
+          set -euo pipefail
+          case "$ATTESTATION_ID" in ''|*[!0-9]*) echo 'Missing attestation check-run id.' >&2; exit 1 ;; esac
+          if ! jq -e 'type == "array" and length == 4 and all(.[]; tostring | test("^[0-9]+$"))' <<< "$VERIFICATION_IDS" >/dev/null; then
+            echo 'Invalid verification check-run ids.' >&2
+            exit 1
+          fi
+
+          verification_conclusion=failure
+          attestation_conclusion=failure
+          verification_title='Exact-base PR verification failed'
+          attestation_title='Sensitive attestation failed after base change'
+
+          if [ "$VERIFY_RESULT" = "success" ]; then
+            meta=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.state,.head.sha,.base.sha,.head.repo.full_name,.base.repo.full_name]|@tsv')
+            IFS=$'\t' read -r api_state api_head api_base api_head_repo api_base_repo <<< "$meta"
+            if [ "$api_state" = "open" ] && [ "$api_head" = "$HEAD_SHA" ] && [ "$api_base" = "$BASE_SHA" ] && [ "$api_head_repo" = "$GITHUB_REPOSITORY" ] && [ "$api_base_repo" = "$GITHUB_REPOSITORY" ]; then
+              verification_conclusion=success
+              verification_title='Exact-base PR verification passed'
+
+              # sensitive-attestation.yml is a separate trusted workflow. Wait
+              # for its post-edit check run instead of certifying it from tests.
+              for attempt in $(seq 1 24); do
+                latest_started=''
+                latest_status=''
+                latest_conclusion=''
+                while IFS=$'\t' read -r id started status conclusion; do
+                  [ -n "$id" ] || continue
+                  if [ "$id" = "$ATTESTATION_ID" ]; then continue; fi
+                  if [[ ! "$started" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then continue; fi
+                  if [[ "$started" < "$EVENT_UPDATED_AT" ]]; then continue; fi
+                  if [ -z "$latest_started" ] || [[ "$started" > "$latest_started" ]]; then
+                    latest_started=$started
+                    latest_status=$status
+                    latest_conclusion=$conclusion
+                  fi
+                done < <(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?check_name=sensitive-attestation-verify&filter=all&per_page=100" --jq '.check_runs[] | select(.started_at != null) | [.id,.started_at,.status,(.conclusion // "")] | @tsv')
+                if [ "$latest_status" = "completed" ]; then
+                  if [ "$latest_conclusion" = "success" ]; then
+                    attestation_conclusion=success
+                    attestation_title='Sensitive attestation passed after base change'
+                  fi
+                  break
+                fi
+                sleep 5
+              done
+
+              # Recheck after the asynchronous attestation wait: a base or head
+              # change during this window makes the whole result stale.
+              meta=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.state,.head.sha,.base.sha,.head.repo.full_name,.base.repo.full_name]|@tsv')
+              IFS=$'\t' read -r api_state api_head api_base api_head_repo api_base_repo <<< "$meta"
+              if [ "$api_state" != "open" ] || [ "$api_head" != "$HEAD_SHA" ] || [ "$api_base" != "$BASE_SHA" ] || [ "$api_head_repo" != "$GITHUB_REPOSITORY" ] || [ "$api_base_repo" != "$GITHUB_REPOSITORY" ]; then
+                verification_conclusion=failure
+                attestation_conclusion=failure
+                verification_title='Exact-base PR verification became stale'
+                attestation_title='Sensitive attestation became stale after base change'
+              fi
+            fi
+          fi
+
+          publish_failed=false
+          while IFS= read -r id; do
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/check-runs/$id" \
+              -f status=completed \
+              -f conclusion="$verification_conclusion" \
+              -f "output[title]=$verification_title" \
+              -f "output[summary]=Exact-head/base verification result: ${verification_conclusion}. Head ${HEAD_SHA}, base ${BASE_SHA}." >/dev/null || publish_failed=true
+          done < <(jq -r '.[]' <<< "$VERIFICATION_IDS")
+
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/check-runs/$ATTESTATION_ID" \
+            -f status=completed \
+            -f conclusion="$attestation_conclusion" \
+            -f "output[title]=$attestation_title" \
+            -f "output[summary]=Post-edit sensitive-attestation result for head ${HEAD_SHA}: ${attestation_conclusion}." >/dev/null || publish_failed=true
+
+          if [ "$publish_failed" = "true" ]; then
+            echo 'One or more required contexts could not be published; the remaining pending contexts stay blocking.' >&2
+            exit 1
+          fi
+          {
+            echo '### PR base revalidation completed'
+            echo ''
+            printf 'Verification: `%s`; sensitive attestation: `%s` for `%s...%s` on `%s...%s`.\n' "$verification_conclusion" "$attestation_conclusion" "${HEAD_SHA:0:12}" "${HEAD_SHA:0:12}" "${BASE_SHA:0:12}" "${BASE_SHA:0:12}"
+          } >> "$GITHUB_STEP_SUMMARY"

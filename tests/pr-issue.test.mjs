@@ -24,8 +24,8 @@ test('repository checks omit edited events on pull_request and use read-only che
   const pullRequestBlock = workflow.match(/pull_request:\n(?:[ \t]+#.*\n)*[ \t]+types:\s*\[([^\]]+)\]/u);
   assert.ok(pullRequestBlock, 'expected pull_request types in check.yml');
   const prTypes = pullRequestBlock[1].split(',').map((item) => item.trim());
-  assert.deepEqual(prTypes, ['opened', 'synchronize', 'reopened', 'labeled', 'unlabeled']);
-  assert.match(workflow, /^permissions:\n  contents: read\n\n/mu);
+  assert.deepEqual(prTypes, ['opened', 'synchronize', 'reopened']);
+  assert.match(workflow, /^permissions:\n  contents: read\n  pull-requests: read\n\n/mu);
   assert.match(workflow, /merge_group:\n\s+types: \[checks_requested\]/u);
   assert.doesNotMatch(workflow, /node scripts\/check-pr-issue\.mjs/u);
 });

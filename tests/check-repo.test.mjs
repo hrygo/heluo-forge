@@ -239,6 +239,18 @@ test('pull_request_target is rejected', () => {
     write(root, '.github/workflows/check.yml', WORKFLOW.replace('pull_request:', 'pull_request_target:'));
     const { errors } = checkRepo(root);
     assert.ok(errors.some((error) => error.includes('pull_request_target')), errors.join('\n'));
+
+    write(root, '.github/workflows/check.yml', WORKFLOW.replace(
+      'on:\n  push:\n    branches: [main]\n  pull_request:',
+      'on: {push: {}, pull_request_target: {}}',
+    ));
+    assert.ok(checkRepo(root).errors.some((error) => error.includes('pull_request_target')));
+
+    write(root, '.github/workflows/check.yml', WORKFLOW.replace(
+      '      - run: node scripts/check-docs.mjs',
+      "      - run: echo '\${{ github.event_name == 'pull_request_target' }}'",
+    ));
+    assert.deepEqual(checkRepo(root).errors, []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -290,6 +302,65 @@ jobs:
       headRef.errors.some((error) => error.includes('must not reference the pull_request head')),
       headRef.errors.join('\n'),
     );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('pr-base-revalidation is a no-checkout, least-privilege pull_request_target router', () => {
+  const root = fixture();
+  const workflow = `name: PR base revalidation
+on:
+  pull_request_target:
+    types: [edited]
+permissions:
+  checks: write
+  contents: read
+  pull-requests: read
+jobs:
+  invalidate-previous-results:
+    if: \${{ github.event.changes.base != null }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: \${{ github.token }}
+        run: gh api repos/example/repo/check-runs
+  verify-exact-base:
+    needs: invalidate-previous-results
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/check.yml
+    with:
+      revalidate_base: true
+`;
+  try {
+    write(root, '.github/workflows/pr-base-revalidation.yml', workflow);
+    assert.deepEqual(checkRepo(root).errors, []);
+
+    write(root, '.github/workflows/pr-base-revalidation.yml', workflow.replace('    steps:\n', '    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n'));
+    assert.ok(checkRepo(root).errors.some((error) => error.includes('must call exactly the local check.yml reusable workflow')));
+
+    write(root, '.github/workflows/pr-base-revalidation.yml', workflow.replace('  pull-requests: read\n', '  pull-requests: read\n  issues: write\n'));
+    assert.ok(checkRepo(root).errors.some((error) => error.includes('must grant exactly')));
+
+    write(root, '.github/workflows/pr-base-revalidation.yml', workflow.replace('    uses: ./.github/workflows/check.yml\n', '    uses: ./.github/workflows/other.yml\n'));
+    assert.ok(checkRepo(root).errors.some((error) => error.includes('must call exactly the local check.yml reusable workflow')));
+
+    write(root, '.github/workflows/pr-base-revalidation.yml', workflow.replace('      pull-requests: read\n    uses:', '      pull-requests: read\n      checks: write\n    uses:'));
+    assert.ok(checkRepo(root).errors.some((error) => error.includes('PR code with only contents: read and pull-requests: read')));
+
+    write(root, '.github/workflows/pr-base-revalidation.yml', workflow.replace('    permissions:\n      contents: read\n      pull-requests: read\n    uses:', '    uses:'));
+    assert.ok(checkRepo(root).errors.some((error) => error.includes('PR code with only contents: read and pull-requests: read')));
+
+    write(root, '.github/workflows/pr-base-revalidation.yml', workflow.replace('        run: gh api', '        run: |\n          git checkout main\n          gh api'));
+    assert.ok(checkRepo(root).errors.some((error) => error.includes('must not check out code at runtime')));
+
+    write(root, '.github/workflows/pr-base-revalidation.yml', workflow.replace('        run: gh api', '        env:\n          SECRET: \${{ secrets.TEST }}\n        run: gh api'));
+    assert.ok(checkRepo(root).errors.some((error) => error.includes('must not read secrets')));
+
+    write(root, '.github/workflows/pr-base-revalidation.yml', workflow.replace('types: [edited]', 'types: [edited, opened]'));
+    assert.ok(checkRepo(root).errors.some((error) => error.includes('must listen only to pull_request_target edited events')));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
