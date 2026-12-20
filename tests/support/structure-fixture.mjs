@@ -1,9 +1,9 @@
 import { readFile, readdir } from 'node:fs/promises';
-import { structuralProblems } from '../../scripts/structure.mjs';
+import { structuralProblems } from '../../packages/forge-plugin-skills-manager/scripts/structure.mjs';
 
-const sources = (await readdir(new URL('../../src/', import.meta.url))).filter(name => name.endsWith('.ts'));
-export const files = Object.fromEntries(await Promise.all(sources.map(async name => [name, await readFile(new URL(`../../src/${name}`, import.meta.url), 'utf8')])));
-files['bundle.js'] = await readFile(new URL('../../lib/client.js', import.meta.url), 'utf8');
+const sources = (await readdir(new URL('../../packages/forge-plugin-skills-manager/src/', import.meta.url))).filter(name => name.endsWith('.ts'));
+export const files = Object.fromEntries(await Promise.all(sources.map(async name => [name, await readFile(new URL(`../../packages/forge-plugin-skills-manager/src/${name}`, import.meta.url), 'utf8')])));
+files['bundle.js'] = await readFile(new URL('../../packages/forge-plugin-skills-manager/lib/client.js', import.meta.url), 'utf8');
 
 export const baselineProblems = structuralProblems(files);
 export const problemCounts = problems => {

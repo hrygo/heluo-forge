@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { structuralProblems } from '../scripts/structure.mjs';
-import { files, fixture, inSection } from './support/structure-fixture.mjs';
+import { files, fixture, inSection } from '../../../tests/support/structure-fixture.mjs';
 
 test('plugin structure: thin assembly, injected axes, one client bundle and owned symbols', async () => {
   assert.deepEqual(structuralProblems(files), []);
