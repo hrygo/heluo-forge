@@ -52,9 +52,16 @@ export const approvalEnv = {
   PR_AGENT_HUMAN_CODEOWNERS: 'maintainer',
 };
 
+// Simulated publications are fresh relative to each command, not to the moment
+// the fixture was created. Refresh them only while the child process is running.
+const freshComments = new WeakSet();
+
+const freshUpdatedAt = () => new Date(Date.now() + 1000).toISOString();
+
 export function freshComment(marker) {
-  return { user: { login: 'github-actions[bot]' }, updated_at: new Date(Date.now() + 1000).toISOString(),
-    body: '<!-- ' + marker + ' -->' };
+  const comment = { user: { login: 'github-actions[bot]' }, updated_at: freshUpdatedAt(), body: '<!-- ' + marker + ' -->' };
+  freshComments.add(comment);
+  return comment;
 }
 
 export async function withGitHub(run) {
@@ -361,23 +368,32 @@ export function signalEvent(env) {
 }
 
 export async function execute(action, env) {
-  if (env.GITHUB_EVENT_NAME === 'workflow_run') {
-    const event = signalEvent(env);
-    Object.assign(event.workflow_run, env.SIGNAL_OVERRIDE ? JSON.parse(env.SIGNAL_OVERRIDE) : {});
-    await writeFile(env.GITHUB_EVENT_PATH, JSON.stringify(event));
-  } else if (env.GITHUB_EVENT_NAME === 'push') {
-    await writeFile(env.GITHUB_EVENT_PATH, JSON.stringify({
-      ref: env.PUSH_EVENT_REF ?? 'refs/heads/main', deleted: false, repository: { full_name: repository },
-    }));
-  } else if (env.GITHUB_EVENT_NAME === 'branch_protection_rule') {
-    await writeFile(env.GITHUB_EVENT_PATH, JSON.stringify({
-      action: env.PROTECTION_EVENT_ACTION ?? 'edited',
-      repository: { full_name: env.PROTECTION_EVENT_REPO ?? repository },
-    }));
-  } else if (env.GITHUB_EVENT_NAME === 'schedule') {
-    await writeFile(env.GITHUB_EVENT_PATH, JSON.stringify({ schedule: '17 * * * *' }));
+  const state = reviewStates.get(env.GITHUB_OUTPUT);
+  const fresh = (state?.comments ?? []).filter((comment) => freshComments.has(comment));
+  const previousUpdatedAt = fresh.map((comment) => comment.updated_at);
+  const updatedAt = freshUpdatedAt();
+  for (const comment of fresh) comment.updated_at = updatedAt;
+  try {
+    if (env.GITHUB_EVENT_NAME === 'workflow_run') {
+      const event = signalEvent(env);
+      Object.assign(event.workflow_run, env.SIGNAL_OVERRIDE ? JSON.parse(env.SIGNAL_OVERRIDE) : {});
+      await writeFile(env.GITHUB_EVENT_PATH, JSON.stringify(event));
+    } else if (env.GITHUB_EVENT_NAME === 'push') {
+      await writeFile(env.GITHUB_EVENT_PATH, JSON.stringify({
+        ref: env.PUSH_EVENT_REF ?? 'refs/heads/main', deleted: false, repository: { full_name: repository },
+      }));
+    } else if (env.GITHUB_EVENT_NAME === 'branch_protection_rule') {
+      await writeFile(env.GITHUB_EVENT_PATH, JSON.stringify({
+        action: env.PROTECTION_EVENT_ACTION ?? 'edited',
+        repository: { full_name: env.PROTECTION_EVENT_REPO ?? repository },
+      }));
+    } else if (env.GITHUB_EVENT_NAME === 'schedule') {
+      await writeFile(env.GITHUB_EVENT_PATH, JSON.stringify({ schedule: '17 * * * *' }));
+    }
+    return await runFile(process.execPath, [script, action], { env });
+  } finally {
+    fresh.forEach((comment, index) => { comment.updated_at = previousUpdatedAt[index]; });
   }
-  return runFile(process.execPath, [script, action], { env });
 }
 
 export async function commentEvent(env, body, actor = maintainer, association = 'COLLABORATOR') {
@@ -464,7 +480,8 @@ export async function approvalRevision(env, revision, review, evidence = {}, set
       receipt: receipt(revision.head, revision.base, run),
     }));
     state.comments = originalComments.map((comment) => comment.body === '<!-- pr-agent:review:full -->'
-      ? { ...persistentReview(revision.head, revision.base, run), updated_at: comment.updated_at, user: comment.user } : comment);
+      ? { ...persistentReview(revision.head, revision.base, run),
+        updated_at: freshComments.has(comment) ? freshUpdatedAt() : comment.updated_at, user: comment.user } : comment);
     reviewEnv = { ...env, PR_AGENT_REVIEW_CONTEXT_PATH: contextPath };
   }
   try {
