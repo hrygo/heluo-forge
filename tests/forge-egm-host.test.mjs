@@ -15,6 +15,8 @@ import {
   copyExtensionSources,
   recordOf,
   fakeCliLaunchers,
+  NETWORK_ZONE_ENTRIES,
+  PACKAGE_SOURCES,
   selectionOf,
   setSyntheticEgmLock,
   sourceRepo,
@@ -36,7 +38,10 @@ const skip = actualVersion === requiredVersion ? false : `requires DSH_BIN on ${
 const options = { skip, timeout: 90_000 };
 
 const PROBE_PLUGIN = fileURLToPath(new URL('./support/forge-egm-host.mjs', import.meta.url));
+// The package sources are required and name the network by the zone entries: every package carries both.
 const OFFLINE_IAM_VALUES = Object.freeze({
+  ...NETWORK_ZONE_ENTRIES,
+  ...PACKAGE_SOURCES,
   'plugin.iam.authMode': 'public',
   'plugin.iam.issuer': 'https://iam.corp.example',
   'plugin.iam.authorizationEndpoint': 'https://iam.corp.example/authorize',
@@ -158,7 +163,8 @@ function installEmployeeAssets(home, env, root, inspected) {
   return runInit({
     extensions: inspected.extensions,
     retireUnmatchedExtensions: true,
-    argv: ['--release', inspected.pluginDirectory, '--profile', 'heluo-desktop', '--dsh', dsh, '--json'],
+    // The zone is stated rather than probed: the entries are synthetic and this test reaches no network.
+    argv: ['--release', inspected.pluginDirectory, '--profile', 'heluo-desktop', '--dsh', dsh, '--network-zone', 'dev', '--json'],
     env,
     home,
     exec: createOfflineExec(env, root),

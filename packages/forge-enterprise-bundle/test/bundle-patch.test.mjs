@@ -128,6 +128,20 @@ const accountNotificationsRowProblems = (rows) =>
 /** app-cast 预览行为什么不是停用形态；空列表表示逐行一致。 */
 const appCastRowProblems = (rows) => guardedDisabledRowProblems(rows, 'app-cast', APP_CAST_ROW_TEXT);
 
+/**
+ * 上游插件管理器那一行（`plugin-manager`）：企业私有 npm 是唯一制品源，终端不开放公网备用源。
+ * 上游默认在前一个注册表不可达或没有该包时接着问 npmmirror，这里逐行写明「备选清空」的形态。
+ * 上游 schema 的字段名与默认值在锁定的 DSH 0.3.0-rc.2 上核对：`fallbackRegistries`，默认 `['https://registry.npmmirror.com/']`。
+ */
+const PLUGIN_MANAGER_ROW_TEXT = Object.freeze([
+  "name: '@deepseek-ai/dsh-plugin-manager'",
+  'config:',
+  'fallbackRegistries: []',
+]);
+
+/** 插件管理器行为什么不是「只问企业源」的形态；空列表表示逐行一致。 */
+const pluginManagerRowProblems = (rows) => guardedDisabledRowProblems(rows, 'plugin-manager', PLUGIN_MANAGER_ROW_TEXT);
+
 /** 按 Loader 挂载该行时的样子求值一个表达式：`process.env`、`process.platform` 与 `dshHomePath`。 */
 function evaluate(expression, env, platform = process.platform) {
   const home = [];
@@ -158,8 +172,8 @@ test('the base patch disables official access, generic model configuration and l
   // A disabled row carries nothing else: there is no config left to run it with.
   assert.deepEqual(
     [...rows.keys()].sort(),
-    ['app-cast', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-account-notifications', 'ui-brand-official', 'ui-cua', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
-    '顶层行只覆盖声明的官方停用项、内置运行时与压缩预算的启动依赖',
+    ['app-cast', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'plugin-manager', 'skill-office', 'ui-account-notifications', 'ui-brand-official', 'ui-cua', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
+    '顶层行只覆盖声明的官方停用项、内置运行时、压缩预算的启动依赖与插件管理器的注册表备选',
   );
 });
 
@@ -210,6 +224,35 @@ test('反向：app-cast 停用行的任何一处改动都被识别（变异证�
     const variant = new Map(rows);
     mutate(variant);
     assert.ok(appCastRowProblems(variant).length > 0, label);
+  }
+});
+
+test('插件管理器不带公网备用源：企业源失败后只报失败，不接着问 npmmirror', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  assert.deepEqual(pluginManagerRowProblems(rows), []);
+  // 不写 disabled：这一行启用与否仍由上游按有无 profileContext 决定，补丁只改它的注册表备选。
+  assert.equal(rows.get('plugin-manager').some((line) => line.startsWith('disabled:')), false);
+  // 注册表本身不在补丁里：它由安装器按网络区域写进 profile 的 .npmrc，补丁层不携带任何地址。
+  assert.equal(rows.get('plugin-manager').some((line) => /^registry:/u.test(line)), false);
+  // 备选清空不是回灌检测的对象：它不改变企业准入判定。
+  assert.equal(OFFICIAL_ROWS.includes('plugin-manager'), false);
+});
+
+test('反向：插件管理器行的任何一处改动都被识别，并说出它造成的后果（变异证明）', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  const [nameLine, configLine, fallbackLine] = PLUGIN_MANAGER_ROW_TEXT;
+  const variants = [
+    ['整行删除：办公网里每次失败后多等一次公网超时', (variant) => variant.delete('plugin-manager')],
+    ['只写守卫、不清备选：npmmirror 仍是上游默认的下一个去向', (variant) => variant.set('plugin-manager', [nameLine])],
+    ['备选里留着一个公网源', (variant) => variant.set('plugin-manager', [nameLine, configLine, "fallbackRegistries: ['https://registry.npmmirror.com/']"])],
+    ['去掉 name 守卫：上游换了包也照命中', (variant) => variant.set('plugin-manager', [configLine, fallbackLine])],
+    ['换个包也照命中', (variant) => variant.set('plugin-manager', ["name: '@deepseek-ai/dsh-plugin-other'", configLine, fallbackLine])],
+    ['顺带把这一行停用：原生插件管理整个消失', (variant) => variant.set('plugin-manager', [nameLine, 'disabled: true', configLine, fallbackLine])],
+  ];
+  for (const [label, mutate] of variants) {
+    const variant = new Map(rows);
+    mutate(variant);
+    assert.ok(pluginManagerRowProblems(variant).length > 0, label);
   }
 });
 

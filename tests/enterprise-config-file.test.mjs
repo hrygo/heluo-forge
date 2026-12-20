@@ -44,6 +44,11 @@ import { readEnterpriseNamespaces } from '../packages/forge-enterprise-bundle/sr
 
 const REPO_ROOT = join(import.meta.dirname, '..');
 const NETWORK_ZONES = { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' };
+// The package sources travel beside the zone entries: the installer picks one network's group by the zone it settles.
+const PACKAGE_SOURCES = {
+  dev: { npmRegistry: 'https://npm-dev-3a5d.corp.example/api/npm/npm-all/', pythonIndex: 'https://pypi-dev-6c8a.corp.example/simple' },
+  office: { npmRegistry: 'https://npm-oa-7d2b.corp.example/api/npm/npm-all/', pythonIndex: 'http://pypi-oa-9f4e.corp.example/simple' },
+};
 const DESKTOP = {
   update: { feedUrl: 'https://update.corp.example/feed', channel: 'canary' },
   presentation: { iamDisplayName: '集团统一认证' },
@@ -71,12 +76,12 @@ test('compose writes what carries a value only: an empty namespace, section or i
       iam: { authMode: 'confidential', issuer: undefined, discoveryUrl: null, scopes: [], profileFields: {}, nested: { kept: [] } },
       desktop: { update: null, presentation: { iamDisplayName: '集团统一认证' } },
     },
-    install: { networkZones: NETWORK_ZONES, unused: {} },
+    install: { networkZones: NETWORK_ZONES, packageSources: PACKAGE_SOURCES, unused: {} },
   }));
   assert.deepEqual(composed, {
     schema: ENTERPRISE_CONFIG_SCHEMA,
     config: { iam: { authMode: 'confidential' }, desktop: { presentation: { iamDisplayName: '集团统一认证' } } },
-    install: { networkZones: NETWORK_ZONES },
+    install: { networkZones: NETWORK_ZONES, packageSources: PACKAGE_SOURCES },
   });
   // A namespace whose every value drops out is not written either.
   assert.deepEqual(JSON.parse(composeEnterpriseConfig({ config: { desktop: { update: null }, iam: {} }, install: { networkZones: undefined } })), {
@@ -85,8 +90,8 @@ test('compose writes what carries a value only: an empty namespace, section or i
 });
 
 test('parse accepts a well-formed file and refuses everything else, with a reason and without a value', () => {
-  const parsed = parseEnterpriseConfig(fileOf({ iam: { authMode: 'confidential', scopes: ['openid'] }, desktop: DESKTOP }, { networkZones: NETWORK_ZONES }));
-  assert.deepEqual(parsed, { ok: true, value: { config: { iam: { authMode: 'confidential', scopes: ['openid'] }, desktop: DESKTOP }, install: { networkZones: NETWORK_ZONES } } });
+  const parsed = parseEnterpriseConfig(fileOf({ iam: { authMode: 'confidential', scopes: ['openid'] }, desktop: DESKTOP }, { networkZones: NETWORK_ZONES, packageSources: PACKAGE_SOURCES }));
+  assert.deepEqual(parsed, { ok: true, value: { config: { iam: { authMode: 'confidential', scopes: ['openid'] }, desktop: DESKTOP }, install: { networkZones: NETWORK_ZONES, packageSources: PACKAGE_SOURCES } } });
   assert.ok(Object.isFrozen(parsed.value) && Object.isFrozen(parsed.value.config) && Object.isFrozen(parsed.value.install), 'a reader cannot edit what it read');
   // Both sections may be absent; a reader then finds no namespace and nothing to install.
   assert.deepEqual(parseEnterpriseConfig(fileOf()), { ok: true, value: { config: {}, install: {} } });
@@ -181,6 +186,7 @@ test('the build, the desktop shell, the installer and the run time name the same
     fileOf({ iam: { authMode: 'confidential', scopes: ['openid'], profileFields: { name: 'name' } } }),
     fileOf({ desktop: DESKTOP }),
     fileOf({ iam: { authMode: 'public' }, xiaoyuan: { botName: 'corp-helper' } }, { networkZones: NETWORK_ZONES }),
+    fileOf({ iam: { authMode: 'public' } }, { networkZones: NETWORK_ZONES, packageSources: PACKAGE_SOURCES }),
     atLimit,
   ];
   const refused = [

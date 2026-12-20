@@ -13,7 +13,7 @@
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-19 |
+| 最后更新 | 2026-12-20 |
 | 门禁 | 修改取值入口、发布配置文档、仓库构建配置文件 `deploy/build.json`、统一配置文件的结构、安装器的预置步骤或底座公布命名空间的方式时对照复核；各环节是否已实现以[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)为准 |
 
 > 编制依据：2026-12-10 与 2026-12-11 对统一构建、员工安装器、桌面壳、站点包构建、企业底座、IAM、小原插件与凭据存储的现行代码的核验。取值入口只有 GitHub CI、没有发布机，以及所有扩展都依赖企业底座，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；文档分 `common` 与 `plugin` 两部分、每个命名空间在所属部分里有一段、段里按路径写取值，是项目负责人 2026-12-14 确认的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；插件的段直接用这份 JSON 传递、去掉各分组里的 `secrets` 后原样进统一配置文件，是项目负责人同日裁定的；密钥只写在所属分组的 `secrets` 里、引用名由路径推出，是同日裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；发布配置键只以它在文档里的路径为名、没有 `HELUO_` 键名，文档的形状由入库的 JSON Schema 给出，是项目负责人 2026-12-15 裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座、密钥只随包交付，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](platform-architecture.md#14-架构决策记录)）；哪些包进最终员工包不再由 CI 的文档决定、改由仓库的配置文件给出，是项目负责人 2026-12-16 裁定的（[#1042](https://github.com/hrygo/heluo-forge/issues/1042)，[ADR-41](platform-architecture.md#14-架构决策记录)），文件是 `deploy/build.json`、各扩展适用的网络一并移入，是随 ADR-41 落地的解读；列表没列的扩展，它在文档里的键不交付也不报错，是项目负责人 2026-12-16 确认的；独立制包器与本机专用的配置入口退役、不设读合成取值的 CI 演练入口，制包只经统一构建并以 `--config-json` 读文档，是项目负责人 2026-12-19 裁定的（[#901](https://github.com/hrygo/heluo-forge/issues/901)）。各环节已有的证据见[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)。发布工作流没有带这些改动实跑，目标机的安装、首启与首次企业登录未验证。
@@ -34,7 +34,7 @@
 
 - 范围
   - 从管理员录入到终端读取的完整链路：配置、CI、制包、安装、运行。
-  - 现有 69 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
+  - 现有 72 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
 - 非目标
   - 统一配置文件的字段结构、底座的结构校验与防护范围，见[企业配置声明与读取机制](enterprise-config.md)。
   - 键名、文档形状的规则、数据分类与守卫，见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)。
@@ -81,8 +81,8 @@ flowchart LR
 
 ### 4.2 填写规则
 
-- 文档是一个 JSON 对象，分 `common` 与 `plugin` 两部分。不属于任何插件的取值在 `common`：构建自己的输入、桌面壳的设置与网络判定用的两个入口各占一段，即 `build`、`desktop` 与 `networkZones`。插件自己的取值在 `plugin`，一个插件一段，段名是插件的角色名。段里的取值按路径写，小原的两个网络与 IAM 的 `managedModels` 各是一组；每个取值是字符串。插件的段就是插件的配置：去掉各分组里的 `secrets` 后原样进员工包的统一配置文件，段里的名字就是插件配置里的名字。密钥只写在所属分组的 `secrets` 里：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在段里，如 `plugin.iam.secrets.clientSecret`。取值随网络变化的键按网络名 `dev`、`office` 分组，与网络判定入口、扩展的区域是同一组名称；两个网络的取值都写在这一个文档里，都随包交付，插件运行时按安装器判定的网络选用。全部取值都写在这一个文档里，不按类别分开保存；清单标明每个键的类别，它只决定取值能出现在哪里。哪些扩展随包、哪些安装后不启用、各自适用哪个网络不是取值，不在这个文档里：它们由仓库的构建配置文件 `deploy/build.json` 给出（[规范 §4.4](../engineering/env-and-private-config-conventions.md#44-仓库的构建配置文件)）。
-- 必填的键有三个：`plugin.iam.authMode`、`plugin.iam.clientId` 与 `common.build.publicLicense`。缺任何一个，构建失败并点名该路径。
+- 文档是一个 JSON 对象，分 `common` 与 `plugin` 两部分。不属于任何插件的取值在 `common`：构建自己的输入、桌面壳的设置、网络判定用的两个入口、原生插件市场的默认索引源与终端取包的企业源各占一段，即 `build`、`desktop`、`networkZones`、`pluginMarket` 与 `packageSources`。插件自己的取值在 `plugin`，一个插件一段，段名是插件的角色名。段里的取值按路径写，小原的两个网络与 IAM 的 `managedModels` 各是一组；每个取值是字符串。插件的段就是插件的配置：去掉各分组里的 `secrets` 后原样进员工包的统一配置文件，段里的名字就是插件配置里的名字。密钥只写在所属分组的 `secrets` 里：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在段里，如 `plugin.iam.secrets.clientSecret`。取值随网络变化的键按网络名 `dev`、`office` 分组，与网络判定入口、扩展的区域是同一组名称；两个网络的取值都写在这一个文档里，都随包交付，插件运行时按安装器判定的网络选用。全部取值都写在这一个文档里，不按类别分开保存；清单标明每个键的类别，它只决定取值能出现在哪里。哪些扩展随包、哪些安装后不启用、各自适用哪个网络不是取值，不在这个文档里：它们由仓库的构建配置文件 `deploy/build.json` 给出（[规范 §4.4](../engineering/env-and-private-config-conventions.md#44-仓库的构建配置文件)）。
+- 必填的键有七个：`plugin.iam.authMode`、`plugin.iam.clientId`、`common.build.publicLicense`，以及 `common.packageSources` 两个网络各一个 npm 源与一个 Python 包索引（`dev.npmRegistry`、`dev.pythonIndex`、`office.npmRegistry`、`office.pythonIndex`）。缺任何一个，构建失败并点名该路径；包源还要求给出 `common.networkZones` 的两个网络入口，安装器才能选出当前网络的那一组。
 - 可选的键不写就是未配置，不需要占位取值；留空字符串与不写相同。清单上标“not in document”的键文档不携带，写进去会被拒绝并点名路径。
 - 每个键的含义与填写约束就是清单里它下面那一行，来自声明里的 `description`。
 - Secret 保存后读不回。在仓库之外保留文档的一份副本；改一个键时在副本上改，重新 `validate` 后再保存。录入前先确认取值的来源仍在。
@@ -126,7 +126,7 @@ flowchart LR
 |---|---|---|
 | 密钥 | 凭据库。IAM 客户端密钥沿用带绑定的保留记录域，引用名取自 `clientSecretRef`；其余密钥的引用名为 `<命名空间>_<名字>`，名字是它在文档里的路径去掉 `secrets` | `iam-client-secret-source` 端口，或 `ctx.credentials.resolve(引用)` |
 | 有归属的非密钥 | 统一配置文件的 `config.<命名空间>` | `forgeEnterpriseBase.<命名空间>` |
-| 没有归属的非密钥 | 网络区域的入口只供安装器使用，写进统一配置文件的 `install` 段；扩展列表、禁用列表与各扩展的区域（在仓库构建配置文件 `deploy/build.json` 里）决定员工包带哪些扩展以及哪些安装后不启用，写进员工包清单的行 | 安装器、桌面作业 |
+| 没有归属的非密钥 | 网络区域的入口与终端取包的企业源只供安装器使用，写进统一配置文件的 `install` 段；扩展列表、禁用列表与各扩展的区域（在仓库构建配置文件 `deploy/build.json` 里）决定员工包带哪些扩展以及哪些安装后不启用，写进员工包清单的行 | 安装器、桌面作业 |
 | 只在出包时用的输入 | 由构建从文档读取，不进任何文件 | 无 |
 | 终端上用户可改的设置 | 插件的行配置，例如 Gitee 的命令行路径与超时 | `apply(ctx, config)` |
 
@@ -286,7 +286,8 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `plugin.skills-manager.<网络>.serverUrl`、`.namespaceId`（4 个，网络是 `dev` 或 `office`） | `config.skillsManager.<网络>.serverUrl`、`.namespaceId`，原样 | 企业 Nacos 服务根与命名空间；`deploy/build.json` 列出 `forge-plugin-skills-manager` 时可全部留空，填写任意项则适用网络与 `common.networkZones` 均须齐全，未列或非适用网络不交付；运行时仅在 `network.zone` 为 `dev`/`office` 时启用 |
 | `plugin.skills-manager.<网络>.secrets.username`、`.password`（4 个） | 凭据库引用 `skills_manager_<网络>_username`、`skills_manager_<网络>_password` | 不进统一配置文件；随包以加密文件交付，安装时写入 |
 | `common.pluginMarket.<网络>.indexes`（2 个） | `config.pluginMarket.<网络>.indexes` | 原生插件市场按网络的企业默认索引源，通用配置，不是原生插件的 `Config`。逗号分隔的字符串在出包时按锁定宿主规则校验规范化，写成该网络数组。安装器默认选择原生市场 bundle；底座按 `network.zone` 选当前网络，用 profile 侧预置记录区分企业默认与用户选择，经原生 `setIndexes` 写入、换网络时更新或清除，用户保存或清空后不覆盖 |
-| `common.build.publicLicense`、`common.build.companionNpmRegistry` | 构建自己的输入 | 由构建从文档读取，不进任何文件，不进终端 |
+| `common.packageSources.<网络>.npmRegistry`、`.pythonIndex`（4 个，网络是 `dev` 或 `office`） | `install.packageSources.<网络>.npmRegistry`、`.pythonIndex`，原样 | 终端取包的企业源，必填，并要求 `common.networkZones` 齐全。安装器按判定的区域取当前网络那一组，写进 profile 的 `.npmrc`、用户级 `~/.npmrc` 与 pip 的用户配置，见[安装期网络区域判定与消费机制 §5.5](network-zone.md#55-包源规则与包管理器配置) |
+| `common.build.publicLicense` | 构建自己的输入 | 由构建从文档读取，不进任何文件，不进终端 |
 
 ### 9.2 需要单独说明的键
 
@@ -324,9 +325,10 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 可选：7 个进统一配置文件，2 个令牌进密钥清单 |
 | `pluginMarket` | `@heluo/forge-enterprise-bundle` | 2 | 进：通用配置，可选，按网络写成 `config.pluginMarket.dev.indexes`、`config.pluginMarket.office.indexes`，供原生插件市场；由底座按当前网络和用户选择预置/清除企业默认值，并要求 `common.networkZones` |
 | `skillsManager` | `@heluo/forge-plugin-skills-manager` | 8 | 可选（文档段 `skills-manager`）：4 个连接键进统一配置文件，4 个账号密码进密钥清单 |
-| `build` | 无 | 7 | 不进：构建自身的输入 2 个在文档里；扩展列表、禁用列表与区域键 5 个在仓库的构建配置文件 `deploy/build.json`，写进员工包清单的行 |
+| `packageSources` | 无 | 4 | 进，只供安装器；在文档的 `common` 部分，段名是 `packageSources`，必填并要求 `common.networkZones` |
+| `build` | 无 | 6 | 不进：构建自身的输入 1 个在文档里；扩展列表、禁用列表与区域键 5 个在仓库的构建配置文件 `deploy/build.json`，写进员工包清单的行 |
 
-表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`skillsManager`（段名 `skills-manager`）、`telemetry` 在 `plugin` 部分，`desktop`、`network`、`pluginMarket`、`build` 在 `common` 部分。
+表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`skillsManager`（段名 `skills-manager`）、`telemetry` 在 `plugin` 部分，`desktop`、`network`、`pluginMarket`、`packageSources`、`build` 在 `common` 部分。
 
 新增一个扩展的企业配置时：在插件的 `Config` 里加字段，在声明的该扩展命名空间下（`under: 'plugin'`）加键并写明路径与说明。段里的名字就是插件配置里的名字：文档的段去掉各分组里的 `secrets` 后原样进统一配置文件的 `config.<命名空间>`，取值按网络分组时，插件配置里就用 `dev`、`office`。密钥不占字段，写在所属分组的 `secrets` 之下：属于某个网络的放 `<网络>.secrets.<名字>`，属于插件整体的放 `secrets.<名字>`，引用名由路径推出。运行 `node scripts/env-contract.mjs report` 核对，再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json` 重新生成 JSON Schema，然后运行 `pnpm check`。工作流不需要改动。扩展代码里读 `forgeEnterpriseBase.<命名空间>`，不需要改底座。
 

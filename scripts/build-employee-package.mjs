@@ -46,8 +46,8 @@
  *
  * The configuration reaches the build as one document (`--config-json <file>`): the value of the
  * `HELUO_RELEASE_CONFIG` Secret, which `env-contract.mjs stage` judged and wrote. The document
- * is the one source of the build's own inputs as well, the license and the companion registry,
- * in the `common.build` section (`scripts/lib/release-config.mjs`).
+ * is the one source of the build's own inputs as well, the license, in the
+ * `common.build` section (`scripts/lib/release-config.mjs`).
  *
  * Which extensions the package carries, and in which networks, comes from the repository's build
  * configuration, not the document: `deploy/build.json` of the source being built (the tag
@@ -127,8 +127,10 @@ import {
   NETWORKS,
   NETWORK_ZONE_PATHS,
   networkZonesOf,
+  PACKAGE_SOURCE_PATHS,
   PLUGIN_MARKET_PATHS,
   pluginMarketIndexesOf,
+  packageSourcesOf,
   releaseConfigFromJsonText,
   releaseSectionOf,
   scopedToExtensions,
@@ -249,23 +251,9 @@ export function parseArguments(argv) {
  * The list is known once the configuration is read, so `parseArguments` calls this
  * without `withEngineering` and judges the rest; the build calls it again with it.
  */
-function validateCompanionSources({ withEngineering, companionsFrom, companionsNpmRegistry }) {
-  if (companionsFrom !== undefined && companionsNpmRegistry !== undefined) {
-    fail('BAD_ARGUMENT', 'give at most one of --companions-from and the companion registry (common.build.companionNpmRegistry)');
-  }
-  if (companionsNpmRegistry !== undefined) {
-    let url;
-    try {
-      url = new URL(companionsNpmRegistry);
-    } catch {
-      url = null;
-    }
-    if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
-      fail('BAD_ARGUMENT', 'the companion registry (common.build.companionNpmRegistry) must be an http(s) URL');
-    }
-  }
-  if (withEngineering === false && (companionsFrom !== undefined || companionsNpmRegistry !== undefined)) {
-    fail('BAD_ARGUMENT', '--companions-from and the companion registry require the engineering suite (deploy/build.json: build.desktopExtensions must list forge-engineering-bundle)');
+function validateCompanionSources({ withEngineering, companionsFrom }) {
+  if (withEngineering === false && companionsFrom !== undefined) {
+    fail('BAD_ARGUMENT', '--companions-from requires the engineering suite (deploy/build.json: build.desktopExtensions must list forge-engineering-bundle)');
   }
 }
 
@@ -408,8 +396,7 @@ export function resolveEmployeeConfig({ config, record } = {}) {
  * reads it from a mode-600 file (`configJson`), or gets it already parsed (`document`), which is
  * how `env-contract.mjs` judges it without a build. A snapshot (`config`) was judged when it was
  * made and carries no record of keys. A document is also the one source that gives the build
- * its license and companion registry; they are returned under `inputs`, with whether the
- * engineering suite ships.
+ * its license; it is returned under `inputs`, with whether the engineering suite ships.
  *
  * Which extensions ship comes from the repository's build configuration whatever the source:
  * `buildConfig` is its keys, already read; a caller that gives none has them read from the
@@ -427,10 +414,10 @@ export function resolveEmployeeConfig({ config, record } = {}) {
  *   document?: Record<string, string>, buildConfig?: Record<string, string>, repoRoot?: string, secrets?: Array<object>}} [source] `secrets` are the delivered
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
  * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null, desktopTrustedOpen: object|null,
- *   networkZones: object|null, desktopExtensions: Array<{role: string, package: string, directory: string, networkZones?: string[]}>|null,
+ *   networkZones: object|null, packageSources: object|null, desktopExtensions: Array<{role: string, package: string, directory: string, networkZones?: string[]}>|null,
  *   xiaoyuan: object|null, skillsManager: object|null, pluginMarket: object|null, telemetry: object|undefined, tokens: object[], secrets: Array<object>|null|undefined,
  *   undelivered: string[], document: Record<string, string>|undefined,
- *   inputs: {license?: string, withEngineering: boolean, companionsNpmRegistry?: string}}}
+ *   inputs: {license?: string, withEngineering: boolean}}}
  */
 export function readReleaseConfiguration(source = {}) {
   const { config, configJson, document: parsed, removeConfigJson = false } = source;
@@ -511,9 +498,17 @@ function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
   if (zoned !== undefined && networkZones === null) {
     fail('DESKTOP_CONFIG_INVALID', `${buildConfigKey(extensionZonesPath(zoned.directory))} limits ${zoned.directory} to networks, but the configuration gives no network zone entries`);
   }
+  // Every source that carries keys states the package sources; a snapshot was judged when it was
+  // made and carries no record. The installer picks one network's group by the zone it decides, so
+  // the package has to carry the zone entries as well. Judged after the build configuration's own
+  // zone rule, so a list that limits an extension to networks is reported where it is written.
+  const packageSources = config === undefined ? packageSourcesOf(record) : null;
+  if (packageSources !== null && networkZones === null) {
+    fail('CONFIG_INVALID', `${PACKAGE_SOURCE_PATHS['dev.npmRegistry']} and the other package sources require ${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office} to select the current network`);
+  }
   const inputs = buildInputsOfDocument(document, lists(ENGINEERING_ENTRY));
   return {
-    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, skillsManager, pluginMarket, telemetry, tokens,
+    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, pluginMarket, telemetry, tokens,
     secrets: shipped, undelivered: [...leftOut, ...inputs.undelivered], document, inputs: inputs.inputs,
   };
 }
@@ -525,35 +520,15 @@ export function judgeReleaseConfiguration(source) {
 
 /**
  * The build's own inputs: whether the engineering suite ships comes from the extension list;
- * the license and the companion registry come from the document alone, and a caller that
- * gives a snapshot passes them itself. Each refusal names the path, never the value.
- *
- * The companion registry serves the engineering suite alone: when the list leaves the suite out,
- * the registry written in the document is not used, and is among the keys left out.
+ * the license comes from the document alone, and a caller that gives a snapshot passes it
+ * itself. Each refusal names the path, never the value.
  */
 function buildInputsOfDocument(document, withEngineering) {
   if (document === undefined) return { inputs: { withEngineering }, undelivered: [] };
-  const { publicLicense, companionNpmRegistry: registryPath } = BUILD_INPUT_PATHS;
+  const { publicLicense } = BUILD_INPUT_PATHS;
   const license = document[publicLicense];
   if (license === undefined) fail('CONFIG_INVALID', `${publicLicense} is not set; the build needs an explicit license decision`);
-  const registry = withEngineering ? document[registryPath] : undefined;
-  if (registry !== undefined) {
-    let parsed = null;
-    try {
-      parsed = new URL(registry);
-    } catch {
-      // Refused below by the key's path: the parser's error carries the value.
-    }
-    if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) fail('CONFIG_INVALID', `${registryPath} must be an http(s) URL`);
-  }
-  return {
-    inputs: {
-      license,
-      withEngineering,
-      ...(registry === undefined ? {} : { companionsNpmRegistry: registry }),
-    },
-    undelivered: !withEngineering && document[registryPath] !== undefined ? [registryPath] : [],
-  };
+  return { inputs: { license, withEngineering }, undelivered: [] };
 }
 
 function desktopAllowedHttpOrigin(config) {
@@ -770,23 +745,6 @@ function assertDestinationFree(output, archive) {
   }
 }
 
-/**
- * The exact `npm pack` invocation used to fetch a companion from the internal
- * registry. Exported so the build test can assert the command line without a
- * network: the default runner only ever sees these arguments.
- */
-export function companionPackArguments({ name, version, registry, destination }) {
-  return ['pack', `${name}@${version}`, '--registry', registry, '--pack-destination', destination];
-}
-
-function packCompanionFromRegistry(declaration, { registry, destination }) {
-  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  execFileSync(npm, companionPackArguments({ ...declaration, registry, destination }), {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-}
-
 /** Reads the companion declarations back out of the built engineering tarball. */
 function declaredCompanionsOf(tarballPath) {
   let entries;
@@ -837,61 +795,40 @@ function verifyCompanionTarball(bytes, declaration, expectedName) {
 /**
  * Packs the declared companions beside the engineering tarball.
  *
- * The artifacts come from a build machine: either an internal registry
- * (`npm pack`) or a directory already holding `<basename>-<version>.tgz`. The
- * repository itself never contains a companion binary or its source. A
- * `required: true` declaration without a source fails the build; optional ones
- * are skipped with a notice, matching the install-time rule that a companion
- * never blocks what it rides on.
+ * The artifacts come from a directory that already holds `<basename>-<version>.tgz`
+ * (`--companions-from`). The build fetches no companion itself: it runs on GitHub's hosted
+ * runners, which reach the public npm registry but never an intranet one, and where a terminal
+ * gets its packages is decided when it is installed, not when the package is built. The
+ * repository itself never contains a companion binary or its source. A `required: true`
+ * declaration without a directory fails the build; optional ones are skipped with a notice,
+ * matching the install-time rule that a companion never blocks what it rides on.
  */
-function packCompanions({ engineeringTarball, staging, content, from, registry, packCompanion }) {
-  // 范围声明由首次安装/设置页按兼容性从 registry 解析，绝不随包携带某个固定版本。
+function packCompanions({ engineeringTarball, content, from }) {
+  // 范围声明由首次安装/设置页按兼容性从安装器配好的企业源解析，绝不随包携带某个固定版本。
   const declarations = declaredCompanionsOf(engineeringTarball).filter((declaration) => declaration.range !== true);
   if (declarations.length === 0) return { entries: [], skipped: false };
-  let sourceDirectory = null;
-  if (from !== undefined) {
-    sourceDirectory = resolve(from);
-    if (!existsSync(sourceDirectory) || !statSync(sourceDirectory).isDirectory()) {
-      fail('COMPANION_SOURCE_MISSING', `--companions-from is not a directory: ${sourceDirectory}`);
-    }
-  } else if (registry === undefined) {
+  if (from === undefined) {
     const required = declarations.filter((declaration) => declaration.required);
     if (required.length > 0) {
       const list = required.map((declaration) => `${declaration.name}@${declaration.version}`).join(', ');
-      fail('COMPANION_SOURCE_MISSING', `the engineering suite declares required companion(s) ${list}; give --companions-from or set common.build.companionNpmRegistry in the release configuration document`);
+      fail('COMPANION_SOURCE_MISSING', `the engineering suite declares required companion(s) ${list}; give --companions-from`);
     }
     return { entries: [], skipped: true };
+  }
+  const sourceDirectory = resolve(from);
+  if (!existsSync(sourceDirectory) || !statSync(sourceDirectory).isDirectory()) {
+    fail('COMPANION_SOURCE_MISSING', `--companions-from is not a directory: ${sourceDirectory}`);
   }
 
   const engineeringDirectory = join(content, 'engineering-plugin');
   const destination = join(engineeringDirectory, COMPANION_DIRECTORY);
-  const packDirectory = join(staging, 'companions-pack');
   mkdirSync(destination, { recursive: true, mode: 0o700 });
-  mkdirSync(packDirectory, { recursive: true, mode: 0o700 });
   const packed = [];
   for (const declaration of declarations) {
     const expectedName = companionTarballName(declaration);
-    let sourcePath;
-    if (sourceDirectory !== null) {
-      sourcePath = join(sourceDirectory, expectedName);
-      if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) {
-        fail('COMPANION_SOURCE_MISSING', `companion tarball is missing from --companions-from: ${expectedName}`);
-      }
-    } else {
-      try {
-        packCompanion({ ...declaration }, { registry, destination: packDirectory });
-      } catch (error) {
-        fail('COMPANION_SOURCE_MISSING', `npm pack could not fetch ${declaration.name}@${declaration.version} (${error?.code ?? error?.status ?? 'UNKNOWN'})`);
-      }
-      sourcePath = join(packDirectory, expectedName);
-      if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) {
-        // npm normalizes scoped names to `scope-name-version.tgz`; accept a
-        // single produced tarball and keep the declared file name in the
-        // package, after the content check below proves what it is.
-        const produced = readdirSync(packDirectory).filter((file) => file.endsWith('.tgz'));
-        if (produced.length !== 1) fail('COMPANION_SOURCE_MISSING', `npm pack did not produce ${expectedName}`);
-        sourcePath = join(packDirectory, produced[0]);
-      }
+    const sourcePath = join(sourceDirectory, expectedName);
+    if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) {
+      fail('COMPANION_SOURCE_MISSING', `companion tarball is missing from --companions-from: ${expectedName}`);
     }
     const bytes = readFileSync(sourcePath);
     verifyCompanionTarball(bytes, declaration, expectedName);
@@ -918,10 +855,10 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
  *   removeConfigJson?: boolean,
  *   repoRoot?: string, license?: string, previousIssuers?: string[],
  *   allowDirty?: boolean, zipCommand?: string,
- *   companionsFrom?: string, companionsNpmRegistry?: string, buildConfig?: Record<string, string>,
+ *   companionsFrom?: string, buildConfig?: Record<string, string>,
  *   secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>,
  *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function,
- *   buildCliLaunchersImpl?: Function, packCompanionImpl?: Function}} input
+ *   buildCliLaunchersImpl?: Function}} input
  *   The configuration is a document: the build reads it from a file (`configJson`, the staged
  *   file of the workflow), or gets it already parsed (`document`), as `judgeReleaseConfiguration`
  *   takes it. The `*Impl` options are injection points for tests. `secrets` are the secrets of
@@ -930,8 +867,8 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
  *   They are read here and in the delivery builder, and nowhere else: what the build
  *   returns and prints names them, never their values. With a document as the source, the
  *   declared secrets of the other extensions are read from it as well (the Xiaoyuan Pulsar
- *   tokens), and so are the license and the companion registry, at their paths in the document's
- *   `common.build` section. Which extensions ship, the engineering suite included, comes from the
+ *   tokens), and so is the license, at its path in the document's `common.build` section.
+ *   Which extensions ship, the engineering suite included, comes from the
  *   repository's build configuration, `deploy/build.json` of `repoRoot`, whatever the source;
  *   `buildConfig` is its keys already read, for a test.
  *   `removeConfigJson` deletes the document's file the moment it has been read: the workflow
@@ -947,13 +884,13 @@ export function buildEmployeePackage(input) {
   const { packageVersion, pluginVersion } = employeeVersionOf(input.tag, privateBuild);
   // A document is the whole configuration: the build's own inputs come from it alone, and the
   // caller's would be a second opinion on what the package ships.
-  if ((input.configJson !== undefined || input.document !== undefined) && (input.license !== undefined || input.companionsNpmRegistry !== undefined)) {
-    fail('BAD_ARGUMENT', 'a release configuration document gives the license and the companion registry itself (common.build.publicLicense and common.build.companionNpmRegistry): do not pass them as options beside --config-json or a parsed document');
+  if ((input.configJson !== undefined || input.document !== undefined) && input.license !== undefined) {
+    fail('BAD_ARGUMENT', 'a release configuration document gives the license itself (common.build.publicLicense): do not pass it as an option beside --config-json or a parsed document');
   }
   // Judged before the first build runs: a bad key must not cost a build. `env-contract.mjs stage`
   // judges the workflow's document with the same function, before the build starts.
   const {
-    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, skillsManager, pluginMarket, telemetry, tokens, secrets: handed, inputs,
+    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, pluginMarket, telemetry, tokens, secrets: handed, inputs,
   } = readReleaseConfiguration({
     config: input.config, configJson: input.configJson, document: input.document, removeConfigJson: input.removeConfigJson === true,
     secrets: input.secrets, buildConfig: input.buildConfig, repoRoot: root,
@@ -978,8 +915,7 @@ export function buildEmployeePackage(input) {
     process.stderr.write(`warning: plaintext http:// endpoint configured for ${plaintextSkillsManagerUrls.join(', ')}\n`);
   }
   const companionsFrom = input.companionsFrom;
-  const companionsNpmRegistry = input.companionsNpmRegistry ?? inputs.companionsNpmRegistry;
-  validateCompanionSources({ withEngineering, companionsFrom, companionsNpmRegistry });
+  validateCompanionSources({ withEngineering, companionsFrom });
   assertDestinationFree(output, archive);
   let companions = [];
   let companionsSkipped = false;
@@ -1054,14 +990,7 @@ export function buildEmployeePackage(input) {
           file: `engineering-plugin/${tarballName}`,
           sha256: engineeringRelease.artifact.sha256,
         });
-        const packed = packCompanions({
-          engineeringTarball: engineering.tarball,
-          staging,
-          content,
-          from: companionsFrom,
-          registry: companionsNpmRegistry,
-          packCompanion: input.packCompanionImpl ?? packCompanionFromRegistry,
-        });
+        const packed = packCompanions({ engineeringTarball: engineering.tarball, content, from: companionsFrom });
         companions = packed.entries;
         companionsSkipped = packed.skipped;
         continue;
@@ -1098,7 +1027,8 @@ export function buildEmployeePackage(input) {
         ...(skillsManager === null ? {} : { skillsManager }),
         ...(pluginMarket === null ? {} : { pluginMarket }),
       },
-      install: { networkZones },
+      // Both networks' package sources travel: the installer picks the group of the zone it decides.
+      install: { networkZones, ...(packageSources === null ? {} : { packageSources }) },
     });
     writeFileSync(join(content, ENTERPRISE_CONFIG_FILE), enterpriseConfig);
 
@@ -1111,6 +1041,7 @@ export function buildEmployeePackage(input) {
     // Key names only: `config` is never read below this point. Which extensions ship is
     // said by the rows above, each with its role.
     const configKeys = [...delivery.configKeys, ...(desktopUpdate === null ? [] : ['desktopUpdate']), ...(networkZones === null ? [] : ['networkZones']),
+      ...(packageSources === null ? [] : ['packageSources']),
       ...(desktopTrustedOpen === null ? [] : ['desktopIam']),
       ...(telemetry ? ['telemetry'] : []), ...(xiaoyuan === null ? [] : ['xiaoyuan']), ...(skillsManager === null ? [] : ['skillsManager']),
       ...(pluginMarket === null ? [] : ['pluginMarket'])];

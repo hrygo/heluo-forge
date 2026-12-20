@@ -10,7 +10,7 @@ import {
   releaseConfigFromJsonText,
 } from '../scripts/lib/release-config.mjs';
 import { readReleaseConfiguration, skillsManagerConfigOf } from '../scripts/build-employee-package.mjs';
-import { SKILLS_MANAGER, SKILLS_MANAGER_LISTED, SKILLS_MANAGER_SECRETS, VALUES, recordOf, selectionOf } from './support/employee-package-fixture.mjs';
+import { SKILLS_MANAGER, SKILLS_MANAGER_LISTED, SKILLS_MANAGER_SECRETS, VALUES, recordOf, selectionOf, withoutZoneMechanism } from './support/employee-package-fixture.mjs';
 
 const NETWORK_ZONES = {
   'common.networkZones.dev': 'http://devops-dev.corp.example',
@@ -82,9 +82,10 @@ test('skillsManagerConfigOf permits empty configuration when listed, enforces co
   assert.equal(unlisted.skillsManager, null);
   assert.deepEqual(unlisted.undelivered, Object.keys(SKILLS_MANAGER));
 
+  // The fixture states the zone entries; the refusal is judged on a configuration without them.
   assert.throws(
     () => readReleaseConfiguration({
-      document: recordOf({ ...VALUES, ...SKILLS_MANAGER }),
+      document: recordOf({ ...withoutZoneMechanism(VALUES), ...SKILLS_MANAGER }),
       buildConfig: selectionOf(SKILLS_MANAGER_LISTED),
     }),
     (error) => error.code === 'CONFIG_INVALID' && error.message.includes('common.networkZones'),

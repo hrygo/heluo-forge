@@ -1,0 +1,1 @@
+- 移除发布配置键 common.build.companionNpmRegistry 与制包参数 --companions-npm-registry：统一构建不再向任何注册表取伴随包，文档仍带该键时暂存以 CONFIG_UNKNOWN_KEY 停止。精确版本声明的伴随包只来自交给构建的伴随包目录（--companions-from），未给时必需的伴随包构建失败、可选的伴随包不入包。迁移：出包前从 HELUO_RELEASE_CONFIG 删掉这个键（#1202）。

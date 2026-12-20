@@ -92,6 +92,16 @@
   config:
     pythonEnvironment: !!js "process.env.DSH_PRIMARY_RUNTIME ? 'workspace-dependencies' : 'user'"
 
+# 企业私有 npm 是唯一制品源，终端不开放公网备用源。上游插件管理器默认在前一个注册表不可达、超时或没有
+# 该包的副本时接着问 npmmirror；这里把备选清空，查询与安装只问 pnpm 自身配置指向的源——员工包安装器按
+# 网络区域把它写进 profile 的 .npmrc，所以办公网里企业源失败后不会再多等一次注定超时的公网请求。
+# 上游这一行只带 disabled、不带 config；后一层补丁写下 config 即整段替换，其余字段取上游 schema 的默认值。
+# 带 name 守卫：上游更换实现包时补丁警告跳过，而不是命中一个恰好同 id 的别的行。
+- id: plugin-manager
+  name: '@deepseek-ai/dsh-plugin-manager'
+  config:
+    fallbackRegistries: []
+
 # 压缩预算由下方 heluo-compaction-defaults 的全局 internal/config 钩子补默认值，因此它必须
 # 先于引擎挂载。宿主升级后已无旧版的 loader await 屏障（继续注入会让该行永久 pending），
 # 改为对底座服务的有序依赖：预算行在底座之前挂载并装好钩子，底座随后 ctx.provide 该服务，

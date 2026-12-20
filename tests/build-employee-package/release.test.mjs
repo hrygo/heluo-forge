@@ -14,13 +14,12 @@ import { ENTERPRISE_CONFIG_FILE } from '../../scripts/lib/enterprise-config-file
 import { RELEASE_DOCUMENT_KEYS, desktopExtensionZonesPath } from '../../scripts/lib/release-config.mjs';
 import { releaseManifestOf } from '../../scripts/lib/release-manifest.mjs';
 import { inspectEmployeePackage } from '../../services/forge-desktop/src/first-run.mjs';
-import { BASE_ONLY, ENTRY, ENGINEERING, TAG, documentOf, enterpriseConfigOf, expectCode, filesUnder, listing, writeDocument } from '../support/build-employee-package-harness.mjs';
-import { copyExtensionSources, recordOf, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, selectionOf, setSyntheticEgmLock, sha256Of, sourceRepo, stageSyntheticEgmArchive, temp, VALUES, writeSyntheticEgmArchive } from '../support/employee-package-fixture.mjs';
+import { BASE_ONLY, ENTRY, ENGINEERING, PACKAGE_SOURCES_SECTION, TAG, documentOf, enterpriseConfigOf, expectCode, filesUnder, listing, refusalOf, withLeaves, writeDocument } from '../support/build-employee-package-harness.mjs';
+import { copyExtensionSources, recordOf, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, selectionOf, setSyntheticEgmLock, sha256Of, sourceRepo, stageSyntheticEgmArchive, temp, VALUES, withoutZoneMechanism, writeSyntheticEgmArchive } from '../support/employee-package-fixture.mjs';
 
 /* ── 伴随包（Teamflow）────────────────────────────────────────────────────
  * 伴随包在制包机取得并放进交付目录，而不是进仓库：`--companions-from` 读现成
- * tgz，文档的 `common.build.companionNpmRegistry` 经注入的 pack 命令取得。两种来源都要复核
- * 归档里的 name/version，并把清单与 tgz 一起纳入 SHA256SUMS。
+ * tgz；构建不向任何注册表取包。要复核归档里的 name/version，并把清单与 tgz 一起纳入 SHA256SUMS。
  */
 
 const TEAMFLOW = 'dsh-plugin-teamflow';
@@ -189,51 +188,22 @@ test('伴随 tgz 的包名或版本与声明不符时拒绝打包', (t) => {
   assert.equal(existsSync(output), false);
 });
 
-test('伴随包仓库地址由文档的 common.build.companionNpmRegistry 给出，只经注入的 pack 命令取包，命令形如 npm pack name@version --registry --pack-destination', (t) => {
-  const { root, commit } = sourceRepo(t);
-  const out = temp(t, 'forge-employee-companions-registry-');
-  const output = join(out, 'heluo-forge-employee-1.2.3-assets');
-  const calls = [];
-  const result = buildEmployeePackage({
-    repoRoot: root,
-    tag: TAG,
-    output,
-    document: recordOf({ ...VALUES, 'common.build.companionNpmRegistry': 'https://npm.corp.example/repository/npm' }), buildConfig: listing('forge-engineering-bundle'),
-    buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
-    buildCliLaunchersImpl: fakeCliLaunchers,
-    packCompanionImpl: (declaration, { registry, destination }) => {
-      calls.push({ declaration, registry, destination });
-      writeFileSync(join(destination, companionTarballName(declaration)), companionBytes(declaration));
-    },
-  });
-
-  assert.deepEqual(calls.map(({ declaration, registry }) => ({ declaration, registry })), [{
-    declaration: { name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true },
-    registry: 'https://npm.corp.example/repository/npm',
-  }]);
-  assert.match(calls[0].destination, /companions-pack$/u);
-  assert.deepEqual(result.companions.map(({ name, version, required }) => ({ name, version, required })), [
-    { name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true },
-  ]);
-  assert.equal(existsSync(join(output, 'engineering-plugin', COMPANION_DIRECTORY, companionTarballName({ name: TEAMFLOW, version: TEAMFLOW_VERSION }))), true);
+test('伴随包不再从注册表取：--companions-npm-registry 已退役，是未知参数', () => {
+  const base = ['--tag', TAG, '--output', 'out', '--config-json', 'release-config.json'];
+  // The build runs on GitHub's hosted runners, which reach the public npm registry but never an
+  // intranet one, and where a terminal gets its packages is decided when it is installed. The option
+  // that made the build fetch a companion from a registry is gone with the machine that could.
+  expectCode(() => parseArguments([...base, '--companions-npm-registry', 'https://npm.corp.example']), 'BAD_ARGUMENT', /unknown argument --companions-npm-registry/u);
 });
 
-test('伴随包来源互斥，也没有自己的开关：研发套件是否随包由构建配置的扩展列表决定', (t) => {
+test('伴随包只剩目录来源，也没有自己的开关：研发套件是否随包由配置的扩展列表决定', () => {
   const base = ['--tag', TAG, '--output', 'out', '--config-json', 'release-config.json'];
   // The suite had a flag of its own; with one list deciding, the flag is an unknown argument.
   expectCode(() => parseArguments([...base, '--with-engineering']), 'BAD_ARGUMENT', /unknown argument --with-engineering/u);
   expectCode(() => parseArguments([...base, '--with-desktop-extensions']), 'BAD_ARGUMENT', /unknown argument --with-desktop-extensions/u);
+  // A directory of tarballs is the one source a companion has; whether the suite ships is judged with the configuration.
+  expectCode(() => parseArguments([...base, '--companions-npm-registry', 'https://npm.corp.example']), 'BAD_ARGUMENT', /unknown argument --companions-npm-registry/u);
   assert.equal(parseArguments([...base, '--companions-from', 'dir']).companionsFrom, 'dir');
-  // 仓库地址写在文档里。两处都给时不取其一，在构建前拒绝。
-  const { root, commit } = sourceRepo(t);
-  const calls = [];
-  expectCode(() => buildEmployeePackage({
-    repoRoot: root, tag: TAG, output: join(temp(t, 'forge-employee-out-'), 'package'),
-    document: recordOf({ ...VALUES, 'common.build.companionNpmRegistry': 'https://npm.corp.example/repository/npm' }),
-    buildConfig: listing('forge-engineering-bundle'), companionsFrom: 'dir',
-    buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
-  }), 'BAD_ARGUMENT', /at most one of --companions-from and the companion registry/u);
-  assert.equal(calls.length, 0);
 });
 
 test('发布配置文档是唯一入口：同一份配置经文档文件与已解析的文档记录出包，写出同一个包', (t) => {
@@ -273,6 +243,7 @@ test('发布配置文档是唯一入口：同一份配置经文档文件与已�
   const fileOf = (result) => readFileSync(join(result.output, ENTERPRISE_CONFIG_FILE), 'utf8');
   assert.deepEqual(enterpriseConfigOf(built.document.output).install, {
     networkZones: { dev: 'http://devops-4c8e.corp.example', office: 'http://devopsbg-4c8e.corp.example' },
+    packageSources: PACKAGE_SOURCES_SECTION,
   });
   const planOf = (result) => result.packages.map(({ role, networkZones }) => ({ role, networkZones }));
   assert.deepEqual(planOf(built.document), [{ role: 'enterprise', networkZones: undefined }, { role: 'experts', networkZones: ['office'] }, { role: 'skills-manager', networkZones: undefined }]);
@@ -288,15 +259,14 @@ test('发布配置文档是唯一入口：同一份配置经文档文件与已�
   assert.deepEqual(planOf(built.document), planOf(built.record));
 });
 
-test('统一构建自身的输入也只来自文档：许可与伴随包源由文档的键给出，研发套件由仓库构建配置的列表给出；再以选项给出即拒绝', (t) => {
+test('统一构建自身的输入也只来自文档：许可由文档的键给出，研发套件由仓库构建配置的列表给出；再以选项给出即拒绝', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-inputs-');
   // The values as the document carries them.
   const base = Object.fromEntries(Object.entries(VALUES).filter(([key]) => RELEASE_DOCUMENT_KEYS.includes(key)));
   const stated = { ...base, 'common.build.publicLicense': 'Apache-2.0' };
   // The suite is a role of the extension list, like every other plugin besides the enterprise base:
-  // the build configuration lists it, and the document gives the companion registry it needs.
-  const listed = { ...stated, 'common.build.companionNpmRegistry': 'https://npm.corp.example/repository/npm' };
+  // the build configuration lists it, and the document gives nothing for its companions.
   const suite = { name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true };
   const build = (name, values, extra = {}, buildConfig = BASE_ONLY) => {
     const calls = [];
@@ -314,36 +284,39 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
   assert.deepEqual(plain.calls.map((call) => call.license), ['Apache-2.0'], 'the builder is asked for the stated license');
   assert.deepEqual(plain.result.packages.map(({ role }) => role), ['enterprise'], 'the engineering suite ships only when the build configuration lists it');
   assert.deepEqual(plain.result.companions, []);
-  // A registry in the document serves the suite alone: with the suite not listed it is not used,
-  // the package carries no companions, and the key is named among those left out.
-  const unused = build('registry-unlisted', listed);
-  assert.deepEqual(unused.result.packages.map(({ role }) => role), ['enterprise']);
-  assert.deepEqual(unused.result.companions, []);
-  assert.deepEqual(readReleaseConfiguration({
-    configJson: writeDocument(t, documentOf(listed)), buildConfig: BASE_ONLY,
-  }).undelivered, ['common.build.companionNpmRegistry']);
-  // The suite, and with it the companions, come from the build configuration and a key of the document together.
-  const packed = [];
-  const engineering = build('engineering', listed, {
-    packCompanionImpl: (declaration, { registry, destination }) => {
-      packed.push({ declaration, registry });
-      writeFileSync(join(destination, companionTarballName(declaration)), companionBytes(declaration));
-    },
-  }, listing('forge-engineering-bundle'));
+  // The build fetches no companion from a registry: it runs where an intranet registry cannot be
+  // reached, and where a terminal gets its packages is decided when it is installed, not when the
+  // package is built. A document that still carries the key that gave one is refused by name: it is
+  // the document as the administrator saved it, the leaf at its old path, not the selection above.
+  const registryPath = 'common.build.companionNpmRegistry';
+  const registryCalls = [];
+  // The parser of the document states its refusals as coded errors without a class of their own.
+  const refusal = refusalOf(() => buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'registry-gone'), buildConfig: BASE_ONLY,
+    configJson: writeDocument(t, null, { text: withLeaves(`${JSON.stringify(documentOf(stated), null, 2)}\n`, { [registryPath]: 'https://npm-7f3a.corp.example/repository/npm' }) }),
+    buildPublicReleaseImpl: builderWithCompanions({ commit, calls: registryCalls, companions: [suite] }), buildCliLaunchersImpl: fakeCliLaunchers,
+  }));
+  assert.equal(refusal.code, 'CONFIG_UNKNOWN_KEY', refusal.message);
+  assert.match(refusal.message, /^unknown configuration key in the release configuration: common\.build\.companionNpmRegistry \(refusing to guess where it belongs\)$/u);
+  assert.equal(registryCalls.length, 0, 'refused before the first build');
+  // A directory of companion tarballs is a handover path, not a value: it stays, it needs the suite
+  // in the build configuration's list, and it is the one source a companion has.
+  const from = temp(t, 'forge-companions-from-');
+  writeFileSync(join(from, companionTarballName(suite)), companionBytes());
+  const engineering = build('engineering', stated, { companionsFrom: from }, listing('forge-engineering-bundle'));
   assert.deepEqual(engineering.calls.map((call) => [call.license, call.entry ?? ENTRY]), [['Apache-2.0', ENTRY], ['Apache-2.0', ENGINEERING]]);
   assert.deepEqual(engineering.result.packages.map(({ role }) => role), ['enterprise', 'engineering']);
-  assert.deepEqual(packed.map(({ declaration: { name, version, required }, registry }) => ({ name, version, required, registry })), [
-    { ...suite, registry: 'https://npm.corp.example/repository/npm' },
-  ]);
   assert.deepEqual(engineering.result.companions.map(({ name, required }) => ({ name, required })), [{ name: TEAMFLOW, required: true }]);
+  expectCode(() => build('handed-without-suite', stated, { companionsFrom: from }), 'BAD_ARGUMENT',
+    /--companions-from requires the engineering suite \(deploy\/build\.json: build\.desktopExtensions must list forge-engineering-bundle\)/u);
+
   // Stated wrongly, each is refused by name before anything is built; the parser's own words,
   // which quote the value, are not the message. A document is refused in the terms it is written.
   for (const [document, code, pattern] of [
-    [documentOf({ ...listed, 'common.build.companionNpmRegistry': 'ftp://npm-7f3a.corp.example' }), 'CONFIG_INVALID', /^common\.build\.companionNpmRegistry must be an http\(s\) URL$/u],
     // The suite's old switch is not a key any more: a document that still carries it stops here, by name.
-    [{ ...documentOf(listed), HELUO_WITH_ENGINEERING: 'true' }, 'CONFIG_UNKNOWN_KEY', /^unknown configuration key in the release configuration: HELUO_WITH_ENGINEERING is not one of the two parts of the document, common and plugin \(refusing to guess where it belongs\)$/u],
+    [{ ...documentOf(stated), HELUO_WITH_ENGINEERING: 'true' }, 'CONFIG_UNKNOWN_KEY', /^unknown configuration key in the release configuration: HELUO_WITH_ENGINEERING is not one of the two parts of the document, common and plugin \(refusing to guess where it belongs\)$/u],
     // The extension list is not a key of the document any more: one that still carries it stops here, told where it is read now.
-    [{ ...documentOf(listed), common: { ...documentOf(listed).common, build: { ...documentOf(listed).common.build, desktopExtensions: 'engineering' } } },
+    [{ ...documentOf(stated), common: { ...documentOf(stated).common, build: { ...documentOf(stated).common.build, desktopExtensions: 'engineering' } } },
       'CONFIG_INVALID', /^common\.build\.desktopExtensions cannot come from the release configuration: .*deploy\/build\.json/u],
     // The document is grouped by plugin: the flat document that came before it is refused as a whole.
     [stated, 'CONFIG_UNKNOWN_KEY', /^unknown configuration key in the release configuration: plugin\.iam\.authMode is not one of the two parts of the document, common and plugin \(refusing to guess where it belongs\)$/u],
@@ -355,7 +328,7 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
     }), (error) => error.code === code && pattern.test(error.message), pattern.source);
     assert.deepEqual(calls, []);
   }
-  assert.deepEqual(readdirSync(out).sort(), ['engineering', 'engineering.zip', 'plain', 'plain.zip', 'registry-unlisted', 'registry-unlisted.zip'], 'a refused build leaves nothing behind');
+  assert.deepEqual(readdirSync(out).sort(), ['engineering', 'engineering.zip', 'plain', 'plain.zip'], 'a refused build leaves nothing behind');
 
   // The document is the whole configuration: whether the file or the parsed record is handed
   // over, the same decisions given as options beside it would be a second opinion.
@@ -365,19 +338,9 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers, ...extra,
   });
   for (const source of [{ configJson: document }, { document: recordOf(stated) }]) {
-    for (const extra of [{ license: 'MIT' }, { companionsNpmRegistry: 'https://npm.corp.example' }]) {
-      expectCode(beside(source, extra), 'BAD_ARGUMENT', /do not pass them as options beside --config-json/u);
-    }
+    expectCode(beside(source, { license: 'MIT' }), 'BAD_ARGUMENT', /do not pass it as an option beside --config-json/u);
   }
   assert.equal(existsSync(join(out, 'beside')), false);
-
-  // A directory of companion tarballs is a handover path, not a value: it stays, and it needs
-  // the suite in the build configuration's list.
-  const from = temp(t, 'forge-companions-from-');
-  writeFileSync(join(from, companionTarballName(suite)), companionBytes());
-  assert.deepEqual(build('handed-over', stated, { companionsFrom: from }, listing('forge-engineering-bundle')).result.companions.map(({ name }) => name), [TEAMFLOW]);
-  expectCode(() => build('handed-without-suite', stated, { companionsFrom: from }), 'BAD_ARGUMENT',
-    /--companions-from and the companion registry require the engineering suite \(deploy\/build\.json: build\.desktopExtensions must list forge-engineering-bundle\)/u);
 });
 
 test('文档只在对打包者私有时才读取；坏取值按它在文档里的路径拒绝，不回显取值，也不触发构建', (t) => {
@@ -525,9 +488,9 @@ test('随包交付 EGM：解析上游并记录 commit/version/SHA-256，同 comm
 test('pluginMarket dev and office indexes are optional per-network lists with the matching native index arrays, refused by path before any build', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-plugin-market-');
-  const build = (name, configuration) => buildEmployeePackage({
+  const build = (name, configuration, base = VALUES) => buildEmployeePackage({
     repoRoot: root, tag: 'v1.2.3', output: join(out, name),
-    document: recordOf({ ...VALUES, ...configuration }),
+    document: recordOf({ ...base, ...configuration }),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   });
   const zones = { 'common.networkZones.dev': 'http://devops.corp.example', 'common.networkZones.office': 'http://devopsbg.corp.example' };
@@ -557,7 +520,7 @@ test('pluginMarket dev and office indexes are optional per-network lists with th
         (error) => error.code === 'CONFIG_INVALID' && error.message.includes(path), path);
     }
   }
-  assert.throws(() => build('market-without-zones', { [devPath]: devIndexes.join(', ') }),
+  assert.throws(() => build('market-without-zones', { [devPath]: devIndexes.join(', ') }, withoutZoneMechanism(VALUES)),
     (error) => error.code === 'CONFIG_INVALID' && error.message.includes('common.networkZones.dev'));
   assert.equal(existsSync(join(out, 'bad-market')), false, 'the bad value stops before any output is made');
   assert.equal(existsSync(join(out, 'market-without-zones')), false, 'the missing network zone stops before any output is made');

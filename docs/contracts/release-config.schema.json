@@ -34,11 +34,15 @@
         "pluginMarket": {
           "$ref": "#/$defs/pluginMarket"
         },
+        "packageSources": {
+          "$ref": "#/$defs/packageSources"
+        },
         "build": {
           "$ref": "#/$defs/build"
         }
       },
       "required": [
+        "packageSources",
         "build"
       ],
       "additionalProperties": false
@@ -152,6 +156,61 @@
       },
       "additionalProperties": false
     },
+    "packageSources": {
+      "type": "object",
+      "description": "终端取包的企业源：开发测试网与办公网各一个 npm 源与一个 Python 包索引，安装器按网络区域写入终端；四个键必填，并要求给出 common.networkZones",
+      "properties": {
+        "dev": {
+          "type": "object",
+          "properties": {
+            "npmRegistry": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "description": "开发测试网（DEV）的企业 npm 源，http(s) 地址，可带路径，不含账号、密码、查询串或片段；终端匿名只读取包，不配置 npm 凭据。安装器判定本机为开发测试网后，把它写进 profile 的 .npmrc，并在用户的 .npmrc 没有配置 registry 时一并写入"
+            },
+            "pythonIndex": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "description": "开发测试网（DEV）的企业 Python 包索引，即 PEP 503 的 simple 索引地址，http(s) 地址，可带路径，不含账号、密码、查询串或片段；终端匿名只读取包。安装器判定本机为开发测试网后，在用户的 pip 配置没有 index-url 时写入它；地址是 http 时同时写 trusted-host"
+            }
+          },
+          "required": [
+            "npmRegistry",
+            "pythonIndex"
+          ],
+          "additionalProperties": false
+        },
+        "office": {
+          "type": "object",
+          "properties": {
+            "npmRegistry": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "description": "办公网（OA）的企业 npm 源，约束同 DEV；安装器判定本机为办公网后写入 profile 的 .npmrc 与用户的 .npmrc，规则相同"
+            },
+            "pythonIndex": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "description": "办公网（OA）的企业 Python 包索引，约束同 DEV；安装器判定本机为办公网后写入用户的 pip 配置，规则相同"
+            }
+          },
+          "required": [
+            "npmRegistry",
+            "pythonIndex"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "dev",
+        "office"
+      ],
+      "additionalProperties": false
+    },
     "build": {
       "type": "object",
       "description": "统一构建自身的输入：决定出什么包，不进任何文件",
@@ -161,10 +220,6 @@
           "minLength": 1,
           "pattern": "\\S",
           "description": "公开制品声明的许可证标识"
-        },
-        "companionNpmRegistry": {
-          "type": "string",
-          "description": "研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包。只在 deploy/build.json 的 build.desktopExtensions 列有 forge-engineering-bundle 时使用，没列时不交付"
         }
       },
       "required": [

@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.20.0 |
+| 版本 | V1.21.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-18 |
+| 最后更新 | 2026-12-20 |
 | 门禁 | G2 |
 | 模块状态 | 可用（唯一企业底座；提供共享内件、版本化装配门和受管保护。已在锁定 DSH 隔离 Host 验证挂载和原生管理；真实企业系统与目标终端待验） |
 
@@ -257,6 +257,19 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 Forge 桌面工作台不接入官方 Desktop 的 GPU 共享纹理宿主链路：壳启动普通嵌入式 `dsh web`，没有 `dsh-desktop-host`、共享纹理接收端与纹理 preload，上游 `dsh-app-cast` 的预览在此必然失败。企业底座在 `cordis.patch.yml` 中以 `name: '@deepseek-ai/dsh-app-cast'` 守卫停用 `app-cast` 行。上游 README 说明该插件加载时向 `cuaPreviewPreference` 注册自己，Computer use 权限页才显示「显示实时预览」开关；该行停用后这个开关也不再出现。
 
 该降级不动 `ui-cua` 的 `enabled`、`blockPreview` 与 `blockAnimations` 配置，也不停用可能被其他消费者复用的 `frame-forwarding` 或 `cua-animations` 行。核心 CUA 的权限、应用授权、观察、截图与输入不依赖 app-cast 预览链路。用例覆盖停用行形态、name 守卫与变异；尚未在 Forge 成品包上做「开关已移除」的界面复测，详见[桌面壳详细设计 §10](../services/desktop-shell.md#10-测试矩阵)。
+
+### 5.1.12 插件管理器不设公网回退源
+
+企业私服是唯一 npm 制品源，终端不开放公网备用源。上游插件管理器（`plugin-manager` 行，包 `@deepseek-ai/dsh-plugin-manager`）默认在前一个注册表不可达、超时或没有该包的副本时接着问 npmmirror；办公网里这次公网请求注定超时，只是多等一次。企业底座在 `cordis.patch.yml` 中以 `name` 守卫命中该行，把 `fallbackRegistries` 置为空数组：查询与安装只问 pnpm 自身配置指向的源，也就是员工包安装器按网络区域写进 profile 的 `.npmrc` 的企业源（[安装期网络区域判定与消费机制 §5.5](../../architecture/network-zone.md#55-包源规则与包管理器配置)）。上游这一行只带 `disabled`、不带 `config`，后一层补丁写下 `config` 即整段替换，其余字段取上游 schema 的默认值。上游更换实现包时补丁警告跳过，而不是命中一个恰好同 id 的别的行。
+
+```yaml title="清空插件管理器的回退源（示意）"
+- id: plugin-manager
+  name: '@deepseek-ai/dsh-plugin-manager'
+  config:
+    fallbackRegistries: []
+```
+
+该补丁只改回退源，不改插件管理器的其余配置，也不写入源地址本身。用例覆盖行形态、`name` 守卫与变异；锁定的 DSH `0.3.0-rc.2` 上有效配置的 `plugin-manager` 行带空的 `fallbackRegistries`，企业源不可达时宿主不转问 npmmirror，待真实企业环境取证。
 
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering-bundle`）
 
@@ -546,6 +559,8 @@ flowchart TD
 **网络区域记录**（§5.1.8）：`packages/forge-enterprise-bundle/test/network.test.mjs` 覆盖记录缺失、有效与不可信三种读取结果，未判定以 `zone: null` 配合 `source: none/invalid` 表达，`entry` 跟随记录的区域；`test/base.test.mjs` 断言挂载时底座对象带四个身份字段和带 `entry` 的 `network`，装配门不通过时不登记（2026-12-10 本机实跑通过）。同一 Host 回归断言真实底座把三种结果放进 `forgeEnterpriseBase.network`，2026-12-11 在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上复跑通过。安装器用例覆盖探测矩阵、用户兜底与阻断、记录沿用与重探，以及按员工包清单声明在安装期裁剪不适用区域的扩展（2026-12-09 本机实跑通过）。该证据只说明记录的读取、公布与裁剪逻辑，不代表真实办公网、开发测试网的探测或三平台安装已验证。
 
 **统一配置文件的命名空间**（§5.1.9）：`test/base.test.mjs` 断言底座把文件里的每个命名空间各放进一个同名字段并深冻结、`install` 段不公布、不成形的文件一个命名空间也不公布并在控制台点名原因、文件不存在时对象与之前相同。同一 Host 回归在真实 Host 上核对：IAM 的行带 `configFrom: "unified-file"` 时，没有文件则 IAM 拒绝加载、底座不公布；有文件则 IAM 的回调路由在文件写的路径上，底座带出各命名空间；profile 级补丁重写标记后逐字段覆盖，漏写标记则整行回到行配置；IAM 的行不带标记时不读文件，底座照样公布命名空间（2026-12-11 在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上实跑，37 条中 35 条通过，其余 2 条需要 Go，本机未装）。该证据不代表真实员工包、企业 IAM 或三平台安装已验证。
+
+**插件管理器的回退源**（§5.1.12）：`test/bundle-patch.test.mjs` 断言补丁层在 `plugin-manager` 行上写出空的 `fallbackRegistries` 并带 `name` 守卫，删去该行、只留守卫、回填公网地址、换成别的包名或把行停用时用例失败（2026-12-20 本机实跑通过）。同日在 macOS 上用锁定的 DSH `0.3.0-rc.2` 做本机探针：把企业底座装进隔离 profile 后 `--dump-config`，`plugin-manager` 行是 `disabled: !!js "!ctx.get('profileContext')"` 加 `config: { fallbackRegistries: [] }`，整份有效配置里没有别的回退源。该证据不覆盖企业源不可达时的取包行为，真实企业源未验证。
 
 ## 准入核对要点
 
