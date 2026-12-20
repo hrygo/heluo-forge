@@ -30,7 +30,4 @@ jobs:
       - name: Print runner capacity
         run: node -e "const os=require('node:os'); console.log({availableParallelism:os.availableParallelism(),cpus:os.cpus().length})"
       - name: Time native shard ${{ matrix.shard }}/4
-        shell: bash
-        run: |
-          set -o pipefail
-          node --test --test-shard=${{ matrix.shard }}/4 --test-concurrency=4 --test-timeout=120000 2>&1 | tail -n 250
+        run: node --test --test-shard=${{ matrix.shard }}/4 --test-concurrency=4 --test-timeout=120000 --test-reporter=./scripts/ci/file-timings-reporter.mjs
