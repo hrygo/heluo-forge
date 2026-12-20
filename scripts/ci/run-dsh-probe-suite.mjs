@@ -19,6 +19,10 @@ export const DSH_PROBE_CACHE_MODES = Object.freeze(['on', 'off']);
 export const L1_TEST_FILES = Object.freeze([
   'tests/host-probe.test.mjs',
   'tests/forge-enterprise-host.test.mjs',
+  'tests/forge-enterprise-host-runtime.test.mjs',
+  'tests/forge-enterprise-host-offline.test.mjs',
+  'tests/forge-enterprise-host-cli.test.mjs',
+  'tests/forge-enterprise-host-market.test.mjs',
   'tests/forge-egm-host.test.mjs',
 ]);
 export const L2_PROFILES = Object.freeze(['web', 'sdk']);
