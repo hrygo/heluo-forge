@@ -8,11 +8,15 @@ import { fileURLToPath } from 'node:url';
 import { readBundleEntries } from '../../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../../scripts/lib/bundle-write.mjs';
 import { injectPatchConfig } from '../../scripts/lib/private-bundle.mjs';
-import { buildBundle } from '../../scripts/build-enterprise-bundle.mjs';
 import { SUITE_MEMBER_LINKS, locateDsh } from '../../scripts/init-enterprise-plugin.mjs';
+import {
+  HOST_TEST_BUNDLE_CONSUMERS,
+  buildHostTestBundles,
+  readHostTestBundles,
+} from './forge-enterprise-host-bundles.mjs';
 
 export const base = '@heluo/forge-enterprise-bundle';
-export const consumers = ['forge-engineering-bundle', 'forge-plugin-devops', 'forge-plugin-gitee', 'forge-plugin-devops-workbench', 'forge-plugin-skills-manager', 'forge-plugin-experts'];
+export const consumers = HOST_TEST_BUNDLE_CONSUMERS;
 export const pipelinePackages = consumers.map((name) => `@heluo/${name}`);
 export const childIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'heluo-browser-automation-skill', 'forge-devops', 'heluo-gitee', 'heluo-devops-workbench', 'heluo-skills-manager', 'forge-experts'];
 // Not a suite member: the one extension whose configuration is the namespace the base publishes for it.
@@ -59,20 +63,13 @@ function variantOf(t, tarball, rewrite) {
 let bundles;
 function buildFixture(t, { installedBase = true, selectedBase = true, installed = consumers, selected = installed, oldBase = false, disabledIam = false, managed = false, disableHmr = false, existingHooks = false, shadowed = false, directInternal = false, hostProbe = true, profile = 'forgeharnessprobe', basePatch, profilePatch = '', xiaoyuanOn = false } = {}) {
   bundles ??= (() => {
+    const prebuilt = process.env.DSH_HOST_TEST_BUNDLES_DIR;
+    if (prebuilt) return readHostTestBundles(prebuilt);
     const output = mkdtempSync(join(tmpdir(), 'forge-host-artifacts-'));
-    process.on('exit', () => rmSync(output, { recursive: true, force: true }));
+    process.once('exit', () => rmSync(output, { recursive: true, force: true }));
     // older-* 用当前名 + 0.0.9 版本模拟「同一组件的旧版本安装」；改名后旧 npm 名
     // 会被宿主视为无关包，无法再表达版本错配场景。
-    const legacyEntries = {
-      'older-enterprise': 'forge-enterprise-bundle',
-      'older-engineering': 'forge-engineering-bundle',
-      'older-devops': 'forge-plugin-devops',
-      'older-gitee': 'forge-plugin-gitee',
-    };
-    return Object.fromEntries([...consumers, 'forge-enterprise-bundle', xiaoyuan, ...Object.keys(legacyEntries)].map((name) => [name, buildBundle({
-      entry: `@heluo/${legacyEntries[name] ?? name}`, destination: join(output, name),
-      ...(legacyEntries[name] !== undefined ? { version: '0.0.9' } : {}),
-    })]));
+    return buildHostTestBundles(output);
   })();
   const root = mkdtempSync(join(tmpdir(), 'forge-foundation-host-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
