@@ -122,7 +122,7 @@ test('only regular updates to existing, allowlisted Markdown take the docs lane'
     assert.equal(decision.test_suite, prose.includes(path) ? 'docs' : 'full', path);
     if (decision.test_suite === 'docs') {
       assert.equal(decision.run_platforms, false);
-      assert.equal(decision.run_dsh_host_probe, false);
+      assert.equal(decision.dsh_mode, 'none');
       assert.equal(decision.run_windows_git, false);
     }
     base = head;
@@ -182,7 +182,7 @@ test('pure market format changes skip native suites while Git inputs and unknown
   }
 });
 
-test('DSH host probe runs for baseline, CI, probe and runtime inputs', (t) => {
+test('DSH routes distinguish safe package sources from all other platform inputs', (t) => {
   const repo = fixture(t);
   const paths = [
     '.dsh-version',
@@ -233,25 +233,36 @@ test('DSH host probe runs for baseline, CI, probe and runtime inputs', (t) => {
     repo.write(path);
     const head = repo.commit();
     const result = classify(repo, base, head);
-    assert.equal(result.run_dsh_host_probe, true, path);
+    const expected = path.startsWith('packages/forge-core-policy/src/')
+      || path.startsWith('packages/forge-core-iam/src/')
+      || path.startsWith('packages/forge-core-credentials-keychain/src/')
+      || path.startsWith('packages/forge-core-brand/src/')
+      || path.startsWith('packages/forge-engineering-bundle/src/')
+      || path.startsWith('packages/forge-plugin-egm/src/')
+      ? 'contract'
+      : 'rehearsal';
+    assert.equal(result.dsh_mode, expected, path);
     assert.equal(result.run_platforms, true, path);
     base = head;
   }
 });
 
-test('DSH host probe skips isolated documentation and unrelated code', (t) => {
+test('DSH routing skips isolated documentation and defaults package docs or unknown code to rehearsal', (t) => {
   const repo = fixture(t);
   repo.write('docs/guide.md', '# revised\n');
-  repo.write('scripts/probe/README.md');
+  const docs = repo.commit();
+  assert.equal(classify(repo, repo.base, docs).dsh_mode, 'none');
+
   repo.write('packages/forge-core-policy/docs/DETAIL.md');
   repo.write('packages/forge-engineering-bundle/README.md');
-  const docs = repo.commit();
-  assert.equal(classify(repo, repo.base, docs).run_dsh_host_probe, false);
+  const packageDocs = classify(repo, docs, repo.commit());
+  assert.equal(packageDocs.run_platforms, true);
+  assert.equal(packageDocs.dsh_mode, 'rehearsal');
 
   repo.write('packages/example/src/app.mjs', 'export {};\n');
-  const result = classify(repo, docs, repo.commit());
+  const result = classify(repo, repo.git('rev-parse', 'HEAD'), repo.commit());
   assert.equal(result.run_platforms, true);
-  assert.equal(result.run_dsh_host_probe, false);
+  assert.equal(result.dsh_mode, 'rehearsal');
 });
 
 test('DSH host probe runs when a required input is renamed out of scope', (t) => {
@@ -260,7 +271,7 @@ test('DSH host probe runs when a required input is renamed out of scope', (t) =>
   repo.write(input);
   const base = repo.commit();
   renameSync(join(repo.root, input), join(repo.root, 'docs/moved.md'));
-  assert.equal(classify(repo, base, repo.commit()).run_dsh_host_probe, true);
+  assert.equal(classify(repo, base, repo.commit()).dsh_mode, 'rehearsal');
 });
 
 test('new portable documentation paths skip platforms', async (t) => {
@@ -763,7 +774,7 @@ test('push and every other event run platforms, regardless of their payload', (t
   }
 });
 
-test('CLI appends its boolean output and reports a reason', (t) => {
+test('CLI appends its routing output and reports a reason', (t) => {
   const repo = fixture(t);
   repo.write('docs/guide.md', '# changed\n');
   const head = repo.commit();
@@ -777,7 +788,7 @@ test('CLI appends its boolean output and reports a reason', (t) => {
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(outputPath, 'utf8'), 'already=present\ntest_suite=full\nrun_platforms=false\nrun_dsh_host_probe=false\nrun_dsh_rehearsal=false\nrun_windows_git=false\n');
+  assert.equal(readFileSync(outputPath, 'utf8'), 'already=present\ntest_suite=full\nrun_platforms=false\ndsh_mode=none\nrun_windows_git=false\n');
   assert.match(result.stdout, /documentation-only changes/u);
 });
 
@@ -795,7 +806,7 @@ test('CLI runs all platforms when GITHUB_SHA is missing or mismatched', async (t
       else env.GITHUB_SHA = githubSha;
       const result = spawnSync(process.execPath, [script], { cwd: repo.root, env, encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\nrun_dsh_host_probe=true\nrun_dsh_rehearsal=true\nrun_windows_git=true\n');
+      assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\ndsh_mode=rehearsal\nrun_windows_git=true\n');
     });
   }
 });
@@ -807,7 +818,7 @@ test('CLI runs all platforms for push without requiring an event payload', (t) =
   delete env.GITHUB_EVENT_PATH;
   const result = spawnSync(process.execPath, [script], { cwd: repo.root, env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\nrun_dsh_host_probe=true\nrun_dsh_rehearsal=true\nrun_windows_git=true\n');
+  assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\ndsh_mode=rehearsal\nrun_windows_git=true\n');
   assert.match(result.stdout, /full platform checks/u);
 });
 
@@ -824,7 +835,7 @@ test('CLI falls back to full checks for missing or invalid event JSON', async (t
         encoding: 'utf8',
       });
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\nrun_dsh_host_probe=true\nrun_dsh_rehearsal=true\nrun_windows_git=true\n');
+      assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\ndsh_mode=rehearsal\nrun_windows_git=true\n');
     });
   }
 });

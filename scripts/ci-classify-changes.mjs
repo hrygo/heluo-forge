@@ -4,7 +4,8 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const full = (reason) => ({ test_suite: 'full', run_platforms: true, run_dsh_host_probe: true, run_dsh_rehearsal: true, run_windows_git: true, reason });
+export const DSH_MODES = Object.freeze(['none', 'contract', 'rehearsal']);
+const full = (reason) => ({ test_suite: 'full', run_platforms: true, dsh_mode: 'rehearsal', run_windows_git: true, reason });
 const isObjectId = (value) => typeof value === 'string'
   && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(value)
   && !/^0+$/u.test(value);
@@ -181,95 +182,35 @@ const ISOLATED_NON_PLATFORM_FILES = new Set([
   'tests/fixtures/zip-writer.mjs',
 ]);
 
-const HOST_PROBE_INPUTS = new Set([
-  '.dsh-version',
-  '.node-version',
-  '.github/workflows/check.yml',
-  'package.json',
-  'pnpm-lock.yaml',
-  'pnpm-workspace.yaml',
-  'scripts/ci-classify-changes.mjs',
-  'scripts/lib/dsh-version.mjs',
-  'scripts/lib/host-probe-gate.mjs',
-  'scripts/link-workspace.mjs',
-  'scripts/probe/host-probe-plugin.mjs',
-  'scripts/probe/run-host-probe.mjs',
-  'services/forge-desktop/runtime-lock.json',
-  'tests/host-probe.test.mjs',
-  'scripts/build-enterprise-bundle.mjs',
-  'scripts/init-enterprise-plugin.mjs',
-  'scripts/lib/bundle-archive.mjs',
-  'scripts/lib/bundle-manifest.mjs',
-  'scripts/lib/bundle-rules.mjs',
-  'scripts/lib/bundle-write.mjs',
-  'scripts/lib/forge-dependency-rules.mjs',
-  'scripts/lib/forge-gate-rules.mjs',
-  'scripts/lib/native-resources.mjs',
-  'scripts/probe/host-probe-plugin.mjs',
-  'scripts/probe/run-host-probe.mjs',
-  'services/forge-desktop/src/foundation-web.patch.yml',
-  'services/forge-desktop/src/runtime.mjs',
-  'tests/forge-enterprise-host.test.mjs',
-  'tests/support/forge-enterprise-host.mjs',
-  'tests/forge-egm-host.test.mjs',
-  'tests/support/forge-egm-host.mjs',
+// Only these explicitly reviewed business-package source prefixes may take the
+// L1 contract route. Manifests, patch files, tests, packaging scripts and any
+// new or unknown path are outside this allowlist and default to rehearsal.
+export const DSH_L1_SAFE_INPUTS = Object.freeze([
+  'packages/forge-core-brand/src/',
+  'packages/forge-core-credentials-keychain/src/',
+  'packages/forge-core-iam/src/',
+  'packages/forge-core-policy/src/',
+  'packages/forge-engineering-bundle/src/',
+  'packages/forge-enterprise-bundle/src/',
+  'packages/forge-plugin-devops/src/',
+  'packages/forge-plugin-devops-workbench/src/',
+  'packages/forge-plugin-egm/src/',
+  'packages/forge-plugin-experts/src/',
+  'packages/forge-plugin-gitee/src/',
+  'packages/forge-plugin-skills-manager/lib/',
 ]);
 
-// Packages imported by the probe or mounted by the enterprise patch it loads.
-const HOST_PROBE_PACKAGES = new Set([
-  'forge-core-brand',
-  'forge-core-credentials-keychain',
-  'forge-plugin-devops',
-  'forge-plugin-devops-workbench',
-  'forge-engineering-bundle',
-  'forge-enterprise-bundle',
-  'forge-plugin-egm',
-  'forge-plugin-experts',
-  'forge-plugin-gitee',
-  'forge-core-iam',
-  'forge-core-policy',
-  'forge-plugin-skills-manager',
-]);
-
-const DSH_REHEARSAL_INPUTS = new Set([
-  '.dsh-version',
-  '.node-version',
-  '.github/workflows/check.yml',
-  'package.json',
-  'pnpm-lock.yaml',
-  'pnpm-workspace.yaml',
-  'scripts/ci-classify-changes.mjs',
-  'scripts/build-enterprise-bundle.mjs',
-  'scripts/init-enterprise-plugin.mjs',
-  'scripts/link-workspace.mjs',
-  'scripts/lib/bundle-archive.mjs',
-  'scripts/lib/bundle-manifest.mjs',
-  'scripts/lib/bundle-rules.mjs',
-  'scripts/lib/bundle-write.mjs',
-  'scripts/lib/dsh-version.mjs',
-  'scripts/lib/forge-dependency-rules.mjs',
-  'scripts/lib/forge-gate-rules.mjs',
-  'scripts/lib/host-probe-gate.mjs',
-  'scripts/lib/native-resources.mjs',
+// These files are normally isolated from the cross-platform matrix, but they
+// directly control the DSH host or its install lifecycle and must not be
+// mistaken for unrelated desktop-only work.
+const DSH_REHEARSAL_ISOLATED_INPUTS = new Set([
   'services/forge-desktop/runtime-lock.json',
   'services/forge-desktop/src/foundation-web.patch.yml',
   'services/forge-desktop/src/runtime.mjs',
-  'tests/bundle-install-rehearsal.test.mjs',
 ]);
 
-function isDshRehearsalInput(path) {
-  if (DSH_REHEARSAL_INPUTS.has(path)) return true;
-  const [scope, , file] = path.split('/', 3);
-  return scope === 'packages' && file === 'cordis.patch.yml';
-}
-
-function isHostProbeInput(path) {
-  if (HOST_PROBE_INPUTS.has(path)) return true;
-  const [scope, name, section] = path.split('/', 3);
-  return scope === 'packages'
-    && HOST_PROBE_PACKAGES.has(name)
-    && path !== `packages/${name}/README.md`
-    && !(section === 'docs' && path.endsWith('.md'));
+function isDshL1SafeInput(path) {
+  return DSH_L1_SAFE_INPUTS.some((prefix) => path.startsWith(prefix));
 }
 
 function isApprovedDocPath(path) {
@@ -310,6 +251,13 @@ function isPortableRegularChange({ path, status, oldMode, newMode }, tree) {
   if (status === 'A') return newMode === '100644' && tree !== null && !collidesWithTree(tree, path);
   if (status === 'D') return oldMode === '100644';
   return oldMode === '100644' && newMode === '100644';
+}
+
+function classifyDshMode(changes) {
+  if (changes.every(({ path }) => isDshL1SafeInput(path))) return 'contract';
+  const isolatedOnly = changes.every(({ path }) => isIsolatedNonPlatformPath(path));
+  const touchesDshIsolatedInput = changes.some(({ path }) => DSH_REHEARSAL_ISOLATED_INPUTS.has(path));
+  return isolatedOnly && !touchesDshIsolatedInput ? 'none' : 'rehearsal';
 }
 
 export function classifyChanges({ eventName, event, githubSha, cwd = process.cwd(), gitRunner = runGit } = {}) {
@@ -378,14 +326,12 @@ export function classifyChanges({ eventName, event, githubSha, cwd = process.cwd
     if (docsCandidate && changes.some(({ path }) => collidesWithTree(tree, path))) {
       return full('documentation path collides in the checkout');
     }
-    const runDshRehearsal = changes.some(({ path }) => isDshRehearsalInput(path));
-    const runDshHostProbe = runDshRehearsal || changes.some(({ path }) => isHostProbeInput(path));
-    const runPlatforms = runDshHostProbe || changes.some(({ path }) => !isIsolatedNonPlatformPath(path));
+    const dshMode = classifyDshMode(changes);
+    const runPlatforms = dshMode !== 'none';
     return {
       test_suite: docsCandidate ? 'docs' : 'full',
       run_platforms: runPlatforms,
-      run_dsh_host_probe: runDshHostProbe,
-      run_dsh_rehearsal: runDshRehearsal,
+      dsh_mode: dshMode,
       run_windows_git: runPlatforms && changes.some(({ path }) => isWindowsGitInput(path)),
       reason: runPlatforms ? 'platform-relevant changes' : changes.every(({ path }) => isApprovedDocPath(path))
         ? 'documentation-only changes' : 'isolated non-platform changes',
@@ -412,8 +358,7 @@ function main() {
     appendFileSync(process.env.GITHUB_OUTPUT, [
       `test_suite=${result.test_suite}`,
       `run_platforms=${result.run_platforms}`,
-      `run_dsh_host_probe=${result.run_dsh_host_probe}`,
-      `run_dsh_rehearsal=${result.run_dsh_rehearsal}`,
+      `dsh_mode=${result.dsh_mode}`,
       `run_windows_git=${result.run_windows_git}`,
       '',
     ].join('\n'), 'utf8');
@@ -424,8 +369,7 @@ function main() {
   }
   console.log(`Ubuntu verification: ${result.test_suite} (${result.reason})`);
   console.log(`platform checks: ${result.run_platforms ? 'run' : 'skip'}`);
-  console.log(`DSH host probe: ${result.run_dsh_host_probe ? 'run' : 'skip'}`);
-  console.log(`DSH install rehearsal: ${result.run_dsh_rehearsal ? 'run' : 'skip'}`);
+  console.log(`DSH route: ${result.dsh_mode}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
     try {
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, formatRoutingSummary(result), 'utf8');
@@ -449,16 +393,13 @@ export function formatRoutingSummary(result) {
       'require-windows-x64-results',
     );
   } else {
-    if (!result.run_dsh_host_probe) {
-      skipped.push('DSH host probe');
-      skipped.push('DSH install rehearsal');
-    } else if (!result.run_dsh_rehearsal) {
-      skipped.push('DSH install rehearsal');
-    }
+    if (result.dsh_mode === 'none') skipped.push('DSH probe suite');
+    else if (result.dsh_mode === 'contract') skipped.push('DSH install rehearsal');
     if (!result.run_windows_git) skipped.push('Windows Git checks');
   }
-  const dshProbeMode = !result.run_platforms || !result.run_dsh_host_probe ? 'skip' : 'run';
-  const dshRehearsalMode = !result.run_platforms || !result.run_dsh_rehearsal ? 'skip' : 'run';
+  const dshSummary = result.dsh_mode === 'none'
+    ? 'skip'
+    : result.dsh_mode === 'contract' ? 'L1 contract' : 'L1 contract + L2 web/sdk rehearsal';
   return [
     '### CI 变更分类与路由摘要',
     '',
@@ -466,8 +407,7 @@ export function formatRoutingSummary(result) {
     '| --- | --- |',
     `| Ubuntu 校验通道 (\`test_suite\`) | \`${result.test_suite}\` |`,
     `| 跨平台矩阵 (\`run_platforms\`) | \`${result.run_platforms}\` |`,
-    `| DSH 宿主探针 (\`run_dsh_host_probe\`) | \`${dshProbeMode}\` |`,
-    `| DSH 安装演练 (\`run_dsh_rehearsal\`) | \`${dshRehearsalMode}\` |`,
+    `| DSH 路由 (\`dsh_mode\`) | \`${result.dsh_mode}\` (${dshSummary}) |`,
     `| Windows Git 检查 (\`run_windows_git\`) | \`${result.run_windows_git}\` |`,
     `| 分类原因 | ${result.reason} |`,
     `| 跳过项 | ${skipped.length > 0 ? skipped.map((item) => `\`${item}\``).join(', ') : '无'} |`,

@@ -198,7 +198,7 @@ test('v* tags, main, merge groups, manual runs and base revalidation select full
   for (const event of ['push', 'merge_group', 'workflow_dispatch', 'pull_request', 'pull_request_target']) {
     assert.equal(expressionValue(expressionBody(stepField(full, 'if')), { event }), !['pull_request', 'pull_request_target'].includes(event));
   }
-  for (const output of ['test_suite=full', 'run_platforms=true', 'run_dsh_host_probe=true', 'run_windows_git=true', 'changelog_policy_ok=true']) {
+  for (const output of ['test_suite=full', 'run_platforms=true', 'dsh_mode=rehearsal', 'run_windows_git=true', 'changelog_policy_ok=true']) {
     assert.ok(bashScript(full).includes(`echo '${output}' >> "$GITHUB_OUTPUT"`));
   }
   const revalidate = stepBlocks(stepsOf(workflow, changes)).find((step) => stepField(step, 'id') === 'revalidate');
@@ -211,7 +211,7 @@ test('v* tags, main, merge groups, manual runs and base revalidation select full
   ]) {
     assert.equal(expressionValue(expressionBody(stepField(revalidate, 'if')), { event, revalidateBase: input }), expected);
   }
-  for (const output of ['test_suite=full', 'run_platforms=true', 'run_dsh_host_probe=true', 'run_windows_git=true']) {
+  for (const output of ['test_suite=full', 'run_platforms=true', 'dsh_mode=rehearsal', 'run_windows_git=true']) {
     assert.ok(bashScript(revalidate).includes(`echo '${output}' >> "$GITHUB_OUTPUT"`));
   }
   assert.doesNotMatch(bashScript(revalidate), /changelog_policy_ok=true/u);
@@ -323,7 +323,7 @@ function expressionValue(expression, scenario, { caseInsensitive = true } = {}) 
     if (token === 'needs.classify-and-route.outputs.changelog_policy_ok') return scenario.changelogPolicyOk ?? 'true';
     if (token === 'needs.classify-and-route.outputs.run_windows_git') return scenario.windowsGit;
     if (token === 'inputs.architecture') return scenario.architecture;
-    if (token === 'needs.classify-and-route.outputs.run_dsh_host_probe') return scenario.hostProbe;
+    if (token === 'needs.classify-and-route.outputs.dsh_mode') return scenario.dshMode;
     if (token === 'inputs.revalidate_base') return scenario.revalidateBase;
     if (token === 'github.event_name') return scenario.event;
     if (token === 'github.event.action') return scenario.action;
@@ -422,82 +422,39 @@ export function replaceJob(source, id, transform) {
   return source.replace(job, () => changed);
 }
 
-test('the required Linux x64 check runs the locked DSH host probe only when needed', () => {
+test('the required Linux x64 check routes through dsh_mode and the shared probe suite', () => {
   const jobs = jobsOf(workflow);
   const changes = jobs.get('classify-and-route');
-  const output = '$' + '{{ steps.classify.outputs.run_dsh_host_probe || steps.revalidate.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}';
-  assert.ok(changes.includes('      run_dsh_host_probe: ' + output));
-  assert.match(changes, /run_dsh_host_probe=true/u);
+  const output = '$' + '{{ steps.classify.outputs.dsh_mode || steps.revalidate.outputs.dsh_mode || steps.full.outputs.dsh_mode }}';
+  assert.ok(changes.includes('      dsh_mode: ' + output));
+  assert.match(changes, /dsh_mode=rehearsal/u);
 
   const linux = jobs.get('verify-linux-x64-platform-and-bundle');
   assert.ok(needsChanges(linux));
   const linuxSteps = stepBlocks(stepsOf(workflow, linux));
-  const isProbe = (step) => step.startsWith('      - name: Run the locked DSH host probe\n');
+  const isProbe = (step) => step.startsWith('      - name: Run the locked DSH probe suite\n');
   const probe = linuxSteps.find(isProbe);
   const link = linuxSteps.find((step) => stepField(step, 'run') === 'node scripts/link-workspace.mjs');
   assert.ok(probe && link && linuxSteps.indexOf(link) < linuxSteps.indexOf(probe));
   assert.equal(stepField(probe, 'continue-on-error'), undefined);
-  assert.match(probe, /dsh_version=\$\(node .*readDshVersion\(\)/u);
-  assert.match(probe, /"@deepseek-ai\/dsh@\$dsh_version"/u);
-  assert.match(probe, /runtime-lock\.json"\)\.pnpm\.version/u);
-  assert.match(probe, /actual_pnpm=\$\([^\n]+ pnpm --version\)/u);
-  assert.match(probe, /\[ "pnpm@\$actual_pnpm" != "\$pnpm_spec" \]/u);
-  assert.match(probe, /actual_version=\$\([^\n]*"\$dsh_bin" --version\)/u);
-  assert.match(probe, /\n {10}if \[ "\$actual_version" != "\$dsh_version" \]; then\n[^\n]+\n {12}exit 1\n {10}fi\n/u);
-  assert.match(probe, /DSH_BIN="\$dsh_bin".* node --test tests\/host-probe\.test\.mjs tests\/forge-enterprise-host\.test\.mjs tests\/forge-egm-host\.test\.mjs/u);
+  assert.match(probe, /node scripts\/ci\/run-dsh-probe-suite\.mjs --mode="\$mode" --cache="\$cache"/u);
+  assert.match(probe, /Invalid or missing dsh_mode/u);
+  assert.match(probe, /if \[ "\$invalid" = "1" \]; then exit 1; fi/u);
 
   for (const [job, definition] of jobs) {
     for (const step of stepBlocks(stepsOf(workflow, definition)).filter(isProbe)) {
-      for (const [result, hostProbe, required] of [
-        ['success', 'true', true],
-        ['success', 'false', false],
+      for (const [result, dshMode, required] of [
+        ['success', 'none', false],
+        ['success', 'contract', true],
+        ['success', 'rehearsal', true],
         ['success', '', true],
-        ['failure', 'false', true],
+        ['failure', 'none', true],
       ]) {
-        const actual = expressionValue(expressionBody(stepField(step, 'if')), { job, result, hostProbe });
-        assert.equal(actual, job === 'verify-linux-x64-platform-and-bundle' && required, [job, result, hostProbe].join('/'));
+        const actual = expressionValue(expressionBody(stepField(step, 'if')), { job, result, dshMode });
+        assert.equal(actual, job === 'verify-linux-x64-platform-and-bundle' && required, [job, result, dshMode].join('/'));
       }
     }
   }
-});
-
-test('the required Linux x64 probe fails when the test cannot query DSH after preflight', { skip: process.platform === 'win32' }, (t) => {
-  const steps = stepBlocks(stepsOf(workflow, jobsOf(workflow).get('verify-linux-x64-platform-and-bundle')));
-  const script = bashScript(steps.find((step) => step.startsWith('      - name: Run the locked DSH host probe\n')));
-  assert.ok(script, 'the probe must have a shell entry point');
-  const fixture = mkdtempSync(join(tmpdir(), 'ci-dsh-host-probe-'));
-  t.after(() => rmSync(fixture, { recursive: true, force: true }));
-  writeFileSync(join(fixture, 'npm'), `#!/bin/bash
-set -euo pipefail
-mkdir -p "$3/node_modules/.bin"
-cp "$(dirname "$0")/dsh-fixture" "$3/node_modules/.bin/dsh"
-cp "$(dirname "$0")/pnpm-fixture" "$3/node_modules/.bin/pnpm"
-`, { mode: 0o755 });
-  writeFileSync(join(fixture, 'pnpm-fixture'), `#!/bin/bash
-set -euo pipefail
-[[ "$*" == --version ]]
-node -p 'require("./services/forge-desktop/runtime-lock.json").pnpm.version'
-`, { mode: 0o755 });
-  writeFileSync(join(fixture, 'dsh-fixture'), `#!/bin/bash
-set -euo pipefail
-[[ "$*" == --version ]]
-marker="$(dirname "$0")/version-checked"
-if [[ -e "$marker" ]]; then
-  exit 37
-fi
-touch "$marker"
-cat .dsh-version
-`, { mode: 0o755 });
-  const run = spawnSync('bash', ['-c', script], {
-    cwd: new URL('../', import.meta.url),
-    env: { PATH: [fixture, dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter), RUNNER_TEMP: fixture },
-    encoding: 'utf8',
-    timeout: 10_000,
-  });
-  assert.ifError(run.error);
-  const output = `${run.stdout}${run.stderr}`;
-  assert.equal(run.status, 1, output);
-  assert.match(output, /dsh --version failed \(exit 37\)/u);
 });
 
 test('verify rejects a pull request whose head is another repository', () => {
