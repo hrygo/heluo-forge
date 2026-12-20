@@ -16,14 +16,23 @@ import { readDshVersion } from '../lib/dsh-version.mjs';
 
 export const DSH_PROBE_MODES = Object.freeze(['contract', 'rehearsal']);
 export const DSH_PROBE_CACHE_MODES = Object.freeze(['on', 'off']);
+// Longest first: Node starts up to L1_TEST_CONCURRENCY files at once, so the
+// longest file must be in the first batch or it alone extends the wall clock.
 export const L1_TEST_FILES = Object.freeze([
-  'tests/host-probe.test.mjs',
-  'tests/forge-enterprise-host.test.mjs',
-  'tests/forge-enterprise-host-runtime.test.mjs',
-  'tests/forge-enterprise-host-offline.test.mjs',
-  'tests/forge-enterprise-host-cli.test.mjs',
-  'tests/forge-enterprise-host-market.test.mjs',
   'tests/forge-egm-host.test.mjs',
+  'tests/forge-enterprise-host.test.mjs',
+  'tests/forge-enterprise-host-offline-suite.test.mjs',
+  'tests/forge-enterprise-host-management.test.mjs',
+  'tests/forge-enterprise-host-iam.test.mjs',
+  'tests/forge-enterprise-host-market-zones.test.mjs',
+  'tests/forge-enterprise-host-cli.test.mjs',
+  'tests/forge-enterprise-host-cli-web.test.mjs',
+  'tests/forge-enterprise-host-runtime.test.mjs',
+  'tests/forge-enterprise-host-market.test.mjs',
+  'tests/forge-enterprise-host-offline.test.mjs',
+  'tests/forge-enterprise-host-offline-v1.test.mjs',
+  'tests/forge-enterprise-host-xiaoyuan.test.mjs',
+  'tests/host-probe.test.mjs',
 ]);
 export const L1_TEST_CONCURRENCY = Math.min(8, L1_TEST_FILES.length);
 export const L2_PROFILES = Object.freeze(['web', 'sdk']);
