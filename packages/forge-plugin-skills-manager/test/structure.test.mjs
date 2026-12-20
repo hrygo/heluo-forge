@@ -2,19 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { structuralProblems } from '../scripts/structure.mjs';
-
-const sources = (await readdir(new URL('../src/', import.meta.url))).filter(name => name.endsWith('.ts'));
-const files = Object.fromEntries(await Promise.all(sources.map(async name => [name, await readFile(new URL(`../src/${name}`, import.meta.url), 'utf8')])));
-files['bundle.js'] = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
-const baselineProblems = structuralProblems(files);
-const problemCounts = problems => {
-  const counts = new Map();
-  for (const problem of problems) {
-    const key = problem.replace(/\.ts:\d+:/g, '.ts:');
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return counts;
-};
+import { files, fixture, inSection } from '../../../tests/support/structure-fixture.mjs';
 
 test('plugin structure: thin assembly, injected axes, one client bundle and owned symbols', async () => {
   assert.deepEqual(structuralProblems(files), []);
@@ -26,116 +14,6 @@ test('plugin structure: thin assembly, injected axes, one client bundle and owne
   assert.doesNotMatch(files['action-tools.ts'], /permanentlyDeleteTrash|createSkill|create_skill|setRootPath|browseDirectories/);
   assert.match(files['action-tools.ts'], /confirm\.ask\(/);
 });
-
-for (const [title, file, mutate, expected] of [
-  ['entry state', 'index.ts', text => text + '\nlet cache = new Map();'],
-  ['entry registers a tool inline', 'index.ts', text => text.replace(' installQueryTools(ctx,', ' ctx.tools.register({});\n installQueryTools(ctx,')],
-  ['entry calls an unregistered installer', 'index.ts', text => text.replace(' installQueryTools(ctx,', ' installNothing(ctx, {});\n installQueryTools(ctx,')],
-  ['routes installed before query tools', 'index.ts', text => {
-    const tools = text.match(/ installQueryTools\(ctx,[^\n]*\n/)[0];
-    const http = text.match(/ installHttp\(ctx,[^\n]*\n/)[0];
-    return text.replace(http, '@@HTTP@@').replace(tools, http).replace('@@HTTP@@', tools);
-  }],
-  ['query tools import the local axis', 'query-tools.ts', text => text + '\nimport { setSkillEnabled } from "./core.js";'],
-  ['inventory reader installed outside the entry', 'http.ts', text => text + '\nimport { installSkillInventory } from "./providers.js"; installSkillInventory(ctx, read);'],
-  ['query tools installed outside the entry', 'http.ts', text => text + '\nimport { installQueryTools } from "./query-tools.js"; installQueryTools(ctx, {});'],
-  ['action tools import the local axis', 'action-tools.ts', text => text + '\nimport { setSkillEnabled } from "./core.js";'],
-  ['action tools installed outside the entry', 'http.ts', text => text + '\nimport { installActionTools } from "./action-tools.js"; installActionTools(ctx, {});'],
-  ['routes installed before action tools', 'index.ts', text => {
-    const actions = text.match(/ installActionTools\(ctx,[^\n]*\n/)[0];
-    const http = text.match(/ installHttp\(ctx,[^\n]*\n/)[0];
-    return text.replace(http, '@@HTTP@@').replace(actions, http).replace('@@HTTP@@', actions);
-  }],
-  ['manager navigation state declared in the pure section', 'client.ts', text => text.replace('const managerNavigation = createManagerNavigation();', '').replace('/*! §2', 'const managerNavigation = createManagerNavigation();\n/*! §2'), /client symbol managerNavigation outside its section/],
-  ['pure section plans navigation', 'client.ts', text => text.replace('/*! §2', 'var plannedOnce = navigationPlan(null);\n/*! §2'), /client layer §1 .* §3 navigationPlan/],
-  ['pure section expands groups', 'client.ts', text => text.replace('/*! §2', 'var keysOnce = locateExpansionKeys("user", "", "", "", []);\n/*! §2'), /client layer §1 .* §3 locateExpansionKeys/],
-  ['view wires its own conversation views', 'client.ts', text => text.replace('var repositoryUI = useRepositoryUI({', 'setupQueryToolViews(ctx, { ns: NS });\n      var repositoryUI = useRepositoryUI({'), /client layer §4 .* §5 setupQueryToolViews/],
-  ['tool rows parse their own network', 'query-tool-rows.ts', text => text + '\nexport function bypass() { return fetch("/private"); }'],
-  ['tool rows keep browser state', 'query-tool-rows.ts', text => text + '\nlocalStorage.setItem("skills", "enabled");'],
-  ['tool rows create duplicate navigation owner', 'query-tool-rows.ts', text => text + '\nimport { createManagerNavigation } from "./manager-navigation.js"; export const dup = createManagerNavigation();', /factory createManagerNavigation belongs to client.ts/],
-  ['navigation store reaches the network', 'manager-navigation.ts', text => text + '\nexport const alias = fetch;'],
-  ['state inside assembly', 'index.ts', text => text.replace(' const log =', ' let hiddenSessionState = new Map();\n const log =')],
-  ['constant state inside assembly', 'index.ts', text => text.replace(' const log =', ' const hiddenSessionState = new Map();\n const log =')],
-  ['state transition inside assembly', 'index.ts', text => text.replace(' installHttp(ctx,', ' local.setEntryLocation("sidebar");\n installHttp(ctx,')],
-  ['axis import', 'providers.ts', text => text + '\nimport { state } from "./core.js";'],
-  ['axis parser shortcut', 'nacos.ts', text => text + '\nimport { parseSkillDoc } from "./core.js";'],
-  ['git repos axis imports local axis', 'git-repos.ts', text => text + '\nimport { state } from "./core.js";'],
-  ['git repos factory called outside entry', 'http.ts', text => text + '\nimport { createGitRepoClient } from "./git-repos.js"; createGitRepoClient({});', /factory createGitRepoClient belongs to index.ts/],
-  ['git repos UI raw error decode', 'git-repos-ui.ts', text => text + '\nfunction decodeGit(error:any){return error.code||error.error}', /raw API failure read outside/],
-  ['git repos UI direct fetch', 'git-repos-ui.ts', text => text + '\nconst bypass = fetch;'],
-  ['git repos UI client persistence', 'git-repos-ui.ts', text => text + '\nsessionStorage.setItem("repo", "1");'],
-  ['git repos UI public catalog', 'git-repos-ui.ts', text => text + '\nconst endpoint = "https://skills.sh";'],
-  ['git repos styles owns network', 'git-repos-styles.ts', text => text + '\nfetch("/private");'],
-  ['previously missed pure IO helper in actual client', 'client.ts', text => text.replace('/*! §2', 'function pureAgain() { const send = callApi; return send("/state"); }\n/*! §2'), /client layer §1.*§2 callApi/],
-  ['previously missed decoder in actual Nacos view', 'nacos-ui.ts', text => text + '\nfunction decodeAgain(error:any){return error.code||error.error}', /raw API failure read outside/],
-  ['previously missed duplicate owner in actual Nacos axis', 'nacos.ts', text => text + '\nimport {createInstallOperations} from "./install-operations.js"; const duplicate = createInstallOperations();', /factory createInstallOperations belongs to index.ts/],
-  ['missing anchors', 'client.ts', text => text.replace('§3', 'section-three')],
-  ['missing bundle anchors', 'bundle.js', text => text.replace('§3', 'section-three')],
-  ['misplaced owned symbol', 'client.ts', text => text.replace('var localeService:', 'var moved:') + '\nlet localeService: unknown;'],
-  ['bypassed IO adapter', 'client.ts', text => text + '\nfunction bypass() { return fetch("/private"); }'],
-  ['second error body reader', 'client.ts', text => text + '\nfunction bypass(response: Response) { return response.json(); }'],
-  ['client persistence', 'client.ts', text => text + '\nlocalStorage.setItem("skills", "enabled");'],
-  ['Nacos persistence', 'nacos-ui.ts', text => text + '\nlocalStorage.setItem("skills", "enabled");'],
-  ['Nacos error body reader', 'nacos-ui.ts', text => text + '\nfunction bypass(response: Response) { return response.json(); }'],
-  ['Nacos network alias', 'nacos-ui.ts', text => text + '\nconst bypass = fetch;'],
-  ['split view persistence', 'sidebar-entry.ts', text => text + '\nwindow["localStorage"].setItem("skills", "enabled");'],
-  ['policy write bypass', 'core.ts', text => text + '\nwriteFileAtomically(managerStatePath(), "{}");'],
-  ['policy write alias', 'core.ts', text => text + '\nconst policyFile = managerStatePath(); fs.writeFile(policyFile, "{}");'],
-  ['second bundle', 'bundle.js', text => text + '\nwindow.__ModuleLoader__.load({});'],
-  ['public discovery', 'nacos-ui.ts', text => text + '\nconst endpoint = "https://skills.sh";'],
-  ['second detail network owner', 'nacos-detail.ts', text => text + '\nfetch("/private");'],
-  ['detail persistence', 'nacos-detail.ts', text => text + '\nlocalStorage.setItem("skill", "enabled");'],
-  ['external Markdown dependency', 'bundle.js', text => text + '\nrequire("react-markdown");'],
-  ['private React internals', 'bundle.js', text => text + '\nReact.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED;'],
-]) test(`structure guard rejects mutation: ${title}`, () => {
-  const changed = mutate(files[file]);
-  assert.notEqual(changed, files[file], 'mutation must change the source');
-  const original = problemCounts(baselineProblems);
-  const mutated = problemCounts(structuralProblems({ ...files, [file]: changed }));
-  assert.ok([...mutated].some(([problem, count]) => count > (original.get(problem) ?? 0) && (!expected || expected.test(problem))), 'mutation must add its own violation');
-});
-
-function fixture() {
-  const anchors = [1, 2, 3, 4, 5].map(section => `/*! §${section} fixture */`);
-  return {
-    'index.ts': 'export function apply() {}',
-    'core.ts': 'import { createManagerStateStore } from "./manager-state.js"; const managerState = createManagerStateStore();',
-    'installations.ts': '', 'nacos.ts': '', 'git-repos.ts': '', 'providers.ts': '', 'http.ts': '', 'action-tools.ts': '',
-    'manager-state.ts': 'export function createManagerStateStore() { return { update() {} }; }',
-    'install-operations.ts': 'export function createInstallOperations() { return { enqueue() {} }; } export const operationLimit = 32;',
-    'client-operations.ts': 'export function createClientOperations(send) { return { request: send }; }',
-    'api-errors.ts': `export function readApiFailure(payload) { return { code: payload.code, message: payload.error, outcome: payload.outcome }; }
-      export function normalizeApiFailure(payload) { return { details: readApiFailure(payload) }; }
-      export function failureDetails(payload) { return payload.details; }
-      export function isConfirmedRejection(payload) { return payload.details.outcome === "rejected"; }
-      export function decodeOperationOutcome(payload) { const details = readApiFailure(payload); return { details }; }`,
-    'nacos-ui.ts': 'export function createNacosUI() { return {}; }',
-    'nacos-detail.ts': '', 'nacos-styles.ts': '',
-    'git-repos-ui.ts': 'export function createGitReposUI() { return {}; }',
-    'git-repos-styles.ts': '',
-    'client.ts': `import { normalizeApiFailure } from "./api-errors.js";
-      import { createClientOperations } from "./client-operations.js";
-      import { createNacosUI } from "./nacos-ui.js";
-      ${anchors[0]}
-      const DICT = {};
-      function projection(value) { return value.name; }
-      ${anchors[1]}
-      function parseApiResponse(response) { return response.json(); }
-      function callApi(path) { return fetch(path).then(parseApiResponse); }
-      ${anchors[2]}
-      let localeService;
-      const clientMutations = createClientOperations(callApi);
-      const useRepositoryUI = createNacosUI({ Modal: Modal });
-      ${anchors[3]}
-      function Modal(props) { return props.children; }
-      function SkillManagerView() { return clientMutations.request("/state"); }
-      ${anchors[4]}
-      export function apply() {}`,
-    'bundle.js': `window.__ModuleLoader__.load({});\n${anchors.join('\n')}`,
-  };
-}
-
-const inSection = (text, section, insertion) => text.replace(`/*! §${section + 1}`, `${insertion}\n/*! §${section + 1}`);
 
 test('valid layer dependencies, injected view callbacks, normalized failures and core storage support are accepted', () => {
   assert.deepEqual(structuralProblems(fixture()), []);

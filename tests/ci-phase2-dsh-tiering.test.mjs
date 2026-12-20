@@ -36,6 +36,12 @@ function createGitFixture(t) {
     return git('rev-parse', 'HEAD');
   };
   write('docs/engineering/guide.md', '# initial\n');
+  write('scripts/ci/docs-lane-manifest.json', JSON.stringify({
+    schemaVersion: 1,
+    documents: [{ path: 'docs/engineering/guide.md', consumers: [] }],
+    specialPolicies: [],
+    dynamicReaders: [],
+  }, null, 2) + '\n');
   const base = commit('seed');
   return { root, env, git, write, commit, base };
 }
@@ -168,7 +174,21 @@ test('DSH lifecycle, package closure, tests, fixtures and unknown paths all defa
     'tests/bundle-install-rehearsal.test.mjs',
     'tests/host-probe.test.mjs',
     'tests/forge-enterprise-host.test.mjs',
+    'tests/forge-enterprise-host-runtime.test.mjs',
+    'tests/forge-enterprise-host-management.test.mjs',
+    'tests/forge-enterprise-host-market-zones.test.mjs',
+    'tests/forge-enterprise-host-offline.test.mjs',
+    'tests/forge-enterprise-host-cli.test.mjs',
+    'tests/forge-enterprise-host-cli-web.test.mjs',
+    'tests/forge-enterprise-host-iam.test.mjs',
+    'tests/forge-enterprise-host-xiaoyuan.test.mjs',
+    'tests/forge-enterprise-host-offline-suite.test.mjs',
+    'tests/forge-enterprise-host-offline-v1.test.mjs',
+    'tests/forge-enterprise-host-market.test.mjs',
     'tests/forge-egm-host.test.mjs',
+    'tests/support/forge-enterprise-host-suite.mjs',
+    'tests/support/forge-enterprise-host-cli.mjs',
+    'tests/support/forge-enterprise-host-offline.mjs',
     'tests/support/forge-enterprise-host.mjs',
     'tests/support/forge-egm-host.mjs',
     'services/forge-desktop/runtime-lock.json',

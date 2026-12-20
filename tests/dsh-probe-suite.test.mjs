@@ -10,6 +10,7 @@ import { readDshVersion } from '../scripts/lib/dsh-version.mjs';
 import {
   DSH_PROBE_CACHE_MODES,
   DSH_PROBE_MODES,
+  L1_TEST_CONCURRENCY,
   L1_TEST_FILES,
   L2_PROFILES,
   parseDshProbeArgs,
@@ -31,7 +32,7 @@ function commandName(command) {
   return basename(command).replace(/\.cmd$/u, '');
 }
 
-function createRunner({ calls = [], cacheVerifyFails = false, installFailures = 0, l1Fails = false, firstInstallProbe } = {}) {
+function createRunner({ calls = [], cacheVerifyFails = false, installFailures = 0, l1Fails = false, bundlePrepFails = false, firstInstallProbe } = {}) {
   let remainingInstallFailures = installFailures;
   return (spec) => {
     calls.push(spec);
@@ -53,6 +54,9 @@ function createRunner({ calls = [], cacheVerifyFails = false, installFailures = 
     if (name === 'pnpm') return { status: 0, stdout: `${pnpmVersion}\n`, stderr: '' };
     if (name === 'dsh') return { status: 0, stdout: `${dshVersion}\n`, stderr: '' };
     if (spec.command === process.execPath) {
+      if (bundlePrepFails && spec.args[0] === 'scripts/ci/prepare-host-test-bundles.mjs') {
+        return { status: 1, stdout: '', stderr: 'simulated bundle preparation failure' };
+      }
       if (l1Fails && spec.args.includes('tests/host-probe.test.mjs')) {
         return { status: 1, stdout: '', stderr: 'simulated L1 failure' };
       }
@@ -79,6 +83,7 @@ function run(repo, options, runner, logs = []) {
 test('probe arguments and enums are closed', () => {
   assert.deepEqual([...DSH_PROBE_MODES], ['contract', 'rehearsal']);
   assert.deepEqual([...DSH_PROBE_CACHE_MODES], ['on', 'off']);
+  assert.equal(L1_TEST_CONCURRENCY, 6, 'L1 must stay below the oversubscribed eight-file concurrency');
   assert.deepEqual(parseDshProbeArgs(['--mode=contract', '--cache=off']), { mode: 'contract', cache: 'off' });
   assert.deepEqual(parseDshProbeArgs(['--mode', 'rehearsal', '--cache', 'on']), { mode: 'rehearsal', cache: 'on' });
   for (const argv of [
@@ -112,9 +117,13 @@ test('contract mode runs one uncached install, verifies exact versions, runs L1 
   assert.equal(result.cacheHit, false);
   assert.equal(result.cacheIntegrity, 'ephemeral');
 
-  const l1 = calls.find((call) => call.command === process.execPath);
-  assert.deepEqual(l1.args, ['--test', ...L1_TEST_FILES]);
+  const l1 = calls.find((call) => call.command === process.execPath && call.args[0] === '--test');
+  assert.deepEqual(l1.args, ['--test', `--test-concurrency=${L1_TEST_CONCURRENCY}`, ...L1_TEST_FILES]);
   assert.equal(l1.env.DSH_HOST_PROBE_REQUIRED, '1');
+  assert.ok(l1.env.DSH_HOST_TEST_BUNDLES_DIR.startsWith(join(probeDir, 'host-test-bundles')));
+  const prepare = calls.find((call) => call.command === process.execPath && call.args[0] === 'scripts/ci/prepare-host-test-bundles.mjs');
+  assert.ok(prepare, 'test bundles must be prepared once before the per-file test workers start');
+  assert.equal(prepare.args[1], l1.env.DSH_HOST_TEST_BUNDLES_DIR);
   assert.ok(!calls.some((call) => call.env?.DSH_INSTALL_REHEARSAL === '1'), 'contract mode must not run L2');
   assert.ok(logs.some((line) => line.includes('[dsh-probe timing] L1 contract probes:')));
   assert.ok(logs.some((line) => line.includes('L2 install rehearsals skipped')));
@@ -134,8 +143,8 @@ test('rehearsal mode verifies a cache hit, then runs L1 and L2 web/sdk in order'
   assert.ok(install.args.includes('--prefer-offline'));
   assert.equal(existsSync(join(cacheDir, 'marker')), true, 'a verified cache is not discarded');
 
-  const nodeCalls = calls.filter((call) => call.command === process.execPath);
-  assert.deepEqual(nodeCalls[0].args, ['--test', ...L1_TEST_FILES]);
+  const nodeCalls = calls.filter((call) => call.command === process.execPath && call.args[0] === '--test');
+  assert.deepEqual(nodeCalls[0].args, ['--test', `--test-concurrency=${L1_TEST_CONCURRENCY}`, ...L1_TEST_FILES]);
   assert.deepEqual(nodeCalls.slice(1).map((call) => call.env.DSH_HOST_PROBE_PROFILE), [...L2_PROFILES]);
   assert.ok(nodeCalls.slice(1).every((call) => call.args[0] === '--test' && call.args[1] === 'tests/bundle-install-rehearsal.test.mjs'));
   assert.equal(result.cacheIntegrity, 'verified');
@@ -200,6 +209,18 @@ test('install failures outside a verified cache hit propagate and still clean th
     /install\+verify exited with status 1/u,
   );
   assert.equal(calls.filter((call) => commandName(call.command) === 'npm' && call.args[0] === 'install').length, 1);
+  assert.equal(existsSync(firstInstall.prefix), false);
+});
+
+test('bundle preparation failure stops L1 and removes the isolated probe directory', (t) => {
+  const root = fixture(t);
+  const calls = [];
+  const firstInstall = {};
+  assert.throws(
+    () => run(root, { mode: 'contract', cache: 'off' }, createRunner({ calls, bundlePrepFails: true, firstInstallProbe: firstInstall })),
+    /prepare host test bundles exited with status 1/u,
+  );
+  assert.ok(!calls.some((call) => call.args.includes('--test')), 'a failed preparation must not start per-file workers');
   assert.equal(existsSync(firstInstall.prefix), false);
 });
 

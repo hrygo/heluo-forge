@@ -16,12 +16,30 @@ import { readDshVersion } from '../lib/dsh-version.mjs';
 
 export const DSH_PROBE_MODES = Object.freeze(['contract', 'rehearsal']);
 export const DSH_PROBE_CACHE_MODES = Object.freeze(['on', 'off']);
+// Longest first: Node starts up to L1_TEST_CONCURRENCY files at once, so the
+// longest file must be in the first batch or it alone extends the wall clock.
 export const L1_TEST_FILES = Object.freeze([
-  'tests/host-probe.test.mjs',
-  'tests/forge-enterprise-host.test.mjs',
   'tests/forge-egm-host.test.mjs',
+  'tests/forge-enterprise-host.test.mjs',
+  'tests/forge-enterprise-host-offline-suite.test.mjs',
+  'tests/forge-enterprise-host-management.test.mjs',
+  'tests/forge-enterprise-host-iam.test.mjs',
+  'tests/forge-enterprise-host-market-zones.test.mjs',
+  'tests/forge-enterprise-host-cli.test.mjs',
+  'tests/forge-enterprise-host-cli-web.test.mjs',
+  'tests/forge-enterprise-host-runtime.test.mjs',
+  'tests/forge-enterprise-host-market.test.mjs',
+  'tests/forge-enterprise-host-offline.test.mjs',
+  'tests/forge-enterprise-host-offline-v1.test.mjs',
+  'tests/forge-enterprise-host-xiaoyuan.test.mjs',
+  'tests/host-probe.test.mjs',
 ]);
+// Each file starts one or more DSH Host processes. Six keeps the L1 critical
+// path within the four-vCPU runner's budget without the oversubscription seen
+// at eight; the Host fixture also allows 60s for a contended child process.
+export const L1_TEST_CONCURRENCY = Math.min(6, L1_TEST_FILES.length);
 export const L2_PROFILES = Object.freeze(['web', 'sdk']);
+const HOST_TEST_BUNDLES_SCRIPT = 'scripts/ci/prepare-host-test-bundles.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const probePrefix = 'dsh-probe-suite-';
@@ -220,11 +238,22 @@ export function runDshProbeSuite({
     }).stdout ?? '').trim();
     if (actualDsh !== dshVersion) throw new Error(`Expected DSH ${dshVersion} but found ${actualDsh || 'unknown'}`);
 
-    const probeRunEnv = { ...probeEnv, DSH_BIN: dshBin, DSH_HOST_PROBE_REQUIRED: '1' };
+    const hostTestBundlesDir = join(probeDir, 'host-test-bundles');
+    runTimed('prepare host test bundles', {
+      command: process.execPath,
+      args: [HOST_TEST_BUNDLES_SCRIPT, hostTestBundlesDir],
+      commandEnv: probeEnv,
+    });
+
+    const probeRunEnv = {
+      ...probeEnv,
+      DSH_BIN: dshBin,
+      DSH_HOST_PROBE_REQUIRED: '1',
+    };
     runTimed('L1 contract probes', {
       command: process.execPath,
-      args: ['--test', ...L1_TEST_FILES],
-      commandEnv: probeRunEnv,
+      args: ['--test', `--test-concurrency=${L1_TEST_CONCURRENCY}`, ...L1_TEST_FILES],
+      commandEnv: { ...probeRunEnv, DSH_HOST_TEST_BUNDLES_DIR: hostTestBundlesDir },
     });
 
     if (mode === 'rehearsal') {
