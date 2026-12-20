@@ -1219,3 +1219,113 @@ test('UAT Bug #5: GiteeEngineeringTab renders 待配置 warn state when snapshot
     runtime.resetAll();
   }
 });
+
+test('UAT Run2 Gitee #1/#2: 恢复自动查找且 ready=false 不误报验证通过，且重新检测清除残留超时错误', async () => {
+  const listeners = new Map();
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    addEventListener: (name, fn) => {
+      const list = listeners.get(name) ?? [];
+      list.push(fn);
+      listeners.set(name, list);
+    },
+    removeEventListener: (name, fn) => {
+      listeners.set(name, (listeners.get(name) ?? []).filter((item) => item !== fn));
+    },
+  };
+
+  let currentSnapshot = JSON.parse(JSON.stringify(SNAPSHOT));
+  currentSnapshot.entries.timeoutMs.override = 30000;
+  currentSnapshot.entries.timeoutMs.value = 30000;
+  let getCount = 0;
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).startsWith('/api/forge-iam/ext-credentials')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ credentials: [{ extensionId: 'gitee', state: 'UNSET_NO_HOSTED', envHitNames: [] }] }),
+      };
+    }
+    if ((init.method ?? 'GET') === 'POST') {
+      const parsed = JSON.parse(init.body);
+      if (parsed.fields?.cliPath === null) {
+        currentSnapshot = JSON.parse(JSON.stringify(currentSnapshot));
+        currentSnapshot.ready = false;
+        currentSnapshot.entries.cliPath.override = null;
+        currentSnapshot.entries.cliPath.value = null;
+        currentSnapshot.entries.cliPath.path = null;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, snapshot: currentSnapshot }),
+      };
+    }
+    getCount += 1;
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(currentSnapshot)) };
+  };
+
+  const t = zhTranslate();
+  runtime.resetAll();
+  const render = () => {
+    runtime.reset();
+    return CLIENT.module.GiteeEngineeringTab({ t });
+  };
+  const findById = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findById(item, id);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (node.props?.id === id) return node;
+    return findById(node.children, id);
+  };
+
+  try {
+    render();
+    await runtime.flushEffects();
+    await waitFor(() => getCount >= 1);
+    await tick();
+
+    // 展开高级设置
+    const advBtn = findButton(render(), '高级设置');
+    assert.ok(advBtn);
+    advBtn.props.onClick();
+    await tick();
+
+    // 问题 #1：点击「恢复自动查找」后 snapshot.ready === false，顶部变「待配置」，下方显示「已恢复自动查找并保存。」而非「已自动保存并验证通过。」
+    const resetBtn = findButton(render(), '恢复自动查找');
+    assert.ok(resetBtn, '有自定义路径时应显示恢复自动查找按钮');
+    resetBtn.props.onClick();
+    await tick();
+    const afterResetText = flatten(render()).join('\n');
+    assert.ok(afterResetText.includes('待配置'), '顶部应切换为待配置');
+    assert.ok(afterResetText.includes('已恢复自动查找并保存。'), '应提示已恢复自动查找并保存');
+    assert.ok(!afterResetText.includes('已自动保存并验证通过。'), 'ready=false 时不得误报验证通过');
+
+    // 问题 #2：超时输入非法值触发错误提示后，点击顶部「重新检测」应恢复 30 秒并清除旧错误提示
+    const timeoutInput = findById(render(), 'fge-tab-timeout-sec');
+    assert.ok(timeoutInput);
+    timeoutInput.props.onChange({ target: { value: '0' } });
+    timeoutInput.props.onBlur({ target: { value: '0' } });
+    await tick();
+    assert.ok(flatten(render()).join('\n').includes('请输入 1 到 600 之间的整数秒数。'), '非法超时应展示错误提示');
+
+    const beforeRecheck = getCount;
+    for (const fn of listeners.get('heluo:engineering:recheck') ?? []) fn();
+    await waitFor(() => getCount > beforeRecheck);
+    await tick();
+    const afterRecheckTree = render();
+    const afterRecheckText = flatten(afterRecheckTree).join('\n');
+    assert.equal(findById(afterRecheckTree, 'fge-tab-timeout-sec')?.props?.value, '30', '重检后输入框应恢复服务端保存的 30 秒');
+    assert.ok(!afterRecheckText.includes('请输入 1 到 600 之间的整数秒数。'), '重检后必须清除残留的旧错误提示');
+  } finally {
+    globalThis.fetch = previousFetch;
+    globalThis.window = prevWindow;
+    runtime.resetAll();
+  }
+});

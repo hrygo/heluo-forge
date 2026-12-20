@@ -337,6 +337,7 @@ window.__ModuleLoader__.load({
       'tab.invalid.timeoutSeconds': '请输入 1 到 600 之间的整数秒数。',
       'tab.feedback.saving': '正在保存并验证…',
       'tab.feedback.saved': '已自动保存并验证通过。',
+      'tab.feedback.restored': '已恢复自动查找并保存。',
       'tab.feedback.checkWarn': '已保存，但工具暂未通过验证，请检查所选文件是否正确。',
       'tab.feedback.conflict': '配置刚刚发生变化，已为您重新读取最新状态。',
       'tab.feedback.failed': '保存未完成，请稍后再试。',
@@ -465,6 +466,7 @@ window.__ModuleLoader__.load({
       'tab.invalid.timeoutSeconds': 'Enter a whole number between 1 and 600 seconds.',
       'tab.feedback.saving': 'Saving and verifying…',
       'tab.feedback.saved': 'Saved and verified automatically.',
+      'tab.feedback.restored': 'Restored auto-detect and saved.',
       'tab.feedback.checkWarn': 'Saved, but verification did not pass yet. Please check the selected file.',
       'tab.feedback.conflict': 'Settings changed elsewhere; refreshed the latest status.',
       'tab.feedback.failed': 'Could not save right now. Please try again.',
@@ -1572,7 +1574,7 @@ window.__ModuleLoader__.load({
         );
       }, []);
 
-      const load = React.useCallback(async () => {
+      const load = React.useCallback(async ({ clearFeedback = false } = {}) => {
         const seq = readSeqRef.current + 1;
         readSeqRef.current = seq;
         if (!mountedRef.current) return;
@@ -1606,6 +1608,7 @@ window.__ModuleLoader__.load({
           }
           snapshotRef.current = body;
           syncDrafts(body);
+          if (clearFeedback) setFeedback(null);
           const writable = !(body?.writable && body.writable.ok === false);
           setReading({ mode: writable ? 'ready' : 'degraded', snapshot: body });
         } catch {
@@ -1618,7 +1621,7 @@ window.__ModuleLoader__.load({
         mountedRef.current = true;
         abortRef.current = typeof AbortController === 'function' ? new AbortController() : null;
         void load();
-        const onRecheck = () => { void load(); };
+        const onRecheck = () => { void load({ clearFeedback: true }); };
         const eventTarget = (typeof window !== 'undefined' && typeof window.addEventListener === 'function')
           ? window
           : (typeof globalThis !== 'undefined' && typeof globalThis.window?.addEventListener === 'function'
@@ -1691,11 +1694,20 @@ window.__ModuleLoader__.load({
             const writable = !(body.snapshot?.writable && body.snapshot.writable.ok === false);
             setReading({ mode: writable ? 'ready' : 'degraded', snapshot: body.snapshot });
           }
-          const checkOk = body.selfcheck === undefined || body.selfcheck === null || body.selfcheck.ok === true;
-          setFeedback({
-            tone: checkOk ? 'ok' : 'warn',
-            text: checkOk ? t('tab.feedback.saved') : t('tab.feedback.checkWarn'),
-          });
+          const isRestored = Object.prototype.hasOwnProperty.call(fields, 'cliPath') && fields.cliPath === null;
+          const selfcheckFailed = body.selfcheck !== undefined && body.selfcheck !== null && body.selfcheck.ok !== true;
+          const snapNotReady = body.snapshot !== null && typeof body.snapshot === 'object'
+            && (body.snapshot.ready === false || Boolean(body.snapshot.entries?.cliPath?.reason));
+          if (isRestored) {
+            setFeedback({
+              tone: snapNotReady || selfcheckFailed ? 'info' : 'ok',
+              text: t('tab.feedback.restored'),
+            });
+          } else if (selfcheckFailed || (Object.prototype.hasOwnProperty.call(fields, 'cliPath') && snapNotReady)) {
+            setFeedback({ tone: 'warn', text: t('tab.feedback.checkWarn') });
+          } else {
+            setFeedback({ tone: 'ok', text: t('tab.feedback.saved') });
+          }
         } catch {
           if (!mountedRef.current) return;
           setFeedback({ tone: 'err', text: t('tab.feedback.failed') });
