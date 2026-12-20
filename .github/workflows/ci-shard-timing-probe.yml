@@ -1,6 +1,8 @@
 name: ci shard timing probe
 
 on:
+  push:
+    branches: [codex/ci-1204-probe-shard-timing]
   workflow_dispatch:
 
 permissions:
