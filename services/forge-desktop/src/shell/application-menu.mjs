@@ -11,6 +11,7 @@ import { TITLE } from './messages.mjs';
 
 function toMenuItem(command, dispatchCommand, source) {
   return {
+    id: command.id,
     label: command.label,
     ...(command.accelerator ? { accelerator: command.accelerator } : {}),
     enabled: command.enabled,

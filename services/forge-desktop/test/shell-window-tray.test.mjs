@@ -12,6 +12,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { COMMAND_IDS } from '../src/desktop-commands.mjs';
 import { chromeInjectionCss, chromeInjectionScript, DARK_BACKGROUND, DARK_SYMBOL_COLOR, LIGHT_BACKGROUND, LIGHT_SYMBOL_COLOR, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
 import { LAUNCH, tick, temp, employeePackage, recordingLog, world, toldOf, findTrayItem, until } from './helpers/fake-electron.mjs';
 
@@ -48,8 +49,10 @@ test('on darwin the native application menu uses 小原 Work in Chinese, exposes
   assert.equal(serialized.includes('"role":"appMenu"'), false, 'never falls back to Electron default appMenu');
 
   const appSubmenu = menu[0].submenu;
+  assert.equal(appSubmenu[0].id, COMMAND_IDS.APP_ABOUT);
   assert.equal(appSubmenu[0].label, '关于 小原 Work');
   assert.equal(appSubmenu[3].label, '设置…');
+  assert.equal(appSubmenu[3].id, COMMAND_IDS.APP_SETTINGS);
   assert.equal(appSubmenu[3].accelerator, 'CommandOrControl+,');
   assert.equal(appSubmenu[3].enabled, true);
   assert.equal(appSubmenu.at(-1).label, '退出 小原 Work');
@@ -507,6 +510,10 @@ test('win32 and linux expose minimal tray menu without About or Show Window, and
     assert.ok(helpLabels.includes('重试企业配置'), `${platform} fallback Help menu includes recovery action`);
     assert.ok(helpLabels.includes('打开日志'), `${platform} fallback Help menu includes log folder`);
     assert.ok(helpLabels.includes('关于 小原 Work'), `${platform} fallback Help menu includes About`);
+    const helpIds = fallbackMenu[0].submenu.map((item) => item.id);
+    assert.ok(helpIds.includes(COMMAND_IDS.RECOVERY_RETRY_SETUP), `${platform} fallback Help keeps recovery command identity`);
+    assert.ok(helpIds.includes(COMMAND_IDS.LOGS_OPEN), `${platform} fallback Help keeps log command identity`);
+    assert.ok(helpIds.includes(COMMAND_IDS.APP_ABOUT), `${platform} fallback Help keeps About command identity`);
   }
 });
 
@@ -657,19 +664,21 @@ test('packaged tray uses 3-group layout with 更多 submenu and promotes urgent 
 
   // Trigger abnormal CLI repair: promoted to top group and not duplicated in 更多.
   cliStatus = 'unavailable';
-  findTrayItem(fx, '修复命令行工具').click();
+  const repairItem = findTrayItem(fx, ({ id }) => id === COMMAND_IDS.CLI_REPAIR);
+  assert.ok(repairItem, 'the routine CLI repair action is present before it becomes urgent');
+  repairItem.click();
   await until(() => {
     const current = fx.trays[0].menu;
     const firstSeparator = current.findIndex(({ type }) => type === 'separator');
-    return firstSeparator >= 0 && current.slice(0, firstSeparator).some(({ label }) => label === '修复命令行（不可用）');
+    return firstSeparator >= 0 && current.slice(0, firstSeparator).some(({ id }) => id === COMMAND_IDS.CLI_REPAIR);
   }, 'the failed CLI repair to be promoted to the top group');
   const urgentMenu = fx.trays[0].menu;
   const firstSep = urgentMenu.findIndex(({ type }) => type === 'separator');
-  const topLabels = urgentMenu.slice(0, firstSep).map(({ label }) => label);
-  assert.ok(topLabels.includes('修复命令行（不可用）'), 'urgent CLI repair is promoted to the top group');
+  const urgentRepair = urgentMenu.slice(0, firstSep).find(({ id }) => id === COMMAND_IDS.CLI_REPAIR);
+  assert.ok(urgentRepair, 'urgent CLI repair is promoted to the top group');
   const urgentMore = urgentMenu.find(({ label }) => label === '更多');
   assert.equal(
-    urgentMore.submenu.some(({ label }) => label?.startsWith('修复命令行')),
+    urgentMore.submenu.some(({ id }) => id === COMMAND_IDS.CLI_REPAIR),
     false,
     'promoted CLI repair is not duplicated inside 更多',
   );
