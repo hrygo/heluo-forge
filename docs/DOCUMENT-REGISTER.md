@@ -35,6 +35,7 @@
 - [插件市场功能架构图](<assets/plugin-market-architecture.html>)
 - [品牌资产套件（河洛苍螭，方案 B）](<assets/branding/cyber-long/index.html>)
 - [开放 Issue 实施路径总览](<assets/issue-implementation-path.html>)
+- [换票方案四张泳道图合集](<assets/token-exchange-flow-diagrams.html>)
 
 ### 1.2 历史核查记录
 
