@@ -17814,21 +17814,29 @@ function normalizeWorkspacePath(value) {
   }
   return normalized;
 }
-function matchWorkspaceRow(rows, target) {
-  const wanted = normalizeWorkspacePath(target);
-  if (!wanted) return void 0;
-  const available = rows.filter((row) => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
-  const basesOf = (row) => [
+function availableWorkspaceRows(rows) {
+  return rows.filter((row) => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
+}
+function workspaceRowBases(row) {
+  return [
     ...row.registeredPaths,
     ...typeof row.projectRoot === "string" ? [row.projectRoot] : [],
     ...typeof row.path === "string" ? [row.path] : []
   ].map(normalizeWorkspacePath).filter(Boolean);
-  for (const row of available) {
-    if (basesOf(row).includes(wanted)) return row;
-  }
+}
+function matchExactWorkspaceRow(rows, target) {
+  const wanted = normalizeWorkspacePath(target);
+  if (!wanted) return void 0;
+  return availableWorkspaceRows(rows).find((row) => workspaceRowBases(row).includes(wanted));
+}
+function matchWorkspaceRow(rows, target) {
+  const wanted = normalizeWorkspacePath(target);
+  if (!wanted) return void 0;
+  const exact = matchExactWorkspaceRow(rows, wanted);
+  if (exact) return exact;
   let best;
-  for (const row of available) {
-    for (const base of basesOf(row)) {
+  for (const row of availableWorkspaceRows(rows)) {
+    for (const base of workspaceRowBases(row)) {
       const prefix = base === "/" || /^[a-z]:\/$/.test(base) ? base : base + "/";
       if (wanted.startsWith(prefix) && (!best || base.length > best.depth)) {
         best = { row, depth: base.length };
@@ -17836,6 +17844,25 @@ function matchWorkspaceRow(rows, target) {
     }
   }
   return best?.row;
+}
+function sessionWorkingDirectory(snapshot, sessionId) {
+  if (!snapshot || !sessionId) return "";
+  const row = snapshot.byId?.[sessionId];
+  const nonEmpty = (value) => typeof value === "string" && value.trim() ? value.trim() : void 0;
+  return nonEmpty(snapshot.projectionsBySession?.[sessionId]?.values?.workingDirectory) ?? nonEmpty(row?.projectionValues?.workingDirectory) ?? nonEmpty(row?.cwd) ?? "";
+}
+function chooseWorkspaceSelection(rows, preference) {
+  const located = matchWorkspaceRow(rows, preference.target ?? "");
+  if (located) return { path: located.registeredPaths[0] || "", source: "explicit" };
+  const current = matchExactWorkspaceRow(rows, preference.current ?? "");
+  if (current) return { path: current.registeredPaths[0] || "", source: "explicit" };
+  const fromSession = matchWorkspaceRow(rows, preference.sessionDirectory ?? "");
+  if (fromSession) return { path: fromSession.registeredPaths[0] || "", source: "session" };
+  const retained = matchExactWorkspaceRow(rows, preference.retained ?? "");
+  if (retained) return { path: retained.registeredPaths[0] || "", source: "fallback" };
+  const fallback = availableWorkspaceRows(rows)[0];
+  if (fallback) return { path: fallback.registeredPaths[0] || "", source: "fallback" };
+  return { path: "", source: "none" };
 }
 function createManagerNavigation() {
   let current = null;
@@ -21032,6 +21059,9 @@ var DestinationPicker = destinationKit.DestinationPicker;
 var useRepositoryUI = createNacosUI({ react, Modal, Input, Button: import_dsh_client_ui_primitives4.Button, SourceSelect, destination: destinationKit, api: callApi, headers: MUTATION_HEADERS, translateError });
 var useGitReposUI = createGitReposUI({ react, Modal, Input, Button: import_dsh_client_ui_primitives4.Button, SourceSelect, destination: destinationKit, api: clientMutations.request, headers: MUTATION_HEADERS, translateError, renderBrandIcon: renderRepoBrandIconByUrl });
 var managerNavigation = createManagerNavigation();
+function currentSessionDirectory(snapshot) {
+  return sessionWorkingDirectory(snapshot, currentSessionId(snapshot));
+}
 function hostLocale() {
   return localeService?.getLocale?.().active;
 }
@@ -21124,8 +21154,9 @@ function Modal(props) {
 function SkillManagerSection(props) {
   var t = resolveT(props && props.t);
   var sessionId = props && props.useSessions ? props.useSessions(currentSessionId) : void 0;
+  var sessionDirectory = (props && props.useSessions ? props.useSessions(currentSessionDirectory) : "") || "";
   var scopes = react.useState("user"), filtersState = react.useState({}), expandedState = react.useState({});
-  return h4(SkillManagerView, Object.assign({}, props, { t, key: sessionId || "no-session", sessionId, scope: scopes[0], setScope: scopes[1], savedFilters: filtersState[0], setSavedFilters: filtersState[1], expanded: expandedState[0], setExpanded: expandedState[1] }));
+  return h4(SkillManagerView, Object.assign({}, props, { t, key: sessionId || "no-session", sessionId, sessionDirectory, scope: scopes[0], setScope: scopes[1], savedFilters: filtersState[0], setSavedFilters: filtersState[1], expanded: expandedState[0], setExpanded: expandedState[1] }));
 }
 function SkillManagerView(props) {
   var t = resolveT(props && props.t);
@@ -21162,6 +21193,9 @@ function SkillManagerView(props) {
   var wss = react.useState([]), workspaceRows = wss[0], setWorkspaceRows = wss[1];
   var wps = react.useState(""), selectedWorkspace = wps[0], setSelectedWorkspace = wps[1];
   var selectedWorkspaceRef = react.useRef("");
+  var workspaceSelectionSourceRef = react.useRef("none");
+  var sessionDirectoryRef = react.useRef(props.sessionDirectory);
+  sessionDirectoryRef.current = props.sessionDirectory;
   var workspaceListRequest = react.useRef(0);
   var wls = react.useState({ loading: false, error: null }), workspaceList = wls[0], setWorkspaceList = wls[1];
   var wds = react.useState({}), workspaceDetails = wds[0], setWorkspaceDetails = wds[1];
@@ -21217,7 +21251,20 @@ function SkillManagerView(props) {
   }
   react.useEffect(function() {
     refresh(false);
+    if (scope === "project") loadWorkspaces(true);
   }, []);
+  react.useEffect(function() {
+    if (workspaceSelectionSourceRef.current !== "fallback" || !props.sessionDirectory || !workspaceRows.length) return;
+    var chosen = chooseWorkspaceSelection(workspaceRows, {
+      retained: selectedWorkspaceRef.current,
+      sessionDirectory: props.sessionDirectory
+    });
+    workspaceSelectionSourceRef.current = chosen.source;
+    if (!chosen.path || chosen.path === selectedWorkspaceRef.current) return;
+    selectedWorkspaceRef.current = chosen.path;
+    setSelectedWorkspace(chosen.path);
+    if (scope === "project" && !workspaceDetails[chosen.path]) loadWorkspaceDetail(chosen.path);
+  }, [props.sessionDirectory]);
   async function refreshConfirmed(workspace) {
     const results = await Promise.all([refresh(true), workspace ? loadWorkspaceDetail(workspace) : Promise.resolve(true)]);
     return !!results[0] && !!results[1];
@@ -21527,6 +21574,7 @@ function SkillManagerView(props) {
       return row.available && workspacePath(row) === path2;
     })) return;
     selectedWorkspaceRef.current = path2;
+    workspaceSelectionSourceRef.current = "explicit";
     setSelectedWorkspace(path2);
     if (!workspaceDetails[path2]) loadWorkspaceDetail(path2);
   }
@@ -21541,18 +21589,23 @@ function SkillManagerView(props) {
       var items = listed.items || [];
       setWorkspaceRows(items);
       setWorkspaceList({ loading: false, error: null });
-      var selected = matchWorkspaceRow(items, selectedWorkspaceRef.current) || items.find(function(row) {
-        return row.available && workspacePath(row);
+      var prevSource = workspaceSelectionSourceRef.current;
+      var chosen = chooseWorkspaceSelection(items, {
+        target: prevSource === "locate" ? selectedWorkspaceRef.current : "",
+        current: prevSource === "explicit" ? selectedWorkspaceRef.current : "",
+        retained: prevSource === "session" || prevSource === "fallback" ? selectedWorkspaceRef.current : "",
+        sessionDirectory: sessionDirectoryRef.current
       });
-      var path2 = selected ? workspacePath(selected) : "";
-      selectedWorkspaceRef.current = path2;
-      setSelectedWorkspace(path2);
-      if (readSelected && path2 && (forceDetail || !workspaceDetails[path2])) loadWorkspaceDetail(path2);
+      workspaceSelectionSourceRef.current = chosen.source;
+      selectedWorkspaceRef.current = chosen.path;
+      setSelectedWorkspace(chosen.path);
+      if (readSelected && chosen.path && (forceDetail || !workspaceDetails[chosen.path])) loadWorkspaceDetail(chosen.path);
       return items;
     }).catch(function(error) {
       if (!current()) return [];
       setWorkspaceRows([]);
       selectedWorkspaceRef.current = "";
+      workspaceSelectionSourceRef.current = "none";
       setSelectedWorkspace("");
       setWorkspaceList({ loading: false, error: translateError(t, error) });
       return [];
@@ -22328,6 +22381,7 @@ function SkillManagerView(props) {
     });
     if (target.scope === "workspace") {
       selectedWorkspaceRef.current = target.workspace ?? "";
+      workspaceSelectionSourceRef.current = target.workspace ? "locate" : "none";
       setSelectedWorkspace(target.workspace ?? "");
       loadWorkspaces(true, true);
     }

@@ -23,7 +23,20 @@ const react = {
   createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity).filter((child) => child != null && typeof child !== "boolean") }),
   useState(initial) { const index = cursor++, store = state; if (!(index in store)) store[index] = initial; return [store[index], (next) => { store[index] = typeof next === "function" ? next(store[index]) : next; }]; },
   useRef(value) { const index = cursor++; return state[index] || (state[index] = { current: value }); },
-  useEffect(effect) { const index = cursor++; if (!(index in state)) { state[index] = true; effects.push(effect); } },
+  useEffect(effect, deps) {
+    const index = cursor++, store = state;
+    const prev = store[index];
+    const changed = !prev || !deps || !prev.deps || deps.length !== prev.deps.length || deps.some((value, i) => !Object.is(value, prev.deps[i]));
+    if (changed) {
+      const entry = { deps: deps ? deps.slice() : undefined, cleanup: prev?.cleanup };
+      store[index] = entry;
+      effects.push(() => {
+        if (typeof entry.cleanup === "function") entry.cleanup();
+        const cleanup = effect();
+        entry.cleanup = typeof cleanup === "function" ? cleanup : undefined;
+      });
+    }
+  },
   useLayoutEffect() { cursor++; },
   forwardRef(render) { return render; },
   createContext() { return { Provider() {}, Consumer() {} }; },
@@ -92,10 +105,16 @@ try {
   });
   client.apply({ effect() {}, slots: { inject(name, fn) { fn(); }, register(options, fn) { component = fn; } } });
   const t = (key, params = {}) => (client.DICT.zh[key] || key).replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? "{" + name + "}"));
-  let tree, currentSession = undefined;
+  let tree;
+  // 宿主交给面板的会话列表快照：被 mainView 保留的会话就是当前会话，cwd 是它的目录；projection 是宿主投影的工作目录。
+  let sessionSnapshot = undefined, withSessions = true;
+  const seenSelectors = [];
+  const enterSession = (id, cwd, projection) => {
+    sessionSnapshot = id ? { ids: [id], byId: { [id]: { retainedBy: { mainView: true }, cwd, ...(projection ? { projectionValues: { workingDirectory: projection } } : {}) } } } : undefined;
+  };
   function render() {
     state = outerState; cursor = 0;
-    const view = component({ t, useSessions: (selector) => selector({ current: currentSession }) });
+    const view = component(Object.assign({ t }, withSessions ? { useSessions: (selector) => { seenSelectors.push(selector); return selector(sessionSnapshot); } } : {}));
     if (mountedKey !== view.props.key) { mountedKey = view.props.key; innerState = []; }
     state = innerState; cursor = 0; tree = view.type(view.props);
   }
@@ -154,6 +173,8 @@ try {
   const find = (predicate) => nodes().find(predicate);
   const rows = () => nodes().filter((node) => node.props.className === "dssm-name").map((node) => node.children[0]);
   const settle = async () => { render(); effects.splice(0).forEach((effect) => effect()); await tick(); await tick(); render(); };
+  // 面板关掉再打开：页面自己的状态（页签、筛选、已选工作区）全部重来，客户端模块不重新加载。
+  const reopen = async () => { mountedKey = undefined; innerState = []; outerState.length = 0; effects.length = 0; await settle(); };
   const tab = async (name) => {
     const tabs = find((node) => node.props?.className === "dssm-scope-tabs" && Array.isArray(node.props.items));
     const option = tabs.props.items.find((item) => item.label === name || (Array.isArray(item.label) && item.label.includes(name)));
@@ -182,8 +203,7 @@ try {
   assert.equal(nodes(globalActions).some(node => node.props["aria-label"] === t("btn.add")), false, "搜索旁不再重复添加菜单");
   await tab("项目技能");
 
-  // 默认只读选择首个可用登记项，不依赖当前会话，不扫其他项目。
-  assert.equal(currentSession, undefined);
+  // 没有当前会话时默认只读选择首个可用登记项，不扫其他项目。
   assert.ok(picker(), "顶部有工作区下拉");
   assert.equal(workspaceGroups().length, 0, "不再有外层工作区折叠");
   assert.deepEqual(picker().props.options.map(o => o.value), workspaces.map(w => w.registeredPaths[0]), "包括空工作区和不可用工作区");
@@ -424,7 +444,7 @@ try {
   assert.deepEqual(rows(), []);
   workspaces.push(...originalWorkspaces);
   await refreshProjects();
-  assert.deepEqual(rows(), ["alpha-one", "alpha-two"], "列表恢复后重新选择首个可用项");
+  assert.deepEqual(rows(), ["alpha-one", "alpha-two"], "列表恢复后重新选中可用的工作区");
 
   // 连续刷新列表也采用最新响应，旧成功不能把被删除的选择复活。
   holdLists = true;
@@ -456,6 +476,206 @@ try {
   await refreshProjects();
   assert.deepEqual(rows(), ["alpha-one", "alpha-two"], "列表失败后可刷新恢复");
 
+  // 11. 进入项目技能时默认选中当前会话所在的工作区；没有匹配时取首个可用登记项。
+  //     宿主切换会话时面板已卸载，所以这里每次都先重开面板再点页签。
+  const scansSince = (mark) => calls.slice(mark).filter((call) => call.url.endsWith("/workspace-skills")).map((call) => call.body);
+  const openProjectIn = async (id, cwd, projection) => { enterSession(id, cwd, projection); await reopen(); await tab("项目技能"); };
+  let mark = calls.length;
+  await openProjectIn("s-beta", "D:/work/beta");
+  assert.equal(picker().props.value, "D:/work/beta", "选中当前会话所在的工作区，而不是排在最前的 alpha");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/beta" }], "只读取选中的登记路径");
+
+  // 会话目录是某个登记工作区的子目录时选中它，请求带登记路径；投影的工作目录优先于会话头目录（命中的是非首行 beta，避免与首项兜底重合）。
+  mark = calls.length;
+  await openProjectIn("s-beta-proj", "D:/work/alpha", "D:\\work\\beta\\apps\\web\\src");
+  assert.equal(picker().props.value, "D:/work/beta", "投影子目录优先于会话头目录并命中非首行工作区");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/beta" }], "请求带登记路径，不带会话目录");
+
+  // 手选仅在本次面板内生效，刷新、切回页签都保留，重开同一会话则重新按会话目录读取。
+  await choose("D:/work/alpha/packages/web");
+  await refreshProjects();
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "本次面板刷新保留手动选择");
+  await tab("全局技能"); await tab("项目技能");
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "本次面板切回页签保留手动选择");
+  assert.deepEqual(rows(), ["alpha-one", "alpha-two"]);
+  mark = calls.length;
+  await reopen(); await tab("项目技能");
+  assert.equal(picker().props.value, "D:/work/beta", "重开面板优先跟随当前会话，不恢复上次手动选择");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/beta" }], "重开时只读取会话所在工作区");
+  assert.deepEqual(rows(), [], "不展示上次手动选择的技能");
+
+  // 在两个会话里分别手选对方的工作区，往返进入时都跟随当前会话。
+  await choose("D:/work/alpha/packages/web");
+  mark = calls.length;
+  await openProjectIn("s-other", "D:/work/alpha");
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "换会话后跟随该会话所在的工作区");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/alpha/packages/web" }]);
+  await choose("D:/work/beta");
+  mark = calls.length;
+  await openProjectIn("s-beta-proj", "D:/work/alpha", "D:\\work\\beta\\apps\\web\\src");
+  assert.equal(picker().props.value, "D:/work/beta", "切回原会话仍跟随当前工作目录");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/beta" }]);
+  await openProjectIn("s-other", "D:/work/alpha");
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "再次切回另一会话也不恢复手选");
+  assert.deepEqual(rows(), ["alpha-one", "alpha-two"]);
+
+  // 停留在项目页签时会话直接切换（如设置页或异步会话就绪触发重挂载）：挂载后自动补拉工作区并跟随新会话，不留空白。
+  mark = calls.length;
+  enterSession("s-live-switch", "D:/work/beta");
+  await settle();
+  assert.equal(picker().props.value, "D:/work/beta", "项目页签在会话切换重挂载后自动加载并选中新会话工作区");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/beta" }]);
+
+  // 列表请求在途期间会话目录才就绪，响应返回时读最新会话目录，不因过期闭包落回首项。
+  enterSession("s-inflight", undefined);
+  await reopen();
+  holdLists = true;
+  const inflightStart = listResponses.length;
+  await tab("项目技能");
+  assert.equal(listResponses.length, inflightStart + 1);
+  enterSession("s-inflight", "D:/work/beta");
+  render();
+  listResponses[inflightStart].resolve({ ok: true, json: async () => ({ ok: true, data: { items: workspaces.slice() } }) });
+  holdLists = false;
+  await settle();
+  assert.equal(picker().props.value, "D:/work/beta", "在途 /workspaces 返回时读最新 sessionDirectory，不落回首项");
+
+  // 后台列表（如回收站）在会话目录尚未就绪时先落到首项兜底，目录到达后再切到项目页签会升级为当前会话工作区。
+  enterSession("s-late-tab", undefined);
+  await reopen();
+  await tab("回收站");
+  enterSession("s-late-tab", "D:/work/beta");
+  await tab("项目技能");
+  assert.equal(picker().props.value, "D:/work/beta", "后台自动兜底不锁死后续项目页签按新到达的会话目录选中");
+
+  // P2 回归 1：会话目录晚到前刷新一次，临时首项兜底不得被锁成当前选择；随后同一会话目录到达时自动切到目标工作区。
+  enterSession("s-late-refresh", undefined);
+  await reopen(); await tab("项目技能");
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "目录尚未就绪时先临时兜底选中首个可用工作区");
+  await refreshProjects();
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "目录仍未就绪时刷新保持兜底项");
+  mark = calls.length;
+  enterSession("s-late-refresh", "D:/work/beta");
+  await settle();
+  assert.equal(picker().props.value, "D:/work/beta", "刷新后保留兜底来源，同一会话目录晚到时切换为会话工作区");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/beta" }], "晚到切换后拉取新选中的工作区详情");
+
+  // 但若用户在目录到达前已经手动选定工作区，目录晚到不得覆盖用户的显式选择。
+  enterSession("s-manual-before-dir", undefined);
+  await reopen(); await tab("项目技能");
+  await choose("D:/work/alpha/packages/web");
+  enterSession("s-manual-before-dir", "D:/work/beta");
+  await settle();
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "用户手动选定后，同一会话目录晚到不覆盖手动选择");
+
+  // P2 回归 2：移除已手动选中的嵌套工作区后，不通过祖先匹配误选父项目，而是回落到当前会话所在工作区。
+  const nestedRow = { name: "subproject", path: "D:/work/alpha/subproject", projectRoot: "D:/work/alpha/subproject", registeredPaths: ["D:/work/alpha/subproject"], available: true, skillCount: 0 };
+  details["D:/work/alpha/subproject"] = { project: { root: "D:/work/alpha/subproject", name: "subproject" }, warnings: [], roots: [] };
+  workspaces.push(nestedRow);
+  const previousFetchForNested = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const body = options.body ? JSON.parse(options.body) : undefined;
+    if (String(url).endsWith("/workspace-skills") && body?.workspace === "D:/work/alpha/subproject") {
+      calls.push({ url: String(url), method: options.method || "GET", body, headers: options.headers });
+      return { ok: true, json: async () => ({ ok: true, data: details["D:/work/alpha/subproject"] }) };
+    }
+    return previousFetchForNested(url, options);
+  };
+  await openProjectIn("s-nested-removed", "D:/work/beta");
+  await choose("D:/work/alpha/subproject");
+  assert.equal(picker().props.value, "D:/work/alpha/subproject", "先手动选中嵌套工作区");
+  workspaces.pop();
+  await refreshProjects();
+  assert.equal(picker().props.value, "D:/work/beta", "移除嵌套工作区后刷新不误选父项目 alpha，而是选中当前会话工作区 beta");
+  await reopen(); await tab("项目技能");
+  assert.equal(picker().props.value, "D:/work/beta", "移除嵌套工作区后重开面板，仍跟随会话目录");
+  globalThis.fetch = previousFetchForNested;
+  delete details["D:/work/alpha/subproject"];
+
+  // 会话所在的工作区不可用、或会话目录不在任何登记工作区内：回落到首个可用登记项，不读取会话目录。
+  mark = calls.length;
+  await openProjectIn("s-ghost", "D:/work/ghost");
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "会话所在的工作区不可用时回落到首个可用登记项");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/alpha/packages/web" }], "不读取不可用的会话目录");
+  mark = calls.length;
+  await openProjectIn("s-outside", "D:/elsewhere");
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "会话目录不在登记范围内时取首个可用登记项");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/alpha/packages/web" }], "不读取未登记的会话目录");
+
+  // 有当前会话（位于非首行 beta）但列表读取失败：不按会话目录选，恢复后重新按该会话选中 beta。
+  enterSession("s-recover-beta", "D:/work/beta");
+  mark = calls.length;
+  globalThis.fetch = async (url, options) => String(url).endsWith("/workspaces") ? { ok: false, status: 500, json: async () => ({ ok: false, error: "boom" }) } : previous(url, options);
+  await reopen(); await tab("项目技能");
+  assert.equal(picker().props.value, "", "列表读取失败时不按会话目录选工作区");
+  assert.deepEqual(scansSince(mark), []);
+  globalThis.fetch = previous;
+  await refreshProjects();
+  assert.equal(picker().props.value, "D:/work/beta", "列表恢复后按当前会话选中非首行工作区");
+
+  // 会话来源的选中项跟随会话目录：目录变化时不切走正在看的工作区，重读列表（刷新、切回页签）时按会话当前所在的工作区选中。
+  await openProjectIn("s-follow", "D:/work/beta");
+  assert.equal(picker().props.value, "D:/work/beta", "会话在 beta 时选中 beta");
+  enterSession("s-follow", "D:/work/beta", "D:\\work\\alpha\\apps\\web\\src");
+  await settle();
+  assert.equal(picker().props.value, "D:/work/beta", "会话目录刚变化时不切走正在看的工作区");
+  mark = calls.length;
+  await refreshProjects();
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "刷新后跟随会话当前所在的工作区");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/alpha/packages/web" }], "跟随后读取新选中的登记路径");
+  enterSession("s-follow", "D:/work/beta", "D:\\work\\beta\\lib");
+  mark = calls.length;
+  await tab("回收站"); await tab("项目技能");
+  assert.equal(picker().props.value, "D:/work/beta", "切回项目页签时按会话当前所在的工作区选中");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/beta" }], "切回页签后读取新选中的登记路径");
+
+  // 会话目录移到登记范围外：沿用上一屏由会话命中的工作区，之后会话目录到达别的工作区时自动切过去。
+  await openProjectIn("s-moved-out", "D:/work/beta");
+  enterSession("s-moved-out", "D:/work/beta", "D:/elsewhere");
+  await settle();
+  assert.equal(picker().props.value, "D:/work/beta", "会话目录刚移出登记范围时不切走正在看的工作区");
+  await refreshProjects();
+  assert.equal(picker().props.value, "D:/work/beta", "会话目录移到登记范围外后刷新，沿用上一屏的工作区");
+  mark = calls.length;
+  enterSession("s-moved-out", "D:/work/beta", "D:/work/alpha");
+  await settle();
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "沿用的兜底项在会话目录到达别的工作区时自动切换");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/alpha/packages/web" }], "切换后读取新选中的登记路径");
+
+  // 兜底来源的选中项：列表里出现名称更靠前的工作区后，重读列表仍沿用正在看的工作区；它不可用时才换成首个可用登记项。
+  await openProjectIn("s-keep", "D:/elsewhere");
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "会话在登记范围外时兜底选中首个可用登记项");
+  workspaces.unshift({ name: "aardvark", path: "D:/work/aardvark", projectRoot: "D:/work/aardvark", registeredPaths: ["D:/work/aardvark"], available: true, skillCount: 0 });
+  mark = calls.length;
+  await refreshProjects();
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "列表里出现更靠前的工作区后刷新，仍沿用正在看的兜底项");
+  assert.deepEqual(scansSince(mark), [{ workspace: "D:/work/alpha/packages/web" }], "只读取沿用的登记路径");
+  await tab("全局技能"); await tab("项目技能");
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "切回项目页签时仍沿用正在看的兜底项");
+  enterSession("s-keep", "D:/elsewhere-2");
+  await settle();
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "会话目录变成另一个未登记目录时，仍沿用正在看的兜底项");
+  workspaces.shift();
+  workspaces[0].available = false;
+  await refreshProjects();
+  assert.equal(picker().props.value, "D:/work/beta", "沿用的兜底项不可用时才换成首个可用登记项");
+  workspaces[0].available = true;
+
+  // 宿主不提供会话、或没有当前会话：取首个可用登记项。
+  withSessions = false;
+  await reopen(); await tab("项目技能");
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "宿主不提供会话时取首个可用登记项");
+  withSessions = true;
+  enterSession(undefined);
+  await reopen(); await tab("项目技能");
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "没有当前会话时取首个可用登记项");
+  await choose("D:/work/beta");
+  await reopen(); await tab("项目技能");
+  assert.equal(picker().props.value, "D:/work/alpha/packages/web", "无会话时重开面板也不恢复上次手选");
+
+  // useSessions 始终接收稳定的模块级 selector 引用，不每帧新建闭包。
+  assert.equal(new Set(seenSelectors).size, 2, "useSessions 只传入 currentSessionId 与 currentSessionDirectory 两个稳定引用");
+
   assertSourceCleanup();
-  console.log("项目页：顶部工作区选择、所选项取数、带工作区操作、搜索与失败处理均通过");
+  console.log("项目页：顶部工作区选择（默认选中并跟随当前会话所在工作区）、所选项取数、带工作区操作、搜索与失败处理均通过");
 } finally { globalThis.fetch = originalFetch; }

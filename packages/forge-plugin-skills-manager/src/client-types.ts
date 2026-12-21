@@ -93,7 +93,13 @@ export interface SessionSnapshot {
         retainedBy?: {
             mainView?: unknown;
         };
+        /** 会话头记录的目录，即会话开始时所在的项目。 */
+        cwd?: unknown;
+        /** 宿主投影到列表行的会话值；`workingDirectory` 是会话当前的工作目录。 */
+        projectionValues?: { workingDirectory?: unknown };
     }>;
+    /** 按会话共享的投影值；工作目录的取法与宿主挑选会话目录的规则一致。 */
+    projectionsBySession?: Record<string, { values?: { workingDirectory?: unknown } }>;
 }
 export interface SectionProps {
     t: Translate;
@@ -110,6 +116,8 @@ export interface Filters {
 }
 export interface ViewProps extends SectionProps {
     sessionId?: string;
+    /** 当前会话的工作目录，项目页签据此挑选默认工作区；没有会话或宿主未提供目录时缺省。 */
+    sessionDirectory?: string;
     scope: string;
     setScope: React.Dispatch<React.SetStateAction<string>>;
     savedFilters: Record<string, Filters>;
