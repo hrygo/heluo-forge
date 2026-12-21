@@ -661,7 +661,7 @@ test('packaged tray uses 3-group layout with 更多 submenu and promotes urgent 
   await until(() => {
     const current = fx.trays[0].menu;
     const firstSeparator = current.findIndex(({ type }) => type === 'separator');
-    return firstSeparator >= 0 && current.slice(0, firstSeparator).some(({ label }) => label === '修复命令行工具（暂不可用）');
+    return firstSeparator >= 0 && current.slice(0, firstSeparator).some(({ label }) => label === '修复命令行（不可用）');
   }, 'the failed CLI repair to be promoted to the top group');
   const urgentMenu = fx.trays[0].menu;
   const firstSep = urgentMenu.findIndex(({ type }) => type === 'separator');
