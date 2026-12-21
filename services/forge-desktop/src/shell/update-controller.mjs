@@ -770,7 +770,7 @@ export function createUpdateController({ electron, options, context, log, now, r
           ['UPDATE_ROLLBACK_PREPARE_FAILED', 'rollback'], ['EACCES', 'permission'],
         ]).get(error?.code) ?? 'start';
         context.update.updateFeedback = { phase: 'apply-error', problem };
-        record(failureRecord({ at: now(), code: error?.code ?? 'UPDATE_APPLY_FAILED' }));
+        record(failureRecord({ at: now(), code: error?.code ?? 'UPDATE_APPLY_FAILED', message: error?.message }));
         updatePresentation({ focus: true, allowAutomatic: false });
       }
       if (stopped) await restartWorkspaceAfterUpdate(runtime);
