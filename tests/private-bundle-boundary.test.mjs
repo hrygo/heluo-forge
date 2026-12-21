@@ -15,7 +15,7 @@
  *    closure verifier already rejects.
  *
  * The boundary is asserted twice: on the library, and at the entry the unified
- * employee build goes through (`buildDelivery` of `scripts/release-delivery.mjs`).
+ * employee build goes through (`buildDelivery` of `scripts/lib/delivery.mjs`).
  * It used to be asserted through the retired second-stage maker CLI.
  *
  * Item 10 is asserted here too, at that entry: the plan a reviewer reads must
@@ -35,35 +35,26 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { validateConfig } from '../packages/forge-core-iam/src/config.mjs';
-import { validateGiteeConfig } from '../packages/forge-plugin-gitee/src/runtime-config.mjs';
-import { buildDelivery } from '../scripts/release-delivery.mjs';
+import { buildDelivery } from '../scripts/lib/delivery.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
-import {
-  buildConfig,
-  GITEE_VALIDATOR_MODULES,
-  inspectPublicTarball,
-  makePrivateBundle,
-  parseEnvConfig,
-  PrivateBundleError,
-} from '../scripts/lib/private-bundle.mjs';
+import { buildConfig, inspectPublicTarball, makePrivateBundle, PrivateBundleError } from '../scripts/lib/private-bundle.mjs';
 import { assertOutsideDirectory, scanReleaseFiles } from '../scripts/lib/release-support.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_VERSION = '0.1.0';
 const ENTRY = '@heluo/forge-enterprise-bundle';
-const ENV = [
-  'plugin.iam.authMode=public',
-  'plugin.iam.issuer=https://iam.corp.example',
-  'plugin.iam.clientId=forge-console',
-  'plugin.iam.authorizationEndpoint=https://iam.corp.example/authorize',
-  'plugin.iam.tokenEndpoint=https://iam.corp.example/token',
-  'plugin.iam.jwksUri=https://iam.corp.example/jwks',
-  'plugin.iam.scopes=openid profile',
-  'plugin.iam.callbackPort=53682',
-  'plugin.iam.callbackAddress=127.0.0.1',
-  'plugin.gitee.host=gitee.corp.example',
-  'plugin.gitee.timeoutMs=15000',
-];
+/** The IAM configuration as the employee build hands it over: every value under its path. */
+const ENV = Object.freeze({
+  'plugin.iam.authMode': 'public',
+  'plugin.iam.issuer': 'https://iam.corp.example',
+  'plugin.iam.clientId': 'forge-console',
+  'plugin.iam.authorizationEndpoint': 'https://iam.corp.example/authorize',
+  'plugin.iam.tokenEndpoint': 'https://iam.corp.example/token',
+  'plugin.iam.jwksUri': 'https://iam.corp.example/jwks',
+  'plugin.iam.scopes': 'openid profile',
+  'plugin.iam.callbackPort': '53682',
+  'plugin.iam.callbackAddress': '127.0.0.1',
+});
 
 function temp(t, prefix = 'forge-private-boundary-') {
   const root = mkdtempSync(join(tmpdir(), prefix));
@@ -75,9 +66,8 @@ function temp(t, prefix = 'forge-private-boundary-') {
 }
 
 /** ENV with the named keys replaced, so a refusal case changes exactly one value. */
-function envWith(...overrides) {
-  const replaced = new Set(overrides.map((line) => line.slice(0, line.indexOf('='))));
-  return [...ENV.filter((line) => !replaced.has(line.slice(0, line.indexOf('=')))), ...overrides];
+function envWith(overrides) {
+  return { ...ENV, ...overrides };
 }
 
 function patchText() {
@@ -113,19 +103,9 @@ function publicTarball({ extraFiles = [] } = {}) {
       path: `node_modules/@heluo/forge-core-iam/src/${name}`,
       body: readFileSync(join(repo, 'packages', 'forge-core-iam', 'src', name)),
     })),
-    ...GITEE_VALIDATOR_MODULES.map((name) => ({
-      path: `node_modules/@heluo/forge-plugin-gitee/src/${name}`,
-      body: readFileSync(join(repo, 'packages', 'forge-plugin-gitee', 'src', name)),
-    })),
     ...extraFiles,
   ];
   return writeBundleTarball(files);
-}
-
-function writeConfig(root, lines = ENV) {
-  const path = join(root, 'enterprise.env');
-  writeFileSync(path, `${lines.join('\n')}\n`, { mode: 0o600 });
-  return path;
 }
 
 function expectCode(fn, code) {
@@ -144,7 +124,7 @@ function makerInput(t, { extraFiles = [] } = {}) {
     root,
     publicPath,
     expectedSha256: inspectPublicTarball(publicPath).sha256,
-    configPath: writeConfig(root),
+    config: buildConfig(ENV),
     version: '0.2.0',
   };
 }
@@ -157,61 +137,30 @@ function deliveryInput(input, extra = {}) {
 
 // --- item 7: the maker speaks the plugins' real contract --------------------
 
-test('the config the maker writes is accepted by the plugins that load it', () => {
-  const config = buildConfig(parseEnvConfig(ENV.join('\n')));
+test('the config the maker writes is accepted by the plugin that loads it', () => {
+  const config = buildConfig(ENV);
 
   const iam = validateConfig(config.iam);
   assert.equal(iam.issues, undefined, JSON.stringify(iam.issues));
   assert.equal(iam.value.scopes.includes('openid'), true);
-
-  const gitee = validateGiteeConfig(config.gitee);
-  assert.equal(gitee.issues, undefined, JSON.stringify(gitee.issues));
-  // The plugin lowercases and keeps only the host; a scheme in the value is the
-  // exact defect from the issue: the capability silently failed to load.
-  assert.equal(gitee.value.host, 'gitee.corp.example');
-  assert.equal(gitee.value.timeoutMs, 15000);
 });
 
 for (const [label, override, makerPattern, pluginRejects] of [
   [
-    'a Gitee host that carries a scheme',
-    'plugin.gitee.host=https://gitee.corp.example',
-    /plugin\.gitee\.host is rejected by the Gitee plugin/u,
-    () => validateGiteeConfig({ host: 'https://gitee.corp.example' }).issues !== undefined,
-  ],
-  [
-    'a Gitee host that carries a path',
-    'plugin.gitee.host=gitee.corp.example/esc-sso',
-    /plugin\.gitee\.host is rejected by the Gitee plugin/u,
-    () => validateGiteeConfig({ host: 'gitee.corp.example/esc-sso' }).issues !== undefined,
-  ],
-  [
-    'a Gitee CLI path that is a URL',
-    'plugin.gitee.cliPath=https://gitee.corp.example/bin/cli',
-    /不是 URL/u,
-    () => validateGiteeConfig({ cliPath: 'https://gitee.corp.example/bin/cli' }).issues !== undefined,
-  ],
-  [
-    'a Gitee CLI wrapper script',
-    'plugin.gitee.cliPath=gitee.cmd',
-    /包装脚本/u,
-    () => validateGiteeConfig({ cliPath: 'gitee.cmd' }).issues !== undefined,
-  ],
-  [
     'scopes without openid',
-    'plugin.iam.scopes=profile',
+    { 'plugin.iam.scopes': 'profile' },
     /openid/u,
     () => validateConfig({ authMode: 'public', clientId: 'c', issuer: 'https://iam.corp.example', discoveryUrl: 'https://iam.corp.example/.well-known/openid-configuration', scopes: ['profile'] }).issues !== undefined,
   ],
   [
     'localhost as the callback address',
-    'plugin.iam.callbackAddress=localhost',
+    { 'plugin.iam.callbackAddress': 'localhost' },
     /plugin\.iam\.callbackAddress must be auto/u,
     () => validateConfig({ authMode: 'public', clientId: 'c', issuer: 'https://iam.corp.example', discoveryUrl: 'https://iam.corp.example/.well-known/openid-configuration', callbackAddress: 'localhost' }).issues !== undefined,
   ],
   [
     'a redirect path inside /api/forge-iam',
-    'plugin.iam.redirectPath=/api/forge-iam/callback',
+    { 'plugin.iam.redirectPath': '/api/forge-iam/callback' },
     /overlap \/api\/forge-iam/u,
     () => validateConfig({ authMode: 'public', clientId: 'c', issuer: 'https://iam.corp.example', discoveryUrl: 'https://iam.corp.example/.well-known/openid-configuration', redirectPath: '/api/forge-iam/callback' }).issues !== undefined,
   ],
@@ -219,7 +168,7 @@ for (const [label, override, makerPattern, pluginRejects] of [
   test(`the maker refuses ${label} before writing anything`, () => {
     assert.equal(pluginRejects(), true, 'the plugin must reject this value, otherwise the maker is over-strict');
     assert.throws(
-      () => buildConfig(parseEnvConfig(envWith(override).join('\n'))),
+      () => buildConfig(envWith(override)),
       (error) => error.code === 'CONFIG_INVALID' && makerPattern.test(error.message),
     );
   });
@@ -341,7 +290,7 @@ test('the maker refuses a public tarball that fails the artifact closure check',
   const digest = inspectPublicTarball(publicPath).sha256;
   const output = join(root, 'private');
   expectCode(
-    () => makePrivateBundle({ publicPath, expectedSha256: digest, configPath: writeConfig(root), version: '0.2.0', output }),
+    () => makePrivateBundle({ publicPath, expectedSha256: digest, config: buildConfig(ENV), version: '0.2.0', output }),
     'PUBLIC_INCOMPLETE',
   );
   assert.equal(existsSync(output), false, 'a refused run must not leave a private artifact');
@@ -351,7 +300,7 @@ test('the delivery builder refuses a public tarball the closure verifier rejects
   const root = temp(t);
   const publicPath = join(root, 'public.tgz');
   writeFileSync(publicPath, tarballMissingRecordedAddon());
-  const input = { root, publicPath, expectedSha256: inspectPublicTarball(publicPath).sha256, configPath: writeConfig(root), version: '0.2.0' };
+  const input = { root, publicPath, expectedSha256: inspectPublicTarball(publicPath).sha256, config: buildConfig(ENV), version: '0.2.0' };
   const output = join(root, 'delivery');
   // The builder asks for the plan digest before writing, so the refusal has to be
   // reached with a confirmed plan: preview, read the digest, then run for real.

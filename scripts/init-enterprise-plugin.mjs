@@ -97,7 +97,7 @@ export const METADATA_FILE = 'private-release.json';
 
 /** 交付目录内可选的内嵌客户端密钥描述文件（员工包构建在配置含密钥时写入）。 */
 export const CLIENT_SECRET_BINDING_FILE = 'client-secret.json';
-/** 内嵌密钥绑定文件的 schema；与 release-delivery 写出的内容同源。 */
+/** 内嵌密钥绑定文件的 schema；与 `lib/delivery.mjs` 写出的内容同源。 */
 export const CLIENT_SECRET_SCHEMA = 'heluo-client-secret/1';
 export const CLIENT_SECRET_ENCRYPTED_SCHEMA = 'heluo-client-secret/2';
 export const CLIENT_SECRET_CIPHER = 'aes-256-gcm';

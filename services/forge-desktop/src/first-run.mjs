@@ -11,7 +11,7 @@ import { ASSETS_DIR } from './layout.mjs';
 import { isLoopbackLiteral } from './navigation.mjs';
 
 // Same names as the unified build writes (`scripts/build-employee-package.mjs`
-// and `scripts/release-delivery.mjs`). The contract test beside the repository
+// and `scripts/lib/delivery.mjs`). The contract test beside the repository
 // tests keeps them from drifting.
 export const EMPLOYEE_PACKAGE_SCHEMA = 'heluo-employee-package/1';
 export const MANIFEST_FILE = 'employee-manifest.json';

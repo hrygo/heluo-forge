@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, dirname, sep } from 'node:path';
 
 import { checkBundleClosure } from './bundle-rules.mjs';
-import { BUILD_CONFIG_PATH, RELEASE_CONFIG_SECRET, RELEASE_TOKEN_SECRET } from './release-config.mjs';
+import { RELEASE_CONFIG_SECRET, RELEASE_TOKEN_SECRET } from './release-config.mjs';
 import { HOST_PATH, SECRETS } from './sensitive-patterns.mjs';
 
 const REQUIRED = [
@@ -356,8 +356,6 @@ export function checkReleaseBundleWorkflow(lines) {
   // carries configuration: a variable is plain text, in the settings and in the log.
   const stageCommand = `scripts/env-contract.mjs stage`;
   const buildCommand = 'scripts/build-employee-package.mjs';
-  // The option a rehearsal uses to name another build configuration: the workflow never does.
-  const BUILD_CONFIG_OPTION = /(?:^|\s)--build-config(?=\s|=|$|\\)/mu;
   let staged = 0;
   let stageLine = -1;
   let stagedFile;
@@ -400,17 +398,15 @@ export function checkReleaseBundleWorkflow(lines) {
     if (step.includes(buildCommand)) {
       problems.push(`${label} line ${index + 1}: the build must not run in the step that maps ${RELEASE_CONFIG_SECRET}`);
     }
-    // Which extensions the package carries is read from the checkout's own build configuration:
-    // a file named here would be a second opinion, beside the tag, on what the package ships.
-    if (BUILD_CONFIG_OPTION.test(step)) {
-      problems.push(`${label} line ${index + 1}: the extension list comes from ${BUILD_CONFIG_PATH} of the checkout; the staging step names no --build-config`);
+    if (/(?:^|\s)--build-config(?==|\s|$)/u.test(step)) {
+      problems.push(`${label} line ${index + 1}: the staging step must not pass retired --build-config`);
     }
     // The file the staging step writes, as its own command names it.
     stagedFile = /--output\s+("?)([^"\s]+)\1/u.exec(step)?.[2];
   }
   if (staged !== 1) problems.push(`${label} must map the ${RELEASE_CONFIG_SECRET} Secret exactly once`);
-  // The build reads the staged document and maps no key of its own: an environment or a
-  // file of its own would be a second entry beside the one Secret.
+  // The build reads the staged document: the document is the one entry beside the one Secret,
+  // and the build script takes no other source.
   const build = lines.findIndex((line) => !isComment(line) && line.includes(buildCommand));
   if (build === -1) {
     problems.push(`${label} does not run ${buildCommand}`);
@@ -430,17 +426,14 @@ export function checkReleaseBundleWorkflow(lines) {
         problems.push(`${label} line ${stageLine + 1}: the staging step must come before ${buildCommand}`);
       }
     }
-    if (/(?:^|\s)--config(?:-from-env)?(?=\s|=|$|\\)/mu.test(step)) {
-      problems.push(`${label} line ${build + 1}: the build must read the staged document with --config-json, not the environment or a file of its own`);
-    }
-    if (BUILD_CONFIG_OPTION.test(step)) {
-      problems.push(`${label} line ${build + 1}: the extension list comes from ${BUILD_CONFIG_PATH} of the checkout; the build names no --build-config`);
-    }
     const buildConfig = /(?:^|\s)--config-json(?:\s+("?)([^"\s\\]+)\1)?/u.exec(step);
     if (buildConfig === null || buildConfig[2] === undefined) {
       problems.push(`${label} line ${build + 1}: the build must read the staged document with --config-json`);
     } else if (stagedFile !== undefined && buildConfig[2] !== stagedFile) {
       problems.push(`${label} line ${build + 1}: the build must read the same staged document (${stagedFile}) that stage wrote, not ${buildConfig[2]}`);
+    }
+    for (const match of step.matchAll(/(?:^|\s)(--config|--config-from-env|--build-config|--license|--companions-npm-registry)(?==|\s|$)/gu)) {
+      problems.push(`${label} line ${build + 1}: the build must not pass retired ${match[1]}`);
     }
     // The staged file holds every value of the configuration, so it does not outlive its read:
     // the build removes it the moment it has read it, and the job removes it once more after

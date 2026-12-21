@@ -121,17 +121,17 @@ notice: {
 - 密钥声明成 `sensitivity: 'secret'`，写 `validate`，不占插件的配置字段。键名放在所属分组的 `secrets` 之下：属于插件整体的写 `secrets.<名字>`，属于某个网络的写 `<网络>.secrets.<名字>`，与它所属的那一组放在一起；`secrets` 只放密钥。引用名不用写，由路径推出：去掉 `secrets`，前面加命名空间并转成小写下划线，`secrets.apiToken` 就是 `notice_api_token`。密钥随员工包的密钥清单交付，由安装器写进凭据库，出包脚本按声明通用处理，不用另写代码。仓库里没有供管理员手工预置密钥的命令。插件的配置里不能有一个叫 `secrets` 的字段要从文档里取：这个名字留给了密钥。
 - 地址或令牌分网络时（两个网络都装、各有各的取值），在插件自己的配置里按网络分组，键写成 `dev.apiBaseUrl`、`office.apiBaseUrl`：文档里就是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`，两边名字相同，不设映射。网络名用 `dev` 与 `office`，与网络判定入口、扩展的区域同名。扩展不限定时两个网络的取值都随包交付，插件运行时按 `network.zone` 选；`deploy/build.json` 用区域键限定了网络，就只交付那些网络的取值，区域外的键在出包时不交付，必填的键也只算区域内的网络。小原的声明就是这样：`plugin.xiaoyuan.dev.apiBaseUrl` 与 `plugin.xiaoyuan.office.apiBaseUrl`。分网络的令牌各放在那个网络的 `secrets` 里，如小原的 `plugin.xiaoyuan.dev.secrets.pulsarToken` 与 `plugin.xiaoyuan.office.secrets.pulsarToken`。
 - 「列出这个扩展时某些键必须给出」的判定要自己写，目前只有[小原插件](../../../packages/forge-plugin-xiaoyuan/package.json)（`@heluo/forge-plugin-xiaoyuan`）一份可参照，它的 `xiaoyuanConfigOf` 连区域一起算：区域含哪个网络，哪个网络的键才必填。
-- 改完声明运行 `node scripts/env-contract.mjs report` 核对清单，再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json` 重新生成入库的 JSON Schema，否则用例失败。工作流、守卫与本地演练用的文件解析器都不用改：它们只认声明。
+- 改完声明运行 `node scripts/env-contract.mjs report` 核对清单，再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json` 重新生成入库的 JSON Schema，否则用例失败。工作流与守卫都不用改：它们只认声明。
 
 ### 开发者：让出包脚本把这一段交给插件的校验器
 
-在 [build-employee-package.mjs](../../../scripts/build-employee-package.mjs) 里加一段：用 `releaseSectionOf(record, 'notice')` 把这一段原样取出来（取出来的段没有 `secrets`），交给插件自己的校验器核对，再交给 `composeEnterpriseConfig`。不按键拼装。照同一文件里的 `xiaoyuanConfigOf` 写，例子里有一份写全的。报错里写键的路径：出包脚本收到的键记录、管理员的文档与本地演练的文件用的是同一个名字，管理员与开发者看到的就是 `plugin.notice.apiBaseUrl`，这段里不用转换。涉及随包列表的报错用 `buildConfigKey('desktopExtensions')`，点名的是开发者在 `deploy/build.json` 里写的那一处。没列出这个插件时，交给这段的键记录已经按列表裁剪过，里面没有它的键，函数直接返回 `null`。
+在 [build-employee-package.mjs](../../../scripts/build-employee-package.mjs) 里加一段：用 `releaseSectionOf(record, 'notice')` 把这一段原样取出来（取出来的段没有 `secrets`），交给插件自己的校验器核对，再交给 `composeEnterpriseConfig`。不按键拼装。照同一文件里的 `xiaoyuanConfigOf` 写，例子里有一份写全的。报错里写键的路径：出包脚本收到的键记录与管理员写的文档用的是同一个名字，管理员与开发者看到的就是 `plugin.notice.apiBaseUrl`，这段里不用转换。涉及随包列表的报错用 `buildConfigKey('desktopExtensions')`，点名的是开发者在 `deploy/build.json` 里写的那一处。没列出这个插件时，交给这段的键记录已经按列表裁剪过，里面没有它的键，函数直接返回 `null`。
 
 ### 管理员：填值并保存
 
 1. `node scripts/env-contract.mjs template > <仓库外的文件>` 得到分两部分的骨架，在 `plugin` 部分这个插件的段里对照 `report` 填写，文件权限设为 `0600`。整份文档长什么样，看入库的 JSON Schema [release-config.schema.json](../../../docs/contracts/release-config.schema.json)：用 `node scripts/env-contract.mjs schema` 把它写到文档旁边，在文档第一行写 `"$schema": "./release-config.schema.json"`，编辑器即补全键名并标出写错的键。
 2. 必填的键填齐。随不随包、在哪些网络装不在文档里：那是仓库 `deploy/build.json` 的 `build.desktopExtensions` 与 `build.extensionZones.<插件目录名>`，由开发者随代码改；文档里写这两处会被拒绝，并指向该文件。
-3. `node scripts/env-contract.mjs validate <文件>` 输出 `none refused`。它读所在检出的 `deploy/build.json`，用的就是出包的规则，下表的情况在这一步就会报出来，报的是文档里的路径；要按另一份随包范围演练，加 `--build-config <文件>`。
+3. `node scripts/env-contract.mjs validate <文件>` 输出 `none refused`。它读所在检出的 `deploy/build.json`，用的就是出包的规则，下表的情况在这一步就会报出来，报的是文档里的路径。它只按所在检出的这一份判定，没有指定另一份的选项。
 4. `gh secret set HELUO_RELEASE_CONFIG --env release-bundle -R <仓库> < <文件>`，并把文档副本留在仓库之外。步骤的正文见[配置规范 §5.1](../../../docs/engineering/env-and-private-config-conventions.md#51-github-环境)。
 
 限定网络靠两处配合。`deploy/build.json` 的 `build.extensionZones.<插件目录名>` 说明这个插件只在哪些网络装。文档里的网络判定入口 `common.networkZones.dev` 与 `common.networkZones.office` 是开发网、办公网各一个内网入口，安装器各探测一次，按应答的一方判定终端在哪个网络。写了区域，文档里就必须两个入口都填。

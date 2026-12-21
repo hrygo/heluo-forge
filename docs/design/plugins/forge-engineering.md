@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-019 |
 | 文档名称 | 企业研发工具套件详细设计 |
-| 版本 | V1.9.0 |
+| 版本 | V1.9.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -90,7 +90,7 @@ engineering-plugin/
 - `--companions-from <dir>`：目录里已有 `<basename>-<version>.tgz`；
 - `--companions-npm-registry <url>`：构建机执行 `npm pack <name>@<version> --registry <url> --pack-destination <tmp>`。
 
-精确版本两者都不给时，套件声明了 `required: true` 的伴随包即失败 `COMPANION_SOURCE_MISSING`；只声明可选伴随包则跳过并在结果里标记 `companionsSkipped`，输出一行「未提供伴随包来源，产物不含伴随包」。`--companions-npm-registry` 要求该源对构建机匿名只读可达：本安装器不配置 npm 凭据，需要认证时先走凭据注入方案再启用该参数。发布侧的 `common.build.companionNpmRegistry` 只在 `deploy/build.json` 的列表列出 `forge-engineering-bundle`（插件在 `packages/` 下的目录名）时有效：文档给了它而列表没有列出研发套件时，构建以 `CONFIG_INVALID` 停止并点名这个路径，避免「给了来源却没带研发套件」。本地演练经命令行给出伴随包来源、而配置里没有列出研发套件时，构建以 `BAD_ARGUMENT` 拒绝，不产出「有 `companions.json`、没有套件」的资产。打包后按 tgz 内 `package/package.json` 复核 `name`/`version` 与声明一致，否则 `COMPANION_MISMATCH`。仓库与精确版本产物目录都不出现 Teamflow 的二进制或源码：伴随包由构建机从内网源取得，只有 tgz 进入交付包。`companions.json` 与伴随 tgz 都进 `SHA256SUMS`，失败清理与 `--allow-dirty`、私有构建号等既有路径一致；构建结果 JSON 的 `companions` 数组为 `[{ name, version, required, sha256, bytes }]`，空数组表示未打包。
+精确版本两者都不给时，套件声明了 `required: true` 的伴随包即失败 `COMPANION_SOURCE_MISSING`；只声明可选伴随包则跳过并在结果里标记 `companionsSkipped`，输出一行「未提供伴随包来源，产物不含伴随包」。`--companions-npm-registry` 要求该源对构建机匿名只读可达：本安装器不配置 npm 凭据，需要认证时先走凭据注入方案再启用该参数。发布侧的 `common.build.companionNpmRegistry` 只在 `deploy/build.json` 的列表列出 `forge-engineering-bundle`（插件在 `packages/` 下的目录名）时有效：文档给了它而列表没有列出研发套件时，构建以 `CONFIG_INVALID` 停止并点名这个路径，避免「给了来源却没带研发套件」。经命令行给出伴随包来源（`--companions-from`）、或在文档里写了伴随包源，而构建配置里没有列出研发套件时，构建以 `BAD_ARGUMENT` 拒绝，不产出「有 `companions.json`、没有套件」的资产。打包后按 tgz 内 `package/package.json` 复核 `name`/`version` 与声明一致，否则 `COMPANION_MISMATCH`。仓库与精确版本产物目录都不出现 Teamflow 的二进制或源码：伴随包由构建机从内网源取得，只有 tgz 进入交付包。`companions.json` 与伴随 tgz 都进 `SHA256SUMS`，失败清理与 `--allow-dirty`、私有构建号等既有路径一致；构建结果 JSON 的 `companions` 数组为 `[{ name, version, required, sha256, bytes }]`，空数组表示未打包。
 
 **范围声明的首次安装与状态**。`runInit` 仅在本次写入事务首次安装研发套件（`engineeringPlan.needsWrite && engineeringPlan.installed === null`）且底座与核心包安装成功后处理范围伴随包；不写入的复跑、dry-run、已有研发套件的升级、核心安装失败均不触发。安装器在本地离线执行，不发起网络请求也不调用包管理器：若 `dsh-plugin-teamflow` 已安装、已列于 `dependencies` 或存在 `node_modules/dsh-plugin-teamflow` 目录，直接记录 `skipped` 并跳过，不覆盖、不降级、不改用户选择；否则原子写入 `status: 'pending'` 到 `<profile>/.heluo-engineering-auto-companions.json`。该路径读取套件清单 `heluo.companions` 中 `dsh-plugin-teamflow` 的任意合法范围声明，不硬编码版本字面量。
 

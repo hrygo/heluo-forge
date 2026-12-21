@@ -121,7 +121,7 @@ test('the schema default and the assertion fallback share the same constant', ()
 });
 
 test('the config schema and the UserInfo projection agree on the profile keys', () => {
-  // config.mjs ships in the standalone maker toolchain and must not import the
+  // config.mjs ships in the private bundle maker's toolchain and must not import the
   // UserInfo client, so the key list is mirrored; this test keeps them equal.
   assert.deepEqual([...CONFIG_PROFILE_KEYS], [...USERINFO_PROFILE_KEYS]);
 });
