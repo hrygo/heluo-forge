@@ -613,3 +613,265 @@ test('teamflow maybeAutoInstall runs once asynchronously only when pending state
   assert.equal(cancelHost.calls.inspect.length, 0);
   assert.equal(readStored(cancelDir).status, 'pending');
 });
+
+test('teamflow checkUpdate, update, setAutoUpdate and maybeAutoUpdate manage upgrades safely', async (t) => {
+  const dir = tempProfile(t);
+  const host = fakeHost({
+    versions: ['0.3.5', '0.3.7'],
+    installed: { version: '0.3.5' },
+  });
+  const service = createTeamflowService({
+    resolvePluginManager: () => host,
+    resolveProfileDir: () => dir,
+    now: fixedClock('2026-12-18T10:00:00.000Z'),
+  });
+
+  // 默认自动更新开启
+  const initial = await service.status();
+  assert.equal(initial.status, 'installed');
+  assert.equal(initial.autoUpdate, true);
+  assert.equal(initial.updateAvailable, false);
+
+  // 检查更新发现新版本 0.3.7
+  const checked = await service.checkUpdate();
+  assert.equal(checked.ok, true);
+  assert.equal(checked.checkStatus, 'update-available');
+  assert.equal(checked.latestVersion, '0.3.7');
+  assert.equal(checked.updateAvailable, true);
+  assert.equal(checked.lastCheckedAt, '2026-12-18T10:00:00.000Z');
+  assert.equal((await service.status()).updateAvailable, true);
+
+  // 关闭自动更新后，maybeAutoUpdate 跳过
+  const off = await service.setAutoUpdate(false);
+  assert.equal(off.ok, true);
+  assert.equal(off.autoUpdate, false);
+  assert.equal(readStored(dir).autoUpdate, false);
+  assert.deepEqual(await service.maybeAutoUpdate(), { triggered: false, reason: 'auto-update-disabled' });
+
+  // 手动立即更新到 0.3.7，且保留 autoUpdate: false 偏好
+  const updated = await service.update();
+  assert.equal(updated.ok, true);
+  assert.equal(updated.updateStatus, 'updated');
+  assert.equal(updated.updatedFrom, '0.3.5');
+  assert.equal(updated.installedVersion, '0.3.7');
+  assert.equal(updated.updateAvailable, false);
+  assert.equal(readStored(dir).autoUpdate, false, '更新后保留用户的自动更新开关状态');
+
+  // 已是最新时再次检查返回 up-to-date
+  const upToDate = await service.checkUpdate();
+  assert.equal(upToDate.ok, true);
+  assert.equal(upToDate.checkStatus, 'up-to-date');
+  assert.equal(upToDate.updateAvailable, false);
+
+  // 重新开启自动更新并模拟新版本 0.3.8
+  await service.setAutoUpdate(true);
+  const autoHost = fakeHost({
+    versions: ['0.3.5', '0.3.7', '0.3.8'],
+    installed: { version: '0.3.7' },
+  });
+  const autoService = createTeamflowService({
+    resolvePluginManager: () => autoHost,
+    resolveProfileDir: () => dir,
+    now: fixedClock('2026-12-18T11:00:00.000Z'),
+  });
+  const autoRun = await autoService.maybeAutoUpdate();
+  assert.equal(autoRun.triggered, true);
+  assert.equal(autoRun.result.installedVersion, '0.3.8');
+});
+
+test('teamflow HTTP handler exposes check-update, update, and auto-update subroutes', async () => {
+  const calls = [];
+  const service = {
+    status: async () => ({ ok: true, status: 'installed', autoUpdate: true }),
+    install: async () => ({ ok: true, status: 'installed' }),
+    checkUpdate: async () => {
+      calls.push('check-update');
+      return { ok: true, status: 'installed', checkStatus: 'update-available', latestVersion: '0.3.8', updateAvailable: true };
+    },
+    update: async () => {
+      calls.push('update');
+      return { ok: true, status: 'installed', installedVersion: '0.3.8', updateAvailable: false };
+    },
+    setAutoUpdate: async (enabled) => {
+      calls.push(`auto-update:${enabled}`);
+      return { ok: true, status: 'installed', autoUpdate: enabled };
+    },
+  };
+  const handler = createTeamflowHandler(service);
+  const response = () => ({
+    headers: {},
+    statusCode: 0,
+    body: '',
+    setHeader(key, value) { this.headers[key] = value; },
+    end(body) { this.body = body; },
+  });
+
+  const checkRes = response();
+  await handler({ method: 'POST', url: `${TEAMFLOW_API_PREFIX}/check-update` }, checkRes);
+  assert.equal(checkRes.statusCode, 200);
+  assert.equal(JSON.parse(checkRes.body).latestVersion, '0.3.8');
+
+  const updateRes = response();
+  await handler({ method: 'POST', url: `${TEAMFLOW_API_PREFIX}/update` }, updateRes);
+  assert.equal(updateRes.statusCode, 200);
+  assert.equal(JSON.parse(updateRes.body).installedVersion, '0.3.8');
+
+  const autoRes = response();
+  await handler({ method: 'POST', url: `${TEAMFLOW_API_PREFIX}/auto-update`, body: { enabled: false } }, autoRes);
+  assert.equal(autoRes.statusCode, 200);
+  assert.equal(JSON.parse(autoRes.body).autoUpdate, false);
+
+  const badAutoRes = response();
+  await handler({ method: 'POST', url: `${TEAMFLOW_API_PREFIX}/auto-update`, body: { enabled: 'yes' } }, badAutoRes);
+  assert.equal(badAutoRes.statusCode, 400);
+
+  assert.deepEqual(calls, ['check-update', 'update', 'auto-update:false']);
+});
+
+test('UAT Bug #1: checkUpdate and update use listVersions + updateBundle when inspect refuses already-installed', async (t) => {
+  const dir = tempProfile(t);
+  const calls = { inspect: [], listVersions: [], updateBundle: [], installBundle: [] };
+  const state = { installed: { version: '0.3.5' } };
+  const realisticHost = {
+    async listBundles() {
+      return state.installed ? [{ name: TEAMFLOW_PACKAGE, installed: true, enabled: true, ...state.installed }] : [];
+    },
+    async inspect(spec) {
+      calls.inspect.push(spec);
+      if (state.installed) {
+        return { status: 'refused', problem: 'already-installed', reason: `${TEAMFLOW_PACKAGE} is already installed` };
+      }
+      return { status: 'refused', problem: 'not-found', reason: 'not found' };
+    },
+    async listVersions(pkg) {
+      calls.listVersions.push(pkg);
+      return {
+        status: 'listed',
+        installed: state.installed?.version ?? null,
+        registry: REGISTRY_WITH_CREDENTIALS,
+        attempts: [],
+        omitted: 0,
+        versions: [
+          { version: '0.3.5', bundle: true },
+          { version: '0.3.6', bundle: true, deprecated: 'old' },
+          { version: '0.3.7', bundle: true },
+          { version: '0.3.8', bundle: false },
+          { version: '0.3.9', bundle: true, incompatible: { reason: 'engine' } },
+          { version: '0.4.0', bundle: true },
+        ],
+      };
+    },
+    async updateBundle(pkg, version, options) {
+      calls.updateBundle.push({ pkg, version, options });
+      const from = state.installed?.version ?? null;
+      state.installed = { version };
+      return { from, to: version, step: 'install', result: { application: 'applied' } };
+    },
+    async installBundle(spec) {
+      calls.installBundle.push(spec);
+      return { application: 'applied' };
+    },
+  };
+
+  const service = createTeamflowService({
+    resolvePluginManager: () => realisticHost,
+    resolveProfileDir: () => dir,
+    now: fixedClock('2026-12-19T02:00:00.000Z'),
+  });
+
+  const checked = await service.checkUpdate();
+  assert.equal(checked.ok, true);
+  assert.equal(checked.checkStatus, 'update-available');
+  assert.equal(checked.latestVersion, '0.3.7', '应过滤 deprecated、非 bundle、incompatible 与越界 0.4.0');
+  assert.equal(checked.updateAvailable, true);
+  assert.equal(calls.inspect.length, 0, '已安装时应走 listVersions，不调用 inspect');
+  assert.equal(calls.listVersions.length, 1);
+
+  const updated = await service.update();
+  assert.equal(updated.ok, true);
+  assert.equal(updated.updateStatus, 'updated');
+  assert.equal(updated.updatedFrom, '0.3.5');
+  assert.equal(updated.installedVersion, '0.3.7');
+  assert.equal(updated.updateAvailable, false);
+  assert.equal(calls.updateBundle.length, 1);
+  assert.equal(calls.updateBundle[0].pkg, TEAMFLOW_PACKAGE);
+  assert.equal(calls.updateBundle[0].version, '0.3.7');
+  assert.equal(calls.installBundle.length, 0, '已安装升级应调用 updateBundle 而非 installBundle');
+
+  const upToDate = await service.checkUpdate();
+  assert.equal(upToDate.ok, true);
+  assert.equal(upToDate.checkStatus, 'up-to-date');
+  assert.equal(upToDate.updateAvailable, false);
+});
+
+test('UAT Bug #2: registerTeamflowRoute runs startup maybeAutoUpdate and setAutoUpdate(true) triggers background check', async (t) => {
+  // 1. 启动时已安装且 autoUpdate 默认开启 -> 延迟窗口后自动升级
+  const startupDir = tempProfile(t);
+  const startupState = { installed: { version: '0.3.5' } };
+  const startupUpdates = [];
+  const startupHost = {
+    async listBundles() {
+      return [{ name: TEAMFLOW_PACKAGE, installed: true, enabled: true, ...startupState.installed }];
+    },
+    async listVersions() {
+      return {
+        status: 'listed',
+        installed: startupState.installed.version,
+        registry: REGISTRY_WITH_CREDENTIALS,
+        versions: [{ version: '0.3.5', bundle: true }, { version: '0.3.7', bundle: true }],
+      };
+    },
+    async updateBundle(pkg, version) {
+      startupUpdates.push({ pkg, version });
+      startupState.installed = { version };
+      return { from: '0.3.5', to: version, step: 'install', result: { application: 'applied' } };
+    },
+  };
+  const mounted = registerTeamflowRoute({
+    get: (key) => {
+      if (key === 'pluginManager') return startupHost;
+      if (key === 'profileContext') return { dir: startupDir, startedBundles: [TEAMFLOW_PACKAGE] };
+      return undefined;
+    },
+  }, { autoInstallDelayMs: 25, autoUpdateIntervalMs: 60000 });
+  t.after(() => mounted.dispose());
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  assert.equal(startupUpdates.length, 1, '启动后应自动执行一次 maybeAutoUpdate');
+  assert.equal(startupUpdates[0].version, '0.3.7');
+  assert.equal(readStored(startupDir).installedVersion, '0.3.7');
+
+  // 2. 开启自动更新开关 setAutoUpdate(true) 时后台触发自动更新
+  const toggleDir = tempProfile(t);
+  const toggleState = { installed: { version: '0.3.5' } };
+  let toggleUpdated = false;
+  const toggleHost = {
+    async listBundles() {
+      return [{ name: TEAMFLOW_PACKAGE, installed: true, enabled: true, ...toggleState.installed }];
+    },
+    async listVersions() {
+      return {
+        status: 'listed',
+        installed: toggleState.installed.version,
+        registry: REGISTRY_WITH_CREDENTIALS,
+        versions: [{ version: '0.3.5', bundle: true }, { version: '0.3.8', bundle: true }],
+      };
+    },
+    async updateBundle(_pkg, version) {
+      toggleUpdated = true;
+      toggleState.installed = { version };
+      return { from: '0.3.5', to: version, step: 'install', result: { application: 'applied' } };
+    },
+  };
+  const service = createTeamflowService({
+    resolvePluginManager: () => toggleHost,
+    resolveProfileDir: () => toggleDir,
+    now: fixedClock('2026-12-19T03:00:00.000Z'),
+  });
+  await service.setAutoUpdate(false);
+  const turnedOn = await service.setAutoUpdate(true);
+  assert.equal(turnedOn.ok, true);
+  assert.equal(turnedOn.autoUpdate, true);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(toggleUpdated, true, '开启自动更新开关后应在后台触发自动更新');
+  assert.equal(toggleState.installed.version, '0.3.8');
+});

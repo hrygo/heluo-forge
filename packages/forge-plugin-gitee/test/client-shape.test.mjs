@@ -1050,3 +1050,371 @@ test('请求截止按配置预算推算并限幅（#406 复审）', async () => 
     }
   }
 });
+
+test('issue #1126: heluo.engineering.tab 注册 GiteeEngineeringTab，默认小白降噪并自动保存秒级超时', async () => {
+  const registrations = [];
+  const ctx = {
+    effect: (fn) => fn(),
+    locale: {
+      bind: () => zhTranslate(),
+      register: () => () => {},
+    },
+    slots: {
+      inject: (name, callback) => (name === 'heluo.engineering.tab' ? callback() : () => {}),
+      register: (options, component) => {
+        registrations.push({ options, component });
+        return () => {};
+      },
+    },
+  };
+  CLIENT.module.apply(ctx);
+  assert.equal(registrations.length, 1);
+  assert.equal(registrations[0].options.name, 'heluo.engineering.tab');
+  assert.equal(registrations[0].component, CLIENT.module.GiteeEngineeringTab);
+
+  const posts = [];
+  let getCount = 0;
+  const previousFetch = globalThis.fetch;
+  const listeners = new Map();
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    addEventListener: (name, fn) => {
+      const list = listeners.get(name) ?? [];
+      list.push(fn);
+      listeners.set(name, list);
+    },
+    removeEventListener: (name, fn) => {
+      const list = listeners.get(name) ?? [];
+      listeners.set(name, list.filter((item) => item !== fn));
+    },
+  };
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).startsWith('/api/forge-iam/ext-credentials')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ credentials: [{ extensionId: 'gitee', state: 'UNSET_NO_HOSTED', envHitNames: [] }] }),
+      };
+    }
+    if ((init.method ?? 'GET') === 'POST') {
+      const parsed = JSON.parse(init.body);
+      posts.push(parsed);
+      const nextSnapshot = JSON.parse(JSON.stringify(SNAPSHOT));
+      if (parsed.fields?.timeoutMs !== undefined) {
+        nextSnapshot.entries.timeoutMs.override = parsed.fields.timeoutMs;
+        nextSnapshot.entries.timeoutMs.value = parsed.fields.timeoutMs ?? 20000;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, snapshot: nextSnapshot, selfcheck: { ok: true } }),
+      };
+    }
+    getCount += 1;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => JSON.parse(JSON.stringify(SNAPSHOT)),
+    };
+  };
+
+  const t = zhTranslate();
+  runtime.resetAll();
+  const render = () => {
+    runtime.reset();
+    return CLIENT.module.GiteeEngineeringTab({ t });
+  };
+  try {
+    render();
+    await runtime.flushEffects();
+    await waitFor(() => getCount >= 1);
+    await tick();
+    const collapsedTree = render();
+    const collapsedText = flatten(collapsedTree).join('\n');
+    assert.ok(collapsedText.includes('Gitee 工具'));
+    assert.ok(collapsedText.includes('已就绪'));
+    assert.ok(!collapsedText.includes('PATH'), '默认视图不应暴露 PATH');
+    assert.ok(!collapsedText.includes('--version'), '默认视图不应暴露 --version');
+    assert.ok(!collapsedText.includes('本机覆盖'), '默认视图不应暴露 本机覆盖');
+    assert.ok(!collapsedText.includes('自定义工具位置'), '高级设置默认应折叠');
+
+    // 展开高级设置并修改秒级超时，失焦自动保存为毫秒
+    const advBtn = findButton(collapsedTree, '高级设置');
+    assert.ok(advBtn, '应提供高级设置折叠按钮');
+    advBtn.props.onClick();
+    await tick();
+    const expandedTree = render();
+    const findById = (node, id) => {
+      if (!node || typeof node !== 'object') return null;
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          const hit = findById(item, id);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      if (node.props?.id === id) return node;
+      return findById(node.children, id);
+    };
+    const timeoutInput = findById(expandedTree, 'fge-tab-timeout-sec');
+    assert.ok(timeoutInput, '展开后应展示秒级超时输入框');
+    timeoutInput.props.onChange({ target: { value: '30' } });
+    timeoutInput.props.onBlur({ target: { value: '30' } });
+    await waitFor(() => posts.length >= 1);
+    assert.deepEqual(posts[0].fields, { timeoutMs: 30000 });
+
+    // 触发容器顶部「重新检测」事件应重新拉取快照
+    const beforeRecheck = getCount;
+    for (const fn of listeners.get('heluo:engineering:recheck') ?? []) fn();
+    await waitFor(() => getCount > beforeRecheck);
+    assert.ok(getCount > beforeRecheck, '收到 heluo:engineering:recheck 事件后应重新拉取状态');
+  } finally {
+    globalThis.fetch = previousFetch;
+    globalThis.window = prevWindow;
+    runtime.resetAll();
+  }
+});
+
+test('UAT Bug #5: GiteeEngineeringTab renders 待配置 warn state when snapshot.ready === false without cliEntry.reason', async () => {
+  const notReadySnapshot = JSON.parse(JSON.stringify(SNAPSHOT));
+  notReadySnapshot.ready = false;
+  notReadySnapshot.reason = 'HOST_UNSET';
+  delete notReadySnapshot.entries.cliPath.reason;
+
+  const previousFetch = globalThis.fetch;
+  let fetched = false;
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith('/api/forge-iam/ext-credentials')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ credentials: [{ extensionId: 'gitee', state: 'UNSET_NO_HOSTED', envHitNames: [] }] }),
+      };
+    }
+    fetched = true;
+    return { ok: true, status: 200, json: async () => notReadySnapshot };
+  };
+
+  const t = zhTranslate();
+  runtime.resetAll();
+  const render = () => {
+    runtime.reset();
+    return CLIENT.module.GiteeEngineeringTab({ t });
+  };
+  try {
+    render();
+    await runtime.flushEffects();
+    await waitFor(() => fetched);
+    await tick();
+    const tree = render();
+    const text = flatten(tree).join('\n');
+    assert.ok(text.includes('待配置'), 'ready=false 时必须展示「待配置」而非「已就绪」');
+    assert.ok(!text.includes('已就绪'), 'ready=false 时不得误报「已就绪」');
+    const warnPill = collectNodes(tree).find((node) => String(node.props?.className ?? '').includes('fge-pill-warn'));
+    assert.ok(warnPill, 'ready=false 时状态胶囊应为 warn 样式');
+    const pickBtn = findButton(tree, '手动选择位置');
+    assert.ok(pickBtn, 'ready=false 时应展示「手动选择位置」引导按钮');
+  } finally {
+    globalThis.fetch = previousFetch;
+    runtime.resetAll();
+  }
+});
+
+test('UAT Run2 Gitee #1/#2: 恢复自动查找且 ready=false 不误报验证通过，且重新检测清除残留超时错误', async () => {
+  const listeners = new Map();
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    addEventListener: (name, fn) => {
+      const list = listeners.get(name) ?? [];
+      list.push(fn);
+      listeners.set(name, list);
+    },
+    removeEventListener: (name, fn) => {
+      listeners.set(name, (listeners.get(name) ?? []).filter((item) => item !== fn));
+    },
+  };
+
+  let currentSnapshot = JSON.parse(JSON.stringify(SNAPSHOT));
+  currentSnapshot.entries.timeoutMs.override = 30000;
+  currentSnapshot.entries.timeoutMs.value = 30000;
+  let getCount = 0;
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).startsWith('/api/forge-iam/ext-credentials')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ credentials: [{ extensionId: 'gitee', state: 'UNSET_NO_HOSTED', envHitNames: [] }] }),
+      };
+    }
+    if ((init.method ?? 'GET') === 'POST') {
+      const parsed = JSON.parse(init.body);
+      if (parsed.fields?.cliPath === null) {
+        currentSnapshot = JSON.parse(JSON.stringify(currentSnapshot));
+        currentSnapshot.ready = false;
+        currentSnapshot.entries.cliPath.override = null;
+        currentSnapshot.entries.cliPath.value = null;
+        currentSnapshot.entries.cliPath.path = null;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, snapshot: currentSnapshot }),
+      };
+    }
+    getCount += 1;
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(currentSnapshot)) };
+  };
+
+  const t = zhTranslate();
+  runtime.resetAll();
+  const render = () => {
+    runtime.reset();
+    return CLIENT.module.GiteeEngineeringTab({ t });
+  };
+  const findById = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findById(item, id);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (node.props?.id === id) return node;
+    return findById(node.children, id);
+  };
+
+  try {
+    render();
+    await runtime.flushEffects();
+    await waitFor(() => getCount >= 1);
+    await tick();
+
+    // 展开高级设置
+    const advBtn = findButton(render(), '高级设置');
+    assert.ok(advBtn);
+    advBtn.props.onClick();
+    await tick();
+
+    // 问题 #1：点击「恢复自动查找」后 snapshot.ready === false，顶部变「待配置」，下方显示「已恢复自动查找并保存。」而非「已自动保存并验证通过。」
+    const resetBtn = findButton(render(), '恢复自动查找');
+    assert.ok(resetBtn, '有自定义路径时应显示恢复自动查找按钮');
+    resetBtn.props.onClick();
+    await tick();
+    const afterResetText = flatten(render()).join('\n');
+    assert.ok(afterResetText.includes('待配置'), '顶部应切换为待配置');
+    assert.ok(afterResetText.includes('已恢复自动查找并保存。'), '应提示已恢复自动查找并保存');
+    assert.ok(!afterResetText.includes('已自动保存并验证通过。'), 'ready=false 时不得误报验证通过');
+
+    // 问题 #2：超时输入非法值触发错误提示后，点击顶部「重新检测」应恢复 30 秒并清除旧错误提示
+    const timeoutInput = findById(render(), 'fge-tab-timeout-sec');
+    assert.ok(timeoutInput);
+    timeoutInput.props.onChange({ target: { value: '0' } });
+    timeoutInput.props.onBlur({ target: { value: '0' } });
+    await tick();
+    assert.ok(flatten(render()).join('\n').includes('请输入 1 到 600 之间的整数秒数。'), '非法超时应展示错误提示');
+
+    const beforeRecheck = getCount;
+    for (const fn of listeners.get('heluo:engineering:recheck') ?? []) fn();
+    await waitFor(() => getCount > beforeRecheck);
+    await tick();
+    const afterRecheckTree = render();
+    const afterRecheckText = flatten(afterRecheckTree).join('\n');
+    assert.equal(findById(afterRecheckTree, 'fge-tab-timeout-sec')?.props?.value, '30', '重检后输入框应恢复服务端保存的 30 秒');
+    assert.ok(!afterRecheckText.includes('请输入 1 到 600 之间的整数秒数。'), '重检后必须清除残留的旧错误提示');
+  } finally {
+    globalThis.fetch = previousFetch;
+    globalThis.window = prevWindow;
+    runtime.resetAll();
+  }
+});
+
+test('UAT Run3 Gitee: 仅剩超时 override 且清空超时后 ready=false 时，不显示绿色「已自动保存并验证通过。」', async () => {
+  const baseSnapshot = JSON.parse(JSON.stringify(SNAPSHOT));
+  baseSnapshot.ready = false;
+  baseSnapshot.entries.cliPath.override = null;
+  baseSnapshot.entries.cliPath.value = null;
+  baseSnapshot.entries.cliPath.path = null;
+  baseSnapshot.entries.timeoutMs.override = 30000;
+  baseSnapshot.entries.timeoutMs.value = 30000;
+
+  let currentSnapshot = JSON.parse(JSON.stringify(baseSnapshot));
+  let getCount = 0;
+  const posts = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).startsWith('/api/forge-iam/ext-credentials')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ credentials: [{ extensionId: 'gitee', state: 'UNSET_NO_HOSTED', envHitNames: [] }] }),
+      };
+    }
+    if ((init.method ?? 'GET') === 'POST') {
+      const parsed = JSON.parse(init.body);
+      posts.push(parsed);
+      if (parsed.fields?.timeoutMs === null) {
+        currentSnapshot = JSON.parse(JSON.stringify(currentSnapshot));
+        currentSnapshot.ready = false;
+        currentSnapshot.entries.timeoutMs.override = null;
+        currentSnapshot.entries.timeoutMs.value = 20000;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, snapshot: currentSnapshot }),
+      };
+    }
+    getCount += 1;
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(currentSnapshot)) };
+  };
+
+  const t = zhTranslate();
+  runtime.resetAll();
+  const render = () => {
+    runtime.reset();
+    return CLIENT.module.GiteeEngineeringTab({ t });
+  };
+  const findById = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findById(item, id);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (node.props?.id === id) return node;
+    return findById(node.children, id);
+  };
+
+  try {
+    render();
+    await runtime.flushEffects();
+    await waitFor(() => getCount >= 1);
+    await tick();
+
+    findButton(render(), '高级设置').props.onClick();
+    await tick();
+
+    const timeoutInput = findById(render(), 'fge-tab-timeout-sec');
+    assert.equal(timeoutInput?.props?.value, '30');
+    timeoutInput.props.onChange({ target: { value: '' } });
+    timeoutInput.props.onBlur({ target: { value: '' } });
+    await waitFor(() => posts.length >= 1);
+    await tick();
+
+    assert.deepEqual(posts[0].fields, { timeoutMs: null });
+    const tree = render();
+    const text = flatten(tree).join('\n');
+    assert.ok(text.includes('待配置'), '顶部应保持待配置');
+    assert.ok(text.includes('已自动保存。'), '应显示中性的「已自动保存。」');
+    assert.ok(!text.includes('已自动保存并验证通过。'), 'ready=false 时清空超时不得显示「已自动保存并验证通过。」');
+    const okFeedback = collectNodes(tree).find((node) => String(node.props?.className ?? '').includes('fge-tab-feedback-ok'));
+    assert.equal(okFeedback, undefined, 'ready=false 时清空超时反馈不得使用绿色 ok 样式');
+  } finally {
+    globalThis.fetch = previousFetch;
+    runtime.resetAll();
+  }
+});
