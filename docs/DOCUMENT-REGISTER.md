@@ -35,7 +35,7 @@
 - [插件市场功能架构图](<assets/plugin-market-architecture.html>)
 - [品牌资产套件（河洛苍螭，方案 B）](<assets/branding/cyber-long/index.html>)
 - [开放 Issue 实施路径总览](<assets/issue-implementation-path.html>)
-- [换票方案四张泳道图合集](<assets/token-exchange-flow-diagrams.html>)
+- [换票方案四张泳道图合集](<assets/token-exchange-flow-diagrams.html>)：统一认证访问令牌换取各业务系统令牌的四种机制对比（A1 访问令牌换票 / A2 直传缓存 / A3 断言本地验签 / A4 断言远程验签），含安全性分析
 
 ### 1.2 历史核查记录
 
