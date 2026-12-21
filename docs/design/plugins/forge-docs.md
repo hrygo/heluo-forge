@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-037 |
 | 文档名称 | 云文档接入插件（@heluo/forge-plugin-wps）详细设计 |
-| 版本 | V0.3 |
+| 版本 | V0.4 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-21 |
 | 门禁 | 设计：索引登记与评审；实机：目标内网 WPS 365 私有化实例；发布：`forge-policy` 写动作登记与员工包交付链路（见 §12） |
-| 模块状态 | 可用（下游插件；`packages/forge-plugin-wps` 离线用例 205 项通过，员工包/契约回归 79 项通过；目标内网验收与发布前置见 §12） |
+| 模块状态 | 可用（下游插件；`packages/forge-plugin-wps` 离线用例 216 项通过，员工包/契约回归 79 项通过；目标内网验收与发布前置见 §12） |
 
 > 编制依据：目标宿主 DSH 以仓库根 `.dsh-version` 基线为准的宿主接口（`tools`、`credentials`、`webServer`、`slots`、`locale`、`ctx.inject`/`ctx.effect`），以及 WPS 365 私有化 OpenAPI 的授权、换票、签名与 `/v7` 文件接口。接口字段、错误码与处理路径以本插件源码与测试为当前事实；真实内网实例的接口返回、`items[]` 包裹层、`Kso-Date` 容差与登出后 token 是否即时失效属未验项，登记于 §12。
 >
@@ -30,6 +30,8 @@
 插件是单个安装单元（Host + Client 双半），作为 `@heluo/forge-*` 下游扩展交付；补丁层以 `cordis:group` 版本化装配门（`forgeEnterpriseBase@<baseVersion>`）约束子行，只有同一 Profile 中版本匹配且已就绪的企业底座才装载，可经 `dsh plugin add` 或插件页单独安装。首次授权走企业统一认证的 OAuth 授权码回环（固定 `127.0.0.1:17890`）；换票与业务请求签名都在本进程完成，APPKEY 每次使用时从本机凭据库现取，不写进配置、补丁层、插件包、日志或回复。
 
 **交付通道（2026-12-21 评审定稿）**：非密钥配置只来自企业底座公布的 `docs` 命名空间（`forgeEnterpriseBase.docs.{dev,office}`，由发布配置文档 `plugin.docs.*` 经员工包 `enterprise-config.json` 带入），插件按底座公布的网络区域选用；APPKEY 只来自员工包加密密钥清单（`plugin.docs.{dev,office}.secrets.appKey` → 引用 `docs_dev_app_key` / `docs_office_app_key`），安装器写入本机凭据库，目标机不需要也不允许执行写密钥命令。源码树补丁层恒为中性 `config: {}`，不再有 `configure.mjs --pack` 独立打包渲染、`testAppKey` 或 `heluo-forge credential set`。`/api/forge-docs/*` 经宿主 `connection.admit` 只允许本机所有者访问。
+
+**壳内登录会话复用（受信打开）**：桌面壳在员工包开启 `common.desktop.iam.sessionReuse` 时，插件在 `/api/forge-docs/login` 起好回环并生成 `state` 后调用 `ctx.iam.openTrusted({ pluginId: '@heluo/forge-plugin-wps', url, reason: 'cloud-docs-oauth' })`，壳在进程内保留的企业登录会话中打开授权窗口（只允许登记的伙伴 origin、壳观测到的 IAM origin 与登记的回调地址，命中回调自动关窗）。插件只得到 `{ opened, origin }`，不接触 IAM Cookie 或 token；未开启、未登记、旧宿主没有该能力或壳拒绝（`IAM_TRUSTED_OPEN_*`）时一律回退内置 `browser` 页签/系统浏览器路径。实现来自 #907 / PR #1025，开关缺省关闭且 #1195 安全裁决待定。
 
 0.4.0 起移除了 CS 中转（不再需要 `csBaseUrl`）；0.4.7 起移除了右侧预览页签、预览中转回环与输入框快捷入口——界面只保留设置页「设置 → 云文档」、文档列表/详情/下载/上传卡片以及列表内可点击的分享链接。上传是同名冲突先停先给证据、由用户拍板的受控写动作；其 `forge-policy` 动作分类尚未登记，是发布前硬前置。
 
@@ -61,7 +63,8 @@
 | 只读查询闭环 | 支撑 | 列目录、搜索、元信息、下载四类只读操作可完成并明确失败原因 |
 | 需求基线 §2 企业产物发布/云文档托管（issue #728） | 部分支撑 | 提供文档接入、上传与链接获取；IM 发送与固定版本分享不在本模块；跨插件 `forgeCloudDocs.publish` 仅在 §12 登记衔接位置，暂不实现 |
 | 插件隔离（REQ-17） | 支撑 | 配置缺失、凭据服务缺失、IAM 缺失均降级为可操作错误，不阻断其他插件 |
-| IAM 登录与会话 | 依赖 | 仅用于身份比对（工号与 `principal.subject`）；缺失时降级为未核验并如实标注 |
+| IAM 登录与会话 | 依赖 | 仅用于身份比对（工号与 `principal.subject`）与可用时的 `openTrusted` 壳内登录会话复用；缺失时身份校验降级为未核验、授权回退浏览器，不阻断工具 |
+| 壳内登录会话复用（#907 / PR #1025） | 依赖（可选增强） | 桌面壳开启 `common.desktop.iam.sessionReuse` 并经员工包登记后，授权窗口在壳保留的登录会话中打开，复用企业统一登录；未开启、未登记或旧宿主时回退浏览器路径，不阻断授权 |
 | 宿主访问准入 | 依赖 | `/api/forge-docs/*` 经 `connection.admit` 判定仅本机所有者可访问；`connection` 或 `connection.authentication` 缺失/异常一律 503（fail closed） |
 
 | 依赖 | 类型 | 版本约束 | 缺失时的行为 |
@@ -72,7 +75,7 @@
 | DSH 宿主 `webServer` | 宿主服务 | 同上 | 不注册 `/api/forge-docs/*`，设置页无法查询授权状态 |
 | DSH 宿主 `connection`（+ `connection.authentication`） | 宿主服务 | 同上 | 设置接口全部 503（`DOCS_HOST_UNAVAILABLE`），工具面不受影响 |
 | DSH 宿主 `slots`、`locale` | 宿主服务 | 同上 | 不渲染设置页与卡片，工具面不受影响 |
-| DSH 宿主 `iam`（可选） | 宿主服务 | 同上 | 身份硬校验降级为未核验，不阻断授权与工具 |
+| DSH 宿主 `iam`（可选） | 宿主服务 | 同上 | 身份硬校验降级为未核验；`openTrusted` 不可用，授权回退浏览器路径，不阻断工具与授权 |
 | 企业 IAM 统一认证 | 外部系统 | 目标环境核验 | 授权页无法完成登录，工具返回授权类错误 |
 | WPS 365 私有化（KSO）站点 | 外部系统 | 目标环境核验 | 工具返回网络或权限类错误 |
 | 本机凭据库中的 APPKEY | 本机凭据 | 分组模式按网络使用 `docs_dev_app_key` / `docs_office_app_key`；仅本地单站点模式可用 `credentialRefs.appKey`（默认 `docs_appKey`） | 换票与签名前返回 `DOCS_KEY_MISSING`，提示确认员工包已把密钥写入凭据库 |
@@ -84,7 +87,7 @@
 | 形态 | 下游单安装单元：Host 插件（`src/index.mjs`，导出 `name: 'forge-wps'`）+ Client 插件（`client.js`），由 `cordis.patch.yml` 以 `cordis:group` 版本化企业底座装配门包住插件子行（`id: heluo-wps`，包根名 `@heluo/forge-plugin-wps`）；角色为 consumer，由 `@heluo/forge-enterprise-bundle` peer 配对，可单独经 `dsh plugin add` 或插件页安装到已有匹配底座的 Profile |
 | 运行位置 | Host 在本机 DSH Host 进程；Client 在浏览器/桌面渲染端；OAuth 回环只监听 `127.0.0.1:17890` |
 | 目标 DSH 与 SDK | 目标版本见仓库根 `.dsh-version`（本插件 `engines.dsh` 跟随该基线）；Node `>= 18`（使用 `AbortSignal.timeout`）；纯 ESM |
-| 使用的 seam 或服务 | `tools`（注册工具）、`credentials`（token、下载基线、APPKEY 引用读取）、`webServer`（设置页接口，`auth: 'anonymous'` + 自行经 `connection.admit` 校验）、`connection` + `connection.authentication`（访问准入）、`slots`（`tool.call.toolview`、`settings.section`）、`locale`（文案）、`iam`（可选身份比对）、`forgeEnterpriseBase`（`docs` 命名空间与 `network.zone`） |
+| 使用的 seam 或服务 | `tools`（注册工具）、`credentials`（token、下载基线、APPKEY 引用读取）、`webServer`（设置页接口，`auth: 'anonymous'` + 自行经 `connection.admit` 校验）、`connection` + `connection.authentication`（访问准入）、`slots`（`tool.call.toolview`、`settings.section`）、`locale`（文案）、`iam`（可选身份比对与 `openTrusted` 受信打开）、`forgeEnterpriseBase`（`docs` 命名空间与 `network.zone`） |
 | 配置与密钥来源 | 非密钥配置：发布配置文档 `plugin.docs.{dev,office}.{ksoBaseUrl,appId}` → `enterprise-config.mjs` 声明 → `build-employee-package.mjs` 校验 → 员工包 `enterprise-config.json` → 底座 `forgeEnterpriseBase.docs`。APPKEY：`plugin.docs.{dev,office}.secrets.appKey` → 员工包加密密钥清单（引用 `docs_dev_app_key` / `docs_office_app_key`）→ 安装器 `--deliver-secret --if-unchanged` 写入凭据库。目标机零命令；`docs` 未在发布配置列出时插件不随员工包交付 |
 | 不修改的核心 | 不改 DSH 宿主、底座 bundle、其他插件；不提供后台常驻进程 |
 | 装配方式 | `cordis.patch.yml` 只插入一个 `cordis:group` 门：`group: true`、`inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@<baseVersion>': true }`，其 `config:` 下挂插件子行（`id: heluo-wps`）；子行显式写中性 `config: {}`（守卫测试禁止任何预置键），避免宿主校验收到 `undefined` 导致整条 entry 失活。代码侧 `inject = []`，全部依赖走 `ctx.inject` 动态获取（含 `bindConnectionAdmission` 声明的 `connection` 与 `connection.authentication`）；`apply()` 不返回业务对象（清理通过 `ctx.effect` 注册），避免 Cordis 将其当无效 effect 导致整条 entry 卸载 |
@@ -140,7 +143,7 @@ Host 通过 `webServer.register({ kind: 'prefix', path: '/api/forge-docs', auth:
 | 方法与路径 | 用途 | 返回要点 |
 |---|---|---|
 | `GET /api/forge-docs/status` | 设置页查询状态 | 白名单字段：`connected`、`state`、`binding`、脱敏 `account`、`scope`、`expiresAt`、`site`、`appId`、`signMode`、`pending`；不回传 token |
-| `POST /api/forge-docs/login` | 发起授权 | `{ authorizeUrl, port }`；浏览器打开授权页，回环接 code 后完成换票 |
+| `POST /api/forge-docs/login` | 发起授权 | `{ authorizeUrl, port, openedVia: 'trusted' \| 'browser' }`；回环起好并生成 `state` 后先尝试 `ctx.iam.openTrusted` 在壳内登录会话打开授权页（`trusted` 时客户端不再开浏览器）；不可用时 `browser` 由客户端走内置 browser 页签/系统浏览器回退；回环接 code 后完成换票 |
 | `POST /api/forge-docs/logout` | 彻底断开 | 删除本机授权记录并关闭回环 |
 | `GET /api/forge-docs/healthz` | 本机就绪探活 | `keyPresent`（布尔）、`site`、`appId`；不发远端请求，不回密钥值或长度 |
 
@@ -152,7 +155,7 @@ Host 通过 `webServer.register({ kind: 'prefix', path: '/api/forge-docs', auth:
 |---|---|---|
 | `settings.section` | 「设置 → 云文档」：授权状态、绑定档位、登录/重新授权、断开 | 只展示白名单快照；不展示 token 与密钥 |
 | `tool.call.toolview` | 文档列表卡、文档详情卡、下载卡、上传/冲突卡、账号卡、错误卡 | 只用 `presentationMeta` 渲染；列表卡片每项链接可点击，文档卡提供「在浏览器打开」 |
-| 宿主 `sidebarRight` + `sidebarRightTabs` | 仅用于授权跳转：优先复用宿主内置 `browser` 页签打开授权链接；不可用时交外部浏览器；失败如实返回 `blocked` 并展示链接 | 不注册预览页签，不提供预览面板或 iframe 中转 |
+| 宿主 `sidebarRight` + `sidebarRightTabs`、`ctx.iam.openTrusted` | 授权页落点：优先经桌面壳受信打开（复用壳内登录会话）；不可用时回退宿主内置 `browser` 页签，其次外部浏览器；失败如实返回 `blocked` 并展示链接 | 不注册预览页签，不提供预览面板或 iframe 中转；受信打开窗口仅由壳按员工包登记约束 |
 
 ## 6. 权限、凭据与数据
 
@@ -163,6 +166,7 @@ Host 通过 `webServer.register({ kind: 'prefix', path: '/api/forge-docs', auth:
 | 工具层账号缓存 | 盘 ID（`cachedDriveId`）与当前用户身份（`selfCache`，60 秒）随 `broker.epoch()` 失效，切号或断开后不沿用上一个账号结果 | 进程内 | 取不到 epoch 时按 0，缓存仍按原有 TTL 行为 |
 | 下载基线 | 存 `credentials` 的 `baselines` 记录，按 `fileId` 保存版本、修改时间与下载时间；上限 200 条 | 随工作上下文保留；断开连接不清基线 | 无基线时冲突判定落到 `unknown`，不冒充安全 |
 | 决策令牌 | 进程内 HMAC 签名的短期令牌（10 分钟，签名密钥为进程启动时随机生成的 32 字节、不落盘，重启后未使用令牌自动失效），绑定盘、目录、文件名、已有文件 ID、版本与修改时间，载荷带随机 `jti`；只读 `verify()` 供作用域预检，执行前 `consume()` 一次消费（已消费 `jti` 集合有界，过期清理） | 10 分钟；一次性；仅当前进程有效 | 过期 `DOCS_DECISION_EXPIRED`、重放 `DOCS_DECISION_USED`、范围不符 `DOCS_DECISION_SCOPE`、证据已变/目标已删除 `DOCS_CONFLICT_STALE`，均要求重新发起 |
+| 壳内企业登录会话（受信打开） | 不进入插件进程：桌面壳按员工包配置在进程内保留登录会话，插件只调用 `ctx.iam.openTrusted` 并得到 `{ opened, origin }`；授权码仍走插件自己的本机回环 | 壳会话生命周期（登出/切换账号/进程退出释放；服务端票据 7 天，壳不设本地过期） | 被拒时仅记固定 `IAM_TRUSTED_OPEN_*` 码并回退浏览器；插件不读取、不缓存、不落盘 Cookie 或 IAM token |
 | 日志 | 只记事件名与元数据（工具名、原因码、冲突档位、版本数量、页截断标记）；不记 token、APPKEY、决策令牌、文档正文、姓名与完整工号 | 宿主日志保留 | 日志不可用不影响功能 |
 | 文档数据 | 不经插件落盘缓存；下载写用户指定目录（默认 `~/Downloads`，重名另起文件名）；上传只读取当前工作区内普通文件（见 §5.2 边界），不读取符号链接、受保护文件或工作区外路径 | 由用户目录与云文档站点管理 | 读写失败返回参数或权限错误 |
 
@@ -172,6 +176,8 @@ Host 通过 `webServer.register({ kind: 'prefix', path: '/api/forge-docs', auth:
 
 **请求签名**：每个业务请求带 `X-Kso-Date` 与 `X-Kso-Authorization`（`KSO-1`，HMAC-SHA256）。签名 URI 只取 `/v7/...` 相对路径（不含站点与 `/openapi` 前缀）；签名恒开，不设关闭降级档。
 
+**壳内登录会话复用（受信打开）**：`POST /api/forge-docs/login` 在 `login.begin()` 起好回环监听并生成 `state` 之后，调用 `ctx.iam.openTrusted({ pluginId: '@heluo/forge-plugin-wps', url: authorizeUrl, reason: 'cloud-docs-oauth' })`。成功（`opened === true`）时端点返回 `openedVia: 'trusted'` 并记录 `docs.login.trusted_opened`（仅 `origin`），客户端不再打开内置页签或系统浏览器；壳在进程内保留的 `forge-iam-session` 中打开独立授权窗口，OAuth 授权页命中已有企业登录会话，授权码跳回登记的回调（`http://127.0.0.1:17890/callback`）后壳自动关窗，插件回环照常换票。任何失败（`IAM_TRUSTED_OPEN_UNAVAILABLE` / `IAM_NOT_SIGNED_IN` / `IAM_TRUSTED_OPEN_INVALID` / `IAM_TRUSTED_OPEN_PLUGIN_UNKNOWN` / `IAM_TRUSTED_OPEN_NOT_ALLOWED` / `IAM_TRUSTED_OPEN_TIMEOUT` / `IAM_TRUSTED_OPEN_FAILED`，或旧宿主没有 `openTrusted`）都不抛给调用方：记录 `docs.login.trusted_open_failed`（仅固定码，不含拒绝消息或 URL 查询串）并返回 `openedVia: 'browser'`，由客户端走既有浏览器回退链。员工包侧前提（不增加插件配置项）：`common.desktop.iam.sessionReuse=true`、`trustedOpenOrigins` 含 `@heluo/forge-plugin-wps=<ksoBaseUrl 的精确 origin>`、`trustedOpenCallbacks` 含 `@heluo/forge-plugin-wps=http://127.0.0.1:17890/callback`（若改 `redirectUri`/`loopbackPort` 须同步）；三个键经发布配置写入员工包 `enterprise-config.json`，不能写本机 profile。壳内会话默认关闭、#1195 安全裁决待定；开启后也只在员工包登记且本进程内壳已登录 IAM 时生效，未命中时回退浏览器，不阻断授权。
+
 ## 7. 流程
 
 ### 7.1 首次授权
@@ -180,7 +186,11 @@ Host 通过 `webServer.register({ kind: 'prefix', path: '/api/forge-docs', auth:
 flowchart TD
   A[设置页点击登录] --> B[POST /api/forge-docs/login]
   B --> C[监听 127.0.0.1:loopbackPort 并生成 state]
-  C --> D[浏览器打开企业授权页]
+  C --> T{ctx.iam.openTrusted 成功?}
+  T -->|是：openedVia=trusted| D1[壳在保留会话中打开授权窗口，复用企业登录]
+  T -->|否或不可用：openedVia=browser| D2[回退：内置 browser 页签或系统浏览器]
+  D1 --> D[企业授权页]
+  D2 --> D
   D --> E{回环收到回调}
   E -->|state 不符或超时| F[拒绝并提示重新发起]
   E -->|code 有效| G[POST oauth2/token 换票]
@@ -238,6 +248,8 @@ flowchart TD
 | 设置接口拒绝非本机所有者或缺准入服务 | 401 `DOCS_AUTH_REQUIRED` / 403 `DOCS_FORBIDDEN` / 503 `DOCS_HOST_UNAVAILABLE` | 拒绝访问，不返回配置与账号信息 | 本机设置页/宿主服务就绪后重试 |
 | 未授权或 token 过期且刷新失败 | 按授权类错误返回，状态标记未连接 | 提示在设置页重新登录 | 重新授权 |
 | 回环端口被占用 | 发起登录失败并提示占用端口 | 提示关闭占用程序 | 释放端口后重试 |
+| 受信打开不可用或被拒（未开启开关 / 未登记 / 未登录 IAM / 旧宿主 / 壳拒绝） | `/login` 仍返回 `ok:true`，`openedVia:"browser"`；日志只记固定 `IAM_TRUSTED_OPEN_*` 码 | 自动回退内置 `browser` 页签或系统浏览器，不阻断授权 | 无需重试，按员工包登记或改用浏览器即可 |
+| 受信打开成功 | `/login` 返回 `openedVia:"trusted"`；壳在保留会话中打开授权窗口，命中回调自动关窗 | 授权页复用企业登录，不再要求输入账号密码 | 无需重试 |
 | 授权回调 state 不符或超时 | 拒绝回调并关闭回环 | 提示重新发起授权 | 重新发起 |
 | 身份不一致（工号与 IAM 主体不等） | 不写入或清除授权，`connected=false` | 提示当前凭据属于其他账号 | 切换正确账号后重新授权 |
 | 上传文件不在当前工作区 / 是符号链接 / 受保护文件 / 无工作区上下文 | 分别返回 `DOCS_OUTSIDE_WORKSPACE` / `DOCS_BAD_PATH` / `DOCS_PROTECTED_FILE` / `DOCS_WORKSPACE_UNAVAILABLE` | 明确拒绝原因 | 改用当前工作区内真实普通文件 |
@@ -259,6 +271,8 @@ flowchart TD
 | `docs.runtime.ready` | `ksoBaseUrl`、`appId`、`signMode` | 宿主日志 | 按宿主日志策略 |
 | `docs.config.incomplete` | `code`、`detail` | 宿主日志 | 同上 |
 | `docs.login.started` / `docs.login.state_mismatch` / `docs.login.timeout` | `port`、身份来源类别 | 宿主日志 | 同上 |
+| `docs.login.trusted_opened` | `origin` | 宿主日志 | 同上 |
+| `docs.login.trusted_open_failed` | `code`（固定 `IAM_TRUSTED_OPEN_*` / `IAM_NOT_SIGNED_IN`，未知异常归 `IAM_TRUSTED_OPEN_FAILED`） | 宿主日志 | 同上 |
 | `docs.oauth.refreshed` | `expiresIn` | 宿主日志 | 同上 |
 | `docs.tool.failed` | `tool`、`reason` | 宿主日志 | 同上 |
 | `docs.upload.conflict` | `level`、`versions`、`truncated` | 宿主日志 | 同上 |
@@ -266,18 +280,18 @@ flowchart TD
 | `docs.token.refresh_failed` / `docs.token.identity_mismatch` | `reason` / `binding` | 宿主日志 | 同上 |
 | `docs.identity.repaired` / `docs.identity.repair_failed` | `hasName`/`hasId` 或 `reason` | 宿主日志 | 同上 |
 
-日志不含 token、APPKEY、文档正文、姓名、完整工号或 decisionToken；`/healthz` 只回布尔值与地址。界面状态接口只回白名单字段。
+日志不含 token、APPKEY、文档正文、姓名、完整工号、授权 URL 查询串或 decisionToken；`/healthz` 只回布尔值与地址。界面状态接口只回白名单字段。
 
 ## 10. 测试矩阵
 
 | 层级 | 覆盖 | 命令 |
 |---|---|---|
-| 单元 | 配置校验、分组与已移除键报错、`uploadMaxBytes` 透传、签名向量与跨实现交叉验证、OAuth 表单与 SEC 形式、token broker 刷新与会话版本 `epoch`、冲突档位判定与决策令牌一次性消费、错误归一化、流式下载限长、上传文件名与大小上限、补丁层中性与无打包脚本守卫 | `node --test test/config.test.mjs test/kso-client.test.mjs test/kso-sign.test.mjs test/signer.test.mjs test/oauth.test.mjs test/token-broker.test.mjs test/upload.test.mjs test/errors.test.mjs test/guards.test.mjs` |
-| 契约/装配 | 宿主 `apply()` 返回 `undefined`、工具注册六个、配置缺失降级、`ctx.inject` 动态到达、`webServer` 路由挂载与卸载、`connection.admit` 所有者准入（owner / 401 / 403 / 503 fail closed） | `node --test test/host.test.mjs test/tools.test.mjs test/integration.test.mjs test/api-prefix.test.mjs` |
-| 客户端 | 卡片与设置页渲染数据、分享链接与「在浏览器打开」、授权跳转落点；确认无预览页签与输入框入口 | `node --test test/client-preview.test.mjs` |
+| 单元 | 配置校验、分组与已移除键报错、`uploadMaxBytes` 透传、签名向量与跨实现交叉验证、OAuth 表单与 SEC 形式、token broker 刷新与会话版本 `epoch`、冲突档位判定与决策令牌一次性消费、错误归一化、流式下载限长、上传文件名与大小上限、壳内受信打开（请求形状与包名/成功日志/拒绝与旧宿主回退/日志不含查询串）、补丁层中性与无打包脚本守卫 | `node --test test/config.test.mjs test/kso-client.test.mjs test/kso-sign.test.mjs test/signer.test.mjs test/oauth.test.mjs test/token-broker.test.mjs test/upload.test.mjs test/errors.test.mjs test/guards.test.mjs test/trusted-open.test.mjs` |
+| 契约/装配 | 宿主 `apply()` 返回 `undefined`、工具注册六个、配置缺失降级、`ctx.inject` 动态到达、`webServer` 路由挂载与卸载、`connection.admit` 所有者准入（owner / 401 / 403 / 503 fail closed）、`/login` 经 `ctx.iam.openTrusted` 与回退 | `node --test test/host.test.mjs test/tools.test.mjs test/integration.test.mjs test/api-prefix.test.mjs` |
+| 客户端 | 卡片与设置页渲染数据、分享链接与「在浏览器打开」、授权跳转落点（受信打开不再开浏览器、回退内置页签/系统浏览器）；确认无预览页签与输入框入口 | `node --test test/client-preview.test.mjs` |
 | 上传链路 | `request_upload`/`commit_upload` 报文、覆盖参数、新文件 `fail` 与 `400008007` 映射、列表截断不静默上传、令牌重放 `DOCS_DECISION_USED`、目标删除 `DOCS_CONFLICT_STALE`、工作区边界（符号链接/越界/受保护文件）、切号缓存失效、补查链接、403 权限文案 | `node --test test/upload.test.mjs test/upload-wire.test.mjs test/tools.test.mjs` |
 | 员工包/发布配置契约（仓库根） | `plugin.docs` 命名空间声明、6 键校验与缺键拒绝、密钥清单引用 `docs_dev_app_key` / `docs_office_app_key`、`enterprise-config.json` 不含密钥、schema 与骨架同步、构建不执行插件脚本 | `node --test tests/build-employee-package.test.mjs tests/env-contract.test.mjs` |
-| 全量 | `packages/forge-plugin-wps` 离线用例 205 项全通过（0 跳过）；仓库根上述两套回归 79 项通过 | `cd packages/forge-plugin-wps && node --test` |
+| 全量 | `packages/forge-plugin-wps` 离线用例 216 项全通过（0 跳过）；仓库根上述两套回归 79 项通过 | `cd packages/forge-plugin-wps && node --test` |
 | 实机 | 目标内网实例完成授权、列目录、搜索、详情、下载、上传与冲突、撤权后拒绝；见 §12 未验项 | 目标环境人工/联调取证 |
 
 ## 11. 打包、升级与回退
@@ -294,6 +308,7 @@ flowchart TD
 |---|---|---|
 | 上传写动作 `docs.file.upload` 尚未在 `forge-policy` 编译期动作分类登记，插件当前不调用策略门，补丁层也未插入 `heluo-policy` | 策略负责人 / 平台组 | 发布前硬前置；未登记前上传不具备统一策略拦截与审计口径。登记后按 §7.3 分工生效：内容闸 256 KiB 预算并跳过二进制字段，策略确认（`userQuestions`）先于插件消费决策令牌 |
 | 真实内网实例的 `/v7` 响应包裹层（`items[]`）、字段别名、`Kso-Date` 容差与时钟偏差、登出后 token 是否即时失效未留脱敏实测记录 | 目标环境验证人 | 影响错误归因与「断开」语义；不影响离线用例结论 |
+| 壳内登录会话复用（#907 / PR #1025）默认关闭，安全代价裁决（#1195）待项目负责人确认；目标桌面壳实机验收未完成（壳内登录后授权页免二次输入、回调自动关窗、取消/登出/切号、冷启动与 8 小时） | 项目负责人 / 目标桌面壳验证人 | 不影响未开启时的浏览器授权路径；插件已按 `ctx.iam.openTrusted` 接入并覆盖离线回退 |
 | 后台已批准的 scope 是否为默认六项（尤其 `kso.file.readwrite`、`kso.drive.readwrite`） | 开发者后台管理员 | 缺项时授权报 `invalid scope` 或上传 403；可用 `scopes` 配置子集并重新授权 |
 | 跨插件云文档发布接口 `forgeCloudDocs.publish`——**仅登记衔接位置，暂不提供实现** | 平台组 / 小原插件负责人 | 小原通道插件的 `deliver_file` 读取该能力，本插件 0.4.7 不导出它、也不写占位实现；后续若确认公共合同，实现落点应在 `packages/forge-plugin-wps/src/index.mjs`（或独立模块）经 `ctx.provide('forgeCloudDocs', { publish })` 暴露，并同步修订本设计、`forge-xiaoyuan` 文件交付说明与索引。在此之前不影响本插件的云文档工具与上传验收 |
 | 目标企业 IM 发送与会话选择不在本插件范围，依赖企业协作聊天 Epic #239 与后续公共能力 | 项目负责人 / 平台组 | 影响 #728 的完整验收，不影响本插件的上传与取链接交付 |
@@ -301,7 +316,7 @@ flowchart TD
 
 ## 实现与验证记录
 
-- 离线回归（2026-12-21，本次评审修订）：`packages/forge-plugin-wps` `node --test` **205 项通过、0 跳过**；仓库根 `tests/build-employee-package.test.mjs` 与 `tests/env-contract.test.mjs` **79 项通过**。覆盖配置与员工包通道（`plugin.docs` 命名空间、6 键校验、密钥清单引用 `docs_dev_app_key`/`docs_office_app_key`、`enterprise-config.json` 不含密钥、schema 与骨架）、签名（与 `openssl` 交叉验证）、OAuth、token broker 与 `epoch` 缓存失效、上传协议与冲突决策（一次性令牌、重放、目标删除、列表截断、新文件 `fail` 与 `400008007`）、工作区文件边界、流式下载限长、界面端点 `connection.admit` 准入（owner/401/403/503）、中性补丁层与无打包脚本守卫、客户端卡片与分享链接。
+- 离线回归（2026-12-21，包含壳内登录会话复用接入）：`packages/forge-plugin-wps` `node --test` **216 项通过、0 跳过**；仓库根 `tests/build-employee-package.test.mjs` 与 `tests/env-contract.test.mjs` **79 项通过**。覆盖配置与员工包通道（`plugin.docs` 命名空间、6 键校验、密钥清单引用 `docs_dev_app_key`/`docs_office_app_key`、`enterprise-config.json` 不含密钥、schema 与骨架）、签名（与 `openssl` 交叉验证）、OAuth、token broker 与 `epoch` 缓存失效、上传协议与冲突决策（一次性令牌、重放、目标删除、列表截断、新文件 `fail` 与 `400008007`）、工作区文件边界、流式下载限长、界面端点 `connection.admit` 准入（owner/401/403/503）、壳内受信打开（插件包名与默认回调、请求形状、成功/拒绝/旧宿主回退、日志不泄漏授权 URL 查询串、客户端落点决策）、中性补丁层与无打包脚本守卫、客户端卡片与分享链接。
 - 历史离线回归（2026-12-17/18）：源码树与仓库包均通过当时全部用例；本次修订删除 `scripts/configure.mjs` 与 `test/baked-config.test.mjs`，旧计数不再适用。
 - 目标内网人工验证（2026-12-15 至 2026-12-17，测试实例）：完成企业授权、工具列表可见、列目录与上传流程；曾定位并修复「`apply()` 返回普通对象导致工具不可见」「默认 scope 缺 `kso.file.readwrite` 且换票空 scope 覆盖导致上传 403」「列表与上传缺分享链接」三类问题。上述实测未保留脱敏截图与请求日志，仓库不以此为完整验收证据；完整实机验收仍按 §12 未决项补齐。
-- 未验：真实实例响应包裹层与字段差异、`Kso-Date` 容差、登出后 token 失效、撤权后访问拒绝、Windows/银河麒麟目标终端安装与升级。
+- 未验：真实实例响应包裹层与字段差异、`Kso-Date` 容差、登出后 token 失效、撤权后访问拒绝、Windows/银河麒麟目标终端安装与升级，以及桌面壳内登录会话复用的实机验收（#907 / PR #1025 / #1195）。
