@@ -224,7 +224,7 @@ test('tray CLI repair offers explicit takeover on IAM_CLI_TARGET_CONFLICT and su
     }),
   });
   assert.equal((await fx.shell.outcome).started, true);
-  const repairItem = fx.trays[0].menu.find(({ label }) => label?.startsWith('修复命令行工具'));
+  const repairItem = fx.trays[0].menu.find(({ label }) => label?.startsWith('修复命令行'));
   assert.ok(repairItem);
   repairItem.click();
   await until(() => fx.messages.length === 2, 'takeover confirmation and success dialog');

@@ -39,7 +39,7 @@ test('the first run installs the package, then a window shows the local service 
   assert.equal(fx.trays.length, 1);
   assert.deepEqual(
     fx.trays[0].menu.map((item) => item.label ?? item.type),
-    ['小原 Work · 运行中', 'separator', '设置…', 'separator', '退出'],
+    ['小原 Work', 'separator', '设置…', 'separator', '退出'],
   );
   // Only the local service is loaded; other web addresses go out; the rest is stopped.
   const navigated = (target) => {
@@ -157,7 +157,7 @@ test('quitting is not asked about: the web profile is stopped at once, and the a
   await tick();
   await tick();
   assert.equal(asked.prevented, true, 'the app stays until the web profile has left');
-  assert.deepEqual(fx.trays[0].menu[0], { label: '小原 Work · 正在退出', enabled: false });
+  assert.deepEqual(fx.trays[0].menu[0], { label: '小原 Work', enabled: false });
   assert.equal(fx.messages.length, 0, 'nobody is asked to confirm');
   assert.deepEqual(fx.processes[0].kills, ['SIGTERM']);
   assert.equal(fx.log.includes('quit'), false);
@@ -248,7 +248,7 @@ test('with a real log the same events are lines of the day\'s file, with the que
   assert.equal(said.at(-1), 'ERROR renderer.console page=workspace text=Refused to load http://127.0.0.1:43210/?… token=…');
   assert.equal(said.join('\n').includes(TOKEN), false, 'the query of the launch address and the value of a token are not in the file');
   // The tray shows where that file is.
-  assert.equal(Boolean(findTrayItem(fx, '打开日志文件夹')), true);
+  assert.equal(Boolean(findTrayItem(fx, '打开日志')), true);
 });
 
 test('window opens immediately with status.html before resolveEnv finishes; daily start uses state=starting and first-run advances steps 1->2->3', async (t) => {

@@ -777,7 +777,7 @@ async function keptAnswerDesktop(t, { refreshEnv, envSource = () => 'cache', env
   return { ...setup, fx, installer, repairs };
 }
 
-const repairAction = (fx) => findTrayItem(fx, ({ label }) => label?.startsWith('修复命令行工具'));
+const repairAction = (fx) => findTrayItem(fx, ({ label }) => label?.startsWith('修复命令行'));
 
 test('the timing line says where the login shell\u2019s part of the environment came from, and says nothing where there is none', async (t) => {
   const setup = await initializedDesktop(t);
