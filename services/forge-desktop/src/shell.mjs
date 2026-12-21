@@ -98,6 +98,7 @@ export function startShell(electron, options) {
       iamLogin = createDesktopIamLogin(electron, {
         allowMockIam: options.allowMockIam,
         platform,
+        windowIcon: options.windowIcon,
         windowSize: await loadIamWindowSize(),
         // How a sign-in ended is for the log; of the addresses it went through,
         // only a verified target's origin is told.
@@ -146,6 +147,7 @@ export function startShell(electron, options) {
         displayName: () => context.ui.iamDisplayName ?? undefined,
         onEvent: ({ type, ...detail }) => log.info('iam.trusted-open', { event: type, ...detail }),
         platform,
+        windowIcon: options.windowIcon,
         windowSize,
         now,
       });

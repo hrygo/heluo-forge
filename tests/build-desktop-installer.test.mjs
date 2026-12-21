@@ -22,7 +22,7 @@ import { adHocSignMacApp, afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../
 import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources, treeFilter, unpackedTrees } from '../scripts/lib/desktop-payload.mjs';
 import { isLicenceDocument } from '../scripts/lib/licence-documents.mjs';
 import { PULSAR_SDK_FILES } from '../scripts/lib/pulsar-sdk.mjs';
-import { builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
+import { LINUX_ICON_SIZES, builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
 import { adaptInstallerHelpers, adaptInstallSection, archiveWriteMacros, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, processCheckMacro, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
 import { cliLayout } from '../scripts/lib/cli-registration.mjs';
 import { TRAY_ICON_2X_PARTS } from '../services/forge-desktop/src/layout.mjs';
@@ -72,11 +72,20 @@ test('配置逐字段来自身份真源：appId/GUID/productName/可执行名/�
   assert.equal(config.nsis.guid, '3fa730a8-e95c-45dc-9724-c525f3654136');
   assert.equal(config.nsis.uninstallDisplayName, '小原 Work ${version}');
   assert.equal(config.nsis.shortcutName, '小原 Work');
+  assert.equal(config.extraMetadata.heluoAppId, 'com.heluo.forge.enterprise');
   assert.equal(config.extraMetadata.heluoDisplayName, '小原 Work');
   assert.equal(config.extraMetadata.heluoDisplayNameEn, 'XiaoYuan Work');
   assert.equal(config.extraMetadata.heluoUpgradeGuid, config.nsis.guid);
-  assert.deepEqual(config.linux.desktop.entry, { Name: '小原 Work' });
-  assert.deepEqual(config.linux.executableArgs, ['--no-sandbox']);
+  assert.deepEqual(config.linux.desktop.entry, {
+    Name: '小原 Work',
+    Icon: 'heluo-forge-enterprise',
+    StartupWMClass: 'heluo-forge-enterprise',
+  });
+  assert.deepEqual(config.linux.executableArgs, ['--no-sandbox', '--class=heluo-forge-enterprise']);
+  assert.equal(existsSync(config.deb.afterInstall), true);
+  const afterInstallScript = readFileSync(config.deb.afterInstall, 'utf8');
+  assert.match(afterInstallScript, /gtk-update-icon-cache/u);
+  assert.match(afterInstallScript, /update-desktop-database/u);
   assert.equal(config.nsis.oneClick, false);
   assert.equal(config.nsis.allowToChangeInstallationDirectory, true);
   assert.equal(config.nsis.perMachine, false);
@@ -103,6 +112,7 @@ test('Windows 卸载使用随应用交付的 CLI 清理助手，清理失败时�
   assert.deepEqual(maintenance.filter, ['cli-registration.mjs', 'desktop-cli-unregister.mjs']);
   for (const file of maintenance.filter) assert.equal(statSync(join(maintenance.from, file)).isFile(), true);
   const include = readFileSync(config.nsis.include, 'utf8');
+  assert.match(include, /!macro customInstall[\s\S]*SHChangeNotify/u, 'Windows install refreshes shell icon cache');
   assert.doesNotMatch(include, /\$\{FileExists\}/u, 'missing cleanup files must take the failure path');
   assert.match(include, /nsExec::Exec '[^\n]+resources\\cli-maintenance\\desktop-cli-unregister\.mjs[^\n]+'\s+Pop \$R0/u);
   const failure = include.match(/\$\{If\} \$R0 != "0"([^]*?)\$\{EndIf\}/u);
@@ -591,7 +601,7 @@ test('目标与架构矩阵：macOS 只产压缩 dmg，x64 与麒麟 linux arm64
   assert.deepEqual(macX64.mac.target, [{ target: 'dmg', arch: ['x64'] }]);
   const linuxArm = builderConfig({ ...common, target: 'linux', arch: 'arm64' });
   assert.deepEqual(linuxArm.linux.target, [{ target: 'deb', arch: ['arm64'] }]);
-  assert.equal(linuxArm.linux.icon.endsWith('app-icon-512.png'), true);
+  assert.equal(linuxArm.linux.icon.endsWith('linux-icons'), true);
   assert.equal(linuxArm.linux.maintainer.includes('@'), true);
   const desktopPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'services', 'forge-desktop', 'package.json'), 'utf8'));
   assert.match(desktopPkg.homepage, /^https:\/\//);
@@ -960,7 +970,10 @@ test('构建配置引用由已登记 PNG 生成的平台图标，品牌目录无
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
   assert.deepEqual(readFileSync(config.win.icon), buildIco(ICO_SIZES.map((size) => ({ size, png: pngs.get(size) }))));
   assert.deepEqual(readFileSync(config.mac.icon), buildIcns(ICNS_ENTRIES.map(({ type, size }) => ({ type, png: pngs.get(size) }))));
-  assert.deepEqual(readFileSync(config.linux.icon), pngs.get(512));
+  assert.equal(statSync(config.linux.icon).isDirectory(), true);
+  for (const size of LINUX_ICON_SIZES) {
+    assert.deepEqual(readFileSync(join(config.linux.icon, `${size}x${size}.png`)), pngs.get(size));
+  }
   assert.equal(existsSync(join(brandDir, 'icons')), false);
   assert.equal(config.appId, APP_IDENTITY.appId);
   assert.equal(config.nsis.guid, APP_IDENTITY.upgradeGuid);

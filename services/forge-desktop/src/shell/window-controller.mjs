@@ -417,6 +417,9 @@ export function createWindowController({ electron, options, context, log, now, r
       minWidth: chrome.window.minWidth,
       minHeight: chrome.window.minHeight,
     }) ?? { width: WINDOW_STATE_DEFAULT.width, height: WINDOW_STATE_DEFAULT.height, x: undefined, y: undefined, maximized: false };
+    const windowIcon = (platform === 'win32' || platform === 'linux') && typeof options.windowIcon === 'string' && options.windowIcon !== ''
+      ? options.windowIcon
+      : undefined;
     const window = new electron.BrowserWindow({
       ...chrome.window,
       ...(platform === 'linux' ? {} : { x, y }),
@@ -425,6 +428,7 @@ export function createWindowController({ electron, options, context, log, now, r
       minWidth: Math.min(chrome.window.minWidth, width),
       minHeight: Math.min(chrome.window.minHeight, height),
       title: TITLE,
+      ...(windowIcon === undefined ? {} : { icon: windowIcon }),
       show: false,
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true },
     });

@@ -215,8 +215,10 @@ test('Kylin Peony action files and UOS menus carry the Exec form for their file 
   assert.match(folderAction, /^Name=小原 Work 作为工作区打开$/mu);
   assert.match(fileAction, /Exec="\/opt\/小原 Work\/xiaoyuan-work" --heluo-action file %F$/mu);
   assert.match(fileAction, /^Profiles=file;$/mu);
+  assert.match(fileAction, /^Icon=xiaoyuan-work$/mu);
   assert.match(folderAction, /Exec="\/opt\/小原 Work\/xiaoyuan-work" --heluo-action folder %F$/mu);
   assert.match(folderAction, /^Profiles=directory;$/mu);
+  assert.match(folderAction, /^Icon=xiaoyuan-work$/mu);
   assert.deepEqual(kylin.ensure(), { changed: false, status: 'current' });
 
   const uos = createDesktopIntegration({
@@ -228,6 +230,8 @@ test('Kylin Peony action files and UOS menus carry the Exec form for their file 
   assert.match(readFileSync(join(menuDir, UOS_FOLDER_MENU), 'utf8'), /X-DFM-MenuTypes=SingleDir;/u);
   assert.match(readFileSync(join(menuDir, UOS_FILE_MENU), 'utf8'), /^Name=小原 Work 打开并对话$/mu);
   assert.match(readFileSync(join(menuDir, UOS_FOLDER_MENU), 'utf8'), /^Name=小原 Work 作为工作区打开$/mu);
+  assert.match(readFileSync(join(menuDir, UOS_FILE_MENU), 'utf8'), /^Icon=xiaoyuan-work$/mu);
+  assert.match(readFileSync(join(menuDir, UOS_FOLDER_MENU), 'utf8'), /^Icon=xiaoyuan-work$/mu);
   assert.match(readFileSync(join(menuDir, UOS_FILE_MENU), 'utf8'), /--heluo-action file %F$/mu);
   assert.match(readFileSync(join(menuDir, UOS_FOLDER_MENU), 'utf8'), /--heluo-action folder %F$/mu);
 

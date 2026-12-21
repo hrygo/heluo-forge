@@ -22,7 +22,7 @@ import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
 import { isManagedDebSecretSource, installerMatchesBundled, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
-import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
+import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts, windowIconParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
 import { embeddedExec, embeddedScriptExec, embeddedToolchainExec, runCommand } from './process.mjs';
 import { createOrphanReclaimer } from './orphan-reclaim.mjs';
@@ -69,7 +69,21 @@ const DSH_ENTRY = join(process.resourcesPath, ...APP_ARCHIVE_PARTS, ...DSH_ENTRY
 const RUNTIME_NODE = join(process.resourcesPath, ...primaryRuntimeNodeParts(process.platform));
 const RUNTIME_PNPM = join(process.resourcesPath, ...PRIMARY_RUNTIME_PNPM_PARTS);
 const TRAY_ICON = join(process.resourcesPath, ...TRAY_ICON_PARTS);
+const WINDOW_ICON_PARTS = windowIconParts(process.platform);
+const WINDOW_ICON = WINDOW_ICON_PARTS === null ? undefined : join(process.resourcesPath, ...WINDOW_ICON_PARTS);
 const RUNTIME_LOCK = join(dirname(fileURLToPath(import.meta.url)), '..', 'runtime-lock.json');
+
+// Bind the Windows AppUserModelId to the NSIS shortcut identity before creating any window so taskbar icons associate cleanly.
+if (process.platform === 'win32' && typeof electron.app.setAppUserModelId === 'function') {
+  try {
+    const metadata = JSON.parse(readFileSync(join(electron.app.getAppPath(), 'package.json'), 'utf8'));
+    if (typeof metadata?.heluoAppId === 'string' && metadata.heluoAppId.trim() !== '') {
+      electron.app.setAppUserModelId(metadata.heluoAppId.trim());
+    }
+  } catch {
+    // Non-fatal in unpackaged dev runs where extraMetadata is absent.
+  }
+}
 const FOUNDATION_WEB_PATCH = fileURLToPath(new URL('./foundation-web.patch.yml', import.meta.url));
 const BUNDLED_INSTALLER = fileURLToPath(new URL('./init-enterprise-plugin.mjs', import.meta.url));
 const USER_DATA = electron.app.getPath('userData');
@@ -428,6 +442,7 @@ async function main() {
     runtimePidStore,
     orphanReclaim,
     trayIcon: TRAY_ICON,
+    windowIcon: WINDOW_ICON !== undefined && existsSync(WINDOW_ICON) ? WINDOW_ICON : undefined,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
     updatePage: join(process.resourcesPath, ...UPDATE_PAGE_PARTS),
     updateStatePath: join(USER_DATA, 'updates', 'notice.json'),

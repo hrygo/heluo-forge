@@ -9,6 +9,11 @@
   ${EndIf}
 !macroend
 
+; Refresh Windows Shell icon cache after installation so taskbar/shortcut icons take effect immediately.
+!macro customInstall
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
 ; electron-builder invokes this while the resources still exist.
 !macro customUnInstall
   ; The user-level file-manager context-menu entries point at this executable:

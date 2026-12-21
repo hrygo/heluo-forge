@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto';
 import { execFile, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 export const INTEGRATION_SCHEMA = 'heluo-desktop-integration/1';
 export const INTEGRATION_MARKER = 'desktop-integration.json';
@@ -288,8 +288,14 @@ function workflowDocument({ kind, bundlePath }) {
 `;
 }
 
+function linuxDesktopIconName(execPath, icon) {
+  if (typeof icon === 'string' && icon.trim() !== '') return icon.trim();
+  const name = typeof execPath === 'string' ? basename(execPath) : '';
+  return name !== '' ? name : 'heluo-forge-enterprise';
+}
+
 /** A Kylin/Peony action .desktop file (`Type=Action`, `%F` paths). */
-export function kylinActionFile({ kind, execPath }) {
+export function kylinActionFile({ kind, execPath, icon }) {
   const isFolder = kind === 'folder';
   const name = isFolder ? '小原 Work 作为工作区打开' : '小原 Work 打开并对话';
   const tooltip = isFolder ? '把小原 Work 的工作区切到所选目录并开始对话' : '在小原 Work 的新对话中引用所选文件';
@@ -300,19 +306,19 @@ Tooltip=${tooltip}
 Profiles=${isFolder ? 'directory' : 'file'};
 Targets=${isFolder ? 'directory' : 'file'};
 TargetLocation=true
-Icon=heluo-work
+Icon=${linuxDesktopIconName(execPath, icon)}
 Exec=${quoteDesktopExec(execPath)} --heluo-action ${kind} %F
 `;
 }
 
 /** A UOS dde-file-manager extension menu file. */
-export function uosMenuFile({ kind, execPath }) {
+export function uosMenuFile({ kind, execPath, icon }) {
   const isFolder = kind === 'folder';
   const name = isFolder ? '小原 Work 作为工作区打开' : '小原 Work 打开并对话';
   return `[Desktop Entry]
 Type=Action
 Name=${name}
-Icon=heluo-work
+Icon=${linuxDesktopIconName(execPath, icon)}
 Exec=${quoteDesktopExec(execPath)} --heluo-action ${kind} %F
 X-DFM-MenuTypes=${isFolder ? 'SingleDir' : 'SingleFile'};
 `;
