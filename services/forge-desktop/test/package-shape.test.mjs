@@ -203,7 +203,7 @@ export function entryProblems(main, cli, layout) {
   if (!/dshEntry: join\(resources, \.\.\.APP_ARCHIVE_PARTS, \.\.\.DSH_ENTRY_PARTS\)/u.test(cli)) problems.push('the embedded runtime entry must be looked for inside the archive');
   if (!/const DSH_ENTRY = join\(process\.resourcesPath, \.\.\.APP_ARCHIVE_PARTS, \.\.\.DSH_ENTRY_PARTS\);/u.test(main)) problems.push('main.mjs must look for the embedded runtime entry inside the archive');
   // The entries' paths are the layout's, never spelled out here.
-  if (!/\{ APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts \} from '\.\/layout\.mjs'/u.test(main)) {
+  if (!/\{ APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts, windowIconParts \} from '\.\/layout\.mjs'/u.test(main)) {
     problems.push('main.mjs must read the resource paths from layout.mjs');
   }
   if (/'pnpm', 'bin'|'node_modules', '@deepseek-ai'|'primary-runtime', 'dependencies'/u.test(`${main}\n${cli}`)) problems.push('resource paths must come from layout.mjs, not be inlined');

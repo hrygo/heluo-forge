@@ -496,7 +496,7 @@ test('缺少 states/xiaoyuan-failed-256.png 或尺寸错误时拒绝暂存（fai
   const artifact = fixtureTgz(root);
   const brandDir = join(root, 'brand-missing-failed');
   mkdirSync(join(brandDir, 'sizes'), { recursive: true });
-  const baseAssets = [16, 32, 256].map((size) => {
+  const baseAssets = [16, 32, 48, 64, 128, 256].map((size) => {
     const path = `sizes/app-icon-${size}.png`;
     const bytes = readFileSync(join(BRAND_DIR, path));
     writeFileSync(join(brandDir, path), bytes);
