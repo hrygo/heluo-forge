@@ -171,7 +171,7 @@ test('native expert pick claims the real DSH submit and binds the exact draft be
   }
 });
 
-function nativeSubmitHarness({ send = async () => {}, prepare = null } = {}) {
+function nativeSubmitHarness({ options = { legacyNativeClaims: true }, send = async () => {}, prepare = null } = {}) {
   const requests = [];
   const eventSources = [];
   const registered = [];
@@ -234,8 +234,9 @@ function nativeSubmitHarness({ send = async () => {}, prepare = null } = {}) {
       });
     },
     effect(registerEffect) { const dispose = registerEffect(); if (typeof dispose === 'function') effects.push(dispose); },
-  }, { legacyNativeClaims: true });
+  }, options);
   return {
+    candidates: () => source.candidates({ sessionId: 'session-1' }, { query: '', position: 'leading' }),
     ...loaded, requests, eventSources, registered, actx, restored,
     setSession(value) { sessionId = value; },
     async pick() {
@@ -258,6 +259,55 @@ function findClientNodes(node, predicate, found = []) {
   for (const child of node.children ?? []) findClientNodes(child, predicate, found);
   return found;
 }
+
+test('DSH synced references enable native @ only when the Host confirms delegation', async () => {
+  const options = new Proxy({}, { get: () => ({ getSnapshot: () => undefined }) });
+  const harness = nativeSubmitHarness({ options });
+  try {
+    const stream = harness.eventSources[0];
+    const ready = { type: 'ready', scopeEpoch: 3, viewVersion: 7 };
+    assert.deepEqual(await harness.candidates(), []);
+    stream.emit(ready);
+    assert.deepEqual(await harness.candidates(), []);
+    assert.equal(harness.requests.some(({ url }) => url.includes('/mentions?')), false);
+    stream.emit({ ...ready, nativeMentionsEnabled: true });
+    const claim = await harness.pick();
+    assert.equal(claim.token, '@CEO ');
+    stream.emit({ ...ready, nativeMentionsEnabled: false });
+    await assert.rejects(() => claim.submit('stale task', harness.actx), /选择/u);
+    assert.equal(harness.requests.some(({ url }) => url.endsWith('/selections')), false);
+    assert.deepEqual(await harness.candidates(), []);
+  } finally {
+    harness.dispose();
+  }
+});
+
+test('native @ can retry after the Host disables delegation while preparing a selection', async () => {
+  let finish;
+  const harness = nativeSubmitHarness({
+    options: { legacyNativeClaims: { getSnapshot: () => undefined } },
+    prepare: () => new Promise((resolve) => { finish = resolve; }),
+  });
+  try {
+    const ready = (nativeMentionsEnabled) => harness.eventSources[0].emit({
+      type: 'ready', scopeEpoch: 3, viewVersion: 7, nativeMentionsEnabled,
+    });
+    ready(true);
+    const claim = await harness.pick();
+    const pending = claim.submit('first task', harness.actx);
+    ready(false);
+    finish(Response.json({}));
+    await assert.rejects(pending, /选择/u);
+    ready(true);
+    const next = await harness.pick();
+    const retry = next.submit('retry', harness.actx);
+    finish(Response.json({ error: { code: 'EXPERT_SELECTION_INVALID' } }, { status: 409 }));
+    await assert.rejects(retry, /选择/u);
+    assert.equal(harness.requests.filter(({ url }) => url.endsWith('/selections')).length, 2);
+  } finally {
+    harness.dispose();
+  }
+});
 
 test('native submit verifies actual scope before preparing and after asynchronous preparation', async () => {
   let finishPrepare;

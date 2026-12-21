@@ -5265,7 +5265,8 @@ window.__ModuleLoader__.load({
       };
     }
 
-    function mountNativeMentionsPreview(ctx) {
+    function mountNativeMentionsPreview(ctx, requireHostReady) {
+      let mentionsEnabled = !requireHostReady;
       const entries = new Map();
       const listeners = new Set();
       let generation = 0;
@@ -5277,6 +5278,11 @@ window.__ModuleLoader__.load({
         entries.clear();
         publish();
       });
+      // Invalidate picks while keeping pending entries reachable for cleanup and reconciliation.
+      const invalidatePicks = () => {
+        generation += 1;
+        for (const entry of entries.values()) entry.generation = generation;
+      };
       const isCurrent = (entry) => !disposed && entries.get(entry.sessionId) === entry
         && entry.generation === generation;
       const finalize = (payload) => {
@@ -5296,6 +5302,10 @@ window.__ModuleLoader__.load({
         if (payload.type === 'ready') {
           const hostInstanceId = normalizeCardId(payload.hostInstanceId);
           if (hostInstanceId && hostInstanceId === scope.hostInstanceId && payload.scopeEpoch < scope.epoch) return;
+          if (requireHostReady && mentionsEnabled !== (payload.nativeMentionsEnabled === true)) {
+            mentionsEnabled = payload.nativeMentionsEnabled === true;
+            invalidatePicks();
+          }
           connected = true;
           scope.update(payload.scopeEpoch, { hostInstanceId });
           reconciler.trigger();
@@ -5314,8 +5324,7 @@ window.__ModuleLoader__.load({
           notifyTaskReconciled(payload);
         } else if (payload.type === 'mentions-invalidated' || payload.type === 'preference-updated'
           || payload.type === 'catalog-invalidated') {
-          generation += 1;
-          for (const entry of entries.values()) entry.generation = generation;
+          invalidatePicks();
         }
       }, () => { connected = false; });
       let nativeSource;
@@ -5328,7 +5337,7 @@ window.__ModuleLoader__.load({
           name: '专家智能体',
           trigger: '@',
           async candidates({ sessionId }, { query, quoted, position, signal }) {
-            if (!sessionId || quoted || disposed || !connected) return [];
+            if (!mentionsEnabled || !sessionId || quoted || disposed || !connected) return [];
             const candidateGeneration = generation;
             const result = await fetchMentions({ sessionId, query, previewOnly: true, signal });
             if (!result.ok || signal?.aborted || disposed || !connected || candidateGeneration !== generation) return [];
@@ -5667,8 +5676,18 @@ window.__ModuleLoader__.load({
         const streamState = { ready: false };
         if (ctx && typeof ctx === 'object') ctxStreamStates.set(ctx, streamState);
         let layoutRef = null;
-        const nativeRuntime = options?.legacyNativeClaims === true && !options.dispatchEnabled && !options.isolatedMentionsPreview
-          ? mountNativeMentionsPreview(ctx) : null;
+        // DSH 0.3 returns a ref even for undeclared fields. Only the authenticated
+        // Host ready event can enable automatic native claims for this mode.
+        const legacy = options?.legacyNativeClaims;
+        const readFlag = (value) => typeof value?.getSnapshot === 'function' ? value.getSnapshot() : value;
+        const nativeFlag = readFlag(legacy);
+        const autoNative = typeof legacy?.getSnapshot === 'function' && nativeFlag === undefined;
+        options = {
+          dispatchEnabled: readFlag(options?.dispatchEnabled) === true,
+          isolatedMentionsPreview: readFlag(options?.isolatedMentionsPreview) === true,
+        };
+        const nativeRuntime = (autoNative || nativeFlag === true) && !options.dispatchEnabled && !options.isolatedMentionsPreview
+          ? mountNativeMentionsPreview(ctx, autoNative) : null;
         if (nativeRuntime) disposers.push(() => nativeRuntime.dispose());
         const stopLabels = mountExpertMessageLabels();
         if (stopLabels) disposers.push(stopLabels);

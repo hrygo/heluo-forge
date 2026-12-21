@@ -170,6 +170,19 @@ function recentExpertTurns(host) {
   });
 }
 
+test('SSE only advertises native @ when both delegation and candidate access are enabled', async (t) => {
+  for (const dispatchEnabled of [false, true]) {
+    for (const isolatedMentionsPreviewEnabled of [false, true]) {
+      const host = makeHost({ dispatchEnabled, isolatedMentionsPreviewEnabled });
+      await host.open();
+      t.after(() => host.close());
+      const stream = await openExpertEventStream(host);
+      assert.equal(stream.frames[0].nativeMentionsEnabled, dispatchEnabled && isolatedMentionsPreviewEnabled);
+      stream.close();
+    }
+  }
+});
+
 test('SSE ready distinguishes a new Host at the same scope epoch and identifies same-Host reconnects (#484)', async (t) => {
   const originalHost = makeHost();
   const restartedHost = makeHost();

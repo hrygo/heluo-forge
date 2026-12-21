@@ -170,7 +170,10 @@ export function createExpertsRoutes(ports) {
         res.setHeader('cache-control', 'no-store');
         res.setHeader('x-content-type-options', 'nosniff');
         sseClients.set(res, scopeKey);
-        const ready = { type: 'ready', hostInstanceId, scopeEpoch: scope.scopeEpoch, viewVersion: ports.getViewVersion() };
+        const ready = {
+          type: 'ready', hostInstanceId, scopeEpoch: scope.scopeEpoch, viewVersion: ports.getViewVersion(),
+          nativeMentionsEnabled: ports.isDispatchEnabled?.() === true && ports.isIsolatedMentionsPreviewEnabled?.() === true,
+        };
         res.write(`data: ${JSON.stringify(ready)}\n\n`);
         const cleanup = () => sseClients.delete(res);
         req.on?.('close', cleanup);

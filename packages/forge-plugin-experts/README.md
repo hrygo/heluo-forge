@@ -31,9 +31,9 @@
 - DSH `0.2.2-rc.5` 原生路径使用共享 `policy.executeAction`，对已登记的 `expert.dispatch` 和 `expert.followup` 执行身份复核、内容扫描、逐次人工确认和审计；实际出站操作必须在门禁回调内执行。通用 `policy.decide` 不能替代外发授权。
 - 缺少外发策略时，新建任务和追问返回 `403 EXPERT_POLICY_DENIED`，目录与既有任务仍按各自鉴权条件访问。
 - 准入验收须在目标宿主中使用真实策略实现，验证授权后仅创建一次任务、卸载策略后拒绝新的外发（由 [#244](https://github.com/hrygo/heluo-forge/issues/244) 跟踪）。
-- **当前基线的派发接缝状态**：DSH `0.2.1-rc.3`、`0.2.2-rc.5`、`0.3.0-rc.1`、`0.3.0-rc.2` 的发布源码都没有 `agentHooks` / `registerPreStep`，也没有 `inputTriggers` 的 `prepareSubmit` / `onDraftRecovery`，因此本包依赖的守卫接缝在这些版本上均不成立。`dispatchEnabled: true` 的装配会按 fail-closed 停用新派发并告警，目录、设置与既有任务仍可访问；这不是本次基线升级引入的回归。宿主现只提供 `agent/pre-step` 与 `tools/pre-execute` 事件，事件模型适配完成前不得宣称新派发可用。
+- **宿主适配**：宿主提供 `agentHooks.registerPreStep` 时直接注册前置守卫。DSH 0.3.0-rc.2 通过原生适配器使用 `agent/pre-step` 事件。两种路径都不可用时，插件停用新委派并告警，目录和既有任务仍按各自的权限校验访问。
 
-V1.1 默认使用会话选择器。仅在旧版 DSH 隔离环境需要验证原生 `CommandClaim` 时，客户端传入 `legacyNativeClaims: true`，不同时开启客户端 `dispatchEnabled` 或 `isolatedMentionsPreview`。服务端必须允许隔离预览才会返回候选，实际委派还要求服务端开启委派。旧版路径会把一次性选择标记写入消息，尚未完成历史展示与复制验证。
+DSH 0.3 的客户端配置通过同步引用传入。未显式指定客户端选择方式时，插件在收到已认证的 Host 就绪事件，并确认服务端同时开启 dispatchEnabled 和 isolatedMentionsPreviewEnabled 后，允许在消息开头用 @ 选择专家。显式关闭 legacyNativeClaims 时不自动启用。选择专家不会立即外发，提交时仍需通过会话和企业策略校验。
 
 原生适配器在提交时核验当前 IAM 身份、活动根会话和任务正文，允许符合条件的旧会话。普通专家名称文本不授予调用权限。附件与未映射的项目范围拒绝发送。桌面端和真实 Delegra 执行闭环仍待验收。
 
