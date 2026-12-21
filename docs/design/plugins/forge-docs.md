@@ -162,13 +162,13 @@ Host 通过 `webServer.register({ kind: 'prefix', path: '/api/forge-docs', auth:
 | access/refresh token 与 grant | 存宿主 `credentials`，作用域 `forge-docs`、记录键派生自 `session`；由 token broker 串行刷新；`saveGrant` / `disconnect` 递增进程内会话版本 `epoch()` | 授权期间；断开或收到明确失效时清除 | 刷新失败按错误码区分重新授权与暂时失败 |
 | 工具层账号缓存 | 盘 ID（`cachedDriveId`）与当前用户身份（`selfCache`，60 秒）随 `broker.epoch()` 失效，切号或断开后不沿用上一个账号结果 | 进程内 | 取不到 epoch 时按 0，缓存仍按原有 TTL 行为 |
 | 下载基线 | 存 `credentials` 的 `baselines` 记录，按 `fileId` 保存版本、修改时间与下载时间；上限 200 条 | 随工作上下文保留；断开连接不清基线 | 无基线时冲突判定落到 `unknown`，不冒充安全 |
-| 决策令牌 | 进程内 HMAC 签名的短期令牌（10 分钟），绑定盘、目录、文件名、已有文件 ID、版本与修改时间，载荷带随机 `jti`；只读 `verify()` 供作用域预检，执行前 `consume()` 一次消费（已消费 `jti` 集合有界，过期清理） | 10 分钟；一次性 | 过期 `DOCS_DECISION_EXPIRED`、重放 `DOCS_DECISION_USED`、范围不符 `DOCS_DECISION_SCOPE`、证据已变/目标已删除 `DOCS_CONFLICT_STALE`，均要求重新发起 |
+| 决策令牌 | 进程内 HMAC 签名的短期令牌（10 分钟，签名密钥为进程启动时随机生成的 32 字节、不落盘，重启后未使用令牌自动失效），绑定盘、目录、文件名、已有文件 ID、版本与修改时间，载荷带随机 `jti`；只读 `verify()` 供作用域预检，执行前 `consume()` 一次消费（已消费 `jti` 集合有界，过期清理） | 10 分钟；一次性；仅当前进程有效 | 过期 `DOCS_DECISION_EXPIRED`、重放 `DOCS_DECISION_USED`、范围不符 `DOCS_DECISION_SCOPE`、证据已变/目标已删除 `DOCS_CONFLICT_STALE`，均要求重新发起 |
 | 日志 | 只记事件名与元数据（工具名、原因码、冲突档位、版本数量、页截断标记）；不记 token、APPKEY、决策令牌、文档正文、姓名与完整工号 | 宿主日志保留 | 日志不可用不影响功能 |
 | 文档数据 | 不经插件落盘缓存；下载写用户指定目录（默认 `~/Downloads`，重名另起文件名）；上传只读取当前工作区内普通文件（见 §5.2 边界），不读取符号链接、受保护文件或工作区外路径 | 由用户目录与云文档站点管理 | 读写失败返回参数或权限错误 |
 
 **身份归属校验**：授权回调写入前与取 token 使用前各比对一次。开启 `identityStrict` 时要求 KSO 返回工号等于 IAM `principal.subject`（`verified`）；实例不返回工号时只能按发起授权人标签比对（`tagged`）；无 IAM 会话为 `unverified`；不一致时 `connected=false` 并拦截。工号只以脱敏形式（如 `***86`）进入界面状态，工具返回值不含姓名与工号原文。
 
-**OAuth 回环与换票**：授权链接为 `{ksoBaseUrl}{apiPrefix}/oauth2/auth?client_id&redirect_uri&response_type=code&state&scope=...`，`state` 为 32 字节随机数且逐次校验；`scope` 以原始逗号拼接（不编码为 `%2C`，避免网关误判 `invalid scope`）；授权页超时后关闭回环。换票请求为 `POST {ksoBaseUrl}{apiPrefix}/oauth2/token`：HTTPS 站点的 `client_secret` 明文提交；非 HTTPS 站点使用 `SEC {sha256(client_id:client_secret:utc).hex};{utc}` 形式，每次现算、不缓存。响应缺 `access_token` / `refresh_token` / `expires_in` 视为失败；换票响应未带 `scope` 时回退保存本次请求的 scope，避免状态被空值覆盖。
+**OAuth 回环与换票**：授权链接为 `{ksoBaseUrl}{apiPrefix}/oauth2/auth?client_id&redirect_uri&response_type=code&state&scope=...`，`state` 为 32 字节随机数且逐次校验；`scope` 以原始逗号拼接（不编码为 `%2C`，避免网关误判 `invalid scope`）；授权页超时后关闭回环。换票请求为 `POST {ksoBaseUrl}{apiPrefix}/oauth2/token`：HTTPS 站点的 `client_secret` 明文提交；非 HTTPS 站点使用 `SEC {sha256(client_id:client_secret:utc).hex};{utc}` 形式，每次现算、不缓存。非 HTTPS 仅限受控内网使用：此时授权码、token 响应与业务请求均为明文传输，`SEC` 换票依赖本机与服务端时钟同步（10 秒窗口），时钟偏差导致换票被拒时统一返回 `DOCS_OAUTH_REJECTED` 并带服务端描述，排查时先核对该描述与请求 `Kso-Date`。响应缺 `access_token` / `refresh_token` / `expires_in` 视为失败；换票响应未带 `scope` 时回退保存本次请求的 scope，避免状态被空值覆盖。
 
 **请求签名**：每个业务请求带 `X-Kso-Date` 与 `X-Kso-Authorization`（`KSO-1`，HMAC-SHA256）。签名 URI 只取 `/v7/...` 相对路径（不含站点与 `/openapi` 前缀）；签名恒开，不设关闭降级档。
 
