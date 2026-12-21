@@ -768,8 +768,10 @@ test('forced update routes expose only available actions, support #heluo-apply-u
 
 test('applyPendingUpdate prepares desktop rollback after stopping runtime and recovers if rollback prep fails', async (t) => {
   const events = [];
+  const diagnosticLog = join(temp(t), 'logs', 'first-run.log');
   let shouldFailRollback = true;
   const fx = world(t, {
+    diagnosticLog,
     updatePage: '/brand/update.html',
     updateStatePath: join(temp(t), 'updates', 'notice.json'),
     updater: readyUpdate('install-nsis', {
@@ -803,6 +805,7 @@ test('applyPendingUpdate prepares desktop rollback after stopping runtime and re
   assert.equal(fx.processes.length, 2, 'workspace must restart when rollback preparation fails');
   assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.phase, 'apply-error');
   assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.problem, 'rollback');
+  assert.match(readFileSync(diagnosticLog, 'utf8'), /错误码：UPDATE_ROLLBACK_PREPARE_FAILED\n说明：cannot stage rollback archive/);
 
   // Second attempt succeeds: rollback prep runs before spawnInstaller and quits cleanly.
   shouldFailRollback = false;
