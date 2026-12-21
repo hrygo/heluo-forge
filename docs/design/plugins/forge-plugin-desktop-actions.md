@@ -92,9 +92,9 @@
 | 文件 | 位于某已注册工作区内（含子目录） | 目标工作区取首个命中文件所属工作区；引用写相对路径（工作区根文件写 `@相对文件名`） |
 | 文件 | 不在任何工作区内 | 目标工作区取最近活跃的工作区（按会话 `updatedAt`，否则 `createdAt`，平手取首个）；引用写 `@绝对路径`；不弹窗 |
 | 文件 | 无任何工作区 | 提示 `error.noWorkspace`，不打开会话 |
-| 文件夹 | 等于某个已注册工作区根 | 直接复用该工作区，新对话写 `@./` |
-| 文件夹 | 位于某个已注册工作区内部（子目录） | 弹窗三选一：复用该工作区并写 `@相对目录/`；添加为独立工作区后新对话写 `@./`；取消不做任何事 |
-| 文件夹 | 未注册 | `workspaces.create({ path })` 创建工作区后新对话写 `@./`；失败提示 `error.createWorkspace` |
+| 文件夹 | 等于某个已注册工作区根 | 直接复用该工作区并新开对话，不预填 `@` 引用，直接聚焦输入框 |
+| 文件夹 | 位于某个已注册工作区内部（子目录） | 弹窗三选一：复用该工作区并写 `@相对目录/`；添加为独立工作区后直接新开对话（不预填 `@` 引用，聚焦输入框）；取消不做任何事 |
+| 文件夹 | 未注册 | `workspaces.create({ path })` 创建工作区后直接新开对话（不预填 `@` 引用，聚焦输入框）；失败提示 `error.createWorkspace` |
 
 - 引用文本由 `formatFileMention({ path, kind })` 生成：目录尾随 `/`；路径含空白使用 `@"path"`（目录为 `@"path/`）；含双引号或控制字符时不生成并提示 `error.invalidPath`。
 - 新会话创建：`uiWorkspace.openWorkspace(workspaceId, beforeOpen)` 的 `beforeOpen(sessionId)` 回调中，经 `sessions.binding(sessionId)` 取绑定，调用 `requestDraftInitialization(binding, { prompt, whenDraftExists: 'replace' })` 写入草稿并聚焦输入框；宿主无该接口时退回 `resolver.for(binding.ctx).setDraft(prompt)`；`'blocked'` 或无法写入时按打开失败处理并提示 `error.openSession`。页面代码中没有发送消息的调用。

@@ -230,7 +230,7 @@ window.__ModuleLoader__.load({
         };
       }
 
-      async function openNewSession(workspaceId, mentions) {
+      async function openNewSession(workspaceId, mentions = []) {
         if (mentions.some((item) => item === null)) {
           ui.notify(t('error.invalidPath'));
           return false;
@@ -245,15 +245,17 @@ window.__ModuleLoader__.load({
             const face = typeof resolver?.for === 'function'
               ? resolver.for(binding.ctx)
               : (typeof resolver?.setDraft === 'function' ? resolver : null);
-            let wrote = false;
-            if (typeof resolver?.requestDraftInitialization === 'function') {
-              const status = resolver.requestDraftInitialization(binding, { prompt, whenDraftExists: 'replace' });
-              if (status === 'blocked') throw new Error('draft blocked');
-              wrote = true;
-            }
-            if (!wrote) {
-              if (typeof face?.setDraft !== 'function') throw new Error('draft unsupported');
-              face.setDraft(prompt);
+            if (prompt !== '') {
+              let wrote = false;
+              if (typeof resolver?.requestDraftInitialization === 'function') {
+                const status = resolver.requestDraftInitialization(binding, { prompt, whenDraftExists: 'replace' });
+                if (status === 'blocked') throw new Error('draft blocked');
+                wrote = true;
+              }
+              if (!wrote) {
+                if (typeof face?.setDraft !== 'function') throw new Error('draft unsupported');
+                face.setDraft(prompt);
+              }
             }
             if (typeof face?.focus === 'function') face.focus();
             opened = true;
@@ -277,15 +279,13 @@ window.__ModuleLoader__.load({
           ui.notify(t('error.createWorkspace'));
           return false;
         }
-        const mention = mentionFor({ absolutePath: folder, kind: 'directory', workspace: { path: folder } });
-        return openNewSession(created.workspaceId, [mention]);
+        return openNewSession(created.workspaceId, []);
       }
 
       async function runFolder(folder) {
         const exact = exactWorkspace(folder);
         if (exact !== null) {
-          const mention = mentionFor({ absolutePath: folder, kind: 'directory', workspace: exact });
-          await openNewSession(exact.workspaceId, [mention]);
+          await openNewSession(exact.workspaceId, []);
           return;
         }
         const containing = containingWorkspace(folder);
