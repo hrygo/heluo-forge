@@ -1,1 +1,0 @@
-- 移除小原 Work 桌面端的 Coremail 深度融合集成及其专用制包、受管激活链，`dsh-coremail` 的发布与安装控制移交 Zy-Mail 上游（#565）。

@@ -1,1 +1,0 @@
-- 企业底座新增统一运行期依赖管理能力（`forgeEnterpriseBase.deps`，复用内置 pnpm 与既有 `.npmrc`，支持三层配置合并、无状态实时解析、串行优先级队列与单飞去重），并接入 DevOps 与 Gitee 插件热重载
