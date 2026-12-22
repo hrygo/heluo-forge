@@ -216,6 +216,7 @@ export function createTrayController({ electron, options, context, log, bridge }
 
   function toTrayItem(command) {
     const item = {
+      id: command.id,
       label: command.trayLabel ?? command.label,
       ...(command.meta?.type === 'checkbox' ? { type: 'checkbox', checked: Boolean(command.checked) } : {}),
       ...(command.trayAccelerator ? { accelerator: command.trayAccelerator } : {}),
@@ -293,6 +294,7 @@ export function createTrayController({ electron, options, context, log, bridge }
     const logs = commands.filter((cmd) => cmd.group === 'logs');
     const about = commands.filter((cmd) => cmd.group === 'about');
     const toHelpItem = (cmd) => ({
+      id: cmd.id,
       label: cmd.label,
       enabled: cmd.enabled,
       click: () => void dispatchCommand(cmd.id, { source: 'fallback-help', expectedMeta: cmd.meta }),

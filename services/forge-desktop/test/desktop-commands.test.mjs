@@ -173,9 +173,29 @@ test('recovery, CLI repair, logs, and About propagate to fallbackHelp when tray 
     ],
   );
   assert.equal(
-    withoutTray.byId.get(COMMAND_IDS.CLI_REPAIR).label,
-    '修复命令行（需手动）',
+    withoutTray.byId.get(COMMAND_IDS.CLI_REPAIR).meta.cliStatus,
+    'path-manual',
   );
+});
+
+test('CLI repair labels cover every outcome and mark only abnormal states urgent', () => {
+  const cases = [
+    { status: 'registered', label: '修复命令行工具', urgent: false },
+    { status: 'unavailable', label: '修复命令行（不可用）', urgent: true },
+    { status: 'path-manual', label: '修复命令行（需手动）', urgent: true },
+  ];
+
+  for (const { status, label, urgent } of cases) {
+    const resolved = resolveDesktopCommands(baseSnapshot({
+      platform: 'win32',
+      trayAttached: true,
+      cliOutcome: { status },
+    }));
+    const repair = resolved.byId.get(COMMAND_IDS.CLI_REPAIR);
+    assert.equal(repair.label, label, `${status} label`);
+    assert.equal(repair.meta.cliStatus, status, `${status} status metadata`);
+    assert.equal(repair.meta.urgent, urgent, `${status} urgency`);
+  }
 });
 
 test('revision keys stay stable when surface inputs are unchanged and change on state transitions', () => {
