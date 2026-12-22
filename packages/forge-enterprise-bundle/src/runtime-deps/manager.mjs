@@ -9,6 +9,7 @@ import {
 } from './config.mjs';
 import { createPnpmRunner } from './pnpm-runner.mjs';
 import { resolveDep } from './resolver.mjs';
+import { runtimeDepsBinDir, syncExportedBins } from './bin-export.mjs';
 
 const PRIORITIES = Object.freeze({ high: 2, low: 1 });
 
@@ -24,6 +25,7 @@ function normalizePriority(priority) {
  * - Real-time stateless checks (`resolve`, `checkUpdate`, `installOrUpdate`).
  * - Parallel version checks (`Promise.allSettled`) + single background async **serial** install queue.
  * - Priority preemption (`high` manual > `low` background) + Singleflight dedup per logical ID.
+ * - Controlled `<DSH_HOME>/runtime-deps/bin/` export for declared CLI deps (Windows native `.exe` priority).
  * - Background startup reconcile + 24h `.unref()` timer; `dispose()` never uninstalls packages.
  * - Public `deps` surface has strictly 3 methods: `resolve`, `onChanged`, `install`.
  */
@@ -97,6 +99,15 @@ export function createRuntimeDepsManager({
     const specs = currentSpecs();
     const spec = specs[id] ?? { id, kind: 'cli', bin: null, entry: null, packageName: null, binPath: null };
     return resolveDep(spec, { rootDir, platform, ...(fs ? { fs } : {}) });
+  }
+
+  function syncBins() {
+    return syncExportedBins({
+      rootDir,
+      specs: currentSpecs(),
+      platform,
+      ...(fs ? { fs } : {}),
+    });
   }
 
   function emitChanged(id, resolved) {
@@ -187,6 +198,7 @@ export function createRuntimeDepsManager({
       });
     }
 
+    syncBins();
     const changed = before.ready !== after.ready
       || before.version !== after.version
       || before.binPath !== after.binPath
@@ -370,6 +382,7 @@ export function createRuntimeDepsManager({
     }
     const saved = writeUserPreference(rootDir, id, patch);
     if (!saved.ok) return saved;
+    syncBins();
     const resolved = resolveById(id);
     emitChanged(id, resolved);
     return { ok: true, id, resolved, item: list().find((item) => item.id === id) ?? null };
@@ -377,6 +390,7 @@ export function createRuntimeDepsManager({
 
   function start() {
     if (disposed || timer !== null) return;
+    syncBins();
     queueMicrotask(() => {
       if (!disposed) void checkUpdates({ autoEnqueue: true });
     });
@@ -424,7 +438,9 @@ export function createRuntimeDepsManager({
   return Object.freeze({
     deps,
     rootDir,
+    binDir: runtimeDepsBinDir(rootDir),
     list,
+    syncBins,
     checkUpdates,
     updatePreference,
     start,

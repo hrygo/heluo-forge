@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -14,6 +14,9 @@ import {
   mergeRuntimeDepSpecs,
   readUserSettings,
   resolveDep,
+  runtimeDepsBinDir,
+  syncExportedBins,
+  withRuntimeDepsPath,
   writeUserPreference,
 } from '../src/runtime-deps/index.mjs';
 
@@ -293,6 +296,11 @@ test('manager: serial queue, high-priority preemption, Singleflight dedup, onCha
   assert.equal(maxConcurrent, 1, 'install queue must execute strictly serially');
   assert.deepEqual(order, ['@example/a', '@example/c', '@example/b'], 'high priority must preempt queued low priority');
 
+  // Controlled bin/ export was synced automatically after installs
+  if (process.platform !== 'win32') {
+    assert.equal(existsSync(join(manager.binDir, 'c')), true);
+  }
+
   off();
   manager.dispose();
   // Dispose never uninstalls installed packages
@@ -389,4 +397,78 @@ test('http handler: GET list, POST check, POST install, and POST preferences rej
   assert.equal(installRes.statusCode, 200);
   assert.equal(installRes.json().ok, true);
   assert.equal(installRes.json().resolved.version, '1.0.0');
+});
+
+test('bin-export: exports only declared CLIs (Windows native .exe priority) and injects subprocess PATH without credentials', (t) => {
+  const rootDir = makeTempDir(t);
+  installFakePackage(rootDir, '@example/dop', {
+    version: '1.0.0',
+    bin: { dop: 'bin/dop' },
+  }, {
+    'bin/dop': '#!/bin/sh\n',
+    'bin/dop.exe': 'MZ-NATIVE',
+  });
+  installFakePackage(rootDir, '@example/cmd-only', {
+    version: '1.0.0',
+    bin: { onlycmd: 'bin/onlycmd.cmd' },
+  }, {
+    'bin/onlycmd.cmd': '@echo off\n',
+  });
+  installFakePackage(rootDir, '@example/sdk', {
+    version: '1.0.0',
+    main: 'index.js',
+  }, {
+    'index.js': 'module.exports = {};\n',
+  });
+
+  const specs = {
+    'devops-cli': { id: 'devops-cli', kind: 'cli', bin: 'dop', packageName: '@example/dop' },
+    'cmd-only': { id: 'cmd-only', kind: 'cli', bin: 'onlycmd', packageName: '@example/cmd-only' },
+    'my-sdk': { id: 'my-sdk', kind: 'sdk', packageName: '@example/sdk' },
+  };
+
+  // POSIX: exports symlink for declared CLIs only (not SDK)
+  const posixOut = syncExportedBins({ rootDir, specs, platform: 'darwin' });
+  assert.equal(posixOut.binDir, runtimeDepsBinDir(rootDir));
+  assert.equal(posixOut.exported.length, 2);
+  const dopLink = join(posixOut.binDir, 'dop');
+  assert.equal(lstatSync(dopLink).isSymbolicLink(), true);
+  assert.equal(readlinkSync(dopLink), join(rootDir, 'node_modules', '@example', 'dop', 'bin', 'dop'));
+
+  // Stale entries are pruned when removed from specs
+  syncExportedBins({ rootDir, specs: { 'devops-cli': specs['devops-cli'] }, platform: 'darwin' });
+  assert.equal(existsSync(join(posixOut.binDir, 'onlycmd')), false);
+
+  // Windows: exports native .exe directly and skips .cmd shims
+  const winRoot = makeTempDir(t, 'forge-win-bins-');
+  installFakePackage(winRoot, '@example/dop', {
+    version: '1.0.0',
+    bin: { dop: 'bin/dop' },
+  }, {
+    'bin/dop.exe': 'MZ-NATIVE',
+  });
+  installFakePackage(winRoot, '@example/cmd-only', {
+    version: '1.0.0',
+    bin: { onlycmd: 'bin/onlycmd.cmd' },
+  }, {
+    'bin/onlycmd.cmd': '@echo off\n',
+  });
+  const winOut = syncExportedBins({ rootDir: winRoot, specs, platform: 'win32' });
+  assert.equal(winOut.exported.length, 1);
+  assert.equal(winOut.exported[0].name, 'dop.exe');
+  assert.equal(existsSync(join(winOut.binDir, 'dop.exe')), true);
+  assert.equal(existsSync(join(winOut.binDir, 'onlycmd.cmd')), false, 'must skip .cmd shim on Windows');
+
+  // Subprocess PATH helper appends cleanly without mutating baseEnv or injecting credentials
+  const basePosixEnv = { PATH: '/usr/bin:/bin' };
+  const childPosixEnv = withRuntimeDepsPath(basePosixEnv, rootDir, { platform: 'darwin' });
+  assert.equal(basePosixEnv.PATH, '/usr/bin:/bin', 'must not mutate input env');
+  assert.equal(childPosixEnv.PATH, `/usr/bin:/bin:${runtimeDepsBinDir(rootDir)}`);
+  // Idempotent dedup
+  assert.equal(withRuntimeDepsPath(childPosixEnv, rootDir, { platform: 'darwin' }).PATH, childPosixEnv.PATH);
+
+  const baseWinEnv = { Path: 'C:\\Windows\\System32' };
+  const childWinEnv = withRuntimeDepsPath(baseWinEnv, winRoot, { platform: 'win32' });
+  assert.equal(childWinEnv.Path, `C:\\Windows\\System32;${runtimeDepsBinDir(winRoot)}`);
+  assert.deepEqual(Object.keys(childWinEnv), ['Path'], 'must not inject any extra credential env vars');
 });

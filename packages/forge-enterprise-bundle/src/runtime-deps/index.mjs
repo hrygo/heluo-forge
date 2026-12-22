@@ -19,3 +19,9 @@ export { resolveDep } from './resolver.mjs';
 export { buildPnpmEnv, createPnpmRunner, ensureRuntimeDepsManifest } from './pnpm-runner.mjs';
 export { createRuntimeDepsManager } from './manager.mjs';
 export { RUNTIME_DEPS_API_PREFIX, createRuntimeDepsHandler } from './http.mjs';
+export {
+  RUNTIME_DEPS_BIN_DIR,
+  runtimeDepsBinDir,
+  syncExportedBins,
+  withRuntimeDepsPath,
+} from './bin-export.mjs';

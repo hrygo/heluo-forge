@@ -28,7 +28,9 @@ export {
   schedulePythonRuntimePrompt,
 } from './python-runtime-prompt.mjs';
 export {
-  DEFAULT_RUNTIME_DEPS, RUNTIME_DEPS_API_PREFIX, createRuntimeDepsHandler, createRuntimeDepsManager,
+  DEFAULT_RUNTIME_DEPS, RUNTIME_DEPS_API_PREFIX, RUNTIME_DEPS_BIN_DIR,
+  createRuntimeDepsHandler, createRuntimeDepsManager,
+  runtimeDepsBinDir, syncExportedBins, withRuntimeDepsPath,
 } from './runtime-deps/index.mjs';
 
 /**
