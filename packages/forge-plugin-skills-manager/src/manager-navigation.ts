@@ -1,3 +1,4 @@
+import type { SessionSnapshot } from "./client-types.js";
 import type { RootView } from "./types.js";
 
 /** 对话入口向技能管理页面发起的请求：定位到一个技能、技能仓库/回收站，或只打开面板。 */
@@ -88,28 +89,46 @@ function normalizeWorkspacePath(value: string): string {
   return normalized;
 }
 
-/**
- * 将对话项目技能携带的会话路径匹配到已登记工作区行：
- * 先按登记路径 / projectRoot / path 精确匹配，再按最深祖先目录匹配（覆盖仓库子目录与 macOS 符号链接路径）。
- */
-export function matchWorkspaceRow<T extends { available: boolean; path?: string; projectRoot?: string; registeredPaths: string[] }>(
+/** 可供页签选择的工作区行：`/workspaces` 返回项里选择时用到的字段。 */
+type WorkspaceRowLike = { available: boolean; path?: string; projectRoot?: string; registeredPaths: string[] };
+
+function availableWorkspaceRows<T extends WorkspaceRowLike>(rows: readonly T[]): T[] {
+  return rows.filter(row => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
+}
+
+function workspaceRowBases(row: WorkspaceRowLike): string[] {
+  return [
+    ...row.registeredPaths,
+    ...(typeof row.projectRoot === "string" ? [row.projectRoot] : []),
+    ...(typeof row.path === "string" ? [row.path] : []),
+  ].map(normalizeWorkspacePath).filter(Boolean);
+}
+
+/** 按登记路径 / projectRoot / path 精确匹配可用工作区行，不回退到祖先目录。 */
+function matchExactWorkspaceRow<T extends WorkspaceRowLike>(
   rows: readonly T[],
   target: string,
 ): T | undefined {
   const wanted = normalizeWorkspacePath(target);
   if (!wanted) return undefined;
-  const available = rows.filter(row => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
-  const basesOf = (row: T) => [
-    ...row.registeredPaths,
-    ...(typeof row.projectRoot === "string" ? [row.projectRoot] : []),
-    ...(typeof row.path === "string" ? [row.path] : []),
-  ].map(normalizeWorkspacePath).filter(Boolean);
-  for (const row of available) {
-    if (basesOf(row).includes(wanted)) return row;
-  }
+  return availableWorkspaceRows(rows).find(row => workspaceRowBases(row).includes(wanted));
+}
+
+/**
+ * 将对话项目技能携带的会话路径匹配到已登记工作区行：
+ * 先按登记路径 / projectRoot / path 精确匹配，再按最深祖先目录匹配（覆盖仓库子目录与 macOS 符号链接路径）。
+ */
+export function matchWorkspaceRow<T extends WorkspaceRowLike>(
+  rows: readonly T[],
+  target: string,
+): T | undefined {
+  const wanted = normalizeWorkspacePath(target);
+  if (!wanted) return undefined;
+  const exact = matchExactWorkspaceRow(rows, wanted);
+  if (exact) return exact;
   let best: { row: T; depth: number } | undefined;
-  for (const row of available) {
-    for (const base of basesOf(row)) {
+  for (const row of availableWorkspaceRows(rows)) {
+    for (const base of workspaceRowBases(row)) {
       const prefix = base === "/" || /^[a-z]:\/$/.test(base) ? base : base + "/";
       if (wanted.startsWith(prefix) && (!best || base.length > best.depth)) {
         best = { row, depth: base.length };
@@ -117,6 +136,58 @@ export function matchWorkspaceRow<T extends { available: boolean; path?: string;
     }
   }
   return best?.row;
+}
+
+/**
+ * 当前会话的工作目录，取法与宿主挑选会话目录的规则一致：
+ * 先取会话投影的 workingDirectory，再取会话头记录的目录。没有该会话或取不到非空字符串时返回空串。
+ */
+export function sessionWorkingDirectory(snapshot: SessionSnapshot | undefined, sessionId: string | undefined): string {
+  if (!snapshot || !sessionId) return "";
+  const row = snapshot.byId?.[sessionId];
+  const nonEmpty = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+  return nonEmpty(snapshot.projectionsBySession?.[sessionId]?.values?.workingDirectory)
+    ?? nonEmpty(row?.projectionValues?.workingDirectory)
+    ?? nonEmpty(row?.cwd)
+    ?? "";
+}
+
+/** 项目页签工作区选中结果的来源：用于区分用户/定位选定、会话命中与临时首项兜底。 */
+export type WorkspaceSelectionSource = "none" | "explicit" | "session" | "fallback";
+
+export interface WorkspaceSelectionPreference {
+  /** 对话定位等外部导航传入的路径：允许按子目录/祖先路径映射到已登记工作区。 */
+  target?: string;
+  /** 用户或定位选定的已选工作区路径：按工作区身份精确匹配，移除嵌套工作区时不误落到父项目。 */
+  current?: string;
+  /** 当前会话目录允许按子目录/祖先路径映射到已登记工作区。 */
+  sessionDirectory?: string;
+  /** 上一屏由兜底或会话命中的工作区路径：当前会话匹配不到时按工作区身份精确匹配沿用，沿用后仍是兜底来源。 */
+  retained?: string;
+}
+
+/**
+ * 计算项目页签读完登记列表后选中的工作区路径及其来源，选中值始终是该工作区的首条登记路径。
+ * 会话目录只用来在这些已登记且可用的行里挑选：匹配不到时不推导项目根，也不把会话目录当作工作区；
+ * 没有可用登记项（如列表读取失败）时不选。
+ * 依次取：导航定位目标（含祖先匹配）、本次面板内仍然可用的已选项（精确匹配）、
+ * 当前会话所在的工作区（含祖先匹配）、仍然可用的沿用项（精确匹配）、首个可用登记项（临时兜底）。
+ */
+export function chooseWorkspaceSelection(
+  rows: readonly WorkspaceRowLike[],
+  preference: WorkspaceSelectionPreference,
+): { path: string; source: WorkspaceSelectionSource } {
+  const located = matchWorkspaceRow(rows, preference.target ?? "");
+  if (located) return { path: located.registeredPaths[0] || "", source: "explicit" };
+  const current = matchExactWorkspaceRow(rows, preference.current ?? "");
+  if (current) return { path: current.registeredPaths[0] || "", source: "explicit" };
+  const fromSession = matchWorkspaceRow(rows, preference.sessionDirectory ?? "");
+  if (fromSession) return { path: fromSession.registeredPaths[0] || "", source: "session" };
+  const retained = matchExactWorkspaceRow(rows, preference.retained ?? "");
+  if (retained) return { path: retained.registeredPaths[0] || "", source: "fallback" };
+  const fallback = availableWorkspaceRows(rows)[0];
+  if (fallback) return { path: fallback.registeredPaths[0] || "", source: "fallback" };
+  return { path: "", source: "none" };
 }
 
 /** 单一所有者的定位请求存储：只保留最近一次未消费请求，页面未挂载也不丢失。 */

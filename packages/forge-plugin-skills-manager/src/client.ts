@@ -6,7 +6,7 @@ import type { ApiRoutes,ClientContext,Detail,Filters,ManagerSnapshot,ModalProps,
 import { createDestinationKit,defaultDestination,destinationCss,destinationLocales,destinationPayload,destinationReady,type DestinationValue } from "./destination-picker.js";
 import { createGitReposUI,gitReposLocales } from "./git-repos-ui.js";
 import { managementLocales } from "./management-locales.js";
-import { createManagerNavigation,locateExpansionKeys,matchWorkspaceRow,navigationPlan,type ManagerNavigationRequest } from "./manager-navigation.js";
+import { chooseWorkspaceSelection,createManagerNavigation,locateExpansionKeys,navigationPlan,sessionWorkingDirectory,type ManagerNavigationRequest,type WorkspaceSelectionSource } from "./manager-navigation.js";
 import { createNacosUI,nacosLocales } from "./nacos-ui.js";
 import { Input,foldChevron } from "./plugin-ui.js";
 import { queryRowLocales,setupQueryToolViews } from "./query-tool-rows.js";
@@ -732,6 +732,11 @@ var useGitReposUI = createGitReposUI({ react: react, Modal: Modal, Input: Input,
 // 对话工具行发往技能管理页面的定位请求；页面未挂载时保留最近一次，挂载后补做。
 const managerNavigation = createManagerNavigation();
 
+// 稳定的会话目录 selector：直接从同一次快照读取当前会话及其工作目录，避免每帧新建闭包或跨 hook 读到旧会话。
+function currentSessionDirectory(snapshot?: SessionSnapshot): string {
+      return sessionWorkingDirectory(snapshot, currentSessionId(snapshot));
+    }
+
 // getLocale().active 是宿主对 locale.preference 的最终有效解析，不读取网页/浏览器语言。
     function hostLocale() { return localeService?.getLocale?.().active; }
 
@@ -814,9 +819,11 @@ function Modal(props: ModalProps) {
 function SkillManagerSection(props: Partial<SectionProps>) {
       var t = resolveT(props && props.t);
       var sessionId = props && props.useSessions ? props.useSessions(currentSessionId) : undefined;
+      // 当前会话的工作目录只用来挑选项目页签的默认工作区；没有会话或宿主未给出目录时为空串。
+      var sessionDirectory = (props && props.useSessions ? props.useSessions(currentSessionDirectory) : "") || "";
       var scopes = react.useState("user"), filtersState = react.useState<Record<string, Filters>>({}), expandedState = react.useState<Record<string, boolean>>({});
       // 按会话重挂载请求和表单状态，旧会话的异步响应不能覆盖新会话页面。
-      return h(SkillManagerView, Object.assign({}, props, { t: t, key: sessionId || "no-session", sessionId: sessionId, scope: scopes[0], setScope: scopes[1], savedFilters: filtersState[0], setSavedFilters: filtersState[1], expanded: expandedState[0], setExpanded: expandedState[1] }));
+      return h(SkillManagerView, Object.assign({}, props, { t: t, key: sessionId || "no-session", sessionId: sessionId, sessionDirectory: sessionDirectory, scope: scopes[0], setScope: scopes[1], savedFilters: filtersState[0], setSavedFilters: filtersState[1], expanded: expandedState[0], setExpanded: expandedState[1] }));
     }
 
 function SkillManagerView(props: ViewProps) {
@@ -847,6 +854,10 @@ function SkillManagerView(props: ViewProps) {
       var wss = react.useState<ApiRoutes["/workspaces"]["items"]>([]), workspaceRows = wss[0], setWorkspaceRows = wss[1];
       var wps = react.useState(""), selectedWorkspace = wps[0], setSelectedWorkspace = wps[1];
       var selectedWorkspaceRef = react.useRef("");
+      // 手选和定位仅在当前面板、当前会话内有效。重挂载后按最新会话目录重新选择。
+      var workspaceSelectionSourceRef = react.useRef<WorkspaceSelectionSource | "locate">("none");
+      var sessionDirectoryRef = react.useRef(props.sessionDirectory);
+      sessionDirectoryRef.current = props.sessionDirectory;
       var workspaceListRequest = react.useRef(0);
       var wls = react.useState<{ loading: boolean; error: string | null }>({ loading: false, error: null }), workspaceList = wls[0], setWorkspaceList = wls[1];
       var wds = react.useState<Record<string, { loading: boolean; error: string | null; roots: RootView[] }>>({}), workspaceDetails = wds[0], setWorkspaceDetails = wds[1];
@@ -880,7 +891,24 @@ function SkillManagerView(props: ViewProps) {
       var workspaceEpoch = react.useRef(0);
       react.useEffect(function () { return function () { workspaceEpoch.current++; }; }, []);
       function refresh(silent: boolean) { if (!silent) setSnapshot(function (previous) { return { loading: true, error: null, data: previous.data }; }); return sessionApi("/state").then(function (data) { setSnapshot({ loading: false, error: null, data: data }); return data; }).catch(function (error) { setSnapshot({ loading: false, error: translateError(t, error), data: null }); }); }
-      react.useEffect(function () { refresh(false); }, []);
+      react.useEffect(function () {
+        refresh(false);
+        if (scope === "project") loadWorkspaces(true);
+      }, []);
+      // 会话目录晚于登记列表到达：临时的兜底项改为当前会话所在的工作区。会话来源的选中项不在这里跟随，
+      // 目录变化时不切走正在看的工作区，重读列表（刷新、切回页签）时再按新目录选中。
+      react.useEffect(function () {
+        if (workspaceSelectionSourceRef.current !== "fallback" || !props.sessionDirectory || !workspaceRows.length) return;
+        var chosen = chooseWorkspaceSelection(workspaceRows, {
+          retained: selectedWorkspaceRef.current,
+          sessionDirectory: props.sessionDirectory,
+        });
+        workspaceSelectionSourceRef.current = chosen.source;
+        if (!chosen.path || chosen.path === selectedWorkspaceRef.current) return;
+        selectedWorkspaceRef.current = chosen.path;
+        setSelectedWorkspace(chosen.path);
+        if (scope === "project" && !workspaceDetails[chosen.path]) loadWorkspaceDetail(chosen.path);
+      }, [props.sessionDirectory]);
       async function refreshConfirmed(workspace?: string) {
         const results = await Promise.all([refresh(true), workspace ? loadWorkspaceDetail(workspace) : Promise.resolve(true)]);
         return !!results[0] && !!results[1];
@@ -1068,6 +1096,7 @@ function SkillManagerView(props: ViewProps) {
       function selectWorkspace(path: string) {
         if (!workspaceRows.some(function (row) { return row.available && workspacePath(row) === path; })) return;
         selectedWorkspaceRef.current = path;
+        workspaceSelectionSourceRef.current = "explicit";
         setSelectedWorkspace(path);
         if (!workspaceDetails[path]) loadWorkspaceDetail(path);
       }
@@ -1080,16 +1109,25 @@ function SkillManagerView(props: ViewProps) {
           var items = listed.items || [];
           setWorkspaceRows(items);
           setWorkspaceList({ loading: false, error: null });
-          var selected = matchWorkspaceRow(items, selectedWorkspaceRef.current) || items.find(function (row) { return row.available && workspacePath(row); });
-          var path = selected ? workspacePath(selected) : "";
-          selectedWorkspaceRef.current = path;
-          setSelectedWorkspace(path);
-          if (readSelected && path && (forceDetail || !workspaceDetails[path])) loadWorkspaceDetail(path);
+          var prevSource = workspaceSelectionSourceRef.current;
+          // 用户/定位选定的工作区作为已选项保留；兜底或会话命中的只是上一屏的临时选中项：每次重读列表先按当前会话重新匹配
+          //（会话换了项目就跟随），匹配不到才沿用，且仍是兜底来源，会话目录之后到达时还会切换。
+          var chosen = chooseWorkspaceSelection(items, {
+            target: prevSource === "locate" ? selectedWorkspaceRef.current : "",
+            current: prevSource === "explicit" ? selectedWorkspaceRef.current : "",
+            retained: prevSource === "session" || prevSource === "fallback" ? selectedWorkspaceRef.current : "",
+            sessionDirectory: sessionDirectoryRef.current,
+          });
+          workspaceSelectionSourceRef.current = chosen.source;
+          selectedWorkspaceRef.current = chosen.path;
+          setSelectedWorkspace(chosen.path);
+          if (readSelected && chosen.path && (forceDetail || !workspaceDetails[chosen.path])) loadWorkspaceDetail(chosen.path);
           return items;
         }).catch(function (error) {
           if (!current()) return [];
           setWorkspaceRows([]);
           selectedWorkspaceRef.current = "";
+          workspaceSelectionSourceRef.current = "none";
           setSelectedWorkspace("");
           setWorkspaceList({ loading: false, error: translateError(t, error) });
           return [];
@@ -1672,6 +1710,7 @@ function SkillManagerView(props: ViewProps) {
         });
         if (target.scope === "workspace") {
           selectedWorkspaceRef.current = target.workspace ?? "";
+          workspaceSelectionSourceRef.current = target.workspace ? "locate" : "none";
           setSelectedWorkspace(target.workspace ?? "");
           loadWorkspaces(true, true);
         }

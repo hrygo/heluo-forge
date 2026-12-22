@@ -9,7 +9,7 @@ import { QUERY_TOOL_NAMES, queryRowMeta } from '../lib/query-tools.js';
 
 const {
   QueryToolRow, queryRowModel, QueryTurnEntry, queryTurnModel, queryTurnDefinition, mergeQuerySkills, setupQueryToolViews,
-  QUERY_ROW_TOOL_NAMES, QUERY_TURN_KEY, queryRowLocales, createManagerNavigation, navigationPlan, locateExpansionKeys, matchWorkspaceRow,
+  QUERY_ROW_TOOL_NAMES, QUERY_TURN_KEY, queryRowLocales, createManagerNavigation, navigationPlan, locateExpansionKeys, matchWorkspaceRow, sessionWorkingDirectory, chooseWorkspaceSelection,
 } = rowsModule;
 const h = React.createElement;
 const BASE = { 'status.enabled': '已启用', 'status.disabled': '已停用' };
@@ -529,6 +529,105 @@ test('工作区匹配支持登记路径、projectRoot、子目录以及 Windows 
   assert.equal(matchWorkspaceRow(rows, 'c:/work/repo/src')?.name, 'win', 'Windows 大小写和斜杠归一匹配');
   assert.equal(matchWorkspaceRow(rows, '/work/offline'), undefined, '不可用工作区不参与匹配');
   assert.equal(matchWorkspaceRow(rows, '/work/other'), undefined);
+});
+
+test('会话工作目录依次取共享投影、列表行投影和会话头目录，取不到非空字符串时为空', () => {
+  const snapshot = {
+    ids: ['plain', 'row', 'shared', 'blank', 'odd'],
+    byId: {
+      plain: { retainedBy: { mainView: true }, cwd: ' /work/alpha ' },
+      row: { retainedBy: { mainView: true }, cwd: '/work/alpha', projectionValues: { workingDirectory: '/work/beta' } },
+      shared: { retainedBy: { mainView: true }, cwd: '/work/alpha', projectionValues: { workingDirectory: '/work/beta' } },
+      blank: { retainedBy: { mainView: true }, cwd: '/work/alpha', projectionValues: { workingDirectory: '  ' } },
+      odd: { retainedBy: { mainView: true }, cwd: 42, projectionValues: { workingDirectory: { path: '/work/alpha' } } },
+    },
+    projectionsBySession: { shared: { values: { workingDirectory: '/work/gamma' } }, blank: { values: { workingDirectory: '' } } },
+  };
+  assert.equal(sessionWorkingDirectory(snapshot, 'plain'), '/work/alpha', '只有会话头目录时取它，并去掉首尾空白');
+  assert.equal(sessionWorkingDirectory(snapshot, 'row'), '/work/beta', '列表行上的投影优先于会话头目录');
+  assert.equal(sessionWorkingDirectory(snapshot, 'shared'), '/work/gamma', '共享投影优先于列表行上的投影');
+  assert.equal(sessionWorkingDirectory(snapshot, 'blank'), '/work/alpha', '空白投影不算目录，回落到会话头目录');
+  assert.equal(sessionWorkingDirectory(snapshot, 'odd'), '', '非字符串不当作目录');
+  assert.equal(sessionWorkingDirectory(snapshot, 'missing'), '', '快照里没有该会话');
+  assert.equal(sessionWorkingDirectory(snapshot, undefined), '', '没有会话标识');
+  assert.equal(sessionWorkingDirectory(undefined, 'plain'), '', '宿主没有给出快照');
+});
+
+test('项目页签按定位、本次面板已选项、会话目录、沿用项与首个可用登记项选择工作区', () => {
+  const rows = [
+    { name: 'alpha', path: '/work/alpha', projectRoot: '/work/alpha', registeredPaths: ['/work/alpha/packages/web', '/work/alpha'], available: true },
+    { name: 'beta', path: '/work/beta', projectRoot: '/work/beta', registeredPaths: ['/work/beta/packages/app', '/work/beta'], available: true },
+    { name: 'win', path: 'D:\\Work\\WinRepo', projectRoot: 'D:\\Work\\WinRepo', registeredPaths: ['D:\\Work\\WinRepo'], available: true },
+    { name: 'ghost', path: '/work/ghost', registeredPaths: ['/work/ghost'], available: false },
+  ];
+  const first = '/work/alpha/packages/web';
+  const betaPath = '/work/beta/packages/app';
+  const winPath = 'D:\\Work\\WinRepo';
+  assert.equal(chooseWorkspaceSelection(rows, {}).path, first, '没有任何线索时取首个可用登记项的首条登记路径');
+  assert.equal(chooseWorkspaceSelection(rows, { current: betaPath, sessionDirectory: '/work/alpha' }).path, betaPath, '仍然可用的已选项优先');
+  assert.equal(chooseWorkspaceSelection(rows, { current: '/work/ghost', sessionDirectory: '/work/beta' }).path, betaPath, '已选项失效后看当前会话所在的工作区');
+  assert.equal(chooseWorkspaceSelection(rows, { sessionDirectory: '/work/beta' }).path, betaPath, '会话目录等于项目根时选中该行首条登记路径');
+  assert.equal(chooseWorkspaceSelection(rows, { sessionDirectory: '/work/beta/apps/web/src' }).path, betaPath, '会话在非首行子目录时选中所属工作区，取登记路径而不是会话目录或首项兜底');
+  assert.equal(chooseWorkspaceSelection(rows, { sessionDirectory: 'd:/work/winrepo/src' }).path, winPath, 'Windows 路径按大小写和斜杠归一后命中非首行工作区');
+  assert.equal(chooseWorkspaceSelection(rows, { sessionDirectory: '/work/ghost' }).path, first, '会话所在的工作区不可用时跳过');
+  assert.equal(chooseWorkspaceSelection(rows, { sessionDirectory: '/work/other' }).path, first, '会话目录不在登记范围内时取首个可用登记项');
+  assert.equal(chooseWorkspaceSelection([{ name: 'empty', registeredPaths: [], available: true }, rows[1]], {}).path, betaPath, '登记路径为空的异常行跳过，取下一个可用行');
+  assert.equal(chooseWorkspaceSelection([rows[3]], { sessionDirectory: '/work/ghost' }).path, '', '没有可用登记项时不选，也不把会话目录当作工作区');
+  assert.equal(chooseWorkspaceSelection([], { sessionDirectory: '/work/alpha' }).path, '', '列表读取失败没有行时不选');
+
+  // 移除嵌套工作区后，本次面板已选项只按工作区精确匹配，不通过祖先路径误落到父项目。
+  const nestedRows = [
+    { name: 'platform', path: '/work/platform', projectRoot: '/work/platform', registeredPaths: ['/work/platform'], available: true },
+    { name: 'gamma', path: '/work/gamma', projectRoot: '/work/gamma', registeredPaths: ['/work/gamma'], available: true },
+  ];
+  assert.deepEqual(
+    chooseWorkspaceSelection(nestedRows, { current: '/work/platform/subproject', sessionDirectory: '/work/gamma' }),
+    { path: '/work/gamma', source: 'session' },
+    '移除嵌套工作区后，失效的已选项不通过祖先匹配误选父项目，而是落到当前会话所在工作区',
+  );
+  assert.deepEqual(
+    chooseWorkspaceSelection(nestedRows, { target: '/work/platform/apps/web', current: '/work/gamma', sessionDirectory: '/work/gamma' }),
+    { path: '/work/platform', source: 'explicit' },
+    '显式定位导航目标仍支持按子目录祖先匹配到所属工作区',
+  );
+  assert.deepEqual(
+    chooseWorkspaceSelection(nestedRows, {}),
+    { path: '/work/platform', source: 'fallback' },
+    '没有任何会话或选择线索时标记为 fallback 来源',
+  );
+  assert.deepEqual(
+    chooseWorkspaceSelection([], { sessionDirectory: '/work/gamma' }),
+    { path: '', source: 'none' },
+    '没有可用行时标记为 none 来源',
+  );
+
+  // 重读列表时，上一屏由兜底或会话命中的工作区作为沿用项（retained）：当前会话匹配不到才沿用，沿用后仍算兜底来源；沿用项只做精确匹配。
+  const retainedRows = [rows[1], rows[0], rows[2]];
+  assert.deepEqual(
+    chooseWorkspaceSelection(retainedRows, { retained: first, sessionDirectory: '/work/elsewhere' }),
+    { path: first, source: 'fallback' },
+    '会话目录不在登记范围内时沿用上一屏的工作区，不换成排在更前的登记项',
+  );
+  assert.deepEqual(
+    chooseWorkspaceSelection(retainedRows, { retained: betaPath, sessionDirectory: '/work/alpha/apps/web/src' }),
+    { path: first, source: 'session' },
+    '当前会话能匹配到工作区时按会话选中，不沿用上一屏的工作区',
+  );
+  assert.deepEqual(
+    chooseWorkspaceSelection(retainedRows, { current: winPath, retained: first, sessionDirectory: '/work/elsewhere' }),
+    { path: winPath, source: 'explicit' },
+    '用户或定位选定的已选项优先于沿用项',
+  );
+  assert.deepEqual(
+    chooseWorkspaceSelection([nestedRows[1], nestedRows[0]], { retained: '/work/platform/subproject', sessionDirectory: '/work/elsewhere' }),
+    { path: '/work/gamma', source: 'fallback' },
+    '沿用项已不可用时不通过祖先匹配误选父项目，取首个可用登记项',
+  );
+  assert.deepEqual(
+    chooseWorkspaceSelection(retainedRows, { retained: '/work/ghost', sessionDirectory: '/work/elsewhere' }),
+    { path: betaPath, source: 'fallback' },
+    '沿用项不可用时取首个可用登记项',
+  );
 });
 
 test('节点定义忽略无效 turn 事件，无技能查询结果的轮次不挂载空载荷，并绑定 scoped.effect 清理', () => {
