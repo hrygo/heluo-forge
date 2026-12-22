@@ -19,6 +19,7 @@
 import { Buffer } from 'node:buffer';
 
 import { CLI_FIELDS, CLI_PAGE_HINT, CLI_REASONS } from './cli-config.mjs';
+import { iamCliFailure } from '@heluo/forge-enterprise-bundle/iam-cli-readiness';
 
 /** 路由前缀：`index.mjs` 用它注册（`kind:'prefix'`），页面用它拼端点。 */
 export const CLI_API_PREFIX = '/api/forge-devops';
@@ -209,6 +210,21 @@ export function createCliApi(options = {}) {
   const readSnapshot = source !== null ? source : (request) => access.snapshot(request);
   const checker = typeof selfCheck === 'function' ? selfCheck : null;
 
+  async function readIamCli() {
+    if (typeof iamReadiness !== 'function') return null;
+    try {
+      return await iamReadiness();
+    } catch {
+      // 探测自身异常必须 fail-closed：带上显式未就绪状态，不能让响应缺字段后被前端当成就绪。
+      return iamCliFailure();
+    }
+  }
+
+  async function withIamCli(snapshotValue) {
+    if (snapshotValue === null || typeof snapshotValue !== 'object' || typeof iamReadiness !== 'function') return snapshotValue;
+    return { ...snapshotValue, iamCli: await readIamCli() };
+  }
+
   function stamp() {
     const value = clock();
     const at = new Date(typeof value === 'number' && Number.isFinite(value) ? value : Date.now());
@@ -242,12 +258,8 @@ export function createCliApi(options = {}) {
     // IAM CLI 状态（issue #1203）：注入时每次 GET 都重读记录并重探测；不注入时保持旧同步语义。
     if (typeof iamReadiness !== 'function' || response.status !== 200) return response;
     return (async () => {
-      try {
-        const iamCli = await iamReadiness({ refresh });
-        return { ...response, body: { ...(response.body ?? {}), iamCli } };
-      } catch {
-        return response;
-      }
+      const iamCli = await readIamCli();
+      return { ...response, body: { ...(response.body ?? {}), iamCli } };
     })();
   }
 
@@ -300,8 +312,10 @@ export function createCliApi(options = {}) {
     }
 
     if (isPlainObject(result) && result.ok === true && result.snapshot) {
+      // 保存后的 snapshot 也必须带 IAM CLI 状态，否则页面用响应覆盖本地状态后会退回「已就绪」。
+      const snapshot = await withIamCli(result.snapshot);
       // `applied` 原样透传（§3.4）：没有就**不带**这个键，不编一个"已应用"出来。
-      const body = isPlainObject(result.applied) ? { ok: true, snapshot: result.snapshot, applied: result.applied } : { ok: true, snapshot: result.snapshot };
+      const body = isPlainObject(result.applied) ? { ok: true, snapshot, applied: result.applied } : { ok: true, snapshot };
       return ok(body, stamp());
     }
     const code = isPlainObject(result) && typeof result.code === 'string' ? result.code : CLI_REASONS.UNAVAILABLE;

@@ -152,10 +152,19 @@ test('IAM CLI 就绪：探测超时与抛错分别记 probe-timeout / probe-fail
 
   const failed = await iamCliReadiness({
     profileDir,
-    exec: async () => { throw Object.assign(new Error('no such file'), { code: 'ENOENT' }); },
+    env: { PATH: '' },
+    exec: async () => { throw Object.assign(new Error('permission denied'), { code: 'EACCES' }); },
   });
   assert.equal(failed.state, IAM_CLI_STATES.PROBE_FAILED);
   assert.equal(failed.ready, false);
+
+  const missing = await iamCliReadiness({
+    profileDir,
+    env: { PATH: '' },
+    exec: async () => { throw Object.assign(new Error('no such file'), { code: 'ENOENT' }); },
+  });
+  assert.equal(missing.state, IAM_CLI_STATES.MISSING);
+  assert.equal(missing.ready, false);
 });
 
 test('probeIamCliAuth：入口为空直接 missing，不调用执行器', async () => {
@@ -163,4 +172,108 @@ test('probeIamCliAuth：入口为空直接 missing，不调用执行器', async 
   const result = await probeIamCliAuth(null, { exec: async () => { calls += 1; return authOk(); } });
   assert.equal(result.state, IAM_CLI_STATES.MISSING);
   assert.equal(calls, 0);
+});
+
+
+test('IAM CLI 就绪：记录缺失时从 PATH 发现并校验身份与版本', async (t) => {
+  const profileDir = withProfile(t);
+  const root = mkdtempSync(join(tmpdir(), 'heluo-iam-path-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const entry = join(root, 'iam');
+  writeFileSync(entry, '');
+  const calls = [];
+  const exec = async (file, args) => {
+    calls.push([file, args[0]]);
+    if (args[0] === '--version') return { code: 0, stdout: 'iam-cli 1.2.3\n', stderr: '' };
+    return authOk();
+  };
+  const result = await iamCliReadiness({ profileDir, env: { PATH: root }, exec });
+  assert.equal(result.state, IAM_CLI_STATES.AVAILABLE);
+  assert.equal(result.entry, entry);
+  assert.equal(result.source, 'path');
+  assert.equal(result.version, '1.2.3');
+  assert.equal(result.identity, 'verified');
+  assert.deepEqual(calls.map((call) => call[1]), ['--version', 'auth']);
+});
+
+test('IAM CLI 就绪：PATH 上同名外部程序身份未确认时记 unverified，不探测认证', async (t) => {
+  const profileDir = withProfile(t);
+  const root = mkdtempSync(join(tmpdir(), 'heluo-iam-foreign-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'iam'), '');
+  const result = await iamCliReadiness({
+    profileDir,
+    env: { PATH: root },
+    exec: async (file, args) => {
+      assert.equal(args[0], '--version');
+      return { code: 0, stdout: 'gh version 2.0.0\n', stderr: '' };
+    },
+  });
+  assert.equal(result.state, IAM_CLI_STATES.UNVERIFIED);
+  assert.equal(result.identity, 'foreign');
+  assert.equal(result.ready, false);
+});
+
+test('IAM CLI 就绪：记录不可用时回落到 PATH 或 profile .bin，ENOENT 归为 missing', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'heluo-iam-repair-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const pathEntry = join(root, 'iam');
+  writeFileSync(pathEntry, '');
+  const profileDir = withProfile(t, { [IAM_CLI_PACKAGE]: iam({ ready: false }) });
+  const exec = async (file, args) => (args[0] === '--version'
+    ? { code: 0, stdout: 'iam-cli 2.0.0\n', stderr: '' }
+    : authOk());
+  const repaired = await iamCliReadiness({ profileDir, env: { PATH: root }, exec });
+  assert.equal(repaired.state, IAM_CLI_STATES.AVAILABLE);
+  assert.equal(repaired.entry, pathEntry);
+  assert.equal(repaired.version, '2.0.0');
+
+  const binDir = join(profileDir, 'node_modules', '.bin');
+  mkdirSync(binDir, { recursive: true });
+  writeFileSync(join(binDir, 'iam'), '');
+  const profileRepair = await iamCliReadiness({
+    profileDir: withProfile(t, { [IAM_CLI_PACKAGE]: iam({ ready: false }) }),
+    env: { PATH: '' },
+    exec,
+  });
+  assert.equal(profileRepair.state, IAM_CLI_STATES.UNVERIFIED, '无 PATH 且该 profile 没有 .bin 入口');
+
+  const profileOnly = withProfile(t, { [IAM_CLI_PACKAGE]: iam({ ready: false }) });
+  mkdirSync(join(profileOnly, 'node_modules', '.bin'), { recursive: true });
+  writeFileSync(join(profileOnly, 'node_modules', '.bin', 'iam'), '');
+  const found = await iamCliReadiness({ profileDir: profileOnly, env: { PATH: '' }, exec });
+  assert.equal(found.state, IAM_CLI_STATES.AVAILABLE);
+  assert.equal(found.source, 'profile');
+
+  const gone = await iamCliReadiness({
+    profileDir: withProfile(t, { [IAM_CLI_PACKAGE]: iam() }),
+    env: { PATH: '' },
+    exec: async (file, args) => {
+      if (args[0] === '--version') return { code: 0, stdout: 'iam-cli 1.0.0\n', stderr: '' };
+      return { code: 1, stdout: '', stderr: 'ENOENT', errorCode: 'ENOENT' };
+    },
+  });
+  assert.equal(gone.state, IAM_CLI_STATES.MISSING);
+  assert.equal(gone.ready, false);
+});
+
+test('IAM CLI 就绪：同 profile 与执行器的并发探测合并为一次，结束后不缓存', async (t) => {
+  const profileDir = withProfile(t, { [IAM_CLI_PACKAGE]: iam() });
+  const env = { PATH: '' };
+  let calls = 0;
+  const exec = async () => {
+    calls += 1;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return authOk();
+  };
+  const [first, second] = await Promise.all([
+    iamCliReadiness({ profileDir, env, exec }),
+    iamCliReadiness({ profileDir, env, exec }),
+  ]);
+  assert.equal(calls, 1, '并发调用只启动一次认证探测');
+  assert.equal(first.state, IAM_CLI_STATES.AVAILABLE);
+  assert.equal(second.state, IAM_CLI_STATES.AVAILABLE);
+
+  await iamCliReadiness({ profileDir, env, exec });
+  assert.equal(calls, 2, '探测完成后不缓存旧结果');
 });

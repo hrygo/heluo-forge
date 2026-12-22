@@ -161,7 +161,7 @@ window.__ModuleLoader__.load({
       teamflowErrorNetwork: '无法连接到本地安装服务',
       teamflowBannerAria: 'Teamflow 安装状态',
       teamflowBannerDismiss: '暂时关闭',
-      iamTitle: 'IAM tools',
+      iamTitle: 'IAM 工具',
       'iam.state.loading': '检测中…',
       'iam.state.available': '可用',
       'iam.state.missing': '缺失',

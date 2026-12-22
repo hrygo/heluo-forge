@@ -629,3 +629,37 @@ test('IAM CLI 状态：注入 iamReadiness 时 GET 每次重探测并合并 iamC
   assert.equal(second.body.iamCli.state, 'available');
   assert.equal(calls, 2, '每次 GET 都重新探测');
 });
+
+test('POST 保存返回的 snapshot 也合并 IAM CLI 状态', async () => {
+  const access = makeAccess({
+    saveResult: { ok: true, snapshot: { ...SNAPSHOT, revision: 'rev-next' }, applied: { ok: true } },
+  });
+  const api = createCliApi({
+    access,
+    now: () => AT,
+    iamReadiness: async () => ({ state: 'not-authenticated', ready: false, fix: '请执行 iam auth login。' }),
+  });
+  const response = await post(api, { body: { revision: SNAPSHOT.revision, fields: {} } });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.snapshot.revision, 'rev-next');
+  assert.equal(response.body.snapshot.iamCli.state, 'not-authenticated');
+  assert.equal(response.body.snapshot.iamCli.ready, false);
+  assert.equal(response.body.applied.ok, true);
+});
+
+test('IAM CLI 状态探测异常时 GET 与 POST 均 fail-closed 写入 probe-failed', async () => {
+  const api = createCliApi({
+    access: makeAccess({ saveResult: { ok: true, snapshot: SNAPSHOT } }),
+    now: () => AT,
+    iamReadiness: async () => { throw new Error('probe crashed'); },
+  });
+  const get = await api.handleGet({});
+  assert.equal(get.status, 200);
+  assert.equal(get.body.iamCli.state, 'probe-failed');
+  assert.equal(get.body.iamCli.ready, false);
+
+  const saved = await post(api, { body: { revision: SNAPSHOT.revision, fields: {} } });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.snapshot.iamCli.state, 'probe-failed');
+  assert.equal(saved.body.snapshot.iamCli.ready, false);
+});

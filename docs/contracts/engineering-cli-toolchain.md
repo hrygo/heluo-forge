@@ -180,14 +180,19 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 ### 5.1 IAM CLI 使用前门禁
 
 - profile 上下文可用时，`forge-devops` 的每次 `dop` 子进程与 `forge-gitee` 需要认证的调用（Gitee CLI 与远端 git push）启动前，重新读取 `<profile>/.heluo-cli-toolchain.json` 并对 `iam auth status --json` 重新探测；每次调用都重新判定，不缓存旧结论。本地 git 读取不触发门禁。
-- 只有第 2.6 节的 `available` 放行；`missing`、`unverified`、`version-unknown`、`not-authenticated`、`invalid-output`、`probe-failed`、`probe-timeout` 一律拒绝且不启动子进程。
+- 工具链记录缺失、损坏或旧记录标记不可用（未 ready、身份未确认、版本不可识别）时，回落做一次有界入口发现：按 PATH → `<profile>/node_modules/.bin` 的顺序取最多 4 个候选，以 2 秒超时的 `--version` 输出校验 `@cli-tools/iam` / `iam-cli` 企业标记并取版本；同名外部程序身份未确认时记 `unverified`，入口触发 `ENOENT` 时归类为 `missing`。这样手工修复 PATH 或记录尚未生成时也能刷新。
+- 只有运行期状态 `available` 放行；`missing`、`unverified`、`version-unknown`、`not-authenticated`、`invalid-output`、`probe-failed`、`probe-timeout` 一律拒绝且不启动子进程。运行期与安装器词表映射：安装期 `auth.state` 的 `authenticated` 对应运行期 `available`，`timeout` → `probe-timeout`，`unavailable` → `probe-failed`，`not-installed` → `missing`；`not-authenticated`、`invalid-output` 同名。
 - 拒绝结果：`forge-devops` 以 `NO_READER` 返回，`detail.reason='IAM_CLI_NOT_READY'` 并带 `iamState` 与修复提示；`forge-gitee` 抛 `GiteeCliError`，`code='IAM_CLI_NOT_READY'`，带 `detail.iamState` 与修复提示。修复提示不包含凭据或用户名。
+- 显式配置 `DEVOPS_API_KEY` / `GITEE_TOKEN` 等凭据不绕过该门禁：当前版本只要 IAM CLI 未就绪就拒绝，是否允许显式凭据单独放行需另行评审并修订本契约。
+- 认证条数判定目前固定为 `credentials.length >= 2 && 全部 status=logged`（IAM CLI 输出不带系统名，按 DOP 与 Gitee 各一条假设）；接入第三个系统或只要求单一系统时需 IAM CLI 提供方确认后修订。
 - 该门禁不改变 Forge 员工身份门禁：`forge-iam` 的当前员工会话检查仍在最前，不因 IAM CLI 状态被跳过或放宽。
 
 ### 5.2 设置页状态
 
-- `GET /api/forge-engineering/iam-cli` 返回当前 IAM CLI 的安装位置、来源、版本、认证状态、修复提示与探测时刻；每次 GET 重新读取工具链记录并重新探测，不缓存旧结论，页面刷新或「重新检测」即可看到最新状态。
-- `forge-devops` 与 `forge-gitee` 的配置快照 GET 在 profile 上下文可用时合并同一份 `iamCli` 状态；IAM CLI 未就绪时，设置页的就绪结论按未就绪处理并显示修复提示，不再显示「已就绪/验证通过」。
+- `GET /api/forge-engineering/iam-cli` 返回当前 IAM CLI 的安装位置、来源、版本、认证状态、修复提示与探测时刻；每次 GET 重新读取工具链记录并重新探测，不缓存旧结论，页面刷新或「重新检测」即可看到最新状态。同 profile、同执行器的并发探测共享一次进行中的请求（single-flight），完成后不保留结果缓存。
+- `forge-devops` 与 `forge-gitee` 的配置快照 GET 在 profile 上下文可用时合并同一份 `iamCli` 状态；`forge-devops` 的保存 POST 与 `forge-gitee` 的保存 POST、自检 POST 返回的 `snapshot` 也合并同一份 `iamCli`，避免页面用响应覆盖状态后误报「已就绪」。
+- IAM CLI 状态探测自身抛错时，HTTP 响应仍写入显式的 `probe-failed` / `ready:false` 结果（fail-closed），不能因缺少 `iamCli` 字段退回就绪。
+- IAM CLI 未就绪时，设置页的就绪结论按未就绪处理并显示修复提示，不再显示「已就绪/验证通过」。
 - 状态文案不显示令牌或用户名；`entry` 只在本机同源设置页展示。
 
 ## 6. 身份边界
