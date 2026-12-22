@@ -39,6 +39,18 @@
 - **需求版本**：DOP / Gitee 只读信封的 `source_revision`、`source_revision_kind`（`platform_revision` 或 `content_digest`，后者标明为内容版本、非平台修订号）与读取来源；
 - **代码版本**：由 `forge_gitee_delivery_snapshot({})` 给出的 `commit`、`tree`、`contentId`、`dirty`、`observedAt`，服务于后续测试、独立审查与验收对账。
 
+### Headless 模式显式 `teamId` 与对话态工具闭环
+
+企业环境默认以 Headless 模式运行 Teamflow（关闭浏览器端团队工作台面板与输入框旁选团队按钮），会话态无 UI 预选团队：
+
+1. **显式传 `teamId`**：调用 `teamflow_start({ requirement, teamId: 'dev', ... })` 时**必须显式传入 `teamId: 'dev'`**（Teamflow 内置默认开发团队；若用户当次明确指定了目标仓库 `teams.json` 中的其他合法团队 ID，则透传该值）。
+2. **`no-team` 短路处理**：若 `teamflow_start` 返回 `status: 'no-team'`，**严禁引导用户去点击界面上不存在的「选团队 / 🏭 按钮」**；应核查是否遗漏 `teamId` 参数并显式传 `teamId: 'dev'`，或向用户核对目标仓库 `teams.json` 中的团队配置。
+3. **对话态工具闭环**：无图形工作台面板时，全部跟进与交互均通过原生模型工具在对话内完成（不代用户批准，严禁未经用户确认执行合并或关闭）：
+   - 分诊评估与启动：`teamflow_triage`、`teamflow_start`；
+   - 进度与待办查询：`teamflow_status`、`teamflow_backlog`；
+   - PRD 确认单与断点续跑：`teamflow_resume`（用户确认或给出修订意见后传递 `supplement`）；
+   - 取消与分支收口：`teamflow_cancel`、`teamflow_merge`（仅在验收通过且用户明确确认后调用）。
+
 **不要**添加平台不存在的参数来"表达"这些要求，也不要用特殊模式假装跳过 PRD 或确认关卡。
 
 分支策略：只在用户已授权的 worktree 内沿用当前分支。宿主提出额外决策时如实转给用户，不代用户批准。
@@ -54,7 +66,7 @@
 1. **先认领流程**：一句话说明「这是由用户/技能承载的流程，交接给原生 Teamflow 执行；本回合不手动 clone、不改业务仓库、不自行 push、不建 PR、不关 Issue」。
 2. **再报入口与缺口**：本 Skill 是否可用、只读核实工具是否在位、Teamflow 是否安装、工作区是否已授权；缺什么报什么，不给替代通道。
 3. **只读核实**：按 §1 的第 1–4 步读 Issue、读变更、交叉核对、取范围与要求版本；本轮不产生写动作。
-4. **交接**：把 §4 的最小集合交给原生 `teamflow_start`；执行与状态归 Teamflow，本 Skill 不重复写。
+4. **交接**：把 §4 的最小集合交给原生 `teamflow_start`（显式传 `teamId: 'dev'`）；执行与状态归 Teamflow，本 Skill 不重复写。
 
 ### 起 run 前必须确认
 
@@ -66,6 +78,6 @@
 
 > 用户：用 issue-delivery 处理一下 issue `hrygo/heluo-forge#605`。
 >
-> 模型：这是由 issue-delivery 技能承载的交付流程，我不手动执行交付动作，改为把核实到的最小集合交接给原生 Teamflow。先做只读核实：Issue、变更、交付快照；入口都在位，工作区已授权，可以继续。核实结果：变更 605、仓库 hrygo/heluo-forge、要求版本 abc1234、验收条件 4 条、来源为本次读取。现在交给 `teamflow_start`。
+> 模型：这是由 issue-delivery 技能承载的交付流程，我不手动执行交付动作，改为把核实到的最小集合交接给原生 Teamflow。先做只读核实：Issue、变更、交付快照；入口都在位，工作区已授权，可以继续。核实结果：变更 605、仓库 hrygo/heluo-forge、要求版本 abc1234、验收条件 4 条、来源为本次读取。现在以 `teamId: 'dev'` 交给 `teamflow_start`。
 
 若任一入口缺失，样例的第二步就停住：列出缺哪一项、哪几步做不了、下一步找谁补，不进入交接。

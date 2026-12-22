@@ -55,8 +55,12 @@ test('引用的工具名都是本仓库真实存在的公开工具（不臆造�
     'forge_devops_change_context',
     'forge_devops_query',
     'teamflow_start',
+    'teamflow_triage',
     'teamflow_status',
+    'teamflow_backlog',
     'teamflow_resume',
+    'teamflow_cancel',
+    'teamflow_merge',
   ]);
   for (const tool of referenced) assert.equal(known.has(tool), true, `条款引用了不存在的工具：${tool}`);
 
@@ -118,4 +122,16 @@ test('issue #636 契约：需求版本与代码版本分开传递，禁用 creat
   assert.match(EVIDENCE, /需求版本/u);
   assert.match(EVIDENCE, /代码版本/u);
   assert.match(EVIDENCE, /source_revision_kind/u);
+});
+
+test('issue #1231 契约：Headless 模式下必须显式传递 teamId: "dev"，禁止引导点击 UI 按钮，并覆盖对话态工具闭环', () => {
+  assert.match(MAIN, /Headless/u);
+  assert.match(MAIN, /teamId:\s*'dev'/u);
+  assert.match(MAIN, /no-team/u);
+  assert.match(HANDOFF, /teamId:\s*'dev'/u);
+  assert.match(HANDOFF, /status:\s*'no-team'/u);
+  assert.match(HANDOFF, /严禁引导用户去点击界面上不存在的/u);
+  for (const tool of ['teamflow_triage', 'teamflow_start', 'teamflow_status', 'teamflow_backlog', 'teamflow_resume', 'teamflow_cancel', 'teamflow_merge']) {
+    assert.ok(HANDOFF.includes(tool), `handoff.md 缺对话态工具说明：${tool}`);
+  }
 });

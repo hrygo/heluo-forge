@@ -1,17 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  applyTeamflowHeadlessBlock,
   createTeamflowHandler,
   createTeamflowService,
+  hasTeamflowHeadlessBlock,
+  PROFILE_PATCH_FILE,
   registerTeamflowRoute,
   TEAMFLOW_API_PREFIX,
   TEAMFLOW_AUTO_INSTALL_DELAY_MS,
   TEAMFLOW_INSTALL_STATE_FILE,
   TEAMFLOW_PACKAGE,
   TEAMFLOW_RANGE,
+  TEAMFLOW_UI_ESCAPE_ENV,
   teamflowStatus,
   versionSatisfiesRange,
 } from '../src/teamflow.mjs';
@@ -154,7 +158,9 @@ test('teamflow install resolves the highest compatible in-range version and reco
   assert.equal(result.installedVersion, '0.3.7');
   assert.equal(result.resolvedVersion, '0.3.7');
   assert.equal(result.registry, 'https://registry.corp.example/npm/');
-  assert.equal(result.restartRequired, false);
+  assert.equal(result.restartRequired, true, 'fresh install writes Headless profile patch block and requests restart');
+  assert.equal(result.restartReason, 'headless-patch-updated');
+  assert.equal(hasTeamflowHeadlessBlock(readFileSync(join(dir, PROFILE_PATCH_FILE), 'utf8')), true);
   assert.deepEqual(host.calls.inspect, [`${TEAMFLOW_PACKAGE}@${TEAMFLOW_RANGE}`]);
   assert.equal(host.calls.install.length, 1);
   assert.equal(host.calls.install[0].spec, `${TEAMFLOW_PACKAGE}@0.3.7`);
@@ -508,6 +514,7 @@ test('teamflow status keeps restart-required until a new process started the bun
   assert.equal(restarted.restartRequired, false);
 
   const hotDir = tempProfile(t);
+  writeFileSync(join(hotDir, PROFILE_PATCH_FILE), applyTeamflowHeadlessBlock('').text, 'utf8');
   const hotHost = fakeHost({ application: 'applied' });
   const hot = createTeamflowService({
     resolvePluginManager: () => hotHost,
@@ -518,7 +525,7 @@ test('teamflow status keeps restart-required until a new process started the bun
   const hotResult = await hot.install();
   assert.equal(hotResult.restartRequired, false);
   assert.equal(readStored(hotDir).restartRequired, false);
-  assert.equal((await hot.status()).restartRequired, false, 'HMR-applied install remains active without a restart');
+  assert.equal((await hot.status()).restartRequired, false, 'HMR-applied install with existing Headless patch remains active without a restart');
 });
 
 test('teamflow install preserves registry-unavailable on network error after incompatibility and fails fast on out-of-range', async (t) => {
@@ -875,3 +882,104 @@ test('UAT Bug #2: registerTeamflowRoute runs startup maybeAutoUpdate and setAuto
   assert.equal(toggleUpdated, true, '开启自动更新开关后应在后台触发自动更新');
   assert.equal(toggleState.installed.version, '0.3.8');
 });
+
+test('issue #1231: reconcileHeadless writes block for installed Teamflow, cleans up on disable/uninstall, and skips unknown', async (t) => {
+  const dir = tempProfile(t);
+  const patchPath = join(dir, PROFILE_PATCH_FILE);
+  writeFileSync(patchPath, '# user custom comment\n- id: forge-devops\n  config:\n    timeoutMs: 12000\n', 'utf8');
+
+  let bundleState = [{ name: TEAMFLOW_PACKAGE, installed: true, enabled: true, version: '0.3.5' }];
+  let failList = false;
+  const host = {
+    async listBundles() {
+      if (failList) throw new Error('host disconnected');
+      return bundleState;
+    },
+  };
+  const service = createTeamflowService({
+    resolvePluginManager: () => host,
+    resolveProfileDir: () => dir,
+    resolveStartedBundles: () => [TEAMFLOW_PACKAGE],
+    now: fixedClock('2026-12-22T01:00:00.000Z'),
+    env: {},
+  });
+
+  // 1. Existing installed Teamflow gets Headless block written and status surfaces restartRequired for this process
+  const applied = await service.reconcileHeadless();
+  assert.equal(applied.ok, true);
+  assert.equal(applied.changed, true);
+  assert.equal(applied.active, true);
+  assert.equal(hasTeamflowHeadlessBlock(readFileSync(patchPath, 'utf8')), true);
+  assert.match(readFileSync(patchPath, 'utf8'), /# user custom comment/u);
+  const afterApply = await service.status();
+  assert.equal(afterApply.restartRequired, true);
+  assert.equal(afterApply.restartReason, 'headless-patch-updated');
+
+  // 2. Unknown status never deletes the existing Headless block
+  failList = true;
+  const unknownOutcome = await service.reconcileHeadless();
+  assert.equal(unknownOutcome.skipped, true);
+  assert.equal(unknownOutcome.reason, 'unknown');
+  assert.equal(hasTeamflowHeadlessBlock(readFileSync(patchPath, 'utf8')), true);
+
+  // 3. Disabled Teamflow removes the Headless block while preserving user entries
+  failList = false;
+  bundleState = [{ name: TEAMFLOW_PACKAGE, installed: true, enabled: false, version: '0.3.5' }];
+  const onDisable = await service.reconcileHeadless();
+  assert.equal(onDisable.ok, true);
+  assert.equal(onDisable.changed, true);
+  assert.equal(onDisable.active, false);
+  assert.equal(hasTeamflowHeadlessBlock(readFileSync(patchPath, 'utf8')), false);
+  assert.equal(readFileSync(patchPath, 'utf8'), '# user custom comment\n- id: forge-devops\n  config:\n    timeoutMs: 12000\n');
+
+  // 4. Re-enabled then uninstalled cleans up again
+  bundleState = [{ name: TEAMFLOW_PACKAGE, installed: true, enabled: true, version: '0.3.5' }];
+  await service.reconcileHeadless();
+  assert.equal(hasTeamflowHeadlessBlock(readFileSync(patchPath, 'utf8')), true);
+  bundleState = [];
+  const onUninstall = await service.reconcileHeadless();
+  assert.equal(onUninstall.ok, true);
+  assert.equal(onUninstall.changed, true);
+  assert.equal(onUninstall.active, false);
+  assert.equal(hasTeamflowHeadlessBlock(readFileSync(patchPath, 'utf8')), false);
+});
+
+test('issue #1231: HELUO_TEAMFLOW_UI=1 escape hatch skips Headless block on install and removes existing block on startup', async (t) => {
+  // 1. Fresh install with HELUO_TEAMFLOW_UI=1 does not write Headless patch and honors HMR applied without restart
+  const installDir = tempProfile(t);
+  const host = fakeHost({ application: 'applied' });
+  const escapeService = createTeamflowService({
+    resolvePluginManager: () => host,
+    resolveProfileDir: () => installDir,
+    now: fixedClock(),
+    env: { [TEAMFLOW_UI_ESCAPE_ENV]: '1' },
+  });
+  const installed = await escapeService.install();
+  assert.equal(installed.ok, true);
+  assert.equal(installed.restartRequired, false);
+  assert.equal(existsSync(join(installDir, PROFILE_PATCH_FILE)), false);
+
+  // 2. Startup deferred hook cleans up an existing Headless block when HELUO_TEAMFLOW_UI=1 is set (zero sync I/O on apply)
+  const startupDir = tempProfile(t);
+  const patchPath = join(startupDir, PROFILE_PATCH_FILE);
+  writeFileSync(patchPath, applyTeamflowHeadlessBlock('').text, 'utf8');
+  const startupHost = {
+    async listBundles() {
+      return [{ name: TEAMFLOW_PACKAGE, installed: true, enabled: true, version: '0.3.5' }];
+    },
+  };
+  const mounted = registerTeamflowRoute({
+    get: (key) => {
+      if (key === 'pluginManager') return startupHost;
+      if (key === 'profileContext') return { dir: startupDir, startedBundles: [TEAMFLOW_PACKAGE] };
+      return undefined;
+    },
+  }, { autoInstallDelayMs: 25, autoUpdateIntervalMs: 0, env: { [TEAMFLOW_UI_ESCAPE_ENV]: '1' } });
+  t.after(() => mounted.dispose());
+  // Synchronous startup path must not touch the patch file (P12)
+  assert.equal(hasTeamflowHeadlessBlock(readFileSync(patchPath, 'utf8')), true);
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  assert.equal(hasTeamflowHeadlessBlock(readFileSync(patchPath, 'utf8')), false);
+  assert.equal(readFileSync(patchPath, 'utf8'), '[]\n');
+});
+

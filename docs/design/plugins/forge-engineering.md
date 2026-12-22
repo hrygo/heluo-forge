@@ -6,16 +6,16 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-019 |
 | 文档名称 | 企业研发工具套件详细设计 |
-| 版本 | V1.9.1 |
+| 版本 | V1.10.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-20 |
-| 门禁 | G2：包体与锁定版隔离 Host 装配已验证，伴随包（Teamflow）范围首次安装离线登记与宿主后台异步安装、设置页状态与受控重启离线验证，内网浏览器自动化 Skill 的注册契约与资源文本离线验证通过，企业包源随网络区域写入终端离线验证通过；真实企业 CLI、系统凭据、三平台真实企业 npm 源与 Python 包索引、系统浏览器以及双端 GUI 待联调 |
-| 模块状态 | 可用（研发设置、Issue 交付 Skill、内网浏览器自动化 Skill 的注册与装配、DevOps 与 Gitee、伴随包 Teamflow 首次安装离线登记与宿主后台异步安装/设置页安装/重试/重启；须在同一 profile 先选择精确匹配的企业底座；验证见 §7；浏览器自动化在 Windows 10、macOS、Linux 目标环境的真实 npm 源与浏览器实测未验） |
+| 最后更新 | 2026-12-22 |
+| 门禁 | G2：包体与锁定版隔离 Host 装配已验证，伴随包（Teamflow）范围首次安装离线登记与宿主后台异步安装、Headless 无浏览器 UI 补丁托管块（含 `HELUO_TEAMFLOW_UI=1` 排障逃生开关）、`issue-delivery` 显式 `teamId: 'dev'` 对话态工具闭环、设置页状态与受控重启离线验证通过，内网浏览器自动化 Skill 的注册契约与资源文本离线验证通过，企业包源随网络区域写入终端离线验证通过；兼容 `0.3.x` 的 Teamflow 目标宿主实测、真实企业 CLI、系统凭据、三平台真实企业 npm 源与 Python 包索引、系统浏览器以及双端 GUI 待联调 |
+| 模块状态 | 可用（研发设置、Issue 交付 Skill、内网浏览器自动化 Skill 的注册与装配、DevOps 与 Gitee、伴随包 Teamflow 首次安装离线登记、后台异步安装/更新/Headless 无 UI 托管与设置页状态/重试/重启；须在同一 profile 先选择精确匹配的企业底座；验证见 §7；浏览器自动化在 Windows 10、macOS、Linux 目标环境的真实 npm 源与浏览器实测未验） |
 
 > 编制依据：依据 [总体架构](../../architecture/platform-architecture.md)、[企业组合包详细设计](forge-enterprise.md)、[企业设置菜单统一与 Token 收敛详细设计](../enterprise-menu-and-token-unification.md)、[DevOps 接入设计](forge-devops.md) 与 [Gitee 接入设计](forge-gitee.md) 编制；装配门基于 [ADR-34](../../architecture/platform-architecture.md#14-架构决策记录) 与锁定版隔离 Host 回归。真实企业 DevOps / Gitee CLI、OS 凭据库与双端 GUI 实机联调尚未完成。
 >
@@ -104,11 +104,28 @@ engineering-plugin/
 
 - 状态为 `not-installed`、`installing`、`installed`（附版本）、`failed`（附原因与可重试标记）、`disabled`（已安装但用户停用）、`incompatible`（已安装版本超出范围）或 `unknown`（宿主服务暂不可用）。已安装且被停用或版本不兼容时不自动覆盖，设置页说明原因。
 - 设置页在「企业研发工具」内呈现 Teamflow 卡片与实际版本/操作，并与 `shell.overlay` 全局横幅共享状态：后台自动安装进行中静默不弹窗；未安装与失败可点击安装/重试，安装中禁用按钮；失败按 `registry-unavailable`/无兼容版本/校验失败等显示可操作原因，不显示复制命令或手写 `dsh plugin add` 指南。
-- `installBundle` 返回 `application: 'applied'` 时页面刷新状态即可生效（`restartRequired: false`）；返回 `restart-required` 时记录 `restartRequired: true` 并由卡片与全局横幅提供一键重启。桌面工作区由主进程向工作区页面注入 `window.heluoDesktop.restartWorkspace()` 受控桥，页面只切到当前工作区页内锚点 `#heluo-restart-host`；主进程仅接受来自已信任工作区 URL 的主框架页内导航，随后终止并重启本地工作区宿主进程。桥不启用 Node 集成、不加载 preload、不暴露任意 IPC；普通浏览器没有桌面桥时仅保留宿主提示，不宣称重启完成。
+- `installBundle` 返回 `application: 'applied'` 且本次未改写 profile 补丁层时页面刷新状态即可生效（`restartRequired: false`）；返回 `restart-required` 或本次新写入 Headless 托管块时记录 `restartRequired: true` 并由卡片与全局横幅提供一键重启。桌面工作区由主进程向工作区页面注入 `window.heluoDesktop.restartWorkspace()` 受控桥，页面只切到当前工作区页内锚点 `#heluo-restart-host`；主进程仅接受来自已信任工作区 URL 的主框架页内导航，随后终止并重启本地工作区宿主进程。桥不启用 Node 集成、不加载 preload、不暴露任意 IPC；普通浏览器没有桌面桥时仅保留宿主提示，不宣称重启完成。
+
+**Headless 无浏览器 UI 模式与排障逃生开关**。为满足「UI 零困扰」红线（避免第三方「团队工作台」侧栏、顶栏与右栏面板侵入主界面），同时完整保留 Host 侧全部 12 个 `teamflow_*` 模型工具、`/brainstorm`、流水线编排与会话完成汇报，套件的 `src/teamflow-headless.mjs` 通过 profile 级 `cordis.patch.yml` 的受控标记块默认以 Headless 模式挂载 Teamflow：
+
+```yaml
+# heluo-teamflow-headless:begin
+- id: teamflow-host
+  name: dsh-plugin-teamflow
+  disabled: true
+- insert:
+    - id: heluo-teamflow-headless
+      name: dsh-plugin-teamflow/host
+# heluo-teamflow-headless:end
+```
+
+- **机制边界**：DSH `dsh-client-modules` 仅对裸包名扫描 `dsh.client`，子路径 `dsh-plugin-teamflow/host` 完整加载后端服务并彻底跳过 `lib/client.js`；补丁改写仅按标记区间原子编辑，逐字保留用户注释、空行与既有条目，遇到非顶层序列 YAML 或未闭合标记时 fail-safe 拒绝改写，删空托管块后自动回填 `[]` 以满足 DSH `parsePatchList` 的顶层数组校验。
+- **生命周期与 P12**：受管安装/升级成功以及宿主启动延迟对账确认 `dsh-plugin-teamflow` 已安装且启用时幂等写入托管块（不阻塞安装与首启同步主路径）；当 `dsh-plugin-teamflow` 未安装、被用户停用或卸载时自动清理托管块，避免冷启动产生悬空行；状态为 `unknown` 时保持现状不误删。
+- **内部排障逃生开关**：显式设置环境变量 `HELUO_TEAMFLOW_UI=1` 启动时跳过写入并自动清理既有托管块，重启后恢复完整 Teamflow 浏览器 UI；「企业研发工具」设置页不暴露该开关，保持终端零噪音。
 
 **回执、清理与旧路径**。范围自动安装失败回执可由下一次显式重试覆盖；成功后被用户卸载时，状态仍以宿主实际安装列表为准。既有精确版本路径保留在安装器与构建脚本中：其 tgz 暂存、`companions.json` 校验、同一次 `dsh plugin add`、`.heluo-companion-<sanitize>.json` 回执、版本冲突与回滚规则不变，但当前范围声明不会进入这些分支。精确版本仍须核对交付 tgz 的字节数、sha256、归档内 `package/package.json` 的 `name`/`version` 与声明一致；全部声明可选时缺少 `companions.json` 只警告并跳过，`required: true` 缺席失败 `COMPANION_MANIFEST_MISSING`。精确版本的回执、升级、卸载与 `--maintenance` 策略沿用原交付契约，失败码包括 `COMPANION_DECLARATION_INVALID`、`COMPANION_SOURCE_MISSING`、`COMPANION_MISMATCH`、`COMPANION_MANIFEST_MISSING`、`COMPANION_MANIFEST_INVALID`、`COMPANION_TARBALL_MISSING`、`COMPANION_TARBALL_MISMATCH`、`COMPANION_NOT_BUNDLE`、`COMPANION_VERSION_CONFLICT` 与 `COMPANION_RECEIPT_UNDELIVERED`。
 
-离线验证覆盖 `tests/companion-manifest.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/init-enterprise-plugin.test.mjs`、`packages/forge-engineering-bundle/test/*.test.mjs` 与 `services/forge-desktop/test/shell-workspace.test.mjs`；从企业 npm 源取伴随包（源地址随包交付、由安装器按网络区域写入终端）、双端实机安装与真实重启交互待验。
+离线验证覆盖 `tests/companion-manifest.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/init-enterprise-plugin.test.mjs`、`packages/forge-engineering-bundle/test/*.test.mjs` 与 `services/forge-desktop/test/shell-workspace.test.mjs`；从企业 npm 源取伴随包（源地址随包交付、由安装器按网络区域写入终端）、兼容 `0.3.x` 的 Teamflow 目标宿主 Headless 装配、双端实机安装与真实重启交互待验。
 
 ## 3. 清单、导出与补丁架构
 
@@ -165,8 +182,8 @@ DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）不再向「企业账号
 
 ## 5. 按需研发 Skill 与条款开关
 
-- **Skill 资源与分发**：`skills/issue-delivery/` 包含主正文 `SKILL.md` 与按需参考手册 `references/handoff.md`、`references/evidence.md`；由 `src/issue-delivery-skill.mjs` 注册为 provider `enterprise-clauses` / skill `enterprise-issue-delivery`。
-- **调用边界**：`invocation.modelInvocable = true`、`invocation.userInvocable = true`，模型可在指令显式点名本技能时按需加载，交接执行前仍需用户确认；`list()` 只暴露轻量摘要与定位信息，`get()` 按需读取正文与目录引用。宿主的技能目录只决定可见性、不拦任何工具：`teamflow_start` 的授权仍由用户与 `heluo-policy` 决定，隐藏说明书既拦不住起 run，又让模型看不到「该走技能、不手动执行」的提示。
+- **Skill 资源与分发**：`skills/issue-delivery/` 包含主正文 `SKILL.md` 与按需参考手册 `references/handoff.md`、`references/evidence.md`；由 `src/issue-delivery-skill.mjs` 注册为 provider `enterprise-clauses` / skill `enterprise-issue-delivery`。企业内仅经 `issue-delivery` 对接 Teamflow，不新增绕过该流程的通用 Teamflow 触发 Skill。
+- **调用边界与 Headless 交接契约**：`invocation.modelInvocable = true`、`invocation.userInvocable = true`，模型可在指令显式点名本技能时按需加载，交接执行前仍需用户确认；`list()` 只暴露轻量摘要与定位信息，`get()` 按需读取正文与目录引用。在 Headless 无浏览器 UI 模式下，由于输入框旁选团队按钮已关闭，正文与 `references/handoff.md` 明确要求调用 `teamflow_start` 时显式传入 `teamId: 'dev'`（用户明确指定目标仓库 `teams.json` 其他合法团队 ID 时透传），遇 `no-team` 不引导用户点击不存在的 UI 按钮，并经原生 `teamflow_triage` / `teamflow_start` / `teamflow_status` / `teamflow_backlog` / `teamflow_resume` / `teamflow_cancel` / `teamflow_merge` 在对话内闭环。宿主的技能目录只决定可见性、不拦任何工具：`teamflow_start` 的授权仍由用户与 `heluo-policy` 决定，隐藏说明书既拦不住起 run，又让模型看不到「该走技能、不手动执行」的提示。
 - **开关与条款模型**：`src/skills.mjs` 负责规范条款加载与冲突显式暴露；`src/switches.mjs` 以 fail-closed 方式计算 `read` / `research-write` / `ai-publish` / `human-review` / `observe` 五类开关及角色收窄矩阵（角色 preset 仅收紧权限，绝不放大已批准范围）。
 - **内网浏览器自动化 Skill**：`skills/browser-automation/SKILL.md` 与 `references/windows.md`、`references/macos.md`、`references/linux.md` 由 `src/browser-automation-skill.mjs` 注册为 provider `enterprise-browser-automation` / skill `enterprise-browser-automation`（`bundled`、`rank: 600`，模型与用户均可触发）。正文先定位 `DSH_PRIMARY_RUNTIME` 提供的 Node 与 pnpm，按当前操作系统只读对应平台预设；检查 `pnpm config get registry`（为空或公网默认源时停下并引导用户设置企业源，不索要令牌），只读探测后用精确版本从企业源安装 `playwright-core`（`--ignore-scripts`，不安装完整 `playwright`、不下载浏览器），再以系统 Edge/Chrome（Linux 可为 Chromium）冒烟并留证。需要登录态时用专用 `launchPersistentContext`，不复用用户日常浏览器 profile 或 Cookie。该技能只走 `playwright-core` + 系统浏览器一条链，Puppeteer 与 Chrome DevTools 不在范围内。**边界**：离线只验证注册契约与文本；真实内网 npm 源、Windows 10 / macOS / Linux 目标环境、EDR/AppLocker 与页面自动化仍待实测。
 
@@ -180,14 +197,14 @@ DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）不再向「企业账号
 
 ## 7. 验证基线与未覆盖事项
 
-- **包结构与闭环门禁**：由 `pnpm check:repo`、`pnpm check:tarballs`、`node scripts/check-skills.mjs`、`tests/plugin-patch-layers.test.mjs`、`tests/ui-contract.test.mjs` 及 `packages/forge-engineering-bundle/test/*.test.mjs` 执行离线覆盖；伴随包的范围声明、首次安装解析与失败状态由 `tests/companion-manifest.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/init-enterprise-plugin.test.mjs` 覆盖，设置页状态机/路由/交互由套件测试覆盖，桌面重启桥由 `services/forge-desktop/test/shell-workspace.test.mjs` 覆盖，均离线运行；
+- **包结构与闭环门禁**：由 `pnpm check:repo`、`pnpm check:tarballs`、`node scripts/check-skills.mjs`、`tests/plugin-patch-layers.test.mjs`、`tests/ui-contract.test.mjs` 及 `packages/forge-engineering-bundle/test/*.test.mjs` 执行离线覆盖；伴随包的范围声明、首次安装解析与失败状态由 `tests/companion-manifest.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/init-enterprise-plugin.test.mjs` 覆盖，Headless 补丁块管理、`HELUO_TEAMFLOW_UI=1` 逃生开关、设置页状态机/路由/交互与 `issue-delivery` 显式 `teamId: 'dev'` 契约由套件测试覆盖，桌面重启桥由 `services/forge-desktop/test/shell-workspace.test.mjs` 覆盖，均离线运行；
 - **隔离 Host 装配验证**：锁定 DSH 的[Host 回归](../../../tests/forge-enterprise-host.test.mjs)核对无匹配底座时无下游行或 Client、就绪时单策略且套件与单装不重复挂载、必要服务撤出后卸载；配置 dump 不单独算挂载。
-- **未联调外部项**：真实企业 DevOps CLI、Gitee 内网 `gh` CLI、企业 OS 凭据库联动及双端桌面 GUI 交互流程仍待外部环境实机联调。
+- **未联调外部项**：兼容 `0.3.x` 的 Teamflow 目标宿主 Headless 实测、真实企业 DevOps CLI、Gitee 内网 `gh` CLI、企业 OS 凭据库联动及双端桌面 GUI 交互流程仍待外部环境实机联调。
 - **内网浏览器自动化 Skill**：`packages/forge-engineering-bundle/test/browser-automation-skill.test.mjs` 覆盖 provider 注册、摘要无正文、`get()` 按 candidate 与 name 取正文、幂等卸载、无 skills 服务安静跳过与直接注册回退、资源文本必需项与三平台预设；`node scripts/check-skills.mjs` 校验 frontmatter 与内部链接。**未验**：Windows 10、macOS、Linux 目标环境的 npm registry 可达与认证、Edge/Chrome/Chromium 存在与版本兼容、平台 shell 与安全策略（`pwsh` 与 EDR/AppLocker、macOS Gatekeeper、Linux 系统库/显示/沙箱）、真实页面与登录态自动化。
 
 ## 实现与验证记录
 
-**实现边界**：`forge-engineering` 研发容器、`heluo.engineering.tab`、按需 `issue-delivery` Skill 与内网浏览器自动化 Skill、DevOps、Gitee 与五类开关；底座拥有共享策略，套件不复制身份或策略。伴随包（Teamflow）由 `heluo.companions` 声明：当前范围版本在研发套件首次受管安装时离线登记 `pending`，由宿主启动后后台异步完成一次受管安装，并由设置页与全局横幅提供状态、重试与重启；精确版本仍沿用交付 tgz 与同事务安装。
+**实现边界**：`forge-engineering` 研发容器、`heluo.engineering.tab`、按需 `issue-delivery` Skill（含 Headless 显式 `teamId: 'dev'` 与对话态工具闭环）与内网浏览器自动化 Skill、DevOps、Gitee 与五类开关；底座拥有共享策略，套件不复制身份或策略。伴随包（Teamflow）由 `heluo.companions` 声明：当前范围版本在研发套件首次受管安装时离线登记 `pending`，由宿主启动后后台异步完成一次受管安装并经 `src/teamflow-headless.mjs` 维护 `<profile>/cordis.patch.yml` 的 Headless 无浏览器 UI 托管块（支持 `HELUO_TEAMFLOW_UI=1` 排障恢复完整 UI），由设置页与全局横幅提供状态、重试与重启；精确版本仍沿用交付 tgz 与同事务安装。
 
 **验证结果与限制**：以 §7 的离线守卫及原生 Host 探针为根据；不能据此判断目标端 GUI 或研发服务端可用。
 

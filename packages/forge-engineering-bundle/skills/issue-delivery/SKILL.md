@@ -22,7 +22,7 @@ description: 把用户选定的 Issue 变成可追溯的待验收交付：核验
 
 1. 先声明：流程由用户/技能承载，本回合不手动交付：不 clone、不改代码、不 push、不建 PR、不关 Issue。
 2. 只做只读核实：`forge_gitee_issue_read`、`forge_devops_change_context`、`forge_gitee_delivery_snapshot`。
-3. 核实到最小集合（变更、仓库、范围、验收、要求版本、来源）后交接给原生 `teamflow_start`；执行权在 Teamflow。
+3. 核实到最小集合（变更、仓库、范围、验收、要求版本、来源）后以 `teamId: 'dev'` 交接给原生 `teamflow_start`；执行权在 Teamflow。
 4. 缺入口时如实列出缺哪项，不臆造替代通道。
 
 ## 依赖与短路
@@ -46,7 +46,7 @@ description: 把用户选定的 Issue 变成可追溯的待验收交付：核验
 
 ## 原生交接
 
-把已核实的范围、验收、提交要求和来源交给原生 Teamflow；由原生决定阶段与管理澄清关卡，本 Skill **不声称跳过**任何未支持的阶段，也不臆造参数。相同 Issue、仓库与要求版本再次进入时先查已有 run：运行中只跟踪，可续跑的原生续跑一次，已完成先核对版本。查询不完整或存在多个候选就暂停并请用户决定。
+Teamflow 默认 Headless 无浏览器 UI 运行，调用 `teamflow_start` **必传 `teamId: 'dev'`**（用户指定其他团队则透传），遇 `no-team` 不引导点 UI 按钮；进度与续跑均经原生工具对话闭环。由原生管阶段与澄清，本 Skill **不声称跳过**阶段、不臆造参数。同任务再入先查 run：运行中只跟踪，可续跑续跑一次，已完成先核版本；冲突或多候选交用户定。
 
 ## 证据边界
 

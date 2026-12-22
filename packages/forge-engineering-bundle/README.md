@@ -25,7 +25,8 @@ Issue 交付流程调用 Teamflow 工具，而 Teamflow 必须作为独立 bundl
 
 - 范围声明不随研发套件打包，也不要求构建机提供伴随包来源。套件首次经受管安装器装入后，安装器仅在本地离线写入 `pending` 状态（零联网、不调用包管理器）；已有依赖、安装目录或停用选择直接跳过并记 `skipped`。
 - 宿主启动并加载 `./teamflow` 后，在后台异步消费 `pending` 状态一次，经宿主 `PluginManager`（`inspect`/`installBundle`）按声明范围解析兼容当前宿主的最高版本并完成受管安装；失败只写入 `.heluo-engineering-auto-companions.json`，不回滚研发套件，也不阻塞宿主启动。
-- [client.js](client.js) 通过同源的 `./teamflow` 服务路由在设置页卡片与 `shell.overlay` 全局横幅间共享真实状态：后台自动安装进行中横幅静默不弹窗；未安装可安装、安装中禁用、失败显示可操作原因并可重试、成功显示已安装版本；`applied` 直接刷新生效，`restart-required` 时由桌面工作区桥提供一键重启。没有桌面桥的浏览器环境不宣称可以重启宿主，页面不展示复制命令或手写安装指南。
+- [client.js](client.js) 通过同源的 `./teamflow` 服务路由在设置页卡片与 `shell.overlay` 全局横幅间共享真实状态：后台自动安装进行中横幅静默不弹窗；未安装可安装、安装中禁用、失败显示可操作原因并可重试、成功显示已安装版本；`applied` 且未改写 profile 补丁层时直接刷新生效，`restart-required` 或写入 Headless 托管块时由桌面工作区桥提供一键重启。没有桌面桥的浏览器环境不宣称可以重启宿主，页面不展示复制命令或手写安装指南。
+- **Headless 无浏览器 UI 模式**：安装或启动对账确认 `dsh-plugin-teamflow` 已安装且启用后，`src/teamflow-headless.mjs` 通过按区间原子文本编辑向 `<profile>/cordis.patch.yml` 写入 `# heluo-teamflow-headless:begin..end` 托管块（停用包根行 `teamflow-host` 并插入子路径行 `dsh-plugin-teamflow/host`），使宿主仅加载后端服务与 12 个 `teamflow_*` 模型工具并跳过第三方浏览器工作台 UI；未安装、停用或卸载时自动清理托管块，不留悬空行。企业内经 `issue-delivery` Skill 显式传 `teamId: 'dev'` 拉起原生工具。内部排障可通过环境变量 `HELUO_TEAMFLOW_UI=1` 跳过写入并自动清理托管块以恢复原版完整浏览器 UI。
 - 精确版本声明仍保留原有交付形态：员工包构建机取得 tgz，把 `companions.json` 与伴随 tgz 随套件交付，由安装器在同一事务中暂存、安装、写回执和回滚；不支持把精确版本声明写成 `latest`。真实内网源认证、双端实机安装与重启尚未联调。
 
 ## 验证与已知限制

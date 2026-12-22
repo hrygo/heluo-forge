@@ -24,14 +24,27 @@ export {
 } from './skills.mjs';
 
 export {
+  applyTeamflowHeadlessBlock,
   createTeamflowHandler,
   createTeamflowService,
+  hasTeamflowHeadlessBlock,
+  isTeamflowUiEscapeEnabled,
+  PROFILE_PATCH_FILE,
+  reconcileTeamflowHeadlessPatch,
   registerTeamflowRoute,
+  removeTeamflowHeadlessBlock,
+  renderTeamflowHeadlessBlock,
   teamflowStatus,
   TEAMFLOW_API_PREFIX,
+  TEAMFLOW_HEADLESS_BEGIN,
+  TEAMFLOW_HEADLESS_END,
+  TEAMFLOW_HEADLESS_ENTRY_ID,
+  TEAMFLOW_HOST_ENTRY_ID,
+  TEAMFLOW_HOST_SUBPATH,
   TEAMFLOW_INSTALL_STATE_FILE,
   TEAMFLOW_PACKAGE,
   TEAMFLOW_RANGE,
+  TEAMFLOW_UI_ESCAPE_ENV,
   versionSatisfiesRange,
 } from './teamflow.mjs';
 

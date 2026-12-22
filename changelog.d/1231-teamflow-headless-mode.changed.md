@@ -1,0 +1,1 @@
+- 企业研发套件默认以 Headless 无浏览器 UI 模式挂载 Teamflow，避免第三方团队工作台面板干扰主界面，并支持通过环境变量 `HELUO_TEAMFLOW_UI=1` 恢复完整 UI 排障；同步更新 `issue-delivery` 技能契约显式传入 `teamId: 'dev'` 以确保对话态稳定拉起 `teamflow_*` 工具（#1231）。

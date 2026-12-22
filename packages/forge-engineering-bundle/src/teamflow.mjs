@@ -8,6 +8,37 @@
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  applyTeamflowHeadlessBlock,
+  hasTeamflowHeadlessBlock,
+  isTeamflowUiEscapeEnabled,
+  PROFILE_PATCH_FILE,
+  reconcileTeamflowHeadlessPatch,
+  removeTeamflowHeadlessBlock,
+  renderTeamflowHeadlessBlock,
+  TEAMFLOW_HEADLESS_BEGIN,
+  TEAMFLOW_HEADLESS_END,
+  TEAMFLOW_HEADLESS_ENTRY_ID,
+  TEAMFLOW_HOST_ENTRY_ID,
+  TEAMFLOW_HOST_SUBPATH,
+  TEAMFLOW_UI_ESCAPE_ENV,
+} from './teamflow-headless.mjs';
+
+export {
+  applyTeamflowHeadlessBlock,
+  hasTeamflowHeadlessBlock,
+  isTeamflowUiEscapeEnabled,
+  PROFILE_PATCH_FILE,
+  reconcileTeamflowHeadlessPatch,
+  removeTeamflowHeadlessBlock,
+  renderTeamflowHeadlessBlock,
+  TEAMFLOW_HEADLESS_BEGIN,
+  TEAMFLOW_HEADLESS_END,
+  TEAMFLOW_HEADLESS_ENTRY_ID,
+  TEAMFLOW_HOST_ENTRY_ID,
+  TEAMFLOW_HOST_SUBPATH,
+  TEAMFLOW_UI_ESCAPE_ENV,
+};
 
 export const TEAMFLOW_PACKAGE = 'dsh-plugin-teamflow';
 export const TEAMFLOW_RANGE = (() => {
@@ -336,8 +367,9 @@ function installFailureError(result) {
  * 查询 registry 并按范围安装固定伴随包。并发调用在同一个 service 内串行化；
  * 只允许套件声明的一个包名，始终由 PluginManager 处理版本与宿主兼容性。
  */
-export function createTeamflowService({ resolvePluginManager, resolveProfileDir, resolveStartedBundles, now = () => new Date(), inspect, installBundle, listVersions, updateBundle } = {}) {
+export function createTeamflowService({ resolvePluginManager, resolveProfileDir, resolveStartedBundles, now = () => new Date(), env = process.env, inspect, installBundle, listVersions, updateBundle } = {}) {
   let active = null;
+  let headlessRestartPending = false;
   const manager = () => {
     try {
       return typeof resolvePluginManager === 'function' ? resolvePluginManager() : null;
@@ -360,6 +392,20 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
       return undefined;
     }
   };
+  const syncHeadlessForStatus = (dir, observedStatus) => {
+    if (typeof dir !== 'string' || dir === '') {
+      return { ok: false, changed: false, active: false, reason: 'profile-unavailable' };
+    }
+    if (observedStatus === 'unknown' || observedStatus === 'installing') {
+      return { ok: true, changed: false, skipped: true, reason: observedStatus };
+    }
+    const shouldBeHeadless = observedStatus === 'installed' && !isTeamflowUiEscapeEnabled(env);
+    const outcome = reconcileTeamflowHeadlessPatch({ profileDir: dir, shouldBeHeadless });
+    if (outcome.changed === true && observedStatus === 'installed') {
+      headlessRestartPending = true;
+    }
+    return outcome;
+  };
   const status = async () => {
     const current = await teamflowStatus({
       pluginManager: manager(),
@@ -375,6 +421,13 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
         ...(current.latestVersion === undefined ? {} : { latestVersion: current.latestVersion }),
         ...(current.lastCheckedAt === undefined ? {} : { lastCheckedAt: current.lastCheckedAt }),
         ...(current.installedVersion === undefined ? {} : { installedVersion: current.installedVersion }),
+      };
+    }
+    if (current.status === 'installed' && headlessRestartPending && current.restartRequired !== true) {
+      return {
+        ...current,
+        restartRequired: true,
+        restartReason: 'headless-patch-updated',
       };
     }
     return current;
@@ -530,7 +583,12 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
           ...(registry === undefined ? {} : { registry, source: 'npm' }),
         });
       }
-      const requiresRestart = result.application === 'restart-required';
+      const headless = syncHeadlessForStatus(dir, verified.status);
+      const headlessChanged = verified.status === 'installed' && headless.changed === true;
+      const requiresRestart = result.application === 'restart-required' || headlessChanged;
+      const restartReason = result.application === 'restart-required' && typeof result.restartReason === 'string'
+        ? result.restartReason
+        : (headlessChanged ? 'headless-patch-updated' : undefined);
       const installedVersion = verified.installedVersion ?? version;
       written({
         status: 'installed',
@@ -551,8 +609,8 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
         source: 'npm',
         ...(registry === undefined ? {} : { registry }),
         restartRequired: requiresRestart,
-        ...(requiresRestart && typeof result.restartReason === 'string'
-          ? { restartReason: result.restartReason }
+        ...(requiresRestart && restartReason !== undefined
+          ? { restartReason }
           : {}),
       };
     }
@@ -826,7 +884,12 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
         const verified = await teamflowStatus({
           pluginManager: manager(), profileDir: dir, startedBundles: startedBundles(), now,
         });
-        const requiresRestart = result?.application === 'restart-required';
+        const headless = syncHeadlessForStatus(dir, verified.status);
+        const headlessChanged = verified.status === 'installed' && headless.changed === true;
+        const requiresRestart = result?.application === 'restart-required' || headlessChanged;
+        const restartReason = result?.application === 'restart-required' && typeof result?.restartReason === 'string'
+          ? result.restartReason
+          : (headlessChanged ? 'headless-patch-updated' : undefined);
         const nextVersion = verified.installedVersion ?? version;
         const checkedAt = now().toISOString();
         writeState(dir, {
@@ -854,8 +917,8 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
           source: 'npm',
           ...(registry === undefined ? {} : { registry }),
           restartRequired: requiresRestart,
-          ...(requiresRestart && typeof result?.restartReason === 'string'
-            ? { restartReason: result.restartReason }
+          ...(requiresRestart && restartReason !== undefined
+            ? { restartReason }
             : {}),
         };
       }
@@ -991,7 +1054,12 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
       const verified = await teamflowStatus({
         pluginManager: manager(), profileDir: dir, startedBundles: startedBundles(), now,
       });
-      const requiresRestart = result.application === 'restart-required';
+      const headless = syncHeadlessForStatus(dir, verified.status);
+      const headlessChanged = verified.status === 'installed' && headless.changed === true;
+      const requiresRestart = result.application === 'restart-required' || headlessChanged;
+      const restartReason = result.application === 'restart-required' && typeof result.restartReason === 'string'
+        ? result.restartReason
+        : (headlessChanged ? 'headless-patch-updated' : undefined);
       const nextVersion = verified.installedVersion ?? version;
       const checkedAt = now().toISOString();
       writeState(dir, {
@@ -1019,8 +1087,8 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
         source: 'npm',
         ...(registry === undefined ? {} : { registry }),
         restartRequired: requiresRestart,
-        ...(requiresRestart && typeof result.restartReason === 'string'
-          ? { restartReason: result.restartReason }
+        ...(requiresRestart && restartReason !== undefined
+          ? { restartReason }
           : {}),
       };
     }
@@ -1050,6 +1118,7 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
       pluginManager, profileDir: dir, startedBundles: startedBundles(), now,
     });
     if (current.status !== 'not-installed') {
+      syncHeadlessForStatus(dir, current.status);
       if (current.status === 'installed' || current.status === 'disabled' || current.status === 'incompatible') {
         writeState(dir, {
           status: 'skipped',
@@ -1071,6 +1140,26 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
     }
     const result = await install();
     return { triggered: true, result };
+  };
+  const reconcileHeadless = async () => {
+    const dir = profileDir();
+    if (typeof dir !== 'string' || dir === '') {
+      return { ok: false, changed: false, active: false, reason: 'profile-unavailable' };
+    }
+    if (active !== null) {
+      return { ok: true, changed: false, skipped: true, reason: 'installing' };
+    }
+    const current = await teamflowStatus({
+      pluginManager: manager(), profileDir: dir, startedBundles: startedBundles(), now,
+    });
+    const outcome = syncHeadlessForStatus(dir, current.status);
+    if (outcome.changed === true && current.status === 'installed') {
+      const prev = existsSync(statePath(dir)) ? readState(dir) : null;
+      if (prev !== null) {
+        writeState(dir, { ...prev, restartRequired: true }, now);
+      }
+    }
+    return { ...outcome, status: current.status };
   };
   const maybeAutoUpdate = async () => {
     const dir = profileDir();
@@ -1096,6 +1185,7 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
     setAutoUpdate,
     maybeAutoInstall,
     maybeAutoUpdate,
+    reconcileHeadless,
     isInstalling: () => active !== null,
   };
 }
@@ -1188,11 +1278,12 @@ const readContextService = (target, key) => {
 };
 
 /** 把路由接到当前 profile；webServer/pluginManager 缺失时只是没有 HTTP 入口。 */
-export function registerTeamflowRoute(ctx, { autoInstallDelayMs = TEAMFLOW_AUTO_INSTALL_DELAY_MS, autoUpdateIntervalMs = TEAMFLOW_AUTO_UPDATE_INTERVAL_MS } = {}) {
+export function registerTeamflowRoute(ctx, { autoInstallDelayMs = TEAMFLOW_AUTO_INSTALL_DELAY_MS, autoUpdateIntervalMs = TEAMFLOW_AUTO_UPDATE_INTERVAL_MS, env = process.env } = {}) {
   const service = createTeamflowService({
     resolvePluginManager: () => readContextService(ctx, 'pluginManager'),
     resolveProfileDir: () => readContextService(ctx, 'profileContext')?.dir,
     resolveStartedBundles: () => readContextService(ctx, 'profileContext')?.startedBundles,
+    env,
   });
   const delayMs = Number.isFinite(autoInstallDelayMs) && autoInstallDelayMs >= 0 ? autoInstallDelayMs : TEAMFLOW_AUTO_INSTALL_DELAY_MS;
   const intervalMs = Number.isFinite(autoUpdateIntervalMs) && autoUpdateIntervalMs > 0 ? autoUpdateIntervalMs : 0;
@@ -1222,9 +1313,11 @@ export function registerTeamflowRoute(ctx, { autoInstallDelayMs = TEAMFLOW_AUTO_
     autoInstallTimer = setTimeout(() => {
       autoInstallTimer = null;
       if (disposed) return;
-      void service.maybeAutoInstall().then((outcome) => {
+      void service.maybeAutoInstall().then(async (outcome) => {
         if (disposed || outcome?.triggered === true) return;
-        return service.maybeAutoUpdate();
+        await service.reconcileHeadless();
+        if (disposed) return;
+        await service.maybeAutoUpdate();
       }).catch(() => {});
     }, delayMs);
     autoInstallTimer.unref?.();
