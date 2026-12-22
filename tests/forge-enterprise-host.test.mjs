@@ -56,10 +56,10 @@ for (const [label, settings] of [
 test('native Host publishes the installer network zone record in the network field of the one base object', options, (t) => {
   const fx = setup(t);
   const entries = { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' };
-  const objectKeys = ['contractVersion', 'network', 'packageName', 'profile', 'version'];
+  const objectKeys = ['contractVersion', 'deps', 'network', 'packageName', 'profile', 'version'];
   const absent = fx.boot().before;
   assert.equal(absent.base.contractVersion, 1);
-  assert.deepEqual(Object.keys(absent.base).sort(), objectKeys, 'identity fields and the network zone, nothing else');
+  assert.deepEqual(Object.keys(absent.base).sort(), objectKeys, 'identity fields, network zone, and deps, nothing else');
   assert.deepEqual(absent.base.network, { zone: null, source: 'none', entries: null, entry: null });
   // 安装器写出的记录原样公布，底座不改写、不补默认入口；entry 是记录的那个区域的入口。
   writeFileSync(join(fx.dir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({ schema: 1, zone: 'office', entries, detectedAt: '2026-12-08T00:00:00.000Z' }));

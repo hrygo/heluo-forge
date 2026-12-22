@@ -328,7 +328,7 @@ export function observe(fx, ...extra) {
   assert.notEqual(status[control], 400, `the control path is not an IAM route (status ${status[control]})`);
   return { ...before, status, registered };
 }
-export const identityKeys = ['contractVersion', 'network', 'packageName', 'profile', 'version'];
+export const identityKeys = ['contractVersion', 'deps', 'network', 'packageName', 'profile', 'version'];
 
 /** The `xiaoyuan` namespace of a unified file, as the employee build writes it from the nine keys. */
 export const fileXiaoyuan = Object.freeze({
