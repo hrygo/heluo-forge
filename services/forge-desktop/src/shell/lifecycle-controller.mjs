@@ -41,6 +41,7 @@ export function createLifecycleController({ electron, options, context, log, now
     if (context.firstRun.firstRunInstall === null) bridge.dropWorkspaceVerification();
     bridge.stopIamWatch?.();
     const droppedToolchain = bridge.abortToolchainReconcile?.() ?? null;
+    const droppedUserPlugins = bridge.abortUserPluginsRestore?.() ?? null;
     timing.tell(code);
     bridge.stopPeriodicUpdateCheck();
     context.lifecycle.powerMonitor?.dispose();
@@ -53,6 +54,7 @@ export function createLifecycleController({ electron, options, context, log, now
       await bridge.stopRuntimeBounded();
     }
     await waitBounded(droppedToolchain);
+    await waitBounded(droppedUserPlugins);
     try {
       const { response } = await electron.dialog.showMessageBox({
         type: 'error',
@@ -89,6 +91,7 @@ export function createLifecycleController({ electron, options, context, log, now
     const droppedVerification = finishing === null ? bridge.dropWorkspaceVerification() : null;
     bridge.stopIamWatch?.();
     const droppedToolchain = bridge.abortToolchainReconcile?.() ?? null;
+    const droppedUserPlugins = bridge.abortUserPluginsRestore?.() ?? null;
     bridge.stopPeriodicUpdateCheck();
     bridge.endUpdateDownload();
     context.lifecycle.powerMonitor?.dispose();
@@ -104,6 +107,7 @@ export function createLifecycleController({ electron, options, context, log, now
     }
     await waitBounded(droppedVerification);
     await waitBounded(droppedToolchain);
+    await waitBounded(droppedUserPlugins);
     if (cliRepairing !== null) await cliRepairing;
     // The app leaves only once the web profile has. A stop that never completes keeps the app alive.
     if (context.workspace.runtime !== null) await context.workspace.runtime.stop();

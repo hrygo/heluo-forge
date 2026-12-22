@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { firstRunDone, installerTimings, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
 import { fail } from '../errors.mjs';
 import { archiveIncompatibleProfile, archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, exposeProfileCli, firstRunNeeded, hasRetiredEnterpriseProfile, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, profileCliRegistrationCurrent, profileExistsForReset, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
+import { hasPendingUserPlugins, restoreUserPlugins } from '../user-plugins.mjs';
 import { TITLE } from './messages.mjs';
 
 const DEFAULT_IAM_WATCH_BACKOFF_MS = Object.freeze([10_000, 15_000, 20_000, 30_000]);
@@ -274,6 +275,52 @@ export function createFirstRunController({ electron, options, context, log, now,
   function abortToolchainReconcile() {
     context.firstRun.toolchainReconcileAbort?.abort();
     return context.firstRun.toolchainReconcile;
+  }
+
+  /** Restore user-installed plugins in the background after a profile rebuild confirms startup. */
+  function reconcileUserPlugins() {
+    const profileDir = environment.resolvedProfileDir();
+    if (!hasPendingUserPlugins(profileDir) || context.lifecycle.quitting
+      || context.firstRun.firstRunInstall !== null || context.update.updateOperation
+      || context.firstRun.userPluginsRestore !== null) {
+      return null;
+    }
+    const controller = new AbortController();
+    context.firstRun.userPluginsRestoreAbort = controller;
+    const task = Promise.resolve().then(async () => {
+      const env = await environment.ensureEnv();
+      if (controller.signal.aborted || context.lifecycle.quitting) return;
+      const outcome = await restoreUserPlugins({
+        profileDir,
+        profile,
+        dsh: embeddedCommand,
+        env,
+        exec: (bin, args, opts) => exec(bin, args, { ...opts, signal: controller.signal }),
+        signal: controller.signal,
+        now,
+      });
+      if (controller.signal.aborted || context.lifecycle.quitting || outcome?.skipped) return;
+      log.info('user-plugins.restored', {
+        restored: outcome.restored.length,
+        failed: outcome.failed.length,
+        pending: outcome.pending.length,
+      });
+    }).catch((error) => {
+      if (controller.signal.aborted || context.lifecycle.quitting || error?.code === 'ABORT_ERR') return;
+      log.warn('user-plugins.restore-failed', {
+        ...(typeof error?.code === 'string' ? { code: error.code } : {}),
+      });
+    }).finally(() => {
+      if (context.firstRun.userPluginsRestore === task) context.firstRun.userPluginsRestore = null;
+      if (context.firstRun.userPluginsRestoreAbort === controller) context.firstRun.userPluginsRestoreAbort = null;
+    });
+    context.firstRun.userPluginsRestore = task;
+    return task;
+  }
+
+  function abortUserPluginsRestore() {
+    context.firstRun.userPluginsRestoreAbort?.abort();
+    return context.firstRun.userPluginsRestore;
   }
 
   function stopIamWatch() {
@@ -646,7 +693,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   }
 
   return {
-    requiresFirstRun, performFirstRun, repairCli, beginCliStartup, reconcileDeferredCli, reconcileDeferredToolchain, abortToolchainReconcile, stopIamWatch, confirmProfileStart,
+    requiresFirstRun, performFirstRun, repairCli, beginCliStartup, reconcileDeferredCli, reconcileDeferredToolchain, abortToolchainReconcile, reconcileUserPlugins, abortUserPluginsRestore, stopIamWatch, confirmProfileStart,
     firstRunFailureAction, retryFirstRun, selectNetworkZoneAndRetry, retryWorkspaceStart, resetAndRetryProfile, offerSetupRecovery,
     offerWorkspaceRecovery, withdrawWorkspaceRecovery,
   };

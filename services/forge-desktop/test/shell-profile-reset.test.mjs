@@ -868,3 +868,64 @@ test('PROFILE_OFFLINE_META_MISSING with recoverable recovery.json offers reset-s
   await until(() => existsSync(markerPath), 'reset-setup archives broken profile and succeeds');
   assert.equal(existsSync(lockDir), false);
 });
+
+test('dshVersion upgrade automatically snapshots and restores user-installed plugins after workspace loads', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profileDir = join(root, '.dsh', 'profiles', 'heluo-desktop');
+  const pkg = employeePackage(join(root, 'assets'), { version: '1.0.0' });
+  const digest = identifyEmployeePackage({ candidates: [pkg.directory] }).manifestDigest;
+  writeFirstRunMarker(markerPath, {
+    profile: 'heluo-desktop',
+    manifestDigest: digest,
+    dshVersion: '0.3.0-rc.1',
+  });
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-heluo-desktop',
+    private: true,
+    dependencies: {
+      '@heluo/forge-enterprise-bundle': 'file:./.heluo-foundation-archives/enterprise.tgz',
+      '@community/dsh-plugin-user-a': '^1.2.0',
+    },
+    dsh: {
+      profile: {
+        bundles: ['@heluo/forge-enterprise-bundle', '@community/dsh-plugin-user-a'],
+      },
+    },
+  }, null, 2));
+
+  const restoredCalls = [];
+  const fx = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    dshVersion: '0.3.0-rc.2',
+    exec: async (bin, args) => {
+      restoredCalls.push([bin, ...args]);
+      return { code: 0, stdout: 'ok', stderr: '' };
+    },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        mkdirSync(profileDir, { recursive: true });
+        writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+          name: 'dsh-profile-heluo-desktop',
+          private: true,
+          dependencies: {
+            '@heluo/forge-enterprise-bundle': 'file:./.heluo-foundation-archives/enterprise.tgz',
+          },
+          dsh: { profile: { bundles: ['@heluo/forge-enterprise-bundle'] } },
+        }, null, 2));
+        return { code: 0, lines: ['ok'], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    }),
+  });
+
+  const outcome = await fx.shell.outcome;
+  assert.equal(outcome.started, true);
+  await until(() => restoredCalls.some((call) => call.includes('@community/dsh-plugin-user-a@^1.2.0')),
+    'background restore to reinstall user-installed plugin after workspace loads');
+  assert.equal(existsSync(`${profileDir}.user-plugins.json`), false);
+});

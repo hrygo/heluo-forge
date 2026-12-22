@@ -3715,9 +3715,15 @@ function checkFoundationSelection(profile, { version, writesBase = false, engine
       activeStandalone.push(name);
     } else if (Array.isArray(retiredOut)) {
       // With desktop deliveries, the incoming extension list is the whole
-      // configuration. Same-version private_build reruns must retire a removed
-      // extension too, not keep it because the old peer still happens to match.
-      retiredOut.push(name);
+      // managed configuration. Retire removed file-delivered extensions (and
+      // any extension whose peer no longer matches), while preserving
+      // compatible user-installed registry extensions.
+      const managedDelivery = archivePathFor(profile, dependencies[name]) !== null;
+      if (managedDelivery || !currentValid) {
+        retiredOut.push(name);
+      } else {
+        activeStandalone.push(name);
+      }
     } else if (currentValid) {
       activeStandalone.push(name);
     } else if (tolerateUnmatched && declared && installed !== null) {

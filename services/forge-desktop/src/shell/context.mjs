@@ -94,6 +94,9 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
       deferredToolchainReconcile: false,
       toolchainReconcile: null,
       toolchainReconcileAbort: null,
+      // User-installed plugins restored asynchronously after a profile rebuild.
+      userPluginsRestore: null,
+      userPluginsRestoreAbort: null,
       iamWatchTimer: null,
       iamWatchInFlight: false,
       iamWatchAttempt: 0,
