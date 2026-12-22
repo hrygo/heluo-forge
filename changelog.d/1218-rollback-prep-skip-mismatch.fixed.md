@@ -1,1 +1,0 @@
-- 修复升级前准备桌面回滚归档遇 EXTENSION_VERSION_MISMATCH 时阻断向前升级的问题，并在诊断日志中补全 UPDATE_ROLLBACK_PREPARE_FAILED 等失败记录的原因说明（#1218）。

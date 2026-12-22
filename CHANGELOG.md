@@ -8,6 +8,50 @@
 
 ## [Unreleased]
 
+## [0.3.1-test.4] - 2026-12-22
+
+本版新增企业云文档接入插件、企业级统一运行期依赖管理与多端内网浏览器自动化技能，支持安装期按网络区域自动配置企业 npm/Python 源并注入内置 Python 运行时指引，小原 AI 助手改为开发与办公双网随包交付。同时优化托盘菜单、企业研发工具设置页自动更新、身份卡展示及右键工作区体验，完善 DSH 升级技能与变更日志预检门禁，修复升级重建保留用户自装插件、包源写入与回滚保护、Windows/Linux 应用图标及多处稳定性问题，并收敛旧版 Coremail 集成与本机独立制包入口。
+
+### Added
+
+- 新增 DSH 锁定版本升级技能与检查清单，覆盖相邻版本升级指南、版本单一真源、宿主接口、实验性 bundle 与锁定宿主验收（#1111）。
+- 桌面端携带内置运行时时注入全局 Python 环境提示指引，引导在无用户 Python、命中系统占位桩或缺少常用库时调用 load_workspace_dependencies 使用内置解释器（#1142）。
+- 新增内网浏览器自动化技能 enterprise-browser-automation：Windows、macOS、Linux 按平台预设先检查企业 npm 源，再按需安装 playwright-core 并用系统 Edge/Chrome 做浏览器级自动化（#1149）。
+- 员工包安装器按判定的网络区域把企业源写进终端：开发测试网、办公网各一个 npm 源和一个 Python 包索引，取自发布配置文档新增的 common.packageSources 段（四个键必填，并要求给出两个网络判定入口）。profile 的 .npmrc 在任何取包之前写入，用户级 ~/.npmrc 与 pip 配置在安装成功后写入；用户自己已配过源的文件保持不动，只在安装日志里记一笔；http 的 Python 索引同时写 trusted-host。迁移：发布管理员或 IT 在 HELUO_RELEASE_CONFIG 录入四个新键后再出包，缺一出包失败并点名路径（#1202）。
+- 企业底座新增统一运行期依赖管理能力（`forgeEnterpriseBase.deps`，复用内置 pnpm 与既有 `.npmrc`，支持三层配置合并、无状态实时解析、串行优先级队列与单飞去重），并接入 DevOps 与 Gitee 插件热重载
+- 新增云文档接入插件（@heluo/forge-plugin-wps），可在对话中列目录、搜索、查看详情、下载与上传企业云文档，列表和上传结果均带分享链接；桌面壳开启壳内登录会话复用时授权窗口可复用企业登录（#728）。
+- 上传采用两段式：第一次调用只读预检、绝不写远端，返回 `ready`/`conflict` 与一次性决策令牌；只有第二次带 `resolution` 与令牌的调用才真正上传。令牌绑定本地文件指纹（工作区相对路径/大小/sha256）与远端目标状态，任一变化即拒绝并返回 `DOCS_CONFLICT_STALE`；单句柄 `O_NOFOLLOW` 读取消除校验后替换窗口，同名检测优先精确名搜索、服务端 `400008007` 定向反查。
+- 下载基线改存 Profile 数据目录下的状态文件（原子写、仅当前用户可读、200 条 LRU），不再占用凭据库；控制面与数据面超时拆分，新增 `transferTimeoutMs`（默认 5 分钟）；授权回环遵循单活语义，重复登录复用同一尝试。
+- 新增云文档接入插件（@heluo/forge-plugin-wps），可在对话中列目录、搜索、查看详情、下载与上传企业云文档，列表和上传结果均带分享链接；同名上传先给出证据由用户选择覆盖或保留两者（#728）。
+
+### Changed
+
+- 关闭系统动画后，小原 Work 的初始化和启动等待页仍会显示「小原星跃」，点击画面或按空格即可开玩（#1088）。
+- 从侧栏打开技能管理时，「项目技能」优先选中当前对话所在的工作区。手动改选后，在面板内刷新或切换页签会保留选择，重开面板或切换对话后重新跟随当前对话（#1092）。
+- 左下角身份卡副标题不再显示「工号 · 部门」组合（与明细区重复），明细区不再展示部门路径；profileFields 的 departmentPath 映射保留采集，仅展示层不消费（#1112）。
+- 右键文件夹作为工作区打开后直接切入新对话并聚焦输入框，不再多余预填 @./ 文件引用（#1140）。
+- 桌面端（desktop）：精简系统托盘菜单宽度与文案，顶部仅保留应用名与版本号（移除运行中/未就绪等状态词），去掉更新通知的非全局快捷键列并缩短子菜单标签 (#1144)
+- 优化「企业研发工具」设置页为精简直观的卡片布局，隐藏底层工程术语并将自定义路径与秒级超时收纳至自动保存的高级设置区，同时在顶部新增统一的版本检查与自动更新功能（#1148）。
+- 日常 PR 的 changelog 碎片预检已接入本地 `pnpm check`；碎片策略失败会直接使 CI 分类作业失败，不再只在泛化汇总门禁报错（#1159）。
+- 按 2026-12-17 网关书面材料修订契约与设计：模型目录只要求 Authorization API Key、无容量/合规声明字段且查询失败可能返回 200 空列表；额度查询改记 UAG 管理控制面，不再假设 API Key 可调用 /quota。（#1165）。
+- 小原 AI 助手在开发测试网和办公网均随员工包安装，首次安装默认关闭，可在「插件」页开启。出包前需在发布配置中备齐两网的连接参数和 Pulsar 令牌（#1167）。
+- 记录 Forge Policy 目标宿主实机验收的环境阻塞（#1174）：本机只有 DSH 0.3.0-rc.4，目标 rc.2 不可得，完全权限档位下的确认卡验收尚未执行。
+- 企业底座关闭上游插件管理器的 npmmirror 公网回退源：企业 npm 源不可达时宿主不再转问公网，办公网里不多等一次注定超时的请求（#1202）。
+
+### Removed
+
+- 移除发布配置键 common.build.companionNpmRegistry 与制包参数 --companions-npm-registry：统一构建不再向任何注册表取伴随包，文档仍带该键时暂存以 CONFIG_UNKNOWN_KEY 停止。精确版本声明的伴随包只来自交给构建的伴随包目录（--companions-from），未给时必需的伴随包构建失败、可选的伴随包不入包。迁移：出包前从 HELUO_RELEASE_CONFIG 删掉这个键（#1202）。
+- 移除小原 Work 桌面端的 Coremail 深度融合集成及其专用制包、受管激活链，`dsh-coremail` 的发布与安装控制移交 Zy-Mail 上游（#565）。
+- 制包只经 GitHub CI 的统一构建：build-employee-package.mjs 与 env-contract.mjs 的 validate、stage 只以 --config-json 读发布配置文档，本机专用的配置入口（--config、--config-from-env、--build-config）和随公版交付的独立制包器一并退役，带了这些选项即以 BAD_ARGUMENT 拒绝。发布配置声明同时移除只经本机文件给出的 plugin.iam.secrets.clientSecretFile 和只供独立制包器使用的 plugin.gitee.* 5 个键：IAM 客户端密钥只经 plugin.iam.secrets.clientSecret 给出，文档里再写这些键按未知的键拒绝。需要指向模拟服务的测试包时在本机走同一个入口：合成取值写成一份发布配置文档（仓库之外、权限 0600），先 validate 核对，再以 --config-json <文件> 交给构建（#901）。
+
+### Fixed
+
+- 修复企业模型因旧版上下文设置超限而无法保存其他模型的问题。提示会指明出错的模型，改回合法值后立即消失（#1035）。
+- 修复升级前准备桌面回滚归档遇 EXTENSION_VERSION_MISMATCH 时阻断向前升级的问题，并在诊断日志中补全 UPDATE_ROLLBACK_PREPARE_FAILED 等失败记录的原因说明（#1218）。
+- 修复 Windows 任务栏偶发白标及 Linux (UOS/麒麟/GNOME) 显示默认齿轮图标问题，补齐 Windows AppUserModelID、安装后 Shell 图标缓存刷新、多尺寸 Linux 图标集、桌面文件 Icon/StartupWMClass 与窗口级图标配置。
+- 桌面端在 DSH 版本升级或配置重置触发 profile 归档重建时，自动保留用户自装插件清单并在工作台启动后后台逐包恢复，同时收窄扩展清理边界以避免误删用户通过源安装的兼容扩展
+- 修复员工包安装器写入企业包源时的三项边界问题：识别 pip 配置的冒号写法与带注释小节头并避免在同一小节重复写入 trusted-host；禁止通过 profile/.npmrc 符号链接或同路径别名覆写用户 ~/.npmrc；将用户级包源写入与 profile/.npmrc 回滚快照释放移至所有可失败安装步骤之后（#1241）。
+
 ## [0.3.1-test.3] - 2026-12-18
 
 本版启用面向已登录员工的桌面使用统计并补充技能名称、实际模型 ID 与桌面异常退出原因采集，优化 Windows 首次启动并发探测与安装进程树清理，改进系统托盘菜单分组、拆分桌面壳设计文档，并修复 Windows 右键菜单热唤起投递与「小原星跃」等待小游戏竞态无法显示的问题。
@@ -364,7 +408,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.3...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.4...HEAD
+[0.3.1-test.4]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.3...v0.3.1-test.4
 [0.3.1-test.3]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.2...v0.3.1-test.3
 [0.3.1-test.2]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.1...v0.3.1-test.2
 [0.3.1-test.1]: https://github.com/hrygo/heluo-forge/compare/v0.3.0...v0.3.1-test.1

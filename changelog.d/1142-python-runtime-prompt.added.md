@@ -1,1 +1,0 @@
-- 桌面端携带内置运行时时注入全局 Python 环境提示指引，引导在无用户 Python、命中系统占位桩或缺少常用库时调用 load_workspace_dependencies 使用内置解释器（#1142）。
