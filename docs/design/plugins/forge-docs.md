@@ -4,7 +4,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档编号 | CORP-DSH-DESIGN-037 |
+| 文档编号 | CORP-DSH-DESIGN-039 |
 | 文档名称 | 云文档接入插件（@heluo/forge-plugin-wps）详细设计 |
 | 版本 | V0.5 |
 | 文档状态 | 草案 |
