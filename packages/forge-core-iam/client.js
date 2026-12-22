@@ -2102,20 +2102,33 @@ window.__ModuleLoader__.load({
         : MAX_USER_CONTEXT_WINDOW;
     }
 
-    function findModelOptionValidationError(options, maxContextWindow = MAX_USER_CONTEXT_WINDOW) {
-      if (!options || typeof options !== 'object') return null;
-      const maxStr = formatCapacity(maxContextWindow) || String(maxContextWindow);
-      for (const opt of Object.values(options)) {
-        if (!opt || typeof opt !== 'object') continue;
-        const raw = opt.contextWindow !== undefined && opt.contextWindow !== null ? String(opt.contextWindow).trim() : '';
-        if (!raw) continue;
-        const parsed = parseCapacity(opt.contextWindow);
-        if (parsed === undefined) {
-          return `上下文窗口格式无效，请输入合法容量值（如 128K、${maxStr}）。`;
-        }
-        if (parsed > maxContextWindow) {
-          return `上下文窗口不能大于 ${maxStr}，无法保存。`;
-        }
+    function contextWindowError(value, limit) {
+      if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) return null;
+      const parsed = parseCapacity(value);
+      if (parsed === undefined) return `上下文窗口格式无效，请输入数字或 K/M（如 ${formatCapacity(limit)}）。`;
+      if (parsed > limit) return `上下文窗口不能大于 ${formatCapacity(limit)}，无法保存。`;
+      return null;
+    }
+
+    // Only restore compatible overrides from an older Host or browser cache.
+    // Never repair a live draft on save: invalid input must remain editable.
+    function restoredModelOptions(options, limit) {
+      return Object.fromEntries(Object.entries(options).map(([id, opt]) => {
+        if (!contextWindowError(opt?.contextWindow, limit)) return [id, opt];
+        const { contextWindow, ...other } = opt;
+        return [id, other];
+      }));
+    }
+
+    function findModelOptionValidationError(options, limit, models) {
+      for (const [id, opt] of Object.entries(options)) {
+        const error = contextWindowError(opt?.contextWindow, limit);
+        if (!error) continue;
+        const name = opt.name || models.find(model => model?.id === id)?.name;
+        const label = name && name !== id ? `${name}（${id}）` : id;
+        const raw = String(opt.contextWindow).trim();
+        const shown = raw.length > 32 ? raw.slice(0, 32) + '…' : raw;
+        return `${label} 的上下文为 ${shown}。${error}`;
       }
       return null;
     }
@@ -3543,21 +3556,18 @@ window.__ModuleLoader__.load({
       const displayName = opt.name || model.name || model.id;
       const maxUserContextWindow = resolveMaxUserContextWindow(view);
       const maxUserContextStr = formatCapacity(maxUserContextWindow) || String(maxUserContextWindow);
-      const defaultContextStr = formatCapacity(model.contextWindow ?? DEFAULT_CONTEXT_WINDOW);
+      // contextWindow includes the saved override. Compare presets against
+      // the original gateway declaration so reselecting one keeps its value.
+      const gatewayContext = model.gatewayContextWindow;
+      const fallbackContext = gatewayContext === undefined ? model.contextWindow : gatewayContext;
+      const defaultContextStr = formatCapacity(fallbackContext ?? DEFAULT_CONTEXT_WINDOW);
       const defaultMaxTokensStr = formatCapacity(model.maxTokens ?? DEFAULT_MAX_TOKENS);
       const contextRaw = opt.contextWindow !== undefined && opt.contextWindow !== null ? String(opt.contextWindow).trim() : '';
-      const contextParsed = contextRaw !== '' ? parseCapacity(opt.contextWindow) : undefined;
-      const contextVal = contextRaw !== ''
-        ? opt.contextWindow
-        : defaultContextStr;
+      const contextVal = contextRaw || (gatewayContext > maxUserContextWindow ? `网关声明 ${defaultContextStr}` : defaultContextStr);
       const maxTokensVal = opt.maxTokens !== undefined && String(opt.maxTokens).trim() !== ''
         ? opt.maxTokens
         : defaultMaxTokensStr;
-      const contextInvalid = contextRaw !== '' && contextParsed === undefined;
-      const contextExceedsMax = contextParsed !== undefined && contextParsed > maxUserContextWindow;
-      const contextError = contextInvalid
-        ? `请输入合法容量值（如 128K、${maxUserContextStr}）`
-        : (contextExceedsMax ? `上下文窗口不能大于 ${maxUserContextStr}` : null);
+      const contextError = contextWindowError(opt.contextWindow, maxUserContextWindow);
       const maxTokensInvalid = opt.maxTokens !== undefined && String(opt.maxTokens).trim() !== '' && parseCapacity(opt.maxTokens) === undefined;
       const currentModalities = Array.isArray(opt.inputModalities) ? opt.inputModalities : (model.inputModalities ?? ['text']);
       const hasImage = currentModalities.includes('image');
@@ -3677,21 +3687,25 @@ window.__ModuleLoader__.load({
                 h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 } },
                   h('div', { style: { display: 'flex', alignItems: 'center' } },
                     h('span', { className: 'fiam-field-title' }, '上下文窗口'),
-                    renderHelpTip(`单次请求允许的最大上下文容量。默认 ${formatCapacity(DEFAULT_CONTEXT_WINDOW)}，最大可设为 ${maxUserContextStr}，支持输入数字或 K/M（如 128K、${maxUserContextStr}）。建议不高于内部约定的规格上限，避免超限溢出。`, `上下文窗口提示 ${idx + 1}`),
+                    renderHelpTip(`单次请求的最大上下文容量。留空时使用${gatewayContext ? '网关声明' : '默认值'} ${defaultContextStr}。手动设置上限为 ${maxUserContextStr}，支持数字或 K/M（如 128K、${maxUserContextStr}）。`, `上下文窗口提示 ${idx + 1}`),
                   ),
-                  contextError
-                    ? h('span', { className: 'fiam-field-hint', style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 11 } }, contextError)
+                  gatewayContext
+                    ? h('span', { className: 'fiam-field-hint' }, `网关声明 ${defaultContextStr}`)
                     : null,
                 ),
                 h('input', {
                   type: 'text',
                   style: contextError ? { ...inputStyle, borderColor: 'var(--dsw-alias-state-error-primary)' } : inputStyle,
                   placeholder: defaultContextStr,
+                  'aria-invalid': Boolean(contextError),
                   value: opt.contextWindow ?? '',
                   'aria-label': `上下文窗口 ${idx + 1}`,
                   onChange: (e) => updateOptionField(model.id, 'contextWindow', e.target.value),
                   onBlur: (e) => commitOptionFieldOnBlur(model.id, 'contextWindow', e.target.value),
                 }),
+                contextError
+                  ? h('span', { className: 'fiam-field-hint', style: { color: 'var(--dsw-alias-state-error-primary)' } }, contextError)
+                  : null,
                 h('div', { className: 'fiam-capacity-presets' },
                   ...['64K', '128K', '200K', '256K', '1M'].map(preset => {
                     const presetParsed = parseCapacity(preset);
@@ -4269,6 +4283,7 @@ window.__ModuleLoader__.load({
           ? h('div', {
             role: 'status',
             'aria-live': 'polite',
+            style: { maxWidth: '100%', overflowWrap: 'anywhere' },
             className: `fiam-notice fiam-notice-${(modelNotice.includes('保存') || modelNotice.includes('生效') || modelNotice.includes('恢复') || modelNotice.includes('已添加') || modelNotice.includes('已删除') || modelNotice.includes('已更新')) && !modelNotice.includes('暂不可用') && !modelNotice.includes('未能') && !modelNotice.includes('无法') && !modelNotice.includes('未保存') && !modelNotice.includes('不能大于') && !modelNotice.includes('无效') ? 'success' : 'warn'}`,
           }, modelNotice)
           : null,
@@ -4414,10 +4429,12 @@ window.__ModuleLoader__.load({
     // 目录缓存、参数覆盖、筛选与就地保存是一组自洽状态：只依赖 view 与 viewBarrier，
     // 不跨到会话或凭据状态，因此单独成 hook。返回按 data/actions 分簇，供渲染入口直接接收。
     function useModelCatalogue({ view, viewBarrier, setView }) {
-      const initialModelOptions = readModelOptions();
+      const contextLimit = resolveMaxUserContextWindow(view);
+      const lastSyncedOptions = React.useRef(null);
+      lastSyncedOptions.current ??= restoredModelOptions(readModelOptions(), contextLimit);
       const [cachedModels, setCachedModels] = React.useState([]);
       const cacheKeyRef = React.useRef(null);
-      const [modelOptions, setModelOptions] = React.useState(initialModelOptions);
+      const [modelOptions, setModelOptions] = React.useState(lastSyncedOptions.current);
       const [expandedModels, setExpandedModels] = React.useState({});
       const [modelQuery, setModelQuery] = React.useState('');
       const [modelFilter, setModelFilter] = React.useState('all');
@@ -4429,9 +4446,8 @@ window.__ModuleLoader__.load({
       const [revealPersonal, setRevealPersonal] = React.useState(false);
       const [manualForm, setManualForm] = React.useState({ open: false, id: '', error: null, pending: false, removingId: null });
       const manualInFlightRef = React.useRef(false);
-      const lastSyncedOptions = React.useRef(initialModelOptions);
       // 草稿的最新值：事件回调里读它，避免闭包里拿到上一帧的状态。
-      const optionsRef = React.useRef(initialModelOptions);
+      const optionsRef = React.useRef(modelOptions);
       // 串行队列：一次 PUT 提交整份启用集，后改的不能被先到的应答覆盖。
       const saveQueue = React.useRef({ busy: false, next: null });
       React.useEffect(() => { optionsRef.current = modelOptions; }, [modelOptions]);
@@ -4601,11 +4617,7 @@ window.__ModuleLoader__.load({
       };
 
       const persistModelOptions = (nextOptions, successMessage = '模型精细化配置已保存并生效。') => {
-        const validationError = findModelOptionValidationError(nextOptions, resolveMaxUserContextWindow(view));
-        if (validationError) {
-          setModelNotice(validationError);
-          return Promise.resolve(false);
-        }
+        if (findModelOptionValidationError(nextOptions, contextLimit, modelList)) return Promise.resolve(false);
         const queue = saveQueue.current;
         let settle;
         const job = { options: nextOptions, message: successMessage, done: new Promise(resolve => { settle = resolve; }) };
@@ -4678,7 +4690,7 @@ window.__ModuleLoader__.load({
         // that never adopted the saved set would replace choices this panel has
         // not seen with the one row the person just toggled.
         if (!access || !access.modelOptions || typeof access.modelOptions !== 'object' || Array.isArray(access.modelOptions)) return;
-        const hostOptions = access.modelOptions;
+        const hostOptions = restoredModelOptions(access.modelOptions, resolveMaxUserContextWindow(nextView));
         const signature = JSON.stringify([nextView.subject ?? nextView.principal, hostOptions]);
         if (optionsSync.current.signature === signature) return;
         optionsSync.current.signature = signature;
@@ -4828,7 +4840,10 @@ window.__ModuleLoader__.load({
         data: {
           list: modelList, visible: visibleModels, enabledCount, options: modelOptions, expanded: expandedModels,
           query: modelQuery, setQuery: setModelQuery, filter: modelFilter, setFilter: setModelFilter,
-          toolbarRef, saving: modelSaving, notice: modelNotice, unsaved: hasUnsavedModelChanges,
+          toolbarRef, saving: modelSaving, unsaved: hasUnsavedModelChanges,
+          // Validation is a property of the current draft, including filtered
+          // rows. Reverting to a saved value does not trigger a save response.
+          notice: findModelOptionValidationError(modelOptions, contextLimit, modelList) ?? modelNotice,
           revealPersonal, setRevealPersonal, manual: manualForm,
         },
         actions: {

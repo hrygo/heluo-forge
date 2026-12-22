@@ -100,6 +100,15 @@ export function formatCapacity(value) {
   return String(value);
 }
 
+// The limit applies to explicit user overrides only. Restoring an old
+// selection and validating a new submission use the same capacity rules.
+export function contextWindowIssue(raw, limit = MAX_USER_CONTEXT_WINDOW) {
+  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) return null;
+  const parsed = parseCapacity(raw);
+  if (parsed === undefined) return 'invalid';
+  return parsed > limit ? 'exceeds_max' : null;
+}
+
 /**
  * Validate user-supplied model options against system-configured limits.
  * Rejects explicit contextWindow overrides that are unparseable or exceed maxContextWindow.
@@ -109,25 +118,22 @@ export function validateModelOptions(options, { maxContextWindow = MAX_USER_CONT
   const maxStr = formatCapacity(maxContextWindow) || String(maxContextWindow);
   for (const [id, opt] of Object.entries(options)) {
     if (!opt || typeof opt !== 'object' || Array.isArray(opt)) continue;
-    const raw = opt.contextWindow;
-    if (raw === undefined || raw === null) continue;
-    if (typeof raw === 'string' && raw.trim() === '') continue;
-    const parsed = parseCapacity(raw);
-    if (parsed === undefined) {
+    const reason = contextWindowIssue(opt.contextWindow, maxContextWindow);
+    if (reason === 'invalid') {
       return {
         ok: false,
         modelId: id,
         field: 'contextWindow',
-        reason: 'invalid',
+        reason,
         message: `上下文窗口格式无效，请输入合法容量值（如 128K、${maxStr}）。`,
       };
     }
-    if (parsed > maxContextWindow) {
+    if (reason === 'exceeds_max') {
       return {
         ok: false,
         modelId: id,
         field: 'contextWindow',
-        reason: 'exceeds_max',
+        reason,
         maxContextWindow,
         message: `上下文窗口不能大于 ${maxStr}，请调整后再保存。`,
       };

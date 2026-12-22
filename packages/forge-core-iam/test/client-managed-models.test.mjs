@@ -1276,3 +1276,103 @@ test('context window preset availability follows system maxContextWindow from vi
   const byLabel = name => nodes(panel.render()).find(node => node.props['aria-label'] === name);
   assert.equal(byLabel('上下文预设 1M 1').props.disabled, false, 'raising maxContextWindow unlocks 1M preset automatically');
 });
+
+async function contextPanel(t, modelOptions, models, storage) {
+  const writes = [];
+  const access = { ...view.modelAccess, modelOptions, models, maxContextWindow: 256000 };
+  const panel = await mountModels(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json({ ...view, modelAccess: access });
+    assert.equal(path, '/api/forge-iam/models');
+    assert.equal(init.method, 'PUT');
+    access.modelOptions = JSON.parse(init.body).options;
+    writes.push(access.modelOptions);
+    return Response.json({ ok: true, persisted: true, view: { ...view, modelAccess: access } });
+  }, { storage });
+  t.after(() => panel.close());
+  const by = label => nodes(panel.render()).find(node => node.props['aria-label'] === label);
+  const click = label => by(label).props.onClick();
+  const change = (label, value) => by(label).props.onChange({ target: { value } });
+  const blur = label => by(label).props.onBlur({ target: { value: by(label).props.value } });
+  return { panel, by, click, change, blur, writes, text: () => panel.text(panel.render()) };
+}
+
+test('context recovery permits an unrelated edit with a 1M gateway and legacy overrides outside the visible rows', async t => {
+  const { click, change, by, writes, text } = await contextPanel(t,
+    { flash: { contextWindow: '1M', maxTokens: '128K' }, qwen: {}, missing: { contextWindow: 512000, name: 'Keep' } },
+    [{ id: 'flash', contextWindow: 1000000, gatewayContextWindow: 1000000 }, { id: 'qwen', contextWindow: 200000 }]);
+  assert.equal(writes.length, 0);
+  assert.doesNotMatch(text(), /模型配置有未保存的修改|无法保存/u);
+  await click('配置 flash');
+  assert.equal(by('上下文窗口 1').props.value, '');
+  assert.equal(by('上下文窗口 1').props.placeholder, '1M');
+  assert.match(text(), /网关声明 1M/u);
+  await click('配置 flash');
+  await click('配置 qwen');
+  change('显示名称 2', 'Qwen');
+  await click('保存模型配置');
+  assert.deepEqual(writes, [{ flash: { maxTokens: '128K' }, qwen: { name: 'Qwen' }, missing: { name: 'Keep' } }]);
+});
+
+test('context warning follows the offending draft even when filtered out and clears on reverting without a write', async t => {
+  const { click, change, blur, text, writes, panel } = await contextPanel(t,
+    { chat: { contextWindow: '200K' }, vision: {} }, [{ id: 'chat', name: 'Chat' }, { id: 'vision' }]);
+  await click('配置 chat');
+  change('上下文窗口 1', '512K');
+  await blur('上下文窗口 1');
+  change('搜索模型', 'vision');
+  await click('配置 vision');
+  await click('保存模型配置');
+  const notice = nodes(panel.render()).find(node => node.props?.className?.includes('fiam-notice-warn'));
+  assert.match(panel.text(notice), /chat.*512K.*256K/u);
+  assert.equal(writes.length, 0);
+  change('搜索模型', '');
+  change('上下文窗口 1', '200K');
+  assert.doesNotMatch(text(), /无法保存|不能大于|模型配置有未保存的修改/u);
+  await blur('上下文窗口 1');
+  assert.equal(writes.length, 0);
+  change('上下文窗口 1', 'bad');
+  await blur('上下文窗口 1');
+  assert.match(text(), /格式无效/u);
+  change('上下文窗口 1', '256K');
+  assert.doesNotMatch(text(), /格式无效|无法保存|不能大于/u);
+  await blur('上下文窗口 1');
+  assert.deepEqual(writes, [{ chat: { contextWindow: '256K' }, vision: {} }]);
+});
+
+test('context presets compare against the gateway value, not the last saved override', async t => {
+  const { click, by, writes } = await contextPanel(t, { chat: { contextWindow: '200K' } },
+    [{ id: 'chat', contextWindow: 200000, gatewayContextWindow: 1000000 }]);
+  await click('配置 chat');
+  assert.equal(by('上下文窗口 1').props.placeholder, '1M');
+  await click('上下文预设 200K 1');
+  assert.equal(writes[0].chat.contextWindow, '200K');
+  assert.equal(by('上下文预设 1M 1').props.disabled, true);
+});
+
+test('stale capacity message disappears immediately when the input returns to the last saved value', async t => {
+  const { click, change, blur, text, writes } = await contextPanel(t, { chat: { contextWindow: '200K' } }, [{ id: 'chat' }]);
+  await click('配置 chat');
+  change('上下文窗口 1', '1M');
+  await blur('上下文窗口 1');
+  assert.match(text(), /无法保存/u);
+  change('上下文窗口 1', '200K');
+  assert.doesNotMatch(text(), /无法保存|不能大于/u);
+  await blur('上下文窗口 1');
+  assert.doesNotMatch(text(), /无法保存|模型配置有未保存的修改/u);
+  assert.equal(writes.length, 0);
+});
+
+test('context recovery discards a stale browser override but never a newly entered excess', async t => {
+  const { click, change, writes, by } = await contextPanel(t, undefined, [{ id: 'chat' }, { id: 'vision' }], {
+    'forge-iam.model-options.v1': JSON.stringify({ chat: { contextWindow: '1M', maxTokens: '32K' }, vision: {} }),
+  });
+  await click('配置 chat');
+  assert.equal(by('上下文窗口 1').props.value, '');
+  await click('配置 vision');
+  change('上下文窗口 2', '256K');
+  await click('保存模型配置');
+  assert.deepEqual(writes, [{ chat: { maxTokens: '32K' }, vision: { contextWindow: '256K' } }]);
+  change('上下文窗口 1', '1M');
+  await click('保存模型配置');
+  assert.equal(writes.length, 1);
+});

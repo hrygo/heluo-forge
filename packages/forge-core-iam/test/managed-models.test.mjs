@@ -2433,3 +2433,65 @@ test('updateModelOptions rejects contextWindow exceeding MAX_USER_CONTEXT_WINDOW
   // Existing saved options must remain intact after rejection.
   assert.equal(f.runtime.getView().models[0].contextWindow, 128000);
 });
+
+test('context recovery drops only obsolete overrides, including absent models, without writing on load', async t => {
+  const legacy = {
+    defaultModelId: 'flash',
+    models: {
+      flash: { contextWindow: '1M', maxTokens: '128K', name: 'Flash', reasoningEfforts: { high: 'high' } },
+      chat: { contextWindow: '256K' },
+      manual: { contextWindow: 262144, inputModalities: ['text', 'image'] },
+      absent: { contextWindow: '512K', name: 'Saved' },
+    },
+    manual: [{ id: 'manual' }],
+  };
+  const f = fixture({
+    selection: structuredClone(legacy),
+    fetch: async () => Response.json({ data: [
+      { id: 'flash', capabilities: { context_length: 1000000 } },
+      { id: 'chat', capabilities: { context_length: 128000 } },
+    ] }),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  const current = f.runtime.getView();
+  assert.deepEqual(current.modelOptions, {
+    flash: { maxTokens: '128K', name: 'Flash', reasoningEfforts: { high: 'high' } },
+    chat: { contextWindow: '256K' },
+    manual: { inputModalities: ['text', 'image'] },
+    absent: { name: 'Saved' },
+  });
+  assert.equal(current.defaultModelId, 'flash');
+  assert.deepEqual(current.enabled, Object.keys(legacy.models));
+  const byId = id => current.models.find(model => model.id === id);
+  assert.equal(byId('flash').contextWindow, 1000000);
+  assert.equal(byId('chat').gatewayContextWindow, 128000);
+  assert.equal(byId('chat').contextWindow, 256000);
+  assert.equal(byId('manual').contextWindow, 256000);
+  assert.equal(f.selectionWrites, 0);
+  assert.deepEqual(f.selection, legacy);
+  await assert.rejects(f.runtime.updateModelOptions(legacy.models), { code: 'IAM_REQUEST_INVALID' });
+  assert.equal(f.selectionWrites, 0);
+  const result = await f.runtime.updateModelOptions({ ...current.modelOptions, chat: { contextWindow: '200K' } });
+  assert.equal(result.persisted, true);
+  assert.equal(f.selectionWrites, 1);
+  assert.equal(f.selection.models.chat.contextWindow, '200K');
+  assert.deepEqual(f.selection.models.flash, current.modelOptions.flash);
+  assert.deepEqual(f.selection.models.manual, current.modelOptions.manual);
+});
+
+test('context recovery also applies to a default-only merge from a peer Host', async t => {
+  const f = fixture();
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  const merged = { models: { 'enterprise-chat': { contextWindow: '1M', maxTokens: '32K' } } };
+  await f.runtime.updateModelOptions(undefined, {
+    assertCurrent() {},
+    async verify() {},
+    async saveSelection() { return merged; },
+  }, { defaultModelId: 'enterprise-chat' });
+  const view = f.runtime.getView();
+  assert.deepEqual(view.modelOptions, { 'enterprise-chat': { maxTokens: '32K' } });
+  assert.equal(view.models[0].contextWindow, 256000);
+  assert.equal(merged.models['enterprise-chat'].contextWindow, '1M');
+});

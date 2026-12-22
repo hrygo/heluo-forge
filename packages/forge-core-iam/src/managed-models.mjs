@@ -36,6 +36,7 @@ import {
   normalizeGatewayBaseURL,
   validateManagedModels,
   validateModelOptions,
+  contextWindowIssue,
   parseCapacity,
   formatCapacity,
   buildReasoningEffortRange,
@@ -326,12 +327,17 @@ export const assertSendableCredential = key => {
  * A stored selection maps model id → overrides. An empty object is a real
  * value: it means "enabled, but nothing overridden".
  */
-function normalizeSelection(value) {
+function normalizeSelection(value, { restoring = false } = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const entries = [];
   for (const [id, option] of Object.entries(value)) {
     if (!isModelId(id)) continue;
-    entries.push([id, option && typeof option === 'object' && !Array.isArray(option) ? option : {}]);
+    const fields = option && typeof option === 'object' && !Array.isArray(option) ? { ...option } : {};
+    // An older Host could save a larger window. Preserve the enabled entry
+    // and every other setting, even when the model is absent from the list.
+    // New submissions are validated before normalization in applyOptions.
+    if (restoring && contextWindowIssue(fields.contextWindow)) delete fields.contextWindow;
+    entries.push([id, fields]);
   }
   return Object.fromEntries(entries);
 }
@@ -437,6 +443,7 @@ function catalogEntry(item) {
   return {
     id: item.id,
     name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : item.id,
+    gatewayContextWindow: contextWindow ?? null,
     contextWindow: contextWindow ?? DEFAULT_CONTEXT_WINDOW,
     maxTokens: maxTokens ?? DEFAULT_MAX_TOKENS,
     input: modalities ?? ['text'],
@@ -1378,7 +1385,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         manualModels = []; manualTruncated = 0;
         return;
       }
-      modelOptions = normalizeSelection(saved.models);
+      modelOptions = normalizeSelection(saved.models, { restoring: true });
       defaultModelId = typeof saved.defaultModelId === 'string' ? saved.defaultModelId : null;
       manualModels = Array.isArray(saved.manual) ? saved.manual.map((entry) => ({ ...entry })) : [];
       manualTruncated = Number.isInteger(saved.manualTruncated) ? saved.manualTruncated : 0;
@@ -2015,7 +2022,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     const merged = defaultSource ? selection : undefined;
     const nextManual = merged?.manual ?? manualModels;
     const nextRawModels = merged ? mergeAvailableModels(catalogModels, nextManual) : rawModels;
-    const savedOptions = merged?.models ?? nextMap;
+    const savedOptions = merged?.models ? normalizeSelection(merged.models, { restoring: true }) : nextMap;
     const nextModels = applyModelOptions(nextRawModels, savedOptions);
     let install;
     if (nextRawModels.length > 0) {
@@ -2200,11 +2207,12 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         hostDefaultModel: hostDefault,
         enabled: Object.keys(modelOptions),
         selectionError: selectionError ?? selectionWriteError,
-        models: models.map(({ id, name, source, hasManualEntry, contextWindow, maxTokens, inputModalities, reasoningEfforts, reasoning, streaming, compliance }) => ({
+        models: models.map(({ id, name, source, hasManualEntry, contextWindow, gatewayContextWindow, maxTokens, inputModalities, reasoningEfforts, reasoning, streaming, compliance }) => ({
           id,
           name,
           source: source ?? 'gateway',
           ...(hasManualEntry === true ? { hasManualEntry: true } : {}),
+          gatewayContextWindow: gatewayContextWindow ?? null,
           contextWindow: contextWindow ?? DEFAULT_CONTEXT_WINDOW,
           maxTokens: maxTokens ?? DEFAULT_MAX_TOKENS,
           inputModalities: inputModalities ?? ['text'],

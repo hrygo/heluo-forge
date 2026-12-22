@@ -2,6 +2,8 @@
 
 本页区分仓库离线用例、本机探针、历史实机记录和待企业联调事项。设计约束见[IAM 接入详细设计](../plugins/forge-iam.md)，模块准入见[设计索引](../README.md#22-实现与验证入口)。
 
+**企业模型上下文窗口**（2026-12-22，macOS ARM64，Node 24.22.3，[#1035](https://github.com/hrygo/heluo-forge/issues/1035)）。[面板回归](../../../packages/forge-core-iam/test/client-managed-models.test.mjs)与[宿主回归](../../../packages/forge-core-iam/test/managed-models.test.mjs)新增 7 项用例，在未修版全部失败，修复后通过。覆盖旧覆盖值、目录外条目、其他 Host 的合并回执、网关原始容量、预设重选与撤回错误。隔离 Chrome 加载实际插件客户端和合成模型视图，网关声明 `1M` 时可保存另一模型的名称与 `256K`。输入 `512K` 未发送写请求，改回原值 `200K` 后提示立即消失。真实员工包和企业网关待复测。
+
 **桌面使用统计**（2026-12-18，macOS arm64）。[隔离验证](../client-data-collection.md#54-个人统计隔离验证)覆盖从已登录头像菜单与设置分区进入、切换周期、查看日期与手动刷新。[客户端用例](../../../packages/forge-core-iam/test/client-stats.test.mjs)覆盖换号、卸载、刷新失败及未装配统计路由的菜单。实窗确认使用概览在左、Token 活动在右，窄窗口下概览在上。三个周期的概览均显示新建会话、发送消息、处理总时长和技能数，数字字号与「工具与技能」一致。顶部 Token 用量与热力图读取同一份本机日汇总。隔离会话刷新后显示总量 1,300、输入 1,000、其中缓存命中 200、输出 300。重新进入未重复累计。未展示预算和额度。使用正式路由和现有上报凭据引用通过本机隔离验证，实际员工制品、个人网关计量与企业查询授权待验。
 
 **图片请求回归**（2026-12-16，macOS arm64，Node 24.22.3，DSH 0.3.0-rc.2，[#1039](https://github.com/hrygo/heluo-forge/issues/1039)）。[企业模型探针](../../../scripts/probe/run-iam-managed-models-probe.mjs)使用实际附件存储、模型适配器、合成 PNG、模拟 IAM 和回环网关。修复前图片字节上限为 `NaN`，附件服务报 `INVALID_ATTACHMENT_REF`，网关未收到图片请求。只改错误分类时，图片占位文本会触发探针失败。
