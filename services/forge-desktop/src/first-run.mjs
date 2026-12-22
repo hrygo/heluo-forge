@@ -9,6 +9,7 @@ import { fail } from './errors.mjs';
 import { desktopSection, ENTERPRISE_CONFIG_FILE, readEnterpriseConfig } from './enterprise-config-file.mjs';
 import { ASSETS_DIR } from './layout.mjs';
 import { isLoopbackLiteral } from './navigation.mjs';
+import { captureUserPluginsSnapshot, pendingUserPluginsArchive } from './user-plugins.mjs';
 
 // Same names as the unified build writes (`scripts/build-employee-package.mjs`
 // and `scripts/lib/delivery.mjs`). The contract test beside the repository
@@ -1175,7 +1176,7 @@ function clearFoundationRecoveryLock(profileDir) {
 }
 
 export function archiveIncompatibleProfile({
-  profileDir, markerPath, clearRecoveryLock = false, now = () => new Date(), rename = renameSync, remove = rmSync,
+  profileDir, markerPath, clearRecoveryLock = false, managedPackages = [], now = () => new Date(), rename = renameSync, remove = rmSync,
 }) {
   let archivedTo = null;
   if (typeof profileDir === 'string' && profileDir !== '' && existsSync(profileDir)) {
@@ -1191,6 +1192,11 @@ export function archiveIncompatibleProfile({
       const pending = record?.startupConfirmed === false && existsSync(join(dirname(profileDir), record.archive));
       // Record the first archive before moving it so failed rebuilds and restarts keep its identity.
       if (!pending) writeBackupRecord(profileDir, { archive: basename(target), startupConfirmed: false });
+      try {
+        captureUserPluginsSnapshot({ profileDir, archiveName: basename(target), managedPackages, now });
+      } catch {
+        // Best-effort snapshot: a corrupted old manifest must never block profile recovery.
+      }
       rename(profileDir, target);
       archivedTo = target;
     } catch (error) {
@@ -1259,10 +1265,11 @@ export async function archiveProfileForRebuild({ assets, env, profileDir, marker
  * has started cleanly. Keep the identified archive, or the newest if the caller
  * requests no specific one. Leave manual backup directories untouched.
  */
-export function pruneManagedBackups({ profileDir, keepPath = null, remove = rmSync }) {
+export function pruneManagedBackups({ profileDir, keepPath = null, extraKeepNames = [], remove = rmSync }) {
   if (typeof profileDir !== 'string' || profileDir === '') return [];
   const parent = dirname(profileDir);
   const autoBackupPattern = managedBackupPattern(profileDir);
+  const protectedNames = new Set((extraKeepNames ?? []).filter((name) => typeof name === 'string' && name !== ''));
   const removed = [];
   try {
     const entries = readdirSync(parent)
@@ -1271,7 +1278,7 @@ export function pruneManagedBackups({ profileDir, keepPath = null, remove = rmSy
     const keptName = keepPath === null ? entries[0] : basename(keepPath);
     if (!entries.includes(keptName)) return removed;
     for (const entry of entries) {
-      if (entry === keptName) continue;
+      if (entry === keptName || protectedNames.has(entry)) continue;
       remove(join(parent, entry), { recursive: true, force: true });
       removed.push(join(parent, entry));
     }
@@ -1289,8 +1296,9 @@ export function confirmProfileBackup(profileDir) {
     if (record === null || record.startupConfirmed) return;
     const keepPath = join(dirname(profileDir), record.archive);
     if (!existsSync(keepPath)) return;
+    const protectedArchive = pendingUserPluginsArchive(profileDir);
     writeBackupRecord(profileDir, { ...record, startupConfirmed: true });
-    pruneManagedBackups({ profileDir, keepPath });
+    pruneManagedBackups({ profileDir, keepPath, extraKeepNames: protectedArchive ? [protectedArchive] : [] });
   } catch {
     // A missing or unreadable recovery record cannot justify deleting an archive.
   }

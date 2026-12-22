@@ -730,10 +730,12 @@ export function createUpdateController({ electron, options, context, log, now, r
         stopRuntime: async () => {
           await iamLogin.cancel();
           const droppedToolchain = bridge.abortToolchainReconcile?.() ?? null;
-          if (droppedToolchain !== null) {
+          const droppedUserPlugins = bridge.abortUserPluginsRestore?.() ?? null;
+          const droppedTasks = [droppedToolchain, droppedUserPlugins].filter((task) => task !== null);
+          if (droppedTasks.length > 0) {
             let timer = null;
             await Promise.race([
-              droppedToolchain,
+              Promise.allSettled(droppedTasks),
               new Promise((resolveWait) => {
                 timer = setTimeout(resolveWait, options.failureStopWaitMs ?? 5_000);
               }),

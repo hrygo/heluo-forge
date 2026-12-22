@@ -486,6 +486,7 @@ export function createWorkspaceController({ electron, options, context, log, now
         bridge.schedulePeriodicUpdateCheck();
         environment.scheduleLoginEnvRefresh();
         void bridge.reconcileDeferredToolchain?.();
+        void bridge.reconcileUserPlugins?.();
         if (checked?.status === 'available') void bridge.stageDownloadedUpdate();
       });
     };
@@ -596,6 +597,7 @@ export function createWorkspaceController({ electron, options, context, log, now
           bridge.schedulePeriodicUpdateCheck();
           environment.scheduleLoginEnvRefresh();
           void bridge.reconcileDeferredToolchain?.();
+          void bridge.reconcileUserPlugins?.();
         }, () => { context.workspace.reloading = false; });
         return true;
       }
