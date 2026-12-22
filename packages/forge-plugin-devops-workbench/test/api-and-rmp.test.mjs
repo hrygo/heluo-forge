@@ -15,7 +15,7 @@ import {
   parseBrandProfileResponse,
 } from '../src/shared/brand-profile.mjs';
 import { validateConfig } from '../src/shared/config.mjs';
-import { createDopClient } from '../src/shared/dop-client.mjs';
+import { createDopClient, projectMyProfile } from '../src/shared/dop-client.mjs';
 import { ERROR_CODES } from '../src/shared/errors.mjs';
 import { createPreferencesStore, validatePreferencesPatch } from '../src/shared/preferences.mjs';
 import { createRmpClient, extractTkCookie } from '../src/shared/rmp-sso.mjs';
@@ -110,6 +110,64 @@ test('DOP adapter sends bare Authorization header, projects myProfile, and refre
     (err) => err.code === ERROR_CODES.UPSTREAM_AUTH_DENIED && err.httpStatus === 403,
   );
   assert.equal(failRefreshCalls, 2);
+});
+
+test('projectMyProfile retains full team list beyond 100 items, resolves preferred/belongTo at tail, and pins them first', () => {
+  const rawTeams = Array.from({ length: 343 }, (_, idx) => ({
+    id: `team-${String(idx + 1).padStart(3, '0')}`,
+    name: `示例分队${idx + 1}`,
+    parent: { id: `grp-${idx % 12}`, name: `示例小组${idx % 12}` },
+    preferred: idx === 298,
+    belongTo: idx === 298,
+    asd: idx % 5 !== 0,
+    pcm: idx % 5 !== 0,
+    roles: [{ id: 'team_developer', permissions: [{ code: 'p_access' }] }],
+  }));
+  // 插入一条重复 id 与一条仅 belongTo=true 的尾部项，验证去重与置顶优先级
+  rawTeams.push({ ...rawTeams[10] });
+  rawTeams.push({
+    id: 'team-belong-only',
+    name: '示例归属分队',
+    parent: { id: 'grp-belong', name: '示例归属小组' },
+    preferred: false,
+    belongTo: true,
+    asd: true,
+    pcm: true,
+    roles: [{ id: 'team_user', permissions: [] }],
+  });
+
+  const profile = projectMyProfile({
+    loginCode: '000001',
+    name: '示例用户',
+    teams: rawTeams,
+  });
+
+  assert.equal(profile.teams.length, 344, '必须全量保留去重后的分队，不得在 100 项处截断');
+  assert.equal(profile.defaultTeamId, 'team-299', '位于第 299 位的 preferred 分队必须被识别为 defaultTeamId');
+  assert.equal(profile.teams[0].id, 'team-299', 'preferred+belongTo 分队必须置顶至第 0 位');
+  assert.equal(profile.teams[0].parentName, '示例小组10');
+  assert.equal(profile.teams[0].preferred, true);
+  assert.equal(profile.teams[0].belongTo, true);
+  assert.equal(profile.teams[1].id, 'team-belong-only', '仅 belongTo 分队紧随 preferred 之后置顶');
+  assert.equal(profile.teams[2].id, 'team-001', '其余普通分队保持后端原始相对顺序');
+  assert.equal(profile.teams[343].id, 'team-343', '尾部普通分队不得被丢弃');
+  for (const team of profile.teams) {
+    assert.equal('roles' in team, false);
+    assert.equal('permissions' in team, false);
+  }
+
+  // 当全部项均无 preferred / belongTo 时，defaultTeamId 回退首项且不伪造标记
+  const fallbackProfile = projectMyProfile({
+    loginCode: '000002',
+    name: '示例用户2',
+    teams: [
+      { id: 't-a', name: '示例分队A', parent: { name: '示例小组A' }, preferred: false, belongTo: false },
+      { id: 't-b', name: '示例分队B', parent: { name: '示例小组B' }, preferred: false, belongTo: false },
+    ],
+  });
+  assert.equal(fallbackProfile.defaultTeamId, 't-a');
+  assert.equal(fallbackProfile.teams[0].preferred, false);
+  assert.equal(fallbackProfile.teams[0].belongTo, false);
 });
 
 test('RMP client exchanges _tk once, caches it, sends form-urlencoded for getOutlineTree, and re-exchanges on 401', async (t) => {

@@ -5,7 +5,7 @@
  *   1. 零相对 ESM import/export，零内置 Mock，仅通过 require('react') 获取宿主 React；
  *   2. 点击左侧 sidebar.footer.action 时优先 openTab('forge-devops-workbench') 打开右侧多页签，
  *      基线宿主不支持或无当前会话时优雅降级为 shell.overlay 抽屉；
- *   3. 取消分队切换下拉框，顶栏仅保留只读端点提示（仅回环）、待办[N]▾ 与 定制；
+ *   3. 顶栏提供待办[N]▾、基于 myProfile 轻量化全量投影的分队下拉框（展示默认/归属徽标与所属小组）、只读回环端点提示与定制入口；
  *   4. 一期卡片动作只生成工程提示词，二次确认后填入草稿箱或剪贴板，绝不调用 send()/submit()。
  */
 window.__ModuleLoader__.load({
@@ -97,13 +97,47 @@ window.__ModuleLoader__.load({
   font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;cursor:pointer;transition:all .14s;white-space:nowrap;
 }
 .heluo-wb-todo-capsule:hover,.heluo-wb-todo-capsule.open{background:color-mix(in srgb,var(--wb-red) 16%,transparent);border-color:color-mix(in srgb,var(--wb-red) 40%,transparent)}
+.heluo-wb-team-wrap{position:relative;flex-shrink:1;min-width:0;max-width:172px}
 .heluo-wb-team-select{
-  height:28px;max-width:136px;padding:0 6px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--wb-border);
+  height:28px;max-width:100%;min-width:76px;padding:0 8px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--wb-border);
   background:var(--wb-sub-bg);color:var(--wb-text);font-size:12px;font-weight:500;cursor:pointer;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:1;min-width:72px;
+  display:inline-flex;align-items:center;justify-content:space-between;gap:5px;transition:all .14s;
 }
-.heluo-wb-team-select:focus{outline:none;border-color:var(--wb-blue)}
+.heluo-wb-team-select:hover:not(:disabled),.heluo-wb-team-select.open{border-color:var(--wb-blue-border);background:var(--wb-surface)}
+.heluo-wb-team-select:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--wb-blue);outline-offset:1px}
 .heluo-wb-team-select:disabled{opacity:.65;cursor:not-allowed}
+.heluo-wb-team-trigger-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.heluo-wb-team-caret{flex-shrink:0;font-size:10px;color:var(--wb-text-muted)}
+.heluo-wb-team-pop{
+  position:absolute;top:calc(100% + 7px);left:0;width:min(288px,calc(100vw - 32px));max-height:min(380px,65vh);
+  display:flex;flex-direction:column;background:var(--wb-surface);border:1px solid var(--wb-border);
+  border-radius:var(--dsw-radius-xl,12px);box-shadow:var(--dsw-elevation-panel,0 14px 36px color-mix(in srgb,black 18%,transparent));z-index:160;overflow:hidden;
+}
+.heluo-wb-team-search-wrap{
+  padding:8px;background:var(--wb-sub-bg);border-bottom:1px solid var(--wb-border-soft);
+  display:flex;align-items:center;gap:6px;flex-shrink:0;
+}
+.heluo-wb-team-search{
+  flex:1;min-width:0;height:28px;padding:0 8px;border-radius:var(--dsw-radius-sm,7px);border:1px solid var(--wb-border);
+  background:var(--wb-surface);color:var(--wb-text);font:inherit;font-size:12px;outline:none;
+}
+.heluo-wb-team-search:focus{border-color:var(--wb-blue)}
+.heluo-wb-team-count{flex-shrink:0;font-family:var(--wb-mono);font-size:11px;color:var(--wb-text-light)}
+.heluo-wb-team-list{padding:5px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;min-height:0}
+.heluo-wb-team-option{
+  width:100%;text-align:left;padding:7px 9px;border:none;border-radius:var(--dsw-radius-md,8px);background:transparent;
+  color:var(--wb-text);cursor:pointer;display:flex;flex-direction:column;gap:2px;transition:background .12s;font:inherit;
+}
+.heluo-wb-team-option:hover{background:var(--wb-hover-fill)}
+.heluo-wb-team-option.selected{background:var(--wb-blue-soft)}
+.heluo-wb-team-opt-main{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.heluo-wb-team-opt-title{display:inline-flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap}
+.heluo-wb-team-opt-name{font-size:12.5px;font-weight:500;color:var(--wb-text);line-height:1.35;word-break:break-word}
+.heluo-wb-team-option.selected .heluo-wb-team-opt-name{color:var(--wb-blue);font-weight:700}
+.heluo-wb-team-badge{font-size:10.5px;font-weight:600;padding:0 5px;height:18px;line-height:16px;border-radius:var(--dsw-radius-xs,4px)}
+.heluo-wb-team-opt-check{flex-shrink:0;font-size:12px;font-weight:700;color:var(--wb-blue)}
+.heluo-wb-team-opt-group{font-size:11px;color:var(--wb-text-muted);line-height:1.3;word-break:break-word}
+.heluo-wb-team-empty{padding:14px 10px;text-align:center;font-size:12px;color:var(--wb-text-light)}
 .heluo-wb-todo-badge{
   background:var(--wb-red);color:var(--wb-on-primary);font-family:var(--wb-mono);font-size:11px;font-weight:700;
   padding:0 6px;height:17px;line-height:17px;border-radius:99px;
@@ -1354,6 +1388,174 @@ ${CFG_CSS}`;
       );
     }
 
+    function TeamDropdown({
+      teams,
+      selectedTeamId,
+      disabled,
+      forceClose,
+      onOpen,
+      onTeamChange,
+    }) {
+      const [open, setOpen] = useState(false);
+      const [query, setQuery] = useState('');
+      const popRef = useRef(null);
+
+      const close = useCallback(() => {
+        setOpen(false);
+        setQuery('');
+      }, []);
+
+      useEffect(() => {
+        if (forceClose) close();
+      }, [forceClose, close]);
+
+      useDialogA11y({ open, onClose: close, busy: false, containerRef: popRef, trapFocus: false });
+
+      useEffect(() => {
+        if (!open || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined;
+        const onDocMouseDown = (e) => {
+          const target = e?.target;
+          if (!target) return;
+          if (popRef.current?.contains?.(target)) return;
+          if (typeof target.closest === 'function' && target.closest('[data-testid="wb-team-select"]')) return;
+          close();
+        };
+        document.addEventListener('mousedown', onDocMouseDown);
+        return () => document.removeEventListener?.('mousedown', onDocMouseDown);
+      }, [open, close]);
+
+      const selectedTeam = teams.find((item) => item.id === selectedTeamId) ?? teams[0] ?? null;
+      const normalizedQuery = query.trim().toLowerCase();
+      const filteredTeams = useMemo(() => {
+        if (!normalizedQuery) return teams;
+        return teams.filter((item) => {
+          const nameHit = String(item.name ?? '').toLowerCase().includes(normalizedQuery);
+          const groupHit = String(item.parentName ?? '').toLowerCase().includes(normalizedQuery);
+          return nameHit || groupHit;
+        });
+      }, [teams, normalizedQuery]);
+
+      const triggerTitle = selectedTeam
+        ? (selectedTeam.parentName ? `${selectedTeam.name} · ${selectedTeam.parentName}` : selectedTeam.name)
+        : '切换当前分队';
+
+      const handleToggle = () => {
+        if (disabled) return;
+        setOpen((prev) => {
+          const next = !prev;
+          if (next) {
+            onOpen?.();
+          } else {
+            setQuery('');
+          }
+          return next;
+        });
+      };
+
+      const handleSelect = (teamId) => {
+        close();
+        if (typeof onTeamChange === 'function' && teamId !== selectedTeamId) {
+          onTeamChange(teamId);
+        }
+      };
+
+      return h(
+        'div',
+        { className: 'heluo-wb-team-wrap' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: `heluo-wb-team-select${open ? ' open' : ''}`,
+            'aria-label': '切换分队',
+            'aria-haspopup': 'listbox',
+            'aria-expanded': open,
+            'data-testid': 'wb-team-select',
+            'data-value': selectedTeamId,
+            disabled: Boolean(disabled),
+            title: triggerTitle,
+            onClick: handleToggle,
+          },
+          h('span', { className: 'heluo-wb-team-trigger-name' }, selectedTeam?.name || '选择分队'),
+          h('span', { className: 'heluo-wb-team-caret', 'aria-hidden': 'true' }, open ? '▴' : '▾'),
+        ),
+        open
+          ? h(
+            'div',
+            {
+              ref: popRef,
+              tabIndex: -1,
+              className: 'heluo-wb-team-pop',
+              role: 'listbox',
+              'aria-label': '分队列表',
+              'data-testid': 'wb-team-dropdown',
+              onClick: (e) => e.stopPropagation(),
+            },
+            teams.length > 8
+              ? h(
+                'div',
+                { className: 'heluo-wb-team-search-wrap' },
+                h('input', {
+                  type: 'search',
+                  className: 'heluo-wb-team-search',
+                  'data-testid': 'wb-team-search',
+                  'aria-label': '搜索分队或小组',
+                  placeholder: '搜索分队或小组…',
+                  value: query,
+                  onChange: (e) => setQuery(e.target.value),
+                }),
+                h(
+                  'span',
+                  { className: 'heluo-wb-team-count' },
+                  normalizedQuery ? `${filteredTeams.length}/${teams.length}` : `${teams.length}`,
+                ),
+              )
+              : null,
+            h(
+              'div',
+              { className: 'heluo-wb-team-list' },
+              filteredTeams.length > 0
+                ? filteredTeams.map((team) => {
+                  const isSelected = team.id === selectedTeamId;
+                  return h(
+                    'button',
+                    {
+                      key: team.id,
+                      type: 'button',
+                      role: 'option',
+                      'aria-selected': isSelected,
+                      'data-testid': `wb-team-option-${team.id}`,
+                      className: `heluo-wb-team-option${isSelected ? ' selected' : ''}`,
+                      onClick: () => handleSelect(team.id),
+                    },
+                    h(
+                      'div',
+                      { className: 'heluo-wb-team-opt-main' },
+                      h(
+                        'div',
+                        { className: 'heluo-wb-team-opt-title' },
+                        h('span', { className: 'heluo-wb-team-opt-name' }, team.name),
+                        team.preferred
+                          ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue heluo-wb-team-badge' }, '默认')
+                          : null,
+                        team.belongTo
+                          ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-green heluo-wb-team-badge' }, '归属')
+                          : null,
+                      ),
+                      isSelected ? h('span', { className: 'heluo-wb-team-opt-check', 'aria-hidden': 'true' }, '✓') : null,
+                    ),
+                    team.parentName
+                      ? h('div', { className: 'heluo-wb-team-opt-group' }, team.parentName)
+                      : null,
+                  );
+                })
+                : h('div', { className: 'heluo-wb-team-empty' }, '未找到匹配的分队或小组'),
+            ),
+          )
+          : null,
+      );
+    }
+
     function TopBar({
       bootstrap,
       summary,
@@ -1407,29 +1609,14 @@ ${CFG_CSS}`;
             )
             : null,
           isReady && teams.length > 0
-            ? h(
-              'select',
-              {
-                className: 'heluo-wb-team-select',
-                'aria-label': '切换分队',
-                'data-testid': 'wb-team-select',
-                value: selectedTeamId,
-                disabled: Boolean(busyAction),
-                title: '切换当前分队（默认选中默认分队）',
-                onChange: (e) => {
-                  if (typeof onTeamChange === 'function') {
-                    onTeamChange(e.target.value);
-                  }
-                },
-              },
-              teams.map((team) =>
-                h(
-                  'option',
-                  { key: team.id, value: team.id },
-                  `${team.name}${team.id === defaultTeamId || team.preferred ? '（默认）' : ''}`,
-                ),
-              ),
-            )
+            ? h(TeamDropdown, {
+              teams,
+              selectedTeamId,
+              disabled: Boolean(busyAction),
+              forceClose: showTodos,
+              onOpen: onCloseTodos,
+              onTeamChange,
+            })
             : null,
           bootstrap?.isLoopbackEndpoint
             ? h('span', { className: 'heluo-wb-badge-local', title: '127.0.0.1 / localhost' }, t('banner.localLoopback'))
