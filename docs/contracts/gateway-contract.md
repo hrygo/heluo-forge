@@ -6,19 +6,21 @@
 |---|---|
 | 文档编号 | CORP-DSH-GW-001 |
 | 文档名称 | AI 网关契约 |
-| 版本 | V3.0.2 |
+| 版本 | V3.0.3 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | 网关团队（DSH 平台组代拟） |
 | 负责 | 网关团队 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-03 |
+| 最后更新 | 2026-12-22 |
 | 门禁 | G0 方向与 P0 联调；G1 接入契约；G2 运行参数、联调与安全准入 |
 
 > 编制依据：2026-10-23 需求方确认专用访问与生命周期要求，见[需求基线 §4.6](../requirements/requirements-baseline.md#46-模型访问身份与专用凭证要求)及[评审稿](../architecture/gateway-identity-review.md)。企业级 AI 网关技术规范 V2.1（正式评审稿，文件状态为「正在修改」，审核与批准待定）作为建设标准输入；本契约是不兼容的目标契约评审稿，**未冻结**，不表示已实现、已联调或已批准。路线 B（长效凭据 + 实时 IAM 身份令牌双因子协同）已由[需求基线](../requirements/requirements-baseline.md)选定为受管个人助手方案；上游规范仍在修改，本契约未冻结。凭据前缀、17 个标准服务端点、SSE 心跳与错误码词表以上述规范为依据；身份令牌形态、网关验签能力、账号状态事件通道与撤权时限待提供方书面确认。
 >
 > 关联文档：[总体架构 ADR-16](../architecture/platform-architecture.md)、[推广方案](../plans/rollout-plan.md)、[网关新函](../collaboration/gateway-confirmation-letter.md)、[IAM 原函及补充清单](../collaboration/iam-confirmation-letter.md)、[凭据路线设计](../design/credential-modes.md)、[模型网关接入详细设计](../design/plugins/forge-gateway.md)。
+
+> 2026-12-17 网关书面材料（模型列表接口说明，产品 2.3.0，文档 2026-12-16；UAG 额度/用量查询，2.3.0）已固化 `/models` 的鉴权与字段、以及额度查询走管理员控制面的事实。本版据此修订 §4.1.4、§4.2、§4.3、§4.4；推理链路的身份头、错误与重试仍待确认，真实企业网关端到端取证未完成。
 
 ## 1. 结论
 
@@ -92,6 +94,10 @@
 
 推理和目录查询的字段、取值、出现条件及本机 HTTP/SDK 实测清单见 [AI 网关请求头契约](gateway-request-headers.md)。
 
+#### 4.1.4 模型目录查询的鉴权（2026-12-17 书面）
+
+`GET /api/v1/models` 只要求 `Authorization: Bearer <API Key>`，无其他身份头要求、无请求参数；目录查询不走路线 B 的 `X-IAM-Token` 双因子。Heluo 当前仍按请求头契约向目录请求发送版本头与默认 `User-Agent`，网关是否忽略这些额外头待联调确认。客户端按 `${baseURL}/models` 拼接；2026-12-17 材料给出的路径是 `/api/v1/models`，`baseURL` 的最终前缀约定（配到 `/api/v1` 还是网关兼容 `/v1`）与旧地址兼容性待确认。
+
 ### 4.2 额度与计量
 
 | 维度 | 键 | 说明 |
@@ -103,7 +109,9 @@
 | 窗口 | 日 / 月 / 滑动窗口 | 由网关统一配置与计算，客户端通过标准端点查询当前水位 |
 
 - 计数维度覆盖输入 Tokens、输出 Tokens、推理 Tokens（Reasoning Tokens）及调用次数；费用按照模型基线单价动态核算。
-- 网关提供标准配额查询端点 `GET ${baseUrl}/quota`，返回结构包含团队总额、已用额度、重置时间戳及明细列表。
+- **不存在供 API Key 调用的 `/quota` 用户接口。** 2026-12-17 书面材料确认，额度/用量是 UAG 控制面管理接口，使用管理员登录 token（`POST /api/auth/login`，access_token 5 分钟、refresh_token 7 天），不是员工 API Key 的自查询接口；接口位于 `/api/v1/admin-users*`、`/api/v1/teams/{team}/members/{user}/budget`、`/api/v1/agents/{id}/budget-quota`、`/api/v1/finops/drilldown/*`、`/api/v1/personal-credentials/*` 等管理面。控制面 token 属高敏凭据，只放服务端、独立管理员账号专用，不下发到桌面端或打包产物。客户端 V1 不接入额度查询。
+- 额度模型：用户额度按团队计（无跨团队总额）；Key 无独立额度，归到智能体或属主成员额度；个人凭据额度仅超级管理员可读。`limit_value=0` 且 `enabled=false` 表示未单独设限，不是额度为 0。达到拦截红线（默认 95%）即拒绝，响应形如 `{"error":"budget_exhausted","budget_scope":"...","reset_at":"..."}`。
+- 额度同步的部署归属（谁提供服务端管理员 token、部署位置、权限与审计）待另立设计确认。
 
 ### 4.3 超额与错误映射
 
@@ -135,6 +143,8 @@
 | `rpm_limit_exceeded` / `tpm_limit_exceeded` | 429 | 触发每分钟请求数或 Token 速率上限 | 读取 `Retry-After` 响应头执行指数退避重试 |
 | `gateway_overloaded` / `503` | 503 | 网关过载或底层推理集群排队满载 | 读取 `Retry-After` 实施退避重试；重试上限不超过 3 次 |
 
+> 2026-12-17 模型目录接口错误形状为 `{"error":{"code","message"},"request_id"}`，错误码包括 `API_KEY_MISSING`(401)、`API_KEY_INVALID`(401)、`CREDENTIAL_OWNER_UNAVAILABLE`(403)、`ROUTE_NOT_FOUND`(404)、`UPSTREAM_BAD_RESPONSE`(502)。目录查询暂时失败时网关仍可能返回 **200 + 空列表**，不能据此判定「无可用模型」。额度拦截响应是字符串型 `error` 加 `budget_scope`、`reset_at`，与上表 OpenAI 错误对象形状不同，客户端需同时识别；`budget_exhausted` 是额度耗尽，不是限流。
+
 ### 4.4 服务端点契约与流式协议
 
 网关对外暴露 17 个符合规范的标准端点。核心大模型与多模态端点基于 `${baseUrl}` 相对拼接：
@@ -150,8 +160,8 @@
    - `POST ${baseUrl}/images/generations`：文本生成图像。
    - `POST ${baseUrl}/moderations`：独立安全围栏检测端点。
    - `POST / GET ${baseUrl}/batches`、`${baseUrl}/batches/{batch_id}`：异步批量推理提交与状态查询。
-   - `GET ${baseUrl}/models`：动态模型目录查询；响应中为每个模型附带 `capabilities`（模态、流式、上下文长度、最大输出）与 `compliance`（合规等级、部署区域）元数据。
-   - `GET ${baseUrl}/quota`：配额与用量实时查询端点。
+   - `GET ${baseUrl}/models`：模型目录查询（2026-12-17 材料路径为 `/api/v1/models`）；OpenAI 兼容返回 `{object:'list', data:[{id, object:'model', created, owned_by}]}`；无容量/上下文长度声明字段；`created` 为列表生成时间，不是模型发布时间；只返回该 Key 有权限的模型。
+   - 无 API Key 可调用的 `/quota`；额度/用量查询属 UAG 控制面（见 §4.2）。
 2. **领域扩展与管理路由**：
    - `POST ${baseUrl}/credentials/self-service/issue`：凭据自助申请端点。
    - `POST ${baseUrl}/credentials/self-service/rotate`：凭据自助轮换端点。
@@ -161,7 +171,7 @@
 
    MCP 与 Agent 端点使用独立协议族前缀，不由 `${baseUrl}` 拼接。
 
-   上述端点是网关对外协议面。客户端 V1 实现 `${baseUrl}/chat/completions` 与 `${baseUrl}/models` 两个端点；`/quota` 及其余端点随对应管控面开放再接入，不在首版验收范围。
+   上述端点是网关对外协议面。客户端 V1 实现 `${baseUrl}/chat/completions` 与 `${baseUrl}/models` 两个端点；额度查询不接入客户端 V1，其余端点随对应管控面开放再接入，不在首版验收范围。
 3. **SSE 流式心跳规范**：
    - 网关对所有开启 `stream: true` 的长连接按 15 秒周期发送 `: ping - <timestamp>\n\n`。
    - 客户端流式解析器遇到首字符为 `:` 的行必须静默丢弃，严禁作为内容数据进行 JSON 解析。
@@ -206,4 +216,8 @@
 | P1 | 阶段一 IAM 访问令牌的受众与范围 | IAM 团队 | 阶段一上送的是 IAM 现有访问令牌；其 `aud` / `scope` 是否覆盖网关、是否需要网关专用受众令牌待书面确认。未确认前该路径按残余风险记账，不宣称主体强比对已具备 |
 | P1 | 网关 V2.1 生产环境地址与自服务签发端点可用性 | 网关团队 | 跟踪 Issue #181，待生产环境发布后联调 |
 | P2 | 客户端设置界面 `baseUrl` 与双凭据注入落地 | 平台研发组 | 关联设计 CORP-DSH-DESIGN-005 V1.1.0 与代码实现 |
+| P0 | 推理链路的 `X-IAM-Token` 出境边界、`invalid_iam_token`、限流/过载、`Retry-After` 与重试契约 | 网关团队 | 2026-12-17 材料只覆盖 `/models` 与 UAG 控制面，未覆盖推理端点；令牌是否被消费、是否进日志仍无结论 |
+| P0 | 真实企业网关端到端取证 | 平台研发组 / 网关团队 | 地址/路径拼接、SSE 冒号心跳、User-Agent、失败或未授权结果需实机窗口；接口文档不等于端到端证据 |
+| P1 | `baseURL` 前缀约定与旧地址兼容性 | 网关团队 | 材料路径 `/api/v1/models` 与客户端 `${baseURL}/models` 的拼接关系、`/v1` 兼容与迁移策略待确认 |
+| P1 | 额度同步服务归属 | 网关团队 / 平台研发组 | 管理员 token 的服务端归属、部署位置、权限与审计需另立设计确认 |
 | P2 | 网关错误码词表与错误分流状态机 | 平台研发组 | 关联 `forge-iam` 错误处理状态机；`invalid_iam_token` 不可自动重试 |
