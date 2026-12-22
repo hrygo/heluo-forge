@@ -186,9 +186,12 @@ function workflowTriggers(text, event) {
 
 // The unified build is the one workflow that writes to the repository: it
 // creates the draft Release and uploads assets (CORP-DSH-PLAN-026 §4.0). Every
-// other workflow stays read-only. The write grant is admitted only under the
+// other workflow stays read-only; the single exception is the recovery workflow
+// that may re-run an existing release run after GitHub cancelled a job it never
+// assigned a hosted runner to. The write grant is admitted only under the
 // conditions below, each of which removes one way the grant could be misused.
 export const RELEASE_BUNDLE_WORKFLOW = '.github/workflows/release-bundle.yml';
+export const RELEASE_RUNNER_RECOVERY_WORKFLOW = '.github/workflows/release-runner-recovery.yml';
 const RELEASE_TRIGGERS = ['push:', "tags: ['v*']", 'workflow_dispatch:'];
 const SECRET_REFERENCE = /\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}/gu;
 // A whole line that is one `NAME: ${{ secrets.SECRET }}` mapping and nothing else.
@@ -457,6 +460,60 @@ export function checkReleaseBundleWorkflow(lines) {
   return problems;
 }
 
+export function checkReleaseRunnerRecoveryWorkflow(lines) {
+  const problems = [];
+  const label = RELEASE_RUNNER_RECOVERY_WORKFLOW.slice(RELEASE_RUNNER_RECOVERY_WORKFLOW.lastIndexOf('/') + 1);
+  const text = lines.join('\n');
+
+  if (lines.some((line) => /^\s+permissions:\s*$/u.test(line))) {
+    problems.push(`${label} must not declare job-level permissions`);
+  }
+  const permissionBlock = lines.findIndex((line) => /^permissions:\s*$/u.test(line));
+  if (permissionBlock === -1) {
+    problems.push(`${label} must declare top-level permissions`);
+  } else {
+    const entries = nestedLines(lines, permissionBlock).map((line) => line.trim()).sort();
+    const expected = ['actions: write', 'checks: read', 'contents: read'];
+    if (JSON.stringify(entries) !== JSON.stringify(expected)) {
+      problems.push(`${label} top-level permissions must be exactly actions: write, checks: read and contents: read`);
+    }
+  }
+
+  const triggerBlock = lines.findIndex((line) => /^on:\s*$/u.test(line));
+  if (triggerBlock === -1) {
+    problems.push(`${label} must declare an on: trigger block`);
+  } else {
+    const triggers = directChildren(lines, triggerBlock);
+    if (triggers.length !== 1 || keyOf(triggers[0].line) !== 'workflow_run') {
+      problems.push(`${label} may only trigger on workflow_run`);
+    } else {
+      const spec = directChildren(lines, triggers[0].index).map((child) => child.line.trim());
+      if (JSON.stringify(spec) !== JSON.stringify(['workflows: [release-bundle]', 'types: [completed]'])) {
+        problems.push(`${label} workflow_run must listen only for completed release-bundle runs`);
+      }
+    }
+  }
+
+  for (const [index, line] of lines.entries()) {
+    if (!/^\s*(?:-\s*)?uses:\s*actions\/checkout@/u.test(line)) continue;
+    if (!stepKeys(lines, index).includes('persist-credentials: false')) {
+      problems.push(`${label} checkout at line ${index + 1} must set persist-credentials: false`);
+    }
+  }
+
+  if (/\$\{\{\s*secrets\./u.test(text)) problems.push(`${label} must not read repository secrets`);
+  for (const [pattern, description] of [
+    [/github\.event\.workflow_run\.head_repository\.full_name == github\.repository/u, 'a same-repository workflow_run guard'],
+    [/startsWith\(github\.event\.workflow_run\.head_branch, 'v'\)/u, 'a v* source-name guard'],
+    [/github\.event\.workflow_run\.path == '\.github\/workflows\/release-bundle\.yml'/u, 'a release-bundle path guard'],
+    [/github\.event\.workflow_run\.conclusion != 'success'/u, 'a non-success conclusion guard'],
+    [/github\.ref == format\('refs\/heads\/\{0\}', github\.event\.repository\.default_branch\)/u, 'a default-branch guard'],
+  ]) {
+    if (!pattern.test(text)) problems.push(`${label} must contain ${description}`);
+  }
+  return problems;
+}
+
 export function checkRepo(root) {
   const errors = [];
   const counts = { required: 0, packages: 0, services: 0, workflows: 0, tracked: 0 };
@@ -619,6 +676,11 @@ export function checkRepo(root) {
       if (/^\s+contents:\s*write\s*$/m.test(text)) {
         errors.push(`repo: ${name} must not declare contents: write; only ${RELEASE_BUNDLE_WORKFLOW} may`);
       }
+    }
+    if (name === RELEASE_RUNNER_RECOVERY_WORKFLOW) {
+      errors.push(...checkReleaseRunnerRecoveryWorkflow(text.replace(/\r$/gm, '').split('\n')));
+    } else if (/^\s+actions:\s*write\s*$/m.test(text)) {
+      errors.push(`repo: ${name} must not declare actions: write; only ${RELEASE_RUNNER_RECOVERY_WORKFLOW} may`);
     }
     for (const match of text.matchAll(/^[ \t]*(?:-[ \t]*)?uses:[ \t]*([^\r\n]*)$/gm)) {
       const reference = match[1].replace(/\s+#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2');
