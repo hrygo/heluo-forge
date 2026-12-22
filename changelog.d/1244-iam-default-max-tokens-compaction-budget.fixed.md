@@ -1,0 +1,1 @@
+- 修复企业模型默认输出未计入 DSH 压缩预算的问题：将 `DEFAULT_MAX_TOKENS` 由 `64K` 调整为 `32K`（兼顾默认 `off ~ high` 深度推理空间），让归一化后的默认与网关声明 `maxTokens` 均进入 `configuredMaxTokens`，前后端统一校验生效 `(contextWindow, maxTokens)` 的压缩预算可解性并按最小损失顺序恢复旧配置，同时补齐 `gatewayMaxTokens` 预设对比、不可解预设禁用与提前压缩提示（#1244）。

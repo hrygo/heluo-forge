@@ -9,6 +9,10 @@ import {
   DEFAULT_CONTEXT_WINDOW,
   MAX_USER_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
+  DEFAULT_COMPACTION_BUDGET,
+  computeCompactionBudget,
+  maxTokensIssue,
+  restoreModelOption,
   normalizeGatewayBaseURL,
   validateManagedModels,
   validateModelOptions,
@@ -134,10 +138,10 @@ test('buildThinkingLevelMap correctly maps levels and disables unused with null'
   assert.equal(map.minimal, null);
 });
 
-test('applyModelOptions overlays custom options on raw model lists and defaults to 256K context window and 64K maxTokens', () => {
+test('applyModelOptions overlays custom options on raw model lists and defaults to 256K context window and 32K maxTokens', () => {
   assert.deepEqual(THINKING_LEVELS, ['off', 'low', 'medium', 'high', 'xhigh', 'max']);
   assert.equal(DEFAULT_CONTEXT_WINDOW, 256000);
-  assert.equal(DEFAULT_MAX_TOKENS, 64000);
+  assert.equal(DEFAULT_MAX_TOKENS, 32000);
   const raw = [
     { id: 'model-a', name: 'Raw A', input: ['text'] },
     { id: 'model-b', name: 'Raw B', contextWindow: 65536, maxTokens: 8192, input: ['text'] },
@@ -161,7 +165,7 @@ test('applyModelOptions overlays custom options on raw model lists and defaults 
   assert.equal(overlaid[0].name, 'Custom A');
   assert.equal(overlaid[0].contextWindow, 128000);
   assert.equal(overlaid[0].maxTokens, 32000);
-  assert.equal(overlaid[0].hasCustomMaxTokens, true);
+  assert.equal('hasCustomMaxTokens' in overlaid[0], false);
   assert.deepEqual(overlaid[0].inputModalities, ['text', 'image']);
   assert.equal(overlaid[0].reasoning, true);
   assert.ok(overlaid[0].thinkingLevelMap);
@@ -172,15 +176,15 @@ test('applyModelOptions overlays custom options on raw model lists and defaults 
   assert.equal(overlaid[1].name, 'Raw B');
   assert.equal(overlaid[1].contextWindow, 65536);
   assert.equal(overlaid[1].maxTokens, 8192);
-  assert.equal(overlaid[1].hasCustomMaxTokens, false);
+  assert.equal('hasCustomMaxTokens' in overlaid[1], false);
   assert.deepEqual(overlaid[1].inputModalities, ['text']);
   assert.equal(overlaid[1].reasoning, true);
 
   // Model C uses the fallback capacities.
   assert.equal(overlaid[2].contextWindow, 256000);
-  assert.equal(overlaid[2].maxTokens, 64000);
+  assert.equal(overlaid[2].maxTokens, 32000);
   assert.equal(formatCapacity(overlaid[2].contextWindow), '256K');
-  assert.equal(formatCapacity(overlaid[2].maxTokens), '64K');
+  assert.equal(formatCapacity(overlaid[2].maxTokens), '32K');
 });
 
 test('buildReasoningEffortRange and getReasoningEffortBounds support lower and upper bound selection', () => {
@@ -333,4 +337,98 @@ test('validateModelOptions enforces MAX_USER_CONTEXT_WINDOW and supports custom 
 
   // Raising the system limit allows higher values without changing UI logic.
   assert.deepEqual(validateModelOptions({ 'm1': { contextWindow: '1M' } }, { maxContextWindow: 1000000 }), { ok: true });
+});
+
+test('computeCompactionBudget matches DSH compaction-basic formula and exact thresholds', () => {
+  assert.deepEqual(DEFAULT_COMPACTION_BUDGET, { headroomTokens: 32000, thresholdRatio: 0.8, retainRatio: 0.16 });
+
+  const b32 = computeCompactionBudget(256000, 32000);
+  assert.equal(b32.messageBudget, 224000);
+  assert.equal(b32.pressureBudget, 192000);
+  assert.equal(b32.threshold, 192000);
+  assert.equal(b32.retainBudget, 35840);
+  assert.equal(b32.solvable, true);
+  assert.equal(b32.earlyCompaction, true);
+
+  const b16 = computeCompactionBudget(256000, 16000);
+  assert.equal(b16.threshold, 204800);
+  assert.equal(b16.solvable, true);
+  assert.equal(b16.earlyCompaction, false);
+
+  const b128_64 = computeCompactionBudget(128000, 64000);
+  assert.equal(b128_64.pressureBudget, 32000);
+  assert.equal(b128_64.threshold, 32000);
+  assert.equal(b128_64.retainBudget, 10240);
+  assert.equal(b128_64.solvable, true);
+  assert.equal(b128_64.earlyCompaction, true);
+
+  assert.equal(computeCompactionBudget(64000, 32000).solvable, false);
+  assert.equal(computeCompactionBudget(128000, 128000).solvable, false);
+  assert.equal(computeCompactionBudget(70096, 32000).solvable, true);
+  assert.equal(computeCompactionBudget(70095, 32000).solvable, false);
+});
+
+test('maxTokensIssue rejects non-integer, zero, negative, and non-numeric values', () => {
+  assert.equal(maxTokensIssue(undefined), null);
+  assert.equal(maxTokensIssue(''), null);
+  assert.equal(maxTokensIssue('32K'), null);
+  assert.equal(maxTokensIssue(16000), null);
+  assert.equal(maxTokensIssue('abc'), 'invalid');
+  assert.equal(maxTokensIssue('0'), 'invalid');
+  assert.equal(maxTokensIssue('-8K'), 'invalid');
+  assert.equal(maxTokensIssue(1.5), 'invalid');
+  assert.equal(maxTokensIssue(Number.MAX_SAFE_INTEGER + 1), 'invalid');
+});
+
+test('restoreModelOption applies 3A minimal-loss fallback in priority order', () => {
+  // Invalid single fields are dropped first while keeping valid companion fields
+  assert.deepEqual(
+    restoreModelOption({ contextWindow: '1M', maxTokens: '32K', name: 'keep' }),
+    { maxTokens: '32K', name: 'keep' },
+  );
+  assert.deepEqual(
+    restoreModelOption({ contextWindow: '128K', maxTokens: 'bad', name: 'keep' }),
+    { contextWindow: '128K', name: 'keep' },
+  );
+  // Solvable early-compaction pair (128K/64K) is preserved intact
+  assert.deepEqual(
+    restoreModelOption({ contextWindow: '128K', maxTokens: '64K' }),
+    { contextWindow: '128K', maxTokens: '64K' },
+  );
+  // Unsolvable pair drops maxTokens first; keeps contextWindow when (contextWindow, base maxTokens) is solvable
+  assert.deepEqual(
+    restoreModelOption({ contextWindow: '128K', maxTokens: '128K' }, {
+      model: { id: 'm1', gatewayContextWindow: 256000, gatewayMaxTokens: 32000 },
+    }),
+    { contextWindow: '128K' },
+  );
+  // Drops contextWindow only when dropping maxTokens is still unsolvable against gateway maxTokens
+  assert.deepEqual(
+    restoreModelOption({ contextWindow: '64K', maxTokens: '64K' }, {
+      model: { id: 'm1', gatewayContextWindow: 256000, gatewayMaxTokens: 64000 },
+    }),
+    {},
+  );
+});
+
+test('validateModelOptions validates maxTokens and compaction solvability only when user overrides capacity', () => {
+  const models = [
+    { id: 'gw-unsolvable', name: 'Small GW', gatewayContextWindow: 64000, gatewayMaxTokens: 64000 },
+    { id: 'm-ok', name: 'Normal', gatewayContextWindow: 256000, gatewayMaxTokens: 32000 },
+  ];
+  // Pure gateway-declared unsolvable model with empty user override must not block saving
+  assert.deepEqual(validateModelOptions({ 'gw-unsolvable': {} }, { models }), { ok: true });
+  // Early-compaction solvable pair (128K/64K) is accepted
+  assert.deepEqual(validateModelOptions({ 'm-ok': { contextWindow: '128K', maxTokens: '64K' } }, { models }), { ok: true });
+
+  const badOut = validateModelOptions({ 'm-ok': { maxTokens: 'bad' } }, { models });
+  assert.equal(badOut.ok, false);
+  assert.equal(badOut.field, 'maxTokens');
+  assert.equal(badOut.reason, 'invalid');
+
+  const unsolvable = validateModelOptions({ 'm-ok': { contextWindow: '64K', maxTokens: '32K' } }, { models });
+  assert.equal(unsolvable.ok, false);
+  assert.equal(unsolvable.field, 'maxTokens');
+  assert.equal(unsolvable.reason, 'compaction_budget');
+  assert.match(unsolvable.message, /不满足压缩预算/);
 });

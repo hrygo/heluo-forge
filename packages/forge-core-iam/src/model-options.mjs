@@ -15,7 +15,12 @@ export const REASONING_EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', '
 // The standalone client.js bundle mirrors these fallbacks. Its rendering tests guard parity.
 export const DEFAULT_CONTEXT_WINDOW = 256000;
 export const MAX_USER_CONTEXT_WINDOW = 256000;
-export const DEFAULT_MAX_TOKENS = 64000;
+export const DEFAULT_MAX_TOKENS = 32000;
+export const DEFAULT_COMPACTION_BUDGET = Object.freeze({
+  headroomTokens: 32000,
+  thresholdRatio: 0.8,
+  retainRatio: 0.16,
+});
 export const MAX_MODEL_ID_LENGTH = 200;
 export const MAX_MANUAL_MODELS = 100;
 
@@ -100,43 +105,174 @@ export function formatCapacity(value) {
   return String(value);
 }
 
+const isBlankCapacity = raw => raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '');
+
 // The limit applies to explicit user overrides only. Restoring an old
 // selection and validating a new submission use the same capacity rules.
 export function contextWindowIssue(raw, limit = MAX_USER_CONTEXT_WINDOW) {
-  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) return null;
+  if (isBlankCapacity(raw)) return null;
   const parsed = parseCapacity(raw);
-  if (parsed === undefined) return 'invalid';
+  if (parsed === undefined || !Number.isSafeInteger(parsed) || parsed <= 0) return 'invalid';
   return parsed > limit ? 'exceeds_max' : null;
 }
 
+export function maxTokensIssue(raw) {
+  if (isBlankCapacity(raw)) return null;
+  if (typeof raw === 'number' && (!Number.isSafeInteger(raw) || raw <= 0)) return 'invalid';
+  const parsed = parseCapacity(raw);
+  return parsed === undefined || !Number.isSafeInteger(parsed) || parsed <= 0 ? 'invalid' : null;
+}
+
 /**
- * Validate user-supplied model options against system-configured limits.
- * Rejects explicit contextWindow overrides that are unparseable or exceed maxContextWindow.
+ * Evaluate DSH compaction-basic pressure budget solvability for an effective (W, O) pair.
+ * Matches `@deepseek-ai/dsh-compaction-basic`:
+ *   messageBudget = W - O
+ *   pressureBudget = messageBudget - headroomTokens
+ *   threshold = floor(min(W * thresholdRatio, pressureBudget))
+ *   retainBudget = floor(messageBudget * retainRatio)
  */
-export function validateModelOptions(options, { maxContextWindow = MAX_USER_CONTEXT_WINDOW } = {}) {
+export function computeCompactionBudget(contextWindow, maxTokens, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
+  const headroomTokens = Number.isFinite(compactionBudget?.headroomTokens) && compactionBudget.headroomTokens >= 0
+    ? compactionBudget.headroomTokens : DEFAULT_COMPACTION_BUDGET.headroomTokens;
+  const thresholdRatio = Number.isFinite(compactionBudget?.thresholdRatio) && compactionBudget.thresholdRatio > 0 && compactionBudget.thresholdRatio <= 1
+    ? compactionBudget.thresholdRatio : DEFAULT_COMPACTION_BUDGET.thresholdRatio;
+  const retainRatio = Number.isFinite(compactionBudget?.retainRatio) && compactionBudget.retainRatio >= 0 && compactionBudget.retainRatio < 1
+    ? compactionBudget.retainRatio : DEFAULT_COMPACTION_BUDGET.retainRatio;
+  const messageBudget = contextWindow - maxTokens;
+  const pressureBudget = messageBudget - headroomTokens;
+  const ratioThreshold = Math.floor(contextWindow * thresholdRatio);
+  const threshold = Math.floor(Math.min(ratioThreshold, pressureBudget));
+  const retainBudget = Math.floor(messageBudget * retainRatio);
+  const solvable = pressureBudget > 0 && retainBudget < threshold;
+  const earlyCompaction = solvable && pressureBudget < ratioThreshold;
+  return {
+    contextWindow,
+    maxTokens,
+    headroomTokens,
+    thresholdRatio,
+    retainRatio,
+    messageBudget,
+    pressureBudget,
+    threshold,
+    retainBudget,
+    solvable,
+    earlyCompaction,
+  };
+}
+
+function modelLabel(id, opt, model) {
+  const name = (typeof opt?.name === 'string' && opt.name.trim()) || (typeof model?.name === 'string' && model.name.trim());
+  return name && name !== id ? `${name}（${id}）` : id;
+}
+
+function baseCapacities(model) {
+  const hasGatewayContext = model && Object.hasOwn(model, 'gatewayContextWindow');
+  const hasGatewayMaxTokens = model && Object.hasOwn(model, 'gatewayMaxTokens');
+  return {
+    contextWindow: (hasGatewayContext ? model.gatewayContextWindow : model?.contextWindow) ?? DEFAULT_CONTEXT_WINDOW,
+    maxTokens: (hasGatewayMaxTokens ? model.gatewayMaxTokens : model?.maxTokens) ?? DEFAULT_MAX_TOKENS,
+  };
+}
+
+/**
+ * Restore one saved model override using minimal-loss fallback:
+ * 1. Drop invalid/out-of-limit single fields first.
+ * 2. If the effective (W, O) pair still fails compaction solvability, drop maxTokens
+ *    first and re-check; drop contextWindow only if it still fails.
+ */
+export function restoreModelOption(opt, {
+  maxContextWindow = MAX_USER_CONTEXT_WINDOW,
+  model,
+  compactionBudget = DEFAULT_COMPACTION_BUDGET,
+} = {}) {
+  const fields = opt && typeof opt === 'object' && !Array.isArray(opt) ? { ...opt } : {};
+  if (contextWindowIssue(fields.contextWindow, maxContextWindow)) delete fields.contextWindow;
+  if (maxTokensIssue(fields.maxTokens)) delete fields.maxTokens;
+  const hasContext = !isBlankCapacity(fields.contextWindow);
+  const hasMaxTokens = !isBlankCapacity(fields.maxTokens);
+  if (hasContext || hasMaxTokens) {
+    const base = baseCapacities(model);
+    const checkSolvable = () => {
+      const effectiveW = !isBlankCapacity(fields.contextWindow) ? parseCapacity(fields.contextWindow) : base.contextWindow;
+      const effectiveO = !isBlankCapacity(fields.maxTokens) ? parseCapacity(fields.maxTokens) : base.maxTokens;
+      return computeCompactionBudget(effectiveW, effectiveO, compactionBudget).solvable;
+    };
+    if (!checkSolvable()) {
+      if (hasMaxTokens) delete fields.maxTokens;
+      if (!checkSolvable() && hasContext) delete fields.contextWindow;
+    }
+  }
+  return fields;
+}
+
+/**
+ * Validate user-supplied model options against system-configured limits and
+ * DSH compaction solvability for effective (contextWindow, maxTokens) pairs.
+ */
+export function validateModelOptions(options, {
+  maxContextWindow = MAX_USER_CONTEXT_WINDOW,
+  models,
+  compactionBudget = DEFAULT_COMPACTION_BUDGET,
+} = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) return { ok: true };
   const maxStr = formatCapacity(maxContextWindow) || String(maxContextWindow);
+  const baseById = new Map((Array.isArray(models) ? models : []).filter(m => m && typeof m.id === 'string').map(m => [m.id, m]));
   for (const [id, opt] of Object.entries(options)) {
     if (!opt || typeof opt !== 'object' || Array.isArray(opt)) continue;
-    const reason = contextWindowIssue(opt.contextWindow, maxContextWindow);
-    if (reason === 'invalid') {
+    const base = baseById.get(id);
+    const label = modelLabel(id, opt, base);
+    const contextReason = contextWindowIssue(opt.contextWindow, maxContextWindow);
+    if (contextReason === 'invalid') {
       return {
         ok: false,
         modelId: id,
         field: 'contextWindow',
-        reason,
-        message: `上下文窗口格式无效，请输入合法容量值（如 128K、${maxStr}）。`,
+        reason: contextReason,
+        message: `${label} 的上下文窗口格式无效，请输入合法容量值（如 128K、${maxStr}）。`,
       };
     }
-    if (reason === 'exceeds_max') {
+    if (contextReason === 'exceeds_max') {
       return {
         ok: false,
         modelId: id,
         field: 'contextWindow',
-        reason,
+        reason: contextReason,
         maxContextWindow,
-        message: `上下文窗口不能大于 ${maxStr}，请调整后再保存。`,
+        message: `${label} 的上下文窗口不能大于 ${maxStr}，请调整后再保存。`,
       };
+    }
+    const maxTokensReason = maxTokensIssue(opt.maxTokens);
+    if (maxTokensReason === 'invalid') {
+      return {
+        ok: false,
+        modelId: id,
+        field: 'maxTokens',
+        reason: maxTokensReason,
+        message: `${label} 的单次最大输出格式无效，请输入正整数或 K/M（如 16K、32K、64K）。`,
+      };
+    }
+    const hasContextOverride = !isBlankCapacity(opt.contextWindow);
+    const hasMaxTokensOverride = !isBlankCapacity(opt.maxTokens);
+    if (hasContextOverride || hasMaxTokensOverride) {
+      const defaults = baseCapacities(base);
+      const effectiveW = hasContextOverride ? parseCapacity(opt.contextWindow) : defaults.contextWindow;
+      const effectiveO = hasMaxTokensOverride ? parseCapacity(opt.maxTokens) : defaults.maxTokens;
+      const result = computeCompactionBudget(effectiveW, effectiveO, compactionBudget);
+      if (!result.solvable) {
+        const wStr = formatCapacity(effectiveW) || String(effectiveW);
+        const oStr = formatCapacity(effectiveO) || String(effectiveO);
+        const hStr = formatCapacity(result.headroomTokens) || String(result.headroomTokens);
+        return {
+          ok: false,
+          modelId: id,
+          field: 'maxTokens',
+          reason: 'compaction_budget',
+          contextWindow: effectiveW,
+          maxTokens: effectiveO,
+          headroomTokens: result.headroomTokens,
+          message: `${label} 的生效容量组合（上下文 ${wStr} / 最大输出 ${oStr}）不满足压缩预算要求（扣除 ${hStr} 预留空间后无有效压缩阈值），请调整后再保存。`,
+        };
+      }
     }
   }
   return { ok: true };
@@ -240,7 +376,6 @@ export function applyModelOptions(rawModels, options = {}) {
     const parsedMaxTokens = parseCapacity(opt.maxTokens);
     const contextWindow = parsedContext ?? item.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
     const maxTokens = parsedMaxTokens ?? item.maxTokens ?? DEFAULT_MAX_TOKENS;
-    const hasCustomMaxTokens = parsedMaxTokens !== undefined;
     const name = typeof opt.name === 'string' && opt.name.trim() ? opt.name.trim() : (item.name || item.id);
     const input = Array.isArray(opt.inputModalities) && opt.inputModalities.length > 0
       ? opt.inputModalities.filter(m => m === 'text' || m === 'image')
@@ -263,7 +398,6 @@ export function applyModelOptions(rawModels, options = {}) {
       name,
       contextWindow,
       maxTokens,
-      hasCustomMaxTokens,
       input: inputModalities,
       inputModalities,
       reasoning,

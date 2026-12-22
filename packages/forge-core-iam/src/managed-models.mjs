@@ -29,6 +29,7 @@ import {
   DEFAULT_CONTEXT_WINDOW,
   MAX_USER_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
+  DEFAULT_COMPACTION_BUDGET,
   isModelId,
   MAX_MANUAL_MODELS,
   MAX_MODEL_ID_LENGTH,
@@ -37,6 +38,7 @@ import {
   validateManagedModels,
   validateModelOptions,
   contextWindowIssue,
+  restoreModelOption,
   parseCapacity,
   formatCapacity,
   buildReasoningEffortRange,
@@ -62,6 +64,7 @@ export {
   DEFAULT_CONTEXT_WINDOW,
   MAX_USER_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
+  DEFAULT_COMPACTION_BUDGET,
   isModelId,
   MAX_MANUAL_MODELS,
   MAX_MODEL_ID_LENGTH,
@@ -327,16 +330,25 @@ export const assertSendableCredential = key => {
  * A stored selection maps model id → overrides. An empty object is a real
  * value: it means "enabled, but nothing overridden".
  */
-function normalizeSelection(value, { restoring = false } = {}) {
+function normalizeSelection(value, { restoring = false, models } = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const baseById = restoring && Array.isArray(models)
+    ? new Map(models.filter(m => m && typeof m.id === 'string').map(m => [m.id, m]))
+    : null;
   const entries = [];
   for (const [id, option] of Object.entries(value)) {
     if (!isModelId(id)) continue;
-    const fields = option && typeof option === 'object' && !Array.isArray(option) ? { ...option } : {};
-    // An older Host could save a larger window. Preserve the enabled entry
-    // and every other setting, even when the model is absent from the list.
+    let fields = option && typeof option === 'object' && !Array.isArray(option) ? { ...option } : {};
+    // An older Host could save a larger window or an incompatible (W, O) pair.
+    // Preserve the enabled entry and compatible settings without mutating storage.
     // New submissions are validated before normalization in applyOptions.
-    if (restoring && contextWindowIssue(fields.contextWindow)) delete fields.contextWindow;
+    if (restoring) {
+      fields = restoreModelOption(fields, {
+        maxContextWindow: MAX_USER_CONTEXT_WINDOW,
+        model: baseById?.get(id),
+        compactionBudget: DEFAULT_COMPACTION_BUDGET,
+      });
+    }
     entries.push([id, fields]);
   }
   return Object.fromEntries(entries);
@@ -444,6 +456,7 @@ function catalogEntry(item) {
     id: item.id,
     name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : item.id,
     gatewayContextWindow: contextWindow ?? null,
+    gatewayMaxTokens: maxTokens ?? null,
     contextWindow: contextWindow ?? DEFAULT_CONTEXT_WINDOW,
     maxTokens: maxTokens ?? DEFAULT_MAX_TOKENS,
     input: modalities ?? ['text'],
@@ -1579,6 +1592,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       } else if (!nextDefault || !callable(nextDefault) || !nextRawModels.some(m => m.id === nextDefault)) {
         nextDefault = nextRawModels.find(m => callable(m))?.id ?? null;
       }
+      nextOptions = normalizeSelection(nextOptions, { restoring: true, models: nextRawModels });
       const entries = applyModelOptions(nextRawModels, nextOptions);
       if (!builtLocally || !isDeepStrictEqual(available, entries)) {
         await refreshAdapter(connection, entries, current, settings);
@@ -1981,7 +1995,11 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     if (settingsIdentity(iam.getView()) !== activeId || permit(iam.getView())) throw error('IAM_MODEL_CONTEXT_CHANGED');
     const requestedDefault = typeof extra?.defaultModelId === 'string' ? extra.defaultModelId.trim() : '';
     if (nextOptions !== undefined) {
-      const validation = validateModelOptions(nextOptions, { maxContextWindow: MAX_USER_CONTEXT_WINDOW });
+      const validation = validateModelOptions(nextOptions, {
+        maxContextWindow: MAX_USER_CONTEXT_WINDOW,
+        models: rawModels,
+        compactionBudget: DEFAULT_COMPACTION_BUDGET,
+      });
       if (!validation.ok) throw new IamError('IAM_REQUEST_INVALID', validation.message);
     }
     // A default-only request keeps existing overrides and can enable its target.
@@ -2022,7 +2040,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     const merged = defaultSource ? selection : undefined;
     const nextManual = merged?.manual ?? manualModels;
     const nextRawModels = merged ? mergeAvailableModels(catalogModels, nextManual) : rawModels;
-    const savedOptions = merged?.models ? normalizeSelection(merged.models, { restoring: true }) : nextMap;
+    const savedOptions = merged?.models ? normalizeSelection(merged.models, { restoring: true, models: nextRawModels }) : nextMap;
     const nextModels = applyModelOptions(nextRawModels, savedOptions);
     let install;
     if (nextRawModels.length > 0) {
@@ -2194,6 +2212,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       return {
         managed: true, configured: true,
         maxContextWindow: MAX_USER_CONTEXT_WINDOW,
+        compactionBudget: { ...DEFAULT_COMPACTION_BUDGET },
         state: catalogState, error: catalogError,
         ...(catalogTruncated > 0 ? { catalogTruncated } : {}),
         ...(manualTruncated > 0 ? { manualTruncated } : {}),
@@ -2207,12 +2226,13 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         hostDefaultModel: hostDefault,
         enabled: Object.keys(modelOptions),
         selectionError: selectionError ?? selectionWriteError,
-        models: models.map(({ id, name, source, hasManualEntry, contextWindow, gatewayContextWindow, maxTokens, inputModalities, reasoningEfforts, reasoning, streaming, compliance }) => ({
+        models: models.map(({ id, name, source, hasManualEntry, contextWindow, gatewayContextWindow, maxTokens, gatewayMaxTokens, inputModalities, reasoningEfforts, reasoning, streaming, compliance }) => ({
           id,
           name,
           source: source ?? 'gateway',
           ...(hasManualEntry === true ? { hasManualEntry: true } : {}),
           gatewayContextWindow: gatewayContextWindow ?? null,
+          gatewayMaxTokens: gatewayMaxTokens ?? null,
           contextWindow: contextWindow ?? DEFAULT_CONTEXT_WINDOW,
           maxTokens: maxTokens ?? DEFAULT_MAX_TOKENS,
           inputModalities: inputModalities ?? ['text'],
@@ -2272,9 +2292,9 @@ export async function createNativeGatewayAdapter({ host, config, resolveKey, res
     };
   });
   const configuredMaxTokens = new Map();
-  for (const m of models) {
-    if (m.hasCustomMaxTokens && typeof m.maxTokens === 'number' && m.maxTokens > 0) {
-      configuredMaxTokens.set(m.id, m.maxTokens);
+  for (const entry of catalog) {
+    if (Number.isSafeInteger(entry.maxTokens) && entry.maxTokens > 0) {
+      configuredMaxTokens.set(entry.id, entry.maxTokens);
     }
   }
   // Both provider methods return the SDK's event stream synchronously. Bind

@@ -1286,7 +1286,7 @@ flowchart TD
 4. **模型配置独立存储与归属绑定**：模型配置尝试保存于独立存储键 `heluo-iam/model-selection`（格式为 `{ version: 1, type: 'heluo-iam-model-selection', subject, models, defaultModelId, manual }`），内容不含任何敏感密钥。读写操作校验当前有效授权的 `subject`，换人登录不继承前人配置，按未保存处理；`manual` 仅记录本机声明来源与时间，畸形时仅局部降级该字段，不使既有启用集失效。持久化失败可返回 `persisted: false`，当前运行时仍采用本次变更，刷新目录或重启后可能恢复旧记录；提交的启用集与手动列表是整条记录的替换，因此任何写入都先成功读取已存记录：存储读取失败抛 `IAM_MODEL_SELECTION_UNREADABLE`（映射为 `ENTERPRISE_CREDENTIAL_STORAGE_UNAVAILABLE`）并拒绝写入，不以本会话的空或部分状态覆盖真实记录。只有记录属于他人或载荷无法解析时才按未保存处理；
 5. **单模型个性化参数覆盖**：
    - 允许覆盖模型显示名称、上下文窗口、最大输出 Token、输入模态与推理强度区间；
-   - `modelAccess.models[].gatewayContextWindow` 记录网关声明的上下文容量，无可用声明时为 `null`。`contextWindow` 为生效值，依次采用有效用户设置、网关声明和 `256000`（`256K`）兜底值。最大输出 Token 的兜底值为 `64000`（`64K`）。预设按钮与输入框占位文字使用未覆盖的默认容量；
+   - `modelAccess.models[].gatewayContextWindow` 与 `gatewayMaxTokens` 分别记录网关声明的上下文容量与最大输出 Token，无可用声明时为 `null`。`contextWindow` 与 `maxTokens` 为生效值，依次采用有效用户设置、网关声明和兜底值（上下文 `256000` / `256K`，最大输出 `32000` / `32K`；选用 `32K` 兼顾默认开启的 `off ~ high` 深度推理空间，仅将 256K 上下文下的压缩阈值由 `204.8K` 降至 `192K`）。`modelAccess.compactionBudget` 向前端同步压缩预算基线（`headroomTokens: 32000`、`thresholdRatio: 0.8`、`retainRatio: 0.16`），供容量组合可解性校验与提前压缩提示共用。预设按钮与输入框占位文字使用未覆盖的默认容量；
    - `MAX_USER_CONTEXT_WINDOW`（默认 `256000`）只限制手动输入。网关声明的 `1M` 可以生效，同容量的手动预设在超限时不可选。新输入的非法或超限值在客户端阻止提交，直接写入请求由宿主以 `IAM_REQUEST_INVALID` 拒绝。提示按当前草稿展示问题模型、输入值及上限，修正或撤回后立即更新；
    - 恢复本机选择、浏览器缓存或合并其他 Host 的首选模型写入结果时，逐条忽略无效或超限的历史上下文覆盖，保留启用状态和其他参数，覆盖目录暂不可见的条目。读取不触发持久化，后续完整保存沿用既有的目录裁剪与身份校验规则；
    - 推理强度限定为 `off`、`low`、`medium`、`high`、`xhigh`、`max` 六档连续区间，未声明档位及 `minimal` 显式置 `null`；

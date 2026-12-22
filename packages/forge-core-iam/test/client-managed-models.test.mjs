@@ -1376,3 +1376,41 @@ test('context recovery discards a stale browser override but never a newly enter
   await click('保存模型配置');
   assert.equal(writes.length, 1);
 });
+
+test('maxTokens defaults to 32K, compares against gatewayMaxTokens, disables unsolvable presets, and shows early compaction hint', async t => {
+  const { click, by, text, writes } = await contextPanel(t,
+    { chat: { contextWindow: '128K', maxTokens: '16K' } },
+    [{ id: 'chat', contextWindow: 128000, maxTokens: 16000, gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }]);
+  await click('配置 chat');
+  assert.equal(by('最大输出 Token 1').props.placeholder, '32K');
+  assert.equal(by('输出上限预设 128K 1').props.disabled, true);
+  assert.equal(by('输出上限预设 64K 1').props.disabled, false);
+  await click('输出上限预设 64K 1');
+  assert.equal(writes[0].chat.maxTokens, '64K');
+  assert.match(text(), /提前触发压缩.*32K/u);
+});
+
+test('unsolvable capacity combination blocks saving and renders warn notice', async t => {
+  const { click, change, blur, panel, writes } = await contextPanel(t,
+    { chat: { contextWindow: '128K' } },
+    [{ id: 'chat', contextWindow: 128000, gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }]);
+  await click('配置 chat');
+  change('最大输出 Token 1', '128K');
+  await blur('最大输出 Token 1');
+  assert.equal(writes.length, 0);
+  const notice = nodes(panel.render()).find(node => node.props?.className?.includes('fiam-notice-warn'));
+  assert.ok(notice, 'expected warn notice for unsolvable compaction budget');
+  assert.match(panel.text(notice), /不满足压缩预算/u);
+});
+
+test('compaction recovery drops unsolvable maxTokens from browser cache while keeping valid contextWindow', async t => {
+  const { click, by, writes } = await contextPanel(t, undefined,
+    [{ id: 'chat', gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }], {
+      'forge-iam.model-options.v1': JSON.stringify({ chat: { contextWindow: '128K', maxTokens: '128K' } }),
+    });
+  await click('配置 chat');
+  assert.equal(by('上下文窗口 1').props.value, '128K');
+  assert.equal(by('最大输出 Token 1').props.value, '');
+  await click('输出上限预设 16K 1');
+  assert.deepEqual(writes, [{ chat: { contextWindow: '128K', maxTokens: '16K' } }]);
+});
