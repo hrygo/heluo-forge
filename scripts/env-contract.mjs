@@ -42,6 +42,8 @@ import {
 
 const BUILD_TITLE = 'scripts（统一构建自身的输入）';
 const UNOWNED_TITLE = '没有归属的键：只供安装器探测，不属于任何插件';
+/** The sections without an owner that are not probes: what the installer does with them differs, so each says it. */
+const UNOWNED_TITLES = Object.freeze({ packageSources: '没有归属的键：只供安装器按网络区域写入终端的包源，不属于任何插件' });
 /** What each part of the document holds, as the report's heading says. */
 const PART_TITLES = Object.freeze({
   common: '不属于任何插件的取值：出包自己的输入、桌面壳的设置与网络判定入口',
@@ -217,7 +219,7 @@ function report() {
     let first = true;
     for (const { under, name, namespace, owner, leaves } of RELEASE_DOCUMENT_SECTIONS) {
       if (under !== part) continue;
-      const title = namespace === 'build' ? BUILD_TITLE : owner ?? UNOWNED_TITLE;
+      const title = namespace === 'build' ? BUILD_TITLE : owner ?? UNOWNED_TITLES[namespace] ?? UNOWNED_TITLE;
       lines.push(...(first ? [] : ['']), `  ${under}.${name} — ${title}`);
       first = false;
       if (leaves.every(({ path }) => isLegacy(path))) {

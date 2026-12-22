@@ -406,12 +406,41 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
     },
   },
+  // 终端取包的企业源。它不属于任何插件，运行期也没有读取方：两个网络的源都随员工包，写在统一配置文件的
+  // install.packageSources 下，由员工安装器按它判定的网络区域取当前网络那一组，写进 profile 的 .npmrc、
+  // 用户的 .npmrc 与用户的 pip 配置（CORP-DSH-ARCH-008）。四个键都必填，且要求同时给出 common.networkZones：
+  // 办公网连不上公网，缺一个就是装不上包的终端，所以问题在出包时暴露，不带到终端。
+  // 源取决于终端所在的网络，出包既不知道区域、产出的又是一份两网共用的包，所以它是安装期的配置而不是构建输入；
+  // 统一构建在 GitHub CI 上取 dsh、pnpm、Node、CPython 与 wheel 都走公网，不读这四个键。
+  packageSources: {
+    owner: null,
+    under: 'common',
+    description: '终端取包的企业源：开发测试网与办公网各一个 npm 源与一个 Python 包索引，安装器按网络区域写入终端；四个键必填，并要求给出 common.networkZones',
+    keys: {
+      'dev.npmRegistry': {
+        sensitivity: 'private', kind: 'url', required: true,
+        description: '开发测试网（DEV）的企业 npm 源，http(s) 地址，可带路径，不含账号、密码、查询串或片段；终端匿名只读取包，不配置 npm 凭据。安装器判定本机为开发测试网后，把它写进 profile 的 .npmrc，并在用户的 .npmrc 没有配置 registry 时一并写入',
+      },
+      'office.npmRegistry': {
+        sensitivity: 'private', kind: 'url', required: true,
+        description: '办公网（OA）的企业 npm 源，约束同 DEV；安装器判定本机为办公网后写入 profile 的 .npmrc 与用户的 .npmrc，规则相同',
+      },
+      'dev.pythonIndex': {
+        sensitivity: 'private', kind: 'url', required: true,
+        description: '开发测试网（DEV）的企业 Python 包索引，即 PEP 503 的 simple 索引地址，http(s) 地址，可带路径，不含账号、密码、查询串或片段；终端匿名只读取包。安装器判定本机为开发测试网后，在用户的 pip 配置没有 index-url 时写入它；地址是 http 时同时写 trusted-host',
+      },
+      'office.pythonIndex': {
+        sensitivity: 'private', kind: 'url', required: true,
+        description: '办公网（OA）的企业 Python 包索引，约束同 DEV；安装器判定本机为办公网后写入用户的 pip 配置，规则相同',
+      },
+    },
+  },
   build: {
     owner: null,
     under: 'common',
     description: '统一构建自身的输入：决定出什么包，不进任何文件',
-    // 构建自身的输入：它们决定出什么包，不进任何文件，所以没有 `field`。许可与伴随包的 npm 源从发布配置
-    // 文档读取，不进 KEY=VALUE 文件，演练时经命令行参数给出。扩展列表与区域键从仓库的构建配置文件读取。
+    // 构建自身的输入：它们决定出什么包，不进任何文件，所以没有 `field`。许可从发布配置文档读取，不进
+    // KEY=VALUE 文件，演练时经命令行参数给出。扩展列表与区域键从仓库的构建配置文件读取。
     // 扩展登记表也在这里：`desktopExtensions` 列出插件在 `packages/` 下的目录名，`disabledExtensions` 列出其中安装后不启用的，登记表说出每个插件是哪个包、
     // 在员工包里的短名与能否限定网络。
     extensions: DESKTOP_EXTENSIONS,
@@ -432,10 +461,6 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         sensitivity: 'public', kind: 'list', required: false, ci: false, reason: EXTENSIONS_FROM_REPOSITORY,
         description: `${extensionDirectoryOf(packageName)} 只适用的网络：dev、office 或两者，逗号分隔，不写即双网通用；只在 build.desktopExtensions 列有 ${extensionDirectoryOf(packageName)} 时有效`,
       }])),
-      companionNpmRegistry: {
-        sensitivity: 'private', kind: 'url', required: false,
-        description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包。只在 deploy/build.json 的 build.desktopExtensions 列有 forge-engineering-bundle 时使用，没列时不交付',
-      },
     },
   },
 });

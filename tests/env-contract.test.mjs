@@ -35,6 +35,8 @@ import {
   IAM_ENTRIES,
   LEGACY_RELEASE_KEYS,
   NETWORK_ZONE_PATHS,
+  PACKAGE_SOURCE_PATHS,
+  packageSourcesOf,
   RELEASE_CONFIG_SECRET,
   RELEASE_DOCUMENT_KEYS,
   RELEASE_DOCUMENT_PARTS,
@@ -68,7 +70,10 @@ import { IAM_VALIDATOR_MODULES } from '../scripts/lib/private-bundle.mjs';
 import { SCHEMA_DIALECT, SCHEMA_PATH, contract, schema, template } from '../scripts/env-contract.mjs';
 import { ENVIRONMENT_TOKEN_REFS } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
 import { CONFIG_FIELDS } from '../packages/forge-core-iam/src/config.mjs';
-import { VALUES, XIAOYUAN, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
+import { judgeReleaseConfiguration } from '../scripts/build-employee-package.mjs';
+import {
+  PACKAGE_SOURCES, VALUES, XIAOYUAN, XIAOYUAN_LISTED, withoutZoneMechanism,
+} from './support/employee-package-fixture.mjs';
 
 const REPO = fileURLToPath(new URL('../', import.meta.url));
 const DECLARATION_PATH = 'services/forge-desktop/enterprise-config.mjs';
@@ -78,8 +83,10 @@ const WORKFLOW = readFileSync(join(REPO, WORKFLOW_PATH), 'utf8');
 const LIVE_WORKFLOW = WORKFLOW.split('\n').filter((line) => !line.trim().startsWith('#')).join('\n');
 const COMMAND = join(REPO, 'scripts/env-contract.mjs');
 const KINDS = ['url', 'host', 'path', 'integer', 'boolean', 'enum', 'list', 'mapping', 'text'];
-/** The three keys that are always required, where the administrator writes them. */
-const REQUIRED_PATHS = ['plugin.iam.authMode', 'plugin.iam.clientId', 'common.build.publicLicense'];
+/** The keys that are always required, where the administrator writes them: the IAM client, the license and the package sources of both networks. */
+const REQUIRED_PATHS = ['plugin.iam.authMode', 'plugin.iam.clientId', 'common.build.publicLicense', ...Object.values(PACKAGE_SOURCE_PATHS)];
+/** An address with credentials in it is built by joining: the scan takes a `scheme://user:pass@host` literal for a credential. */
+const WITH_CREDENTIALS = ['https://', ['svc-pypi', 'synthetic-pypi-sentinel-53aa'].join(':'), '@pypi-dev-6c8a.corp.example/simple'].join('');
 const USAGE = /^usage: node scripts\/env-contract\.mjs report \[--json\] \| template \[--required\] \| schema \| validate <file> \| stage --output <file>/u;
 /** The keys of the retired local rehearsal, each with how the refusal names the place it was written at. */
 const RETIRED_KEYS = Object.freeze([
@@ -105,6 +112,9 @@ const flatOf = (extra = {}) => ({ ...VALUES, 'common.build.publicLicense': 'UNLI
 function documentOf(extra = {}) {
   return releaseDocumentOf(flatOf(extra));
 }
+
+/** The flat record of a document the build accepts, for the functions that read a record. */
+const recordOf = (extra = {}) => flatOf(extra);
 
 /** The network zone entries: the repository's build configuration limits extensions to networks, so a document the build accepts gives both. */
 const ZONES = Object.freeze({ 'common.networkZones.dev': 'http://devops-dev.corp.example', 'common.networkZones.office': 'http://devops-oa.corp.example' });
@@ -228,7 +238,7 @@ test('the declaration passes its own check, and the check refuses each malformat
   // reference still follows from its name.
   assert.deepEqual(declarationProblems(declarationMoving('xiaoyuan', token, 'secrets.devToken')), []);
   // The build's own inputs have no configuration field: one would land nowhere.
-  rejected(declarationWith('build', 'companionNpmRegistry', { field: 'registry' }), /build\.companionNpmRegistry: the build's own inputs have no field/u);
+  rejected(declarationWith('build', 'publicLicense', { field: 'license' }), /build\.publicLicense: the build's own inputs have no field/u);
   // A secret without a validator would be written without being checked, and one whose reference a
   // field of its owner's configuration names must say which field.
   rejected(declarationWith('iam', 'secrets.clientSecret', { validate: undefined }), /iam\.secrets\.clientSecret: a secret validates its value/u);
@@ -431,9 +441,11 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
       }
     }
   }
-  // The document is the one entry for the enterprise's values, so it carries the build's own inputs,
-  // public or private: the license and the companion registry, and the client secret.
-  for (const key of ['common.build.publicLicense', 'common.build.companionNpmRegistry', 'plugin.iam.secrets.clientSecret']) {
+  // The document is the one entry for the enterprise's values, so it carries the build's own input
+  // (the license), the package sources the installer writes on the terminal, and the client secret.
+  // The build no longer fetches a companion from an intranet registry: it runs where that address
+  // cannot be reached, so the key that gave it is gone and a document that still carries it is refused.
+  for (const key of ['common.build.publicLicense', ...Object.values(PACKAGE_SOURCE_PATHS), 'plugin.iam.secrets.clientSecret']) {
     assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), true, key);
   }
   // Which extensions ship is the repository's decision, in its build configuration: no key of
@@ -452,13 +464,14 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
   }
   // The document has one section per namespace, and every key sits at exactly one path of its
   // section: carried by the document exactly when the declaration says it may be.
-  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'xiaoyuan', 'skills-manager', 'telemetry', 'desktop', 'networkZones', 'pluginMarket', 'build']);
+  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'xiaoyuan', 'skills-manager', 'telemetry', 'desktop', 'networkZones', 'pluginMarket', 'packageSources', 'build']);
   const placed = new Set();
   // Each namespace says which part of the document holds its section: the plugins' own values
   // under `plugin`, what belongs to no plugin under `common`, which is written first.
   assert.deepEqual(RELEASE_DOCUMENT_PARTS, ['common', 'plugin']);
   assert.deepEqual(Object.fromEntries(RELEASE_DOCUMENT_SECTIONS.map(({ namespace, under }) => [namespace, under])), {
-    iam: 'plugin', xiaoyuan: 'plugin', skillsManager: 'plugin', telemetry: 'plugin', desktop: 'common', network: 'common', pluginMarket: 'common', build: 'common',
+    iam: 'plugin', xiaoyuan: 'plugin', skillsManager: 'plugin', telemetry: 'plugin', desktop: 'common', network: 'common', pluginMarket: 'common',
+    packageSources: 'common', build: 'common',
   });
   for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
     for (const { path, steps, ci } of leaves) {
@@ -478,6 +491,17 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
     'iam.trustedOpenOrigins': 'common.desktop.iam.trustedOpenOrigins', 'iam.trustedOpenCallbacks': 'common.desktop.iam.trustedOpenCallbacks',
   });
   assert.deepEqual(NETWORK_ZONE_PATHS, { dev: 'common.networkZones.dev', office: 'common.networkZones.office' });
+  assert.deepEqual(PACKAGE_SOURCE_PATHS, {
+    'dev.npmRegistry': 'common.packageSources.dev.npmRegistry', 'dev.pythonIndex': 'common.packageSources.dev.pythonIndex',
+    'office.npmRegistry': 'common.packageSources.office.npmRegistry', 'office.pythonIndex': 'common.packageSources.office.pythonIndex',
+  });
+  // The package sources belong to no plugin and land under their own paths, where the installer
+  // reads them; nothing publishes them to a plugin at run time.
+  assert.equal(ENTERPRISE_CONFIG.packageSources.owner, null, 'the package sources belong to no plugin');
+  for (const { path } of DECLARED_RELEASE_KEYS.filter(({ namespace }) => namespace === 'packageSources')) {
+    assert.equal(releaseEntryOf(path).field, undefined, `${path} lands in the field of its own path`);
+    assert.equal(releaseEntryOf(path).required, true, `${path} is required`);
+  }
   for (const { path, field } of DECLARED_RELEASE_KEYS.filter(({ namespace, sensitivity }) => !['network', 'build'].includes(namespace) && sensitivity !== 'secret')) {
     assert.equal(field, undefined, `${path} lands in the field of its own path`);
   }
@@ -485,6 +509,49 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
   assert.equal(RELEASE_DOCUMENT_KEYS.includes(RELEASE_CONFIG_SECRET), false, 'the name of the Secret is not a key of the document');
 });
 
+
+test('the package sources state both networks, and each is required and refused by its path', () => {
+  const record = recordOf();
+  // Each value reaches the network and the package manager it names, under the key the installer reads.
+  assert.deepEqual(packageSourcesOf(record), {
+    dev: { npmRegistry: PACKAGE_SOURCES['common.packageSources.dev.npmRegistry'], pythonIndex: PACKAGE_SOURCES['common.packageSources.dev.pythonIndex'] },
+    office: { npmRegistry: PACKAGE_SOURCES['common.packageSources.office.npmRegistry'], pythonIndex: PACKAGE_SOURCES['common.packageSources.office.pythonIndex'] },
+  });
+  // An address keeps its path: a registry and an index live under one. Space around it is not part of it.
+  assert.equal(packageSourcesOf({ ...record, 'common.packageSources.dev.npmRegistry': '  https://npm-dev-3a5d.corp.example/api/npm/npm-all/  ' }).dev.npmRegistry,
+    'https://npm-dev-3a5d.corp.example/api/npm/npm-all/');
+  const without = (path) => Object.fromEntries(Object.entries(record).filter(([key]) => key !== path));
+  const refusal = (source, options) => {
+    try {
+      packageSourcesOf(source, options);
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+  // The document requires all four. Each refusal names the key and says what is wrong with the value, never the value.
+  for (const [path, value, detail] of [
+    ['common.packageSources.office.pythonIndex', undefined, 'is required'],
+    ['common.packageSources.office.pythonIndex', '  ', 'is required'],
+    ['common.packageSources.dev.npmRegistry', 'npm-dev-3a5d.corp.example', 'must be a valid absolute URL'],
+    ['common.packageSources.dev.npmRegistry', 'ssh://npm-dev-3a5d.corp.example/api/npm/npm-all/', 'must use http:// or https://'],
+    ['common.packageSources.dev.pythonIndex', WITH_CREDENTIALS, 'must not contain embedded credentials'],
+    ['common.packageSources.office.npmRegistry', 'https://npm-oa-7d2b.corp.example/api/npm/npm-all/?mirror=1', 'must not contain a query or a fragment'],
+    ['common.packageSources.office.pythonIndex', 'http://pypi-oa-9f4e.corp.example/simple#top', 'must not contain a query or a fragment'],
+  ]) {
+    const source = value === undefined ? without(path) : { ...record, [path]: value };
+    const refusalError = refusal(source);
+    assert.equal(refusalError?.code, 'CONFIG_INVALID', path);
+    assert.equal(refusalError.message, `${path} ${detail}`);
+    if (String(value).trim() !== '') assert.equal(refusalError.message.includes(String(value).trim()), false, `${path}: the refusal does not repeat the value`);
+  }
+  // Plain HTTP is an intranet source like any other: the artifact-source decision approves it for the terminal.
+  assert.equal(packageSourcesOf({ ...record, 'common.packageSources.dev.npmRegistry': 'http://npm-dev-3a5d.corp.example:8081/api/npm/npm-all/' }).dev.npmRegistry,
+    'http://npm-dev-3a5d.corp.example:8081/api/npm/npm-all/');
+  // A source that states none of them is refused at the first one, by its path.
+  const none = withoutZoneMechanism(record);
+  assert.equal(refusal(none).message, 'common.packageSources.dev.npmRegistry is required');
+});
 
 test('the release workflow carries the configuration as one document and hands the build a file', () => {
   // The configuration Secret is the only secret the workflow maps: the runner token comes
@@ -1012,6 +1079,7 @@ test('the command lists every key and prints the skeleton of the document', () =
   assert.match(report.stdout, /^  plugin\.xiaoyuan — @heluo\/forge-plugin-xiaoyuan$/mu);
   assert.match(report.stdout, /^  common\.desktop — @heluo\/forge-desktop$/mu);
   assert.match(report.stdout, /^  common\.networkZones — /mu);
+  assert.match(report.stdout, /^  common\.packageSources — 没有归属的键：只供安装器按网络区域写入终端的包源，不属于任何插件$/mu);
   assert.match(report.stdout, /^  common\.build — /mu);
   for (const entry of [...DECLARED_RELEASE_KEYS, ...Object.entries(LEGACY_RELEASE_KEYS).map(([path, value]) => ({ path, ...value }))]) {
     assert.equal(report.stdout.includes(`    ${entry.path} `), true, `${entry.path} is listed at its path`);
@@ -1038,11 +1106,11 @@ test('the command lists every key and prints the skeleton of the document', () =
     if (role !== directory) assert.equal(new RegExp(`\\n  ${role}\\s`, 'u').test(report.stdout), false, `${role} is not a name the list takes`);
   }
   assert.match(report.stdout, /desktop extension registry — the plugins build\.desktopExtensions of deploy\/build\.json may list, by their directory under packages\//u);
-  // The skeleton is the document with every key it may carry, in its two parts, and the three
+  // The skeleton is the document with every key it may carry, in its two parts, and the ones
   // that are required are marked.
   const skeleton = JSON.parse(run('template').stdout);
   assert.deepEqual(Object.keys(skeleton), ['common', 'plugin']);
-  assert.deepEqual(Object.keys(skeleton.common), ['desktop', 'networkZones', 'pluginMarket', 'build']);
+  assert.deepEqual(Object.keys(skeleton.common), ['desktop', 'networkZones', 'pluginMarket', 'packageSources', 'build']);
   assert.deepEqual(Object.keys(skeleton.plugin), ['iam', 'xiaoyuan', 'skills-manager', 'telemetry']);
   assert.equal(leavesOf(skeleton).length, RELEASE_DOCUMENT_KEYS.length);
   // The order is the document's: common before plugin, and under a part the declaration's order.
@@ -1056,9 +1124,15 @@ test('the command lists every key and prints the skeleton of the document', () =
     'plugin.xiaoyuan.dev.apiBaseUrl', 'plugin.xiaoyuan.dev.brokerUrl', 'plugin.xiaoyuan.dev.pulsarNamespace', 'plugin.xiaoyuan.dev.secrets.pulsarToken',
   ]);
   assert.deepEqual(documentOrder.filter((path) => path.startsWith('common.pluginMarket.')), ['common.pluginMarket.dev.indexes', 'common.pluginMarket.office.indexes']);
+  // Each network's npm source comes before its Python index, and the development network before the office network.
+  assert.deepEqual(documentOrder.filter((path) => path.startsWith('common.packageSources.')), [
+    'common.packageSources.dev.npmRegistry', 'common.packageSources.dev.pythonIndex', 'common.packageSources.office.npmRegistry', 'common.packageSources.office.pythonIndex',
+  ]);
   assert.equal(documentOrder.at(-1), 'plugin.telemetry.secrets.password');
   assert.equal(documentOrder.filter((path) => path.startsWith('plugin.iam.')).at(-1), 'plugin.iam.secrets.clientSecret');
   assert.deepEqual(leavesOf(skeleton).filter(([, value]) => value !== ''), [
+    ['common.packageSources.dev.npmRegistry', '<required>'], ['common.packageSources.dev.pythonIndex', '<required>'],
+    ['common.packageSources.office.npmRegistry', '<required>'], ['common.packageSources.office.pythonIndex', '<required>'],
     ['common.build.publicLicense', '<required>'], ['plugin.iam.authMode', '<required>'], ['plugin.iam.clientId', '<required>'],
   ]);
   assert.deepEqual(Object.keys(skeleton.plugin.xiaoyuan), ['dev', 'office', 'botName']);
@@ -1076,15 +1150,22 @@ test('the command lists every key and prints the skeleton of the document', () =
   assert.deepEqual(skeleton.plugin.iam.secrets, { clientSecret: '' });
   assert.equal(skeleton.plugin.iam.clientSecret, undefined);
   // The extension list is not in the skeleton: it is the repository's, in its build configuration.
-  assert.deepEqual(skeleton.common.build, { publicLicense: '<required>', companionNpmRegistry: '' });
-  assert.deepEqual(leavesOf(skeleton.common.build).map(([path]) => path), ['publicLicense', 'companionNpmRegistry']);
+  assert.deepEqual(skeleton.common.build, { publicLicense: '<required>' });
+  assert.deepEqual(leavesOf(skeleton.common.build).map(([path]) => path), ['publicLicense']);
   assert.deepEqual(skeleton.common.networkZones, { dev: '', office: '' });
+  assert.deepEqual(skeleton.common.packageSources, {
+    dev: { npmRegistry: '<required>', pythonIndex: '<required>' }, office: { npmRegistry: '<required>', pythonIndex: '<required>' },
+  });
   assert.equal(skeleton.plugin.iam.managedModels.baseURL, '');
   assert.deepEqual(JSON.parse(run('template', '--required').stdout), {
-    common: { build: { publicLicense: '<required>' } }, plugin: { iam: { authMode: '<required>', clientId: '<required>' } },
+    common: {
+      packageSources: { dev: { npmRegistry: '<required>', pythonIndex: '<required>' }, office: { npmRegistry: '<required>', pythonIndex: '<required>' } },
+      build: { publicLicense: '<required>' },
+    },
+    plugin: { iam: { authMode: '<required>', clientId: '<required>' } },
   });
   assert.deepEqual(template({ required: true }), run('template', '--required').stdout);
-  // The whole skeleton is the record of every key, blank, with the three required ones marked.
+  // The whole skeleton is the record of every key, blank, with the required ones marked.
   const marked = Object.fromEntries(RELEASE_DOCUMENT_KEYS.map((key) => [key, REQUIRED_PATHS.includes(key) ? '<required>' : '']));
   assert.equal(template(), releaseDocumentText(marked));
 });
@@ -1155,9 +1236,34 @@ test('the command judges a document with the build\'s own rules and prints no va
   // The engineering suite's old switch is gone: a document that still carries it is refused by name,
   // so a suite nobody switched off cannot quietly leave the package.
   refused({ ...acceptedOf(), HELUO_WITH_ENGINEERING: 'true' }, /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: HELUO_WITH_ENGINEERING/u);
-  // The companion registry serves the engineering suite, which the file lists: one that is not an
-  // http(s) URL is refused by its path.
-  refused(withLeaf(acceptedOf(), 'common.build.companionNpmRegistry', 'registry-4d1e.corp.example'), /CONFIG_INVALID: common\.build\.companionNpmRegistry must be an http\(s\) URL/u);
+  // The build fetches no companion from a registry any more: a document that still gives one is refused by name.
+  refused(withLeaf(acceptedOf(), 'common.build.companionNpmRegistry', 'registry-4d1e.corp.example'), /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: common\.build\.companionNpmRegistry/u);
+  // The package sources are required, both networks of them, and each is an http(s) address without
+  // credentials. One left out, one that is not an address and one with credentials are each refused
+  // by the path the administrator wrote, and the sources without the zone entries that choose
+  // between the two networks.
+  const withoutIndex = acceptedOf();
+  delete withoutIndex.common.packageSources.dev.pythonIndex;
+  refused(withoutIndex, /CONFIG_INVALID: common\.packageSources\.dev\.pythonIndex is required/u);
+  refused(withLeaf(acceptedOf(), 'common.packageSources.office.npmRegistry', 'registry-4d1e.corp.example'), /CONFIG_INVALID: common\.packageSources\.office\.npmRegistry must be a valid absolute URL/u);
+  refused(withLeaf(acceptedOf(), 'common.packageSources.office.npmRegistry', 'ssh://npm-oa-7d2b.corp.example/api/npm/npm-all/'), /CONFIG_INVALID: common\.packageSources\.office\.npmRegistry must use http:\/\/ or https:\/\//u);
+  refused(withLeaf(acceptedOf(), 'common.packageSources.dev.pythonIndex', WITH_CREDENTIALS),
+    /CONFIG_INVALID: common\.packageSources\.dev\.pythonIndex must not contain embedded credentials/u);
+  refused(withLeaf(acceptedOf(), 'common.packageSources.office.pythonIndex', 'https://pypi-oa-9f4e.corp.example/simple?mirror=1'),
+    /CONFIG_INVALID: common\.packageSources\.office\.pythonIndex must not contain a query or a fragment/u);
+  // Under the repository's build configuration Xiaoyuan is limited to the office network, so its
+  // own zone rule is judged first: a document without the entries names the build configuration.
+  const withoutZones = acceptedOf();
+  delete withoutZones.common.networkZones;
+  refused(withoutZones, /DESKTOP_CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-xiaoyuan limits forge-plugin-xiaoyuan to networks, but the configuration gives no network zone entries/u);
+  // The package sources need the zone entries as well: without any extension limited to networks,
+  // the package source refusal is the one named.
+  const sourcesWithoutZones = flatOf();
+  delete sourcesWithoutZones['common.networkZones.dev'];
+  delete sourcesWithoutZones['common.networkZones.office'];
+  assert.throws(() => judgeReleaseConfiguration({ document: sourcesWithoutZones, buildConfig: {} }),
+    (error) => error.code === 'CONFIG_INVALID'
+      && error.message === 'common.packageSources.dev.npmRegistry and the other package sources require common.networkZones.dev and common.networkZones.office to select the current network');
   // The list moved to the repository: a document that still carries it is refused by the path and told where it is read now.
   refused(withLeaf(acceptedOf(), 'common.build.desktopExtensions', 'engineering'), /CONFIG_INVALID: common\.build\.desktopExtensions cannot come from the release configuration: .*deploy\/build\.json/u);
   refused(withLeaf(acceptedOf(), 'common.build.disabledExtensions', 'forge-plugin-experts'), /CONFIG_INVALID: common\.build\.disabledExtensions cannot come from the release configuration: .*deploy\/build\.json/u);
@@ -1169,7 +1275,7 @@ test('the command judges a document with the build\'s own rules and prints no va
   // What the list leaves out is not an error: the values of a network an extension is not limited
   // to stay in the document and are not delivered, and so does a registry, whichever of its keys
   // are written.
-  for (const extra of [XIAOYUAN, { 'common.build.companionNpmRegistry': 'https://registry-4d1e.corp.example' }]) {
+  for (const extra of [XIAOYUAN]) {
     write(acceptedOf(extra));
     const leftOut = run('validate', document);
     assert.equal(leftOut.status, 0, `${leftOut.stderr}`);
@@ -1274,7 +1380,7 @@ test('staging reads the Secret, masks each value and writes the document for the
   assert.equal(statSync(output).mode & 0o077, 0);
   assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), source);
   assert.deepEqual(Object.keys(source), ['common', 'plugin']);
-  assert.deepEqual(Object.keys(source.common), ['networkZones', 'build']);
+  assert.deepEqual(Object.keys(source.common), ['networkZones', 'packageSources', 'build']);
   assert.deepEqual(Object.keys(source.plugin), ['iam', 'xiaoyuan']);
   // The job summary names the keys the document gave, at their paths, and none of their values.
   const text = readFileSync(summary, 'utf8');
@@ -1353,7 +1459,8 @@ test('the contract report lists every section, key and path, and no value', () =
     ['plugin', 'iam', 'iam', '@heluo/forge-core-iam'], ['plugin', 'xiaoyuan', 'xiaoyuan', '@heluo/forge-plugin-xiaoyuan'],
     ['plugin', 'skills-manager', 'skillsManager', '@heluo/forge-plugin-skills-manager'],
     ['plugin', 'telemetry', 'telemetry', '@heluo/forge-enterprise-bundle'],
-    ['common', 'desktop', 'desktop', '@heluo/forge-desktop'], ['common', 'networkZones', 'network', null], ['common', 'pluginMarket', 'pluginMarket', '@heluo/forge-enterprise-bundle'], ['common', 'build', 'build', null],
+    ['common', 'desktop', 'desktop', '@heluo/forge-desktop'], ['common', 'networkZones', 'network', null], ['common', 'pluginMarket', 'pluginMarket', '@heluo/forge-enterprise-bundle'],
+    ['common', 'packageSources', 'packageSources', null], ['common', 'build', 'build', null],
   ]);
   assert.deepEqual(reported.sections.flatMap(({ leaves }) => leaves.filter(({ ci }) => ci).map(({ path }) => path)).sort(), [...RELEASE_DOCUMENT_KEYS].sort());
   for (const { leaves } of reported.sections) {
@@ -1466,7 +1573,7 @@ test('the shape of the document is one JSON Schema, generated from the declarati
     assert.deepEqual(node.required ?? [], mandatory, path);
   }
   assert.deepEqual(generated.required, ['common', 'plugin']);
-  assert.deepEqual(generated.$defs.common.required, ['build']);
+  assert.deepEqual(generated.$defs.common.required, ['packageSources', 'build']);
   assert.deepEqual(generated.$defs.plugin.required, ['iam']);
   // The tree is the skeleton's: in every block the `secrets` group is written last, and each group
   // of secrets says how what is written in it reaches the credential store.
@@ -1523,14 +1630,24 @@ test('the shape of the document is one JSON Schema, generated from the declarati
     ['/common/build/publicLicense: must be a string']);
   // An empty document, missing required sections and empty/blank required values are all marked.
   assert.deepEqual(markedBy(generated, {}), [': common is required', ': plugin is required']);
-  assert.deepEqual(markedBy(generated, { common: {} }), [': plugin is required', '/common: build is required']);
+  assert.deepEqual(markedBy(generated, { common: {} }), [': plugin is required', '/common: packageSources is required', '/common: build is required']);
   assert.deepEqual(markedBy(generated, { common: { desktop: {} }, plugin: { xiaoyuan: {} } }), [
-    '/common: build is required', '/plugin: iam is required',
+    '/common: packageSources is required', '/common: build is required', '/plugin: iam is required',
   ]);
-  assert.deepEqual(markedBy(generated, { common: { build: { publicLicense: '' } }, plugin: { iam: { authMode: '', clientId: '' } } }), [
+  // The package sources are required per network and per package manager: one network's index left
+  // out, and one source that is blank, are marked where they are written.
+  const withoutOfficeIndex = { ...skeleton, common: { ...skeleton.common, packageSources: { ...skeleton.common.packageSources, office: { ...skeleton.common.packageSources.office } } } };
+  delete withoutOfficeIndex.common.packageSources.office.pythonIndex;
+  assert.deepEqual(markedBy(generated, withoutOfficeIndex), ['/common/packageSources/office: pythonIndex is required']);
+  assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'common.packageSources.dev.npmRegistry', ' ')), ['/common/packageSources/dev/npmRegistry: must not be blank']);
+  const SOURCES = {
+    dev: { npmRegistry: 'https://npm-dev-3a5d.corp.example/api/npm/npm-all/', pythonIndex: 'https://pypi-dev-6c8a.corp.example/simple' },
+    office: { npmRegistry: 'https://npm-oa-7d2b.corp.example/api/npm/npm-all/', pythonIndex: 'http://pypi-oa-9f4e.corp.example/simple' },
+  };
+  assert.deepEqual(markedBy(generated, { common: { packageSources: SOURCES, build: { publicLicense: '' } }, plugin: { iam: { authMode: '', clientId: '' } } }), [
     '/common/build/publicLicense: must not be empty', '/plugin/iam/authMode: must not be empty', '/plugin/iam/clientId: must not be empty',
   ]);
-  assert.deepEqual(markedBy(generated, { common: { build: { publicLicense: '   ' } }, plugin: { iam: { authMode: '  ', clientId: '\t' } } }), [
+  assert.deepEqual(markedBy(generated, { common: { packageSources: SOURCES, build: { publicLicense: '   ' } }, plugin: { iam: { authMode: '  ', clientId: '\t' } } }), [
     '/common/build/publicLicense: must not be blank', '/plugin/iam/authMode: must not be blank', '/plugin/iam/clientId: must not be blank',
   ]);
   // What the schema leaves to `validate`: a value, and a rule that depends on another key. The

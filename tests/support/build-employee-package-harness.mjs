@@ -7,7 +7,19 @@ import { join } from 'node:path';
 import { ENTERPRISE_CONFIG_FILE, parseEnterpriseConfig } from '../../scripts/lib/enterprise-config-file.mjs';
 import { PrivateBundleError } from '../../scripts/lib/private-bundle.mjs';
 import { RELEASE_DOCUMENT_KEYS, releaseDocumentOf } from '../../scripts/lib/release-config.mjs';
-import { selectionOf, temp } from './employee-package-fixture.mjs';
+import { NETWORK_ZONE_ENTRIES, PACKAGE_SOURCES, selectionOf, temp } from './employee-package-fixture.mjs';
+
+/** The package sources as the fixture's package carries them in the install section: both networks, an npm registry and a Python index each. */
+export const PACKAGE_SOURCES_SECTION = Object.freeze({
+  dev: { npmRegistry: PACKAGE_SOURCES['common.packageSources.dev.npmRegistry'], pythonIndex: PACKAGE_SOURCES['common.packageSources.dev.pythonIndex'] },
+  office: { npmRegistry: PACKAGE_SOURCES['common.packageSources.office.npmRegistry'], pythonIndex: PACKAGE_SOURCES['common.packageSources.office.pythonIndex'] },
+});
+
+/** The install section of a package built from the fixture's own zone entries. */
+export const INSTALL_SECTION = Object.freeze({
+  networkZones: { dev: NETWORK_ZONE_ENTRIES['common.networkZones.dev'], office: NETWORK_ZONE_ENTRIES['common.networkZones.office'] },
+  packageSources: PACKAGE_SOURCES_SECTION,
+});
 
 export const TAG = 'v1.2.3';
 export const ENTRY = '@heluo/forge-enterprise-bundle';
@@ -41,6 +53,18 @@ export function writeDocument(t, values, { text } = {}) {
  * and the keys it can carry at their paths and no other.
  */
 export const documentOf = (values) => releaseDocumentOf(Object.fromEntries(Object.entries(values).filter(([key]) => RELEASE_DOCUMENT_KEYS.includes(key))));
+
+/** A document with more leaves at their paths, declared or not: an administrator can write anything. */
+export function withLeaves(text, leaves) {
+  const document = JSON.parse(text);
+  for (const [path, value] of Object.entries(leaves)) {
+    const steps = path.split('.');
+    let at = document;
+    for (const step of steps.slice(0, -1)) at = at[step] ??= {};
+    at[steps.at(-1)] = value;
+  }
+  return `${JSON.stringify(document, null, 2)}\n`;
+}
 
 /** The build configuration of a package that lists these plugin directories and nothing else: what the build reads from `deploy/build.json`, as a test states it to the build. */
 export const listing = (...directories) => selectionOf({ 'common.build.desktopExtensions': directories.join(', ') });

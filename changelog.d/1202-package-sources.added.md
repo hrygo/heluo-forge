@@ -1,0 +1,1 @@
+- 员工包安装器按判定的网络区域把企业源写进终端：开发测试网、办公网各一个 npm 源和一个 Python 包索引，取自发布配置文档新增的 common.packageSources 段（四个键必填，并要求给出两个网络判定入口）。profile 的 .npmrc 在任何取包之前写入，用户级 ~/.npmrc 与 pip 配置在安装成功后写入；用户自己已配过源的文件保持不动，只在安装日志里记一笔；http 的 Python 索引同时写 trusted-host。迁移：发布管理员或 IT 在 HELUO_RELEASE_CONFIG 录入四个新键后再出包，缺一出包失败并点名路径（#1202）。

@@ -59,7 +59,7 @@ export const BUILD_CONFIG_PATH = 'deploy/build.json';
 export const buildConfigKey = (sectionPath) => `${BUILD_CONFIG_PATH}: build.${sectionPath}`;
 
 /** Namespaces that hold keys, in the order every list below is built. */
-const NAMESPACE_ORDER = Object.freeze(['iam', 'xiaoyuan', 'skillsManager', 'telemetry', 'desktop', 'network', 'pluginMarket', 'build']);
+const NAMESPACE_ORDER = Object.freeze(['iam', 'xiaoyuan', 'skillsManager', 'telemetry', 'desktop', 'network', 'pluginMarket', 'packageSources', 'build']);
 
 // `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
 // is a maker-side switch kept in the configuration snapshot and written into the patch
@@ -414,8 +414,11 @@ export const RELEASE_CONFIG_SECRET = 'HELUO_RELEASE_CONFIG';
 /** Keys the release configuration document may carry: every declared key the CI can give. */
 export const RELEASE_DOCUMENT_KEYS = pathsOf(({ ci }) => ci);
 
-/** The build's own inputs, which the document alone gives: the license and the companion registry. */
-export const BUILD_INPUT_PATHS = Object.freeze({ publicLicense: BUILD_PATHS.publicLicense, companionNpmRegistry: BUILD_PATHS.companionNpmRegistry });
+/**
+ * The build's own inputs, which the document alone gives: the license. The workflow reads it
+ * from the document.
+ */
+export const BUILD_INPUT_PATHS = Object.freeze({ publicLicense: BUILD_PATHS.publicLicense });
 
 /** The entry a key was declared with, declared or legacy. */
 export function releaseEntryOf(path) {
@@ -565,6 +568,8 @@ export const SKILLS_MANAGER_PATHS = releasePathsOf('skillsManager');
 export const DESKTOP_PATHS = releasePathsOf('desktop');
 export const NETWORK_ZONE_PATHS = releasePathsOf('network');
 export const PLUGIN_MARKET_PATHS = releasePathsOf('pluginMarket');
+/** The document paths of the package sources, by the name each has in its section: `dev.npmRegistry` and the other three. */
+export const PACKAGE_SOURCE_PATHS = releasePathsOf('packageSources');
 
 const configInvalid = (message, code = 'CONFIG_INVALID') => Object.assign(new Error(message), { code });
 
@@ -1113,6 +1118,52 @@ export function pluginMarketIndexesOf(record = {}) {
     section[network] = { indexes };
   }
   return Object.keys(section).length === 0 ? null : section;
+}
+
+/**
+ * An address a terminal fetches packages from: an absolute http(s) URL without credentials, query
+ * or fragment. A path is kept, since a registry or a package index lives under one, so this is not
+ * an origin. Intranet sources are served over plain HTTP as well, which the artifact-source
+ * decision approves for the terminal; the scheme is therefore not restricted here.
+ */
+function packageSourceUrl(raw, path) {
+  const invalid = (detail) => configInvalid(`${path} ${detail}`);
+  if (typeof raw !== 'string' || raw.trim() === '') throw configInvalid(`${path} is required`);
+  let parsed;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    throw invalid('must be a valid absolute URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw invalid('must use http:// or https://');
+  if (parsed.username !== '' || parsed.password !== '') throw invalid('must not contain embedded credentials');
+  if (parsed.search || parsed.hash) throw invalid('must not contain a query or a fragment');
+  return parsed.href;
+}
+
+/**
+ * Extract the package sources the installer writes on a terminal, both networks of them. All four
+ * keys are required: a network without a source is a terminal that cannot fetch a package once it
+ * is installed in that network, so a missing key is refused here instead of failing on that
+ * terminal later. Each network has an npm registry and a Python package index, each validated
+ * before the build; a refusal names only the key and never repeats the address. The two networks
+ * are independent: the same source may be configured for both. That the package also carries the
+ * zone entries the installer needs to choose between them is judged by the build, not here.
+ *
+ * @param {Record<string, string>} record the release keys that were set, each under its path
+ * @returns {{ dev: { npmRegistry: string, pythonIndex: string }, office: { npmRegistry: string, pythonIndex: string } }}
+ */
+export function packageSourcesOf(record = {}) {
+  const section = {};
+  for (const network of NETWORKS) {
+    const npmPath = PACKAGE_SOURCE_PATHS[`${network}.npmRegistry`];
+    const pythonPath = PACKAGE_SOURCE_PATHS[`${network}.pythonIndex`];
+    section[network] = {
+      npmRegistry: packageSourceUrl(record[npmPath], npmPath),
+      pythonIndex: packageSourceUrl(record[pythonPath], pythonPath),
+    };
+  }
+  return section;
 }
 
 /**

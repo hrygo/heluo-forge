@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-CONTRACT-021 |
 | 文档名称 | 研发套件 CLI 工具链契约 |
-| 版本 | V1.3.0 |
+| 版本 | V1.3.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-16 |
+| 最后更新 | 2026-12-20 |
 | 门禁 | 安装器单测与 `pnpm check`；三平台实机待联调 |
 
 > 编制依据：依据[研发套件设计](../design/plugins/forge-engineering.md)、[DOP CLI 规格](dop-cli-spec.md)、[Gitee CLI 规格](gh-cli-spec.md)与员工包安装器现有安装流程编制。三个 CLI 的包内原生程序布局、真实 registry 认证与三平台实机安装待联调核验。
@@ -63,8 +63,8 @@ dsh plugin --profile <profile> add \
 约束：
 
 - 不指定版本：每次安装解析 registry 上的最新版本，已安装旧版时升级；
-- 不带 `--registry`、不生成 `.npmrc`、不读取或传递令牌；
-- 包源与认证沿用员工机现有 npm 配置（`npm config`/受管 `.npmrc`），与安装其他依赖的路径一致；
+- 不带 `--registry`、不读取或传递令牌，这一步也不写 `.npmrc`：默认的 `registry` 取自 profile 的 `.npmrc`，员工包安装器在判定网络区域之后、任何取包之前把当前网络的企业 npm 源写进它（[安装期网络区域判定与消费机制 §5.5](../architecture/network-zone.md#55-包源规则与包管理器配置)）；
+- 包源沿用包管理器自己的配置链（profile 的 `.npmrc`，其次是用户级 `~/.npmrc`），与安装其他依赖的路径一致；企业源匿名只读，没有令牌，宿主的插件管理器也不回落公网源；
 - `--allow-build` 保证所选包的 `postinstall`（下载各平台原生程序）在本次安装中执行完毕；
 - 命令走宿主自己的 `dsh` 与 pnpm，安装器不自行拼 pnpm 路径，也不把工具链拆成多次操作。
 

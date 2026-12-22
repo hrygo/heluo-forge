@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import test from 'node:test';
@@ -40,6 +40,7 @@ import {
   locateNpmLaunch,
   normalizedStoreDirectory,
   parseArgs,
+  packageSourceConfigText,
   credentialStoreDirectory,
   ensureStoreDirectory,
   pnpmErrorCode,
@@ -63,6 +64,7 @@ import {
   readEngineeringBundle,
   readNetworkZoneRecord,
   readNetworkZoneRules,
+  readPackageSourceRules,
   readPrivateRelease,
   reconcileCliToolchain,
   repairCli,
@@ -8206,4 +8208,414 @@ test('runInit 在已有底座 profile 上并发探测宿主与 pnpm 版本，双
   assert.equal(freshOutcome.result.error?.code, 'HOST_VERSION_UNVERIFIED');
   assert.deepEqual(freshCalls, [['--version']], 'must not create a missing profile when host verification fails');
   assert.equal(existsSync(join(freshHome, '.dsh', 'profiles', 'heluo-desktop')), false);
+});
+
+// ── 包源（issue #1202）────────────────────────────────────────────────────────
+
+const NPM_DEV = 'https://npm-dev-3a5d.corp.example/api/npm/npm-all/';
+const PYPI_DEV = 'https://pypi-dev-6c8a.corp.example/simple';
+const NPM_OFFICE = 'https://npm-oa-7d2b.corp.example/api/npm/npm-all/';
+// 办公网的 Python 索引用 http：终端要同时得到 trusted-host。
+const PYPI_OFFICE = 'http://pypi-oa-9f4e.corp.example/simple';
+const SOURCE_ENTRIES = {
+  dev: { npmRegistry: NPM_DEV, pythonIndex: PYPI_DEV },
+  office: { npmRegistry: NPM_OFFICE, pythonIndex: PYPI_OFFICE },
+};
+const SOURCE_MARKER = 'heluo-forge installer: package source of the active network; re-run the installer after a network change';
+const SOURCE_END_MARKER = 'heluo-forge installer: end package source';
+const NPMRC_TEXT = (registry) => `; ${SOURCE_MARKER}\nregistry=${registry}\n; ${SOURCE_END_MARKER}\n`;
+const PIP_TEXT = (index, host = null) => `[global]\n# ${SOURCE_MARKER}\nindex-url = ${index}\n${host === null ? '' : `trusted-host = ${host}\n`}# ${SOURCE_END_MARKER}\n`;
+/** 用户级两处文件在夹具 home 下的位置：npm 是 `~/.npmrc`，pip 在 Windows 上是 `%APPDATA%\pip\pip.ini`。 */
+const userConfigPaths = (fx) => ({
+  npmrc: join(fx.home, '.npmrc'),
+  pip: process.platform === 'win32' ? join(fx.home, 'AppData', 'Roaming', 'pip', 'pip.ini') : join(fx.home, '.config', 'pip', 'pip.conf'),
+});
+const PIP_NAME = process.platform === 'win32' ? ['~', 'AppData', 'Roaming', 'pip', 'pip.ini'].join(sep) : '~/.config/pip/pip.conf';
+const statusesOf = (outcome) => Object.fromEntries(Object.entries(outcome.result.packageSources.files).map(([file, { status }]) => [file, status]));
+
+/** 带区域入口与两个网络包源的统一配置文件；`mutate` 在包源写入之后改写整个文件。 */
+function writePackageSourceRules(packageRoot, { mutate, ...options } = {}) {
+  return writeNetworkZoneRules(packageRoot, {
+    ...options,
+    mutate: (raw) => {
+      raw.install.packageSources = {
+        dev: { npmRegistry: NPM_DEV, pythonIndex: PYPI_DEV },
+        office: { npmRegistry: NPM_OFFICE, pythonIndex: PYPI_OFFICE },
+      };
+      mutate?.(raw);
+    },
+  });
+}
+
+test('package sources: rules count only when the package sums vouch for the file and every zone names an npm registry and a Python index', (t) => {
+  const root = tempRoot(t);
+  assert.equal(readPackageSourceRules(root), null, '没有包源的包保持原有行为');
+  let sequence = 0;
+  const withRules = (options) => {
+    const directory = join(root, `sources-${sequence++}`);
+    mkdirSync(directory, { recursive: true });
+    writePackageSourceRules(directory, options);
+    return directory;
+  };
+  const reason = (options) => readPackageSourceRules(withRules(options))?.reason;
+  const set = (path, value) => ({ mutate: (raw) => {
+    const steps = path.split('.');
+    let at = raw.install.packageSources;
+    for (const step of steps.slice(0, -1)) at = at[step];
+    at[steps.at(-1)] = value;
+  } });
+  assert.deepEqual(readPackageSourceRules(withRules({})), { entries: SOURCE_ENTRIES });
+  assert.equal(readPackageSourceRules(withRules({ mutate: (raw) => { delete raw.install.packageSources; } })), null, '只有区域入口、没有包源的包不写任何源');
+  assert.equal(reason({ digest: HEX('0') }), 'digest-mismatch');
+  assert.equal(reason({ sums: false }), 'sums-missing');
+  assert.equal(reason({ mutate: (raw) => { raw.install.packageSources = []; } }), 'invalid', '不是对象');
+  assert.equal(reason({ mutate: (raw) => { delete raw.install.packageSources.office; } }), 'invalid', '少一个网络');
+  assert.equal(reason({ mutate: (raw) => { raw.install.packageSources.dev = { npmRegistry: NPM_DEV }; } }), 'invalid', '一个网络缺了 Python 索引');
+  assert.equal(reason({ mutate: (raw) => { raw.install.packageSources.lab = SOURCE_ENTRIES.dev; } }), 'invalid', '未知的网络');
+  // 内嵌凭据的地址用拼接构造：扫描器会把 `scheme://user:pass@host` 字面量当凭据。
+  const withCredentials = ['https://', ['svc-user', 'svc-pass'].join(':'), '@npm-dev-3a5d.corp.example/'].join('');
+  for (const url of ['ftp://npm-dev-3a5d.corp.example/repository', 'npm-dev-3a5d.corp.example', 'https://npm-dev-3a5d.corp.example?x=1',
+    'https://npm-dev-3a5d.corp.example/#a', withCredentials, '', 42]) {
+    assert.equal(reason(set('dev.npmRegistry', url)), 'invalid', String(url));
+  }
+  // 地址带路径是聚合入口的正常形态，http 也收：pip 那一份的 trusted-host 由安装器补。
+  const http = readPackageSourceRules(withRules(set('dev.pythonIndex', 'http://pypi-dev-6c8a.corp.example/simple'))).entries.dev;
+  assert.deepEqual(http, { npmRegistry: NPM_DEV, pythonIndex: 'http://pypi-dev-6c8a.corp.example/simple' });
+  assert.ok(Object.isFrozen(http), '读出的规则不可改');
+});
+
+test('package sources: a file takes the marked lines beside the user’s own lines, follows a network change on the marked lines alone, and gives way to the installer in the profile', () => {
+  const npmrc = (text, registry, options = {}) => packageSourceConfigText({ text, body: [`registry=${registry}`], comment: ';', key: 'registry', ...options });
+  const pipconf = (text, index, host = null) => packageSourceConfigText({
+    text, body: [`index-url = ${index}`, ...(host === null ? [] : [`trusted-host = ${host}`])], comment: '#', key: 'index-url', section: 'global',
+  });
+  const OFFICE_HOST = 'pypi-oa-9f4e.corp.example';
+
+  // 新文件：标记行加地址；pip 的带 [global] 小节，http 的索引多一行 trusted-host。
+  assert.deepEqual(npmrc(null, NPM_DEV), { text: NPMRC_TEXT(NPM_DEV) });
+  assert.deepEqual(pipconf(null, PYPI_DEV), { text: PIP_TEXT(PYPI_DEV) });
+  assert.deepEqual(pipconf(null, PYPI_OFFICE, OFFICE_HOST), { text: PIP_TEXT(PYPI_OFFICE, OFFICE_HOST) });
+  // 同一网络再写一次：没有改动，不落盘。
+  assert.deepEqual(npmrc(NPMRC_TEXT(NPM_DEV), NPM_DEV), { text: null });
+  assert.deepEqual(pipconf(PIP_TEXT(PYPI_OFFICE, OFFICE_HOST), PYPI_OFFICE, OFFICE_HOST), { text: null });
+  // 换网：只换带标记的行；换到 https 的网络时 trusted-host 随之撤掉。
+  assert.deepEqual(npmrc(NPMRC_TEXT(NPM_DEV), NPM_OFFICE), { text: NPMRC_TEXT(NPM_OFFICE) });
+  assert.deepEqual(pipconf(PIP_TEXT(PYPI_DEV), PYPI_OFFICE, OFFICE_HOST), { text: PIP_TEXT(PYPI_OFFICE, OFFICE_HOST) });
+  assert.deepEqual(pipconf(PIP_TEXT(PYPI_OFFICE, OFFICE_HOST), PYPI_DEV), { text: PIP_TEXT(PYPI_DEV) });
+
+  // 用户自己的行：已有 registry、index-url 就保留，文件一个字节都不动，不看它指向哪里。
+  const ownNpmrc = '; 公司镜像\nregistry=https://npm.corp.example/repository/npm\n';
+  const ownPip = '[global]\nindex-url = https://pypi.corp.example/simple\n\n[install]\nindex-url = https://wheels.corp.example/simple\n';
+  assert.deepEqual(npmrc(ownNpmrc, NPM_DEV), { kept: true });
+  assert.deepEqual(pipconf(ownPip, PYPI_DEV), { kept: true });
+  // 只有某条命令自己的小节配了 index-url，也算配过。
+  assert.deepEqual(pipconf('[install]\nindex-url = https://wheels.corp.example/simple\n', PYPI_DEV), { kept: true });
+  // 注释掉的 registry 行不算配过；大小写不同的键算。
+  assert.deepEqual(npmrc('; registry=https://registry.npmjs.org/\n', NPM_DEV), { text: `; registry=https://registry.npmjs.org/\n${NPMRC_TEXT(NPM_DEV)}` });
+  assert.deepEqual(npmrc('Registry = https://registry.npmjs.org/\n', NPM_DEV), { kept: true });
+
+  // 没有冲突时追加在文件末尾：用户原有的行与其换行符原样保留，末行缺的换行符补上，新行跟随文件的换行符。
+  assert.equal(npmrc('prefix-cache=/tmp/cache\r\n', NPM_DEV).text, `prefix-cache=/tmp/cache\r\n${NPMRC_TEXT(NPM_DEV).replaceAll('\n', '\r\n')}`);
+  assert.equal(npmrc('always-true', NPM_DEV).text, `always-true\n${NPMRC_TEXT(NPM_DEV)}`);
+  // pip 写在 [global] 小节内、下一个小节标题之前；没有 [global] 时补一个小节。
+  const pipFile = '# company defaults\n[global]\ntimeout = 30\n\n[install]\nuser = me\n';
+  assert.equal(pipconf(pipFile, PYPI_DEV).text, `# company defaults\n[global]\ntimeout = 30\n\n# ${SOURCE_MARKER}\nindex-url = ${PYPI_DEV}\n# ${SOURCE_END_MARKER}\n[install]\nuser = me\n`);
+  assert.equal(pipconf('[install]\nuser = me\n', PYPI_DEV).text, `[install]\nuser = me\n${PIP_TEXT(PYPI_DEV)}`);
+
+  // profile 的 .npmrc 由安装器说了算：已有的 registry 行让位，别的行与它们的换行符不动。
+  const profile = 'a=1\r\nregistry=https://registry.npmjs.org/\nb=2\n';
+  const owned = `a=1\r\nb=2\n; ${SOURCE_MARKER}\r\nregistry=${NPM_DEV}\r\n; ${SOURCE_END_MARKER}\r\n`;
+  assert.equal(npmrc(profile, NPM_DEV, { own: true }).text, owned);
+  assert.deepEqual(npmrc(owned, NPM_DEV, { own: true }), { text: null });
+  assert.equal(npmrc(owned, NPM_OFFICE, { own: true }).text, `a=1\r\nb=2\n; ${SOURCE_MARKER}\r\nregistry=${NPM_OFFICE}\r\n; ${SOURCE_END_MARKER}\r\n`);
+  // 结束标记之后的用户行（即便同名如 trusted-host）原样保留。
+  const withOwn = `${NPMRC_TEXT(NPM_DEV)}//npm-oa-7d2b.corp.example/:always-auth=true\n`;
+  assert.equal(npmrc(withOwn, NPM_OFFICE).text, `${NPMRC_TEXT(NPM_OFFICE)}//npm-oa-7d2b.corp.example/:always-auth=true\n`);
+  const withAdjacentTrustedHost = `${PIP_TEXT(PYPI_DEV)}trusted-host = other.corp.example\n`;
+  assert.equal(pipconf(withAdjacentTrustedHost, PYPI_OFFICE, OFFICE_HOST).text, `${PIP_TEXT(PYPI_OFFICE, OFFICE_HOST)}trusted-host = other.corp.example\n`);
+  // 兼容旧版单行标记：换网或重跑时自动补齐结束标记，且按工具键集停止（不误删紧随其后的其他键）。
+  const legacyNpm = `; ${SOURCE_MARKER}\nregistry=${NPM_DEV}\ntrusted-host = keep.corp.example\n`;
+  assert.equal(
+    npmrc(legacyNpm, NPM_OFFICE, { managedKeys: ['registry'] }).text,
+    `${NPMRC_TEXT(NPM_OFFICE)}trusted-host = keep.corp.example\n`,
+  );
+  // 受管标记按小节匹配：[install] 里的标记不能劫持 [global]。
+  const markerInInstall = `[install]\n# ${SOURCE_MARKER}\n# ${SOURCE_END_MARKER}\n`;
+  assert.deepEqual(pipconf(markerInInstall, PYPI_DEV), { text: `${markerInInstall}${PIP_TEXT(PYPI_DEV)}` });
+});
+
+test('package sources: the profile .npmrc is in place before the first package fetch of the install, and the user-level files follow on the successful path', async (t) => {
+  const office = zoneFetch({ [ZONE_OFFICE]: 200 });
+  const fx = foundationFixture(t, { fetchImpl: office.fetchImpl });
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'sources-suite'));
+  fx.dump(suiteFoundationDump('0.2.0'));
+  writePackageSourceRules(fx.root);
+  const paths = { profileNpmrc: join(resolve(fx.profileDir), '.npmrc'), ...userConfigPaths(fx) };
+  const sourcesOf = (zone, npmRegistry, pythonIndex, host = null) => ({
+    zone, npmRegistry, pythonIndex,
+    files: {
+      profileNpmrc: { status: 'written', path: paths.profileNpmrc },
+      npmrc: { status: 'written', path: paths.npmrc },
+      pip: { status: 'written', path: paths.pip, ...(host === null ? {} : { trustedHost: host }) },
+    },
+  });
+  // 工具链与随包扩展都经 `dsh plugin` 取包：每次调用时 profile 的 .npmrc 必须已经就位。
+  const npmrcAtFetch = [];
+  fx.useInstaller((input) => runInit({
+    ...input,
+    exec: async (bin, args, options) => {
+      if (args[0] === 'plugin' && args[3] === 'add') {
+        npmrcAtFetch.push([args.includes('@cli-tools/iam') ? 'toolchain' : 'plugin', existsSync(paths.profileNpmrc) ? readFileSync(paths.profileNpmrc, 'utf8') : null]);
+      }
+      return input.exec(bin, args, options);
+    },
+  }));
+
+  // 演练只预告三处文件，不落盘，也不为包源发出请求。
+  const rehearsal = await fx.run(release, '--engineering', suite.dir, '--dry-run');
+  assert.equal(rehearsal.code, 0, JSON.stringify(rehearsal.result));
+  assert.deepEqual(rehearsal.result.packageSources, {
+    zone: 'office', npmRegistry: NPM_OFFICE, pythonIndex: PYPI_OFFICE,
+    files: {
+      profileNpmrc: { status: 'pending', path: paths.profileNpmrc },
+      npmrc: { status: 'pending', path: paths.npmrc },
+      pip: { status: 'pending', path: paths.pip, trustedHost: 'pypi-oa-9f4e.corp.example' },
+    },
+  });
+  assert.ok(rehearsal.lines.includes(`dry-run：安装完成后会把 office 网络的 npm 源与 Python 包索引写入 profile/.npmrc、~/.npmrc 与 ${PIP_NAME}`), JSON.stringify(rehearsal.lines));
+  for (const path of Object.values(paths)) assert.equal(existsSync(path), false, path);
+  assert.deepEqual(npmrcAtFetch, []);
+  const probed = office.calls.length;
+
+  const first = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  assert.equal(first.result.status, 'installed');
+  assert.equal(first.result.toolchain?.status, 'installed');
+  assert.deepEqual([...new Set(npmrcAtFetch.map(([fetch]) => fetch))].sort(), ['plugin', 'toolchain']);
+  for (const [fetch, npmrc] of npmrcAtFetch) assert.equal(npmrc, NPMRC_TEXT(NPM_OFFICE), `${fetch} 取包时 profile 的 .npmrc`);
+  assert.equal(readFileSync(paths.profileNpmrc, 'utf8'), NPMRC_TEXT(NPM_OFFICE));
+  assert.equal(readFileSync(paths.npmrc, 'utf8'), NPMRC_TEXT(NPM_OFFICE));
+  assert.equal(readFileSync(paths.pip, 'utf8'), PIP_TEXT(PYPI_OFFICE, 'pypi-oa-9f4e.corp.example'), 'http 的索引带 trusted-host');
+  if (process.platform !== 'win32') {
+    for (const path of [paths.npmrc, paths.pip]) assert.equal(statSync(path).mode & 0o777, 0o600, `${path} 新建为 0600`);
+  }
+  assert.deepEqual(first.result.packageSources, sourcesOf('office', NPM_OFFICE, PYPI_OFFICE, 'pypi-oa-9f4e.corp.example'));
+  assert.ok(first.lines.includes('包源：已把 office 网络的 npm 源写入 profile/.npmrc'), JSON.stringify(first.lines));
+  assert.ok(first.lines.includes('包源：已把 office 网络的 npm 源写入 ~/.npmrc'));
+  assert.ok(first.lines.includes(`包源：已把 office 网络的 Python 包索引写入 ${PIP_NAME}`));
+  assert.deepEqual(first.warnings.filter((line) => line.includes('包源')), []);
+  // 整次安装只为判定区域发过请求：两个入口各一次。写入包源不发任何请求。
+  assert.deepEqual(office.calls.slice(probed), [`${ZONE_DEV}/`, `${ZONE_OFFICE}/`]);
+
+  // 原样重跑：三处都是「已是这一网络的源」，文件字节不变，也不重新探测。
+  const before = Object.fromEntries(Object.entries(paths).map(([name, path]) => [name, readFileSync(path)]));
+  const again = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(again.result.status, 'already-installed');
+  assert.deepEqual(statusesOf(again), { profileNpmrc: 'unchanged', npmrc: 'unchanged', pip: 'unchanged' });
+  assert.deepEqual(Object.fromEntries(Object.entries(paths).map(([name, path]) => [name, readFileSync(path)])), before);
+  assert.equal(office.calls.length, probed + 2);
+
+  // 用户之后自己添的行，在换网重跑时原样保留：只改带标记的行。
+  writeFileSync(paths.npmrc, `${before.npmrc}update-notifier=false\n`);
+  writeFileSync(paths.pip, `${before.pip}timeout = 30\n`);
+  const moved = await fx.run(release, '--engineering', suite.dir, '--network-zone', 'dev');
+  assert.equal(moved.code, 0, JSON.stringify(moved.result));
+  assert.deepEqual(statusesOf(moved), { profileNpmrc: 'written', npmrc: 'written', pip: 'written' });
+  assert.equal(readFileSync(paths.profileNpmrc, 'utf8'), NPMRC_TEXT(NPM_DEV));
+  assert.equal(readFileSync(paths.npmrc, 'utf8'), `${NPMRC_TEXT(NPM_DEV)}update-notifier=false\n`);
+  assert.equal(readFileSync(paths.pip, 'utf8'), `${PIP_TEXT(PYPI_DEV)}timeout = 30\n`, '换到 https 的索引后 trusted-host 撤掉');
+  assert.equal(Object.hasOwn(moved.result.packageSources.files.pip, 'trustedHost'), false);
+  assert.equal(office.calls.length, probed + 2, '--network-zone 指定后不探测');
+});
+
+test('package sources: a source the user configured stays byte for byte with a line in the log and no warning, and no zone means no file', async (t) => {
+  const down = zoneFetch({ [ZONE_DEV]: unresolved, [ZONE_OFFICE]: refused });
+  const fx = foundationFixture(t, { fetchImpl: down.fetchImpl });
+  const release = writeFoundationRelease(fx.root);
+  writePackageSourceRules(fx.root);
+  const paths = { profileNpmrc: join(resolve(fx.profileDir), '.npmrc'), ...userConfigPaths(fx) };
+  // 区域判不出来时阻断：三处都不写。
+  const blocked = await fx.run(release);
+  assert.equal(blocked.result.error?.code, 'NETWORK_ZONE_UNDETERMINED');
+  for (const path of Object.values(paths)) assert.equal(existsSync(path), false, path);
+
+  // 用户已配过源：自己的文件一个字节不动，安装日志记一笔，不出告警。
+  const ownNpmrc = '; company mirror\nregistry=https://npm.corp.example/repository/npm\n';
+  const ownPip = '[global]\nindex-url = https://pypi.corp.example/simple\n\n[install]\nuser = me\n';
+  mkdirSync(dirname(paths.pip), { recursive: true });
+  writeFileSync(paths.npmrc, ownNpmrc);
+  writeFileSync(paths.pip, ownPip);
+  const rehearsal = await fx.run(release, '--network-zone', 'dev', '--dry-run');
+  assert.equal(rehearsal.code, 0, JSON.stringify(rehearsal.result));
+  assert.ok(rehearsal.lines.includes('dry-run：~/.npmrc 已有用户自己的 registry，安装后保留不改'), JSON.stringify(rehearsal.lines));
+  assert.ok(rehearsal.lines.includes(`dry-run：${PIP_NAME} 已有用户自己的 index-url，安装后保留不改`));
+  assert.equal(existsSync(paths.profileNpmrc), false, '演练不写');
+  assert.equal(readFileSync(paths.npmrc, 'utf8'), ownNpmrc);
+
+  const kept = await fx.run(release, '--network-zone', 'dev');
+  assert.equal(kept.code, 0, JSON.stringify(kept.result));
+  assert.equal(readFileSync(paths.npmrc, 'utf8'), ownNpmrc);
+  assert.equal(readFileSync(paths.pip, 'utf8'), ownPip);
+  // profile 的 .npmrc 是安装器自己的文件：用户级配过什么，它照写当前网络的源。
+  assert.equal(readFileSync(paths.profileNpmrc, 'utf8'), NPMRC_TEXT(NPM_DEV));
+  assert.deepEqual(statusesOf(kept), { profileNpmrc: 'written', npmrc: 'kept', pip: 'kept' });
+  assert.ok(kept.lines.includes('包源：~/.npmrc 已有用户自己的 registry，保留未改（dev 网络的企业 npm 源未写入）'), JSON.stringify(kept.lines));
+  assert.ok(kept.lines.includes(`包源：${PIP_NAME} 已有用户自己的 index-url，保留未改（dev 网络的企业 Python 包索引未写入）`));
+  assert.deepEqual(kept.warnings.filter((line) => line.includes('包源')), [], '保留用户的源不是告警');
+  assert.deepEqual(down.calls, [`${ZONE_DEV}/`, `${ZONE_OFFICE}/`], '只有最初那次自动判定探测过；--network-zone 指定后不探测，包源这一步也不发请求');
+});
+
+test('package sources: a failed install writes nothing user-level, and a zone that cannot be recorded leaves the user-level files alone', async (t) => {
+  const office = zoneFetch({ [ZONE_OFFICE]: 200 });
+  const failing = foundationFixture(t, { fetchImpl: office.fetchImpl });
+  const release = writeFoundationRelease(failing.root);
+  writePackageSourceRules(failing.root);
+  const failingPaths = userConfigPaths(failing);
+  // 区域已判定、随后安装失败：提前写入的 profile .npmrc 会回滚，用户级的两处不写。
+  failing.rejectNext.add(release.tarballPath);
+  const failed = await failing.run(release);
+  assert.equal(failed.code, 1);
+  assert.equal(failed.result.error?.code, 'INSTALL_FAILED');
+  assert.equal(existsSync(join(failing.profileDir, '.npmrc')), false, '安装失败后回滚新写入的 profile .npmrc');
+  for (const path of Object.values(failingPaths)) assert.equal(existsSync(path), false, `${path} 不写`);
+
+  // 记录写不出来时区域按未判定回报：底座不认这个网络，回滚 profile .npmrc 且不写入用户级两处。
+  const fx = foundationFixture(t, { fetchImpl: office.fetchImpl });
+  const plain = writeFoundationRelease(fx.root);
+  assert.equal((await fx.run(plain)).code, 0, '先在不带规则的情况下装好');
+  mkdirSync(join(fx.profileDir, NETWORK_ZONE_RECORD_FILE));
+  writePackageSourceRules(fx.root);
+  const paths = userConfigPaths(fx);
+  const outcome = await fx.run(plain);
+  assert.equal(outcome.result.status, 'already-installed');
+  assert.deepEqual(outcome.result.networkZone, { zone: null, recorded: false, probes: { dev: 'tcp', office: 'http-200' } });
+  assert.equal(Object.hasOwn(outcome.result, 'packageSources'), false);
+  assert.equal(existsSync(join(fx.profileDir, '.npmrc')), false, '区域记录失败后回滚新写入的 profile .npmrc');
+  for (const path of Object.values(paths)) assert.equal(existsSync(path), false, `${path} 不写`);
+});
+
+test('package sources: invalid rules block the install like invalid zone rules, and a package with zones alone writes no source', async (t) => {
+  const network = zoneFetch();
+  const broken = foundationFixture(t, { fetchImpl: network.fetchImpl });
+  writePackageSourceRules(broken.root, { mutate: (raw) => { raw.install.packageSources.office.pythonIndex = 'ftp://pypi-oa-9f4e.corp.example/simple'; } });
+  const releaseBroken = writeFoundationRelease(broken.root);
+  const blocked = await broken.run(releaseBroken, '--network-zone', 'office');
+  assert.equal(blocked.code, 1);
+  assert.equal(blocked.result.error?.code, 'PACKAGE_SOURCE_RULES_INVALID');
+  assert.match(blocked.result.error?.message ?? '', new RegExp(`${ENTERPRISE_CONFIG_FILE} 的包源条目不可用（invalid）`));
+  assert.equal(broken.packageCalls.length, 0, '规则无效时不得安装任何插件');
+  assert.equal(existsSync(join(broken.profileDir, '.npmrc')), false);
+  assert.deepEqual(network.calls, [], '规则无效时不探测');
+  // 演练对无效规则只告警，结论里没有包源。
+  const dryBroken = await broken.run(releaseBroken, '--dry-run');
+  assert.equal(dryBroken.code, 0, JSON.stringify(dryBroken.result));
+  assert.ok(dryBroken.warnings.includes(`warn: 员工包的${ENTERPRISE_CONFIG_FILE} 的包源条目不可用（invalid），演练未计入包源。`), JSON.stringify(dryBroken.warnings));
+  assert.equal(Object.hasOwn(dryBroken.result, 'packageSources'), false);
+  assert.deepEqual(network.calls, [`${ZONE_DEV}/`, `${ZONE_OFFICE}/`], '演练照常为判定区域探测，包源不另发请求');
+
+  // 只有区域入口、没有包源的包：不写任何源，结论里也没有这一节。
+  const plain = foundationFixture(t);
+  writeNetworkZoneRules(plain.root);
+  const outcome = await plain.run(writeFoundationRelease(plain.root), '--network-zone', 'office');
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.equal(Object.hasOwn(outcome.result, 'packageSources'), false);
+  assert.equal(existsSync(join(plain.profileDir, '.npmrc')), false);
+  assert.equal(existsSync(join(plain.home, '.npmrc')), false);
+});
+
+test('package sources: the user-level files are the ones the package managers read, a file or directory named by the environment wins, and a null device is left alone', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  writePackageSourceRules(fx.root);
+  const npmrc = join(fx.home, 'npmrc-managed');
+  const pip = process.platform === 'win32' ? join(fx.home, 'pip-managed', 'pip', 'pip.ini') : join(fx.home, 'xdg', 'pip', 'pip.conf');
+  fx.useInstaller((input) => runInit({
+    ...input,
+    env: {
+      ...input.env, npm_config_userconfig: npmrc,
+      ...(process.platform === 'win32' ? { APPDATA: join(fx.home, 'pip-managed') } : { XDG_CONFIG_HOME: join(fx.home, 'xdg') }),
+    },
+  }));
+  const located = await fx.run(release, '--network-zone', 'dev');
+  assert.equal(located.code, 0, JSON.stringify(located.result));
+  assert.deepEqual(located.result.packageSources.files, {
+    profileNpmrc: { status: 'written', path: join(resolve(fx.profileDir), '.npmrc') },
+    npmrc: { status: 'written', path: npmrc },
+    pip: { status: 'written', path: pip },
+  });
+  assert.equal(readFileSync(npmrc, 'utf8'), NPMRC_TEXT(NPM_DEV));
+  assert.equal(readFileSync(pip, 'utf8'), PIP_TEXT(PYPI_DEV));
+  const defaults = userConfigPaths(fx);
+  for (const path of Object.values(defaults)) assert.equal(existsSync(path), false, `${path}：环境指明了别的文件时，默认位置不写`);
+  assert.ok(located.lines.includes('包源：已把 dev 网络的 npm 源写入 ~/npmrc-managed'), JSON.stringify(located.lines));
+
+  // 相对路径取决于各进程的工作目录，安装器写的未必是包管理器运行时读的那一个：这样的值不算数，写默认位置。
+  const relative = foundationFixture(t);
+  writePackageSourceRules(relative.root);
+  relative.useInstaller((input) => runInit({
+    ...input,
+    env: {
+      ...input.env, npm_config_userconfig: 'npmrc-relative', PIP_CONFIG_FILE: 'pip-relative.conf',
+      ...(process.platform === 'win32' ? { APPDATA: 'appdata-relative' } : { XDG_CONFIG_HOME: 'xdg-relative' }),
+    },
+  }));
+  const defaulted = await relative.run(writeFoundationRelease(relative.root), '--network-zone', 'office');
+  assert.equal(defaulted.code, 0, JSON.stringify(defaulted.result));
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(defaulted.result.packageSources.files).map(([file, { path }]) => [file, path])),
+    { profileNpmrc: join(resolve(relative.profileDir), '.npmrc'), npmrc: join(relative.home, '.npmrc'), pip: userConfigPaths(relative).pip },
+  );
+  assert.equal(readFileSync(userConfigPaths(relative).pip, 'utf8'), PIP_TEXT(PYPI_OFFICE, 'pypi-oa-9f4e.corp.example'));
+
+  // 环境把 pip 的配置指到空设备上，是明确不要 pip 配置：安装器不另写一份，照常完成安装。
+  const optedOut = foundationFixture(t);
+  writePackageSourceRules(optedOut.root);
+  optedOut.useInstaller((input) => runInit({ ...input, env: { ...input.env, PIP_CONFIG_FILE: process.platform === 'win32' ? 'NUL' : '/dev/null' } }));
+  const outcome = await optedOut.run(writeFoundationRelease(optedOut.root), '--network-zone', 'office');
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.deepEqual(statusesOf(outcome), { profileNpmrc: 'written', npmrc: 'written', pip: 'skipped' });
+  assert.ok(outcome.lines.some((line) => line.startsWith('包源：') && line.endsWith('被环境变量指到空设备，安装器未写入')), JSON.stringify(outcome.lines));
+  assert.equal(existsSync(userConfigPaths(optedOut).pip), false);
+
+  // npm_config_userconfig 与 pnpm_config_userconfig 指向不同绝对路径时两份都写。
+  const dual = foundationFixture(t);
+  writePackageSourceRules(dual.root);
+  const npmFile = join(dual.home, 'npm-user.npmrc');
+  const pnpmFile = join(dual.home, 'pnpm-user.npmrc');
+  dual.useInstaller((input) => runInit({
+    ...input,
+    env: { ...input.env, npm_config_userconfig: npmFile, pnpm_config_userconfig: pnpmFile },
+  }));
+  const dualOutcome = await dual.run(writeFoundationRelease(dual.root), '--network-zone', 'dev');
+  assert.equal(dualOutcome.code, 0, JSON.stringify(dualOutcome.result));
+  assert.deepEqual(statusesOf(dualOutcome), { profileNpmrc: 'written', npmrc: 'written', pnpmNpmrc: 'written', pip: 'written' });
+  assert.equal(readFileSync(npmFile, 'utf8'), NPMRC_TEXT(NPM_DEV));
+  assert.equal(readFileSync(pnpmFile, 'utf8'), NPMRC_TEXT(NPM_DEV));
+});
+
+test('package sources: a file the installer cannot write is reported and the install still succeeds; a linked file is written through its link and keeps its mode', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  writePackageSourceRules(fx.root);
+  const paths = userConfigPaths(fx);
+  // ~/.npmrc 的位置被目录占住：写不进去，告警说明，安装照常完成。
+  mkdirSync(paths.npmrc);
+  // pip 的配置文件是符号链接：经链接写到它指向的文件，原权限保留。
+  mkdirSync(dirname(paths.pip), { recursive: true });
+  const target = join(fx.home, 'dotfiles', 'pip.conf');
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, '[global]\ntimeout = 30\n', { mode: 0o644 });
+  if (process.platform === 'win32') renameSync(target, paths.pip);
+  else symlinkSync(target, paths.pip);
+  const outcome = await fx.run(release, '--network-zone', 'dev');
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.deepEqual(statusesOf(outcome), { profileNpmrc: 'written', npmrc: 'failed', pip: 'written' });
+  assert.equal(outcome.result.packageSources.files.npmrc.reason, 'unreadable');
+  assert.ok(outcome.warnings.includes('warn: 包源写入失败（~/.npmrc：unreadable），这一网络的源没有写进该文件；仍用原有源取包的是：npm 与 pnpm。请检查该文件是否可写后重跑本安装器。'), JSON.stringify(outcome.warnings));
+  const written = process.platform === 'win32' ? paths.pip : target;
+  assert.equal(lstatSync(paths.pip).isSymbolicLink(), process.platform !== 'win32', '链接本身不被换成普通文件');
+  assert.equal(readFileSync(written, 'utf8'), `[global]\ntimeout = 30\n# ${SOURCE_MARKER}\nindex-url = ${PYPI_DEV}\n# ${SOURCE_END_MARKER}\n`, '用户自己的行在前，包源行写在小节内');
+  if (process.platform !== 'win32') assert.equal(statSync(written).mode & 0o777, 0o644, '已有文件的权限保留');
+  assert.deepEqual(readdirSync(dirname(written)).filter((name) => name.endsWith('.tmp')), [], '不留临时文件');
 });

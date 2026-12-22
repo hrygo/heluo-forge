@@ -5804,6 +5804,306 @@ async function settleNetworkZone(plan, { profileDir, dryRun, lines, warnings }) 
   };
 }
 
+// ── 包源（issue #1202）────────────────────────────────────────────────────────
+//
+// 终端取包的企业源随员工包交付，开发测试网与办公网各一组：一个 npm 源、一个 Python 包索引。
+// 安装器判定网络区域后取当前网络的那一组，写进包管理器各自读取的文件：
+//
+//   <profile>/.npmrc  安装器自己的文件，默认的 registry 就是它。区域确定之后、任何一次联网取包
+//                     之前写入：`dsh plugin` 在 profile 目录里运行包内 pnpm，工具链与伴随包
+//                     安装读的就是这一份。
+//   ~/.npmrc          用户级，只在安装的成功路径上写。
+//   pip 的用户配置    macOS、Linux 为 ~/.config/pip/pip.conf，Windows 为 %APPDATA%\pip\pip.ini；
+//                     写 [global] 小节的 index-url，地址是 http 时同时写 trusted-host。
+//
+// 用户级的两处以用户为先：文件里已有用户自己的 registry、index-url 行时一个字节都不动，只在
+// 安装日志里记一笔；没有才写，并在行旁留安装器标记。换网重跑只改带标记的行。文件里只有
+// 地址，没有令牌：私源匿名只读。写入只是本地文件操作，不发网络请求；重置桌面配置与卸载都
+// 不撤除这三处。
+
+/** 包源地址：绝对的 http(s) 地址，可带路径（聚合入口），不带账号、查询串与片段。 */
+function packageSourceUrl(value) {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  let parsed;
+  try {
+    parsed = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (parsed.username !== '' || parsed.password !== '' || parsed.search !== '' || parsed.hash !== '') return null;
+  return parsed.href;
+}
+
+/**
+ * 员工包里的包源规则：统一配置文件 `install` 段的 `packageSources`，每个网络一组。
+ * 包里没有该文件或没有该段时返回 null；文件不可信或条目无效时返回 `{ reason }`。
+ */
+export function readPackageSourceRules(packageRoot, preloadedEnterpriseConfig = undefined) {
+  const read = preloadedEnterpriseConfig === undefined ? readEnterpriseConfigFile(packageRoot) : preloadedEnterpriseConfig;
+  if (read === null) return null;
+  if (read.value === undefined) return { reason: read.reason };
+  const sources = read.value.install.packageSources;
+  if (sources === undefined) return null;
+  if (!isPlainObject(sources) || Object.keys(sources).length !== NETWORK_ZONE_IDS.length) return { reason: 'invalid' };
+  const entries = {};
+  for (const id of NETWORK_ZONE_IDS) {
+    const group = sources[id];
+    const npmRegistry = isPlainObject(group) ? packageSourceUrl(group.npmRegistry) : null;
+    const pythonIndex = isPlainObject(group) ? packageSourceUrl(group.pythonIndex) : null;
+    // 一个网络缺了任何一个地址，装在那个网络里的终端都有一半的包取不到。
+    if (npmRegistry === null || pythonIndex === null) return { reason: 'invalid' };
+    entries[id] = Object.freeze({ npmRegistry, pythonIndex });
+  }
+  return Object.freeze({ entries: Object.freeze(entries) });
+}
+
+/** 安装器留在配置文件里的起止标记；两行之间的包源行归安装器所有。 */
+const PACKAGE_SOURCE_MARKER = 'heluo-forge installer: package source of the active network; re-run the installer after a network change';
+const PACKAGE_SOURCE_END_MARKER = 'heluo-forge installer: end package source';
+/** 归安装器所有的键：兼容旧版无结束标记的单行标记时，只替换属于当前工具的这几行。 */
+const MANAGED_SOURCE_KEYS = new Set(['registry', 'index-url', 'trusted-host']);
+const CONFIG_KEY_LINE = /^[ \t]*([^\s=]+)[ \t]*=/u;
+const CONFIG_SECTION_LINE = /^[ \t]*\[[^\]]*\][ \t]*$/u;
+
+/** 配置文件的一行：`content` 不带换行符，`eol` 是它自己的换行符，文件末行可以没有。 */
+function configLines(text) {
+  return [...text.matchAll(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/gu)].map(([token]) => {
+    const content = token.replace(/(?:\r\n|\r|\n)$/u, '');
+    return { content, eol: token.slice(content.length) };
+  });
+}
+const configText = (lines) => lines.map(({ content, eol }) => `${content}${eol}`).join('');
+const configKeyOf = (line) => CONFIG_KEY_LINE.exec(line.content)?.[1]?.toLowerCase() ?? null;
+const isPackageSourceMarker = ({ content }) => {
+  const trimmed = content.trim();
+  return trimmed === `; ${PACKAGE_SOURCE_MARKER}` || trimmed === `# ${PACKAGE_SOURCE_MARKER}`;
+};
+const isPackageSourceEndMarker = ({ content }) => {
+  const trimmed = content.trim();
+  return trimmed === `; ${PACKAGE_SOURCE_END_MARKER}` || trimmed === `# ${PACKAGE_SOURCE_END_MARKER}`;
+};
+
+/** 某一行所属的 INI 小节名（小写）；位于任何小节标题之前时为 null。 */
+function sectionOfLine(lines, index) {
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const trimmed = lines[cursor].content.trim();
+    if (CONFIG_SECTION_LINE.test(trimmed)) return trimmed.slice(1, -1).trim().toLowerCase();
+  }
+  return null;
+}
+
+/**
+ * 带标记的包源行的位置：`marker` 是起始标记行，`[marker + 1, end)` 是归安装器所有的范围
+ * （含结束标记行；兼容旧版只有起始标记时，只向后扫描 `managedKeys` 中的键）。
+ * 指定 `section` 时只在目标小节内匹配标记。
+ */
+function managedSourceRange(lines, managedKeys = MANAGED_SOURCE_KEYS, section = null) {
+  const targetSection = section === null ? null : section.toLowerCase();
+  const marker = lines.findIndex((line, index) => (
+    isPackageSourceMarker(line) && (targetSection === null || sectionOfLine(lines, index) === targetSection)
+  ));
+  if (marker === -1) return null;
+  let cursor = marker + 1;
+  while (cursor < lines.length && !CONFIG_SECTION_LINE.test(lines[cursor].content)) {
+    if (isPackageSourceEndMarker(lines[cursor])) return { marker, end: cursor + 1 };
+    cursor += 1;
+  }
+  let end = marker + 1;
+  while (end < lines.length && managedKeys.has(configKeyOf(lines[end]))) end += 1;
+  return { marker, end };
+}
+
+/**
+ * 把当前网络的包源行写进一个配置文件的全文。
+ *
+ * 带标记的块已在文件里时整段换成 `body` 与结束标记，其余的行逐字节不变（换网重跑；旧版单行标记
+ * 会顺带补齐结束标记）。还没有时：`own` 的文件（profile 的 .npmrc）由安装器说了算，已有的同类行
+ * 都让位；其余文件以用户为先，文件里已有用户自己的 `key` 行就返回 `{ kept: true }`，什么都不写。
+ * 没有冲突时在文件末尾追加起止标记与 `body`，`section` 不为空时写在该小节内。无需改动时 `text` 为 null。
+ *
+ * @param {{text: string|null, body: string[], comment: string, key: string, section?: string|null, own?: boolean, managedKeys?: string[]}} input
+ * @returns {{text: string|null}|{kept: true}}
+ */
+export function packageSourceConfigText({ text, body, comment, key, section = null, own = false, managedKeys = undefined }) {
+  const eol = text !== null && /\r\n/u.test(text) ? '\r\n' : '\n';
+  const lines = configLines(text ?? '');
+  const render = () => configText(lines);
+  /** 末行可以没有换行符；它后面要接内容时补上这一份文件自己的。 */
+  const close = (index) => {
+    if (lines[index].eol === '') lines[index].eol = eol;
+  };
+  const allowedKeys = managedKeys === undefined
+    ? MANAGED_SOURCE_KEYS
+    : new Set(managedKeys.map((name) => name.toLowerCase()));
+  const blockBody = [...body.map((content) => ({ content, eol })), { content: `${comment} ${PACKAGE_SOURCE_END_MARKER}`, eol }];
+  const owned = own ? null : managedSourceRange(lines, allowedKeys, section);
+  if (own) {
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      if (configKeyOf(lines[index]) === key || isPackageSourceMarker(lines[index]) || isPackageSourceEndMarker(lines[index])) {
+        lines.splice(index, 1);
+      }
+    }
+  } else if (owned !== null) {
+    close(owned.marker);
+    lines.splice(owned.marker + 1, owned.end - owned.marker - 1, ...blockBody);
+    return { text: render() === text ? null : render() };
+  } else if (lines.some((line) => configKeyOf(line) === key)) {
+    return { kept: true };
+  }
+  const block = [{ content: `${comment} ${PACKAGE_SOURCE_MARKER}`, eol }, ...blockBody];
+  const header = section === null ? -1 : lines.findIndex(({ content }) => content.trim().toLowerCase() === `[${section}]`);
+  if (header === -1) {
+    if (lines.length > 0) close(lines.length - 1);
+    lines.push(...(section === null ? [] : [{ content: `[${section}]`, eol }]), ...block);
+  } else {
+    // 小节以内、下一个小节标题之前。
+    let end = header + 1;
+    while (end < lines.length && !CONFIG_SECTION_LINE.test(lines[end].content)) end += 1;
+    close(end - 1);
+    lines.splice(end, 0, ...block);
+  }
+  return { text: render() === text ? null : render() };
+}
+
+/**
+ * 把配置全文写到 `path`：新文件 0600；已有文件保留原权限，经符号链接写到它指向的文件，
+ * 同目录临时文件原子替换。
+ */
+function writeConfigFile(path, text) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat === undefined) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text, { mode: 0o600, flag: 'wx' });
+    return 'written';
+  }
+  const target = stat.isSymbolicLink() ? realpathSync(path) : path;
+  const mode = statSync(target).mode & 0o777;
+  if (!statSync(target).isFile()) throw Object.assign(new Error('not a regular file'), { code: 'EISDIR' });
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, text, { mode: 0o600, flag: 'wx' });
+    chmodSync(temporary, mode);
+    renameSync(temporary, target);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+  return 'written';
+}
+
+/**
+ * 环境变量给出的文件位置，只在它是绝对路径时才算数：相对路径取决于各进程的工作目录，安装器
+ * 写下的文件未必是包管理器运行时读的那一个。指到空设备上的例外，见 `isDevNull`。
+ */
+function locatedByEnv(env, name, platform = process.platform) {
+  const value = envValueOf(env, name);
+  return value !== null && (isAbsolute(value) || isDevNull(value, platform)) ? value : null;
+}
+
+/** 用户级 npm 配置：npm 与 pnpm 各自读取的文件（去重后返回；两个环境变量指向不同文件时都要写）。 */
+function userNpmrcPaths(env, home, platform = process.platform) {
+  const npm = locatedByEnv(env, 'npm_config_userconfig', platform);
+  const pnpm = locatedByEnv(env, 'pnpm_config_userconfig', platform);
+  if (npm === null && pnpm === null) return [join(home, '.npmrc')];
+  const unique = [];
+  for (const candidate of [npm, pnpm]) {
+    if (candidate === null) continue;
+    const normalized = resolve(candidate);
+    if (!unique.some((existing) => resolve(existing) === normalized)) unique.push(candidate);
+  }
+  return unique;
+}
+
+/** pip 的用户配置文件：`PIP_CONFIG_FILE` 指明的文件，否则是 pip 在本平台使用的用户配置目录。 */
+function pipConfigPath(env, home, platform = process.platform) {
+  const configured = locatedByEnv(env, 'PIP_CONFIG_FILE', platform);
+  if (configured !== null) return resolve(configured);
+  if (platform === 'win32') return join(locatedByEnv(env, 'APPDATA', platform) ?? join(home, 'AppData', 'Roaming'), 'pip', 'pip.ini');
+  return join(locatedByEnv(env, 'XDG_CONFIG_HOME', platform) ?? join(home, '.config'), 'pip', 'pip.conf');
+}
+
+/** 环境变量把配置文件指到空设备上（隔离配置的常见写法）：明确不要配置，安装器不另写一份。 */
+const isDevNull = (path, platform = process.platform) => (platform === 'win32' ? /^nul$/iu.test(basename(path)) : resolve(path) === '/dev/null');
+
+/** 回显里的文件名：home 之下写成 `~/…`，其余原样。 */
+function homeRelativePath(path, home) {
+  const base = resolve(home);
+  return path.startsWith(`${base}${sep}`) ? `~/${relative(base, path)}` : path;
+}
+
+/**
+ * 一个配置文件里包源行的写入结论：`written`、`unchanged`（已是这一网络的源）、`kept`（用户
+ * 自己已配过源，文件不动）、`skipped`（环境把配置指到空设备上）或 `failed`（读不出、写不进）。
+ * `dryRun` 把要写的报成 `pending`。
+ */
+function settlePackageSourceFile({ path, body, comment, key, section = null, own = false, managedKeys = undefined, dryRun }) {
+  const outcome = { status: 'failed', path };
+  if (isDevNull(path)) return { ...outcome, status: 'skipped' };
+  let plan;
+  try {
+    const text = lstatSync(path, { throwIfNoEntry: false }) === undefined ? null : readFileSync(path, 'utf8');
+    // 不是 UTF-8 的文件改写会损坏其余内容：当作用户自己的配置，不动。
+    plan = text !== null && text.includes('\uFFFD') ? { kept: true } : packageSourceConfigText({ text, body, comment, key, section, own, managedKeys });
+  } catch {
+    return { ...outcome, reason: 'unreadable' };
+  }
+  if (plan.kept === true) return { ...outcome, status: 'kept' };
+  if (plan.text === null) return { ...outcome, status: 'unchanged' };
+  if (dryRun) return { ...outcome, status: 'pending' };
+  try {
+    return { ...outcome, status: writeConfigFile(path, plan.text) };
+  } catch (error) {
+    return { ...outcome, reason: error?.code ?? 'UNKNOWN' };
+  }
+}
+
+/**
+ * 当前网络（`zone`）的那一组包源（`group`）写进包管理器读取的文件。`stage` 是 `'profile'`
+ * （区域确定后写 profile 的 .npmrc）或 `'user'`（安装成功后写用户级的 npm 与 pip 配置）。
+ * 回显与告警推进 `lines` 与 `warnings`，返回值进 `--json`；`dryRun` 只算出结论，不写。
+ */
+function settlePackageSources({ stage, zone, group, profileDir, env, home, dryRun, lines, warnings }) {
+  const python = new URL(group.pythonIndex);
+  const shown = (path) => homeRelativePath(path, home);
+  const npmrcs = userNpmrcPaths(env, home);
+  const pip = pipConfigPath(env, home);
+  const files = stage === 'profile'
+    ? [{ file: 'profileNpmrc', name: 'profile/.npmrc', path: join(resolve(profileDir), '.npmrc'), body: [`registry=${group.npmRegistry}`], comment: ';', key: 'registry', managedKeys: ['registry'], own: true, what: 'npm 源', tool: '这次安装的工具链与后续取包' }]
+    : [
+      ...npmrcs.map((path, index) => ({
+        file: index === 0 ? 'npmrc' : 'pnpmNpmrc',
+        name: shown(path),
+        path,
+        body: [`registry=${group.npmRegistry}`],
+        comment: ';',
+        key: 'registry',
+        managedKeys: ['registry'],
+        what: 'npm 源',
+        tool: npmrcs.length > 1 ? (index === 0 ? 'npm' : 'pnpm') : 'npm 与 pnpm',
+      })),
+      { file: 'pip', name: shown(pip), path: pip, body: [`index-url = ${group.pythonIndex}`, ...(python.protocol === 'http:' ? [`trusted-host = ${python.host}`] : [])], comment: '#', key: 'index-url', managedKeys: ['index-url', 'trusted-host'], section: 'global', what: 'Python 包索引', tool: 'pip' },
+    ];
+  const settled = Object.fromEntries(files.map((file) => {
+    const result = settlePackageSourceFile({ ...file, dryRun });
+    if (!dryRun) {
+      if (result.status === 'written') lines.push(`包源：已把 ${zone} 网络的 ${file.what}写入 ${file.name}`);
+      else if (result.status === 'unchanged') lines.push(`包源：${file.name} 已是 ${zone} 网络的 ${file.what}`);
+      else if (result.status === 'kept') lines.push(`包源：${file.name} 已有用户自己的 ${file.key}，保留未改（${zone} 网络的企业 ${file.what}未写入）`);
+      else if (result.status === 'skipped') lines.push(`包源：${file.name} 被环境变量指到空设备，安装器未写入`);
+      else warnings.push(`warn: 包源写入失败（${file.name}：${result.reason}），这一网络的源没有写进该文件；仍用原有源取包的是：${file.tool}。请检查该文件是否可写后重跑本安装器。`);
+    }
+    return [file.file, python.protocol === 'http:' && file.file === 'pip' ? { ...result, trustedHost: python.host } : result];
+  }));
+  if (dryRun && stage === 'user') {
+    const names = ['profile/.npmrc', ...files.map((file) => file.name)];
+    lines.push(`dry-run：安装完成后会把 ${zone} 网络的 npm 源与 Python 包索引写入 ${names.slice(0, -1).join('、')} 与 ${names.at(-1)}`);
+    for (const file of files) {
+      if (settled[file.file].status === 'kept') lines.push(`dry-run：${file.name} 已有用户自己的 ${file.key}，安装后保留不改`);
+    }
+  }
+  return { zone, npmRegistry: group.npmRegistry, pythonIndex: group.pythonIndex, files: settled };
+}
+
 /**
  * 执行一次初始化。
  *
@@ -5830,6 +6130,9 @@ export async function runInit(input = {}) {
   let releaseCliLease;
   /** 工具链结果：失败时也要带进错误回执，因此在 try 外声明。 */
   let toolchain = null;
+  /** 安装期提前写入的 profile/.npmrc 快照：安装失败或区域记录失败时回滚，避免留下半写状态。 */
+  let profileNpmrcSnapshot = null;
+  let profileNpmrcWritten = false;
   // Archive only the plugin artifacts described by the verified employee manifest.
   const { desktopArchiveDigest } = input;
   const retainSecretSource = input.retainSecretSource === true;
@@ -6216,6 +6519,39 @@ export async function runInit(input = {}) {
           });
         })());
     mark('zoneplan');
+    // 包源（issue #1202）紧跟区域：包里带了包源而条目不可用时，与区域规则一样不让安装带着它走，演练只提示。
+    let packageSourceRules = foundation === null ? null : readPackageSourceRules(dirname(release.dir), enterpriseConfig);
+    if (packageSourceRules?.reason !== undefined) {
+      const detail = `${ENTERPRISE_CONFIG_FILE} 的包源条目不可用（${packageSourceRules.reason}）`;
+      if (!options.dryRun) {
+        throw new InitError('PACKAGE_SOURCE_RULES_INVALID', `init: 员工包的${detail}，不能写入 npm 与 Python 源`, '重新取得完整未损坏的交付包后重跑。');
+      }
+      warnings.push(`warn: 员工包的${detail}，演练未计入包源。`);
+      packageSourceRules = null;
+    }
+    /** `--json` 的 `packageSources`：profile 与用户级两步写入的结论合在一处。 */
+    let packageSources = null;
+    // profile 的 .npmrc 在区域确定后立刻写入，早于这次安装里的任何一次联网取包；演练不写。
+    if (packageSourceRules !== null && !options.dryRun && typeof resolvedNetworkPlan?.zone === 'string') {
+      const zone = resolvedNetworkPlan.zone;
+      const profileNpmrcPath = join(resolve(profile.dir), '.npmrc');
+      try {
+        const stat = lstatSync(profileNpmrcPath, { throwIfNoEntry: false });
+        if (stat === undefined) {
+          profileNpmrcSnapshot = { path: profileNpmrcPath, existed: false };
+        } else {
+          const target = stat.isSymbolicLink() ? realpathSync(profileNpmrcPath) : profileNpmrcPath;
+          const targetStat = statSync(target);
+          if (targetStat.isFile()) {
+            profileNpmrcSnapshot = { path: profileNpmrcPath, existed: true, content: readFileSync(target), mode: targetStat.mode & 0o777 };
+          }
+        }
+      } catch {
+        profileNpmrcSnapshot = null;
+      }
+      packageSources = settlePackageSources({ stage: 'profile', zone, group: packageSourceRules.entries[zone], profileDir: profile.dir, env, home, dryRun: false, lines, warnings });
+      profileNpmrcWritten = packageSources?.files?.profileNpmrc?.status === 'written';
+    }
     // 小原随包走自己的装配，但适用与否是同一条规则：清单为它声明了区域，而当前区域未判定或不在其中时，
     // 这次交付按包里没有小原处理。此前已经装好的小原不动，与其它扩展一致。
     const xiaoyuanDelivery = input.desktopXiaoyuan !== undefined && foundation !== null
@@ -6488,10 +6824,41 @@ export async function runInit(input = {}) {
       engineering: { entry: { name: ENGINEERING_PACKAGE, version: engineering.version }, status: 'dry-run' },
     });
 
-    // 统一配置文件与区域记录一样，只在安装成功的路径上落进 profile。
+    // 统一配置文件与区域记录一样，只在安装成功的路径上落进 profile；用户级的 npm 与 pip 配置也在此处写入。
     const networkZone = async (dryRun = false) => {
       const network = await settleNetworkZone(resolvedNetworkPlan, { profileDir: profile.dir, dryRun, lines, warnings });
       if (!dryRun) settleEnterpriseConfig({ profileDir: profile.dir, enterpriseConfig, lines });
+      // 只在一个已判定的网络上写：底座按 profile 里的记录认区域，记录写不出来时包源同样不写，并回滚提前写入的 profile/.npmrc。
+      if (packageSourceRules !== null && typeof network?.zone === 'string') {
+        const zone = network.zone;
+        const group = packageSourceRules.entries[zone];
+        // 真安装里 profile 的 .npmrc 已在区域确定时写入；演练里它与其余几处一样只是报告。
+        const settled = [
+          settlePackageSources({ stage: 'user', zone, group, env, home, dryRun, lines, warnings }),
+          ...(dryRun ? [settlePackageSources({ stage: 'profile', zone, group, profileDir: profile.dir, env, home, dryRun, lines, warnings })] : []),
+        ];
+        packageSources = { ...settled[0], files: { ...packageSources?.files, ...Object.assign({}, ...settled.map((stage) => stage.files)) } };
+        if (!dryRun) {
+          profileNpmrcSnapshot = null;
+          profileNpmrcWritten = false;
+        }
+      } else if (!dryRun && packageSourceRules !== null) {
+        if (profileNpmrcWritten && profileNpmrcSnapshot !== null) {
+          try {
+            if (profileNpmrcSnapshot.existed) {
+              writeConfigFile(profileNpmrcSnapshot.path, profileNpmrcSnapshot.content);
+              chmodSync(profileNpmrcSnapshot.path, profileNpmrcSnapshot.mode);
+            } else {
+              rmSync(profileNpmrcSnapshot.path, { force: true });
+            }
+          } catch {
+            // 回滚失败不掩盖原有网络区域记录失败。
+          }
+        }
+        profileNpmrcSnapshot = null;
+        profileNpmrcWritten = false;
+        packageSources = null;
+      }
       return network;
     };
 
@@ -6507,7 +6874,7 @@ export async function runInit(input = {}) {
           code: 0,
           lines,
           warnings,
-          result: { ...base, status: 'dry-run', command, verified: null, companions: companionResult(), ...companionCleanup(), ...dryRunEngineering, ...dryRunToolchain, ...(network === null ? {} : { networkZone: network }) },
+          result: { ...base, status: 'dry-run', command, verified: null, companions: companionResult(), ...companionCleanup(), ...dryRunEngineering, ...dryRunToolchain, ...(network === null ? {} : { networkZone: network }), ...(packageSources === null ? {} : { packageSources }) },
         };
       }
       if (foundation !== null) {
@@ -6614,7 +6981,7 @@ export async function runInit(input = {}) {
           ...xiaoyuan,
           ...(toolchain === null ? {} : { toolchain }),
           ...soFar(),
-          ...(network === null ? {} : { networkZone: network }),
+          ...(network === null ? {} : { networkZone: network }), ...(packageSources === null ? {} : { packageSources }),
         },
       };
     }
@@ -6676,7 +7043,7 @@ export async function runInit(input = {}) {
           ...companionCleanup(),
           ...dryRunEngineering,
           ...dryRunToolchain,
-          ...(network === null ? {} : { networkZone: network }),
+          ...(network === null ? {} : { networkZone: network }), ...(packageSources === null ? {} : { packageSources }),
         },
       };
     }
@@ -6880,7 +7247,7 @@ export async function runInit(input = {}) {
           ...xiaoyuan,
           ...(toolchain === null ? {} : { toolchain }),
           ...soFar(),
-          ...(network === null ? {} : { networkZone: network }),
+          ...(network === null ? {} : { networkZone: network }), ...(packageSources === null ? {} : { packageSources }),
         },
       };
     }
@@ -7036,6 +7403,18 @@ export async function runInit(input = {}) {
       },
     };
   } catch (error) {
+    if (profileNpmrcWritten && profileNpmrcSnapshot !== null) {
+      try {
+        if (profileNpmrcSnapshot.existed) {
+          writeConfigFile(profileNpmrcSnapshot.path, profileNpmrcSnapshot.content);
+          chmodSync(profileNpmrcSnapshot.path, profileNpmrcSnapshot.mode);
+        } else {
+          rmSync(profileNpmrcSnapshot.path, { force: true });
+        }
+      } catch {
+        // 回滚失败不掩盖原始安装错误。
+      }
+    }
     const known = error instanceof InitError
       ? error
       : new InitError(

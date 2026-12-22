@@ -25,6 +25,19 @@ import { EGM_SKILL_NAMES, writeSyntheticEgmSnapshot } from '../../packages/forge
 export const TOOL_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
+/** The two network zone entries, each under its path: the installer decides the network by which entry answers. */
+export const NETWORK_ZONE_ENTRIES = Object.freeze({
+  'common.networkZones.dev': 'http://devops-4b1c.corp.example',
+  'common.networkZones.office': 'http://devopsbg-8e2f.corp.example',
+});
+/** The four package sources, each under its path: an npm registry and a Python index per network. */
+export const PACKAGE_SOURCES = Object.freeze({
+  'common.packageSources.dev.npmRegistry': 'https://npm-dev-3a5d.corp.example/api/npm/npm-all/',
+  'common.packageSources.dev.pythonIndex': 'https://pypi-dev-6c8a.corp.example/simple',
+  'common.packageSources.office.npmRegistry': 'https://npm-oa-7d2b.corp.example/api/npm/npm-all/',
+  'common.packageSources.office.pythonIndex': 'http://pypi-oa-9f4e.corp.example/simple',
+});
+
 // Every value is unique and unlike anything a manifest or a note could hold
 // for its own reasons, so "the value is absent" is a real statement.
 export const VALUES = Object.freeze({
@@ -41,7 +54,15 @@ export const VALUES = Object.freeze({
   'plugin.iam.clientAuthMethod': 'client_secret_post',
   'plugin.iam.clientSecretRef': 'desktop-ref-4d7a',
   'plugin.iam.secrets.clientSecret': 'synthetic-client-secret-9e2f-7b4c',
+  // The zone entries and the package sources of both networks: every package the fixtures build can
+  // decide its network and fetch packages there. A source that carries keys requires all six.
+  ...NETWORK_ZONE_ENTRIES,
+  ...PACKAGE_SOURCES,
 });
+
+/** The same values without the zone entries and the package sources: a package that has no zone mechanism. */
+export const withoutZoneMechanism = (values) => Object.fromEntries(
+  Object.entries(values).filter(([key]) => !key.startsWith('common.networkZones.') && !key.startsWith('common.packageSources.')));
 
 /** The release configuration document of these values, as text: it gives the license itself. */
 export const documentTextOf = (values) => releaseDocumentText({ 'common.build.publicLicense': 'Apache-2.0', ...values });

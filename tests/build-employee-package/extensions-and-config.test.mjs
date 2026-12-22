@@ -35,6 +35,8 @@ import {
   releaseSectionOf,
 } from '../../scripts/lib/release-config.mjs';
 import {
+  NETWORK_ZONE_ENTRIES,
+  PACKAGE_SOURCES,
   copyExtensionSources,
   recordOf,
   documentTextOf,
@@ -49,11 +51,13 @@ import {
   temp,
   TOOL_ROOT,
   VALUES,
+  withoutZoneMechanism,
   XIAOYUAN,
   XIAOYUAN_LISTED,
   XIAOYUAN_TOKENS,
 } from '../support/employee-package-fixture.mjs';
 import {
+  PACKAGE_SOURCES_SECTION,
   TAG,
   TELEMETRY,
   documentOf,
@@ -81,8 +85,8 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-private-xiaoyuan-');
   copyExtensionSources(root);
-  const build = (name, env, { secrets, calls } = {}) => buildEmployeePackage({
-    repoRoot: root, tag: 'v1.2.3', output: join(out, name), document: recordOf({ ...VALUES, ...env }), secrets,
+  const build = (name, env, { secrets, calls } = {}, base = VALUES) => buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), document: recordOf({ ...base, ...env }), secrets,
     buildConfig: selectionOf(env),
     buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
     buildCliLaunchersImpl: fakeCliLaunchers,
@@ -223,8 +227,8 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-private-xiaoyuan-zone-');
   copyExtensionSources(root);
-  const build = (name, env, { secrets, calls } = {}) => buildEmployeePackage({
-    repoRoot: root, tag: 'v1.2.3', output: join(out, name), document: recordOf({ ...VALUES, ...env }), secrets,
+  const build = (name, env, { secrets, calls } = {}, base = VALUES) => buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), document: recordOf({ ...base, ...env }), secrets,
     buildConfig: selectionOf(env),
     buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
     buildCliLaunchersImpl: fakeCliLaunchers,
@@ -247,7 +251,7 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
     botName: '企业助手',
   });
   // Both entries still travel: the installer needs the pair to tell the networks apart.
-  assert.deepEqual(enterpriseConfigOf(office.output).install, { networkZones: { dev: rules['common.networkZones.dev'], office: rules['common.networkZones.office'] } });
+  assert.deepEqual(enterpriseConfigOf(office.output).install, { networkZones: { dev: rules['common.networkZones.dev'], office: rules['common.networkZones.office'] }, packageSources: PACKAGE_SOURCES_SECTION });
   assert.deepEqual(office.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.office.pulsarToken']);
   assert.deepEqual(readSecretsDelivery(office.output).entries.map(({ ref }) => ref), [VALUES['plugin.iam.clientSecretRef'], 'xiaoyuan_office_pulsar_token']);
   for (const key of Object.keys(of('dev'))) {
@@ -343,15 +347,16 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   // The zone key is under the list's rules like every other one: it counts only for an extension
   // the list names, and a limited extension needs the zone entries to be judged at all. A refusal
   // names the file and the key's place in it.
-  for (const [env, code, pattern] of [
+  for (const [env, code, pattern, base] of [
     [{ [zones]: 'office' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.forge-plugin-xiaoyuan is set, but build\.desktopExtensions does not list forge-plugin-xiaoyuan$/u],
     [{ 'common.build.desktopExtensions': 'forge-plugin-skills-manager', [zones]: 'office', ...rules }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.forge-plugin-xiaoyuan is set, but build\.desktopExtensions does not list forge-plugin-xiaoyuan$/u],
-    [{ 'common.build.desktopExtensions': 'forge-plugin-xiaoyuan', [zones]: 'office', ...OFFICE }, 'DESKTOP_CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.forge-plugin-xiaoyuan limits forge-plugin-xiaoyuan to networks, but the configuration gives no network zone entries$/u],
+    [{ 'common.build.desktopExtensions': 'forge-plugin-xiaoyuan', [zones]: 'office', ...OFFICE }, 'DESKTOP_CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.forge-plugin-xiaoyuan limits forge-plugin-xiaoyuan to networks, but the configuration gives no network zone entries$/u, withoutZoneMechanism(VALUES)],
     [{ ...LISTED, [zones]: 'intranet', ...XIAOYUAN }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.forge-plugin-xiaoyuan must list dev, office or both, at most once each$/u],
   ]) {
-    // Three come from where the list is read, one from the build's own judgement of the entries.
+    // Three come from where the list is read, one from the build's own judgement of the entries; that one needs a
+    // configuration without zone entries of its own, since the fixture states them and the package sources.
     const calls = [];
-    const refusal = refusalOf(() => build('refused', env, { calls }));
+    const refusal = refusalOf(() => build('refused', env, { calls }, base));
     assert.equal(refusal.code, code, refusal.message);
     assert.match(refusal.message, pattern);
     assert.equal(calls.length, 0, 'refused before the first build');
@@ -683,12 +688,12 @@ test('skills-manager allows omitting all Nacos keys when listed, enforces comple
     'common.networkZones.dev': 'http://devops-dev.corp.example',
     'common.networkZones.office': 'http://devops-oa.corp.example',
   };
-  const buildWith = (name, extra) => {
+  const buildWith = (name, extra, base = VALUES) => {
     const buildConfig = selectionOf(extra);
     const documentValues = Object.fromEntries(Object.entries(extra).filter(([key]) => !Object.hasOwn(buildConfig, key)));
     return buildEmployeePackage({
       repoRoot: root, tag: TAG, output: join(out, name),
-      document: recordOf({ ...VALUES, ...documentValues }),
+      document: recordOf({ ...base, ...documentValues }),
       buildConfig,
       buildPublicReleaseImpl: fakePublicBuilder({ commit }),
       buildCliLaunchersImpl: fakeCliLaunchers,
@@ -713,9 +718,10 @@ test('skills-manager allows omitting all Nacos keys when listed, enforces comple
   assert.equal(Object.hasOwn(enterpriseConfigOf(emptyResult.output).config, 'skillsManager'), false);
   assert.deepEqual(emptyResult.deliveredSecrets, ['iam.clientSecret']);
 
-  // Configuring Nacos without common.networkZones is refused before any build runs.
+  // Configuring Nacos without common.networkZones is refused before any build runs. The package
+  // sources need the zone entries as well, so a package without them has neither.
   expectCode(
-    () => buildWith('missing-network-zones', SKILLS_MANAGER_LISTED),
+    () => buildWith('missing-network-zones', SKILLS_MANAGER_LISTED, withoutZoneMechanism(VALUES)),
     'CONFIG_INVALID',
     /plugin\.skills-manager requires common\.networkZones/,
   );

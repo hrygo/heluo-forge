@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, verify } from 'node:crypto';
-import { readNetworkZoneRules, readSecretsDelivery, SECRETS_DELIVERY_FILE, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
+import { readNetworkZoneRules, readPackageSourceRules, readSecretsDelivery, SECRETS_DELIVERY_FILE, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
 import test from 'node:test';
 import { ENTERPRISE_CONFIG_FILE, ENTERPRISE_CONFIG_SCHEMA } from '../scripts/lib/enterprise-config-file.mjs';
 
@@ -34,11 +34,13 @@ import {
   networkZonesOf,
   releaseConfigFromJsonText,
 } from '../scripts/lib/release-config.mjs';
-import { copyExtensionSources, recordOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, selectionOf, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, XIAOYUAN, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
+import { copyExtensionSources, NETWORK_ZONE_ENTRIES, PACKAGE_SOURCES, recordOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, selectionOf, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, withoutZoneMechanism, XIAOYUAN, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
 import {
   BASE_ONLY,
   ENGINEERING,
   ENTRY,
+  INSTALL_SECTION,
+  PACKAGE_SOURCES_SECTION,
   TAG,
   TELEMETRY,
   documentOf,
@@ -74,8 +76,8 @@ test('every extension besides the enterprise base is one role of the list: the e
   const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers };
   // The extension keys of a configuration go to the build apart from its values: they are the
   // repository's build configuration, which a document never carries.
-  const build = (name, configuration) => buildEmployeePackage({
-    repoRoot: root, tag: 'v1.2.3', output: join(out, name), document: recordOf({ ...VALUES, ...configuration }),
+  const build = (name, configuration, base = VALUES) => buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), document: recordOf({ ...base, ...configuration }),
     buildConfig: selectionOf(configuration), ...builds,
   });
   /** What a desktop job does with a built package: it copies the package, inspects the copy and builds nothing. */
@@ -94,7 +96,7 @@ test('every extension besides the enterprise base is one role of the list: the e
 
   // No extension key in the build configuration: the package declares none, and a desktop job stages none.
   const none = build('none', {});
-  assert.deepEqual(enterpriseConfigOf(none.output).install, {});
+  assert.deepEqual(enterpriseConfigOf(none.output).install, INSTALL_SECTION);
   assert.equal(none.configKeys.includes('desktopExtensions'), false);
   assert.deepEqual(none.packages.map(({ role }) => role), ['enterprise'], 'no Xiaoyuan plugin when the list does not name it');
   assert.equal(enterpriseConfigOf(none.output).config.xiaoyuan, undefined);
@@ -105,7 +107,8 @@ test('every extension besides the enterprise base is one role of the list: the e
     expectCode(() => build('invalid', { ...es, [key]: '' }), 'CONFIG_INVALID', /plugin\.telemetry/u);
   }
   expectCode(() => build('invalid', { ...es, 'plugin.telemetry.dev.clusterNodes': 'http://bad.corp.example/path' }), 'CONFIG_INVALID', /plugin\.telemetry/u);
-  expectCode(() => build('invalid', TELEMETRY), 'CONFIG_INVALID', /common\.networkZones/u);
+  // Telemetry needs the zone entries; the fixture states them, so this one is built without them.
+  expectCode(() => build('invalid', TELEMETRY, withoutZoneMechanism(VALUES)), 'CONFIG_INVALID', /common\.networkZones/u);
   const sharedNode = 'http://es.corp.example:9200';
   const sharedEs = build('shared-es', {
     ...es, 'plugin.telemetry.dev.clusterNodes': sharedNode, 'plugin.telemetry.office.clusterNodes': sharedNode,
@@ -139,7 +142,7 @@ test('every extension besides the enterprise base is one role of the list: the e
     { role: 'desktop-actions', package: '@heluo/forge-plugin-desktop-actions', directory: 'forge-plugin-desktop-actions', zoneKey: false },
   ]);
   const standard = build('standard', { 'common.build.desktopExtensions': 'forge-plugin-skills-manager' });
-  assert.deepEqual(enterpriseConfigOf(standard.output).install, {});
+  assert.deepEqual(enterpriseConfigOf(standard.output).install, INSTALL_SECTION);
   assert.equal(standard.configKeys.includes('desktopExtensions'), false);
   assert.deepEqual(roles(stage(standard, 'standard-staged')), ['enterprise', 'skills-manager']);
   // Its full package name is the same extension, in the list and in a zone key.
@@ -148,7 +151,7 @@ test('every extension besides the enterprise base is one role of the list: the e
   const namedZoned = build('named-zoned', { 'common.build.desktopExtensions': '@heluo/forge-plugin-experts', [expertsZones]: 'office', ...rules });
   assert.deepEqual(stage(namedZoned, 'named-zoned-staged').manifest.packages.find(({ role }) => role === 'experts')?.networkZones, ['office']);
   const toggled = build('toggled', { 'common.build.desktopExtensions': 'forge-plugin-experts, forge-plugin-skills-manager' });
-  assert.deepEqual(enterpriseConfigOf(toggled.output).install, {});
+  assert.deepEqual(enterpriseConfigOf(toggled.output).install, INSTALL_SECTION);
   const toggledInspection = stage(toggled, 'toggled-staged');
   assert.deepEqual(roles(toggledInspection), ['enterprise', 'experts', 'skills-manager']);
   for (const entry of toggledInspection.manifest.packages.slice(1)) {
@@ -167,13 +170,13 @@ test('every extension besides the enterprise base is one role of the list: the e
   for (const entry of workbenchInspection.manifest.packages.slice(1)) {
     assert.equal(Object.hasOwn(entry, 'networkZones'), false, '不限区的条目不带区域字段');
   }
-  assert.deepEqual(enterpriseConfigOf(workbench.output).install, {}, 'the workbench needs no network zone entry');
+  assert.deepEqual(enterpriseConfigOf(workbench.output).install, INSTALL_SECTION, 'the workbench needs no network zone entry of its own');
   assert.equal(workbenchInspection.extensions.length, 2, 'the shell hands both archives to the installer');
   assert.ok(workbenchInspection.extensions.some((file) => basename(file).includes('devops-workbench')));
 
   // 适用区域声明（issue #776）：区域由文档自己的键给出，随包声明，清单条目带区域。
   const zoned = build('zoned', { 'common.build.desktopExtensions': 'forge-plugin-experts, forge-plugin-skills-manager', [expertsZones]: 'office', ...rules });
-  assert.deepEqual(enterpriseConfigOf(zoned.output).install, { networkZones: { dev, office } });
+  assert.deepEqual(enterpriseConfigOf(zoned.output).install, { networkZones: { dev, office }, packageSources: PACKAGE_SOURCES_SECTION });
   const zonedInspection = stage(zoned, 'zoned-staged');
   assert.deepEqual(zonedInspection.manifest.packages.find(({ role }) => role === 'experts')?.networkZones, ['office']);
   assert.equal(Object.hasOwn(zonedInspection.manifest.packages.find(({ role }) => role === 'skills-manager'), 'networkZones'), false, '未声明的条目不带区域字段');
@@ -184,15 +187,15 @@ test('every extension besides the enterprise base is one role of the list: the e
   const calls = [];
   // The fourth element of a case is the file as text, for one written in a shape the `build`
   // section alone cannot stand for.
-  const fromFile = (source, text) => {
+  const fromFile = (source, text, values = VALUES) => {
     mkdirSync(join(root, 'deploy'), { recursive: true });
     writeFileSync(join(root, 'deploy', 'build.json'), text ?? `${JSON.stringify({ build: source }, null, 2)}\n`);
     return buildEmployeePackage({
-      repoRoot: root, tag: 'v1.2.3', output: join(out, 'refused'), document: recordOf(VALUES),
+      repoRoot: root, tag: 'v1.2.3', output: join(out, 'refused'), document: recordOf(values),
       buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
     });
   };
-  for (const [source, code, pattern, text] of [
+  for (const [source, code, pattern, text, values] of [
     [{ desktopExtensions: 'forge-plugin-skills-manager, tools' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository/u],
     [{ desktopExtensions: 'forge-plugin-experts,forge-plugin-experts' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-experts twice$/u],
     // A role is not a name the list takes: the file names an extension by its plugin directory.
@@ -200,8 +203,9 @@ test('every extension besides the enterprise base is one role of the list: the e
     // A zone key counts only for an extension the list names.
     [{ desktopExtensions: 'forge-plugin-skills-manager', extensionZones: { 'forge-plugin-experts': 'office' } }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.forge-plugin-experts is set, but build\.desktopExtensions does not list forge-plugin-experts$/u],
     [{ desktopExtensions: 'forge-plugin-skills-manager', extensionZones: { 'forge-plugin-skills-manager': 'dev, intranet' } }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.forge-plugin-skills-manager must list dev, office or both, at most once each$/u],
-    // 区域要靠包内的判定规则才能确定：没有判定入口时出包即拒绝，不留到桌面作业才发现。
-    [{ desktopExtensions: 'forge-plugin-experts', extensionZones: { 'forge-plugin-experts': 'office' } }, 'DESKTOP_CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.forge-plugin-experts limits forge-plugin-experts to networks, but the configuration gives no network zone entries$/u],
+    // 区域要靠包内的判定规则才能确定：没有判定入口时出包即拒绝，不留到桌面作业才发现。夹具自己带
+    // 判定入口，这一条用不带入口的值。
+    [{ desktopExtensions: 'forge-plugin-experts', extensionZones: { 'forge-plugin-experts': 'office' } }, 'DESKTOP_CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.forge-plugin-experts limits forge-plugin-experts to networks, but the configuration gives no network zone entries$/u, undefined, withoutZoneMechanism(VALUES)],
     // The suite and the workbench run in both networks: a zone key for either is not a key at all.
     [{ desktopExtensions: 'forge-plugin-skills-manager', extensionZones: { 'forge-engineering-bundle': 'dev' } }, 'CONFIG_UNKNOWN_KEY',
       /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-engineering-bundle \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts\)$/u],
@@ -231,7 +235,7 @@ test('every extension besides the enterprise base is one role of the list: the e
     // The file has one section, `build`: another one is a key nobody declared, named with its place.
     [null, 'CONFIG_UNKNOWN_KEY', /^unknown configuration key in deploy\/build\.json: common is not the section build \(refusing to guess where it belongs\)$/u, '{"common":{"build":{"desktopExtensions":"engineering"}}}'],
   ]) {
-    assert.throws(() => fromFile(source, text), (error) => {
+    assert.throws(() => fromFile(source, text, values), (error) => {
       assert.equal(error.code, code, `${pattern.source}: got ${error.code}: ${error.message}`);
       assert.match(error.message, pattern);
       return true;
@@ -418,7 +422,8 @@ test('the package is complete, self-verifying and carries the configuration wher
   // An ordinary package file, readable like the rest of the package: the installer makes the private copy.
   assert.notEqual(statSync(join(output, ENTERPRISE_CONFIG_FILE)).mode & 0o044, 0, 'a root-owned deb payload must stay readable by the account that runs the shell');
   assert.deepEqual(Object.keys(unified.config), ['iam']);
-  assert.deepEqual(unified.install, {}, 'no network zone entries were given');
+  // No zone entry was given by the test: the install section holds the fixture's own, and the package sources with them.
+  assert.deepEqual(unified.install, INSTALL_SECTION);
   const { allowInsecureHttp, ...runtimeIam } = resolveEmployeeConfig({ record: recordOf(VALUES) }).iam;
   if (runtimeIam.authMode === 'confidential' && allowInsecureHttp === true) runtimeIam.allowInsecureClientAuthHttp = true;
   assert.deepEqual(unified.config.iam, runtimeIam);
@@ -431,10 +436,12 @@ test('the package is complete, self-verifying and carries the configuration wher
     assert.ok(unifiedText.includes(value), 'the unified configuration file carries every IAM value');
   }
   for (const secret of [VALUES['plugin.iam.secrets.clientSecret']]) assert.equal(unifiedText.includes(secret), false);
-  // The shell and the installer read the same file and find nothing configured for them here.
+  // The shell and the installer read the same file: nothing is set for the shell here, while the install
+  // section carries the fixture's zone entries beside the package sources: the installer reads both from the one file.
   assert.deepEqual(readDesktopPresentation(output), { iamDisplayName: null });
   assert.deepEqual(readDesktopIamPolicy(output), { allowedHttpOrigin: null });
-  assert.equal(readNetworkZoneRules(output), null);
+  assert.deepEqual(readNetworkZoneRules(output), { entries: INSTALL_SECTION.networkZones });
+  assert.deepEqual(readPackageSourceRules(output), { entries: PACKAGE_SOURCES_SECTION });
   const privateMetadata = JSON.parse(entries.find(entry => entry.path === 'heluo-private-release.json').content);
   assert.equal(privateMetadata.config.clientSecretEmbedded, true);
   assert.deepEqual(privateMetadata.config.embeddedSecrets, []);
@@ -892,9 +899,9 @@ test('平台名写进员工包的统一配置文件，并且不改动 IAM 插件
   // 没给登录会话的键，壳读到的是缺省：不保留会话，也没有受信打开登记。
   assert.deepEqual(readTrustedOpenPolicy(result.output), { sessionReuse: false, trustedOpen: null });
   assert.equal(result.configKeys.includes('desktopIam'), false);
-  // 没给网络区域键的包不带安装段，安装器因此不做网络判定。
-  assert.deepEqual(enterpriseConfigOf(result.output).install, {});
-  assert.equal(result.configKeys.includes('networkZones'), false);
+  // 安装段带的是夹具自己的区域入口与包源，测试没有另给：键清单把这两节列在最后。
+  assert.deepEqual(enterpriseConfigOf(result.output).install, INSTALL_SECTION);
+  assert.deepEqual(result.configKeys.slice(-2), ['networkZones', 'packageSources']);
 });
 
 test('壳内登录会话的保留与受信打开登记写进员工包的统一配置文件，壳读回的是同一份登记', (t) => {
@@ -972,11 +979,14 @@ test('网络区域规则：两个入口同时给出才生效，只接受 origin�
   assert.equal(existsSync(join(result.output, 'network-zones.json')), false);
   assert.deepEqual(enterpriseConfigOf(result.output).install, {
     networkZones: { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' },
+    packageSources: PACKAGE_SOURCES_SECTION,
   });
   assert.ok(readFileSync(join(result.output, 'SHA256SUMS'), 'utf8').includes(`  ${ENTERPRISE_CONFIG_FILE}`));
-  assert.equal(result.configKeys.at(-1), 'networkZones');
+  assert.deepEqual(result.configKeys.slice(-2), ['networkZones', 'packageSources']);
   // 制包写出的文件与安装器的读取规则一致：摘要核对通过，两个入口原样可得。
   assert.deepEqual(readNetworkZoneRules(result.output), { entries: { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' } });
+  // 包源与区域入口同在一个文件里：安装器用同一个读取规则取到两个网络的源，按判定的区域取其中一组。
+  assert.deepEqual(readPackageSourceRules(result.output), { entries: PACKAGE_SOURCES_SECTION });
 });
 
 test('桌面更新与登录页名称随文档出包，文档记录与文档文件写出同一份统一配置文件', async (t) => {
@@ -1055,14 +1065,14 @@ test('网络区域入口是安装器的输入，不进插件的键表；只给�
   };
   const built = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, 'document'), document: recordOf({ ...VALUES, ...zones }), ...builds });
   // The entries are installer input: none of them reaches the plugin's key list.
-  assert.deepEqual(built.configKeys.filter((key) => key.startsWith('network')), ['networkZones']);
+  assert.deepEqual(built.configKeys.filter((key) => key.startsWith('network') || key.startsWith('package')), ['networkZones', 'packageSources']);
   assert.deepEqual(readNetworkZoneRules(built.output), { entries: { dev: 'http://devops-4c8e.corp.example', office: 'http://devopsbg-4c8e.corp.example' } });
   // One entry alone can never decide a zone: refused by name, before any build runs.
   const calls = [];
   assert.throws(
     () => buildEmployeePackage({
       repoRoot: root, tag: TAG, output: join(temp(t, 'forge-employee-out-'), 'package'),
-      document: recordOf({ ...VALUES, 'common.networkZones.dev': zones['common.networkZones.dev'] }),
+      document: recordOf({ ...withoutZoneMechanism(VALUES), 'common.networkZones.dev': zones['common.networkZones.dev'] }),
       buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
     }),
     (error) => error.code === 'CONFIG_INVALID' && /common\.networkZones\.dev needs common\.networkZones\.office/u.test(error.message),
