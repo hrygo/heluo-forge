@@ -25,6 +25,11 @@ export const DEFAULT_RUNTIME_DEPS = Object.freeze({
     bin: 'gh',
     autoUpdate: true,
   }),
+  'iam-cli': Object.freeze({
+    kind: 'cli',
+    bin: 'iam',
+    autoUpdate: true,
+  }),
 });
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -166,16 +171,50 @@ function resolvePackageForZone(entry, zone) {
   return nonEmptyString(entry.package) ?? nonEmptyString(entry.packageName);
 }
 
+function normalizeDepEntry(entry, zone) {
+  if (typeof entry === 'string') {
+    return { packageName: nonEmptyString(entry) };
+  }
+  if (isPlainObject(entry)) {
+    return {
+      kind: DEP_KINDS.includes(entry.kind) ? entry.kind : undefined,
+      bin: nonEmptyString(entry.bin) ?? undefined,
+      entry: nonEmptyString(entry.entry) ?? undefined,
+      packageName: resolvePackageForZone(entry, zone),
+      autoUpdate: typeof entry.autoUpdate === 'boolean' ? entry.autoUpdate : undefined,
+      installCommand: nonEmptyString(entry.installCommand) ?? undefined,
+    };
+  }
+  return null;
+}
+
 /**
  * Normalize L2 enterprise `runtimeDependencies` into a map keyed by logical dependency ID.
- * Supports both:
+ * Supports:
  *   1. `{ [depId]: { kind?, bin?, entry?, package?, packages?: { dev, office }, autoUpdate?, installCommand? } }`
- *   2. `{ [zone]: { [depId]: { package, ... } } }` when top-level keys are `'dev'` / `'office'`.
+ *   2. `{ [zone]: { [depId]: string | { package, ... } } }` when top-level keys are `'dev'` / `'office'`.
+ *   3. `{ zones: { [zone]: { overrides?: { [depId]: string | { package, ... } } } } }`.
  * Ignores any `registry` field (npm registry is inherited from existing `.npmrc`).
  */
 export function normalizeEnterpriseDeps(enterpriseConfig, zone) {
   if (!isPlainObject(enterpriseConfig)) return {};
   const result = {};
+  if (isPlainObject(enterpriseConfig.zones)) {
+    const zoneBlock = typeof zone === 'string' && isPlainObject(enterpriseConfig.zones[zone])
+      ? enterpriseConfig.zones[zone]
+      : null;
+    const sourceMap = zoneBlock !== null && isPlainObject(zoneBlock.overrides)
+      ? zoneBlock.overrides
+      : zoneBlock;
+    if (sourceMap !== null) {
+      for (const [id, entry] of Object.entries(sourceMap)) {
+        const normalized = normalizeDepEntry(entry, zone);
+        if (normalized !== null) result[id] = normalized;
+      }
+    }
+    return result;
+  }
+
   const zoneKeys = new Set(['dev', 'office']);
   const keys = Object.keys(enterpriseConfig);
   const isZoneGrouped = keys.length > 0 && keys.every((key) => zoneKeys.has(key) && isPlainObject(enterpriseConfig[key]));
@@ -186,36 +225,16 @@ export function normalizeEnterpriseDeps(enterpriseConfig, zone) {
       : null;
     if (activeSection !== null) {
       for (const [id, entry] of Object.entries(activeSection)) {
-        if (typeof entry === 'string') {
-          result[id] = { packageName: nonEmptyString(entry) };
-        } else if (isPlainObject(entry)) {
-          result[id] = {
-            kind: DEP_KINDS.includes(entry.kind) ? entry.kind : undefined,
-            bin: nonEmptyString(entry.bin) ?? undefined,
-            entry: nonEmptyString(entry.entry) ?? undefined,
-            packageName: resolvePackageForZone(entry, zone),
-            autoUpdate: typeof entry.autoUpdate === 'boolean' ? entry.autoUpdate : undefined,
-            installCommand: nonEmptyString(entry.installCommand) ?? undefined,
-          };
-        }
+        const normalized = normalizeDepEntry(entry, zone);
+        if (normalized !== null) result[id] = normalized;
       }
     }
     return result;
   }
 
   for (const [id, entry] of Object.entries(enterpriseConfig)) {
-    if (typeof entry === 'string') {
-      result[id] = { packageName: nonEmptyString(entry) };
-    } else if (isPlainObject(entry)) {
-      result[id] = {
-        kind: DEP_KINDS.includes(entry.kind) ? entry.kind : undefined,
-        bin: nonEmptyString(entry.bin) ?? undefined,
-        entry: nonEmptyString(entry.entry) ?? undefined,
-        packageName: resolvePackageForZone(entry, zone),
-        autoUpdate: typeof entry.autoUpdate === 'boolean' ? entry.autoUpdate : undefined,
-        installCommand: nonEmptyString(entry.installCommand) ?? undefined,
-      };
-    }
+    const normalized = normalizeDepEntry(entry, zone);
+    if (normalized !== null) result[id] = normalized;
   }
   return result;
 }

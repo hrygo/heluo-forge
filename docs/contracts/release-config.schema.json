@@ -34,6 +34,9 @@
         "pluginMarket": {
           "$ref": "#/$defs/pluginMarket"
         },
+        "runtimeDependencies": {
+          "$ref": "#/$defs/runtimeDependencies"
+        },
         "packageSources": {
           "$ref": "#/$defs/packageSources"
         },
@@ -152,6 +155,33 @@
             "indexes": {
               "type": "string",
               "description": "办公网（OA）的 DSH 原生插件市场默认索引源，多个以英文逗号分隔；每项是 http(s) 索引 JSON 地址或带一个可选 path、ref 参数的 git+https、git+ssh 仓库地址。统一配置文件的 config.pluginMarket.office.indexes 为数组；安装后仅当安装器判定本机为办公网且用户尚未保存或修改索引源时，底座经原生 pluginMarket.setIndexes 写入；不填则本网络没有企业默认索引"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "runtimeDependencies": {
+      "type": "object",
+      "description": "运行期托管依赖的企业包名映射，按开发测试网与办公网分别配置（@heluo/forge-enterprise-bundle）",
+      "properties": {
+        "dev": {
+          "type": "object",
+          "properties": {
+            "packages": {
+              "type": "string",
+              "description": "开发测试网（DEV）的运行期托管依赖包名映射，多个以英文逗号分隔，每项格式为 <逻辑ID>=<npm包名>，如 devops-cli=@org-cli/dop, gitee-cli=@org-cli/gh, iam-cli=@org-cli/iam；逻辑 ID 不得重复。统一配置文件的 config.runtimeDependencies.dev 为映射对象；不填则本网络没有企业覆盖包名"
+            }
+          },
+          "additionalProperties": false
+        },
+        "office": {
+          "type": "object",
+          "properties": {
+            "packages": {
+              "type": "string",
+              "description": "办公网（OA）的运行期托管依赖包名映射，约束同 DEV，每项格式为 <逻辑ID>=<npm包名>，如 devops-cli=@org-cli/dop, gitee-cli=@org-cli/gh, iam-cli=@org-cli/iam；逻辑 ID 不得重复。统一配置文件的 config.runtimeDependencies.office 为映射对象；不填则本网络没有企业覆盖包名"
             }
           },
           "additionalProperties": false

@@ -525,3 +525,49 @@ test('pluginMarket dev and office indexes are optional per-network lists with th
   assert.equal(existsSync(join(out, 'bad-market')), false, 'the bad value stops before any output is made');
   assert.equal(existsSync(join(out, 'market-without-zones')), false, 'the missing network zone stops before any output is made');
 });
+
+test('runtimeDependencies dev and office packages are optional per-network mappings, refused by path before any build', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-runtime-deps-');
+  const build = (name, configuration, base = VALUES) => buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name),
+    document: recordOf({ ...base, ...configuration }),
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  const zones = { 'common.networkZones.dev': 'http://devops.corp.example', 'common.networkZones.office': 'http://devopsbg.corp.example' };
+  const devPath = 'common.runtimeDependencies.dev.packages';
+  const officePath = 'common.runtimeDependencies.office.packages';
+  const built = build('deps', {
+    ...zones,
+    [devPath]: 'devops-cli=@org-cli/dop, gitee-cli=@org-cli/gh, iam-cli=@org-cli/iam',
+    [officePath]: 'devops-cli=@org-cli/dop, iam-cli=@org-cli/iam',
+  });
+  assert.deepEqual(enterpriseConfigOf(built.output).config.runtimeDependencies, {
+    dev: { 'devops-cli': '@org-cli/dop', 'gitee-cli': '@org-cli/gh', 'iam-cli': '@org-cli/iam' },
+    office: { 'devops-cli': '@org-cli/dop', 'iam-cli': '@org-cli/iam' },
+  });
+  assert.equal(built.configKeys.includes('runtimeDependencies'), true);
+  const onlyOffice = build('office-deps', { ...zones, [officePath]: 'gitee-cli=@org-cli/gh' });
+  assert.deepEqual(enterpriseConfigOf(onlyOffice.output).config.runtimeDependencies, {
+    office: { 'gitee-cli': '@org-cli/gh' },
+  });
+  const absent = build('no-deps', zones);
+  assert.equal(enterpriseConfigOf(absent.output).config.runtimeDependencies, undefined);
+  assert.equal(absent.configKeys.includes('runtimeDependencies'), false);
+  for (const path of [devPath, officePath]) {
+    for (const value of [
+      '@org-cli/dop',
+      'devops-cli=',
+      'INVALID_ID=@org-cli/dop',
+      'devops-cli=Not A Package',
+      'devops-cli=@org-cli/dop, devops-cli=@org-cli/dop2',
+    ]) {
+      assert.throws(() => build('bad-deps', { ...zones, [path]: value }),
+        (error) => error.code === 'CONFIG_INVALID' && error.message.includes(path) && !error.message.includes('@org-cli/dop2') && !error.message.includes('INVALID_ID'), path);
+    }
+  }
+  assert.throws(() => build('deps-without-zones', { [devPath]: 'devops-cli=@org-cli/dop' }, withoutZoneMechanism(VALUES)),
+    (error) => error.code === 'CONFIG_INVALID' && error.message.includes('common.networkZones.dev'));
+  assert.equal(existsSync(join(out, 'bad-deps')), false, 'the bad value stops before any output is made');
+  assert.equal(existsSync(join(out, 'deps-without-zones')), false, 'the missing network zone stops before any output is made');
+});

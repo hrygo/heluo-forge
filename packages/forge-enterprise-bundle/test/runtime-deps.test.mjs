@@ -100,6 +100,39 @@ test('config layering: L3 > L2 > L1, per-zone selection, and strict installComma
   const devSpecs = mergeRuntimeDepSpecs({ enterpriseConfig, zone: 'dev', userSettings: {} });
   assert.equal(devSpecs['devops-cli'].packageName, '@example-tools/dop');
   assert.equal(devSpecs['devops-cli'].autoUpdate, true);
+  assert.equal(devSpecs['iam-cli'].kind, 'cli');
+  assert.equal(devSpecs['iam-cli'].bin, 'iam');
+  assert.equal(devSpecs['iam-cli'].packageName, null);
+
+  // Zone-grouped flat mapping (produced by common.runtimeDependencies.{dev,office}.packages)
+  const zoneGrouped = mergeRuntimeDepSpecs({
+    enterpriseConfig: {
+      dev: { 'devops-cli': '@org-cli/dop', 'gitee-cli': '@org-cli/gh', 'iam-cli': '@org-cli/iam' },
+      office: { 'devops-cli': '@org-cli/dop-oa' },
+    },
+    zone: 'dev',
+  });
+  assert.equal(zoneGrouped['devops-cli'].packageName, '@org-cli/dop');
+  assert.equal(zoneGrouped['gitee-cli'].packageName, '@org-cli/gh');
+  assert.equal(zoneGrouped['iam-cli'].packageName, '@org-cli/iam');
+
+  // Issue #1229 zones.<zone>.overrides shape
+  const zonesOverrides = mergeRuntimeDepSpecs({
+    enterpriseConfig: {
+      zones: {
+        office: {
+          overrides: {
+            'devops-cli': { package: '@org-cli/dop-oa' },
+            'iam-cli': '@org-cli/iam-oa',
+          },
+        },
+      },
+    },
+    zone: 'office',
+  });
+  assert.equal(zonesOverrides['devops-cli'].packageName, '@org-cli/dop-oa');
+  assert.equal(zonesOverrides['iam-cli'].packageName, '@org-cli/iam-oa');
+  assert.equal(zonesOverrides['gitee-cli'].packageName, null);
 });
 
 test('resolver: reads package.json directly (no .bin reliance) for cli, win32 .exe, sdk, asset, and user override', (t) => {

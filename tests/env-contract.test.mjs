@@ -460,14 +460,14 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
   }
   // The document has one section per namespace, and every key sits at exactly one path of its
   // section: carried by the document exactly when the declaration says it may be.
-  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'xiaoyuan', 'skills-manager', 'docs', 'telemetry', 'desktop', 'networkZones', 'pluginMarket', 'packageSources', 'build']);
+  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'xiaoyuan', 'skills-manager', 'docs', 'telemetry', 'desktop', 'networkZones', 'pluginMarket', 'runtimeDependencies', 'packageSources', 'build']);
   const placed = new Set();
   // Each namespace says which part of the document holds its section: the plugins' own values
   // under `plugin`, what belongs to no plugin under `common`, which is written first.
   assert.deepEqual(RELEASE_DOCUMENT_PARTS, ['common', 'plugin']);
   assert.deepEqual(Object.fromEntries(RELEASE_DOCUMENT_SECTIONS.map(({ namespace, under }) => [namespace, under])), {
     iam: 'plugin', xiaoyuan: 'plugin', skillsManager: 'plugin', docs: 'plugin', telemetry: 'plugin', desktop: 'common', network: 'common', pluginMarket: 'common',
-    packageSources: 'common', build: 'common',
+    runtimeDependencies: 'common', packageSources: 'common', build: 'common',
   });
   for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
     for (const { path, steps, ci } of leaves) {
@@ -1108,7 +1108,7 @@ test('the command lists every key and prints the skeleton of the document', () =
   // that are required are marked.
   const skeleton = JSON.parse(run('template').stdout);
   assert.deepEqual(Object.keys(skeleton), ['common', 'plugin']);
-  assert.deepEqual(Object.keys(skeleton.common), ['desktop', 'networkZones', 'pluginMarket', 'packageSources', 'build']);
+  assert.deepEqual(Object.keys(skeleton.common), ['desktop', 'networkZones', 'pluginMarket', 'runtimeDependencies', 'packageSources', 'build']);
   assert.deepEqual(Object.keys(skeleton.plugin), ['iam', 'xiaoyuan', 'skills-manager', 'docs', 'telemetry']);
   assert.equal(leavesOf(skeleton).length, RELEASE_DOCUMENT_KEYS.length);
   // The order is the document's: common before plugin, and under a part the declaration's order.
@@ -1122,6 +1122,7 @@ test('the command lists every key and prints the skeleton of the document', () =
     'plugin.xiaoyuan.dev.apiBaseUrl', 'plugin.xiaoyuan.dev.brokerUrl', 'plugin.xiaoyuan.dev.pulsarNamespace', 'plugin.xiaoyuan.dev.secrets.pulsarToken',
   ]);
   assert.deepEqual(documentOrder.filter((path) => path.startsWith('common.pluginMarket.')), ['common.pluginMarket.dev.indexes', 'common.pluginMarket.office.indexes']);
+  assert.deepEqual(documentOrder.filter((path) => path.startsWith('common.runtimeDependencies.')), ['common.runtimeDependencies.dev.packages', 'common.runtimeDependencies.office.packages']);
   // Each network's npm source comes before its Python index, and the development network before the office network.
   assert.deepEqual(documentOrder.filter((path) => path.startsWith('common.packageSources.')), [
     'common.packageSources.dev.npmRegistry', 'common.packageSources.dev.pythonIndex', 'common.packageSources.office.npmRegistry', 'common.packageSources.office.pythonIndex',
@@ -1464,6 +1465,7 @@ test('the contract report lists every section, key and path, and no value', () =
     ['plugin', 'docs', 'docs', '@heluo/forge-plugin-wps'],
     ['plugin', 'telemetry', 'telemetry', '@heluo/forge-enterprise-bundle'],
     ['common', 'desktop', 'desktop', '@heluo/forge-desktop'], ['common', 'networkZones', 'network', null], ['common', 'pluginMarket', 'pluginMarket', '@heluo/forge-enterprise-bundle'],
+    ['common', 'runtimeDependencies', 'runtimeDependencies', '@heluo/forge-enterprise-bundle'],
     ['common', 'packageSources', 'packageSources', null], ['common', 'build', 'build', null],
   ]);
   assert.deepEqual(reported.sections.flatMap(({ leaves }) => leaves.filter(({ ci }) => ci).map(({ path }) => path)).sort(), [...RELEASE_DOCUMENT_KEYS].sort());
