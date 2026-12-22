@@ -8,7 +8,7 @@
 
 **宿主探针**：2026-12-03 使用 `.dsh-version` 指定版本的 SDK profile，在 macOS arm64 和 Linux x64 容器内运行 `node --test tests/host-probe.test.mjs`，各 7 例通过。受控写缺少 IAM 身份时在真实工具管线被拒绝，工具体零调用。普通读执行一次，审计记录数不变。探针还验证了临时 `DSH_HOME` 和显式追加保护根。真实 `fork` 以实际父、子 Agent 派发同一个合成工具，父 guard 拒绝且工具体零执行，子调用执行一次。父视图限制和双方的本地工具各自隔离。Linux x64 直接运行 `node scripts/probe/run-host-probe.mjs` 的 22 项检查全部通过，另有 1 项模型面验证因 SDK profile 无 LLM 提供方而阻断。2026-11-25 的旧探针记录为 18 项通过、12 项失败与 1 项阻断。`sandbox-order-probe.mjs` 尚未按现行策略复核。
 
-**未完成/未测**：企业桌面实机确认卡片、真实 Gitee/DevOps 写入、企业侧 `user-questions` API 一致性均未取证；`change-in-progress` 与 `plan-confirmed` 两条流程规则依赖 dop 变更与计划事实源，尚未接入；同权 JS 可绕过进程内门禁，本插件不是安全边界。
+**未完成/未测**：企业桌面实机确认卡片、真实 Gitee/DevOps 写入、企业侧 `user-questions` API 一致性均未取证；2026-12-22 复核：本机只有 DeepSeek Harness 0.3.0-rc.4 内置 CLI，`.dsh-version` 锁定的 0.3.0-rc.2 不可得（npm registry 404、本机缓存无产物），因此 `danger-full-access` + 宿主审批 `never` 的确认卡目标宿主实机验收仍未执行，阻塞所需环境见 #1174 评论；`change-in-progress` 与 `plan-confirmed` 两条流程规则依赖 dop 变更与计划事实源，尚未接入；同权 JS 可绕过进程内门禁，本插件不是安全边界。
 
 ## 准入核对要点
 
