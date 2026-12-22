@@ -60,6 +60,9 @@
         "skills-manager": {
           "$ref": "#/$defs/skills-manager"
         },
+        "docs": {
+          "$ref": "#/$defs/docs"
+        },
         "telemetry": {
           "$ref": "#/$defs/telemetry"
         }
@@ -491,6 +494,63 @@
                 "password": {
                   "type": "string",
                   "description": "企业技能库办公网（OA 环境）的只读账号密码；不进统一配置文件，随员工包以加密文件交付，安装时按引用 skills_manager_office_password 写入凭据库"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "docs": {
+      "type": "object",
+      "description": "云文档：WPS 365 私有化站点的连接与 APPKEY，开发测试网与办公网各一套（@heluo/forge-plugin-wps）",
+      "properties": {
+        "dev": {
+          "type": "object",
+          "properties": {
+            "ksoBaseUrl": {
+              "type": "string",
+              "description": "云文档 DEV 环境（开发测试网）的 WPS 365（KSO）站点根地址，http 或 https，不含 /openapi、账号、查询串或片段；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-wps（且未限在办公网）时必填，列表没列它或限在办公网时不交付"
+            },
+            "appId": {
+              "type": "string",
+              "description": "云文档 DEV 环境（开发测试网）在 WPS 365 开发者后台登记的 APPID，即 OAuth client_id；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-wps（且未限在办公网）时必填，列表没列它或限在办公网时不交付"
+            },
+            "secrets": {
+              "type": "object",
+              "description": "这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时按引用 docs_dev_app_key 写入凭据库",
+              "properties": {
+                "appKey": {
+                  "type": "string",
+                  "description": "云文档 DEV 环境（开发测试网）的 WPS 365 开放平台 APPKEY（client_secret）；不进统一配置文件，随员工包以加密文件交付，安装时按引用 docs_dev_app_key 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-wps（且未限在办公网）时必填，列表没列它或限在办公网时不交付"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "office": {
+          "type": "object",
+          "properties": {
+            "ksoBaseUrl": {
+              "type": "string",
+              "description": "云文档办公网（OA 环境）的 WPS 365（KSO）站点根地址，约束同 DEV；列表没列它或限在开发测试网时不交付"
+            },
+            "appId": {
+              "type": "string",
+              "description": "云文档办公网（OA 环境）在 WPS 365 开发者后台登记的 APPID，约束同 DEV"
+            },
+            "secrets": {
+              "type": "object",
+              "description": "这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时按引用 docs_office_app_key 写入凭据库",
+              "properties": {
+                "appKey": {
+                  "type": "string",
+                  "description": "云文档办公网（OA 环境）的 WPS 365 开放平台 APPKEY（client_secret）；不进统一配置文件，随员工包以加密文件交付，安装时按引用 docs_office_app_key 写入凭据库；列表没列它或限在开发测试网时不交付"
                 }
               },
               "additionalProperties": false

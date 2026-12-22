@@ -124,6 +124,22 @@ export const XIAOYUAN_LISTED = Object.freeze({
   ...Object.fromEntries(Object.entries(XIAOYUAN).filter(([key]) => !XIAOYUAN_TOKENS.includes(key))),
 });
 
+/** The six cloud docs keys as an administrator saves them: per network the site, the app id and the APPKEY. */
+export const DOCS = Object.freeze({
+  'plugin.docs.dev.ksoBaseUrl': 'https://docs-dev.corp.example',
+  'plugin.docs.dev.appId': 'docs-dev-app-4c8e',
+  'plugin.docs.dev.secrets.appKey': 'synthetic-docs-dev-appkey-7b2f',
+  'plugin.docs.office.ksoBaseUrl': 'https://docs-oa.corp.example',
+  'plugin.docs.office.appId': 'docs-oa-app-9d1a',
+  'plugin.docs.office.secrets.appKey': 'synthetic-docs-oa-appkey-3e6c',
+});
+export const DOCS_SECRETS = Object.freeze(['plugin.docs.dev.secrets.appKey', 'plugin.docs.office.secrets.appKey']);
+/** A configuration that lists cloud docs, by its plugin directory, and gives all six keys. */
+export const DOCS_LISTED = Object.freeze({
+  'common.build.desktopExtensions': 'forge-plugin-wps',
+  ...DOCS,
+});
+
 /**
  * The extension keys of a values object, each under its path: what the build reads from the
  * repository's build configuration. A document never carries them, so a test that lists an
@@ -140,7 +156,7 @@ export function copyExtensionSources(root) {
   mkdirSync(join(root, 'packages', 'forge-enterprise-bundle'), { recursive: true });
   cpSync(join(TOOL_ROOT, 'packages', 'forge-enterprise-bundle', 'package.json'),
     join(root, 'packages', 'forge-enterprise-bundle', 'package.json'));
-  for (const slug of ['forge-plugin-skills-manager', 'forge-plugin-experts', 'forge-plugin-xiaoyuan', 'forge-plugin-devops-workbench', 'forge-plugin-egm', 'forge-plugin-desktop-actions']) {
+  for (const slug of ['forge-plugin-skills-manager', 'forge-plugin-experts', 'forge-plugin-xiaoyuan', 'forge-plugin-devops-workbench', 'forge-plugin-egm', 'forge-plugin-desktop-actions', 'forge-plugin-wps']) {
     const source = join(TOOL_ROOT, 'packages', slug);
     const destination = join(root, 'packages', slug);
     const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));

@@ -1,0 +1,58 @@
+{
+  "name": "@heluo/forge-plugin-wps",
+  "version": "0.4.7",
+  "private": true,
+  "type": "module",
+  "icon": "./icon.svg",
+  "description": "Cloud docs integration for Heluo Forge: list, search, meta, download and upload against a private WPS 365 (KSO) deployment. OAuth token exchange and KSO-1 request signing run in-process; the app key is read from the host credential store on demand.",
+  "engines": {
+    "node": ">=18",
+    "dsh": ">=0.3.0-rc.2"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./client": "./client.js",
+    "./config": "./src/config.mjs",
+    "./errors": "./src/errors.mjs",
+    "./sign": "./src/kso-sign.mjs",
+    "./tools": "./src/tools.mjs",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "src",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "docs/DETAIL.zh.md",
+    "docs/DETAIL.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "slots",
+        "locale"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@heluo/forge-enterprise-bundle": "workspace:*",
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  }
+}
