@@ -332,6 +332,8 @@ flowchart LR
 
 **验证结果与限制**：2026-10-29 `node --test "packages/forge-plugin-gitee/test/*.test.mjs"` 171 例、`node --test tests/bundle-gitee.test.mjs tests/plugin-patch-layers.test.mjs` 8 例离线通过（覆盖只读信封降级、写动作四状态与回读、默认禁用零调用、宿主 `register()` 判据、真实补丁层装载、共存形态与跨包策略行一致性、`buildBundle` 闭包与产物逐字节一致）；**未验**企业 Gitee CLI 联调、aarch64 产物、真实 profile 装入与 `--json` 字段稳定性；r10 增删模块后的条数与结果以本需求 QA 实测为准，明细见包 README 证据表与 NOT RUN 清单。
 
+**IAM 工具使用前门禁（issue #1203）**：profile 上下文可用时，Gitee CLI 与远端 git push 启动前重读 `.heluo-cli-toolchain.json` 并探测 `iam auth status --json`；未就绪时抛 `GiteeCliError`（`code='IAM_CLI_NOT_READY'`，带 `iamState` 与修复提示）且零子进程。本地 git 读取不触发门禁。设置快照 GET 合并同一份 `iamCli` 状态，未就绪时不再显示已就绪。
+
 ## 准入核对要点
 
 **设计与接入边界**：容器在场时挂入 `heluo.engineering.tab`/order 20，独立回退保留 `gitee`/50；前端「高级」表单已移除，凭据与明文风险提示内置于 Gitee 面板；后端保留 `runtime-config.mjs` 契约和托管优先链。

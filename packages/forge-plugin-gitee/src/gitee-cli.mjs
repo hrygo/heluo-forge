@@ -625,10 +625,14 @@ export function createGiteeRunner({
   gitCwd,
   persistentTokenPolicy = DEFAULT_PERSISTENT_TOKEN_POLICY,
   resolveChildEnv = null,
+  requireIamCli = null,
 } = {}) {
   assertOptions({ execFile, timeoutMs, maxOutputBytes, now });
   if (resolveChildEnv !== undefined && resolveChildEnv !== null && typeof resolveChildEnv !== 'function') {
     throw new GiteeCliError('resolveChildEnv 必须是函数或未提供');
+  }
+  if (requireIamCli !== undefined && requireIamCli !== null && typeof requireIamCli !== 'function') {
+    throw new GiteeCliError('requireIamCli 必须是函数或未提供');
   }
   const authNames = normalizeAuthEnv(authEnv);
   if (typeof readFile !== 'function') throw new GiteeCliError('readFile 必须是函数（凭据自检注入点）');
@@ -688,6 +692,25 @@ export function createGiteeRunner({
 
   /** 两个命令面共用的执行体：唯一调子进程的地方、有界、出口统一脱敏。 */
   async function execute(bin, args, { cwd, extraEnv, withAuth = true } = {}) {
+    // IAM CLI 使用前门禁（issue #1203）：只挡需要认证的调用（gitee CLI 与远端 git），本地 git 读取不挡。
+    if (withAuth && typeof requireIamCli === 'function') {
+      let readiness;
+      try {
+        readiness = await requireIamCli();
+      } catch {
+        readiness = null;
+      }
+      if (readiness?.ready !== true) {
+        const state = typeof readiness?.state === 'string' ? readiness.state : 'unknown';
+        const fix = typeof readiness?.fix === 'string' && readiness.fix !== '' ? readiness.fix : '请检查 IAM CLI 安装与登录状态。';
+        throw new GiteeCliError(`IAM CLI 未就绪（${state}），Gitee 命令不执行。${fix}`, {
+          code: 'IAM_CLI_NOT_READY',
+          reason: 'IAM_CLI_NOT_READY',
+          status: 'denied',
+          detail: { iamState: state, fix },
+        });
+      }
+    }
     let resolvedEnv = {};
     const extraTokens = [];
     if (typeof resolveChildEnv === 'function') {

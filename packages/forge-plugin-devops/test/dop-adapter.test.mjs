@@ -491,3 +491,31 @@ test('issue #636 回归：dop change view 内容版本对键序稳定，且验�
   assert.equal(a.source_revision, b.source_revision, '同内容换键序必须给出一致的内容版本');
   assert.notEqual(a.source_revision, c.source_revision, '修改权威验收内容后，需求内容版本必须可区分');
 });
+
+test('IAM CLI 使用前门禁：未就绪时 dop 零调用并返回 IAM_CLI_NOT_READY，就绪后才启动', async () => {
+  const blocked = fakeRunner();
+  const adapter = adapterWith(blocked, {
+    requireIamCli: async () => ({ ready: false, state: 'not-authenticated', fix: '请执行 iam auth login。' }),
+  });
+  await rejectsWith(adapter.readChange({ changeId: 'ARD123456' }), READ_REASONS.NO_READER);
+  assert.equal(blocked.calls.length, 0, '门禁拒绝时不得启动 dop 子进程');
+
+  const allowed = fakeRunner();
+  const ready = adapterWith(allowed, { requireIamCli: async () => ({ ready: true, state: 'available' }) });
+  const result = await ready.readChange({ changeId: 'ARD123456' });
+  assert.equal(result.status, 'succeeded');
+  assert.equal(allowed.calls.length, 1);
+});
+
+test('IAM CLI 使用前门禁：探测抛错按未就绪处理，仍不启动 dop', async () => {
+  const runner = fakeRunner();
+  const adapter = adapterWith(runner, { requireIamCli: async () => { throw new Error('probe failed'); } });
+  await assert.rejects(adapter.listChanges({}), (error) => {
+    assert.equal(error.code, READ_REASONS.NO_READER);
+    assert.equal(error.detail.reason, 'IAM_CLI_NOT_READY');
+    assert.equal(error.detail.iamState, 'probe-failed');
+    assert.match(error.message, /probe-failed/u);
+    return true;
+  });
+  assert.equal(runner.calls.length, 0);
+});

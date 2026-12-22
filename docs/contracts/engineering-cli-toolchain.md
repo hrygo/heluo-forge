@@ -177,6 +177,19 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 - 运行期的 PATH 自动发现沿用既有行为，不执行安装器的包归属校验；PATH 上是同名外部工具时，安装器在回执与告警中记 `degraded`，运行期按实际命令结果报告错误；
 - 入口缺失或不可启动时，插件按既有错误码如实报告（`forge-devops` 的 `CONFIG_MISSING`/不可用信封、`forge-gitee` 的 `cliPath.reason`/`SPAWN_FAILED`），套件其他功能不受影响。
 
+### 5.1 IAM CLI 使用前门禁
+
+- profile 上下文可用时，`forge-devops` 的每次 `dop` 子进程与 `forge-gitee` 需要认证的调用（Gitee CLI 与远端 git push）启动前，重新读取 `<profile>/.heluo-cli-toolchain.json` 并对 `iam auth status --json` 重新探测；每次调用都重新判定，不缓存旧结论。本地 git 读取不触发门禁。
+- 只有第 2.6 节的 `available` 放行；`missing`、`unverified`、`version-unknown`、`not-authenticated`、`invalid-output`、`probe-failed`、`probe-timeout` 一律拒绝且不启动子进程。
+- 拒绝结果：`forge-devops` 以 `NO_READER` 返回，`detail.reason='IAM_CLI_NOT_READY'` 并带 `iamState` 与修复提示；`forge-gitee` 抛 `GiteeCliError`，`code='IAM_CLI_NOT_READY'`，带 `detail.iamState` 与修复提示。修复提示不包含凭据或用户名。
+- 该门禁不改变 Forge 员工身份门禁：`forge-iam` 的当前员工会话检查仍在最前，不因 IAM CLI 状态被跳过或放宽。
+
+### 5.2 设置页状态
+
+- `GET /api/forge-engineering/iam-cli` 返回当前 IAM CLI 的安装位置、来源、版本、认证状态、修复提示与探测时刻；每次 GET 重新读取工具链记录并重新探测，不缓存旧结论，页面刷新或「重新检测」即可看到最新状态。
+- `forge-devops` 与 `forge-gitee` 的配置快照 GET 在 profile 上下文可用时合并同一份 `iamCli` 状态；IAM CLI 未就绪时，设置页的就绪结论按未就绪处理并显示修复提示，不再显示「已就绪/验证通过」。
+- 状态文案不显示令牌或用户名；`entry` 只在本机同源设置页展示。
+
 ## 6. 身份边界
 
 - Forge 自身的员工身份门禁仍只经 `forge-iam`，不因本工具链改变；
@@ -186,5 +199,6 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 ## 7. 验收
 
 - 安装器单测：PATH 命中不装 profile、缺失才装、旧版 npm 全局更新、profile 副本清理、身份未确认（外部 `gh`）不就绪也不另装、`--version` 企业标记确认归属、低于已取证版本不按就绪复用、来源从 PATH 变为 profile 记 `installed`、移除失败记 `degraded`、保留原生安装不写工具链、`degraded` 不阻断、回执字段、dry-run 不写盘、重跑幂等；IAM CLI 认证状态覆盖已认证、仅登录一条凭据、空凭据、输出不可解析、探测超时与不可用，并确认记录不含用户名；
+- 运行期门禁：IAM CLI 未就绪时 `dop` 与 Gitee 需要认证的调用零子进程并返回上述拒绝；就绪后放行；本地 git 读取不受影响；设置页状态端点每次 GET 重探测并渲染安装位置、来源、版本、认证状态与修复提示；
 - `pnpm check`；
 - 三平台实机：全新安装、PATH 已有旧版、PATH 已有新版、PATH 上是同名外部工具、registry 不可达、`postinstall` 失败、PATH 与 profile 并存时只保留一处。

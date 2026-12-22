@@ -28,6 +28,8 @@ window.__ModuleLoader__.load({
 
     const TEAMFLOW_PACKAGE = 'dsh-plugin-teamflow';
     const TEAMFLOW_API = '/api/forge-engineering/teamflow';
+    const IAM_CLI_API = '/api/forge-engineering/iam-cli';
+    const IAM_CLI_STATES = new Set(['available', 'missing', 'unverified', 'version-unknown', 'not-authenticated', 'invalid-output', 'probe-failed', 'probe-timeout']);
 
     const CSS = `
 .heluo-engineering-section{box-sizing:border-box;width:100%;max-width:720px;padding:0 0 24px;display:flex;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14);container-type:inline-size}
@@ -82,6 +84,8 @@ window.__ModuleLoader__.load({
 .heluo-engineering-teamflow[data-teamflow-state="failed"] .heluo-engineering-teamflow-status{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 14%,transparent);color:var(--dsw-alias-state-error-primary)}
 .heluo-engineering-teamflow[data-teamflow-state="incompatible"] .heluo-engineering-teamflow-status,.heluo-engineering-teamflow[data-teamflow-state="not-installed"] .heluo-engineering-teamflow-status{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 14%,transparent);color:var(--dsw-alias-state-warn-primary)}
 .heluo-engineering-teamflow-detail{margin:0;font:var(--dsw-font-xxs-12);line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.heluo-engineering-iam[data-iam-state="available"] .heluo-engineering-teamflow-status{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-state-success-primary)}
+.heluo-engineering-iam:not([data-iam-state="available"]):not([data-iam-state="loading"]) .heluo-engineering-teamflow-status{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 14%,transparent);color:var(--dsw-alias-state-warn-primary)}
 .heluo-engineering-teamflow-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:2px}
 .heluo-engineering-teamflow-button{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:500;padding:0 12px;cursor:pointer;transition:background-color 100ms var(--ds-ease-in-out),border-color 100ms var(--ds-ease-in-out)}
 .heluo-engineering-teamflow-button:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover)}
@@ -157,6 +161,31 @@ window.__ModuleLoader__.load({
       teamflowErrorNetwork: '无法连接到本地安装服务',
       teamflowBannerAria: 'Teamflow 安装状态',
       teamflowBannerDismiss: '暂时关闭',
+      iamTitle: 'IAM tools',
+      'iam.state.loading': '检测中…',
+      'iam.state.available': '可用',
+      'iam.state.missing': '缺失',
+      'iam.state.unverified': '未确认',
+      'iam.state.version-unknown': '版本不可识别',
+      'iam.state.not-authenticated': '未登录',
+      'iam.state.invalid-output': '状态不可识别',
+      'iam.state.probe-failed': '探测失败',
+      'iam.state.probe-timeout': '探测超时',
+      'iam.state.error': '状态不可用',
+      'iam.state.unknown': '状态未知',
+      iamVersion: '版本',
+      iamSource: '来源',
+      'iam.source.profile': '本 profile 安装',
+      'iam.source.path': 'PATH',
+      'iam.source.env': '显式指定',
+      iamEntry: '位置',
+      'iam.fix.missing': '未检测到 @cli-tools/iam；请重跑研发套件安装器。',
+      'iam.fix.unverified': 'IAM 工具入口身份未确认或不可启动；请修复入口后重跑安装器。',
+      'iam.fix.version-unknown': '无法识别 IAM 工具版本；请升级 @cli-tools/iam 后重跑安装器。',
+      'iam.fix.not-authenticated': 'IAM 工具尚未完成登录；请执行 iam auth login（开发流程与代码托管各一条凭据）。',
+      'iam.fix.invalid-output': 'IAM 工具认证状态输出无法识别；请确认 IAM 工具版本后重试。',
+      'iam.fix.probe-failed': 'IAM 工具认证状态探测失败；请稍后重试或检查 IAM 工具入口。',
+      'iam.fix.probe-timeout': 'IAM 工具认证状态探测超时；请稍后重试。',
     };
 
     const en = {
@@ -218,6 +247,31 @@ window.__ModuleLoader__.load({
       teamflowErrorNetwork: 'Cannot reach the local installation service',
       teamflowBannerAria: 'Teamflow installation status',
       teamflowBannerDismiss: 'Dismiss for now',
+      iamTitle: 'IAM tools',
+      'iam.state.loading': 'Checking…',
+      'iam.state.available': 'Available',
+      'iam.state.missing': 'Missing',
+      'iam.state.unverified': 'Unverified',
+      'iam.state.version-unknown': 'Version unknown',
+      'iam.state.not-authenticated': 'Not signed in',
+      'iam.state.invalid-output': 'Status unreadable',
+      'iam.state.probe-failed': 'Probe failed',
+      'iam.state.probe-timeout': 'Probe timed out',
+      'iam.state.error': 'Status unavailable',
+      'iam.state.unknown': 'Unknown',
+      iamVersion: 'Version',
+      iamSource: 'Source',
+      'iam.source.profile': 'Installed in this profile',
+      'iam.source.path': 'PATH',
+      'iam.source.env': 'Explicitly set',
+      iamEntry: 'Location',
+      'iam.fix.missing': '@cli-tools/iam was not found. Re-run the engineering suite installer.',
+      'iam.fix.unverified': 'The IAM tool entry is not verified or not runnable. Fix the entry and re-run the installer.',
+      'iam.fix.version-unknown': 'The IAM tool version cannot be recognized. Upgrade @cli-tools/iam and re-run the installer.',
+      'iam.fix.not-authenticated': 'The IAM tool is not signed in. Run iam auth login (one credential each for change flow and code hosting).',
+      'iam.fix.invalid-output': 'The IAM tool auth status output is not recognized. Check the IAM tool version and retry.',
+      'iam.fix.probe-failed': 'The IAM tool auth status probe failed. Retry later or check the IAM tool entry.',
+      'iam.fix.probe-timeout': 'The IAM tool auth status probe timed out. Retry later.',
     };
 
     /** 通知所有子槽位工具同步重新检测本机状态。 */
@@ -996,9 +1050,107 @@ window.__ModuleLoader__.load({
       return renderTeamflowBanner(t, controller, () => setClosed(true));
     }
 
+    async function iamCliRequest() {
+      try {
+        if (typeof fetch !== 'function') return null;
+        const response = await fetch(IAM_CLI_API, { credentials: 'same-origin' });
+        if (!response || typeof response.json !== 'function') return null;
+        return await response.json();
+      } catch {
+        return null;
+      }
+    }
+
+    /** IAM CLI 状态控制器：进入页面即探测；页首「重新检测」事件与全局刷新都会重读。 */
+    function useIamCliController(options = {}) {
+      const request = typeof options.request === 'function' ? options.request : iamCliRequest;
+      const [state, setState] = React.useState({ loading: true, data: null, error: false });
+      const [tick, setTick] = React.useState(0);
+      React.useEffect(() => {
+        let cancelled = false;
+        setState((prev) => ({ ...prev, loading: true, error: false }));
+        Promise.resolve()
+          .then(() => request())
+          .then((response) => {
+            if (cancelled) return;
+            if (response !== null && typeof response === 'object' && response.ok === true
+              && response.iamCli !== null && typeof response.iamCli === 'object' && typeof response.iamCli.state === 'string') {
+              setState({ loading: false, data: response.iamCli, error: false });
+            } else {
+              setState({ loading: false, data: null, error: true });
+            }
+          })
+          .catch(() => {
+            if (cancelled) return;
+            setState({ loading: false, data: null, error: true });
+          });
+        return () => { cancelled = true; };
+      }, [request, tick]);
+      React.useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+        const onRecheck = () => setTick((value) => value + 1);
+        window.addEventListener(RECHECK_EVENT, onRecheck);
+        return () => window.removeEventListener(RECHECK_EVENT, onRecheck);
+      }, []);
+      return { ...state, refresh: () => setTick((value) => value + 1) };
+    }
+
+    function iamCliView(t, controller) {
+      const data = controller?.data ?? null;
+      const state = controller?.loading === true
+        ? 'loading'
+        : (controller?.error === true || data === null ? 'error' : (IAM_CLI_STATES.has(data.state) ? data.state : 'unknown'));
+      const ready = state === 'available' && data?.ready === true;
+      const hasFixCopy = state === 'missing' || state === 'unverified' || state === 'version-unknown'
+        || state === 'not-authenticated' || state === 'invalid-output' || state === 'probe-failed' || state === 'probe-timeout';
+      const fix = ready
+        ? null
+        : (hasFixCopy ? t(`iam.fix.${state}`) : (typeof data?.fix === 'string' && data.fix !== '' ? data.fix : null));
+      return { state, ready, title: t(`iam.state.${state}`), data, fix };
+    }
+
+    function IamCliCard(props) {
+      const t = props?.t ?? ((key) => zh[key] ?? key);
+      const view = iamCliView(t, props?.controller ?? {});
+      const data = view.data;
+      const details = [];
+      if (data !== null && typeof data === 'object') {
+        if (typeof data.version === 'string' && data.version !== '') details.push(`${t('iamVersion')} ${data.version}`);
+        const sourceKey = data.source === 'profile' ? 'iam.source.profile' : data.source === 'path' ? 'iam.source.path' : data.source === 'env' ? 'iam.source.env' : null;
+        if (sourceKey !== null) details.push(`${t('iamSource')} ${t(sourceKey)}`);
+        if (typeof data.entry === 'string' && data.entry !== '') details.push(`${t('iamEntry')} ${data.entry}`);
+      }
+      return h(
+        'div',
+        {
+          className: 'heluo-engineering-teamflow heluo-engineering-iam',
+          'data-iam-state': view.state,
+          'data-iam-ready': view.ready ? 'true' : 'false',
+        },
+        h(
+          'div',
+          { className: 'heluo-engineering-teamflow-head' },
+          h('h3', { className: 'heluo-engineering-teamflow-title' }, t('iamTitle')),
+          h(
+            'p',
+            {
+              className: 'heluo-engineering-teamflow-status',
+              role: 'status',
+              'aria-live': 'polite',
+              'aria-busy': view.state === 'loading' ? 'true' : undefined,
+            },
+            view.title,
+          ),
+        ),
+        details.length > 0 ? h('p', { className: 'heluo-engineering-teamflow-detail' }, details.join(' · ')) : null,
+        view.fix !== null ? h('p', { className: 'heluo-engineering-teamflow-detail', role: 'alert' }, view.fix) : null,
+      );
+    }
+
     function EngineeringSection(props) {
       const t = props?.t ?? ((k) => zh[k] ?? k);
       const controller = useTeamflowController(props);
+      const iamCliController = useIamCliController();
       const onRecheck = () => {
         controller.refresh();
         dispatchEngineeringRecheck();
@@ -1029,6 +1181,7 @@ window.__ModuleLoader__.load({
         ),
         h(UpdateBar, { t, controller }),
         h(TeamflowCard, { t, controller }),
+        h(IamCliCard, { t, controller: iamCliController }),
         h('div', { className: 'heluo-engineering-slot' }, renderTabArea(props, t)),
         h(
           'details',
@@ -1125,6 +1278,9 @@ window.__ModuleLoader__.load({
       teamflowReasonText,
       updateBarView,
       useTeamflowController,
+      useIamCliController,
+      iamCliView,
+      IamCliCard,
       restartTeamflowHost,
       UpdateBar,
       TeamflowCard,

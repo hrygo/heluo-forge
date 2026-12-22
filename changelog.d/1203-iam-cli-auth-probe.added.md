@@ -1,1 +1,1 @@
-- 安装器记录 IAM CLI 的认证状态（`iam auth status --json`）：`@cli-tools/iam` 已安装但未登录或探测失败时在安装结论中告警，提示执行 `iam auth login`；不再把 `--version` 成功当作登录成功。（#1203）。
+- 安装器与运行期共同核对 IAM CLI 状态（`iam auth status --json`）：安装器把认证结果写入工具链记录并在未登录时告警；设置页展示 IAM CLI 的安装位置、来源、版本与认证状态并给出修复提示；`dop` 与 Gitee 调用前未就绪会直接拒绝且不启动子进程，不再把 `--version` 成功或 DOP/Gitee 路径自检当作已就绪。（#1203）。

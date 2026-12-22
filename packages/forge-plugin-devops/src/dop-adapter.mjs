@@ -171,6 +171,7 @@ export function createDopAdapter({
   now = () => new Date().toISOString(),
   platform = process.platform,
   requireListSession,
+  requireIamCli = null,
 } = {}) {
   if (runner === null || typeof runner !== 'object' || typeof runner.run !== 'function') {
     throw new TypeError('createDopAdapter 需要可注入的 runner（{ run({bin,args,purpose}) }），不允许在适配器内自建子进程');
@@ -223,11 +224,35 @@ export function createDopAdapter({
     }
   }
 
+  /**
+   * IAM CLI 使用前门禁（issue #1203）：每次 dop 子进程启动前重新探测；未就绪不启动进程。
+   * `requireIamCli` 由装配层注入，返回 `{ ready, state, fix }`；未注入时保持旧行为（仅单测装配）。
+   */
+  async function assertIamReady(context) {
+    if (typeof requireIamCli !== 'function') return;
+    let readiness;
+    try {
+      readiness = await requireIamCli();
+    } catch {
+      readiness = { ready: false, state: 'probe-failed', fix: 'IAM CLI 状态探测失败；请稍后重试或重跑安装器。' };
+    }
+    if (readiness?.ready === true) return;
+    const state = typeof readiness?.state === 'string' ? readiness.state : 'unknown';
+    const fix = typeof readiness?.fix === 'string' && readiness.fix !== '' ? readiness.fix : '请检查 IAM CLI 安装与登录状态。';
+    fail(READ_REASONS.NO_READER, `IAM CLI 未就绪（${state}），dop 命令不执行。${fix}`, {
+      ...context,
+      reason: 'IAM_CLI_NOT_READY',
+      iamState: state,
+      fix,
+    });
+  }
+
   async function invoke({ args, purpose }, assertCurrent) {
     const command = labelOf(args);
     const observedAt = at();
     const context = { command, observedAt };
     assertConfigured(context);
+    await assertIamReady(context);
     const result = await runner.run({ bin, args: argvOf(args), purpose }, assertCurrent);
     assertSucceeded(result, context);
     return { result, context };

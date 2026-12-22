@@ -611,3 +611,21 @@ test('selfcheck 路由：请求体超限直接 400，不进自检器（与保存
   assert.equal(response.body.message, '请求体过大');
   assert.equal(calls.length, 0);
 });
+
+test('IAM CLI 状态：注入 iamReadiness 时 GET 每次重探测并合并 iamCli', async () => {
+  let calls = 0;
+  const api = createCliApi({
+    snapshot: () => SNAPSHOT,
+    iamReadiness: async () => {
+      calls += 1;
+      return { state: calls === 1 ? 'not-authenticated' : 'available', ready: calls !== 1, version: '1.0.0' };
+    },
+  });
+  const first = await api.handleGet({ query: new URLSearchParams('') });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.iamCli.state, 'not-authenticated');
+  assert.equal(first.body.ready, true, '原有 DOP 快照字段不变');
+  const second = await api.handleGet({});
+  assert.equal(second.body.iamCli.state, 'available');
+  assert.equal(calls, 2, '每次 GET 都重新探测');
+});

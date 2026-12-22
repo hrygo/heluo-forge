@@ -197,7 +197,7 @@ function parseBody(rawBody) {
  * @returns {{handleGet: (request?: object) => object, handlePost: (request?: object) => Promise<object>}}
  */
 export function createGiteeApi(options = {}) {
-  const { access = null, snapshot = null, now = Date.now, selfcheck = null } = options ?? {};
+  const { access = null, snapshot = null, now = Date.now, selfcheck = null, iamReadiness = null } = options ?? {};
   const clock = typeof now === 'function' ? now : Date.now;
   const source = typeof snapshot === 'function' ? snapshot : null;
   const canRead = source !== null || (isPlainObject(access) && typeof access.snapshot === 'function');
@@ -235,19 +235,32 @@ export function createGiteeApi(options = {}) {
   function handleGet(request = {}) {
     if (!canRead) return fail(503, GITEE_ACCESS_REASONS.UNAVAILABLE, '配置面尚未装配，无法读取 Gitee 配置');
     const refresh = refreshFlag(request?.query);
-    try {
-      return ok(readSnapshot({ refresh }), stamp());
-    } catch (error) {
-      // 不拼 error.message：fs / YAML 的错误消息里可能带绝对路径（AC-12）。
-      return fail(
-        500,
-        CODES.SNAPSHOT_FAILED,
-        '读取 Gitee 配置失败，请刷新重试',
-        null,
-        null,
-        failureDetailOf(error, refresh),
-      );
-    }
+    const build = () => {
+      try {
+        return ok(readSnapshot({ refresh }), stamp());
+      } catch (error) {
+        // 不拼 error.message：fs / YAML 的错误消息里可能带绝对路径（AC-12）。
+        return fail(
+          500,
+          CODES.SNAPSHOT_FAILED,
+          '读取 Gitee 配置失败，请刷新重试',
+          null,
+          null,
+          failureDetailOf(error, refresh),
+        );
+      }
+    };
+    const response = build();
+    // IAM CLI 状态（issue #1203）：注入时每次 GET 都重读记录并重探测；不注入时保持旧同步语义。
+    if (typeof iamReadiness !== 'function' || response.status !== 200) return response;
+    return (async () => {
+      try {
+        const iamCli = await iamReadiness({ refresh });
+        return { ...response, body: { ...(response.body ?? {}), iamCli } };
+      } catch {
+        return response;
+      }
+    })();
   }
 
   /** POST：预检头 → JSON → 形状 → 保存，状态码见 TECHNICAL §3.2。 */

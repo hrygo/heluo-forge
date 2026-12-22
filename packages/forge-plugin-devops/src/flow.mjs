@@ -81,7 +81,7 @@ function normalizeResolution(config, env) {
  *
  * 不再有 `gh` 端口——仓库 / Issue / PR 的读写在 `@heluo/forge-plugin-gitee`，这里连 import 都不该出现。
  */
-export function createPorts({ ctx, runtime, execFile, now, resolveChildEnv = null, processEnv = undefined }) {
+export function createPorts({ ctx, runtime, execFile, now, resolveChildEnv = null, processEnv = undefined, requireIamCli = null }) {
   // 注入环境必须同时是子进程基线环境：只把它喂给托管解析会让 standalone 的
   // `DEVOPS_API_KEY`（以及 `env` 里的代理/CA）到不了子进程。
   const runner = createCliRunner({
@@ -95,6 +95,7 @@ export function createPorts({ ctx, runtime, execFile, now, resolveChildEnv = nul
     dop: createDopAdapter({
       runner, dopBin: runtime.dopBin, dopEndpoint: runtime.dopEndpoint, now,
       requireListSession: () => requireEmployeeSession(ctx),
+      requireIamCli,
     }),
   };
 }
@@ -122,6 +123,7 @@ export function createDevopsFlow({
   unavailable = null,
   execFile,
   now = () => new Date().toISOString(),
+  requireIamCli = null,
 } = {}) {
   // 保持装配签名；策略准入由调用方执行。
   void policy;
@@ -144,7 +146,7 @@ export function createDevopsFlow({
   });
   const ports = runtime === null
     ? null
-    : createPorts({ ctx, runtime, execFile, now, resolveChildEnv, processEnv: baseEnv });
+    : createPorts({ ctx, runtime, execFile, now, resolveChildEnv, processEnv: baseEnv, requireIamCli });
   const reader = createDevopsReader({
     ports,
     reason: unavailableReason ?? FLOW_REASONS.CONFIG_MISSING,

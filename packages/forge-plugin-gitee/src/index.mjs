@@ -51,6 +51,7 @@ import { GITEE_API_PREFIX, GITEE_CONFIG_ROUTE, createGiteeApi, toNodeRoute } fro
 import { createSelfCheck } from './selfcheck.mjs';
 import { createGiteeAdapter } from './gitee-adapter.mjs';
 import { createGiteeRunner, detectPersistentToken } from './gitee-cli.mjs';
+import { iamCliReadiness } from '@heluo/forge-enterprise-bundle/iam-cli-readiness';
 import {
   GITEE_CREDENTIAL_DESCRIPTOR,
   createGiteeResolveChildEnv,
@@ -278,6 +279,11 @@ function hasExplicitCliPath(snapshot, config) {
   return config !== null && typeof config === 'object' && typeof config.cliPath === 'string' && config.cliPath.trim() !== '';
 }
 
+function profileDirectoryOf(ctx) {
+  const profileContext = typeof ctx?.get === 'function' ? ctx.get('profileContext') : undefined;
+  return typeof profileContext?.dir === 'string' && profileContext.dir !== '' ? profileContext.dir : null;
+}
+
 function buildFaces({ policy, resolved, ctx = null, access = null, profileBin = null }) {
   const resolveChildEnv = ctx === null
     ? null
@@ -296,6 +302,8 @@ function buildFaces({ policy, resolved, ctx = null, access = null, profileBin = 
     // 落盘凭据的处置策略归配置层（缺省 'warn'）：'block' 只留给合规场景。
     persistentTokenPolicy: resolved.persistentToken,
     resolveChildEnv,
+    // IAM CLI 使用前门禁：gitee CLI 与远端 git 调用前重读工具链记录并探测认证状态。
+    requireIamCli: profileDirectoryOf(ctx) === null ? null : () => iamCliReadiness({ profileDir: profileDirectoryOf(ctx), env: process.env }),
   });
   let git;
   try {
@@ -703,6 +711,8 @@ export function apply(ctx, rawConfig = {}) {
       save: (options) => service.saveGiteeConfig(options),
     },
     snapshot: (request) => refreshSnapshot({ refresh: request?.refresh === true }),
+    // IAM CLI 状态（issue #1203）：每次 GET 重读工具链记录并重探测认证状态。
+    iamReadiness: profileDirectoryOf(ctx) === null ? null : () => iamCliReadiness({ profileDir: profileDirectoryOf(ctx), env: process.env }),
   });
   const giteeRoute = toNodeRoute(giteeApi);
   let disposeRoute = null;
