@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-CONTRACT-021 |
 | 文档名称 | 研发套件 CLI 工具链契约 |
-| 版本 | V1.3.1 |
+| 版本 | V1.4.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-20 |
+| 最后更新 | 2026-12-22 |
 | 门禁 | 安装器单测与 `pnpm check`；三平台实机待联调 |
 
 > 编制依据：依据[研发套件设计](../design/plugins/forge-engineering.md)、[DOP CLI 规格](dop-cli-spec.md)、[Gitee CLI 规格](gh-cli-spec.md)与员工包安装器现有安装流程编制。三个 CLI 的包内原生程序布局、真实 registry 认证与三平台实机安装待联调核验。
@@ -30,7 +30,7 @@
 | `@cli-tools/dop` | `dop` | 变更流程 |
 | `@cli-tools/gh` | `gh` | Gitee 代码托管 |
 
-本契约只规定**安装与定位**，并坚持**单版本、单路径**：员工机上一个 CLI 只保留一处生效入口，不为同一工具同时维护 profile 副本与 PATH 副本。三个包不是 DSH 插件模块，不写入 `@heluo/forge-engineering-bundle` 的 `dependencies`/`bundledDependencies`，也不进入 `dsh.profile.bundles`。
+本契约规定**安装、定位与 IAM CLI 认证状态探测**，并坚持**单版本、单路径**：员工机上一个 CLI 只保留一处生效入口，不为同一工具同时维护 profile 副本与 PATH 副本。三个包不是 DSH 插件模块，不写入 `@heluo/forge-engineering-bundle` 的 `dependencies`/`bundledDependencies`，也不进入 `dsh.profile.bundles`。
 
 不在本契约内：三个 CLI 的业务命令、凭据存储格式、离线资产、插件自身的 `forge-iam` 身份门禁。
 
@@ -99,6 +99,19 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 - 就绪：仅当身份已确认、`--version` 退出 0、能解析出版本且不低于下限时记 `ready=true`；单个 `probe.ok=true` 不构成就绪证据；
 - 入口是 Windows 包装脚本（`.cmd`/`.ps1`/`.bat`）且解析不到包内原生程序：记 `entry=null`、`probe.ok=false`、`ready=false`，不把壳当可用入口。
 
+### 2.6 IAM CLI 认证状态
+
+安装器对 `@cli-tools/iam` 在版本探测之后额外执行一次非交互认证探测：`iam auth status --json`（单次超时 10 秒、`shell:false`、不传令牌），仅当入口可启动时执行。
+
+- 退出码 0，且 stdout 是 JSON 对象、含 `credentials` 数组；数组至少两条且每条 `status === "logged"` 才记 `authenticated`（DOP 与 Gitee 各一条；IAM CLI 输出不带系统名，按条数与状态判定）；
+- 条数不足或存在非 `logged` 记 `not-authenticated`；
+- 非 0 退出或无法启动记 `unavailable`；超时记 `timeout`；JSON 或 `credentials` 形状不合法记 `invalid-output`；
+- `--version` 成功不等于已登录。探测不读取、不输出、不落盘用户名与令牌，只记录状态与凭据条数；
+- 认证状态只告警、不阻断研发套件安装；未认证时安装结论提示执行 `iam auth login`。
+
+> 探测命令与输出形状依据 IAM CLI 2026-06-22 校准契约；IAM CLI 提供方书面确认与目标终端实机验证仍为待验项。
+
+
 ## 3. 安装证据
 
 安装器在 profile 根写入 `.heluo-cli-toolchain.json`，与插件回执相互独立：
@@ -109,6 +122,16 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
   "status": "installed",
   "command": ["plugin", "--profile", "heluo-desktop", "add", "--allow-build=@cli-tools/dop", "@cli-tools/dop"],
   "packages": {
+    "@cli-tools/iam": {
+      "version": "1.0.0",
+      "source": "profile",
+      "entry": "/opt/heluo/node_modules/@cli-tools/iam/bin/iam",
+      "identity": "profile",
+      "evidence": "install",
+      "probe": { "ok": true, "code": 0, "output": "iam-cli 1.0.0" },
+      "ready": true,
+      "auth": { "state": "authenticated", "credentials": 2 }
+    },
     "@cli-tools/dop": {
       "version": "1.0.4",
       "source": "path",
@@ -127,6 +150,7 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 - `identity`：`verified`（企业 CLI 身份已确认）、`foreign`（PATH 上有同名入口但确认不了归属）、`explicit`（显式环境变量指定，按用户选择复用）、`profile`（本次装入 profile）；
 - `evidence`：`package-dir`、`wrapper`、`version`、`environment`、`install` 或 `none`，与 `identity` 一起构成归属证据；
 - `ready`：该入口是否可当作就绪工具；只有身份、可启动与版本三项都成立才为 `true`，`probe.ok` 单独为 `true` 不代表就绪；
+- `auth`：仅 `@cli-tools/iam` 携带，记录 `{ state, credentials }`；`state` 取 `authenticated`、`not-authenticated`、`invalid-output`、`unavailable`、`timeout`、`not-installed`，`credentials` 为凭据条数；不记录用户名或令牌；
 - `status`：`installed`（本次有写入/更新/移除，含来源从 `path`/`env` 变为 `profile` 或 profile 版本变化）、`unchanged`（全部复用且本次无写入）、`degraded`（安装、身份确认、探测或移除失败，或存在 `ready=false`）；交互式桌面首启期间另可在返回结论中返回 `deferred`（待工作台加载后后台对账再写入本记录）或 `skipped`（目标 profile 未安装研发套件）；
 - `degraded` 时附 `error: { code, message }`；记录不含令牌、不含 registry 凭据；
 - 该文件可缺失或损坏：下次安装视为无记录并重写。
@@ -161,6 +185,6 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 
 ## 7. 验收
 
-- 安装器单测：PATH 命中不装 profile、缺失才装、旧版 npm 全局更新、profile 副本清理、身份未确认（外部 `gh`）不就绪也不另装、`--version` 企业标记确认归属、低于已取证版本不按就绪复用、来源从 PATH 变为 profile 记 `installed`、移除失败记 `degraded`、保留原生安装不写工具链、`degraded` 不阻断、回执字段、dry-run 不写盘、重跑幂等；
+- 安装器单测：PATH 命中不装 profile、缺失才装、旧版 npm 全局更新、profile 副本清理、身份未确认（外部 `gh`）不就绪也不另装、`--version` 企业标记确认归属、低于已取证版本不按就绪复用、来源从 PATH 变为 profile 记 `installed`、移除失败记 `degraded`、保留原生安装不写工具链、`degraded` 不阻断、回执字段、dry-run 不写盘、重跑幂等；IAM CLI 认证状态覆盖已认证、仅登录一条凭据、空凭据、输出不可解析、探测超时与不可用，并确认记录不含用户名；
 - `pnpm check`；
 - 三平台实机：全新安装、PATH 已有旧版、PATH 已有新版、PATH 上是同名外部工具、registry 不可达、`postinstall` 失败、PATH 与 profile 并存时只保留一处。

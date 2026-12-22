@@ -2406,6 +2406,8 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
   const npmLatest = {};
   // 指定某个 PATH 入口的 --version 输出（默认按包内 package.json 版本）。
   const toolchainProbes = new Map();
+  // 指定 IAM CLI 的 `auth status --json` 结果（默认两条凭据均已登录）。
+  const iamAuth = new Map();
   const cliRecordsAtWrite = [];
   const cliRecords = [join(registry, `desktop.json`), join(profile.profileDir, '.heluo-iam-cli-target.json')];
   const deliveries = new Map();
@@ -2437,6 +2439,11 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
     }
     if (args[0] === '--version' && toolchainProbes.has(bin)) {
       return { code: 0, stdout: `${toolchainProbes.get(bin)}\n`, stderr: '' };
+    }
+    if (args[0] === 'auth' && args[1] === 'status' && args[2] === '--json') {
+      const override = iamAuth.get('iam');
+      if (override !== undefined) return typeof override === 'function' ? override(bin, args, options) : override;
+      return { code: 0, stdout: JSON.stringify({ credentials: [{ username: 'devops-user', status: 'logged' }, { username: 'gitee-user', status: 'logged' }] }), stderr: '' };
     }
     if (bin.includes('@cli-tools') && args[0] === '--version') {
       const manifestPath = join(dirname(dirname(bin)), 'package.json');
@@ -2605,7 +2612,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
   };
   const verify = () => verifyInstalledFoundation({ profile: profileName, dsh: dshPath, env, exec });
   return {
-    root, ...profile, env, deliveries, rejectNext, rejectAll, packageCalls, packageEnvs, configQueryCalls, offlineMetaFailure, autoCompanionCalls, toolchainCalls, npmCalls, npmLatest, toolchainProbes, cliRecordsAtWrite, cliRecords, run, verify, prepare,
+    root, ...profile, env, deliveries, rejectNext, rejectAll, packageCalls, packageEnvs, configQueryCalls, offlineMetaFailure, autoCompanionCalls, toolchainCalls, npmCalls, npmLatest, toolchainProbes, iamAuth, cliRecordsAtWrite, cliRecords, run, verify, prepare,
     useInstaller: (value) => { installer = value; },
     dump: (text) => { configured = text; },
   };
@@ -5131,6 +5138,58 @@ test('toolchain: engineering install brings the three enterprise CLIs as plain d
   assert.equal(second.result.status, 'already-installed');
   assert.equal(second.result.toolchain.status, 'unchanged', '每次重跑仍拉取 latest，但版本未变时报告 unchanged');
   assert.equal(fx.toolchainCalls.length, 2);
+});
+
+test('toolchain: IAM CLI 认证状态被探测并记录，且不记录用户名', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'iam-auth-suite'));
+  fx.dump(suiteFoundationDump('0.2.0'));
+  const outcome = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  assert.deepEqual(record.packages['@cli-tools/iam'].auth, { state: 'authenticated', credentials: 2 });
+  assert.equal(record.packages['@cli-tools/dop'].auth, undefined, '非 IAM CLI 不记录认证状态');
+  const serialized = JSON.stringify(record);
+  assert.equal(serialized.includes('devops-user'), false, '记录不得包含 IAM CLI 用户名');
+  assert.equal(serialized.includes('gitee-user'), false, '记录不得包含 IAM CLI 用户名');
+  assert.equal(record.status, 'installed');
+  assert.equal(outcome.warnings.some((line) => line.includes('@cli-tools/iam')), false, '已登录不应告警');
+});
+
+test('toolchain: IAM CLI 只登录一条凭据时记为未认证并告警，不阻断安装', async (t) => {
+  const fx = foundationFixture(t);
+  fx.iamAuth.set('iam', { code: 0, stdout: JSON.stringify({ credentials: [{ username: 'devops-user', status: 'logged' }] }) });
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'iam-half-login-suite'));
+  fx.dump(suiteFoundationDump('0.2.0'));
+  const outcome = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  assert.deepEqual(record.packages['@cli-tools/iam'].auth, { state: 'not-authenticated', credentials: 1 });
+  assert.equal(outcome.result.toolchain.status, 'installed', '未登录不是安装失败，不阻断研发套件');
+  assert.match(outcome.warnings.join('\n'), /@cli-tools\/iam 已安装但尚未完成登录/u);
+  assert.match(outcome.warnings.join('\n'), /iam auth login/u);
+});
+
+test('toolchain: IAM CLI 认证输出不可解析或探测超时按未认证处理', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'iam-auth-broken-suite'));
+  fx.dump(suiteFoundationDump('0.2.0'));
+  fx.iamAuth.set('iam', { code: 0, stdout: 'not-json' });
+  const first = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  let record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  assert.deepEqual(record.packages['@cli-tools/iam'].auth, { state: 'invalid-output', credentials: 0 });
+  assert.match(first.warnings.join('\n'), /认证状态输出无法识别/u);
+
+  fx.iamAuth.set('iam', () => { throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }); });
+  const second = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(second.code, 0, JSON.stringify(second.result));
+  record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  assert.deepEqual(record.packages['@cli-tools/iam'].auth, { state: 'timeout', credentials: 0 });
+  assert.match(second.warnings.join('\n'), /探测超时/u);
 });
 
 test('foundation migrates member links out of dependencies into optionalDependencies', async (t) => {

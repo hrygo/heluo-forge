@@ -1,0 +1,1 @@
+- 安装器记录 IAM CLI 的认证状态（`iam auth status --json`）：`@cli-tools/iam` 已安装但未登录或探测失败时在安装结论中告警，提示执行 `iam auth login`；不再把 `--version` 成功当作登录成功。（#1203）。

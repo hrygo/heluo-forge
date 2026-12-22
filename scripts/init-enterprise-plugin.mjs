@@ -149,7 +149,7 @@ export const CLI_TOOLCHAIN = Object.freeze([
   // `markers` 是 `--version` 输出里可证明“这是企业 CLI”的身份标记；PATH 上的同名外部工具
   // （例如 GitHub CLI `gh version 2.106.0`）不含这些标记，不得被当作 `@cli-tools/*` 复用。
   // `minVersion` 是契约已取证的版本下限；更旧的入口不按就绪复用（iam 尚无取证版本）。
-  Object.freeze({ packageName: '@cli-tools/iam', tool: 'iam', envKey: null, markers: Object.freeze(['@cli-tools/iam', 'iam-cli']), minVersion: null }),
+  Object.freeze({ packageName: '@cli-tools/iam', tool: 'iam', envKey: null, markers: Object.freeze(['@cli-tools/iam', 'iam-cli']), minVersion: null, authProbe: true }),
   Object.freeze({ packageName: '@cli-tools/dop', tool: 'dop', envKey: 'FORGE_DEVOPS_DOP_BIN', markers: Object.freeze(['@cli-tools/dop', 'dop-cli']), minVersion: '1.0.4' }),
   Object.freeze({ packageName: '@cli-tools/gh', tool: 'gh', envKey: null, markers: Object.freeze(['@cli-tools/gh', 'gitee-cli']), minVersion: '1.0.6' }),
 ]);
@@ -4803,6 +4803,41 @@ async function probeToolchainEntry(exec, entry, env, signal) {
   }
 }
 
+/** IAM CLI 认证状态最少需要的已登录凭据数：DOP 与 Gitee 各一条（IAM CLI 输出不带系统名）。 */
+const IAM_AUTH_MIN_CREDENTIALS = 2;
+
+/**
+ * 读取 IAM CLI 的认证状态。`iam auth status --json` 的退出码 0、`credentials` 数组至少两条且每条
+ * `status === 'logged'` 才算已认证；`--version` 成功不能代替登录成功。探测不读令牌、不打印用户名，
+ * 只回传状态与凭据条数。输出形状按 IAM CLI 2026-06-22 校准契约；提供方书面确认列为待验项。
+ *
+ * @returns {Promise<{state: string, credentials: number, code?: string|number}>}
+ *   state: authenticated | not-authenticated | invalid-output | unavailable | timeout | not-installed
+ */
+async function probeIamAuth(exec, entry, env, signal) {
+  if (entry === null) return { state: 'not-installed', credentials: 0 };
+  let result;
+  try {
+    result = await exec(entry, ['auth', 'status', '--json'], { timeout: CLI_PROBE_TIMEOUT_MS, shell: false, env, ...(signal === undefined ? {} : { signal }) });
+  } catch (error) {
+    const code = typeof error?.code === 'string' ? error.code : 'SPAWN_FAILED';
+    if (code === 'ETIMEDOUT' || code === 'ABORT_ERR' || error?.name === 'AbortError') return { state: 'timeout', credentials: 0 };
+    return { state: 'unavailable', credentials: 0, code };
+  }
+  if (result?.code !== 0) return { state: 'unavailable', credentials: 0, code: typeof result?.code === 'number' ? result.code : 1 };
+  let parsed;
+  try {
+    parsed = JSON.parse(String(result?.stdout ?? '').trim());
+  } catch {
+    return { state: 'invalid-output', credentials: 0 };
+  }
+  if (parsed === null || typeof parsed !== 'object' || !Array.isArray(parsed.credentials)) return { state: 'invalid-output', credentials: 0 };
+  const credentials = parsed.credentials;
+  const authenticated = credentials.length >= IAM_AUTH_MIN_CREDENTIALS
+    && credentials.every((item) => item !== null && typeof item === 'object' && item.status === 'logged');
+  return { state: authenticated ? 'authenticated' : 'not-authenticated', credentials: credentials.length };
+}
+
 /** 工具链安装命令：只装 PATH 上缺失的包，并显式允许它们的 postinstall 下载原生程序。 */
 export function cliToolchainCommand(profile, entries = CLI_TOOLCHAIN) {
   return [
@@ -5012,6 +5047,26 @@ async function updateNpmGlobal(exec, packageName, env, signal) {
  * 已有入口优先复用；只有识别为 npm 全局安装且版本落后时才原地更新。
  * 上一版安装器装进 profile、如今 PATH 已能提供的副本会被移除，避免两份并存。
  */
+/** IAM CLI 认证状态的安装期告警：不把安装成功当成已登录，也不阻断安装。 */
+function authWarningOf(packageName, auth) {
+  if (auth.state === 'not-authenticated') {
+    return `warn: ${packageName} 已安装但尚未完成登录（${auth.credentials} 条凭据）；DOP/Gitee 工具在登录前不可用，请执行 iam auth login 后重跑安装器。`;
+  }
+  if (auth.state === 'invalid-output') {
+    return `warn: ${packageName} 的认证状态输出无法识别；按未登录处理，请确认 IAM CLI 版本后执行 iam auth login。`;
+  }
+  if (auth.state === 'timeout') {
+    return `warn: ${packageName} 的认证状态探测超时；按未登录处理，稍后重跑安装器或执行 iam auth login 后重试。`;
+  }
+  if (auth.state === 'unavailable') {
+    return `warn: ${packageName} 的认证状态探测失败（${auth.code ?? 'UNKNOWN'}）；按未登录处理，修复后重跑安装器。`;
+  }
+  if (auth.state === 'not-installed') {
+    return `warn: ${packageName} 未安装，无法探测认证状态。`;
+  }
+  return `warn: ${packageName} 的认证状态未知（${auth.state}）。`;
+}
+
 async function installCliToolchain({ exec, toolExec = exec, launch, env, profile, lines, warnings, signal }) {
   const recordPath = toolchainRecordPath(profile);
   const previous = readJsonFileIfPresent(recordPath);
@@ -5161,7 +5216,14 @@ async function installCliToolchain({ exec, toolExec = exec, launch, env, profile
         && (previousPackages[packageName].source ?? 'profile') === 'profile') {
       removable.push(packageName);
     }
-    packages.push({ name: packageName, version, probe, source, entry: found.entry, identity, evidence, ready });
+    const auth = entry.authProbe === true && probe.ok === true
+      ? await probeIamAuth(toolExec, found.entry, env, signal)
+      : undefined;
+    throwIfAborted();
+    packages.push({ name: packageName, version, probe, source, entry: found.entry, identity, evidence, ready, ...(auth === undefined ? {} : { auth }) });
+    if (auth !== undefined && auth.state !== 'authenticated') {
+      warnings.push(authWarningOf(packageName, auth));
+    }
 
     if (source === 'path' && identity === 'foreign') {
       const hint = entry.envKey === null
@@ -5204,7 +5266,14 @@ async function installCliToolchain({ exec, toolExec = exec, launch, env, profile
       // profile 里是本次刚从 registry 解析的最新版；这里只核验可启动，不再用旧版本门槛
       // 判它不成立——否则 registry 滞后会让安装器自己装完又报 degraded。
       const ready = probe.ok === true && version !== null;
-      packages.push({ name: packageName, version, probe, source: 'profile', entry: found?.entry ?? null, identity: 'profile', evidence: 'install', ready });
+      const auth = missingEntry.authProbe === true && probe.ok === true
+        ? await probeIamAuth(toolExec, found?.entry ?? null, env, signal)
+        : undefined;
+      throwIfAborted();
+      packages.push({ name: packageName, version, probe, source: 'profile', entry: found?.entry ?? null, identity: 'profile', evidence: 'install', ready, ...(auth === undefined ? {} : { auth }) });
+      if (auth !== undefined && auth.state !== 'authenticated') {
+        warnings.push(authWarningOf(packageName, auth));
+      }
       if (!ready) {
         const repair = cliToolchainCommand(profile, [missingEntry]).join(' ');
         warnings.push(`warn: ${packageName} 未就绪（${probe.code ?? 'NOT_INSTALLED'}）；研发套件仍会安装，但 DOP/Gitee 工具在补齐前不可用。修复：dsh ${repair}`);
@@ -5244,8 +5313,8 @@ async function installCliToolchain({ exec, toolExec = exec, launch, env, profile
   if (failure !== null) {
     warnings.push(`warn: 企业 CLI 工具链安装失败（${failure.code}）；研发套件仍会安装，DOP/Gitee 工具在补齐前不可用。`);
   }
-  const recordPackages = Object.fromEntries(packages.map(({ name, version, probe, source, entry, identity, evidence, ready }) => [
-    name, { version, source, entry, identity, evidence, probe, ready },
+  const recordPackages = Object.fromEntries(packages.map(({ name, version, probe, source, entry, identity, evidence, ready, auth }) => [
+    name, { version, source, entry, identity, evidence, probe, ready, ...(auth === undefined ? {} : { auth }) },
   ]));
   const record = {
     schema: 1,
@@ -5263,8 +5332,8 @@ async function installCliToolchain({ exec, toolExec = exec, launch, env, profile
   return {
     status,
     command,
-    packages: packages.map(({ name, version, probe, source, entry, identity, evidence, ready }) => ({
-      name, version, source, entry, identity, evidence, probe, ready,
+    packages: packages.map(({ name, version, probe, source, entry, identity, evidence, ready, auth }) => ({
+      name, version, source, entry, identity, evidence, probe, ready, ...(auth === undefined ? {} : { auth }),
     })),
     ...(error === null ? {} : { error }),
   };
