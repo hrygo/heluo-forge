@@ -5869,8 +5869,12 @@ const PACKAGE_SOURCE_MARKER = 'heluo-forge installer: package source of the acti
 const PACKAGE_SOURCE_END_MARKER = 'heluo-forge installer: end package source';
 /** 归安装器所有的键：兼容旧版无结束标记的单行标记时，只替换属于当前工具的这几行。 */
 const MANAGED_SOURCE_KEYS = new Set(['registry', 'index-url', 'trusted-host']);
+const CONFIG_COMMENT_LINE = /^[ \t]*[#;]/u;
 const CONFIG_KEY_LINE = /^[ \t]*([^\s=]+)[ \t]*=/u;
-const CONFIG_SECTION_LINE = /^[ \t]*\[[^\]]*\][ \t]*$/u;
+/** INI（pip）同时接受 `=` 与 `:` 分隔符（Python configparser 默认口径）。 */
+const INI_KEY_LINE = /^[ \t]*([^\s=:]+)[ \t]*[=:]/u;
+/** INI 小节头允许行尾跟注释（如 `[global] # settings`，与 Python configparser 一致）。 */
+const CONFIG_SECTION_LINE = /^[ \t]*\[([^\]]+)\](?:[ \t]*(?:[#;].*)?)?$/u;
 
 /** 配置文件的一行：`content` 不带换行符，`eol` 是它自己的换行符，文件末行可以没有。 */
 function configLines(text) {
@@ -5880,7 +5884,14 @@ function configLines(text) {
   });
 }
 const configText = (lines) => lines.map(({ content, eol }) => `${content}${eol}`).join('');
-const configKeyOf = (line) => CONFIG_KEY_LINE.exec(line.content)?.[1]?.toLowerCase() ?? null;
+const configKeyOf = (line, ini = false) => {
+  if (CONFIG_COMMENT_LINE.test(line.content)) return null;
+  return (ini ? INI_KEY_LINE : CONFIG_KEY_LINE).exec(line.content)?.[1]?.toLowerCase() ?? null;
+};
+const sectionHeaderOf = (line) => {
+  const match = CONFIG_SECTION_LINE.exec(line.content);
+  return match === null ? null : match[1].trim().toLowerCase();
+};
 const isPackageSourceMarker = ({ content }) => {
   const trimmed = content.trim();
   return trimmed === `; ${PACKAGE_SOURCE_MARKER}` || trimmed === `# ${PACKAGE_SOURCE_MARKER}`;
@@ -5893,8 +5904,23 @@ const isPackageSourceEndMarker = ({ content }) => {
 /** 某一行所属的 INI 小节名（小写）；位于任何小节标题之前时为 null。 */
 function sectionOfLine(lines, index) {
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-    const trimmed = lines[cursor].content.trim();
-    if (CONFIG_SECTION_LINE.test(trimmed)) return trimmed.slice(1, -1).trim().toLowerCase();
+    const header = sectionHeaderOf(lines[cursor]);
+    if (header !== null) return header;
+  }
+  return null;
+}
+
+/**
+ * 目标 INI 小节内、受管块之外是否已存在与 `bodyKeys` 重名的键。
+ * Python configparser（pip）严格模式拒绝同一小节重复键，遇到冲突时不能静默追加。
+ */
+function findUnmanagedSectionConflict(lines, targetSection, bodyKeys, owned) {
+  if (targetSection === null || bodyKeys.size === 0) return null;
+  for (let index = 0; index < lines.length; index += 1) {
+    if (owned !== null && index >= owned.marker && index < owned.end) continue;
+    if (sectionOfLine(lines, index) !== targetSection) continue;
+    const existingKey = configKeyOf(lines[index], true);
+    if (existingKey !== null && bodyKeys.has(existingKey)) return existingKey;
   }
   return null;
 }
@@ -5905,18 +5931,19 @@ function sectionOfLine(lines, index) {
  * 指定 `section` 时只在目标小节内匹配标记。
  */
 function managedSourceRange(lines, managedKeys = MANAGED_SOURCE_KEYS, section = null) {
+  const ini = section !== null;
   const targetSection = section === null ? null : section.toLowerCase();
   const marker = lines.findIndex((line, index) => (
     isPackageSourceMarker(line) && (targetSection === null || sectionOfLine(lines, index) === targetSection)
   ));
   if (marker === -1) return null;
   let cursor = marker + 1;
-  while (cursor < lines.length && !CONFIG_SECTION_LINE.test(lines[cursor].content)) {
+  while (cursor < lines.length && sectionHeaderOf(lines[cursor]) === null) {
     if (isPackageSourceEndMarker(lines[cursor])) return { marker, end: cursor + 1 };
     cursor += 1;
   }
   let end = marker + 1;
-  while (end < lines.length && managedKeys.has(configKeyOf(lines[end]))) end += 1;
+  while (end < lines.length && managedKeys.has(configKeyOf(lines[end], ini))) end += 1;
   return { marker, end };
 }
 
@@ -5926,12 +5953,16 @@ function managedSourceRange(lines, managedKeys = MANAGED_SOURCE_KEYS, section = 
  * 带标记的块已在文件里时整段换成 `body` 与结束标记，其余的行逐字节不变（换网重跑；旧版单行标记
  * 会顺带补齐结束标记）。还没有时：`own` 的文件（profile 的 .npmrc）由安装器说了算，已有的同类行
  * 都让位；其余文件以用户为先，文件里已有用户自己的 `key` 行就返回 `{ kept: true }`，什么都不写。
+ * INI 模式下若目标小节的受管块之外已有与 `body` 冲突的同名键（如用户自定义 `trusted-host`），
+ * 返回 `{ conflict }` 保留原文件，避免写出重复键破坏 pip 解析。
  * 没有冲突时在文件末尾追加起止标记与 `body`，`section` 不为空时写在该小节内。无需改动时 `text` 为 null。
  *
  * @param {{text: string|null, body: string[], comment: string, key: string, section?: string|null, own?: boolean, managedKeys?: string[]}} input
- * @returns {{text: string|null}|{kept: true}}
+ * @returns {{text: string|null}|{kept: true}|{conflict: string}}
  */
 export function packageSourceConfigText({ text, body, comment, key, section = null, own = false, managedKeys = undefined }) {
+  const ini = section !== null;
+  const targetSection = section === null ? null : section.toLowerCase();
   const eol = text !== null && /\r\n/u.test(text) ? '\r\n' : '\n';
   const lines = configLines(text ?? '');
   const render = () => configText(lines);
@@ -5942,30 +5973,38 @@ export function packageSourceConfigText({ text, body, comment, key, section = nu
   const allowedKeys = managedKeys === undefined
     ? MANAGED_SOURCE_KEYS
     : new Set(managedKeys.map((name) => name.toLowerCase()));
+  const bodyKeys = new Set(body.map((content) => configKeyOf({ content }, ini)).filter((name) => name !== null));
   const blockBody = [...body.map((content) => ({ content, eol })), { content: `${comment} ${PACKAGE_SOURCE_END_MARKER}`, eol }];
   const owned = own ? null : managedSourceRange(lines, allowedKeys, section);
   if (own) {
     for (let index = lines.length - 1; index >= 0; index -= 1) {
-      if (configKeyOf(lines[index]) === key || isPackageSourceMarker(lines[index]) || isPackageSourceEndMarker(lines[index])) {
+      if (configKeyOf(lines[index], ini) === key || isPackageSourceMarker(lines[index]) || isPackageSourceEndMarker(lines[index])) {
         lines.splice(index, 1);
       }
     }
   } else if (owned !== null) {
+    if (ini) {
+      const conflict = findUnmanagedSectionConflict(lines, targetSection, bodyKeys, owned);
+      if (conflict !== null) return { conflict };
+    }
     close(owned.marker);
     lines.splice(owned.marker + 1, owned.end - owned.marker - 1, ...blockBody);
     return { text: render() === text ? null : render() };
-  } else if (lines.some((line) => configKeyOf(line) === key)) {
+  } else if (lines.some((line) => configKeyOf(line, ini) === key)) {
     return { kept: true };
+  } else if (ini) {
+    const conflict = findUnmanagedSectionConflict(lines, targetSection, bodyKeys, null);
+    if (conflict !== null) return { conflict };
   }
   const block = [{ content: `${comment} ${PACKAGE_SOURCE_MARKER}`, eol }, ...blockBody];
-  const header = section === null ? -1 : lines.findIndex(({ content }) => content.trim().toLowerCase() === `[${section}]`);
+  const header = targetSection === null ? -1 : lines.findIndex((line) => sectionHeaderOf(line) === targetSection);
   if (header === -1) {
     if (lines.length > 0) close(lines.length - 1);
     lines.push(...(section === null ? [] : [{ content: `[${section}]`, eol }]), ...block);
   } else {
     // 小节以内、下一个小节标题之前。
     let end = header + 1;
-    while (end < lines.length && !CONFIG_SECTION_LINE.test(lines[end].content)) end += 1;
+    while (end < lines.length && sectionHeaderOf(lines[end]) === null) end += 1;
     close(end - 1);
     lines.splice(end, 0, ...block);
   }
@@ -6042,9 +6081,37 @@ function homeRelativePath(path, home) {
  * 自己已配过源，文件不动）、`skipped`（环境把配置指到空设备上）或 `failed`（读不出、写不进）。
  * `dryRun` 把要写的报成 `pending`。
  */
-function settlePackageSourceFile({ path, body, comment, key, section = null, own = false, managedKeys = undefined, dryRun }) {
+function settlePackageSourceFile({ path, body, comment, key, section = null, own = false, managedKeys = undefined, protectedPaths = [], dryRun }) {
   const outcome = { status: 'failed', path };
   if (isDevNull(path)) return { ...outcome, status: 'skipped' };
+  // profile/.npmrc 是安装器自己的文件，禁止沿符号链接或同文件别名将强制改写规则应用到用户级配置。
+  if (own) {
+    const selfStat = lstatSync(path, { throwIfNoEntry: false });
+    if (selfStat?.isSymbolicLink()) return { ...outcome, reason: 'symlink-target-forbidden' };
+    let normalizedSelf = resolve(path);
+    if (selfStat !== undefined) {
+      try { normalizedSelf = realpathSync(path); } catch { return { ...outcome, reason: 'unreadable' }; }
+    }
+    for (const protectedPath of protectedPaths) {
+      if (isDevNull(protectedPath)) continue;
+      let normalizedProtected = resolve(protectedPath);
+      try {
+        const protectedStat = lstatSync(protectedPath, { throwIfNoEntry: false });
+        if (protectedStat !== undefined) {
+          normalizedProtected = realpathSync(protectedPath);
+          if (selfStat !== undefined && selfStat.isFile()) {
+            const realProtectedStat = statSync(normalizedProtected);
+            if (selfStat.dev === realProtectedStat.dev && selfStat.ino === realProtectedStat.ino) {
+              return { ...outcome, reason: 'shared-with-user-config' };
+            }
+          }
+        }
+      } catch {
+        // 忽略悬空符号链接的真实路径探测，继续比较规范化路径。
+      }
+      if (normalizedSelf === normalizedProtected) return { ...outcome, reason: 'shared-with-user-config' };
+    }
+  }
   let plan;
   try {
     const text = lstatSync(path, { throwIfNoEntry: false }) === undefined ? null : readFileSync(path, 'utf8');
@@ -6054,6 +6121,7 @@ function settlePackageSourceFile({ path, body, comment, key, section = null, own
     return { ...outcome, reason: 'unreadable' };
   }
   if (plan.kept === true) return { ...outcome, status: 'kept' };
+  if (plan.conflict !== undefined) return { ...outcome, reason: `conflicting-${plan.conflict}` };
   if (plan.text === null) return { ...outcome, status: 'unchanged' };
   if (dryRun) return { ...outcome, status: 'pending' };
   try {
@@ -6074,7 +6142,7 @@ function settlePackageSources({ stage, zone, group, profileDir, env, home, dryRu
   const npmrcs = userNpmrcPaths(env, home);
   const pip = pipConfigPath(env, home);
   const files = stage === 'profile'
-    ? [{ file: 'profileNpmrc', name: 'profile/.npmrc', path: join(resolve(profileDir), '.npmrc'), body: [`registry=${group.npmRegistry}`], comment: ';', key: 'registry', managedKeys: ['registry'], own: true, what: 'npm 源', tool: '这次安装的工具链与后续取包' }]
+    ? [{ file: 'profileNpmrc', name: 'profile/.npmrc', path: join(resolve(profileDir), '.npmrc'), body: [`registry=${group.npmRegistry}`], comment: ';', key: 'registry', managedKeys: ['registry'], own: true, protectedPaths: npmrcs, what: 'npm 源', tool: '这次安装的工具链与后续取包' }]
     : [
       ...npmrcs.map((path, index) => ({
         file: index === 0 ? 'npmrc' : 'pnpmNpmrc',
@@ -6545,12 +6613,8 @@ export async function runInit(input = {}) {
         const stat = lstatSync(profileNpmrcPath, { throwIfNoEntry: false });
         if (stat === undefined) {
           profileNpmrcSnapshot = { path: profileNpmrcPath, existed: false };
-        } else {
-          const target = stat.isSymbolicLink() ? realpathSync(profileNpmrcPath) : profileNpmrcPath;
-          const targetStat = statSync(target);
-          if (targetStat.isFile()) {
-            profileNpmrcSnapshot = { path: profileNpmrcPath, existed: true, content: readFileSync(target), mode: targetStat.mode & 0o777 };
-          }
+        } else if (!stat.isSymbolicLink() && stat.isFile()) {
+          profileNpmrcSnapshot = { path: profileNpmrcPath, existed: true, content: readFileSync(profileNpmrcPath), mode: stat.mode & 0o777 };
         }
       } catch {
         profileNpmrcSnapshot = null;
@@ -6951,16 +7015,17 @@ export async function runInit(input = {}) {
       }
       const xiaoyuan = await completeXiaoyuan();
       mark('xiaoyuan');
-      const network = await networkZone();
-      mark('zone');
       if (nextEngineeringState !== null) writeEngineeringState(profile, nextEngineeringState);
       const waitingForIam = secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');
-      // 同版本维护的全部核验与写入已成功：最后才提交新增的市场选择，任何失败路径都不留下它。
+      // 同版本维护的全部核验与写入已成功：先提交新增的市场选择，再落盘区域记录与用户级包源，
+      // 确保任何末期失败都能回滚 profile/.npmrc 且不在终端留下用户级包源配置。
       if (foundation !== null && enablePluginMarketBundle(profile)) {
         lines.push(`插件市场：已默认启用 ${PLUGIN_MARKET_BUNDLE}`);
       }
+      const network = await networkZone();
+      mark('zone');
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       if (!waitingForIam) lines.push(nextStepLine());
       mark('finish');
@@ -7220,13 +7285,14 @@ export async function runInit(input = {}) {
       }
       const xiaoyuan = await completeXiaoyuan();
       mark('xiaoyuan');
-      const network = await networkZone();
-      mark('zone');
       if (nextEngineeringState !== null) writeEngineeringState(profile, nextEngineeringState);
       await installFirstInstallCompanions();
       const waitingForIam = installed.secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');
+      // 用户级包源写入与 profile/.npmrc 快照释放排在所有可失败步骤之后。
+      const network = await networkZone();
+      mark('zone');
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       if (!waitingForIam) lines.push(nextStepLine());
       mark('finish');
