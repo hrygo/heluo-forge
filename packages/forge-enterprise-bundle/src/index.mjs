@@ -4,9 +4,10 @@
  * 本包只包含通用底座装配与官方行回灌检测（`reflow.mjs`）；不承载研发域能力、
  * 研发 UI 或研发 Skill。
  */
-import { mountEnterpriseBase, waitForCompactionDefaults } from './base.mjs';
+import { getRuntimeDepsManager, mountEnterpriseBase, waitForCompactionDefaults } from './base.mjs';
 import { applyPluginMarketDefaults, pluginMarketDefaultsForZone, pluginMarketDefaultsState } from './plugin-market.mjs';
 import { schedulePythonRuntimePrompt } from './python-runtime-prompt.mjs';
+import { RUNTIME_DEPS_API_PREFIX, createRuntimeDepsHandler } from './runtime-deps/index.mjs';
 
 export {
   detectOfficialRowReflow,
@@ -17,7 +18,7 @@ export {
 
 export const name = 'forge-enterprise';
 export const inject = ['profileContext', 'iam', 'policy', 'credentials', 'iam-atomic-store', 'loader'];
-export { mountEnterpriseBase, waitForCompactionDefaults };
+export { getRuntimeDepsManager, mountEnterpriseBase, waitForCompactionDefaults };
 export {
   PLUGIN_MARKET_DEFAULTS_STATE_FILE, PLUGIN_MARKET_ROW, applyPluginMarketDefaults,
   pluginMarketDefaultsForZone, pluginMarketDefaultsState, readPluginMarketDefaultsState,
@@ -26,6 +27,11 @@ export {
   PYTHON_RUNTIME_PROMPT_ORDER, PYTHON_RUNTIME_PROMPT_SECTION, PYTHON_RUNTIME_PROMPT_TEXT,
   schedulePythonRuntimePrompt,
 } from './python-runtime-prompt.mjs';
+export {
+  DEFAULT_RUNTIME_DEPS, RUNTIME_DEPS_API_PREFIX, RUNTIME_DEPS_BIN_DIR,
+  createRuntimeDepsHandler, createRuntimeDepsManager,
+  runtimeDepsBinDir, syncExportedBins, withRuntimeDepsPath,
+} from './runtime-deps/index.mjs';
 
 /**
  * Publish the base only after the sibling budget hook is in place, so the root compaction
@@ -35,8 +41,36 @@ export {
 export async function apply(ctx) {
   await waitForCompactionDefaults(ctx);
   const status = mountEnterpriseBase(ctx);
+  scheduleRuntimeDeps(ctx, status);
   schedulePluginMarketDefaults(ctx, pluginMarketDefaultsForZone(status?.pluginMarket, status?.network?.zone));
   schedulePythonRuntimePrompt(ctx);
+}
+
+/**
+ * Start background runtime-dependency reconciliation (startup + 24h periodic check) and mount
+ * the optional same-origin management API `/api/forge-enterprise/runtime-deps` when `webServer`
+ * is available.
+ */
+export function scheduleRuntimeDeps(ctx, status) {
+  const manager = getRuntimeDepsManager(status);
+  if (!manager) return;
+  manager.start();
+  if (typeof ctx?.inject !== 'function') return;
+  ctx.inject(['webServer'], (scope) => {
+    const server = scope?.webServer ?? scope?.get?.('webServer');
+    if (!server || typeof server.register !== 'function') return;
+    try {
+      const unregister = server.register({
+        kind: 'prefix',
+        path: RUNTIME_DEPS_API_PREFIX,
+        handler: createRuntimeDepsHandler({ manager, zone: status?.network?.zone ?? null }),
+        description: '企业运行期依赖管理（状态查询 / 检查更新 / 手动安装 / 轻量偏好）',
+      });
+      return typeof unregister === 'function' ? unregister : undefined;
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 /**

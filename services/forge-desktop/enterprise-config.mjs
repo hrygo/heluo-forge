@@ -446,6 +446,21 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
     },
   },
+  runtimeDependencies: {
+    owner: '@heluo/forge-enterprise-bundle',
+    under: 'common',
+    description: '运行期托管依赖的企业包名映射，按开发测试网与办公网分别配置',
+    keys: {
+      'dev.packages': {
+        sensitivity: 'private', kind: 'mapping', required: false,
+        description: '开发测试网（DEV）的运行期托管依赖包名映射，多个以英文逗号分隔，每项格式为 <逻辑ID>=<npm包名>，如 devops-cli=@org-cli/dop, gitee-cli=@org-cli/gh, iam-cli=@org-cli/iam；逻辑 ID 不得重复。统一配置文件的 config.runtimeDependencies.dev 为映射对象；不填则本网络没有企业覆盖包名',
+      },
+      'office.packages': {
+        sensitivity: 'private', kind: 'mapping', required: false,
+        description: '办公网（OA）的运行期托管依赖包名映射，约束同 DEV，每项格式为 <逻辑ID>=<npm包名>，如 devops-cli=@org-cli/dop, gitee-cli=@org-cli/gh, iam-cli=@org-cli/iam；逻辑 ID 不得重复。统一配置文件的 config.runtimeDependencies.office 为映射对象；不填则本网络没有企业覆盖包名',
+      },
+    },
+  },
   // 终端取包的企业源。它不属于任何插件，运行期也没有读取方：两个网络的源都随员工包，写在统一配置文件的
   // install.packageSources 下，由员工安装器按它判定的网络区域取当前网络那一组，写进 profile 的 .npmrc、
   // 用户的 .npmrc 与用户的 pip 配置（CORP-DSH-ARCH-008）。四个键都必填，且要求同时给出 common.networkZones：

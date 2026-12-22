@@ -130,7 +130,9 @@ import {
   networkZonesOf,
   PACKAGE_SOURCE_PATHS,
   PLUGIN_MARKET_PATHS,
+  RUNTIME_DEPENDENCIES_PATHS,
   pluginMarketIndexesOf,
+  runtimeDependenciesOf,
   packageSourcesOf,
   releaseConfigFromJsonText,
   releaseSectionOf,
@@ -449,7 +451,7 @@ export function resolveEmployeeConfig({ config, record } = {}) {
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
  * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null, desktopTrustedOpen: object|null,
  *   networkZones: object|null, packageSources: object|null, desktopExtensions: Array<{role: string, package: string, directory: string, networkZones?: string[]}>|null,
- *   xiaoyuan: object|null, skillsManager: object|null, pluginMarket: object|null, telemetry: object|undefined, tokens: object[], secrets: Array<object>|null|undefined,
+ *   xiaoyuan: object|null, skillsManager: object|null, pluginMarket: object|null, runtimeDependencies: object|null, telemetry: object|undefined, tokens: object[], secrets: Array<object>|null|undefined,
  *   undelivered: string[], document: Record<string, string>|undefined,
  *   inputs: {license?: string, withEngineering: boolean}}}
  */
@@ -515,6 +517,10 @@ function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
   if (pluginMarket !== null && networkZones === null) {
     fail('CONFIG_INVALID', `${PLUGIN_MARKET_PATHS['dev.indexes']} and ${PLUGIN_MARKET_PATHS['office.indexes']} require ${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office} to select the current network`);
   }
+  const runtimeDependencies = runtimeDependenciesOf(record);
+  if (runtimeDependencies !== null && networkZones === null) {
+    fail('CONFIG_INVALID', `${RUNTIME_DEPENDENCIES_PATHS['dev.packages']} and ${RUNTIME_DEPENDENCIES_PATHS['office.packages']} require ${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office} to select the current network`);
+  }
 
   const telemetryKeys = DECLARED_RELEASE_KEYS.filter(entry => entry.namespace === 'telemetry');
   const telemetry = releaseSectionOf(record, 'telemetry');
@@ -546,7 +552,7 @@ function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
   }
   const inputs = buildInputsOfDocument(document, lists(ENGINEERING_ENTRY));
   return {
-    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, pluginMarket, telemetry, tokens,
+    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, pluginMarket, runtimeDependencies, telemetry, tokens,
     secrets: shipped, undelivered: [...leftOut, ...inputs.undelivered], document, inputs: inputs.inputs,
   };
 }
@@ -928,7 +934,7 @@ export function buildEmployeePackage(input) {
   // Judged before the first build runs: a bad key must not cost a build. `env-contract.mjs stage`
   // judges the workflow's document with the same function, before the build starts.
   const {
-    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, pluginMarket, telemetry, tokens, secrets: handed, inputs,
+    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, pluginMarket, runtimeDependencies, telemetry, tokens, secrets: handed, inputs,
   } = readReleaseConfiguration({
     config: input.config, configJson: input.configJson, document: input.document, removeConfigJson: input.removeConfigJson === true,
     secrets: input.secrets, buildConfig: input.buildConfig, repoRoot: root,
@@ -1065,6 +1071,7 @@ export function buildEmployeePackage(input) {
         ...(skillsManager === null ? {} : { skillsManager }),
         ...(docs === null ? {} : { docs }),
         ...(pluginMarket === null ? {} : { pluginMarket }),
+        ...(runtimeDependencies === null ? {} : { runtimeDependencies }),
       },
       // Both networks' package sources travel: the installer picks the group of the zone it decides.
       install: { networkZones, ...(packageSources === null ? {} : { packageSources }) },
@@ -1083,7 +1090,7 @@ export function buildEmployeePackage(input) {
       ...(packageSources === null ? [] : ['packageSources']),
       ...(desktopTrustedOpen === null ? [] : ['desktopIam']),
       ...(telemetry ? ['telemetry'] : []), ...(xiaoyuan === null ? [] : ['xiaoyuan']), ...(skillsManager === null ? [] : ['skillsManager']), ...(docs === null ? [] : ['docs']),
-      ...(pluginMarket === null ? [] : ['pluginMarket'])];
+      ...(pluginMarket === null ? [] : ['pluginMarket']), ...(runtimeDependencies === null ? [] : ['runtimeDependencies'])];
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,
       tag: input.tag,

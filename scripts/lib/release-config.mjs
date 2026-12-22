@@ -59,7 +59,7 @@ export const BUILD_CONFIG_PATH = 'deploy/build.json';
 export const buildConfigKey = (sectionPath) => `${BUILD_CONFIG_PATH}: build.${sectionPath}`;
 
 /** Namespaces that hold keys, in the order every list below is built. */
-const NAMESPACE_ORDER = Object.freeze(['iam', 'xiaoyuan', 'skillsManager', 'docs', 'telemetry', 'desktop', 'network', 'pluginMarket', 'packageSources', 'build']);
+const NAMESPACE_ORDER = Object.freeze(['iam', 'xiaoyuan', 'skillsManager', 'docs', 'telemetry', 'desktop', 'network', 'pluginMarket', 'runtimeDependencies', 'packageSources', 'build']);
 
 // `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
 // is a maker-side switch kept in the configuration snapshot and written into the patch
@@ -570,6 +570,7 @@ export const DOCS_PATHS = releasePathsOf('docs');
 export const DESKTOP_PATHS = releasePathsOf('desktop');
 export const NETWORK_ZONE_PATHS = releasePathsOf('network');
 export const PLUGIN_MARKET_PATHS = releasePathsOf('pluginMarket');
+export const RUNTIME_DEPENDENCIES_PATHS = releasePathsOf('runtimeDependencies');
 /** The document paths of the package sources, by the name each has in its section: `dev.npmRegistry` and the other three. */
 export const PACKAGE_SOURCE_PATHS = releasePathsOf('packageSources');
 
@@ -1118,6 +1119,44 @@ export function pluginMarketIndexesOf(record = {}) {
       indexes.push(canonical);
     }
     section[network] = { indexes };
+  }
+  return Object.keys(section).length === 0 ? null : section;
+}
+
+const RUNTIME_DEP_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
+
+/**
+ * Extract the per-network runtime dependency package mappings, or null when neither network sets a
+ * key. Each network leaf lists comma-separated `<id>=<npm-package>` entries, becoming
+ * `{ dev?: Record<string, string>, office?: Record<string, string> }` in `enterprise-config.json`.
+ * A refusal names only the key path and never repeats any configured package name.
+ *
+ * @param {Record<string, string>} record the release keys that were set, each under its path
+ * @returns {{ dev?: Record<string, string>, office?: Record<string, string> } | null}
+ */
+export function runtimeDependenciesOf(record = {}) {
+  const section = {};
+  for (const network of NETWORKS) {
+    const path = RUNTIME_DEPENDENCIES_PATHS[`${network}.packages`];
+    const raw = record[path];
+    if (typeof raw !== 'string' || raw.trim() === '') continue;
+    const entries = splitList(raw);
+    if (entries.length === 0) continue;
+    const packages = {};
+    for (const item of entries) {
+      const at = item.indexOf('=');
+      const id = at > 0 ? item.slice(0, at).trim() : '';
+      const packageName = at > 0 ? item.slice(at + 1).trim() : '';
+      if (at <= 0 || !RUNTIME_DEP_ID.test(id) || packageName === ''
+        || packageName.length > MAX_TRUSTED_OPEN_PLUGIN_LENGTH || !TRUSTED_OPEN_PLUGIN.test(packageName)) {
+        throw configInvalid(`${path} must list <id>=<npm-package> items separated by commas, as devops-cli=@org-cli/dop, gitee-cli=@org-cli/gh`);
+      }
+      if (Object.hasOwn(packages, id)) {
+        throw configInvalid(`${path} must not list a dependency id twice`);
+      }
+      packages[id] = packageName;
+    }
+    section[network] = packages;
   }
   return Object.keys(section).length === 0 ? null : section;
 }

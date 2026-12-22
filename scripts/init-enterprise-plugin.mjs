@@ -5418,7 +5418,7 @@ const ENTERPRISE_CONFIG_SCHEMA = 'heluo-enterprise-config/1';
 const ENTERPRISE_CONFIG_MAX_BYTES = 256 * 1024;
 const NAMESPACE_NAME = /^[a-z][A-Za-z0-9]*$/u;
 /** 企业底座对象自己的字段：命名空间不得占用这些名字。 */
-const RESERVED_NAMESPACES = ['contractVersion', 'packageName', 'version', 'profile', 'network'];
+const RESERVED_NAMESPACES = ['contractVersion', 'packageName', 'version', 'profile', 'network', 'deps'];
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 export const NETWORK_ZONE_IDS = Object.freeze(['dev', 'office']);
 export const NETWORK_PROBE_TIMEOUT_MS = 4000;
