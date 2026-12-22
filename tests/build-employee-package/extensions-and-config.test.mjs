@@ -43,15 +43,18 @@ import {
   fakeCliLaunchers,
   fakePublicBuilder,
   selectionOf,
+  setSyntheticEgmLock,
   sha256Of,
   SKILLS_MANAGER,
   SKILLS_MANAGER_LISTED,
   SKILLS_MANAGER_SECRETS,
   sourceRepo,
+  stageSyntheticEgmArchive,
   temp,
   TOOL_ROOT,
   VALUES,
   withoutZoneMechanism,
+  writeSyntheticEgmArchive,
   XIAOYUAN,
   XIAOYUAN_LISTED,
   XIAOYUAN_TOKENS,
@@ -317,31 +320,30 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   expectCode(() => build('refused-both', { ...LISTED, [zones]: 'dev, office', ...XIAOYUAN, 'plugin.xiaoyuan.office.secrets.pulsarToken': '' }), 'CONFIG_INVALID',
     /nine keys are required; not set: plugin\.xiaoyuan\.office\.secrets\.pulsarToken$/u);
 
-  // The production package the decision of #993 describes: every plugin directory of the registry
-  // listed, Xiaoyuan limited to the office network and the experts to the dev network. The
-  // manifest carries the extension rows in the order of the list, the two limited ones with their
-  // networks. The repository's own `deploy/build.json` states that list: it is the one the workflow
-  // reads from the tag, judged clean against a document that gives what its extensions need. What
-  // the reader returns is the registry's own entry of each, with the networks it is limited to.
+  // Validate and build against the same extension list as the release workflow.
   const repository = buildConfigOf(TOOL_ROOT);
   const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry, desktopActionsEntry] = DESKTOP_EXTENSION_REGISTRY;
   assert.deepEqual(desktopExtensionsOf(repository), [
-    engineering, { ...xiaoyuanEntry, networkZones: ['office'] }, skillsManager,
+    engineering, xiaoyuanEntry, skillsManager,
     { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, desktopActionsEntry,
   ]);
-  const stated = judgeReleaseConfiguration({ document: releaseConfigFromJsonText(documentTextOf({ ...VALUES, ...rules, ...OFFICE })), buildConfig: repository });
+  const document = recordOf({ ...VALUES, ...rules, ...XIAOYUAN });
+  const stated = judgeReleaseConfiguration({ document, buildConfig: repository });
   assert.deepEqual(stated.undelivered, []);
-  assert.deepEqual(stated.xiaoyuan, enterpriseConfigOf(office.output).config.xiaoyuan);
-  const production = build('production', {
-    'common.build.desktopExtensions': 'forge-engineering-bundle, forge-plugin-skills-manager, forge-plugin-devops-workbench, forge-plugin-xiaoyuan, forge-plugin-experts',
-    [desktopExtensionZonesPath('forge-plugin-experts')]: 'dev', [zones]: 'office', ...rules, ...OFFICE,
+  assert.deepEqual(stated.xiaoyuan, enterpriseConfigOf(both.output).config.xiaoyuan);
+  const archive = writeSyntheticEgmArchive(t);
+  setSyntheticEgmLock(root, archive);
+  const production = buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, 'production'), document, buildConfig: repository,
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+    egmUpstreamImpl: stageSyntheticEgmArchive(archive),
   });
   assert.deepEqual(production.packages.map(({ role, networkZones }) => [role, networkZones]), [
-    ['enterprise', undefined], ['engineering', undefined], ['skills-manager', undefined], ['devops-workbench', undefined],
-    ['xiaoyuan', ['office']], ['experts', ['dev']],
+    ['enterprise', undefined], ['engineering', undefined], ['xiaoyuan', undefined], ['skills-manager', undefined],
+    ['experts', ['dev']], ['devops-workbench', undefined], ['egm', undefined], ['desktop-actions', undefined],
   ]);
-  assert.deepEqual(enterpriseConfigOf(production.output).config.xiaoyuan, enterpriseConfigOf(office.output).config.xiaoyuan);
-  assert.deepEqual(production.deliveredSecrets.filter((name) => name.startsWith('xiaoyuan.')), ['xiaoyuan.office.pulsarToken']);
+  assert.deepEqual(enterpriseConfigOf(production.output).config.xiaoyuan, stated.xiaoyuan);
+  assert.deepEqual(production.deliveredSecrets.filter((name) => name.startsWith('xiaoyuan.')), ['xiaoyuan.dev.pulsarToken', 'xiaoyuan.office.pulsarToken']);
   assert.equal(inspectEmployeePackage(production.output).ok, true);
 
   // The zone key is under the list's rules like every other one: it counts only for an extension
