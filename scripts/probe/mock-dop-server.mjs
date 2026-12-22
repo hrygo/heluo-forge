@@ -537,7 +537,7 @@ export function createMockDopServer(options = {}) {
       return sendJson(res, 200, []);
     }
 
-    // --- Domain: overview（顶部 6 路 DOP 待办 + ITSM 换票） ---
+    // --- Domain: overview（待处理流程 5-tab + 辅助接口，保留历史兼容接口） ---
     if (req.method === 'GET' && pathname === '/asd/api/todo/list') {
       return sendJson(res, 200, getFixture('todo_list.json'));
     }
@@ -551,7 +551,88 @@ export function createMockDopServer(options = {}) {
       return sendJson(res, 200, payload);
     }
     if (req.method === 'GET' && pathname === '/odo/api/bizFlow/myTasks') {
-      return sendJson(res, 200, getFixture('odo_myTasks.json'));
+      const payload = getFixture('odo_myTasks.json');
+      const pageNum = Math.max(1, Number(searchParams.get('pageNum') ?? 1) || 1);
+      const pageSize = Math.min(50, Math.max(1, Number(searchParams.get('pageSize') ?? 10) || 10));
+      const search = String(searchParams.get('search') ?? '').trim().toLowerCase();
+      const applyUser = String(searchParams.get('applyUser') ?? '').trim().toLowerCase();
+      let list = Array.isArray(payload.data?.workItems) ? payload.data.workItems : [];
+      if (emptyScenario) {
+        list = [];
+      } else {
+        if (search) {
+          list = list.filter((it) =>
+            String(it.taskSummary ?? '').toLowerCase().includes(search)
+            || String(it.flowName ?? '').toLowerCase().includes(search)
+            || String(it.flowId ?? '').toLowerCase().includes(search),
+          );
+        }
+        if (applyUser) {
+          list = list.filter((it) => String(it.createUser ?? '').toLowerCase().includes(applyUser));
+        }
+      }
+      const total = list.length;
+      const start = (pageNum - 1) * pageSize;
+      payload.total = total;
+      payload.data = {
+        ...(payload.data ?? {}),
+        pageNum,
+        pageSize,
+        total,
+        workItems: list.slice(start, start + pageSize),
+      };
+      return sendJson(res, 200, payload);
+    }
+    if (req.method === 'GET' && pathname === '/bpm/api/myTasks/active') {
+      const payload = getFixture('bpm_myTasks_active.json');
+      const pageNum = Math.max(1, Number(searchParams.get('pageNum') ?? 1) || 1);
+      const pageSize = Math.min(50, Math.max(1, Number(searchParams.get('pageSize') ?? 10) || 10));
+      const title = String(searchParams.get('title') ?? '').trim().toLowerCase();
+      const definitionKey = String(searchParams.get('definitionKey') ?? '').trim();
+      let list = Array.isArray(payload.items) ? payload.items : [];
+      if (emptyScenario) {
+        list = [];
+      } else {
+        if (title) {
+          list = list.filter((it) =>
+            String(it.title ?? '').toLowerCase().includes(title)
+            || String(it.definition?.name ?? '').toLowerCase().includes(title),
+          );
+        }
+        if (definitionKey) {
+          list = list.filter((it) => String(it.definition?.key ?? '') === definitionKey);
+        }
+      }
+      const totalItems = list.length;
+      const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / pageSize);
+      const start = (pageNum - 1) * pageSize;
+      return sendJson(res, 200, {
+        items: list.slice(start, start + pageSize),
+        pageNum,
+        pageSize,
+        totalItems,
+        totalPages,
+      });
+    }
+    if (req.method === 'GET' && pathname === '/bpm/api/processConfig/list') {
+      const list = getFixture('bpm_processConfig_list.json');
+      return sendJson(res, 200, emptyScenario ? [] : list);
+    }
+    if (req.method === 'GET' && pathname === '/tmp/api/flow/open/approval/flow/mine/query') {
+      const payload = getFixture('tmp_approval_mine.json');
+      const pageNum = Math.max(1, Number(searchParams.get('pageNum') ?? 1) || 1);
+      const pageSize = Math.min(50, Math.max(1, Number(searchParams.get('pageSize') ?? 10) || 10));
+      const list = emptyScenario ? [] : (Array.isArray(payload.items) ? payload.items : []);
+      const totalItems = list.length;
+      const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / pageSize);
+      const start = (pageNum - 1) * pageSize;
+      return sendJson(res, 200, {
+        items: list.slice(start, start + pageSize),
+        pageNum,
+        pageSize,
+        totalItems,
+        totalPages,
+      });
     }
     if (req.method === 'POST' && pathname === '/tmp/api/app/defect/myDefect/query') {
       await readBody(req);
@@ -570,10 +651,31 @@ export function createMockDopServer(options = {}) {
     }
     if (req.method === 'GET' && pathname === '/odo/api/online/process/list') {
       const payload = getFixture('odo_itsm_list.json');
-      if (emptyScenario && payload.data) {
-        payload.data.results = [];
-        payload.data.totalRecord = 0;
+      const page = Math.max(1, Number(searchParams.get('page') ?? 1) || 1);
+      const size = Math.min(50, Math.max(1, Number(searchParams.get('size') ?? 10) || 10));
+      const searchText = String(searchParams.get('searchText') ?? '').trim().toLowerCase();
+      let list = Array.isArray(payload.data?.results) ? payload.data.results : [];
+      if (emptyScenario) {
+        list = [];
+      } else if (searchText) {
+        list = list.filter((it) =>
+          String(it.title ?? '').toLowerCase().includes(searchText)
+          || String(it.BUSINESS_ID ?? '').toLowerCase().includes(searchText)
+          || String(it.typeName ?? '').toLowerCase().includes(searchText),
+        );
       }
+      const total = list.length;
+      const totalPage = total === 0 ? 0 : Math.ceil(total / size);
+      const start = (page - 1) * size;
+      payload.total = total;
+      payload.data = {
+        ...(payload.data ?? {}),
+        totalPage,
+        pageSize: size,
+        totalRecord: total,
+        pageNum: page,
+        results: list.slice(start, start + size),
+      };
       return sendJson(res, 200, payload);
     }
     if (req.method === 'GET' && pathname === '/odo/api/online/process/url') {
@@ -999,8 +1101,26 @@ export function createMockDopServer(options = {}) {
     }
 
     if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/rms/api/listAllTodoTask') {
-      await readBody(req);
-      return sendJson(res, 200, getFixture('rmp_listAllTodoTask.json'));
+      const body = parseJsonSafe(await readBody(req)) ?? {};
+      const payload = getFixture('rmp_listAllTodoTask.json');
+      const currentPage = Math.max(1, Number(body.currentPage ?? 1) || 1);
+      const numPerPage = Math.min(50, Math.max(1, Number(body.numPerPage ?? 10) || 10));
+      const all = emptyScenario ? [] : (Array.isArray(payload.data?.resultList) ? payload.data.resultList : []);
+      const totalRows = all.length;
+      const totalPages = totalRows === 0 ? 0 : Math.ceil(totalRows / numPerPage);
+      const start = (currentPage - 1) * numPerPage;
+      const pageItems = all.slice(start, start + numPerPage);
+      payload.data = {
+        ...(payload.data ?? {}),
+        numPerPage,
+        totalRows,
+        totalPages,
+        currentPage,
+        startIndex: start,
+        lastIndex: start + pageItems.length,
+        resultList: pageItems,
+      };
+      return sendJson(res, 200, payload);
     }
 
     if (

@@ -1,5 +1,5 @@
 /**
- * 总览域（7 路待办 + 三大进展板 + ITSM 实时换链）API 适配器。
+ * 总览域（待处理流程 5 Tab + 2 辅助端点 + 三大进展板）API 适配器。
  * 复用 `shared/dop-client`（裸头 + 403）与 `shared/rmp-sso`（/sso 换 _tk）。
  */
 import { ERROR_CODES, WorkbenchError } from '../../shared/errors.mjs';
@@ -35,66 +35,78 @@ export function createOverviewApi(getDopOrPorts, getRmpArg) {
   };
 
   return Object.freeze({
-    getTodoList({ pageNum = 1, pageSize = 20, signal, requestId } = {}) {
-      return dop().requestDop({
-        method: 'GET',
-        path: '/asd/api/todo/list',
-        query: { pageNum, pageSize },
-        routeKey: 'todo.global',
-        signal,
-        requestId,
-      });
-    },
-
-    getMyIssues({ pageNum = 1, pageSize = 20, typeIds = 'main_story,assistance_story', signal, requestId } = {}) {
-      return dop().requestDop({
-        method: 'GET',
-        path: '/asd/api/issue/myIssue/list',
-        query: { pageNum, pageSize, typeIds },
-        routeKey: 'todo.stories',
-        signal,
-        requestId,
-      });
-    },
-
-    getBizFlowTasks({ pageNum = 1, pageSize = 20, signal, requestId } = {}) {
+    // --- 待处理流程 5 Tab + 2 辅助端点（对齐 waitBox.vue 口径） ---
+    getBizFlowTasks({ pageNum = 1, pageSize = 10, search = '', applyUser = '', signal, requestId } = {}) {
+      const query = { pageNum, pageSize };
+      const cleanSearch = String(search ?? '').trim();
+      const cleanApplyUser = String(applyUser ?? '').trim();
+      if (cleanSearch) query.search = cleanSearch;
+      if (cleanApplyUser) query.applyUser = cleanApplyUser;
       return dop().requestDop({
         method: 'GET',
         path: '/odo/api/bizFlow/myTasks',
-        query: { pageNum, pageSize },
-        routeKey: 'todo.bizFlow',
+        query,
+        routeKey: 'todo.oldFlow',
         signal,
         requestId,
       });
     },
 
-    queryMyDefects({ pageNum = 1, pageSize = 20, signal, requestId } = {}) {
-      return dop().requestDop({
-        method: 'POST',
-        path: '/tmp/api/app/defect/myDefect/query',
-        body: { pageNum, pageSize },
-        routeKey: 'todo.defects',
-        signal,
-        requestId,
-      });
-    },
-
-    getProcalmationList({ page = 1, size = 20, signal, requestId } = {}) {
+    getBpmActiveTasks({ pageNum = 1, pageSize = 10, title = '', definitionKey = '', signal, requestId } = {}) {
+      const query = { pageNum, pageSize };
+      const cleanTitle = String(title ?? '').trim();
+      const cleanDefKey = String(definitionKey ?? '').trim();
+      if (cleanTitle) query.title = cleanTitle;
+      if (cleanDefKey) query.definitionKey = cleanDefKey;
       return dop().requestDop({
         method: 'GET',
-        path: '/odo/api/procalmation/list',
-        query: { page, size },
-        routeKey: 'todo.announcements',
+        path: '/bpm/api/myTasks/active',
+        query,
+        routeKey: 'todo.newFlow',
         signal,
         requestId,
       });
     },
 
-    getOnlineProcessList({ page = 1, size = 20, type = 'todo', signal, requestId } = {}) {
+    getBpmProcessConfigs({ visible = -1, signal, requestId } = {}) {
+      return dop().requestDop({
+        method: 'GET',
+        path: '/bpm/api/processConfig/list',
+        query: { visible },
+        routeKey: 'todo.newFlow.processConfigs',
+        signal,
+        requestId,
+      });
+    },
+
+    listRmpTodoTasks({ sessionKey, userName = '', currentPage = 1, numPerPage = 10, signal, requestId } = {}) {
+      return rmp().listAllTodoTask({ sessionKey, userName, currentPage, numPerPage, signal, requestId });
+    },
+
+    getTmpApprovalTasks({ loginCode = '', pageNum = 1, pageSize = 10, signal, requestId } = {}) {
+      return dop().requestDop({
+        method: 'GET',
+        path: '/tmp/api/flow/open/approval/flow/mine/query',
+        query: {
+          loginCode: String(loginCode ?? '').trim(),
+          pageNum,
+          pageSize,
+        },
+        routeKey: 'todo.tmpFlow',
+        signal,
+        requestId,
+      });
+    },
+
+    getOnlineProcessList({ page = 1, size = 10, searchText = '', signal, requestId } = {}) {
       return dop().requestDop({
         method: 'GET',
         path: '/odo/api/online/process/list',
-        query: { page, size, type },
+        query: {
+          searchText: String(searchText ?? '').trim(),
+          page,
+          size,
+        },
         routeKey: 'todo.itsm',
         signal,
         requestId,
@@ -116,6 +128,7 @@ export function createOverviewApi(getDopOrPorts, getRmpArg) {
       });
     },
 
+    // --- 三大进展板（5 路并发） ---
     getRequirementProgress({ type = 'manager', signal, requestId } = {}) {
       const resolvedType = REQ_PROGRESS_VIEWS.includes(type) ? type : 'manager';
       return dop().requestDop({
@@ -174,10 +187,6 @@ export function createOverviewApi(getDopOrPorts, getRmpArg) {
         signal,
         requestId,
       });
-    },
-
-    listRmpTodoTasks(params = {}) {
-      return rmp().listAllTodoTask(params);
     },
   });
 }

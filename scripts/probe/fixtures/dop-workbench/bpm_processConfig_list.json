@@ -1,0 +1,92 @@
+[
+  {
+    "categoryId": "requirement",
+    "createDate": "2024-11-12 00:00:00",
+    "createUser": {
+      "loginCode": "000002",
+      "name": "示例用户02",
+      "email": " [at] corp.example",
+      "firstOrg": {
+        "code": "000001",
+        "name": "示例一级部"
+      },
+      "secondOrg": {
+        "code": "000002",
+        "name": "示例二级部"
+      },
+      "sex": "男",
+      "type": {
+        "id": "employee",
+        "name": "企业员工"
+      },
+      "blocked": 0,
+      "avatarDecor": {
+        "frameId": null
+      },
+      "state": null
+    },
+    "key": "P008V1",
+    "name": "需求评审流程",
+    "visible": 1
+  },
+  {
+    "categoryId": "requirement",
+    "createDate": "2024-11-12 00:00:00",
+    "createUser": {
+      "loginCode": "000002",
+      "name": "示例用户02",
+      "email": " [at] corp.example",
+      "firstOrg": {
+        "code": "000001",
+        "name": "示例一级部"
+      },
+      "secondOrg": {
+        "code": "000002",
+        "name": "示例二级部"
+      },
+      "sex": "男",
+      "type": {
+        "id": "employee",
+        "name": "企业员工"
+      },
+      "blocked": 0,
+      "avatarDecor": {
+        "frameId": null
+      },
+      "state": null
+    },
+    "key": "P009V3",
+    "name": "Delphi需求工作量评估流程",
+    "visible": 1
+  },
+  {
+    "categoryId": "release",
+    "createDate": "2024-11-12 00:00:00",
+    "createUser": {
+      "loginCode": "000003",
+      "name": "示例用户03",
+      "email": " [at] corp.example",
+      "firstOrg": {
+        "code": "000001",
+        "name": "示例一级部"
+      },
+      "secondOrg": {
+        "code": "000002",
+        "name": "示例二级部"
+      },
+      "sex": "男",
+      "type": {
+        "id": "employee",
+        "name": "企业员工"
+      },
+      "blocked": 0,
+      "avatarDecor": {
+        "frameId": null
+      },
+      "state": null
+    },
+    "key": "P021V1",
+    "name": "上线申请流程",
+    "visible": 1
+  }
+]

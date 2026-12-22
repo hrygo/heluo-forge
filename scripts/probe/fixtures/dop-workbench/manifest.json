@@ -37,15 +37,15 @@
   },
   {
     "file": "odo_itsm_list.json",
-    "source": "intranet-corpus-resanitized",
-    "bytes": 1423,
-    "note": "ITSM待办"
+    "source": "waitflow-corpus-20261217-resanitized",
+    "bytes": 19696,
+    "note": "待处理流程-ITSM GET /odo/api/online/process/list（15条合成样本，支持分页与searchText筛选）"
   },
   {
     "file": "odo_myTasks.json",
-    "source": "intranet-corpus-resanitized",
-    "bytes": 139,
-    "note": "流程待办(新版流程)"
+    "source": "waitflow-corpus-20261217-resanitized",
+    "bytes": 6168,
+    "note": "待处理流程-旧版流程 GET /odo/api/bizFlow/myTasks（15条合成样本，支持分页与search筛选）"
   },
   {
     "file": "project_progress_participant.json",
@@ -127,9 +127,9 @@
   },
   {
     "file": "rmp_listAllTodoTask.json",
-    "source": "intranet-corpus-resanitized",
-    "bytes": 334,
-    "note": "RMP平台待办(工作台需求平台tab)"
+    "source": "waitflow-corpus-20261217-resanitized",
+    "bytes": 6580,
+    "note": "待处理流程-需求平台 POST /rdp/vpgatway/vrmprovider/rms/api/listAllTodoTask（12条合成样本，支持分页）"
   },
   {
     "file": "rmp_listAllVerDoc.json",
@@ -238,5 +238,23 @@
     "source": "synthetic-p0-20261207-v2",
     "bytes": 4653,
     "note": "EKB 直连向量检索 POST /ekb/api/openapi/ai/v1/vector/search 中性脱敏样本（覆盖需求库/架构库、0.002低分噪点及..docx文件名）"
+  },
+  {
+    "file": "bpm_myTasks_active.json",
+    "source": "waitflow-corpus-20261217-resanitized",
+    "bytes": 27123,
+    "note": "待处理流程-新版流程 GET /bpm/api/myTasks/active（15条合成样本，支持分页、title与definitionKey筛选）"
+  },
+  {
+    "file": "bpm_processConfig_list.json",
+    "source": "waitflow-corpus-20261217-resanitized",
+    "bytes": 1985,
+    "note": "待处理流程-新版流程类型下拉 GET /bpm/api/processConfig/list?visible=-1（顶层数组）"
+  },
+  {
+    "file": "tmp_approval_mine.json",
+    "source": "waitflow-corpus-20261217-resanitized",
+    "bytes": 3718,
+    "note": "待处理流程-测试平台 GET /tmp/api/flow/open/approval/flow/mine/query（10条合成样本，支持分页）"
   }
 ]

@@ -69,6 +69,8 @@ export function createWorkbenchService(options = {}) {
     dispose: runtime.dispose,
     resolveItsmPortalUrl: overview.resolveItsmPortalUrl,
     getSummary: overview.getSummary,
+    listTodos: overview.listTodos,
+    listProcessConfigs: overview.listProcessConfigs,
     getRequirements: requirement.getRequirements,
     searchRmpDocs: requirement.searchRmpDocs,
     getRmpOutline: requirement.getRmpOutline,

@@ -149,17 +149,33 @@ test('end-to-end Host plugin + webServer HTTP loop against external mock-dop-ser
   assert.equal('pngBase64' in (bootJson.brand ?? {}), false);
   assert.equal(refreshCount, 1);
 
-  // 2. /summary（7 路待办 + 3 大进展板）
+  // 2. /summary（5-tab 待处理流程 + 3 大进展板）
   const sumRes = await fetch(`${hostBaseUrl}/summary?reqView=manager&implView=responsible&projView=responsible`, {
     headers: reqHeaders,
   });
   assert.equal(sumRes.status, 200);
   const sumJson = await sumRes.json();
   assert.equal(sumJson.ok, true);
-  assert.equal(Object.keys(sumJson.todos.categories).length, 7);
+  assert.deepEqual(Object.keys(sumJson.todos.categories), ['oldFlow', 'newFlow', 'rmp', 'tmpFlow', 'itsm']);
+  assert.equal(sumJson.todos.totalCount, 67);
   assert.ok(sumJson.boards.requirement.progress);
   assert.ok(sumJson.boards.implementation.story);
   assert.ok(sumJson.boards.project.progress);
+
+  // 2b. /todos 单 tab 分页加载更多与 /todos/process-configs 下拉
+  const oldPage2Res = await fetch(`${hostBaseUrl}/todos?tab=oldFlow&page=2&pageSize=10`, { headers: reqHeaders });
+  assert.equal(oldPage2Res.status, 200);
+  const oldPage2 = await oldPage2Res.json();
+  assert.equal(oldPage2.ok, true);
+  assert.equal(oldPage2.count, 15);
+  assert.equal(oldPage2.items.length, 5);
+  assert.equal(oldPage2.hasMore, false);
+
+  const procCfgRes = await fetch(`${hostBaseUrl}/todos/process-configs`, { headers: reqHeaders });
+  assert.equal(procCfgRes.status, 200);
+  const procCfg = await procCfgRes.json();
+  assert.equal(procCfg.ok, true);
+  assert.ok(Array.isArray(procCfg.items) && procCfg.items.length >= 3);
 
   // 3. /requirements
   const reqListRes = await fetch(`${hostBaseUrl}/requirements?view=managedByMe`, { headers: reqHeaders });
