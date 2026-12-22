@@ -65,6 +65,7 @@ const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'devops-workbench', package: '@heluo/forge-plugin-devops-workbench', zoneKey: false }),
   Object.freeze({ role: 'egm', package: '@heluo/forge-plugin-egm', zoneKey: false }),
   Object.freeze({ role: 'desktop-actions', package: '@heluo/forge-plugin-desktop-actions', zoneKey: false }),
+  Object.freeze({ role: 'docs', package: '@heluo/forge-plugin-wps', zoneKey: true }),
 ]);
 const ZONED_EXTENSIONS = DESKTOP_EXTENSIONS.filter(({ zoneKey }) => zoneKey);
 
@@ -195,6 +196,45 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       allowInsecureHttp: {
         sensitivity: 'private', kind: 'boolean', required: false,
         description: '是否接受内网明文 HTTP；仅受控内网且接受明文传输风险时设为 true，机密模式下会同时启用 allowInsecureClientAuthHttp',
+      },
+    },
+  },
+  // 云文档（@heluo/forge-plugin-wps）随包交付机制同小原与技能管理器：deploy/build.json 的
+  // build.desktopExtensions 列有 forge-plugin-wps 时，plugin.docs 适用网络（未限区时 dev 与 office，
+  // 限区时仅 extensionZones.forge-plugin-wps 所列网络）的 ksoBaseUrl、appId 与 secrets.appKey
+  // 共三键必须齐全（两网络六键）；列表没列时不交付。非密钥两键进统一配置文件的 config.docs；
+  // APPKEY 不进统一配置文件，随员工包以加密文件交付，安装时按引用 docs_dev_app_key /
+  // docs_office_app_key 写入凭据库。
+  docs: {
+    owner: '@heluo/forge-plugin-wps',
+    under: 'plugin',
+    description: '云文档：WPS 365 私有化站点的连接与 APPKEY，开发测试网与办公网各一套',
+    keys: {
+      'dev.ksoBaseUrl': {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '云文档 DEV 环境（开发测试网）的 WPS 365（KSO）站点根地址，http 或 https，不含 /openapi、账号、查询串或片段；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-wps（且未限在办公网）时必填，列表没列它或限在办公网时不交付',
+      },
+      'dev.appId': {
+        sensitivity: 'private', kind: 'text', required: false,
+        description: '云文档 DEV 环境（开发测试网）在 WPS 365 开发者后台登记的 APPID，即 OAuth client_id；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-wps（且未限在办公网）时必填，列表没列它或限在办公网时不交付',
+      },
+      'dev.secrets.appKey': {
+        sensitivity: 'secret', kind: 'text', required: false,
+        validate: nonEmptySecret,
+        description: '云文档 DEV 环境（开发测试网）的 WPS 365 开放平台 APPKEY（client_secret）；不进统一配置文件，随员工包以加密文件交付，安装时按引用 docs_dev_app_key 写入凭据库；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-wps（且未限在办公网）时必填，列表没列它或限在办公网时不交付',
+      },
+      'office.ksoBaseUrl': {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '云文档办公网（OA 环境）的 WPS 365（KSO）站点根地址，约束同 DEV；列表没列它或限在开发测试网时不交付',
+      },
+      'office.appId': {
+        sensitivity: 'private', kind: 'text', required: false,
+        description: '云文档办公网（OA 环境）在 WPS 365 开发者后台登记的 APPID，约束同 DEV',
+      },
+      'office.secrets.appKey': {
+        sensitivity: 'secret', kind: 'text', required: false,
+        validate: nonEmptySecret,
+        description: '云文档办公网（OA 环境）的 WPS 365 开放平台 APPKEY（client_secret）；不进统一配置文件，随员工包以加密文件交付，安装时按引用 docs_office_app_key 写入凭据库；列表没列它或限在开发测试网时不交付',
       },
     },
   },

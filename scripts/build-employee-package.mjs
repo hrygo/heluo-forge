@@ -82,6 +82,7 @@ import {
   ENTERPRISE_FIELDS, ENVIRONMENT_TOKEN_REFS, validateEnterpriseConfig as validateXiaoyuanEnterprise,
 } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
 import { validateEnterpriseConfig as validateSkillsManagerEnterprise } from '../packages/forge-plugin-skills-manager/lib/nacos.js';
+import { validateEnterpriseConfig as validateDocsEnterprise } from '../packages/forge-plugin-wps/src/config.mjs';
 import { parseTelemetryConfig } from '../packages/forge-enterprise-bundle/src/telemetry/config.mjs';
 import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
@@ -144,6 +145,7 @@ export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise-bundle';
 export const ENGINEERING_ENTRY = '@heluo/forge-engineering-bundle';
 const XIAOYUAN_ENTRY = '@heluo/forge-plugin-xiaoyuan';
 const SKILLS_MANAGER_ENTRY = '@heluo/forge-plugin-skills-manager';
+const DOCS_ENTRY = '@heluo/forge-plugin-wps';
 const EGM_ENTRY = '@heluo/forge-plugin-egm';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
 const COMMIT = /^[0-9a-f]{40}$/u;
@@ -363,6 +365,38 @@ export function skillsManagerConfigOf(record = {}, { listed = false, networks = 
   return checked.value;
 }
 
+const DOCS_KEYS = DECLARED_RELEASE_KEYS.filter(({ namespace }) => namespace === 'docs');
+
+/**
+ * The cloud docs configuration: returns null when the extension list does not name the cloud
+ * docs plugin; otherwise the validated `docs` section (`dev` / `office`) of the unified
+ * configuration file. Listed, the three keys of every network the extension runs in are
+ * required: the site address, the app id and the delivered APPKEY (three keys per network,
+ * six for both). A key of a network outside the listed ones is left out, as its secret would
+ * reach terminals that never use it. The APPKEY reaches a terminal only as the package
+ * delivers it, so it must be handed over as a secret or given in the document.
+ *
+ * @param {Record<string, string>} record the release keys that were set, each under its path
+ * @param {{listed?: boolean, networks?: string[], secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>}} [options]
+ */
+export function docsConfigOf(record = {}, { listed = false, networks = NETWORKS, secrets = [] } = {}) {
+  if (!listed) return null;
+  const handed = Array.isArray(secrets) ? secrets : [];
+  const runs = NETWORKS.filter((network) => networks.includes(network));
+  const given = ({ path, field }) => (typeof record[path] === 'string' && record[path].trim() !== '')
+    || handed.some((secret) => secret?.namespace === 'docs' && secret?.field === field);
+  const needed = ({ sectionPath }) => runs.includes(sectionPath.split('.')[0]);
+  const missing = DOCS_KEYS.filter((entry) => needed(entry) && !given(entry)).map(({ path }) => path);
+  if (missing.length > 0) {
+    fail('CONFIG_INVALID', `${buildConfigKey('desktopExtensions')} lists ${extensionDirectoryOf(DOCS_ENTRY)}, so its ${3 * runs.length} keys are required; not set: ${missing.join(', ')}`);
+  }
+  const neededPaths = new Set(DOCS_KEYS.filter(needed).map(({ path }) => path));
+  const namespace = releaseSectionOf(Object.fromEntries(Object.entries(record).filter(([path]) => neededPaths.has(path))), 'docs');
+  const checked = validateDocsEnterprise(namespace);
+  if (checked.issues) fail('CONFIG_INVALID', `invalid docs configuration: ${checked.issues.map(({ path }) => path.join('.')).join(', ')}`);
+  return checked.value;
+}
+
 /** The part of a record that lies under the given paths. */
 function pick(record, paths) {
   return Object.fromEntries(paths.filter((path) => Object.hasOwn(record, path)).map((path) => [path, record[path]]));
@@ -476,6 +510,7 @@ function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
   if (skillsManager !== null && networkZones === null) {
     fail('CONFIG_INVALID', 'plugin.skills-manager requires common.networkZones.dev and common.networkZones.office so the installer can select the active network');
   }
+  const docs = docsConfigOf(record, { listed: lists(DOCS_ENTRY), networks: networksOf(DOCS_ENTRY), secrets: shipped });
   const pluginMarket = pluginMarketIndexesOf(record);
   if (pluginMarket !== null && networkZones === null) {
     fail('CONFIG_INVALID', `${PLUGIN_MARKET_PATHS['dev.indexes']} and ${PLUGIN_MARKET_PATHS['office.indexes']} require ${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office} to select the current network`);
@@ -498,6 +533,9 @@ function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
   if (zoned !== undefined && networkZones === null) {
     fail('DESKTOP_CONFIG_INVALID', `${buildConfigKey(extensionZonesPath(zoned.directory))} limits ${zoned.directory} to networks, but the configuration gives no network zone entries`);
   }
+  if (docs !== null && networkZones === null) {
+    fail('CONFIG_INVALID', 'plugin.docs requires common.networkZones.dev and common.networkZones.office so the installer can select the active network');
+  }
   // Every source that carries keys states the package sources; a snapshot was judged when it was
   // made and carries no record. The installer picks one network's group by the zone it decides, so
   // the package has to carry the zone entries as well. Judged after the build configuration's own
@@ -508,7 +546,7 @@ function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
   }
   const inputs = buildInputsOfDocument(document, lists(ENGINEERING_ENTRY));
   return {
-    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, pluginMarket, telemetry, tokens,
+    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, pluginMarket, telemetry, tokens,
     secrets: shipped, undelivered: [...leftOut, ...inputs.undelivered], document, inputs: inputs.inputs,
   };
 }
@@ -890,7 +928,7 @@ export function buildEmployeePackage(input) {
   // Judged before the first build runs: a bad key must not cost a build. `env-contract.mjs stage`
   // judges the workflow's document with the same function, before the build starts.
   const {
-    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, pluginMarket, telemetry, tokens, secrets: handed, inputs,
+    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, pluginMarket, telemetry, tokens, secrets: handed, inputs,
   } = readReleaseConfiguration({
     config: input.config, configJson: input.configJson, document: input.document, removeConfigJson: input.removeConfigJson === true,
     secrets: input.secrets, buildConfig: input.buildConfig, repoRoot: root,
@@ -1025,6 +1063,7 @@ export function buildEmployeePackage(input) {
         ...(telemetry ? { telemetry } : {}),
         ...(xiaoyuan === null ? {} : { xiaoyuan }),
         ...(skillsManager === null ? {} : { skillsManager }),
+        ...(docs === null ? {} : { docs }),
         ...(pluginMarket === null ? {} : { pluginMarket }),
       },
       // Both networks' package sources travel: the installer picks the group of the zone it decides.
@@ -1043,7 +1082,7 @@ export function buildEmployeePackage(input) {
     const configKeys = [...delivery.configKeys, ...(desktopUpdate === null ? [] : ['desktopUpdate']), ...(networkZones === null ? [] : ['networkZones']),
       ...(packageSources === null ? [] : ['packageSources']),
       ...(desktopTrustedOpen === null ? [] : ['desktopIam']),
-      ...(telemetry ? ['telemetry'] : []), ...(xiaoyuan === null ? [] : ['xiaoyuan']), ...(skillsManager === null ? [] : ['skillsManager']),
+      ...(telemetry ? ['telemetry'] : []), ...(xiaoyuan === null ? [] : ['xiaoyuan']), ...(skillsManager === null ? [] : ['skillsManager']), ...(docs === null ? [] : ['docs']),
       ...(pluginMarket === null ? [] : ['pluginMarket'])];
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,

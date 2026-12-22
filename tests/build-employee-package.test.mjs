@@ -140,6 +140,7 @@ test('every extension besides the enterprise base is one role of the list: the e
     { role: 'devops-workbench', package: '@heluo/forge-plugin-devops-workbench', directory: 'forge-plugin-devops-workbench', zoneKey: false },
     { role: 'egm', package: '@heluo/forge-plugin-egm', directory: 'forge-plugin-egm', zoneKey: false },
     { role: 'desktop-actions', package: '@heluo/forge-plugin-desktop-actions', directory: 'forge-plugin-desktop-actions', zoneKey: false },
+    { role: 'docs', package: '@heluo/forge-plugin-wps', directory: 'forge-plugin-wps', zoneKey: true },
   ]);
   const standard = build('standard', { 'common.build.desktopExtensions': 'forge-plugin-skills-manager' });
   assert.deepEqual(enterpriseConfigOf(standard.output).install, INSTALL_SECTION);
@@ -208,9 +209,9 @@ test('every extension besides the enterprise base is one role of the list: the e
     [{ desktopExtensions: 'forge-plugin-experts', extensionZones: { 'forge-plugin-experts': 'office' } }, 'DESKTOP_CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.forge-plugin-experts limits forge-plugin-experts to networks, but the configuration gives no network zone entries$/u, undefined, withoutZoneMechanism(VALUES)],
     // The suite and the workbench run in both networks: a zone key for either is not a key at all.
     [{ desktopExtensions: 'forge-plugin-skills-manager', extensionZones: { 'forge-engineering-bundle': 'dev' } }, 'CONFIG_UNKNOWN_KEY',
-      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-engineering-bundle \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts\)$/u],
+      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-engineering-bundle \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-wps\)$/u],
     [{ desktopExtensions: 'forge-plugin-devops-workbench', extensionZones: { 'forge-plugin-devops-workbench': 'office' } }, 'CONFIG_UNKNOWN_KEY',
-      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-plugin-devops-workbench \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts\)$/u],
+      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-plugin-devops-workbench \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-wps\)$/u],
     [{ desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: { xiaoyuan: 'office' } }, 'CONFIG_UNKNOWN_KEY',
       /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.xiaoyuan \(refusing to guess where it belongs; plugin directories that can be limited to networks: /u],
     [{ desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: { 'forge-plugin-xiaoyuan': 'office', '@heluo/forge-plugin-xiaoyuan': 'dev' } }, 'CONFIG_INVALID',

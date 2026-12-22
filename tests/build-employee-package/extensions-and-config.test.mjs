@@ -35,6 +35,9 @@ import {
   releaseSectionOf,
 } from '../../scripts/lib/release-config.mjs';
 import {
+  DOCS,
+  DOCS_LISTED,
+  DOCS_SECRETS,
   NETWORK_ZONE_ENTRIES,
   PACKAGE_SOURCES,
   copyExtensionSources,
@@ -322,12 +325,12 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
 
   // Validate and build against the same extension list as the release workflow.
   const repository = buildConfigOf(TOOL_ROOT);
-  const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry, desktopActionsEntry] = DESKTOP_EXTENSION_REGISTRY;
+  const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry, desktopActionsEntry, docsEntry] = DESKTOP_EXTENSION_REGISTRY;
   assert.deepEqual(desktopExtensionsOf(repository), [
     engineering, xiaoyuanEntry, skillsManager,
-    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, desktopActionsEntry,
+    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, desktopActionsEntry, docsEntry,
   ]);
-  const document = recordOf({ ...VALUES, ...rules, ...XIAOYUAN });
+  const document = recordOf({ ...VALUES, ...rules, ...XIAOYUAN, ...DOCS });
   const stated = judgeReleaseConfiguration({ document, buildConfig: repository });
   assert.deepEqual(stated.undelivered, []);
   assert.deepEqual(stated.xiaoyuan, enterpriseConfigOf(both.output).config.xiaoyuan);
@@ -340,7 +343,7 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   });
   assert.deepEqual(production.packages.map(({ role, networkZones }) => [role, networkZones]), [
     ['enterprise', undefined], ['engineering', undefined], ['xiaoyuan', undefined], ['skills-manager', undefined],
-    ['experts', ['dev']], ['devops-workbench', undefined], ['egm', undefined], ['desktop-actions', undefined],
+    ['experts', ['dev']], ['devops-workbench', undefined], ['egm', undefined], ['desktop-actions', undefined], ['docs', undefined],
   ]);
   assert.deepEqual(enterpriseConfigOf(production.output).config.xiaoyuan, stated.xiaoyuan);
   assert.deepEqual(production.deliveredSecrets.filter((name) => name.startsWith('xiaoyuan.')), ['xiaoyuan.dev.pulsarToken', 'xiaoyuan.office.pulsarToken']);
@@ -800,4 +803,75 @@ test('skills-manager allows omitting all Nacos keys when listed, enforces comple
     readSecretsDelivery(otherZoneResult.output).entries.map(({ ref }) => ref),
     [VALUES['plugin.iam.clientSecretRef'], 'skills_manager_office_username', 'skills_manager_office_password'],
   );
+});
+
+test('the cloud docs plugin is carried when the list names it: connections in the unified file, APPKEYs in the secrets manifest, six keys required and judged by path', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-private-docs-');
+  copyExtensionSources(root);
+  const rules = { 'common.networkZones.dev': 'http://devops.corp.example', 'common.networkZones.office': 'http://devopsbg.corp.example' };
+  const base = { ...VALUES, ...rules };
+  const build = (name, env, baseValues = base, secrets) => buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), document: recordOf({ ...baseValues, ...env }),
+    ...(secrets === undefined ? {} : { secrets }),
+    buildConfig: selectionOf(env),
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  const zones = desktopExtensionZonesPath('forge-plugin-wps');
+  const listed = { 'common.build.desktopExtensions': 'forge-plugin-wps' };
+
+  // Both networks: six keys; the unified file carries the site and app id per network, the two
+  // APPKEYs travel only in the secrets manifest under docs_dev_app_key / docs_office_app_key.
+  const full = build('both', { ...listed, ...DOCS });
+  assert.deepEqual(full.packages.map(({ role }) => role), ['enterprise', 'docs']);
+  assert.deepEqual(enterpriseConfigOf(full.output).config.docs, {
+    dev: { ksoBaseUrl: DOCS['plugin.docs.dev.ksoBaseUrl'], appId: DOCS['plugin.docs.dev.appId'] },
+    office: { ksoBaseUrl: DOCS['plugin.docs.office.ksoBaseUrl'], appId: DOCS['plugin.docs.office.appId'] },
+  });
+  assert.deepEqual(full.deliveredSecrets, ['iam.clientSecret', 'docs.dev.appKey', 'docs.office.appKey']);
+  assert.deepEqual(readSecretsDelivery(full.output).entries.map(({ ref }) => ref), [VALUES['plugin.iam.clientSecretRef'], 'docs_dev_app_key', 'docs_office_app_key']);
+  for (const file of [ENTERPRISE_CONFIG_FILE, EMPLOYEE_MANIFEST_FILE]) {
+    const text = readFileSync(join(full.output, file), 'utf8');
+    for (const key of DOCS_SECRETS) assert.equal(text.includes(DOCS[key]), false, `${key} is not in ${file}`);
+  }
+  assert.equal(inspectEmployeePackage(full.output).ok, true);
+
+  // Listed with no keys at all: all six are named before anything is built.
+  expectCode(() => build('missing', { ...listed }), 'CONFIG_INVALID',
+    /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-wps, so its 6 keys are required; not set: plugin\.docs\.dev\.ksoBaseUrl, plugin\.docs\.dev\.appId, plugin\.docs\.dev\.secrets\.appKey, plugin\.docs\.office\.ksoBaseUrl, plugin\.docs\.office\.appId, plugin\.docs\.office\.secrets\.appKey$/u);
+
+  // Limited to the office network: three keys; a missing office APPKEY is named by its path. The
+  // dev keys, even when written, are scoped out and never reach the package.
+  const officeOnly = Object.fromEntries(Object.entries(DOCS).filter(([key]) => key.startsWith('plugin.docs.office.')));
+  const office = build('office', { ...listed, [zones]: 'office', ...officeOnly });
+  assert.deepEqual(enterpriseConfigOf(office.output).config.docs, {
+    office: { ksoBaseUrl: DOCS['plugin.docs.office.ksoBaseUrl'], appId: DOCS['plugin.docs.office.appId'] },
+  });
+  assert.deepEqual(office.deliveredSecrets, ['iam.clientSecret', 'docs.office.appKey']);
+  const withoutOfficeKey = { ...officeOnly };
+  delete withoutOfficeKey['plugin.docs.office.secrets.appKey'];
+  expectCode(() => build('missing-office-key', { ...listed, [zones]: 'office', ...withoutOfficeKey }), 'CONFIG_INVALID',
+    /lists forge-plugin-wps, so its 3 keys are required; not set: plugin\.docs\.office\.secrets\.appKey$/u);
+  const withDevExtra = build('office-with-dev', { ...listed, [zones]: 'office', ...DOCS });
+  assert.deepEqual(enterpriseConfigOf(withDevExtra.output).config.docs, enterpriseConfigOf(office.output).config.docs);
+
+  // The APPKEY may also be handed over as a delivered secret beside the document's keys.
+  const { 'plugin.docs.dev.secrets.appKey': devKey, 'plugin.docs.office.secrets.appKey': officeKey, ...connections } = DOCS;
+  const handed = build('handed', { ...listed, ...connections }, base, [
+    { plugin: '@heluo/forge-plugin-wps', namespace: 'docs', field: 'dev.appKey', value: devKey },
+    { plugin: '@heluo/forge-plugin-wps', namespace: 'docs', field: 'office.appKey', value: officeKey },
+  ]);
+  assert.deepEqual(handed.deliveredSecrets, full.deliveredSecrets);
+  assert.deepEqual(readSecretsDelivery(handed.output).entries.map(({ ref }) => ref), [VALUES['plugin.iam.clientSecretRef'], 'docs_dev_app_key', 'docs_office_app_key']);
+
+  // Without the network zone entries a listed docs package is refused (CONFIG_INVALID) rather
+  // than carrying connections whose network the installer can never select.
+  expectCode(() => build('no-zones', { ...listed, ...DOCS }, withoutZoneMechanism(base)), 'CONFIG_INVALID',
+    /plugin\.docs requires common\.networkZones\.dev and common\.networkZones\.office/u);
+
+  // Unlisted: no docs package, no docs config and no docs secrets even if the keys are written.
+  const unlisted = build('unlisted', DOCS);
+  assert.deepEqual(unlisted.packages.map(({ role }) => role), ['enterprise']);
+  assert.equal(Object.hasOwn(enterpriseConfigOf(unlisted.output).config, 'docs'), false);
+  assert.deepEqual(unlisted.deliveredSecrets, ['iam.clientSecret']);
 });

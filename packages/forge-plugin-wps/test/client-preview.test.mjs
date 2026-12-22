@@ -1,0 +1,257 @@
+/**
+ * 客户端插件的**装配契约**：卡片、设置页，以及授权页的浏览器落点。
+ *
+ * 右侧预览页签已按需求移除；输入框右侧快捷入口也早已移除。
+ * 这一层不渲染 DOM（宿主才做），只验证"该注册的东西注册了、不该注册的没有、
+ * 缺服务时不炸"。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+
+const REACT_STUB = {
+  createElement: () => null,
+  Fragment: 'Fragment',
+  useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+  useEffect: () => {},
+  useCallback: (fn) => fn,
+  useRef: () => ({ current: null }),
+};
+
+async function loadPlugin() {
+  const source = await readFile(join(ROOT, 'client.js'), 'utf8');
+  let captured = null;
+  const previousWindow = globalThis.window;
+  globalThis.window = { __ModuleLoader__: { load: (def) => { captured = def; } } };
+  try {
+    // eslint-disable-next-line no-new-func
+    new Function(source)();
+  } finally {
+    globalThis.window = previousWindow;
+  }
+  assert.ok(captured, 'client.js 必须通过 window.__ModuleLoader__.load 注册');
+  return captured.factory((id) => {
+    assert.equal(id, 'react', `客户端只允许 require('react')，实际取了 ${id}`);
+    return REACT_STUB;
+  });
+}
+
+function makeCtx({ withSidebarRight = true, withBrowserTab = true } = {}) {
+  const tabs = [];
+  const registered = [];
+  const opened = [];
+  const effects = [];
+
+  const slots = {
+    inject: (_name, factory) => {
+      const dispose = factory();
+      return typeof dispose === 'function' ? dispose : () => {};
+    },
+    register: (meta, component) => {
+      registered.push({ meta, component });
+      return () => {};
+    },
+  };
+
+  const ctx = {
+    locale: { bind: () => (key) => key, register: () => {} },
+    effect: (fn) => {
+      const dispose = fn();
+      effects.push(dispose);
+      return () => {};
+    },
+    slots,
+    inject: (names, callback) => {
+      if (!withSidebarRight && names.includes('sidebarRight')) return () => {};
+      const scope = {
+        slots,
+        effect: ctx.effect,
+        sidebarRight: { openTab: (kind, options) => opened.push({ kind, options }) },
+        sidebarRightTabs: {
+          register: (def) => {
+            tabs.push(def);
+            return () => {};
+          },
+          // 宿主的注册表接口：`get(kind)` 用来判断某个页签类型在不在。
+          get: (kind) => {
+            if (kind === 'browser') return withBrowserTab ? { kind: 'browser' } : undefined;
+            return tabs.find((def) => def.kind === kind);
+          },
+          subscribe: () => () => {},
+        },
+      };
+      return callback(scope);
+    },
+  };
+
+  return { ctx, tabs, registered, opened };
+}
+
+test('右侧预览页签已移除：不注册页签定义与右侧槽位，也不导出 openPreview', async () => {
+  const plugin = await loadPlugin();
+  const { ctx, tabs, registered } = makeCtx();
+  plugin.apply(ctx);
+
+  assert.equal(tabs.length, 0, '不应再注册 forge-docs-preview 页签');
+  const names = registered.map((r) => r.meta.name);
+  for (const slot of ['sidebar.right.pane.tab', 'sidebar.right.pane.tab.title']) {
+    assert.equal(names.includes(slot), false, `不应再注册槽位 ${slot}`);
+  }
+  assert.equal(plugin.openPreview, undefined, 'openPreview 不应再导出');
+  assert.equal(plugin.PreviewPane, undefined, 'PreviewPane 不应再导出');
+  const source = await readFile(join(ROOT, 'client.js'), 'utf8');
+  assert.doesNotMatch(source, /PreviewPane|PreviewTabTitle|openPreview|PREVIEW_RELAY_ORIGIN|sidebar\.right\.pane\.tab/u);
+});
+
+test('槽位只剩卡片与设置页：输入框右侧入口保持移除', async () => {
+  const plugin = await loadPlugin();
+  const { ctx, registered } = makeCtx();
+  plugin.apply(ctx);
+  const names = registered.map((r) => r.meta.name);
+  for (const slot of ['tool.call.toolview', 'settings.section']) {
+    assert.ok(names.includes(slot), `缺槽位 ${slot}`);
+  }
+  assert.equal(names.includes('conversation.input.right'), false, '输入框右侧 UI 不应再注册');
+  const source = await readFile(join(ROOT, 'client.js'), 'utf8');
+  assert.equal(/conversation\.input\.right|DocsMenuButton/u.test(source), false);
+});
+
+test('宿主没有 sidebarRight 时仍不抛错——旧版本仍要有设置页与卡片', async () => {
+  const plugin = await loadPlugin();
+  const { ctx, tabs } = makeCtx({ withSidebarRight: false });
+  assert.doesNotThrow(() => plugin.apply(ctx));
+  assert.equal(tabs.length, 0);
+});
+
+test('上传卡片已注册：冲突提示是上传唯一的可见出口，缺了就等于静默覆盖', async () => {
+  const plugin = await loadPlugin();
+  const { ctx, registered } = makeCtx();
+  plugin.apply(ctx);
+  const keys = registered
+    .filter((r) => r.meta.name === 'tool.call.toolview')
+    .map((r) => r.meta.key);
+  assert.ok(keys.includes('forge_docs_upload'), '缺上传卡片时，冲突只会在文字里出现，用户看不到证据');
+  // 五个只读卡片一个都不能少（search 与 list 共用组件但各注册一次）
+  for (const key of ['forge_docs_search', 'forge_docs_list', 'forge_docs_meta', 'forge_docs_download']) {
+    assert.ok(keys.includes(key), `缺卡片 ${key}`);
+  }
+});
+
+test('文档卡片保留分享链接与「在浏览器打开」，不再有预览按钮', async () => {
+  const source = await readFile(join(ROOT, 'client.js'), 'utf8');
+  assert.match(source, /card\.shareLink/u);
+  assert.match(source, /card\.open/u);
+  assert.doesNotMatch(source, /card\.preview/u);
+});
+
+// ---------------------------------------------------------------------------
+// 授权页落在哪个浏览器：桌面壳里 `window.open` 只会被转成"系统默认浏览器"，
+// 而内网精简镜像常常没登记默认浏览器，那种机器上登录按钮等于死的。
+// 所以约定是「壳内 browser 页签优先」，不新增宿主协议。
+// ---------------------------------------------------------------------------
+
+test('授权页优先在壳内 browser 页签打开，url 通过 params 传过去', async () => {
+  const plugin = await loadPlugin();
+  const { ctx, opened } = makeCtx();
+  plugin.apply(ctx);
+
+  const original = globalThis.open;
+  let external = 0;
+  globalThis.open = () => { external += 1; return {}; };
+  try {
+    assert.equal(plugin.openAuthorization('https://v7.kso.net/openapi/oauth2/auth?x=1'), 'tab');
+  } finally {
+    globalThis.open = original;
+  }
+  assert.equal(external, 0, '壳内能开就不该同时踢系统浏览器');
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].kind, 'browser');
+  assert.equal(opened[0].options.params.url, 'https://v7.kso.net/openapi/oauth2/auth?x=1');
+});
+
+test('没有 browser 页签时不退到自建 iframe 页签，直接交系统浏览器', async () => {
+  const plugin = await loadPlugin();
+  // 自建页签是 iframe，授权页顶层导航放进去只会是一片空白。
+  const { ctx, opened } = makeCtx({ withBrowserTab: false });
+  plugin.apply(ctx);
+
+  const original = globalThis.open;
+  globalThis.open = () => ({});
+  try {
+    assert.equal(plugin.openAuthorization('https://v7.kso.net/openapi/oauth2/auth'), 'external');
+  } finally {
+    globalThis.open = original;
+  }
+  assert.equal(opened.length, 0, '说到底还是不能往 iframe 里塞');
+});
+
+test('壳内与系统浏览器都开不了时返回 blocked，界面据此把链接露出来', async () => {
+  const plugin = await loadPlugin();
+  const { ctx } = makeCtx();
+  ctx.inject = (_names, cb) => cb({
+    slots: ctx.slots,
+    effect: ctx.effect,
+    sidebarRight: { openTab: () => { throw new Error('sidebar not mounted'); } },
+    sidebarRightTabs: { get: () => ({ kind: 'browser' }), register: () => () => {}, subscribe: () => () => {} },
+  });
+  plugin.apply(ctx);
+
+  const original = globalThis.open;
+  globalThis.open = () => null; // 弹窗被拦
+  try {
+    assert.equal(plugin.openAuthorization('https://v7.kso.net/openapi/oauth2/auth'), 'blocked');
+    assert.equal(plugin.openAuthorization(''), 'blocked');
+  } finally {
+    globalThis.open = original;
+  }
+});
+
+test('Host 已用壳内登录会话打开时，客户端不再开内置页签或系统浏览器', async () => {
+  const plugin = await loadPlugin();
+  const { ctx, opened } = makeCtx();
+  plugin.apply(ctx);
+
+  const original = globalThis.open;
+  let external = 0;
+  globalThis.open = () => { external += 1; return {}; };
+  try {
+    assert.equal(
+      plugin.authorizePlacement({ authorizeUrl: 'https://v7.kso.net/openapi/oauth2/auth', openedVia: 'trusted' }),
+      'trusted',
+    );
+  } finally {
+    globalThis.open = original;
+  }
+  assert.equal(opened.length, 0, '受信打开成功不应再开右侧 browser 页签');
+  assert.equal(external, 0, '受信打开成功不应再开系统浏览器');
+});
+
+test('未走受信打开时回退既有浏览器落点：内置 browser 页签优先', async () => {
+  const plugin = await loadPlugin();
+  const { ctx, opened } = makeCtx();
+  plugin.apply(ctx);
+  assert.equal(
+    plugin.authorizePlacement({ authorizeUrl: 'https://v7.kso.net/openapi/oauth2/auth', openedVia: 'browser' }),
+    'tab',
+  );
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].kind, 'browser');
+  // 旧 Host 未返回 openedVia 也按回退路径处理，不会被误当成受信打开。
+  assert.equal(plugin.authorizePlacement({ authorizeUrl: 'https://v7.kso.net/openapi/oauth2/auth' }), 'tab');
+  assert.equal(opened.length, 2);
+});
+
+test('登录按钮不再直接 window.open(授权地址)：作者页要经 authorizePlacement 决策', async () => {
+  const source = await readFile(join(ROOT, 'client.js'), 'utf8');
+  assert.match(source, /authorizePlacement\(res\.value\)/u);
+  assert.match(source, /openedVia === 'trusted'/u);
+  assert.match(source, /account\.openedTrusted/u);
+  assert.doesNotMatch(source, /globalThis\.open\?\.\(res\.value\.authorizeUrl/u, '绕过决策点就等于退回系统浏览器');
+  // blocked 时必须把地址就地渲染成链接，不许静默
+  assert.match(source, /blockedUrl/u);
+  assert.match(source, /account\.openHere/u);
+});

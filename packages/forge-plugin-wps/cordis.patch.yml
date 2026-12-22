@@ -1,0 +1,46 @@
+# @heluo/forge-plugin-wps 的补丁层模板（下游扩展；随企业底座版本化装配门交付）。
+#
+# 源码树里这一份**永远是中性的**（子条目 `config: {}`），不预置任何环境值：
+#   - ksoBaseUrl / appId 由企业底座命名空间 `forgeEnterpriseBase.docs`（员工包
+#     enterprise-config.json 里的 docs 命名空间）按当前网络区域提供，插件自动选用；
+#   - APPKEY 不进入本文件、配置或插件包：它由员工包密钥清单交付，安装器写入凭据库
+#     （引用 docs_dev_app_key / docs_office_app_key），插件签名/换票时按引用现取。
+# 已移除独立的打包渲染脚本：统一构建只读发布配置文档，不执行插件 scripts。
+#
+# 它做三件事：
+#   1. 以 `cordis:group` 门约束子条目：只有同一 Profile 中版本匹配且就绪的企业底座
+#      （`forgeEnterpriseBase`）才装载本插件；
+#   2. 把插件的挂载条目插进 profile，使"只装这一个包"也能挂载；
+#   3. 保持子条目 `config: {}` 为未预置的中性状态（本地单站点调试可在 profile 补丁层覆盖）。
+#
+# 三个必须遵守的宿主行为：
+#   a. `name` 必须是**包根名**，写成子路径宿主解析不到该包。
+#   b. 子条目 `config:` 必须显式写。宿主把**缺席**的 `config:` 当 `undefined` 交给
+#      `ConfigStandard.validate`，本插件的校验器拒绝 undefined——整条 entry 就不激活，
+#      插件与 6 个工具一起消失，且 `--dump-config` 看不出来。
+#      **空 `{}` 是"未预置"的明确状态**：工具照常注册，每次调用返回带缺失键名的
+#      DOCS_CONFIG_INCOMPLETE（或 DOCS_NETWORK_ZONE_UNKNOWN），不会静默连到错误环境。
+#   c. 不写 `tools` 映射：宿主工具层的映射会与插件自身的工具面重复准入。
+#
+# 覆盖方式：profile 的 `cordis.patch.yml` 在本层之后应用，可按 `id: heluo-wps`
+# 覆盖运行参数（scopes、redirectUri 等）。覆盖时**整块写全你要给的键**，不要依赖深层
+# 合并的语义。
+#
+# 这里不允许出现任何密钥或环境站点值。APPKEY 在凭据库里，不进包也不进配置。
+# `.env` 等受保护文件同理不得作为配置来源。
+#
+# 与 forge-gitee / forge-devops 的补丁层不同，本层**暂不插入** `heluo-policy`：
+# 上传写动作 `docs.file.upload` 的动作分类尚未在 forge-policy 登记（发布前硬前置，见设计 §12），
+# 当前代码不调用策略门；分类登记完成后需在本层补回并同步 catalog。
+
+- insert:
+    - id: heluo-wps-gate
+      name: cordis:group
+      group: true
+      inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }
+      config:
+        - id: heluo-wps
+          name: '@heluo/forge-plugin-wps'
+          # 永远中性：站点与 appId 来自 forgeEnterpriseBase.docs，APPKEY 来自凭据库。
+          # 本地单站点调试时可在 profile 补丁层按 id 覆盖，但不得写入任何密钥。
+          config: {}
