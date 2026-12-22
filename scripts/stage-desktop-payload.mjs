@@ -61,9 +61,9 @@ import { stableJson } from './lib/release-support.mjs';
 import { ENTERPRISE_CONFIG_FILE, composeEnterpriseConfig, readEnterpriseConfig } from './lib/enterprise-config-file.mjs';
 import { IAM_SECRET_PLUGIN, SECRETS_DELIVERY_FILE, SECRETS_DIRECTORY, listSecretsDelivery, readPrivateRelease } from './init-enterprise-plugin.mjs';
 import { CLIENT_SECRET_BINDING_PATH, CLIENT_SECRET_PATH, MANIFEST_FILE, SUMS_FILE, employeePackageHasCli, inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
-import { ASSETS_DIR, DSH_ENTRY_PARTS, OFFICE_ENGINE_DIR, OFFICE_ENGINE_MANIFEST_PARTS, PULSAR_SDK_DIR, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, LINUX_APP_ICON_PARTS, OFFICE_ENGINE_DIR, OFFICE_ENGINE_MANIFEST_PARTS, PULSAR_SDK_DIR, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, WIN_APP_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { OFFICE_ENGINE_SCHEMA, packOfficeEngineArchive } from '../services/forge-desktop/src/office-engine.mjs';
-import { pngSize, readManifest, verifyAsset } from './derive-brand-icons.mjs';
+import { ICO_SIZES, buildIco, pngSize, readManifest, verifyAsset } from './derive-brand-icons.mjs';
 
 const DEFAULT_BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
 const DEFAULT_LOCK = join('services', 'forge-desktop', 'runtime-lock.json');
@@ -1104,11 +1104,27 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
     const { byPath } = readManifest(brand);
     const trayPath = join(resources, ...TRAY_ICON_PARTS);
     mkdirSync(dirname(trayPath), { recursive: true });
-    const macTray = PREBUILD_RULES[resolvedTarget]?.os === 'darwin';
+    const targetOs = PREBUILD_RULES[resolvedTarget]?.os;
+    const macTray = targetOs === 'darwin';
     const tray = stageTrayIcon(brand, byPath, macTray ? 16 : 256, trayPath);
     if (macTray) {
       // Electron finds the adjacent @2x representation and keeps the tray image at 16 pt.
       tray.retina = stageTrayIcon(brand, byPath, 32, join(resources, ...TRAY_ICON_2X_PARTS));
+    }
+    let windowIconParts = null;
+    if (targetOs === 'win32') {
+      const icoEntries = ICO_SIZES.map((size) => {
+        const relPath = `sizes/app-icon-${size}.png`;
+        const { bytes } = verifyAsset(brand, byPath, relPath);
+        const { width, height } = pngSize(bytes, relPath);
+        if (width !== size || height !== size) fail('BRAND_ICON_SIZE_MISMATCH', `${relPath}: expected ${size}x${size}, got ${width}x${height}`);
+        return { size, png: bytes };
+      });
+      writeFileSync(join(resources, ...WIN_APP_ICON_PARTS), buildIco(icoEntries));
+      windowIconParts = WIN_APP_ICON_PARTS;
+    } else if (targetOs === 'linux') {
+      stageStatusMark(brand, byPath, 'sizes/app-icon-256.png', join(resources, ...LINUX_APP_ICON_PARTS));
+      windowIconParts = LINUX_APP_ICON_PARTS;
     }
     const statusMark = stageStatusMark(brand, byPath, 'sizes/app-icon-256.png', join(resources, ...STATUS_MARK_PARTS));
     const statusMarkFailed = stageStatusMark(brand, byPath, 'states/xiaoyuan-failed-256.png', join(resources, ...STATUS_MARK_FAILED_PARTS));
@@ -1120,7 +1136,8 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       mkdirSync(join(resources, ...parts.slice(0, -1)), { recursive: true });
       writeFileSync(join(resources, ...parts), readFileSync(source));
     }
-    for (const parts of [TRAY_ICON_PARTS, STATUS_MARK_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_PAGE_PARTS, UPDATE_PAGE_PARTS]) {
+    const requiredParts = [TRAY_ICON_PARTS, STATUS_MARK_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_PAGE_PARTS, UPDATE_PAGE_PARTS, ...(windowIconParts ? [windowIconParts] : [])];
+    for (const parts of requiredParts) {
       if (!existsSync(join(resources, ...parts))) {
         fail('STAGE_LAYOUT_INVALID', `staged resource missing: ${parts.join('/')}`);
       }
@@ -1201,6 +1218,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       layout: {
         dshEntry: DSH_ENTRY_PARTS.join('/'),
         trayIcon: TRAY_ICON_PARTS.join('/'),
+        ...(windowIconParts ? { windowIcon: windowIconParts.join('/') } : {}),
         statusMark: STATUS_MARK_PARTS.join('/'),
         statusMarkFailed: STATUS_MARK_FAILED_PARTS.join('/'),
       },

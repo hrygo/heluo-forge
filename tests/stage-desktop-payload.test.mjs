@@ -14,7 +14,7 @@ import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ASSETS_DIR, DSH_ENTRY_PARTS, OFFICE_ENGINE_DIR, OFFICE_ENGINE_MANIFEST_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, LINUX_APP_ICON_PARTS, OFFICE_ENGINE_DIR, OFFICE_ENGINE_MANIFEST_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, WIN_APP_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
 import { CLIENT_SECRET_CIPHER, encryptDeliverySecret, readPrivateRelease, SECRETS_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
 import { pngSize } from '../scripts/derive-brand-icons.mjs';
@@ -422,6 +422,10 @@ test('暂存布局与 layout.mjs 双向契约：dsh 入口与托盘图标落在 
     'tray icon is byte-identical to the brand source',
   );
   assert.equal(existsSync(join(resources, ...TRAY_ICON_2X_PARTS)), false);
+  assert.equal(existsSync(join(resources, ...WIN_APP_ICON_PARTS)), true, 'win-x64 stages multi-size ICO window icon');
+  assert.deepEqual(readFileSync(join(resources, ...WIN_APP_ICON_PARTS)).subarray(0, 4), Buffer.from([0x00, 0x00, 0x01, 0x00]));
+  assert.equal(existsSync(join(resources, ...LINUX_APP_ICON_PARTS)), false);
+  assert.equal(record.layout.windowIcon, WIN_APP_ICON_PARTS.join('/'));
   assert.equal(existsSync(join(resources, ...STATUS_MARK_PARTS)), true, 'normal status mark must sit beside tray.png');
   assert.equal(
     readFileSync(join(resources, ...STATUS_MARK_PARTS)).equals(readFileSync(join(BRAND_DIR, 'sizes/app-icon-256.png'))),
@@ -471,15 +475,28 @@ for (const target of ['mac-arm64', 'mac-x64']) {
       assert.deepEqual(pngSize(bytes), { width: 256, height: 256 });
       assert.deepEqual(bytes, readFileSync(join(BRAND_DIR, source)));
     }
+    assert.equal(existsSync(join(resources, ...WIN_APP_ICON_PARTS)), false);
+    assert.equal(existsSync(join(resources, ...LINUX_APP_ICON_PARTS)), false);
   });
 }
+
+test('Linux 暂存 256px 窗口图标 brand/app-icon.png 并记录在 layout.windowIcon 中', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const record = stageWith(root, artifact, { target: 'linux-x64' });
+  const resources = join(root, 'out', 'resources');
+  assert.equal(existsSync(join(resources, ...LINUX_APP_ICON_PARTS)), true);
+  assert.deepEqual(readFileSync(join(resources, ...LINUX_APP_ICON_PARTS)), readFileSync(join(BRAND_DIR, 'sizes/app-icon-256.png')));
+  assert.equal(existsSync(join(resources, ...WIN_APP_ICON_PARTS)), false);
+  assert.equal(record.layout.windowIcon, LINUX_APP_ICON_PARTS.join('/'));
+});
 
 test('缺少 states/xiaoyuan-failed-256.png 或尺寸错误时拒绝暂存（fail-closed）', (t) => {
   const root = temp(t);
   const artifact = fixtureTgz(root);
   const brandDir = join(root, 'brand-missing-failed');
   mkdirSync(join(brandDir, 'sizes'), { recursive: true });
-  const baseAssets = [16, 32, 256].map((size) => {
+  const baseAssets = [16, 32, 48, 64, 128, 256].map((size) => {
     const path = `sizes/app-icon-${size}.png`;
     const bytes = readFileSync(join(BRAND_DIR, path));
     writeFileSync(join(brandDir, path), bytes);

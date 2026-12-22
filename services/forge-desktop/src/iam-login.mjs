@@ -169,7 +169,7 @@ async function readSignedInPrincipal(session, origin, timeoutMs) {
  * When the kept session is dropped while the window is open, the attempt ends
  * as cancelled.
  */
-export function createDesktopIamLogin(electron, { allowMockIam = false, allowedHttpOrigin = null, getAllowedHttpOrigin = null, getKeptSession = null, onEvent = () => {}, onDiagnostic = null, platform = process.platform, windowSize = null } = {}) {
+export function createDesktopIamLogin(electron, { allowMockIam = false, allowedHttpOrigin = null, getAllowedHttpOrigin = null, getKeptSession = null, onEvent = () => {}, onDiagnostic = null, platform = process.platform, windowIcon = undefined, windowSize = null } = {}) {
   let active = null;
   let unconfirmedCancellation = null;
 
@@ -329,8 +329,10 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       const area = ownerWorkArea(electron, owner, platform) ?? clientAreaOf(owner);
       const bounds = windowBounds({ workArea: area, saved: rememberedSize() });
       const backgroundColor = themeBackgroundColor({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) });
+      const modalIcon = (platform === 'win32' || platform === 'linux') && typeof windowIcon === 'string' && windowIcon !== '' ? windowIcon : undefined;
       const modal = new electron.BrowserWindow({
         title: TITLE, parent: owner, modal: false, resizable: true, show: false,
+        ...(modalIcon === undefined ? {} : { icon: modalIcon }),
         backgroundColor,
         ...(bounds === null ? {} : {
           width: bounds.width,

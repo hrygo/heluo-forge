@@ -44,12 +44,14 @@ import { ASSETS_DIR, CLI_MAINTENANCE_DIR } from '../services/forge-desktop/src/l
 
 const WIN_ICON = 'app-icon.ico';
 const MAC_ICON = 'app-icon.icns';
-const LINUX_ICON = join('sizes', 'app-icon-512.png');
+const LINUX_ICONS_DIR = 'linux-icons';
+export const LINUX_ICON_SIZES = Object.freeze([16, 32, 48, 64, 128, 256, 512]);
 const DEFAULT_BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
 const DEFAULT_APP_DIR = join('services', 'forge-desktop');
 const DEFAULT_AFTER_PACK = fileURLToPath(new URL('./lib/desktop-after-pack.mjs', import.meta.url));
 const DEFAULT_DIRECT_EXTRACT = fileURLToPath(new URL('./lib/desktop-nsis-direct-extract.mjs', import.meta.url));
 const CLI_UNINSTALL_INCLUDE = fileURLToPath(new URL('./lib/desktop-cli-uninstall.nsh', import.meta.url));
+const LINUX_AFTER_INSTALL = fileURLToPath(new URL('./lib/desktop-linux-after-install.sh', import.meta.url));
 
 const TARGET_ARCHES = Object.freeze({
   dir: ['arm64', 'x64', 'universal'],
@@ -266,6 +268,7 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
       version,
       // Clear APP_DESCRIPTION so NSIS desktop/start-menu shortcuts do not show a hover tooltip.
       description: '',
+      heluoAppId: identity.appId,
       heluoDisplayName: identity.displayName,
       heluoDisplayNameEn: identity.displayNameEn ?? identity.displayName,
       heluoUpgradeGuid: identity.upgradeGuid,
@@ -295,13 +298,23 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
     // Emit update metadata for macOS feed checking (unsigned app still prompts user replacement).
     dmg: { writeUpdateInfo: true },
     linux: {
-      icon: join(dirname(iconsDir), LINUX_ICON),
+      icon: join(dirname(iconsDir), LINUX_ICONS_DIR),
       target: [{ target: 'deb', arch: [linuxArch] }],
       category: 'Development',
-      desktop: { entry: { Name: identity.displayName } },
+      desktop: {
+        entry: {
+          Name: identity.displayName,
+          Icon: identity.executableName,
+          StartupWMClass: identity.executableName,
+        },
+      },
       // UOS 20 / 4.19 kernels disable unprivileged userns and may block SUID chrome-sandbox.
-      executableArgs: ['--no-sandbox'],
+      // Pin X11/Wayland WM_CLASS to StartupWMClass so docks associate running windows with the .desktop icon.
+      executableArgs: ['--no-sandbox', `--class=${identity.executableName}`],
       maintainer: ['Heluo Forge <heluo-forge', 'corp.example>'].join('@'),
+    },
+    deb: {
+      afterInstall: LINUX_AFTER_INSTALL,
     },
   };
 }
@@ -312,12 +325,14 @@ function stageProductIcons(brandDir, outputDir) {
   const { pngs, ico, icns } = readProductIcons(brandDir, byPath);
   const brandOutputDir = join(outputDir, 'brand-icons');
   const iconsDir = join(brandOutputDir, 'icons');
-  const linuxIcon = join(brandOutputDir, LINUX_ICON);
+  const linuxIconsDir = join(brandOutputDir, LINUX_ICONS_DIR);
   mkdirSync(iconsDir, { recursive: true });
-  mkdirSync(dirname(linuxIcon), { recursive: true });
+  mkdirSync(linuxIconsDir, { recursive: true });
   writeFileSync(join(iconsDir, WIN_ICON), ico);
   writeFileSync(join(iconsDir, MAC_ICON), icns);
-  writeFileSync(linuxIcon, pngs.get(512));
+  for (const size of LINUX_ICON_SIZES) {
+    writeFileSync(join(linuxIconsDir, `${size}x${size}.png`), pngs.get(size));
+  }
   return iconsDir;
 }
 

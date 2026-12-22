@@ -58,6 +58,20 @@ export const PRIMARY_RUNTIME_VARIABLE = 'DSH_PRIMARY_RUNTIME';
 export const TRAY_ICON_PARTS = ['brand', 'tray.png'];
 /** Electron picks up the macOS Retina representation beside the base icon. */
 export const TRAY_ICON_2X_PARTS = [TRAY_ICON_PARTS[0], TRAY_ICON_PARTS[1].replace(/\.png$/u, '@2x.png')];
+/** Application window icon for Windows (multi-size ICO), staged beside the tray icon. */
+export const WIN_APP_ICON_PARTS = ['brand', 'app-icon.ico'];
+/** Application window icon for Linux (256px PNG), staged beside the tray icon. */
+export const LINUX_APP_ICON_PARTS = ['brand', 'app-icon.png'];
+/**
+ * Platform window icon path parts, or null where the OS app bundle supplies the icon (macOS).
+ *
+ * @param {NodeJS.Platform} [platform] defaults to the running platform
+ */
+export function windowIconParts(platform = process.platform) {
+  if (platform === 'win32') return WIN_APP_ICON_PARTS;
+  if (platform === 'linux') return LINUX_APP_ICON_PARTS;
+  return null;
+}
 /** Status-page XiaoYuan mascot marks (256px PNG), staged beside the tray icon for crisp HiDPI display. */
 export const STATUS_MARK_PARTS = ['brand', 'xiaoyuan.png'];
 export const STATUS_MARK_FAILED_PARTS = ['brand', 'xiaoyuan-failed.png'];

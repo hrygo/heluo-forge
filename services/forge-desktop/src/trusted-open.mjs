@@ -91,7 +91,7 @@ export function judgeTrustedOpen(request, policy, iamOrigin) {
  *   onEvent?: (event: object) => void, platform?: string, windowSize?: {load(): object|null}|null, now?: () => Date}} options
  *   `getKeptSession` is the session kept for the process; `getPolicy` and it are read per ask.
  */
-export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, displayName, onEvent = () => {}, platform = process.platform, windowSize = null, now = () => new Date() }) {
+export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, displayName, onEvent = () => {}, platform = process.platform, windowIcon = undefined, windowSize = null, now = () => new Date() }) {
   const openWindows = new Set();
   const background = () => themeBackgroundColor({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) });
   const savedSize = () => {
@@ -185,8 +185,10 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
     };
 
     const bounds = windowBounds({ workArea: ownerWorkArea(electron, mainWindow, platform) ?? clientAreaOf(mainWindow), saved: savedSize() });
+    const modalIcon = (platform === 'win32' || platform === 'linux') && typeof windowIcon === 'string' && windowIcon !== '' ? windowIcon : undefined;
     modal = new electron.BrowserWindow({
       title: TITLE, parent: mainWindow, modal: false, resizable: true, show: false,
+      ...(modalIcon === undefined ? {} : { icon: modalIcon }),
       backgroundColor: background(),
       ...(bounds === null ? {} : {
         width: bounds.width,

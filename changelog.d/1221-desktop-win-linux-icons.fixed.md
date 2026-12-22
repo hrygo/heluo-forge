@@ -1,0 +1,1 @@
+- 修复 Windows 任务栏偶发白标及 Linux (UOS/麒麟/GNOME) 显示默认齿轮图标问题，补齐 Windows AppUserModelID、安装后 Shell 图标缓存刷新、多尺寸 Linux 图标集、桌面文件 Icon/StartupWMClass 与窗口级图标配置。
