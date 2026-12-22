@@ -27,14 +27,19 @@ export const TEAMFLOW_HEADLESS_ENTRY_ID = 'heluo-teamflow-headless';
 export const TEAMFLOW_HOST_PACKAGE = 'dsh-plugin-teamflow';
 export const TEAMFLOW_HOST_SUBPATH = 'dsh-plugin-teamflow/host';
 
+export const ENGINEERING_BUNDLE_PACKAGE = '@heluo/forge-engineering-bundle';
+export const TEAMFLOW_HOST_DISABLED_EXPR = `String(process.env.${TEAMFLOW_UI_ESCAPE_ENV} ?? '').trim() !== '1' && (ctx?.get?.('profileContext')?.startedBundles ?? []).includes('${ENGINEERING_BUNDLE_PACKAGE}')`;
+export const TEAMFLOW_HEADLESS_DISABLED_EXPR = `String(process.env.${TEAMFLOW_UI_ESCAPE_ENV} ?? '').trim() === '1' || !(ctx?.get?.('profileContext')?.startedBundles ?? []).includes('${TEAMFLOW_HOST_PACKAGE}') || !(ctx?.get?.('profileContext')?.startedBundles ?? []).includes('${ENGINEERING_BUNDLE_PACKAGE}')`;
+
 const BLOCK_LINES = Object.freeze([
   TEAMFLOW_HEADLESS_BEGIN,
   `- id: ${TEAMFLOW_HOST_ENTRY_ID}`,
   `  name: ${TEAMFLOW_HOST_PACKAGE}`,
-  '  disabled: true',
+  `  disabled: !!js "${TEAMFLOW_HOST_DISABLED_EXPR}"`,
   '- insert:',
   `    - id: ${TEAMFLOW_HEADLESS_ENTRY_ID}`,
   `      name: ${TEAMFLOW_HOST_SUBPATH}`,
+  `      disabled: !!js "${TEAMFLOW_HEADLESS_DISABLED_EXPR}"`,
   TEAMFLOW_HEADLESS_END,
 ]);
 
@@ -53,6 +58,10 @@ const stripCr = (line) => (line.endsWith('\r') ? line.slice(0, -1) : line);
 const isBlankOrComment = (line) => {
   const trimmed = line.trim();
   return trimmed.length === 0 || trimmed.startsWith('#');
+};
+const isYamlDocStart = (line) => {
+  const trimmed = line.trim();
+  return trimmed === '---' || /^---\s+#/u.test(trimmed);
 };
 const isEmptyArrayLine = (line) => {
   const trimmed = line.trim();
@@ -85,17 +94,21 @@ export function hasTeamflowHeadlessBlock(text) {
 
 /**
  * 校验除托管块之外的内容是否为可安全拼接 YAML 序列的结构：
- * 接受：空/纯注释、单行 `[]`、或首个非注释有效行以 `- ` 开头（含缩进列表）。
- * 拒绝：映射对象（如 `plugins: []`）等非序列顶层文档。
+ * 接受：空/纯注释（可含单个顶部 `---` 文档分隔符）、单行 `[]`、或首个非注释有效行以 `- ` 开头（含缩进列表）。
+ * 拒绝：映射对象（如 `plugins: []`）、多文档 YAML 等非单序列顶层文档。
  */
 function classifyRemainingPatchLines(lines) {
-  let firstContent = -1;
+  let hasDocStart = false;
   let emptyArrayIndex = -1;
   let hasSequenceItem = false;
   for (let index = 0; index < lines.length; index += 1) {
     const line = stripCr(lines[index]);
     if (isBlankOrComment(line)) continue;
-    if (firstContent === -1) firstContent = index;
+    if (isYamlDocStart(line)) {
+      if (hasDocStart || hasSequenceItem || emptyArrayIndex !== -1) return { kind: 'unsupported' };
+      hasDocStart = true;
+      continue;
+    }
     if (isEmptyArrayLine(line)) {
       if (hasSequenceItem || emptyArrayIndex !== -1) return { kind: 'unsupported' };
       emptyArrayIndex = index;

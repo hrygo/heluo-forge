@@ -124,7 +124,7 @@ test('issue #636 契约：需求版本与代码版本分开传递，禁用 creat
   assert.match(EVIDENCE, /source_revision_kind/u);
 });
 
-test('issue #1231 契约：Headless 模式下必须显式传递 teamId: "dev"，禁止引导点击 UI 按钮，并覆盖对话态工具闭环', () => {
+test('issue #1231 契约：Headless 模式下必须显式传递 teamId: "dev"，禁止引导点击 UI 按钮，覆盖对话态工具闭环，且不新增通用 Teamflow Skill', async () => {
   assert.match(MAIN, /Headless/u);
   assert.match(MAIN, /teamId:\s*'dev'/u);
   assert.match(MAIN, /no-team/u);
@@ -134,4 +134,15 @@ test('issue #1231 契约：Headless 模式下必须显式传递 teamId: "dev"，
   for (const tool of ['teamflow_triage', 'teamflow_start', 'teamflow_status', 'teamflow_backlog', 'teamflow_resume', 'teamflow_cancel', 'teamflow_merge']) {
     assert.ok(HANDOFF.includes(tool), `handoff.md 缺对话态工具说明：${tool}`);
   }
+  const { readdirSync } = await import('node:fs');
+  const skillDirs = readdirSync(RESOURCE_BASE, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  assert.ok(skillDirs.includes('issue-delivery'), '应保留 issue-delivery 唯一 Teamflow 入口 Skill');
+  assert.equal(
+    skillDirs.some((name) => /teamflow/iu.test(name)),
+    false,
+    `企业内只经 issue-delivery 使用 Teamflow，不应新增绕过该流程的通用 Teamflow Skill（发现：${skillDirs.join(', ')}）`,
+  );
 });

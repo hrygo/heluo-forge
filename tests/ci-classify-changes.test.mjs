@@ -318,6 +318,7 @@ test('DSH routes distinguish safe package sources from all other platform inputs
     'tests/forge-enterprise-host-cli-web.test.mjs',
     'tests/forge-enterprise-host-iam.test.mjs',
     'tests/forge-enterprise-host-xiaoyuan.test.mjs',
+    'tests/forge-enterprise-host-teamflow-headless.test.mjs',
     'tests/forge-enterprise-host-offline-suite.test.mjs',
     'tests/forge-enterprise-host-offline-v1.test.mjs',
     'tests/forge-enterprise-host-market.test.mjs',

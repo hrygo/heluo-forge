@@ -401,10 +401,19 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
     }
     const shouldBeHeadless = observedStatus === 'installed' && !isTeamflowUiEscapeEnabled(env);
     const outcome = reconcileTeamflowHeadlessPatch({ profileDir: dir, shouldBeHeadless });
-    if (outcome.changed === true && observedStatus === 'installed') {
+    if (shouldBeHeadless && outcome.changed === true) {
       headlessRestartPending = true;
     }
-    return outcome;
+    return { ...outcome, shouldBeHeadless };
+  };
+  const resolveHeadlessRestart = (dir, observedStatus, result) => {
+    const headless = syncHeadlessForStatus(dir, observedStatus);
+    const headlessChanged = headless.shouldBeHeadless === true && headless.changed === true;
+    const requiresRestart = result?.application === 'restart-required' || headlessChanged;
+    const restartReason = result?.application === 'restart-required' && typeof result?.restartReason === 'string'
+      ? result.restartReason
+      : (headlessChanged ? 'headless-patch-updated' : undefined);
+    return { headless, headlessChanged, requiresRestart, restartReason };
   };
   const status = async () => {
     const current = await teamflowStatus({
@@ -583,12 +592,7 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
           ...(registry === undefined ? {} : { registry, source: 'npm' }),
         });
       }
-      const headless = syncHeadlessForStatus(dir, verified.status);
-      const headlessChanged = verified.status === 'installed' && headless.changed === true;
-      const requiresRestart = result.application === 'restart-required' || headlessChanged;
-      const restartReason = result.application === 'restart-required' && typeof result.restartReason === 'string'
-        ? result.restartReason
-        : (headlessChanged ? 'headless-patch-updated' : undefined);
+      const { requiresRestart, restartReason } = resolveHeadlessRestart(dir, verified.status, result);
       const installedVersion = verified.installedVersion ?? version;
       written({
         status: 'installed',
@@ -884,12 +888,7 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
         const verified = await teamflowStatus({
           pluginManager: manager(), profileDir: dir, startedBundles: startedBundles(), now,
         });
-        const headless = syncHeadlessForStatus(dir, verified.status);
-        const headlessChanged = verified.status === 'installed' && headless.changed === true;
-        const requiresRestart = result?.application === 'restart-required' || headlessChanged;
-        const restartReason = result?.application === 'restart-required' && typeof result?.restartReason === 'string'
-          ? result.restartReason
-          : (headlessChanged ? 'headless-patch-updated' : undefined);
+        const { requiresRestart, restartReason } = resolveHeadlessRestart(dir, verified.status, result);
         const nextVersion = verified.installedVersion ?? version;
         const checkedAt = now().toISOString();
         writeState(dir, {
@@ -1054,12 +1053,7 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
       const verified = await teamflowStatus({
         pluginManager: manager(), profileDir: dir, startedBundles: startedBundles(), now,
       });
-      const headless = syncHeadlessForStatus(dir, verified.status);
-      const headlessChanged = verified.status === 'installed' && headless.changed === true;
-      const requiresRestart = result.application === 'restart-required' || headlessChanged;
-      const restartReason = result.application === 'restart-required' && typeof result.restartReason === 'string'
-        ? result.restartReason
-        : (headlessChanged ? 'headless-patch-updated' : undefined);
+      const { requiresRestart, restartReason } = resolveHeadlessRestart(dir, verified.status, result);
       const nextVersion = verified.installedVersion ?? version;
       const checkedAt = now().toISOString();
       writeState(dir, {
@@ -1153,7 +1147,7 @@ export function createTeamflowService({ resolvePluginManager, resolveProfileDir,
       pluginManager: manager(), profileDir: dir, startedBundles: startedBundles(), now,
     });
     const outcome = syncHeadlessForStatus(dir, current.status);
-    if (outcome.changed === true && current.status === 'installed') {
+    if (outcome.shouldBeHeadless === true && outcome.changed === true) {
       const prev = existsSync(statePath(dir)) ? readState(dir) : null;
       if (prev !== null) {
         writeState(dir, { ...prev, restartRequired: true }, now);

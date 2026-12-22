@@ -32,6 +32,7 @@ export const L1_TEST_FILES = Object.freeze([
   'tests/forge-enterprise-host-offline.test.mjs',
   'tests/forge-enterprise-host-offline-v1.test.mjs',
   'tests/forge-enterprise-host-xiaoyuan.test.mjs',
+  'tests/forge-enterprise-host-teamflow-headless.test.mjs',
   'tests/host-probe.test.mjs',
 ]);
 // Each file starts one or more DSH Host processes. Six keeps the L1 critical

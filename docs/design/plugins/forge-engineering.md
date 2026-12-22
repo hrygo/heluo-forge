@@ -112,20 +112,21 @@ engineering-plugin/
 # heluo-teamflow-headless:begin
 - id: teamflow-host
   name: dsh-plugin-teamflow
-  disabled: true
+  disabled: !!js "String(process.env.HELUO_TEAMFLOW_UI ?? '').trim() !== '1' && (ctx?.get?.('profileContext')?.startedBundles ?? []).includes('@heluo/forge-engineering-bundle')"
 - insert:
     - id: heluo-teamflow-headless
       name: dsh-plugin-teamflow/host
+      disabled: !!js "String(process.env.HELUO_TEAMFLOW_UI ?? '').trim() === '1' || !(ctx?.get?.('profileContext')?.startedBundles ?? []).includes('dsh-plugin-teamflow') || !(ctx?.get?.('profileContext')?.startedBundles ?? []).includes('@heluo/forge-engineering-bundle')"
 # heluo-teamflow-headless:end
 ```
 
-- **机制边界**：DSH `dsh-client-modules` 仅对裸包名扫描 `dsh.client`，子路径 `dsh-plugin-teamflow/host` 完整加载后端服务并彻底跳过 `lib/client.js`；补丁改写仅按标记区间原子编辑，逐字保留用户注释、空行与既有条目，遇到非顶层序列 YAML 或未闭合标记时 fail-safe 拒绝改写，删空托管块后自动回填 `[]` 以满足 DSH `parsePatchList` 的顶层数组校验。
-- **生命周期与 P12**：受管安装/升级成功以及宿主启动延迟对账确认 `dsh-plugin-teamflow` 已安装且启用时幂等写入托管块（不阻塞安装与首启同步主路径）；当 `dsh-plugin-teamflow` 未安装、被用户停用或卸载时自动清理托管块，避免冷启动产生悬空行；状态为 `unknown` 时保持现状不误删。
-- **内部排障逃生开关**：显式设置环境变量 `HELUO_TEAMFLOW_UI=1` 启动时跳过写入并自动清理既有托管块，重启后恢复完整 Teamflow 浏览器 UI；「企业研发工具」设置页不暴露该开关，保持终端零噪音。
+- **机制边界**：DSH `dsh-client-modules` 仅对裸包名扫描 `dsh.client`，子路径 `dsh-plugin-teamflow/host` 完整加载后端服务并彻底跳过 `lib/client.js`；补丁改写仅按标记区间原子编辑，逐字保留用户注释、空行、顶部 `---` 文档分隔符与既有条目，遇到非顶层序列 YAML、多文档 YAML 或未闭合标记时 fail-safe 拒绝改写，删空托管块后自动回填 `[]` 以满足 DSH `parsePatchList` 的顶层数组校验。
+- **冷启动自守卫与生命周期（P12）**：受管安装/升级成功以及宿主启动延迟对账确认 `dsh-plugin-teamflow` 已安装且启用时幂等写入托管块（不阻塞安装与首启同步主路径）。两条条目均内置 DSH 原生 `!!js` 动态 `disabled` 守卫：当用户停用或卸载 `dsh-plugin-teamflow` 时，`heluo-teamflow-headless` 在**首次冷启动即求值为停用**（不复活已停用插件、不因目录缺失触发 `ModuleNotFoundError`）；当 `@heluo/forge-engineering-bundle` 被停用或摘选而用户保留原生 Teamflow 时，`teamflow-host` 同步恢复为未禁用，避免两行同时失效。启动后的异步对账继续负责清理残留块（状态为 `unknown` 时保持现状不误删）。既有 `scripts/uninstall-devops.mjs` 仅服务于旧单插件 `@heluo/forge-plugin-devops`，不承担研发套件或 Teamflow 的卸载职责。
+- **内部排障逃生开关**：显式设置环境变量 `HELUO_TEAMFLOW_UI=1` 启动时，因两条 `!!js` 表达式在冷启动即刻求值，**首次冷启动即直接恢复完整 Teamflow 浏览器 UI**（无需二次重启），后台对账同步跳过写入并清理既有托管块；「企业研发工具」设置页不暴露该开关，保持终端零噪音。
 
 **回执、清理与旧路径**。范围自动安装失败回执可由下一次显式重试覆盖；成功后被用户卸载时，状态仍以宿主实际安装列表为准。既有精确版本路径保留在安装器与构建脚本中：其 tgz 暂存、`companions.json` 校验、同一次 `dsh plugin add`、`.heluo-companion-<sanitize>.json` 回执、版本冲突与回滚规则不变，但当前范围声明不会进入这些分支。精确版本仍须核对交付 tgz 的字节数、sha256、归档内 `package/package.json` 的 `name`/`version` 与声明一致；全部声明可选时缺少 `companions.json` 只警告并跳过，`required: true` 缺席失败 `COMPANION_MANIFEST_MISSING`。精确版本的回执、升级、卸载与 `--maintenance` 策略沿用原交付契约，失败码包括 `COMPANION_DECLARATION_INVALID`、`COMPANION_SOURCE_MISSING`、`COMPANION_MISMATCH`、`COMPANION_MANIFEST_MISSING`、`COMPANION_MANIFEST_INVALID`、`COMPANION_TARBALL_MISSING`、`COMPANION_TARBALL_MISMATCH`、`COMPANION_NOT_BUNDLE`、`COMPANION_VERSION_CONFLICT` 与 `COMPANION_RECEIPT_UNDELIVERED`。
 
-离线验证覆盖 `tests/companion-manifest.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/init-enterprise-plugin.test.mjs`、`packages/forge-engineering-bundle/test/*.test.mjs` 与 `services/forge-desktop/test/shell-workspace.test.mjs`；从企业 npm 源取伴随包（源地址随包交付、由安装器按网络区域写入终端）、兼容 `0.3.x` 的 Teamflow 目标宿主 Headless 装配、双端实机安装与真实重启交互待验。
+离线与隔离宿主验证覆盖 `tests/companion-manifest.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/init-enterprise-plugin.test.mjs`、`tests/forge-enterprise-host-teamflow-headless.test.mjs`、`packages/forge-engineering-bundle/test/*.test.mjs` 与 `services/forge-desktop/test/shell-workspace.test.mjs`；从企业 npm 源取伴随包（源地址随包交付、由安装器按网络区域写入终端）、兼容 `0.3.x` 的真实第三方 Teamflow 目标宿主装配、双端实机安装与真实重启交互待验。
 
 ## 3. 清单、导出与补丁架构
 

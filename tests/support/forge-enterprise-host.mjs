@@ -143,6 +143,7 @@ export function apply(ctx) {
         };
       }
       if (input.manage) result.manager = await management(root, input);
+      if (input.inspectTeamflowHeadless) result.teamflowHeadless = await inspectTeamflowHeadless(root);
       await writeFile(path, JSON.stringify(result));
       process.exit(0);
     } catch (error) {
@@ -150,6 +151,42 @@ export function apply(ctx) {
       process.exit(1);
     }
   });
+}
+
+async function inspectTeamflowHeadless(ctx) {
+  const modules = ctx.get('clientModules');
+  const entries = [...ctx.loader.entries()];
+  const rows = entries
+    .filter(({ options }) => options.id === 'teamflow-host' || options.id === 'heluo-teamflow-headless')
+    .map((entry) => ({
+      id: entry.options.id,
+      name: entry.options.name,
+      disabled: entry.disabled,
+      active: entry.fiber != null,
+    }));
+  const tools = ctx.get('tools');
+  const definitions = typeof tools?.getAll === 'function' ? tools.getAll() : [];
+  const registeredTools = definitions
+    .map((definition) => definition.name)
+    .filter((name) => typeof name === 'string' && name.startsWith('teamflow_'))
+    .sort();
+  const startTool = typeof tools?.get === 'function' ? tools.get('teamflow_start') : null;
+  let withoutTeamId = null;
+  let withDevTeamId = null;
+  if (startTool && typeof startTool.execute === 'function') {
+    withoutTeamId = await startTool.execute({ requirement: 'deliver issue #1231' }, {});
+    withDevTeamId = await startTool.execute({ requirement: 'deliver issue #1231', teamId: 'dev' }, {});
+  }
+  const graphEntryIds = (modules?.graph?.()?.entries ?? []).map((entry) => entry.id);
+  return {
+    clientPath: modules?.clientPath('dsh-plugin-teamflow') ?? null,
+    graphIncludesTeamflow: graphEntryIds.includes('dsh-plugin-teamflow'),
+    rows,
+    serviceActive: Boolean(ctx.get('teamflow')),
+    registeredTools,
+    withoutTeamId,
+    withDevTeamId,
+  };
 }
 
 

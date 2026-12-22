@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   applyTeamflowHeadlessBlock,
+  ENGINEERING_BUNDLE_PACKAGE,
   hasTeamflowHeadlessBlock,
   isTeamflowUiEscapeEnabled,
   PROFILE_PATCH_FILE,
@@ -12,8 +13,10 @@ import {
   removeTeamflowHeadlessBlock,
   renderTeamflowHeadlessBlock,
   TEAMFLOW_HEADLESS_BEGIN,
+  TEAMFLOW_HEADLESS_DISABLED_EXPR,
   TEAMFLOW_HEADLESS_END,
   TEAMFLOW_HEADLESS_ENTRY_ID,
+  TEAMFLOW_HOST_DISABLED_EXPR,
   TEAMFLOW_HOST_ENTRY_ID,
   TEAMFLOW_HOST_PACKAGE,
   TEAMFLOW_HOST_SUBPATH,
@@ -26,6 +29,14 @@ const tempProfile = (t) => {
   return dir;
 };
 
+const evaluateDisabledExpr = (expr, { env = {}, startedBundles = [] } = {}) => {
+  const ctx = {
+    get: (key) => (key === 'profileContext' ? { startedBundles } : undefined),
+  };
+  const fn = new Function('ctx', 'process', `return Boolean(${expr});`);
+  return fn(ctx, { env });
+};
+
 test('HELUO_TEAMFLOW_UI escape hatch activates only for exact value "1"', () => {
   assert.equal(isTeamflowUiEscapeEnabled({}), false);
   assert.equal(isTeamflowUiEscapeEnabled({ [TEAMFLOW_UI_ESCAPE_ENV]: '' }), false);
@@ -36,13 +47,39 @@ test('HELUO_TEAMFLOW_UI escape hatch activates only for exact value "1"', () => 
   assert.equal(isTeamflowUiEscapeEnabled({ [TEAMFLOW_UI_ESCAPE_ENV]: ' 1 ' }), true);
 });
 
-test('applyTeamflowHeadlessBlock handles empty, empty-array, user entries, CRLF, and idempotency', () => {
+test('!!js disabled expressions handle all cold-start states safely without waiting for async cleanup', () => {
+  const both = [ENGINEERING_BUNDLE_PACKAGE, TEAMFLOW_HOST_PACKAGE];
+  const onlyEngineering = [ENGINEERING_BUNDLE_PACKAGE];
+  const onlyTeamflow = [TEAMFLOW_HOST_PACKAGE];
+
+  // 1. Default Headless (both bundles started, escape off): disable original host, enable headless subpath.
+  assert.equal(evaluateDisabledExpr(TEAMFLOW_HOST_DISABLED_EXPR, { env: {}, startedBundles: both }), true);
+  assert.equal(evaluateDisabledExpr(TEAMFLOW_HEADLESS_DISABLED_EXPR, { env: {}, startedBundles: both }), false);
+
+  // 2. Escape hatch (HELUO_TEAMFLOW_UI=1): 1st cold start enables original host + UI and disables headless subpath.
+  assert.equal(evaluateDisabledExpr(TEAMFLOW_HOST_DISABLED_EXPR, { env: { [TEAMFLOW_UI_ESCAPE_ENV]: '1' }, startedBundles: both }), false);
+  assert.equal(evaluateDisabledExpr(TEAMFLOW_HEADLESS_DISABLED_EXPR, { env: { [TEAMFLOW_UI_ESCAPE_ENV]: '1' }, startedBundles: both }), true);
+  assert.equal(evaluateDisabledExpr(TEAMFLOW_HOST_DISABLED_EXPR, { env: { [TEAMFLOW_UI_ESCAPE_ENV]: ' 1 ' }, startedBundles: both }), false);
+  assert.equal(evaluateDisabledExpr(TEAMFLOW_HEADLESS_DISABLED_EXPR, { env: { [TEAMFLOW_UI_ESCAPE_ENV]: ' 1 ' }, startedBundles: both }), true);
+
+  // 3. Teamflow disabled or uninstalled before restart: headless subpath stays disabled (no resurrection / no ModuleNotFoundError).
+  assert.equal(evaluateDisabledExpr(TEAMFLOW_HEADLESS_DISABLED_EXPR, { env: {}, startedBundles: onlyEngineering }), true);
+
+  // 4. Engineering bundle deselected while Teamflow stays enabled: original Teamflow stays enabled and headless stays disabled.
+  assert.equal(evaluateDisabledExpr(TEAMFLOW_HOST_DISABLED_EXPR, { env: {}, startedBundles: onlyTeamflow }), false);
+  assert.equal(evaluateDisabledExpr(TEAMFLOW_HEADLESS_DISABLED_EXPR, { env: {}, startedBundles: onlyTeamflow }), true);
+
+  // 5. Neither bundle started: headless stays disabled.
+  assert.equal(evaluateDisabledExpr(TEAMFLOW_HEADLESS_DISABLED_EXPR, { env: {}, startedBundles: [] }), true);
+});
+
+test('applyTeamflowHeadlessBlock handles empty, empty-array, YAML --- header, user entries, CRLF, and idempotency', () => {
   const fromEmpty = applyTeamflowHeadlessBlock('');
   assert.equal(fromEmpty.ok, true);
   assert.equal(fromEmpty.changed, true);
   assert.equal(hasTeamflowHeadlessBlock(fromEmpty.text), true);
-  assert.match(fromEmpty.text, new RegExp(`- id: ${TEAMFLOW_HOST_ENTRY_ID}\\n  name: ${TEAMFLOW_HOST_PACKAGE}\\n  disabled: true`, 'u'));
-  assert.match(fromEmpty.text, new RegExp(`- id: ${TEAMFLOW_HEADLESS_ENTRY_ID}\\n      name: ${TEAMFLOW_HOST_SUBPATH}`, 'u'));
+  assert.ok(fromEmpty.text.includes(`- id: ${TEAMFLOW_HOST_ENTRY_ID}\n  name: ${TEAMFLOW_HOST_PACKAGE}\n  disabled: !!js "${TEAMFLOW_HOST_DISABLED_EXPR}"`));
+  assert.ok(fromEmpty.text.includes(`- id: ${TEAMFLOW_HEADLESS_ENTRY_ID}\n      name: ${TEAMFLOW_HOST_SUBPATH}\n      disabled: !!js "${TEAMFLOW_HEADLESS_DISABLED_EXPR}"`));
 
   const idempotent = applyTeamflowHeadlessBlock(fromEmpty.text);
   assert.equal(idempotent.ok, true);
@@ -55,6 +92,19 @@ test('applyTeamflowHeadlessBlock handles empty, empty-array, user entries, CRLF,
   assert.equal(fromArray.changed, true);
   assert.doesNotMatch(fromArray.text, /^\[\]$/mu);
   assert.match(fromArray.text, /^# user header\n# heluo-teamflow-headless:begin/u);
+
+  // Valid YAML document starting with --- separator is accepted and preserved across apply/remove
+  const fromDocStart = applyTeamflowHeadlessBlock('---\n# user header\n- id: forge-devops\n  disabled: false\n');
+  assert.equal(fromDocStart.ok, true);
+  assert.equal(fromDocStart.changed, true);
+  assert.ok(fromDocStart.text.startsWith('---\n# user header\n- id: forge-devops\n  disabled: false\n\n# heluo-teamflow-headless:begin\n'));
+  const removedDocStart = removeTeamflowHeadlessBlock(fromDocStart.text);
+  assert.equal(removedDocStart.ok, true);
+  assert.equal(removedDocStart.text, '---\n# user header\n- id: forge-devops\n  disabled: false\n');
+
+  const bareDocStart = applyTeamflowHeadlessBlock('---\n');
+  assert.equal(bareDocStart.ok, true);
+  assert.equal(removeTeamflowHeadlessBlock(bareDocStart.text).text, '---\n[]\n');
 
   // Existing user entries & comments preserved verbatim, including CRLF line endings
   const userCrlf = '# keep comment\r\n- id: forge-devops\r\n  config:\r\n    timeoutMs: 30000\r\n';
@@ -104,13 +154,19 @@ test('removeTeamflowHeadlessBlock preserves user entries and restores [] when fi
   assert.equal(noop.text, userPatch);
 });
 
-test('apply/remove fail safely on non-sequence YAML or malformed markers without corrupting content', () => {
+test('apply/remove fail safely on non-sequence YAML, multi-doc YAML, or malformed markers without corrupting content', () => {
   const mappingDoc = 'plugins: []\n';
   const badShape = applyTeamflowHeadlessBlock(mappingDoc);
   assert.equal(badShape.ok, false);
   assert.equal(badShape.changed, false);
   assert.equal(badShape.reason, 'unsupported-patch-format');
   assert.equal(badShape.text, mappingDoc);
+
+  const multiDoc = '---\n- id: forge-devops\n---\n- id: heluo-gitee\n';
+  const badMultiDoc = applyTeamflowHeadlessBlock(multiDoc);
+  assert.equal(badMultiDoc.ok, false);
+  assert.equal(badMultiDoc.reason, 'unsupported-patch-format');
+  assert.equal(badMultiDoc.text, multiDoc);
 
   const unclosed = `${TEAMFLOW_HEADLESS_BEGIN}\n- id: teamflow-host\n`;
   assert.equal(applyTeamflowHeadlessBlock(unclosed).ok, false);

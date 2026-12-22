@@ -981,5 +981,25 @@ test('issue #1231: HELUO_TEAMFLOW_UI=1 escape hatch skips Headless block on inst
   await new Promise((resolve) => setTimeout(resolve, 70));
   assert.equal(hasTeamflowHeadlessBlock(readFileSync(patchPath, 'utf8')), false);
   assert.equal(readFileSync(patchPath, 'utf8'), '[]\n');
+  const escapeStatus = await mounted.service.status();
+  assert.equal(escapeStatus.restartRequired, false, 'HELUO_TEAMFLOW_UI=1 already took effect at cold start via !!js');
+
+  // 3. Default startup (without HELUO_TEAMFLOW_UI=1) asynchronously writes Headless block onto an existing Teamflow install
+  const defaultDir = tempProfile(t);
+  const defaultPatchPath = join(defaultDir, PROFILE_PATCH_FILE);
+  const defaultMounted = registerTeamflowRoute({
+    get: (key) => {
+      if (key === 'pluginManager') return startupHost;
+      if (key === 'profileContext') return { dir: defaultDir, startedBundles: [TEAMFLOW_PACKAGE] };
+      return undefined;
+    },
+  }, { autoInstallDelayMs: 25, autoUpdateIntervalMs: 0, env: {} });
+  t.after(() => defaultMounted.dispose());
+  assert.equal(existsSync(defaultPatchPath), false, 'sync startup path must stay I/O-free (P12)');
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  assert.equal(hasTeamflowHeadlessBlock(readFileSync(defaultPatchPath, 'utf8')), true);
+  const defaultStatus = await defaultMounted.service.status();
+  assert.equal(defaultStatus.restartRequired, true);
+  assert.equal(defaultStatus.restartReason, 'headless-patch-updated');
 });
 
