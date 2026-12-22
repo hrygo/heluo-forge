@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-22 |
 | 门禁 | 设计：索引登记与评审；实机：目标内网 WPS 365 私有化实例；发布：`forge-policy` 写动作登记与员工包交付链路（见 §12） |
-| 模块状态 | 可用（0.4.7；离线用例 216 项通过、员工包/契约回归 79 项通过；**V0.5 评审修订项待实现**；目标内网验收与发布前置见 §12） |
+| 模块状态 | 可用（0.5.0；离线用例 234 项通过、员工包/契约回归 80 项通过；V0.5 评审修订项已实现；目标内网验收与发布前置见 §12） |
 
 > 编制依据：目标宿主 DSH 以仓库根 `.dsh-version` 基线为准的宿主接口（`tools`、`credentials`、`webServer`、`slots`、`locale`、`ctx.inject`/`ctx.effect`），以及 WPS 365 私有化 OpenAPI 的授权、换票、签名与 `/v7` 文件接口。接口字段、错误码与处理路径以本插件源码与测试为当前事实；真实内网实例的接口返回、`items[]` 包裹层、`Kso-Date` 容差与登出后 token 是否即时失效属未验项，登记于 §12。
 >
@@ -309,12 +309,12 @@ flowchart TD
 
 | 层级 | 覆盖 | 命令 |
 |---|---|---|
-| 单元 | 配置校验、分组与已移除键报错、`httpTimeoutMs`/`transferTimeoutMs`/`uploadMaxBytes` 透传、签名向量与跨实现交叉验证、OAuth 表单与 SEC 形式、token broker 刷新与会话版本 `epoch`、冲突档位判定与决策令牌一次性消费及本地 `sha256` 指纹绑定、错误归一化、流式下载限长、上传文件名与大小上限、下载基线状态文件原子写/损坏回退/200 条 LRU、壳内受信打开（请求形状与包名/成功日志/拒绝与旧宿主回退/日志不含查询串）、补丁层中性与无打包脚本守卫（V0.5 新增项待补用例） | `node --test test/config.test.mjs test/kso-client.test.mjs test/kso-sign.test.mjs test/signer.test.mjs test/oauth.test.mjs test/token-broker.test.mjs test/upload.test.mjs test/errors.test.mjs test/guards.test.mjs test/trusted-open.test.mjs` |
+| 单元 | 配置校验、分组与已移除键报错、`httpTimeoutMs`/`transferTimeoutMs`/`uploadMaxBytes` 透传、签名向量与跨实现交叉验证、OAuth 表单与 SEC 形式、token broker 刷新与会话版本 `epoch`、冲突档位判定与决策令牌一次性消费及本地 `sha256` 指纹绑定、错误归一化、流式下载限长、上传文件名与大小上限、下载基线状态文件原子写/损坏回退/200 条 LRU、壳内受信打开（请求形状与包名/成功日志/拒绝与旧宿主回退/日志不含查询串）、补丁层中性与无打包脚本守卫 | `node --test test/config.test.mjs test/kso-client.test.mjs test/baselines.test.mjs test/kso-sign.test.mjs test/signer.test.mjs test/oauth.test.mjs test/token-broker.test.mjs test/upload.test.mjs test/errors.test.mjs test/guards.test.mjs test/trusted-open.test.mjs` |
 | 契约/装配 | 宿主 `apply()` 返回 `undefined`、工具注册六个、配置缺失降级、`ctx.inject` 动态到达、`webServer` 路由挂载与卸载、`connection.admit` 所有者准入（owner / 401 / 403 / 503 fail closed）、`/login` 经 `ctx.iam.openTrusted` 与回退及重复调用复用同一进行中尝试（单活）、`profileContext` 缺失退化为无基线 | `node --test test/host.test.mjs test/tools.test.mjs test/integration.test.mjs test/api-prefix.test.mjs` |
 | 客户端 | 卡片与设置页渲染数据、分享链接与「在浏览器打开」、授权跳转落点（受信打开不再开浏览器、回退内置页签/系统浏览器）；确认无预览页签与输入框入口 | `node --test test/client-preview.test.mjs` |
-| 上传链路 | 两段式：第一次预检零 `request_upload`（`ready`/`conflict`/`listingTruncated`）、第二次带 `resolution`+令牌才写；`request_upload`/`commit_upload` 报文、`create`/`copy(rename)`/`overwrite` 参数、令牌重放 `DOCS_DECISION_USED`、目标删除/版本变化与本地指纹变化 `DOCS_CONFLICT_STALE`、投递期间复算 `sha256` 不一致不提交、服务端 `400008007` 定向反查生成新令牌/反查失败降级、工作区边界（符号链接/越界/受保护文件/单句柄 `O_NOFOLLOW`）、切号缓存失效、数据面超时与流取消、补查链接、403 权限文案、内容快照（前 256 KiB 文本/二进制跳过）与策略门拒绝不消费令牌（V0.5 新增项待补用例） | `node --test test/upload.test.mjs test/upload-wire.test.mjs test/tools.test.mjs` |
+| 上传链路 | 两段式：第一次预检零 `request_upload`（`ready`/`conflict`/`listingTruncated`）、第二次带 `resolution`+令牌才写；`request_upload`/`commit_upload` 报文、`create`/`copy(rename)`/`overwrite` 参数、令牌重放 `DOCS_DECISION_USED`、目标删除/版本变化与本地指纹变化 `DOCS_CONFLICT_STALE`、投递期间复算 `sha256` 不一致不提交、服务端 `400008007` 定向反查生成新令牌/反查失败降级、工作区边界（符号链接/越界/受保护文件/单句柄 `O_NOFOLLOW`）、切号缓存失效、数据面超时与流取消、补查链接、403 权限文案、正文快照（前 256 KiB 文本/二进制跳过/工作区外为空）、策略拒绝时令牌不被消费（第二次调用才消费） | `node --test test/upload.test.mjs test/upload-wire.test.mjs test/tools.test.mjs` |
 | 员工包/发布配置契约（仓库根） | `plugin.docs` 命名空间声明、6 键校验与缺键拒绝、密钥清单引用 `docs_dev_app_key` / `docs_office_app_key`、双网 `trustedOpenOrigins` 双 origin 登记形态、`enterprise-config.json` 不含密钥、schema 与骨架同步、构建不执行插件脚本 | `node --test tests/build-employee-package.test.mjs tests/env-contract.test.mjs` |
-| 全量 | 当前 V0.4 基线：`packages/forge-plugin-wps` 离线用例 216 项全通过（0 跳过）；仓库根上述两套回归 79 项通过。V0.5 新增用例实现后更新计数 | `cd packages/forge-plugin-wps && node --test` |
+| 全量 | V0.5 实现后：`packages/forge-plugin-wps` 离线用例 234 项全通过（0 跳过）；仓库根员工包/契约回归 80 项通过 | `cd packages/forge-plugin-wps && node --test` |
 | 实机 | 目标内网实例完成授权、列目录、搜索、详情、下载、上传与冲突（含 `/v7/files/search` 精确名及 `parentId` 过滤行为、`400008007` 实测）、撤权后拒绝；见 §12 未验项 | 目标环境人工/联调取证 |
 
 ## 11. 打包、升级与回退
@@ -342,5 +342,6 @@ flowchart TD
 - 离线回归（2026-12-21，包含壳内登录会话复用接入）：`packages/forge-plugin-wps` `node --test` **216 项通过、0 跳过**；仓库根 `tests/build-employee-package.test.mjs` 与 `tests/env-contract.test.mjs` **79 项通过**。覆盖配置与员工包通道（`plugin.docs` 命名空间、6 键校验、密钥清单引用 `docs_dev_app_key`/`docs_office_app_key`、`enterprise-config.json` 不含密钥、schema 与骨架）、签名（与 `openssl` 交叉验证）、OAuth、token broker 与 `epoch` 缓存失效、上传协议与冲突决策（一次性令牌、重放、目标删除、列表截断、新文件 `fail` 与 `400008007`）、工作区文件边界、流式下载限长、界面端点 `connection.admit` 准入（owner/401/403/503）、壳内受信打开（插件包名与默认回调、请求形状、成功/拒绝/旧宿主回退、日志不泄漏授权 URL 查询串、客户端落点决策）、中性补丁层与无打包脚本守卫、客户端卡片与分享链接。
 - 历史离线回归（2026-12-17/18）：源码树与仓库包均通过当时全部用例；本次修订删除 `scripts/configure.mjs` 与 `test/baked-config.test.mjs`，旧计数不再适用。
 - 目标内网人工验证（2026-12-15 至 2026-12-17，测试实例）：完成企业授权、工具列表可见、列目录与上传流程；曾定位并修复「`apply()` 返回普通对象导致工具不可见」「默认 scope 缺 `kso.file.readwrite` 且换票空 scope 覆盖导致上传 403」「列表与上传缺分享链接」三类问题。上述实测未保留脱敏截图与请求日志，仓库不以此为完整验收证据；完整实机验收仍按 §12 未决项补齐。
-- 设计修订 V0.5（2026-12-22，第二轮评审 9 项）：两段式上传（首次只读预检 + 第二次带令牌写入，全部实际写路径经 `docs.file.upload` 策略门）、内容闸读取待传文件前 256 KiB、单句柄 `O_NOFOLLOW` 与令牌绑定本地 `sha256`/投递期复算、下载基线迁至 Profile 状态文件、控制面/数据面超时拆分 `transferTimeoutMs`、回环单活与双网 origin 登记、`/v7/files/search` 优先检测与 `400008007` 定向反查、默认引用名 `docs_appKey` 统一、设计分支 rebase `main` 解决索引冲突。**本版仅为设计修订，对应实现与测试待后续提交；当前通过计数仍为 V0.4 时点。**
+- 设计修订 V0.5（2026-12-22，第二轮评审 9 项）：两段式上传（首次只读预检 + 第二次带令牌写入，全部实际写路径经 `docs.file.upload` 策略门）、内容闸读取待传文件前 256 KiB、单句柄 `O_NOFOLLOW` 与令牌绑定本地 `sha256`/投递期复算、下载基线迁至 Profile 状态文件、控制面/数据面超时拆分 `transferTimeoutMs`、回环单活与双网 origin 登记、`/v7/files/search` 优先检测与 `400008007` 定向反查、默认引用名 `docs_appKey` 统一、设计分支 rebase `main` 解决索引冲突。
+- V0.5 实现与验证（2026-12-22，PR #1093）：9 项评审修订已在插件实现并落测试——`forge_docs_upload` 恒两段式（首调只读预检返回 `ready`/`conflict` + 令牌、零 `request_upload`，次调带 `resolution`+令牌才写）；`decisionToken` 绑定工作区相对路径/大小/`sha256` 与远端目标，投递前后各复算一次 `sha256`；单句柄 `O_NOFOLLOW` + `fstat` 校验与读取；下载基线落 Profile 状态文件 `forge-docs/baselines.json`（原子写/0600/200 条 LRU/缺 profile 与损坏降级为 `unknown`）；`transferTimeoutMs` 拆分数据面超时；回环单活（重复 `begin` 复用同一 state）；同名检测 `/v7/files/search` 优先、失败回退目录翻页、翻页截断不阻断；`400008007` 定向反查生成新令牌、反查失败降级 `DOCS_UPLOAD_CONFLICT`；导出 `contentSnapshotOf` 供 `docs.file.upload` 登记时作为 `exec.content` 来源（前 256 KiB 文本/二进制跳过/工作区外为空）。插件侧不调用策略门——`docs.file.upload` 动作登记仍是 §12 发布前置，登记后所有实际写路径集中在第二次调用、统一经 `tools/pre-execute`。离线回归 `packages/forge-plugin-wps` **234 项通过、0 跳过**，仓库根员工包/契约回归 **80 项通过**。
 - 未验：真实实例响应包裹层与字段差异、`/v7/files/search` 精确查询与 `parentId` 过滤、`Kso-Date` 容差、登出后 token 失效、撤权后访问拒绝、Windows/银河麒麟目标终端安装与升级，以及桌面壳内登录会话复用的实机验收（#907 / PR #1025 / #1195）。
