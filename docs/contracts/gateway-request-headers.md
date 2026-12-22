@@ -6,23 +6,25 @@
 |---|---|
 | 文档编号 | CORP-DSH-GW-002 |
 | 文档名称 | AI 网关请求头契约 |
-| 版本 | V0.1.0 |
+| 版本 | V0.2.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | DSH 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-02 |
+| 最后更新 | 2026-12-22 |
 | 门禁 | G1 接入契约 |
 
-> 编制依据：企业模型通道的现行实现、2026-11-30 网关书面答复与本机 DSH 回环探针。
+> 编制依据：企业模型通道的现行实现、2026-11-30 网关书面答复、2026-12-17 网关书面材料（模型列表接口说明，产品 2.3.0，文档 2026-12-16）与本机 DSH 回环探针。
+>
+> 2026-12-17 材料固化了模型目录的鉴权、字段与失败语义，并确认额度查询属 UAG 管理控制面；推理链路的 `X-IAM-Token` 出境边界、错误与重试仍待确认。
 >
 > 关联文档：[AI 网关契约](gateway-contract.md)、[DSH 客户端标识设计](../design/client-identification.md)、[forge-iam 实现与验证记录](../design/verification/forge-iam.md)。
 
 ## 1. 适用范围
 
-本契约定义企业模型通道的推理 `POST ${baseURL}/chat/completions` 和目录查询 `GET ${baseURL}/models` 的客户端请求头。两条链路使用同一网关 `baseURL`。推理使用 OpenAI Completions 协议，含普通推理和上下文压缩。鉴权和网关能力阶段见 [AI 网关契约 §4.1](gateway-contract.md#41-身份用途与凭据)。文件端点及其他 DSH 出站请求由 [issue #558](https://github.com/hrygo/heluo-forge/issues/558) 跟踪。
+本契约定义企业模型通道的推理 `POST ${baseURL}/chat/completions` 和目录查询 `GET ${baseURL}/models` 的客户端请求头。两条链路使用同一网关 `baseURL`。目录查询的 2026-12-17 书面路径是 `/api/v1/models`；客户端按 `${baseURL}/models` 拼接，`baseURL` 的最终前缀约定待确认。推理使用 OpenAI Completions 协议，含普通推理和上下文压缩。鉴权和网关能力阶段见 [AI 网关契约 §4.1](gateway-contract.md#41-身份用途与凭据)。文件端点及其他 DSH 出站请求由 [issue #558](https://github.com/hrygo/heluo-forge/issues/558) 跟踪。
 
 HTTP 头名大小写等价。下表使用约定写法，实际接收端可能将头名统一为小写。
 
@@ -38,6 +40,8 @@ HTTP 头名大小写等价。下表使用约定写法，实际接收端可能将
 | `x-deepseek-harness-user-id` | 有有效 IAM 主体时发送 | 省略 | 当前登录主体标识，仅用于审计归因，`member_id` 映射待 IAM 确认 |
 | `x-deepseek-harness-session-id` | 有有效会话 ID 时发送 | 省略 | 宿主请求的 `sessionId`，供关联同一会话 |
 | `x-deepseek-harness-compact` | 仅压缩时发送 | 省略 | `purpose === 'compaction'` 时发送 `1` |
+
+> 2026-12-17 网关书面材料：`GET /api/v1/models` 只要求 `Authorization: Bearer <API Key>`，无其他身份头要求、无请求参数，不走路线 B 的 `X-IAM-Token` 双因子。Heluo 目前仍向目录请求发送 `X-Heluo-Client`、默认 `User-Agent` 等头，网关是否忽略这些额外头待联调确认；目录查询不发送 `X-IAM-Token`、`X-Consumer-Type` 与会话/压缩/用户归因头。
 
 ### 2.1 Heluo 发行版本
 
@@ -84,4 +88,7 @@ HTTP 头名大小写等价。下表使用约定写法，实际接收端可能将
 
 - 2026-11-30 网关书面答复确认，未知头跳过校验，代理保留自定义请求头，UA 以网关收到的值为准。该答复未列请求头长度上限。自定义头的记录与转发以企业联调结果为准。
 - 网关应剥离或覆盖客户端上传的用户标识。会话标识的审计目标留存期为 90 天，待企业联调确认。
+- 2026-12-17 模型目录书面结论：返回 OpenAI 兼容的 `{object:'list', data:[{id, object:'model', created, owned_by}]}`，**没有容量/上下文长度声明字段**；`created` 是列表生成时间，不是模型发布时间；只返回该 Key 有权限的模型。目录查询暂时失败时网关仍可能返回 **200 + 空列表**，客户端不能据此判定「无可用模型」，需按不确定态重试。错误形状为 `{"error":{"code","message"},"request_id"}`，码表见 [AI 网关契约 §4.3](gateway-contract.md#43-超额与错误映射)。
+- **不存在供 API Key 调用的 `/quota`**：额度/用量查询是 UAG 管理控制面接口，使用管理员登录 token，不由桌面客户端或打包产物调用；客户端 V1 不接入额度查询。详见 [AI 网关契约 §4.2](gateway-contract.md#42-额度与计量)。
+- **仍待确认**：推理链路的 `X-IAM-Token` 是否被消费/是否出境进日志、`invalid_iam_token`、限流/过载、`Retry-After` 与重试契约；真实企业网关的地址/路径拼接、SSE 冒号心跳与 User-Agent 实机核验也未完成。接口文档不替代端到端取证。
 - 本机使用仓库 [`.dsh-version`](../../.dsh-version) 对应的已安装 DSH 和合成 IAM、网关运行 `node scripts/probe/run-iam-managed-models-probe.mjs`。探针在接收端记录四类请求的实际头名及允许输出的协议元数据。真实网关的版本匹配优先级、代理处理和审计行为须以企业环境联调验收。

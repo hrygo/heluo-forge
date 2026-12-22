@@ -21,7 +21,7 @@
 
 > 编制依据：2026-10-22 对已安装 DSH 包核验；企业级 AI 网关技术规范 V2.1（正式评审稿，文件状态「正在修改」，审核与批准待定）作为建设标准输入，受管个人助手采用**路线 B（长效凭据 + 实时 IAM 身份令牌双因子凭据协同）**，该路线已由[需求基线](../../requirements/requirements-baseline.md)选定，并确立客户端 `baseUrl` 解耦架构、17 个标准服务路由、SSE 保活心跳过滤与统一错误码处理。本设计为设计层面定稿，不表示已实现、已联调或已批准；上游规范仍在修改，接入契约未冻结，模块实现状态见[设计索引 §2.2](../README.md#22-实现与验证入口)。
 >
-> 关联文档：[AI 网关契约](../../contracts/gateway-contract.md)（CORP-DSH-GW-001 V2.2.0）、[总体架构 ADR-16](../../architecture/platform-architecture.md)、[网关凭据双模式设计](../credential-modes.md)（CORP-DSH-DESIGN-001 V2.1.0）、[客户端标识设计](../client-identification.md)。
+> 关联文档：[AI 网关契约](../../contracts/gateway-contract.md)（CORP-DSH-GW-001 V3.0.3）、[总体架构 ADR-16](../../architecture/platform-architecture.md)、[网关凭据双模式设计](../credential-modes.md)（CORP-DSH-DESIGN-001 V2.1.0）、[客户端标识设计](../client-identification.md)。
 
 ## 1. 结论
 
@@ -38,10 +38,10 @@ V1 的双因子注入、错误分流与 SSE 容错由 `forge-iam` 的受控模�
   - 模型请求拦截器中的双凭据与元数据请求头透明组装。
   - W3C SSE 流式传输中保活注释行（`: ping - <timestamp>\n\n`）的跳过与容错解析。
   - 网关 V2.1 标准错误码与 HTTP 状态码的映射及状态机处置。
-  - 动态模型目录与能力/合规元数据（`capabilities` / `compliance`）解析。
+  - 动态模型目录解析（`id`/`object`/`created`/`owned_by`；2026-12-17 网关材料确认无容量/合规元数据字段；查询失败可能返回 200 + 空列表）。
 - **非职责**：网关服务端配置下发、算力资源池调度以及底座模型权重生命周期管理。
 
-端点清单描述网关对外协议面。客户端 V1 实现 `${baseUrl}/chat/completions` 与 `${baseUrl}/models`；`/quota` 与其余端点随对应管控面开放再接入。
+端点清单描述网关对外协议面。客户端 V1 实现 `${baseUrl}/chat/completions` 与 `${baseUrl}/models`；额度查询属 UAG 管理控制面，不接入客户端 V1；其余端点随对应管控面开放再接入。
 
 ## 3. 架构设计与请求拦截
 
@@ -60,8 +60,8 @@ V1 的双因子注入、错误分流与 SSE 容错由 `forge-iam` 的受控模�
 - 向量与精排：`${baseUrl}/embeddings`、`${baseUrl}/rerank`
 - 多模态：`${baseUrl}/audio/transcriptions`、`${baseUrl}/audio/speech`、`${baseUrl}/images/generations`、`${baseUrl}/moderations`
 - 批量任务：`${baseUrl}/batches`、`${baseUrl}/batches/{batch_id}`
-- 动态模型目录：`${baseUrl}/models`
-- 配额查询：`${baseUrl}/quota`
+- 动态模型目录：`${baseUrl}/models`（2026-12-17 材料路径为 `/api/v1/models`，`baseURL` 前缀约定待确认；只要求 `Authorization: Bearer <API Key>`）
+- 无 API Key 可调用的 `/quota`；额度/用量查询属 UAG 管理控制面（见网关契约 §4.2）
 - 凭据自服务申领与轮换：`${baseUrl}/credentials/self-service/issue`、`${baseUrl}/credentials/self-service/rotate`
 - MCP 与 Agent 端点：`/aig/mcp/v1/{server_name}/mcp`、`/aig/agents/v1/{agent_id}/card`、`/aig/agents/v1/{agent_id}/tasks`（独立前缀）
 
