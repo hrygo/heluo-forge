@@ -8328,11 +8328,21 @@ test('package sources: a file takes the marked lines beside the user’s own lin
   assert.equal(npmrc(profile, NPM_DEV, { own: true }).text, owned);
   assert.deepEqual(npmrc(owned, NPM_DEV, { own: true }), { text: null });
   assert.equal(npmrc(owned, NPM_OFFICE, { own: true }).text, `a=1\r\nb=2\n; ${SOURCE_MARKER}\r\nregistry=${NPM_OFFICE}\r\n; ${SOURCE_END_MARKER}\r\n`);
-  // 结束标记之后的用户行（即便同名如 trusted-host）原样保留。
+  // 结束标记之后的用户非冲突行原样保留；但同小节内若已有用户自定义 trusted-host，切换到 HTTP 索引时不能写出重复键。
   const withOwn = `${NPMRC_TEXT(NPM_DEV)}//npm-oa-7d2b.corp.example/:always-auth=true\n`;
   assert.equal(npmrc(withOwn, NPM_OFFICE).text, `${NPMRC_TEXT(NPM_OFFICE)}//npm-oa-7d2b.corp.example/:always-auth=true\n`);
   const withAdjacentTrustedHost = `${PIP_TEXT(PYPI_DEV)}trusted-host = other.corp.example\n`;
-  assert.equal(pipconf(withAdjacentTrustedHost, PYPI_OFFICE, OFFICE_HOST).text, `${PIP_TEXT(PYPI_OFFICE, OFFICE_HOST)}trusted-host = other.corp.example\n`);
+  assert.deepEqual(pipconf(withAdjacentTrustedHost, PYPI_OFFICE, OFFICE_HOST), { conflict: 'trusted-host' });
+  assert.deepEqual(pipconf(withAdjacentTrustedHost, PYPI_DEV), { text: null });
+  // 不同小节里的 trusted-host 与 [global] 不冲突。
+  const trustedHostInInstall = `[install]\ntrusted-host = other.corp.example\n`;
+  assert.equal(pipconf(trustedHostInInstall, PYPI_OFFICE, OFFICE_HOST).text, `${trustedHostInInstall}${PIP_TEXT(PYPI_OFFICE, OFFICE_HOST)}`);
+  // pip 合法的冒号写法与带注释的小节头都能识别，不重复写入 index-url 或 [global]。
+  assert.deepEqual(pipconf('[global]\nindex-url: https://custom.corp.example/simple\n', PYPI_DEV), { kept: true });
+  const commentedGlobal = '[global] # settings\ntimeout = 30\n';
+  const afterCommented = pipconf(commentedGlobal, PYPI_DEV).text;
+  assert.equal(afterCommented, `[global] # settings\ntimeout = 30\n# ${SOURCE_MARKER}\nindex-url = ${PYPI_DEV}\n# ${SOURCE_END_MARKER}\n`);
+  assert.equal(pipconf(afterCommented, PYPI_OFFICE, OFFICE_HOST).text, `[global] # settings\ntimeout = 30\n# ${SOURCE_MARKER}\nindex-url = ${PYPI_OFFICE}\ntrusted-host = ${OFFICE_HOST}\n# ${SOURCE_END_MARKER}\n`);
   // 兼容旧版单行标记：换网或重跑时自动补齐结束标记，且按工具键集停止（不误删紧随其后的其他键）。
   const legacyNpm = `; ${SOURCE_MARKER}\nregistry=${NPM_DEV}\ntrusted-host = keep.corp.example\n`;
   assert.equal(
@@ -8618,4 +8628,175 @@ test('package sources: a file the installer cannot write is reported and the ins
   assert.equal(readFileSync(written, 'utf8'), `[global]\ntimeout = 30\n# ${SOURCE_MARKER}\nindex-url = ${PYPI_DEV}\n# ${SOURCE_END_MARKER}\n`, '用户自己的行在前，包源行写在小节内');
   if (process.platform !== 'win32') assert.equal(statSync(written).mode & 0o777, 0o644, '已有文件的权限保留');
   assert.deepEqual(readdirSync(dirname(written)).filter((name) => name.endsWith('.tmp')), [], '不留临时文件');
+});
+
+test('package sources: pip config respects colon index-url, section comments, avoids duplicate trusted-host, and stays valid for Python configparser', async (t) => {
+  const parseWithPython = (filePath) => {
+    const py = spawnSync('python3', ['-c', 'import configparser, json, sys; cp = configparser.RawConfigParser(); cp.read(sys.argv[1], encoding="utf-8"); print(json.dumps({s: dict(cp.items(s)) for s in cp.sections()}))', filePath], { encoding: 'utf8' });
+    if (py.error?.code === 'ENOENT') return null;
+    assert.equal(py.status, 0, `Python configparser 应能严格解析 ${filePath}：${py.stderr}`);
+    return JSON.parse(py.stdout);
+  };
+
+  // 场景 1：冒号写法的 index-url 应被识别为用户自定义源，原样保留。
+  const colonFx = foundationFixture(t);
+  writePackageSourceRules(colonFx.root);
+  const colonPip = userConfigPaths(colonFx).pip;
+  mkdirSync(dirname(colonPip), { recursive: true });
+  const colonOriginal = '[global]\nindex-url: https://custom.corp.example/simple\n';
+  writeFileSync(colonPip, colonOriginal);
+  const colonOut = await colonFx.run(writeFoundationRelease(colonFx.root), '--network-zone', 'office');
+  assert.equal(colonOut.code, 0, JSON.stringify(colonOut.result));
+  assert.equal(colonOut.result.packageSources.files.pip.status, 'kept');
+  assert.equal(readFileSync(colonPip, 'utf8'), colonOriginal);
+  const colonParsed = parseWithPython(colonPip);
+  if (colonParsed !== null) assert.equal(colonParsed.global['index-url'], 'https://custom.corp.example/simple');
+
+  // 场景 2：[global] 带尾注：首次安装、换网（HTTPS -> HTTP）与重跑都不产生重复小节。
+  const commentFx = foundationFixture(t);
+  const commentRelease = writeFoundationRelease(commentFx.root);
+  writePackageSourceRules(commentFx.root);
+  const commentPip = userConfigPaths(commentFx).pip;
+  mkdirSync(dirname(commentPip), { recursive: true });
+  writeFileSync(commentPip, '[global] # settings\ntimeout = 30\n');
+  const first = await commentFx.run(commentRelease, '--network-zone', 'dev');
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  assert.equal(first.result.packageSources.files.pip.status, 'written');
+  const firstParsed = parseWithPython(commentPip);
+  if (firstParsed !== null) assert.equal(firstParsed.global['index-url'], PYPI_DEV);
+
+  const switched = await commentFx.run(commentRelease, '--network-zone', 'office');
+  assert.equal(switched.code, 0, JSON.stringify(switched.result));
+  assert.equal(switched.result.packageSources.files.pip.status, 'written');
+  const switchedParsed = parseWithPython(commentPip);
+  if (switchedParsed !== null) {
+    assert.equal(switchedParsed.global['index-url'], PYPI_OFFICE);
+    assert.equal(switchedParsed.global['trusted-host'], 'pypi-oa-9f4e.corp.example');
+  }
+
+  const rerun = await commentFx.run(commentRelease, '--network-zone', 'office');
+  assert.equal(rerun.code, 0, JSON.stringify(rerun.result));
+  assert.equal(rerun.result.packageSources.files.pip.status, 'unchanged');
+  parseWithPython(commentPip);
+
+  // 场景 3：[global] 已有用户 trusted-host，安装 HTTP 索引时拒绝重复写入并保留原文件。
+  const hostFx = foundationFixture(t);
+  writePackageSourceRules(hostFx.root);
+  const hostPip = userConfigPaths(hostFx).pip;
+  mkdirSync(dirname(hostPip), { recursive: true });
+  const hostOriginal = '[global]\ntrusted-host = other.corp.example\n';
+  writeFileSync(hostPip, hostOriginal);
+  const hostOut = await hostFx.run(writeFoundationRelease(hostFx.root), '--network-zone', 'office');
+  assert.equal(hostOut.code, 0, JSON.stringify(hostOut.result));
+  assert.equal(hostOut.result.packageSources.files.pip.status, 'failed');
+  assert.equal(hostOut.result.packageSources.files.pip.reason, 'conflicting-trusted-host');
+  assert.equal(readFileSync(hostPip, 'utf8'), hostOriginal, '无法安全合并时原文件逐字节不变');
+  const hostParsed = parseWithPython(hostPip);
+  if (hostParsed !== null) assert.equal(hostParsed.global['trusted-host'], 'other.corp.example');
+});
+
+test('package sources: profile .npmrc never overwrites user ~/.npmrc through symlink or shared path, while user symlinks remain supported', async (t) => {
+  if (process.platform !== 'win32') {
+    // profile/.npmrc 链接到用户 ~/.npmrc：禁止穿透覆盖用户自定义 registry，且用户级回执准确报 kept。
+    const fx = foundationFixture(t);
+    writePackageSourceRules(fx.root);
+    const userNpmrc = userConfigPaths(fx).npmrc;
+    const customContent = 'registry=https://custom.corp.example/\n';
+    writeFileSync(userNpmrc, customContent, { mode: 0o600 });
+    const profileNpmrc = join(resolve(fx.profileDir), '.npmrc');
+    mkdirSync(dirname(profileNpmrc), { recursive: true });
+    symlinkSync(userNpmrc, profileNpmrc);
+    const out = await fx.run(writeFoundationRelease(fx.root), '--network-zone', 'office');
+    assert.equal(out.code, 0, JSON.stringify(out.result));
+    assert.equal(readFileSync(userNpmrc, 'utf8'), customContent, '用户自定义源必须逐字节不变');
+    assert.equal(out.result.packageSources.files.profileNpmrc.status, 'failed');
+    assert.equal(out.result.packageSources.files.profileNpmrc.reason, 'symlink-target-forbidden');
+    assert.equal(out.result.packageSources.files.npmrc.status, 'kept');
+
+    // 用户级 ~/.npmrc 自身为符号链接（profile/.npmrc 为普通文件）仍正常经链接写入。
+    const userLinkFx = foundationFixture(t);
+    writePackageSourceRules(userLinkFx.root);
+    const dotNpmrc = join(userLinkFx.home, 'dotfiles', '.npmrc');
+    mkdirSync(dirname(dotNpmrc), { recursive: true });
+    writeFileSync(dotNpmrc, 'always-auth=false\n', { mode: 0o644 });
+    symlinkSync(dotNpmrc, userConfigPaths(userLinkFx).npmrc);
+    const userLinkOut = await userLinkFx.run(writeFoundationRelease(userLinkFx.root), '--network-zone', 'dev');
+    assert.equal(userLinkOut.code, 0, JSON.stringify(userLinkOut.result));
+    assert.equal(userLinkOut.result.packageSources.files.profileNpmrc.status, 'written');
+    assert.equal(userLinkOut.result.packageSources.files.npmrc.status, 'written');
+    assert.equal(readFileSync(dotNpmrc, 'utf8'), `always-auth=false\n${NPMRC_TEXT(NPM_DEV)}`);
+    assert.equal(statSync(dotNpmrc).mode & 0o777, 0o644);
+  }
+
+  // 环境变量把用户级 npmrc 指到 profile/.npmrc 同一路径时，也禁止按 own 规则覆盖用户源。
+  const sharedFx = foundationFixture(t);
+  writePackageSourceRules(sharedFx.root);
+  const sharedPath = join(resolve(sharedFx.profileDir), '.npmrc');
+  mkdirSync(dirname(sharedPath), { recursive: true });
+  const sharedContent = 'registry=https://custom.corp.example/\n';
+  writeFileSync(sharedPath, sharedContent);
+  sharedFx.useInstaller((input) => runInit({ ...input, env: { ...input.env, npm_config_userconfig: sharedPath } }));
+  const sharedOut = await sharedFx.run(writeFoundationRelease(sharedFx.root), '--network-zone', 'office');
+  assert.equal(sharedOut.code, 0, JSON.stringify(sharedOut.result));
+  assert.equal(readFileSync(sharedPath, 'utf8'), sharedContent);
+  assert.equal(sharedOut.result.packageSources.files.profileNpmrc.status, 'failed');
+  assert.equal(sharedOut.result.packageSources.files.profileNpmrc.reason, 'shared-with-user-config');
+  assert.equal(sharedOut.result.packageSources.files.npmrc.status, 'kept');
+});
+
+test('package sources: late-stage failure rolls back profile .npmrc and leaves no user-level files behind, and retry succeeds', async (t) => {
+  // 准备未选择插件市场的旧 profile，三处包源配置均不存在。
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const first = await fx.run(release);
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  const manifestPath = join(fx.profileDir, 'package.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((name) => name !== PLUGIN_MARKET_BUNDLE);
+  const cleanManifestText = `${JSON.stringify(manifest, null, 2)}\n`;
+  writeFileSync(manifestPath, cleanManifestText);
+
+  // 加入包源规则，并在核验（profile/.npmrc 已写入之后）向末期市场选择写入注入故障。
+  writePackageSourceRules(fx.root);
+  const profileNpmrc = join(resolve(fx.profileDir), '.npmrc');
+  const paths = userConfigPaths(fx);
+  let injectLateFailure = true;
+  fx.useInstaller((input) => runInit({
+    ...input,
+    exec(command, args, opts) {
+      const result = input.exec(command, args, opts);
+      if (injectLateFailure && args.includes('--dump-config')) {
+        // profile/.npmrc 此时应已提前写入；破坏 package.json 让末期 enablePluginMarketBundle 抛错。
+        assert.equal(existsSync(profileNpmrc), true, '故障注入前 profile/.npmrc 应已写入');
+        writeFileSync(manifestPath, '{invalid-json');
+      }
+      return result;
+    },
+  }));
+
+  const failed = await fx.run(release, '--network-zone', 'office');
+  assert.equal(failed.code, 1, '末期写入失败时安装器应返回退出码 1');
+  assert.equal(existsSync(profileNpmrc), false, '新创建的 profile/.npmrc 应已回滚删除');
+  assert.equal(existsSync(paths.npmrc), false, '末期失败时不应落盘用户级 ~/.npmrc');
+  assert.equal(existsSync(paths.pip), false, '末期失败时不应落盘用户级 pip 配置');
+
+  // 已有旧 profile/.npmrc 时，末期失败应恢复原内容与权限。
+  writeFileSync(manifestPath, cleanManifestText);
+  const oldProfileContent = 'always-auth=false\n';
+  writeFileSync(profileNpmrc, oldProfileContent, { mode: 0o640 });
+  const failedWithOld = await fx.run(release, '--network-zone', 'office');
+  assert.equal(failedWithOld.code, 1);
+  assert.equal(readFileSync(profileNpmrc, 'utf8'), oldProfileContent, '旧 profile/.npmrc 内容应原样恢复');
+  if (process.platform !== 'win32') assert.equal(statSync(profileNpmrc).mode & 0o777, 0o640, '旧 profile/.npmrc 权限应原样恢复');
+  assert.equal(existsSync(paths.npmrc), false);
+  assert.equal(existsSync(paths.pip), false);
+
+  // 恢复后重试成功，三处配置全部落盘。
+  injectLateFailure = false;
+  writeFileSync(manifestPath, cleanManifestText);
+  const recovered = await fx.run(release, '--network-zone', 'office');
+  assert.equal(recovered.code, 0, JSON.stringify(recovered.result));
+  assert.deepEqual(statusesOf(recovered), { profileNpmrc: 'written', npmrc: 'written', pip: 'written' });
+  assert.equal(readFileSync(paths.npmrc, 'utf8'), NPMRC_TEXT(NPM_OFFICE));
+  assert.equal(readFileSync(paths.pip, 'utf8'), PIP_TEXT(PYPI_OFFICE, 'pypi-oa-9f4e.corp.example'));
 });
