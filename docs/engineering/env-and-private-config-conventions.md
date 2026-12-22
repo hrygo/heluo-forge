@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V1.1.0 |
+| 版本 | V1.1.1 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-20 |
+| 最后更新 | 2026-12-22 |
 | 门禁 | 新增、改名或退役发布配置键，登记可随员工包交付的桌面扩展，改动仓库构建配置文件 `deploy/build.json` 的形状或读取方式，或修改制包脚本的配置入口时对照复核；改声明后运行 `node scripts/env-contract.mjs report` 核对清单，并运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json` 重新生成 JSON Schema。各条款的实现状态见 §1.3 |
 | 确认人 | 项目负责人（当前用户） |
 | 确认日期 | 2026-12-19 |
@@ -346,11 +346,13 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 {
   "build": {
     "desktopExtensions": "forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm, forge-plugin-desktop-actions",
-    "extensionZones": { "forge-plugin-xiaoyuan": "office", "forge-plugin-experts": "dev" },
+    "extensionZones": { "forge-plugin-experts": "dev" },
     "disabledExtensions": "forge-plugin-devops-workbench, forge-plugin-experts"
   }
 }
 ```
+
+当前构建配置保留专家插件的开发测试网限制。小原 AI 助手在开发测试网和办公网均随包安装。出包前应核对发布配置文档中的 `plugin.xiaoyuan.botName` 以及 `dev`、`office` 两组连接参数和令牌，共 9 个必填键。
 
 - 一个 JSON 对象，只有 `build` 一段。段里是 `desktopExtensions`、可选的 `disabledExtensions`，以及可以限定网络的每个插件一个 `extensionZones.<插件目录名>`；取值都是字符串。列表、禁用列表与区域键用插件在 `packages/` 下的目录名称呼一个插件，如 `forge-plugin-xiaoyuan`，写完整包名 `@heluo/forge-plugin-xiaoyuan` 也认；登记表里的角色短名（如 `xiaoyuan`）不认，报错列出可以写的目录名。别的部分或别的键报 `CONFIG_UNKNOWN_KEY`；不是合法 JSON、不是对象、取值不是字符串，报 `CONFIG_INVALID`。报错点名文件与键在段里的位置，如 `deploy/build.json: build.desktopExtensions`，不回显取值。
 - 插件与区域的规则与文档携带它们时相同：插件取自登记表，至多一次；区域键只对列表里有的插件有意义，取值是 `dev`、`office` 或两者。禁用列表只接受已列在 `desktopExtensions` 中的登记扩展，每个至多一次；未知、重复、未随包的条目与走专属装配通道的研发套件、小原均报 `CONFIG_INVALID`。禁用标记写入员工包清单对应扩展行的 `disabled: true`，不改变 tarball 内容与桌面暂存资产；安装器把该归档装入 profile 依赖，但不写入 `dsh.profile.bundles`，再次安装与升级保持不选中；从禁用列表移除后，下一次安装恢复选中。

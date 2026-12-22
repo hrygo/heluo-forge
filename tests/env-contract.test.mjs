@@ -119,16 +119,11 @@ const recordOf = (extra = {}) => flatOf(extra);
 /** The network zone entries: the repository's build configuration limits extensions to networks, so a document the build accepts gives both. */
 const ZONES = Object.freeze({ 'common.networkZones.dev': 'http://devops-dev.corp.example', 'common.networkZones.office': 'http://devops-oa.corp.example' });
 /**
- * The Xiaoyuan keys the repository's build configuration makes a document give: it lists the plugin
- * for the office network alone, so its office block and the bot's name. The dev block is not delivered.
- */
-const OFFICE = Object.freeze(Object.fromEntries(Object.entries(XIAOYUAN).filter(([path]) => path.startsWith('plugin.xiaoyuan.office.') || path === 'plugin.xiaoyuan.botName')));
-/**
  * A document the build accepts under the repository's extension list: the fixture's values, the
  * license, the network zone entries and the keys of the extensions the list names. A command judges
  * against the checkout's list and no other, so this is every document a command accepts.
  */
-const acceptedOf = (extra = {}) => releaseDocumentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED', ...ZONES, ...OFFICE, ...extra });
+const acceptedOf = () => releaseDocumentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED', ...ZONES, ...XIAOYUAN });
 
 /** The same document with one leaf added or replaced, at its path: `withLeaf(source, 'plugin.xiaoyuan.dev.secrets.pulsarToken', 'x')`. */
 function withLeaf(source, path, value) {
@@ -1176,13 +1171,12 @@ test('the command judges a document with the build\'s own rules and prints no va
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const document = join(root, 'release-config.json');
   const write = (source) => writeFileSync(document, JSON.stringify(source, null, 2), { mode: 0o600 });
-  // Which extensions the package carries is judged from the repository's build configuration. The
-  // command reads the checkout's own, as the workflow does, and takes no list of its own: there is
-  // no other list for a document to be judged against. The cases below follow what the file lists,
-  // Xiaoyuan for the office network and the engineering suite; they change with `deploy/build.json`.
+  // The command and the workflow both use the checkout's own extension list.
   const repository = desktopExtensionsOf(buildConfigOf(REPO));
   const followsTheFile = 'this case follows the repository\'s build configuration: change it with deploy/build.json';
-  assert.deepEqual(repository.find(({ package: packageName }) => packageName === '@heluo/forge-plugin-xiaoyuan')?.networkZones, ['office'], followsTheFile);
+  for (const network of ['dev', 'office']) {
+    assert.equal(extensionDelivers(repository, 'xiaoyuan', `${network}.secrets.pulsarToken`), true, followsTheFile);
+  }
   assert.equal(repository.some(({ package: packageName }) => packageName === '@heluo/forge-engineering-bundle'), true, followsTheFile);
   // A document the build accepts.
   write(acceptedOf());
@@ -1251,11 +1245,10 @@ test('the command judges a document with the build\'s own rules and prints no va
     /CONFIG_INVALID: common\.packageSources\.dev\.pythonIndex must not contain embedded credentials/u);
   refused(withLeaf(acceptedOf(), 'common.packageSources.office.pythonIndex', 'https://pypi-oa-9f4e.corp.example/simple?mirror=1'),
     /CONFIG_INVALID: common\.packageSources\.office\.pythonIndex must not contain a query or a fragment/u);
-  // Under the repository's build configuration Xiaoyuan is limited to the office network, so its
-  // own zone rule is judged first: a document without the entries names the build configuration.
+  // The experts plugin still requires a zone decision even though Xiaoyuan ships to both networks.
   const withoutZones = acceptedOf();
   delete withoutZones.common.networkZones;
-  refused(withoutZones, /DESKTOP_CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-xiaoyuan limits forge-plugin-xiaoyuan to networks, but the configuration gives no network zone entries/u);
+  refused(withoutZones, /DESKTOP_CONFIG_INVALID: deploy\/build\.json: build\.extensionZones\.forge-plugin-experts limits forge-plugin-experts to networks, but the configuration gives no network zone entries/u);
   // The package sources need the zone entries as well: without any extension limited to networks,
   // the package source refusal is the one named.
   const sourcesWithoutZones = flatOf();
@@ -1268,17 +1261,12 @@ test('the command judges a document with the build\'s own rules and prints no va
   refused(withLeaf(acceptedOf(), 'common.build.desktopExtensions', 'engineering'), /CONFIG_INVALID: common\.build\.desktopExtensions cannot come from the release configuration: .*deploy\/build\.json/u);
   refused(withLeaf(acceptedOf(), 'common.build.disabledExtensions', 'forge-plugin-experts'), /CONFIG_INVALID: common\.build\.disabledExtensions cannot come from the release configuration: .*deploy\/build\.json/u);
   refused(withLeaf(acceptedOf(), 'common.build.extensionZones.forge-plugin-experts', 'office'), /CONFIG_INVALID: common\.build\.extensionZones cannot come from the release configuration: .*deploy\/build\.json/u);
-  // A listed extension is held to its keys, naming the file that lists it and the paths the
-  // document leaves out.
-  refused(releaseDocumentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED', ...ZONES, 'plugin.xiaoyuan.botName': XIAOYUAN['plugin.xiaoyuan.botName'] }),
-    /CONFIG_INVALID: deploy\/build\.json: build\.desktopExtensions lists forge-plugin-xiaoyuan, so its five keys are required; not set: plugin\.xiaoyuan\.office\.apiBaseUrl, plugin\.xiaoyuan\.office\.brokerUrl, plugin\.xiaoyuan\.office\.pulsarNamespace, plugin\.xiaoyuan\.office\.secrets\.pulsarToken\n$/u);
-  // What the list leaves out is not an error: the values of a network an extension is not limited
-  // to stay in the document and are not delivered, and so does a registry, whichever of its keys
-  // are written.
-  for (const extra of [XIAOYUAN]) {
-    write(acceptedOf(extra));
-    const leftOut = run('validate', document);
-    assert.equal(leftOut.status, 0, `${leftOut.stderr}`);
+  // A document missing either network must name the four missing keys, including the token.
+  for (const network of ['dev', 'office']) {
+    const incomplete = acceptedOf();
+    delete incomplete.plugin.xiaoyuan[network];
+    const missing = Object.keys(XIAOYUAN).filter(path => path.startsWith(`plugin.xiaoyuan.${network}.`));
+    refused(incomplete, new RegExp(`CONFIG_INVALID: deploy/build\\.json: build\\.desktopExtensions lists forge-plugin-xiaoyuan, so its nine keys are required; not set: ${missing.join(', ').replaceAll('.', '\\.')}\\n$`, 'u'));
   }
   refused(withLeaf(acceptedOf(), 'common.desktop.feedUrl', 'ftp://update-7c2a.corp.example/feed'), /CONFIG_INVALID: common\.desktop\.feedUrl must use https/u);
   // The update public key is written on one line and judged as a key; the refusal names the path and keeps the value out.
@@ -1403,12 +1391,20 @@ test('staging reads the Secret, masks each value and writes the document for the
   const again = run(JSON.stringify(source));
   assert.equal(again.status, 1);
   assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), source);
-  // The values of a network an extension is not limited to are to be seen all the same: the
-  // document is staged, and the summary names the keys not delivered, by path only.
+  // Stage the same document against a separate office-only checkout to exercise the omission report.
+  const limited = join(root, 'office-only');
+  mkdirSync(join(limited, 'deploy'), { recursive: true });
+  for (const directory of ['scripts', 'packages', 'services', 'node_modules']) {
+    symlinkSync(join(REPO, directory), join(limited, directory), 'junction');
+  }
+  writeFileSync(join(limited, 'deploy', 'build.json'), JSON.stringify({
+    build: { desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: { 'forge-plugin-xiaoyuan': 'office' } },
+  }));
   const leftSummary = join(root, 'left-summary.md');
   const devKeys = Object.keys(XIAOYUAN).filter((path) => path.startsWith('plugin.xiaoyuan.dev.'));
-  const noticed = spawnSync(process.execPath, [COMMAND, 'stage', '--output', join(root, 'staged', 'noticed.json')], {
-    cwd: REPO, encoding: 'utf8', env: { ...secretOf(acceptedOf(XIAOYUAN)), GITHUB_STEP_SUMMARY: leftSummary },
+  const noticed = spawnSync(process.execPath, ['--preserve-symlinks-main', '--preserve-symlinks',
+    join(limited, 'scripts', 'env-contract.mjs'), 'stage', '--output', join(root, 'staged', 'noticed.json')], {
+    cwd: limited, encoding: 'utf8', env: { ...secretOf(source), GITHUB_STEP_SUMMARY: leftSummary },
   });
   assert.equal(noticed.status, 0, noticed.stderr);
   const noticedText = readFileSync(leftSummary, 'utf8');

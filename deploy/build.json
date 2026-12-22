@@ -2,7 +2,6 @@
   "build": {
     "desktopExtensions": "forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm, forge-plugin-desktop-actions",
     "extensionZones": {
-      "forge-plugin-xiaoyuan": "office",
       "forge-plugin-experts": "dev"
     },
     "disabledExtensions": "forge-plugin-devops-workbench, forge-plugin-experts"
