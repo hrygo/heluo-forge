@@ -161,6 +161,26 @@ export function computeCompactionBudget(contextWindow, maxTokens, compactionBudg
   };
 }
 
+/**
+ * Compute the largest safe-integer maxTokens that keeps DSH compaction solvable
+ * for a given contextWindow and compaction budget. Returns null when no positive
+ * maxTokens can satisfy the budget (e.g. contextWindow <= 38096 for defaults).
+ */
+export function maxSolvableMaxTokens(contextWindow, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
+  if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0) return null;
+  const headroomTokens = Number.isFinite(compactionBudget?.headroomTokens) && compactionBudget.headroomTokens >= 0
+    ? compactionBudget.headroomTokens : DEFAULT_COMPACTION_BUDGET.headroomTokens;
+  let high = contextWindow - Math.ceil(headroomTokens) - 1;
+  if (high < 1 || !computeCompactionBudget(contextWindow, 1, compactionBudget).solvable) return null;
+  let low = 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (computeCompactionBudget(contextWindow, mid, compactionBudget).solvable) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
 function modelLabel(id, opt, model) {
   const name = (typeof opt?.name === 'string' && opt.name.trim()) || (typeof model?.name === 'string' && model.name.trim());
   return name && name !== id ? `${name}（${id}）` : id;
@@ -188,7 +208,9 @@ export function restoreModelOption(opt, {
   deferCompaction = false,
 } = {}) {
   const fields = opt && typeof opt === 'object' && !Array.isArray(opt) ? { ...opt } : {};
-  if (contextWindowIssue(fields.contextWindow, maxContextWindow)) delete fields.contextWindow;
+  const ctxIssue = contextWindowIssue(fields.contextWindow, maxContextWindow);
+  if (ctxIssue === 'invalid') delete fields.contextWindow;
+  else if (ctxIssue === 'exceeds_max') fields.contextWindow = formatCapacity(maxContextWindow) || String(maxContextWindow);
   if (maxTokensIssue(fields.maxTokens)) delete fields.maxTokens;
   const hasContext = !isBlankCapacity(fields.contextWindow);
   const hasMaxTokens = !isBlankCapacity(fields.maxTokens);
@@ -200,14 +222,23 @@ export function restoreModelOption(opt, {
     && (!deferCompaction || model || (hasContext && hasMaxTokens));
   if (shouldCheckCompaction) {
     const base = baseCapacities(model);
-    const checkSolvable = () => {
-      const effectiveW = !isBlankCapacity(fields.contextWindow) ? parseCapacity(fields.contextWindow) : base.contextWindow;
-      const effectiveO = !isBlankCapacity(fields.maxTokens) ? parseCapacity(fields.maxTokens) : base.maxTokens;
-      return computeCompactionBudget(effectiveW, effectiveO, compactionBudget).solvable;
-    };
-    if (!checkSolvable()) {
-      if (hasMaxTokens) delete fields.maxTokens;
-      if (!checkSolvable() && hasContext) delete fields.contextWindow;
+    const currentW = () => !isBlankCapacity(fields.contextWindow) ? parseCapacity(fields.contextWindow) : base.contextWindow;
+    const currentO = () => !isBlankCapacity(fields.maxTokens) ? parseCapacity(fields.maxTokens) : base.maxTokens;
+    const isSolvable = () => computeCompactionBudget(currentW(), currentO(), compactionBudget).solvable;
+    if (!isSolvable()) {
+      if (hasMaxTokens) {
+        const clampedO = maxSolvableMaxTokens(currentW(), compactionBudget);
+        if (clampedO !== null) fields.maxTokens = formatCapacity(clampedO) || String(clampedO);
+        else delete fields.maxTokens;
+      }
+      if (!isSolvable() && hasContext) {
+        delete fields.contextWindow;
+        if (!isBlankCapacity(fields.maxTokens) && !isSolvable()) {
+          const clampedO = maxSolvableMaxTokens(base.contextWindow, compactionBudget);
+          if (clampedO !== null) fields.maxTokens = formatCapacity(clampedO) || String(clampedO);
+          else delete fields.maxTokens;
+        }
+      }
     }
   }
   return fields;

@@ -2459,15 +2459,15 @@ test('context recovery drops only obsolete overrides, including absent models, w
   await f.runtime.ready;
   const current = f.runtime.getView();
   assert.deepEqual(current.modelOptions, {
-    flash: { maxTokens: '128K', name: 'Flash', reasoningEfforts: { high: 'high' } },
+    flash: { contextWindow: '256K', maxTokens: '128K', name: 'Flash', reasoningEfforts: { high: 'high' } },
     chat: { contextWindow: '256K' },
-    manual: { inputModalities: ['text', 'image'] },
-    absent: { name: 'Saved' },
+    manual: { contextWindow: '256K', inputModalities: ['text', 'image'] },
+    absent: { contextWindow: '256K', name: 'Saved' },
   });
   assert.equal(current.defaultModelId, 'flash');
   assert.deepEqual(current.enabled, Object.keys(legacy.models));
   const byId = id => current.models.find(model => model.id === id);
-  assert.equal(byId('flash').contextWindow, 1000000);
+  assert.equal(byId('flash').contextWindow, 256000);
   assert.equal(byId('chat').gatewayContextWindow, 128000);
   assert.equal(byId('chat').contextWindow, 256000);
   assert.equal(byId('manual').contextWindow, 256000);
@@ -2494,7 +2494,7 @@ test('context recovery also applies to a default-only merge from a peer Host', a
     async saveSelection() { return merged; },
   }, { defaultModelId: 'enterprise-chat' });
   const view = f.runtime.getView();
-  assert.deepEqual(view.modelOptions, { 'enterprise-chat': { maxTokens: '32K' } });
+  assert.deepEqual(view.modelOptions, { 'enterprise-chat': { contextWindow: '256K', maxTokens: '32K' } });
   assert.equal(view.models[0].contextWindow, 256000);
   assert.equal(merged.models['enterprise-chat'].contextWindow, '1M');
 });
@@ -2516,7 +2516,7 @@ test('refresh recovers saved overrides non-destructively when gateway shrinks co
   await f.runtime.refresh();
   const [model] = f.runtime.getView().models;
   assert.equal(model.contextWindow, 128000);
-  assert.equal(model.maxTokens, 32000);
+  assert.equal(model.maxTokens, 89904);
 });
 
 test('cold-start preserves valid single maxTokens override on a 1M gateway model across initial refresh', async t => {

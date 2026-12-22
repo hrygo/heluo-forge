@@ -1303,14 +1303,14 @@ test('context recovery permits an unrelated edit with a 1M gateway and legacy ov
   assert.equal(writes.length, 0);
   assert.doesNotMatch(text(), /模型配置有未保存的修改|无法保存/u);
   await click('配置 flash');
-  assert.equal(by('上下文窗口 1').props.value, '');
+  assert.equal(by('上下文窗口 1').props.value, '256K');
   assert.equal(by('上下文窗口 1').props.placeholder, '1M');
   assert.match(text(), /网关声明 1M/u);
   await click('配置 flash');
   await click('配置 qwen');
   change('显示名称 2', 'Qwen');
   await click('保存模型配置');
-  assert.deepEqual(writes, [{ flash: { maxTokens: '128K' }, qwen: { name: 'Qwen' }, missing: { name: 'Keep' } }]);
+  assert.deepEqual(writes, [{ flash: { contextWindow: '256K', maxTokens: '128K' }, qwen: { name: 'Qwen' }, missing: { contextWindow: '256K', name: 'Keep' } }]);
 });
 
 test('context warning follows the offending draft even when filtered out and clears on reverting without a write', async t => {
@@ -1367,11 +1367,11 @@ test('context recovery discards a stale browser override but never a newly enter
     'forge-iam.model-options.v1': JSON.stringify({ chat: { contextWindow: '1M', maxTokens: '32K' }, vision: {} }),
   });
   await click('配置 chat');
-  assert.equal(by('上下文窗口 1').props.value, '');
+  assert.equal(by('上下文窗口 1').props.value, '256K');
   await click('配置 vision');
   change('上下文窗口 2', '256K');
   await click('保存模型配置');
-  assert.deepEqual(writes, [{ chat: { maxTokens: '32K' }, vision: { contextWindow: '256K' } }]);
+  assert.deepEqual(writes, [{ chat: { contextWindow: '256K', maxTokens: '32K' }, vision: { contextWindow: '256K' } }]);
   change('上下文窗口 1', '1M');
   await click('保存模型配置');
   assert.equal(writes.length, 1);
@@ -1410,7 +1410,19 @@ test('compaction recovery drops unsolvable maxTokens from browser cache while ke
     });
   await click('配置 chat');
   assert.equal(by('上下文窗口 1').props.value, '128K');
-  assert.equal(by('最大输出 Token 1').props.value, '');
+  assert.equal(by('最大输出 Token 1').props.value, '89904');
   await click('输出上限预设 16K 1');
   assert.deepEqual(writes, [{ chat: { contextWindow: '128K', maxTokens: '16K' } }]);
+});
+
+test('contextWindow presets are strictly disabled when incompatible with effective maxTokens', async t => {
+  const { click, by } = await contextPanel(t,
+    { chat: { contextWindow: '256K', maxTokens: '128K' } },
+    [{ id: 'chat', contextWindow: 256000, maxTokens: 128000, gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }]);
+  await click('配置 chat');
+  assert.equal(by('上下文预设 64K 1').props.disabled, true);
+  assert.equal(by('上下文预设 128K 1').props.disabled, true);
+  assert.equal(by('上下文预设 200K 1').props.disabled, false);
+  assert.equal(by('上下文预设 256K 1').props.disabled, false);
+  assert.equal(by('上下文预设 1M 1').props.disabled, true);
 });

@@ -12,6 +12,7 @@ import {
   DEFAULT_COMPACTION_BUDGET,
   computeCompactionBudget,
   maxTokensIssue,
+  maxSolvableMaxTokens,
   restoreModelOption,
   normalizeGatewayBaseURL,
   validateManagedModels,
@@ -384,7 +385,7 @@ test('restoreModelOption applies 3A minimal-loss fallback in priority order', ()
   // Invalid single fields are dropped first while keeping valid companion fields
   assert.deepEqual(
     restoreModelOption({ contextWindow: '1M', maxTokens: '32K', name: 'keep' }),
-    { maxTokens: '32K', name: 'keep' },
+    { contextWindow: '256K', maxTokens: '32K', name: 'keep' },
   );
   assert.deepEqual(
     restoreModelOption({ contextWindow: '128K', maxTokens: 'bad', name: 'keep' }),
@@ -395,17 +396,24 @@ test('restoreModelOption applies 3A minimal-loss fallback in priority order', ()
     restoreModelOption({ contextWindow: '128K', maxTokens: '64K' }),
     { contextWindow: '128K', maxTokens: '64K' },
   );
-  // Unsolvable pair drops maxTokens first; keeps contextWindow when (contextWindow, base maxTokens) is solvable
+  // Unsolvable pair clamps maxTokens to exact maxSolvableMaxTokens(128K) = 89904
   assert.deepEqual(
     restoreModelOption({ contextWindow: '128K', maxTokens: '128K' }, {
       model: { id: 'm1', gatewayContextWindow: 256000, gatewayMaxTokens: 32000 },
     }),
-    { contextWindow: '128K' },
+    { contextWindow: '128K', maxTokens: '89904' },
   );
-  // Drops contextWindow only when dropping maxTokens is still unsolvable against gateway maxTokens
+  // When gateway maxTokens itself makes 64K unsolvable, contextWindow falls back and maxTokens clamps against base 256K
   assert.deepEqual(
     restoreModelOption({ contextWindow: '64K', maxTokens: '64K' }, {
       model: { id: 'm1', gatewayContextWindow: 256000, gatewayMaxTokens: 64000 },
+    }),
+    { contextWindow: '64K', maxTokens: '25904' },
+  );
+  // When contextWindow is too small for any positive maxTokens, fall back to model base safely
+  assert.deepEqual(
+    restoreModelOption({ contextWindow: '32K', maxTokens: '64K' }, {
+      model: { id: 'm1', gatewayContextWindow: 256000, gatewayMaxTokens: 32000 },
     }),
     {},
   );
@@ -448,13 +456,24 @@ test('restoreModelOption defers single-override compaction checks when gateway c
     restoreModelOption({ maxTokens: '256K' }, { deferCompaction: true }),
     { maxTokens: '256K' },
   );
-  // Explicit (W, O) pairs are still checked immediately without needing gateway metadata
+  // Explicit (W, O) pairs are still checked and clamped immediately without needing gateway metadata
   assert.deepEqual(
     restoreModelOption({ contextWindow: '128K', maxTokens: '128K' }, { deferCompaction: true }),
-    { contextWindow: '128K' },
+    { contextWindow: '128K', maxTokens: '89904' },
   );
   assert.deepEqual(
     restoreModelOption({ contextWindow: '64K', maxTokens: '32K' }, { deferCompaction: true }),
-    {},
+    { contextWindow: '64K', maxTokens: '25904' },
   );
+});
+
+test('maxSolvableMaxTokens computes exact largest solvable output budget', () => {
+  assert.equal(maxSolvableMaxTokens(256000), 217904);
+  assert.equal(maxSolvableMaxTokens(128000), 89904);
+  assert.equal(maxSolvableMaxTokens(64000), 25904);
+  assert.equal(maxSolvableMaxTokens(38097), 1);
+  assert.equal(maxSolvableMaxTokens(38096), null);
+  assert.equal(maxSolvableMaxTokens(0), null);
+  assert.equal(computeCompactionBudget(128000, 89904).solvable, true);
+  assert.equal(computeCompactionBudget(128000, 89905).solvable, false);
 });

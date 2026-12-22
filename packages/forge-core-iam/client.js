@@ -2124,6 +2124,21 @@ window.__ModuleLoader__.load({
       return { contextWindow, maxTokens, headroomTokens, thresholdRatio, retainRatio, messageBudget, pressureBudget, threshold, retainBudget, solvable, earlyCompaction };
     }
 
+    function maxSolvableMaxTokens(contextWindow, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
+      if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0) return null;
+      const headroomTokens = Number.isFinite(compactionBudget?.headroomTokens) && compactionBudget.headroomTokens >= 0
+        ? compactionBudget.headroomTokens : DEFAULT_COMPACTION_BUDGET.headroomTokens;
+      let high = contextWindow - Math.ceil(headroomTokens) - 1;
+      if (high < 1 || !computeCompactionBudget(contextWindow, 1, compactionBudget).solvable) return null;
+      let low = 1;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (computeCompactionBudget(contextWindow, mid, compactionBudget).solvable) low = mid;
+        else high = mid - 1;
+      }
+      return low;
+    }
+
     function baseCapacities(model) {
       const hasGatewayContext = model && Object.hasOwn(model, 'gatewayContextWindow');
       const hasGatewayMaxTokens = model && Object.hasOwn(model, 'gatewayMaxTokens');
@@ -2157,21 +2172,38 @@ window.__ModuleLoader__.load({
       return Object.fromEntries(Object.entries(options).map(([id, opt]) => {
         if (!opt || typeof opt !== 'object' || Array.isArray(opt)) return [id, opt];
         const fields = { ...opt };
-        if (contextWindowError(fields.contextWindow, limit)) delete fields.contextWindow;
+        const ctxErr = contextWindowError(fields.contextWindow, limit);
+        if (ctxErr) {
+          const parsedCtx = parseCapacity(fields.contextWindow);
+          const isExceeds = typeof fields.contextWindow !== 'number'
+            ? (parsedCtx !== undefined && Number.isSafeInteger(parsedCtx) && parsedCtx > limit)
+            : (Number.isSafeInteger(fields.contextWindow) && fields.contextWindow > limit);
+          if (isExceeds) fields.contextWindow = formatCapacity(limit) || String(limit);
+          else delete fields.contextWindow;
+        }
         if (maxTokensError(fields.maxTokens)) delete fields.maxTokens;
         const hasContext = !isBlankCapacity(fields.contextWindow);
         const hasMaxTokens = !isBlankCapacity(fields.maxTokens);
         const model = baseById.get(id);
         if ((hasContext || hasMaxTokens) && (!deferCompaction || model || (hasContext && hasMaxTokens))) {
           const base = baseCapacities(model);
-          const checkSolvable = () => {
-            const effectiveW = !isBlankCapacity(fields.contextWindow) ? parseCapacity(fields.contextWindow) : base.contextWindow;
-            const effectiveO = !isBlankCapacity(fields.maxTokens) ? parseCapacity(fields.maxTokens) : base.maxTokens;
-            return computeCompactionBudget(effectiveW, effectiveO, compactionBudget).solvable;
-          };
-          if (!checkSolvable()) {
-            if (hasMaxTokens) delete fields.maxTokens;
-            if (!checkSolvable() && hasContext) delete fields.contextWindow;
+          const currentW = () => !isBlankCapacity(fields.contextWindow) ? parseCapacity(fields.contextWindow) : base.contextWindow;
+          const currentO = () => !isBlankCapacity(fields.maxTokens) ? parseCapacity(fields.maxTokens) : base.maxTokens;
+          const isSolvable = () => computeCompactionBudget(currentW(), currentO(), compactionBudget).solvable;
+          if (!isSolvable()) {
+            if (hasMaxTokens) {
+              const clampedO = maxSolvableMaxTokens(currentW(), compactionBudget);
+              if (clampedO !== null) fields.maxTokens = formatCapacity(clampedO) || String(clampedO);
+              else delete fields.maxTokens;
+            }
+            if (!isSolvable() && hasContext) {
+              delete fields.contextWindow;
+              if (!isBlankCapacity(fields.maxTokens) && !isSolvable()) {
+                const clampedO = maxSolvableMaxTokens(base.contextWindow, compactionBudget);
+                if (clampedO !== null) fields.maxTokens = formatCapacity(clampedO) || String(clampedO);
+                else delete fields.maxTokens;
+              }
+            }
           }
         }
         return [id, fields];
@@ -3663,6 +3695,7 @@ window.__ModuleLoader__.load({
       const effectiveMaxTokens = (!maxTokensInvalid && hasMaxTokensOverride)
         ? parseCapacity(opt.maxTokens)
         : (fallbackMaxTokens ?? DEFAULT_MAX_TOKENS);
+      const maxAllowedMaxTokens = maxSolvableMaxTokens(effectiveContextWindow, compactionBudget);
       const compactionState = computeCompactionBudget(effectiveContextWindow, effectiveMaxTokens, compactionBudget);
       const compactionError = (!contextError && !maxTokensInvalid && (hasContextOverride || hasMaxTokensOverride) && !compactionState.solvable)
         ? `当前容量组合（上下文 ${formatCapacity(effectiveContextWindow)} / 最大输出 ${formatCapacity(effectiveMaxTokens)}）不满足压缩预算要求（预留 ${formatCapacity(compactionState.headroomTokens)}），请调整后再保存。`
@@ -3808,7 +3841,10 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'fiam-capacity-presets' },
                   ...['64K', '128K', '200K', '256K', '1M'].map(preset => {
                     const presetParsed = parseCapacity(preset);
-                    const presetDisabled = presetParsed !== undefined && presetParsed > maxUserContextWindow;
+                    const presetExceedsMax = presetParsed !== undefined && presetParsed > maxUserContextWindow;
+                    const presetUnsolvable = presetParsed !== undefined && !presetExceedsMax
+                      && !computeCompactionBudget(presetParsed, effectiveMaxTokens, compactionBudget).solvable;
+                    const presetDisabled = presetExceedsMax || presetUnsolvable;
                     const active = !presetDisabled && (opt.contextWindow ? String(opt.contextWindow).toUpperCase() : defaultContextStr) === preset;
                     return h('button', {
                       key: preset,
@@ -3816,9 +3852,11 @@ window.__ModuleLoader__.load({
                       disabled: presetDisabled,
                       className: `fiam-preset-pill ${active ? 'fiam-preset-pill-active' : ''}${presetDisabled ? ' fiam-preset-pill-disabled' : ''}`,
                       'aria-label': `上下文预设 ${preset} ${idx + 1}`,
-                      title: presetDisabled
+                      title: presetExceedsMax
                         ? `上下文窗口最大支持设置为 ${maxUserContextStr}，${preset} 仅展示不可设置`
-                        : `预设上下文规格：${preset}${preset === defaultContextStr ? '（推荐默认）' : ''}`,
+                        : (presetUnsolvable
+                          ? `当前最大输出 ${formatCapacity(effectiveMaxTokens)} 下选择 ${preset} 不满足压缩预算要求（预留 ${formatCapacity(compactionBudget.headroomTokens)}）`
+                          : `预设上下文规格：${preset}${preset === defaultContextStr ? '（推荐默认）' : ''}`),
                       onClick: presetDisabled
                         ? undefined
                         : () => commitOptionField(model.id, 'contextWindow', preset === defaultContextStr ? undefined : preset),
@@ -3830,7 +3868,7 @@ window.__ModuleLoader__.load({
                 h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 } },
                   h('div', { style: { display: 'flex', alignItems: 'center' } },
                     h('span', { className: 'fiam-field-title' }, '单次最大输出'),
-                    renderHelpTip(`模型单次回复生成的最大 Token 数量。网关未提供可用值时默认 ${formatCapacity(DEFAULT_MAX_TOKENS)}。支持输入数字或 K/M（如 16K、32K、64K）。默认已计入压缩预留空间 ${formatCapacity(compactionBudget.headroomTokens)}。`, `单次最大输出提示 ${idx + 1}`),
+                    renderHelpTip(`模型单次回复生成的最大 Token 数量。网关未提供可用值时默认 ${formatCapacity(DEFAULT_MAX_TOKENS)}。支持输入数字或 K/M（如 16K、32K、64K）。默认已计入压缩预留空间 ${formatCapacity(compactionBudget.headroomTokens)}${maxAllowedMaxTokens !== null ? `，当前上下文下最大允许 ${formatCapacity(maxAllowedMaxTokens)}` : ''}。`, `单次最大输出提示 ${idx + 1}`),
                   ),
                   gatewayMaxTokens
                     ? h('span', { className: 'fiam-field-hint' }, `网关声明 ${defaultMaxTokensStr}`)
@@ -3852,7 +3890,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'fiam-capacity-presets' },
                   ...['8K', '16K', '32K', '64K', '128K'].map(preset => {
                     const presetParsed = parseCapacity(preset);
-                    const presetDisabled = presetParsed !== undefined && !computeCompactionBudget(effectiveContextWindow, presetParsed, compactionBudget).solvable;
+                    const presetDisabled = presetParsed !== undefined && (maxAllowedMaxTokens === null || presetParsed > maxAllowedMaxTokens);
                     const active = !presetDisabled && (opt.maxTokens ? String(opt.maxTokens).toUpperCase() : defaultMaxTokensStr) === preset;
                     return h('button', {
                       key: preset,
@@ -3870,7 +3908,7 @@ window.__ModuleLoader__.load({
                   })
                 ),
                 !maxTokensInputError && compactionState.earlyCompaction
-                  ? h('span', { className: 'fiam-field-hint' }, `当前组合将提前触发压缩（约 ${formatCapacity(compactionState.threshold)} 时开始压缩）`)
+                  ? h('span', { className: 'fiam-field-hint' }, `当前组合将提前触发压缩（约 ${formatCapacity(compactionState.threshold)} 时开始压缩${maxAllowedMaxTokens !== null ? `，当前上限 ${formatCapacity(maxAllowedMaxTokens)}` : ''}）`)
                   : null,
               ),
             ),
