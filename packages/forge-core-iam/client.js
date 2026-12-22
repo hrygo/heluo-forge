@@ -2135,6 +2135,7 @@ window.__ModuleLoader__.load({
 
     function contextWindowError(value, limit) {
       if (isBlankCapacity(value)) return null;
+      if (typeof value === 'number' && (!Number.isSafeInteger(value) || value <= 0)) return `上下文窗口格式无效，请输入正整数或 K/M（如 ${formatCapacity(limit)}）。`;
       const parsed = parseCapacity(value);
       if (parsed === undefined || !Number.isSafeInteger(parsed) || parsed <= 0) return `上下文窗口格式无效，请输入正整数或 K/M（如 ${formatCapacity(limit)}）。`;
       if (parsed > limit) return `上下文窗口不能大于 ${formatCapacity(limit)}，无法保存。`;
@@ -2151,7 +2152,7 @@ window.__ModuleLoader__.load({
 
     // Only restore compatible overrides from an older Host or browser cache.
     // Never repair a live draft on save: invalid input must remain editable.
-    function restoredModelOptions(options, limit, models, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
+    function restoredModelOptions(options, limit, models, compactionBudget = DEFAULT_COMPACTION_BUDGET, deferCompaction = false) {
       const baseById = new Map((Array.isArray(models) ? models : []).filter(m => m && typeof m.id === 'string').map(m => [m.id, m]));
       return Object.fromEntries(Object.entries(options).map(([id, opt]) => {
         if (!opt || typeof opt !== 'object' || Array.isArray(opt)) return [id, opt];
@@ -2160,8 +2161,9 @@ window.__ModuleLoader__.load({
         if (maxTokensError(fields.maxTokens)) delete fields.maxTokens;
         const hasContext = !isBlankCapacity(fields.contextWindow);
         const hasMaxTokens = !isBlankCapacity(fields.maxTokens);
-        if (hasContext || hasMaxTokens) {
-          const base = baseCapacities(baseById.get(id));
+        const model = baseById.get(id);
+        if ((hasContext || hasMaxTokens) && (!deferCompaction || model || (hasContext && hasMaxTokens))) {
+          const base = baseCapacities(model);
           const checkSolvable = () => {
             const effectiveW = !isBlankCapacity(fields.contextWindow) ? parseCapacity(fields.contextWindow) : base.contextWindow;
             const effectiveO = !isBlankCapacity(fields.maxTokens) ? parseCapacity(fields.maxTokens) : base.maxTokens;
@@ -4544,7 +4546,7 @@ window.__ModuleLoader__.load({
       const compactionBudget = resolveCompactionBudget(view);
       const initialModels = Array.isArray(view?.modelAccess?.models) ? view.modelAccess.models : [];
       const lastSyncedOptions = React.useRef(null);
-      lastSyncedOptions.current ??= restoredModelOptions(readModelOptions(), contextLimit, initialModels, compactionBudget);
+      lastSyncedOptions.current ??= restoredModelOptions(readModelOptions(), contextLimit, initialModels, compactionBudget, initialModels.length === 0);
       const [cachedModels, setCachedModels] = React.useState([]);
       const cacheKeyRef = React.useRef(null);
       const [modelOptions, setModelOptions] = React.useState(lastSyncedOptions.current);

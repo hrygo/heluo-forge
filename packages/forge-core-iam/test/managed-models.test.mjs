@@ -2518,3 +2518,24 @@ test('refresh recovers saved overrides non-destructively when gateway shrinks co
   assert.equal(model.contextWindow, 128000);
   assert.equal(model.maxTokens, 32000);
 });
+
+test('cold-start preserves valid single maxTokens override on a 1M gateway model across initial refresh', async t => {
+  const savedSelection = {
+    saved: true,
+    subject: 'user-1',
+    defaultModelId: 'big-1m',
+    models: { 'big-1m': { maxTokens: '256K' } },
+    manual: [],
+  };
+  const f = fixture({
+    fetch: async () => new Response(JSON.stringify({
+      data: [{ id: 'big-1m', capabilities: { context_length: 1000000, max_output_tokens: 64000 } }],
+    })),
+    selection: structuredClone(savedSelection),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  const [model] = f.runtime.getView().models;
+  assert.equal(model.contextWindow, 1000000);
+  assert.equal(model.maxTokens, 256000);
+});

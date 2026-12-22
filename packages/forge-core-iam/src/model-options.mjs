@@ -111,6 +111,7 @@ const isBlankCapacity = raw => raw === undefined || raw === null || (typeof raw 
 // selection and validating a new submission use the same capacity rules.
 export function contextWindowIssue(raw, limit = MAX_USER_CONTEXT_WINDOW) {
   if (isBlankCapacity(raw)) return null;
+  if (typeof raw === 'number' && (!Number.isSafeInteger(raw) || raw <= 0)) return 'invalid';
   const parsed = parseCapacity(raw);
   if (parsed === undefined || !Number.isSafeInteger(parsed) || parsed <= 0) return 'invalid';
   return parsed > limit ? 'exceeds_max' : null;
@@ -184,13 +185,20 @@ export function restoreModelOption(opt, {
   maxContextWindow = MAX_USER_CONTEXT_WINDOW,
   model,
   compactionBudget = DEFAULT_COMPACTION_BUDGET,
+  deferCompaction = false,
 } = {}) {
   const fields = opt && typeof opt === 'object' && !Array.isArray(opt) ? { ...opt } : {};
   if (contextWindowIssue(fields.contextWindow, maxContextWindow)) delete fields.contextWindow;
   if (maxTokensIssue(fields.maxTokens)) delete fields.maxTokens;
   const hasContext = !isBlankCapacity(fields.contextWindow);
   const hasMaxTokens = !isBlankCapacity(fields.maxTokens);
-  if (hasContext || hasMaxTokens) {
+  // Before the gateway catalogue arrives, a single override depends on an
+  // unknown gateway capacity (e.g. maxTokens: 256K on a 1M model). Defer
+  // pair-solvability checks until the model entry is known, unless both
+  // contextWindow and maxTokens are explicitly provided.
+  const shouldCheckCompaction = (hasContext || hasMaxTokens)
+    && (!deferCompaction || model || (hasContext && hasMaxTokens));
+  if (shouldCheckCompaction) {
     const base = baseCapacities(model);
     const checkSolvable = () => {
       const effectiveW = !isBlankCapacity(fields.contextWindow) ? parseCapacity(fields.contextWindow) : base.contextWindow;

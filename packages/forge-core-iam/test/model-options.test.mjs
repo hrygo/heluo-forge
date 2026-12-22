@@ -432,3 +432,29 @@ test('validateModelOptions validates maxTokens and compaction solvability only w
   assert.equal(unsolvable.reason, 'compaction_budget');
   assert.match(unsolvable.message, /不满足压缩预算/);
 });
+
+test('contextWindowIssue rejects non-integer, zero, and negative raw numbers symmetrically with maxTokensIssue', () => {
+  const res = validateModelOptions({ m1: { contextWindow: 1.5 } });
+  assert.equal(res.ok, false);
+  assert.equal(res.field, 'contextWindow');
+  assert.equal(res.reason, 'invalid');
+  assert.equal(validateModelOptions({ m1: { contextWindow: 0 } }).ok, false);
+  assert.equal(validateModelOptions({ m1: { contextWindow: -100 } }).ok, false);
+  assert.equal(validateModelOptions({ m1: { contextWindow: '128.5K' } }).ok, true);
+});
+
+test('restoreModelOption defers single-override compaction checks when gateway catalogue is unknown', () => {
+  assert.deepEqual(
+    restoreModelOption({ maxTokens: '256K' }, { deferCompaction: true }),
+    { maxTokens: '256K' },
+  );
+  // Explicit (W, O) pairs are still checked immediately without needing gateway metadata
+  assert.deepEqual(
+    restoreModelOption({ contextWindow: '128K', maxTokens: '128K' }, { deferCompaction: true }),
+    { contextWindow: '128K' },
+  );
+  assert.deepEqual(
+    restoreModelOption({ contextWindow: '64K', maxTokens: '32K' }, { deferCompaction: true }),
+    {},
+  );
+});

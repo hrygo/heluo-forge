@@ -330,7 +330,7 @@ export const assertSendableCredential = key => {
  * A stored selection maps model id → overrides. An empty object is a real
  * value: it means "enabled, but nothing overridden".
  */
-function normalizeSelection(value, { restoring = false, models } = {}) {
+function normalizeSelection(value, { restoring = false, models, deferCompaction = false } = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const baseById = restoring && Array.isArray(models)
     ? new Map(models.filter(m => m && typeof m.id === 'string').map(m => [m.id, m]))
@@ -347,6 +347,7 @@ function normalizeSelection(value, { restoring = false, models } = {}) {
         maxContextWindow: MAX_USER_CONTEXT_WINDOW,
         model: baseById?.get(id),
         compactionBudget: DEFAULT_COMPACTION_BUDGET,
+        deferCompaction,
       });
     }
     entries.push([id, fields]);
@@ -1398,7 +1399,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         manualModels = []; manualTruncated = 0;
         return;
       }
-      modelOptions = normalizeSelection(saved.models, { restoring: true });
+      modelOptions = normalizeSelection(saved.models, { restoring: true, deferCompaction: true });
       defaultModelId = typeof saved.defaultModelId === 'string' ? saved.defaultModelId : null;
       manualModels = Array.isArray(saved.manual) ? saved.manual.map((entry) => ({ ...entry })) : [];
       manualTruncated = Number.isInteger(saved.manualTruncated) ? saved.manualTruncated : 0;
