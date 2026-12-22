@@ -269,6 +269,19 @@ function profileGiteeBin(ctx) {
 }
 
 /**
+ * 优先从企业底座运行期依赖管理（`forgeEnterpriseBase.deps.resolve('gitee-cli')`）获取受管 gh 路径，
+ * 未就绪时兼容回落到 profile `node_modules/.bin`。
+ */
+function managedGiteeBin(ctx) {
+  const base = typeof ctx?.get === 'function' ? ctx.get('forgeEnterpriseBase') : undefined;
+  const resolved = typeof base?.deps?.resolve === 'function' ? base.deps.resolve('gitee-cli') : null;
+  if (resolved?.ready === true && typeof resolved.binPath === 'string' && resolved.binPath !== '') {
+    return resolved.binPath;
+  }
+  return profileGiteeBin(ctx);
+}
+
+/**
  * 是否显式指定了 `cliPath`：看快照里这一项的来源层，`default` 说明只是默认命令名，
  * 不该压过 profile 工具链；`config`/`env` 才是用户或环境变量的明确选择。
  */
@@ -545,7 +558,7 @@ export function apply(ctx, rawConfig = {}) {
     resolved: initialConfig === config ? resolved : resolveGiteeConfig({ config: initialConfig, env: process.env }),
     ctx,
     access,
-    profileBin: hasExplicitCliPath(initialSnapshot, initialConfig) ? null : profileGiteeBin(ctx),
+    profileBin: hasExplicitCliPath(initialSnapshot, initialConfig) ? null : managedGiteeBin(ctx),
   });
 
   /** 重建读面：`refresh` 让 access 重读磁盘并重新合并，再重建 runner / 两个适配器 / 门禁。 */
@@ -556,7 +569,7 @@ export function apply(ctx, rawConfig = {}) {
     const previous = faces;
     faces = buildFaces({
       policy, resolved: next, ctx, access,
-      profileBin: hasExplicitCliPath(refreshed, merged) ? null : profileGiteeBin(ctx),
+      profileBin: hasExplicitCliPath(refreshed, merged) ? null : managedGiteeBin(ctx),
     });
     return previous;
   }
@@ -729,8 +742,33 @@ export function apply(ctx, rawConfig = {}) {
     }
   }
   mountConfigRoute(ctx);
+  let disposeDepsSubscription = null;
   if (typeof ctx.inject === 'function') {
     ctx.inject(['webServer'], (host) => mountConfigRoute(host));
+    ctx.inject(['forgeEnterpriseBase'], (scope) => {
+      const deps = scope?.forgeEnterpriseBase?.deps;
+      if (typeof deps?.resolve === 'function' && deps.resolve('gitee-cli')?.ready === true) {
+        try {
+          rebuildFaces();
+        } catch {
+          degradeFaces();
+        }
+      }
+      const off = typeof deps?.onChanged === 'function'
+        ? deps.onChanged('gitee-cli', () => {
+            try {
+              rebuildFaces();
+            } catch {
+              degradeFaces();
+            }
+          })
+        : null;
+      disposeDepsSubscription = off;
+      return () => {
+        off?.();
+        if (disposeDepsSubscription === off) disposeDepsSubscription = null;
+      };
+    });
   }
 
   const disposeCredential = registerGiteeCredential(ctx);
@@ -738,6 +776,8 @@ export function apply(ctx, rawConfig = {}) {
   const teardown = () => {
     if (disposed) return;
     disposed = true;
+    disposeDepsSubscription?.();
+    disposeDepsSubscription = null;
     disposeCredential?.();
     for (const dispose of disposers.splice(0).reverse()) dispose?.();
     disposeRoute?.();

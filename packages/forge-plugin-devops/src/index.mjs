@@ -255,6 +255,19 @@ function profileCliBinOf(ctx, tool) {
   return null;
 }
 
+/**
+ * 优先从企业底座运行期依赖管理（`forgeEnterpriseBase.deps.resolve('devops-cli')`）获取受管 dop 路径，
+ * 未就绪时兼容回落到 profile `node_modules/.bin`。
+ */
+function managedDopBinOf(ctx) {
+  const base = typeof ctx?.get === 'function' ? ctx.get(BASE_SERVICE) : undefined;
+  const resolved = typeof base?.deps?.resolve === 'function' ? base.deps.resolve('devops-cli') : null;
+  if (resolved?.ready === true && typeof resolved.binPath === 'string' && resolved.binPath !== '') {
+    return resolved.binPath;
+  }
+  return profileCliBinOf(ctx, 'dop');
+}
+
 export function apply(ctx, rawConfig = {}) {
   const config = validateConfig(rawConfig);
   // 硬依赖：策略服务不在就拒绝挂载（不降级为"只读模式"）。
@@ -270,7 +283,7 @@ export function apply(ctx, rawConfig = {}) {
   const access = createCliAccess({
     config,
     configEditor: isEditorLike(configEditor) ? configEditor : null,
-    profileBin: profileCliBinOf(ctx, 'dop'),
+    profileBin: () => managedDopBinOf(ctx),
   });
   // 合并结果只以**显式 config** 的形式交给流程（`normalizeResolution` 的"显式优先"语义不变）：
   // 解析不到就显式给空环境，流程侧不得再自己读一次进程环境（单一真源，避免两处各合并一次）。
@@ -410,19 +423,38 @@ export function apply(ctx, rawConfig = {}) {
   };
   syncFaces();
 
-  // 底座晚于本插件就绪（或被撤回）时，用它公布的那一刻重建读面；区域没变则不动。
+  // 底座晚于本插件就绪（或被撤回）时，用它公布的那一刻重建读面，并订阅运行期依赖变更热重建。
   if (typeof ctx.inject === 'function') {
     ctx.inject([BASE_SERVICE], (scope) => {
-      const next = scope.forgeEnterpriseBase?.network ?? null;
+      const base = scope.forgeEnterpriseBase;
+      const next = base?.network ?? null;
+      let needsRefresh = false;
       if (next !== network) {
         network = next;
+        needsRefresh = true;
+      }
+      const deps = base?.deps;
+      if (!access.describe().ready && typeof deps?.resolve === 'function' && deps.resolve('devops-cli')?.ready === true) {
+        needsRefresh = true;
+      }
+      if (needsRefresh) {
         try {
-          syncFaces({ rebuild: true });
+          refreshSnapshot();
         } catch {
           degradeFaces();
         }
       }
+      const offDeps = typeof deps?.onChanged === 'function'
+        ? deps.onChanged('devops-cli', () => {
+            try {
+              refreshSnapshot();
+            } catch {
+              degradeFaces();
+            }
+          })
+        : null;
       return () => {
+        offDeps?.();
         if (network !== next) return;
         network = null;
         try {

@@ -165,12 +165,13 @@ export function createCliAccess(options = {}) {
       // 因此 profile 入口只作为 PATH 的兜底，追加在发现结果末尾；PATH 命中时绝不插队，
       // 避免同一台机器上两个版本、两条路径同时生效。解析失败（shim 读不出来、缺原生程序）
       // 就不把不可启动的壳当成命中。
-      if (profileBin !== null && isPlainObject(result) && isPlainObject(result.dop) && !hasExplicitBin()) {
-        const resolved = resolveEntry({ tool: 'dop', value: profileBin });
+      const currentProfileBin = typeof profileBin === 'function' ? profileBin() : profileBin;
+      if (currentProfileBin !== null && currentProfileBin !== undefined && isPlainObject(result) && isPlainObject(result.dop) && !hasExplicitBin()) {
+        const resolved = resolveEntry({ tool: 'dop', value: currentProfileBin });
         if (resolved.ok === true) {
           result.dop.found = [
             ...(Array.isArray(result.dop.found) ? result.dop.found : []),
-            { path: resolved.path, tier: 'candidate-dir', resolvedFrom: profileBin, form: resolved.form },
+            { path: resolved.path, tier: 'candidate-dir', resolvedFrom: currentProfileBin, form: resolved.form },
           ];
         }
       }

@@ -21,7 +21,7 @@ export const ENTERPRISE_CONFIG_MAX_BYTES = 256 * 1024;
 
 const NAMESPACE_NAME = /^[a-z][A-Za-z0-9]*$/u;
 /** The enterprise base object's own fields: no namespace may take one of these names. */
-const RESERVED_NAMESPACES = ['contractVersion', 'packageName', 'version', 'profile', 'network'];
+const RESERVED_NAMESPACES = ['contractVersion', 'packageName', 'version', 'profile', 'network', 'deps'];
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**

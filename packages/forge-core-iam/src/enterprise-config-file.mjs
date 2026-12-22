@@ -26,7 +26,7 @@ export const ENTERPRISE_CONFIG_MAX_BYTES = 256 * 1024;
 /** A namespace starts with a lower-case letter and continues with letters and digits. */
 export const NAMESPACE_NAME = /^[a-z][A-Za-z0-9]*$/u;
 /** The enterprise base object's own fields: no namespace may take one of these names. */
-export const RESERVED_NAMESPACES = Object.freeze(['contractVersion', 'packageName', 'version', 'profile', 'network']);
+export const RESERVED_NAMESPACES = Object.freeze(['contractVersion', 'packageName', 'version', 'profile', 'network', 'deps']);
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 

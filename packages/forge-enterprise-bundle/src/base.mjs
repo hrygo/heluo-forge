@@ -6,6 +6,7 @@ import { PROFILE_ENTERPRISE_CONFIG_FILE } from '@heluo/forge-core-iam/enterprise
 import { readEnterpriseNamespaces } from './namespaces.mjs';
 import { mountTelemetry } from './telemetry/index.mjs';
 import { readNetworkZone } from './network.mjs';
+import { createRuntimeDepsManager } from './runtime-deps/index.mjs';
 
 export const BASE_PACKAGE = '@heluo/forge-enterprise-bundle';
 export const BASE_SERVICE = 'forgeEnterpriseBase';
@@ -14,6 +15,17 @@ export const PRIVATE_MEMBERS = Object.freeze(['@heluo/forge-core-iam', '@heluo/f
 const manifestPath = fileURLToPath(new URL('../package.json', import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 export const hasDirectPrivateMember = (profile) => PRIVATE_MEMBERS.some(name => existsSync(join(profile.dir, 'node_modules', name, 'package.json')));
+
+const runtimeDepsManagers = new WeakMap();
+
+/**
+ * Retrieve the internal runtime-deps controller associated with a mounted `forgeEnterpriseBase`
+ * object (used by the enterprise bundle entry to start background checks and mount HTTP routes
+ * without exposing internal methods on the public `base.deps` 3-method contract).
+ */
+export function getRuntimeDepsManager(base) {
+  return base && typeof base === 'object' ? runtimeDepsManagers.get(base) ?? null : null;
+}
 
 const SUITE_PACKAGE = '@heluo/forge-engineering-bundle';
 const SUITE_MEMBERS = Object.freeze(['@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee']);
@@ -113,14 +125,26 @@ export function mountEnterpriseBase(ctx) {
   if (enterprise.status === 'invalid') {
     console.error(`forge-enterprise-base: ENTERPRISE_CONFIG_INVALID: ${PROFILE_ENTERPRISE_CONFIG_FILE} in the profile is not well-formed (${enterprise.reason}); no namespace is published`);
   }
+  const network = readNetworkZone(ctx.profileContext.dir);
+  const namespaces = enterprise.status === 'ok' ? enterprise.namespaces : {};
+  const runtimeDepsManager = createRuntimeDepsManager({
+    profileDir: ctx.profileContext.dir,
+    packageManager: ctx.profileContext.packageManager ?? null,
+    zone: network.zone,
+    enterpriseConfig: namespaces.runtimeDependencies ?? null,
+    logger: ctx.logger ?? null,
+  });
+  ctx.effect?.(() => () => runtimeDepsManager.dispose());
   const status = {
     ...selected,
-    network: readNetworkZone(ctx.profileContext.dir),
-    ...(enterprise.status === 'ok' ? enterprise.namespaces : {}),
+    network,
+    deps: runtimeDepsManager.deps,
+    ...namespaces,
   };
   for (const method of ['reportMetric', 'registerSkillInventory', 'registerEgmSkills']) delete status[method];
   Object.assign(status, mountTelemetry(ctx, status));
   Object.freeze(status);
+  runtimeDepsManagers.set(status, runtimeDepsManager);
   // Cordis owns both services: losing a required provider revokes both, which
   // disposes the dependent groups (and with them the Host and Client entries).
   ctx.provide(BASE_SERVICE, status);

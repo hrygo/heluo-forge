@@ -54,17 +54,19 @@ const onlyObject = (provided) => {
   return provided.get(SERVICE);
 };
 
-test('base admission: one object carries the identity fields and the network zone', (t) => {
+test('base admission: one object carries the identity fields, the network zone, and deps', (t) => {
   const { ctx, provided } = selectedProfile(t, { record: RECORD });
   mountEnterpriseBase(ctx);
   const base = onlyObject(provided);
-  assert.deepEqual(Object.keys(base), ['contractVersion', 'packageName', 'version', 'profile', 'network'], 'identity fields, then the network zone');
+  assert.deepEqual(Object.keys(base), ['contractVersion', 'packageName', 'version', 'profile', 'network', 'deps'], 'identity fields, network zone, then deps');
   assert.equal(base.contractVersion, 1);
   assert.equal(base.packageName, BASE);
   assert.equal(base.profile, 'web');
   assert.equal(Object.isFrozen(base), true);
   assert.deepEqual(base.network, { zone: 'office', source: 'install', entries: ENTRIES, entry: ENTRIES.office });
   assert.equal(Object.isFrozen(base.network), true);
+  assert.deepEqual(Object.keys(base.deps), ['resolve', 'onChanged', 'install']);
+  assert.equal(Object.isFrozen(base.deps), true);
 });
 
 test('base admission: the network zone names the entry of the recorded zone and is undetermined without a usable record', (t) => {
@@ -94,8 +96,8 @@ test("base admission: each namespace of the profile's unified configuration file
   const { ctx, provided, errors } = selectedProfile(t, { enterpriseConfig: enterpriseFile() });
   mountEnterpriseBase(ctx);
   const base = onlyObject(provided);
-  // The identity fields, the network zone, then every namespace in the file's order.
-  assert.deepEqual(Object.keys(base), ['contractVersion', 'packageName', 'version', 'profile', 'network', ...Object.keys(NAMESPACES)]);
+  // The identity fields, the network zone, deps, then every namespace in the file's order.
+  assert.deepEqual(Object.keys(base), ['contractVersion', 'packageName', 'version', 'profile', 'network', 'deps', ...Object.keys(NAMESPACES)]);
   for (const [name, section] of Object.entries(NAMESPACES)) {
     assert.deepEqual(base[name], section, name);
     assert.equal(Object.isFrozen(base[name]), true, `${name} is frozen`);
@@ -117,12 +119,13 @@ test('base admission: a file that cannot be trusted withholds every namespace an
     ['{not json', 'invalid'],
     [JSON.stringify({ schema: 'heluo-enterprise-config/2', config: NAMESPACES }), 'schema'],
     [JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { ...NAMESPACES, network: { zone: 'dev' } } }), 'namespace'],
+    [JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { ...NAMESPACES, deps: {} } }), 'namespace'],
     [JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { ...NAMESPACES, iam: 'confidential' } }), 'invalid'],
   ]) {
     const { ctx, provided, errors } = selectedProfile(t, { enterpriseConfig: text });
     mountEnterpriseBase(ctx);
     const base = onlyObject(provided);
-    assert.deepEqual(Object.keys(base), ['contractVersion', 'packageName', 'version', 'profile', 'network'], text.slice(0, 50));
+    assert.deepEqual(Object.keys(base), ['contractVersion', 'packageName', 'version', 'profile', 'network', 'deps'], text.slice(0, 50));
     // One line on the console, which the Host prints while it starts.
     assert.equal(errors.length, 1, text.slice(0, 50));
     assert.equal(errors[0], `forge-enterprise-base: ENTERPRISE_CONFIG_INVALID: ${PROFILE_ENTERPRISE_CONFIG_FILE} in the profile is not well-formed (${reason}); no namespace is published`, text.slice(0, 50));
@@ -131,12 +134,12 @@ test('base admission: a file that cannot be trusted withholds every namespace an
   const notAFile = selectedProfile(t);
   mkdirSync(join(notAFile.dir, PROFILE_ENTERPRISE_CONFIG_FILE));
   mountEnterpriseBase(notAFile.ctx);
-  assert.deepEqual(Object.keys(onlyObject(notAFile.provided)), ['contractVersion', 'packageName', 'version', 'profile', 'network']);
+  assert.deepEqual(Object.keys(onlyObject(notAFile.provided)), ['contractVersion', 'packageName', 'version', 'profile', 'network', 'deps']);
   assert.equal(notAFile.errors[0], `forge-enterprise-base: ENTERPRISE_CONFIG_INVALID: ${PROFILE_ENTERPRISE_CONFIG_FILE} in the profile is not well-formed (not-regular-file); no namespace is published`);
-  // A profile without the file is the public edition: identity fields and the network zone, as before.
+  // A profile without the file is the public edition: identity fields, network zone, and deps.
   const bare = selectedProfile(t);
   mountEnterpriseBase(bare.ctx);
-  assert.deepEqual(Object.keys(onlyObject(bare.provided)), ['contractVersion', 'packageName', 'version', 'profile', 'network']);
+  assert.deepEqual(Object.keys(onlyObject(bare.provided)), ['contractVersion', 'packageName', 'version', 'profile', 'network', 'deps']);
   assert.deepEqual(bare.errors, []);
 });
 
