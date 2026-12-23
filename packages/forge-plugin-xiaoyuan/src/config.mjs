@@ -9,12 +9,12 @@ const CREDENTIAL_REF = /^[A-Za-z_][A-Za-z_0-9]*$/u;
 // configuration document is that namespace as it is written. The other keys are the row's own settings.
 const ENVIRONMENT_KEYS = Object.freeze(['dev', 'office']);
 const KEYS = new Set([
-  'enabled', 'botName', 'channel', 'description', 'agent',
+  'enabled', 'botName', 'description', 'agent',
   'apiBaseUrl', 'brokerUrl', 'responseTopic', 'sdkDirectory', 'stateDirectory',
   'tlsTrustCertsFilePath', 'pulsarTokenRef',
   ...ENVIRONMENT_KEYS,
 ]);
-const LEGACY_KEYS = new Set(['botId', 'userId', 'iamSubject', 'fileDeliveryTarget', 'fileUploadBaseUrl', 'defaultEnvironment']);
+const LEGACY_KEYS = new Set(['botId', 'userId', 'iamSubject', 'fileDeliveryTarget', 'fileUploadBaseUrl', 'defaultEnvironment', 'channel']);
 const CONNECTION_KEYS = new Set(['apiBaseUrl', 'brokerUrl', 'responseNamespace']);
 // What one environment's connection consists of, and the single connection an older row states.
 const CONNECTION_PROFILE_KEYS = Object.freeze(['apiBaseUrl', 'brokerUrl', 'pulsarNamespace']);
@@ -207,6 +207,8 @@ export function validateConfig(input, bundledSdkDirectory = process.env.HELUO_XI
     || (typeof input.pulsarTokenRef === 'string' && CREDENTIAL_REF.test(input.pulsarTokenRef)));
   if (issues.length > 0) return { issues };
   const value = Object.fromEntries(Object.entries(input).filter(([key]) => KEYS.has(key) && !ENVIRONMENT_KEYS.includes(key)));
+  // Keep existing profiles on their original store and subscription without routing requests by channel.
+  if (input.channel !== undefined) value.legacyStorageScope = input.channel;
   return { value: { ...value, ...environments, ...endpoints, sdkDirectory } };
 }
 
@@ -218,6 +220,9 @@ export function validateConfig(input, bundledSdkDirectory = process.env.HELUO_XI
  */
 export function validateRow(input, bundledSdkDirectory = process.env.HELUO_XIAOYUAN_SDK_DIRECTORY) {
   const parsed = validateConfig(input, bundledSdkDirectory);
+  // A Host without a fiber passes this row through validateConfig again after merging.
+  // Keep the original field here so the derived storage key never becomes a row option.
+  if (parsed.value?.legacyStorageScope !== undefined) return { value: input };
   if (parsed.issues === undefined || !parsed.issues.every((issue) => issue.path?.[0] === 'botName')) return parsed;
   return { value: input };
 }

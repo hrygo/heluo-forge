@@ -1,14 +1,32 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { validateConfig } from '../src/config.mjs';
-import { createBindingIdentity, createInstance, requireIdentity } from '../src/identity.mjs';
+import { createBindingIdentity, createInstance, requireIdentity, storageLocation } from '../src/identity.mjs';
 
 const run = promisify(execFile);
+
+test('旧渠道仅保留本地存储位置，升级后复用原库、凭据引用和订阅', () => {
+  const api = 'https://bind.corp.example';
+  const broker = 'pulsar://broker.corp.example:6650';
+  const instance = { root: tmpdir(), botId: 'test-bot' };
+  for (const channel of [undefined, 'app-mini']) {
+    const { value } = validateConfig({ enabled: true, botName: '测试助手', sdkDirectory: tmpdir(), channel });
+    assert.ok(!Object.hasOwn(value, 'channel'));
+    const config = { ...value, apiBaseUrl: api, brokerUrl: broker, connectionEnvironment: 'OA' };
+    const oldKey = createHash('sha256').update(JSON.stringify([api, broker, channel ?? '', 'OA', 'owner', instance.botId])).digest('hex');
+    assert.deepEqual(storageLocation(config, { key: 'owner' }, instance), {
+      directory: join(instance.root, oldKey),
+      keyReference: 'heluo_xiaoyuan_state_' + oldKey,
+      subscription: 'heluo-xiaoyuan-' + oldKey.slice(0, 32),
+    });
+  }
+});
 
 test('IAM 令牌刷新期间切换账号时丢弃该次令牌', async () => {
   let subject = 'first-login';

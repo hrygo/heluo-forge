@@ -63,7 +63,7 @@ export function createInstance(config, getProfile) {
 }
 
 function connectionScope(config) {
-  const scope = [config.apiBaseUrl, config.brokerUrl, config.channel ?? ''];
+  const scope = [config.apiBaseUrl, config.brokerUrl, config.legacyStorageScope ?? ''];
   if (config.connectionEnvironment) scope.push(config.connectionEnvironment);
   return scope;
 }

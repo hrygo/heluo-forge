@@ -143,9 +143,11 @@ test('文件列表超过单条报文上限时返回完整失败结果', () => {
   });
 });
 
-test('POST 取码携带 JSON，GET 状态只带业务身份，两个接口分开处理', async () => {
+test('POST 取码用桌面 appId 作为 packageName，GET 状态只带业务身份，旧渠道不外发', async () => {
   const calls = [];
-  const api = createBindingApi({ apiBaseUrl: 'http://127.0.0.1:4111', channel: 'app-mini' }, async (url, init) => {
+  const api = createBindingApi({
+    apiBaseUrl: 'http://127.0.0.1:4111', channel: 'app-mini', description: '示例', agent: 'test-agent',
+  }, async (url, init) => {
     calls.push([url, init]);
     const fields = { botId: identity.botId, botName: identity.botName };
     return Response.json(init.method === 'POST'
@@ -155,16 +157,32 @@ test('POST 取码携带 JSON，GET 状态只带业务身份，两个接口分开
   assert.equal((await api.begin(identity)).bound, false);
   assert.equal((await api.status(identity)).topic, 'persistent://aim/test/requests');
   assert.equal(calls[0][0].pathname, '/api/chat/bot/binding');
-  assert.deepEqual(JSON.parse(calls[0][1].body), { ...identity, channel: 'app-mini' });
+  assert.equal(calls[0][0].search, '');
+  assert.deepEqual(JSON.parse(calls[0][1].body), {
+    ...identity, packageName: 'com.heluo.forge.enterprise', description: '示例',
+  });
   assert.equal(calls[1][0].pathname, '/api/chat/bot/binding/status');
   assert.deepEqual(Object.fromEntries(calls[1][0].searchParams), {
-    userId: identity.userId, botId: identity.botId, channel: 'app-mini',
+    userId: identity.userId, botId: identity.botId,
   });
   assert.ok(!('body' in calls[1][1]));
   for (const [, init] of calls) {
+    assert.equal(init.headers['X-Bot-Agent'], 'test-agent');
     assert.equal(init.redirect, 'error');
     assert.ok(!Object.keys(init.headers).some((key) => /token|authorization/iu.test(key)));
   }
+});
+
+test('取码时服务端拒绝包名映射，保留 400 并停止，不降级重试', async () => {
+  const calls = [];
+  const api = createBindingApi({ apiBaseUrl: 'https://bind.corp.example' }, async (url, init) => {
+    calls.push(JSON.parse(init.body));
+    return new Response(null, { status: 400 });
+  }, () => 'fixture-access');
+  await assert.rejects(api.begin({ ...identity, userIdSource: 'workNo' }), {
+    code: 'BINDING_REJECTED', details: { stage: 'bindingStart', upstreamStatus: 400 },
+  });
+  assert.deepEqual(calls, [{ ...identity, packageName: 'com.heluo.forge.enterprise' }]);
 });
 
 test('解绑请求仅提交工号与机器人编号，校验服务端操作结果', async () => {
@@ -225,6 +243,8 @@ for (const scheme of ['http', 'https']) {
     const owner = { ...identity, userIdSource: 'workNo' };
     const fetchRequest = () => assert.fail('binding request must be rejected before fetching');
     const api = createBindingApi({ apiBaseUrl: `${scheme}://bind.corp.example` }, fetchRequest, () => undefined);
+    await assert.rejects(api.begin(owner), { code: 'BINDING_TOKEN_UNAVAILABLE' });
+    await assert.rejects(api.status(owner), { code: 'BINDING_TOKEN_UNAVAILABLE' });
     await assert.rejects(api.revoke(owner), { code: 'BINDING_TOKEN_UNAVAILABLE' });
   });
 }

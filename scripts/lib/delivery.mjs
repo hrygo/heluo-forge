@@ -43,6 +43,7 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import desktopIdentity from '../../packages/forge-enterprise-bundle/src/desktop-identity.json' with { type: 'json' };
 import { readBundleEntries } from './bundle-archive.mjs';
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
 import { readManifest, readProductIcons, verifyAsset } from '../derive-brand-icons.mjs';
@@ -150,14 +151,7 @@ const BRAND_SVG_FILES = [
 ];
 
 /** 桌面壳 §11 的持久安装标识与员工显示名。 */
-export const APP_IDENTITY = Object.freeze({
-  appId: 'com.heluo.forge.enterprise',
-  upgradeGuid: '3fa730a8-e95c-45dc-9724-c525f3654136',
-  productName: 'Heluo Forge Enterprise',
-  executableName: 'heluo-forge-enterprise',
-  displayName: '小原 Work',
-  displayNameEn: 'XiaoYuan Work',
-});
+export const APP_IDENTITY = Object.freeze(desktopIdentity);
 
 /**
  * Write the outer brand materials of the employee package. Build platform

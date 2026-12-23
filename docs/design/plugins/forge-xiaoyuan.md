@@ -6,19 +6,20 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-031 |
 | 文档名称 | 小原AI助手通道插件详细设计 |
-| 版本 | V0.35.6 |
+| 版本 | V0.36.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-22 |
+| 最后更新 | 2026-12-23 |
 | 门禁 | G1 对端报文、身份映射、SDK 与装配取证。G2 企业链路与目标平台联调 |
 | 确认人 | 项目负责人（当前用户） |
 | 文件交付与桌面同步确认范围 | 2026-11-26，限小原AI助手创建的 DSH 会话，复用 `input`、`interaction`、`result`。文件列表随最终回包交付。 |
 | 文件交付确认 | 2026-12-07，小原AI助手通过云文档交付成品。 |
 | 桌面交付确认 | 2026-12-09 确认 Windows 随包安装，2026-12-15 扩展到 macOS ARM64、Linux ARM64 和 Linux x86_64。四端均在 `heluo-desktop` 中管理 `@heluo/forge-plugin-xiaoyuan`，首次关闭，同名升级保留开关和绑定信息。 |
 | 绑定鉴权确认 | 2026-12-08，企业账号模式使用当前 DSH IAM 访问令牌校验取码、状态查询和解绑。 |
+| 绑定请求确认 | 2026-12-23，取码使用桌面应用 ID 作为 `packageName`，取码和状态查询均不发送 `channel`。 |
 | 绑定地址确认 | 2026-12-09，开发网和办公网均可配置 HTTP 或 HTTPS。 |
 | 网络区域确认 | 2026-12-11，安装期网络区域已确定时只读展示。未判定时可选择连接环境，默认办公网。 |
 | 随包网络确认 | 2026-12-22，项目负责人确认小原 AI 助手随开发测试网和办公网的员工包安装。`deploy/build.json` 保留 `forge-plugin-xiaoyuan`，省略它的区域限制。首次安装默认关闭，升级保留启停选择。 |
@@ -58,6 +59,8 @@ Windows x64、macOS ARM64、Linux x86_64 和 Linux ARM64 客户端使用随包�
 | `ctx.credentials` | 每次连接时按引用读取当前环境的 Pulsar 令牌，并保护本地回包 |
 
 ## 2. 连接与执行
+
+桌面打包脚本和插件共用底座的[桌面应用标识](../../../packages/forge-enterprise-bundle/src/desktop-identity.json)。Host 仅在取码的 JSON 请求体中以 `packageName` 提交其中的 `appId`，各平台、各网络取值相同，插件配置和设置页不能覆盖。服务端负责映射小程序身份。映射缺失导致的 HTTP 400 按 `BINDING_REJECTED` 处理，保留请求阶段与状态码，不重试取码。状态查询和解绑的业务参数只有 `userId` 和 `botId`。 [取码契约](../../contracts/yxim-dsh-channel.md#b2-post-binding-绑定)
 
 Host 在实例数据目录内生成并保存一个 UUID 作为 `botId`。同时启动的同一 Profile 复用首个成功写入的编号，独立的 Profile 有各自的编号。企业登录有效时，Host 优先取 `workNo` 作为 `userId`，工号不可用时取同一会话的 `principal.subject`。这是 DSH 左下角显示的登录用户名。Host 在读取资料后复核当前账号，设置页在「用户标识（userId）」下显示绑定使用的值。工号与用户名取值不同时，切换标识会重新核验绑定，已保存的回包仍归原标识。仅在当前 Profile 未装配企业账号组件时开放工号输入。账号标识按字符串原样传递并保留前导零。
 
@@ -135,6 +138,8 @@ Host 收集该会话本轮由原生 `present` 声明的工作区成品，轮次�
 Host 在 `result.data.files` 中提供每份成品的显示名和访问地址，正文中的本机链接保留显示文字。回包重投复用保存的正文和文件列表。上传失败时，Host 将交付原因写入失败回包。取消会通知正在执行的上传，已提交的云端文件由云文档保留。确认中断或含文件列表的报文超过 1 MiB 时，回包说明交付状态，成品保留在工作区。 [文件投递契约](../../contracts/yxim-dsh-channel.md#36-桌面消息同步与文件投递)
 
 ## 3. 业务数据与恢复
+
+旧配置的 `channel` 仅用于保留本地存储键中的原值，未配置时保留对应的空字符串。这样升级后仍能找到原来的手填绑定记录、业务库、凭据引用和 Pulsar 订阅，HTTP 请求不携带该字段。
 
 插件拥有独立 SQLite 业务库。按服务环境、登录身份与机器人隔离，存放在 DSH 用户数据目录内。切换账号时关闭旧账号的连接与业务库，新账号重查自己的绑定。工作区选择、会话映射和交办的最小状态由 Host 保存。仅保存输入指纹和关联字段，排队正文留在内存。终态信封使用 AES-256-GCM 加密，密钥经受信装配的 `ctx.credentials` 保存，文件目录限当前用户。密钥缺失或格式不兼容时停止写入并保留原库。
 
@@ -542,3 +547,11 @@ Host 在 `result.data.files` 中提供每份成品的显示名和访问地址，
 | 离线回归 | `node --test tests/stage-desktop-payload.test.mjs tests/build-desktop-installer.test.mjs tests/ci-phase4-release-cache.test.mjs` 通过。四目标暂存校验布局、目标架构、原生库摘要与 7 个文件/12 个条目的预算（上限 16 条目、24 MiB）；打包器对上游绑定与证书锚点 fail-closed，生成的单文件跨目录字节一致，剥离 npm 依赖树并保留上游许可与第三方声明；`afterPack` 逐字节核对 SDK 全部文件且不删除其许可文本。 |
 | 本机裁剪与加载 | macOS arm64 使用运行时锁定的 `pulsar-client` 1.18.0 与真实 `pulsar.node`（归档 SHA-512 匹配）经 `slimPulsarSdk` 生成 155,864 字节的 `index.js`，SDK 共 7 个文件、12 个条目、14,291,628 字节。Node 24.21.0 加载成功并导出全部 11 个公共属性，`ProtobufNativeSchema` 的两个入口可用，默认证书路径创建和关闭 `Client` 成功。 |
 | 待验 | Windows 安装回执中的文件数和 `extractMs` 前后对照、其余目标真实归档的构建下载与运行，以及办公网真实 Pulsar 连接/Token/TLS 下的 producer/consumer、ack/negativeAck 和 `getPartitionsForTopic` 仍未实机验收。 |
+
+### 2026-12-23 绑定包名验证
+
+| 验证层级 | 结果 |
+|---|---|
+| 离线回归 | [请求参数与错误处理](../../../packages/forge-plugin-xiaoyuan/test/protocol.test.mjs)、[旧配置存储位置](../../../packages/forge-plugin-xiaoyuan/test/identity.test.mjs)、[连接和重新扫码](../../../packages/forge-plugin-xiaoyuan/test/channel.test.mjs)用例覆盖取码包名、状态查询、解绑、令牌缺失及服务拒绝。插件、桌面打包、员工包和底座依赖检查共 208 项通过。 |
+| 装配与回环 | 锁定的 DSH 0.3.0-rc.2 上 `tests/forge-enterprise-host-xiaoyuan.test.mjs` 两项通过。用本地构建的底座和插件归档、合成身份及回环 HTTP 服务核对取码、查状态和解绑的字段、网关前缀与 IAM 请求头。模拟取码返回 400 时只收到一次请求。 |
+| 待验 | 在开发网和办公网分别核对服务端包名映射、真实 IAM 与扫码结果，并验证小程序按登录用户和映射的应用查询绑定。无映射时需由服务端核实不写库、不发码。 |
