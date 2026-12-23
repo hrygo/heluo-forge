@@ -1771,10 +1771,10 @@ test('P1-1: deferred toolchain reconcile routes dsh through embeddedExec and pro
   });
 
   assert.equal((await fx.shell.outcome).started, true);
-  await until(() => toldOf(fx, 'toolchain.reconciled').length === 1, 'real reconcileCliToolchain completes using split executors');
-  assert.match(toldOf(fx, 'toolchain.reconciled')[0], /"status":"installed"/u);
-  assert.ok(spawnCalls.some((c) => c.command === dopExe && c.args[0] === '--version'), 'PATH CLI probed via embeddedToolchainExec');
-  assert.ok(spawnCalls.some((c) => c.command === dshCmd && c.args.includes('@cli-tools/iam')), 'missing CLIs installed via embeddedExec');
+  await until(() => toldOf(fx, 'toolchain.reconciled').length === 1, 'real reconcileCliToolchain completes as retired no-op');
+  assert.match(toldOf(fx, 'toolchain.reconciled')[0], /"status":"retired"/u);
+  assert.equal(spawnCalls.some((c) => c.command === dopExe && c.args[0] === '--version'), false, 'retired reconcile must not probe PATH CLI');
+  assert.equal(spawnCalls.some((c) => c.command === dshCmd && c.args.includes('@cli-tools/iam')), false, 'retired reconcile must not install @cli-tools/* into profile');
   void realRunInit;
 });
 

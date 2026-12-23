@@ -2256,7 +2256,7 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
   assert.equal(first.result.engineering.artifact.identity, 'confirmed');
   assert.equal(existsSync(join(profileDir, ENGINEERING_INSTALL_RECORD_FILE)), true);
   assert.equal(calls.filter((a) => a[0] === 'plugin' && a[3] === 'add' && !a.includes('@cli-tools/iam')).length, 2);
-  assert.equal(calls.filter((a) => a[0] === 'plugin' && a.includes('@cli-tools/iam')).length, 1);
+  assert.equal(calls.filter((a) => a[0] === 'plugin' && a.includes('@cli-tools/iam')).length, 0);
 
   calls.length = 0;
   const second = await runInit({
@@ -2270,7 +2270,7 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
   assert.equal(second.result.engineering.status, 'already-installed');
   assert.equal(second.result.engineering.artifact.identity, 'confirmed');
   assert.equal(calls.filter((a) => a[0] === 'plugin' && !a.includes('@cli-tools/iam')).length, 0);
-  assert.equal(calls.filter((a) => a[0] === 'plugin' && a.includes('@cli-tools/iam')).length, 1);
+  assert.equal(calls.filter((a) => a[0] === 'plugin' && a.includes('@cli-tools/iam')).length, 0);
 });
 
 const pinnedPnpm = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).packageManager.split('@')[1].split('+')[0];
@@ -4633,10 +4633,8 @@ test('legacy desktop 0.1.34 first overwrite can roll back both plugins and then 
   const forgeDependencies = Object.fromEntries(Object.entries(rolledBack.dependencies).filter(([name]) => name.startsWith('@heluo/')));
   assert.deepEqual(forgeDependencies, { [ENTRY_PACKAGE]: `file:${oldCache}`, [ENGINEERING_PACKAGE]: `file:${suiteCache}` });
   assert.deepEqual(rolledBack.optionalDependencies, SUITE_MEMBER_LINKS, '成员固定只登记在 optionalDependencies，不冒充独立插件');
-  // 工具链与插件回滚解耦：插件失败不卸载已经装好的 CLI，避免把“升级失败”扩大成“工具不可用”。
-  assert.deepEqual(Object.fromEntries(Object.entries(rolledBack.dependencies).filter(([name]) => name.startsWith('@cli-tools/'))), {
-    '@cli-tools/iam': '1.0.0', '@cli-tools/dop': '1.0.0', '@cli-tools/gh': '1.0.0',
-  });
+  // CLI 工具链已迁移至 runtime-deps 统一托管，profile 依赖中不再注入 @cli-tools/*。
+  assert.deepEqual(Object.fromEntries(Object.entries(rolledBack.dependencies).filter(([name]) => name.startsWith('@cli-tools/'))), {});
   assert.deepEqual(rolledBack.dsh, JSON.parse(oldProfile).dsh);
   assert.deepEqual(receipts.map((path) => readFileSync(path)), oldReceipts);
   assert.equal(readFileSync(patch, 'utf8'), '# employee-owned patch');
@@ -5102,35 +5100,26 @@ test('foundation v1 refuses duplicate standalone DOP/Gitee while selecting engin
   }
 });
 
-test('toolchain: engineering install brings the three enterprise CLIs as plain dependencies', async (t) => {
+test('toolchain: engineering install retires legacy profile CLI injection in favor of runtime-deps', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
   const suite = writeFoundationSuite(fx, join(fx.root, 'toolchain-suite'));
   fx.dump(suiteFoundationDump('0.2.0'));
+
   const first = await fx.run(release, '--engineering', suite.dir);
   assert.equal(first.code, 0, JSON.stringify(first.result));
-  assert.equal(first.result.toolchain.status, 'installed');
-  assert.deepEqual(fx.toolchainCalls.map((args) => args.slice(3)), [[
-    'add',
-    '--allow-build=@cli-tools/iam',
-    '--allow-build=@cli-tools/dop',
-    '--allow-build=@cli-tools/gh',
-    '@cli-tools/iam',
-    '@cli-tools/dop',
-    '@cli-tools/gh',
-  ]]);
-  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
-  assert.equal(record.schema, 1);
-  assert.equal(record.status, 'installed');
-  assert.equal(record.packages['@cli-tools/iam'].version, '1.0.0');
-  assert.deepEqual(record.packages['@cli-tools/gh'].probe, { ok: true, code: 0, output: '1.0.0' });
+  assert.deepEqual(first.result.toolchain, { status: 'retired', reason: 'managed-by-runtime-deps', packages: [] });
+  assert.deepEqual(fx.toolchainCalls, [], '安装器不得再向 profile 注入 @cli-tools/*');
+  assert.deepEqual(fx.npmCalls, [], '安装器不得再调用全局 npm');
+  assert.equal(existsSync(join(fx.profileDir, '.heluo-cli-toolchain.json')), false);
   assert.equal(first.result.engineering.status, 'installed');
 
   const second = await fx.run(release, '--engineering', suite.dir);
   assert.equal(second.code, 0, JSON.stringify(second.result));
   assert.equal(second.result.status, 'already-installed');
-  assert.equal(second.result.toolchain.status, 'unchanged', '每次重跑仍拉取 latest，但版本未变时报告 unchanged');
-  assert.equal(fx.toolchainCalls.length, 2);
+  assert.deepEqual(second.result.toolchain, { status: 'retired', reason: 'managed-by-runtime-deps', packages: [] });
+  assert.deepEqual(fx.toolchainCalls, []);
+  assert.deepEqual(fx.npmCalls, []);
 });
 
 test('foundation migrates member links out of dependencies into optionalDependencies', async (t) => {
@@ -5158,251 +5147,32 @@ test('foundation migrates member links out of dependencies into optionalDependen
   assert.equal(fx.packageCalls.filter((args) => args[3] === 'install').length, 1, '只重排一次 profile 安装');
 });
 
-test('toolchain: dry-run reports the command without touching the profile', async (t) => {
+test('toolchain: dry-run reports retired status without planning profile CLI add', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
   const suite = writeFoundationSuite(fx, join(fx.root, 'dry-run-suite'));
   const dry = await fx.run(release, '--engineering', suite.dir, '--dry-run');
   assert.equal(dry.result.status, 'dry-run');
-  assert.equal(dry.result.toolchain.status, 'dry-run');
-  assert.deepEqual(dry.result.toolchain.command, [
-    'plugin', '--profile', 'heluo-desktop', 'add',
-    '--allow-build=@cli-tools/iam', '--allow-build=@cli-tools/dop', '--allow-build=@cli-tools/gh',
-    '@cli-tools/iam', '@cli-tools/dop', '@cli-tools/gh',
-  ]);
+  assert.deepEqual(dry.result.toolchain, { status: 'retired', reason: 'managed-by-runtime-deps', packages: [] });
   assert.deepEqual(fx.toolchainCalls, []);
+  assert.deepEqual(fx.npmCalls, []);
 });
 
-test('toolchain: a failed CLI install leaves the engineering suite usable and records degraded', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'degraded-suite'));
-  fx.dump(suiteFoundationDump('0.2.0'));
-  fx.rejectNext.add('toolchain');
-  const outcome = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.equal(outcome.result.engineering.status, 'installed', '工具链失败不得回滚研发套件');
-  assert.equal(outcome.result.toolchain.status, 'degraded');
-  assert.equal(outcome.result.toolchain.error.code, 'CLI_TOOLCHAIN_INSTALL_FAILED');
-  assert.match(outcome.warnings.join('\n'), /工具链/u);
-  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
-  assert.equal(record.status, 'degraded');
-  assert.equal(existsSync(join(fx.profileDir, ENGINEERING_INSTALL_RECORD_FILE)), true);
-});
-
-test('toolchain: PATH 已有可用 CLI 时复用，不在 profile 再装一份', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'path-suite'));
-  fx.dump(suiteFoundationDump('0.2.0'));
-  fx.env.PATH = writePathToolchain(fx.root);
-
-  const outcome = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.deepEqual(fx.toolchainCalls, [], 'PATH 已提供时不得再写 profile');
-  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-  for (const [name] of TOOLCHAIN_FIXTURE) assert.equal(manifest.dependencies[name], undefined);
-  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
-  assert.equal(record.status, 'unchanged');
-  for (const [name] of TOOLCHAIN_FIXTURE) {
-    assert.equal(record.packages[name].source, 'path');
-    assert.equal(record.packages[name].probe.ok, true);
-  }
-});
-
-test('toolchain: PATH 后来出现时移除安装器装过的 profile 副本', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'cleanup-suite'));
-  fx.dump(suiteFoundationDump('0.2.0'));
-
-  const first = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(first.code, 0, JSON.stringify(first.result));
-  assert.equal(first.result.toolchain.status, 'installed');
-  assert.equal(fx.toolchainCalls.length, 1);
-
-  fx.env.PATH = writePathToolchain(fx.root);
-  const second = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(second.code, 0, JSON.stringify(second.result));
-  assert.equal(fx.toolchainCalls.filter((args) => args[3] === 'add').length, 1, 'PATH 命中后不再安装');
-  assert.ok(fx.packageCalls.some((args) => args[3] === 'remove' && args.includes('@cli-tools/dop')), '应移除 profile 副本');
-  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-  for (const [name] of TOOLCHAIN_FIXTURE) assert.equal(manifest.dependencies[name], undefined);
-  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
-  for (const [name] of TOOLCHAIN_FIXTURE) assert.equal(record.packages[name].source, 'path');
-});
-
-test('toolchain: PATH 上的 npm 全局安装落后时原地更新，不另装 profile', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'update-suite'));
-  fx.dump(suiteFoundationDump('0.2.0'));
-  fx.env.PATH = writePathToolchain(fx.root);
-  fx.npmLatest['@cli-tools/dop'] = '2.0.0';
-
-  const outcome = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.deepEqual(fx.toolchainCalls, []);
-  assert.ok(fx.npmCalls.some((args) => args[0] === 'install' && args[1] === '-g' && args[2] === '@cli-tools/dop@latest'), '应原地更新 npm 全局安装');
-  assert.equal(outcome.result.toolchain.status, 'installed');
-  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-  assert.equal(manifest.dependencies['@cli-tools/dop'], undefined, '不得在 profile 再装一份');
-});
-
-test('toolchain: PATH 上的外部 gh 不当作企业 CLI 就绪，也不静默另装第二份', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'foreign-gh-suite'));
-  fx.dump(suiteFoundationDump('0.2.0'));
-  const foreign = writeForeignCli(fx.root, 'gh');
-  fx.env.PATH = foreign.dir;
-  fx.toolchainProbes.set(foreign.entry, 'gh version 2.106.0');
-
-  const outcome = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.equal(outcome.result.toolchain.status, 'degraded');
-  assert.match(outcome.warnings.join('\n'), /不是 @cli-tools\/gh/u);
-  const installed = fx.toolchainCalls.flatMap((args) => args.slice(4).filter((arg) => arg.startsWith('@cli-tools/')));
-  assert.deepEqual(installed.sort(), ['@cli-tools/dop', '@cli-tools/iam'], 'gh 身份未确认时不得装 profile 副本');
-  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
-  assert.equal(record.status, 'degraded');
-  assert.equal(record.packages['@cli-tools/gh'].source, 'path');
-  assert.equal(record.packages['@cli-tools/gh'].identity, 'foreign');
-  assert.equal(record.packages['@cli-tools/gh'].ready, false);
-  assert.equal(record.packages['@cli-tools/gh'].probe.ok, true, '进程能启动不等于身份正确');
-  assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dependencies['@cli-tools/gh'], undefined);
-});
-
-test('toolchain: 非 npm 全局的企业 CLI 以 --version 标记确认身份后复用', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'standalone-suite'));
-  fx.dump(suiteFoundationDump('0.2.0'));
-  const dir = join(fx.root, 'standalone-toolchain');
-  mkdirSync(dir, { recursive: true });
-  const outputs = {
-    iam: 'iam version iam-cli 1.0.0',
-    dop: 'dop version dop-cli 1.0.4',
-    gh: 'gh version gitee-cli 1.0.6',
-  };
-  for (const [tool, output] of Object.entries(outputs)) {
-    const entry = join(dir, tool);
-    writeFileSync(entry, '#!/bin/sh\nexit 0\n');
-    chmodSync(entry, 0o755);
-    fx.toolchainProbes.set(entry, output);
-  }
-  fx.env.PATH = dir;
-
-  const outcome = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.deepEqual(fx.toolchainCalls, [], '身份与版本均确认时不得再写 profile');
-  assert.equal(outcome.result.toolchain.status, 'unchanged');
-  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
-  for (const [name] of TOOLCHAIN_FIXTURE) {
-    assert.equal(record.packages[name].identity, 'verified', name);
-    assert.equal(record.packages[name].evidence, 'version', name);
-    assert.equal(record.packages[name].ready, true, name);
-  }
-});
-
-test('toolchain: 低于契约已取证版本的 PATH 入口不按就绪复用', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'old-cli-suite'));
-  fx.dump(suiteFoundationDump('0.2.0'));
-  fx.env.PATH = writePathToolchain(fx.root, { version: '1.0.0' });
-
-  const outcome = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.equal(outcome.result.toolchain.status, 'degraded');
-  assert.match(outcome.warnings.join('\n'), /低于契约已取证的最低版本 1\.0\.6/u);
-  assert.deepEqual(fx.toolchainCalls, [], '低于版本门槛不得改写成 profile 副本');
-  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
-  assert.equal(record.packages['@cli-tools/dop'].ready, false);
-  assert.equal(record.packages['@cli-tools/gh'].ready, false);
-  assert.equal(record.packages['@cli-tools/iam'].ready, true);
-});
-
-test('toolchain: PATH 入口消失后写回 profile，status 记为 installed', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'source-transition-suite'));
-  fx.dump(suiteFoundationDump('0.2.0'));
-  fx.env.PATH = writePathToolchain(fx.root);
-
-  const reused = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(reused.result.toolchain.status, 'unchanged');
-
-  fx.env.PATH = join(fx.root, 'empty-path');
-  const installed = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(installed.code, 0, JSON.stringify(installed.result));
-  assert.equal(installed.result.toolchain.status, 'installed', '来源从 path 变为 profile 属于本次写入');
-  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
-  for (const [name] of TOOLCHAIN_FIXTURE) assert.equal(record.packages[name].source, 'profile');
-});
-
-test('toolchain: 移除 profile 副本失败时 status 降级而不是 installed', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'remove-failure-suite'));
-  fx.dump(suiteFoundationDump('0.2.0'));
-  assert.equal((await fx.run(release, '--engineering', suite.dir)).code, 0);
-
-  fx.env.PATH = writePathToolchain(fx.root);
-  fx.rejectNext.add('remove');
-  const outcome = await fx.run(release, '--engineering', suite.dir);
-  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.equal(outcome.result.toolchain.status, 'degraded');
-  assert.equal(outcome.result.toolchain.error.code, 'CLI_TOOLCHAIN_REMOVE_FAILED');
-  assert.match(outcome.warnings.join('\n'), /移除 profile 副本失败/u);
-  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
-  assert.equal(record.status, 'degraded');
-  assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dependencies['@cli-tools/dop'], '1.0.0', '失败时副本应仍在');
-});
-
-test('toolchain: dry-run 对身份未确认的同名 CLI 不给出复用结论', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'dry-run-foreign-suite'));
-  const dir = join(fx.root, 'dry-run-foreign');
-  mkdirSync(dir, { recursive: true });
-  for (const [, tool] of TOOLCHAIN_FIXTURE) {
-    const entry = join(dir, tool);
-    writeFileSync(entry, '#!/bin/sh\nexit 0\n');
-    chmodSync(entry, 0o755);
-  }
-  fx.env.PATH = dir;
-
-  const dry = await fx.run(release, '--engineering', suite.dir, '--dry-run');
-  assert.equal(dry.result.status, 'dry-run');
-  assert.equal(dry.result.toolchain.status, 'degraded');
-  assert.equal(dry.result.toolchain.command, null);
-  assert.match(dry.warnings.join('\n'), /身份未确认/u);
-  for (const [name] of TOOLCHAIN_FIXTURE) {
-    const entry = dry.result.toolchain.packages.find((item) => item.name === name);
-    assert.equal(entry.identity, 'foreign', name);
-    assert.equal(entry.ready, false, name);
-  }
-  assert.deepEqual(fx.toolchainCalls, []);
-});
-
-test('toolchain: 保留同版原生安装时不写 profile 工具链', async (t) => {
+test('toolchain: 保留同版原生安装时不返回 toolchain 字段且不写 profile', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
   const suite = writeFoundationSuite(fx, fx.root);
   fx.dump(suiteFoundationDump());
   const first = await fx.run(release, '--engineering', suite.dir);
   assert.equal(first.code, 0, JSON.stringify(first.result));
-  const recordPath = join(fx.profileDir, '.heluo-cli-toolchain.json');
-  const recordBefore = readFileSync(recordPath, 'utf8');
-  const callsBefore = fx.toolchainCalls.length;
   renameSync(join(fx.profileDir, ENGINEERING_INSTALL_RECORD_FILE), join(fx.profileDir, 'saved-native-suite-receipt.json'));
 
   const second = await fx.run(release, '--engineering', suite.dir, '--preserve-engineering-state');
   assert.equal(second.code, 0, JSON.stringify(second.result));
   assert.equal(second.result.engineering.status, 'preserved-native');
-  assert.equal(fx.toolchainCalls.length, callsBefore, '保留原生安装时不得再写工具链');
-  assert.equal(readFileSync(recordPath, 'utf8'), recordBefore, '工具链回执也不得被改写');
+  assert.equal(second.result.toolchain, undefined);
+  assert.deepEqual(fx.toolchainCalls, []);
+  assert.deepEqual(fx.npmCalls, []);
 });
 
 test('foundation lock reclaims stale crashed owner but preserves unconfirmed recovery lock', async (t) => {
@@ -6856,280 +6626,49 @@ test('planNetworkZone and resolveNetworkZone reuse preloaded enterpriseConfig eq
   assert.deepEqual(fromPreloaded, fromDisk);
 });
 
-test('toolchain: deferToolchain 延后到工作台加载后对账，支持未选装跳过与 AbortSignal 中止', async (t) => {
+test('toolchain: reconcileCliToolchain is a zero-network retired no-op honoring skipped and AbortSignal', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
   const suite = writeFoundationSuite(fx, join(fx.root, 'defer-suite'));
-  fx.deliveries.set(release.tarballPath, release);
   fx.dump(suiteFoundationDump('0.2.0'));
 
-  const dshPath = join(fx.root, process.platform === 'win32' ? 'dsh-defer.cmd' : 'dsh-defer');
-  writeFileSync(dshPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  const dshCalls = [];
-  const installWithMembers = (args) => {
-    if (args[0] === 'plugin' && args[3] === 'add') {
-      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-      for (const p of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
-        const delivery = fx.deliveries.get(p);
-        assert.ok(delivery);
-        if (!Object.hasOwn(manifest.dependencies, delivery.manifest.name)) manifest.dsh.profile.bundles.push(delivery.manifest.name);
-        manifest.dependencies[delivery.manifest.name] = `file:${p}`;
-        const installed = join(fx.profileDir, 'node_modules', ...delivery.manifest.name.split('/'));
-        mkdirSync(installed, { recursive: true });
-        writeFileSync(join(installed, 'package.json'), JSON.stringify(delivery.manifest));
-        for (const member of delivery.members ?? []) {
-          const copy = join(installed, 'node_modules', '@heluo', `forge-plugin-${member}`);
-          mkdirSync(join(copy, 'src'), { recursive: true });
-          writeFileSync(join(copy, 'src', 'index.mjs'), 'export function apply() {}');
-          writeFileSync(join(copy, 'package.json'), JSON.stringify({ name: `@heluo/forge-plugin-${member}`, version: delivery.manifest.version }));
-        }
-      }
-      writeFileSync(fx.manifestPath, JSON.stringify(manifest));
-      return { code: 0, stdout: '', stderr: '' };
-    }
-    if (args[0] === 'plugin' && args[3] === 'install') {
-      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-      const pinned = { ...manifest.optionalDependencies, ...manifest.dependencies };
-      for (const [name, spec] of Object.entries(pinned)) {
-        const linked = /^link:\.\/node_modules\/@heluo\/forge-engineering-bundle\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
-        if (linked === null) continue;
-        const suiteDir = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
-        const target = join(suiteDir, 'node_modules', ...linked[1].split('/'));
-        const link = join(fx.profileDir, 'node_modules', ...name.split('/'));
-        mkdirSync(dirname(link), { recursive: true });
-        rmSync(link, { recursive: true, force: true });
-        symlinkSync(target, link, 'dir');
-      }
-      return { code: 0, stdout: '', stderr: '' };
-    }
-    return null;
-  };
-  const exec = async (bin, args, options) => {
-    dshCalls.push({ bin, args, options });
-    if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
-    if (args[0] === 'plugin' && args[3] === '--version') return { code: 0, stdout: '11.28.5\n', stderr: '' };
-    if (args[0] === 'plugin' && args[3] === 'add' && args.includes('@cli-tools/iam')) {
-      writeToolchain(fx.profileDir);
-      return { code: 0, stdout: '', stderr: '' };
-    }
-    if (bin.includes('@cli-tools') && args[0] === '--version') return { code: 0, stdout: '1.0.0\n', stderr: '' };
-    const pluginHandled = installWithMembers(args);
-    if (pluginHandled !== null) return pluginHandled;
-    return { code: 0, stdout: suiteFoundationDump('0.2.0'), stderr: '' };
-  };
+  const installed = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(installed.code, 0, JSON.stringify(installed.result));
+  assert.deepEqual(installed.result.toolchain, { status: 'retired', reason: 'managed-by-runtime-deps', packages: [] });
 
-  const deferred = await runInit({
-    deferToolchain: true,
-    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--engineering', suite.dir, '--json'],
-    env: fx.env,
-    home: fx.home,
-    exec,
-  });
-  assert.equal(deferred.code, 0, JSON.stringify(deferred.result));
-  assert.deepEqual(deferred.result.toolchain, { status: 'deferred' });
-  assert.equal(existsSync(join(fx.profileDir, '.heluo-cli-toolchain.json')), false);
-
-  const reconciled = await reconcileCliToolchain({ profile: 'heluo-desktop', dsh: dshPath, env: fx.env, home: fx.home, exec });
-  assert.equal(reconciled.result.toolchain.status, 'installed');
-  assert.equal(existsSync(join(fx.profileDir, '.heluo-cli-toolchain.json')), true);
-
-  const preAborted = new AbortController();
-  preAborted.abort();
-  await assert.rejects(
-    reconcileCliToolchain({ profile: 'heluo-desktop', dsh: dshPath, env: fx.env, home: fx.home, exec, signal: preAborted.signal }),
-    (error) => error?.code === 'ABORT_ERR',
-  );
-
-  // 仅从 dependencies 移除研发套件时才跳过对账；保留 installed 但未选中 bundles 时仍沿用 runInit 的一致口径。
-  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-  manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((name) => name !== ENGINEERING_PACKAGE);
-  writeFileSync(fx.manifestPath, JSON.stringify(manifest));
-  const disabledBundleStillReconciles = await reconcileCliToolchain({ profile: 'heluo-desktop', dsh: dshPath, env: fx.env, home: fx.home, exec });
-  assert.equal(disabledBundleStillReconciles.result.toolchain.status, 'unchanged');
-
-  delete manifest.dependencies[ENGINEERING_PACKAGE];
-  writeFileSync(fx.manifestPath, JSON.stringify(manifest));
-  const skipped = await reconcileCliToolchain({ profile: 'heluo-desktop', dsh: dshPath, env: fx.env, home: fx.home, exec });
-  assert.equal(skipped.result.toolchain.status, 'skipped');
-});
-
-test('reconcileCliToolchain 将 dsh 交给 exec、将外部 CLI --version 与 npm 交给 toolExec', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'split-exec-suite'));
-  fx.dump(suiteFoundationDump('0.2.0'));
-  fx.env.PATH = writePathToolchain(fx.root);
-  const dshPath = join(fx.root, process.platform === 'win32' ? 'dsh-split.cmd' : 'dsh-split');
-  writeFileSync(dshPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  fx.deliveries.set(release.tarballPath, release);
-
-  const strictToolBins = [];
-  const strictToolExec = async (bin, args, opts) => {
-    strictToolBins.push({ bin, args, opts });
-    // 契约已取证版本下限为 dop 1.0.4、gh 1.0.6；这里给出不低于下限的当前版本，不为更新触发写操作。
-    const currentVersion = '1.0.6';
-    if (bin === 'npm' || /(?:^|[\\/])cmd(?:\.exe)?$/iu.test(bin)) {
-      return { code: 0, stdout: `"${currentVersion}"\n`, stderr: '' };
-    }
-    assert.deepEqual(args, ['--version']);
-    return { code: 0, stdout: `${currentVersion}\n`, stderr: '' };
-  };
-  const seededExec = async (bin, args) => {
-    if (bin !== dshPath) return { code: 1, stdout: '', stderr: 'bad bin' };
-    if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
-    if (args[0] === 'plugin' && args[3] === '--version') return { code: 0, stdout: '11.28.5\n', stderr: '' };
-    if (args[0] === 'plugin' && args[3] === 'add' && args.includes('@cli-tools/iam')) {
-      writeToolchain(fx.profileDir);
-      return { code: 0, stdout: '', stderr: '' };
-    }
-    if (args[0] === 'plugin' && args[3] === 'add') {
-      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-      for (const p of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
-        const delivery = fx.deliveries.get(p);
-        assert.ok(delivery);
-        if (!Object.hasOwn(manifest.dependencies, delivery.manifest.name)) manifest.dsh.profile.bundles.push(delivery.manifest.name);
-        manifest.dependencies[delivery.manifest.name] = `file:${p}`;
-        const installed = join(fx.profileDir, 'node_modules', ...delivery.manifest.name.split('/'));
-        mkdirSync(installed, { recursive: true });
-        writeFileSync(join(installed, 'package.json'), JSON.stringify(delivery.manifest));
-        for (const member of delivery.members ?? []) {
-          const copy = join(installed, 'node_modules', '@heluo', `forge-plugin-${member}`);
-          mkdirSync(join(copy, 'src'), { recursive: true });
-          writeFileSync(join(copy, 'src', 'index.mjs'), 'export function apply() {}');
-          writeFileSync(join(copy, 'package.json'), JSON.stringify({ name: `@heluo/forge-plugin-${member}`, version: delivery.manifest.version }));
-        }
-      }
-      writeFileSync(fx.manifestPath, JSON.stringify(manifest));
-      return { code: 0, stdout: '', stderr: '' };
-    }
-    if (args[0] === 'plugin' && args[3] === 'install') {
-      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-      const pinned = { ...manifest.optionalDependencies, ...manifest.dependencies };
-      for (const [name, spec] of Object.entries(pinned)) {
-        const linked = /^link:\.\/node_modules\/@heluo\/forge-engineering-bundle\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
-        if (linked === null) continue;
-        const suiteDir = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
-        const target = join(suiteDir, 'node_modules', ...linked[1].split('/'));
-        const link = join(fx.profileDir, 'node_modules', ...name.split('/'));
-        mkdirSync(dirname(link), { recursive: true });
-        rmSync(link, { recursive: true, force: true });
-        symlinkSync(target, link, 'dir');
-      }
-      return { code: 0, stdout: '', stderr: '' };
-    }
-    return { code: 0, stdout: suiteFoundationDump('0.2.0'), stderr: '' };
-  };
-  const seededInit = await runInit({
-    deferToolchain: true,
-    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--engineering', suite.dir, '--json'],
-    env: fx.env,
-    home: fx.home,
-    exec: seededExec,
-  });
-  assert.equal(seededInit.code, 0, JSON.stringify(seededInit.result));
-
-  const strictExecBins = [];
-  const strictExec = async (bin, args) => {
-    if (bin !== dshPath) {
-      return { code: 1, stdout: '', stderr: 'the embedded runtime runs only from the shell' };
-    }
-    strictExecBins.push({ bin, args });
-    return seededExec(bin, args);
+  let execInvoked = false;
+  const neverExec = async () => {
+    execInvoked = true;
+    throw new Error('reconcileCliToolchain must not spawn external processes');
   };
 
   const reconciled = await reconcileCliToolchain({
     profile: 'heluo-desktop',
-    dsh: dshPath,
     env: fx.env,
     home: fx.home,
-    exec: strictExec,
-    toolExec: strictToolExec,
+    exec: neverExec,
+    toolExec: neverExec,
   });
-  assert.equal(reconciled.result.toolchain.status, 'unchanged');
-  assert.ok(strictToolBins.length > 0 && strictToolBins.every((entry) => entry.opts?.shell === false));
-});
+  assert.equal(reconciled.code, 0);
+  assert.equal(reconciled.result.ok, true);
+  assert.deepEqual(reconciled.result.toolchain, { status: 'retired', reason: 'managed-by-runtime-deps', packages: [] });
+  assert.equal(execInvoked, false);
+  assert.equal(existsSync(join(fx.profileDir, '.heluo-cli-toolchain.json')), false);
 
-test('toolchain: --version 与 npm view 并发执行且 npm view 使用 15s 超时', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'parallel-suite'));
-  fx.dump(suiteFoundationDump('0.2.0'));
-  fx.env.PATH = writePathToolchain(fx.root);
+  const preAborted = new AbortController();
+  preAborted.abort();
+  await assert.rejects(
+    reconcileCliToolchain({ profile: 'heluo-desktop', env: fx.env, home: fx.home, signal: preAborted.signal }),
+    (error) => error?.code === 'ABORT_ERR',
+  );
 
-  let activeVersionProbes = 0;
-  let peakVersionProbes = 0;
-  let activeNpmViews = 0;
-  let peakNpmViews = 0;
-  const npmTimeouts = [];
-  const dshPath = join(fx.root, process.platform === 'win32' ? 'dsh-par.cmd' : 'dsh-par');
-  writeFileSync(dshPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  fx.deliveries.set(release.tarballPath, release);
-
-  const exec = async (bin, args, options) => {
-    if (bin.includes('@cli-tools') && args[0] === '--version') {
-      activeVersionProbes += 1;
-      peakVersionProbes = Math.max(peakVersionProbes, activeVersionProbes);
-      await new Promise((r) => setTimeout(r, 15));
-      activeVersionProbes -= 1;
-      return { code: 0, stdout: '1.0.0\n', stderr: '' };
-    }
-    if (bin === 'npm' && args[0] === 'view') {
-      npmTimeouts.push(options?.timeout);
-      activeNpmViews += 1;
-      peakNpmViews = Math.max(peakNpmViews, activeNpmViews);
-      await new Promise((r) => setTimeout(r, 15));
-      activeNpmViews -= 1;
-      return { code: 0, stdout: '"1.0.0"\n', stderr: '' };
-    }
-    if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
-    if (args[0] === 'plugin' && args[3] === '--version') return { code: 0, stdout: '11.28.5\n', stderr: '' };
-    if (args[0] === 'plugin' && args[3] === 'add') {
-      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-      for (const p of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
-        const delivery = fx.deliveries.get(p);
-        if (!Object.hasOwn(manifest.dependencies, delivery.manifest.name)) manifest.dsh.profile.bundles.push(delivery.manifest.name);
-        manifest.dependencies[delivery.manifest.name] = `file:${p}`;
-        const installed = join(fx.profileDir, 'node_modules', ...delivery.manifest.name.split('/'));
-        mkdirSync(installed, { recursive: true });
-        writeFileSync(join(installed, 'package.json'), JSON.stringify(delivery.manifest));
-        for (const member of delivery.members ?? []) {
-          const copy = join(installed, 'node_modules', '@heluo', `forge-plugin-${member}`);
-          mkdirSync(join(copy, 'src'), { recursive: true });
-          writeFileSync(join(copy, 'src', 'index.mjs'), 'export function apply() {}');
-          writeFileSync(join(copy, 'package.json'), JSON.stringify({ name: `@heluo/forge-plugin-${member}`, version: delivery.manifest.version }));
-        }
-      }
-      writeFileSync(fx.manifestPath, JSON.stringify(manifest));
-      return { code: 0, stdout: '', stderr: '' };
-    }
-    if (args[0] === 'plugin' && args[3] === 'install') {
-      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-      const pinned = { ...manifest.optionalDependencies, ...manifest.dependencies };
-      for (const [name, spec] of Object.entries(pinned)) {
-        const linked = /^link:\.\/node_modules\/@heluo\/forge-engineering-bundle\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
-        if (linked === null) continue;
-        const suiteDir = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
-        const target = join(suiteDir, 'node_modules', ...linked[1].split('/'));
-        const link = join(fx.profileDir, 'node_modules', ...name.split('/'));
-        mkdirSync(dirname(link), { recursive: true });
-        rmSync(link, { recursive: true, force: true });
-        symlinkSync(target, link, 'dir');
-      }
-      return { code: 0, stdout: '', stderr: '' };
-    }
-    return { code: 0, stdout: suiteFoundationDump('0.2.0'), stderr: '' };
-  };
-
-  const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--engineering', suite.dir, '--json'],
-    env: fx.env,
-    home: fx.home,
-    exec,
-  });
-  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.ok(peakVersionProbes >= 2, `expected parallel --version probes, got peak ${peakVersionProbes}`);
-  assert.ok(peakNpmViews >= 2, `expected parallel npm view probes, got peak ${peakNpmViews}`);
-  assert.ok(npmTimeouts.length > 0 && npmTimeouts.every((timeout) => timeout === 15_000));
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  delete manifest.dependencies[ENGINEERING_PACKAGE];
+  writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+  const skipped = await reconcileCliToolchain({ profile: 'heluo-desktop', env: fx.env, home: fx.home, exec: neverExec });
+  assert.equal(skipped.code, 0);
+  assert.deepEqual(skipped.result.toolchain, { status: 'skipped' });
+  assert.equal(execInvoked, false);
 });
 
 test('fresh profile reuses createProfile dump-config output and passes runtimePatch to verify', async (t) => {
@@ -7280,110 +6819,6 @@ test('network zone: 任一侧先返回 HTTP 响应后按 ambiguityGraceMs 短路
     },
   });
   assert.deepEqual(both, { zone: null, probes: { dev: 'http-302', office: 'http-200' } });
-});
-
-test('reconcileCliToolchain acquires foundation lock and refuses concurrent maintenance transactions fail-closed', async (t) => {
-  const fx = foundationFixture(t);
-  const release = writeFoundationRelease(fx.root);
-  const suite = writeFoundationSuite(fx, join(fx.root, 'lock-suite'));
-  fx.deliveries.set(release.tarballPath, release);
-  fx.dump(suiteFoundationDump('0.2.0'));
-
-  const dshPath = join(fx.root, process.platform === 'win32' ? 'dsh-lock.cmd' : 'dsh-lock');
-  writeFileSync(dshPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  const exec = async (bin, args) => {
-    if (bin.includes('@cli-tools') && args[0] === '--version') return { code: 0, stdout: '1.0.0\n', stderr: '' };
-    if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
-    if (args[0] === 'plugin' && args[3] === '--version') return { code: 0, stdout: '11.28.5\n', stderr: '' };
-    if (args[0] === 'plugin' && args[3] === 'add' && args.includes('@cli-tools/iam')) {
-      writeToolchain(fx.profileDir);
-      return { code: 0, stdout: '', stderr: '' };
-    }
-    if (args[0] === 'plugin' && args[3] === 'add') {
-      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-      for (const p of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
-        const delivery = fx.deliveries.get(p);
-        assert.ok(delivery);
-        if (!Object.hasOwn(manifest.dependencies, delivery.manifest.name)) manifest.dsh.profile.bundles.push(delivery.manifest.name);
-        manifest.dependencies[delivery.manifest.name] = `file:${p}`;
-        const installed = join(fx.profileDir, 'node_modules', ...delivery.manifest.name.split('/'));
-        mkdirSync(installed, { recursive: true });
-        writeFileSync(join(installed, 'package.json'), JSON.stringify(delivery.manifest));
-        for (const member of delivery.members ?? []) {
-          const copy = join(installed, 'node_modules', '@heluo', `forge-plugin-${member}`);
-          mkdirSync(join(copy, 'src'), { recursive: true });
-          writeFileSync(join(copy, 'src', 'index.mjs'), 'export function apply() {}');
-          writeFileSync(join(copy, 'package.json'), JSON.stringify({ name: `@heluo/forge-plugin-${member}`, version: delivery.manifest.version }));
-        }
-      }
-      writeFileSync(fx.manifestPath, JSON.stringify(manifest));
-      return { code: 0, stdout: '', stderr: '' };
-    }
-    if (args[0] === 'plugin' && args[3] === 'install') {
-      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-      const pinned = { ...manifest.optionalDependencies, ...manifest.dependencies };
-      for (const [name, spec] of Object.entries(pinned)) {
-        const linked = /^link:\.\/node_modules\/@heluo\/forge-engineering-bundle\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
-        if (linked === null) continue;
-        const suiteDir = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
-        const target = join(suiteDir, 'node_modules', ...linked[1].split('/'));
-        const link = join(fx.profileDir, 'node_modules', ...name.split('/'));
-        mkdirSync(dirname(link), { recursive: true });
-        rmSync(link, { recursive: true, force: true });
-        symlinkSync(target, link, 'dir');
-      }
-      return { code: 0, stdout: '', stderr: '' };
-    }
-    return { code: 0, stdout: suiteFoundationDump('0.2.0'), stderr: '' };
-  };
-  const firstInit = await runInit({
-    deferToolchain: true,
-    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--engineering', suite.dir, '--json'],
-    env: fx.env,
-    home: fx.home,
-    exec,
-  });
-  assert.equal(firstInit.code, 0, JSON.stringify(firstInit.result));
-
-  const gate = Promise.withResolvers();
-  const enteredLock = Promise.withResolvers();
-  let holdFirst = true;
-  const pausedExec = async (bin, args) => {
-    if (holdFirst) {
-      holdFirst = false;
-      enteredLock.resolve();
-      await gate.promise;
-    }
-    return exec(bin, args);
-  };
-  const lockDir = join(dirname(fx.profileDir), '.heluo-desktop.heluo-foundation-lock');
-  const firstReconcile = reconcileCliToolchain({
-    profile: 'heluo-desktop',
-    dsh: dshPath,
-    env: fx.env,
-    home: fx.home,
-    exec: pausedExec,
-  });
-  await enteredLock.promise;
-  assert.equal(existsSync(lockDir), true);
-
-  let invokedWhileLocked = false;
-  await assert.rejects(
-    reconcileCliToolchain({
-      profile: 'heluo-desktop',
-      dsh: dshPath,
-      env: fx.env,
-      home: fx.home,
-      exec: async () => { invokedWhileLocked = true; return { code: 0, stdout: '', stderr: '' }; },
-    }),
-    (error) => error?.code === 'FOUNDATION_TRANSACTION_LOCKED',
-  );
-  assert.equal(invokedWhileLocked, false);
-
-  gate.resolve();
-  const completed = await firstReconcile;
-  assert.equal(completed.code, 0);
-  assert.equal(existsSync(lockDir), false, 'foundation lock must be released after reconcileCliToolchain finishes');
 });
 
 test('runInit：onProgress 按安装阶段依次报告且回调异常不阻断安装', async (t) => {
@@ -8370,7 +7805,7 @@ test('package sources: the profile .npmrc is in place before the first package f
       pip: { status: 'written', path: paths.pip, ...(host === null ? {} : { trustedHost: host }) },
     },
   });
-  // 离线随包插件安装期间不得提前写入 profile/.npmrc（issue #1252），仅在首次联网取包（工具链）前落盘。
+  // 离线随包插件安装期间不得提前写入 profile/.npmrc（issue #1252）；工具链已退役，profile/.npmrc 在成功收尾落盘。
   const npmrcAtFetch = [];
   fx.useInstaller((input) => runInit({
     ...input,
@@ -8401,11 +7836,9 @@ test('package sources: the profile .npmrc is in place before the first package f
   const first = await fx.run(release, '--engineering', suite.dir);
   assert.equal(first.code, 0, JSON.stringify(first.result));
   assert.equal(first.result.status, 'installed');
-  assert.equal(first.result.toolchain?.status, 'installed');
-  assert.deepEqual([...new Set(npmrcAtFetch.map(([fetch]) => fetch))].sort(), ['plugin', 'toolchain']);
-  for (const [fetch, npmrc] of npmrcAtFetch) {
-    assert.equal(npmrc, fetch === 'toolchain' ? NPMRC_TEXT(NPM_OFFICE) : null, `${fetch} 取包时 profile 的 .npmrc`);
-  }
+  assert.equal(first.result.toolchain?.status, 'retired');
+  assert.deepEqual([...new Set(npmrcAtFetch.map(([fetch]) => fetch))].sort(), ['plugin']);
+  for (const [fetch, npmrc] of npmrcAtFetch) assert.equal(npmrc, null, `${fetch} 取包时不得提前写入 profile/.npmrc`);
   assert.equal(readFileSync(paths.profileNpmrc, 'utf8'), NPMRC_TEXT(NPM_OFFICE));
   assert.equal(readFileSync(paths.npmrc, 'utf8'), NPMRC_TEXT(NPM_OFFICE));
   assert.equal(readFileSync(paths.pip, 'utf8'), PIP_TEXT(PYPI_OFFICE, 'pypi-oa-9f4e.corp.example'), 'http 的索引带 trusted-host');
