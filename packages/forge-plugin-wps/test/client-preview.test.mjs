@@ -14,13 +14,24 @@ import { fileURLToPath } from 'node:url';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const REACT_STUB = {
-  createElement: () => null,
+  createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat() }),
   Fragment: 'Fragment',
   useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
   useEffect: () => {},
   useCallback: (fn) => fn,
   useRef: () => ({ current: null }),
 };
+
+/** 在测试生成的轻量 vnode 树里找第一个满足条件的节点。 */
+function findNode(node, pred) {
+  if (!node || typeof node !== 'object') return null;
+  if (pred(node)) return node;
+  for (const child of node.children ?? []) {
+    const hit = findNode(child, pred);
+    if (hit) return hit;
+  }
+  return null;
+}
 
 async function loadPlugin() {
   const source = await readFile(join(ROOT, 'client.js'), 'utf8');
@@ -254,4 +265,109 @@ test('登录按钮不再直接 window.open(授权地址)：作者页要经 autho
   // blocked 时必须把地址就地渲染成链接，不许静默
   assert.match(source, /blockedUrl/u);
   assert.match(source, /account\.openHere/u);
+});
+
+test('对话框里首次未登录的错误卡片带直达登录按钮，点击调 /login 并复用授权落点', async () => {
+  const plugin = await loadPlugin();
+  const { ctx, opened } = makeCtx();
+  plugin.apply(ctx);
+  const t = (key) => key;
+  const tree = plugin.ErrorLine({
+    message: '尚未连接云文档，请打开「设置 → 云文档」点击「登录云文档」完成授权后重试',
+    code: 'DOCS_NOT_LOGGED_IN',
+    reason: 'NOT_LOGGED_IN',
+    t,
+  });
+  const btn = findNode(tree, (node) => node.type === 'button');
+  assert.ok(btn, '未登录错误应就地给一个可点击的登录按钮');
+  assert.equal(btn.children[0], 'account.login');
+
+  const prevFetch = globalThis.fetch;
+  let called = '';
+  globalThis.fetch = async (url, opts) => {
+    called = `${opts?.method} ${url}`;
+    return {
+      json: async () => ({
+        ok: true,
+        value: { authorizeUrl: 'https://v7.kso.net/openapi/oauth2/auth?x=1', openedVia: 'trusted' },
+      }),
+    };
+  };
+  try {
+    await btn.props.onClick();
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+  assert.equal(called, 'POST /api/forge-docs/login');
+  assert.equal(opened.length, 0, '壳内受信打开时不能再开第二个浏览器');
+});
+
+test('授权失效错误同样给直达按钮；非认证类错误不显示登录按钮', async () => {
+  const plugin = await loadPlugin();
+  const t = (key) => key;
+  const expired = plugin.ErrorLine({
+    message: '云文档授权已失效，请打开「设置 → 云文档」点击「登录云文档」重新授权后重试',
+    code: 'DOCS_NEED_REAUTH',
+    reason: 'NEED_REAUTH',
+    t,
+  });
+  assert.ok(findNode(expired, (node) => node.type === 'button'), '授权失效也要能一键重新授权');
+
+  const network = plugin.ErrorLine({
+    message: '云文档服务连不上',
+    code: 'DOCS_NETWORK',
+    reason: 'NETWORK_UNREACHABLE',
+    t,
+  });
+  assert.equal(findNode(network, (node) => node.type === 'button'), null, '网络错误给登录按钮只会误导用户');
+});
+
+test('列表卡与详情卡对 shared:false 显示「未开启分享」，不渲染打开链接', async () => {
+  const plugin = await loadPlugin();
+  const t = (key) => (key === 'card.notShared' ? '未开启分享' : key);
+
+  const list = plugin.DocListCard({
+    phase: 'result',
+    block: {
+      meta: {
+        kind: 'doc-list',
+        total: 2,
+        items: [
+          { id: 'dir1', name: '项目', isDir: true, shared: true, url: 'http://kso.example.com/open/dir1' },
+          { id: 'f1', name: '周报.xlsx', isDir: false, shared: false, url: '' },
+        ],
+      },
+    },
+    t,
+  });
+  const links = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'a') links.push(node);
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(list);
+  assert.equal(links.length, 2, '已分享条目有链接文本与「在浏览器打开」两个 a 节点');
+  assert.ok(links.every((node) => node.props.href === 'http://kso.example.com/open/dir1'),
+    '未分享条目不应渲染任何打开链接');
+  assert.ok(findNode(list, (node) => node.children?.includes?.('未开启分享')), '未分享条目应明确显示「未开启分享」');
+
+  const detail = plugin.DocCard({
+    phase: 'result',
+    block: { meta: { kind: 'doc-meta', name: '周报.xlsx', shared: false, url: '' } },
+    t,
+  });
+  assert.equal(findNode(detail, (node) => node.type === 'a'), null);
+  assert.ok(findNode(detail, (node) => node.children?.includes?.('未开启分享')));
+});
+
+test('插件说明页与界面提示不出现应用密钥/凭据库等内部术语', async () => {
+  for (const rel of ['docs/DETAIL.zh.md', 'docs/DETAIL.md', 'client.js']) {
+    const text = await readFile(join(ROOT, rel), 'utf8');
+    assert.doesNotMatch(
+      text,
+      /应用密钥|凭据库|密钥清单|app key|credential store/iu,
+      `${rel} 面向使用者，不应出现密钥实现术语`,
+    );
+  }
 });

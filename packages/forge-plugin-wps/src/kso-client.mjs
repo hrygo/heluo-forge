@@ -65,8 +65,13 @@ const ITEM_FIELDS = Object.freeze({
     primary: 'mtime',
     fallbacks: ['updated_at', 'modified_at', 'modifiedTime', 'updateTime', 'utime'],
   },
-  // `link_url` 是「获取子文件列表」的真实字段名；`url` 在部分版本里是同一个东西的别名。
+  // `link_url` 是官方「获取子文件列表」与「获取文件信息」的分享链接字段（下划线风格）。
+  // 不凭空猜私有化别名：字段漏认会静默丢链接，所以只保留通用兜底，并由
+  // `docs.item.field_unmapped` 在日志里点名未识别的形似 key。
   url: { primary: 'link_url', fallbacks: ['url', 'linkUrl', 'webUrl', 'shareUrl'] },
+  // 官方同表还有 `shared`（是否已开启分享）。false 表示服务端没给分享链接，
+  // 界面应明确显示「未开启分享」，而不是留白或去补查一个不存在的链接。
+  shared: { primary: 'shared', fallbacks: [] },
   version: { primary: 'version', fallbacks: ['revision', 'ver'] },
   owner: { primary: 'owner', fallbacks: ['creator', 'creatorName', 'userName'] },
   path: { primary: 'path', fallbacks: ['fullPath', 'parentPath'] },
@@ -239,7 +244,10 @@ export function normalizeItem(raw, onWarn) {
         : Number.isFinite(Number(versionValue)) && versionValue !== undefined && versionValue !== null
           ? String(versionValue)
           : '',
-    url: pickString(got.url.value),
+    // 三态：true / false / null（服务端未给该字段）。仅 false 有业务含义。
+    shared: got.shared.value === true ? true : got.shared.value === false ? false : null,
+    // 未开启分享时不给链接，避免卡片与模型回复出现「未开启分享」却又附一条打开链接的矛盾。
+    url: got.shared.value === false ? '' : pickString(got.url.value),
     driveId: pickString(got.driveId.value),
     parentId: pickString(got.parentId.value),
   };
@@ -552,6 +560,12 @@ export function createKsoClient({ config, broker, signer, logger, signal, check 
           reason: REASON.PAYLOAD_SHAPE,
           detail: { tool: 'meta' },
         });
+      }
+      // 有些实例把 link_url 放在 data 包裹层之外；节点里没取到时再读一次顶层，
+      // 否则列表补查链接会静默落空（文件条目没有「打开」链接）。
+      if (item.url === '' && body && typeof body === 'object' && body !== node) {
+        const top = readField(body, ITEM_FIELDS.url);
+        if (typeof top.value === 'string' && top.value !== '') item.url = top.value;
       }
       return item;
     },

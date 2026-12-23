@@ -114,7 +114,11 @@ test('没有授权时抛 NOT_LOGGED_IN，而不是发一次注定失败的刷新
     oauth: { async refresh() { throw new Error('不该被调用'); } },
   });
   await assert.rejects(() => broker.getAccessToken(), (err) => {
+    assert.equal(err.code, 'DOCS_NOT_LOGGED_IN');
     assert.equal(err.reason, 'NOT_LOGGED_IN');
+    assert.match(err.message, /设置 → 云文档/);
+    assert.match(err.message, /登录云文档/);
+    assert.match(err.message, /完成授权/);
     return true;
   });
 });
@@ -126,12 +130,52 @@ test('刷新失败后标记 need_reauth，并保留记录供界面显示"已失�
     oauth: { async refresh() { throw new Error('refresh_token 失效'); } },
   });
   await assert.rejects(() => broker.getAccessToken(), (err) => {
+    assert.equal(err.code, 'DOCS_NEED_REAUTH');
     assert.equal(err.reason, 'NEED_REAUTH');
+    assert.match(err.message, /设置 → 云文档/);
+    assert.match(err.message, /登录云文档/);
+    assert.match(err.message, /重新授权/);
     return true;
   });
   assert.equal(store.peek().status, 'need_reauth');
   // 记录还在，用户能看到"授权已失效"而不是被当成从未登录
   assert.equal(store.peek().accessToken, 'at-old');
+});
+
+test('已标记 need_reauth 时直接给出重新授权引导，不发刷新请求', async () => {
+  let calls = 0;
+  const broker = createTokenBroker({
+    store: memoryStore(grant({ status: 'need_reauth' })),
+    oauth: { async refresh() { calls += 1; } },
+  });
+  await assert.rejects(() => broker.getAccessToken(), (err) => {
+    assert.equal(err.code, 'DOCS_NEED_REAUTH');
+    assert.equal(err.reason, 'NEED_REAUTH');
+    assert.match(err.message, /设置 → 云文档/);
+    assert.match(err.message, /重新授权/);
+    return true;
+  });
+  assert.equal(calls, 0);
+});
+
+test('站点或应用切换后给出重新授权引导，不沿用旧站点的 token', async () => {
+  let calls = 0;
+  const broker = createTokenBroker({
+    store: memoryStore(grant({ site: 'http://site-a', appId: 'app-a' })),
+    site: 'http://site-b',
+    appId: 'app-b',
+    oauth: { async refresh() { calls += 1; } },
+  });
+  await assert.rejects(() => broker.getAccessToken(), (err) => {
+    assert.equal(err.code, 'DOCS_NEED_REAUTH');
+    assert.equal(err.reason, 'NEED_REAUTH');
+    assert.match(err.message, /当前网络的云文档站点未授权/);
+    assert.match(err.message, /设置 → 云文档/);
+    assert.match(err.message, /重新授权/);
+    return true;
+  });
+  assert.equal(calls, 0);
+  assert.equal((await broker.status()).state, 'expired');
 });
 
 test('status() 只吐状态不吐 token', async () => {

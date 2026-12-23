@@ -184,3 +184,51 @@ test('normalizeItem：带出 parent_id，供同名检测结果按父目录过滤
   const item = normalizeItem({ fileId: 'f1', fname: 'a.docx', parent_id: 'p1' });
   assert.equal(item.parentId, 'p1');
 });
+
+test('shared: false 表示未开启分享，不给链接并保留三态标记', () => {
+  const item = normalizeItem({
+    id: 'f1', name: 'a.docx', file_type: 'file', shared: false,
+    link_url: 'http://kso.example.com/open/f1',
+  });
+  assert.equal(item.shared, false);
+  assert.equal(item.url, '', '未开启分享时不应给出打开链接');
+
+  const opened = normalizeItem({
+    id: 'f2', name: 'b.docx', file_type: 'file', shared: true,
+    link_url: 'http://kso.example.com/open/f2',
+  });
+  assert.equal(opened.shared, true);
+  assert.equal(opened.url, 'http://kso.example.com/open/f2');
+
+  const unknown = normalizeItem({ id: 'f3', name: 'c.docx', file_type: 'file', link_url: 'http://kso.example.com/open/f3' });
+  assert.equal(unknown.shared, null, '服务端未给 shared 时保持 null，不臆测');
+  assert.equal(unknown.url, 'http://kso.example.com/open/f3');
+});
+
+test('未识别的形似链接字段在日志里点名，不靠猜别名兜底', () => {
+  const warns = [];
+  normalizeItem({ id: 'f1', name: 'a.docx', file_type: 'file', share_link: 'http://kso.example.com/open/f1' },
+    (event, fields) => warns.push({ event, fields }));
+  assert.ok(warns.some((w) => w.event === 'docs.item.field_unmapped' && w.fields.field === 'url'
+    && w.fields.keys.includes('share_link')));
+});
+
+test('meta：链接放在 data 包裹层之外时也能补查出来', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    code: 0,
+    link_url: 'http://kso.example.com/open/f1',
+    data: { id: 'f1', name: 'a.docx', file_type: 'file' },
+  }), { status: 200 });
+  try {
+    const client = createKsoClient({
+      config: { ksoBaseUrl: 'http://kso.example.com', apiPrefix: '/openapi', httpTimeoutMs: 2000 },
+      broker: { getAccessToken: async () => ({ accessToken: 'at' }) },
+      signer: { headersFor: async () => ({ 'X-Kso-Date': 'd', 'X-Kso-Authorization': 'KSO-1 a:s' }) },
+    });
+    const item = await client.meta({ driveId: 'd1', fileId: 'f1' });
+    assert.equal(item.url, 'http://kso.example.com/open/f1');
+  } finally {
+    globalThis.fetch = original;
+  }
+});

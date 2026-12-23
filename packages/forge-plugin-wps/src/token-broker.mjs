@@ -19,6 +19,14 @@ import { BINDING, bindingError, bindingOf, isBlocked, maskId, readPrincipal } fr
 export const FRESH_SKEW_MS = 5 * 60 * 1000;
 
 /**
+ * 认证类错误的自助引导：指向设置页真实入口（client.js 的 `settings.section` 与
+ * `account.login`），让首次登录、授权失效、切换网络三种情况都能直接照着操作，
+ * 而不是只甩一句「请先登录」。错误码与 reason 保持机器可读，文案只补人读的行动路径。
+ */
+const LOGIN_GUIDANCE = '请打开「设置 → 云文档」点击「登录云文档」完成授权后重试';
+const REAUTH_GUIDANCE = '请打开「设置 → 云文档」点击「登录云文档」重新授权后重试';
+
+/**
  * @param {{
  *   store: { read: Function, update: Function, clear: Function },
  *   oauth: { refresh: Function },
@@ -104,7 +112,7 @@ export function createTokenBroker({ store, oauth, iam = null, identityStrict = t
 
     const after = await store.read();
     if (!after || after.status === 'need_reauth') {
-      throw new DocsError('DOCS_NEED_REAUTH', '授权已失效，请重新登录', {
+      throw new DocsError('DOCS_NEED_REAUTH', `云文档授权已失效，${REAUTH_GUIDANCE}`, {
         kind: KIND.AUTH,
         reason: REASON.NEED_REAUTH,
       });
@@ -127,19 +135,19 @@ export function createTokenBroker({ store, oauth, iam = null, identityStrict = t
     async getAccessToken() {
       const grant = await store.read();
       if (!grant) {
-        throw new DocsError('DOCS_NOT_LOGGED_IN', '尚未连接云文档，请先登录', {
+        throw new DocsError('DOCS_NOT_LOGGED_IN', `尚未连接云文档，${LOGIN_GUIDANCE}`, {
           kind: KIND.AUTH,
           reason: REASON.NOT_LOGGED_IN,
         });
       }
       if (grant.status === 'need_reauth') {
-        throw new DocsError('DOCS_NEED_REAUTH', '授权已失效，请重新登录', {
+        throw new DocsError('DOCS_NEED_REAUTH', `云文档授权已失效，${REAUTH_GUIDANCE}`, {
           kind: KIND.AUTH,
           reason: REASON.NEED_REAUTH,
         });
       }
       if (!sameSite(grant)) {
-        throw new DocsError('DOCS_NEED_REAUTH', '当前网络的云文档站点未授权，请重新登录', {
+        throw new DocsError('DOCS_NEED_REAUTH', `当前网络的云文档站点未授权，${REAUTH_GUIDANCE}`, {
           kind: KIND.AUTH,
           reason: REASON.NEED_REAUTH,
         });

@@ -233,3 +233,91 @@ test('列表与搜索返回的每一条都带分享链接，缺失时用 meta �
   const searchOut = await defs.find((d) => d.name === 'forge_docs_search').execute({ keyword: 'c' });
   assert.equal(searchOut.items[0].url, 'http://kso.example.com/l/f3');
 });
+
+test('文件夹有链接而文件缺链接时，文件逐条补查 meta；仍拿不到时按 isDir 留痕', async () => {
+  const logs = [];
+  const kso = {
+    async listDrives() { return { items: [{ id: 'd1', name: '我的云盘' }], nextCursor: '' }; },
+    async listChildren() {
+      return {
+        items: [
+          { id: 'dir1', name: '云文档项目', isDir: true, url: 'http://kso.example.com/open/dir1' },
+          { id: 'f1', name: '周报.xlsx', isDir: false, url: '' },
+          { id: 'f2', name: '说明.docx', isDir: false, url: '' },
+        ],
+        total: 3,
+      };
+    },
+    async meta({ fileId }) {
+      return fileId === 'f2'
+        ? { id: fileId, name: '说明.docx', isDir: false, url: 'http://kso.example.com/open/f2' }
+        : { id: fileId, name: '周报.xlsx', isDir: false, url: '' };
+    },
+  };
+  const defs = buildDocsTools({
+    kso, broker: { async status() { return {}; } }, config: {},
+    logger: (event, fields) => logs.push({ event, fields }),
+  });
+  const def = defs.find((d) => d.name === 'forge_docs_list');
+  const out = await def.execute({ parentId: '0' });
+  assert.equal(out.items[0].url, 'http://kso.example.com/open/dir1');
+  assert.equal(out.items[2].url, 'http://kso.example.com/open/f2');
+  const missing = logs.find((l) => l.event === 'docs.link.hydrate_missing');
+  assert.ok(missing, 'meta 仍不带链接时必须留痕，便于现场定位是文件夹还是文件缺链接');
+  assert.equal(missing.fields.isDir, false);
+  const meta = def.output.presentationMeta({ parentId: '0' }, out);
+  assert.equal(meta.items.length, 3);
+  assert.equal(meta.items[2].url, 'http://kso.example.com/open/f2');
+});
+
+test('拿不到 drive_id 时跳过不存在的 /v7/files/{id}/meta 兜底端点', async () => {
+  const logs = [];
+  let metaCalls = 0;
+  const kso = {
+    async listDrives() { throw new Error('no drives'); },
+    async search() {
+      return { items: [{ id: 'f1', name: 'a.docx', isDir: false, url: '' }], total: 1 };
+    },
+    async meta() { metaCalls += 1; },
+  };
+  const defs = buildDocsTools({
+    kso, broker: { async status() { return {}; } }, config: {},
+    logger: (event, fields) => logs.push({ event, fields }),
+  });
+  const out = await defs.find((d) => d.name === 'forge_docs_search').execute({ keyword: 'a' });
+  assert.equal(out.items[0].url, '');
+  assert.equal(metaCalls, 0, '无盘 id 时打 /v7/files/{id}/meta 只会得到 404');
+  assert.ok(logs.some((l) => l.event === 'docs.link.hydrate_skipped' && l.fields.reason === 'no_drive_id'));
+});
+
+test('shared: false 跳过 meta 补查、透出未分享标记，且卡片与工具输出一致', async () => {
+  const logs = [];
+  let metaCalls = 0;
+  const kso = {
+    async listDrives() { return { items: [{ id: 'd1', name: '我的云盘' }], nextCursor: '' }; },
+    async listChildren() {
+      return {
+        items: [
+          { id: 'dir1', name: '云文档项目', isDir: true, shared: true, url: 'http://kso.example.com/open/dir1' },
+          { id: 'f1', name: '周报.xlsx', isDir: false, shared: false, url: '' },
+        ],
+        total: 2,
+      };
+    },
+    async meta() { metaCalls += 1; return { id: 'f1', name: '周报.xlsx', url: 'http://kso.example.com/open/f1' }; },
+  };
+  const defs = buildDocsTools({
+    kso, broker: { async status() { return {}; } }, config: {},
+    logger: (event, fields) => logs.push({ event, fields }),
+  });
+  const def = defs.find((d) => d.name === 'forge_docs_list');
+  const out = await def.execute({ parentId: '0' });
+  assert.equal(metaCalls, 0, 'shared:false 是明确未开启分享，不该再打 meta');
+  assert.equal(out.items[1].shared, false);
+  assert.equal(out.items[1].url, '');
+  assert.ok(logs.some((l) => l.event === 'docs.link.hydrate_skipped' && l.fields.reason === 'not_shared'));
+  const meta = def.output.presentationMeta({ parentId: '0' }, out);
+  assert.equal(meta.items[0].shared, true);
+  assert.equal(meta.items[1].shared, false);
+  assert.equal(meta.items[1].url, '');
+});
