@@ -273,7 +273,7 @@ test('对话框里首次未登录的错误卡片带直达登录按钮，点击�
   plugin.apply(ctx);
   const t = (key) => key;
   const tree = plugin.ErrorLine({
-    message: '尚未连接云文档，请打开「设置 → 云文档」点击「登录云文档」完成授权后重试',
+    message: '尚未连接云文档，请打开「设置 → 云文档」点击「云文档授权」完成授权后重试',
     code: 'DOCS_NOT_LOGGED_IN',
     reason: 'NOT_LOGGED_IN',
     t,
@@ -320,7 +320,7 @@ test('连接状态工具也注册了卡片，未登录时在对话里给直达�
         kind: 'doc-error',
         code: 'DOCS_NOT_LOGGED_IN',
         reason: 'NOT_LOGGED_IN',
-        message: '尚未连接云文档，请打开「设置 → 云文档」点击「登录云文档」完成授权后重试',
+        message: '尚未连接云文档，请打开「设置 → 云文档」点击「云文档授权」完成授权后重试',
       },
     },
   });
@@ -346,7 +346,7 @@ test('授权失效错误同样给直达按钮；非认证类错误不显示登�
   const plugin = await loadPlugin();
   const t = (key) => key;
   const expired = plugin.ErrorLine({
-    message: '云文档授权已失效，请打开「设置 → 云文档」点击「登录云文档」重新授权后重试',
+    message: '云文档授权已失效，请打开「设置 → 云文档」点击「云文档授权」重新授权后重试',
     code: 'DOCS_NEED_REAUTH',
     reason: 'NEED_REAUTH',
     t,

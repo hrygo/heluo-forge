@@ -117,7 +117,7 @@ test('没有授权时抛 NOT_LOGGED_IN，而不是发一次注定失败的刷新
     assert.equal(err.code, 'DOCS_NOT_LOGGED_IN');
     assert.equal(err.reason, 'NOT_LOGGED_IN');
     assert.match(err.message, /设置 → 云文档/);
-    assert.match(err.message, /登录云文档/);
+    assert.match(err.message, /云文档授权/);
     assert.match(err.message, /完成授权/);
     return true;
   });
@@ -133,7 +133,7 @@ test('刷新失败后标记 need_reauth，并保留记录供界面显示"已失�
     assert.equal(err.code, 'DOCS_NEED_REAUTH');
     assert.equal(err.reason, 'NEED_REAUTH');
     assert.match(err.message, /设置 → 云文档/);
-    assert.match(err.message, /登录云文档/);
+    assert.match(err.message, /云文档授权/);
     assert.match(err.message, /重新授权/);
     return true;
   });

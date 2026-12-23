@@ -889,7 +889,7 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
             return { kind: 'doc-error', code, reason, message };
           }
           const status = value?.status ?? {};
-          // 首次登录 / 授权失效时也要出对话卡片，客户端才能在错误行就地给「登录云文档」按钮；
+          // 首次登录 / 授权失效时也要出对话卡片，客户端才能在错误行就地给「云文档授权」按钮；
           // 否则模型只回一句纯文本，用户得自己翻到设置页。
           if (status.connected !== true) {
             const needReauth = status.state === 'expired' || status.state === 'mismatch';
