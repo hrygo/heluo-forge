@@ -236,6 +236,34 @@ export function createIamService(rawConfig, options = {}) {
     return false;
   }
 
+  /**
+   * 按需补取画像（issue #1182）：恢复登录后内存投影与磁盘缓存都没有画像时，
+   * 以当前访问令牌实时请求一次 UserInfo。同一授权的并发调用共用一次请求；
+   * 登录失效、会话被替换、令牌过期或请求后画像仍不可用时返回 undefined。
+   * 取到的画像照常按 issue #877 的路径落盘；令牌本身绝不持久化。
+   */
+  let profileFlight = null;
+  async function resolveIdentityProfile() {
+    const grant = ctx.lastGrant;
+    if (!grant || signout.signingOut || ctx.disposed) return undefined;
+    if (isAccessExpired(grant, now())) return undefined;
+    const ready = readIdentityProfile();
+    if (ready) return ready;
+    const epoch = authEpoch;
+    if (!profileFlight || profileFlight.epoch !== epoch || !isDeepStrictEqual(profileFlight.grant, grant)) {
+      const promise = grants.loadIdentityProfile(grant)
+        .then(() => persistIdentityProfile(grant))
+        .finally(() => {
+          if (profileFlight?.promise === promise) profileFlight = undefined;
+        });
+      profileFlight = { epoch, grant, promise };
+    }
+    await profileFlight.promise;
+    if (signout.signingOut || ctx.disposed || authEpoch !== epoch
+      || !isDeepStrictEqual(ctx.lastGrant, grant) || isAccessExpired(grant, now())) return undefined;
+    return readIdentityProfile();
+  }
+
 
   // Default-model selection: created before the gateway module because the
   // gateway's change hook calls into it; the gateway read is a lazy port.
@@ -553,6 +581,11 @@ clearGatewayCredential: gateway.clearCredential,
     /** Projected UserInfo for display; falls back to the cached profile. */
     getIdentityProfile() {
       return readIdentityProfile();
+    },
+
+    /** On-demand UserInfo fetch for a restored login; concurrent calls share one request. */
+    resolveIdentityProfile() {
+      return resolveIdentityProfile();
     },
 
     /** Sign-out owns its flight and cleanup order. */

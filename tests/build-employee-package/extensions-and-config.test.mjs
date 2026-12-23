@@ -184,6 +184,11 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
   const patch = entries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
   assert.match(patch, /config:\s*\n\s+enabled: true\s*$/u);
   assert.doesNotMatch(patch, /botName|defaultEnvironment|apiBaseUrl|brokerUrl|pulsarNamespace|synthetic-/u);
+  // The final package carries the work-number mapping in its unified
+  // configuration file (the row only says where to read): the check reads the
+  // built artifact, so a template regression fails the build here instead of
+  // surfacing as a binding failure on the desktop (#1182).
+  assert.deepEqual(enterpriseConfigOf(built.output).config.iam.profileFields, { workNo: 'employeeNumber' });
   assert.equal(entries.some(({ path }) => path === 'private-environments.json'), false);
   assert.equal(pluginManifest.files.includes('private-environments.json'), false);
   // The two tokens travel in the secrets manifest under the references the plugin reads.
@@ -556,6 +561,18 @@ test('every IAM key reaches its field', () => {
   assert.equal(Object.hasOwn(explicit.iam, 'clientSecret'), false);
 });
 
+test('a record without an explicit mapping still ships the confirmed work-number claim', () => {
+  // Issues #160 and #1182: the enterprise IAM's work-number claim is
+  // employeeNumber. A document that omits the mapping used to ship a package
+  // where the Xiaoyuan binding finds no workNo, so the build defaults it.
+  const defaulted = resolveEmployeeConfig({ record: recordOf(VALUES) });
+  assert.deepEqual(defaulted.iam.profileFields, { workNo: 'employeeNumber' });
+  // An explicit mapping wins verbatim, and the already-judged snapshot path is
+  // never second-guessed.
+  const explicit = resolveEmployeeConfig({ record: recordOf(EVERY_KEY) });
+  assert.deepEqual(explicit.iam.profileFields, { workNo: 'work_no', name: 'pinyin' });
+});
+
 test('a bad value is refused by name, before anything is built', () => {
   const refused = [
     ['plugin.iam.authMode', 'sso-5b2e', /plugin\.iam\.authMode must be public or confidential/],
@@ -567,6 +584,7 @@ test('a bad value is refused by name, before anything is built', () => {
     ['plugin.iam.userInfoEndpoint', 'not-a-url', /plugin\.iam\.userInfoEndpoint must be an https URL/],
     ['plugin.iam.endSessionEndpoint', 'not-a-url', /plugin\.iam\.endSessionEndpoint must be an https URL/],
     ['plugin.iam.profileFields', 'dept=department', /plugin\.iam\.profileFields key dept must be one of workNo, name, email, oaAccount, department, departmentPath/],
+    ['plugin.iam.profileFields', 'workNo=employeeNumber,workNo=staffNumber', /plugin\.iam\.profileFields lists workNo more than once/],
     ['plugin.iam.redirectPath', 'iam/callback', /plugin\.iam\.redirectPath must start with \//],
     ['plugin.iam.postLogoutRedirectUri', 'not-a-url', /postLogoutRedirectUri/],
     ['plugin.iam.gatewayConsoleUrl', 'not-a-url', /plugin\.iam\.gatewayConsoleUrl must be an https URL/],
