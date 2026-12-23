@@ -65,8 +65,15 @@ const ITEM_FIELDS = Object.freeze({
     primary: 'mtime',
     fallbacks: ['updated_at', 'modified_at', 'modifiedTime', 'updateTime', 'utime'],
   },
-  // `link_url` 是「获取子文件列表」的真实字段名；`url` 在部分版本里是同一个东西的别名。
-  url: { primary: 'link_url', fallbacks: ['url', 'linkUrl', 'webUrl', 'shareUrl'] },
+  // `link_url` 是「获取子文件列表」的真实字段名；私有化版本还会用下划线或驼峰别名。
+  // 漏认不会报错，只会让列表卡片与对话回复静默丢掉链接，所以别名尽量收全。
+  url: {
+    primary: 'link_url',
+    fallbacks: [
+      'url', 'linkUrl', 'webUrl', 'shareUrl',
+      'share_link', 'web_link', 'file_url', 'open_url', 'link', 'href',
+    ],
+  },
   version: { primary: 'version', fallbacks: ['revision', 'ver'] },
   owner: { primary: 'owner', fallbacks: ['creator', 'creatorName', 'userName'] },
   path: { primary: 'path', fallbacks: ['fullPath', 'parentPath'] },
@@ -552,6 +559,12 @@ export function createKsoClient({ config, broker, signer, logger, signal, check 
           reason: REASON.PAYLOAD_SHAPE,
           detail: { tool: 'meta' },
         });
+      }
+      // 有些实例把 link_url 放在 data 包裹层之外；节点里没取到时再读一次顶层，
+      // 否则列表补查链接会静默落空（文件条目没有「打开」链接）。
+      if (item.url === '' && body && typeof body === 'object' && body !== node) {
+        const top = readField(body, ITEM_FIELDS.url);
+        if (typeof top.value === 'string' && top.value !== '') item.url = top.value;
       }
       return item;
     },

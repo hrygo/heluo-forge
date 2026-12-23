@@ -163,7 +163,7 @@ APPKEY 与 `client_secret` 是同一个值（后台一对 AK/SK）。它**不在
 
 输入框右侧快捷菜单与右侧预览页签均已按需求移除；插件只保留工具结果卡片与「设置 → 云文档」页。
 
-`link_url` 是官方「获取子文件列表」的真实字段名（下划线风格）。漏掉它时列表卡片永远没有可点开的链接，而响应体里明明有——`normalizeItem` 现在按 `url → link_url → linkUrl → webUrl → shareUrl` 取第一个非空值。
+`link_url` 是官方「获取子文件列表」的真实字段名（下划线风格）。漏掉它时列表卡片永远没有可点开的链接，而响应体里明明有——`normalizeItem` 以 `link_url` 为主字段，并兜底 `url` / `linkUrl` / `webUrl` / `shareUrl` 及私有化常见的 `share_link` / `web_link` / `file_url` / `open_url` 等别名，取第一个非空值。若列表与详情接口都不带链接，会按 `isDir` 记 `docs.link.hydrate_missing` 留痕，便于现场区分是文件夹还是文件缺链接。
 
 ## 测试
 

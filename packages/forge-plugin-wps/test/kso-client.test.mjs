@@ -184,3 +184,30 @@ test('normalizeItem：带出 parent_id，供同名检测结果按父目录过滤
   const item = normalizeItem({ fileId: 'f1', fname: 'a.docx', parent_id: 'p1' });
   assert.equal(item.parentId, 'p1');
 });
+
+test('文件条目的链接下划线别名同样认，避免文件夹有链接而文件没有', () => {
+  for (const key of ['share_link', 'web_link', 'file_url', 'open_url', 'link', 'href']) {
+    const item = normalizeItem({ id: 'f1', name: 'a.docx', file_type: 'file', [key]: 'http://kso.example.com/open/f1' });
+    assert.equal(item.url, 'http://kso.example.com/open/f1', `漏认 ${key} 会让文件条目没有「打开」链接`);
+  }
+});
+
+test('meta：链接放在 data 包裹层之外时也能补查出来', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    code: 0,
+    link_url: 'http://kso.example.com/open/f1',
+    data: { id: 'f1', name: 'a.docx', file_type: 'file' },
+  }), { status: 200 });
+  try {
+    const client = createKsoClient({
+      config: { ksoBaseUrl: 'http://kso.example.com', apiPrefix: '/openapi', httpTimeoutMs: 2000 },
+      broker: { getAccessToken: async () => ({ accessToken: 'at' }) },
+      signer: { headersFor: async () => ({ 'X-Kso-Date': 'd', 'X-Kso-Authorization': 'KSO-1 a:s' }) },
+    });
+    const item = await client.meta({ driveId: 'd1', fileId: 'f1' });
+    assert.equal(item.url, 'http://kso.example.com/open/f1');
+  } finally {
+    globalThis.fetch = original;
+  }
+});

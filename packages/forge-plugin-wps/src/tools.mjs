@@ -772,17 +772,35 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
   async function hydrateLinks(items, { driveId = '' } = {}) {
     const missing = items.filter((item) => item && item.id && !item.url);
     if (missing.length === 0 || typeof kso.meta !== 'function') return items;
+    // 官方 meta 路径要求 drive_id；`/v7/files/{id}/meta` 这个无盘兜底在私有化上并不存在，
+    // 缺盘 id 时先查一次盘列表，拿不到就跳过补查并留痕，别打注定 404 的请求。
+    let fallbackDrive = driveId;
+    if (fallbackDrive === '' && missing.some((item) => !item.driveId)) {
+      try {
+        fallbackDrive = await driveIdOf();
+      } catch {
+        fallbackDrive = '';
+      }
+    }
     let cursor = 0;
     const worker = async () => {
       while (cursor < missing.length) {
         const item = missing[cursor];
         cursor += 1;
+        const targetDrive = item.driveId || fallbackDrive;
+        if (targetDrive === '') {
+          log('docs.link.hydrate_skipped', { fileId: item.id, isDir: item.isDir === true, reason: 'no_drive_id' });
+          continue;
+        }
         try {
-          const detail = await kso.meta({ driveId: item.driveId || driveId, fileId: item.id });
+          const detail = await kso.meta({ driveId: targetDrive, fileId: item.id });
           if (detail?.url) item.url = detail.url;
           if (detail?.name && !item.name) item.name = detail.name;
+          if (!item.url) {
+            log('docs.link.hydrate_missing', { fileId: item.id, isDir: item.isDir === true, reason: 'meta_without_link' });
+          }
         } catch (err) {
-          log('docs.link.hydrate_failed', { fileId: item.id, reason: err?.reason ?? 'UNKNOWN' });
+          log('docs.link.hydrate_failed', { fileId: item.id, isDir: item.isDir === true, reason: err?.reason ?? 'UNKNOWN' });
         }
       }
     };
@@ -948,7 +966,7 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
     {
       name: 'forge_docs_list',
       description:
-        'List entries under one cloud docs folder. Read-only. parentId is a folder id; use "0" for the drive root (the id of any folder comes from a previous list result). Returns items with id, name, size, mtime and url (the share/open link); always include each document name together with its url when presenting the list to the user. A nextCursor enables paging.',
+        'List entries under one cloud docs folder. Read-only. parentId is a folder id; use "0" for the drive root (the id of any folder comes from a previous list result). Returns items with id, name, size, mtime and url (the share/open link); always include each folder and file name together with its exact url verbatim when presenting the list to the user, and never omit links. A nextCursor enables paging.',
       parameters: {
         type: 'object',
         properties: {
@@ -991,7 +1009,7 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
     {
       name: 'forge_docs_search',
       description:
-        'Full-text search cloud docs by keyword. Read-only. scope defaults to all; use file_name to match names only. Returns matched items with id, name, size, mtime and url (the share/open link). Always include each document name together with its url when presenting results to the user.',
+        'Full-text search cloud docs by keyword. Read-only. scope defaults to all; use file_name to match names only. Returns matched items with id, name, size, mtime and url (the share/open link). Always include each folder and file name together with its exact url verbatim when presenting results to the user, and never omit links.',
       parameters: {
         type: 'object',
         properties: {
