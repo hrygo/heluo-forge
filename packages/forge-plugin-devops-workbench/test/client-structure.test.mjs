@@ -2758,3 +2758,269 @@ test('TeamDropdown supports full-list search by team/group name, omits group row
     if (typeof disposer === 'function') disposer();
   }
 });
+
+test('RequirementDomain 默认激活最左侧「我的需求文档」子页签，支持三视角、搜索清空、分页加载、外链跳转与空态', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+  const memoHooksRuntime = {
+    ...treeHarness.hooksRuntime,
+    useCallback: (fn, deps) => treeHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+  const docRequests = [];
+
+  const mockDocsByKey = {
+    'mine|1|': {
+      ok: true,
+      scope: 'mine',
+      totalRows: 2,
+      totalPages: 1,
+      currentPage: 1,
+      nextPage: null,
+      hasMore: false,
+      portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+      items: [
+        {
+          docId: 'ID-MOCK-3012',
+          code: 'DOC-MOCK-0012',
+          name: '示例业务需求说明书-test',
+          version: '0.2.1',
+          ownerName: '示例用户000001',
+          departmentName: '示例部门1',
+          statusName: '编写中',
+          docType: '业务需求说明书',
+          writingTask: true,
+          modifiedDate: '2026-12-22',
+          portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3012',
+        },
+        {
+          docId: 'ID-MOCK-3011',
+          code: 'DOC-MOCK-0011',
+          name: '示例软件需求说明书',
+          version: '0.1.1',
+          ownerName: '示例用户000001',
+          departmentName: '示例部门1',
+          statusName: '已发版',
+          docType: '软件需求说明书',
+          writingTask: false,
+          modifiedDate: '2026-12-21',
+          portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3011',
+        },
+      ],
+    },
+    'assigned|1|': {
+      ok: true,
+      scope: 'assigned',
+      totalRows: 1,
+      totalPages: 1,
+      currentPage: 1,
+      nextPage: null,
+      hasMore: false,
+      portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+      items: [
+        {
+          docId: 'ID-MOCK-3009',
+          code: 'DOC-MOCK-0009',
+          name: '示例协同编写需求文档',
+          version: '0.4.1',
+          ownerName: '示例用户000002',
+          departmentName: '示例部门2',
+          statusName: '编写中',
+          docType: '业务需求说明书',
+          writingTask: true,
+          modifiedDate: '2026-12-18',
+          portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3009',
+        },
+      ],
+    },
+    'all|1|': {
+      ok: true,
+      scope: 'all',
+      totalRows: 3,
+      totalPages: 2,
+      currentPage: 1,
+      nextPage: 2,
+      hasMore: true,
+      portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+      items: [
+        {
+          docId: 'ID-MOCK-3012',
+          code: 'DOC-MOCK-0012',
+          name: '示例文档第一页项',
+          version: '0.2.1',
+          ownerName: '示例用户000001',
+          departmentName: '示例部门1',
+          statusName: '已发版',
+          docType: '业务需求说明书',
+          writingTask: false,
+          modifiedDate: '2026-12-22',
+          portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3012',
+        },
+      ],
+    },
+    'all|2|': {
+      ok: true,
+      scope: 'all',
+      totalRows: 3,
+      totalPages: 2,
+      currentPage: 2,
+      nextPage: null,
+      hasMore: false,
+      portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+      items: [
+        {
+          docId: 'ID-MOCK-3001',
+          code: 'DOC-MOCK-0001',
+          name: '示例文档末页项',
+          version: '1.0.0',
+          ownerName: '示例用户000004',
+          departmentName: '示例部门4',
+          statusName: '已入库',
+          docType: '制度规范类',
+          writingTask: false,
+          modifiedDate: '2026-12-01',
+          portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3001',
+        },
+      ],
+    },
+    'all|1|空结果关键词': {
+      ok: true,
+      scope: 'all',
+      totalRows: 0,
+      totalPages: 0,
+      currentPage: 1,
+      nextPage: null,
+      hasMore: false,
+      portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+      items: [],
+    },
+  };
+
+  const { plugin, openedUrls } = loadClientModule(source, {
+    hooksRuntime: memoHooksRuntime,
+    fetchImpl: async (url) => {
+      if (url.includes('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            isLoopbackEndpoint: false,
+            profile: { loginCode: '000001', name: '示例用户1', defaultTeamId: '', teams: [] },
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement'],
+              visibleDomains: ['requirement'],
+              domainOrder: ['requirement'],
+              activeTeamId: '',
+            },
+          }),
+        };
+      }
+      if (url.includes('/summary')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, todos: { totalCount: 0, categories: {} }, boards: {} }) };
+      }
+      if (url.includes('/requirements')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, requirements: { items: [], totalItems: 0 }, stories: { items: [], totalItems: 0 } }) };
+      }
+      if (url.includes('/rmp/my-docs')) {
+        const u = new URL(url, 'http://127.0.0.1:48388');
+        const scope = u.searchParams.get('scope') || 'mine';
+        const page = u.searchParams.get('currentPage') || '1';
+        const search = u.searchParams.get('search') || '';
+        const key = `${scope}|${page}|${search}`;
+        docRequests.push(key);
+        const hit = mockDocsByKey[key] ?? mockDocsByKey['all|1|空结果关键词'];
+        return { ok: true, status: 200, json: async () => hit };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-mydocs-1' }));
+
+  rerender();
+  await new Promise((r) => setTimeout(r, 25));
+  let tree = rerender();
+
+  // 1. 子页签顺序为 docs -> reqs -> stories，且默认选中「我的需求文档」
+  const docsTab = findNodeByTestId(tree, 'wb-subtab-docs');
+  const reqsTab = findNodeByTestId(tree, 'wb-subtab-reqs');
+  const storiesTab = findNodeByTestId(tree, 'wb-subtab-stories');
+  assert.ok(docsTab && reqsTab && storiesTab);
+  assert.equal(docsTab.props['aria-selected'], true);
+  assert.equal(reqsTab.props['aria-selected'], false);
+  const treeJson = JSON.stringify(tree);
+  assert.ok(treeJson.indexOf('wb-subtab-docs') < treeJson.indexOf('wb-subtab-reqs'), '「我的需求文档」必须位于「我的需求」左侧');
+  assert.ok(treeJson.indexOf('wb-subtab-reqs') < treeJson.indexOf('wb-subtab-stories'));
+
+  // 2. 默认拉取 mine 第 1 页，展示文档卡片字段、状态、类型、编写中标签与外链跳转
+  assert.equal(docRequests[0], 'mine|1|');
+  const firstCard = findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3012');
+  assert.ok(firstCard);
+  const firstText = JSON.stringify(firstCard);
+  assert.ok(firstText.includes('DOC-MOCK-0012'));
+  assert.ok(firstText.includes('v0.2.1'));
+  assert.ok(firstText.includes('示例用户000001'));
+  assert.ok(firstText.includes('示例部门1'));
+  assert.ok(firstText.includes('业务需求说明书'));
+  assert.ok(firstText.includes('编写中'));
+  assert.ok(firstText.includes('编写中任务'));
+
+  // 点击文档名与「需求平台 ↗」打开正确外链
+  const docLink = findNodeByTestId(tree, 'wb-mydoc-link-ID-MOCK-3012');
+  docLink.props.onClick({ preventDefault() {} });
+  const portalBtn = findNodeByTestId(tree, 'wb-mydoc-portal-btn');
+  assert.ok(portalBtn);
+  portalBtn.props.onClick({ preventDefault() {} });
+  assert.deepEqual(
+    openedUrls.map((item) => item.url),
+    [
+      'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3012',
+      'https://dop.corp.example/rdp/#/createRequirement',
+    ],
+  );
+
+  // 3. 切换「分给我的」
+  findNodeByTestId(tree, 'wb-mydoc-scope-assigned').props.onClick();
+  await new Promise((r) => setTimeout(r, 20));
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3009'));
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-load-more'), null);
+
+  // 4. 切换「全部」并测试分页加载更多 + 末页隐藏按钮
+  findNodeByTestId(tree, 'wb-mydoc-scope-all').props.onClick();
+  await new Promise((r) => setTimeout(r, 20));
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3012'));
+  const loadMoreBtn = findNodeByTestId(tree, 'wb-mydoc-load-more');
+  assert.ok(loadMoreBtn, '存在下一页时必须展示加载更多按钮');
+  loadMoreBtn.props.onClick();
+  await new Promise((r) => setTimeout(r, 20));
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3012'), '加载更多后应保留第 1 页记录');
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3001'), '加载更多后应追加第 2 页记录');
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-load-more'), null, '到达 totalPages 末页后必须隐藏加载更多入口');
+
+  // 5. 搜索空态与清空重置
+  findNodeByTestId(tree, 'wb-mydoc-search').props.onChange({ target: { value: '空结果关键词' } });
+  tree = rerender();
+  findNodeByTestId(tree, 'wb-mydoc-search-btn').props.onClick();
+  await new Promise((r) => setTimeout(r, 20));
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-empty'), '无结果时必须展示空态提示');
+
+  findNodeByTestId(tree, 'wb-mydoc-search-clear').props.onClick();
+  await new Promise((r) => setTimeout(r, 20));
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-search').props.value, '');
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3012'));
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});

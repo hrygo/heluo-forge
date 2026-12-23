@@ -175,16 +175,13 @@ function awaitWithSignal(promise, signal, requestId = '') {
 }
 
 /**
- * 从 Fetch Response Headers 提取 `_tk` Cookie 值及有效 TTL（毫秒）。
- * 优先逐条读取 `headers.getSetCookie()`，只提取分号前的 `name=value`，避免 `Expires=Wed, ...` 日期逗号干扰。
+ * 从 Fetch Response Headers 拆解全部 `Set-Cookie` 原文列表（兼容 `getSetCookie()` 与合并头）。
  *
  * @param {Headers | Record<string, unknown>} headers
- * @param {number} [nowMs]
- * @param {number} [maxTtlMs]
- * @returns {{ tk: string, ttlMs: number }}
+ * @returns {string[]}
  */
-function extractTkCookieMeta(headers, nowMs = Date.now(), maxTtlMs = MAX_RMP_TK_TTL_MS) {
-  if (!headers) return { tk: '', ttlMs: maxTtlMs };
+function collectSetCookieLines(headers) {
+  if (!headers) return [];
   const candidates = [];
   if (typeof headers.getSetCookie === 'function') {
     candidates.push(...headers.getSetCookie());
@@ -197,6 +194,20 @@ function extractTkCookieMeta(headers, nowMs = Date.now(), maxTtlMs = MAX_RMP_TK_
       candidates.push(...single);
     }
   }
+  return candidates;
+}
+
+/**
+ * 从 Fetch Response Headers 提取 `_tk` Cookie 值及有效 TTL（毫秒）。
+ * 优先逐条读取 `headers.getSetCookie()`，只提取分号前的 `name=value`，避免 `Expires=Wed, ...` 日期逗号干扰。
+ *
+ * @param {Headers | Record<string, unknown>} headers
+ * @param {number} [nowMs]
+ * @param {number} [maxTtlMs]
+ * @returns {{ tk: string, ttlMs: number }}
+ */
+function extractTkCookieMeta(headers, nowMs = Date.now(), maxTtlMs = MAX_RMP_TK_TTL_MS) {
+  const candidates = collectSetCookieLines(headers);
 
   for (const rawCookie of candidates) {
     const line = String(rawCookie ?? '').trim();
@@ -225,6 +236,49 @@ function extractTkCookieMeta(headers, nowMs = Date.now(), maxTtlMs = MAX_RMP_TK_
     return { tk, ttlMs: Math.min(maxTtlMs, parsedTtlMs) };
   }
   return { tk: '', ttlMs: maxTtlMs };
+}
+
+/**
+ * 从 SSO 响应的 `_u_info` Cookie（Base64 编码 JSON）提取当前登录人的顶层 19 位 RDP 用户 ID（`userid`）。
+ * 严禁读取 `extraInfo` 空壳占位，且不将任何原始 Cookie 内容写入日志。
+ *
+ * @param {Headers | Record<string, unknown>} headers
+ * @returns {string}
+ */
+export function extractUInfoUserId(headers) {
+  const candidates = collectSetCookieLines(headers);
+  for (const rawCookie of candidates) {
+    const line = String(rawCookie ?? '').trim();
+    const nameVal = (line.split(';')[0] ?? '').trim();
+    if (!nameVal.startsWith('_u_info=')) continue;
+    let encoded = nameVal.slice(8).trim();
+    if (encoded.startsWith('"') && encoded.endsWith('"') && encoded.length >= 2) {
+      encoded = encoded.slice(1, -1).trim();
+    }
+    if (!encoded) continue;
+    try {
+      if (encoded.includes('%')) {
+        encoded = decodeURIComponent(encoded);
+      }
+    } catch {
+      // 保留原文继续尝试 Base64 解码
+    }
+    try {
+      const normalized = encoded.replace(/-/gu, '+').replace(/_/gu, '/');
+      const text = Buffer.from(normalized, 'base64').toString('utf8').trim();
+      if (!text.startsWith('{')) continue;
+      const parsed = JSON.parse(text);
+      const rawUserId = parsed && typeof parsed === 'object' ? parsed.userid : undefined;
+      if (typeof rawUserId !== 'string') continue;
+      const cleanId = rawUserId.trim();
+      if (/^\d{6,30}$/u.test(cleanId)) {
+        return cleanId;
+      }
+    } catch {
+      // 忽略损坏的 Cookie 值
+    }
+  }
+  return '';
 }
 
 /**
@@ -272,7 +326,7 @@ export function createRmpClient(options) {
     }
   }
 
-  /** @type {Map<string, { tk: string, expiresAtMs: number }>} */
+  /** @type {Map<string, { tk: string, rdpUserId: string, expiresAtMs: number }>} */
   const tkCache = new Map();
   /** @type {Map<string, Promise<string>>} */
   const inFlightExchange = new Map();
@@ -390,6 +444,7 @@ export function createRmpClient(options) {
         });
 
         const { tk, ttlMs: cookieTtlMs } = extractTkCookieMeta(response.headers, now(), effectiveTtlMs);
+        const rdpUserId = extractUInfoUserId(response.headers);
         if (!tk || (response.status !== 302 && response.status !== 301 && response.status !== 200)) {
           logger?.('workbench.rmp.sso_exchange', { outcome: 'failed', httpStatus: response.status, requestId });
           throw new WorkbenchError(ERROR_CODES.RMP_SSO_EXCHANGE_FAILED, undefined, {
@@ -404,7 +459,7 @@ export function createRmpClient(options) {
           ? epochOf(sessionKey) === capturedEpoch
           : normalEpochOf(sessionKey) === capturedNormalEpoch;
         if (!disposeController.signal.aborted && epochStillValid) {
-          tkCache.set(sessionKey, { tk, expiresAtMs: now() + cookieTtlMs });
+          tkCache.set(sessionKey, { tk, rdpUserId, expiresAtMs: now() + cookieTtlMs });
         }
         logger?.('workbench.rmp.sso_exchange', {
           outcome: forceRefresh ? 'refreshed' : 'exchanged',
@@ -963,6 +1018,84 @@ export function createRmpClient(options) {
         signal,
         requestId,
       });
+    },
+
+    async getRdpUserId({ sessionKey = 'default', forceRefresh = false, signal, requestId = '' } = {}) {
+      if (!forceRefresh) {
+        const hit = tkCache.get(sessionKey);
+        if (hit && hit.expiresAtMs > now() && hit.rdpUserId) {
+          return hit.rdpUserId;
+        }
+      }
+      await exchangeTk({ sessionKey, forceRefresh, signal, requestId });
+      const latest = tkCache.get(sessionKey);
+      return latest?.rdpUserId ?? '';
+    },
+
+    async listReqDocsPage({
+      sessionKey = 'default',
+      currentPage = 1,
+      numPerPage = 10,
+      conditions = [],
+      signal,
+      requestId = '',
+    } = {}) {
+      const normalizedConditions = [];
+      if (conditions !== undefined && conditions !== null) {
+        if (!Array.isArray(conditions)) {
+          throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'listPage condition 必须为数组', { requestId });
+        }
+        for (const item of conditions) {
+          if (!item || typeof item !== 'object') {
+            throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'listPage condition 条目必须为对象', { requestId });
+          }
+          if (item.expression !== undefined && item.expression !== null && String(item.expression).trim() !== '') {
+            throw new WorkbenchError(
+              ERROR_CODES.BAD_REQUEST,
+              'listPage condition 禁止传入 expression（实测会触发上游 500）',
+              { requestId },
+            );
+          }
+          const fieldName = String(item.field_name ?? '').trim();
+          const fieldValue = String(item.field_value ?? '');
+          if (!fieldName) {
+            throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'listPage condition 条目缺少 field_name', { requestId });
+          }
+          normalizedConditions.push({ field_name: fieldName, field_value: fieldValue });
+        }
+      }
+
+      const formBody = {
+        currentPage: String(currentPage),
+        numPerPage: String(numPerPage),
+      };
+      if (normalizedConditions.length > 0) {
+        formBody.condition = JSON.stringify(normalizedConditions);
+      }
+
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/vrm/doc/listPage',
+        formBody,
+        sessionKey,
+        routeKey: 'rmp.vrmDocListPage',
+        signal,
+        requestId,
+      });
+
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      if (infoCode && infoCode !== 'VP000000') {
+        const msg = typeof parsed?.msg === 'string' && parsed.msg.trim()
+          ? `RDP 文档列表查询失败（${infoCode}）：${parsed.msg.trim()}`
+          : `RDP 文档列表查询失败（${infoCode}）`;
+        throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, msg, {
+          httpStatus: 502,
+          upstream: 'rmp-api',
+          retryable: false,
+          requestId,
+        });
+      }
+      return parsed;
     },
 
     downloadDoc({ sessionKey = 'default', docId, maxBytes, signal, requestId } = {}) {

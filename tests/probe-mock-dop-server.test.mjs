@@ -634,4 +634,71 @@ test('mock-dop-server 完整仿真 DOP 双轨鉴权、7 路待办、三大进展
   const assistHtml = await fetch(`${base}/dop/asd/assisStoryDetail?id=e30e39cddd8148689cddf92f1255bfe2`);
   assert.equal(assistHtml.status, 200);
   assert.ok((await assistHtml.text()).includes('辅办'));
+
+  // 11. RDP SSO _u_info Cookie + POST /rdp/vpgatway/vrmprovider/vrm/doc/listPage 协议仿真
+  const docSsoRes = await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/api/sso?page=createRequirement&token=${TOKEN}`, {
+    redirect: 'manual',
+  });
+  assert.equal(docSsoRes.status, 302);
+  const ssoCookies = docSsoRes.headers.getSetCookie();
+  const docTkCookie = ssoCookies.find((c) => c.startsWith('_tk=')) ?? '';
+  const docUInfoCookie = ssoCookies.find((c) => c.startsWith('_u_info=')) ?? '';
+  assert.ok(docTkCookie.startsWith('_tk=tk-'));
+  assert.ok(docUInfoCookie.startsWith('_u_info='));
+  const docTkVal = docTkCookie.split(';')[0].slice(4);
+  const uInfoObj = JSON.parse(Buffer.from(docUInfoCookie.split(';')[0].slice(8), 'base64').toString('utf8'));
+  assert.equal(uInfoObj.userid, '9000000001');
+
+  const docRmpBearer = { authorization: `Bearer ${docTkVal}` };
+
+  // 10a. form-encoded 传 19 位 inamerole 命中 4 条；传工号或姓名命中 0 条
+  const listPageUrl = `${base}/rdp/vpgatway/vrmprovider/vrm/doc/listPage`;
+  const mineForm = await (await fetch(listPageUrl, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+    body: new URLSearchParams({
+      currentPage: '1',
+      numPerPage: '10',
+      condition: JSON.stringify([{ field_name: 'inamerole', field_value: uInfoObj.userid }]),
+    }).toString(),
+  })).json();
+  assert.equal(mineForm.infocode, 'VP000000');
+  assert.equal(mineForm.data.totalRows, 4);
+  assert.equal(mineForm.data.resultList[0]._writingtask, '1');
+
+  const empNoForm = await (await fetch(listPageUrl, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+    body: new URLSearchParams({
+      currentPage: '1',
+      numPerPage: '10',
+      condition: JSON.stringify([{ field_name: 'inamerole', field_value: '000001' }]),
+    }).toString(),
+  })).json();
+  assert.equal(empNoForm.data.totalRows, 0, 'inamerole 传 6 位工号必须返回 0 条');
+
+  // 10b. JSON body 传参被静默忽略（返回全量 12 条）
+  const ignoredJsonBody = await (await fetch(listPageUrl, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      currentPage: 1,
+      numPerPage: 10,
+      condition: JSON.stringify([{ field_name: 'inamerole', field_value: uInfoObj.userid }]),
+    }),
+  })).json();
+  assert.equal(ignoredJsonBody.data.totalRows, 12, 'JSON body 传参应按实测被静默忽略并返回全量');
+
+  // 10c. condition 含 expression:"like" 必须模拟后端 VP302503 500 错误
+  const likeErr = await (await fetch(listPageUrl, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+    body: new URLSearchParams({
+      currentPage: '1',
+      numPerPage: '10',
+      condition: JSON.stringify([{ field_name: 'sname', field_value: 'test', expression: 'like' }]),
+    }).toString(),
+  })).json();
+  assert.equal(likeErr.infocode, 'VP302503');
+  assert.equal(likeErr.status, 500);
 });

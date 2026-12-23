@@ -18,7 +18,8 @@ import { validateConfig } from '../src/shared/config.mjs';
 import { createDopClient, projectMyProfile } from '../src/shared/dop-client.mjs';
 import { ERROR_CODES } from '../src/shared/errors.mjs';
 import { createPreferencesStore, validatePreferencesPatch } from '../src/shared/preferences.mjs';
-import { createRmpClient, extractTkCookie } from '../src/shared/rmp-sso.mjs';
+import { createRmpClient, extractTkCookie, extractUInfoUserId } from '../src/shared/rmp-sso.mjs';
+import { createWorkbenchHttpApi } from '../src/http.mjs';
 import { sanitizeTrustedPortalUrl } from '../src/shared/url-safety.mjs';
 import { createOverviewApi } from '../src/domains/overview/api.mjs';
 import { createWorkbenchService } from '../src/service.mjs';
@@ -856,4 +857,165 @@ test('brand-profile: parses code 200/0, verifies PNG SHA-256, degrades silently 
   const degraded = await errClient.loadBrandProfile();
   assert.equal(degraded, DEFAULT_BRAND_PROFILE);
   assert.deepEqual({ ...degraded.uiLabels }, { ...DEFAULT_BRAND_UI_LABELS });
+});
+
+test('rmp-sso: extractUInfoUserId parses base64 _u_info cookie, handles URL-encoding/quotes, and ignores empty extraInfo', () => {
+  const mkB64 = (obj) => Buffer.from(JSON.stringify(obj), 'utf8').toString('base64');
+  const valid = mkB64({
+    userid: '9000000001',
+    username: '000001',
+    extraInfo: { userid: null },
+  });
+  assert.equal(
+    extractUInfoUserId({
+      getSetCookie: () => [
+        '_tk=tk-opaque-token; Path=/; HttpOnly',
+        `_u_info=${valid}; Path=/`,
+      ],
+    }),
+    '9000000001',
+  );
+  // 单串合并 + 引号 + URL 编码
+  assert.equal(
+    extractUInfoUserId({
+      'set-cookie': `_tk=tk-abc; Expires=Wed, 21 Oct 2026 07:28:00 GMT, _u_info="${encodeURIComponent(valid)}"; Path=/`,
+    }),
+    '9000000001',
+  );
+  // 顶层无 userid（仅 extraInfo 或非数字）必须返回空串
+  assert.equal(
+    extractUInfoUserId({
+      getSetCookie: () => [`_u_info=${mkB64({ extraInfo: { userid: '9000000001' } })}; Path=/`],
+    }),
+    '',
+  );
+  assert.equal(
+    extractUInfoUserId({
+      getSetCookie: () => [`_u_info=${mkB64({ userid: 'not-a-numeric-id' })}; Path=/`],
+    }),
+    '',
+  );
+});
+
+test('my-req-docs: end-to-end mine/assigned/all scopes, search, pagination, _u_info Fail-Closed, and HTTP route', async (t) => {
+  const baseUrl = await startMockServerProcess(t);
+  const config = validateConfig({
+    enabled: true,
+    apiBaseUrl: baseUrl,
+    authMode: 'iam',
+    requestTimeoutMs: 5000,
+  });
+
+  const svc = createWorkbenchService({
+    config,
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+  });
+  t.after(() => svc.dispose());
+
+  // 1. 禁止传入 expression:"like"（本地先防踩 500 坑）
+  await assert.rejects(
+    () => svc._internal.rmpClient.listReqDocsPage({
+      sessionKey: '000001',
+      conditions: [{ field_name: 'sname', field_value: 'test', expression: 'like' }],
+    }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST,
+  );
+
+  // 2. 「我负责的」自动从 _u_info 提取 19 位 userid 传 inamerole
+  const mine = await svc.listMyReqDocs({ scope: 'mine', currentPage: 1, numPerPage: 10 });
+  assert.equal(mine.ok, true);
+  assert.equal(mine.scope, 'mine');
+  assert.equal(mine.totalRows, 4);
+  assert.equal(mine.items.length, 4);
+  assert.equal(mine.hasMore, false);
+  assert.equal(mine.portalUrl, `${baseUrl}/rdp/#/createRequirement`);
+  assert.equal(mine.items[0].docId, 'ID-MOCK-3012');
+  assert.equal(mine.items[0].version, '0.2.1');
+  assert.equal(mine.items[0].departmentName, '示例部门1');
+  assert.equal(mine.items[0].statusName, '编写中');
+  assert.equal(mine.items[0].docType, '业务需求说明书');
+  assert.equal(mine.items[0].writingTask, true);
+  assert.equal(mine.items[0].portalUrl, `${baseUrl}/rdp/#/createRequirement/detail?docId=ID-MOCK-3012`);
+  assert.equal(mine.items[1].writingTask, false);
+
+  // 3. 「我负责的」+ 关键词叠加（含前后空格自动 trim）
+  const mineSearch = await svc.listMyReqDocs({ scope: 'mine', search: '  test  ', currentPage: 1, numPerPage: 10 });
+  assert.equal(mineSearch.totalRows, 2);
+  assert.equal(mineSearch.items.length, 2);
+
+  // 4. 「全部」分页：第 1 页 10 条 hasMore=true，第 2 页 2 条 hasMore=false
+  const allP1 = await svc.listMyReqDocs({ scope: 'all', currentPage: 1, numPerPage: 10 });
+  assert.equal(allP1.totalRows, 12);
+  assert.equal(allP1.totalPages, 2);
+  assert.equal(allP1.items.length, 10);
+  assert.equal(allP1.hasMore, true);
+  assert.equal(allP1.nextPage, 2);
+
+  const allP2 = await svc.listMyReqDocs({ scope: 'all', currentPage: 2, numPerPage: 10 });
+  assert.equal(allP2.items.length, 2);
+  assert.equal(allP2.hasMore, false);
+  assert.equal(allP2.nextPage, null);
+
+  // 5. 「分给我的」严格按 _writingtask === "1" 过滤，含跨负责人协同文档
+  const assigned = await svc.listMyReqDocs({ scope: 'assigned' });
+  assert.equal(assigned.ok, true);
+  assert.equal(assigned.items.length, 2);
+  assert.deepEqual(
+    assigned.items.map((it) => it.docId),
+    ['ID-MOCK-3012', 'ID-MOCK-3009'],
+  );
+  assert.equal(assigned.hasMore, false);
+
+  // 6. 无结果空态正常返回
+  const empty = await svc.listMyReqDocs({ scope: 'all', search: '不存在的文档关键词XYZ' });
+  assert.equal(empty.ok, true);
+  assert.equal(empty.totalRows, 0);
+  assert.equal(empty.items.length, 0);
+  assert.equal(empty.hasMore, false);
+
+  // 7. 非法 scope 拒绝
+  await assert.rejects(
+    () => svc.listMyReqDocs({ scope: 'invalid_scope' }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST,
+  );
+
+  // 8. 同源 HTTP 路由 GET /api/forge-devops-workbench/rmp/my-docs
+  const httpApi = createWorkbenchHttpApi(svc, {
+    getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
+  });
+  const res = await httpApi.dispatch({
+    method: 'GET',
+    pathname: '/api/forge-devops-workbench/rmp/my-docs',
+    params: new URLSearchParams({ scope: 'mine', search: 'test', currentPage: '1', numPerPage: '10' }),
+    headers: { 'x-forge-workbench-request': '1' },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.totalRows, 2);
+
+  // 9. 当 SSO 响应缺失 _u_info Cookie 时，「我负责的」必须 Fail-Closed 报错而非误返全量
+  const noUInfoSvc = createWorkbenchService({
+    config,
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000099' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+    fetchImpl: async (url, init) => {
+      if (String(url).includes('/rms/api/sso')) {
+        return new Response('', {
+          status: 302,
+          headers: { location: '/rdp/vpgatway/home', 'set-cookie': '_tk=tk-no-uinfo; Path=/' },
+        });
+      }
+      return globalThis.fetch(url, init);
+    },
+  });
+  t.after(() => noUInfoSvc.dispose());
+  await assert.rejects(
+    () => noUInfoSvc.listMyReqDocs({ scope: 'mine' }),
+    (err) => err.code === ERROR_CODES.UPSTREAM_SCHEMA_DRIFT,
+  );
 });

@@ -17,6 +17,36 @@ import { createTemplateStore } from './template-store.mjs';
 
 const MAX_LOCAL_CONTENT_BYTES = 32 * 1024;
 const MAX_RMP_SECTIONS_PER_PROMPT = 12;
+const MY_REQ_DOC_SCOPES = Object.freeze(['mine', 'assigned', 'all']);
+const ASSIGNED_SCAN_PAGE_SIZE = 500;
+const ASSIGNED_SCAN_MAX_PAGES = 10;
+
+function normalizeMyReqDocRow(row, portalLinks) {
+  const src = row && typeof row === 'object' ? row : {};
+  const docId = String(src.idoc_id ?? src.docid ?? '').trim();
+  const iid = String(src.iid ?? '').trim();
+  const currentHandler = typeof src.currentHandlerUser === 'string'
+    ? src.currentHandlerUser.trim()
+    : String(src.currentHandlerUser?.name ?? '').trim();
+  return {
+    docId,
+    iid,
+    code: String(src.scode ?? src.code ?? '').trim(),
+    name: String(src.sname ?? src.docname ?? '').trim(),
+    version: String(src.sdoc_version ?? src.docver ?? '').trim(),
+    lastPubVersion: String(src.slast_pub_version ?? '').trim(),
+    ownerName: String(src.inamerole ?? '').trim(),
+    ownerId: String(src.inamerolevpval ?? '').trim(),
+    departmentName: String(src.idepartmentid ?? src.deptname ?? '').trim(),
+    currentHandler,
+    statusName: String(src.scurrenttaskname ?? '').trim(),
+    docType: String(src.idoc_type ?? '').trim(),
+    writingTask: String(src._writingtask ?? '') === '1',
+    createdDate: String(src.dcreatordate ?? '').trim(),
+    modifiedDate: String(src.dmodified ?? '').trim(),
+    portalUrl: portalLinks.rdpDocDetailUrl(docId),
+  };
+}
 
 /**
  * 创建需求域服务实例。
@@ -229,6 +259,134 @@ export function createRequirementDomain({
         totalRows,
         currentPage: Number(raw?.data?.currentPage ?? currentPage),
         numPerPage: Number(raw?.data?.numPerPage ?? numPerPage),
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function listMyReqDocs({
+    scope = 'mine',
+    search = '',
+    currentPage = 1,
+    numPerPage = 10,
+  } = {}) {
+    runtime.assertActive();
+    const cleanScope = String(scope ?? 'mine').trim();
+    if (!MY_REQ_DOC_SCOPES.includes(cleanScope)) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `不支持的需求文档视角: ${cleanScope}`);
+    }
+    const cleanSearch = String(search ?? '').trim();
+    const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    const signal = tracked.controller.signal;
+
+    try {
+      const portalLinks = runtime.portalLinks;
+      const portalUrl = portalLinks.rdpPortalUrl();
+
+      if (cleanScope === 'assigned') {
+        // 「分给我的」不可下推过滤，必须以 _writingtask === "1" 为口径做有界分页扫描；有搜索词时先下推 sname 收窄
+        const conditions = cleanSearch ? [{ field_name: 'sname', field_value: cleanSearch }] : [];
+        const matched = [];
+        const startPage = Math.max(1, Number(currentPage) || 1);
+        let scanPage = startPage;
+        let lastScannedPage = startPage - 1;
+        let upstreamTotalPages = 0;
+        let upstreamTotalRows = 0;
+        let scannedPages = 0;
+
+        while (scannedPages < ASSIGNED_SCAN_MAX_PAGES) {
+          const raw = await api.listReqDocsPage({
+            sessionKey: authState.sessionKey,
+            currentPage: scanPage,
+            numPerPage: ASSIGNED_SCAN_PAGE_SIZE,
+            conditions,
+            signal,
+          });
+          const data = raw?.data && typeof raw.data === 'object' ? raw.data : {};
+          const rows = Array.isArray(data.resultList) ? data.resultList : [];
+          upstreamTotalRows = Number(data.totalRows ?? rows.length) || 0;
+          upstreamTotalPages = Number(data.totalPages ?? (upstreamTotalRows > 0 ? Math.ceil(upstreamTotalRows / ASSIGNED_SCAN_PAGE_SIZE) : 0)) || 0;
+          lastScannedPage = scanPage;
+          scannedPages += 1;
+
+          for (const row of rows) {
+            if (String(row?._writingtask ?? '') === '1') {
+              matched.push(normalizeMyReqDocRow(row, portalLinks));
+            }
+          }
+          if (upstreamTotalPages <= 0 || scanPage >= upstreamTotalPages || rows.length === 0) {
+            break;
+          }
+          scanPage += 1;
+        }
+
+        const hasMore = upstreamTotalPages > 0 && lastScannedPage < upstreamTotalPages;
+        return {
+          ok: true,
+          scope: cleanScope,
+          search: cleanSearch,
+          items: matched,
+          totalRows: matched.length,
+          totalPages: upstreamTotalPages,
+          currentPage: lastScannedPage,
+          nextPage: hasMore ? lastScannedPage + 1 : null,
+          numPerPage: ASSIGNED_SCAN_PAGE_SIZE,
+          hasMore,
+          scannedPages,
+          scannedTotalRows: upstreamTotalRows,
+          portalUrl,
+        };
+      }
+
+      const conditions = [];
+      if (cleanScope === 'mine') {
+        const rdpUserId = await api.getRdpUserId({
+          sessionKey: authState.sessionKey,
+          signal,
+        });
+        if (!rdpUserId) {
+          throw new WorkbenchError(
+            ERROR_CODES.UPSTREAM_SCHEMA_DRIFT,
+            '未能从 RDP 会话（_u_info）获取当前用户标识，请重试或重新登录后再查看「我负责的」文档',
+            { httpStatus: 502, upstream: 'rmp-sso', retryable: true },
+          );
+        }
+        conditions.push({ field_name: 'inamerole', field_value: rdpUserId });
+      }
+      if (cleanSearch) {
+        conditions.push({ field_name: 'sname', field_value: cleanSearch });
+      }
+
+      const raw = await api.listReqDocsPage({
+        sessionKey: authState.sessionKey,
+        currentPage,
+        numPerPage,
+        conditions,
+        signal,
+      });
+      const data = raw?.data && typeof raw.data === 'object' ? raw.data : {};
+      const rows = Array.isArray(data.resultList) ? data.resultList : [];
+      const items = rows.map((row) => normalizeMyReqDocRow(row, portalLinks));
+      const totalRows = Number(data.totalRows ?? items.length) || 0;
+      const effPage = Number(data.currentPage ?? currentPage) || currentPage;
+      const effSize = Number(data.numPerPage ?? numPerPage) || numPerPage;
+      const totalPages = Number(data.totalPages ?? (totalRows > 0 ? Math.ceil(totalRows / effSize) : 0)) || 0;
+      const hasMore = totalPages > 0 && effPage < totalPages;
+
+      return {
+        ok: true,
+        scope: cleanScope,
+        search: cleanSearch,
+        items,
+        totalRows,
+        totalPages,
+        currentPage: effPage,
+        nextPage: hasMore ? effPage + 1 : null,
+        numPerPage: effSize,
+        hasMore,
+        portalUrl,
       };
     } finally {
       tracked.release();
@@ -532,6 +690,7 @@ export function createRequirementDomain({
   return Object.freeze({
     getRequirements,
     searchRmpDocs,
+    listMyReqDocs,
     getRmpOutline,
     readRequirementDetail,
     readRequirementStories,

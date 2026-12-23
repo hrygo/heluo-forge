@@ -1,6 +1,6 @@
 /**
  * 需求域同源 HTTP 路由表：`/requirements`、`/requirements/:id/attachments`、
- * `/rmp/docs`、`/rmp/outline`、`/templates`、`/deliverables/:deliveryId/download`。
+ * `/rmp/my-docs`、`/rmp/docs`、`/rmp/outline`、`/templates`、`/deliverables/:deliveryId/download`。
  */
 
 /**
@@ -40,6 +40,19 @@ export function createRequirementRoutes(service, helpers) {
       async handler({ pathParams }) {
         return service.listRequirementAttachments({
           requirementId: pathParams?.id || '',
+        });
+      },
+    },
+    {
+      path: '/rmp/my-docs',
+      methods: ['GET'],
+      allow: 'GET',
+      async handler({ params }) {
+        return service.listMyReqDocs({
+          scope: params?.get('scope') || 'mine',
+          search: params?.get('search') || '',
+          currentPage: toIntOrDefault(params?.get('currentPage'), 1, 1, 500),
+          numPerPage: toIntOrDefault(params?.get('numPerPage'), 10, 1, 50),
         });
       },
     },

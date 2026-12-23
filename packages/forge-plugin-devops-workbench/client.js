@@ -1053,6 +1053,7 @@ ${CFG_CSS}`;
         apiRequest(`/dev/stories/${encodeURIComponent(String(storyId ?? ''))}/changes`, opts),
       getDevChangeDetail: (changeId, query = null, opts = {}) =>
         apiRequest(`/dev/changes/${encodeURIComponent(String(changeId ?? ''))}/detail`, { ...opts, query }),
+      listMyReqDocs: (query, opts = {}) => apiRequest('/rmp/my-docs', { ...opts, query }),
       listTemplates: (opts = {}) => apiRequest('/templates', opts),
       listRequirementAttachments: (requirementId, opts = {}) =>
         apiRequest(`/requirements/${encodeURIComponent(String(requirementId ?? ''))}/attachments`, opts),
@@ -3240,8 +3241,17 @@ ${CFG_CSS}`;
 
     function RequirementDomain({
       reqData,
+      myDocsData,
       subTab,
       onSubTabChange,
+      myDocScope,
+      myDocSearch,
+      onMyDocScopeChange,
+      onMyDocSearchChange,
+      onMyDocSearchSubmit,
+      onMyDocSearchClear,
+      onMyDocLoadMore,
+      onMyDocRetry,
       reqListView,
       search,
       onSearchChange,
@@ -3256,8 +3266,15 @@ ${CFG_CSS}`;
       const dopLabel = brandLabels?.dopPlatformName || 'DOP';
       const reqItems = Array.isArray(reqData?.requirements?.items) ? reqData.requirements.items : [];
       const storyItems = Array.isArray(reqData?.stories?.items) ? reqData.stories.items : [];
+      const docItems = Array.isArray(myDocsData?.items) ? myDocsData.items : [];
+      const docTotal = Number.isFinite(Number(myDocsData?.totalRows)) ? Number(myDocsData.totalRows) : docItems.length;
       const reqTotal = reqData?.requirements?.totalItems ?? reqItems.length;
       const storyTotal = reqData?.stories?.totalItems ?? storyItems.length;
+      const rdpPortalHref = sanitizePortalHref(myDocsData?.portalUrl);
+      const docLoading = Boolean(myDocsData?.loading);
+      const docLoadingMore = Boolean(myDocsData?.loadingMore);
+      const docHasMore = Boolean(myDocsData?.hasMore);
+      const docError = String(myDocsData?.error ?? '');
 
       return h(
         'div',
@@ -3284,6 +3301,18 @@ ${CFG_CSS}`;
             {
               type: 'button',
               role: 'tab',
+              'aria-selected': subTab === 'docs',
+              'data-testid': 'wb-subtab-docs',
+              className: `heluo-wb-subtab${subTab === 'docs' ? ' active' : ''}`,
+              onClick: () => onSubTabChange('docs'),
+            },
+            `我的需求文档 (${docTotal})`,
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              role: 'tab',
               'aria-selected': subTab === 'reqs',
               'data-testid': 'wb-subtab-reqs',
               className: `heluo-wb-subtab${subTab === 'reqs' ? ' active' : ''}`,
@@ -3304,7 +3333,187 @@ ${CFG_CSS}`;
             `我的用户故事 (${storyTotal})`,
           ),
         ),
-        subTab === 'reqs'
+        subTab === 'docs'
+          ? h(
+            React.Fragment,
+            null,
+            h(
+              'div',
+              { className: 'heluo-wb-filter-bar' },
+              h(
+                'div',
+                { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } },
+                h(SegmentedSwitch, {
+                  options: [
+                    { key: 'mine', label: '我负责的' },
+                    { key: 'assigned', label: '分给我的' },
+                    { key: 'all', label: '全部' },
+                  ],
+                  value: myDocScope,
+                  onChange: onMyDocScopeChange,
+                  testIdPrefix: 'wb-mydoc-scope',
+                }),
+                rdpPortalHref
+                  ? h(
+                    'a',
+                    {
+                      href: rdpPortalHref,
+                      target: '_blank',
+                      rel: 'noopener noreferrer',
+                      className: 'heluo-wb-sso-link',
+                      'data-testid': 'wb-mydoc-portal-btn',
+                      onClick: (e) => {
+                        e.preventDefault();
+                        openExternalUrl(rdpPortalHref);
+                      },
+                    },
+                    '需求平台 ↗',
+                  )
+                  : null,
+              ),
+              h(
+                'div',
+                { className: 'heluo-wb-search-row' },
+                h('input', {
+                  type: 'search',
+                  className: 'heluo-wb-input',
+                  'data-testid': 'wb-mydoc-search',
+                  placeholder: '输入需求文档名称…',
+                  value: myDocSearch,
+                  onChange: (e) => onMyDocSearchChange(e.target.value),
+                  onKeyDown: (e) => {
+                    if (e.key === 'Enter') onMyDocSearchSubmit();
+                  },
+                }),
+                myDocSearch
+                  ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm',
+                      style: { height: '30px' },
+                      'data-testid': 'wb-mydoc-search-clear',
+                      'aria-label': '清空文档搜索',
+                      disabled: docLoading,
+                      onClick: onMyDocSearchClear,
+                    },
+                    '清空',
+                  )
+                  : null,
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-wb-btn-sm',
+                    style: { height: '30px' },
+                    'data-testid': 'wb-mydoc-search-btn',
+                    onClick: onMyDocSearchSubmit,
+                    disabled: docLoading,
+                  },
+                  '搜索',
+                ),
+              ),
+            ),
+            docError
+              ? h(
+                'div',
+                { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 }, 'data-testid': 'wb-mydoc-error' },
+                h('span', null, docError),
+                h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: onMyDocRetry }, '重试'),
+              )
+              : null,
+            docLoading && docItems.length === 0
+              ? h('div', { className: 'heluo-wb-empty' }, '正在加载需求文档…')
+              : (docItems.length === 0
+                ? h(
+                  'div',
+                  { className: 'heluo-wb-empty', 'data-testid': 'wb-mydoc-empty' },
+                  myDocScope === 'assigned'
+                    ? '当前暂无分给我的在办编写任务文档'
+                    : '暂无符合条件的需求文档',
+                )
+                : h(
+                  React.Fragment,
+                  null,
+                  docItems.map((doc, idx) => {
+                    const docHref = sanitizePortalHref(doc.portalUrl);
+                    const rowKey = doc.docId || doc.iid || doc.code || `doc-${idx}`;
+                    const ownerLabel = doc.ownerName || doc.currentHandler;
+                    return h(
+                      'div',
+                      { key: rowKey, className: 'heluo-wb-item', 'data-testid': `wb-mydoc-item-${rowKey}` },
+                      h(
+                        'div',
+                        { className: 'heluo-wb-item-top' },
+                        h('span', { className: 'heluo-wb-item-code' }, doc.code || doc.docId || '--'),
+                        h(
+                          'div',
+                          { style: { display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', justifyContent: 'flex-end' } },
+                          doc.writingTask
+                            ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-amber' }, '编写中任务')
+                            : null,
+                          doc.docType
+                            ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, doc.docType)
+                            : null,
+                          doc.statusName
+                            ? h('span', { className: `heluo-wb-tag ${stateTagClass(doc.statusName)}` }, doc.statusName)
+                            : null,
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { className: 'heluo-wb-item-title' },
+                        docHref
+                          ? h(
+                            'a',
+                            {
+                              href: docHref,
+                              target: '_blank',
+                              rel: 'noopener noreferrer',
+                              className: 'heluo-wb-link',
+                              'data-testid': `wb-mydoc-link-${rowKey}`,
+                              onClick: (e) => {
+                                e.preventDefault();
+                                openExternalUrl(docHref);
+                              },
+                            },
+                            doc.name || '未命名需求文档',
+                            ' ↗',
+                          )
+                          : (doc.name || '未命名需求文档'),
+                      ),
+                      h(
+                        'div',
+                        { className: 'heluo-wb-item-meta' },
+                        doc.version ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue' }, `v${doc.version}`) : null,
+                        ownerLabel ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-purple' }, `负责人: ${ownerLabel}`) : null,
+                        doc.departmentName ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, doc.departmentName) : null,
+                        doc.modifiedDate ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, doc.modifiedDate) : null,
+                      ),
+                    );
+                  }),
+                  docHasMore
+                    ? h(
+                      'div',
+                      { style: { display: 'flex', justifyContent: 'center', paddingTop: '2px' } },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'heluo-wb-btn-sm',
+                          'data-testid': 'wb-mydoc-load-more',
+                          disabled: docLoadingMore,
+                          onClick: onMyDocLoadMore,
+                        },
+                        docLoadingMore
+                          ? '正在加载…'
+                          : (myDocScope === 'assigned' ? '继续扫描更多' : '加载更多'),
+                      ),
+                    )
+                    : null,
+                )),
+          )
+          : (subTab === 'reqs'
           ? h(
             React.Fragment,
             null,
@@ -3492,7 +3701,7 @@ ${CFG_CSS}`;
               );
             }),
               ),
-          ),
+          )),
       );
     }
 
@@ -5143,8 +5352,17 @@ ${CFG_CSS}`;
       requirement(ctx) {
         return h(RequirementDomain, {
           reqData: ctx.reqData,
+          myDocsData: ctx.myDocsData,
           subTab: ctx.reqSubTab,
           onSubTabChange: ctx.setReqSubTab,
+          myDocScope: ctx.myDocScope,
+          myDocSearch: ctx.myDocSearch,
+          onMyDocScopeChange: ctx.handleMyDocScopeChange,
+          onMyDocSearchChange: ctx.setMyDocSearch,
+          onMyDocSearchSubmit: ctx.handleMyDocSearchSubmit,
+          onMyDocSearchClear: ctx.handleMyDocSearchClear,
+          onMyDocLoadMore: ctx.handleMyDocLoadMore,
+          onMyDocRetry: ctx.handleMyDocRetry,
           reqListView: ctx.reqListView,
           search: ctx.reqSearch,
           onSearchChange: ctx.setReqSearch,
@@ -5614,7 +5832,21 @@ ${CFG_CSS}`;
       const [implView, setImplView] = useState('responsible');
       const [projView, setProjView] = useState('responsible');
       const [activeDomain, setActiveDomain] = useState('requirement');
-      const [reqSubTab, setReqSubTab] = useState('reqs');
+      const [reqSubTab, setReqSubTab] = useState('docs');
+      const [myDocScope, setMyDocScope] = useState('mine');
+      const [myDocSearch, setMyDocSearch] = useState('');
+      const [myDocsData, setMyDocsData] = useState({
+        items: [],
+        totalRows: 0,
+        totalPages: 0,
+        currentPage: 1,
+        nextPage: null,
+        hasMore: false,
+        portalUrl: '',
+        loading: false,
+        loadingMore: false,
+        error: '',
+      });
       const [reqListView, setReqListView] = useState('managedByMe');
       const [reqSearch, setReqSearch] = useState('');
       const [devRefreshToken, setDevRefreshToken] = useState(0);
@@ -5627,8 +5859,72 @@ ${CFG_CSS}`;
 
       const summarySeqRef = useRef(0);
       const summaryAbortRef = useRef(null);
+      const myDocsSeqRef = useRef(0);
+      const myDocsAbortRef = useRef(null);
+      const myDocScopeRef = useRef(myDocScope);
+      myDocScopeRef.current = myDocScope;
+      const myDocSearchRef = useRef(myDocSearch);
+      myDocSearchRef.current = myDocSearch;
+      const myDocsDataRef = useRef(myDocsData);
+      myDocsDataRef.current = myDocsData;
       const reqSearchRef = useRef(reqSearch);
       reqSearchRef.current = reqSearch;
+
+      const loadMyReqDocs = useCallback(async ({
+        scope = myDocScopeRef.current,
+        search = myDocSearchRef.current,
+        page = 1,
+        append = false,
+      } = {}) => {
+        const mySeq = ++myDocsSeqRef.current;
+        if (myDocsAbortRef.current) myDocsAbortRef.current.abort();
+        const ac = new AbortController();
+        myDocsAbortRef.current = ac;
+
+        setMyDocsData((prev) => ({
+          ...prev,
+          loading: !append,
+          loadingMore: append,
+          error: '',
+          ...(append ? {} : { items: [], hasMore: false, nextPage: null }),
+        }));
+        try {
+          const res = await workbenchApi.listMyReqDocs(
+            { scope, search: String(search ?? '').trim(), currentPage: page, numPerPage: 10 },
+            { signal: ac.signal },
+          );
+          if (mySeq !== myDocsSeqRef.current) return;
+          const nextItems = Array.isArray(res?.items) ? res.items : [];
+          setMyDocsData((prev) => {
+            const mergedItems = append ? [...prev.items, ...nextItems] : nextItems;
+            const totalRows = scope === 'assigned'
+              ? mergedItems.length
+              : Number(res?.totalRows ?? mergedItems.length);
+            return {
+              ...prev,
+              items: mergedItems,
+              totalRows,
+              totalPages: Number(res?.totalPages ?? 0),
+              currentPage: Number(res?.currentPage ?? page),
+              nextPage: res?.nextPage ?? null,
+              hasMore: Boolean(res?.hasMore),
+              portalUrl: String(res?.portalUrl ?? prev.portalUrl ?? ''),
+              loading: false,
+              loadingMore: false,
+              error: '',
+            };
+          });
+        } catch (err) {
+          if (err?.name !== 'AbortError' && mySeq === myDocsSeqRef.current) {
+            setMyDocsData((prev) => ({
+              ...prev,
+              loading: false,
+              loadingMore: false,
+              error: err?.message || '需求文档列表加载失败',
+            }));
+          }
+        }
+      }, []);
 
       useEffect(() => {
         if (!showTodos || typeof document === 'undefined') return undefined;
@@ -5646,6 +5942,9 @@ ${CFG_CSS}`;
         const timer = setTimeout(() => setNotice(''), 5000);
         return () => clearTimeout(timer);
       }, [notice]);
+
+      const loadMyReqDocsRef = useRef(loadMyReqDocs);
+      loadMyReqDocsRef.current = loadMyReqDocs;
 
       const loadAll = useCallback(async ({ refresh = false } = {}) => {
         const mySeq = ++summarySeqRef.current;
@@ -5667,10 +5966,12 @@ ${CFG_CSS}`;
           if (!boot?.ready) {
             setSummary(null);
             setReqData(null);
+            setMyDocsData((prev) => ({ ...prev, items: [], totalRows: 0, hasMore: false, loading: false, loadingMore: false, error: '' }));
             return;
           }
           setShowManualSignInGuide(false);
 
+          void loadMyReqDocsRef.current({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: 1, append: false });
           const [sumRes, reqRes] = await Promise.all([
             workbenchApi.getSummary(
               { reqView, implView, projView, ...(refresh ? { refresh: '1' } : {}) },
@@ -5700,8 +6001,46 @@ ${CFG_CSS}`;
         void loadAll();
         return () => {
           if (summaryAbortRef.current) summaryAbortRef.current.abort();
+          if (myDocsAbortRef.current) myDocsAbortRef.current.abort();
         };
       }, [loadAll]);
+
+      const handleMyDocScopeChange = useCallback((nextScope) => {
+        setMyDocScope(nextScope);
+        myDocScopeRef.current = nextScope;
+        void loadMyReqDocs({ scope: nextScope, search: myDocSearchRef.current, page: 1, append: false });
+      }, [loadMyReqDocs]);
+
+      const handleMyDocSearchSubmit = useCallback(() => {
+        void loadMyReqDocs({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: 1, append: false });
+      }, [loadMyReqDocs]);
+
+      const handleMyDocSearchClear = useCallback(() => {
+        setMyDocSearch('');
+        myDocSearchRef.current = '';
+        void loadMyReqDocs({ scope: myDocScopeRef.current, search: '', page: 1, append: false });
+      }, [loadMyReqDocs]);
+
+      const handleMyDocLoadMore = useCallback(() => {
+        const cur = myDocsDataRef.current;
+        if (!cur?.hasMore || cur.loading || cur.loadingMore) return;
+        const nextPage = Number(cur.nextPage || (cur.currentPage + 1));
+        void loadMyReqDocs({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: nextPage, append: true });
+      }, [loadMyReqDocs]);
+
+      const handleMyDocRetry = useCallback(() => {
+        void loadMyReqDocs({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: 1, append: false });
+      }, [loadMyReqDocs]);
+
+      const handleBodyScroll = useCallback((e) => {
+        if (activeDomain !== 'requirement' || reqSubTab !== 'docs') return;
+        const target = e?.currentTarget;
+        if (!target) return;
+        const remaining = Number(target.scrollHeight) - Number(target.scrollTop) - Number(target.clientHeight);
+        if (Number.isFinite(remaining) && remaining <= 48) {
+          handleMyDocLoadMore();
+        }
+      }, [activeDomain, reqSubTab, handleMyDocLoadMore]);
 
       const prefs = bootstrap?.preferences || {
         rolePreset: 'req_mgr',
@@ -6114,12 +6453,21 @@ ${CFG_CSS}`;
                 : null,
               h(
                 'div',
-                { className: 'heluo-wb-body' },
+                { className: 'heluo-wb-body', onScroll: handleBodyScroll },
                 typeof DOMAIN_VIEW_RENDERERS[effectiveDomain] === 'function'
                   ? DOMAIN_VIEW_RENDERERS[effectiveDomain]({
                     reqData,
+                    myDocsData,
                     reqSubTab,
                     setReqSubTab,
+                    myDocScope,
+                    myDocSearch,
+                    handleMyDocScopeChange,
+                    setMyDocSearch,
+                    handleMyDocSearchSubmit,
+                    handleMyDocSearchClear,
+                    handleMyDocLoadMore,
+                    handleMyDocRetry,
                     reqListView,
                     reqSearch,
                     setReqSearch,

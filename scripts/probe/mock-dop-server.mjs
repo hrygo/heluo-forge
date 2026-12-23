@@ -1026,9 +1026,24 @@ export function createMockDopServer(options = {}) {
       }
       const tk = `tk-${randomBytes(12).toString('hex')}`;
       tkStore.set(tk, { expiresAt: Date.now() + TK_TTL_MS });
+      const uInfoPayload = Buffer.from(
+        JSON.stringify({
+          userid: '9000000001',
+          username: '000001',
+          nickName: '示例用户000001',
+          departmentId: 'DEPT-MOCK-01',
+          departmentName: '示例部门1',
+          userCode: 'USER-MOCK-001',
+          extraInfo: { userid: null, username: null, userCode: null, departmentId: null, departmentName: null },
+        }),
+        'utf8',
+      ).toString('base64');
       return sendEmpty(res, 302, {
         location: '/rdp/vpgatway/home',
-        'set-cookie': `_tk=${tk}; Path=/; HttpOnly`,
+        'set-cookie': [
+          `_tk=${tk}; Path=/; HttpOnly`,
+          `_u_info=${uInfoPayload}; Path=/`,
+        ],
       });
     }
 
@@ -1139,6 +1154,91 @@ export function createMockDopServer(options = {}) {
 
     if (!isValidTkBearer(req.headers.authorization)) {
       return sendEmpty(res, 401);
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/vrm/doc/listPage') {
+      const ctype = String(req.headers['content-type'] ?? '').toLowerCase();
+      const raw = await readBody(req);
+      const payload = getFixture('rdp_vrm_doc_listPage.json');
+      const allRows = Array.isArray(payload.data?.resultList) ? payload.data.resultList : [];
+
+      if (emptyScenario) {
+        return sendJson(res, 200, {
+          ...payload,
+          data: { currentPage: 1, numPerPage: 10, totalPages: 0, totalRows: 0, resultList: [] },
+        });
+      }
+
+      // 对齐实测行为：仅 application/x-www-form-urlencoded 表单参数生效；JSON body 会被后端静默忽略并返回全量
+      const isForm = ctype.includes('application/x-www-form-urlencoded');
+      const form = isForm ? new URLSearchParams(raw) : new URLSearchParams();
+      const currentPage = Math.max(1, Number.parseInt(form.get('currentPage') || '1', 10) || 1);
+      const numPerPage = Math.max(1, Number.parseInt(form.get('numPerPage') || '10', 10) || 10);
+
+      let filtered = [...allRows];
+      const rawCondition = form.get('condition');
+      if (isForm && rawCondition && rawCondition.trim() !== '') {
+        const conds = parseJsonSafe(rawCondition);
+        if (!Array.isArray(conds)) {
+          return sendJson(res, 200, {
+            timestamp: '2026-12-23 09:00:00',
+            infocode: 'VP302503',
+            msg: 'condition 参数格式错误',
+            data: null,
+            status: 500,
+          });
+        }
+        for (const item of conds) {
+          if (!item || typeof item !== 'object') continue;
+          if (item.expression !== undefined && item.expression !== null && String(item.expression).trim() !== '') {
+            return sendJson(res, 200, {
+              timestamp: '2026-12-23 09:00:00',
+              infocode: 'VP302503',
+              msg: '执行数据库操作出错',
+              data: null,
+              status: 500,
+            });
+          }
+          const fieldName = String(item.field_name ?? '').trim();
+          const fieldValue = String(item.field_value ?? '');
+          if (fieldName === 'inamerole') {
+            // 严格只认 19 位 RDP userid（inamerolevpval）；传工号或姓名均返回 0 条
+            filtered = filtered.filter((row) => String(row.inamerolevpval ?? '') === fieldValue);
+          } else if (fieldName === 'sname') {
+            const terms = fieldValue.split(/\s+/u).filter(Boolean);
+            if (fieldValue !== '' && terms.length === 0) {
+              // 纯空白不 trim，字面匹配
+              filtered = filtered.filter((row) => String(row.sname ?? '').includes(fieldValue));
+            } else if (terms.length > 0) {
+              // 多词 OR 字面模糊匹配（不把 % / _ 当 SQL 通配符）
+              filtered = filtered.filter((row) => {
+                const nameLower = String(row.sname ?? '').toLowerCase();
+                return terms.some((term) => nameLower.includes(term.toLowerCase()));
+              });
+            }
+          } else if (fieldName === 'idoc_id') {
+            filtered = filtered.filter((row) => String(row.idoc_id ?? '') === fieldValue);
+          } else if (fieldName === 'inamerolevpval') {
+            // 实测后端不认 vpval 列名作为 condition 字段，返回空
+            filtered = [];
+          }
+        }
+      }
+
+      const totalRows = filtered.length;
+      const totalPages = totalRows > 0 ? Math.ceil(totalRows / numPerPage) : 0;
+      const start = (currentPage - 1) * numPerPage;
+      const pageRows = filtered.slice(start, start + numPerPage);
+      return sendJson(res, 200, {
+        ...payload,
+        data: {
+          currentPage,
+          numPerPage,
+          totalPages,
+          totalRows,
+          resultList: pageRows,
+        },
+      });
     }
 
     if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/rms/newService/listPageByDocVer') {

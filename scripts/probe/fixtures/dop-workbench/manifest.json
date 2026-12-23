@@ -334,5 +334,11 @@
     "source": "intranet-devtab-corpus-20261217-resanitized",
     "bytes": 2686,
     "note": "变更简要 GET /asd/api/systemChange/code/{code}/brief（含 state.nextStates 可流转状态）"
+  },
+  {
+    "file": "rdp_vrm_doc_listPage.json",
+    "source": "synthetic-p0-20261223",
+    "bytes": 8624,
+    "note": "RDP 需求文档分页 POST /rdp/vpgatway/vrmprovider/vrm/doc/listPage 纯合成脱敏样本（12条覆盖2页、19位inamerolevpval、_writingtask='1'及真实字段名）"
   }
 ]

@@ -183,5 +183,21 @@ export function createRequirementApi(getDopOrPorts, getRmpArg) {
     getTabContent(params = {}) {
       return rmp().getTabContent(params);
     },
+
+    getRdpUserId(params = {}) {
+      const client = rmp();
+      if (typeof client.getRdpUserId !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持获取 _u_info 用户标识', { upstream: 'rmp-api' });
+      }
+      return client.getRdpUserId(params);
+    },
+
+    listReqDocsPage(params = {}) {
+      const client = rmp();
+      if (typeof client.listReqDocsPage !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持文档分页查询', { upstream: 'rmp-api' });
+      }
+      return client.listReqDocsPage(params);
+    },
   });
 }

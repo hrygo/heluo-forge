@@ -78,6 +78,7 @@ export function createWorkbenchService(options = {}) {
     getDevChangeDetail: dev.getDevChangeDetail,
     getRequirements: requirement.getRequirements,
     searchRmpDocs: requirement.searchRmpDocs,
+    listMyReqDocs: requirement.listMyReqDocs,
     getRmpOutline: requirement.getRmpOutline,
     readRequirementDetail: requirement.readRequirementDetail,
     readRequirementStories: requirement.readRequirementStories,
