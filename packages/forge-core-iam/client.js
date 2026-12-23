@@ -2211,7 +2211,8 @@ window.__ModuleLoader__.load({
     }
 
     function findModelOptionValidationError(options, limit, models, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
-      const list = Array.isArray(models) ? models : [];
+      const hasModelsCatalog = Array.isArray(models);
+      const list = hasModelsCatalog ? models : [];
       const baseById = new Map(list.filter(m => m && typeof m.id === 'string').map(m => [m.id, m]));
       for (const [id, opt] of Object.entries(options)) {
         if (!opt || typeof opt !== 'object' || Array.isArray(opt)) continue;
@@ -2232,7 +2233,8 @@ window.__ModuleLoader__.load({
         }
         const hasContextOverride = !isBlankCapacity(opt?.contextWindow);
         const hasMaxTokensOverride = !isBlankCapacity(opt?.maxTokens);
-        if (hasContextOverride || hasMaxTokensOverride) {
+        const canEvaluateCompaction = !hasModelsCatalog || Boolean(base) || (hasContextOverride && hasMaxTokensOverride);
+        if ((hasContextOverride || hasMaxTokensOverride) && canEvaluateCompaction) {
           const defaults = baseCapacities(base);
           const effectiveW = hasContextOverride ? parseCapacity(opt.contextWindow) : defaults.contextWindow;
           const effectiveO = hasMaxTokensOverride ? parseCapacity(opt.maxTokens) : defaults.maxTokens;
@@ -4584,7 +4586,7 @@ window.__ModuleLoader__.load({
       const compactionBudget = resolveCompactionBudget(view);
       const initialModels = Array.isArray(view?.modelAccess?.models) ? view.modelAccess.models : [];
       const lastSyncedOptions = React.useRef(null);
-      lastSyncedOptions.current ??= restoredModelOptions(readModelOptions(), contextLimit, initialModels, compactionBudget, initialModels.length === 0);
+      lastSyncedOptions.current ??= restoredModelOptions(readModelOptions(), contextLimit, initialModels, compactionBudget, true);
       const [cachedModels, setCachedModels] = React.useState([]);
       const cacheKeyRef = React.useRef(null);
       const [modelOptions, setModelOptions] = React.useState(lastSyncedOptions.current);
@@ -4843,7 +4845,7 @@ window.__ModuleLoader__.load({
         // that never adopted the saved set would replace choices this panel has
         // not seen with the one row the person just toggled.
         if (!access || !access.modelOptions || typeof access.modelOptions !== 'object' || Array.isArray(access.modelOptions)) return;
-        const hostOptions = restoredModelOptions(access.modelOptions, resolveMaxUserContextWindow(nextView), access.models, resolveCompactionBudget(nextView));
+        const hostOptions = restoredModelOptions(access.modelOptions, resolveMaxUserContextWindow(nextView), access.models, resolveCompactionBudget(nextView), true);
         const signature = JSON.stringify([nextView.subject ?? nextView.principal, hostOptions]);
         if (optionsSync.current.signature === signature) return;
         optionsSync.current.signature = signature;

@@ -477,3 +477,31 @@ test('maxSolvableMaxTokens computes exact largest solvable output budget', () =>
   assert.equal(computeCompactionBudget(128000, 89904).solvable, true);
   assert.equal(computeCompactionBudget(128000, 89905).solvable, false);
 });
+
+test('validateModelOptions defers single-override compaction check for models absent from catalogue', () => {
+  const models = [{ id: 'visible', gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }];
+  // big-1m is temporarily absent from models: single-field maxTokens override must not block saving visible models
+  assert.deepEqual(
+    validateModelOptions({ 'big-1m': { maxTokens: '256K' }, visible: { name: 'Visible' } }, { models }),
+    { ok: true },
+  );
+  // Explicit (W, O) pair on an absent model is still validated immediately
+  const badPair = validateModelOptions({ 'big-1m': { contextWindow: '64K', maxTokens: '32K' } }, { models });
+  assert.equal(badPair.ok, false);
+  assert.equal(badPair.reason, 'compaction_budget');
+  // Visible model in catalogue is still validated against its gateway capacity
+  const badVisible = validateModelOptions({ visible: { maxTokens: '256K' } }, { models });
+  assert.equal(badVisible.ok, false);
+  assert.equal(badVisible.reason, 'compaction_budget');
+});
+
+test('DEFAULT_COMPACTION_BUDGET.headroomTokens stays aligned with heluo-compaction-defaults in enterprise bundle', async () => {
+  const { existsSync, readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const patchPath = fileURLToPath(new URL('../../forge-enterprise-bundle/cordis.patch.yml', import.meta.url));
+  if (!existsSync(patchPath)) return;
+  const content = readFileSync(patchPath, 'utf8');
+  const match = content.match(/heluo-compaction-defaults[\s\S]*?headroomTokens:\s*(\d+)/u);
+  assert.ok(match, 'expected headroomTokens in heluo-compaction-defaults');
+  assert.equal(Number(match[1]), DEFAULT_COMPACTION_BUDGET.headroomTokens);
+});

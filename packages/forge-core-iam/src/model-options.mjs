@@ -255,7 +255,8 @@ export function validateModelOptions(options, {
 } = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) return { ok: true };
   const maxStr = formatCapacity(maxContextWindow) || String(maxContextWindow);
-  const baseById = new Map((Array.isArray(models) ? models : []).filter(m => m && typeof m.id === 'string').map(m => [m.id, m]));
+  const hasModelsCatalog = Array.isArray(models);
+  const baseById = new Map((hasModelsCatalog ? models : []).filter(m => m && typeof m.id === 'string').map(m => [m.id, m]));
   for (const [id, opt] of Object.entries(options)) {
     if (!opt || typeof opt !== 'object' || Array.isArray(opt)) continue;
     const base = baseById.get(id);
@@ -292,7 +293,8 @@ export function validateModelOptions(options, {
     }
     const hasContextOverride = !isBlankCapacity(opt.contextWindow);
     const hasMaxTokensOverride = !isBlankCapacity(opt.maxTokens);
-    if (hasContextOverride || hasMaxTokensOverride) {
+    const canEvaluateCompaction = !hasModelsCatalog || Boolean(base) || (hasContextOverride && hasMaxTokensOverride);
+    if ((hasContextOverride || hasMaxTokensOverride) && canEvaluateCompaction) {
       const defaults = baseCapacities(base);
       const effectiveW = hasContextOverride ? parseCapacity(opt.contextWindow) : defaults.contextWindow;
       const effectiveO = hasMaxTokensOverride ? parseCapacity(opt.maxTokens) : defaults.maxTokens;

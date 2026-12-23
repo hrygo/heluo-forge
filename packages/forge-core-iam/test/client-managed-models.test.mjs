@@ -1426,3 +1426,64 @@ test('contextWindow presets are strictly disabled when incompatible with effecti
   assert.equal(by('上下文预设 256K 1').props.disabled, false);
   assert.equal(by('上下文预设 1M 1').props.disabled, true);
 });
+
+test('client cold-start loading and absent-model views preserve single maxTokens override on a 1M model', async t => {
+  const writes = [];
+  let stage = 'loading';
+  const makeView = () => ({
+    ...view,
+    modelAccess: {
+      ...view.modelAccess,
+      state: stage === 'loading' ? 'loading' : 'ready',
+      maxContextWindow: 256000,
+      modelOptions: { 'big-1m': { maxTokens: '256K' }, manual: {} },
+      models: stage === 'loading'
+        ? []
+        : (stage === 'partial'
+          ? [{ id: 'manual', source: 'manual', contextWindow: 256000, maxTokens: 32000, gatewayContextWindow: null, gatewayMaxTokens: null }]
+          : [
+            { id: 'big-1m', contextWindow: 1000000, maxTokens: 256000, gatewayContextWindow: 1000000, gatewayMaxTokens: 64000 },
+            { id: 'manual', source: 'manual', contextWindow: 256000, maxTokens: 32000, gatewayContextWindow: null, gatewayMaxTokens: null },
+          ]),
+    },
+  });
+  const panel = await mountModels(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(makeView());
+    if (path === '/api/forge-iam/models' && (!init?.method || init.method === 'GET')) {
+      return Response.json({ ok: true, view: makeView() });
+    }
+    assert.equal(path, '/api/forge-iam/models');
+    assert.equal(init.method, 'PUT');
+    writes.push(JSON.parse(init.body).options);
+    return Response.json({ ok: true, persisted: true, view: makeView() });
+  }, {
+    storage: {
+      'forge-iam.model-options.v1': JSON.stringify({ 'big-1m': { maxTokens: '256K' }, manual: {} }),
+    },
+  });
+  t.after(() => panel.close());
+  const by = label => nodes(panel.render()).find(node => node.props['aria-label'] === label);
+  const click = label => by(label).props.onClick();
+  const change = (label, value) => by(label).props.onChange({ target: { value } });
+
+  // Stage 1: cold-start loading (models = []) must not emit an unsolvable warning
+  assert.doesNotMatch(panel.text(panel.render()), /不满足压缩预算/u);
+
+  const refreshBtn = () => panel.findButton(panel.render(), '刷新目录') ?? panel.findButton(panel.render(), '刷新模型列表');
+
+  // Stage 2: partial catalogue (only manual model visible, big-1m absent) must allow saving manual and keep big-1m untouched
+  stage = 'partial';
+  await refreshBtn().props.onClick();
+  assert.doesNotMatch(panel.text(panel.render()), /不满足压缩预算/u);
+  await click('配置 manual');
+  change('显示名称 1', 'Manual');
+  await click('保存模型配置');
+  assert.deepEqual(writes, [{ 'big-1m': { maxTokens: '256K' }, manual: { name: 'Manual' } }]);
+
+  // Stage 3: full catalogue arrives with big-1m (1M context) — 256K override remains intact
+  stage = 'ready';
+  await refreshBtn().props.onClick();
+  await click('配置 big-1m');
+  assert.equal(by('最大输出 Token 1').props.value, '256K');
+  assert.doesNotMatch(panel.text(panel.render()), /不满足压缩预算/u);
+});

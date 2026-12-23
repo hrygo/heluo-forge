@@ -2539,3 +2539,34 @@ test('cold-start preserves valid single maxTokens override on a 1M gateway model
   assert.equal(model.contextWindow, 1000000);
   assert.equal(model.maxTokens, 256000);
 });
+
+test('updating visible manual model while gateway is unreachable preserves single maxTokens override on absent 1M model', async t => {
+  let gatewayOnline = false;
+  const savedSelection = {
+    saved: true,
+    subject: 'user-1',
+    defaultModelId: 'manual-1',
+    models: { 'big-1m': { maxTokens: '256K' }, 'manual-1': {} },
+    manual: [{ id: 'manual-1', addedAt: '2026-12-22T00:00:00Z' }],
+  };
+  const f = fixture({
+    fetch: async () => {
+      if (!gatewayOnline) return new Response('unavailable', { status: 503 });
+      return new Response(JSON.stringify({
+        data: [{ id: 'big-1m', capabilities: { context_length: 1000000, max_output_tokens: 64000 } }],
+      }));
+    },
+    selection: structuredClone(savedSelection),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  // While gateway is unreachable and big-1m is absent from catalogue, saving manual-1 must succeed and keep big-1m intact
+  await f.runtime.updateModelOptions({ 'big-1m': { maxTokens: '256K' }, 'manual-1': { name: 'Manual' } });
+  assert.deepEqual(f.runtime.getView().modelOptions['big-1m'], { maxTokens: '256K' });
+
+  gatewayOnline = true;
+  await f.runtime.refresh();
+  const big = f.runtime.getView().models.find(m => m.id === 'big-1m');
+  assert.equal(big.contextWindow, 1000000);
+  assert.equal(big.maxTokens, 256000);
+});

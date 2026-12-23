@@ -1595,7 +1595,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       } else if (!nextDefault || !callable(nextDefault) || !nextRawModels.some(m => m.id === nextDefault)) {
         nextDefault = nextRawModels.find(m => callable(m))?.id ?? null;
       }
-      nextOptions = normalizeSelection(nextOptions, { restoring: true, models: nextRawModels });
+      nextOptions = normalizeSelection(nextOptions, { restoring: true, models: nextRawModels, deferCompaction: true });
       const entries = applyModelOptions(nextRawModels, nextOptions);
       if (!builtLocally || !isDeepStrictEqual(available, entries)) {
         await refreshAdapter(connection, entries, current, settings);
@@ -2043,7 +2043,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     const merged = defaultSource ? selection : undefined;
     const nextManual = merged?.manual ?? manualModels;
     const nextRawModels = merged ? mergeAvailableModels(catalogModels, nextManual) : rawModels;
-    const savedOptions = merged?.models ? normalizeSelection(merged.models, { restoring: true, models: nextRawModels }) : nextMap;
+    const savedOptions = merged?.models ? normalizeSelection(merged.models, { restoring: true, models: nextRawModels, deferCompaction: true }) : nextMap;
     const nextModels = applyModelOptions(nextRawModels, savedOptions);
     let install;
     if (nextRawModels.length > 0) {
