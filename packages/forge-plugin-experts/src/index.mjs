@@ -292,7 +292,12 @@ export async function apply(ctx, config = {}) {
   const effectiveConfig = requestedDispatchEnabled && !hasPreStepHook
     ? { ...config, dispatchEnabled: false }
     : config;
+  const employeeClient = config.employeeLogin === true
+    ? (await import('./employee-login.mjs')).createEmployeeLogin({
+      iam: readService(ctx, 'iam'), origin: config.delegraBaseUrl, orgId: config.delegraOrgId,
+    }) : null;
   const resolveExchangeCredential = () => {
+    if (employeeClient) return employeeClient.exchange;
     if (typeof config?.exchangeCredential === 'function') return config.exchangeCredential;
     const iam = readService(ctx, 'iam');
     if (iam && typeof iam.exchangeAudienceCredential === 'function') {
@@ -368,6 +373,7 @@ export async function apply(ctx, config = {}) {
       }
     },
     getIamSession: () => {
+      if (employeeClient) return employeeClient.session();
       const iam = readService(ctx, 'iam');
       if (!iam || typeof iam.getSession !== 'function') {
         throw new ExpertsError('EXPERT_UNAUTHENTICATED', 'Forge IAM service is unavailable');
