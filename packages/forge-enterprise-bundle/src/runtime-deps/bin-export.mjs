@@ -154,3 +154,23 @@ export function withRuntimeDepsPath(
   nextEnv[pathKey] = segments.join(delimiter);
   return nextEnv;
 }
+
+/**
+ * Append `<DSH_HOME>/runtime-deps/bin` to the current Host process environment in place
+ * (process-scoped memory only; never modifies system/user global PATH or rc files).
+ * Acts as an idempotent defensive fallback inside the Host process (no-op when the desktop
+ * shell already injected it; also covers direct Host integration tests and local harnesses).
+ */
+export function ensureProcessRuntimeDepsPath(
+  rootDir,
+  { env = process.env, platform = process.platform } = {},
+) {
+  if (!env || typeof env !== 'object' || typeof rootDir !== 'string' || rootDir === '') return false;
+  const updated = withRuntimeDepsPath(env, rootDir, { platform, position: 'append' });
+  const pathKey = platform === 'win32'
+    ? (Object.keys(updated).find((key) => key.toLowerCase() === 'path') ?? 'Path')
+    : 'PATH';
+  if (env[pathKey] === updated[pathKey]) return false;
+  env[pathKey] = updated[pathKey];
+  return true;
+}

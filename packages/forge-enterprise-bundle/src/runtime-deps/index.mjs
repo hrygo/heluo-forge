@@ -21,6 +21,7 @@ export { createRuntimeDepsManager } from './manager.mjs';
 export { RUNTIME_DEPS_API_PREFIX, createRuntimeDepsHandler } from './http.mjs';
 export {
   RUNTIME_DEPS_BIN_DIR,
+  ensureProcessRuntimeDepsPath,
   runtimeDepsBinDir,
   syncExportedBins,
   withRuntimeDepsPath,

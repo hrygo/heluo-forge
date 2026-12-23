@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -11,6 +11,7 @@ import {
   createPnpmRunner,
   createRuntimeDepsHandler,
   createRuntimeDepsManager,
+  ensureProcessRuntimeDepsPath,
   mergeRuntimeDepSpecs,
   readUserSettings,
   resolveDep,
@@ -504,4 +505,60 @@ test('bin-export: exports only declared CLIs (Windows native .exe priority) and 
   const childWinEnv = withRuntimeDepsPath(baseWinEnv, winRoot, { platform: 'win32' });
   assert.equal(childWinEnv.Path, `C:\\Windows\\System32;${runtimeDepsBinDir(winRoot)}`);
   assert.deepEqual(Object.keys(childWinEnv), ['Path'], 'must not inject any extra credential env vars');
+
+  // In-place process env helper is idempotent and respects platform casing
+  const hostPosixEnv = { PATH: '/usr/bin:/bin' };
+  assert.equal(ensureProcessRuntimeDepsPath(rootDir, { env: hostPosixEnv, platform: 'darwin' }), true);
+  assert.equal(hostPosixEnv.PATH, `/usr/bin:/bin:${runtimeDepsBinDir(rootDir)}`);
+  assert.equal(ensureProcessRuntimeDepsPath(rootDir, { env: hostPosixEnv, platform: 'darwin' }), false);
+
+  const hostWinEnv = { Path: 'C:\\Windows\\System32' };
+  assert.equal(ensureProcessRuntimeDepsPath(winRoot, { env: hostWinEnv, platform: 'win32' }), true);
+  assert.equal(hostWinEnv.Path, `C:\\Windows\\System32;${runtimeDepsBinDir(winRoot)}`);
+  assert.equal(ensureProcessRuntimeDepsPath(winRoot, { env: hostWinEnv, platform: 'win32' }), false);
+});
+
+test('pnpm-runner: writes dangerouslyAllowAllBuilds in pnpm-workspace.yaml so pnpm 11 runs postinstall scripts', async (t) => {
+  const rootDir = makeTempDir(t, 'forge-allow-builds-');
+  const runner = createPnpmRunner({
+    rootDir,
+    exec: async () => ({ stdout: '', stderr: '' }),
+  });
+
+  await runner.installOrUpdate('@example/dop');
+  const workspaceYaml = readFileSync(join(rootDir, 'pnpm-workspace.yaml'), 'utf8');
+  assert.match(workspaceYaml, /^dangerouslyAllowAllBuilds:\s*true$/mu);
+
+  // Overwrites false back to true while preserving unrelated lines
+  writeFileSync(join(rootDir, 'pnpm-workspace.yaml'), 'packages:\n  - "."\ndangerouslyAllowAllBuilds: false\n', 'utf8');
+  await runner.installOrUpdate('@example/gh');
+  const updatedYaml = readFileSync(join(rootDir, 'pnpm-workspace.yaml'), 'utf8');
+  assert.match(updatedYaml, /^packages:$/mu);
+  assert.match(updatedYaml, /^dangerouslyAllowAllBuilds:\s*true$/mu);
+});
+
+test('resolver & bin-export: resolves and exports native Go binary when package.json bin points to a JS wrapper', (t) => {
+  const rootDir = makeTempDir(t, 'forge-go-wrapper-');
+  installFakePackage(rootDir, '@example/dop', {
+    version: '2.1.0',
+    bin: { dop: 'bin/run.js' },
+  }, {
+    'bin/run.js': '#!/usr/bin/env node\n',
+    'bin/dop': 'ELF-NATIVE',
+    'bin/dop.exe': 'MZ-NATIVE',
+  });
+
+  const spec = { id: 'devops-cli', kind: 'cli', bin: 'dop', packageName: '@example/dop' };
+  const posixRes = resolveDep(spec, { rootDir, platform: 'darwin' });
+  assert.equal(posixRes.ready, true);
+  assert.equal(posixRes.binPath, join(rootDir, 'node_modules', '@example', 'dop', 'bin', 'dop'));
+
+  const winRes = resolveDep(spec, { rootDir, platform: 'win32' });
+  assert.equal(winRes.ready, true);
+  assert.equal(winRes.binPath, join(rootDir, 'node_modules', '@example', 'dop', 'bin', 'dop.exe'));
+
+  const winOut = syncExportedBins({ rootDir, specs: { 'devops-cli': spec }, platform: 'win32' });
+  assert.equal(winOut.exported.length, 1);
+  assert.equal(winOut.exported[0].name, 'dop.exe');
+  assert.equal(existsSync(join(winOut.binDir, 'dop.exe')), true);
 });

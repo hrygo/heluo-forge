@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -33,8 +33,14 @@ function isTimeoutError(error) {
   return /timed out/iu.test(String(error.message ?? ''));
 }
 
+const WORKSPACE_ALLOW_ALL_BUILDS_LINE = 'dangerouslyAllowAllBuilds: true';
+const WORKSPACE_ALLOW_ALL_BUILDS_KEY = /^dangerouslyAllowAllBuilds\s*:/mu;
+
 /**
- * Ensure `<DSH_HOME>/runtime-deps/package.json` exists so `pnpm add --dir <rootDir>` works reliably.
+ * Ensure `<DSH_HOME>/runtime-deps/package.json` and `pnpm-workspace.yaml` exist so
+ * `pnpm add --dir <rootDir>` works reliably under pnpm 11+ and allows build scripts
+ * (`postinstall`) for all dependencies inside the isolated runtime-deps directory
+ * (pnpm 11 ignores `package.json#pnpm` and requires `pnpm-workspace.yaml`).
  */
 export function ensureRuntimeDepsManifest(rootDir) {
   mkdirSync(rootDir, { recursive: true });
@@ -45,6 +51,24 @@ export function ensureRuntimeDepsManifest(rootDir) {
       `${JSON.stringify({ name: 'heluo-runtime-deps', private: true }, null, 2)}\n`,
       'utf8',
     );
+  }
+
+  const workspacePath = join(rootDir, 'pnpm-workspace.yaml');
+  if (!existsSync(workspacePath)) {
+    writeFileSync(workspacePath, `${WORKSPACE_ALLOW_ALL_BUILDS_LINE}\n`, 'utf8');
+    return;
+  }
+  try {
+    const existing = readFileSync(workspacePath, 'utf8');
+    if (WORKSPACE_ALLOW_ALL_BUILDS_KEY.test(existing)) {
+      const updated = existing.replace(/^dangerouslyAllowAllBuilds\s*:.*$/mu, WORKSPACE_ALLOW_ALL_BUILDS_LINE);
+      if (updated !== existing) writeFileSync(workspacePath, updated, 'utf8');
+    } else {
+      const prefix = existing.length > 0 && !existing.endsWith('\n') ? `${existing}\n` : existing;
+      writeFileSync(workspacePath, `${prefix}${WORKSPACE_ALLOW_ALL_BUILDS_LINE}\n`, 'utf8');
+    }
+  } catch {
+    writeFileSync(workspacePath, `${WORKSPACE_ALLOW_ALL_BUILDS_LINE}\n`, 'utf8');
   }
 }
 

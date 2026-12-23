@@ -394,3 +394,23 @@ test('Windows has no login shell: nothing is asked, nothing is kept, and no sour
   assert.deepEqual(failures, []);
   assert.deepEqual(desk.kept(), []);
 });
+
+test('childEnvironment appends PATH entries after existing PATH without duplicating existing entries', () => {
+  const posix = childEnvironment(
+    { PATH: '/usr/bin:/bin' },
+    { PATH: '/opt/tools/bin:/usr/bin:/bin' },
+    { prepend: ['/app/bin'], append: ['/profiles/someone/.dsh/runtime-deps/bin', '/usr/bin'], delimiter: ':' },
+  );
+  assert.equal(posix.PATH, '/app/bin:/opt/tools/bin:/usr/bin:/bin:/profiles/someone/.dsh/runtime-deps/bin');
+
+  const win = childEnvironment(
+    { Path: 'C:\\Windows\\System32;C:\\Tools\\.dsh\\runtime-deps\\bin' },
+    {},
+    {
+      prepend: ['C:\\App\\bin'],
+      append: ['c:\\tools\\.dsh\\runtime-deps\\bin', 'C:\\Extra\\bin'],
+      delimiter: ';',
+    },
+  );
+  assert.equal(win.Path, 'C:\\App\\bin;C:\\Windows\\System32;C:\\Tools\\.dsh\\runtime-deps\\bin;C:\\Extra\\bin');
+});

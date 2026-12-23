@@ -133,10 +133,11 @@ export function shellOverrides(guiEnv = {}, loginEnv = {}) {
 
 /**
  * The environment of a child the shell starts: the GUI process's variables,
- * overridden by the login shell's, with `prepend` ahead of PATH. A login shell
- * that produced nothing leaves the GUI environment in place.
+ * overridden by the login shell's, with `prepend` ahead of PATH and `append`
+ * after PATH (deduplicated). A login shell that produced nothing leaves the
+ * GUI environment in place.
  */
-export function childEnvironment(guiEnv = {}, loginEnv = {}, { prepend = [], delimiter = pathDelimiter } = {}) {
+export function childEnvironment(guiEnv = {}, loginEnv = {}, { prepend = [], append = [], delimiter = pathDelimiter } = {}) {
   const env = {};
   for (const [key, value] of Object.entries(guiEnv)) {
     if (!SHELL_OWNED.has(key) && typeof value === 'string') env[key] = value;
@@ -144,15 +145,28 @@ export function childEnvironment(guiEnv = {}, loginEnv = {}, { prepend = [], del
   for (const [key, value] of Object.entries(loginEnv)) {
     if (!SHELL_OWNED.has(key) && typeof value === 'string') env[key] = value;
   }
-  const added = prepend.filter((entry) => typeof entry === 'string' && entry !== '');
-  if (added.length === 0) return env;
+  const before = prepend.filter((entry) => typeof entry === 'string' && entry !== '');
+  const after = append.filter((entry) => typeof entry === 'string' && entry !== '');
+  if (before.length === 0 && after.length === 0) return env;
   // Keep whichever spelling the environment already uses (`Path` on Windows),
   // and only one: its value is read before the spelling is settled.
   const isPath = (key) => key.toLowerCase() === 'path';
   const pathKey = Object.keys(env).find(isPath) ?? 'PATH';
   const existing = Object.entries(env).filter(([key]) => isPath(key)).map(([, value]) => value);
   for (const key of Object.keys(env)) if (isPath(key)) delete env[key];
-  env[pathKey] = [...added, ...existing].filter(Boolean).join(delimiter);
+  const existingSegments = existing.flatMap((value) => value.split(delimiter)).filter(Boolean);
+  const caseInsensitive = delimiter === ';';
+  const norm = (entry) => (caseInsensitive ? entry.toLowerCase() : entry);
+  const seen = new Set([...before, ...existingSegments].map(norm));
+  const uniqueAfter = [];
+  for (const entry of after) {
+    const key = norm(entry);
+    if (!seen.has(key)) {
+      seen.add(key);
+      uniqueAfter.push(entry);
+    }
+  }
+  env[pathKey] = [...before, ...existing, ...uniqueAfter].filter(Boolean).join(delimiter);
   return env;
 }
 
