@@ -24,6 +24,12 @@ export {
 } from './skills.mjs';
 
 export {
+  IAM_CLI_API_PREFIX,
+  createIamCliHandler,
+  registerIamCliRoute,
+} from './iam-cli.mjs';
+
+export {
   createTeamflowHandler,
   createTeamflowService,
   registerTeamflowRoute,
@@ -36,14 +42,25 @@ export {
 } from './teamflow.mjs';
 
 import { registerTeamflowRoute } from './teamflow.mjs';
+import { registerIamCliRoute } from './iam-cli.mjs';
 
 export const name = 'forge-engineering';
 
 /**
- * 宿主入口：接入 Teamflow 伴随包的只读状态与受管安装路由。服务端不持有凭据，
- * 包名和版本范围由套件固定声明，浏览器只触发安装或重试。
+ * 宿主入口：接入 Teamflow 伴随包的只读状态与受管安装路由，以及 IAM CLI 就绪状态端点。
+ * 服务端不持有凭据，包名和版本范围由套件固定声明，浏览器只触发安装或重试。
  */
 export function apply(ctx) {
   if (ctx === null || typeof ctx !== 'object') return undefined;
-  return registerTeamflowRoute(ctx);
+  const teamflow = registerTeamflowRoute(ctx);
+  const iamCli = registerIamCliRoute(ctx);
+  const disposeTeamflow = typeof teamflow?.dispose === 'function' ? teamflow.dispose : null;
+  return {
+    ...teamflow,
+    iamCli,
+    dispose: () => {
+      if (disposeTeamflow !== null) disposeTeamflow();
+      iamCli.dispose();
+    },
+  };
 }

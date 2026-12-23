@@ -315,11 +315,13 @@ window.__ModuleLoader__.load({
       'credential.fail.generic': '凭据操作未能完成，请稍后重试',
       'tab.title': 'Gitee 工具',
       'tab.pill.ready': '已就绪',
+      'tab.pill.iamNotReady': 'IAM CLI 未就绪',
       'tab.pill.missing': '未检测到',
       'tab.pill.unconfigured': '待配置',
       'tab.pill.loading': '检测中…',
       'tab.pill.unavailable': '暂不可用',
       'tab.desc.ready': '用于连接代码仓库与合并请求，已自动就绪。',
+      'tab.desc.iamNotReady': '请先按上方 IAM CLI 提示完成安装或登录，Gitee 工具当前不可用。',
       'tab.desc.missing': '未在本机检测到 Gitee 工具，可在高级设置中手动选择位置。',
       'tab.desc.unconfigured': '尚未完成工具配置，可在高级设置中手动指定位置。',
       'tab.desc.loading': '正在自动检测本机 Gitee 工具状态…',
@@ -446,11 +448,13 @@ window.__ModuleLoader__.load({
       'credential.fail.generic': 'Credential update failed; retry in a moment',
       'tab.title': 'Gitee Tools',
       'tab.pill.ready': 'Ready',
+      'tab.pill.iamNotReady': 'IAM CLI not ready',
       'tab.pill.missing': 'Not found',
       'tab.pill.unconfigured': 'Needs setup',
       'tab.pill.loading': 'Checking…',
       'tab.pill.unavailable': 'Unavailable',
       'tab.desc.ready': 'Connects code repositories and pull requests. Ready automatically.',
+      'tab.desc.iamNotReady': 'Complete IAM CLI installation or sign-in using the guidance above; Gitee tools are unavailable until then.',
       'tab.desc.missing': 'Gitee tool was not found on this machine. Choose its location in Advanced settings.',
       'tab.desc.unconfigured': 'Gitee tool is not configured yet. Choose its location in Advanced settings.',
       'tab.desc.loading': 'Checking local Gitee tool status…',
@@ -1785,6 +1789,7 @@ window.__ModuleLoader__.load({
       const timeoutEntry = snapshot?.entries?.timeoutMs ?? null;
       const isMissing = reading.mode !== 'loading' && reading.mode !== 'failed' && Boolean(cliEntry?.reason);
       const isNotReady = reading.mode !== 'loading' && reading.mode !== 'failed' && !isMissing && snapshot?.ready === false;
+      const iamNotReady = reading.mode !== 'loading' && reading.mode !== 'failed' && snapshot?.iamCli?.ready === false;
       const isReadOnly = reading.mode === 'degraded';
       const defaultSeconds = secondsOf(Number(timeoutEntry?.value ?? 20000));
       const hasCustomPath = normalize(cliEntry?.override) !== '' || normalize(cliPathDraft) !== '';
@@ -1808,6 +1813,10 @@ window.__ModuleLoader__.load({
         pillTone = 'warn';
         pillText = t('tab.pill.unconfigured');
         descText = t('tab.desc.unconfigured');
+      } else if (iamNotReady) {
+        pillTone = 'warn';
+        pillText = t('tab.pill.iamNotReady');
+        descText = t('tab.desc.iamNotReady');
       }
 
       const feedbackClass = feedback === null

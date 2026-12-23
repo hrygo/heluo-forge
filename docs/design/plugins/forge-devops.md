@@ -326,6 +326,8 @@ flowchart TD
 
 **验证结果与限制**：对应设计中的测试矩阵为目标，不是执行结果。
 
+**IAM 工具使用前门禁（issue #1203）**：`forgeEnterpriseBase.deps` 或 profile 上下文可用时，每次 `dop` 子进程启动前优先从 `runtime-deps` 解析 `@cli-tools/iam`（兼容回落历史 `.heluo-cli-toolchain.json` / `PATH`）并探测 `iam auth status --json`；IAM 工具未就绪时返回 `NO_READER`（`detail.reason='IAM_CLI_NOT_READY'`、`iamState`、修复提示）且零子进程。设置快照 GET 合并同一份 `iamCli` 状态，就绪总览按未就绪处理。员工身份门禁仍由 `forge-iam` 负责。
+
 ## 准入核对要点
 
 **设计与接入边界**：容器在场时 `devops` 配置面板挂入 `heluo.engineering.tab`/order 10（页首不再叠就绪总览），独立回退保留 `devops-readiness`/29 与 `devops`/60；凭据卡片内置于 DevOps 面板，`cli-runner.mjs` 使用 `ENV_ALLOWLIST` 与托管优先链；真实 `dop` 系统凭据库未联调。
