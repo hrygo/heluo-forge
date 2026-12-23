@@ -5,6 +5,7 @@ import type { ModalProps, SourceSelectProps, Translate } from "./client-types.js
 import type { WorkspaceRow } from "./core.js";
 import type { DestinationValue, UserDestination } from "./destination-types.js";
 import type { NacosDetail, NacosSkill } from "./nacos.js";
+import type { CatalogUpdateInfo, NacosUpgradeDiffResult } from "./types.js";
 
 const h = React.createElement;
 const markdownPlugins = [remarkGfm];
@@ -39,16 +40,46 @@ interface Props {
   uncertain: boolean;
   checking: boolean;
   target: DestinationValue;
+  defaultWorkspace?: string;
   workspaces: WorkspaceRow[];
   roots: UserDestination[];
   ready: boolean;
   installed: boolean;
+  legacy?: boolean;
+  updateAvailable?: CatalogUpdateInfo | null;
   installationStatus: string | null;
+  installationStatusKind?: "default" | "update" | "modified" | "legacy";
   onNavigate?: () => void;
+  onReviewUpgrade?: () => void;
   onTarget: (value: DestinationValue) => void;
   onRetry: () => void;
   onRefreshList: () => void;
   onInstall: () => void;
+  onClose: () => void;
+  onCancel: () => void;
+  onCheck: () => void;
+}
+
+export interface NacosUpgradeDialogProps {
+  Modal: React.ComponentType<ModalProps>;
+  Button: React.ComponentType<any>;
+  t: Translate;
+  skillName: string;
+  targetLabel: string;
+  diff: NacosUpgradeDiffResult | null;
+  loading: boolean;
+  error: string | null;
+  stalePreview?: boolean;
+  upgrading: boolean;
+  uncertain: boolean;
+  checking: boolean;
+  confirmOverwrite: boolean;
+  keepEnabled: boolean;
+  onConfirmOverwrite: (value: boolean) => void;
+  onKeepEnabled: (value: boolean) => void;
+  onReloadDiff: () => void;
+  onUpgrade: () => void;
+  onBack: () => void;
   onClose: () => void;
   onCancel: () => void;
   onCheck: () => void;
@@ -71,7 +102,9 @@ export function NacosDetailDialog(props: Props) {
         uncertain ? h(Button, { variant: "outline", size: "sm", disabled: props.checking, onClick: props.onCheck }, t("nacos.checkResult")) : null,
         props.onNavigate ? h(Button, { variant: "outline", size: "sm", onClick: props.onNavigate }, t(project ? "nacos.openProject" : "nacos.openGlobal")) : null,
         h(Button, { variant: "outline", size: "sm", onClick: installing ? props.onCancel : props.onClose }, t(installing ? "btn.cancel" : "btn.close")),
-        h(Button, { variant: "primary", size: "sm", disabled: !detail || loading || installing || uncertain || !props.ready, onClick: props.onInstall }, t(installing ? "nacos.downloading" : props.installed ? "nacos.downloaded" : "nacos.download")))),
+        props.updateAvailable && props.onReviewUpgrade
+          ? h(Button, { variant: "primary", size: "sm", disabled: !detail || loading || installing || uncertain, onClick: props.onReviewUpgrade }, t("nacos.reviewUpgrade"))
+          : h(Button, { variant: "primary", size: "sm", disabled: !detail || loading || installing || uncertain || !props.ready, onClick: props.onInstall }, t(installing ? "nacos.downloading" : props.installed ? "nacos.downloaded" : "nacos.download")))),
   },
   h("div", { className: "dssm-nacos-detail" },
     uncertain ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.pending")) : null,
@@ -93,12 +126,22 @@ export function NacosDetailDialog(props: Props) {
         h("ul", null, detail.files.map(file => h("li", { key: file }, h("code", null, file))))),
       h("section", { className: "dssm-nacos-destination", "aria-label": t("nacos.choose") },
         h("h3", null, t("nacos.choose")),
-        props.installationStatus ? h("p", { className: "dssm-nacos-installation", role: "status" }, props.installationStatus) : null,
+        props.installationStatus
+          ? h("p", {
+              className: "dssm-nacos-installation" + (props.installationStatusKind === "update" ? " is-update" : props.installationStatusKind === "modified" ? " is-modified" : props.installationStatusKind === "legacy" ? " is-legacy" : ""),
+              role: "status",
+            }, props.installationStatus)
+          : null,
+        props.legacy ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.legacyHint")) : null,
         h("div", { className: "dssm-nacos-scope", role: "group", "aria-label": t("nacos.choose") },
-          (["user", "workspace"] as const).map(scope => h(Button, {
+          (["workspace", "user"] as const).map(scope => h(Button, {
             key: scope, size: "sm", variant: target.scope === scope ? "primary" : "outline",
             "aria-pressed": target.scope === scope, disabled: installing,
-            onClick: () => props.onTarget({ ...target, scope, location: "dsh", workspace: "", presetKey: "" }),
+            onClick: () => props.onTarget(
+              scope === "workspace"
+                ? { ...target, scope: "workspace", location: "dsh", workspace: target.scope === "workspace" ? target.workspace : (props.defaultWorkspace || ""), presetKey: "" }
+                : { ...target, scope: "user", location: "dsh", workspace: "", presetKey: "" },
+            ),
           }, t(scope === "user" ? "nacos.global" : "nacos.project")))),
         project ? h("div", { className: "dssm-nacos-project" },
           h("span", { className: "dssm-label" }, t("nacos.chooseProject")),
@@ -112,4 +155,104 @@ export function NacosDetailDialog(props: Props) {
         path ? h("details", { className: "dssm-nacos-path" }, h("summary", null, t("nacos.path")), h("code", null, path)) : null,
         h("p", { className: "dssm-nacos-note" }, t("nacos.localOnly"))),
       installing ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.cancelHint")) : null) : null));
+}
+
+export function NacosUpgradeDialog(props: NacosUpgradeDialogProps) {
+  const { Modal, Button, t, skillName, targetLabel, diff, loading, error, upgrading, uncertain, checking } = props;
+  const canSubmit = !!diff && !loading && !upgrading && !uncertain && (!diff.localModified || props.confirmOverwrite);
+  const addedFiles = diff ? diff.fileChanges.filter(c => c.kind === "added").length : 0;
+  const modifiedFiles = diff ? diff.fileChanges.filter(c => c.kind === "modified").length : 0;
+  const removedFiles = diff ? diff.fileChanges.filter(c => c.kind === "removed").length : 0;
+
+  const fallbackText = diff?.skillMdDiff.fallbackReason
+    ? diff.skillMdDiff.fallbackReason === "tooLarge"
+      ? t("nacos.upgradeDiffTooLarge")
+      : diff.skillMdDiff.fallbackReason === "tooManyChanges"
+        ? t("nacos.upgradeDiffTooManyChanges", { added: diff.skillMdDiff.addedLines, removed: diff.skillMdDiff.removedLines })
+        : diff.skillMdDiff.fallbackReason === "binary"
+          ? t("nacos.upgradeDiffBinary")
+          : t("nacos.upgradeDiffMissingLocal")
+    : null;
+
+  return h(Modal, {
+    title: t("nacos.upgradeTitle", { name: skillName }),
+    className: "dssm-nacos-dialog",
+    contentClassName: "dssm-nacos-dialog-content",
+    closeLabel: t("btn.close"),
+    onClose: props.onClose,
+    footer: h("div", { className: "dssm-nacos-footer" },
+      h("span", { className: "dssm-nacos-note" }, t("nacos.upgradeSafetyNote")),
+      h("div", { className: "dssm-nacos-actions" },
+        uncertain ? h(Button, { variant: "outline", size: "sm", disabled: checking, onClick: props.onCheck }, t("nacos.upgradeCheckResult")) : null,
+        !upgrading ? h(Button, { variant: "outline", size: "sm", onClick: props.onBack }, t("nacos.upgradeBack")) : null,
+        h(Button, { variant: "outline", size: "sm", onClick: upgrading ? props.onCancel : props.onClose }, t(upgrading ? "btn.cancel" : "btn.close")),
+        h(Button, { variant: "primary", size: "sm", disabled: !canSubmit, onClick: props.onUpgrade },
+          t(upgrading ? "nacos.upgrading" : diff?.localModified ? "nacos.upgradeApplyOverwrite" : "nacos.upgradeApply")))),
+  },
+  h("div", { className: "dssm-nacos-detail" },
+    uncertain ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.upgradePending")) : null,
+    h("div", { className: "dssm-nacos-upgrade-meta" },
+      h("span", null, t("nacos.upgradeTarget", { target: targetLabel })),
+      diff ? h("span", { className: "dssm-nacos-version" }, diff.fromVersion
+        ? t("nacos.upgradeVersionRange", { from: diff.fromVersion, to: diff.toVersion })
+        : t("nacos.upgradeVersionTo", { to: diff.toVersion })) : null),
+    loading ? h("div", { className: "dssm-nacos-loading", role: "status" }, t("nacos.upgradeLoading")) : null,
+    error ? h("div", { className: "dssm-nacos-notice is-error", role: "alert" },
+      h("span", null, error),
+      !loading && !upgrading && (props.stalePreview || !diff)
+        ? h(Button, { variant: "outline", size: "sm", onClick: props.onReloadDiff }, t(props.stalePreview ? "nacos.upgradeRefreshDiff" : "nacos.retry"))
+        : null) : null,
+    diff ? h(React.Fragment, null,
+      h("p", { className: "dssm-nacos-note", role: "status" },
+        t("nacos.upgradeDiffSummary", { added: diff.skillMdDiff.addedLines, removed: diff.skillMdDiff.removedLines })),
+      fallbackText ? h("div", { className: "dssm-nacos-notice is-warning", role: "status" }, h("span", null, fallbackText)) : null,
+      diff.skillMdDiff.identical
+        ? h("p", { className: "dssm-nacos-note" }, t("nacos.upgradeDiffIdentical"))
+        : diff.skillMdDiff.hunks.length > 0
+          ? h("div", { className: "dssm-nacos-diff-box", role: "region", "aria-label": "SKILL.md diff" },
+              diff.skillMdDiff.hunks.map((hunk, hunkIdx) => h(React.Fragment, { key: hunkIdx },
+                h("div", { className: "dssm-nacos-diff-hunk" }, `@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@`),
+                hunk.lines.map((line, lineIdx) => h("div", {
+                  key: `${hunkIdx}-${lineIdx}`,
+                  className: `dssm-nacos-diff-line is-${line.kind}`,
+                },
+                  h("span", { className: "dssm-nacos-diff-ln" }, line.oldLine ?? ""),
+                  h("span", { className: "dssm-nacos-diff-ln" }, line.newLine ?? ""),
+                  h("span", { className: "dssm-nacos-diff-sign" }, line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "),
+                  h("span", { className: "dssm-nacos-diff-text" }, line.text))))))
+          : null,
+      diff.skillMdDiff.truncated && diff.skillMdDiff.omittedLines && !fallbackText
+        ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.upgradeDiffTruncated", { count: diff.skillMdDiff.omittedLines }))
+        : null,
+      diff.fileChanges.length > 0
+        ? h(React.Fragment, null,
+            h("p", { className: "dssm-nacos-note" }, t("nacos.upgradeFileChanges", { added: addedFiles, modified: modifiedFiles, removed: removedFiles })),
+            h("div", { className: "dssm-nacos-diff-files" },
+              diff.fileChanges.map(change => h("div", { key: `${change.kind}:${change.path}`, className: `dssm-nacos-diff-file is-${change.kind}` },
+                h("span", null, change.kind === "added" ? "+" : change.kind === "removed" ? "-" : "~"),
+                h("span", null, change.path)))))
+        : h("p", { className: "dssm-nacos-note" }, t("nacos.upgradeNoFileChanges")),
+      diff.localModified
+        ? h(React.Fragment, null,
+            h("div", { className: "dssm-nacos-notice is-warning", role: "alert" }, h("span", null, t("nacos.upgradeModifiedWarn"))),
+            h("label", { className: "dssm-nacos-check" },
+              h("input", {
+                type: "checkbox",
+                checked: props.confirmOverwrite,
+                disabled: upgrading || uncertain,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => props.onConfirmOverwrite(event.target.checked),
+              }),
+              h("span", null, t("nacos.upgradeConfirmOverwrite"))))
+        : null,
+      diff.currentlyEnabled
+        ? h("label", { className: "dssm-nacos-check" },
+            h("input", {
+              type: "checkbox",
+              checked: props.keepEnabled,
+              disabled: upgrading || uncertain,
+              onChange: (event: React.ChangeEvent<HTMLInputElement>) => props.onKeepEnabled(event.target.checked),
+            }),
+            h("span", null, t("nacos.upgradeKeepEnabled")))
+        : h("p", { className: "dssm-nacos-note" }, t("nacos.upgradeDisabledNote")),
+      upgrading ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.cancelHint")) : null) : null));
 }

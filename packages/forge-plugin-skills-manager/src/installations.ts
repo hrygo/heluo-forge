@@ -1,5 +1,5 @@
 
-import type { Archive,CatalogInstallation,CatalogInstallRecord,CodedError,FileDigest,InstallRecord,InstallSource,Log,MutationOptions,Repository,RepositoryCopyView,RepositoryDetailView,RepositoryFileChange,RepositoryListItem,RepositoryPreviewResult,RepositorySkill,RepositorySource,RepositoryState,SkillRoot } from "./types.js";
+import type { Archive,CatalogInstallation,CatalogInstallRecord,CatalogUpgradeReceipt,CodedError,FileDigest,InstallRecord,InstallSource,Log,MutationOptions,Repository,RepositoryCopyView,RepositoryDetailView,RepositoryListItem,RepositoryPreviewResult,RepositorySkill,RepositorySource,RepositoryState,SkillRoot } from "./types.js";
 // Local installation, repository tracking, update/rollback, recovery and trash transactions.
 import { createHash,randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -9,7 +9,7 @@ import type { InstallationPort } from "./local-ports.js";
 import type { MutationInspection } from "./install-operations.js";
 import { createPortablePathSet,isPortableFileSegment,isSafeAncestorDirectory } from "./filesystem-paths.js";
 import { isExpectedOperationError } from "./operation-errors.js";
-import { createInstallationRecords,fileIndex,installationSourceKey,isRepositoryRootKey,readSkillTree,readSkillManifest,validSkillEntries,skillManifestFingerprint,signature } from "./installation-records.js";
+import { changesBetween,computeCatalogUpgradeToken,createInstallationRecords,fileIndex,installationSourceKey,isRepositoryRootKey,readSkillTree,readSkillManifest,validSkillEntries,skillManifestFingerprint,signature } from "./installation-records.js";
 import { parseGitRepoUrl } from "./git-url.js";
 import { parseGitUrl } from "./legacy-sources.js";
 import { isEnterpriseSkillName,reservedSkillError } from "./skill-policy.js";
@@ -18,6 +18,15 @@ import { estimateTokens,truncateCatalogDescription } from "./token-count.js";
 
 const STATE_LIMIT = 16 << 20;
 const STATE_READ_LIMIT = 64 << 20;
+const NACOS_SERIES_RE = /^nacos-series:[a-f0-9]{64}$/;
+const NACOS_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const NACOS_NAMESPACE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export interface CatalogQueryTarget {
+  id: string;
+  seriesId: string;
+  name: string;
+  version: string;
+}
 const queuesKey = Symbol.for("heluo.forge-skills-manager.installations");
 const queues = ((globalThis as typeof globalThis & { [queuesKey]?: Map<string, Promise<unknown>> })[queuesKey] ??= new Map());
 const hash = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -118,12 +127,41 @@ function validateStoredState(input: unknown): asserts input is RepositoryState {
         if (item.uninstallFingerprint !== undefined && (!item.trashId || !/^[a-f0-9]{64}$/.test(item.uninstallFingerprint))) throw failure("目录回收记录无效");
         if (item.trashEntries !== undefined && (!item.trashId || !validSkillEntries(item.trashEntries, item.name))) throw failure("目录回收资源形态无效");
         if (item.disabledOnInstall !== undefined && typeof item.disabledOnInstall !== "boolean") throw failure("目录安装策略无效");
+        if (item.seriesId !== undefined && (typeof item.seriesId !== "string" || !NACOS_SERIES_RE.test(item.seriesId))) throw failure("目录安装系列标识无效");
+        if (item.installedVersion !== undefined && (typeof item.installedVersion !== "string" || !NACOS_VERSION_RE.test(item.installedVersion))) throw failure("目录安装版本无效");
+        if (item.namespaceId !== undefined && (typeof item.namespaceId !== "string" || !NACOS_NAMESPACE_RE.test(item.namespaceId))) throw failure("目录安装命名空间无效");
         if (item.complete !== undefined && typeof item.complete !== "boolean") throw failure("目录安装确认状态无效");
         if (item.complete === false && (!item.root || !item.files?.length)) throw failure("目录安装意图无效");
         if (item.files !== undefined) {
           if (!Array.isArray(item.files) || !item.files.length || item.files.length > 1000) throw failure("目录安装摘要无效");
           for (const file of item.files) {
             if (!file || !/^[a-f0-9]{64}$/.test(file.hash)) throw failure("目录安装摘要无效");
+            safePath(file.path);
+          }
+        }
+        if (item.pendingUpgrade !== undefined) {
+          const pu = item.pendingUpgrade;
+          if (!pu || typeof pu !== "object" || Array.isArray(pu) || item.complete !== true || item.trashId !== undefined || item.root !== "dsh") {
+            throw failure("目录升级意图状态无效");
+          }
+          if (typeof pu.id !== "string" || !/^nacos:[a-f0-9]{64}$/.test(pu.id) || typeof pu.installedVersion !== "string" || !NACOS_VERSION_RE.test(pu.installedVersion)) {
+            throw failure("目录升级目标标识无效");
+          }
+          if (pu.seriesId !== undefined && (typeof pu.seriesId !== "string" || !NACOS_SERIES_RE.test(pu.seriesId))) {
+            throw failure("目录升级系列标识无效");
+          }
+          if (pu.namespaceId !== undefined && (typeof pu.namespaceId !== "string" || !NACOS_NAMESPACE_RE.test(pu.namespaceId))) {
+            throw failure("目录升级命名空间无效");
+          }
+          if (pu.previousDiskFingerprint !== undefined && (typeof pu.previousDiskFingerprint !== "string" || !/^[a-f0-9]{64}$/.test(pu.previousDiskFingerprint))) {
+            throw failure("目录升级快照摘要无效");
+          }
+          if (pu.keepEnabled !== undefined && typeof pu.keepEnabled !== "boolean") {
+            throw failure("目录升级启用策略无效");
+          }
+          if (!Array.isArray(pu.files) || !pu.files.length || pu.files.length > 1000) throw failure("目录升级摘要无效");
+          for (const file of pu.files) {
+            if (!file || !/^[a-f0-9]{64}$/.test(file.hash)) throw failure("目录升级摘要无效");
             safePath(file.path);
           }
         }
@@ -409,6 +447,33 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
         delete record.trashId; delete record.restoreFingerprint; delete record.uninstallFingerprint; delete record.trashEntries; recovered = true;
       }
     }
+    for (const record of catalogRecords(data).filter(record => record.pendingUpgrade && !record.trashId && record.root)) {
+      const pu = record.pendingUpgrade!;
+      if (await catalogMatches(record, signature(pu.files))) {
+        try {
+          const root = await resolveInstallRoot(record, registered, await indexedFor(record));
+          if (!pu.keepEnabled && root.toggleable !== false && root.kind !== "preset") {
+            const disabled = await setSkillEnabled(root, record.name, false, log);
+            if (disabled && "ok" in disabled && disabled.ok === false) throw failure(disabled.error, disabled.code || "error.repo.installState");
+          }
+          record.id = pu.id;
+          if (pu.seriesId) record.seriesId = pu.seriesId;
+          record.installedVersion = pu.installedVersion;
+          if (pu.namespaceId) record.namespaceId = pu.namespaceId;
+          record.files = pu.files;
+          delete record.pendingUpgrade;
+          recovered = true;
+          recoveredCatalogIds.push(record.id);
+        } catch (error) {
+          if (!isExpectedOperationError(error)) throw error;
+          catalogWarnings.push({ id: record.id, code: "error.repo.installState", error: "技能升级文件已保留，启用策略暂时不可写；修复策略后重试" });
+        }
+      } else if ((pu.previousDiskFingerprint && await catalogMatches(record, pu.previousDiskFingerprint)) || (record.files?.length && await catalogMatches(record, signature(record.files)))) {
+        delete record.pendingUpgrade;
+        recovered = true;
+        recoveredCatalogIds.push(record.id);
+      }
+    }
     // 仅恢复与安装/恢复意图完全相同的目录；保留任何本地修改，不删除或覆盖文件。
     if (recovered) {
       try { await write(data, true); }
@@ -426,15 +491,63 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
   const locationKey = (record: { root?: string; workspace?: string; name: string }) => JSON.stringify([
     record.root, record.workspace === undefined ? null : process.platform === "win32" ? resolve(record.workspace).toLowerCase() : resolve(record.workspace), record.name,
   ]);
-  async function catalogLocation(input: { root?: unknown; workspace?: string } = {}) {
+  async function catalogLocation(input: { root?: unknown; workspace?: string } = {}, allowProjectRoot = false) {
     if (input.workspace !== undefined) {
       if (input.root !== undefined && input.root !== "dsh") throw failure("工作区只能安装到项目 DSH skills");
-      const target = await resolveWorkspaceTarget(input.workspace, requestIndex().registered);
-      if ("ok" in target && target.ok === false) throw failure(target.error, target.code, target.params);
+      const registered = requestIndex().registered;
+      const target = await resolveWorkspaceTarget(input.workspace, registered);
+      if ("ok" in target && target.ok === false) {
+        if (allowProjectRoot && target.code === "error.workspace.unregistered") {
+          const byProjectRoot = await projectRootForRecord(input.workspace, registered, await requestIndex().load());
+          if (!("ok" in byProjectRoot)) {
+            return { root: "dsh" as const, workspace: byProjectRoot.root.projectRoot };
+          }
+        }
+        throw failure(target.error, target.code, target.params);
+      }
       return { root: "dsh" as const, workspace: (target as { root: { projectRoot: string } }).root.projectRoot };
     }
     const presetRoots = await fetchPresetRoots();
     return { root: repositoryInstallRoot(input.root, presetRoots).key };
+  }
+  async function isCatalogSkillEnabled(root: SkillRoot, name: string): Promise<boolean> {
+    const policy = await readManagerState();
+    if (!policy.writable) return false;
+    const sourceEnabled = root.kind === "project-dsh" || policy.state.sources[root.key] !== false;
+    if (!sourceEnabled) return false;
+    return !(policy.state.disabledSkills[root.key] || []).includes(name);
+  }
+  function selectCatalogSeriesCopy(
+    records: CatalogInstallRecord[],
+    seriesId: string,
+    name: string,
+    location: { root: string; workspace?: string },
+  ): CatalogInstallRecord {
+    const sameLocation = (record: CatalogInstallRecord) =>
+      !record.trashId &&
+      record.root === location.root &&
+      (location.workspace !== undefined
+        ? record.workspace !== undefined && targetIdentity(record.workspace) === targetIdentity(location.workspace)
+        : record.workspace === undefined);
+    let hits = records.filter((record) => sameLocation(record) && record.seriesId === seriesId);
+    if (!hits.length) {
+      // 兼容 pre-#800 旧版 Nacos 记录（缺少 seriesId），允许直接审查 Diff 并升级迁移至最新版本
+      hits = records.filter((record) => sameLocation(record) && !record.seriesId && record.id.startsWith("nacos:") && record.name === name);
+    }
+    if (hits.length !== 1) {
+      throw Object.assign(
+        failure(hits.length ? "同源企业技能安装记录不唯一，请明确选择位置" : "未找到可升级的企业技能安装记录，请先从企业技能库安装", "error.nacos.notFound"),
+        { statusCode: hits.length ? 409 : 404 },
+      );
+    }
+    const record = hits[0];
+    if (record.complete !== true || record.pendingUpgrade) {
+      throw Object.assign(failure("该技能已有未确认的安装或升级操作，请先核对结果", "error.proto.busy"), { statusCode: 409 });
+    }
+    if (!record.files?.length) {
+      throw Object.assign(failure("旧版安装记录缺少文件摘要，请移入回收站后重新安装", "error.repo.invalid"), { statusCode: 400 });
+    }
+    return record;
   }
   async function enableCatalog(root: SkillRoot, name: string, respectDisabled = false) {
     try {
@@ -518,14 +631,6 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
     );
     if (hits.length !== 1) throw failure(hits.length ? "安装记录不唯一，请明确选择安装位置" : missing, "error.repo.invalid");
     return hits[0];
-  }
-  function changesBetween(before: FileDigest[], after: FileDigest[]): RepositoryFileChange[] {
-    const a = new Map(before.map((f) => [f.path, f.hash]));
-    const b = new Map(after.map((f) => [f.path, f.hash]));
-    return [...new Set([...a.keys(), ...b.keys()])]
-      .sort((left, right) => left.localeCompare(right, "en"))
-      .filter((p) => a.get(p) !== b.get(p))
-      .map((path) => ({ path, kind: !a.has(path) ? "added" : !b.has(path) ? "removed" : "modified" }));
   }
   async function ensureSafeBackupDir(dir: string): Promise<void> {
     await fs.mkdir(dir, { recursive: true });
@@ -812,9 +917,23 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
     }
     return result;
   }
+  async function catalogVersions() {
+    const data = await read(), result: Record<string, string> = Object.create(null);
+    const index = createWorkspaceIndex(registeredWorkspaces?.(), { onBuild: onWorkspaceIndexBuild });
+    for (const record of catalogRecords(data).filter(item => item.complete === true && !item.trashId && item.installedVersion && item.root)) {
+      try {
+        const presetRoots = await fetchPresetRoots();
+        const root = await recordInstallRoot(record, index.registered, record.workspace === undefined ? undefined : await index.load(), presetRoots);
+        const realRoot = await fs.realpath(root.path);
+        result[installationSourceKey(realRoot, record.name)] = record.installedVersion!;
+      } catch (error) { if (!isExpectedOperationError(error)) throw error; }
+    }
+    return result;
+  }
 return {
  managerPath,
  sources,
+ catalogVersions,
  async inventorySources() {
     const data = await read();
     const origins = new Map<string, string>();
@@ -1005,39 +1124,374 @@ prepareRestoreInspection: (id: string) => serialize(async () => {
         return { state: "succeeded", result: { id, name: metadata.name, root: metadata.root } };
       }, false, false);
     }, false, false),
-catalogInstallations: (ids: string[]) => serialize(async () => {
+catalogInstallations: (items: Array<string | CatalogQueryTarget>) => serialize(async () => {
       const data = await read();
-      const selected = new Set(ids);
       const result: Record<string, CatalogInstallation[]> = Object.create(null);
-      for (const record of catalogRecords(data)) {
-        if (!selected.has(record.id) || record.root !== "dsh" || record.trashId) continue;
-        let state: CatalogInstallation["state"] = "pending";
-        if (record.complete === true && record.files?.length) {
+      const records = catalogRecords(data).filter(record => record.root === "dsh" && !record.trashId);
+      const targets: Array<{ key: string; id: string; seriesId?: string; name?: string; version?: string }> = items.map(item =>
+        typeof item === "string" ? { key: item, id: item } : { key: item.id, id: item.id, seriesId: item.seriesId, name: item.name, version: item.version },
+      );
+      const workspaceKey = (workspace?: string) => (workspace === undefined ? "" : targetIdentity(workspace));
+      for (const target of targets) {
+        const seenLocations = new Set<string>();
+        const pushEntry = (record: CatalogInstallRecord, entry: CatalogInstallation) => {
+          seenLocations.add(workspaceKey(record.workspace));
+          (result[target.key] ||= []).push(entry);
+        };
+        const projectRecord = async (record: CatalogInstallRecord, mode: "exact" | "series" | "legacy") => {
+          if (seenLocations.has(workspaceKey(record.workspace))) return;
+          if (record.complete !== true || record.pendingUpgrade) {
+            pushEntry(record, {
+              ...(record.workspace === undefined ? {} : { workspace: record.workspace }),
+              state: "pending",
+            });
+            return;
+          }
+          if (!record.files?.length) return;
           try {
             const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
             const path = join(root.path, record.name);
             try { await fs.lstat(path); }
-            catch (error) { if (isExpectedOperationError(error) && error.code === "ENOENT") continue; throw error; }
+            catch (error) { if (isExpectedOperationError(error) && error.code === "ENOENT") return; throw error; }
             const files = fileIndex(await readSkillTree(path));
-            state = signature(files) === signature(record.files) ? "downloaded" : "modified";
+            const localModified = signature(files) !== signature(record.files);
+            if (mode === "exact") {
+              pushEntry(record, {
+                ...(record.workspace === undefined ? {} : { workspace: record.workspace }),
+                state: localModified ? "modified" : "downloaded",
+              });
+            } else if (mode === "series") {
+              if (target.version && record.installedVersion !== target.version) {
+                pushEntry(record, {
+                  ...(record.workspace === undefined ? {} : { workspace: record.workspace }),
+                  state: localModified ? "modified" : "update",
+                  updateAvailable: { ...(record.installedVersion ? { from: record.installedVersion } : {}), to: target.version, localModified },
+                });
+              }
+            } else if (target.version) {
+              // pre-#800 旧版记录：直接提示可升级至当前最新版本，升级时查看 Diff 并在落盘后补齐 seriesId/version
+              pushEntry(record, {
+                ...(record.workspace === undefined ? {} : { workspace: record.workspace }),
+                state: localModified ? "modified" : "update",
+                updateAvailable: { to: target.version, localModified },
+              });
+            }
           } catch (error) {
             if (!isExpectedOperationError(error)) throw error;
-            state = "unavailable";
+            pushEntry(record, {
+              ...(record.workspace === undefined ? {} : { workspace: record.workspace }),
+              state: "unavailable",
+            });
+          }
+        };
+        // 1. 优先精确命中同版本记录
+        for (const record of records) {
+          if (record.id === target.id) await projectRecord(record, "exact");
+        }
+        // 2. 同源不同版本（seriesId 命中）
+        if (target.seriesId) {
+          for (const record of records) {
+            if (record.id !== target.id && record.seriesId === target.seriesId) await projectRecord(record, "series");
           }
         }
-        (result[record.id] ||= []).push({ ...(record.workspace === undefined ? {} : { workspace: record.workspace }), state });
+        // 3. pre-#800 旧记录降级提示（缺 seriesId 的 nacos:* 同名记录，仅提示版本未知，绝不盲升级）
+        if (target.name) {
+          for (const record of records) {
+            if (record.id !== target.id && !record.seriesId && record.id.startsWith("nacos:") && record.name === target.name) {
+              await projectRecord(record, "legacy");
+            }
+          }
+        }
       }
       return result;
     }),
 catalogReceipt: (id: string, target: { root?: unknown; workspace?: string } = {}) => serialize(async () => {
-      const location = await catalogLocation(target);
+      const location = await catalogLocation(target, true);
       const data = await read();
-      const record = catalogRecords(data).find(record => record.id === id && record.root === location.root && record.workspace === location.workspace && record.complete === true && !record.trashId);
+      const record = catalogRecords(data).find(record => record.id === id && record.root === location.root && (location.workspace !== undefined ? record.workspace !== undefined && targetIdentity(record.workspace) === targetIdentity(location.workspace) : record.workspace === undefined) && record.complete === true && !record.trashId && !record.pendingUpgrade);
       if (!record?.files?.length || !await catalogMatches(record, signature(record.files))) return undefined;
       const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
       return { name: record.name, root: root.path };
     }, false, false),
-installCatalog: (id: string, pack: import("./types.js").UploadInput, target: { root?: unknown; workspace?: string; disabledOnInstall?: boolean; signal?: AbortSignal } = {}) => serialize(async () => {
+prepareCatalogUpgradePreview: (input: { seriesId: string; targetId: string; targetVersion: string; name: string; root?: unknown; workspace?: string }) => serialize(async () => {
+      if (input.root !== undefined && input.root !== "dsh") {
+        throw Object.assign(failure("企业技能只能升级 DSH 全局或已登记项目副本", "error.nacos.query"), { statusCode: 400 });
+      }
+      const location = await catalogLocation({ root: "dsh", ...(input.workspace === undefined ? {} : { workspace: input.workspace }) }, true);
+      const data = await read();
+      const record = selectCatalogSeriesCopy(catalogRecords(data), input.seriesId, input.name, location);
+      if (record.name !== input.name) {
+        throw Object.assign(failure("企业技能名称与已安装记录不一致，拒绝升级", "error.nacos.query"), { statusCode: 400 });
+      }
+      if (record.id === input.targetId || (record.installedVersion && record.installedVersion === input.targetVersion)) {
+        throw Object.assign(failure("当前位置已是该版本，无需升级", "error.repo.conflict"), { statusCode: 409 });
+      }
+      const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
+      const targetDir = join(root.path, record.name);
+      const localTree = await readSkillTree(targetDir);
+      const currentFiles = fileIndex(localTree);
+      const localModified = signature(currentFiles) !== signature(record.files!);
+      const currentlyEnabled = await isCatalogSkillEnabled(root, record.name);
+      return {
+        name: record.name,
+        fromId: record.id,
+        fromVersion: record.installedVersion ?? null,
+        namespaceId: record.namespaceId,
+        root: "dsh" as const,
+        workspace: record.workspace,
+        currentFiles,
+        localSkillMd: localTree["SKILL.md"],
+        localModified,
+        currentlyEnabled,
+      };
+    }),
+preflightCatalogUpgrade: (input: { seriesId: string; targetId: string; targetVersion: string; name: string; root?: unknown; workspace?: string; confirmOverwriteModified?: boolean }) => serialize(async () => {
+      if (input.root !== undefined && input.root !== "dsh") {
+        throw Object.assign(failure("企业技能只能升级 DSH 全局或已登记项目副本", "error.nacos.query"), { statusCode: 400 });
+      }
+      const location = await catalogLocation({ root: "dsh", ...(input.workspace === undefined ? {} : { workspace: input.workspace }) }, true);
+      const data = await read();
+      const record = selectCatalogSeriesCopy(catalogRecords(data), input.seriesId, input.name, location);
+      if (record.name !== input.name) {
+        throw Object.assign(failure("企业技能名称与已安装记录不一致，拒绝升级", "error.nacos.query"), { statusCode: 400 });
+      }
+      if (record.id === input.targetId || (record.installedVersion && record.installedVersion === input.targetVersion)) {
+        throw Object.assign(failure("当前位置已是该版本，无需升级", "error.repo.conflict"), { statusCode: 409 });
+      }
+      const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
+      const localTree = await readSkillTree(join(root.path, record.name));
+      const currentFiles = fileIndex(localTree);
+      const localModified = signature(currentFiles) !== signature(record.files!);
+      if (localModified && input.confirmOverwriteModified !== true) {
+        throw Object.assign(failure("检测到本地文件已被修改，请确认覆盖本地修改后再升级", "error.nacos.localModified"), { statusCode: 409 });
+      }
+      return { fromVersion: record.installedVersion ?? null, workspace: record.workspace, localModified };
+    }, false, false),
+upgradeCatalog: (input: {
+      id: string;
+      seriesId: string;
+      installedVersion: string;
+      namespaceId: string;
+      name: string;
+      files: Archive;
+      remoteDigest: string;
+      token: string;
+      root?: unknown;
+      workspace?: string;
+      confirmOverwriteModified?: boolean;
+      keepEnabled?: boolean;
+      signal?: AbortSignal;
+    }) => serialize(async (): Promise<CatalogUpgradeReceipt> => {
+      if (input.signal?.aborted) throw Object.assign(new Error("升级已取消"), { code: "error.nacos.cancelled", statusCode: 499 });
+      if (input.root !== undefined && input.root !== "dsh") {
+        throw Object.assign(failure("企业技能只能升级 DSH 全局或已登记项目副本", "error.nacos.query"), { statusCode: 400 });
+      }
+      if (isEnterpriseSkillName(input.name)) {
+        const reserved = reservedSkillError(input.name);
+        throw Object.assign(failure(reserved.error, reserved.code, reserved.params), { statusCode: 400 });
+      }
+      const location = await catalogLocation({ root: "dsh", ...(input.workspace === undefined ? {} : { workspace: input.workspace }) }, true);
+      const data = await read();
+      const record = selectCatalogSeriesCopy(catalogRecords(data), input.seriesId, input.name, location);
+      if (record.name !== input.name) {
+        throw Object.assign(failure("企业技能名称与已安装记录不一致，拒绝升级", "error.nacos.query"), { statusCode: 400 });
+      }
+      if (record.id === input.id || (record.installedVersion && record.installedVersion === input.installedVersion)) {
+        throw Object.assign(failure("当前位置已是该版本，无需升级", "error.repo.conflict"), { statusCode: 409 });
+      }
+      const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
+      const targetDir = join(root.path, record.name);
+      const currentTree = await readSkillTree(targetDir);
+      const currentFiles = fileIndex(currentTree);
+      const currentDigest = signature(currentFiles);
+      const localModified = currentDigest !== signature(record.files!);
+      const fromVersion = record.installedVersion ?? null;
+      const expectedToken = computeCatalogUpgradeToken({
+        seriesId: input.seriesId,
+        fromId: record.id,
+        fromVersion,
+        toId: input.id,
+        toVersion: input.installedVersion,
+        root: "dsh",
+        workspace: record.workspace ?? null,
+        currentFiles,
+        remoteDigest: input.remoteDigest,
+      });
+      if (typeof input.token !== "string" || input.token !== expectedToken) {
+        throw Object.assign(failure("本地文件或远端版本在预览后已变化，请重新查看变更后再升级", "error.nacos.stalePreview"), { statusCode: 409 });
+      }
+      if (localModified && input.confirmOverwriteModified !== true) {
+        throw Object.assign(failure("检测到本地文件已被修改，请确认覆盖本地修改后再升级", "error.nacos.localModified"), { statusCode: 409 });
+      }
+      const nextFiles = fileIndex(input.files);
+      if (!nextFiles.some((entry) => entry.path === "SKILL.md")) {
+        throw Object.assign(failure("技能包缺少 SKILL.md", "error.nacos.package"), { statusCode: 400 });
+      }
+      const wasEnabled = await isCatalogSkillEnabled(root, record.name);
+      const finalKeepEnabled = wasEnabled && input.keepEnabled === true;
+
+      const upgradeRoot = join(managerHomePath(), "catalog-upgrades");
+      await ensureSafeBackupDir(upgradeRoot);
+      const stageDir = join(upgradeRoot, `.stage-${randomUUID()}`);
+      const backupDir = join(upgradeRoot, `.backup-${randomUUID()}`);
+      await fs.mkdir(stageDir);
+
+      let intentWritten = false;
+      let disabledBeforeSwap = false;
+      let movedOld = false;
+      let movedNew = false;
+      let recoveryFailed = false;
+      let keepBackup = false;
+      const previousRecord: CatalogInstallRecord = { ...record };
+
+      try {
+        // 1. 将新版本完整写入暂存目录并复核摘要
+        const seen = createPortablePathSet();
+        for (const [relPath, bytes] of Object.entries(input.files)) {
+          safePath(relPath);
+          if (relPath.split("/").some((segment) => !isPortableFileSegment(segment)) || !seen.add(relPath)) {
+            throw Object.assign(failure("技能包包含不安全或重复路径", "error.nacos.package"), { statusCode: 400 });
+          }
+          const destFile = join(stageDir, ...relPath.split("/"));
+          await fs.mkdir(dirname(destFile), { recursive: true });
+          await fs.writeFile(destFile, bytes, { flag: "wx" });
+        }
+        if (signature(fileIndex(await readSkillTree(stageDir))) !== signature(nextFiles)) {
+          throw Object.assign(failure("暂存目录校验失败，未修改本地技能", "error.repo.state"), { statusCode: 500 });
+        }
+        if (input.signal?.aborted) throw Object.assign(new Error("升级已取消"), { code: "error.nacos.cancelled", statusCode: 499 });
+
+        // 2. 写前再次校验目标根与磁盘摘要
+        await resolveInstallRoot(record, requestIndex().registered);
+        if (signature(fileIndex(await readSkillTree(targetDir))) !== currentDigest) {
+          throw Object.assign(failure("本地文件在升级前已变化，请重新查看变更后再升级", "error.nacos.stalePreview"), { statusCode: 409 });
+        }
+
+        // 3. 持久化升级意图，便于崩溃或写确认中断后按磁盘摘要收敛恢复
+        record.pendingUpgrade = {
+          id: input.id,
+          seriesId: input.seriesId,
+          installedVersion: input.installedVersion,
+          namespaceId: input.namespaceId,
+          files: nextFiles,
+          previousDiskFingerprint: currentDigest,
+          keepEnabled: finalKeepEnabled,
+        };
+        try {
+          await write(data);
+          intentWritten = true;
+        } catch (caught) {
+          if (!isExpectedOperationError(caught)) throw caught;
+          if ((caught as CodedError).code === "error.repo.capacity") throw caught;
+          let persisted: RepositoryState | undefined;
+          try { persisted = await read(); }
+          catch (verificationError) { if (!isExpectedOperationError(verificationError)) throw verificationError; }
+          if (persisted && !catalogRecords(persisted).some(item => item.id === record.id && locationKey(item) === locationKey(record) && item.pendingUpgrade)) {
+            delete record.pendingUpgrade;
+            throw Object.assign(failure("升级意图未写入，原技能文件未修改；恢复磁盘写入后重试", "error.repo.state"), { statusCode: 500 });
+          }
+          throw Object.assign(failure("升级意图写入状态待确认，未修改技能文件", "error.repo.installState"), { statusCode: 500 });
+        }
+
+        // 4. 安全默认策略：若升级后不应保持启用，在替换磁盘文件前先置为禁用（fail-closed）
+        if (wasEnabled && !finalKeepEnabled && root.toggleable !== false && root.kind !== "preset") {
+          const disableRes = await setSkillEnabled(root, record.name, false, log);
+          if (disableRes && "ok" in disableRes && disableRes.ok === false) {
+            throw Object.assign(failure(disableRes.error, disableRes.code || "error.state.write"), { statusCode: 500 });
+          }
+          disabledBeforeSwap = true;
+        }
+
+        // 5. 原子目录替换：旧目录移至临时备份 -> 暂存目录移至目标位
+        await moveDirectoryAcrossDevices(targetDir, backupDir);
+        movedOld = true;
+        await moveDirectoryAcrossDevices(stageDir, targetDir);
+        movedNew = true;
+
+        // 6. 持久化新记录并清除升级意图（旧版记录一并补齐 seriesId/installedVersion/namespaceId）
+        record.id = input.id;
+        record.seriesId = input.seriesId;
+        record.installedVersion = input.installedVersion;
+        record.namespaceId = input.namespaceId;
+        record.files = nextFiles;
+        record.disabledOnInstall = true;
+        delete record.pendingUpgrade;
+        try {
+          await write(data);
+        } catch (caught) {
+          if (!isExpectedOperationError(caught)) throw caught;
+          // 磁盘已落位新版且意图已持久化：优先回滚磁盘，保持磁盘与状态文件一致；若无法回滚则保留 pendingUpgrade 供恢复
+          try {
+            await moveDirectoryAcrossDevices(targetDir, stageDir);
+            movedNew = false;
+            await moveDirectoryAcrossDevices(backupDir, targetDir);
+            movedOld = false;
+            Object.assign(record, previousRecord);
+            delete record.pendingUpgrade;
+            let cleared = false;
+            try { await write(data); cleared = true; } catch { /* 留待外层感知意图未清理或 recoverPending 收敛 */ }
+            if (cleared) intentWritten = false;
+            if (disabledBeforeSwap) {
+              await setSkillEnabled(root, record.name, true, log).catch(() => undefined);
+              disabledBeforeSwap = false;
+            }
+          } catch (rollbackErr) {
+            if (!isExpectedOperationError(rollbackErr)) throw rollbackErr;
+            keepBackup = true;
+            recoveryFailed = true;
+            throw Object.assign(failure("技能文件已替换但状态未确认，恢复磁盘写入后刷新或核对升级结果", "error.repo.installState"), { statusCode: 500 });
+          }
+          throw Object.assign(failure("升级状态写入失败，已自动回滚至原版本", "error.repo.state"), { statusCode: 500 });
+        }
+
+        // 7. 升级成功后清理临时备份
+        await rmWithRetry(backupDir).catch(() => undefined);
+        return {
+          name: record.name,
+          root: root.path,
+          fromVersion,
+          toVersion: input.installedVersion,
+          enabled: finalKeepEnabled,
+        };
+      } catch (caught) {
+        if (movedOld) {
+          try {
+            if (movedNew) await moveDirectoryAcrossDevices(targetDir, stageDir);
+            await moveDirectoryAcrossDevices(backupDir, targetDir);
+            movedOld = false;
+            movedNew = false;
+          } catch (rollbackError) {
+            if (!isExpectedOperationError(rollbackError)) throw rollbackError;
+            keepBackup = true;
+            recoveryFailed = true;
+            throw Object.assign(failure("升级失败且自动回滚异常，原文件保留在临时备份目录，请勿重复操作", "error.repo.installState"), { statusCode: 500 });
+          }
+        }
+        if (disabledBeforeSwap && !recoveryFailed) {
+          await setSkillEnabled(root, record.name, true, log).catch(() => undefined);
+        }
+        if (intentWritten && !recoveryFailed) {
+          Object.assign(record, previousRecord);
+          delete record.pendingUpgrade;
+          try {
+            await write(data);
+          } catch (cleanupErr) {
+            if (!isExpectedOperationError(cleanupErr)) throw cleanupErr;
+            throw Object.assign(failure("升级已取消但意图清理失败，恢复磁盘写入后刷新即可恢复", "error.repo.installState"), { statusCode: 500 });
+          }
+        }
+        if (isExpectedOperationError(caught) && !(caught as CodedError).code?.startsWith("error.")) {
+          throw Object.assign(failure("目标目录被占用或磁盘写入失败，已保留原版本，请稍后重试", "error.repo.state"), { statusCode: 500 });
+        }
+        throw caught;
+      } finally {
+        if (!recoveryFailed) {
+          await rmWithRetry(stageDir).catch(() => undefined);
+          if (!keepBackup) await rmWithRetry(backupDir).catch(() => undefined);
+        }
+      }
+    }),
+installCatalog: (id: string, pack: import("./types.js").UploadInput, target: { root?: unknown; workspace?: string; disabledOnInstall?: boolean; seriesId?: string; installedVersion?: string; namespaceId?: string; signal?: AbortSignal } = {}) => serialize(async () => {
       const presetRoots = await fetchPresetRoots();
       const location = await catalogLocation(target);
       const root = await recordInstallRoot(location, requestIndex().registered, await indexedFor(location), presetRoots);
@@ -1062,7 +1516,17 @@ installCatalog: (id: string, pack: import("./types.js").UploadInput, target: { r
             if (signature(local) !== signature(files)) throw failure("旧安装内容与目录包不一致，不会覆盖或猜测身份", "error.repo.conflict");
             reusedLegacy = true;
           }
-          intent = { id, name: candidate.name, ...location, complete: false, files, ...(target.disabledOnInstall ? { disabledOnInstall: true } : {}) };
+          intent = {
+            id,
+            ...(target.seriesId ? { seriesId: target.seriesId } : {}),
+            ...(target.installedVersion ? { installedVersion: target.installedVersion } : {}),
+            ...(target.namespaceId ? { namespaceId: target.namespaceId } : {}),
+            name: candidate.name,
+            ...location,
+            complete: false,
+            files,
+            ...(target.disabledOnInstall ? { disabledOnInstall: true } : {}),
+          };
           data.catalogInstalls = (data.catalogInstalls || []).filter(record => typeof record === "string" ? record !== id :
             record.trashId || (record.root ? locationKey(record) !== locationKey(intent!) : record.id !== id));
           data.catalogInstalls.push(intent);

@@ -38,6 +38,33 @@
 
 会话目录的取法对照本机 DSH 0.3.0-rc.2 宿主源码：`@deepseek-ai/dsh-api-session-controller` 的会话列表快照为 `{ ids, byId, phase, projectionsBySession }`，列表行带 `cwd` 与 `projectionValues`，宿主自己的 `selectSessionDirectory` 取值次序与插件一致；宿主把会话工作目录定义为可持久变更的状态。
 
+## 2026-12-23 技能市场与对话安装默认选中项目级
+
+在分支 `feat/issue-800-nacos-skill-upgrade` 中将技能管理「发现技能」（企业技能库）、「技能仓库」（Git 仓库）与对话内 `skills_install` 工具的安装默认目标统一调整为项目级：
+
+- **界面默认目标解析（`manager-navigation.ts`、`client-types.ts`、`client.ts`）**：新增 `sessionWorkingDirectory`、`preferredProjectWorkspace` 与 `defaultMarketDestination`；`SkillManagerSection` 通过稳定 selector `currentSessionDirectory` 读取当前会话工作目录并传入 `useRepositoryUI` 与 `useGitReposUI`。有可用已登记工作区时默认选中项目级（优先匹配当前会话所在工作区，含子目录/祖先路径映射与 Windows 路径规范化；无匹配时取首个可用工作区），无可用工作区时回退到全局技能。
+- **界面交互与防覆盖（`nacos-ui.ts`、`nacos-detail.ts`、`git-repos-ui.ts`）**：详情弹窗目标按钮顺序调整为「项目技能」「全局技能」；从「全局技能」切回「项目技能」时自动预选首选工作区而非置空；通过 `targetTouchedRef` 保证仅在用户未手动改选且未处于安装/升级/待确认态时跟随异步到达的会话目录，绝不覆盖用户手动选择。
+- **对话工具默认目标（`action-tools.ts`）**：`skills_install` 新增 `resolveInstallDestination`，未传 `target` 且未传 `workspace` 时优先解析当前会话绑定的已登记可用工作区并默认安装至该项目，无绑定工作区时自动回退至全局 DSH；显式传入 `target: "project"` 或 `workspace` 时保持严格校验，不静默回退全局；同步更新工具描述与参数 schema。
+- **回归验证**：`spec/nacos-ui.case.mjs`、`spec/git-repos-ui.case.mjs` 与 `spec/action-tools.case.mjs` 同步更新并覆盖界面会话工作区命中、跳过不可用工作区退回首个可用项、异步会话目录到达不覆盖手动选择、切回项目恢复预选、无可用工作区回退全局，以及对话内默认项目安装、无绑定工作区回退全局与显式参数严格失败；`pnpm --filter @heluo/forge-plugin-skills-manager build && pnpm --filter @heluo/forge-plugin-skills-manager verify` 255/255 与 `pnpm check:static && pnpm check:pr` 全部通过（含 32 个生成文件一致性、`tsc --noEmit` 与全部结构守卫）。真实浏览器深浅主题、多工作区会话切换与真实宿主对话确认卡片交互仍待实机抽检。
+
+## 2026-12-22 企业技能版本更新检测、SKILL.md Diff 与受控升级闭环（#800）
+
+在分支 `feat/issue-800-nacos-skill-upgrade`（基于 `origin/main` `be87d18a`）完成企业技能版本更新检测、零依赖 `SKILL.md` 行级 Diff 对比、原子升级事务与对话内企业技能升级闭环：
+
+- **存储兼容与系列追踪（`types.ts`、`nacos.ts`、`installations.ts`、`installation-records.ts`）**：`nacos.ts` 新增 `seriesIdentity(skillName)`（`nacos-series:<sha256([base, namespace, name])>`）与不计数版本包预览 `previewPackage`；`CatalogInstallRecord` 向后兼容扩展可选 `seriesId`、`installedVersion`、`namespaceId` 与崩溃恢复意图 `pendingUpgrade`；`/nacos/install` 与对话工具 `skills_install` 同步写入追踪字段；`/nacos/list` 与 `/nacos/detail` 命中同 `seriesId` 且版本不同时返回 `updateAvailable: { from, to, localModified }`（仍不将旧版标为当前版本 `downloaded`），pre-#800 无 `seriesId` 旧记录在远端版本变化时降级为 `state: "legacy", versionUnknown: true` 且拒绝盲升级。
+- **零依赖 Diff 与原子升级事务（`text-diff.ts`、`installations.ts`、`http.ts`）**：新增纯函数模块 `src/text-diff.ts` 实现受限 Myers 行级统一 Diff（单侧 256 KiB / 4000 行 / 编辑距离 1000 / 输出 600 行限流与降级）；新增 `POST /api/forge-skills-manager/nacos/diff`（复用不计数版本详情并输出绑定前后端摘要的 `token` 与资源文件变更清单）与 `POST /api/forge-skills-manager/nacos/upgrade`（锁外预检防止本地修改未确认时污染下载计数、`token` 防 TOCTOU、`error.nacos.localModified` 拦截、跨盘原子替换与失败自动回滚、成功后清理临时备份、默认升级前安全停用且已禁用副本绝不自动启用、`pendingUpgrade` 崩溃收敛及 `/nacos/install-status` 幂等回执）。
+- **发现页 UI 与对话受控升级（`nacos-ui.ts`、`nacos-detail.ts`、`nacos-styles.ts`、`action-tools.ts`）**：发现页卡片与详情新增可更新徽章与「查看变更并升级」入口、行级 Diff 对比弹窗、本地修改强确认复选框、已启用副本默认安全禁用与可选保持启用勾选、待确认回执核对与旧版降级提示（全量使用宿主 `--dsw-*` Design Token 与双语词条）；`skills_update` 同步支持 `source: "enterprise"`，在宿主确认卡片内展示 `SKILL.md` Diff 与资源变更（已启用三选一安全停用/保持启用/取消，已停用二选一，拒绝 `rollback` 与确认期内容漂移）；`test/structure.test.mjs` 追加 `query-tools.ts` 禁止引用 `upgradeCatalog`/`installCatalog` 守卫。
+
+本地离线验证（macOS arm64，Node `v24.22.3`）：
+
+| 命令与范围 | 结果 |
+|---|---|
+| `pnpm --filter @heluo/forge-plugin-skills-manager build && pnpm --filter @heluo/forge-plugin-skills-manager verify` | 通过：32 个生成文件与源码一致，`tsc --noEmit` 零错误，包内 255/255 用例全部通过（含新增 `test/text-diff.test.mjs` 4 例、`test/nacos-upgrade.test.mjs` 5 例、`spec/nacos-ui.case.mjs` 升级与降级 2 例、`spec/action-tools.case.mjs` 对话企业升级 1 例及全部结构变异守卫） |
+| `pnpm check:static && pnpm check:pr` | 通过：`check:skills-manager`、`check:docs`、`check:repo`、`check-docs-lane-guard`、`check:skills`、`check:bundle-tarballs`（17 包 605 文件）、`check:version`（基线 `0.3.0-rc.2`）、`check:changelog` 与 `check:pr`（`changelog.d/800-skills-manager-nacos-upgrade.added.md`）全部通过 |
+| `node --test tests/skills-manager-iam.test.mjs tests/skills-manager-package.test.mjs tests/employee-skills-boundary.test.mjs tests/plugin-display-metadata.test.mjs` | 通过：34/34 全部通过 |
+
+未验项：真实企业 Nacos 3.2+ 环境多版本发布后的联调、隔离 DSH 宿主的真实浏览器视觉与深浅双主题抽检、真实对话模型调用 `skills_update(source="enterprise")` 与 `userQuestions` 确认卡片交互，以及 Windows / 银河麒麟目标平台实机验收。
+
 ## 2026-12-16 变基到 DSH 0.3.0-rc.2 基线
 
 `main` 在 2026-12-15 至 16 新增 77 个提交。其中宿主基线由 0.2.2-rc.5 升到 0.3.0-rc.2，技能管理器的开发依赖随之变为 React 19.3.1、cordis 4.2.0 与 `@deepseek-ai/dsh-skill` 0.3.0-rc.2；`main` 同时启用 `changelog.d/` 碎片机制，日常改动不再直接编辑 `CHANGELOG.md`。本分支的三个提交随之变基：

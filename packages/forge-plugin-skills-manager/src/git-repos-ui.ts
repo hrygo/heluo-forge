@@ -12,6 +12,7 @@ import type {
 } from "./types.js";
 import { decodeOperationOutcome, isConfirmedRejection, isInstallReceipt } from "./api-errors.js";
 import { gitReposCss } from "./git-repos-styles.js";
+import { defaultMarketDestination, preferredProjectWorkspace } from "./manager-navigation.js";
 import { SkillDocument } from "./nacos-detail.js";
 
 export const gitReposLocales = {
@@ -305,6 +306,7 @@ export interface GitInstalledTarget {
 interface Options {
   active: boolean;
   pendingMutation?: boolean;
+  sessionDirectory?: string;
   t: Translate;
   onInstalled?: (target: GitInstalledTarget) => unknown;
   onNavigate?: (target: GitInstalledTarget) => void;
@@ -366,7 +368,7 @@ export function createGitReposUI({
       h("path", { d: "M3 4.5L6 7.5L9 4.5", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" }),
     );
 
-  return function useGitReposUI({ active, pendingMutation, t, onInstalled, onNavigate }: Options) {
+  return function useGitReposUI({ active, pendingMutation, sessionDirectory, t, onInstalled, onNavigate }: Options) {
     const [listing, setListing] = react.useState<RepositoryListView | null>(null);
     const [listLoading, setListLoading] = react.useState(false);
     const [listError, setListError] = react.useState<string | null>(null);
@@ -428,6 +430,10 @@ export function createGitReposUI({
     const installController = react.useRef<AbortController | null>(null);
     const reviewController = react.useRef<AbortController | null>(null);
     const mounted = react.useRef(true);
+    const targetTouchedRef = react.useRef(false);
+    const sessionDirectoryRef = react.useRef(sessionDirectory || "");
+    sessionDirectoryRef.current = sessionDirectory || "";
+    const preferredWorkspace = preferredProjectWorkspace(workspaces, sessionDirectory);
 
     react.useEffect(() => {
       mounted.current = true;
@@ -510,6 +516,9 @@ export function createGitReposUI({
               .filter((root) => root.key === "dsh")
               .map((root) => ({ key: "dsh", path: root.path, label: "DSH", available: root.mutable !== false })),
           );
+          if (!targetTouchedRef.current) {
+            setTarget(defaultMarketDestination(projects.items, sessionDirectoryRef.current));
+          }
         })
         .catch((caught) => {
           if (mounted.current && epoch === detailEpoch.current && !controller.signal.aborted) {
@@ -531,6 +540,10 @@ export function createGitReposUI({
     const installKey = JSON.stringify([selected?.repo.id, selected?.skill.path, target.scope, target.workspace]);
     const pendingInstall = pendingInstalls.get(installKey);
     const uncertain = !!pendingInstall && !installing;
+    react.useEffect(() => {
+      if (!active || !selected || !detail || installing || uncertain || targetTouchedRef.current || !sessionDirectory || !workspaces.length) return;
+      setTarget(defaultMarketDestination(workspaces, sessionDirectory));
+    }, [active, selected, detail, installing, uncertain, sessionDirectory, workspaces]);
     const chosenWorkspace = workspaces.find((row) => row.registeredPaths[0] === target.workspace);
     const workspacePath = chosenWorkspace?.projectRoot || chosenWorkspace?.path;
     const matchedCopy = detail?.installations?.find((item) =>
@@ -973,10 +986,11 @@ export function createGitReposUI({
 
     function openDetail(repo: RepositoryListItem, skill: RepositorySkillSummary) {
       if (installController.current) return;
+      targetTouchedRef.current = false;
       setDetail(null);
       setDetailError(null);
       setDetailLoading(true);
-      setTarget(defaultDestination());
+      setTarget(defaultMarketDestination(workspaces, sessionDirectoryRef.current));
       setSelected({ repo, skill });
     }
 
@@ -1597,7 +1611,7 @@ export function createGitReposUI({
                       h(
                         "div",
                         { className: "dssm-git-scope", role: "group", "aria-label": t("gitRepos.choose") },
-                        (["user", "workspace"] as const).map((destScope) =>
+                        (["workspace", "user"] as const).map((destScope) =>
                           h(
                             Button,
                             {
@@ -1606,7 +1620,14 @@ export function createGitReposUI({
                               variant: target.scope === destScope ? "primary" : "outline",
                               "aria-pressed": target.scope === destScope,
                               disabled: installing,
-                              onClick: () => setTarget({ ...target, scope: destScope, location: "dsh", workspace: "", presetKey: "" }),
+                              onClick: () => {
+                                targetTouchedRef.current = true;
+                                setTarget(
+                                  destScope === "workspace"
+                                    ? { ...target, scope: "workspace", location: "dsh", workspace: target.scope === "workspace" ? target.workspace : preferredWorkspace, presetKey: "" }
+                                    : { ...target, scope: "user", location: "dsh", workspace: "", presetKey: "" },
+                                );
+                              },
                             },
                             t(destScope === "user" ? "gitRepos.global" : "gitRepos.project"),
                           ),
@@ -1628,6 +1649,7 @@ export function createGitReposUI({
                               })),
                               onChange: (value) => {
                                 if (!installing && workspaces.some((row) => row.available && row.registeredPaths[0] === value)) {
+                                  targetTouchedRef.current = true;
                                   setTarget({ ...target, workspace: value });
                                 }
                               },

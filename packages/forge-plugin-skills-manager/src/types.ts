@@ -159,6 +159,8 @@ export interface SkillView extends Omit<SkillEntry, 'docPath' | 'entryPath' | 'r
         scope: string;
     };
     installSource?: InstallSource | null;
+    /** 已追踪企业技能安装记录的版本号（如 "0.0.2"）；非企业库或旧记录缺省时为 null。 */
+    installedVersion?: string | null;
     /** 来源证据；`/state` 与 `/workspace-skills` 都会返回，缺失表示尚未挂载。 */
     provenance?: SkillProvenance | null;
     categoryId?: string | null;
@@ -314,12 +316,36 @@ export interface InstallRecord {
         record: InstallRecord;
     };
 }
+export interface CatalogUpdateInfo {
+    from?: string;
+    to: string;
+    localModified: boolean;
+}
 export interface CatalogInstallation {
     workspace?: string;
-    state: "downloaded" | "modified" | "pending" | "unavailable";
+    state: "downloaded" | "modified" | "update" | "legacy" | "pending" | "unavailable";
+    updateAvailable?: CatalogUpdateInfo;
+    versionUnknown?: boolean;
+}
+export interface CatalogPendingUpgrade {
+    id: string;
+    seriesId?: string;
+    installedVersion: string;
+    namespaceId?: string;
+    files: FileDigest[];
+    previousDiskFingerprint?: string;
+    keepEnabled?: boolean;
 }
 export interface CatalogInstallRecord {
     id: string;
+    /** 同源企业技能跨版本系列标识（nacos-series:<sha256([base, namespace, name])>），旧记录可缺省。 */
+    seriesId?: string;
+    /** 已安装的语义化版本明文，旧记录可缺省。 */
+    installedVersion?: string;
+    /** 所属 Nacos 命名空间标识，旧记录可缺省。 */
+    namespaceId?: string;
+    /** 升级落盘前的持久化意图，用于崩溃或写确认中断后的摘要收敛恢复。 */
+    pendingUpgrade?: CatalogPendingUpgrade;
     /** Nacos installs never auto-enable, including recovery. */
     disabledOnInstall?: boolean;
     name: string;
@@ -334,6 +360,50 @@ export interface CatalogInstallRecord {
     /** 文件落盘前记录精确摘要，确认失败后只恢复完全匹配的副本。 */
     complete?: boolean;
     files?: FileDigest[];
+}
+export interface SkillDiffLine {
+    kind: "context" | "added" | "removed";
+    oldLine: number | null;
+    newLine: number | null;
+    text: string;
+}
+export interface SkillDiffHunk {
+    oldStart: number;
+    oldCount: number;
+    newStart: number;
+    newCount: number;
+    lines: SkillDiffLine[];
+}
+export interface SkillMdDiff {
+    identical: boolean;
+    addedLines: number;
+    removedLines: number;
+    contextLines: number;
+    hunks: SkillDiffHunk[];
+    truncated: boolean;
+    omittedLines?: number;
+    fallbackReason?: "tooLarge" | "tooManyChanges" | "binary" | "missingLocal";
+}
+export interface NacosUpgradeDiffResult {
+    name: string;
+    namespaceId: string;
+    fromVersion: string | null;
+    toVersion: string;
+    workspace?: string;
+    localModified: boolean;
+    currentlyEnabled: boolean;
+    token: string;
+    remoteDigest: string;
+    fileChanges: RepositoryFileChange[];
+    skillMdDiff: SkillMdDiff;
+}
+export interface CatalogUpgradeReceipt {
+    name: string;
+    root: string;
+    fromVersion: string | null;
+    toVersion: string;
+    enabled: boolean;
+    enableWarning?: string;
 }
 export interface RepositoryState {
     version: number;

@@ -83,7 +83,7 @@ var DICT = {
         "group.provenanceCount": "{repos} 个来源仓库 · {unknown} 个技能来源未知", "group.unknownSource": "来源未知", "group.repoRoot": "仓库根目录（未分目录）",
         "group.evidence.install": "安装记录", "group.evidence.lock": "目录锁文件", "group.evidence.meta": "技能元数据", "group.evidence.root": "目录落点",
         "group.openRepo": "打开 {repo}", "group.noRepo": "没有可核查的仓库记录，按来源目录归类。",
-        "locate.missingSource": "在来源「{source}」中未找到技能「{name}」（该来源或技能可能已移除）。", "locate.missing": "未找到目标技能「{name}」（该技能可能已移除）。"
+        "locate.missingSource": "在来源「{source}」中未找到技能「{name}」（该来源或技能可能已移除）。", "locate.missing": "未找到目标技能「{name}」（该技能可能已移除）。", "skill.version": "版本 {version}"
       },
       en: {
         "summary.group.one": "{count} skill", "summary.group.other": "{count} skills", "format.locale": "en-US", "format.warningSeparator": "; ",
@@ -121,7 +121,7 @@ var DICT = {
         "group.provenanceCount": "{repos} repositories · {unknown} skills with unknown source", "group.unknownSource": "Unknown source", "group.repoRoot": "Repository root (no category)",
         "group.evidence.install": "Install record", "group.evidence.lock": "Directory lock file", "group.evidence.meta": "Skill metadata", "group.evidence.root": "Directory fallback",
         "group.openRepo": "Open {repo}", "group.noRepo": "No verifiable repository record; grouped by source directory.",
-        "locate.missingSource": "Could not find “{name}” in source “{source}” (the source or skill may have been removed).", "locate.missing": "Could not find skill “{name}” (it may have been removed)."
+        "locate.missingSource": "Could not find “{name}” in source “{source}” (the source or skill may have been removed).", "locate.missing": "Could not find skill “{name}” (it may have been removed).", "skill.version": "Version {version}"
       }
     };
 
@@ -219,6 +219,7 @@ var CSS = destinationCss + sidebarEntryCss + `.dssm-section-card{box-sizing:bord
 .dssm-prov-repo-link{border:0.5px solid var(--dsw-alias-border-l2,#494949);text-decoration:none}
 .dssm-invocation-badge{display:inline-flex;margin-left:6px;vertical-align:middle;flex:none}
 .dssm-token-badge{display:inline-flex;align-items:center;margin-left:6px;vertical-align:middle;flex:none;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-tertiary,#a0a0a0);font-family:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace;font-size:11px;line-height:16px;white-space:nowrap}.dssm-token-badge:focus-visible{outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary));outline-offset:2px}
+.dssm-version-badge{display:inline-flex;align-items:center;margin-left:6px;vertical-align:middle;flex:none;padding:0 6px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Consolas,Menlo,monospace);font-size:11px;font-weight:500;line-height:16px;white-space:nowrap}
 .dssm-detail-tokens{display:flex;flex-direction:column;gap:4px}
 .dssm-token-line{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#b9b9b9);white-space:nowrap}
 .dssm-token-note{font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary,#a0a0a0)}
@@ -819,7 +820,7 @@ function Modal(props: ModalProps) {
 function SkillManagerSection(props: Partial<SectionProps>) {
       var t = resolveT(props && props.t);
       var sessionId = props && props.useSessions ? props.useSessions(currentSessionId) : undefined;
-      // 当前会话的工作目录只用来挑选项目页签的默认工作区；没有会话或宿主未给出目录时为空串。
+      // 当前会话的工作目录用来挑选项目页签的默认工作区，并供技能市场安装时默认预选对应项目工作区；没有会话或宿主未给出目录时为空串。
       var sessionDirectory = (props && props.useSessions ? props.useSessions(currentSessionDirectory) : "") || "";
       var scopes = react.useState("user"), filtersState = react.useState<Record<string, Filters>>({}), expandedState = react.useState<Record<string, boolean>>({});
       // 按会话重挂载请求和表单状态，旧会话的异步响应不能覆盖新会话页面。
@@ -1310,6 +1311,8 @@ function SkillManagerView(props: ViewProps) {
         var descTitle = hasCustomNote
           ? (skill.description ? `${skill.customNote}\n(${t("detail.description")}: ${skill.description})` : skill.customNote)
           : (skill.description || undefined);
+        var versionText = typeof skill.installedVersion === "string" ? skill.installedVersion.trim() : "";
+        var versionBadge = versionText ? h("span", { className: "dssm-version-badge", title: t("skill.version", { version: versionText }) }, "v" + versionText) : null;
         return h("div", {
           key: root.key + ":" + skill.name,
           className: "dssm-skill-row",
@@ -1354,7 +1357,7 @@ function SkillManagerView(props: ViewProps) {
           }
         },
         canDrag ? h("div", { className: "dssm-drag-handle", title: t("category.dragTip") }, "⋮⋮") : null,
-        h("div", { className: "dssm-skill-copy" }, h("div", { className: "dssm-name" }, skillName, renderInvocationBadge(skill), renderTokenBadge(skill.descriptionTokens, skill.bodyTokens, skill)), h("div", { className: "dssm-skill-desc" + (hasCustomNote ? " dssm-custom-note" : ""), title: descTitle }, description), renderLinkedNote(skill), renderFallback(skill)), h("div", { className: "dssm-skill-actions" }, skillActions));
+        h("div", { className: "dssm-skill-copy" }, h("div", { className: "dssm-name" }, skillName, versionBadge, renderInvocationBadge(skill), renderTokenBadge(skill.descriptionTokens, skill.bodyTokens, skill)), h("div", { className: "dssm-skill-desc" + (hasCustomNote ? " dssm-custom-note" : ""), title: descTitle }, description), renderLinkedNote(skill), renderFallback(skill)), h("div", { className: "dssm-skill-actions" }, skillActions));
       }
       var rows = roots.flatMap(function (root) { return (root.skills || []).map(function (skill) { return { root: root, skill: skill }; }); });
       var filteredRows = rows.filter(function (row) { return (!activeSource || row.root.key === activeSource) && (!filters.status || skillStatus(row.skill) === filters.status) && matchSkillQuery(Object.assign({}, row.skill, { rootLabel: rootDisplayName(t, row.root) }), query); });
@@ -1838,6 +1841,7 @@ function SkillManagerView(props: ViewProps) {
       }
       var repositoryUI = useRepositoryUI({
         active: scope === "repositories", t: t,
+        sessionDirectory: props.sessionDirectory,
         onInstalled: syncInstalledTarget,
         onNavigate: locateSkill,
         searchRequest: enterpriseSearch,
@@ -1845,6 +1849,7 @@ function SkillManagerView(props: ViewProps) {
       var gitReposUI = useGitReposUI({
         active: scope === "git-repos",
         pendingMutation: pendingMutation?.phase === "pending",
+        sessionDirectory: props.sessionDirectory,
         t: t,
         onInstalled: syncInstalledTarget,
         onNavigate: locateSkill,
@@ -2000,7 +2005,9 @@ function SkillManagerView(props: ViewProps) {
       if (modal === "detail") {
         var currentDetail = detail;
         var detailTitle = currentDetail ? currentDetail.declaredName || currentDetail.name : "";
-        content.push(h(Modal, { key: "detail", className: "dssm-modal-wide", title: t("detail.title"), closeLabel: t("btn.close"), onClose: function () { setCopyState("idle"); setDetailSkill(null); setModal(null); } }, currentDetail ? h("div", { className: "dssm-detail" }, h("div", { className: "dssm-detail-head" }, h("div", { className: "dssm-name", title: detailTitle }, detailTitle), currentDetail.body ? h(PrimitiveButton, { variant: "outline", size: "sm", "aria-live": "polite", onClick: function () { if (currentDetail && currentDetail.body) copyText(currentDetail.body); } }, copyState === "copied" ? t("detail.copied") : copyState === "failed" ? t("detail.copyFailed") : t("detail.copyBody")) : null), currentDetail.customNote ? h("p", { className: "dssm-desc dssm-custom-note", title: t("detail.customNote") }, currentDetail.customNote) : null, currentDetail.description ? h("p", { className: "dssm-desc" + (currentDetail.customNote ? " dssm-desc-secondary" : "") }, currentDetail.description) : null, h("div", { className: "dssm-detail-path" }, currentDetail.path), renderDetailTokens(currentDetail.descriptionTokens, currentDetail.bodyTokens, detailSkill), renderDetailPolicy(detailSkill), currentDetail.diagnostics.length ? currentDetail.diagnostics.map(function (item, index) { return h("div", { key: index, className: "dssm-diag" }, t(item.code!, item.params || {})); }) : null, h(Input.TextArea, { className: "dssm-detail-body", readOnly: true, value: currentDetail.body || "", rows: 16 })) : h("div", { className: "dssm-empty" }, t("loading"))));
+        var detailVersion = typeof detailSkill?.installedVersion === "string" ? detailSkill.installedVersion.trim() : "";
+        var detailVersionBadge = detailVersion ? h("span", { className: "dssm-version-badge", title: t("skill.version", { version: detailVersion }) }, "v" + detailVersion) : null;
+        content.push(h(Modal, { key: "detail", className: "dssm-modal-wide", title: t("detail.title"), closeLabel: t("btn.close"), onClose: function () { setCopyState("idle"); setDetailSkill(null); setModal(null); } }, currentDetail ? h("div", { className: "dssm-detail" }, h("div", { className: "dssm-detail-head" }, h("div", { className: "dssm-name", title: detailTitle }, detailTitle, detailVersionBadge), currentDetail.body ? h(PrimitiveButton, { variant: "outline", size: "sm", "aria-live": "polite", onClick: function () { if (currentDetail && currentDetail.body) copyText(currentDetail.body); } }, copyState === "copied" ? t("detail.copied") : copyState === "failed" ? t("detail.copyFailed") : t("detail.copyBody")) : null), currentDetail.customNote ? h("p", { className: "dssm-desc dssm-custom-note", title: t("detail.customNote") }, currentDetail.customNote) : null, currentDetail.description ? h("p", { className: "dssm-desc" + (currentDetail.customNote ? " dssm-desc-secondary" : "") }, currentDetail.description) : null, h("div", { className: "dssm-detail-path" }, currentDetail.path), renderDetailTokens(currentDetail.descriptionTokens, currentDetail.bodyTokens, detailSkill), renderDetailPolicy(detailSkill), currentDetail.diagnostics.length ? currentDetail.diagnostics.map(function (item, index) { return h("div", { key: index, className: "dssm-diag" }, t(item.code!, item.params || {})); }) : null, h(Input.TextArea, { className: "dssm-detail-body", readOnly: true, value: currentDetail.body || "", rows: 16 })) : h("div", { className: "dssm-empty" }, t("loading"))));
       }
       if (modal && typeof modal === "object" && modal.type === "trash-confirm") content.push(h(Modal, { key: "trash-confirm", title: t("confirm.trash.title"), description: t("confirm.trash.desc", { name: modal.name }), closeLabel: t("btn.close"), onClose: function () { setModal(null); }, footer: h(React.Fragment, null, hostButton(t("btn.cancel"), function () { setModal(null); }, "outline"), hostButton(t("btn.trash"), function () { post("/delete", Object.assign({ root: (modal as Extract<ConfirmModal, {type: "trash-confirm"}>).root, name: (modal as Extract<ConfirmModal, {name: string}>).name }, (modal as { workspace?: string }).workspace ? { workspace: (modal as { workspace?: string }).workspace } : {}), "result.trashed", { name: (modal as Extract<ConfirmModal, {name: string}>).name }).then(function () { setModal(null); }).catch(function () {}); }, "danger", busy)) }));
       if (modal && typeof modal === "object" && modal.type === "delete-confirm") content.push(h(Modal, { key: "delete-confirm", title: t("confirm.delete.title"), description: t("confirm.delete.desc", { name: modal.name }), closeLabel: t("btn.close"), onClose: function () { setModal(null); }, footer: h(React.Fragment, null, hostButton(t("btn.cancel"), function () { setModal(null); }, "outline"), hostButton(t("btn.delete.forever"), function () { post("/trash-delete", { id: (modal as Extract<ConfirmModal, {type: "delete-confirm"}>).id }, "result.deleted", { name: (modal as Extract<ConfirmModal, {name: string}>).name }).then(function () { setModal(null); }).catch(function () {}); }, "danger", busy)) }));

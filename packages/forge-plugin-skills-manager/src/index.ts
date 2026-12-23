@@ -28,7 +28,7 @@ export function apply(ctx: HostContext, config?: PluginConfig) {
  installSkillInventory(ctx, async () => local.skillInventory({
    projectCwds: registeredWorkspacePaths(ctx), presetRoots: await providers.getPresetRootsCached(),
  }, await installations.inventorySources()));
- installQueryTools(ctx, { local, nacos, git: installations, presetRoots: () => providers.getPresetRootsCached() });
+ installQueryTools(ctx, { local, nacos, git: installations, catalogVersions: () => installations.catalogVersions(), presetRoots: () => providers.getPresetRootsCached() });
  installActionTools(ctx, { local, nacos, gitRepos, installations, operations, providers, log });
  installHttp(ctx, { local, nacos, gitRepos, log, installations, providers, operations });
 }

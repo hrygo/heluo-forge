@@ -82,7 +82,11 @@ test('download badges use persisted exact-source/version records, survive Host r
   await writeFile(join(ui.installed, 'scripts', 'example.txt'), 'User edits');
   assert.deepEqual(await ui.states(), [{ state: 'modified' }]);
   ui.fixture.state.version = '2.0.0';
-  assert.deepEqual(await ui.states(), [], 'old version is not the current version');
+  assert.deepEqual(
+    await ui.states(),
+    [{ state: 'modified', updateAvailable: { from: '1.0.0', to: '2.0.0', localModified: true } }],
+    'old version is not marked downloaded for 2.0.0 and surfaces same-series updateAvailable with localModified',
+  );
   ui.fixture.state.version = selection.version;
   const differentSource = createNacosClient({ ...nacosConfig, namespaceId: 'another' }, ui.fixture.fetcher);
   assert.deepEqual(Object.keys(await ui.manager().catalogInstallations([differentSource.identity(selection)])), []);

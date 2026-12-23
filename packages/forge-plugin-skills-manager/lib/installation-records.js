@@ -47,6 +47,24 @@ const targetIdentity = (path) => process.platform === "win32" ? resolve(path).to
 const installationSourceKey = (rootPath, name) => JSON.stringify([targetIdentity(rootPath), name]);
 const fileIndex = (entries) => Object.entries(entries).map(([path, bytes]) => ({ path, hash: hash(bytes) })).sort((a, b) => a.path.localeCompare(b.path, "en"));
 const signature = (files) => hash(JSON.stringify([...files].map(({ path, hash: hash2 }) => ({ path, hash: hash2 })).sort((a, b) => a.path.localeCompare(b.path, "en"))));
+function changesBetween(before, after) {
+  const a = new Map(before.map((f) => [f.path, f.hash]));
+  const b = new Map(after.map((f) => [f.path, f.hash]));
+  return [.../* @__PURE__ */ new Set([...a.keys(), ...b.keys()])].sort((left, right) => left.localeCompare(right, "en")).filter((p) => a.get(p) !== b.get(p)).map((path) => ({ path, kind: !a.has(path) ? "added" : !b.has(path) ? "removed" : "modified" }));
+}
+function computeCatalogUpgradeToken(input) {
+  return hash(JSON.stringify({
+    seriesId: input.seriesId,
+    fromId: input.fromId,
+    fromVersion: input.fromVersion,
+    toId: input.toId,
+    toVersion: input.toVersion,
+    root: input.root,
+    workspace: input.workspace,
+    currentDigest: signature(input.currentFiles),
+    remoteDigest: input.remoteDigest
+  }));
+}
 function validSkillEntries(entries, name) {
   return Array.isArray(entries) && entries.length > 0 && entries.length <= 2 && new Set(entries).size === entries.length && entries.every((entry) => entry === name || entry === `${name}.md`);
 }
@@ -118,6 +136,8 @@ async function readSkillTree(root) {
   return result;
 }
 export {
+  changesBetween,
+  computeCatalogUpgradeToken,
   createInstallationRecords,
   fileIndex,
   installationSourceKey,

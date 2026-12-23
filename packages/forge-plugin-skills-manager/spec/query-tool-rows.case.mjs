@@ -9,7 +9,9 @@ import { QUERY_TOOL_NAMES, queryRowMeta } from '../lib/query-tools.js';
 
 const {
   QueryToolRow, queryRowModel, QueryTurnEntry, queryTurnModel, queryTurnDefinition, mergeQuerySkills, setupQueryToolViews,
-  QUERY_ROW_TOOL_NAMES, QUERY_TURN_KEY, queryRowLocales, createManagerNavigation, navigationPlan, locateExpansionKeys, matchWorkspaceRow, sessionWorkingDirectory, chooseWorkspaceSelection,
+  QUERY_ROW_TOOL_NAMES, QUERY_TURN_KEY, UPGRADE_CONFIRM_QUESTION_ID, queryRowLocales,
+  selectEnterpriseUpgradeQuestion, parseUpgradeConfirmDetail, EnterpriseUpgradeConfirmCard,
+  createManagerNavigation, navigationPlan, locateExpansionKeys, matchWorkspaceRow, sessionWorkingDirectory, chooseWorkspaceSelection,
 } = rowsModule;
 const h = React.createElement;
 const BASE = { 'status.enabled': '已启用', 'status.disabled': '已停用' };
@@ -338,6 +340,7 @@ test('装配：三处呈现各注册一次，入口可用性每次渲染时读�
     'tool.call.toolview',
     'tool.call.toolview',
     'conversation.chat.turnTail',
+    'conversation.composer',
   ]);
   assert.equal(h1.registered.length, 0, '宿主声明槽位之前不注册');
   assert.equal(h1.definitions.length, 1, '会话引擎到位即登记节点定义，不依赖槽位');
@@ -351,6 +354,7 @@ test('装配：三处呈现各注册一次，入口可用性每次渲染时读�
     ['tool.call.toolview', 'skills_uninstall', ''],
     ['tool.call.toolview', 'skills_update', ''],
     ['conversation.chat.turnTail', QUERY_TURN_KEY, 30],
+    ['conversation.composer', UPGRADE_CONFIRM_QUESTION_ID, ''],
   ]);
 
   let available = false;
@@ -382,12 +386,12 @@ test('装配：撤销后释放全部注册，迟到的槽位声明不再注册�
   const h1 = host();
   const release = setupQueryToolViews(h1.ctx, { ns: 'ns' });
   declare(h1);
-  assert.equal(h1.registered.length, 7);
+  assert.equal(h1.registered.length, 8);
   release();
   assert.ok(h1.registered.every(entry => entry.disposed));
   assert.equal(host.definitionDisposed, true, '节点定义随呈现一起撤销');
   declare(h1);
-  assert.equal(h1.registered.length, 7, '撤销之后宿主才声明的槽位不再注册');
+  assert.equal(h1.registered.length, 8, '撤销之后宿主才声明的槽位不再注册');
   release();
   h1.restore();
 
@@ -396,7 +400,7 @@ test('装配：撤销后释放全部注册，迟到的槽位声明不再注册�
   const dispose = setupQueryToolViews(h2.ctx, { ns: 'ns' });
   t.after(() => { host.rejectRow = host.rejectTail = false; dispose(); h2.restore(); });
   declare(h2);
-  assert.deepEqual(h2.registered.map(entry => entry.options.key ?? entry.options.id), ['skills_search', 'skills_install', 'skills_toggle', 'skills_uninstall', 'skills_update']);
+  assert.deepEqual(h2.registered.map(entry => entry.options.key ?? entry.options.id), ['skills_search', 'skills_install', 'skills_toggle', 'skills_uninstall', 'skills_update', UPGRADE_CONFIRM_QUESTION_ID]);
   assert.equal(h2.definitions.length, 1);
   host.rejectRow = host.rejectTail = false;
   assert.equal(h2.warnings.length, 2);
@@ -408,7 +412,7 @@ test('装配：撤销后释放全部注册，迟到的槽位声明不再注册�
   t.after(() => { host.noEngine = false; disposeThird(); h3.restore(); });
   declare(h3);
   assert.equal(h3.definitions.length, 0);
-  assert.equal(h3.registered.length, 7, '会话引擎缺席只少了入口的数据来源，七处呈现照常注册');
+  assert.equal(h3.registered.length, 8, '会话引擎缺席只少了入口的数据来源，八处呈现照常注册');
 
   for (const partial of [{ locale: { bind: () => () => '' } }, { locale: { bind: () => () => '' }, slots: { register() {} } }]) {
     assert.doesNotThrow(() => setupQueryToolViews(partial, { ns: 'ns' })());
@@ -709,4 +713,89 @@ test('写操作工具行投影（成功/取消/失败）与 git/trash 胶囊导�
   assert.deepEqual(entry.opened, [{ tab: 'git', name: 'git-reviewer' }, { tab: 'trash', name: 'old-skill' }]);
   assert.deepEqual(navigationPlan({ seq: 8, target: { tab: 'git', name: 'git-reviewer' } }), { tab: 'git-repos' });
   assert.deepEqual(navigationPlan({ seq: 9, target: { tab: 'trash', name: 'old-skill' } }), { tab: 'trash' });
+});
+
+test('对话内企业技能升级确认卡：「查看版本差异」作为独立按钮展开/收起 Diff，选项区只含升级决策且默认选中推荐项', async t => {
+  const answers = [];
+  const sampleDetail = [
+    '- **当前版本**：`v0.0.4` → **目标版本**：`v0.0.5`（命名空间：`public`）',
+    '- **目标位置**：全局技能（小原 Work DSH）',
+    '- **SKILL.md 变更**：SKILL.md 变更：+1 / -1 行',
+    '- **资源文件变更**：新增 0 · 修改 1 · 删除 0',
+    '',
+    '> **⚠ 检测到本地修改**：批准后将覆盖当前本地修改。',
+    '',
+    '### 版本差异',
+    '',
+    '```diff',
+    '@@ -1,2 +1,2 @@',
+    '-old rule',
+    '+new rule',
+    '```',
+    '',
+    '**涉及资源文件**：',
+    '  - `~ SKILL.md`',
+  ].join('\n');
+  const pending = {
+    kind: 'question',
+    key: 'q-upgrade-1',
+    questions: [{
+      id: UPGRADE_CONFIRM_QUESTION_ID,
+      header: '升级企业技能确认',
+      question: '确认将企业技能「demo-skill」从 v0.0.4 升级至 v0.0.5？',
+      detail: sampleDetail,
+      options: [
+        { label: '升级并保持启用（推荐）', description: '保持当前启用状态' },
+        { label: '升级并安全停用', description: '转为安全停用' },
+        { label: '取消', description: '取消本次升级' },
+      ],
+    }],
+    answer: async payload => { answers.push(payload); },
+  };
+
+  // 只匹配企业技能升级确认，不匹配其他问题
+  assert.equal(selectEnterpriseUpgradeQuestion({ kind: 'question', questions: [{ id: 'other', question: 'hi' }], answer: async () => {} }), null);
+  const matched = selectEnterpriseUpgradeQuestion(pending);
+  assert.ok(matched);
+
+  const parsed = parseUpgradeConfirmDetail(sampleDetail);
+  assert.equal(parsed.meta.length, 4);
+  assert.equal(parsed.warningIsLocalModified, true);
+  assert.equal(parsed.diffLines.length, 3);
+  assert.deepEqual(parsed.fileChanges, [{ kind: 'modified', path: 'SKILL.md' }]);
+
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(h(EnterpriseUpgradeConfirmCard, { matched, t: zh }));
+  });
+  t.after(() => act(() => renderer.unmount()));
+
+  // 初始状态：版本清晰展示，Diff 收起，「查看版本差异」是独立按钮而非 radio 选项
+  const initialBody = text(renderer.toJSON());
+  assert.ok(initialBody.includes('v0.0.4'));
+  assert.ok(initialBody.includes('v0.0.5'));
+  assert.ok(!initialBody.includes('-old rule'), 'Diff 默认收起');
+  const radios = renderer.root.findAll(node => node.type === 'button' && node.props.role === 'radio');
+  assert.equal(radios.length, 2, '选项区只保留两个升级决策，不含查看版本差异和重复取消');
+  assert.equal(radios[0].props['aria-checked'], true, '默认选中第一项「升级并保持启用（推荐）」');
+  assert.ok(text(radios[0]).includes('升级并保持启用'));
+  assert.ok(text(radios[0]).includes('推荐'));
+
+  // 点击「查看版本差异」按钮 -> 展开 Diff 并切换为「收起版本差异」
+  const diffBtn = buttons(renderer).find(b => text(b) === '查看版本差异');
+  assert.ok(diffBtn, '存在独立的「查看版本差异」按钮');
+  assert.equal(diffBtn.props.role, undefined, '不是 radio 选项');
+  await click(diffBtn);
+  const expandedBody = text(renderer.toJSON());
+  assert.ok(expandedBody.includes('-old rule'));
+  assert.ok(expandedBody.includes('+new rule'));
+  assert.ok(expandedBody.includes('~ SKILL.md'));
+  const hideBtn = buttons(renderer).find(b => text(b) === '收起版本差异');
+  assert.ok(hideBtn);
+
+  // 点击「确认」提交当前默认选中的推荐项
+  const submitBtn = buttons(renderer).find(b => text(b) === '确认');
+  assert.ok(submitBtn);
+  await click(submitBtn);
+  assert.deepEqual(answers, [{ answers: [{ id: UPGRADE_CONFIRM_QUESTION_ID, selected: ['升级并保持启用（推荐）'] }] }]);
 });

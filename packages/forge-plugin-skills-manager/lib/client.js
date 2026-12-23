@@ -487,6 +487,131 @@ var gitReposCss = `
 @media(max-width:520px){.dssm-git-skill{flex-direction:column}.dssm-git-repo-head{flex-wrap:wrap}}
 `;
 
+// src/manager-navigation.ts
+function navigationPlan(request) {
+  if (!request) return null;
+  const target = request.target;
+  if (target.tab === "panel") return { tab: "unchanged", reset: { nonce: request.seq } };
+  if (target.tab === "git") return { tab: "git-repos" };
+  if (target.tab === "trash") return { tab: "trash" };
+  const name2 = typeof target.name === "string" ? target.name.trim() : "";
+  if (!name2) return null;
+  if (target.tab === "enterprise") return { tab: "repositories", search: { query: name2, nonce: request.seq } };
+  const workspace = target.scope === "project" && typeof target.workspace === "string" && target.workspace ? target.workspace : "";
+  return {
+    tab: workspace ? "project" : "user",
+    name: name2,
+    source: typeof target.source === "string" ? target.source : "",
+    ...workspace ? { workspace } : {}
+  };
+}
+function locateExpansionKeys(scope, prefix, source, name2, roots) {
+  const candidates2 = source ? roots.filter((root4) => root4.key === source) : roots;
+  for (const root4 of candidates2) {
+    const skill = (root4.skills || []).find((item) => item.name === name2);
+    if (!skill) continue;
+    const keys2 = [JSON.stringify([scope, prefix, root4.key, "", "", ""])];
+    const categories = root4.categories || [];
+    if (categories.length) keys2.push(JSON.stringify(["category", prefix, root4.key, skill.categoryId && categories.some((item) => item.id === skill.categoryId) ? skill.categoryId : "none"]));
+    return keys2;
+  }
+  return [];
+}
+function normalizeWorkspacePath(value) {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const windows = /^[A-Za-z]:|^\\\\/.test(trimmed);
+  let normalized = windows ? trimmed.replace(/\\/g, "/").toLowerCase() : trimmed.replace(/\\/g, "/");
+  while (normalized.length > 1 && normalized.endsWith("/") && !(windows && /^[a-z]:\/$/.test(normalized))) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
+}
+function availableWorkspaceRows(rows) {
+  return rows.filter((row) => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
+}
+function workspaceRowBases(row) {
+  return [
+    ...row.registeredPaths,
+    ...typeof row.projectRoot === "string" ? [row.projectRoot] : [],
+    ...typeof row.path === "string" ? [row.path] : []
+  ].map(normalizeWorkspacePath).filter(Boolean);
+}
+function matchExactWorkspaceRow(rows, target) {
+  const wanted = normalizeWorkspacePath(target);
+  if (!wanted) return void 0;
+  return availableWorkspaceRows(rows).find((row) => workspaceRowBases(row).includes(wanted));
+}
+function matchWorkspaceRow(rows, target) {
+  const wanted = normalizeWorkspacePath(target);
+  if (!wanted) return void 0;
+  const exact = matchExactWorkspaceRow(rows, wanted);
+  if (exact) return exact;
+  let best;
+  for (const row of availableWorkspaceRows(rows)) {
+    for (const base of workspaceRowBases(row)) {
+      const prefix = base === "/" || /^[a-z]:\/$/.test(base) ? base : base + "/";
+      if (wanted.startsWith(prefix) && (!best || base.length > best.depth)) {
+        best = { row, depth: base.length };
+      }
+    }
+  }
+  return best?.row;
+}
+function sessionWorkingDirectory(snapshot, sessionId) {
+  if (!snapshot || !sessionId) return "";
+  const row = snapshot.byId?.[sessionId];
+  const nonEmpty = (value) => typeof value === "string" && value.trim() ? value.trim() : void 0;
+  return nonEmpty(snapshot.projectionsBySession?.[sessionId]?.values?.workingDirectory) ?? nonEmpty(row?.projectionValues?.workingDirectory) ?? nonEmpty(row?.cwd) ?? "";
+}
+function chooseWorkspaceSelection(rows, preference) {
+  const located = matchWorkspaceRow(rows, preference.target ?? "");
+  if (located) return { path: located.registeredPaths[0] || "", source: "explicit" };
+  const current = matchExactWorkspaceRow(rows, preference.current ?? "");
+  if (current) return { path: current.registeredPaths[0] || "", source: "explicit" };
+  const fromSession = matchWorkspaceRow(rows, preference.sessionDirectory ?? "");
+  if (fromSession) return { path: fromSession.registeredPaths[0] || "", source: "session" };
+  const retained = matchExactWorkspaceRow(rows, preference.retained ?? "");
+  if (retained) return { path: retained.registeredPaths[0] || "", source: "fallback" };
+  const fallback = availableWorkspaceRows(rows)[0];
+  if (fallback) return { path: fallback.registeredPaths[0] || "", source: "fallback" };
+  return { path: "", source: "none" };
+}
+function preferredProjectWorkspace(rows, sessionDirectory) {
+  const fromSession = matchWorkspaceRow(rows, sessionDirectory ?? "");
+  if (fromSession?.registeredPaths[0]) return fromSession.registeredPaths[0];
+  const first = rows.find((row) => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
+  return first?.registeredPaths[0] || "";
+}
+function defaultMarketDestination(rows, sessionDirectory) {
+  const workspace = preferredProjectWorkspace(rows, sessionDirectory);
+  if (workspace) return { scope: "workspace", location: "dsh", workspace, presetKey: "" };
+  return { scope: "user", location: "dsh", workspace: "", presetKey: "" };
+}
+function createManagerNavigation() {
+  let current = null;
+  let lastSeq = 0;
+  const listeners = /* @__PURE__ */ new Set();
+  return {
+    request(target) {
+      const seq = ++lastSeq;
+      current = Object.freeze({ seq, target: Object.freeze({ ...target }) });
+      for (const listener of [...listeners]) listener();
+      return seq;
+    },
+    read: () => current,
+    ack(seq) {
+      if (current && current.seq === seq) current = null;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    }
+  };
+}
+
 // src/nacos-detail.ts
 var React = __toESM(require("react"), 1);
 
@@ -16104,7 +16229,7 @@ function NacosDetailDialog(props) {
           uncertain ? h(Button2, { variant: "outline", size: "sm", disabled: props.checking, onClick: props.onCheck }, t("nacos.checkResult")) : null,
           props.onNavigate ? h(Button2, { variant: "outline", size: "sm", onClick: props.onNavigate }, t(project ? "nacos.openProject" : "nacos.openGlobal")) : null,
           h(Button2, { variant: "outline", size: "sm", onClick: installing ? props.onCancel : props.onClose }, t(installing ? "btn.cancel" : "btn.close")),
-          h(Button2, { variant: "primary", size: "sm", disabled: !detail || loading || installing || uncertain || !props.ready, onClick: props.onInstall }, t(installing ? "nacos.downloading" : props.installed ? "nacos.downloaded" : "nacos.download"))
+          props.updateAvailable && props.onReviewUpgrade ? h(Button2, { variant: "primary", size: "sm", disabled: !detail || loading || installing || uncertain, onClick: props.onReviewUpgrade }, t("nacos.reviewUpgrade")) : h(Button2, { variant: "primary", size: "sm", disabled: !detail || loading || installing || uncertain || !props.ready, onClick: props.onInstall }, t(installing ? "nacos.downloading" : props.installed ? "nacos.downloaded" : "nacos.download"))
         )
       )
     },
@@ -16139,17 +16264,23 @@ function NacosDetailDialog(props) {
           "section",
           { className: "dssm-nacos-destination", "aria-label": t("nacos.choose") },
           h("h3", null, t("nacos.choose")),
-          props.installationStatus ? h("p", { className: "dssm-nacos-installation", role: "status" }, props.installationStatus) : null,
+          props.installationStatus ? h("p", {
+            className: "dssm-nacos-installation" + (props.installationStatusKind === "update" ? " is-update" : props.installationStatusKind === "modified" ? " is-modified" : props.installationStatusKind === "legacy" ? " is-legacy" : ""),
+            role: "status"
+          }, props.installationStatus) : null,
+          props.legacy ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.legacyHint")) : null,
           h(
             "div",
             { className: "dssm-nacos-scope", role: "group", "aria-label": t("nacos.choose") },
-            ["user", "workspace"].map((scope) => h(Button2, {
+            ["workspace", "user"].map((scope) => h(Button2, {
               key: scope,
               size: "sm",
               variant: target.scope === scope ? "primary" : "outline",
               "aria-pressed": target.scope === scope,
               disabled: installing,
-              onClick: () => props.onTarget({ ...target, scope, location: "dsh", workspace: "", presetKey: "" })
+              onClick: () => props.onTarget(
+                scope === "workspace" ? { ...target, scope: "workspace", location: "dsh", workspace: target.scope === "workspace" ? target.workspace : props.defaultWorkspace || "", presetKey: "" } : { ...target, scope: "user", location: "dsh", workspace: "", presetKey: "" }
+              )
             }, t(scope === "user" ? "nacos.global" : "nacos.project")))
           ),
           project ? h(
@@ -16171,6 +16302,133 @@ function NacosDetailDialog(props) {
           h("p", { className: "dssm-nacos-note" }, t("nacos.localOnly"))
         ),
         installing ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.cancelHint")) : null
+      ) : null
+    )
+  );
+}
+function NacosUpgradeDialog(props) {
+  const { Modal: Modal2, Button: Button2, t, skillName, targetLabel, diff, loading, error, upgrading, uncertain, checking } = props;
+  const canSubmit = !!diff && !loading && !upgrading && !uncertain && (!diff.localModified || props.confirmOverwrite);
+  const addedFiles = diff ? diff.fileChanges.filter((c) => c.kind === "added").length : 0;
+  const modifiedFiles = diff ? diff.fileChanges.filter((c) => c.kind === "modified").length : 0;
+  const removedFiles = diff ? diff.fileChanges.filter((c) => c.kind === "removed").length : 0;
+  const fallbackText = diff?.skillMdDiff.fallbackReason ? diff.skillMdDiff.fallbackReason === "tooLarge" ? t("nacos.upgradeDiffTooLarge") : diff.skillMdDiff.fallbackReason === "tooManyChanges" ? t("nacos.upgradeDiffTooManyChanges", { added: diff.skillMdDiff.addedLines, removed: diff.skillMdDiff.removedLines }) : diff.skillMdDiff.fallbackReason === "binary" ? t("nacos.upgradeDiffBinary") : t("nacos.upgradeDiffMissingLocal") : null;
+  return h(
+    Modal2,
+    {
+      title: t("nacos.upgradeTitle", { name: skillName }),
+      className: "dssm-nacos-dialog",
+      contentClassName: "dssm-nacos-dialog-content",
+      closeLabel: t("btn.close"),
+      onClose: props.onClose,
+      footer: h(
+        "div",
+        { className: "dssm-nacos-footer" },
+        h("span", { className: "dssm-nacos-note" }, t("nacos.upgradeSafetyNote")),
+        h(
+          "div",
+          { className: "dssm-nacos-actions" },
+          uncertain ? h(Button2, { variant: "outline", size: "sm", disabled: checking, onClick: props.onCheck }, t("nacos.upgradeCheckResult")) : null,
+          !upgrading ? h(Button2, { variant: "outline", size: "sm", onClick: props.onBack }, t("nacos.upgradeBack")) : null,
+          h(Button2, { variant: "outline", size: "sm", onClick: upgrading ? props.onCancel : props.onClose }, t(upgrading ? "btn.cancel" : "btn.close")),
+          h(
+            Button2,
+            { variant: "primary", size: "sm", disabled: !canSubmit, onClick: props.onUpgrade },
+            t(upgrading ? "nacos.upgrading" : diff?.localModified ? "nacos.upgradeApplyOverwrite" : "nacos.upgradeApply")
+          )
+        )
+      )
+    },
+    h(
+      "div",
+      { className: "dssm-nacos-detail" },
+      uncertain ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.upgradePending")) : null,
+      h(
+        "div",
+        { className: "dssm-nacos-upgrade-meta" },
+        h("span", null, t("nacos.upgradeTarget", { target: targetLabel })),
+        diff ? h("span", { className: "dssm-nacos-version" }, diff.fromVersion ? t("nacos.upgradeVersionRange", { from: diff.fromVersion, to: diff.toVersion }) : t("nacos.upgradeVersionTo", { to: diff.toVersion })) : null
+      ),
+      loading ? h("div", { className: "dssm-nacos-loading", role: "status" }, t("nacos.upgradeLoading")) : null,
+      error ? h(
+        "div",
+        { className: "dssm-nacos-notice is-error", role: "alert" },
+        h("span", null, error),
+        !loading && !upgrading && (props.stalePreview || !diff) ? h(Button2, { variant: "outline", size: "sm", onClick: props.onReloadDiff }, t(props.stalePreview ? "nacos.upgradeRefreshDiff" : "nacos.retry")) : null
+      ) : null,
+      diff ? h(
+        React.Fragment,
+        null,
+        h(
+          "p",
+          { className: "dssm-nacos-note", role: "status" },
+          t("nacos.upgradeDiffSummary", { added: diff.skillMdDiff.addedLines, removed: diff.skillMdDiff.removedLines })
+        ),
+        fallbackText ? h("div", { className: "dssm-nacos-notice is-warning", role: "status" }, h("span", null, fallbackText)) : null,
+        diff.skillMdDiff.identical ? h("p", { className: "dssm-nacos-note" }, t("nacos.upgradeDiffIdentical")) : diff.skillMdDiff.hunks.length > 0 ? h(
+          "div",
+          { className: "dssm-nacos-diff-box", role: "region", "aria-label": "SKILL.md diff" },
+          diff.skillMdDiff.hunks.map((hunk, hunkIdx) => h(
+            React.Fragment,
+            { key: hunkIdx },
+            h("div", { className: "dssm-nacos-diff-hunk" }, `@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@`),
+            hunk.lines.map((line, lineIdx) => h(
+              "div",
+              {
+                key: `${hunkIdx}-${lineIdx}`,
+                className: `dssm-nacos-diff-line is-${line.kind}`
+              },
+              h("span", { className: "dssm-nacos-diff-ln" }, line.oldLine ?? ""),
+              h("span", { className: "dssm-nacos-diff-ln" }, line.newLine ?? ""),
+              h("span", { className: "dssm-nacos-diff-sign" }, line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "),
+              h("span", { className: "dssm-nacos-diff-text" }, line.text)
+            ))
+          ))
+        ) : null,
+        diff.skillMdDiff.truncated && diff.skillMdDiff.omittedLines && !fallbackText ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.upgradeDiffTruncated", { count: diff.skillMdDiff.omittedLines })) : null,
+        diff.fileChanges.length > 0 ? h(
+          React.Fragment,
+          null,
+          h("p", { className: "dssm-nacos-note" }, t("nacos.upgradeFileChanges", { added: addedFiles, modified: modifiedFiles, removed: removedFiles })),
+          h(
+            "div",
+            { className: "dssm-nacos-diff-files" },
+            diff.fileChanges.map((change) => h(
+              "div",
+              { key: `${change.kind}:${change.path}`, className: `dssm-nacos-diff-file is-${change.kind}` },
+              h("span", null, change.kind === "added" ? "+" : change.kind === "removed" ? "-" : "~"),
+              h("span", null, change.path)
+            ))
+          )
+        ) : h("p", { className: "dssm-nacos-note" }, t("nacos.upgradeNoFileChanges")),
+        diff.localModified ? h(
+          React.Fragment,
+          null,
+          h("div", { className: "dssm-nacos-notice is-warning", role: "alert" }, h("span", null, t("nacos.upgradeModifiedWarn"))),
+          h(
+            "label",
+            { className: "dssm-nacos-check" },
+            h("input", {
+              type: "checkbox",
+              checked: props.confirmOverwrite,
+              disabled: upgrading || uncertain,
+              onChange: (event) => props.onConfirmOverwrite(event.target.checked)
+            }),
+            h("span", null, t("nacos.upgradeConfirmOverwrite"))
+          )
+        ) : null,
+        diff.currentlyEnabled ? h(
+          "label",
+          { className: "dssm-nacos-check" },
+          h("input", {
+            type: "checkbox",
+            checked: props.keepEnabled,
+            disabled: upgrading || uncertain,
+            onChange: (event) => props.onKeepEnabled(event.target.checked)
+          }),
+          h("span", null, t("nacos.upgradeKeepEnabled"))
+        ) : h("p", { className: "dssm-nacos-note" }, t("nacos.upgradeDisabledNote")),
+        upgrading ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.cancelHint")) : null
       ) : null
     )
   );
@@ -16476,7 +16734,7 @@ function createGitReposUI({
     { className: open ? "dssm-fold-chevron is-open" : "dssm-fold-chevron", viewBox: "0 0 12 12", width: 12, height: 12, "aria-hidden": true },
     h5("path", { d: "M3 4.5L6 7.5L9 4.5", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" })
   );
-  return function useGitReposUI2({ active, pendingMutation, t, onInstalled, onNavigate }) {
+  return function useGitReposUI2({ active, pendingMutation, sessionDirectory, t, onInstalled, onNavigate }) {
     const [listing, setListing] = react2.useState(null);
     const [listLoading, setListLoading] = react2.useState(false);
     const [listError, setListError] = react2.useState(null);
@@ -16524,6 +16782,10 @@ function createGitReposUI({
     const installController = react2.useRef(null);
     const reviewController = react2.useRef(null);
     const mounted = react2.useRef(true);
+    const targetTouchedRef = react2.useRef(false);
+    const sessionDirectoryRef = react2.useRef(sessionDirectory || "");
+    sessionDirectoryRef.current = sessionDirectory || "";
+    const preferredWorkspace = preferredProjectWorkspace(workspaces, sessionDirectory);
     react2.useEffect(() => {
       mounted.current = true;
       return () => {
@@ -16598,6 +16860,9 @@ function createGitReposUI({
         setRoots(
           localState.roots.filter((root4) => root4.key === "dsh").map((root4) => ({ key: "dsh", path: root4.path, label: "DSH", available: root4.mutable !== false }))
         );
+        if (!targetTouchedRef.current) {
+          setTarget(defaultMarketDestination(projects.items, sessionDirectoryRef.current));
+        }
       }).catch((caught) => {
         if (mounted.current && epoch === detailEpoch.current && !controller.signal.aborted) {
           setDetailError(translateError2(t, caught));
@@ -16615,6 +16880,10 @@ function createGitReposUI({
     const installKey = JSON.stringify([selected?.repo.id, selected?.skill.path, target.scope, target.workspace]);
     const pendingInstall = pendingInstalls.get(installKey);
     const uncertain = !!pendingInstall && !installing;
+    react2.useEffect(() => {
+      if (!active || !selected || !detail || installing || uncertain || targetTouchedRef.current || !sessionDirectory || !workspaces.length) return;
+      setTarget(defaultMarketDestination(workspaces, sessionDirectory));
+    }, [active, selected, detail, installing, uncertain, sessionDirectory, workspaces]);
     const chosenWorkspace = workspaces.find((row) => row.registeredPaths[0] === target.workspace);
     const workspacePath = chosenWorkspace?.projectRoot || chosenWorkspace?.path;
     const matchedCopy = detail?.installations?.find(
@@ -17028,10 +17297,11 @@ function createGitReposUI({
     }
     function openDetail(repo, skill) {
       if (installController.current) return;
+      targetTouchedRef.current = false;
       setDetail(null);
       setDetailError(null);
       setDetailLoading(true);
-      setTarget(defaultDestination2());
+      setTarget(defaultMarketDestination(workspaces, sessionDirectoryRef.current));
       setSelected({ repo, skill });
     }
     function closeDetail() {
@@ -17558,7 +17828,7 @@ function createGitReposUI({
               h5(
                 "div",
                 { className: "dssm-git-scope", role: "group", "aria-label": t("gitRepos.choose") },
-                ["user", "workspace"].map(
+                ["workspace", "user"].map(
                   (destScope) => h5(
                     Button2,
                     {
@@ -17567,7 +17837,12 @@ function createGitReposUI({
                       variant: target.scope === destScope ? "primary" : "outline",
                       "aria-pressed": target.scope === destScope,
                       disabled: installing,
-                      onClick: () => setTarget({ ...target, scope: destScope, location: "dsh", workspace: "", presetKey: "" })
+                      onClick: () => {
+                        targetTouchedRef.current = true;
+                        setTarget(
+                          destScope === "workspace" ? { ...target, scope: "workspace", location: "dsh", workspace: target.scope === "workspace" ? target.workspace : preferredWorkspace, presetKey: "" } : { ...target, scope: "user", location: "dsh", workspace: "", presetKey: "" }
+                        );
+                      }
                     },
                     t(destScope === "user" ? "gitRepos.global" : "gitRepos.project")
                   )
@@ -17588,6 +17863,7 @@ function createGitReposUI({
                   })),
                   onChange: (value) => {
                     if (!installing && workspaces.some((row) => row.available && row.registeredPaths[0] === value)) {
+                      targetTouchedRef.current = true;
                       setTarget({ ...target, workspace: value });
                     }
                   }
@@ -17774,120 +18050,6 @@ var managementLocales = {
   }
 };
 
-// src/manager-navigation.ts
-function navigationPlan(request) {
-  if (!request) return null;
-  const target = request.target;
-  if (target.tab === "panel") return { tab: "unchanged", reset: { nonce: request.seq } };
-  if (target.tab === "git") return { tab: "git-repos" };
-  if (target.tab === "trash") return { tab: "trash" };
-  const name2 = typeof target.name === "string" ? target.name.trim() : "";
-  if (!name2) return null;
-  if (target.tab === "enterprise") return { tab: "repositories", search: { query: name2, nonce: request.seq } };
-  const workspace = target.scope === "project" && typeof target.workspace === "string" && target.workspace ? target.workspace : "";
-  return {
-    tab: workspace ? "project" : "user",
-    name: name2,
-    source: typeof target.source === "string" ? target.source : "",
-    ...workspace ? { workspace } : {}
-  };
-}
-function locateExpansionKeys(scope, prefix, source, name2, roots) {
-  const candidates2 = source ? roots.filter((root4) => root4.key === source) : roots;
-  for (const root4 of candidates2) {
-    const skill = (root4.skills || []).find((item) => item.name === name2);
-    if (!skill) continue;
-    const keys2 = [JSON.stringify([scope, prefix, root4.key, "", "", ""])];
-    const categories = root4.categories || [];
-    if (categories.length) keys2.push(JSON.stringify(["category", prefix, root4.key, skill.categoryId && categories.some((item) => item.id === skill.categoryId) ? skill.categoryId : "none"]));
-    return keys2;
-  }
-  return [];
-}
-function normalizeWorkspacePath(value) {
-  const trimmed = value.trim();
-  if (!trimmed) return "";
-  const windows = /^[A-Za-z]:|^\\\\/.test(trimmed);
-  let normalized = windows ? trimmed.replace(/\\/g, "/").toLowerCase() : trimmed.replace(/\\/g, "/");
-  while (normalized.length > 1 && normalized.endsWith("/") && !(windows && /^[a-z]:\/$/.test(normalized))) {
-    normalized = normalized.slice(0, -1);
-  }
-  return normalized;
-}
-function availableWorkspaceRows(rows) {
-  return rows.filter((row) => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
-}
-function workspaceRowBases(row) {
-  return [
-    ...row.registeredPaths,
-    ...typeof row.projectRoot === "string" ? [row.projectRoot] : [],
-    ...typeof row.path === "string" ? [row.path] : []
-  ].map(normalizeWorkspacePath).filter(Boolean);
-}
-function matchExactWorkspaceRow(rows, target) {
-  const wanted = normalizeWorkspacePath(target);
-  if (!wanted) return void 0;
-  return availableWorkspaceRows(rows).find((row) => workspaceRowBases(row).includes(wanted));
-}
-function matchWorkspaceRow(rows, target) {
-  const wanted = normalizeWorkspacePath(target);
-  if (!wanted) return void 0;
-  const exact = matchExactWorkspaceRow(rows, wanted);
-  if (exact) return exact;
-  let best;
-  for (const row of availableWorkspaceRows(rows)) {
-    for (const base of workspaceRowBases(row)) {
-      const prefix = base === "/" || /^[a-z]:\/$/.test(base) ? base : base + "/";
-      if (wanted.startsWith(prefix) && (!best || base.length > best.depth)) {
-        best = { row, depth: base.length };
-      }
-    }
-  }
-  return best?.row;
-}
-function sessionWorkingDirectory(snapshot, sessionId) {
-  if (!snapshot || !sessionId) return "";
-  const row = snapshot.byId?.[sessionId];
-  const nonEmpty = (value) => typeof value === "string" && value.trim() ? value.trim() : void 0;
-  return nonEmpty(snapshot.projectionsBySession?.[sessionId]?.values?.workingDirectory) ?? nonEmpty(row?.projectionValues?.workingDirectory) ?? nonEmpty(row?.cwd) ?? "";
-}
-function chooseWorkspaceSelection(rows, preference) {
-  const located = matchWorkspaceRow(rows, preference.target ?? "");
-  if (located) return { path: located.registeredPaths[0] || "", source: "explicit" };
-  const current = matchExactWorkspaceRow(rows, preference.current ?? "");
-  if (current) return { path: current.registeredPaths[0] || "", source: "explicit" };
-  const fromSession = matchWorkspaceRow(rows, preference.sessionDirectory ?? "");
-  if (fromSession) return { path: fromSession.registeredPaths[0] || "", source: "session" };
-  const retained = matchExactWorkspaceRow(rows, preference.retained ?? "");
-  if (retained) return { path: retained.registeredPaths[0] || "", source: "fallback" };
-  const fallback = availableWorkspaceRows(rows)[0];
-  if (fallback) return { path: fallback.registeredPaths[0] || "", source: "fallback" };
-  return { path: "", source: "none" };
-}
-function createManagerNavigation() {
-  let current = null;
-  let lastSeq = 0;
-  const listeners = /* @__PURE__ */ new Set();
-  return {
-    request(target) {
-      const seq = ++lastSeq;
-      current = Object.freeze({ seq, target: Object.freeze({ ...target }) });
-      for (const listener of [...listeners]) listener();
-      return seq;
-    },
-    read: () => current,
-    ack(seq) {
-      if (current && current.seq === seq) current = null;
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    }
-  };
-}
-
 // src/nacos-styles.ts
 var nacosCss = `
 .dssm-nacos{display:flex;flex-direction:column;gap:14px;min-width:0;container-type:inline-size}
@@ -17917,6 +18079,9 @@ var nacosCss = `
 .dssm-nacos-description{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .dssm-nacos-installations{display:flex;flex-wrap:wrap;gap:4px 8px;min-width:0}
 .dssm-nacos-installation{margin:0;padding:2px 7px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs,4px);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-1);overflow-wrap:anywhere}
+.dssm-nacos-installation.is-update{color:var(--dsw-alias-state-business-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent);font-weight:500}
+.dssm-nacos-installation.is-modified{color:var(--dsw-alias-state-warn-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 45%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 10%,transparent);font-weight:500}
+.dssm-nacos-installation.is-legacy{color:var(--dsw-alias-label-tertiary);border-style:dashed}
 .dssm-nacos-card-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px 12px;flex-wrap:wrap;margin-top:auto}
 .dssm-nacos-card-actions>button{flex:none;margin-left:auto}
 .dssm-nacos-meta{display:flex;align-items:center;gap:12px;flex:1 1 180px;min-width:0;min-height:18px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
@@ -17975,7 +18140,27 @@ var nacosCss = `
 .dssm-nacos-note{margin:0}
 .dssm-nacos-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;width:100%}
 .dssm-nacos-footer .dssm-nacos-actions{margin-left:auto}
-.dssm-nacos :is(button,summary):focus-visible,.dssm-nacos-dialog :is(a,button,summary):focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px}
+.dssm-nacos-upgrade-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.dssm-nacos-diff-files{display:flex;flex-direction:column;gap:4px;max-height:140px;overflow:auto;padding:8px 10px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Consolas,monospace);font-size:12px;line-height:18px}
+.dssm-nacos-diff-file{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.dssm-nacos-diff-file.is-added{color:var(--dsw-alias-state-success-primary)}
+.dssm-nacos-diff-file.is-modified{color:var(--dsw-alias-state-warn-primary)}
+.dssm-nacos-diff-file.is-removed{color:var(--dsw-alias-state-error-primary)}
+.dssm-nacos-diff-box{display:flex;flex-direction:column;max-height:320px;overflow:auto;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Consolas,monospace);font-size:12px;line-height:18px}
+.dssm-nacos-diff-hunk{padding:3px 10px;background:var(--dsw-alias-bg-layer-2);border-top:0.5px solid var(--dsw-alias-border-l1);border-bottom:0.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+.dssm-nacos-diff-hunk:first-child{border-top:0}
+.dssm-nacos-diff-line{display:grid;grid-template-columns:36px 36px 16px minmax(0,1fr);gap:4px;padding:1px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.dssm-nacos-diff-line.is-added{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 12%,transparent);color:var(--dsw-alias-state-success-primary)}
+.dssm-nacos-diff-line.is-removed{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 12%,transparent);color:var(--dsw-alias-state-error-primary)}
+.dssm-nacos-diff-line.is-context{color:var(--dsw-alias-label-secondary)}
+.dssm-nacos-diff-ln{text-align:right;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;user-select:none}
+.dssm-nacos-diff-sign{text-align:center;user-select:none;font-weight:600}
+.dssm-nacos-diff-text{min-width:0;color:var(--dsw-alias-label-primary)}
+.dssm-nacos-diff-line.is-added .dssm-nacos-diff-text{color:var(--dsw-alias-state-success-primary)}
+.dssm-nacos-diff-line.is-removed .dssm-nacos-diff-text{color:var(--dsw-alias-state-error-primary)}
+.dssm-nacos-check{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);cursor:pointer}
+.dssm-nacos-check input{margin-top:3px;flex:none}
+.dssm-nacos :is(button,summary,input):focus-visible,.dssm-nacos-dialog :is(a,button,summary,input):focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px}
 @container (min-width:640px){.dssm-nacos-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dssm-nacos-card{min-height:154px}}
 @media(max-width:480px){.dssm-nacos-notice{align-items:flex-start;flex-direction:column}.dssm-nacos-tools{gap:6px}.dssm-nacos-card{padding:12px}.dssm-nacos-card-head{flex-wrap:wrap}.dssm-nacos-card-head h4{flex-basis:calc(100% - 42px)}.dssm-nacos-card-head .dssm-nacos-version{margin:0 0 0 40px;max-width:calc(100% - 40px)}}
 @media(prefers-reduced-motion:reduce){.dssm-nacos-card,.dssm-nacos-grid{transition:none}.dssm-nacos-refresh.is-loading svg,.dssm-nacos-loading::before{animation:none}}
@@ -18019,6 +18204,49 @@ var nacosLocales = {
     "nacos.installPending": "\u4E0B\u8F7D\u5F85\u786E\u8BA4",
     "nacos.installUnavailable": "\u4E0B\u8F7D\u72B6\u6001\u6682\u4E0D\u53EF\u6838\u9A8C\uFF0C\u8BF7\u68C0\u67E5\u672C\u5730\u6280\u80FD\u540E\u5237\u65B0\u3002",
     "nacos.projectCopies": "\u9879\u76EE\u6280\u80FD\uFF08{count}\uFF09",
+    "nacos.updateBadge": "\u53EF\u66F4\u65B0 v{from} \u2192 v{to}",
+    "nacos.updateBadgeModified": "\u53EF\u66F4\u65B0 v{from} \u2192 v{to} \xB7 \u672C\u5730\u5DF2\u4FEE\u6539",
+    "nacos.upgradeToBadge": "\u53EF\u5347\u7EA7\u81F3 v{to}",
+    "nacos.upgradeToBadgeModified": "\u53EF\u5347\u7EA7\u81F3 v{to} \xB7 \u672C\u5730\u5DF2\u4FEE\u6539",
+    "nacos.legacyBadge": "\u7248\u672C\u672A\u77E5",
+    "nacos.legacyHint": "\u68C0\u6D4B\u5230\u65E7\u7248\u4F01\u4E1A\u5E93\u5B89\u88C5\u8BB0\u5F55\uFF08\u7248\u672C\u672A\u77E5\uFF09\uFF0C\u8BF7\u5148\u5728\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u79FB\u5165\u56DE\u6536\u7AD9\u540E\u91CD\u65B0\u5B89\u88C5\uFF0C\u4EE5\u542F\u7528\u66F4\u65B0\u8FFD\u8E2A\u3002",
+    "nacos.updateAvailableStatus": "\u5F53\u524D\u5DF2\u5B89\u88C5 v{from}\uFF0C\u53EF\u5347\u7EA7\u81F3 v{to}",
+    "nacos.updateAvailableModifiedStatus": "\u5F53\u524D\u5DF2\u5B89\u88C5 v{from}\uFF08\u672C\u5730\u5DF2\u4FEE\u6539\uFF09\uFF0C\u53EF\u5347\u7EA7\u81F3 v{to}",
+    "nacos.upgradeToStatus": "\u5DF2\u5B89\u88C5\u65E7\u7248\u526F\u672C\uFF0C\u53EF\u5347\u7EA7\u81F3 v{to}",
+    "nacos.upgradeToModifiedStatus": "\u5DF2\u5B89\u88C5\u65E7\u7248\u526F\u672C\uFF08\u672C\u5730\u5DF2\u4FEE\u6539\uFF09\uFF0C\u53EF\u5347\u7EA7\u81F3 v{to}",
+    "nacos.reviewUpgrade": "\u67E5\u770B\u53D8\u66F4\u5E76\u5347\u7EA7",
+    "nacos.upgradeTitle": "\u67E5\u770B\u53D8\u66F4\u5E76\u5347\u7EA7\uFF1A{name}",
+    "nacos.upgradeLoading": "\u6B63\u5728\u5BF9\u6BD4\u672C\u5730\u4E0E\u8FDC\u7AEF\u53D8\u66F4\u2026",
+    "nacos.upgradeVersionRange": "v{from} \u2192 v{to}",
+    "nacos.upgradeVersionTo": "\u5347\u7EA7\u81F3 v{to}",
+    "nacos.upgradeTarget": "\u76EE\u6807\u4F4D\u7F6E\uFF1A{target}",
+    "nacos.upgradeDiffSummary": "SKILL.md \u53D8\u66F4\uFF1A+{added} / -{removed} \u884C",
+    "nacos.upgradeDiffIdentical": "SKILL.md \u5185\u5BB9\u4E0E\u8FDC\u7AEF\u7248\u672C\u4E00\u81F4\uFF0C\u65E0\u6587\u672C\u5DEE\u5F02\u3002",
+    "nacos.upgradeDiffTruncated": "\u5DEE\u5F02\u5185\u5BB9\u8F83\u957F\uFF0C\u5DF2\u622A\u65AD\u5C55\u793A\uFF0C\u5176\u4F59 {count} \u884C\u672A\u5C55\u5F00\u3002",
+    "nacos.upgradeDiffTooLarge": "SKILL.md \u8D85\u51FA\u5728\u7EBF\u9010\u884C\u5BF9\u6BD4\u5927\u5C0F\u6216\u884C\u6570\u4E0A\u9650\uFF0C\u8BF7\u6838\u5BF9\u8D44\u6E90\u53D8\u66F4\u540E\u8C28\u614E\u5347\u7EA7\u3002",
+    "nacos.upgradeDiffTooManyChanges": "SKILL.md \u6539\u52A8\u5E45\u5EA6\u8F83\u5927\uFF08+{added} / -{removed} \u884C\uFF09\uFF0C\u5DF2\u7701\u7565\u9010\u884C\u7EC6\u8282\u3002",
+    "nacos.upgradeDiffBinary": "SKILL.md \u5305\u542B\u975E UTF-8 \u5185\u5BB9\uFF0C\u65E0\u6CD5\u8FDB\u884C\u6587\u672C\u9010\u884C\u5BF9\u6BD4\u3002",
+    "nacos.upgradeDiffMissingLocal": "\u672C\u5730\u526F\u672C\u7F3A\u5C11 SKILL.md\uFF0C\u5347\u7EA7\u5C06\u5199\u5165\u8FDC\u7AEF\u5B8C\u6574\u6587\u4EF6\u3002",
+    "nacos.upgradeFileChanges": "\u8D44\u6E90\u6587\u4EF6\u53D8\u66F4\uFF1A\u65B0\u589E {added} \xB7 \u4FEE\u6539 {modified} \xB7 \u5220\u9664 {removed}",
+    "nacos.upgradeNoFileChanges": "\u672C\u5730\u8D44\u6E90\u6587\u4EF6\u4E0E\u8FDC\u7AEF\u4E00\u81F4\uFF0C\u4EC5\u66F4\u65B0\u7248\u672C\u8BB0\u5F55\u3002",
+    "nacos.upgradeModifiedWarn": "\u68C0\u6D4B\u5230\u672C\u5730\u6587\u4EF6\u5DF2\u88AB\u624B\u52A8\u4FEE\u6539\u3002\u7EE7\u7EED\u5347\u7EA7\u5C06\u8986\u76D6\u672C\u5730\u4FEE\u6539\uFF08\u672C\u5730\u4FEE\u6539\u4E0D\u4F1A\u4E0A\u4F20\u5230\u4F01\u4E1A\u6280\u80FD\u5E93\uFF0C\u5347\u7EA7\u5931\u8D25\u5C06\u81EA\u52A8\u56DE\u6EDA\u539F\u7248\u672C\uFF09\u3002",
+    "nacos.upgradeConfirmOverwrite": "\u786E\u8BA4\u8986\u76D6\u672C\u5730\u4FEE\u6539",
+    "nacos.upgradeKeepEnabled": "\u5347\u7EA7\u540E\u4FDD\u6301\u5F53\u524D\u542F\u7528\u72B6\u6001\uFF08\u53D6\u6D88\u52FE\u9009\u5219\u5347\u7EA7\u540E\u8F6C\u4E3A\u5B89\u5168\u505C\u7528\uFF09",
+    "nacos.upgradeDisabledNote": "\u5F53\u524D\u4E3A\u505C\u7528\u72B6\u6001\uFF0C\u5347\u7EA7\u540E\u4ECD\u4FDD\u6301\u505C\u7528\u3002",
+    "nacos.upgradeSafetyNote": "\u5347\u7EA7\u91C7\u7528\u539F\u5B50\u66FF\u6362\uFF0C\u5931\u8D25\u81EA\u52A8\u56DE\u6EDA\u539F\u7248\u672C\u3002",
+    "nacos.upgradeApply": "\u786E\u8BA4\u5347\u7EA7",
+    "nacos.upgradeApplyOverwrite": "\u786E\u8BA4\u8986\u76D6\u5E76\u5347\u7EA7",
+    "nacos.upgrading": "\u6B63\u5728\u5347\u7EA7\u2026",
+    "nacos.upgradeBack": "\u8FD4\u56DE\u8BE6\u60C5",
+    "nacos.upgradeRefreshDiff": "\u91CD\u65B0\u83B7\u53D6\u53D8\u66F4",
+    "nacos.upgradeCheckResult": "\u6838\u5BF9\u5347\u7EA7\u7ED3\u679C",
+    "nacos.upgradePending": "\u5347\u7EA7\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\uFF0C\u8BF7\u6838\u5BF9\u7ED3\u679C\u6216\u5230\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u67E5\u770B\uFF0C\u52FF\u91CD\u590D\u5347\u7EA7\u3002",
+    "nacos.upgradeDoneDisabled": "\u5DF2\u5C06 {name} \u4ECE v{from} \u5347\u7EA7\u81F3 v{to}\uFF0C\u5F53\u524D\u5DF2\u8F6C\u4E3A\u5B89\u5168\u505C\u7528\uFF0C\u8BF7\u590D\u6838\u540E\u624B\u52A8\u542F\u7528\u3002",
+    "nacos.upgradeDoneEnabled": "\u5DF2\u5C06 {name} \u4ECE v{from} \u5347\u7EA7\u81F3 v{to}\uFF0C\u5E76\u4FDD\u6301\u542F\u7528\u72B6\u6001\u3002",
+    "nacos.upgradeDoneLegacyDisabled": "\u5DF2\u5C06 {name} \u5347\u7EA7\u81F3 v{to}\uFF0C\u5F53\u524D\u5DF2\u8F6C\u4E3A\u5B89\u5168\u505C\u7528\uFF0C\u8BF7\u590D\u6838\u540E\u624B\u52A8\u542F\u7528\u3002",
+    "nacos.upgradeDoneLegacyEnabled": "\u5DF2\u5C06 {name} \u5347\u7EA7\u81F3 v{to}\uFF0C\u5E76\u4FDD\u6301\u542F\u7528\u72B6\u6001\u3002",
+    "nacos.upgradeConfirmed": "\u5DF2\u786E\u8BA4 {name} \u5347\u7EA7\u5B8C\u6210\uFF0C\u8BF7\u5728\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u67E5\u770B\u5F53\u524D\u542F\u7528\u72B6\u6001\u3002",
+    "nacos.upgradeRefreshWarning": "\u6280\u80FD\u5DF2\u5347\u7EA7\uFF0C\u4F46\u672C\u5730\u5217\u8868\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u6280\u80FD\u9875\u67E5\u770B\u6700\u65B0\u72B6\u6001\uFF0C\u52FF\u91CD\u590D\u5347\u7EA7\u3002",
     "nacos.checkResult": "\u6838\u5BF9\u4E0B\u8F7D\u7ED3\u679C",
     "nacos.pending": "\u4E0B\u8F7D\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\uFF0C\u8BF7\u6838\u5BF9\u7ED3\u679C\u6216\u5230\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u67E5\u770B\uFF0C\u52FF\u91CD\u590D\u4E0B\u8F7D\u3002",
     "nacos.confirmed": "\u5DF2\u786E\u8BA4 {name} \u5DF2\u4E0B\u8F7D\uFF0C\u8BF7\u5728\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u67E5\u770B\u5F53\u524D\u542F\u7528\u72B6\u6001\u3002",
@@ -18053,7 +18281,9 @@ var nacosLocales = {
     "error.nacos.response": "\u4F01\u4E1A\u6280\u80FD\u5E93\u54CD\u5E94\u683C\u5F0F\u4E0D\u517C\u5BB9\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458\u3002",
     "error.nacos.package": "\u6280\u80FD\u8D44\u6E90\u5305\u65E0\u6548\u3001\u5185\u5BB9\u4E0D\u5339\u914D\u6216\u5927\u5C0F\u8D85\u9650\u3002",
     "error.nacos.size": "\u4F01\u4E1A\u6280\u80FD\u5E93\u54CD\u5E94\u8D85\u51FA\u5927\u5C0F\u9650\u5236\u3002",
-    "error.nacos.unavailable": "\u4F01\u4E1A\u6280\u80FD\u5E93\u8FDE\u63A5\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u7A0D\u540E\u91CD\u8BD5\u3002"
+    "error.nacos.unavailable": "\u4F01\u4E1A\u6280\u80FD\u5E93\u8FDE\u63A5\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u7A0D\u540E\u91CD\u8BD5\u3002",
+    "error.nacos.localModified": "\u68C0\u6D4B\u5230\u672C\u5730\u6587\u4EF6\u5DF2\u88AB\u4FEE\u6539\uFF0C\u8BF7\u5148\u52FE\u9009\u201C\u786E\u8BA4\u8986\u76D6\u672C\u5730\u4FEE\u6539\u201D\u540E\u518D\u5347\u7EA7\u3002",
+    "error.nacos.stalePreview": "\u672C\u5730\u6587\u4EF6\u6216\u8FDC\u7AEF\u7248\u672C\u5728\u9884\u89C8\u540E\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u83B7\u53D6\u53D8\u66F4\u540E\u518D\u5347\u7EA7\u3002"
   },
   en: {
     "scope.repositories": "Discover skills",
@@ -18091,6 +18321,49 @@ var nacosLocales = {
     "nacos.installPending": "Download awaiting confirmation",
     "nacos.installUnavailable": "Download status unavailable. Check local skills and refresh.",
     "nacos.projectCopies": "Projects ({count})",
+    "nacos.updateBadge": "Update v{from} \u2192 v{to}",
+    "nacos.updateBadgeModified": "Update v{from} \u2192 v{to} \xB7 Modified locally",
+    "nacos.upgradeToBadge": "Upgrade to v{to}",
+    "nacos.upgradeToBadgeModified": "Upgrade to v{to} \xB7 Modified locally",
+    "nacos.legacyBadge": "Version unknown",
+    "nacos.legacyHint": "Found a legacy enterprise install with unknown version. Move it to Trash from the Global skills or Project skills tab and reinstall to track updates.",
+    "nacos.updateAvailableStatus": "Installed v{from}; update to v{to} available",
+    "nacos.updateAvailableModifiedStatus": "Installed v{from} (modified locally); update to v{to} available",
+    "nacos.upgradeToStatus": "Legacy copy installed; upgrade to v{to} available",
+    "nacos.upgradeToModifiedStatus": "Legacy copy installed (modified locally); upgrade to v{to} available",
+    "nacos.reviewUpgrade": "Review changes & upgrade",
+    "nacos.upgradeTitle": "Review changes & upgrade: {name}",
+    "nacos.upgradeLoading": "Comparing local and remote changes\u2026",
+    "nacos.upgradeVersionRange": "v{from} \u2192 v{to}",
+    "nacos.upgradeVersionTo": "Upgrade to v{to}",
+    "nacos.upgradeTarget": "Destination: {target}",
+    "nacos.upgradeDiffSummary": "SKILL.md changes: +{added} / -{removed} lines",
+    "nacos.upgradeDiffIdentical": "SKILL.md matches the remote version with no text changes.",
+    "nacos.upgradeDiffTruncated": "Diff output truncated; {count} more lines omitted.",
+    "nacos.upgradeDiffTooLarge": "SKILL.md exceeds the inline diff size or line limit. Review file changes carefully before upgrading.",
+    "nacos.upgradeDiffTooManyChanges": "SKILL.md has extensive changes (+{added} / -{removed} lines); line-by-line diff omitted.",
+    "nacos.upgradeDiffBinary": "SKILL.md contains non-UTF-8 content and cannot be diffed as text.",
+    "nacos.upgradeDiffMissingLocal": "Local copy is missing SKILL.md; upgrading will write the full remote file.",
+    "nacos.upgradeFileChanges": "Resource changes: +{added} added \xB7 ~{modified} modified \xB7 -{removed} removed",
+    "nacos.upgradeNoFileChanges": "Local resource files match remote; only version metadata will update.",
+    "nacos.upgradeModifiedWarn": "Local modifications detected. Upgrading will overwrite local changes (local edits are never uploaded; failures automatically roll back).",
+    "nacos.upgradeConfirmOverwrite": "Confirm overwriting local modifications",
+    "nacos.upgradeKeepEnabled": "Keep enabled after upgrade (uncheck to disable for review)",
+    "nacos.upgradeDisabledNote": "Currently disabled; will remain disabled after upgrade.",
+    "nacos.upgradeSafetyNote": "Upgrades are atomic and roll back automatically on failure.",
+    "nacos.upgradeApply": "Confirm upgrade",
+    "nacos.upgradeApplyOverwrite": "Overwrite & upgrade",
+    "nacos.upgrading": "Upgrading\u2026",
+    "nacos.upgradeBack": "Back to details",
+    "nacos.upgradeRefreshDiff": "Reload diff",
+    "nacos.upgradeCheckResult": "Check upgrade result",
+    "nacos.upgradePending": "The upgrade result is unconfirmed. Check its status or open the Global skills or Project skills tab; do not upgrade again.",
+    "nacos.upgradeDoneDisabled": "Upgraded {name} from v{from} to v{to}. Disabled for review; enable it manually after verification.",
+    "nacos.upgradeDoneEnabled": "Upgraded {name} from v{from} to v{to} and kept it enabled.",
+    "nacos.upgradeDoneLegacyDisabled": "Upgraded {name} to v{to}. Disabled for review; enable it manually after verification.",
+    "nacos.upgradeDoneLegacyEnabled": "Upgraded {name} to v{to} and kept it enabled.",
+    "nacos.upgradeConfirmed": "Confirmed that {name} was upgraded. Check its current enabled state in the Global skills or Project skills tab.",
+    "nacos.upgradeRefreshWarning": "Upgraded, but local skills could not refresh. Refresh the skills page; do not upgrade again.",
     "nacos.checkResult": "Check download result",
     "nacos.pending": "The download result is unconfirmed. Check its status or open the Global skills or Project skills tab; do not download again.",
     "nacos.confirmed": "Confirmed that {name} was downloaded. Check its current enabled state in the Global skills or Project skills tab.",
@@ -18125,15 +18398,18 @@ var nacosLocales = {
     "error.nacos.response": "Incompatible enterprise library response.",
     "error.nacos.package": "Invalid, mismatched, unsafe or oversized skill package.",
     "error.nacos.size": "Enterprise library response exceeds the size limit.",
-    "error.nacos.unavailable": "Could not connect to the enterprise library. Try again later."
+    "error.nacos.unavailable": "Could not connect to the enterprise library. Try again later.",
+    "error.nacos.localModified": "Local files were modified. Check the overwrite confirmation box before upgrading.",
+    "error.nacos.stalePreview": "Local files or the remote version changed since preview. Reload the diff before upgrading."
   }
 };
 function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Button2, SourceSelect: SourceSelect2, destination, api, headers, translateError: translateError2 }) {
   const h5 = react2.createElement;
   const pendingDownloads = /* @__PURE__ */ new Map();
+  const pendingUpgrades = /* @__PURE__ */ new Map();
   const { defaultDestination: defaultDestination2, destinationPayload: destinationPayload2, destinationReady: destinationReady2 } = destination;
   const icon = (path2, size = 16) => h5("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, h5("path", { d: path2 }));
-  return function useNacosUI({ active, t, onInstalled, onNavigate, searchRequest }) {
+  return function useNacosUI({ active, t, sessionDirectory, onInstalled, onNavigate, searchRequest }) {
     const [query, setQuery] = react2.useState("");
     const [requested, setRequested] = react2.useState({ query: "", page: 1, revision: 0, fresh: false });
     const [listing, setListing] = react2.useState(null);
@@ -18152,35 +18428,63 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
     const [installing, setInstalling] = react2.useState(false);
     const [, setOperationRevision] = react2.useState(0);
     const [checking, setChecking] = react2.useState(false);
+    const [upgradeOpen, setUpgradeOpen] = react2.useState(false);
+    const [diffData, setDiffData] = react2.useState(null);
+    const [diffLoading, setDiffLoading] = react2.useState(false);
+    const [diffError, setDiffError] = react2.useState(null);
+    const [diffErrorCode, setDiffErrorCode] = react2.useState(null);
+    const [confirmOverwrite, setConfirmOverwrite] = react2.useState(false);
+    const [keepEnabled, setKeepEnabled] = react2.useState(false);
     const listEpoch = react2.useRef(0);
     const consumedFreshRevision = react2.useRef(0);
     const detailEpoch = react2.useRef(0);
+    const diffEpoch = react2.useRef(0);
+    const diffController = react2.useRef(null);
     const operation = react2.useRef(null);
     const mounted = react2.useRef(true);
+    const targetTouchedRef = react2.useRef(false);
+    const sessionDirectoryRef = react2.useRef(sessionDirectory || "");
+    sessionDirectoryRef.current = sessionDirectory || "";
+    const preferredWorkspace = preferredProjectWorkspace(workspaces, sessionDirectory);
     const page = listing?.data;
     const downloadKey = JSON.stringify([selected?.name, selected?.version, target.scope, target.workspace]);
+    const upgradeKey = JSON.stringify(["upgrade", selected?.name, selected?.version, target.scope, target.workspace]);
     const pendingDownload = pendingDownloads.get(downloadKey);
+    const pendingUpgrade = pendingUpgrades.get(upgradeKey);
     const uncertain = !!pendingDownload && !installing;
+    const upgradeUncertain = !!pendingUpgrade && !installing;
     const chosenWorkspace = workspaces.find((row) => row.registeredPaths[0] === target.workspace);
     const workspacePath = chosenWorkspace?.projectRoot || chosenWorkspace?.path;
+    const targetDisplayLabel = target.scope === "workspace" ? `${t("nacos.project")} \xB7 ${chosenWorkspace?.name || target.workspace}` : t("nacos.global");
     const samePath2 = (left, right) => /^[A-Za-z]:|^\\\\/.test(left) ? left.replace(/\\/g, "/").toLowerCase() === right.replace(/\\/g, "/").toLowerCase() : left === right;
     const installation = detail?.installations?.find((item) => target.scope === "workspace" ? !!item.workspace && !!workspacePath && samePath2(item.workspace, workspacePath) : item.workspace === void 0);
-    const installed = installation?.state === "downloaded" || installation?.state === "modified";
-    const statusKey = (value) => value === "downloaded" ? "nacos.downloaded" : value === "modified" ? "nacos.modified" : value === "pending" ? "nacos.installPending" : "nacos.installUnavailable";
+    const updateInfo = installation?.updateAvailable ?? null;
+    const legacyInstall = installation?.state === "legacy";
+    const installed = !updateInfo && (installation?.state === "downloaded" || installation?.state === "modified");
+    const canNavigateCopy = installed || !!updateInfo || legacyInstall;
+    const statusKey = (value) => value === "downloaded" ? "nacos.downloaded" : value === "modified" ? "nacos.modified" : value === "legacy" ? "nacos.legacyBadge" : value === "pending" ? "nacos.installPending" : "nacos.installUnavailable";
+    const installationStatusText = installation ? updateInfo ? updateInfo.from ? t(updateInfo.localModified ? "nacos.updateAvailableModifiedStatus" : "nacos.updateAvailableStatus", { from: updateInfo.from, to: updateInfo.to }) : t(updateInfo.localModified ? "nacos.upgradeToModifiedStatus" : "nacos.upgradeToStatus", { to: updateInfo.to }) : t(statusKey(installation.state)) : null;
+    const installationStatusKind = updateInfo ? updateInfo.localModified ? "modified" : "update" : legacyInstall ? "legacy" : installation?.state === "modified" ? "modified" : "default";
     function downloadBadges(item) {
       const groups = /* @__PURE__ */ new Map();
       for (const entry of item.installations || []) {
         const project = entry.workspace !== void 0;
-        const key = JSON.stringify([entry.state, project]);
+        const key = JSON.stringify([entry.state, project, entry.updateAvailable?.from ?? "", entry.updateAvailable?.to ?? "", entry.updateAvailable?.localModified ?? false]);
         const group = groups.get(key);
         if (group) group.count++;
-        else groups.set(key, { state: entry.state, project, count: 1 });
+        else groups.set(key, { state: entry.state, project, count: 1, updateAvailable: entry.updateAvailable });
       }
-      return groups.size ? h5("div", { className: "dssm-nacos-installations", role: "status" }, [...groups].map(([key, group]) => h5("span", { key, className: "dssm-nacos-installation" }, t(statusKey(group.state)) + " \xB7 " + t(group.project ? "nacos.projectCopies" : "nacos.global", { count: group.count })))) : null;
+      return groups.size ? h5("div", { className: "dssm-nacos-installations", role: "status" }, [...groups].map(([key, group]) => {
+        const label = group.updateAvailable ? group.updateAvailable.from ? t(group.updateAvailable.localModified ? "nacos.updateBadgeModified" : "nacos.updateBadge", { from: group.updateAvailable.from, to: group.updateAvailable.to }) : t(group.updateAvailable.localModified ? "nacos.upgradeToBadgeModified" : "nacos.upgradeToBadge", { to: group.updateAvailable.to }) : t(statusKey(group.state));
+        const modifier = group.updateAvailable ? group.updateAvailable.localModified ? " is-modified" : " is-update" : group.state === "legacy" ? " is-legacy" : "";
+        return h5("span", { key, className: "dssm-nacos-installation" + modifier }, label + " \xB7 " + t(group.project ? "nacos.projectCopies" : "nacos.global", { count: group.count }));
+      })) : null;
     }
     async function complete(result, installedTarget, reconciled = false) {
       setSelected(null);
       setDetail(null);
+      setUpgradeOpen(false);
+      setDiffData(null);
       const completed = { ...installedTarget, name: result.name };
       setNotice({ text: t(reconciled ? "nacos.confirmed" : "nacos.done", { name: result.name }), target: completed });
       setRequested((previous3) => ({ ...previous3, revision: previous3.revision + 1, fresh: false }));
@@ -18188,6 +18492,28 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         await onInstalled?.(completed);
       } catch {
         if (mounted.current) setNotice({ text: t(reconciled ? "nacos.confirmedRefreshWarning" : "nacos.refreshWarning"), target: completed, warning: true });
+      }
+    }
+    async function completeUpgrade(result, installedTarget, reconciled = false) {
+      setSelected(null);
+      setDetail(null);
+      setUpgradeOpen(false);
+      setDiffData(null);
+      const completed = { ...installedTarget, name: result.name };
+      const text8 = reconciled ? t("nacos.upgradeConfirmed", { name: result.name }) : result.fromVersion ? t(result.enabled ? "nacos.upgradeDoneEnabled" : "nacos.upgradeDoneDisabled", {
+        name: result.name,
+        from: result.fromVersion,
+        to: result.toVersion ?? ""
+      }) : t(result.enabled ? "nacos.upgradeDoneLegacyEnabled" : "nacos.upgradeDoneLegacyDisabled", {
+        name: result.name,
+        to: result.toVersion ?? ""
+      });
+      setNotice({ text: text8, target: completed });
+      setRequested((previous3) => ({ ...previous3, revision: previous3.revision + 1, fresh: false }));
+      try {
+        await onInstalled?.(completed);
+      } catch {
+        if (mounted.current) setNotice({ text: t("nacos.upgradeRefreshWarning"), target: completed, warning: true });
       }
     }
     async function checkResult() {
@@ -18218,6 +18544,126 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         }
       } finally {
         if (mounted.current) setChecking(false);
+      }
+    }
+    async function checkUpgradeResult() {
+      if (!pendingUpgrade || checking) return;
+      const epoch = diffEpoch.current;
+      setChecking(true);
+      try {
+        const outcome = decodeOperationOutcome(
+          await api(`/nacos/install-status?operationId=${encodeURIComponent(pendingUpgrade.id)}`),
+          (result) => isInstallReceipt(result) && result.name === pendingUpgrade.target.name
+        );
+        if (outcome.state === "pending") {
+          if (mounted.current && diffEpoch.current === epoch) {
+            setDiffError(t("nacos.upgradePending"));
+            setDiffErrorCode(null);
+          }
+          return;
+        }
+        pendingUpgrades.delete(upgradeKey);
+        if (!mounted.current || diffEpoch.current !== epoch) return;
+        setOperationRevision((previous3) => previous3 + 1);
+        if (outcome.state === "succeeded") await completeUpgrade(outcome.result, pendingUpgrade.target, true);
+        else {
+          setDiffError(translateError2(t, outcome.failure));
+          setDiffErrorCode(failureDetails(outcome.failure).code ?? null);
+        }
+      } catch {
+        if (mounted.current && diffEpoch.current === epoch) {
+          setDiffError(t("nacos.upgradePending"));
+          setDiffErrorCode(null);
+        }
+      } finally {
+        if (mounted.current) setChecking(false);
+      }
+    }
+    async function loadDiff() {
+      if (!selected || operation.current) return;
+      diffController.current?.abort();
+      const controller = new AbortController();
+      diffController.current = controller;
+      const epoch = ++diffEpoch.current;
+      setUpgradeOpen(true);
+      setDiffData(null);
+      setDiffError(null);
+      setDiffErrorCode(null);
+      setConfirmOverwrite(false);
+      setKeepEnabled(true);
+      setDiffLoading(true);
+      try {
+        const result = await api("/nacos/diff", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ skillName: selected.name, version: selected.version, ...destinationPayload2(target) }),
+          signal: controller.signal
+        });
+        if (mounted.current && diffEpoch.current === epoch && !controller.signal.aborted) {
+          setDiffData(result);
+        }
+      } catch (caught) {
+        if (mounted.current && diffEpoch.current === epoch && !controller.signal.aborted) {
+          setDiffError(translateError2(t, caught));
+          setDiffErrorCode(failureDetails(caught).code ?? null);
+        }
+      } finally {
+        if (diffController.current === controller) diffController.current = null;
+        if (mounted.current && diffEpoch.current === epoch && !controller.signal.aborted) {
+          setDiffLoading(false);
+        }
+      }
+    }
+    async function applyUpgrade() {
+      if (!selected || !diffData || operation.current || upgradeUncertain) return;
+      if (diffData.localModified && !confirmOverwrite) return;
+      const controller = new AbortController();
+      const installedTarget = { name: selected.name, scope: target.scope === "workspace" ? "workspace" : "user", workspace: target.workspace };
+      const operationId = crypto.randomUUID();
+      pendingUpgrades.set(upgradeKey, { id: operationId, target: installedTarget });
+      operation.current = controller;
+      setInstalling(true);
+      setDiffError(null);
+      setDiffErrorCode(null);
+      try {
+        const result = await api("/nacos/upgrade", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            skillName: selected.name,
+            version: selected.version,
+            ...destinationPayload2(target),
+            token: diffData.token,
+            confirmOverwriteModified: diffData.localModified ? confirmOverwrite : false,
+            keepEnabled: diffData.currentlyEnabled ? keepEnabled : false,
+            operationId
+          }),
+          signal: controller.signal
+        });
+        if (!isInstallReceipt(result) || result.name !== installedTarget.name) {
+          if (mounted.current) {
+            setDiffError(t("nacos.upgradePending"));
+            setDiffErrorCode(null);
+          }
+          return;
+        }
+        if (!controller.signal.aborted) pendingUpgrades.delete(upgradeKey);
+        if (!mounted.current) return;
+        if (controller.signal.aborted) {
+          setDiffError(t("error.nacos.cancelled"));
+          setDiffErrorCode(null);
+          return;
+        }
+        await completeUpgrade(result, installedTarget);
+      } catch (caught) {
+        if (isConfirmedRejection(caught)) pendingUpgrades.delete(upgradeKey);
+        if (mounted.current) {
+          setDiffError(controller.signal.aborted ? t("error.nacos.cancelled") : translateError2(t, caught));
+          setDiffErrorCode(controller.signal.aborted ? null : failureDetails(caught).code ?? null);
+        }
+      } finally {
+        operation.current = null;
+        if (mounted.current) setInstalling(false);
       }
     }
     const searchNonce = react2.useRef(null);
@@ -18266,6 +18712,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         setDetail(value);
         setWorkspaces(projects.items);
         setRoots(local.roots.filter((root4) => root4.key === "dsh").map((root4) => ({ key: "dsh", path: root4.path, label: "DSH", available: root4.mutable !== false })));
+        if (!targetTouchedRef.current) setTarget(defaultMarketDestination(projects.items, sessionDirectoryRef.current));
       }).catch((error) => {
         if (epoch === detailEpoch.current && !controller.signal.aborted) {
           setDetailError(translateError2(t, error));
@@ -18280,13 +18727,24 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       };
     }, [selected, active, detailRevision]);
     react2.useEffect(() => {
-      if (!active) operation.current?.abort();
+      if (!active || !selected || !detail || installing || uncertain || upgradeOpen || targetTouchedRef.current || !sessionDirectory || !workspaces.length) return;
+      setTarget(defaultMarketDestination(workspaces, sessionDirectory));
+    }, [active, selected, detail, installing, uncertain, upgradeOpen, sessionDirectory, workspaces]);
+    react2.useEffect(() => {
+      if (!active) {
+        operation.current?.abort();
+        diffController.current?.abort();
+      }
     }, [active]);
     react2.useEffect(() => {
       const pending = pendingSearch();
       if (!pending) return;
       searchNonce.current = pending.nonce;
       detailEpoch.current++;
+      diffEpoch.current++;
+      diffController.current?.abort();
+      setUpgradeOpen(false);
+      setDiffData(null);
       setSelected(null);
       setDetail(null);
       search2(pending.query);
@@ -18296,6 +18754,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       return () => {
         mounted.current = false;
         operation.current?.abort();
+        diffController.current?.abort();
       };
     }, []);
     async function install() {
@@ -18339,14 +18798,40 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
     function close() {
       if (!operation.current) {
         detailEpoch.current++;
+        diffEpoch.current++;
+        diffController.current?.abort();
+        setUpgradeOpen(false);
+        setDiffData(null);
+        setDiffError(null);
+        setDiffErrorCode(null);
         setSelected(null);
         setDetail(null);
         setDetailError(null);
         setDetailErrorCode(null);
       }
     }
+    function backToDetail() {
+      if (operation.current) return;
+      diffEpoch.current++;
+      diffController.current?.abort();
+      setUpgradeOpen(false);
+      setDiffData(null);
+      setDiffError(null);
+      setDiffErrorCode(null);
+    }
+    function selectTarget(next) {
+      targetTouchedRef.current = true;
+      setTarget(next);
+    }
     function open(item) {
       if (operation.current) return;
+      diffEpoch.current++;
+      diffController.current?.abort();
+      setUpgradeOpen(false);
+      setDiffData(null);
+      setDiffError(null);
+      setDiffErrorCode(null);
+      targetTouchedRef.current = false;
       setDetail(null);
       setDetailError(null);
       setDetailErrorCode(null);
@@ -18469,7 +18954,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
           button("nacos.next", () => setRequested((previous3) => ({ ...previous3, query: listing.query, page: page.page + 1, fresh: false })), listLoading || installing || page.page * page.pageSize >= page.total)
         ) : null
       ) : null,
-      selected && active ? h5(NacosDetailDialog, {
+      selected && active && !upgradeOpen ? h5(NacosDetailDialog, {
         Modal: Modal2,
         Button: Button2,
         SourceSelect: SourceSelect2,
@@ -18483,19 +18968,48 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         uncertain,
         checking,
         target,
+        defaultWorkspace: preferredWorkspace,
         workspaces,
         roots,
         ready: destinationReady2(target, workspaces, roots) && !installation,
-        onTarget: setTarget,
+        onTarget: selectTarget,
         installed,
-        installationStatus: installation ? t(statusKey(installation.state)) : null,
-        onNavigate: installed && onNavigate ? () => onNavigate({ name: selected.name, scope: target.scope === "workspace" ? "workspace" : "user", workspace: target.workspace }) : void 0,
+        legacy: legacyInstall,
+        updateAvailable: updateInfo,
+        installationStatus: installationStatusText,
+        installationStatusKind,
+        onNavigate: canNavigateCopy && onNavigate ? () => onNavigate({ name: selected.name, scope: target.scope === "workspace" ? "workspace" : "user", workspace: target.workspace }) : void 0,
+        onReviewUpgrade: updateInfo ? loadDiff : void 0,
         onInstall: install,
         onClose: close,
         onCancel: () => operation.current?.abort(),
         onRetry: () => setDetailRevision((previous3) => previous3 + 1),
         onRefreshList: refreshFromDetail,
         onCheck: checkResult
+      }) : null,
+      selected && active && upgradeOpen ? h5(NacosUpgradeDialog, {
+        Modal: Modal2,
+        Button: Button2,
+        t,
+        skillName: selected.name,
+        targetLabel: targetDisplayLabel,
+        diff: diffData,
+        loading: diffLoading,
+        error: diffError,
+        stalePreview: diffErrorCode === "error.nacos.stalePreview",
+        upgrading: installing,
+        uncertain: upgradeUncertain,
+        checking,
+        confirmOverwrite,
+        keepEnabled,
+        onConfirmOverwrite: setConfirmOverwrite,
+        onKeepEnabled: setKeepEnabled,
+        onReloadDiff: loadDiff,
+        onUpgrade: applyUpgrade,
+        onBack: backToDetail,
+        onClose: close,
+        onCancel: () => operation.current?.abort(),
+        onCheck: checkUpgradeResult
       }) : null
     );
     return { content: content3, actions: null };
@@ -18534,6 +19048,7 @@ var QUERY_ROW_TOOL_NAMES = ["skills_search", "skills_detail"];
 var ACTION_ROW_TOOL_NAMES = ["skills_install", "skills_toggle", "skills_uninstall", "skills_update"];
 var CHAT_ROW_TOOL_NAMES = [...QUERY_ROW_TOOL_NAMES, ...ACTION_ROW_TOOL_NAMES];
 var QUERY_TURN_KEY = "skills-manager-query";
+var UPGRADE_CONFIRM_QUESTION_ID = "skills-manager-upgrade-enterprise";
 var queryRowLocales = {
   zh: {
     "queryRow.search": "\u641C\u7D22\u6280\u80FD",
@@ -18574,7 +19089,17 @@ var queryRowLocales = {
     "queryEntry.openTrash": "\u5230\u300C\u56DE\u6536\u7AD9\u300D\u67E5\u770B {name}",
     "queryEntry.open": "\u6253\u5F00\u6280\u80FD\u7BA1\u7406",
     "queryEntry.hint": "\u53EF\u5728\u5BF9\u8BDD\u4E2D\u786E\u8BA4\u6267\u884C\u5B89\u88C5\u3001\u542F\u505C\u3001\u66F4\u65B0\u6216\u5378\u8F7D\uFF0C\u4E5F\u53EF\u70B9\u51FB\u4E0A\u65B9\u5165\u53E3\u524D\u5F80\u6280\u80FD\u7BA1\u7406\u9875\u9762\u3002",
-    "queryEntry.manual": "\u53EF\u5728\u5BF9\u8BDD\u4E2D\u786E\u8BA4\u6267\u884C\u6280\u80FD\u64CD\u4F5C\uFF0C\u6216\u4ECE\u8BBE\u7F6E\u8FDB\u5165\u300C\u6280\u80FD\u7BA1\u7406\u300D\u9875\u9762\u7BA1\u7406\u3002"
+    "queryEntry.manual": "\u53EF\u5728\u5BF9\u8BDD\u4E2D\u786E\u8BA4\u6267\u884C\u6280\u80FD\u64CD\u4F5C\uFF0C\u6216\u4ECE\u8BBE\u7F6E\u8FDB\u5165\u300C\u6280\u80FD\u7BA1\u7406\u300D\u9875\u9762\u7BA1\u7406\u3002",
+    "upgradeConfirm.header": "\u5347\u7EA7\u4F01\u4E1A\u6280\u80FD\u786E\u8BA4",
+    "upgradeConfirm.viewDiff": "\u67E5\u770B\u7248\u672C\u5DEE\u5F02",
+    "upgradeConfirm.hideDiff": "\u6536\u8D77\u7248\u672C\u5DEE\u5F02",
+    "upgradeConfirm.diffRegion": "\u7248\u672C\u5DEE\u5F02\u5BF9\u6BD4",
+    "upgradeConfirm.filesTitle": "\u6D89\u53CA\u8D44\u6E90\u6587\u4EF6",
+    "upgradeConfirm.recommended": "\u63A8\u8350",
+    "upgradeConfirm.submit": "\u786E\u8BA4",
+    "upgradeConfirm.cancel": "\u53D6\u6D88",
+    "upgradeConfirm.submitting": "\u63D0\u4EA4\u4E2D\u2026",
+    "upgradeConfirm.close": "\u5173\u95ED"
   },
   en: {
     "queryRow.search": "Search skills",
@@ -18615,7 +19140,17 @@ var queryRowLocales = {
     "queryEntry.openTrash": "Open {name} in Trash",
     "queryEntry.open": "Open Skills Manager",
     "queryEntry.hint": "You can confirm install, toggle, update or uninstall actions in chat, or open Skills Manager above.",
-    "queryEntry.manual": "Confirm skill actions in chat or open Skills Manager under Settings."
+    "queryEntry.manual": "Confirm skill actions in chat or open Skills Manager under Settings.",
+    "upgradeConfirm.header": "Confirm enterprise skill upgrade",
+    "upgradeConfirm.viewDiff": "View version diff",
+    "upgradeConfirm.hideDiff": "Hide version diff",
+    "upgradeConfirm.diffRegion": "Version diff",
+    "upgradeConfirm.filesTitle": "Changed resource files",
+    "upgradeConfirm.recommended": "Recommended",
+    "upgradeConfirm.submit": "Confirm",
+    "upgradeConfirm.cancel": "Cancel",
+    "upgradeConfirm.submitting": "Submitting\u2026",
+    "upgradeConfirm.close": "Close"
   }
 };
 var QUERY_ROW_STYLE_ID = "dssm-query-row-style";
@@ -18652,6 +19187,53 @@ button.dssm-qentry-skill:focus-visible{outline:2px solid var(--dsw-alias-border-
 .dssm-qentry-skill[data-state="disabled"] .dssm-qentry-skill-name{color:var(--dsw-alias-label-secondary)}
 .dssm-qentry-more,.dssm-qentry-note,.dssm-qentry-hint{margin:0;color:var(--dsw-alias-label-secondary)}
 .dssm-qentry-more{align-self:center}
+.dssm-qup-frame{padding:6px calc(var(--dsh-composer-side-clearance,0px) + 16px) 10px;display:flex;justify-content:center;box-sizing:border-box}
+.dssm-qup-card{width:100%;max-width:var(--dsh-chat-content-width,768px);max-height:min(74vh,640px);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-2));box-shadow:var(--dsw-elevation-panel,0 4px 20px color-mix(in srgb,var(--dsw-alias-label-primary) 10%,transparent));border:0.5px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box}
+.dssm-qup-card *{box-sizing:border-box}
+.dssm-qup-head{flex-shrink:0;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 18px 10px 22px;border-bottom:0.5px solid var(--dsw-alias-border-l1)}
+.dssm-qup-head-copy{flex:1;min-width:0}
+.dssm-qup-eyebrow{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);margin:0 0 4px}
+.dssm-qup-title{margin:0;font-size:15px;font-weight:600;line-height:22px;color:var(--dsw-alias-label-primary);word-break:break-word}
+.dssm-qup-head-actions{flex-shrink:0;display:flex;align-items:center;gap:6px}
+.dssm-qup-close{width:26px;height:26px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:16px;line-height:1}
+.dssm-qup-close:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dssm-qup-close:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+.dssm-qup-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:12px 22px 8px;display:flex;flex-direction:column;gap:10px}
+.dssm-qup-meta{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
+.dssm-qup-meta-label{font-weight:600;color:var(--dsw-alias-label-primary)}
+.dssm-qup-notice{padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);border:0.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.dssm-qup-notice.is-warning{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 45%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 10%,transparent);color:var(--dsw-alias-state-warn-primary)}
+.dssm-qup-notice.is-error{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 45%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary)}
+.dssm-qup-diff-panel{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:var(--dsw-radius-md,10px);border:0.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
+.dssm-qup-diff-box{max-height:240px;overflow:auto;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2);font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Consolas,Menlo,monospace);font-size:12px;line-height:18px}
+.dssm-qup-diff-line{display:flex;gap:8px;padding:1px 10px;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-primary)}
+.dssm-qup-diff-line.is-hunk{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent);color:var(--dsw-alias-label-secondary);font-weight:500;padding:3px 10px}
+.dssm-qup-diff-line.is-added{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-label-primary)}
+.dssm-qup-diff-line.is-removed{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 14%,transparent);color:var(--dsw-alias-label-primary)}
+.dssm-qup-diff-files{display:flex;flex-direction:column;gap:3px;font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Consolas,Menlo,monospace);font-size:12px;line-height:18px}
+.dssm-qup-diff-files-title{font-family:inherit;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}
+.dssm-qup-diff-file{color:var(--dsw-alias-label-secondary);padding:1px 6px;border-radius:var(--dsw-radius-xs,4px)}
+.dssm-qup-diff-file.is-added{color:var(--dsw-alias-state-success-primary)}
+.dssm-qup-diff-file.is-removed{color:var(--dsw-alias-state-error-primary)}
+.dssm-qup-diff-file.is-modified{color:var(--dsw-alias-state-warn-primary)}
+.dssm-qup-diff-note{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.dssm-qup-options{display:flex;flex-direction:column;gap:4px}
+.dssm-qup-option{width:100%;display:flex;align-items:flex-start;gap:10px;padding:9px 12px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,10px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}
+.dssm-qup-option:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
+.dssm-qup-option.is-selected{border-color:var(--dsw-alias-brand-primary);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 8%,transparent)}
+.dssm-qup-option:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+.dssm-qup-option:disabled{opacity:0.6;cursor:default}
+.dssm-qup-radio{flex-shrink:0;width:15px;height:15px;margin-top:3px;border-radius:999px;border:1.5px solid var(--dsw-alias-border-l3);display:inline-flex;align-items:center;justify-content:center}
+.dssm-qup-option.is-selected .dssm-qup-radio{border-color:var(--dsw-alias-brand-primary)}
+.dssm-qup-radio-dot{width:7px;height:7px;border-radius:999px;background:var(--dsw-alias-brand-primary)}
+.dssm-qup-option-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.dssm-qup-option-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dssm-qup-option-label{font-size:13px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary)}
+.dssm-qup-rec-badge{font-size:11px;line-height:16px;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 14%,transparent);color:var(--dsw-alias-brand-primary);font-weight:500}
+.dssm-qup-option-desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.dssm-qup-footer{flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px 12px 22px;border-top:0.5px solid var(--dsw-alias-border-l1)}
+.dssm-qup-footer-error{flex:1;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary)}
+.dssm-qup-footer-actions{flex-shrink:0;display:flex;align-items:center;gap:8px;margin-left:auto}
 `;
 function ensureQueryRowStyle() {
   if (typeof document === "undefined") return;
@@ -18973,6 +19555,262 @@ function QueryTurnEntry(props) {
     h2("p", { className: "dssm-qentry-hint" }, t(canOpen ? "queryEntry.hint" : "queryEntry.manual"))
   );
 }
+var RECOMMENDED_SUFFIX = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i;
+var UPGRADE_DIFF_MARKER = "\n\n### \u7248\u672C\u5DEE\u5F02\n\n";
+function stripInlineMarkdown(raw) {
+  return raw.replace(/`([^`]+)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").trim();
+}
+function parseRecommendedOptionLabel(label) {
+  if (!RECOMMENDED_SUFFIX.test(label)) return { text: label, recommended: false };
+  return { text: label.replace(RECOMMENDED_SUFFIX, ""), recommended: true };
+}
+function parseUpgradeConfirmDetail(detail) {
+  const result = {
+    meta: [],
+    warning: null,
+    warningIsLocalModified: false,
+    diffLines: [],
+    diffNotices: [],
+    fileChanges: [],
+    hasDiffSection: false
+  };
+  if (typeof detail !== "string" || !detail.trim()) return result;
+  const markerIdx = detail.indexOf(UPGRADE_DIFF_MARKER);
+  const summaryPart = markerIdx === -1 ? detail : detail.slice(0, markerIdx);
+  const diffPart = markerIdx === -1 ? "" : detail.slice(markerIdx + UPGRADE_DIFF_MARKER.length);
+  result.hasDiffSection = markerIdx !== -1;
+  for (const rawLine of summaryPart.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith("> ")) {
+      const cleaned = stripInlineMarkdown(line.slice(2));
+      result.warning = cleaned;
+      if (cleaned.includes("\u672C\u5730\u4FEE\u6539")) result.warningIsLocalModified = true;
+      continue;
+    }
+    const bullet = /^-\s+\*\*([^*]+)\*\*[：:]\s*(.+)$/.exec(line);
+    if (bullet) {
+      result.meta.push({ label: bullet[1].trim(), value: stripInlineMarkdown(bullet[2]) });
+    } else if (line.startsWith("- ")) {
+      result.meta.push({ label: "", value: stripInlineMarkdown(line.slice(2)) });
+    }
+  }
+  if (diffPart) {
+    let inDiffFence = null;
+    for (const rawLine of diffPart.split("\n")) {
+      const trimmed = rawLine.trim();
+      if (inDiffFence !== null) {
+        if (trimmed === inDiffFence) {
+          inDiffFence = null;
+        } else if (rawLine.startsWith("@@")) {
+          result.diffLines.push({ kind: "hunk", text: rawLine });
+        } else if (rawLine.startsWith("+")) {
+          result.diffLines.push({ kind: "added", text: rawLine });
+        } else if (rawLine.startsWith("-")) {
+          result.diffLines.push({ kind: "removed", text: rawLine });
+        } else {
+          result.diffLines.push({ kind: "context", text: rawLine });
+        }
+        continue;
+      }
+      const fenceMatch = /^(`{3,})diff\s*$/.exec(trimmed);
+      if (fenceMatch) {
+        inDiffFence = fenceMatch[1];
+        continue;
+      }
+      if (!trimmed || /^\*\*涉及资源文件\*\*[：:]?$/.test(trimmed)) continue;
+      const fileMatch = /^-\s+`([+~-])\s+(.+)`$/.exec(trimmed);
+      if (fileMatch) {
+        result.fileChanges.push({
+          kind: fileMatch[1] === "+" ? "added" : fileMatch[1] === "-" ? "removed" : "modified",
+          path: fileMatch[2]
+        });
+        continue;
+      }
+      result.diffNotices.push(stripInlineMarkdown(trimmed.replace(/^-\s+/, "")));
+    }
+  }
+  return result;
+}
+function selectEnterpriseUpgradeQuestion(pending) {
+  if (!plain(pending) || pending.kind !== "question") return null;
+  if (!Array.isArray(pending.questions) || pending.questions.length !== 1) return null;
+  if (typeof pending.answer !== "function") return null;
+  const item = pending.questions[0];
+  if (!plain(item) || item.id !== UPGRADE_CONFIRM_QUESTION_ID || typeof item.question !== "string") return null;
+  return {
+    pending,
+    item
+  };
+}
+function EnterpriseUpgradeConfirmCard({ matched, t, Button: Button2 = NativeButton }) {
+  const { pending, item } = matched;
+  const allOptions = Array.isArray(item.options) ? item.options : [];
+  const cancelOption = allOptions.find((opt) => opt.label === "\u53D6\u6D88" || opt.label.toLowerCase() === "cancel");
+  const decisionOptions = cancelOption ? allOptions.filter((opt) => opt !== cancelOption) : allOptions;
+  const options = decisionOptions.length > 0 ? decisionOptions : allOptions;
+  const defaultSelected = options[0]?.label ?? "";
+  const [selected, setSelected] = React3.useState(defaultSelected);
+  const [diffOpen, setDiffOpen] = React3.useState(false);
+  const [busy, setBusy] = React3.useState(false);
+  const [errorText, setErrorText] = React3.useState(null);
+  const cardKey = pending.key ?? item.id;
+  React3.useEffect(() => {
+    setSelected(defaultSelected);
+    setDiffOpen(false);
+    setBusy(false);
+    setErrorText(null);
+  }, [cardKey, defaultSelected]);
+  const parsed = React3.useMemo(() => parseUpgradeConfirmDetail(item.detail), [item.detail]);
+  const hasDiffContent = parsed.hasDiffSection || parsed.diffLines.length > 0 || parsed.fileChanges.length > 0 || parsed.diffNotices.length > 0;
+  const submitAnswer = (label) => {
+    if (busy || !label) return;
+    setBusy(true);
+    setErrorText(null);
+    Promise.resolve().then(() => pending.answer({ answers: [{ id: item.id, selected: [label] }] })).catch((caught) => {
+      setBusy(false);
+      setErrorText(caught instanceof Error ? caught.message : String(caught));
+    });
+  };
+  const handleCancel = () => {
+    if (busy) return;
+    if (cancelOption) {
+      submitAnswer(cancelOption.label);
+      return;
+    }
+    if (typeof pending.dismiss === "function") {
+      setBusy(true);
+      setErrorText(null);
+      Promise.resolve().then(() => pending.dismiss()).catch((caught) => {
+        setBusy(false);
+        setErrorText(caught instanceof Error ? caught.message : String(caught));
+      });
+    }
+  };
+  return h2(
+    "div",
+    { className: "dssm-qup-frame", "data-upgrade-confirm": cardKey },
+    h2(
+      "section",
+      { className: "dssm-qup-card", role: "region", "aria-label": item.question, "aria-busy": busy },
+      h2(
+        "div",
+        { className: "dssm-qup-head" },
+        h2(
+          "div",
+          { className: "dssm-qup-head-copy" },
+          h2("p", { className: "dssm-qup-eyebrow" }, item.header || t("upgradeConfirm.header")),
+          h2("h2", { className: "dssm-qup-title" }, item.question)
+        ),
+        h2(
+          "div",
+          { className: "dssm-qup-head-actions" },
+          hasDiffContent ? h2(Button2, {
+            variant: "outline",
+            size: "sm",
+            type: "button",
+            "aria-expanded": diffOpen,
+            disabled: busy,
+            onClick: () => setDiffOpen((prev) => !prev)
+          }, t(diffOpen ? "upgradeConfirm.hideDiff" : "upgradeConfirm.viewDiff")) : null,
+          h2("button", {
+            type: "button",
+            className: "dssm-qup-close",
+            "aria-label": t("upgradeConfirm.close"),
+            title: t("upgradeConfirm.close"),
+            disabled: busy,
+            onClick: handleCancel
+          }, "\xD7")
+        )
+      ),
+      h2(
+        "div",
+        { className: "dssm-qup-body" },
+        parsed.meta.length > 0 ? h2("ul", { className: "dssm-qup-meta" }, parsed.meta.map((row, idx) => h2(
+          "li",
+          { key: idx },
+          row.label ? h2("span", { className: "dssm-qup-meta-label" }, `${row.label}\uFF1A`) : null,
+          row.value
+        ))) : null,
+        parsed.warning ? h2("div", {
+          className: "dssm-qup-notice" + (parsed.warningIsLocalModified ? " is-warning" : ""),
+          role: parsed.warningIsLocalModified ? "alert" : "status"
+        }, parsed.warning) : null,
+        diffOpen ? h2(
+          "div",
+          { className: "dssm-qup-diff-panel", role: "region", "aria-label": t("upgradeConfirm.diffRegion") },
+          parsed.diffLines.length > 0 ? h2(
+            "div",
+            { className: "dssm-qup-diff-box" },
+            parsed.diffLines.map((line, idx) => h2("div", { key: idx, className: `dssm-qup-diff-line is-${line.kind}` }, line.text))
+          ) : null,
+          parsed.diffNotices.map((note, idx) => h2("p", { key: `n-${idx}`, className: "dssm-qup-diff-note" }, note)),
+          parsed.fileChanges.length > 0 ? h2(
+            "div",
+            { className: "dssm-qup-diff-files" },
+            h2("span", { className: "dssm-qup-diff-files-title" }, t("upgradeConfirm.filesTitle")),
+            parsed.fileChanges.map((change, idx) => h2(
+              "div",
+              { key: `${change.kind}-${idx}`, className: `dssm-qup-diff-file is-${change.kind}` },
+              `${change.kind === "added" ? "+" : change.kind === "removed" ? "-" : "~"} ${change.path}`
+            ))
+          ) : null
+        ) : null,
+        h2(
+          "div",
+          { className: "dssm-qup-options", role: "radiogroup", "aria-label": item.question },
+          options.map((opt, idx) => {
+            const isSelected = selected === opt.label;
+            const parsedLabel = parseRecommendedOptionLabel(opt.label);
+            return h2(
+              "button",
+              {
+                key: `${idx}-${opt.label}`,
+                type: "button",
+                role: "radio",
+                "aria-checked": isSelected,
+                disabled: busy,
+                className: "dssm-qup-option" + (isSelected ? " is-selected" : ""),
+                onClick: () => setSelected(opt.label)
+              },
+              h2(
+                "span",
+                { className: "dssm-qup-radio", "aria-hidden": true },
+                isSelected ? h2("span", { className: "dssm-qup-radio-dot" }) : null
+              ),
+              h2(
+                "span",
+                { className: "dssm-qup-option-copy" },
+                h2(
+                  "span",
+                  { className: "dssm-qup-option-head" },
+                  h2("span", { className: "dssm-qup-option-label" }, parsedLabel.text),
+                  parsedLabel.recommended ? h2("span", { className: "dssm-qup-rec-badge" }, t("upgradeConfirm.recommended")) : null
+                ),
+                opt.description ? h2("span", { className: "dssm-qup-option-desc" }, opt.description) : null
+              )
+            );
+          })
+        )
+      ),
+      h2(
+        "div",
+        { className: "dssm-qup-footer" },
+        errorText ? h2("span", { className: "dssm-qup-footer-error", role: "alert" }, errorText) : null,
+        h2(
+          "div",
+          { className: "dssm-qup-footer-actions" },
+          h2(Button2, { variant: "outline", size: "sm", type: "button", disabled: busy, onClick: handleCancel }, t("upgradeConfirm.cancel")),
+          h2(
+            Button2,
+            { variant: "primary", size: "sm", type: "button", disabled: busy || !selected, onClick: () => submitAnswer(selected) },
+            t(busy ? "upgradeConfirm.submitting" : "upgradeConfirm.submit")
+          )
+        )
+      )
+    )
+  );
+}
 function setupQueryToolViews(ctx, options) {
   ensureQueryRowStyle();
   const disposers = [];
@@ -19034,6 +19872,24 @@ function setupQueryToolViews(ctx, options) {
       openManager: options.openManager,
       ...options.Button ? { Button: options.Button } : {}
     })));
+  });
+  ctx.slots.inject("conversation.composer", () => {
+    if (released) return void 0;
+    return track(() => ctx.slots.register({
+      name: "conversation.composer",
+      id: UPGRADE_CONFIRM_QUESTION_ID,
+      priority: -1,
+      locale: options.ns,
+      select: (owner) => selectEnterpriseUpgradeQuestion(owner?.pendingInteraction)
+    }, (ownerProps) => {
+      const matched = ownerProps?.matched;
+      if (!matched) return null;
+      return h2(EnterpriseUpgradeConfirmCard, {
+        matched,
+        t,
+        ...options.Button ? { Button: options.Button } : {}
+      });
+    }));
   });
   return release;
 }
@@ -19712,7 +20568,7 @@ function createSourceSelect(react2) {
 }
 
 // src/client-operations.ts
-var readOnlyPosts = /* @__PURE__ */ new Set(["/detail", "/browse", "/workspace-skills", "/custom-source-scan", "/nacos/detail", "/nacos/install", "/repos/add", "/repos/detail", "/repos/preview", "/repos/refresh", "/repos/install"]);
+var readOnlyPosts = /* @__PURE__ */ new Set(["/detail", "/browse", "/workspace-skills", "/custom-source-scan", "/nacos/detail", "/nacos/diff", "/nacos/install", "/nacos/upgrade", "/repos/add", "/repos/detail", "/repos/preview", "/repos/refresh", "/repos/install"]);
 function createClientOperations(send) {
   let current = null;
   let checkedId = null;
@@ -20070,7 +20926,8 @@ var DICT = {
     "group.openRepo": "\u6253\u5F00 {repo}",
     "group.noRepo": "\u6CA1\u6709\u53EF\u6838\u67E5\u7684\u4ED3\u5E93\u8BB0\u5F55\uFF0C\u6309\u6765\u6E90\u76EE\u5F55\u5F52\u7C7B\u3002",
     "locate.missingSource": "\u5728\u6765\u6E90\u300C{source}\u300D\u4E2D\u672A\u627E\u5230\u6280\u80FD\u300C{name}\u300D\uFF08\u8BE5\u6765\u6E90\u6216\u6280\u80FD\u53EF\u80FD\u5DF2\u79FB\u9664\uFF09\u3002",
-    "locate.missing": "\u672A\u627E\u5230\u76EE\u6807\u6280\u80FD\u300C{name}\u300D\uFF08\u8BE5\u6280\u80FD\u53EF\u80FD\u5DF2\u79FB\u9664\uFF09\u3002"
+    "locate.missing": "\u672A\u627E\u5230\u76EE\u6807\u6280\u80FD\u300C{name}\u300D\uFF08\u8BE5\u6280\u80FD\u53EF\u80FD\u5DF2\u79FB\u9664\uFF09\u3002",
+    "skill.version": "\u7248\u672C {version}"
   },
   en: {
     "summary.group.one": "{count} skill",
@@ -20352,7 +21209,8 @@ var DICT = {
     "group.openRepo": "Open {repo}",
     "group.noRepo": "No verifiable repository record; grouped by source directory.",
     "locate.missingSource": "Could not find \u201C{name}\u201D in source \u201C{source}\u201D (the source or skill may have been removed).",
-    "locate.missing": "Could not find skill \u201C{name}\u201D (it may have been removed)."
+    "locate.missing": "Could not find skill \u201C{name}\u201D (it may have been removed).",
+    "skill.version": "Version {version}"
   }
 };
 var ROOT_PATH_LOCALES = {
@@ -20493,6 +21351,7 @@ var CSS = destinationCss + sidebarEntryCss + `.dssm-section-card{box-sizing:bord
 .dssm-prov-repo-link{border:0.5px solid var(--dsw-alias-border-l2,#494949);text-decoration:none}
 .dssm-invocation-badge{display:inline-flex;margin-left:6px;vertical-align:middle;flex:none}
 .dssm-token-badge{display:inline-flex;align-items:center;margin-left:6px;vertical-align:middle;flex:none;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-tertiary,#a0a0a0);font-family:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace;font-size:11px;line-height:16px;white-space:nowrap}.dssm-token-badge:focus-visible{outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary));outline-offset:2px}
+.dssm-version-badge{display:inline-flex;align-items:center;margin-left:6px;vertical-align:middle;flex:none;padding:0 6px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Consolas,Menlo,monospace);font-size:11px;font-weight:500;line-height:16px;white-space:nowrap}
 .dssm-detail-tokens{display:flex;flex-direction:column;gap:4px}
 .dssm-token-line{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#b9b9b9);white-space:nowrap}
 .dssm-token-note{font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary,#a0a0a0)}
@@ -21822,6 +22681,8 @@ function SkillManagerView(props) {
     var canDrag = filters.group !== "repo" && (root4.mutable === true || !!(root4.categories && root4.categories.length));
     var descTitle = hasCustomNote ? skill.description ? `${skill.customNote}
 (${t("detail.description")}: ${skill.description})` : skill.customNote : skill.description || void 0;
+    var versionText = typeof skill.installedVersion === "string" ? skill.installedVersion.trim() : "";
+    var versionBadge = versionText ? h4("span", { className: "dssm-version-badge", title: t("skill.version", { version: versionText }) }, "v" + versionText) : null;
     return h4(
       "div",
       {
@@ -21868,7 +22729,7 @@ function SkillManagerView(props) {
         }
       },
       canDrag ? h4("div", { className: "dssm-drag-handle", title: t("category.dragTip") }, "\u22EE\u22EE") : null,
-      h4("div", { className: "dssm-skill-copy" }, h4("div", { className: "dssm-name" }, skillName, renderInvocationBadge(skill), renderTokenBadge(skill.descriptionTokens, skill.bodyTokens, skill)), h4("div", { className: "dssm-skill-desc" + (hasCustomNote ? " dssm-custom-note" : ""), title: descTitle }, description), renderLinkedNote(skill), renderFallback(skill)),
+      h4("div", { className: "dssm-skill-copy" }, h4("div", { className: "dssm-name" }, skillName, versionBadge, renderInvocationBadge(skill), renderTokenBadge(skill.descriptionTokens, skill.bodyTokens, skill)), h4("div", { className: "dssm-skill-desc" + (hasCustomNote ? " dssm-custom-note" : ""), title: descTitle }, description), renderLinkedNote(skill), renderFallback(skill)),
       h4("div", { className: "dssm-skill-actions" }, skillActions)
     );
   }
@@ -22519,6 +23380,7 @@ function SkillManagerView(props) {
   var repositoryUI = useRepositoryUI({
     active: scope === "repositories",
     t,
+    sessionDirectory: props.sessionDirectory,
     onInstalled: syncInstalledTarget,
     onNavigate: locateSkill,
     searchRequest: enterpriseSearch
@@ -22526,6 +23388,7 @@ function SkillManagerView(props) {
   var gitReposUI = useGitReposUI({
     active: scope === "git-repos",
     pendingMutation: pendingMutation?.phase === "pending",
+    sessionDirectory: props.sessionDirectory,
     t,
     onInstalled: syncInstalledTarget,
     onNavigate: locateSkill
@@ -22831,11 +23694,13 @@ function SkillManagerView(props) {
   if (modal === "detail") {
     var currentDetail = detail;
     var detailTitle = currentDetail ? currentDetail.declaredName || currentDetail.name : "";
+    var detailVersion = typeof detailSkill?.installedVersion === "string" ? detailSkill.installedVersion.trim() : "";
+    var detailVersionBadge = detailVersion ? h4("span", { className: "dssm-version-badge", title: t("skill.version", { version: detailVersion }) }, "v" + detailVersion) : null;
     content3.push(h4(Modal, { key: "detail", className: "dssm-modal-wide", title: t("detail.title"), closeLabel: t("btn.close"), onClose: function() {
       setCopyState("idle");
       setDetailSkill(null);
       setModal(null);
-    } }, currentDetail ? h4("div", { className: "dssm-detail" }, h4("div", { className: "dssm-detail-head" }, h4("div", { className: "dssm-name", title: detailTitle }, detailTitle), currentDetail.body ? h4(import_dsh_client_ui_primitives4.Button, { variant: "outline", size: "sm", "aria-live": "polite", onClick: function() {
+    } }, currentDetail ? h4("div", { className: "dssm-detail" }, h4("div", { className: "dssm-detail-head" }, h4("div", { className: "dssm-name", title: detailTitle }, detailTitle, detailVersionBadge), currentDetail.body ? h4(import_dsh_client_ui_primitives4.Button, { variant: "outline", size: "sm", "aria-live": "polite", onClick: function() {
       if (currentDetail && currentDetail.body) copyText(currentDetail.body);
     } }, copyState === "copied" ? t("detail.copied") : copyState === "failed" ? t("detail.copyFailed") : t("detail.copyBody")) : null), currentDetail.customNote ? h4("p", { className: "dssm-desc dssm-custom-note", title: t("detail.customNote") }, currentDetail.customNote) : null, currentDetail.description ? h4("p", { className: "dssm-desc" + (currentDetail.customNote ? " dssm-desc-secondary" : "") }, currentDetail.description) : null, h4("div", { className: "dssm-detail-path" }, currentDetail.path), renderDetailTokens(currentDetail.descriptionTokens, currentDetail.bodyTokens, detailSkill), renderDetailPolicy(detailSkill), currentDetail.diagnostics.length ? currentDetail.diagnostics.map(function(item, index3) {
       return h4("div", { key: index3, className: "dssm-diag" }, t(item.code, item.params || {}));

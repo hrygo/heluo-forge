@@ -141,6 +141,11 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), logOrH
     const cfg = settings();
     return "nacos:" + createHash("sha256").update(JSON.stringify([cfg.base, cfg.namespace, selected.name, selected.version])).digest("hex");
   }
+  function seriesIdentity(skillName) {
+    if (!validName(skillName)) throw error("query", "\u6280\u80FD\u540D\u79F0\u6216\u7248\u672C\u65E0\u6548", 400);
+    const cfg = settings();
+    return "nacos-series:" + createHash("sha256").update(JSON.stringify([cfg.base, cfg.namespace, skillName])).digest("hex");
+  }
   function settings() {
     const active = resolvedConfig();
     if (!active) throw error("unconfigured", "\u4F01\u4E1A\u6280\u80FD\u5E93\u5C1A\u672A\u914D\u7F6E\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458", 503);
@@ -381,10 +386,14 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), logOrH
     const names = Object.keys(files).sort();
     const digest = createHash("sha256");
     const entries = [];
+    const fileDigests = [];
     for (const path of names) {
-      digest.update(JSON.stringify([path, createHash("sha256").update(files[path]).digest("hex")]));
+      const fileHash = createHash("sha256").update(files[path]).digest("hex");
+      digest.update(JSON.stringify([path, fileHash]));
+      fileDigests.push({ path, hash: fileHash });
       if (includeEntries) entries.push({ path, data: Buffer.from(files[path]).toString("base64") });
     }
+    fileDigests.sort((a, b) => a.path.localeCompare(b.path, "en"));
     const detail = {
       name: selected.name,
       version: selected.version,
@@ -395,7 +404,16 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), logOrH
       files: names,
       digest: digest.digest("hex")
     };
-    return { id: identity(input), pack: { name: selected.name, entries }, detail };
+    return {
+      id: identity(input),
+      seriesId: seriesIdentity(selected.name),
+      version: selected.version,
+      namespaceId: cfg.namespace,
+      pack: { name: selected.name, entries },
+      detail,
+      files,
+      fileDigests
+    };
   }
   async function download(input, selected, cfg, auth, item, combined, includeEntries = true) {
     const bytes = await request("/v3/client/ai/skills", { namespaceId: cfg.namespace, name: selected.name, version: selected.version }, combined, auth, void 0, 10 << 20);
@@ -471,6 +489,17 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), logOrH
       return download(input, selected, cfg, auth, item, combined);
     });
   }
+  async function previewPackage(input, signal) {
+    const selected = validateNacosSelection(input);
+    const attempt = await run(signal, async (combined) => {
+      const { cfg: cfg2, auth: auth2, item: item2 } = await verify(selected, combined);
+      const files = await preview(selected, cfg2, auth2, combined);
+      return files ? { pkg: catalogue(input, cfg2, item2, files, false) } : { session: { cfg: cfg2, auth: auth2, item: item2 } };
+    });
+    if ("pkg" in attempt) return attempt.pkg;
+    const { cfg, auth, item } = attempt.session;
+    return run(signal, (combined) => download(input, selected, cfg, auth, item, combined, false));
+  }
   return {
     async list(query = "", page = 1, signal, options = {}) {
       if (typeof query !== "string" || query.length > 100 || /[\x00-\x1f]/.test(query) || !Number.isInteger(page) || page < 1 || page > 1e4) throw error("query", "\u641C\u7D22\u6761\u4EF6\u6216\u9875\u7801\u65E0\u6548", 400);
@@ -529,17 +558,11 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), logOrH
     },
     /** 看详情不下载安装包，避免推高下载次数；不计数详情不可用时才回退为下载校验。 */
     async detail(input, signal) {
-      const selected = validateNacosSelection(input);
-      const attempt = await run(signal, async (combined) => {
-        const { cfg: cfg2, auth: auth2, item: item2 } = await verify(selected, combined);
-        const files = await preview(selected, cfg2, auth2, combined);
-        return files ? { detail: catalogue(input, cfg2, item2, files, false).detail } : { session: { cfg: cfg2, auth: auth2, item: item2 } };
-      });
-      if ("detail" in attempt) return attempt.detail;
-      const { cfg, auth, item } = attempt.session;
-      return (await run(signal, (combined) => download(input, selected, cfg, auth, item, combined, false))).detail;
+      return (await previewPackage(input, signal)).detail;
     },
+    previewPackage,
     identity,
+    seriesIdentity,
     load
   };
 }

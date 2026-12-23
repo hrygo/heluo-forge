@@ -1,5 +1,5 @@
 
-import type { Archive,FileDigest,RepositoryRoot,SkillRoot } from "./types.js";
+import type { Archive,FileDigest,RepositoryFileChange,RepositoryRoot,SkillRoot } from "./types.js";
 // Local installation identities, complete file digests and safe root resolution.
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -59,6 +59,37 @@ const targetIdentity = (path: string) => process.platform === "win32" ? resolve(
 export const installationSourceKey = (rootPath: string, name: string) => JSON.stringify([targetIdentity(rootPath), name]);
 export const fileIndex = (entries: Archive) => Object.entries(entries!).map(([path, bytes]) => ({ path, hash: hash(bytes) })).sort((a, b) => a.path.localeCompare(b.path, "en"));
 export const signature = (files: FileDigest[]) => hash(JSON.stringify([...files].map(({ path, hash }) => ({ path, hash })).sort((a, b) => a.path.localeCompare(b.path, "en"))));
+export function changesBetween(before: FileDigest[], after: FileDigest[]): RepositoryFileChange[] {
+  const a = new Map(before.map((f) => [f.path, f.hash]));
+  const b = new Map(after.map((f) => [f.path, f.hash]));
+  return [...new Set([...a.keys(), ...b.keys()])]
+    .sort((left, right) => left.localeCompare(right, "en"))
+    .filter((p) => a.get(p) !== b.get(p))
+    .map((path) => ({ path, kind: !a.has(path) ? "added" : !b.has(path) ? "removed" : "modified" }));
+}
+export function computeCatalogUpgradeToken(input: {
+  seriesId: string;
+  fromId: string;
+  fromVersion: string | null;
+  toId: string;
+  toVersion: string;
+  root: string;
+  workspace: string | null;
+  currentFiles: FileDigest[];
+  remoteDigest: string;
+}): string {
+  return hash(JSON.stringify({
+    seriesId: input.seriesId,
+    fromId: input.fromId,
+    fromVersion: input.fromVersion,
+    toId: input.toId,
+    toVersion: input.toVersion,
+    root: input.root,
+    workspace: input.workspace,
+    currentDigest: signature(input.currentFiles),
+    remoteDigest: input.remoteDigest,
+  }));
+}
 export function validSkillEntries(entries: unknown, name: string): entries is string[] {
   return Array.isArray(entries) && entries.length > 0 && entries.length <= 2 && new Set(entries).size === entries.length && entries.every(entry => entry === name || entry === `${name}.md`);
 }

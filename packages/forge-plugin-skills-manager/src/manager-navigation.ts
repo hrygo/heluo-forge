@@ -1,4 +1,5 @@
 import type { SessionSnapshot } from "./client-types.js";
+import type { DestinationValue } from "./destination-types.js";
 import type { RootView } from "./types.js";
 
 /** 对话入口向技能管理页面发起的请求：定位到一个技能、技能仓库/回收站，或只打开面板。 */
@@ -188,6 +189,34 @@ export function chooseWorkspaceSelection(
   const fallback = availableWorkspaceRows(rows)[0];
   if (fallback) return { path: fallback.registeredPaths[0] || "", source: "fallback" };
   return { path: "", source: "none" };
+}
+
+/**
+ * 技能市场（企业技能库、技能仓库）的默认项目工作区路径：
+ * 优先匹配当前会话所在工作区（含子目录/祖先路径映射），匹配不到时退回首个可用已登记工作区；
+ * 没有任何可用工作区时返回空串。
+ */
+export function preferredProjectWorkspace<T extends { available: boolean; path?: string; projectRoot?: string; registeredPaths: string[] }>(
+  rows: readonly T[],
+  sessionDirectory?: string,
+): string {
+  const fromSession = matchWorkspaceRow(rows, sessionDirectory ?? "");
+  if (fromSession?.registeredPaths[0]) return fromSession.registeredPaths[0];
+  const first = rows.find(row => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
+  return first?.registeredPaths[0] || "";
+}
+
+/**
+ * 技能市场默认安装目标：有可用已登记工作区时默认选中项目级（优先当前会话所在工作区，
+ * 否则首个可用工作区）；无可用工作区时回退到全局技能。
+ */
+export function defaultMarketDestination<T extends { available: boolean; path?: string; projectRoot?: string; registeredPaths: string[] }>(
+  rows: readonly T[],
+  sessionDirectory?: string,
+): DestinationValue {
+  const workspace = preferredProjectWorkspace(rows, sessionDirectory);
+  if (workspace) return { scope: "workspace", location: "dsh", workspace, presetKey: "" };
+  return { scope: "user", location: "dsh", workspace: "", presetKey: "" };
 }
 
 /** 单一所有者的定位请求存储：只保留最近一次未消费请求，页面未挂载也不丢失。 */

@@ -1,4 +1,6 @@
+import { realpath } from "node:fs/promises";
 import type { HostContext, ToolDefinition, ToolRun } from "./host-types.js";
+import { installationSourceKey } from "./installation-records.js";
 import type { QueryLocalPort } from "./local-ports.js";
 import type { NacosDetail, NacosPage } from "./nacos.js";
 import { isExpectedOperationError, operationRejection } from "./operation-errors.js";
@@ -23,6 +25,8 @@ export interface QueryToolPorts {
   local: QueryLocalPort;
   nacos: QueryNacosPort;
   git?: QueryGitPort;
+  /** 可选只读版本查询，为已追踪的企业技能副本补充 installedVersion。 */
+  catalogVersions?: () => Promise<Record<string, string>>;
   /** 宿主各 Agent 预设专属的技能根目录。 */
   presetRoots: () => Promise<SkillRoot[]>;
 }
@@ -55,6 +59,7 @@ export interface LocalHit {
   description: string;
   issues: string[];
   path: string;
+  installedVersion?: string | null;
 }
 
 export interface EnterpriseHit {
@@ -473,7 +478,7 @@ function loadedByHostPredicate(roots: readonly RootView[], activePreset?: string
   };
 }
 
-function localHit(root: RootView, skill: SkillView, loadedByHost: boolean): LocalHit {
+function localHit(root: RootView, skill: SkillView, loadedByHost: boolean, installedVersion?: string | null): LocalHit {
   const project = root.scope === "project";
   return {
     name: skill.name,
@@ -492,6 +497,7 @@ function localHit(root: RootView, skill: SkillView, loadedByHost: boolean): Loca
     description: skill.description,
     issues: issuesOf(skill),
     path: skill.path,
+    ...(installedVersion ? { installedVersion } : {}),
   };
 }
 
@@ -511,6 +517,10 @@ export function buildQueryTools(
     throwIfAborted(exec.signal);
     const snapshot: { roots: RootView[]; warnings: Diagnostic[] } = await ports.local.state(await scopeOptions(exec));
     throwIfAborted(exec.signal);
+    let versions: Record<string, string> = {};
+    if (typeof ports.catalogVersions === "function") {
+      try { versions = await ports.catalogVersions(); } catch (caught) { if (!isExpectedOperationError(caught)) throw caught; }
+    }
     const isLoaded = loadedByHostPredicate(snapshot.roots, resolvedPreset(exec));
     const hits: LocalHit[] = [];
     let sourceSeen = false;
@@ -519,11 +529,13 @@ export function buildQueryTools(
         if (root.key !== args.source) continue;
         sourceSeen = true;
       }
+      const realRoot = await realpath(root.path).catch(error => { if (!isExpectedOperationError(error)) throw error; return root.path; });
       for (const skill of root.skills) {
         if (args.state === "enabled" && skill.managerEnabled !== true) continue;
         if (args.state === "disabled" && skill.managerEnabled === true) continue;
         if (!matches(args.query, [skill.name, skill.declaredName, skill.description, categoryName(root, skill), skill.customNote])) continue;
-        hits.push(localHit(root, skill, isLoaded(root, skill)));
+        const ver = versions[installationSourceKey(realRoot, skill.name)] ?? skill.installedVersion ?? null;
+        hits.push(localHit(root, skill, isLoaded(root, skill), ver));
       }
     }
     const warnings: ScopeWarning[] = snapshot.warnings.map(warning => ({ code: warning.code ?? "warning.scan", error: warning.error ?? "" }));

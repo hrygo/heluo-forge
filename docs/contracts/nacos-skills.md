@@ -6,13 +6,13 @@
 |---|---|
 | 文档编号 | CORP-DSH-SKILLS-001 |
 | 文档名称 | Nacos 公共技能库契约 |
-| 版本 | V1.4.1 |
+| 版本 | V1.5.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-17 |
+| 最后更新 | 2026-12-22 |
 | 门禁 | 本地合成与独立实例验证；企业环境未验 |
 
 > 编制依据：本仓库的只读 Nacos 客户端、合成用例与本机历史实验；企业部署尚未联调。
@@ -81,13 +81,17 @@ Skill Manager 作为桌面扩展角色 `skills-manager` 纳入统一构建（`sc
 
 ## 3. 本地边界与错误
 
-浏览器只请求 `/api/forge-skills-manager` 下的 state、nacos/list、nacos/detail、nacos/install、nacos/install-status 及本地管理端点。`nacos/list` 接受查询参数 `q`、`page` 与可选的 `refresh=1`；`refresh` 取其他值、任一参数重复出现或带未知参数时返回 `error.nacos.query`（400）。安装选择包含 skillName/version 和可选已登记 workspace。下载目标仅 DSH 全局或已登记项目，不写其他 Agent 目录，不覆盖已有同名副本。
+浏览器只请求 `/api/forge-skills-manager` 下的 state、nacos/list、nacos/detail、nacos/diff、nacos/install、nacos/upgrade、nacos/install-status 及本地管理端点。`nacos/list` 接受查询参数 `q`、`page` 与可选的 `refresh=1`；`refresh` 取其他值、任一参数重复出现或带未知参数时返回 `error.nacos.query`（400）。安装与升级选择包含 skillName/version 和可选已登记 workspace。目标仅 DSH 全局或已登记项目，不写其他 Agent 目录；`nacos/install` 不覆盖已有同名副本，同源版本更新经 `nacos/diff` 预览与 `nacos/upgrade` 受控事务执行。
 
-`nacos/list` 的每个条目及 `nacos/detail` 的结果包含 `installations` 数组，由 Host 安装管理器从持久记录与本地文件投影，不采用浏览器下载历史。身份沿用规范化服务根、命名空间、技能名称和版本的联合摘要；不同来源或版本、其他 Agent 的同名技能不视为该版本已下载。位置用可选 `workspace` 表示已登记项目的规范根路径，省略表示 DSH 全局。每个位置的 `state` 为 `downloaded`（已确认且完整资源摘要一致）、`modified`（已确认但本地资源已修改）、`pending`（安装意图尚未确认）或 `unavailable`（无法安全核验目标或资源）。无法读取持久记录时请求失败，不将未知状态报告为空数组。
+`nacos/list` 的每个条目及 `nacos/detail` 的结果包含 `installations` 数组，由 Host 安装管理器从持久记录与本地文件投影，不采用浏览器下载历史。持久记录同时保存精确版本身份 `id`（`nacos:<sha256([base, namespace, name, version])>`）与可选跨版本系列标识 `seriesId`（`nacos-series:<sha256([base, namespace, name])>`）、`installedVersion` 及 `namespaceId`；缺省上述可选字段的旧版记录保持可读，不报错。同时，`/state` 与 `/workspace-skills` 会为已追踪版本号的企业技能副本附带 `installedVersion` 并在「全局技能」「项目技能」列表与详情中展示。不同服务根或命名空间、其他 Agent 的同名技能不视为同源安装。位置用可选 `workspace` 表示已登记项目的规范根路径，省略表示 DSH 全局。每个位置的 `state` 为 `downloaded`（精确同版本且完整资源摘要一致）、`modified`（已确认但本地资源已修改；若同源远端存在新版本或旧版记录待升级则同时附带 `updateAvailable`）、`update`（同 `seriesId` 且 `installedVersion !== item.version`，或未记录 `seriesId` 的旧版 `nacos:*` 同名记录在远端版本变化时，本地未修改，附带 `updateAvailable: { from?, to, localModified }`；旧版记录升级后自动补写 `seriesId`/`installedVersion`/`namespaceId`）、`pending`（安装或升级意图尚未确认）或 `unavailable`（无法安全核验目标或资源）。无法读取持久记录时请求失败，不将未知状态报告为空数组。
 
 无位置的旧记录不猜测归属；回收站中的记录和已确认但技能目录已移除的副本不展示已下载。回收恢复后重新核验，普通启停不改变下载状态。列表与详情都不下载 ZIP；详情由版本详情接口还原文件清单与摘要，路径、条目数、单文件与累计体积预算（均按 UTF-8 字节口径）与下载校验一致，超出或路径不安全时返回 `error.nacos.package`。不计数详情在下列情况不可用，详情回退为下载并校验 ZIP，此时与安装一样计入下载次数；回退的下载单独计时，失败按自身原因归类：实例未提供版本详情接口（HTTP 404；Nacos 对不存在的资源同样返回 HTTP 404，所以该结论按服务根只保留 60 秒，到期或更换服务地址后重新探测）；只读账号无权访问（HTTP 403 或响应体 `code` 为 403），此时不重置会话，令牌是否失效由随后的下载接口判定；响应超过 16 MiB；未在预览时限内完成，预览时限为配置超时的三分之一。接口要求认证（HTTP 401 或响应体 `code` 为 401）时返回 `error.nacos.auth` 并重置会话，不回退；其余错误码、身份不符或格式不兼容时返回 `error.nacos.response`，也不回退。预览只在自身时限到期时回退，调用方取消或总超时仍分别返回 `error.nacos.cancelled` 与 `error.nacos.timeout`。投影查询与安装、回收事务共用安装管理器串行队列及既有本地恢复流程；它是当前文件与来源记录的展示，不代替严格只读的操作回执，也不证明发布者或人工替换目录的身份。
 
-进入发现页、刷新、重新打开详情以及下载确认后重新读取投影。卡片展示下载状态及全局/项目范围；详情按所选目标提示。已下载或已修改的目标提供前往本地技能的入口并禁止重复下载；pending/unavailable 目标同样不开放下载，不显示成功。其他可用目标仍可下载，不提供自动覆盖或升级；市场版本变化后不把旧版本标为当前版本已下载，同名冲突仍由 Host 拒绝。
+进入发现页、刷新、重新打开详情以及下载/升级确认后重新读取投影。卡片展示下载状态、可更新版本范围（`v{from} → v{to}`，旧版记录直接提示 `可升级至 v{to}`）及全局/项目范围；详情按所选目标提示。当前版本已下载的目标提供前往本地技能的入口并禁止重复下载；命中 `updateAvailable`（含旧版记录）的目标提供「查看变更并升级」入口，预览 `SKILL.md` Diff 并升级后自动补齐版本追踪；`pending`/`unavailable` 目标同样不开放下载或升级，不显示成功。其他可用目标保持独立；市场版本变化后仍不把旧版本标为当前版本已下载，非同源同名冲突仍由 Host 拒绝。
+
+`POST /api/forge-skills-manager/nacos/diff` 接受 `{ skillName, version, root?, workspace? }`，在写锁外复用不计数版本详情接口（回退口径同 `nacos/detail`）获取远端完整文件集，与本地已安装副本比对并计算零依赖统一行级 `SKILL.md` Diff（含 `addedLines`/`removedLines`/`contextLines`、Unified Hunks 及单侧 256 KiB / 4000 行 / 编辑距离 1000 / 输出 600 行限流与降级标记）、全包资源文件变更列表（`added`/`modified`/`removed`）、`localModified`、`currentlyEnabled` 以及绑定前后端摘要的 `token`。
+
+`POST /api/forge-skills-manager/nacos/upgrade` 接受 `{ skillName, version, root?, workspace?, token, confirmOverwriteModified?, keepEnabled?, operationId? }`，复用 `operations.run` 与 `/nacos/install-status` 幂等回执框架：先在写锁外执行只读预检（无同源记录、同版本或 `localModified && !confirmOverwriteModified` 时返回 409 拒绝且不调用下载接口，避免污染下载次数），再经 Client API 拉取并校验目标版本 ZIP，入队后二次校验 `token` 与工作区登记状态，持久化 `pendingUpgrade` 意图后在替换目录前按默认安全策略置为禁用（升级前已禁用则始终保持禁用；升级前已启用仅在显式 `keepEnabled: true` 时保留启用），通过跨盘原子目录替换写入新版本、更新 `CatalogInstallRecord` 并清理临时备份；任一步失败自动回滚旧目录与启用态，若磁盘已替换但状态确认中断则由 `recoverPending` 按磁盘摘要收敛恢复。
 
 `POST /api/forge-skills-manager/nacos/install` 接受可选 `operationId`（36 位十六进制及连字符组成的请求标识，客户端生成 UUID）。同一标识及目标复用原请求结果，不重新下载或提交；同一标识不得用于不同目标。同目标的待确认请求阻止新安装。旧客户端省略标识时由 Host 生成，仅保留原安装行为。
 
@@ -111,7 +115,7 @@ Skill Manager 作为桌面扩展角色 `skills-manager` 纳入统一构建（`sc
 
 本地上传和企业下载共用严格 ZIP 读取器，在返回文件或写入资源前完成容器解析、每项实际解压长度与目录声明长度一致性及 CRC32 校验。条目数、单项和累计输出预算在读取时执行，过滤掉的目录或条目也计入预算；不按伪造的声明长度提前分配完整输出缓冲。文件名按 UTF-8 解码后执行既有路径规则。任意损坏条目使整个包拒绝；企业读取返回 `error.nacos.package`，本地上传返回 `error.upload.zipInvalid`，大小和数量超限保留既有上传错误码。CRC32 检查数据一致性，不提供发布者认证。
 
-固定业务码以 `error.nacos.` 开头：unconfigured/config/auth/notFound/response/size/package/query/cancelled/timeout/unavailable。未知编程异常保持可辨识的 500，不伪装成网络不可达。列表未配置可返回 configured=false；其他失败不报告成功、不同步旧数据覆盖 Host。每次列表请求向 Host 诊断日志写入一条 `nacos.list.metrics`，只含页码、是否手动刷新、条目数、命中缓存的条目数、上游元数据请求次数与耗时，不含服务地址、令牌、账号或搜索词。
+固定业务码以 `error.nacos.` 开头：unconfigured/config/auth/notFound/response/size/package/query/cancelled/timeout/unavailable/localModified/stalePreview。未知编程异常保持可辨识的 500，不伪装成网络不可达。列表未配置可返回 configured=false；其他失败不报告成功、不同步旧数据覆盖 Host。每次列表请求向 Host 诊断日志写入一条 `nacos.list.metrics`，只含页码、是否手动刷新、条目数、命中缓存的条目数、上游元数据请求次数与耗时，不含服务地址、令牌、账号或搜索词。
 
 已结束但结果待确认的运行时请求，可通过现有安装记录查询回执；只有记录已确认、目标有效且完整文件摘要一致时才能转为 succeeded。该查询不执行恢复、不修改磁盘、不重新下载。安装意图未确认或文件不匹配时继续 pending；正常本地恢复在管理视图读取前执行。核对成功只确认安装事实，不把历史默认禁用状态当作用户当前启用状态。
 
