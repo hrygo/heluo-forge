@@ -256,5 +256,83 @@
     "source": "waitflow-corpus-20261217-resanitized",
     "bytes": 3718,
     "note": "待处理流程-测试平台 GET /tmp/api/flow/open/approval/flow/mine/query（10条合成样本，支持分页）"
+  },
+  {
+    "file": "dev/story_mine_assigned.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 24149,
+    "note": "我经办的故事 GET /asd/api/issue/myIssue/list?typeIds=main_story,assistance_story&assignedToMe=true"
+  },
+  {
+    "file": "dev/story_mine_managed.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 24149,
+    "note": "我负责的故事 managedByMe=true（含 main_story/assistance_story 两种 type，辅办故事 type.assistance_story）"
+  },
+  {
+    "file": "dev/story_mine_acceptance.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 6138,
+    "note": "我验收的故事 acceptanceByMe=true"
+  },
+  {
+    "file": "dev/story_mine_created.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 20402,
+    "note": "我创建的故事 createdByMe=true"
+  },
+  {
+    "file": "dev/story_kpi_all.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 17198,
+    "note": "顶部KPI用户故事总数(11)来源：同端点无角色旗标"
+  },
+  {
+    "file": "dev/change_list_page1.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 18433,
+    "note": "顶部KPI系统变更总数(45)+列表主体 typeIds=system_change&pageNum=1"
+  },
+  {
+    "file": "dev/change_list_page2.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 26962,
+    "note": "翻页形态 pageNum=2"
+  },
+  {
+    "file": "dev/change_by_story_multi.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 19958,
+    "note": "故事下挂变更列表 GET /asd/api/story/{storyId}/systemChange/list（4条形态）"
+  },
+  {
+    "file": "dev/change_by_story_single.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 4958,
+    "note": "故事下挂变更列表（1条形态）"
+  },
+  {
+    "file": "dev/change_by_story_empty.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 3,
+    "note": "故事下无变更（空数组形态）"
+  },
+  {
+    "file": "dev/systemChange_mode_all.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 267,
+    "note": "变更模式字典 GET /asd/api/systemChange/mode/all（4种模式）"
+  },
+  {
+    "file": "dev/systemChange_detail.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 9304,
+    "note": "变更详情 GET /asd/api/systemChange/one/{id}（51字段全量）"
+  },
+  {
+    "file": "dev/systemChange_brief.json",
+    "source": "intranet-devtab-corpus-20261217-resanitized",
+    "bytes": 2686,
+    "note": "变更简要 GET /asd/api/systemChange/code/{code}/brief（含 state.nextStates 可流转状态）"
   }
 ]

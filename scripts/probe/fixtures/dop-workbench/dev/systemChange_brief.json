@@ -1,0 +1,112 @@
+{
+  "code": "CHG-MOCK-1001",
+  "id": "0ccf66c01e64409c96e72521182187e1",
+  "mainStoryId": null,
+  "mode": {
+    "id": "code_development",
+    "name": "代码开发"
+  },
+  "parentId": "0213f180ca3d4d7085fb598b48735ea3",
+  "state": {
+    "active": 1,
+    "id": "cc5e763229944cb3ada592cb1ff7291f",
+    "name": "开发中",
+    "nextStates": [
+      {
+        "active": 1,
+        "checked": null,
+        "id": "c21fd545abcf4840b08ade56db93b3a4",
+        "name": "新建",
+        "sequence": 10,
+        "typeId": "created"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "69794ec3bb34490a8fa649d0c519a2ed",
+        "name": "设计",
+        "sequence": 20,
+        "typeId": "design"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "22863a195d7c465596d1e6e8f05ff06d",
+        "name": "待开发",
+        "sequence": 30,
+        "typeId": "wait_for_dev"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "cc5e763229944cb3ada592cb1ff7291f",
+        "name": "开发中",
+        "sequence": 40,
+        "typeId": "dev"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "3ac4e2d5cb8a418493499d3605e669e3",
+        "name": "待测试",
+        "sequence": 50,
+        "typeId": "wait_for_test"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "0208660c36a64ecfa7b1b16ce59e414b",
+        "name": "SIT测试",
+        "sequence": 60,
+        "typeId": "sit"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "460275ec169e48dba91390a4ac20ee06",
+        "name": "验收测试",
+        "sequence": 70,
+        "typeId": "acceptance"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "6663391780fa4c559895006005a037f3",
+        "name": "回归测试",
+        "sequence": 80,
+        "typeId": "regression"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "1e1317961cc64541a6692a2ac15769b7",
+        "name": "待上线",
+        "sequence": 90,
+        "typeId": "wait_for_release"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "f3cccbcbc44b4d4c9ebd8622fb3186e7",
+        "name": "已上线",
+        "sequence": 100,
+        "typeId": "released"
+      }
+    ],
+    "sequence": 40,
+    "teamId": "10101",
+    "type": {
+      "id": "dev",
+      "name": "开发"
+    }
+  },
+  "subSystems": [
+    {
+      "code": "示例系统.示例子系统3",
+      "id": "18293578edc1474c89f40fd606f84649",
+      "name": "示例前端项目",
+      "systemId": "a8edc6262273438c9ad47ddca084a5a9"
+    }
+  ],
+  "summary": "示例条目标题（MOCK-1001）"
+}

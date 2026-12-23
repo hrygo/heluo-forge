@@ -17,7 +17,7 @@ const REQUIRED_ANCHORS = Object.freeze([
   '// §5.5 Shared Modals & Connection Settings',
   '// §6.1 Requirement Domain & Modals',
   '// §6.2 Project Domain (Phase 2 Reserved)',
-  '// §6.3 Dev Domain (Phase 2 Reserved)',
+  '// §6.3 Dev Domain',
   '// §6.4 Testing Domain (Phase 2 Reserved)',
   '// §6.5 Delivery (CICD) Domain (Phase 2 Reserved)',
   '// §6.6 Insight Domain (Phase 2 Reserved)',
@@ -412,6 +412,7 @@ test('client.js 还原极简双色轻轨原型样式并严守零原型假数据�
   assert.ok(clientSource.includes('<polyline') || clientSource.includes("h('polyline'"), '缺少 SVG 流向箭头');
   assert.ok(clientSource.includes('heluo-wb-rail-5') && clientSource.includes('heluo-wb-hbar'), '缺少实施进展 5 列轻轨与故事健康度彩条');
   assert.ok(clientSource.includes('wb-prog-pill-') && clientSource.includes('wb-prog-collapse'), '缺少进展板切换胶囊或折叠开关');
+  assert.ok(clientSource.includes('wb-top-loading-bar') && clientSource.includes('wb-req-loading-bar') && clientSource.includes('heluo-wb-dimmed'), '缺少统一 Loading 进度条与旧列表柔暗样式规范实现');
   assert.ok(clientSource.includes('wb-subtab-reqs') && clientSource.includes('wb-subtab-stories'), '缺少需求/用户故事分段子页签');
   assert.ok(clientSource.includes('heluo-wb-todo-capsule') && clientSource.includes('heluo-wb-todo-pop'), '缺少红色待办胶囊或悬浮浮层');
   assert.equal(existsSync(join(PKG_DIR, 'icon.svg')), true, '缺少玄螭中枢图标文件 icon.svg');
@@ -2105,7 +2106,7 @@ test('exposes requirement/dev/delivery/insight domain tabs, hides project/test, 
     },
   });
 
-  assert.deepEqual([...plugin.IMPLEMENTED_DOMAINS], ['requirement']);
+  assert.deepEqual([...plugin.IMPLEMENTED_DOMAINS], ['requirement', 'dev']);
   assert.deepEqual([...plugin.EXPOSED_DOMAINS], ['requirement', 'dev', 'delivery', 'insight']);
 
   const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
@@ -2144,9 +2145,9 @@ test('exposes requirement/dev/delivery/insight domain tabs, hides project/test, 
   assert.equal(findNodeByTestId(tree, 'wb-connection-settings'), null, '正常就绪态保持连接配置静默，不展开表单');
   assert.ok(findNodeByTestId(tree, 'wb-req-clarify-btn'), '默认激活需求域内容');
 
-  // 点击切换 研发 / 交付 / 洞察 页签应渲染对应二期占位卡片且不触发新的上游查询
+  // 点击切换 交付 / 洞察 页签应渲染对应二期占位卡片且不触发新的上游查询
   const fetchesBeforeSwitch = fetchUrls.length;
-  for (const [key, label] of [['dev', '研发'], ['delivery', '交付'], ['insight', '洞察']]) {
+  for (const [key, label] of [['delivery', '交付'], ['insight', '洞察']]) {
     const tabBtn = findNodeByTestId(tree, `wb-domain-tab-${key}`);
     assert.ok(tabBtn, `缺少域页签 wb-domain-tab-${key}`);
     tabBtn.props.onClick();
@@ -2159,6 +2160,12 @@ test('exposes requirement/dev/delivery/insight domain tabs, hides project/test, 
     assert.ok(placeholderText.includes('二期待澄清'));
   }
   assert.equal(fetchUrls.length, fetchesBeforeSwitch, '切换未实现域页签不得发起上游请求');
+
+  // 切换到已实现的研发域页签，应渲染 wb-dev-domain 而非占位卡片
+  findNodeByTestId(tree, 'wb-domain-tab-dev').props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-dev-domain'), '切换到 dev 域应渲染真实研发域组件');
+  assert.equal(findNodeByTestId(tree, 'wb-phase2-placeholder'), null, 'dev 域不应再渲染占位卡片');
 
   // 点回需求页签恢复需求域正文
   findNodeByTestId(tree, 'wb-domain-tab-requirement').props.onClick();

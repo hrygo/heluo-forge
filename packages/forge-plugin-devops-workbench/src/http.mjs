@@ -10,6 +10,7 @@
 import { Buffer } from 'node:buffer';
 import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
 import { ERROR_CODES, WorkbenchError, toErrorEnvelope } from './shared/errors.mjs';
+import { createDevRoutes } from './domains/dev/routes.mjs';
 import { createOverviewRoutes } from './domains/overview/routes.mjs';
 import { createRequirementRoutes } from './domains/requirement/routes.mjs';
 
@@ -277,6 +278,7 @@ export function createWorkbenchHttpApi(service, options = {}) {
     ...buildCoreRoutes(service),
     ...createOverviewRoutes(service, helpers),
     ...createRequirementRoutes(service, helpers),
+    ...createDevRoutes(service, helpers),
   ];
   const staticRoutes = routes.filter((r) => !r.path.includes(':'));
   const dynamicRoutes = routes.filter((r) => r.path.includes(':')).map(compileDynamicRoute);

@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-028B |
 | 文档名称 | DOP 工作台多人并行开发规约与代码审查避坑指南 |
-| 版本 | V0.1.0 |
+| 版本 | V0.1.2 |
 | 文档状态 | 草案 |
 | 密级 | 内部 |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
+| 最后更新 | 2026-12-22 |
 | 门禁 | G1 新域接入与静态/结构守卫核验；G2 真机与内网实机验收 |
 
 > 编制依据：依据 [AGENTS.md](../../../AGENTS.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)（`CORP-DSH-ENG-003`）、[DOP 工作台插件详细设计](forge-devops-workbench.md)（`CORP-DSH-DESIGN-028`）、[需求多轮澄清与文档交付详细设计](forge-devops-workbench-req-clarify.md)（`CORP-DSH-DESIGN-028A`）、[工作台数据、鉴权、工具与离线模拟契约](../../contracts/devops-workbench-contract.md)（`CORP-DSH-TOOLS-002`）以及既有插件自动化结构/设计令牌守卫实现编制；内网真实企业网关、目标业务平台接口与多端实机表现须由各域开发按门禁实机核验。
@@ -42,7 +42,7 @@
 |---|---|---|---|---|---|---|---|
 | 需求 | `requirement` | `requirement/` | `// §6.1 Requirement Domain & Modals` | `/requirements*`、`/rmp/*`、`/templates`、`/deliverables/*` | `forge_workbench_requirement_*` / `story_*` / `rmp_*` / `kb_*` / `doc_*` / `template_*` | `req.*` / `story.*` | 一期已实现（`phase1: true, exposed: true`） |
 | 项目 | `project` | `project/` | `// §6.2 Project Domain (Phase 2 Reserved)` | `/project/*` | `forge_workbench_project_*` | `project.*` | 二期保留、页签暂隐藏（`phase1: false, exposed: false`） |
-| 研发 | `dev` | `dev/` | `// §6.3 Dev Domain (Phase 2 Reserved)` | `/dev/*` | `forge_workbench_dev_*` | `dev.*` | 二期规划、已开放页签占位（`phase1: false, exposed: true`） |
+| 研发 | `dev` | `dev/` | `// §6.3 Dev Domain` | `/dev/*` | `forge_workbench_dev_*`（暂未新增） | 复用 `/api/forge-devops/prompt` | 已实现（`phase1: true, exposed: true`） |
 | 测试 | `test` | `test/` | `// §6.4 Testing Domain (Phase 2 Reserved)` | `/test/*` | `forge_workbench_test_*` | `test.*` | 二期保留、页签暂隐藏（`phase1: false, exposed: false`） |
 | 交付（CICD） | `delivery` | `delivery/` | `// §6.5 Delivery (CICD) Domain (Phase 2 Reserved)` | `/delivery/*` | `forge_workbench_delivery_*` | `delivery.*` | 二期新增、已开放页签占位（`phase1: false, exposed: true`） |
 | 洞察 | `insight` | `insight/` | `// §6.6 Insight Domain (Phase 2 Reserved)` | `/insight/*` | `forge_workbench_insight_*` | `insight.*` | 二期新增、已开放页签占位，承接 `efficiency`（`phase1: false, exposed: true`） |
@@ -84,7 +84,7 @@
    - `src/prompt-builder.mjs`：向 `DOMAIN_PROMPT_SPECS` 追加 `{ domain: '<domain>', keys: <DOMAIN>_PROMPT_ACTION_KEYS, build: build<Domain>Prompt }`。
 5. **实现前端单文件分域视图（`client.js`）**：
    - 样式追加至 `// §1 Constants & Styles`（或本域容器内前缀 `.heluo-wb-<domain>-*`），严禁硬编码 Hex/`rgba()`，必须复用 `--wb-*` / `--dsw-*` 变量；
-   - 视图组件、卡片、过滤器及本域专属弹窗全部写入对应的 `// §6.x` 独占分区，弹窗/抽屉必须接入 `// §5.5` 的 `useDialogA11y` 与 `createBackdropMouseDown`；
+   - 视图组件、卡片、过滤器及本域专属弹窗全部写入对应的 `// §6.x` 独占分区，弹窗/抽屉必须接入 `// §5.5` 的 `useDialogA11y` 与 `createBackdropMouseDown`；所有异步切换、查询与懒加载必须接入 `// §5` 统一的 `LoadingBar` / `LoadingSpinner` 与 `onLoadingChange` 顶栏进度条联动；
    - 在 `// §6.7 Domain View Registry` 的 `DOMAIN_VIEW_RENDERERS` 注册 `<domain>(ctx) { ... }`；
    - 仅当该域完成闭环验收准备对外上线时，将 `DOMAIN_TABS` 中对应项置为 `phase1: true, exposed: true`（需要提前展示占位页签的域可单独设置 `exposed: true`），并同步在 `src/shared/preferences.mjs` 的 `DEFAULT_VISIBLE_DOMAINS` / `ROLE_PRESETS` 按业务需求开放默认展示。
 6. **同步本地化、详情页与模块设计文档**：
@@ -172,6 +172,11 @@ export const DOMAIN_PROMPT_SPECS = Object.freeze([
 - [ ] **全量弹窗、抽屉与浮层无障碍闭环（Issue #753）**：新增任何模态弹窗、侧拉抽屉或 Popover 浮层，必须接入 `// §5.5` 的 `useDialogA11y`（Escape 关闭含 busy 保护、Tab / Shift+Tab 焦点循环、打开自动聚焦、关闭恢复触发焦点）与 `createBackdropMouseDown`（防止弹窗内划词拖选时松手到遮罩上误关闭弹窗）。
 - [ ] **过滤视图下的排序与状态定位**：当列表同时支持筛选/搜索和上移下移/切换操作时，排序修改必须按条目原始主键（`key` / `id`）回写原始顺序数组，严禁直接用筛选后渲染数组的下标操作原数组。
 - [ ] **通知克制与品牌称谓动态绑定**：写入草稿箱等工作台局部反馈统一用 5 秒自消的内置 `notice` 横幅，禁止滥用宿主持久全局 `notify('info', ...)` 灰条。UI 中出现的平台名称统一走 `brandStore` 注入的 `uiLabels`（默认为 `DOP` / `RDP`），严禁硬编码旧词或特定企业/部门名词。
+- [ ] **异步页签切换、查询与懒加载统一 Loading 反馈规范**：工作台所有涉及上游接口查询的页签切换、角色/视角切换、关键词检索、手动刷新与子项懒加载，必须遵守以下可观测反馈约定，严禁在已有旧数据时静默请求导致用户无法判断加载是否完成：
+  - **顶栏全局细进度条联动**：业务域组件通过 `ctx.setDomainLoading`（`onLoadingChange`）向 `WorkbenchRoot` 实时汇报自身加载态（卸载或切离域时清零），驱动顶栏底边 2px 流动进度条（`wb-top-loading-bar`）与刷新按钮旋转指示；
+  - **局部 `LoadingBar` 全量覆盖**：复用 `// §5` 公共组件 `LoadingBar`（含 `LoadingSpinner`、`role="status"`、`aria-live="polite"`），无论列表当前为空还是已有旧数据，只要处于请求中即展示清晰的中文状态条；首次空态在加载期间不得提前渲染「暂无记录」误导用户；
+  - **保底柔暗防闪烁（`.heluo-wb-dimmed`）**：已有数据下二次切换视角/查询/刷新时，保留原列表或进展板内容并叠加 `.heluo-wb-dimmed` 柔暗过渡，待新响应到达后同步收起 `LoadingBar` 并恢复不透明，杜绝白屏跳动；
+  - **降动效与令牌合规**：旋转微环与顶栏进度条动画一律使用 `--wb-*` / `--dsw-*` 设计 Token，并自动受容器级 `@media (prefers-reduced-motion:reduce)` 控制关闭动效。
 
 ### 4.5 E 类 · 随包资产、OOXML 与敏感扫描
 

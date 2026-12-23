@@ -468,6 +468,96 @@ window.__ModuleLoader__.load({
 .heluo-wb-help-tip-wrap:hover .heluo-wb-help-bubble,
 .heluo-wb-help-tip-wrap:focus-within .heluo-wb-help-bubble,
 .heluo-wb-help-tip-wrap.open .heluo-wb-help-bubble{opacity:1;visibility:visible}
+.heluo-wb-dev-wrap{display:flex;flex-direction:column;gap:8px}
+.heluo-wb-dev-toolbar{display:flex;flex-direction:column;gap:6px}
+.heluo-wb-dev-roles{display:flex;flex-wrap:wrap;gap:4px}
+.heluo-wb-dev-role-btn{
+  height:25px;padding:0 8px;border-radius:var(--dsw-radius-sm,6px);border:1px solid var(--wb-border-soft);
+  background:var(--wb-surface);color:var(--wb-text-muted);font-size:11.5px;font-weight:500;cursor:pointer;
+  display:inline-flex;align-items:center;gap:4px;transition:all .13s;white-space:nowrap;
+}
+.heluo-wb-dev-role-btn:hover{border-color:var(--wb-border-hover);background:var(--wb-hover-fill);color:var(--wb-text)}
+.heluo-wb-dev-role-btn.active{background:var(--wb-blue-soft);border-color:var(--wb-blue-border);color:var(--wb-blue);font-weight:700}
+.heluo-wb-dev-role-cnt{font-family:var(--wb-mono);font-size:11px;opacity:.88}
+.heluo-wb-dev-search-row{display:flex;align-items:center;gap:6px}
+.heluo-wb-dev-list{display:flex;flex-direction:column;gap:8px}
+.heluo-wb-dev-group{display:flex;flex-direction:column;gap:5px}
+.heluo-wb-dev-story{
+  background:var(--wb-surface);border:1px solid var(--wb-border);border-left:3px solid var(--wb-green);
+  border-radius:var(--dsw-radius-md,8px);padding:6px 9px;display:flex;align-items:center;
+  flex-wrap:wrap;gap:4px 6px;transition:border-color .14s;
+}
+.heluo-wb-dev-story:hover{border-color:var(--wb-border-hover);border-left-color:var(--wb-green)}
+.heluo-wb-dev-story-main{
+  display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 6px;min-width:0;flex:1 1 150px;
+}
+.heluo-wb-dev-story-right{margin-left:auto;display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+.heluo-wb-dev-story-title{
+  font-size:12.5px;font-weight:600;color:var(--wb-text);line-height:1.38;word-break:break-word;
+}
+.heluo-wb-dev-toggle{
+  height:22px;padding:0 6px;border-radius:var(--dsw-radius-xs,5px);border:1px solid var(--wb-border-soft);
+  background:var(--wb-sub-bg);color:var(--wb-text-sub);font-size:11px;font-weight:500;cursor:pointer;
+  display:inline-flex;align-items:center;gap:3px;white-space:nowrap;transition:all .13s;
+}
+.heluo-wb-dev-toggle:hover{border-color:var(--wb-blue-border);background:var(--wb-blue-soft);color:var(--wb-blue)}
+.heluo-wb-dev-toggle:focus-visible,.heluo-wb-dev-role-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--wb-blue);outline-offset:1px}
+.heluo-wb-dev-children{
+  margin-left:14px;padding-left:8px;border-left:1.5px solid var(--wb-border-soft);
+  display:flex;flex-direction:column;gap:7px;
+}
+.heluo-wb-dev-change{
+  background:var(--wb-surface);border:1px solid var(--wb-border);border-left:3px solid var(--wb-amber);
+  border-radius:var(--dsw-radius-lg,10px);padding:10px 11px;display:flex;flex-direction:column;gap:6px;transition:all .15s ease;
+}
+.heluo-wb-dev-change:hover{border-color:var(--wb-border-hover);border-left-color:var(--wb-amber);box-shadow:0 3px 10px color-mix(in srgb,black 8%,transparent)}
+.heluo-wb-dev-change-code-wrap{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.heluo-wb-dev-ac-sec{display:flex;flex-direction:column;gap:5px}
+.heluo-wb-dev-ac-label{font-size:12px;font-weight:700;color:var(--wb-text);display:flex;align-items:center;gap:6px}
+.heluo-wb-dev-ac-box{
+  padding:9px 11px;border-radius:var(--dsw-radius-md,8px);background:var(--wb-sub-bg);
+  border:1px solid var(--wb-border-soft);font-size:12.5px;color:var(--wb-text);
+  line-height:1.58;white-space:pre-wrap;word-break:break-word;
+}
+.heluo-wb-dev-ac-empty{
+  padding:12px;border-radius:var(--dsw-radius-md,8px);background:var(--wb-sub-bg);
+  border:1px dashed var(--wb-border);font-size:12px;color:var(--wb-text-muted);line-height:1.5;
+}
+.heluo-wb-dev-child-msg{
+  padding:7px 10px;border-radius:var(--dsw-radius-sm,6px);background:var(--wb-sub-bg);border:1px dashed var(--wb-border);
+  font-size:11.5px;color:var(--wb-text-muted);display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.heluo-wb-dev-child-msg.err{background:var(--wb-red-soft);border-color:var(--wb-red-border);color:var(--wb-red)}
+.heluo-wb-dev-badge-icon{width:15px;height:15px;border-radius:var(--dsw-radius-xs,4px);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.heluo-wb-dev-badge-icon.story{background:var(--wb-green-soft);color:var(--wb-green);border:1px solid var(--wb-green-border)}
+.heluo-wb-dev-badge-icon.change{background:var(--wb-amber-soft);color:var(--wb-amber);border:1px solid var(--wb-amber-border)}
+@keyframes heluo-wb-spin{to{transform:rotate(360deg)}}
+@keyframes heluo-wb-indeterminate{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+.heluo-wb-top-progress{
+  position:absolute;left:0;right:0;bottom:0;height:2px;overflow:hidden;pointer-events:none;
+  background:var(--wb-blue-soft);
+}
+.heluo-wb-top-progress-bar{
+  width:34%;height:100%;background:var(--wb-blue);border-radius:99px;
+  animation:heluo-wb-indeterminate 1.15s ease-in-out infinite;
+}
+.heluo-wb-spinner{
+  width:12px;height:12px;border-radius:999px;flex-shrink:0;display:inline-block;
+  border:1.8px solid var(--wb-blue-border);border-top-color:var(--wb-blue);
+  animation:heluo-wb-spin .75s linear infinite;
+}
+.heluo-wb-spinner.sm{width:10px;height:10px;border-width:1.6px}
+.heluo-wb-loading-bar{
+  display:flex;align-items:center;gap:7px;padding:6px 10px;border-radius:var(--dsw-radius-md,8px);
+  background:var(--wb-blue-soft);border:1px solid var(--wb-blue-border);color:var(--wb-blue);
+  font-size:12px;font-weight:500;line-height:1.35;
+}
+.heluo-wb-loading-bar.compact{padding:5px 8px;font-size:11.5px}
+.heluo-wb-prog-loading{
+  display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:var(--wb-blue);white-space:nowrap;
+}
+.heluo-wb-dimmed{opacity:.56;transition:opacity .15s ease}
+.heluo-wb-icon-btn.spinning .heluo-wb-refresh-glyph{display:inline-block;animation:heluo-wb-spin .85s linear infinite}
 @media (max-width:340px){.heluo-wb-kpi-4{grid-template-columns:repeat(2,minmax(0,1fr))}.heluo-wb-rail-5{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (prefers-reduced-motion:reduce){.heluo-wb-root,.heluo-wb-root *{transition:none!important;animation:none!important}}
 ${CFG_CSS}`;
@@ -837,7 +927,7 @@ ${CFG_CSS}`;
     const DOMAIN_TABS = [
       { key: 'requirement', label: '需求', phase1: true, exposed: true },
       { key: 'project', label: '项目', phase1: false, exposed: false },
-      { key: 'dev', label: '研发', phase1: false, exposed: true },
+      { key: 'dev', label: '研发', phase1: true, exposed: true },
       { key: 'test', label: '测试', phase1: false, exposed: false },
       { key: 'delivery', label: '交付', phase1: false, exposed: true },
       { key: 'insight', label: '洞察', phase1: false, exposed: true },
@@ -958,6 +1048,11 @@ ${CFG_CSS}`;
       listTodos: (query, opts = {}) => apiRequest('/todos', { ...opts, query }),
       listProcessConfigs: (opts = {}) => apiRequest('/todos/process-configs', opts),
       getRequirements: (query, opts = {}) => apiRequest('/requirements', { ...opts, query }),
+      getDevStories: (query, opts = {}) => apiRequest('/dev/stories', { ...opts, query }),
+      getDevStoryChanges: (storyId, opts = {}) =>
+        apiRequest(`/dev/stories/${encodeURIComponent(String(storyId ?? ''))}/changes`, opts),
+      getDevChangeDetail: (changeId, query = null, opts = {}) =>
+        apiRequest(`/dev/changes/${encodeURIComponent(String(changeId ?? ''))}/detail`, { ...opts, query }),
       listTemplates: (opts = {}) => apiRequest('/templates', opts),
       listRequirementAttachments: (requirementId, opts = {}) =>
         apiRequest(`/requirements/${encodeURIComponent(String(requirementId ?? ''))}/attachments`, opts),
@@ -995,6 +1090,53 @@ ${CFG_CSS}`;
           ? (res.headers.get('content-disposition') || '')
           : '';
         return { blob, contentDisposition };
+      },
+      /**
+       * 读取 `@heluo/forge-plugin-devops` 同源变更提示词模板，与输入区下拉「插入变更提示词」共用唯一真源。
+       */
+      async getDevopsChangePromptTemplate({ signal } = {}) {
+        const fetchFn = globalThis.fetch;
+        if (typeof fetchFn !== 'function') {
+          return { ok: false, code: 'unreachable', message: '浏览器 fetch 不可用，无法读取变更提示词模板' };
+        }
+        let res;
+        try {
+          res = await fetchFn('/api/forge-devops/prompt', {
+            method: 'GET',
+            headers: { accept: 'application/json' },
+            credentials: 'same-origin',
+            cache: 'no-store',
+            ...(signal ? { signal } : {}),
+          });
+        } catch (err) {
+          if (err?.name === 'AbortError') return { ok: false, code: 'aborted', message: '' };
+          return {
+            ok: false,
+            code: 'unreachable',
+            message: '未能连接到企业 DevOps 插件提示词服务，请确认 @heluo/forge-plugin-devops 已安装并启用。',
+          };
+        }
+        const payload = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+        if (res.status === 404 || res.status === 503) {
+          return {
+            ok: false,
+            code: 'plugin-unavailable',
+            message: '未检测到企业 DevOps 插件（@heluo/forge-plugin-devops）或变更提示词服务未就绪，请先安装并启用后再试。',
+          };
+        }
+        if (!res.ok || !payload || payload.ok !== true || typeof payload.template !== 'string' || !payload.template.trim()) {
+          return {
+            ok: false,
+            code: 'failed',
+            message: payload?.message || '变更提示词模板读取失败，请确认企业 DevOps 插件配置正常。',
+          };
+        }
+        return {
+          ok: true,
+          template: payload.template,
+          placeholder: typeof payload.placeholder === 'string' && payload.placeholder ? payload.placeholder : '{code}',
+          source: payload.source === 'config' ? 'config' : 'default',
+        };
       },
     };
 
@@ -1289,6 +1431,27 @@ ${CFG_CSS}`;
     }
 
     // §5 Progress Boards & Top Bar Components
+    function LoadingSpinner({ small = false } = {}) {
+      return h('span', {
+        className: `heluo-wb-spinner${small ? ' sm' : ''}`,
+        'aria-hidden': 'true',
+      });
+    }
+
+    function LoadingBar({ text = '正在加载...', compact = false, testId = 'wb-loading-bar' } = {}) {
+      return h(
+        'div',
+        {
+          className: `heluo-wb-loading-bar${compact ? ' compact' : ''}`,
+          role: 'status',
+          'aria-live': 'polite',
+          'data-testid': testId,
+        },
+        h(LoadingSpinner, { small: compact }),
+        h('span', null, text),
+      );
+    }
+
     function makePortalClickProps(url, titleText) {
       const safe = sanitizePortalHref(url);
       if (!safe) return {};
@@ -1898,14 +2061,14 @@ ${CFG_CSS}`;
             'button',
             {
               type: 'button',
-              className: 'heluo-wb-icon-btn',
+              className: `heluo-wb-icon-btn${loading ? ' spinning' : ''}`,
               onClick: onRefresh,
               disabled: loading,
               'data-testid': 'wb-refresh-btn',
-              'aria-label': t('topbar.refresh'),
-              title: t('topbar.refresh'),
+              'aria-label': loading ? '正在刷新' : t('topbar.refresh'),
+              title: loading ? '正在刷新...' : t('topbar.refresh'),
             },
-            loading ? '…' : '↻',
+            h('span', { className: 'heluo-wb-refresh-glyph', 'aria-hidden': 'true' }, '↻'),
           ),
           (isReady || isConfigMissing)
             ? h(
@@ -1922,6 +2085,18 @@ ${CFG_CSS}`;
             )
             : null,
         ),
+        loading
+          ? h(
+            'div',
+            {
+              className: 'heluo-wb-top-progress',
+              role: 'status',
+              'aria-label': '工作台正在加载',
+              'data-testid': 'wb-top-loading-bar',
+            },
+            h('div', { className: 'heluo-wb-top-progress-bar' }),
+          )
+          : null,
       );
     }
 
@@ -3164,12 +3339,21 @@ ${CFG_CSS}`;
                     if (e.key === 'Enter') onSearchSubmit();
                   },
                 }),
-                h('button', { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '30px' }, onClick: onSearchSubmit, disabled: loading }, '搜索'),
+                h('button', { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '30px' }, onClick: onSearchSubmit, disabled: loading }, loading ? '查询中...' : '搜索'),
               ),
             ),
+            loading
+              ? h(LoadingBar, { text: '正在加载需求列表...', compact: true, testId: 'wb-req-loading-bar' })
+              : null,
             reqItems.length === 0
-              ? h('div', { className: 'heluo-wb-empty' }, '当前视角暂无需求记录')
-              : reqItems.map((req) => {
+              ? (loading ? null : h('div', { className: 'heluo-wb-empty' }, '当前视角暂无需求记录'))
+              : h(
+                'div',
+                {
+                  className: loading ? 'heluo-wb-dimmed' : '',
+                  style: { display: 'flex', flexDirection: 'column', gap: '9px' },
+                },
+                reqItems.map((req) => {
                 const stateLabel = `${req.stage?.name ?? '--'} · ${req.state?.name ?? '--'}`;
                 return h(
                   'div',
@@ -3228,10 +3412,23 @@ ${CFG_CSS}`;
                   ),
                 );
               }),
+              ),
           )
-          : (storyItems.length === 0
-            ? h('div', { className: 'heluo-wb-empty' }, '暂无待处理用户故事')
-            : storyItems.map((st) => {
+          : h(
+            React.Fragment,
+            null,
+            loading
+              ? h(LoadingBar, { text: '正在加载用户故事...', compact: true, testId: 'wb-req-loading-bar' })
+              : null,
+            storyItems.length === 0
+              ? (loading ? null : h('div', { className: 'heluo-wb-empty' }, '暂无待处理用户故事'))
+              : h(
+                'div',
+                {
+                  className: loading ? 'heluo-wb-dimmed' : '',
+                  style: { display: 'flex', flexDirection: 'column', gap: '9px' },
+                },
+                storyItems.map((st) => {
               const delayed = Boolean(st.scheduleDelay || st.releaseDelay);
               const stateText = st.state?.name ?? '--';
               return h(
@@ -3293,7 +3490,9 @@ ${CFG_CSS}`;
                     : null,
                 ),
               );
-            })),
+            }),
+              ),
+          ),
       );
     }
 
@@ -4098,8 +4297,821 @@ ${CFG_CSS}`;
     // §6.2 Project Domain (Phase 2 Reserved)
     // 二期「项目」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.7 注册 project。
 
-    // §6.3 Dev Domain (Phase 2 Reserved)
-    // 二期「研发」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.7 注册 dev。
+    // §6.3 Dev Domain
+    const DEV_ROLE_OPTIONS = Object.freeze([
+      Object.freeze({ key: 'assignedToMe', label: '我经办的' }),
+      Object.freeze({ key: 'managedByMe', label: '我负责的' }),
+      Object.freeze({ key: 'acceptanceByMe', label: '我验收的' }),
+      Object.freeze({ key: 'createdByMe', label: '我创建的' }),
+    ]);
+    const DEV_AUTO_EXPAND_LIMIT = 3;
+
+    function DevStoryGlyph() {
+      return h(
+        'span',
+        { className: 'heluo-wb-dev-badge-icon story', 'aria-hidden': 'true' },
+        h(
+          'svg',
+          { width: 10, height: 10, viewBox: '0 0 16 16', fill: 'none' },
+          h('path', {
+            d: 'M4 2.5h8a1 1 0 0 1 1 1v10.2l-5-2.7-5 2.7V3.5a1 1 0 0 1 1-1Z',
+            stroke: 'currentColor',
+            strokeWidth: 1.6,
+            strokeLinejoin: 'round',
+          }),
+        ),
+      );
+    }
+
+    function DevChangeGlyph() {
+      return h(
+        'span',
+        { className: 'heluo-wb-dev-badge-icon change', 'aria-hidden': 'true' },
+        h(
+          'svg',
+          { width: 10, height: 10, viewBox: '0 0 16 16', fill: 'none' },
+          h('path', {
+            d: 'M3 5h10M10.5 2.5 13 5l-2.5 2.5M13 11H3m2.5-2.5L3 11l2.5 2.5',
+            stroke: 'currentColor',
+            strokeWidth: 1.6,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+          }),
+        ),
+      );
+    }
+
+    function renderDevopsChangePromptText(template, code, placeholder = '{code}') {
+      const token = typeof placeholder === 'string' && placeholder ? placeholder : '{code}';
+      return String(template ?? '').split(token).join(String(code ?? '').trim());
+    }
+
+    function DevChangeDetailModal({
+      change,
+      story,
+      brandLabels = DEFAULT_BRAND_LABELS,
+      startingChangeId = '',
+      onStartChangeDev,
+      onClose,
+    }) {
+      const dopLabel = brandLabels?.dopPlatformName || 'DOP';
+      const [detailLoading, setDetailLoading] = useState(true);
+      const [detailError, setDetailError] = useState('');
+      const [detail, setDetail] = useState(null);
+      const [reloadSeq, setReloadSeq] = useState(0);
+      const [storyAcExpanded, setStoryAcExpanded] = useState(false);
+      const dialogRef = useRef(null);
+
+      const isStarting = Boolean(startingChangeId && startingChangeId === (change?.id || change?.code));
+      useDialogA11y({ open: true, onClose, busy: isStarting, containerRef: dialogRef });
+
+      useEffect(() => {
+        const changeId = String(change?.id ?? '').trim();
+        if (!changeId) {
+          setDetailLoading(false);
+          setDetailError('缺少系统变更标识，无法读取验收标准');
+          return undefined;
+        }
+        const ac = new AbortController();
+        setDetailLoading(true);
+        setDetailError('');
+        workbenchApi.getDevChangeDetail(
+          changeId,
+          story?.id ? { storyId: story.id } : null,
+          { signal: ac.signal },
+        )
+          .then((res) => {
+            if (!ac.signal.aborted) {
+              setDetail(res);
+            }
+          })
+          .catch((err) => {
+            if (!ac.signal.aborted && err?.name !== 'AbortError') {
+              setDetailError(err?.message || '验收标准读取失败');
+            }
+          })
+          .finally(() => {
+            if (!ac.signal.aborted) {
+              setDetailLoading(false);
+            }
+          });
+        return () => ac.abort();
+      }, [change?.id, story?.id, reloadSeq]);
+
+      const resolvedChange = detail?.change ?? change;
+      const acceptanceSections = Array.isArray(detail?.acceptance?.sections) ? detail.acceptance.sections : [];
+      const subSystems = Array.isArray(resolvedChange?.subSystems) ? resolvedChange.subSystems : [];
+      const portalUrl = resolvedChange?.portalUrl || change?.portalUrl || '';
+      const storyCtx = detail?.storyContext ?? null;
+      const storyAcText = String(storyCtx?.storyAc ?? '').trim();
+
+      return h(
+        'div',
+        {
+          className: 'heluo-wb-modal-backdrop',
+          'data-testid': 'wb-dev-ac-modal-backdrop',
+          onMouseDown: createBackdropMouseDown(onClose, isStarting),
+        },
+        h(
+          'div',
+          {
+            ref: dialogRef,
+            className: 'heluo-wb-modal',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': `${resolvedChange?.code || '系统变更'} 验收标准`,
+            'data-testid': 'wb-dev-ac-modal',
+            tabIndex: -1,
+            onClick: (e) => e.stopPropagation(),
+          },
+          h(
+            'div',
+            { className: 'heluo-wb-modal-head' },
+            h(
+              'span',
+              { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+              h(DevChangeGlyph, null),
+              portalUrl
+                ? h(
+                  'a',
+                  {
+                    href: sanitizePortalHref(portalUrl) || '#',
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    className: 'heluo-wb-link',
+                    style: { fontFamily: 'var(--wb-mono)', fontSize: '13.5px' },
+                    title: `在 ${dopLabel} 中打开系统变更详情`,
+                    onClick: (e) => {
+                      e.preventDefault();
+                      openExternalUrl(portalUrl);
+                    },
+                  },
+                  resolvedChange?.code || '--',
+                  ' ↗',
+                )
+                : h('span', { style: { fontFamily: 'var(--wb-mono)', color: 'var(--wb-blue)', fontSize: '13.5px' } }, resolvedChange?.code || '--'),
+              h('span', null, '验收标准'),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-modal-close',
+                'data-testid': 'wb-dev-ac-close-x',
+                'aria-label': '关闭验收标准弹窗',
+                onClick: onClose,
+              },
+              '×',
+            ),
+          ),
+          h(
+            'div',
+            { className: 'heluo-wb-modal-body' },
+            h(
+              'div',
+              { className: 'heluo-wb-item-title', style: { fontSize: '13.5px' } },
+              resolvedChange?.summary || '未命名系统变更',
+            ),
+            h(
+              'div',
+              { className: 'heluo-wb-item-meta' },
+              resolvedChange?.state?.name
+                ? h('span', { className: `heluo-wb-tag ${stateTagClass(resolvedChange.state.name)}` }, resolvedChange.state.name)
+                : null,
+              resolvedChange?.mode?.name
+                ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-amber' }, resolvedChange.mode.name)
+                : null,
+              resolvedChange?.assignee?.name
+                ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue' }, `经办: ${resolvedChange.assignee.name}`)
+                : null,
+              resolvedChange?.manager?.name
+                ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-purple' }, `负责: ${resolvedChange.manager.name}`)
+                : null,
+              subSystems.map((sub, idx) =>
+                h(
+                  'span',
+                  { key: sub.id || `${sub.name}-${idx}`, className: 'heluo-wb-tag heluo-wb-tag-gray' },
+                  sub.description ? `${sub.name}（${sub.description}）` : sub.name,
+                ),
+              ),
+            ),
+            detailLoading
+              ? h(LoadingBar, { text: '正在加载系统变更 AC...', compact: true, testId: 'wb-dev-ac-loading' })
+              : null,
+            detailError
+              ? h(
+                'div',
+                { className: 'heluo-wb-dev-child-msg err', 'data-testid': 'wb-dev-ac-error' },
+                h('span', null, detailError),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-wb-btn-sm',
+                    onClick: () => setReloadSeq((n) => n + 1),
+                  },
+                  '重试',
+                ),
+              )
+              : null,
+            !detailLoading && !detailError
+              ? h(
+                React.Fragment,
+                null,
+                acceptanceSections.length > 0
+                  ? acceptanceSections.map((sec) =>
+                    h(
+                      'div',
+                      { key: sec.key, className: 'heluo-wb-dev-ac-sec', 'data-testid': `wb-dev-ac-sec-${sec.key}` },
+                      h('div', { className: 'heluo-wb-dev-ac-label' }, sec.label),
+                      h('div', { className: 'heluo-wb-dev-ac-box' }, sec.text),
+                    ),
+                  )
+                  : h(
+                    'div',
+                    { className: 'heluo-wb-dev-ac-empty', 'data-testid': 'wb-dev-ac-empty' },
+                    '当前系统变更暂未维护 AC。',
+                  ),
+                storyAcText
+                  ? h(
+                    'div',
+                    { className: 'heluo-wb-dev-ac-sec', 'data-testid': 'wb-dev-ac-story-sec' },
+                    h(
+                      'div',
+                      { className: 'heluo-wb-dev-ac-label', style: { justifyContent: 'space-between' } },
+                      h(
+                        'span',
+                        { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                        '所属故事 AC',
+                        storyCtx?.code
+                          ? (storyCtx.portalUrl
+                            ? h(
+                              'a',
+                              {
+                                href: sanitizePortalHref(storyCtx.portalUrl) || '#',
+                                target: '_blank',
+                                rel: 'noopener noreferrer',
+                                className: 'heluo-wb-link',
+                                style: { fontFamily: 'var(--wb-mono)', fontSize: '11.5px', fontWeight: 600 },
+                                onClick: (e) => {
+                                  e.preventDefault();
+                                  openExternalUrl(storyCtx.portalUrl);
+                                },
+                              },
+                              storyCtx.code,
+                              ' ↗',
+                            )
+                            : h('span', { style: { fontFamily: 'var(--wb-mono)', fontSize: '11.5px', color: 'var(--wb-text-muted)' } }, storyCtx.code))
+                          : null,
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'heluo-wb-dev-toggle',
+                          'aria-expanded': storyAcExpanded,
+                          'data-testid': 'wb-dev-ac-story-toggle',
+                          onClick: () => setStoryAcExpanded((v) => !v),
+                        },
+                        storyAcExpanded ? '收起 ▴' : '展开对照 ▾',
+                      ),
+                    ),
+                    storyAcExpanded
+                      ? h('div', { className: 'heluo-wb-dev-ac-box', 'data-testid': 'wb-dev-ac-story-box' }, storyAcText)
+                      : null,
+                  )
+                  : null,
+              )
+              : null,
+          ),
+          h(
+            'div',
+            { className: 'heluo-wb-modal-foot', style: { justifyContent: 'flex-start' } },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-btn-sm solid',
+                'data-testid': 'wb-dev-ac-start-btn',
+                disabled: Boolean(startingChangeId),
+                onClick: async () => {
+                  await onStartChangeDev?.(change);
+                  onClose?.();
+                },
+              },
+              isStarting ? '插入中...' : '开始开发',
+            ),
+          ),
+        ),
+      );
+    }
+
+    function DevDomain({
+      onStartChangeDev,
+      startingChangeId = '',
+      refreshToken = 0,
+      onLoadingChange = null,
+      brandLabels = DEFAULT_BRAND_LABELS,
+    }) {
+      const dopLabel = brandLabels?.dopPlatformName || 'DOP';
+      const [activeRole, setActiveRole] = useState('assignedToMe');
+      const [roleCounts, setRoleCounts] = useState({
+        assignedToMe: null,
+        managedByMe: null,
+        acceptanceByMe: null,
+        createdByMe: null,
+      });
+      const [stories, setStories] = useState([]);
+      const [loadingStories, setLoadingStories] = useState(true);
+      const [storiesError, setStoriesError] = useState('');
+      const [searchText, setSearchText] = useState('');
+
+      // 每个故事独立展开态与变更懒加载状态（不互斥，支持同时展开多个故事）
+      const [expandedMap, setExpandedMap] = useState({});
+      const [changesByStory, setChangesByStory] = useState({});
+      const [acModalTarget, setAcModalTarget] = useState(null);
+
+      const storiesSeqRef = useRef(0);
+      const storiesAbortRef = useRef(null);
+      const changesAbortMapRef = useRef(new Map());
+      const changesByStoryRef = useRef(changesByStory);
+      changesByStoryRef.current = changesByStory;
+      const prevRefreshTokenRef = useRef(refreshToken);
+      const onLoadingChangeRef = useRef(onLoadingChange);
+      onLoadingChangeRef.current = onLoadingChange;
+
+      const loadStoryChanges = useCallback(async (storyId, { force = false } = {}) => {
+        const cleanId = String(storyId ?? '').trim();
+        if (!cleanId) return;
+        const current = changesByStoryRef.current[cleanId];
+        if (!force && (current?.status === 'loading' || current?.status === 'loaded')) {
+          return;
+        }
+        const prevAc = changesAbortMapRef.current.get(cleanId);
+        if (prevAc) prevAc.abort();
+        const ac = new AbortController();
+        changesAbortMapRef.current.set(cleanId, ac);
+
+        setChangesByStory((prev) => ({
+          ...prev,
+          [cleanId]: {
+            status: 'loading',
+            items: Array.isArray(prev[cleanId]?.items) ? prev[cleanId].items : [],
+            error: '',
+          },
+        }));
+
+        try {
+          const res = await workbenchApi.getDevStoryChanges(cleanId, { signal: ac.signal });
+          if (changesAbortMapRef.current.get(cleanId) !== ac) return;
+          const items = Array.isArray(res?.items) ? res.items : [];
+          setChangesByStory((prev) => ({
+            ...prev,
+            [cleanId]: { status: 'loaded', items, error: '' },
+          }));
+        } catch (err) {
+          if (err?.name === 'AbortError' || changesAbortMapRef.current.get(cleanId) !== ac) return;
+          setChangesByStory((prev) => ({
+            ...prev,
+            [cleanId]: {
+              status: 'error',
+              items: [],
+              error: err?.message || '变更清单读取失败',
+            },
+          }));
+        }
+      }, []);
+
+      const loadStories = useCallback(async (role, { includeRoleCounts = true, clearChanges = false } = {}) => {
+        const mySeq = ++storiesSeqRef.current;
+        if (storiesAbortRef.current) storiesAbortRef.current.abort();
+        const ac = new AbortController();
+        storiesAbortRef.current = ac;
+
+        if (clearChanges) {
+          for (const childAc of changesAbortMapRef.current.values()) {
+            childAc.abort();
+          }
+          changesAbortMapRef.current.clear();
+          setChangesByStory({});
+        }
+
+        setLoadingStories(true);
+        setStoriesError('');
+        try {
+          const res = await workbenchApi.getDevStories(
+            { role, includeRoleCounts: includeRoleCounts ? '1' : '0' },
+            { signal: ac.signal },
+          );
+          if (mySeq !== storiesSeqRef.current) return;
+          const list = Array.isArray(res?.stories?.items) ? res.stories.items : [];
+          setStories(list);
+          if (res?.roleCounts && typeof res.roleCounts === 'object') {
+            setRoleCounts((prev) => ({
+              assignedToMe: res.roleCounts.assignedToMe ?? prev.assignedToMe,
+              managedByMe: res.roleCounts.managedByMe ?? prev.managedByMe,
+              acceptanceByMe: res.roleCounts.acceptanceByMe ?? prev.acceptanceByMe,
+              createdByMe: res.roleCounts.createdByMe ?? prev.createdByMe,
+            }));
+          }
+
+          // 自动展开前 DEV_AUTO_EXPAND_LIMIT 条故事以便首屏直接呈现父子层级卡片，用户可随时单独或批量折叠
+          const autoIds = list.slice(0, DEV_AUTO_EXPAND_LIMIT).map((st) => st.id).filter(Boolean);
+          const nextExpanded = {};
+          for (const sid of autoIds) nextExpanded[sid] = true;
+          setExpandedMap(nextExpanded);
+          for (const sid of autoIds) {
+            void loadStoryChanges(sid, { force: clearChanges });
+          }
+        } catch (err) {
+          if (err?.name !== 'AbortError' && mySeq === storiesSeqRef.current) {
+            setStoriesError(err?.message || '研发故事列表加载失败');
+          }
+        } finally {
+          if (mySeq === storiesSeqRef.current) {
+            setLoadingStories(false);
+          }
+        }
+      }, [loadStoryChanges]);
+
+      const loadStoriesRef = useRef(loadStories);
+      loadStoriesRef.current = loadStories;
+
+      useEffect(() => {
+        const isForceRefresh = prevRefreshTokenRef.current !== refreshToken;
+        prevRefreshTokenRef.current = refreshToken;
+        void loadStoriesRef.current(activeRole, {
+          includeRoleCounts: true,
+          clearChanges: isForceRefresh,
+        });
+      }, [activeRole, refreshToken]);
+
+      const anyChangesLoading = useMemo(
+        () => Object.values(changesByStory).some((st) => st?.status === 'loading'),
+        [changesByStory],
+      );
+
+      useEffect(() => {
+        onLoadingChangeRef.current?.(Boolean(loadingStories || anyChangesLoading));
+      }, [loadingStories, anyChangesLoading]);
+
+      useEffect(() => () => {
+        onLoadingChangeRef.current?.(false);
+        if (storiesAbortRef.current) storiesAbortRef.current.abort();
+        for (const childAc of changesAbortMapRef.current.values()) {
+          childAc.abort();
+        }
+        changesAbortMapRef.current.clear();
+      }, []);
+
+      const toggleStory = (storyId) => {
+        const cleanId = String(storyId ?? '').trim();
+        if (!cleanId) return;
+        const willOpen = !expandedMap[cleanId];
+        setExpandedMap((prev) => ({ ...prev, [cleanId]: willOpen }));
+        if (willOpen) {
+          void loadStoryChanges(cleanId);
+        }
+      };
+
+      const allExpanded = stories.length > 0 && stories.every((st) => Boolean(expandedMap[st.id]));
+
+      const handleToggleAll = () => {
+        if (allExpanded) {
+          setExpandedMap({});
+          return;
+        }
+        const next = {};
+        for (const st of stories) {
+          if (!st.id) continue;
+          next[st.id] = true;
+          void loadStoryChanges(st.id);
+        }
+        setExpandedMap(next);
+      };
+
+      const trimmedKw = searchText.trim().toLowerCase();
+      const filteredEntries = useMemo(() => {
+        if (!trimmedKw) {
+          return stories.map((story) => ({ story, matchedChanges: null }));
+        }
+        const out = [];
+        for (const story of stories) {
+          const storyHay = `${story.code} ${story.summary} ${story.state?.name ?? ''} ${story.type?.name ?? ''}`.toLowerCase();
+          const childState = changesByStory[story.id];
+          const childItems = Array.isArray(childState?.items) ? childState.items : [];
+          if (storyHay.includes(trimmedKw)) {
+            out.push({ story, matchedChanges: null });
+            continue;
+          }
+          const matched = childItems.filter((chg) =>
+            `${chg.code} ${chg.summary} ${chg.state?.name ?? ''} ${chg.assignee?.name ?? ''}`
+              .toLowerCase()
+              .includes(trimmedKw),
+          );
+          if (matched.length > 0) {
+            out.push({ story, matchedChanges: matched });
+          }
+        }
+        return out;
+      }, [stories, changesByStory, trimmedKw]);
+
+      return h(
+        'div',
+        { className: 'heluo-wb-dev-wrap', 'data-testid': 'wb-dev-domain' },
+        h(
+          'div',
+          { className: 'heluo-wb-dev-toolbar' },
+          h(
+            'div',
+            { className: 'heluo-wb-dev-roles', role: 'tablist', 'aria-label': '研发故事角色筛选' },
+            DEV_ROLE_OPTIONS.map((opt) => {
+              const cnt = roleCounts[opt.key];
+              const isActive = activeRole === opt.key;
+              return h(
+                'button',
+                {
+                  key: opt.key,
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': isActive,
+                  'data-testid': `wb-dev-role-${opt.key}`,
+                  className: `heluo-wb-dev-role-btn${isActive ? ' active' : ''}`,
+                  onClick: () => setActiveRole(opt.key),
+                },
+                opt.label,
+                cnt !== null && cnt !== undefined
+                  ? h('span', { className: 'heluo-wb-dev-role-cnt' }, `(${cnt})`)
+                  : null,
+              );
+            }),
+          ),
+          h(
+            'div',
+            { className: 'heluo-wb-dev-search-row' },
+            h('input', {
+              type: 'search',
+              className: 'heluo-wb-input',
+              'data-testid': 'wb-dev-search-input',
+              placeholder: '筛选编号、概要或经办人...',
+              value: searchText,
+              onChange: (e) => setSearchText(e.target.value),
+            }),
+            stories.length > 0
+              ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-btn-sm',
+                  'data-testid': 'wb-dev-toggle-all',
+                  onClick: handleToggleAll,
+                },
+                allExpanded ? '全部收起' : '全部展开',
+              )
+              : null,
+          ),
+        ),
+        storiesError
+          ? h(
+            'div',
+            { className: 'heluo-wb-dev-child-msg err', 'data-testid': 'wb-dev-stories-error' },
+            h('span', null, storiesError),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-btn-sm',
+                onClick: () => loadStories(activeRole, { includeRoleCounts: true }),
+              },
+              '重试',
+            ),
+          )
+          : null,
+        loadingStories
+          ? h(LoadingBar, { text: '正在加载研发工作项...', compact: true, testId: 'wb-dev-loading' })
+          : null,
+        loadingStories && stories.length === 0
+          ? null
+          : (filteredEntries.length === 0
+            ? h(
+              'div',
+              { className: 'heluo-wb-empty', 'data-testid': 'wb-dev-empty' },
+              trimmedKw ? '未找到匹配的用户故事或系统变更' : '当前角色暂无研发用户故事',
+            )
+            : h(
+              'div',
+              { className: `heluo-wb-dev-list${loadingStories ? ' heluo-wb-dimmed' : ''}`, 'data-testid': 'wb-dev-story-list' },
+              filteredEntries.map(({ story, matchedChanges }) => {
+                const isAssist = story.type?.id === 'assistance_story';
+                const roleTagLabel = story.type?.name
+                  ? (story.type.name === '主办故事' ? '主办' : (story.type.name === '辅办故事' ? '辅办' : story.type.name))
+                  : (isAssist ? '辅办' : '主办');
+                const progressText = String(story.progressState?.name ?? '').trim();
+                const isProgressAbnormal = Boolean(progressText && progressText !== '正常');
+                const isDelayed = Boolean(story.scheduleDelay || story.releaseDelay || isProgressAbnormal);
+                const stateLabel = story.state?.name || progressText || '--';
+                const isExpanded = Boolean(expandedMap[story.id]) || Boolean(matchedChanges);
+                const childState = changesByStory[story.id];
+                const rawItems = Array.isArray(childState?.items) ? childState.items : [];
+                const displayItems = matchedChanges ?? rawItems;
+                const toggleLabel = childState?.status === 'loaded'
+                  ? `变更(${rawItems.length}) ${isExpanded ? '▴' : '▾'}`
+                  : (isExpanded ? '收起 ▴' : '展开变更 ▾');
+
+                return h(
+                  'div',
+                  { key: story.id || story.code, className: 'heluo-wb-dev-group', 'data-testid': `wb-dev-story-${story.code || story.id}` },
+                  h(
+                    'div',
+                    { className: 'heluo-wb-dev-story' },
+                    h(
+                      'div',
+                      { className: 'heluo-wb-dev-story-main' },
+                      h(DevStoryGlyph, null),
+                      story.portalUrl
+                        ? h(
+                          'a',
+                          {
+                            href: sanitizePortalHref(story.portalUrl) || '#',
+                            target: '_blank',
+                            rel: 'noopener noreferrer',
+                            className: 'heluo-wb-link heluo-wb-item-code',
+                            'data-testid': 'wb-dev-story-link',
+                            title: `在 ${dopLabel} 中打开故事详情`,
+                            onClick: (e) => {
+                              e.preventDefault();
+                              openExternalUrl(story.portalUrl);
+                            },
+                          },
+                          story.code || story.id,
+                          ' ↗',
+                        )
+                        : h('span', { className: 'heluo-wb-item-code' }, story.code || story.id),
+                      h(
+                        'span',
+                        { className: 'heluo-wb-dev-story-title', title: story.summary || '' },
+                        story.summary || '未命名故事',
+                      ),
+                    ),
+                    h(
+                      'div',
+                      { className: 'heluo-wb-dev-story-right' },
+                      h(
+                        'span',
+                        { className: `heluo-wb-tag ${isAssist ? 'heluo-wb-tag-purple' : 'heluo-wb-tag-green'}` },
+                        roleTagLabel,
+                      ),
+                      h(
+                        'span',
+                        { className: `heluo-wb-tag ${isDelayed ? 'heluo-wb-tag-red' : stateTagClass(stateLabel)}` },
+                        isProgressAbnormal ? progressText : stateLabel,
+                      ),
+                      isDelayed && !isProgressAbnormal
+                        ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-red' }, story.releaseDelay ? '发布延期' : '延期')
+                        : null,
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'heluo-wb-dev-toggle',
+                          'aria-expanded': isExpanded,
+                          'data-testid': `wb-dev-expand-${story.code || story.id}`,
+                          onClick: () => toggleStory(story.id),
+                        },
+                        toggleLabel,
+                      ),
+                    ),
+                  ),
+                  isExpanded
+                    ? h(
+                      'div',
+                      { className: 'heluo-wb-dev-children', 'data-testid': `wb-dev-children-${story.code || story.id}` },
+                      childState?.status === 'loading'
+                        ? h(LoadingBar, { text: '正在加载关联系统变更...', compact: true, testId: 'wb-dev-changes-loading' })
+                        : null,
+                      childState?.status === 'loading' && rawItems.length === 0
+                        ? null
+                        : (childState?.status === 'error'
+                          ? h(
+                            'div',
+                            { className: 'heluo-wb-dev-child-msg err', 'data-testid': 'wb-dev-changes-error' },
+                            h('span', null, childState.error || '变更清单读取失败'),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'heluo-wb-btn-sm',
+                                onClick: () => loadStoryChanges(story.id, { force: true }),
+                              },
+                              '重试',
+                            ),
+                          )
+                          : (displayItems.length === 0
+                            ? h('div', { className: 'heluo-wb-dev-child-msg', 'data-testid': 'wb-dev-changes-empty' }, '该故事下暂无系统变更')
+                            : displayItems.map((chg) => {
+                              const isStarting = startingChangeId === (chg.id || chg.code);
+                              const chgStateName = chg.state?.name || '--';
+                              const chgDelayed = Boolean(chg.scheduleDelay || chg.releaseDelay);
+                              return h(
+                                'div',
+                                {
+                                  key: chg.id || chg.code,
+                                  className: 'heluo-wb-dev-change',
+                                  'data-testid': `wb-dev-change-${chg.code || chg.id}`,
+                                },
+                                h(
+                                  'div',
+                                  { className: 'heluo-wb-item-top' },
+                                  h(
+                                    'div',
+                                    { className: 'heluo-wb-dev-change-code-wrap' },
+                                    h(DevChangeGlyph, null),
+                                    chg.portalUrl
+                                      ? h(
+                                        'a',
+                                        {
+                                          href: sanitizePortalHref(chg.portalUrl) || '#',
+                                          target: '_blank',
+                                          rel: 'noopener noreferrer',
+                                          className: 'heluo-wb-link heluo-wb-item-code',
+                                          'data-testid': 'wb-dev-change-link',
+                                          title: `在 ${dopLabel} 中打开系统变更详情`,
+                                          onClick: (e) => {
+                                            e.preventDefault();
+                                            openExternalUrl(chg.portalUrl);
+                                          },
+                                        },
+                                        chg.code || chg.id,
+                                        ' ↗',
+                                      )
+                                      : h('span', { className: 'heluo-wb-item-code' }, chg.code || chg.id),
+                                  ),
+                                  h(
+                                    'span',
+                                    { className: `heluo-wb-tag ${chgDelayed ? 'heluo-wb-tag-red' : stateTagClass(chgStateName)}` },
+                                    chgStateName,
+                                  ),
+                                ),
+                                h('div', { className: 'heluo-wb-item-title' }, chg.summary || '未命名系统变更'),
+                                (chg.mode?.name || chg.assignee?.name || chg.planOnlineDate)
+                                  ? h(
+                                    'div',
+                                    { className: 'heluo-wb-item-meta', 'data-testid': 'wb-dev-change-meta' },
+                                    chg.mode?.name
+                                      ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-amber' }, chg.mode.name)
+                                      : null,
+                                    chg.assignee?.name
+                                      ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue' }, `经办: ${chg.assignee.name}`)
+                                      : null,
+                                    chg.planOnlineDate
+                                      ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, `计划上线: ${String(chg.planOnlineDate).slice(0, 10)}`)
+                                      : null,
+                                  )
+                                  : null,
+                                h(
+                                  'div',
+                                  { className: 'heluo-wb-item-actions', 'data-testid': 'wb-dev-change-actions' },
+                                  h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      className: 'heluo-wb-btn-sm primary',
+                                      'data-testid': 'wb-dev-start-btn',
+                                      disabled: Boolean(startingChangeId),
+                                      onClick: () => onStartChangeDev?.(chg),
+                                    },
+                                    isStarting ? '插入中...' : '开始开发',
+                                  ),
+                                  h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      className: 'heluo-wb-btn-sm',
+                                      'data-testid': 'wb-dev-ac-btn',
+                                      onClick: () => setAcModalTarget({ change: chg, story }),
+                                    },
+                                    '验收标准',
+                                  ),
+                                ),
+                              );
+                            }))),
+                    )
+                    : null,
+                );
+              }),
+            )),
+        acModalTarget
+          ? h(DevChangeDetailModal, {
+            change: acModalTarget.change,
+            story: acModalTarget.story,
+            brandLabels,
+            startingChangeId,
+            onStartChangeDev,
+            onClose: () => setAcModalTarget(null),
+          })
+          : null,
+      );
+    }
 
     // §6.4 Testing Domain (Phase 2 Reserved)
     // 二期「测试」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.7 注册 test。
@@ -4146,6 +5158,15 @@ ${CFG_CSS}`;
           brandLabels: ctx.brandLabels,
           activeTeam: ctx.activeTeam,
           loading: ctx.loading,
+        });
+      },
+      dev(ctx) {
+        return h(DevDomain, {
+          onStartChangeDev: ctx.handleStartChangeDev,
+          startingChangeId: ctx.startingChangeId,
+          refreshToken: ctx.devRefreshToken,
+          onLoadingChange: ctx.setDomainLoading,
+          brandLabels: ctx.brandLabels,
         });
       },
     };
@@ -4596,6 +5617,13 @@ ${CFG_CSS}`;
       const [reqSubTab, setReqSubTab] = useState('reqs');
       const [reqListView, setReqListView] = useState('managedByMe');
       const [reqSearch, setReqSearch] = useState('');
+      const [devRefreshToken, setDevRefreshToken] = useState(0);
+      const [startingChangeId, setStartingChangeId] = useState('');
+      const [domainLoading, setDomainLoading] = useState(false);
+
+      useEffect(() => {
+        if (activeDomain !== 'dev') setDomainLoading(false);
+      }, [activeDomain]);
 
       const summarySeqRef = useRef(0);
       const summaryAbortRef = useRef(null);
@@ -4743,6 +5771,42 @@ ${CFG_CSS}`;
           setGlobalError(err?.message || '生成提示词失败');
         } finally {
           setBusyAction(false);
+        }
+      };
+
+      const handleStartChangeDev = async (change) => {
+        const code = String(change?.code ?? '').trim();
+        const key = String(change?.id || code);
+        if (!code) {
+          setGlobalError('当前变更缺少编号，无法插入变更提示词');
+          return;
+        }
+        setStartingChangeId(key);
+        setGlobalError('');
+        try {
+          const tplRes = await workbenchApi.getDevopsChangePromptTemplate();
+          if (!tplRes.ok) {
+            if (tplRes.code !== 'aborted') {
+              setGlobalError(tplRes.message || '变更提示词模板读取失败');
+            }
+            return;
+          }
+          const promptText = renderDevopsChangePromptText(tplRes.template, code, tplRes.placeholder);
+          if (draftBridge.canWriteDraft) {
+            const out = draftBridge.writeDraft(promptText, 'replace');
+            if (out.ok) {
+              setNotice(`已插入变更 ${code} 的开发提示词至当前草稿箱（未自动发送）`);
+              return;
+            }
+          }
+          const copied = await copyTextToClipboard(promptText).catch(() => false);
+          if (copied) {
+            setNotice(`当前编辑器暂不可写，已复制变更 ${code} 的开发提示词到剪贴板`);
+            return;
+          }
+          setGlobalError('当前编辑器不可用，无法插入变更提示词');
+        } finally {
+          setStartingChangeId('');
         }
       };
 
@@ -4938,8 +6002,11 @@ ${CFG_CSS}`;
           onCloseTodos: () => setShowTodos(false),
           onTeamChange: handleTeamChange,
           onOpenCustomize: () => setShowCustomize(true),
-          onRefresh: () => loadAll({ refresh: true }),
-          loading,
+          onRefresh: () => {
+            setDevRefreshToken((v) => v + 1);
+            void loadAll({ refresh: true });
+          },
+          loading: Boolean(loading || domainLoading),
           busyAction,
           t,
         }),
@@ -4952,7 +6019,9 @@ ${CFG_CSS}`;
           )
           : null,
         globalError ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-err' }, globalError) : null,
-        loading && !bootstrap ? h('div', { className: 'heluo-wb-body' }, h('div', { className: 'heluo-wb-card' }, t('status.loading'))) : null,
+        loading && !bootstrap
+          ? h('div', { className: 'heluo-wb-body' }, h(LoadingBar, { text: t('status.loading'), testId: 'wb-init-loading' }))
+          : null,
         bootstrap && !bootstrap.ready
           ? h('div', { className: 'heluo-wb-body' }, renderNotReady())
           : (bootstrap?.ready
@@ -4992,18 +6061,30 @@ ${CFG_CSS}`;
                         ),
                       ),
                       h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'heluo-wb-prog-collapse',
-                          'data-testid': 'wb-prog-collapse',
-                          onClick: () => setProgressCollapsed((c) => !c),
-                        },
-                        progressCollapsed ? '展开 ▾' : '收起 ▴',
+                        'div',
+                        { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', flexShrink: 0 } },
+                        loading
+                          ? h(
+                            'span',
+                            { className: 'heluo-wb-prog-loading', role: 'status', 'aria-live': 'polite', 'data-testid': 'wb-prog-loading' },
+                            h(LoadingSpinner, { small: true }),
+                            '更新中',
+                          )
+                          : null,
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'heluo-wb-prog-collapse',
+                            'data-testid': 'wb-prog-collapse',
+                            onClick: () => setProgressCollapsed((c) => !c),
+                          },
+                          progressCollapsed ? '展开 ▾' : '收起 ▴',
+                        ),
                       ),
                     ),
                     !progressCollapsed
-                      ? h('div', { className: 'heluo-wb-prog-body' }, renderActiveBoard())
+                      ? h('div', { className: `heluo-wb-prog-body${loading ? ' heluo-wb-dimmed' : ''}` }, renderActiveBoard())
                       : null,
                   ),
                 )
@@ -5046,6 +6127,10 @@ ${CFG_CSS}`;
                     setReqListView,
                     setShowClarifyModal,
                     handleBuildPrompt,
+                    handleStartChangeDev,
+                    startingChangeId,
+                    devRefreshToken,
+                    setDomainLoading,
                     activeTeam: bootstrap?.activeTeam ?? null,
                     teams: bootstrap?.profile?.teams ?? [],
                     brandLabels,
@@ -5706,6 +6791,11 @@ ${CFG_CSS}`;
       brandStore,
       useDialogA11y,
       WorkbenchRoot,
+      DevDomain,
+      DevChangeDetailModal,
+      LoadingBar,
+      LoadingSpinner,
+      renderDevopsChangePromptText,
       TodosPopover,
       CustomPreferencesModal,
       PromptConfirmModal,

@@ -9,6 +9,7 @@
 import { createCliBridge } from './shared/cli-bridge.mjs';
 import { ERROR_CODES, WorkbenchError } from './shared/errors.mjs';
 import { createSessionRuntime } from './shared/session-runtime.mjs';
+import { createDevDomain } from './domains/dev/service.mjs';
 import { createOverviewDomain } from './domains/overview/service.mjs';
 import { createRequirementDomain } from './domains/requirement/service.mjs';
 import { buildPortalLinks } from './portal-links.mjs';
@@ -34,6 +35,7 @@ export function createWorkbenchService(options = {}) {
 
   const overview = createOverviewDomain({ runtime, logger: options.logger });
   const requirement = createRequirementDomain({ runtime, cliBridge, logger: options.logger });
+  const dev = createDevDomain({ runtime, logger: options.logger });
   const domainServices = Object.freeze({ requirement });
 
   function buildPrompt(input = {}) {
@@ -71,6 +73,9 @@ export function createWorkbenchService(options = {}) {
     getSummary: overview.getSummary,
     listTodos: overview.listTodos,
     listProcessConfigs: overview.listProcessConfigs,
+    getDevStories: dev.getDevStories,
+    getDevStoryChanges: dev.getDevStoryChanges,
+    getDevChangeDetail: dev.getDevChangeDetail,
     getRequirements: requirement.getRequirements,
     searchRmpDocs: requirement.searchRmpDocs,
     getRmpOutline: requirement.getRmpOutline,

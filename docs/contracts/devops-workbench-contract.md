@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-TOOLS-002 |
 | 文档名称 | DOP 工作台数据、鉴权、工具与离线模拟契约 |
-| 版本 | V0.2.1 |
+| 版本 | V0.2.2 |
 | 文档状态 | 草案 |
 | 密级 | 内部 |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
+| 最后更新 | 2026-12-21 |
 | 门禁 | G1 接口事实与脱敏样本核验；G2 工具与隔离模拟冻结 |
 
 > 编制依据：基于仓库现行 [需求与场景基线](../requirements/requirements-baseline.md)、[企业工程工具最小契约](engineering-tools.md)、[dop CLI 接口规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-core-iam/docs/credential-access.md)，并结合内网 DOP 前端源码分析与 2026-11-27、2026-12-03、2026-12-07 多轮内网 HTTP 探针及源码核验（覆盖 P0-1~P0-5 外链、`odo_procalmation` 纯数组报文、`sprint/{sprintId}/issue/list`、`/odo/api/online/process/url`、三大进展板卡片跳转映射、需求知识库 RAG 语义检索 `/rdp/vpgatway/aiprovider/api/llm/search`、知识库列表 `status` 筛选、模板实体 `137` 与 `downloadDoc`、企业文档品牌接口 `/aic/api/workbench/doc-brand-profile` 以及 DOP 需求故事分页与附件下载）定版；RDP `/sso` 令牌同源性、RAG 多条命中顶层结构及未来鉴权变更、二期写回接口待内网联调确认。
@@ -31,7 +31,7 @@
 2. **认证方式与内网快速切换**：认证方式统一复用 `@heluo/forge-core-iam`（「企业账号（IAM）」），不单独暴露静态凭据模式。公版默认不内置内网域名（示例使用脱敏域名 `https://dop.corp.example`），内网切换按优先级支持四层：`本机连接配置热更新` > `企业包配置 (apiBaseUrl)` > `环境变量 FORGE_DEVOPS_DOP_ENDPOINT` > `安装期判定的网络区域入口`（与 `@heluo/forge-plugin-devops` 复用同一端点和 `FORGE_DEVOPS_TIMEOUT_MS` 超时环境变量；知识库直连支持 `ekb` 插件配置与 `HELUO_EKB_*` 环境变量）。第四层取 `forgeEnterpriseBase.network` 中当前区域（`dev` 或 `office`）的 DOP 入口 `entry`；区域未判定（无记录或记录不可信）或底座未就绪时不取，等同于未配置。区域结论由企业底座统一判定与公布，工作台不自行探测或派生。判定规则、文件示例与各方读法见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 3. **分队下拉框与轻量上下文（`activeTeamId`）**：工作台顶栏提供「待办[N]▾」、分队下拉框与「⚙ 定制」。分队清单直接复用 `GET /uam/api/user/myProfile` 的轻量化全量投影结果（保留 `id`/`name`/`parentId`/`parentName`/`preferred`/`belongTo`/`asd`/`pcm`，剥离 `roles`/`permissions` 等重型权限数据，将 `preferred`/`belongTo` 分队置顶排序并全量推导 `defaultTeamId`），不调用冗余团队接口 `/uam/api/team/list` 与 `/uam/api/group/list`；下拉选项展示分队名、「默认」「归属」徽标与所属小组（`parentName`），超过 8 项时提供按分队名或小组名的本地搜索过滤；默认选中默认分队并经 `preferences.activeTeamId` 持久化（继续拒绝遗留 `squadId` / `activeSquadId` / `teamId` 字段），并透传所选 `activeTeam` 供二期跨模块使用。
 4. **零内置 Mock 红线**：与 `@heluo/forge-core-iam` 一致，工作台插件源码（`packages/forge-plugin-devops-workbench/`）**零内置 Mock、零夹具文件、零 Mock 开关**；外网研发与测试通过进程外独立挡板 `scripts/probe/mock-dop-server.mjs` 提供 1:1 真实 HTTP 仿真。
-5. **全流程定位与一期边界**：插件覆盖需求、项目、研发、测试、交付（CICD）与洞察研发全流程；一期开放顶部待办汇聚、三大进展板及「需求」页签（含需求多轮澄清、本地参考解析与 Word 文档交付），「项目」「研发」「测试」「交付」「洞察」五页签留待二期按域澄清接入（历史偏好 `efficiency` 静默映射为 `insight`）。卡片快捷动作严格只生成标准化工程提示词交由用户确定后填入对话草稿箱或剪贴板，不自动调用消息发送，不直写上游平台。
+5. **全流程定位与当前范围**：插件覆盖需求、项目、研发、测试、交付（CICD）与洞察研发全流程；已开放顶部待办汇聚、三大进展板、「需求」页签（含需求多轮澄清、本地参考解析与 Word 文档交付）与「研发」页签（四角色研发用户故事、故事下挂系统变更父子卡片、原台直跳与复用 `@heluo/forge-plugin-devops` 变更提示词链路一键开始开发）；「项目」「测试」「交付」「洞察」四页签留待后续按域澄清接入（历史偏好 `efficiency` 静默映射为 `insight`）。卡片快捷动作严格只生成/插入标准化工程提示词填入对话草稿箱或剪贴板，不自动调用消息发送，不直写上游平台。
 
 ## 2. 双轨鉴权与 HTTP Authorization 链路契约
 
@@ -116,6 +116,17 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 | **DOP 需求故事分页** | `GET /asd/api/requirement/<id>/story/paged` | DOP 裸 `Authorization`；Query: `pageSize=<n>` | 数据位于 **`data.items`**（不是 `resultList`）；`totalItems` 包含已删除故事，统计有效数量必须以实拉 `items` 为准。 |
 | **DOP 需求附件列表与二进制下载** | 列表：`GET /asd/api/requirement/<id>/attachment`<br>下载：`GET /asd/api/requirement/<attachmentId>/attachment/download` | DOP 裸 `Authorization`；下载路径参数是列表项的 32 位 UUID **`attachmentId`**（非 `requirementId`），无 Query 参数 | 列表返回 `[{ id, requirementId, fileName, fileSize, type, uploadDate, uploadUser }]`。下载成功返回 HTTP `200` 原始文件流（如 `.doc` OLE2 流）+ 随文件变化的 `Content-Type` + `Content-Disposition: attachment;filename=<URL编码原始文件名>`（无预签名 URL）；附件不存在返回 HTTP `400` `{"error":"Common Exception","message":"附件不存在","status":400}`。 |
 
+#### 3.4.2 「研发」页签与系统变更扩展接口契约（2026-12-17 探针采得）
+
+以下接口走 DOP 域统一裸 `Authorization` 头（403 刷新重试 1 次），支撑工作台「研发」页签四角色用户故事列表与故事下挂系统变更查询（全只读，无写接口）：
+
+| 用途 | Method & Path | 参数与请求体约定 | 返回结构与实测边界 |
+|---|---|---|---|
+| **四角色研发用户故事列表** | `GET /asd/api/issue/myIssue/list` | Query: `typeIds=main_story,assistance_story` + **互斥角色旗标四选一**（`assignedToMe=true` / `managedByMe=true` / `acceptanceByMe=true` / `createdByMe=true`）、`pageNum`、`pageSize` | 信封 `{ items[], pageNum, pageSize, totalItems, totalPages }`；故事分主办（`type.id=main_story`）与辅办（`type.id=assistance_story`），含 `state{id,name}`、`progressState{id,name}`、`scheduleDelay`/`releaseDelay`（`0/1`）、`planOnlineDate`、`assignee`、`manager`。不带角色旗标返回四角色并集计数。 |
+| **故事下挂系统变更列表** | `GET /asd/api/story/<storyId>/systemChange/list` | Path: 32 位故事 `storyId` | **纯数组**（无分页信封）；无变更时返回 `[]`（合法空态）。每项含 `id`、`code`（编号前缀不定，渲染与跳转只认 `code`/`id`，不做前缀假设）、`summary`、`parentId`、`state{id,name}`、`assignee`、`planOnlineDate`。实测列表项不含 `mode` 字段，前端不强求展示，若后续返回则原样/字典翻名渲染。 |
+| **扁平系统变更列表 / 总数** | `GET /asd/api/issue/myIssue/list` | Query: `typeIds=system_change`、`pageNum`、`pageSize` | 同信封结构，`totalItems` 为当前用户系统变更总数。 |
+| **系统变更详情 / 简要 / 模式字典** | `GET /asd/api/systemChange/one/<id>`<br>`GET /asd/api/systemChange/code/<code>/brief`<br>`GET /asd/api/systemChange/mode/all` | Path `id`（32 位 UUID）或 `code`；字典无参数 | 详情含 51 字段（`mode{id,name}`、各阶段排期、`subSystems[]`、`description`）；简要含 `mode`/`state.nextStates`/`parentId`；模式字典返回 4 项（`code_development` / `cooperate_test` / `data_change` / `parameter_configuration`）。 |
+
 ### 3.5 统一错误与降级信封
 
 当工作台局部或全局 HTTP API 查询失败时，后端返回与 [企业工程工具最小契约](engineering-tools.md) 一致的可判别错误信封，严禁伪造空列表掩盖失败：
@@ -145,7 +156,8 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 | 目标实体 / 入口 | 构造器方法 | 内网实测外链路由模板 | 安全校验与约束 |
 |---|---|---|---|
 | 需求详情页 | `requirementUrl(id)` | `${apiBaseUrl}/dop/asd/requirement?id=<encodeURIComponent(id)>` | 由 `sanitizePortalUrl` 强校验仅允许 `http:`/`https:` 协议；严禁包含 userinfo，严禁向 URL 附加任何 Token 或 `_tk` |
-| 用户故事详情页 | `storyUrl(id)` | `${apiBaseUrl}/dop/asd/storyDetail?id=<encodeURIComponent(id)>` | 优先传故事 UUID（`id`），外网由 `mock-dop-server.mjs` 提供脱敏 HTML 详情示意页 |
+| 用户故事详情页 | `storyUrl(id)` / `devStoryUrl(id, typeId)` | 主办：`${apiBaseUrl}/dop/asd/storyDetail?id=<encodeURIComponent(id)>`<br>辅办（`type.id=assistance_story`）：`${apiBaseUrl}/dop/asd/assisStoryDetail?id=<encodeURIComponent(id)>` | 优先传故事 UUID（`id`），外网由 `mock-dop-server.mjs` 提供脱敏 HTML 详情示意页 |
+| 系统变更详情页 | `systemChangeUrl(id)` | `${apiBaseUrl}/dop/asd/systemChange?id=<encodeURIComponent(id)>` | 仅传 32 位变更 UUID（`id`），不做变更编号前缀假设，严禁附加 Token |
 | RMP 文档正文页 | `rmpDocUrl(docId)` | `${apiBaseUrl}/rdp/vpgatway/vrmprovider/rms/api/viewDocContent?docId=<encodeURIComponent(docId)>` | 仅传 `docId`，不拼接 `_tk`/`token`；网关按需 302 跳转 `/rdp/#/sso_login` |
 | ITSM 工单详情页 | `itsmUrl(wjbiid)` | `${apiBaseUrl}/backstage/workflow/serviceApply/applyCopyView?wjbiid=<encodeURIComponent(wjbiid)>` | 优先调 `GET /api/forge-devops-workbench/itsm/open-url` 换取单一实例免密链接，不可用时安全回退本模板 |
 | 流程审批任务页 | `bizFlowUrl(key, taskId)` | `${apiBaseUrl}/dop/asd/<definitionKey>?taskId=<taskId>` | 缺参数时回退 `${apiBaseUrl}/dop/asd/dashboard` |

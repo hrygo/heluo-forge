@@ -1,0 +1,1038 @@
+{
+  "items": [
+    {
+      "assignee": {
+        "avatarDecor": {
+          "frameId": null
+        },
+        "blocked": 0,
+        "email": "user05[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000009",
+        "name": "示例用户9",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "supplier",
+          "name": "厂商员工"
+        }
+      },
+      "businessOwner": null,
+      "businessPartners": null,
+      "category": null,
+      "children": null,
+      "code": "CHG-MOCK-1011",
+      "createDate": "2026-12-04 10:25:29",
+      "creator": {
+        "avatarDecor": {
+          "frameId": "specification_expert"
+        },
+        "blocked": 0,
+        "email": "user02[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000002",
+        "name": "示例用户2",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "employee",
+          "name": "正式员工"
+        }
+      },
+      "id": "912c6d66c56c4f61b5601566f6b7ba16",
+      "mainStoryId": null,
+      "manager": {
+        "avatarDecor": {
+          "frameId": "specification_expert"
+        },
+        "blocked": 0,
+        "email": "user02[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000002",
+        "name": "示例用户2",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "employee",
+          "name": "正式员工"
+        }
+      },
+      "parentId": "92336a70d08f4d7da535cc7ccc6645c5",
+      "planOnlineDate": null,
+      "postponeStart": null,
+      "progressState": null,
+      "releaseDelay": null,
+      "scheduleDelay": null,
+      "state": {
+        "active": 1,
+        "id": "c21fd545abcf4840b08ade56db93b3a4",
+        "name": "新建",
+        "sequence": 10,
+        "teamId": "10101",
+        "typeId": "created"
+      },
+      "summary": "移动端流水线全量迁移",
+      "team": {
+        "id": "10101",
+        "internalRelease": 1,
+        "managerUser": {
+          "avatarDecor": {
+            "frameId": "specification_expert"
+          },
+          "blocked": 0,
+          "email": "user02[at]corp.example",
+          "firstOrg": {
+            "code": "ORG-MOCK-001",
+            "name": "示例部门9"
+          },
+          "loginCode": "000002",
+          "name": "示例用户2",
+          "secondOrg": {
+            "code": "ORG-MOCK-002",
+            "name": "示例部门10"
+          },
+          "sex": "男",
+          "state": null,
+          "type": {
+            "id": "employee",
+            "name": "正式员工"
+          }
+        },
+        "managers": [
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000003",
+            "name": "示例用户3",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000002",
+            "name": "示例用户2",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000004",
+            "name": "示例用户4",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000005",
+            "name": "示例用户5",
+            "secondOrg": null,
+            "sex": "女",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000006",
+            "name": "示例用户6",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          }
+        ],
+        "name": "示例部门1",
+        "parent": {
+          "id": "9b48b13cd4ec4af19cd5ccabbea0429d",
+          "internalRelease": 0,
+          "managerUser": null,
+          "managers": null,
+          "name": "示例部门2",
+          "parent": null,
+          "signature": null,
+          "type": {
+            "id": "group",
+            "name": "小组"
+          }
+        },
+        "signature": null,
+        "type": {
+          "id": "team",
+          "name": "分队"
+        }
+      },
+      "type": {
+        "id": "system_change",
+        "name": "系统变更"
+      }
+    },
+    {
+      "assignee": {
+        "avatarDecor": {
+          "frameId": null
+        },
+        "blocked": 0,
+        "email": "user05[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000009",
+        "name": "示例用户9",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "supplier",
+          "name": "厂商员工"
+        }
+      },
+      "businessOwner": null,
+      "businessPartners": null,
+      "category": null,
+      "children": null,
+      "code": "CHG-MOCK-1012",
+      "createDate": "2026-12-04 10:24:18",
+      "creator": {
+        "avatarDecor": {
+          "frameId": "specification_expert"
+        },
+        "blocked": 0,
+        "email": "user02[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000002",
+        "name": "示例用户2",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "employee",
+          "name": "正式员工"
+        }
+      },
+      "id": "b49e8f05ffcc4b69986e517d57f53241",
+      "mainStoryId": null,
+      "manager": {
+        "avatarDecor": {
+          "frameId": "specification_expert"
+        },
+        "blocked": 0,
+        "email": "user02[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000002",
+        "name": "示例用户2",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "employee",
+          "name": "正式员工"
+        }
+      },
+      "parentId": "92336a70d08f4d7da535cc7ccc6645c5",
+      "planOnlineDate": null,
+      "postponeStart": null,
+      "progressState": null,
+      "releaseDelay": null,
+      "scheduleDelay": null,
+      "state": {
+        "active": 1,
+        "id": "c21fd545abcf4840b08ade56db93b3a4",
+        "name": "新建",
+        "sequence": 10,
+        "teamId": "10101",
+        "typeId": "created"
+      },
+      "summary": "开源组件安全扫描扩面",
+      "team": {
+        "id": "10101",
+        "internalRelease": 1,
+        "managerUser": {
+          "avatarDecor": {
+            "frameId": "specification_expert"
+          },
+          "blocked": 0,
+          "email": "user02[at]corp.example",
+          "firstOrg": {
+            "code": "ORG-MOCK-001",
+            "name": "示例部门9"
+          },
+          "loginCode": "000002",
+          "name": "示例用户2",
+          "secondOrg": {
+            "code": "ORG-MOCK-002",
+            "name": "示例部门10"
+          },
+          "sex": "男",
+          "state": null,
+          "type": {
+            "id": "employee",
+            "name": "正式员工"
+          }
+        },
+        "managers": [
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000003",
+            "name": "示例用户3",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000002",
+            "name": "示例用户2",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000004",
+            "name": "示例用户4",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000005",
+            "name": "示例用户5",
+            "secondOrg": null,
+            "sex": "女",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000006",
+            "name": "示例用户6",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          }
+        ],
+        "name": "示例部门1",
+        "parent": {
+          "id": "9b48b13cd4ec4af19cd5ccabbea0429d",
+          "internalRelease": 0,
+          "managerUser": null,
+          "managers": null,
+          "name": "示例部门2",
+          "parent": null,
+          "signature": null,
+          "type": {
+            "id": "group",
+            "name": "小组"
+          }
+        },
+        "signature": null,
+        "type": {
+          "id": "team",
+          "name": "分队"
+        }
+      },
+      "type": {
+        "id": "system_change",
+        "name": "系统变更"
+      }
+    },
+    {
+      "assignee": {
+        "avatarDecor": {
+          "frameId": null
+        },
+        "blocked": 0,
+        "email": "user05[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000009",
+        "name": "示例用户9",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "supplier",
+          "name": "厂商员工"
+        }
+      },
+      "businessOwner": null,
+      "businessPartners": null,
+      "category": null,
+      "children": null,
+      "code": "CHG-MOCK-1013",
+      "createDate": "2026-12-04 10:23:35",
+      "creator": {
+        "avatarDecor": {
+          "frameId": "specification_expert"
+        },
+        "blocked": 0,
+        "email": "user02[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000002",
+        "name": "示例用户2",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "employee",
+          "name": "正式员工"
+        }
+      },
+      "id": "5a4b4fb7f1444e24871ddec7910e5952",
+      "mainStoryId": null,
+      "manager": {
+        "avatarDecor": {
+          "frameId": "specification_expert"
+        },
+        "blocked": 0,
+        "email": "user02[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000002",
+        "name": "示例用户2",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "employee",
+          "name": "正式员工"
+        }
+      },
+      "parentId": "92336a70d08f4d7da535cc7ccc6645c5",
+      "planOnlineDate": null,
+      "postponeStart": null,
+      "progressState": null,
+      "releaseDelay": null,
+      "scheduleDelay": null,
+      "state": {
+        "active": 1,
+        "id": "c21fd545abcf4840b08ade56db93b3a4",
+        "name": "新建",
+        "sequence": 10,
+        "teamId": "10101",
+        "typeId": "created"
+      },
+      "summary": "代码知识库与问答助手建设",
+      "team": {
+        "id": "10101",
+        "internalRelease": 1,
+        "managerUser": {
+          "avatarDecor": {
+            "frameId": "specification_expert"
+          },
+          "blocked": 0,
+          "email": "user02[at]corp.example",
+          "firstOrg": {
+            "code": "ORG-MOCK-001",
+            "name": "示例部门9"
+          },
+          "loginCode": "000002",
+          "name": "示例用户2",
+          "secondOrg": {
+            "code": "ORG-MOCK-002",
+            "name": "示例部门10"
+          },
+          "sex": "男",
+          "state": null,
+          "type": {
+            "id": "employee",
+            "name": "正式员工"
+          }
+        },
+        "managers": [
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000003",
+            "name": "示例用户3",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000002",
+            "name": "示例用户2",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000004",
+            "name": "示例用户4",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000005",
+            "name": "示例用户5",
+            "secondOrg": null,
+            "sex": "女",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000006",
+            "name": "示例用户6",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          }
+        ],
+        "name": "示例部门1",
+        "parent": {
+          "id": "9b48b13cd4ec4af19cd5ccabbea0429d",
+          "internalRelease": 0,
+          "managerUser": null,
+          "managers": null,
+          "name": "示例部门2",
+          "parent": null,
+          "signature": null,
+          "type": {
+            "id": "group",
+            "name": "小组"
+          }
+        },
+        "signature": null,
+        "type": {
+          "id": "team",
+          "name": "分队"
+        }
+      },
+      "type": {
+        "id": "system_change",
+        "name": "系统变更"
+      }
+    },
+    {
+      "assignee": {
+        "avatarDecor": {
+          "frameId": "specification_expert"
+        },
+        "blocked": 0,
+        "email": "user02[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000002",
+        "name": "示例用户2",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "employee",
+          "name": "正式员工"
+        }
+      },
+      "businessOwner": null,
+      "businessPartners": null,
+      "category": null,
+      "children": null,
+      "code": "CHG-MOCK-1014",
+      "createDate": "2026-11-24 15:26:27",
+      "creator": {
+        "avatarDecor": {
+          "frameId": "specification_expert"
+        },
+        "blocked": 0,
+        "email": "user02[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000002",
+        "name": "示例用户2",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "employee",
+          "name": "正式员工"
+        }
+      },
+      "id": "45a4c0e462e24be996832b490c843bbf",
+      "mainStoryId": null,
+      "manager": {
+        "avatarDecor": {
+          "frameId": "specification_expert"
+        },
+        "blocked": 0,
+        "email": "user02[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000002",
+        "name": "示例用户2",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "employee",
+          "name": "正式员工"
+        }
+      },
+      "parentId": "0213f180ca3d4d7085fb598b48735ea3",
+      "planOnlineDate": null,
+      "postponeStart": null,
+      "progressState": null,
+      "releaseDelay": null,
+      "scheduleDelay": null,
+      "state": {
+        "active": 1,
+        "id": "cc5e763229944cb3ada592cb1ff7291f",
+        "name": "开发中",
+        "sequence": 40,
+        "teamId": "10101",
+        "typeId": "dev"
+      },
+      "summary": "示例条目标题（MOCK-1001）",
+      "team": {
+        "id": "10101",
+        "internalRelease": 1,
+        "managerUser": {
+          "avatarDecor": {
+            "frameId": "specification_expert"
+          },
+          "blocked": 0,
+          "email": "user02[at]corp.example",
+          "firstOrg": {
+            "code": "ORG-MOCK-001",
+            "name": "示例部门9"
+          },
+          "loginCode": "000002",
+          "name": "示例用户2",
+          "secondOrg": {
+            "code": "ORG-MOCK-002",
+            "name": "示例部门10"
+          },
+          "sex": "男",
+          "state": null,
+          "type": {
+            "id": "employee",
+            "name": "正式员工"
+          }
+        },
+        "managers": [
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000003",
+            "name": "示例用户3",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000002",
+            "name": "示例用户2",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000004",
+            "name": "示例用户4",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000005",
+            "name": "示例用户5",
+            "secondOrg": null,
+            "sex": "女",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000006",
+            "name": "示例用户6",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          }
+        ],
+        "name": "示例部门1",
+        "parent": {
+          "id": "9b48b13cd4ec4af19cd5ccabbea0429d",
+          "internalRelease": 0,
+          "managerUser": null,
+          "managers": null,
+          "name": "示例部门2",
+          "parent": null,
+          "signature": null,
+          "type": {
+            "id": "group",
+            "name": "小组"
+          }
+        },
+        "signature": null,
+        "type": {
+          "id": "team",
+          "name": "分队"
+        }
+      },
+      "type": {
+        "id": "system_change",
+        "name": "系统变更"
+      }
+    },
+    {
+      "assignee": {
+        "avatarDecor": {
+          "frameId": null
+        },
+        "blocked": 0,
+        "email": "user05[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000009",
+        "name": "示例用户9",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "supplier",
+          "name": "厂商员工"
+        }
+      },
+      "businessOwner": null,
+      "businessPartners": null,
+      "category": null,
+      "children": null,
+      "code": "CHG-MOCK-1015",
+      "createDate": "2026-09-30 09:55:05",
+      "creator": {
+        "avatarDecor": {
+          "frameId": "daily_login"
+        },
+        "blocked": 0,
+        "email": "user06[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-003",
+          "name": "示例部门11"
+        },
+        "loginCode": "000005",
+        "name": "示例用户5",
+        "secondOrg": {
+          "code": "ORG-MOCK-004",
+          "name": "示例部门12"
+        },
+        "sex": "女",
+        "state": null,
+        "type": {
+          "id": "employee",
+          "name": "正式员工"
+        }
+      },
+      "id": "ca6f7339569f49ae848c7a0b06bd9058",
+      "mainStoryId": null,
+      "manager": {
+        "avatarDecor": {
+          "frameId": "specification_expert"
+        },
+        "blocked": 0,
+        "email": "user02[at]corp.example",
+        "firstOrg": {
+          "code": "ORG-MOCK-001",
+          "name": "示例部门9"
+        },
+        "loginCode": "000002",
+        "name": "示例用户2",
+        "secondOrg": {
+          "code": "ORG-MOCK-002",
+          "name": "示例部门10"
+        },
+        "sex": "男",
+        "state": null,
+        "type": {
+          "id": "employee",
+          "name": "正式员工"
+        }
+      },
+      "parentId": "17c35a0adcdf46579463e5064ed46148",
+      "planOnlineDate": null,
+      "postponeStart": null,
+      "progressState": null,
+      "releaseDelay": null,
+      "scheduleDelay": null,
+      "state": {
+        "active": 1,
+        "id": "cc5e763229944cb3ada592cb1ff7291f",
+        "name": "开发中",
+        "sequence": 40,
+        "teamId": "10101",
+        "typeId": "dev"
+      },
+      "summary": "苹果IOS客户端证书使用方式优化",
+      "team": {
+        "id": "10101",
+        "internalRelease": 1,
+        "managerUser": {
+          "avatarDecor": {
+            "frameId": "specification_expert"
+          },
+          "blocked": 0,
+          "email": "user02[at]corp.example",
+          "firstOrg": {
+            "code": "ORG-MOCK-001",
+            "name": "示例部门9"
+          },
+          "loginCode": "000002",
+          "name": "示例用户2",
+          "secondOrg": {
+            "code": "ORG-MOCK-002",
+            "name": "示例部门10"
+          },
+          "sex": "男",
+          "state": null,
+          "type": {
+            "id": "employee",
+            "name": "正式员工"
+          }
+        },
+        "managers": [
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000003",
+            "name": "示例用户3",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000002",
+            "name": "示例用户2",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000004",
+            "name": "示例用户4",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000005",
+            "name": "示例用户5",
+            "secondOrg": null,
+            "sex": "女",
+            "state": null,
+            "type": null
+          },
+          {
+            "avatarDecor": null,
+            "blocked": null,
+            "email": null,
+            "firstOrg": null,
+            "loginCode": "000006",
+            "name": "示例用户6",
+            "secondOrg": null,
+            "sex": "男",
+            "state": null,
+            "type": null
+          }
+        ],
+        "name": "示例部门1",
+        "parent": {
+          "id": "9b48b13cd4ec4af19cd5ccabbea0429d",
+          "internalRelease": 0,
+          "managerUser": null,
+          "managers": null,
+          "name": "示例部门2",
+          "parent": null,
+          "signature": null,
+          "type": {
+            "id": "group",
+            "name": "小组"
+          }
+        },
+        "signature": null,
+        "type": {
+          "id": "team",
+          "name": "分队"
+        }
+      },
+      "type": {
+        "id": "system_change",
+        "name": "系统变更"
+      }
+    }
+  ],
+  "pageNum": 2,
+  "pageSize": 10,
+  "totalItems": 45,
+  "totalPages": 5
+}
