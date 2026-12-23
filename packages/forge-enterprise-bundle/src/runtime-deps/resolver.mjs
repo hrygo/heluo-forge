@@ -112,28 +112,12 @@ function resolveCliBinaryPath(packageDir, relPath, platform, fsApi, preferredBin
  * Stateless real-time resolution for a single runtime dependency.
  *
  * Resolution order:
- * 1. L3 user explicit `binPath` (when present and exists on disk)
- * 2. `<runtimeDepsRoot>/node_modules/<pkg>/package.json` directly (never relies on `.bin/`)
- * 3. Not ready (`ready: false, source: 'none'`)
+ * 1. `<runtimeDepsRoot>/node_modules/<pkg>/package.json` directly (never relies on `.bin/` or manual overrides)
+ * 2. Not ready (`ready: false, source: 'none'`)
  */
 export function resolveDep(spec, { rootDir, platform = process.platform, fs = NODE_FS } = {}) {
   const id = typeof spec?.id === 'string' ? spec.id : '';
   const packageName = typeof spec?.packageName === 'string' && spec.packageName !== '' ? spec.packageName : null;
-
-  if (typeof spec?.binPath === 'string' && spec.binPath !== '') {
-    if (isRegularFile(fs, spec.binPath)) {
-      return Object.freeze({
-        id,
-        ready: true,
-        source: 'user-override',
-        packageName,
-        version: null,
-        packageDir: null,
-        binPath: spec.binPath,
-        entryPath: spec.binPath,
-      });
-    }
-  }
 
   if (packageName === null || typeof rootDir !== 'string' || rootDir === '') {
     return Object.freeze({

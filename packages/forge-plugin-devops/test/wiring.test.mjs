@@ -39,17 +39,29 @@ function admitAllPolicy() {
 }
 
 /** 最小宿主替身：`policy` 必给；其余服务按用例决定在不在，`inject` 只记下来由用例手动点火。 */
-function host({ policy = admitAllPolicy(), webServer = null, configEditor = null, withTools = true, network = undefined } = {}) {
+function host({ policy = admitAllPolicy(), webServer = null, configEditor = null, withTools = true, network = undefined, runtimeDeps = undefined } = {}) {
   const provided = new Map();
   const toolNames = [];
   const injections = [];
+  const enterpriseBase = network === undefined && runtimeDeps === undefined
+    ? undefined
+    : {
+      ...(network === undefined ? {} : { network }),
+      ...(runtimeDeps === undefined ? {} : {
+        deps: {
+          resolve: (id) => (runtimeDeps[id]
+            ? { ready: true, state: 'ready', binPath: runtimeDeps[id], source: 'runtime-deps', version: '1.0.0' }
+            : { ready: false, state: 'missing', binPath: null, source: null, version: null }),
+        },
+      }),
+    };
   const ctx = {
     get: (key) => {
       if (key === 'policy') return policy;
       if (key === 'webServer') return webServer;
       if (key === 'configEditor') return configEditor;
-      // 准入对象 `forgeEnterpriseBase`：网络区域在它的 `network` 字段上（issue #776）。
-      if (key === 'forgeEnterpriseBase') return network === undefined ? undefined : { network };
+      // 准入对象 `forgeEnterpriseBase`：网络区域与 runtime-deps 均挂在其上。
+      if (key === 'forgeEnterpriseBase') return enterpriseBase;
       return undefined;
     },
     provide: (key, value) => {
@@ -207,13 +219,18 @@ test('三层合并：配置层压过环境变量 → origin=config（不静默�
   }
 });
 
-test('零配置：PATH 上发现 → origin=discovered、流程可用', async () => {
+test('零配置：由 runtime-deps 提供 → origin=discovered、流程可用；仅 PATH 存在时不回落', async () => {
   const dir = tempDir([EXE]);
+  const exe = path.join(dir, EXE);
   try {
     await withEnv({ PATH: dir, Path: dir }, async () => {
-      const { service, toolNames } = mount();
+      const pathOnly = mount();
+      assert.equal(pathOnly.service.cliStatus().ready, false, '不从 PATH 兜底发现');
+      assert.equal(pathOnly.service.status(), 'no-reader');
+
+      const { service, toolNames } = mount({ runtimeDeps: { 'devops-cli': exe } });
       const status = service.cliStatus();
-      assert.equal(status.ready, true, 'AC-2：装好就能用');
+      assert.equal(status.ready, true, 'AC-2：runtime-deps 就绪即可用');
       assert.equal(status.entries.dopBin.origin, CLI_ORIGINS.DISCOVERED);
       assert.equal(service.status(), 'ready');
       assert.equal(toolNames.length, 4, 'AC-14：发现命中与否都不改工具面');

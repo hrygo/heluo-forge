@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 export const RUNTIME_DEPS_DIR_NAME = 'runtime-deps';
 export const USER_SETTINGS_FILE = 'user-settings.json';
 export const DEP_KINDS = Object.freeze(['cli', 'sdk', 'asset']);
-export const USER_ALLOWED_KEYS = Object.freeze(['binPath', 'autoUpdate']);
+export const USER_ALLOWED_KEYS = Object.freeze(['autoUpdate']);
 export const DEFAULT_CHECK_TIMEOUT_MS = 6000;
 export const DEFAULT_INSTALL_TIMEOUT_MS = 120000;
 export const DEFAULT_POLL_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -53,7 +53,7 @@ export function runtimeDepsRoot(dshHome = resolveDshHome()) {
 
 /**
  * Read L3 user lightweight preferences from `<DSH_HOME>/runtime-deps/user-settings.json`.
- * Only `binPath` and `autoUpdate` are accepted; `installCommand` and any other keys are ignored.
+ * Only `autoUpdate` is accepted; `binPath`, `installCommand`, and any other keys are ignored.
  */
 export function readUserSettings(rootDir) {
   if (typeof rootDir !== 'string' || rootDir === '') return Object.freeze({});
@@ -70,9 +70,6 @@ export function readUserSettings(rootDir) {
   for (const [id, entry] of Object.entries(raw)) {
     if (!isPlainObject(entry)) continue;
     const item = {};
-    if (typeof entry.binPath === 'string' && entry.binPath.trim() !== '') {
-      item.binPath = entry.binPath.trim();
-    }
     if (typeof entry.autoUpdate === 'boolean') {
       item.autoUpdate = entry.autoUpdate;
     }
@@ -85,7 +82,7 @@ export function readUserSettings(rootDir) {
 
 /**
  * Validate an L3 user preference patch.
- * Strictly rejects `installCommand` and any key outside `['binPath', 'autoUpdate']`.
+ * Strictly rejects `installCommand`, `binPath`, and any key outside `['autoUpdate']`.
  */
 export function validateUserPreferencePatch(patch) {
   if (!isPlainObject(patch)) {
@@ -108,15 +105,6 @@ export function validateUserPreferencePatch(patch) {
     }
   }
   const normalized = {};
-  if (Object.hasOwn(patch, 'binPath')) {
-    if (patch.binPath === null || patch.binPath === '') {
-      normalized.binPath = null;
-    } else if (typeof patch.binPath === 'string' && patch.binPath.trim() !== '') {
-      normalized.binPath = patch.binPath.trim();
-    } else {
-      return { ok: false, code: 'INVALID_BIN_PATH', message: 'binPath must be a non-empty string or null' };
-    }
-  }
   if (Object.hasOwn(patch, 'autoUpdate')) {
     if (typeof patch.autoUpdate !== 'boolean') {
       return { ok: false, code: 'INVALID_AUTO_UPDATE', message: 'autoUpdate must be a boolean' };
@@ -141,10 +129,6 @@ export function writeUserPreference(rootDir, id, patch) {
     nextAll[key] = { ...value };
   }
   const existing = { ...(nextAll[id] ?? {}) };
-  if (Object.hasOwn(checked.value, 'binPath')) {
-    if (checked.value.binPath === null) delete existing.binPath;
-    else existing.binPath = checked.value.binPath;
-  }
   if (Object.hasOwn(checked.value, 'autoUpdate')) {
     existing.autoUpdate = checked.value.autoUpdate;
   }
@@ -276,7 +260,7 @@ export function mergeRuntimeDepSpecs({
         : typeof base.autoUpdate === 'boolean'
           ? base.autoUpdate
           : true;
-    const binPath = nonEmptyString(user.binPath);
+    const binPath = null;
     const hasInstallCommand = Boolean(nonEmptyString(ent.installCommand) ?? nonEmptyString(base.installCommand));
 
     merged[id] = Object.freeze({

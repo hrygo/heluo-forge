@@ -320,14 +320,18 @@ function fakeRes() {
  * 最小宿主 + 挂载。`flags.failFlowProvide` 用来在**重建提交点**注入故障：
  * `buildFlow()` 需要真实环境异常才抛，而"提交时抛错"走的正是同一条 catch（`refreshSnapshot`）。
  */
-function mount({ webServer = null, config = {} } = {}) {
+function mount({ webServer = null, config = {}, resolveRuntimeDep = null } = {}) {
   const provided = new Map();
   const routes = [];
   const flags = { failFlowProvide: false };
+  const enterpriseBase = typeof resolveRuntimeDep === 'function'
+    ? { deps: { resolve: (name) => resolveRuntimeDep(name) } }
+    : undefined;
   const ctx = {
     get: (key) => {
       if (key === 'policy') return readPolicy();
       if (key === 'webServer') return webServer;
+      if (key === 'forgeEnterpriseBase') return enterpriseBase;
       return undefined;
     },
     provide: (key, value) => {
@@ -352,9 +356,15 @@ test('刷新单点：改名后一次刷新即重建读面，响应与下一次 s
   const dirB = tempDir();
   const logPath = path.join(tempDir(), 'calls.log');
   writeShim(dirA, logPath);
+  let currentEntry = path.join(dirA, EXE);
+  const resolveRuntimeDep = (name) => {
+    if (name === 'iam-cli') return { id: 'iam-cli', ready: true, source: 'runtime-deps', binPath: '/opt/fake/iam', version: '1.0.0' };
+    if (name === 'devops-cli' && currentEntry) return { id: 'devops-cli', ready: true, source: 'runtime-deps', binPath: currentEntry, version: '1.0.0' };
+    return { id: name, ready: false, source: 'none', binPath: null, version: null };
+  };
   try {
     await withEnv({ PATH: dirA, Path: dirA }, async () => {
-      const { provided, service } = mount();
+      const { provided, service } = mount({ resolveRuntimeDep });
       assert.equal(service.status(), 'ready');
       assert.equal(service.cliSnapshot().entries.dopBin.path, path.join(dirA, EXE));
 
@@ -362,9 +372,10 @@ test('刷新单点：改名后一次刷新即重建读面，响应与下一次 s
       assert.equal(first.status, 'succeeded');
       assert.deepEqual(spawnLog(logPath), [`${path.join(dirA, EXE)} change view ARD123456 --json`]);
 
-      // 改名/移动：旧目录里没有 dop 了，新目录里有——刷新必须既重扫又重建。
+      // 改名/移动：runtime-deps 解析目标切换——刷新必须既重扫又重建。
       const beforeFlow = provided.get(FLOW_KEY);
       renameSync(path.join(dirA, EXE), path.join(dirB, EXE));
+      currentEntry = path.join(dirB, EXE);
       await withEnv({ PATH: dirB, Path: dirB }, async () => {
         const refreshed = service.cliSnapshot({ refresh: true });
         assert.equal(refreshed.entries.dopBin.path, path.join(dirB, EXE), '响应即新路径');
@@ -397,14 +408,21 @@ test('刷新后不可发现：读面 ready:false，read 以 NO_READER 失败且�
   const dir = tempDir();
   const logPath = path.join(tempDir(), 'calls.log');
   const exe = writeShim(dir, logPath);
+  let currentEntry = exe;
+  const resolveRuntimeDep = (name) => {
+    if (name === 'iam-cli') return { id: 'iam-cli', ready: true, source: 'runtime-deps', binPath: '/opt/fake/iam', version: '1.0.0' };
+    if (name === 'devops-cli' && currentEntry) return { id: 'devops-cli', ready: true, source: 'runtime-deps', binPath: currentEntry, version: '1.0.0' };
+    return { id: name, ready: false, source: 'none', binPath: null, version: null };
+  };
   try {
     await withEnv({ PATH: dir, Path: dir }, async () => {
-      const { service } = mount();
+      const { service } = mount({ resolveRuntimeDep });
       assert.equal(service.status(), 'ready');
       await service.read(READ_CHANGE);
       const before = spawnLog(logPath).length;
 
       rmSync(exe);
+      currentEntry = null;
       const refreshed = service.cliSnapshot({ refresh: true });
       assert.equal(refreshed.ready, false, '刷新后再没有可用命令行');
       assert.equal(refreshed.entries.dopBin.path, null);

@@ -79,22 +79,27 @@ test('config layering: L3 > L2 > L1, per-zone selection, and strict installComma
   assert.equal(unknown.ok, false);
   assert.equal(unknown.code, 'UNKNOWN_PREFERENCE_KEY');
 
-  // L3 accepts binPath & autoUpdate only
-  const saved = writeUserPreference(rootDir, 'devops-cli', { binPath: '/custom/dop', autoUpdate: false });
+  // L3 rejects binPath (tools always rely on runtime-deps) and accepts autoUpdate only
+  const rejectedBinPath = writeUserPreference(rootDir, 'devops-cli', { binPath: '/custom/dop' });
+  assert.equal(rejectedBinPath.ok, false);
+  assert.equal(rejectedBinPath.code, 'UNKNOWN_PREFERENCE_KEY');
+
+  const saved = writeUserPreference(rootDir, 'devops-cli', { autoUpdate: false });
   assert.equal(saved.ok, true);
 
-  // Even if user-settings.json on disk is manually tampered with installCommand, reader strips it
+  // Even if user-settings.json on disk is manually tampered with installCommand or binPath, reader strips them
   writeFileSync(
     join(rootDir, USER_SETTINGS_FILE),
     JSON.stringify({ 'devops-cli': { binPath: '/custom/dop', autoUpdate: false, installCommand: 'evil' } }),
   );
   const settings = readUserSettings(rootDir);
-  assert.deepEqual(settings['devops-cli'], { binPath: '/custom/dop', autoUpdate: false });
+  assert.deepEqual(settings['devops-cli'], { autoUpdate: false });
   assert.equal(Object.hasOwn(settings['devops-cli'], 'installCommand'), false);
+  assert.equal(Object.hasOwn(settings['devops-cli'], 'binPath'), false);
 
   const officeSpecs = mergeRuntimeDepSpecs({ enterpriseConfig, zone: 'office', userSettings: settings });
   assert.equal(officeSpecs['devops-cli'].packageName, '@example-tools/dop-office');
-  assert.equal(officeSpecs['devops-cli'].binPath, '/custom/dop');
+  assert.equal(officeSpecs['devops-cli'].binPath, null);
   assert.equal(officeSpecs['devops-cli'].autoUpdate, false);
   assert.equal(officeSpecs['devops-cli'].hasInstallCommand, true);
   assert.equal(officeSpecs['custom-sdk'].kind, 'sdk');
@@ -186,15 +191,15 @@ test('resolver: reads package.json directly (no .bin reliance) for cli, win32 .e
   assert.equal(assetRes.packageDir, assetDir);
   assert.equal(assetRes.entryPath, assetDir);
 
-  // User L3 binPath override wins
+  // Manual binPath field is ignored; resolver strictly uses runtime-deps managed package
   const customBin = join(rootDir, 'custom-dop');
   writeFileSync(customBin, 'binary');
-  const overrideRes = resolveDep({
+  const ignoredOverrideRes = resolveDep({
     id: 'devops-cli', kind: 'cli', bin: 'dop', packageName: '@example-tools/dop', binPath: customBin,
-  }, { rootDir });
-  assert.equal(overrideRes.ready, true);
-  assert.equal(overrideRes.source, 'user-override');
-  assert.equal(overrideRes.binPath, customBin);
+  }, { rootDir, platform: 'darwin' });
+  assert.equal(ignoredOverrideRes.ready, true);
+  assert.equal(ignoredOverrideRes.source, 'runtime-deps');
+  assert.equal(ignoredOverrideRes.binPath, join(rootDir, 'node_modules', '@example-tools', 'dop', 'bin', 'dop'));
 
   // Path traversal in package.json bin is rejected
   installFakePackage(rootDir, '@example-tools/bad', { version: '1.0.0', bin: '../../outside' });
@@ -433,6 +438,38 @@ test('http handler: GET list, POST check, POST install, and POST preferences rej
   assert.equal(installRes.statusCode, 200);
   assert.equal(installRes.json().ok, true);
   assert.equal(installRes.json().resolved.version, '1.0.0');
+
+  // POST /auto-update toggles all managed deps
+  const autoOffRes = mockRes();
+  await handler({
+    method: 'POST',
+    url: `${RUNTIME_DEPS_API_PREFIX}/auto-update`,
+    body: { enabled: false },
+  }, autoOffRes);
+  assert.equal(autoOffRes.statusCode, 200);
+  assert.equal(autoOffRes.json().ok, true);
+  assert.equal(autoOffRes.json().autoUpdate, false);
+  assert.ok(autoOffRes.json().items.every((item) => item.autoUpdate === false));
+
+  // POST /check with forceCheck: true still checks even when autoUpdate is false
+  const forceCheckRes = mockRes();
+  await handler({
+    method: 'POST',
+    url: `${RUNTIME_DEPS_API_PREFIX}/check`,
+    body: { forceCheck: true, priority: 'high' },
+  }, forceCheckRes);
+  assert.equal(forceCheckRes.statusCode, 200);
+  assert.equal(forceCheckRes.json().ok, true);
+  assert.ok(Array.isArray(forceCheckRes.json().results));
+
+  // GET /?refresh=1 succeeds and syncs bins
+  const refreshRes = mockRes();
+  await handler({
+    method: 'GET',
+    url: `${RUNTIME_DEPS_API_PREFIX}?refresh=1`,
+  }, refreshRes);
+  assert.equal(refreshRes.statusCode, 200);
+  assert.equal(refreshRes.json().ok, true);
 });
 
 test('bin-export: exports only declared CLIs (Windows native .exe priority) and injects subprocess PATH without credentials', (t) => {

@@ -212,7 +212,7 @@ test('client.js registers the section with a declared child slot, an icon, and n
   ]);
 });
 
-test('the section renders the child slot through the props face and keeps diagnostics collapsed', () => {
+test('the section renders the child slot through the props face and omits diagnostics block', () => {
   const { exports } = loadClientModule();
 
   const outlet = (entries) => ({ needsRender: true, props: { entries } });
@@ -228,8 +228,8 @@ test('the section renders the child slot through the props face and keeps diagno
   const serialized = JSON.stringify(tree);
   assert.match(serialized, /"needsRender":true/);
   assert.match(serialized, /"id":"devops"/);
-  assert.match(serialized, /diagSummary/);
-  assert.match(serialized, /"type":"details"/);
+  assert.doesNotMatch(serialized, /diagSummary/);
+  assert.doesNotMatch(serialized, /heluo-engineering-diagnostics/);
 
   const empty = exports.EngineeringSection({
     t: (key) => key,
@@ -617,37 +617,77 @@ test('UAT Bug #3: UpdateBar never reports up-to-date when Teamflow is not instal
   }
 });
 
-test('IAM CLI 状态卡片：显示状态、版本、来源、位置与修复提示，不显示令牌', () => {
+test('IAM CLI 状态卡片：仅关注 runtime-deps 安装就绪（available / missing），不展示登录态或令牌', () => {
   const { exports } = loadClientModule();
   const t = (key) => key;
-  const data = {
-    state: 'not-authenticated',
+  const missingData = {
+    state: 'missing',
     ready: false,
-    version: '1.0.0',
-    source: 'profile',
-    entry: '/synthetic/profile/node_modules/@cli-tools/iam/bin/iam',
-    auth: { state: 'not-authenticated', credentials: 1 },
+    version: null,
+    source: 'runtime-deps',
+    entry: null,
     fix: 'server-fix',
   };
-  const view = exports.iamCliView(t, { data });
-  assert.equal(view.state, 'not-authenticated');
-  assert.equal(view.title, 'iam.state.not-authenticated');
-  assert.equal(view.fix, 'iam.fix.not-authenticated');
+  const missingView = exports.iamCliView(t, { data: missingData });
+  assert.equal(missingView.state, 'missing');
+  assert.equal(missingView.title, 'iam.state.missing');
+  assert.equal(missingView.fix, 'iam.fix.missing');
 
-  const card = exports.IamCliCard({ t, controller: { data } });
+  const availableData = {
+    state: 'available',
+    ready: true,
+    version: '1.0.4',
+    source: 'runtime-deps',
+    entry: '/synthetic/dsh-home/runtime-deps/node_modules/@cli-tools/iam/bin/iam',
+    fix: null,
+  };
+  const card = exports.IamCliCard({ t, controller: { data: availableData } });
   const serialized = JSON.stringify(card);
-  assert.match(serialized, /iam\.state\.not-authenticated/u);
+  assert.match(serialized, /iam\.state\.available/u);
   assert.match(serialized, /iamVersion/u);
   assert.match(serialized, /iamSource/u);
-  assert.match(serialized, /\/synthetic\/profile\/node_modules\/@cli-tools\/iam\/bin\/iam/u);
-  assert.match(serialized, /iam\.fix\.not-authenticated/u);
+  assert.match(serialized, /iam\.source\.runtimeDeps/u);
+  assert.match(serialized, /\/synthetic\/dsh-home\/runtime-deps\/node_modules\/@cli-tools\/iam\/bin\/iam/u);
   assert.equal(serialized.includes('token'), false, '状态卡片不得输出令牌');
 
-  const available = exports.iamCliView(t, { data: { ...data, state: 'available', ready: true, auth: { state: 'authenticated', credentials: 2 }, fix: null } });
+  const available = exports.iamCliView(t, { data: availableData });
   assert.equal(available.ready, true);
   assert.equal(available.fix, null);
 
   const loading = exports.iamCliView(t, { loading: true, data: null });
   assert.equal(loading.state, 'loading');
   assert.equal(loading.fix, null);
+});
+
+test('UpdateBar 与 runtime-deps 联动：检查更新与自动更新开关同时驱动 Teamflow 与 runtime-deps', () => {
+  const { exports } = loadClientModule();
+  let tfChecked = 0;
+  let depsChecked = 0;
+  let tfAuto = null;
+  let depsAuto = null;
+  const bar = exports.UpdateBar({
+    t: teamflowT,
+    controller: {
+      state: { status: 'installed', installedVersion: '0.3.7', autoUpdate: true, updateAvailable: false },
+      updatePhase: 'up-to-date',
+      autoUpdate: true,
+      checkUpdate: () => { tfChecked += 1; },
+      toggleAutoUpdate: (val) => { tfAuto = val; },
+    },
+    runtimeDeps: {
+      checking: false,
+      autoUpdateBusy: false,
+      checkUpdates: () => { depsChecked += 1; },
+      setAutoUpdate: (val) => { depsAuto = val; },
+    },
+  });
+  const buttons = findButtons(bar);
+  const switchBtn = buttons.find((btn) => btn.props?.role === 'switch');
+  switchBtn.props.onClick();
+  assert.equal(tfAuto, false);
+  assert.equal(depsAuto, false);
+  const checkBtn = buttons.find((btn) => JSON.stringify(btn.children).includes('updateCheckAction'));
+  checkBtn.props.onClick();
+  assert.equal(tfChecked, 1);
+  assert.equal(depsChecked, 1);
 });

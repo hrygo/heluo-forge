@@ -314,38 +314,16 @@ window.__ModuleLoader__.load({
       'credential.fail.notFound': '尚未登记 Gitee 凭据扩展，请确认企业账号服务已就绪',
       'credential.fail.generic': '凭据操作未能完成，请稍后重试',
       'tab.title': 'Gitee 工具',
-      'tab.pill.ready': '已就绪',
-      'tab.pill.iamNotReady': 'IAM CLI 未就绪',
-      'tab.pill.missing': '未检测到',
-      'tab.pill.unconfigured': '待配置',
+      'tab.pill.ready': '可用',
+      'tab.pill.missing': '缺失',
       'tab.pill.loading': '检测中…',
-      'tab.pill.unavailable': '暂不可用',
-      'tab.desc.ready': '用于连接代码仓库与合并请求，已自动就绪。',
-      'tab.desc.iamNotReady': '请先按上方 IAM CLI 提示完成安装或登录，Gitee 工具当前不可用。',
-      'tab.desc.missing': '未在本机检测到 Gitee 工具，可在高级设置中手动选择位置。',
-      'tab.desc.unconfigured': '尚未完成工具配置，可在高级设置中手动指定位置。',
-      'tab.desc.loading': '正在自动检测本机 Gitee 工具状态…',
-      'tab.desc.unavailable': '暂时无法连接 Gitee 服务，请稍后重试或点击顶部重新检测。',
-      'tab.advanced.open': '高级设置',
-      'tab.advanced.close': '收起高级设置',
-      'tab.action.pickNow': '手动选择位置',
-      'tab.action.browse': '选择文件',
-      'tab.action.resetAuto': '恢复自动查找',
-      'tab.field.cliPath': '自定义工具位置',
-      'tab.field.cliPath.placeholder': '留空则自动查找，或点击右侧选择文件',
-      'tab.field.cliPath.hint': '仅当系统自动找不到时才需要指定，修改后会自动保存并验证。',
-      'tab.field.timeoutSeconds': '等待超时（秒）',
-      'tab.field.timeoutSeconds.placeholder': '默认 {seconds} 秒',
-      'tab.field.timeoutSeconds.hint': '单次操作最长等待时间（1～600 秒），修改后自动保存。',
-      'tab.invalid.timeoutSeconds': '请输入 1 到 600 之间的整数秒数。',
-      'tab.feedback.saving': '正在保存并验证…',
-      'tab.feedback.saved': '已自动保存并验证通过。',
-      'tab.feedback.savedOnly': '已自动保存。',
-      'tab.feedback.restored': '已恢复自动查找并保存。',
-      'tab.feedback.checkWarn': '已保存，但工具暂未通过验证，请检查所选文件是否正确。',
-      'tab.feedback.conflict': '配置刚刚发生变化，已为您重新读取最新状态。',
-      'tab.feedback.failed': '保存未完成，请稍后再试。',
-      'tab.feedback.readonly': '当前配置为只读状态，暂时无法修改。',
+      'tab.pill.unavailable': '状态不可用',
+      'tab.version': '版本',
+      'tab.source': '来源',
+      'tab.source.runtimeDeps': '运行期依赖托管',
+      'tab.entry': '位置',
+      'tab.desc.missing': '未检测到运行期托管的 Gitee 工具；请点击上方「检查更新」或「重新检测」。',
+      'tab.desc.unavailable': '暂时无法读取 Gitee 工具状态，请点击上方「重新检测」重试。',
     };
 
     const en = {
@@ -447,38 +425,16 @@ window.__ModuleLoader__.load({
       'credential.fail.notFound': 'Gitee credential extension is not registered yet; verify account services',
       'credential.fail.generic': 'Credential update failed; retry in a moment',
       'tab.title': 'Gitee Tools',
-      'tab.pill.ready': 'Ready',
-      'tab.pill.iamNotReady': 'IAM CLI not ready',
-      'tab.pill.missing': 'Not found',
-      'tab.pill.unconfigured': 'Needs setup',
+      'tab.pill.ready': 'Available',
+      'tab.pill.missing': 'Missing',
       'tab.pill.loading': 'Checking…',
-      'tab.pill.unavailable': 'Unavailable',
-      'tab.desc.ready': 'Connects code repositories and pull requests. Ready automatically.',
-      'tab.desc.iamNotReady': 'Complete IAM CLI installation or sign-in using the guidance above; Gitee tools are unavailable until then.',
-      'tab.desc.missing': 'Gitee tool was not found on this machine. Choose its location in Advanced settings.',
-      'tab.desc.unconfigured': 'Gitee tool is not configured yet. Choose its location in Advanced settings.',
-      'tab.desc.loading': 'Checking local Gitee tool status…',
-      'tab.desc.unavailable': 'Gitee service is temporarily unreachable. Try Recheck above in a moment.',
-      'tab.advanced.open': 'Advanced settings',
-      'tab.advanced.close': 'Hide advanced settings',
-      'tab.action.pickNow': 'Choose location',
-      'tab.action.browse': 'Browse file',
-      'tab.action.resetAuto': 'Use auto-detect',
-      'tab.field.cliPath': 'Custom tool location',
-      'tab.field.cliPath.placeholder': 'Leave blank for auto-detect, or browse for a file',
-      'tab.field.cliPath.hint': 'Only needed when auto-detect cannot find the tool. Changes save and verify automatically.',
-      'tab.field.timeoutSeconds': 'Timeout (seconds)',
-      'tab.field.timeoutSeconds.placeholder': 'Default {seconds} s',
-      'tab.field.timeoutSeconds.hint': 'Maximum wait time per operation (1–600 seconds). Saves automatically.',
-      'tab.invalid.timeoutSeconds': 'Enter a whole number between 1 and 600 seconds.',
-      'tab.feedback.saving': 'Saving and verifying…',
-      'tab.feedback.saved': 'Saved and verified automatically.',
-      'tab.feedback.savedOnly': 'Saved automatically.',
-      'tab.feedback.restored': 'Restored auto-detect and saved.',
-      'tab.feedback.checkWarn': 'Saved, but verification did not pass yet. Please check the selected file.',
-      'tab.feedback.conflict': 'Settings changed elsewhere; refreshed the latest status.',
-      'tab.feedback.failed': 'Could not save right now. Please try again.',
-      'tab.feedback.readonly': 'Settings are currently read-only and cannot be changed.',
+      'tab.pill.unavailable': 'Status unavailable',
+      'tab.version': 'Version',
+      'tab.source': 'Source',
+      'tab.source.runtimeDeps': 'Managed runtime deps',
+      'tab.entry': 'Location',
+      'tab.desc.missing': 'Managed Gitee tool was not found. Click Check for updates or Recheck above.',
+      'tab.desc.unavailable': 'Unable to read Gitee tool status right now. Click Recheck above to retry.',
     };
 
     function normalize(value) {
@@ -1551,39 +1507,19 @@ window.__ModuleLoader__.load({
 
     /**
      * 研发工具容器子槽位组件（`heluo.engineering.tab`）：
-     * 面向非工程用户的小白降噪视图——默认仅展示单状态胶囊与一句话说明，
-     * 自定义路径（含文件选择）、超时（秒）与访问凭据全部收纳至可折叠「高级设置」，
-     * 修改后自动保存并即时验证，无底部检查/保存按钮栏。
+     * 仅展示 runtime-deps 就绪状态（与 IAM / DevOps 工具卡片保持一致），
+     * 无高级设置、无手动选择位置；监听 `heluo:engineering:recheck` 同步刷新。
      */
     function GiteeEngineeringTab(props) {
-      const t = props?.t ?? ((key) => key);
+      const t = props?.t ?? ((key) => zh[key] ?? key);
       const explicitDeadline = Number(props?.requestDeadlineMs);
       const [reading, setReading] = React.useState({ mode: 'loading', snapshot: null });
-      const [expanded, setExpanded] = React.useState(false);
-      const [cliPathDraft, setCliPathDraft] = React.useState('');
-      const [timeoutDraft, setTimeoutDraft] = React.useState('');
-      const [feedback, setFeedback] = React.useState(null);
-      const [busy, setBusy] = React.useState(false);
-      const busyRef = React.useRef(false);
       const mountedRef = React.useRef(true);
       const snapshotRef = React.useRef(null);
       const readSeqRef = React.useRef(0);
       const abortRef = React.useRef(null);
-      const fileInputRef = React.useRef(null);
 
-      const syncDrafts = React.useCallback((snapshot) => {
-        const entries = snapshot?.entries ?? {};
-        const cliOverride = entries.cliPath?.override;
-        const timeoutOverride = entries.timeoutMs?.override;
-        setCliPathDraft(cliOverride === null || cliOverride === undefined ? '' : normalize(cliOverride));
-        setTimeoutDraft(
-          timeoutOverride === null || timeoutOverride === undefined || !Number.isFinite(Number(timeoutOverride))
-            ? ''
-            : String(secondsOf(Number(timeoutOverride))),
-        );
-      }, []);
-
-      const load = React.useCallback(async ({ clearFeedback = false } = {}) => {
+      const load = React.useCallback(async () => {
         const seq = readSeqRef.current + 1;
         readSeqRef.current = seq;
         if (!mountedRef.current) return;
@@ -1591,7 +1527,7 @@ window.__ModuleLoader__.load({
         try {
           const outcome = await fetchWithDeadline(
             CLI_ENDPOINT,
-            { method: 'GET', headers: READ_HEADERS, credentials: 'same-origin' },
+            { method: 'GET', headers: READ_HEADERS, credentials: 'same-origin', cache: 'no-store' },
             {
               deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0
                 ? explicitDeadline
@@ -1616,21 +1552,18 @@ window.__ModuleLoader__.load({
             return;
           }
           snapshotRef.current = body;
-          syncDrafts(body);
-          if (clearFeedback) setFeedback(null);
-          const writable = !(body?.writable && body.writable.ok === false);
-          setReading({ mode: writable ? 'ready' : 'degraded', snapshot: body });
+          setReading({ mode: 'ready', snapshot: body });
         } catch {
           if (seq !== readSeqRef.current || !mountedRef.current) return;
           setReading({ mode: 'failed', snapshot: null });
         }
-      }, [explicitDeadline, syncDrafts]);
+      }, [explicitDeadline]);
 
       React.useEffect(() => {
         mountedRef.current = true;
         abortRef.current = typeof AbortController === 'function' ? new AbortController() : null;
-        void load();
-        const onRecheck = () => { void load({ clearFeedback: true }); };
+        void load({ refresh: false });
+        const onRecheck = () => { void load({ refresh: true }); };
         const eventTarget = (typeof window !== 'undefined' && typeof window.addEventListener === 'function')
           ? window
           : (typeof globalThis !== 'undefined' && typeof globalThis.window?.addEventListener === 'function'
@@ -1650,335 +1583,53 @@ window.__ModuleLoader__.load({
         };
       }, [load]);
 
-      async function saveFields(fields) {
-        const current = snapshotRef.current;
-        if (current === null || busyRef.current) return;
-        if (current.writable && current.writable.ok === false) {
-          setFeedback({ tone: 'warn', text: t('tab.feedback.readonly') });
-          return;
-        }
-        busyRef.current = true;
-        setBusy(true);
-        setFeedback({ tone: 'info', text: t('tab.feedback.saving') });
-        try {
-          const outcome = await fetchWithDeadline(
-            CLI_ENDPOINT,
-            {
-              method: 'POST',
-              headers: REQUEST_HEADERS,
-              credentials: 'same-origin',
-              body: JSON.stringify({ revision: current.revision, fields }),
-            },
-            {
-              deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0
-                ? explicitDeadline
-                : deadlineOf(snapshotRef.current),
-              signal: abortRef.current?.signal ?? null,
-            },
-          );
-          if (!mountedRef.current || outcome.kind === 'aborted') return;
-          if (outcome.kind !== 'ok') {
-            setFeedback({ tone: 'err', text: t('tab.feedback.failed') });
-            return;
-          }
-          let body = null;
-          try {
-            body = await outcome.response.json();
-          } catch {
-            body = null;
-          }
-          if (!mountedRef.current) return;
-          if (outcome.response.status === 409) {
-            setFeedback({ tone: 'warn', text: t('tab.feedback.conflict') });
-            void load();
-            return;
-          }
-          if (outcome.response.ok !== true || body?.ok !== true) {
-            setFeedback({ tone: 'err', text: t('tab.feedback.failed') });
-            return;
-          }
-          if (body.snapshot !== null && typeof body.snapshot === 'object') {
-            snapshotRef.current = body.snapshot;
-            syncDrafts(body.snapshot);
-            const writable = !(body.snapshot?.writable && body.snapshot.writable.ok === false);
-            setReading({ mode: writable ? 'ready' : 'degraded', snapshot: body.snapshot });
-          }
-          const isRestored = Object.prototype.hasOwnProperty.call(fields, 'cliPath') && fields.cliPath === null;
-          const selfcheckPassed = body.selfcheck !== undefined && body.selfcheck !== null && body.selfcheck.ok === true;
-          const selfcheckFailed = body.selfcheck !== undefined && body.selfcheck !== null && body.selfcheck.ok !== true;
-          const snapNotReady = body.snapshot !== null && typeof body.snapshot === 'object'
-            && (body.snapshot.ready === false || Boolean(body.snapshot.entries?.cliPath?.reason));
-          if (isRestored) {
-            setFeedback({
-              tone: snapNotReady || selfcheckFailed ? 'info' : 'ok',
-              text: t('tab.feedback.restored'),
-            });
-          } else if (selfcheckFailed || (Object.prototype.hasOwnProperty.call(fields, 'cliPath') && snapNotReady)) {
-            setFeedback({ tone: 'warn', text: t('tab.feedback.checkWarn') });
-          } else if (snapNotReady) {
-            setFeedback({ tone: 'info', text: t('tab.feedback.savedOnly') });
-          } else {
-            setFeedback({ tone: 'ok', text: selfcheckPassed ? t('tab.feedback.saved') : t('tab.feedback.savedOnly') });
-          }
-        } catch {
-          if (!mountedRef.current) return;
-          setFeedback({ tone: 'err', text: t('tab.feedback.failed') });
-        } finally {
-          busyRef.current = false;
-          if (mountedRef.current) setBusy(false);
-        }
-      }
-
-      function commitCliPath(rawValue) {
-        const current = snapshotRef.current;
-        if (current === null) return;
-        const next = normalize(rawValue);
-        const base = normalize(current.entries?.cliPath?.override);
-        if (next === base) return;
-        void saveFields({ cliPath: next === '' ? null : next });
-      }
-
-      function commitTimeoutSeconds(rawValue) {
-        const current = snapshotRef.current;
-        if (current === null) return;
-        const trimmed = normalize(rawValue);
-        const baseOverride = current.entries?.timeoutMs?.override;
-        const baseSec = baseOverride === null || baseOverride === undefined ? '' : String(secondsOf(Number(baseOverride)));
-        if (trimmed === baseSec) return;
-        if (trimmed === '') {
-          void saveFields({ timeoutMs: null });
-          return;
-        }
-        if (!/^[1-9][0-9]*$/u.test(trimmed)) {
-          setFeedback({ tone: 'err', text: t('tab.invalid.timeoutSeconds') });
-          return;
-        }
-        const seconds = Number(trimmed);
-        if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) {
-          setFeedback({ tone: 'err', text: t('tab.invalid.timeoutSeconds') });
-          return;
-        }
-        void saveFields({ timeoutMs: seconds * 1000 });
-      }
-
-      async function openFilePicker() {
-        const bridge = typeof window !== 'undefined' ? window.heluoDesktop : null;
-        const picker = typeof bridge?.selectFile === 'function'
-          ? bridge.selectFile
-          : (typeof bridge?.openFileDialog === 'function' ? bridge.openFileDialog : null);
-        if (picker !== null) {
-          try {
-            const picked = await picker({ title: t('tab.field.cliPath') });
-            const resolved = typeof picked === 'string' ? picked : (typeof picked?.path === 'string' ? picked.path : '');
-            if (resolved !== '' && mountedRef.current) {
-              setCliPathDraft(resolved);
-              commitCliPath(resolved);
-            }
-            return;
-          } catch {
-            // 桌面桥不可用时退回浏览器文件选择
-          }
-        }
-        if (fileInputRef.current && typeof fileInputRef.current.click === 'function') {
-          fileInputRef.current.click();
-        }
-      }
-
       const snapshot = reading.snapshot;
-      const cliEntry = snapshot?.entries?.cliPath ?? null;
-      const timeoutEntry = snapshot?.entries?.timeoutMs ?? null;
-      const isMissing = reading.mode !== 'loading' && reading.mode !== 'failed' && Boolean(cliEntry?.reason);
-      const isNotReady = reading.mode !== 'loading' && reading.mode !== 'failed' && !isMissing && snapshot?.ready === false;
-      const iamNotReady = reading.mode !== 'loading' && reading.mode !== 'failed' && snapshot?.iamCli?.ready === false;
-      const isReadOnly = reading.mode === 'degraded';
-      const defaultSeconds = secondsOf(Number(timeoutEntry?.value ?? 20000));
-      const hasCustomPath = normalize(cliEntry?.override) !== '' || normalize(cliPathDraft) !== '';
-
-      let pillTone = 'ok';
-      let pillText = t('tab.pill.ready');
-      let descText = t('tab.desc.ready');
-      if (reading.mode === 'loading') {
-        pillTone = 'unset';
-        pillText = t('tab.pill.loading');
-        descText = t('tab.desc.loading');
-      } else if (reading.mode === 'failed') {
-        pillTone = 'err';
-        pillText = t('tab.pill.unavailable');
-        descText = t('tab.desc.unavailable');
-      } else if (isMissing) {
-        pillTone = 'warn';
-        pillText = t('tab.pill.missing');
-        descText = t('tab.desc.missing');
-      } else if (isNotReady) {
-        pillTone = 'warn';
-        pillText = t('tab.pill.unconfigured');
-        descText = t('tab.desc.unconfigured');
-      } else if (iamNotReady) {
-        pillTone = 'warn';
-        pillText = t('tab.pill.iamNotReady');
-        descText = t('tab.desc.iamNotReady');
+      const dep = snapshot?.runtimeDep ?? null;
+      const ready = reading.mode === 'ready' && (dep !== null ? dep.ready === true : (snapshot?.ready === true && !snapshot?.entries?.cliPath?.reason));
+      const state = reading.mode === 'loading'
+        ? 'loading'
+        : (reading.mode === 'failed' ? 'error' : (ready ? 'available' : 'missing'));
+      const pillTone = state === 'available' ? 'ok' : (state === 'missing' ? 'warn' : (state === 'error' ? 'err' : 'unset'));
+      const pillText = state === 'loading'
+        ? t('tab.pill.loading')
+        : (state === 'error' ? t('tab.pill.unavailable') : (state === 'available' ? t('tab.pill.ready') : t('tab.pill.missing')));
+      const details = [];
+      if (ready) {
+        const version = typeof dep?.version === 'string' && dep.version !== '' ? dep.version : null;
+        const entry = typeof dep?.entry === 'string' && dep.entry !== ''
+          ? dep.entry
+          : normalize(snapshot?.entries?.cliPath?.path);
+        if (version !== null) details.push(`${t('tab.version')} ${version}`);
+        details.push(`${t('tab.source')} ${t('tab.source.runtimeDeps')}`);
+        if (entry !== '') details.push(`${t('tab.entry')} ${entry}`);
       }
-
-      const feedbackClass = feedback === null
-        ? 'fge-tab-feedback'
-        : (feedback.tone === 'ok'
-          ? 'fge-tab-feedback fge-tab-feedback-ok'
-          : (feedback.tone === 'warn'
-            ? 'fge-tab-feedback fge-tab-feedback-warn'
-            : (feedback.tone === 'err' ? 'fge-tab-feedback fge-tab-feedback-err' : 'fge-tab-feedback')));
+      const alertText = state === 'missing'
+        ? t('tab.desc.missing')
+        : (state === 'error' ? t('tab.desc.unavailable') : null);
 
       return h(
         'div',
-        { className: 'fge-root', 'data-testid': 'gitee-engineering-tab' },
+        { className: 'fge-root', 'data-testid': 'gitee-engineering-tab', 'data-tool-state': state, 'data-tool-ready': ready ? 'true' : 'false' },
         h(
           'div',
           { className: 'fge-tab-card' },
           h(
             'div',
             { className: 'fge-tab-head' },
+            h('h3', { className: 'fge-tab-title' }, t('tab.title')),
             h(
-              'div',
-              { className: 'fge-tab-identity' },
-              h('span', { className: 'fge-avatar', 'aria-hidden': 'true' }, h(GitBranchIcon)),
-              h(
-                'div',
-                { className: 'fge-tab-title-wrap' },
-                h(
-                  'div',
-                  { className: 'fge-tab-title-row' },
-                  h('h3', { className: 'fge-tab-title' }, t('tab.title')),
-                  h(
-                    'span',
-                    { className: `fge-pill fge-pill-${pillTone}`, role: 'status' },
-                    h('span', { className: 'fge-pill-dot', 'aria-hidden': 'true' }),
-                    pillText,
-                  ),
-                ),
-                h('p', { className: 'fge-tab-desc' }, descText),
-              ),
-            ),
-            h(
-              'div',
-              { className: 'fge-tab-actions' },
-              (isMissing || isNotReady) && !expanded && !isReadOnly
-                ? h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'fge-primary',
-                    onClick: () => {
-                      setExpanded(true);
-                      void openFilePicker();
-                    },
-                  },
-                  t('tab.action.pickNow'),
-                )
-                : null,
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'fge-btn',
-                  'aria-expanded': expanded ? 'true' : 'false',
-                  onClick: () => setExpanded((prev) => !prev),
-                },
-                expanded ? t('tab.advanced.close') : t('tab.advanced.open'),
-              ),
+              'span',
+              {
+                className: `fge-pill fge-pill-${pillTone}`,
+                role: 'status',
+                'aria-live': 'polite',
+                'aria-busy': state === 'loading' ? 'true' : undefined,
+              },
+              pillText,
             ),
           ),
-          expanded
-            ? h(
-              'div',
-              { className: 'fge-tab-panel' },
-              h(
-                'div',
-                { className: 'fge-tab-field' },
-                h('label', { className: 'fge-tab-label', htmlFor: 'fge-tab-cli-path' }, t('tab.field.cliPath')),
-                h(
-                  'div',
-                  { className: 'fge-tab-input-row' },
-                  h('input', {
-                    id: 'fge-tab-cli-path',
-                    type: 'text',
-                    className: 'fge-input',
-                    value: cliPathDraft,
-                    disabled: busy || isReadOnly || reading.mode !== 'ready',
-                    placeholder: t('tab.field.cliPath.placeholder'),
-                    onChange: (event) => setCliPathDraft(event?.target?.value ?? ''),
-                    onBlur: (event) => commitCliPath(event?.target?.value ?? cliPathDraft),
-                    onKeyDown: (event) => {
-                      if (event?.key === 'Enter' && !event?.isComposing) commitCliPath(event?.target?.value ?? cliPathDraft);
-                    },
-                  }),
-                  h('input', {
-                    ref: fileInputRef,
-                    type: 'file',
-                    className: 'fge-tab-file-hidden',
-                    tabIndex: -1,
-                    'aria-hidden': 'true',
-                    onChange: (event) => {
-                      const file = event?.target?.files?.[0];
-                      const pickedPath = typeof file?.path === 'string' && file.path !== '' ? file.path : (file?.name ?? '');
-                      if (pickedPath !== '') {
-                        setCliPathDraft(pickedPath);
-                        commitCliPath(pickedPath);
-                      }
-                    },
-                  }),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'fge-btn',
-                      disabled: busy || isReadOnly || reading.mode !== 'ready',
-                      onClick: () => { void openFilePicker(); },
-                    },
-                    t('tab.action.browse'),
-                  ),
-                  hasCustomPath
-                    ? h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'fge-btn',
-                        disabled: busy || isReadOnly || reading.mode !== 'ready',
-                        onClick: () => {
-                          setCliPathDraft('');
-                          void saveFields({ cliPath: null });
-                        },
-                      },
-                      t('tab.action.resetAuto'),
-                    )
-                    : null,
-                ),
-                h('span', { className: 'fge-hint' }, t('tab.field.cliPath.hint')),
-              ),
-              h(
-                'div',
-                { className: 'fge-tab-field' },
-                h('label', { className: 'fge-tab-label', htmlFor: 'fge-tab-timeout-sec' }, t('tab.field.timeoutSeconds')),
-                h('input', {
-                  id: 'fge-tab-timeout-sec',
-                  type: 'number',
-                  min: 1,
-                  max: 600,
-                  step: 1,
-                  className: 'fge-input fge-tab-scalar',
-                  value: timeoutDraft,
-                  disabled: busy || isReadOnly || reading.mode !== 'ready',
-                  placeholder: t('tab.field.timeoutSeconds.placeholder', { seconds: defaultSeconds }),
-                  onChange: (event) => setTimeoutDraft(event?.target?.value ?? ''),
-                  onBlur: (event) => commitTimeoutSeconds(event?.target?.value ?? timeoutDraft),
-                  onKeyDown: (event) => {
-                    if (event?.key === 'Enter' && !event?.isComposing) commitTimeoutSeconds(event?.target?.value ?? timeoutDraft);
-                  },
-                }),
-                h('span', { className: 'fge-hint' }, t('tab.field.timeoutSeconds.hint')),
-              ),
-              feedback !== null ? h('div', { className: feedbackClass, role: 'status' }, feedback.text) : null,
-              h(GiteeCredentialItem, { t, requestDeadlineMs: explicitDeadline }),
-            )
-            : null,
+          details.length > 0 ? h('p', { className: 'fge-tab-desc' }, details.join(' · ')) : null,
+          alertText !== null ? h('p', { className: 'fge-tab-desc', role: 'alert' }, alertText) : null,
         ),
       );
     }

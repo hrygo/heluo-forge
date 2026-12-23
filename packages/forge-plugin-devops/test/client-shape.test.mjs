@@ -282,7 +282,7 @@ test('装配注册双语字典与样式，且 effect 可整体回收', () => {
  * 离线 Node 无 document 走 `return null` 合法分支，所以旧单测全绿也看不出来；
  * 本用例补上「有 document」的浏览器分支：伪造 document 首挂载，逐条校验 effect 返回值。
  */
-test('容器条目：渲染小白友好的 DevOps 精简卡片，默认隐藏高级设置且不叠跨工具就绪总览', () => {
+test('容器条目：渲染仅展示 runtime-deps 就绪状态的 DevOps 精简卡片，无高级设置与手动选择位置', () => {
   const { DevopsEngineeringTab, ReadinessSection } = CLIENT.module;
   assert.equal(typeof DevopsEngineeringTab, 'function');
   const t = (key) => key;
@@ -293,8 +293,7 @@ test('容器条目：渲染小白友好的 DevOps 精简卡片，默认隐藏高
   assert.notEqual(tree.type, ReadinessSection, '就绪总览只留给容器缺席时的独立分区 devops-readiness');
   const serialized = JSON.stringify(tree);
   assert.match(serialized, /fdv-tab-pill/, '默认视图展示单一状态胶囊');
-  assert.match(serialized, /tab\.action\.advanced/, '高级设置默认折叠');
-  assert.doesNotMatch(serialized, /data-advanced-panel/, '默认视图不展开自定义路径与超时');
+  assert.doesNotMatch(serialized, /tab\.action\.advanced|data-advanced-panel/, '容器卡片不提供高级设置与手动选择位置');
   assert.doesNotMatch(serialized, /selfcheck\.action|receipt\.saveHint|receipt\.checkHint/, '默认视图不含底部检查/保存按钮栏与独立启动自检');
 });
 
@@ -1529,43 +1528,18 @@ test('写超时后回查失败：保存恢复可用，且不把「待确认」�
   }
 });
 
-test('UAT Bugs #4/#6/#7/#8: DevopsEngineeringTab 保存/恢复刷新描述、防 Enter+blur 双发、重检清错误、校验失败清旧成功提示', async () => {
+test('issue #1267: DevopsEngineeringTab 仅展示 runtime-deps 就绪态并响应顶部重新检测事件', async () => {
   const listeners = new Map();
-  let postResolve = null;
-  let holdFirstPost = false;
-  let currentSnapshot = { ...snapshotOf(), ready: true };
+  let currentSnapshot = {
+    ...snapshotOf(),
+    ready: true,
+    runtimeDep: { ready: true, state: 'ready', version: '2.1.0', source: 'runtime-deps', entry: PATH_DOP },
+  };
   const calls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
     const href = String(url);
-    if (href.startsWith('/api/forge-iam/ext-credentials')) {
-      return { ok: false, status: 404, json: async () => null };
-    }
-    const method = init.method ?? 'GET';
-    calls.push({ url: href, method, body: init.body ? JSON.parse(init.body) : null });
-    if (href.endsWith('/selfcheck')) {
-      return { ok: true, status: 200, json: async () => ({ ok: true, selfcheck: { ok: true } }) };
-    }
-    if (method === 'POST') {
-      const parsed = JSON.parse(init.body);
-      if (holdFirstPost) {
-        holdFirstPost = false;
-        await new Promise((resolve) => { postResolve = resolve; });
-      }
-      const nextEntries = { ...currentSnapshot.entries };
-      if ('dopBin' in parsed.fields) {
-        nextEntries.dopBin = parsed.fields.dopBin === null
-          ? { origin: 'discovered', path: PATH_DOP, candidates: [] }
-          : { origin: 'config', path: parsed.fields.dopBin, candidates: [] };
-      }
-      if ('timeoutMs' in parsed.fields) {
-        nextEntries.timeoutMs = parsed.fields.timeoutMs === null
-          ? { origin: 'default', value: 20000 }
-          : { origin: 'config', value: parsed.fields.timeoutMs };
-      }
-      currentSnapshot = { ...currentSnapshot, revision: `rev-${calls.length}`, entries: nextEntries, ready: true };
-      return { ok: true, status: 200, json: async () => ({ ok: true, snapshot: currentSnapshot }) };
-    }
+    calls.push({ url: href, method: init.method ?? 'GET' });
     return { ok: true, status: 200, json: async () => currentSnapshot };
   };
 
@@ -1613,67 +1587,32 @@ test('UAT Bugs #4/#6/#7/#8: DevopsEngineeringTab 保存/恢复刷新描述、防
       harness.clearDirty();
     }
   };
-  const findById = (id) => {
-    let hit = null;
-    walkTree(tree, (node) => { if (node.props?.id === id) hit = node; });
-    return hit;
-  };
-  const findButtonByText = (label) => {
-    let hit = null;
-    walkTree(tree, (node) => { if (node.type === 'button' && textOf(node).trim() === label) hit = node; });
-    return hit;
-  };
 
   try {
     await settle();
-    assert.ok(textOf(tree).includes(tZh('tab.desc.ready')), '初始自动发现态显示 ready 描述');
+    const readyText = textOf(tree);
+    assert.ok(readyText.includes(tZh('tab.title')));
+    assert.ok(readyText.includes(tZh('tab.pill.ready')), '就绪态显示「可用」胶囊');
+    assert.ok(readyText.includes('2.1.0'), '展示 runtime-deps 版本');
+    assert.ok(readyText.includes(tZh('tab.source.runtimeDeps')), '展示运行期依赖托管来源');
+    assert.ok(readyText.includes(PATH_DOP), '展示可执行文件位置');
+    assert.ok(!readyText.includes('高级设置'), '移除高级设置');
+    assert.ok(!readyText.includes('手动选择位置'), '移除手动选择位置');
 
-    // 展开高级设置
-    findButtonByText(tZh('tab.action.advanced')).props.onClick();
-    await settle();
-
-    // Bug #7 + Bug #4：修改路径后连续触发 Enter 与 blur，只应发 1 次 POST；完成后描述切到 custom 且出现「恢复自动查找」
-    holdFirstPost = true;
-    const pathInput = findById('fdv-tab-dop-path');
-    pathInput.props.onChange({ target: { value: PATH_NEW } });
-    await settle();
-    const updatedPathInput = findById('fdv-tab-dop-path');
-    updatedPathInput.props.onKeyDown({ key: 'Enter', isComposing: false });
-    updatedPathInput.props.onBlur();
-    await drain();
-    assert.equal(calls.filter((c) => c.method === 'POST' && c.url === '/api/forge-devops/cli').length, 1, 'Enter+blur 只能触发一次 POST 保存');
-    postResolve();
-    await settle();
-    assert.ok(textOf(tree).includes(tZh('tab.desc.custom')), 'Bug #4：保存自定义路径后描述应立即切换为 custom');
-    const restoreBtn = findButtonByText(tZh('tab.action.restoreAuto'));
-    assert.ok(restoreBtn, 'Bug #4：保存自定义路径后应立即出现「恢复自动查找」按钮');
-
-    // Bug #4 恢复自动查找 -> 描述切回 ready 且隐藏恢复按钮
-    restoreBtn.props.onClick();
-    await settle();
-    assert.ok(textOf(tree).includes(tZh('tab.desc.ready')), 'Bug #4：恢复自动查找后描述应立即切回 ready');
-    assert.equal(findButtonByText(tZh('tab.action.restoreAuto')), null, 'Bug #4：恢复自动查找后按钮应隐藏');
-
-    // Bug #8：先触发一次成功保存（超时改 30 秒），再输入非法超时 0 -> 必须清除旧的成功反馈并展示校验错误
-    findById('fdv-tab-timeout-sec').props.onChange({ target: { value: '30' } });
-    await settle();
-    findById('fdv-tab-timeout-sec').props.onBlur();
-    await settle();
-    assert.ok(textOf(tree).includes(tZh('tab.feedback.saved')), '前置条件：成功保存后展示成功提示');
-
-    findById('fdv-tab-timeout-sec').props.onChange({ target: { value: '0' } });
-    await settle();
-    findById('fdv-tab-timeout-sec').props.onBlur();
-    await settle();
-    assert.ok(textOf(tree).includes(tZh('tab.invalid.timeoutSeconds')), '非法超时应展示校验错误');
-    assert.ok(!textOf(tree).includes(tZh('tab.feedback.saved')), 'Bug #8：校验失败时必须清除旧的成功反馈');
-
-    // Bug #6：触发顶栏重新检测事件 -> 必须清除残留的 fieldErrors
+    // 触发顶栏重新检测事件，状态切回缺失
+    currentSnapshot = {
+      ...snapshotOf({ dopBin: { origin: 'missing', path: null, candidates: [] } }),
+      ready: false,
+      runtimeDep: { ready: false, state: 'missing', version: null, source: null, entry: null },
+    };
     const recheckHandlers = listeners.get('heluo:engineering:recheck') ?? [];
     assert.equal(recheckHandlers.length, 1, '应注册 heluo:engineering:recheck 监听器');
     for (const fn of recheckHandlers) fn();
     await settle();
-    assert.ok(!textOf(tree).includes(tZh('tab.invalid.timeoutSeconds')), 'Bug #6：重新检测后应清除残留的字段错误');
+    assert.ok(calls.some((call) => call.url === '/api/forge-devops/cli?refresh=1'), '重新检测触发 ?refresh=1');
+    const missingText = textOf(tree);
+    assert.ok(missingText.includes(tZh('tab.pill.missing')), '缺失态显示「缺失」胶囊');
+    assert.ok(missingText.includes(tZh('tab.desc.missing')), '缺失态显示重检/更新提示');
   } finally {
     harness.unmount();
     globalThis.fetch = originalFetch;

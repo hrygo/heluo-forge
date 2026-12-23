@@ -33,24 +33,8 @@ function mountWith(profileDir, config = {}) {
   return { host, mounted };
 }
 
-test('profile 工具链：PATH 没有 gh 时才回落到 profile 副本', async () => {
+test('runtime-deps 工具链：仅解析 forgeEnterpriseBase.deps，不再回落 profile .bin 或 PATH', async () => {
   const { dir, bin } = await makeProfile();
-  const previous = process.env.PATH;
-  process.env.PATH = '';
-  try {
-    const { host, mounted } = mountWith(dir);
-    assert.equal(mounted.ok, true, mounted.error?.message);
-    const snapshot = host.services.get('gitee').configSnapshot();
-    assert.equal(snapshot.entries.cliPath.origin, 'default');
-    assert.equal(snapshot.entries.cliPath.bin, bin, 'PATH 没有可用 gh 时应回落到 profile');
-  } finally {
-    process.env.PATH = previous;
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test('profile 工具链：PATH 已有可用 gh 时优先 PATH', async () => {
-  const { dir } = await makeProfile();
   const pathDir = await mkdtemp(join(tmpdir(), 'forge-plugin-gitee-path-'));
   const pathBin = join(pathDir, 'gh');
   await writeFile(pathBin, '#!/bin/sh\nexit 0\n', 'utf8');
@@ -58,10 +42,30 @@ test('profile 工具链：PATH 已有可用 gh 时优先 PATH', async () => {
   const previous = process.env.PATH;
   process.env.PATH = pathDir;
   try {
-    const { host, mounted } = mountWith(dir);
-    assert.equal(mounted.ok, true, mounted.error?.message);
-    const snapshot = host.services.get('gitee').configSnapshot();
-    assert.equal(snapshot.entries.cliPath.bin, pathBin, 'PATH 命中时不得被 profile 副本抢走');
+    // 无 runtime-deps 时，即使 PATH 与 profile .bin 存在 gh 也不回落
+    const noDeps = mountWith(dir);
+    assert.equal(noDeps.mounted.ok, true, noDeps.mounted.error?.message);
+    const missingSnapshot = noDeps.host.services.get('gitee').configSnapshot();
+    assert.equal(missingSnapshot.entries.cliPath.origin, 'default');
+    assert.equal(missingSnapshot.entries.cliPath.bin, null);
+    assert.equal(missingSnapshot.runtimeDep.ready, false);
+
+    // 提供 runtime-deps 时，直接解析受管入口
+    const hostWithDeps = createFakeHost();
+    hostWithDeps.ctx.provide('forgeEnterpriseBase', {
+      deps: {
+        resolve: (id) => (id === 'gitee-cli'
+          ? { id: 'gitee-cli', ready: true, source: 'runtime-deps', version: '2.0.0', binPath: bin }
+          : { id, ready: false, source: 'runtime-deps', version: null, binPath: null }),
+      },
+    });
+    hostWithDeps.ctx.provide('policy', { decide: () => ({ action: 'allow' }), executeAction: async () => ({ status: 'allow' }) });
+    const mountedDeps = hostWithDeps.mount(apply, {}, '@heluo/forge-plugin-gitee');
+    assert.equal(mountedDeps.ok, true, mountedDeps.error?.message);
+    const readySnapshot = hostWithDeps.services.get('gitee').configSnapshot();
+    assert.equal(readySnapshot.entries.cliPath.bin, bin);
+    assert.equal(readySnapshot.runtimeDep.ready, true);
+    assert.equal(readySnapshot.runtimeDep.version, '2.0.0');
   } finally {
     process.env.PATH = previous;
     await rm(pathDir, { recursive: true, force: true });

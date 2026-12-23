@@ -76,14 +76,33 @@ function withEnv(overrides, run) {
   }
 }
 
-test('profile 工具链：宿主扁平形状下，PATH 没有 dop 时回落到 profile 副本', { skip: POSIX_ONLY }, async () => {
+test('runtime-deps 工具链：仅解析 forgeEnterpriseBase.deps，不再回落 profile .bin 或 PATH', { skip: POSIX_ONLY }, async () => {
   const { dir, bin } = makeProfile();
   try {
-    await withEnv({ PATH: '', Path: '' }, () => {
-      const { ctx, provided } = host({ profileContext: { dir } });
-      apply(ctx, {});
-      const snapshot = provided.get(SERVICE_KEY).cliSnapshot();
-      assert.equal(snapshot.entries.dopBin.path, bin, '扁平 profileContext.dir 必须能解析出 profile 入口');
+    await withEnv({ PATH: path.dirname(bin), Path: path.dirname(bin) }, () => {
+      // 无 runtime-deps 时，即使 profile .bin 与 PATH 存在 dop 也不回落
+      const noDeps = host({ profileContext: { dir } });
+      apply(noDeps.ctx, {});
+      const missingSnapshot = noDeps.provided.get(SERVICE_KEY).cliSnapshot();
+      assert.equal(missingSnapshot.ready, false);
+      assert.equal(missingSnapshot.entries.dopBin.path, null);
+
+      // 提供 runtime-deps 时，直接解析受管入口并投影 runtimeDep
+      const withDeps = host({
+        forgeEnterpriseBase: {
+          deps: {
+            resolve: (id) => (id === 'devops-cli'
+              ? { id: 'devops-cli', ready: true, source: 'runtime-deps', version: '1.2.0', binPath: bin }
+              : { id, ready: false, source: 'runtime-deps', version: null, binPath: null }),
+          },
+        },
+      });
+      apply(withDeps.ctx, {});
+      const readySnapshot = withDeps.provided.get(SERVICE_KEY).cliSnapshot();
+      assert.equal(readySnapshot.ready, true);
+      assert.equal(readySnapshot.entries.dopBin.path, bin);
+      assert.equal(readySnapshot.runtimeDep.ready, true);
+      assert.equal(readySnapshot.runtimeDep.version, '1.2.0');
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });

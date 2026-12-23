@@ -253,6 +253,7 @@ export function createGiteeAccess(options = {}) {
     fs = null,
     now = null,
     resolveEntry = null,
+    runtimeDep = null,
   } = options ?? {};
 
   // 解析通道可注入：测试给假 fs，宿主给真实只读面；缺省就是本模块导出的 `ENTRY_FS`。
@@ -362,6 +363,16 @@ export function createGiteeAccess(options = {}) {
     const resolved = resolveGiteeConfig({ config: effective, env: resolvedEnv });
     const verified = validateGiteeConfig(effective);
     const invalid = Array.isArray(verified.issues) && verified.issues.length > 0;
+    const useRuntimeDep = typeof runtimeDep === 'function';
+    const dep = useRuntimeDep ? runtimeDep() : null;
+    const depReady = dep?.ready === true && typeof dep.binPath === 'string' && dep.binPath !== '';
+    const runtimeDepInfo = Object.freeze({
+      ready: depReady,
+      state: depReady ? 'available' : 'missing',
+      source: depReady ? 'runtime-deps' : 'none',
+      version: depReady && typeof dep.version === 'string' && dep.version !== '' ? dep.version : null,
+      entry: depReady ? dep.binPath : null,
+    });
 
     const entries = {};
     for (const field of GITEE_CONFIG_KEYS) {
@@ -372,7 +383,10 @@ export function createGiteeAccess(options = {}) {
       const origin = has(effective, field)
         ? GITEE_ORIGINS.CONFIG
         : has(DEFAULTS, field) ? GITEE_ORIGINS.DEFAULT : GITEE_ORIGINS.UNSET;
-      const value = effectiveValueOf(field, resolved);
+      const rawValue = effectiveValueOf(field, resolved);
+      const value = field === 'cliPath' && useRuntimeDep && origin === GITEE_ORIGINS.DEFAULT
+        ? (depReady ? dep.binPath : null)
+        : rawValue;
       const overrides = losingLayers(field, inherited, override);
       const base = {
         origin,
@@ -381,24 +395,24 @@ export function createGiteeAccess(options = {}) {
         inherited: layerValueOf(field, inherited),
         override: layerValueOf(field, override),
       };
-      entries[field] = PATH_FIELDS.includes(field)
-        ? Object.freeze({
-            ...base,
-            path: typeof value === 'string' ? value : null,
-            value: typeof value === 'string' ? value : null,
-            tool: TOOL_BY_FIELD[field] ?? field,
-            // 解析事实（r18）：候选 = 解析命中的**可启动入口**，rejected = 被拒的配置值，
-            // `bin` 是运行时真正交给启动器的程序。`path` / `value` 仍是"用户配了什么"，
-            // 两者故意不合并——页面显示配置值，运行期用 bin（见 index.mjs 的装配点）。
-            ...entryFactsOf(
-              entryFactsFor(typeof value === 'string' ? value : null),
-              { cliPath: typeof value === 'string' ? value : null, platform: resolvedPlatform },
-            ),
-          })
-        : Object.freeze({
-            ...base,
-            value: Array.isArray(value) ? Object.freeze([...value]) : value,
-          });
+      if (PATH_FIELDS.includes(field)) {
+        const pathValue = typeof value === 'string' ? value : null;
+        const rawEntry = useRuntimeDep && origin === GITEE_ORIGINS.DEFAULT && !depReady
+          ? { ok: false, reason: 'not-found', bin: null, spawnable: false }
+          : entryFactsFor(pathValue);
+        entries[field] = Object.freeze({
+          ...base,
+          path: pathValue,
+          value: pathValue,
+          tool: TOOL_BY_FIELD[field] ?? field,
+          ...entryFactsOf(rawEntry, { cliPath: pathValue, platform: resolvedPlatform }),
+        });
+      } else {
+        entries[field] = Object.freeze({
+          ...base,
+          value: Array.isArray(value) ? Object.freeze([...value]) : value,
+        });
+      }
     }
 
     return Object.freeze({
@@ -408,9 +422,9 @@ export function createGiteeAccess(options = {}) {
       // 页面页脚要显示"读取于 <时间>"：给一个服务端时刻，别让浏览器自己编一个。
       readAt: new Date(clock()).toISOString(),
       writable: writableOf(row),
-      // "已配置" = 配置层里有本插件认识的键，且它们都通过校验；没有键就是"未配置"，
-      // 不是"通过"（AC-10：页面永远不把"装上了"写成"就绪"）。
-      ready: !invalid && Object.keys(effective).length > 0,
+      // runtime-deps 已就绪即视作就绪；否则保留既有配置层判定。
+      ready: !invalid && (depReady || Object.keys(effective).length > 0),
+      runtimeDep: runtimeDepInfo,
       reason: invalid ? CONFIG_REASONS.INVALID : null,
       guidance: GITEE_PAGE_HINT,
       editable: Object.freeze([...GITEE_PAGE_FIELDS]),

@@ -23,7 +23,6 @@
  * - 未命中时只读面仍以 `NO_READER` 失败（原因码不加码），细因与页面指引放 `detail`。
  */
 import { readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 import {
   assertReadRequest,
   DevopsReadError,
@@ -229,63 +228,53 @@ function assertPolicyReadActions(policy) {
 }
 
 /**
- * @param {{ get?: Function, provide?: Function, effect?: Function, tools?: object, commands?: object }} ctx
- * @param {object} rawConfig
- */
-/**
- * profile 工具链里的 CLI 入口（installer 以普通依赖装入 `node_modules/@cli-tools/*`）。
- * 只读 `node_modules/.bin`：pnpm 在这里留壳/链接，交给 `entry-resolve` 的 shim 解析比手写包内布局可靠。
- * `profileContext` 是**扁平**服务：目录就在 `profileContext.dir`（宿主 `dsh-app-boot` / `dsh-cua`
- * 都是这样取的），不要再往下找一层 `profile`。
- * 宿主没有 `profileContext`（隔离测试）时返回 null，不猜目录。
- */
-function profileDirectoryOf(ctx) {
-  const profileContext = typeof ctx?.get === 'function' ? ctx.get('profileContext') : undefined;
-  return typeof profileContext?.dir === 'string' && profileContext.dir !== '' ? profileContext.dir : null;
-}
-
-function profileCliBinOf(ctx, tool) {
-  const profileContext = typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined;
-  const dir = profileContext?.dir;
-  if (typeof dir !== 'string' || dir === '') return null;
-  // 与安装器 executableNamesOf() 一致：Windows 先认可直接 shell:false 启动的 .exe，
-  // 再退回 npm 包装脚本；包装脚本由运行期入口解析继续剥壳。
-  const names = process.platform === 'win32' ? [`${tool}.exe`, `${tool}.cmd`, tool] : [tool];
-  for (const name of names) {
-    const candidate = join(dir, 'node_modules', '.bin', name);
-    try {
-      const stat = statSync(candidate);
-      if (stat.isFile() || stat.isSymbolicLink()) return candidate;
-    } catch { /* 没有这个候选就继续 */ }
-  }
-  return null;
-}
-
-/**
- * 优先从企业底座运行期依赖管理（`forgeEnterpriseBase.deps.resolve('devops-cli')`）获取受管 dop 路径，
- * 未就绪时兼容回落到 profile `node_modules/.bin`。
+ * 仅从企业底座运行期依赖管理（`forgeEnterpriseBase.deps.resolve('devops-cli')`）获取受管 dop 依赖。
+ * 不再扫描 PATH 或 profile `node_modules/.bin`。
  */
 function runtimeDepsOf(ctx) {
   const base = typeof ctx?.get === 'function' ? ctx.get(BASE_SERVICE) : undefined;
   return base?.deps ?? null;
 }
 
-function managedDopBinOf(ctx) {
+function managedDopDepOf(ctx) {
   const deps = runtimeDepsOf(ctx);
   const resolved = typeof deps?.resolve === 'function' ? deps.resolve('devops-cli') : null;
   if (resolved?.ready === true && typeof resolved.binPath === 'string' && resolved.binPath !== '') {
-    return resolved.binPath;
+    return resolved;
   }
-  return profileCliBinOf(ctx, 'dop');
+  return null;
+}
+
+function runtimeDepProjectionOf(ctx) {
+  const dep = managedDopDepOf(ctx);
+  if (dep !== null) {
+    return Object.freeze({
+      ready: true,
+      state: 'available',
+      source: 'runtime-deps',
+      version: typeof dep.version === 'string' && dep.version !== '' ? dep.version : null,
+      entry: dep.binPath,
+    });
+  }
+  return Object.freeze({
+    ready: false,
+    state: 'missing',
+    source: 'none',
+    version: null,
+    entry: null,
+  });
 }
 
 function iamCliCheckerOf(ctx) {
-  const profileDir = profileDirectoryOf(ctx);
-  const hasRuntimeDeps = runtimeDepsOf(ctx) !== null;
-  if (profileDir === null && !hasRuntimeDeps) return null;
-  return () => iamCliReadiness({ runtimeDeps: runtimeDepsOf(ctx), profileDir });
+  const deps = runtimeDepsOf(ctx);
+  if (deps === null) return null;
+  return () => iamCliReadiness({ runtimeDeps: deps });
 }
 
+/**
+ * @param {{ get?: Function, provide?: Function, effect?: Function, tools?: object, commands?: object }} ctx
+ * @param {object} rawConfig
+ */
 export function apply(ctx, rawConfig = {}) {
   const config = validateConfig(rawConfig);
   // 硬依赖：策略服务不在就拒绝挂载（不降级为"只读模式"）。
@@ -295,13 +284,13 @@ export function apply(ctx, rawConfig = {}) {
   }
   assertPolicyReadActions(policy);
 
-  // r3：装配期做**一次**三层合并（配置页 > 环境变量 > 自动发现），此后只有页面显式刷新会重扫（AC-4）。
+  // 仅从 runtime-deps 发现 dop，不再回退 PATH / profile 依赖。
   // `configEditor` 是可选服务：缺失时读面照常工作（页面降级只读），不影响工具面与流程面。
   const configEditor = typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined;
   const access = createCliAccess({
     config,
     configEditor: isEditorLike(configEditor) ? configEditor : null,
-    profileBin: () => managedDopBinOf(ctx),
+    runtimeDep: () => managedDopDepOf(ctx),
   });
   // 合并结果只以**显式 config** 的形式交给流程（`normalizeResolution` 的"显式优先"语义不变）：
   // 解析不到就显式给空环境，流程侧不得再自己读一次进程环境（单一真源，避免两处各合并一次）。
@@ -498,6 +487,7 @@ export function apply(ctx, rawConfig = {}) {
     const entries = projected.entries !== null && typeof projected.entries === 'object' ? projected.entries : {};
     return Object.freeze({
       ...projected,
+      runtimeDep: runtimeDepProjectionOf(ctx),
       readiness: buildReadiness({
         snapshot: projected,
         row: access.rowForReadiness(),
