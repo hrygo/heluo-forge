@@ -127,6 +127,7 @@ export function createCliAccess(options = {}) {
     configEditor = null,
     entryId = DEFAULT_ENTRY_ID,
     profileBin = null,
+    runtimeDep = null,
   } = options ?? {};
 
   const resolvedPlatform = typeof platform === 'string' && platform !== '' ? platform : process.platform;
@@ -155,16 +156,28 @@ export function createCliAccess(options = {}) {
 
   function discoverOnce() {
     try {
+      // 仅检测 runtime-deps 模式：跳过 PATH、候选目录与 profile node_modules/.bin 扫描。
+      if (typeof runtimeDep === 'function') {
+        const dep = runtimeDep();
+        const found = [];
+        if (dep?.ready === true && typeof dep.binPath === 'string' && dep.binPath !== '') {
+          const resolved = resolveEntry({ tool: 'dop', value: dep.binPath });
+          if (resolved.ok === true) {
+            found.push({ path: resolved.path, tier: 'runtime-deps', form: resolved.form });
+          } else {
+            found.push({ path: dep.binPath, tier: 'runtime-deps' });
+          }
+        }
+        return {
+          dop: { found, rejected: [], searched: ['runtime-deps'] },
+        };
+      }
       const result = discoverCli({
         platform: resolvedPlatform,
         env: resolvedEnv,
         fs: resolvedFs,
         now: clock,
       });
-      // 员工包安装器只在 PATH 上没有可用 `dop` 时才把 `@cli-tools/dop` 装进 profile。
-      // 因此 profile 入口只作为 PATH 的兜底，追加在发现结果末尾；PATH 命中时绝不插队，
-      // 避免同一台机器上两个版本、两条路径同时生效。解析失败（shim 读不出来、缺原生程序）
-      // 就不把不可启动的壳当成命中。
       const currentProfileBin = typeof profileBin === 'function' ? profileBin() : profileBin;
       if (currentProfileBin !== null && currentProfileBin !== undefined && isPlainObject(result) && isPlainObject(result.dop) && !hasExplicitBin()) {
         const resolved = resolveEntry({ tool: 'dop', value: currentProfileBin });

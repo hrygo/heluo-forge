@@ -292,8 +292,9 @@ export function createRuntimeDepsManager({
    * - Installed + `autoUpdate !== false` + newer version → enqueue `'low'` upgrade.
    * - Timeout / network error → silent skip (diagnostic log only).
    */
-  async function checkUpdates({ autoEnqueue = true } = {}) {
+  async function checkUpdates({ autoEnqueue = true, forceCheck = false, priority = 'low' } = {}) {
     if (disposed) return [];
+    const effectivePriority = normalizePriority(priority);
     const specs = currentSpecs();
     const entries = Object.values(specs).filter((spec) => spec.packageName !== null);
 
@@ -302,7 +303,7 @@ export function createRuntimeDepsManager({
         const current = resolveById(spec.id);
         if (!current.ready) {
           if (autoEnqueue && !disposed) {
-            void install(spec.id, { priority: 'low' });
+            void install(spec.id, { priority: effectivePriority });
           }
           return Object.freeze({
             id: spec.id,
@@ -313,7 +314,7 @@ export function createRuntimeDepsManager({
           });
         }
 
-        if (spec.autoUpdate === false) {
+        if (spec.autoUpdate === false && forceCheck !== true) {
           return Object.freeze({
             id: spec.id,
             status: 'auto-update-disabled',
@@ -338,7 +339,7 @@ export function createRuntimeDepsManager({
 
         const needsUpdate = current.version !== checked.latestVersion;
         if (needsUpdate && autoEnqueue && !disposed) {
-          void install(spec.id, { priority: 'low' });
+          void install(spec.id, { priority: effectivePriority });
         }
         return Object.freeze({
           id: spec.id,
@@ -386,6 +387,18 @@ export function createRuntimeDepsManager({
     const resolved = resolveById(id);
     emitChanged(id, resolved);
     return { ok: true, id, resolved, item: list().find((item) => item.id === id) ?? null };
+  }
+
+  function setAllAutoUpdate(enabled) {
+    if (typeof enabled !== 'boolean') {
+      return { ok: false, code: 'INVALID_AUTO_UPDATE', message: 'autoUpdate must be a boolean' };
+    }
+    const specs = currentSpecs();
+    for (const id of Object.keys(specs)) {
+      const saved = writeUserPreference(rootDir, id, { autoUpdate: enabled });
+      if (!saved.ok) return saved;
+    }
+    return { ok: true, autoUpdate: enabled, items: list() };
   }
 
   function start() {
@@ -443,6 +456,7 @@ export function createRuntimeDepsManager({
     syncBins,
     checkUpdates,
     updatePreference,
+    setAllAutoUpdate,
     start,
     dispose,
   });

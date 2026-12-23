@@ -366,10 +366,10 @@ test('Gitee IAM CLI 状态探测异常时 GET 与保存均 fail-closed', async (
   const api = createGiteeApi({ access, now: () => Date.parse(AT), iamReadiness: async () => { throw new Error('probe crashed'); } });
   const get = await api.handleGet({});
   assert.equal(get.status, 200);
-  assert.equal(get.body.iamCli.state, 'probe-failed');
+  assert.equal(get.body.iamCli.state, 'missing');
   assert.equal(get.body.iamCli.ready, false);
 
   const saved = await post(api, { revision: SNAPSHOT.revision, fields: {} });
   assert.equal(saved.status, 200);
-  assert.equal(saved.body.snapshot.iamCli.state, 'probe-failed');
+  assert.equal(saved.body.snapshot.iamCli.state, 'missing');
 });

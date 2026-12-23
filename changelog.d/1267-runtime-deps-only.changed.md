@@ -1,0 +1,1 @@
+- 统一企业研发工具（IAM / DevOps / Gitee）仅基于 runtime-deps 判定安装就绪，移除 DevOps 与 Gitee 高级设置/手动选择位置及「工作方式与常见调整」，并使顶部自动更新、检查更新与重新检测同时联动 Teamflow 与 runtime-deps（#1267）

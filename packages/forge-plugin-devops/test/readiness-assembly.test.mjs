@@ -91,7 +91,17 @@ test('全装配：发现到 dop 时来源走 local-diagnostic，四层证据全 
   try {
     const target = path.join(dir, EXE);
     await withEnv({ PATH: dir, Path: dir }, async () => {
-      const { service } = mount();
+      const { service } = mount({
+        providers: {
+          forgeEnterpriseBase: {
+            deps: {
+              resolve: (id) => (id === 'devops-cli'
+                ? { ready: true, state: 'ready', binPath: target, source: 'runtime-deps', version: '1.0.0' }
+                : null),
+            },
+          },
+        },
+      });
       const snapshot = service.cliSnapshot();
 
       assert.equal(snapshot.entries.dopBin.origin, 'discovered', '发现层拿到 dop');

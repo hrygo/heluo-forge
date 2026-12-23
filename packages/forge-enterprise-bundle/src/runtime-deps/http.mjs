@@ -36,28 +36,63 @@ async function readJsonBody(req) {
  * Create same-origin HTTP handler for `/api/forge-enterprise/runtime-deps`.
  *
  * Routes:
- * - `GET  /`                → list all runtime deps & current status
- * - `POST /check`           → run parallel update check & enqueue background updates
+ * - `GET  /`                → list all runtime deps & current status (`?refresh=1` syncs bins first)
+ * - `POST /check`           → run parallel update check & enqueue updates (`forceCheck`, `priority`)
+ * - `POST /auto-update`     → toggle `autoUpdate` for all managed runtime deps (`{ enabled: boolean }`)
  * - `POST /:id/install`     → high-priority manual install/upgrade
- * - `POST /:id/preferences` → update L3 preferences (`binPath`, `autoUpdate` only; rejects `installCommand`)
+ * - `POST /:id/preferences` → update L3 preferences (`autoUpdate` only; rejects `binPath` & `installCommand`)
  */
 export function createRuntimeDepsHandler({ manager, zone = null } = {}) {
   return async function handleRuntimeDeps(req, res) {
     const method = String(req?.method ?? 'GET').toUpperCase();
     const rawUrl = String(req?.url ?? '/');
-    const pathname = rawUrl.split('?')[0];
+    const [pathname, queryString = ''] = rawUrl.split('?');
     const rel = pathname.startsWith(RUNTIME_DEPS_API_PREFIX)
       ? pathname.slice(RUNTIME_DEPS_API_PREFIX.length) || '/'
       : pathname || '/';
 
     if (method === 'GET' && (rel === '/' || rel === '')) {
+      const params = new URLSearchParams(queryString);
+      if (params.get('refresh') === '1' || params.get('refresh') === 'true') {
+        manager.syncBins?.();
+      }
       sendJson(res, 200, { ok: true, zone, items: manager.list() });
       return;
     }
 
     if (method === 'POST' && rel === '/check') {
-      const results = await manager.checkUpdates({ autoEnqueue: true });
+      let body = {};
+      try {
+        body = await readJsonBody(req);
+      } catch (error) {
+        const status = error?.code === 'BODY_TOO_LARGE' ? 413 : 400;
+        sendJson(res, status, { ok: false, code: 'INVALID_JSON', message: 'invalid JSON body' });
+        return;
+      }
+      const results = await manager.checkUpdates({
+        autoEnqueue: true,
+        forceCheck: body?.forceCheck === true,
+        priority: body?.priority === 'high' ? 'high' : 'low',
+      });
       sendJson(res, 200, { ok: true, zone, results, items: manager.list() });
+      return;
+    }
+
+    if (method === 'POST' && rel === '/auto-update') {
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (error) {
+        const status = error?.code === 'BODY_TOO_LARGE' ? 413 : 400;
+        sendJson(res, status, { ok: false, code: 'INVALID_JSON', message: 'invalid JSON body' });
+        return;
+      }
+      if (!body || typeof body.enabled !== 'boolean') {
+        sendJson(res, 400, { ok: false, code: 'INVALID_AUTO_UPDATE', message: 'enabled must be a boolean' });
+        return;
+      }
+      const saved = manager.setAllAutoUpdate(body.enabled);
+      sendJson(res, saved.ok ? 200 : 400, { ...saved, zone });
       return;
     }
 

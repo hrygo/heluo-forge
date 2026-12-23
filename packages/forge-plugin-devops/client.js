@@ -736,33 +736,16 @@ window.__ModuleLoader__.load({
       'credential.fail.notFound': '尚未登记 DevOps 凭据扩展，请确认企业账号服务已就绪',
       'credential.fail.generic': '凭据操作未能完成，请稍后重试',
       'tab.title': 'DevOps 工具',
-      'tab.pill.ready': '已就绪',
-      'tab.pill.missing': '未找到',
+      'tab.pill.ready': '可用',
+      'tab.pill.missing': '缺失',
       'tab.pill.checking': '检测中…',
-      'tab.pill.unavailable': '暂不可用',
-      'tab.desc.ready': '已自动发现并就绪，无需手动配置。',
-      'tab.desc.custom': '已使用自定义程序位置，工作正常。',
-      'tab.desc.missing': '未在本机自动找到 DevOps 工具，点击「手动选择位置」指定程序即可。',
-      'tab.desc.checking': '正在自动检测本机工具状态…',
-      'tab.desc.unavailable': '暂时无法读取配置状态，请点击上方「重新检测」重试。',
-      'tab.action.locate': '手动选择位置',
-      'tab.action.advanced': '高级设置',
-      'tab.action.collapse': '收起高级设置',
-      'tab.action.browse': '选择文件',
-      'tab.action.restoreAuto': '恢复自动查找',
-      'tab.field.path': '程序位置（可选）',
-      'tab.field.pathPlaceholder': '留空即自动查找，或点击右侧选择文件',
-      'tab.field.pathHint': '修改或选择文件后自动保存并立即验证。',
-      'tab.field.timeout': '等待超时（秒）',
-      'tab.field.timeoutUnit': '秒',
-      'tab.field.timeoutHint': '默认 20 秒，可设置 1–600 秒；失焦或回车后自动保存。',
-      'tab.invalid.timeoutSeconds': '请输入 1–600 之间的整数（秒）',
-      'tab.feedback.saving': '正在自动保存并验证…',
-      'tab.feedback.savedVerified': '已自动保存并验证通过',
-      'tab.feedback.saved': '已自动保存',
-      'tab.feedback.restored': '已恢复自动查找并保存',
-      'tab.feedback.verifyFailed': '已保存，但程序暂无法启动，请检查所选文件',
-      'tab.feedback.saveFailed': '自动保存失败：{reason}',
+      'tab.pill.unavailable': '状态不可用',
+      'tab.version': '版本',
+      'tab.source': '来源',
+      'tab.source.runtimeDeps': '运行期依赖托管',
+      'tab.entry': '位置',
+      'tab.desc.missing': '未检测到运行期托管的 DevOps 工具；请点击上方「检查更新」或「重新检测」。',
+      'tab.desc.unavailable': '暂时无法读取 DevOps 工具状态，请点击上方「重新检测」重试。',
     };
 
     const en = {
@@ -1018,33 +1001,16 @@ window.__ModuleLoader__.load({
       'credential.fail.notFound': 'DevOps credential extension is not registered yet; verify account services',
       'credential.fail.generic': 'Credential update failed; retry in a moment',
       'tab.title': 'DevOps Tool',
-      'tab.pill.ready': 'Ready',
-      'tab.pill.missing': 'Not found',
+      'tab.pill.ready': 'Available',
+      'tab.pill.missing': 'Missing',
       'tab.pill.checking': 'Checking…',
-      'tab.pill.unavailable': 'Unavailable',
-      'tab.desc.ready': 'Detected automatically and ready to use.',
-      'tab.desc.custom': 'Using your custom tool location and ready to use.',
-      'tab.desc.missing': 'Not found automatically. Click Locate to select the program.',
-      'tab.desc.checking': 'Checking local tool status…',
-      'tab.desc.unavailable': 'Unable to read tool status right now. Click Recheck above to retry.',
-      'tab.action.locate': 'Locate',
-      'tab.action.advanced': 'Advanced settings',
-      'tab.action.collapse': 'Hide advanced settings',
-      'tab.action.browse': 'Choose file',
-      'tab.action.restoreAuto': 'Restore auto-detect',
-      'tab.field.path': 'Program location (optional)',
-      'tab.field.pathPlaceholder': 'Leave empty for auto-detect, or choose a file',
-      'tab.field.pathHint': 'Changes auto-save and verify immediately.',
-      'tab.field.timeout': 'Timeout (seconds)',
-      'tab.field.timeoutUnit': 's',
-      'tab.field.timeoutHint': 'Default 20 s (1–600 s). Auto-saves on blur or Enter.',
-      'tab.invalid.timeoutSeconds': 'Enter an integer between 1 and 600 (seconds)',
-      'tab.feedback.saving': 'Saving and verifying…',
-      'tab.feedback.savedVerified': 'Saved and verified',
-      'tab.feedback.saved': 'Saved automatically',
-      'tab.feedback.restored': 'Restored auto-detect and saved',
-      'tab.feedback.verifyFailed': 'Saved, but the program could not start. Check the selected file.',
-      'tab.feedback.saveFailed': 'Auto-save failed: {reason}',
+      'tab.pill.unavailable': 'Status unavailable',
+      'tab.version': 'Version',
+      'tab.source': 'Source',
+      'tab.source.runtimeDeps': 'Managed runtime deps',
+      'tab.entry': 'Location',
+      'tab.desc.missing': 'Managed DevOps tool was not found. Click Check for updates or Recheck above.',
+      'tab.desc.unavailable': 'Unable to read DevOps tool status right now. Click Recheck above to retry.',
     };
 
     /* ------------------------------------------------------------------ *
@@ -3199,40 +3165,20 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 容器子槽位条目：小白友好精简卡片（Issue #1126）。
-     * - 默认视图零工程术语、单一状态胶囊；
-     * - 自定义路径（含文件选择器）与超时（秒）收纳进「高级设置」折叠区；
-     * - 修改即自动保存并静默验证，无底部检查/保存按钮栏与独立启动自检入口；
+     * 容器子槽位条目：仅展示 runtime-deps 就绪状态（与 IAM 工具卡片保持一致）。
+     * - 仅显示标题、单一状态胶囊与版本/来源/位置（或缺失提示）；
+     * - 无高级设置、无手动选择位置；
      * - 监听容器页首 `heluo:engineering:recheck` 事件同步重新检测。
      */
     function DevopsEngineeringTab(props) {
       const t = typeof props?.t === 'function' ? props.t : (key) => zh[key] ?? key;
-      const [view, setView] = React.useState({ mode: 'loading', snapshot: null, reason: null });
-      const [advancedOpen, setAdvancedOpen] = React.useState(false);
-      const [pathDraft, setPathDraft] = React.useState('');
-      const [timeoutDraft, setTimeoutDraft] = React.useState('20');
-      const [fieldErrors, setFieldErrors] = React.useState({});
-      const [busy, setBusy] = React.useState(false);
-      const [feedback, setFeedback] = React.useState(null);
-
+      const [view, setView] = React.useState({ mode: 'loading', snapshot: null });
       const mounted = React.useRef(true);
       const snapshotRef = React.useRef(null);
-      const busyRef = React.useRef(false);
-      const fileInputRef = React.useRef(null);
-      const pathInputRef = React.useRef(null);
       const abortRef = React.useRef(null);
       const explicitDeadline = Number(props?.requestDeadlineMs);
 
-      function syncDraftsFromSnapshot(snapshot) {
-        snapshotRef.current = snapshot;
-        const dopEntry = snapshot?.entries?.dopBin ?? {};
-        setPathDraft(dopEntry.origin === 'config' ? normalize(dopEntry.path) : '');
-        setTimeoutDraft(timeoutSecondsFromEntry(snapshot?.entries?.timeoutMs));
-      }
-
       async function loadSnapshot(refresh) {
-        busyRef.current = true;
-        setBusy(true);
         const outcome = await fetchWithDeadline(
           refresh ? refreshUrl() : CLI_ENDPOINT,
           { headers: READ_HEADERS, cache: 'no-store' },
@@ -3243,27 +3189,19 @@ window.__ModuleLoader__.load({
             signal: abortRef.current?.signal ?? null,
           },
         );
-        if (!mounted.current || outcome.kind === 'aborted') {
-          busyRef.current = false;
-          return;
-        }
-        busyRef.current = false;
-        setBusy(false);
+        if (!mounted.current || outcome.kind === 'aborted') return;
         if (outcome.kind !== 'ok') {
-          setView((prev) => (prev.snapshot ? prev : { mode: 'error', snapshot: null, reason: t('error.load') }));
+          setView((prev) => (prev.snapshot ? prev : { mode: 'error', snapshot: null }));
           return;
         }
         const body = await readJsonBody(outcome.response);
         if (!mounted.current) return;
         if (!outcome.response.ok || !body || typeof body !== 'object' || !body.entries) {
-          setView((prev) => (prev.snapshot ? prev : { mode: 'error', snapshot: null, reason: errorCode(body) ?? `HTTP ${outcome.response.status}` }));
+          setView((prev) => (prev.snapshot ? prev : { mode: 'error', snapshot: null }));
           return;
         }
-        syncDraftsFromSnapshot(body);
-        setFieldErrors({});
-        if (refresh) setFeedback(null);
-        const writable = !(body.writable && body.writable.ok === false);
-        setView({ mode: writable ? 'form' : 'degraded', snapshot: body, reason: null });
+        snapshotRef.current = body;
+        setView({ mode: 'ready', snapshot: body });
       }
 
       React.useEffect(() => {
@@ -3285,319 +3223,54 @@ window.__ModuleLoader__.load({
         };
       }, []);
 
-      async function autoSaveFields(fields, { verifyPath = false, restored = false } = {}) {
-        const snapshot = snapshotRef.current;
-        if (busyRef.current || !snapshot || view.mode !== 'form') return;
-        busyRef.current = true;
-        setBusy(true);
-        setFieldErrors({});
-        setFeedback({ tone: 'quiet', text: t('tab.feedback.saving') });
-        try {
-          const outcome = await fetchWithDeadline(
-            CLI_ENDPOINT,
-            {
-              method: 'POST',
-              headers: REQUEST_HEADERS,
-              body: JSON.stringify({ revision: snapshot.revision ?? '', fields }),
-            },
-            {
-              deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0
-                ? explicitDeadline
-                : requestDeadlineOf(snapshot),
-              signal: abortRef.current?.signal ?? null,
-            },
-          );
-          if (!mounted.current || outcome.kind === 'aborted') return;
-          if (outcome.kind !== 'ok') {
-            setFeedback({ tone: 'error', text: t('tab.feedback.saveFailed', { reason: t('error.load') }) });
-            return;
-          }
-          const body = await readJsonBody(outcome.response);
-          if (!mounted.current) return;
-          if (!outcome.response.ok || !body || !body.snapshot) {
-            if (outcome.response.status === 422 && body?.errors && typeof body.errors === 'object') {
-              const nextErrors = {};
-              for (const key of Object.keys(body.errors)) {
-                if (PAGE_FIELDS.includes(key)) nextErrors[key] = fieldMessage(t, body.errors[key]);
-              }
-              setFieldErrors(nextErrors);
-              setFeedback(null);
-              return;
-            }
-            const reason = errorCode(body) ?? `HTTP ${outcome.response.status}`;
-            setFeedback({ tone: 'error', text: t('tab.feedback.saveFailed', { reason }) });
-            return;
-          }
-          syncDraftsFromSnapshot(body.snapshot);
-          const writable = !(body.snapshot.writable && body.snapshot.writable.ok === false);
-          setView({ mode: writable ? 'form' : 'degraded', snapshot: body.snapshot, reason: null });
-          if (verifyPath && body.snapshot.ready === true) {
-            try {
-              const verifyRes = await fetch(SELFCHECK_ENDPOINT, {
-                method: 'POST',
-                headers: REQUEST_HEADERS,
-                body: '{}',
-              });
-              const verifyBody = await readJsonBody(verifyRes);
-              if (!mounted.current) return;
-              if (verifyBody?.selfcheck?.ok === true) {
-                setFeedback({ tone: 'ok', text: t('tab.feedback.savedVerified') });
-              } else {
-                setFeedback({ tone: 'warn', text: t('tab.feedback.verifyFailed') });
-              }
-              return;
-            } catch {
-              if (!mounted.current) return;
-              setFeedback({ tone: 'warn', text: t('tab.feedback.verifyFailed') });
-              return;
-            }
-          }
-          setFeedback({ tone: 'ok', text: restored ? t('tab.feedback.restored') : t('tab.feedback.saved') });
-        } finally {
-          busyRef.current = false;
-          if (mounted.current) setBusy(false);
-        }
-      }
-
-      function commitPath(rawValue) {
-        const snapshot = snapshotRef.current;
-        if (busyRef.current || !snapshot || view.mode !== 'form') return;
-        const next = normalize(rawValue);
-        const entry = snapshot.entries?.dopBin ?? {};
-        const current = entry.origin === 'config' ? normalize(entry.path) : '';
-        if (next === current) return;
-        const errKey = validateField('dopBin', next);
-        if (errKey) {
-          setFieldErrors((prev) => ({ ...prev, dopBin: t(errKey) }));
-          setFeedback(null);
-          return;
-        }
-        void autoSaveFields({ dopBin: next === '' ? null : next }, { verifyPath: next !== '', restored: next === '' });
-      }
-
-      function commitTimeout(rawSeconds) {
-        const snapshot = snapshotRef.current;
-        if (busyRef.current || !snapshot || view.mode !== 'form') return;
-        const trimmed = normalize(rawSeconds);
-        if (trimmed === '') {
-          const currentOrigin = snapshot.entries?.timeoutMs?.origin;
-          if (currentOrigin === 'config') void autoSaveFields({ timeoutMs: null });
-          else setTimeoutDraft(timeoutSecondsFromEntry(snapshot.entries?.timeoutMs));
-          return;
-        }
-        const seconds = Number(trimmed);
-        if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) {
-          setFieldErrors((prev) => ({ ...prev, timeoutMs: t('tab.invalid.timeoutSeconds') }));
-          setFeedback(null);
-          return;
-        }
-        const nextMs = seconds * 1000;
-        const currentMs = Number(snapshot.entries?.timeoutMs?.value);
-        if (nextMs === currentMs && snapshot.entries?.timeoutMs?.origin === 'config') return;
-        void autoSaveFields({ timeoutMs: nextMs });
-      }
-
-      async function onBrowseClick() {
-        const picked = await pickDesktopExecutable();
-        if (picked !== undefined) {
-          if (typeof picked === 'string' && picked !== '') {
-            setPathDraft(picked);
-            commitPath(picked);
-          }
-          return;
-        }
-        if (fileInputRef.current && typeof fileInputRef.current.click === 'function') {
-          fileInputRef.current.click();
-        }
-      }
-
-      function onFileSelected(event) {
-        const file = event?.target?.files?.[0];
-        if (!file) return;
-        const chosen = typeof file.path === 'string' && file.path.trim() !== '' ? file.path.trim() : String(file.name ?? '').trim();
-        if (chosen !== '') {
-          setPathDraft(chosen);
-          commitPath(chosen);
-        }
-        if (event?.target) event.target.value = '';
-      }
-
       const snapshot = view.snapshot;
-      const dopEntry = snapshot?.entries?.dopBin ?? {};
-      const hasCustomPath = dopEntry.origin === 'config';
-      const locked = view.mode !== 'form';
-      let pillTone = 'quiet';
-      let pillText = t('tab.pill.checking');
-      let descText = t('tab.desc.checking');
-      if (view.mode === 'error') {
-        pillTone = 'error';
-        pillText = t('tab.pill.unavailable');
-        descText = t('tab.desc.unavailable');
-      } else if (view.mode !== 'loading') {
-        if (snapshot?.ready === true) {
-          pillTone = 'ok';
-          pillText = t('tab.pill.ready');
-          descText = hasCustomPath ? t('tab.desc.custom') : t('tab.desc.ready');
-        } else {
-          pillTone = 'warn';
-          pillText = t('tab.pill.missing');
-          descText = t('tab.desc.missing');
-        }
+      const dep = snapshot?.runtimeDep ?? null;
+      const ready = view.mode === 'ready' && (dep !== null ? dep.ready === true : snapshot?.ready === true);
+      const state = view.mode === 'loading'
+        ? 'loading'
+        : (view.mode === 'error' ? 'error' : (ready ? 'available' : 'missing'));
+      const pillTone = state === 'available' ? 'ok' : (state === 'missing' ? 'warn' : (state === 'error' ? 'error' : 'quiet'));
+      const pillText = state === 'loading'
+        ? t('tab.pill.checking')
+        : (state === 'error' ? t('tab.pill.unavailable') : (state === 'available' ? t('tab.pill.ready') : t('tab.pill.missing')));
+      const details = [];
+      if (ready) {
+        const version = typeof dep?.version === 'string' && dep.version !== '' ? dep.version : null;
+        const entry = typeof dep?.entry === 'string' && dep.entry !== ''
+          ? dep.entry
+          : normalize(snapshot?.entries?.dopBin?.path);
+        if (version !== null) details.push(`${t('tab.version')} ${version}`);
+        details.push(`${t('tab.source')} ${t('tab.source.runtimeDeps')}`);
+        if (entry !== '') details.push(`${t('tab.entry')} ${entry}`);
       }
+      const alertText = state === 'missing'
+        ? t('tab.desc.missing')
+        : (state === 'error' ? t('tab.desc.unavailable') : null);
 
       return h(
         'div',
-        { className: 'fdv-root', 'data-engineering-tab': 'devops' },
+        { className: 'fdv-root', 'data-engineering-tab': 'devops', 'data-tool-state': state, 'data-tool-ready': ready ? 'true' : 'false' },
         h(
           'div',
           { className: 'fdv-surface' },
           h(
             'div',
             { className: 'fdv-tab-head' },
+            h('h3', { className: 'fdv-title' }, t('tab.title')),
             h(
-              'div',
-              { className: 'fdv-tab-main' },
-              h('span', { className: 'fdv-avatar', 'aria-hidden': 'true' }, h(TerminalIcon)),
-              h(
-                'div',
-                { className: 'fdv-card-head-text' },
-                h(
-                  'div',
-                  { className: 'fdv-tab-title-row' },
-                  h('h3', { className: 'fdv-title' }, t('tab.title')),
-                  h('span', { className: 'fdv-tab-pill', 'data-tone': pillTone, role: 'status', 'aria-live': 'polite' }, pillText),
-                ),
-                h('p', { className: 'fdv-intro' }, descText),
-              ),
-            ),
-            h(
-              'div',
-              { className: 'fdv-tab-actions' },
-              pillTone === 'warn' && !advancedOpen && !locked
-                ? h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'fdv-primary',
-                    onClick: () => {
-                      setAdvancedOpen(true);
-                      if (pathInputRef.current && typeof pathInputRef.current.focus === 'function') pathInputRef.current.focus();
-                    },
-                  },
-                  t('tab.action.locate'),
-                )
-                : null,
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'fdv-btn',
-                  'aria-expanded': advancedOpen ? 'true' : 'false',
-                  onClick: () => setAdvancedOpen((prev) => !prev),
-                },
-                advancedOpen ? t('tab.action.collapse') : t('tab.action.advanced'),
-              ),
+              'span',
+              {
+                className: 'fdv-tab-pill',
+                'data-tone': pillTone,
+                role: 'status',
+                'aria-live': 'polite',
+                'aria-busy': state === 'loading' ? 'true' : undefined,
+              },
+              pillText,
             ),
           ),
-          advancedOpen
-            ? h(
-              'div',
-              { className: 'fdv-tab-panel', 'data-advanced-panel': 'devops' },
-              h(
-                'div',
-                { className: 'fdv-tab-field' },
-                h('label', { className: 'fdv-label', htmlFor: 'fdv-tab-dop-path' }, t('tab.field.path')),
-                h(
-                  'div',
-                  { className: 'fdv-tab-path-row' },
-                  h('input', {
-                    id: 'fdv-tab-dop-path',
-                    ref: pathInputRef,
-                    className: 'fdv-input',
-                    type: 'text',
-                    value: pathDraft,
-                    placeholder: t('tab.field.pathPlaceholder'),
-                    disabled: locked || busy,
-                    spellCheck: false,
-                    autoComplete: 'off',
-                    'aria-invalid': fieldErrors.dopBin ? 'true' : undefined,
-                    onChange: (event) => {
-                      setPathDraft(event.target.value);
-                      setFieldErrors((prev) => omit(prev, 'dopBin'));
-                    },
-                    onBlur: () => commitPath(pathDraft),
-                    onKeyDown: (event) => { if (event?.key === 'Enter' && !event?.isComposing) commitPath(pathDraft); },
-                  }),
-                  h('input', {
-                    ref: fileInputRef,
-                    type: 'file',
-                    className: 'fdv-tab-file-input',
-                    tabIndex: -1,
-                    'aria-hidden': 'true',
-                    onChange: onFileSelected,
-                  }),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'fdv-btn fdv-btn-md',
-                      disabled: locked || busy,
-                      onClick: () => void onBrowseClick(),
-                    },
-                    t('tab.action.browse'),
-                  ),
-                  hasCustomPath && !locked
-                    ? h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'fdv-link',
-                        disabled: busy,
-                        onClick: () => {
-                          setPathDraft('');
-                          void autoSaveFields({ dopBin: null }, { restored: true });
-                        },
-                      },
-                      t('tab.action.restoreAuto'),
-                    )
-                    : null,
-                ),
-                h('p', { className: fieldErrors.dopBin ? 'fdv-tab-feedback' : 'fdv-hint', 'data-tone': fieldErrors.dopBin ? 'error' : undefined }, fieldErrors.dopBin ?? t('tab.field.pathHint')),
-              ),
-              h(
-                'div',
-                { className: 'fdv-tab-field' },
-                h('label', { className: 'fdv-label', htmlFor: 'fdv-tab-timeout-sec' }, t('tab.field.timeout')),
-                h(
-                  'div',
-                  { className: 'fdv-tab-timeout-row' },
-                  h('input', {
-                    id: 'fdv-tab-timeout-sec',
-                    className: 'fdv-input',
-                    type: 'number',
-                    min: 1,
-                    max: 600,
-                    step: 1,
-                    value: timeoutDraft,
-                    disabled: locked || busy,
-                    'aria-invalid': fieldErrors.timeoutMs ? 'true' : undefined,
-                    onChange: (event) => {
-                      setTimeoutDraft(event.target.value);
-                      setFieldErrors((prev) => omit(prev, 'timeoutMs'));
-                    },
-                    onBlur: () => commitTimeout(timeoutDraft),
-                    onKeyDown: (event) => { if (event?.key === 'Enter' && !event?.isComposing) commitTimeout(timeoutDraft); },
-                  }),
-                  h('span', { className: 'fdv-tab-unit' }, t('tab.field.timeoutUnit')),
-                ),
-                h('p', { className: fieldErrors.timeoutMs ? 'fdv-tab-feedback' : 'fdv-hint', 'data-tone': fieldErrors.timeoutMs ? 'error' : undefined }, fieldErrors.timeoutMs ?? t('tab.field.timeoutHint')),
-              ),
-              feedback
-                ? h('p', { className: 'fdv-tab-feedback', 'data-tone': feedback.tone, role: 'status', 'aria-live': 'polite' }, feedback.text)
-                : null,
-              h(DevopsCredentialItem, { key: 'credential', t }),
-            )
-            : null,
+          details.length > 0 ? h('p', { className: 'fdv-intro' }, details.join(' · ')) : null,
+          alertText !== null ? h('p', { className: 'fdv-intro', role: 'alert' }, alertText) : null,
         ),
       );
     }

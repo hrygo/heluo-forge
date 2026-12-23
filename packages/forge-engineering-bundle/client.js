@@ -28,8 +28,9 @@ window.__ModuleLoader__.load({
 
     const TEAMFLOW_PACKAGE = 'dsh-plugin-teamflow';
     const TEAMFLOW_API = '/api/forge-engineering/teamflow';
+    const RUNTIME_DEPS_API = '/api/forge-enterprise/runtime-deps';
     const IAM_CLI_API = '/api/forge-engineering/iam-cli';
-    const IAM_CLI_STATES = new Set(['available', 'missing', 'unverified', 'version-unknown', 'not-authenticated', 'invalid-output', 'probe-failed', 'probe-timeout']);
+    const IAM_CLI_STATES = new Set(['available', 'missing']);
 
     const CSS = `
 .heluo-engineering-section{box-sizing:border-box;width:100%;max-width:720px;padding:0 0 24px;display:flex;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14);container-type:inline-size}
@@ -68,12 +69,6 @@ window.__ModuleLoader__.load({
 .heluo-engineering-update-error summary{cursor:pointer;user-select:none}
 .heluo-engineering-slot{display:flex;flex-direction:column;gap:14px;min-width:0}
 .heluo-engineering-empty{margin:0;padding:16px;border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-settings-card-fill);border:0.5px solid var(--dsw-alias-settings-card-stroke);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}
-.heluo-engineering-diagnostics{padding:10px 14px;border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-2);border:0.5px solid var(--dsw-alias-border-l4);font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}
-.heluo-engineering-diagnostics summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--dsw-alias-label-secondary);user-select:none}
-.heluo-engineering-diagnostics summary::-webkit-details-marker{display:none}
-.heluo-engineering-diagnostics summary:hover{color:var(--dsw-alias-label-primary)}
-.heluo-engineering-diagnostics summary:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:2px;border-radius:var(--dsw-radius-sm)}
-.heluo-engineering-diagnostics p{margin:8px 0 0;line-height:1.6;color:var(--dsw-alias-label-secondary)}
 .heluo-engineering-teamflow{box-sizing:border-box;display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-2));border:0.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4))}
 .heluo-engineering-teamflow[data-teamflow-state="failed"]{border-color:var(--dsw-alias-state-error-primary)}
 .heluo-engineering-teamflow[data-teamflow-state="incompatible"]{border-color:var(--dsw-alias-state-warn-primary)}
@@ -126,8 +121,6 @@ window.__ModuleLoader__.load({
       updateLastChecked: '上次检查',
       updateRestartHint: '新版本已安装，重启后生效。',
       empty: '当前未启用任何研发扩展工具，可在插件市场启用后使用。',
-      diagSummary: '工作方式与常见调整',
-      diagNote: '各研发工具默认跟随企业策略与本机登录状态自动运行，通常无需手动配置。仅当需要指定特定工具位置、调整等待时间或单独设置访问凭据时再展开对应项的「高级设置」。',
       teamflowTitle: 'Teamflow',
       teamflowInstalledLabel: '已就绪',
       teamflowNotInstalledLabel: '未安装',
@@ -165,28 +158,13 @@ window.__ModuleLoader__.load({
       'iam.state.loading': '检测中…',
       'iam.state.available': '可用',
       'iam.state.missing': '缺失',
-      'iam.state.unverified': '未确认',
-      'iam.state.version-unknown': '版本不可识别',
-      'iam.state.not-authenticated': '未登录',
-      'iam.state.invalid-output': '状态不可识别',
-      'iam.state.probe-failed': '探测失败',
-      'iam.state.probe-timeout': '探测超时',
       'iam.state.error': '状态不可用',
       'iam.state.unknown': '状态未知',
       iamVersion: '版本',
       iamSource: '来源',
       'iam.source.runtimeDeps': '运行期依赖托管',
-      'iam.source.profile': '本 profile 安装',
-      'iam.source.path': 'PATH',
-      'iam.source.env': '显式指定',
       iamEntry: '位置',
-      'iam.fix.missing': '未检测到 @cli-tools/iam；请重跑研发套件安装器。',
-      'iam.fix.unverified': 'IAM 工具入口身份未确认或不可启动；请修复入口后重跑安装器。',
-      'iam.fix.version-unknown': '无法识别 IAM 工具版本；请升级 @cli-tools/iam 后重跑安装器。',
-      'iam.fix.not-authenticated': 'IAM 工具尚未完成登录；请执行 iam auth login（开发流程与代码托管各一条凭据）。',
-      'iam.fix.invalid-output': 'IAM 工具认证状态输出无法识别；请确认 IAM 工具版本后重试。',
-      'iam.fix.probe-failed': 'IAM 工具认证状态探测失败；请稍后重试或检查 IAM 工具入口。',
-      'iam.fix.probe-timeout': 'IAM 工具认证状态探测超时；请稍后重试。',
+      'iam.fix.missing': '运行期依赖尚未就绪；请点击上方「检查更新」或「重新检测」。',
     };
 
     const en = {
@@ -213,8 +191,6 @@ window.__ModuleLoader__.load({
       updateLastChecked: 'Last checked',
       updateRestartHint: 'New version installed. Restart to apply.',
       empty: 'No engineering extensions are currently active. Enable DevOps or Gitee modules in Plugin Manager to configure them.',
-      diagSummary: 'How settings work',
-      diagNote: 'Engineering tools follow organization defaults and your existing local sign-in automatically. Expand Advanced Settings only when you need a custom location, timeout, or dedicated credentials.',
       teamflowTitle: 'Teamflow',
       teamflowInstalledLabel: 'Ready',
       teamflowNotInstalledLabel: 'Not installed',
@@ -252,28 +228,13 @@ window.__ModuleLoader__.load({
       'iam.state.loading': 'Checking…',
       'iam.state.available': 'Available',
       'iam.state.missing': 'Missing',
-      'iam.state.unverified': 'Unverified',
-      'iam.state.version-unknown': 'Version unknown',
-      'iam.state.not-authenticated': 'Not signed in',
-      'iam.state.invalid-output': 'Status unreadable',
-      'iam.state.probe-failed': 'Probe failed',
-      'iam.state.probe-timeout': 'Probe timed out',
       'iam.state.error': 'Status unavailable',
       'iam.state.unknown': 'Unknown',
       iamVersion: 'Version',
       iamSource: 'Source',
       'iam.source.runtimeDeps': 'Managed runtime deps',
-      'iam.source.profile': 'Installed in this profile',
-      'iam.source.path': 'PATH',
-      'iam.source.env': 'Explicitly set',
       iamEntry: 'Location',
-      'iam.fix.missing': '@cli-tools/iam was not found. Re-run the engineering suite installer.',
-      'iam.fix.unverified': 'The IAM tool entry is not verified or not runnable. Fix the entry and re-run the installer.',
-      'iam.fix.version-unknown': 'The IAM tool version cannot be recognized. Upgrade @cli-tools/iam and re-run the installer.',
-      'iam.fix.not-authenticated': 'The IAM tool is not signed in. Run iam auth login (one credential each for change flow and code hosting).',
-      'iam.fix.invalid-output': 'The IAM tool auth status output is not recognized. Check the IAM tool version and retry.',
-      'iam.fix.probe-failed': 'The IAM tool auth status probe failed. Retry later or check the IAM tool entry.',
-      'iam.fix.probe-timeout': 'The IAM tool auth status probe timed out. Retry later.',
+      'iam.fix.missing': 'Managed runtime dependency is not ready yet. Click Check for updates or Recheck above.',
     };
 
     /** 通知所有子槽位工具同步重新检测本机状态。 */
@@ -663,12 +624,106 @@ window.__ModuleLoader__.load({
       return detail === '' ? base : `${base}: ${detail}`;
     }
 
-    /** 顶部统一「版本与更新」条展示模型（完整覆盖 5 种更新状态与非安装态兜底）。 */
-    function updateBarView(t, controller) {
+    /** 同源请求 runtime-deps 接口（支持刷新、手动检查更新与全局自动更新开关）。 */
+    async function runtimeDepsRequest(method, subpath = '', bodyPayload = undefined) {
+      try {
+        if (typeof fetch !== 'function') return { ok: false };
+        const url = subpath
+          ? (subpath.startsWith('?') ? `${RUNTIME_DEPS_API}${subpath}` : `${RUNTIME_DEPS_API}/${subpath}`)
+          : RUNTIME_DEPS_API;
+        const hasBody = method === 'POST';
+        const response = await fetch(url, {
+          method,
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: {
+            accept: 'application/json',
+            ...(hasBody ? { 'content-type': 'application/json' } : {}),
+          },
+          ...(hasBody ? { body: JSON.stringify(bodyPayload ?? {}) } : {}),
+        });
+        if (!response || typeof response.json !== 'function') return { ok: false };
+        return await response.json();
+      } catch {
+        return { ok: false };
+      }
+    }
+
+    /** runtime-deps 控制器：联动顶部检查更新、自动更新开关与页首重新检测。 */
+    function useRuntimeDepsController(options = {}) {
+      const request = typeof options.request === 'function' ? options.request : runtimeDepsRequest;
+      const [state, setState] = React.useState({
+        loading: false,
+        checking: false,
+        autoUpdateBusy: false,
+        items: [],
+      });
+
+      const refresh = (forceRefresh = false) => {
+        setState((prev) => ({ ...prev, loading: true }));
+        return Promise.resolve(request('GET', forceRefresh ? '?refresh=1' : '')).then((result) => {
+          setState((prev) => ({
+            ...prev,
+            loading: false,
+            items: Array.isArray(result?.items) ? result.items : prev.items,
+          }));
+          return result;
+        }, () => {
+          setState((prev) => ({ ...prev, loading: false }));
+          return { ok: false };
+        });
+      };
+
+      const checkUpdates = () => {
+        setState((prev) => ({ ...prev, checking: true }));
+        return Promise.resolve(request('POST', 'check', { forceCheck: true, priority: 'high' })).then((result) => {
+          setState((prev) => ({
+            ...prev,
+            checking: false,
+            items: Array.isArray(result?.items) ? result.items : prev.items,
+          }));
+          dispatchEngineeringRecheck();
+          return result;
+        }, () => {
+          setState((prev) => ({ ...prev, checking: false }));
+          return { ok: false };
+        });
+      };
+
+      const setAutoUpdate = (enabled) => {
+        if (typeof enabled !== 'boolean') return Promise.resolve();
+        setState((prev) => ({ ...prev, autoUpdateBusy: true }));
+        return Promise.resolve(request('POST', 'auto-update', { enabled })).then((result) => {
+          setState((prev) => ({
+            ...prev,
+            autoUpdateBusy: false,
+            items: Array.isArray(result?.items) ? result.items : prev.items,
+          }));
+          return result;
+        }, () => {
+          setState((prev) => ({ ...prev, autoUpdateBusy: false }));
+          return { ok: false };
+        });
+      };
+
+      return {
+        loading: state.loading,
+        checking: state.checking,
+        autoUpdateBusy: state.autoUpdateBusy,
+        items: state.items,
+        refresh,
+        checkUpdates,
+        setAutoUpdate,
+      };
+    }
+
+    /** 顶部统一「版本与更新」条展示模型（完整覆盖 5 种更新状态与 runtime-deps 联动）。 */
+    function updateBarView(t, controller, runtimeDeps) {
       const state = normalizeTeamflowState(controller?.state) ?? { status: 'unknown' };
-      const phase = typeof controller?.updatePhase === 'string'
+      const rawPhase = typeof controller?.updatePhase === 'string'
         ? controller.updatePhase
         : (state.status !== 'installed' ? 'idle' : (state.updateAvailable === true ? 'update-available' : 'up-to-date'));
+      const phase = runtimeDeps?.checking === true && rawPhase !== 'updating' ? 'checking' : rawPhase;
       const autoUpdate = controller?.autoUpdate !== undefined
         ? controller.autoUpdate !== false
         : state.autoUpdate !== false;
@@ -720,15 +775,24 @@ window.__ModuleLoader__.load({
         subText,
         errorText,
         showRestart,
-        busy: phase === 'checking' || phase === 'updating' || controller?.pending === true,
+        busy: phase === 'checking' || phase === 'updating' || controller?.pending === true || runtimeDeps?.checking === true,
       };
     }
 
-    /** 顶部统一「版本与更新」控制条组件。 */
+    /** 顶部统一「版本与更新」控制条组件（联动 Teamflow 与 runtime-deps）。 */
     function UpdateBar(props) {
       const t = props?.t ?? ((key) => zh[key] ?? key);
       const controller = props?.controller ?? {};
-      const view = props?.view ?? updateBarView(t, controller);
+      const runtimeDeps = props?.runtimeDeps ?? null;
+      const view = props?.view ?? updateBarView(t, controller, runtimeDeps);
+      const triggerCheckAll = () => {
+        controller?.checkUpdate?.();
+        runtimeDeps?.checkUpdates?.();
+      };
+      const triggerToggleAutoUpdate = (nextEnabled) => {
+        controller?.toggleAutoUpdate?.(nextEnabled);
+        runtimeDeps?.setAutoUpdate?.(nextEnabled);
+      };
       let actionButton = null;
       if (view.showRestart) {
         actionButton = h(
@@ -747,7 +811,10 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'heluo-engineering-teamflow-button primary',
             disabled: view.busy,
-            onClick: () => { controller?.runUpdate?.(); },
+            onClick: () => {
+              controller?.runUpdate?.();
+              runtimeDeps?.checkUpdates?.();
+            },
           },
           t('updateNowAction'),
         );
@@ -770,7 +837,7 @@ window.__ModuleLoader__.load({
             className: 'heluo-engineering-teamflow-button',
             onClick: () => {
               if (controller?.state?.updateAvailable === true) controller?.runUpdate?.();
-              else controller?.checkUpdate?.();
+              else triggerCheckAll();
             },
           },
           t('updateRetryAction'),
@@ -783,7 +850,7 @@ window.__ModuleLoader__.load({
             className: 'heluo-engineering-teamflow-button',
             disabled: view.busy,
             'aria-busy': view.phase === 'checking' ? 'true' : undefined,
-            onClick: () => { controller?.checkUpdate?.(); },
+            onClick: triggerCheckAll,
           },
           view.phase === 'checking' ? t('updateCheckingAction') : t('updateCheckAction'),
         );
@@ -832,8 +899,8 @@ window.__ModuleLoader__.load({
                   className: 'heluo-engineering-switch',
                   'aria-checked': view.autoUpdate ? 'true' : 'false',
                   'aria-label': t('updateAutoLabel'),
-                  disabled: controller?.autoUpdateBusy === true,
-                  onClick: () => { controller?.toggleAutoUpdate?.(!view.autoUpdate); },
+                  disabled: controller?.autoUpdateBusy === true || runtimeDeps?.autoUpdateBusy === true,
+                  onClick: () => { triggerToggleAutoUpdate(!view.autoUpdate); },
                 },
                 h('span', { className: 'heluo-engineering-switch-thumb', 'aria-hidden': 'true' }),
               ),
@@ -1103,11 +1170,9 @@ window.__ModuleLoader__.load({
         ? 'loading'
         : (controller?.error === true || data === null ? 'error' : (IAM_CLI_STATES.has(data.state) ? data.state : 'unknown'));
       const ready = state === 'available' && data?.ready === true;
-      const hasFixCopy = state === 'missing' || state === 'unverified' || state === 'version-unknown'
-        || state === 'not-authenticated' || state === 'invalid-output' || state === 'probe-failed' || state === 'probe-timeout';
       const fix = ready
         ? null
-        : (hasFixCopy ? t(`iam.fix.${state}`) : (typeof data?.fix === 'string' && data.fix !== '' ? data.fix : null));
+        : (state === 'missing' ? t('iam.fix.missing') : (typeof data?.fix === 'string' && data.fix !== '' ? data.fix : null));
       return { state, ready, title: t(`iam.state.${state}`), data, fix };
     }
 
@@ -1118,8 +1183,7 @@ window.__ModuleLoader__.load({
       const details = [];
       if (data !== null && typeof data === 'object') {
         if (typeof data.version === 'string' && data.version !== '') details.push(`${t('iamVersion')} ${data.version}`);
-        const sourceKey = data.source === 'runtime-deps' ? 'iam.source.runtimeDeps' : data.source === 'profile' ? 'iam.source.profile' : data.source === 'path' ? 'iam.source.path' : data.source === 'env' ? 'iam.source.env' : null;
-        if (sourceKey !== null) details.push(`${t('iamSource')} ${t(sourceKey)}`);
+        if (data.source === 'runtime-deps') details.push(`${t('iamSource')} ${t('iam.source.runtimeDeps')}`);
         if (typeof data.entry === 'string' && data.entry !== '') details.push(`${t('iamEntry')} ${data.entry}`);
       }
       return h(
@@ -1152,9 +1216,11 @@ window.__ModuleLoader__.load({
     function EngineeringSection(props) {
       const t = props?.t ?? ((k) => zh[k] ?? k);
       const controller = useTeamflowController(props);
+      const runtimeDeps = useRuntimeDepsController(props?.runtimeDepsOptions);
       const iamCliController = useIamCliController();
       const onRecheck = () => {
         controller.refresh();
+        runtimeDeps.refresh(true);
         dispatchEngineeringRecheck();
       };
       return h(
@@ -1175,22 +1241,16 @@ window.__ModuleLoader__.load({
             {
               type: 'button',
               className: 'heluo-engineering-recheck',
-              disabled: controller.pending === true,
+              disabled: controller.pending === true || runtimeDeps.checking === true,
               onClick: onRecheck,
             },
-            controller.state?.status === 'loading' ? t('rechecking') : t('recheck'),
+            controller.state?.status === 'loading' || runtimeDeps.loading === true ? t('rechecking') : t('recheck'),
           ),
         ),
-        h(UpdateBar, { t, controller }),
+        h(UpdateBar, { t, controller, runtimeDeps }),
         h(TeamflowCard, { t, controller }),
         h(IamCliCard, { t, controller: iamCliController }),
         h('div', { className: 'heluo-engineering-slot' }, renderTabArea(props, t)),
-        h(
-          'details',
-          { className: 'heluo-engineering-diagnostics' },
-          h('summary', null, t('diagSummary')),
-          h('p', null, t('diagNote')),
-        ),
       );
     }
 
@@ -1274,12 +1334,14 @@ window.__ModuleLoader__.load({
       RECHECK_EVENT,
       TEAMFLOW_PACKAGE,
       TEAMFLOW_API,
+      RUNTIME_DEPS_API,
       dispatchEngineeringRecheck,
       normalizeTeamflowState,
       teamflowView,
       teamflowReasonText,
       updateBarView,
       useTeamflowController,
+      useRuntimeDepsController,
       useIamCliController,
       iamCliView,
       IamCliCard,
