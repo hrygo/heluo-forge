@@ -2625,4 +2625,23 @@ test('lowering SSOT config.maxContextWindow below 256K caps undeclared defaults 
   assert.equal(chat.contextWindow, 128000);
   const expectedMax = maxSolvableMaxTokens(128000, DEFAULT_COMPACTION_BUDGET);
   assert.ok(chat.maxTokens <= expectedMax);
+  // Saving maxTokens: 100K on undeclared plain model (effective W = 128K) must be rejected
+  await assert.rejects(
+    () => f.runtime.updateModelOptions({ plain: { maxTokens: '100K' } }),
+    err => err?.code === 'IAM_REQUEST_INVALID',
+  );
+});
+
+test('very small SSOT config.maxContextWindow (<= 38096) does not fall back to 32K defaultMaxTokens', async t => {
+  const f = fixture({
+    config: { maxContextWindow: 16000 },
+    fetch: async () => new Response(JSON.stringify({
+      data: [{ id: 'tiny' }],
+    })),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  const tiny = f.runtime.getView().models.find(m => m.id === 'tiny');
+  assert.equal(tiny.contextWindow, 16000);
+  assert.equal(tiny.maxTokens, 15999);
 });

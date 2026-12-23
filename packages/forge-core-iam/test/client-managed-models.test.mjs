@@ -1295,6 +1295,10 @@ test('context window presets above a lowered maxContextWindow are disabled', asy
   assert.equal(byLabel('上下文预设 256K 1').props.disabled, true, 'lowering maxContextWindow to 128K disables 256K preset');
   assert.equal(byLabel('上下文预设 1M 1').props.disabled, true, 'lowering maxContextWindow to 128K disables 1M preset');
   assert.equal(byLabel('上下文预设 128K 1').props.disabled, false, '128K preset remains selectable at 128K limit');
+  // Undeclared model (gatewayContextWindow: null) shows 128K placeholder and rejects maxTokens: 100K
+  assert.equal(byLabel('上下文窗口 1').props.placeholder, '128K');
+  byLabel('最大输出 Token 1').props.onChange({ target: { value: '100K' } });
+  assert.match(panel.text(panel.render()), /不满足压缩预算要求/u);
 });
 
 async function contextPanel(t, modelOptions, models, storage) {

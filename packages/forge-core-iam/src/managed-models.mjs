@@ -39,6 +39,7 @@ import {
   validateModelOptions,
   contextWindowIssue,
   maxSolvableMaxTokens,
+  defaultMaxTokensForContext,
   restoreModelOption,
   parseCapacity,
   formatCapacity,
@@ -456,10 +457,7 @@ function catalogEntry(item, maxContextWindow = MAX_USER_CONTEXT_WINDOW) {
   const streaming = declaredStreaming(capabilities);
   const compliance = declaredCompliance(item?.compliance);
   const effectiveContextWindow = contextWindow ?? Math.min(DEFAULT_CONTEXT_WINDOW, maxContextWindow);
-  const solvableMax = maxSolvableMaxTokens(effectiveContextWindow, DEFAULT_COMPACTION_BUDGET);
-  const defaultMaxTokens = Number.isSafeInteger(solvableMax) && solvableMax > 0 && solvableMax < DEFAULT_MAX_TOKENS
-    ? solvableMax
-    : DEFAULT_MAX_TOKENS;
+  const defaultMaxTokens = defaultMaxTokensForContext(effectiveContextWindow, DEFAULT_COMPACTION_BUDGET);
   return {
     id: item.id,
     name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : item.id,

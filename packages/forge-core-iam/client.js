@@ -2128,24 +2128,48 @@ window.__ModuleLoader__.load({
       if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0) return null;
       const headroomTokens = Number.isFinite(compactionBudget?.headroomTokens) && compactionBudget.headroomTokens >= 0
         ? compactionBudget.headroomTokens : DEFAULT_COMPACTION_BUDGET.headroomTokens;
+      const thresholdRatio = Number.isFinite(compactionBudget?.thresholdRatio) && compactionBudget.thresholdRatio > 0 && compactionBudget.thresholdRatio <= 1
+        ? compactionBudget.thresholdRatio : DEFAULT_COMPACTION_BUDGET.thresholdRatio;
+      const retainRatio = Number.isFinite(compactionBudget?.retainRatio) && compactionBudget.retainRatio >= 0 && compactionBudget.retainRatio < 1
+        ? compactionBudget.retainRatio : DEFAULT_COMPACTION_BUDGET.retainRatio;
       let high = contextWindow - Math.ceil(headroomTokens) - 1;
-      if (high < 1 || !computeCompactionBudget(contextWindow, 1, compactionBudget).solvable) return null;
+      if (high < 1) return null;
       let low = 1;
+      if (!computeCompactionBudget(contextWindow, low, compactionBudget).solvable) {
+        if (retainRatio <= thresholdRatio) return null;
+        const ratioThreshold = Math.floor(contextWindow * thresholdRatio);
+        const start = Math.max(1, Math.floor(contextWindow - ratioThreshold / retainRatio));
+        let found = null;
+        for (let o = start; o <= Math.min(high, start + 2); o += 1) {
+          if (computeCompactionBudget(contextWindow, o, compactionBudget).solvable) {
+            found = o;
+            break;
+          }
+        }
+        if (found === null) return null;
+        low = found;
+      }
       while (low < high) {
-        const mid = Math.ceil((low + high) / 2);
+        const mid = low + Math.ceil((high - low) / 2);
         if (computeCompactionBudget(contextWindow, mid, compactionBudget).solvable) low = mid;
         else high = mid - 1;
       }
       return low;
     }
 
-    function baseCapacities(model) {
+    function defaultMaxTokensForContext(contextWindow, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
+      const solvableMax = maxSolvableMaxTokens(contextWindow, compactionBudget);
+      if (solvableMax !== null) return Math.min(DEFAULT_MAX_TOKENS, solvableMax);
+      return Math.max(1, Math.min(DEFAULT_MAX_TOKENS, contextWindow - 1));
+    }
+
+    function baseCapacities(model, maxContextWindow = MAX_USER_CONTEXT_WINDOW, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
       const hasGatewayContext = model && Object.hasOwn(model, 'gatewayContextWindow');
       const hasGatewayMaxTokens = model && Object.hasOwn(model, 'gatewayMaxTokens');
-      return {
-        contextWindow: (hasGatewayContext ? model.gatewayContextWindow : model?.contextWindow) ?? DEFAULT_CONTEXT_WINDOW,
-        maxTokens: (hasGatewayMaxTokens ? model.gatewayMaxTokens : model?.maxTokens) ?? DEFAULT_MAX_TOKENS,
-      };
+      const fallbackContext = Math.min(DEFAULT_CONTEXT_WINDOW, maxContextWindow);
+      const contextWindow = (hasGatewayContext ? model.gatewayContextWindow : model?.contextWindow) ?? fallbackContext;
+      const maxTokens = (hasGatewayMaxTokens ? model.gatewayMaxTokens : model?.maxTokens) ?? defaultMaxTokensForContext(contextWindow, compactionBudget);
+      return { contextWindow, maxTokens };
     }
 
     function contextWindowError(value, limit) {
@@ -2186,7 +2210,7 @@ window.__ModuleLoader__.load({
         const hasMaxTokens = !isBlankCapacity(fields.maxTokens);
         const model = baseById.get(id);
         if ((hasContext || hasMaxTokens) && (!deferCompaction || model || (hasContext && hasMaxTokens))) {
-          const base = baseCapacities(model);
+          const base = baseCapacities(model, limit, compactionBudget);
           const currentW = () => !isBlankCapacity(fields.contextWindow) ? parseCapacity(fields.contextWindow) : base.contextWindow;
           const currentO = () => !isBlankCapacity(fields.maxTokens) ? parseCapacity(fields.maxTokens) : base.maxTokens;
           const isSolvable = () => computeCompactionBudget(currentW(), currentO(), compactionBudget).solvable;
@@ -2235,7 +2259,7 @@ window.__ModuleLoader__.load({
         const hasMaxTokensOverride = !isBlankCapacity(opt?.maxTokens);
         const canEvaluateCompaction = !hasModelsCatalog || Boolean(base) || (hasContextOverride && hasMaxTokensOverride);
         if ((hasContextOverride || hasMaxTokensOverride) && canEvaluateCompaction) {
-          const defaults = baseCapacities(base);
+          const defaults = baseCapacities(base, limit, compactionBudget);
           const effectiveW = hasContextOverride ? parseCapacity(opt.contextWindow) : defaults.contextWindow;
           const effectiveO = hasMaxTokensOverride ? parseCapacity(opt.maxTokens) : defaults.maxTokens;
           const budget = computeCompactionBudget(effectiveW, effectiveO, compactionBudget);
@@ -2328,7 +2352,11 @@ window.__ModuleLoader__.load({
     }
 
     function parseCapacity(text) {
-      if (typeof text === 'number') return Number.isFinite(text) && text > 0 ? Math.round(text) : undefined;
+      if (typeof text === 'number') {
+        if (!Number.isFinite(text) || text <= 0) return undefined;
+        const rounded = Math.round(text);
+        return Number.isSafeInteger(rounded) && rounded > 0 ? rounded : undefined;
+      }
       if (typeof text !== 'string') return undefined;
       const trimmed = text.trim();
       if (!trimmed) return undefined;
@@ -2338,7 +2366,9 @@ window.__ModuleLoader__.load({
       if (!suffix && match[1].includes('.')) return undefined;
       const scale = suffix === 'k' || suffix === 'm' ? CAPACITY_SCALE[suffix] : 1;
       const scaled = Number(match[1]) * scale;
-      return Number.isFinite(scaled) && scaled > 0 ? Math.round(scaled) : undefined;
+      if (!Number.isFinite(scaled) || scaled <= 0) return undefined;
+      const rounded = Math.round(scaled);
+      return Number.isSafeInteger(rounded) && rounded > 0 ? rounded : undefined;
     }
 
     function formatCapacity(value) {
@@ -3679,10 +3709,13 @@ window.__ModuleLoader__.load({
       const compactionBudget = resolveCompactionBudget(view);
       const gatewayContext = model.gatewayContextWindow;
       const gatewayMaxTokens = model.gatewayMaxTokens;
+      const cappedDefaultContext = Math.min(DEFAULT_CONTEXT_WINDOW, maxUserContextWindow);
       const fallbackContext = gatewayContext === undefined ? model.contextWindow : gatewayContext;
+      const resolvedDefaultContext = fallbackContext ?? cappedDefaultContext;
       const fallbackMaxTokens = gatewayMaxTokens === undefined ? model.maxTokens : gatewayMaxTokens;
-      const defaultContextStr = formatCapacity(fallbackContext ?? DEFAULT_CONTEXT_WINDOW);
-      const defaultMaxTokensStr = formatCapacity(fallbackMaxTokens ?? DEFAULT_MAX_TOKENS);
+      const resolvedDefaultMaxTokens = fallbackMaxTokens ?? defaultMaxTokensForContext(resolvedDefaultContext, compactionBudget);
+      const defaultContextStr = formatCapacity(resolvedDefaultContext);
+      const defaultMaxTokensStr = formatCapacity(resolvedDefaultMaxTokens);
       const contextRaw = opt.contextWindow !== undefined && opt.contextWindow !== null ? String(opt.contextWindow).trim() : '';
       const contextVal = contextRaw || (gatewayContext > maxUserContextWindow ? `网关声明 ${defaultContextStr}` : defaultContextStr);
       const maxTokensVal = opt.maxTokens !== undefined && String(opt.maxTokens).trim() !== ''
@@ -3694,10 +3727,10 @@ window.__ModuleLoader__.load({
       const hasMaxTokensOverride = !isBlankCapacity(opt.maxTokens);
       const effectiveContextWindow = (!contextError && hasContextOverride)
         ? parseCapacity(opt.contextWindow)
-        : (fallbackContext ?? DEFAULT_CONTEXT_WINDOW);
+        : resolvedDefaultContext;
       const effectiveMaxTokens = (!maxTokensInvalid && hasMaxTokensOverride)
         ? parseCapacity(opt.maxTokens)
-        : (fallbackMaxTokens ?? DEFAULT_MAX_TOKENS);
+        : resolvedDefaultMaxTokens;
       const maxAllowedMaxTokens = maxSolvableMaxTokens(effectiveContextWindow, compactionBudget);
       const compactionState = computeCompactionBudget(effectiveContextWindow, effectiveMaxTokens, compactionBudget);
       const compactionError = (!contextError && !maxTokensInvalid && (hasContextOverride || hasMaxTokensOverride) && !compactionState.solvable)
@@ -3825,7 +3858,7 @@ window.__ModuleLoader__.load({
                     renderHelpTip(`单次请求的最大上下文容量。留空时使用${gatewayContext ? '网关声明' : '默认值'} ${defaultContextStr}。手动设置上限为 ${maxUserContextStr}，支持数字或 K/M（如 128K、${maxUserContextStr}）。`, `上下文窗口提示 ${idx + 1}`),
                   ),
                   gatewayContext
-                    ? h('span', { className: 'fiam-field-hint' }, `网关声明 ${defaultContextStr}`)
+                    ? h('span', { className: 'fiam-field-hint' }, gatewayContext > maxUserContextWindow ? `网关声明 ${defaultContextStr}（手动覆盖上限 ${maxUserContextStr}）` : `网关声明 ${defaultContextStr}`)
                     : null,
                 ),
                 h('input', {

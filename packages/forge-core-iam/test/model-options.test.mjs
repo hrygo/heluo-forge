@@ -523,3 +523,30 @@ test('bare decimal strings without K/M suffix are rejected symmetrically with no
   assert.equal(b.threshold, 79999);
   assert.equal(b.earlyCompaction, true);
 });
+
+test('parseCapacity rejects sub-0.5 rounded zero and unsafe integers; maxSolvableMaxTokens handles MAX_SAFE_INTEGER and non-monotonic retainRatio > thresholdRatio', () => {
+  assert.equal(parseCapacity('0.0001K'), undefined);
+  assert.equal(parseCapacity(0.4), undefined);
+  assert.equal(parseCapacity('99999999999999999999'), undefined);
+  assert.equal(parseCapacity(Number.MAX_SAFE_INTEGER + 1), undefined);
+  // Exact boundary checks and no overflow hang at MAX_SAFE_INTEGER
+  assert.equal(maxSolvableMaxTokens(38096), null);
+  assert.equal(maxSolvableMaxTokens(38097), 1);
+  assert.equal(maxSolvableMaxTokens(128000), 89904);
+  assert.equal(maxSolvableMaxTokens(256000), 217904);
+  const large = maxSolvableMaxTokens(Number.MAX_SAFE_INTEGER);
+  assert.equal(Number.isSafeInteger(large) && large > 0, true);
+  // Non-monotonic ratio-capped regime (retainRatio > thresholdRatio)
+  const nonMono = maxSolvableMaxTokens(1000000, { headroomTokens: 32000, thresholdRatio: 0.8, retainRatio: 0.85 });
+  assert.equal(nonMono, 786666);
+  // Undeclared gatewayContextWindow: null must respect lowered maxContextWindow during validation
+  const lowered = validateModelOptions(
+    { plain: { maxTokens: '100K' } },
+    {
+      maxContextWindow: 128000,
+      models: [{ id: 'plain', gatewayContextWindow: null, gatewayMaxTokens: null, contextWindow: 128000, maxTokens: 32000 }],
+    },
+  );
+  assert.equal(lowered.ok, false);
+  assert.equal(lowered.reason, 'compaction_budget');
+});

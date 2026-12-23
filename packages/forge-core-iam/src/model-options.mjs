@@ -85,7 +85,11 @@ export function pickDefaultModel(models, preferred, selectable = () => true) {
 
 /** Parse numeric capacity with optional K / M suffix. */
 export function parseCapacity(text) {
-  if (typeof text === 'number') return Number.isFinite(text) && text > 0 ? Math.round(text) : undefined;
+  if (typeof text === 'number') {
+    if (!Number.isFinite(text) || text <= 0) return undefined;
+    const rounded = Math.round(text);
+    return Number.isSafeInteger(rounded) && rounded > 0 ? rounded : undefined;
+  }
   if (typeof text !== 'string') return undefined;
   const trimmed = text.trim();
   if (!trimmed) return undefined;
@@ -95,7 +99,9 @@ export function parseCapacity(text) {
   if (!suffix && match[1].includes('.')) return undefined;
   const scale = suffix === 'k' || suffix === 'm' ? CAPACITY_SCALE[suffix] : 1;
   const scaled = Number(match[1]) * scale;
-  return Number.isFinite(scaled) && scaled > 0 ? Math.round(scaled) : undefined;
+  if (!Number.isFinite(scaled) || scaled <= 0) return undefined;
+  const rounded = Math.round(scaled);
+  return Number.isSafeInteger(rounded) && rounded > 0 ? rounded : undefined;
 }
 
 /** Format numeric capacity to compact K / M representation. */
@@ -171,15 +177,39 @@ export function maxSolvableMaxTokens(contextWindow, compactionBudget = DEFAULT_C
   if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0) return null;
   const headroomTokens = Number.isFinite(compactionBudget?.headroomTokens) && compactionBudget.headroomTokens >= 0
     ? compactionBudget.headroomTokens : DEFAULT_COMPACTION_BUDGET.headroomTokens;
+  const thresholdRatio = Number.isFinite(compactionBudget?.thresholdRatio) && compactionBudget.thresholdRatio > 0 && compactionBudget.thresholdRatio <= 1
+    ? compactionBudget.thresholdRatio : DEFAULT_COMPACTION_BUDGET.thresholdRatio;
+  const retainRatio = Number.isFinite(compactionBudget?.retainRatio) && compactionBudget.retainRatio >= 0 && compactionBudget.retainRatio < 1
+    ? compactionBudget.retainRatio : DEFAULT_COMPACTION_BUDGET.retainRatio;
   let high = contextWindow - Math.ceil(headroomTokens) - 1;
-  if (high < 1 || !computeCompactionBudget(contextWindow, 1, compactionBudget).solvable) return null;
+  if (high < 1) return null;
   let low = 1;
+  if (!computeCompactionBudget(contextWindow, low, compactionBudget).solvable) {
+    if (retainRatio <= thresholdRatio) return null;
+    const ratioThreshold = Math.floor(contextWindow * thresholdRatio);
+    const start = Math.max(1, Math.floor(contextWindow - ratioThreshold / retainRatio));
+    let found = null;
+    for (let o = start; o <= Math.min(high, start + 2); o += 1) {
+      if (computeCompactionBudget(contextWindow, o, compactionBudget).solvable) {
+        found = o;
+        break;
+      }
+    }
+    if (found === null) return null;
+    low = found;
+  }
   while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
+    const mid = low + Math.ceil((high - low) / 2);
     if (computeCompactionBudget(contextWindow, mid, compactionBudget).solvable) low = mid;
     else high = mid - 1;
   }
   return low;
+}
+
+export function defaultMaxTokensForContext(contextWindow, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
+  const solvableMax = maxSolvableMaxTokens(contextWindow, compactionBudget);
+  if (solvableMax !== null) return Math.min(DEFAULT_MAX_TOKENS, solvableMax);
+  return Math.max(1, Math.min(DEFAULT_MAX_TOKENS, contextWindow - 1));
 }
 
 function modelLabel(id, opt, model) {
@@ -187,13 +217,13 @@ function modelLabel(id, opt, model) {
   return name && name !== id ? `${name}（${id}）` : id;
 }
 
-function baseCapacities(model) {
+function baseCapacities(model, maxContextWindow = MAX_USER_CONTEXT_WINDOW, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
   const hasGatewayContext = model && Object.hasOwn(model, 'gatewayContextWindow');
   const hasGatewayMaxTokens = model && Object.hasOwn(model, 'gatewayMaxTokens');
-  return {
-    contextWindow: (hasGatewayContext ? model.gatewayContextWindow : model?.contextWindow) ?? DEFAULT_CONTEXT_WINDOW,
-    maxTokens: (hasGatewayMaxTokens ? model.gatewayMaxTokens : model?.maxTokens) ?? DEFAULT_MAX_TOKENS,
-  };
+  const fallbackContext = Math.min(DEFAULT_CONTEXT_WINDOW, maxContextWindow);
+  const contextWindow = (hasGatewayContext ? model.gatewayContextWindow : model?.contextWindow) ?? fallbackContext;
+  const maxTokens = (hasGatewayMaxTokens ? model.gatewayMaxTokens : model?.maxTokens) ?? defaultMaxTokensForContext(contextWindow, compactionBudget);
+  return { contextWindow, maxTokens };
 }
 
 /**
@@ -224,7 +254,7 @@ export function restoreModelOption(opt, {
   const shouldCheckCompaction = (hasContext || hasMaxTokens)
     && (!deferCompaction || model || (hasContext && hasMaxTokens));
   if (shouldCheckCompaction) {
-    const base = baseCapacities(model);
+    const base = baseCapacities(model, maxContextWindow, compactionBudget);
     const currentW = () => !isBlankCapacity(fields.contextWindow) ? parseCapacity(fields.contextWindow) : base.contextWindow;
     const currentO = () => !isBlankCapacity(fields.maxTokens) ? parseCapacity(fields.maxTokens) : base.maxTokens;
     const isSolvable = () => computeCompactionBudget(currentW(), currentO(), compactionBudget).solvable;
@@ -298,7 +328,7 @@ export function validateModelOptions(options, {
     const hasMaxTokensOverride = !isBlankCapacity(opt.maxTokens);
     const canEvaluateCompaction = !hasModelsCatalog || Boolean(base) || (hasContextOverride && hasMaxTokensOverride);
     if ((hasContextOverride || hasMaxTokensOverride) && canEvaluateCompaction) {
-      const defaults = baseCapacities(base);
+      const defaults = baseCapacities(base, maxContextWindow, compactionBudget);
       const effectiveW = hasContextOverride ? parseCapacity(opt.contextWindow) : defaults.contextWindow;
       const effectiveO = hasMaxTokensOverride ? parseCapacity(opt.maxTokens) : defaults.maxTokens;
       const result = computeCompactionBudget(effectiveW, effectiveO, compactionBudget);
