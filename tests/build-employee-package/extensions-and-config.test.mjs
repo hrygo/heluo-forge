@@ -518,6 +518,7 @@ const EVERY_KEY = Object.freeze({
   'plugin.iam.defaultModel': 'model-3e9b',
   'plugin.iam.modelStreamIdleTimeoutMs': '610000',
   'plugin.iam.modelStreamMaxRetries': '2',
+  'plugin.iam.maxContextWindow': '262144',
 });
 
 test('every IAM key reaches its field', () => {
@@ -551,6 +552,7 @@ test('every IAM key reaches its field', () => {
   assert.deepEqual(explicit.iam.scopes, ['openid', 'profile-4a6c']);
   assert.deepEqual(explicit.iam.profileFields, { workNo: 'work_no', name: 'pinyin' });
   assert.equal(explicit.iam.callbackPort, 17321);
+  assert.equal(explicit.iam.maxContextWindow, 262144);
   assert.equal(explicit.iam.allowInsecureHttp, true);
   assert.equal(explicit.iam.managedModels.baseURL, VALUES['plugin.iam.managedModels.baseURL']);
   assert.equal(Object.hasOwn(explicit.iam, 'clientSecret'), false);
