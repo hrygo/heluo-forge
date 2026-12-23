@@ -159,17 +159,18 @@ test('the model table compares call shares and keeps unknown success and respons
   const p = await mount(t);
   assert.match(p.text(), /暂无模型调用记录/);
   const models = [
-    { id: 'deepseek-v4-pro', calls: 3, successful: 2, failed: 1, firstResponseMs: 1200 },
+    { id: 'deepseek-v4-pro', calls: 3, successful: 2, failed: 1, firstResponseMs: 1200, outputTokensPerSecond: 400 / 12 },
     { id: null, calls: 1, successful: 0, failed: 0, firstResponseMs: null },
   ];
   p.setAnswer(() => Response.json({ ...summary, last7Days: { ...fixture, models } }));
   await p.refresh();
-  assert.match(p.text(), /模型使用调用占比调用次数成功率平均首响/);
-  assert.match(p.text(), /DeepSeek V4 Pro75\.0%366\.7%1\.2 秒其他模型25\.0%1——/);
+  assert.match(p.text(), /模型使用调用占比调用次数成功率平均首响平均输出速度/);
+  assert.match(p.text(), /DeepSeek V4 Pro75\.0%366\.7%1\.2 秒33\.3 tok\/s其他模型25\.0%1———/);
   models[0].id = 'team/模型-32B';
+  models[0].outputTokensPerSecond = null;
   models[1].id = 'constructor';
   await p.refresh();
-  assert.match(p.text(), /team\/模型-32B75\.0%366\.7%1\.2 秒constructor25\.0%1——/);
+  assert.match(p.text(), /team\/模型-32B75\.0%366\.7%1\.2 秒—constructor25\.0%1———/);
   p.period('today');
   assert.match(p.text(), /暂无模型调用记录/);
   assert.doesNotMatch(p.text(), /DeepSeek V4 Pro|team\/模型-32B/);

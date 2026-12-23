@@ -207,6 +207,47 @@ test('an older strict mapping gets one retry without IAM labels, respecting indi
   assert.equal(batches.length, 3);
 });
 
+test('model speed fields are a bounded, consistent pair on successful model events only', () => {
+  const original = { model_id: 'deepseek-chat', purpose: 'inference', outcome: 'success', retry_count: 0,
+    duration_ms: 3800, first_response_ms: 800 };
+  const speed = { output_tokens: 60, decode_ms: 3000 };
+  assert.ok(validData('model', original));
+  assert.ok(validData('model', { ...original, ...speed }));
+  for (const invalid of [
+    { output_tokens: 60 }, { decode_ms: 3000 }, { ...speed, decode_ms: 0 }, { ...speed, decode_ms: 3001 },
+    { ...speed, output_tokens: 2 ** 31 }, { ...speed, output_tokens: 0 }, { ...speed, output_tokens: 0.5 },
+    { ...speed, outcome: 'failed' }, { ...speed, outcome: 'cancelled' }, { ...speed, usage: {} },
+  ]) assert.equal(validData('model', { ...original, ...invalid }), false);
+  assert.equal(validData('task', { task_type: 'turn', outcome: 'completed', ...speed }), false);
+  for (const field of Object.keys(speed)) assert.deepEqual(mappings.properties.data.properties[field], { type: 'long' });
+});
+
+test('legacy strict indices retry just the rejected model once without speed, preserving IDs and queued data', async () => {
+  for (const labels of [true, false]) {
+    const data = { model_id: 'deepseek-chat', purpose: 'inference', outcome: 'success', retry_count: 0,
+      duration_ms: 3800, first_response_ms: 800 };
+    const model = { ...event(), event_type: 'model', data: { ...data, output_tokens: 60, decode_ms: 3000 } };
+    const other = event();
+    const batches = [], warnings = [];
+    const send = createSender({ nodes: ['https://es.corp.example'], zone: 'office', currentUser: () => userId,
+      credentials: fixture().ctx.credentials, readProfile: () => labels ? { name: '测试员工甲' } : undefined,
+      warn: warning => warnings.push(warning),
+      fetchImpl: async (_, { body }) => {
+        const docs = body.trim().split('\n').filter((_, i) => i % 2).map(line => JSON.parse(line));
+        batches.push(docs);
+        return Response.json({ items: docs.map(doc => ({ create: { _id: doc.event_id,
+          status: doc.data.output_tokens ? 400 : 201, error: { type: 'strict_dynamic_mapping_exception' } } })) });
+      },
+    });
+    const result = await send([model, other], new AbortController().signal);
+    assert.deepEqual(result, { accepted: [other.event_id, model.event_id], dropped: [], retry: false });
+    assert.equal(batches.length, 2);
+    assert.deepEqual(batches[1], [{ ...model, data }]);
+    assert.equal(model.data.output_tokens, 60);
+    assert.deepEqual(warnings, ['ES_MODEL_SPEED_UNMAPPED']);
+  }
+});
+
 test('live counters distinguish steering, tools, final reply, parallel jobs, retries and switched accounts', () => {
   const fx = fixture();
   const rows = [];
@@ -458,6 +499,7 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
       fx.emit('session/event', session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
       fx.emit('forge-iam/model-start', report => report({
         model_id: 'team/中文推理-32B:chat', outcome: 'success', retry_count: 0, purpose: 'inference',
+        duration_ms: 3800, first_response_ms: 800, output_tokens: 60, decode_ms: 3000,
       }));
       shell.desktopAction();
       metrics.reportMetric({ feature_type: 'plugin', feature_id: '@heluo/forge-plugin-experts', count: 1, action: 'open' });
@@ -489,7 +531,9 @@ test('Host + desktop worker: six types through SQLite and real HTTP, with privac
     assert.equal(doc.work_no, doc.event_type === 'app' ? undefined : 'FT-000123');
   }
   assert.ok([...docs.values()].some(doc => doc.data.skill_name === 'private-project'));
-  assert.ok([...docs.values()].some(doc => doc.data.model_id === 'team/中文推理-32B:chat'));
+  const model = [...docs.values()].find(doc => doc.data.model_id === 'team/中文推理-32B:chat');
+  assert.equal(model.data.output_tokens, 60);
+  assert.equal(model.data.decode_ms, 3000);
   for (const suffix of ['', '-wal']) {
     const file = join(dir, 'telemetry', 'telemetry.sqlite' + suffix);
     if (existsSync(file)) assert.doesNotMatch(readFileSync(file, 'utf8'), /sensitive-synthetic|synthetic-employee|测试员工甲|示例集团|合成中心|合成测试部|FT-000123/u);

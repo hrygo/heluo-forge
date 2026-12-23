@@ -85,7 +85,16 @@ export function summaryRequest(owner, now, field = name => name) {
         names: {
           terms: { field: field('data.model_id'), size: 1024 },
           aggs: {
-            successful: { ...filter(outcome('success')), aggs: { response: { stats: { field: 'data.first_response_ms' } } } },
+            successful: {
+              ...filter(outcome('success')),
+              aggs: {
+                response: { stats: { field: 'data.first_response_ms' } },
+                speed: {
+                  ...filter({ range: { 'data.output_tokens': { gt: 0 } } }, { range: { 'data.decode_ms': { gt: 0 } } }),
+                  aggs: { tokens: sum('output_tokens'), ms: sum('decode_ms') },
+                },
+              },
+            },
             failed: filter(outcome('failed')),
           },
         },
@@ -123,17 +132,20 @@ function modelRows(models) {
     // Do not expose old per-installation hashes. Weight the combined latency
     // by actual samples, as not every successful call supplies a first token.
     const id = modelName(bucket.key) ? bucket.key : null;
-    const row = names.get(id) ?? { id, calls: 0, successful: 0, failed: 0, samples: 0, total: 0 };
-    const response = bucket.successful.response;
+    const row = names.get(id) ?? { id, calls: 0, successful: 0, failed: 0, samples: 0, total: 0, tokens: 0, decodeMs: 0 };
+    const { response, speed } = bucket.successful;
     row.calls += count(bucket.doc_count);
     row.successful += count(bucket.successful.doc_count);
     row.failed += count(bucket.failed.doc_count);
     row.samples += count(response.count);
     row.total += count(response.sum);
+    row.tokens += count(speed.tokens.value);
+    row.decodeMs += count(speed.ms.value);
     names.set(id, row);
   }
-  const list = [...names.values()].map(({ samples, total, ...row }) => ({
+  const list = [...names.values()].map(({ samples, total, tokens, decodeMs, ...row }) => ({
     ...row, firstResponseMs: samples ? duration(total / samples) : null,
+    outputTokensPerSecond: decodeMs ? tokens / (decodeMs / 1000) : null,
   })).sort((a, b) => b.calls - a.calls);
   if (list.reduce((n, item) => n + item.calls, 0) !== models.doc_count) throw new Error('STATS_INVALID');
   return list;

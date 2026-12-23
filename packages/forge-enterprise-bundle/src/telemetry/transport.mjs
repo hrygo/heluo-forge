@@ -51,17 +51,24 @@ export function createSender({ nodes, zone, credentials, currentUser, readProfil
       // Older monthly indices may still have the original strict mapping. Retry only those
       // rejected documents, once, with the same IDs and without the optional fields.
       const legacy = [];
+      const warnings = new Set();
       for (const [i, event] of events.entries()) {
         if (!result.dropped.includes(event.event_id) || items[i].create.error?.type !== 'strict_dynamic_mapping_exception') continue;
-        if (labels && event.user_id) legacy.push(event);
-        if (event.event_type === 'app' && event.data.crash_reason) {
+        if (event.event_type === 'model' && event.data.decode_ms !== undefined) {
+          const { output_tokens, decode_ms, ...data } = event.data;
+          legacy.push({ ...event, data });
+          warnings.add('ES_MODEL_SPEED_UNMAPPED');
+        } else if (labels && event.user_id) {
+          legacy.push(event);
+          warnings.add('ES_PROFILE_UNMAPPED');
+        } else if (event.event_type === 'app' && event.data.crash_reason) {
           const { crash_source, crash_reason, exit_code, ...data } = event.data;
           legacy.push({ ...event, data });
+          warnings.add('ES_CRASH_UNMAPPED');
         }
       }
       if (!legacy.length) return result;
-      if (legacy.some(event => event.user_id)) warn?.('ES_PROFILE_UNMAPPED');
-      if (legacy.some(event => event.event_type === 'app')) warn?.('ES_CRASH_UNMAPPED');
+      for (const code of warnings) warn?.(code);
       const next = await post(legacy, node, auth, stillCurrent, signal);
       return {
         ...next, retry: result.retry || next.retry, accepted: result.accepted.concat(next.accepted),

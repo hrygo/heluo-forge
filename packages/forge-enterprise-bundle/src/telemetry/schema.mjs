@@ -69,6 +69,7 @@ const fields = {
   },
   model: {
     model_id: modelId, purpose: one('inference', 'compaction'), duration_ms: duration, first_response_ms: duration,
+    output_tokens: count, decode_ms: duration,
     outcome, retry_count: count, first_error_code: error, error_code: error,
     http_status: value => count(value) && value >= 100 && value <= 599,
   },
@@ -124,6 +125,10 @@ function valid(object, spec, keys) {
 
 export function validData(type, data) {
   if (!Object.hasOwn(fields, type) || !valid(data, fields[type], required[type])) return false;
+  if (type === 'model' && (data.output_tokens !== undefined || data.decode_ms !== undefined)) {
+    return data.outcome === 'success' && data.output_tokens > 0 && data.decode_ms > 0
+      && data.decode_ms === data.duration_ms - data.first_response_ms;
+  }
   if (type === 'app' && (data.crash_source || data.crash_reason || data.exit_code !== undefined)) {
     return data.action === 'crash' && data.outcome === 'failed' && Boolean(data.crash_source && data.crash_reason)
       && (data.crash_source === 'runtime') === data.crash_reason.startsWith('RUNTIME_');
