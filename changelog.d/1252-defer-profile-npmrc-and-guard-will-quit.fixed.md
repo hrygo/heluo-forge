@@ -1,1 +1,0 @@
-- 修复升级已有桌面 profile 时因提前写入 profile/.npmrc 导致离线卸载/安装报 ERR_PNPM_NO_OFFLINE_META，以及桌面壳未就绪即退出时 will-quit 调用 globalShortcut.unregisterAll 抛出未捕获异常的问题。

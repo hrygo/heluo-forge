@@ -8,6 +8,35 @@
 
 ## [Unreleased]
 
+## [0.3.1-test.5] - 2026-12-23
+
+本版全面打通基于统一运行期依赖的研发 CLI 与 IAM 认证链路，DOP 工作台上线「研发」一级页签与五平台「待处理流程」汇聚并支持全量分队搜索，小原 AI 助手接通企业云文档成品交付与桌面统一扫码绑定，云文档插件优化登录引导与分享链接识别。同时调整企业模型默认输出上限至 32K 并支持上下文上限统一配置，退役旧版安装器 CLI 工具链注入逻辑，修复桌面壳环境注入、离线升级安装、凭据目录校验、Gitee 状态误报及发布作业托管 Runner 分配重试等多项问题。
+
+### Added
+
+- 接入基于 `runtime-deps`（`forgeEnterpriseBase.deps`）的 IAM CLI 就绪探测、设置页展示与使用前门禁：新增 `@heluo/forge-enterprise-bundle/iam-cli-readiness` 与 `GET /api/forge-engineering/iam-cli`，优先解析受管 `iam-cli` 并按需执行 `iam auth status --json` 校验登录态；设置页展示安装位置、来源（含运行期依赖托管）、版本与认证状态；`dop` 与 `gh`/远端 `git push` 调用前未就绪直接拒绝且零子进程，不再依赖旧安装器写盘（#1203）。
+- DOP 工作台上线「研发」一级页签并补全全工作台页签切换与查询 Loading 反馈：支持四角色查看研发用户故事与缩进系统变更父子卡片、本地轻量筛选、直达平台详情页、复用企业 DevOps 变更提示词一键开始开发，以及系统变更验收标准弹窗（#1239）。
+
+### Changed
+
+- 退役 `scripts/init-enterprise-plugin.mjs` 中旧版 `CLI_TOOLCHAIN` 的 profile 注入与全局 npm 更新逻辑：研发 CLI（`@cli-tools/dop`、`@cli-tools/gh`、`@cli-tools/iam`）统一由 `forgeEnterpriseBase.deps`（`<DSH_HOME>/runtime-deps/`）托管，`runInit` 与 `reconcileCliToolchain` 保留向后兼容导出并改为零网络、零写入的 `retired` 空操作（#1073）。
+- 小原 AI 助手在各桌面平台统一使用 `com.heluo.forge.enterprise` 申请绑定二维码，取码和查状态不再发送 `channel`。服务端需先登记包名映射，否则取码会返回 400（#1167）。
+
+### Fixed
+
+- 桌面壳与 Host 启动时自动追加 heluo-forge CLI 目录到进程级 PATH，并向嵌入式 Host 及 dop/gh 子进程透传 HELUO_FORGE_IAM_URL 环回地址，避免子进程找不到 heluo-forge 或无法自动续期 IAM 令牌。
+- 重构 DOP 工作台「待处理流程」为旧版流程、新版流程、需求平台、测试平台与 ITSM 5-Tab 汇聚，修正各平台总数与行字段解析，新增单 Tab 加载更多、标题搜索、流程类型筛选与校正行跳转（#1236）。
+- 修复 DOP 工作台顶栏分队下拉框在用户分队超过 100 条时被截断导致默认分队丢失并误选首项的问题，改为全量轻量化投影并将默认与归属分队置顶，同时展示「默认」「归属」徽标、所属小组并支持长列表按分队名或小组名本地搜索（#1238）。
+- 修复企业模型默认输出未计入 DSH 压缩预算的问题：将 `DEFAULT_MAX_TOKENS` 由 `64K` 调整为 `32K`（兼顾默认 `off ~ high` 深度推理空间），让归一化后的默认与网关声明 `maxTokens` 均进入 `configuredMaxTokens`，前后端统一校验生效 `(contextWindow, maxTokens)` 的压缩预算可解性；将上下文窗口系统强制上限接入企业统一配置 SSOT `plugin.iam.maxContextWindow`（缺省 `256K`，通过 `modelAccess.maxContextWindow` 下发前后端共用），旧配置恢复与网关缩容按最小损失顺序自动钳位至允许上限（`contextWindow → maxContextWindow`、`maxTokens → maxSolvableMaxTokens(W)`，目录暂缺时延迟单字段校验），同时补齐 `gatewayMaxTokens` 预设对比、上下文与输出双向预设禁用及提前压缩提示（#1244）。
+- release-bundle 的必跑作业因 GitHub 托管 runner 未分配而被取消时，会在原运行中自动退避重跑该作业及依赖作业；只有确认从未运行的分配失败才自动重跑，真实构建或校验失败仍保持失败（#1246）。
+- 移除凭据存储不得位于 Git 工作树内的限制，避免用户祖先目录存在 .git 时安装与启动失败
+- 修复升级已有桌面 profile 时因提前写入 profile/.npmrc 导致离线卸载/安装报 ERR_PNPM_NO_OFFLINE_META，以及桌面壳未就绪即退出时 will-quit 调用 globalShortcut.unregisterAll 抛出未捕获异常的问题。
+- 修复运行期依赖受控导出目录 `<DSH_HOME>/runtime-deps/bin` 未注入桌面壳与 Host 进程 `PATH`、内置 `pnpm` 未放行受管包 `postinstall` 以及 Go 二进制包装壳在 Windows 下被跳过导出的问题
+- 员工制包默认写入工号映射 workNo=employeeNumber，IAM 支持恢复登录后按需补取用户画像，Windows 企业端小原扫码绑定在重启恢复登录后可正常获取绑定码（#1255）。
+- 修复 Gitee 工具未检测到 `gh` 时高级设置「命令行入口」行误报「已自动找到 gh」的问题：仅在 `origin === 'default'` 且 `spawnable === true` 时显示已自动找到，否则显示「未找到 gh」（#1259）。
+- 云文档插件优化登录引导与列表链接：未登录或授权失效时错误卡片可直接点击「登录云文档」；分享链接按官方 `link_url` 字段识别，未开启分享的条目明确显示「未开启分享」，并精简用户说明页措辞。
+- 修复小原AI助手无法通过云文档交付成品的问题。已上传的文件可直接在手机回复中打开，同名文件不会被自动覆盖（#728）。
+
 ## [0.3.1-test.4] - 2026-12-22
 
 本版新增企业云文档接入插件、企业级统一运行期依赖管理与多端内网浏览器自动化技能，支持安装期按网络区域自动配置企业 npm/Python 源并注入内置 Python 运行时指引，小原 AI 助手改为开发与办公双网随包交付。同时优化托盘菜单、企业研发工具设置页自动更新、身份卡展示及右键工作区体验，完善 DSH 升级技能与变更日志预检门禁，修复升级重建保留用户自装插件、包源写入与回滚保护、Windows/Linux 应用图标及多处稳定性问题，并收敛旧版 Coremail 集成与本机独立制包入口。
@@ -408,7 +437,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.4...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.5...HEAD
+[0.3.1-test.5]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.4...v0.3.1-test.5
 [0.3.1-test.4]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.3...v0.3.1-test.4
 [0.3.1-test.3]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.2...v0.3.1-test.3
 [0.3.1-test.2]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.1...v0.3.1-test.2
