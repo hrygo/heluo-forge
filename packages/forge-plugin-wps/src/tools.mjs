@@ -21,6 +21,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, 
 import { homedir } from 'node:os';
 
 import { DocsError, KIND, REASON, toEnvelope } from './errors.mjs';
+import { LOGIN_GUIDANCE, REAUTH_GUIDANCE } from './token-broker.mjs';
 // 时间归一必须与列表用同一份实现：版本接口回的是 int64 秒，直接和 ISO 比会永远「不等」。
 import { formatTime } from './kso-client.mjs';
 import {
@@ -876,11 +877,33 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
         schema: OUTPUT_SCHEMA,
         render: renderOutput,
         presentationMeta: (_args, value) => {
+          if (value?.ok === false) {
+            // 认证类错误统一换成带入口的引导文案，避免底层旧文案只写「请先登录」。
+            const notLoggedIn = value.code === 'DOCS_NOT_LOGGED_IN' || value.reason === 'NOT_LOGGED_IN';
+            const needReauth = value.code === 'DOCS_NEED_REAUTH' || value.reason === 'NEED_REAUTH';
+            const code = notLoggedIn ? 'DOCS_NOT_LOGGED_IN' : needReauth ? 'DOCS_NEED_REAUTH' : value.code;
+            const reason = notLoggedIn ? 'NOT_LOGGED_IN' : needReauth ? 'NEED_REAUTH' : value.reason;
+            const message = notLoggedIn ? `尚未连接云文档，${LOGIN_GUIDANCE}`
+              : needReauth ? `云文档授权已失效，${REAUTH_GUIDANCE}`
+                : value.message;
+            return { kind: 'doc-error', code, reason, message };
+          }
           const status = value?.status ?? {};
+          // 首次登录 / 授权失效时也要出对话卡片，客户端才能在错误行就地给「云文档授权」按钮；
+          // 否则模型只回一句纯文本，用户得自己翻到设置页。
+          if (status.connected !== true) {
+            const needReauth = status.state === 'expired' || status.state === 'mismatch';
+            return {
+              kind: 'doc-error',
+              code: needReauth ? 'DOCS_NEED_REAUTH' : 'DOCS_NOT_LOGGED_IN',
+              reason: needReauth ? 'NEED_REAUTH' : 'NOT_LOGGED_IN',
+              message: needReauth ? `云文档授权已失效，${REAUTH_GUIDANCE}` : `尚未连接云文档，${LOGIN_GUIDANCE}`,
+            };
+          }
           return {
             kind: 'doc-account',
-            connected: status.connected === true,
-            state: String(status.state ?? 'unknown'),
+            connected: true,
+            state: String(status.state ?? 'connected'),
             // 卡片进会话日志，所以只放绑定状态与脱敏账号，不放姓名。
             binding: String(value?.binding ?? status.binding ?? 'unverified'),
             account: String(status.account ?? ''),

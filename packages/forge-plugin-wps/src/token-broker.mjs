@@ -23,8 +23,8 @@ export const FRESH_SKEW_MS = 5 * 60 * 1000;
  * `account.login`），让首次登录、授权失效、切换网络三种情况都能直接照着操作，
  * 而不是只甩一句「请先登录」。错误码与 reason 保持机器可读，文案只补人读的行动路径。
  */
-const LOGIN_GUIDANCE = '请打开「设置 → 云文档」点击「登录云文档」完成授权后重试';
-const REAUTH_GUIDANCE = '请打开「设置 → 云文档」点击「登录云文档」重新授权后重试';
+export const LOGIN_GUIDANCE = '请打开「设置 → 云文档」点击「云文档授权」完成授权后重试';
+export const REAUTH_GUIDANCE = '请打开「设置 → 云文档」点击「云文档授权」重新授权后重试';
 
 /**
  * @param {{
