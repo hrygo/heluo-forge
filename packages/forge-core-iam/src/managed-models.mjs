@@ -332,7 +332,7 @@ export const assertSendableCredential = key => {
  * A stored selection maps model id → overrides. An empty object is a real
  * value: it means "enabled, but nothing overridden".
  */
-function normalizeSelection(value, { restoring = false, models, deferCompaction = false } = {}) {
+function normalizeSelection(value, { restoring = false, models, deferCompaction = false, maxContextWindow = MAX_USER_CONTEXT_WINDOW } = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const baseById = restoring && Array.isArray(models)
     ? new Map(models.filter(m => m && typeof m.id === 'string').map(m => [m.id, m]))
@@ -346,7 +346,7 @@ function normalizeSelection(value, { restoring = false, models, deferCompaction 
     // New submissions are validated before normalization in applyOptions.
     if (restoring) {
       fields = restoreModelOption(fields, {
-        maxContextWindow: MAX_USER_CONTEXT_WINDOW,
+        maxContextWindow,
         model: baseById?.get(id),
         compactionBudget: DEFAULT_COMPACTION_BUDGET,
         deferCompaction,
@@ -530,6 +530,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   requestHeaders = async () => (await host.loader.import('@deepseek-ai/dsh-llm')).attributionHeaders(),
   getHostDefaultModel = () => safeGet(host, 'agentDefaultModel'), retryDelays = RETRY_DELAYS,
   recoveryTimeoutMs = MODEL_STREAM_RECOVERY_TIMEOUT_MS, onChange }) {
+  const maxContextWindow = Number.isSafeInteger(config?.maxContextWindow) && config.maxContextWindow > 0 ? config.maxContextWindow : MAX_USER_CONTEXT_WINDOW;
   if (typeof host.on !== 'function' || typeof host.llm?.registerAdapter !== 'function') {
     const off = host.on?.('llm/stream', request => (async function* () {
       const code = 'ENTERPRISE_MODELS_UNAVAILABLE';
@@ -1401,7 +1402,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         manualModels = []; manualTruncated = 0;
         return;
       }
-      modelOptions = normalizeSelection(saved.models, { restoring: true, deferCompaction: true });
+      modelOptions = normalizeSelection(saved.models, { restoring: true, deferCompaction: true, maxContextWindow });
       defaultModelId = typeof saved.defaultModelId === 'string' ? saved.defaultModelId : null;
       manualModels = Array.isArray(saved.manual) ? saved.manual.map((entry) => ({ ...entry })) : [];
       manualTruncated = Number.isInteger(saved.manualTruncated) ? saved.manualTruncated : 0;
@@ -1595,7 +1596,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       } else if (!nextDefault || !callable(nextDefault) || !nextRawModels.some(m => m.id === nextDefault)) {
         nextDefault = nextRawModels.find(m => callable(m))?.id ?? null;
       }
-      nextOptions = normalizeSelection(nextOptions, { restoring: true, models: nextRawModels, deferCompaction: true });
+      nextOptions = normalizeSelection(nextOptions, { restoring: true, models: nextRawModels, deferCompaction: true, maxContextWindow });
       const entries = applyModelOptions(nextRawModels, nextOptions);
       if (!builtLocally || !isDeepStrictEqual(available, entries)) {
         await refreshAdapter(connection, entries, current, settings);
@@ -1999,7 +2000,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     const requestedDefault = typeof extra?.defaultModelId === 'string' ? extra.defaultModelId.trim() : '';
     if (nextOptions !== undefined) {
       const validation = validateModelOptions(nextOptions, {
-        maxContextWindow: MAX_USER_CONTEXT_WINDOW,
+        maxContextWindow,
         models: rawModels,
         compactionBudget: DEFAULT_COMPACTION_BUDGET,
       });
@@ -2043,7 +2044,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     const merged = defaultSource ? selection : undefined;
     const nextManual = merged?.manual ?? manualModels;
     const nextRawModels = merged ? mergeAvailableModels(catalogModels, nextManual) : rawModels;
-    const savedOptions = merged?.models ? normalizeSelection(merged.models, { restoring: true, models: nextRawModels, deferCompaction: true }) : nextMap;
+    const savedOptions = merged?.models ? normalizeSelection(merged.models, { restoring: true, models: nextRawModels, deferCompaction: true, maxContextWindow }) : nextMap;
     const nextModels = applyModelOptions(nextRawModels, savedOptions);
     let install;
     if (nextRawModels.length > 0) {
@@ -2214,7 +2215,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       if (!inSample && !disposed) sample();
       return {
         managed: true, configured: true,
-        maxContextWindow: MAX_USER_CONTEXT_WINDOW,
+        maxContextWindow,
         compactionBudget: { ...DEFAULT_COMPACTION_BUDGET },
         state: catalogState, error: catalogError,
         ...(catalogTruncated > 0 ? { catalogTruncated } : {}),

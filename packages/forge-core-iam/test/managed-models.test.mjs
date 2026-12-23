@@ -2570,3 +2570,32 @@ test('updating visible manual model while gateway is unreachable preserves singl
   assert.equal(big.contextWindow, 1000000);
   assert.equal(big.maxTokens, 256000);
 });
+
+test('managed model runtime enforces SSOT config.maxContextWindow across view, validation, and restore clamping', async t => {
+  const savedSelection = {
+    saved: true,
+    subject: 'user-1',
+    defaultModelId: 'chat',
+    models: { chat: { contextWindow: '1M', maxTokens: '32K' } },
+    manual: [],
+  };
+  const f = fixture({
+    config: { maxContextWindow: 512000 },
+    fetch: async () => new Response(JSON.stringify({
+      data: [{ id: 'chat', capabilities: { context_length: 1000000, max_output_tokens: 64000 } }],
+    })),
+    selection: structuredClone(savedSelection),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  assert.equal(f.runtime.getView().maxContextWindow, 512000);
+  // Restored 1M override is clamped to configured SSOT maxContextWindow (512K), not hardcoded 256K
+  assert.equal(f.runtime.getView().modelOptions.chat.contextWindow, '512K');
+  assert.equal(f.runtime.getView().models[0].contextWindow, 512000);
+  // Submitting 512K succeeds, submitting 1M is rejected
+  await f.runtime.updateModelOptions({ chat: { contextWindow: '512K', maxTokens: '32K' } });
+  await assert.rejects(
+    () => f.runtime.updateModelOptions({ chat: { contextWindow: '1M', maxTokens: '32K' } }),
+    err => err?.code === 'IAM_REQUEST_INVALID',
+  );
+});

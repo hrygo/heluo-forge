@@ -225,3 +225,13 @@ test('redirectPath rejects the site root and trailing slashes', () => {
     assert.ok(result.issues.some((entry) => entry.path[0] === 'redirectPath'), redirectPath);
   }
 });
+
+test('maxContextWindow defaults to 256000 and accepts custom positive safe integer from SSOT config', () => {
+  assert.equal(validateConfig({}).value.maxContextWindow, 256000);
+  assert.equal(validateConfig({ maxContextWindow: 512000 }).value.maxContextWindow, 512000);
+  for (const bad of [0, -1, 1.5, '256K', Number.MAX_SAFE_INTEGER + 1]) {
+    const res = validateConfig({ maxContextWindow: bad });
+    assert.ok(res.issues, `expected validation issue for ${String(bad)}`);
+    assert.deepEqual(res.issues.map(i => i.path[0]), ['maxContextWindow']);
+  }
+});

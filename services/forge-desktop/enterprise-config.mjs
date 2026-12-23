@@ -181,6 +181,10 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         sensitivity: 'private', kind: 'integer', required: false,
         description: '同一模型步骤内流中断的重试上限，缺省 5，0 表示不重试',
       },
+      maxContextWindow: {
+        sensitivity: 'private', kind: 'integer', required: false,
+        description: '企业模型上下文窗口的系统强制上限（Token 数），缺省 256000（256K）；任何用户设置及历史配置恢复均不得超过此上限',
+      },
       gatewayConsoleUrl: {
         sensitivity: 'private', kind: 'url', required: false,
         description: '企业网关控制台地址，可选，供用户在客户端跳转查看或管理个人网关 Key',
