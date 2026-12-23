@@ -499,13 +499,15 @@ test('retired accepted stream maker option cannot enter a private patch', () => 
 });
 
 test('private patches carry enterprise stream recovery settings as numbers', () => {
-  const input = { ...ENV, 'plugin.iam.modelStreamIdleTimeoutMs': '610000', 'plugin.iam.modelStreamMaxRetries': '0' };
+  const input = { ...ENV, 'plugin.iam.modelStreamIdleTimeoutMs': '610000', 'plugin.iam.modelStreamMaxRetries': '0', 'plugin.iam.maxContextWindow': '128000' };
   const config = buildConfig(input);
   const entries = readBundleEntries(publicTarball(), { withContent: true });
   const built = buildPrivateTarball({ entries, version: '0.2.0', config, baseSha256: 'a'.repeat(64) });
   assert.match(built.patch, /modelStreamIdleTimeoutMs: 610000/u);
   assert.match(built.patch, /modelStreamMaxRetries: 0/u);
+  assert.match(built.patch, /maxContextWindow: 128000/u);
   expectCode(() => buildConfig({ ...input, 'plugin.iam.modelStreamIdleTimeoutMs': '900001' }), 'CONFIG_INVALID');
+  expectCode(() => buildConfig({ ...input, 'plugin.iam.maxContextWindow': '0' }), 'CONFIG_INVALID');
 });
 
 test('confidential private patches carry the explicit HTTP opt-in for either Discovery protocol', () => {

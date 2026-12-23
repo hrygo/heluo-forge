@@ -574,6 +574,9 @@ test('a bad value is refused by name, before anything is built', () => {
     ['plugin.iam.gatewayConsoleUrl', 'not-a-url', /plugin\.iam\.gatewayConsoleUrl must be an https URL/],
     ['plugin.iam.modelStreamIdleTimeoutMs', 'soon', /plugin\.iam\.modelStreamIdleTimeoutMs must be a non-negative integer/],
     ['plugin.iam.modelStreamMaxRetries', '-1', /plugin\.iam\.modelStreamMaxRetries must be a non-negative integer/],
+    ['plugin.iam.maxContextWindow', '0', /plugin\.iam\.maxContextWindow must be a positive safe integer/],
+    ['plugin.iam.maxContextWindow', '-1', /plugin\.iam\.maxContextWindow must be a non-negative integer/],
+    ['plugin.iam.maxContextWindow', '256K', /plugin\.iam\.maxContextWindow must be a non-negative integer/],
     ['plugin.iam.discoveryUrl', 'ftp://idp-7f3a.corp.example', /plugin\.iam\.discoveryUrl must be an https URL/],
     ['plugin.iam.revocationEndpoint', 'https://idp-7f3a.corp.example/revoke?token=bad-9c1d', /plugin\.iam\.revocationEndpoint must be an https URL/],
     // A value of the document is one line: a line break in it is refused by the parser, before any plugin sees the value.

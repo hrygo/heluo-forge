@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import iamManifest from '../package.json' with { type: 'json' };
 import { IamError } from '../src/errors.mjs';
-import { applyModelOptions, buildThinkingLevelMap, createManagedModelRuntime, createNativeGatewayAdapter, validateManagedModels } from '../src/managed-models.mjs';
+import { applyModelOptions, buildThinkingLevelMap, createManagedModelRuntime, createNativeGatewayAdapter, DEFAULT_COMPACTION_BUDGET, maxSolvableMaxTokens, validateManagedModels } from '../src/managed-models.mjs';
 import { createModelFailureLogger } from '../src/model-failure-log.mjs';
 
 const configuration = { baseURL: 'https://gateway.corp.example/v1' };
@@ -2598,4 +2598,31 @@ test('managed model runtime enforces SSOT config.maxContextWindow across view, v
     () => f.runtime.updateModelOptions({ chat: { contextWindow: '1M', maxTokens: '32K' } }),
     err => err?.code === 'IAM_REQUEST_INVALID',
   );
+});
+
+test('lowering SSOT config.maxContextWindow below 256K caps undeclared defaults and clamps saved overrides', async t => {
+  const savedSelection = {
+    saved: true,
+    subject: 'user-1',
+    defaultModelId: 'chat',
+    models: { chat: { contextWindow: '256K', maxTokens: '128K' } },
+    manual: [],
+  };
+  const f = fixture({
+    config: { maxContextWindow: 128000 },
+    fetch: async () => new Response(JSON.stringify({
+      data: [{ id: 'chat' }, { id: 'plain' }],
+    })),
+    selection: structuredClone(savedSelection),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  assert.equal(f.runtime.getView().maxContextWindow, 128000);
+  const chat = f.runtime.getView().models.find(m => m.id === 'chat');
+  const plain = f.runtime.getView().models.find(m => m.id === 'plain');
+  assert.equal(plain.contextWindow, 128000);
+  assert.equal(f.runtime.getView().modelOptions.chat.contextWindow, '128K');
+  assert.equal(chat.contextWindow, 128000);
+  const expectedMax = maxSolvableMaxTokens(128000, DEFAULT_COMPACTION_BUDGET);
+  assert.ok(chat.maxTokens <= expectedMax);
 });

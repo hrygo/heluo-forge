@@ -504,6 +504,13 @@ test('DEFAULT_COMPACTION_BUDGET.headroomTokens stays aligned with heluo-compacti
   const match = content.match(/heluo-compaction-defaults[\s\S]*?headroomTokens:\s*(\d+)/u);
   assert.ok(match, 'expected headroomTokens in heluo-compaction-defaults');
   assert.equal(Number(match[1]), DEFAULT_COMPACTION_BUDGET.headroomTokens);
+  const clientPath = fileURLToPath(new URL('../client.js', import.meta.url));
+  const clientContent = readFileSync(clientPath, 'utf8');
+  const clientMatch = clientContent.match(/const DEFAULT_COMPACTION_BUDGET = \{\s*headroomTokens:\s*(\d+),\s*thresholdRatio:\s*([\d.]+),\s*retainRatio:\s*([\d.]+)\s*\};/u);
+  assert.ok(clientMatch, 'expected DEFAULT_COMPACTION_BUDGET literal in client.js');
+  assert.equal(Number(clientMatch[1]), DEFAULT_COMPACTION_BUDGET.headroomTokens);
+  assert.equal(Number(clientMatch[2]), DEFAULT_COMPACTION_BUDGET.thresholdRatio);
+  assert.equal(Number(clientMatch[3]), DEFAULT_COMPACTION_BUDGET.retainRatio);
 });
 
 test('bare decimal strings without K/M suffix are rejected symmetrically with non-integer numbers', () => {

@@ -2090,8 +2090,8 @@ window.__ModuleLoader__.load({
 
     function resolveMaxUserContextWindow(view) {
       const value = view?.modelAccess?.maxContextWindow;
-      return typeof value === 'number' && Number.isFinite(value) && value > 0
-        ? Math.round(value)
+      return Number.isSafeInteger(value) && value > 0
+        ? value
         : MAX_USER_CONTEXT_WINDOW;
     }
 

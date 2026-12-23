@@ -1277,6 +1277,26 @@ test('context window preset availability follows system maxContextWindow from vi
   assert.equal(byLabel('上下文预设 1M 1').props.disabled, false, 'raising maxContextWindow unlocks 1M preset automatically');
 });
 
+test('context window presets above a lowered maxContextWindow are disabled', async t => {
+  const loweredView = {
+    ...view,
+    modelAccess: { ...view.modelAccess, maxContextWindow: 128000 },
+  };
+  const panel = await mountModels(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(loweredView);
+    if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
+      return Response.json({ ok: true, persisted: true, view: loweredView });
+    }
+    throw new Error(`unexpected synthetic request: ${path}`);
+  });
+  t.after(() => panel.close());
+  await panel.findButton(panel.render(), '精细配置 ▼').props.onClick();
+  const byLabel = name => nodes(panel.render()).find(node => node.props['aria-label'] === name);
+  assert.equal(byLabel('上下文预设 256K 1').props.disabled, true, 'lowering maxContextWindow to 128K disables 256K preset');
+  assert.equal(byLabel('上下文预设 1M 1').props.disabled, true, 'lowering maxContextWindow to 128K disables 1M preset');
+  assert.equal(byLabel('上下文预设 128K 1').props.disabled, false, '128K preset remains selectable at 128K limit');
+});
+
 async function contextPanel(t, modelOptions, models, storage) {
   const writes = [];
   const access = { ...view.modelAccess, modelOptions, models, maxContextWindow: 256000 };

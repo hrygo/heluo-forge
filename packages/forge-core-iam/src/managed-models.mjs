@@ -448,20 +448,25 @@ function declaredCompliance(compliance) {
  * Turn one gateway catalogue entry into the runtime model shape. Use built-in
  * defaults for capabilities without a valid gateway declaration.
  */
-function catalogEntry(item) {
+function catalogEntry(item, maxContextWindow = MAX_USER_CONTEXT_WINDOW) {
   const capabilities = item?.capabilities;
   const contextWindow = declaredCapacity(capabilities, CONTEXT_KEYS);
   const maxTokens = declaredCapacity(capabilities, MAX_OUTPUT_KEYS);
   const modalities = declaredModalities(capabilities);
   const streaming = declaredStreaming(capabilities);
   const compliance = declaredCompliance(item?.compliance);
+  const effectiveContextWindow = contextWindow ?? Math.min(DEFAULT_CONTEXT_WINDOW, maxContextWindow);
+  const solvableMax = maxSolvableMaxTokens(effectiveContextWindow, DEFAULT_COMPACTION_BUDGET);
+  const defaultMaxTokens = Number.isSafeInteger(solvableMax) && solvableMax > 0 && solvableMax < DEFAULT_MAX_TOKENS
+    ? solvableMax
+    : DEFAULT_MAX_TOKENS;
   return {
     id: item.id,
     name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : item.id,
     gatewayContextWindow: contextWindow ?? null,
     gatewayMaxTokens: maxTokens ?? null,
-    contextWindow: contextWindow ?? DEFAULT_CONTEXT_WINDOW,
-    maxTokens: maxTokens ?? DEFAULT_MAX_TOKENS,
+    contextWindow: effectiveContextWindow,
+    maxTokens: maxTokens ?? defaultMaxTokens,
     input: modalities ?? ['text'],
     inputModalities: modalities ?? ['text'],
     ...(streaming === undefined ? {} : { streaming }),
@@ -470,7 +475,7 @@ function catalogEntry(item) {
 }
 
 /** Bound discovery: no redirects, ambient credentials, arbitrary error body or stale results. */
-async function discover(connection, signal, fetcher, headers) {
+async function discover(connection, signal, fetcher, headers, maxContextWindow = MAX_USER_CONTEXT_WINDOW) {
   const response = await fetcher(`${connection.baseURL}/models`, {
     headers: { ...headers, authorization: `Bearer ${connection.key}`, accept: 'application/json' },
     redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
@@ -501,7 +506,7 @@ async function discover(connection, signal, fetcher, headers) {
   const discovered = body.data.map(item => {
     if (!isModelId(item?.id) || seen.has(item.id)) throw error('ENTERPRISE_MODEL_CATALOG_INVALID');
     seen.add(item.id);
-    return catalogEntry(item);
+    return catalogEntry(item, maxContextWindow);
   });
   // Sort before trimming: the retained subset must not depend on the order the
   // gateway happened to answer in, or an already enabled model could vanish
@@ -539,7 +544,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     })(), { global: true });
     return {
       ready: Promise.resolve(), refresh: async () => { throw error('ENTERPRISE_MODELS_UNAVAILABLE'); },
-      getView: () => ({ managed: true, state: 'error', error: 'ENTERPRISE_MODELS_UNAVAILABLE', models: [] }),
+      getView: () => ({ managed: true, maxContextWindow, compactionBudget: { ...DEFAULT_COMPACTION_BUDGET }, state: 'error', error: 'ENTERPRISE_MODELS_UNAVAILABLE', models: [] }),
       dispose: async () => { off?.(); }
     };
   }
@@ -1560,7 +1565,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         const headers = Object.fromEntries(applyEnterpriseHeaders(hostHeaders, undefined, undefined));
         if (settings) await settings.verify();
         current();
-        directory = await discover(connection, AbortSignal.any([lifetime.signal, renewLease().signal]), fetcher, headers);
+        directory = await discover(connection, AbortSignal.any([lifetime.signal, renewLease().signal]), fetcher, headers, maxContextWindow);
       } catch (cause) {
         current();
         directoryFailed = true;
