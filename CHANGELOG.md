@@ -8,6 +8,18 @@
 
 ## [Unreleased]
 
+## [0.3.1-test.6] - 2026-12-23
+
+统一企业研发工具（IAM / DevOps / Gitee）仅通过运行期依赖托管判定安装就绪并简化设置页，检查更新与自动更新同步联动 Teamflow 与运行期依赖；同时为云文档插件的连接状态查询补充对话卡片与直达授权登录按钮。
+
+### Changed
+
+- 统一企业研发工具（IAM / DevOps / Gitee）仅基于 runtime-deps 判定安装就绪，移除 DevOps 与 Gitee 高级设置/手动选择位置及「工作方式与常见调整」，并使顶部自动更新、检查更新与重新检测同时联动 Teamflow 与 runtime-deps（#1267）
+
+### Fixed
+
+- 修复云文档插件在对话框查询连接状态时缺少可点击登录按钮的问题：为连接状态工具补对话卡片，未登录或授权失效时可直接点击「云文档授权」发起授权（#1266）。
+
 ## [0.3.1-test.5] - 2026-12-23
 
 本版全面打通基于统一运行期依赖的研发 CLI 与 IAM 认证链路，DOP 工作台上线「研发」一级页签与五平台「待处理流程」汇聚并支持全量分队搜索，小原 AI 助手接通企业云文档成品交付与桌面统一扫码绑定，云文档插件优化登录引导与分享链接识别。同时调整企业模型默认输出上限至 32K 并支持上下文上限统一配置，退役旧版安装器 CLI 工具链注入逻辑，修复桌面壳环境注入、离线升级安装、凭据目录校验、Gitee 状态误报及发布作业托管 Runner 分配重试等多项问题。
@@ -437,7 +449,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.5...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.6...HEAD
+[0.3.1-test.6]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.5...v0.3.1-test.6
 [0.3.1-test.5]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.4...v0.3.1-test.5
 [0.3.1-test.4]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.3...v0.3.1-test.4
 [0.3.1-test.3]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.2...v0.3.1-test.3
