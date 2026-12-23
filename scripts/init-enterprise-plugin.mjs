@@ -5815,9 +5815,10 @@ async function settleNetworkZone(plan, { profileDir, dryRun, lines, warnings }) 
 // 终端取包的企业源随员工包交付，开发测试网与办公网各一组：一个 npm 源、一个 Python 包索引。
 // 安装器判定网络区域后取当前网络的那一组，写进包管理器各自读取的文件：
 //
-//   <profile>/.npmrc  安装器自己的文件，默认的 registry 就是它。区域确定之后、任何一次联网取包
-//                     之前写入：`dsh plugin` 在 profile 目录里运行包内 pnpm，工具链与伴随包
-//                     安装读的就是这一份。
+//   <profile>/.npmrc  安装器自己的文件，默认的 registry 就是它。在离线插件操作（卸载、离线安装、
+//                     小原离线装配）全部完成之后、首次联网取包（工具链）或成功落盘区域之前写入：
+//                     避免旧 profile 在 --offline 下因源切换缺少本地离线元数据，同时确保工具链
+//                     与后续伴随包联网取包读到企业源。
 //   ~/.npmrc          用户级，只在安装的成功路径上写。
 //   pip 的用户配置    macOS、Linux 为 ~/.config/pip/pip.conf，Windows 为 %APPDATA%\pip\pip.ini；
 //                     写 [global] 小节的 index-url，地址是 http 时同时写 trusted-host。
@@ -6605,9 +6606,13 @@ export async function runInit(input = {}) {
     }
     /** `--json` 的 `packageSources`：profile 与用户级两步写入的结论合在一处。 */
     let packageSources = null;
-    // profile 的 .npmrc 在区域确定后立刻写入，早于这次安装里的任何一次联网取包；演练不写。
-    if (packageSourceRules !== null && !options.dryRun && typeof resolvedNetworkPlan?.zone === 'string') {
-      const zone = resolvedNetworkPlan.zone;
+    // profile/.npmrc 推迟到离线插件卸载、安装与小原离线装配全部完成之后再写（issue #1252）：
+    // 升级旧 profile 时若提前把企业源写进 profile/.npmrc，而 profile 里已有先前沿用户 ~/.npmrc
+    // 装入的依赖（如 @cli-tools/iam、@cli-tools/dop），pnpm 在 --offline 下会因新源缺少本地
+    // 离线元数据报 ERR_PNPM_NO_OFFLINE_META。只在首次联网取包（工具链安装）前或成功收尾写入
+    // 区域记录时落盘，演练不写。
+    const ensureProfilePackageSources = (zone = resolvedNetworkPlan?.zone) => {
+      if (packageSources !== null || packageSourceRules === null || options.dryRun || typeof zone !== 'string') return;
       const profileNpmrcPath = join(resolve(profile.dir), '.npmrc');
       try {
         const stat = lstatSync(profileNpmrcPath, { throwIfNoEntry: false });
@@ -6621,7 +6626,7 @@ export async function runInit(input = {}) {
       }
       packageSources = settlePackageSources({ stage: 'profile', zone, group: packageSourceRules.entries[zone], profileDir: profile.dir, env, home, dryRun: false, lines, warnings });
       profileNpmrcWritten = packageSources?.files?.profileNpmrc?.status === 'written';
-    }
+    };
     // 小原随包走自己的装配，但适用与否是同一条规则：清单为它声明了区域，而当前区域未判定或不在其中时，
     // 这次交付按包里没有小原处理。此前已经装好的小原不动，与其它扩展一致。
     const xiaoyuanDelivery = input.desktopXiaoyuan !== undefined && foundation !== null
@@ -6902,7 +6907,8 @@ export async function runInit(input = {}) {
       if (packageSourceRules !== null && typeof network?.zone === 'string') {
         const zone = network.zone;
         const group = packageSourceRules.entries[zone];
-        // 真安装里 profile 的 .npmrc 已在区域确定时写入；演练里它与其余几处一样只是报告。
+        if (!dryRun) ensureProfilePackageSources(zone);
+        // 演练里 profile 的 .npmrc 与其余几处一样只是报告；真安装里已在首次联网取包前或上面落盘。
         const settled = [
           settlePackageSources({ stage: 'user', zone, group, env, home, dryRun, lines, warnings }),
           ...(dryRun ? [settlePackageSources({ stage: 'profile', zone, group, profileDir: profile.dir, env, home, dryRun, lines, warnings })] : []),
@@ -6993,15 +6999,6 @@ export async function runInit(input = {}) {
         await pinSuiteMembers({ packageStep: pinStep, profile, lines });
       }
       const verification = await timed('verify', verify)();
-      // 与另外两条安装分支一致：插件核验完成后才准备工具链；工具链失败不回滚插件。
-      if (toolchainWanted) {
-        if (deferToolchain && foundation !== null) {
-          toolchain = { status: 'deferred' };
-        } else {
-          toolchain = await installCliToolchain({ exec, ...(toolExec === undefined ? {} : { toolExec: resolveExec(toolExec) }), launch, env, profile, lines, warnings });
-          mark('toolchain');
-        }
-      }
       let secret;
       let credentialWriteStarted = false;
       try {
@@ -7015,6 +7012,16 @@ export async function runInit(input = {}) {
       }
       const xiaoyuan = await completeXiaoyuan();
       mark('xiaoyuan');
+      // 离线插件核验与小原离线装配完成后再写入 profile/.npmrc 并准备工具链（issue #1252）；工具链失败不回滚插件。
+      if (toolchainWanted) {
+        if (deferToolchain && foundation !== null) {
+          toolchain = { status: 'deferred' };
+        } else {
+          ensureProfilePackageSources();
+          toolchain = await installCliToolchain({ exec, ...(toolExec === undefined ? {} : { toolExec: resolveExec(toolExec) }), launch, env, profile, lines, warnings });
+          mark('toolchain');
+        }
+      }
       if (nextEngineeringState !== null) writeEngineeringState(profile, nextEngineeringState);
       const waitingForIam = secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
@@ -7274,17 +7281,18 @@ export async function runInit(input = {}) {
         verify: timed('verify', verify), readDump, oldDump: rollbackDump, provision: timed('provision', provision), foundation, lines,
         nextEngineeringState,
       });
-      // 工具链放在插件安装成功之后：插件失败回滚时不留工具链半成品；成功后再保证工具就绪。
+      const xiaoyuan = await completeXiaoyuan();
+      mark('xiaoyuan');
+      // 工具链放在离线插件与小原装配成功之后：既避免回滚留半成品，也确保 profile/.npmrc 不干扰离线操作（issue #1252）。
       if (toolchainWanted) {
         if (deferToolchain) {
           toolchain = { status: 'deferred' };
         } else {
+          ensureProfilePackageSources();
           toolchain = await installCliToolchain({ exec, ...(toolExec === undefined ? {} : { toolExec: resolveExec(toolExec) }), launch, env, profile, lines, warnings });
           mark('toolchain');
         }
       }
-      const xiaoyuan = await completeXiaoyuan();
-      mark('xiaoyuan');
       if (nextEngineeringState !== null) writeEngineeringState(profile, nextEngineeringState);
       await installFirstInstallCompanions();
       const waitingForIam = installed.secret.status === 'pending-discovery';

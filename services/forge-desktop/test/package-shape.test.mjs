@@ -332,3 +332,11 @@ test('桌面入口在 node_modules/.modules.yaml 不存在时跳过 pnpmStore �
   assert.match(main, /existsSync\(join\(cwd,\s*'node_modules',\s*'\.modules\.yaml'\)\)\)\s*return null;/u);
   assert.match(main, /installerMatchesBundled:\s*\(path\)\s*=>\s*installerMatchesBundled\(path,\s*BUNDLED_INSTALLER\)/u);
 });
+
+test('桌面入口 will-quit 仅在 app.isReady() 后注销全局快捷键且不阻断 telemetry.stop (issue #1252)', async () => {
+  const main = await readFile(join(PKG_ROOT, 'src', 'main.mjs'), 'utf8');
+  assert.match(
+    main,
+    /electron\.app\.on\('will-quit',\s*\(\)\s*=>\s*\{[\s\S]*?electron\.app\.isReady\(\)[\s\S]*?try\s*\{[\s\S]*?electron\.globalShortcut\?\.unregisterAll\?\.\(\);[\s\S]*?\}\s*catch[\s\S]*?telemetry\?\.stop\(\);[\s\S]*?\}\);/u,
+  );
+});

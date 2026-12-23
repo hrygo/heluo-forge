@@ -314,7 +314,13 @@ async function main() {
     onError: code => SHELL_LOG.warn('telemetry.unavailable', { code }),
   });
   electron.app.on('will-quit', () => {
-    electron.globalShortcut?.unregisterAll?.();
+    if (typeof electron.app.isReady !== 'function' || electron.app.isReady()) {
+      try {
+        electron.globalShortcut?.unregisterAll?.();
+      } catch {
+        // Electron refuses globalShortcut before app ready; never block teardown.
+      }
+    }
     telemetry?.stop();
   });
   // The system file-manager entries that launch this shell with `--heluo-action`.
