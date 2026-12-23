@@ -296,14 +296,16 @@ test('a backend that fails to close is still unprovided', async () => {
   assert.equal(ctx.provided.has('credentials'), false, '关闭失败也必须解除凭据提供方');
 });
 
-test('a storage directory inside a git work tree is refused at mount', async (t) => {
+test('a storage directory inside a git work tree is allowed at mount', async (t) => {
   const repository = outsideRepositoryTmp('forge-keychain-repo-');
   t.after(() => rmSync(repository, { recursive: true, force: true }));
   mkdirSync(join(repository, '.git'));
   const ctx = fakeContext();
-  assert.throws(() => apply(ctx, { storeDirectory: join(repository, 'credentials') }),
-    (error) => error.code === 'KEYCHAIN_FILE_INSIDE_REPOSITORY');
-  assert.equal(ctx.provided.size, 0);
+  const dispose = apply(ctx, { storeDirectory: join(repository, 'credentials') });
+  t.after(dispose);
+  const provider = ctx.provided.get('credentials');
+  await provider.set('SYNTHETIC_GIT_REF', 'synthetic-value');
+  assert.equal((await provider.resolve('SYNTHETIC_GIT_REF'))?.value, 'synthetic-value');
 });
 
 test('storeDirectory is validated and carried into the platform backend', () => {

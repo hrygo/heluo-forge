@@ -32,25 +32,6 @@ function existingAncestor(path) {
   return current;
 }
 
-/**
- * A credential document that lives inside a git work tree is one `git add -A`
- * away from being published. Refuse it at mount instead of trusting the caller
- * to have picked a directory outside the repository.
- */
-function assertDirectoryOutsideRepository(path) {
-  let current = realpathSync(existingAncestor(path));
-  for (;;) {
-    if (existsSync(join(current, '.git'))) {
-      throw new KeychainProviderError(
-        'KEYCHAIN_FILE_INSIDE_REPOSITORY',
-        'credential storage must be outside a git work tree',
-      );
-    }
-    const parent = dirname(current);
-    if (parent === current) return;
-    current = parent;
-  }
-}
 
 function physicalStoreDirectory(directory) {
   // Resolve the parent without creating the store or following a final
@@ -201,9 +182,7 @@ export function defaultStoreDirectory() {
 }
 
 function storeDirectory(directory) {
-  const selected = resolve(directory || defaultStoreDirectory());
-  assertDirectoryOutsideRepository(selected);
-  return selected;
+  return resolve(directory || defaultStoreDirectory());
 }
 
 /** Open only the read operations needed by offline CLI clients. */

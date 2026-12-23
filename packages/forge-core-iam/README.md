@@ -219,7 +219,7 @@ node --test packages/forge-core-iam/test/login.test.mjs
 }
 ```
 
-以下配置将凭据库存放于隔离测试目录；路径须位于 Git 工作区外：
+以下配置将凭据库存放于隔离测试目录：
 
 ```json
 {

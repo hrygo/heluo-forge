@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { initialKeyBinding, validateKeyBinding } from './key-auth.mjs';
-import { assertOutsideRepository, createKeyPaths } from './key-paths.mjs';
+import { createKeyPaths } from './key-paths.mjs';
 
 const error = (code, message) => Object.assign(new Error(message), { code });
 
@@ -78,7 +78,6 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
     // Admitted operations may still need to open or retry while close drains them.
     if (closed) throw error('CRED_STORE_UNAVAILABLE', 'credential store is closed');
     if (pendingInitialization) throw error('CRED_KEY_UNAVAILABLE', 'credential store initialization is incomplete');
-    assertOutsideRepository(directory);
     const keyPresent = keyExists();
     if (db) {
       if (!keyPresent) throw error('CRED_KEY_UNAVAILABLE', 'credential keyring is unavailable');
@@ -223,7 +222,6 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
       }
     }
     if (db) { await retryRead(() => open()); return; }
-    assertOutsideRepository(directory);
     const keyPresent = keyExists();
     if (!existsSync(path) && keyPresent) {
       throw error('CRED_STORE_UNAVAILABLE', 'orphaned keyring exists');

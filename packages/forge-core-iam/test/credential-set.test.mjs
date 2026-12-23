@@ -150,13 +150,14 @@ test('--deliver-secret refuses a malformed command, an unusable reference and an
 test('--deliver-secret reports a store that cannot be opened by its code, without the value or the path', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'forge-credential-set-store-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const repository = join(root, 'repo');
-  await mkdir(join(repository, '.git'), { recursive: true });
-  const result = await runner({ HELUO_FORGE_STORE_DIRECTORY: join(repository, 'store') })([ENTRY, '--ref', 'valid_ref'], 'synthetic-token');
+  const store = join(root, 'store');
+  await mkdir(`${store}.keys`, { mode: 0o700 });
+  await writeFile(join(`${store}.keys`, 'credentials.sqlite'), 'synthetic', { mode: 0o600 });
+  const result = await runner({ HELUO_FORGE_STORE_DIRECTORY: store })([ENTRY, '--ref', 'valid_ref'], 'synthetic-token');
   assert.equal(result.code, 4);
-  assert.match(result.stderr, /IAM_CREDENTIAL_PROVISION_FAILED: .*KEYCHAIN_FILE_INSIDE_REPOSITORY/u);
+  assert.match(result.stderr, /IAM_CREDENTIAL_PROVISION_FAILED: .*CRED_STORE_PATH_CONFLICT/u);
   assert.doesNotMatch(result.stderr, /synthetic-token|forge-credential-set-store/u);
-  await assert.rejects(readFile(join(repository, 'store', 'credentials.sqlite')), { code: 'ENOENT' });
+  await assert.rejects(readFile(join(store, 'credentials.sqlite')), { code: 'ENOENT' });
 });
 
 // A terminal on stdin would echo what is typed. No test runner has one, so the

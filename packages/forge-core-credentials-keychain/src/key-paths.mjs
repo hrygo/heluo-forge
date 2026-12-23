@@ -32,22 +32,6 @@ function within(parent, child) {
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`));
 }
 
-export function assertOutsideRepository(path) {
-  let current = path;
-  while (!stat(current)) {
-    const parent = dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-  current = realpath(current);
-  for (;;) {
-    if (stat(join(current, '.git'))) throw error('CRED_STORE_PATH_CONFLICT', 'credential storage must be outside a git work tree');
-    const parent = dirname(current);
-    if (parent === current) return;
-    current = parent;
-  }
-}
-
 export function createKeyPaths(input) {
   const directory = resolve(input);
   const keyDirectory = `${directory}.keys`;
@@ -58,8 +42,6 @@ export function createKeyPaths(input) {
   }
 
   function inspect() {
-    assertOutsideRepository(directory);
-    assertOutsideRepository(keyDirectory);
     const data = directoryInfo(directory);
     const keys = directoryInfo(keyDirectory);
     if (data && keys) {
@@ -70,7 +52,7 @@ export function createKeyPaths(input) {
       }
     }
     const isKeyDirectory = (process.platform === 'win32' ? directory.toLowerCase() : directory).endsWith('.keys');
-    if ((keys && (stat(join(keyDirectory, 'credentials.sqlite')) || stat(join(keyDirectory, '.git'))))
+    if ((keys && stat(join(keyDirectory, 'credentials.sqlite')))
         || (isKeyDirectory && stat(join(directory.slice(0, -5), 'credentials.sqlite')))) {
       throw error('CRED_STORE_PATH_CONFLICT', 'credential directory has another purpose');
     }
