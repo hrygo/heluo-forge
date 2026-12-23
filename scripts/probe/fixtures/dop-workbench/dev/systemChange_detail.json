@@ -1,0 +1,395 @@
+{
+  "acceptanceEndDate": null,
+  "acceptanceStartDate": null,
+  "aiAssisted": null,
+  "aiAssistedEndDate": null,
+  "aiAssistedStartDate": null,
+  "analysisEndDate": null,
+  "analysisStartDate": null,
+  "assignee": {
+    "avatarDecor": {
+      "frameId": null
+    },
+    "blocked": 0,
+    "email": "user03[at]corp.example",
+    "firstOrg": {
+      "code": "ORG-MOCK-001",
+      "name": "示例部门9"
+    },
+    "loginCode": "000007",
+    "name": "示例用户7",
+    "secondOrg": {
+      "code": "ORG-MOCK-002",
+      "name": "示例部门10"
+    },
+    "sex": "男",
+    "state": null,
+    "type": {
+      "id": "supplier",
+      "name": "厂商员工"
+    }
+  },
+  "code": "CHG-MOCK-1002",
+  "completeDate": null,
+  "completedPoint": null,
+  "coreSystem": false,
+  "createDate": "2026-12-04 10:37:01",
+  "createUser": {
+    "avatarDecor": {
+      "frameId": "specification_expert"
+    },
+    "blocked": 0,
+    "email": "user02[at]corp.example",
+    "firstOrg": {
+      "code": "ORG-MOCK-001",
+      "name": "示例部门9"
+    },
+    "loginCode": "000002",
+    "name": "示例用户2",
+    "secondOrg": {
+      "code": "ORG-MOCK-002",
+      "name": "示例部门10"
+    },
+    "sex": "男",
+    "state": null,
+    "type": {
+      "id": "employee",
+      "name": "正式员工"
+    }
+  },
+  "deleted": 0,
+  "deployEnvironments": null,
+  "description": "<p>示例需求背景与描述文本。</p>",
+  "devEndDate": null,
+  "devStartDate": null,
+  "devTasks": null,
+  "employeeBusinessWorkload": null,
+  "employeeDevWorkload": 0,
+  "employeeTestWorkload": 0,
+  "evaluations": [],
+  "id": "239b25060a1e4e48b6b0795139018e04",
+  "interfaceAdded": 0,
+  "mainStoryId": null,
+  "manager": {
+    "avatarDecor": {
+      "frameId": "specification_expert"
+    },
+    "blocked": 0,
+    "email": "user02[at]corp.example",
+    "firstOrg": {
+      "code": "ORG-MOCK-001",
+      "name": "示例部门9"
+    },
+    "loginCode": "000002",
+    "name": "示例用户2",
+    "secondOrg": {
+      "code": "ORG-MOCK-002",
+      "name": "示例部门10"
+    },
+    "sex": "男",
+    "state": null,
+    "type": {
+      "id": "employee",
+      "name": "正式员工"
+    }
+  },
+  "mode": {
+    "id": "code_development",
+    "name": "代码开发"
+  },
+  "needWarning": false,
+  "parent": null,
+  "parentId": "a1b482d506b44a1bad233e210e9df2c7",
+  "priority": null,
+  "rank": 1796351821906,
+  "regressionEndDate": null,
+  "regressionStartDate": null,
+  "reqItems": null,
+  "sqlVerificationResult": false,
+  "sqlVerificationReview": false,
+  "state": {
+    "active": 1,
+    "id": "c21fd545abcf4840b08ade56db93b3a4",
+    "name": "新建",
+    "nextStates": [
+      {
+        "active": 1,
+        "checked": null,
+        "id": "c21fd545abcf4840b08ade56db93b3a4",
+        "name": "新建",
+        "sequence": 10,
+        "typeId": "created"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "69794ec3bb34490a8fa649d0c519a2ed",
+        "name": "设计",
+        "sequence": 20,
+        "typeId": "design"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "22863a195d7c465596d1e6e8f05ff06d",
+        "name": "待开发",
+        "sequence": 30,
+        "typeId": "wait_for_dev"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "cc5e763229944cb3ada592cb1ff7291f",
+        "name": "开发中",
+        "sequence": 40,
+        "typeId": "dev"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "3ac4e2d5cb8a418493499d3605e669e3",
+        "name": "待测试",
+        "sequence": 50,
+        "typeId": "wait_for_test"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "0208660c36a64ecfa7b1b16ce59e414b",
+        "name": "SIT测试",
+        "sequence": 60,
+        "typeId": "sit"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "460275ec169e48dba91390a4ac20ee06",
+        "name": "验收测试",
+        "sequence": 70,
+        "typeId": "acceptance"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "6663391780fa4c559895006005a037f3",
+        "name": "回归测试",
+        "sequence": 80,
+        "typeId": "regression"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "1e1317961cc64541a6692a2ac15769b7",
+        "name": "待上线",
+        "sequence": 90,
+        "typeId": "wait_for_release"
+      },
+      {
+        "active": 1,
+        "checked": null,
+        "id": "f3cccbcbc44b4d4c9ebd8622fb3186e7",
+        "name": "已上线",
+        "sequence": 100,
+        "typeId": "released"
+      }
+    ],
+    "sequence": 10,
+    "teamId": "10101",
+    "type": {
+      "id": "created",
+      "name": "新建"
+    }
+  },
+  "storyPoint": null,
+  "subSystems": [
+    {
+      "code": null,
+      "coreSystem": 0,
+      "description": "示例模块1",
+      "id": "c4284d0a58c04ef2bd0610e7eb171354",
+      "isInternet": "0",
+      "name": "示例系统.示例子系统1",
+      "securityControl": null,
+      "sqlVerification": null,
+      "stateId": null,
+      "system": {
+        "code": null,
+        "coreSystem": 0,
+        "description": "示例平台",
+        "id": "a8edc6262273438c9ad47ddca084a5a9",
+        "name": "示例系统",
+        "stateId": "normal",
+        "systemTest": null
+      },
+      "systemId": "a8edc6262273438c9ad47ddca084a5a9",
+      "systemTest": "0",
+      "systemTestManager": null,
+      "testManager": null
+    },
+    {
+      "code": null,
+      "coreSystem": 0,
+      "description": "示例模块2",
+      "id": "dff2419c09304e398664f4a7e032000f",
+      "isInternet": "0",
+      "name": "示例系统.示例子系统2",
+      "securityControl": null,
+      "sqlVerification": null,
+      "stateId": null,
+      "system": {
+        "code": null,
+        "coreSystem": 0,
+        "description": "示例平台",
+        "id": "a8edc6262273438c9ad47ddca084a5a9",
+        "name": "示例系统",
+        "stateId": "normal",
+        "systemTest": null
+      },
+      "systemId": "a8edc6262273438c9ad47ddca084a5a9",
+      "systemTest": "0",
+      "systemTestManager": null,
+      "testManager": null
+    }
+  ],
+  "summary": "示例条目标题（MOCK-1001）",
+  "supplierBusinessWorkload": null,
+  "supplierDevWorkload": 22,
+  "supplierTestWorkload": 0,
+  "tags": [],
+  "team": {
+    "id": "10101",
+    "internalRelease": 1,
+    "managerUser": {
+      "avatarDecor": {
+        "frameId": "specification_expert"
+      },
+      "blocked": 0,
+      "email": "user02[at]corp.example",
+      "firstOrg": {
+        "code": "ORG-MOCK-001",
+        "name": "示例部门9"
+      },
+      "loginCode": "000002",
+      "name": "示例用户2",
+      "secondOrg": {
+        "code": "ORG-MOCK-002",
+        "name": "示例部门10"
+      },
+      "sex": "男",
+      "state": null,
+      "type": {
+        "id": "employee",
+        "name": "正式员工"
+      }
+    },
+    "managers": [
+      {
+        "avatarDecor": null,
+        "blocked": null,
+        "email": null,
+        "firstOrg": null,
+        "loginCode": "000003",
+        "name": "示例用户3",
+        "secondOrg": null,
+        "sex": "男",
+        "state": null,
+        "type": null
+      },
+      {
+        "avatarDecor": null,
+        "blocked": null,
+        "email": null,
+        "firstOrg": null,
+        "loginCode": "000002",
+        "name": "示例用户2",
+        "secondOrg": null,
+        "sex": "男",
+        "state": null,
+        "type": null
+      },
+      {
+        "avatarDecor": null,
+        "blocked": null,
+        "email": null,
+        "firstOrg": null,
+        "loginCode": "000004",
+        "name": "示例用户4",
+        "secondOrg": null,
+        "sex": "男",
+        "state": null,
+        "type": null
+      },
+      {
+        "avatarDecor": null,
+        "blocked": null,
+        "email": null,
+        "firstOrg": null,
+        "loginCode": "000005",
+        "name": "示例用户5",
+        "secondOrg": null,
+        "sex": "女",
+        "state": null,
+        "type": null
+      },
+      {
+        "avatarDecor": null,
+        "blocked": null,
+        "email": null,
+        "firstOrg": null,
+        "loginCode": "000006",
+        "name": "示例用户6",
+        "secondOrg": null,
+        "sex": "男",
+        "state": null,
+        "type": null
+      }
+    ],
+    "name": "示例部门1",
+    "parent": {
+      "id": "9b48b13cd4ec4af19cd5ccabbea0429d",
+      "internalRelease": 0,
+      "managerUser": null,
+      "managers": null,
+      "name": "示例部门2",
+      "parent": null,
+      "signature": null,
+      "type": {
+        "id": "group",
+        "name": "小组"
+      }
+    },
+    "signature": null,
+    "type": {
+      "id": "team",
+      "name": "分队"
+    }
+  },
+  "type": {
+    "id": "system_change",
+    "name": "系统变更"
+  },
+  "updateDate": "2026-12-04 10:37:01",
+  "updateUser": {
+    "avatarDecor": {
+      "frameId": "specification_expert"
+    },
+    "blocked": 0,
+    "email": "user02[at]corp.example",
+    "firstOrg": {
+      "code": "ORG-MOCK-001",
+      "name": "示例部门9"
+    },
+    "loginCode": "000002",
+    "name": "示例用户2",
+    "secondOrg": {
+      "code": "ORG-MOCK-002",
+      "name": "示例部门10"
+    },
+    "sex": "男",
+    "state": null,
+    "type": {
+      "id": "employee",
+      "name": "正式员工"
+    }
+  }
+}

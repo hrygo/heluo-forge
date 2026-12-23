@@ -36,6 +36,7 @@ function assertThinServiceAssembler(source) {
   assert.ok(source.includes('createSessionRuntime'), 'src/service.mjs 必须委托给 createSessionRuntime');
   assert.ok(source.includes('createOverviewDomain'), 'src/service.mjs 必须装配 createOverviewDomain');
   assert.ok(source.includes('createRequirementDomain'), 'src/service.mjs 必须装配 createRequirementDomain');
+  assert.ok(source.includes('createDevDomain'), 'src/service.mjs 必须装配 createDevDomain');
 }
 
 function assertModuleLayerBoundary(relUnix, source, { verifyTargetExists = true } = {}) {
@@ -102,6 +103,7 @@ test('P2 / P9 单向依赖与分域隔离守卫：core 与各 domains 零反向/
   assert.ok(files.some((f) => relative(SRC_DIR, f).replaceAll('\\', '/') === 'shared/session-runtime.mjs'));
   assert.ok(files.some((f) => relative(SRC_DIR, f).replaceAll('\\', '/') === 'domains/overview/service.mjs'));
   assert.ok(files.some((f) => relative(SRC_DIR, f).replaceAll('\\', '/') === 'domains/requirement/service.mjs'));
+  assert.ok(files.some((f) => relative(SRC_DIR, f).replaceAll('\\', '/') === 'domains/dev/service.mjs'));
 
   for (const fullPath of files) {
     const relUnix = relative(SRC_DIR, fullPath).replaceAll('\\', '/');

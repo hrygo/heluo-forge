@@ -569,4 +569,69 @@ test('mock-dop-server 完整仿真 DOP 双轨鉴权、7 路待办、三大进展
   assert.equal(overrideJson.data?.orgShortName, '覆写企业');
   assert.equal(overrideJson.data?.uiLabels?.workbenchTitle, '自定义工作台');
   assert.equal(overrideJson.data?.uiLabels?.rdpPlatformName, 'RDP2');
+
+  // 10. 研发域 7 端点（四角色故事 7/7/1/4、并集 11、系统变更 45 + 翻页、故事下多/单/空三形态、详情/简要/模式字典、外链 HTML）
+  const devAuth = { Authorization: TOKEN };
+  const roleExpect = [
+    ['assignedToMe', 7],
+    ['managedByMe', 7],
+    ['acceptanceByMe', 1],
+    ['createdByMe', 4],
+  ];
+  for (const [role, expectedTotal] of roleExpect) {
+    const r = await fetch(`${base}/asd/api/issue/myIssue/list?typeIds=main_story,assistance_story&${role}=true&pageNum=1&pageSize=10`, {
+      headers: devAuth,
+    });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.totalItems, expectedTotal, `角色 ${role} 故事数应为 ${expectedTotal}`);
+  }
+  const conflictRole = await fetch(`${base}/asd/api/issue/myIssue/list?typeIds=main_story,assistance_story&assignedToMe=true&managedByMe=true`, {
+    headers: devAuth,
+  });
+  assert.equal(conflictRole.status, 400);
+
+  const kpiStory = await (await fetch(`${base}/asd/api/issue/myIssue/list?typeIds=main_story,assistance_story&pageNum=1&pageSize=10`, {
+    headers: devAuth,
+  })).json();
+  assert.equal(kpiStory.totalItems, 11);
+
+  const chgPage1 = await (await fetch(`${base}/asd/api/issue/myIssue/list?typeIds=system_change&pageNum=1&pageSize=10`, {
+    headers: devAuth,
+  })).json();
+  assert.equal(chgPage1.totalItems, 45);
+  assert.equal(chgPage1.pageNum, 1);
+
+  const chgPage2 = await (await fetch(`${base}/asd/api/issue/myIssue/list?typeIds=system_change&pageNum=2&pageSize=10`, {
+    headers: devAuth,
+  })).json();
+  assert.equal(chgPage2.pageNum, 2);
+
+  const chgMulti = await (await fetch(`${base}/asd/api/story/a1b482d506b44a1bad233e210e9df2c7/systemChange/list`, { headers: devAuth })).json();
+  assert.ok(Array.isArray(chgMulti) && chgMulti.length === 4);
+
+  const chgSingle = await (await fetch(`${base}/asd/api/story/e30e39cddd8148689cddf92f1255bfe2/systemChange/list`, { headers: devAuth })).json();
+  assert.ok(Array.isArray(chgSingle) && chgSingle.length === 1);
+
+  const chgEmpty = await (await fetch(`${base}/asd/api/story/00000000000000000000000000000000/systemChange/list`, { headers: devAuth })).json();
+  assert.ok(Array.isArray(chgEmpty) && chgEmpty.length === 0);
+
+  const chgDetail = await (await fetch(`${base}/asd/api/systemChange/one/239b25060a1e4e48b6b0795139018e04`, { headers: devAuth })).json();
+  assert.equal(chgDetail.code, 'CHG-MOCK-1002');
+  assert.equal(chgDetail.mode?.id, 'code_development');
+
+  const chgBrief = await (await fetch(`${base}/asd/api/systemChange/code/CHG-MOCK-1001/brief`, { headers: devAuth })).json();
+  assert.equal(chgBrief.code, 'CHG-MOCK-1001');
+  assert.ok(Array.isArray(chgBrief.state?.nextStates) && chgBrief.state.nextStates.length > 0);
+
+  const chgModes = await (await fetch(`${base}/asd/api/systemChange/mode/all`, { headers: devAuth })).json();
+  assert.ok(Array.isArray(chgModes) && chgModes.length === 4);
+
+  const chgHtml = await fetch(`${base}/dop/asd/systemChange?id=239b25060a1e4e48b6b0795139018e04`);
+  assert.equal(chgHtml.status, 200);
+  assert.ok((await chgHtml.text()).includes('CHG-MOCK-1002'));
+
+  const assistHtml = await fetch(`${base}/dop/asd/assisStoryDetail?id=e30e39cddd8148689cddf92f1255bfe2`);
+  assert.equal(assistHtml.status, 200);
+  assert.ok((await assistHtml.text()).includes('辅办'));
 });

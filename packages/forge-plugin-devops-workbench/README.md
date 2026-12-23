@@ -2,7 +2,7 @@
 
 状态：可用（本地实现、离线单测与进程外脱敏挡板已覆盖；目标企业 DOP / RDP / 知识库 / AIC 品牌接口与多端实机验收见[工作台设计](../../docs/design/plugins/forge-devops-workbench.md)与[实现与验证记录](../../docs/design/plugins/forge-devops-workbench.md#实现与验证记录)）。
 
-> 河洛（Heluo Forge）企业 DOP 研发协同工作台扩展：面向需求、项目、研发、测试、交付（CICD）与洞察 6 大业务域；当前开放总览看板，并在工作台默认展示「需求、研发、交付、洞察」4 个领域页签（「需求」域已完整实现，支持 7 路待办与三大进展板、多轮需求澄清、知识库双轨 RAG、本地参考文档/原型图解析、模板化 Word `.docx` 交付卡片及 12 个工作台模型工具；研发/交付/洞察展示二期只读占位卡，项目与测试暂隐藏并保留在 6 域 schema 中）。
+> 河洛（Heluo Forge）企业 DOP 研发协同工作台扩展：面向需求、项目、研发、测试、交付（CICD）与洞察 6 大业务域；当前开放总览看板，并在工作台默认展示「需求、研发、交付、洞察」4 个领域页签（「需求」域已支持 7 路待办与三大进展板、多轮需求澄清、知识库双轨 RAG、本地参考文档/原型图解析、模板化 Word `.docx` 交付卡片及 12 个工作台模型工具；「研发」域已支持四角色用户故事与下挂系统变更父子卡片、原台直跳与复用 `@heluo/forge-plugin-devops` 变更提示词链路一键开始开发；交付/洞察展示二期只读占位卡，项目与测试暂隐藏并保留在 6 域 schema 中）。
 
 ## 核心能力与概览
 
@@ -26,6 +26,7 @@
 | `src/shared/` | 运行时中枢与基础设施：`config.mjs`（含四层端点与 `ekb` 双轨配置）、`runtime-config.mjs`、`preferences.mjs`（6 域 schema、默认展示 `requirement`/`dev`/`delivery`/`insight`、历史 `efficiency -> insight` 迁移及旧单域内置预设升级）、`session-runtime.mjs`、`dop-oidc-exchange.mjs`（`POST /uam/api/auth/oidcExchange` 短期会话换票与单飞内存缓存）、`dop-client.mjs`、`rmp-sso.mjs`（单飞换票与代次防脏回写）、`brand-profile.mjs`（`/aic/api/workbench/doc-brand-profile` 品牌图片校验与 `uiLabels`）、`cli-bridge.mjs`、`errors.mjs`、`url-safety.mjs`、`prompt-utils.mjs`、`tool-helpers.mjs` |
 | `src/domains/overview/` | 总览业务域：待处理流程 5-Tab（旧版流程/新版流程/需求平台/测试平台/ITSM）与三大进展板聚合、单 Tab 分页/筛选及安全跳转（`api.mjs` / `links.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`） |
 | `src/domains/requirement/` | 需求业务域：需求/故事查询、`kb-api.mjs`（EKB 直连与 RDP AI 代理双轨 RAG）、`attachment-stage.mjs`、`doc-inspector.mjs`（`.docx`/`.pdf` 分章节解析与内嵌图隔离抽取）、`template-store.mjs`、`ooxml.mjs`、`doc-renderer.mjs`、`deliverable.mjs`、`path-guard.mjs`、`req-clarify-skill.mjs`、`links.mjs`、`prompts.mjs`、`service.mjs`、`routes.mjs`、`tools.mjs` |
+| `src/domains/dev/` | 研发业务域：四角色研发用户故事查询、故事下挂系统变更懒加载与模式字典缓存、主办/辅办故事及系统变更安全外链构造（`api.mjs` / `links.mjs` / `service.mjs` / `routes.mjs`） |
 | `skills/req-clarify/` | 随包需求澄清 Skill（`SKILL.md` 及 `references/*.md` 预解析 V1.6 模板静态规范与封闭式澄清规则） |
 | `assets/templates/` | 2 份业务需求明文结构规格（`*.template.json`）与 2 份 22-part 脱敏原版 OOXML 模板壳（`*.ooxml-shell.json`） |
 | `client.js` | Web 客户端单文件 bundle（零相对 ESM 导入、`// §1`–`// §8` 区块划分、`// §6.1`–`// §6.6` 6 域分区、`IMPLEMENTED_DOMAINS`/`EXPOSED_DOMAINS` 开放「需求/研发/交付/洞察」四页签、`// §6.7` 视图注册表、`// §6.8` 对话交付卡片与 `tool.call.toolview`、`brandStore` 与 `useDialogA11y` 无障碍 Hook） |
@@ -60,6 +61,7 @@
   - 公共：`GET /bootstrap`、`GET /config`、`PUT /config`、`POST /prompt/build`、`PUT /preferences`
   - 总览域：`GET /summary`、`GET /todos`、`GET /todos/process-configs`、`GET /itsm/open-url`
   - 需求域：`GET /requirements`、`GET /requirements/:id/attachments`、`GET /rmp/docs`、`GET /rmp/outline`、`GET /templates`、`GET /deliverables/:deliveryId/download`
+  - 研发域：`GET /dev/stories`、`GET /dev/stories/:storyId/changes`、`GET /dev/changes/:changeId/detail`（支持验收标准弹窗只读展示，以及「开始开发」直接复用 `/api/forge-devops/prompt` 模板链路写入当前草稿箱）
 - **需求域提示词动作键**（仅填入草稿箱或复制，严禁自动发送）：`req.clarify.start`、`req.create.one_sentence`、`req.clarify.from_doc`、`req.card.clarify_and_split`、`story.card.design_and_prep`。
 
 ### 连接配置与四层内网切换

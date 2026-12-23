@@ -1,0 +1,18 @@
+[
+  {
+    "id": "code_development",
+    "name": "代码开发"
+  },
+  {
+    "id": "cooperate_test",
+    "name": "配合测试"
+  },
+  {
+    "id": "data_change",
+    "name": "数据变更"
+  },
+  {
+    "id": "parameter_configuration",
+    "name": "参数配置"
+  }
+]

@@ -82,6 +82,13 @@ const EXCLUSIVE_REQ_VIEWS = Object.freeze([
   'participantHasMe',
 ]);
 
+const EXCLUSIVE_DEV_STORY_ROLES = Object.freeze([
+  'assignedToMe',
+  'managedByMe',
+  'acceptanceByMe',
+  'createdByMe',
+]);
+
 function loadFixtures(fixturesDir) {
   const map = new Map();
   function walk(dir, relPrefix = '') {
@@ -542,7 +549,33 @@ export function createMockDopServer(options = {}) {
       return sendJson(res, 200, getFixture('todo_list.json'));
     }
     if (req.method === 'GET' && pathname === '/asd/api/issue/myIssue/list') {
-      const payload = getFixture('myIssue_list.json');
+      const typeIds = String(searchParams.get('typeIds') ?? '').trim();
+      const activeRoles = EXCLUSIVE_DEV_STORY_ROLES.filter((k) => searchParams.get(k) === 'true');
+      if (activeRoles.length > 1) {
+        return sendJson(res, 400, {
+          path: pathname,
+          error: 'Bad Request',
+          message: `互斥角色参数最多只能启用一个，当前收到: ${activeRoles.join(',')}`,
+          status: 400,
+        });
+      }
+      let payload;
+      if (typeIds === 'system_change') {
+        const pageNum = Number(searchParams.get('pageNum') ?? 1) || 1;
+        payload = getFixture(pageNum >= 2 ? 'dev/change_list_page2.json' : 'dev/change_list_page1.json');
+      } else if (activeRoles.length === 1) {
+        const roleFixtureMap = {
+          assignedToMe: 'dev/story_mine_assigned.json',
+          managedByMe: 'dev/story_mine_managed.json',
+          acceptanceByMe: 'dev/story_mine_acceptance.json',
+          createdByMe: 'dev/story_mine_created.json',
+        };
+        payload = getFixture(roleFixtureMap[activeRoles[0]]);
+      } else if (searchParams.get('pageSize') === '10' && typeIds === 'main_story,assistance_story') {
+        payload = getFixture('dev/story_kpi_all.json');
+      } else {
+        payload = getFixture('myIssue_list.json');
+      }
       if (emptyScenario) {
         payload.items = [];
         payload.totalItems = 0;
@@ -795,7 +828,20 @@ export function createMockDopServer(options = {}) {
       if (!id || id === 'NOPE') {
         return sendJson(res, 400, { path: '/story/info', error: 'Common Exception', message: '数据不存在', status: 400 });
       }
-      return sendJson(res, 200, getFixture('story_one.json'));
+      const storyPayload = getFixture('story_one.json');
+      if (
+        id === 'a1b482d506b44a1bad233e210e9df2c7'
+        || id === 'e30e39cddd8148689cddf92f1255bfe2'
+        || id === '0213f180ca3d4d7085fb598b48735ea3'
+      ) {
+        storyPayload.id = id;
+        storyPayload.storyAC = [
+          '<p>1. 接口入参缺失必填字段或超长时，返回明确错误码与可读提示，禁止返回 500 堆栈。</p>',
+          '<p>2. 核心业务变更须提供自动化单测覆盖正常路径、边界空态与失败降级路径。</p>',
+          '<p>3. 生产发布窗口内支持无损回滚，不修改历史兼容接口出参结构。</p>',
+        ].join('');
+      }
+      return sendJson(res, 200, storyPayload);
     }
 
     if (req.method === 'GET' && pathname === '/asd/api/systemChange/info') {
@@ -907,7 +953,66 @@ export function createMockDopServer(options = {}) {
       });
     }
 
-    // --- Domain: phase2 reserved（项目 / 研发 / 测试 / 交付 / 洞察五域待采契约路由占位） ---
+    // --- Domain: dev（研发域故事下挂系统变更、变更详情/简要与模式字典） ---
+    if (req.method === 'GET' && /^\/asd\/api\/story\/([^/]+)\/systemChange\/list$/u.test(pathname)) {
+      const m = /^\/asd\/api\/story\/([^/]+)\/systemChange\/list$/u.exec(pathname);
+      const storyId = decodeURIComponent(m[1]).trim();
+      if (!storyId || storyId === 'NOPE') {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '数据不存在', status: 400 });
+      }
+      if (emptyScenario) {
+        return sendJson(res, 200, getFixture('dev/change_by_story_empty.json'));
+      }
+      const multi = getFixture('dev/change_by_story_multi.json');
+      if (Array.isArray(multi) && multi.length > 0 && multi[0]?.parentId === storyId) {
+        return sendJson(res, 200, multi);
+      }
+      const single = getFixture('dev/change_by_story_single.json');
+      if (Array.isArray(single) && single.length > 0 && single[0]?.parentId === storyId) {
+        return sendJson(res, 200, single);
+      }
+      const allChanges = [
+        ...(getFixture('dev/change_list_page1.json')?.items ?? []),
+        ...(getFixture('dev/change_list_page2.json')?.items ?? []),
+      ];
+      const matched = allChanges.filter((item) => item && item.parentId === storyId);
+      if (matched.length > 0) {
+        return sendJson(res, 200, matched);
+      }
+      return sendJson(res, 200, getFixture('dev/change_by_story_empty.json'));
+    }
+
+    if (req.method === 'GET' && /^\/asd\/api\/systemChange\/one\/([^/]+)$/u.test(pathname)) {
+      const m = /^\/asd\/api\/systemChange\/one\/([^/]+)$/u.exec(pathname);
+      const id = decodeURIComponent(m[1]).trim();
+      if (!id || id === 'NOPE') {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '数据不存在', status: 400 });
+      }
+      const detail = getFixture('dev/systemChange_detail.json');
+      if (id !== detail.id) {
+        detail.id = id;
+      }
+      return sendJson(res, 200, detail);
+    }
+
+    if (req.method === 'GET' && /^\/asd\/api\/systemChange\/code\/([^/]+)\/brief$/u.test(pathname)) {
+      const m = /^\/asd\/api\/systemChange\/code\/([^/]+)\/brief$/u.exec(pathname);
+      const code = decodeURIComponent(m[1]).trim();
+      if (!code || code === 'NOPE') {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '数据不存在', status: 400 });
+      }
+      const brief = getFixture('dev/systemChange_brief.json');
+      if (code !== brief.code) {
+        brief.code = code;
+      }
+      return sendJson(res, 200, brief);
+    }
+
+    if (req.method === 'GET' && pathname === '/asd/api/systemChange/mode/all') {
+      return sendJson(res, 200, getFixture('dev/systemChange_mode_all.json'));
+    }
+
+    // --- Domain: phase2 reserved（项目 / 测试 / 交付 / 洞察四域待采契约路由占位） ---
     return sendJson(res, 404, { error: 'Not Found', path: pathname });
   };
 
@@ -1188,7 +1293,66 @@ export function createMockDopServer(options = {}) {
       return sendJson(res, 200, payload);
     }
 
-    // --- Domain: phase2 reserved（项目 / 研发 / 测试 / 交付 / 洞察五域待采契约路由占位） ---
+    // --- Domain: dev（研发域故事下挂系统变更、变更详情/简要与模式字典） ---
+    if (req.method === 'GET' && /^\/asd\/api\/story\/([^/]+)\/systemChange\/list$/u.test(pathname)) {
+      const m = /^\/asd\/api\/story\/([^/]+)\/systemChange\/list$/u.exec(pathname);
+      const storyId = decodeURIComponent(m[1]).trim();
+      if (!storyId || storyId === 'NOPE') {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '数据不存在', status: 400 });
+      }
+      if (emptyScenario) {
+        return sendJson(res, 200, getFixture('dev/change_by_story_empty.json'));
+      }
+      const multi = getFixture('dev/change_by_story_multi.json');
+      if (Array.isArray(multi) && multi.length > 0 && multi[0]?.parentId === storyId) {
+        return sendJson(res, 200, multi);
+      }
+      const single = getFixture('dev/change_by_story_single.json');
+      if (Array.isArray(single) && single.length > 0 && single[0]?.parentId === storyId) {
+        return sendJson(res, 200, single);
+      }
+      const allChanges = [
+        ...(getFixture('dev/change_list_page1.json')?.items ?? []),
+        ...(getFixture('dev/change_list_page2.json')?.items ?? []),
+      ];
+      const matched = allChanges.filter((item) => item && item.parentId === storyId);
+      if (matched.length > 0) {
+        return sendJson(res, 200, matched);
+      }
+      return sendJson(res, 200, getFixture('dev/change_by_story_empty.json'));
+    }
+
+    if (req.method === 'GET' && /^\/asd\/api\/systemChange\/one\/([^/]+)$/u.test(pathname)) {
+      const m = /^\/asd\/api\/systemChange\/one\/([^/]+)$/u.exec(pathname);
+      const id = decodeURIComponent(m[1]).trim();
+      if (!id || id === 'NOPE') {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '数据不存在', status: 400 });
+      }
+      const detail = getFixture('dev/systemChange_detail.json');
+      if (id !== detail.id) {
+        detail.id = id;
+      }
+      return sendJson(res, 200, detail);
+    }
+
+    if (req.method === 'GET' && /^\/asd\/api\/systemChange\/code\/([^/]+)\/brief$/u.test(pathname)) {
+      const m = /^\/asd\/api\/systemChange\/code\/([^/]+)\/brief$/u.exec(pathname);
+      const code = decodeURIComponent(m[1]).trim();
+      if (!code || code === 'NOPE') {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '数据不存在', status: 400 });
+      }
+      const brief = getFixture('dev/systemChange_brief.json');
+      if (code !== brief.code) {
+        brief.code = code;
+      }
+      return sendJson(res, 200, brief);
+    }
+
+    if (req.method === 'GET' && pathname === '/asd/api/systemChange/mode/all') {
+      return sendJson(res, 200, getFixture('dev/systemChange_mode_all.json'));
+    }
+
+    // --- Domain: phase2 reserved（项目 / 测试 / 交付 / 洞察四域待采契约路由占位） ---
     return sendJson(res, 404, { error: 'Not Found', path: pathname });
   };
 
@@ -1218,14 +1382,19 @@ export function createMockDopServer(options = {}) {
       return true;
     }
 
-    if (pathname === '/dop/asd/storyDetail' || pathname.startsWith('/dop/story/')) {
+    if (
+      pathname === '/dop/asd/storyDetail'
+      || pathname === '/dop/asd/assisStoryDetail'
+      || pathname.startsWith('/dop/story/')
+    ) {
       const st = getFixture('story_one.json');
-      const rawId = pathname === '/dop/asd/storyDetail'
+      const isAssist = pathname === '/dop/asd/assisStoryDetail';
+      const rawId = (pathname === '/dop/asd/storyDetail' || isAssist)
         ? (searchParams.get('id') || st.code)
         : decodeURIComponent(pathname.slice('/dop/story/'.length) || st.code);
       const html = renderPortalPage({
         title: `${st.code} · ${st.summary}`,
-        badge: st.state?.name ?? '开发中',
+        badge: isAssist ? `辅办 · ${st.state?.name ?? '开发中'}` : (st.state?.name ?? '开发中'),
         rows: [
           ['故事标识', `${rawId} / ${st.code}`],
           ['所属需求', `${st.requirement?.no ?? '--'} · ${st.requirement?.name ?? '--'}`],
@@ -1234,6 +1403,24 @@ export function createMockDopServer(options = {}) {
           ['关联系统变更', (st.systemChanges ?? []).map((c) => `${c.code}（${c.systemName}）`).join('、') || '暂无'],
         ],
         bodyHtml: `<strong>故事描述</strong>${st.description ?? ''}`,
+      });
+      sendHtml(res, 200, html);
+      return true;
+    }
+
+    if (pathname === '/dop/asd/systemChange') {
+      const chg = getFixture('dev/systemChange_detail.json');
+      const rawId = searchParams.get('id') || chg.id;
+      const html = renderPortalPage({
+        title: `${chg.code} · ${chg.summary}`,
+        badge: chg.state?.name ?? '开发中',
+        rows: [
+          ['变更标识', `${rawId} / ${chg.code}`],
+          ['变更模式', chg.mode?.name ?? '--'],
+          ['经办人 / 负责人', `${chg.assignee?.name ?? '--'} / ${chg.manager?.name ?? '--'}`],
+          ['所属故事 ID', chg.parentId ?? '--'],
+        ],
+        bodyHtml: `<strong>变更描述</strong>${chg.description ?? ''}`,
       });
       sendHtml(res, 200, html);
       return true;
