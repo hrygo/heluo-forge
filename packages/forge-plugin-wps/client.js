@@ -72,7 +72,7 @@ window.__ModuleLoader__.load({
       'account.openHere': '点这里打开授权页',
       'account.useExternal': '改用系统浏览器打开',
       'account.hint': '断开只删除本机保存的授权，不会撤销服务端会话。',
-      'account.env': '需要管理员先写入应用密钥才能登录；写入方式见安装说明。',
+      'account.env': '云文档暂时无法连接，请联系管理员检查企业部署后重试。',
       'upload.done': '已上传',
       'upload.mode.new': '新建',
       'upload.mode.overwrite': '覆盖（生成新版本）',
@@ -132,7 +132,7 @@ window.__ModuleLoader__.load({
       'account.openHere': 'Open the authorization page',
       'account.useExternal': 'Open in the system browser instead',
       'account.hint': 'Disconnecting only removes the local grant; the server session stays alive.',
-      'account.env': 'An administrator must add the app key before you can sign in.',
+      'account.env': 'Cloud Docs cannot connect right now. Ask your administrator to check the enterprise deployment and try again.',
       'upload.done': 'Uploaded',
       'upload.mode.new': 'New file',
       'upload.mode.overwrite': 'Overwritten (new version)',
@@ -225,8 +225,60 @@ window.__ModuleLoader__.load({
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }
 
-    function ErrorLine({ message, t }) {
-      return h('div', { className: 'hfd-error' }, message || t('card.empty'));
+    /**
+     * 错误行。认证类错误（首次未登录 / 授权失效）就地给一个「登录云文档」直达按钮：
+     * 用户在对话框里查云文档撞到未登录时，不必自己猜去哪点。
+     * 按钮点击才请求 `/login`，不违反「渲染期不读文件、不读时钟、不发请求」。
+     */
+    function ErrorLine({ message, code, reason, t }) {
+      const [busy, setBusy] = useState(false);
+      const [note, setNote] = useState('');
+      const [blockedUrl, setBlockedUrl] = useState('');
+      const needLogin = code === 'DOCS_NOT_LOGGED_IN'
+        || code === 'DOCS_NEED_REAUTH'
+        || reason === 'NOT_LOGGED_IN'
+        || reason === 'NEED_REAUTH';
+      const onLogin = async () => {
+        setBusy(true);
+        setNote('');
+        setBlockedUrl('');
+        try {
+          const res = await apiCall('/login', 'POST');
+          if (res.ok && res.value?.authorizeUrl) {
+            // 与设置页同一条落点链：壳内受信打开优先，否则走内置页签/系统浏览器。
+            const where = authorizePlacement(res.value);
+            if (where === 'blocked') setBlockedUrl(res.value.authorizeUrl);
+            setNote(
+              where === 'trusted' ? t('account.openedTrusted')
+                : where === 'tab' ? t('account.openedTab')
+                  : where === 'external' ? t('account.openedExternal')
+                    : t('account.openBlocked'),
+            );
+          } else {
+            setNote(res.error?.message || t('account.env'));
+          }
+        } catch (err) {
+          setNote(String(err?.message || err));
+        } finally {
+          setBusy(false);
+        }
+      };
+      return h('div', { className: 'hfd-error' },
+        message || t('card.empty'),
+        needLogin
+          ? h('div', { className: 'hfd-actions' },
+            h('button', {
+              className: 'hfd-btn hfd-btn-primary',
+              type: 'button',
+              disabled: busy,
+              onClick: onLogin,
+            }, t('account.login')))
+          : null,
+        note ? h('div', { className: 'hfd-note' }, note) : null,
+        blockedUrl !== ''
+          ? h('div', { className: 'hfd-note' },
+            h('a', { href: blockedUrl, target: '_blank', rel: 'noopener noreferrer' }, t('account.openHere')))
+          : null);
     }
 
     function DocListCard(props) {
@@ -237,7 +289,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'hfd-card' }, h('div', { className: 'hfd-note' }, t('card.loading')));
       }
       if (!view || view.ok === false || view.kind === 'doc-error') {
-        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, t }));
+        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t }));
       }
       const items = Array.isArray(view.items) ? view.items : [];
       const source = String(view.source ?? '');
@@ -288,7 +340,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'hfd-card' }, h('div', { className: 'hfd-note' }, t('card.loading')));
       }
       if (!view || view.ok === false || view.kind === 'doc-error') {
-        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, t }));
+        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t }));
       }
       const rows = [
         [t('card.path'), view.path],
@@ -319,7 +371,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'hfd-card' }, h('div', { className: 'hfd-note' }, t('card.loading')));
       }
       if (!view || view.ok === false || view.kind === 'doc-error') {
-        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, t }));
+        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t }));
       }
       const onCopy = () => {
         const path = String(view.filePath ?? '');
@@ -366,7 +418,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'hfd-card' }, h('div', { className: 'hfd-note' }, t('card.loading')));
       }
       if (!view || view.ok === false || view.kind === 'doc-error') {
-        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, t }));
+        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t }));
       }
 
       const name = String(view.fileName ?? '');
@@ -669,7 +721,7 @@ window.__ModuleLoader__.load({
               },
             }, t('account.useExternal')))
           : null,
-        state.error ? h(ErrorLine, { message: state.error.message, t }) : null,
+        state.error ? h(ErrorLine, { message: state.error.message, code: state.error.code, reason: state.error.reason, t }) : null,
         h('div', { className: 'hfd-note' }, t('account.hint')));
     }
 
@@ -739,7 +791,7 @@ window.__ModuleLoader__.load({
     // `openAuthorization` / `authorizePlacement` 导出：登录落在哪个窗口是用户可感知的行为，必须可测。
     return {
       apply, inject, openAuthorization, authorizePlacement, DocListCard, DocCard, DownloadCard, UploadCard,
-      AccountSection,
+      AccountSection, ErrorLine,
     };
   },
 });
