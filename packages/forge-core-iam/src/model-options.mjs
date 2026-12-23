@@ -92,6 +92,7 @@ export function parseCapacity(text) {
   const match = CAPACITY_PATTERN.exec(trimmed);
   if (!match) return undefined;
   const suffix = match[2]?.toLowerCase();
+  if (!suffix && match[1].includes('.')) return undefined;
   const scale = suffix === 'k' || suffix === 'm' ? CAPACITY_SCALE[suffix] : 1;
   const scaled = Number(match[1]) * scale;
   return Number.isFinite(scaled) && scaled > 0 ? Math.round(scaled) : undefined;
@@ -145,7 +146,7 @@ export function computeCompactionBudget(contextWindow, maxTokens, compactionBudg
   const threshold = Math.floor(Math.min(ratioThreshold, pressureBudget));
   const retainBudget = Math.floor(messageBudget * retainRatio);
   const solvable = pressureBudget > 0 && retainBudget < threshold;
-  const earlyCompaction = solvable && pressureBudget < ratioThreshold;
+  const earlyCompaction = solvable && threshold < ratioThreshold;
   return {
     contextWindow,
     maxTokens,
@@ -196,10 +197,12 @@ function baseCapacities(model) {
 }
 
 /**
- * Restore one saved model override using minimal-loss fallback:
- * 1. Drop invalid/out-of-limit single fields first.
- * 2. If the effective (W, O) pair still fails compaction solvability, drop maxTokens
- *    first and re-check; drop contextWindow only if it still fails.
+ * Restore one saved model override using minimal-loss clamping and fallback:
+ * 1. Drop unparseable/non-positive single fields; clamp exceeds_max contextWindow to maxContextWindow.
+ * 2. When the model is known (or both overrides are explicit, or deferCompaction is false) and the
+ *    effective (W, O) pair fails compaction solvability, clamp maxTokens to maxSolvableMaxTokens(W)
+ *    first (dropping maxTokens only if no positive integer is solvable), then drop contextWindow
+ *    and re-clamp any remaining maxTokens against base.contextWindow only if still unsolvable.
  */
 export function restoreModelOption(opt, {
   maxContextWindow = MAX_USER_CONTEXT_WINDOW,

@@ -505,3 +505,14 @@ test('DEFAULT_COMPACTION_BUDGET.headroomTokens stays aligned with heluo-compacti
   assert.ok(match, 'expected headroomTokens in heluo-compaction-defaults');
   assert.equal(Number(match[1]), DEFAULT_COMPACTION_BUDGET.headroomTokens);
 });
+
+test('bare decimal strings without K/M suffix are rejected symmetrically with non-integer numbers', () => {
+  assert.equal(parseCapacity('1.5'), undefined);
+  assert.equal(validateModelOptions({ m1: { contextWindow: '1.5' } }).ok, false);
+  assert.equal(validateModelOptions({ m1: { maxTokens: '32.5' } }).ok, false);
+  assert.equal(validateModelOptions({ m1: { contextWindow: '128.5K', maxTokens: '16.5K' } }).ok, true);
+  // Floating-point headroomTokens uses floored threshold for earlyCompaction
+  const b = computeCompactionBudget(100000, 10000, { headroomTokens: 10000.5, thresholdRatio: 0.8, retainRatio: 0.16 });
+  assert.equal(b.threshold, 79999);
+  assert.equal(b.earlyCompaction, true);
+});

@@ -2120,7 +2120,7 @@ window.__ModuleLoader__.load({
       const threshold = Math.floor(Math.min(ratioThreshold, pressureBudget));
       const retainBudget = Math.floor(messageBudget * retainRatio);
       const solvable = pressureBudget > 0 && retainBudget < threshold;
-      const earlyCompaction = solvable && pressureBudget < ratioThreshold;
+      const earlyCompaction = solvable && threshold < ratioThreshold;
       return { contextWindow, maxTokens, headroomTokens, thresholdRatio, retainRatio, messageBudget, pressureBudget, threshold, retainBudget, solvable, earlyCompaction };
     }
 
@@ -2335,6 +2335,7 @@ window.__ModuleLoader__.load({
       const match = CAPACITY_PATTERN.exec(trimmed);
       if (!match) return undefined;
       const suffix = match[2]?.toLowerCase();
+      if (!suffix && match[1].includes('.')) return undefined;
       const scale = suffix === 'k' || suffix === 'm' ? CAPACITY_SCALE[suffix] : 1;
       const scaled = Number(match[1]) * scale;
       return Number.isFinite(scaled) && scaled > 0 ? Math.round(scaled) : undefined;
