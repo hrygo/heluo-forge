@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -34,17 +34,53 @@ function isTimeoutError(error) {
 }
 
 /**
- * Ensure `<DSH_HOME>/runtime-deps/package.json` exists so `pnpm add --dir <rootDir>` works reliably.
+ * Ensure `<DSH_HOME>/runtime-deps/package.json` exists so `pnpm add --dir <rootDir>` works reliably,
+ * and allow build scripts (`postinstall`) strictly for declared managed packages under
+ * `pnpm.onlyBuiltDependencies` (so Go-binary wrapper CLIs can download/extract their native binaries
+ * under pnpm 10/11 without enabling arbitrary transitive dependency scripts).
  */
-export function ensureRuntimeDepsManifest(rootDir) {
+export function ensureRuntimeDepsManifest(rootDir, { allowBuildPackages = [] } = {}) {
   mkdirSync(rootDir, { recursive: true });
   const manifestPath = join(rootDir, 'package.json');
-  if (!existsSync(manifestPath)) {
-    writeFileSync(
-      manifestPath,
-      `${JSON.stringify({ name: 'heluo-runtime-deps', private: true }, null, 2)}\n`,
-      'utf8',
-    );
+  let manifest = { name: 'heluo-runtime-deps', private: true };
+  let existed = false;
+  if (existsSync(manifestPath)) {
+    existed = true;
+    try {
+      const parsed = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        manifest = parsed;
+      }
+    } catch { /* fall back to minimal manifest */ }
+  }
+
+  const requested = allowBuildPackages
+    .filter((name) => typeof name === 'string' && name.trim() !== '')
+    .map((name) => name.trim());
+
+  let changed = !existed;
+  if (requested.length > 0) {
+    const pnpmSection = manifest.pnpm !== null && typeof manifest.pnpm === 'object' && !Array.isArray(manifest.pnpm)
+      ? { ...manifest.pnpm }
+      : {};
+    const current = Array.isArray(pnpmSection.onlyBuiltDependencies)
+      ? pnpmSection.onlyBuiltDependencies.filter((name) => typeof name === 'string' && name.trim() !== '')
+      : [];
+    const next = [...new Set([...current, ...requested])].sort();
+    if (next.length !== current.length || next.some((name, idx) => name !== current[idx])) {
+      manifest = {
+        ...manifest,
+        pnpm: {
+          ...pnpmSection,
+          onlyBuiltDependencies: next,
+        },
+      };
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   }
 }
 
@@ -130,7 +166,7 @@ export function createPnpmRunner({
     if (typeof packageName !== 'string' || packageName.trim() === '') {
       return Object.freeze({ ok: false, locked: false, reason: 'no-package', message: 'package name is not configured' });
     }
-    ensureRuntimeDepsManifest(rootDir);
+    ensureRuntimeDepsManifest(rootDir, { allowBuildPackages: [packageName] });
     try {
       await exec(
         command,

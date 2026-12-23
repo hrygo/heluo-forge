@@ -1,0 +1,1 @@
+- 修复运行期依赖受控导出目录 `<DSH_HOME>/runtime-deps/bin` 未注入桌面壳与 Host 进程 `PATH`、内置 `pnpm` 未放行受管包 `postinstall` 以及 Go 二进制包装壳在 Windows 下被跳过导出的问题

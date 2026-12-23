@@ -1,7 +1,8 @@
 import { readFileSync, statSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 
 const NODE_FS = Object.freeze({ readFileSync, statSync });
+const SCRIPT_WRAPPER_EXTS = new Set(['.js', '.mjs', '.cjs', '.cmd', '.ps1', '.bat']);
 
 function isRegularFile(fsApi, targetPath) {
   try {
@@ -54,18 +55,55 @@ function resolveSdkRelative(pkg, preferredEntry) {
   return 'index.js';
 }
 
-function resolveCliBinaryPath(packageDir, relPath, platform, fsApi) {
+function nativeBinaryCandidates(packageDir, candidate, preferredBin, platform) {
+  const baseNames = [];
+  const preferred = typeof preferredBin === 'string' && preferredBin.trim() !== '' ? preferredBin.trim() : null;
+  if (preferred) baseNames.push(preferred);
+  const candidateBase = basename(candidate, extname(candidate));
+  if (candidateBase && !baseNames.includes(candidateBase)) baseNames.push(candidateBase);
+
+  const dirs = [dirname(candidate)];
+  const binSubdir = join(packageDir, 'bin');
+  if (!dirs.includes(binSubdir)) dirs.push(binSubdir);
+
+  const out = [];
+  for (const dir of dirs) {
+    for (const name of baseNames) {
+      const fileName = platform === 'win32'
+        ? (name.toLowerCase().endsWith('.exe') ? name : `${name}.exe`)
+        : name;
+      const full = resolve(dir, fileName);
+      if (full !== candidate && isInsideDir(packageDir, full) && !out.includes(full)) {
+        out.push(full);
+      }
+    }
+  }
+  return out;
+}
+
+function resolveCliBinaryPath(packageDir, relPath, platform, fsApi, preferredBin) {
   const candidate = resolve(packageDir, relPath);
   if (!isInsideDir(packageDir, candidate)) return null;
+  const ext = extname(candidate).toLowerCase();
   if (platform === 'win32') {
-    if (!candidate.toLowerCase().endsWith('.exe')) {
+    if (ext !== '.exe') {
       const exeCandidate = `${candidate}.exe`;
       if (isInsideDir(packageDir, exeCandidate) && isRegularFile(fsApi, exeCandidate)) {
         return exeCandidate;
       }
+      if (SCRIPT_WRAPPER_EXTS.has(ext)) {
+        for (const nativeCandidate of nativeBinaryCandidates(packageDir, candidate, preferredBin, platform)) {
+          if (isRegularFile(fsApi, nativeCandidate)) return nativeCandidate;
+        }
+      }
     }
     if (isRegularFile(fsApi, candidate)) return candidate;
     return null;
+  }
+  if (SCRIPT_WRAPPER_EXTS.has(ext)) {
+    for (const nativeCandidate of nativeBinaryCandidates(packageDir, candidate, preferredBin, platform)) {
+      if (isRegularFile(fsApi, nativeCandidate)) return nativeCandidate;
+    }
   }
   return isRegularFile(fsApi, candidate) ? candidate : null;
 }
@@ -184,7 +222,7 @@ export function resolveDep(spec, { rootDir, platform = process.platform, fs = NO
 
   // kind === 'cli'
   const relBin = resolveBinRelative(pkg, spec?.bin);
-  const binPath = relBin === null ? null : resolveCliBinaryPath(packageDir, relBin, platform, fs);
+  const binPath = relBin === null ? null : resolveCliBinaryPath(packageDir, relBin, platform, fs, spec?.bin);
   if (binPath === null) {
     return Object.freeze({
       id,

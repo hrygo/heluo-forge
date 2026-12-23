@@ -140,9 +140,14 @@ const LOGIN_ENVIRONMENT = createLoginEnvironment({
 let loginProbe = null;
 electron.app.on('before-quit', () => loginProbe?.abort());
 
-/** The directory of the profile the shell installs into. The rule is the installer's own for `$DSH_HOME` (dshHomeOf): the two must change together. */
+/** The DSH home directory. The rule is the installer's own for `$DSH_HOME` (dshHomeOf): the two must change together. */
+function dshHomeDirectory(env) {
+  return resolve(env.DSH_HOME?.trim() || join(homedir(), '.dsh'));
+}
+
+/** The directory of the profile the shell installs into. */
 function profileDirectory(env) {
-  return resolve(env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'profiles', PROFILE);
+  return join(dshHomeDirectory(env), 'profiles', PROFILE);
 }
 
 let telemetry;
@@ -251,8 +256,12 @@ async function main() {
     const terminalPath = source === 'fallback' ? undefined : layer.PATH ?? process.env.PATH;
     loginPathVerified = process.platform === 'win32' || typeof terminalPath === 'string';
     loginPath = process.platform !== 'win32' && typeof terminalPath === 'string' ? terminalPath : null;
+    const runtimeDepsBin = join(dshHomeDirectory({ ...process.env, ...layer }), 'runtime-deps', 'bin');
     return {
-      ...childEnvironment(process.env, layer, { prepend: [join(process.resourcesPath, BIN_DIR)] }),
+      ...childEnvironment(process.env, layer, {
+        prepend: [join(process.resourcesPath, BIN_DIR)],
+        append: [runtimeDepsBin],
+      }),
       ...primaryRuntimeVariable(process.resourcesPath),
       ...bundledPulsarEnvironment(process.resourcesPath),
       ...compileCacheEnv,

@@ -7,7 +7,7 @@
 import { getRuntimeDepsManager, mountEnterpriseBase, waitForCompactionDefaults } from './base.mjs';
 import { applyPluginMarketDefaults, pluginMarketDefaultsForZone, pluginMarketDefaultsState } from './plugin-market.mjs';
 import { schedulePythonRuntimePrompt } from './python-runtime-prompt.mjs';
-import { RUNTIME_DEPS_API_PREFIX, createRuntimeDepsHandler } from './runtime-deps/index.mjs';
+import { RUNTIME_DEPS_API_PREFIX, createRuntimeDepsHandler, ensureProcessRuntimeDepsPath } from './runtime-deps/index.mjs';
 
 export {
   detectOfficialRowReflow,
@@ -30,7 +30,7 @@ export {
 export {
   DEFAULT_RUNTIME_DEPS, RUNTIME_DEPS_API_PREFIX, RUNTIME_DEPS_BIN_DIR,
   createRuntimeDepsHandler, createRuntimeDepsManager,
-  runtimeDepsBinDir, syncExportedBins, withRuntimeDepsPath,
+  ensureProcessRuntimeDepsPath, runtimeDepsBinDir, syncExportedBins, withRuntimeDepsPath,
 } from './runtime-deps/index.mjs';
 
 /**
@@ -55,6 +55,7 @@ export function scheduleRuntimeDeps(ctx, status) {
   const manager = getRuntimeDepsManager(status);
   if (!manager) return;
   manager.start();
+  ensureProcessRuntimeDepsPath(manager.rootDir);
   if (typeof ctx?.inject !== 'function') return;
   ctx.inject(['webServer'], (scope) => {
     const server = scope?.webServer ?? scope?.get?.('webServer');
