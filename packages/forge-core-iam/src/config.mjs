@@ -1,4 +1,4 @@
-import { validateManagedModels } from './model-options.mjs';
+import { MAX_USER_CONTEXT_WINDOW, validateManagedModels } from './model-options.mjs';
 import { parseHttpUrl, parseHttpsOrLoopbackUrl, parseRedirectUri } from './http-url.mjs';
 import { RESERVED_REQUEST_HEADERS } from './header-contract.mjs';
 
@@ -76,6 +76,7 @@ export const CONFIG_FIELDS = [
   'httpTimeoutMs',
   'modelStreamIdleTimeoutMs',
   'modelStreamMaxRetries',
+  'maxContextWindow',
   'logoutMode',
   'requireExclusive',
 ];
@@ -151,6 +152,7 @@ const DEFAULTS = {
   httpTimeoutMs: 10000,
   modelStreamIdleTimeoutMs: DEFAULT_MODEL_STREAM_IDLE_MS,
   modelStreamMaxRetries: DEFAULT_MODEL_STREAM_RETRIES,
+  maxContextWindow: MAX_USER_CONTEXT_WINDOW,
   logoutMode: 'local',
   requireExclusive: true,
 };
@@ -401,6 +403,14 @@ export function validateConfig(input) {
     if (!Number.isInteger(raw) || raw < min || raw > max) {
       issues.push(issue(key, `${key} must be an integer between ${min} and ${max}`));
     } else value[key] = raw;
+  }
+
+  if (source.maxContextWindow !== undefined && source.maxContextWindow !== null) {
+    if (!Number.isSafeInteger(source.maxContextWindow) || source.maxContextWindow <= 0) {
+      issues.push(issue('maxContextWindow', 'maxContextWindow must be a positive safe integer'));
+    } else {
+      value.maxContextWindow = source.maxContextWindow;
+    }
   }
 
   if (source.revocationMode !== undefined && source.revocationMode !== null) {

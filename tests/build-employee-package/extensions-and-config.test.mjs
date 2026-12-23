@@ -518,6 +518,7 @@ const EVERY_KEY = Object.freeze({
   'plugin.iam.defaultModel': 'model-3e9b',
   'plugin.iam.modelStreamIdleTimeoutMs': '610000',
   'plugin.iam.modelStreamMaxRetries': '2',
+  'plugin.iam.maxContextWindow': '262144',
 });
 
 test('every IAM key reaches its field', () => {
@@ -551,6 +552,7 @@ test('every IAM key reaches its field', () => {
   assert.deepEqual(explicit.iam.scopes, ['openid', 'profile-4a6c']);
   assert.deepEqual(explicit.iam.profileFields, { workNo: 'work_no', name: 'pinyin' });
   assert.equal(explicit.iam.callbackPort, 17321);
+  assert.equal(explicit.iam.maxContextWindow, 262144);
   assert.equal(explicit.iam.allowInsecureHttp, true);
   assert.equal(explicit.iam.managedModels.baseURL, VALUES['plugin.iam.managedModels.baseURL']);
   assert.equal(Object.hasOwn(explicit.iam, 'clientSecret'), false);
@@ -572,6 +574,9 @@ test('a bad value is refused by name, before anything is built', () => {
     ['plugin.iam.gatewayConsoleUrl', 'not-a-url', /plugin\.iam\.gatewayConsoleUrl must be an https URL/],
     ['plugin.iam.modelStreamIdleTimeoutMs', 'soon', /plugin\.iam\.modelStreamIdleTimeoutMs must be a non-negative integer/],
     ['plugin.iam.modelStreamMaxRetries', '-1', /plugin\.iam\.modelStreamMaxRetries must be a non-negative integer/],
+    ['plugin.iam.maxContextWindow', '0', /plugin\.iam\.maxContextWindow must be a positive safe integer/],
+    ['plugin.iam.maxContextWindow', '-1', /plugin\.iam\.maxContextWindow must be a non-negative integer/],
+    ['plugin.iam.maxContextWindow', '256K', /plugin\.iam\.maxContextWindow must be a non-negative integer/],
     ['plugin.iam.discoveryUrl', 'ftp://idp-7f3a.corp.example', /plugin\.iam\.discoveryUrl must be an https URL/],
     ['plugin.iam.revocationEndpoint', 'https://idp-7f3a.corp.example/revoke?token=bad-9c1d', /plugin\.iam\.revocationEndpoint must be an https URL/],
     // A value of the document is one line: a line break in it is refused by the parser, before any plugin sees the value.

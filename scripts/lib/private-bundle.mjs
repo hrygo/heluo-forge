@@ -155,7 +155,9 @@ export function buildConfig(record) {
     if (raw === undefined) continue;
     if (kind === 'integer') {
       if (!/^\d+$/u.test(raw)) problems.push(`${path} must be a non-negative integer`);
-      else put(iam, sectionPath, Number(raw));
+      else if (path === 'plugin.iam.maxContextWindow' && (!Number.isSafeInteger(Number(raw)) || Number(raw) <= 0)) {
+        problems.push(`${path} must be a positive safe integer`);
+      } else put(iam, sectionPath, Number(raw));
       continue;
     }
     if (kind === 'boolean') {

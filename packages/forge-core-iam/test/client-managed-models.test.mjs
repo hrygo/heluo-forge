@@ -1277,6 +1277,30 @@ test('context window preset availability follows system maxContextWindow from vi
   assert.equal(byLabel('上下文预设 1M 1').props.disabled, false, 'raising maxContextWindow unlocks 1M preset automatically');
 });
 
+test('context window presets above a lowered maxContextWindow are disabled', async t => {
+  const loweredView = {
+    ...view,
+    modelAccess: { ...view.modelAccess, maxContextWindow: 128000 },
+  };
+  const panel = await mountModels(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(loweredView);
+    if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
+      return Response.json({ ok: true, persisted: true, view: loweredView });
+    }
+    throw new Error(`unexpected synthetic request: ${path}`);
+  });
+  t.after(() => panel.close());
+  await panel.findButton(panel.render(), '精细配置 ▼').props.onClick();
+  const byLabel = name => nodes(panel.render()).find(node => node.props['aria-label'] === name);
+  assert.equal(byLabel('上下文预设 256K 1').props.disabled, true, 'lowering maxContextWindow to 128K disables 256K preset');
+  assert.equal(byLabel('上下文预设 1M 1').props.disabled, true, 'lowering maxContextWindow to 128K disables 1M preset');
+  assert.equal(byLabel('上下文预设 128K 1').props.disabled, false, '128K preset remains selectable at 128K limit');
+  // Undeclared model (gatewayContextWindow: null) shows 128K placeholder and rejects maxTokens: 100K
+  assert.equal(byLabel('上下文窗口 1').props.placeholder, '128K');
+  byLabel('最大输出 Token 1').props.onChange({ target: { value: '100K' } });
+  assert.match(panel.text(panel.render()), /不满足压缩预算要求/u);
+});
+
 async function contextPanel(t, modelOptions, models, storage) {
   const writes = [];
   const access = { ...view.modelAccess, modelOptions, models, maxContextWindow: 256000 };
@@ -1303,14 +1327,14 @@ test('context recovery permits an unrelated edit with a 1M gateway and legacy ov
   assert.equal(writes.length, 0);
   assert.doesNotMatch(text(), /模型配置有未保存的修改|无法保存/u);
   await click('配置 flash');
-  assert.equal(by('上下文窗口 1').props.value, '');
+  assert.equal(by('上下文窗口 1').props.value, '256K');
   assert.equal(by('上下文窗口 1').props.placeholder, '1M');
   assert.match(text(), /网关声明 1M/u);
   await click('配置 flash');
   await click('配置 qwen');
   change('显示名称 2', 'Qwen');
   await click('保存模型配置');
-  assert.deepEqual(writes, [{ flash: { maxTokens: '128K' }, qwen: { name: 'Qwen' }, missing: { name: 'Keep' } }]);
+  assert.deepEqual(writes, [{ flash: { contextWindow: '256K', maxTokens: '128K' }, qwen: { name: 'Qwen' }, missing: { contextWindow: '256K', name: 'Keep' } }]);
 });
 
 test('context warning follows the offending draft even when filtered out and clears on reverting without a write', async t => {
@@ -1367,12 +1391,123 @@ test('context recovery discards a stale browser override but never a newly enter
     'forge-iam.model-options.v1': JSON.stringify({ chat: { contextWindow: '1M', maxTokens: '32K' }, vision: {} }),
   });
   await click('配置 chat');
-  assert.equal(by('上下文窗口 1').props.value, '');
+  assert.equal(by('上下文窗口 1').props.value, '256K');
   await click('配置 vision');
   change('上下文窗口 2', '256K');
   await click('保存模型配置');
-  assert.deepEqual(writes, [{ chat: { maxTokens: '32K' }, vision: { contextWindow: '256K' } }]);
+  assert.deepEqual(writes, [{ chat: { contextWindow: '256K', maxTokens: '32K' }, vision: { contextWindow: '256K' } }]);
   change('上下文窗口 1', '1M');
   await click('保存模型配置');
   assert.equal(writes.length, 1);
+});
+
+test('maxTokens defaults to 32K, compares against gatewayMaxTokens, disables unsolvable presets, and shows early compaction hint', async t => {
+  const { click, by, text, writes } = await contextPanel(t,
+    { chat: { contextWindow: '128K', maxTokens: '16K' } },
+    [{ id: 'chat', contextWindow: 128000, maxTokens: 16000, gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }]);
+  await click('配置 chat');
+  assert.equal(by('最大输出 Token 1').props.placeholder, '32K');
+  assert.equal(by('输出上限预设 128K 1').props.disabled, true);
+  assert.equal(by('输出上限预设 64K 1').props.disabled, false);
+  await click('输出上限预设 64K 1');
+  assert.equal(writes[0].chat.maxTokens, '64K');
+  assert.match(text(), /提前触发压缩.*32K/u);
+});
+
+test('unsolvable capacity combination blocks saving and renders warn notice', async t => {
+  const { click, change, blur, panel, writes } = await contextPanel(t,
+    { chat: { contextWindow: '128K' } },
+    [{ id: 'chat', contextWindow: 128000, gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }]);
+  await click('配置 chat');
+  change('最大输出 Token 1', '128K');
+  await blur('最大输出 Token 1');
+  assert.equal(writes.length, 0);
+  const notice = nodes(panel.render()).find(node => node.props?.className?.includes('fiam-notice-warn'));
+  assert.ok(notice, 'expected warn notice for unsolvable compaction budget');
+  assert.match(panel.text(notice), /不满足压缩预算/u);
+});
+
+test('compaction recovery drops unsolvable maxTokens from browser cache while keeping valid contextWindow', async t => {
+  const { click, by, writes } = await contextPanel(t, undefined,
+    [{ id: 'chat', gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }], {
+      'forge-iam.model-options.v1': JSON.stringify({ chat: { contextWindow: '128K', maxTokens: '128K' } }),
+    });
+  await click('配置 chat');
+  assert.equal(by('上下文窗口 1').props.value, '128K');
+  assert.equal(by('最大输出 Token 1').props.value, '89904');
+  await click('输出上限预设 16K 1');
+  assert.deepEqual(writes, [{ chat: { contextWindow: '128K', maxTokens: '16K' } }]);
+});
+
+test('contextWindow presets are strictly disabled when incompatible with effective maxTokens', async t => {
+  const { click, by } = await contextPanel(t,
+    { chat: { contextWindow: '256K', maxTokens: '128K' } },
+    [{ id: 'chat', contextWindow: 256000, maxTokens: 128000, gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }]);
+  await click('配置 chat');
+  assert.equal(by('上下文预设 64K 1').props.disabled, true);
+  assert.equal(by('上下文预设 128K 1').props.disabled, true);
+  assert.equal(by('上下文预设 200K 1').props.disabled, false);
+  assert.equal(by('上下文预设 256K 1').props.disabled, false);
+  assert.equal(by('上下文预设 1M 1').props.disabled, true);
+});
+
+test('client cold-start loading and absent-model views preserve single maxTokens override on a 1M model', async t => {
+  const writes = [];
+  let stage = 'loading';
+  const makeView = () => ({
+    ...view,
+    modelAccess: {
+      ...view.modelAccess,
+      state: stage === 'loading' ? 'loading' : 'ready',
+      maxContextWindow: 256000,
+      modelOptions: { 'big-1m': { maxTokens: '256K' }, manual: {} },
+      models: stage === 'loading'
+        ? []
+        : (stage === 'partial'
+          ? [{ id: 'manual', source: 'manual', contextWindow: 256000, maxTokens: 32000, gatewayContextWindow: null, gatewayMaxTokens: null }]
+          : [
+            { id: 'big-1m', contextWindow: 1000000, maxTokens: 256000, gatewayContextWindow: 1000000, gatewayMaxTokens: 64000 },
+            { id: 'manual', source: 'manual', contextWindow: 256000, maxTokens: 32000, gatewayContextWindow: null, gatewayMaxTokens: null },
+          ]),
+    },
+  });
+  const panel = await mountModels(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(makeView());
+    if (path === '/api/forge-iam/models' && (!init?.method || init.method === 'GET')) {
+      return Response.json({ ok: true, view: makeView() });
+    }
+    assert.equal(path, '/api/forge-iam/models');
+    assert.equal(init.method, 'PUT');
+    writes.push(JSON.parse(init.body).options);
+    return Response.json({ ok: true, persisted: true, view: makeView() });
+  }, {
+    storage: {
+      'forge-iam.model-options.v1': JSON.stringify({ 'big-1m': { maxTokens: '256K' }, manual: {} }),
+    },
+  });
+  t.after(() => panel.close());
+  const by = label => nodes(panel.render()).find(node => node.props['aria-label'] === label);
+  const click = label => by(label).props.onClick();
+  const change = (label, value) => by(label).props.onChange({ target: { value } });
+
+  // Stage 1: cold-start loading (models = []) must not emit an unsolvable warning
+  assert.doesNotMatch(panel.text(panel.render()), /不满足压缩预算/u);
+
+  const refreshBtn = () => panel.findButton(panel.render(), '刷新目录') ?? panel.findButton(panel.render(), '刷新模型列表');
+
+  // Stage 2: partial catalogue (only manual model visible, big-1m absent) must allow saving manual and keep big-1m untouched
+  stage = 'partial';
+  await refreshBtn().props.onClick();
+  assert.doesNotMatch(panel.text(panel.render()), /不满足压缩预算/u);
+  await click('配置 manual');
+  change('显示名称 1', 'Manual');
+  await click('保存模型配置');
+  assert.deepEqual(writes, [{ 'big-1m': { maxTokens: '256K' }, manual: { name: 'Manual' } }]);
+
+  // Stage 3: full catalogue arrives with big-1m (1M context) — 256K override remains intact
+  stage = 'ready';
+  await refreshBtn().props.onClick();
+  await click('配置 big-1m');
+  assert.equal(by('最大输出 Token 1').props.value, '256K');
+  assert.doesNotMatch(panel.text(panel.render()), /不满足压缩预算/u);
 });

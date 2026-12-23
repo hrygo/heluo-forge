@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import iamManifest from '../package.json' with { type: 'json' };
 import { IamError } from '../src/errors.mjs';
-import { applyModelOptions, buildThinkingLevelMap, createManagedModelRuntime, createNativeGatewayAdapter, validateManagedModels } from '../src/managed-models.mjs';
+import { applyModelOptions, buildThinkingLevelMap, createManagedModelRuntime, createNativeGatewayAdapter, DEFAULT_COMPACTION_BUDGET, maxSolvableMaxTokens, validateManagedModels } from '../src/managed-models.mjs';
 import { createModelFailureLogger } from '../src/model-failure-log.mjs';
 
 const configuration = { baseURL: 'https://gateway.corp.example/v1' };
@@ -527,7 +527,7 @@ test('fine-grained model options apply capacity and modality overrides to catalo
   // Resetting options clears custom overrides and restores fallback capacities.
   await f.runtime.updateModelOptions({});
   assert.equal(f.runtime.getView().models[0].contextWindow, 256000);
-  assert.equal(f.runtime.getView().models[0].maxTokens, 64000);
+  assert.equal(f.runtime.getView().models[0].maxTokens, 32000);
   assert.equal(f.runtime.getView().models[0].reasoning, true);
   assert.deepEqual(f.runtime.getView().models[0].reasoningEfforts, { off: 'off', low: 'low', medium: 'medium', high: 'high' });
 });
@@ -593,13 +593,13 @@ test('discovery sorts models stably by id and createNativeGatewayAdapter configu
   });
   const profile = capturedOptions.profiles().get('enterprise');
   assert.equal(Array.isArray(profile.retryPolicy.retryableCodes), true);
-  // Only custom-model has an explicit maxTokens override
-  assert.equal(profile.configuredMaxTokens.has('default-model'), false);
+  // Both default and custom models pass normalized safe-integer maxTokens into configuredMaxTokens
+  assert.equal(profile.configuredMaxTokens.get('default-model'), 32000);
   assert.equal(profile.configuredMaxTokens.get('custom-model'), 32000);
   const catalog = profile.piProvider.getModels();
   const defaultEntry = catalog.find(m => m.id === 'default-model');
   assert.equal(defaultEntry.contextWindow, 256000);
-  assert.equal(defaultEntry.maxTokens, 64000);
+  assert.equal(defaultEntry.maxTokens, 32000);
   const customEntry = catalog.find(m => m.id === 'custom-model');
   assert.equal(customEntry.reasoning, true);
   assert.deepEqual(customEntry.thinkingLevelMap, buildThinkingLevelMap({ off: null, high: 'high' }));
@@ -686,7 +686,7 @@ async function nativeIamFixture(resolveIamToken) {
 }
 
 
-test('declared capacities are preserved and missing ones fall back to 256K/64K (issue #202)', async t => {
+test('declared capacities are preserved and missing ones fall back to 256K/32K (issue #202)', async t => {
   const catalogue = {
     data: [
       {
@@ -709,7 +709,10 @@ test('declared capacities are preserved and missing ones fall back to 256K/64K (
   assert.deepEqual(alpha.compliance, { level: 'L2', region: 'cn-north-1' });
   // Baseline only where the gateway said nothing.
   assert.equal(beta.contextWindow, 256000);
-  assert.equal(beta.maxTokens, 64000);
+  assert.equal(beta.maxTokens, 32000);
+  assert.equal(alpha.gatewayMaxTokens, 64000);
+  assert.equal(beta.gatewayMaxTokens, null);
+  assert.deepEqual(f.runtime.getView().compactionBudget, { headroomTokens: 32000, thresholdRatio: 0.8, retainRatio: 0.16 });
   assert.deepEqual(beta.inputModalities, ['text']);
   assert.equal('streaming' in beta, false);
   assert.equal('compliance' in beta, false);
@@ -747,7 +750,7 @@ test('an unusable declaration falls back to the baseline instead of failing the 
   assert.equal(f.runtime.getView().error, null);
   const [alpha] = f.runtime.getView().models;
   assert.equal(alpha.contextWindow, 256000);
-  assert.equal(alpha.maxTokens, 64000);
+  assert.equal(alpha.maxTokens, 32000);
   assert.deepEqual(alpha.inputModalities, ['text']);
   assert.equal('streaming' in alpha, false);
   assert.equal('compliance' in alpha, false);
@@ -2456,15 +2459,15 @@ test('context recovery drops only obsolete overrides, including absent models, w
   await f.runtime.ready;
   const current = f.runtime.getView();
   assert.deepEqual(current.modelOptions, {
-    flash: { maxTokens: '128K', name: 'Flash', reasoningEfforts: { high: 'high' } },
+    flash: { contextWindow: '256K', maxTokens: '128K', name: 'Flash', reasoningEfforts: { high: 'high' } },
     chat: { contextWindow: '256K' },
-    manual: { inputModalities: ['text', 'image'] },
-    absent: { name: 'Saved' },
+    manual: { contextWindow: '256K', inputModalities: ['text', 'image'] },
+    absent: { contextWindow: '256K', name: 'Saved' },
   });
   assert.equal(current.defaultModelId, 'flash');
   assert.deepEqual(current.enabled, Object.keys(legacy.models));
   const byId = id => current.models.find(model => model.id === id);
-  assert.equal(byId('flash').contextWindow, 1000000);
+  assert.equal(byId('flash').contextWindow, 256000);
   assert.equal(byId('chat').gatewayContextWindow, 128000);
   assert.equal(byId('chat').contextWindow, 256000);
   assert.equal(byId('manual').contextWindow, 256000);
@@ -2491,7 +2494,154 @@ test('context recovery also applies to a default-only merge from a peer Host', a
     async saveSelection() { return merged; },
   }, { defaultModelId: 'enterprise-chat' });
   const view = f.runtime.getView();
-  assert.deepEqual(view.modelOptions, { 'enterprise-chat': { maxTokens: '32K' } });
+  assert.deepEqual(view.modelOptions, { 'enterprise-chat': { contextWindow: '256K', maxTokens: '32K' } });
   assert.equal(view.models[0].contextWindow, 256000);
   assert.equal(merged.models['enterprise-chat'].contextWindow, '1M');
+});
+
+test('refresh recovers saved overrides non-destructively when gateway shrinks context window', async t => {
+  let contextLength = 256000;
+  const f = fixture({
+    fetch: async () => new Response(JSON.stringify({
+      data: [{ id: 'enterprise-chat', capabilities: { context_length: contextLength, max_output_tokens: 32000 } }],
+    })),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  await f.runtime.updateModelOptions({ 'enterprise-chat': { maxTokens: '128K' } });
+  assert.equal(f.runtime.getView().models[0].maxTokens, 128000);
+
+  // Gateway now declares a smaller context window making 128K output unsolvable
+  contextLength = 128000;
+  await f.runtime.refresh();
+  const [model] = f.runtime.getView().models;
+  assert.equal(model.contextWindow, 128000);
+  assert.equal(model.maxTokens, 89904);
+});
+
+test('cold-start preserves valid single maxTokens override on a 1M gateway model across initial refresh', async t => {
+  const savedSelection = {
+    saved: true,
+    subject: 'user-1',
+    defaultModelId: 'big-1m',
+    models: { 'big-1m': { maxTokens: '256K' } },
+    manual: [],
+  };
+  const f = fixture({
+    fetch: async () => new Response(JSON.stringify({
+      data: [{ id: 'big-1m', capabilities: { context_length: 1000000, max_output_tokens: 64000 } }],
+    })),
+    selection: structuredClone(savedSelection),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  const [model] = f.runtime.getView().models;
+  assert.equal(model.contextWindow, 1000000);
+  assert.equal(model.maxTokens, 256000);
+});
+
+test('updating visible manual model while gateway is unreachable preserves single maxTokens override on absent 1M model', async t => {
+  let gatewayOnline = false;
+  const savedSelection = {
+    saved: true,
+    subject: 'user-1',
+    defaultModelId: 'manual-1',
+    models: { 'big-1m': { maxTokens: '256K' }, 'manual-1': {} },
+    manual: [{ id: 'manual-1', addedAt: '2026-12-22T00:00:00Z' }],
+  };
+  const f = fixture({
+    fetch: async () => {
+      if (!gatewayOnline) return new Response('unavailable', { status: 503 });
+      return new Response(JSON.stringify({
+        data: [{ id: 'big-1m', capabilities: { context_length: 1000000, max_output_tokens: 64000 } }],
+      }));
+    },
+    selection: structuredClone(savedSelection),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  // While gateway is unreachable and big-1m is absent from catalogue, saving manual-1 must succeed and keep big-1m intact
+  await f.runtime.updateModelOptions({ 'big-1m': { maxTokens: '256K' }, 'manual-1': { name: 'Manual' } });
+  assert.deepEqual(f.runtime.getView().modelOptions['big-1m'], { maxTokens: '256K' });
+
+  gatewayOnline = true;
+  await f.runtime.refresh();
+  const big = f.runtime.getView().models.find(m => m.id === 'big-1m');
+  assert.equal(big.contextWindow, 1000000);
+  assert.equal(big.maxTokens, 256000);
+});
+
+test('managed model runtime enforces SSOT config.maxContextWindow across view, validation, and restore clamping', async t => {
+  const savedSelection = {
+    saved: true,
+    subject: 'user-1',
+    defaultModelId: 'chat',
+    models: { chat: { contextWindow: '1M', maxTokens: '32K' } },
+    manual: [],
+  };
+  const f = fixture({
+    config: { maxContextWindow: 512000 },
+    fetch: async () => new Response(JSON.stringify({
+      data: [{ id: 'chat', capabilities: { context_length: 1000000, max_output_tokens: 64000 } }],
+    })),
+    selection: structuredClone(savedSelection),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  assert.equal(f.runtime.getView().maxContextWindow, 512000);
+  // Restored 1M override is clamped to configured SSOT maxContextWindow (512K), not hardcoded 256K
+  assert.equal(f.runtime.getView().modelOptions.chat.contextWindow, '512K');
+  assert.equal(f.runtime.getView().models[0].contextWindow, 512000);
+  // Submitting 512K succeeds, submitting 1M is rejected
+  await f.runtime.updateModelOptions({ chat: { contextWindow: '512K', maxTokens: '32K' } });
+  await assert.rejects(
+    () => f.runtime.updateModelOptions({ chat: { contextWindow: '1M', maxTokens: '32K' } }),
+    err => err?.code === 'IAM_REQUEST_INVALID',
+  );
+});
+
+test('lowering SSOT config.maxContextWindow below 256K caps undeclared defaults and clamps saved overrides', async t => {
+  const savedSelection = {
+    saved: true,
+    subject: 'user-1',
+    defaultModelId: 'chat',
+    models: { chat: { contextWindow: '256K', maxTokens: '128K' } },
+    manual: [],
+  };
+  const f = fixture({
+    config: { maxContextWindow: 128000 },
+    fetch: async () => new Response(JSON.stringify({
+      data: [{ id: 'chat' }, { id: 'plain' }],
+    })),
+    selection: structuredClone(savedSelection),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  assert.equal(f.runtime.getView().maxContextWindow, 128000);
+  const chat = f.runtime.getView().models.find(m => m.id === 'chat');
+  const plain = f.runtime.getView().models.find(m => m.id === 'plain');
+  assert.equal(plain.contextWindow, 128000);
+  assert.equal(f.runtime.getView().modelOptions.chat.contextWindow, '128K');
+  assert.equal(chat.contextWindow, 128000);
+  const expectedMax = maxSolvableMaxTokens(128000, DEFAULT_COMPACTION_BUDGET);
+  assert.ok(chat.maxTokens <= expectedMax);
+  // Saving maxTokens: 100K on undeclared plain model (effective W = 128K) must be rejected
+  await assert.rejects(
+    () => f.runtime.updateModelOptions({ plain: { maxTokens: '100K' } }),
+    err => err?.code === 'IAM_REQUEST_INVALID',
+  );
+});
+
+test('very small SSOT config.maxContextWindow (<= 38096) does not fall back to 32K defaultMaxTokens', async t => {
+  const f = fixture({
+    config: { maxContextWindow: 16000 },
+    fetch: async () => new Response(JSON.stringify({
+      data: [{ id: 'tiny' }],
+    })),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  const tiny = f.runtime.getView().models.find(m => m.id === 'tiny');
+  assert.equal(tiny.contextWindow, 16000);
+  assert.equal(tiny.maxTokens, 15999);
 });

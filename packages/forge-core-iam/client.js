@@ -2083,42 +2083,193 @@ window.__ModuleLoader__.load({
     // Keep in sync with src/model-options.mjs. client-managed-models.test.mjs checks the rendered fallbacks.
     const DEFAULT_CONTEXT_WINDOW = 256000;
     const MAX_USER_CONTEXT_WINDOW = 256000;
-    const DEFAULT_MAX_TOKENS = 64000;
+    const DEFAULT_MAX_TOKENS = 32000;
+    const DEFAULT_COMPACTION_BUDGET = { headroomTokens: 32000, thresholdRatio: 0.8, retainRatio: 0.16 };
+
+    const isBlankCapacity = (raw) => raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '');
 
     function resolveMaxUserContextWindow(view) {
       const value = view?.modelAccess?.maxContextWindow;
-      return typeof value === 'number' && Number.isFinite(value) && value > 0
-        ? Math.round(value)
+      return Number.isSafeInteger(value) && value > 0
+        ? value
         : MAX_USER_CONTEXT_WINDOW;
     }
 
+    function resolveCompactionBudget(view) {
+      const raw = view?.modelAccess?.compactionBudget;
+      return {
+        headroomTokens: Number.isFinite(raw?.headroomTokens) && raw.headroomTokens >= 0
+          ? raw.headroomTokens : DEFAULT_COMPACTION_BUDGET.headroomTokens,
+        thresholdRatio: Number.isFinite(raw?.thresholdRatio) && raw.thresholdRatio > 0 && raw.thresholdRatio <= 1
+          ? raw.thresholdRatio : DEFAULT_COMPACTION_BUDGET.thresholdRatio,
+        retainRatio: Number.isFinite(raw?.retainRatio) && raw.retainRatio >= 0 && raw.retainRatio < 1
+          ? raw.retainRatio : DEFAULT_COMPACTION_BUDGET.retainRatio,
+      };
+    }
+
+    function computeCompactionBudget(contextWindow, maxTokens, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
+      const headroomTokens = Number.isFinite(compactionBudget?.headroomTokens) && compactionBudget.headroomTokens >= 0
+        ? compactionBudget.headroomTokens : DEFAULT_COMPACTION_BUDGET.headroomTokens;
+      const thresholdRatio = Number.isFinite(compactionBudget?.thresholdRatio) && compactionBudget.thresholdRatio > 0 && compactionBudget.thresholdRatio <= 1
+        ? compactionBudget.thresholdRatio : DEFAULT_COMPACTION_BUDGET.thresholdRatio;
+      const retainRatio = Number.isFinite(compactionBudget?.retainRatio) && compactionBudget.retainRatio >= 0 && compactionBudget.retainRatio < 1
+        ? compactionBudget.retainRatio : DEFAULT_COMPACTION_BUDGET.retainRatio;
+      const messageBudget = contextWindow - maxTokens;
+      const pressureBudget = messageBudget - headroomTokens;
+      const ratioThreshold = Math.floor(contextWindow * thresholdRatio);
+      const threshold = Math.floor(Math.min(ratioThreshold, pressureBudget));
+      const retainBudget = Math.floor(messageBudget * retainRatio);
+      const solvable = pressureBudget > 0 && retainBudget < threshold;
+      const earlyCompaction = solvable && threshold < ratioThreshold;
+      return { contextWindow, maxTokens, headroomTokens, thresholdRatio, retainRatio, messageBudget, pressureBudget, threshold, retainBudget, solvable, earlyCompaction };
+    }
+
+    function maxSolvableMaxTokens(contextWindow, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
+      if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0) return null;
+      const headroomTokens = Number.isFinite(compactionBudget?.headroomTokens) && compactionBudget.headroomTokens >= 0
+        ? compactionBudget.headroomTokens : DEFAULT_COMPACTION_BUDGET.headroomTokens;
+      const thresholdRatio = Number.isFinite(compactionBudget?.thresholdRatio) && compactionBudget.thresholdRatio > 0 && compactionBudget.thresholdRatio <= 1
+        ? compactionBudget.thresholdRatio : DEFAULT_COMPACTION_BUDGET.thresholdRatio;
+      const retainRatio = Number.isFinite(compactionBudget?.retainRatio) && compactionBudget.retainRatio >= 0 && compactionBudget.retainRatio < 1
+        ? compactionBudget.retainRatio : DEFAULT_COMPACTION_BUDGET.retainRatio;
+      let high = contextWindow - Math.ceil(headroomTokens) - 1;
+      if (high < 1) return null;
+      let low = 1;
+      if (!computeCompactionBudget(contextWindow, low, compactionBudget).solvable) {
+        if (retainRatio <= thresholdRatio) return null;
+        const ratioThreshold = Math.floor(contextWindow * thresholdRatio);
+        const start = Math.max(1, Math.floor(contextWindow - ratioThreshold / retainRatio));
+        let found = null;
+        for (let o = start; o <= Math.min(high, start + 2); o += 1) {
+          if (computeCompactionBudget(contextWindow, o, compactionBudget).solvable) {
+            found = o;
+            break;
+          }
+        }
+        if (found === null) return null;
+        low = found;
+      }
+      while (low < high) {
+        const mid = low + Math.ceil((high - low) / 2);
+        if (computeCompactionBudget(contextWindow, mid, compactionBudget).solvable) low = mid;
+        else high = mid - 1;
+      }
+      return low;
+    }
+
+    function defaultMaxTokensForContext(contextWindow, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
+      const solvableMax = maxSolvableMaxTokens(contextWindow, compactionBudget);
+      if (solvableMax !== null) return Math.min(DEFAULT_MAX_TOKENS, solvableMax);
+      return Math.max(1, Math.min(DEFAULT_MAX_TOKENS, contextWindow - 1));
+    }
+
+    function baseCapacities(model, maxContextWindow = MAX_USER_CONTEXT_WINDOW, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
+      const hasGatewayContext = model && Object.hasOwn(model, 'gatewayContextWindow');
+      const hasGatewayMaxTokens = model && Object.hasOwn(model, 'gatewayMaxTokens');
+      const fallbackContext = Math.min(DEFAULT_CONTEXT_WINDOW, maxContextWindow);
+      const contextWindow = (hasGatewayContext ? model.gatewayContextWindow : model?.contextWindow) ?? fallbackContext;
+      const maxTokens = (hasGatewayMaxTokens ? model.gatewayMaxTokens : model?.maxTokens) ?? defaultMaxTokensForContext(contextWindow, compactionBudget);
+      return { contextWindow, maxTokens };
+    }
+
     function contextWindowError(value, limit) {
-      if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) return null;
+      if (isBlankCapacity(value)) return null;
+      if (typeof value === 'number' && (!Number.isSafeInteger(value) || value <= 0)) return `上下文窗口格式无效，请输入正整数或 K/M（如 ${formatCapacity(limit)}）。`;
       const parsed = parseCapacity(value);
-      if (parsed === undefined) return `上下文窗口格式无效，请输入数字或 K/M（如 ${formatCapacity(limit)}）。`;
+      if (parsed === undefined || !Number.isSafeInteger(parsed) || parsed <= 0) return `上下文窗口格式无效，请输入正整数或 K/M（如 ${formatCapacity(limit)}）。`;
       if (parsed > limit) return `上下文窗口不能大于 ${formatCapacity(limit)}，无法保存。`;
+      return null;
+    }
+
+    function maxTokensError(value) {
+      if (isBlankCapacity(value)) return null;
+      if (typeof value === 'number' && (!Number.isSafeInteger(value) || value <= 0)) return '单次最大输出格式无效，请输入正整数或 K/M（如 16K、32K、64K）。';
+      const parsed = parseCapacity(value);
+      if (parsed === undefined || !Number.isSafeInteger(parsed) || parsed <= 0) return '单次最大输出格式无效，请输入正整数或 K/M（如 16K、32K、64K）。';
       return null;
     }
 
     // Only restore compatible overrides from an older Host or browser cache.
     // Never repair a live draft on save: invalid input must remain editable.
-    function restoredModelOptions(options, limit) {
+    function restoredModelOptions(options, limit, models, compactionBudget = DEFAULT_COMPACTION_BUDGET, deferCompaction = false) {
+      const baseById = new Map((Array.isArray(models) ? models : []).filter(m => m && typeof m.id === 'string').map(m => [m.id, m]));
       return Object.fromEntries(Object.entries(options).map(([id, opt]) => {
-        if (!contextWindowError(opt?.contextWindow, limit)) return [id, opt];
-        const { contextWindow, ...other } = opt;
-        return [id, other];
+        if (!opt || typeof opt !== 'object' || Array.isArray(opt)) return [id, opt];
+        const fields = { ...opt };
+        const ctxErr = contextWindowError(fields.contextWindow, limit);
+        if (ctxErr) {
+          const parsedCtx = parseCapacity(fields.contextWindow);
+          const isExceeds = typeof fields.contextWindow !== 'number'
+            ? (parsedCtx !== undefined && Number.isSafeInteger(parsedCtx) && parsedCtx > limit)
+            : (Number.isSafeInteger(fields.contextWindow) && fields.contextWindow > limit);
+          if (isExceeds) fields.contextWindow = formatCapacity(limit) || String(limit);
+          else delete fields.contextWindow;
+        }
+        if (maxTokensError(fields.maxTokens)) delete fields.maxTokens;
+        const hasContext = !isBlankCapacity(fields.contextWindow);
+        const hasMaxTokens = !isBlankCapacity(fields.maxTokens);
+        const model = baseById.get(id);
+        if ((hasContext || hasMaxTokens) && (!deferCompaction || model || (hasContext && hasMaxTokens))) {
+          const base = baseCapacities(model, limit, compactionBudget);
+          const currentW = () => !isBlankCapacity(fields.contextWindow) ? parseCapacity(fields.contextWindow) : base.contextWindow;
+          const currentO = () => !isBlankCapacity(fields.maxTokens) ? parseCapacity(fields.maxTokens) : base.maxTokens;
+          const isSolvable = () => computeCompactionBudget(currentW(), currentO(), compactionBudget).solvable;
+          if (!isSolvable()) {
+            if (hasMaxTokens) {
+              const clampedO = maxSolvableMaxTokens(currentW(), compactionBudget);
+              if (clampedO !== null) fields.maxTokens = formatCapacity(clampedO) || String(clampedO);
+              else delete fields.maxTokens;
+            }
+            if (!isSolvable() && hasContext) {
+              delete fields.contextWindow;
+              if (!isBlankCapacity(fields.maxTokens) && !isSolvable()) {
+                const clampedO = maxSolvableMaxTokens(base.contextWindow, compactionBudget);
+                if (clampedO !== null) fields.maxTokens = formatCapacity(clampedO) || String(clampedO);
+                else delete fields.maxTokens;
+              }
+            }
+          }
+        }
+        return [id, fields];
       }));
     }
 
-    function findModelOptionValidationError(options, limit, models) {
+    function findModelOptionValidationError(options, limit, models, compactionBudget = DEFAULT_COMPACTION_BUDGET) {
+      const hasModelsCatalog = Array.isArray(models);
+      const list = hasModelsCatalog ? models : [];
+      const baseById = new Map(list.filter(m => m && typeof m.id === 'string').map(m => [m.id, m]));
       for (const [id, opt] of Object.entries(options)) {
-        const error = contextWindowError(opt?.contextWindow, limit);
-        if (!error) continue;
-        const name = opt.name || models.find(model => model?.id === id)?.name;
+        if (!opt || typeof opt !== 'object' || Array.isArray(opt)) continue;
+        const base = baseById.get(id);
+        const name = opt.name || base?.name;
         const label = name && name !== id ? `${name}（${id}）` : id;
-        const raw = String(opt.contextWindow).trim();
-        const shown = raw.length > 32 ? raw.slice(0, 32) + '…' : raw;
-        return `${label} 的上下文为 ${shown}。${error}`;
+        const ctxError = contextWindowError(opt?.contextWindow, limit);
+        if (ctxError) {
+          const raw = String(opt.contextWindow).trim();
+          const shown = raw.length > 32 ? raw.slice(0, 32) + '…' : raw;
+          return `${label} 的上下文为 ${shown}。${ctxError}`;
+        }
+        const outError = maxTokensError(opt?.maxTokens);
+        if (outError) {
+          const raw = String(opt.maxTokens).trim();
+          const shown = raw.length > 32 ? raw.slice(0, 32) + '…' : raw;
+          return `${label} 的最大输出为 ${shown}。${outError}`;
+        }
+        const hasContextOverride = !isBlankCapacity(opt?.contextWindow);
+        const hasMaxTokensOverride = !isBlankCapacity(opt?.maxTokens);
+        const canEvaluateCompaction = !hasModelsCatalog || Boolean(base) || (hasContextOverride && hasMaxTokensOverride);
+        if ((hasContextOverride || hasMaxTokensOverride) && canEvaluateCompaction) {
+          const defaults = baseCapacities(base, limit, compactionBudget);
+          const effectiveW = hasContextOverride ? parseCapacity(opt.contextWindow) : defaults.contextWindow;
+          const effectiveO = hasMaxTokensOverride ? parseCapacity(opt.maxTokens) : defaults.maxTokens;
+          const budget = computeCompactionBudget(effectiveW, effectiveO, compactionBudget);
+          if (!budget.solvable) {
+            const wStr = formatCapacity(effectiveW) || String(effectiveW);
+            const oStr = formatCapacity(effectiveO) || String(effectiveO);
+            const hStr = formatCapacity(budget.headroomTokens) || String(budget.headroomTokens);
+            return `${label} 的生效容量组合（上下文 ${wStr} / 最大输出 ${oStr}）不满足压缩预算要求（扣除 ${hStr} 预留空间后无有效压缩阈值），请调整后再保存。`;
+          }
+        }
       }
       return null;
     }
@@ -2201,16 +2352,23 @@ window.__ModuleLoader__.load({
     }
 
     function parseCapacity(text) {
-      if (typeof text === 'number') return Number.isFinite(text) && text > 0 ? Math.round(text) : undefined;
+      if (typeof text === 'number') {
+        if (!Number.isFinite(text) || text <= 0) return undefined;
+        const rounded = Math.round(text);
+        return Number.isSafeInteger(rounded) && rounded > 0 ? rounded : undefined;
+      }
       if (typeof text !== 'string') return undefined;
       const trimmed = text.trim();
       if (!trimmed) return undefined;
       const match = CAPACITY_PATTERN.exec(trimmed);
       if (!match) return undefined;
       const suffix = match[2]?.toLowerCase();
+      if (!suffix && match[1].includes('.')) return undefined;
       const scale = suffix === 'k' || suffix === 'm' ? CAPACITY_SCALE[suffix] : 1;
       const scaled = Number(match[1]) * scale;
-      return Number.isFinite(scaled) && scaled > 0 ? Math.round(scaled) : undefined;
+      if (!Number.isFinite(scaled) || scaled <= 0) return undefined;
+      const rounded = Math.round(scaled);
+      return Number.isSafeInteger(rounded) && rounded > 0 ? rounded : undefined;
     }
 
     function formatCapacity(value) {
@@ -3548,17 +3706,37 @@ window.__ModuleLoader__.load({
       const maxUserContextStr = formatCapacity(maxUserContextWindow) || String(maxUserContextWindow);
       // contextWindow includes the saved override. Compare presets against
       // the original gateway declaration so reselecting one keeps its value.
+      const compactionBudget = resolveCompactionBudget(view);
       const gatewayContext = model.gatewayContextWindow;
+      const gatewayMaxTokens = model.gatewayMaxTokens;
+      const cappedDefaultContext = Math.min(DEFAULT_CONTEXT_WINDOW, maxUserContextWindow);
       const fallbackContext = gatewayContext === undefined ? model.contextWindow : gatewayContext;
-      const defaultContextStr = formatCapacity(fallbackContext ?? DEFAULT_CONTEXT_WINDOW);
-      const defaultMaxTokensStr = formatCapacity(model.maxTokens ?? DEFAULT_MAX_TOKENS);
+      const resolvedDefaultContext = fallbackContext ?? cappedDefaultContext;
+      const fallbackMaxTokens = gatewayMaxTokens === undefined ? model.maxTokens : gatewayMaxTokens;
+      const resolvedDefaultMaxTokens = fallbackMaxTokens ?? defaultMaxTokensForContext(resolvedDefaultContext, compactionBudget);
+      const defaultContextStr = formatCapacity(resolvedDefaultContext);
+      const defaultMaxTokensStr = formatCapacity(resolvedDefaultMaxTokens);
       const contextRaw = opt.contextWindow !== undefined && opt.contextWindow !== null ? String(opt.contextWindow).trim() : '';
       const contextVal = contextRaw || (gatewayContext > maxUserContextWindow ? `网关声明 ${defaultContextStr}` : defaultContextStr);
       const maxTokensVal = opt.maxTokens !== undefined && String(opt.maxTokens).trim() !== ''
         ? opt.maxTokens
         : defaultMaxTokensStr;
       const contextError = contextWindowError(opt.contextWindow, maxUserContextWindow);
-      const maxTokensInvalid = opt.maxTokens !== undefined && String(opt.maxTokens).trim() !== '' && parseCapacity(opt.maxTokens) === undefined;
+      const maxTokensInvalid = maxTokensError(opt.maxTokens);
+      const hasContextOverride = !isBlankCapacity(opt.contextWindow);
+      const hasMaxTokensOverride = !isBlankCapacity(opt.maxTokens);
+      const effectiveContextWindow = (!contextError && hasContextOverride)
+        ? parseCapacity(opt.contextWindow)
+        : resolvedDefaultContext;
+      const effectiveMaxTokens = (!maxTokensInvalid && hasMaxTokensOverride)
+        ? parseCapacity(opt.maxTokens)
+        : resolvedDefaultMaxTokens;
+      const maxAllowedMaxTokens = maxSolvableMaxTokens(effectiveContextWindow, compactionBudget);
+      const compactionState = computeCompactionBudget(effectiveContextWindow, effectiveMaxTokens, compactionBudget);
+      const compactionError = (!contextError && !maxTokensInvalid && (hasContextOverride || hasMaxTokensOverride) && !compactionState.solvable)
+        ? `当前容量组合（上下文 ${formatCapacity(effectiveContextWindow)} / 最大输出 ${formatCapacity(effectiveMaxTokens)}）不满足压缩预算要求（预留 ${formatCapacity(compactionState.headroomTokens)}），请调整后再保存。`
+        : null;
+      const maxTokensInputError = maxTokensInvalid || compactionError;
       const currentModalities = Array.isArray(opt.inputModalities) ? opt.inputModalities : (model.inputModalities ?? ['text']);
       const hasImage = currentModalities.includes('image');
       const reasoningBounds = getReasoningEffortBounds(opt.reasoningEfforts ?? model.reasoningEfforts ?? buildReasoningEffortRange('off', 'high'));
@@ -3680,7 +3858,7 @@ window.__ModuleLoader__.load({
                     renderHelpTip(`单次请求的最大上下文容量。留空时使用${gatewayContext ? '网关声明' : '默认值'} ${defaultContextStr}。手动设置上限为 ${maxUserContextStr}，支持数字或 K/M（如 128K、${maxUserContextStr}）。`, `上下文窗口提示 ${idx + 1}`),
                   ),
                   gatewayContext
-                    ? h('span', { className: 'fiam-field-hint' }, `网关声明 ${defaultContextStr}`)
+                    ? h('span', { className: 'fiam-field-hint' }, gatewayContext > maxUserContextWindow ? `网关声明 ${defaultContextStr}（手动覆盖上限 ${maxUserContextStr}）` : `网关声明 ${defaultContextStr}`)
                     : null,
                 ),
                 h('input', {
@@ -3699,7 +3877,10 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'fiam-capacity-presets' },
                   ...['64K', '128K', '200K', '256K', '1M'].map(preset => {
                     const presetParsed = parseCapacity(preset);
-                    const presetDisabled = presetParsed !== undefined && presetParsed > maxUserContextWindow;
+                    const presetExceedsMax = presetParsed !== undefined && presetParsed > maxUserContextWindow;
+                    const presetUnsolvable = presetParsed !== undefined && !presetExceedsMax
+                      && !computeCompactionBudget(presetParsed, effectiveMaxTokens, compactionBudget).solvable;
+                    const presetDisabled = presetExceedsMax || presetUnsolvable;
                     const active = !presetDisabled && (opt.contextWindow ? String(opt.contextWindow).toUpperCase() : defaultContextStr) === preset;
                     return h('button', {
                       key: preset,
@@ -3707,9 +3888,11 @@ window.__ModuleLoader__.load({
                       disabled: presetDisabled,
                       className: `fiam-preset-pill ${active ? 'fiam-preset-pill-active' : ''}${presetDisabled ? ' fiam-preset-pill-disabled' : ''}`,
                       'aria-label': `上下文预设 ${preset} ${idx + 1}`,
-                      title: presetDisabled
+                      title: presetExceedsMax
                         ? `上下文窗口最大支持设置为 ${maxUserContextStr}，${preset} 仅展示不可设置`
-                        : `预设上下文规格：${preset}${preset === defaultContextStr ? '（推荐默认）' : ''}`,
+                        : (presetUnsolvable
+                          ? `当前最大输出 ${formatCapacity(effectiveMaxTokens)} 下选择 ${preset} 不满足压缩预算要求（预留 ${formatCapacity(compactionBudget.headroomTokens)}）`
+                          : `预设上下文规格：${preset}${preset === defaultContextStr ? '（推荐默认）' : ''}`),
                       onClick: presetDisabled
                         ? undefined
                         : () => commitOptionField(model.id, 'contextWindow', preset === defaultContextStr ? undefined : preset),
@@ -3721,34 +3904,48 @@ window.__ModuleLoader__.load({
                 h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 } },
                   h('div', { style: { display: 'flex', alignItems: 'center' } },
                     h('span', { className: 'fiam-field-title' }, '单次最大输出'),
-                    renderHelpTip(`模型单次回复生成的最大 Token 数量。网关未提供可用值时默认 ${formatCapacity(DEFAULT_MAX_TOKENS)}。支持输入数字或 K/M（如 16K、32K、64K）。建议不高于内部约定的规格上限。`, `单次最大输出提示 ${idx + 1}`),
+                    renderHelpTip(`模型单次回复生成的最大 Token 数量。网关未提供可用值时默认 ${formatCapacity(DEFAULT_MAX_TOKENS)}。支持输入数字或 K/M（如 16K、32K、64K）。默认已计入压缩预留空间 ${formatCapacity(compactionBudget.headroomTokens)}${maxAllowedMaxTokens !== null ? `，当前上下文下最大允许 ${formatCapacity(maxAllowedMaxTokens)}` : ''}。`, `单次最大输出提示 ${idx + 1}`),
                   ),
-                  maxTokensInvalid
-                    ? h('span', { className: 'fiam-field-hint', style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 11 } }, '请输入合法容量值（如 16K、64K）')
+                  gatewayMaxTokens
+                    ? h('span', { className: 'fiam-field-hint' }, `网关声明 ${defaultMaxTokensStr}`)
                     : null,
                 ),
                 h('input', {
                   type: 'text',
-                  style: inputStyle,
+                  style: maxTokensInputError ? { ...inputStyle, borderColor: 'var(--dsw-alias-state-error-primary)' } : inputStyle,
                   placeholder: defaultMaxTokensStr,
+                  'aria-invalid': Boolean(maxTokensInputError),
                   value: opt.maxTokens ?? '',
                   'aria-label': `最大输出 Token ${idx + 1}`,
                   onChange: (e) => updateOptionField(model.id, 'maxTokens', e.target.value),
                   onBlur: (e) => commitOptionFieldOnBlur(model.id, 'maxTokens', e.target.value),
                 }),
+                maxTokensInputError
+                  ? h('span', { className: 'fiam-field-hint', style: { color: 'var(--dsw-alias-state-error-primary)' } }, maxTokensInputError)
+                  : null,
                 h('div', { className: 'fiam-capacity-presets' },
                   ...['8K', '16K', '32K', '64K', '128K'].map(preset => {
-                    const active = (opt.maxTokens ? String(opt.maxTokens).toUpperCase() : defaultMaxTokensStr) === preset;
+                    const presetParsed = parseCapacity(preset);
+                    const presetDisabled = presetParsed !== undefined && (maxAllowedMaxTokens === null || presetParsed > maxAllowedMaxTokens);
+                    const active = !presetDisabled && (opt.maxTokens ? String(opt.maxTokens).toUpperCase() : defaultMaxTokensStr) === preset;
                     return h('button', {
                       key: preset,
                       type: 'button',
-                      className: `fiam-preset-pill ${active ? 'fiam-preset-pill-active' : ''}`,
+                      disabled: presetDisabled,
+                      className: `fiam-preset-pill ${active ? 'fiam-preset-pill-active' : ''}${presetDisabled ? ' fiam-preset-pill-disabled' : ''}`,
                       'aria-label': `输出上限预设 ${preset} ${idx + 1}`,
-                      title: `预设最大输出：${preset}${preset === defaultMaxTokensStr ? '（推荐默认）' : ''}`,
-                      onClick: () => commitOptionField(model.id, 'maxTokens', preset === defaultMaxTokensStr ? undefined : preset),
+                      title: presetDisabled
+                        ? `当前上下文 ${formatCapacity(effectiveContextWindow)} 下选择 ${preset} 不满足压缩预算要求（预留 ${formatCapacity(compactionBudget.headroomTokens)}）`
+                        : `预设最大输出：${preset}${preset === defaultMaxTokensStr ? '（推荐默认）' : ''}`,
+                      onClick: presetDisabled
+                        ? undefined
+                        : () => commitOptionField(model.id, 'maxTokens', preset === defaultMaxTokensStr ? undefined : preset),
                     }, preset);
                   })
                 ),
+                !maxTokensInputError && compactionState.earlyCompaction
+                  ? h('span', { className: 'fiam-field-hint' }, `当前组合将提前触发压缩（约 ${formatCapacity(compactionState.threshold)} 时开始压缩${maxAllowedMaxTokens !== null ? `，当前上限 ${formatCapacity(maxAllowedMaxTokens)}` : ''}）`)
+                  : null,
               ),
             ),
             h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
@@ -4274,7 +4471,7 @@ window.__ModuleLoader__.load({
             role: 'status',
             'aria-live': 'polite',
             style: { maxWidth: '100%', overflowWrap: 'anywhere' },
-            className: `fiam-notice fiam-notice-${(modelNotice.includes('保存') || modelNotice.includes('生效') || modelNotice.includes('恢复') || modelNotice.includes('已添加') || modelNotice.includes('已删除') || modelNotice.includes('已更新')) && !modelNotice.includes('暂不可用') && !modelNotice.includes('未能') && !modelNotice.includes('无法') && !modelNotice.includes('未保存') && !modelNotice.includes('不能大于') && !modelNotice.includes('无效') ? 'success' : 'warn'}`,
+            className: `fiam-notice fiam-notice-${(modelNotice.includes('保存') || modelNotice.includes('生效') || modelNotice.includes('恢复') || modelNotice.includes('已添加') || modelNotice.includes('已删除') || modelNotice.includes('已更新')) && !modelNotice.includes('暂不可用') && !modelNotice.includes('未能') && !modelNotice.includes('无法') && !modelNotice.includes('未保存') && !modelNotice.includes('不能大于') && !modelNotice.includes('无效') && !modelNotice.includes('不满足') && !modelNotice.includes('压缩预算') && !modelNotice.includes('请调整') ? 'success' : 'warn'}`,
           }, modelNotice)
           : null,
         manual.open
@@ -4420,8 +4617,10 @@ window.__ModuleLoader__.load({
     // 不跨到会话或凭据状态，因此单独成 hook。返回按 data/actions 分簇，供渲染入口直接接收。
     function useModelCatalogue({ view, viewBarrier, setView }) {
       const contextLimit = resolveMaxUserContextWindow(view);
+      const compactionBudget = resolveCompactionBudget(view);
+      const initialModels = Array.isArray(view?.modelAccess?.models) ? view.modelAccess.models : [];
       const lastSyncedOptions = React.useRef(null);
-      lastSyncedOptions.current ??= restoredModelOptions(readModelOptions(), contextLimit);
+      lastSyncedOptions.current ??= restoredModelOptions(readModelOptions(), contextLimit, initialModels, compactionBudget, true);
       const [cachedModels, setCachedModels] = React.useState([]);
       const cacheKeyRef = React.useRef(null);
       const [modelOptions, setModelOptions] = React.useState(lastSyncedOptions.current);
@@ -4607,7 +4806,7 @@ window.__ModuleLoader__.load({
       };
 
       const persistModelOptions = (nextOptions, successMessage = '模型精细化配置已保存并生效。') => {
-        if (findModelOptionValidationError(nextOptions, contextLimit, modelList)) return Promise.resolve(false);
+        if (findModelOptionValidationError(nextOptions, contextLimit, modelList, compactionBudget)) return Promise.resolve(false);
         const queue = saveQueue.current;
         let settle;
         const job = { options: nextOptions, message: successMessage, done: new Promise(resolve => { settle = resolve; }) };
@@ -4680,7 +4879,7 @@ window.__ModuleLoader__.load({
         // that never adopted the saved set would replace choices this panel has
         // not seen with the one row the person just toggled.
         if (!access || !access.modelOptions || typeof access.modelOptions !== 'object' || Array.isArray(access.modelOptions)) return;
-        const hostOptions = restoredModelOptions(access.modelOptions, resolveMaxUserContextWindow(nextView));
+        const hostOptions = restoredModelOptions(access.modelOptions, resolveMaxUserContextWindow(nextView), access.models, resolveCompactionBudget(nextView), true);
         const signature = JSON.stringify([nextView.subject ?? nextView.principal, hostOptions]);
         if (optionsSync.current.signature === signature) return;
         optionsSync.current.signature = signature;
@@ -4833,7 +5032,7 @@ window.__ModuleLoader__.load({
           toolbarRef, saving: modelSaving, unsaved: hasUnsavedModelChanges,
           // Validation is a property of the current draft, including filtered
           // rows. Reverting to a saved value does not trigger a save response.
-          notice: findModelOptionValidationError(modelOptions, contextLimit, modelList) ?? modelNotice,
+          notice: findModelOptionValidationError(modelOptions, contextLimit, modelList, compactionBudget) ?? modelNotice,
           revealPersonal, setRevealPersonal, manual: manualForm,
         },
         actions: {

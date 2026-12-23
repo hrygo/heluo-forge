@@ -29,6 +29,7 @@ import {
   DEFAULT_CONTEXT_WINDOW,
   MAX_USER_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
+  DEFAULT_COMPACTION_BUDGET,
   isModelId,
   MAX_MANUAL_MODELS,
   MAX_MODEL_ID_LENGTH,
@@ -37,6 +38,9 @@ import {
   validateManagedModels,
   validateModelOptions,
   contextWindowIssue,
+  maxSolvableMaxTokens,
+  defaultMaxTokensForContext,
+  restoreModelOption,
   parseCapacity,
   formatCapacity,
   buildReasoningEffortRange,
@@ -62,6 +66,8 @@ export {
   DEFAULT_CONTEXT_WINDOW,
   MAX_USER_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
+  DEFAULT_COMPACTION_BUDGET,
+  maxSolvableMaxTokens,
   isModelId,
   MAX_MANUAL_MODELS,
   MAX_MODEL_ID_LENGTH,
@@ -327,16 +333,26 @@ export const assertSendableCredential = key => {
  * A stored selection maps model id → overrides. An empty object is a real
  * value: it means "enabled, but nothing overridden".
  */
-function normalizeSelection(value, { restoring = false } = {}) {
+function normalizeSelection(value, { restoring = false, models, deferCompaction = false, maxContextWindow = MAX_USER_CONTEXT_WINDOW } = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const baseById = restoring && Array.isArray(models)
+    ? new Map(models.filter(m => m && typeof m.id === 'string').map(m => [m.id, m]))
+    : null;
   const entries = [];
   for (const [id, option] of Object.entries(value)) {
     if (!isModelId(id)) continue;
-    const fields = option && typeof option === 'object' && !Array.isArray(option) ? { ...option } : {};
-    // An older Host could save a larger window. Preserve the enabled entry
-    // and every other setting, even when the model is absent from the list.
+    let fields = option && typeof option === 'object' && !Array.isArray(option) ? { ...option } : {};
+    // An older Host could save a larger window or an incompatible (W, O) pair.
+    // Preserve the enabled entry and compatible settings without mutating storage.
     // New submissions are validated before normalization in applyOptions.
-    if (restoring && contextWindowIssue(fields.contextWindow)) delete fields.contextWindow;
+    if (restoring) {
+      fields = restoreModelOption(fields, {
+        maxContextWindow,
+        model: baseById?.get(id),
+        compactionBudget: DEFAULT_COMPACTION_BUDGET,
+        deferCompaction,
+      });
+    }
     entries.push([id, fields]);
   }
   return Object.fromEntries(entries);
@@ -433,19 +449,22 @@ function declaredCompliance(compliance) {
  * Turn one gateway catalogue entry into the runtime model shape. Use built-in
  * defaults for capabilities without a valid gateway declaration.
  */
-function catalogEntry(item) {
+function catalogEntry(item, maxContextWindow = MAX_USER_CONTEXT_WINDOW) {
   const capabilities = item?.capabilities;
   const contextWindow = declaredCapacity(capabilities, CONTEXT_KEYS);
   const maxTokens = declaredCapacity(capabilities, MAX_OUTPUT_KEYS);
   const modalities = declaredModalities(capabilities);
   const streaming = declaredStreaming(capabilities);
   const compliance = declaredCompliance(item?.compliance);
+  const effectiveContextWindow = contextWindow ?? Math.min(DEFAULT_CONTEXT_WINDOW, maxContextWindow);
+  const defaultMaxTokens = defaultMaxTokensForContext(effectiveContextWindow, DEFAULT_COMPACTION_BUDGET);
   return {
     id: item.id,
     name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : item.id,
     gatewayContextWindow: contextWindow ?? null,
-    contextWindow: contextWindow ?? DEFAULT_CONTEXT_WINDOW,
-    maxTokens: maxTokens ?? DEFAULT_MAX_TOKENS,
+    gatewayMaxTokens: maxTokens ?? null,
+    contextWindow: effectiveContextWindow,
+    maxTokens: maxTokens ?? defaultMaxTokens,
     input: modalities ?? ['text'],
     inputModalities: modalities ?? ['text'],
     ...(streaming === undefined ? {} : { streaming }),
@@ -454,7 +473,7 @@ function catalogEntry(item) {
 }
 
 /** Bound discovery: no redirects, ambient credentials, arbitrary error body or stale results. */
-async function discover(connection, signal, fetcher, headers) {
+async function discover(connection, signal, fetcher, headers, maxContextWindow = MAX_USER_CONTEXT_WINDOW) {
   const response = await fetcher(`${connection.baseURL}/models`, {
     headers: { ...headers, authorization: `Bearer ${connection.key}`, accept: 'application/json' },
     redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
@@ -485,7 +504,7 @@ async function discover(connection, signal, fetcher, headers) {
   const discovered = body.data.map(item => {
     if (!isModelId(item?.id) || seen.has(item.id)) throw error('ENTERPRISE_MODEL_CATALOG_INVALID');
     seen.add(item.id);
-    return catalogEntry(item);
+    return catalogEntry(item, maxContextWindow);
   });
   // Sort before trimming: the retained subset must not depend on the order the
   // gateway happened to answer in, or an already enabled model could vanish
@@ -514,6 +533,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   requestHeaders = async () => (await host.loader.import('@deepseek-ai/dsh-llm')).attributionHeaders(),
   getHostDefaultModel = () => safeGet(host, 'agentDefaultModel'), retryDelays = RETRY_DELAYS,
   recoveryTimeoutMs = MODEL_STREAM_RECOVERY_TIMEOUT_MS, onChange }) {
+  const maxContextWindow = Number.isSafeInteger(config?.maxContextWindow) && config.maxContextWindow > 0 ? config.maxContextWindow : MAX_USER_CONTEXT_WINDOW;
   if (typeof host.on !== 'function' || typeof host.llm?.registerAdapter !== 'function') {
     const off = host.on?.('llm/stream', request => (async function* () {
       const code = 'ENTERPRISE_MODELS_UNAVAILABLE';
@@ -522,7 +542,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     })(), { global: true });
     return {
       ready: Promise.resolve(), refresh: async () => { throw error('ENTERPRISE_MODELS_UNAVAILABLE'); },
-      getView: () => ({ managed: true, state: 'error', error: 'ENTERPRISE_MODELS_UNAVAILABLE', models: [] }),
+      getView: () => ({ managed: true, maxContextWindow, compactionBudget: { ...DEFAULT_COMPACTION_BUDGET }, state: 'error', error: 'ENTERPRISE_MODELS_UNAVAILABLE', models: [] }),
       dispose: async () => { off?.(); }
     };
   }
@@ -1385,7 +1405,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         manualModels = []; manualTruncated = 0;
         return;
       }
-      modelOptions = normalizeSelection(saved.models, { restoring: true });
+      modelOptions = normalizeSelection(saved.models, { restoring: true, deferCompaction: true, maxContextWindow });
       defaultModelId = typeof saved.defaultModelId === 'string' ? saved.defaultModelId : null;
       manualModels = Array.isArray(saved.manual) ? saved.manual.map((entry) => ({ ...entry })) : [];
       manualTruncated = Number.isInteger(saved.manualTruncated) ? saved.manualTruncated : 0;
@@ -1543,7 +1563,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         const headers = Object.fromEntries(applyEnterpriseHeaders(hostHeaders, undefined, undefined));
         if (settings) await settings.verify();
         current();
-        directory = await discover(connection, AbortSignal.any([lifetime.signal, renewLease().signal]), fetcher, headers);
+        directory = await discover(connection, AbortSignal.any([lifetime.signal, renewLease().signal]), fetcher, headers, maxContextWindow);
       } catch (cause) {
         current();
         directoryFailed = true;
@@ -1579,6 +1599,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       } else if (!nextDefault || !callable(nextDefault) || !nextRawModels.some(m => m.id === nextDefault)) {
         nextDefault = nextRawModels.find(m => callable(m))?.id ?? null;
       }
+      nextOptions = normalizeSelection(nextOptions, { restoring: true, models: nextRawModels, deferCompaction: true, maxContextWindow });
       const entries = applyModelOptions(nextRawModels, nextOptions);
       if (!builtLocally || !isDeepStrictEqual(available, entries)) {
         await refreshAdapter(connection, entries, current, settings);
@@ -1981,7 +2002,11 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     if (settingsIdentity(iam.getView()) !== activeId || permit(iam.getView())) throw error('IAM_MODEL_CONTEXT_CHANGED');
     const requestedDefault = typeof extra?.defaultModelId === 'string' ? extra.defaultModelId.trim() : '';
     if (nextOptions !== undefined) {
-      const validation = validateModelOptions(nextOptions, { maxContextWindow: MAX_USER_CONTEXT_WINDOW });
+      const validation = validateModelOptions(nextOptions, {
+        maxContextWindow,
+        models: rawModels,
+        compactionBudget: DEFAULT_COMPACTION_BUDGET,
+      });
       if (!validation.ok) throw new IamError('IAM_REQUEST_INVALID', validation.message);
     }
     // A default-only request keeps existing overrides and can enable its target.
@@ -2022,7 +2047,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     const merged = defaultSource ? selection : undefined;
     const nextManual = merged?.manual ?? manualModels;
     const nextRawModels = merged ? mergeAvailableModels(catalogModels, nextManual) : rawModels;
-    const savedOptions = merged?.models ? normalizeSelection(merged.models, { restoring: true }) : nextMap;
+    const savedOptions = merged?.models ? normalizeSelection(merged.models, { restoring: true, models: nextRawModels, deferCompaction: true, maxContextWindow }) : nextMap;
     const nextModels = applyModelOptions(nextRawModels, savedOptions);
     let install;
     if (nextRawModels.length > 0) {
@@ -2193,7 +2218,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       if (!inSample && !disposed) sample();
       return {
         managed: true, configured: true,
-        maxContextWindow: MAX_USER_CONTEXT_WINDOW,
+        maxContextWindow,
+        compactionBudget: { ...DEFAULT_COMPACTION_BUDGET },
         state: catalogState, error: catalogError,
         ...(catalogTruncated > 0 ? { catalogTruncated } : {}),
         ...(manualTruncated > 0 ? { manualTruncated } : {}),
@@ -2207,12 +2233,13 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         hostDefaultModel: hostDefault,
         enabled: Object.keys(modelOptions),
         selectionError: selectionError ?? selectionWriteError,
-        models: models.map(({ id, name, source, hasManualEntry, contextWindow, gatewayContextWindow, maxTokens, inputModalities, reasoningEfforts, reasoning, streaming, compliance }) => ({
+        models: models.map(({ id, name, source, hasManualEntry, contextWindow, gatewayContextWindow, maxTokens, gatewayMaxTokens, inputModalities, reasoningEfforts, reasoning, streaming, compliance }) => ({
           id,
           name,
           source: source ?? 'gateway',
           ...(hasManualEntry === true ? { hasManualEntry: true } : {}),
           gatewayContextWindow: gatewayContextWindow ?? null,
+          gatewayMaxTokens: gatewayMaxTokens ?? null,
           contextWindow: contextWindow ?? DEFAULT_CONTEXT_WINDOW,
           maxTokens: maxTokens ?? DEFAULT_MAX_TOKENS,
           inputModalities: inputModalities ?? ['text'],
@@ -2272,9 +2299,9 @@ export async function createNativeGatewayAdapter({ host, config, resolveKey, res
     };
   });
   const configuredMaxTokens = new Map();
-  for (const m of models) {
-    if (m.hasCustomMaxTokens && typeof m.maxTokens === 'number' && m.maxTokens > 0) {
-      configuredMaxTokens.set(m.id, m.maxTokens);
+  for (const entry of catalog) {
+    if (Number.isSafeInteger(entry.maxTokens) && entry.maxTokens > 0) {
+      configuredMaxTokens.set(entry.id, entry.maxTokens);
     }
   }
   // Both provider methods return the SDK's event stream synchronously. Bind
