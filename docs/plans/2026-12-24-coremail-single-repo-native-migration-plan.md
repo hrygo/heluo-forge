@@ -6,48 +6,52 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-050 |
 | 文档名称 | Coremail 单仓原生迁移与融合体验实施方案 |
-| 版本 | V0.1.0 |
+| 版本 | V0.2.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 适用范围 | 小原 Work（`heluo-forge`）单仓原生迁移 Coremail 邮件工作台，涵盖 `@heluo/forge-plugin-mail` 插件、无壳 HTML 画布融合及 `services/forge-desktop` 桌面壳联动 |
+| 适用范围 | 小原 Work（`heluo-forge`）单仓原生迁移 Coremail 邮件工作台，涵盖 `@heluo/forge-plugin-mail` 插件、无壳 HTML 画布融合、`services/forge-desktop` 桌面壳联动及老用户一次性迁移 Skill |
 | 最后更新 | 2026-12-24 |
 | 门禁 | 按 Stage 1–4 阶段验收标准与 CORP-DSH-ENG-003 P1–P12 守卫逐项验收；未达开箱即用与 UI 零困扰红线前严禁正式版默认启用 |
 
-> 编制依据：2026-12-24 核验 `heluo-forge` 主干（`services/forge-desktop`、`packages/forge-plugin-devops-workbench`、`packages/forge-plugin-skills-manager`、`deploy/build.json`）及既有 Coremail 独立邮件客户端源码，结合[平台化拓展指导纲领](../architecture/platform-extensibility-charter.md)（CORP-DSH-ARCH-011）与[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)（CORP-DSH-ENG-003）制定本迁移方案。本文档为实施计划草案，尚未进入代码实施与企业真机联调。
+> 编制依据：2026-12-24 核验 `heluo-forge` 主干（`services/forge-desktop`、`packages/forge-plugin-devops-workbench`、`packages/forge-plugin-skills-manager`、`deploy/build.json`）及既有 Coremail 独立邮件客户端（`Zy-Mail` `v2.0.11`）源码，结合[平台化拓展指导纲领](../architecture/platform-extensibility-charter.md)（CORP-DSH-ARCH-011）与[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)（CORP-DSH-ENG-003），并经 EGM 审查修订（V0.2.0）制定本实施方案。本文档为实施计划草案，尚未进入代码实施与企业真机联调。
 >
 > 关联文档：[平台化拓展指导纲领](../architecture/platform-extensibility-charter.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[企业配置声明与读取机制](../architecture/enterprise-config.md)、[桌面扩展统一通道实施方案](2026-12-13-desktop-extensions-single-lane.md)、[设计索引](../design/README.md)、[项目协作规范](../../AGENTS.md)。
 
 ## 1. 结论与迁移决策
 
-为彻底消除小原 Work 集成外部 Coremail 客户端导致的双排菜单、双顶栏、双桌面壳割裂及跨仓版本锁步成本，采用 **「`heluo-forge` 单仓维护 + DSH 原生薄插件 + 无壳 HTML 邮件画布 + 同源嵌入式数据平面」** 方案：
+为彻底消除小原 Work 集成外部 Coremail 客户端导致的双排菜单、双顶栏、双桌面壳割裂及跨仓版本锁步成本，采用 **「`heluo-forge` 单仓维护 + 全新 IAM 隔离数据模型 + Fastify 路由桥接无损复用 + DSH 原生薄插件 + 无壳 HTML 邮件画布 + 一次性老用户迁移 Skill」** 方案：
 
-1. **单仓一体化维护**：在 `heluo-forge` 新增独立扩展包 `packages/forge-plugin-mail/`（`@heluo/forge-plugin-mail`），一次性迁入 Coremail 核心领域引擎与成熟 HTML/React 邮件画布，同时裁撤独立桌面壳、独立安装升级器与外部桥接插件；验收完成后归档原独立 Coremail 仓库。
-2. **混合原生 UI 切分（15% 原生插件 + 85% 无壳 HTML 画布）**：
-   - **15% 高频入口与联动走 DSH 原生插件（薄 `client.js`）**：左侧主导航唯一入口「邮件」+ 实时角标、对话流邮件摘要/草稿待审批卡片、输入框轻量引用入口、统一设置页（`设置 → 邮箱`）。
-   - **85% 重交互邮件界面保留独立构建的 HTML/React 画布**：由 Host `ctx.webServer` 同源托管在 `/forge-mail/app/`，通过隔离 `iframe` 嵌入主内容区，既完整复用既有阅读/搜索/线程/写信/受控审批能力，又以 DOM/CSS 硬隔离防止外部邮件 HTML 污染小原 Work 宿主界面。
-3. **无壳融合体验（消灭双排菜单）**：移除画布内独立 `Header` 与左侧 `Sidebar`，顶部合并为单一 40px 融合导航条（对齐 `window-chrome.mjs` `OVERLAY_HEIGHT = 40`），与宿主实时同步深浅主题与双向 `postMessage` 联动。
+1. **单仓一体化与零历史包袱**：在 `heluo-forge` 新增独立扩展包 `packages/forge-plugin-mail/`（`@heluo/forge-plugin-mail`），采用全新 IAM 隔离存储目录与统一数据模型，不背负旧版独立客户端的路径、Schema 与进程兼容包袱；少量老用户通过独立可卸载的 `mail-migrate` Agent Skill 按需迁移高价值数据。验收完成后归档原独立仓库。
+2. **最高 ROI 后端复用法（路由层零重写）**：保留既有 Fastify 领域路由层（不监听独立端口），在 `src/http.mjs` 中通过 DSH `webServer.register` 直接桥接 `/api/forge-mail/*` 并前置挂接 `ctx.iam` 准入中间件，完整保留 SSE 实时推送、附件流式传输及既有领域路由，避免高成本手写重写与功能回归。
+3. **清晰职责切分（原生薄壳 + 无壳同源画布）**：
+   - **原生薄插件（单文件 `client.js`）**：负责左侧主导航唯一入口「邮件」+ Host 驱动实时角标、对话流邮件摘要/待办/草稿审批卡片、输入框轻量引用入口与统一设置页（`设置 → 邮箱`）。
+   - **无壳 HTML/React 画布**：由 Host 同源托管在 `/forge-mail/app/`，通过隐藏保活的 `iframe` 嵌入主内容区，移除独立 `Header`/`Sidebar`，顶部合并为对齐 `window-chrome.mjs`（`OVERLAY_HEIGHT = 40`）且带平台窗控安全区的 40px 融合导航条；外部邮件正文在画布内继续通过受限 `sandbox` iframe 与严格 CSP 实现二次安全隔离。
+4. **打包期确定性构建（不污染主仓 Git）**：`webui/` 构建产物 `assets/app/` 列入 `.gitignore`，不在 Git 中提交大体积压缩资产，而是在 `prepack`、`build:enterprise` 与 CI 出包阶段确定性构建并随插件 tarball 分发。
 
-## 2. 单仓迁移范围与裁撤清单
+## 2. 迁移范围、功能无损清单与裁撤决策
 
-迁移坚持「只搬核心资产，直接丢弃独立客户端历史包袱」原则：
+坚持「高价值核心资产无损迁入，历史包袱与重型边缘依赖果断裁撤」原则：
 
-| 原 Coremail 模块 | 迁移处置 | 目标归属与替代方案 |
+| 原 Coremail 模块 / 能力 | 迁移处置 | 目标归属与说明 |
 |---|---|---|
-| 核心领域引擎与数据平面（SQLite WAL/FTS5、Coremail HTTP 协议、增量同步、草稿审批状态机、受保护收件人策略、附件文本解析） | **迁入** | `packages/forge-plugin-mail/src/core/`，由 Host 直接加载 |
-| 邮件 WebUI（React + TypeScript + Vite） | **迁入并去壳** | `packages/forge-plugin-mail/webui/`，构建确定性产物至 `assets/app/` |
-| 邮件 Skill 剧本 | **精简迁入** | `packages/forge-plugin-mail/skills/mail/`，改为编排原生模型工具 `mail_*` |
-| 独立 Tauri 桌面壳 | **彻底裁撤** | 窗口、托盘、通知、徽标与 Coremail 登录窗收口至 `services/forge-desktop`（Electron） |
-| 既有外部 Coremail 桥接插件与悬浮面板 | **彻底裁撤** | 由 `@heluo/forge-plugin-mail` 原生薄 `client.js` + 同源画布取代 |
-| 独立安装/更新/升级/发布引擎与 Playwright 兼容层 | **彻底裁撤** | 随小原 Work 统一员工包与插件市场分发；登录改走 Electron 独立持久化窗口 |
-| 独立品牌构建脚本 | **彻底裁撤** | 统一消费 `@heluo/forge-core-brand` 品牌与视觉令牌 |
+| 核心领域引擎与数据平面（`node:sqlite` WAL/FTS5、Coremail HTTP 协议、增量同步、草稿审批状态机、受保护收件人策略、四段回读核验、附件文本解析 `postal-mime` / `mammoth` / `read-excel-file` / `pinyin-pro`） | **迁入并重构数据模型** | `packages/forge-plugin-mail/src/core/`，基于全新 IAM 隔离 Schema 运行，零原生编译依赖 |
+| 既有效率与后台能力（静默巡检、会话保活、晨间简报、19k+ 本地联系人补全、撤回审批、邮件模板、优先级规则、SSE 实时流） | **无损迁入** | 路由层经 Fastify 桥接复用，后台巡检/保活/简报由 `service.mjs` 按需与空闲调度托管 |
+| 邮件 WebUI（React + TypeScript + Vite） | **迁入并去壳** | `packages/forge-plugin-mail/webui/`，复用并扩展 `embed-mode.ts`（新增 `"dsh"`）与 `agent-handoff.ts`；打包期构建至 `assets/app/` |
+| 邮件 Skill 与老用户迁移 Skill | **精简迁入 + 新增** | `skills/mail/`（编排原生工具 `mail_*`）+ 独立可卸载 `skills/mail-migrate/`（仅服务少量老用户迁移） |
+| 诊断与引导（`src/doctor/`、`src/onboard/`） | **轻量化收口** | 收口至 `设置 → 邮箱` 的「连接诊断」与首次打开空态引导 |
+| 独立 Tauri 桌面壳与外部桥接插件（`packages/dsh-mail`） | **彻底裁撤** | 窗口、托盘、通知、徽标与 Coremail 登录窗收口至 `services/forge-desktop`（Electron） |
+| 独立安装/更新/升级/发布引擎、`src/migration-v2/`、Playwright 兼容层（`playwright-core`）、旧 OS Keyring 适配器 | **彻底裁撤** | 随小原 Work 统一员工包与插件市场分发；登录改走 Electron 独立持久化窗口，凭据全走 `ctx.credentials` |
+| 独立品牌构建脚本、`obsidian-writer.js`、重型 OCR（`tesseract.js`） | **彻底裁撤** | 消费 `@heluo/forge-core-brand` 品牌令牌；不将重型 OCR 二进制打入默认员工包 |
 
-## 3. 单仓目录结构设计
+## 3. 单仓目录结构与全新数据模型
 
-沿用 `packages/forge-plugin-skills-manager` 已在仓库落地的「源码 + 确定性静态构建产物 + `check-generated.mjs` 一致性守卫」范式，并满足 `CORP-DSH-ENG-003` P1–P12 规范：
+### 3.1 目录结构设计
+
+满足 `CORP-DSH-ENG-003` P1–P12 规范，且避免压缩前端产物入库造成主仓 PR 噪音：
 
 ```text
 heluo-forge/
@@ -55,81 +59,105 @@ heluo-forge/
 │   └── forge-plugin-mail/                  # @heluo/forge-plugin-mail
 │       ├── package.json                    # engines.dsh >= 0.3.0-rc.2, peer: @heluo/forge-enterprise-bundle
 │       ├── cordis.patch.yml                # cordis:group 强依赖 forgeEnterpriseBase@0.1.0
-│       ├── client.js                       # 【15% 原生 UI】无打包单文件薄插件（满足 P1）
+│       ├── client.js                       # 无打包单文件原生薄插件（满足 P1）
 │       ├── src/
-│       │   ├── index.mjs                   # Cordis 薄装配入口（满足 P2）
-│       │   ├── service.mjs                 # 无状态业务门面，协调 core/ 与认证/凭据
-│       │   ├── http.mjs                    # 同源路由：/api/forge-mail/* + 托管 /forge-mail/app/*
-│       │   ├── tools.mjs                   # 模型工具：mail_search / read / todos / draft_preview / send
+│       │   ├── index.mjs                   # Cordis 薄装配入口（满足 P2，读取 ctx.fiber.rawConfig 满足 P11）
+│       │   ├── service.mjs                 # 业务门面与显式状态机（登录/同步/草稿并发串行，满足 P6）
+│       │   ├── http.mjs                    # webServer.register 桥接 Fastify 领域路由 + 托管 /forge-mail/app/*
+│       │   ├── tools.mjs                   # 模型工具：mail_search / read / todos / draft_preview
 │       │   ├── auth-bridge.mjs             # 强校验 ctx.iam + Coremail 会话走 ctx.credentials
-│       │   └── core/                       # 迁自 Coremail 的纯领域引擎与 SQLite 数据平面
-│       ├── webui/                          # 【85% HTML 画布源码】React + TS + Vite（无壳融合版）
+│       │   └── core/                       # 纯领域引擎、IAM 隔离 SQLite 数据平面与既有 Fastify 领域路由
+│       ├── webui/                          # React + TS + Vite 无壳融合画布源码
 │       ├── assets/
-│       │   └── app/                        # webui 确定性静态构建产物（供 /forge-mail/app/ 托管）
-│       ├── skills/mail/                    # 随包邮件 Skill
+│       │   └── app/                        # .gitignore 忽略；prepack / build:enterprise / CI 打包期确定性生成
+│       ├── skills/
+│       │   ├── mail/                       # 随包日常邮件 Skill
+│       │   └── mail-migrate/               # 独立可卸载的老用户一次性迁移 Skill
 │       ├── scripts/
-│       │   ├── build-webui.mjs             # 构建 webui → assets/app/
-│       │   └── check-generated.mjs         # 接入根 pnpm check:static 校验产物一致性
+│       │   └── build-webui.mjs             # 确定性构建 webui → assets/app/（供打包与 CI 校验）
 │       ├── docs/DETAIL.{zh,}.md            # P10 面向终端用户的简洁中英文详情页
 │       ├── locale/{zh,en}.json
-│       └── test/                           # 单测 + P1/P2/P8 结构与安全守卫
+│       └── test/                           # 单测 + P1/P2/P5/P6/P8/P12 结构与安全守卫
 └── services/
     └── forge-desktop/                      # 仅做通用壳能力增强，不侵入邮件业务逻辑
         ├── enterprise-config.mjs           # 登记 plugin.mail 命名空间与扩展角色
-        └── src/                            # 通用持久化独立登录窗（供 Coremail 复用）+ 托盘/徽标聚合
+        └── src/                            # 复用 iam-login.mjs 范式的持久化独立登录窗 + 托盘/徽标聚合
 ```
 
-## 4. UI 融合架构与双向联动契约
+### 3.2 全新 IAM 隔离存储与数据模型
+
+- **存储隔离**：每个 IAM 主体独占 `<dshDataDir>/forge-mail/<iamPrincipalHash>/`（含单一 `mail.db` 与 `attachments/`），与旧版 `~/.zymail/` 完全物理隔离，天然消除旧端双写锁冲突与共享设备串号风险。
+- **统一 Schema**：邮件、线程、FTS5 索引、草稿审批、行动项、知识条目、联系人、受保护收件人策略、优先级规则与邮件模板统一落入 `mail.db` 单一事务库，废除分散的 `user.toml` 与多文件配置。
+- **AI 双向联动字段**：`mail_drafts` 原生增加 `conversation_id`、`turn_id`、`tool_call_id`、`approval_status` 字段，使画布内批准、编辑或驳回草稿时可实时回刷原对话流中的草稿卡片状态。
+
+### 3.3 少量老用户一次性迁移 Skill（`skills/mail-migrate/`）
+
+- 核心代码 `src/core/` 不包含任何旧版路径探测或 Schema 兼容逻辑。
+- 老用户在对话中唤起 `mail-migrate` Skill 后，按四步执行：（1）检测旧版独立客户端是否仍在运行并提示退出；（2）只读读取旧版 `~/.zymail/`；（3）仅迁入高价值用户资产（**受保护收件人策略、优先级规则、邮件模板、行动项、知识条目、未发送草稿**）；（4）邮件正文与 FTS5 索引由新端 Coremail 增量同步干净重建。过渡期结束后可直接移除该 Skill。
+
+## 4. UI 融合架构与完整端到端用户旅程
 
 ### 4.1 原生插件 UI（薄 `client.js`）
 
 | 挂载槽位（DSH Slot） | 职责边界 |
 |---|---|
-| 左侧主导航入口 | 仅占 1 个一级图标「邮件」+ 实时未读/待审批角标；点击切入全画布邮件工作区 |
-| 对话流工具卡片（`tool.call.toolview` / `turnTail`） | 对话内直接呈现邮件摘要卡、待办卡与草稿待审阅卡；点击直达画布对应邮件或草稿审阅页 |
+| 左侧主导航入口 | 仅占 1 个一级图标「邮件」+ 由 Host `service.mjs` 独立驱动的实时未读/待审批角标；点击切入保活的邮件工作区 |
+| 对话流工具卡片（`tool.call.toolview` / `turnTail`） | 对话内呈现邮件摘要卡、待办卡与草稿待审阅卡；支持接收画布回执实时更新为「已发送 / 已驳回」 |
 | 输入框轻入口（`conversation.input.left`） | 仅保留极简「引用邮件/线程」选择器，彻底移除重型悬浮面板 |
-| 统一设置页（`settings.section`） | `设置 → 邮箱`：展示 Coremail 账号状态、一键登录/重登、同步频率、通知/隐私偏好与受保护收件人策略 |
+| 统一设置页（`settings.section`） | `设置 → 邮箱`：账号状态、一键登录/重登、同步频率、通知/隐私偏好、受保护收件人策略与连接诊断 |
 
-### 4.2 无壳 HTML 画布改造要点
+### 4.2 无壳 HTML 画布融合与避坑契约
 
-1. **移除双侧栏与双顶栏**：删除画布内独立 `Header`（Logo、版本号、独立更新弹窗）与左侧 `Sidebar`。
-2. **顶部 40px 融合导航条**（与 `window-chrome.mjs` `OVERLAY_HEIGHT = 40` 等高对齐）：
-   - 左侧分段 Tab：今日 · 收件箱 (N) · 已发送 · 草稿箱 (M) · 行动项 · 知识；
-   - 中间全局搜索框（⌘K）；
-   - 右侧「写邮件」主按钮 + 同步状态小胶囊 + 「⚙」直达宿主 `设置 → 邮箱`。
-3. **零色差主题同步**：启动读取宿主 `data-ds-dark-theme`，对齐瓷白 `#F4F8FC` / 深色 `#090E1A` 背景与品牌主色 `#2563eb`，监听宿主 `postMessage` 实时切换。
-4. **同源双向桥接（`postMessage`）**：
-   - 画布 → 宿主：点击「交给小原」将结构化邮件/线程上下文直接写入小原 Work 对话草稿箱（不自动发送）；实时上报 `{ unreadPriority, unreadTotal, awaitingDrafts }` 驱动侧栏角标、托盘与徽标；外链交由宿主 `shell.openExternal` 打开。
-   - 宿主 → 画布：对话卡片点击或系统通知点击通过 `postMessage` 毫秒级路由至目标邮件或草稿审阅页，零进程冷启动延迟。
+1. **40px 融合顶栏与平台安全区**（对齐 `window-chrome.mjs` `OVERLAY_HEIGHT = 40`、`MIN_WINDOW_WIDTH = 960`）：
+   - 左侧分段 Tab：今日 · 收件箱 ▾（内置自定义文件夹 / 标签 / 归档 / 垃圾箱下拉切换，不增设第二侧栏）· 已发送 · 草稿箱 (M) · 行动项 · 知识；`<1120px` 窄屏自动将次级 Tab 折叠入「更多」菜单；
+   - 中间全局搜索框（`⌘K`）与可拖拽空白区（显式 `-webkit-app-region: drag`，所有交互控件声明 `no-drag`）；
+   - 右侧「写邮件」主按钮 + 同步状态小胶囊 + 「⚙」直达宿主 `设置 → 邮箱`；Windows 无边框模式下右侧预留 `140px` 安全避让区，杜绝原生最小化/最大化/关闭按钮遮挡顶栏控件。
+2. **切页签零状态丢失（iframe 保活 + 双保险）**：
+   - 宿主切换至对话或其他页签时通过 CSS 隐藏保活邮件 `iframe`（不销毁实例），保证写信草稿、阅读滚动位置与 SSE 实时流不中断；同时保留 `compose-draft-backup.ts` 实时落盘兜底。
+3. **零色差主题与双向桥接（`postMessage`）**：
+   - 启动读取宿主 `data-ds-dark-theme`，对齐瓷白 `#F4F8FC` / 深色 `#090E1A` 背景与品牌主色 `#2563eb`，监听宿主消息实时切换。
+   - 扩展 `webui/src/embed-mode.ts`（新增 `"dsh"` 模式）与 `agent-handoff.ts`：画布「交给小原」直写小原对话输入框（剪贴板降级兜底）；草稿批准/驳回回传状态刷新对话卡片；外链交由宿主 `shell.openExternal` 打开；`⌘K` 按焦点归属路由（邮箱激活态归邮箱搜索，对话态归宿主）。
+
+### 4.3 端到端用户旅程闭环
+
+| 旅程场景 | 闭环体验设计 |
+|---|---|
+| **新用户冷启动** | 安装与首启零同步（P12）→ 首次点击「邮件」→ 弹出独立 Electron Coremail 登录窗 → 登录成功后流式先拉最近 30 封（3 秒内可读可搜），后台异步补齐历史邮件、FTS5 与 19k+ 联系人索引，顶栏胶囊展示实时进度 |
+| **日常 AI ↔ 邮件闭环** | 对话卡片点击 0ms `postMessage` 直达画布对应邮件/草稿 → 画布「交给小原」回写对话草稿箱 → AI 生成草稿后用户点击卡片进入受保护画布审阅发送 → 对话卡片实时更新发送结果 |
+| **写信中途 Cookie 过期** | 30 天设备信任 Cookie 在写信或发信中途失效时，弹出 Electron 登录窗原地续登，完成后保留当前正文与附件并自动续接操作，不丢失用户输入 |
+| **离线 / 内外网切换** | 断网或外网不可达 Coremail 时，顶栏同步胶囊静默切换为「离线缓存模式」，本地 SQLite FTS5 搜索、邮件阅读与草稿编辑照常可用，不反复弹登录窗打扰 |
+| **IAM 登出与切号** | IAM 登出或切换员工账号时立即 fail-closed 卸载当前邮箱服务、断开 SSE、隐藏画布并隔离对应 `<iamPrincipalHash>` 目录与 Electron partition，零跨账号泄漏 |
+| **少量老用户迁移** | 对话触发 `mail-migrate` Skill → 引导关闭旧端 → 只读迁入策略/规则/模板/待办/知识/未发草稿 → 邮件正文走新端增量同步 |
 
 ## 5. 认证、安全边界与平台宪法合规
 
-1. **双层认证边界（R7 / R8 / P3）**：
-   - 准入层：所有 `/api/forge-mail/*`、模型工具与后台同步必须先通过 `ctx.iam` 员工身份校验；IAM 缺失、未就绪、登出或切号时一律 fail-closed 拒绝并隔离邮箱访问。
-   - Coremail 会话层：Coremail 无 IAM SSO，调用 `services/forge-desktop` 提供的独立持久化 Electron `BrowserWindow` session partition（保留 30 天设备信任 Cookie）完成登录，加密会话存入 `ctx.credentials`；日志、视图与模型上下文零凭据暴露。
-2. **草稿人工审批硬红线**：
-   - 模型工具仅提供只读查询或写本地草稿（`mail_draft_preview`）；批准与发送仅允许在受保护 HTML 审阅画布内由用户人工点击，任何对话确认、工具参数或系统通知快捷按钮均不可替代界面批准。
-3. **启动零阻塞与配置统一（P11 / P12）**：
-   - 安装与小原 Work 首启主路径对邮件执行零同步、零重索引操作；首次打开邮箱或后台空闲时异步唤醒增量同步。
-   - Coremail 服务器地址与邮箱后缀登记于 `services/forge-desktop/enterprise-config.mjs` 的 `plugin.mail` 命名空间，通过 `forgeEnterpriseBase.mail` 按网络域注入。
-4. **市场优先与灰度门控（R2）**：
-   - 初期在 `deploy/build.json` 中保持 `disabledExtensions` 或仅市场按需安装，待完成双网实机验证并满足「开箱即用 + UI 零困扰」红线后再评估默认启用。
-5. **存量数据无损继承**：
-   - `src/core/` 平滑兼容读取本机既有 Coremail SQLite 数据库，保障老用户历史邮件、待办与知识库零迁移损耗。
+1. **双层认证与主体隔离（R7 / R8 / P3 / P4）**：
+   - 准入层：所有 `/api/forge-mail/*`、模型工具与后台调度必须先通过 `ctx.iam` 员工身份校验；IAM 缺失、未就绪、登出或切号一律 fail-closed 拒绝。
+   - Coremail 会话层：复用 `services/forge-desktop/src/iam-login.mjs` 独立窗口范式，按主体使用 `persist:forge-mail-<iamPrincipalHash>` 持久 partition 保留 30 天设备信任 Cookie，加密会话存入 `ctx.credentials`；日志、视图与模型上下文零凭据暴露（P8）。
+   - **安全边界声明（P4）**：本方案防范未授权网络访问、跨 IAM 账号会话串号、AI 越权发信与恶意邮件 HTML 脚本注入；不防范同一本机 OS 用户下具备同权进程/磁盘访问能力的恶意程序读取本机文件。
+2. **三项发信与渲染安全硬红线**：
+   - **人工审批不可绕过**：模型工具仅提供只读查询或写本地草稿（`mail_draft_preview`），批准与发送仅允许在受保护画布内人工点击。
+   - **受保护收件人策略 fail-closed + 四段回读核验**：保留既有受保护收件人校验与发信后四段回读核验机制；投递状态未明时标记等待只读核验，严禁盲目重发。
+   - **双层 iframe 隔离**：外层 `/forge-mail/app/` 隔离 SPA 样式；内层邮件正文强制使用受限 `sandbox` iframe + 严格 CSP（默认拦截外链追踪像素，禁止访问 `/api/forge-mail/*` 与 `window.parent.postMessage`）。
+3. **工程契约全量对齐（P5 / P6 / P7 / P11 / P12）**：
+   - **P5**：统一错误码枚举与单一读取口，严禁吞掉真实异常映射为通用业务码。
+   - **P6**：登录、增量同步、草稿审批具备显式状态机与单飞/串行并发控制，不确定态 fail-closed。
+   - **P7**：宿主持久化为唯一真源；画布 `localStorage` 仅存轻量 UI 偏好，严禁反向回写宿主配置。
+   - **P11**：Coremail 服务器地址与邮箱后缀登记于 `services/forge-desktop/enterprise-config.mjs` 的 `plugin.mail` 命名空间，运行期通过 `forgeEnterpriseBase.mail` 与 `ctx.fiber.rawConfig` 读取。
+   - **P12 & R2**：安装与首启主路径同步调用数为 0；初期在 `deploy/build.json` 中保持 `disabledExtensions` 或仅市场按需安装，达标后再评估默认启用。
 
 ## 6. 分阶段实施计划与验收门禁
 
 | 阶段 | 核心交付 | 退出验收标准 |
 |---|---|---|
-| Stage 1：设计准入与核心迁入 | 登记 `docs/design/plugins/forge-mail.md`；建立 `packages/forge-plugin-mail/`，迁入 Coremail 核心引擎至 `src/core/`，接入 `ctx.iam` 准入、`ctx.credentials`、`/api/forge-mail/*` 与 `tools.mjs` | `pnpm --filter @heluo/forge-plugin-mail test` 与 `pnpm check` 全绿；离线桩断言安装与首启主路径同步调用数为 0；`sensitive-scan` 验签通过 |
-| Stage 2：无壳画布与原生薄插件融合 | 迁入 `webui/` 并去壳（40px 融合顶栏、深浅色同步、`postMessage` 桥接、`build-webui.mjs`、`check-generated.mjs`）；实现薄 `client.js`（侧栏入口、画布容器、对话卡片、`设置 → 邮箱`） | 隔离 DSH Profile 实测零双排菜单、零双顶栏、零主题闪烁；对话卡片直达草稿审阅与批准发送闭环跑通；通过 P1/P2/P8/P10 结构守卫 |
-| Stage 3：Electron 原生壳联动 | 在 `services/forge-desktop` 接入 Coremail 独立持久化登录窗、聚合未读/待审角标至统一托盘与系统徽标、OS 通知点击直达画布目标邮件/草稿；接入 `enterprise-config.mjs` 与 `deploy/build.json` | macOS 与 Windows 隔离环境实测隐藏托盘态 P0/待审批提醒点击直达、30 天设备信任 Cookie 重启留存、老用户本地邮件库原地继承无损 |
-| Stage 4：试点验收与旧仓归档 | 产出含 `@heluo/forge-plugin-mail` 的试点安装包并完成双网实机验收；归档原独立 Coremail 仓库为只读 | 全量研发、CI 与发版收敛至 `heluo-forge` 单仓 |
+| Stage 1：设计准入、新模型与 Fastify 桥接迁入 | 登记 `docs/design/plugins/forge-mail.md`；建立 `packages/forge-plugin-mail/`，落地全新 IAM 隔离 SQLite Schema、Fastify 路由桥接 `webServer.register`、`ctx.iam`/`ctx.credentials` 门禁、`tools.mjs`（含 `conversation_id` 关联）、受保护收件人 fail-closed 与四段回读核验；同步编写 `skills/mail/` 与 `skills/mail-migrate/` | `pnpm --filter @heluo/forge-plugin-mail test` 与 `pnpm check` 全绿；离线桩断言安装与首启主路径同步调用数为 0；P2/P3/P5/P6/P8/P11/P12 与 `sensitive-scan` 验签通过 |
+| Stage 2：无壳画布融合与原生薄插件 | 迁入 `webui/` 并去壳（40px 安全区顶栏、窄屏折叠、收件箱文件夹下拉、深浅色同步、嵌套正文 sandbox iframe、`embed-mode.ts` `"dsh"` 与 `agent-handoff.ts` 升级、`build-webui.mjs` 打包期构建）；实现薄 `client.js`（侧栏入口、保活 iframe 容器、对话卡片与回执刷新、`设置 → 邮箱`） | 隔离 DSH Profile 实测零双排菜单、零双顶栏、Windows/macOS 零窗控遮挡、切页不丢草稿、对话卡片→画布审阅→回刷卡片状态全闭环；通过 P1/P7/P10 结构守卫 |
+| Stage 3：Electron 原生壳联动与出包登记 | 在 `services/forge-desktop` 接入按 `iamPrincipalHash` 隔离的持久化 Coremail 登录窗、聚合未读/待审角标至统一托盘与系统徽标、OS 通知点击直达画布目标邮件/草稿；完成 `enterprise-config.mjs` 与 `deploy/build.json` 登记及 `prepack`/`build:enterprise` 集成 | macOS 与 Windows 隔离环境实测托盘态 P0/待审批提醒点击直达、30 天 Cookie 留存与中途续登不丢草稿、IAM 切号零串号、离线缓存降级与 `mail-migrate` Skill 端到端通过 |
+| Stage 4：试点验收与旧仓归档 | 产出含 `@heluo/forge-plugin-mail` 的试点安装包并完成双网实机试点；达标后归档原独立 Coremail 仓库为只读 | 满足定量退出门槛（首屏可用 <3s、FTS5 搜索 P95 <200ms、双网实机连续试点零 P0 事故且具备回滚开关），全量研发、CI 与发版收敛至 `heluo-forge` 单仓 |
 
 ## 7. 待确认事项
 
 | 问题 | 回答责任方 | 截止门禁 |
 |---|---|---|
-| 是否在 `packages/forge-plugin-mail/bin/` 保留轻量本地 CLI 入口以兼容外部终端 Agent，或完全收敛为 DSH 内置工具 | 项目负责人 | Stage 1 启动前 |
-| 存量老用户本地邮件库路径默认自动探测继承，还是在首次打开「邮件」时弹窗确认导入 | 项目负责人 | Stage 1 启动前 |
-| `services/forge-desktop` 独立持久化 Coremail 登录窗的 session partition 生命周期与 IAM 切号清理策略 | 平台组 | Stage 3 评审前 |
+| 是否在 `packages/forge-plugin-mail/bin/` 保留轻量本地 CLI 入口以兼容外部终端 Agent，或完全收敛为 DSH 内置模型工具 | 项目负责人 | Stage 1 启动前 |
+| 试点验收阶段是否需要为离线环境提供可选的 OCR 扩展包，或确认默认员工包永久不含 `tesseract.js` | 项目负责人 | Stage 3 出包前 |
