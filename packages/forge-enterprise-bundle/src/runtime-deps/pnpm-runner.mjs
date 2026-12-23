@@ -33,54 +33,42 @@ function isTimeoutError(error) {
   return /timed out/iu.test(String(error.message ?? ''));
 }
 
+const WORKSPACE_ALLOW_ALL_BUILDS_LINE = 'dangerouslyAllowAllBuilds: true';
+const WORKSPACE_ALLOW_ALL_BUILDS_KEY = /^dangerouslyAllowAllBuilds\s*:/mu;
+
 /**
- * Ensure `<DSH_HOME>/runtime-deps/package.json` exists so `pnpm add --dir <rootDir>` works reliably,
- * and allow build scripts (`postinstall`) strictly for declared managed packages under
- * `pnpm.onlyBuiltDependencies` (so Go-binary wrapper CLIs can download/extract their native binaries
- * under pnpm 10/11 without enabling arbitrary transitive dependency scripts).
+ * Ensure `<DSH_HOME>/runtime-deps/package.json` and `pnpm-workspace.yaml` exist so
+ * `pnpm add --dir <rootDir>` works reliably under pnpm 11+ and allows build scripts
+ * (`postinstall`) for all dependencies inside the isolated runtime-deps directory
+ * (pnpm 11 ignores `package.json#pnpm` and requires `pnpm-workspace.yaml`).
  */
-export function ensureRuntimeDepsManifest(rootDir, { allowBuildPackages = [] } = {}) {
+export function ensureRuntimeDepsManifest(rootDir) {
   mkdirSync(rootDir, { recursive: true });
   const manifestPath = join(rootDir, 'package.json');
-  let manifest = { name: 'heluo-runtime-deps', private: true };
-  let existed = false;
-  if (existsSync(manifestPath)) {
-    existed = true;
-    try {
-      const parsed = JSON.parse(readFileSync(manifestPath, 'utf8'));
-      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        manifest = parsed;
-      }
-    } catch { /* fall back to minimal manifest */ }
+  if (!existsSync(manifestPath)) {
+    writeFileSync(
+      manifestPath,
+      `${JSON.stringify({ name: 'heluo-runtime-deps', private: true }, null, 2)}\n`,
+      'utf8',
+    );
   }
 
-  const requested = allowBuildPackages
-    .filter((name) => typeof name === 'string' && name.trim() !== '')
-    .map((name) => name.trim());
-
-  let changed = !existed;
-  if (requested.length > 0) {
-    const pnpmSection = manifest.pnpm !== null && typeof manifest.pnpm === 'object' && !Array.isArray(manifest.pnpm)
-      ? { ...manifest.pnpm }
-      : {};
-    const current = Array.isArray(pnpmSection.onlyBuiltDependencies)
-      ? pnpmSection.onlyBuiltDependencies.filter((name) => typeof name === 'string' && name.trim() !== '')
-      : [];
-    const next = [...new Set([...current, ...requested])].sort();
-    if (next.length !== current.length || next.some((name, idx) => name !== current[idx])) {
-      manifest = {
-        ...manifest,
-        pnpm: {
-          ...pnpmSection,
-          onlyBuiltDependencies: next,
-        },
-      };
-      changed = true;
+  const workspacePath = join(rootDir, 'pnpm-workspace.yaml');
+  if (!existsSync(workspacePath)) {
+    writeFileSync(workspacePath, `${WORKSPACE_ALLOW_ALL_BUILDS_LINE}\n`, 'utf8');
+    return;
+  }
+  try {
+    const existing = readFileSync(workspacePath, 'utf8');
+    if (WORKSPACE_ALLOW_ALL_BUILDS_KEY.test(existing)) {
+      const updated = existing.replace(/^dangerouslyAllowAllBuilds\s*:.*$/mu, WORKSPACE_ALLOW_ALL_BUILDS_LINE);
+      if (updated !== existing) writeFileSync(workspacePath, updated, 'utf8');
+    } else {
+      const prefix = existing.length > 0 && !existing.endsWith('\n') ? `${existing}\n` : existing;
+      writeFileSync(workspacePath, `${prefix}${WORKSPACE_ALLOW_ALL_BUILDS_LINE}\n`, 'utf8');
     }
-  }
-
-  if (changed) {
-    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  } catch {
+    writeFileSync(workspacePath, `${WORKSPACE_ALLOW_ALL_BUILDS_LINE}\n`, 'utf8');
   }
 }
 
@@ -166,7 +154,7 @@ export function createPnpmRunner({
     if (typeof packageName !== 'string' || packageName.trim() === '') {
       return Object.freeze({ ok: false, locked: false, reason: 'no-package', message: 'package name is not configured' });
     }
-    ensureRuntimeDepsManifest(rootDir, { allowBuildPackages: [packageName] });
+    ensureRuntimeDepsManifest(rootDir);
     try {
       await exec(
         command,

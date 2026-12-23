@@ -518,19 +518,23 @@ test('bin-export: exports only declared CLIs (Windows native .exe priority) and 
   assert.equal(ensureProcessRuntimeDepsPath(winRoot, { env: hostWinEnv, platform: 'win32' }), false);
 });
 
-test('pnpm-runner: records declared managed packages in pnpm.onlyBuiltDependencies so postinstall runs', async (t) => {
-  const rootDir = makeTempDir(t, 'forge-only-built-');
+test('pnpm-runner: writes dangerouslyAllowAllBuilds in pnpm-workspace.yaml so pnpm 11 runs postinstall scripts', async (t) => {
+  const rootDir = makeTempDir(t, 'forge-allow-builds-');
   const runner = createPnpmRunner({
     rootDir,
     exec: async () => ({ stdout: '', stderr: '' }),
   });
 
   await runner.installOrUpdate('@example/dop');
-  await runner.installOrUpdate('@example/gh');
-  await runner.installOrUpdate('@example/dop');
+  const workspaceYaml = readFileSync(join(rootDir, 'pnpm-workspace.yaml'), 'utf8');
+  assert.match(workspaceYaml, /^dangerouslyAllowAllBuilds:\s*true$/mu);
 
-  const manifest = JSON.parse(readFileSync(join(rootDir, 'package.json'), 'utf8'));
-  assert.deepEqual(manifest.pnpm?.onlyBuiltDependencies, ['@example/dop', '@example/gh']);
+  // Overwrites false back to true while preserving unrelated lines
+  writeFileSync(join(rootDir, 'pnpm-workspace.yaml'), 'packages:\n  - "."\ndangerouslyAllowAllBuilds: false\n', 'utf8');
+  await runner.installOrUpdate('@example/gh');
+  const updatedYaml = readFileSync(join(rootDir, 'pnpm-workspace.yaml'), 'utf8');
+  assert.match(updatedYaml, /^packages:$/mu);
+  assert.match(updatedYaml, /^dangerouslyAllowAllBuilds:\s*true$/mu);
 });
 
 test('resolver & bin-export: resolves and exports native Go binary when package.json bin points to a JS wrapper', (t) => {
