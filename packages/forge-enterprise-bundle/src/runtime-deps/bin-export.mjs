@@ -158,7 +158,8 @@ export function withRuntimeDepsPath(
 /**
  * Append `<DSH_HOME>/runtime-deps/bin` to the current Host process environment in place
  * (process-scoped memory only; never modifies system/user global PATH or rc files).
- * Covers non-desktop launches (e.g. `dsh web`) so Agent child shells inherit managed CLIs.
+ * Acts as an idempotent defensive fallback inside the Host process (no-op when the desktop
+ * shell already injected it; also covers direct Host integration tests and local harnesses).
  */
 export function ensureProcessRuntimeDepsPath(
   rootDir,
