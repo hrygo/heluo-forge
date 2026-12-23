@@ -182,6 +182,17 @@ test('non-private package is rejected', () => {
   }
 });
 
+test('only the release runner recovery workflow may declare actions: write', () => {
+  const root = fixture();
+  try {
+    write(root, '.github/workflows/check.yml', WORKFLOW.replace('  contents: read\n', '  contents: read\n  actions: write\n'));
+    const { errors } = checkRepo(root);
+    assert.match(errors.join('\n'), /must not declare actions: write; only .*release-runner-recovery\.yml may/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('unpinned workflow action is rejected', () => {
   const root = fixture();
   try {

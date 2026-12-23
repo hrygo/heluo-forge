@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-002 |
 | 文档名称 | 工程开发与发布约定 |
-| 版本 | V1.0.1 |
+| 版本 | V1.0.2 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-19 |
+| 最后更新 | 2026-12-23 |
 | 门禁 | 随首个可发布包复核，托管检查和发版按实施计划取证 |
 | 确认人 | 项目负责人（当前用户） |
 | 确认日期 | 2026-12-19 |
@@ -129,6 +129,7 @@
 - Windows 只在 x64 runner 上取证，Windows ARM64 不受支持（[需求基线](../requirements/requirements-baseline.md) N12），没有对应的兼容检查入口。[Kylin compatibility checks](../../.github/workflows/check-kylin.yml) 手动选择 `architecture`，支持 `x64` 和 `arm64`，默认 `x64`。按选择使用固定摘要容器镜像，核对 `/etc/os-release`、Node 与架构并验证凭据安装和 SQLite。openKylin 容器只提供对应用户态证据，目标桌面环境独立验收。
 - `pull_request_target` 仅允许两个窄例外。`.github/workflows/sensitive-attestation.yml` 从 PR 基线加载受信任的 Issue 校验和验签脚本及单一团队公钥，checkout 基线、只 fetch PR 的 Git 对象并校验事件 head，不 checkout、不执行 PR 代码，不读取 secrets，权限为 `contents: read`、`issues: read`、`pull-requests: read`。正文编辑时重新读取并校验当前 PR，Issue 不存在、引用 PR 或 API 失败时拒绝。工作流始终验签，基线缺少或无效公钥时失败；新门禁合入目标基线后生效，并须实测正反例。该上下文名保持不变：`pull_request_target` 工作流由基线加载，改名要先合并再同步切换必需检查，不能一步完成。团队 v2 签名绑定实际扫描的 HEAD tree，远端要求唯一父提交 tree 与签名基线一致并拒绝 v1；基线 tree 改变的 rebase 和普通 amend 须重新扫描签名。旧 `sensitive:scan` / `sensitive:install` 是不同规则格式和路径的 legacy v1，不能满足 v2。Git 仓库内容正常推送，私钥、真实规则与扫描结果不上远端；签名不证明规则有效，也不能防止扫描竞态或恶意持钥人伪造签名。共享 Git common dir 安装、引导与限制见[敏感扫描说明](../../scripts/sensitive-scan/README.md)；工作流合入、远端实测及分支保护配置均须分别取证。`.github/workflows/pr-base-revalidation.yml` 只监听 `pull_request_target.edited`，标题/正文编辑时所有 job 跳过，不触碰必需上下文；`changes.base != null` 时以 `checks: write`、`contents: read`、`pull-requests: read` 在精确 head 写入 5 个 pending 必需上下文，并只调用本地 `./.github/workflows/check.yml`。该 reusable 调用所在 job 的权限降为 `contents: read`、`pull-requests: read`，不向 PR 代码传递 `checks: write`；路由自身不 checkout、不执行 PR 代码、不读取 secrets，也不调用任何外部 Action。收尾 job 以本次编辑后的 `sensitive-attestation-verify` 结果为准并复核 PR 元数据，任一失败、超时或状态变更均写入失败或保留 pending，不能在旧绿灯上放行。该路由的旧绿灯阻断语义必须在隔离 PR 上完成托管正反例验收，未证明前不得启用。
 - `contents: write` 的窄例外是 `.github/workflows/release-bundle.yml`（统一构建，[CORP-DSH-PLAN-026](../plans/2026-11-19-desktop-bundle-packaging.md) §4.0）。检查器只在该工作流同时满足以下条件时放行：触发仅推 `v*` tag 与手动触发；顶层 `permissions` 仅 `contents: write` 一项，且不得声明作业级 `permissions`；每个 `actions/checkout` 写 `persist-credentials: false`，令牌只经环境变量 `GH_TOKEN` 提供给需要读草稿或上传资产的步骤。`secrets` 引用只允许环境变量映射形式，即 `env:` 之下整行为 `NAME: ${{ secrets.NAME }}`，除 runner 令牌 `GITHUB_TOKEN` 外只允许 `HELUO_RELEASE_CONFIG` 一个：它是 `release-bundle` 环境的 Secret，取值是一份分 `common` 与 `plugin` 两部分的 JSON 文档，承载全部发布配置键（键名与它在文档里的位置只在统一声明 `services/forge-desktop/enterprise-config.mjs` 里，见[CI 环境变量与私有配置规范](env-and-private-config-conventions.md)）。映射行须与 Secret 同名，全工作流恰好一次；映射它的步骤必须运行 `node scripts/env-contract.mjs stage`，不得运行统一构建；统一构建的步骤必须带 `--config-json`（读的是暂存写出的那份文件），且暂存与构建步骤均不得携带已退役的配置或输入选项（`--config`、`--config-from-env`、`--build-config`、`--license`、`--companions-npm-registry`）。展开进脚本、`run:` 块内形似映射的文本、`with:` 输入、任何别的 Secret、任何 `vars.` 读取，以及其他任何工作流出现 `contents: write`，均使 `check:repo` 失败。企业配置存为 `release-bundle` 环境的这一个 Environment Secret，不存仓库级 Secret，也不存 Variable：只有进入该环境的作业能读取。进入条件以仓库配置的部署分支限制和必需评审人为准，检查器不校验远端设置。
+- `release-runner-recovery.yml` 由默认分支上的 `workflow_run` 监听 `release-bundle` 的完成事件，是唯一获准声明 `actions: write` 的工作流，权限恰为 `actions: write`、`checks: read`、`contents: read`。它只在默认分支、同仓且来源 `head_branch` 以 `v` 开头的 `push` 或 `workflow_dispatch` 的 `release-bundle` 运行失败时读取 GitHub 元数据，不检出也未执行 tag 源码。若该次尝试有且仅有一个 `cancelled` 作业的 `runner_id == 0`、`steps` 为空且带 GitHub 的 runner 未获取 annotation，并且其余失败仅是 `verify-draft-assets` 的 `Refuse an incomplete release workflow` 门禁，则先退避（第 1 次尝试 5 分钟、第 2 次尝试 15 分钟）再复核 run attempt 未变，调用单作业重跑 API，在原 run ID 上重跑该作业及其依赖作业。仅 `run_attempt` 为 1 或 2 时允许自动恢复，最多追加到第 3 次尝试；真实失败、人工取消、已分配 runner 的取消及并发未知情形都不自动重跑，交人工处理。
 - OCR 仅由同仓非草稿 PR 显式添加 `ocr:review` 请求。实时 PR 状态与 head 在检出、报告上传及评论写入前复核。PR 展示标签同步仅接受默认分支手动运行，日志统计发生变更和无需变更的 PR。日常审查状态以 GitHub 原生结果为准。[操作入口](../../CONTRIBUTING.md#71-github-actions) · [OCR 配置](../../CONTRIBUTING.md#91-ocr-pr-自动评审)
 - 本地测试记录覆盖用例选择、失败传播及可实测的本机行为。托管触发、runner 分配、分支保护、四端资产与草稿终检分别按实际 GitHub 记录取证。Windows 10、UOS、银河麒麟、目标 DSH/Electron、Windows NTFS ACL 和企业 IAM 分别按目标环境验收。当前版本的托管验收进度见 [CI 实施计划](../plans/2026-12-03-ci-pragmatic-optimization.md)。
 

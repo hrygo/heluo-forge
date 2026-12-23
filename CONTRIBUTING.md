@@ -165,6 +165,7 @@ pnpm check
 - **敏感扫描与 Issue 校验（[sensitive-attestation](.github/workflows/sensitive-attestation.yml)）**：以 `pull_request_target` 从目标基线校验 PR 正文 Issue 关联与团队公钥签名。注意独立 `sensitive-attestation-verify` 暂不支持 `merge_group`，启用合并队列前须确保其验证路径就绪。
 - **审查状态标签（[pr-review-labels.yml](.github/workflows/pr-review-labels.yml)）**：日常以 GitHub 原生审查状态为准；需同步展示标签时可从默认分支手动触发。
 - **发版构建（[release-bundle.yml](.github/workflows/release-bundle.yml)）**：在推送 `v*` tag 时与全量检查在同一提交上执行；构建产物需经过对应目标平台实机验收。
+- **发版 runner 恢复（[release-runner-recovery.yml](.github/workflows/release-runner-recovery.yml)）**：默认分支监听 `release-bundle` 完成事件，且只接受同仓、来源名以 `v` 开头的 `push`/`workflow_dispatch` 运行；仅对 runner 从未分配的 cancelled 作业，在 `run_attempt` 为 1 或 2 时退避后于原 run ID 重跑该作业及依赖作业，最多追加到第 3 次尝试。真实构建或校验失败不会自动重跑。
 
 ---
 
