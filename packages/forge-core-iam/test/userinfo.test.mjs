@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createIamService } from './support/trusted-service.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { createGrantStore } from '../src/store.mjs';
+import { createProfileStore } from '../src/profile-store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
 import { normalizeProfileFields, projectUserInfo } from '../src/userinfo.mjs';
@@ -76,7 +80,38 @@ test('no field mapping means no UserInfo request', async (t) => {
   t.after(() => service.dispose());
   assert.equal((await signIn(service)).state, 'ready');
   assert.equal(service.getIdentityProfile(), undefined);
+  assert.equal(await service.resolveIdentityProfile(), undefined);
   assert.equal(mock.counts.userInfo, 0);
+});
+
+test('a restored login retrieves the configured work number once for concurrent callers', async (t) => {
+  const mock = await startMockOidc();
+  t.after(() => mock.close());
+  const credentials = new MemoryCredentials();
+  const config = configFor(mock, { profileFields: { workNo: 'employeeNumber' } });
+  // Two isolated profile stores: the restored process starts with an empty
+  // cache, which is the shape the Windows binding bug shipped with.
+  const tempHome = (t) => {
+    const home = mkdtempSync(join(tmpdir(), 'iam-1182-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    return home;
+  };
+  const first = createIamService(config, { credentials, profileStore: createProfileStore({ home: tempHome(t) }) });
+  t.after(() => first.dispose());
+  assert.equal((await signIn(first)).state, 'ready');
+  assert.deepEqual(first.getIdentityProfile(), { workNo: '10001234' });
+  assert.equal(mock.counts.userInfo, 1);
+  await first.dispose();
+
+  const restored = createIamService(config, { credentials, profileStore: createProfileStore({ home: tempHome(t) }) });
+  t.after(() => restored.dispose());
+  assert.equal((await restored.syncFromStore()).state, 'ready');
+  assert.equal(restored.getIdentityProfile(), undefined);
+  const profiles = await Promise.all([restored.resolveIdentityProfile(), restored.resolveIdentityProfile()]);
+  assert.deepEqual(profiles, [{ workNo: '10001234' }, { workNo: '10001234' }]);
+  assert.deepEqual(await restored.resolveIdentityProfile(), { workNo: '10001234' });
+  assert.equal(mock.counts.userInfo, 2, 'concurrent callers share one UserInfo request, the cached one costs none');
+  assert.equal(JSON.stringify(restored.getSession()).includes('workNo'), false);
 });
 
 test('explicit login and panel polling preserve in-flight optional UserInfo discovery', { timeout: 4000 }, async (t) => {
@@ -145,10 +180,12 @@ test('late UserInfo for the previous access token is discarded after the same lo
   });
   assert.equal((await signIn(service)).state, 'ready');
   await profileRequest.promise;
+  const pendingProfile = service.resolveIdentityProfile();
   const { grant } = await store.read();
   await store.write({ ...grant, accessToken: 'synthetic-next-access', refreshToken: 'synthetic-next-refresh' });
   assert.equal((await service.syncFromStore()).state, 'ready');
   profileResponse.resolve(Response.json({ work_no: 'first-access-profile' }));
+  assert.equal(await pendingProfile, undefined);
   await setImmediate();
   assert.equal(service.getIdentityProfile(), undefined);
 });

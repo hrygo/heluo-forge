@@ -418,7 +418,15 @@ function pick(record, paths) {
  */
 export function resolveEmployeeConfig({ config, record } = {}) {
   if (config !== undefined) return requireValidatedConfig(config);
-  return buildConfig(pick(record ?? {}, IAM_RELEASE_KEYS));
+  const picked = { ...pick(record ?? {}, IAM_RELEASE_KEYS) };
+  // Employee packages target the enterprise IAM's confirmed work-number claim
+  // (issues #160 and #1182): a record without an explicit mapping still ships
+  // the workNo mapping, because a package without it leaves the Xiaoyuan
+  // binding unusable on the desktop. An explicit mapping wins.
+  if (!Object.hasOwn(picked, 'plugin.iam.profileFields')) {
+    picked['plugin.iam.profileFields'] = 'workNo=employeeNumber';
+  }
+  return buildConfig(picked);
 }
 
 /**
