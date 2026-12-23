@@ -9,7 +9,8 @@ import {
   rmSync,
   symlinkSync,
 } from 'node:fs';
-import { basename, extname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, extname, join, posix, win32 } from 'node:path';
 
 import { resolveDep } from './resolver.mjs';
 
@@ -119,23 +120,14 @@ export function syncExportedBins({
   return Object.freeze({ binDir, exported: Object.freeze(exported) });
 }
 
-/**
- * Build a child-process `env` object with `<DSH_HOME>/runtime-deps/bin` injected into `PATH`.
- *
- * - Process-scoped only (never modifies system/user global environment).
- * - Appends by default (`position: 'append'`) so existing host binaries are not hijacked.
- * - Injects zero credentials (CLI handles its own authentication).
- * - Does not mutate the input `baseEnv`.
- */
-export function withRuntimeDepsPath(
+function withBinDirOnPath(
   baseEnv = process.env,
-  rootDir,
+  binDir,
   { platform = process.platform, position = 'append' } = {},
 ) {
   const nextEnv = { ...(baseEnv && typeof baseEnv === 'object' ? baseEnv : {}) };
-  if (typeof rootDir !== 'string' || rootDir === '') return nextEnv;
+  if (typeof binDir !== 'string' || binDir === '') return nextEnv;
 
-  const binDir = runtimeDepsBinDir(rootDir);
   const delimiter = platform === 'win32' ? ';' : ':';
   const pathKey = platform === 'win32'
     ? (Object.keys(nextEnv).find((key) => key.toLowerCase() === 'path') ?? 'Path')
@@ -155,6 +147,64 @@ export function withRuntimeDepsPath(
   return nextEnv;
 }
 
+function ensureProcessBinDirOnPath(
+  binDir,
+  { env = process.env, platform = process.platform } = {},
+) {
+  if (!env || typeof env !== 'object' || typeof binDir !== 'string' || binDir === '') return false;
+  const updated = withBinDirOnPath(env, binDir, { platform, position: 'append' });
+  const pathKey = platform === 'win32'
+    ? (Object.keys(updated).find((key) => key.toLowerCase() === 'path') ?? 'Path')
+    : 'PATH';
+  if (env[pathKey] === updated[pathKey]) return false;
+  env[pathKey] = updated[pathKey];
+  return true;
+}
+
+function windowsEnvValue(env, name) {
+  if (!env || typeof env !== 'object') return '';
+  const key = Object.keys(env).sort().find((entry) => entry.toUpperCase() === name);
+  return key === undefined || typeof env[key] !== 'string' ? '' : env[key];
+}
+
+/**
+ * Directory where the `heluo-forge` CLI launcher is installed (`cliLayout()` in
+ * `scripts/lib/cli-registration.mjs`): `%LOCALAPPDATA%\HeluoForge-CLI\bin` on
+ * Windows and `~/.local/bin` on macOS/Linux. Returns `null` when unavailable.
+ */
+export function heluoForgeCliBinDir({ env = process.env, home = homedir(), platform = process.platform } = {}) {
+  if (platform === 'win32') {
+    const localAppData = windowsEnvValue(env, 'LOCALAPPDATA').trim();
+    if (localAppData === '' || !win32.isAbsolute(localAppData) || win32.parse(localAppData).root.length <= 1) {
+      return null;
+    }
+    return win32.join(localAppData, 'HeluoForge-CLI', 'bin');
+  }
+  if (platform !== 'darwin' && platform !== 'linux') return null;
+  const resolvedHome = (typeof env?.HOME === 'string' && env.HOME.trim() !== '' ? env.HOME.trim() : (typeof home === 'string' ? home.trim() : ''));
+  if (resolvedHome === '' || !posix.isAbsolute(resolvedHome)) return null;
+  return posix.join(resolvedHome, '.local', 'bin');
+}
+
+/**
+ * Build a child-process `env` object with `<DSH_HOME>/runtime-deps/bin` injected into `PATH`.
+ *
+ * - Process-scoped only (never modifies system/user global environment).
+ * - Appends by default (`position: 'append'`) so existing host binaries are not hijacked.
+ * - Injects zero credentials (CLI handles its own authentication).
+ * - Does not mutate the input `baseEnv`.
+ */
+export function withRuntimeDepsPath(
+  baseEnv = process.env,
+  rootDir,
+  { platform = process.platform, position = 'append' } = {},
+) {
+  if (typeof rootDir !== 'string' || rootDir === '') {
+    return { ...(baseEnv && typeof baseEnv === 'object' ? baseEnv : {}) };
+  }
+  return withBinDirOnPath(baseEnv, runtimeDepsBinDir(rootDir), { platform, position });
+}
+
 /**
  * Append `<DSH_HOME>/runtime-deps/bin` to the current Host process environment in place
  * (process-scoped memory only; never modifies system/user global PATH or rc files).
@@ -165,12 +215,22 @@ export function ensureProcessRuntimeDepsPath(
   rootDir,
   { env = process.env, platform = process.platform } = {},
 ) {
-  if (!env || typeof env !== 'object' || typeof rootDir !== 'string' || rootDir === '') return false;
-  const updated = withRuntimeDepsPath(env, rootDir, { platform, position: 'append' });
-  const pathKey = platform === 'win32'
-    ? (Object.keys(updated).find((key) => key.toLowerCase() === 'path') ?? 'Path')
-    : 'PATH';
-  if (env[pathKey] === updated[pathKey]) return false;
-  env[pathKey] = updated[pathKey];
-  return true;
+  if (typeof rootDir !== 'string' || rootDir === '') return false;
+  return ensureProcessBinDirOnPath(runtimeDepsBinDir(rootDir), { env, platform });
+}
+
+/**
+ * Append the `heluo-forge` CLI bin directory (`~/.local/bin` on POSIX,
+ * `%LOCALAPPDATA%\HeluoForge-CLI\bin` on Windows) to the current Host process environment
+ * in place (process-scoped memory only). Acts as an idempotent fallback when the desktop
+ * shell has not already injected it.
+ */
+export function ensureProcessHeluoForgeCliPath({
+  env = process.env,
+  home = homedir(),
+  platform = process.platform,
+} = {}) {
+  const binDir = heluoForgeCliBinDir({ env, home, platform });
+  if (binDir === null) return false;
+  return ensureProcessBinDirOnPath(binDir, { env, platform });
 }

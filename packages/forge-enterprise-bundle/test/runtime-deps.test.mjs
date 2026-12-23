@@ -11,7 +11,9 @@ import {
   createPnpmRunner,
   createRuntimeDepsHandler,
   createRuntimeDepsManager,
+  ensureProcessHeluoForgeCliPath,
   ensureProcessRuntimeDepsPath,
+  heluoForgeCliBinDir,
   mergeRuntimeDepSpecs,
   readUserSettings,
   resolveDep,
@@ -561,4 +563,31 @@ test('resolver & bin-export: resolves and exports native Go binary when package.
   assert.equal(winOut.exported.length, 1);
   assert.equal(winOut.exported[0].name, 'dop.exe');
   assert.equal(existsSync(join(winOut.binDir, 'dop.exe')), true);
+});
+
+test('bin-export: heluoForgeCliBinDir and ensureProcessHeluoForgeCliPath append idempotently on POSIX and Windows', () => {
+  assert.equal(
+    heluoForgeCliBinDir({ env: { HOME: '/profiles/someone' }, platform: 'darwin' }),
+    '/profiles/someone/.local/bin',
+  );
+  assert.equal(
+    heluoForgeCliBinDir({ env: { LocalAppData: 'C:\\Profiles\\someone\\AppData\\Local' }, platform: 'win32' }),
+    'C:\\Profiles\\someone\\AppData\\Local\\HeluoForge-CLI\\bin',
+  );
+  assert.equal(heluoForgeCliBinDir({ env: {}, platform: 'win32' }), null);
+  assert.equal(heluoForgeCliBinDir({ env: {}, home: '', platform: 'linux' }), null);
+
+  const posixEnv = { HOME: '/profiles/someone', PATH: '/usr/bin:/bin' };
+  assert.equal(ensureProcessHeluoForgeCliPath({ env: posixEnv, platform: 'darwin' }), true);
+  assert.equal(posixEnv.PATH, '/usr/bin:/bin:/profiles/someone/.local/bin');
+  assert.equal(ensureProcessHeluoForgeCliPath({ env: posixEnv, platform: 'darwin' }), false);
+
+  const winEnv = { LocalAppData: 'C:\\Profiles\\someone\\AppData\\Local', Path: 'C:\\Windows\\System32' };
+  assert.equal(ensureProcessHeluoForgeCliPath({ env: winEnv, platform: 'win32' }), true);
+  assert.equal(winEnv.Path, 'C:\\Windows\\System32;C:\\Profiles\\someone\\AppData\\Local\\HeluoForge-CLI\\bin');
+  assert.equal(ensureProcessHeluoForgeCliPath({ env: winEnv, platform: 'win32' }), false);
+
+  const missingWinEnv = { Path: 'C:\\Windows\\System32' };
+  assert.equal(ensureProcessHeluoForgeCliPath({ env: missingWinEnv, platform: 'win32' }), false);
+  assert.equal(missingWinEnv.Path, 'C:\\Windows\\System32');
 });

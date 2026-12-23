@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { userInfo } from 'node:os';
-import { basename, delimiter as pathDelimiter, dirname, isAbsolute, join } from 'node:path';
+import { homedir, userInfo } from 'node:os';
+import { basename, delimiter as pathDelimiter, dirname, isAbsolute, join, posix, win32 } from 'node:path';
 
 import { COMPILE_CACHE_VARIABLE } from './compile-cache.mjs';
 import { PRIMARY_RUNTIME_VARIABLE, PULSAR_SDK_DIR } from './layout.mjs';
@@ -168,6 +168,32 @@ export function childEnvironment(guiEnv = {}, loginEnv = {}, { prepend = [], app
   }
   env[pathKey] = [...before, ...existing, ...uniqueAfter].filter(Boolean).join(delimiter);
   return env;
+}
+
+function windowsEnvValue(env, name) {
+  if (!env || typeof env !== 'object') return '';
+  const key = Object.keys(env).sort().find((entry) => entry.toUpperCase() === name);
+  return key === undefined || typeof env[key] !== 'string' ? '' : env[key];
+}
+
+/**
+ * Directory where the `heluo-forge` CLI launcher is installed (`cliLayout()` in
+ * `scripts/lib/cli-registration.mjs`): `%LOCALAPPDATA%\HeluoForge-CLI\bin` on
+ * Windows and `~/.local/bin` on macOS/Linux. Returns `null` when the required
+ * base path is missing or not absolute.
+ */
+export function heluoForgeCliBinDir({ env = process.env, home = homedir(), platform = process.platform } = {}) {
+  if (platform === 'win32') {
+    const localAppData = windowsEnvValue(env, 'LOCALAPPDATA').trim();
+    if (localAppData === '' || !win32.isAbsolute(localAppData) || win32.parse(localAppData).root.length <= 1) {
+      return null;
+    }
+    return win32.join(localAppData, 'HeluoForge-CLI', 'bin');
+  }
+  if (platform !== 'darwin' && platform !== 'linux') return null;
+  const resolvedHome = (typeof env?.HOME === 'string' && env.HOME.trim() !== '' ? env.HOME.trim() : (typeof home === 'string' ? home.trim() : ''));
+  if (resolvedHome === '' || !posix.isAbsolute(resolvedHome)) return null;
+  return posix.join(resolvedHome, '.local', 'bin');
 }
 
 // The kept answer of the login shell: one file under the user data, sealed with

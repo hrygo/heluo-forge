@@ -7,7 +7,12 @@
 import { getRuntimeDepsManager, mountEnterpriseBase, waitForCompactionDefaults } from './base.mjs';
 import { applyPluginMarketDefaults, pluginMarketDefaultsForZone, pluginMarketDefaultsState } from './plugin-market.mjs';
 import { schedulePythonRuntimePrompt } from './python-runtime-prompt.mjs';
-import { RUNTIME_DEPS_API_PREFIX, createRuntimeDepsHandler, ensureProcessRuntimeDepsPath } from './runtime-deps/index.mjs';
+import {
+  RUNTIME_DEPS_API_PREFIX,
+  createRuntimeDepsHandler,
+  ensureProcessHeluoForgeCliPath,
+  ensureProcessRuntimeDepsPath,
+} from './runtime-deps/index.mjs';
 
 export {
   detectOfficialRowReflow,
@@ -30,7 +35,8 @@ export {
 export {
   DEFAULT_RUNTIME_DEPS, RUNTIME_DEPS_API_PREFIX, RUNTIME_DEPS_BIN_DIR,
   createRuntimeDepsHandler, createRuntimeDepsManager,
-  ensureProcessRuntimeDepsPath, runtimeDepsBinDir, syncExportedBins, withRuntimeDepsPath,
+  ensureProcessHeluoForgeCliPath, ensureProcessRuntimeDepsPath,
+  heluoForgeCliBinDir, runtimeDepsBinDir, syncExportedBins, withRuntimeDepsPath,
 } from './runtime-deps/index.mjs';
 
 /**
@@ -52,6 +58,7 @@ export async function apply(ctx) {
  * is available.
  */
 export function scheduleRuntimeDeps(ctx, status) {
+  ensureProcessHeluoForgeCliPath();
   const manager = getRuntimeDepsManager(status);
   if (!manager) return;
   manager.start();

@@ -32,7 +32,7 @@ import { createRuntimePidStore } from './runtime-pid.mjs';
 import { createIamChannel } from './iam-channel.mjs';
 import { desktopTelemetry } from './telemetry/index.mjs';
 import { startShell } from './shell.mjs';
-import { bundledPulsarEnvironment, childEnvironment, createLoginEnvironment } from './shell-env.mjs';
+import { bundledPulsarEnvironment, childEnvironment, createLoginEnvironment, heluoForgeCliBinDir } from './shell-env.mjs';
 
 // The updater (`./updater.mjs`) and the IAM connectivity probe
 // (`./iam-probe.mjs`) are loaded where they are first needed — an update
@@ -161,7 +161,7 @@ function spawnProfile(env) {
   return (foundation = false) => {
     const guard = foundation ? ['--patch', FOUNDATION_WEB_PATCH] : [];
     const child = spawn(process.execPath, [EMBEDDED_ENTRY, '--profile', PROFILE, ...guard, '--host', BIND_HOST, '--port', PORT, '--no-open'], {
-      env: { ...env, ELECTRON_RUN_AS_NODE: '1', HELUO_IAM_DESKTOP: '1' },
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1', HELUO_IAM_DESKTOP: '1', HELUO_FORGE_IAM_URL: `http://${BIND_HOST}:${PORT}` },
       // The IPC handle carries the channels the shell and the Host's base speak on: telemetry's
       // and the sign-in session's. Each decides for itself, from the verified package, whether it is in use.
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
@@ -256,11 +256,13 @@ async function main() {
     const terminalPath = source === 'fallback' ? undefined : layer.PATH ?? process.env.PATH;
     loginPathVerified = process.platform === 'win32' || typeof terminalPath === 'string';
     loginPath = process.platform !== 'win32' && typeof terminalPath === 'string' ? terminalPath : null;
-    const runtimeDepsBin = join(dshHomeDirectory({ ...process.env, ...layer }), 'runtime-deps', 'bin');
+    const mergedEnv = { ...process.env, ...layer };
+    const runtimeDepsBin = join(dshHomeDirectory(mergedEnv), 'runtime-deps', 'bin');
+    const heluoForgeCliBin = heluoForgeCliBinDir({ env: mergedEnv });
     return {
       ...childEnvironment(process.env, layer, {
         prepend: [join(process.resourcesPath, BIN_DIR)],
-        append: [runtimeDepsBin],
+        append: [runtimeDepsBin, heluoForgeCliBin],
       }),
       ...primaryRuntimeVariable(process.resourcesPath),
       ...bundledPulsarEnvironment(process.resourcesPath),
