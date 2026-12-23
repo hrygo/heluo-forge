@@ -302,6 +302,46 @@ test('对话框里首次未登录的错误卡片带直达登录按钮，点击�
   assert.equal(opened.length, 0, '壳内受信打开时不能再开第二个浏览器');
 });
 
+test('连接状态工具也注册了卡片，未登录时在对话里给直达登录按钮', async () => {
+  const plugin = await loadPlugin();
+  const { ctx, registered } = makeCtx();
+  plugin.apply(ctx);
+  assert.ok(
+    registered.some((r) => r.meta.name === 'tool.call.toolview' && r.meta.key === 'forge_docs_whoami'),
+    '模型查连接状态调 forge_docs_whoami，必须给它配卡片，否则对话框只剩纯文字',
+  );
+
+  const t = (key) => key;
+  const tree = plugin.WhoamiCard({
+    phase: 'result',
+    t,
+    block: {
+      meta: {
+        kind: 'doc-error',
+        code: 'DOCS_NOT_LOGGED_IN',
+        reason: 'NOT_LOGGED_IN',
+        message: '尚未连接云文档，请打开「设置 → 云文档」点击「登录云文档」完成授权后重试',
+      },
+    },
+  });
+  // 轻量 vnode 树不执行函数组件：先确认 WhoamiCard 把认证错误交给 ErrorLine，再直接渲染 ErrorLine。
+  const errorLine = tree.children.find((node) => typeof node.type === 'function');
+  assert.ok(errorLine, '未登录的连接状态卡应交由 ErrorLine 渲染');
+  assert.equal(errorLine.props.code, 'DOCS_NOT_LOGGED_IN');
+  const btn = findNode(plugin.ErrorLine({ ...errorLine.props, t }), (node) => node.type === 'button');
+  assert.ok(btn, '未登录的连接状态卡也要有可点击的登录按钮');
+  assert.equal(btn.children[0], 'account.login');
+
+  const connected = plugin.WhoamiCard({
+    phase: 'result',
+    t,
+    block: {
+      meta: { kind: 'doc-account', connected: true, state: 'connected', binding: 'verified', account: '***01' },
+    },
+  });
+  assert.equal(findNode(connected, (node) => node.type === 'button'), null, '已连接时不再显示登录按钮');
+});
+
 test('授权失效错误同样给直达按钮；非认证类错误不显示登录按钮', async () => {
   const plugin = await loadPlugin();
   const t = (key) => key;

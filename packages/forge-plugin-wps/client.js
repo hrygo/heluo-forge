@@ -283,6 +283,33 @@ window.__ModuleLoader__.load({
           : null);
     }
 
+    /**
+     * 连接状态卡：模型查连接状态通常先调 forge_docs_whoami。
+     * 未登录/授权失效时给同一条带「登录云文档」按钮的错误行，避免对话里只有一段纯文字指引。
+     */
+    function WhoamiCard(props) {
+      const t = props.t;
+      const view = viewOf(props.block);
+      if (!view || view.ok === false || view.kind === 'doc-error' || view.connected === false) {
+        return h('div', { className: 'hfd-card' },
+          h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t }));
+      }
+      return h('div', { className: 'hfd-card' },
+        h('div', { className: 'hfd-head' }, t('account.title'),
+          h('span', { className: 'hfd-state' },
+            h('span', { className: 'hfd-dot on' }), t('account.connected'))),
+        h('div', { className: 'hfd-kv' },
+          view.account ? h(React.Fragment, { key: 'account' },
+            h('span', { className: 'hfd-k' }, t('account.user')),
+            h('span', { className: 'hfd-v' }, String(view.account))) : null,
+          h(React.Fragment, { key: 'binding' },
+            h('span', { className: 'hfd-k' }, t('account.status')),
+            h('span', { className: 'hfd-v' },
+              t(view.binding === 'verified' ? 'account.binding.verified'
+                : view.binding === 'tagged' ? 'account.binding.tagged'
+                  : 'account.binding.unverified')))));
+    }
+
     function DocListCard(props) {
       const t = props.t;
       const phase = props.phase;
@@ -748,6 +775,7 @@ window.__ModuleLoader__.load({
       }, 'forge-docs: styles');
 
       const cards = [
+        ['forge_docs_whoami', WhoamiCard],
         ['forge_docs_search', DocListCard],
         ['forge_docs_list', DocListCard],
         ['forge_docs_meta', DocCard],
@@ -796,7 +824,7 @@ window.__ModuleLoader__.load({
 
     // `openAuthorization` / `authorizePlacement` 导出：登录落在哪个窗口是用户可感知的行为，必须可测。
     return {
-      apply, inject, openAuthorization, authorizePlacement, DocListCard, DocCard, DownloadCard, UploadCard,
+      apply, inject, openAuthorization, authorizePlacement, WhoamiCard, DocListCard, DocCard, DownloadCard, UploadCard,
       AccountSection, ErrorLine,
     };
   },

@@ -207,6 +207,51 @@ test('whoami 的非 404 失败仍按错误信封返回，不掩盖授权问题',
   assert.equal(value.code, 'KSO_401');
 });
 
+test('whoami 未登录时 presentationMeta 给 doc-error 与登录引导，供对话框卡片渲染直达按钮', async () => {
+  const def = buildDocsTools({
+    kso: {
+      async whoami() {
+        throw new DocsError('DOCS_NOT_LOGGED_IN', '尚未连接云文档，请先登录', {
+          kind: 'auth', reason: 'NOT_LOGGED_IN',
+        });
+      },
+    },
+    broker: { async status() { return {}; } },
+    config: {},
+  }).find((d) => d.name === 'forge_docs_whoami');
+  const value = await def.execute();
+  const meta = def.output.presentationMeta({}, value);
+  assert.equal(meta.kind, 'doc-error');
+  assert.equal(meta.code, 'DOCS_NOT_LOGGED_IN');
+  assert.equal(meta.reason, 'NOT_LOGGED_IN');
+  assert.match(meta.message, /设置 → 云文档/u);
+});
+
+test('whoami 授权失效时 presentationMeta 给 NEED_REAUTH，连接正常时仍是 doc-account', async () => {
+  const kso = {
+    async whoami() { return { id: 'u1', name: '张三', exUserId: '10001', scopes: [] }; },
+  };
+  const expired = buildDocsTools({
+    kso,
+    broker: { async status() { return { connected: false, state: 'expired', binding: 'verified' }; } },
+    config: {},
+  }).find((d) => d.name === 'forge_docs_whoami');
+  const expiredMeta = expired.output.presentationMeta({}, await expired.execute());
+  assert.equal(expiredMeta.kind, 'doc-error');
+  assert.equal(expiredMeta.code, 'DOCS_NEED_REAUTH');
+  assert.equal(expiredMeta.reason, 'NEED_REAUTH');
+
+  const connected = buildDocsTools({
+    kso,
+    broker: { async status() { return { connected: true, state: 'connected', binding: 'verified', exUserIdMasked: '***01', scope: 'kso.file.readonly' }; } },
+    config: {},
+  }).find((d) => d.name === 'forge_docs_whoami');
+  const connectedMeta = connected.output.presentationMeta({}, await connected.execute());
+  assert.equal(connectedMeta.kind, 'doc-account');
+  assert.equal(connectedMeta.connected, true);
+  assert.equal(connectedMeta.account, '***01');
+});
+
 test('列表卡片带上 link_url：列表项必须带可点击的分享链接', async () => {
   const def = tools().find((d) => d.name === 'forge_docs_list');
   const value = await def.execute({ parentId: '0' });
