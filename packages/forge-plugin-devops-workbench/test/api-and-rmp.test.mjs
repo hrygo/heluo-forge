@@ -106,7 +106,7 @@ test('DOP adapter sends bare Authorization header, projects myProfile, and refre
   });
   const alwaysDeniedOverview = createOverviewApi(() => alwaysDeniedClient);
   await assert.rejects(
-    () => alwaysDeniedOverview.getTodoList(),
+    () => alwaysDeniedOverview.getBizFlowTasks(),
     (err) => err.code === ERROR_CODES.UPSTREAM_AUTH_DENIED && err.httpStatus === 403,
   );
   assert.equal(failRefreshCalls, 2);
@@ -205,21 +205,30 @@ test('service aggregates 7-channel todos, 3 boards (incl. null avgDays), exclusi
   assert.equal(bootSwitched.activeTeam?.id, 'team-mock-002');
   assert.equal(bootSwitched.preferences?.activeTeamId, 'team-mock-002');
 
-  // 正常视角：reqView=business 时两个 average*Days 为 null
+  // 正常视角：reqView=business 时两个 average*Days 为 null；待处理流程按 5 tab 汇总（15+15+12+10+15=67）
   const summaryBiz = await svc.getSummary({
     reqView: 'business',
     implView: 'participate',
     projView: 'participant',
   });
   assert.equal(summaryBiz.ok, true);
-  assert.equal(Object.keys(summaryBiz.todos.categories).length, 7);
+  assert.deepEqual(Object.keys(summaryBiz.todos.categories), ['oldFlow', 'newFlow', 'rmp', 'tmpFlow', 'itsm']);
+  assert.equal(summaryBiz.todos.totalCount, 67);
+  assert.equal(summaryBiz.todos.categories.oldFlow.count, 15);
+  assert.equal(summaryBiz.todos.categories.newFlow.count, 15);
+  assert.equal(summaryBiz.todos.categories.rmp.count, 12);
+  assert.equal(summaryBiz.todos.categories.tmpFlow.count, 10);
+  assert.equal(summaryBiz.todos.categories.itsm.count, 15);
+  assert.equal(summaryBiz.todos.categories.oldFlow.items.length, 10);
+  assert.equal(summaryBiz.todos.categories.oldFlow.hasMore, true);
+  assert.equal(summaryBiz.todos.categories.tmpFlow.hasMore, false);
   assert.equal(summaryBiz.partialErrors.length, 0);
   assert.equal(summaryBiz.boards.requirement.progress.averageAcceptDays, null);
   assert.equal(summaryBiz.boards.requirement.progress.averageAnalyzeDays, null);
 
-  // 验证真实纯数组公告报文与三大进展板精准路由映射（不可点指标返回空串）
-  assert.ok(summaryBiz.todos.categories.announcements.count >= 1);
-  assert.ok(summaryBiz.todos.categories.announcements.items[0].title);
+  // 验证三大进展板精准路由映射（不可点指标返回空串）
+  assert.ok(summaryBiz.todos.categories.newFlow.items[0].title);
+  assert.ok(summaryBiz.todos.categories.rmp.items[0].title);
   assert.equal(summaryBiz.boards.requirement.links.total, '');
   assert.equal(
     summaryBiz.boards.requirement.links.inOperation,

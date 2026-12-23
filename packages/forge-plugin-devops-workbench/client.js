@@ -113,23 +113,61 @@ window.__ModuleLoader__.load({
   background:var(--wb-amber-soft);color:var(--wb-amber);border:1px solid var(--wb-amber-border);white-space:nowrap;
 }
 .heluo-wb-todo-pop{
-  position:absolute;top:calc(100% + 7px);left:0;width:min(324px,calc(100vw - 32px));max-height:70vh;overflow-y:auto;
+  position:absolute;top:calc(100% + 7px);left:0;width:min(420px,calc(100vw - 24px));max-height:74vh;overflow:hidden;
+  display:flex;flex-direction:column;
   background:var(--wb-surface);border:1px solid var(--wb-border);border-radius:var(--dsw-radius-xl,13px);
   box-shadow:var(--dsw-elevation-panel,0 14px 36px color-mix(in srgb,black 18%,transparent));z-index:150;
 }
 .heluo-wb-todo-head{
-  padding:9px 12px;background:var(--wb-sub-bg);border-bottom:1px solid var(--wb-border);
+  padding:9px 12px;background:var(--wb-sub-bg);border-bottom:1px solid var(--wb-border);flex:none;
   display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--wb-text-sub);
 }
-.heluo-wb-todo-list{padding:6px;display:flex;flex-direction:column;gap:4px}
-.heluo-wb-todo-row{
-  padding:7px 9px;border-radius:var(--dsw-radius-md,8px);display:flex;flex-direction:column;gap:4px;transition:background .13s;
+.heluo-wb-todo-tabs{
+  display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--wb-border);
+  background:var(--wb-surface);overflow-x:auto;flex:none;
 }
-.heluo-wb-todo-row:hover{background:var(--wb-blue-soft)}
-.heluo-wb-todo-row-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12.5px;font-weight:600;color:var(--wb-text)}
-.heluo-wb-todo-num{font-family:var(--wb-mono);font-size:11.5px;font-weight:700;padding:1px 7px;border-radius:99px}
+.heluo-wb-todo-tab{
+  display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 8px;border-radius:var(--dsw-radius-md,8px);
+  border:1px solid transparent;background:transparent;color:var(--wb-text-sub);font-size:11.5px;font-weight:600;
+  cursor:pointer;white-space:nowrap;flex:none;transition:all .13s;
+}
+.heluo-wb-todo-tab:hover{background:var(--wb-sub-bg);color:var(--wb-text)}
+.heluo-wb-todo-tab.active{background:var(--wb-blue-soft);border-color:color-mix(in srgb,var(--wb-blue) 28%,transparent);color:var(--wb-blue)}
+.heluo-wb-todo-filter{
+  display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--wb-border);
+  background:var(--wb-sub-bg);flex:none;
+}
+.heluo-wb-todo-input{
+  flex:1;min-width:0;height:26px;padding:0 8px;border-radius:var(--dsw-radius-sm,6px);
+  border:1px solid var(--wb-border);background:var(--wb-surface);color:var(--wb-text);font-size:11.5px;
+}
+.heluo-wb-todo-select{
+  max-width:132px;height:26px;padding:0 6px;border-radius:var(--dsw-radius-sm,6px);
+  border:1px solid var(--wb-border);background:var(--wb-surface);color:var(--wb-text);font-size:11.5px;
+}
+.heluo-wb-todo-list{padding:6px;display:flex;flex-direction:column;gap:4px;overflow-y:auto;flex:1;min-height:120px}
+.heluo-wb-todo-row{
+  padding:7px 9px;border-radius:var(--dsw-radius-md,8px);border:1px solid transparent;
+  display:flex;flex-direction:column;gap:4px;transition:background .13s,border-color .13s;
+}
+.heluo-wb-todo-row:hover{background:var(--wb-blue-soft);border-color:color-mix(in srgb,var(--wb-blue) 16%,transparent)}
+.heluo-wb-todo-row-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;font-weight:600;color:var(--wb-text)}
+.heluo-wb-todo-num{font-family:var(--wb-mono);font-size:11px;font-weight:700;padding:0 6px;height:16px;line-height:16px;border-radius:99px}
 .heluo-wb-todo-num.has{background:var(--wb-red-soft);color:var(--wb-red)}
 .heluo-wb-todo-num.zero{background:var(--wb-sub-bg);color:var(--wb-idle)}
+.heluo-wb-todo-meta{
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:11px;color:var(--wb-text-light);
+}
+.heluo-wb-todo-foot{
+  padding:7px 10px;border-top:1px solid var(--wb-border);background:var(--wb-sub-bg);flex:none;
+  display:flex;align-items:center;justify-content:center;gap:8px;font-size:11.5px;color:var(--wb-text-light);
+}
+.heluo-wb-todo-more{
+  height:26px;padding:0 12px;border-radius:var(--dsw-radius-sm,6px);border:1px solid var(--wb-border);
+  background:var(--wb-surface);color:var(--wb-blue);font-size:11.5px;font-weight:600;cursor:pointer;
+}
+.heluo-wb-todo-more:hover:not(:disabled){background:var(--wb-blue-soft)}
+.heluo-wb-todo-more:disabled{opacity:.6;cursor:not-allowed}
 .heluo-wb-todo-sub{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--wb-text-muted);padding-left:2px}
 .heluo-wb-custom-btn{
   height:29px;padding:0 9px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--wb-border);background:var(--wb-surface);
@@ -883,6 +921,8 @@ ${CFG_CSS}`;
       getConfig: (opts = {}) => apiRequest('/config', opts),
       updateConfig: (body, opts = {}) => apiRequest('/config', { ...opts, method: 'PUT', body }),
       getSummary: (query, opts = {}) => apiRequest('/summary', { ...opts, query }),
+      listTodos: (query, opts = {}) => apiRequest('/todos', { ...opts, query }),
+      listProcessConfigs: (opts = {}) => apiRequest('/todos/process-configs', opts),
       getRequirements: (query, opts = {}) => apiRequest('/requirements', { ...opts, query }),
       listTemplates: (opts = {}) => apiRequest('/templates', opts),
       listRequirementAttachments: (requirementId, opts = {}) =>
@@ -1250,8 +1290,156 @@ ${CFG_CSS}`;
         return () => document.removeEventListener?.('mousedown', onDocMouseDown);
       }, [onClose]);
 
-      const categories = summary?.todos?.categories ? Object.values(summary.todos.categories) : [];
+      const categories = useMemo(
+        () => (summary?.todos?.categories ? Object.values(summary.todos.categories) : []),
+        [summary],
+      );
       const total = summary?.todos?.totalCount ?? 0;
+
+      const defaultTabKey = useMemo(() => {
+        const firstNonZero = categories.find((c) => Number(c?.count || 0) > 0);
+        return firstNonZero?.key || categories[0]?.key || 'oldFlow';
+      }, [categories]);
+
+      const [activeTab, setActiveTab] = useState(defaultTabKey);
+      const [tabData, setTabData] = useState({});
+      const [searchInputs, setSearchInputs] = useState({});
+      const [defKeyFilter, setDefKeyFilter] = useState('');
+      const [processConfigs, setProcessConfigs] = useState([]);
+      const processConfigsLoadedRef = useRef(false);
+
+      useEffect(() => {
+        if (categories.length > 0 && !categories.some((c) => c.key === activeTab)) {
+          setActiveTab(defaultTabKey);
+        }
+      }, [categories, activeTab, defaultTabKey]);
+
+      useEffect(() => {
+        if (activeTab !== 'newFlow' || processConfigsLoadedRef.current) return;
+        processConfigsLoadedRef.current = true;
+        let cancelled = false;
+        workbenchApi.listProcessConfigs()
+          .then((res) => {
+            if (!cancelled && Array.isArray(res?.items)) {
+              setProcessConfigs(res.items);
+            }
+          })
+          .catch(() => {
+            // 流程类型下拉失败不阻塞新版流程列表
+          });
+        return () => {
+          cancelled = true;
+        };
+      }, [activeTab]);
+
+      const baseCat = categories.find((c) => c.key === activeTab) || categories[0] || null;
+      const override = baseCat ? tabData[baseCat.key] : null;
+      const curItems = override?.items ?? (Array.isArray(baseCat?.items) ? baseCat.items : []);
+      const curCount = override?.count ?? Number(baseCat?.count ?? 0);
+      const curPage = override?.page ?? Number(baseCat?.page ?? 1);
+      const curPageSize = override?.pageSize ?? Number(baseCat?.pageSize ?? 10);
+      const curHasMore = override ? Boolean(override.hasMore) : Boolean(baseCat?.hasMore);
+      const curLoading = Boolean(override?.loading);
+      const curError = override?.error ?? (baseCat?.degraded ? baseCat.error : null);
+      const curSearchInput = baseCat ? String(searchInputs[baseCat.key] ?? '') : '';
+
+      const fetchTabPage = async (tabKey, { page = 1, append = false, search = '', definitionKey = '' } = {}) => {
+        const prev = tabData[tabKey];
+        const fallbackCat = categories.find((c) => c.key === tabKey);
+        const prevItems = append
+          ? (prev?.items ?? (Array.isArray(fallbackCat?.items) ? fallbackCat.items : []))
+          : [];
+        setTabData((state) => ({
+          ...state,
+          [tabKey]: {
+            ...(state[tabKey] ?? {
+              items: prevItems,
+              count: Number(fallbackCat?.count ?? 0),
+              page: Number(fallbackCat?.page ?? 1),
+              pageSize: Number(fallbackCat?.pageSize ?? 10),
+              hasMore: Boolean(fallbackCat?.hasMore),
+            }),
+            loading: true,
+            error: null,
+          },
+        }));
+        try {
+          const query = { tab: tabKey, page, pageSize: curPageSize || 10 };
+          if (search.trim()) query.search = search.trim();
+          if (tabKey === 'newFlow' && definitionKey.trim()) query.definitionKey = definitionKey.trim();
+          const res = await workbenchApi.listTodos(query);
+          const incoming = Array.isArray(res?.items) ? res.items : [];
+          const merged = append ? [...prevItems] : [];
+          if (append) {
+            const seen = new Set(prevItems.map((it) => `${it?.id || ''}|${it?.code || ''}|${it?.title || ''}`));
+            for (const it of incoming) {
+              const sig = `${it?.id || ''}|${it?.code || ''}|${it?.title || ''}`;
+              if (!seen.has(sig)) {
+                seen.add(sig);
+                merged.push(it);
+              }
+            }
+          } else {
+            merged.push(...incoming);
+          }
+          setTabData((state) => ({
+            ...state,
+            [tabKey]: {
+              items: merged,
+              count: Number(res?.count ?? merged.length),
+              page: Number(res?.page ?? page),
+              pageSize: Number(res?.pageSize ?? 10),
+              hasMore: Boolean(res?.hasMore),
+              search: search.trim(),
+              definitionKey: tabKey === 'newFlow' ? definitionKey.trim() : '',
+              loading: false,
+              error: null,
+            },
+          }));
+        } catch (err) {
+          setTabData((state) => ({
+            ...state,
+            [tabKey]: {
+              ...(state[tabKey] ?? {}),
+              items: prevItems,
+              loading: false,
+              error: { code: err?.code || 'ERR', message: err?.message || '加载待处理流程失败' },
+            },
+          }));
+        }
+      };
+
+      const handleSearchSubmit = (e) => {
+        e?.preventDefault?.();
+        if (!baseCat) return;
+        void fetchTabPage(baseCat.key, {
+          page: 1,
+          append: false,
+          search: curSearchInput,
+          definitionKey: baseCat.key === 'newFlow' ? defKeyFilter : '',
+        });
+      };
+
+      const handleDefKeyChange = (nextKey) => {
+        setDefKeyFilter(nextKey);
+        if (!baseCat || baseCat.key !== 'newFlow') return;
+        void fetchTabPage('newFlow', {
+          page: 1,
+          append: false,
+          search: curSearchInput,
+          definitionKey: nextKey,
+        });
+      };
+
+      const handleLoadMore = () => {
+        if (!baseCat || curLoading || !curHasMore) return;
+        void fetchTabPage(baseCat.key, {
+          page: curPage + 1,
+          append: true,
+          search: override?.search ?? '',
+          definitionKey: baseCat.key === 'newFlow' ? (override?.definitionKey ?? defKeyFilter) : '',
+        });
+      };
 
       const handleTodoItemOpen = async (catKey, item) => {
         if (catKey === 'itsm' && item?.wjbiid) {
@@ -1272,13 +1460,13 @@ ${CFG_CSS}`;
           tabIndex: -1,
           className: 'heluo-wb-todo-pop',
           role: 'dialog',
-          'aria-label': '我的待办',
+          'aria-label': '待处理流程',
           onClick: (e) => e.stopPropagation(),
         },
         h(
           'div',
           { className: 'heluo-wb-todo-head' },
-          h('span', null, '我的待处理事项（点击直跳）'),
+          h('span', null, '待处理流程（点击直跳）'),
           h(
             'div',
             { style: { display: 'inline-flex', alignItems: 'center', gap: '8px' } },
@@ -1292,65 +1480,146 @@ ${CFG_CSS}`;
         ),
         h(
           'div',
-          { className: 'heluo-wb-todo-list' },
-          categories.map((cat) =>
+          { className: 'heluo-wb-todo-tabs', role: 'tablist', 'aria-label': '待处理流程分类' },
+          categories.map((cat) => {
+            const isActive = baseCat?.key === cat.key;
+            const badgeNum = Number(cat.count ?? 0);
+            return h(
+              'button',
+              {
+                key: cat.key,
+                type: 'button',
+                role: 'tab',
+                'aria-selected': isActive,
+                'data-testid': `wb-todo-tab-${cat.key}`,
+                className: `heluo-wb-todo-tab${isActive ? ' active' : ''}`,
+                onClick: () => setActiveTab(cat.key),
+              },
+              h('span', null, cat.label),
+              h('span', { className: `heluo-wb-todo-num ${badgeNum > 0 ? 'has' : 'zero'}` }, String(badgeNum)),
+            );
+          }),
+        ),
+        baseCat && (baseCat.supportsSearch || baseCat.supportsDefinitionFilter)
+          ? h(
+            'form',
+            { className: 'heluo-wb-todo-filter', onSubmit: handleSearchSubmit },
+            baseCat.supportsSearch
+              ? h('input', {
+                type: 'text',
+                className: 'heluo-wb-todo-input',
+                placeholder: `搜索${baseCat.label}标题...`,
+                value: curSearchInput,
+                onChange: (e) => {
+                  const val = e?.target?.value ?? '';
+                  setSearchInputs((prev) => ({ ...prev, [baseCat.key]: val }));
+                },
+              })
+              : null,
+            baseCat.supportsDefinitionFilter
+              ? h(
+                'select',
+                {
+                  className: 'heluo-wb-todo-select',
+                  'aria-label': '筛选流程类型',
+                  value: defKeyFilter,
+                  onChange: (e) => handleDefKeyChange(e?.target?.value ?? ''),
+                },
+                h('option', { value: '' }, '全部流程类型'),
+                processConfigs.map((cfg) => h('option', { key: cfg.key, value: cfg.key }, cfg.name)),
+              )
+              : null,
             h(
+              'button',
+              { type: 'submit', className: 'heluo-wb-todo-more', disabled: curLoading },
+              curLoading ? '查询中' : '搜索',
+            ),
+          )
+          : null,
+        h(
+          'div',
+          { className: 'heluo-wb-todo-list' },
+          curError
+            ? h(
               'div',
-              { key: cat.key, className: 'heluo-wb-todo-row' },
+              { style: { padding: '8px', fontSize: '11.5px', color: 'var(--wb-text-sub)' } },
+              h('span', { className: 'heluo-wb-tag heluo-wb-tag-amber' }, `局部降级: ${curError.code || 'ERR'}`),
+              curError.message ? ` ${curError.message}` : '',
+            )
+            : null,
+          curItems.length > 0
+            ? curItems.map((it, idx) =>
               h(
                 'div',
-                { className: 'heluo-wb-todo-row-top' },
+                { key: it.id || `${baseCat?.key || 'row'}-${idx}`, className: 'heluo-wb-todo-row' },
                 h(
                   'div',
-                  { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
-                  h('span', null, cat.label),
-                  cat.degraded
-                    ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-amber' }, `局部降级: ${cat.error?.code || 'ERR'}`)
+                  { className: 'heluo-wb-todo-row-top' },
+                  h(
+                    'span',
+                    {
+                      style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                      title: it.title,
+                    },
+                    it.code ? `[${it.code}] ` : '',
+                    it.title,
+                  ),
+                  (it.portalUrl || (baseCat?.key === 'itsm' && it.wjbiid))
+                    ? h(
+                      'a',
+                      {
+                        href: sanitizePortalHref(it.portalUrl) || '#',
+                        target: '_blank',
+                        rel: 'noopener noreferrer',
+                        className: 'heluo-wb-link',
+                        style: { flex: 'none', fontSize: '11px' },
+                        onClick: (e) => {
+                          e.preventDefault();
+                          void handleTodoItemOpen(baseCat?.key, it);
+                        },
+                      },
+                      '查看 ↗',
+                    )
                     : null,
                 ),
                 h(
-                  'span',
-                  { className: `heluo-wb-todo-num ${Number(cat.count || 0) > 0 ? 'has' : 'zero'}` },
-                  String(cat.count ?? 0),
+                  'div',
+                  { className: 'heluo-wb-todo-meta' },
+                  it.flowName ? h('span', null, it.flowName) : null,
+                  it.state ? h('span', { className: 'heluo-wb-tag' }, it.state) : null,
+                  it.applicant ? h('span', null, `发起：${it.applicant}`) : null,
+                  it.arriveTime ? h('span', null, `停留：${it.arriveTime}`) : null,
+                  !it.arriveTime && it.date ? h('span', null, it.date) : null,
                 ),
               ),
-              cat.items.length > 0
-                ? cat.items.slice(0, 3).map((it, idx) =>
-                  h(
-                    'div',
-                    { key: it.id || idx, className: 'heluo-wb-todo-sub' },
-                    h(
-                      'span',
-                      { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                      it.code ? `[${it.code}] ` : '',
-                      it.title,
-                      it.state ? ` · ${it.state}` : '',
-                    ),
-                    (it.portalUrl || (cat.key === 'itsm' && it.wjbiid))
-                      ? h(
-                        'a',
-                        {
-                          href: sanitizePortalHref(it.portalUrl) || '#',
-                          target: '_blank',
-                          rel: 'noopener noreferrer',
-                          className: 'heluo-wb-link',
-                          style: { flex: 'none', fontSize: '11px' },
-                          onClick: (e) => {
-                            e.preventDefault();
-                            void handleTodoItemOpen(cat.key, it);
-                          },
-                        },
-                        '查看 ↗',
-                      )
-                      : null,
-                  ),
-                )
-                : (!cat.degraded
-                  ? h('div', { style: { fontSize: '11px', color: 'var(--wb-text-light)', paddingLeft: '2px' } }, '暂无待办项')
-                  : null),
-            ),
-          ),
+            )
+            : (!curLoading && !curError
+              ? h(
+                'div',
+                { style: { padding: '18px 8px', textAlign: 'center', fontSize: '12px', color: 'var(--wb-text-light)' } },
+                `当前「${baseCat?.label || '待处理流程'}」暂无待办项`,
+              )
+              : null),
         ),
+        baseCat && !curError && (curItems.length > 0 || curLoading)
+          ? h(
+            'div',
+            { className: 'heluo-wb-todo-foot' },
+            curHasMore
+              ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-todo-more',
+                  'data-testid': 'wb-todo-load-more',
+                  disabled: curLoading,
+                  onClick: handleLoadMore,
+                },
+                curLoading ? '加载中...' : `加载更多（已显示 ${curItems.length} / ${curCount}）`,
+              )
+              : h('span', null, `已加载全部 ${curItems.length} / ${curCount} 项`),
+          )
+          : null,
       );
     }
 
@@ -1397,7 +1666,7 @@ ${CFG_CSS}`;
                   onClick: onToggleTodos,
                   'aria-expanded': showTodos,
                   'data-testid': 'wb-todos-btn',
-                  title: '点击查看跨平台 7 路待办汇聚',
+                  title: '点击查看待处理流程（5 个平台汇聚）',
                 },
                 h('span', null, t('topbar.todos')),
                 h('span', { className: 'heluo-wb-todo-badge' }, String(totalTodos)),

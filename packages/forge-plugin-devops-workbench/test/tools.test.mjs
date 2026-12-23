@@ -195,8 +195,8 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
     reqView: 'manager',
   }));
   assert.equal(sumOut.ok, true);
-  assert.equal(typeof sumOut.totalTodos, 'number');
-  assert.equal(Object.keys(sumOut.todoCounts).length, 7);
+  assert.equal(sumOut.totalTodos, 67);
+  assert.deepEqual(Object.keys(sumOut.todoCounts), ['oldFlow', 'newFlow', 'rmp', 'tmpFlow', 'itsm']);
 
   // 7. forge_workbench_kb_search（代理命中 + 18位长整数保真 + 展开整篇 + NOMATCH 200空体）
   const kbHit = parseToolJson(await registered.get('forge_workbench_kb_search').execute({

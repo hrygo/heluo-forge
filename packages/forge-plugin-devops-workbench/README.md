@@ -10,7 +10,7 @@
 |---|---|
 | 包名 / 形态 | `@heluo/forge-plugin-devops-workbench` · DSH Host + Web Client 插件（`cordis.patch.yml` + `src/index.mjs` + `client.js`） |
 | 前置依赖 | 须在同一 profile 安装并启用精确匹配的[企业底座](../forge-enterprise-bundle/README.md)；兼容宿主版本见 `package.json` 的 `engines.dsh` |
-| 核心职责 | 右侧常驻工作台（7 路待办、三大进展板、轻量化分队筛选与动态品牌标签）；需求与故事深读、单入口「需求澄清与编写」（自动新建会话写入草稿箱并带入本地附件）；随包 `req-clarify` Skill 与脱敏模板壳确定性渲染 `.docx`；对话流 `turnTail` 交付卡片；DOP 裸头与 RDP `/sso`（`_tk` 内存缓存）双轨请求及同源 HTTP 代理 |
+| 核心职责 | 右侧常驻工作台（待处理流程 5-Tab 分页/搜索汇聚、三大进展板、轻量化分队筛选与动态品牌标签）；需求与故事深读、单入口「需求澄清与编写」（自动新建会话写入草稿箱并带入本地附件）；随包 `req-clarify` Skill 与脱敏模板壳确定性渲染 `.docx`；对话流 `turnTail` 交付卡片；DOP 裸头与 RDP `/sso`（`_tk` 内存缓存）双轨请求及同源 HTTP 代理 |
 | 不负责 | 不修改 DSH 核心代码；不内置真实企业域名、真实机构图片或内置 Mock 数据；不接受静态 Token 替代 IAM 会话；当前不向远端 DOP/RDP 平台发起修改或创建写入，也不自动发送对话消息 |
 | 关联设计 | [主详细设计](../../docs/design/plugins/forge-devops-workbench.md) · [需求澄清与文档交付详设](../../docs/design/plugins/forge-devops-workbench-req-clarify.md) · [数据与模拟契约](../../docs/contracts/devops-workbench-contract.md)（验证边界见[设计索引](../../docs/design/README.md#22-实现与验证入口)） |
 | 多人并行开发 | 新增/扩展项目、研发、测试、交付（CICD）、洞察等业务域前，请先阅读 [DOP 工作台多人并行开发规约与代码审查避坑指南](../../docs/design/plugins/forge-devops-workbench-dev-guide.md) 与 [DSH 插件高阶规范](../../docs/engineering/dsh-plugin-conventions.md) |
@@ -24,7 +24,7 @@
 | `src/http.mjs` | 同源 HTTP 路由聚合器（前缀 `/api/forge-devops-workbench`，强制 `x-forge-workbench-request: 1` 头、`no-store`、`nosniff`、零 CORS、128 KiB 请求体上限） |
 | `src/tools.mjs` / `portal-links.mjs` / `prompt-builder.mjs` | 面向大模型的 12 个工具聚合入口、安全外链构造入口与 5 类标准化提示词路由分派表 |
 | `src/shared/` | 运行时中枢与基础设施：`config.mjs`（含四层端点与 `ekb` 双轨配置）、`runtime-config.mjs`、`preferences.mjs`（6 域 schema、默认展示 `requirement`/`dev`/`delivery`/`insight`、历史 `efficiency -> insight` 迁移及旧单域内置预设升级）、`session-runtime.mjs`、`dop-oidc-exchange.mjs`（`POST /uam/api/auth/oidcExchange` 短期会话换票与单飞内存缓存）、`dop-client.mjs`、`rmp-sso.mjs`（单飞换票与代次防脏回写）、`brand-profile.mjs`（`/aic/api/workbench/doc-brand-profile` 品牌图片校验与 `uiLabels`）、`cli-bridge.mjs`、`errors.mjs`、`url-safety.mjs`、`prompt-utils.mjs`、`tool-helpers.mjs` |
-| `src/domains/overview/` | 总览业务域：7 路待办与三大进展板聚合（`api.mjs` / `links.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`） |
+| `src/domains/overview/` | 总览业务域：待处理流程 5-Tab（旧版流程/新版流程/需求平台/测试平台/ITSM）与三大进展板聚合、单 Tab 分页/筛选及安全跳转（`api.mjs` / `links.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`） |
 | `src/domains/requirement/` | 需求业务域：需求/故事查询、`kb-api.mjs`（EKB 直连与 RDP AI 代理双轨 RAG）、`attachment-stage.mjs`、`doc-inspector.mjs`（`.docx`/`.pdf` 分章节解析与内嵌图隔离抽取）、`template-store.mjs`、`ooxml.mjs`、`doc-renderer.mjs`、`deliverable.mjs`、`path-guard.mjs`、`req-clarify-skill.mjs`、`links.mjs`、`prompts.mjs`、`service.mjs`、`routes.mjs`、`tools.mjs` |
 | `skills/req-clarify/` | 随包需求澄清 Skill（`SKILL.md` 及 `references/*.md` 预解析 V1.6 模板静态规范与封闭式澄清规则） |
 | `assets/templates/` | 2 份业务需求明文结构规格（`*.template.json`）与 2 份 22-part 脱敏原版 OOXML 模板壳（`*.ooxml-shell.json`） |
@@ -41,7 +41,7 @@
 
 | 工具名 | 所属域 | 性质 | 说明 |
 |---|---|---|---|
-| `forge_workbench_todo_summary` | 总览域 | 只读 | 查询 7 路个人待办与三大进展板汇总 |
+| `forge_workbench_todo_summary` | 总览域 | 只读 | 查询待处理流程 5-Tab（旧版流程/新版流程/需求平台/测试平台/ITSM）与三大进展板汇总 |
 | `forge_workbench_requirement_read` | 需求域 | 只读 | 读取需求详情、负责人、关联 RDP 文档与外链 |
 | `forge_workbench_story_read` | 需求域 | 只读 | 读取用户故事详情、验收标准与关联变更号 |
 | `forge_workbench_rmp_doc_search` | 需求域 | 只读 | 经 RDP `/sso` 检索需求文档列表 |
@@ -58,7 +58,7 @@
 
 - **同源路由**（前缀 `/api/forge-devops-workbench`）：
   - 公共：`GET /bootstrap`、`GET /config`、`PUT /config`、`POST /prompt/build`、`PUT /preferences`
-  - 总览域：`GET /summary`、`GET /itsm/open-url`
+  - 总览域：`GET /summary`、`GET /todos`、`GET /todos/process-configs`、`GET /itsm/open-url`
   - 需求域：`GET /requirements`、`GET /requirements/:id/attachments`、`GET /rmp/docs`、`GET /rmp/outline`、`GET /templates`、`GET /deliverables/:deliveryId/download`
 - **需求域提示词动作键**（仅填入草稿箱或复制，严禁自动发送）：`req.clarify.start`、`req.create.one_sentence`、`req.clarify.from_doc`、`req.card.clarify_and_split`、`story.card.design_and_prep`。
 

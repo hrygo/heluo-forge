@@ -17,7 +17,7 @@ export function buildOverviewTools(service) {
     {
       name: 'forge_workbench_todo_summary',
       description:
-        'Read 7-channel todos and 3 progress boards (requirement, implementation, project) summary from workbench.',
+        'Read 5-tab pending workflow todos (oldFlow, newFlow, rmp, tmpFlow, itsm) and 3 progress boards (requirement, implementation, project) summary from workbench.',
       parameters: {
         type: 'object',
         properties: {
