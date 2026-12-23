@@ -8370,7 +8370,7 @@ test('package sources: the profile .npmrc is in place before the first package f
       pip: { status: 'written', path: paths.pip, ...(host === null ? {} : { trustedHost: host }) },
     },
   });
-  // 工具链与随包扩展都经 `dsh plugin` 取包：每次调用时 profile 的 .npmrc 必须已经就位。
+  // 离线随包插件安装期间不得提前写入 profile/.npmrc（issue #1252），仅在首次联网取包（工具链）前落盘。
   const npmrcAtFetch = [];
   fx.useInstaller((input) => runInit({
     ...input,
@@ -8403,7 +8403,9 @@ test('package sources: the profile .npmrc is in place before the first package f
   assert.equal(first.result.status, 'installed');
   assert.equal(first.result.toolchain?.status, 'installed');
   assert.deepEqual([...new Set(npmrcAtFetch.map(([fetch]) => fetch))].sort(), ['plugin', 'toolchain']);
-  for (const [fetch, npmrc] of npmrcAtFetch) assert.equal(npmrc, NPMRC_TEXT(NPM_OFFICE), `${fetch} 取包时 profile 的 .npmrc`);
+  for (const [fetch, npmrc] of npmrcAtFetch) {
+    assert.equal(npmrc, fetch === 'toolchain' ? NPMRC_TEXT(NPM_OFFICE) : null, `${fetch} 取包时 profile 的 .npmrc`);
+  }
   assert.equal(readFileSync(paths.profileNpmrc, 'utf8'), NPMRC_TEXT(NPM_OFFICE));
   assert.equal(readFileSync(paths.npmrc, 'utf8'), NPMRC_TEXT(NPM_OFFICE));
   assert.equal(readFileSync(paths.pip, 'utf8'), PIP_TEXT(PYPI_OFFICE, 'pypi-oa-9f4e.corp.example'), 'http 的索引带 trusted-host');
@@ -8799,4 +8801,73 @@ test('package sources: late-stage failure rolls back profile .npmrc and leaves n
   assert.deepEqual(statusesOf(recovered), { profileNpmrc: 'written', npmrc: 'written', pip: 'written' });
   assert.equal(readFileSync(paths.npmrc, 'utf8'), NPMRC_TEXT(NPM_OFFICE));
   assert.equal(readFileSync(paths.pip, 'utf8'), PIP_TEXT(PYPI_OFFICE, 'pypi-oa-9f4e.corp.example'));
+});
+
+test('package sources (issue #1252): profile/.npmrc is not written before offline plugin remove/add during upgrade with --defer-toolchain', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop', fetchImpl: zoneFetch({ [ZONE_DEV]: { status: 200 }, [ZONE_OFFICE]: refused }).fetchImpl });
+  const live = join(fx.root, 'old.app', 'Contents', 'Resources', 'enterprise-assets');
+  const oldVersion = '0.2.0-corp.1';
+  const newVersion = '0.2.0-corp.2';
+  const extName = '@heluo/forge-plugin-devops-workbench';
+  const writeExt = (directory, version) => {
+    const manifest = { name: extName, version, peerDependencies: { [ENTRY_PACKAGE]: version } };
+    const path = join(directory, `heluo-forge-plugin-devops-workbench-${version}.tgz`);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path, writeBundleTarball([
+      { path: 'package.json', body: JSON.stringify(manifest) },
+      { path: 'cordis.patch.yml', body: 'plugins: []\n' },
+    ]));
+    fx.deliveries.set(path, { manifest });
+    return { path, manifest };
+  };
+  const old = writeFoundationRelease(live, { version: oldVersion });
+  const oldSuite = writeFoundationSuite(fx, live, oldVersion);
+  const oldExt = writeExt(join(live, 'devops-workbench-plugin'), oldVersion);
+  fx.dump(suiteFoundationDump(oldVersion));
+  fx.useInstaller((input) => runInit({ ...input, extensions: [oldExt.path], retireUnmatchedExtensions: true, deferToolchain: true }));
+  const initial = await fx.run(old, '--engineering', oldSuite.dir);
+  assert.equal(initial.code, 0, JSON.stringify(initial.result));
+
+  // 模拟旧版 profile：用户有自定义 ~/.npmrc、profile 存在旧工具链依赖且旧扩展归档已丢失，尚无 profile/.npmrc。
+  const paths = { profileNpmrc: join(resolve(fx.profileDir), '.npmrc'), ...userConfigPaths(fx) };
+  const ownNpmrc = 'registry=https://user-mirror.corp.example/npm/\n';
+  writeFileSync(paths.npmrc, ownNpmrc);
+  const oldStaged = join(fx.home, '.dsh', 'enterprise-archives', old.metadata.tarball.sha256.slice(0, 12), 'devops-workbench-plugin', basename(oldExt.path));
+  rmSync(oldStaged, { force: true });
+  const legacyManifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  legacyManifest.dependencies[extName] = `file:${oldExt.path}`;
+  legacyManifest.dependencies['@cli-tools/iam'] = '>=1.0.4 <2.0.0-0';
+  writeFileSync(fx.manifestPath, JSON.stringify(legacyManifest));
+  rmSync(live, { recursive: true });
+
+  const nextLive = join(fx.root, 'next.app', 'Contents', 'Resources', 'enterprise-assets');
+  const next = writeFoundationRelease(nextLive, { version: newVersion });
+  const nextSuite = writeFoundationSuite(fx, nextLive, newVersion);
+  const nextExt = writeExt(join(nextLive, 'devops-workbench-plugin'), newVersion);
+  writePackageSourceRules(nextLive);
+  fx.dump(suiteFoundationDump(newVersion));
+
+  const offlineOps = [];
+  fx.useInstaller((input) => runInit({
+    ...input,
+    extensions: [nextExt.path],
+    retireUnmatchedExtensions: true,
+    deferToolchain: true,
+    exec: async (bin, args, options) => {
+      if (args[0] === 'plugin' && (args[3] === 'remove' || args[3] === 'add' || args[3] === 'install')) {
+        offlineOps.push([args[3], existsSync(paths.profileNpmrc)]);
+      }
+      return input.exec(bin, args, options);
+    },
+  }));
+
+  const upgraded = await fx.run(next, '--engineering', nextSuite.dir, '--network-zone', 'dev', '--maintenance', '--reinstall-without-rollback');
+  assert.equal(upgraded.code, 0, JSON.stringify(upgraded.result));
+  assert.ok(offlineOps.some(([op]) => op === 'remove'), `升级前应触发旧包移除：${JSON.stringify(offlineOps)}`);
+  assert.ok(offlineOps.some(([op]) => op === 'add'), `升级应触发离线安装：${JSON.stringify(offlineOps)}`);
+  for (const [op, hadProfileNpmrc] of offlineOps) {
+    assert.equal(hadProfileNpmrc, false, `离线 ${op} 执行期间不应提前写入 profile/.npmrc`);
+  }
+  assert.equal(readFileSync(paths.profileNpmrc, 'utf8'), NPMRC_TEXT(NPM_DEV), '升级完成后应落盘企业 profile/.npmrc');
+  assert.equal(readFileSync(paths.npmrc, 'utf8'), ownNpmrc, '用户自有 ~/.npmrc 保持原样未改');
 });
