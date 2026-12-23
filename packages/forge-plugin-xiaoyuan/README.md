@@ -33,10 +33,12 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 | `botName` | 此实例机器人的显示名，必填，最长 256 个字符 |
 | `sdkDirectory` | 可选的受信 SDK 绝对路径，目录内含 `node_modules/pulsar-client`。省略时依次使用客户端提供的目录和插件包内目录 |
 | `tlsTrustCertsFilePath` | 可选的受信 CA 文件路径 |
-| `channel` / `description` / `agent` | 可选渠道、机器人描述和业务标签 |
+| `description` / `agent` | 可选的机器人描述和业务标签 |
 | `stateDirectory` | 可选业务数据目录。默认放在 DSH 用户数据目录的 `forge-xiaoyuan` 下 |
 
 已有单环境 Profile 通过原 `apiBaseUrl`、`brokerUrl`、`responseTopic` 和 `pulsarTokenRef` 配置或原保存记录继续连接，不需要网络区域。环境与单连接是两种写法，不能同时写。旧版企业包把两个环境的连接信息和令牌作为 JSON 存在凭据库的 `HELUO_XIAOYUAN_DEV_CONFIG` 与 `HELUO_XIAOYUAN_OA_CONFIG` 两个引用下，并在行里写出 `defaultEnvironment`；新版不再读取这三处，升级后的终端由新员工包按新引用交付令牌，旧记录留在凭据库。企业接口与协议见[小原AI助手接口契约](../../docs/contracts/yxim-dsh-channel.md)。
+
+取码时，插件把[桌面应用 ID](../forge-enterprise-bundle/src/desktop-identity.json) 作为 `packageName` 发送。开发网、办公网的绑定服务均须在 `bot_app_mapping` 中登记 `com.heluo.forge.enterprise` 对应的小程序。无映射时服务端返回 HTTP 400，不签发二维码。状态查询和解绑只传 `userId`、`botId`。旧行中的 `channel` 仅用于定位原有本地记录和订阅，不随请求发送。
 
 ### 开发环境
 

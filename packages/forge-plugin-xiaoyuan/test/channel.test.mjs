@@ -385,9 +385,10 @@ async function fixture(t, options = {}) {
         }
         const common = { bound, botName: '测试机器人', botId };
         if (init.method === 'POST') {
-          assert.deepEqual(selected, { userId, botId, botName: config.botName });
+          assert.deepEqual(selected, { userId, botId, botName: config.botName, packageName: 'com.heluo.forge.enterprise' });
           return Response.json(bound ? common : { ...common, qrContent: 'aimbot://bind?token=synthetic', expireAt: timer + 600000 });
         }
+        assert.deepEqual(selected, { userId, botId });
         return Response.json({ ...common, topic: bound ? TOPIC : null });
       },
       connect: options.useInstalledPulsar ? undefined : async (topic) => {

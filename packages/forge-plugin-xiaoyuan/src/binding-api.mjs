@@ -1,3 +1,4 @@
+import desktopIdentity from '@heluo/forge-enterprise-bundle/desktop-identity.json' with { type: 'json' };
 import { ChannelError } from './errors.mjs';
 import { isTopic, populated } from './protocol.mjs';
 
@@ -44,7 +45,6 @@ export function createBindingApi(config, fetchRequest = fetch, getAccessToken) {
   async function binding(owner, statusOnly) {
     const url = bindingUrl(config.apiBaseUrl, statusOnly ? '/status' : '');
     const fields = { userId: owner.userId, botId: owner.botId };
-    if (config.channel) fields.channel = config.channel;
     const headers = { accept: 'application/json' };
     if (config.agent) headers['X-Bot-Agent'] = config.agent;
     const init = { method: statusOnly ? 'GET' : 'POST', headers };
@@ -52,6 +52,7 @@ export function createBindingApi(config, fetchRequest = fetch, getAccessToken) {
       url.search = new URLSearchParams(fields).toString();
     } else {
       headers['content-type'] = 'application/json';
+      fields.packageName = desktopIdentity.appId;
       fields.botName = owner.botName;
       if (config.description) fields.description = config.description;
       init.body = JSON.stringify(fields);

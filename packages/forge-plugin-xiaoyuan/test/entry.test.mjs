@@ -212,6 +212,12 @@ test('插件把底座公布的命名空间与原始行配置合并：行里写�
   // 没有 fiber 的直接嵌入以入参为行配置。
   assert.equal(resolveConfig({ namespace: ENTERPRISE, hostConfig: { enabled: true, sdkDirectory: sdk, botName: '本机助手' } }).value.botName, '本机助手');
 
+  const legacy = { enabled: true, sdkDirectory: sdk, botName: '本机助手', channel: 'app-mini' };
+  const restored = resolveConfig({ namespace: ENTERPRISE, hostConfig: validateRow(legacy).value });
+  assert.equal(restored.value.legacyStorageScope, 'app-mini');
+  assert.ok(!Object.hasOwn(restored.value, 'channel'));
+  assert.throws(() => resolveConfig({ namespace: ENTERPRISE, row: { ...legacy, packageName: 'other' } }), { code: 'CONFIG_INVALID' });
+
   // 底座对象上没有这一段：没有企业配置，不回落到别的来源。
   const plain = resolveConfig({ hostConfig: { enabled: true, sdkDirectory: sdk, botName: 'DSH', responseTopic: 'persistent://test/unit/responses' } });
   assert.equal(plain.value.botName, 'DSH');

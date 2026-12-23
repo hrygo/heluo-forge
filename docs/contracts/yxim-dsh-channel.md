@@ -6,16 +6,17 @@
 |---|---|
 | 文档编号 | CORP-DSH-CHANNEL-001 |
 | 文档名称 | 小原AI助手与 DSH 远程协作方案及接口契约 |
-| 版本 | V0.37.8 |
+| 版本 | V0.38.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-09 |
+| 最后更新 | 2026-12-23 |
 | 门禁 | G1 机器人身份、消息接口、宿主接缝与分发核验，G2 企业环境实机联调 |
 | 确认人 | 项目负责人（当前用户） |
 | 文件交付与桌面同步确认范围 | 2026-11-26，限小原AI助手创建的 DSH 会话。Host 为桌面提问生成序号，回复和追问卡片沿用原提问序号。文件交付以最终回复中的文件列表提供显示名和访问地址。 |
+| 绑定请求确认 | 2026-12-23，桌面端取码时以应用 ID 填写 `packageName`，取码与轮询均不传 `channel`。 |
 | 绑定地址确认 | 2026-12-09，开发网和办公网均可配置 HTTP 或 HTTPS。 |
 | 确认日期 | 2026-11-26 |
 | 确认事项 | **2026-11-16**　同一用户可扫码绑定多个独立 DSH 实例，并在确认页为机器人命名。用户在手机端 @ 机器人交办，普通 @ 答复自动关联当前确认或追问。DSH 通过插件接入 Pulsar，会话操作从简。接口使用北京时间、固定路径和 query/body 参数。方案按交互流程和接口细节分层维护。<br>**2026-11-17**　DSH 插件 Host 通过 HTTP 办理绑定并取得连接配置。每个实例串行执行，指令返回单次回执，断线后可恢复查看任务结果。Host 重启后的未决执行由人工核对。取消扫码与解绑分开处理，优先复用现有平台能力。<br>**2026-11-18**　小原AI助手设有内置 Agent，每个接入的 DSH 实例对应一个可 @ 的机器人。服务端向 Pulsar 投递，DSH 插件 Host 管理会话。同一聊天连续 @ 同一机器人交办时，两次输入在同一个 DSH 原生会话中依次执行。机器人通过专属输出 Topic 上报心跳，普通重连后可接收已投递、尚未处理的输入。<br>**2026-11-19**　任务执行期间上报开始处理、思考中和工具调用三个阶段，每次工具调用附实际工具名称。完整答复在任务结束时一次交付，由原机器人回复原聊天。追问或权限确认单独下发，是否仍可答复以 DSH 当前等待项为准。Pulsar 聊天报文的公共字段放在外层，类型专属字段放入 `data`。Host 回传原 `conversationId`，服务端可直接写入对应聊天。交办、答复和会话命令都使用 `input`，`data` 只带正文。对接契约涵盖小原AI助手服务端与 DSH 插件 Host 之间的通信。`/new` 结束旧会话，取消其中全部排队任务，再开启新会话。`/stop` 只停止当前任务，保留队列。工作区在 DSH 绑定页选择，绑定后可直接切换。Host 取码并轮询 `GET /binding/status`，用户在小程序 `POST /binding/confirm` 确认。请求 topic 在发码时钉进绑定行，`topic` 只由 `status` 在已绑定时下发。机器人停用走 `bot_route.enabled=0`。Host 经共享的 `aim-yai-bot-response` 回传结果与 `type=heartbeat` 心跳。服务端凭就绪心跳判定机器人在线（本期已实现 `input` / `card_action` 投递与 `result` 回包；心跳、阶段上报、回执、追问为预留类型，字段先行冻结）。用户输入与回复按 `conversationId` 共用聊天序号 `seq`。Host 回带原输入的 `messageId` 和 `seq`，独立机器人回复在服务端写入原聊天时取得新 `seq`。本条取代 11-16 的"确认页为机器人命名"、11-18 的"专属输出 Topic"：绑定响应返回机器人名称，回包统一走共享 `aim-yai-bot-response`。<br>**2026-11-20**　取消 `businessSessionId` 与 `historySummary`：业务方自行维护"我的会话 ↔ 业务会话"的映射，服务端不读、不写、不回显这两个字段。回包不再回显 `conversationId`——服务端按 `requestId` 反查入站记录本来就有。`heartbeat` 按外层 `userId` 与 `botId` 定位绑定。`status` 带 `requestId` 定位具体交办，另附 `data.topic` 做归属校验。`result` 的发布目的地明确为共享回包 topic `app.bot.response-topic`（订阅 `bot-gateway-response`），请求 topic 只用于接收。绑定账号 `userId` 与目标机器人 `botId` 放在报文外层。**2026-11-20（信封编号）**　取消 `correlationId`，把 `messageId` 更名为 `requestId`：一次请求只用一个编号，服务端生成、请求与回包共用，服务端只凭它把回包对回原请求并做幂等。请求外层新增强制回显的 `seq`（原输入的用户消息序号），除 `heartbeat` 外的全部回包都须原样带回，服务端据此核对归属并记为 `reply_to_seq`；回复自身的展示序号仍由服务端落库时分配。`data` 里不再需要回显任何编号，`REQUEST_ID_CONFLICT` 改按 `requestId` 判定。本条取代 11-19 中"Host 回传原 `conversationId`"的约定，并合并 11-19 里 `messageId` + `correlationId` 两个编号的用法。Host 在企业接入范围内调用 `POST /binding` 取码并查询状态，扫码确认沿用小程序用户登录态。`input` 与成功 `result` 使用相同的 `data.content` 文本结构。<br>**2026-11-20（插件交付）**　通道插件独立打包。启用小原AI助手的企业环境通过统一安装入口，把通道插件与企业账号和模型组件装配到同一 DSH Profile。研发工具套件按需安装。<br>**2026-11-23（流式回复）**　Host 经共享回包 Topic 发送 `delta`。外层字段与 `result` 一致，`data.seqInReply` 从 `0` 连续递增，`data.text` 为本帧新增文字。轮次结束发送完整 `result`。<br>**2026-11-24（心跳）**　Host 按附录 A.4 经共享回包 Topic 上报在线与工作区状态。心跳有效期从发出时刻起计 30 秒。<br>**2026-11-24（卡片提交）**　小程序发起确认或追问答复的提交时立即关闭卡片。DSH 接收有效答复后，Host 上报原卡片的关闭状态。任务结果随原交办回传。<br>**2026-11-24（手填工号）**　当前 DSH Profile 未装配企业账号组件时，允许手填工号发起绑定，由匹配的小原AI助手登录用户扫码确认。<br>**2026-11-25（卡片标识）**　Host 为每张卡片生成 `interactionId`。卡片打开、答复和关闭共用该标识，答复引用包含原交办的 `requestId` 和该标识。<br>**2026-11-25（解绑）**　设置页通过 `POST /binding/revoke` 解除当前绑定。<br>**2026-11-26（思考状态）**　思考起止使用 `reasoning_start` 与 `reasoning_end`，同一请求内按 `seqInReasoning` 连续编号。 |
@@ -73,13 +74,13 @@ Host 首次接收新交办时记下绑定页当前选中的工作区，在该工
 
 ## 3. 交互流程
 
-扫码后即可 @ 机器人。以下按绑定、交办、确认与追问、会话控制和断线恢复说明用户操作及两端职责。测试环境已完成绑定与交办的往返验证。Host 支持远程确认、追问答复及心跳上报，服务端消费和小程序交互待联调。阶段上报按附录 A 的类型表接入。
+扫码后即可 @ 机器人。以下按绑定、交办、确认与追问、会话控制和断线恢复说明用户操作及两端职责。测试环境曾完成绑定与交办的往返验证，按包名映射小程序的链路待联调。Host 支持远程确认、追问答复及心跳上报，服务端消费和小程序交互待联调。阶段上报按附录 A 的类型表接入。
 
 ### 3.1 扫码绑定与连接建立
 
 用户在 DSH 绑定页点击“连接手机”，再用小原AI助手扫码并确认。已登录企业账号时，Host 优先使用工号，工号不可用时使用 DSH 左下角显示的登录用户名。绑定页展示实际使用的值，服务端要求它与手机登录的 `userId` 一致。未装配企业账号组件时，用户先在绑定页填写工号。绑定页默认选择桌面当前项目。没有当前项目时，若只有一个工作区则自动选中，有多个时由用户选择。绑定页展示服务端返回的机器人名称，工作区由 Host 保存于本机。
 
-Host 调用 `POST /binding`，提交 `userId`、`botId` 和 `botName`。未绑定时，服务端返回一次性绑定码 `qrContent`，绑定页据此绘制二维码，并每 1～2 秒调用只读的 `GET /binding/status`。用户在小程序扫码后，服务端核对登录用户与取码请求的 `userId`。Host 收到 `bound=true` 后停止轮询，使用同一响应中的 `topic` 建立订阅。已绑定的企业登录实例和持有本地手填取码记录的实例可查询状态接口恢复订阅。首次手填需要取得绑定码并由本人确认。
+Host 调用 `POST /binding`，提交 `userId`、`botId`、`packageName` 和配置的 `botName`。服务端按包名查找小程序，找到映射后才处理绑定。未绑定时，服务端返回一次性绑定码 `qrContent`，绑定页据此绘制二维码，并每 1～2 秒调用只读的 `GET /binding/status`。用户在小程序扫码后，服务端核对登录用户与取码请求的 `userId`。Host 收到 `bound=true` 后停止轮询，使用同一响应中的 `topic` 建立订阅。已绑定的企业登录实例和持有本地手填取码记录的实例可查询状态接口恢复订阅。首次手填需要取得绑定码并由本人确认。
 
 ```mermaid
 sequenceDiagram
@@ -89,12 +90,15 @@ sequenceDiagram
     participant M as 小原AI助手小程序
     participant P as Pulsar
     C->>H: 点击“连接手机”
-    H->>S: POST /binding，userId、botId、botName
+    H->>S: POST /binding，userId、botId、packageName、botName
+    break 包名无映射
+        S-->>H: HTTP 400，不写库、不发码
+    end
     alt 未绑定
         S-->>H: bound=false，qrContent、expireAt
         H-->>C: 展示二维码
         loop 等待扫码，每 1～2 秒
-            H->>S: GET /binding/status，userId、botId、可选 channel
+            H->>S: GET /binding/status，userId、botId
             S-->>H: bound=false，topic=null
         end
         M->>S: POST /binding/confirm，用户登录态和 bindToken
@@ -310,9 +314,9 @@ Host 按回报产生顺序向 `aim-yai-bot-response` 发布。服务端多实例
 
 ### 4.3 绑定生命周期与访问控制
 
-绑定主键是 `(userId, botId, channel)`。未绑定时，`POST /binding` 签发二维码。二维码中的令牌只能使用一次，默认有效期为 10 分钟。确认成功后令牌立即清空。令牌已用、过期或不存在时，确认接口返回 `410 BIND_TOKEN_EXPIRED`。Host 以 `/binding/status` 的 `bound` 字段判断绑定状态。
+Host 用 `userId` 和该用户下唯一的 `botId` 定位绑定。服务端按 `packageName` 查询 `bot_app_mapping`，把映射得到的小程序 `appId` 写入绑定记录。小程序按当前用户和该 `appId` 查询绑定状态。未绑定时，`POST /binding` 签发二维码。二维码中的令牌只能使用一次，默认有效期为 10 分钟。确认成功后令牌立即清空。令牌已用、过期或不存在时，确认接口返回 `410 BIND_TOKEN_EXPIRED`。Host 以 `/binding/status` 的 `bound` 字段判断绑定状态。
 
-请求 topic 在发码时钉进 `bot_binding.request_topic`，之后永不重算。普通断线或 Host 重启后，Host 沿用原 `userId`、`botId` 和 `channel` 调用 `GET /binding/status` 取回同一个 topic 并重新订阅——不需要重新扫码。
+请求 topic 在发码时钉进 `bot_binding.request_topic`，之后永不重算。普通断线或 Host 重启后，Host 沿用原 `userId` 和 `botId` 调用 `GET /binding/status` 取回同一个 topic 并重新订阅——不需要重新扫码。
 
 工作区选择仅在机器人绑定页更改，是 Host 的本机设置，服务端不感知。切换工作区不改变 `botId`、topic 和订阅。
 
@@ -334,7 +338,7 @@ Host 按回报产生顺序向 `aim-yai-bot-response` 发布。服务端多实例
 |---|---|---|
 | 每实例独立机器人身份、机器人登记与停用、结构化 @ 的真实字段、聊天可见范围及按原机器人署名回复 | 小原AI助手接入方与实施者 | G1，确定消息路由前 |
 | 真人发件人识别、登录态、跨节点会话序号分配与消息原子追加、原交办更新、按序补读聊天记录、机器人回复幂等写入及扫码入口 | 小原AI助手接入方与实施者 | G1，接口联调前 |
-| 企业绑定接口的配置地址、IAM 受众、`401` 与 `403` 语义、`POST /binding` 字段校验及 `userId` 与小程序登录用户的人员映射 | 小原AI助手提供方与实施者 | G1，开放绑定前 |
+| 企业绑定接口的配置地址、IAM 受众、`401` 与 `403` 语义、两网的 `bot_app_mapping` 包名映射、未匹配时拒绝发码及 `userId` 与小程序登录用户的人员映射 | 小原AI助手提供方与实施者 | G1，开放绑定前 |
 | 手机附件的上传记录、发件人使用权限、下载直链及其可用期，DSH Host 的文件服务可达性与原生附件接入 | 小原AI助手提供方与插件实施者 | G1 接口核验，G2 三端联调 |
 | Pulsar 网络、TLS、按「业务方 × 用户」的请求 Topic 与共享 `aim-yai-bot-response` / `bot-dlq`、`Shared` 订阅与重投、生产者重发去重及保留窗口、积压保留和 SDK 打包闭包。核验请求 Topic 的生产权限仅授予服务端。停用某机器人后在旧连接和重连时验证派发确实停止 | Pulsar 提供方、打包与实施者 | G1 配置；G2 三端联调 |
 | DSH 当前工作区识别与原生选择器、按选定工作区创建会话、请求与原生轮次关联、执行阶段与最终答复、原生追问与桌面核对 | 插件实施者 | G1 核验宿主接口，G2 实机验证 |
@@ -359,7 +363,7 @@ Host 按回报产生顺序向 `aim-yai-bot-response` 发布。服务端多实例
 | 验收编号 | 可判定的结果 |
 |---|---|
 | YX-01～03 | 同一聊天分别 @ 两个实例的机器人，只有被提及的实例收到任务，回复以对应机器人身份写回。普通对话由内置 Agent 回复。伪造、越权或同时涉及多个派发目标的 DSH 请求被拒绝。参数位置与北京时间符合约定 |
-| YX-04～06、15、18、21 | 企业接入范围内，Host 通过 `POST /binding` 提交实例对应的 `userId`、`botId`、`botName`，通过 `GET /binding/status` 查询扫码结果。未绑定时 `POST /binding` 返回 `qrContent` + `expireAt`，未过期重复调用复用原码；过期后签发新码。本人确认前 `/binding/status` 返回 `bound=false`、`topic=null`，确认后返回 `bound=true` 与 `topic`。扫码者与申请用户不一致时 `confirm` 返回 `403`。令牌已用、过期或不存在时返回 `410 BIND_TOKEN_EXPIRED`，Host 以状态查询结果判断绑定是否完成。断线或重启后沿用原 `userId`、`botId` 和 `channel` 调 `/binding/status` 取回同一 `topic`，无需重新扫码。绑定后以已保存的 Topic 为准，命名规则变更不影响现有绑定 |
+| YX-04～06、15、18、21 | 企业接入范围内，Host 通过 `POST /binding` 提交实例对应的 `userId`、`botId`、`packageName` 和 `botName`，包名无映射时返回 `400` 且不写库、不发码。映射有效时，通过 `GET /binding/status` 查询扫码结果。未绑定时 `POST /binding` 返回 `qrContent` + `expireAt`，未过期重复调用复用原码；过期后签发新码。本人确认前 `/binding/status` 返回 `bound=false`、`topic=null`，确认后返回 `bound=true` 与 `topic`。扫码者与申请用户不一致时 `confirm` 返回 `403`。令牌已用、过期或不存在时返回 `410 BIND_TOKEN_EXPIRED`，Host 以状态查询结果判断绑定是否完成。断线或重启后沿用原 `userId` 和 `botId` 调 `/binding/status` 取回同一 `topic`，无需重新扫码。绑定后以已保存的 Topic 为准，命名规则变更不影响现有绑定 |
 | YX-34 | 绑定页有默认工作区时点击“连接手机”直接出码。绑定后从 A 切到 B，无需重新扫码，`botId` 和 Topic 保持一致。已排队的交办与待答问题继续在 A 处理，新交办在 B。切回 A 可接续原会话。Host 上报所选工作区，手机展示随心跳消费联调 |
 | YX-37 | 已绑定的 DSH 拥有者在设置页确认解绑，Host 释放订阅并调用解绑接口。`unbound=false` 和 `topicRemoved=false` 均可完成解绑。接口失败后重新查询绑定状态。再次扫码可恢复订阅和接单 |
 | YX-07～09、13～14、19～20 | 同一聊天在同一工作区连续交办时，两项任务各有自己的 `requestId`，在同一会话依次执行。第一项正在执行、第二项排队时，`/new` 立即取消第二项，待第一项实际结束再开新会话并回传命令结果。其他会话的任务照常处理。相同场景发送 `/stop` 只停止第一项，确认停止后回传命令结果，第二项照常开始。重投同一命令复用已保存的结果。重启取消尚未提交的交办。已提交但结果未定的历史交办保留去重记录并结束，Host 继续接收新交办 |
@@ -710,7 +714,7 @@ stateDiagram-v2
 | conversationId | 字符串 | 小原AI助手现有聊天标识，用于会话映射及回复归属；只出现在**请求**外层，回包不重复 |
 | userId | 字符串 | 绑定账号标识。请求填写交办人，关联回包沿用原值，心跳填写该 Host 所服务的绑定用户 |
 | botId | 字符串 | 小原AI助手中可被 @ 的机器人标识，普通重连沿用。服务端解析聊天中的 @ 后，在所有 Pulsar 报文外层填写 `botId`；收件方核对它与 topic 归属一致 |
-| bindToken | 字符串 | 服务端签发的一次性绑定令牌，确认成功后立即清空。二维码内容形如 `aimbot://bind?token=<bindToken>&botId=<botId>&channel=<channel>`，有效期见附录 E |
+| bindToken | 字符串 | 服务端签发的一次性绑定令牌，确认成功后立即清空。二维码内容形如 `aimbot://bind?token=<bindToken>&botId=<botId>`，有效期见附录 E |
 
 ### A.6 一次交办的消息顺序
 
@@ -995,7 +999,7 @@ GET 的业务参数放在 query，POST 的业务参数放在 JSON body。小程�
 
 ### B.1 配置与身份
 
-Host 按所选环境的 HTTP 或 HTTPS 地址调用绑定、状态查询和解绑接口。`userId` 取绑定页按 §3.1 确定的账号标识，`botId` 取 Host 为当前实例保存的编号。绑定和状态查询均支持可选的 `channel`。绑定请求在 JSON body 中另带机器人名称和可选描述，状态查询通过 query 传参。解绑的 JSON body 只包含两个标识。请求头可传 `X-Bot-Agent`，作为日志和审计中的业务方标识。
+Host 按所选环境的 HTTP 或 HTTPS 地址调用绑定、状态查询和解绑接口。`userId` 取绑定页按 §3.1 确定的账号标识，`botId` 取 Host 为当前实例保存的编号。取码时 Host 在 JSON body 中另带桌面应用 ID（字段名 `packageName`）、机器人名称和可选描述。状态查询的 query 只带 `userId` 和 `botId`。解绑的 JSON body 只包含两个标识。请求头可传 `X-Bot-Agent`，作为日志和审计中的业务方标识。
 
 企业模式下，Host 在每次请求前调用 `ctx.iam.getAccessToken()`，通过 `Authorization: Bearer <iam-access-token>` 请求头发送访问令牌。服务端验证令牌的签发方、受众和有效期，再核对人员映射与请求的 `userId`，并检查 `botId` 对应的绑定归属。缺少或无效的令牌返回 `401`，归属不符返回 `403`。Pulsar 报文、二维码和日志均按业务字段生成。服务端鉴权与 IAM 受众配置按[§5.1](#51-接入核验)联调。
 
@@ -1007,15 +1011,15 @@ Host 按环境配置连接 Pulsar，并沿用已配置的永久通道凭据重�
 
 ### B.2 POST /binding 绑定
 
-业务方进页面时调**一次**：已绑定则告知"已绑定"，未绑定则发一张二维码。
+用户选择「连接手机」后，Host 在需要新二维码时发起绑定。已绑定时服务端返回绑定信息，未绑定时返回二维码内容。
 
 | 入参（JSON body） | 必填 | 说明 |
 |---|---|---|
-| `userId` | 是 | 绑定页使用的账号标识，须与扫码者登录态的 `userId` 一致 |
-| `botId` | 是 | 由 Host 生成并持久化的实例机器人 ID |
-| `botName` | 是 | 机器人昵称 |
-| `description` | 否 | 机器人描述 |
-| `channel` | 否 | 渠道，省略或为空时取 `app.bot.default-channel`（默认 `app-mini`）。绑定主键含渠道 |
+| `userId` | 是 | 业务方用户标识（工号），须与扫码者的 `userId` 一致。Host 取值见 §3.1 |
+| `botId` | 是 | 实例机器人 ID，在同一用户下唯一，也是请求 Topic 的路径段 |
+| `botName` | 否 | 用于 @ 候选和通知标题。省略或传空串时服务端使用「小原工作办公助手」。桌面端发送配置的昵称 |
+| `description` | 否 | 机器人简介，用作副标题 |
+| `packageName` | 是 | 业务方小程序包名。桌面各平台统一传 `com.heluo.forge.enterprise`，服务端据此映射小程序 `appId` |
 
 ```text
 POST /api/chat/bot/binding HTTP/1.1
@@ -1027,6 +1031,7 @@ X-Bot-Agent: meeting-room
 {
   "userId": "u-10086",
   "botId": "bot-jichu-dsh",
+  "packageName": "com.heluo.forge.enterprise",
   "botName": "会议室助手"
 }
 ```
@@ -1048,7 +1053,7 @@ X-Bot-Agent: meeting-room
   "bound": false,
   "botId": "bot-jichu-dsh",
   "botName": "会议室助手",
-  "qrContent": "aimbot://bind?token=b-6f1c...&botId=bot-jichu-dsh&channel=app-mini",
+  "qrContent": "aimbot://bind?token=b-6f1c...&botId=bot-jichu-dsh",
   "expireAt": 1763550600000
 }
 ```
@@ -1058,7 +1063,7 @@ X-Bot-Agent: meeting-room
 | `bound` | 布尔 | 是否已绑定（只认 `status=1`；有码未扫算未绑定） |
 | `botId` | 字符串 | 机器人 ID |
 | `botName` | 字符串 | 机器人昵称，可直接展示 |
-| `qrContent` | 字符串 | 二维码内容，仅未绑定时出现。默认渠道可省略二维码中的 `channel` |
+| `qrContent` | 字符串 | 二维码内容，仅未绑定时出现。Host 按原文绘制，不自行拼接参数 |
 | `expireAt` | 整数 | 二维码过期时间（Unix 毫秒）；仅未绑定时出现 |
 
 **副作用**（这是它和 `/binding/status` 的关键区别）：
@@ -1071,7 +1076,7 @@ X-Bot-Agent: meeting-room
 
 | HTTP | 场景 |
 |---|---|
-| `400` | 缺少必填字段（`userId`、`botId` 或 `botName`） |
+| `400` | 缺少 `userId`、`botId` 或 `packageName`，或 `bot_app_mapping` 中没有包名映射。无映射时不写库、不发码 |
 | `404` | 机器人路由不存在，或新配置的机器人尚未进入路由快照 |
 | `503` | `TOPIC_UNAVAILABLE`——请求 topic 前缀未配，或 broker 建不出 topic |
 
@@ -1082,7 +1087,7 @@ X-Bot-Agent: meeting-room
 扫完码后用来收起二维码。**只读**：不发码、不建 topic、不写库，可以一两秒轮询一次
 （反复调 `/binding` 会有副作用：旧码过期就换新码，用户手里正在扫的那张随之失效）。
 
-Query 参数 `userId`、`botId` 必填，`channel` 选填。请求头 `X-Bot-Agent` 选填。
+Query 仅传 `userId`、`botId`，两项必填。请求头 `X-Bot-Agent` 选填。
 
 ```text
 GET /api/chat/bot/binding/status?userId=u-10086&botId=bot-jichu-dsh HTTP/1.1
@@ -1172,10 +1177,6 @@ Content-Type: application/json
 
 路径为 `/api/chat/bot/routes`。小程序 `@` 前拉取"当前用户已绑定且已接入"的机器人（走用户登录态，不在白名单）。未绑定的机器人不出现在列表里——否则用户选了只会撞上"请先扫码绑定"的提示。
 
-| 入参（query） | 必填 | 说明 |
-|---|---|---|
-| `channel` | 否 | 渠道；缺省取 `app.bot.default-channel`。必须与 `@` 时判定绑定用的渠道一致 |
-
 ```json
 [
   {"botId": "bot-jichu-dsh", "botName": "会议室助手", "description": "会议室查询与预订", "enabled": true}
@@ -1253,5 +1254,4 @@ Authorization: Bearer <iam-access-token>
 | 回包订阅并发 | `app.bot.response-concurrency` | 8 | `aim-yai-bot-response` 的 `Shared` 订阅并发度 |
 | 回包重投上限 | 代码固定（`BotPulsarConfig`） | 3 次 | 超过后进 `app.bot.dlq-topic`；未配该 topic 时 Pulsar 用默认 `{topic}-{subscription}-DLQ` |
 | 单条回复正文上限 | `app.bot.max-content-bytes` | 65536（64 KiB） | 超限时按 UTF-8 字节截断 `data.content.text`，并追加“（内容过长已截断）” |
-| 默认渠道 | `app.bot.default-channel` | `app-mini` | 绑定主键含渠道，未显式传 `channel` 时用它 |
 | 路由快照刷新 | `app.bot.route-refresh-ms` | 60000 毫秒 | `bot_route` 的本地快照周期；新加的机器人行最多滞后一个周期才出现在 `/bot/routes` 与绑定查询里 |
