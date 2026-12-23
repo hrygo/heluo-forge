@@ -244,12 +244,14 @@ test('本模块源码只用 execFile（无 shell 拼串、无同步 exec）', ()
   assert.ok(/execFile/.test(text));
 });
 
-test('ENV_ALLOWLIST 剥离 DEEPSEEK_API_KEY 与 GITEE_TOKEN 等无关环境变量', async () => {
+test('ENV_ALLOWLIST 剥离 DEEPSEEK_API_KEY 与 GITEE_TOKEN 等无关环境变量，并放行 HELUO_FORGE_IAM_URL', async () => {
   const { execFile, calls } = fakeExecFile((_call, callback) => callback(null, '', ''));
+  const iamUrl = ['http', '://127.0.0.1:30810'].join('');
   const runner = createCliRunner({
     execFile,
     processEnv: {
       PATH: '/usr/bin',
+      HELUO_FORGE_IAM_URL: iamUrl,
       DEVOPS_API_KEY: 'dop-env-token',
       DEEPSEEK_API_KEY: 'ds-secret-must-not-leak',
       GITEE_TOKEN: 'gitee-secret-must-not-leak',
@@ -260,7 +262,9 @@ test('ENV_ALLOWLIST 剥离 DEEPSEEK_API_KEY 与 GITEE_TOKEN 等无关环境变�
 
   const passedEnv = calls[0].options.env;
   assert.ok(ENV_ALLOWLIST.includes('DEVOPS_API_KEY'));
+  assert.ok(ENV_ALLOWLIST.includes('HELUO_FORGE_IAM_URL'));
   assert.equal(passedEnv.PATH, '/usr/bin');
+  assert.equal(passedEnv.HELUO_FORGE_IAM_URL, iamUrl);
   assert.equal(passedEnv.DEVOPS_API_KEY, 'dop-env-token');
   assert.equal(passedEnv.DEEPSEEK_API_KEY, undefined);
   assert.equal(passedEnv.GITEE_TOKEN, undefined);

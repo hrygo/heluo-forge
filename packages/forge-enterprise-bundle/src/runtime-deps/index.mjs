@@ -21,7 +21,9 @@ export { createRuntimeDepsManager } from './manager.mjs';
 export { RUNTIME_DEPS_API_PREFIX, createRuntimeDepsHandler } from './http.mjs';
 export {
   RUNTIME_DEPS_BIN_DIR,
+  ensureProcessHeluoForgeCliPath,
   ensureProcessRuntimeDepsPath,
+  heluoForgeCliBinDir,
   runtimeDepsBinDir,
   syncExportedBins,
   withRuntimeDepsPath,

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { childEnvironment, createLoginEnvironment, loginStartupFiles, parseNulEnv, shellOverrides } from '../src/shell-env.mjs';
+import { childEnvironment, createLoginEnvironment, heluoForgeCliBinDir, loginStartupFiles, parseNulEnv, shellOverrides } from '../src/shell-env.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const TOKEN = 'synthetic-token-7f3a9c';
@@ -413,4 +413,33 @@ test('childEnvironment appends PATH entries after existing PATH without duplicat
     },
   );
   assert.equal(win.Path, 'C:\\App\\bin;C:\\Windows\\System32;C:\\Tools\\.dsh\\runtime-deps\\bin;C:\\Extra\\bin');
+});
+
+test('heluoForgeCliBinDir resolves platform launcher bin dir and integrates with childEnvironment', () => {
+  assert.equal(
+    heluoForgeCliBinDir({ env: { HOME: '/profiles/someone' }, home: '/profiles/fallback', platform: 'darwin' }),
+    '/profiles/someone/.local/bin',
+  );
+  assert.equal(
+    heluoForgeCliBinDir({ env: {}, home: '/profiles/fallback', platform: 'linux' }),
+    '/profiles/fallback/.local/bin',
+  );
+  assert.equal(heluoForgeCliBinDir({ env: {}, home: '', platform: 'darwin' }), null);
+  assert.equal(heluoForgeCliBinDir({ env: {}, home: 'relative/home', platform: 'linux' }), null);
+
+  assert.equal(
+    heluoForgeCliBinDir({ env: { LocalAppData: 'C:\\Profiles\\someone\\AppData\\Local' }, platform: 'win32' }),
+    'C:\\Profiles\\someone\\AppData\\Local\\HeluoForge-CLI\\bin',
+  );
+  assert.equal(heluoForgeCliBinDir({ env: {}, platform: 'win32' }), null);
+  assert.equal(heluoForgeCliBinDir({ env: { LOCALAPPDATA: '\\relative\\local' }, platform: 'win32' }), null);
+  assert.equal(heluoForgeCliBinDir({ env: { HOME: '/profiles/someone' }, platform: 'freebsd' }), null);
+
+  const cliBin = heluoForgeCliBinDir({ env: { HOME: '/profiles/someone' }, platform: 'darwin' });
+  const combined = childEnvironment(
+    { PATH: '/usr/bin:/bin' },
+    {},
+    { prepend: ['/app/bin'], append: ['/profiles/someone/.dsh/runtime-deps/bin', cliBin, null], delimiter: ':' },
+  );
+  assert.equal(combined.PATH, '/app/bin:/usr/bin:/bin:/profiles/someone/.dsh/runtime-deps/bin:/profiles/someone/.local/bin');
 });

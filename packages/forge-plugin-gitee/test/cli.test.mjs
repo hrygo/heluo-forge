@@ -122,12 +122,14 @@ test('环境白名单：只放行运行态变量与点名凭据，无关机密�
   assert.equal(calls[0].args.includes(TOKEN_VALUE), false, '凭据绝不进 argv');
 });
 
-test('GITEE_TOKEN 是本 CLI 的认证模型：不点名 authEnv 也继承，其它凭据变量仍不继承（规格 §1.3）', async () => {
+test('GITEE_TOKEN 与 HELUO_FORGE_IAM_URL 在白名单内透传，其它凭据变量仍不继承（规格 §1.3）', async () => {
   const { execFile, calls } = fakeExecFile(() => ({ stdout: '' }));
+  const iamUrl = ['http', '://127.0.0.1:30810'].join('');
   const runner = createGiteeRunner({
     execFile,
     env: {
       GITEE_TOKEN: OTHER_TOKEN,
+      HELUO_FORGE_IAM_URL: iamUrl,
       GH_TOKEN: TOKEN_VALUE,
       GITHUB_TOKEN: ['other', 'platform', 'secret'].join('-'),
     },
@@ -135,8 +137,10 @@ test('GITEE_TOKEN 是本 CLI 的认证模型：不点名 authEnv 也继承，其
   await runner.run({ bin: 'gh', args: ['issue', 'list'] });
 
   assert.ok(ENV_ALLOWLIST.includes('GITEE_TOKEN'), 'GITEE_TOKEN 必须在白名单里');
+  assert.ok(ENV_ALLOWLIST.includes('HELUO_FORGE_IAM_URL'), 'HELUO_FORGE_IAM_URL 必须在白名单里');
   const childEnv = calls[0].options.env;
   assert.equal(childEnv.GITEE_TOKEN, OTHER_TOKEN, '按 CLI 文档设了变量就该被看见');
+  assert.equal(childEnv.HELUO_FORGE_IAM_URL, iamUrl, '桌面端 IAM 环回桥接地址应透传给子进程');
   assert.equal(childEnv.GH_TOKEN, undefined, '别家 CLI 的令牌变量仍不继承');
   assert.equal(childEnv.GITHUB_TOKEN, undefined);
   assert.equal(calls[0].args.includes(OTHER_TOKEN), false, '凭据绝不进 argv');

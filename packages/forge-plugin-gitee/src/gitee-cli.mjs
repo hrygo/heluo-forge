@@ -119,6 +119,8 @@ export const ENV_ALLOWLIST = Object.freeze([
   // 企业私有 CA / 证书目录。
   'SSL_CERT_FILE',
   'SSL_CERT_DIR',
+  // 桌面端 IAM 环回桥接地址（非凭据），供 heluo-forge 续期使用。
+  'HELUO_FORGE_IAM_URL',
   // 唯一凭据例外：本 CLI 的认证模型（规格 §1.3），见上方白名单注释。
   'GITEE_TOKEN',
 ]);

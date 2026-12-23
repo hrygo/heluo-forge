@@ -1,0 +1,1 @@
+- 桌面壳与 Host 启动时自动追加 heluo-forge CLI 目录到进程级 PATH，并向嵌入式 Host 及 dop/gh 子进程透传 HELUO_FORGE_IAM_URL 环回地址，避免子进程找不到 heluo-forge 或无法自动续期 IAM 令牌。
