@@ -1,1 +1,0 @@
-退役 `scripts/init-enterprise-plugin.mjs` 中旧版 `CLI_TOOLCHAIN` 的 profile 注入与全局 npm 更新逻辑：研发 CLI（`@cli-tools/dop`、`@cli-tools/gh`、`@cli-tools/iam`）统一由 `forgeEnterpriseBase.deps`（`<DSH_HOME>/runtime-deps/`）托管，`runInit` 与 `reconcileCliToolchain` 保留向后兼容导出并改为零网络、零写入的 `retired` 空操作（#1073）。

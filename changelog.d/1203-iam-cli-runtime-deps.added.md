@@ -1,1 +1,0 @@
-接入基于 `runtime-deps`（`forgeEnterpriseBase.deps`）的 IAM CLI 就绪探测、设置页展示与使用前门禁：新增 `@heluo/forge-enterprise-bundle/iam-cli-readiness` 与 `GET /api/forge-engineering/iam-cli`，优先解析受管 `iam-cli` 并按需执行 `iam auth status --json` 校验登录态；设置页展示安装位置、来源（含运行期依赖托管）、版本与认证状态；`dop` 与 `gh`/远端 `git push` 调用前未就绪直接拒绝且零子进程，不再依赖旧安装器写盘（#1203）。
