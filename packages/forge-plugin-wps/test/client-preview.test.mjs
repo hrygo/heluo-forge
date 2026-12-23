@@ -322,6 +322,45 @@ test('授权失效错误同样给直达按钮；非认证类错误不显示登�
   assert.equal(findNode(network, (node) => node.type === 'button'), null, '网络错误给登录按钮只会误导用户');
 });
 
+test('列表卡与详情卡对 shared:false 显示「未开启分享」，不渲染打开链接', async () => {
+  const plugin = await loadPlugin();
+  const t = (key) => (key === 'card.notShared' ? '未开启分享' : key);
+
+  const list = plugin.DocListCard({
+    phase: 'result',
+    block: {
+      meta: {
+        kind: 'doc-list',
+        total: 2,
+        items: [
+          { id: 'dir1', name: '项目', isDir: true, shared: true, url: 'http://kso.example.com/open/dir1' },
+          { id: 'f1', name: '周报.xlsx', isDir: false, shared: false, url: '' },
+        ],
+      },
+    },
+    t,
+  });
+  const links = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'a') links.push(node);
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(list);
+  assert.equal(links.length, 2, '已分享条目有链接文本与「在浏览器打开」两个 a 节点');
+  assert.ok(links.every((node) => node.props.href === 'http://kso.example.com/open/dir1'),
+    '未分享条目不应渲染任何打开链接');
+  assert.ok(findNode(list, (node) => node.children?.includes?.('未开启分享')), '未分享条目应明确显示「未开启分享」');
+
+  const detail = plugin.DocCard({
+    phase: 'result',
+    block: { meta: { kind: 'doc-meta', name: '周报.xlsx', shared: false, url: '' } },
+    t,
+  });
+  assert.equal(findNode(detail, (node) => node.type === 'a'), null);
+  assert.ok(findNode(detail, (node) => node.children?.includes?.('未开启分享')));
+});
+
 test('插件说明页与界面提示不出现应用密钥/凭据库等内部术语', async () => {
   for (const rel of ['docs/DETAIL.zh.md', 'docs/DETAIL.md', 'client.js']) {
     const text = await readFile(join(ROOT, rel), 'utf8');

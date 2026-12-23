@@ -42,6 +42,7 @@ window.__ModuleLoader__.load({
       'card.shareLink': '分享链接',
       'card.dir': '文件夹',
       'card.open': '在浏览器打开',
+      'card.notShared': '未开启分享',
       'card.copyPath': '复制路径',
       'card.copied': '已复制',
       'card.savedTo': '已保存到',
@@ -102,6 +103,7 @@ window.__ModuleLoader__.load({
       'card.shareLink': 'Share link',
       'card.dir': 'Folder',
       'card.open': 'Open in browser',
+      'card.notShared': 'Sharing not enabled',
       'card.copyPath': 'Copy path',
       'card.copied': 'Copied',
       'card.savedTo': 'Saved to',
@@ -326,7 +328,9 @@ window.__ModuleLoader__.load({
                 target: '_blank',
                 rel: 'noreferrer noopener',
               }, t('card.open'))
-              : null))),
+              : item.shared === false
+                ? h('span', { className: 'hfd-sub' }, t('card.notShared'))
+                : null))),
         (total > items.length || view.hasMore)
           ? h('div', { className: 'hfd-note' }, t('card.more'))
           : null);
@@ -359,7 +363,9 @@ window.__ModuleLoader__.load({
         view.url
           ? h('div', { className: 'hfd-actions' },
             h('a', { className: 'hfd-btn', href: String(view.url), target: '_blank', rel: 'noreferrer noopener' }, t('card.open')))
-          : null);
+          : view.shared === false
+            ? h('div', { className: 'hfd-actions' }, h('span', { className: 'hfd-sub' }, t('card.notShared')))
+            : null);
     }
 
     function DownloadCard(props) {

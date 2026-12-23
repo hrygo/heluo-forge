@@ -163,7 +163,7 @@ APPKEY 与 `client_secret` 是同一个值（后台一对 AK/SK）。它**不在
 
 输入框右侧快捷菜单与右侧预览页签均已按需求移除；插件只保留工具结果卡片与「设置 → 云文档」页。
 
-`link_url` 是官方「获取子文件列表」的真实字段名（下划线风格）。漏掉它时列表卡片永远没有可点开的链接，而响应体里明明有——`normalizeItem` 以 `link_url` 为主字段，并兜底 `url` / `linkUrl` / `webUrl` / `shareUrl` 及私有化常见的 `share_link` / `web_link` / `file_url` / `open_url` 等别名，取第一个非空值。若列表与详情接口都不带链接，会按 `isDir` 记 `docs.link.hydrate_missing` 留痕，便于现场区分是文件夹还是文件缺链接。
+`link_url` 是官方「获取子文件列表」与「获取文件信息」的分享链接字段（下划线风格），`normalizeItem` 以它为主字段，只保留 `url` / `linkUrl` / `webUrl` / `shareUrl` 通用兜底，不猜私有化别名；未识别的形似 key 由 `docs.item.field_unmapped` 留痕。官方同表的 `shared` 一并识别：`shared: false` 表示未开启分享，卡片与对话回复显示「未开启分享」，不补查 meta、不编造链接；`shared` 缺省且 `link_url` 为空时才用 `meta` 补查，仍拿不到按 `isDir` 记 `docs.link.hydrate_missing`。
 
 ## 测试
 

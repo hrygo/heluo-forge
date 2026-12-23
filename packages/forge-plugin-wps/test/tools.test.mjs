@@ -289,3 +289,35 @@ test('拿不到 drive_id 时跳过不存在的 /v7/files/{id}/meta 兜底端点'
   assert.equal(metaCalls, 0, '无盘 id 时打 /v7/files/{id}/meta 只会得到 404');
   assert.ok(logs.some((l) => l.event === 'docs.link.hydrate_skipped' && l.fields.reason === 'no_drive_id'));
 });
+
+test('shared: false 跳过 meta 补查、透出未分享标记，且卡片与工具输出一致', async () => {
+  const logs = [];
+  let metaCalls = 0;
+  const kso = {
+    async listDrives() { return { items: [{ id: 'd1', name: '我的云盘' }], nextCursor: '' }; },
+    async listChildren() {
+      return {
+        items: [
+          { id: 'dir1', name: '云文档项目', isDir: true, shared: true, url: 'http://kso.example.com/open/dir1' },
+          { id: 'f1', name: '周报.xlsx', isDir: false, shared: false, url: '' },
+        ],
+        total: 2,
+      };
+    },
+    async meta() { metaCalls += 1; return { id: 'f1', name: '周报.xlsx', url: 'http://kso.example.com/open/f1' }; },
+  };
+  const defs = buildDocsTools({
+    kso, broker: { async status() { return {}; } }, config: {},
+    logger: (event, fields) => logs.push({ event, fields }),
+  });
+  const def = defs.find((d) => d.name === 'forge_docs_list');
+  const out = await def.execute({ parentId: '0' });
+  assert.equal(metaCalls, 0, 'shared:false 是明确未开启分享，不该再打 meta');
+  assert.equal(out.items[1].shared, false);
+  assert.equal(out.items[1].url, '');
+  assert.ok(logs.some((l) => l.event === 'docs.link.hydrate_skipped' && l.fields.reason === 'not_shared'));
+  const meta = def.output.presentationMeta({ parentId: '0' }, out);
+  assert.equal(meta.items[0].shared, true);
+  assert.equal(meta.items[1].shared, false);
+  assert.equal(meta.items[1].url, '');
+});

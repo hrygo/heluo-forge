@@ -97,6 +97,7 @@ function previewItem(item) {
     size: Number(item.size ?? 0),
     mtime: String(item.mtime ?? ''),
     path: String(item.path ?? ''),
+    shared: item.shared === true ? true : item.shared === false ? false : null,
     url: String(item.url ?? ''),
   };
 }
@@ -770,7 +771,14 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
    * 并发限制 4，单个补查失败只留日志、不影响其它条目——宁缺一条链接，不把整张列表打崩。
    */
   async function hydrateLinks(items, { driveId = '' } = {}) {
-    const missing = items.filter((item) => item && item.id && !item.url);
+    // `shared === false` 是服务端明确告知「未开启分享」，补查 meta 也拿不到链接，
+    // 直接留痕跳过，省掉一批注定落空的请求。
+    for (const item of items) {
+      if (item && item.shared === false) {
+        log('docs.link.hydrate_skipped', { fileId: item.id, isDir: item.isDir === true, reason: 'not_shared' });
+      }
+    }
+    const missing = items.filter((item) => item && item.id && !item.url && item.shared !== false);
     if (missing.length === 0 || typeof kso.meta !== 'function') return items;
     // 官方 meta 路径要求 drive_id；`/v7/files/{id}/meta` 这个无盘兜底在私有化上并不存在，
     // 缺盘 id 时先查一次盘列表，拿不到就跳过补查并留痕，别打注定 404 的请求。
@@ -966,7 +974,7 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
     {
       name: 'forge_docs_list',
       description:
-        'List entries under one cloud docs folder. Read-only. parentId is a folder id; use "0" for the drive root (the id of any folder comes from a previous list result). Returns items with id, name, size, mtime and url (the share/open link); always include each folder and file name together with its exact url verbatim when presenting the list to the user, and never omit links. A nextCursor enables paging.',
+        'List entries under one cloud docs folder. Read-only. parentId is a folder id; use "0" for the drive root (the id of any folder comes from a previous list result). Returns items with id, name, size, mtime, shared and url (the link_url share/open link). Always include each folder and file name together with its exact url verbatim when presenting the list to the user and never omit links; when shared is false, show "未开启分享" for that entry instead of inventing a link. A nextCursor enables paging.',
       parameters: {
         type: 'object',
         properties: {
@@ -1009,7 +1017,7 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
     {
       name: 'forge_docs_search',
       description:
-        'Full-text search cloud docs by keyword. Read-only. scope defaults to all; use file_name to match names only. Returns matched items with id, name, size, mtime and url (the share/open link). Always include each folder and file name together with its exact url verbatim when presenting results to the user, and never omit links.',
+        'Full-text search cloud docs by keyword. Read-only. scope defaults to all; use file_name to match names only. Returns matched items with id, name, size, mtime, shared and url (the link_url share/open link). Always include each folder and file name together with its exact url verbatim when presenting results to the user and never omit links; when shared is false, show "未开启分享" for that entry instead of inventing a link.',
       parameters: {
         type: 'object',
         properties: {
@@ -1097,6 +1105,7 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
             owner: String(item.owner ?? ''),
             path: String(item.path ?? ''),
             revision: String(item.revision ?? ''),
+            shared: item.shared === true ? true : item.shared === false ? false : null,
             url: String(item.url ?? ''),
           };
         },
