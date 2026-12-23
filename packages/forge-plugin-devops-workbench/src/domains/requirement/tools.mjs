@@ -16,6 +16,8 @@ export const REQUIREMENT_TOOL_NAMES = Object.freeze([
   'forge_workbench_template_fetch',
   'forge_workbench_doc_render',
   'forge_workbench_doc_deliver',
+  'forge_workbench_oa_req_docs_list',
+  'forge_workbench_oa_req_propose',
 ]);
 
 /**
@@ -617,6 +619,122 @@ export function buildRequirementTools(service) {
           }, { trustedWorkspaceRoots }));
         } catch (err) {
           return toolFailure('forge_workbench_doc_deliver', err);
+        }
+      },
+    },
+    {
+      name: 'forge_workbench_oa_req_docs_list',
+      description:
+        'Read-only lookup of published RDP requirement documents owned by the current user that have not yet ' +
+        'been proposed to OA (/rdp/vpgatway/vrmprovider/rms/api/listReqDoc). Use this to verify candidate docIds ' +
+        'and latest published versions before drafting an OA requirement approval proposal.',
+      parameters: {
+        type: 'object',
+        properties: {
+          listAll: {
+            type: 'boolean',
+            description: 'Optional flag passed to listReqDoc when querying broader unproposed documents (default false).',
+          },
+        },
+        additionalProperties: false,
+      },
+      output: TOOL_OUTPUT,
+      async execute(args) {
+        try {
+          return json(await service.listProposableOaDocs({
+            listAll: Boolean(args?.listAll),
+          }));
+        } catch (err) {
+          return toolFailure('forge_workbench_oa_req_docs_list', err);
+        }
+      },
+    },
+    {
+      name: 'forge_workbench_oa_req_propose',
+      description:
+        'Controlled write tool to submit one or more published RDP requirement documents for OA approval via ' +
+        'the two-step RDP workflow: (1) POST /vrm/business/createBusinessTask to obtain busReqId, then ' +
+        '(2) POST /rms/dataSync/demandSynchronization to trigger OA flow. ' +
+        'MANDATORY SAFETY GATE: You MUST first read the documents, draft requirementName / demandBackground / ' +
+        'description, display the full preview to the user, and obtain explicit confirmation before passing ' +
+        'confirmed: true. If step 1 succeeded and step 2 failed, retry with the returned busReqId to avoid creating ' +
+        'duplicate business requirement records.',
+      parameters: {
+        type: 'object',
+        properties: {
+          confirmed: {
+            type: 'boolean',
+            description: 'Must be explicitly true ONLY after the user has reviewed and confirmed the full proposal.',
+          },
+          docs: {
+            type: 'array',
+            description: 'One or more published RDP documents to associate (each must contain docId).',
+            items: {
+              type: 'object',
+              properties: {
+                docId: { type: 'string', description: 'RDP document primary key (idoc_id / docId).' },
+                iid: { type: 'string', description: 'Optional RDP list item iid.' },
+                code: { type: 'string', description: 'Optional document code.' },
+                name: { type: 'string', description: 'Optional document name.' },
+                version: { type: 'string', description: 'Optional published version.' },
+                departmentName: { type: 'string', description: 'Optional proposing department name.' },
+                ownerName: { type: 'string', description: 'Optional document owner name.' },
+                docType: { type: 'string', description: 'Optional document type label.' },
+                createdDate: { type: 'string', description: 'Optional creation date.' },
+              },
+              required: ['docId'],
+            },
+          },
+          requirementName: {
+            type: 'string',
+            description: 'Business requirement title (sbussinessname). Required when busReqId is not provided.',
+          },
+          demandBackground: {
+            type: 'string',
+            description: 'Business background and necessity analysis (sdemandbackground). Required when busReqId is not provided.',
+          },
+          description: {
+            type: 'string',
+            description: 'Requirement overview (sdescription). Required when busReqId is not provided.',
+          },
+          assignDate: {
+            type: 'string',
+            description: 'Optional application date in YYYY-MM-DD format (defaults to today).',
+          },
+          busReqId: {
+            type: 'string',
+            description: 'Optional existing busReqId returned from a prior step-1 success when retrying step-2 sync only.',
+          },
+        },
+        required: ['confirmed', 'docs'],
+        additionalProperties: false,
+      },
+      output: TOOL_OUTPUT,
+      async execute(args) {
+        try {
+          return json(await service.proposeOaRequirement({
+            confirmed: args?.confirmed,
+            docs: args?.docs,
+            requirementName: args?.requirementName,
+            demandBackground: args?.demandBackground,
+            description: args?.description,
+            assignDate: args?.assignDate,
+            busReqId: args?.busReqId,
+          }));
+        } catch (err) {
+          const failure = toolFailure('forge_workbench_oa_req_propose', err);
+          if (err && typeof err === 'object' && err.busReqId) {
+            try {
+              const rawText = failure?.content?.[0]?.text;
+              const parsed = JSON.parse(String(rawText ?? '{}'));
+              parsed.busReqId = err.busReqId;
+              parsed.failedStep = err.failedStep || 'demandSynchronization';
+              return json(parsed);
+            } catch {
+              return failure;
+            }
+          }
+          return failure;
         }
       },
     },

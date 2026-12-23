@@ -3024,3 +3024,190 @@ test('RequirementDomain 默认激活最左侧「我的需求文档」子页签�
     if (typeof disposer === 'function') disposer();
   }
 });
+
+test('「我的需求文档」OA审批：单卡发起与多选合并发起写入会话草稿箱（不自动发送）', async () => {
+  const treeHarness = createTreeHooksHarness();
+  const memoHooksRuntime = {
+    ...treeHarness.hooksRuntime,
+    useCallback: (fn, deps) => treeHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+  const promptCalls = [];
+
+  const mockMyDocsResponse = {
+    ok: true,
+    scope: 'mine',
+    search: '',
+    totalRows: 3,
+    totalPages: 1,
+    currentPage: 1,
+    nextPage: null,
+    hasMore: false,
+    oaStatusResolved: true,
+    portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+    items: [
+      {
+        docId: 'ID-MOCK-4001',
+        iid: 'ID-MOCK-4001-ITEM',
+        code: 'DOC-MOCK-4001',
+        name: '示例已发版文档A',
+        version: '1.0.0',
+        lastPubVersion: '1.0.0',
+        ownerName: '示例用户000001',
+        departmentName: '示例部门1',
+        statusName: '已发版',
+        docType: '业务需求说明书',
+        writingTask: false,
+        oaProposable: true,
+        oaStateLabel: '未提出',
+        portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-4001',
+      },
+      {
+        docId: 'ID-MOCK-4002',
+        iid: 'ID-MOCK-4002-ITEM',
+        code: 'DOC-MOCK-4002',
+        name: '示例已发版文档B',
+        version: '0.4.1',
+        lastPubVersion: '0.4.1',
+        ownerName: '示例用户000001',
+        departmentName: '示例部门1',
+        statusName: '已发版',
+        docType: '业务需求说明书',
+        writingTask: false,
+        oaProposable: true,
+        oaStateLabel: '未提出',
+        portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-4002',
+      },
+      {
+        docId: 'ID-MOCK-4003',
+        iid: 'ID-MOCK-4003-ITEM',
+        code: 'DOC-MOCK-4003',
+        name: '示例编写中草稿文档',
+        version: '0.1.0',
+        lastPubVersion: '',
+        ownerName: '示例用户000001',
+        departmentName: '示例部门1',
+        statusName: '编写中',
+        docType: '业务需求说明书',
+        writingTask: true,
+        oaProposable: false,
+        oaStateLabel: '',
+        portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-4003',
+      },
+    ],
+  };
+
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime: memoHooksRuntime,
+    fetchImpl: async (url, init) => {
+      const u = new URL(url, 'http://127.0.0.1:48388');
+      if (u.pathname.endsWith('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            endpointKind: 'enterprise',
+            isLoopbackEndpoint: false,
+            profile: { name: '示例用户000001', loginCode: '000001', defaultTeamId: '', teams: [] },
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement'],
+              visibleDomains: ['requirement'],
+              domainOrder: ['requirement'],
+              activeTeamId: '',
+            },
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/summary')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, boards: {}, todos: { totalCount: 0, categories: {} } }) };
+      }
+      if (u.pathname.endsWith('/requirements')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            requirements: { items: [], totalItems: 0 },
+            stories: { items: [], totalItems: 0 },
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/rmp/my-docs')) {
+        return { ok: true, status: 200, json: async () => mockMyDocsResponse };
+      }
+      if (u.pathname.endsWith('/prompt/build')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        promptCalls.push(body);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            prompt: `[OA审批提示词] 共 ${body.docs?.length ?? 0} 份文档`,
+            meta: { promptKind: 'req.oa.propose', docCount: body.docs?.length ?? 0 },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: true });
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-oa-1' }));
+
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  let tree = rerender();
+
+  // 1. 可提文档展示「未提出」标签、复选框与「OA审批」按钮；编写中文档不展示
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-oa-tag-ID-MOCK-4001'));
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4001'));
+  const singleOaBtn = findNodeByTestId(tree, 'wb-mydoc-oa-btn-ID-MOCK-4001');
+  assert.ok(singleOaBtn);
+  assert.equal(singleOaBtn.children.join(''), 'OA审批');
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4003'), null);
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-oa-btn-ID-MOCK-4003'), null);
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-oa-batch-bar'), null, '未勾选文档时不应显示批量条');
+
+  // 2. 点击单卡「OA审批」直接构造 req.oa.propose 并写入会话草稿箱（不自动发送）
+  await singleOaBtn.props.onClick();
+  tree = rerender();
+  assert.equal(promptCalls.length, 1);
+  assert.equal(promptCalls[0].actionKey, 'req.oa.propose');
+  assert.equal(promptCalls[0].docs.length, 1);
+  assert.equal(promptCalls[0].docs[0].docId, 'ID-MOCK-4001');
+  assert.equal(ctx.sessionInput.setDraftCalls.length, 1);
+  assert.ok(ctx.sessionInput.setDraftCalls[0].includes('共 1 份文档'));
+
+  // 3. 勾选 2 份文档后出现批量条，点击批量「OA审批」打包送入对话并自动清空勾选
+  findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4001').props.onChange();
+  tree = rerender();
+  findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4002').props.onChange();
+  tree = rerender();
+  const batchBar = findNodeByTestId(tree, 'wb-mydoc-oa-batch-bar');
+  assert.ok(batchBar);
+  assert.ok(JSON.stringify(batchBar).includes('已选 2 份文档'));
+  const batchSubmitBtn = findNodeByTestId(tree, 'wb-mydoc-oa-batch-submit');
+  assert.equal(batchSubmitBtn.children.join(''), 'OA审批');
+
+  await batchSubmitBtn.props.onClick();
+  tree = rerender();
+  assert.equal(promptCalls.length, 2);
+  assert.equal(promptCalls[1].actionKey, 'req.oa.propose');
+  assert.deepEqual(promptCalls[1].docs.map((d) => d.docId), ['ID-MOCK-4001', 'ID-MOCK-4002']);
+  assert.equal(ctx.sessionInput.setDraftCalls.length, 2);
+  assert.ok(ctx.sessionInput.setDraftCalls[1].includes('共 2 份文档'));
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-oa-batch-bar'), null, '提交后应自动清空勾选并隐藏批量条');
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});

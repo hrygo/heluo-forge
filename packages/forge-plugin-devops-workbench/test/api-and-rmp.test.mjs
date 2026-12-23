@@ -18,11 +18,12 @@ import { validateConfig } from '../src/shared/config.mjs';
 import { createDopClient, projectMyProfile } from '../src/shared/dop-client.mjs';
 import { ERROR_CODES } from '../src/shared/errors.mjs';
 import { createPreferencesStore, validatePreferencesPatch } from '../src/shared/preferences.mjs';
-import { createRmpClient, extractTkCookie, extractUInfoUserId } from '../src/shared/rmp-sso.mjs';
+import { createRmpClient, extractTkCookie, extractUInfoMeta, extractUInfoUserId } from '../src/shared/rmp-sso.mjs';
 import { createWorkbenchHttpApi } from '../src/http.mjs';
 import { sanitizeTrustedPortalUrl } from '../src/shared/url-safety.mjs';
 import { createOverviewApi } from '../src/domains/overview/api.mjs';
 import { createWorkbenchService } from '../src/service.mjs';
+import { buildWorkbenchTools } from '../src/tools.mjs';
 
 const MOCK_SERVER_SCRIPT = resolve(
   fileURLToPath(new URL('../../../scripts/probe/mock-dop-server.mjs', import.meta.url)),
@@ -1018,4 +1019,176 @@ test('my-req-docs: end-to-end mine/assigned/all scopes, search, pagination, _u_i
     () => noUInfoSvc.listMyReqDocs({ scope: 'mine' }),
     (err) => err.code === ERROR_CODES.UPSTREAM_SCHEMA_DRIFT,
   );
+});
+
+test('OA审批链路：_u_info 元数据提取、listReqDoc 标注、req.oa.propose 提示词、强确认门禁、两步提交与失败续传 busReqId', async (t) => {
+  const baseUrl = await startMockServerProcess(t);
+  const config = validateConfig({ enabled: true, apiBaseUrl: baseUrl, authMode: 'iam', requestTimeoutMs: 5000 });
+
+  // 1. extractUInfoMeta 提取顶层 userid / username / nickName，忽略 extraInfo
+  const encoded = Buffer.from(
+    JSON.stringify({
+      userid: '9000000001',
+      username: '000001',
+      nickName: '示例用户000001',
+      extraInfo: { userid: '9999999999', username: '999999' },
+    }),
+    'utf8',
+  ).toString('base64');
+  const metaHeaders = new Headers();
+  metaHeaders.append('set-cookie', `_u_info=${encoded}; Path=/`);
+  assert.deepEqual(extractUInfoMeta(metaHeaders), {
+    rdpUserId: '9000000001',
+    userName: '000001',
+    nickName: '示例用户000001',
+  });
+
+  const svc = createWorkbenchService({
+    config,
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+  });
+  t.after(() => svc.dispose());
+
+  // 2. listMyReqDocs 并联 listReqDoc，准确标注已发版未提出文档的 oaProposable 与「未提出」标签
+  const mine = await svc.listMyReqDocs({ scope: 'mine', currentPage: 1, numPerPage: 10 });
+  assert.equal(mine.oaStatusResolved, true);
+  const draftDoc = mine.items.find((it) => it.docId === 'ID-MOCK-3012');
+  const pubDocs = mine.items.filter((it) => it.oaProposable);
+  assert.equal(draftDoc?.oaProposable, false, '编写中草稿文档不应允许直接发起 OA审批');
+  assert.ok(pubDocs.length >= 2, '我负责的列表中应至少包含 2 份已发版未提出文档');
+  assert.equal(pubDocs[0].oaStateLabel, '未提出');
+
+  // 3. req.oa.propose 提示词构造（支持单文档/多文档，空列表拒绝）
+  await assert.rejects(
+    () => svc.buildPrompt({ actionKey: 'req.oa.propose', docs: [] }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST,
+  );
+  const promptRes = await svc.buildPrompt({
+    actionKey: 'req.oa.propose',
+    docs: pubDocs.slice(0, 2),
+  });
+  assert.equal(promptRes.ok, true);
+  assert.equal(promptRes.meta.promptKind, 'req.oa.propose');
+  assert.equal(promptRes.meta.docCount, 2);
+  assert.ok(promptRes.prompt.includes('forge_workbench_oa_req_propose'));
+  assert.ok(promptRes.prompt.includes('confirmed: true'));
+  assert.ok(promptRes.prompt.includes(pubDocs[0].docId));
+  assert.ok(promptRes.prompt.includes(pubDocs[1].docId));
+
+  const tools = buildWorkbenchTools(svc);
+  const listTool = tools.find((item) => item.name === 'forge_workbench_oa_req_docs_list');
+  const proposeTool = tools.find((item) => item.name === 'forge_workbench_oa_req_propose');
+  assert.ok(listTool && proposeTool);
+  const parseToolJson = (res) => JSON.parse(res.content[0].text);
+
+  // 4. 只读工具 forge_workbench_oa_req_docs_list 返回当前用户未提出文档
+  const listOut = parseToolJson(await listTool.execute({}));
+  assert.equal(listOut.ok, true);
+  assert.ok(listOut.total >= 2);
+  assert.ok(listOut.items.some((d) => d.docId === pubDocs[0].docId));
+
+  // 5. 未确认门禁：confirmed !== true 必须拒绝且不修改服务端状态
+  const unconfirmed = parseToolJson(await proposeTool.execute({
+    confirmed: false,
+    docs: [{ docId: pubDocs[0].docId, name: pubDocs[0].name }],
+    requirementName: '示例OA需求',
+    demandBackground: '示例背景',
+    description: '示例概述',
+  }));
+  assert.equal(unconfirmed.ok, false);
+  assert.equal(unconfirmed.code, ERROR_CODES.BAD_REQUEST);
+
+  // 6. 确认提交（多文档合并提 OA）：执行 createBusinessTask + demandSynchronization 成功
+  const proposed = parseToolJson(await proposeTool.execute({
+    confirmed: true,
+    docs: pubDocs.slice(0, 2),
+    requirementName: '示例统一对账与清分联合改造需求',
+    demandBackground: '基于两份已发版需求文档背景：解决多渠道人工核对耗时问题。',
+    description: '建设自动化对账任务调度并扩展清分统计报表导出能力。',
+    assignDate: '2026-12-23',
+  }));
+  assert.equal(proposed.ok, true);
+  assert.ok(proposed.busReqId.startsWith('9100000'));
+  assert.equal(proposed.docCount, 2);
+  assert.equal(proposed.flag, true);
+  assert.equal(proposed.reusedBusReqId, false);
+  assert.equal(proposed.assignTime, '2026-12-23 00:00:00');
+
+  // 提交成功后，这两份文档变为已提出（1002235），不再出现在 listReqDoc 未提出清单中
+  const afterSubmit = parseToolJson(await listTool.execute({}));
+  assert.equal(afterSubmit.items.some((d) => d.docId === pubDocs[0].docId), false);
+  assert.equal(afterSubmit.items.some((d) => d.docId === pubDocs[1].docId), false);
+
+  // 经 OA 回调 invalid 回退 1002234 后，文档重新恢复可提状态
+  const invalidCb = await (await fetch(`${baseUrl}/rdp/vpgatway/vrmprovider/rms/api/syncOAReqStatus`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ phase: 'invalid', docIds: pubDocs[0].docId }),
+  })).json();
+  assert.equal(invalidCb.infocode, 'VP000000');
+  const afterInvalid = parseToolJson(await listTool.execute({}));
+  assert.equal(afterInvalid.items.some((d) => d.docId === pubDocs[0].docId), true);
+
+  // 7. 第一步建单成功但第二步同步失败时，必须安全回传 busReqId；随后传 busReqId 仅重试第二步直接成功
+  let failSyncOnce = true;
+  let createCallCount = 0;
+  let syncCallCount = 0;
+  const retrySvc = createWorkbenchService({
+    config,
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+    fetchImpl: async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/vrm/business/createBusinessTask')) {
+        createCallCount += 1;
+        assert.ok(init?.body instanceof FormData, 'createBusinessTask 必须使用 FormData (multipart/form-data)');
+        const sparam = JSON.parse(String(init.body.get('sparam') ?? '{}'));
+        assert.equal(sparam.rbrproposerperson, '9000000001');
+        assert.equal(sparam.sfileinifo, '');
+        assert.ok(sparam.sbussinessname);
+      }
+      if (urlStr.includes('/rms/dataSync/demandSynchronization')) {
+        syncCallCount += 1;
+        assert.ok(init?.body instanceof FormData, 'demandSynchronization 必须使用 FormData (multipart/form-data)');
+        if (failSyncOnce) {
+          failSyncOnce = false;
+          const headers = new Headers(init?.headers ?? {});
+          headers.set('x-mock-oa-fail', '1');
+          return globalThis.fetch(url, { ...init, headers });
+        }
+      }
+      return globalThis.fetch(url, init);
+    },
+  });
+  t.after(() => retrySvc.dispose());
+  const retryProposeTool = buildWorkbenchTools(retrySvc).find((item) => item.name === 'forge_workbench_oa_req_propose');
+
+  const firstAttempt = parseToolJson(await retryProposeTool.execute({
+    confirmed: true,
+    docs: [{ docId: pubDocs[0].docId, name: pubDocs[0].name }],
+    requirementName: '示例重试链路需求',
+    demandBackground: '示例重试背景',
+    description: '示例重试概述',
+  }));
+  assert.equal(firstAttempt.ok, false);
+  assert.ok(firstAttempt.busReqId, '第一步成功第二步失败时必须回传已创建的 busReqId');
+  assert.equal(firstAttempt.failedStep, 'demandSynchronization');
+  assert.equal(createCallCount, 1);
+  assert.equal(syncCallCount, 1);
+
+  const secondAttempt = parseToolJson(await retryProposeTool.execute({
+    confirmed: true,
+    busReqId: firstAttempt.busReqId,
+    docs: [{ docId: pubDocs[0].docId, name: pubDocs[0].name }],
+  }));
+  assert.equal(secondAttempt.ok, true);
+  assert.equal(secondAttempt.busReqId, firstAttempt.busReqId);
+  assert.equal(secondAttempt.reusedBusReqId, true);
+  assert.equal(createCallCount, 1, '携带 busReqId 重试第二步时绝不得重复调用 createBusinessTask');
+  assert.equal(syncCallCount, 2);
 });

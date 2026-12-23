@@ -155,6 +155,8 @@ test('包对外 exports 完整性与一期公开工具/提示词/前端注册契
     'forge_workbench_template_fetch',
     'forge_workbench_doc_render',
     'forge_workbench_doc_deliver',
+    'forge_workbench_oa_req_docs_list',
+    'forge_workbench_oa_req_propose',
     'forge_workbench_todo_summary',
   ]);
 
@@ -164,6 +166,7 @@ test('包对外 exports 完整性与一期公开工具/提示词/前端注册契
     'req.clarify.from_doc',
     'req.card.clarify_and_split',
     'story.card.design_and_prep',
+    'req.oa.propose',
   ]);
 
   const clientSource = readFileSync(join(PKG_DIR, 'client.js'), 'utf8');

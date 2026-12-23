@@ -239,13 +239,16 @@ function extractTkCookieMeta(headers, nowMs = Date.now(), maxTtlMs = MAX_RMP_TK_
 }
 
 /**
- * 从 SSO 响应的 `_u_info` Cookie（Base64 编码 JSON）提取当前登录人的顶层 19 位 RDP 用户 ID（`userid`）。
+ * 从 SSO 响应的 `_u_info` Cookie（Base64 编码 JSON）提取当前登录人的顶层身份元数据：
+ *   - `rdpUserId`: 顶层 19 位 RDP 用户 ID（`userid`）
+ *   - `userName`: 顶层工号（`username`）
+ *   - `nickName`: 顶层姓名（`nickName`）
  * 严禁读取 `extraInfo` 空壳占位，且不将任何原始 Cookie 内容写入日志。
  *
  * @param {Headers | Record<string, unknown>} headers
- * @returns {string}
+ * @returns {{ rdpUserId: string, userName: string, nickName: string }}
  */
-export function extractUInfoUserId(headers) {
+export function extractUInfoMeta(headers) {
   const candidates = collectSetCookieLines(headers);
   for (const rawCookie of candidates) {
     const line = String(rawCookie ?? '').trim();
@@ -268,17 +271,34 @@ export function extractUInfoUserId(headers) {
       const text = Buffer.from(normalized, 'base64').toString('utf8').trim();
       if (!text.startsWith('{')) continue;
       const parsed = JSON.parse(text);
-      const rawUserId = parsed && typeof parsed === 'object' ? parsed.userid : undefined;
-      if (typeof rawUserId !== 'string') continue;
-      const cleanId = rawUserId.trim();
-      if (/^\d{6,30}$/u.test(cleanId)) {
-        return cleanId;
+      if (!parsed || typeof parsed !== 'object') continue;
+      const rawUserId = parsed.userid;
+      const cleanId = typeof rawUserId === 'string' && /^\d{6,30}$/u.test(rawUserId.trim())
+        ? rawUserId.trim()
+        : '';
+      const rawUserName = parsed.username;
+      const cleanUserName = typeof rawUserName === 'string' ? rawUserName.trim() : '';
+      const rawNickName = parsed.nickName;
+      const cleanNickName = typeof rawNickName === 'string' ? rawNickName.trim() : '';
+      if (cleanId || cleanUserName) {
+        return { rdpUserId: cleanId, userName: cleanUserName, nickName: cleanNickName };
       }
     } catch {
       // 忽略损坏的 Cookie 值
     }
   }
-  return '';
+  return { rdpUserId: '', userName: '', nickName: '' };
+}
+
+/**
+ * 从 SSO 响应的 `_u_info` Cookie（Base64 编码 JSON）提取当前登录人的顶层 19 位 RDP 用户 ID（`userid`）。
+ * 严禁读取 `extraInfo` 空壳占位，且不将任何原始 Cookie 内容写入日志。
+ *
+ * @param {Headers | Record<string, unknown>} headers
+ * @returns {string}
+ */
+export function extractUInfoUserId(headers) {
+  return extractUInfoMeta(headers).rdpUserId;
 }
 
 /**
@@ -326,7 +346,7 @@ export function createRmpClient(options) {
     }
   }
 
-  /** @type {Map<string, { tk: string, rdpUserId: string, expiresAtMs: number }>} */
+  /** @type {Map<string, { tk: string, rdpUserId: string, userName: string, nickName: string, expiresAtMs: number }>} */
   const tkCache = new Map();
   /** @type {Map<string, Promise<string>>} */
   const inFlightExchange = new Map();
@@ -444,7 +464,7 @@ export function createRmpClient(options) {
         });
 
         const { tk, ttlMs: cookieTtlMs } = extractTkCookieMeta(response.headers, now(), effectiveTtlMs);
-        const rdpUserId = extractUInfoUserId(response.headers);
+        const uInfo = extractUInfoMeta(response.headers);
         if (!tk || (response.status !== 302 && response.status !== 301 && response.status !== 200)) {
           logger?.('workbench.rmp.sso_exchange', { outcome: 'failed', httpStatus: response.status, requestId });
           throw new WorkbenchError(ERROR_CODES.RMP_SSO_EXCHANGE_FAILED, undefined, {
@@ -459,7 +479,13 @@ export function createRmpClient(options) {
           ? epochOf(sessionKey) === capturedEpoch
           : normalEpochOf(sessionKey) === capturedNormalEpoch;
         if (!disposeController.signal.aborted && epochStillValid) {
-          tkCache.set(sessionKey, { tk, rdpUserId, expiresAtMs: now() + cookieTtlMs });
+          tkCache.set(sessionKey, {
+            tk,
+            rdpUserId: uInfo.rdpUserId,
+            userName: uInfo.userName,
+            nickName: uInfo.nickName,
+            expiresAtMs: now() + cookieTtlMs,
+          });
         }
         logger?.('workbench.rmp.sso_exchange', {
           outcome: forceRefresh ? 'refreshed' : 'exchanged',
@@ -509,6 +535,7 @@ export function createRmpClient(options) {
     query = null,
     jsonBody = undefined,
     formBody = undefined,
+    multipartBody = undefined,
     sessionKey = 'default',
     signal,
     routeKey = path,
@@ -530,7 +557,13 @@ export function createRmpClient(options) {
       };
       const init = { method, headers, redirect: 'manual' };
 
-      if (formBody !== undefined) {
+      if (multipartBody !== undefined) {
+        const fd = new FormData();
+        for (const [k, v] of Object.entries(multipartBody)) {
+          fd.append(k, v === undefined || v === null ? '' : String(v));
+        }
+        init.body = fd;
+      } else if (formBody !== undefined) {
         headers['content-type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
         const params = new URLSearchParams();
         for (const [k, v] of Object.entries(formBody)) {
@@ -1020,6 +1053,26 @@ export function createRmpClient(options) {
       });
     },
 
+    async getRdpUserInfo({ sessionKey = 'default', forceRefresh = false, signal, requestId = '' } = {}) {
+      if (!forceRefresh) {
+        const hit = tkCache.get(sessionKey);
+        if (hit && hit.expiresAtMs > now() && (hit.rdpUserId || hit.userName)) {
+          return {
+            rdpUserId: hit.rdpUserId ?? '',
+            userName: hit.userName ?? '',
+            nickName: hit.nickName ?? '',
+          };
+        }
+      }
+      await exchangeTk({ sessionKey, forceRefresh, signal, requestId });
+      const latest = tkCache.get(sessionKey);
+      return {
+        rdpUserId: latest?.rdpUserId ?? '',
+        userName: latest?.userName ?? '',
+        nickName: latest?.nickName ?? '',
+      };
+    },
+
     async getRdpUserId({ sessionKey = 'default', forceRefresh = false, signal, requestId = '' } = {}) {
       if (!forceRefresh) {
         const hit = tkCache.get(sessionKey);
@@ -1030,6 +1083,105 @@ export function createRmpClient(options) {
       await exchangeTk({ sessionKey, forceRefresh, signal, requestId });
       const latest = tkCache.get(sessionKey);
       return latest?.rdpUserId ?? '';
+    },
+
+    async listReqDoc({ sessionKey = 'default', userId, listAll = false, signal, requestId = '' } = {}) {
+      const cleanUserId = String(userId ?? '').trim();
+      if (!cleanUserId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '查询未提出需求文档缺少用户工号 userId', { requestId });
+      }
+      const jsonBody = listAll ? { userId: cleanUserId, listAll: true } : { userId: cleanUserId };
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/rms/api/listReqDoc',
+        jsonBody,
+        sessionKey,
+        routeKey: 'rmp.listReqDoc',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      if (infoCode && infoCode !== 'VP000000') {
+        const msg = typeof parsed?.msg === 'string' && parsed.msg.trim()
+          ? `未提出需求文档查询失败（${infoCode}）：${parsed.msg.trim()}`
+          : `未提出需求文档查询失败（${infoCode}）`;
+        throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, msg, {
+          httpStatus: 502,
+          upstream: 'rmp-api',
+          retryable: false,
+          requestId,
+        });
+      }
+      return parsed;
+    },
+
+    async createBusinessTask({ sessionKey = 'default', sparam, signal, requestId = '' } = {}) {
+      if (!sparam || typeof sparam !== 'object') {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '创建业务需求申请单缺少 sparam 参数', { requestId });
+      }
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/vrm/business/createBusinessTask',
+        multipartBody: { sparam: JSON.stringify(sparam) },
+        sessionKey,
+        routeKey: 'rmp.createBusinessTask',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      const createdId = String(parsed?.data?.iid ?? '').trim();
+      if ((infoCode && infoCode !== 'VP000000') || !createdId) {
+        const reason = typeof parsed?.msg === 'string' && parsed.msg.trim() ? `：${parsed.msg.trim()}` : '';
+        throw new WorkbenchError(
+          ERROR_CODES.UNAVAILABLE,
+          `创建业务需求申请单失败（${infoCode || 'NO_IID'}）${reason}`,
+          {
+            httpStatus: 502,
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+          },
+        );
+      }
+      return parsed;
+    },
+
+    async demandSynchronization({ sessionKey = 'default', busReqId, files, signal, requestId = '' } = {}) {
+      const cleanBusReqId = String(busReqId ?? '').trim();
+      if (!cleanBusReqId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '同步 OA 审批缺少业务需求单号 busReqId', { requestId });
+      }
+      if (!Array.isArray(files) || files.length === 0) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '同步 OA 审批缺少待关联需求文档列表 files', { requestId });
+      }
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/rms/dataSync/demandSynchronization',
+        multipartBody: {
+          busReqId: cleanBusReqId,
+          filesStr: JSON.stringify(files),
+        },
+        sessionKey,
+        routeKey: 'rmp.demandSynchronization',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      const flag = parsed?.data?.flag === true;
+      if ((infoCode && infoCode !== 'VP000000') || !flag) {
+        const reason = typeof parsed?.msg === 'string' && parsed.msg.trim() ? `：${parsed.msg.trim()}` : '';
+        throw new WorkbenchError(
+          ERROR_CODES.UNAVAILABLE,
+          `同步 OA 审批失败（${infoCode || 'FLAG_FALSE'}）${reason}`,
+          {
+            httpStatus: 502,
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+          },
+        );
+      }
+      return parsed;
     },
 
     async listReqDocsPage({

@@ -192,12 +192,51 @@ export function createRequirementApi(getDopOrPorts, getRmpArg) {
       return client.getRdpUserId(params);
     },
 
+    getRdpUserInfo(params = {}) {
+      const client = rmp();
+      if (typeof client.getRdpUserInfo === 'function') {
+        return client.getRdpUserInfo(params);
+      }
+      if (typeof client.getRdpUserId === 'function') {
+        return Promise.resolve(client.getRdpUserId(params)).then((rdpUserId) => ({
+          rdpUserId: String(rdpUserId ?? '').trim(),
+          userName: '',
+          nickName: '',
+        }));
+      }
+      throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持获取 _u_info 用户信息', { upstream: 'rmp-api' });
+    },
+
     listReqDocsPage(params = {}) {
       const client = rmp();
       if (typeof client.listReqDocsPage !== 'function') {
         throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持文档分页查询', { upstream: 'rmp-api' });
       }
       return client.listReqDocsPage(params);
+    },
+
+    listReqDoc(params = {}) {
+      const client = rmp();
+      if (typeof client.listReqDoc !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持未提出文档查询', { upstream: 'rmp-api' });
+      }
+      return client.listReqDoc(params);
+    },
+
+    createBusinessTask(params = {}) {
+      const client = rmp();
+      if (typeof client.createBusinessTask !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持创建业务需求申请单', { upstream: 'rmp-api' });
+      }
+      return client.createBusinessTask(params);
+    },
+
+    demandSynchronization(params = {}) {
+      const client = rmp();
+      if (typeof client.demandSynchronization !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持同步 OA 审批流程', { upstream: 'rmp-api' });
+      }
+      return client.demandSynchronization(params);
     },
   });
 }

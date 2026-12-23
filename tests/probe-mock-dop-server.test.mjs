@@ -701,4 +701,84 @@ test('mock-dop-server 完整仿真 DOP 双轨鉴权、7 路待办、三大进展
   })).json();
   assert.equal(likeErr.infocode, 'VP302503');
   assert.equal(likeErr.status, 500);
+
+  // 12. OA审批两步写链路与提出状态机仿真（listReqDoc -> createBusinessTask -> demandSynchronization -> syncOAReqStatus）
+  const unproposedRes = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/api/listReqDoc`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/json' },
+    body: JSON.stringify({ userId: uInfoObj.username }),
+  })).json();
+  assert.equal(unproposedRes.infocode, 'VP000000');
+  assert.ok(Array.isArray(unproposedRes.data) && unproposedRes.data.length >= 2);
+  const targetDoc = unproposedRes.data[0];
+
+  // 非 multipart/form-data 或缺失拼写字段被拒
+  const badCreate = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/business/createBusinessTask`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/json' },
+    body: JSON.stringify({ sparam: '{}' }),
+  })).json();
+  assert.equal(badCreate.infocode, 'VP400002');
+
+  const createFd = new FormData();
+  createFd.append('sparam', JSON.stringify({
+    sbussinessname: '挡板测试OA需求',
+    rbrproposerperson: uInfoObj.userid,
+    tbr_assign_time: '2026-12-23 00:00:00',
+    sdemandbackground: '挡板测试背景',
+    sdescription: '挡板测试概述',
+    sfileinifo: '',
+  }));
+  const createdTask = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/business/createBusinessTask`, {
+    method: 'POST',
+    headers: docRmpBearer,
+    body: createFd,
+  })).json();
+  assert.equal(createdTask.infocode, 'VP000000');
+  assert.ok(createdTask.data?.iid);
+
+  // 可控同步失败头 x-mock-oa-fail: 1
+  const syncFdFail = new FormData();
+  syncFdFail.append('busReqId', createdTask.data.iid);
+  syncFdFail.append('filesStr', JSON.stringify([{ docid: targetDoc.docId }]));
+  const syncFailRes = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/dataSync/demandSynchronization`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'x-mock-oa-fail': '1' },
+    body: syncFdFail,
+  })).json();
+  assert.equal(syncFailRes.infocode, 'VP500001');
+  assert.equal(syncFailRes.data.flag, false);
+
+  // 正常同步成功，文档状态切为 1002235（已提出）并从 listReqDoc 消失
+  const syncFdOk = new FormData();
+  syncFdOk.append('busReqId', createdTask.data.iid);
+  syncFdOk.append('filesStr', JSON.stringify([{ docid: targetDoc.docId }]));
+  const syncOkRes = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/dataSync/demandSynchronization`, {
+    method: 'POST',
+    headers: docRmpBearer,
+    body: syncFdOk,
+  })).json();
+  assert.equal(syncOkRes.infocode, 'VP000000');
+  assert.equal(syncOkRes.data.flag, true);
+
+  const afterSync = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/api/listReqDoc`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/json' },
+    body: JSON.stringify({ userId: uInfoObj.username }),
+  })).json();
+  assert.equal(afterSync.data.some((d) => d.docId === targetDoc.docId), false);
+
+  // OA 回调 invalid 回退 1002234 后重新出现；finished 置 1002236
+  const cbInvalid = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/api/syncOAReqStatus`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ phase: 'invalid', docIds: targetDoc.docId }),
+  })).json();
+  assert.equal(cbInvalid.data.stateCode, 1002234);
+  const afterRollback = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/api/listReqDoc`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/json' },
+    body: JSON.stringify({ userId: uInfoObj.username }),
+  })).json();
+  assert.equal(afterRollback.data.some((d) => d.docId === targetDoc.docId), true);
 });

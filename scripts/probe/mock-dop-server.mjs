@@ -365,6 +365,37 @@ export function createMockDopServer(options = {}) {
   const tkStore = new Map();
   /** 内存缓存 `/uam/api/auth/oidcExchange` 签发的短期 DOP 会话令牌。 */
   const exchangedDopTokens = new Set();
+  /** 内存模拟 RDP 提出状态机（docId -> 1002234 未提出 / 1002235 已提出 / 1002236 审批通过）。 */
+  const oaRaiseState = new Map();
+  /** 内存模拟 vrm_businessreq 主表（busReqId -> 业务需求单记录）。 */
+  const oaBusinessTasks = new Map();
+  let oaBusReqSeq = 9100000000;
+
+  const parseMultipartFormFields = (rawBody, contentType) => {
+    const ctype = String(contentType ?? '');
+    const m = /boundary=(?:"([^"]+)"|([^;\s]+))/iu.exec(ctype);
+    if (!ctype.toLowerCase().includes('multipart/form-data') || !m) {
+      return null;
+    }
+    const boundary = m[1] || m[2];
+    const parts = String(rawBody ?? '').split(`--${boundary}`);
+    const fields = {};
+    for (const part of parts) {
+      if (!part || part === '--' || part === '--\r\n' || part === '--\n') continue;
+      const sepIdx = part.indexOf('\r\n\r\n');
+      const altSepIdx = sepIdx >= 0 ? sepIdx : part.indexOf('\n\n');
+      if (altSepIdx < 0) continue;
+      const headerLen = sepIdx >= 0 ? 4 : 2;
+      const headerBlock = part.slice(0, altSepIdx);
+      const nameMatch = /name="([^"]+)"/iu.exec(headerBlock);
+      if (!nameMatch) continue;
+      let val = part.slice(altSepIdx + headerLen);
+      if (val.endsWith('\r\n')) val = val.slice(0, -2);
+      else if (val.endsWith('\n')) val = val.slice(0, -1);
+      fields[nameMatch[1]] = val;
+    }
+    return fields;
+  };
 
   const isValidRawToken = (token) => {
     if (typeof token !== 'string') return false;
@@ -1054,6 +1085,31 @@ export function createMockDopServer(options = {}) {
       });
     }
 
+    // OA → RDP 审批状态回调（无鉴权，propose=1002235 / finished=1002236 / invalid=1002234）
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/rms/api/syncOAReqStatus') {
+      const body = parseJsonSafe(await readBody(req)) ?? {};
+      const phase = String(body.phase ?? '').trim();
+      const phaseMap = { propose: 1002235, finished: 1002236, invalid: 1002234 };
+      const nextState = phaseMap[phase];
+      const docIds = String(body.docIds ?? '')
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean);
+      if (!nextState || docIds.length === 0) {
+        return sendJson(res, 200, { infocode: 'VP400001', msg: '无效的 phase 或 docIds', data: false, status: 400 });
+      }
+      for (const id of docIds) {
+        oaRaiseState.set(id, nextState);
+      }
+      return sendJson(res, 200, {
+        timestamp: '2026-12-23 10:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        data: { updated: docIds.length, phase, stateCode: nextState },
+        status: 200,
+      });
+    }
+
     if (pathname.startsWith('/rdp/vpgatway/aiprovider/')) {
       if (req.method === 'POST' && pathname === '/rdp/vpgatway/aiprovider/api/llm/search') {
         if (req.headers['x-mock-rag-auth'] === 'required') {
@@ -1238,6 +1294,161 @@ export function createMockDopServer(options = {}) {
           totalRows,
           resultList: pageRows,
         },
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/rms/api/listReqDoc') {
+      const body = parseJsonSafe(await readBody(req)) ?? {};
+      const userId = String(body.userId ?? '').trim();
+      if (!userId) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP400001',
+          msg: '缺少 userId 参数',
+          data: [],
+          status: 400,
+        });
+      }
+      if (emptyScenario) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP000000',
+          msg: null,
+          data: [],
+          status: 200,
+        });
+      }
+      const listAll = Boolean(body.listAll);
+      const payload = getFixture('rdp_vrm_doc_listPage.json');
+      const allRows = Array.isArray(payload.data?.resultList) ? payload.data.resultList : [];
+      const candidates = allRows
+        .filter((row) => {
+          const docId = String(row.idoc_id ?? '').trim();
+          if (!docId) return false;
+          const isPublished = String(row.scurrenttaskname ?? '').trim() === '已发版';
+          if (!isPublished) return false;
+          if (!listAll && String(row.inamerolevpval ?? '').trim() !== '9000000001') return false;
+          const raiseState = oaRaiseState.get(docId) ?? 1002234;
+          return raiseState === 1002234;
+        })
+        .map((row) => ({
+          ver: String(row.slast_pub_version || row.sdoc_version || '0.1.0'),
+          docName: String(row.sname ?? ''),
+          code: String(row.scode ?? ''),
+          iid: String(row.iid ?? ''),
+          docId: String(row.idoc_id ?? ''),
+          unitid: String(row.idoc_id ?? ''),
+        }));
+      return sendJson(res, 200, {
+        timestamp: '2026-12-23 10:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        data: candidates,
+        status: 200,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/vrm/business/createBusinessTask') {
+      const raw = await readBody(req);
+      const fields = parseMultipartFormFields(raw, req.headers['content-type']);
+      if (!fields || !fields.sparam) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP400002',
+          msg: 'createBusinessTask 必须通过 multipart/form-data 传入 sparam 字段',
+          data: null,
+          status: 400,
+        });
+      }
+      const sparam = parseJsonSafe(fields.sparam);
+      if (
+        !sparam
+        || typeof sparam !== 'object'
+        || !String(sparam.sbussinessname ?? '').trim()
+        || !String(sparam.rbrproposerperson ?? '').trim()
+        || !String(sparam.tbr_assign_time ?? '').trim()
+        || !String(sparam.sdemandbackground ?? '').trim()
+        || !String(sparam.sdescription ?? '').trim()
+        || !Object.prototype.hasOwnProperty.call(sparam, 'sfileinifo')
+      ) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP400003',
+          msg: 'sparam 缺少必填字段或拼写不符（需含 sbussinessname/rbrproposerperson/tbr_assign_time/sdemandbackground/sdescription/sfileinifo）',
+          data: null,
+          status: 400,
+        });
+      }
+      oaBusReqSeq += 1;
+      const busReqId = String(oaBusReqSeq);
+      const sname = String(sparam.sbussinessname).trim();
+      oaBusinessTasks.set(busReqId, { iid: busReqId, sname, sparam, docIds: [] });
+      return sendJson(res, 200, {
+        timestamp: '2026-12-23 10:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        redirectUrl: null,
+        data: { iid: busReqId, sname },
+        status: 200,
+        requestTraceId: `mock-trace-${busReqId}`,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/rms/dataSync/demandSynchronization') {
+      const raw = await readBody(req);
+      const fields = parseMultipartFormFields(raw, req.headers['content-type']);
+      if (!fields || !fields.busReqId || !fields.filesStr) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP400004',
+          msg: 'demandSynchronization 必须通过 multipart/form-data 传入 busReqId 与 filesStr',
+          data: { flag: false },
+          status: 400,
+        });
+      }
+      const busReqId = String(fields.busReqId).trim();
+      const task = oaBusinessTasks.get(busReqId);
+      if (!task) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP400404',
+          msg: `未找到业务需求单 busReqId=${busReqId}`,
+          data: { flag: false },
+          status: 404,
+        });
+      }
+      const files = parseJsonSafe(fields.filesStr);
+      if (!Array.isArray(files) || files.length === 0 || files.some((f) => !f || !String(f.docid ?? '').trim())) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP400005',
+          msg: 'filesStr 必须为非空 JSON 数组且每项包含 docid',
+          data: { flag: false },
+          status: 400,
+        });
+      }
+      if (req.headers['x-mock-oa-fail'] === '1') {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP500001',
+          msg: 'OA 下游模拟推送失败',
+          data: { flag: false },
+          status: 500,
+        });
+      }
+      const docIds = files.map((f) => String(f.docid).trim());
+      task.docIds = docIds;
+      for (const id of docIds) {
+        oaRaiseState.set(id, 1002235);
+      }
+      return sendJson(res, 200, {
+        timestamp: '2026-12-23 10:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        redirectUrl: null,
+        data: { flag: true },
+        status: 200,
+        requestTraceId: `mock-sync-${busReqId}`,
       });
     }
 

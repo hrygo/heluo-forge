@@ -117,10 +117,11 @@
 - `GET /api/forge-devops-workbench/dev/stories?role=assignedToMe|managedByMe|acceptanceByMe|createdByMe&includeRoleCounts=1`：按角色拉取当前员工的研发用户故事列表（含主办/辅办类型、状态、延期标识与平台外链）及四角色计数。
 - `GET /api/forge-devops-workbench/dev/stories/:storyId/changes`：懒加载指定故事下挂的系统变更列表（纯数组契约，支持合法空态 `[]` 及变更详情安全外链）。
 - `GET /api/forge-devops-workbench/dev/changes/:changeId/detail?storyId=<id>`：按需读取单条系统变更详情（`/asd/api/systemChange/one/:id`）并可选聚合所属故事验收标准（`/asd/api/story/one/:id` `storyAC`），清洗富文本为纯文本，将存量 `description` 归位为「系统变更 AC」并把所属故事 `storyAC` 作为可折叠对照区，供「验收标准」弹窗只读展示。
+- `GET /api/forge-devops-workbench/rmp/my-docs?scope=mine|assigned|all&search=<kw>&currentPage=1&numPerPage=10`：对接 `POST /rdp/vpgatway/vrmprovider/vrm/doc/listPage` 返回「我的需求文档」分页列表，并并联调用 `rms/api/listReqDoc` 标注各文档是否处于未提出可发起 `OA审批` 状态（辅助接口失败时静默降级不阻塞主列表）。
 - `GET /api/forge-devops-workbench/rmp/docs?quickSearch=<kw>&latestOnly=true|false&reqCode=<code>&currentPage=1&numPerPage=10` 与 `GET /api/forge-devops-workbench/rmp/outline?docId=<id>`：经 `src/shared/rmp-sso.mjs` 完成 `/sso` 换票后检索 RDP 文档列表及单篇大纲树（路径保留 `/rmp/*` 兼容，用户界面统一展示为 RDP）。
 - `GET /api/forge-devops-workbench/templates`：返回固定双语义业务需求模板清单与适用阶段提示（默认选中需求分析阶段业务需求说明书 V1.6）。
 - `GET /api/forge-devops-workbench/deliverables/:deliveryId/download`：受控交付物下载兜底路由，二次复核白名单路径与合法 ZIP 后流式输出 `.docx`（强制依赖 `x-forge-workbench-request: 1` 自定义请求头，禁止直接作为 `<a href>` 外链）。
-- `POST /api/forge-devops-workbench/prompt/build`：依据动作键（`req.clarify.start`、`req.create.one_sentence`、`req.clarify.from_doc`、`req.card.clarify_and_split`、`story.card.design_and_prep`）拉取 `/asd/api/requirement/one/<id>`、`/asd/api/story/one/<id>`、`/rdp/.../getTabContent` 或接收弹窗业务诉求、平台资料坐标与本地附件清单，渲染标准提示词与截断提示。
+- `POST /api/forge-devops-workbench/prompt/build`：依据动作键（`req.clarify.start`、`req.create.one_sentence`、`req.clarify.from_doc`、`req.card.clarify_and_split`、`story.card.design_and_prep`、`req.oa.propose`）拉取 `/asd/api/requirement/one/<id>`、`/asd/api/story/one/<id>`、`/rdp/.../getTabContent` 或接收弹窗业务诉求、平台资料坐标、OA审批待提交文档坐标与本地附件清单，渲染标准提示词与截断提示。
 - `PUT /api/forge-devops-workbench/preferences`：持久化当前用户角色预设及看板/页签排序与显隐开关。
 
 ```ts title="导出与宿主接入接口（示意）"
@@ -153,7 +154,7 @@ export interface WorkbenchTabRegistration {
 |---|---|---|
 | 同源 HTTP 路由 | 在 `domains/<domain>/routes.mjs` 定义 `/api/forge-devops-workbench/<domain>/<resource>`（如 `/project/*`、`/dev/*`、`/test/*`、`/delivery/*`、`/insight/*`）并接入 `src/http.mjs` | 自动复用宿主 `connection` 同源鉴权与 `x-forge-workbench-request: 1` 头校验，统一 `no-store` 且零 CORS |
 | 上游鉴权与取数 | 在 `domains/<domain>/api.mjs` 复用 `src/shared/dop-client.mjs`（DOP 裸头）与 `src/shared/rmp-sso.mjs`（RMP `_tk`） | 通过 `shared/session-runtime.mjs` 无参 `await ctx.iam.getAccessToken()` 取票；严禁新增静态凭据字段或向浏览器下发令牌 |
-| 宿主模型工具 | 在 `domains/<domain>/tools.mjs` 定义 `forge_workbench_<domain>_<action>`，于 `src/tools.mjs` 统一登记 | 默认仅开放只读工具；若二期引入受控写操作，须单列设计评审并接入 `@heluo/forge-core-policy` 门禁与 C3 确认 |
+| 宿主模型工具 | 在 `domains/<domain>/tools.mjs` 定义 `forge_workbench_<domain>_<action>`，于 `src/tools.mjs` 统一登记 | 默认仅开放只读工具；已受控引入的 OA审批写工具（`forge_workbench_oa_req_propose`）强制校验显式 `confirmed: true` 人工确认门禁，后续新增写操作须同步单列契约与确认门禁 |
 | 提示词动作键 | 在 `domains/<domain>/prompts.mjs` 定义 `<domain>.<entity>.<action>`，注册入 `src/prompt-builder.mjs` 与 `src/service.mjs` 分派表 | 强制长度裁剪上限与二次确认弹窗，仅写入对话草稿箱或剪贴板，严禁自动触发发送 |
 | 外部跳转链接 | 在 `domains/<domain>/links.mjs` 定义并汇总至 `src/portal-links.mjs`（基于 `shared/url-safety.mjs`） | 统一基于 `apiBaseUrl` 构造安全 `http:`/`https:` 链接；严禁在前端硬拼 URL 或携带令牌参数 |
 | 既有能力复用 | 经 `src/shared/cli-bridge.mjs` 复用 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-gitee` 公开边界 | 代码仓/PR/Issue/变更查询优先复用已有包导出，严禁跨包使用相对路径深导入源码 |

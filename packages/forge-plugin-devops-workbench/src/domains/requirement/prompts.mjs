@@ -22,6 +22,7 @@ export const REQUIREMENT_PROMPT_ACTION_KEYS = Object.freeze([
   'req.clarify.from_doc',
   'req.card.clarify_and_split',
   'story.card.design_and_prep',
+  'req.oa.propose',
 ]);
 
 function buildClarifyStartPrompt(input) {
@@ -484,6 +485,84 @@ function buildStoryCardPrompt(input) {
   };
 }
 
+function buildOaProposePrompt(input) {
+  const rawDocs = Array.isArray(input.docs) ? input.docs.filter((d) => d && typeof d === 'object') : [];
+  if (rawDocs.length === 0) {
+    throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '请至少选择 1 份已发版需求文档以发起 OA审批');
+  }
+
+  const warnings = [];
+  const cappedDocs = rawDocs.slice(0, 20);
+  if (rawDocs.length > 20) {
+    warnings.push('单次 OA审批 最多携带前 20 份需求文档，其余未写入');
+  }
+
+  const docLines = [];
+  const cleanNames = [];
+  for (const doc of cappedDocs) {
+    const docId = String(doc.docId ?? doc.idoc_id ?? doc.docid ?? '').trim();
+    if (!docId) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '所选需求文档缺少有效 docId');
+    }
+    const iid = String(doc.iid ?? '').trim();
+    const code = String(doc.code ?? doc.scode ?? '').trim();
+    const name = String(doc.name ?? doc.sname ?? doc.docName ?? '').trim() || docId;
+    const ver = String(doc.lastPubVersion ?? doc.version ?? doc.sdoc_version ?? doc.ver ?? '').trim();
+    const dept = String(doc.departmentName ?? doc.idepartmentid ?? '').trim();
+    cleanNames.push(name);
+    const metaParts = [
+      ver ? `版本 ${ver}` : '',
+      code ? `编号 ${code}` : '',
+      dept ? `提出部门 ${dept}` : '',
+      `docId: ${docId}`,
+      iid ? `iid: ${iid}` : '',
+    ].filter(Boolean);
+    docLines.push(`- 《${name}》（${metaParts.join('｜')}）`);
+  }
+
+  const ownerName = String(input.ownerName ?? '').trim() || '当前用户';
+  const prompt = [
+    '[来源：DOP 工作台 · OA审批]',
+    `申请人（默认当前登录人）：${ownerName}`,
+    `待关联需求文档（共 ${cappedDocs.length} 份）：`,
+    ...docLines,
+    '',
+    '请基于上述需求文档的真实内容，协助我完成 OA 需求提出审批：',
+    '1. 先并行调用只读工具读取所选文档的大纲与关键正文章节（`forge_workbench_rmp_outline_read`、`forge_workbench_rmp_section_read`），必要时调用 `forge_workbench_oa_req_docs_list` 核对可提交状态与最新发版版本；',
+    '2. 紧扣文档实际内容自动提炼并生成以下 3 个 OA 需求申请必填字段（内容须忠于文档，不得空泛套话或编造未提及事项；多文档场景请合并提炼统一主题）：',
+    '   - **需求名称**（`requirementName`）',
+    '   - **需求背景及必要性分析**（`demandBackground`）',
+    '   - **需求概述**（`description`）',
+    '3. 以清晰结构化表格展示完整待提交预览（关联文档清单、需求名称、申请人、申请时间默认当天、需求背景及必要性分析、需求概述），并调用 `ask_user_question` 提供「确认提交 OA审批」「调整文案后再提」「取消」选项供我拍板；',
+    '4. 仅在我明确确认后，再调用 `forge_workbench_oa_req_propose` 并传入 `confirmed: true` 执行两步提交（创建业务需求申请单 → 同步 OA 流程）；若第一步建单成功但第二步同步失败，请保留并展示返回的 `busReqId`，待我确认后传入该 `busReqId` 重试第二步，避免重复建单。',
+    '',
+    ASK_USER_QUESTION_GUIDE,
+    '',
+    '强约束：未经我明确确认，严禁向 `forge_workbench_oa_req_propose` 传入 `confirmed: true` 或触发任何写接口。',
+  ].join('\n');
+
+  const titleHint = cleanNames.length > 1
+    ? `${cleanNames[0].slice(0, 14)} 等 ${cleanNames.length} 份文档`
+    : cleanNames[0].slice(0, 22);
+
+  return {
+    ok: true,
+    prompt,
+    meta: {
+      promptKind: 'req.oa.propose',
+      title: `OA审批 · ${titleHint}`,
+      sourceSummary: `需求文档 OA审批（${cappedDocs.length} 份）`,
+      docCount: cappedDocs.length,
+      byteLength: Buffer.byteLength(prompt, 'utf8'),
+      charLength: prompt.length,
+      truncated: false,
+      emptySections: [],
+      warnings,
+      deliveryNote: '已携带所选需求文档坐标写入对话草稿箱（未自动发送），发送后由小原读取正文并生成 OA 申请预览待您确认。',
+    },
+  };
+}
+
 /**
  * 需求域提示词统一入口。
  *
@@ -499,6 +578,7 @@ export function buildRequirementPrompt(spec) {
   if (key === 'req.clarify.from_doc') return buildFromDocPrompt(spec);
   if (key === 'req.card.clarify_and_split') return buildRequirementCardPrompt(spec);
   if (key === 'story.card.design_and_prep') return buildStoryCardPrompt(spec);
+  if (key === 'req.oa.propose') return buildOaProposePrompt(spec);
 
   throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `需求域不支持的提示词动作键: ${String(key ?? '')}`);
 }

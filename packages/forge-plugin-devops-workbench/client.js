@@ -333,6 +333,9 @@ window.__ModuleLoader__.load({
   display:flex;flex-direction:column;gap:6px;transition:all .15s ease;
 }
 .heluo-wb-item:hover{border-color:var(--wb-border-hover);box-shadow:0 3px 10px color-mix(in srgb,black 8%,transparent)}
+.heluo-wb-item.selected{border-color:var(--wb-blue);background:var(--wb-blue-soft)}
+.heluo-wb-oa-batch{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 9px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--wb-blue-border);background:var(--wb-blue-soft);font-size:11.5px;color:var(--wb-text)}
+.heluo-wb-doc-chk{margin:0;width:14px;height:14px;accent-color:var(--wb-blue);cursor:pointer;flex-shrink:0}
 .heluo-wb-item-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .heluo-wb-item-code{font-family:var(--wb-mono);font-size:11.5px;font-weight:700;color:var(--wb-blue)}
 .heluo-wb-item-title{font-size:13px;font-weight:600;color:var(--wb-text);line-height:1.4;word-break:break-word}
@@ -3252,6 +3255,11 @@ ${CFG_CSS}`;
       onMyDocSearchClear,
       onMyDocLoadMore,
       onMyDocRetry,
+      selectedOaDocs = [],
+      onToggleOaDocSelect,
+      onClearOaDocSelection,
+      onTriggerOaApprove,
+      busyAction = false,
       reqListView,
       search,
       onSearchChange,
@@ -3422,6 +3430,39 @@ ${CFG_CSS}`;
                 h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: onMyDocRetry }, '重试'),
               )
               : null,
+            Array.isArray(selectedOaDocs) && selectedOaDocs.length > 0
+              ? h(
+                'div',
+                { className: 'heluo-wb-oa-batch', 'data-testid': 'wb-mydoc-oa-batch-bar' },
+                h('span', null, `已选 ${selectedOaDocs.length} 份文档`),
+                h(
+                  'div',
+                  { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm',
+                      'data-testid': 'wb-mydoc-oa-batch-clear',
+                      disabled: busyAction,
+                      onClick: onClearOaDocSelection,
+                    },
+                    '清空',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm heluo-wb-btn-primary',
+                      'data-testid': 'wb-mydoc-oa-batch-submit',
+                      disabled: busyAction,
+                      onClick: () => onTriggerOaApprove && onTriggerOaApprove(selectedOaDocs),
+                    },
+                    'OA审批',
+                  ),
+                ),
+              )
+              : null,
             docLoading && docItems.length === 0
               ? h('div', { className: 'heluo-wb-empty' }, '正在加载需求文档…')
               : (docItems.length === 0
@@ -3439,18 +3480,43 @@ ${CFG_CSS}`;
                     const docHref = sanitizePortalHref(doc.portalUrl);
                     const rowKey = doc.docId || doc.iid || doc.code || `doc-${idx}`;
                     const ownerLabel = doc.ownerName || doc.currentHandler;
+                    const canProposeOa = Boolean(doc.oaProposable && doc.docId);
+                    const isSelected = canProposeOa
+                      && Array.isArray(selectedOaDocs)
+                      && selectedOaDocs.some((item) => item.docId === doc.docId);
                     return h(
                       'div',
-                      { key: rowKey, className: 'heluo-wb-item', 'data-testid': `wb-mydoc-item-${rowKey}` },
+                      {
+                        key: rowKey,
+                        className: `heluo-wb-item${isSelected ? ' selected' : ''}`,
+                        'data-testid': `wb-mydoc-item-${rowKey}`,
+                      },
                       h(
                         'div',
                         { className: 'heluo-wb-item-top' },
-                        h('span', { className: 'heluo-wb-item-code' }, doc.code || doc.docId || '--'),
+                        h(
+                          'div',
+                          { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+                          canProposeOa
+                            ? h('input', {
+                              type: 'checkbox',
+                              className: 'heluo-wb-doc-chk',
+                              'data-testid': `wb-mydoc-chk-${rowKey}`,
+                              'aria-label': `选择文档 ${doc.name || rowKey}`,
+                              checked: isSelected,
+                              onChange: () => onToggleOaDocSelect && onToggleOaDocSelect(doc),
+                            })
+                            : null,
+                          h('span', { className: 'heluo-wb-item-code' }, doc.code || doc.docId || '--'),
+                        ),
                         h(
                           'div',
                           { style: { display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', justifyContent: 'flex-end' } },
                           doc.writingTask
                             ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-amber' }, '编写中任务')
+                            : null,
+                          doc.oaStateLabel
+                            ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue', 'data-testid': `wb-mydoc-oa-tag-${rowKey}` }, doc.oaStateLabel)
                             : null,
                           doc.docType
                             ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, doc.docType)
@@ -3490,6 +3556,23 @@ ${CFG_CSS}`;
                         doc.departmentName ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, doc.departmentName) : null,
                         doc.modifiedDate ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, doc.modifiedDate) : null,
                       ),
+                      canProposeOa
+                        ? h(
+                          'div',
+                          { className: 'heluo-wb-item-actions', style: { justifyContent: 'flex-end' } },
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'heluo-wb-btn-sm',
+                              'data-testid': `wb-mydoc-oa-btn-${rowKey}`,
+                              disabled: busyAction,
+                              onClick: () => onTriggerOaApprove && onTriggerOaApprove([doc]),
+                            },
+                            'OA审批',
+                          ),
+                        )
+                        : null,
                     );
                   }),
                   docHasMore
@@ -5363,6 +5446,11 @@ ${CFG_CSS}`;
           onMyDocSearchClear: ctx.handleMyDocSearchClear,
           onMyDocLoadMore: ctx.handleMyDocLoadMore,
           onMyDocRetry: ctx.handleMyDocRetry,
+          selectedOaDocs: ctx.selectedOaDocs,
+          onToggleOaDocSelect: ctx.handleToggleOaDocSelect,
+          onClearOaDocSelection: ctx.handleClearOaDocSelection,
+          onTriggerOaApprove: ctx.handleTriggerOaApprove,
+          busyAction: ctx.busyAction,
           reqListView: ctx.reqListView,
           search: ctx.reqSearch,
           onSearchChange: ctx.setReqSearch,
@@ -5835,6 +5923,7 @@ ${CFG_CSS}`;
       const [reqSubTab, setReqSubTab] = useState('docs');
       const [myDocScope, setMyDocScope] = useState('mine');
       const [myDocSearch, setMyDocSearch] = useState('');
+      const [selectedOaDocs, setSelectedOaDocs] = useState([]);
       const [myDocsData, setMyDocsData] = useState({
         items: [],
         totalRows: 0,
@@ -6032,6 +6121,26 @@ ${CFG_CSS}`;
         void loadMyReqDocs({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: 1, append: false });
       }, [loadMyReqDocs]);
 
+      const handleToggleOaDocSelect = useCallback((doc) => {
+        const docId = String(doc?.docId ?? '').trim();
+        if (!docId) return;
+        setSelectedOaDocs((prev) => {
+          const list = Array.isArray(prev) ? prev : [];
+          if (list.some((item) => item.docId === docId)) {
+            return list.filter((item) => item.docId !== docId);
+          }
+          if (list.length >= 20) {
+            setGlobalError('单次 OA审批 最多勾选 20 份需求文档');
+            return list;
+          }
+          return [...list, doc];
+        });
+      }, []);
+
+      const handleClearOaDocSelection = useCallback(() => {
+        setSelectedOaDocs([]);
+      }, []);
+
       const handleBodyScroll = useCallback((e) => {
         if (activeDomain !== 'requirement' || reqSubTab !== 'docs') return;
         const target = e?.currentTarget;
@@ -6189,6 +6298,31 @@ ${CFG_CSS}`;
         } finally {
           setBusyAction(false);
         }
+      };
+
+      const handleTriggerOaApprove = async (docs) => {
+        const cleanDocs = (Array.isArray(docs) ? docs : []).filter((d) => d && d.docId);
+        if (cleanDocs.length === 0) return;
+        await handleClarifyDirectSubmit(
+          {
+            actionKey: 'req.oa.propose',
+            docs: cleanDocs.map((d) => ({
+              docId: d.docId,
+              iid: d.iid,
+              code: d.code,
+              name: d.name,
+              version: d.version,
+              lastPubVersion: d.lastPubVersion,
+              departmentName: d.departmentName,
+              ownerName: d.ownerName,
+              docType: d.docType,
+              createdDate: d.createdDate,
+            })),
+          },
+          [],
+          { openNewSession: true },
+        );
+        setSelectedOaDocs([]);
       };
 
       const renderNotReady = () => {
@@ -6468,6 +6602,11 @@ ${CFG_CSS}`;
                     handleMyDocSearchClear,
                     handleMyDocLoadMore,
                     handleMyDocRetry,
+                    selectedOaDocs,
+                    handleToggleOaDocSelect,
+                    handleClearOaDocSelection,
+                    handleTriggerOaApprove,
+                    busyAction,
                     reqListView,
                     reqSearch,
                     setReqSearch,

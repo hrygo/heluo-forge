@@ -79,6 +79,8 @@ export function createWorkbenchService(options = {}) {
     getRequirements: requirement.getRequirements,
     searchRmpDocs: requirement.searchRmpDocs,
     listMyReqDocs: requirement.listMyReqDocs,
+    listProposableOaDocs: requirement.listProposableOaDocs,
+    proposeOaRequirement: requirement.proposeOaRequirement,
     getRmpOutline: requirement.getRmpOutline,
     readRequirementDetail: requirement.readRequirementDetail,
     readRequirementStories: requirement.readRequirementStories,

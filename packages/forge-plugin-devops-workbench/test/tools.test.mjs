@@ -120,7 +120,7 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
   });
 
   assert.deepEqual(service.toolNames(), [...WORKBENCH_TOOLS]);
-  assert.equal(registered.size, 12);
+  assert.equal(registered.size, 14);
   for (const name of WORKBENCH_TOOLS) {
     assert.ok(registered.has(name), `missing tool ${name}`);
   }
@@ -595,7 +595,7 @@ test('apply survives strict Cordis proxy throwing on uninjected properties and b
     }
   }
 
-  assert.equal(registeredTools.size, 12);
+  assert.equal(registeredTools.size, 14);
   assert.equal(registeredSkillProviders.length, 1);
   const asyncListed = await registeredSkillProviders[0].list();
   assert.equal(asyncListed[0].name, 'req-clarify');
