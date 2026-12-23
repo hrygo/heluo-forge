@@ -138,7 +138,10 @@ export function createTasks({
 
   function prepareFiles(task, agent) {
     task.files = fileDelivery?.begin(agent, {
-      root: runtime.workspacePath(task.input.workspace), authorize: canObserve, signal: controller.signal,
+      root: runtime.workspacePath(task.input.workspace), signal: controller.signal,
+      // Manual pairing is not an employee session. canObserve revalidates the
+      // original enterprise binding before each upload and before delivery.
+      authorize: () => owner.userIdSource !== undefined && canObserve(),
       mark: () => store.markDelivery(task.input.requestId),
     });
     return task.files;

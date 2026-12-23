@@ -57,7 +57,7 @@ export function readPrincipal(iam) {
   } catch {
     return null;
   }
-  if (!session || session.signedIn === false) return null;
+  if (session?.signedIn !== true) return null;
   const principal = session.principal;
   if (!principal || typeof principal !== 'object') return null;
   const subject = typeof principal.subject === 'string' ? principal.subject.trim() : '';

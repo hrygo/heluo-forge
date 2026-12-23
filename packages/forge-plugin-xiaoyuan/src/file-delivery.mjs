@@ -1,4 +1,4 @@
-import { realpath, stat } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { ChannelError } from './errors.mjs';
 import { OUTCOME, populated } from './protocol.mjs';
@@ -18,6 +18,14 @@ const CLOUD_STAGES = new Map([
   ['commit_upload', '提交上传'], ['file_link', '获取查看链接'],
 ]);
 const CLOUD_ERRORS = new Map([
+  ['IAM_REQUIRED', '请先登录企业账号，再交付文件。'],
+  ['CONFIRM_REQUIRED', '文件已完成预检，等待确认上传。'],
+  ['NAME_CONFLICT', '个人云盘已有同名文件，未覆盖。请更改文件名，或在云文档上传时选择如何处理同名文件。'],
+  ['LISTING_TRUNCATED', '个人云盘目录过大，无法确认是否有同名文件，未上传。'],
+  ['PROTECTED_FILE', '受保护的文件不能上传到云文档。'],
+  ['FILE_TOO_LARGE', '文件超过云文档上传上限，请压缩或拆分后再试。'],
+  ['CONFIG_REQUIRED', '云文档服务尚未配置，请联系管理员。'],
+  ['INTERNAL', '云文档插件发生内部错误，请查看 DSH Host 日志。'],
   ['DISABLED', '云文档插件尚未启用。'],
   ['SERVICE_ADDRESS_REQUIRED', '请先保存云文档服务地址。'],
   ['CREDENTIALS_UNAVAILABLE', '无法读取云文档应用凭据。'],
@@ -25,7 +33,7 @@ const CLOUD_ERRORS = new Map([
   ['AUTHORIZING', '请先在浏览器完成云文档授权。'],
   ['PERSONAL_DRIVE_UNAVAILABLE', '找不到当前账号的个人云盘。'],
   ['FOLDER_REQUIRED', '云文档中转目录尚未就绪。'],
-  ['FOLDER_FORBIDDEN', '当前账号无法向云文档中转目录上传。'],
+  ['FOLDER_FORBIDDEN', '当前账号没有云文档上传权限。'],
   ['INVALID_FILE', '请选择工作区内可读取的普通文件。'],
   ['UPLOAD_TARGET_INVALID', '上传地址超出配置范围，请核对云文档设置中的文件服务地址。'],
   ['UPLOAD_UNSUPPORTED', '云文档返回了暂不支持的上传方式。'],
@@ -65,10 +73,11 @@ async function workspaceFile(root, path) {
   }
   try {
     const directory = await realpath(root);
-    const candidate = await realpath(resolve(directory, path));
+    const local = resolve(directory, path);
+    if (!(await lstat(local)).isFile()) throw new ChannelError('FILE_DELIVERY_INVALID');
+    const candidate = await realpath(local);
     const name = relative(directory, candidate);
-    if (name && name !== '..' && !isAbsolute(name) && !name.startsWith(`..${sep}`)
-      && (await stat(candidate)).isFile()) return candidate;
+    if (name && name !== '..' && !isAbsolute(name) && !name.startsWith(`..${sep}`)) return candidate;
   } catch (error) {
     if (!UNREADABLE.has(error.code)) throw error;
   }
@@ -87,7 +96,12 @@ function receivedLink(value) {
 }
 
 function deliveredFile(file) {
-  if (!populated(file?.display)) throw new ChannelError('FILE_DELIVERY_FAILED');
+  if (!populated(file?.display) || /[\u0000-\u001f\u007f]/u.test(file.display)) {
+    throw new ChannelError('FILE_DELIVERY_FAILED');
+  }
+  if (!populated(file.url)) {
+    throw new ChannelError('FILE_DELIVERY_FAILED', { message: CLOUD_ERRORS.get('LINK_UNAVAILABLE') });
+  }
   return { display: file.display, url: receivedLink(file.url) };
 }
 
@@ -122,12 +136,13 @@ export function createFileDelivery({ publish, report }) {
         const turn = scope.active;
         if (!turn || execution.agent !== agent || !await turn.authorize()) throw new ChannelError('FILE_DELIVERY_DENIED');
         const path = await workspaceFile(turn.root, args?.path);
+        const saved = await turn.savedFor(args.path, path);
         const signal = AbortSignal.any([execution.signal, turn.signal]);
         signal.throwIfAborted();
         if (scope.active !== turn) throw new ChannelError('FILE_DELIVERY_DENIED');
         if (!turn.uploads.has(path)) {
           if (turn.uploads.size === 0) turn.mark();
-          turn.uploads.set(path, deliver(turn.root, path, signal));
+          turn.uploads.set(path, saved ?? deliver(turn.root, path, signal));
         }
         await turn.uploads.get(path);
         signal.throwIfAborted();
@@ -138,7 +153,7 @@ export function createFileDelivery({ publish, report }) {
       const removePrompt = systemPrompt.section({
         name: 'heluo-xiaoyuan-file-delivery', order: 650,
         text: () => scope.active
-          ? '用户要求生成或发送文件时，将要交付的成品保存到工作区，回复前逐一调用 deliver_file。用户可从最终回复的文件卡片打开成品。工具失败时说明工具返回的原因。'
+          ? '用户要求生成或发送文件时，将成品保存到工作区，回复前逐一调用 deliver_file。已用 forge_docs_upload 上传的成品会自动生成文件卡片，无需再次上传。同名冲突先请用户选择，工具失败时说明原因。'
           : '',
       });
       scope.dispose = () => { removePrompt(); unregister(); };
@@ -163,23 +178,53 @@ export function createFileDelivery({ publish, report }) {
       mark();
       marked = true;
     }
-    const turn = { root, authorize, mark: markDelivery, signal: deliverySignal, uploads };
+    // A preflight, conflict or refusal is not a deliverable. Prevent a
+    // subsequent present/deliver_file from writing the same path implicitly.
+    const blocked = new Map();
+    function refusal(path) {
+      const code = blocked.get(resolve(root, path));
+      if (code) throw new ChannelError('FILE_DELIVERY_FAILED', { message: CLOUD_ERRORS.get(code) });
+    }
+    async function savedFor(requested, path) {
+      refusal(requested);
+      for (const [local, saved] of declarations) {
+        if (saved !== undefined && await workspaceFile(root, local) === path) return deliveredFile(saved);
+      }
+      return undefined;
+    }
+    function declare(path, saved) {
+      if (scope.active !== turn || deliverySignal.aborted || !populated(path)) return;
+      markDelivery();
+      if (saved !== undefined || !declarations.has(path)) declarations.set(path, saved);
+    }
+    const turn = { root, authorize, mark: markDelivery, signal: deliverySignal, uploads, savedFor };
     scope.active = turn;
     return {
       close() { if (scope.active === turn) scope.active = undefined; },
       cancel() { cancellation.abort(); },
-      declare(path, saved) {
-        if (scope.active !== turn || deliverySignal.aborted || !populated(path)) return;
-        markDelivery();
-        if (saved !== undefined || !declarations.has(path)) declarations.set(path, saved);
+      uploadResult(path, value) {
+        if (scope.active !== turn || deliverySignal.aborted || !populated(path) || !populated(root)) return;
+        const key = resolve(root, path);
+        if (value?.ok === true && value.status === 'uploaded') {
+          blocked.delete(key);
+          declare(path, { display: value.fileName, url: value.url });
+        } else if (value?.ok === true && value.status === 'ready') {
+          blocked.set(key, 'CONFIRM_REQUIRED');
+        } else {
+          blocked.set(key, value?.status === 'conflict' ? 'NAME_CONFLICT' : 'UPLOAD_FAILED');
+        }
       },
+      declare,
       async finish(outcome) {
         if ((uploads.size === 0 && declarations.size === 0) || (outcome.error !== undefined && outcome !== OUTCOME.empty)) return outcome;
         try {
           deliverySignal.throwIfAborted();
           if (!await authorize()) throw new ChannelError('FILE_DELIVERY_DENIED');
-          const filesToDeliver = await Promise.all(Array.from(declarations, async ([path, saved]) =>
-            [await workspaceFile(root, path), saved]));
+          const filesToDeliver = await Promise.all(Array.from(declarations, async ([path, saved]) => {
+            const local = await workspaceFile(root, path);
+            if (saved === undefined) refusal(path);
+            return [local, saved];
+          }));
           for (const [path, saved] of filesToDeliver) {
             if (saved !== undefined) uploads.set(path, deliveredFile(saved));
           }
