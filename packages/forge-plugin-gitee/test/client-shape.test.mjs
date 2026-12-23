@@ -352,6 +352,7 @@ test('AC-4/AC-5: zh/en 键集等值、占位符一致、en 不含中文；行卡
   for (const key of [
     'value.inherited',
     'value.detected',
+    'value.missing',
     'value.timeoutDefault',
     'value.host',
     'card.action.manual',
@@ -1417,4 +1418,54 @@ test('UAT Run3 Gitee: 仅剩超时 override 且清空超时后 ready=false 时�
     globalThis.fetch = previousFetch;
     runtime.resetAll();
   }
+});
+
+test('issue #1259: GiteeSection 仅在 origin=default 且 spawnable=true 时显示「已自动找到 gh」，否则显示「未找到 gh」', async () => {
+  const makeSnap = (spawnable) => {
+    const snap = JSON.parse(JSON.stringify(SNAPSHOT));
+    snap.ready = spawnable;
+    snap.entries.cliPath.origin = 'default';
+    snap.entries.cliPath.inherited = null;
+    snap.entries.cliPath.override = null;
+    snap.entries.cliPath.tool = 'gh';
+    snap.entries.cliPath.spawnable = spawnable;
+    snap.entries.cliPath.reason = spawnable ? null : 'missing';
+    return snap;
+  };
+
+  const runCase = async (spawnable) => {
+    const snap = makeSnap(spawnable);
+    let fetched = false;
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      if (String(url).startsWith('/api/forge-iam/ext-credentials')) {
+        return { ok: true, status: 200, json: async () => ({ credentials: [{ extensionId: 'gitee', state: 'UNSET_NO_HOSTED', envHitNames: [] }] }) };
+      }
+      fetched = true;
+      return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(snap)) };
+    };
+    const t = zhTranslate();
+    runtime.resetAll();
+    const render = () => {
+      runtime.reset();
+      return CLIENT.module.GiteeSection({ t });
+    };
+    try {
+      render();
+      await runtime.flushEffects();
+      await waitFor(() => fetched);
+      await tick();
+      return flatten(render()).join('\n');
+    } finally {
+      globalThis.fetch = previousFetch;
+      runtime.resetAll();
+    }
+  };
+
+  const missingText = await runCase(false);
+  assert.ok(missingText.includes('未找到 gh'), '未检测到时应显示「未找到 gh」');
+  assert.ok(!missingText.includes('已自动找到 gh'), '未检测到时不得误报「已自动找到 gh」');
+
+  const detectedText = await runCase(true);
+  assert.ok(detectedText.includes('已自动找到 gh'), 'spawnable=true 时应显示「已自动找到 gh」');
 });

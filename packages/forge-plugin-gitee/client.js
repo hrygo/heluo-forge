@@ -228,6 +228,7 @@ window.__ModuleLoader__.load({
       'field.host': '服务地址与凭据',
       'value.inherited': '沿用公共值',
       'value.detected': '已自动找到 {tool}',
+      'value.missing': '未找到 {tool}',
       'value.timeoutDefault': '{seconds} 秒（默认）',
       'value.timeout': '{seconds} 秒',
       'value.host': '由企业统一分发，无需在此修改（可在下方按需指定独立凭据）',
@@ -358,6 +359,7 @@ window.__ModuleLoader__.load({
       'field.host': 'Service endpoint and credentials',
       'value.inherited': 'Uses the shared value',
       'value.detected': 'Auto-detected {tool}',
+      'value.missing': '{tool} not found',
       'value.timeoutDefault': '{seconds} s (default)',
       'value.timeout': '{seconds} s',
       'value.host': 'Distributed by the enterprise (configure a custom override token below if needed)',
@@ -797,7 +799,8 @@ window.__ModuleLoader__.load({
           return { text: t('value.timeoutDefault', { seconds: secondsOf(entry.value) }), own: false };
         }
         if (field === 'cliPath' && entry.origin === 'default') {
-          return { text: t('value.detected', { tool: entry.tool ?? 'gh' }), own: false };
+          const tool = entry.tool ?? 'gh';
+          return { text: t(entry.spawnable === true ? 'value.detected' : 'value.missing', { tool }), own: false };
         }
         return { text: t('value.inherited'), own: false };
       }
