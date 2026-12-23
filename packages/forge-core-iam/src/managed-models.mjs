@@ -984,6 +984,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     try {
       for await (const chunk of stream) {
         if (chunk.type === 'finish') reason = chunk.reason;
+        else if (chunk.type === 'usage') observation.usage(chunk.usage?.outputTokens);
         else if (hasModelDelta(chunk)) observation.first();
         yield chunk;
       }

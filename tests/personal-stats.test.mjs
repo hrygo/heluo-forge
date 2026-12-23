@@ -114,12 +114,13 @@ test('personal statistics preserve model IDs and merge anonymous history without
   const f = setup();
   const result = emptyResult();
   const row = result.aggregations.periods.buckets.today;
-  const bucket = (key, calls, samples, sum) => ({ key, doc_count: calls,
-    successful: { doc_count: calls, response: { count: samples, sum } }, failed: { doc_count: 0 } });
+  const bucket = (key, calls, samples, sum, tokens = 0, ms = 0) => ({ key, doc_count: calls,
+    successful: { doc_count: calls, response: { count: samples, sum },
+      speed: { tokens: { value: tokens }, ms: { value: ms } } }, failed: { doc_count: 0 } });
   row.doc_count = 8;
   row.models = { doc_count: 8, names: { sum_other_doc_count: 0, buckets: [
-    bucket('team/推理-A:32B', 5, 4, 1200), bucket('custom:1234567890abcdef', 2, 1, 999),
-    bucket('custom:abcdef1234567890', 1, 0, 0),
+    bucket('team/推理-A:32B', 5, 4, 1200), bucket('custom:1234567890abcdef', 2, 1, 999, 100, 2000),
+    bucket('custom:abcdef1234567890', 1, 0, 0, 300, 10000),
   ] } };
   f.read = () => result;
   const { body } = await f.send();
@@ -127,6 +128,15 @@ test('personal statistics preserve model IDs and merge anonymous history without
     ['team/推理-A:32B', 5, 300], [null, 3, 999],
   ]);
   assert.doesNotMatch(JSON.stringify(body), /custom:/);
+  const { successful } = f.calls[0].body.aggs.periods.aggs.models.aggs.names.aggs;
+  assert.deepEqual(successful.filter.bool.filter, [{ term: { 'data.outcome': 'success' } }]);
+  assert.deepEqual(successful.aggs.speed.filter.bool.filter, [
+    { range: { 'data.output_tokens': { gt: 0 } } }, { range: { 'data.decode_ms': { gt: 0 } } },
+  ]);
+  assert.equal(successful.aggs.speed.aggs.tokens.sum.field, 'data.output_tokens');
+  assert.equal(successful.aggs.speed.aggs.ms.sum.field, 'data.decode_ms');
+  assert.equal(body.today.models[0].outputTokensPerSecond, null);
+  assert.equal(body.today.models[1].outputTokensPerSecond, 400 / 12);
   row.models.names.sum_other_doc_count = 1;
   assert.equal((await f.send()).statusCode, 503);
 });

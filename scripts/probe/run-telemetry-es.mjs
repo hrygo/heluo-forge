@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readDshVersion } from '../lib/dsh-version.mjs';
 import { catalogSkill, mappings, validEvent } from '../../packages/forge-enterprise-bundle/src/telemetry/schema.mjs';
-import { createSender } from '../../packages/forge-enterprise-bundle/src/telemetry/transport.mjs';
+import { bulkBody, createSender } from '../../packages/forge-enterprise-bundle/src/telemetry/transport.mjs';
+import { capabilitiesPath, exactFieldsFor, querySummary } from '../../packages/forge-enterprise-bundle/src/telemetry/query.mjs';
 
 const template = { index_patterns: ['heluo-telemetry-*'], settings: { number_of_shards: 1 }, mappings };
 if (process.argv.includes('--template')) {
@@ -44,12 +45,10 @@ try {
   template.settings.number_of_replicas = 0;
   const oldIndex = '/heluo-telemetry-2026.01';
   const { user_name, department, parent_department, work_no, data, ...original } = mappings.properties;
-  const { hourly_active_session_count, session_key, skill_name, crash_source, crash_reason, exit_code, ...legacyData } = data.properties;
+  const { hourly_active_session_count, session_key, skill_name, crash_source, crash_reason, exit_code,
+    output_tokens, decode_ms, ...legacyData } = data.properties;
   original.data = { ...data, properties: legacyData };
   await request(oldIndex, { settings: template.settings, mappings: { ...mappings, properties: original } });
-  await request('/_template/heluo-telemetry', template);
-  const index = '/heluo-telemetry-2026.02';
-  await request(index, {});
   const user = 'a'.repeat(64);
   const install = randomUUID();
   const profile = { name: '测试员工甲', department: '示例部门', workNo: '000123', departmentPath: '示例集团/合成中心/示例部门' };
@@ -66,6 +65,28 @@ try {
     app_version: '0.2.10-test.4',
     dsh_version: readDshVersion(),
   };
+  // Before installing a template, let ES auto-create a disposable month, then
+  // introduce speed on an already populated dynamic mapping.
+  const model = { ...previous, event_type: 'model', timestamp: '2025-11-15T00:00:00.000Z',
+    data: { model_id: 'test-model', purpose: 'inference', outcome: 'success', retry_count: 0 } };
+  const measured = (tokens, ms) => ({ ...model, event_id: randomUUID(),
+    data: { ...model.data, duration_ms: ms + 200, first_response_ms: 200, output_tokens: tokens, decode_ms: ms } });
+  const automatic = '/heluo-telemetry-2025.11';
+  const first = await request('/_bulk?refresh=true', bulkBody([model]), undefined, 'POST');
+  assert.equal(first.items[0].create.status, 201);
+  const samples = [measured(100, 2000), measured(300, 10000)];
+  const added = await request('/_bulk?refresh=true', bulkBody(samples), undefined, 'POST');
+  assert.ok(added.items.every(row => row.create.status === 201));
+  const mapping = (await request(automatic + '/_mapping'))[automatic.slice(1)].mappings;
+  for (const name of ['output_tokens', 'decode_ms']) assert.equal(mapping.properties.data.properties[name].type, 'long');
+  const now = Date.parse(model.timestamp);
+  const fields = exactFieldsFor(await request(capabilitiesPath(now)));
+  const summary = await querySummary((path, body) => request(path, body, undefined, 'POST'), user, signal, now, fields);
+  assert.equal(summary.today.models[0].calls, 3);
+  assert.equal(summary.today.models[0].outputTokensPerSecond, 400 / 12);
+  await request('/_template/heluo-telemetry', template);
+  const index = '/heluo-telemetry-2026.02';
+  await request(index, {});
   const resend = sender('dev', dev);
   assert.deepEqual((await resend([previous], signal)).accepted, [previous.event_id]);
   assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED']);
@@ -77,10 +98,19 @@ try {
   assert.deepEqual((await resend([crash], signal)).accepted, [crash.event_id]);
   assert.deepEqual((await request(oldIndex + '/_doc/' + crash.event_id))._source,
     { ...crash, data: { action: 'crash', outcome: 'failed' } });
+  assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED', 'ES_CRASH_UNMAPPED']);
+  const oldModel = { ...measured(60, 3000), timestamp: previous.timestamp };
+  assert.deepEqual((await resend([oldModel], signal)).accepted, [oldModel.event_id]);
+  const stored = (await request(oldIndex + '/_doc/' + oldModel.event_id))._source;
+  assert.deepEqual(stored.data, { ...model.data, duration_ms: 3200, first_response_ms: 200 });
   await request(oldIndex + '/_mapping', { properties: {
     user_name, department, parent_department, work_no,
-    data: { properties: { hourly_active_session_count, session_key, skill_name, crash_source, crash_reason, exit_code } },
+    data: { properties: { hourly_active_session_count, session_key, skill_name, crash_source, crash_reason, exit_code,
+      output_tokens, decode_ms } },
   } });
+  const upgradedModel = { ...oldModel, event_id: randomUUID() };
+  assert.deepEqual((await resend([upgradedModel], signal)).accepted, [upgradedModel.event_id]);
+  assert.deepEqual((await request(oldIndex + '/_doc/' + upgradedModel.event_id))._source.data, upgradedModel.data);
   const detailed = { ...crash, event_id: randomUUID() };
   assert.deepEqual((await resend([detailed], signal)).accepted, [detailed.event_id]);
   assert.deepEqual((await request(oldIndex + '/_doc/' + detailed.event_id))._source, detailed);
@@ -128,7 +158,7 @@ try {
     assert.equal(row.parent_department, row.event_type === 'app' ? undefined : '合成中心');
     assert.equal(row.work_no, row.event_type === 'app' ? undefined : profile.workNo);
   }
-  assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED', 'ES_CRASH_UNMAPPED']);
+  assert.deepEqual(warnings, ['ES_PROFILE_UNMAPPED', 'ES_CRASH_UNMAPPED', 'ES_MODEL_SPEED_UNMAPPED']);
   await assert.rejects(request(index + '/_search', null, 'svc-ci:' + writer), /ES status 403/u);
   // One session, two Beijing dates, two installations and two UTC monthly indices.
   // The hourly marker must not inflate either the seven-day total or the daily buckets.
@@ -156,7 +186,7 @@ try {
     const { preview } = await import('./stats-preview/run.mjs');
     await preview(request, process.argv.includes('--stats-smoke'));
   }
-  console.log('ES 7.17.29: six types × two endpoints, IAM labels, strict index upgrade, period session deduplication, replay, 401 and read denial passed');
+  console.log('ES 7.17.29: dynamic model speed, strict mapping upgrade, six types × two endpoints, IAM labels, period session deduplication, replay, 401 and read denial passed');
 } finally {
   compose('down', '-v');
 }

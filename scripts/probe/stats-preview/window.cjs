@@ -98,6 +98,8 @@ async function start() {
   })()`);
   assert.ok(layout.complete, 'full weeks through the last day of the month');
   assert.ok(await run("document.querySelector('.fiam-stat-details').textContent.includes('team/推理-32B:chat')"));
+  assert.deepEqual(await run("[...document.querySelectorAll('.fiam-stat-models tr > :last-child')].map(el => el.textContent)"),
+    ['平均输出速度', '33.3 tok/s', '—']);
   assert.ok(layout.beside && layout.height <= 145, 'compact calendar should sit to the right of the overview');
   assert.ok(layout.aligned, 'overview should align with the calendar and list four right-aligned values');
   assert.ok(layout.sameSize, 'overview and tools should use the same number size');
@@ -165,6 +167,9 @@ async function start() {
     const [overview, chart] = document.querySelectorAll('.fiam-stat-glance section');
     return overview.getBoundingClientRect().bottom < chart.getBoundingClientRect().top;
   })()`), 'a narrow container should stack the calendar below the overview');
+  await run("document.querySelector('.fiam-stat-models').scrollIntoView({ block: 'center' })");
+  await capture('narrow-models');
+  assert.ok(await run("document.querySelector('.fiam-stat-models table').scrollWidth <= document.querySelector('.fiam-stat-models').clientWidth"));
   assert.equal(queries, 3);
   console.log('Desktop stats: 1 query per entry, 0 on date/period changes, 1 on refresh');
   app.exit(0);

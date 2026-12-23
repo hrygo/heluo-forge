@@ -174,6 +174,24 @@ test('managed stream interruption through the installed DSH adapter', async t =>
     assert.deepEqual(result.diagnostics, []);
   });
 
+  await t.test('the native adapter reports the final output count on the original model event', async () => {
+    const usage = { choices: [], usage: { prompt_tokens: 120, completion_tokens: 60, total_tokens: 180 } };
+    const result = await runCall({
+      onResponse: res => res.write(completion(reply)),
+      onDelta(res) {
+        // Hold the response open past the millisecond resolution of the observation clock.
+        setTimeout(() => res.end(completion(null, 'stop') + 'data: ' + JSON.stringify(usage) + '\n\ndata: [DONE]\n\n'), 20);
+      },
+    });
+    assert.equal(result.posts, 1);
+    assert.equal(result.measurements.length, 1);
+    const [row] = result.measurements;
+    assert.equal(row.output_tokens, 60);
+    assert.ok(row.decode_ms > 0);
+    assert.equal(row.decode_ms, row.duration_ms - row.first_response_ms);
+    assert.doesNotMatch(JSON.stringify(row), /synthetic prompt|synthetic response|prompt_tokens|inputTokens/u);
+  });
+
   async function readAttempt(signal) {
     const prepared = await ctx.llm.prepareCall({ provider, model, signal });
     const chunks = [];

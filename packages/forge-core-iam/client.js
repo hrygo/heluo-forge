@@ -1708,7 +1708,8 @@ window.__ModuleLoader__.load({
       .fiam-stat-models :is(th,td) { padding: 10px 0 10px 8px; }
       .fiam-stat-models th { font-weight: 400; font-size: 12px; color: var(--soft); }
       .fiam-stat-models th:first-child { color: inherit; }
-      .fiam-stat-models th:nth-child(2) { width: 24%; }
+      .fiam-stat-models th:nth-child(2) { width: 20%; }
+      .fiam-stat-models td:last-child { white-space: nowrap; }
       .fiam-stat-models .fiam-stat-pair span { min-width: 6ch; }
       .fiam-stat-models tr > :first-child { padding-left: 0; text-align: left; }
       .fiam-stat-models thead th { padding-top: 0; }
@@ -1733,8 +1734,11 @@ window.__ModuleLoader__.load({
         .fiam-stat-columns { grid-template-columns: minmax(0,1fr); }
         .fiam-stat-columns > section + section { border: 0; border-top: var(--stroke) solid var(--line); margin-top: 16px; padding-top: 16px; }
         .fiam-stat-models :is(th,td) { font-size: 12px; padding-left: 4px; overflow-wrap: anywhere; }
-        .fiam-stat-models th, .fiam-stat-models th:nth-child(2) { width: 17%; }
-        .fiam-stat-models th:first-child { width: 32%; }
+        .fiam-stat-models th, .fiam-stat-models th:nth-child(2) { width: 14%; }
+        .fiam-stat-models th:first-child { width: 24%; }
+        .fiam-stat-models th:last-child { width: 20%; }
+        .fiam-stat-models th > span { display: block; }
+        .fiam-stat-models td:last-child { white-space: normal; }
         .fiam-stat-models table { table-layout: fixed; }
       }
       @media (prefers-reduced-motion: no-preference) {
@@ -5869,10 +5873,11 @@ window.__ModuleLoader__.load({
       const calls = models.reduce((sum, m) => sum + m.calls, 0);
       const title = h('h3', null, '模型使用');
       if (!calls) return h('section', { className: 'fiam-stat-card' }, title, h('p', null, '暂无模型调用记录'));
+      const headings = [[title], ['调用', '占比'], ['调用', '次数'], ['成功率'], ['平均', '首响'], ['平均', '输出速度']];
       return h('section', { className: 'fiam-stat-card fiam-stat-models' },
         h('table', { 'aria-label': '模型使用' },
-          h('thead', null, h('tr', null, ...[title, '调用占比', '调用次数', '成功率', '平均首响'].map((label, i) =>
-            h('th', { key: i, scope: 'col' }, label)))),
+          h('thead', null, h('tr', null, ...headings.map(([label, detail], i) =>
+            h('th', { key: i, scope: 'col' }, detail ? h('span', null, label) : label, detail)))),
           h('tbody', null, ...models.map(model => {
             const share = statsPercent(model.calls, calls);
             const label = model.id == null ? '其他模型'
@@ -5883,7 +5888,8 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'fiam-stat-bar', 'aria-hidden': true }, h('i', { style: { width: share } })), h('span', null, share))),
               h('td', null, statsNumber(model.calls)),
               h('td', null, statsPercent(model.successful, model.successful + model.failed)),
-              h('td', null, statsDuration(model.firstResponseMs)));
+              h('td', null, statsDuration(model.firstResponseMs)),
+              h('td', null, Number.isFinite(model.outputTokensPerSecond) ? model.outputTokensPerSecond.toFixed(1) + ' tok/s' : '—'));
           }))));
     }
 

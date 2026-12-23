@@ -8,6 +8,7 @@ import iamManifest from '../package.json' with { type: 'json' };
 import { IamError } from '../src/errors.mjs';
 import { applyModelOptions, buildThinkingLevelMap, createManagedModelRuntime, createNativeGatewayAdapter, DEFAULT_COMPACTION_BUDGET, maxSolvableMaxTokens, validateManagedModels } from '../src/managed-models.mjs';
 import { createModelFailureLogger } from '../src/model-failure-log.mjs';
+import { beginObservation } from '../src/model-observation.mjs';
 
 const configuration = { baseURL: 'https://gateway.corp.example/v1' };
 function fixture({ gatewayBaseURL = configuration.baseURL, connectionKey, ...overrides } = {}) {
@@ -99,6 +100,79 @@ function fixture({ gatewayBaseURL = configuration.baseURL, connectionKey, ...ove
 const chunks = async stream => { const result = []; for await (const chunk of stream) result.push(chunk); return result; };
 const options = { provider: 'enterprise', model: 'enterprise-chat', messages: [] };
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('model speed uses the first output delta and the last cumulative usage, without changing the stream', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const reports = [];
+  const frames = [
+    [100, { type: 'text-delta', text: '' }],
+    [800, { type: 'reasoning-delta', text: 'private-thought' }],
+    [1100, { type: 'usage', usage: { outputTokens: 7 } }],
+    [1200, { type: 'text-delta', text: 'private-text' }],
+    [3600, { type: 'usage', usage: { outputTokens: 60, inputTokens: 999, reasoningTokens: 5 } }],
+    [3800, { type: 'finish', reason: { kind: 'stop' } }],
+  ];
+  const f = fixture({
+    beginModelObservation: () => row => reports.push(row),
+    createAdapter: async () => ({
+      resolveModel: async (provider, model) => ({ provider, id: model, name: model }),
+      async *stream() { for (const [at, chunk] of frames) { now = at; yield chunk; } },
+    }),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  const prepared = await f.adapter.prepareCall(options.provider, options.model);
+  assert.deepEqual(await chunks(prepared.stream(options)), frames.map(([, chunk]) => chunk));
+  assert.deepEqual(reports, [{
+    model_id: options.model, purpose: 'inference', outcome: 'success', retry_count: 0,
+    first_response_ms: 800, duration_ms: 3800, output_tokens: 60, decode_ms: 3000,
+  }]);
+});
+
+test('model speed keeps the first delta across retries but never reuses discarded usage', () => {
+  for (const output of [undefined, 21]) {
+    let now = 0;
+    const reports = [];
+    const observation = beginObservation(() => row => reports.push(row), options, () => now);
+    observation.sent();
+    now = 100;
+    observation.first();
+    observation.usage(9);
+    observation.finish({ kind: 'error', failure: { code: 'STREAM_CLOSED' } }, true);
+    now = 500;
+    observation.resume();
+    observation.sent();
+    observation.first();
+    if (output !== undefined) observation.usage(output);
+    now = 1100;
+    observation.finish({ kind: 'stop' });
+    assert.deepEqual(reports, [{
+      model_id: options.model, purpose: 'inference', retry_count: 1, outcome: 'success', first_error_code: 'stream',
+      first_response_ms: 100, duration_ms: 1100, ...(output === undefined ? {} : { output_tokens: output, decode_ms: 1000 }),
+    }]);
+  }
+});
+
+test('model speed omits both counters on invalid samples without dropping the original observation', () => {
+  for (const [tokens, first, kind, outcome] of [
+    [10, undefined, 'stop', 'success'], [10, 500, 'stop', 'success'], [10, 20, 'aborted', 'cancelled'],
+    [10, 20, 'error', 'failed'], [10, 20, undefined, 'unknown'],
+    ...[undefined, null, '10', NaN, Infinity, 0, -1, 1.5, 2 ** 31].map(value => [value, 20, 'stop', 'success']),
+  ]) {
+    let now = 0;
+    const reports = [];
+    const observation = beginObservation(() => row => reports.push(row), options, () => now);
+    if (first !== undefined) { now = first; observation.first(); }
+    observation.usage(tokens);
+    now = 500;
+    observation.finish(kind && { kind });
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].outcome, outcome);
+    assert.equal(reports[0].duration_ms, 500);
+    assert.ok(!('output_tokens' in reports[0]) && !('decode_ms' in reports[0]));
+  }
+});
 
 test('managed gateway configuration accepts HTTP on any host and rejects invalid addresses', () => {
   assert.equal(validateManagedModels(configuration).issues, undefined);

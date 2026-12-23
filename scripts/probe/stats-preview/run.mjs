@@ -38,7 +38,8 @@ async function prepare(request, issuer, password) {
     for (let i = 0; i < 17; i++) {
       add('task', { task_type: 'turn', duration_ms: 12000 + i * 800, outcome: i === 16 ? 'cancelled' : 'completed' });
       add('model', { model_id: i < 11 ? 'deepseek-v4-pro' : 'team/推理-32B:chat', purpose: 'inference',
-        outcome: i === 2 && day % 2 ? 'failed' : 'success', retry_count: 0, first_response_ms: i < 11 ? 1800 : 900 });
+        outcome: i === 2 && day % 2 ? 'failed' : 'success', retry_count: 0, first_response_ms: i < 11 ? 1800 : 900,
+        ...(i < 2 ? { duration_ms: 1800 + (i ? 10000 : 2000), output_tokens: i ? 300 : 100, decode_ms: i ? 10000 : 2000 } : {}) });
     }
     add('task', { task_type: 'subagent', duration_ms: 90000, outcome: 'completed' });
     for (const [feature_type, feature_id, action, count] of [
@@ -64,6 +65,10 @@ async function prepare(request, issuer, password) {
   assert.deepEqual([data.today, data.last7Days, data.last30Days].map(p => p.overview.processingMs), [288000, 2016000, 8640000]);
   assert.equal(data.last7Days.tasks.completed, 112);
   assert.equal(data.last7Days.models[0].calls, 77);
+  for (const period of [data.today, data.last7Days, data.last30Days]) {
+    assert.equal(period.models[0].outputTokensPerSecond, 400 / 12);
+    assert.equal(period.models[1].outputTokensPerSecond, null);
+  }
   assert.equal(data.last7Days.models[1].id, 'team/推理-32B:chat');
   assert.deepEqual(data.today.usage, { tools: 38, skills: 11, experts: 2 });
   console.log('Stats: two devices, another owner, duplicate delivery, three windows OK');
