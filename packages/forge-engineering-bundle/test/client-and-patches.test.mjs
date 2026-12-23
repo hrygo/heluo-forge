@@ -31,6 +31,7 @@ function loadClientModule(windowOverrides = {}) {
     useEffect: () => {},
     useRef: (initial) => ({ current: initial }),
     useMemo: (fn) => fn(),
+    useCallback: (fn) => fn,
   };
 
   const exports = loaded.factory((id) => {
@@ -380,7 +381,7 @@ test('the section renders the status-driven teamflow card before the child slot 
   assert.equal(cardIndex, -1, '卡片是独立组件单元，由 React 渲染而非把组件函数结果混入 slot 列表');
   const cardNode = tree.children.find((child) => child?.type === exports.TeamflowCard);
   assert.ok(cardNode, '状态卡片必须渲染');
-  assert.equal(tree.children.indexOf(cardNode) + 1, tree.children.findIndex((child) => child?.props?.className === 'heluo-engineering-slot'), '卡片必须位于子槽位之前');
+  assert.ok(tree.children.indexOf(cardNode) < tree.children.findIndex((child) => child?.props?.className === 'heluo-engineering-slot'), '卡片必须位于子槽位之前');
   assert.equal(exports.teamflowView(teamflowT, cardNode.props.controller).title, 'teamflowLoadingLabel');
 
   let installs = 0;
@@ -614,4 +615,39 @@ test('UAT Bug #3: UpdateBar never reports up-to-date when Teamflow is not instal
     assert.doesNotMatch(text, /updateUpToDate/, `${status} 态不得误报「已是最新版本」`);
     assert.match(text, new RegExp(expectedLabel), `${status} 态应展示对应的真实状态标签 ${expectedLabel}`);
   }
+});
+
+test('IAM CLI 状态卡片：显示状态、版本、来源、位置与修复提示，不显示令牌', () => {
+  const { exports } = loadClientModule();
+  const t = (key) => key;
+  const data = {
+    state: 'not-authenticated',
+    ready: false,
+    version: '1.0.0',
+    source: 'profile',
+    entry: '/synthetic/profile/node_modules/@cli-tools/iam/bin/iam',
+    auth: { state: 'not-authenticated', credentials: 1 },
+    fix: 'server-fix',
+  };
+  const view = exports.iamCliView(t, { data });
+  assert.equal(view.state, 'not-authenticated');
+  assert.equal(view.title, 'iam.state.not-authenticated');
+  assert.equal(view.fix, 'iam.fix.not-authenticated');
+
+  const card = exports.IamCliCard({ t, controller: { data } });
+  const serialized = JSON.stringify(card);
+  assert.match(serialized, /iam\.state\.not-authenticated/u);
+  assert.match(serialized, /iamVersion/u);
+  assert.match(serialized, /iamSource/u);
+  assert.match(serialized, /\/synthetic\/profile\/node_modules\/@cli-tools\/iam\/bin\/iam/u);
+  assert.match(serialized, /iam\.fix\.not-authenticated/u);
+  assert.equal(serialized.includes('token'), false, '状态卡片不得输出令牌');
+
+  const available = exports.iamCliView(t, { data: { ...data, state: 'available', ready: true, auth: { state: 'authenticated', credentials: 2 }, fix: null } });
+  assert.equal(available.ready, true);
+  assert.equal(available.fix, null);
+
+  const loading = exports.iamCliView(t, { loading: true, data: null });
+  assert.equal(loading.state, 'loading');
+  assert.equal(loading.fix, null);
 });

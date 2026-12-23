@@ -322,3 +322,54 @@ test('未装配自检：保存仍成功但不带 selfcheck；显式端点 503（
   const explicit = await api.handleSelfCheck({ headers: WRITE_HEADERS });
   assert.equal(explicit.status, 503);
 });
+
+test('IAM CLI 状态：注入 iamReadiness 时 GET 每次重探测并合并 iamCli', async () => {
+  let calls = 0;
+  const api = createGiteeApi({
+    access: makeAccess().access,
+    iamReadiness: async () => {
+      calls += 1;
+      return { state: calls === 1 ? 'not-authenticated' : 'available', ready: calls !== 1, version: '1.0.0' };
+    },
+  });
+  const first = await api.handleGet({ query: new URLSearchParams('') });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.iamCli.state, 'not-authenticated');
+  assert.equal(first.body.ready, true, '原有 Gitee 快照字段不变');
+  const second = await api.handleGet({});
+  assert.equal(second.body.iamCli.state, 'available');
+  assert.equal(calls, 2, '每次 GET 都重新探测');
+});
+
+test('Gitee 保存与自检返回的 snapshot 也合并 IAM CLI 状态', async () => {
+  const iamReadiness = async () => ({ state: 'not-authenticated', ready: false, fix: '请执行 iam auth login。' });
+  const { access } = makeAccess({ save: async () => ({ ok: true, snapshot: { ...SNAPSHOT, revision: 'rev-next' } }) });
+  const api = createGiteeApi({ access, now: () => Date.parse(AT), iamReadiness });
+  const saved = await post(api, { revision: SNAPSHOT.revision, fields: {} });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.snapshot.iamCli.state, 'not-authenticated');
+  assert.equal(saved.body.snapshot.iamCli.ready, false);
+
+  const selfcheckApi = createGiteeApi({
+    access,
+    now: () => Date.parse(AT),
+    iamReadiness,
+    selfcheck: { check: async () => ({ ok: false, started: false, reason: 'not-spawnable', exitCode: null, durationMs: 0, output: '' }) },
+  });
+  const checked = await selfcheckApi.handleSelfCheck({ headers: WRITE_HEADERS });
+  assert.equal(checked.status, 200);
+  assert.equal(checked.body.snapshot.iamCli.state, 'not-authenticated');
+});
+
+test('Gitee IAM CLI 状态探测异常时 GET 与保存均 fail-closed', async () => {
+  const { access } = makeAccess({ save: async () => ({ ok: true, snapshot: SNAPSHOT }) });
+  const api = createGiteeApi({ access, now: () => Date.parse(AT), iamReadiness: async () => { throw new Error('probe crashed'); } });
+  const get = await api.handleGet({});
+  assert.equal(get.status, 200);
+  assert.equal(get.body.iamCli.state, 'probe-failed');
+  assert.equal(get.body.iamCli.ready, false);
+
+  const saved = await post(api, { revision: SNAPSHOT.revision, fields: {} });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.snapshot.iamCli.state, 'probe-failed');
+});

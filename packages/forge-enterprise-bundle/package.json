@@ -34,7 +34,8 @@
     "./package.json": "./package.json",
     "./reflow": "./src/reflow.mjs",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./iam-cli-readiness": "./src/iam-cli-readiness.mjs"
   },
   "files": [
     "src",

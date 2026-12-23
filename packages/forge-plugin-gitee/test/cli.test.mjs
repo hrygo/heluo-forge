@@ -714,3 +714,42 @@ test('托管注入返回的凭据只进业务调用，不进本地 git（issue #
   assert.equal(git.options.env.GITEE_TOKEN, undefined, '本地 git 读取不得收到任何凭据');
   assert.equal(git.options.env.PATH, '/synthetic/bin');
 });
+
+test('IAM CLI 使用前门禁：未就绪时 Gitee 调用零子进程，本地 git 读取不受影响', async () => {
+  const { execFile, calls } = fakeExecFile(() => ({ stdout: '' }));
+  let gateCalls = 0;
+  const runner = createGiteeRunner({
+    execFile,
+    env: {},
+    requireIamCli: async () => { gateCalls += 1; return { ready: false, state: 'not-authenticated', fix: '请执行 iam auth login。' }; },
+  });
+  await assert.rejects(runner.run({ bin: BIN, args: ['issue', 'list', '--json'] }), (error) => {
+    assert.equal(error instanceof GiteeCliError, true);
+    assert.equal(error.code, 'IAM_CLI_NOT_READY');
+    assert.match(error.message, /not-authenticated/u);
+    return true;
+  });
+  await assert.rejects(runner.runGit({ args: ['push', 'origin', 'HEAD'], purpose: 'git.push' }), (error) => {
+    assert.equal(error.code, 'IAM_CLI_NOT_READY');
+    return true;
+  });
+  assert.equal(calls.length, 0, '门禁拒绝时不得启动 gitee CLI 或远端 git');
+
+  // 本地 git 读取不需要认证：不触发 IAM 门禁，仍可执行。
+  const before = gateCalls;
+  await runner.runGit({ args: ['status', '--short'], purpose: 'git.snapshot' });
+  assert.equal(calls.length, 1);
+  assert.equal(gateCalls, before, '本地 git 读取不得被 IAM 门禁挡住');
+});
+
+test('IAM CLI 使用前门禁：就绪后 Gitee 调用正常启动', async () => {
+  const { execFile, calls } = fakeExecFile(() => ({ stdout: '[]' }));
+  const runner = createGiteeRunner({
+    execFile,
+    env: {},
+    requireIamCli: async () => ({ ready: true, state: 'available' }),
+  });
+  const result = await runner.run({ bin: BIN, args: ['issue', 'list', '--json'] });
+  assert.equal(result.exitCode, 0);
+  assert.equal(calls.length, 1);
+});

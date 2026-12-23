@@ -51,6 +51,7 @@ import { GITEE_API_PREFIX, GITEE_CONFIG_ROUTE, createGiteeApi, toNodeRoute } fro
 import { createSelfCheck } from './selfcheck.mjs';
 import { createGiteeAdapter } from './gitee-adapter.mjs';
 import { createGiteeRunner, detectPersistentToken } from './gitee-cli.mjs';
+import { iamCliReadiness } from '@heluo/forge-enterprise-bundle/iam-cli-readiness';
 import {
   GITEE_CREDENTIAL_DESCRIPTOR,
   createGiteeResolveChildEnv,
@@ -272,13 +273,25 @@ function profileGiteeBin(ctx) {
  * 优先从企业底座运行期依赖管理（`forgeEnterpriseBase.deps.resolve('gitee-cli')`）获取受管 gh 路径，
  * 未就绪时兼容回落到 profile `node_modules/.bin`。
  */
-function managedGiteeBin(ctx) {
+function runtimeDepsOf(ctx) {
   const base = typeof ctx?.get === 'function' ? ctx.get('forgeEnterpriseBase') : undefined;
-  const resolved = typeof base?.deps?.resolve === 'function' ? base.deps.resolve('gitee-cli') : null;
+  return base?.deps ?? null;
+}
+
+function managedGiteeBin(ctx) {
+  const deps = runtimeDepsOf(ctx);
+  const resolved = typeof deps?.resolve === 'function' ? deps.resolve('gitee-cli') : null;
   if (resolved?.ready === true && typeof resolved.binPath === 'string' && resolved.binPath !== '') {
     return resolved.binPath;
   }
   return profileGiteeBin(ctx);
+}
+
+function iamCliCheckerOf(ctx) {
+  const profileDir = profileDirectoryOf(ctx);
+  const hasRuntimeDeps = runtimeDepsOf(ctx) !== null;
+  if (profileDir === null && !hasRuntimeDeps) return null;
+  return () => iamCliReadiness({ runtimeDeps: runtimeDepsOf(ctx), profileDir, env: process.env });
 }
 
 /**
@@ -289,6 +302,11 @@ function hasExplicitCliPath(snapshot, config) {
   const origin = snapshot !== null && typeof snapshot === 'object' ? snapshot.entries?.cliPath?.origin : undefined;
   if (typeof origin === 'string') return origin !== 'default';
   return config !== null && typeof config === 'object' && typeof config.cliPath === 'string' && config.cliPath.trim() !== '';
+}
+
+function profileDirectoryOf(ctx) {
+  const profileContext = typeof ctx?.get === 'function' ? ctx.get('profileContext') : undefined;
+  return typeof profileContext?.dir === 'string' && profileContext.dir !== '' ? profileContext.dir : null;
 }
 
 function buildFaces({ policy, resolved, ctx = null, access = null, profileBin = null }) {
@@ -309,6 +327,8 @@ function buildFaces({ policy, resolved, ctx = null, access = null, profileBin = 
     // 落盘凭据的处置策略归配置层（缺省 'warn'）：'block' 只留给合规场景。
     persistentTokenPolicy: resolved.persistentToken,
     resolveChildEnv,
+    // IAM CLI 使用前门禁：gitee CLI 与远端 git 调用前优先从 runtime-deps 解析并探测认证状态。
+    requireIamCli: iamCliCheckerOf(ctx),
   });
   let git;
   try {
@@ -716,6 +736,8 @@ export function apply(ctx, rawConfig = {}) {
       save: (options) => service.saveGiteeConfig(options),
     },
     snapshot: (request) => refreshSnapshot({ refresh: request?.refresh === true }),
+    // IAM CLI 状态（issue #1203）：每次 GET 优先从 runtime-deps 解析并重探测认证状态。
+    iamReadiness: iamCliCheckerOf(ctx),
   });
   const giteeRoute = toNodeRoute(giteeApi);
   let disposeRoute = null;
