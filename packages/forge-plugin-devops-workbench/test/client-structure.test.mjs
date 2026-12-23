@@ -1879,8 +1879,8 @@ test('TopBar 分队选择、进展板悬停收敛、动态 brandStore 与无 URL
       name: '示例用户1',
       defaultTeamId: 'team-mock-001',
       teams: [
-        { id: 'team-mock-001', name: '示例分队1（研发一组）', preferred: true, belongTo: true },
-        { id: 'team-mock-002', name: '示例分队2（开发二组）', preferred: false, belongTo: false },
+        { id: 'team-mock-001', name: '示例分队1（研发一组）', parentId: 'grp-1', parentName: '示例研发小组', preferred: true, belongTo: true },
+        { id: 'team-mock-002', name: '示例分队2（开发二组）', parentId: 'grp-2', parentName: '示例开发小组', preferred: false, belongTo: false },
       ],
     },
     activeTeam: { id: 'team-mock-001', name: '示例分队1（研发一组）' },
@@ -1968,15 +1968,32 @@ test('TopBar 分队选择、进展板悬停收敛、动态 brandStore 与无 URL
     rdpPlatformName: '动态RDP',
   });
 
-  // 2. TopBar 分队选择器默认选中 defaultTeamId 并持久化 activeTeamId
+  // 2. TopBar 分队选择器默认选中 defaultTeamId，展开后展示默认/归属徽标与所属小组，并持久化 activeTeamId
   const teamSelect = findNodeByTestId(tree, 'wb-team-select');
   assert.ok(teamSelect, '存在分队时必须渲染 TopBar 分队下拉框 wb-team-select');
-  assert.equal(teamSelect.props.value, 'team-mock-001');
-  teamSelect.props.onChange({ target: { value: 'team-mock-002' } });
+  assert.equal(teamSelect.props['data-value'], 'team-mock-001');
+  assert.ok(JSON.stringify(teamSelect).includes('示例分队1（研发一组）'));
+  teamSelect.props.onClick();
+  tree = rerender();
+  const teamDropdown = findNodeByTestId(tree, 'wb-team-dropdown');
+  assert.ok(teamDropdown, '点击分队按钮后必须展开自定义分队下拉面板 wb-team-dropdown');
+  const opt1 = findNodeByTestId(tree, 'wb-team-option-team-mock-001');
+  const opt2 = findNodeByTestId(tree, 'wb-team-option-team-mock-002');
+  assert.ok(opt1 && opt2);
+  const opt1Text = JSON.stringify(opt1);
+  const opt2Text = JSON.stringify(opt2);
+  assert.ok(opt1Text.includes('默认'), 'preferred=true 的分队必须渲染「默认」徽标');
+  assert.ok(opt1Text.includes('归属'), 'belongTo=true 的分队必须渲染「归属」徽标');
+  assert.ok(opt1Text.includes('示例研发小组'), '存在 parentName 时必须展示所属小组');
+  assert.equal(opt2Text.includes('默认'), false, '普通分队不得显示「默认」徽标');
+  assert.equal(opt2Text.includes('归属'), false, '普通分队不得显示「归属」徽标');
+  assert.ok(opt2Text.includes('示例开发小组'));
+  opt2.props.onClick();
   await new Promise((r) => setTimeout(r, 15));
   assert.deepEqual(savedPrefs, [{ activeTeamId: 'team-mock-002' }]);
   tree = rerender();
-  assert.equal(findNodeByTestId(tree, 'wb-team-select').props.value, 'team-mock-002');
+  assert.equal(findNodeByTestId(tree, 'wb-team-select').props['data-value'], 'team-mock-002');
+  assert.equal(findNodeByTestId(tree, 'wb-team-dropdown'), null, '选中分队后下拉面板应收起');
 
   // 3. 非可点击 KPI 与进行中胶囊均不带 heluo-wb-clickable 且无 title/onClick；5 阶段节点（如已受理）仍带 heluo-wb-clickable 与 onClick
   const totalKpi = findNodeByTestId(tree, 'wb-kpi-req-total');
@@ -2631,4 +2648,106 @@ test('P2 评审修复回归：appendLocalFiles 批处理下同步设置超限错
   const missedOut = await bridgeMissed.writeDraftInNewSession('test prompt', []);
   assert.equal(missedOut.ok, false);
   assert.equal(missedOut.target, 'new-session-callback-missed');
+});
+
+test('TeamDropdown supports full-list search by team/group name, omits group row when empty, and never mislabels fallback item as 默认', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+
+  const manyTeams = [
+    { id: 't-fallback', name: '示例兜底分队', parentId: '', parentName: '', preferred: false, belongTo: false },
+    { id: 't-belong', name: '示例仅归属分队', parentId: 'g-special', parentName: '示例特色小组', preferred: false, belongTo: true },
+    ...Array.from({ length: 10 }, (_, idx) => ({
+      id: `t-more-${idx + 1}`,
+      name: `示例扩展分队${idx + 1}`,
+      parentId: `g-${idx + 1}`,
+      parentName: `示例扩展小组${idx + 1}`,
+      preferred: false,
+      belongTo: false,
+    })),
+  ];
+
+  const mockBoot = {
+    ok: true,
+    ready: true,
+    isLoopbackEndpoint: false,
+    profile: {
+      loginCode: '000001',
+      name: '示例用户1',
+      defaultTeamId: 't-fallback',
+      teams: manyTeams,
+    },
+    activeTeam: manyTeams[0],
+    brand: {
+      orgShortName: '示例企业',
+      uiLabels: { workbenchTitle: 'DOP 工作台', dopPlatformName: 'DOP', rdpPlatformName: 'RDP' },
+    },
+    preferences: {
+      rolePreset: 'req_mgr',
+      visibleBoards: ['requirement'],
+      boardOrder: ['requirement'],
+      visibleDomains: ['requirement'],
+      domainOrder: ['requirement'],
+      activeTeamId: '',
+    },
+  };
+
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime: treeHarness.hooksRuntime,
+    fetchImpl: async (url) => {
+      if (url.includes('/bootstrap')) return { ok: true, status: 200, json: async () => mockBoot };
+      if (url.includes('/summary')) return { ok: true, status: 200, json: async () => ({ ok: true, todos: { totalCount: 0, categories: {} }, boards: {} }) };
+      return { ok: true, status: 200, json: async () => ({ ok: true, requirements: { items: [] }, stories: { items: [] } }) };
+    },
+  });
+
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-team-search' }));
+
+  rerender();
+  await new Promise((r) => setTimeout(r, 20));
+  let tree = rerender();
+
+  // 打开下拉面板
+  findNodeByTestId(tree, 'wb-team-select').props.onClick();
+  tree = rerender();
+
+  // 1. 兜底选中项无 preferred / belongTo 时不得误标「默认」或「归属」，无 parentName 时不渲染小组行
+  const fallbackOpt = findNodeByTestId(tree, 'wb-team-option-t-fallback');
+  assert.ok(fallbackOpt);
+  const fallbackText = JSON.stringify(fallbackOpt);
+  assert.equal(fallbackText.includes('默认'), false, '兜底回退项不得误标「默认」');
+  assert.equal(fallbackText.includes('归属'), false);
+  assert.equal(fallbackText.includes('heluo-wb-team-opt-group'), false, '无 parentName 时不应渲染空白小组行');
+
+  // 2. 仅 belongTo=true 的分队仅标「归属」不标「默认」
+  const belongOpt = findNodeByTestId(tree, 'wb-team-option-t-belong');
+  assert.ok(belongOpt);
+  const belongText = JSON.stringify(belongOpt);
+  assert.equal(belongText.includes('默认'), false);
+  assert.equal(belongText.includes('归属'), true);
+  assert.equal(belongText.includes('示例特色小组'), true);
+
+  // 3. 超过 8 条时展示搜索框，并支持按小组名与分队名过滤
+  const searchInput = findNodeByTestId(tree, 'wb-team-search');
+  assert.ok(searchInput, '超过 8 条分队时必须展示搜索框 wb-team-search');
+  searchInput.props.onChange({ target: { value: '特色小组' } });
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-team-option-t-belong'), '按小组名过滤必须命中所属分队');
+  assert.equal(findNodeByTestId(tree, 'wb-team-option-t-fallback'), null);
+
+  findNodeByTestId(tree, 'wb-team-search').props.onChange({ target: { value: '扩展分队9' } });
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-team-option-t-more-9'), '按分队名过滤必须命中目标分队');
+  assert.equal(findNodeByTestId(tree, 'wb-team-option-t-belong'), null);
+
+  findNodeByTestId(tree, 'wb-team-search').props.onChange({ target: { value: '不存在的关键字' } });
+  tree = rerender();
+  assert.ok(JSON.stringify(findNodeByTestId(tree, 'wb-team-dropdown')).includes('未找到匹配的分队或小组'));
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
 });

@@ -5,7 +5,7 @@
  *   1. Authorization 头使用裸令牌格式，严禁添加 Bearer 前缀；
  *   2. HTTP 403（JSON Access Denied 或纯文本 Access Denied）：IAM 模式下刷新令牌重试至多 1 次，
  *      仍失败则归一为 UPSTREAM_AUTH_DENIED；
- *   3. /uam/api/user/myProfile 使用白名单字段投影，丢弃 teams 等超大数组。
+ *   3. /uam/api/user/myProfile 使用白名单字段投影，全量保留轻量化分队摘要并剥离 roles/permissions 等重型权限数组。
  */
 import { Buffer } from 'node:buffer';
 import { ERROR_CODES, WorkbenchError } from './errors.mjs';
@@ -160,14 +160,17 @@ export function projectMyProfile(raw) {
 
   const rawTeams = Array.isArray(src.teams) ? src.teams : [];
   const seenTeamIds = new Set();
-  const teams = [];
-  for (let i = 0; i < rawTeams.length && teams.length < 100; i += 1) {
+  const preferredAndBelong = [];
+  const preferredOnly = [];
+  const belongOnly = [];
+  const otherTeams = [];
+  for (let i = 0; i < rawTeams.length; i += 1) {
     const t = rawTeams[i];
     if (!t || typeof t !== 'object') continue;
     const id = String(t.id ?? '').trim();
     if (!id || seenTeamIds.has(id)) continue;
     seenTeamIds.add(id);
-    teams.push(Object.freeze({
+    const projected = Object.freeze({
       id,
       name: String(t.name ?? '').trim() || id,
       parentId: String(t.parent?.id ?? t.parentId ?? '').trim(),
@@ -176,8 +179,18 @@ export function projectMyProfile(raw) {
       belongTo: Boolean(t.belongTo),
       asd: Boolean(t.asd),
       pcm: Boolean(t.pcm),
-    }));
+    });
+    if (projected.preferred && projected.belongTo) {
+      preferredAndBelong.push(projected);
+    } else if (projected.preferred) {
+      preferredOnly.push(projected);
+    } else if (projected.belongTo) {
+      belongOnly.push(projected);
+    } else {
+      otherTeams.push(projected);
+    }
   }
+  const teams = [...preferredAndBelong, ...preferredOnly, ...belongOnly, ...otherTeams];
 
   const defaultTeam = teams.find((t) => t.preferred)
     ?? teams.find((t) => t.belongTo)
