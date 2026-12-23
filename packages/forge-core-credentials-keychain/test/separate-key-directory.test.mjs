@@ -246,7 +246,7 @@ test('symlinked or unsafe key directories fail closed', { skip: process.platform
   assert.equal(existsSync(unsafe), false);
 });
 
-test('direct stores reject repositories reached through a symlinked parent', { skip: process.platform === 'win32' }, async (t) => {
+test('direct stores allow directories under a git work tree or symlinked git parent', { skip: process.platform === 'win32' }, async (t) => {
   const f = fixture(t);
   const repository = join(f.root, 'repository');
   mkdirSync(join(repository, '.git'), { recursive: true });
@@ -254,35 +254,21 @@ test('direct stores reject repositories reached through a symlinked parent', { s
   symlinkSync(repository, alias);
   const directory = join(alias, 'credentials');
   const store = f.open(directory);
-  await assert.rejects(store.set(ref, 'synthetic'), { code: 'CRED_STORE_PATH_CONFLICT' });
-  assert.equal(existsSync(directory), false);
-  assert.equal(existsSync(`${directory}.keys`), false);
+  await store.set(ref, 'synthetic');
+  assert.equal(await store.get(ref), 'synthetic');
+  assert.equal(existsSync(separateKey(directory)), true);
 });
 
-test('an existing data directory inside a repository is rejected before any marker is opened', async (t) => {
+test('an existing data directory under an ancestor .git directory initializes normally', async (t) => {
   const f = fixture(t);
   const repository = join(f.root, 'existing-repository');
   const directory = join(repository, 'data');
   mkdirSync(join(repository, '.git'), { recursive: true });
   mkdirSync(directory, { mode: 0o700 });
-  const marker = join(directory, 'credentials.sqlite.init');
-  const original = fs.openSync;
   const store = f.open(directory);
-  let markerOpened = false;
-  try {
-    fs.openSync = (path, ...args) => {
-      if (path === marker) markerOpened = true;
-      return original(path, ...args);
-    };
-    syncBuiltinESMExports();
-    await assert.rejects(store.set(ref, 'synthetic'), { code: 'CRED_STORE_PATH_CONFLICT' });
-    assert.equal(markerOpened, false);
-    assert.deepEqual(fs.readdirSync(directory), []);
-    assert.equal(existsSync(`${directory}.keys`), false);
-  } finally {
-    fs.openSync = original;
-    syncBuiltinESMExports();
-  }
+  await store.set(ref, 'synthetic');
+  assert.equal(await store.get(ref), 'synthetic');
+  assert.equal(existsSync(separateKey(directory)), true);
 });
 
 test('concurrent first writers share a separated keyring and rotated backups preserve all keys', { timeout: 15000 }, async (t) => {

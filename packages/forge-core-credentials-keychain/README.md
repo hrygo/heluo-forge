@@ -31,7 +31,7 @@
 ## 装配与读取
 
 - **组合顺序与隔离门禁**：企业组合须先挂载本包并禁用官方 `dsh-credentials-local`，再挂载 `@heluo/forge-core-iam`。组合根将内置 SQLite 后端绑定到当前 provider 并注册独立 `iam-client-secret-source`（只读 `iam-client-secret/<ref>` 保留域，通用读写与枚举不可访问；管理员预置与轮换见[凭据访问说明](../forge-core-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)）。事件监听失败日志不记录键名或秘密。
-- **目录解析与环境变量**：`storeDirectory` 须位于 Git 工作区外，省略时采用平台用户目录：
+- **目录解析与环境变量**：`storeDirectory` 省略时采用平台用户目录：
   - macOS：`~/Library/Application Support/HeluoForge`
   - Windows：`%LOCALAPPDATA%/HeluoForge`（`LOCALAPPDATA` 缺失或非绝对路径时退至用户目录 `AppData/Local/HeluoForge`）
   - Linux：`$XDG_DATA_HOME/HeluoForge`（无效时 `~/.local/share/HeluoForge`，不自动迁移旧默认目录）

@@ -741,9 +741,9 @@ test('identified V1 refresh bridge checks pending rotation and the session ident
 test('client-secret set surfaces sanitized underlying error code without leaking paths', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'heluo-iam-provision-err-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const repoDir = join(root, 'repo');
-  await mkdir(join(repoDir, '.git'), { recursive: true });
-  const storeDir = join(repoDir, 'store');
+  const storeDir = join(root, 'store');
+  await mkdir(`${storeDir}.keys`, { mode: 0o700 });
+  await writeFile(join(`${storeDir}.keys`, 'credentials.sqlite'), 'synthetic', { mode: 0o600 });
   const cli = fileURLToPath(new URL('../bin/heluo-forge.mjs', import.meta.url));
   const result = await new Promise((resolveRun) => {
     const child = spawn(process.execPath, [
@@ -762,7 +762,7 @@ test('client-secret set surfaces sanitized underlying error code without leaking
     child.stdin.end('synthetic-secret');
   });
   assert.equal(result.code, 4);
-  assert.match(result.stderr, /IAM_CLIENT_SECRET_PROVISION_FAILED: .*KEYCHAIN_FILE_INSIDE_REPOSITORY/u);
+  assert.match(result.stderr, /IAM_CLIENT_SECRET_PROVISION_FAILED: .*CRED_STORE_PATH_CONFLICT/u);
   assert.doesNotMatch(result.stderr, /heluo-iam-provision-err/u);
 });
 

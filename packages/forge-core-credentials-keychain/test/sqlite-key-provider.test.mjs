@@ -294,18 +294,17 @@ test('a non-function exists member fails closed instead of falling back to a fil
   assert.equal(existsSync(directory), false);
 });
 
-test('a non-file key source still rejects a database in a repository', async (t) => {
+test('a non-file key source allows a database under a git work tree', async (t) => {
   const f = await fixture(t);
   const repository = join(f.root, 'repository');
   mkdirSync(join(repository, '.git'), { recursive: true });
   const directory = join(repository, 'store');
   const store = f.open(directory, memoryKeys().provider);
-  await assert.rejects(store.get(ref), { code: 'CRED_STORE_PATH_CONFLICT' });
-  await assert.rejects(store.set(ref, 'synthetic'), { code: 'CRED_STORE_PATH_CONFLICT' });
-  assert.equal(existsSync(directory), false);
+  await store.set(ref, 'synthetic');
+  assert.equal(await store.get(ref), 'synthetic');
 });
 
-test('a non-file key source rejects a repository reached through a symlink', { skip: process.platform === 'win32' }, async (t) => {
+test('a non-file key source allows a database under a symlinked git parent', { skip: process.platform === 'win32' }, async (t) => {
   const f = await fixture(t);
   const repository = join(f.root, 'repository');
   mkdirSync(join(repository, '.git'), { recursive: true });
@@ -313,6 +312,6 @@ test('a non-file key source rejects a repository reached through a symlink', { s
   symlinkSync(repository, alias);
   const directory = join(alias, 'store');
   const store = f.open(directory, memoryKeys().provider);
-  await assert.rejects(store.set(ref, 'synthetic'), { code: 'CRED_STORE_PATH_CONFLICT' });
-  assert.equal(existsSync(directory), false);
+  await store.set(ref, 'synthetic');
+  assert.equal(await store.get(ref), 'synthetic');
 });
