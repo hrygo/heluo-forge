@@ -6,13 +6,13 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-031 |
 | 文档名称 | 小原AI助手通道插件详细设计 |
-| 版本 | V0.35.6 |
+| 版本 | V0.36.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-22 |
+| 最后更新 | 2026-12-23 |
 | 门禁 | G1 对端报文、身份映射、SDK 与装配取证。G2 企业链路与目标平台联调 |
 | 确认人 | 项目负责人（当前用户） |
 | 文件交付与桌面同步确认范围 | 2026-11-26，限小原AI助手创建的 DSH 会话，复用 `input`、`interaction`、`result`。文件列表随最终回包交付。 |
@@ -47,7 +47,7 @@ Windows x64、macOS ARM64、Linux x86_64 和 Linux ARM64 客户端使用随包�
 | `agent/inbox/inserted`、`agent/pre-step` | 同步已关联会话中的桌面输入，跟踪实际开始的原生轮次 |
 | `agent.ctx.tools.register`、`agent.ctx.systemPrompt.section` | 在关联 Agent 中提供文件登记工具和交付指引 |
 | `agent/assistant-stream` | 读取当前交办轮次的思考状态与可见文本增量 |
-| `tools/execute`、`tools/result` | 按当前轮次的原生 `tool/call` 关联已获准的分派和最终工具结果，读取 `save_to_cloud_docs` 成功返回的文件链接 |
+| `tools/execute`、`tools/result` | 按当前轮次的原生 `tool/call` 关联已获准的分派和最终工具结果，读取 `forge_docs_upload` 及旧工具 `save_to_cloud_docs` 成功返回的文件链接 |
 | `approval/request`、`user-questions/request`、`ctx.typertGateway.wireStream`、`ctx.connection.createPeer/createSharedFetchHandler` | 等待项出现时接入 DSH 原生事件流。通过同一 DSH Peer 提交对应等待项的决定 |
 | `ctx.profileContext` | 定位此实例的数据目录和固定机器人编号 |
 | `ctx.get('forgeEnterpriseBase').network.zone` | 读取安装期网络区域，在已交付的两个环境里选定本次使用的一个 |
@@ -130,7 +130,13 @@ Host 由已保存的小原会话映射反查 DSH 原生会话归属。对关联�
 
 建立有效绑定后，Host 在小原会话的 Agent 作用域装配一次 `deliver_file` 和成品交付提示。工具在当前轮次校验工作区路径并等待实际上传结果。成功时工具确认文件已上传，失败时向 Agent 返回脱敏的失败原因与可取得的阶段、HTTP 状态和服务端错误码。文件交付通过 `forgeCloudDocs.publish` 使用单独装配且已授权的云文档服务。Host 在交付时读取该能力，普通文本交办独立执行。升级时忽略旧版的文件交付目标和上传地址。
 
-Host 收集该会话本轮由原生 `present` 声明的工作区成品，轮次成功后上传尚未交付的文件。当前轮次调用 `save_to_cloud_docs` 成功时，Host 复用工具返回的文件显示名和访问地址。同一轮次按工作区内的真实路径合并交付记录。文件列表只取本轮明确交付的成品。
+Host 收集该会话本轮由原生 `present` 声明的工作区成品，轮次成功后上传尚未交付的文件。同一轮次按工作区内的真实路径合并交付记录。文件列表只取本轮明确交付的成品。
+
+**云文档交付接口。** 受信 Host 在同一 profile 内按需调用 `forgeCloudDocs.publish({ root, path, signal })`，参数来自当前工作区、校验后的文件绝对路径和交办取消信号。工作区由调用方指定，此接口无法隔离同进程的恶意插件。云文档插件核验 IAM 员工、云文档授权归属和工作区文件限制，复用上传工具的传输与提交逻辑。自动交付仅写入明确标记为个人盘的根目录，拒绝符号链接、受保护文件、超限文件及同名覆盖。缺少个人盘、无法确认是否同名或当前身份改变时停止。手填工号不能用于文件交付。
+
+- 成功返回 `{ ok: true, file: { display, url } }`。失败返回 `{ ok: false, code }`，通道按固定错误码提示处理方式。已提交但没有可用链接时报告失败，避免再次上传。
+- `forge_docs_upload` 的结果仅在当前会话、当前轮次、执行成功且 `ok === true`、`status === 'uploaded'` 时登记。按 `filePath` 关联本地文件，用云端 `fileName` 和 `url` 构造卡片，重命名时保留云端名称。旧工具 `save_to_cloud_docs` 仍使用 `path` 与 `display`。后续 `deliver_file` 或 `present` 复用已有结果。
+- 上传工具首次调用只做预检。`ready` 和 `conflict` 都要等待确认，期间 `deliver_file` 和 `present` 不会替该文件发起上传。上传被拒时，通道不会代为重试。用户决定后上传成功，按最终结果交付。决策令牌、授权信息和本机路径均不进入文件卡片。
 
 Host 在 `result.data.files` 中提供每份成品的显示名和访问地址，正文中的本机链接保留显示文字。回包重投复用保存的正文和文件列表。上传失败时，Host 将交付原因写入失败回包。取消会通知正在执行的上传，已提交的云端文件由云文档保留。确认中断或含文件列表的报文超过 1 MiB 时，回包说明交付状态，成品保留在工作区。 [文件投递契约](../../contracts/yxim-dsh-channel.md#36-桌面消息同步与文件投递)
 
@@ -147,6 +153,8 @@ Host 在 `result.data.files` 中提供每份成品的显示名和访问地址，
 本地验证使用合成身份、工作区和消息。覆盖同源管理鉴权、绑定接口、工作区选择、任务排序、按 `requestId` 去重、`seq` 回显、`/new` 与 `/stop`、掉线重投、数据库重启恢复与回包加密。安装包按仓库检查器核验。企业联调按[契约 §5.3](../../contracts/yxim-dsh-channel.md#53-验收要求)检查真实接口、身份匹配、原生 SDK、平台和组合装配。
 
 ## 实现与验证记录
+
+小原与 WPS 的[文件交付验证](forge-docs.md#小原与-wps-文件交付验证)覆盖上传预检、卡片复用与隔离宿主装配。
 
 | 验证层级 | 2026-11-20 结果 |
 |---|---|

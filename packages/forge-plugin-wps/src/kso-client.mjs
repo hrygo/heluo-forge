@@ -286,7 +286,13 @@ export function buildUri(path, query) {
  *   logger?: (event: string, fields: object) => void,
  * }} deps
  */
-export function createKsoClient({ config, broker, signer, logger }) {
+export function createKsoClient({ config, broker, signer, logger, signal, check }) {
+  function requestSignal(ms) {
+    check?.();
+    const timeout = AbortSignal.timeout(ms);
+    return signal ? AbortSignal.any([signal, timeout]) : timeout;
+  }
+
   const root = config.ksoBaseUrl.replace(/\/+$/, '');
   // 前缀可配：私有化是 `/openapi`，公有云（`openapi.wps.cn`）应为空串。
   const prefix = config.apiPrefix ?? API_PREFIX;
@@ -308,6 +314,7 @@ export function createKsoClient({ config, broker, signer, logger }) {
   async function request(path, { method = 'GET', query, body, tool = '', raw = false, accessToken } = {}) {
     // `signUri` 不含 `/openapi`，`url` 含；两者必须来自同一个 `buildUri` 结果，
     // 只是拼 URL 时补前缀——不要各自拼 query，否则签名与发送会差一个字节。
+    check?.();
     const signUri = buildUri(path, query);
     const url = `${root}${prefix}${signUri}`;
     // 显式 token 只给登录链路用：换票刚拿到 token、还没落库，此时 `broker.getAccessToken()`
@@ -333,13 +340,14 @@ export function createKsoClient({ config, broker, signer, logger }) {
     };
     if (payload !== null) headers['content-type'] = contentType;
 
+    const requestAbort = requestSignal(config.httpTimeoutMs);
     let res;
     try {
       res = await fetch(url, {
         method,
         headers,
         body: payload ?? undefined,
-        signal: AbortSignal.timeout(config.httpTimeoutMs),
+        signal: requestAbort,
       });
     } catch (err) {
       throw fromFetchError(err, { tool });
@@ -805,15 +813,14 @@ export function createKsoClient({ config, broker, signer, logger }) {
         }
       }
 
+      const uploadAbort = requestSignal(transferTimeoutOf(config));
       let res;
       try {
         res = await fetch(url, {
           method: normalizeStoreMethod(method),
           headers: hdrs,
           body,
-          // 数据面：上传投递用独立的 transferTimeoutMs（默认 5 分钟），
-          // 不再与控制面 httpTimeoutMs 共用一个会把大文件误判超时的数值。
-          signal: AbortSignal.timeout(transferTimeoutOf(config)),
+          signal: uploadAbort,
         });
       } catch (err) {
         throw fromFetchError(err, { tool });

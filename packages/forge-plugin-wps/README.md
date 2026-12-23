@@ -7,11 +7,11 @@
 | 形态 | 独立单安装单元（下游扩展）：`cordis.patch.yml`（`cordis:group` 版本化企业底座装配门 + 插件行）+ Node ESM 源码 + `client.js`（Host + Client 双半），往宿主注入 6 个工具：只读的 `whoami` / `list` / `search` / `meta` / `download`，加上传的 `upload` |
 | 职责 | 对接私有化 WPS 365（KSO）云文档：列目录、搜文档、取详情、下载正文、上传文件（同名冲突由用户拍板）；企业 IAM 单点登录（桌面壳开启壳内登录会话复用时授权页可免二次输入）；token 存本机 `ctx.credentials` |
 | 不负责 | 不做内容级编辑（上传是整份文件，不改文档里的字）、不创建或变更分享权限（只读取平台已有分享链接）、不做分块上传（v2）、不做企业 IM 发送、不代理云文档请求；**密钥不进配置与插件包**——APPKEY 由员工包密钥清单交付（引用名 `docs_dev_app_key` / `docs_office_app_key`），安装器写入本机凭据库，插件每次用到时现取，不落 profile、不进日志 |
-| 衔接点 | `tools`（工具注册）、`credentials`（token 与 APPKEY）、`slots` + `locale`（界面）、`iam`（可选：身份比对与 `openTrusted` 壳内登录会话复用）；唯一业务出口 `src/kso-client.mjs`，签名出口 `src/signer.mjs`（本地 HMAC），换票出口 `src/oauth.mjs` |
+| 衔接点 | `tools`（工具注册）、`credentials`（token 与 APPKEY）、`slots` + `locale`（界面）、`iam`（上传必需，提供员工身份和可选的壳内登录复用）、`forgeCloudDocs`（向小原提供文件交付服务）；唯一业务出口 `src/kso-client.mjs`，签名出口 `src/signer.mjs`（本地 HMAC），换票出口 `src/oauth.mjs` |
 | 依赖的服务 | **无第三方服务**。只要 KSO 站点可达 + 本机凭据库可用：换票直连 `POST {ksoBaseUrl}{apiPrefix}/oauth2/token`，签名在本进程算。0.4 起已移除 CS 中转，不再需要 `csBaseUrl` |
 | 详细设计 | `CORP-DSH-DESIGN-037`（随设计 PR 合入 `docs/design/plugins/forge-docs.md`；入口见[逐模块设计索引](../../docs/design/README.md)） |
 
-本版起多了一个写动作（上传），但**仍然没有「静默覆盖」这条路**：上传恒为两段式——第一次调用只读预检（`ready` / `conflict` + 证据 + 一次性令牌），一个字节都不写远端；只有第二次带 `resolution` 与令牌的调用才真正上传，令牌绑定本地文件指纹（工作区相对路径 / 大小 / sha256）与远端目标状态，任一变化即拒绝并要求重新预检。写动作的动作分类 `docs.file.upload` 尚未在 `forge-policy` 登记，是发布前的硬前置；登记后所有实际写路径都在第二次调用、统一经策略门与内容闸（见设计 §12）。
+本版起多了一个写动作（上传），但**仍然没有「静默覆盖」这条路**：`forge_docs_upload` 工具恒为两段式——第一次调用只读预检（`ready` / `conflict` + 证据 + 一次性令牌），一个字节都不写远端；只有第二次带 `resolution` 与令牌的调用才真正上传，令牌绑定本地文件指纹（工作区相对路径 / 大小 / sha256）与远端目标状态，任一变化即拒绝并要求重新预检。写动作的动作分类 `docs.file.upload` 尚未在 `forge-policy` 登记，是发布前的硬前置；发布前须确保工具的第二次调用和小原成品发布都经策略门与内容闸（见设计 §12）。
 
 **签名常开**——不做「后台关掉签名就少一跳」的降级档，因为那会让 `access_token` 成为唯一凭证。
 
@@ -52,6 +52,12 @@ dsh --profile heluo-desktop --dump-config | grep -A8 "id: heluo-wps-gate"
 3. 在对话里让助手搜索、查看、下载或上传云文档即可；助手每次返回文档列表都会带上各文档的分享链接。
 
 插件列表里展示的「说明页」来自 `locale/*.json` 的 `meta.detail` → `docs/DETAIL.zh.md` / `docs/DETAIL.md`（P10 要求，不指向 `README.md`）；改界面能力或使用步骤时两处要一起更新。
+
+### 小原AI助手文件交付
+
+上传前须登录企业账号并连接该员工的云文档。小原交办通过同一 profile 的 `forgeCloudDocs.publish({ root, path, signal })` 上传工作区成品，使用个人盘根目录。未确认个人盘、同名或目录列举不完整时停止上传。需要指定目录或处理同名文件时，使用 `forge_docs_upload`。预检结果需等待确认，只有提交成功且有查看链接的文件才会生成卡片。
+
+接口和验证记录见[小原通道设计](../../docs/design/plugins/forge-xiaoyuan.md)。企业网络的权限、链接可读性和移动端展示待实测。
 
 ### 壳内登录会话复用（受信打开）
 

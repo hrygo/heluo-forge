@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-039 |
 | 文档名称 | 云文档接入插件（@heluo/forge-plugin-wps）详细设计 |
-| 版本 | V0.5 |
+| 版本 | V0.5.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-22 |
+| 最后更新 | 2026-12-23 |
 | 门禁 | 设计：索引登记与评审；实机：目标内网 WPS 365 私有化实例；发布：`forge-policy` 写动作登记与员工包交付链路（见 §12） |
 | 模块状态 | 可用（0.5.0；离线用例 234 项通过、员工包/契约回归 80 项通过；V0.5 评审修订项已实现；目标内网验收与发布前置见 §12） |
 
@@ -65,9 +65,9 @@
 | 需求/验收 | 关系 | 说明 |
 |---|---|---|
 | 只读查询闭环 | 支撑 | 列目录、搜索、元信息、下载四类只读操作可完成并明确失败原因 |
-| 需求基线 §2 企业产物发布/云文档托管（issue #728） | 部分支撑 | 提供文档接入、上传与链接获取；IM 发送与固定版本分享不在本模块；跨插件 `forgeCloudDocs.publish` 仅在 §12 登记衔接位置，暂不实现 |
+| 需求基线 §2 企业产物发布/云文档托管（issue #728） | 部分支撑 | 提供文档接入、上传与链接获取。小原通过 `forgeCloudDocs.publish` 交付工作区成品，IM 发送与固定版本分享不在本模块 |
 | 插件隔离（REQ-17） | 支撑 | 配置缺失、凭据服务缺失、IAM 缺失均降级为可操作错误，不阻断其他插件 |
-| IAM 登录与会话 | 依赖 | 仅用于身份比对（工号与 `principal.subject`）与可用时的 `openTrusted` 壳内登录会话复用；缺失时身份校验降级为未核验、授权回退浏览器，不阻断工具 |
+| IAM 登录与会话 | 依赖 | 上传工具和成品发布都要求有效的 IAM 员工身份及匹配的云文档授权。壳内登录复用可用时经 `openTrusted` 打开授权页 |
 | 壳内登录会话复用（#907 / PR #1025） | 依赖（可选增强） | 桌面壳开启 `common.desktop.iam.sessionReuse` 并经员工包登记后，授权窗口在壳保留的登录会话中打开，复用企业统一登录；未开启、未登记或旧宿主时回退浏览器路径，不阻断授权 |
 | 宿主访问准入 | 依赖 | `/api/forge-docs/*` 经 `connection.admit` 判定仅本机所有者可访问；`connection` 或 `connection.authentication` 缺失/异常一律 503（fail closed） |
 | 写动作策略门与内容闸（#728 发布前置） | 依赖（发布前硬前置） | 实际执行上传的第二次调用必须经 `forge-policy` 的 `docs.file.upload` 策略门；内容闸除工具参数外还扫描待传文本文件前 256 KiB（二进制跳过），详见 §7.3 与 §12 |
@@ -82,7 +82,7 @@
 | DSH 宿主 `slots`、`locale` | 宿主服务 | 同上 | 不渲染设置页与卡片，工具面不受影响 |
 | DSH 宿主 `profileContext`（可选） | 宿主服务 | 同上 | 下载基线无法落盘：不持久化基线，冲突判定退化为 `unknown`（不阻断工具，记录一次告警） |
 | `forge-policy`（`docs.file.upload` 登记后） | 仓库内插件（后置接入） | 与目标底座/策略插件同版本 | 动作登记前上传不进入策略门（发布前硬前置，见 §12）；登记后由 `tools/pre-execute` 拦截实际写调用 |
-| DSH 宿主 `iam`（可选） | 宿主服务 | 同上 | 身份硬校验降级为未核验；`openTrusted` 不可用，授权回退浏览器路径，不阻断工具与授权 |
+| DSH 宿主 `iam` | 宿主服务 | 同上 | 不可用时禁止上传和发布。壳内登录复用不可用时授权页可在浏览器打开 |
 | 企业 IAM 统一认证 | 外部系统 | 目标环境核验 | 授权页无法完成登录，工具返回授权类错误 |
 | WPS 365 私有化（KSO）站点 | 外部系统 | 目标环境核验 | 工具返回网络或权限类错误 |
 | 本机凭据库中的 APPKEY | 本机凭据 | 分组模式按网络使用 `docs_dev_app_key` / `docs_office_app_key`；仅本地单站点模式可用 `credentialRefs.appKey`（默认 `docs_appKey`） | 换票与签名前返回 `DOCS_KEY_MISSING`，提示确认员工包已把密钥写入凭据库 |
@@ -143,6 +143,8 @@
 **两段式上传与令牌语义**：`forge_docs_upload` 恒为两段式。**第一次调用**（无 `decisionToken`）只读预检，绝不调用 `request_upload`、不触发 `docs.file.upload` 写裁决：先按上面的边界核验本地文件并计算指纹，再做同名检测——优先 `GET /v7/files/search` 按文件名精确查询（实例支持目录限定时带 `parentId`，否则在结果中按父目录过滤）；该接口不可用/无权限时回退目录翻页（最多 5 页）。找到同名文件则按下载基线与版本历史判定冲突档位（`same_as_baseline` / `self` / `others_after_download` / `others` / `unknown`），返回 `status: "conflict"` 与证据、选项；无同名返回 `status: "ready"`；目录翻页被截断且未找到同名时不再阻断上传，返回 `status: "ready"` 并标记 `listingTruncated: true`（是否同名由第二阶段服务端 `fail` 兜底）。两种结果都签发一次性 `decisionToken`：以进程内随机 32 字节密钥做 HMAC（密钥启动时生成、不落盘，重启后旧令牌全部失效），绑定盘、目录、文件名、已有文件 ID、版本与修改时间（`ready` 时为 `null`），以及本地文件工作区相对路径、大小与 `sha256`，载荷带随机 `jti`；只读 `verify()` 供作用域预检，执行前 `consume()` 一次消费（已消费集合 `MAX_CONSUMED_TOKENS=500` 有界并按过期清理），重复提交返回 `DOCS_DECISION_USED`，过期 `DOCS_DECISION_EXPIRED`，作用域不符 `DOCS_DECISION_SCOPE`。**第二次调用**必须同时带 `resolution` 与 `decisionToken`：先只读核对令牌作用域，再消费 `jti`，随后复查远端目标与本地文件——`overwrite` 时目标文件已被删除、版本/修改时间变化，或本地指纹（大小/`sha256`）变化，一律返回 `DOCS_CONFLICT_STALE` 要求重新发起预检，不带失效的 `file_id` 调 `request_upload`。实际写请求：新文件带上 `on_name_conflict: 'fail'`；覆盖带 `file_id` 与 `on_name_conflict: 'overwrite'`；`copy` 带上 `on_name_conflict: 'rename'`（客户端可另给出 `name (1).ext` 建议名，但不依赖完整目录列表）。若服务端在写入阶段返回同名冲突 `400008007`（预检截断或并发新出现同名），不自动覆盖、不自动改名、不自动重试：插件按开关定向调用 `/v7/files/search`（或详情接口）反查同名文件元信息，构造冲突证据与新的 `decisionToken`，以 `status: "conflict"` 返回；反查失败或无权限时返回 `DOCS_UPLOAD_CONFLICT` 并提示重新发起预检。上传目标为已有文件时同时带 `file_id` 与 `on_name_conflict: 'overwrite'`。若实例只签发 `store_response_keys.body_keys` 而未给 `header_keys`，返回 `DOCS_UPLOAD_UNSUPPORTED`（响应体凭据格式未核验，不猜测解析）。授权会话变化（`broker.epoch()` 于登录写入/断开递增）后，工具层缓存的盘 ID 与当前用户身份立即失效重取。
 
 **超时与取消（数据面 vs 控制面）**：`httpTimeoutMs`（默认 15 s）只约束控制面请求（授权、换票、盘/目录/搜索/元信息、`request_upload`/`commit_upload`）；文件字节投递与下载正文流使用 `transferTimeoutMs`（默认 300 s，独立计时，覆盖单个文件的完整传输），避免 100 MiB 大文件在 15 s 超时下必现失败。超时立即取消流并返回 `DOCS_TIMEOUT`；写操作不自动重试，同一进程内刷新与上传由串行队列或单次请求约束。
+
+**小原成品发布。** 同一 Profile 中的受信 Host 调用 `forgeCloudDocs.publish({ root, path, signal })`。工作区由调用方提供。插件通过 IAM 和云文档授权确认员工身份，复用上传工具的文件边界校验、单句柄读取、摘要复核、传输超时和提交逻辑。账户变更、授权失效或交办取消时停止后续请求。自动交付只在个人盘根目录新建文件，按盘列举目录，目录不完整或有同名文件时停止。上传时指定同名失败，避免并发创建导致覆盖。已由工具预检的文件仍须等待用户确认。接口返回值和去重规则见[小原文件交付](forge-xiaoyuan.md#2-连接与执行)。
 
 ### 5.3 本机 HTTP 端点
 
@@ -329,11 +331,11 @@ flowchart TD
 
 | 问题 | 需要谁回答 | 影响 |
 |---|---|---|
-| 上传写动作 `docs.file.upload` 尚未在 `forge-policy` 编译期动作分类登记，插件当前不调用策略门，补丁层也未插入 `heluo-policy` | 策略负责人 / 平台组 | 发布前硬前置；未登记前上传不具备统一策略拦截与审计口径。登记后按 §7.3 分工生效：所有实际 `request_upload` 路径都经第二次调用进入策略门；策略侧需提供动作字段映射与待传文件正文来源（`exec.content` 私有通道读取前 256 KiB 文本、二进制跳过、共享 256 KiB 预算），`userQuestions` 确认（如配置）先于插件消费令牌 |
+| 上传写动作 `docs.file.upload` 尚未在 `forge-policy` 编译期动作分类登记，插件当前不调用策略门，补丁层也未插入 `heluo-policy` | 策略负责人 / 平台组 | 发布前硬前置；未登记前上传不具备统一策略拦截与审计口径。登记后按 §7.3 分工生效：上传工具的写调用与成品发布都须在 `request_upload` 前进入策略门；策略侧需提供动作字段映射与待传文件正文来源（`exec.content` 私有通道读取前 256 KiB 文本、二进制跳过、共享 256 KiB 预算），`userQuestions` 确认（如配置）先于插件消费令牌 |
 | 真实内网实例的 `/v7` 响应包裹层（`items[]`）、字段别名、`/v7/files/search` 的精确名查询与 `parentId` 过滤支持、`400008007` 冲突响应形态、`Kso-Date` 容差与时钟偏差、登出后 token 是否即时失效未留脱敏实测记录 | 目标环境验证人 | 影响错误归因与「断开」语义；不影响离线用例结论 |
 | 壳内登录会话复用（#907 / PR #1025）默认关闭，安全代价裁决（#1195）待项目负责人确认；目标桌面壳实机验收未完成（壳内登录后授权页免二次输入、回调自动关窗、取消/登出/切号、冷启动与 8 小时） | 项目负责人 / 目标桌面壳验证人 | 不影响未开启时的浏览器授权路径；插件已按 `ctx.iam.openTrusted` 接入并覆盖离线回退 |
 | 后台已批准的 scope 是否为默认六项（尤其 `kso.file.readwrite`、`kso.drive.readwrite`） | 开发者后台管理员 | 缺项时授权报 `invalid scope` 或上传 403；可用 `scopes` 配置子集并重新授权 |
-| 跨插件云文档发布接口 `forgeCloudDocs.publish`——**仅登记衔接位置，暂不提供实现** | 平台组 / 小原插件负责人 | 小原通道插件的 `deliver_file` 读取该能力，本插件 0.4.7 不导出它、也不写占位实现；后续若确认公共合同，实现落点应在 `packages/forge-plugin-wps/src/index.mjs`（或独立模块）经 `ctx.provide('forgeCloudDocs', { publish })` 暴露，并同步修订本设计、`forge-xiaoyuan` 文件交付说明与索引。在此之前不影响本插件的云文档工具与上传验收 |
+| 小原通道发布与上传工具的写动作管控 | 平台组 / 策略负责人 | 发布前须验证 `forgeCloudDocs.publish` 和工具实际写入均受 `docs.file.upload` 策略及内容检查约束。仅拦截工具的第二次调用不能覆盖跨插件发布 |
 | 目标企业 IM 发送与会话选择不在本插件范围，依赖企业协作聊天 Epic #239 与后续公共能力 | 项目负责人 / 平台组 | 影响 #728 的完整验收，不影响本插件的上传与取链接交付 |
 | 是否支持分块上传、固定版本分享链接与更多写动作 | 项目负责人 | 当前明确不做，列入后续版本评估 |
 
@@ -345,3 +347,12 @@ flowchart TD
 - 设计修订 V0.5（2026-12-22，第二轮评审 9 项）：两段式上传（首次只读预检 + 第二次带令牌写入，全部实际写路径经 `docs.file.upload` 策略门）、内容闸读取待传文件前 256 KiB、单句柄 `O_NOFOLLOW` 与令牌绑定本地 `sha256`/投递期复算、下载基线迁至 Profile 状态文件、控制面/数据面超时拆分 `transferTimeoutMs`、回环单活与双网 origin 登记、`/v7/files/search` 优先检测与 `400008007` 定向反查、默认引用名 `docs_appKey` 统一、设计分支 rebase `main` 解决索引冲突。
 - V0.5 实现与验证（2026-12-22，PR #1093）：9 项评审修订已在插件实现并落测试——`forge_docs_upload` 恒两段式（首调只读预检返回 `ready`/`conflict` + 令牌、零 `request_upload`，次调带 `resolution`+令牌才写）；`decisionToken` 绑定工作区相对路径/大小/`sha256` 与远端目标，投递前后各复算一次 `sha256`；单句柄 `O_NOFOLLOW` + `fstat` 校验与读取；下载基线落 Profile 状态文件 `forge-docs/baselines.json`（原子写/0600/200 条 LRU/缺 profile 与损坏降级为 `unknown`）；`transferTimeoutMs` 拆分数据面超时；回环单活（重复 `begin` 复用同一 state）；同名检测 `/v7/files/search` 优先、失败回退目录翻页、翻页截断不阻断；`400008007` 定向反查生成新令牌、反查失败降级 `DOCS_UPLOAD_CONFLICT`；导出 `contentSnapshotOf` 供 `docs.file.upload` 登记时作为 `exec.content` 来源（前 256 KiB 文本/二进制跳过/工作区外为空）。插件侧不调用策略门——`docs.file.upload` 动作登记仍是 §12 发布前置，登记后所有实际写路径集中在第二次调用、统一经 `tools/pre-execute`。离线回归 `packages/forge-plugin-wps` **234 项通过、0 跳过**，仓库根员工包/契约回归 **80 项通过**。
 - 未验：真实实例响应包裹层与字段差异、`/v7/files/search` 精确查询与 `parentId` 过滤、`Kso-Date` 容差、登出后 token 失效、撤权后访问拒绝、Windows/银河麒麟目标终端安装与升级，以及桌面壳内登录会话复用的实机验收（#907 / PR #1025 / #1195）。
+
+### 小原与 WPS 文件交付验证
+
+| 验证层级 | 结果 |
+|---|---|
+| 2026-12-21 通道与上传 | Node 24.22.3，`node --test tests/forge-xiaoyuan-wps.test.mjs packages/forge-plugin-xiaoyuan/test/channel.test.mjs`。未修版缺少发布服务，且无法从 WPS 上传结果生成卡片。修复后以合成身份和模拟 HTTP 响应验证上传、取消、重投、同名冲突、断开授权及失败恢复。 |
+| 2026-12-23 隔离宿主复测 | macOS ARM64 上使用 DSH 0.3.0-rc.2、企业底座与两个插件的本地归档，在隔离 Profile 观察到小原装配行和云文档发布服务。未登录调用返回 `IAM_REQUIRED`，停用 IAM 后服务撤下。 |
+| 2026-12-23 离线回归 | 两插件、[跨插件文件交付](../../../tests/forge-xiaoyuan-wps.test.mjs)及草稿制品清单共 408 项通过。覆盖先预检再确认、复用已提交的链接、个人盘目录截断和写入时同名冲突。 |
+| 待验 | 办公网员工包登录并绑定小原，授权云文档后从手机交办生成一份报告，核对个人盘只新增一份、手机卡片可打开、同名重试不覆盖、停止后无后续提交。企业 IAM、WPS、Pulsar 与小程序仍需实机联调。云文档上传动作的策略分类与策略门接入仍为发布前置。 |

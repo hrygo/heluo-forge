@@ -181,15 +181,6 @@ async function uniquePath(dir, fileName) {
 }
 
 /**
- * @param {{
- *   kso: object,
- *   broker: { status: Function },
- *   baselines?: { get: Function, set: Function } | null,
- *   config: object,
- *   logger?: Function,
- * }} deps
- */
-/**
  * 与 `forge-core-policy` 的九类受保护文件名保持同一口径：这些文件即便在工作区内
  * 也不允许被上传（.env / 私钥 / 凭据文件）。写死在这里而不是依赖策略包，
  * 是因为上传是绕过通用文件工具的独立出口，必须在出口自己把关。
@@ -253,7 +244,11 @@ function looksBinary(buf) {
  *             relPath: string, content: object|null }}
  *   `relPath` 是工作区相对路径（令牌绑定用），`content` 是供策略内容闸的正文快照。
  */
-async function readLocalFile(filePath, maxBytes, exec) {
+function readLocalFile(filePath, maxBytes, exec) {
+  return readWorkspaceFile(filePath, maxBytes, workspaceRootOf(exec), exec?.signal);
+}
+
+async function readWorkspaceFile(filePath, maxBytes, workspaceRoot, signal) {
   if (typeof filePath !== 'string' || filePath.trim() === '') {
     throw new DocsError('DOCS_BAD_PARAM', 'filePath 不能为空', {
       kind: KIND.PARAM,
@@ -267,8 +262,7 @@ async function readLocalFile(filePath, maxBytes, exec) {
       reason: REASON.PAYLOAD_SHAPE,
     });
   }
-  const workspaceRoot = workspaceRootOf(exec);
-  if (workspaceRoot === '') {
+  if (typeof workspaceRoot !== 'string' || !isAbsolute(workspaceRoot)) {
     throw new DocsError('DOCS_WORKSPACE_UNAVAILABLE', '无法确定当前工作区，上传只允许读取当前工作区内的文件', {
       kind: KIND.PARAM,
       reason: REASON.PAYLOAD_SHAPE,
@@ -395,6 +389,7 @@ async function readLocalFile(filePath, maxBytes, exec) {
     const snapshotChunks = [];
     let snapshotLen = 0;
     for (;;) {
+      signal?.throwIfAborted();
       const { bytesRead, buffer } = await handle.read(Buffer.allocUnsafe(64 * 1024), 0, 64 * 1024, offset);
       if (bytesRead === 0) break;
       const part = buffer.subarray(0, bytesRead);
@@ -440,8 +435,21 @@ async function readLocalFile(filePath, maxBytes, exec) {
   }
 }
 
+export function buildDocsTools(deps) {
+  return buildDocsActions(deps).tools;
+}
 
-export function buildDocsTools({ kso, broker, baselines = null, config, logger }) {
+/**
+ * @param {{
+ *   kso: object,
+ *   broker: { status: Function },
+ *   baselines?: { get: Function, set: Function } | null,
+ *   config: object,
+ *   logger?: Function,
+ *   openUpload?: Function,
+ * }} deps
+ */
+export function buildDocsActions({ kso, broker, baselines = null, config, logger, openUpload }) {
   const log = logger ?? (() => {});
 
   /**
@@ -482,13 +490,13 @@ export function buildDocsTools({ kso, broker, baselines = null, config, logger }
     }
   }
 
-  async function driveIdOf(explicit) {
+  async function driveIdOf(explicit, client = kso) {
     if (typeof explicit === 'string' && explicit !== '') return explicit;
     await syncCacheEpoch();
     if (cachedDriveId !== '') return cachedDriveId;
     let drives;
     try {
-      drives = await kso.listDrives({ pageSize: 100 });
+      drives = await client.listDrives({ pageSize: 100 });
     } catch (err) {
       // 盘列表是官方文档里唯一给出 drive_id 的入口，而它对**用户授权**也要求
       // `kso.drive.readwrite`（文档「获取已授权的盘列表」）。只读 scope 下这里会 403，
@@ -524,12 +532,12 @@ export function buildDocsTools({ kso, broker, baselines = null, config, logger }
    * **姓名只在本进程内存里做比对，不进返回值、不进日志。**
    */
   let selfCache = { at: 0, value: null };
-  async function selfIdentity() {
+  async function selfIdentity(client) {
     await syncCacheEpoch();
     const now = Date.now();
     if (now - selfCache.at < 60_000) return selfCache.value;
     try {
-      const me = await kso.whoami();
+      const me = await client.whoami();
       selfCache = { at: now, value: { id: me.id ?? '', name: me.name ?? '' } };
     } catch (err) {
       log('docs.upload.self_unavailable', { reason: err?.reason ?? 'UNKNOWN' });
@@ -550,12 +558,12 @@ export function buildDocsTools({ kso, broker, baselines = null, config, logger }
    *
    * @returns {{ existing: object|null, names: string[], truncated: boolean, via: 'search'|'listing' }}
    */
-  async function findExisting({ driveId, parentId, fileName }) {
+  async function findExisting(client, { driveId, parentId, fileName }, { scopedListing = false } = {}) {
     const target = fileName.trim().toLowerCase();
 
-    if (typeof kso.search === 'function') {
+    if (!scopedListing && typeof client.search === 'function') {
       try {
-        const out = await kso.search({
+        const out = await client.search({
           keyword: fileName,
           type: 'file_name',
           pageSize: 100,
@@ -583,7 +591,7 @@ export function buildDocsTools({ kso, broker, baselines = null, config, logger }
       }
     }
 
-    const listing = await kso.listAllChildren({ driveId, parentId, maxPages: 5 });
+    const listing = await client.listAllChildren({ driveId, parentId, maxPages: 5 });
     const existing = listing.items.find(
       (item) => item.isDir !== true && item.name.trim().toLowerCase() === target,
     ) ?? null;
@@ -606,12 +614,12 @@ export function buildDocsTools({ kso, broker, baselines = null, config, logger }
    * 任何一条拿不到都不报错，只让判定降级为 `unknown`。**降级不等于安全**，
    * 所以文案里会明确写"无法确认"。
    */
-  async function inspectExisting({ driveId, existing }) {
-    const self = await selfIdentity();
+  async function inspectExisting(client, { driveId, existing }) {
+    const self = await selfIdentity(client);
     let versions = [];
     let versionsAvailable = true;
     try {
-      const out = await kso.versions({ driveId, fileId: existing.id });
+      const out = await client.versions({ driveId, fileId: existing.id });
       versionsAvailable = out.ok === true;
       if (versionsAvailable) versions = normalizeVersions(out.payload, { formatTime });
     } catch (err) {
@@ -639,7 +647,7 @@ export function buildDocsTools({ kso, broker, baselines = null, config, logger }
    * `updateFileId` 是「覆盖已有文件」的正路：官方对 `file_id` 的说明是"更新上传时指定
    * 文件id"。`onNameConflict: 'overwrite'` 是另一条路（同名覆盖），两条一起给最稳。
    */
-  async function doUpload({
+  async function doUpload(client, {
     driveId, parentId, fileName, bytes, onNameConflict, updateFileId = '', expectedSha256 = '',
   }) {
     // 投递前先按令牌绑定的指纹复算一次：bytes 来自已核验的单句柄，若仍与令牌不符，
@@ -656,7 +664,7 @@ export function buildDocsTools({ kso, broker, baselines = null, config, logger }
 
     let info;
     try {
-      info = await kso.requestUpload({
+      info = await client.requestUpload({
         driveId,
         parentId,
         name: fileName,
@@ -696,7 +704,7 @@ export function buildDocsTools({ kso, broker, baselines = null, config, logger }
       );
     }
 
-    const put = await kso.putObject(
+    const put = await client.putObject(
       {
         method: info.method,
         url: info.url,
@@ -729,7 +737,7 @@ export function buildDocsTools({ kso, broker, baselines = null, config, logger }
       );
     }
 
-    const committed = await kso.commitUpload({
+    const committed = await client.commitUpload({
       driveId,
       parentId,
       uploadId: info.uploadId,
@@ -788,12 +796,12 @@ export function buildDocsTools({ kso, broker, baselines = null, config, logger }
    * commit 响应里的文件对象未必带 `link_url`（部分私有化版本只回 id/version）；
    * 缺链接就补查一次 meta，仍拿不到时返回空串而不是编一个打不开的地址。
    */
-  async function uploadedInfo(committed, { driveId, fileName }) {
+  async function uploadedInfo(client, committed, { driveId, fileName }) {
     const fileId = String(committed?.fileId || committed?.item?.id || '');
     let item = committed?.item && typeof committed.item === 'object' ? committed.item : null;
-    if (fileId && (!item || !item.url) && typeof kso.meta === 'function') {
+    if (fileId && (!item || !item.url) && typeof client.meta === 'function') {
       try {
-        item = await kso.meta({ driveId, fileId });
+        item = await client.meta({ driveId, fileId });
       } catch (err) {
         log('docs.upload.link_failed', { fileId, reason: err?.reason ?? 'UNKNOWN' });
       }
@@ -832,7 +840,7 @@ export function buildDocsTools({ kso, broker, baselines = null, config, logger }
     ? Number(config.uploadMaxBytes)
     : 100 * 1024 * 1024;
 
-  return [
+  const tools = [
     {
       name: 'forge_docs_whoami',
       description:
@@ -1258,261 +1266,275 @@ export function buildDocsTools({ kso, broker, baselines = null, config, logger }
           };
         },
       },
-      async execute(args, exec) {
-        try {
-          const local = await readLocalFile(args?.filePath, uploadMaxBytes, exec);
-          const fileName = typeof args?.fileName === 'string' && args.fileName.trim() !== ''
-            ? safeFileName(args.fileName.trim(), local.name)
-            : local.name;
-          const parentId = typeof args?.parentId === 'string' && args.parentId !== '' ? args.parentId : '0';
-          const driveId = await driveIdOf(args?.driveId);
-          const resolution = ['create', 'copy', 'overwrite'].includes(args?.resolution) ? args.resolution : '';
-
-          /** 令牌载荷：远端目标 + 本地工作区相对路径/大小/sha256（V0.5 §5.2）。 */
-          const baseToken = (existing, facts) => ({
-            parentId,
-            driveId,
-            fileName,
-            localPath: local.relPath,
-            localSize: local.size,
-            localSha256: local.sha256,
-            existingFileId: existing ? String(existing.id) : null,
-            existingVersion: facts?.existingVersion ?? null,
-            existingMtime: facts?.existingMtime ?? '',
-          });
-
-          const decisionError = (code) => {
-            const message = code === 'EXPIRED'
-              ? '冲突提示已过期（超过 10 分钟），请重新发起一次上传以获取最新状态'
-              : code === 'USED'
-                ? '该决策令牌已经使用过，不能重复提交；请重新发起一次上传'
-                : '决策令牌无效，请重新发起一次上传';
-            return new DocsError(`DOCS_DECISION_${code}`, message, {
-              kind: KIND.PARAM,
-              reason: REASON.PAYLOAD_SHAPE,
-            });
-          };
-
-          // ==================== 第一次调用：只读预检，绝不写远端 ====================
-          // 无 resolution ⇒ 不调 request_upload、不触发 docs.file.upload 写裁决与审计。
-          if (resolution === '') {
-            const found = await findExisting({ driveId, parentId, fileName });
-            if (!found.existing) {
-              if (found.truncated) {
-                log('docs.upload.listing_truncated', { parentId, via: found.via });
-              }
-              return {
-                ok: true,
-                status: 'ready',
-                fileName,
-                bytes: local.size,
-                parentId,
-                driveId,
-                decisionToken: decisions.issue(baseToken(null, null)),
-                ...(found.truncated ? { listingTruncated: true } : {}),
-                next: 'Ask the user to confirm, then call forge_docs_upload again with '
-                  + 'resolution "create" and the same decisionToken to actually upload. Do not write on this pre-check call.',
-              };
-            }
-
-            // 有同名：收集证据，返回 conflict + 令牌（首调仍一个字节都不写远端）。
-            const { verdict, versions } = await inspectExisting({ driveId, existing: found.existing });
-            const facts = verdict.facts;
-            log('docs.upload.conflict', {
-              level: verdict.level,
-              versions: versions.length,
-              truncated: found.truncated,
-            });
-            return {
-              ok: true,
-              status: 'conflict',
-              fileName,
-              bytes: local.size,
-              parentId,
-              driveId,
-              decisionToken: decisions.issue(baseToken(found.existing, facts)),
-              conflict: {
-                level: verdict.level,
-                message: describeConflict(verdict.level, facts),
-                existingFileId: String(found.existing.id),
-                existingVersion: facts.existingVersion ?? null,
-                existingMtime: facts.existingMtime ?? '',
-                versionCount: facts.versionCount ?? 0,
-                baselineVersion: facts.baselineVersion ?? null,
-                baselineMtime: facts.baselineMtime ?? '',
-                recentVersions: versions.slice(-3).map((v) => ({ version: v.version, mtime: v.mtime })),
-              },
-              options: [
-                {
-                  action: 'overwrite',
-                  label: '覆盖：在云端生成新版本，旧内容可从版本历史找回',
-                  risk: verdict.level === CONFLICT.OTHERS_AFTER_DOWNLOAD ? 'high' : 'medium',
-                },
-                {
-                  action: 'copy',
-                  label: `保留两者：新文件将命名为 ${suggestCopyName(fileName, found.names)}`,
-                  risk: 'none',
-                },
-              ],
-              next: 'Ask the user which option they want, then call forge_docs_upload again with '
-                + 'resolution ("overwrite" or "copy") and the same decisionToken. Do not pick for them.',
-            };
-          }
-
-          // ==================== 第二次调用：带 resolution + decisionToken 才写 ====================
-          // 实际写调用命中 tools/pre-execute 的 docs.file.upload 策略门；策略拒绝时
-          // execute 根本不会被调用，令牌自然保持未消费。
-          const verdict = decisions.verify(args?.decisionToken);
-          if (verdict.ok !== true) throw decisionError(verdict.code);
-          const token = verdict.payload;
-          if (
-            String(token.driveId ?? '') !== driveId
-            || String(token.parentId) !== parentId
-            || String(token.fileName) !== fileName
-            || (token.localPath !== undefined && String(token.localPath) !== local.relPath)
-          ) {
-            throw new DocsError('DOCS_DECISION_SCOPE', '决策令牌与本次上传的目标不一致，请重新发起上传', {
-              kind: KIND.PARAM,
-              reason: REASON.PAYLOAD_SHAPE,
-            });
-          }
-          // 本地指纹复查：预检后、确认前如果本地文件被改过，旧证据已失效。
-          const localSame = localUnchanged(token, { size: local.size, sha256: local.sha256 });
-          if (!localSame.ok) {
-            log('docs.upload.input_changed', { reason: localSame.changed });
-            throw new DocsError(
-              'DOCS_CONFLICT_STALE',
-              `本地文件在你确认期间发生了变化（${localSame.changed}），未执行上传，请重新发起一次上传`,
-              { kind: KIND.PARAM, reason: REASON.PAYLOAD_SHAPE, detail: { changed: localSame.changed } },
-            );
-          }
-          // scope 与本地指纹都核对通过后才一次性消费令牌。
-          const consumed = decisions.consume(args?.decisionToken);
-          if (consumed.ok !== true) throw decisionError(consumed.code);
-
-          // 远端复查：overwrite 目标必须仍在且未变；create/copy 靠服务端 fail 兜底。
-          const check = await findExisting({ driveId, parentId, fileName });
-          if (resolution === 'overwrite') {
-            if (check.existing === null || String(check.existing.id) !== String(token.existingFileId)) {
-              throw new DocsError('DOCS_CONFLICT_STALE', '目标文件在你确认期间已被删除或替换，请重新发起上传', {
-                kind: KIND.PARAM,
-                reason: REASON.PAYLOAD_SHAPE,
-              });
-            }
-            const same = remoteUnchanged(token, check.existing);
-            if (!same.ok) {
-              throw new DocsError(
-                'DOCS_CONFLICT_STALE',
-                `目标文件在你确认期间又被修改了（${same.changed === 'version' ? '版本号' : '修改时间'}变了），请重新发起上传`,
-                { kind: KIND.PARAM, reason: REASON.PAYLOAD_SHAPE, detail: { changed: same.changed } },
-              );
-            }
-          }
-
-          const write = async () => {
-            if (resolution === 'copy') {
-              const copyName = suggestCopyName(fileName, check.names);
-              const committed = await doUpload({
-                driveId, parentId, fileName: copyName, bytes: local.bytes,
-                onNameConflict: 'rename', expectedSha256: local.sha256,
-              });
-              await recordBaseline(committed.fileId, {
-                version: committed.item?.revision ?? '', mtime: committed.item?.mtime ?? '', sha256: local.sha256,
-              });
-              const info = await uploadedInfo(committed, { driveId, fileName: copyName });
-              return {
-                ok: true, status: 'uploaded', mode: 'copy', fileName: info.fileName || copyName,
-                originalName: fileName, fileId: committed.fileId, url: info.url, revision: info.revision,
-                bytes: local.size, parentId, driveId,
-              };
-            }
-            if (resolution === 'overwrite') {
-              const committed = await doUpload({
-                driveId, parentId, fileName, bytes: local.bytes,
-                onNameConflict: 'overwrite', updateFileId: token.existingFileId, expectedSha256: local.sha256,
-              });
-              await recordBaseline(committed.fileId, {
-                version: committed.item?.revision ?? '', mtime: committed.item?.mtime ?? '', sha256: local.sha256,
-              });
-              const info = await uploadedInfo(committed, { driveId, fileName });
-              return {
-                ok: true, status: 'uploaded', mode: 'overwrite', fileName: info.fileName || fileName,
-                fileId: committed.fileId || token.existingFileId, url: info.url, revision: info.revision,
-                bytes: local.size, parentId, driveId,
-                note: '覆盖在云文档里等于生成新版本，旧内容仍可通过版本历史找回',
-              };
-            }
-            // create：新文件带 fail，并发同名时由服务端 400008007 拒绝，走定向反查。
-            const committed = await doUpload({
-              driveId, parentId, fileName, bytes: local.bytes,
-              onNameConflict: 'fail', expectedSha256: local.sha256,
-            });
-            await recordBaseline(committed.fileId, {
-              version: committed.item?.revision ?? '', mtime: committed.item?.mtime ?? '', sha256: local.sha256,
-            });
-            const info = await uploadedInfo(committed, { driveId, fileName });
-            return {
-              ok: true, status: 'uploaded', mode: 'create', fileName: info.fileName || fileName,
-              fileId: committed.fileId, url: info.url, revision: info.revision,
-              bytes: local.size, parentId, driveId,
-            };
-          };
-
-          try {
-            return await write();
-          } catch (err) {
-            // 写入阶段 400008007：定向反查同名元信息，返回 conflict + 新令牌；
-            // 反查不可用时才降级为 DOCS_UPLOAD_CONFLICT，不自动覆盖/改名/重试。
-            if (Number(err?.detail?.ksoCode) !== 400008007) throw err;
-            log('docs.upload.conflict', { level: 'server-400008007', via: 'reverse-lookup' });
-            let reverse = null;
-            try {
-              const lookup = await findExisting({ driveId, parentId, fileName });
-              reverse = lookup.existing ?? null;
-            } catch (lookupErr) {
-              log('docs.upload.reverse_lookup_failed', { reason: lookupErr?.reason ?? 'UNKNOWN' });
-            }
-            if (!reverse) {
-              throw new DocsError(
-                'DOCS_UPLOAD_CONFLICT',
-                '服务端报告同名冲突，且无法反查该文件元信息，未做任何改动；请重新发起上传查看冲突证据',
-                { kind: KIND.PARAM, reason: REASON.PAYLOAD_SHAPE, detail: { ksoCode: 400008007 } },
-              );
-            }
-            const reverseCheck = await inspectExisting({ driveId, existing: reverse });
-            const rf = reverseCheck.verdict.facts;
-            return {
-              ok: true, status: 'conflict', fileName, bytes: local.size, parentId, driveId,
-              decisionToken: decisions.issue(baseToken(reverse, rf)),
-              conflict: {
-                level: reverseCheck.verdict.level,
-                message: describeConflict(reverseCheck.verdict.level, rf),
-                existingFileId: String(reverse.id),
-                existingVersion: rf.existingVersion ?? null,
-                existingMtime: rf.existingMtime ?? '',
-                versionCount: rf.versionCount ?? 0,
-                recentVersions: reverseCheck.versions.slice(-3).map((v) => ({ version: v.version, mtime: v.mtime })),
-              },
-              options: [
-                { action: 'overwrite', label: '覆盖：在云端生成新版本，旧内容可从版本历史找回', risk: 'medium' },
-                { action: 'copy', label: `保留两者：新文件将命名为 ${suggestCopyName(fileName, [reverse.name])}`, risk: 'none' },
-              ],
-              next: 'The server found a same-name file. Ask the user, then call again with resolution and the new decisionToken.',
-            };
-          }
-        } catch (err) {
-          log('docs.tool.failed', { tool: 'upload', reason: err?.reason });
-          const permissionDenied = err?.kind === KIND.PERMISSION
-            || Number(err?.status) === 403
-            || Number(err?.detail?.ksoCode) === 403000001;
-          return toEnvelope(
-            'forge_docs_upload',
-            permissionDenied ? await uploadPermissionError(err) : err,
-          );
-        }
+      execute(args, exec) {
+        return upload(args, workspaceRootOf(exec), exec?.signal);
       },
     },
   ];
+
+  async function upload(args, root, signal, { personal = false } = {}) {
+    try {
+      signal?.throwIfAborted();
+      if (!openUpload) throw new DocsError('DOCS_IAM_REQUIRED', '请先登录企业账号', { kind: KIND.AUTH });
+      const session = await openUpload(signal);
+      const result = await transfer(session.client, args, root, signal, personal);
+      session.check();
+      return result;
+    } catch (err) {
+      if (signal?.aborted) {
+        return toEnvelope('forge_docs_upload', new DocsError('DOCS_CANCELLED', '上传已取消'));
+      }
+      log('docs.tool.failed', { tool: 'upload', reason: err?.reason });
+      const permissionDenied = err?.kind === KIND.PERMISSION
+        || Number(err?.status) === 403
+        || Number(err?.detail?.ksoCode) === 403000001;
+      return toEnvelope(
+        'forge_docs_upload',
+        permissionDenied && !personal ? await uploadPermissionError(err) : err,
+      );
+    }
+  }
+
+  async function transfer(client, args, root, signal, personal) {
+    const local = await readWorkspaceFile(args?.filePath, uploadMaxBytes, root, signal);
+    const fileName = typeof args?.fileName === 'string' && args.fileName.trim() !== ''
+      ? safeFileName(args.fileName.trim(), local.name)
+      : local.name;
+    const parentId = typeof args?.parentId === 'string' && args.parentId !== '' ? args.parentId : '0';
+    let driveId;
+    if (personal) {
+      // Never silently publish a channel attachment into a shared drive.
+      const drives = await client.listDrives({ pageSize: 100 });
+      driveId = drives.items.find(item => item.alloteeType === 'user')?.id;
+      if (!driveId) return { ok: false, code: 'DOCS_NO_DRIVE' };
+    } else {
+      driveId = await driveIdOf(args?.driveId, client);
+    }
+
+    // Both callers use the verified bytes and the link returned for that exact commit.
+    async function commit(mode, { name = fileName, onNameConflict, updateFileId, extra } = {}) {
+      const committed = await doUpload(client, {
+        driveId, parentId, fileName: name, bytes: local.bytes, onNameConflict, updateFileId,
+        expectedSha256: local.sha256,
+      });
+      await recordBaseline(committed.fileId, {
+        version: committed.item?.revision ?? '', mtime: committed.item?.mtime ?? '', sha256: local.sha256,
+      });
+      const info = await uploadedInfo(client, committed, { driveId, fileName: name });
+      return {
+        ok: true, status: 'uploaded', mode,
+        fileName: info.fileName || name, fileId: committed.fileId || updateFileId || '',
+        url: info.url, revision: info.revision, bytes: local.size, parentId, driveId, ...extra,
+      };
+    }
+
+    // Automatic delivery is create-only. The search API has no drive filter, so
+    // check the selected personal drive directly and stop on an incomplete listing.
+    if (personal) {
+      const found = await findExisting(client, { driveId, parentId, fileName }, { scopedListing: true });
+      if (found.existing) return { ok: true, status: 'conflict' };
+      if (found.truncated) return { ok: false, code: 'DOCS_LISTING_TRUNCATED' };
+      return commit('create', { onNameConflict: 'fail' });
+    }
+
+    const resolution = ['create', 'copy', 'overwrite'].includes(args?.resolution) ? args.resolution : '';
+    /** 令牌载荷：远端目标 + 本地工作区相对路径/大小/sha256（V0.5 §5.2）。 */
+    const baseToken = (existing, facts) => ({
+      parentId,
+      driveId,
+      fileName,
+      localPath: local.relPath,
+      localSize: local.size,
+      localSha256: local.sha256,
+      existingFileId: existing ? String(existing.id) : null,
+      existingVersion: facts?.existingVersion ?? null,
+      existingMtime: facts?.existingMtime ?? '',
+    });
+
+    const decisionError = (code) => {
+      const message = code === 'EXPIRED'
+        ? '冲突提示已过期（超过 10 分钟），请重新发起一次上传以获取最新状态'
+        : code === 'USED'
+          ? '该决策令牌已经使用过，不能重复提交；请重新发起一次上传'
+          : '决策令牌无效，请重新发起一次上传';
+      return new DocsError(`DOCS_DECISION_${code}`, message, {
+        kind: KIND.PARAM,
+        reason: REASON.PAYLOAD_SHAPE,
+      });
+    };
+
+    // ==================== 第一次调用：只读预检，绝不写远端 ====================
+    // 无 resolution ⇒ 不调 request_upload、不触发 docs.file.upload 写裁决与审计。
+    if (resolution === '') {
+      const found = await findExisting(client, { driveId, parentId, fileName });
+      if (!found.existing) {
+        if (found.truncated) {
+          log('docs.upload.listing_truncated', { parentId, via: found.via });
+        }
+        return {
+          ok: true,
+          status: 'ready',
+          fileName,
+          bytes: local.size,
+          parentId,
+          driveId,
+          decisionToken: decisions.issue(baseToken(null, null)),
+          ...(found.truncated ? { listingTruncated: true } : {}),
+          next: 'Ask the user to confirm, then call forge_docs_upload again with '
+            + 'resolution "create" and the same decisionToken to actually upload. Do not write on this pre-check call.',
+        };
+      }
+
+      // 有同名：收集证据，返回 conflict + 令牌（首调仍一个字节都不写远端）。
+      const { verdict, versions } = await inspectExisting(client, { driveId, existing: found.existing });
+      const facts = verdict.facts;
+      log('docs.upload.conflict', {
+        level: verdict.level,
+        versions: versions.length,
+        truncated: found.truncated,
+      });
+      return {
+        ok: true,
+        status: 'conflict',
+        fileName,
+        bytes: local.size,
+        parentId,
+        driveId,
+        decisionToken: decisions.issue(baseToken(found.existing, facts)),
+        conflict: {
+          level: verdict.level,
+          message: describeConflict(verdict.level, facts),
+          existingFileId: String(found.existing.id),
+          existingVersion: facts.existingVersion ?? null,
+          existingMtime: facts.existingMtime ?? '',
+          versionCount: facts.versionCount ?? 0,
+          baselineVersion: facts.baselineVersion ?? null,
+          baselineMtime: facts.baselineMtime ?? '',
+          recentVersions: versions.slice(-3).map((v) => ({ version: v.version, mtime: v.mtime })),
+        },
+        options: [
+          {
+            action: 'overwrite',
+            label: '覆盖：在云端生成新版本，旧内容可从版本历史找回',
+            risk: verdict.level === CONFLICT.OTHERS_AFTER_DOWNLOAD ? 'high' : 'medium',
+          },
+          {
+            action: 'copy',
+            label: `保留两者：新文件将命名为 ${suggestCopyName(fileName, found.names)}`,
+            risk: 'none',
+          },
+        ],
+        next: 'Ask the user which option they want, then call forge_docs_upload again with '
+          + 'resolution ("overwrite" or "copy") and the same decisionToken. Do not pick for them.',
+      };
+    }
+
+    // ==================== 第二次调用：带 resolution + decisionToken 才写 ====================
+    // 实际写调用命中 tools/pre-execute 的 docs.file.upload 策略门；策略拒绝时
+    // execute 根本不会被调用，令牌自然保持未消费。
+    const verdict = decisions.verify(args?.decisionToken);
+    if (verdict.ok !== true) throw decisionError(verdict.code);
+    const token = verdict.payload;
+    if (
+      String(token.driveId ?? '') !== driveId
+      || String(token.parentId) !== parentId
+      || String(token.fileName) !== fileName
+      || (token.localPath !== undefined && String(token.localPath) !== local.relPath)
+    ) {
+      throw new DocsError('DOCS_DECISION_SCOPE', '决策令牌与本次上传的目标不一致，请重新发起上传', {
+        kind: KIND.PARAM,
+        reason: REASON.PAYLOAD_SHAPE,
+      });
+    }
+    // 本地指纹复查：预检后、确认前如果本地文件被改过，旧证据已失效。
+    const localSame = localUnchanged(token, { size: local.size, sha256: local.sha256 });
+    if (!localSame.ok) {
+      log('docs.upload.input_changed', { reason: localSame.changed });
+      throw new DocsError(
+        'DOCS_CONFLICT_STALE',
+        `本地文件在你确认期间发生了变化（${localSame.changed}），未执行上传，请重新发起一次上传`,
+        { kind: KIND.PARAM, reason: REASON.PAYLOAD_SHAPE, detail: { changed: localSame.changed } },
+      );
+    }
+    // scope 与本地指纹都核对通过后才一次性消费令牌。
+    const consumed = decisions.consume(args?.decisionToken);
+    if (consumed.ok !== true) throw decisionError(consumed.code);
+
+    // 远端复查：overwrite 目标必须仍在且未变；create/copy 靠服务端 fail 兜底。
+    const check = await findExisting(client, { driveId, parentId, fileName });
+    if (resolution === 'overwrite') {
+      if (check.existing === null || String(check.existing.id) !== String(token.existingFileId)) {
+        throw new DocsError('DOCS_CONFLICT_STALE', '目标文件在你确认期间已被删除或替换，请重新发起上传', {
+          kind: KIND.PARAM,
+          reason: REASON.PAYLOAD_SHAPE,
+        });
+      }
+      const same = remoteUnchanged(token, check.existing);
+      if (!same.ok) {
+        throw new DocsError(
+          'DOCS_CONFLICT_STALE',
+          `目标文件在你确认期间又被修改了（${same.changed === 'version' ? '版本号' : '修改时间'}变了），请重新发起上传`,
+          { kind: KIND.PARAM, reason: REASON.PAYLOAD_SHAPE, detail: { changed: same.changed } },
+        );
+      }
+    }
+
+    try {
+      if (resolution === 'copy') {
+        return await commit('copy', {
+          name: suggestCopyName(fileName, check.names), onNameConflict: 'rename', extra: { originalName: fileName },
+        });
+      }
+      if (resolution === 'overwrite') {
+        return await commit('overwrite', {
+          onNameConflict: 'overwrite', updateFileId: token.existingFileId,
+          extra: { note: '覆盖在云文档里等于生成新版本，旧内容仍可通过版本历史找回' },
+        });
+      }
+      return await commit('create', { onNameConflict: 'fail' });
+    } catch (err) {
+      // 写入阶段 400008007：定向反查同名元信息，返回 conflict + 新令牌；
+      // 反查不可用时才降级为 DOCS_UPLOAD_CONFLICT，不自动覆盖/改名/重试。
+      if (Number(err?.detail?.ksoCode) !== 400008007) throw err;
+      log('docs.upload.conflict', { level: 'server-400008007', via: 'reverse-lookup' });
+      let reverse = null;
+      try {
+        const lookup = await findExisting(client, { driveId, parentId, fileName });
+        reverse = lookup.existing ?? null;
+      } catch (lookupErr) {
+        log('docs.upload.reverse_lookup_failed', { reason: lookupErr?.reason ?? 'UNKNOWN' });
+      }
+      if (!reverse) {
+        throw new DocsError(
+          'DOCS_UPLOAD_CONFLICT',
+          '服务端报告同名冲突，且无法反查该文件元信息，未做任何改动；请重新发起上传查看冲突证据',
+          { kind: KIND.PARAM, reason: REASON.PAYLOAD_SHAPE, detail: { ksoCode: 400008007 } },
+        );
+      }
+      const reverseCheck = await inspectExisting(client, { driveId, existing: reverse });
+      const rf = reverseCheck.verdict.facts;
+      return {
+        ok: true, status: 'conflict', fileName, bytes: local.size, parentId, driveId,
+        decisionToken: decisions.issue(baseToken(reverse, rf)),
+        conflict: {
+          level: reverseCheck.verdict.level,
+          message: describeConflict(reverseCheck.verdict.level, rf),
+          existingFileId: String(reverse.id),
+          existingVersion: rf.existingVersion ?? null,
+          existingMtime: rf.existingMtime ?? '',
+          versionCount: rf.versionCount ?? 0,
+          recentVersions: reverseCheck.versions.slice(-3).map((v) => ({ version: v.version, mtime: v.mtime })),
+        },
+        options: [
+          { action: 'overwrite', label: '覆盖：在云端生成新版本，旧内容可从版本历史找回', risk: 'medium' },
+          { action: 'copy', label: `保留两者：新文件将命名为 ${suggestCopyName(fileName, [reverse.name])}`, risk: 'none' },
+        ],
+        next: 'The server found a same-name file. Ask the user, then call again with resolution and the new decisionToken.',
+      };
+    }
+  }
+
+  return { tools, upload };
 }
 
 /**

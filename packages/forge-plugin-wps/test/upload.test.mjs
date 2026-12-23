@@ -326,7 +326,7 @@ function withWorkspaceExec(def) {
 
 function build(kso, extra = {}) {
   return withWorkspaceExec(buildDocsTools({
-    kso,
+    kso, openUpload: () => ({ client: kso, check() {} }),
     broker: {
       async status() { return { connected: true, state: 'connected' }; },
       epoch: extra.epoch,
@@ -784,7 +784,7 @@ test('403 无权限时文案指明 kso.file.readwrite 与当前 scope', async ()
     throw err;
   };
   const tool = withWorkspaceExec(buildDocsTools({
-    kso,
+    kso, openUpload: () => ({ client: kso, check() {} }),
     broker: { async status() { return { connected: true, scope: 'kso.file.read' }; } },
     config: { uploadMaxBytes: 1024 * 1024 },
   }).find((d) => d.name === 'forge_docs_upload'));
@@ -807,7 +807,7 @@ test('只允许当前工作区内的普通文件（符号链接/越界/受保护
   const state = { items: [] };
   const kso = makeKso(state);
   const def = buildDocsTools({
-    kso,
+    kso, openUpload: () => ({ client: kso, check() {} }),
     broker: { async status() { return { connected: true, state: 'connected' }; } },
     config: { uploadMaxBytes: 1024 * 1024 },
   }).find((d) => d.name === 'forge_docs_upload');

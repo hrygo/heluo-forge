@@ -620,6 +620,95 @@ test('小原复用当前交办中 save_to_cloud_docs 返回的链接', async (t)
   assert.deepEqual(uploads, []);
 });
 
+test('小原直接复用 WPS 改名后的卡片，同轮 deliver_file、present 和断线重投不再上传', async (t) => {
+  let uploads = 0;
+  const cloudDocs = { async publish() { uploads++; return { ok: false, code: 'UPLOAD_FAILED' }; } };
+  const env = await fixture(t, { bound: true, cloudDocs, manualClaim: true });
+  await env.tick();
+  const filePath = join(env.directory, 'report.md');
+  await writeFile(filePath, '# Report');
+  await env.receive(input(10, '交付报告'));
+  await until(() => env.submitted.length === 1);
+  const prompt = env.submitted[0];
+  const turn = env.claim(prompt);
+  const save = { name: 'forge_docs_upload', args: { filePath } };
+  const value = { ok: true, status: 'uploaded', fileName: 'report (1).md', url: 'https://docs.corp.example/report' };
+  env.tool(prompt, 'saved', turn, save).finish({ isError: false, value });
+  await env.registerFile(prompt.sessionId, './report.md');
+  env.emit(prompt.sessionId, 'deliverables/presented', { turn, files: [{ path: 'report.md' }] });
+  env.setSend(false);
+  env.complete(prompt, '', turn);
+  await until(asyncResultStored(env), () => setTimeout(10));
+  await until(() => env.attempted.some(({ type }) => type === 'result'));
+  env.setSend(true);
+  await env.tick();
+  assert.deepEqual(env.deliveries[0].data.files, [{ display: value.fileName, url: value.url }]);
+  assert.deepEqual(env.deliveries[0], env.attempted.find(({ type }) => type === 'result'));
+  assert.equal(uploads, 0);
+});
+
+test('仅当前轮成功的 WPS 上传生成文件卡片，冲突不覆盖、缺链接不重传', async (t) => {
+  let uploads = 0;
+  const cloudDocs = { async publish() { uploads++; return { ok: false, code: 'UPLOAD_FAILED' }; } };
+  const env = await fixture(t, { bound: true, cloudDocs, manualClaim: true });
+  await env.tick();
+  const filePath = join(env.directory, 'report.md');
+  await writeFile(filePath, '# Report');
+  const value = { ok: true, status: 'uploaded', fileName: 'report.md', url: 'https://docs.corp.example/report' };
+  const save = { name: 'forge_docs_upload', args: { filePath } };
+  const results = [value, { ok: true, status: 'conflict', decisionToken: 'private' },
+    { ...value, url: '' }, { ...value, url: 'file:///report.md' }, { ...value, ok: false }];
+  for (const [index, result] of results.entries()) {
+    await env.receive(input(index + 10, '上传'));
+    await until(() => env.submitted.length > index);
+    const prompt = env.submitted[index];
+    const turn = env.claim(prompt);
+    env.tool(prompt, 'old', turn - 1, save).finish({ isError: false, value });
+    env.tool(prompt, 'error', turn, save).finish({ isError: true, value });
+    env.tool(prompt, 'upload', turn, save).finish({ isError: false, value: result });
+    if (index === 2 || index === 3) {
+      env.emit(prompt.sessionId, 'deliverables/presented', { turn, files: [{ path: 'report.md' }] });
+    }
+    env.complete(prompt, '请查看', turn);
+    await until(asyncResultStored(env, index + 1), () => setTimeout(10));
+    await env.tick();
+    const data = env.deliveries[index].data;
+    assert.deepEqual(data.files, index === 0 ? [{ display: value.fileName, url: value.url }] : undefined);
+    assert.equal(data.status, index === 2 || index === 3 ? 'FAILED' : 'SUCCESS');
+    assert.equal(JSON.stringify(data).includes('private'), false);
+  }
+  assert.equal(uploads, 0);
+});
+
+test('WPS 同名冲突后 present 不自动重试，明确保留副本后只交付新卡片', async (t) => {
+  let uploads = 0;
+  const cloudDocs = { async publish() { uploads++; return { ok: false, code: 'UPLOAD_FAILED' }; } };
+  const env = await fixture(t, { bound: true, cloudDocs, manualClaim: true });
+  await env.tick();
+  const filePath = join(env.directory, 'report.md');
+  await writeFile(filePath, '# Report');
+  const save = { name: 'forge_docs_upload', args: { filePath } };
+  for (const index of [0, 1]) {
+    await env.receive(input(10 + index, '交付报告'));
+    await until(() => env.submitted.length > index);
+    const prompt = env.submitted[index];
+    const turn = env.claim(prompt);
+    env.tool(prompt, 'conflict', turn, save).finish({ isError: false, value: { ok: true, status: 'conflict' } });
+    if (index === 1) {
+      env.tool(prompt, 'copy', turn, save).finish({ isError: false, value: {
+        ok: true, status: 'uploaded', mode: 'copy', fileName: 'copy.md', url: 'https://docs.corp.example/copy',
+      } });
+    }
+    env.emit(prompt.sessionId, 'deliverables/presented', { turn, files: [{ path: './report.md' }] });
+    env.complete(prompt, '报告', turn);
+    await until(asyncResultStored(env, index + 1), () => setTimeout(10));
+    await env.tick();
+  }
+  assert.match(env.deliveries[0].data.error.message, /同名/u);
+  assert.deepEqual(env.deliveries[1].data.files, [{ display: 'copy.md', url: 'https://docs.corp.example/copy' }]);
+  assert.equal(uploads, 0);
+});
+
 test('小原拒绝上传 present 声明的工作区外文件', async (t) => {
   const uploads = [];
   const cloudDocs = { async publish({ path }) {
@@ -1146,6 +1235,24 @@ test('无企业账号组件时可手填工号，扫码前不接单，重启后�
   await env.tick();
   assert.equal((await env.service.view()).online, false);
   assert.equal(env.calls.length, before);
+});
+
+test('手填工号的会话不能借用云文档发布服务', async (t) => {
+  let uploads = 0;
+  const cloudDocs = { async publish() { uploads++; return { ok: false, code: 'UPLOAD_FAILED' }; } };
+  const env = await fixture(t, { withoutIam: true, cloudDocs });
+  await env.tick();
+  await env.service.begin('workspace-a', USER);
+  assert.equal(env.confirm(), true);
+  await env.tick(16000);
+  await writeFile(join(env.directory, 'report.md'), '报告');
+  await env.receive(input(10, '上传报告'));
+  await until(() => env.submitted.length === 1);
+  const prompt = env.submitted[0];
+  await assert.rejects(env.registerFile(prompt.sessionId, 'report.md'), { code: 'FILE_DELIVERY_DENIED' });
+  env.complete(prompt, '需要企业账号');
+  await until(() => env.deliveries.length === 1, async () => { await setImmediate(); await env.tick(); });
+  assert.equal(uploads, 0);
 });
 
 test('首次手填时已有绑定记录无法取码则要求重新绑定', async (t) => {

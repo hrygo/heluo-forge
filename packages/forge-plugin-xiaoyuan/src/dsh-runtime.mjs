@@ -150,9 +150,13 @@ export function createNativeRuntime(ctx, report, createInteractions) {
       }),
       ctx.on('tools/result', (execution, outcome) => {
         if (fileTurn && !settled && !cancelRequested && execution.agent?.session === owner.session
-          && execution.name === 'save_to_cloud_docs' && turnToolCalls.has(execution.rootCallId)
+          && !signal.aborted && !execution.signal?.aborted && turnToolCalls.has(execution.rootCallId)
           && outcome?.isError === false) {
-          fileTurn.declare(execution.arguments?.path, outcome.value);
+          if (execution.name === 'save_to_cloud_docs') {
+            fileTurn.declare(execution.arguments?.path, outcome.value);
+          } else if (execution.name === 'forge_docs_upload') {
+            fileTurn.uploadResult(execution.arguments?.filePath, outcome.value);
+          }
         }
         const call = dispatchedTools.get(execution.token);
         if (!call) return;

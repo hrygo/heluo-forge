@@ -26,7 +26,8 @@ import { createSigner } from './signer.mjs';
 import { createTokenBroker } from './token-broker.mjs';
 import { createTokenStore, readSecret } from './store.mjs';
 import { createFileBaselineStore } from './baselines.mjs';
-import { buildDocsTools } from './tools.mjs';
+import { buildDocsActions } from './tools.mjs';
+import { bindUpload, cloudDocsService } from './publish.mjs';
 import { DocsError, KIND, REASON, normalizeError } from './errors.mjs';
 
 export const name = 'forge-wps';
@@ -184,7 +185,8 @@ export function apply(ctx, rawConfig = {}) {
         ttlSeconds: config.signCacheTtlSeconds,
         logger: log,
       });
-      const kso = createKsoClient({ config, broker, signer, logger: log });
+      const createClient = options => createKsoClient({ config, broker, signer, logger: log, ...options });
+      const kso = createClient();
       const login = createLoginFlow({
         config,
         oauth,
@@ -260,7 +262,7 @@ export function apply(ctx, rawConfig = {}) {
         // 只记模式，不记密钥：日志会落盘。
         signMode: signer.mode,
       });
-      return { store, baselines, oauth, broker, signer, kso, login, api, config };
+      return { store, baselines, oauth, broker, signer, kso, uploadClient: createClient, login, api, config };
     })();
 
     try {
@@ -291,7 +293,7 @@ export function apply(ctx, rawConfig = {}) {
 
   const ksoProxy = lazy('kso', [
     'whoami', 'listDrives', 'listChildren', 'listAllChildren', 'search', 'meta',
-    'download', 'fetchBytes', 'versions', 'requestUpload', 'putObject', 'commitUpload',
+    'download', 'fetchBytes',
   ]);
   const brokerProxy = lazy('broker', ['status', 'getAccessToken', 'saveGrant', 'patchIdentity', 'disconnect', 'epoch']);
   // 基线也要惰性：它和 kso 一样依赖 credentials 服务到齐，不能在 apply 期就建。
@@ -300,9 +302,13 @@ export function apply(ctx, rawConfig = {}) {
     set: async (fileId, data) => (await ensureRuntime()).baselines.set(fileId, data),
   };
 
-  const toolDefs = buildDocsTools({
+  let disposed = false;
+  const { tools: toolDefs, upload } = buildDocsActions({
+    openUpload: bindUpload({ iam: iamView, runtime: ensureRuntime, active: () => !disposed && !!credentialsRef }),
     kso: ksoProxy, broker: brokerProxy, baselines: baselinesProxy, config, logger: log,
   });
+
+  ctx.provide('forgeCloudDocs', cloudDocsService(upload));
 
   // ---- 工具面 ----------------------------------------------------------------
   let mountedTools = null;
@@ -390,7 +396,7 @@ export function apply(ctx, rawConfig = {}) {
      * `iam` **必须单独 inject**，不能和 credentials 写进同一个数组。
      * 同一数组的语义是「这些服务都到齐才回调」：在没接统一认证的旧宿主上 `iam` 永远不到，
      * 连带 credentials 也不触发，插件与 6 个工具会整条消失，而 `--dump-config` 看不出原因。
-     * 分开之后，iam 缺席只影响校验强度（降级为 unverified），不影响可用性。
+     * 分开后仍可独立装配；上传入口必须在每次调用时确认 IAM 身份。
      */
     ctx.inject(['iam'], (scope) => {
       iamRef = scope.iam;
@@ -437,6 +443,7 @@ export function apply(ctx, rawConfig = {}) {
 
   if (typeof ctx?.effect === 'function') {
     ctx.effect(() => () => {
+      disposed = true;
       // 只关回环与缓存：token 属于用户，不随插件生命周期清除。
       try {
         runtime?.login?.stop();
