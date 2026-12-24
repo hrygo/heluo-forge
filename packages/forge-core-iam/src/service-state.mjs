@@ -123,7 +123,6 @@ export function createServiceState(env) {
       || (current === 'expired' && renewable);
     const snapshot = createView(current, {
       configured,
-      loginPresentation: options.loginPresentation,
       missing: isConfigured(config).missing,
       error: current === state ? error : null,
       exclusive: exclusive.ok ? 'ok' : (exclusive.reason ?? 'exclusive-violation'),
@@ -146,7 +145,7 @@ export function createServiceState(env) {
       },
     });
     // A presentation hint only. The statistics route checks the live IAM session itself.
-    if (personalStats && options.loginPresentation === 'desktop' && snapshot.signedIn) snapshot.personalStats = true;
+    if (personalStats && snapshot.signedIn) snapshot.personalStats = true;
     // Sampling time accompanies the browser transport. Internal equality and
     // observer projections continue to compare the account state itself.
     return Object.defineProperties(snapshot, {

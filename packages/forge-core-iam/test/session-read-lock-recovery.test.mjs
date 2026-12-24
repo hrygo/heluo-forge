@@ -11,7 +11,7 @@ import { createCredentialStore, createJointStore, createKeychainProvider, namesp
 import { createIamRoutes } from '../src/routes.mjs';
 import { createIamService } from '../src/service.mjs';
 import { refreshBaseId } from '../src/session-identity.mjs';
-import { createGrantStore, GATEWAY_RECORD_KEY, GATEWAY_REF, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, GATEWAY_RECORD_KEY, GATEWAY_REF, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
 import { hold } from './support/client-auth-service.mjs';
 
@@ -141,6 +141,8 @@ async function callRoute(handler, method, path) {
   };
   await handler({ method, url: `/api/forge-iam/${path}`, headers: {
     'content-type': 'application/json', 'x-forge-iam-request': '1',
+    // The desktop shell is the only login presentation; only sign-in reads this.
+    'x-forge-iam-desktop': '1',
   } }, response);
   return response;
 }
@@ -195,7 +197,7 @@ test('panel reads honor a shared backoff and the Host recovers without another r
   let sessionReads = 0;
   let otherReads = 0;
   t.mock.method(credentials, 'readRecord', (key) => {
-    if (key === GRANT_KEY) sessionReads += 1;
+    if (key === DESKTOP_GRANT_KEY) sessionReads += 1;
     else otherReads += 1;
     return readRecord(key);
   });
@@ -502,7 +504,7 @@ async function beginPanelRecoveryWhileTimerFailureIsHeld(t, initial = shortRefre
   const readRecord = credentials.readRecord.bind(credentials);
   let holdTimerRead = true;
   t.mock.method(credentials, 'readRecord', async (key) => {
-    if (key !== GRANT_KEY || !holdTimerRead) return readRecord(key);
+    if (key !== DESKTOP_GRANT_KEY || !holdTimerRead) return readRecord(key);
     holdTimerRead = false;
     try {
       return await readRecord(key);
@@ -531,7 +533,7 @@ test('a delayed timer read timeout preserves the due renewal when panel recovery
   let reading = false;
   t.mock.method(credentials, 'readRecord', async (key) => {
     const record = await readRecord(key);
-    if (key === GRANT_KEY && !reading) {
+    if (key === DESKTOP_GRANT_KEY && !reading) {
       reading = true;
       await recoveryRead.pause();
     }
@@ -815,7 +817,7 @@ async function holdMatchingPeerReceipt(t, { credentials, peerStore, complete }) 
   let holdingReceipt = false;
   t.mock.method(credentials, 'readRecord', async (key) => {
     const record = await readRecord(key);
-    if (key === GRANT_KEY && record?.payload?.refreshOperation?.state === 'complete' && !holdingReceipt) {
+    if (key === DESKTOP_GRANT_KEY && record?.payload?.refreshOperation?.state === 'complete' && !holdingReceipt) {
       holdingReceipt = true;
       await receiptRead.pause();
     }
@@ -896,7 +898,7 @@ function expireRefreshAfterClaim(t, credentials, refreshExpiry) {
   const modifyRecord = credentials.modifyRecord.bind(credentials);
   t.mock.method(credentials, 'modifyRecord', async (...args) => {
     const result = await modifyRecord(...args);
-    if (args[0] === GRANT_KEY && result?.payload?.refreshOperation?.state === 'pending') {
+    if (args[0] === DESKTOP_GRANT_KEY && result?.payload?.refreshOperation?.state === 'pending') {
       assert.ok(Date.now() < refreshExpiry);
       // The claim is durable, but the caller has yet to resume from the await.
       t.mock.timers.setTime(refreshExpiry);
@@ -1007,7 +1009,7 @@ test('explicit recovery shares a durable read after a persistent storage error',
   let available = false;
   let recoveryReads = 0;
   t.mock.method(credentials, 'readRecord', async (key) => {
-    if (key === GRANT_KEY) {
+    if (key === DESKTOP_GRANT_KEY) {
       if (!available) throw Object.assign(new Error('synthetic storage unavailable'), { code: 'CRED_LOCK_RECOVERY_FAILED' });
       recoveryReads += 1;
       entered.resolve();
@@ -1050,7 +1052,7 @@ test('cancelling an explicit sign-in leaves the shared SQLite read able to recov
   const resume = Promise.withResolvers();
   t.after(() => resume.resolve());
   t.mock.method(credentials, 'readRecord', async (key) => {
-    if (key === GRANT_KEY) {
+    if (key === DESKTOP_GRANT_KEY) {
       entered.resolve();
       await resume.promise;
     }

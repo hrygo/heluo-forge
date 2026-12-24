@@ -43,7 +43,8 @@ export function createSignIn(env) {
     return {
       view,
       authorizationUrl: current.authorizationUrl,
-      ...(view.loginPresentation === 'desktop' ? { attemptExpiresAt: current.expiresAt } : {}),
+      // The desktop login window reads the Host attempt deadline from this field.
+      attemptExpiresAt: current.expiresAt,
     };
   }
 

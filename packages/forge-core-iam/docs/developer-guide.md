@@ -27,13 +27,11 @@ Host 提供 `ctx.iam`、OIDC 回调与同源管理 HTTP API；[Client](<../clien
 | `issuer` | 空 | 不使用 discovery 时必需；作为明确的发行者 pin。只配 discovery 仍可配置登录，但旧 grant 复用要求明确 pin 或本实例已验证的 metadata issuer，不能由旧记录自行提供信任。 |
 | `authorizationEndpoint` / `tokenEndpoint` / `jwksUri` | 空 | 无 discovery 时与 issuer 一起必需；显式值优先。 |
 | `revocationEndpoint` | 空 | 可选；显式配置及 discovery 均未提供时，退出不发送撤销请求。 |
-| `endSessionEndpoint` | 空 | `logoutMode=rp` 时配置校验要求提供。 |
 | `scopes` | `openid profile offline_access` 数组 | 必须包含 `openid`。 |
 | `redirectPath` | `/iam/callback` | 绝对路径；不能为根路径、带尾斜杠或占用 `/api/forge-iam` 前缀。 |
 | `callbackPort` | 空 | 省略时沿用宿主 `webServer` 的实时 Origin，仅用于开发与兼容；`0` 由系统分配回环端口；1024–65535 固定该端口。插件自建监听，只在登录尝试期间存在，绑定失败即拒登录，不回落。 |
 | `callbackAddress` | `auto` | 始终先试 `127.0.0.1`（与 IAM 登记的前缀一致），只有该地址族在本机不可用时才退到 `::1`；端口占用不触发切换。也可固定 `127.0.0.1` 或 `::1`。IPv6 需 IAM 额外登记 `http://[::1]`，回调地址写作 `http://[::1]:<port><redirectPath>`。仅与 `callbackPort` 同时生效。 |
 | `redirectUri` | 空 | 可省略，由宿主 Origin 或回环监听的实时地址推导；固定端口时必须逐字节等于 `http://<callbackAddress>:<callbackPort><redirectPath>`，系统分配端口时不允许设置。显式 URI 的 path 必须与 `redirectPath` 相同，无 query/fragment。 |
-| `postLogoutRedirectUri` | 空 | 可选的 RP 登出回跳 URI。 |
 | `gatewayResource` | 空 | 可选的授权/令牌请求 resource 与 grant 上下文约束；不证明已实现网关目标授权。 |
 | `gatewayConsoleUrl` | 空 | 网关控制台引导链接，不参与鉴权。 |
 | `gatewayCredentialGuideUrl` | 空 | 创建个人网关凭证的操作教程链接，不参与鉴权。 |
@@ -41,10 +39,9 @@ Host 提供 `ctx.iam`、OIDC 回调与同源管理 HTTP API；[Client](<../clien
 | `refreshSkewSeconds` | `60` | 前台预刷新窗口。后台续期以访问令牌与已知刷新令牌中较早的到期时间为准，目标提前量为 10 分钟。剩余时间短于 4 分钟时采用此配置，配置为 `0` 且刷新令牌先于或同时到期时按 1 秒计算。后台提前量以排程时剩余时间的一半为上限。 |
 | `attemptTimeoutSeconds` | `300` | 登录尝试时限。 |
 | `httpTimeoutMs` | `10000` | 协议请求超时参数；刷新与退出撤销请求取该值和 5000ms 的较小值，不是整个操作总时限。 |
-| `logoutMode` | `local` | `local` 尽力撤销并本地退出；`rp` 还可生成浏览器登出 URL，不保证单授权或全局 SSO 生命周期闭环。 |
 | `requireExclusive` | `true` | 发现官方账号服务残留时拒绝就绪和相关操作。 |
 
-登录时必须取得可用的实时回调 Origin：省略 `callbackPort` 时取宿主 `webServer` Origin，配置后取已绑定回环监听的 Origin，两者不互相回落。即使显式配置 `redirectUri`，其 Origin 也必须与所选实时 Origin 相等；不相等以 `IAM_CONFIG_INVALID` 拒绝。所选 Origin 缺失、获取异常或不是有效 HTTP(S) 地址时，以 `IAM_CALLBACK_UNAVAILABLE` 拒绝登录，不生成授权链接。复用进行中的登录链接前重新检查回调地址；来源失效或变更时取消原尝试，旧回调不得继续使用。
+登录时必须取得可用的实时回调 Origin：省略 `callbackPort` 时取宿主 `webServer` Origin，配置后取已绑定回环监听的 Origin，两者不互相回落。即使显式配置 `redirectUri`，其 Origin 也必须与所选实时 Origin 相等；不相等以 `IAM_CONFIG_INVALID` 拒绝。所选 Origin 缺失、获取异常或不是有效 HTTP(S) 地址时，以 `IAM_CALLBACK_UNAVAILABLE` 拒绝登录，不生成授权链接。复用在途登录尝试前重新检查回调地址；来源失效或变更时取消原尝试，旧回调不得继续使用。
 
 含旧配置项 `allowInsecureHttp` 的有效 profile 仍可使用；该项按未知键忽略，不出现在规范化结果中。新配置不得设置该项，调用方不得依赖其开关行为。
 
@@ -95,10 +92,10 @@ public 使用 V1，不采用或盲删 V2；confidential 使用 V2 和完整 auth
 |---|---|
 | `getView()` | 同步返回非敏感快照。 |
 | `hydrate()` / `syncFromStore()` | 异步恢复或同步共享会话；`hydrate` 还加载网关凭据摘要。 |
-| `startSignIn()` | 无参，返回 `{view, authorizationUrl}`；可返回当前共享尝试的链接，已 ready 时链接可为空。 |
+| `startSignIn()` | 无参，返回 `{view, authorizationUrl, attemptExpiresAt}`；`attemptExpiresAt` 是同一 Attempt 的截止时间（Unix 毫秒），恒在结果中。可返回当前共享尝试的链接，已 ready 时链接可为空；视图恒带 `loginPresentation: 'desktop'`。 |
 | `cancelSignIn()` | 无参，取消本实例当前尝试，返回 view；不是按指定 attempt 条件取消。 |
 | `handleCallback(rawUrl)` | 接受完整回调 URL，校验并处理授权码；仅 Host 使用。 |
-| `signOut()` | 返回 `{view, logoutUrl, revocation, revocationError?}`；结果可能是已清理、撤销失败或未知。 |
+| `signOut()` | 返回 `{view, revocation, revocationError?}`；结果可能是已清理、撤销失败或未知。退出不生成浏览器全局登出地址。 |
 | `resolveToken()` | 返回 access token 字符串或拒绝；refresh token 不通过此方法交给调用方。 |
 | `getPrincipal()` | 返回最小 `{issuer, subject}` 或 `undefined`，供 Host 使用；不是独立的服务端授权证明。 |
 | `openTrusted({pluginId, url, reason?})` | 请求桌面壳在保留的登录会话中打开插件自己的授权页；返回 `{opened: true, origin}` 或抛出固定错误码，不返回任何凭据。只在桌面壳内、壳开启会话保留且员工包为该插件登记时可用：不在桌面壳内或壳未开启会话保留时以 `IAM_TRUSTED_OPEN_UNAVAILABLE` 拒绝，未登记、地址不在登记内等情形各有固定错误码，调用方走自己的既有路径；错误码与边界见仓库设计文档 `docs/design/plugins/forge-iam.md` §5.8。 |
@@ -106,7 +103,7 @@ public 使用 V1，不采用或盲删 V2；confidential 使用 V2 和完整 auth
 | `clearGatewayCredential()` / `loadGatewayCredential({force})` | 清除同样需要独立联合能力及可变更目标；读取不自动迁移，不探测网关。 |
 | `watch(signal)` / `dispose()` | Host 内部状态观察与释放运行时资源。 |
 
-view 包含 `state`、`configured`、`signedIn`、`canSignIn`、`canSignOut`、`missing`、`error`、`exclusive`、`principal`、`accessExpiresAt`、`gatewayCredential`、`gatewayConsoleUrl`、`gatewayCredentialGuideUrl` 与 `modelAccess`。`principal` 为主体字符串或 null，`error` 为错误码字符串或 null；view 不含 token、`authorizationUrl` 或 `attemptId`。授权 URL 随 `startSignIn` 单独返回。
+view 包含 `state`、`configured`、`signedIn`、`canSignIn`、`canSignOut`、`missing`、`error`、`exclusive`、`principal`、`accessExpiresAt`、`gatewayCredential`、`gatewayConsoleUrl`、`gatewayCredentialGuideUrl` 与 `modelAccess`，并恒带 `loginPresentation: 'desktop'`。`principal` 为主体字符串或 null，`error` 为错误码字符串或 null；view 不含 token、`authorizationUrl` 或 `attemptId`。授权 URL 随 `startSignIn` 单独返回。
 
 ### 同源 HTTP
 
@@ -115,9 +112,9 @@ view 包含 `state`、`configured`、`signedIn`、`canSignIn`、`canSignOut`、`
 | 方法与路径 | 输入 | 返回 |
 |---|---|---|
 | `GET /api/forge-iam/view` | 无 | 同步共享记录及凭据摘要后直接返回 view；读取可能触发过期会话的后台刷新。 |
-| `POST /api/forge-iam/sign-in` | `{}` | `{view, authorizationUrl}`。 |
+| `POST /api/forge-iam/sign-in` | `{}` | `{view, authorizationUrl, attemptExpiresAt}`。仅当请求头 `x-forge-iam-desktop: 1` 在场时处理——该请求只由桌面壳发出；缺少桌面标头返回 403 `IAM_DESKTOP_PRESENTATION_REQUIRED`。 |
 | `POST /api/forge-iam/cancel` | `{}` | `{view}`。 |
-| `POST /api/forge-iam/sign-out` | `{}` | 退出结果对象；清理失败或撤销 unknown 返回 503，并清空 `logoutUrl`。 |
+| `POST /api/forge-iam/sign-out` | `{}` | 退出结果对象 `{view, revocation, revocationError?}`；本地清理失败返回 503。 |
 | `GET /api/forge-iam/credential` | 无 | `{credential}`。 |
 | `PUT /api/forge-iam/credential` | `{key, deviceLabel?, baseURL?, expectedPrincipal?}` | `{view}`。向导提交草稿对应的主体。Host 若读到其他登录主体，在写入前返回 `409 IAM_GATEWAY_CHANGED`。 |
 | `DELETE /api/forge-iam/credential` | 无 | `{view}`。 |
@@ -134,7 +131,7 @@ view 包含 `state`、`configured`、`signedIn`、`canSignIn`、`canSignOut`、`
 
 | 内容 | 保存位置与边界 |
 |---|---|
-| IAM grant | `heluo-iam/session` 的 `GrantRecord.payload`；含 access/refresh token、身份与到期信息。仅 RP 登出模式保存 ID Token。 |
+| IAM grant | `heluo-iam/desktop-session` 的 `GrantRecord.payload`；含 access/refresh token、身份与到期信息。ID Token 只在内存中验签，不写入记录；旧记录中的 `idToken` 仍作为可选字段可读，下一次刷新后不再保留。 |
 | 网关 Key | 凭据引用 `ENTERPRISE_STATIC_KEY`。 |
 | 网关元数据 | 独立记录 `heluo-iam/gateway-credential`，记录录入人、可信 issuer、归一化目标地址、设备标签、录入和建议到期时间。 |
 | 旧 IAM 镜像 | 新令牌不再写 `ENTERPRISE_ACCESS_TOKEN`；启动不自动删除现存旧引用。保留不等于隔离，其他消费者仍可能解析它。 |
@@ -250,15 +247,15 @@ Host 在运行期间按较早的已知令牌期限调度续期，并在退出或
 
 ### Client 请求顺序
 
-账户页的本地代际使先前请求响应失效，退出时隐藏旧视图，并拒绝操作前及操作中的迟到轮询；非 2xx 返回视图和网络未知分别展示。用户主动“继续或重新登录”复用无参 `startSignIn()`，可能获得共享 attempt 或新建登录；同页防重，不自动取消或重试。取消/退出释放本页防重，旧请求的收尾不能解锁新请求。
+账户页的本地代际使先前请求响应失效，退出时隐藏旧视图，并拒绝操作前及操作中的迟到轮询；非 2xx 返回视图和网络未知分别展示。发起新的企业登录的入口由桌面壳承载：工作区界面把登录入口导航到壳路由 `/__heluo_desktop_iam__/sign-in`，`POST /api/forge-iam/sign-in` 只由桌面壳发出。同页防重，不自动取消或重试。取消/退出释放本页防重，旧请求的收尾不能解锁新请求。
 
-这些规则不能撤回已发送请求或重排 Host。旧登录可能在退出后才被处理，随后页面显示无链接的登录中状态；恢复按钮只恢复可操作性。同一页面的组件共享事件流和回退轮询，并各自检查会话代际；跨入口/标签/实例意图排序与条件取消均不在此保证内。onboarding 遮罩显式接收 pointer events，完成屏不因重复 ready 轮询倒退。
+这些规则不能撤回已发送请求或重排 Host。旧登录可能在退出后才被处理，随后页面显示登录中状态；恢复按钮只恢复可操作性。同一页面的组件共享事件流和回退轮询，并各自检查会话代际；跨入口/标签/实例意图排序与条件取消均不在此保证内。onboarding 遮罩显式接收 pointer events，完成屏不因重复 ready 轮询倒退。
 
 ### 用户自助复制
 
-两个复制入口只在设置账户页提供，采用浏览器 `clipboard.writeText`，只由用户点击触发。[MDN 接口说明](<https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText>)（2026-11-02 核对）要求安全上下文及允许写入；本插件不申请额外扩展权限、不绕过浏览器拒绝。复制登录链接要求本页仍有等待登录中的链接；不会向 Host 补发登录。授权 URL 含登录参数，不能作为脱敏诊断提供给支持人员。
+“复制脱敏诊断”是设置账户页的复制入口，采用浏览器 `clipboard.writeText`，只由用户点击触发。[MDN 接口说明](<https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText>)（2026-11-02 核对）要求安全上下文及允许写入；本插件不申请额外扩展权限、不绕过浏览器拒绝。
 
-“复制脱敏诊断”从点击时已取得的页面状态作固定白名单投影；不展开或序列化原始 view。只输出有限枚举、严格布尔值、数量及固定白名单错误码，未知值保持 unknown/null，不把缺失状态当成未登录或未配置。诊断版本是本地格式版本，不是包或宿主版本；不导出主体、配置值、URL、期限、设备标签、异常原文或输入草稿。
+诊断从点击时已取得的页面状态作固定白名单投影；不展开或序列化原始 view。只输出有限枚举、严格布尔值、数量及固定白名单错误码，未知值保持 unknown/null，不把缺失状态当成未登录或未配置。诊断版本是本地格式版本，不是包或宿主版本；不导出主体、配置值、URL、期限、设备标签、异常原文或输入草稿。
 
 复制不会额外请求 Host、读取剪贴板或发起遥测/下载，也不会暂停既有轮询。API 不可用、同步异常或权限拒绝均显示通用提示，不输出异常内容，不自动重试。复制中的同步 guard 防止同页重复发送；退出、取消、新登录及卸载使旧提示失效。已发出的浏览器 I/O 不能撤回，不清空用户剪贴板，不承诺跨组件或外部应用的剪贴板顺序。真实浏览器权限、原生剪贴板和双端 WebView 仍需另测。
 
@@ -275,11 +272,9 @@ Host 在运行期间按较早的已知令牌期限调度续期，并在退出或
 | `errorCode` | 固定代码白名单；无错误为 `null`，其他为 `unknown` |
 | `missingConfigCount` | 缺失配置数组的长度；非数组为 `null`，不复制数组内容 |
 
-RP 退出的显式 `endSessionEndpoint` 是合法配置的必填项，并优先于 discovery 的同名值。六项受控 RP 上下文回归验证正常参数、未知/错配 issuer、`local` 模式不返回 RP URL，以及取消旧 discovery 的迟到窗口。测试保护既有行为；没有为构造失败而绕过配置校验，也没有把固定退出地址误写为 issuer 同源保证。真实 OP 退出会话和授权后代终止仍未验证。
-
 ## 本地开发与验证
 
-需要在浏览器中完整体验模拟登录和模型对话时，参见[本地 mock 用户流程测试](<local-mock-testing.md>)。
+需要完整体验模拟登录和模型对话时，参见[本地 mock 用户流程测试](<local-mock-testing.md>)。
 
 以下命令在完整源码仓库根目录执行。测试、mock 脚本和仓库工具链声明不随安装包分发；不能在只有本包制品时照搬这些路径。使用仓库声明的 Node/pnpm 版本，不以本机默认版本替代。
 

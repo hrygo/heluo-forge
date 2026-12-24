@@ -30,7 +30,6 @@ import { createTokenExchangeService } from './service-token-exchange.mjs';
  * @param {Record<string, unknown>} config normalized config
  * @param {{
  *   exclusive?: { ok: boolean, reason?: string },
- *   loginPresentation?: 'desktop',
  *   credentials?: object,
  *   getModelSelectionServices?: () => {llm: object, agentDefaultModel: object} | undefined,
  *   getOrigin?: () => string | undefined,
@@ -328,7 +327,6 @@ export function createIamService(rawConfig, options = {}) {
   // Sign-out: owns the flight and the "signing out" flag other axes read.
   const signout = createSignOut({
     config,
-    loginPresentation: options.loginPresentation,
     ctx,
     provider,
     grants,

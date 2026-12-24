@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createIamService } from '../src/service.mjs';
+import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { readFile } from 'node:fs/promises';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
@@ -276,14 +277,14 @@ test('expiry is checked synchronously, and no clock rollback revives the old wit
 
 test('V1 without session identity is not restored and is left unchanged', async (t) => {
   const h = await harness(t); await signIn(h);
-  const record = h.credentials.records.get('heluo-iam/session');
+  const record = h.credentials.records.get(DESKTOP_GRANT_KEY);
   delete record.payload.sessionInstanceId;
   const before = structuredClone(record);
   const restored = createIamService(h.config, h.options); t.after(() => restored.dispose());
   await restored.hydrate();
   assert.equal(restored.getView().state, 'error');
   assert.equal(h.source.capture(), undefined);
-  assert.deepEqual(h.credentials.records.get('heluo-iam/session'), before);
+  assert.deepEqual(h.credentials.records.get(DESKTOP_GRANT_KEY), before);
 });
 
 test('missing witness opt-in never probes private binding getter properties in ordinary service paths', async (t) => {

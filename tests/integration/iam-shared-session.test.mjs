@@ -10,7 +10,7 @@ const { createIamService } = await import(new URL(iamManifest.exports['.'], iamM
 const keychainManifestUrl = new URL('../../packages/forge-core-credentials-keychain/package.json', import.meta.url);
 const keychainManifest = JSON.parse(await readFile(keychainManifestUrl, 'utf8'));
 const { createKeychainProvider, createMemoryBackend } = await import(new URL(keychainManifest.exports['.'], keychainManifestUrl));
-const GRANT_KEY = 'heluo-iam/session';
+const GRANT_KEY = 'heluo-iam/desktop-session';
 const GATEWAY_REF = 'ENTERPRISE_STATIC_KEY';
 // These verifiers declare trust only for the controlled in-memory fixtures;
 // they do not establish cross-process or production storage atomicity.
@@ -265,4 +265,39 @@ test('dispose during refresh preserves pending and does not commit a late rotati
   t.after(() => restarted.dispose());
   assert.notEqual((await restarted.hydrate()).state, 'ready');
   assert.equal(requests, 0);
+});
+
+test('a grant under the retired web session record key no longer authorizes a session', async (t) => {
+  const credentials = createKeychainProvider(createMemoryBackend());
+  // 桌面壳是唯一登录形态（issue #1192）：旧 `heluo-iam/session` 键下的授权必须被忽略，
+  // 且不得被刷新、撤销或改写成墓碑。
+  await credentials.modifyRecord('heluo-iam/session', async () => ({
+    kind: 'grant',
+    payload: {
+      version: 1,
+      sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'),
+      issuer: configured.issuer,
+      subject: 'E1001',
+      clientId: configured.clientId,
+      resource: configured.gatewayResource,
+      scope: 'openid profile offline_access',
+      obtainedAt: new Date().toISOString(),
+      refreshToken: 'synthetic-old-refresh',
+      accessToken: 'synthetic-old-access',
+      accessExpiresAt: new Date(Date.now() + 3600000).toISOString(),
+    },
+  }));
+  const service = createIamService(configured, {
+    credentials,
+    fetch: async () => { throw new Error('unexpected request'); },
+    verifyAtomicStore: (actual) => actual === credentials,
+  });
+  t.after(() => service.dispose());
+  assert.equal((await service.hydrate()).state, 'signed-out');
+  assert.equal(service.getView().state, 'signed-out');
+  await assert.rejects(service.resolveToken(), { code: 'IAM_NOT_SIGNED_IN' });
+  const retired = await credentials.readRecord('heluo-iam/session');
+  assert.equal(retired.payload.refreshToken, 'synthetic-old-refresh');
+  assert.equal(retired.payload.refreshOperation, undefined);
+  assert.equal((await credentials.readRecord(GRANT_KEY)), undefined, 'the desktop session key stays empty');
 });

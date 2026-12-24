@@ -49,7 +49,8 @@ export async function withCliManagement(context, _options, write) {
     throw bindingChanged(cause);
   }
   const session = parsed?.session;
-  if (session !== 'web' && session !== 'desktop') {
+  // The desktop session is the only one; a management payload naming any other is not this Host's.
+  if (session !== 'desktop') {
     throw bindingChanged();
   }
   return write(() => {});
@@ -79,7 +80,6 @@ export function activeCliPolicyDirectory(ctx) {
 
 export function cliSessionForProfile(profile) {
   if (typeof profile?.dir !== 'string' || !isAbsolute(profile.dir)) return null;
-  if (profile.name === 'web') return 'web';
   if (profile.name === 'heluo-desktop') return 'desktop';
   return null;
 }

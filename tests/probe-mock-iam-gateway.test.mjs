@@ -248,7 +248,8 @@ test('模拟 IAM 通过静态 hosts 域名发布 Discovery', { timeout: 15_000 }
   const discovery = await (await waitFor(`http://127.0.0.1:${iamPort}/.well-known/openid-configuration`)).json();
   const issuer = `http://iam.forge.test:${iamPort}`;
   assert.equal(discovery.issuer, issuer);
-  for (const endpoint of ['authorization_endpoint', 'token_endpoint', 'jwks_uri', 'revocation_endpoint', 'end_session_endpoint', 'userinfo_endpoint']) {
+  // 桌面壳是唯一登录形态（issue #1192）：模拟网关不再发布 `end_session_endpoint`。
+  for (const endpoint of ['authorization_endpoint', 'token_endpoint', 'jwks_uri', 'revocation_endpoint', 'userinfo_endpoint']) {
     assert.equal(new URL(discovery[endpoint]).origin, issuer, endpoint);
   }
 });

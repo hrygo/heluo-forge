@@ -9,7 +9,7 @@
 | 适用读者 | 开发 DSH Host 插件、同源页面或需要用户身份的 DevOps、Gitee 等命令行工具的开发者 |
 | 可读取的信息 | 发行者、用户标识、登录状态、访问令牌与过期时间 |
 | IAM 的职责 | 登录、会话保存、令牌刷新和退出 |
-| 最后更新 | 2026-12-13 |
+| 最后更新 | 2026-12-24 |
 
 先按代码的运行位置选择入口；身份接口返回的快照不含访问令牌。
 
@@ -186,7 +186,7 @@ async function readIamToken() {
 两点说明：
 
 - 这两个接口使用 DSH 的 Connection 鉴权；没有相应凭据的普通终端无法通过。`session` 返回 Host 的本地会话视图，不主动同步存储或刷新，可能与 CLI 的即时记录读取暂时不同。
-- 同机非浏览器进程可使用 loopback 接口 `POST /api/forge-iam/bridge/token`，以 `authorization: Bearer <能力值>` 通过门禁。桌面和 Web 各用独立能力值，Host 仅在匹配后解析令牌并按需刷新。同账户进程可以读取本地密钥，此门禁用于区分登录形态。
+- 同机非浏览器进程可使用 loopback 接口 `POST /api/forge-iam/bridge/token`，以 `authorization: Bearer <能力值>` 通过门禁。能力值只有桌面桥接记录 `heluo-iam/desktop-bridge-capability` 一份，Host 仅在匹配后解析令牌并按需刷新；非桌面能力值在解析令牌前拒绝。同账户进程可以读取本地密钥，此门禁用于区分登录形态。
 
 ### 3.3 DSH Host 插件：宿主服务
 
@@ -226,7 +226,7 @@ export async function clearPluginCredential(ctx) {
 }
 ```
 
-凭据值由业务界面或其他受控输入提供，不写入日志或配置文件；未配置时读取返回 `undefined`。随员工包交付的令牌由安装器经 CLI 的内部入口写入，没有供管理员预置通用引用的命令，见[§9](#9-管理员预置与轮换-iam-客户端密钥)。单引用写入不等于多个记录的联合提交。IAM 的 access/refresh token、`heluo-iam/session` 和 `heluo-iam/desktop-session` 由 IAM 管理，不通过该示例自行写入；网关个人 Key 使用 `ctx.iam.saveGatewayCredential()` 或企业账号页面，见 [IAM 开发者指南](<developer-guide.md>)。
+凭据值由业务界面或其他受控输入提供，不写入日志或配置文件；未配置时读取返回 `undefined`。随员工包交付的令牌由安装器经 CLI 的内部入口写入，没有供管理员预置通用引用的命令，见[§9](#9-管理员预置与轮换-iam-客户端密钥)。单引用写入不等于多个记录的联合提交。IAM 的 access/refresh token 与授权记录 `heluo-iam/desktop-session` 由 IAM 管理，不通过该示例自行写入；网关个人 Key 使用 `ctx.iam.saveGatewayCredential()` 或企业账号页面，见 [IAM 开发者指南](<developer-guide.md>)。
 
 ### 3.5 存储与备份边界
 
@@ -299,13 +299,7 @@ export function apply(ctx, config = {}) {
 
 ## 7. 联调与自测
 
-从仓库根目录启动[本地 mock UAT](<local-mock-testing.md>)，在页面完成模拟登录：
-
-```sh
-bash scripts/probe/run-iam-local-uat.sh
-```
-
-脚本从 `HEAD` 构建，不包含未提交改动，并打印隔离目录。登录后如何在另一个终端读取身份和令牌，见[读取隔离会话](<local-mock-testing.md#读取隔离会话>)。
+桌面壳是唯一登录形态，模拟登录在小原 Work 的认证窗口内完成。按[本地模拟验收指南](<local-mock-testing.md>)选择入口：已构建的模拟桌面包用 `bash scripts/probe/run-desktop-iam-uat.sh <模拟测试包.dmg>`（Apple Silicon Mac），已安装的桌面包用 `node scripts/probe/run-installed-mock-iam.mjs`。两个入口都打印或沿用各自的隔离与凭据目录；登录后如何在另一个终端读取身份和令牌，见[读取隔离会话](<local-mock-testing.md#读取隔离会话>)。
 
 自动化使用隔离目录与合成会话，不直接构造或解析真实存储文件。`packages/forge-core-iam/test/cli-reader.test.mjs` 覆盖命令的身份、过期、不可用和桥接行为；`packages/forge-core-credentials-keychain/test/sqlite-composition.test.mjs` 覆盖独立 CLI 进程从 SQLite 读取合成会话。
 

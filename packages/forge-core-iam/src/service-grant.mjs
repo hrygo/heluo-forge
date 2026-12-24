@@ -225,7 +225,6 @@ export function createServiceGrant(env) {
       // A rotated refresh token has its own lifetime. If the response omits it,
       // the old token's deadline says nothing about the new one.
       ...(token.refreshExpiresIn ? { refreshExpiresAt: addSeconds(now(), token.refreshExpiresIn) } : {}),
-      ...(token.idToken ? { idToken: token.idToken } : previous?.idToken ? { idToken: previous.idToken } : {}),
     };
   }
 
@@ -247,7 +246,6 @@ export function createServiceGrant(env) {
       accessToken: token.accessToken,
       accessExpiresAt: addSeconds(now(), token.expiresIn),
       ...(token.refreshExpiresIn ? { refreshExpiresAt: addSeconds(now(), token.refreshExpiresIn) } : {}),
-      ...(config.logoutMode === 'rp' && token.idToken ? { idToken: token.idToken } : {}),
     };
   }
   return {

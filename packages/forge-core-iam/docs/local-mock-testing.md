@@ -1,79 +1,35 @@
 # IAM 本地模拟验收指南
 
-在具备下列工具的隔离测试环境启动 DSH，使用模拟 IAM 验证登录、身份与令牌读取、网关配置和退出。脚本从当前 `HEAD` 打包企业插件，因此不包含未提交的修改，也不改动现有 DSH 配置或正在运行的验收环境。 [各平台的已验证范围](../../../docs/design/README.md#22-实现与验证入口)
+在隔离测试环境用模拟 IAM 验证桌面壳内的登录、身份与令牌读取、网关配置和退出。桌面壳是唯一的登录形态：登录在小原 Work 应用内的认证窗口完成，浏览器工作区不再发起企业登录。模拟 IAM 通过测试环境的回环地址提供服务；凭据存储指向隔离的 SQLite 值级加密存储，IAM 通过组合注入的联合存储服务执行门禁。真实企业身份、授权和撤销须在目标环境取证。使用接入真实上游的测试网关时，对话可能产生费用。 [各平台的已验证范围](../../../docs/design/README.md#22-实现与验证入口)
 
 身份与令牌读取、业务凭据存取的接口说明见[凭据接入指南](<credential-access.md>)；[issue #260](https://github.com/hrygo/heluo-forge/issues/260) 汇总开发者入口。
 
-模拟 IAM 通过测试环境的回环地址提供服务。凭据插件的 `storeDirectory` 指向隔离的 SQLite 值级加密存储，IAM 通过组合注入的联合存储服务执行门禁。真实企业身份、授权和撤销须在目标环境取证。使用接入真实上游的测试网关时，对话可能产生费用。
+模拟 IAM 与网关由 [mock-iam-gateway.mjs](../../../scripts/probe/mock-iam-gateway.mjs) 提供，桌面验收有两个入口，都不触碰日常 profile 与正在运行的验收环境：
+
+- **已构建的模拟桌面包**（Apple Silicon Mac）：`bash scripts/probe/run-desktop-iam-uat.sh <模拟测试包.dmg>`。脚本只读挂载镜像，在隔离 HOME、`DSH_HOME` 与用户数据目录里启动 App，登录在应用内认证窗口完成，见[桌面内登录与业务浏览器会话](#桌面内登录与业务浏览器会话)。
+- **已安装的桌面包**：`node scripts/probe/run-installed-mock-iam.mjs`。脚本读取当前 `heluo-desktop` profile 的生效配置启动模拟服务与 App，不改 profile、凭据或业务数据，见[已安装包一键启动](#已安装包一键启动)。
 
 模拟登录默认使用 `http://127.0.0.1:` 回调前缀：插件为每次登录临时建立回环监听，端口由系统分配。企业 IAM 的回调登记和实际行为需在对应环境核验。
 
-## 准备
-
-- 完整仓库与 DSH 命令行宿主；`dsh` 需位于 `PATH`，也可设置 `DSH_BIN` 指向可执行文件。
-- 仓库 `.node-version` 指定版本的 Node.js，以及 `bash`、`npm`、`python3`、`git` 和 `tar`。在仓库根目录使用 `node --version`、`dsh --version` 和 `git status --short` 检查环境与提交状态。
-- 如需验证模型对话，准备本机 OpenAI 兼容网关（例如 CLIProxyAPI），确认 `/v1/models`、对话接口、模型与访问 Key 可用。仅验证 IAM 登录、读取和退出时可跳过网关配置。Key 在本机账号页录入，不写入配置文件、命令或聊天。
-
-隔离脚本支持以下环境变量：
-
-| 变量 | 默认值 | 用途 |
-|---|---|---|
-| `IAM_UAT_HOST_PORT` | `48388` | DSH Host 端口 |
-| `IAM_UAT_ENTRY_PORT` | `48389` | 测试入口端口，须与 Host 端口不同 |
-| `IAM_UAT_CALLBACK_PORT` | `0` | 登录回调端口；`0` 表示系统分配，固定端口须为 1024–65535 |
-| `IAM_UAT_GATEWAY` | `http://127.0.0.1:8317/v1` | 预填网关地址；仅支持 `127.0.0.1` 上以 `/v1` 结尾的 HTTP 地址 |
-
-## 启动
-
-在仓库根目录打开终端，执行以下命令并保持终端运行。脚本创建系统临时目录，通过 `git archive HEAD` 制作源码快照，在隔离 profile 安装企业插件，只把凭据存储目录和身份提供方指向隔离副本。`npm install` 可能需要访问已配置的包源。
-
-```sh
-bash scripts/probe/run-iam-local-uat.sh
-```
-
-非交互自检（检查打包与宿主启动，不覆盖登录或凭据写入门禁）：
-
-```sh
-IAM_UAT_SMOKE=1 bash scripts/probe/run-iam-local-uat.sh
-```
-
-脚本先检查 `node`、`npm`、`python3`、`git`、`tar` 与 `dsh`；Node 与仓库 `.node-version` 不一致时给出警告。`SMOKE OK` 表示入口 `/health` 返回 200，脚本随即停掉宿主与模拟 IAM。
-
-构建和安装完成后，脚本打印隔离目录；宿主启动后会打印测试入口和本次的回调端口形态（系统分配或固定值）。在本机浏览器打开入口；宿主尚未就绪时稍等并刷新。入口只监听 `127.0.0.1`，跳转地址中的一次性访问参数属于本地会话信息，不要分享。另开终端可检查 `curl -i http://127.0.0.1:48389/health`；若自定义了入口端口，替换其中的 `48389`。`200` 表示宿主已给出访问入口。
-
-## 手动验证
-
-1. 首次进入后选择开始，用模拟企业账号登录；浏览器完成回调后应进入凭证步骤。回调端口只在该次尝试期间开放；监听行为可用下方自动用例验证。
-2. 登录后、退出前，可按[读取隔离会话](#读取隔离会话)在另一个终端检查当前身份和访问令牌。只验证 IAM 时可跳过网关配置。
-3. 需要验证模型对话时，检查网关地址，输入本机网关的 Key 并保存。Key 仅输入本机页面，不要截图或粘贴给他人；测试凭证写入隔离目录中的 SQLite 存储，停止进程不会自动删除。
-4. 完成网关配置后，等待或手动刷新模型列表，确认显示网关提供的模型；选择模型发送一条不含敏感信息的测试消息，确认收到回复。模型是否可用取决于本机网关和上游服务；失败时检查网关认证、模型和上游状态，不记录 Key。
-5. 如需观察令牌刷新，在登录状态下保持会话并等待模拟 access token 接近 120 秒有效期后再操作，观察会话仍可用；要证明刷新请求本身发生，使用下方自动探针，单凭页面状态不能证明。
-6. 在“设置 → 企业账号”退出，确认账号显示未登录、企业模型不再可选，尝试访问模型时提示重新登录。重新登录可继续验证；凭证是否仍可用以页面显示为准。
-
-退出检查后，在启动终端按 `Ctrl+C` 停止本次宿主和模拟 IAM。脚本会打印隔离目录；确认不再需要后，可按本机习惯删除该目录。重新执行会创建新目录和新状态，不影响原有配置。
-
 ## 读取隔离会话
 
-登录完成后、停止宿主前，另开终端运行下列命令。源码 CLI 需先安装或链接工作区依赖，代码版本应与打包进 Host 的 `HEAD` 一致。未安装依赖时，可在仓库根目录运行 `node scripts/link-workspace.mjs` 离线建立同仓包链接。
+登录完成后、停止 App 前，另开终端用 IAM CLI 读取当前身份和访问令牌。不依赖启动器登记，可直接以仓库声明的 Node 版本执行 profile 内的 `heluo-forge.mjs`（接口与错误处理见[凭据接入指南](<credential-access.md>)）。
 
-将 `<隔离目录>` 替换为脚本打印的目录；如果启动时修改了 `IAM_UAT_HOST_PORT`，同时替换示例中的 `48388`。
+- **隔离 UAT（`run-desktop-iam-uat.sh`）**：脚本打印隔离测试目录与隔离凭据目录。离线读取把 `HELUO_FORGE_STORE_DIRECTORY` 指向打印的隔离凭据目录，CLI 取该轮 `DSH_HOME`（打印目录下的 `dsh`）内 `heluo-desktop` profile 装好的 `heluo-forge.mjs`；桥接读取把 `HELUO_FORGE_IAM_URL` 指向壳的本机服务固定端口 `http://127.0.0.1:30810`。
+- **已安装包（`run-installed-mock-iam.mjs`）**：App 使用本机默认凭据目录与 profile，离线读取不设目录覆盖；也可直接调用已安装的 `heluo-forge` 启动器。
 
 ```sh
-HELUO_FORGE_STORE_DIRECTORY='<隔离目录>/dsh/credentials' \
-  node packages/forge-core-iam/bin/heluo-forge.mjs auth whoami --json
-HELUO_FORGE_STORE_DIRECTORY='<隔离目录>/dsh/credentials' \
-  HELUO_FORGE_IAM_URL=http://127.0.0.1:48388 \
-  node packages/forge-core-iam/bin/heluo-forge.mjs auth token
+# 隔离 UAT 示例：目录与路径以脚本打印和实际包内容为准
+uat='<脚本打印的隔离测试目录>'
+cred='<脚本打印的隔离凭据目录>'
+CLI="$uat/dsh/profiles/heluo-desktop/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs"
+HELUO_FORGE_STORE_DIRECTORY="$cred" node "$CLI" auth whoami --json
+HELUO_FORGE_STORE_DIRECTORY="$cred" \
+  HELUO_FORGE_IAM_URL=http://127.0.0.1:30810 \
+  node "$CLI" auth token
 ```
 
-第一条读取本地身份快照；登录成功时 `signedIn` 为 `true`。第二条通过本机 Host 桥获取令牌，Host 可按需刷新；输出为测试令牌，不要记录或分享。退出成功后再次读取身份，`signedIn` 应为 `false`。读取失败时检查错误码；`whoami` 的退出码为 0 不单独证明已登录。接口与错误处理见[凭据接入指南](<credential-access.md>)。
-
-## 负向验证
-
-回环监听与端口拒绝可通过以下路径验证，均不依赖真实模型。
-
-- **端口被占用时拒绝登录**：先用 `node -e "require('node:net').createServer().listen(17890,'127.0.0.1')"` 占住 `17890`，再用 `IAM_UAT_CALLBACK_PORT=17890 bash scripts/probe/run-iam-local-uat.sh` 启动。点击登录应立即提示“登录回调端口被占用，暂时无法登录”，不跳转、不改用宿主端口（`48388`）。
-- **尝试过期后回调失效**：回调尝试默认在 `attemptTimeoutSeconds`（300 秒）后过期，监听也随之关闭。手工验证需要等待，通常交给单元用例覆盖，不必在 UAT 里空等。
+第一条读取本地身份快照；登录成功时 `signedIn` 为 `true`。第二条通过本机 Host 桥获取令牌，Host 可按需刷新；输出为测试令牌，不要记录或分享。退出成功后再次读取身份，`signedIn` 应为 `false`。读取失败时检查错误码；`whoami` 的退出码为 0 不单独证明已登录。
 
 ## 目标机验证（已打包交付包）
 
@@ -280,6 +236,11 @@ printf %s 'mock-local-secret' | env -u HELUO_FORGE_CLI_MANAGEMENT \
 3. 同一台机器的普通浏览器打开 `http://127.0.0.1:15599/mock/business`，用相同账号与验证码登录。确认页面显示相同主体，再选择“退出业务会话”，应回到浏览器登录表单。记录退出时间。端口以本次联调包配置为准。
 4. 保持桌面应用开启，等待退出后首次计划续期。使用默认刷新配置时，90 秒有效期的后台续期约每 45 秒触发一次。从 `DSH_HOME` 下的 `logs/forge-iam-session-renewal.jsonl` 核对同一 `renewalId` 的 `renewal-fired` 和 `refresh-committed`，确认触发时间晚于业务退出时间。确认桌面保持已登录，再从工作台发起一条新请求并取得模拟回复。
 
+#### 负向验证
+
+- **回调端口被占用时拒绝登录**：给测试包的制作期配置设置固定 `plugin.iam.callbackPort`（如 `17890`），先用 `node -e "require('node:net').createServer().listen(17890,'127.0.0.1')"` 占住该端口再登录。登录应立即被拒，认证窗口提示「登录回调端口被占用，暂时无法登录，请联系管理员。」，不回落其他端口。回调监听的生命周期由单元用例确定性覆盖，不依赖登录时序，见[自动验证](#自动验证)。
+- **尝试过期后回调失效**：回调尝试默认在 `attemptTimeoutSeconds`（300 秒）后过期，监听也随之关闭。手工验证需要等待，通常交给单元用例覆盖，不必在 UAT 里空等。
+
 ### Linux DEB 静态 hosts 验收
 
 在仅有回环网络的 Linux 测试环境中，用全新的普通用户目录验证 DEB 首启与桌面交互。静态映射写在该环境的 `/etc/hosts`。记录发行版、架构和桌面启动方式。
@@ -294,6 +255,8 @@ printf %s 'mock-local-secret' | env -u HELUO_FORGE_CLI_MANAGEMENT \
 ### 停止与清理
 
 在模拟器终端按 `Ctrl+C`，删除本次添加的静态 hosts 条目。在本次 Windows PowerShell 中执行 `Remove-Item Env:MOCK_IAM_HOSTNAME` 可恢复该会话的默认配置。若用手写 `first-run.json` 进入了 mock 验收，清理时恢复原补丁和原首启记录（或移除手写标记），不要把它留在将转用企业 IAM 的安装上。测试交付包产生的本地数据按隔离 profile 管理。
+
+隔离 UAT 的临时目录在 App 退出后保留，确认不再需要后按本机习惯删除脚本打印的隔离测试目录：凭据库在打印的隔离凭据目录下以 SQLite 值级加密库 `credentials.sqlite` 保存，密钥在其兄弟目录的 `keyring.json`，目录权限为 0700、属主为当前用户，App 停止不会自动清除。删除前确认没有其它进程仍在使用该目录，只删本次目录（`rm -rf -- '<目录>'`），不要按通配删除其它目录。
 
 模拟 IdP 使用明文 HTTP 和合成身份，令牌状态只保存在进程内；重启模拟 IAM 后旧授权不再有效，要重新登录。客户端可将测试令牌写入本地凭据存储。企业身份、授权策略与配额由真实 IAM 与网关验证，取证时使用本指南的读取路径矩阵。
 
@@ -338,10 +301,7 @@ node scripts/probe/run-iam-managed-models-probe.mjs
 
 ### 排障
 
-- **端口冲突**：更换 `IAM_UAT_HOST_PORT` 和 `IAM_UAT_ENTRY_PORT` 后重新启动；不要结束其他人的进程。
-- **宿主找不到或无法启动**：核对 `dsh --version`、`DSH_BIN` 和终端输出；该步骤未安装 DSH。
-- **登录提示“登录回调端口被占用”**：仅当把 `IAM_UAT_CALLBACK_PORT` 固定到已被占用的端口时出现；去掉该变量即回到系统分配。
-- **回调页返回 403 或 404**：Host 或路径与监听地址不一致，通常是手工改写地址或代理改写 `Host`；用脚本打印的入口重新发起，不要手工拼接回调 URL。
+- **回调页返回 403 或 404**：Host 或路径与监听地址不一致，通常是手工改写地址或代理改写 `Host`；按登录流程重新发起，不要手工拼接回调 URL。
 - **未登录或尚未保存凭证时无法获取模型**：先完成模拟登录并保存网关凭证，这是预期门禁。只运行 `packages/forge-core-iam/scripts/mock-oidc.mjs` 不会提供本指南的测试存储，不能单独解除正式组合的门禁。
 - **升级后旧的本地定制消失**：内嵌 DSH 版本变化的首次启动会归档并重建 profile（`<DSH_HOME>/profiles/<profile>.bak-<时间戳>`），旧 profile 的 `link:` 依赖、bundle 增删与补丁覆盖不会迁入。从归档取回所需内容后，在新 profile 上按新配置形态重新应用，不要整份覆盖 `package.json` 或 `cordis.patch.yml`。
 - **首启停在 `FIRST_RUN_FAILED（安装器 IAM_DISCOVERY_FAILED）`**：安装器用交付包内清单的 Discovery 绑定做预检，不读取 profile 的用户补丁。确认 profile 已生成并写有 `already-installed` 的安装器结论后，按[已安装测试包的首启与升级](#已安装测试包的首启与升级)处理；不要误判为 mock IAM 未启动。
@@ -349,6 +309,4 @@ node scripts/probe/run-iam-managed-models-probe.mjs
 - **切换 public / confidential 后 `IAM_CLIENT_AUTH_CONTEXT_INVALID`**：旧授权属于另一种客户端认证上下文；在界面点「登录」重签即可。
 - **应用一启动就退出**：若当前 shell 导出了 `ELECTRON_RUN_AS_NODE=1`，Electron 会按 Node 模式运行并退出；用 `env -u ELECTRON_RUN_AS_NODE` 重启，并用 `pgrep -x heluo-forge-enterprise` 等确认主进程仍在。
 - **无法获取列表或对话失败**：确认网关地址以 `/v1` 结尾、服务正在监听、Key 和上游模型可用；未授权的 `/v1/models` 返回 401 只能证明服务可到达，不能证明 Key 正确。
-- **重新运行后需要重新填写**：脚本每次创建新的隔离目录，不自动复用以前的存储。停止宿主后原目录保留：凭据在脚本打印的 `dsh/credentials` 下以 SQLite 值级加密库 `credentials.sqlite` 保存，密钥在其兄弟目录 `dsh/credentials.keys` 的 `keyring.json`；两目录权限为 0700，属主为当前用户，跨宿主停止不会自动清除。确认不再需要后只删除本次运行打印的隔离目录（`rm -rf -- '<目录>'`），不要按通配删除其它目录；删除前确认没有其它进程仍在使用该目录。
-
-如需验证未提交的源码修改，先形成可供测试的提交或独立可审阅快照；`git archive HEAD` 不包含工作区修改。
+- **重新运行后需要重新填写**：隔离 UAT 每次运行都创建新的临时目录，不自动复用以前的存储。停止 App 后原目录保留，凭据位置与清理方式见[停止与清理](#停止与清理)。

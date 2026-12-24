@@ -88,11 +88,16 @@ const REQUIRED_PATHS = ['plugin.iam.authMode', 'plugin.iam.clientId', 'common.bu
 /** An address with credentials in it is built by joining: the scan takes a `scheme://user:pass@host` literal for a credential. */
 const WITH_CREDENTIALS = ['https://', ['svc-pypi', 'synthetic-pypi-sentinel-53aa'].join(':'), '@pypi-dev-6c8a.corp.example/simple'].join('');
 const USAGE = /^usage: node scripts\/env-contract\.mjs report \[--json\] \| template \[--required\] \| schema \| validate <file> \| stage --output <file>/u;
-/** The keys of the retired local rehearsal, each with how the refusal names the place it was written at. */
+/** The keys the release configuration no longer carries, each with how the refusal names the place it was written at. */
 const RETIRED_KEYS = Object.freeze([
   ['plugin.iam.secrets.clientSecretFile', 'plugin\\.iam\\.secrets\\.clientSecretFile'],
   ['plugin.gitee.host', 'plugin\\.gitee is not a section of plugin'],
   ['plugin.gitee.cliPath', 'plugin\\.gitee is not a section of plugin'],
+  // The desktop shell is the only sign-out form (issue #1192): the web logout
+  // endpoints are configuration nobody declares any more.
+  ['plugin.iam.endSessionEndpoint', 'plugin\\.iam\\.endSessionEndpoint'],
+  ['plugin.iam.postLogoutRedirectUri', 'plugin\\.iam\\.postLogoutRedirectUri'],
+  ['plugin.iam.logoutMode', 'plugin\\.iam\\.logoutMode'],
 ]);
 /** An update signing key made for the tests: the public key as a PEM, as the document carries it (one line), and without its BEGIN and END lines. */
 const UPDATE_KEY = (() => {
@@ -703,8 +708,9 @@ test('a key the document cannot carry is refused by its path, and never with a v
   // the name the plugin once used for that environment is not a place in the document.
   refused(leaf('plugin.xiaoyuan.oa.apiBaseUrl', 'https://xiaoyuan-2a7e.corp.example'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.xiaoyuan\.oa \(refusing to guess where it belongs\)/u);
   refused(leaf('common.build.extensionZones.forge-plugin-tools', 'office'), 'CONFIG_INVALID', /common\.build\.extensionZones cannot come from the release configuration: .*deploy\/build\.json/u);
-  // The keys of the retired local rehearsal are keys nobody declared any more: the file the
-  // client secret was read from, and the Gitee CLI's connection. Each is named where it was written.
+  // The keys the release configuration no longer carries are keys nobody declared any more: the
+  // retired local rehearsal files and connections, and the web logout endpoints. Each is named
+  // where it was written.
   for (const [path, expected] of RETIRED_KEYS) {
     refused(leaf(path, 'synthetic-retired-sentinel-4e1b'), 'CONFIG_UNKNOWN_KEY', new RegExp(`unknown configuration key in the release configuration: ${expected} \\(refusing to guess where it belongs\\)$`, 'u'));
   }
@@ -1231,8 +1237,8 @@ test('the command judges a document with the build\'s own rules and prints no va
   // The document's own refusals.
   refused(withLeaf(acceptedOf(), 'plugin.iam.discoveryUr', 'synthetic-typo-sentinel-30bc'), /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: plugin\.iam\.discoveryUr/u);
   refused(withLeaf(acceptedOf(), 'plugin.nacos.password', 'synthetic-nacos-sentinel-88ad'), /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: plugin\.nacos/u);
-  // The keys of the retired local rehearsal, a file the client secret was read from and the Gitee
-  // CLI's connection, are keys nobody declared any more: each is refused where it was written.
+  // The keys the release configuration no longer carries — the retired local rehearsal, and the
+  // web logout endpoints — are keys nobody declared any more: each is refused where it was written.
   for (const [path, expected] of RETIRED_KEYS) {
     refused(withLeaf(acceptedOf(), path, 'synthetic-retired-sentinel-4e1b'), new RegExp(`CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: ${expected} \\(refusing to guess where it belongs\\)\\n$`, 'u'));
   }

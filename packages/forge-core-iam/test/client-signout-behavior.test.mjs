@@ -179,23 +179,17 @@ test('a credential operation begun before sign-out cannot revive the old view', 
   assert.doesNotMatch(panel.text(panel.render()), /已登录|synthetic-user/);
 });
 
-test('a sign-in response begun before sign-out cannot revive an old attempt', async (t) => {
-  const login = deferred();
+test('a login click navigates the workspace to the shell route and never calls sign-in', async (t) => {
   const initial = { ...ready, state: 'expired', canSignIn: true };
   const panel = await mountPanel(async (url) => {
     if (url === '/api/forge-iam/view') return Response.json(initial);
-    if (url === '/api/forge-iam/sign-in') return login.promise;
-    assert.equal(url, '/api/forge-iam/sign-out');
-    return Response.json({ view: signedOut, logoutUrl: null, revocation: 'ok' });
+    throw new Error(`unexpected synthetic request: ${url}`);
   });
-  t.after(() => { login.resolve(Response.json({ view: initial })); panel.close(); });
-  const tree = panel.render();
-  const signingIn = panel.findButton(tree, '登录企业账号').props.onClick();
-  await panel.findButton(tree, '退出').props.onClick();
-  login.resolve(Response.json({ view: { ...initial, state: 'authenticating' }, authorizationUrl: 'https://iam.example/authorize' }));
-  await signingIn;
-  const text = panel.text(panel.render());
-  assert.doesNotMatch(text, /等待浏览器登录|synthetic-user|浏览器未打开/);
+  t.after(() => panel.close());
+  await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+  // 登录即导航：点击后不开窗、不请求 sign-in，等待壳完成并由轮询回传视图。
+  assert.doesNotMatch(panel.text(panel.render()), /浏览器未打开|等待浏览器登录/);
 });
 
 test('desktop re-sign-in clears the previous sign-out notice on the account page', async (t) => {
@@ -220,25 +214,36 @@ test('desktop re-sign-in clears the previous sign-out notice on the account page
   assert.equal(text.includes('已退出，服务器已确认令牌撤销'), false);
 });
 
-for (const [code, status, notice] of [
-  ['IAM_CLIENT_AUTH_UNVERIFIED', 503, /联系管理员核对本机预置的客户端密钥/u],
-  ['IAM_CLIENT_AUTH_CHANGED', 409, /客户端认证已变化，请刷新登录状态后重新登录/u],
-  ['IAM_CLIENT_AUTH_CONTEXT_INVALID', 401, /当前会话与企业登录配置不匹配，请重新登录/u],
+for (const [code, notice] of [
+  ['IAM_CLIENT_AUTH_UNVERIFIED', /联系管理员核对本机预置的客户端密钥/u],
+  ['IAM_CLIENT_AUTH_CHANGED', /客户端认证已变化，请刷新登录状态后重新登录/u],
+  ['IAM_CLIENT_AUTH_CONTEXT_INVALID', /当前会话与企业登录配置不匹配，请重新登录/u],
 ]) {
-  test(`the account sign-in panel guides recovery from ${code}`, async (t) => {
+  test(`the account panel guides recovery when the Host reports ${code}`, async (t) => {
+    // sign-in 由桌面壳发起；客户端侧这些错误码经轮询视图的 error 字段到达。
     const panel = await mountPanel(async (url) => {
-      if (url === '/api/forge-iam/view') return Response.json(signedOut);
-      assert.equal(url, '/api/forge-iam/sign-in');
-      return Response.json({ error: { code } }, { status });
+      if (url === '/api/forge-iam/view') return Response.json({ ...signedOut, error: code });
+      throw new Error(`unexpected synthetic request: ${url}`);
     });
     t.after(() => panel.close());
-    await panel.findButton(panel.render(), '登录企业账号').props.onClick();
     const text = panel.text(panel.render());
     assert.ok(notice.test(text), `the account panel must show recovery guidance for ${code}`);
     assert.doesNotMatch(text, /操作未完成，请重试/u);
     assert.deepEqual(panel.locations, []);
   });
 }
+
+test('sign-out never redirects the workspace even when the response carries a logout URL', async (t) => {
+  const panel = await mountPanel(async (url) => {
+    if (url === '/api/forge-iam/view') return Response.json(ready);
+    assert.equal(url, '/api/forge-iam/sign-out');
+    return Response.json({ view: signedOut, revocation: 'ok', logoutUrl: 'https://idp.corp.example/logout' });
+  });
+  t.after(() => panel.close());
+  await panel.findButton(panel.render(), '退出').props.onClick();
+  assert.match(panel.text(panel.render()), /已退出，服务器已确认令牌撤销/u);
+  assert.deepEqual(panel.locations, []);
+});
 
 test('a failed remote revocation remains visible after local sign-out', async (t) => {
   const panel = await mountPanel(async (url) => {

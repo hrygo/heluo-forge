@@ -2,9 +2,7 @@
 //   1. an authorization code cannot be replayed through a second callback;
 //   2. no observable surface (thrown message, view, persisted record) echoes a
 //      code, verifier or token, even when the provider echoes them back;
-//   3. RP-initiated logout produces the documented URL when the provider
-//      advertises an end_session_endpoint;
-//   4. every fail-closed path leaves the session non-ready with no grant, never
+//   3. every fail-closed path leaves the session non-ready with no grant, never
 //      falling back to a static or official key.
 // The mock IdP is a test double; nothing here is evidence about a real IAM.
 
@@ -12,6 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createIamService } from './support/trusted-service.mjs';
 import { validateConfig } from '../src/config.mjs';
+import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
 
@@ -64,7 +63,7 @@ function tokenExchangeCount(calls) {
 }
 
 function grantRecord(credentials) {
-  return credentials.records.get('heluo-iam/session')?.payload;
+  return credentials.records.get(DESKTOP_GRANT_KEY)?.payload;
 }
 
 function assertNoSecret(value, secrets) {
@@ -247,39 +246,12 @@ test('provider responses that echo the code, verifier or tokens never reach a su
   });
 });
 
-test('RP-initiated logout builds the documented URL when the provider advertises one', async (t) => {
-  const mock = await startMockOidc();
-  t.after(() => mock.close());
-  const credentials = new MemoryCredentials();
-  const service = createIamService(configFor(mock, {
-    logoutMode: 'rp',
-    endSessionEndpoint: `${mock.issuer}/logout`,
-    postLogoutRedirectUri: 'http://127.0.0.1:4567/iam/logged-out',
-  }), { credentials });
-
-  const { location } = await authorize(service);
-  await service.handleCallback(location);
-  assert.equal(service.getView().state, 'ready');
-  const idToken = grantRecord(credentials).idToken;
-
-  const result = await service.signOut();
-  assert.equal(result.revocation, 'ok');
-  assert.equal(result.view.state, 'signed-out');
-  assert.ok(result.logoutUrl, 'a configured RP logout must produce a URL');
-  const logout = new URL(result.logoutUrl);
-  assert.equal(`${logout.origin}${logout.pathname}`, `${mock.issuer}/logout`);
-  assert.equal(logout.searchParams.get('client_id'), mock.clientId);
-  assert.equal(logout.searchParams.get('id_token_hint'), idToken);
-  assert.equal(logout.searchParams.get('post_logout_redirect_uri'), 'http://127.0.0.1:4567/iam/logged-out');
-  assert.deepEqual(grantRecord(credentials), { version: 1, type: 'heluo-iam-session-tombstone' }, 'sign-out must replace the grant with a tombstone');
-});
-
 test('unconfirmed revocation stays pending and only explicit sign-out can retry it', async (t) => {
   const mock = await startMockOidc();
   t.after(() => mock.close());
   const credentials = new MemoryCredentials();
   const { impl, calls } = scriptedFetch({ '/revoke': { status: 503, body: { error: 'temporarily_unavailable' } } });
-  const service = createIamService(configFor(mock, { logoutMode: 'local' }), { credentials, fetch: impl });
+  const service = createIamService(configFor(mock), { credentials, fetch: impl });
   t.after(() => service.dispose());
 
   const { location } = await authorize(service);
@@ -366,7 +338,7 @@ test('fail closed: a storage write failure leaves the session signed out', async
   const view = service.getView();
   assert.notEqual(view.state, 'ready');
   assert.equal(view.principal, null);
-  assert.equal(credentials.records.get('heluo-iam/session'), undefined);
+  assert.equal(credentials.records.get(DESKTOP_GRANT_KEY), undefined);
 });
 
 test('fail closed: an unavailable callback origin refuses to start a sign-in', async (t) => {

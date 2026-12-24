@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { apply } from '../src/index.mjs';
 import { refreshBaseId } from '../src/session-identity.mjs';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
 import { isolateHostDiagnostics } from './support/isolated-host-diagnostics.mjs';
@@ -135,7 +135,7 @@ for (const first of ['credentials', 'iam-atomic-store']) {
     assert.deepEqual((await createGrantStore(credentials).read()).grant, initial);
     ctx.mount(first === 'credentials' ? 'iam-atomic-store' : 'credentials',
       first === 'credentials' ? trust : credentials);
-    await waitFor(() => credentials.records.get(GRANT_KEY)?.payload.refreshOperation?.state === 'complete',
+    await waitFor(() => credentials.records.get(DESKTOP_GRANT_KEY)?.payload.refreshOperation?.state === 'complete',
       'the binding must restore and renew the saved session');
     assert.equal(countPosts(), 1);
     assert.equal(ctx.service().getView().state, 'ready');
@@ -155,7 +155,7 @@ test('credentials available before trust do not refresh or poison an expired ses
   assert.equal(countPosts(), 0);
   assert.deepEqual((await createGrantStore(credentials).read()).grant, initial);
   ctx.mount('iam-atomic-store', trustedStore(credentials));
-  await waitFor(() => credentials.records.get(GRANT_KEY)?.payload.refreshOperation?.state === 'complete',
+  await waitFor(() => credentials.records.get(DESKTOP_GRANT_KEY)?.payload.refreshOperation?.state === 'complete',
     'the session must recover automatically when trust binds');
   assert.equal(countPosts(), 1);
   assert.equal(ctx.service().getView().state, 'ready');
@@ -183,7 +183,7 @@ test('revoking trust cancels an already scheduled renewal until the pair returns
   const countPosts = mockIssuer(t);
   let reads = 0;
   const read = credentials.readRecord.bind(credentials);
-  credentials.readRecord = async (key) => { if (key === GRANT_KEY) reads++; return read(key); };
+  credentials.readRecord = async (key) => { if (key === DESKTOP_GRANT_KEY) reads++; return read(key); };
   const trust = trustedStore(credentials);
   const ctx = host({ credentials, 'iam-atomic-store': trust });
   const dispose = apply(ctx.ctx, config);
@@ -198,7 +198,7 @@ test('revoking trust cancels an already scheduled renewal until the pair returns
   assert.equal(ctx.service().getView().state, 'ready');
   assert.deepEqual((await createGrantStore(credentials).read()).grant, initial);
   ctx.mount('iam-atomic-store', trust);
-  await waitFor(() => credentials.records.get(GRANT_KEY)?.payload.refreshOperation?.state === 'complete',
+  await waitFor(() => credentials.records.get(DESKTOP_GRANT_KEY)?.payload.refreshOperation?.state === 'complete',
     'the restored pair must schedule the session again');
   assert.equal(countPosts(), 1);
 });
@@ -227,7 +227,7 @@ test('trust revoked during preflight preserves the session and a later binding r
   await assert.rejects(() => ctx.service().getAccessToken(), { code: 'IAM_ATOMIC_STORE_UNVERIFIED' });
   assert.equal(ctx.service().getView().state, 'ready');
   ctx.mount('iam-atomic-store', trust);
-  await waitFor(() => credentials.records.get(GRANT_KEY)?.payload.refreshOperation?.state === 'complete',
+  await waitFor(() => credentials.records.get(DESKTOP_GRANT_KEY)?.payload.refreshOperation?.state === 'complete',
     'rebinding trust must restore automatic renewal');
   assert.equal(countPosts(), 1);
 });
@@ -277,7 +277,7 @@ test('hydration cannot adopt a pending receipt after the same trust object is re
   const readRecord = credentials.readRecord.bind(credentials);
   credentials.readRecord = async (key) => {
     const record = await readRecord(key);
-    if (key === GRANT_KEY && !held) {
+    if (key === DESKTOP_GRANT_KEY && !held) {
       held = true;
       await release.promise;
     }
@@ -313,7 +313,7 @@ test('repeated binding and provider replacement do not refresh the old session',
   await delay(50);
   assert.equal(countPosts(), 0);
   ctx.mount('iam-atomic-store', trustedStore(second));
-  await waitFor(() => second.records.get(GRANT_KEY)?.payload.refreshOperation?.state === 'complete',
+  await waitFor(() => second.records.get(DESKTOP_GRANT_KEY)?.payload.refreshOperation?.state === 'complete',
     'the replacement session must renew');
   assert.equal(countPosts(), 1);
   assert.equal(ctx.service().getView().principal, 'E2002');

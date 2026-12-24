@@ -383,7 +383,7 @@ async function main(argv) {
     let stored;
     try {
       stored = useBridge ? { record: await reader.readRecord(DESKTOP_GRANT_KEY) }
-        : await reader.readIamSession(sessionClientSecretBinding, { desktop: true });
+        : await reader.readIamSession(sessionClientSecretBinding);
     } catch (error) {
       const failure = credentialError(error);
       fail(failure.code, failure.message, json);
@@ -410,7 +410,7 @@ async function main(argv) {
       if (fromHost.ok) {
         let confirmed;
         try {
-          confirmed = await reader.readIamSession(sessionClientSecretBinding, { desktop: true });
+          confirmed = await reader.readIamSession(sessionClientSecretBinding);
         } catch (error) {
           const failure = credentialError(error);
           fail(failure.code, failure.message, json);

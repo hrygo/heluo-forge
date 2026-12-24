@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createIamService } from './support/trusted-service.mjs';
 import { createIamService as createRawIamService } from '../src/service.mjs';
 import { validateConfig } from '../src/config.mjs';
-import { createGrantStore } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { seedGateway } from './support/atomic-gateway.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
@@ -37,7 +37,7 @@ test('a callback write committed then reported failed is tombstoned and cannot h
     first = true;
     async modifyRecord(key, mutate) {
       const result = await super.modifyRecord(key, mutate);
-      if (key === 'heluo-iam/session' && this.first) {
+      if (key === DESKTOP_GRANT_KEY && this.first) {
         this.first = false;
         throw new Error('synthetic lost commit acknowledgement');
       }
@@ -48,7 +48,7 @@ test('a callback write committed then reported failed is tombstoned and cannot h
   const service = createIamService(configFor(mock), { credentials });
   const { location } = await authorize(service);
   await assert.rejects(service.handleCallback(location), { code: 'IAM_CREDENTIALS_CLEAR_FAILED' });
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
   assert.deepEqual(await createGrantStore(credentials).read(), { ok: true, grant: null });
   const restored = createIamService(configFor(mock), { credentials });
   assert.notEqual((await restored.hydrate()).state, 'ready');
@@ -63,7 +63,7 @@ test('authorization-code + PKCE completes over HTTP without opt-in and stores on
   const view = await service.handleCallback(location);
   assert.equal(view.state, 'ready');
   assert.equal(view.principal, 'E1001');
-  const record = await credentials.readRecord('heluo-iam/session');
+  const record = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(record.kind, 'grant');
   assert.equal(record.payload.subject, 'E1001');
   assert.equal(record.payload.idToken, undefined);
@@ -71,43 +71,47 @@ test('authorization-code + PKCE completes over HTTP without opt-in and stores on
   assert.equal(await credentials.resolve('ENTERPRISE_ACCESS_TOKEN'), undefined);
 });
 
-test('the desktop Host requires a new shell login and leaves the browser grant intact', async (t) => {
+test('the Host reads only the desktop session and leaves a legacy record intact', async (t) => {
   const mock = await startMockOidc();
   const credentials = new MemoryCredentials();
   let now = Date.now();
-  const config = configFor(mock, {
-    logoutMode: 'rp',
-    endSessionEndpoint: `${mock.issuer}/logout`,
-  });
-  const browser = createIamService(config, { credentials });
-  const desktop = createIamService(config, { credentials, loginPresentation: 'desktop', now: () => now });
-  t.after(async () => { await desktop.dispose(); await browser.dispose(); await mock.close(); });
-  const browserLogin = await authorize(browser);
-  assert.equal(Object.hasOwn(browserLogin.started, 'attemptExpiresAt'), false);
-  await browser.handleCallback(browserLogin.location);
-  const prior = await credentials.readRecord('heluo-iam/session');
-  const initial = await desktop.hydrate();
+  const service = createIamService(configFor(mock), { credentials, now: () => now });
+  t.after(async () => { await service.dispose(); await mock.close(); });
+  // A grant written by a pre-upgrade release under the retired key is not a session.
+  const legacy = { kind: 'grant', payload: {
+    version: 1, issuer: mock.issuer, clientId: mock.clientId, subject: 'legacy-user',
+    scope: 'openid', obtainedAt: '2030-01-01T00:00:00.000Z', refreshToken: 'legacy-refresh',
+    accessToken: 'legacy-access', accessExpiresAt: '2099-01-01T00:00:00.000Z',
+    sessionInstanceId: Buffer.alloc(32, 9).toString('base64url'),
+  } };
+  await credentials.modifyRecord('heluo-iam/session', () => legacy);
+  const initial = await service.hydrate();
   assert.equal(initial.state, 'signed-out');
   assert.equal(initial.loginPresentation, 'desktop');
-  const desktopLogin = await authorize(desktop);
-  assert.equal(desktopLogin.started.attemptExpiresAt, now + 30_000);
+  const login = await authorize(service);
+  // The desktop login window reads the attempt deadline; every attempt carries it.
+  assert.equal(login.started.attemptExpiresAt, now + 30_000);
   now += 1_000;
-  const repeated = await desktop.startSignIn();
-  assert.equal(repeated.authorizationUrl, desktopLogin.started.authorizationUrl);
-  assert.equal(repeated.attemptExpiresAt, desktopLogin.started.attemptExpiresAt);
-  const result = await desktop.handleCallback(desktopLogin.location);
+  const repeated = await service.startSignIn();
+  assert.equal(repeated.authorizationUrl, login.started.authorizationUrl);
+  assert.equal(repeated.attemptExpiresAt, login.started.attemptExpiresAt);
+  const result = await service.handleCallback(login.location);
   assert.equal(result.state, 'ready');
   assert.equal(result.loginPresentation, 'desktop');
-  const grant = await credentials.readRecord('heluo-iam/desktop-session');
-  assert.notEqual(grant.payload.sessionInstanceId, prior.payload.sessionInstanceId);
-  const exit = await desktop.signOut();
+  const grant = await credentials.readRecord(DESKTOP_GRANT_KEY);
+  assert.equal(grant.payload.subject, 'E1001');
+  assert.notEqual(grant.payload.sessionInstanceId, legacy.payload.sessionInstanceId);
+  // The retired record was never read as a session and never rewritten.
+  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), legacy);
+  const exit = await service.signOut();
   assert.equal(exit.revocation, 'ok');
   assert.equal(exit.view.state, 'signed-out');
-  assert.equal(exit.logoutUrl, null);
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), prior);
+  // RP-initiated logout is retired: the sign-out result carries no logout URL.
+  assert.equal('logoutUrl' in exit, false);
+  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), legacy);
 });
 
-test('a login callback cannot overwrite a legacy session written during authorization', async (t) => {
+test('a login callback neither reads nor overwrites a legacy record written during authorization', async (t) => {
   const mock = await startMockOidc();
   t.after(() => mock.close());
   const credentials = new MemoryCredentials();
@@ -118,11 +122,16 @@ test('a login callback cannot overwrite a legacy session written during authoriz
     version: 1, issuer: mock.issuer, clientId: mock.clientId, subject: 'old-user',
     scope: 'openid', obtainedAt: '2030-01-01T00:00:00.000Z', refreshToken: 'old-refresh',
     accessToken: 'old-access', accessExpiresAt: '2099-01-01T00:00:00.000Z',
+    sessionInstanceId: Buffer.alloc(32, 5).toString('base64url'),
   } };
   await credentials.modifyRecord('heluo-iam/session', () => legacy);
-  await assert.rejects(service.handleCallback(location));
+  // The retired key is a different record: the callback completes and stores the
+  // login under the desktop key instead of adopting or clearing that leftover.
+  const view = await service.handleCallback(location);
+  assert.equal(view.state, 'ready');
   assert.deepEqual(await credentials.readRecord('heluo-iam/session'), legacy);
-  assert.notEqual(service.getView().state, 'ready');
+  const grant = await credentials.readRecord(DESKTOP_GRANT_KEY);
+  assert.equal(grant.payload.subject, 'E1001');
   assert.equal(mock.counts.refresh, 0);
 });
 
@@ -136,7 +145,7 @@ test('resolveToken refreshes a near-expiry access token and rotates the refresh 
 
   const first = await service.resolveToken();
   assert.equal(first, 'access-2');
-  const record = await credentials.readRecord('heluo-iam/session');
+  const record = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.notEqual(record.payload.refreshToken, 'refresh-initial');
   assert.equal(record.payload.accessToken, 'access-2');
   assert.equal(await credentials.resolve('ENTERPRISE_ACCESS_TOKEN'), undefined);
@@ -164,16 +173,16 @@ test('refresh preserves the callback session ID across pending and complete', as
   });
   const { location } = await authorize(service);
   await service.handleCallback(location);
-  const initial = (await credentials.readRecord('heluo-iam/session')).payload;
+  const initial = (await credentials.readRecord(DESKTOP_GRANT_KEY)).payload;
   assert.match(initial.sessionInstanceId, /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/);
   const refresh = service.resolveToken();
   await waiting;
-  const pending = (await credentials.readRecord('heluo-iam/session')).payload;
+  const pending = (await credentials.readRecord(DESKTOP_GRANT_KEY)).payload;
   assert.equal(pending.refreshOperation.state, 'pending');
   assert.equal(pending.sessionInstanceId, initial.sessionInstanceId);
   release();
   await refresh;
-  const complete = (await credentials.readRecord('heluo-iam/session')).payload;
+  const complete = (await credentials.readRecord(DESKTOP_GRANT_KEY)).payload;
   assert.equal(complete.refreshOperation.state, 'complete');
   assert.equal(complete.sessionInstanceId, initial.sessionInstanceId);
 });
@@ -201,18 +210,18 @@ test('a tombstoned pending grant cannot be revived by a late refresh completion'
   });
   const { location } = await authorize(service);
   await service.handleCallback(location);
-  const original = (await credentials.readRecord('heluo-iam/session')).payload;
+  const original = (await credentials.readRecord(DESKTOP_GRANT_KEY)).payload;
   const refresh = service.resolveToken();
   const rejected = assert.rejects(refresh, { code: 'IAM_REAUTH_REQUIRED' });
   await waiting;
-  const pending = (await credentials.readRecord('heluo-iam/session')).payload;
+  const pending = (await credentials.readRecord(DESKTOP_GRANT_KEY)).payload;
   assert.equal(pending.refreshOperation.state, 'pending');
   assert.equal(pending.sessionInstanceId, original.sessionInstanceId);
   assert.equal((await createGrantStore(credentials, { verifyAtomicStore: (instance) => instance === credentials }).discardCallbackGrant(original)).ok, true);
   release();
   await rejected;
   assert.deepEqual(await createGrantStore(credentials).read(), { ok: true, grant: null });
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
 });
 
 test('login and refresh ID tokens bind at_hash to their corresponding access tokens', async (t) => {
@@ -245,7 +254,7 @@ test('login and refresh ID tokens bind at_hash to their corresponding access tok
   const badCallback = await authorize(badLogin);
   wrongHash = true;
   await assert.rejects(badLogin.handleCallback(badCallback.location), { code: 'IAM_ID_TOKEN_AT_HASH' });
-  assert.equal(await badCredentials.readRecord('heluo-iam/session'), undefined);
+  assert.equal(await badCredentials.readRecord(DESKTOP_GRANT_KEY), undefined);
   assert.equal(mock.counts.revoke, 1, 'a rejected ID token revokes only its issued access token once');
   assert.equal(mock.revoked.size, 1);
 
@@ -258,17 +267,17 @@ test('login and refresh ID tokens bind at_hash to their corresponding access tok
   assert.equal(await service.resolveToken(), 'access-3');
   assert.equal(jwksCalls, 3, 'refresh retries with the newly rotated signing key');
   wrongHash = true;
-  const beforeFailure = structuredClone(await credentials.readRecord('heluo-iam/session'));
+  const beforeFailure = structuredClone(await credentials.readRecord(DESKTOP_GRANT_KEY));
   const beforeRequests = mock.counts.token;
   await assert.rejects(service.resolveToken(), { code: 'IAM_REAUTH_REQUIRED' });
-  const pending = await credentials.readRecord('heluo-iam/session');
+  const pending = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(pending.payload.refreshOperation.state, 'pending');
   assert.deepEqual({ ...pending.payload, refreshOperation: beforeFailure.payload.refreshOperation }, beforeFailure.payload);
   assert.notEqual(service.getView().state, 'ready');
   assert.equal(mock.counts.token, beforeRequests + 1);
   await assert.rejects(service.resolveToken(), { code: 'IAM_REAUTH_REQUIRED' });
   assert.equal(mock.counts.token, beforeRequests + 1, 'a pending refresh must not be resent');
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), pending);
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), pending);
 });
 
 test('a second service hydrates a stored grant without exposing tokens', async (t) => {
@@ -294,12 +303,12 @@ test('signOut clears the IAM record and revokes the access token with a GET', as
   const service = createIamService(configFor(mock), { credentials });
   const { location } = await authorize(service);
   await service.handleCallback(location);
-  const grant = (await credentials.readRecord('heluo-iam/session')).payload;
+  const grant = (await credentials.readRecord(DESKTOP_GRANT_KEY)).payload;
 
   const result = await service.signOut();
   assert.equal(result.view.state, 'signed-out');
-  assert.equal(result.logoutUrl, null);
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
+  assert.equal('logoutUrl' in result, false);
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
   assert.equal((await createGrantStore(credentials).read()).grant, null);
   assert.equal(await credentials.resolve('ENTERPRISE_ACCESS_TOKEN'), undefined);
   assert.equal(mock.revoked.has(grant.accessToken), true);
@@ -321,7 +330,7 @@ test('a mismatched callback state is rejected without signing in', async (t) => 
     (error) => error.code === 'IAM_STATE_MISMATCH',
   );
   assert.equal(service.getView().state, 'authenticating');
-  assert.equal(await credentials.readRecord('heluo-iam/session'), undefined);
+  assert.equal(await credentials.readRecord(DESKTOP_GRANT_KEY), undefined);
 });
 
 test('callback requires the attempt redirect origin, path and port without consuming it', async (t) => {
@@ -361,7 +370,7 @@ test('callback issuer is optional but must exactly match the metadata issuer if 
     } else {
       await assert.rejects(service.handleCallback(callback.href), { code: 'IAM_CALLBACK_ISSUER' });
       assert.equal(mock.counts.token, before);
-      assert.equal(await credentials.readRecord('heluo-iam/session'), undefined);
+      assert.equal(await credentials.readRecord(DESKTOP_GRANT_KEY), undefined);
     }
   }
 });
@@ -422,7 +431,7 @@ test('a terminal clock beyond the tolerance fails sign-in with the clock code an
   // server one, and no grant was stored.
   assert.equal(service.getView().state, 'error');
   assert.equal(service.getView().error, 'IAM_ID_TOKEN_ISSUED_AT');
-  assert.equal(await credentials.readRecord('heluo-iam/session'), undefined);
+  assert.equal(await credentials.readRecord(DESKTOP_GRANT_KEY), undefined);
 });
 
 test('an attempt that expires during token exchange cannot persist a late grant', async (t) => {
@@ -449,7 +458,7 @@ test('an attempt that expires during token exchange cannot persist a late grant'
   release();
   await rejected;
   assert.equal(service.getView().state, 'error');
-  assert.equal(await credentials.readRecord('heluo-iam/session'), undefined);
+  assert.equal(await credentials.readRecord(DESKTOP_GRANT_KEY), undefined);
 });
 
 test('an expired attempt rejects an authorization error as expired', async (t) => {
@@ -494,7 +503,7 @@ test('a token failure after the attempt deadline is reported as expired', async 
   release();
   await rejected;
   assert.equal(service.getView().error, 'IAM_ATTEMPT_EXPIRED');
-  assert.equal(await credentials.readRecord('heluo-iam/session'), undefined);
+  assert.equal(await credentials.readRecord(DESKTOP_GRANT_KEY), undefined);
 });
 
 for (const tokenResult of ['success', 'failure']) {
@@ -527,7 +536,7 @@ for (const tokenResult of ['success', 'failure']) {
     release();
     await rejected;
     assert.equal(service.getView().state, 'error');
-    assert.equal(await credentials.readRecord('heluo-iam/session'), undefined);
+    assert.equal(await credentials.readRecord(DESKTOP_GRANT_KEY), undefined);
   });
 }
 
@@ -542,7 +551,7 @@ test('expiry while persisting a callback removes the late grant', async (t) => {
   class DelayedCredentials extends MemoryCredentials {
     async modifyRecord(key, mutate) {
       const result = await super.modifyRecord(key, mutate);
-      if (key === 'heluo-iam/session' && result?.kind === 'grant') {
+      if (key === DESKTOP_GRANT_KEY && result?.kind === 'grant') {
         entered();
         await gate;
       }
@@ -558,7 +567,7 @@ test('expiry while persisting a callback removes the late grant', async (t) => {
   release();
   await rejected;
   assert.deepEqual(await createGrantStore(credentials).read(), { ok: true, grant: null });
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
   assert.equal(service.getView().state, 'error');
 });
 
@@ -605,7 +614,7 @@ test('cancel during gateway read preserves its value and metadata and discards t
   release();
   await rejected;
   assert.deepEqual(await createGrantStore(credentials).read(), { ok: true, grant: null });
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
   assert.equal((await credentials.resolve('ENTERPRISE_STATIC_KEY')).value, value);
   assert.deepEqual(await credentials.readRecord('heluo-iam/gateway-credential'), before);
   assert.equal(service.getView().state, 'signed-out');
@@ -621,9 +630,9 @@ test('cancelled callback reports a failed grant cleanup instead of signed-out su
   class FailedCleanupCredentials extends MemoryCredentials {
     calls = 0;
     async modifyRecord(key, mutate) {
-      if (key === 'heluo-iam/session' && ++this.calls === 2) throw new Error('disk failure');
+      if (key === DESKTOP_GRANT_KEY && ++this.calls === 2) throw new Error('disk failure');
       const result = await super.modifyRecord(key, mutate);
-      if (key === 'heluo-iam/session' && this.calls === 1) { entered(); await gate; }
+      if (key === DESKTOP_GRANT_KEY && this.calls === 1) { entered(); await gate; }
       return result;
     }
   }
@@ -637,7 +646,7 @@ test('cancelled callback reports a failed grant cleanup instead of signed-out su
   await rejected;
   assert.equal(service.getView().state, 'error');
   assert.equal(service.getView().error, 'IAM_CREDENTIALS_CLEAR_FAILED');
-  assert.ok(await credentials.readRecord('heluo-iam/session'), 'failed cleanup leaves a record');
+  assert.ok(await credentials.readRecord(DESKTOP_GRANT_KEY), 'failed cleanup leaves a record');
 });
 
 test('a cancelled older callback cannot overwrite a later successful sign-in', async (t) => {
@@ -663,10 +672,10 @@ test('a cancelled older callback cannot overwrite a later successful sign-in', a
   await service.cancelSignIn();
   const second = await authorize(service);
   assert.equal((await service.handleCallback(second.location)).state, 'ready');
-  const stored = await credentials.readRecord('heluo-iam/session');
+  const stored = await credentials.readRecord(DESKTOP_GRANT_KEY);
   release();
   await rejected;
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), stored);
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), stored);
   assert.equal(service.getView().state, 'ready');
 });
 
@@ -683,14 +692,14 @@ for (const interruption of ['cancel-and-relogin', 'expire']) {
       first = true;
       writes = 0;
       async modifyRecord(key, mutate) {
-        if (key === 'heluo-iam/session' && this.first) {
+        if (key === DESKTOP_GRANT_KEY && this.first) {
           this.first = false;
           entered();
           await gate;
         }
         return super.modifyRecord(key, async (current) => {
           const next = await mutate(current);
-          if (key === 'heluo-iam/session' && next !== undefined) this.writes += 1;
+          if (key === DESKTOP_GRANT_KEY && next !== undefined) this.writes += 1;
           return next;
         });
       }
@@ -711,7 +720,7 @@ for (const interruption of ['cancel-and-relogin', 'expire']) {
       await service.cancelSignIn();
       const second = await authorize(service);
       assert.equal((await service.handleCallback(second.location)).state, 'ready');
-      expected = structuredClone(await credentials.readRecord('heluo-iam/session'));
+      expected = structuredClone(await credentials.readRecord(DESKTOP_GRANT_KEY));
       assert.equal(expected.payload.accessToken, 'access-2');
     }
     release();
@@ -719,7 +728,7 @@ for (const interruption of ['cancel-and-relogin', 'expire']) {
     assert.equal(mock.counts.revoke, 1, 'an interrupted callback must attempt to revoke its own issued access token');
     assert.equal(mock.revoked.has(issuedForOldAttempt), true);
     if (expected) assert.equal(mock.revoked.has(expected.payload.accessToken), false);
-    assert.deepEqual(await credentials.readRecord('heluo-iam/session'), expected);
+    assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), expected);
     assert.equal(credentials.writes, interruption === 'expire' ? 0 : 1);
     assert.equal(service.getView().state, interruption === 'expire' ? 'error' : 'ready');
     if (interruption === 'expire') assert.equal(service.getView().error, 'IAM_ATTEMPT_EXPIRED');
@@ -911,7 +920,7 @@ test('cancel during the token exchange discards the late grant', async (t) => {
   const canceled = await service.cancelSignIn();
   assert.equal(canceled.state, 'signed-out');
   await assert.rejects(pending, (error) => error.code === 'IAM_ATTEMPT_CANCELLED');
-  assert.equal(await credentials.readRecord('heluo-iam/session'), undefined);
+  assert.equal(await credentials.readRecord(DESKTOP_GRANT_KEY), undefined);
   assert.equal(await credentials.resolve('ENTERPRISE_ACCESS_TOKEN'), undefined);
   assert.equal(service.getView().state, 'signed-out');
 });
@@ -964,7 +973,7 @@ test('concurrent resolveToken calls share one refresh rotation', async (t) => {
   const [first, second] = await Promise.all([service.resolveToken(), service.resolveToken()]);
   assert.equal(first, 'access-2');
   assert.equal(second, 'access-2');
-  const record = await credentials.readRecord('heluo-iam/session');
+  const record = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(record.payload.accessToken, 'access-2');
 });
 
@@ -975,7 +984,7 @@ test('a rejected refresh retains pending and requires re-authentication without 
   const service = createIamService(configFor(mock, { refreshSkewSeconds: 7200 }), { credentials });
   const { location } = await authorize(service);
   await service.handleCallback(location);
-  const before = structuredClone(await credentials.readRecord('heluo-iam/session'));
+  const before = structuredClone(await credentials.readRecord(DESKTOP_GRANT_KEY));
   const beforeRequests = mock.counts.token;
   mock.refreshTokens.clear();
 
@@ -983,7 +992,7 @@ test('a rejected refresh retains pending and requires re-authentication without 
     () => service.resolveToken(),
     (error) => error.code === 'IAM_REAUTH_REQUIRED',
   );
-  const pending = await credentials.readRecord('heluo-iam/session');
+  const pending = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(pending.payload.refreshOperation.state, 'pending');
   assert.deepEqual({ ...pending.payload, refreshOperation: undefined }, { ...before.payload, refreshOperation: undefined });
   assert.equal(await credentials.resolve('ENTERPRISE_ACCESS_TOKEN'), undefined);
@@ -991,7 +1000,7 @@ test('a rejected refresh retains pending and requires re-authentication without 
   assert.equal(mock.counts.token, beforeRequests + 1);
   await assert.rejects(service.resolveToken(), { code: 'IAM_REAUTH_REQUIRED' });
   assert.equal(mock.counts.token, beforeRequests + 1, 'invalid_grant must not trigger a retry');
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), pending);
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), pending);
 });
 test('signOut reports an unconfirmed revocation instead of claiming success', async (t) => {
   const mock = await startMockOidc();
@@ -1013,7 +1022,7 @@ test('signOut reports an unconfirmed revocation instead of claiming success', as
   assert.equal(result.revocation, 'unknown');
   assert.equal(result.revocationError, 'IAM_REVOKE_HTTP_500');
   assert.equal(mock.revoked.size, 0);
-  const pending = await credentials.readRecord('heluo-iam/session');
+  const pending = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(pending.payload.signOutOperation.state, 'pending');
   assert.deepEqual(await createGrantStore(credentials).read(), { ok: false, reason: 'sign-out-pending' });
   await assert.rejects(service.resolveToken());
@@ -1022,7 +1031,7 @@ test('signOut reports an unconfirmed revocation instead of claiming success', as
   assert.equal(retried.view.error, 'IAM_CREDENTIALS_CLEAR_FAILED');
   assert.equal(retried.revocation, 'unknown');
   assert.equal(revocations, 2);
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), pending);
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), pending);
 });
 
 test('dispose releases runtime state without clearing the stored session', async (t) => {
@@ -1032,10 +1041,10 @@ test('dispose releases runtime state without clearing the stored session', async
   const service = createIamService(configFor(mock), { credentials });
   const { location } = await authorize(service);
   await service.handleCallback(location);
-  const refreshToken = (await credentials.readRecord('heluo-iam/session')).payload.refreshToken;
+  const refreshToken = (await credentials.readRecord(DESKTOP_GRANT_KEY)).payload.refreshToken;
 
   await service.dispose();
-  assert.equal((await credentials.readRecord('heluo-iam/session')).payload.refreshToken, refreshToken);
+  assert.equal((await credentials.readRecord(DESKTOP_GRANT_KEY)).payload.refreshToken, refreshToken);
   assert.equal(await credentials.resolve('ENTERPRISE_ACCESS_TOKEN'), undefined);
   assert.equal(mock.revoked.has(refreshToken), false);
   assert.equal(service.getView().state, 'signed-out');
@@ -1056,7 +1065,7 @@ test('signOut does not claim success when the record cannot be cleared', async (
 
   const result = await service.signOut();
   assert.equal(result.view.state, 'error');
-  assert.equal(result.logoutUrl, null);
+  assert.equal('logoutUrl' in result, false);
   assert.equal(await credentials.resolve('ENTERPRISE_ACCESS_TOKEN'), undefined);
 });
 
@@ -1088,7 +1097,7 @@ for (const expired of [false, true]) test(`a prefetch failure before a refresh c
   const service = createIamService(configFor(mock), { credentials });
   const { location } = await authorize(service);
   await service.handleCallback(location);
-  const before = structuredClone(await credentials.readRecord('heluo-iam/session'));
+  const before = structuredClone(await credentials.readRecord(DESKTOP_GRANT_KEY));
   const beforeRequests = mock.counts.token;
   let prefetchFailures = 0;
   let refreshPosts = 0;
@@ -1113,7 +1122,7 @@ for (const expired of [false, true]) test(`a prefetch failure before a refresh c
   assert.equal(prefetchFailures, 1);
   assert.equal(refreshPosts, 0, 'prefetch failure precedes any refresh POST attempt');
   assert.equal(mock.counts.token, beforeRequests, 'prefetch failure precedes the refresh POST');
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), before);
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), before);
   assert.equal(before.payload.refreshOperation, undefined);
   if (expired) assert.equal(gated.getView().state, 'expired');
   else assert.equal(gated.getView().state, 'ready');
@@ -1126,12 +1135,12 @@ test('a lost refresh response leaves pending and cannot resend the token request
   const service = createIamService(configFor(mock, { refreshSkewSeconds: 7200 }), { credentials });
   const { location } = await authorize(service);
   await service.handleCallback(location);
-  const before = structuredClone(await credentials.readRecord('heluo-iam/session'));
+  const before = structuredClone(await credentials.readRecord(DESKTOP_GRANT_KEY));
   const beforeRequests = mock.counts.token;
   mock.control.dropRefreshResponse = true;
 
   await assert.rejects(service.resolveToken(), { code: 'IAM_REAUTH_REQUIRED' });
-  const pending = await credentials.readRecord('heluo-iam/session');
+  const pending = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(pending.payload.refreshOperation.state, 'pending');
   assert.deepEqual({ ...pending.payload, refreshOperation: undefined }, { ...before.payload, refreshOperation: undefined });
   assert.equal(mock.counts.token, beforeRequests + 1);
@@ -1139,7 +1148,7 @@ test('a lost refresh response leaves pending and cannot resend the token request
   assert.notEqual(service.getView().state, 'ready');
   await assert.rejects(service.resolveToken(), { code: 'IAM_REAUTH_REQUIRED' });
   assert.equal(mock.counts.token, beforeRequests + 1, 'an unknown result must not be retried');
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), pending);
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), pending);
 });
 
 test('the view poll refreshes an expired but refreshable session', async (t) => {
@@ -1161,7 +1170,7 @@ test('the view poll refreshes an expired but refreshable session', async (t) => 
   }
   const view = service.getView();
   assert.equal(view.state, 'ready');
-  const record = await credentials.readRecord('heluo-iam/session');
+  const record = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.notEqual(record.payload.accessToken, 'access-1');
   assert.ok(record.payload.accessExpiresAt > '2020-01-01');
 });
@@ -1176,7 +1185,7 @@ test('a failed refresh claim preserves the grant without a POST or old access to
     }
 
     async modifyRecord(key, mutate) {
-      if (this.failWrites && key === 'heluo-iam/session') {
+      if (this.failWrites && key === DESKTOP_GRANT_KEY) {
         const error = new Error('disk full');
         error.code = 'EIO';
         throw error;
@@ -1202,11 +1211,11 @@ test('a failed refresh claim preserves the grant without a POST or old access to
   });
   const { location } = await authorize(service);
   await service.handleCallback(location);
-  const before = structuredClone(await credentials.readRecord('heluo-iam/session'));
+  const before = structuredClone(await credentials.readRecord(DESKTOP_GRANT_KEY));
   const beforeRequests = mock.counts.token;
   credentials.failWrites = true;
   await assert.rejects(service.resolveToken(), { code: 'IAM_REAUTH_REQUIRED' });
-  const record = await credentials.readRecord('heluo-iam/session');
+  const record = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.ok(record, 'the still-valid grant must not be cleared');
   assert.deepEqual(record, before, 'the failed claim did not write pending');
   assert.equal(record.payload.refreshOperation, undefined);
@@ -1238,19 +1247,19 @@ test('a rejected access-token revocation stays failed and never echoes a token',
   const service = createIamService(configFor(mock), { credentials });
   const { location } = await authorize(service);
   await service.handleCallback(location);
-  const grant = (await credentials.readRecord('heluo-iam/session')).payload;
+  const grant = (await credentials.readRecord(DESKTOP_GRANT_KEY)).payload;
   const result = await service.signOut();
   assert.equal(result.revocation, 'failed');
   assert.equal(result.view.error, 'IAM_CREDENTIALS_CLEAR_FAILED');
   assert.equal(result.view.state, 'error');
-  const pending = await credentials.readRecord('heluo-iam/session');
+  const pending = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(pending.payload.signOutOperation.state, 'pending');
   await assert.rejects(service.resolveToken());
   const retried = await service.signOut();
   assert.equal(retried.view.error, 'IAM_CREDENTIALS_CLEAR_FAILED');
   assert.equal(retried.revocation, 'failed');
   assert.equal(mock.counts.revokeAccess, 2);
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), pending);
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), pending);
   const serialized = JSON.stringify(result);
   assert.equal(serialized.includes(grant.accessToken), false);
   assert.equal(serialized.includes(grant.refreshToken), false);
@@ -1275,14 +1284,14 @@ test('a revocation timeout stays unconfirmed instead of claiming success', async
   assert.equal(result.revocation, 'unknown');
   assert.equal(result.view.error, 'IAM_CREDENTIALS_CLEAR_FAILED');
   assert.equal(result.view.state, 'error');
-  const pending = await credentials.readRecord('heluo-iam/session');
+  const pending = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(pending.payload.signOutOperation.state, 'pending');
   await assert.rejects(service.resolveToken());
   const retried = await service.signOut();
   assert.equal(retried.view.error, 'IAM_CREDENTIALS_CLEAR_FAILED');
   assert.equal(retried.revocation, 'unknown');
   assert.equal(revocations, 2);
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), pending);
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), pending);
   assert.equal(mock.counts.revokeAccess, 0);
   assert.equal(mock.counts.revokePost, 0);
 });

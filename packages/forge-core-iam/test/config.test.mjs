@@ -7,7 +7,8 @@ test('normalizes defaults without inventing IAM endpoints', () => {
   assert.ok('value' in result);
   assert.deepEqual(result.value.scopes, ['openid', 'profile', 'offline_access']);
   assert.equal(result.value.redirectPath, '/iam/callback');
-  assert.equal(result.value.logoutMode, 'local');
+  // RP logout configuration is retired: the key is ignored like any unknown key.
+  assert.equal(Object.hasOwn(result.value, 'logoutMode'), false);
   assert.equal(result.value.requireExclusive, true);
   assert.equal(result.value.refreshSkewSeconds, 60);
   assert.equal(result.value.attemptTimeoutSeconds, 300);
@@ -59,7 +60,6 @@ test('missing endpoints stay unconfigured instead of falling back', () => {
 
 test('rejects invalid enums, paths and types', () => {
   const result = validateConfig({
-    logoutMode: 'browser',
     redirectPath: 'iam/callback',
     scopes: ['openid', ''],
     refreshSkewSeconds: -1,
@@ -67,7 +67,6 @@ test('rejects invalid enums, paths and types', () => {
   });
   assert.ok('issues' in result);
   const paths = result.issues.map((entry) => entry.path[0]);
-  assert.ok(paths.includes('logoutMode'));
   assert.ok(paths.includes('redirectPath'));
   assert.ok(paths.includes('scopes'));
   assert.ok(paths.includes('refreshSkewSeconds'));
@@ -111,7 +110,7 @@ test('the standard-schema adapter is synchronous and returns issues', () => {
   assert.equal(adapter.version, 1);
   const ok = adapter.validate({ clientId: 'x' });
   assert.ok('value' in ok);
-  const bad = adapter.validate({ logoutMode: 'nope' });
+  const bad = adapter.validate({ authMode: 'nope' });
   assert.ok('issues' in bad);
   assert.ok(CONFIG_FIELDS.includes('gatewayResource'));
 });
@@ -146,13 +145,6 @@ test('a non-loopback redirectUri may use HTTP with the configured callback path'
   for (const redirectUri of ['ftp://app.example/iam/callback', 'http://app.example/other', 'http://app.example/iam/callback?code=x']) {
     assert.ok(validateConfig({ redirectUri }).issues?.some((issue) => issue.path.includes('redirectUri')));
   }
-});
-
-test('RP logout requires an end-session endpoint or discovery', () => {
-  const result = validateConfig({ logoutMode: 'rp' });
-  assert.equal('issues' in result, true);
-  assert.equal(result.issues.some((issue) => issue.path.includes('endSessionEndpoint')), true);
-  assert.equal(validateConfig({ logoutMode: 'rp', discoveryUrl: 'https://iam.example/discovery' }).value.logoutMode, 'rp');
 });
 
 test('revocation mode defaults to enterprise and accepts only the two defined protocols', () => {
@@ -208,15 +200,6 @@ test('the callback path cannot overlap the authenticated management API', () => 
     assert.ok('issues' in result);
     assert.ok(result.issues.some((entry) => entry.path[0] === 'redirectPath'));
   }
-});
-
-test('a post-logout redirect must be an absolute HTTP(S) URL', () => {
-  assert.ok('value' in validateConfig({ postLogoutRedirectUri: 'https://app.corp.example/bye' }));
-  assert.ok('value' in validateConfig({ postLogoutRedirectUri: 'http://127.0.0.1:3080/bye' }));
-  assert.ok('value' in validateConfig({ postLogoutRedirectUri: 'http://app.corp.example/bye' }));
-  const relative = validateConfig({ postLogoutRedirectUri: '/bye' });
-  assert.ok('issues' in relative);
-  assert.ok('issues' in validateConfig({ postLogoutRedirectUri: 'ftp://app.corp.example/bye' }));
 });
 
 test('redirectPath rejects the site root and trailing slashes', () => {

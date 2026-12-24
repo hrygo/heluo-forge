@@ -4,7 +4,7 @@ import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { prepareCliBinding, withCliManagement } from '../src/cli-binding.mjs';
+import { cliSessionForProfile, prepareCliBinding, withCliManagement } from '../src/cli-binding.mjs';
 import { prepareCliStore } from '../src/cli-store-binding.mjs';
 import { apply, createMemoryBackend, setManagedIamClientSecret } from '../src/index.mjs';
 
@@ -85,6 +85,10 @@ test('prepareCliBinding returns null for non-managed profiles', (t) => {
   const f = fixture(t, 'custom-profile');
   assert.equal(prepareCliBinding(f.profile), null);
   assert.equal(prepareCliBinding(undefined), null);
+  // 桌面壳是唯一登录形态（issue #1192）：退役的 web profile 不再发布命令行绑定，也不再有受管凭据目录。
+  const web = fixture(t, 'web');
+  assert.equal(cliSessionForProfile(web.profile), null);
+  assert.equal(prepareCliBinding(web.profile), null);
 });
 
 test('apply publishes store receipt immediately for built-in backend and never blocks startup on activation error', async (t) => {
@@ -129,6 +133,7 @@ test('withCliManagement validates management payload shape without static file-h
 
   await assert.rejects(withCliManagement('not-json', options, async () => {}), { code: 'IAM_CLI_BINDING_MISMATCH' });
   await assert.rejects(withCliManagement(JSON.stringify({ session: 'unknown' }), options, async () => {}), { code: 'IAM_CLI_BINDING_MISMATCH' });
+  await assert.rejects(withCliManagement(JSON.stringify({ session: 'web' }), options, async () => {}), { code: 'IAM_CLI_BINDING_MISMATCH' });
 
   const validContext = JSON.stringify({ session: 'desktop', bindingId: '' });
   await setManagedIamClientSecret(scope, 'synthetic-value', options, validContext);

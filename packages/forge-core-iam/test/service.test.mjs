@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { apply, IamError } from '../src/index.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
-import { createGrantStore } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { createAtomicGatewayFixture, seedGateway } from './support/atomic-gateway.mjs';
 import { isolateHostDiagnostics } from './support/isolated-host-diagnostics.mjs';
 
@@ -97,7 +97,7 @@ test('unload runs the framework-owned teardown even though apply returns a clean
   assert.equal(service.getView().signedIn, false);
   assert.equal(service.getView().gatewayCredential, null);
   // Teardown is cleanup, not logout: the grant and the user's key must survive.
-  assert.equal((await credentials.readRecord('heluo-iam/session'))?.kind, 'grant');
+  assert.equal((await credentials.readRecord(DESKTOP_GRANT_KEY))?.kind, 'grant');
   assert.equal((await credentials.resolve('ENTERPRISE_STATIC_KEY'))?.value, `uag-${'0123456789abcdef'.repeat(2)}`);
 });
 
@@ -177,7 +177,7 @@ test('watch yields the current snapshot and terminates on abort', async () => {
 
 test('createIamService rejects invalid config instead of using raw defaults', () => {
   assert.throws(
-    () => createIamService({ logoutMode: 'browser' }),
+    () => createIamService({ clientId: 42 }),
     (error) => error instanceof IamError && error.code === 'IAM_CONFIG_INVALID',
   );
 });
@@ -185,7 +185,7 @@ test('createIamService rejects invalid config instead of using raw defaults', ()
 test('invalid config is rejected synchronously', () => {
   const ctx = fakeContext();
   assert.throws(
-    () => apply(ctx, { logoutMode: 'browser' }),
+    () => apply(ctx, { clientId: 42 }),
     (error) => error instanceof IamError && error.code === 'IAM_CONFIG_INVALID',
   );
   assert.equal(ctx.provided.size, 0);
@@ -317,7 +317,7 @@ test('hydrate clears stale in-memory state when the shared record disappears', a
   });
   const service = createIamService(configured, { credentials });
   assert.equal((await service.hydrate()).state, 'ready');
-  await credentials.deleteRecord('heluo-iam/session');
+  await credentials.deleteRecord(DESKTOP_GRANT_KEY);
   const view = await service.hydrate();
   assert.equal(view.state, 'signed-out');
   assert.equal(view.principal, null);
@@ -389,7 +389,7 @@ test('saving and clearing a gateway credential keeps IAM sign-in intact', async 
   assert.equal(cleared.gatewayCredential.state, 'unconfigured');
   assert.equal(await credentials.resolve('ENTERPRISE_STATIC_KEY'), undefined);
   assert.equal(cleared.state, 'ready');
-  assert.equal((await credentials.readRecord('heluo-iam/session'))?.kind, 'grant');
+  assert.equal((await credentials.readRecord(DESKTOP_GRANT_KEY))?.kind, 'grant');
 });
 
 test('hydrate preserves another account’s credential and reports owner mismatch', async () => {

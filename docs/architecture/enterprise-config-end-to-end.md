@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.25 |
+| 版本 | V0.26 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -277,13 +277,11 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `plugin.iam.jwksUri` | `config.iam.jwksUri` | 可选 | JWKS 地址；显式端点模式必填 |
 | `plugin.iam.scopes` | `config.iam.scopes` | 可选 | 授权范围，必须包含 openid；IAM 6.0.3 下填 openid profile |
 | `plugin.iam.revocationEndpoint` | `config.iam.revocationEndpoint` | 可选 | 访问令牌撤销端点 |
-| `plugin.iam.endSessionEndpoint` | `config.iam.endSessionEndpoint` | 可选 | RP 全局登出端点 |
 | `plugin.iam.userInfoEndpoint` | `config.iam.userInfoEndpoint` | 可选 | UserInfo 端点 |
 | `plugin.iam.profileFields` | `config.iam.profileFields` | 可选 | UserInfo 字段映射，如 `workNo=work_no,name=pinyin` |
 | `plugin.iam.callbackAddress` | `config.iam.callbackAddress` | 可选 | 回环监听地址，不接受 localhost |
 | `plugin.iam.callbackPort` | `config.iam.callbackPort` | 可选 | 回环监听端口，0 为系统动态分配 |
 | `plugin.iam.redirectPath` | `config.iam.redirectPath` | 可选 | 回调路径，默认 `/iam/callback` |
-| `plugin.iam.postLogoutRedirectUri` | `config.iam.postLogoutRedirectUri` | 可选 | 登出后的回跳地址 |
 | `plugin.iam.managedModels.baseURL` | `config.iam.managedModels.baseURL` | 可选 | 企业模型网关的 Base URL，通常以 `/v1` 结尾 |
 | `plugin.iam.<网络>.managedModels.baseURL` | `config.iam.<网络>.managedModels.baseURL` | 分网必填 | `dev`、`office` 各一处，按网关实际 API 前缀填写 |
 | `plugin.iam.<网络>.gatewayConsoleUrl` | `config.iam.<网络>.gatewayConsoleUrl` | 分网必填 | 同一网络的个人 Key 申请页面，可包含路径、查询和片段 |

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createGrantStore } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { createIamService } from '../src/service.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 
@@ -10,12 +10,12 @@ class CountedCredentials extends MemoryCredentials {
   writes = 0;
 
   async readRecord(key) {
-    if (key === 'heluo-iam/session') this.reads += 1;
+    if (key === DESKTOP_GRANT_KEY) this.reads += 1;
     return super.readRecord(key);
   }
 
   async modifyRecord(key, ...args) {
-    if (key === 'heluo-iam/session') this.writes += 1;
+    if (key === DESKTOP_GRANT_KEY) this.writes += 1;
     return super.modifyRecord(key, ...args);
   }
 }

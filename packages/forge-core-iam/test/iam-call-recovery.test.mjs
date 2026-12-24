@@ -7,7 +7,7 @@ import { createModelFailureLogger } from '../src/model-failure-log.mjs';
 import { createManagedModelRuntime, createNativeGatewayAdapter } from '../src/managed-models.mjs';
 import { IamError } from '../src/errors.mjs';
 import { refreshBaseId } from '../src/session-identity.mjs';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { createAtomicGatewayFixture, seedGateway } from './support/atomic-gateway.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
@@ -699,7 +699,7 @@ function holdNextGrantRead(t, credentials) {
   let hold = true;
   credentials.readRecord = async key => {
     const record = await read(key);
-    if (key === GRANT_KEY && hold) {
+    if (key === DESKTOP_GRANT_KEY && hold) {
       hold = false;
       started.resolve();
       await release.promise;
@@ -1160,7 +1160,7 @@ for (const outcome of ['new snapshot', 'old snapshot', 'replaced login', 'withdr
     const read = f.credentials.readRecord.bind(f.credentials);
     let holdFirst = true;
     f.credentials.readRecord = async key => {
-      if (key !== GRANT_KEY || !holdFirst) return read(key);
+      if (key !== DESKTOP_GRANT_KEY || !holdFirst) return read(key);
       holdFirst = false;
       const old = outcome === 'new snapshot' ? null : await read(key);
       readStarted.resolve();
@@ -1214,7 +1214,7 @@ test('a slow ordinary token read cannot restore the previous deadline after disp
   let holdFirst = true;
   f.credentials.readRecord = async key => {
     const record = await read(key);
-    if (key === GRANT_KEY && holdFirst) {
+    if (key === DESKTOP_GRANT_KEY && holdFirst) {
       holdFirst = false;
       readStarted.resolve();
       await releaseRead.promise;

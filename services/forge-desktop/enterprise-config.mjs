@@ -133,10 +133,6 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         sensitivity: 'private', kind: 'url', required: false,
         description: '访问令牌撤销端点，用于退出登录时以 GET 方式注销远端会话',
       },
-      endSessionEndpoint: {
-        sensitivity: 'private', kind: 'url', required: false,
-        description: 'RP 全局登出端点，可选，用于 logoutMode=rp 时生成全局登出地址',
-      },
       userInfoEndpoint: {
         sensitivity: 'private', kind: 'url', required: false,
         description: 'UserInfo 端点，可选。需要员工资料且 Discovery 未返回端点或采用显式端点模式时填写',
@@ -156,10 +152,6 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       redirectPath: {
         sensitivity: 'private', kind: 'path', required: false,
         description: '回调路径，可选，默认 /iam/callback；须以 / 开头，不能为 / 或 /api/forge-iam*',
-      },
-      postLogoutRedirectUri: {
-        sensitivity: 'private', kind: 'url', required: false,
-        description: '登出后的回跳地址，可选',
       },
       'managedModels.baseURL': {
         sensitivity: 'private', kind: 'url', required: false,
