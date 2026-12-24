@@ -94,7 +94,8 @@ const RETIRED_KEYS = Object.freeze([
   ['plugin.gitee.host', 'plugin\\.gitee is not a section of plugin'],
   ['plugin.gitee.cliPath', 'plugin\\.gitee is not a section of plugin'],
   // The desktop shell is the only sign-out form (issue #1192): the web logout
-  // endpoints are configuration nobody declares any more.
+  // endpoints are configuration nobody declares any more, and `logoutMode` only ever
+  // was a plugin config key: it never had a name here and is refused like any unknown key.
   ['plugin.iam.endSessionEndpoint', 'plugin\\.iam\\.endSessionEndpoint'],
   ['plugin.iam.postLogoutRedirectUri', 'plugin\\.iam\\.postLogoutRedirectUri'],
   ['plugin.iam.logoutMode', 'plugin\\.iam\\.logoutMode'],

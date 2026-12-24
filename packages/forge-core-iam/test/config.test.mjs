@@ -7,8 +7,6 @@ test('normalizes defaults without inventing IAM endpoints', () => {
   assert.ok('value' in result);
   assert.deepEqual(result.value.scopes, ['openid', 'profile', 'offline_access']);
   assert.equal(result.value.redirectPath, '/iam/callback');
-  // RP logout configuration is retired: the key is ignored like any unknown key.
-  assert.equal(Object.hasOwn(result.value, 'logoutMode'), false);
   assert.equal(result.value.requireExclusive, true);
   assert.equal(result.value.refreshSkewSeconds, 60);
   assert.equal(result.value.attemptTimeoutSeconds, 300);
@@ -90,6 +88,14 @@ test('retired accepted stream option is ignored in existing profiles', () => {
     assert.ok('value' in result);
     assert.equal(Object.hasOwn(result.value, 'retryAcceptedStream'), false);
     assert.equal(Object.hasOwn(result.value, 'futureProfileOption'), false);
+  }
+});
+
+test('retired RP sign-out keys are refused by name instead of reading as local sign-out', () => {
+  for (const key of ['logoutMode', 'endSessionEndpoint', 'postLogoutRedirectUri']) {
+    const result = validateConfig({ [key]: 'synthetic-retired-sentinel' });
+    assert.ok('issues' in result, key);
+    assert.deepEqual(result.issues.map(({ path }) => path), [[key]]);
   }
 });
 
