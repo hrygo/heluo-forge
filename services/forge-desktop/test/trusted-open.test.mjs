@@ -8,10 +8,13 @@
 
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { sseViews, sessionEndOf, subscribeIamEvents } from '../src/iam-events.mjs';
-import { createIamSession, guardIamSession, IAM_SESSION_PARTITION } from '../src/iam-session.mjs';
+import { clearPersistedIamSession, createIamSession, guardIamSession, IAM_SESSION_PARTITION, PERSISTED_COOKIE_TTL_SECONDS } from '../src/iam-session.mjs';
 import { TOOLBAR_URL } from '../src/auth-frame.mjs';
 import { TRUSTED_OPEN, createTrustedOpen, judgeTrustedOpen } from '../src/trusted-open.mjs';
 
@@ -153,11 +156,11 @@ function request(session, details) {
   return decisions;
 }
 
-test('the kept partition is one, in memory, and the same Session for every window that asks for it', () => {
+test('the kept partition is one persisted partition, and the same Session for every window that asks for it', () => {
   const fx = standIn();
   const { kept } = signedInSession(fx);
   assert.equal(kept.session.partition, IAM_SESSION_PARTITION);
-  assert.equal(kept.session.partition.startsWith('persist:'), false, 'a kept session is never written to disk');
+  assert.equal(kept.session.partition.startsWith('persist:'), true, 'a kept session is persisted across restarts');
   assert.equal(fx.sessions.length, 1);
   assert.equal(fx.electron.session.fromPartition(IAM_SESSION_PARTITION, { cache: false }), kept.session, 'the same name is the same session');
   // Its guards are registered once, and deny everything a page may ask for.
@@ -697,3 +700,94 @@ test('dropping the kept session ends every window shown in it, and nothing is le
   assert.deepEqual(await service.open({ pluginId: '@heluo/forge-docs', url: AUTH_URL }), { opened: true, origin: DOCS });
   assert.equal(fx.sessions.length, 1);
 });
+
+test('a kept session persists metadata across restarts, promotes session cookies, and clears on release', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-iam-meta-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const metaPath = join(dir, 'iam-session-meta.json');
+
+  const fx1 = standIn();
+  const setCalls = [];
+  const storedCookies = [
+    { name: 'SSO_SID', value: 'opaque-sid', path: '/', secure: true, httpOnly: true, hostOnly: true, session: true, sameSite: 'lax' },
+    { name: 'CORP_SSO', value: 'opaque-corp', domain: '.corp.example', path: '/auth', secure: true, httpOnly: false, hostOnly: false, session: true },
+    { name: 'ALREADY_PERSISTED', value: 'keep-as-is', path: '/', secure: true, httpOnly: true, hostOnly: true, session: false, expirationDate: 1900000000 },
+  ];
+  const partition1 = fx1.electron.session.fromPartition(IAM_SESSION_PARTITION, { cache: false });
+  partition1.cookies = {
+    get: async (filter) => (filter.url === IAM ? storedCookies : []),
+    set: async (details) => { setCalls.push(details); },
+  };
+
+  const fixedNow = Date.parse('2026-12-23T10:00:00.000Z');
+  const kept1 = createIamSession(fx1.electron, { metaPath, now: () => fixedNow });
+  kept1.signedIn({
+    iamOrigin: IAM,
+    workspaceSession: { fetch: () => Promise.resolve(new Response(null, { status: 503 })) },
+    origin: 'http://127.0.0.1:43210',
+  });
+  await tick();
+
+  assert.equal(existsSync(metaPath), true);
+  assert.deepEqual(JSON.parse(readFileSync(metaPath, 'utf8')), { schema: 1, iamOrigin: IAM });
+  // Session-only cookies are promoted with the 7-day TTL; already-persistent cookies are untouched.
+  const expectedExpiry = Math.floor(fixedNow / 1000) + PERSISTED_COOKIE_TTL_SECONDS;
+  assert.deepEqual(setCalls, [
+    { url: IAM, name: 'SSO_SID', value: 'opaque-sid', path: '/', secure: true, httpOnly: true, expirationDate: expectedExpiry, sameSite: 'lax' },
+    { url: IAM, name: 'CORP_SSO', value: 'opaque-corp', path: '/auth', secure: true, httpOnly: false, expirationDate: expectedExpiry, domain: '.corp.example' },
+  ]);
+
+  // Learning the principal from the Host stream updates the persisted metadata.
+  kept1.observe({ state: 'ready', principal: 'employee-a' });
+  assert.deepEqual(JSON.parse(readFileSync(metaPath, 'utf8')), { schema: 1, iamOrigin: IAM, principal: 'employee-a' });
+
+  // A new process restores iamOrigin and principal from metaPath and can attach the Host watch.
+  const fx2 = standIn();
+  const watchCalls = [];
+  const kept2 = createIamSession(fx2.electron, { metaPath });
+  assert.equal(kept2.kept, true);
+  assert.equal(kept2.iamOrigin, IAM);
+  kept2.attachHostWatch({
+    fetch(url) {
+      watchCalls.push(String(url));
+      return Promise.resolve(new Response(null, { status: 503 }));
+    },
+  }, 'http://127.0.0.1:43210');
+  await tick();
+  assert.deepEqual(watchCalls, ['http://127.0.0.1:43210/api/forge-iam/events']);
+
+  // Another employee on the restored session releases it and deletes the metadata file.
+  await kept2.observe({ state: 'ready', principal: 'employee-b' });
+  assert.equal(kept2.kept, false);
+  assert.equal(existsSync(metaPath), false);
+});
+
+test('clearPersistedIamSession clears leftover metadata and partition only when metadata exists', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-iam-clear-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const metaPath = join(dir, 'iam-session-meta.json');
+
+  const fxEmpty = standIn();
+  assert.equal(await clearPersistedIamSession(fxEmpty.electron, { metaPath }), false);
+  assert.equal(fxEmpty.sessions.length, 0, 'does not touch Electron partitions when no persisted meta exists');
+
+  const fxSeed = standIn();
+  const kept = createIamSession(fxSeed.electron, { metaPath });
+  kept.signedIn({
+    iamOrigin: IAM,
+    workspaceSession: { fetch: () => Promise.resolve(new Response(null, { status: 503 })) },
+    origin: 'http://127.0.0.1:43210',
+    principal: 'employee-a',
+  });
+  assert.equal(existsSync(metaPath), true);
+
+  const fxClear = standIn();
+  assert.equal(await clearPersistedIamSession(fxClear.electron, { metaPath }), true);
+  assert.equal(existsSync(metaPath), false);
+  assert.equal(fxClear.sessions.length, 1);
+  assert.equal(fxClear.sessions[0].partition, IAM_SESSION_PARTITION);
+  assert.equal(fxClear.sessions[0].storageCleared, 1);
+  assert.equal(fxClear.sessions[0].cacheCleared, true);
+  assert.equal(fxClear.sessions[0].connectionsClosed, true);
+});
+

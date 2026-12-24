@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path';
 
 import { appendDiagnostic, consumeInstallTiming, iamLoginRecord, installEnvironmentEntry, installTimingEntry } from './diagnostic.mjs';
 import { hasContextActionFlag, parseContextAction } from './context-action.mjs';
-import { createIamSession } from './iam-session.mjs';
+import { clearPersistedIamSession, createIamSession } from './iam-session.mjs';
 import { closeAction } from './lifecycle.mjs';
 import { silentShellLog } from './log.mjs';
 import { assertBindHost } from './loopback.mjs';
@@ -83,9 +83,22 @@ export function startShell(electron, options) {
   // for it, the same one for every sign-in and every trusted open after that, and dropped
   // whole when the Host says the employee's session ended.
   let iamSession = null;
+  const iamSessionMetaPath = typeof options.iamSessionMetaPath === 'string' && options.iamSessionMetaPath !== '' ? options.iamSessionMetaPath : null;
   const keptSession = () => (context.ui.trustedOpen?.sessionReuse === true
-    ? (iamSession ??= createIamSession(electron, { onEvent: ({ type, ...detail }) => log.info('iam.session', { event: type, ...detail }) }))
+    ? (iamSession ??= createIamSession(electron, {
+      metaPath: iamSessionMetaPath,
+      now: () => now().getTime(),
+      onEvent: ({ type, ...detail }) => log.info('iam.session', { event: type, ...detail }),
+    }))
     : null);
+  const iamSessionLifecycle = {
+    attachHostWatch: (workspaceSession, origin) => keptSession()?.attachHostWatch(workspaceSession, origin),
+    clearIfDisabled: () => {
+      if (context.ui.trustedOpen?.sessionReuse !== true) {
+        void clearPersistedIamSession(electron, { metaPath: iamSessionMetaPath });
+      }
+    },
+  };
 
   // The sign-in is loaded when it is first asked for, and shared across asks.
   let iamLogin = null;
@@ -187,7 +200,7 @@ export function startShell(electron, options) {
   const probeIam = options.probeIam ?? (async (url) => (await import('./iam-probe.mjs')).probeIam(url));
   // What one controller may ask of another: the same functions by name, whoever owns them.
   const bridge = {};
-  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, environment, verifiedAssets, probeIam, timing, bridge };
+  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, iamSession: iamSessionLifecycle, environment, verifiedAssets, probeIam, timing, bridge };
   // The controllers, each made with the same shared dependencies; what each one returns is what the others may ask of it.
   Object.assign(bridge,
     createLifecycleController(shared),

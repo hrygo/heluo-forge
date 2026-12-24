@@ -39,7 +39,7 @@ const WORKSPACE_CONNECTION_FAILURES = new Set([
   'ERR_CONNECTION_TIMED_OUT',
 ]);
 
-export function createWorkspaceController({ electron, options, context, log, now, record, environment, verifiedAssets, timing, bridge }) {
+export function createWorkspaceController({ electron, options, context, log, now, record, environment, verifiedAssets, timing, bridge, iamSession }) {
   const { platform, assetsCandidates, markerPath, profile, embeddedCommand, verifyWorkspace, createRuntime, spawnProfile } = options;
   const port = typeof options.port === 'string' && options.port !== '' ? options.port : null;
   const runtimePidStore = options.runtimePidStore ?? null;
@@ -480,6 +480,11 @@ export function createWorkspaceController({ electron, options, context, log, now
       loadWorkspacePage(launch, () => {
         bridge.confirmProfileStart();
         bridge.workspacePageLoaded();
+        if (context.ui.trustedOpen?.sessionReuse === true) {
+          iamSession?.attachHostWatch(context.ui.content.webContents.session, launch.origin);
+        } else {
+          iamSession?.clearIfDisabled();
+        }
         // The tray's first line says what the shell is doing: the workspace is up now.
         bridge.refreshTray();
         bridge.updatePresentation();
@@ -592,6 +597,11 @@ export function createWorkspaceController({ electron, options, context, log, now
         loadWorkspacePage({ origin, href: target }, () => {
           bridge.confirmProfileStart();
           bridge.workspacePageLoaded();
+          if (context.ui.trustedOpen?.sessionReuse === true) {
+            iamSession?.attachHostWatch(context.ui.content.webContents.session, origin);
+          } else {
+            iamSession?.clearIfDisabled();
+          }
           bridge.refreshTray();
           bridge.updatePresentation();
           bridge.schedulePeriodicUpdateCheck();

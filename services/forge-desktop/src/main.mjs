@@ -366,6 +366,8 @@ async function main() {
     markerPath: join(USER_DATA, 'first-run.json'),
     // Where the authentication window's last user-chosen size is remembered.
     iamWindowSizePath: join(USER_DATA, 'iam-window-size.json'),
+    // Where the persisted IAM sign-in session's origin and principal are remembered across restarts.
+    iamSessionMetaPath: join(USER_DATA, 'iam-session-meta.json'),
     // Where the main window's last geometry is remembered.
     windowStatePath: join(USER_DATA, 'window-state.json'),
     // Where desktop-native preferences (zoom, login item, global hotkey) are remembered.

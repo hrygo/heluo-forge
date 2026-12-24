@@ -261,7 +261,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
           iamOrigin: target.authorization.origin, workspaceSession, origin, principal: signedInPrincipal,
         });
       }
-      onEvent(keptSession === null ? { type: 'finish', reason: outcome } : { type: 'finish', reason: outcome, kept: true, iamPages });
+      onEvent(keptSession === null ? { type: 'finish', reason: outcome } : { type: 'finish', reason: outcome, kept: keptSession.kept, iamPages });
       notice = message;
       persistSize();
       clearTimeout(timer);
