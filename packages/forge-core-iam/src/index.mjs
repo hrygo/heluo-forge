@@ -5,7 +5,7 @@ import { createCallbackManager } from './callback-listener.mjs';
 import { Config, validateConfig } from './config.mjs';
 import { IamError } from './errors.mjs';
 import { checkExclusive, detectEnvBypass, formatEnvBypassWarning } from './exclusive.mjs';
-import { readEnterpriseConfig, unifiedIamConfig } from './enterprise-config-file.mjs';
+import { readProfileIamConfig } from './enterprise-config-file.mjs';
 import { bindConnectionAdmission } from '@heluo/forge-core-policy/connection-admission';
 import { mountDesktopChannel } from './desktop-channel.mjs';
 import { createIamRoutes } from './routes.mjs';
@@ -60,7 +60,7 @@ function rowConfigOf(ctx, rawConfig) {
 function enterpriseConfig(ctx, rawConfig) {
   const row = rowConfigOf(ctx, rawConfig);
   if (row === null || typeof row !== 'object' || row.configFrom !== 'unified-file') return { config: rawConfig };
-  return unifiedIamConfig(readEnterpriseConfig(profileDirOf(ctx)), row);
+  return readProfileIamConfig(profileDirOf(ctx), row);
 }
 
 /**

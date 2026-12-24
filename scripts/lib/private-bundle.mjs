@@ -21,7 +21,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { isConfigured, validateConfig } from '../../packages/forge-core-iam/src/config.mjs';
+import { hasGatewayZones, isConfigured, validateConfig } from '../../packages/forge-core-iam/src/config.mjs';
 
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
 import { IAM_ENTRIES, IAM_PATHS, SECRET_RELEASE_PATHS } from './release-config.mjs';
@@ -31,6 +31,7 @@ import { writeBundleTarball } from './bundle-write.mjs';
 import { parsePatchBlocks } from './patch-layer-blocks.mjs';
 import { assertOutsideDirectory, atomicWrite, parseDigest, safeRelativePath, scanReleaseFiles, scanText, sha256, stableJson } from './release-support.mjs';
 
+export { hasGatewayZones };
 export const PRIVATE_SCHEMA = 'heluo-private-release/1';
 export const PRIVATE_METADATA_FILE = 'heluo-private-release.json';
 export const TOOL_NAME = 'heluo-forge-release-tools';
@@ -208,10 +209,16 @@ export function buildConfig(record) {
       else if (Object.keys(mapping).length === pairs.length) put(iam, sectionPath, mapping);
       continue;
     }
-    if (path === IAM['managedModels.baseURL']) {
+    if (sectionPath === 'managedModels.baseURL' || sectionPath.endsWith('.managedModels.baseURL')) {
       if (!isHttpUrl(raw, { allowInsecureHttp })) problems.push(`${path} must be an https URL, or http with ${IAM.allowInsecureHttp}=true`);
       else put(iam, sectionPath, raw.replace(/\/+$/u, ''));
       continue;
+    }
+    if (sectionPath === 'gatewayConsoleUrl' || sectionPath.endsWith('.gatewayConsoleUrl') || path === IAM.gatewayCredentialGuideUrl) {
+      if (!isHttpUrl(raw, { allowInsecureHttp, allowQueryOrHash: true })) {
+        problems.push(`${path} must be an https URL (or http with ${IAM.allowInsecureHttp}=true) without userinfo`);
+        continue;
+      }
     }
     put(iam, sectionPath, raw);
   }
@@ -250,12 +257,6 @@ export function buildConfig(record) {
     const path = IAM[field];
     if (!isHttpUrl(value, { allowInsecureHttp })) problems.push(`${path} must be an https URL (or http with ${IAM.allowInsecureHttp}=true) without userinfo/query/hash`);
   }
-  if (iam.gatewayConsoleUrl !== undefined && !isHttpUrl(iam.gatewayConsoleUrl, { allowInsecureHttp, allowQueryOrHash: true })) {
-    problems.push(`${IAM.gatewayConsoleUrl} must be an https URL (or http with ${IAM.allowInsecureHttp}=true) without userinfo`);
-  }
-  if (iam.gatewayCredentialGuideUrl !== undefined && !isHttpUrl(iam.gatewayCredentialGuideUrl, { allowInsecureHttp, allowQueryOrHash: true })) {
-    problems.push(`${IAM.gatewayCredentialGuideUrl} must be an https URL (or http with ${IAM.allowInsecureHttp}=true) without userinfo`);
-  }
   if (iam.gatewayResource !== undefined && (typeof iam.gatewayResource !== 'string' || iam.gatewayResource.trim() === '')) problems.push(`${IAM.gatewayResource} must be a non-empty string`);
   if (iam.redirectPath !== undefined) {
     const problem = redirectPathProblem(iam.redirectPath);
@@ -280,7 +281,7 @@ export function buildConfig(record) {
   if (iam.callbackPort !== undefined && iam.callbackPort !== 0 && (iam.callbackPort < 1024 || iam.callbackPort > 65535)) {
     problems.push(`${IAM.callbackPort} must be 0 (OS-assigned) or between 1024 and 65535`);
   }
-  if (iam.managedModels !== undefined && (typeof iam.defaultProvider !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(iam.defaultProvider))) {
+  if ((iam.managedModels !== undefined || hasGatewayZones(iam)) && (typeof iam.defaultProvider !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(iam.defaultProvider))) {
     problems.push(`${IAM.defaultProvider} must be an exact route ID when managed models are configured`);
   }
   // Run the actual IAM schema shipped with this toolchain; do not mirror its
@@ -293,7 +294,7 @@ export function buildConfig(record) {
   }
   const runtime = validateConfig(iam);
   if (runtime.issues) {
-    const fields = new Set(runtime.issues.map((item) => item.path?.[0]).filter((field) => Object.values(IAM_ENTRIES).some((entry) => entry.sectionPath === field)));
+    const fields = new Set(runtime.issues.map(({ path }) => IAM[path.join('.')] ?? IAM[path[0]]).filter(Boolean));
     problems.push(`IAM runtime validation rejected ${fields.size > 0 ? [...fields].sort().join(', ') : 'configuration'}`);
   }
   for (const path of Object.keys(record)) {
@@ -651,6 +652,15 @@ export function runtimeIamConfig(config) {
  */
 export const IAM_CONFIG_CARRIERS = Object.freeze(['patch', 'unified-file']);
 
+export function assertIamConfigCarrier(config, iamConfigCarrier = 'patch') {
+  if (hasGatewayZones(config.iam) && iamConfigCarrier !== 'unified-file') {
+    fail('CONFIG_INVALID', 'per-network IAM gateways require the employee unified-file carrier');
+  }
+  if (!IAM_CONFIG_CARRIERS.includes(iamConfigCarrier)) {
+    fail('CONFIG_INVALID', `unknown IAM configuration carrier "${String(iamConfigCarrier)}"`);
+  }
+}
+
 /**
  * Build the private tarball bytes from public entries.
  *
@@ -660,9 +670,7 @@ export const IAM_CONFIG_CARRIERS = Object.freeze(['patch', 'unified-file']);
  */
 export function buildPrivateTarball({ entries, version, config, baseSha256, requireVersionChange = true, iamConfigCarrier = 'patch' }) {
   requireValidatedConfig(config);
-  if (!IAM_CONFIG_CARRIERS.includes(iamConfigCarrier)) {
-    fail('CONFIG_INVALID', `unknown IAM configuration carrier "${String(iamConfigCarrier)}"`);
-  }
+  assertIamConfigCarrier(config, iamConfigCarrier);
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) {
     fail('VERSION_INVALID', 'private version must be a semver string with an explicit bump');
   }

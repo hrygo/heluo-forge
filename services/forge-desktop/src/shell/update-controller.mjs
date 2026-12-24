@@ -42,8 +42,9 @@ function releaseNotesOf(available) {
   return typeof available?.releaseNotes === 'string' && available.releaseNotes !== '' ? available.releaseNotes : null;
 }
 
-export function createUpdateController({ electron, options, context, log, now, record, iamLogin, verifiedAssets, timing, bridge }) {
+export function createUpdateController({ electron, options, context, log, now, record, iamLogin, environment, verifiedAssets, timing, bridge }) {
   const { assetsCandidates, platform } = options;
+  const profileReady = Promise.withResolvers();
 
   /**
    * The updater, resolved once per boot from the package's optional settings.
@@ -53,7 +54,10 @@ export function createUpdateController({ electron, options, context, log, now, r
    * run and the profile check proceed; its answer is still consulted before the
    * workspace starts.
    */
-  function prepareUpdater() {
+  function prepareUpdater({ prefetch = false } = {}) {
+    // Only the workspace start (or its retry) knows the final profile directory
+    // and that the installer has finished writing the network record.
+    if (!prefetch) profileReady.resolve();
     if (context.update.updaterReady === null) {
       context.update.updaterReady = Promise.resolve().then(async () => {
         const needsUpdater = context.update.updater === null && typeof options.resolveUpdater === 'function';
@@ -64,7 +68,16 @@ export function createUpdateController({ electron, options, context, log, now, r
             bridge.setIamDisplayName(iamDisplayName);
             bridge.allowHttpOrigin(allowedHttpOrigin);
             bridge.setTrustedOpenPolicy(trustedOpen);
-            if (needsUpdater) context.update.updater = await options.resolveUpdater(assets.directory);
+            if (needsUpdater) {
+              context.update.updater = await options.resolveUpdater(assets.directory, {
+                readNetworkZoneRecord: async () => {
+                  await profileReady.promise;
+                  if (context.lifecycle.quitting) return null;
+                  const installer = await options.loadInstaller(assets.installerPath);
+                  return installer.readNetworkZoneRecord(environment.resolvedProfileDir());
+                },
+              });
+            }
           } catch {
             // Optional package settings do not block an already-initialized workspace.
           }

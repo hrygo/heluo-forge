@@ -161,6 +161,24 @@ test('delivery rejects unvalidated snapshots and gives one configuration one pre
   assert.equal(existsSync(output), false);
 });
 
+test('the unified delivery plan recognises per-network gateways and redacts both pairs', (t) => {
+  const { root, publicPath, values, sha256 } = fixture(t);
+  const { 'plugin.iam.managedModels.baseURL': single, ...shared } = values;
+  const config = buildConfig({
+    ...shared,
+    'plugin.iam.dev.managedModels.baseURL': single,
+    'plugin.iam.dev.gatewayConsoleUrl': 'https://dev.corp.example/keys',
+    'plugin.iam.office.managedModels.baseURL': 'https://office.corp.example/v1',
+    'plugin.iam.office.gatewayConsoleUrl': 'https://office.corp.example/keys',
+  });
+  const input = { publicPath, publicSha256: sha256, config, version: '0.1.0-corp.1', output: join(root, 'delivery'), toolRoot: TOOL_ROOT, dryRun: true };
+  const { plan } = buildDelivery({ ...input, iamConfigCarrier: 'unified-file' });
+  assert.equal(plan.loginReady, true);
+  assert.equal(plan.gatewayConfigured, true);
+  assert.doesNotMatch(JSON.stringify(plan), /corp\.example/u);
+  expectCode(() => buildDelivery(input), 'CONFIG_INVALID');
+});
+
 test('a login-only plan reports that gateway and revocation are not configured', (t) => {
   const { root, publicPath, values, sha256 } = fixture(t);
   const { 'plugin.iam.managedModels.baseURL': _base, 'plugin.iam.defaultProvider': _provider, ...loginOnly } = values;

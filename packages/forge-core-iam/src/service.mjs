@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { isConfigured, validateConfig } from './config.mjs';
+import { hasGatewayZones, isConfigured, validateConfig } from './config.mjs';
 import { IamError } from './errors.mjs';
 import { assertClientAuthConfigured } from './client-auth.mjs';
 import { isAccessExpired } from './record.mjs';
@@ -47,6 +47,9 @@ export function createIamService(rawConfig, options = {}) {
     throw new IamError('IAM_CONFIG_INVALID', safeMessage('IAM_CONFIG_INVALID'), { issues: checked.issues });
   }
   const config = checked.value;
+  if (hasGatewayZones(config)) {
+    throw new IamError('IAM_CONFIG_INVALID', 'Per-network gateways require a resolved employee profile.');
+  }
   assertClientAuthConfigured(config, options);
   const configured = isConfigured(config).ok;
   const now = options.now ?? (() => Date.now());

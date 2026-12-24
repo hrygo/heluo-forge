@@ -37,7 +37,11 @@ const FORBIDDEN_AUTH_FIELDS = [
   'pkce', 'pkceMethod', 'codeChallengeMethod', 'code_challenge_method', 'disablePkce',
 ];
 
+export const NETWORK_ZONE_IDS = Object.freeze(['dev', 'office']);
+export const hasGatewayZones = (config) => NETWORK_ZONE_IDS.some(zone => Object.hasOwn(config, zone));
+
 export const CONFIG_FIELDS = [
+  ...NETWORK_ZONE_IDS,
   'configFrom',
   'authMode',
   'clientAuthMethod',
@@ -163,6 +167,37 @@ function issue(path, message) {
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validGatewayLink(input) {
+  const url = parseHttpUrl(input);
+  return typeof input === 'string' && url !== null && !url.username && !url.password;
+}
+
+// Only these two fields vary by installation. Never let a network block override
+// identity, provider or credential settings. Check both networks before selection.
+export function validateGatewayZones(source) {
+  const issues = [];
+  const value = {};
+  const conflict = 'global and per-network gateway settings cannot be combined';
+  if (Object.hasOwn(source, 'managedModels')) issues.push({ path: ['managedModels', 'baseURL'], message: conflict });
+  if (Object.hasOwn(source, 'gatewayConsoleUrl')) issues.push(issue('gatewayConsoleUrl', conflict));
+  for (const zone of NETWORK_ZONE_IDS) {
+    const group = source[zone] === undefined ? {} : source[zone];
+    if (!isPlainObject(group) || Object.keys(group).some(key => key !== 'managedModels' && key !== 'gatewayConsoleUrl')) {
+      issues.push(issue(zone, 'a network must contain only managedModels and gatewayConsoleUrl'));
+      continue;
+    }
+    const models = validateManagedModels(group.managedModels);
+    if (!models.value) {
+      issues.push({ path: [zone, 'managedModels', 'baseURL'], message: 'a valid gateway baseURL is required' });
+    }
+    if (!validGatewayLink(group.gatewayConsoleUrl)) {
+      issues.push({ path: [zone, 'gatewayConsoleUrl'], message: 'a gateway console HTTP or HTTPS URL without userinfo is required' });
+    }
+    value[zone] = { managedModels: models.value, gatewayConsoleUrl: group.gatewayConsoleUrl };
+  }
+  return issues.length ? { issues } : { value };
 }
 
 /**
@@ -377,8 +412,7 @@ export function validateConfig(input) {
 
   for (const field of ['gatewayConsoleUrl', 'gatewayCredentialGuideUrl']) {
     if (!value[field]) continue;
-    const parsed = parseHttpUrl(value[field]);
-    if (!parsed || parsed.username !== '' || parsed.password !== '') {
+    if (!validGatewayLink(value[field])) {
       issues.push(issue(field, `${field} must be an absolute HTTP or HTTPS URL without userinfo`));
     }
   }
@@ -444,7 +478,13 @@ export function validateConfig(input) {
   const managed = validateManagedModels(source.managedModels);
   if (managed.issues) issues.push(...managed.issues);
   else value.managedModels = managed.value;
-  if (value.managedModels && !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(value.defaultProvider)) {
+  const zoned = hasGatewayZones(source);
+  if (zoned) {
+    const groups = validateGatewayZones(source);
+    if (groups.issues) issues.push(...groups.issues);
+    else Object.assign(value, groups.value);
+  }
+  if ((value.managedModels || zoned) && !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(value.defaultProvider)) {
     issues.push(issue('defaultProvider', 'managed model provider must be an exact route ID'));
   }
 

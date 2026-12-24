@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  ENTERPRISE_CONFIG_SCHEMA, NETWORK_ZONE_RECORD_FILE, PROFILE_ENTERPRISE_CONFIG_FILE, readProfileIamConfig,
+} from '../src/enterprise-config-file.mjs';
 
 import { createIamService } from '../src/service.mjs';
 import { createIamRoutes } from '../src/routes.mjs';
@@ -246,6 +252,36 @@ test('a gateway migration keeps the stored Key usable at the new address without
   const rotated = await second.service.saveGatewayCredential({ key: `${key}-for-b` });
   assert.equal(rotated.gatewayCredential.state, 'configured');
   assert.equal((await second.service.resolveGatewayConnection()).key, `${key}-for-b`);
+});
+
+test('reselecting the installation network keeps the saved Key and sends it only to the selected catalogue', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'iam-gateway-zone-'));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const entries = { dev: 'https://dev-dop.corp.example', office: 'https://office-dop.corp.example' };
+  const iam = {
+    ...baseConfig, defaultProvider: 'enterprise',
+    dev: { managedModels: { baseURL: gatewayA }, gatewayConsoleUrl: 'https://dev.corp.example/keys' },
+    office: { managedModels: { baseURL: gatewayB }, gatewayConsoleUrl: 'https://office.corp.example/keys' },
+  };
+  writeFileSync(join(dir, PROFILE_ENTERPRISE_CONFIG_FILE), JSON.stringify({
+    schema: ENTERPRISE_CONFIG_SCHEMA, config: { iam }, install: { networkZones: entries },
+  }));
+  const fixture = createAtomicGatewayFixture();
+  const first = await serviceWith(t, { fixture });
+  await first.service.saveGatewayCredential({ key });
+  const original = structuredClone(fixture.credentials.records.get(GATEWAY_RECORD_KEY));
+  for (const zone of ['office', 'dev']) {
+    writeFileSync(join(dir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({ schema: 1, zone, entries, detectedAt: new Date(now).toISOString() }));
+    const { config } = readProfileIamConfig(dir, { configFrom: 'unified-file' });
+    const active = await serviceWith(t, { fixture, managedModels: config.managedModels, catalogue: ['corp-model'] });
+    await active.runtime.ready;
+    assert.ok(active.gatewayRequests.length > 0);
+    for (const request of active.gatewayRequests) {
+      assert.equal(request.url, `${iam[zone].managedModels.baseURL}/models`);
+      assert.equal(request.authorization, `Bearer ${key}`);
+    }
+    assert.deepEqual(fixture.credentials.records.get(GATEWAY_RECORD_KEY), original);
+  }
 });
 
 test('the migrated Key travels to the configured address, and only there (issue #910)', async (t) => {

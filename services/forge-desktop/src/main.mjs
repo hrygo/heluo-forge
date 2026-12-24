@@ -197,9 +197,9 @@ function probeLocalService(timeoutMs = 2_000) {
   });
 }
 
-async function resolveUpdater(trustedPackageDir) {
+async function resolveUpdater(trustedPackageDir, { readNetworkZoneRecord }) {
   const { readUpdateConfig, detectWindowsInstallKind, createUpdater, readWindowsInstallScope, isDedicatedAppDir } = await import('./updater.mjs');
-  const config = await readUpdateConfig(trustedPackageDir).catch(() => null);
+  const config = await readUpdateConfig(trustedPackageDir, { readNetworkZoneRecord }).catch(() => null);
   if (config === null) return null;
   return createUpdater({
     currentVersion: electron.app.getVersion(),

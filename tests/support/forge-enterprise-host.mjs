@@ -54,6 +54,10 @@ export function apply(ctx) {
       const input = JSON.parse(process.env.FORGE_HOST_INPUT);
       if (input.waitForReady) await new Promise(resolve => root.get('appReady').onReady(resolve));
       const result = { before: snapshot(root) };
+      if (input.observeGateway) {
+        const view = root.get('iam')?.getView();
+        result.gateway = view ? { baseURL: view.modelAccess.baseURL, consoleUrl: view.gatewayConsoleUrl } : null;
+      }
       if (input.setPluginMarketIndexes) {
         await root.get('pluginMarket').setIndexes(input.setPluginMarketIndexes);
       }

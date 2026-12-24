@@ -43,6 +43,7 @@ import { join } from 'node:path';
 
 import { CONFIG_FIELDS } from '../../packages/forge-core-iam/src/config.mjs';
 import { ENTERPRISE_CONFIG, extensionDirectoryOf, extensionZonesPath } from '../../services/forge-desktop/enterprise-config.mjs';
+import { hasZonedUpdateFeeds, parseUpdateFeeds } from '../../services/forge-desktop/src/enterprise-config-file.mjs';
 import { trustedOpenRegistrationOf } from '../../services/forge-desktop/src/first-run.mjs';
 
 /** An extension's zone key where it sits in the `build` section: `forge-plugin-skills-manager` gives `extensionZones.forge-plugin-skills-manager`. */
@@ -1238,33 +1239,22 @@ export function updatePublicKeyPem(text) {
  * @param {Record<string, string>} record the release keys that were set, each under its path
  */
 export function desktopUpdateOf(record = {}) {
-  const { feedUrl, channel: channelPath, publicKey: publicKeyPath, allowInsecureHttp } = DESKTOP_PATHS;
-  const rawUrl = record[feedUrl];
-  if (typeof rawUrl !== 'string' || rawUrl.trim() === '') return null;
-  let parsed;
-  try {
-    parsed = new URL(rawUrl.trim());
-  } catch {
-    throw configInvalid(`${feedUrl} must be a valid absolute URL`);
+  const { channel: channelPath, publicKey: publicKeyPath, allowInsecureHttp } = DESKTOP_PATHS;
+  const desktop = releaseSectionOf(record, 'desktop');
+  if (!desktop?.feedUrl && !hasZonedUpdateFeeds(desktop)) return null;
+  const feeds = parseUpdateFeeds(desktop, record[allowInsecureHttp] === 'true');
+  if (feeds.reason) {
+    const hint = feeds.httpDenied ? `, or http:// with ${allowInsecureHttp}=true` : '';
+    throw configInvalid(`${DESKTOP_PATHS[feeds.field]} ${feeds.reason}${hint}`);
   }
-  const insecureAllowed = record[allowInsecureHttp] === 'true';
-  const schemeAllowed = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && insecureAllowed);
-  if (!schemeAllowed) {
-    throw configInvalid(insecureAllowed ? `${feedUrl} must use https:// or http://` : `${feedUrl} must use https://, or http:// with ${allowInsecureHttp}=true`);
-  }
-  if (parsed.username !== '' || parsed.password !== '') throw configInvalid(`${feedUrl} must not contain embedded credentials`);
-  if (parsed.search || parsed.hash) throw configInvalid(`${feedUrl} must not contain query or hash`);
   const rawChannel = record[channelPath];
   const channel = typeof rawChannel === 'string' && rawChannel.trim() !== '' ? rawChannel.trim() : 'stable';
   if (!CHANNEL_RE.test(channel)) throw configInvalid(`${channelPath} must match ^[a-z0-9][a-z0-9-]*$`);
   const rawPublicKey = record[publicKeyPath];
   const publicKey = typeof rawPublicKey === 'string' && rawPublicKey.trim() !== '' ? updatePublicKeyPem(rawPublicKey) : undefined;
   return {
-    feedUrl: parsed.href.replace(/\/+$/u, ''),
+    ...feeds.value,
     channel,
     ...(publicKey === undefined ? {} : { publicKey }),
-    // Only an `http://` feed carries the switch: the shell accepts it in the clear
-    // because the packaged configuration says so, never by its own judgement.
-    ...(parsed.protocol === 'http:' ? { allowInsecureHttp: true } : {}),
   };
 }

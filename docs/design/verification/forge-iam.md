@@ -2,6 +2,12 @@
 
 本页区分仓库离线用例、本机探针、历史实机记录和待企业联调事项。设计约束见[IAM 接入详细设计](../plugins/forge-iam.md)，模块准入见[设计索引](../README.md#22-实现与验证入口)。
 
+**按安装网络选择网关**（2026-12-24，macOS arm64，Node 24.22.3，离线）。[员工包用例](../../../tests/build-employee-package/extensions-and-config.test.mjs)覆盖两组地址入包、旧配置、混填、缺项、URL 约束与区域入口。[配置加载用例](../../../packages/forge-core-iam/test/enterprise-config.test.mjs)验证区域选择、原始行覆盖和记录异常时拒绝加载。[凭据回归](../../../packages/forge-core-iam/test/gateway-binding.test.mjs)使用合成账号和同一份已保存的 Key，办公网与开发测试网的目录请求仅发往各自地址，原凭据记录不变。真实双网未联调。
+
+**锁定宿主验证**（2026-12-24，macOS arm64，DSH 0.3.0-rc.2）。在隔离 profile 中运行 `DSH_HOST_PROBE_REQUIRED=1 node --test tests/forge-enterprise-host-iam.test.mjs`，[3 项用例](../../../tests/forge-enterprise-host-iam.test.mjs)全部通过。缺少安装区域记录时，底座未就绪，IAM 未提供网关地址。依次写入开发测试网和办公网的合成记录并重启宿主后，IAM 的网关与控制台地址均和底座公布的区域一致。
+
+**目标机待验**。分别用同一分网员工包在开发测试网和办公网安装，核对首启向导和企业账号页的控制台链接、同步目录和首条回复。对同一测试账号重选网络并重载 profile，确认通用 Key 无需重新录入，请求仅到达当前网关。
+
 **模型输出速度**（2026-12-23，macOS ARM64）。[受管模型测试](../../../packages/forge-core-iam/test/managed-models.test.mjs)覆盖累计用量、重试、失败、取消及无效样本。锁定 DSH 0.3.0-rc.2 的[回环流式探针](../../../scripts/probe/run-iam-stream-interruption-probe.mjs)共 21 项通过，合成网关返回的 60 个输出 Token 进入同一条模型事件。个人统计、动态与严格映射见[桌面采集验证记录](../client-data-collection.md#5-验证记录)。真实网关和跨平台员工包待验。
 
 **企业模型上下文窗口**（2026-12-22，macOS ARM64，Node 24.22.3，[#1035](https://github.com/hrygo/heluo-forge/issues/1035)）。[面板回归](../../../packages/forge-core-iam/test/client-managed-models.test.mjs)与[宿主回归](../../../packages/forge-core-iam/test/managed-models.test.mjs)新增 7 项用例，在未修版全部失败，修复后通过。覆盖旧覆盖值、目录外条目、其他 Host 的合并回执、网关原始容量、预设重选与撤回错误。隔离 Chrome 加载实际插件客户端和合成模型视图，网关声明 `1M` 时可保存另一模型的名称与 `256K`。输入 `512K` 未发送写请求，改回原值 `200K` 后提示立即消失。真实员工包和企业网关待复测。

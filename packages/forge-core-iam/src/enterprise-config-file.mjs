@@ -1,5 +1,10 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { hasGatewayZones, NETWORK_ZONE_IDS, validateGatewayZones } from './config.mjs';
+import { readNetworkZone } from './network-zone.mjs';
+
+export { NETWORK_ZONE_IDS };
+export { NETWORK_ZONE_RECORD_FILE, parseNetworkZoneRecord, readNetworkZone } from './network-zone.mjs';
 
 /**
  * The unified enterprise configuration file as the run time reads it
@@ -117,7 +122,7 @@ export function mergeConfig(base, override) {
  *
  * @returns {{ config: Record<string, unknown> } | { issues: Array<{ message: string, path: string[] }> }}
  */
-export function unifiedIamConfig(read, rowConfig) {
+export function unifiedIamConfig(read, rowConfig, directory) {
   if (read.status === 'absent') {
     return { issues: [{ path: [], message: `this profile carries no ${PROFILE_ENTERPRISE_CONFIG_FILE}; rerun the employee installer` }] };
   }
@@ -128,5 +133,21 @@ export function unifiedIamConfig(read, rowConfig) {
   if (section === undefined) {
     return { issues: [{ path: [], message: `${PROFILE_ENTERPRISE_CONFIG_FILE} carries no iam section; rerun the employee installer` }] };
   }
-  return { config: mergeConfig(section, rowConfig) };
+  if (!hasGatewayZones(section)) return { config: mergeConfig(section, rowConfig) };
+
+  // The package supplies a pair for each network. Resolve that layer first: an
+  // explicit profile row (including a local mock) still overrides the effective fields.
+  const groups = validateGatewayZones(section);
+  if (groups.issues) return groups;
+  const { zone, entries } = readNetworkZone(directory);
+  const rules = read.value.install?.networkZones;
+  if (!zone || NETWORK_ZONE_IDS.some(id => entries[id] !== rules?.[id])) {
+    return { issues: [{ path: ['networkZones'], message: 'missing or outdated network zone record, rerun the employee installer' }] };
+  }
+  const { dev, office, ...shared } = section;
+  return { config: mergeConfig({ ...shared, ...groups.value[zone] }, rowConfig) };
+}
+
+export function readProfileIamConfig(directory, rowConfig = {}) {
+  return unifiedIamConfig(readEnterpriseConfig(directory), rowConfig, directory);
 }

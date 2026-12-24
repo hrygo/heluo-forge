@@ -526,13 +526,66 @@ const EVERY_KEY = Object.freeze({
   'plugin.iam.maxContextWindow': '262144',
 });
 
+const ZONED_GATEWAYS = {
+  'plugin.iam.dev.managedModels.baseURL': 'https://dev-api.corp.example/v1',
+  'plugin.iam.dev.gatewayConsoleUrl': 'https://dev-console.corp.example/?tab=keys#new',
+  'plugin.iam.office.managedModels.baseURL': 'https://office-api.corp.example/api/v1',
+  'plugin.iam.office.gatewayConsoleUrl': 'https://office-console.corp.example/keys',
+};
+const { 'plugin.iam.managedModels.baseURL': singleGateway, ...shared } = VALUES;
+const ZONED_IAM = { ...shared, ...ZONED_GATEWAYS };
+
+test('zoned IAM gateways reach the employee file together without a global address', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const built = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(temp(t, 'forge-zoned-iam-'), 'employee'),
+    document: recordOf({ ...ZONED_IAM, 'plugin.iam.dev.managedModels.baseURL': 'https://dev-api.corp.example/v1///' }),
+    buildConfig: {}, buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  const { iam } = enterpriseConfigOf(built.output).config;
+  assert.equal(iam.managedModels, undefined);
+  assert.equal(iam.gatewayConsoleUrl, undefined);
+  assert.equal(iam.defaultProvider, VALUES['plugin.iam.defaultProvider']);
+  for (const zone of ['dev', 'office']) {
+    assert.deepEqual(iam[zone], {
+      managedModels: { baseURL: ZONED_GATEWAYS[`plugin.iam.${zone}.managedModels.baseURL`] },
+      gatewayConsoleUrl: ZONED_GATEWAYS[`plugin.iam.${zone}.gatewayConsoleUrl`],
+    });
+  }
+  assert.doesNotMatch(JSON.stringify(built), /dev-api\.corp|office-console\.corp/u);
+});
+
+test('zoned IAM gateways require two complete pairs, exclusive addressing and a network decision', () => {
+  const judge = (values) => readReleaseConfiguration({ document: recordOf(values), buildConfig: {} });
+  const refuse = (values, path) => {
+    const error = refusalOf(() => judge(values));
+    assert.equal(error.code, 'CONFIG_INVALID');
+    assert.ok(error.message.includes(path), `${path}: ${error.message}`);
+    assert.doesNotMatch(error.message, /corp\.example|bad-value/u);
+  };
+  for (const key of Object.keys(ZONED_GATEWAYS)) {
+    refuse({ ...ZONED_IAM, [key]: '' }, key);
+    const withUser = new URL(ZONED_GATEWAYS[key]);
+    withUser.username = 'bad-value';
+    refuse({ ...ZONED_IAM, [key]: withUser.href }, key);
+    refuse({ ...ZONED_IAM, [key]: 'http://host.corp.example/v1', 'plugin.iam.allowInsecureHttp': 'false' }, key);
+    judge({ ...ZONED_IAM, [key]: 'http://host.corp.example/v1' });
+  }
+  refuse({ ...ZONED_IAM, 'plugin.iam.office.managedModels.baseURL': 'https://host.corp.example/v1?x' }, 'plugin.iam.office.managedModels.baseURL');
+  refuse({ ...ZONED_IAM, 'plugin.iam.managedModels.baseURL': singleGateway }, 'plugin.iam.managedModels.baseURL');
+  refuse({ ...ZONED_IAM, 'plugin.iam.gatewayConsoleUrl': 'https://shared.corp.example' }, 'plugin.iam.gatewayConsoleUrl');
+  refuse({ ...ZONED_IAM, 'plugin.iam.defaultProvider': '' }, 'plugin.iam.defaultProvider');
+  refuse(withoutZoneMechanism(ZONED_IAM), 'common.networkZones.dev');
+});
+
 test('every IAM key reaches its field', () => {
   // A declared key needs a sample; adding a key means proving it lands.
   for (const key of IAM_RELEASE_KEYS) {
-    assert.equal(typeof (EVERY_KEY[key] ?? VALUES[key]), 'string', `${key} has no sample value`);
+    assert.equal(typeof (EVERY_KEY[key] ?? VALUES[key] ?? ZONED_GATEWAYS[key]), 'string', `${key} has no sample value`);
   }
   const explicit = resolveEmployeeConfig({ record: recordOf(EVERY_KEY) });
   const discovery = resolveEmployeeConfig({ record: recordOf(VALUES) });
+  const zoned = resolveEmployeeConfig({ record: recordOf(ZONED_IAM) });
   // The same keys in a release configuration document, which also states the build's license.
   assert.deepEqual(
     readReleaseConfiguration({ document: releaseConfigFromJsonText(JSON.stringify(documentOf({ ...EVERY_KEY, 'common.build.publicLicense': 'UNLICENSED' }))), buildConfig: {} }).config,
@@ -541,8 +594,8 @@ test('every IAM key reaches its field', () => {
 
   for (const key of IAM_RELEASE_KEYS) {
     const entry = IAM_PRIVATE_CONFIG[key];
-    const sample = EVERY_KEY[key] ?? VALUES[key];
-    const config = EVERY_KEY[key] === undefined ? discovery : explicit;
+    const sample = EVERY_KEY[key] ?? VALUES[key] ?? ZONED_GATEWAYS[key];
+    const config = ZONED_GATEWAYS[key] ? zoned : EVERY_KEY[key] === undefined ? discovery : explicit;
     if (entry.refField !== undefined) {
       // The client secret is carried beside the configuration, not inside it.
       assert.equal(config.secret.clientSecret, sample);

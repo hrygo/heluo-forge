@@ -79,3 +79,43 @@ export function desktopSection(read, name) {
   const section = read.value.config.desktop?.[name];
   return isObject(section) ? section : undefined;
 }
+
+export function hasZonedUpdateFeeds(raw) {
+  return isObject(raw) && (Object.hasOwn(raw, 'dev') || Object.hasOwn(raw, 'office'));
+}
+
+/** Build and shell validate both feeds, even the one not used on this machine. */
+export function parseUpdateFeeds(raw, allowInsecureHttp = false) {
+  const zoned = hasZonedUpdateFeeds(raw);
+  if (zoned && Object.hasOwn(raw, 'feedUrl')) {
+    return { field: 'feedUrl', reason: 'cannot be combined with per-network update feeds' };
+  }
+  const value = {};
+  for (const zone of zoned ? ['dev', 'office'] : [null]) {
+    const group = zone === null ? raw : raw[zone];
+    const field = zone === null ? 'feedUrl' : `${zone}.feedUrl`;
+    if (!isObject(group) || typeof group.feedUrl !== 'string' || !group.feedUrl.trim()) {
+      return { field, reason: 'is required' };
+    }
+    if (zone !== null && Object.keys(group).length !== 1) return { field, reason: 'must be the only network setting' };
+    let parsed;
+    try {
+      parsed = new URL(group.feedUrl.trim());
+    } catch {
+      return { field, reason: 'must be a valid absolute URL' };
+    }
+    if (parsed.protocol !== 'https:' && !(allowInsecureHttp === true && parsed.protocol === 'http:')) {
+      return {
+        field, reason: allowInsecureHttp === true ? 'must use https:// or http://' : 'must use https://',
+        httpDenied: parsed.protocol === 'http:',
+      };
+    }
+    if (parsed.username || parsed.password) return { field, reason: 'must not contain embedded credentials' };
+    if (parsed.href.includes('?') || parsed.href.includes('#')) return { field, reason: 'must not contain query or hash' };
+    const feedUrl = parsed.href.replace(/\/+$/u, '');
+    if (zone === null) value.feedUrl = feedUrl;
+    else value[zone] = { feedUrl };
+    if (parsed.protocol === 'http:') value.allowInsecureHttp = true;
+  }
+  return { value };
+}
