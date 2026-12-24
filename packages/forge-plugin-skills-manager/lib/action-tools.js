@@ -1,6 +1,6 @@
-import { changesBetween, computeCatalogUpgradeToken } from "./installation-records.js";
+import { catalogUpgradePreview } from "./installation-records.js";
 import { isExpectedOperationError, operationRejection } from "./operation-errors.js";
-import { diffSkillMarkdown } from "./text-diff.js";
+import { buildUpgradeConfirmDetail, splitRecommendedLabel, UPGRADE_CONFIRM_QUESTION_ID } from "./upgrade-confirm.js";
 import { activeSessionCwds, activeSessionPreset, registeredWorkspacePaths } from "./workspace-scope.js";
 import { UI_LABEL_RULE, uiLabel } from "./ui-labels.js";
 const ACTION_TOOL_NAMES = [
@@ -78,8 +78,6 @@ function resolveRootAgent(ctx, agent) {
   }
   return roots.length === 1 ? roots[0] : void 0;
 }
-const RECOMMENDED_SUFFIX = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i;
-const stripRecommended = (label) => label.replace(RECOMMENDED_SUFFIX, "");
 function readAnswerChoice(answer, questionId, allowedChoices, cancelLabel) {
   if (!plain(answer) || !Array.isArray(answer.answers) || answer.answers.length !== 1) {
     return { decision: "deny", code: CONFIRM_CODES.INVALID_ANSWER };
@@ -95,8 +93,8 @@ function readAnswerChoice(answer, questionId, allowedChoices, cancelLabel) {
     return { decision: "deny", code: CONFIRM_CODES.INVALID_ANSWER };
   }
   const chosen = response.selected[0];
-  if (chosen === cancelLabel || chosen === stripRecommended(cancelLabel)) return { decision: "deny", code: CONFIRM_CODES.DENIED };
-  const matched = allowedChoices.find((choice) => choice === chosen || stripRecommended(choice) === chosen);
+  if (chosen === cancelLabel || chosen === splitRecommendedLabel(cancelLabel).text) return { decision: "deny", code: CONFIRM_CODES.DENIED };
+  const matched = allowedChoices.find((choice) => choice === chosen || splitRecommendedLabel(choice).text === chosen);
   if (matched !== void 0) return { decision: "allow", choice: matched };
   return { decision: "deny", code: CONFIRM_CODES.INVALID_ANSWER };
 }
@@ -348,6 +346,9 @@ function buildActionTools(ctx, ports, options) {
     const requestedTarget = target === "global" || target === "project" ? target : void 0;
     if (workspace !== void 0 && (typeof workspace !== "string" || !workspace.trim() || CONTROL.test(workspace))) {
       return invalid("workspace", "workspace \u5FC5\u987B\u662F\u6709\u6548\u7684\u5DE5\u4F5C\u533A\u8DEF\u5F84");
+    }
+    if (requestedTarget === "global" && workspace !== void 0) {
+      return invalid("workspace", "target \u4E3A global \u65F6\u4E0D\u80FD\u540C\u65F6\u6307\u5B9A workspace");
     }
     if (source === "enterprise") {
       if (!validName(name)) return invalid("name", "\u5B89\u88C5\u4F01\u4E1A\u5E93\u6280\u80FD\u5FC5\u987B\u63D0\u4F9B skills_search \u8FD4\u56DE\u7684 name");
@@ -771,13 +772,16 @@ function buildActionTools(ctx, ports, options) {
     if (action !== void 0 && action !== "update" && action !== "rollback") {
       return invalid("action", "action \u5FC5\u987B\u662F update \u6216 rollback");
     }
-    const resolvedTarget = target === void 0 ? "global" : target === "global" || target === "project" ? target : "global";
     if (target !== void 0 && target !== "global" && target !== "project") {
       return invalid("target", "target \u5FC5\u987B\u662F global \u6216 project");
     }
     if (workspace !== void 0 && (typeof workspace !== "string" || !workspace.trim() || CONTROL.test(workspace))) {
       return invalid("workspace", "workspace \u5FC5\u987B\u662F\u6709\u6548\u7684\u5DE5\u4F5C\u533A\u8DEF\u5F84");
     }
+    if (target === "global" && workspace !== void 0) {
+      return invalid("workspace", "target \u4E3A global \u65F6\u4E0D\u80FD\u540C\u65F6\u6307\u5B9A workspace");
+    }
+    const resolvedTarget = target === "global" || target === "project" ? target : workspace !== void 0 ? "project" : "global";
     const signal = combinedSignal(exec.signal);
     if (resolvedSource === "enterprise") {
       if (resolvedAction === "rollback") {
@@ -806,76 +810,18 @@ function buildActionTools(ctx, ports, options) {
           ...dest.workspace !== void 0 ? { workspace: dest.workspace } : {}
         });
         const remotePkg = await ports.nacos.previewPackage({ skillName: skillName2, version }, signal);
-        const skillMdDiff = diffSkillMarkdown(localPreview.localSkillMd, remotePkg.files["SKILL.md"]);
-        const fileChanges = changesBetween(localPreview.currentFiles, remotePkg.fileDigests);
-        const token = computeCatalogUpgradeToken({
-          seriesId,
-          fromId: localPreview.fromId,
-          fromVersion: localPreview.fromVersion,
-          toId: remotePkg.id,
-          toVersion: remotePkg.version,
-          root: "dsh",
-          workspace: localPreview.workspace ?? null,
-          currentFiles: localPreview.currentFiles,
-          remoteDigest: remotePkg.detail.digest
-        });
-        const addedFiles = fileChanges.filter((c) => c.kind === "added").length;
-        const modifiedFiles = fileChanges.filter((c) => c.kind === "modified").length;
-        const removedFiles = fileChanges.filter((c) => c.kind === "removed").length;
-        const sampleFilesMarkdown = fileChanges.slice(0, 12).map((c) => `  - \`${c.kind === "added" ? "+" : c.kind === "removed" ? "-" : "~"} ${c.path}\``).join("\n");
-        const moreFilesMarkdown = fileChanges.length > 12 ? `
-  - \u2026\u53E6\u542B ${fileChanges.length - 12} \u4E2A\u6587\u4EF6` : "";
-        const MAX_CHAT_DIFF_LINES = 80;
-        const unifiedDiffLines = [];
-        let omittedChatDiffLines = 0;
-        for (const hunk of skillMdDiff.hunks) {
-          if (unifiedDiffLines.length < MAX_CHAT_DIFF_LINES) {
-            unifiedDiffLines.push(`@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@`);
-          } else {
-            omittedChatDiffLines += 1;
-          }
-          for (const line of hunk.lines) {
-            if (unifiedDiffLines.length < MAX_CHAT_DIFF_LINES) {
-              const prefix = line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " ";
-              unifiedDiffLines.push(`${prefix}${line.text}`);
-            } else {
-              omittedChatDiffLines += 1;
-            }
-          }
-        }
-        const totalOmittedDiff = omittedChatDiffLines + (skillMdDiff.omittedLines ?? 0);
-        const diffSummary = skillMdDiff.identical ? "SKILL.md \u6B63\u6587\u65E0\u53D8\u5316" : skillMdDiff.fallbackReason ? `SKILL.md \u5DF2\u53D8\u66F4\uFF08+${skillMdDiff.addedLines} / -${skillMdDiff.removedLines} \u884C\uFF0C\u6458\u8981\u9884\u89C8\u5DF2\u964D\u7EA7\uFF09` : `SKILL.md \u53D8\u66F4\uFF1A+${skillMdDiff.addedLines} / -${skillMdDiff.removedLines} \u884C`;
+        const preview = catalogUpgradePreview(localPreview, remotePkg, seriesId);
         const currentVersionText = localPreview.fromVersion ? `v${localPreview.fromVersion}` : "\u65E7\u7248\uFF08\u672A\u8BB0\u5F55\u7248\u672C\u53F7\uFF09";
         const targetVersionText = `v${remotePkg.version}`;
-        const baseMetaMarkdown = [
-          `- **\u5F53\u524D\u7248\u672C**\uFF1A\`${currentVersionText}\` \u2192 **\u76EE\u6807\u7248\u672C**\uFF1A\`${targetVersionText}\`\uFF08\u547D\u540D\u7A7A\u95F4\uFF1A\`${remotePkg.namespaceId}\`\uFF09`,
-          `- **\u76EE\u6807\u4F4D\u7F6E**\uFF1A${dest.label}`,
-          `- **SKILL.md \u53D8\u66F4**\uFF1A${diffSummary}`,
-          `- **\u8D44\u6E90\u6587\u4EF6\u53D8\u66F4**\uFF1A\u65B0\u589E ${addedFiles} \xB7 \u4FEE\u6539 ${modifiedFiles} \xB7 \u5220\u9664 ${removedFiles}`
-        ];
-        const warningMarkdown = localPreview.localModified ? ["> **\u26A0 \u68C0\u6D4B\u5230\u672C\u5730\u4FEE\u6539**\uFF1A\u6279\u51C6\u540E\u5C06\u8986\u76D6\u5F53\u524D\u672C\u5730\u4FEE\u6539\uFF08\u5347\u7EA7\u5931\u8D25\u81EA\u52A8\u56DE\u6EDA\u539F\u7248\u672C\uFF0C\u672C\u5730\u4FEE\u6539\u4E0D\u4F1A\u4E0A\u4F20\u4F01\u4E1A\u5E93\uFF09\u3002"] : ["> \u8BF4\u660E\uFF1A\u5347\u7EA7\u91C7\u7528\u539F\u5B50\u66FF\u6362\uFF0C\u5931\u8D25\u81EA\u52A8\u56DE\u6EDA\u539F\u7248\u672C\u3002"];
-        const diffCodeFence = (() => {
-          let fence = "```";
-          const joined = unifiedDiffLines.join("\n");
-          while (joined.includes(fence)) fence += "`";
-          return fence;
-        })();
-        const diffBodyMarkdown = skillMdDiff.identical ? ["SKILL.md \u6B63\u6587\u4E0E\u76EE\u6807\u7248\u672C\u4E00\u81F4\uFF0C\u65E0\u6587\u672C\u5DEE\u5F02\u3002"] : unifiedDiffLines.length > 0 ? [
-          `${diffCodeFence}diff
-${unifiedDiffLines.join("\n")}
-${diffCodeFence}`,
-          ...totalOmittedDiff > 0 ? [`\u2026\u5176\u4F59 ${totalOmittedDiff} \u884C\u5DEE\u5F02\u5DF2\u7701\u7565\uFF0C\u53EF\u5728${uiLabel("page")} \u2192 ${uiLabel("discover")}\u67E5\u770B\u5B8C\u6574 Diff\u3002`] : []
-        ] : [
-          skillMdDiff.fallbackReason === "missingLocal" ? "\u672C\u5730\u526F\u672C\u7F3A\u5C11 SKILL.md\uFF0C\u5347\u7EA7\u5C06\u5199\u5165\u8FDC\u7AEF\u5B8C\u6574\u6587\u4EF6\u3002" : skillMdDiff.fallbackReason === "binary" ? "SKILL.md \u5305\u542B\u975E UTF-8 \u5185\u5BB9\uFF0C\u65E0\u6CD5\u9010\u884C\u5BF9\u6BD4\u3002" : `SKILL.md \u53D8\u66F4\u8F83\u5927\u6216\u8D85\u51FA\u5728\u7EBF\u5BF9\u6BD4\u4E0A\u9650\uFF08+${skillMdDiff.addedLines} / -${skillMdDiff.removedLines} \u884C\uFF09\u3002`
-        ];
-        const detailMarkdown = [
-          baseMetaMarkdown.join("\n"),
-          ...warningMarkdown,
-          "### \u7248\u672C\u5DEE\u5F02",
-          ...diffBodyMarkdown,
-          ...sampleFilesMarkdown ? [`**\u6D89\u53CA\u8D44\u6E90\u6587\u4EF6**\uFF1A
-${sampleFilesMarkdown}${moreFilesMarkdown}`] : ["\u9664\u7248\u672C\u8BB0\u5F55\u5916\u65E0\u5176\u4ED6\u8D44\u6E90\u6587\u4EF6\u53D8\u66F4\u3002"]
-        ].join("\n\n");
+        const detailMarkdown = buildUpgradeConfirmDetail({
+          fromVersion: localPreview.fromVersion,
+          toVersion: remotePkg.version,
+          namespaceId: remotePkg.namespaceId,
+          targetLabel: dest.label,
+          localModified: localPreview.localModified,
+          locations: { page: uiLabel("page"), discover: uiLabel("discover") },
+          preview
+        });
         const allowedChoices = localPreview.currentlyEnabled ? [CONFIRM_LABELS.upgradeAndKeepEnabled, CONFIRM_LABELS.upgradeAndDisable] : [CONFIRM_LABELS.confirm];
         const optionsList = localPreview.currentlyEnabled ? [
           { label: CONFIRM_LABELS.upgradeAndKeepEnabled, description: `\u4ECE ${currentVersionText} \u5347\u7EA7\u81F3 ${targetVersionText} \u5E76\u4FDD\u6301\u5F53\u524D\u542F\u7528\u72B6\u6001` },
@@ -893,7 +839,7 @@ ${sampleFilesMarkdown}${moreFilesMarkdown}`] : ["\u9664\u7248\u672C\u8BB0\u5F55\
           signal,
           allowedChoices,
           question: {
-            id: "skills-manager-upgrade-enterprise",
+            id: UPGRADE_CONFIRM_QUESTION_ID,
             header: "\u5347\u7EA7\u4F01\u4E1A\u6280\u80FD\u786E\u8BA4",
             question: `\u786E\u8BA4\u5C06\u4F01\u4E1A\u6280\u80FD\u300C${skillName2}\u300D\u4ECE ${currentVersionText} \u5347\u7EA7\u81F3 ${targetVersionText}\uFF1F`,
             detail: detailMarkdown,
@@ -927,7 +873,7 @@ ${sampleFilesMarkdown}${moreFilesMarkdown}`] : ["\u9664\u7248\u672C\u8BB0\u5F55\
             name: loadedCatalog.detail.name,
             files: loadedCatalog.files,
             remoteDigest: loadedCatalog.detail.digest,
-            token,
+            token: preview.token,
             root: "dsh",
             ...dest.workspace !== void 0 ? { workspace: dest.workspace } : {},
             confirmOverwriteModified: localPreview.localModified,
@@ -949,7 +895,7 @@ ${sampleFilesMarkdown}${moreFilesMarkdown}`] : ["\u9664\u7248\u672C\u8BB0\u5F55\
           fromVersion: committed.receipt.fromVersion,
           toVersion: committed.receipt.toVersion,
           enabled: committed.receipt.enabled,
-          changes: fileChanges.length,
+          changes: preview.fileChanges.length,
           detail: committed.receipt.fromVersion ? committed.receipt.enabled ? `\u5DF2\u5C06\u4F01\u4E1A\u6280\u80FD\u300C${committed.receipt.name}\u300D\u4ECE v${committed.receipt.fromVersion} \u5347\u7EA7\u81F3 v${committed.receipt.toVersion}\uFF08${dest.label}\uFF09\uFF0C\u4FDD\u6301\u542F\u7528\u72B6\u6001\u3002` : `\u5DF2\u5C06\u4F01\u4E1A\u6280\u80FD\u300C${committed.receipt.name}\u300D\u4ECE v${committed.receipt.fromVersion} \u5347\u7EA7\u81F3 v${committed.receipt.toVersion}\uFF08${dest.label}\uFF09\uFF0C\u5F53\u524D\u4E3A\u5B89\u5168\u505C\u7528\u72B6\u6001\u3002` : committed.receipt.enabled ? `\u5DF2\u5C06\u4F01\u4E1A\u6280\u80FD\u300C${committed.receipt.name}\u300D\u5347\u7EA7\u81F3 v${committed.receipt.toVersion}\uFF08${dest.label}\uFF09\uFF0C\u4FDD\u6301\u542F\u7528\u72B6\u6001\u3002` : `\u5DF2\u5C06\u4F01\u4E1A\u6280\u80FD\u300C${committed.receipt.name}\u300D\u5347\u7EA7\u81F3 v${committed.receipt.toVersion}\uFF08${dest.label}\uFF09\uFF0C\u5F53\u524D\u4E3A\u5B89\u5168\u505C\u7528\u72B6\u6001\u3002`
         };
       } catch (caught) {
@@ -1067,7 +1013,7 @@ ${sampleFilesMarkdown}${moreFilesMarkdown}`] : ["\u9664\u7248\u672C\u8BB0\u5F55\
           repoId: { type: "string", description: "Git repository only: exact repoId from skills_search." },
           path: { type: "string", description: "Git repository only: exact skill relative path from skills_search (may be empty string for root SKILL.md)." },
           target: { type: "string", enum: ["project", "global"], description: 'Install destination: "project" (registered project .dsh/skills; default when the active session is in a registered workspace, falling back to "global" if none) or "global" (DSH global skills).' },
-          workspace: { type: "string", description: 'Optional registered project workspace path when target is "project" or omitted. Defaults to the active session workspace.' }
+          workspace: { type: "string", description: 'Optional registered project workspace path when target is "project" or omitted (cannot be combined with target "global"). Defaults to the active session workspace.' }
         },
         required: ["source"],
         additionalProperties: false
@@ -1127,7 +1073,7 @@ ${sampleFilesMarkdown}${moreFilesMarkdown}`] : ["\u9664\u7248\u672C\u8BB0\u5F55\
           path: { type: "string", description: "Git repository only: exact skill relative path inside the Git repository from skills_search." },
           action: { type: "string", enum: ["update", "rollback"], description: '"update" (default) to apply latest version, or "rollback" (Git repository only) to restore the previous backup.' },
           target: { type: "string", enum: ["global", "project"], description: 'Installed copy location: "global" (default) or "project".' },
-          workspace: { type: "string", description: 'Optional registered project workspace path when target is "project".' }
+          workspace: { type: "string", description: 'Optional registered project workspace path when target is "project" or omitted (cannot be combined with target "global").' }
         },
         required: [],
         additionalProperties: false

@@ -6,6 +6,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { readFile } from 'node:fs/promises';
 import { rowsModule } from './fixtures/query-rows-module.mjs';
 import { QUERY_TOOL_NAMES, queryRowMeta } from '../lib/query-tools.js';
+import { buildUpgradeConfirmDetail } from '../lib/upgrade-confirm.js';
 
 const {
   QueryToolRow, queryRowModel, QueryTurnEntry, queryTurnModel, queryTurnDefinition, mergeQuerySkills, setupQueryToolViews,
@@ -715,35 +716,36 @@ test('写操作工具行投影（成功/取消/失败）与 git/trash 胶囊导�
   assert.deepEqual(navigationPlan({ seq: 9, target: { tab: 'trash', name: 'old-skill' } }), { tab: 'trash' });
 });
 
-test('对话内企业技能升级确认卡：「查看版本差异」作为独立按钮展开/收起 Diff，选项区只含升级决策且默认选中推荐项', async t => {
-  const answers = [];
-  const sampleDetail = [
-    '- **当前版本**：`v0.0.4` → **目标版本**：`v0.0.5`（命名空间：`public`）',
-    '- **目标位置**：全局技能（小原 Work DSH）',
-    '- **SKILL.md 变更**：SKILL.md 变更：+1 / -1 行',
-    '- **资源文件变更**：新增 0 · 修改 1 · 删除 0',
-    '',
-    '> **⚠ 检测到本地修改**：批准后将覆盖当前本地修改。',
-    '',
-    '### 版本差异',
-    '',
-    '```diff',
-    '@@ -1,2 +1,2 @@',
-    '-old rule',
-    '+new rule',
-    '```',
-    '',
-    '**涉及资源文件**：',
-    '  - `~ SKILL.md`',
-  ].join('\n');
-  const pending = {
+/** 与对话工具同一条组装路径生成的确认卡详情；这里只给定 Diff 与文件清单，便于断言卡片行为。 */
+function upgradeDetail(localModified) {
+  return buildUpgradeConfirmDetail({
+    fromVersion: '0.0.4', toVersion: '0.0.5', namespaceId: 'public', targetLabel: '全局技能（小原 Work DSH）', localModified,
+    locations: { page: '「技能管理」(Skills Manager)', discover: '「发现技能」(Discover skills)' },
+    preview: {
+      name: 'demo-skill', namespaceId: 'public', fromVersion: '0.0.4', toVersion: '0.0.5', localModified, currentlyEnabled: true,
+      token: 'a'.repeat(64), remoteDigest: 'b'.repeat(64),
+      fileChanges: [{ path: 'SKILL.md', kind: 'modified' }],
+      skillMdDiff: {
+        identical: false, addedLines: 1, removedLines: 1, contextLines: 1, truncated: false,
+        hunks: [{ oldStart: 1, oldCount: 2, newStart: 1, newCount: 2, lines: [
+          { kind: 'context', oldLine: 1, newLine: 1, text: 'same rule' },
+          { kind: 'removed', oldLine: 2, newLine: null, text: 'old rule' },
+          { kind: 'added', oldLine: null, newLine: 2, text: 'new rule' },
+        ] }],
+      },
+    },
+  });
+}
+
+function upgradeQuestion(detail, answers) {
+  return {
     kind: 'question',
     key: 'q-upgrade-1',
     questions: [{
       id: UPGRADE_CONFIRM_QUESTION_ID,
       header: '升级企业技能确认',
       question: '确认将企业技能「demo-skill」从 v0.0.4 升级至 v0.0.5？',
-      detail: sampleDetail,
+      detail,
       options: [
         { label: '升级并保持启用（推荐）', description: '保持当前启用状态' },
         { label: '升级并安全停用', description: '转为安全停用' },
@@ -752,16 +754,22 @@ test('对话内企业技能升级确认卡：「查看版本差异」作为独�
     }],
     answer: async payload => { answers.push(payload); },
   };
+}
+
+test('对话内企业技能升级确认卡：「查看版本差异」作为独立按钮展开/收起 Diff，选项区只含升级决策且默认选中推荐项', async t => {
+  const answers = [];
+  const detail = upgradeDetail(false);
 
   // 只匹配企业技能升级确认，不匹配其他问题
   assert.equal(selectEnterpriseUpgradeQuestion({ kind: 'question', questions: [{ id: 'other', question: 'hi' }], answer: async () => {} }), null);
-  const matched = selectEnterpriseUpgradeQuestion(pending);
+  const matched = selectEnterpriseUpgradeQuestion(upgradeQuestion(detail, answers));
   assert.ok(matched);
 
-  const parsed = parseUpgradeConfirmDetail(sampleDetail);
+  const parsed = parseUpgradeConfirmDetail(detail);
   assert.equal(parsed.meta.length, 4);
-  assert.equal(parsed.warningIsLocalModified, true);
-  assert.equal(parsed.diffLines.length, 3);
+  assert.equal(parsed.meta[2].value, '+1 / -1 行', 'SKILL.md 行只写增删行数，不重复「SKILL.md 变更：」');
+  assert.equal(parsed.warningIsLocalModified, false);
+  assert.deepEqual(parsed.diffLines.map(line => line.text), ['@@ -1,2 +1,2 @@', ' same rule', '-old rule', '+new rule']);
   assert.deepEqual(parsed.fileChanges, [{ kind: 'modified', path: 'SKILL.md' }]);
 
   let renderer;
@@ -790,12 +798,36 @@ test('对话内企业技能升级确认卡：「查看版本差异」作为独�
   assert.ok(expandedBody.includes('-old rule'));
   assert.ok(expandedBody.includes('+new rule'));
   assert.ok(expandedBody.includes('~ SKILL.md'));
-  const hideBtn = buttons(renderer).find(b => text(b) === '收起版本差异');
-  assert.ok(hideBtn);
+  assert.ok(buttons(renderer).some(b => text(b) === '收起版本差异'));
 
   // 点击「确认」提交当前默认选中的推荐项
-  const submitBtn = buttons(renderer).find(b => text(b) === '确认');
-  assert.ok(submitBtn);
-  await click(submitBtn);
+  await click(buttons(renderer).find(b => text(b) === '确认'));
   assert.deepEqual(answers, [{ answers: [{ id: UPGRADE_CONFIRM_QUESTION_ID, selected: ['升级并保持启用（推荐）'] }] }]);
+});
+
+test('对话内企业技能升级确认卡：有本地修改时不预选，必须亲自选一项后才能确认', async t => {
+  const answers = [];
+  const detail = upgradeDetail(true);
+  assert.equal(parseUpgradeConfirmDetail(detail).warningIsLocalModified, true, '本地修改警告能从真实详情里认出来');
+
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(h(EnterpriseUpgradeConfirmCard, { matched: selectEnterpriseUpgradeQuestion(upgradeQuestion(detail, answers)), t: zh }));
+  });
+  t.after(() => act(() => renderer.unmount()));
+
+  assert.ok(text(renderer.toJSON()).includes('检测到本地修改'));
+  const radios = renderer.root.findAll(node => node.type === 'button' && node.props.role === 'radio');
+  assert.equal(radios.length, 2);
+  assert.ok(radios.every(node => node.props['aria-checked'] === false), '有本地修改时不预选任何一项');
+  const confirm = () => buttons(renderer).find(b => text(b) === '确认');
+  assert.equal(confirm().props.disabled, true, '未选项时「确认」不可用');
+  await click(confirm());
+  assert.deepEqual(answers, [], '未选项时点「确认」不提交');
+
+  await click(radios[1]);
+  assert.equal(radios[1].props['aria-checked'], true);
+  assert.equal(confirm().props.disabled, false);
+  await click(confirm());
+  assert.deepEqual(answers, [{ answers: [{ id: UPGRADE_CONFIRM_QUESTION_ID, selected: ['升级并安全停用'] }] }]);
 });

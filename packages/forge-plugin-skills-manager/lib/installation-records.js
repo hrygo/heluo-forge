@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { diffSkillMarkdown } from "./text-diff.js";
 import { promises as fs } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createPortablePathSet, isPortableFileSegment, isSafeAncestorDirectory } from "./filesystem-paths.js";
@@ -64,6 +65,31 @@ function computeCatalogUpgradeToken(input) {
     currentDigest: signature(input.currentFiles),
     remoteDigest: input.remoteDigest
   }));
+}
+function catalogUpgradePreview(local, remote, seriesId) {
+  return {
+    name: remote.detail.name,
+    namespaceId: remote.namespaceId,
+    fromVersion: local.fromVersion,
+    toVersion: remote.version,
+    ...local.workspace !== void 0 ? { workspace: local.workspace } : {},
+    localModified: local.localModified,
+    currentlyEnabled: local.currentlyEnabled,
+    token: computeCatalogUpgradeToken({
+      seriesId,
+      fromId: local.fromId,
+      fromVersion: local.fromVersion,
+      toId: remote.id,
+      toVersion: remote.version,
+      root: "dsh",
+      workspace: local.workspace ?? null,
+      currentFiles: local.currentFiles,
+      remoteDigest: remote.detail.digest
+    }),
+    remoteDigest: remote.detail.digest,
+    fileChanges: changesBetween(local.currentFiles, remote.fileDigests),
+    skillMdDiff: diffSkillMarkdown(local.localSkillMd, remote.files["SKILL.md"])
+  };
 }
 function validSkillEntries(entries, name) {
   return Array.isArray(entries) && entries.length > 0 && entries.length <= 2 && new Set(entries).size === entries.length && entries.every((entry) => entry === name || entry === `${name}.md`);
@@ -136,6 +162,7 @@ async function readSkillTree(root) {
   return result;
 }
 export {
+  catalogUpgradePreview,
   changesBetween,
   computeCatalogUpgradeToken,
   createInstallationRecords,

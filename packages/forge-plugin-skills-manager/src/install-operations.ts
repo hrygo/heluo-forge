@@ -3,6 +3,11 @@ import { resolve } from "node:path";
 import { isExpectedOperationError, operationRejection, PendingOperationError } from "./operation-errors.js";
 
 export interface InstallReceipt { name: string; root: string }
+/**
+ * 已结束的安装类请求的只读核对结果：确认已提交给出回执；能证明没有提交给出拒绝原因；
+ * 其余情况（包括本地恢复尚未收敛）返回 undefined，请求继续待确认。
+ */
+export type InstallInspection = InstallReceipt | { rejected: { code: string; error: string } };
 export type InstallOutcome = { state: "pending" } | { state: "succeeded"; result: InstallReceipt } | { state: "rejected"; code: string; error: string };
 export type MutationOutcome = { state: "pending" } | { state: "succeeded"; result: unknown } | { state: "rejected"; code: string; error: string; result?: unknown };
 export type MutationInspection = Exclude<MutationOutcome, { state: "pending" }>;
@@ -11,7 +16,7 @@ interface OperationRecord {
   target: string;
   outcome: MutationOutcome;
   settled: boolean;
-  inspect?: () => Promise<InstallReceipt | undefined>;
+  inspect?: () => Promise<InstallInspection | undefined>;
   inspectMutation?: () => Promise<MutationInspection | undefined>;
   promise: Promise<unknown>;
 }
@@ -76,7 +81,10 @@ export function createInstallOperations() {
       try {
         if (kind === "install" && record.inspect) {
           const result = await record.inspect();
-          if (result) {
+          if (result && "rejected" in result) {
+            record.outcome = { state: "rejected", ...result.rejected };
+            record.promise = Promise.resolve({ ok: false, ...result.rejected });
+          } else if (result) {
             record.outcome = { state: "succeeded", result };
             record.promise = Promise.resolve(result);
           }
@@ -95,7 +103,7 @@ export function createInstallOperations() {
     }
     return record.outcome;
   }
-  function start<T>(id: unknown, target: string, task: () => Promise<T>, kind: "install" | "mutation", inspect?: () => Promise<InstallReceipt | undefined>, inspectMutation?: () => Promise<MutationInspection | undefined>): Promise<T> {
+  function start<T>(id: unknown, target: string, task: () => Promise<T>, kind: "install" | "mutation", inspect?: () => Promise<InstallInspection | undefined>, inspectMutation?: () => Promise<MutationInspection | undefined>): Promise<T> {
     const requestId = id === undefined ? randomUUID() : id;
     validate(requestId, kind);
     const previous = owner.records.get(requestId);
@@ -132,7 +140,7 @@ export function createInstallOperations() {
   }
   return {
     bindManager, enqueue, dispose, signal: lifetime.signal,
-    run: (id: unknown, target: string, task: () => Promise<InstallReceipt>, inspect?: () => Promise<InstallReceipt | undefined>) => start(id, target, task, "install", inspect),
+    run: (id: unknown, target: string, task: () => Promise<InstallReceipt>, inspect?: () => Promise<InstallInspection | undefined>) => start(id, target, task, "install", inspect),
     status: (id: unknown) => readStatus(id, "install") as Promise<InstallOutcome>,
     runMutation: <T>(id: unknown, target: string, task: () => Promise<T>, inspect?: () => Promise<MutationInspection | undefined>) => start(id, target, task, "mutation", undefined, inspect),
     mutationStatus: (id: unknown) => readStatus(id, "mutation"),

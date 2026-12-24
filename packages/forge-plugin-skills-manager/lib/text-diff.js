@@ -180,8 +180,8 @@ function diffText(oldText, newText, options = {}) {
   if (oldByteLen > maxBytes || newByteLen > maxBytes || oldLines.length > maxLines || newLines.length > maxLines) {
     return {
       identical: false,
-      addedLines: newLines.length,
-      removedLines: oldLines.length,
+      addedLines: 0,
+      removedLines: 0,
       contextLines: 0,
       hunks: [],
       truncated: true,
@@ -209,8 +209,8 @@ function diffText(oldText, newText, options = {}) {
   if (middleOps === null) {
     return {
       identical: false,
-      addedLines: newMid.length,
-      removedLines: oldMid.length,
+      addedLines: 0,
+      removedLines: 0,
       contextLines: 0,
       hunks: [],
       truncated: true,

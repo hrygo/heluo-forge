@@ -583,10 +583,37 @@ function preferredProjectWorkspace(rows, sessionDirectory) {
   const first = rows.find((row) => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
   return first?.registeredPaths[0] || "";
 }
+function workspaceRowMatchesPath(row, target) {
+  if (!row || !target) return false;
+  const wanted = normalizeWorkspacePath(target);
+  return !!wanted && workspaceRowBases(row).includes(wanted);
+}
 function defaultMarketDestination(rows, sessionDirectory) {
   const workspace = preferredProjectWorkspace(rows, sessionDirectory);
   if (workspace) return { scope: "workspace", location: "dsh", workspace, presetKey: "" };
   return { scope: "user", location: "dsh", workspace: "", presetKey: "" };
+}
+function defaultNacosDetailDestination(rows, sessionDirectory, installations) {
+  const fallback = defaultMarketDestination(rows, sessionDirectory);
+  const updatable = (installations || []).filter((item) => !!item.updateAvailable);
+  if (!updatable.length) return fallback;
+  const available = availableWorkspaceRows(rows);
+  const hasProjectUpdate = (row) => updatable.some((item) => !!item.workspace && workspaceRowMatchesPath(row, item.workspace));
+  const hasGlobalUpdate = updatable.some((item) => item.workspace === void 0);
+  if (fallback.scope === "workspace") {
+    const fallbackRow = available.find((row) => row.registeredPaths[0] === fallback.workspace);
+    if (fallbackRow && hasProjectUpdate(fallbackRow)) return fallback;
+  } else if (hasGlobalUpdate) {
+    return fallback;
+  }
+  const updatableProject = available.find(hasProjectUpdate);
+  if (updatableProject) {
+    return { scope: "workspace", location: "dsh", workspace: updatableProject.registeredPaths[0] || "", presetKey: "" };
+  }
+  if (hasGlobalUpdate) {
+    return { scope: "user", location: "dsh", workspace: "", presetKey: "" };
+  }
+  return fallback;
 }
 function createManagerNavigation() {
   let current = null;
@@ -16211,6 +16238,8 @@ function NacosDetailDialog(props) {
   const chosen = workspaces.find((row) => row.registeredPaths[0] === target.workspace);
   const projectPath = chosen?.projectRoot || chosen?.path;
   const path2 = project ? chosen?.available && projectPath ? projectPath.replace(/[\\/]+$/, "") + (projectPath.includes("\\") ? "\\.dsh\\skills" : "/.dsh/skills") : "" : roots.find((root4) => root4.key === "dsh")?.path || "";
+  const showEnableChoice = !props.updateAvailable && !props.installed && !props.legacy;
+  const footerNote = props.updateAvailable ? t("nacos.upgradeSafetyNote") : showEnableChoice && !props.enableAfterInstall ? t("nacos.enableHint") : null;
   return h(
     Modal2,
     {
@@ -16222,11 +16251,11 @@ function NacosDetailDialog(props) {
       footer: h(
         "div",
         { className: "dssm-nacos-footer" },
-        h("span", { className: "dssm-nacos-note" }, t("nacos.enableHint")),
+        footerNote ? h("span", { className: "dssm-nacos-note" }, footerNote) : null,
         h(
           "div",
           { className: "dssm-nacos-actions" },
-          uncertain ? h(Button2, { variant: "outline", size: "sm", disabled: props.checking, onClick: props.onCheck }, t("nacos.checkResult")) : null,
+          uncertain ? h(Button2, { variant: "outline", size: "sm", disabled: props.checking, onClick: props.onCheck }, t(props.uncertainKind === "upgrade" ? "nacos.upgradeCheckResult" : "nacos.checkResult")) : null,
           props.onNavigate ? h(Button2, { variant: "outline", size: "sm", onClick: props.onNavigate }, t(project ? "nacos.openProject" : "nacos.openGlobal")) : null,
           h(Button2, { variant: "outline", size: "sm", onClick: installing ? props.onCancel : props.onClose }, t(installing ? "btn.cancel" : "btn.close")),
           props.updateAvailable && props.onReviewUpgrade ? h(Button2, { variant: "primary", size: "sm", disabled: !detail || loading || installing || uncertain, onClick: props.onReviewUpgrade }, t("nacos.reviewUpgrade")) : h(Button2, { variant: "primary", size: "sm", disabled: !detail || loading || installing || uncertain || !props.ready, onClick: props.onInstall }, t(installing ? "nacos.downloading" : props.installed ? "nacos.downloaded" : "nacos.download"))
@@ -16236,7 +16265,7 @@ function NacosDetailDialog(props) {
     h(
       "div",
       { className: "dssm-nacos-detail" },
-      uncertain ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.pending")) : null,
+      uncertain ? h("p", { className: "dssm-nacos-note", role: "status" }, t(props.uncertainKind === "upgrade" ? "nacos.upgradePending" : "nacos.pending")) : null,
       h(
         "div",
         { className: "dssm-nacos-overview" },
@@ -16299,6 +16328,17 @@ function NacosDetailDialog(props) {
             h("p", { className: "dssm-nacos-note" }, t(workspaces.length ? "nacos.projectHint" : "nacos.noProjects"))
           ) : h("p", { className: "dssm-nacos-note" }, t(roots.some((root4) => root4.key === "dsh" && root4.available) ? "nacos.globalHint" : "nacos.globalUnavailable")),
           path2 ? h("details", { className: "dssm-nacos-path" }, h("summary", null, t("nacos.path")), h("code", null, path2)) : null,
+          showEnableChoice ? h(
+            "label",
+            { className: "dssm-nacos-check" },
+            h("input", {
+              type: "checkbox",
+              checked: props.enableAfterInstall,
+              disabled: installing || uncertain,
+              onChange: (event) => props.onEnableAfterInstall(event.target.checked)
+            }),
+            h("span", null, t("nacos.enableAfterInstall"))
+          ) : null,
           h("p", { className: "dssm-nacos-note" }, t("nacos.localOnly"))
         ),
         installing ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.cancelHint")) : null
@@ -16312,7 +16352,9 @@ function NacosUpgradeDialog(props) {
   const addedFiles = diff ? diff.fileChanges.filter((c) => c.kind === "added").length : 0;
   const modifiedFiles = diff ? diff.fileChanges.filter((c) => c.kind === "modified").length : 0;
   const removedFiles = diff ? diff.fileChanges.filter((c) => c.kind === "removed").length : 0;
-  const fallbackText = diff?.skillMdDiff.fallbackReason ? diff.skillMdDiff.fallbackReason === "tooLarge" ? t("nacos.upgradeDiffTooLarge") : diff.skillMdDiff.fallbackReason === "tooManyChanges" ? t("nacos.upgradeDiffTooManyChanges", { added: diff.skillMdDiff.addedLines, removed: diff.skillMdDiff.removedLines }) : diff.skillMdDiff.fallbackReason === "binary" ? t("nacos.upgradeDiffBinary") : t("nacos.upgradeDiffMissingLocal") : null;
+  const fallback = diff?.skillMdDiff.fallbackReason;
+  const counted = !!diff && !diff.skillMdDiff.identical && (!fallback || diff.skillMdDiff.addedLines > 0);
+  const fallbackText = fallback ? fallback === "tooLarge" ? t("nacos.upgradeDiffTooLarge") : fallback === "tooManyChanges" ? t("nacos.upgradeDiffTooManyChanges") : fallback === "binary" ? t("nacos.upgradeDiffBinary") : t("nacos.upgradeDiffMissingLocal") : null;
   return h(
     Modal2,
     {
@@ -16359,11 +16401,11 @@ function NacosUpgradeDialog(props) {
       diff ? h(
         React.Fragment,
         null,
-        h(
+        counted ? h(
           "p",
           { className: "dssm-nacos-note", role: "status" },
           t("nacos.upgradeDiffSummary", { added: diff.skillMdDiff.addedLines, removed: diff.skillMdDiff.removedLines })
-        ),
+        ) : null,
         fallbackText ? h("div", { className: "dssm-nacos-notice is-warning", role: "status" }, h("span", null, fallbackText)) : null,
         diff.skillMdDiff.identical ? h("p", { className: "dssm-nacos-note" }, t("nacos.upgradeDiffIdentical")) : diff.skillMdDiff.hunks.length > 0 ? h(
           "div",
@@ -16440,7 +16482,7 @@ var gitReposLocales = {
     "scope.git-repos": "\u6280\u80FD\u4ED3\u5E93",
     "gitRepos.addMenu": "\u4ECE\u6280\u80FD\u4ED3\u5E93\u62C9\u53D6",
     "gitRepos.title": "\u6280\u80FD\u4ED3\u5E93",
-    "gitRepos.subtitle": "\u8BA2\u9605\u652F\u6301 HTTP/HTTPS \u57DF\u540D\u7684 Git \u4ED3\u5E93\uFF08\u5982 GitHub\u3001Gitee \u6216\u81EA\u5EFA Git\uFF09\uFF0C\u6309\u9700\u62C9\u53D6\u6280\u80FD\u5230\u672C\u5730\uFF08\u5B89\u88C5\u540E\u9ED8\u8BA4\u505C\u7528\uFF09\u3002",
+    "gitRepos.subtitle": "\u8BA2\u9605\u652F\u6301 HTTP/HTTPS \u57DF\u540D\u7684 Git \u4ED3\u5E93\uFF08\u5982 GitHub\u3001Gitee \u6216\u81EA\u5EFA Git\uFF09\uFF0C\u6309\u9700\u62C9\u53D6\u6280\u80FD\u5230\u672C\u5730\u3002",
     "gitRepos.add": "\u6DFB\u52A0\u4ED3\u5E93",
     "gitRepos.manage": "\u7BA1\u7406\u4ED3\u5E93",
     "gitRepos.refreshAll": "\u5168\u90E8\u5237\u65B0",
@@ -16492,7 +16534,8 @@ var gitReposLocales = {
     "gitRepos.manageTitle": "\u7BA1\u7406\u5DF2\u8BA2\u9605\u4ED3\u5E93",
     "gitRepos.manageEmpty": "\u5F53\u524D\u6CA1\u6709\u5DF2\u8BA2\u9605\u7684\u6280\u80FD\u4ED3\u5E93\u3002",
     "gitRepos.detailLoading": "\u6B63\u5728\u8BFB\u53D6\u6280\u80FD\u8BF4\u660E\u4E0E\u8D44\u6E90\u5217\u8868\u2026",
-    "gitRepos.enableHint": "\u5B89\u88C5\u540E\u9ED8\u8BA4\u505C\u7528\uFF0C\u9700\u5728\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u624B\u52A8\u542F\u7528\u3002",
+    "gitRepos.enableHint": "\u5B89\u88C5\u540E\u4FDD\u6301\u505C\u7528\uFF0C\u9700\u5728\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u624B\u52A8\u542F\u7528\u3002",
+    "gitRepos.enableAfterInstall": "\u5B89\u88C5\u540E\u81EA\u52A8\u542F\u7528\uFF08\u53D6\u6D88\u52FE\u9009\u5219\u4FDD\u6301\u505C\u7528\uFF09",
     "gitRepos.localOnly": "\u672C\u5730\u4FEE\u6539\u4E0D\u4F1A\u4E0A\u4F20\u5230\u8FDC\u7A0B\u4ED3\u5E93\u3002",
     "gitRepos.install": "\u5B89\u88C5\u5230\u672C\u5730",
     "gitRepos.installing": "\u6B63\u5728\u5B89\u88C5\u2026",
@@ -16500,8 +16543,10 @@ var gitReposLocales = {
     "gitRepos.checkResult": "\u6838\u5BF9\u5B89\u88C5\u7ED3\u679C",
     "gitRepos.pending": "\u5B89\u88C5\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\uFF0C\u8BF7\u6838\u5BF9\u7ED3\u679C\u6216\u5230\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u67E5\u770B\uFF0C\u52FF\u91CD\u590D\u5B89\u88C5\u3002",
     "gitRepos.done": "\u5DF2\u5B89\u88C5 {name}\uFF0C\u5F53\u524D\u4E3A\u505C\u7528\u72B6\u6001\u3002",
+    "gitRepos.doneEnabled": "\u5DF2\u5B89\u88C5\u5E76\u542F\u7528 {name}\u3002",
     "gitRepos.confirmed": "\u5DF2\u786E\u8BA4 {name} \u5DF2\u5B89\u88C5\uFF0C\u8BF7\u5728\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u67E5\u770B\u5F53\u524D\u542F\u7528\u72B6\u6001\u3002",
     "gitRepos.refreshWarning": "\u6280\u80FD\u5DF2\u5B89\u88C5\u4E14\u4FDD\u6301\u505C\u7528\uFF0C\u4F46\u672C\u5730\u5217\u8868\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u6280\u80FD\u9875\uFF0C\u52FF\u91CD\u590D\u5B89\u88C5\u3002",
+    "gitRepos.refreshWarningEnabled": "\u6280\u80FD\u5DF2\u5B89\u88C5\u5E76\u542F\u7528\uFF0C\u4F46\u672C\u5730\u5217\u8868\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u6280\u80FD\u9875\uFF0C\u52FF\u91CD\u590D\u5B89\u88C5\u3002",
     "gitRepos.confirmedRefreshWarning": "\u5DF2\u786E\u8BA4\u6280\u80FD\u5DF2\u5B89\u88C5\uFF0C\u4F46\u672C\u5730\u5217\u8868\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u6280\u80FD\u9875\u67E5\u770B\u72B6\u6001\uFF0C\u52FF\u91CD\u590D\u5B89\u88C5\u3002",
     "gitRepos.openGlobal": "\u524D\u5F80\u5168\u5C40\u6280\u80FD",
     "gitRepos.openProject": "\u524D\u5F80\u9879\u76EE\u6280\u80FD",
@@ -16573,7 +16618,7 @@ var gitReposLocales = {
     "scope.git-repos": "Skill repositories",
     "gitRepos.addMenu": "Pull from skill repository",
     "gitRepos.title": "Skill repositories",
-    "gitRepos.subtitle": "Subscribe to HTTP/HTTPS domain Git repositories (such as GitHub, Gitee, or self-hosted Git) and install skills locally (disabled by default).",
+    "gitRepos.subtitle": "Subscribe to HTTP/HTTPS domain Git repositories (such as GitHub, Gitee, or self-hosted Git) and install skills locally.",
     "gitRepos.add": "Add repository",
     "gitRepos.manage": "Manage repositories",
     "gitRepos.refreshAll": "Refresh all",
@@ -16625,16 +16670,19 @@ var gitReposLocales = {
     "gitRepos.manageTitle": "Manage subscribed repositories",
     "gitRepos.manageEmpty": "No subscribed skill repositories.",
     "gitRepos.detailLoading": "Loading skill instructions and files\u2026",
-    "gitRepos.enableHint": "Installed disabled by default. Enable manually in the Global skills or Project skills tab.",
+    "gitRepos.enableHint": "Installed disabled. Enable manually in the Global skills or Project skills tab.",
+    "gitRepos.enableAfterInstall": "Enable automatically after installing (uncheck to keep disabled)",
     "gitRepos.localOnly": "Local changes are never uploaded to the remote repository.",
     "gitRepos.install": "Install locally",
     "gitRepos.installing": "Installing\u2026",
     "gitRepos.installed": "Installed",
     "gitRepos.checkResult": "Check install result",
     "gitRepos.pending": "Install result is unconfirmed. Check its status or open the Global skills or Project skills tab; do not install again.",
-    "gitRepos.done": "Installed {name}, disabled by default.",
+    "gitRepos.done": "Installed {name}, currently disabled.",
+    "gitRepos.doneEnabled": "Installed and enabled {name}.",
     "gitRepos.confirmed": "Confirmed that {name} was installed. Check its enabled state in the Global skills or Project skills tab.",
     "gitRepos.refreshWarning": "Installed and disabled, but the local list could not refresh. Refresh the Global skills or Project skills tab; do not install again.",
+    "gitRepos.refreshWarningEnabled": "Installed and enabled, but the local list could not refresh. Refresh the Global skills or Project skills tab; do not install again.",
     "gitRepos.confirmedRefreshWarning": "Install confirmed, but the local list could not refresh. Refresh the Global skills or Project skills tab; do not install again.",
     "gitRepos.openGlobal": "Go to global skills",
     "gitRepos.openProject": "Go to project skills",
@@ -16764,6 +16812,7 @@ function createGitReposUI({
     const [workspaces, setWorkspaces] = react2.useState([]);
     const [roots, setRoots] = react2.useState([]);
     const [installing, setInstalling] = react2.useState(false);
+    const [enableAfterInstall, setEnableAfterInstall] = react2.useState(true);
     const [checking, setChecking] = react2.useState(false);
     const [, setOperationRevision] = react2.useState(0);
     const [reviewTarget, setReviewTarget] = react2.useState(null);
@@ -17037,14 +17086,15 @@ function createGitReposUI({
       setSelected(null);
       setDetail(null);
       const completed = { ...installedTarget, name: result.name };
-      setNotice({ text: t(reconciled ? "gitRepos.confirmed" : "gitRepos.done", { name: result.name }), target: completed });
+      const enabled = !reconciled && result.enabled === true;
+      setNotice({ text: t(reconciled ? "gitRepos.confirmed" : enabled ? "gitRepos.doneEnabled" : "gitRepos.done", { name: result.name }), target: completed });
       await loadRepos();
       try {
         await onInstalled?.(completed);
       } catch {
         if (mounted.current) {
           setNotice({
-            text: t(reconciled ? "gitRepos.confirmedRefreshWarning" : "gitRepos.refreshWarning"),
+            text: t(reconciled ? "gitRepos.confirmedRefreshWarning" : enabled ? "gitRepos.refreshWarningEnabled" : "gitRepos.refreshWarning"),
             target: completed,
             warning: true
           });
@@ -17096,6 +17146,7 @@ function createGitReposUI({
             id: selected.repo.id,
             path: selected.skill.path,
             ...destinationPayload2(target),
+            enableAfterInstall,
             operationId
           }),
           signal: controller.signal
@@ -17298,6 +17349,7 @@ function createGitReposUI({
     function openDetail(repo, skill) {
       if (installController.current) return;
       targetTouchedRef.current = false;
+      setEnableAfterInstall(true);
       setDetail(null);
       setDetailError(null);
       setDetailLoading(true);
@@ -17593,7 +17645,6 @@ function createGitReposUI({
           footer: h5(
             "div",
             { className: "dssm-git-footer" },
-            h5("span", { className: "dssm-git-note" }, t("gitRepos.enableHint")),
             h5(
               "div",
               { className: "dssm-git-footer-actions" },
@@ -17739,7 +17790,7 @@ function createGitReposUI({
           footer: h5(
             "div",
             { className: "dssm-git-footer" },
-            h5("span", { className: "dssm-git-note" }, t("gitRepos.enableHint")),
+            !matchedCopy && !enableAfterInstall ? h5("span", { className: "dssm-git-note" }, t("gitRepos.enableHint")) : null,
             h5(
               "div",
               { className: "dssm-git-footer-actions" },
@@ -17875,6 +17926,17 @@ function createGitReposUI({
                 t(roots.some((root4) => root4.key === "dsh" && root4.available) ? "gitRepos.globalHint" : "gitRepos.globalUnavailable")
               ),
               detailSavePath ? h5("details", { className: "dssm-git-path" }, h5("summary", null, t("gitRepos.path")), h5("code", null, detailSavePath)) : null,
+              !matchedCopy ? h5(
+                "label",
+                { className: "dssm-git-overwrite-check" },
+                h5("input", {
+                  type: "checkbox",
+                  checked: enableAfterInstall,
+                  disabled: installing || uncertain,
+                  onChange: (event) => setEnableAfterInstall(event.target.checked)
+                }),
+                h5("span", null, t("gitRepos.enableAfterInstall"))
+              ) : null,
               h5("p", { className: "dssm-git-note" }, t("gitRepos.localOnly"))
             ),
             installing ? h5("p", { className: "dssm-git-note", role: "status" }, t("gitRepos.cancelHint")) : null
@@ -18179,6 +18241,7 @@ var nacosLocales = {
     "nacos.refreshList": "\u5237\u65B0\u5217\u8868",
     "nacos.refreshAction": "\u5237\u65B0\u4F01\u4E1A\u6280\u80FD\u5E93\uFF08\u91CD\u65B0\u6838\u5BF9\u6700\u65B0\u72B6\u6001\uFF09",
     "nacos.enableHint": "\u4E0B\u8F7D\u540E\u9700\u624B\u52A8\u542F\u7528",
+    "nacos.enableAfterInstall": "\u4E0B\u8F7D\u540E\u81EA\u52A8\u542F\u7528\uFF08\u53D6\u6D88\u52FE\u9009\u5219\u4FDD\u6301\u505C\u7528\uFF09",
     "nacos.localOnly": "\u672C\u5730\u4FEE\u6539\u4E0D\u4F1A\u4E0A\u4F20\u5230\u4F01\u4E1A\u6280\u80FD\u5E93\u3002",
     "nacos.unconfigured": "\u4F01\u4E1A\u6280\u80FD\u5E93\u5C1A\u672A\u914D\u7F6E\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458\u3002\u5168\u5C40\u3001\u9879\u76EE\u548C\u672C\u5730 Agent \u6280\u80FD\u4ECD\u53EF\u6B63\u5E38\u7BA1\u7406\u3002",
     "nacos.unconfiguredTitle": "\u4F01\u4E1A\u6280\u80FD\u5E93\u5C1A\u672A\u914D\u7F6E",
@@ -18202,6 +18265,7 @@ var nacosLocales = {
     "nacos.downloaded": "\u5DF2\u4E0B\u8F7D",
     "nacos.modified": "\u5DF2\u4E0B\u8F7D \xB7 \u672C\u5730\u5DF2\u4FEE\u6539",
     "nacos.installPending": "\u4E0B\u8F7D\u5F85\u786E\u8BA4",
+    "nacos.upgradePendingStatus": "\u5347\u7EA7\u5F85\u786E\u8BA4",
     "nacos.installUnavailable": "\u4E0B\u8F7D\u72B6\u6001\u6682\u4E0D\u53EF\u6838\u9A8C\uFF0C\u8BF7\u68C0\u67E5\u672C\u5730\u6280\u80FD\u540E\u5237\u65B0\u3002",
     "nacos.projectCopies": "\u9879\u76EE\u6280\u80FD\uFF08{count}\uFF09",
     "nacos.updateBadge": "\u53EF\u66F4\u65B0 v{from} \u2192 v{to}",
@@ -18224,16 +18288,16 @@ var nacosLocales = {
     "nacos.upgradeDiffIdentical": "SKILL.md \u5185\u5BB9\u4E0E\u8FDC\u7AEF\u7248\u672C\u4E00\u81F4\uFF0C\u65E0\u6587\u672C\u5DEE\u5F02\u3002",
     "nacos.upgradeDiffTruncated": "\u5DEE\u5F02\u5185\u5BB9\u8F83\u957F\uFF0C\u5DF2\u622A\u65AD\u5C55\u793A\uFF0C\u5176\u4F59 {count} \u884C\u672A\u5C55\u5F00\u3002",
     "nacos.upgradeDiffTooLarge": "SKILL.md \u8D85\u51FA\u5728\u7EBF\u9010\u884C\u5BF9\u6BD4\u5927\u5C0F\u6216\u884C\u6570\u4E0A\u9650\uFF0C\u8BF7\u6838\u5BF9\u8D44\u6E90\u53D8\u66F4\u540E\u8C28\u614E\u5347\u7EA7\u3002",
-    "nacos.upgradeDiffTooManyChanges": "SKILL.md \u6539\u52A8\u5E45\u5EA6\u8F83\u5927\uFF08+{added} / -{removed} \u884C\uFF09\uFF0C\u5DF2\u7701\u7565\u9010\u884C\u7EC6\u8282\u3002",
+    "nacos.upgradeDiffTooManyChanges": "SKILL.md \u6539\u52A8\u5E45\u5EA6\u8F83\u5927\uFF0C\u672A\u7EDF\u8BA1\u589E\u5220\u884C\u6570\uFF0C\u5DF2\u7701\u7565\u9010\u884C\u7EC6\u8282\u3002",
     "nacos.upgradeDiffBinary": "SKILL.md \u5305\u542B\u975E UTF-8 \u5185\u5BB9\uFF0C\u65E0\u6CD5\u8FDB\u884C\u6587\u672C\u9010\u884C\u5BF9\u6BD4\u3002",
     "nacos.upgradeDiffMissingLocal": "\u672C\u5730\u526F\u672C\u7F3A\u5C11 SKILL.md\uFF0C\u5347\u7EA7\u5C06\u5199\u5165\u8FDC\u7AEF\u5B8C\u6574\u6587\u4EF6\u3002",
     "nacos.upgradeFileChanges": "\u8D44\u6E90\u6587\u4EF6\u53D8\u66F4\uFF1A\u65B0\u589E {added} \xB7 \u4FEE\u6539 {modified} \xB7 \u5220\u9664 {removed}",
     "nacos.upgradeNoFileChanges": "\u672C\u5730\u8D44\u6E90\u6587\u4EF6\u4E0E\u8FDC\u7AEF\u4E00\u81F4\uFF0C\u4EC5\u66F4\u65B0\u7248\u672C\u8BB0\u5F55\u3002",
     "nacos.upgradeModifiedWarn": "\u68C0\u6D4B\u5230\u672C\u5730\u6587\u4EF6\u5DF2\u88AB\u624B\u52A8\u4FEE\u6539\u3002\u7EE7\u7EED\u5347\u7EA7\u5C06\u8986\u76D6\u672C\u5730\u4FEE\u6539\uFF08\u672C\u5730\u4FEE\u6539\u4E0D\u4F1A\u4E0A\u4F20\u5230\u4F01\u4E1A\u6280\u80FD\u5E93\uFF0C\u5347\u7EA7\u5931\u8D25\u5C06\u81EA\u52A8\u56DE\u6EDA\u539F\u7248\u672C\uFF09\u3002",
     "nacos.upgradeConfirmOverwrite": "\u786E\u8BA4\u8986\u76D6\u672C\u5730\u4FEE\u6539",
-    "nacos.upgradeKeepEnabled": "\u5347\u7EA7\u540E\u4FDD\u6301\u5F53\u524D\u542F\u7528\u72B6\u6001\uFF08\u53D6\u6D88\u52FE\u9009\u5219\u5347\u7EA7\u540E\u8F6C\u4E3A\u5B89\u5168\u505C\u7528\uFF09",
+    "nacos.upgradeKeepEnabled": "\u5347\u7EA7\u540E\u4FDD\u6301\u5F53\u524D\u542F\u7528\u72B6\u6001\uFF08\u53D6\u6D88\u52FE\u9009\u5219\u5347\u7EA7\u540E\u8F6C\u4E3A\u505C\u7528\uFF09",
     "nacos.upgradeDisabledNote": "\u5F53\u524D\u4E3A\u505C\u7528\u72B6\u6001\uFF0C\u5347\u7EA7\u540E\u4ECD\u4FDD\u6301\u505C\u7528\u3002",
-    "nacos.upgradeSafetyNote": "\u5347\u7EA7\u91C7\u7528\u539F\u5B50\u66FF\u6362\uFF0C\u5931\u8D25\u81EA\u52A8\u56DE\u6EDA\u539F\u7248\u672C\u3002",
+    "nacos.upgradeSafetyNote": "\u5347\u7EA7\u91C7\u7528\u5907\u4EFD\u66FF\u6362\uFF0C\u5931\u8D25\u81EA\u52A8\u56DE\u6EDA\u539F\u7248\u672C\u3002",
     "nacos.upgradeApply": "\u786E\u8BA4\u5347\u7EA7",
     "nacos.upgradeApplyOverwrite": "\u786E\u8BA4\u8986\u76D6\u5E76\u5347\u7EA7",
     "nacos.upgrading": "\u6B63\u5728\u5347\u7EA7\u2026",
@@ -18252,7 +18316,9 @@ var nacosLocales = {
     "nacos.confirmed": "\u5DF2\u786E\u8BA4 {name} \u5DF2\u4E0B\u8F7D\uFF0C\u8BF7\u5728\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u67E5\u770B\u5F53\u524D\u542F\u7528\u72B6\u6001\u3002",
     "nacos.confirmedRefreshWarning": "\u5DF2\u786E\u8BA4\u6280\u80FD\u5DF2\u4E0B\u8F7D\uFF0C\u4F46\u672C\u5730\u5217\u8868\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u6280\u80FD\u9875\u67E5\u770B\u5F53\u524D\u542F\u7528\u72B6\u6001\uFF0C\u52FF\u91CD\u590D\u4E0B\u8F7D\u3002",
     "nacos.done": "\u5DF2\u4E0B\u8F7D {name}\uFF0C\u5F53\u524D\u4E3A\u7981\u7528\u72B6\u6001\u3002",
+    "nacos.doneEnabled": "\u5DF2\u4E0B\u8F7D\u5E76\u542F\u7528 {name}\u3002",
     "nacos.refreshWarning": "\u6280\u80FD\u5DF2\u4E0B\u8F7D\u4E14\u4FDD\u6301\u7981\u7528\uFF0C\u4F46\u672C\u5730\u5217\u8868\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u6280\u80FD\u9875\uFF0C\u52FF\u91CD\u590D\u4E0B\u8F7D\u3002",
+    "nacos.refreshWarningEnabled": "\u6280\u80FD\u5DF2\u4E0B\u8F7D\u5E76\u542F\u7528\uFF0C\u4F46\u672C\u5730\u5217\u8868\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u6280\u80FD\u9875\uFF0C\u52FF\u91CD\u590D\u4E0B\u8F7D\u3002",
     "nacos.openGlobal": "\u524D\u5F80\u5168\u5C40\u6280\u80FD",
     "nacos.openProject": "\u524D\u5F80\u9879\u76EE\u6280\u80FD",
     "nacos.version": "\u7248\u672C {version}",
@@ -18283,7 +18349,8 @@ var nacosLocales = {
     "error.nacos.size": "\u4F01\u4E1A\u6280\u80FD\u5E93\u54CD\u5E94\u8D85\u51FA\u5927\u5C0F\u9650\u5236\u3002",
     "error.nacos.unavailable": "\u4F01\u4E1A\u6280\u80FD\u5E93\u8FDE\u63A5\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u7A0D\u540E\u91CD\u8BD5\u3002",
     "error.nacos.localModified": "\u68C0\u6D4B\u5230\u672C\u5730\u6587\u4EF6\u5DF2\u88AB\u4FEE\u6539\uFF0C\u8BF7\u5148\u52FE\u9009\u201C\u786E\u8BA4\u8986\u76D6\u672C\u5730\u4FEE\u6539\u201D\u540E\u518D\u5347\u7EA7\u3002",
-    "error.nacos.stalePreview": "\u672C\u5730\u6587\u4EF6\u6216\u8FDC\u7AEF\u7248\u672C\u5728\u9884\u89C8\u540E\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u83B7\u53D6\u53D8\u66F4\u540E\u518D\u5347\u7EA7\u3002"
+    "error.nacos.stalePreview": "\u672C\u5730\u6587\u4EF6\u6216\u8FDC\u7AEF\u7248\u672C\u5728\u9884\u89C8\u540E\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u83B7\u53D6\u53D8\u66F4\u540E\u518D\u5347\u7EA7\u3002",
+    "warning.nacos.upgradeInterrupted": "\u6280\u80FD\u300C{name}\u300D\u4E0A\u6B21\u5347\u7EA7\u5728\u66FF\u6362\u6587\u4EF6\u524D\u4E2D\u65AD\uFF0C\u5DF2\u4FDD\u7559\u539F\u7248\u672C\uFF1B\u5982\u5347\u7EA7\u524D\u5904\u4E8E\u542F\u7528\u72B6\u6001\uFF0C\u8BF7\u786E\u8BA4\u542F\u7528\u5F00\u5173\u3002"
   },
   en: {
     "scope.repositories": "Discover skills",
@@ -18296,6 +18363,7 @@ var nacosLocales = {
     "nacos.refreshList": "Refresh list",
     "nacos.refreshAction": "Refresh enterprise skills (re-verify latest status)",
     "nacos.enableHint": "Enable manually after downloading",
+    "nacos.enableAfterInstall": "Enable automatically after downloading (uncheck to keep disabled)",
     "nacos.localOnly": "Local changes are never uploaded to the enterprise library.",
     "nacos.unconfigured": "The enterprise library is not configured. Contact your administrator. Global, project and local Agent skills remain available.",
     "nacos.unconfiguredTitle": "Enterprise library not configured",
@@ -18319,6 +18387,7 @@ var nacosLocales = {
     "nacos.downloaded": "Downloaded",
     "nacos.modified": "Downloaded \xB7 Modified locally",
     "nacos.installPending": "Download awaiting confirmation",
+    "nacos.upgradePendingStatus": "Upgrade awaiting confirmation",
     "nacos.installUnavailable": "Download status unavailable. Check local skills and refresh.",
     "nacos.projectCopies": "Projects ({count})",
     "nacos.updateBadge": "Update v{from} \u2192 v{to}",
@@ -18341,16 +18410,16 @@ var nacosLocales = {
     "nacos.upgradeDiffIdentical": "SKILL.md matches the remote version with no text changes.",
     "nacos.upgradeDiffTruncated": "Diff output truncated; {count} more lines omitted.",
     "nacos.upgradeDiffTooLarge": "SKILL.md exceeds the inline diff size or line limit. Review file changes carefully before upgrading.",
-    "nacos.upgradeDiffTooManyChanges": "SKILL.md has extensive changes (+{added} / -{removed} lines); line-by-line diff omitted.",
+    "nacos.upgradeDiffTooManyChanges": "SKILL.md has extensive changes; line counts are not computed and the line-by-line diff is omitted.",
     "nacos.upgradeDiffBinary": "SKILL.md contains non-UTF-8 content and cannot be diffed as text.",
     "nacos.upgradeDiffMissingLocal": "Local copy is missing SKILL.md; upgrading will write the full remote file.",
     "nacos.upgradeFileChanges": "Resource changes: +{added} added \xB7 ~{modified} modified \xB7 -{removed} removed",
     "nacos.upgradeNoFileChanges": "Local resource files match remote; only version metadata will update.",
     "nacos.upgradeModifiedWarn": "Local modifications detected. Upgrading will overwrite local changes (local edits are never uploaded; failures automatically roll back).",
     "nacos.upgradeConfirmOverwrite": "Confirm overwriting local modifications",
-    "nacos.upgradeKeepEnabled": "Keep enabled after upgrade (uncheck to disable for review)",
+    "nacos.upgradeKeepEnabled": "Keep enabled after upgrade (uncheck to disable after upgrade)",
     "nacos.upgradeDisabledNote": "Currently disabled; will remain disabled after upgrade.",
-    "nacos.upgradeSafetyNote": "Upgrades are atomic and roll back automatically on failure.",
+    "nacos.upgradeSafetyNote": "Upgrades replace via temporary backup and roll back automatically on failure.",
     "nacos.upgradeApply": "Confirm upgrade",
     "nacos.upgradeApplyOverwrite": "Overwrite & upgrade",
     "nacos.upgrading": "Upgrading\u2026",
@@ -18369,7 +18438,9 @@ var nacosLocales = {
     "nacos.confirmed": "Confirmed that {name} was downloaded. Check its current enabled state in the Global skills or Project skills tab.",
     "nacos.confirmedRefreshWarning": "The download is confirmed, but local skills could not refresh. Refresh to check the current enabled state; do not download again.",
     "nacos.done": "Downloaded {name}, disabled.",
+    "nacos.doneEnabled": "Downloaded and enabled {name}.",
     "nacos.refreshWarning": "Downloaded and disabled, but the local list could not refresh. Refresh the skills page; do not download again.",
+    "nacos.refreshWarningEnabled": "Downloaded and enabled, but the local list could not refresh. Refresh the skills page; do not download again.",
     "nacos.openGlobal": "Go to global skills",
     "nacos.openProject": "Go to project skills",
     "nacos.version": "Version {version}",
@@ -18400,7 +18471,8 @@ var nacosLocales = {
     "error.nacos.size": "Enterprise library response exceeds the size limit.",
     "error.nacos.unavailable": "Could not connect to the enterprise library. Try again later.",
     "error.nacos.localModified": "Local files were modified. Check the overwrite confirmation box before upgrading.",
-    "error.nacos.stalePreview": "Local files or the remote version changed since preview. Reload the diff before upgrading."
+    "error.nacos.stalePreview": "Local files or the remote version changed since preview. Reload the diff before upgrading.",
+    "warning.nacos.upgradeInterrupted": "The previous upgrade of \u201C{name}\u201D was interrupted before replacing files, so the original version was kept. Check its enabled state if it was enabled before."
   }
 };
 function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Button2, SourceSelect: SourceSelect2, destination, api, headers, translateError: translateError2 }) {
@@ -18434,7 +18506,8 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
     const [diffError, setDiffError] = react2.useState(null);
     const [diffErrorCode, setDiffErrorCode] = react2.useState(null);
     const [confirmOverwrite, setConfirmOverwrite] = react2.useState(false);
-    const [keepEnabled, setKeepEnabled] = react2.useState(false);
+    const [keepEnabled, setKeepEnabled] = react2.useState(true);
+    const [enableAfterInstall, setEnableAfterInstall] = react2.useState(true);
     const listEpoch = react2.useRef(0);
     const consumedFreshRevision = react2.useRef(0);
     const detailEpoch = react2.useRef(0);
@@ -18453,17 +18526,16 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
     const pendingUpgrade = pendingUpgrades.get(upgradeKey);
     const uncertain = !!pendingDownload && !installing;
     const upgradeUncertain = !!pendingUpgrade && !installing;
+    const detailUncertain = uncertain || upgradeUncertain;
     const chosenWorkspace = workspaces.find((row) => row.registeredPaths[0] === target.workspace);
-    const workspacePath = chosenWorkspace?.projectRoot || chosenWorkspace?.path;
     const targetDisplayLabel = target.scope === "workspace" ? `${t("nacos.project")} \xB7 ${chosenWorkspace?.name || target.workspace}` : t("nacos.global");
-    const samePath2 = (left, right) => /^[A-Za-z]:|^\\\\/.test(left) ? left.replace(/\\/g, "/").toLowerCase() === right.replace(/\\/g, "/").toLowerCase() : left === right;
-    const installation = detail?.installations?.find((item) => target.scope === "workspace" ? !!item.workspace && !!workspacePath && samePath2(item.workspace, workspacePath) : item.workspace === void 0);
+    const installation = detail?.installations?.find((item) => target.scope === "workspace" ? workspaceRowMatchesPath(chosenWorkspace, item.workspace) : item.workspace === void 0);
     const updateInfo = installation?.updateAvailable ?? null;
     const legacyInstall = installation?.state === "legacy";
     const installed = !updateInfo && (installation?.state === "downloaded" || installation?.state === "modified");
     const canNavigateCopy = installed || !!updateInfo || legacyInstall;
     const statusKey = (value) => value === "downloaded" ? "nacos.downloaded" : value === "modified" ? "nacos.modified" : value === "legacy" ? "nacos.legacyBadge" : value === "pending" ? "nacos.installPending" : "nacos.installUnavailable";
-    const installationStatusText = installation ? updateInfo ? updateInfo.from ? t(updateInfo.localModified ? "nacos.updateAvailableModifiedStatus" : "nacos.updateAvailableStatus", { from: updateInfo.from, to: updateInfo.to }) : t(updateInfo.localModified ? "nacos.upgradeToModifiedStatus" : "nacos.upgradeToStatus", { to: updateInfo.to }) : t(statusKey(installation.state)) : null;
+    const installationStatusText = installation ? updateInfo ? updateInfo.from ? t(updateInfo.localModified ? "nacos.updateAvailableModifiedStatus" : "nacos.updateAvailableStatus", { from: updateInfo.from, to: updateInfo.to }) : t(updateInfo.localModified ? "nacos.upgradeToModifiedStatus" : "nacos.upgradeToStatus", { to: updateInfo.to }) : installation.state === "pending" && upgradeUncertain ? t("nacos.upgradePendingStatus") : t(statusKey(installation.state)) : null;
     const installationStatusKind = updateInfo ? updateInfo.localModified ? "modified" : "update" : legacyInstall ? "legacy" : installation?.state === "modified" ? "modified" : "default";
     function downloadBadges(item) {
       const groups = /* @__PURE__ */ new Map();
@@ -18486,12 +18558,13 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       setUpgradeOpen(false);
       setDiffData(null);
       const completed = { ...installedTarget, name: result.name };
-      setNotice({ text: t(reconciled ? "nacos.confirmed" : "nacos.done", { name: result.name }), target: completed });
+      const enabled = !reconciled && result.enabled === true;
+      setNotice({ text: t(reconciled ? "nacos.confirmed" : enabled ? "nacos.doneEnabled" : "nacos.done", { name: result.name }), target: completed });
       setRequested((previous3) => ({ ...previous3, revision: previous3.revision + 1, fresh: false }));
       try {
         await onInstalled?.(completed);
       } catch {
-        if (mounted.current) setNotice({ text: t(reconciled ? "nacos.confirmedRefreshWarning" : "nacos.refreshWarning"), target: completed, warning: true });
+        if (mounted.current) setNotice({ text: t(reconciled ? "nacos.confirmedRefreshWarning" : enabled ? "nacos.refreshWarningEnabled" : "nacos.refreshWarning"), target: completed, warning: true });
       }
     }
     async function completeUpgrade(result, installedTarget, reconciled = false) {
@@ -18548,7 +18621,18 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
     }
     async function checkUpgradeResult() {
       if (!pendingUpgrade || checking) return;
-      const epoch = diffEpoch.current;
+      const inUpgradeDialog = upgradeOpen;
+      const epoch = inUpgradeDialog ? diffEpoch.current : detailEpoch.current;
+      const isCurrent = () => mounted.current && (inUpgradeDialog ? diffEpoch.current === epoch : detailEpoch.current === epoch);
+      const reportError = (message, code4) => {
+        if (inUpgradeDialog) {
+          setDiffError(message);
+          setDiffErrorCode(code4);
+        } else {
+          setDetailError(message);
+          setDetailErrorCode(code4);
+        }
+      };
       setChecking(true);
       try {
         const outcome = decodeOperationOutcome(
@@ -18556,31 +18640,39 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
           (result) => isInstallReceipt(result) && result.name === pendingUpgrade.target.name
         );
         if (outcome.state === "pending") {
-          if (mounted.current && diffEpoch.current === epoch) {
-            setDiffError(t("nacos.upgradePending"));
-            setDiffErrorCode(null);
-          }
+          if (isCurrent()) reportError(t("nacos.upgradePending"), null);
           return;
         }
         pendingUpgrades.delete(upgradeKey);
-        if (!mounted.current || diffEpoch.current !== epoch) return;
+        if (!isCurrent()) return;
         setOperationRevision((previous3) => previous3 + 1);
-        if (outcome.state === "succeeded") await completeUpgrade(outcome.result, pendingUpgrade.target, true);
-        else {
-          setDiffError(translateError2(t, outcome.failure));
-          setDiffErrorCode(failureDetails(outcome.failure).code ?? null);
+        if (outcome.state === "succeeded") {
+          await completeUpgrade(outcome.result, pendingUpgrade.target, true);
+        } else {
+          reportError(translateError2(t, outcome.failure), failureDetails(outcome.failure).code ?? null);
+          if (!inUpgradeDialog && installation?.state === "pending" && selected) {
+            api("/nacos/detail", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ skillName: selected.name, version: selected.version })
+            }).then((fresh) => {
+              if (isCurrent()) setDetail(fresh);
+            }).catch((caught) => {
+              if (isCurrent()) {
+                setDetailError(translateError2(t, caught));
+                setDetailErrorCode(failureDetails(caught).code ?? null);
+              }
+            });
+          }
         }
       } catch {
-        if (mounted.current && diffEpoch.current === epoch) {
-          setDiffError(t("nacos.upgradePending"));
-          setDiffErrorCode(null);
-        }
+        if (isCurrent()) reportError(t("nacos.upgradePending"), null);
       } finally {
         if (mounted.current) setChecking(false);
       }
     }
     async function loadDiff() {
-      if (!selected || operation.current) return;
+      if (!selected || operation.current || upgradeUncertain) return;
       diffController.current?.abort();
       const controller = new AbortController();
       diffController.current = controller;
@@ -18712,7 +18804,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         setDetail(value);
         setWorkspaces(projects.items);
         setRoots(local.roots.filter((root4) => root4.key === "dsh").map((root4) => ({ key: "dsh", path: root4.path, label: "DSH", available: root4.mutable !== false })));
-        if (!targetTouchedRef.current) setTarget(defaultMarketDestination(projects.items, sessionDirectoryRef.current));
+        if (!targetTouchedRef.current) setTarget(defaultNacosDetailDestination(projects.items, sessionDirectoryRef.current, value.installations));
       }).catch((error) => {
         if (epoch === detailEpoch.current && !controller.signal.aborted) {
           setDetailError(translateError2(t, error));
@@ -18727,9 +18819,9 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       };
     }, [selected, active, detailRevision]);
     react2.useEffect(() => {
-      if (!active || !selected || !detail || installing || uncertain || upgradeOpen || targetTouchedRef.current || !sessionDirectory || !workspaces.length) return;
-      setTarget(defaultMarketDestination(workspaces, sessionDirectory));
-    }, [active, selected, detail, installing, uncertain, upgradeOpen, sessionDirectory, workspaces]);
+      if (!active || !selected || !detail || installing || uncertain || upgradeUncertain || upgradeOpen || targetTouchedRef.current || !sessionDirectory || !workspaces.length) return;
+      setTarget(defaultNacosDetailDestination(workspaces, sessionDirectory, detail.installations));
+    }, [active, selected, detail, installing, uncertain, upgradeUncertain, upgradeOpen, sessionDirectory, workspaces]);
     react2.useEffect(() => {
       if (!active) {
         operation.current?.abort();
@@ -18758,7 +18850,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       };
     }, []);
     async function install() {
-      if (!selected || !detail || operation.current || uncertain || installation || !destinationReady2(target, workspaces, roots)) return;
+      if (!selected || !detail || operation.current || uncertain || upgradeUncertain || installation || !destinationReady2(target, workspaces, roots)) return;
       const controller = new AbortController();
       const installedTarget = { name: selected.name, scope: target.scope === "workspace" ? "workspace" : "user", workspace: target.workspace };
       const operationId = crypto.randomUUID();
@@ -18768,7 +18860,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       setDetailError(null);
       setDetailErrorCode(null);
       try {
-        const result = await api("/nacos/install", { method: "POST", headers, body: JSON.stringify({ skillName: selected.name, version: selected.version, ...destinationPayload2(target), operationId }), signal: controller.signal });
+        const result = await api("/nacos/install", { method: "POST", headers, body: JSON.stringify({ skillName: selected.name, version: selected.version, ...destinationPayload2(target), enableAfterInstall, operationId }), signal: controller.signal });
         if (!isInstallReceipt(result) || result.name !== installedTarget.name) {
           if (mounted.current) {
             setDetailError(t("nacos.pending"));
@@ -18832,6 +18924,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       setDiffError(null);
       setDiffErrorCode(null);
       targetTouchedRef.current = false;
+      setEnableAfterInstall(true);
       setDetail(null);
       setDetailError(null);
       setDetailErrorCode(null);
@@ -18965,7 +19058,8 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         error: detailError,
         staleVersion: detailErrorCode === "error.nacos.notFound",
         installing,
-        uncertain,
+        uncertain: detailUncertain,
+        uncertainKind: upgradeUncertain ? "upgrade" : "download",
         checking,
         target,
         defaultWorkspace: preferredWorkspace,
@@ -18976,16 +19070,18 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         installed,
         legacy: legacyInstall,
         updateAvailable: updateInfo,
+        enableAfterInstall,
         installationStatus: installationStatusText,
         installationStatusKind,
         onNavigate: canNavigateCopy && onNavigate ? () => onNavigate({ name: selected.name, scope: target.scope === "workspace" ? "workspace" : "user", workspace: target.workspace }) : void 0,
         onReviewUpgrade: updateInfo ? loadDiff : void 0,
+        onEnableAfterInstall: setEnableAfterInstall,
         onInstall: install,
         onClose: close,
         onCancel: () => operation.current?.abort(),
         onRetry: () => setDetailRevision((previous3) => previous3 + 1),
         onRefreshList: refreshFromDetail,
-        onCheck: checkResult
+        onCheck: upgradeUncertain ? checkUpgradeResult : checkResult
       }) : null,
       selected && active && upgradeOpen ? h5(NacosUpgradeDialog, {
         Modal: Modal2,
@@ -19043,12 +19139,95 @@ function foldChevron(h5, open) {
 
 // src/query-tool-rows.ts
 var React3 = __toESM(require("react"), 1);
+
+// src/upgrade-confirm.ts
+var UPGRADE_CONFIRM_QUESTION_ID = "skills-manager-upgrade-enterprise";
+var UPGRADE_DIFF_HEADING = "### \u7248\u672C\u5DEE\u5F02";
+var BLOCK_SEPARATOR = "\n\n";
+var RESOURCE_FILES_TITLE = "**\u6D89\u53CA\u8D44\u6E90\u6587\u4EF6**\uFF1A";
+var LOCAL_MODIFIED_WARNING_LABEL = "\u26A0 \u68C0\u6D4B\u5230\u672C\u5730\u4FEE\u6539";
+var RECOMMENDED_SUFFIX = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i;
+function splitRecommendedLabel(label) {
+  return RECOMMENDED_SUFFIX.test(label) ? { text: label.replace(RECOMMENDED_SUFFIX, ""), recommended: true } : { text: label, recommended: false };
+}
+function stripInlineMarkdown(raw) {
+  return raw.replace(/`([^`]+)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").trim();
+}
+function parseUpgradeConfirmDetail(detail) {
+  const result = {
+    meta: [],
+    warning: null,
+    warningIsLocalModified: false,
+    diffLines: [],
+    diffNotices: [],
+    fileChanges: [],
+    hasDiffSection: false
+  };
+  if (typeof detail !== "string" || !detail.trim()) return result;
+  const marker = BLOCK_SEPARATOR + UPGRADE_DIFF_HEADING + BLOCK_SEPARATOR;
+  const markerIdx = detail.indexOf(marker);
+  const summaryPart = markerIdx === -1 ? detail : detail.slice(0, markerIdx);
+  const diffPart = markerIdx === -1 ? "" : detail.slice(markerIdx + marker.length);
+  result.hasDiffSection = markerIdx !== -1;
+  for (const rawLine of summaryPart.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith("> ")) {
+      result.warning = stripInlineMarkdown(line.slice(2));
+      result.warningIsLocalModified = result.warning.startsWith(LOCAL_MODIFIED_WARNING_LABEL);
+      continue;
+    }
+    const bullet = /^-\s+\*\*([^*]+)\*\*[：:]\s*(.+)$/.exec(line);
+    if (bullet) {
+      result.meta.push({ label: bullet[1].trim(), value: stripInlineMarkdown(bullet[2]) });
+    } else if (line.startsWith("- ")) {
+      result.meta.push({ label: "", value: stripInlineMarkdown(line.slice(2)) });
+    }
+  }
+  if (diffPart) {
+    let inDiffFence = null;
+    for (const rawLine of diffPart.split("\n")) {
+      const trimmed = rawLine.trim();
+      if (inDiffFence !== null) {
+        if (trimmed === inDiffFence) {
+          inDiffFence = null;
+        } else if (rawLine.startsWith("@@")) {
+          result.diffLines.push({ kind: "hunk", text: rawLine });
+        } else if (rawLine.startsWith("+")) {
+          result.diffLines.push({ kind: "added", text: rawLine });
+        } else if (rawLine.startsWith("-")) {
+          result.diffLines.push({ kind: "removed", text: rawLine });
+        } else {
+          result.diffLines.push({ kind: "context", text: rawLine });
+        }
+        continue;
+      }
+      const fenceMatch = /^(`{3,})diff\s*$/.exec(trimmed);
+      if (fenceMatch) {
+        inDiffFence = fenceMatch[1];
+        continue;
+      }
+      if (!trimmed || trimmed === RESOURCE_FILES_TITLE) continue;
+      const fileMatch = /^-\s+`([+~-])\s+(.+)`$/.exec(trimmed);
+      if (fileMatch) {
+        result.fileChanges.push({
+          kind: fileMatch[1] === "+" ? "added" : fileMatch[1] === "-" ? "removed" : "modified",
+          path: fileMatch[2]
+        });
+        continue;
+      }
+      result.diffNotices.push(stripInlineMarkdown(trimmed.replace(/^-\s+/, "")));
+    }
+  }
+  return result;
+}
+
+// src/query-tool-rows.ts
 var h2 = React3.createElement;
 var QUERY_ROW_TOOL_NAMES = ["skills_search", "skills_detail"];
 var ACTION_ROW_TOOL_NAMES = ["skills_install", "skills_toggle", "skills_uninstall", "skills_update"];
 var CHAT_ROW_TOOL_NAMES = [...QUERY_ROW_TOOL_NAMES, ...ACTION_ROW_TOOL_NAMES];
 var QUERY_TURN_KEY = "skills-manager-query";
-var UPGRADE_CONFIRM_QUESTION_ID = "skills-manager-upgrade-enterprise";
 var queryRowLocales = {
   zh: {
     "queryRow.search": "\u641C\u7D22\u6280\u80FD",
@@ -19555,83 +19734,6 @@ function QueryTurnEntry(props) {
     h2("p", { className: "dssm-qentry-hint" }, t(canOpen ? "queryEntry.hint" : "queryEntry.manual"))
   );
 }
-var RECOMMENDED_SUFFIX = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i;
-var UPGRADE_DIFF_MARKER = "\n\n### \u7248\u672C\u5DEE\u5F02\n\n";
-function stripInlineMarkdown(raw) {
-  return raw.replace(/`([^`]+)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").trim();
-}
-function parseRecommendedOptionLabel(label) {
-  if (!RECOMMENDED_SUFFIX.test(label)) return { text: label, recommended: false };
-  return { text: label.replace(RECOMMENDED_SUFFIX, ""), recommended: true };
-}
-function parseUpgradeConfirmDetail(detail) {
-  const result = {
-    meta: [],
-    warning: null,
-    warningIsLocalModified: false,
-    diffLines: [],
-    diffNotices: [],
-    fileChanges: [],
-    hasDiffSection: false
-  };
-  if (typeof detail !== "string" || !detail.trim()) return result;
-  const markerIdx = detail.indexOf(UPGRADE_DIFF_MARKER);
-  const summaryPart = markerIdx === -1 ? detail : detail.slice(0, markerIdx);
-  const diffPart = markerIdx === -1 ? "" : detail.slice(markerIdx + UPGRADE_DIFF_MARKER.length);
-  result.hasDiffSection = markerIdx !== -1;
-  for (const rawLine of summaryPart.split("\n")) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    if (line.startsWith("> ")) {
-      const cleaned = stripInlineMarkdown(line.slice(2));
-      result.warning = cleaned;
-      if (cleaned.includes("\u672C\u5730\u4FEE\u6539")) result.warningIsLocalModified = true;
-      continue;
-    }
-    const bullet = /^-\s+\*\*([^*]+)\*\*[：:]\s*(.+)$/.exec(line);
-    if (bullet) {
-      result.meta.push({ label: bullet[1].trim(), value: stripInlineMarkdown(bullet[2]) });
-    } else if (line.startsWith("- ")) {
-      result.meta.push({ label: "", value: stripInlineMarkdown(line.slice(2)) });
-    }
-  }
-  if (diffPart) {
-    let inDiffFence = null;
-    for (const rawLine of diffPart.split("\n")) {
-      const trimmed = rawLine.trim();
-      if (inDiffFence !== null) {
-        if (trimmed === inDiffFence) {
-          inDiffFence = null;
-        } else if (rawLine.startsWith("@@")) {
-          result.diffLines.push({ kind: "hunk", text: rawLine });
-        } else if (rawLine.startsWith("+")) {
-          result.diffLines.push({ kind: "added", text: rawLine });
-        } else if (rawLine.startsWith("-")) {
-          result.diffLines.push({ kind: "removed", text: rawLine });
-        } else {
-          result.diffLines.push({ kind: "context", text: rawLine });
-        }
-        continue;
-      }
-      const fenceMatch = /^(`{3,})diff\s*$/.exec(trimmed);
-      if (fenceMatch) {
-        inDiffFence = fenceMatch[1];
-        continue;
-      }
-      if (!trimmed || /^\*\*涉及资源文件\*\*[：:]?$/.test(trimmed)) continue;
-      const fileMatch = /^-\s+`([+~-])\s+(.+)`$/.exec(trimmed);
-      if (fileMatch) {
-        result.fileChanges.push({
-          kind: fileMatch[1] === "+" ? "added" : fileMatch[1] === "-" ? "removed" : "modified",
-          path: fileMatch[2]
-        });
-        continue;
-      }
-      result.diffNotices.push(stripInlineMarkdown(trimmed.replace(/^-\s+/, "")));
-    }
-  }
-  return result;
-}
 function selectEnterpriseUpgradeQuestion(pending) {
   if (!plain(pending) || pending.kind !== "question") return null;
   if (!Array.isArray(pending.questions) || pending.questions.length !== 1) return null;
@@ -19649,7 +19751,9 @@ function EnterpriseUpgradeConfirmCard({ matched, t, Button: Button2 = NativeButt
   const cancelOption = allOptions.find((opt) => opt.label === "\u53D6\u6D88" || opt.label.toLowerCase() === "cancel");
   const decisionOptions = cancelOption ? allOptions.filter((opt) => opt !== cancelOption) : allOptions;
   const options = decisionOptions.length > 0 ? decisionOptions : allOptions;
-  const defaultSelected = options[0]?.label ?? "";
+  const parsed = React3.useMemo(() => parseUpgradeConfirmDetail(item.detail), [item.detail]);
+  const hasDiffContent = parsed.hasDiffSection || parsed.diffLines.length > 0 || parsed.fileChanges.length > 0 || parsed.diffNotices.length > 0;
+  const defaultSelected = parsed.warningIsLocalModified ? "" : options[0]?.label ?? "";
   const [selected, setSelected] = React3.useState(defaultSelected);
   const [diffOpen, setDiffOpen] = React3.useState(false);
   const [busy, setBusy] = React3.useState(false);
@@ -19661,8 +19765,6 @@ function EnterpriseUpgradeConfirmCard({ matched, t, Button: Button2 = NativeButt
     setBusy(false);
     setErrorText(null);
   }, [cardKey, defaultSelected]);
-  const parsed = React3.useMemo(() => parseUpgradeConfirmDetail(item.detail), [item.detail]);
-  const hasDiffContent = parsed.hasDiffSection || parsed.diffLines.length > 0 || parsed.fileChanges.length > 0 || parsed.diffNotices.length > 0;
   const submitAnswer = (label) => {
     if (busy || !label) return;
     setBusy(true);
@@ -19761,7 +19863,7 @@ function EnterpriseUpgradeConfirmCard({ matched, t, Button: Button2 = NativeButt
           { className: "dssm-qup-options", role: "radiogroup", "aria-label": item.question },
           options.map((opt, idx) => {
             const isSelected = selected === opt.label;
-            const parsedLabel = parseRecommendedOptionLabel(opt.label);
+            const parsedLabel = splitRecommendedLabel(opt.label);
             return h2(
               "button",
               {
@@ -20174,8 +20276,9 @@ function SkillBundleConfigCardWrapper(props) {
     disabled: savingLocation || !!pending,
     onLocationChange
   });
-  if (!pending && !error) return card;
-  return h3(React5.Fragment, null, card, h3("div", { role: "alert" }, pending ? props.t("mutation.pending") : error), pending?.phase === "pending" ? h3("button", { type: "button", disabled: savingLocation, onClick: () => {
+  const awaitingConfirmation = pending?.phase === "pending";
+  if (!awaitingConfirmation && !error) return card;
+  return h3(React5.Fragment, null, card, h3("div", { role: "alert" }, awaitingConfirmation ? props.t("mutation.pending") : error), awaitingConfirmation ? h3("button", { type: "button", disabled: savingLocation, onClick: () => {
     setSavingLocation(true);
     setError("");
     props.confirm().catch((reason) => setError(reason instanceof Error ? reason.message : String(reason))).finally(() => setSavingLocation(false));
@@ -20778,6 +20881,11 @@ var DICT = {
     "trash.empty": "\u56DE\u6536\u7AD9\u4E3A\u7A7A\u3002",
     "trash.deletedAt": "\u5220\u9664\u4E8E {time}",
     "trash.source": "\u6765\u6E90\uFF1A{source}",
+    "trash.originEnterprise": "\u4F01\u4E1A\u6280\u80FD\u5E93",
+    "trash.originGit": "\u6280\u80FD\u4ED3\u5E93",
+    "trash.enterpriseVersion": "\u4F01\u4E1A\u6280\u80FD\u5E93 \xB7 v{version}",
+    "trash.localModified": "\u672C\u5730\u5DF2\u4FEE\u6539",
+    "trash.restoreConflict": "\u5F53\u524D\u5DF2\u5B89\u88C5\u540C\u540D\u6280\u80FD\uFF0C\u5148\u5378\u8F7D\u6216\u79FB\u5165\u56DE\u6536\u7AD9\u540E\u518D\u6062\u590D\u3002",
     "confirm.trash.title": "\u79FB\u5230\u56DE\u6536\u7AD9\uFF1F",
     "confirm.trash.desc": "\u201C{name}\u201D\u5C06\u4ECE\u5F53\u524D\u6280\u80FD\u6765\u6E90\u79FB\u5165\u56DE\u6536\u7AD9\uFF0C\u4E4B\u540E\u53EF\u4EE5\u6062\u590D\u5230\u539F\u4F4D\u7F6E\u3002",
     "confirm.delete.title": "\u6C38\u4E45\u5220\u9664\uFF1F",
@@ -21062,6 +21170,11 @@ var DICT = {
     "trash.empty": "Trash is empty.",
     "trash.deletedAt": "Deleted {time}",
     "trash.source": "Source: {source}",
+    "trash.originEnterprise": "Enterprise skills",
+    "trash.originGit": "Skill repo",
+    "trash.enterpriseVersion": "Enterprise \xB7 v{version}",
+    "trash.localModified": "Modified locally",
+    "trash.restoreConflict": "A skill with this name is currently installed. Uninstall or move it to Trash first before restoring.",
     "confirm.trash.title": "Move to trash?",
     "confirm.trash.desc": "\u201C{name}\u201D will move out of its current skill source and can be restored to the same location later.",
     "confirm.delete.title": "Delete forever?",
@@ -21321,7 +21434,7 @@ var ROOT_PATH_LOCALES = {
 };
 Object.assign(DICT.zh, ROOT_PATH_LOCALES.zh, managementLocales.zh, nacosLocales.zh, gitReposLocales.zh, destinationLocales.zh, sidebarLocales.zh, queryRowLocales.zh);
 Object.assign(DICT.en, ROOT_PATH_LOCALES.en, managementLocales.en, nacosLocales.en, gitReposLocales.en, destinationLocales.en, sidebarLocales.en, queryRowLocales.en);
-var CSS = destinationCss + sidebarEntryCss + `.dssm-section-card{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;padding:18px 20px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,16px);margin-bottom:16px}.dssm-sources{display:flex;flex-direction:column;gap:9px}.dssm-source-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.dssm-source-toggle:focus-visible{outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary));outline-offset:2px}.dssm-fold-chevron{flex:none;color:var(--dsw-alias-label-tertiary);transform:rotate(-90deg);transition:transform 160ms ease}.dssm-fold-chevron.is-open{transform:rotate(0deg)}@media (prefers-reduced-motion:reduce){.dssm-fold-chevron{transition:none}}.dssm-drag-handle{cursor:grab;color:var(--dsw-alias-label-tertiary,#888);font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center;width:16px;height:22px;border-radius:var(--dsw-radius-sm,8px);flex-shrink:0;user-select:none;transition:color 0.15s}.dssm-skill-row:hover .dssm-drag-handle{color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-drag-handle:active{cursor:grabbing}.dssm-cat.drag-over{border-color:var(--dsw-alias-brand-primary,#3b82f6);box-shadow:0 0 0 1px var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row.dragging{opacity:0.4;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-interactive-bg-hover,transparent))}.dssm-skill-row.is-located{animation:dssm-located 2.4s ease-out}@keyframes dssm-located{0%,60%{box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary,#3b82f6);background:var(--dsw-alias-interactive-bg-hover,rgba(59,130,246,.08))}100%{box-shadow:inset 0 0 0 2px transparent;background:transparent}}@media (prefers-reduced-motion:reduce){.dssm-skill-row.is-located{animation:none;box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary,#3b82f6)}}.dssm-skill-row.drop-before{box-shadow:inset 0 2px 0 var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row.drop-after{box-shadow:inset 0 -2px 0 var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row{display:flex;align-items:center;gap:8px;margin:0;padding:11px 13px;border:0;border-top:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:0;background:transparent}.dssm-skill-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}.dssm-skill-actions{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:nowrap}.dssm-skill-desc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;line-height:18px}.dssm-icon-danger{color:var(--dsw-alias-state-error-primary,#ef7272)}.dssm-skill-row .dssm-name{font-size:14px;font-weight:650;color:var(--dsw-alias-label-primary,#eeeeee)}.dssm-skill-actions{display:flex;align-items:center;gap:8px;flex:none}.dssm-textarea{box-sizing:border-box;display:block;width:100%;min-height:160px;margin:0;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;resize:vertical}.dssm-textarea:focus,.dssm-textarea:focus-visible{outline:none;border-color:var(--dsw-alias-state-business-primary)}.dssm-textarea[readonly]{resize:none}.dssm-source-actions{display:flex;flex:none;align-items:center;gap:8px;margin-left:12px}.dssm-cat{margin:0 10px 8px;border:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:var(--dsw-radius-lg,16px)}.dssm-cat-head{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 8px 0 6px}.dssm-cat-main{display:flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:36px;padding:4px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.dssm-cat-title{font-size:14px;font-weight:700;display:inline-flex;align-items:center}.dssm-cat-note{margin:2px 16px 8px}.dssm-fallback{margin-top:4px;color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-section{box-sizing:border-box;display:flex;width:100%;min-width:0;padding:2px 0 36px;container-type:inline-size;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary,#eeeeee);font-family:inherit}.dssm-head{display:flex;flex-direction:column;align-items:stretch;gap:16px}.dssm-title-block{min-width:0}.dssm-title-row{display:flex;align-items:center;gap:8px 12px;min-width:0;flex-wrap:wrap}.dssm-title{margin:0;font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.4px;white-space:nowrap}.dssm-desc{margin:12px 0 0;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:14px;line-height:22px}.dssm-upload-link:focus-visible,.dssm-file-remove:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,var(--dsw-alias-label-primary,#f2f2f2));outline-offset:2px}.dssm-stat strong{margin-right:4px;color:var(--dsw-alias-label-primary,#eeeeee);font-size:14px;font-weight:650}.dssm-filters{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;width:100%!important;min-width:0;box-sizing:border-box}.dssm-filter-actions{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}.dssm-filters .dssm-source-filter,.dssm-filters .dssm-status-filter,.dssm-filters .dssm-project-filter,.dssm-filters .dssm-menu-select-wrap,.dssm-filters span[class*="_root_"],.dssm-filters .dssm-source-select-menu,.dssm-filters .dssm-menu-select-trigger{width:auto!important;min-width:0!important;display:inline-flex!important;flex:none}.dssm-field .dssm-menu-select-wrap,.dssm-destination-pair .dssm-menu-select-wrap,.dssm-destination-pair span[class*="_root_"]{display:flex!important;width:100%!important;min-width:0!important;height:auto!important;padding:0!important;margin:0!important;border:0!important;background:transparent!important}.dssm-destination-pair .dssm-menu-select-trigger,.dssm-form .dssm-menu-select-trigger{display:flex!important;width:100%!important;height:36px!important;border-radius:var(--dsw-radius-md,10px)!important;padding:0 12px!important;box-sizing:border-box!important}.dssm-source-select-menu{min-width:130px;max-width:280px}.dssm-menu-select-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:6px;height:32px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;cursor:pointer;user-select:none;width:max-content;min-width:8em;transition:border-color 120ms ease,background 120ms ease}.dssm-menu-select-trigger:hover:not(:disabled){border-color:var(--dsw-alias-border-l3,#555)}.dssm-menu-select-trigger.is-open,.dssm-menu-select-trigger:focus-visible{border-color:var(--dsw-alias-brand-primary)!important;outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))!important;outline-offset:0!important}.dssm-menu-select-trigger:disabled{opacity:.5;cursor:default}.dssm-menu-select-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;text-align:left}.dssm-menu-select-arrow{color:var(--dsw-alias-label-secondary);flex-shrink:0}.dssm-count{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;white-space:nowrap;flex:none}.dssm-name{overflow-wrap:anywhere;font-size:13px;font-weight:570}.dssm-note{overflow-wrap:anywhere;margin-top:2px;color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:11px;line-height:17px}.dssm-enabled{color:var(--dsw-alias-state-success-primary,#51b976);font-size:12px;white-space:nowrap}.dssm-disabled{color:var(--dsw-alias-state-warn-primary,#d49245);font-size:12px;white-space:nowrap}.dssm-shadowed{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;white-space:nowrap}.dssm-trash-count{padding:2px 7px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:11px}.dssm-empty{padding:25px 14px;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;text-align:center}.dssm-feedback{padding:9px 11px;border:0.5px solid var(--dsw-alias-border-l2,#494949);border-radius:var(--dsw-radius-lg,16px);color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:12px}.dssm-warning{border-color:var(--dsw-alias-state-warn-primary,#d49245);color:var(--dsw-alias-state-warn-primary,#d49245)}.dssm-error{border-color:var(--dsw-alias-state-error-primary,#ef7272);color:var(--dsw-alias-state-error-primary,#ef7272)}.dssm-form,.dssm-field{display:flex;flex-direction:column}.dssm-form{gap:12px}.dssm-detail{display:flex;flex-direction:column;gap:12px;min-width:0}.dssm-detail .dssm-desc{margin:0}.dssm-field{gap:6px}.dssm-label{font-size:12px;color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-help{margin:0;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;line-height:18px}.dssm-batch-list{display:flex;flex-direction:column;gap:6px;max-height:360px;overflow-y:auto;margin:12px 0;padding:2px}.dssm-batch-item{display:flex;align-items:center;gap:10px;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));cursor:pointer;user-select:none;transition:background 0.15s,border-color 0.15s}.dssm-batch-item:hover{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-interactive-bg-hover,transparent));border-color:var(--dsw-alias-border-l2,#494949)}.dssm-batch-item.selected{border-color:var(--dsw-alias-brand-primary,#3b82f6);background:var(--dsw-alias-state-business-tertiary)}.dssm-batch-check{flex:none;gap:0!important;font-size:0;line-height:0}.dssm-batch-check>span,.dssm-batch-check>span *{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.dssm-batch-info{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}.dssm-batch-name-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.dssm-batch-name{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary,#eee);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dssm-batch-cat-tag{font-size:10px;padding:1px 6px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary,#b9b9b9);white-space:nowrap;flex-shrink:0}.dssm-batch-desc{font-size:12px;line-height:16px;color:var(--dsw-alias-label-tertiary,#a0a0a0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}.dssm-modal-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}.dssm-form+.dssm-modal-actions{margin-top:18px;padding-top:14px;border-top:1px solid var(--dsw-alias-border-l2)}.dssm-hidden-input{display:none}.dssm-dropzone{box-sizing:border-box;display:flex;width:100%;min-height:170px;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:22px;border:1px dashed var(--dsw-alias-border-l3,#555555);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9);transition:border-color 180ms ease,background 180ms ease}.dssm-dropzone:hover,.dssm-dropzone-active{border-color:var(--dsw-alias-brand-primary,var(--dsw-alias-label-primary,#f2f2f2));background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12))}.dssm-dropzone-title{color:var(--dsw-alias-label-primary,#eeeeee);font-size:14px;font-weight:620}.dssm-dropzone-copy{font-size:12px;line-height:18px;text-align:center}.dssm-upload-choices{display:flex;align-items:center;gap:7px}.dssm-upload-link,.dssm-file-remove{padding:0;border:0;background:transparent;font:inherit;font-size:12px;cursor:pointer}.dssm-upload-link{color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-upload-link:hover{color:var(--dsw-alias-label-primary,#eeeeee);text-decoration:underline}.dssm-upload-link:disabled{opacity:.45;cursor:default}.dssm-upload-divider{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px}.dssm-file{display:flex;align-items:center;gap:9px;padding:10px 11px;border:0.5px solid var(--dsw-alias-border-l2,#494949);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-primary,#eeeeee);font-size:12px}.dssm-file-kind{display:inline-flex;min-width:30px;height:24px;align-items:center;justify-content:center;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:9px;font-weight:700}.dssm-file-name{min-width:0;overflow:hidden;flex:1;text-overflow:ellipsis;white-space:nowrap}.dssm-file-meta{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;white-space:nowrap}.dssm-file-remove{width:24px;height:24px;color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:18px}.dssm-upload-requirements{padding:1px 1px 0}.dssm-upload-requirements ul{display:flex;margin:7px 0 0;padding-left:18px;flex-direction:column;gap:5px;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;line-height:17px}.dssm-detail-path{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:14px;line-height:22px}.dssm-diag{font-size:14px;line-height:22px}.dssm-detail-path{padding:8px 10px;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9);word-break:break-all}.dssm-diag{padding:8px 10px;border-left:2px solid var(--dsw-alias-state-warn-primary,#d49245);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-trash-panel{display:flex;flex-direction:column;gap:10px}.dssm-trash-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:11px 13px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.2));border-radius:var(--dsw-radius-xl,20px);background:transparent}.dssm-trash-main{min-width:0;display:flex;flex-direction:column;gap:6px}.dssm-trash-item .dssm-name{font-size:14px;line-height:20px;color:var(--dsw-alias-label-primary,inherit)}.dssm-trash-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary,#909090);overflow-wrap:anywhere}.dssm-trash-source{min-width:0;background:transparent;color:var(--dsw-alias-label-tertiary,#a0a0a0)}.dssm-trash-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+var CSS = destinationCss + sidebarEntryCss + `.dssm-section-card{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;padding:18px 20px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,16px);margin-bottom:16px}.dssm-sources{display:flex;flex-direction:column;gap:9px}.dssm-source-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.dssm-source-toggle:focus-visible{outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary));outline-offset:2px}.dssm-fold-chevron{flex:none;color:var(--dsw-alias-label-tertiary);transform:rotate(-90deg);transition:transform 160ms ease}.dssm-fold-chevron.is-open{transform:rotate(0deg)}@media (prefers-reduced-motion:reduce){.dssm-fold-chevron{transition:none}}.dssm-drag-handle{cursor:grab;color:var(--dsw-alias-label-tertiary,#888);font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center;width:16px;height:22px;border-radius:var(--dsw-radius-sm,8px);flex-shrink:0;user-select:none;transition:color 0.15s}.dssm-skill-row:hover .dssm-drag-handle{color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-drag-handle:active{cursor:grabbing}.dssm-cat.drag-over{border-color:var(--dsw-alias-brand-primary,#3b82f6);box-shadow:0 0 0 1px var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row.dragging{opacity:0.4;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-interactive-bg-hover,transparent))}.dssm-skill-row.is-located{animation:dssm-located 2.4s ease-out}@keyframes dssm-located{0%,60%{box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary,#3b82f6);background:var(--dsw-alias-interactive-bg-hover,rgba(59,130,246,.08))}100%{box-shadow:inset 0 0 0 2px transparent;background:transparent}}@media (prefers-reduced-motion:reduce){.dssm-skill-row.is-located{animation:none;box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary,#3b82f6)}}.dssm-skill-row.drop-before{box-shadow:inset 0 2px 0 var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row.drop-after{box-shadow:inset 0 -2px 0 var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row{display:flex;align-items:center;gap:8px;margin:0;padding:11px 13px;border:0;border-top:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:0;background:transparent}.dssm-skill-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}.dssm-skill-actions{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:nowrap}.dssm-skill-desc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;line-height:18px}.dssm-icon-danger{color:var(--dsw-alias-state-error-primary,#ef7272)}.dssm-skill-row .dssm-name{font-size:14px;font-weight:650;color:var(--dsw-alias-label-primary,#eeeeee)}.dssm-skill-actions{display:flex;align-items:center;gap:8px;flex:none}.dssm-textarea{box-sizing:border-box;display:block;width:100%;min-height:160px;margin:0;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;resize:vertical}.dssm-textarea:focus,.dssm-textarea:focus-visible{outline:none;border-color:var(--dsw-alias-state-business-primary)}.dssm-textarea[readonly]{resize:none}.dssm-source-actions{display:flex;flex:none;align-items:center;gap:8px;margin-left:12px}.dssm-cat{margin:0 10px 8px;border:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:var(--dsw-radius-lg,16px)}.dssm-cat-head{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 8px 0 6px}.dssm-cat-main{display:flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:36px;padding:4px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.dssm-cat-title{font-size:14px;font-weight:700;display:inline-flex;align-items:center}.dssm-cat-note{margin:2px 16px 8px}.dssm-fallback{margin-top:4px;color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-section{box-sizing:border-box;display:flex;width:100%;min-width:0;padding:2px 0 36px;container-type:inline-size;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary,#eeeeee);font-family:inherit}.dssm-head{display:flex;flex-direction:column;align-items:stretch;gap:16px}.dssm-title-block{min-width:0}.dssm-title-row{display:flex;align-items:center;gap:8px 12px;min-width:0;flex-wrap:wrap}.dssm-title{margin:0;font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.4px;white-space:nowrap}.dssm-desc{margin:12px 0 0;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:14px;line-height:22px}.dssm-upload-link:focus-visible,.dssm-file-remove:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,var(--dsw-alias-label-primary,#f2f2f2));outline-offset:2px}.dssm-stat strong{margin-right:4px;color:var(--dsw-alias-label-primary,#eeeeee);font-size:14px;font-weight:650}.dssm-filters{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;width:100%!important;min-width:0;box-sizing:border-box}.dssm-filter-actions{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}.dssm-filters .dssm-source-filter,.dssm-filters .dssm-status-filter,.dssm-filters .dssm-project-filter,.dssm-filters .dssm-menu-select-wrap,.dssm-filters span[class*="_root_"],.dssm-filters .dssm-source-select-menu,.dssm-filters .dssm-menu-select-trigger{width:auto!important;min-width:0!important;display:inline-flex!important;flex:none}.dssm-field .dssm-menu-select-wrap,.dssm-destination-pair .dssm-menu-select-wrap,.dssm-destination-pair span[class*="_root_"]{display:flex!important;width:100%!important;min-width:0!important;height:auto!important;padding:0!important;margin:0!important;border:0!important;background:transparent!important}.dssm-destination-pair .dssm-menu-select-trigger,.dssm-form .dssm-menu-select-trigger{display:flex!important;width:100%!important;height:36px!important;border-radius:var(--dsw-radius-md,10px)!important;padding:0 12px!important;box-sizing:border-box!important}.dssm-source-select-menu{min-width:130px;max-width:280px}.dssm-menu-select-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:6px;height:32px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;cursor:pointer;user-select:none;width:max-content;min-width:8em;transition:border-color 120ms ease,background 120ms ease}.dssm-menu-select-trigger:hover:not(:disabled){border-color:var(--dsw-alias-border-l3,#555)}.dssm-menu-select-trigger.is-open,.dssm-menu-select-trigger:focus-visible{border-color:var(--dsw-alias-brand-primary)!important;outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))!important;outline-offset:0!important}.dssm-menu-select-trigger:disabled{opacity:.5;cursor:default}.dssm-menu-select-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;text-align:left}.dssm-menu-select-arrow{color:var(--dsw-alias-label-secondary);flex-shrink:0}.dssm-count{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;white-space:nowrap;flex:none}.dssm-name{overflow-wrap:anywhere;font-size:13px;font-weight:570}.dssm-note{overflow-wrap:anywhere;margin-top:2px;color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:11px;line-height:17px}.dssm-enabled{color:var(--dsw-alias-state-success-primary,#51b976);font-size:12px;white-space:nowrap}.dssm-disabled{color:var(--dsw-alias-state-warn-primary,#d49245);font-size:12px;white-space:nowrap}.dssm-shadowed{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;white-space:nowrap}.dssm-trash-count{padding:2px 7px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:11px}.dssm-empty{padding:25px 14px;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;text-align:center}.dssm-feedback{padding:9px 11px;border:0.5px solid var(--dsw-alias-border-l2,#494949);border-radius:var(--dsw-radius-lg,16px);color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:12px}.dssm-warning{border-color:var(--dsw-alias-state-warn-primary,#d49245);color:var(--dsw-alias-state-warn-primary,#d49245)}.dssm-error{border-color:var(--dsw-alias-state-error-primary,#ef7272);color:var(--dsw-alias-state-error-primary,#ef7272)}.dssm-form,.dssm-field{display:flex;flex-direction:column}.dssm-form{gap:12px}.dssm-detail{display:flex;flex-direction:column;gap:12px;min-width:0}.dssm-detail .dssm-desc{margin:0}.dssm-field{gap:6px}.dssm-label{font-size:12px;color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-help{margin:0;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;line-height:18px}.dssm-batch-list{display:flex;flex-direction:column;gap:6px;max-height:360px;overflow-y:auto;margin:12px 0;padding:2px}.dssm-batch-item{display:flex;align-items:center;gap:10px;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));cursor:pointer;user-select:none;transition:background 0.15s,border-color 0.15s}.dssm-batch-item:hover{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-interactive-bg-hover,transparent));border-color:var(--dsw-alias-border-l2,#494949)}.dssm-batch-item.selected{border-color:var(--dsw-alias-brand-primary,#3b82f6);background:var(--dsw-alias-state-business-tertiary)}.dssm-batch-check{flex:none;gap:0!important;font-size:0;line-height:0}.dssm-batch-check>span,.dssm-batch-check>span *{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.dssm-batch-info{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}.dssm-batch-name-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.dssm-batch-name{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary,#eee);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dssm-batch-cat-tag{font-size:10px;padding:1px 6px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary,#b9b9b9);white-space:nowrap;flex-shrink:0}.dssm-batch-desc{font-size:12px;line-height:16px;color:var(--dsw-alias-label-tertiary,#a0a0a0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}.dssm-modal-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}.dssm-form+.dssm-modal-actions{margin-top:18px;padding-top:14px;border-top:1px solid var(--dsw-alias-border-l2)}.dssm-hidden-input{display:none}.dssm-dropzone{box-sizing:border-box;display:flex;width:100%;min-height:170px;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:22px;border:1px dashed var(--dsw-alias-border-l3,#555555);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9);transition:border-color 180ms ease,background 180ms ease}.dssm-dropzone:hover,.dssm-dropzone-active{border-color:var(--dsw-alias-brand-primary,var(--dsw-alias-label-primary,#f2f2f2));background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12))}.dssm-dropzone-title{color:var(--dsw-alias-label-primary,#eeeeee);font-size:14px;font-weight:620}.dssm-dropzone-copy{font-size:12px;line-height:18px;text-align:center}.dssm-upload-choices{display:flex;align-items:center;gap:7px}.dssm-upload-link,.dssm-file-remove{padding:0;border:0;background:transparent;font:inherit;font-size:12px;cursor:pointer}.dssm-upload-link{color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-upload-link:hover{color:var(--dsw-alias-label-primary,#eeeeee);text-decoration:underline}.dssm-upload-link:disabled{opacity:.45;cursor:default}.dssm-upload-divider{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px}.dssm-file{display:flex;align-items:center;gap:9px;padding:10px 11px;border:0.5px solid var(--dsw-alias-border-l2,#494949);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-primary,#eeeeee);font-size:12px}.dssm-file-kind{display:inline-flex;min-width:30px;height:24px;align-items:center;justify-content:center;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:9px;font-weight:700}.dssm-file-name{min-width:0;overflow:hidden;flex:1;text-overflow:ellipsis;white-space:nowrap}.dssm-file-meta{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;white-space:nowrap}.dssm-file-remove{width:24px;height:24px;color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:18px}.dssm-upload-requirements{padding:1px 1px 0}.dssm-upload-requirements ul{display:flex;margin:7px 0 0;padding-left:18px;flex-direction:column;gap:5px;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;line-height:17px}.dssm-detail-path{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:14px;line-height:22px}.dssm-diag{font-size:14px;line-height:22px}.dssm-detail-path{padding:8px 10px;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9);word-break:break-all}.dssm-diag{padding:8px 10px;border-left:2px solid var(--dsw-alias-state-warn-primary,#d49245);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-trash-panel{display:flex;flex-direction:column;gap:10px}.dssm-trash-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:11px 13px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.2));border-radius:var(--dsw-radius-xl,20px);background:transparent}.dssm-trash-main{min-width:0;display:flex;flex-direction:column;gap:6px}.dssm-trash-title{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}.dssm-trash-conflict{font-size:11px;line-height:17px;color:var(--dsw-alias-state-warn-primary,#d49245)}.dssm-trash-item .dssm-name{font-size:14px;line-height:20px;color:var(--dsw-alias-label-primary,inherit)}.dssm-trash-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary,#909090);overflow-wrap:anywhere}.dssm-trash-source{min-width:0;background:transparent;color:var(--dsw-alias-label-tertiary,#a0a0a0)}.dssm-trash-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @container(max-width:400px){}@media(max-width:760px){}@media(max-width:720px){.dssm-title-row{flex-wrap:wrap}}@container(max-width:520px){.dssm-trash-item{grid-template-columns:minmax(0,1fr)}.dssm-skill-row{flex-wrap:wrap}.dssm-skill-actions{width:100%;margin-inline-start:0;justify-content:flex-end}.dssm-trash-actions{justify-content:flex-end}.dssm-head{flex-direction:column}.dssm-filters{flex-wrap:wrap}.dssm-filters .dssm-source-filter .dssm-menu-select-wrap,.dssm-filters .dssm-status-filter .dssm-menu-select-wrap,.dssm-filters .dssm-project-filter .dssm-menu-select-wrap{width:100%!important;display:flex!important}.dssm-filters .dssm-source-filter .dssm-menu-select-trigger,.dssm-filters .dssm-status-filter .dssm-menu-select-trigger,.dssm-filters .dssm-project-filter .dssm-menu-select-trigger{width:100%!important;min-width:0!important}}.dssm-row-state{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .dssm-enable-switch{box-sizing:border-box;position:relative;flex:0 0 auto;width:36px;height:20px;padding:2px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-border-l3,#555);cursor:pointer}.dssm-enable-switch[aria-checked=true]{background:var(--dsw-alias-brand-primary)}.dssm-enable-switch:disabled{cursor:default;opacity:.5}.dssm-enable-switch:focus-visible{outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}.dssm-enable-switch-thumb{display:block;width:16px;height:16px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-label-primary-foreground,#fff);transition:transform 120ms ease;pointer-events:none}.dssm-enable-switch[aria-checked=false] .dssm-enable-switch-thumb{background:var(--dsw-alias-switch-thumb,#fff)}.dssm-enable-switch[aria-checked=true] .dssm-enable-switch-thumb{transform:translateX(16px)}
 .dssm-icon-action{box-sizing:border-box;width:22px;min-width:22px;height:22px;padding:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary,#b9b9b9);border-color:var(--dsw-alias-border-l2,#494949);border-style:solid;border-width:0.5px}.dssm-icon-action:not(:disabled):not(.dssm-icon-danger):hover{color:var(--dsw-alias-link,#4176e6)!important;border-color:var(--dsw-alias-link,#4176e6)!important}.dssm-icon-action.dssm-icon-danger{color:var(--dsw-alias-state-error-primary,#ef7272);border-color:var(--dsw-alias-state-error-primary,#ef7272)}.dssm-btn-danger:not(:disabled){color:var(--dsw-alias-state-error-primary,#ef7272)}
@@ -21588,8 +21701,8 @@ function moreIcon() {
     return h4("circle", { key: cx, cx, cy: 8, r: 1.15, fill: "none", stroke: "currentColor", strokeWidth: 1.5 });
   }));
 }
-function iconButton(label, icon, onClick, danger, disabled) {
-  return h4(import_dsh_client_ui_primitives4.Button, { variant: "outline", size: "sm", className: "dssm-icon-action" + (danger ? " dssm-icon-danger" : ""), disabled, "aria-label": label, title: label, icon, style: { width: 22, minWidth: 22, height: 22, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--dsw-radius-sm, 8px)" }, onClick });
+function iconButton(label, icon, onClick, danger, disabled, tooltip) {
+  return h4(import_dsh_client_ui_primitives4.Button, { variant: "outline", size: "sm", className: "dssm-icon-action" + (danger ? " dssm-icon-danger" : ""), disabled, "aria-label": label, title: tooltip || label, icon, style: { width: 22, minWidth: 22, height: 22, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--dsw-radius-sm, 8px)" }, onClick });
 }
 function filterActionButton(label, icon, onClick, disabled) {
   return h4(import_dsh_client_ui_primitives4.Button, {
@@ -23205,27 +23318,41 @@ function SkillManagerView(props) {
       "div",
       { key: "trash", id: "dssm-scope-panel", role: "tabpanel", "aria-labelledby": "dssm-tab-trash", className: "dssm-trash-panel" },
       data.trash.length ? data.trash.map(function(item) {
+        var isProject = item.root && item.root.scope === "project";
+        var conflict = item.restoreConflict === true || !isProject && allRoots.some(function(root4) {
+          return root4.key === (item.root?.key || "dsh") && (root4.skills || []).some(function(skill) {
+            return skill.name === item.name;
+          });
+        });
+        var originBadge = item.originType === "enterprise" ? item.skillVersion ? t("trash.enterpriseVersion", { version: item.skillVersion }) : t("trash.originEnterprise") : item.originType === "git" ? item.originLabel ? item.skillVersion ? item.originLabel + " \xB7 " + item.skillVersion : item.originLabel : item.skillVersion ? t("trash.originGit") + " \xB7 " + item.skillVersion : t("trash.originGit") : null;
         return h4(
           "div",
           { key: item.id, className: "dssm-trash-item", role: "group", "aria-label": item.name },
           h4(
             "div",
             { className: "dssm-trash-main" },
-            h4("div", { className: "dssm-name" }, item.name),
+            h4(
+              "div",
+              { className: "dssm-trash-title" },
+              h4("span", { className: "dssm-name" }, item.name),
+              originBadge ? h4(HostTag, { tone: "neutral" }, originBadge) : null,
+              item.localModified ? h4(HostTag, { tone: "warning" }, t("trash.localModified")) : null
+            ),
             h4(
               "div",
               { className: "dssm-trash-meta" },
               h4("time", { dateTime: item.deletedAt }, t("trash.deletedAt", { time: formatTrashTime(t, item.deletedAt) })),
               h4("span", { className: "dssm-trash-source" }, t("trash.source", { source: trashRootLabel(item) }))
-            )
+            ),
+            conflict ? h4("div", { className: "dssm-trash-conflict", role: "status" }, t("trash.restoreConflict")) : null
           ),
           h4(
             "div",
             { className: "dssm-trash-actions" },
             iconButton(t("btn.restore"), strokeIcon("M3.5 6.5A4.5 4.5 0 1 1 5 11.5M3.5 3.5v3h3"), function() {
-              post2("/trash-restore", trashRestoreBody(item), "result.restored", { name: item.name }).catch(function() {
+              if (!conflict) post2("/trash-restore", trashRestoreBody(item), "result.restored", { name: item.name }).catch(function() {
               });
-            }, false, busy),
+            }, false, busy || conflict, conflict ? t("trash.restoreConflict") : t("btn.restore")),
             iconButton(t("btn.delete.forever"), strokeIcon("M3.5 4.5h9M6.5 4.5V3h3v1.5M5 4.5l.7 8.5h4.6L11 4.5"), function() {
               setModal({ type: "delete-confirm", id: item.id, name: item.name });
             }, true, busy)
@@ -23919,9 +24046,9 @@ function SkillManagerView(props) {
     }).catch(function() {
     });
   }, "danger", busy)) }));
-  if (pendingMutation) content3.unshift(h4("div", { key: "pending-operation", className: "dssm-feedback dssm-warning", role: "alert" }, t("mutation.pending"), pendingMutation.phase === "pending" ? hostButton(t("mutation.check"), function() {
+  if (pendingMutation?.phase === "pending") content3.unshift(h4("div", { key: "pending-operation", className: "dssm-feedback dssm-warning", role: "alert" }, t("mutation.pending"), hostButton(t("mutation.check"), function() {
     void confirmMutation();
-  }, "outline", bs[0]) : null, pendingMutation.phase === "pending" && canDismissPending ? hostButton(t("mutation.dismiss"), function() {
+  }, "outline", bs[0]), canDismissPending ? hostButton(t("mutation.dismiss"), function() {
     void dismissMutation();
   }, "outline", bs[0]) : null));
   return h4("section", { className: "dssm-section" }, content3);

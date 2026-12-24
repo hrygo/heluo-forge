@@ -145,7 +145,7 @@ async function harness(t, initial = {}) {
       const input = JSON.parse(init.body);
       const item = data.items.find(item => item.name === input.skillName && item.version === input.version);
       if (item) (item.installations ||= []).push({ ...(input.workspace ? { workspace: input.workspace } : {}), state: 'downloaded' });
-      return { name: input.skillName, root: '/workspace/skills' };
+      return { name: input.skillName, root: '/workspace/skills', enabled: input.enableAfterInstall === true };
     }
     throw new Error('Unexpected API: ' + path);
   };
@@ -231,6 +231,7 @@ test('项目状态按规范根匹配，支持登记子目录及 Windows 路径�
     await ui.click('查看详情'); await ui.click('项目技能');
     await ui.event(() => ui.renderer.root.findByType('select').props.onChange({ target: { value: registered } }));
     assert.equal(ui.button('已下载').props.disabled, true);
+    assert.ok(!ui.body().includes('下载后自动启用') && !ui.body().includes('下载后需手动启用'), 'installed dialog must not show download enable hints');
     await ui.click('前往项目技能');
     assert.equal(ui.navigated[0].workspace, registered);
   }
@@ -244,24 +245,34 @@ test('发现仅请求 Nacos，详情渲染说明和资源且无工作区时回�
   assert.equal(ui.renderer.root.findAllByType('h1')[0].children[0], 'Instructions');
   assert.ok(ui.body().includes('完整资源（2 个文件）'));
   assert.equal(ui.renderer.root.findAllByType('select').length, 0);
+  const enableBox = ui.renderer.root.findAllByType('input').find(node => node.props.type === 'checkbox');
+  assert.ok(enableBox, 'new download dialog shows enableAfterInstall checkbox');
+  assert.equal(enableBox.props.checked, true, 'enableAfterInstall defaults to checked');
   await ui.click('下载到本地');
   const { operationId, ...selection } = JSON.parse(ui.calls.find(call => call.path === '/nacos/install').init.body);
   assert.match(operationId, /^[a-f0-9-]{36}$/);
-  assert.deepEqual(selection, { skillName: 'example-skill', version: skillVersion, root: 'dsh' });
-  assert.equal(ui.refreshed, 1); assert.ok(ui.body().includes('当前为禁用状态'));
+  assert.deepEqual(selection, { skillName: 'example-skill', version: skillVersion, root: 'dsh', enableAfterInstall: true });
+  assert.equal(ui.refreshed, 1); assert.ok(ui.body().includes('已下载并启用 example-skill'));
   await ui.click('前往全局技能');
   assert.deepEqual(ui.navigated, [{ name: 'example-skill', scope: 'user', workspace: '' }]);
   assert.ok(ui.calls.every(call => call.path.startsWith('/nacos/') || ['/state', '/workspaces'].includes(call.path)));
 });
 
-test('项目下载默认选中可用工作区且只传登记路径，成功定位不丢失所选项目', async t => {
+test('项目下载默认选中可用工作区且只传登记路径，取消勾选自动启用则以停用态安装', async t => {
   const ui = await harness(t); await ui.click('查看详情');
   assert.equal(ui.renderer.root.findByType('select').props.value, '/project');
   assert.equal(ui.button('下载到本地').props.disabled, false);
+  const enableBox = ui.renderer.root.findAllByType('input').find(node => node.props.type === 'checkbox');
+  assert.equal(enableBox.props.checked, true);
+  assert.ok(ui.body().includes('下载后自动启用'));
+  assert.ok(!ui.body().includes('下载后自动启用（可取消勾选）'), 'footer must not duplicate the checkbox hint');
+  await ui.event(() => enableBox.props.onChange({ target: { checked: false } }));
+  assert.ok(ui.body().includes('下载后需手动启用'));
   await ui.click('下载到本地'); await ui.click('前往项目技能');
   const { operationId, ...selection } = JSON.parse(ui.calls.find(call => call.path === '/nacos/install').init.body);
   assert.match(operationId, /^[a-f0-9-]{36}$/);
-  assert.deepEqual(selection, { skillName: 'example-skill', version: '1.0.0', workspace: '/project' });
+  assert.deepEqual(selection, { skillName: 'example-skill', version: '1.0.0', workspace: '/project', enableAfterInstall: false });
+  assert.ok(ui.body().includes('当前为禁用状态'));
   assert.deepEqual(ui.navigated, [{ name: 'example-skill', scope: 'workspace', workspace: '/project' }]);
 });
 
@@ -600,7 +611,8 @@ test('卡片与详情展示可更新徽章，点击「查看变更并升级」�
   assert.ok(ui.body().includes('可更新 v1.0.0 → v1.1.0 · 本地已修改'));
 
   await ui.click('查看详情');
-  await ui.click('全局技能');
+  // 存在全局可更新副本时，即使存在已登记项目工作区也自动定位到可升级位置，直接展示「查看变更并升级」按钮
+  assert.equal(ui.button('全局技能').props['aria-pressed'], true);
   assert.ok(ui.body().includes('当前已安装 v1.0.0（本地已修改），可升级至 v1.1.0'));
   assert.ok(ui.button('查看变更并升级'));
 
@@ -619,7 +631,7 @@ test('卡片与详情展示可更新徽章，点击「查看变更并升级」�
   const checkboxes = ui.renderer.root.findAllByType('input').filter(node => node.props.type === 'checkbox');
   assert.equal(checkboxes.length, 2, 'shows both overwrite confirmation and keepEnabled checkboxes');
   assert.equal(checkboxes[0].props.checked, false);
-  assert.equal(checkboxes[1].props.checked, true, 'keepEnabled defaults to checked for currently enabled skill');
+  assert.equal(checkboxes[1].props.checked, true, 'keepEnabled defaults to checked');
 
   await ui.event(() => checkboxes[0].props.onChange({ target: { checked: true } }));
   assert.equal(ui.button('确认覆盖并升级').props.disabled, false);
@@ -633,6 +645,23 @@ test('卡片与详情展示可更新徽章，点击「查看变更并升级」�
   assert.equal(sent.token, 'b'.repeat(64));
   assert.ok(ui.body().includes('已将 example-skill 从 v1.0.0 升级至 v1.1.0，并保持启用状态'));
   assert.equal(ui.refreshed, 1);
+
+  // Unchecking keepEnabled sends keepEnabled: false and shows disabled notice
+  const uiDisable = await harness(t, { diffLocalModified: false, diffCurrentlyEnabled: true });
+  uiDisable.data.items = [{
+    name: 'example-skill', description: 'Example', version: '1.1.0', namespaceId: 'public', downloadCount: 42,
+    installations: [{ state: 'update', updateAvailable: { from: '1.0.0', to: '1.1.0', localModified: false } }],
+  }];
+  await uiDisable.click(refreshButton);
+  await uiDisable.click('查看详情');
+  await uiDisable.click('查看变更并升级');
+  const keepBox = uiDisable.renderer.root.findAllByType('input').find(node => node.props.type === 'checkbox');
+  assert.equal(keepBox.props.checked, true);
+  await uiDisable.event(() => keepBox.props.onChange({ target: { checked: false } }));
+  await uiDisable.click('确认升级');
+  const disableSent = JSON.parse(uiDisable.calls.find(call => call.path === '/nacos/upgrade').init.body);
+  assert.equal(disableSent.keepEnabled, false);
+  assert.ok(uiDisable.body().includes('当前已转为安全停用'));
 });
 
 test('升级遇 stalePreview 提供重新获取变更，传输中断进入待确认并可经 /nacos/install-status 核对，旧记录展示降级提示', async t => {
@@ -647,7 +676,7 @@ test('升级遇 stalePreview 提供重新获取变更，传输中断进入待确
   }];
   await ui.click(refreshButton);
   await ui.click('查看详情');
-  await ui.click('全局技能');
+  assert.equal(ui.button('全局技能').props['aria-pressed'], true);
   await ui.click('查看变更并升级');
 
   // Disabled skill hides keepEnabled checkbox
@@ -670,21 +699,24 @@ test('升级遇 stalePreview 提供重新获取变更，传输中断进入待确
   assert.ok(ui.body().includes('已确认 example-skill 升级完成'));
   assert.equal(ui.refreshed, 1);
 
-  // Legacy record without from version prompts smooth upgrade to latest version
+  // Legacy record without seriesId degrades to version unknown and refuses blind upgrade
   ui.data.items = [{
     name: 'example-skill',
     description: 'Example',
     version: '2.0.0',
     namespaceId: 'public',
     downloadCount: 10,
-    installations: [{ state: 'update', updateAvailable: { to: '2.0.0', localModified: false } }],
+    installations: [{ state: 'legacy', versionUnknown: true }],
   }];
   await ui.click(refreshButton);
-  assert.ok(ui.body().includes('可升级至 v2.0.0 · 全局技能'));
+  assert.ok(ui.body().includes('版本未知 · 全局技能'));
   await ui.click('查看详情');
   await ui.click('全局技能');
-  assert.ok(ui.body().includes('已安装旧版副本，可升级至 v2.0.0'));
-  assert.equal(ui.button('查看变更并升级').props.disabled, false);
+  assert.ok(ui.body().includes('检测到旧版企业库安装记录（版本未知）'));
+  assert.equal(ui.button('查看变更并升级'), undefined);
+  assert.equal(ui.button('下载到本地').props.disabled, true);
+  assert.ok(!ui.body().includes('下载后自动启用') && !ui.body().includes('下载后需手动启用'), 'legacy dialog must not show download enable hints');
+  assert.ok(ui.button('前往全局技能'));
 });
 
 test('企业技能库安装默认优先选中当前会话所在工作区，无匹配退回首个可用工作区，无可用工作区回退全局', async t => {
@@ -727,4 +759,103 @@ test('企业技能库安装默认优先选中当前会话所在工作区，无�
   assert.equal(unavailable.button('下载到本地').props.disabled, false);
   await unavailable.click('项目技能');
   assert.equal(unavailable.button('下载到本地').props.disabled, true);
+});
+
+test('存在版本更新时点击详情自动定位到可升级副本并直接显示「查看变更并升级」', async t => {
+  const workspaces = [
+    { name: 'Alpha', path: '/work/alpha', projectRoot: '/work/alpha', available: true, registeredPaths: ['/work/alpha'], skillCount: 0 },
+    { name: 'Beta', path: '/work/beta', projectRoot: '/work/beta', available: true, registeredPaths: ['/work/beta'], skillCount: 0 },
+  ];
+
+  // 1) 仅全局副本有版本更新、当前会话在 Alpha 项目：打开详情自动定位全局并直接显示「查看变更并升级」，会话目录变化不覆盖。
+  const globalUpdate = await harness(t, { workspaces, sessionDirectory: '/work/alpha' });
+  globalUpdate.data.items = [{
+    name: 'example-skill', description: 'Example', version: '1.1.0', namespaceId: 'public', downloadCount: 12,
+    installations: [{ state: 'update', updateAvailable: { from: '1.0.0', to: '1.1.0', localModified: false } }],
+  }];
+  await globalUpdate.click(refreshButton);
+  await globalUpdate.click('查看详情');
+  assert.equal(globalUpdate.button('全局技能').props['aria-pressed'], true);
+  assert.ok(globalUpdate.button('查看变更并升级'));
+  await globalUpdate.setSessionDirectory('/work/beta');
+  assert.equal(globalUpdate.button('全局技能').props['aria-pressed'], true);
+  assert.ok(globalUpdate.button('查看变更并升级'));
+  // 用户仍可手动切到项目技能以在项目中安装新副本
+  await globalUpdate.click('项目技能');
+  assert.equal(globalUpdate.button('项目技能').props['aria-pressed'], true);
+  assert.equal(globalUpdate.button('查看变更并升级'), undefined);
+  assert.ok(globalUpdate.button('下载到本地'));
+
+  // 2) 仅非当前会话项目 Beta 有版本更新（当前会话在 Alpha）：打开详情自动定位到 Beta 并直接显示「查看变更并升级」。
+  const otherProjectUpdate = await harness(t, { workspaces, sessionDirectory: '/work/alpha' });
+  otherProjectUpdate.data.items = [{
+    name: 'example-skill', description: 'Example', version: '1.1.0', namespaceId: 'public', downloadCount: 12,
+    installations: [{ workspace: '/work/beta', state: 'update', updateAvailable: { from: '1.0.0', to: '1.1.0', localModified: false } }],
+  }];
+  await otherProjectUpdate.click(refreshButton);
+  await otherProjectUpdate.click('查看详情');
+  assert.equal(otherProjectUpdate.button('项目技能').props['aria-pressed'], true);
+  assert.equal(otherProjectUpdate.renderer.root.findByType('select').props.value, '/work/beta');
+  assert.ok(otherProjectUpdate.button('查看变更并升级'));
+
+  // 3) 当前会话项目 Alpha 与全局均有更新：优先保持当前会话项目 Alpha 并直接显示「查看变更并升级」。
+  const bothUpdate = await harness(t, { workspaces, sessionDirectory: '/work/alpha/packages/web' });
+  bothUpdate.data.items = [{
+    name: 'example-skill', description: 'Example', version: '1.1.0', namespaceId: 'public', downloadCount: 12,
+    installations: [
+      { state: 'update', updateAvailable: { from: '1.0.0', to: '1.1.0', localModified: false } },
+      { workspace: '/work/alpha', state: 'update', updateAvailable: { from: '1.0.0', to: '1.1.0', localModified: false } },
+    ],
+  }];
+  await bothUpdate.click(refreshButton);
+  await bothUpdate.click('查看详情');
+  assert.equal(bothUpdate.button('项目技能').props['aria-pressed'], true);
+  assert.equal(bothUpdate.renderer.root.findByType('select').props.value, '/work/alpha');
+  assert.ok(bothUpdate.button('查看变更并升级'));
+});
+
+test('升级进入待确认后返回或重开详情仍展示「核对升级结果」，并可在详情弹窗核对收敛', async t => {
+  const workspaces = [
+    { name: 'Alpha', path: '/work/alpha', projectRoot: '/work/alpha', available: true, registeredPaths: ['/work/alpha'], skillCount: 0 },
+    { name: 'Beta', path: '/work/beta', projectRoot: '/work/beta', available: true, registeredPaths: ['/work/beta'], skillCount: 0 },
+  ];
+  const ui = await harness(t, {
+    workspaces,
+    sessionDirectory: '/work/alpha',
+    failUpgradeTransport: true,
+    outcome: { state: 'rejected', code: 'error.repo.state', error: '升级未完成，已保留原版本' },
+  });
+  ui.data.items = [{
+    name: 'example-skill',
+    description: 'Example',
+    version: '1.1.0',
+    namespaceId: 'public',
+    downloadCount: 15,
+    installations: [{ workspace: '/work/alpha', state: 'update', updateAvailable: { from: '1.0.0', to: '1.1.0', localModified: false } }],
+  }];
+  await ui.click(refreshButton);
+  await ui.click('查看详情');
+  await ui.click('查看变更并升级');
+  await ui.click('确认升级');
+  assert.ok(ui.button('核对升级结果'), '升级弹窗中处于待确认态');
+
+  // 服务端随后表现为 state: "pending"（无 updateAvailable）；关闭并重开详情后仍必须能核对升级结果
+  ui.data.items[0].installations = [{ workspace: '/work/alpha', state: 'pending' }];
+  await ui.click('关闭');
+  await ui.click('查看详情');
+  assert.equal(ui.button('查看变更并升级'), undefined, 'pending 态不再提供重复升级入口');
+  assert.ok(ui.body().includes('升级待确认'), '状态文案应区分升级待确认与下载待确认');
+  assert.ok(ui.body().includes('升级结果尚待确认'), '详情弹窗顶部保留待确认提示');
+  assert.ok(ui.button('核对升级结果'), '关闭重开详情后仍提供核对升级结果入口');
+
+  // 会话目录变化不得把正在待确认的目标工作区切走
+  await ui.setSessionDirectory('/work/beta');
+  assert.equal(ui.renderer.root.findByType('select').props.value, '/work/alpha');
+
+  // 核对返回明确拒绝后，解除 pending 并原地刷新详情恢复「查看变更并升级」
+  ui.data.items[0].installations = [{ workspace: '/work/alpha', state: 'update', updateAvailable: { from: '1.0.0', to: '1.1.0', localModified: false } }];
+  await ui.click('核对升级结果');
+  assert.equal(ui.button('核对升级结果'), undefined, '明确拒绝后清除待确认按钮');
+  assert.ok(ui.body().includes('error.repo.state'), '详情弹窗展示经 translateError 翻译的拒绝原因');
+  assert.ok(ui.button('查看变更并升级'), '刷新详情后恢复升级入口');
 });

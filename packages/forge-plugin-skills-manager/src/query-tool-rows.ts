@@ -1,6 +1,7 @@
 import * as React from "react";
 import type { ClientContext, Translate } from "./client-types.js";
 import type { ManagerNavigationTarget } from "./manager-navigation.js";
+import { parseUpgradeConfirmDetail, splitRecommendedLabel, UPGRADE_CONFIRM_QUESTION_ID } from "./upgrade-confirm.js";
 
 const h = React.createElement;
 
@@ -12,8 +13,8 @@ export const CHAT_ROW_TOOL_NAMES: readonly string[] = [...QUERY_ROW_TOOL_NAMES, 
 
 /** 会话节点定义的种类名、挂在每一轮上的结果键，以及回答下方入口的条目 id。 */
 export const QUERY_TURN_KEY = "skills-manager-query";
-/** 对话内企业技能升级确认卡的问题 ID；与 action-tools.ts 保持一致。 */
-export const UPGRADE_CONFIRM_QUESTION_ID = "skills-manager-upgrade-enterprise";
+/** 对话内企业技能升级确认卡的问题 ID 与详情解析：定义在 upgrade-confirm.ts，与工具轴共用一份。 */
+export { UPGRADE_CONFIRM_QUESTION_ID, parseUpgradeConfirmDetail };
 
 export const queryRowLocales = {
   zh: {
@@ -657,111 +658,6 @@ export interface UpgradeConfirmMatch {
   item: UpgradeConfirmQuestion;
 }
 
-export interface ParsedUpgradeDiffLine {
-  kind: "hunk" | "added" | "removed" | "context";
-  text: string;
-}
-
-export interface ParsedUpgradeFileChange {
-  kind: "added" | "modified" | "removed";
-  path: string;
-}
-
-export interface ParsedUpgradeDetail {
-  meta: { label: string; value: string }[];
-  warning: string | null;
-  warningIsLocalModified: boolean;
-  diffLines: ParsedUpgradeDiffLine[];
-  diffNotices: string[];
-  fileChanges: ParsedUpgradeFileChange[];
-  hasDiffSection: boolean;
-}
-
-const RECOMMENDED_SUFFIX = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i;
-const UPGRADE_DIFF_MARKER = "\n\n### 版本差异\n\n";
-
-function stripInlineMarkdown(raw: string): string {
-  return raw.replace(/`([^`]+)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").trim();
-}
-
-export function parseRecommendedOptionLabel(label: string): { text: string; recommended: boolean } {
-  if (!RECOMMENDED_SUFFIX.test(label)) return { text: label, recommended: false };
-  return { text: label.replace(RECOMMENDED_SUFFIX, ""), recommended: true };
-}
-
-/** 解析 skills_update（enterprise）生成的结构化 Markdown 详情，拆分摘要与可折叠版本差异。 */
-export function parseUpgradeConfirmDetail(detail: string | undefined): ParsedUpgradeDetail {
-  const result: ParsedUpgradeDetail = {
-    meta: [],
-    warning: null,
-    warningIsLocalModified: false,
-    diffLines: [],
-    diffNotices: [],
-    fileChanges: [],
-    hasDiffSection: false,
-  };
-  if (typeof detail !== "string" || !detail.trim()) return result;
-
-  const markerIdx = detail.indexOf(UPGRADE_DIFF_MARKER);
-  const summaryPart = markerIdx === -1 ? detail : detail.slice(0, markerIdx);
-  const diffPart = markerIdx === -1 ? "" : detail.slice(markerIdx + UPGRADE_DIFF_MARKER.length);
-  result.hasDiffSection = markerIdx !== -1;
-
-  for (const rawLine of summaryPart.split("\n")) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    if (line.startsWith("> ")) {
-      const cleaned = stripInlineMarkdown(line.slice(2));
-      result.warning = cleaned;
-      if (cleaned.includes("本地修改")) result.warningIsLocalModified = true;
-      continue;
-    }
-    const bullet = /^-\s+\*\*([^*]+)\*\*[：:]\s*(.+)$/.exec(line);
-    if (bullet) {
-      result.meta.push({ label: bullet[1].trim(), value: stripInlineMarkdown(bullet[2]) });
-    } else if (line.startsWith("- ")) {
-      result.meta.push({ label: "", value: stripInlineMarkdown(line.slice(2)) });
-    }
-  }
-
-  if (diffPart) {
-    let inDiffFence: string | null = null;
-    for (const rawLine of diffPart.split("\n")) {
-      const trimmed = rawLine.trim();
-      if (inDiffFence !== null) {
-        if (trimmed === inDiffFence) {
-          inDiffFence = null;
-        } else if (rawLine.startsWith("@@")) {
-          result.diffLines.push({ kind: "hunk", text: rawLine });
-        } else if (rawLine.startsWith("+")) {
-          result.diffLines.push({ kind: "added", text: rawLine });
-        } else if (rawLine.startsWith("-")) {
-          result.diffLines.push({ kind: "removed", text: rawLine });
-        } else {
-          result.diffLines.push({ kind: "context", text: rawLine });
-        }
-        continue;
-      }
-      const fenceMatch = /^(`{3,})diff\s*$/.exec(trimmed);
-      if (fenceMatch) {
-        inDiffFence = fenceMatch[1];
-        continue;
-      }
-      if (!trimmed || /^\*\*涉及资源文件\*\*[：:]?$/.test(trimmed)) continue;
-      const fileMatch = /^-\s+`([+~-])\s+(.+)`$/.exec(trimmed);
-      if (fileMatch) {
-        result.fileChanges.push({
-          kind: fileMatch[1] === "+" ? "added" : fileMatch[1] === "-" ? "removed" : "modified",
-          path: fileMatch[2],
-        });
-        continue;
-      }
-      result.diffNotices.push(stripInlineMarkdown(trimmed.replace(/^-\s+/, "")));
-    }
-  }
-  return result;
-}
-
 /** 仅匹配对话内企业技能升级确认问题，其余问题一律返回 null 交由宿主默认卡片呈现。 */
 export function selectEnterpriseUpgradeQuestion(pending: unknown): UpgradeConfirmMatch | null {
   if (!plain(pending) || pending.kind !== "question") return null;
@@ -788,7 +684,10 @@ export function EnterpriseUpgradeConfirmCard({ matched, t, Button = NativeButton
   const cancelOption = allOptions.find(opt => opt.label === "取消" || opt.label.toLowerCase() === "cancel");
   const decisionOptions = cancelOption ? allOptions.filter(opt => opt !== cancelOption) : allOptions;
   const options = decisionOptions.length > 0 ? decisionOptions : allOptions;
-  const defaultSelected = options[0]?.label ?? "";
+  const parsed = React.useMemo(() => parseUpgradeConfirmDetail(item.detail), [item.detail]);
+  const hasDiffContent = parsed.hasDiffSection || parsed.diffLines.length > 0 || parsed.fileChanges.length > 0 || parsed.diffNotices.length > 0;
+  // 有本地修改时不预选：覆盖之前必须由用户亲自选一项，与发现页升级弹窗要求另勾「确认覆盖本地修改」一致。
+  const defaultSelected = parsed.warningIsLocalModified ? "" : options[0]?.label ?? "";
   const [selected, setSelected] = React.useState(defaultSelected);
   const [diffOpen, setDiffOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -801,9 +700,6 @@ export function EnterpriseUpgradeConfirmCard({ matched, t, Button = NativeButton
     setBusy(false);
     setErrorText(null);
   }, [cardKey, defaultSelected]);
-
-  const parsed = React.useMemo(() => parseUpgradeConfirmDetail(item.detail), [item.detail]);
-  const hasDiffContent = parsed.hasDiffSection || parsed.diffLines.length > 0 || parsed.fileChanges.length > 0 || parsed.diffNotices.length > 0;
 
   const submitAnswer = (label: string) => {
     if (busy || !label) return;
@@ -893,7 +789,7 @@ export function EnterpriseUpgradeConfirmCard({ matched, t, Button = NativeButton
         h("div", { className: "dssm-qup-options", role: "radiogroup", "aria-label": item.question },
           options.map((opt, idx) => {
             const isSelected = selected === opt.label;
-            const parsedLabel = parseRecommendedOptionLabel(opt.label);
+            const parsedLabel = splitRecommendedLabel(opt.label);
             return h("button", {
               key: `${idx}-${opt.label}`,
               type: "button",

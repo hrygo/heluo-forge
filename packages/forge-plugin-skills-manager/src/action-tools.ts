@@ -1,13 +1,13 @@
 import type { createGitRepoClient } from "./git-repos.js";
 import type { HostContext, ToolDefinition, ToolRun, UserQuestion, UserQuestionAnswer } from "./host-types.js";
 import type { createInstallOperations } from "./install-operations.js";
-import { changesBetween, computeCatalogUpgradeToken } from "./installation-records.js";
+import { catalogUpgradePreview } from "./installation-records.js";
 import type { createInstallationManager } from "./installations.js";
 import type { ActionLocalPort } from "./local-ports.js";
 import type { createNacosClient } from "./nacos.js";
 import { isExpectedOperationError, operationRejection } from "./operation-errors.js";
-import { diffSkillMarkdown } from "./text-diff.js";
 import type { CodedError, Log, RootView, SkillRoot, SkillView } from "./types.js";
+import { buildUpgradeConfirmDetail, splitRecommendedLabel, UPGRADE_CONFIRM_QUESTION_ID } from "./upgrade-confirm.js";
 import { activeSessionCwds, activeSessionPreset, registeredWorkspacePaths } from "./workspace-scope.js";
 import { UI_LABEL_RULE, uiLabel } from "./ui-labels.js";
 
@@ -150,9 +150,6 @@ function resolveRootAgent(ctx: HostContext, agent: unknown): unknown {
   return roots.length === 1 ? roots[0] : undefined;
 }
 
-const RECOMMENDED_SUFFIX = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i;
-const stripRecommended = (label: string) => label.replace(RECOMMENDED_SUFFIX, "");
-
 function readAnswerChoice(
   answer: UserQuestionAnswer | unknown,
   questionId: string,
@@ -173,8 +170,8 @@ function readAnswerChoice(
     return { decision: "deny", code: CONFIRM_CODES.INVALID_ANSWER };
   }
   const chosen = response.selected[0];
-  if (chosen === cancelLabel || chosen === stripRecommended(cancelLabel)) return { decision: "deny", code: CONFIRM_CODES.DENIED };
-  const matched = allowedChoices.find(choice => choice === chosen || stripRecommended(choice) === chosen);
+  if (chosen === cancelLabel || chosen === splitRecommendedLabel(cancelLabel).text) return { decision: "deny", code: CONFIRM_CODES.DENIED };
+  const matched = allowedChoices.find(choice => choice === chosen || splitRecommendedLabel(choice).text === chosen);
   if (matched !== undefined) return { decision: "allow", choice: matched };
   return { decision: "deny", code: CONFIRM_CODES.INVALID_ANSWER };
 }
@@ -483,6 +480,9 @@ export function buildActionTools(
     const requestedTarget: "global" | "project" | undefined = target === "global" || target === "project" ? target : undefined;
     if (workspace !== undefined && (typeof workspace !== "string" || !workspace.trim() || CONTROL.test(workspace))) {
       return invalid("workspace", "workspace 必须是有效的工作区路径");
+    }
+    if (requestedTarget === "global" && workspace !== undefined) {
+      return invalid("workspace", "target 为 global 时不能同时指定 workspace");
     }
     if (source === "enterprise") {
       if (!validName(name)) return invalid("name", "安装企业库技能必须提供 skills_search 返回的 name");
@@ -943,13 +943,20 @@ export function buildActionTools(
     if (action !== undefined && action !== "update" && action !== "rollback") {
       return invalid("action", "action 必须是 update 或 rollback");
     }
-    const resolvedTarget: "global" | "project" = target === undefined ? "global" : target === "global" || target === "project" ? target : "global";
     if (target !== undefined && target !== "global" && target !== "project") {
       return invalid("target", "target 必须是 global 或 project");
     }
     if (workspace !== undefined && (typeof workspace !== "string" || !workspace.trim() || CONTROL.test(workspace))) {
       return invalid("workspace", "workspace 必须是有效的工作区路径");
     }
+    if (target === "global" && workspace !== undefined) {
+      return invalid("workspace", "target 为 global 时不能同时指定 workspace");
+    }
+    const resolvedTarget: "global" | "project" = target === "global" || target === "project"
+      ? target
+      : workspace !== undefined
+        ? "project"
+        : "global";
 
     const signal = combinedSignal(exec.signal);
 
@@ -981,93 +988,18 @@ export function buildActionTools(
           ...(dest.workspace !== undefined ? { workspace: dest.workspace } : {}),
         });
         const remotePkg = await ports.nacos.previewPackage({ skillName, version }, signal);
-        const skillMdDiff = diffSkillMarkdown(localPreview.localSkillMd, remotePkg.files["SKILL.md"]);
-        const fileChanges = changesBetween(localPreview.currentFiles, remotePkg.fileDigests);
-        const token = computeCatalogUpgradeToken({
-          seriesId,
-          fromId: localPreview.fromId,
-          fromVersion: localPreview.fromVersion,
-          toId: remotePkg.id,
-          toVersion: remotePkg.version,
-          root: "dsh",
-          workspace: localPreview.workspace ?? null,
-          currentFiles: localPreview.currentFiles,
-          remoteDigest: remotePkg.detail.digest,
-        });
-
-        const addedFiles = fileChanges.filter(c => c.kind === "added").length;
-        const modifiedFiles = fileChanges.filter(c => c.kind === "modified").length;
-        const removedFiles = fileChanges.filter(c => c.kind === "removed").length;
-        const sampleFilesMarkdown = fileChanges
-          .slice(0, 12)
-          .map(c => `  - \`${c.kind === "added" ? "+" : c.kind === "removed" ? "-" : "~"} ${c.path}\``)
-          .join("\n");
-        const moreFilesMarkdown = fileChanges.length > 12 ? `\n  - …另含 ${fileChanges.length - 12} 个文件` : "";
-
-        const MAX_CHAT_DIFF_LINES = 80;
-        const unifiedDiffLines: string[] = [];
-        let omittedChatDiffLines = 0;
-        for (const hunk of skillMdDiff.hunks) {
-          if (unifiedDiffLines.length < MAX_CHAT_DIFF_LINES) {
-            unifiedDiffLines.push(`@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@`);
-          } else {
-            omittedChatDiffLines += 1;
-          }
-          for (const line of hunk.lines) {
-            if (unifiedDiffLines.length < MAX_CHAT_DIFF_LINES) {
-              const prefix = line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " ";
-              unifiedDiffLines.push(`${prefix}${line.text}`);
-            } else {
-              omittedChatDiffLines += 1;
-            }
-          }
-        }
-        const totalOmittedDiff = omittedChatDiffLines + (skillMdDiff.omittedLines ?? 0);
-        const diffSummary = skillMdDiff.identical
-          ? "SKILL.md 正文无变化"
-          : skillMdDiff.fallbackReason
-            ? `SKILL.md 已变更（+${skillMdDiff.addedLines} / -${skillMdDiff.removedLines} 行，摘要预览已降级）`
-            : `SKILL.md 变更：+${skillMdDiff.addedLines} / -${skillMdDiff.removedLines} 行`;
-
+        const preview = catalogUpgradePreview(localPreview, remotePkg, seriesId);
         const currentVersionText = localPreview.fromVersion ? `v${localPreview.fromVersion}` : "旧版（未记录版本号）";
         const targetVersionText = `v${remotePkg.version}`;
-        const baseMetaMarkdown = [
-          `- **当前版本**：\`${currentVersionText}\` → **目标版本**：\`${targetVersionText}\`（命名空间：\`${remotePkg.namespaceId}\`）`,
-          `- **目标位置**：${dest.label}`,
-          `- **SKILL.md 变更**：${diffSummary}`,
-          `- **资源文件变更**：新增 ${addedFiles} · 修改 ${modifiedFiles} · 删除 ${removedFiles}`,
-        ];
-        const warningMarkdown = localPreview.localModified
-          ? ["> **⚠ 检测到本地修改**：批准后将覆盖当前本地修改（升级失败自动回滚原版本，本地修改不会上传企业库）。"]
-          : ["> 说明：升级采用原子替换，失败自动回滚原版本。"];
-
-        const diffCodeFence = (() => {
-          let fence = "```";
-          const joined = unifiedDiffLines.join("\n");
-          while (joined.includes(fence)) fence += "`";
-          return fence;
-        })();
-        const diffBodyMarkdown = skillMdDiff.identical
-          ? ["SKILL.md 正文与目标版本一致，无文本差异。"]
-          : unifiedDiffLines.length > 0
-            ? [
-                `${diffCodeFence}diff\n${unifiedDiffLines.join("\n")}\n${diffCodeFence}`,
-                ...(totalOmittedDiff > 0 ? [`…其余 ${totalOmittedDiff} 行差异已省略，可在${uiLabel("page")} → ${uiLabel("discover")}查看完整 Diff。`] : []),
-              ]
-            : [
-                skillMdDiff.fallbackReason === "missingLocal"
-                  ? "本地副本缺少 SKILL.md，升级将写入远端完整文件。"
-                  : skillMdDiff.fallbackReason === "binary"
-                    ? "SKILL.md 包含非 UTF-8 内容，无法逐行对比。"
-                    : `SKILL.md 变更较大或超出在线对比上限（+${skillMdDiff.addedLines} / -${skillMdDiff.removedLines} 行）。`,
-              ];
-        const detailMarkdown = [
-          baseMetaMarkdown.join("\n"),
-          ...warningMarkdown,
-          "### 版本差异",
-          ...diffBodyMarkdown,
-          ...(sampleFilesMarkdown ? [`**涉及资源文件**：\n${sampleFilesMarkdown}${moreFilesMarkdown}`] : ["除版本记录外无其他资源文件变更。"]),
-        ].join("\n\n");
+        const detailMarkdown = buildUpgradeConfirmDetail({
+          fromVersion: localPreview.fromVersion,
+          toVersion: remotePkg.version,
+          namespaceId: remotePkg.namespaceId,
+          targetLabel: dest.label,
+          localModified: localPreview.localModified,
+          locations: { page: uiLabel("page"), discover: uiLabel("discover") },
+          preview,
+        });
 
         const allowedChoices = localPreview.currentlyEnabled
           ? [CONFIRM_LABELS.upgradeAndKeepEnabled, CONFIRM_LABELS.upgradeAndDisable]
@@ -1093,7 +1025,7 @@ export function buildActionTools(
           signal,
           allowedChoices,
           question: {
-            id: "skills-manager-upgrade-enterprise",
+            id: UPGRADE_CONFIRM_QUESTION_ID,
             header: "升级企业技能确认",
             question: `确认将企业技能「${skillName}」从 ${currentVersionText} 升级至 ${targetVersionText}？`,
             detail: detailMarkdown,
@@ -1129,7 +1061,7 @@ export function buildActionTools(
             name: loadedCatalog.detail.name,
             files: loadedCatalog.files,
             remoteDigest: loadedCatalog.detail.digest,
-            token,
+            token: preview.token,
             root: "dsh",
             ...(dest.workspace !== undefined ? { workspace: dest.workspace } : {}),
             confirmOverwriteModified: localPreview.localModified,
@@ -1152,7 +1084,7 @@ export function buildActionTools(
           fromVersion: committed.receipt.fromVersion,
           toVersion: committed.receipt.toVersion,
           enabled: committed.receipt.enabled,
-          changes: fileChanges.length,
+          changes: preview.fileChanges.length,
           detail: committed.receipt.fromVersion
             ? committed.receipt.enabled
               ? `已将企业技能「${committed.receipt.name}」从 v${committed.receipt.fromVersion} 升级至 v${committed.receipt.toVersion}（${dest.label}），保持启用状态。`
@@ -1291,7 +1223,7 @@ export function buildActionTools(
           repoId: { type: "string", description: "Git repository only: exact repoId from skills_search." },
           path: { type: "string", description: "Git repository only: exact skill relative path from skills_search (may be empty string for root SKILL.md)." },
           target: { type: "string", enum: ["project", "global"], description: "Install destination: \"project\" (registered project .dsh/skills; default when the active session is in a registered workspace, falling back to \"global\" if none) or \"global\" (DSH global skills)." },
-          workspace: { type: "string", description: "Optional registered project workspace path when target is \"project\" or omitted. Defaults to the active session workspace." },
+          workspace: { type: "string", description: "Optional registered project workspace path when target is \"project\" or omitted (cannot be combined with target \"global\"). Defaults to the active session workspace." },
         },
         required: ["source"],
         additionalProperties: false,
@@ -1351,7 +1283,7 @@ export function buildActionTools(
           path: { type: "string", description: "Git repository only: exact skill relative path inside the Git repository from skills_search." },
           action: { type: "string", enum: ["update", "rollback"], description: "\"update\" (default) to apply latest version, or \"rollback\" (Git repository only) to restore the previous backup." },
           target: { type: "string", enum: ["global", "project"], description: "Installed copy location: \"global\" (default) or \"project\"." },
-          workspace: { type: "string", description: "Optional registered project workspace path when target is \"project\"." },
+          workspace: { type: "string", description: "Optional registered project workspace path when target is \"project\" or omitted (cannot be combined with target \"global\")." },
         },
         required: [],
         additionalProperties: false,

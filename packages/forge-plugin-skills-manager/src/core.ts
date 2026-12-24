@@ -2,10 +2,11 @@ import { parseSkillDoc } from "./skill-document.js";
 export { parseSkillDoc } from "./skill-document.js";
 import { isEnterpriseSkillName, reservedSkillError } from "./skill-policy.js";
 import { writeFileAtomically } from "./file-writes.js";
+import { readSkillManifest } from "./installation-records.js";
 import { createManagerStateStore } from "./manager-state.js";
 import { isExpectedOperationError } from "./operation-errors.js";
 import { createPortablePathSet,isPortableFileSegment,isSafeAncestorDirectory } from "./filesystem-paths.js";
-import type { CodedError,CreateInput,Diagnostic,DiscoveredEntry,EntryLocation,ImportCandidate,ImportConflict,ImportFailure,ImportPending,ImportResult,Log,ManagerState,MutationOptions,OperationError,ParsedSkill,Policy,PolicyResult,RenameOptions,RepositoryDestination,RootInput,RootView,Scan,ScopeOptions,SkillEntry,SkillItem,SkillRoot,SkillView,UploadInput,ViewItem } from "./types.js";
+import type { CodedError,CreateInput,Diagnostic,DiscoveredEntry,EntryLocation,ImportCandidate,ImportConflict,ImportFailure,ImportPending,ImportResult,Log,ManagerState,MutationOptions,OperationError,ParsedSkill,Policy,PolicyResult,RenameOptions,RepositoryDestination,RootInput,RootView,Scan,ScopeOptions,SkillEntry,SkillItem,SkillRoot,SkillView,TrashDisplayMeta,UploadInput,ViewItem } from "./types.js";
 // dsh-skills-manager core —— 纯 Node 技能文件管理核心（ZIP 使用内联读取器，可独立单测）
 //
 // 覆盖 DSH 用户级与活动 Session 项目级技能根：
@@ -2855,7 +2856,11 @@ function trashRootMetadata(definition: SkillRoot) {
   };
 }
 
-async function restoreRootDefinition(metadata: TrashMetadata, options: MutationOptions = {}): Promise<SkillRoot | OperationError | null | undefined> {
+async function restoreRootDefinition(
+  metadata: TrashMetadata,
+  options: MutationOptions = {},
+  indexedWorkspaces?: Awaited<ReturnType<typeof indexRegisteredWorkspaces>>,
+): Promise<SkillRoot | OperationError | null | undefined> {
   // version 1 entries predate scoped Trash and always belong to $DSH_HOME/skills.
   if (!metadata.root) return rootByKey("dsh");
   if (metadata.root.kind === "preset") {
@@ -2889,7 +2894,7 @@ async function restoreRootDefinition(metadata: TrashMetadata, options: MutationO
       code: "error.trash.invalid",
       params: { id: metadata.id },
     };
-  const target = await projectRootForRecord(metadata.root.projectRoot, options.registeredWorkspaces);
+  const target = await projectRootForRecord(metadata.root.projectRoot, options.registeredWorkspaces, indexedWorkspaces);
   if (!("root" in target)) return target;
   const scopedRoots = options.projectCwds === undefined ? null : await projectRoots(options.projectCwds);
   const root = target.root.key === metadata.root.key && (!scopedRoots || scopedRoots.some(item => item.key === target.root.key)) ? target.root : null;
@@ -2904,7 +2909,31 @@ async function restoreRootDefinition(metadata: TrashMetadata, options: MutationO
   return checkedWritableRootDefinition(root);
 }
 
-/** 把用户或活动项目的 DSH 根中的单个技能移入 manager-owned 回收站。 */
+/** 回收条目的原位置身份，用户根按键、项目按项目根、预设按键与路径；没有 root 的旧条目属于 DSH 全局。入参是回收元数据的 root 或技能根定义。 */
+export function trashLocationKey(root?: { key: string; scope?: string; kind?: string; projectRoot?: string; path?: string }) {
+  if (!root) return JSON.stringify(["user", "dsh"]);
+  const norm = (value: string) => (process.platform === "win32" ? resolve(value).toLowerCase() : resolve(value));
+  if (root.scope === "project" && typeof root.projectRoot === "string") {
+    return JSON.stringify(["project", root.key, norm(root.projectRoot)]);
+  }
+  if (root.scope === "preset" || root.kind === "preset") {
+    return JSON.stringify(["preset", root.key, typeof root.path === "string" ? norm(root.path) : ""]);
+  }
+  return JSON.stringify(["user", root.key || "dsh"]);
+}
+
+function pickTrashDisplayMeta(meta?: TrashDisplayMeta, fallbackFingerprint?: string): TrashDisplayMeta {
+  const fingerprint = meta?.fingerprint || fallbackFingerprint;
+  return {
+    ...(fingerprint ? { fingerprint } : {}),
+    ...(meta?.skillVersion ? { skillVersion: meta.skillVersion } : {}),
+    ...(meta?.originType ? { originType: meta.originType } : {}),
+    ...(meta?.originLabel ? { originLabel: meta.originLabel } : {}),
+    ...(meta?.localModified !== undefined ? { localModified: meta.localModified } : {}),
+  };
+}
+
+/** 把用户或活动项目的 DSH 根中的单个技能移入 manager-owned 回收站；同名同位置且内容指纹相同时合并更新删除时间。 */
 export async function deleteSkill(root: RootInput, name: string, log?: Log, options: MutationOptions = {}) {
   const definition = await checkedWritableRootDefinition(root);
   if (definition && definition.ok === false) return definition;
@@ -2929,9 +2958,104 @@ export async function deleteSkill(root: RootInput, name: string, log?: Log, opti
     const bundle = entryPath(definition.path, name);
     if (bundle && (await isDirectoryLink(bundle))) return linkedWriteError(bundle);
   }
+  let currentFingerprint = options.trashMeta?.fingerprint;
+  if (!currentFingerprint) {
+    try { currentFingerprint = (await readSkillManifest(definition.path, name)).fingerprint; }
+    catch (caught) {
+      if (!isExpectedOperationError(caught)) throw caught;
+      currentFingerprint = undefined;
+    }
+  }
+  const rootMeta = trashRootMetadata(definition);
+  const currentLocation = trashLocationKey(rootMeta);
+  const trashRoot = trashRootPath();
+  let mergeTarget: TrashMetadata | null = null;
+  if (currentFingerprint) {
+    if (options.mergeTrashId) {
+      const candidate = await readTrashMetadata(options.mergeTrashId);
+      if (candidate && candidate.name === name && trashLocationKey(candidate.root) === currentLocation) {
+        const verified = await readSkillManifest(join(trashRoot, candidate.id), candidate.name).catch((caught) => {
+          if (!isExpectedOperationError(caught)) throw caught;
+          return null;
+        });
+        if (verified?.fingerprint === currentFingerprint) mergeTarget = candidate;
+      }
+    } else if (!options.repositoryTrash && !options.catalogTrash) {
+      const existingItems = await listTrash();
+      for (const candidate of existingItems) {
+        if (candidate.repository || candidate.catalog?.length) continue;
+        if (candidate.name !== name || trashLocationKey(candidate.root) !== currentLocation) continue;
+        if (candidate.fingerprint && candidate.fingerprint !== currentFingerprint) continue;
+        const verified = await readSkillManifest(join(trashRoot, candidate.id), candidate.name).catch((caught) => {
+          if (!isExpectedOperationError(caught)) throw caught;
+          return null;
+        });
+        if (verified?.fingerprint === currentFingerprint) {
+          mergeTarget = candidate;
+          break;
+        }
+      }
+    }
+  }
+
+  if (mergeTarget) {
+    const stage = join(trashRoot, `.dedup-${randomUUID()}`);
+    const moved = [];
+    let cleanupUncertain = false;
+    let inFlight: string | undefined;
+    await fs.mkdir(stage, { recursive: true });
+    try {
+      for (const target of targets) {
+        const destination = join(stage, target.fileName);
+        inFlight = destination;
+        const transferred = await movePathWithFallback(target.path, destination, options.renameOptions);
+        moved.push({ ...target, destination });
+        inFlight = undefined;
+        if (transferred.cleanupError) cleanupUncertain = true;
+      }
+      const nextDeletedAt = new Date().toISOString();
+      const updatedMetadata: TrashMetadata = {
+        ...mergeTarget,
+        deletedAt: nextDeletedAt,
+        ...pickTrashDisplayMeta(options.trashMeta, currentFingerprint),
+      };
+      await writeFileAtomically(
+        join(trashRoot, mergeTarget.id, "metadata.json"),
+        `${JSON.stringify(updatedMetadata, null, 2)}\n`,
+      );
+      await fs.rm(stage, { recursive: true, force: true }).catch(() => undefined);
+      if (log) log("trash", `合并同内容回收站条目 ${name} -> ${mergeTarget.id}`);
+      return { id: mergeTarget.id, name, deletedAt: nextDeletedAt, root: updatedMetadata.root, merged: true };
+    } catch (caught) {
+      const error = caught as CodedError;
+      const rollbackFailures = [];
+      for (const item of moved.reverse()) {
+        try {
+          const restored = await movePathWithFallback(item.destination, item.path, options.renameOptions);
+          if (restored.cleanupError) cleanupUncertain = true;
+        } catch (rollbackCaught) {
+          const rollbackError = rollbackCaught as CodedError;
+          rollbackFailures.push({ path: item.destination, error: String(rollbackError?.message ?? rollbackError) });
+        }
+      }
+      if (rollbackFailures.length) {
+        const causeText = String(error?.message ?? error);
+        throw codedError(`${causeText}；移入回收站回滚失败，未恢复内容保留在: ${stage}`, "error.trash.rollbackFailed", { path: stage, error: causeText });
+      }
+      try {
+        for (const target of targets) if (!await lstatOrNull(target.path)) cleanupUncertain = true;
+        if (inFlight && await lstatOrNull(inFlight)) cleanupUncertain = true;
+        if (!cleanupUncertain) await fs.rm(stage, { recursive: true, force: true });
+      } catch (cleanupCaught) {
+        if (!isExpectedOperationError(cleanupCaught)) throw cleanupCaught;
+        cleanupUncertain = true;
+      }
+      throw error;
+    }
+  }
+
   const id = options.repositoryTrash?.id || options.catalogTrash?.id || `${Date.now()}-${randomUUID()}`;
   if (!/^\d+-[a-f0-9-]{36}$/.test(id)) throw codedError("回收站条目编号非法", "error.trash.invalid", { id });
-  const trashRoot = trashRootPath();
   const stage = join(trashRoot, `.stage-${options.repositoryTrash || options.catalogTrash ? id : randomUUID()}`);
   const finalPath = join(trashRoot, id);
   const moved = [];
@@ -2956,15 +3080,16 @@ export async function deleteSkill(root: RootInput, name: string, log?: Log, opti
           `技能已跨盘移入回收站，但源盘隐藏副本等待后续清理: ${transferred.quarantine}（${transferred.cleanupError.message || transferred.cleanupError}）`,
         );
     }
-    const metadata = {
+    const metadata: TrashMetadata = {
       version: 2,
       id,
       name,
       deletedAt: new Date().toISOString(),
       entries: moved.map((item) => item.fileName),
-      root: trashRootMetadata(definition),
+      root: rootMeta,
       ...(options.repositoryTrash ? { repository: options.repositoryTrash.repository } : {}),
       ...(options.catalogTrash ? { catalog: options.catalogTrash.ids } : {}),
+      ...pickTrashDisplayMeta(options.trashMeta, currentFingerprint),
     };
     await fs.writeFile(
       join(stage, "metadata.json"),
@@ -3027,18 +3152,42 @@ export async function deleteSkill(root: RootInput, name: string, log?: Log, opti
   }
 }
 
-export async function listTrash() {
+export async function listTrash(options: { registeredWorkspaces?: string[]; presetRoots?: SkillRoot[]; projectCwds?: string[]; checkConflicts?: boolean } = {}) {
   let items;
   try {
     items = await fs.readdir(trashRootPath(), { withFileTypes: true });
   } catch {
     return [];
   }
-  const result = [];
+  const result: TrashMetadata[] = [];
+  const conflictScope: MutationOptions = {
+    registeredWorkspaces: options.registeredWorkspaces,
+    presetRoots: options.presetRoots,
+    ...(options.registeredWorkspaces === undefined && options.projectCwds ? { projectCwds: options.projectCwds } : {}),
+  };
+  const workspaceIndex = options.checkConflicts && options.registeredWorkspaces !== undefined
+    ? createWorkspaceIndex(options.registeredWorkspaces)
+    : undefined;
   for (const item of items) {
     if (!item.isDirectory() || item.name.startsWith(".")) continue;
     const metadata = await readTrashMetadata(item.name);
-    if (metadata) result.push(metadata);
+    if (!metadata) continue;
+    if (options.checkConflicts) {
+      let restoreConflict = false;
+      try {
+        const indexed = metadata.root?.scope === "project" && workspaceIndex ? await workspaceIndex.load() : undefined;
+        const def = await restoreRootDefinition(metadata, conflictScope, indexed);
+        if (def && !("ok" in def)) {
+          restoreConflict = (await safeExistingEntryPaths(def.path, metadata.name)).length > 0;
+        }
+      } catch (caught) {
+        if (!isExpectedOperationError(caught)) throw caught;
+        restoreConflict = false;
+      }
+      result.push(restoreConflict ? { ...metadata, restoreConflict: true } : metadata);
+    } else {
+      result.push(metadata);
+    }
   }
   return result.sort((a, b) =>
     String(b.deletedAt).localeCompare(String(a.deletedAt)),
@@ -3102,11 +3251,25 @@ export async function restoreTrash(id: string, log?: Log, options: MutationOptio
   }
 }
 
+async function clearStaleDisabledSkills(rootKey: string, names: string[]) {
+  const targets = new Set(names.filter(validStateSkillName));
+  if (!targets.size) return;
+  const updated = await managerState.update(state => {
+    const disabled = state.disabledSkills[rootKey];
+    if (!disabled || !disabled.some((name) => targets.has(name))) return;
+    state.disabledSkills[rootKey] = disabled.filter((name) => !targets.has(name));
+  });
+  // 状态文件损坏锁定时全量策略本就 fail-closed，不因此阻断新建或导入本身。
+  if (updated && typeof updated === "object" && "ok" in updated && updated.ok === false && updated.code !== "error.state.invalid") {
+    return updated;
+  }
+}
+
 async function forgetCategoryMember(metadata: TrashMetadata) {
-  // 回收站目录已经删除。这里单独再写一次状态；写入失败时成员记录会留下，同名新建可能回到旧分类。不再回滚已删除的回收站目录。
+  // 回收站目录已经删除。这里单独再写一次状态；写入失败时残留记录会留下，同名新建可能受旧状态影响。不再回滚已删除的回收站目录。
   const key = metadata.root?.key;
   if (!key || !validStateSkillName(metadata.name)) return;
-  // 如果当前来源下已经存在同名的现役技能，则保留现役技能的分类、排序与自定义备注，不予误删。
+  // 如果当前来源下已经存在同名的现役技能，则保留现役技能的分类、排序、备注与启停策略，不予误删。
   if (key) {
     try {
       const root = await resolvedCategoryRoot(key, metadata.root?.projectRoot ? { projectCwds: [metadata.root.projectRoot] } : {});
@@ -3114,17 +3277,25 @@ async function forgetCategoryMember(metadata: TrashMetadata) {
         const activeEntry = await resolveEntry(root, metadata.name);
         if (activeEntry) return;
       }
-    } catch {
+    } catch (caught) {
+      if (!isExpectedOperationError(caught)) throw caught;
       // 容错处理：若检查异常则继续保守清理
     }
   }
+  // 如果回收站中仍有同一来源下的同名副本等待恢复，保留对应策略与元信息直到最后一条被永久删除。
+  const remainingTrash = await listTrash();
+  if (remainingTrash.some((item) => item.name === metadata.name && item.root?.key === key)) return;
   await managerState.update(state => {
     const members = state.categoryMembers[key];
     const orders = state.categoryOrder[key];
+    const disabled = state.disabledSkills[key];
+    const enabled = state.enabledSkills[key];
     const hasMember = !!(members && members[metadata.name]);
     const hasOrder = !!(orders && Object.values(orders).some((names) => names.includes(metadata.name)));
     const hasNote = !!(state.customNotes?.[key]?.[metadata.name]);
-    if (!hasMember && !hasOrder && !hasNote) return;
+    const hasDisabled = !!(disabled && disabled.includes(metadata.name));
+    const hasEnabled = !!(enabled && enabled.includes(metadata.name));
+    if (!hasMember && !hasOrder && !hasNote && !hasDisabled && !hasEnabled) return;
     if (members) delete members[metadata.name];
     if (orders) {
       for (const id of Object.keys(orders))
@@ -3132,6 +3303,12 @@ async function forgetCategoryMember(metadata: TrashMetadata) {
     }
     if (state.customNotes?.[key]?.[metadata.name]) {
       delete state.customNotes[key][metadata.name];
+    }
+    if (hasDisabled) {
+      state.disabledSkills[key] = disabled.filter((name) => name !== metadata.name);
+    }
+    if (hasEnabled) {
+      state.enabledSkills[key] = enabled.filter((name) => name !== metadata.name);
     }
   });
 }
@@ -3630,6 +3807,13 @@ export async function importSkill(source: string, log?: Log, options: MutationOp
     for (const c of conflicts) skipped.push({ name: c.name, source: c.source });
   }
 
+  if (!options.disabledOnImport) {
+    const newlyImported = imported.filter((item) => !item.overwritten).map((item) => item.name);
+    if (newlyImported.length) {
+      const cleared = await clearStaleDisabledSkills(definition.key, newlyImported);
+      if (cleared) return cleared;
+    }
+  }
   if (failed.length && imported.length === 0) return failureResult();
   return { kind: analysis.kind, imported, skipped, failed };
 }
@@ -3941,6 +4125,8 @@ export async function createSkill(input: CreateInput, log?: Log, options: Mutati
     await fs.rm(stage, { recursive: true, force: true }).catch(() => undefined);
     throw error;
   }
+  const cleared = await clearStaleDisabledSkills(definition.key, [name]);
+  if (cleared) return cleared;
   if (log) log("create", `创建 ${join(target, "SKILL.md")}`);
   return { name, path: join(target, "SKILL.md"), root: definition.key };
 }
@@ -4337,7 +4523,12 @@ export async function state(options: ScopeOptions = {}) {
   const presets = options.presetRoots || [];
   const presetScans = presets.length > 0 ? await scanDeduplicatedRoots(presets) : new Map();
   const policyResult = await readManagerState();
-  const trash = await listTrash();
+  const trash = await listTrash({
+    checkConflicts: true,
+    registeredWorkspaces: options.registeredWorkspaces,
+    presetRoots: presets,
+    projectCwds: options.projectCwds,
+  });
   const result = {
     roots: [] as RootView[],
     // 创建、导入、仓库安装共用的用户级写入位置，由后端校验过可写性。
@@ -4511,4 +4702,15 @@ export type ProviderCandidate = Awaited<ReturnType<typeof listProviderCandidates
 type SourceAnalysis = ({kind: "none"} & Diagnostic) | ({kind: "single"; skillFile: string} & ImportCandidate) | {kind: "batch"; rawName: string; source: string; isDir: boolean};
 type MetadataEntry = DiscoveredEntry & {name: string; providerRank?: number; policyAliases?: {rootKey: string; name: string}[]};
 interface MetadataScan {exists: boolean; entries: MetadataEntry[]; truncated?: boolean}
-interface TrashMetadata { id: string; name: string; deletedAt: string; repository?: {id: string; path: string}; catalog?: string[]; root?: {key: string; scope: string; label: string; localeKey?: string; projectRoot?: string; projectName?: string; kind?: string; path?: string; mutable?: boolean}; entries: string[] }
+export interface TrashMetadata extends TrashDisplayMeta {
+  version?: number;
+  id: string;
+  name: string;
+  deletedAt: string;
+  repository?: { id: string; path: string };
+  catalog?: string[];
+  root?: { key: string; scope: string; label: string; localeKey?: string; projectRoot?: string; projectName?: string; kind?: string; path?: string; mutable?: boolean };
+  entries: string[];
+  /** 读取回收站列表时动态计算的恢复冲突标记（不持久化到 metadata.json）。 */
+  restoreConflict?: boolean;
+}

@@ -206,6 +206,13 @@ export function preferredProjectWorkspace<T extends { available: boolean; path?:
   return first?.registeredPaths[0] || "";
 }
 
+/** 判定某条安装记录/目标路径是否归属于给定工作区行（按规范化后的 registeredPaths / projectRoot / path 精确比对）。 */
+export function workspaceRowMatchesPath(row: WorkspaceRowLike | undefined, target: string | undefined): boolean {
+  if (!row || !target) return false;
+  const wanted = normalizeWorkspacePath(target);
+  return !!wanted && workspaceRowBases(row).includes(wanted);
+}
+
 /**
  * 技能市场默认安装目标：有可用已登记工作区时默认选中项目级（优先当前会话所在工作区，
  * 否则首个可用工作区）；无可用工作区时回退到全局技能。
@@ -217,6 +224,42 @@ export function defaultMarketDestination<T extends { available: boolean; path?: 
   const workspace = preferredProjectWorkspace(rows, sessionDirectory);
   if (workspace) return { scope: "workspace", location: "dsh", workspace, presetKey: "" };
   return { scope: "user", location: "dsh", workspace: "", presetKey: "" };
+}
+
+/**
+ * 企业技能库详情弹窗的默认目标位置：
+ * - 若该技能存在可升级副本（含 updateAvailable）：优先命中默认目标本身；否则选首个可升级的可用已登记工作区；
+ *   再否则若全局技能可升级，则选中全局技能，避免因默认定位到未安装工作区而隐藏「查看变更并升级」入口；
+ * - 若不存在可升级副本，沿用技能市场默认安装目标（默认项目级，无可用工作区时回退全局技能）。
+ */
+export function defaultNacosDetailDestination<T extends WorkspaceRowLike>(
+  rows: readonly T[],
+  sessionDirectory?: string,
+  installations?: ReadonlyArray<{ workspace?: string; updateAvailable?: unknown }>,
+): DestinationValue {
+  const fallback = defaultMarketDestination(rows, sessionDirectory);
+  const updatable = (installations || []).filter(item => !!item.updateAvailable);
+  if (!updatable.length) return fallback;
+
+  const available = availableWorkspaceRows(rows);
+  const hasProjectUpdate = (row: T) => updatable.some(item => !!item.workspace && workspaceRowMatchesPath(row, item.workspace));
+  const hasGlobalUpdate = updatable.some(item => item.workspace === undefined);
+
+  if (fallback.scope === "workspace") {
+    const fallbackRow = available.find(row => row.registeredPaths[0] === fallback.workspace);
+    if (fallbackRow && hasProjectUpdate(fallbackRow)) return fallback;
+  } else if (hasGlobalUpdate) {
+    return fallback;
+  }
+
+  const updatableProject = available.find(hasProjectUpdate);
+  if (updatableProject) {
+    return { scope: "workspace", location: "dsh", workspace: updatableProject.registeredPaths[0] || "", presetKey: "" };
+  }
+  if (hasGlobalUpdate) {
+    return { scope: "user", location: "dsh", workspace: "", presetKey: "" };
+  }
+  return fallback;
 }
 
 /** 单一所有者的定位请求存储：只保留最近一次未消费请求，页面未挂载也不丢失。 */

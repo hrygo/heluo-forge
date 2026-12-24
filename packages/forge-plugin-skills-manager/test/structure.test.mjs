@@ -59,6 +59,7 @@ for (const [title, file, insertion, expected, section] of [
   ['cross axis mixed type and runtime import', 'nacos.ts', 'import {type View, state} from "./core.js";', /nacos.ts imports axis core.ts/],
   ['cross axis normalized relative path', 'nacos.ts', 'export * from "./support/../core.js";', /nacos.ts imports axis core.ts/],
   ['pure module imports state owner', 'api-errors.ts', 'import { createClientOperations } from "./client-operations.js";', /client module layer §1 depends on §3/],
+  ['shared upgrade-confirm module imports state owner', 'upgrade-confirm.ts', 'import { createClientOperations } from "./client-operations.js";', /client module layer §1 depends on §3/],
   ['pure module dynamically imports view', 'api-errors.ts', 'const view = import("./nacos-ui.js");', /client module layer §1 depends on §4/],
   ['pure module reexports view', 'api-errors.ts', 'export * from "./nacos-ui.js";', /client module layer §1 depends on §4/],
 ]) test(`structural boundary rejects: ${title}`, () => {

@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
-import { changesBetween, computeCatalogUpgradeToken, installationSourceKey } from "./installation-records.js";
+import { catalogUpgradePreview, installationSourceKey } from "./installation-records.js";
 import { isExpectedOperationError, operationRejection, PendingOperationError } from "./operation-errors.js";
 import { attachProvenance } from "./provenance.js";
-import { diffSkillMarkdown } from "./text-diff.js";
 import { activeSessionCwds, registeredWorkspacePaths } from "./workspace-scope.js";
 const CLIENT_MARKER_HEADER = "x-dsh-skills-manager";
 const OPERATION_HEADER = "x-dsh-skills-operation";
@@ -139,10 +138,7 @@ function installHttp(ctx, dependencies) {
   };
   const attachSources = async (snapshot) => {
     try {
-      const [sources, versions] = await Promise.all([
-        repositories.sources(),
-        typeof repositories.catalogVersions === "function" ? repositories.catalogVersions() : Promise.resolve({})
-      ]);
+      const { sources, versions, trashMetadata } = await repositories.installProjections();
       for (const root of snapshot.roots) {
         const realRoot = await realpath(root.path).catch((error) => {
           if (!isExpectedOperationError(error)) throw error;
@@ -153,6 +149,13 @@ function installHttp(ctx, dependencies) {
           skill.installSource = sources[key] ?? null;
           skill.installedVersion = versions[key] ?? null;
         }
+      }
+      for (const item of snapshot.trash || []) {
+        const extra = trashMetadata[item.id];
+        if (!extra) continue;
+        if (!item.originType && extra.originType) item.originType = extra.originType;
+        if (!item.originLabel && extra.originLabel) item.originLabel = extra.originLabel;
+        if (!item.skillVersion && extra.skillVersion) item.skillVersion = extra.skillVersion;
       }
     } catch (caught) {
       const error = caught;
@@ -171,7 +174,11 @@ function installHttp(ctx, dependencies) {
   const stateWithSources = async (req) => {
     const recovery = await recoverSources();
     const presetRoots = await providers.getPresetRootsCached(true);
-    const snapshot = await state({ ...projectOptions(req.headers.get("x-dsh-skills-session")), presetRoots });
+    const snapshot = await state({
+      ...projectOptions(req.headers.get("x-dsh-skills-session")),
+      presetRoots,
+      registeredWorkspaces: registeredWorkspacePaths(ctx)
+    });
     snapshot.warnings.push(...recovery.warnings);
     return attachSources(snapshot);
   };
@@ -340,32 +347,7 @@ function installHttp(ctx, dependencies) {
           ...b.workspace === void 0 ? {} : { workspace: b.workspace }
         });
         const remotePkg = await nacos.previewPackage(b, requestSignal(req));
-        const skillMdDiff = diffSkillMarkdown(localPreview.localSkillMd, remotePkg.files["SKILL.md"]);
-        const fileChanges = changesBetween(localPreview.currentFiles, remotePkg.fileDigests);
-        const token = computeCatalogUpgradeToken({
-          seriesId,
-          fromId: localPreview.fromId,
-          fromVersion: localPreview.fromVersion,
-          toId: remotePkg.id,
-          toVersion: remotePkg.version,
-          root: "dsh",
-          workspace: localPreview.workspace ?? null,
-          currentFiles: localPreview.currentFiles,
-          remoteDigest: remotePkg.detail.digest
-        });
-        return {
-          name: remotePkg.detail.name,
-          namespaceId: remotePkg.namespaceId,
-          fromVersion: localPreview.fromVersion,
-          toVersion: remotePkg.version,
-          ...localPreview.workspace !== void 0 ? { workspace: localPreview.workspace } : {},
-          localModified: localPreview.localModified,
-          currentlyEnabled: localPreview.currentlyEnabled,
-          token,
-          remoteDigest: remotePkg.detail.digest,
-          fileChanges,
-          skillMdDiff
-        };
+        return catalogUpgradePreview(localPreview, remotePkg, seriesId);
       }, { queued: false, mutation: false, workspaceCheck: "copy" })
     },
     {
@@ -378,6 +360,10 @@ function installHttp(ctx, dependencies) {
       methods: ["POST"],
       fetch: (req) => handlePost(req, async (b) => {
         if (b.root !== void 0 && b.root !== "dsh") throw Object.assign(new Error("\u4F01\u4E1A\u6280\u80FD\u53EA\u80FD\u4E0B\u8F7D\u5230 DSH \u5168\u5C40\u6216\u5DF2\u767B\u8BB0\u9879\u76EE"), { code: "error.nacos.query", statusCode: 400 });
+        if (b.enableAfterInstall !== void 0 && typeof b.enableAfterInstall !== "boolean") {
+          throw Object.assign(new Error("enableAfterInstall \u5FC5\u987B\u662F\u5E03\u5C14\u503C"), { code: "error.nacos.query", statusCode: 400 });
+        }
+        const enableAfterInstall = b.enableAfterInstall === true;
         const target = await workspaceTarget(b);
         if (target && "ok" in target && target.ok === false) return target;
         let catalogId;
@@ -394,15 +380,16 @@ function installHttp(ctx, dependencies) {
                 throw Object.assign(new Error("\u9879\u76EE\u6839\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u65B0\u9009\u62E9\u4E0B\u8F7D\u4F4D\u7F6E"), { code: "error.workspace.unregistered", statusCode: 400 });
               }
             }
-            return repositories.installCatalog(pack.id, pack.pack, {
+            const receipt = await repositories.installCatalog(pack.id, pack.pack, {
               root: "dsh",
               ...b.workspace === void 0 ? {} : { workspace: b.workspace },
-              disabledOnInstall: true,
+              disabledOnInstall: !enableAfterInstall,
               seriesId: pack.seriesId,
               installedVersion: pack.version,
               namespaceId: pack.namespaceId,
               signal
             });
+            return { ...receipt, enabled: enableAfterInstall };
           }, signal);
         }, async () => catalogId ? repositories.catalogReceipt(catalogId, { root: "dsh", workspace: b.workspace }) : void 0);
       }, { queued: false, mutation: false, afterSuccess: afterWrite })
@@ -430,12 +417,13 @@ function installHttp(ctx, dependencies) {
         const target = await workspaceTarget(b, true);
         if (target && "ok" in target && target.ok === false) return target;
         let catalogId;
+        let originalDigest;
         const signal = requestSignal(req);
         return operations.run(
           b.operationId,
           JSON.stringify([skillName, version, target?.root?.projectRoot ?? "user"]),
           async () => {
-            await repositories.preflightCatalogUpgrade({
+            const preflight = await repositories.preflightCatalogUpgrade({
               seriesId,
               targetId,
               targetVersion: version,
@@ -444,6 +432,7 @@ function installHttp(ctx, dependencies) {
               ...b.workspace === void 0 ? {} : { workspace: b.workspace },
               confirmOverwriteModified: b.confirmOverwriteModified === true
             });
+            originalDigest = preflight.currentDigest;
             const pack = await nacos.load(b, signal);
             catalogId = pack.id;
             return enqueueMutation(async () => {
@@ -472,7 +461,13 @@ function installHttp(ctx, dependencies) {
               });
             }, signal);
           },
-          async () => catalogId ? repositories.catalogReceipt(catalogId, { root: "dsh", workspace: b.workspace }) : void 0
+          // 结果待确认时只读核对：已提交给出回执；能证明升级没有发生则明确拒绝，同一目标的升级不会被一直挡住。
+          async () => catalogId ? repositories.catalogUpgradeOutcome(catalogId, {
+            seriesId,
+            root: "dsh",
+            workspace: b.workspace,
+            ...originalDigest ? { expectedOriginalDigest: originalDigest } : {}
+          }) : void 0
         );
       }, { queued: false, mutation: false, workspaceCheck: "copy", afterSuccess: afterWrite })
     },
@@ -590,6 +585,10 @@ function installHttp(ctx, dependencies) {
         if (b.root !== void 0 && b.root !== "dsh") {
           throw Object.assign(new Error("\u6280\u80FD\u4ED3\u5E93\u53EA\u80FD\u5B89\u88C5\u5230 DSH \u5168\u5C40\u6216\u5DF2\u767B\u8BB0\u9879\u76EE"), { code: "error.repo.invalid", statusCode: 400 });
         }
+        if (b.enableAfterInstall !== void 0 && typeof b.enableAfterInstall !== "boolean") {
+          throw Object.assign(new Error("enableAfterInstall \u5FC5\u987B\u662F\u5E03\u5C14\u503C"), { code: "error.repo.invalid", statusCode: 400 });
+        }
+        const enableAfterInstall = b.enableAfterInstall === true;
         const id = typeof b.id === "string" ? b.id : "";
         const skillPath = typeof b.path === "string" ? b.path : "";
         const target = await workspaceTarget(b);
@@ -611,11 +610,13 @@ function installHttp(ctx, dependencies) {
                   throw Object.assign(new Error("\u9879\u76EE\u6839\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u65B0\u9009\u62E9\u5B89\u88C5\u4F4D\u7F6E"), { code: "error.workspace.unregistered", statusCode: 400 });
                 }
               }
-              return repositories.installRepositorySkill(id, skillPath, { entries: cached.entries }, {
+              const receipt = await repositories.installRepositorySkill(id, skillPath, { entries: cached.entries }, {
                 root: "dsh",
                 ...b.workspace === void 0 ? {} : { workspace: b.workspace },
+                disabledOnInstall: !enableAfterInstall,
                 signal
               });
+              return { ...receipt, enabled: enableAfterInstall };
             }, signal);
           },
           async () => repositories.repositoryReceipt(id, skillPath, { root: "dsh", ...b.workspace === void 0 ? {} : { workspace: b.workspace } })

@@ -233,11 +233,12 @@ export function diffText(oldText: string, newText: string, options: TextDiffOpti
     return { identical: true, addedLines: 0, removedLines: 0, contextLines: 0, hunks: [], truncated: false };
   }
 
+  // 超出对比上限时没有统计增删行数：两份文件的行数不是增删数，不报近似值。
   if (oldByteLen > maxBytes || newByteLen > maxBytes || oldLines.length > maxLines || newLines.length > maxLines) {
     return {
       identical: false,
-      addedLines: newLines.length,
-      removedLines: oldLines.length,
+      addedLines: 0,
+      removedLines: 0,
       contextLines: 0,
       hunks: [],
       truncated: true,
@@ -271,10 +272,11 @@ export function diffText(oldText: string, newText: string, options: TextDiffOpti
   }
 
   if (middleOps === null) {
+    // 中段两侧的行数只是改动量的上界，同样不当作增删行数上报。
     return {
       identical: false,
-      addedLines: newMid.length,
-      removedLines: oldMid.length,
+      addedLines: 0,
+      removedLines: 0,
       contextLines: 0,
       hunks: [],
       truncated: true,

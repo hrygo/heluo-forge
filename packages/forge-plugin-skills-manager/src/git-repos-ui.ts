@@ -20,7 +20,7 @@ export const gitReposLocales = {
     "scope.git-repos": "技能仓库",
     "gitRepos.addMenu": "从技能仓库拉取",
     "gitRepos.title": "技能仓库",
-    "gitRepos.subtitle": "订阅支持 HTTP/HTTPS 域名的 Git 仓库（如 GitHub、Gitee 或自建 Git），按需拉取技能到本地（安装后默认停用）。",
+    "gitRepos.subtitle": "订阅支持 HTTP/HTTPS 域名的 Git 仓库（如 GitHub、Gitee 或自建 Git），按需拉取技能到本地。",
     "gitRepos.add": "添加仓库",
     "gitRepos.manage": "管理仓库",
     "gitRepos.refreshAll": "全部刷新",
@@ -72,7 +72,8 @@ export const gitReposLocales = {
     "gitRepos.manageTitle": "管理已订阅仓库",
     "gitRepos.manageEmpty": "当前没有已订阅的技能仓库。",
     "gitRepos.detailLoading": "正在读取技能说明与资源列表…",
-    "gitRepos.enableHint": "安装后默认停用，需在「全局技能」或「项目技能」页签手动启用。",
+    "gitRepos.enableHint": "安装后保持停用，需在「全局技能」或「项目技能」页签手动启用。",
+    "gitRepos.enableAfterInstall": "安装后自动启用（取消勾选则保持停用）",
     "gitRepos.localOnly": "本地修改不会上传到远程仓库。",
     "gitRepos.install": "安装到本地",
     "gitRepos.installing": "正在安装…",
@@ -80,8 +81,10 @@ export const gitReposLocales = {
     "gitRepos.checkResult": "核对安装结果",
     "gitRepos.pending": "安装结果尚待确认，请核对结果或到「全局技能」或「项目技能」页签查看，勿重复安装。",
     "gitRepos.done": "已安装 {name}，当前为停用状态。",
+    "gitRepos.doneEnabled": "已安装并启用 {name}。",
     "gitRepos.confirmed": "已确认 {name} 已安装，请在「全局技能」或「项目技能」页签查看当前启用状态。",
     "gitRepos.refreshWarning": "技能已安装且保持停用，但本地列表刷新失败。请刷新技能页，勿重复安装。",
+    "gitRepos.refreshWarningEnabled": "技能已安装并启用，但本地列表刷新失败。请刷新技能页，勿重复安装。",
     "gitRepos.confirmedRefreshWarning": "已确认技能已安装，但本地列表刷新失败。请刷新技能页查看状态，勿重复安装。",
     "gitRepos.openGlobal": "前往全局技能",
     "gitRepos.openProject": "前往项目技能",
@@ -153,7 +156,7 @@ export const gitReposLocales = {
     "scope.git-repos": "Skill repositories",
     "gitRepos.addMenu": "Pull from skill repository",
     "gitRepos.title": "Skill repositories",
-    "gitRepos.subtitle": "Subscribe to HTTP/HTTPS domain Git repositories (such as GitHub, Gitee, or self-hosted Git) and install skills locally (disabled by default).",
+    "gitRepos.subtitle": "Subscribe to HTTP/HTTPS domain Git repositories (such as GitHub, Gitee, or self-hosted Git) and install skills locally.",
     "gitRepos.add": "Add repository",
     "gitRepos.manage": "Manage repositories",
     "gitRepos.refreshAll": "Refresh all",
@@ -205,16 +208,19 @@ export const gitReposLocales = {
     "gitRepos.manageTitle": "Manage subscribed repositories",
     "gitRepos.manageEmpty": "No subscribed skill repositories.",
     "gitRepos.detailLoading": "Loading skill instructions and files…",
-    "gitRepos.enableHint": "Installed disabled by default. Enable manually in the Global skills or Project skills tab.",
+    "gitRepos.enableHint": "Installed disabled. Enable manually in the Global skills or Project skills tab.",
+    "gitRepos.enableAfterInstall": "Enable automatically after installing (uncheck to keep disabled)",
     "gitRepos.localOnly": "Local changes are never uploaded to the remote repository.",
     "gitRepos.install": "Install locally",
     "gitRepos.installing": "Installing…",
     "gitRepos.installed": "Installed",
     "gitRepos.checkResult": "Check install result",
     "gitRepos.pending": "Install result is unconfirmed. Check its status or open the Global skills or Project skills tab; do not install again.",
-    "gitRepos.done": "Installed {name}, disabled by default.",
+    "gitRepos.done": "Installed {name}, currently disabled.",
+    "gitRepos.doneEnabled": "Installed and enabled {name}.",
     "gitRepos.confirmed": "Confirmed that {name} was installed. Check its enabled state in the Global skills or Project skills tab.",
     "gitRepos.refreshWarning": "Installed and disabled, but the local list could not refresh. Refresh the Global skills or Project skills tab; do not install again.",
+    "gitRepos.refreshWarningEnabled": "Installed and enabled, but the local list could not refresh. Refresh the Global skills or Project skills tab; do not install again.",
     "gitRepos.confirmedRefreshWarning": "Install confirmed, but the local list could not refresh. Refresh the Global skills or Project skills tab; do not install again.",
     "gitRepos.openGlobal": "Go to global skills",
     "gitRepos.openProject": "Go to project skills",
@@ -407,6 +413,7 @@ export function createGitReposUI({
     const [workspaces, setWorkspaces] = react.useState<WorkspaceRow[]>([]);
     const [roots, setRoots] = react.useState<UserDestination[]>([]);
     const [installing, setInstalling] = react.useState(false);
+    const [enableAfterInstall, setEnableAfterInstall] = react.useState(true);
     const [checking, setChecking] = react.useState(false);
     const [, setOperationRevision] = react.useState(0);
 
@@ -707,18 +714,19 @@ export function createGitReposUI({
       }
     }
 
-    async function completeInstall(result: { name: string }, installedTarget: GitInstalledTarget, reconciled = false) {
+    async function completeInstall(result: { name: string; enabled?: boolean }, installedTarget: GitInstalledTarget, reconciled = false) {
       setSelected(null);
       setDetail(null);
       const completed = { ...installedTarget, name: result.name };
-      setNotice({ text: t(reconciled ? "gitRepos.confirmed" : "gitRepos.done", { name: result.name }), target: completed });
+      const enabled = !reconciled && result.enabled === true;
+      setNotice({ text: t(reconciled ? "gitRepos.confirmed" : enabled ? "gitRepos.doneEnabled" : "gitRepos.done", { name: result.name }), target: completed });
       await loadRepos();
       try {
         await onInstalled?.(completed);
       } catch {
         if (mounted.current) {
           setNotice({
-            text: t(reconciled ? "gitRepos.confirmedRefreshWarning" : "gitRepos.refreshWarning"),
+            text: t(reconciled ? "gitRepos.confirmedRefreshWarning" : enabled ? "gitRepos.refreshWarningEnabled" : "gitRepos.refreshWarning"),
             target: completed,
             warning: true,
           });
@@ -772,6 +780,7 @@ export function createGitReposUI({
             id: selected.repo.id,
             path: selected.skill.path,
             ...destinationPayload(target),
+            enableAfterInstall,
             operationId,
           }),
           signal: controller.signal,
@@ -987,6 +996,7 @@ export function createGitReposUI({
     function openDetail(repo: RepositoryListItem, skill: RepositorySkillSummary) {
       if (installController.current) return;
       targetTouchedRef.current = false;
+      setEnableAfterInstall(true);
       setDetail(null);
       setDetailError(null);
       setDetailLoading(true);
@@ -1343,7 +1353,6 @@ export function createGitReposUI({
               footer: h(
                 "div",
                 { className: "dssm-git-footer" },
-                h("span", { className: "dssm-git-note" }, t("gitRepos.enableHint")),
                 h(
                   "div",
                   { className: "dssm-git-footer-actions" },
@@ -1499,7 +1508,7 @@ export function createGitReposUI({
               footer: h(
                 "div",
                 { className: "dssm-git-footer" },
-                h("span", { className: "dssm-git-note" }, t("gitRepos.enableHint")),
+                !matchedCopy && !enableAfterInstall ? h("span", { className: "dssm-git-note" }, t("gitRepos.enableHint")) : null,
                 h(
                   "div",
                   { className: "dssm-git-footer-actions" },
@@ -1663,6 +1672,19 @@ export function createGitReposUI({
                           ),
                       detailSavePath
                         ? h("details", { className: "dssm-git-path" }, h("summary", null, t("gitRepos.path")), h("code", null, detailSavePath))
+                        : null,
+                      !matchedCopy
+                        ? h(
+                            "label",
+                            { className: "dssm-git-overwrite-check" },
+                            h("input", {
+                              type: "checkbox",
+                              checked: enableAfterInstall,
+                              disabled: installing || uncertain,
+                              onChange: (event: React.ChangeEvent<HTMLInputElement>) => setEnableAfterInstall(event.target.checked),
+                            }),
+                            h("span", null, t("gitRepos.enableAfterInstall")),
+                          )
                         : null,
                       h("p", { className: "dssm-git-note" }, t("gitRepos.localOnly")),
                     ),

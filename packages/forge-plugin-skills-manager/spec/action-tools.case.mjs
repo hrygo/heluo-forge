@@ -14,6 +14,7 @@ import {
   buildActionTools,
   installActionTools,
 } from '../lib/action-tools.js';
+import { parseUpgradeConfirmDetail, UPGRADE_CONFIRM_QUESTION_ID } from '../lib/upgrade-confirm.js';
 import { buildQueryTools, queryRowMeta } from '../lib/query-tools.js';
 import { createGitRepoClient, defaultGitRunner } from '../lib/git-repos.js';
 import { createInstallationManager } from '../lib/installations.js';
@@ -688,7 +689,7 @@ test('对话内企业技能升级：skills_install 写入 seriesId，skills_upda
   assert.equal(badRollback.ok, false);
   assert.equal(badRollback.reason, 'error.proto.invalidParams');
 
-  // 2) 远端发布 v1.1.0 且本地已修改 -> 确认卡片明示当前/目标版本、内嵌版本差异段、默认推荐「升级并保持启用」（选项区不含查看差异，前端作为独立按钮呈现）
+  // 2) 远端发布 v1.1.0 且本地已修改 -> 确认卡片明示当前/目标版本、内嵌版本差异段、默认推荐首项「升级并保持启用（推荐）」（模拟真实 DSH Web 剥离「（推荐）」后缀回传）
   await writeFile(join(env.dshHome, 'skills', 'example-skill', 'scripts', 'example.txt'), 'local-edit');
   setEnterpriseVersion('1.1.0', 'New step\nAdded step', 'res-v2');
   choices.push(req => {
@@ -703,12 +704,18 @@ test('对话内企业技能升级：skills_install 写入 seriesId，skills_upda
     assert.ok(q.detail.includes('-Old step'));
     assert.ok(q.detail.includes('+New step'));
     assert.ok(q.detail.includes('检测到本地修改'));
+    // 真实工具输出交给客户端确认卡的真实解析器：两端的详情契约一致。
+    assert.equal(q.id, UPGRADE_CONFIRM_QUESTION_ID, '工具轴与客户端卡片用同一个问题 ID');
+    const card = parseUpgradeConfirmDetail(q.detail);
+    assert.equal(card.meta.length, 4);
+    assert.match(card.meta[2].value, /^\+\d+ \/ -\d+ 行$/);
+    assert.equal(card.warningIsLocalModified, true);
+    assert.ok(card.diffLines.some(line => line.text === '+New step'));
     assert.deepEqual(q.options.map(o => o.label), [
       CONFIRM_LABELS.upgradeAndKeepEnabled,
       CONFIRM_LABELS.upgradeAndDisable,
       CONFIRM_LABELS.cancel,
     ]);
-    // 模拟真实 DSH Web 剥离「（推荐）」后缀后的回传值
     return '升级并保持启用';
   });
   const up1 = await env.tools.skills_update.execute(
@@ -724,7 +731,7 @@ test('对话内企业技能升级：skills_install 写入 seriesId，skills_upda
   assert.equal(meta1.status, 'succeeded');
   assert.equal(meta1.enabled, true);
 
-  // 2.5) 已启用副本选择「升级并安全停用」 -> 升级至 v1.1.5 并转为停用
+  // 2.5) 已启用副本显式选择「升级并安全停用」 -> 升级至 v1.1.5 并转为停用
   setEnterpriseVersion('1.1.5', 'v1.1.5 step', 'res-v115');
   choices.push(() => CONFIRM_LABELS.upgradeAndDisable);
   const upDisable = await env.tools.skills_update.execute(
@@ -809,4 +816,65 @@ test('skills_install 默认优先安装到当前会话项目工作区，无绑�
   assert.equal(invalidWsFail.ok, false);
   assert.equal(invalidWsFail.reason, 'error.workspace.unregistered');
   assert.equal(envNoWs.asked.length, askBeforeExplicit);
+
+  // 5) target: "global" 同时传 workspace 属于矛盾参数 -> 明确拒绝且不弹确认卡
+  const conflictInstall = await envProj.tools.skills_install.execute(
+    { source: 'enterprise', name: 'example-skill', version: '1.0.0', target: 'global', workspace: envProj.projectDir },
+    envProj.exec(),
+  );
+  assert.equal(conflictInstall.ok, false);
+  assert.equal(conflictInstall.reason, 'error.proto.invalidParams');
+});
+
+test('skills_update 传入 workspace 但省略 target 时定向更新项目副本，且拒绝 target: "global" 与 workspace 并用', async t => {
+  const choices = [];
+  const env = await makeEnv(t, {
+    choose: () => choices.shift() ?? CONFIRM_LABELS.cancel,
+  });
+  const setEnterpriseVersion = (version, body, resourceText) => {
+    const skillMd = `---\nname: example-skill\ndescription: 企业技能 ${version}\n---\n${body}\n`;
+    env.nacosFix.state.version = version;
+    env.nacosFix.state.bytes = zipSync({
+      'example-skill/SKILL.md': strToU8(skillMd),
+      'example-skill/scripts/example.txt': strToU8(resourceText),
+    });
+    env.nacosFix.state.versionDetail = {
+      code: 0,
+      data: {
+        namespaceId: 'public',
+        name: 'example-skill',
+        description: `企业技能 ${version}`,
+        skillMd,
+        resource: { 'scripts:example.txt': { name: 'example.txt', type: 'scripts', content: resourceText } },
+      },
+    };
+  };
+
+  // 同时在全局与项目安装 v1.0.0
+  setEnterpriseVersion('1.0.0', 'v1 body', 'res-v1');
+  choices.push(CONFIRM_LABELS.installOnly, CONFIRM_LABELS.installOnly);
+  assert.equal((await env.tools.skills_install.execute({ source: 'enterprise', name: 'example-skill', version: '1.0.0', target: 'global' }, env.exec())).ok, true);
+  assert.equal((await env.tools.skills_install.execute({ source: 'enterprise', name: 'example-skill', version: '1.0.0', target: 'project', workspace: env.projectDir }, env.exec())).ok, true);
+
+  setEnterpriseVersion('1.1.0', 'v2 body', 'res-v2');
+  const asksBeforeConflict = env.asked.length;
+  const conflictUpdate = await env.tools.skills_update.execute(
+    { source: 'enterprise', name: 'example-skill', version: '1.1.0', target: 'global', workspace: env.projectDir },
+    env.exec(),
+  );
+  assert.equal(conflictUpdate.ok, false);
+  assert.equal(conflictUpdate.reason, 'error.proto.invalidParams');
+  assert.equal(env.asked.length, asksBeforeConflict, '矛盾参数不得弹确认卡');
+
+  // 仅传 workspace（不传 target）-> 必须命中项目副本，绝不能误改全局副本
+  choices.push(CONFIRM_LABELS.confirm);
+  const projectOnly = await env.tools.skills_update.execute(
+    { source: 'enterprise', name: 'example-skill', version: '1.1.0', workspace: env.projectDir },
+    env.exec(),
+  );
+  assert.equal(projectOnly.ok, true, JSON.stringify(projectOnly));
+  assert.equal(projectOnly.scope, 'project');
+  assert.equal(projectOnly.workspace, env.projectDir);
+  assert.equal(await readFile(join(env.projectDir, '.dsh', 'skills', 'example-skill', 'scripts', 'example.txt'), 'utf8'), 'res-v2');
+  assert.equal(await readFile(join(env.dshHome, 'skills', 'example-skill', 'scripts', 'example.txt'), 'utf8'), 'res-v1', '全局副本不得被误升级');
 });

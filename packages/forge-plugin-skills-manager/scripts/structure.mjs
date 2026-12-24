@@ -30,7 +30,7 @@ const factories = {
 };
 /** The only calls the assembly may make as statements, in the order a real host proves them: a live manager route implies the chat tools registered. */
 const installers = ['installSkillInventory', 'installHttp', 'installQueryTools', 'installActionTools'];
-const moduleSections = { 'api-errors.ts': '1', 'api-base.ts': '1', 'client-operations.ts': '3', 'manager-navigation.ts': '3', 'nacos-ui.ts': '4', 'nacos-detail.ts': '4', 'git-repos-ui.ts': '4', 'git-repos-styles.ts': '4', 'query-tool-rows.ts': '4' };
+const moduleSections = { 'api-errors.ts': '1', 'api-base.ts': '1', 'upgrade-confirm.ts': '1', 'client-operations.ts': '3', 'manager-navigation.ts': '3', 'nacos-ui.ts': '4', 'nacos-detail.ts': '4', 'git-repos-ui.ts': '4', 'git-repos-styles.ts': '4', 'query-tool-rows.ts': '4' };
 
 const runtimeImport = statement => !statement.importClause?.isTypeOnly &&
   (!statement.importClause?.namedBindings || !ts.isNamedImports(statement.importClause.namedBindings) ||

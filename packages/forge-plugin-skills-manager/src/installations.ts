@@ -1,5 +1,5 @@
 
-import type { Archive,CatalogInstallation,CatalogInstallRecord,CatalogUpgradeReceipt,CodedError,FileDigest,InstallRecord,InstallSource,Log,MutationOptions,Repository,RepositoryCopyView,RepositoryDetailView,RepositoryListItem,RepositoryPreviewResult,RepositorySkill,RepositorySource,RepositoryState,SkillRoot } from "./types.js";
+import type { Archive,CatalogInstallation,CatalogInstallRecord,CatalogPendingUpgrade,CatalogUpgradeReceipt,CodedError,FileDigest,InstallRecord,InstallSource,Log,MutationOptions,Repository,RepositoryCopyView,RepositoryDetailView,RepositoryListItem,RepositoryPreviewResult,RepositorySkill,RepositorySource,RepositoryState,SkillRoot,TrashDisplayMeta } from "./types.js";
 // Local installation, repository tracking, update/rollback, recovery and trash transactions.
 import { createHash,randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -189,14 +189,15 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
   log?: Log; registeredWorkspaces?: () => string[] | undefined;
   onWorkspaceIndexBuild?: () => void; getPresetRoots?: () => Promise<SkillRoot[] | undefined>;
 }) {
-  const { createWorkspaceIndex,deleteSkill,importUploadedSkill,listTrash,managerHomePath,permanentlyDeleteTrash,projectRootForRecord,readManagerState,renameWithRetry,resolveWorkspaceTarget,restoreTrash: restoreSkillTrash,setSkillEnabled,state,trashRootPath } = local;
+  const { createWorkspaceIndex,deleteSkill,importUploadedSkill,listTrash,managerHomePath,permanentlyDeleteTrash,projectRootForRecord,readManagerState,renameWithRetry,resolveWorkspaceTarget,restoreTrash: restoreSkillTrash,setSkillEnabled,state,trashLocationKey,trashRootPath } = local;
   const { recordInstallRoot,repositoryInstallRoot } = createInstallationRecords(local);
   const fetchPresetRoots = async () => (getPresetRoots ? (await getPresetRoots()) || [] : []);
   const file = join(managerHomePath(), "repositories.json");
   const managerPath = resolve(managerHomePath());
   const queueKey = process.platform === "win32" ? managerPath.toLowerCase() : managerPath;
   const refreshVersions = new Map<string, number>();
-  let catalogWarnings: Array<{ id: string; code: string; error: string }> = [];
+  let catalogWarnings: Array<{ id: string; code: string; error: string; params?: Record<string, unknown> }> = [];
+  const recoveryNotices: Array<{ id: string; code: string; error: string; params?: Record<string, unknown> }> = [];
   let activeIndex: ReturnType<typeof createWorkspaceIndex> | undefined;
   const serialize = <T>(task: () => T | Promise<T>, recover = true, recoverDeletes = true): Promise<T> => {
     const run = async () => {
@@ -416,7 +417,18 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
       }
     }
     for (const record of data.installs.filter(record => !record.complete && !record.trashId)) {
-      if (await matches(record, signature(record.files), registered, await indexedFor(record))) { record.complete = true; recovered = true; recoveredInstallIds.push(`${record.id}:${record.path}`); }
+      if (await matches(record, signature(record.files), registered, await indexedFor(record))) {
+        try {
+          if (record.disabledOnInstall === false) {
+            const root = await resolveInstallRoot(record, registered, await indexedFor(record));
+            await enableCatalog(root, record.name, true);
+          }
+          record.complete = true; recovered = true; recoveredInstallIds.push(`${record.id}:${record.path}`);
+        } catch (error) {
+          if (!isExpectedOperationError(error)) throw error;
+          catalogWarnings.push({ id: record.id, code: "error.repo.installState", error: "技能文件和安装意图已保留，启用策略暂时不可写；修复策略后重试" });
+        }
+      }
     }
     for (const record of data.installs.filter(record => record.trashId && record.restoreFingerprint)) {
       // Intent or Trash absence alone cannot authorize a same-name replacement.
@@ -447,6 +459,7 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
         delete record.trashId; delete record.restoreFingerprint; delete record.uninstallFingerprint; delete record.trashEntries; recovered = true;
       }
     }
+    const recoveredOldUpgrades: Array<{ id: string; name: string }> = [];
     for (const record of catalogRecords(data).filter(record => record.pendingUpgrade && !record.trashId && record.root)) {
       const pu = record.pendingUpgrade!;
       if (await catalogMatches(record, signature(pu.files))) {
@@ -461,6 +474,7 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
           record.installedVersion = pu.installedVersion;
           if (pu.namespaceId) record.namespaceId = pu.namespaceId;
           record.files = pu.files;
+          record.disabledOnInstall = true;
           delete record.pendingUpgrade;
           recovered = true;
           recoveredCatalogIds.push(record.id);
@@ -468,11 +482,33 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
           if (!isExpectedOperationError(error)) throw error;
           catalogWarnings.push({ id: record.id, code: "error.repo.installState", error: "技能升级文件已保留，启用策略暂时不可写；修复策略后重试" });
         }
-      } else if ((pu.previousDiskFingerprint && await catalogMatches(record, pu.previousDiskFingerprint)) || (record.files?.length && await catalogMatches(record, signature(record.files)))) {
+      } else if (await upgradeKeptOriginal(record, pu)) {
         delete record.pendingUpgrade;
         recovered = true;
         recoveredCatalogIds.push(record.id);
+        recoveredOldUpgrades.push({ id: record.id, name: record.name });
       }
+    }
+    const settledMergeBackups: string[] = [];
+    const normalizedRecordLocation = (item: InstallRecord | CatalogInstallRecord) =>
+      "path" in item
+        ? locationKey({ root: item.root || "dsh", workspace: item.workspace, name: item.name })
+        : locationKey(item);
+    for (const record of [...data.installs, ...catalogRecords(data)].filter(record => record.trashId && record.uninstallFingerprint && !record.restoreFingerprint)) {
+      // 合并卸载的收尾：副本已并入回收站的同内容条目，而这次登记的条目与暂存都不存在、原位置也没有该技能时，结清来源记录。
+      // 只结清能与回收站现存记录按身份、位置和摘要对上的，其余悬空记录保持不动。
+      if (!(await absentTrashPath(join(trashRootPath(), record.trashId!)) && await absentTrashPath(join(trashRootPath(), `.stage-${record.trashId!}`)))) continue;
+      if (await copyPresent(record)) continue;
+      const twin = [...data.installs, ...catalogRecords(data)].find(other => other !== record && other.trashId && other.uninstallFingerprint === record.uninstallFingerprint
+        && normalizedRecordLocation(other) === normalizedRecordLocation(record)
+        && ("path" in record
+          ? "path" in other && other.id === record.id && other.path === record.path && other.commit === record.commit
+          : !("path" in other) && other.id === record.id && other.seriesId === record.seriesId && other.installedVersion === record.installedVersion && other.namespaceId === record.namespaceId));
+      if (!twin || await absentTrashPath(join(trashRootPath(), twin.trashId!))) continue;
+      if ("path" in record) data.installs = data.installs.filter(item => item !== record);
+      else data.catalogInstalls = (data.catalogInstalls || []).filter(item => item !== record);
+      if ("backup" in record && record.backup?.key) settledMergeBackups.push(record.backup.key);
+      recovered = true;
     }
     // 仅恢复与安装/恢复意图完全相同的目录；保留任何本地修改，不删除或覆盖文件。
     if (recovered) {
@@ -482,7 +518,17 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
         for (const id of [...new Set([...recoveredCatalogIds, ...restoredIds, ...recoveredInstallIds])]) catalogWarnings.push({ id, code: "error.repo.installState", error: "技能文件已保留，恢复确认暂时无法写入；恢复磁盘写入后重试" });
         return; // 不删除恢复凭据，让下一次读取仍可重试。
       }
+      for (const item of recoveredOldUpgrades) {
+        recoveryNotices.push({
+          id: item.id,
+          code: "warning.nacos.upgradeInterrupted",
+          params: { name: item.name },
+          error: `技能「${item.name}」上次升级在替换文件前中断，已保留原版本；如升级前处于启用状态，请确认启用开关。`,
+        });
+        log?.("nacos.upgrade.recoveredOldVersion", { name: item.name });
+      }
       for (const id of restoredIds) await fs.rm(join(trashRootPath(), `.restored-${id}`), { recursive: true, force: true }).catch(() => undefined);
+      if (settledMergeBackups.length) await removeSupersededBackups(settledMergeBackups, data);
     }
   }
   function catalogRecords(data: RepositoryState): CatalogInstallRecord[] {
@@ -517,6 +563,12 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
     if (!sourceEnabled) return false;
     return !(policy.state.disabledSkills[root.key] || []).includes(name);
   }
+  function restoreCatalogRecord(record: CatalogInstallRecord, snapshot: CatalogInstallRecord) {
+    for (const key of Object.keys(record) as Array<keyof CatalogInstallRecord>) {
+      if (!(key in snapshot)) delete record[key];
+    }
+    Object.assign(record, snapshot);
+  }
   function selectCatalogSeriesCopy(
     records: CatalogInstallRecord[],
     seriesId: string,
@@ -529,10 +581,15 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
       (location.workspace !== undefined
         ? record.workspace !== undefined && targetIdentity(record.workspace) === targetIdentity(location.workspace)
         : record.workspace === undefined);
-    let hits = records.filter((record) => sameLocation(record) && record.seriesId === seriesId);
+    const hits = records.filter((record) => sameLocation(record) && record.seriesId === seriesId);
     if (!hits.length) {
-      // 兼容 pre-#800 旧版 Nacos 记录（缺少 seriesId），允许直接审查 Diff 并升级迁移至最新版本
-      hits = records.filter((record) => sameLocation(record) && !record.seriesId && record.id.startsWith("nacos:") && record.name === name);
+      const legacy = records.some((record) => sameLocation(record) && !record.seriesId && record.id.startsWith("nacos:") && record.name === name);
+      if (legacy) {
+        throw Object.assign(
+          failure("检测到旧版企业技能安装记录（版本与来源不可核验），请先移入回收站后重新安装", "error.repo.invalid"),
+          { statusCode: 409 },
+        );
+      }
     }
     if (hits.length !== 1) {
       throw Object.assign(
@@ -576,6 +633,71 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
       if (!isExpectedOperationError(error)) throw error;
       return false;
     }
+  }
+  async function treeDigestMatches(dir: string, fingerprint: string) {
+    try { return signature(fileIndex(await readSkillTree(dir))) === fingerprint; }
+    catch (error) { if (!isExpectedOperationError(error)) throw error; return false; }
+  }
+  /** 技能（目录或同名 .md）是否仍在原位置；原位置无法核验时按「仍在」处理。 */
+  async function copyPresent(record: { root?: unknown; workspace?: string; name: string }) {
+    try {
+      const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
+      for (const entry of [record.name, `${record.name}.md`]) {
+        try { await fs.lstat(join(root.path, entry)); return true; }
+        catch (error) { if (!isExpectedOperationError(error) || error.code !== "ENOENT") throw error; }
+      }
+      return false;
+    } catch (error) { if (!isExpectedOperationError(error)) throw error; return true; }
+  }
+  /**
+   * 升级中断后原版本是否仍在：目标位本来就是原版本；或替换到一半中断——目标位空缺、原版本还在临时备份里，此时把备份放回原位。
+   * 目标位留有未知内容、或找不到摘要相符的备份时不处理，记录保持待确认，不覆盖任何文件。
+   */
+  async function upgradeKeptOriginal(record: CatalogInstallRecord, intent: CatalogPendingUpgrade) {
+    if ((intent.previousDiskFingerprint && await catalogMatches(record, intent.previousDiskFingerprint)) || (record.files?.length && await catalogMatches(record, signature(record.files)))) return true;
+    if (!record.files?.length) return false;
+    const original = intent.previousDiskFingerprint ?? signature(record.files);
+    try {
+      const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
+      const targetDir = join(root.path, record.name);
+      if (!(await absentTrashPath(targetDir))) return false;
+      const upgradeRoot = join(managerHomePath(), "catalog-upgrades");
+      const listed = await fs.readdir(upgradeRoot).catch(error => { if (isExpectedOperationError(error) && error.code === "ENOENT") return []; throw error; });
+      const siblings = await fs.readdir(dirname(targetDir)).catch(error => { if (isExpectedOperationError(error) && error.code === "ENOENT") return []; throw error; });
+      // 跨盘移动第一步会把原目录旁置为同盘隐藏目录，在那一步中断时原版本留在技能根下。
+      const candidates = [
+        ...listed.filter(name => name.startsWith(".backup-")).map(name => join(upgradeRoot, name)),
+        ...siblings.filter(name => name.startsWith(".dsh-exdev-src-")).map(name => join(dirname(targetDir), name)),
+      ];
+      let restored = false;
+      for (const candidate of candidates) {
+        if (!(await treeDigestMatches(candidate, original))) continue;
+        await moveDirectoryAcrossDevices(candidate, targetDir);
+        restored = true;
+        break;
+      }
+      if (restored) {
+        // 新版本的暂存副本只是远端包的一份拷贝，原版本回位后即可清理。
+        for (const name of listed) {
+          if (!name.startsWith(".stage-")) continue;
+          const stageDir = join(upgradeRoot, name);
+          if (await treeDigestMatches(stageDir, signature(intent.files))) await rmWithRetry(stageDir).catch(() => undefined);
+        }
+      }
+      return restored;
+    } catch (error) { if (!isExpectedOperationError(error)) throw error; return false; }
+  }
+  /**
+   * 副本已并入回收站的同内容条目：这次登记的事务记录随之结清。写入失败时不动已落盘的回收事务记录，
+   * 下一次读取由 recoverPending 对照回收站里的同内容记录收尾。
+   */
+  async function settleMergedTrash(data: RepositoryState, catalogs: CatalogInstallRecord[], installs: InstallRecord[]) {
+    const removedCatalogs = new Set(catalogs), removedInstalls = new Set(installs);
+    data.installs = data.installs.filter((record) => !removedInstalls.has(record));
+    if (data.catalogInstalls) data.catalogInstalls = data.catalogInstalls.filter((record) => typeof record === "string" || !removedCatalogs.has(record));
+    try { await write(data, true); }
+    catch (error) { if (!isExpectedOperationError(error)) throw error; return; }
+    await removeSupersededBackups(installs.map((record) => record.backup?.key), data);
   }
   function catalogCopies(data: RepositoryState, root: SkillRoot, name: string) {
     const target = { root: root.scope === "project" ? "dsh" : root.key, workspace: root.projectRoot, name };
@@ -901,39 +1023,139 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
       await fs.rm(join(trashRootPath(), `.restored-${id}`), { recursive: true, force: true });
       return result;
   }
-  async function sources() {
-    const data = await read(), result: Record<string, InstallSource> = Object.create(null);
-    const index = createWorkspaceIndex(registeredWorkspaces?.(), { onBuild: onWorkspaceIndexBuild });
+  /** 来源、已装版本与回收站展示信息都是对安装记录的只读投影：读一次状态一并给出，状态文件大时不重复解析。 */
+  async function installProjections() {
+    const data = await read();
+    const sources: Record<string, InstallSource> = Object.create(null);
+    const versions: Record<string, string> = Object.create(null);
+    const trashMetadata: Record<string, TrashDisplayMeta> = Object.create(null);
+    for (const record of catalogRecords(data)) {
+      if (!record.trashId || trashMetadata[record.trashId]) continue;
+      trashMetadata[record.trashId] = { originType: "enterprise", ...(record.installedVersion ? { skillVersion: record.installedVersion } : {}) };
+    }
+    for (const record of data.installs) {
+      if (!record.trashId) continue;
+      const repo = data.repositories.find((r) => r.id === record.id) || record.source;
+      trashMetadata[record.trashId] = { originType: "git", originLabel: repo?.owner && repo?.name ? `${repo.owner}/${repo.name}` : record.id, ...(record.commit ? { skillVersion: record.commit.slice(0, 7) } : {}) };
+    }
+    // 工作区索引只在有带工作区的记录时建立。
+    let index: ReturnType<typeof createWorkspaceIndex> | undefined;
+    const rootOf = async (record: { root?: unknown; workspace?: string }) => {
+      index ??= createWorkspaceIndex(registeredWorkspaces?.(), { onBuild: onWorkspaceIndexBuild });
+      return recordInstallRoot(record, index.registered, record.workspace === undefined ? undefined : await index.load(), await fetchPresetRoots());
+    };
     for (const record of data.installs.filter(i => i.complete && !i.trashId)) {
       const source = record.source || data.repositories.find(r => r.id === record.id);
       if (!source) continue;
       try {
         const parsed = parseStoredRepoSource({ url: source.url || `${source.owner}/${source.name}`, ref: source.ref, subdirectory: source.subdirectory });
-        const presetRoots = await fetchPresetRoots();
-        const root = await recordInstallRoot(record, index.registered, record.workspace === undefined ? undefined : await index.load(), presetRoots);
-        const realRoot = await fs.realpath(root.path);
-        result[installationSourceKey(realRoot, record.name)] = { ...parsed, id: record.id, path: record.path, commit: record.commit, root: record.root || "dsh", ...(record.workspace ? { workspace: record.workspace } : {}) };
+        const realRoot = await fs.realpath((await rootOf(record)).path);
+        sources[installationSourceKey(realRoot, record.name)] = { ...parsed, id: record.id, path: record.path, commit: record.commit, root: record.root || "dsh", ...(record.workspace ? { workspace: record.workspace } : {}) };
       } catch (error) { if (!isExpectedOperationError(error)) throw error; }
     }
-    return result;
-  }
-  async function catalogVersions() {
-    const data = await read(), result: Record<string, string> = Object.create(null);
-    const index = createWorkspaceIndex(registeredWorkspaces?.(), { onBuild: onWorkspaceIndexBuild });
     for (const record of catalogRecords(data).filter(item => item.complete === true && !item.trashId && item.installedVersion && item.root)) {
       try {
-        const presetRoots = await fetchPresetRoots();
-        const root = await recordInstallRoot(record, index.registered, record.workspace === undefined ? undefined : await index.load(), presetRoots);
-        const realRoot = await fs.realpath(root.path);
-        result[installationSourceKey(realRoot, record.name)] = record.installedVersion!;
+        const realRoot = await fs.realpath((await rootOf(record)).path);
+        versions[installationSourceKey(realRoot, record.name)] = record.installedVersion!;
       } catch (error) { if (!isExpectedOperationError(error)) throw error; }
     }
-    return result;
+    return { sources, versions, trashMetadata };
   }
+  async function buildTrashDisplayMeta(
+    data: RepositoryState,
+    root: SkillRoot,
+    name: string,
+    fingerprint: string,
+    catalogs: CatalogInstallRecord[],
+    installs: InstallRecord[],
+  ): Promise<TrashDisplayMeta> {
+    let diskDigest: string | undefined;
+    try { diskDigest = signature(fileIndex(await readSkillTree(join(root.path, name)))); }
+    catch (caught) {
+      if (!isExpectedOperationError(caught)) throw caught;
+      diskDigest = undefined;
+    }
+    if (installs.length > 0) {
+      const rec = installs[0];
+      const repo = data.repositories.find((r) => r.id === rec.id) || rec.source;
+      const originLabel = repo?.owner && repo?.name ? `${repo.owner}/${repo.name}` : rec.id;
+      const localModified = diskDigest !== undefined && rec.files?.length ? diskDigest !== signature(rec.files) : false;
+      return {
+        fingerprint,
+        originType: "git",
+        originLabel,
+        ...(rec.commit ? { skillVersion: rec.commit.slice(0, 7) } : {}),
+        localModified,
+      };
+    }
+    if (catalogs.length > 0) {
+      const rec = catalogs[0];
+      const localModified = diskDigest !== undefined && rec.files?.length ? diskDigest !== signature(rec.files) : false;
+      return {
+        fingerprint,
+        originType: "enterprise",
+        ...(rec.installedVersion ? { skillVersion: rec.installedVersion } : {}),
+        localModified,
+      };
+    }
+    return { fingerprint };
+  }
+
+  async function findMergeableTrashEntry(
+    data: RepositoryState,
+    root: SkillRoot,
+    name: string,
+    fingerprint: string,
+    catalogs: CatalogInstallRecord[],
+    installs: InstallRecord[],
+  ) {
+    // 位置身份与 core 的 deleteSkill 共用同一判定：这里认定可合并的条目，deleteSkill 复核时一定也认。
+    const location = trashLocationKey(root);
+    const expectedCatalogIds = [...catalogs.map((item) => item.id)].sort();
+    const expectedRepo = installs[0] ? { id: installs[0].id, path: installs[0].path } : null;
+    const existingItems = await listTrash();
+    for (const item of existingItems) {
+      if (item.name !== name || trashLocationKey(item.root) !== location) continue;
+      if (item.fingerprint && item.fingerprint !== fingerprint) continue;
+      const itemCatalogIds = [...(item.catalog || [])].sort();
+      if (itemCatalogIds.length !== expectedCatalogIds.length || itemCatalogIds.some((id, index) => id !== expectedCatalogIds[index])) continue;
+      if ((item.repository?.id ?? null) !== (expectedRepo?.id ?? null) || (item.repository?.path ?? null) !== (expectedRepo?.path ?? null)) continue;
+      const hasMatchingCatalog = catalogs.every((rec) =>
+        catalogRecords(data).some((existing) =>
+          existing.trashId === item.id &&
+          existing.id === rec.id &&
+          existing.seriesId === rec.seriesId &&
+          existing.installedVersion === rec.installedVersion &&
+          existing.namespaceId === rec.namespaceId,
+        ),
+      );
+      if (!hasMatchingCatalog) continue;
+      const hasMatchingInstall = installs.every((rec) =>
+        data.installs.some((existing) =>
+          existing.trashId === item.id &&
+          existing.id === rec.id &&
+          existing.path === rec.path &&
+          existing.commit === rec.commit,
+        ),
+      );
+      if (!hasMatchingInstall) continue;
+      const verified = await readSkillManifest(join(trashRootPath(), item.id), item.name).catch((caught) => {
+        if (!isExpectedOperationError(caught)) throw caught;
+        return null;
+      });
+      if (verified?.fingerprint === fingerprint) return item;
+    }
+    return null;
+  }
+
+ const sources = async () => (await installProjections()).sources;
+ const catalogVersions = async () => (await installProjections()).versions;
+
 return {
  managerPath,
  sources,
  catalogVersions,
+ installProjections,
  async inventorySources() {
     const data = await read();
     const origins = new Map<string, string>();
@@ -1168,12 +1390,12 @@ catalogInstallations: (items: Array<string | CatalogQueryTarget>) => serialize(a
                   updateAvailable: { ...(record.installedVersion ? { from: record.installedVersion } : {}), to: target.version, localModified },
                 });
               }
-            } else if (target.version) {
-              // pre-#800 旧版记录：直接提示可升级至当前最新版本，升级时查看 Diff 并在落盘后补齐 seriesId/version
+            } else {
+              // pre-#800 旧版记录（缺 seriesId）：无法核验原始 Nacos 地址与命名空间，仅降级提示版本未知，拒绝盲升级。
               pushEntry(record, {
                 ...(record.workspace === undefined ? {} : { workspace: record.workspace }),
-                state: localModified ? "modified" : "update",
-                updateAvailable: { to: target.version, localModified },
+                state: "legacy",
+                versionUnknown: true,
               });
             }
           } catch (error) {
@@ -1213,6 +1435,27 @@ catalogReceipt: (id: string, target: { root?: unknown; workspace?: string } = {}
       const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
       return { name: record.name, root: root.path };
     }, false, false),
+/** 升级请求的只读核对：已提交给出回执；升级意图已清理、同位置仍是另一版本且磁盘与原记录或升级前本地快照摘要一致，说明升级没有发生，给出明确拒绝，请求不再挡住重试；其余保持待确认。不执行恢复。 */
+catalogUpgradeOutcome: (id: string, target: { seriesId: string; root?: unknown; workspace?: string; expectedOriginalDigest?: string }) => serialize(async () => {
+      const location = await catalogLocation(target, true);
+      const data = await read();
+      const hits = catalogRecords(data).filter(record => !record.trashId && record.root === location.root && record.seriesId === target.seriesId
+        && (location.workspace !== undefined ? record.workspace !== undefined && targetIdentity(record.workspace) === targetIdentity(location.workspace) : record.workspace === undefined));
+      const record = hits.length === 1 ? hits[0] : undefined;
+      if (record?.files?.length && record.complete === true && !record.pendingUpgrade) {
+        if (record.id === id) {
+          if (await catalogMatches(record, signature(record.files))) {
+            const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
+            return { name: record.name, root: root.path };
+          }
+        } else {
+          const originalIntact = await catalogMatches(record, signature(record.files))
+            || (typeof target.expectedOriginalDigest === "string" && await catalogMatches(record, target.expectedOriginalDigest));
+          if (originalIntact) return { rejected: { code: "error.repo.state", error: "升级未完成，已保留原版本" } };
+        }
+      }
+      return undefined;
+    }, false, false),
 prepareCatalogUpgradePreview: (input: { seriesId: string; targetId: string; targetVersion: string; name: string; root?: unknown; workspace?: string }) => serialize(async () => {
       if (input.root !== undefined && input.root !== "dsh") {
         throw Object.assign(failure("企业技能只能升级 DSH 全局或已登记项目副本", "error.nacos.query"), { statusCode: 400 });
@@ -1246,6 +1489,7 @@ prepareCatalogUpgradePreview: (input: { seriesId: string; targetId: string; targ
       };
     }),
 preflightCatalogUpgrade: (input: { seriesId: string; targetId: string; targetVersion: string; name: string; root?: unknown; workspace?: string; confirmOverwriteModified?: boolean }) => serialize(async () => {
+      // 预检与投影查询一样先走本地恢复：上一次升级中断后残留的意图在这里收敛，重试不会被「已有未确认操作」挡住。
       if (input.root !== undefined && input.root !== "dsh") {
         throw Object.assign(failure("企业技能只能升级 DSH 全局或已登记项目副本", "error.nacos.query"), { statusCode: 400 });
       }
@@ -1261,12 +1505,13 @@ preflightCatalogUpgrade: (input: { seriesId: string; targetId: string; targetVer
       const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
       const localTree = await readSkillTree(join(root.path, record.name));
       const currentFiles = fileIndex(localTree);
-      const localModified = signature(currentFiles) !== signature(record.files!);
+      const currentDigest = signature(currentFiles);
+      const localModified = currentDigest !== signature(record.files!);
       if (localModified && input.confirmOverwriteModified !== true) {
         throw Object.assign(failure("检测到本地文件已被修改，请确认覆盖本地修改后再升级", "error.nacos.localModified"), { statusCode: 409 });
       }
-      return { fromVersion: record.installedVersion ?? null, workspace: record.workspace, localModified };
-    }, false, false),
+      return { fromVersion: record.installedVersion ?? null, workspace: record.workspace, localModified, currentDigest };
+    }),
 upgradeCatalog: (input: {
       id: string;
       seriesId: string;
@@ -1402,13 +1647,13 @@ upgradeCatalog: (input: {
           disabledBeforeSwap = true;
         }
 
-        // 5. 原子目录替换：旧目录移至临时备份 -> 暂存目录移至目标位
+        // 5. 备份替换目录：旧目录移至临时备份 -> 暂存目录移至目标位（失败时自动回滚）
         await moveDirectoryAcrossDevices(targetDir, backupDir);
         movedOld = true;
         await moveDirectoryAcrossDevices(stageDir, targetDir);
         movedNew = true;
 
-        // 6. 持久化新记录并清除升级意图（旧版记录一并补齐 seriesId/installedVersion/namespaceId）
+        // 6. 持久化新记录并清除升级意图
         record.id = input.id;
         record.seriesId = input.seriesId;
         record.installedVersion = input.installedVersion;
@@ -1426,10 +1671,14 @@ upgradeCatalog: (input: {
             movedNew = false;
             await moveDirectoryAcrossDevices(backupDir, targetDir);
             movedOld = false;
-            Object.assign(record, previousRecord);
+            restoreCatalogRecord(record, previousRecord);
             delete record.pendingUpgrade;
             let cleared = false;
-            try { await write(data); cleared = true; } catch { /* 留待外层感知意图未清理或 recoverPending 收敛 */ }
+            try { await write(data); cleared = true; }
+            catch (cleanupErr) {
+              if (!isExpectedOperationError(cleanupErr)) throw cleanupErr;
+              /* 留待外层感知意图未清理或 recoverPending 收敛 */
+            }
             if (cleared) intentWritten = false;
             if (disabledBeforeSwap) {
               await setSkillEnabled(root, record.name, true, log).catch(() => undefined);
@@ -1471,13 +1720,14 @@ upgradeCatalog: (input: {
           await setSkillEnabled(root, record.name, true, log).catch(() => undefined);
         }
         if (intentWritten && !recoveryFailed) {
-          Object.assign(record, previousRecord);
+          restoreCatalogRecord(record, previousRecord);
           delete record.pendingUpgrade;
           try {
             await write(data);
           } catch (cleanupErr) {
             if (!isExpectedOperationError(cleanupErr)) throw cleanupErr;
-            throw Object.assign(failure("升级已取消但意图清理失败，恢复磁盘写入后刷新即可恢复", "error.repo.installState"), { statusCode: 500 });
+            // 原版本已回到原位，结果没有歧义，按明确拒绝返回而不是待确认。残留的升级意图会在下一次读取时由 recoverPending 清掉，之后可以直接重试。
+            throw Object.assign(failure("升级未完成，已保留原版本；恢复磁盘写入后重试", "error.repo.state"), { statusCode: 500 });
           }
         }
         if (isExpectedOperationError(caught) && !(caught as CodedError).code?.startsWith("error.")) {
@@ -1562,7 +1812,7 @@ installCatalog: (id: string, pack: import("./types.js").UploadInput, target: { r
       catch (error) { if (!isExpectedOperationError(error)) throw error; throw Object.assign(failure("技能文件已安装但身份未确认；恢复磁盘写入后重新打开发现页", "error.repo.installState"), { statusCode: 500 }); }
       return { name: intent.name, root: root.path };
     }),
-recoverLocal: () => serialize(async () => ({ warnings: [...catalogWarnings] })),
+recoverLocal: () => serialize(async () => ({ warnings: [...catalogWarnings, ...recoveryNotices.splice(0)] })),
 listRepositories: (options: { recover?: boolean } = {}) => {
       const recover = options.recover !== false;
       return serialize(async (): Promise<{ repositories: RepositoryListItem[]; warnings: import("./types.js").Diagnostic[] }> => {
@@ -1705,8 +1955,9 @@ installRepositorySkill: (
       id: string,
       skillPath: string,
       pack: { entries: Array<{ path: string; data: string }> },
-      target: { root?: unknown; workspace?: string; signal?: AbortSignal } = {},
+      target: { root?: unknown; workspace?: string; disabledOnInstall?: boolean; signal?: AbortSignal } = {},
     ) => serialize(async () => {
+      const disabledOnInstall = target.disabledOnInstall !== false;
       const location = await dshTargetLocation(target);
       const root = await recordInstallRoot(location, requestIndex().registered, await indexedFor(location));
       const data = await read();
@@ -1723,7 +1974,7 @@ installRepositorySkill: (
       const imported = await importUploadedSkill({ name: skill.name, entries: pack.entries }, log, {
         conflict: "skip",
         root,
-        disabledOnImport: true,
+        disabledOnImport: disabledOnInstall,
         beforeImport: async (pending, conflicts, failed) => {
           if (target.signal?.aborted) throw Object.assign(new Error("安装已取消"), { code: "error.repo.cancelled", statusCode: 499 });
           if (pending.length !== 1 || conflicts.length || failed.length || !pending[0].isDir) {
@@ -1737,7 +1988,7 @@ installRepositorySkill: (
             path: skillPath,
             root: "dsh",
             ...(location.workspace !== undefined ? { workspace: location.workspace } : {}),
-            disabledOnInstall: true,
+            disabledOnInstall,
             source: { owner: repo.owner, name: repo.name, ref: repo.ref, subdirectory: repo.subdirectory, ...(repo.url ? { url: repo.url } : {}) },
             name: candidate.name,
             commit: repo.commit,
@@ -1782,6 +2033,7 @@ installRepositorySkill: (
           { statusCode: imported.code === "error.repo.installState" ? 500 : imported.code === "error.repo.capacity" ? 413 : 409 },
         );
       }
+      if (!intent.disabledOnInstall) await enableCatalog(root, intent.name);
       intent.complete = true;
       try { await write(data); }
       catch (caught) {
@@ -1933,11 +2185,15 @@ uninstallRepositorySkill: (input: { id: string; path: string; root?: unknown; wo
       const record = await selectInstallCopy(data.installs, input, "没有可追溯的安装记录，不能卸载");
       const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
       const manifest = await readSkillManifest(root.path, record.name);
+      const catalogs = catalogCopies(data, root, record.name);
+      const trashMeta = await buildTrashDisplayMeta(data, root, record.name, manifest.fingerprint, catalogs, [record]);
+      // 回收站已有同位置、同来源、同内容的条目时并入该条目。成立与否由 deleteSkill 按同一套位置与摘要判定再核一次；
+      // 不成立就按下面登记的事务照常建立新条目，所以意图先落盘，与普通回收保持同一顺序。
+      const mergeTrashId = (await findMergeableTrashEntry(data, root, record.name, manifest.fingerprint, catalogs, [record]))?.id;
       const trashId = `${Date.now()}-${randomUUID()}`;
       record.trashId = trashId;
       record.uninstallFingerprint = manifest.fingerprint;
       record.trashEntries = manifest.entries;
-      const catalogs = catalogCopies(data, root, record.name);
       for (const item of catalogs) { item.trashId = trashId; item.uninstallFingerprint = manifest.fingerprint; item.trashEntries = manifest.entries; }
       await write(data);
       try {
@@ -1946,6 +2202,8 @@ uninstallRepositorySkill: (input: { id: string; path: string; root?: unknown; wo
           repositoryEntryOnly: true,
           repositoryTrash: { id: trashId, repository: { id: input.id, path: input.path } },
           ...(catalogs.length ? { catalogTrash: { id: trashId, ids: catalogs.map((item) => item.id) } } : {}),
+          ...(mergeTrashId ? { mergeTrashId } : {}),
+          trashMeta,
         });
         if ("ok" in result && result.ok === false) {
           if (result.code === "error.repo.installState") return result;
@@ -1954,6 +2212,7 @@ uninstallRepositorySkill: (input: { id: string; path: string; root?: unknown; wo
           await write(data);
           return result;
         }
+        if ("merged" in result && result.merged === true) await settleMergedTrash(data, catalogs, [record]);
         return result;
       } catch (error) {
         if (!isExpectedOperationError(error)) throw error;
@@ -1973,8 +2232,11 @@ trashSkill: (root: SkillRoot | undefined, name: string) => serialize(async () =>
       const catalogs = root ? catalogCopies(data, root, name) : [];
       const installs = root ? installCopies(data, root, name) : [];
       if (!catalogs.length && !installs.length) return deleteSkill(root, name, log);
-      const id = `${Date.now()}-${randomUUID()}`;
       const manifest = await readSkillManifest(root!.path, name);
+      const trashMeta = await buildTrashDisplayMeta(data, root!, name, manifest.fingerprint, catalogs, installs);
+      // 回收站已有同位置、同来源、同内容的条目时并入该条目，判定口径同 uninstallRepositorySkill：意图先落盘，合并与否由 deleteSkill 复核。
+      const mergeTrashId = (await findMergeableTrashEntry(data, root!, name, manifest.fingerprint, catalogs, installs))?.id;
+      const id = `${Date.now()}-${randomUUID()}`;
       for (const record of catalogs) { record.trashId = id; record.uninstallFingerprint = manifest.fingerprint; record.trashEntries = manifest.entries; }
       for (const record of installs) { record.trashId = id; record.uninstallFingerprint = manifest.fingerprint; record.trashEntries = manifest.entries; }
       await write(data);
@@ -1982,6 +2244,8 @@ trashSkill: (root: SkillRoot | undefined, name: string) => serialize(async () =>
         const result = await deleteSkill(root, name, log, {
           ...(installs.length ? { repositoryTrash: { id, repository: { id: installs[0].id, path: installs[0].path } } } : {}),
           ...(catalogs.length ? { catalogTrash: { id, ids: catalogs.map(record => record.id) } } : {}),
+          ...(mergeTrashId ? { mergeTrashId } : {}),
+          trashMeta,
         });
         if ("ok" in result && result.ok === false) {
           if (result.code === "error.repo.installState") return result;
@@ -1989,6 +2253,7 @@ trashSkill: (root: SkillRoot | undefined, name: string) => serialize(async () =>
           for (const record of installs) { delete record.trashId; delete record.uninstallFingerprint; delete record.trashEntries; }
           await write(data);
         }
+        if ("merged" in result && result.merged === true) await settleMergedTrash(data, catalogs, installs);
         return result;
       } catch (error) {
         if (!isExpectedOperationError(error)) throw error;

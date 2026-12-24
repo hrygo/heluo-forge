@@ -163,7 +163,7 @@ function validateStoredState(input) {
   }
 }
 function createInstallationManager({ local, log, registeredWorkspaces, onWorkspaceIndexBuild, getPresetRoots }) {
-  const { createWorkspaceIndex, deleteSkill, importUploadedSkill, listTrash, managerHomePath, permanentlyDeleteTrash, projectRootForRecord, readManagerState, renameWithRetry, resolveWorkspaceTarget, restoreTrash: restoreSkillTrash, setSkillEnabled, state, trashRootPath } = local;
+  const { createWorkspaceIndex, deleteSkill, importUploadedSkill, listTrash, managerHomePath, permanentlyDeleteTrash, projectRootForRecord, readManagerState, renameWithRetry, resolveWorkspaceTarget, restoreTrash: restoreSkillTrash, setSkillEnabled, state, trashLocationKey, trashRootPath } = local;
   const { recordInstallRoot, repositoryInstallRoot } = createInstallationRecords(local);
   const fetchPresetRoots = async () => getPresetRoots ? await getPresetRoots() || [] : [];
   const file = join(managerHomePath(), "repositories.json");
@@ -171,6 +171,7 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
   const queueKey = process.platform === "win32" ? managerPath.toLowerCase() : managerPath;
   const refreshVersions = /* @__PURE__ */ new Map();
   let catalogWarnings = [];
+  const recoveryNotices = [];
   let activeIndex;
   const serialize = (task, recover = true, recoverDeletes = true) => {
     const run = async () => {
@@ -430,9 +431,18 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
     }
     for (const record of data.installs.filter((record2) => !record2.complete && !record2.trashId)) {
       if (await matches(record, signature(record.files), registered, await indexedFor(record))) {
-        record.complete = true;
-        recovered = true;
-        recoveredInstallIds.push(`${record.id}:${record.path}`);
+        try {
+          if (record.disabledOnInstall === false) {
+            const root = await resolveInstallRoot(record, registered, await indexedFor(record));
+            await enableCatalog(root, record.name, true);
+          }
+          record.complete = true;
+          recovered = true;
+          recoveredInstallIds.push(`${record.id}:${record.path}`);
+        } catch (error) {
+          if (!isExpectedOperationError(error)) throw error;
+          catalogWarnings.push({ id: record.id, code: "error.repo.installState", error: "\u6280\u80FD\u6587\u4EF6\u548C\u5B89\u88C5\u610F\u56FE\u5DF2\u4FDD\u7559\uFF0C\u542F\u7528\u7B56\u7565\u6682\u65F6\u4E0D\u53EF\u5199\uFF1B\u4FEE\u590D\u7B56\u7565\u540E\u91CD\u8BD5" });
+        }
       }
     }
     for (const record of data.installs.filter((record2) => record2.trashId && record2.restoreFingerprint)) {
@@ -471,6 +481,7 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
         recovered = true;
       }
     }
+    const recoveredOldUpgrades = [];
     for (const record of catalogRecords(data).filter((record2) => record2.pendingUpgrade && !record2.trashId && record2.root)) {
       const pu = record.pendingUpgrade;
       if (await catalogMatches(record, signature(pu.files))) {
@@ -485,6 +496,7 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
           record.installedVersion = pu.installedVersion;
           if (pu.namespaceId) record.namespaceId = pu.namespaceId;
           record.files = pu.files;
+          record.disabledOnInstall = true;
           delete record.pendingUpgrade;
           recovered = true;
           recoveredCatalogIds.push(record.id);
@@ -492,11 +504,24 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
           if (!isExpectedOperationError(error)) throw error;
           catalogWarnings.push({ id: record.id, code: "error.repo.installState", error: "\u6280\u80FD\u5347\u7EA7\u6587\u4EF6\u5DF2\u4FDD\u7559\uFF0C\u542F\u7528\u7B56\u7565\u6682\u65F6\u4E0D\u53EF\u5199\uFF1B\u4FEE\u590D\u7B56\u7565\u540E\u91CD\u8BD5" });
         }
-      } else if (pu.previousDiskFingerprint && await catalogMatches(record, pu.previousDiskFingerprint) || record.files?.length && await catalogMatches(record, signature(record.files))) {
+      } else if (await upgradeKeptOriginal(record, pu)) {
         delete record.pendingUpgrade;
         recovered = true;
         recoveredCatalogIds.push(record.id);
+        recoveredOldUpgrades.push({ id: record.id, name: record.name });
       }
+    }
+    const settledMergeBackups = [];
+    const normalizedRecordLocation = (item) => "path" in item ? locationKey({ root: item.root || "dsh", workspace: item.workspace, name: item.name }) : locationKey(item);
+    for (const record of [...data.installs, ...catalogRecords(data)].filter((record2) => record2.trashId && record2.uninstallFingerprint && !record2.restoreFingerprint)) {
+      if (!(await absentTrashPath(join(trashRootPath(), record.trashId)) && await absentTrashPath(join(trashRootPath(), `.stage-${record.trashId}`)))) continue;
+      if (await copyPresent(record)) continue;
+      const twin = [...data.installs, ...catalogRecords(data)].find((other) => other !== record && other.trashId && other.uninstallFingerprint === record.uninstallFingerprint && normalizedRecordLocation(other) === normalizedRecordLocation(record) && ("path" in record ? "path" in other && other.id === record.id && other.path === record.path && other.commit === record.commit : !("path" in other) && other.id === record.id && other.seriesId === record.seriesId && other.installedVersion === record.installedVersion && other.namespaceId === record.namespaceId));
+      if (!twin || await absentTrashPath(join(trashRootPath(), twin.trashId))) continue;
+      if ("path" in record) data.installs = data.installs.filter((item) => item !== record);
+      else data.catalogInstalls = (data.catalogInstalls || []).filter((item) => item !== record);
+      if ("backup" in record && record.backup?.key) settledMergeBackups.push(record.backup.key);
+      recovered = true;
     }
     if (recovered) {
       try {
@@ -506,7 +531,17 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
         for (const id of [.../* @__PURE__ */ new Set([...recoveredCatalogIds, ...restoredIds, ...recoveredInstallIds])]) catalogWarnings.push({ id, code: "error.repo.installState", error: "\u6280\u80FD\u6587\u4EF6\u5DF2\u4FDD\u7559\uFF0C\u6062\u590D\u786E\u8BA4\u6682\u65F6\u65E0\u6CD5\u5199\u5165\uFF1B\u6062\u590D\u78C1\u76D8\u5199\u5165\u540E\u91CD\u8BD5" });
         return;
       }
+      for (const item of recoveredOldUpgrades) {
+        recoveryNotices.push({
+          id: item.id,
+          code: "warning.nacos.upgradeInterrupted",
+          params: { name: item.name },
+          error: `\u6280\u80FD\u300C${item.name}\u300D\u4E0A\u6B21\u5347\u7EA7\u5728\u66FF\u6362\u6587\u4EF6\u524D\u4E2D\u65AD\uFF0C\u5DF2\u4FDD\u7559\u539F\u7248\u672C\uFF1B\u5982\u5347\u7EA7\u524D\u5904\u4E8E\u542F\u7528\u72B6\u6001\uFF0C\u8BF7\u786E\u8BA4\u542F\u7528\u5F00\u5173\u3002`
+        });
+        log?.("nacos.upgrade.recoveredOldVersion", { name: item.name });
+      }
       for (const id of restoredIds) await fs.rm(join(trashRootPath(), `.restored-${id}`), { recursive: true, force: true }).catch(() => void 0);
+      if (settledMergeBackups.length) await removeSupersededBackups(settledMergeBackups, data);
     }
   }
   function catalogRecords(data) {
@@ -543,11 +578,23 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
     if (!sourceEnabled) return false;
     return !(policy.state.disabledSkills[root.key] || []).includes(name);
   }
+  function restoreCatalogRecord(record, snapshot) {
+    for (const key of Object.keys(record)) {
+      if (!(key in snapshot)) delete record[key];
+    }
+    Object.assign(record, snapshot);
+  }
   function selectCatalogSeriesCopy(records, seriesId, name, location) {
     const sameLocation = (record2) => !record2.trashId && record2.root === location.root && (location.workspace !== void 0 ? record2.workspace !== void 0 && targetIdentity(record2.workspace) === targetIdentity(location.workspace) : record2.workspace === void 0);
-    let hits = records.filter((record2) => sameLocation(record2) && record2.seriesId === seriesId);
+    const hits = records.filter((record2) => sameLocation(record2) && record2.seriesId === seriesId);
     if (!hits.length) {
-      hits = records.filter((record2) => sameLocation(record2) && !record2.seriesId && record2.id.startsWith("nacos:") && record2.name === name);
+      const legacy = records.some((record2) => sameLocation(record2) && !record2.seriesId && record2.id.startsWith("nacos:") && record2.name === name);
+      if (legacy) {
+        throw Object.assign(
+          failure("\u68C0\u6D4B\u5230\u65E7\u7248\u4F01\u4E1A\u6280\u80FD\u5B89\u88C5\u8BB0\u5F55\uFF08\u7248\u672C\u4E0E\u6765\u6E90\u4E0D\u53EF\u6838\u9A8C\uFF09\uFF0C\u8BF7\u5148\u79FB\u5165\u56DE\u6536\u7AD9\u540E\u91CD\u65B0\u5B89\u88C5", "error.repo.invalid"),
+          { statusCode: 409 }
+        );
+      }
     }
     if (hits.length !== 1) {
       throw Object.assign(
@@ -590,6 +637,84 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
       if (!isExpectedOperationError(error)) throw error;
       return false;
     }
+  }
+  async function treeDigestMatches(dir, fingerprint) {
+    try {
+      return signature(fileIndex(await readSkillTree(dir))) === fingerprint;
+    } catch (error) {
+      if (!isExpectedOperationError(error)) throw error;
+      return false;
+    }
+  }
+  async function copyPresent(record) {
+    try {
+      const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
+      for (const entry of [record.name, `${record.name}.md`]) {
+        try {
+          await fs.lstat(join(root.path, entry));
+          return true;
+        } catch (error) {
+          if (!isExpectedOperationError(error) || error.code !== "ENOENT") throw error;
+        }
+      }
+      return false;
+    } catch (error) {
+      if (!isExpectedOperationError(error)) throw error;
+      return true;
+    }
+  }
+  async function upgradeKeptOriginal(record, intent) {
+    if (intent.previousDiskFingerprint && await catalogMatches(record, intent.previousDiskFingerprint) || record.files?.length && await catalogMatches(record, signature(record.files))) return true;
+    if (!record.files?.length) return false;
+    const original = intent.previousDiskFingerprint ?? signature(record.files);
+    try {
+      const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
+      const targetDir = join(root.path, record.name);
+      if (!await absentTrashPath(targetDir)) return false;
+      const upgradeRoot = join(managerHomePath(), "catalog-upgrades");
+      const listed = await fs.readdir(upgradeRoot).catch((error) => {
+        if (isExpectedOperationError(error) && error.code === "ENOENT") return [];
+        throw error;
+      });
+      const siblings = await fs.readdir(dirname(targetDir)).catch((error) => {
+        if (isExpectedOperationError(error) && error.code === "ENOENT") return [];
+        throw error;
+      });
+      const candidates = [
+        ...listed.filter((name) => name.startsWith(".backup-")).map((name) => join(upgradeRoot, name)),
+        ...siblings.filter((name) => name.startsWith(".dsh-exdev-src-")).map((name) => join(dirname(targetDir), name))
+      ];
+      let restored = false;
+      for (const candidate of candidates) {
+        if (!await treeDigestMatches(candidate, original)) continue;
+        await moveDirectoryAcrossDevices(candidate, targetDir);
+        restored = true;
+        break;
+      }
+      if (restored) {
+        for (const name of listed) {
+          if (!name.startsWith(".stage-")) continue;
+          const stageDir = join(upgradeRoot, name);
+          if (await treeDigestMatches(stageDir, signature(intent.files))) await rmWithRetry(stageDir).catch(() => void 0);
+        }
+      }
+      return restored;
+    } catch (error) {
+      if (!isExpectedOperationError(error)) throw error;
+      return false;
+    }
+  }
+  async function settleMergedTrash(data, catalogs, installs) {
+    const removedCatalogs = new Set(catalogs), removedInstalls = new Set(installs);
+    data.installs = data.installs.filter((record) => !removedInstalls.has(record));
+    if (data.catalogInstalls) data.catalogInstalls = data.catalogInstalls.filter((record) => typeof record === "string" || !removedCatalogs.has(record));
+    try {
+      await write(data, true);
+    } catch (error) {
+      if (!isExpectedOperationError(error)) throw error;
+      return;
+    }
+    await removeSupersededBackups(installs.map((record) => record.backup?.key), data);
   }
   function catalogCopies(data, root, name) {
     const target = { root: root.scope === "project" ? "dsh" : root.key, workspace: root.projectRoot, name };
@@ -896,43 +1021,117 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
     await fs.rm(join(trashRootPath(), `.restored-${id}`), { recursive: true, force: true });
     return result;
   }
-  async function sources() {
-    const data = await read(), result = /* @__PURE__ */ Object.create(null);
-    const index = createWorkspaceIndex(registeredWorkspaces?.(), { onBuild: onWorkspaceIndexBuild });
+  async function installProjections() {
+    const data = await read();
+    const sources2 = /* @__PURE__ */ Object.create(null);
+    const versions = /* @__PURE__ */ Object.create(null);
+    const trashMetadata = /* @__PURE__ */ Object.create(null);
+    for (const record of catalogRecords(data)) {
+      if (!record.trashId || trashMetadata[record.trashId]) continue;
+      trashMetadata[record.trashId] = { originType: "enterprise", ...record.installedVersion ? { skillVersion: record.installedVersion } : {} };
+    }
+    for (const record of data.installs) {
+      if (!record.trashId) continue;
+      const repo = data.repositories.find((r) => r.id === record.id) || record.source;
+      trashMetadata[record.trashId] = { originType: "git", originLabel: repo?.owner && repo?.name ? `${repo.owner}/${repo.name}` : record.id, ...record.commit ? { skillVersion: record.commit.slice(0, 7) } : {} };
+    }
+    let index;
+    const rootOf = async (record) => {
+      index ??= createWorkspaceIndex(registeredWorkspaces?.(), { onBuild: onWorkspaceIndexBuild });
+      return recordInstallRoot(record, index.registered, record.workspace === void 0 ? void 0 : await index.load(), await fetchPresetRoots());
+    };
     for (const record of data.installs.filter((i) => i.complete && !i.trashId)) {
       const source = record.source || data.repositories.find((r) => r.id === record.id);
       if (!source) continue;
       try {
         const parsed = parseStoredRepoSource({ url: source.url || `${source.owner}/${source.name}`, ref: source.ref, subdirectory: source.subdirectory });
-        const presetRoots = await fetchPresetRoots();
-        const root = await recordInstallRoot(record, index.registered, record.workspace === void 0 ? void 0 : await index.load(), presetRoots);
-        const realRoot = await fs.realpath(root.path);
-        result[installationSourceKey(realRoot, record.name)] = { ...parsed, id: record.id, path: record.path, commit: record.commit, root: record.root || "dsh", ...record.workspace ? { workspace: record.workspace } : {} };
+        const realRoot = await fs.realpath((await rootOf(record)).path);
+        sources2[installationSourceKey(realRoot, record.name)] = { ...parsed, id: record.id, path: record.path, commit: record.commit, root: record.root || "dsh", ...record.workspace ? { workspace: record.workspace } : {} };
       } catch (error) {
         if (!isExpectedOperationError(error)) throw error;
       }
     }
-    return result;
-  }
-  async function catalogVersions() {
-    const data = await read(), result = /* @__PURE__ */ Object.create(null);
-    const index = createWorkspaceIndex(registeredWorkspaces?.(), { onBuild: onWorkspaceIndexBuild });
     for (const record of catalogRecords(data).filter((item) => item.complete === true && !item.trashId && item.installedVersion && item.root)) {
       try {
-        const presetRoots = await fetchPresetRoots();
-        const root = await recordInstallRoot(record, index.registered, record.workspace === void 0 ? void 0 : await index.load(), presetRoots);
-        const realRoot = await fs.realpath(root.path);
-        result[installationSourceKey(realRoot, record.name)] = record.installedVersion;
+        const realRoot = await fs.realpath((await rootOf(record)).path);
+        versions[installationSourceKey(realRoot, record.name)] = record.installedVersion;
       } catch (error) {
         if (!isExpectedOperationError(error)) throw error;
       }
     }
-    return result;
+    return { sources: sources2, versions, trashMetadata };
   }
+  async function buildTrashDisplayMeta(data, root, name, fingerprint, catalogs, installs) {
+    let diskDigest;
+    try {
+      diskDigest = signature(fileIndex(await readSkillTree(join(root.path, name))));
+    } catch (caught) {
+      if (!isExpectedOperationError(caught)) throw caught;
+      diskDigest = void 0;
+    }
+    if (installs.length > 0) {
+      const rec = installs[0];
+      const repo = data.repositories.find((r) => r.id === rec.id) || rec.source;
+      const originLabel = repo?.owner && repo?.name ? `${repo.owner}/${repo.name}` : rec.id;
+      const localModified = diskDigest !== void 0 && rec.files?.length ? diskDigest !== signature(rec.files) : false;
+      return {
+        fingerprint,
+        originType: "git",
+        originLabel,
+        ...rec.commit ? { skillVersion: rec.commit.slice(0, 7) } : {},
+        localModified
+      };
+    }
+    if (catalogs.length > 0) {
+      const rec = catalogs[0];
+      const localModified = diskDigest !== void 0 && rec.files?.length ? diskDigest !== signature(rec.files) : false;
+      return {
+        fingerprint,
+        originType: "enterprise",
+        ...rec.installedVersion ? { skillVersion: rec.installedVersion } : {},
+        localModified
+      };
+    }
+    return { fingerprint };
+  }
+  async function findMergeableTrashEntry(data, root, name, fingerprint, catalogs, installs) {
+    const location = trashLocationKey(root);
+    const expectedCatalogIds = [...catalogs.map((item) => item.id)].sort();
+    const expectedRepo = installs[0] ? { id: installs[0].id, path: installs[0].path } : null;
+    const existingItems = await listTrash();
+    for (const item of existingItems) {
+      if (item.name !== name || trashLocationKey(item.root) !== location) continue;
+      if (item.fingerprint && item.fingerprint !== fingerprint) continue;
+      const itemCatalogIds = [...item.catalog || []].sort();
+      if (itemCatalogIds.length !== expectedCatalogIds.length || itemCatalogIds.some((id, index) => id !== expectedCatalogIds[index])) continue;
+      if ((item.repository?.id ?? null) !== (expectedRepo?.id ?? null) || (item.repository?.path ?? null) !== (expectedRepo?.path ?? null)) continue;
+      const hasMatchingCatalog = catalogs.every(
+        (rec) => catalogRecords(data).some(
+          (existing) => existing.trashId === item.id && existing.id === rec.id && existing.seriesId === rec.seriesId && existing.installedVersion === rec.installedVersion && existing.namespaceId === rec.namespaceId
+        )
+      );
+      if (!hasMatchingCatalog) continue;
+      const hasMatchingInstall = installs.every(
+        (rec) => data.installs.some(
+          (existing) => existing.trashId === item.id && existing.id === rec.id && existing.path === rec.path && existing.commit === rec.commit
+        )
+      );
+      if (!hasMatchingInstall) continue;
+      const verified = await readSkillManifest(join(trashRootPath(), item.id), item.name).catch((caught) => {
+        if (!isExpectedOperationError(caught)) throw caught;
+        return null;
+      });
+      if (verified?.fingerprint === fingerprint) return item;
+    }
+    return null;
+  }
+  const sources = async () => (await installProjections()).sources;
+  const catalogVersions = async () => (await installProjections()).versions;
   return {
     managerPath,
     sources,
     catalogVersions,
+    installProjections,
     async inventorySources() {
       const data = await read();
       const origins = /* @__PURE__ */ new Map();
@@ -1149,11 +1348,11 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
                   updateAvailable: { ...record.installedVersion ? { from: record.installedVersion } : {}, to: target.version, localModified }
                 });
               }
-            } else if (target.version) {
+            } else {
               pushEntry(record, {
                 ...record.workspace === void 0 ? {} : { workspace: record.workspace },
-                state: localModified ? "modified" : "update",
-                updateAvailable: { to: target.version, localModified }
+                state: "legacy",
+                versionUnknown: true
               });
             }
           } catch (error) {
@@ -1189,6 +1388,25 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
       if (!record?.files?.length || !await catalogMatches(record, signature(record.files))) return void 0;
       const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
       return { name: record.name, root: root.path };
+    }, false, false),
+    /** 升级请求的只读核对：已提交给出回执；升级意图已清理、同位置仍是另一版本且磁盘与原记录或升级前本地快照摘要一致，说明升级没有发生，给出明确拒绝，请求不再挡住重试；其余保持待确认。不执行恢复。 */
+    catalogUpgradeOutcome: (id, target) => serialize(async () => {
+      const location = await catalogLocation(target, true);
+      const data = await read();
+      const hits = catalogRecords(data).filter((record2) => !record2.trashId && record2.root === location.root && record2.seriesId === target.seriesId && (location.workspace !== void 0 ? record2.workspace !== void 0 && targetIdentity(record2.workspace) === targetIdentity(location.workspace) : record2.workspace === void 0));
+      const record = hits.length === 1 ? hits[0] : void 0;
+      if (record?.files?.length && record.complete === true && !record.pendingUpgrade) {
+        if (record.id === id) {
+          if (await catalogMatches(record, signature(record.files))) {
+            const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
+            return { name: record.name, root: root.path };
+          }
+        } else {
+          const originalIntact = await catalogMatches(record, signature(record.files)) || typeof target.expectedOriginalDigest === "string" && await catalogMatches(record, target.expectedOriginalDigest);
+          if (originalIntact) return { rejected: { code: "error.repo.state", error: "\u5347\u7EA7\u672A\u5B8C\u6210\uFF0C\u5DF2\u4FDD\u7559\u539F\u7248\u672C" } };
+        }
+      }
+      return void 0;
     }, false, false),
     prepareCatalogUpgradePreview: (input) => serialize(async () => {
       if (input.root !== void 0 && input.root !== "dsh") {
@@ -1238,12 +1456,13 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
       const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
       const localTree = await readSkillTree(join(root.path, record.name));
       const currentFiles = fileIndex(localTree);
-      const localModified = signature(currentFiles) !== signature(record.files);
+      const currentDigest = signature(currentFiles);
+      const localModified = currentDigest !== signature(record.files);
       if (localModified && input.confirmOverwriteModified !== true) {
         throw Object.assign(failure("\u68C0\u6D4B\u5230\u672C\u5730\u6587\u4EF6\u5DF2\u88AB\u4FEE\u6539\uFF0C\u8BF7\u786E\u8BA4\u8986\u76D6\u672C\u5730\u4FEE\u6539\u540E\u518D\u5347\u7EA7", "error.nacos.localModified"), { statusCode: 409 });
       }
-      return { fromVersion: record.installedVersion ?? null, workspace: record.workspace, localModified };
-    }, false, false),
+      return { fromVersion: record.installedVersion ?? null, workspace: record.workspace, localModified, currentDigest };
+    }),
     upgradeCatalog: (input) => serialize(async () => {
       if (input.signal?.aborted) throw Object.assign(new Error("\u5347\u7EA7\u5DF2\u53D6\u6D88"), { code: "error.nacos.cancelled", statusCode: 499 });
       if (input.root !== void 0 && input.root !== "dsh") {
@@ -1377,13 +1596,14 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
             movedNew = false;
             await moveDirectoryAcrossDevices(backupDir, targetDir);
             movedOld = false;
-            Object.assign(record, previousRecord);
+            restoreCatalogRecord(record, previousRecord);
             delete record.pendingUpgrade;
             let cleared = false;
             try {
               await write(data);
               cleared = true;
-            } catch {
+            } catch (cleanupErr) {
+              if (!isExpectedOperationError(cleanupErr)) throw cleanupErr;
             }
             if (cleared) intentWritten = false;
             if (disabledBeforeSwap) {
@@ -1424,13 +1644,13 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
           await setSkillEnabled(root, record.name, true, log).catch(() => void 0);
         }
         if (intentWritten && !recoveryFailed) {
-          Object.assign(record, previousRecord);
+          restoreCatalogRecord(record, previousRecord);
           delete record.pendingUpgrade;
           try {
             await write(data);
           } catch (cleanupErr) {
             if (!isExpectedOperationError(cleanupErr)) throw cleanupErr;
-            throw Object.assign(failure("\u5347\u7EA7\u5DF2\u53D6\u6D88\u4F46\u610F\u56FE\u6E05\u7406\u5931\u8D25\uFF0C\u6062\u590D\u78C1\u76D8\u5199\u5165\u540E\u5237\u65B0\u5373\u53EF\u6062\u590D", "error.repo.installState"), { statusCode: 500 });
+            throw Object.assign(failure("\u5347\u7EA7\u672A\u5B8C\u6210\uFF0C\u5DF2\u4FDD\u7559\u539F\u7248\u672C\uFF1B\u6062\u590D\u78C1\u76D8\u5199\u5165\u540E\u91CD\u8BD5", "error.repo.state"), { statusCode: 500 });
           }
         }
         if (isExpectedOperationError(caught) && !caught.code?.startsWith("error.")) {
@@ -1526,7 +1746,7 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
       }
       return { name: intent.name, root: root.path };
     }),
-    recoverLocal: () => serialize(async () => ({ warnings: [...catalogWarnings] })),
+    recoverLocal: () => serialize(async () => ({ warnings: [...catalogWarnings, ...recoveryNotices.splice(0)] })),
     listRepositories: (options = {}) => {
       const recover = options.recover !== false;
       return serialize(async () => {
@@ -1643,6 +1863,7 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
       return { name: record.name, root: root.path };
     }, false, false),
     installRepositorySkill: (id, skillPath, pack, target = {}) => serialize(async () => {
+      const disabledOnInstall = target.disabledOnInstall !== false;
       const location = await dshTargetLocation(target);
       const root = await recordInstallRoot(location, requestIndex().registered, await indexedFor(location));
       const data = await read();
@@ -1659,7 +1880,7 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
       const imported = await importUploadedSkill({ name: skill.name, entries: pack.entries }, log, {
         conflict: "skip",
         root,
-        disabledOnImport: true,
+        disabledOnImport: disabledOnInstall,
         beforeImport: async (pending, conflicts, failed) => {
           if (target.signal?.aborted) throw Object.assign(new Error("\u5B89\u88C5\u5DF2\u53D6\u6D88"), { code: "error.repo.cancelled", statusCode: 499 });
           if (pending.length !== 1 || conflicts.length || failed.length || !pending[0].isDir) {
@@ -1673,7 +1894,7 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
             path: skillPath,
             root: "dsh",
             ...location.workspace !== void 0 ? { workspace: location.workspace } : {},
-            disabledOnInstall: true,
+            disabledOnInstall,
             source: { owner: repo.owner, name: repo.name, ref: repo.ref, subdirectory: repo.subdirectory, ...repo.url ? { url: repo.url } : {} },
             name: candidate.name,
             commit: repo.commit,
@@ -1723,6 +1944,7 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
           { statusCode: imported.code === "error.repo.installState" ? 500 : imported.code === "error.repo.capacity" ? 413 : 409 }
         );
       }
+      if (!intent.disabledOnInstall) await enableCatalog(root, intent.name);
       intent.complete = true;
       try {
         await write(data);
@@ -1861,11 +2083,13 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
       const record = await selectInstallCopy(data.installs, input, "\u6CA1\u6709\u53EF\u8FFD\u6EAF\u7684\u5B89\u88C5\u8BB0\u5F55\uFF0C\u4E0D\u80FD\u5378\u8F7D");
       const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
       const manifest = await readSkillManifest(root.path, record.name);
+      const catalogs = catalogCopies(data, root, record.name);
+      const trashMeta = await buildTrashDisplayMeta(data, root, record.name, manifest.fingerprint, catalogs, [record]);
+      const mergeTrashId = (await findMergeableTrashEntry(data, root, record.name, manifest.fingerprint, catalogs, [record]))?.id;
       const trashId = `${Date.now()}-${randomUUID()}`;
       record.trashId = trashId;
       record.uninstallFingerprint = manifest.fingerprint;
       record.trashEntries = manifest.entries;
-      const catalogs = catalogCopies(data, root, record.name);
       for (const item of catalogs) {
         item.trashId = trashId;
         item.uninstallFingerprint = manifest.fingerprint;
@@ -1877,7 +2101,9 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
         const result = await deleteSkill(root, record.name, log, {
           repositoryEntryOnly: true,
           repositoryTrash: { id: trashId, repository: { id: input.id, path: input.path } },
-          ...catalogs.length ? { catalogTrash: { id: trashId, ids: catalogs.map((item) => item.id) } } : {}
+          ...catalogs.length ? { catalogTrash: { id: trashId, ids: catalogs.map((item) => item.id) } } : {},
+          ...mergeTrashId ? { mergeTrashId } : {},
+          trashMeta
         });
         if ("ok" in result && result.ok === false) {
           if (result.code === "error.repo.installState") return result;
@@ -1892,6 +2118,7 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
           await write(data);
           return result;
         }
+        if ("merged" in result && result.merged === true) await settleMergedTrash(data, catalogs, [record]);
         return result;
       } catch (error) {
         if (!isExpectedOperationError(error)) throw error;
@@ -1917,8 +2144,10 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
       const catalogs = root ? catalogCopies(data, root, name) : [];
       const installs = root ? installCopies(data, root, name) : [];
       if (!catalogs.length && !installs.length) return deleteSkill(root, name, log);
-      const id = `${Date.now()}-${randomUUID()}`;
       const manifest = await readSkillManifest(root.path, name);
+      const trashMeta = await buildTrashDisplayMeta(data, root, name, manifest.fingerprint, catalogs, installs);
+      const mergeTrashId = (await findMergeableTrashEntry(data, root, name, manifest.fingerprint, catalogs, installs))?.id;
+      const id = `${Date.now()}-${randomUUID()}`;
       for (const record of catalogs) {
         record.trashId = id;
         record.uninstallFingerprint = manifest.fingerprint;
@@ -1933,7 +2162,9 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
       try {
         const result = await deleteSkill(root, name, log, {
           ...installs.length ? { repositoryTrash: { id, repository: { id: installs[0].id, path: installs[0].path } } } : {},
-          ...catalogs.length ? { catalogTrash: { id, ids: catalogs.map((record) => record.id) } } : {}
+          ...catalogs.length ? { catalogTrash: { id, ids: catalogs.map((record) => record.id) } } : {},
+          ...mergeTrashId ? { mergeTrashId } : {},
+          trashMeta
         });
         if ("ok" in result && result.ok === false) {
           if (result.code === "error.repo.installState") return result;
@@ -1949,6 +2180,7 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
           }
           await write(data);
         }
+        if ("merged" in result && result.merged === true) await settleMergedTrash(data, catalogs, installs);
         return result;
       } catch (error) {
         if (!isExpectedOperationError(error)) throw error;

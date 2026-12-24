@@ -38,6 +38,7 @@ interface Props {
   staleVersion?: boolean;
   installing: boolean;
   uncertain: boolean;
+  uncertainKind?: "download" | "upgrade";
   checking: boolean;
   target: DestinationValue;
   defaultWorkspace?: string;
@@ -47,10 +48,12 @@ interface Props {
   installed: boolean;
   legacy?: boolean;
   updateAvailable?: CatalogUpdateInfo | null;
+  enableAfterInstall: boolean;
   installationStatus: string | null;
   installationStatusKind?: "default" | "update" | "modified" | "legacy";
   onNavigate?: () => void;
   onReviewUpgrade?: () => void;
+  onEnableAfterInstall: (value: boolean) => void;
   onTarget: (value: DestinationValue) => void;
   onRetry: () => void;
   onRefreshList: () => void;
@@ -93,13 +96,19 @@ export function NacosDetailDialog(props: Props) {
   const path = project
     ? chosen?.available && projectPath ? projectPath.replace(/[\\/]+$/, "") + (projectPath.includes("\\") ? "\\.dsh\\skills" : "/.dsh/skills") : ""
     : roots.find(root => root.key === "dsh")?.path || "";
+  const showEnableChoice = !props.updateAvailable && !props.installed && !props.legacy;
+  const footerNote = props.updateAvailable
+    ? t("nacos.upgradeSafetyNote")
+    : showEnableChoice && !props.enableAfterInstall
+      ? t("nacos.enableHint")
+      : null;
   return h(Modal, {
     title: selected.name, className: "dssm-nacos-dialog", contentClassName: "dssm-nacos-dialog-content",
     closeLabel: t("btn.close"), onClose: props.onClose,
     footer: h("div", { className: "dssm-nacos-footer" },
-      h("span", { className: "dssm-nacos-note" }, t("nacos.enableHint")),
+      footerNote ? h("span", { className: "dssm-nacos-note" }, footerNote) : null,
       h("div", { className: "dssm-nacos-actions" },
-        uncertain ? h(Button, { variant: "outline", size: "sm", disabled: props.checking, onClick: props.onCheck }, t("nacos.checkResult")) : null,
+        uncertain ? h(Button, { variant: "outline", size: "sm", disabled: props.checking, onClick: props.onCheck }, t(props.uncertainKind === "upgrade" ? "nacos.upgradeCheckResult" : "nacos.checkResult")) : null,
         props.onNavigate ? h(Button, { variant: "outline", size: "sm", onClick: props.onNavigate }, t(project ? "nacos.openProject" : "nacos.openGlobal")) : null,
         h(Button, { variant: "outline", size: "sm", onClick: installing ? props.onCancel : props.onClose }, t(installing ? "btn.cancel" : "btn.close")),
         props.updateAvailable && props.onReviewUpgrade
@@ -107,7 +116,7 @@ export function NacosDetailDialog(props: Props) {
           : h(Button, { variant: "primary", size: "sm", disabled: !detail || loading || installing || uncertain || !props.ready, onClick: props.onInstall }, t(installing ? "nacos.downloading" : props.installed ? "nacos.downloaded" : "nacos.download")))),
   },
   h("div", { className: "dssm-nacos-detail" },
-    uncertain ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.pending")) : null,
+    uncertain ? h("p", { className: "dssm-nacos-note", role: "status" }, t(props.uncertainKind === "upgrade" ? "nacos.upgradePending" : "nacos.pending")) : null,
     h("div", { className: "dssm-nacos-overview" },
       h("span", { className: "dssm-nacos-version" }, t("nacos.version", { version: selected.version })),
       h("p", null, selected.description || t("nacos.noDescription"))),
@@ -153,6 +162,16 @@ export function NacosDetailDialog(props: Props) {
           h("p", { className: "dssm-nacos-note" }, t(workspaces.length ? "nacos.projectHint" : "nacos.noProjects")))
           : h("p", { className: "dssm-nacos-note" }, t(roots.some(root => root.key === "dsh" && root.available) ? "nacos.globalHint" : "nacos.globalUnavailable")),
         path ? h("details", { className: "dssm-nacos-path" }, h("summary", null, t("nacos.path")), h("code", null, path)) : null,
+        showEnableChoice
+          ? h("label", { className: "dssm-nacos-check" },
+              h("input", {
+                type: "checkbox",
+                checked: props.enableAfterInstall,
+                disabled: installing || uncertain,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => props.onEnableAfterInstall(event.target.checked),
+              }),
+              h("span", null, t("nacos.enableAfterInstall")))
+          : null,
         h("p", { className: "dssm-nacos-note" }, t("nacos.localOnly"))),
       installing ? h("p", { className: "dssm-nacos-note", role: "status" }, t("nacos.cancelHint")) : null) : null));
 }
@@ -164,12 +183,15 @@ export function NacosUpgradeDialog(props: NacosUpgradeDialogProps) {
   const modifiedFiles = diff ? diff.fileChanges.filter(c => c.kind === "modified").length : 0;
   const removedFiles = diff ? diff.fileChanges.filter(c => c.kind === "removed").length : 0;
 
-  const fallbackText = diff?.skillMdDiff.fallbackReason
-    ? diff.skillMdDiff.fallbackReason === "tooLarge"
+  const fallback = diff?.skillMdDiff.fallbackReason;
+  // 增删行数只在确实统计过时展示：超出对比上限或内容非文本时没有数字，正文一致时只给结论。
+  const counted = !!diff && !diff.skillMdDiff.identical && (!fallback || diff.skillMdDiff.addedLines > 0);
+  const fallbackText = fallback
+    ? fallback === "tooLarge"
       ? t("nacos.upgradeDiffTooLarge")
-      : diff.skillMdDiff.fallbackReason === "tooManyChanges"
-        ? t("nacos.upgradeDiffTooManyChanges", { added: diff.skillMdDiff.addedLines, removed: diff.skillMdDiff.removedLines })
-        : diff.skillMdDiff.fallbackReason === "binary"
+      : fallback === "tooManyChanges"
+        ? t("nacos.upgradeDiffTooManyChanges")
+        : fallback === "binary"
           ? t("nacos.upgradeDiffBinary")
           : t("nacos.upgradeDiffMissingLocal")
     : null;
@@ -203,8 +225,10 @@ export function NacosUpgradeDialog(props: NacosUpgradeDialogProps) {
         ? h(Button, { variant: "outline", size: "sm", onClick: props.onReloadDiff }, t(props.stalePreview ? "nacos.upgradeRefreshDiff" : "nacos.retry"))
         : null) : null,
     diff ? h(React.Fragment, null,
-      h("p", { className: "dssm-nacos-note", role: "status" },
-        t("nacos.upgradeDiffSummary", { added: diff.skillMdDiff.addedLines, removed: diff.skillMdDiff.removedLines })),
+      counted
+        ? h("p", { className: "dssm-nacos-note", role: "status" },
+            t("nacos.upgradeDiffSummary", { added: diff.skillMdDiff.addedLines, removed: diff.skillMdDiff.removedLines }))
+        : null,
       fallbackText ? h("div", { className: "dssm-nacos-notice is-warning", role: "status" }, h("span", null, fallbackText)) : null,
       diff.skillMdDiff.identical
         ? h("p", { className: "dssm-nacos-note" }, t("nacos.upgradeDiffIdentical"))
