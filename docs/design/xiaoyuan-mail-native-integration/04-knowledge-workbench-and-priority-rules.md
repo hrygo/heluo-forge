@@ -6,8 +6,8 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040D |
 | 文档名称 | 模块 4：今日工作台、邮件待办与 2-Pane 知识／附件／规则工作台详设 |
-| 版本 | V2.1.0 |
-| 文档状态 | 草案 |
+| 版本 | V2.1.1 |
+| 文档状态 | 非 V1 规划存档 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | DSH 平台组 |
@@ -15,18 +15,12 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-24 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 待实现设计：建包后按 §7 完成 Host 权威索引、版本化撤销、知识草稿确认、受控附件引用、确定性优先级与历史重算、邮件域搜索和无障碍回归；当前没有 `@heluo/forge-plugin-mail` 包，离线原型、上游源码与本文均不是实现或门禁通过证据 |
-| 模块状态 | 方案评审与离线交互原型（待建包实现） |
+| 门禁 | 已退出当前 V1.0 实施/验收基线。本文是历史规划输入，不含实施合同、不具备进入建包或验收的条件；不得据此实现或标记通过。 |
+| 模块状态 | 非 V1 规划存档（今日工作台/待办/知识/附件/规则域须重新立项与审查） |
 
-> 所属主设计：[小原邮件（Zy-Mail）DSH 原生集成与体验改造方案](../xiaoyuan-mail-native-integration.md)（CORP-DSH-DESIGN-040 V1.1） · 对应阶段：Phase 3（知识沉淀与确定性分诊，前提是模块 1–3 已实现） · 关联详设：[模块 1：DSH 宿主外壳融合、Design Tokens 与导航规范详设](01-dsh-shell-tokens-and-navigation.md)（CORP-DSH-DESIGN-040A V2.1.0）、[模块 2：高密度邮件列表、阅读区与伴随小原上下文详设](02-high-density-mailbox-and-reading-pane.md)（CORP-DSH-DESIGN-040B V2.1.0）、[模块 3：悬浮/全屏专注写信与三层安全审批台（HITL）详设](03-compose-and-approval-safety-console.md)（CORP-DSH-DESIGN-040C V2.1.0）、[模块 6：安全防护、内嵌式 DLP、同步引擎与验收矩阵详设](06-security-dlp-sync-and-verification.md)（CORP-DSH-DESIGN-040F） · 视觉基线：[小原 Work UI 设计规范](../ui-design-guidelines.md)（CORP-DSH-DESIGN-036） · 上游参考：原 Zy-Mail `webui/src/components/`（`TodayPanel.tsx`、`ActionItemsPanel.tsx`、`FilesPanel.tsx`、`PriorityRulesPanel.tsx`、`PriorityRulesHistoryPanel.tsx`、`GlobalMailSearch.tsx`）及 Host 侧 `src/constants.js`、`src/services/priority-rule-matcher.js`、`src/services/priority-rule-history.js`、`src/adapters/sidecar/routes/priority-rules.js` 等。上游只用于核对交互和算法语义，不在本仓构建范围，也不代表原生插件已实现或通过验收。
+> **非 V1 状态（前置声明）**：主设计 [V3.0.0](../xiaoyuan-mail-native-integration.md) 与 [模块 8](08-v1-implementation-contract.md) 已将今日、待办、知识、附件、优先级规则与历史重算、FTS/搜索移出 V1.0。本文保留仅作未来立项候选与问题清单，不是当前实施基线；其旧 `isSpam===false` 派生门槛、`preview_token` 整库快照/备份、Phase 3 依赖、模块 7 工具和跨域验收均未被激活，且已被 EGM 标为需重新设计的缺陷。任何域重新激活前，须先从现行业务模型重新设计数据/API/状态并独立评审，禁止照抄本文旧合同。
 
-### 版本变更记录
-
-| 版本 | 日期 | 变更摘要 |
-| --- | --- | --- |
-| V1.0.0 | 2026-12-24 | 从 PR #1280 主设计拆出模块 4 初稿，覆盖今日工作台、邮件待办与 2-Pane 知识/附件/规则工作台。 |
-| V2.0.0 | 2026-12-24 | 深度评审稿：引入固定顺序首命中的规则引擎、附件中心白名单和 M4-01–M4-06 验收项。 |
-| V2.1.0 | 2026-12-24 | 按实际 DSH 能力与上游实现重审：去掉无实现依据的门禁、生产验证和自然语言自动解析；全部 AI 辅助改由用户显式交接到 DSH 主对话，本模块只做确定性计算；今日工作台、待办、知识草稿、附件引用、规则系统默认值、历史重算 `preview_token`／手工判级保留、邮件域搜索与存储所有权按可实现的 Host 契约重写；删除 `⌘K`、`26vw`、私有目录直读和宿主导航守卫假设。 |
+> 所属主设计：[小原邮件（Zy-Mail）DSH 原生集成与体验改造方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`） · 现行 V1.0 唯一实施合同：[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`） · 关联存档：[模块 5](05-native-ecosystem-linkages.md)、[模块 7](07-native-tools-and-agent-skills.md)、[模块 9](09-sqlite-data-model.md) · 视觉基线：[小原 Work UI 设计规范](../ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`） · 上游参考：原 Zy-Mail `webui/src/components/` 及 Host 侧优先级规则服务（仅作历史交互与算法语义参照，不在本仓构建范围）。
 
 ---
 

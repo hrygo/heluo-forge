@@ -6,8 +6,8 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040E |
 | 文档名称 | 模块 5：企业生态联动、发件人域名提示与优雅降级详设 |
-| 版本 | V2.1.0 |
-| 文档状态 | 草案 |
+| 版本 | V2.1.1 |
+| 文档状态 | 非 V1 规划存档 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | DSH 平台组 |
@@ -15,20 +15,14 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-24 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 待实现设计：建包后按 §6 验证可选 peer 适配层、原生主对话草稿交接、本地域名范围提示和全量降级；当前没有 `@heluo/forge-plugin-mail` 包，下列接口与行为均没有原生实现或通过证据 |
-| 模块状态 | 方案评审与离线交互原型（待建包实现） |
+| 门禁 | 已退出当前 V1.0 实施/验收基线。本文是历史规划输入，无可执行合同、无实现或通过证据；不得据此注册 peer 调用、主对话交接或域名提示。 |
+| 模块状态 | 非 V1 规划存档（生态联动/伴随小原/主对话交接/域名提示域须重新立项与审查） |
 
-> 所属主设计：[小原邮件（Zy-Mail）DSH 原生集成与体验改造方案](../xiaoyuan-mail-native-integration.md)（CORP-DSH-DESIGN-040 V1.1） · 对应阶段：Phase 2（可选生态联动，位于模块 1–3 基础收发实现之后） · 关联详设：[模块 1：DSH 宿主外壳融合、Design Tokens 与导航规范详设](01-dsh-shell-tokens-and-navigation.md)（CORP-DSH-DESIGN-040A V2.1.0）、[模块 2：高密度邮件列表、阅读区与伴随小原上下文详设](02-high-density-mailbox-and-reading-pane.md)（CORP-DSH-DESIGN-040B V2.1.0）、[模块 3：悬浮/全屏专注写信与三层安全审批台（HITL）详设](03-compose-and-approval-safety-console.md)（CORP-DSH-DESIGN-040C V2.1.0）、[模块 6：安全防护、内嵌式 DLP、同步引擎与验收矩阵详设](06-security-dlp-sync-and-verification.md)（CORP-DSH-DESIGN-040F）。
+> **非 V1 状态（前置声明）**：主设计 [V3.0.0](../xiaoyuan-mail-native-integration.md) 与 [模块 8](08-v1-implementation-contract.md) 已移除 DOP/Gitee/专家等生态联动、伴随小原、`ctx.llm` 改写、主对话 `setDraft`/剪贴板交接与企业发件人域名提示。本文只保留为未来问题/候选取舍，不是当前基线；下列旧 API 猜测（包括 `conversation.input.setDraft`、重试梯与 duck-type 探测）、`isSpam === false` 门槛和模型出口路径均未获批准，禁止实现或引用为合同。
+
+> 所属主设计：[小原邮件（Zy-Mail）DSH 原生集成与体验改造方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`） · 现行 V1.0 唯一实施合同：[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`） · 关联存档：[模块 4](04-knowledge-workbench-and-priority-rules.md)、[模块 7](07-native-tools-and-agent-skills.md)、[模块 9](09-sqlite-data-model.md)。
 >
 > 对接依据：[DOP 工作台详设](../plugins/forge-devops-workbench.md)（`CORP-DSH-DESIGN-028` V0.3.5）及其 Host 服务 `devopsWorkbench`；[Gitee 插件详设](../plugins/forge-gitee.md)（`CORP-DSH-DESIGN-010` V0.7.1）及其 Host 服务 `gitee.read`；[专家智能体插件详设](../plugins/forge-experts.md)（`CORP-DSH-DESIGN-023` V1.1.1，当前不纳入 V1 调用链）；[IAM 插件详设](../plugins/forge-iam.md)（`CORP-DSH-DESIGN-002` V3.20.0）。[子方案 8：交给 Agent 融合态升级与 DSH 聊天框直连联动规范](../coremail-dual-mode/08-agent-handoff-and-chat-bridge.md)（`CORP-DSH-DESIGN-032H` V1.0.2）仅作为历史安全约束与术语参考；**其 iframe `postMessage`／参数协议都不是原生插件的调用接口，草稿交接以模块 2 §4.2 为唯一原生合同**。
-
-### 版本变更记录
-
-| 版本 | 日期 | 变更摘要 |
-| --- | --- | --- |
-| V1.0.0 | 2026-12-24 | 从 PR #1280 主设计拆出模块 5 初稿，定义企业联动与降级矩阵。 |
-| V2.0.0 | 2026-12-24 | 深度评审稿：按 DOP、Gitee、专家和 IAM 设计重写联动，加入正文实体胶囊、主对话草稿交接和 Fail-Soft。 |
-| V2.1.0 | 2026-12-24 | 区分设计目标与已验证事实：删除“验收通过”和假想 RPC；DOP 改用可选 Host 服务与已公开的只读结果，不再直调右侧栏；Gitee 只调用 `gitee.read` 的只读动作，移除模型工具调用与无证据的交付判定；专家选择器不进入 V1，AI 协助收敛到模块 2 原生草稿交接；IAM 以每次 Host 调用验证为准、不承诺 SSE 立即撤权；域名提示改为本地范围标记，删除无数据源的仿冒姓名启发式；删除全部虚假门禁与外部错误词暴露；主对话交接补入模块 6 的敏感信息检查与自动剪贴板限制。 |
 
 ---
 

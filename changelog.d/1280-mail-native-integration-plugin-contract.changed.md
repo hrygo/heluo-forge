@@ -1,1 +1,1 @@
-- 小原邮件 DSH 原生集成设计对齐真实插件扩展契约：改用 main keyed 槽位与 settings.section，按 Host/Client 及可选 Host 服务边界重写跨插件联动，补齐主对话 conversation.input 草稿交接与 fail-closed/降级规范（#1280）。
+- 小原邮件（Zy-Mail）DSH 原生集成设计升级至 V3.0.0：固化既有资产继承与 DSH 原生融合准则及全量矩阵，将 V1.0 收敛为单账号列信、安全读信、纯文本写信与 Host SendGate 最小闭环，补齐 V1 实施合同、SQLite 数据模型与原生每日晨报模块并更新离线交互原型（#1280）。
