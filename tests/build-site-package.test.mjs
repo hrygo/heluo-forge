@@ -121,7 +121,6 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
 
   const files = {
     [EMPLOYEE_PACKAGE_ZIP]: readFileSync(employeeZip),
-    [enterprise]: enterpriseBytes,
     [name('exe')]: Buffer.alloc(4000, 'E'),
     [name('blockmap')]: Buffer.from('blockmap bytes'),
     [name('dmg')]: Buffer.alloc(3000, 'D'),
@@ -331,7 +330,6 @@ test('通道目录取自员工包的更新配置，与壳对同一份配置的�
 
 test('站点无需独立插件包和 Windows ZIP，任一安装包、块映射或回执缺失即失败', async (t) => {
   const release = fakeRelease(t, { engineering: false, winZip: false });
-  rmSync(join(release.dir, release.enterprise));
   const output = join(release.root, 'site');
   await buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE });
   const site = siteFilesOf(join(output, ARCHIVE));
@@ -570,6 +568,10 @@ test('离线组装的失败关闭：输出已存在、包不对版、包不可�
   const skillsManager = 'heluo-forge-plugin-skills-manager-1.2.3.tgz';
   writeFileSync(join(otherExtension.dir, skillsManager), 'skill manager tarball bytes');
   await rejects(buildSitePackage({ tag: TAG, assetsDir: otherExtension.dir, output: join(otherExtension.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_UNEXPECTED', /skills-manager/u);
+  // The install unit too: no plugin tarball is an asset of the draft, whichever lane put it there.
+  const base = fakeRelease(t);
+  writeFileSync(join(base.dir, base.enterprise), 'enterprise tarball bytes');
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: base.dir, output: join(base.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_UNEXPECTED', /enterprise-bundle/u);
 
   // A package that disagrees with itself: the copy inside is not what its manifest's digest describes.
   const tampered = fakeRelease(t, { packageCopy: Buffer.from('another build of the enterprise tarball') });

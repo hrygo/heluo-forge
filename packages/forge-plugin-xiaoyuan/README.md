@@ -22,7 +22,7 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 
 ## 安装与配置
 
-插件通过 DSH bundle 的 `heluo-xiaoyuan` 行装配，依赖同一 Profile 内版本匹配且已就绪的企业底座。Windows x64、macOS ARM64、Linux x86_64 和 Linux ARM64 客户端从 `resources/enterprise-assets/xiaoyuan-plugin/` 安装随包版本。首次安装默认关闭，覆盖升级保留同名插件的启停状态。用户在「插件」页开启「小原AI助手」，SDK 从客户端资源目录读取。随独立插件交付的 Apache Pulsar Node SDK `1.18.0` 从插件包内的 `pulsar-sdk` 目录自动定位。
+插件通过 DSH bundle 的 `heluo-xiaoyuan` 行装配，依赖同一 Profile 内版本匹配且已就绪的企业底座。Windows x64、macOS ARM64、Linux x86_64 和 Linux ARM64 客户端从 `resources/enterprise-assets/xiaoyuan-plugin/` 安装随包版本。首次安装默认关闭，覆盖升级保留同名插件的启停状态。用户在「插件」页开启「小原AI助手」，SDK 从客户端资源目录读取。随插件包交付的 Apache Pulsar Node SDK `1.18.0` 从插件包内的 `pulsar-sdk` 目录自动定位。
 
 员工包的企业配置由底座公布，插件的行只写 `enabled: true`。两个环境的连接信息和机器人名称写在员工包的统一配置文件里，安装器把它复制到 Profile 根，底座读出后以 `forgeEnterpriseBase.xiaoyuan` 公布。用哪个环境由安装器判定的网络区域决定，同一个底座对象的 `network.zone` 给出。两个 Pulsar 令牌经员工包的密钥清单交付，安装器按引用 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_office_pulsar_token` 写入凭据库。插件在每次连接时按引用读取所在区域环境的令牌，启动时不读写凭据库；引用没有预置时连接以 `CREDENTIALS_UNAVAILABLE` 结束。行里写出的字段覆盖命名空间的同名字段。
 
