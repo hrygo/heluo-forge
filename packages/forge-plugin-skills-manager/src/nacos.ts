@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { parseSkillDoc } from "./skill-document.js";
-import type { CatalogInstallation, Log, UploadInput } from "./types.js";
+import type { Archive, CatalogInstallation, FileDigest, Log, UploadInput } from "./types.js";
 import { readZip, ZipReadError } from "./zip.js";
 import { createPortablePathSet,isPortableFileSegment } from "./filesystem-paths.js";
 
@@ -207,6 +207,11 @@ export function createNacosClient(
     const selected = validateNacosSelection(input);
     const cfg = settings();
     return "nacos:" + createHash("sha256").update(JSON.stringify([cfg.base, cfg.namespace, selected.name, selected.version])).digest("hex");
+  }
+  function seriesIdentity(skillName: unknown) {
+    if (!validName(skillName)) throw error("query", "技能名称或版本无效", 400);
+    const cfg = settings();
+    return "nacos-series:" + createHash("sha256").update(JSON.stringify([cfg.base, cfg.namespace, skillName])).digest("hex");
   }
   function settings() {
     const active = resolvedConfig();
@@ -444,17 +449,21 @@ export function createNacosClient(
   /** 复核结论：回退的下载沿用的连接配置、令牌与条目。 */
   type Verified = Awaited<ReturnType<typeof verify>>;
   /** 由技能文件集生成详情与可选的安装条目。下载校验与不计数详情共用，保证两者的 files 与 digest 逐项一致。 */
-  function catalogue(input: NacosSelection, cfg: { namespace: string }, item: Record<string, unknown>, files: Record<string, Uint8Array>, includeEntries = true) {
+  function catalogue(input: NacosSelection, cfg: { base?: string; namespace: string }, item: Record<string, unknown>, files: Archive, includeEntries = true) {
     const selected = validateNacosSelection(input);
     const document = parseSkillDoc(decodeUtf8(files["SKILL.md"], "package"));
     if (document.map.name !== selected.name || typeof document.map.description !== "string" || !document.map.description.trim() || !document.body.trim()) throw error("package", "技能包名称与请求不一致，或缺少有效说明");
     const names = Object.keys(files).sort();
     const digest = createHash("sha256");
     const entries: NonNullable<UploadInput["entries"]> = [];
+    const fileDigests: FileDigest[] = [];
     for (const path of names) {
-      digest.update(JSON.stringify([path, createHash("sha256").update(files[path]).digest("hex")]));
+      const fileHash = createHash("sha256").update(files[path]).digest("hex");
+      digest.update(JSON.stringify([path, fileHash]));
+      fileDigests.push({ path, hash: fileHash });
       if (includeEntries) entries.push({ path, data: Buffer.from(files[path]).toString("base64") });
     }
+    fileDigests.sort((a, b) => a.path.localeCompare(b.path, "en"));
     const detail: NacosDetail = {
       name: selected.name,
       version: selected.version,
@@ -465,7 +474,16 @@ export function createNacosClient(
       files: names,
       digest: digest.digest("hex"),
     };
-    return { id: identity(input), pack: { name: selected.name, entries } satisfies UploadInput, detail };
+    return {
+      id: identity(input),
+      seriesId: seriesIdentity(selected.name),
+      version: selected.version,
+      namespaceId: cfg.namespace,
+      pack: { name: selected.name, entries } satisfies UploadInput,
+      detail,
+      files,
+      fileDigests,
+    };
   }
   /** 经 Client API 下载完整安装包。服务端在下载时再次校验该版本在线，并计入下载次数。 */
   async function download(input: NacosSelection, selected: { name: string; version: string }, cfg: { namespace: string }, auth: string, item: Record<string, unknown>, combined: AbortSignal, includeEntries = true) {
@@ -551,6 +569,19 @@ export function createNacosClient(
       return download(input, selected, cfg, auth, item, combined);
     });
   }
+  /** 不计数版本包预览：复用详情接口并保留原始文件集与文件摘要，供 Diff 预览与防 TOCTOU 核验使用。 */
+  async function previewPackage(input: NacosSelection, signal?: AbortSignal) {
+    const selected = validateNacosSelection(input);
+    const attempt = await run(signal, async (combined): Promise<{ pkg: ReturnType<typeof catalogue> } | { session: Verified }> => {
+      const { cfg, auth, item } = await verify(selected, combined);
+      const files = await preview(selected, cfg, auth, combined);
+      return files ? { pkg: catalogue(input, cfg, item, files, false) } : { session: { cfg, auth, item } };
+    });
+    if ("pkg" in attempt) return attempt.pkg;
+    // 回退的下载单独计时、单独归类：预览已用掉的时间与状态都不影响它。
+    const { cfg, auth, item } = attempt.session;
+    return run(signal, combined => download(input, selected, cfg, auth, item, combined, false));
+  }
   return {
     async list(query = "", page = 1, signal?: AbortSignal, options: NacosListOptions = {}): Promise<NacosPage> {
       if (typeof query !== "string" || query.length > 100 || /[\x00-\x1f]/.test(query) || !Number.isInteger(page) || page < 1 || page > 10000) throw error("query", "搜索条件或页码无效", 400);
@@ -597,18 +628,11 @@ export function createNacosClient(
     },
     /** 看详情不下载安装包，避免推高下载次数；不计数详情不可用时才回退为下载校验。 */
     async detail(input: NacosSelection, signal?: AbortSignal): Promise<NacosDetail> {
-      const selected = validateNacosSelection(input);
-      const attempt = await run(signal, async (combined): Promise<{ detail: NacosDetail } | { session: Verified }> => {
-        const { cfg, auth, item } = await verify(selected, combined);
-        const files = await preview(selected, cfg, auth, combined);
-        return files ? { detail: catalogue(input, cfg, item, files, false).detail } : { session: { cfg, auth, item } };
-      });
-      if ("detail" in attempt) return attempt.detail;
-      // 回退的下载单独计时、单独归类：预览已用掉的时间与状态都不影响它。
-      const { cfg, auth, item } = attempt.session;
-      return (await run(signal, combined => download(input, selected, cfg, auth, item, combined, false))).detail;
+      return (await previewPackage(input, signal)).detail;
     },
+    previewPackage,
     identity,
+    seriesIdentity,
     load,
   };
 }

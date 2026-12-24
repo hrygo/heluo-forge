@@ -50,6 +50,7 @@ async function harness(t, initial = {}) {
     enabled: true,
     repositories: [],
     workspaces: [{ name: 'DemoProj', path: '/proj', available: true, registeredPaths: ['/proj'], skillCount: 0 }],
+    sessionDirectory: '',
     holdInstall: false,
     failTransport: false,
     outcome: { state: 'pending' },
@@ -162,7 +163,7 @@ async function harness(t, initial = {}) {
           canUninstall: true,
         });
       }
-      return { name: skill.name, root: '/workspace/skills' };
+      return { name: skill.name, root: '/workspace/skills', enabled: body.enableAfterInstall === true };
     }
     if (path === '/repos/preview') {
       if (typeof options.previewHandler === 'function') return options.previewHandler(init);
@@ -230,6 +231,7 @@ async function harness(t, initial = {}) {
     const ui = useUI({
       active: true,
       pendingMutation,
+      sessionDirectory: options.sessionDirectory,
       t: translate,
       onInstalled: async () => {
         refreshed++;
@@ -278,6 +280,10 @@ async function harness(t, initial = {}) {
     },
     openAdd: () => event(() => openAddRef()),
     setPendingMutation: (value) => event(() => setPendingMutationRef(value)),
+    setSessionDirectory: (dir) => {
+      options.sessionDirectory = dir;
+      return event(() => renderer.update(h(App)));
+    },
     click: (label) =>
       event(() => {
         const node = button(label);
@@ -293,6 +299,7 @@ test('技能仓库空态 -> 添加仓库并自动扫描 -> 安全详情渲染 ->
   assert.ok(ui.body().includes('尚未添加技能仓库'));
 
   await ui.openAdd();
+  assert.ok(!ui.body().includes('安装后自动启用') && !ui.body().includes('安装后保持停用'), 'add repo modal must not show install enable hints');
   const urlInput = ui.renderer.root.findAllByType('input')[0];
   await ui.event(() => urlInput.props.onChange({ target: { value: 'https://github.com/corp-org/skills-repo' } }));
   await ui.click('添加并扫描');
@@ -309,14 +316,22 @@ test('技能仓库空态 -> 添加仓库并自动扫描 -> 安全详情渲染 ->
   assert.ok(!html.includes('<script>'), 'Markdown must skip raw HTML script');
   assert.ok(!html.includes('javascript:alert'), 'Markdown must strip unsafe javascript: URL');
   assert.ok(html.includes('https://github.com/corp-org/skills-repo'));
-  assert.ok(ui.body().includes('安装后默认停用'));
+  assert.ok(ui.body().includes('安装后自动启用'));
+  assert.ok(!ui.body().includes('安装后自动启用（可取消勾选）。'), 'footer must not duplicate the checkbox hint');
+  const enableBox = ui.renderer.root.findAllByType('input').find((node) => node.props.type === 'checkbox');
+  assert.ok(enableBox, 'git detail modal shows enableAfterInstall checkbox');
+  assert.equal(enableBox.props.checked, true, 'git enableAfterInstall defaults to checked');
 
   await ui.click('安装到本地');
   assert.equal(ui.refreshed, 1);
-  assert.ok(ui.body().includes('已安装 demo-skill，当前为停用状态。'));
+  assert.ok(ui.body().includes('已安装并启用 demo-skill。'));
+  const installCall = ui.calls.find((c) => c.path === '/repos/install');
+  const installBody = JSON.parse(installCall.init.body);
+  assert.equal(installBody.workspace, '/proj');
+  assert.equal(installBody.enableAfterInstall, true);
 
-  await ui.click('前往全局技能');
-  assert.deepEqual(ui.navigated, [{ name: 'demo-skill', scope: 'user', workspace: '' }]);
+  await ui.click('前往项目技能');
+  assert.deepEqual(ui.navigated, [{ name: 'demo-skill', scope: 'workspace', workspace: '/proj' }]);
 });
 
 test('技能仓库禁用态显示明确说明且隐藏添加入口', async (t) => {
@@ -603,6 +618,11 @@ test('二轮审查回归：子目录工作区映射、清除待确认状态、�
     ],
   });
 
+  // 已安装或待确认副本不显示自动启用复选框，底部也不得显示对应安装提示
+  await ui.click('查看详情');
+  assert.ok(!ui.body().includes('安装后自动启用') && !ui.body().includes('安装后保持停用'), 'installed git detail modal must not show install enable hints');
+  await ui.click('关闭');
+
   // A2: 审查更新、确认更新与卸载都应发送登记路径 /mono/packages/app
   await ui.click('审查更新');
   const previewCall = ui.calls.find((c) => c.path === '/repos/preview');
@@ -645,4 +665,77 @@ test('二轮审查回归：子目录工作区映射、清除待确认状态、�
   assert.equal(ops.getSnapshot(), null, '中止 /repos/add 不得锁死 clientMutations');
   const removed = await ops.request('/repos/remove', { method: 'POST', body: '{"id":"repo-1"}' });
   assert.deepEqual(removed, { id: 'repo-1' });
+});
+
+test('技能仓库安装默认优先选中当前会话所在工作区，无匹配退回首个可用工作区，无可用工作区回退全局', async (t) => {
+  const sampleRepo = () => [{
+    id: 'repo-1',
+    url: 'https://github.com/corp-org/skills-repo',
+    owner: 'corp-org',
+    name: 'skills-repo',
+    ref: 'main',
+    subdirectory: '',
+    commit: '1111111111111111111111111111111111111111',
+    refreshedAt: '2026-12-23T00:00:00Z',
+    error: null,
+    skills: [
+      {
+        path: 'skills/demo',
+        name: 'demo-skill',
+        description: 'Demo',
+        valid: true,
+        documentHash: 'a'.repeat(64),
+        status: 'available',
+        installations: [],
+      },
+    ],
+  }];
+  const workspaces = [
+    { name: 'Ghost', path: '/work/ghost', available: false, registeredPaths: ['/work/ghost'], skillCount: 0 },
+    { name: 'Alpha', path: '/work/alpha', available: true, registeredPaths: ['/work/alpha'], skillCount: 0 },
+    { name: 'Beta', path: '/work/beta', available: true, registeredPaths: ['/work/beta'], skillCount: 0 },
+  ];
+
+  // 1) 命中当前会话所在工作区 Beta；切到全局再切回项目恢复 Beta
+  const matched = await harness(t, { repositories: sampleRepo(), workspaces, sessionDirectory: '/work/beta/sub/dir' });
+  await matched.click('查看详情');
+  const scopeGroup = matched.renderer.root.findByProps({ className: 'dssm-git-scope' });
+  assert.deepEqual(scopeGroup.findAllByType('button').map((node) => text(node)), ['项目技能', '全局技能']);
+  assert.equal(matched.button('项目技能').props['aria-pressed'], true);
+  const projectSelect = () => matched.renderer.root.findAllByType('select').find((node) => node.props['aria-label'] === '选择项目');
+  assert.equal(projectSelect().props.value, '/work/beta');
+  await matched.click('全局技能');
+  assert.equal(projectSelect(), undefined);
+  await matched.click('项目技能');
+  assert.equal(projectSelect().props.value, '/work/beta');
+  await matched.click('安装到本地');
+  assert.equal(JSON.parse(matched.calls.find((c) => c.path === '/repos/install').init.body).workspace, '/work/beta');
+
+  // 2) 会话未匹配时跳过不可用项，选中首个可用工作区 Alpha；异步到达会话目录时仅在用户未手动改选前跟随
+  const asyncSession = await harness(t, { repositories: sampleRepo(), workspaces, sessionDirectory: '' });
+  await asyncSession.click('查看详情');
+  const asyncProjectSelect = () => asyncSession.renderer.root.findAllByType('select').find((node) => node.props['aria-label'] === '选择项目');
+  assert.equal(asyncProjectSelect().props.value, '/work/alpha');
+  await asyncSession.setSessionDirectory('/work/beta/apps/web');
+  assert.equal(asyncProjectSelect().props.value, '/work/beta');
+  await asyncSession.click('全局技能');
+  await asyncSession.setSessionDirectory('/work/alpha/apps/web');
+  assert.equal(asyncSession.button('全局技能').props['aria-pressed'], true);
+
+  // 3) 无可用工作区时回退全局技能；取消勾选自动启用则以停用态安装到全局
+  const globalFallback = await harness(t, { repositories: sampleRepo(), workspaces: [] });
+  await globalFallback.click('查看详情');
+  assert.equal(globalFallback.button('全局技能').props['aria-pressed'], true);
+  const disableBox = globalFallback.renderer.root.findAllByType('input').find((node) => node.props.type === 'checkbox');
+  assert.equal(disableBox.props.checked, true);
+  await globalFallback.event(() => disableBox.props.onChange({ target: { checked: false } }));
+  assert.ok(globalFallback.body().includes('安装后保持停用'));
+  await globalFallback.click('安装到本地');
+  const fallbackBody = JSON.parse(globalFallback.calls.find((c) => c.path === '/repos/install').init.body);
+  assert.equal(fallbackBody.root, 'dsh');
+  assert.equal(fallbackBody.workspace, undefined);
+  assert.equal(fallbackBody.enableAfterInstall, false);
+  assert.ok(globalFallback.body().includes('已安装 demo-skill，当前为停用状态。'));
+  await globalFallback.click('前往全局技能');
+  assert.deepEqual(globalFallback.navigated, [{ name: 'demo-skill', scope: 'user', workspace: '' }]);
 });

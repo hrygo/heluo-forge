@@ -1,3 +1,5 @@
+import { realpath } from "node:fs/promises";
+import { installationSourceKey } from "./installation-records.js";
 import { isExpectedOperationError, operationRejection } from "./operation-errors.js";
 import { activeSessionCwds, activeSessionPreset } from "./workspace-scope.js";
 import { UI_LABEL_RULE, uiLabel } from "./ui-labels.js";
@@ -234,7 +236,7 @@ function loadedByHostPredicate(roots, activePreset) {
     return true;
   };
 }
-function localHit(root, skill, loadedByHost) {
+function localHit(root, skill, loadedByHost, installedVersion) {
   const project = root.scope === "project";
   return {
     name: skill.name,
@@ -252,7 +254,8 @@ function localHit(root, skill, loadedByHost) {
     note: skill.customNote ?? null,
     description: skill.description,
     issues: issuesOf(skill),
-    path: skill.path
+    path: skill.path,
+    ...installedVersion ? { installedVersion } : {}
   };
 }
 function buildQueryTools(ports, context) {
@@ -267,6 +270,14 @@ function buildQueryTools(ports, context) {
     throwIfAborted(exec.signal);
     const snapshot = await ports.local.state(await scopeOptions(exec));
     throwIfAborted(exec.signal);
+    let versions = {};
+    if (typeof ports.catalogVersions === "function") {
+      try {
+        versions = await ports.catalogVersions();
+      } catch (caught) {
+        if (!isExpectedOperationError(caught)) throw caught;
+      }
+    }
     const isLoaded = loadedByHostPredicate(snapshot.roots, resolvedPreset(exec));
     const hits = [];
     let sourceSeen = false;
@@ -275,11 +286,16 @@ function buildQueryTools(ports, context) {
         if (root.key !== args.source) continue;
         sourceSeen = true;
       }
+      const realRoot = await realpath(root.path).catch((error) => {
+        if (!isExpectedOperationError(error)) throw error;
+        return root.path;
+      });
       for (const skill of root.skills) {
         if (args.state === "enabled" && skill.managerEnabled !== true) continue;
         if (args.state === "disabled" && skill.managerEnabled === true) continue;
         if (!matches(args.query, [skill.name, skill.declaredName, skill.description, categoryName(root, skill), skill.customNote])) continue;
-        hits.push(localHit(root, skill, isLoaded(root, skill)));
+        const ver = versions[installationSourceKey(realRoot, skill.name)] ?? skill.installedVersion ?? null;
+        hits.push(localHit(root, skill, isLoaded(root, skill), ver));
       }
     }
     const warnings = snapshot.warnings.map((warning) => ({ code: warning.code ?? "warning.scan", error: warning.error ?? "" }));

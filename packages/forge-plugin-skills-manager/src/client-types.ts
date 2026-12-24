@@ -13,7 +13,9 @@ export type ApiRoutes = {
     [path: `/operation-status?${string}`]: unknown;
     [path: `/nacos/list?${string}`]: import('./nacos.js').NacosPage;
     '/nacos/detail': import('./nacos.js').NacosDetail;
+    '/nacos/diff': import('./types.js').NacosUpgradeDiffResult;
     '/nacos/install': { name: string; root: string };
+    '/nacos/upgrade': import('./types.js').CatalogUpgradeReceipt;
     [path: `/nacos/install-status?${string}`]: import('./install-operations.js').InstallOutcome;
     '/repos': import('./types.js').RepositoryListView;
     '/repos/add': import('./types.js').Repository;
@@ -116,7 +118,7 @@ export interface Filters {
 }
 export interface ViewProps extends SectionProps {
     sessionId?: string;
-    /** 当前会话的工作目录，项目页签据此挑选默认工作区；没有会话或宿主未提供目录时缺省。 */
+    /** 当前会话的工作目录，项目页签据此挑选默认工作区，技能市场安装时据此默认预选对应项目工作区；没有会话或宿主未提供目录时缺省。 */
     sessionDirectory?: string;
     scope: string;
     setScope: React.Dispatch<React.SetStateAction<string>>;

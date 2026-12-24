@@ -1,6 +1,7 @@
 import * as React from "react";
 import type { ClientContext, Translate } from "./client-types.js";
 import type { ManagerNavigationTarget } from "./manager-navigation.js";
+import { parseUpgradeConfirmDetail, splitRecommendedLabel, UPGRADE_CONFIRM_QUESTION_ID } from "./upgrade-confirm.js";
 
 const h = React.createElement;
 
@@ -12,6 +13,8 @@ export const CHAT_ROW_TOOL_NAMES: readonly string[] = [...QUERY_ROW_TOOL_NAMES, 
 
 /** 会话节点定义的种类名、挂在每一轮上的结果键，以及回答下方入口的条目 id。 */
 export const QUERY_TURN_KEY = "skills-manager-query";
+/** 对话内企业技能升级确认卡的问题 ID 与详情解析：定义在 upgrade-confirm.ts，与工具轴共用一份。 */
+export { UPGRADE_CONFIRM_QUESTION_ID, parseUpgradeConfirmDetail };
 
 export const queryRowLocales = {
   zh: {
@@ -33,6 +36,16 @@ export const queryRowLocales = {
     "queryEntry.open": "打开技能管理",
     "queryEntry.hint": "可在对话中确认执行安装、启停、更新或卸载，也可点击上方入口前往技能管理页面。",
     "queryEntry.manual": "可在对话中确认执行技能操作，或从设置进入「技能管理」页面管理。",
+    "upgradeConfirm.header": "升级企业技能确认",
+    "upgradeConfirm.viewDiff": "查看版本差异",
+    "upgradeConfirm.hideDiff": "收起版本差异",
+    "upgradeConfirm.diffRegion": "版本差异对比",
+    "upgradeConfirm.filesTitle": "涉及资源文件",
+    "upgradeConfirm.recommended": "推荐",
+    "upgradeConfirm.submit": "确认",
+    "upgradeConfirm.cancel": "取消",
+    "upgradeConfirm.submitting": "提交中…",
+    "upgradeConfirm.close": "关闭",
   },
   en: {
     "queryRow.search": "Search skills", "queryRow.searchTitle": "Search skills “{name}”",
@@ -53,6 +66,16 @@ export const queryRowLocales = {
     "queryEntry.open": "Open Skills Manager",
     "queryEntry.hint": "You can confirm install, toggle, update or uninstall actions in chat, or open Skills Manager above.",
     "queryEntry.manual": "Confirm skill actions in chat or open Skills Manager under Settings.",
+    "upgradeConfirm.header": "Confirm enterprise skill upgrade",
+    "upgradeConfirm.viewDiff": "View version diff",
+    "upgradeConfirm.hideDiff": "Hide version diff",
+    "upgradeConfirm.diffRegion": "Version diff",
+    "upgradeConfirm.filesTitle": "Changed resource files",
+    "upgradeConfirm.recommended": "Recommended",
+    "upgradeConfirm.submit": "Confirm",
+    "upgradeConfirm.cancel": "Cancel",
+    "upgradeConfirm.submitting": "Submitting…",
+    "upgradeConfirm.close": "Close",
   },
 };
 
@@ -91,6 +114,53 @@ button.dssm-qentry-skill:focus-visible{outline:2px solid var(--dsw-alias-border-
 .dssm-qentry-skill[data-state="disabled"] .dssm-qentry-skill-name{color:var(--dsw-alias-label-secondary)}
 .dssm-qentry-more,.dssm-qentry-note,.dssm-qentry-hint{margin:0;color:var(--dsw-alias-label-secondary)}
 .dssm-qentry-more{align-self:center}
+.dssm-qup-frame{padding:6px calc(var(--dsh-composer-side-clearance,0px) + 16px) 10px;display:flex;justify-content:center;box-sizing:border-box}
+.dssm-qup-card{width:100%;max-width:var(--dsh-chat-content-width,768px);max-height:min(74vh,640px);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-2));box-shadow:var(--dsw-elevation-panel,0 4px 20px color-mix(in srgb,var(--dsw-alias-label-primary) 10%,transparent));border:0.5px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box}
+.dssm-qup-card *{box-sizing:border-box}
+.dssm-qup-head{flex-shrink:0;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 18px 10px 22px;border-bottom:0.5px solid var(--dsw-alias-border-l1)}
+.dssm-qup-head-copy{flex:1;min-width:0}
+.dssm-qup-eyebrow{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);margin:0 0 4px}
+.dssm-qup-title{margin:0;font-size:15px;font-weight:600;line-height:22px;color:var(--dsw-alias-label-primary);word-break:break-word}
+.dssm-qup-head-actions{flex-shrink:0;display:flex;align-items:center;gap:6px}
+.dssm-qup-close{width:26px;height:26px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:16px;line-height:1}
+.dssm-qup-close:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dssm-qup-close:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+.dssm-qup-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:12px 22px 8px;display:flex;flex-direction:column;gap:10px}
+.dssm-qup-meta{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
+.dssm-qup-meta-label{font-weight:600;color:var(--dsw-alias-label-primary)}
+.dssm-qup-notice{padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);border:0.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.dssm-qup-notice.is-warning{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 45%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 10%,transparent);color:var(--dsw-alias-state-warn-primary)}
+.dssm-qup-notice.is-error{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 45%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary)}
+.dssm-qup-diff-panel{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:var(--dsw-radius-md,10px);border:0.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
+.dssm-qup-diff-box{max-height:240px;overflow:auto;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2);font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Consolas,Menlo,monospace);font-size:12px;line-height:18px}
+.dssm-qup-diff-line{display:flex;gap:8px;padding:1px 10px;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-primary)}
+.dssm-qup-diff-line.is-hunk{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent);color:var(--dsw-alias-label-secondary);font-weight:500;padding:3px 10px}
+.dssm-qup-diff-line.is-added{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-label-primary)}
+.dssm-qup-diff-line.is-removed{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 14%,transparent);color:var(--dsw-alias-label-primary)}
+.dssm-qup-diff-files{display:flex;flex-direction:column;gap:3px;font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Consolas,Menlo,monospace);font-size:12px;line-height:18px}
+.dssm-qup-diff-files-title{font-family:inherit;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}
+.dssm-qup-diff-file{color:var(--dsw-alias-label-secondary);padding:1px 6px;border-radius:var(--dsw-radius-xs,4px)}
+.dssm-qup-diff-file.is-added{color:var(--dsw-alias-state-success-primary)}
+.dssm-qup-diff-file.is-removed{color:var(--dsw-alias-state-error-primary)}
+.dssm-qup-diff-file.is-modified{color:var(--dsw-alias-state-warn-primary)}
+.dssm-qup-diff-note{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.dssm-qup-options{display:flex;flex-direction:column;gap:4px}
+.dssm-qup-option{width:100%;display:flex;align-items:flex-start;gap:10px;padding:9px 12px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,10px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}
+.dssm-qup-option:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
+.dssm-qup-option.is-selected{border-color:var(--dsw-alias-brand-primary);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 8%,transparent)}
+.dssm-qup-option:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+.dssm-qup-option:disabled{opacity:0.6;cursor:default}
+.dssm-qup-radio{flex-shrink:0;width:15px;height:15px;margin-top:3px;border-radius:999px;border:1.5px solid var(--dsw-alias-border-l3);display:inline-flex;align-items:center;justify-content:center}
+.dssm-qup-option.is-selected .dssm-qup-radio{border-color:var(--dsw-alias-brand-primary)}
+.dssm-qup-radio-dot{width:7px;height:7px;border-radius:999px;background:var(--dsw-alias-brand-primary)}
+.dssm-qup-option-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.dssm-qup-option-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dssm-qup-option-label{font-size:13px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary)}
+.dssm-qup-rec-badge{font-size:11px;line-height:16px;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 14%,transparent);color:var(--dsw-alias-brand-primary);font-weight:500}
+.dssm-qup-option-desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.dssm-qup-footer{flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px 12px 22px;border-top:0.5px solid var(--dsw-alias-border-l1)}
+.dssm-qup-footer-error{flex:1;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary)}
+.dssm-qup-footer-actions{flex-shrink:0;display:flex;align-items:center;gap:8px;margin-left:auto}
 `;
 
 export function ensureQueryRowStyle(): void {
@@ -562,6 +632,189 @@ export function QueryTurnEntry(props: QueryTurnEntryProps) {
     h("p", { className: "dssm-qentry-hint" }, t(canOpen ? "queryEntry.hint" : "queryEntry.manual")));
 }
 
+export interface UpgradeConfirmOption {
+  label: string;
+  description?: string;
+}
+
+export interface UpgradeConfirmQuestion {
+  id: string;
+  header?: string;
+  question: string;
+  detail?: string;
+  options?: readonly UpgradeConfirmOption[];
+}
+
+export interface UpgradeConfirmPending {
+  kind: string;
+  key?: string;
+  questions: readonly UpgradeConfirmQuestion[];
+  answer: (payload: { answers: { id: string; selected: string[] }[] }) => Promise<unknown>;
+  dismiss?: () => Promise<unknown>;
+}
+
+export interface UpgradeConfirmMatch {
+  pending: UpgradeConfirmPending;
+  item: UpgradeConfirmQuestion;
+}
+
+/** 仅匹配对话内企业技能升级确认问题，其余问题一律返回 null 交由宿主默认卡片呈现。 */
+export function selectEnterpriseUpgradeQuestion(pending: unknown): UpgradeConfirmMatch | null {
+  if (!plain(pending) || pending.kind !== "question") return null;
+  if (!Array.isArray(pending.questions) || pending.questions.length !== 1) return null;
+  if (typeof pending.answer !== "function") return null;
+  const item = pending.questions[0];
+  if (!plain(item) || item.id !== UPGRADE_CONFIRM_QUESTION_ID || typeof item.question !== "string") return null;
+  return {
+    pending: pending as unknown as UpgradeConfirmPending,
+    item: item as unknown as UpgradeConfirmQuestion,
+  };
+}
+
+export interface EnterpriseUpgradeConfirmCardProps {
+  matched: UpgradeConfirmMatch;
+  t: Translate;
+  Button?: React.ComponentType<RowButtonProps>;
+}
+
+/** 对话内企业技能升级确认卡片：「查看版本差异」作为独立按钮，选项区只放升级决策。 */
+export function EnterpriseUpgradeConfirmCard({ matched, t, Button = NativeButton }: EnterpriseUpgradeConfirmCardProps) {
+  const { pending, item } = matched;
+  const allOptions = Array.isArray(item.options) ? item.options : [];
+  const cancelOption = allOptions.find(opt => opt.label === "取消" || opt.label.toLowerCase() === "cancel");
+  const decisionOptions = cancelOption ? allOptions.filter(opt => opt !== cancelOption) : allOptions;
+  const options = decisionOptions.length > 0 ? decisionOptions : allOptions;
+  const parsed = React.useMemo(() => parseUpgradeConfirmDetail(item.detail), [item.detail]);
+  const hasDiffContent = parsed.hasDiffSection || parsed.diffLines.length > 0 || parsed.fileChanges.length > 0 || parsed.diffNotices.length > 0;
+  // 有本地修改时不预选：覆盖之前必须由用户亲自选一项，与发现页升级弹窗要求另勾「确认覆盖本地修改」一致。
+  const defaultSelected = parsed.warningIsLocalModified ? "" : options[0]?.label ?? "";
+  const [selected, setSelected] = React.useState(defaultSelected);
+  const [diffOpen, setDiffOpen] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [errorText, setErrorText] = React.useState<string | null>(null);
+  const cardKey = pending.key ?? item.id;
+
+  React.useEffect(() => {
+    setSelected(defaultSelected);
+    setDiffOpen(false);
+    setBusy(false);
+    setErrorText(null);
+  }, [cardKey, defaultSelected]);
+
+  const submitAnswer = (label: string) => {
+    if (busy || !label) return;
+    setBusy(true);
+    setErrorText(null);
+    Promise.resolve()
+      .then(() => pending.answer({ answers: [{ id: item.id, selected: [label] }] }))
+      .catch(caught => {
+        setBusy(false);
+        setErrorText(caught instanceof Error ? caught.message : String(caught));
+      });
+  };
+
+  const handleCancel = () => {
+    if (busy) return;
+    if (cancelOption) {
+      submitAnswer(cancelOption.label);
+      return;
+    }
+    if (typeof pending.dismiss === "function") {
+      setBusy(true);
+      setErrorText(null);
+      Promise.resolve()
+        .then(() => pending.dismiss!())
+        .catch(caught => {
+          setBusy(false);
+          setErrorText(caught instanceof Error ? caught.message : String(caught));
+        });
+    }
+  };
+
+  return h("div", { className: "dssm-qup-frame", "data-upgrade-confirm": cardKey },
+    h("section", { className: "dssm-qup-card", role: "region", "aria-label": item.question, "aria-busy": busy },
+      h("div", { className: "dssm-qup-head" },
+        h("div", { className: "dssm-qup-head-copy" },
+          h("p", { className: "dssm-qup-eyebrow" }, item.header || t("upgradeConfirm.header")),
+          h("h2", { className: "dssm-qup-title" }, item.question)),
+        h("div", { className: "dssm-qup-head-actions" },
+          hasDiffContent
+            ? h(Button, {
+                variant: "outline",
+                size: "sm",
+                type: "button",
+                "aria-expanded": diffOpen,
+                disabled: busy,
+                onClick: () => setDiffOpen(prev => !prev),
+              }, t(diffOpen ? "upgradeConfirm.hideDiff" : "upgradeConfirm.viewDiff"))
+            : null,
+          h("button", {
+            type: "button",
+            className: "dssm-qup-close",
+            "aria-label": t("upgradeConfirm.close"),
+            title: t("upgradeConfirm.close"),
+            disabled: busy,
+            onClick: handleCancel,
+          }, "×"))),
+      h("div", { className: "dssm-qup-body" },
+        parsed.meta.length > 0
+          ? h("ul", { className: "dssm-qup-meta" }, parsed.meta.map((row, idx) =>
+              h("li", { key: idx },
+                row.label ? h("span", { className: "dssm-qup-meta-label" }, `${row.label}：`) : null,
+                row.value)))
+          : null,
+        parsed.warning
+          ? h("div", {
+              className: "dssm-qup-notice" + (parsed.warningIsLocalModified ? " is-warning" : ""),
+              role: parsed.warningIsLocalModified ? "alert" : "status",
+            }, parsed.warning)
+          : null,
+        diffOpen
+          ? h("div", { className: "dssm-qup-diff-panel", role: "region", "aria-label": t("upgradeConfirm.diffRegion") },
+              parsed.diffLines.length > 0
+                ? h("div", { className: "dssm-qup-diff-box" },
+                    parsed.diffLines.map((line, idx) =>
+                      h("div", { key: idx, className: `dssm-qup-diff-line is-${line.kind}` }, line.text)))
+                : null,
+              parsed.diffNotices.map((note, idx) =>
+                h("p", { key: `n-${idx}`, className: "dssm-qup-diff-note" }, note)),
+              parsed.fileChanges.length > 0
+                ? h("div", { className: "dssm-qup-diff-files" },
+                    h("span", { className: "dssm-qup-diff-files-title" }, t("upgradeConfirm.filesTitle")),
+                    parsed.fileChanges.map((change, idx) =>
+                      h("div", { key: `${change.kind}-${idx}`, className: `dssm-qup-diff-file is-${change.kind}` },
+                        `${change.kind === "added" ? "+" : change.kind === "removed" ? "-" : "~"} ${change.path}`)))
+                : null)
+          : null,
+        h("div", { className: "dssm-qup-options", role: "radiogroup", "aria-label": item.question },
+          options.map((opt, idx) => {
+            const isSelected = selected === opt.label;
+            const parsedLabel = splitRecommendedLabel(opt.label);
+            return h("button", {
+              key: `${idx}-${opt.label}`,
+              type: "button",
+              role: "radio",
+              "aria-checked": isSelected,
+              disabled: busy,
+              className: "dssm-qup-option" + (isSelected ? " is-selected" : ""),
+              onClick: () => setSelected(opt.label),
+            },
+            h("span", { className: "dssm-qup-radio", "aria-hidden": true },
+              isSelected ? h("span", { className: "dssm-qup-radio-dot" }) : null),
+            h("span", { className: "dssm-qup-option-copy" },
+              h("span", { className: "dssm-qup-option-head" },
+                h("span", { className: "dssm-qup-option-label" }, parsedLabel.text),
+                parsedLabel.recommended ? h("span", { className: "dssm-qup-rec-badge" }, t("upgradeConfirm.recommended")) : null),
+              opt.description ? h("span", { className: "dssm-qup-option-desc" }, opt.description) : null));
+          }))),
+      h("div", { className: "dssm-qup-footer" },
+        errorText ? h("span", { className: "dssm-qup-footer-error", role: "alert" }, errorText) : null,
+        h("div", { className: "dssm-qup-footer-actions" },
+          h(Button, { variant: "outline", size: "sm", type: "button", disabled: busy, onClick: handleCancel }, t("upgradeConfirm.cancel")),
+          h(Button, { variant: "primary", size: "sm", type: "button", disabled: busy || !selected, onClick: () => submitAnswer(selected) },
+            t(busy ? "upgradeConfirm.submitting" : "upgradeConfirm.submit"))))));
+}
+
 export interface SetupQueryToolViewsOptions {
   ns: string;
   /** 登记定位或「只打开面板」的请求，并打开技能管理面板。 */
@@ -643,6 +896,24 @@ export function setupQueryToolViews(ctx: ClientContext, options: SetupQueryToolV
         openManager: options.openManager,
         ...(options.Button ? { Button: options.Button } : {}),
       } as QueryTurnEntryProps)));
+  });
+  ctx.slots.inject("conversation.composer", () => {
+    if (released) return undefined;
+    return track(() => ctx.slots.register({
+      name: "conversation.composer",
+      id: UPGRADE_CONFIRM_QUESTION_ID,
+      priority: -1,
+      locale: options.ns,
+      select: (owner?: Record<string, unknown>) => selectEnterpriseUpgradeQuestion(owner?.pendingInteraction),
+    }, (ownerProps?: Record<string, unknown>) => {
+      const matched = ownerProps?.matched as UpgradeConfirmMatch | undefined;
+      if (!matched) return null;
+      return h(EnterpriseUpgradeConfirmCard, {
+        matched,
+        t,
+        ...(options.Button ? { Button: options.Button } : {}),
+      });
+    }));
   });
   return release;
 }

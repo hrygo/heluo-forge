@@ -159,6 +159,8 @@ export interface SkillView extends Omit<SkillEntry, 'docPath' | 'entryPath' | 'r
         scope: string;
     };
     installSource?: InstallSource | null;
+    /** 已追踪企业技能安装记录的版本号（如 "0.0.2"）；非企业库或旧记录缺省时为 null。 */
+    installedVersion?: string | null;
     /** 来源证据；`/state` 与 `/workspace-skills` 都会返回，缺失表示尚未挂载。 */
     provenance?: SkillProvenance | null;
     categoryId?: string | null;
@@ -294,7 +296,7 @@ export interface InstallRecord {
     root?: RepositoryRoot;
     /** 安装到已登记工作区时保存的项目根；缺省表示用户目录。更新、回滚、卸载都按它定位。 */
     workspace?: string;
-    /** Git 仓库安装默认禁用，恢复流程同样不得自动启用。 */
+    /** 为 `true` 时安装后保持停用，恢复未完成的安装时也不启用；省略或为 `false` 表示安装完成后启用，恢复流程同样补做启用。 */
     disabledOnInstall?: boolean;
     id: string;
     path: string;
@@ -314,13 +316,39 @@ export interface InstallRecord {
         record: InstallRecord;
     };
 }
+export interface CatalogUpdateInfo {
+    from?: string;
+    to: string;
+    localModified: boolean;
+}
 export interface CatalogInstallation {
     workspace?: string;
-    state: "downloaded" | "modified" | "pending" | "unavailable";
+    state: "downloaded" | "modified" | "update" | "legacy" | "pending" | "unavailable";
+    updateAvailable?: CatalogUpdateInfo;
+    versionUnknown?: boolean;
+}
+export interface CatalogPendingUpgrade {
+    id: string;
+    seriesId?: string;
+    installedVersion: string;
+    namespaceId?: string;
+    files: FileDigest[];
+    previousDiskFingerprint?: string;
+    keepEnabled?: boolean;
 }
 export interface CatalogInstallRecord {
     id: string;
-    /** Nacos installs never auto-enable, including recovery. */
+    /** 同源企业技能跨版本系列标识（nacos-series:<sha256([base, namespace, name])>），旧记录可缺省。 */
+    seriesId?: string;
+    /** 已安装的语义化版本明文，旧记录可缺省。 */
+    installedVersion?: string;
+    /** 所属 Nacos 命名空间标识，旧记录可缺省。 */
+    namespaceId?: string;
+    /** 升级落盘前的持久化意图，用于崩溃或写确认中断后的摘要收敛恢复。 */
+    pendingUpgrade?: CatalogPendingUpgrade;
+    /**
+     * 为 `true` 时安装后保持停用，恢复未完成的安装时也不启用。省略或为 `false` 表示安装完成后启用，恢复流程同样补做启用。
+     */
     disabledOnInstall?: boolean;
     name: string;
     /** 旧记录缺少位置时保留，但不猜测其安装归属。 */
@@ -334,6 +362,51 @@ export interface CatalogInstallRecord {
     /** 文件落盘前记录精确摘要，确认失败后只恢复完全匹配的副本。 */
     complete?: boolean;
     files?: FileDigest[];
+}
+export interface SkillDiffLine {
+    kind: "context" | "added" | "removed";
+    oldLine: number | null;
+    newLine: number | null;
+    text: string;
+}
+export interface SkillDiffHunk {
+    oldStart: number;
+    oldCount: number;
+    newStart: number;
+    newCount: number;
+    lines: SkillDiffLine[];
+}
+export interface SkillMdDiff {
+    identical: boolean;
+    /** 增删行数。`fallbackReason` 为 `tooLarge`、`tooManyChanges` 或 `binary` 时不统计，恒为 0。 */
+    addedLines: number;
+    removedLines: number;
+    contextLines: number;
+    hunks: SkillDiffHunk[];
+    truncated: boolean;
+    omittedLines?: number;
+    fallbackReason?: "tooLarge" | "tooManyChanges" | "binary" | "missingLocal";
+}
+export interface NacosUpgradeDiffResult {
+    name: string;
+    namespaceId: string;
+    fromVersion: string | null;
+    toVersion: string;
+    workspace?: string;
+    localModified: boolean;
+    currentlyEnabled: boolean;
+    token: string;
+    remoteDigest: string;
+    fileChanges: RepositoryFileChange[];
+    skillMdDiff: SkillMdDiff;
+}
+export interface CatalogUpgradeReceipt {
+    name: string;
+    root: string;
+    fromVersion: string | null;
+    toVersion: string;
+    enabled: boolean;
+    enableWarning?: string;
 }
 export interface RepositoryState {
     version: number;
@@ -352,6 +425,8 @@ export interface ScopeOptions {
     projectCwds?: string[];
     cwd?: string;
     signal?: AbortSignal;
+    /** 宿主登记的工作区路径列表，供回收站恢复冲突检测解析项目目标。 */
+    registeredWorkspaces?: string[];
     /** 宿主各 Agent 预设模式（内置创造模式与自定义模式）专属的技能根目录。 */
     presetRoots?: SkillRoot[];
     /**
@@ -366,6 +441,18 @@ export interface RenameOptions {
     maxAttempts?: number;
     delayMs?: number;
 }
+export interface TrashDisplayMeta {
+    /** 内容指纹（readSkillManifest(...).fingerprint），用于同内容去重。 */
+    fingerprint?: string;
+    /** 企业技能版本号（如 "1.0.0"）或 Git 技能短提交哈希（如 "a1b2c3d"）。 */
+    skillVersion?: string;
+    /** 技能来源类型：企业技能库或 Git 技能仓库。 */
+    originType?: "enterprise" | "git";
+    /** 来源展示标签（Git 仓库为 "owner/repo"）。 */
+    originLabel?: string;
+    /** 移入回收站时本地内容是否与安装记录摘要不一致。 */
+    localModified?: boolean;
+}
 export interface MutationOptions extends ScopeOptions {
     /** 宿主登记的工作区路径列表，由路由从 workspaceRegistry 读取；缺省表示不允许写项目。 */
     registeredWorkspaces?: string[];
@@ -375,6 +462,10 @@ export interface MutationOptions extends ScopeOptions {
     repositoryTrash?: { id: string; repository: { id: string; path: string } };
     /** 内部目录副本回收凭据，不从 HTTP 请求体读取。 */
     catalogTrash?: { id: string; ids: string[] };
+    /** 内部去重合并目标条目 ID（由安装管理器核验来源一致后传入）。 */
+    mergeTrashId?: string;
+    /** 写入回收站 metadata.json 的来源、版本与本地修改标记。 */
+    trashMeta?: TrashDisplayMeta;
     repositoryRestore?: boolean;
     root?: RootInput;
     renameOptions?: RenameOptions;

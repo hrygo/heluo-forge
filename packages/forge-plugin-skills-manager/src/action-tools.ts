@@ -1,11 +1,13 @@
 import type { createGitRepoClient } from "./git-repos.js";
 import type { HostContext, ToolDefinition, ToolRun, UserQuestion, UserQuestionAnswer } from "./host-types.js";
 import type { createInstallOperations } from "./install-operations.js";
+import { catalogUpgradePreview } from "./installation-records.js";
 import type { createInstallationManager } from "./installations.js";
 import type { ActionLocalPort } from "./local-ports.js";
 import type { createNacosClient } from "./nacos.js";
 import { isExpectedOperationError, operationRejection } from "./operation-errors.js";
 import type { CodedError, Log, RootView, SkillRoot, SkillView } from "./types.js";
+import { buildUpgradeConfirmDetail, splitRecommendedLabel, UPGRADE_CONFIRM_QUESTION_ID } from "./upgrade-confirm.js";
 import { activeSessionCwds, activeSessionPreset, registeredWorkspacePaths } from "./workspace-scope.js";
 import { UI_LABEL_RULE, uiLabel } from "./ui-labels.js";
 
@@ -22,6 +24,8 @@ export const CONFIRM_TIMEOUT_MS = 120_000;
 export const CONFIRM_LABELS = Object.freeze({
   installAndEnable: "安装并启用",
   installOnly: "仅安装（保持停用）",
+  upgradeAndKeepEnabled: "升级并保持启用（推荐）",
+  upgradeAndDisable: "升级并安全停用",
   confirm: "确认执行",
   cancel: "取消",
 });
@@ -38,11 +42,13 @@ export const CONFIRM_CODES = Object.freeze({
 
 export interface ActionToolPorts {
   local: ActionLocalPort;
-  nacos: Pick<ReturnType<typeof createNacosClient>, "detail" | "load">;
+  nacos: Pick<ReturnType<typeof createNacosClient>, "detail" | "load" | "previewPackage" | "identity" | "seriesIdentity">;
   gitRepos?: Pick<ReturnType<typeof createGitRepoClient>, "assertReady" | "readCachedSkill">;
   installations: Pick<
     ReturnType<typeof createInstallationManager>,
     | "installCatalog"
+    | "prepareCatalogUpgradePreview"
+    | "upgradeCatalog"
     | "repositorySnapshotForInstall"
     | "installRepositorySkill"
     | "previewRepositoryUpdate"
@@ -164,8 +170,9 @@ function readAnswerChoice(
     return { decision: "deny", code: CONFIRM_CODES.INVALID_ANSWER };
   }
   const chosen = response.selected[0];
-  if (chosen === cancelLabel) return { decision: "deny", code: CONFIRM_CODES.DENIED };
-  if (allowedChoices.includes(chosen)) return { decision: "allow", choice: chosen };
+  if (chosen === cancelLabel || chosen === splitRecommendedLabel(cancelLabel).text) return { decision: "deny", code: CONFIRM_CODES.DENIED };
+  const matched = allowedChoices.find(choice => choice === chosen || splitRecommendedLabel(choice).text === chosen);
+  if (matched !== undefined) return { decision: "allow", choice: matched };
   return { decision: "deny", code: CONFIRM_CODES.INVALID_ANSWER };
 }
 
@@ -340,10 +347,10 @@ export function actionRowMeta(tool: string, value: unknown): ActionRowMeta {
 }
 
 /** 界面位置一律按用户实际看到的名称指路：名称取自 ui-labels，英文名只以「中文名」(英文名) 的形式出现。 */
-const INSTALL_DESCRIPTION = `Download and install a skill from the enterprise skill library (Nacos, the ${uiLabel("discover")} tab) or a subscribed Git skill repository (the ${uiLabel("repositories")} tab) into DSH global skills (the ${uiLabel("global")} tab) or a registered project (the ${uiLabel("project")} tab). Always asks the user for explicit confirmation via a host confirmation card with three choices (install & enable, install disabled, or cancel). Never call this without the user asking to install or download a skill; use exact identifiers from skills_search. ${UI_LABEL_RULE}`;
+const INSTALL_DESCRIPTION = `Download and install a skill from the enterprise skill library (Nacos, the ${uiLabel("discover")} tab) or a subscribed Git skill repository (the ${uiLabel("repositories")} tab) into a registered project (the ${uiLabel("project")} tab, default when the active session has a registered workspace) or DSH global skills (the ${uiLabel("global")} tab, fallback when no project workspace is available). Always asks the user for explicit confirmation via a host confirmation card with three choices (install & enable, install disabled, or cancel). Never call this without the user asking to install or download a skill; use exact identifiers from skills_search. ${UI_LABEL_RULE}`;
 const TOGGLE_DESCRIPTION = `Enable or disable a local skill managed by the ${uiLabel("page")} page. Always asks the user for explicit confirmation via a host confirmation card before changing state. Use exact skill name and source key from skills_search when multiple copies exist. ${UI_LABEL_RULE}`;
 const UNINSTALL_DESCRIPTION = `Uninstall a mutable local skill or tracked Git repository skill copy by moving it to the ${uiLabel("trash")} tab of the ${uiLabel("page")} page (recoverable; never permanently deletes). Refuses read-only external agent sources (Codex, Claude Code, etc.) and external directory links. Always asks the user for explicit confirmation via a host confirmation card. ${UI_LABEL_RULE}`;
-const UPDATE_DESCRIPTION = `Update or rollback a tracked Git repository skill installation (a copy installed from the ${uiLabel("repositories")} tab). Generates a file diff preview first and displays the added/modified/removed summary (plus local-modification backup warning if applicable) in a host confirmation card before replacing files. ${UI_LABEL_RULE}`;
+const UPDATE_DESCRIPTION = `Update a tracked enterprise skill library installation (from the ${uiLabel("discover")} tab, source "enterprise") or update/rollback a tracked Git repository skill installation (from the ${uiLabel("repositories")} tab, source "git"). Generates a diff preview first (including SKILL.md line diff and resource file changes, plus local-modification warning if applicable) and asks for explicit user confirmation via a host confirmation card before replacing files. ${UI_LABEL_RULE}`;
 
 export function buildActionTools(
   ctx: HostContext,
@@ -435,6 +442,25 @@ export function buildActionTools(
     return { ok: true, root: dshRoot, label: "全局技能（小原 Work DSH）" };
   }
 
+  async function resolveInstallDestination(
+    target: "global" | "project" | undefined,
+    explicitWorkspace: unknown,
+    exec: ToolRun,
+  ): Promise<{ ok: true; target: "global" | "project"; root: SkillRoot; workspace?: string; label: string } | { ok: false; failure: ActionToolFailure }> {
+    if (target === "global") {
+      const globalDest = await resolveDestinationRoot("global", undefined, exec);
+      return globalDest.ok ? { ...globalDest, target: "global" } : globalDest;
+    }
+    if (target === "project" || explicitWorkspace !== undefined) {
+      const projectDest = await resolveDestinationRoot("project", explicitWorkspace, exec);
+      return projectDest.ok ? { ...projectDest, target: "project" } : projectDest;
+    }
+    const projectDest = await resolveDestinationRoot("project", undefined, exec);
+    if (projectDest.ok) return { ...projectDest, target: "project" };
+    const globalDest = await resolveDestinationRoot("global", undefined, exec);
+    return globalDest.ok ? { ...globalDest, target: "global" } : globalDest;
+  }
+
   async function loadSnapshot(exec: ToolRun, explicitWorkspace?: string): Promise<{ roots: RootView[] }> {
     const presetRoots = await ports.providers.getPresetRootsCached();
     const projectCwds = explicitWorkspace ? [explicitWorkspace] : options.projectCwds(exec.agent);
@@ -448,12 +474,15 @@ export function buildActionTools(
     if (source !== "enterprise" && source !== "git") {
       return invalid("source", "source 必须是 enterprise 或 git");
     }
-    const resolvedTarget: "global" | "project" = target === undefined ? "global" : target === "global" || target === "project" ? target : "global";
     if (target !== undefined && target !== "global" && target !== "project") {
       return invalid("target", "target 必须是 global 或 project");
     }
+    const requestedTarget: "global" | "project" | undefined = target === "global" || target === "project" ? target : undefined;
     if (workspace !== undefined && (typeof workspace !== "string" || !workspace.trim() || CONTROL.test(workspace))) {
       return invalid("workspace", "workspace 必须是有效的工作区路径");
+    }
+    if (requestedTarget === "global" && workspace !== undefined) {
+      return invalid("workspace", "target 为 global 时不能同时指定 workspace");
     }
     if (source === "enterprise") {
       if (!validName(name)) return invalid("name", "安装企业库技能必须提供 skills_search 返回的 name");
@@ -471,8 +500,9 @@ export function buildActionTools(
     if (signal.aborted) return fail(CANCELLED, "操作已取消", undefined, { action: "install", name: skillName });
 
     try {
-      const dest = await resolveDestinationRoot(resolvedTarget, workspace, exec);
+      const dest = await resolveInstallDestination(requestedTarget, workspace, exec);
       if (!dest.ok) return { ...dest.failure, action: "install", name: skillName };
+      const resolvedTarget = dest.target;
 
       let sourceDesc = "";
       let fileCount = 0;
@@ -568,6 +598,9 @@ export function buildActionTools(
               root: "dsh",
               ...(dest.workspace !== undefined ? { workspace: dest.workspace } : {}),
               disabledOnInstall: true,
+              seriesId: loadedCatalog!.seriesId,
+              installedVersion: loadedCatalog!.version,
+              namespaceId: loadedCatalog!.namespaceId,
               signal,
             })
           : await ports.installations.installRepositorySkill(repoId as string, path as string, { entries: loadedGit!.entries }, {
@@ -899,24 +932,175 @@ export function buildActionTools(
   }
 
   async function executeUpdate(raw: unknown, exec: ToolRun) {
-    const obj = readObject(raw, ["repoId", "path", "action", "target", "workspace"], "skills_update");
+    const obj = readObject(raw, ["source", "name", "version", "repoId", "path", "action", "target", "workspace"], "skills_update");
     if (!obj.ok) return obj.failure;
-    const { repoId, path, action, target, workspace } = obj.args;
-    if (!validKey(repoId)) return invalid("repoId", "repoId 必须是 skills_search 返回的技能仓库 ID");
-    if (!validRepoPath(path)) return invalid("path", "path 必须是 skills_search 返回的技能相对路径");
+    const { source, name, version, repoId, path, action, target, workspace } = obj.args;
+    const resolvedSource: "git" | "enterprise" = source === undefined ? "git" : source === "git" || source === "enterprise" ? source : "git";
+    if (source !== undefined && source !== "git" && source !== "enterprise") {
+      return invalid("source", "source 必须是 git 或 enterprise");
+    }
     const resolvedAction: "update" | "rollback" = action === undefined ? "update" : action === "update" || action === "rollback" ? action : "update";
     if (action !== undefined && action !== "update" && action !== "rollback") {
       return invalid("action", "action 必须是 update 或 rollback");
     }
-    const resolvedTarget: "global" | "project" = target === undefined ? "global" : target === "global" || target === "project" ? target : "global";
     if (target !== undefined && target !== "global" && target !== "project") {
       return invalid("target", "target 必须是 global 或 project");
     }
     if (workspace !== undefined && (typeof workspace !== "string" || !workspace.trim() || CONTROL.test(workspace))) {
       return invalid("workspace", "workspace 必须是有效的工作区路径");
     }
+    if (target === "global" && workspace !== undefined) {
+      return invalid("workspace", "target 为 global 时不能同时指定 workspace");
+    }
+    const resolvedTarget: "global" | "project" = target === "global" || target === "project"
+      ? target
+      : workspace !== undefined
+        ? "project"
+        : "global";
 
     const signal = combinedSignal(exec.signal);
+
+    if (resolvedSource === "enterprise") {
+      if (resolvedAction === "rollback") {
+        return invalid("action", "企业技能库升级暂不支持回退上一版");
+      }
+      if (repoId !== undefined || path !== undefined) {
+        return invalid("repoId", "企业技能库升级请提供 name 与 version，不要传入 repoId 或 path");
+      }
+      if (!validName(name)) return invalid("name", "升级企业库技能必须提供 skills_search 返回的 name");
+      if (typeof version !== "string" || !version || version.length > 128 || CONTROL.test(version)) {
+        return invalid("version", "升级企业库技能必须提供目标 version");
+      }
+      const skillName = name;
+      if (signal.aborted) return fail(CANCELLED, "操作已取消", undefined, { action: "update", name: skillName });
+      try {
+        const dest = await resolveDestinationRoot(resolvedTarget, workspace, exec);
+        if (!dest.ok) return { ...dest.failure, action: "update", name: skillName };
+
+        const seriesId = ports.nacos.seriesIdentity(skillName);
+        const targetId = ports.nacos.identity({ skillName, version });
+        const localPreview = await ports.installations.prepareCatalogUpgradePreview({
+          seriesId,
+          targetId,
+          targetVersion: version,
+          name: skillName,
+          root: "dsh",
+          ...(dest.workspace !== undefined ? { workspace: dest.workspace } : {}),
+        });
+        const remotePkg = await ports.nacos.previewPackage({ skillName, version }, signal);
+        const preview = catalogUpgradePreview(localPreview, remotePkg, seriesId);
+        const currentVersionText = localPreview.fromVersion ? `v${localPreview.fromVersion}` : "旧版（未记录版本号）";
+        const targetVersionText = `v${remotePkg.version}`;
+        const detailMarkdown = buildUpgradeConfirmDetail({
+          fromVersion: localPreview.fromVersion,
+          toVersion: remotePkg.version,
+          namespaceId: remotePkg.namespaceId,
+          targetLabel: dest.label,
+          localModified: localPreview.localModified,
+          locations: { page: uiLabel("page"), discover: uiLabel("discover") },
+          preview,
+        });
+
+        const allowedChoices = localPreview.currentlyEnabled
+          ? [CONFIRM_LABELS.upgradeAndKeepEnabled, CONFIRM_LABELS.upgradeAndDisable]
+          : [CONFIRM_LABELS.confirm];
+        const optionsList = localPreview.currentlyEnabled
+          ? [
+              { label: CONFIRM_LABELS.upgradeAndKeepEnabled, description: `从 ${currentVersionText} 升级至 ${targetVersionText} 并保持当前启用状态` },
+              { label: CONFIRM_LABELS.upgradeAndDisable, description: `从 ${currentVersionText} 升级至 ${targetVersionText} 后转为安全停用，复核后再手动启用` },
+              { label: CONFIRM_LABELS.cancel, description: "取消本次升级，不做任何修改" },
+            ]
+          : [
+              {
+                label: CONFIRM_LABELS.confirm,
+                description: localPreview.localModified
+                  ? `覆盖本地修改，从 ${currentVersionText} 升级至 ${targetVersionText}（保持停用状态）`
+                  : `从 ${currentVersionText} 升级至 ${targetVersionText}（保持停用状态）`,
+              },
+              { label: CONFIRM_LABELS.cancel, description: "取消本次升级，不做任何修改" },
+            ];
+
+        const verdict = await confirm.ask({
+          agent: exec.agent,
+          signal,
+          allowedChoices,
+          question: {
+            id: UPGRADE_CONFIRM_QUESTION_ID,
+            header: "升级企业技能确认",
+            question: `确认将企业技能「${skillName}」从 ${currentVersionText} 升级至 ${targetVersionText}？`,
+            detail: detailMarkdown,
+            options: optionsList,
+          },
+        });
+        if (verdict.decision !== "allow") {
+          return { ok: false, action: "update" as const, name: skillName, reason: verdict.code, detail: verdict.detail };
+        }
+
+        const keepEnabled = localPreview.currentlyEnabled && verdict.choice === CONFIRM_LABELS.upgradeAndKeepEnabled;
+        const loadedCatalog = await ports.nacos.load({ skillName, version }, signal);
+        if (loadedCatalog.detail.digest !== remotePkg.detail.digest) {
+          return fail("error.nacos.stalePreview", "企业技能库内容在确认期间已变化，请重新查看变更后再升级。", undefined, { action: "update", name: skillName });
+        }
+
+        const committed = await ports.operations.enqueue(async () => {
+          if (signal.aborted) throw Object.assign(new Error("操作已取消"), { code: CANCELLED, statusCode: 499 });
+          let currentRoot = dest.root;
+          if (resolvedTarget === "project") {
+            const rechecked = await resolveProjectWorkspace(dest.workspace, exec);
+            if (!rechecked.ok) throw Object.assign(new Error(rechecked.failure.detail), { code: rechecked.failure.reason, statusCode: 400 });
+            if (rechecked.root.projectRoot !== dest.root.projectRoot) {
+              throw Object.assign(new Error("项目根已变化，请重新发起升级"), { code: "error.workspace.unregistered", statusCode: 400 });
+            }
+            currentRoot = rechecked.root;
+          }
+          const receipt = await ports.installations.upgradeCatalog({
+            id: loadedCatalog.id,
+            seriesId: loadedCatalog.seriesId,
+            installedVersion: loadedCatalog.version,
+            namespaceId: loadedCatalog.namespaceId,
+            name: loadedCatalog.detail.name,
+            files: loadedCatalog.files,
+            remoteDigest: loadedCatalog.detail.digest,
+            token: preview.token,
+            root: "dsh",
+            ...(dest.workspace !== undefined ? { workspace: dest.workspace } : {}),
+            confirmOverwriteModified: localPreview.localModified,
+            keepEnabled,
+            signal,
+          });
+          ports.providers.afterWrite();
+          return { receipt, rootKey: currentRoot.key };
+        }, signal);
+
+        return {
+          ok: true,
+          action: "update" as const,
+          name: committed.receipt.name,
+          source: committed.rootKey,
+          label: dest.label,
+          where: "local" as const,
+          scope: resolvedTarget === "project" ? "project" as const : "user" as const,
+          ...(dest.workspace ? { workspace: dest.workspace } : {}),
+          fromVersion: committed.receipt.fromVersion,
+          toVersion: committed.receipt.toVersion,
+          enabled: committed.receipt.enabled,
+          changes: preview.fileChanges.length,
+          detail: committed.receipt.fromVersion
+            ? committed.receipt.enabled
+              ? `已将企业技能「${committed.receipt.name}」从 v${committed.receipt.fromVersion} 升级至 v${committed.receipt.toVersion}（${dest.label}），保持启用状态。`
+              : `已将企业技能「${committed.receipt.name}」从 v${committed.receipt.fromVersion} 升级至 v${committed.receipt.toVersion}（${dest.label}），当前为安全停用状态。`
+            : committed.receipt.enabled
+              ? `已将企业技能「${committed.receipt.name}」升级至 v${committed.receipt.toVersion}（${dest.label}），保持启用状态。`
+              : `已将企业技能「${committed.receipt.name}」升级至 v${committed.receipt.toVersion}（${dest.label}），当前为安全停用状态。`,
+        };
+      } catch (caught) {
+        return rejection(caught, { action: "update", name: skillName });
+      }
+    }
+
+    if (!validKey(repoId)) return invalid("repoId", "repoId 必须是 skills_search 返回的技能仓库 ID");
+    if (!validRepoPath(path)) return invalid("path", "path 必须是 skills_search 返回的技能相对路径");
+
     let skillName = path ? String(path) : String(repoId);
     if (signal.aborted) return fail(CANCELLED, "操作已取消", undefined, { action: resolvedAction, name: skillName });
 
@@ -1038,8 +1222,8 @@ export function buildActionTools(
           version: { type: "string", description: "Enterprise only: exact version from skills_search." },
           repoId: { type: "string", description: "Git repository only: exact repoId from skills_search." },
           path: { type: "string", description: "Git repository only: exact skill relative path from skills_search (may be empty string for root SKILL.md)." },
-          target: { type: "string", enum: ["global", "project"], description: "Install destination: \"global\" (DSH global skills, default) or \"project\" (registered project .dsh/skills)." },
-          workspace: { type: "string", description: "Optional registered project workspace path when target is \"project\". Defaults to the active session workspace." },
+          target: { type: "string", enum: ["project", "global"], description: "Install destination: \"project\" (registered project .dsh/skills; default when the active session is in a registered workspace, falling back to \"global\" if none) or \"global\" (DSH global skills)." },
+          workspace: { type: "string", description: "Optional registered project workspace path when target is \"project\" or omitted (cannot be combined with target \"global\"). Defaults to the active session workspace." },
         },
         required: ["source"],
         additionalProperties: false,
@@ -1092,13 +1276,16 @@ export function buildActionTools(
       parameters: {
         type: "object",
         properties: {
-          repoId: { type: "string", description: "Exact repoId of the subscribed Git skill repository from skills_search." },
-          path: { type: "string", description: "Exact skill relative path inside the Git repository from skills_search." },
-          action: { type: "string", enum: ["update", "rollback"], description: "\"update\" (default) to apply latest scanned version, or \"rollback\" to restore the previous backup." },
+          source: { type: "string", enum: ["git", "enterprise"], description: "Source type: \"git\" (default) for a subscribed Git skill repository, or \"enterprise\" for the Nacos enterprise skill library." },
+          name: { type: "string", description: "Enterprise only: exact skill name from skills_search." },
+          version: { type: "string", description: "Enterprise only: target version from skills_search." },
+          repoId: { type: "string", description: "Git repository only: exact repoId of the subscribed Git skill repository from skills_search." },
+          path: { type: "string", description: "Git repository only: exact skill relative path inside the Git repository from skills_search." },
+          action: { type: "string", enum: ["update", "rollback"], description: "\"update\" (default) to apply latest version, or \"rollback\" (Git repository only) to restore the previous backup." },
           target: { type: "string", enum: ["global", "project"], description: "Installed copy location: \"global\" (default) or \"project\"." },
-          workspace: { type: "string", description: "Optional registered project workspace path when target is \"project\"." },
+          workspace: { type: "string", description: "Optional registered project workspace path when target is \"project\" or omitted (cannot be combined with target \"global\")." },
         },
-        required: ["repoId", "path"],
+        required: [],
         additionalProperties: false,
       },
       output: outputFor("skills_update"),

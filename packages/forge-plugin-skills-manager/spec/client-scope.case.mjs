@@ -194,8 +194,8 @@ try {
   assert.equal(scopeTabs.length, 5, "发现技能、技能仓库、回收站与两个技能视图同级");
   assert.deepEqual(scopeTabs.map((item) => item.value), ["user", "project", "repositories", "git-repos", "trash"]);
   data.trash.push(
-    { id: "trash-a", name: "removed-a", deletedAt: "2026-09-12T00:00:00Z", root: { scope: "project", projectName: "A" } },
-    { id: "trash-b", name: "removed-b", deletedAt: "2026-09-12T00:00:00Z", root: { scope: "user" } },
+    { id: "trash-a", name: "removed-a", deletedAt: "2026-09-12T00:00:00Z", root: { scope: "project", projectName: "A" }, originType: "enterprise", skillVersion: "1.2.0", localModified: true },
+    { id: "trash-b", name: "removed-b", deletedAt: "2026-09-12T00:00:00Z", root: { scope: "user" }, originType: "git", originLabel: "corp/skills", skillVersion: "1a2b3c4", restoreConflict: true },
   );
   globalThis.fetch = async (url, options) => {
     if (options?.method === "POST") {
@@ -204,8 +204,21 @@ try {
     }
     return { ok: true, json: async () => ({ data: sessionData(options) }) };
   };
+  await new Promise((resolve) => setImmediate(resolve));
   render(); tab("回收站");
   assert.deepEqual(rows(), ["removed-a", "removed-b"], "回收站直接展示全局和项目条目");
+  assert.ok(nodes().some((node) => node.children.includes(t("trash.enterpriseVersion", { version: "1.2.0" }))), "回收站展示企业技能版本号");
+  assert.ok(nodes().some((node) => node.children.includes(t("trash.localModified"))), "回收站展示本地已修改标记");
+  assert.ok(nodes().some((node) => node.children.includes("corp/skills · 1a2b3c4")), "回收站展示 Git 技能来源与提交");
+  assert.ok(nodes().some((node) => node.props.className === "dssm-trash-conflict" && node.children.includes(t("trash.restoreConflict"))), "同名技能在用时展示恢复冲突提示");
+  const restoreButtons = nodes().filter((node) => node.props["aria-label"] === t("btn.restore"));
+  assert.equal(restoreButtons.length, 2);
+  assert.equal(restoreButtons[0].props.disabled, false, "无冲突条目恢复按钮可点击");
+  assert.equal(restoreButtons[1].props.disabled, true, "同名技能在用时恢复按钮置灰");
+  assert.equal(restoreButtons[1].props.title, t("trash.restoreConflict"), "置灰恢复按钮提示冲突原因");
+  restoreButtons[1].props.onClick();
+  await new Promise((resolve) => setImmediate(resolve)); render();
+  assert.equal(toggleRequest, undefined, "冲突条目点击恢复不会发出请求");
   assert.equal(find((node) => node.props["aria-label"] === t("search")), undefined, "回收站不显示技能筛选");
   assert.equal(find((node) => node.props.className === "dssm-summary"), undefined);
   assert.equal(find((node) => node.children.includes(t("btn.create"))), undefined);
@@ -408,6 +421,27 @@ try {
   assert.ok(find((node) => typeof node.props.title === "string" && node.props.title.includes("技能目录")), "移除后弹窗切换到剩余有效来源");
 
   console.log("自定义技能目录弹窗通过");
+
+  // 正常提交在途（phase === "submitting"）时不得闪出黄色「操作结果尚待确认」告警条；仅在结果真正不确定（phase === "pending"）时展示。
+  let releasePendingPost;
+  const postHeld = new Promise((resolve) => { releasePendingPost = resolve; });
+  globalThis.fetch = async (url, options) => {
+    if (options?.method === "POST" && String(url).endsWith("/root-path")) {
+      await postHeld;
+      return { ok: true, json: async () => ({ ok: true, data: { ok: true } }) };
+    }
+    return { ok: true, json: async () => ({ ok: true, data: sessionData(options) }) };
+  };
+  nodes().filter((node) => node.children.includes(t("rootPath.save"))).at(-1).props.onClick();
+  render();
+  assert.equal(find((node) => node.children.includes(t("mutation.pending"))), undefined, "正常提交在途不得闪出待确认黄色告警");
+  releasePendingPost();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  render();
+  assert.equal(find((node) => node.children.includes(t("mutation.pending"))), undefined, "正常提交完成后仍无待确认告警");
+  // 保存成功后弹窗已关闭，重新打开以继续测试响应丢失的待确认路径
+  const reopenManageBtn = find((node) => node.props["aria-label"] === t("rootPath.manage")) || find((node) => node.props.options?.some((o) => o.value === "root-path"));
+  reopenManageBtn.props.onClick("root-path"); render();
 
   let uncertainWrites = 0, receipt = { state: "pending" }, failStateRead = false;
   globalThis.fetch = async (url, options) => {

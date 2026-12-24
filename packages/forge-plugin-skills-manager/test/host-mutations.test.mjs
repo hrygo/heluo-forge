@@ -163,7 +163,7 @@ function host({ path = join(tmpdir(), 'forge-host-' + randomUUID()), local = {},
   let notifications = 0;
   installHttp(context, {
     local: { userRoots: () => [], projectRoots: async () => [], ...local }, nacos, operations,
-    installations: { managerPath: path, recoverLocal: async () => ({ warnings: [] }), sources: async () => ({}), ...installations },
+    installations: { managerPath: path, recoverLocal: async () => ({ warnings: [] }), installProjections: async () => ({ sources: {}, versions: {}, trashMetadata: {} }), ...installations },
     providers: { afterWrite() { notifications++; afterWrite?.(); }, getPresetRootsCached: async () => [], getPresetRootsOnMiss: async () => [] }, log() {},
   });
   const request = (path, body, id, extra = {}) => new Request('http://localhost' + prefix + path, {

@@ -71,7 +71,10 @@ function createInstallOperations() {
       try {
         if (kind === "install" && record.inspect) {
           const result = await record.inspect();
-          if (result) {
+          if (result && "rejected" in result) {
+            record.outcome = { state: "rejected", ...result.rejected };
+            record.promise = Promise.resolve({ ok: false, ...result.rejected });
+          } else if (result) {
             record.outcome = { state: "succeeded", result };
             record.promise = Promise.resolve(result);
           }

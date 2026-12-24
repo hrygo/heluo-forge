@@ -6,7 +6,7 @@
 
 [桌面数据采集](../client-data-collection.md)只取现有根目录的元数据和本地安装记录。采集配置生效后，Host 将本地和远端来源技能的实际名称用于盘点与调用统计。名称和来源归属规则见采集契约 §2.1。配置启用态不等于实际加载成功。2026-12-15 本地[元数据回归](../../../packages/forge-plugin-skills-manager/test/provider-policy.test.mjs)核对读取结果不带文件路径、描述和正文，企业真实目录未验。
 
-本地技能管理、Nacos 只读发现、Git 技能仓库拉取，以及对话内的技能查询与经用户确认的技能管理操作；Skill Manager 独立打包；同一 profile 必须选择精确匹配且实际挂载的企业底座。企业底座不依赖、捆绑或主动选择本包。正式交付由包内 `scripts/package.mjs` 预置 Nacos 地址、命名空间和固定凭据引用；账号密码写入包内 `private/nacos-credentials.json`，Host 运行时读取，不写回配置对象，安装后无需填写连接配置。中性构建包用于开发，profile 可作开发覆盖。HTTP/HTTPS 均可，无 Nacos HTTP 开关。管理页顶层提供五个同级页签（全局技能 / 项目技能 / 发现技能 / 技能仓库 / 回收站），支持订阅 HTTP/HTTPS 合法域名的公开 Git 仓库（不设主机白名单，按 DNS 域名格式校验主机名），采用加固本地 `git` CLI 按需稀疏拉取与三级回退、安全 Markdown 详情预览、默认停用安装（仅全局 DSH 或已登记项目）、`operationId` 回执核验、单副本更新差异审查与备份回退，以及单副本卸载至回收站（恢复后保留来源与停用态）；项目页签默认选中当前会话所在的工作区，手动改选仅在本次面板和当前会话内有效，重开面板时重新跟随当前会话，只读取已登记且可用的工作区；不接入 ClawHub/skills.sh 公网目录，不托管私有凭据，不提供批量操作。项目级交付器和安装器保持 enterprise 单包流程；Nacos 内嵌限定要求按契约记账。页面与错误不回显凭据，旧环境变量方式兼容开发使用。真实 Cordis 用例验证 manager 作用域可以动态绑定同 Host 的 IAM；产品代码尚不消费具体 IAM 能力，不实现 IAM 换票。对话内注册六个 Agent 工具：`skills_search` 与 `skills_detail` 保持只读，覆盖本地各来源、企业公共库与已订阅 Git 仓库本地扫描缓存（不触发隐式网络拉取）；`skills_install`、`skills_toggle`、`skills_uninstall` 与 `skills_update` 作为独立受控写操作轴运行，均须先在锁外只读预检再通过宿主可选服务 `userQuestions` 弹出确认卡片（安装提供「安装并启用 / 仅安装（保持停用）/ 取消」三选一，更新内嵌文件差异与本地修改备份警告，卸载仅移至回收站且拒绝外部只读源与符号链接，不暴露永久删除、`create_skill` 或对话内自动订阅任意 Git URL；`userQuestions` 缺失、超时、取消或子 Agent 多根歧义时 fail-closed 拒绝）。`tools` 为必需注入。对话过程区显示六类工具行（查询摘要或写操作成功/取消/失败状态），回答下方入口卡片按胶囊导航至全局/项目（无筛选精确匹配滚动高亮）、发现技能（自动搜索）、技能仓库或回收站；「打开技能管理」仅打开面板并清掉查询条件。独立预置 TGZ 在目标 DSH 0.2.2-rc.5 的隔离 profile 装载与诊断脱敏通过；三包离线装配的历史实测宿主为 0.2.2-rc.2；企业权限、真实公网/企业 Git 远端、真实宿主 `userQuestions` 卡片交互与模型多轮写操作、完整三包装卸及目标平台仍待验；真实模型下的只读查询工具调用已在 macOS Web 工作台取证，见下方 2026-12-09 的记录。
+本地技能管理、Nacos 只读发现、Git 技能仓库拉取，以及对话内的技能查询与经用户确认的技能管理操作；Skill Manager 独立打包；同一 profile 必须选择精确匹配且实际挂载的企业底座。企业底座不依赖、捆绑或主动选择本包。正式交付由包内 `scripts/package.mjs` 预置 Nacos 地址、命名空间和固定凭据引用；账号密码写入包内 `private/nacos-credentials.json`，Host 运行时读取，不写回配置对象，安装后无需填写连接配置。中性构建包用于开发，profile 可作开发覆盖。HTTP/HTTPS 均可，无 Nacos HTTP 开关。管理页顶层提供五个同级页签（全局技能 / 项目技能 / 发现技能 / 技能仓库 / 回收站），支持订阅 HTTP/HTTPS 合法域名的公开 Git 仓库（不设主机白名单，按 DNS 域名格式校验主机名），采用加固本地 `git` CLI 按需稀疏拉取与三级回退、安全 Markdown 详情预览、安装到全局 DSH 或已登记项目（界面默认安装后自动启用，可取消勾选）、`operationId` 回执核验、单副本更新差异审查与备份回退，以及单副本卸载至回收站（恢复后保留来源与停用态）；企业技能库副本支持同源版本更新检测、`SKILL.md` 行级 Diff 预览与备份替换式升级（失败自动回滚），「发现技能」「技能仓库」与对话内安装默认选中项目级；回收站把同名、同位置、同内容的重复卸载并入既有条目，并展示版本、来源与本地已修改标记；项目页签默认选中当前会话所在的工作区，手动改选仅在本次面板和当前会话内有效，重开面板时重新跟随当前会话，只读取已登记且可用的工作区；不接入 ClawHub/skills.sh 公网目录，不托管私有凭据，不提供批量操作。项目级交付器和安装器保持 enterprise 单包流程；Nacos 内嵌限定要求按契约记账。页面与错误不回显凭据，旧环境变量方式兼容开发使用。真实 Cordis 用例验证 manager 作用域可以动态绑定同 Host 的 IAM；产品代码尚不消费具体 IAM 能力，不实现 IAM 换票。对话内注册六个 Agent 工具：`skills_search` 与 `skills_detail` 保持只读，覆盖本地各来源、企业公共库与已订阅 Git 仓库本地扫描缓存（不触发隐式网络拉取）；`skills_install`、`skills_toggle`、`skills_uninstall` 与 `skills_update` 作为独立受控写操作轴运行，均须先在锁外只读预检再通过宿主可选服务 `userQuestions` 弹出确认卡片（安装提供「安装并启用 / 仅安装（保持停用）/ 取消」三选一，更新内嵌文件差异与本地修改备份警告，卸载仅移至回收站且拒绝外部只读源与符号链接，不暴露永久删除、`create_skill` 或对话内自动订阅任意 Git URL；`userQuestions` 缺失、超时、取消或子 Agent 多根歧义时 fail-closed 拒绝）。`tools` 为必需注入。对话过程区显示六类工具行（查询摘要或写操作成功/取消/失败状态），回答下方入口卡片按胶囊导航至全局/项目（无筛选精确匹配滚动高亮）、发现技能（自动搜索）、技能仓库或回收站；「打开技能管理」仅打开面板并清掉查询条件。独立预置 TGZ 在目标 DSH 0.2.2-rc.5 的隔离 profile 装载与诊断脱敏通过；三包离线装配的历史实测宿主为 0.2.2-rc.2；企业权限、真实公网/企业 Git 远端、真实宿主 `userQuestions` 卡片交互与模型多轮写操作、完整三包装卸及目标平台仍待验；真实模型下的只读查询工具调用已在 macOS Web 工作台取证，见下方 2026-12-09 的记录。
 
 ## 2026-12-18 项目页签默认工作区跟随会话目录
 
@@ -38,6 +38,26 @@
 
 会话目录的取法对照本机 DSH 0.3.0-rc.2 宿主源码：`@deepseek-ai/dsh-api-session-controller` 的会话列表快照为 `{ ids, byId, phase, projectionsBySession }`，列表行带 `cwd` 与 `projectionValues`，宿主自己的 `selectSessionDirectory` 取值次序与插件一致；宿主把会话工作目录定义为可持久变更的状态。
 
+## 2026-12-22 企业技能版本更新检测、SKILL.md Diff 与受控升级闭环（#800）
+
+分支 `feat/issue-800-nacos-skill-upgrade` 交付企业技能版本更新检测、零依赖 `SKILL.md` 行级 Diff 对比、备份替换式升级（失败自动回滚）与对话内受控升级，并调整市场安装默认值与回收站行为。行为以[模块设计](../plugins/forge-skills-manager.md)和 [Nacos 契约](../../contracts/nacos-skills.md#3-本地边界与错误)为准，这里只记本分支新增的模块与经项目负责人于 2026-12-22、2026-12-23 确认的默认值：
+
+- **升级闭环**：`nacos.ts` 的 `seriesIdentity` 与不计数版本包预览 `previewPackage`；安装记录向后兼容增加 `seriesId`、`installedVersion`、`namespaceId` 与升级意图 `pendingUpgrade`；纯函数模块 `src/text-diff.ts`（受限 Myers 行级 Diff）；`catalogUpgradePreview` 是发现页 `POST /nacos/diff` 与对话工具共用的唯一预览组装点；`POST /nacos/upgrade` 经 `operationId` 回执与 `/nacos/install-status` 核对。已启用副本升级后默认保持启用（取消勾选转为停用），已停用副本始终保持停用；无 `seriesId` 的旧记录在远端版本变化时降级为「版本未知」并拒绝盲升级。
+- **安装默认值**：「发现技能」「技能仓库」与对话内 `skills_install` 在有可用已登记工作区时默认选中项目级（优先当前会话所在工作区），无可用工作区回退全局，显式指定 `target` 或 `workspace` 时严格校验；详情弹窗默认勾选「下载/安装后自动启用」（`enableAfterInstall`，取消勾选保持停用）；存在可升级副本时详情优先定位到可升级位置。
+- **对话确认卡**：`skills_update` 支持 `source: "enterprise"`，经 `conversation.composer` 专属确认卡提供独立的「查看版本差异」按钮。卡片详情由 `src/upgrade-confirm.ts` 生成并解析，问题 ID、版本差异标记与推荐后缀只在该模块定义；有本地修改时不预选选项。
+- **回收站**：同名、同位置、来源兼容且内容指纹一致的重复卸载并入既有条目并更新 `deletedAt`；元数据持久化 `fingerprint`、`skillVersion`、`originType`、`originLabel` 与 `localModified` 并在页签展示；`/state` 返回 `restoreConflict`，存在同名在用副本时置灰「恢复」。
+
+评审后的修复：无 `seriesId` 的旧记录不再按名称回退匹配（避免切换 Nacos 地址或命名空间后跨源覆盖）；回滚时删掉升级新增的记录字段；替换文件前中断的升级在恢复时经 `/state` 提示核对启用开关，替换到一半中断（目标位空缺、原版本仍在临时备份）时按内容摘要把原版本放回原位，目标位留有未知内容则保持待确认；磁盘已回滚而意图清理未落盘时按明确拒绝返回，待确认的升级请求经只读核对，能证明未提交（与原记录或升级前本地快照摘要一致）的转为 `rejected`，预检先走本地恢复，同一目标不被一直挡住；升级进入待确认状态后详情弹窗同步展示「升级待确认」与「核对升级结果」入口并禁止并发重载或覆盖；`skills_install` 与 `skills_update` 拒绝 `target: "global"` 与 `workspace` 混用，`skills_update` 仅传 `workspace` 时按项目副本路由；回收站合并与普通回收同一顺序先登记事务记录，位置判定与 `core.ts` 的 `deleteSkill` 共用 `trashLocationKey`，老旧 Git 安装记录省略 `root` 时按默认 `"dsh"` 归一化收尾清理，合并不成立时照常建立带来源的新条目，来源记录清理未落盘时由下一次读取收尾，`listTrash` 冲突检测复用单次工作区索引；回收站永久删除在确认同来源无现役副本且无其他回收站副本后同步清理 `disabledSkills`/`enabledSkills` 残留，`createSkill` 与非覆盖 `importSkill`（未指定 `disabledOnImport`）同步清除同键残留停用策略避免新建同名技能静默继承旧停用态；新增的异常捕获收窄为仅吞预期业务/IO 错而不静默吞编程异常；`scripts/structure.mjs` 登记 `upgrade-confirm.ts` 的依赖层级守卫；Diff 超出对比上限或非文本时不再把文件行数当作增删行数；`/state` 的来源、版本与回收站展示信息改为读一次状态一并给出（`installProjections`）；需求基线、设计、契约、详情页与包内 README 中安装默认值与更新能力表述同步。
+
+本地离线验证（macOS arm64，Node `v24.22.3`，开发依赖 DSH `0.3.0-rc.2`，2026-12-23）：
+
+| 命令与范围 | 结果 |
+|---|---|
+| `pnpm --filter @heluo/forge-plugin-skills-manager build && pnpm --filter @heluo/forge-plugin-skills-manager verify` | 通过：33 个生成文件与源码一致，`tsc --noEmit` 零错误，包内 278/278 用例通过 |
+| `pnpm check:static && pnpm check:pr` | 通过：`check:skills-manager`（33 个生成文件一致、`tsc --noEmit`）、`check:docs`、`check:repo`、`check-docs-lane-guard`、`check:skills`、`check:bundle-tarballs`、`check:version`（基线 `0.3.0-rc.2`）、`check:changelog` 与 `check:pr`（三个 `changelog.d/800-*.md` 碎片） |
+| `node --test tests/skills-manager-*.test.mjs tests/employee-skills-boundary.test.mjs tests/plugin-display-metadata.test.mjs tests/engineering-design-tokens.test.mjs` | 通过：38/38 |
+
+未验项：真实企业 Nacos 3.2+ 环境多版本发布后的联调；隔离 DSH 宿主的真实浏览器视觉与深浅双主题抽检（含回收站标签与恢复按钮置灰）；真实对话模型调用 `skills_update(source="enterprise")` 与 `userQuestions` 确认卡片（含 `conversation.composer` 专属卡片）交互；Windows / 银河麒麟目标平台实机验收。
 ## 2026-12-16 变基到 DSH 0.3.0-rc.2 基线
 
 `main` 在 2026-12-15 至 16 新增 77 个提交。其中宿主基线由 0.2.2-rc.5 升到 0.3.0-rc.2，技能管理器的开发依赖随之变为 React 19.3.1、cordis 4.2.0 与 `@deepseek-ai/dsh-skill` 0.3.0-rc.2；`main` 同时启用 `changelog.d/` 碎片机制，日常改动不再直接编辑 `CHANGELOG.md`。本分支的三个提交随之变基：

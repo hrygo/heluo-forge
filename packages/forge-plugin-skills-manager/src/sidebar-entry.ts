@@ -161,8 +161,9 @@ function SkillBundleConfigCardWrapper(props: {
     disabled: savingLocation || !!pending,
     onLocationChange,
   });
-  if (!pending && !error) return card;
-  return h(React.Fragment, null, card, h("div", { role: "alert" }, pending ? props.t("mutation.pending") : error), pending?.phase === "pending" ? h("button", { type: "button", disabled: savingLocation, onClick: () => {
+  const awaitingConfirmation = pending?.phase === "pending";
+  if (!awaitingConfirmation && !error) return card;
+  return h(React.Fragment, null, card, h("div", { role: "alert" }, awaitingConfirmation ? props.t("mutation.pending") : error), awaitingConfirmation ? h("button", { type: "button", disabled: savingLocation, onClick: () => {
     setSavingLocation(true); setError("");
     props.confirm().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason))).finally(() => setSavingLocation(false));
   } }, props.t("mutation.check")) : null);

@@ -1,4 +1,6 @@
+import { catalogUpgradePreview } from "./installation-records.js";
 import { isExpectedOperationError, operationRejection } from "./operation-errors.js";
+import { buildUpgradeConfirmDetail, splitRecommendedLabel, UPGRADE_CONFIRM_QUESTION_ID } from "./upgrade-confirm.js";
 import { activeSessionCwds, activeSessionPreset, registeredWorkspacePaths } from "./workspace-scope.js";
 import { UI_LABEL_RULE, uiLabel } from "./ui-labels.js";
 const ACTION_TOOL_NAMES = [
@@ -11,6 +13,8 @@ const CONFIRM_TIMEOUT_MS = 12e4;
 const CONFIRM_LABELS = Object.freeze({
   installAndEnable: "\u5B89\u88C5\u5E76\u542F\u7528",
   installOnly: "\u4EC5\u5B89\u88C5\uFF08\u4FDD\u6301\u505C\u7528\uFF09",
+  upgradeAndKeepEnabled: "\u5347\u7EA7\u5E76\u4FDD\u6301\u542F\u7528\uFF08\u63A8\u8350\uFF09",
+  upgradeAndDisable: "\u5347\u7EA7\u5E76\u5B89\u5168\u505C\u7528",
   confirm: "\u786E\u8BA4\u6267\u884C",
   cancel: "\u53D6\u6D88"
 });
@@ -89,8 +93,9 @@ function readAnswerChoice(answer, questionId, allowedChoices, cancelLabel) {
     return { decision: "deny", code: CONFIRM_CODES.INVALID_ANSWER };
   }
   const chosen = response.selected[0];
-  if (chosen === cancelLabel) return { decision: "deny", code: CONFIRM_CODES.DENIED };
-  if (allowedChoices.includes(chosen)) return { decision: "allow", choice: chosen };
+  if (chosen === cancelLabel || chosen === splitRecommendedLabel(cancelLabel).text) return { decision: "deny", code: CONFIRM_CODES.DENIED };
+  const matched = allowedChoices.find((choice) => choice === chosen || splitRecommendedLabel(choice).text === chosen);
+  if (matched !== void 0) return { decision: "allow", choice: matched };
   return { decision: "deny", code: CONFIRM_CODES.INVALID_ANSWER };
 }
 function codeOfHostError(error) {
@@ -239,10 +244,10 @@ function actionRowMeta(tool, value) {
     ...typeof value.detail === "string" ? { detail: value.detail } : {}
   };
 }
-const INSTALL_DESCRIPTION = `Download and install a skill from the enterprise skill library (Nacos, the ${uiLabel("discover")} tab) or a subscribed Git skill repository (the ${uiLabel("repositories")} tab) into DSH global skills (the ${uiLabel("global")} tab) or a registered project (the ${uiLabel("project")} tab). Always asks the user for explicit confirmation via a host confirmation card with three choices (install & enable, install disabled, or cancel). Never call this without the user asking to install or download a skill; use exact identifiers from skills_search. ${UI_LABEL_RULE}`;
+const INSTALL_DESCRIPTION = `Download and install a skill from the enterprise skill library (Nacos, the ${uiLabel("discover")} tab) or a subscribed Git skill repository (the ${uiLabel("repositories")} tab) into a registered project (the ${uiLabel("project")} tab, default when the active session has a registered workspace) or DSH global skills (the ${uiLabel("global")} tab, fallback when no project workspace is available). Always asks the user for explicit confirmation via a host confirmation card with three choices (install & enable, install disabled, or cancel). Never call this without the user asking to install or download a skill; use exact identifiers from skills_search. ${UI_LABEL_RULE}`;
 const TOGGLE_DESCRIPTION = `Enable or disable a local skill managed by the ${uiLabel("page")} page. Always asks the user for explicit confirmation via a host confirmation card before changing state. Use exact skill name and source key from skills_search when multiple copies exist. ${UI_LABEL_RULE}`;
 const UNINSTALL_DESCRIPTION = `Uninstall a mutable local skill or tracked Git repository skill copy by moving it to the ${uiLabel("trash")} tab of the ${uiLabel("page")} page (recoverable; never permanently deletes). Refuses read-only external agent sources (Codex, Claude Code, etc.) and external directory links. Always asks the user for explicit confirmation via a host confirmation card. ${UI_LABEL_RULE}`;
-const UPDATE_DESCRIPTION = `Update or rollback a tracked Git repository skill installation (a copy installed from the ${uiLabel("repositories")} tab). Generates a file diff preview first and displays the added/modified/removed summary (plus local-modification backup warning if applicable) in a host confirmation card before replacing files. ${UI_LABEL_RULE}`;
+const UPDATE_DESCRIPTION = `Update a tracked enterprise skill library installation (from the ${uiLabel("discover")} tab, source "enterprise") or update/rollback a tracked Git repository skill installation (from the ${uiLabel("repositories")} tab, source "git"). Generates a diff preview first (including SKILL.md line diff and resource file changes, plus local-modification warning if applicable) and asks for explicit user confirmation via a host confirmation card before replacing files. ${UI_LABEL_RULE}`;
 function buildActionTools(ctx, ports, options) {
   const confirm = createConfirmGateway(ctx, ports.confirmTimeoutMs);
   const log = ports.log ?? (() => {
@@ -309,6 +314,20 @@ function buildActionTools(ctx, ports, options) {
     }
     return { ok: true, root: dshRoot, label: "\u5168\u5C40\u6280\u80FD\uFF08\u5C0F\u539F Work DSH\uFF09" };
   }
+  async function resolveInstallDestination(target, explicitWorkspace, exec) {
+    if (target === "global") {
+      const globalDest2 = await resolveDestinationRoot("global", void 0, exec);
+      return globalDest2.ok ? { ...globalDest2, target: "global" } : globalDest2;
+    }
+    if (target === "project" || explicitWorkspace !== void 0) {
+      const projectDest2 = await resolveDestinationRoot("project", explicitWorkspace, exec);
+      return projectDest2.ok ? { ...projectDest2, target: "project" } : projectDest2;
+    }
+    const projectDest = await resolveDestinationRoot("project", void 0, exec);
+    if (projectDest.ok) return { ...projectDest, target: "project" };
+    const globalDest = await resolveDestinationRoot("global", void 0, exec);
+    return globalDest.ok ? { ...globalDest, target: "global" } : globalDest;
+  }
   async function loadSnapshot(exec, explicitWorkspace) {
     const presetRoots = await ports.providers.getPresetRootsCached();
     const projectCwds = explicitWorkspace ? [explicitWorkspace] : options.projectCwds(exec.agent);
@@ -321,12 +340,15 @@ function buildActionTools(ctx, ports, options) {
     if (source !== "enterprise" && source !== "git") {
       return invalid("source", "source \u5FC5\u987B\u662F enterprise \u6216 git");
     }
-    const resolvedTarget = target === void 0 ? "global" : target === "global" || target === "project" ? target : "global";
     if (target !== void 0 && target !== "global" && target !== "project") {
       return invalid("target", "target \u5FC5\u987B\u662F global \u6216 project");
     }
+    const requestedTarget = target === "global" || target === "project" ? target : void 0;
     if (workspace !== void 0 && (typeof workspace !== "string" || !workspace.trim() || CONTROL.test(workspace))) {
       return invalid("workspace", "workspace \u5FC5\u987B\u662F\u6709\u6548\u7684\u5DE5\u4F5C\u533A\u8DEF\u5F84");
+    }
+    if (requestedTarget === "global" && workspace !== void 0) {
+      return invalid("workspace", "target \u4E3A global \u65F6\u4E0D\u80FD\u540C\u65F6\u6307\u5B9A workspace");
     }
     if (source === "enterprise") {
       if (!validName(name)) return invalid("name", "\u5B89\u88C5\u4F01\u4E1A\u5E93\u6280\u80FD\u5FC5\u987B\u63D0\u4F9B skills_search \u8FD4\u56DE\u7684 name");
@@ -342,8 +364,9 @@ function buildActionTools(ctx, ports, options) {
     let skillName = fallbackName;
     if (signal.aborted) return fail(CANCELLED, "\u64CD\u4F5C\u5DF2\u53D6\u6D88", void 0, { action: "install", name: skillName });
     try {
-      const dest = await resolveDestinationRoot(resolvedTarget, workspace, exec);
+      const dest = await resolveInstallDestination(requestedTarget, workspace, exec);
       if (!dest.ok) return { ...dest.failure, action: "install", name: skillName };
+      const resolvedTarget = dest.target;
       let sourceDesc = "";
       let fileCount = 0;
       let confirmedDigest;
@@ -427,6 +450,9 @@ function buildActionTools(ctx, ports, options) {
           root: "dsh",
           ...dest.workspace !== void 0 ? { workspace: dest.workspace } : {},
           disabledOnInstall: true,
+          seriesId: loadedCatalog.seriesId,
+          installedVersion: loadedCatalog.version,
+          namespaceId: loadedCatalog.namespaceId,
           signal
         }) : await ports.installations.installRepositorySkill(repoId, path, { entries: loadedGit.entries }, {
           root: "dsh",
@@ -735,23 +761,149 @@ function buildActionTools(ctx, ports, options) {
     }
   }
   async function executeUpdate(raw, exec) {
-    const obj = readObject(raw, ["repoId", "path", "action", "target", "workspace"], "skills_update");
+    const obj = readObject(raw, ["source", "name", "version", "repoId", "path", "action", "target", "workspace"], "skills_update");
     if (!obj.ok) return obj.failure;
-    const { repoId, path, action, target, workspace } = obj.args;
-    if (!validKey(repoId)) return invalid("repoId", "repoId \u5FC5\u987B\u662F skills_search \u8FD4\u56DE\u7684\u6280\u80FD\u4ED3\u5E93 ID");
-    if (!validRepoPath(path)) return invalid("path", "path \u5FC5\u987B\u662F skills_search \u8FD4\u56DE\u7684\u6280\u80FD\u76F8\u5BF9\u8DEF\u5F84");
+    const { source, name, version, repoId, path, action, target, workspace } = obj.args;
+    const resolvedSource = source === void 0 ? "git" : source === "git" || source === "enterprise" ? source : "git";
+    if (source !== void 0 && source !== "git" && source !== "enterprise") {
+      return invalid("source", "source \u5FC5\u987B\u662F git \u6216 enterprise");
+    }
     const resolvedAction = action === void 0 ? "update" : action === "update" || action === "rollback" ? action : "update";
     if (action !== void 0 && action !== "update" && action !== "rollback") {
       return invalid("action", "action \u5FC5\u987B\u662F update \u6216 rollback");
     }
-    const resolvedTarget = target === void 0 ? "global" : target === "global" || target === "project" ? target : "global";
     if (target !== void 0 && target !== "global" && target !== "project") {
       return invalid("target", "target \u5FC5\u987B\u662F global \u6216 project");
     }
     if (workspace !== void 0 && (typeof workspace !== "string" || !workspace.trim() || CONTROL.test(workspace))) {
       return invalid("workspace", "workspace \u5FC5\u987B\u662F\u6709\u6548\u7684\u5DE5\u4F5C\u533A\u8DEF\u5F84");
     }
+    if (target === "global" && workspace !== void 0) {
+      return invalid("workspace", "target \u4E3A global \u65F6\u4E0D\u80FD\u540C\u65F6\u6307\u5B9A workspace");
+    }
+    const resolvedTarget = target === "global" || target === "project" ? target : workspace !== void 0 ? "project" : "global";
     const signal = combinedSignal(exec.signal);
+    if (resolvedSource === "enterprise") {
+      if (resolvedAction === "rollback") {
+        return invalid("action", "\u4F01\u4E1A\u6280\u80FD\u5E93\u5347\u7EA7\u6682\u4E0D\u652F\u6301\u56DE\u9000\u4E0A\u4E00\u7248");
+      }
+      if (repoId !== void 0 || path !== void 0) {
+        return invalid("repoId", "\u4F01\u4E1A\u6280\u80FD\u5E93\u5347\u7EA7\u8BF7\u63D0\u4F9B name \u4E0E version\uFF0C\u4E0D\u8981\u4F20\u5165 repoId \u6216 path");
+      }
+      if (!validName(name)) return invalid("name", "\u5347\u7EA7\u4F01\u4E1A\u5E93\u6280\u80FD\u5FC5\u987B\u63D0\u4F9B skills_search \u8FD4\u56DE\u7684 name");
+      if (typeof version !== "string" || !version || version.length > 128 || CONTROL.test(version)) {
+        return invalid("version", "\u5347\u7EA7\u4F01\u4E1A\u5E93\u6280\u80FD\u5FC5\u987B\u63D0\u4F9B\u76EE\u6807 version");
+      }
+      const skillName2 = name;
+      if (signal.aborted) return fail(CANCELLED, "\u64CD\u4F5C\u5DF2\u53D6\u6D88", void 0, { action: "update", name: skillName2 });
+      try {
+        const dest = await resolveDestinationRoot(resolvedTarget, workspace, exec);
+        if (!dest.ok) return { ...dest.failure, action: "update", name: skillName2 };
+        const seriesId = ports.nacos.seriesIdentity(skillName2);
+        const targetId = ports.nacos.identity({ skillName: skillName2, version });
+        const localPreview = await ports.installations.prepareCatalogUpgradePreview({
+          seriesId,
+          targetId,
+          targetVersion: version,
+          name: skillName2,
+          root: "dsh",
+          ...dest.workspace !== void 0 ? { workspace: dest.workspace } : {}
+        });
+        const remotePkg = await ports.nacos.previewPackage({ skillName: skillName2, version }, signal);
+        const preview = catalogUpgradePreview(localPreview, remotePkg, seriesId);
+        const currentVersionText = localPreview.fromVersion ? `v${localPreview.fromVersion}` : "\u65E7\u7248\uFF08\u672A\u8BB0\u5F55\u7248\u672C\u53F7\uFF09";
+        const targetVersionText = `v${remotePkg.version}`;
+        const detailMarkdown = buildUpgradeConfirmDetail({
+          fromVersion: localPreview.fromVersion,
+          toVersion: remotePkg.version,
+          namespaceId: remotePkg.namespaceId,
+          targetLabel: dest.label,
+          localModified: localPreview.localModified,
+          locations: { page: uiLabel("page"), discover: uiLabel("discover") },
+          preview
+        });
+        const allowedChoices = localPreview.currentlyEnabled ? [CONFIRM_LABELS.upgradeAndKeepEnabled, CONFIRM_LABELS.upgradeAndDisable] : [CONFIRM_LABELS.confirm];
+        const optionsList = localPreview.currentlyEnabled ? [
+          { label: CONFIRM_LABELS.upgradeAndKeepEnabled, description: `\u4ECE ${currentVersionText} \u5347\u7EA7\u81F3 ${targetVersionText} \u5E76\u4FDD\u6301\u5F53\u524D\u542F\u7528\u72B6\u6001` },
+          { label: CONFIRM_LABELS.upgradeAndDisable, description: `\u4ECE ${currentVersionText} \u5347\u7EA7\u81F3 ${targetVersionText} \u540E\u8F6C\u4E3A\u5B89\u5168\u505C\u7528\uFF0C\u590D\u6838\u540E\u518D\u624B\u52A8\u542F\u7528` },
+          { label: CONFIRM_LABELS.cancel, description: "\u53D6\u6D88\u672C\u6B21\u5347\u7EA7\uFF0C\u4E0D\u505A\u4EFB\u4F55\u4FEE\u6539" }
+        ] : [
+          {
+            label: CONFIRM_LABELS.confirm,
+            description: localPreview.localModified ? `\u8986\u76D6\u672C\u5730\u4FEE\u6539\uFF0C\u4ECE ${currentVersionText} \u5347\u7EA7\u81F3 ${targetVersionText}\uFF08\u4FDD\u6301\u505C\u7528\u72B6\u6001\uFF09` : `\u4ECE ${currentVersionText} \u5347\u7EA7\u81F3 ${targetVersionText}\uFF08\u4FDD\u6301\u505C\u7528\u72B6\u6001\uFF09`
+          },
+          { label: CONFIRM_LABELS.cancel, description: "\u53D6\u6D88\u672C\u6B21\u5347\u7EA7\uFF0C\u4E0D\u505A\u4EFB\u4F55\u4FEE\u6539" }
+        ];
+        const verdict = await confirm.ask({
+          agent: exec.agent,
+          signal,
+          allowedChoices,
+          question: {
+            id: UPGRADE_CONFIRM_QUESTION_ID,
+            header: "\u5347\u7EA7\u4F01\u4E1A\u6280\u80FD\u786E\u8BA4",
+            question: `\u786E\u8BA4\u5C06\u4F01\u4E1A\u6280\u80FD\u300C${skillName2}\u300D\u4ECE ${currentVersionText} \u5347\u7EA7\u81F3 ${targetVersionText}\uFF1F`,
+            detail: detailMarkdown,
+            options: optionsList
+          }
+        });
+        if (verdict.decision !== "allow") {
+          return { ok: false, action: "update", name: skillName2, reason: verdict.code, detail: verdict.detail };
+        }
+        const keepEnabled = localPreview.currentlyEnabled && verdict.choice === CONFIRM_LABELS.upgradeAndKeepEnabled;
+        const loadedCatalog = await ports.nacos.load({ skillName: skillName2, version }, signal);
+        if (loadedCatalog.detail.digest !== remotePkg.detail.digest) {
+          return fail("error.nacos.stalePreview", "\u4F01\u4E1A\u6280\u80FD\u5E93\u5185\u5BB9\u5728\u786E\u8BA4\u671F\u95F4\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u67E5\u770B\u53D8\u66F4\u540E\u518D\u5347\u7EA7\u3002", void 0, { action: "update", name: skillName2 });
+        }
+        const committed = await ports.operations.enqueue(async () => {
+          if (signal.aborted) throw Object.assign(new Error("\u64CD\u4F5C\u5DF2\u53D6\u6D88"), { code: CANCELLED, statusCode: 499 });
+          let currentRoot = dest.root;
+          if (resolvedTarget === "project") {
+            const rechecked = await resolveProjectWorkspace(dest.workspace, exec);
+            if (!rechecked.ok) throw Object.assign(new Error(rechecked.failure.detail), { code: rechecked.failure.reason, statusCode: 400 });
+            if (rechecked.root.projectRoot !== dest.root.projectRoot) {
+              throw Object.assign(new Error("\u9879\u76EE\u6839\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u53D1\u8D77\u5347\u7EA7"), { code: "error.workspace.unregistered", statusCode: 400 });
+            }
+            currentRoot = rechecked.root;
+          }
+          const receipt = await ports.installations.upgradeCatalog({
+            id: loadedCatalog.id,
+            seriesId: loadedCatalog.seriesId,
+            installedVersion: loadedCatalog.version,
+            namespaceId: loadedCatalog.namespaceId,
+            name: loadedCatalog.detail.name,
+            files: loadedCatalog.files,
+            remoteDigest: loadedCatalog.detail.digest,
+            token: preview.token,
+            root: "dsh",
+            ...dest.workspace !== void 0 ? { workspace: dest.workspace } : {},
+            confirmOverwriteModified: localPreview.localModified,
+            keepEnabled,
+            signal
+          });
+          ports.providers.afterWrite();
+          return { receipt, rootKey: currentRoot.key };
+        }, signal);
+        return {
+          ok: true,
+          action: "update",
+          name: committed.receipt.name,
+          source: committed.rootKey,
+          label: dest.label,
+          where: "local",
+          scope: resolvedTarget === "project" ? "project" : "user",
+          ...dest.workspace ? { workspace: dest.workspace } : {},
+          fromVersion: committed.receipt.fromVersion,
+          toVersion: committed.receipt.toVersion,
+          enabled: committed.receipt.enabled,
+          changes: preview.fileChanges.length,
+          detail: committed.receipt.fromVersion ? committed.receipt.enabled ? `\u5DF2\u5C06\u4F01\u4E1A\u6280\u80FD\u300C${committed.receipt.name}\u300D\u4ECE v${committed.receipt.fromVersion} \u5347\u7EA7\u81F3 v${committed.receipt.toVersion}\uFF08${dest.label}\uFF09\uFF0C\u4FDD\u6301\u542F\u7528\u72B6\u6001\u3002` : `\u5DF2\u5C06\u4F01\u4E1A\u6280\u80FD\u300C${committed.receipt.name}\u300D\u4ECE v${committed.receipt.fromVersion} \u5347\u7EA7\u81F3 v${committed.receipt.toVersion}\uFF08${dest.label}\uFF09\uFF0C\u5F53\u524D\u4E3A\u5B89\u5168\u505C\u7528\u72B6\u6001\u3002` : committed.receipt.enabled ? `\u5DF2\u5C06\u4F01\u4E1A\u6280\u80FD\u300C${committed.receipt.name}\u300D\u5347\u7EA7\u81F3 v${committed.receipt.toVersion}\uFF08${dest.label}\uFF09\uFF0C\u4FDD\u6301\u542F\u7528\u72B6\u6001\u3002` : `\u5DF2\u5C06\u4F01\u4E1A\u6280\u80FD\u300C${committed.receipt.name}\u300D\u5347\u7EA7\u81F3 v${committed.receipt.toVersion}\uFF08${dest.label}\uFF09\uFF0C\u5F53\u524D\u4E3A\u5B89\u5168\u505C\u7528\u72B6\u6001\u3002`
+        };
+      } catch (caught) {
+        return rejection(caught, { action: "update", name: skillName2 });
+      }
+    }
+    if (!validKey(repoId)) return invalid("repoId", "repoId \u5FC5\u987B\u662F skills_search \u8FD4\u56DE\u7684\u6280\u80FD\u4ED3\u5E93 ID");
+    if (!validRepoPath(path)) return invalid("path", "path \u5FC5\u987B\u662F skills_search \u8FD4\u56DE\u7684\u6280\u80FD\u76F8\u5BF9\u8DEF\u5F84");
     let skillName = path ? String(path) : String(repoId);
     if (signal.aborted) return fail(CANCELLED, "\u64CD\u4F5C\u5DF2\u53D6\u6D88", void 0, { action: resolvedAction, name: skillName });
     try {
@@ -860,8 +1012,8 @@ function buildActionTools(ctx, ports, options) {
           version: { type: "string", description: "Enterprise only: exact version from skills_search." },
           repoId: { type: "string", description: "Git repository only: exact repoId from skills_search." },
           path: { type: "string", description: "Git repository only: exact skill relative path from skills_search (may be empty string for root SKILL.md)." },
-          target: { type: "string", enum: ["global", "project"], description: 'Install destination: "global" (DSH global skills, default) or "project" (registered project .dsh/skills).' },
-          workspace: { type: "string", description: 'Optional registered project workspace path when target is "project". Defaults to the active session workspace.' }
+          target: { type: "string", enum: ["project", "global"], description: 'Install destination: "project" (registered project .dsh/skills; default when the active session is in a registered workspace, falling back to "global" if none) or "global" (DSH global skills).' },
+          workspace: { type: "string", description: 'Optional registered project workspace path when target is "project" or omitted (cannot be combined with target "global"). Defaults to the active session workspace.' }
         },
         required: ["source"],
         additionalProperties: false
@@ -914,13 +1066,16 @@ function buildActionTools(ctx, ports, options) {
       parameters: {
         type: "object",
         properties: {
-          repoId: { type: "string", description: "Exact repoId of the subscribed Git skill repository from skills_search." },
-          path: { type: "string", description: "Exact skill relative path inside the Git repository from skills_search." },
-          action: { type: "string", enum: ["update", "rollback"], description: '"update" (default) to apply latest scanned version, or "rollback" to restore the previous backup.' },
+          source: { type: "string", enum: ["git", "enterprise"], description: 'Source type: "git" (default) for a subscribed Git skill repository, or "enterprise" for the Nacos enterprise skill library.' },
+          name: { type: "string", description: "Enterprise only: exact skill name from skills_search." },
+          version: { type: "string", description: "Enterprise only: target version from skills_search." },
+          repoId: { type: "string", description: "Git repository only: exact repoId of the subscribed Git skill repository from skills_search." },
+          path: { type: "string", description: "Git repository only: exact skill relative path inside the Git repository from skills_search." },
+          action: { type: "string", enum: ["update", "rollback"], description: '"update" (default) to apply latest version, or "rollback" (Git repository only) to restore the previous backup.' },
           target: { type: "string", enum: ["global", "project"], description: 'Installed copy location: "global" (default) or "project".' },
-          workspace: { type: "string", description: 'Optional registered project workspace path when target is "project".' }
+          workspace: { type: "string", description: 'Optional registered project workspace path when target is "project" or omitted (cannot be combined with target "global").' }
         },
-        required: ["repoId", "path"],
+        required: [],
         additionalProperties: false
       },
       output: outputFor("skills_update"),

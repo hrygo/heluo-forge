@@ -12,4 +12,4 @@ Manage local Agent Skills in one place, and discover, download and install skill
 ## Usage
 
 1. Open Skills Manager below **Plugins** in the sidebar or via `Settings → Skills Manager`, and manage existing skills under `Global skills` or `Project skills`.
-2. Find and download a skill under `Discover skills` or `Skill repositories`. Downloads start disabled; enable the skill in its list to use it in chat.
+2. Find and download a skill under `Discover skills` or `Skill repositories`. It goes to the current project when one is available, otherwise to global skills, and is enabled automatically after downloading; untick `Enable automatically after downloading` to keep it disabled and enable it later from the skill list.

@@ -2,6 +2,7 @@ import { parseSkillDoc } from "./skill-document.js";
 import { parseSkillDoc as parseSkillDoc2 } from "./skill-document.js";
 import { isEnterpriseSkillName, reservedSkillError } from "./skill-policy.js";
 import { writeFileAtomically } from "./file-writes.js";
+import { readSkillManifest } from "./installation-records.js";
 import { createManagerStateStore } from "./manager-state.js";
 import { isExpectedOperationError } from "./operation-errors.js";
 import { createPortablePathSet, isPortableFileSegment, isSafeAncestorDirectory } from "./filesystem-paths.js";
@@ -2361,7 +2362,7 @@ function trashRootMetadata(definition) {
     label: definition.label
   };
 }
-async function restoreRootDefinition(metadata, options = {}) {
+async function restoreRootDefinition(metadata, options = {}, indexedWorkspaces) {
   if (!metadata.root) return rootByKey("dsh");
   if (metadata.root.kind === "preset") {
     const presetRoot = (options.presetRoots || []).find((r) => r.key === metadata.root?.key);
@@ -2388,7 +2389,7 @@ async function restoreRootDefinition(metadata, options = {}) {
       code: "error.trash.invalid",
       params: { id: metadata.id }
     };
-  const target = await projectRootForRecord(metadata.root.projectRoot, options.registeredWorkspaces);
+  const target = await projectRootForRecord(metadata.root.projectRoot, options.registeredWorkspaces, indexedWorkspaces);
   if (!("root" in target)) return target;
   const scopedRoots = options.projectCwds === void 0 ? null : await projectRoots(options.projectCwds);
   const root = target.root.key === metadata.root.key && (!scopedRoots || scopedRoots.some((item) => item.key === target.root.key)) ? target.root : null;
@@ -2401,6 +2402,27 @@ async function restoreRootDefinition(metadata, options = {}) {
     };
   }
   return checkedWritableRootDefinition(root);
+}
+function trashLocationKey(root) {
+  if (!root) return JSON.stringify(["user", "dsh"]);
+  const norm = (value) => process.platform === "win32" ? resolve(value).toLowerCase() : resolve(value);
+  if (root.scope === "project" && typeof root.projectRoot === "string") {
+    return JSON.stringify(["project", root.key, norm(root.projectRoot)]);
+  }
+  if (root.scope === "preset" || root.kind === "preset") {
+    return JSON.stringify(["preset", root.key, typeof root.path === "string" ? norm(root.path) : ""]);
+  }
+  return JSON.stringify(["user", root.key || "dsh"]);
+}
+function pickTrashDisplayMeta(meta, fallbackFingerprint) {
+  const fingerprint = meta?.fingerprint || fallbackFingerprint;
+  return {
+    ...fingerprint ? { fingerprint } : {},
+    ...meta?.skillVersion ? { skillVersion: meta.skillVersion } : {},
+    ...meta?.originType ? { originType: meta.originType } : {},
+    ...meta?.originLabel ? { originLabel: meta.originLabel } : {},
+    ...meta?.localModified !== void 0 ? { localModified: meta.localModified } : {}
+  };
 }
 async function deleteSkill(root, name, log, options = {}) {
   const definition = await checkedWritableRootDefinition(root);
@@ -2425,9 +2447,104 @@ async function deleteSkill(root, name, log, options = {}) {
     const bundle = entryPath(definition.path, name);
     if (bundle && await isDirectoryLink(bundle)) return linkedWriteError(bundle);
   }
+  let currentFingerprint = options.trashMeta?.fingerprint;
+  if (!currentFingerprint) {
+    try {
+      currentFingerprint = (await readSkillManifest(definition.path, name)).fingerprint;
+    } catch (caught) {
+      if (!isExpectedOperationError(caught)) throw caught;
+      currentFingerprint = void 0;
+    }
+  }
+  const rootMeta = trashRootMetadata(definition);
+  const currentLocation = trashLocationKey(rootMeta);
+  const trashRoot = trashRootPath();
+  let mergeTarget = null;
+  if (currentFingerprint) {
+    if (options.mergeTrashId) {
+      const candidate = await readTrashMetadata(options.mergeTrashId);
+      if (candidate && candidate.name === name && trashLocationKey(candidate.root) === currentLocation) {
+        const verified = await readSkillManifest(join(trashRoot, candidate.id), candidate.name).catch((caught) => {
+          if (!isExpectedOperationError(caught)) throw caught;
+          return null;
+        });
+        if (verified?.fingerprint === currentFingerprint) mergeTarget = candidate;
+      }
+    } else if (!options.repositoryTrash && !options.catalogTrash) {
+      const existingItems = await listTrash();
+      for (const candidate of existingItems) {
+        if (candidate.repository || candidate.catalog?.length) continue;
+        if (candidate.name !== name || trashLocationKey(candidate.root) !== currentLocation) continue;
+        if (candidate.fingerprint && candidate.fingerprint !== currentFingerprint) continue;
+        const verified = await readSkillManifest(join(trashRoot, candidate.id), candidate.name).catch((caught) => {
+          if (!isExpectedOperationError(caught)) throw caught;
+          return null;
+        });
+        if (verified?.fingerprint === currentFingerprint) {
+          mergeTarget = candidate;
+          break;
+        }
+      }
+    }
+  }
+  if (mergeTarget) {
+    const stage2 = join(trashRoot, `.dedup-${randomUUID()}`);
+    const moved2 = [];
+    let cleanupUncertain2 = false;
+    let inFlight2;
+    await fs.mkdir(stage2, { recursive: true });
+    try {
+      for (const target of targets) {
+        const destination = join(stage2, target.fileName);
+        inFlight2 = destination;
+        const transferred = await movePathWithFallback(target.path, destination, options.renameOptions);
+        moved2.push({ ...target, destination });
+        inFlight2 = void 0;
+        if (transferred.cleanupError) cleanupUncertain2 = true;
+      }
+      const nextDeletedAt = (/* @__PURE__ */ new Date()).toISOString();
+      const updatedMetadata = {
+        ...mergeTarget,
+        deletedAt: nextDeletedAt,
+        ...pickTrashDisplayMeta(options.trashMeta, currentFingerprint)
+      };
+      await writeFileAtomically(
+        join(trashRoot, mergeTarget.id, "metadata.json"),
+        `${JSON.stringify(updatedMetadata, null, 2)}
+`
+      );
+      await fs.rm(stage2, { recursive: true, force: true }).catch(() => void 0);
+      if (log) log("trash", `\u5408\u5E76\u540C\u5185\u5BB9\u56DE\u6536\u7AD9\u6761\u76EE ${name} -> ${mergeTarget.id}`);
+      return { id: mergeTarget.id, name, deletedAt: nextDeletedAt, root: updatedMetadata.root, merged: true };
+    } catch (caught) {
+      const error = caught;
+      const rollbackFailures = [];
+      for (const item of moved2.reverse()) {
+        try {
+          const restored = await movePathWithFallback(item.destination, item.path, options.renameOptions);
+          if (restored.cleanupError) cleanupUncertain2 = true;
+        } catch (rollbackCaught) {
+          const rollbackError = rollbackCaught;
+          rollbackFailures.push({ path: item.destination, error: String(rollbackError?.message ?? rollbackError) });
+        }
+      }
+      if (rollbackFailures.length) {
+        const causeText = String(error?.message ?? error);
+        throw codedError(`${causeText}\uFF1B\u79FB\u5165\u56DE\u6536\u7AD9\u56DE\u6EDA\u5931\u8D25\uFF0C\u672A\u6062\u590D\u5185\u5BB9\u4FDD\u7559\u5728: ${stage2}`, "error.trash.rollbackFailed", { path: stage2, error: causeText });
+      }
+      try {
+        for (const target of targets) if (!await lstatOrNull(target.path)) cleanupUncertain2 = true;
+        if (inFlight2 && await lstatOrNull(inFlight2)) cleanupUncertain2 = true;
+        if (!cleanupUncertain2) await fs.rm(stage2, { recursive: true, force: true });
+      } catch (cleanupCaught) {
+        if (!isExpectedOperationError(cleanupCaught)) throw cleanupCaught;
+        cleanupUncertain2 = true;
+      }
+      throw error;
+    }
+  }
   const id = options.repositoryTrash?.id || options.catalogTrash?.id || `${Date.now()}-${randomUUID()}`;
   if (!/^\d+-[a-f0-9-]{36}$/.test(id)) throw codedError("\u56DE\u6536\u7AD9\u6761\u76EE\u7F16\u53F7\u975E\u6CD5", "error.trash.invalid", { id });
-  const trashRoot = trashRootPath();
   const stage = join(trashRoot, `.stage-${options.repositoryTrash || options.catalogTrash ? id : randomUUID()}`);
   const finalPath = join(trashRoot, id);
   const moved = [];
@@ -2458,9 +2575,10 @@ async function deleteSkill(root, name, log, options = {}) {
       name,
       deletedAt: (/* @__PURE__ */ new Date()).toISOString(),
       entries: moved.map((item) => item.fileName),
-      root: trashRootMetadata(definition),
+      root: rootMeta,
       ...options.repositoryTrash ? { repository: options.repositoryTrash.repository } : {},
-      ...options.catalogTrash ? { catalog: options.catalogTrash.ids } : {}
+      ...options.catalogTrash ? { catalog: options.catalogTrash.ids } : {},
+      ...pickTrashDisplayMeta(options.trashMeta, currentFingerprint)
     };
     await fs.writeFile(
       join(stage, "metadata.json"),
@@ -2524,7 +2642,7 @@ async function deleteSkill(root, name, log, options = {}) {
     throw error;
   }
 }
-async function listTrash() {
+async function listTrash(options = {}) {
   let items;
   try {
     items = await fs.readdir(trashRootPath(), { withFileTypes: true });
@@ -2532,10 +2650,32 @@ async function listTrash() {
     return [];
   }
   const result = [];
+  const conflictScope = {
+    registeredWorkspaces: options.registeredWorkspaces,
+    presetRoots: options.presetRoots,
+    ...options.registeredWorkspaces === void 0 && options.projectCwds ? { projectCwds: options.projectCwds } : {}
+  };
+  const workspaceIndex = options.checkConflicts && options.registeredWorkspaces !== void 0 ? createWorkspaceIndex(options.registeredWorkspaces) : void 0;
   for (const item of items) {
     if (!item.isDirectory() || item.name.startsWith(".")) continue;
     const metadata = await readTrashMetadata(item.name);
-    if (metadata) result.push(metadata);
+    if (!metadata) continue;
+    if (options.checkConflicts) {
+      let restoreConflict = false;
+      try {
+        const indexed = metadata.root?.scope === "project" && workspaceIndex ? await workspaceIndex.load() : void 0;
+        const def = await restoreRootDefinition(metadata, conflictScope, indexed);
+        if (def && !("ok" in def)) {
+          restoreConflict = (await safeExistingEntryPaths(def.path, metadata.name)).length > 0;
+        }
+      } catch (caught) {
+        if (!isExpectedOperationError(caught)) throw caught;
+        restoreConflict = false;
+      }
+      result.push(restoreConflict ? { ...metadata, restoreConflict: true } : metadata);
+    } else {
+      result.push(metadata);
+    }
   }
   return result.sort(
     (a, b) => String(b.deletedAt).localeCompare(String(a.deletedAt))
@@ -2593,6 +2733,18 @@ async function restoreTrash(id, log, options = {}) {
     throw error;
   }
 }
+async function clearStaleDisabledSkills(rootKey, names) {
+  const targets = new Set(names.filter(validStateSkillName));
+  if (!targets.size) return;
+  const updated = await managerState.update((state2) => {
+    const disabled = state2.disabledSkills[rootKey];
+    if (!disabled || !disabled.some((name) => targets.has(name))) return;
+    state2.disabledSkills[rootKey] = disabled.filter((name) => !targets.has(name));
+  });
+  if (updated && typeof updated === "object" && "ok" in updated && updated.ok === false && updated.code !== "error.state.invalid") {
+    return updated;
+  }
+}
 async function forgetCategoryMember(metadata) {
   const key = metadata.root?.key;
   if (!key || !validStateSkillName(metadata.name)) return;
@@ -2603,16 +2755,23 @@ async function forgetCategoryMember(metadata) {
         const activeEntry = await resolveEntry(root, metadata.name);
         if (activeEntry) return;
       }
-    } catch {
+    } catch (caught) {
+      if (!isExpectedOperationError(caught)) throw caught;
     }
   }
+  const remainingTrash = await listTrash();
+  if (remainingTrash.some((item) => item.name === metadata.name && item.root?.key === key)) return;
   await managerState.update((state2) => {
     const members = state2.categoryMembers[key];
     const orders = state2.categoryOrder[key];
+    const disabled = state2.disabledSkills[key];
+    const enabled = state2.enabledSkills[key];
     const hasMember = !!(members && members[metadata.name]);
     const hasOrder = !!(orders && Object.values(orders).some((names) => names.includes(metadata.name)));
     const hasNote = !!state2.customNotes?.[key]?.[metadata.name];
-    if (!hasMember && !hasOrder && !hasNote) return;
+    const hasDisabled = !!(disabled && disabled.includes(metadata.name));
+    const hasEnabled = !!(enabled && enabled.includes(metadata.name));
+    if (!hasMember && !hasOrder && !hasNote && !hasDisabled && !hasEnabled) return;
     if (members) delete members[metadata.name];
     if (orders) {
       for (const id of Object.keys(orders))
@@ -2620,6 +2779,12 @@ async function forgetCategoryMember(metadata) {
     }
     if (state2.customNotes?.[key]?.[metadata.name]) {
       delete state2.customNotes[key][metadata.name];
+    }
+    if (hasDisabled) {
+      state2.disabledSkills[key] = disabled.filter((name) => name !== metadata.name);
+    }
+    if (hasEnabled) {
+      state2.enabledSkills[key] = enabled.filter((name) => name !== metadata.name);
     }
   });
 }
@@ -3073,6 +3238,13 @@ async function importSkill(source, log, options = {}) {
   } else {
     for (const c of conflicts) skipped.push({ name: c.name, source: c.source });
   }
+  if (!options.disabledOnImport) {
+    const newlyImported = imported.filter((item) => !item.overwritten).map((item) => item.name);
+    if (newlyImported.length) {
+      const cleared = await clearStaleDisabledSkills(definition.key, newlyImported);
+      if (cleared) return cleared;
+    }
+  }
   if (failed.length && imported.length === 0) return failureResult();
   return { kind: analysis.kind, imported, skipped, failed };
 }
@@ -3331,6 +3503,8 @@ ${body}
     await fs.rm(stage, { recursive: true, force: true }).catch(() => void 0);
     throw error;
   }
+  const cleared = await clearStaleDisabledSkills(definition.key, [name]);
+  if (cleared) return cleared;
   if (log) log("create", `\u521B\u5EFA ${join(target, "SKILL.md")}`);
   return { name, path: join(target, "SKILL.md"), root: definition.key };
 }
@@ -3637,7 +3811,12 @@ async function state(options = {}) {
   const presets = options.presetRoots || [];
   const presetScans = presets.length > 0 ? await scanDeduplicatedRoots(presets) : /* @__PURE__ */ new Map();
   const policyResult = await readManagerState();
-  const trash = await listTrash();
+  const trash = await listTrash({
+    checkConflicts: true,
+    registeredWorkspaces: options.registeredWorkspaces,
+    presetRoots: presets,
+    projectCwds: options.projectCwds
+  });
   const result = {
     roots: [],
     // 创建、导入、仓库安装共用的用户级写入位置，由后端校验过可写性。
@@ -3835,6 +4014,7 @@ export {
   skillInventory,
   state,
   toKebab,
+  trashLocationKey,
   trashRootPath,
   unquote,
   updateCustomSource,

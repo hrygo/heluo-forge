@@ -989,6 +989,42 @@ test('third-pass review regressions: EXDEV staging preserves dst on src rm EBUSY
     assert.equal(clearRes.status, 200);
     assert.equal((await invoke('GET', `/operation-status?operationId=${clearOpId}`)).data.state, 'succeeded');
 
+    // Verify Git repository uninstall writes git origin/commit/localModified metadata and deduplicates identical uninstalls
+    const uninst1 = await invoke('POST', '/repos/uninstall', { id: repoId, path: 'skills/scripted', root: 'dsh' });
+    assert.equal(uninst1.status, 200);
+    const trashAfterFirst = (await invoke('GET', '/state')).data.trash;
+    assert.equal(trashAfterFirst.length, 1);
+    assert.equal(trashAfterFirst[0].originType, 'git');
+    assert.equal(trashAfterFirst[0].originLabel, 'corp-org/pass3-repo');
+    assert.match(trashAfterFirst[0].skillVersion, /^[a-f0-9]{7}$/);
+    assert.equal((await invoke('POST', '/repos/install', { id: repoId, path: 'skills/scripted' })).status, 200);
+    assert.equal((await invoke('GET', '/state')).data.trash[0].restoreConflict, true);
+    const uninst2 = await invoke('POST', '/repos/uninstall', { id: repoId, path: 'skills/scripted', root: 'dsh' });
+    assert.equal(uninst2.status, 200);
+    const trashAfterSecond = (await invoke('GET', '/state')).data.trash;
+    assert.equal(trashAfterSecond.length, 2, 'different commit (v2 vs v1 rollback) keeps distinct Trash entry');
+    // Reinstall v2 with enableAfterInstall: true -> active & enabled; reject invalid boolean; uninstall unmodified v2 again -> merges into v2 Trash entry
+    const badEnable = await invoke('POST', '/repos/install', { id: repoId, path: 'skills/scripted', enableAfterInstall: 'true' });
+    assert.equal(badEnable.status, 400);
+    assert.equal(badEnable.code, 'error.repo.invalid');
+    const instEnabled = await invoke('POST', '/repos/install', { id: repoId, path: 'skills/scripted', enableAfterInstall: true });
+    assert.equal(instEnabled.status, 200);
+    assert.equal(instEnabled.data.enabled, true);
+    const stateAfterEnabled = (await invoke('GET', '/state')).data;
+    assert.equal(stateAfterEnabled.roots.find((r) => r.key === 'dsh').skills.find((s) => s.name === 'scripted-skill').enabled, true);
+    const uninst3 = await invoke('POST', '/repos/uninstall', { id: repoId, path: 'skills/scripted', root: 'dsh' });
+    assert.equal(uninst3.status, 200);
+    assert.equal(uninst3.data.id, uninst2.data.id, 'identical Git reinstall + uninstall merges into existing Trash entry');
+    assert.equal((await invoke('GET', '/state')).data.trash.length, 2);
+
+    // Install with enableAfterInstall: false -> installed disabled
+    const instDisabled = await invoke('POST', '/repos/install', { id: repoId, path: 'skills/scripted', enableAfterInstall: false });
+    assert.equal(instDisabled.status, 200);
+    assert.equal(instDisabled.data.enabled, false);
+    const stateAfterDisabled = (await invoke('GET', '/state')).data;
+    assert.equal(stateAfterDisabled.roots.find((r) => r.key === 'dsh').skills.find((s) => s.name === 'scripted-skill').enabled, false);
+    assert.equal((await invoke('POST', '/repos/uninstall', { id: repoId, path: 'skills/scripted', root: 'dsh' })).status, 200);
+
     const removeOpId = randomUUID();
     const removeRes = await invoke('POST', '/repos/remove', { id: repoId }, { 'x-dsh-skills-operation': removeOpId });
     assert.equal(removeRes.status, 200);

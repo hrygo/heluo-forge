@@ -9,7 +9,7 @@ test('plugin structure: thin assembly, injected axes, one client bundle and owne
   assert.deepEqual((await readdir(new URL('../locale/', import.meta.url))).sort(), ['en.json', 'zh.json']);
   assert.doesNotMatch(files['index.ts'], /tools\.register|create_skill/);
   // 对话查询必须保持只读：工具轴不得引用任何本地写入口（轴 import 禁令之外的第二道判据）。
-  assert.doesNotMatch(files['query-tools.ts'], /create_skill|setSkillEnabled|setSourceEnabled|importSkill|createSkill|deleteSkill|restoreTrash|assignSkillCategory|setSkillNote/);
+  assert.doesNotMatch(files['query-tools.ts'], /create_skill|setSkillEnabled|setSourceEnabled|importSkill|createSkill|deleteSkill|restoreTrash|assignSkillCategory|setSkillNote|upgradeCatalog|installCatalog/);
   // 对话受控写轴不得包含永久删除、任意创建或修改来源根路径，且必须经由确认网关。
   assert.doesNotMatch(files['action-tools.ts'], /permanentlyDeleteTrash|createSkill|create_skill|setRootPath|browseDirectories/);
   assert.match(files['action-tools.ts'], /confirm\.ask\(/);
@@ -59,6 +59,7 @@ for (const [title, file, insertion, expected, section] of [
   ['cross axis mixed type and runtime import', 'nacos.ts', 'import {type View, state} from "./core.js";', /nacos.ts imports axis core.ts/],
   ['cross axis normalized relative path', 'nacos.ts', 'export * from "./support/../core.js";', /nacos.ts imports axis core.ts/],
   ['pure module imports state owner', 'api-errors.ts', 'import { createClientOperations } from "./client-operations.js";', /client module layer §1 depends on §3/],
+  ['shared upgrade-confirm module imports state owner', 'upgrade-confirm.ts', 'import { createClientOperations } from "./client-operations.js";', /client module layer §1 depends on §3/],
   ['pure module dynamically imports view', 'api-errors.ts', 'const view = import("./nacos-ui.js");', /client module layer §1 depends on §4/],
   ['pure module reexports view', 'api-errors.ts', 'export * from "./nacos-ui.js";', /client module layer §1 depends on §4/],
 ]) test(`structural boundary rejects: ${title}`, () => {
