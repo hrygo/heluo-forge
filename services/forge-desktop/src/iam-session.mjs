@@ -4,24 +4,139 @@
  * session to a plugin's authorization page.
  *
  * A sign-in may use a partition of its own, dropped with its browsing data when
- * the attempt ends, or the one partition the process keeps (`sessionReuse`): one
- * in-memory session, so the cookie the identity platform set at a sign-in is
- * there for the next page that needs it. Nothing of it is written to disk (no
- * `persist:`), so it is gone with the process. It is dropped earlier when the
- * Host says the employee signed out, changed account, or lost the client
- * authentication the session was signed in under — the Host's word, read from its
- * stream of the session's state; the shell adds no clock of its own.
+ * the attempt ends, or the one persisted partition the shell keeps (`sessionReuse`):
+ * its metadata (`iamOrigin`, `principal`) and promoted identity cookies survive
+ * process restarts so plugins can reuse the session without re-entering
+ * credentials. It is dropped immediately when the Host says the employee signed
+ * out, changed account, or lost the client authentication the session was signed
+ * in under — the Host's word, read from its stream of the session's state; the
+ * shell adds no clock of its own.
  *
  * The handlers of a session are registered once and serve every window in it. A
  * window installs its own guard, found by the web contents a request belongs to;
  * a request that cannot be traced to a guard is refused.
  */
 import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 import { sessionEndOf, subscribeIamEvents } from './iam-events.mjs';
+import { parseWebTarget } from './navigation.mjs';
 
-/** The kept partition: in memory, the same one for the life of the process. */
-export const IAM_SESSION_PARTITION = 'forge-iam-session';
+/** The kept partition: persisted across restarts until explicit sign-out or account change. */
+export const IAM_SESSION_PARTITION = 'persist:forge-iam-session';
+export const IAM_SESSION_META_SCHEMA = 1;
+/** Match the enterprise IAM server-side browser ticket TTL (7 days) when persisting session cookies. */
+export const PERSISTED_COOKIE_TTL_SECONDS = 7 * 24 * 3600;
+
+export function parseIamSessionMeta(text) {
+  let record;
+  try {
+    record = JSON.parse(String(text));
+  } catch {
+    return null;
+  }
+  if (record === null || typeof record !== 'object' || record.schema !== IAM_SESSION_META_SCHEMA) return null;
+  const parsed = parseWebTarget(record.iamOrigin);
+  if (parsed === null || parsed.origin !== record.iamOrigin) return null;
+  const principal = typeof record.principal === 'string' && record.principal !== '' ? record.principal : null;
+  return { iamOrigin: parsed.origin, principal };
+}
+
+function createIamSessionMetaStore(path) {
+  const usable = typeof path === 'string' && path !== '';
+  return {
+    exists() {
+      return usable && existsSync(path);
+    },
+    load() {
+      if (!usable) return null;
+      try {
+        return parseIamSessionMeta(readFileSync(path, 'utf8'));
+      } catch {
+        return null;
+      }
+    },
+    save({ iamOrigin, principal = null }) {
+      if (!usable || typeof iamOrigin !== 'string' || iamOrigin === '') return false;
+      const temporary = `${path}.${randomUUID()}.tmp`;
+      try {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(
+          temporary,
+          `${JSON.stringify({ schema: IAM_SESSION_META_SCHEMA, iamOrigin, ...(principal ? { principal } : {}) })}\n`,
+          { mode: 0o600 },
+        );
+        renameSync(temporary, path);
+        return true;
+      } catch {
+        try {
+          rmSync(temporary, { force: true });
+        } catch {
+          // Best-effort cleanup of temp file.
+        }
+        return false;
+      }
+    },
+    clear() {
+      if (!usable) return;
+      try {
+        rmSync(path, { force: true });
+      } catch {
+        // Best-effort removal.
+      }
+    },
+  };
+}
+
+/**
+ * Promote session-only cookies under `iamOrigin` to persistent cookies so they
+ * survive process restarts in `persist:forge-iam-session`.
+ */
+async function persistSessionCookies(session, origin, { now, ttlSeconds, isCurrent }) {
+  if (typeof session.cookies?.get !== 'function' || typeof session.cookies?.set !== 'function') return;
+  let cookies;
+  try {
+    cookies = await session.cookies.get({ url: origin });
+  } catch {
+    return;
+  }
+  if (!Array.isArray(cookies) || !isCurrent()) return;
+  const expirationDate = Math.floor(now() / 1000) + ttlSeconds;
+  for (const cookie of cookies) {
+    if (!isCurrent()) return;
+    if (cookie === null || typeof cookie !== 'object') continue;
+    if (cookie.session !== true && cookie.expirationDate !== undefined) continue;
+    if (typeof cookie.name !== 'string' || cookie.name === '' || typeof cookie.value !== 'string') continue;
+    const details = {
+      url: origin,
+      name: cookie.name,
+      value: cookie.value,
+      path: typeof cookie.path === 'string' && cookie.path !== '' ? cookie.path : '/',
+      secure: Boolean(cookie.secure),
+      httpOnly: Boolean(cookie.httpOnly),
+      expirationDate,
+      ...(cookie.hostOnly ? {} : (typeof cookie.domain === 'string' && cookie.domain !== '' ? { domain: cookie.domain } : {})),
+      ...(typeof cookie.sameSite === 'string' && cookie.sameSite !== '' ? { sameSite: cookie.sameSite } : {}),
+    };
+    await session.cookies.set(details).catch(() => {});
+  }
+}
+
+/** Clear any leftover persisted IAM session when sessionReuse is disabled. */
+export async function clearPersistedIamSession(electron, { metaPath = null } = {}) {
+  const store = createIamSessionMetaStore(metaPath);
+  if (!store.exists()) return false;
+  store.clear();
+  try {
+    const session = electron.session.fromPartition(IAM_SESSION_PARTITION, { cache: false });
+    await session.closeAllConnections().catch(() => {});
+    await Promise.allSettled([session.clearStorageData(), session.clearCache()]);
+  } catch {
+    // Best-effort cleanup when policy turns off sessionReuse.
+  }
+  return true;
+}
 
 /**
  * The web contents a request came from, by id, or null when Electron names none.
@@ -193,23 +308,26 @@ export function createIsolatedIamSession(electron) {
  * @param {{session: object}} electron
  * @param {{onEvent?: (event: object) => void}} [options] told when the kept session is dropped, and why
  */
-export function createIamSession(electron, { onEvent = () => {} } = {}) {
+export function createIamSession(electron, { onEvent = () => {}, metaPath = null, now = () => Date.now(), cookieTtlSeconds = PERSISTED_COOKIE_TTL_SECONDS } = {}) {
   const session = electron.session.fromPartition(IAM_SESSION_PARTITION, { cache: false });
   const guards = new Map();
   const guardOf = (id) => guards.get(id);
   guardIamSession(session, guardOf);
+  const metaStore = createIamSessionMetaStore(metaPath);
+  const restored = metaStore.load();
   let watch = null;
-  // The identity platform the shell itself last signed in to, this process: the
-  // one a trusted window may go to for a sign-in. Null until then, and after a release.
-  let iamOrigin = null;
+  // The identity platform the shell last signed in to: restored from disk on restart,
+  // and cleared immediately when the Host reports sign-out or an account change.
+  let iamOrigin = restored?.iamOrigin ?? null;
   // The employee the Host reported for the session that is kept, once it has.
-  let principal = null;
+  let principal = restored?.principal ?? null;
   // The release under way, if any: one flight shared by concurrent callers and
   // waited on before a new sign-in or window reuses the partition.
   let releaseFlight = null;
   let pendingSignIn = null;
 
   async function clear() {
+    metaStore.clear();
     await session.closeAllConnections().catch(() => {});
     await Promise.allSettled([session.clearStorageData(), session.clearCache()]);
   }
@@ -239,10 +357,7 @@ export function createIamSession(electron, { onEvent = () => {} } = {}) {
     return entry;
   }
 
-  function applySignedIn({ iamOrigin: platform, workspaceSession, origin, principal: signedInPrincipal = null }) {
-    iamOrigin = platform;
-    principal = typeof signedInPrincipal === 'string' && signedInPrincipal !== '' ? signedInPrincipal : null;
-    // The stream is read from where the sign-in was made; a Host that starts again is read again.
+  function ensureWatch(workspaceSession, origin) {
     if (watch !== null && watch.workspaceSession === workspaceSession && watch.origin === origin) return;
     if (watch !== null) {
       const previous = watch;
@@ -250,6 +365,19 @@ export function createIamSession(electron, { onEvent = () => {} } = {}) {
       stopWatch(previous);
     }
     watch = startWatch(workspaceSession, origin);
+  }
+
+  function applySignedIn({ iamOrigin: platform, workspaceSession, origin, principal: signedInPrincipal = null }) {
+    iamOrigin = platform;
+    principal = typeof signedInPrincipal === 'string' && signedInPrincipal !== '' ? signedInPrincipal : null;
+    metaStore.save({ iamOrigin, principal });
+    void persistSessionCookies(session, platform, {
+      now,
+      ttlSeconds: cookieTtlSeconds,
+      isCurrent: () => iamOrigin === platform && releaseFlight === null,
+    });
+    // The stream is read from where the sign-in was made; a Host that starts again is read again.
+    ensureWatch(workspaceSession, origin);
   }
 
   const kept = {
@@ -279,12 +407,24 @@ export function createIamSession(electron, { onEvent = () => {} } = {}) {
       applySignedIn(params);
     },
 
+    /**
+     * Bind the Host's IAM event stream to a restored session after restart so
+     * sign-out or an account switch clears the persisted partition immediately.
+     */
+    attachHostWatch(workspaceSession, origin) {
+      if (iamOrigin === null || releaseFlight !== null) return;
+      ensureWatch(workspaceSession, origin);
+    },
+
     /** One view of the Host's stream: the kept session ends when the view says the employee's did. */
     observe(view) {
       if (iamOrigin === null) return undefined;
       const end = sessionEndOf(view, principal);
       if (end !== null) return kept.release(end);
-      if (typeof view?.principal === 'string' && view.principal !== '') principal = view.principal;
+      if (typeof view?.principal === 'string' && view.principal !== '' && principal !== view.principal) {
+        principal = view.principal;
+        metaStore.save({ iamOrigin, principal });
+      }
       return undefined;
     },
 

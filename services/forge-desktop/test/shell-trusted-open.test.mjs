@@ -13,7 +13,7 @@ import test from 'node:test';
 import { IAM_CHANNEL, createIamChannel } from '../src/iam-channel.mjs';
 import { IAM_SESSION_PARTITION } from '../src/iam-session.mjs';
 import { TRUSTED_OPEN } from '../src/trusted-open-codes.mjs';
-import { ORIGIN, desktopLogin, iamCallbackWithCode, iamFetchFixture, iamNavigation, tick, until, world } from './helpers/fake-electron.mjs';
+import { ORIGIN, desktopLogin, iamCallbackWithCode, iamFetchFixture, iamNavigation, temp, tick, until, world } from './helpers/fake-electron.mjs';
 
 const DOCS = 'https://docs.corp.example';
 const CALLBACK = 'http://127.0.0.1:53682/callback';
@@ -288,4 +288,63 @@ test('attaching the same handle twice handles each message once and replacing it
   second.emit('message', { channel: IAM_CHANNEL, type: 'open-trusted', id: '3', pluginId: '@heluo/forge-docs', url: AUTH_URL });
   await tick();
   assert.equal(sent.filter((message) => message.id === '3').length, 1);
+});
+
+test('after a shell restart the persisted IAM session is restored for trusted open and cleared on Host sign-out', async (t) => {
+  const metaPath = `${temp(t)}/iam-session-meta.json`;
+
+  // Shell 1 signs in with iamSessionMetaPath persisted to disk.
+  const runtimeA = host();
+  runtimeA.setPrincipal('employee-a');
+  const channelA = createIamChannel();
+  const fxA = world(t, { electron: { iamFetch: runtimeA.fetch }, iamChannel: channelA, desktopIam: POLICY, iamSessionMetaPath: metaPath });
+  await signIn(fxA);
+  t.after(() => runtimeA.streams.forEach((stream) => { try { stream.close(); } catch { /* closed */ } }));
+
+  // Shell 2 starts fresh with the same iamSessionMetaPath and never signs in again.
+  const runtimeB = host();
+  const channelB = createIamChannel();
+  const fxB = world(t, { electron: { iamFetch: runtimeB.fetch }, iamChannel: channelB, desktopIam: POLICY, iamSessionMetaPath: metaPath });
+  const baseB = hostOn(channelB);
+  assert.equal((await fxB.shell.outcome).started, true);
+  await until(() => runtimeB.requests.some(({ url }) => url.endsWith('/api/forge-iam/events')), 'Host IAM event stream attached after restart');
+
+  assert.deepEqual(await baseB.ask('r1', { pluginId: '@heluo/forge-docs', url: AUTH_URL, reason: 'docs' }), {
+    channel: IAM_CHANNEL, type: 'open-trusted-result', id: 'r1', opened: true, origin: DOCS,
+  });
+  const trustedWindow = fxB.windows.at(-1);
+  assert.equal(trustedWindow.page.webContents.session.partition, IAM_SESSION_PARTITION);
+
+  // Host pushes sign-out: restored session is cleared immediately and next openTrusted is unavailable.
+  runtimeB.push({ state: 'signed-out' });
+  await until(() => trustedWindow.destroyed, 'trusted window closed on sign-out after restart');
+  await until(() => trustedWindow.page.webContents.session.storageCleared === true, 'persisted partition cleared');
+  assert.equal((await baseB.ask('r2', { pluginId: '@heluo/forge-docs', url: AUTH_URL })).code, TRUSTED_OPEN.SESSION_UNAVAILABLE);
+  t.after(() => runtimeB.streams.forEach((stream) => { try { stream.close(); } catch { /* closed */ } }));
+});
+
+test('a failed sign-in before any kept session exists logs kept=false, and disabling sessionReuse clears persisted session', async (t) => {
+  const runtime1 = host();
+  const fx1 = world(t, { electron: { iamFetch: runtime1.fetch }, desktopIam: POLICY });
+  assert.equal((await fx1.shell.outcome).started, true);
+  assert.equal(iamNavigation(fx1.windows[0].page.webContents, 'will-frame-navigate', desktopLogin), true);
+  await tick();
+  const modal = fx1.windows[1];
+  modal.page.webContents.emit('render-process-gone', {}, { reason: 'killed', exitCode: 1 });
+  await tick();
+  assert.deepEqual(fx1.entries.filter(([, event]) => event === 'iam.login').map(([, , fields]) => fields).at(-1), {
+    event: 'finish', reason: 'failed', kept: false, iamPages: 1,
+  });
+
+  // Seed persisted metadata, then boot a shell with sessionReuse disabled.
+  const metaPath = `${temp(t)}/disabled-cleanup-meta.json`;
+  const runtimeSeed = host();
+  const fxSeed = world(t, { electron: { iamFetch: runtimeSeed.fetch }, desktopIam: POLICY, iamSessionMetaPath: metaPath });
+  await signIn(fxSeed);
+  t.after(() => runtimeSeed.streams.forEach((stream) => { try { stream.close(); } catch { /* closed */ } }));
+
+  const runtimeOff = host();
+  const fxOff = world(t, { electron: { iamFetch: runtimeOff.fetch }, desktopIam: { sessionReuse: false }, iamSessionMetaPath: metaPath });
+  assert.equal((await fxOff.shell.outcome).started, true);
+  await until(() => fxOff.sessions.some(({ partition, storageCleared }) => partition === IAM_SESSION_PARTITION && storageCleared === true), 'leftover persisted partition cleared when sessionReuse is disabled');
 });
