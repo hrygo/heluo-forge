@@ -781,4 +781,74 @@ test('mock-dop-server 完整仿真 DOP 双轨鉴权、7 路待办、三大进展
     body: JSON.stringify({ userId: uInfoObj.username }),
   })).json();
   assert.equal(afterRollback.data.some((d) => d.docId === targetDoc.docId), true);
+
+  // 13. 业务需求文档上传仿真（getFolderTreeData -> getUploadFileSize -> vrm/upload -> saveDoc 含 VP203 修订错误）
+  const treeRes = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/documentfolder/getFolderTreeData?authTree=true`, {
+    headers: docRmpBearer,
+  })).json();
+  assert.equal(treeRes.infocode, 'VP000000');
+  assert.equal(treeRes.data.resultList.childFolders[0].path, '/业务需求文档');
+  assert.equal(treeRes.data.resultList.childFolders[0].useAuth, 2);
+
+  // getUploadFileSize 传 JSON body 必报 HTTP 500 VP300500，form-urlencoded 返回 "100"
+  const badSizeRes = await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/doc/getUploadFileSize`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/json' },
+    body: JSON.stringify({ code: 'file_size' }),
+  });
+  assert.equal(badSizeRes.status, 500);
+  const okSizeJson = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/doc/getUploadFileSize`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'code=file_size',
+  })).json();
+  assert.equal(okSizeJson.data, '100');
+
+  // 上传文件 + 保存文档 + 修订模式 VP203 校验
+  const upFd = new FormData();
+  upFd.append('file', new Blob([Buffer.from('PK\x03\x04mock-docx')], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), '挡板测试业务需求.docx');
+  const upJson = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/upload`, {
+    method: 'POST',
+    headers: docRmpBearer,
+    body: upFd,
+  })).json();
+  assert.equal(upJson.infocode, 'VP000000');
+  assert.ok(upJson.data.fileid.startsWith('20261224/'));
+
+  const saveFd = new FormData();
+  saveFd.append('entityid', '55');
+  saveFd.append('viewcode', 'all');
+  saveFd.append('sparam', JSON.stringify({
+    idoc_type: '1',
+    screaterequirementcp: { file: upJson.data.fileid, file_label: upJson.data.filename },
+    rfolder: 'ID-FOLDER-BIZ-001',
+    rbelong_sys: '',
+    icreate_type: '1',
+    sdoc_source: '1',
+  }));
+  const saveJson = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/doc/saveDoc`, {
+    method: 'POST',
+    headers: docRmpBearer,
+    body: saveFd,
+  })).json();
+  assert.equal(saveJson.infocode, 'VP000000');
+  assert.ok(saveJson.data.docId.startsWith('ID-MOCK-UP-'));
+
+  const reviseFd = new FormData();
+  reviseFd.append('entityid', '55');
+  reviseFd.append('viewcode', 'all');
+  reviseFd.append('sparam', JSON.stringify({
+    idoc_type: '1',
+    screaterequirementcp: { file: upJson.data.fileid, file_label: 'REVISE_ERR_文档.docx' },
+    rfolder: 'ID-FOLDER-BIZ-001',
+  }));
+  const reviseRes = await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/doc/saveDoc`, {
+    method: 'POST',
+    headers: docRmpBearer,
+    body: reviseFd,
+  });
+  assert.equal(reviseRes.status, 500);
+  const reviseJson = await reviseRes.json();
+  assert.equal(reviseJson.infocode, 'VP203');
+  assert.ok(reviseJson.msg.includes('修订模式'));
 });

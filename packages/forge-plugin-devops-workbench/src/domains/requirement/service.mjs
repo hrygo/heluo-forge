@@ -3,7 +3,7 @@
  */
 import { Buffer } from 'node:buffer';
 import os from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 import { ERROR_CODES, toErrorEnvelope, WorkbenchError } from '../../shared/errors.mjs';
 import { MAX_DOC_INJECT_BYTES, stripHtmlToText, truncateUtf8Bytes } from '../../shared/prompt-utils.mjs';
 import { createRequirementApi } from './api.mjs';
@@ -24,6 +24,75 @@ const MAX_OA_PROPOSE_DOCS = 20;
 const MAX_OA_REQ_NAME_CHARS = 200;
 const MAX_OA_TEXT_FIELD_CHARS = 8000;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u;
+const ALLOWED_BIZ_DOC_EXTS = Object.freeze(['.doc', '.docx', '.wps']);
+const DEFAULT_UPLOAD_MAX_MB = 100;
+const DEFAULT_BIZ_FOLDER_PATH = '/业务需求文档';
+const BIZ_DOC_MIME_BY_EXT = Object.freeze({
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.doc': 'application/msword',
+  '.wps': 'application/vnd.ms-works',
+});
+
+function normalizeFolderNode(rawNode) {
+  if (!rawNode || typeof rawNode !== 'object') return null;
+  const id = String(rawNode.id ?? '').trim();
+  const name = String(rawNode.name ?? '').trim();
+  const rawPath = String(rawNode.path ?? '').trim();
+  const path = rawPath || (id === '0' ? '/' : (name ? `/${name}` : ''));
+  const useAuth = Number(rawNode.useAuth ?? 0);
+  const createAuth = Number(rawNode.createAuth ?? 0);
+  const rawChildren = Array.isArray(rawNode.childFolders) ? rawNode.childFolders : [];
+  const childFolders = rawChildren.map(normalizeFolderNode).filter(Boolean);
+  return {
+    id,
+    name: name || path || id,
+    parentId: rawNode.parentId === null || rawNode.parentId === undefined ? null : String(rawNode.parentId),
+    path,
+    useAuth,
+    createAuth,
+    // 对齐 RDP 前端 ChooseReqEntity.tsx 真实源码口径：仅 useAuth === 2 节点允许点选
+    selectable: useAuth === 2,
+    childFolders,
+  };
+}
+
+function flattenFolders(node, out = []) {
+  if (!node) return out;
+  out.push(node);
+  for (const child of node.childFolders ?? []) {
+    flattenFolders(child, out);
+  }
+  return out;
+}
+
+function pickDefaultBizFolder(root) {
+  const flat = flattenFolders(root);
+  const byPath = flat.find(
+    (n) => n.selectable && (n.path === DEFAULT_BIZ_FOLDER_PATH || n.path === '业务需求文档'),
+  );
+  if (byPath) return { id: byPath.id, name: byPath.name, path: byPath.path };
+  const byName = flat.find((n) => n.selectable && n.name === '业务需求文档');
+  if (byName) return { id: byName.id, name: byName.name, path: byName.path };
+  const firstNonRoot = flat.find((n) => n.selectable && n.id && n.id !== '0');
+  if (firstNonRoot) return { id: firstNonRoot.id, name: firstNonRoot.name, path: firstNonRoot.path };
+  const rootFallback = flat.find((n) => n.id === '0') ?? flat[0] ?? null;
+  return rootFallback
+    ? { id: rootFallback.id || '0', name: rootFallback.name || '/', path: rootFallback.path || '/' }
+    : { id: '0', name: '/', path: '/' };
+}
+
+function sanitizeUploadFileName(rawName) {
+  const cleaned = basename(String(rawName ?? ''))
+    .replaceAll('\0', '')
+    .replace(/[\r\n<>:"/\\|?*]+/gu, '_')
+    .trim();
+  return cleaned;
+}
+
+function stripFileExt(fileName) {
+  const ext = extname(fileName);
+  return ext ? fileName.slice(0, -ext.length) : fileName;
+}
 
 function formatTodayLocalDate() {
   const d = new Date();
@@ -1016,12 +1085,197 @@ export function createRequirementDomain({
     }
   }
 
+  async function resolveUploadMaxMb(sessionKey, signal) {
+    try {
+      const res = await api.getUploadFileSize({ sessionKey, code: 'file_size', signal });
+      const parsedMb = Number(res?.data);
+      if (Number.isFinite(parsedMb) && parsedMb > 0 && parsedMb <= 500) {
+        return Math.floor(parsedMb);
+      }
+    } catch {
+      // 限额接口异常时静默回退 RDP 默认 100 MB
+    }
+    return DEFAULT_UPLOAD_MAX_MB;
+  }
+
+  async function getRmpUploadMeta() {
+    runtime.assertActive();
+    const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    const signal = tracked.controller.signal;
+    try {
+      const [treeRes, maxFileSizeMb] = await Promise.all([
+        api.getFolderTreeData({ sessionKey: authState.sessionKey, authTree: true, signal }),
+        resolveUploadMaxMb(authState.sessionKey, signal),
+      ]);
+      const rawRoot = treeRes?.data?.resultList ?? null;
+      const folderTree = normalizeFolderNode(rawRoot);
+      const defaultFolder = pickDefaultBizFolder(folderTree);
+      return {
+        ok: true,
+        docType: { value: '1', label: '业务需求说明书' },
+        allowedExtensions: [...ALLOWED_BIZ_DOC_EXTS],
+        maxFileSizeMb,
+        maxFileSizeBytes: maxFileSizeMb * 1024 * 1024,
+        defaultFolder,
+        folderTree,
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function uploadBusinessReqDoc({
+    fileBuffer,
+    fileName,
+    folderId = '',
+    aiDocFlag = false,
+    docTitle = '',
+  } = {}) {
+    runtime.assertActive();
+    const cleanName = sanitizeUploadFileName(fileName);
+    if (!cleanName) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '请选择待上传的业务需求文档');
+    }
+    const ext = extname(cleanName).toLowerCase();
+    if (!ALLOWED_BIZ_DOC_EXTS.includes(ext)) {
+      throw new WorkbenchError(
+        ERROR_CODES.BAD_REQUEST,
+        `业务需求说明书仅支持 ${ALLOWED_BIZ_DOC_EXTS.join(' / ')} 格式，当前文件扩展名不支持：${ext || '无扩展名'}`,
+      );
+    }
+    const buf = Buffer.isBuffer(fileBuffer) ? fileBuffer : Buffer.from(fileBuffer ?? []);
+    if (buf.length === 0) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '待上传文档内容为空（0 字节）');
+    }
+
+    const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    const signal = tracked.controller.signal;
+    try {
+      const [treeRes, maxFileSizeMb] = await Promise.all([
+        api.getFolderTreeData({ sessionKey: authState.sessionKey, authTree: true, signal }),
+        resolveUploadMaxMb(authState.sessionKey, signal),
+      ]);
+      const maxBytes = maxFileSizeMb * 1024 * 1024;
+      if (buf.length > maxBytes) {
+        throw new WorkbenchError(
+          ERROR_CODES.BAD_REQUEST,
+          `上传文件体积超出 RDP 允许上限（最大 ${maxFileSizeMb} MB）`,
+        );
+      }
+
+      const folderTree = normalizeFolderNode(treeRes?.data?.resultList ?? null);
+      const flatFolders = flattenFolders(folderTree);
+      const requestedFolderId = String(folderId ?? '').trim();
+      let resolvedFolder;
+      if (requestedFolderId) {
+        const matched = flatFolders.find((n) => n.id === requestedFolderId);
+        if (matched) {
+          if (!matched.selectable) {
+            throw new WorkbenchError(
+              ERROR_CODES.BAD_REQUEST,
+              `所选目录「${matched.path || matched.name}」无上传权限（需 useAuth=2），请选择其他有权限的目录`,
+            );
+          }
+          resolvedFolder = { id: matched.id, name: matched.name, path: matched.path };
+        } else {
+          resolvedFolder = { id: requestedFolderId, name: requestedFolderId, path: requestedFolderId };
+        }
+      } else {
+        resolvedFolder = pickDefaultBizFolder(folderTree);
+      }
+
+      const mimeType = BIZ_DOC_MIME_BY_EXT[ext] || 'application/octet-stream';
+      const uploadRes = await api.uploadDocFile({
+        sessionKey: authState.sessionKey,
+        fileBuffer: buf,
+        fileName: cleanName,
+        mimeType,
+        signal,
+      });
+      const fileid = String(uploadRes?.data?.fileid ?? '').trim();
+      const uploadedName = String(uploadRes?.data?.filename ?? cleanName).trim() || cleanName;
+
+      // 仅支持业务需求说明书（idoc_type="1"）；需求澄清交付卡片场景设置 ai_doc_flag="1"（不传 aidoctplDocId）
+      const cleanTitle = String(docTitle ?? '').trim() || stripFileExt(uploadedName);
+      const sparam = aiDocFlag
+        ? {
+          sname: cleanTitle,
+          file: fileid,
+          file_label: uploadedName,
+          ai_doc_flag: '1',
+          rbelong_sys: '',
+          rfolder: resolvedFolder.id,
+          icreate_type: '3',
+          idoc_type: '1',
+        }
+        : {
+          idoc_type: '1',
+          screaterequirementcp: { file: fileid, file_label: uploadedName },
+          rfolder: resolvedFolder.id,
+          rbelong_sys: '',
+          icreate_type: '1',
+          sdoc_source: '1',
+        };
+
+      const saveRes = await api.saveDoc({
+        sessionKey: authState.sessionKey,
+        sparam,
+        entityid: '55',
+        viewcode: 'all',
+        signal,
+      });
+      const docId = String(saveRes?.data?.docId ?? '').trim();
+      const iid = String(saveRes?.data?.iid ?? '').trim();
+      const portalLinks = runtime.portalLinks;
+
+      logger?.('workbench.rmp.doc_uploaded', {
+        docType: '1',
+        aiDocFlag: Boolean(aiDocFlag),
+        byteSize: buf.length,
+        hasDocId: Boolean(docId),
+        outcome: 'ok',
+      });
+
+      return {
+        ok: true,
+        iid,
+        docId,
+        fileId: fileid,
+        fileName: uploadedName,
+        docType: '1',
+        docTypeLabel: '业务需求说明书',
+        aiDocFlag: Boolean(aiDocFlag),
+        folder: resolvedFolder,
+        portalUrl: docId ? portalLinks.rdpDocDetailUrl(docId) : portalLinks.rdpPortalUrl(),
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function uploadDeliverableToRdp({ deliveryId, folderId = '' } = {}) {
+    runtime.assertActive();
+    const bin = deliverableRegistry.readDeliveryBinary(deliveryId);
+    return uploadBusinessReqDoc({
+      fileBuffer: bin.buffer,
+      fileName: bin.fileName,
+      folderId,
+      aiDocFlag: true,
+      docTitle: bin.docTitle || '',
+    });
+  }
+
   return Object.freeze({
     getRequirements,
     searchRmpDocs,
     listMyReqDocs,
     listProposableOaDocs,
     proposeOaRequirement,
+    getRmpUploadMeta,
+    uploadBusinessReqDoc,
+    uploadDeliverableToRdp,
     getRmpOutline,
     readRequirementDetail,
     readRequirementStories,

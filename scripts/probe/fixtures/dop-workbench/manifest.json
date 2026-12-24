@@ -340,5 +340,11 @@
     "source": "synthetic-p0-20261223",
     "bytes": 8624,
     "note": "RDP 需求文档分页 POST /rdp/vpgatway/vrmprovider/vrm/doc/listPage 纯合成脱敏样本（12条覆盖2页、19位inamerolevpval、_writingtask='1'及真实字段名）"
+  },
+  {
+    "file": "rdp_folder_tree.json",
+    "source": "synthetic-p0-20261224",
+    "bytes": 2539,
+    "note": "RDP 需求文档目录树 GET /rdp/vpgatway/vrmprovider/vrm/documentfolder/getFolderTreeData 纯合成脱敏样本（含默认 /业务需求文档 及 useAuth=2/0 权限层级）"
   }
 ]

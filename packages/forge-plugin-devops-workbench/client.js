@@ -336,6 +336,15 @@ window.__ModuleLoader__.load({
 .heluo-wb-item.selected{border-color:var(--wb-blue);background:var(--wb-blue-soft)}
 .heluo-wb-oa-batch{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 9px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--wb-blue-border);background:var(--wb-blue-soft);font-size:11.5px;color:var(--wb-text)}
 .heluo-wb-doc-chk{margin:0;width:14px;height:14px;accent-color:var(--wb-blue);cursor:pointer;flex-shrink:0}
+.heluo-wb-upload-zone{border:1.5px dashed var(--wb-border-hover);border-radius:var(--dsw-radius-md,8px);padding:12px;text-align:center;background:var(--wb-sub-bg);cursor:pointer;display:flex;flex-direction:column;gap:4px;align-items:center}
+.heluo-wb-upload-zone.has-file{border-color:var(--wb-blue);background:var(--wb-blue-soft)}
+.heluo-wb-folder-box{display:flex;flex-direction:column;gap:6px}
+.heluo-wb-folder-cur{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--wb-border);background:var(--wb-sub-bg);font-size:12px;color:var(--wb-text)}
+.heluo-wb-folder-tree{max-height:180px;overflow-y:auto;border:1px solid var(--wb-border);border-radius:var(--dsw-radius-md,8px);background:var(--wb-surface);padding:5px;display:flex;flex-direction:column;gap:2px}
+.heluo-wb-folder-node{width:100%;text-align:left;border:none;background:transparent;color:var(--wb-text);border-radius:var(--dsw-radius-sm,6px);padding:4px 7px;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer}
+.heluo-wb-folder-node:hover:not(:disabled){background:var(--wb-hover-fill)}
+.heluo-wb-folder-node.selected{background:var(--wb-blue-soft);color:var(--wb-blue);font-weight:600}
+.heluo-wb-folder-node.disabled,.heluo-wb-folder-node:disabled{color:var(--wb-text-muted);opacity:.65;cursor:not-allowed}
 .heluo-wb-item-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .heluo-wb-item-code{font-family:var(--wb-mono);font-size:11.5px;font-weight:700;color:var(--wb-blue)}
 .heluo-wb-item-title{font-size:13px;font-weight:600;color:var(--wb-text);line-height:1.4;word-break:break-word}
@@ -608,6 +617,16 @@ ${CFG_CSS}`;
 .heluo-wb-dlv-btn:disabled{opacity:.55;cursor:not-allowed}
 .heluo-wb-dlv-status{font-size:12px;color:var(--dsw-alias-state-success-primary)}
 .heluo-wb-dlv-status.err{color:var(--dsw-alias-state-error-primary)}
+.heluo-wb-dlv-link{font-size:12px;color:var(--dsw-alias-state-business-primary);text-decoration:none;font-weight:600;cursor:pointer}
+.heluo-wb-dlv-link:hover{text-decoration:underline}
+.heluo-wb-dlv-rdp-panel{margin-top:4px;padding:9px 10px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2);display:flex;flex-direction:column;gap:7px}
+.heluo-wb-dlv-folder-cur{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:var(--dsw-radius-sm,6px);border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);font-size:12px;color:var(--dsw-alias-label-primary)}
+.heluo-wb-dlv-folder-tree{max-height:160px;overflow-y:auto;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-layer-1);padding:4px;display:flex;flex-direction:column;gap:2px}
+.heluo-wb-dlv-folder-node{width:100%;text-align:left;border:none;background:transparent;color:var(--dsw-alias-label-primary);border-radius:var(--dsw-radius-xs,5px);padding:4px 7px;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer}
+.heluo-wb-dlv-folder-node:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover)}
+.heluo-wb-dlv-folder-node.selected{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-state-business-primary);font-weight:600}
+.heluo-wb-dlv-folder-node:disabled{color:var(--dsw-alias-label-secondary);opacity:.6;cursor:not-allowed}
+.heluo-wb-dlv-input{width:100%;box-sizing:border-box;height:28px;padding:0 8px;border-radius:var(--dsw-radius-sm,6px);border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:12px}
 .heluo-wb-toolrow{
   border-radius:var(--dsw-radius-md,8px);border:1px solid var(--dsw-alias-border-l3);
   background:var(--dsw-alias-bg-layer-1);padding:7px 10px;font-size:12.5px;
@@ -1057,6 +1076,46 @@ ${CFG_CSS}`;
       getDevChangeDetail: (changeId, query = null, opts = {}) =>
         apiRequest(`/dev/changes/${encodeURIComponent(String(changeId ?? ''))}/detail`, { ...opts, query }),
       listMyReqDocs: (query, opts = {}) => apiRequest('/rmp/my-docs', { ...opts, query }),
+      getRmpUploadMeta: (opts = {}) => apiRequest('/rmp/upload-meta', opts),
+      async uploadBusinessReqDoc({ file, fileName, folderId = '', aiDocFlag = false, docTitle = '', signal } = {}) {
+        const fetchFn = globalThis.fetch;
+        if (typeof fetchFn !== 'function') {
+          throw new Error('Browser fetch is unavailable');
+        }
+        const params = new URLSearchParams();
+        if (fileName) params.set('fileName', String(fileName));
+        if (folderId) params.set('folderId', String(folderId));
+        if (aiDocFlag) params.set('aiDocFlag', '1');
+        if (docTitle) params.set('docTitle', String(docTitle));
+        const qs = params.toString();
+        const url = `${API_PREFIX}/rmp/docs/upload${qs ? `?${qs}` : ''}`;
+        const init = {
+          method: 'POST',
+          headers: {
+            [REQUEST_HEADER]: '1',
+            'content-type': 'application/octet-stream',
+          },
+          body: file,
+          credentials: 'same-origin',
+        };
+        if (signal) init.signal = signal;
+        const res = await fetchFn(url, init);
+        const data = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+        if (!res.ok || data?.ok === false) {
+          const msg = data?.error?.message || `HTTP ${res.status}`;
+          const err = new Error(msg);
+          err.code = data?.error?.code || 'HTTP_ERROR';
+          err.httpStatus = res.status;
+          throw err;
+        }
+        return data;
+      },
+      uploadDeliverableToRdp: (deliveryId, body = {}, opts = {}) =>
+        apiRequest(`/deliverables/${encodeURIComponent(String(deliveryId ?? ''))}/upload-rdp`, {
+          ...opts,
+          method: 'POST',
+          body,
+        }),
       listTemplates: (opts = {}) => apiRequest('/templates', opts),
       listRequirementAttachments: (requirementId, opts = {}) =>
         apiRequest(`/requirements/${encodeURIComponent(String(requirementId ?? ''))}/attachments`, opts),
@@ -3242,6 +3301,375 @@ ${CFG_CSS}`;
       return sorted.map((it, idx) => ({ ...it, isDefault: idx === defaultIdx }));
     }
 
+    const BIZ_DOC_UPLOAD_EXTS = ['.doc', '.docx', '.wps'];
+
+    function flattenFolderNodesForUi(rootNode, depth = 0, out = []) {
+      if (!rootNode || typeof rootNode !== 'object') return out;
+      out.push({ node: rootNode, depth });
+      const children = Array.isArray(rootNode.childFolders) ? rootNode.childFolders : [];
+      for (const child of children) {
+        flattenFolderNodesForUi(child, depth + 1, out);
+      }
+      return out;
+    }
+
+    function RdpFolderPicker({
+      folderTree,
+      selectedFolder,
+      onSelect,
+      loading = false,
+      error = '',
+      onRetry,
+      compact = false,
+      disabled = false,
+      testIdPrefix = 'wb-rdp-folder',
+    }) {
+      const [expanded, setExpanded] = useState(false);
+      const [keyword, setKeyword] = useState('');
+      const allRows = useMemo(() => flattenFolderNodesForUi(folderTree), [folderTree]);
+      const cleanKw = keyword.trim().toLowerCase();
+      const visibleRows = useMemo(() => {
+        if (!cleanKw) return allRows;
+        return allRows.filter(({ node }) => {
+          const name = String(node.name ?? '').toLowerCase();
+          const path = String(node.path ?? '').toLowerCase();
+          return name.includes(cleanKw) || path.includes(cleanKw);
+        });
+      }, [allRows, cleanKw]);
+
+      const curClass = compact ? 'heluo-wb-dlv-folder-cur' : 'heluo-wb-folder-cur';
+      const treeClass = compact ? 'heluo-wb-dlv-folder-tree' : 'heluo-wb-folder-tree';
+      const nodeClass = compact ? 'heluo-wb-dlv-folder-node' : 'heluo-wb-folder-node';
+      const inputClass = compact ? 'heluo-wb-dlv-input' : 'heluo-wb-input';
+      const toggleBtnClass = compact ? 'heluo-wb-dlv-btn' : 'heluo-wb-btn-sm';
+
+      return h(
+        'div',
+        { className: 'heluo-wb-folder-box', 'data-testid': `${testIdPrefix}-picker` },
+        h(
+          'div',
+          { className: curClass },
+          h(
+            'span',
+            { 'data-testid': `${testIdPrefix}-current`, style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+            loading
+              ? '正在加载目录树…'
+              : (selectedFolder?.path || selectedFolder?.name || '/业务需求文档'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: toggleBtnClass,
+              style: compact ? { height: '24px', padding: '0 8px', fontSize: '11px' } : undefined,
+              'data-testid': `${testIdPrefix}-toggle`,
+              disabled: disabled || loading || !folderTree,
+              onClick: () => setExpanded((v) => !v),
+            },
+            expanded ? '收起目录 ▴' : '更改目录 ▾',
+          ),
+        ),
+        error
+          ? h(
+            'div',
+            { className: compact ? 'heluo-wb-dlv-status err' : 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 } },
+            h('span', null, error),
+            onRetry
+              ? h('button', { type: 'button', className: toggleBtnClass, onClick: onRetry }, '重试')
+              : null,
+          )
+          : null,
+        expanded && folderTree
+          ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: '5px' }, 'data-testid': `${testIdPrefix}-tree-wrap` },
+            h('input', {
+              type: 'search',
+              className: inputClass,
+              'data-testid': `${testIdPrefix}-search`,
+              placeholder: '筛选文件夹名称或路径…',
+              value: keyword,
+              onChange: (e) => setKeyword(e.target.value),
+            }),
+            h(
+              'div',
+              { className: treeClass, role: 'listbox', 'aria-label': 'RDP 文件夹列表', 'data-testid': `${testIdPrefix}-tree` },
+              visibleRows.length === 0
+                ? h('div', { style: { padding: '8px', fontSize: '11.5px', opacity: 0.7, textAlign: 'center' } }, '未找到匹配的文件夹')
+                : visibleRows.map(({ node, depth }) => {
+                  const canPick = Boolean(node.selectable);
+                  const isSel = Boolean(selectedFolder?.id && selectedFolder.id === node.id);
+                  const padLeft = cleanKw ? 8 : Math.min(8 + depth * 14, 72);
+                  return h(
+                    'button',
+                    {
+                      key: node.id || node.path,
+                      type: 'button',
+                      role: 'option',
+                      'aria-selected': isSel,
+                      disabled: !canPick || disabled,
+                      className: `${nodeClass}${isSel ? ' selected' : ''}${!canPick ? ' disabled' : ''}`,
+                      style: { paddingLeft: `${padLeft}px` },
+                      'data-testid': `${testIdPrefix}-node-${node.id}`,
+                      onClick: () => {
+                        if (!canPick || disabled) return;
+                        onSelect({ id: node.id, name: node.name, path: node.path });
+                        setExpanded(false);
+                      },
+                    },
+                    h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, cleanKw ? (node.path || node.name) : node.name),
+                    h(
+                      'span',
+                      { style: { fontSize: '10.5px', opacity: 0.72, flexShrink: 0 } },
+                      isSel ? '已选' : (canPick ? '' : '无权'),
+                    ),
+                  );
+                }),
+            ),
+          )
+          : null,
+      );
+    }
+
+    function RdpDocUploadModal({ onClose, onUploaded }) {
+      const dialogRef = useRef(null);
+      const fileInputRef = useRef(null);
+      const [metaLoading, setMetaLoading] = useState(true);
+      const [metaError, setMetaError] = useState('');
+      const [uploadMeta, setUploadMeta] = useState(null);
+      const [selectedFolder, setSelectedFolder] = useState({ id: '', name: '业务需求文档', path: '/业务需求文档' });
+      const [selectedFile, setSelectedFile] = useState(null);
+      const [uploading, setUploading] = useState(false);
+      const [errorMsg, setErrorMsg] = useState('');
+      const [uploadedResult, setUploadedResult] = useState(null);
+
+      useDialogA11y({ open: true, onClose, busy: uploading, containerRef: dialogRef });
+
+      const loadMeta = useCallback(async () => {
+        setMetaLoading(true);
+        setMetaError('');
+        try {
+          const res = await workbenchApi.getRmpUploadMeta();
+          setUploadMeta(res);
+          if (res?.defaultFolder) {
+            setSelectedFolder(res.defaultFolder);
+          }
+        } catch (err) {
+          setMetaError(err?.message || '读取 RDP 目录树失败');
+        } finally {
+          setMetaLoading(false);
+        }
+      }, []);
+
+      useEffect(() => {
+        void loadMeta();
+      }, [loadMeta]);
+
+      const maxMb = Number(uploadMeta?.maxFileSizeMb) || 100;
+      const maxBytes = Number(uploadMeta?.maxFileSizeBytes) || (maxMb * 1024 * 1024);
+
+      const handlePickFile = (file) => {
+        setErrorMsg('');
+        setUploadedResult(null);
+        if (!file) return;
+        const name = String(file.name ?? '').trim();
+        const dotIdx = name.lastIndexOf('.');
+        const ext = dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : '';
+        if (!BIZ_DOC_UPLOAD_EXTS.includes(ext)) {
+          setSelectedFile(null);
+          setErrorMsg(`业务需求说明书仅支持 ${BIZ_DOC_UPLOAD_EXTS.join(' / ')} 格式`);
+          return;
+        }
+        const size = Number(file.size ?? 0);
+        if (size <= 0) {
+          setSelectedFile(null);
+          setErrorMsg('所选文档为空文件（0 字节），请重新选择');
+          return;
+        }
+        if (size > maxBytes) {
+          setSelectedFile(null);
+          setErrorMsg(`文档体积超过上限（最大 ${maxMb} MB）`);
+          return;
+        }
+        setSelectedFile(file);
+      };
+
+      const handleSubmit = async () => {
+        if (!selectedFile || uploading) return;
+        setUploading(true);
+        setErrorMsg('');
+        try {
+          const res = await workbenchApi.uploadBusinessReqDoc({
+            file: selectedFile,
+            fileName: selectedFile.name,
+            folderId: selectedFolder?.id || '',
+            aiDocFlag: false,
+          });
+          setUploadedResult(res);
+          if (typeof onUploaded === 'function') {
+            onUploaded(res);
+          }
+        } catch (err) {
+          setErrorMsg(err?.message || '上传失败，请稍后重试');
+        } finally {
+          setUploading(false);
+        }
+      };
+
+      const uploadedHref = sanitizePortalHref(uploadedResult?.portalUrl);
+
+      return h(
+        'div',
+        {
+          className: 'heluo-wb-modal-backdrop',
+          'data-testid': 'wb-rdp-upload-modal',
+          onMouseDown: (e) => {
+            if (e.target === e.currentTarget && !uploading) onClose();
+          },
+        },
+        h(
+          'div',
+          { ref: dialogRef, tabIndex: -1, className: 'heluo-wb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '上传业务需求文档' },
+          h(
+            'div',
+            { className: 'heluo-wb-modal-head' },
+            h('span', null, '上传业务需求文档'),
+            h('button', { type: 'button', className: 'heluo-wb-modal-close', disabled: uploading, onClick: onClose, 'aria-label': '关闭' }, '×'),
+          ),
+          h(
+            'div',
+            { className: 'heluo-wb-modal-body' },
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+              h('div', { style: { fontSize: '12px', fontWeight: 600, color: 'var(--wb-text)' } }, '文档类型'),
+              h(
+                'div',
+                { className: 'heluo-wb-folder-cur', 'data-testid': 'wb-rdp-upload-doctype' },
+                h('span', null, '业务需求说明书'),
+                h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue' }, '固定类型'),
+              ),
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+              h(
+                'div',
+                { style: { fontSize: '12px', fontWeight: 600, color: 'var(--wb-text)', display: 'flex', justifyContent: 'space-between', gap: '6px' } },
+                h('span', null, '选择本地文档 *'),
+                h('span', { style: { fontWeight: 400, fontSize: '11px', color: 'var(--wb-text-muted)' } }, `支持 .doc/.docx/.wps（上限 ${maxMb} MB）`),
+              ),
+              h('input', {
+                ref: fileInputRef,
+                type: 'file',
+                accept: '.doc,.docx,.wps',
+                style: { display: 'none' },
+                'data-testid': 'wb-rdp-upload-file-input',
+                onChange: (e) => {
+                  const f = e?.target?.files?.[0] ?? null;
+                  handlePickFile(f);
+                },
+              }),
+              h(
+                'div',
+                {
+                  className: `heluo-wb-upload-zone${selectedFile ? ' has-file' : ''}`,
+                  'data-testid': 'wb-rdp-upload-dropzone',
+                  onClick: () => {
+                    if (!uploading) fileInputRef.current?.click?.();
+                  },
+                  onDragOver: (e) => {
+                    e?.preventDefault?.();
+                  },
+                  onDrop: (e) => {
+                    e?.preventDefault?.();
+                    if (uploading) return;
+                    const f = e?.dataTransfer?.files?.[0] ?? null;
+                    handlePickFile(f);
+                  },
+                },
+                selectedFile
+                  ? h(
+                    React.Fragment,
+                    null,
+                    h('strong', { style: { fontSize: '12.5px', color: 'var(--wb-text)' } }, selectedFile.name),
+                    h('span', { style: { fontSize: '11px', color: 'var(--wb-text-muted)' } }, `${formatByteSize(selectedFile.size)} · 点击可重新选择`),
+                  )
+                  : h(
+                    React.Fragment,
+                    null,
+                    h('span', { style: { fontSize: '12.5px', fontWeight: 600, color: 'var(--wb-text)' } }, '点击选择或拖拽业务需求文档至此'),
+                    h('span', { style: { fontSize: '11px', color: 'var(--wb-text-muted)' } }, '上传前请确认 Word 未开启修订模式'),
+                  ),
+              ),
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+              h('div', { style: { fontSize: '12px', fontWeight: 600, color: 'var(--wb-text)' } }, '所属文件夹 *（默认 /业务需求文档，可更改）'),
+              h(RdpFolderPicker, {
+                folderTree: uploadMeta?.folderTree ?? null,
+                selectedFolder,
+                onSelect: setSelectedFolder,
+                loading: metaLoading,
+                error: metaError,
+                onRetry: () => void loadMeta(),
+                disabled: uploading,
+                testIdPrefix: 'wb-rdp-upload-folder',
+              }),
+            ),
+            errorMsg
+              ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 }, 'data-testid': 'wb-rdp-upload-error' }, errorMsg)
+              : null,
+            uploadedResult
+              ? h(
+                'div',
+                { className: 'heluo-wb-banner', style: { margin: 0 }, 'data-testid': 'wb-rdp-upload-success' },
+                h('span', null, `已上传至 ${uploadedResult.folder?.path || '/业务需求文档'}（v0.1.0）`),
+                uploadedHref
+                  ? h(
+                    'a',
+                    {
+                      href: uploadedHref,
+                      target: '_blank',
+                      rel: 'noopener noreferrer',
+                      className: 'heluo-wb-link',
+                      'data-testid': 'wb-rdp-upload-open-link',
+                      onClick: (e) => {
+                        e.preventDefault();
+                        openExternalUrl(uploadedHref);
+                      },
+                    },
+                    '查看文档 ↗',
+                  )
+                  : null,
+              )
+              : null,
+          ),
+          h(
+            'div',
+            { className: 'heluo-wb-modal-foot' },
+            h(
+              'button',
+              { type: 'button', className: 'heluo-wb-btn-sm', disabled: uploading, onClick: onClose },
+              uploadedResult ? '完成' : '取消',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-btn-sm heluo-wb-btn-primary',
+                'data-testid': 'wb-rdp-upload-submit',
+                disabled: uploading || metaLoading || !selectedFile,
+                onClick: () => void handleSubmit(),
+              },
+              uploading ? '上传中…' : '确认上传',
+            ),
+          ),
+        ),
+      );
+    }
+
     function RequirementDomain({
       reqData,
       myDocsData,
@@ -3259,6 +3687,7 @@ ${CFG_CSS}`;
       onToggleOaDocSelect,
       onClearOaDocSelection,
       onTriggerOaApprove,
+      onOpenDocUpload,
       busyAction = false,
       reqListView,
       search,
@@ -3361,23 +3790,37 @@ ${CFG_CSS}`;
                   onChange: onMyDocScopeChange,
                   testIdPrefix: 'wb-mydoc-scope',
                 }),
-                rdpPortalHref
-                  ? h(
-                    'a',
+                h(
+                  'div',
+                  { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                  h(
+                    'button',
                     {
-                      href: rdpPortalHref,
-                      target: '_blank',
-                      rel: 'noopener noreferrer',
-                      className: 'heluo-wb-sso-link',
-                      'data-testid': 'wb-mydoc-portal-btn',
-                      onClick: (e) => {
-                        e.preventDefault();
-                        openExternalUrl(rdpPortalHref);
-                      },
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm',
+                      'data-testid': 'wb-mydoc-upload-btn',
+                      onClick: onOpenDocUpload,
                     },
-                    '需求平台 ↗',
-                  )
-                  : null,
+                    '上传文档',
+                  ),
+                  rdpPortalHref
+                    ? h(
+                      'a',
+                      {
+                        href: rdpPortalHref,
+                        target: '_blank',
+                        rel: 'noopener noreferrer',
+                        className: 'heluo-wb-sso-link',
+                        'data-testid': 'wb-mydoc-portal-btn',
+                        onClick: (e) => {
+                          e.preventDefault();
+                          openExternalUrl(rdpPortalHref);
+                        },
+                      },
+                      '需求平台 ↗',
+                    )
+                    : null,
+                ),
               ),
               h(
                 'div',
@@ -5450,6 +5893,7 @@ ${CFG_CSS}`;
           onToggleOaDocSelect: ctx.handleToggleOaDocSelect,
           onClearOaDocSelection: ctx.handleClearOaDocSelection,
           onTriggerOaApprove: ctx.handleTriggerOaApprove,
+          onOpenDocUpload: () => ctx.setShowUploadDocModal(true),
           busyAction: ctx.busyAction,
           reqListView: ctx.reqListView,
           search: ctx.reqSearch,
@@ -5686,6 +6130,12 @@ ${CFG_CSS}`;
       const deliveries = Array.isArray(data?.deliveries) ? data.deliveries : [];
       const [busyId, setBusyId] = useState('');
       const [statusById, setStatusById] = useState({});
+      const [rdpOpenId, setRdpOpenId] = useState('');
+      const [rdpMeta, setRdpMeta] = useState(null);
+      const [rdpMetaLoading, setRdpMetaLoading] = useState(false);
+      const [rdpMetaError, setRdpMetaError] = useState('');
+      const [rdpFolderById, setRdpFolderById] = useState({});
+      const [rdpUploadedById, setRdpUploadedById] = useState({});
       const busyRef = useRef(false);
 
       useEffect(() => {
@@ -5700,6 +6150,65 @@ ${CFG_CSS}`;
       const workspaceFiles = props?.workspaceFiles ?? hostSvcs?.workspaceFiles ?? null;
       const fileActions = props?.fileActions ?? hostSvcs?.fileActions ?? null;
       const downloadBlob = props?.downloadBlob ?? workbenchApi.downloadDeliverableBlob;
+
+      const loadRdpUploadMeta = async (deliveryId) => {
+        setRdpMetaLoading(true);
+        setRdpMetaError('');
+        try {
+          const meta = await workbenchApi.getRmpUploadMeta();
+          setRdpMeta(meta);
+          if (meta?.defaultFolder) {
+            setRdpFolderById((prev) => (prev[deliveryId] ? prev : { ...prev, [deliveryId]: meta.defaultFolder }));
+          }
+        } catch (err) {
+          setRdpMetaError(err?.message || '读取 RDP 目录树失败');
+        } finally {
+          setRdpMetaLoading(false);
+        }
+      };
+
+      const handleOpenRdpPanel = async (dlv) => {
+        if (rdpOpenId === dlv.deliveryId) {
+          setRdpOpenId('');
+          return;
+        }
+        setRdpOpenId(dlv.deliveryId);
+        if (!rdpMeta) {
+          await loadRdpUploadMeta(dlv.deliveryId);
+        } else if (rdpMeta?.defaultFolder && !rdpFolderById[dlv.deliveryId]) {
+          setRdpFolderById((prev) => ({ ...prev, [dlv.deliveryId]: rdpMeta.defaultFolder }));
+        }
+      };
+
+      const handleConfirmUploadToRdp = async (dlv) => {
+        if (busyRef.current) return;
+        busyRef.current = true;
+        setBusyId(`rdp:${dlv.deliveryId}`);
+        setStatusById((prev) => ({ ...prev, [dlv.deliveryId]: { tone: 'info', text: '' } }));
+        try {
+          const chosenFolder = rdpFolderById[dlv.deliveryId] ?? rdpMeta?.defaultFolder ?? null;
+          const res = await workbenchApi.uploadDeliverableToRdp(dlv.deliveryId, {
+            folderId: chosenFolder?.id || '',
+          });
+          setRdpUploadedById((prev) => ({ ...prev, [dlv.deliveryId]: res }));
+          setRdpOpenId('');
+          setStatusById((prev) => ({
+            ...prev,
+            [dlv.deliveryId]: {
+              tone: 'ok',
+              text: `已上传至 ${res?.folder?.path || '/业务需求文档'}`,
+            },
+          }));
+        } catch (err) {
+          setStatusById((prev) => ({
+            ...prev,
+            [dlv.deliveryId]: { tone: 'err', text: err?.message || '上传至需求平台失败，请重试' },
+          }));
+        } finally {
+          busyRef.current = false;
+          setBusyId('');
+        }
+      };
 
       const handleDownload = async (dlv) => {
         if (busyRef.current) return;
@@ -5736,7 +6245,14 @@ ${CFG_CSS}`;
         { className: 'heluo-wb-dlv-wrap', 'data-testid': 'wb-req-deliverable-list' },
         deliveries.map((dlv) => {
           const isBusy = busyId === dlv.deliveryId;
+          const isUploadingRdp = busyId === `rdp:${dlv.deliveryId}`;
+          const isRdpPanelOpen = rdpOpenId === dlv.deliveryId;
           const st = statusById[dlv.deliveryId];
+          const uploadedRdp = rdpUploadedById[dlv.deliveryId] ?? null;
+          const uploadedHref = sanitizePortalHref(uploadedRdp?.portalUrl);
+          const selectedFolder = rdpFolderById[dlv.deliveryId]
+            ?? rdpMeta?.defaultFolder
+            ?? { id: '', name: '业务需求文档', path: '/业务需求文档' };
           const refs = [
             ...(dlv.reqCode ? [`需求:${dlv.reqCode}`] : []),
             ...(Array.isArray(dlv.sourceRefs) ? dlv.sourceRefs : []),
@@ -5810,10 +6326,83 @@ ${CFG_CSS}`;
                   '侧边栏预览',
                 )
                 : null,
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-dlv-btn',
+                  'data-testid': 'wb-dlv-upload-rdp-btn',
+                  disabled: Boolean(busyId),
+                  onClick: () => void handleOpenRdpPanel(dlv),
+                },
+                isUploadingRdp ? '上传中...' : (uploadedRdp ? '再次上传至需求平台' : '上传至需求平台'),
+              ),
               st?.text
-                ? h('span', { className: `heluo-wb-dlv-status${st.tone === 'err' ? ' err' : ''}` }, st.text)
+                ? h('span', { className: `heluo-wb-dlv-status${st.tone === 'err' ? ' err' : ''}`, 'data-testid': 'wb-dlv-status' }, st.text)
+                : null,
+              uploadedHref
+                ? h(
+                  'a',
+                  {
+                    href: uploadedHref,
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    className: 'heluo-wb-dlv-link',
+                    'data-testid': 'wb-dlv-rdp-open-link',
+                    onClick: (e) => {
+                      e.preventDefault();
+                      openExternalUrl(uploadedHref);
+                    },
+                  },
+                  '查看文档 ↗',
+                )
                 : null,
             ),
+            isRdpPanelOpen
+              ? h(
+                'div',
+                { className: 'heluo-wb-dlv-rdp-panel', 'data-testid': 'wb-dlv-rdp-panel' },
+                h('div', { style: { fontSize: '11.5px', fontWeight: 600 } }, '选择归档目录（业务需求说明书 · 默认 /业务需求文档）'),
+                h(RdpFolderPicker, {
+                  folderTree: rdpMeta?.folderTree ?? null,
+                  selectedFolder,
+                  onSelect: (folder) => setRdpFolderById((prev) => ({ ...prev, [dlv.deliveryId]: folder })),
+                  loading: rdpMetaLoading,
+                  error: rdpMetaError,
+                  onRetry: () => void loadRdpUploadMeta(dlv.deliveryId),
+                  compact: true,
+                  disabled: Boolean(busyId),
+                  testIdPrefix: 'wb-dlv-folder',
+                }),
+                h(
+                  'div',
+                  { style: { display: 'flex', justifyContent: 'flex-end', gap: '6px' } },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-dlv-btn',
+                      style: { height: '26px', fontSize: '11.5px' },
+                      disabled: Boolean(busyId),
+                      onClick: () => setRdpOpenId(''),
+                    },
+                    '取消',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-dlv-btn primary',
+                      style: { height: '26px', fontSize: '11.5px' },
+                      'data-testid': 'wb-dlv-rdp-confirm-btn',
+                      disabled: Boolean(busyId) || rdpMetaLoading,
+                      onClick: () => void handleConfirmUploadToRdp(dlv),
+                    },
+                    isUploadingRdp ? '上传中…' : '确认上传',
+                  ),
+                ),
+              )
+              : null,
           );
         }),
       );
@@ -5910,6 +6499,7 @@ ${CFG_CSS}`;
       const [showTodos, setShowTodos] = useState(false);
       const [showCustomize, setShowCustomize] = useState(false);
       const [showClarifyModal, setShowClarifyModal] = useState(false);
+      const [showUploadDocModal, setShowUploadDocModal] = useState(false);
       const [pendingPrompt, setPendingPrompt] = useState(null);
       const [pendingLocalFiles, setPendingLocalFiles] = useState([]);
       const [showManualSignInGuide, setShowManualSignInGuide] = useState(false);
@@ -6606,6 +7196,7 @@ ${CFG_CSS}`;
                     handleToggleOaDocSelect,
                     handleClearOaDocSelection,
                     handleTriggerOaApprove,
+                    setShowUploadDocModal,
                     busyAction,
                     reqListView,
                     reqSearch,
@@ -6645,6 +7236,15 @@ ${CFG_CSS}`;
             onClose: () => setShowClarifyModal(false),
             onBuildPrompt: handleClarifyDirectSubmit,
             busy: busyAction,
+          })
+          : null,
+        showUploadDocModal
+          ? h(RdpDocUploadModal, {
+            onClose: () => setShowUploadDocModal(false),
+            onUploaded: (res) => {
+              setNotice(`已上传业务需求文档至 ${res?.folder?.path || '/业务需求文档'}`);
+              void loadMyReqDocs({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: 1, append: false });
+            },
           })
           : null,
         pendingPrompt

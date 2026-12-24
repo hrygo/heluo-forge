@@ -195,22 +195,27 @@ function renderPortalPage({ title, badge, rows = [], bodyHtml = '', backTitle = 
 </html>`;
 }
 
-function readBody(req) {
+function readBodyBuffer(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolveBody, reject) => {
     const chunks = [];
     let total = 0;
     req.on('data', (chunk) => {
-      total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
         reject(new Error('REQUEST_BODY_TOO_LARGE'));
         req.destroy();
         return;
       }
-      chunks.push(chunk);
+      chunks.push(buf);
     });
-    req.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => resolveBody(Buffer.concat(chunks)));
     req.on('error', reject);
   });
+}
+
+function readBody(req) {
+  return readBodyBuffer(req, MAX_BODY_BYTES).then((buf) => buf.toString('utf8'));
 }
 
 function parseJsonSafe(raw) {
@@ -370,6 +375,45 @@ export function createMockDopServer(options = {}) {
   /** 内存模拟 vrm_businessreq 主表（busReqId -> 业务需求单记录）。 */
   const oaBusinessTasks = new Map();
   let oaBusReqSeq = 9100000000;
+  /** 内存模拟 vrm/upload 文件存储与 saveDoc 已建档业务需求文档。 */
+  const uploadedFiles = new Map();
+  const uploadedDocs = [];
+  let uploadFileSeq = 9200000000;
+  let savedDocSeq = 9300000000;
+
+  const parseMultipartParts = (rawBuffer, contentType) => {
+    const ctype = String(contentType ?? '');
+    const m = /boundary=(?:"([^"]+)"|([^;\s]+))/iu.exec(ctype);
+    if (!ctype.toLowerCase().includes('multipart/form-data') || !m) {
+      return null;
+    }
+    const boundary = m[1] || m[2];
+    const latin1 = Buffer.isBuffer(rawBuffer) ? rawBuffer.toString('latin1') : String(rawBuffer ?? '');
+    const segments = latin1.split(`--${boundary}`);
+    const fields = {};
+    const files = {};
+    for (const part of segments) {
+      if (!part || part === '--' || part === '--\r\n' || part === '--\n') continue;
+      const sepIdx = part.indexOf('\r\n\r\n');
+      const altSepIdx = sepIdx >= 0 ? sepIdx : part.indexOf('\n\n');
+      if (altSepIdx < 0) continue;
+      const headerLen = sepIdx >= 0 ? 4 : 2;
+      const headerBlock = Buffer.from(part.slice(0, altSepIdx), 'latin1').toString('utf8');
+      const nameMatch = /name="([^"]+)"/iu.exec(headerBlock);
+      if (!nameMatch) continue;
+      let rawVal = part.slice(altSepIdx + headerLen);
+      if (rawVal.endsWith('\r\n')) rawVal = rawVal.slice(0, -2);
+      else if (rawVal.endsWith('\n')) rawVal = rawVal.slice(0, -1);
+      const fileNameMatch = /filename="([^"]*)"/iu.exec(headerBlock);
+      const valBuf = Buffer.from(rawVal, 'latin1');
+      if (fileNameMatch) {
+        files[nameMatch[1]] = { fileName: fileNameMatch[1], buffer: valBuf };
+      } else {
+        fields[nameMatch[1]] = valBuf.toString('utf8');
+      }
+    }
+    return { fields, files };
+  };
 
   const parseMultipartFormFields = (rawBody, contentType) => {
     const ctype = String(contentType ?? '');
@@ -1216,7 +1260,8 @@ export function createMockDopServer(options = {}) {
       const ctype = String(req.headers['content-type'] ?? '').toLowerCase();
       const raw = await readBody(req);
       const payload = getFixture('rdp_vrm_doc_listPage.json');
-      const allRows = Array.isArray(payload.data?.resultList) ? payload.data.resultList : [];
+      const baseRows = Array.isArray(payload.data?.resultList) ? payload.data.resultList : [];
+      const allRows = [...uploadedDocs, ...baseRows];
 
       if (emptyScenario) {
         return sendJson(res, 200, {
@@ -1320,7 +1365,8 @@ export function createMockDopServer(options = {}) {
       }
       const listAll = Boolean(body.listAll);
       const payload = getFixture('rdp_vrm_doc_listPage.json');
-      const allRows = Array.isArray(payload.data?.resultList) ? payload.data.resultList : [];
+      const baseRows = Array.isArray(payload.data?.resultList) ? payload.data.resultList : [];
+      const allRows = [...uploadedDocs, ...baseRows];
       const candidates = allRows
         .filter((row) => {
           const docId = String(row.idoc_id ?? '').trim();
@@ -1449,6 +1495,206 @@ export function createMockDopServer(options = {}) {
         data: { flag: true },
         status: 200,
         requestTraceId: `mock-sync-${busReqId}`,
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/rdp/vpgatway/vrmprovider/vrm/documentfolder/getFolderTreeData') {
+      const payload = getFixture('rdp_folder_tree.json');
+      return sendJson(res, 200, payload);
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/vrm/doc/getUploadFileSize') {
+      const ctype = String(req.headers['content-type'] ?? '').toLowerCase();
+      const raw = await readBody(req);
+      if (!ctype.includes('application/x-www-form-urlencoded')) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP300500',
+          msg: 'getUploadFileSize 仅接受 application/x-www-form-urlencoded 表单参数',
+          data: null,
+          status: 500,
+        });
+      }
+      const form = new URLSearchParams(raw);
+      const code = String(form.get('code') ?? '').trim();
+      const sizeByCode = {
+        file_size: '100',
+        annex_file_size: '50',
+        excel_file_size: '20',
+      };
+      if (!sizeByCode[code]) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP303001',
+          msg: `缺少系统参数配置: ${code}`,
+          data: null,
+          status: 500,
+        });
+      }
+      return sendJson(res, 200, {
+        timestamp: '2026-12-24 09:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        redirectUrl: null,
+        data: sizeByCode[code],
+        status: 200,
+        requestTraceId: 'RDPRMS261224000000000002',
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/vrm/upload') {
+      const rawBuf = await readBodyBuffer(req, 110 * 1024 * 1024);
+      const parsed = parseMultipartParts(rawBuf, req.headers['content-type']);
+      const uploaded = parsed?.files?.file;
+      if (!uploaded || !uploaded.buffer || uploaded.buffer.length === 0) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: '上传文件为空或缺少 file 字段',
+          data: null,
+          status: 500,
+        });
+      }
+      const fileName = String(uploaded.fileName || parsed?.fields?.name || 'document.docx').trim();
+      const extMatch = /\.([a-z0-9]+)$/iu.exec(fileName);
+      const ext = extMatch ? extMatch[1].toLowerCase() : '';
+      const allowed = new Set([
+        'doc', 'docx', 'wps', 'xls', 'xlsx', 'pdf', 'png', 'jpg',
+        'gif', 'bmp', 'jpeg', 'txt', 'pptx', 'ppt', 'zip', 'rar', 'tar',
+      ]);
+      if (!allowed.has(ext)) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: '上传的文件不是指定类型的文档，请确认后在上传！',
+          data: null,
+          status: 500,
+        });
+      }
+      uploadFileSeq += 1;
+      const fileid = `20261224/${uploadFileSeq}`;
+      uploadedFiles.set(fileid, {
+        fileid,
+        filename: fileName,
+        size: uploaded.buffer.length,
+        ext,
+      });
+      return sendJson(res, 200, {
+        timestamp: '2026-12-24 09:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        redirectUrl: null,
+        data: {
+          options: { delete: true, download: true, preview: true, edit: true, update: true },
+          fileid,
+          filename: fileName,
+          size: uploaded.buffer.length,
+          createtime: '2026-12-24 09:00:00',
+          creator: '000001',
+          iid: String(uploadFileSeq),
+          fileextension: ext,
+          viewurl: `/rdp/vpgatway/vrmprovider/file/view?fileId=${encodeURIComponent(fileid)}`,
+        },
+        status: 200,
+        requestTraceId: `RDPRMS${uploadFileSeq}`,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/vrm/doc/saveDoc') {
+      const rawBuf = await readBodyBuffer(req, MAX_BODY_BYTES);
+      const parsed = parseMultipartParts(rawBuf, req.headers['content-type']);
+      if (!parsed || !parsed.fields?.sparam) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: 'saveDoc 必须通过 multipart/form-data 传入 sparam、entityid 与 viewcode',
+          data: null,
+          status: 500,
+        });
+      }
+      const sparam = parseJsonSafe(parsed.fields.sparam);
+      const fileId = String(sparam?.screaterequirementcp?.file ?? sparam?.file ?? '').trim();
+      const fileLabel = String(sparam?.screaterequirementcp?.file_label ?? sparam?.file_label ?? '').trim();
+      if (!fileId) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: '需求文档创建【file】参数丢失',
+          data: null,
+          status: 500,
+        });
+      }
+      const stored = uploadedFiles.get(fileId);
+      const effectiveFileName = fileLabel || stored?.filename || '未命名文档.docx';
+      if (effectiveFileName.includes('REVISE_ERR')) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: '您选择的文档存在修订模式，请修改后上传!',
+          data: null,
+          status: 500,
+        });
+      }
+      if (effectiveFileName.includes('INVALID_WORD')) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: `文档${effectiveFileName}是非法word文档，请选择正确的文档上传!`,
+          data: null,
+          status: 500,
+        });
+      }
+      const extMatch = /\.([a-z0-9]+)$/iu.exec(effectiveFileName);
+      const ext = extMatch ? extMatch[1].toLowerCase() : (stored?.ext || 'docx');
+      if (!['doc', 'docx', 'wps'].includes(ext)) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: '上传的文件不是指定类型的文档，请确认后在上传',
+          data: null,
+          status: 500,
+        });
+      }
+      savedDocSeq += 1;
+      const docId = `ID-MOCK-UP-${savedDocSeq}`;
+      const iid = `ID-MOCK-ITEM-${savedDocSeq}`;
+      const docName = String(sparam?.sname ?? '').trim() || effectiveFileName.replace(/\.[^.]+$/u, '');
+      const folderId = String(sparam?.rfolder ?? '').trim() || '0';
+      uploadedDocs.unshift({
+        idoc_id: docId,
+        iid,
+        scode: `DOC-MOCK-UP-${savedDocSeq}`,
+        sname: docName,
+        sdoc_version: '0.1.0',
+        slast_pub_version: '',
+        idoc_type: '业务需求说明书',
+        idoc_typevpval: String(sparam?.idoc_type ?? '1'),
+        inamerole: '示例用户000001',
+        inamerolevpval: '9000000001',
+        currentHandlerUser: '示例用户000001',
+        idepartmentid: '示例部门1',
+        idepartmentidvpval: 'DEPT-MOCK-01',
+        scurrenttaskname: '编写中',
+        _writingtask: null,
+        dcreatordate: '2026-12-24',
+        dmodified: '2026-12-24',
+        rfolder: folderId,
+        ai_doc_flag: sparam?.ai_doc_flag ?? null,
+        row_id: 0,
+      });
+      return sendJson(res, 200, {
+        timestamp: '2026-12-24 09:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        redirectUrl: null,
+        data: {
+          iid,
+          docId,
+          ai_doc_flag: sparam?.ai_doc_flag ?? null,
+          rfolder: folderId,
+        },
+        status: 200,
+        requestTraceId: `RDPRMS${savedDocSeq}`,
       });
     }
 

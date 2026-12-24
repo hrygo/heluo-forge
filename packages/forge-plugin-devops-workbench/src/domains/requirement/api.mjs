@@ -238,5 +238,37 @@ export function createRequirementApi(getDopOrPorts, getRmpArg) {
       }
       return client.demandSynchronization(params);
     },
+
+    getUploadFileSize(params = {}) {
+      const client = rmp();
+      if (typeof client.getUploadFileSize !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持获取上传大小配置', { upstream: 'rmp-api' });
+      }
+      return client.getUploadFileSize(params);
+    },
+
+    getFolderTreeData(params = {}) {
+      const client = rmp();
+      if (typeof client.getFolderTreeData !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持获取需求文档目录树', { upstream: 'rmp-api' });
+      }
+      return client.getFolderTreeData(params);
+    },
+
+    uploadDocFile(params = {}) {
+      const client = rmp();
+      if (typeof client.uploadDocFile !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持上传需求文档文件', { upstream: 'rmp-api' });
+      }
+      return client.uploadDocFile(params);
+    },
+
+    saveDoc(params = {}) {
+      const client = rmp();
+      if (typeof client.saveDoc !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持保存需求文档记录', { upstream: 'rmp-api' });
+      }
+      return client.saveDoc(params);
+    },
   });
 }

@@ -1,0 +1,90 @@
+{
+  "timestamp": "2026-12-24 09:00:00",
+  "infocode": "VP000000",
+  "msg": null,
+  "redirectUrl": null,
+  "data": {
+    "resultList": {
+      "dec": null,
+      "id": "0",
+      "name": "/",
+      "parentId": null,
+      "path": "/",
+      "sortIndex": null,
+      "useAuth": 2,
+      "createAuth": 0,
+      "childFolders": [
+        {
+          "dec": null,
+          "id": "ID-FOLDER-BIZ-001",
+          "name": "业务需求文档",
+          "parentId": "0",
+          "path": "/业务需求文档",
+          "sortIndex": 1,
+          "useAuth": 2,
+          "createAuth": 1,
+          "childFolders": [
+            {
+              "dec": null,
+              "id": "ID-FOLDER-BIZ-002",
+              "name": "示例业务线1",
+              "parentId": "ID-FOLDER-BIZ-001",
+              "path": "/业务需求文档/示例业务线1",
+              "sortIndex": 1,
+              "useAuth": 0,
+              "createAuth": 1,
+              "childFolders": [
+                {
+                  "dec": null,
+                  "id": "ID-FOLDER-BIZ-003",
+                  "name": "示例部门1",
+                  "parentId": "ID-FOLDER-BIZ-002",
+                  "path": "/业务需求文档/示例业务线1/示例部门1",
+                  "sortIndex": 1,
+                  "useAuth": 2,
+                  "createAuth": 1,
+                  "childFolders": null
+                },
+                {
+                  "dec": null,
+                  "id": "ID-FOLDER-BIZ-004",
+                  "name": "示例部门2",
+                  "parentId": "ID-FOLDER-BIZ-002",
+                  "path": "/业务需求文档/示例业务线1/示例部门2",
+                  "sortIndex": 2,
+                  "useAuth": 2,
+                  "createAuth": 1,
+                  "childFolders": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "dec": null,
+          "id": "ID-FOLDER-DESIGN-001",
+          "name": "软件设计文档",
+          "parentId": "0",
+          "path": "/软件设计文档",
+          "sortIndex": 2,
+          "useAuth": 2,
+          "createAuth": 1,
+          "childFolders": null
+        },
+        {
+          "dec": null,
+          "id": "ID-FOLDER-SPEC-001",
+          "name": "制度规范",
+          "parentId": "0",
+          "path": "/制度规范",
+          "sortIndex": 3,
+          "useAuth": 0,
+          "createAuth": 0,
+          "childFolders": null
+        }
+      ]
+    }
+  },
+  "status": 200,
+  "requestTraceId": "RDPRMS261224000000000001"
+}

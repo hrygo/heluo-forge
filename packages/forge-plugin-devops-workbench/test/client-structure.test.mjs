@@ -3211,3 +3211,282 @@ test('「我的需求文档」OA审批：单卡发起与多选合并发起写入
     if (typeof disposer === 'function') disposer();
   }
 });
+
+test('业务需求文档上传 UI：工作台本地上传弹窗与交付卡片上传均默认 /业务需求文档且允许切换 useAuth=2 目录', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+  const memoHooksRuntime = {
+    ...treeHarness.hooksRuntime,
+    useCallback: (fn, deps) => treeHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+
+  const mockUploadMeta = {
+    ok: true,
+    docType: { value: '1', label: '业务需求说明书' },
+    allowedExtensions: ['.doc', '.docx', '.wps'],
+    maxFileSizeMb: 100,
+    maxFileSizeBytes: 100 * 1024 * 1024,
+    defaultFolder: { id: 'ID-FOLDER-BIZ-001', name: '业务需求文档', path: '/业务需求文档' },
+    folderTree: {
+      id: '0',
+      name: '/',
+      path: '/',
+      useAuth: 2,
+      selectable: true,
+      childFolders: [
+        {
+          id: 'ID-FOLDER-BIZ-001',
+          name: '业务需求文档',
+          path: '/业务需求文档',
+          useAuth: 2,
+          selectable: true,
+          childFolders: [
+            {
+              id: 'ID-FOLDER-BIZ-002',
+              name: '示例业务线1',
+              path: '/业务需求文档/示例业务线1',
+              useAuth: 0,
+              selectable: false,
+              childFolders: [
+                {
+                  id: 'ID-FOLDER-BIZ-003',
+                  name: '示例部门1',
+                  path: '/业务需求文档/示例业务线1/示例部门1',
+                  useAuth: 2,
+                  selectable: true,
+                  childFolders: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  let myDocsFetchCount = 0;
+  const uploadUrls = [];
+  const deliverableUploadCalls = [];
+
+  const { plugin, exports } = loadClientModule(source, {
+    hooksRuntime: memoHooksRuntime,
+    fetchImpl: async (url, init) => {
+      const u = new URL(url, 'http://127.0.0.1:48388');
+      if (u.pathname.endsWith('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            endpointKind: 'enterprise',
+            isLoopbackEndpoint: false,
+            profile: { name: '示例用户000001', loginCode: '000001', defaultTeamId: '', teams: [] },
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement'],
+              visibleDomains: ['requirement'],
+              domainOrder: ['requirement'],
+              activeTeamId: '',
+            },
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/summary')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, boards: {}, todos: { totalCount: 0, categories: {} } }) };
+      }
+      if (u.pathname.endsWith('/requirements')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, requirements: { items: [], totalItems: 0 }, stories: { items: [], totalItems: 0 } }),
+        };
+      }
+      if (u.pathname.endsWith('/rmp/my-docs')) {
+        myDocsFetchCount += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            scope: 'mine',
+            totalRows: 0,
+            totalPages: 0,
+            currentPage: 1,
+            nextPage: null,
+            hasMore: false,
+            portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+            items: [],
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/rmp/upload-meta')) {
+        return { ok: true, status: 200, json: async () => mockUploadMeta };
+      }
+      if (u.pathname.endsWith('/rmp/docs/upload')) {
+        uploadUrls.push(u.search);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            docId: 'ID-MOCK-UP-1',
+            iid: 'ID-MOCK-ITEM-1',
+            folder: { id: u.searchParams.get('folderId') || 'ID-FOLDER-BIZ-001', path: '/业务需求文档/示例业务线1/示例部门1' },
+            portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-UP-1',
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/upload-rdp')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        deliverableUploadCalls.push({ pathname: u.pathname, body });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            docId: 'ID-MOCK-UP-AI-1',
+            aiDocFlag: true,
+            folder: { id: body.folderId || 'ID-FOLDER-BIZ-001', path: '/业务需求文档/示例业务线1/示例部门1' },
+            portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-UP-AI-1',
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  // 入口 A：工作台「我的需求文档」→ 点击「上传文档」→ 改选目录并上传
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-upload-1' }));
+
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  let tree = rerender();
+
+  const openUploadBtn = findNodeByTestId(tree, 'wb-mydoc-upload-btn');
+  assert.ok(openUploadBtn, '「我的需求文档」必须提供上传文档按钮');
+  openUploadBtn.props.onClick();
+  tree = rerender();
+  await new Promise((r) => setTimeout(r, 25));
+  tree = rerender();
+
+  assert.ok(findNodeByTestId(tree, 'wb-rdp-upload-modal'));
+  assert.equal(findNodeByTestId(tree, 'wb-rdp-upload-folder-current').children.join(''), '/业务需求文档');
+
+  // 展开目录树：useAuth=0 节点禁用，useAuth=2 节点可点选切换
+  findNodeByTestId(tree, 'wb-rdp-upload-folder-toggle').props.onClick();
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-rdp-upload-folder-node-ID-FOLDER-BIZ-002').props.disabled, true);
+  const deptNode = findNodeByTestId(tree, 'wb-rdp-upload-folder-node-ID-FOLDER-BIZ-003');
+  assert.equal(deptNode.props.disabled, false);
+  deptNode.props.onClick();
+  tree = rerender();
+  assert.equal(
+    findNodeByTestId(tree, 'wb-rdp-upload-folder-current').children.join(''),
+    '/业务需求文档/示例业务线1/示例部门1',
+  );
+
+  // 非法格式前端前置拒绝
+  const fileInput = findNodeByTestId(tree, 'wb-rdp-upload-file-input');
+  fileInput.props.onChange({ target: { files: [{ name: 'bad.pdf', size: 1024 }] } });
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-rdp-upload-error'));
+
+  // 合法 .docx 文件提交并自动刷新我的需求文档列表
+  const beforeUploadListCount = myDocsFetchCount;
+  fileInput.props.onChange({ target: { files: [{ name: '示例业务需求.docx', size: 2048 }] } });
+  tree = rerender();
+  await findNodeByTestId(tree, 'wb-rdp-upload-submit').props.onClick();
+  await new Promise((r) => setTimeout(r, 25));
+  tree = rerender();
+  assert.equal(uploadUrls.length, 1);
+  assert.ok(uploadUrls[0].includes('folderId=ID-FOLDER-BIZ-003'));
+  assert.ok(findNodeByTestId(tree, 'wb-rdp-upload-success'));
+  assert.ok(findNodeByTestId(tree, 'wb-rdp-upload-open-link'));
+  assert.ok(myDocsFetchCount > beforeUploadListCount, '上传成功后必须自动刷新我的需求文档列表');
+
+  // 入口 B：需求澄清 Word 交付卡片（ReqDeliverableTailCard）点击「上传至需求平台」可改选目录并确认上传
+  const cardHarness = createTreeHooksHarness();
+  const cardHooks = {
+    ...cardHarness.hooksRuntime,
+    useCallback: (fn, deps) => cardHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+  const { plugin: cardPlugin } = loadClientModule(source, {
+    hooksRuntime: cardHooks,
+    fetchImpl: async (url, init) => {
+      const u = new URL(url, 'http://127.0.0.1:48388');
+      if (u.pathname.endsWith('/rmp/upload-meta')) {
+        return { ok: true, status: 200, json: async () => mockUploadMeta };
+      }
+      if (u.pathname.endsWith('/upload-rdp')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        deliverableUploadCalls.push({ pathname: u.pathname, body });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            docId: 'ID-MOCK-UP-AI-1',
+            aiDocFlag: true,
+            folder: { id: body.folderId || 'ID-FOLDER-BIZ-001', path: '/业务需求文档/示例业务线1/示例部门1' },
+            portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-UP-AI-1',
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+  const fakeTurn = {
+    data: new Map([
+      [
+        'forge-req-deliverables',
+        {
+          deliveries: [
+            {
+              deliveryId: 'dlv_0123456789abcdef01234567',
+              docTitle: '示例AI需求文档',
+              fileName: '示例AI需求文档.docx',
+              byteSize: 4096,
+              sectionCount: 6,
+              templateName: '业务需求说明书V1.6',
+              sourceRefs: [],
+            },
+          ],
+        },
+      ],
+    ]),
+  };
+  const renderCard = () => cardHarness.renderTree({
+    type: cardPlugin.ReqDeliverableTailCard,
+    props: { turn: fakeTurn, sessionId: 'sess-card-1' },
+    children: [],
+  });
+  let cardTree = renderCard();
+  const dlvUploadBtn = findNodeByTestId(cardTree, 'wb-dlv-upload-rdp-btn');
+  assert.ok(dlvUploadBtn);
+  dlvUploadBtn.props.onClick();
+  await new Promise((r) => setTimeout(r, 25));
+  cardTree = renderCard();
+  assert.ok(findNodeByTestId(cardTree, 'wb-dlv-rdp-panel'));
+  assert.equal(findNodeByTestId(cardTree, 'wb-dlv-folder-current').children.join(''), '/业务需求文档');
+
+  // 交付卡片中同样允许切换目录后确认上传
+  findNodeByTestId(cardTree, 'wb-dlv-folder-toggle').props.onClick();
+  cardTree = renderCard();
+  findNodeByTestId(cardTree, 'wb-dlv-folder-node-ID-FOLDER-BIZ-003').props.onClick();
+  cardTree = renderCard();
+  findNodeByTestId(cardTree, 'wb-dlv-rdp-confirm-btn').props.onClick();
+  await new Promise((r) => setTimeout(r, 25));
+  cardTree = renderCard();
+  assert.equal(deliverableUploadCalls.length, 1);
+  assert.equal(deliverableUploadCalls[0].body.folderId, 'ID-FOLDER-BIZ-003');
+  assert.ok(findNodeByTestId(cardTree, 'wb-dlv-rdp-open-link'));
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});

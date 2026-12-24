@@ -17,7 +17,7 @@
  * @param {{ toIntOrDefault: Function, binaryResponse: Function }} helpers
  */
 export function createRequirementRoutes(service, helpers) {
-  const { toIntOrDefault, binaryResponse } = helpers;
+  const { toIntOrDefault, parseJsonBody, binaryResponse } = helpers;
 
   return [
     {
@@ -53,6 +53,30 @@ export function createRequirementRoutes(service, helpers) {
           search: params?.get('search') || '',
           currentPage: toIntOrDefault(params?.get('currentPage'), 1, 1, 500),
           numPerPage: toIntOrDefault(params?.get('numPerPage'), 10, 1, 50),
+        });
+      },
+    },
+    {
+      path: '/rmp/upload-meta',
+      methods: ['GET'],
+      allow: 'GET',
+      async handler() {
+        return service.getRmpUploadMeta();
+      },
+    },
+    {
+      path: '/rmp/docs/upload',
+      methods: ['POST'],
+      allow: 'POST',
+      binaryBody: true,
+      maxBodyBytes: 105 * 1024 * 1024,
+      async handler({ params, rawBody }) {
+        return service.uploadBusinessReqDoc({
+          fileBuffer: rawBody,
+          fileName: params?.get('fileName') || '',
+          folderId: params?.get('folderId') || '',
+          aiDocFlag: params?.get('aiDocFlag') === '1' || params?.get('aiDocFlag') === 'true',
+          docTitle: params?.get('docTitle') || '',
         });
       },
     },
@@ -101,6 +125,18 @@ export function createRequirementRoutes(service, helpers) {
           buffer: bin.buffer,
           contentType: bin.contentType,
           fileName: bin.fileName,
+        });
+      },
+    },
+    {
+      path: '/deliverables/:deliveryId/upload-rdp',
+      methods: ['POST'],
+      allow: 'POST',
+      async handler({ pathParams, rawBody }) {
+        const body = parseJsonBody(rawBody);
+        return service.uploadDeliverableToRdp({
+          deliveryId: pathParams?.deliveryId || '',
+          folderId: typeof body.folderId === 'string' ? body.folderId : '',
         });
       },
     },

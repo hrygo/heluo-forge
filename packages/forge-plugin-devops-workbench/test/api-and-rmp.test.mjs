@@ -1192,3 +1192,118 @@ test('OA审批链路：_u_info 元数据提取、listReqDoc 标注、req.oa.prop
   assert.equal(createCallCount, 1, '携带 busReqId 重试第二步时绝不得重复调用 createBusinessTask');
   assert.equal(syncCallCount, 2);
 });
+
+test('业务需求文档上传链路：目录树与限额解析、useAuth=2 校验、本地上传与交付物 ai_doc_flag=1 上传、VP203 报错透传及列表可见', async (t) => {
+  const baseUrl = await startMockServerProcess(t);
+  const config = validateConfig({ enabled: true, apiBaseUrl: baseUrl, authMode: 'iam', requestTimeoutMs: 5000 });
+
+  const capturedSaveParams = [];
+  const svc = createWorkbenchService({
+    config,
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+    fetchImpl: async (url, init) => {
+      if (String(url).includes('/vrm/doc/saveDoc') && init?.body instanceof FormData) {
+        capturedSaveParams.push(JSON.parse(String(init.body.get('sparam') ?? '{}')));
+      }
+      return globalThis.fetch(url, init);
+    },
+  });
+  t.after(() => svc.dispose());
+
+  // 1. 拉取目录树与上传限额，自动定位默认目录 /业务需求文档（零硬编码 ID）
+  const meta = await svc.getRmpUploadMeta();
+  assert.equal(meta.ok, true);
+  assert.equal(meta.docType.value, '1');
+  assert.equal(meta.maxFileSizeMb, 100);
+  assert.equal(meta.defaultFolder.path, '/业务需求文档');
+  assert.equal(meta.defaultFolder.id, 'ID-FOLDER-BIZ-001');
+  const bizLineNode = meta.folderTree.childFolders[0].childFolders[0];
+  assert.equal(bizLineNode.useAuth, 0);
+  assert.equal(bizLineNode.selectable, false, 'useAuth !== 2 的分组目录不可点选');
+  assert.equal(bizLineNode.childFolders[0].selectable, true, 'useAuth === 2 的部门子目录可选');
+
+  // 2. 非法扩展名与无权目录（useAuth !== 2）拦截
+  await assert.rejects(
+    () => svc.uploadBusinessReqDoc({ fileBuffer: Buffer.from('hello'), fileName: 'readme.pdf' }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST,
+  );
+  await assert.rejects(
+    () => svc.uploadBusinessReqDoc({
+      fileBuffer: Buffer.from('PK\x03\x04dummy'),
+      fileName: '示例业务需求.docx',
+      folderId: 'ID-FOLDER-BIZ-002',
+    }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('useAuth=2'),
+  );
+
+  // 3. 常规本地上传（默认 /业务需求文档，不设 ai_doc_flag）
+  const localOut = await svc.uploadBusinessReqDoc({
+    fileBuffer: Buffer.from('PK\x03\x04local-docx-content'),
+    fileName: '示例本地上传业务需求说明书.docx',
+  });
+  assert.equal(localOut.ok, true);
+  assert.ok(localOut.docId.startsWith('ID-MOCK-UP-'));
+  assert.equal(localOut.aiDocFlag, false);
+  assert.equal(localOut.folder.id, 'ID-FOLDER-BIZ-001');
+  assert.equal(localOut.portalUrl, `${baseUrl}/rdp/#/createRequirement/detail?docId=${localOut.docId}`);
+  assert.equal(capturedSaveParams[0].idoc_type, '1');
+  assert.equal(capturedSaveParams[0].ai_doc_flag, undefined);
+  assert.equal(capturedSaveParams[0].rfolder, 'ID-FOLDER-BIZ-001');
+  assert.equal(capturedSaveParams[0].screaterequirementcp.file_label, '示例本地上传业务需求说明书.docx');
+
+  // 上传成功后在「我的需求文档」列表中立刻可见
+  const mineAfterUpload = await svc.listMyReqDocs({ scope: 'mine', currentPage: 1, numPerPage: 10 });
+  assert.equal(mineAfterUpload.items[0].docId, localOut.docId);
+
+  // 4. 需求澄清交付卡片场景（aiDocFlag=true + 用户改选子目录 ID-FOLDER-BIZ-003，不传 aidoctplDocId）
+  const aiOut = await svc.uploadBusinessReqDoc({
+    fileBuffer: Buffer.from('PK\x03\x04ai-docx-content'),
+    fileName: '示例AI生成业务需求说明书.docx',
+    folderId: 'ID-FOLDER-BIZ-003',
+    aiDocFlag: true,
+    docTitle: '示例AI生成业务需求说明书',
+  });
+  assert.equal(aiOut.ok, true);
+  assert.equal(aiOut.aiDocFlag, true);
+  assert.equal(aiOut.folder.path, '/业务需求文档/示例业务线1/示例部门1');
+  assert.equal(capturedSaveParams[1].ai_doc_flag, '1');
+  assert.equal(capturedSaveParams[1].icreate_type, '3');
+  assert.equal(capturedSaveParams[1].idoc_type, '1');
+  assert.equal(capturedSaveParams[1].rfolder, 'ID-FOLDER-BIZ-003');
+  assert.equal('aidoctplDocId' in capturedSaveParams[1], false);
+
+  // 5. 上游 VP203 修订模式业务错误（HTTP 500 + JSON 壳）必须精准透传中文提示
+  await assert.rejects(
+    () => svc.uploadBusinessReqDoc({
+      fileBuffer: Buffer.from('PK\x03\x04revise'),
+      fileName: '示例_REVISE_ERR_需求说明书.docx',
+    }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('修订模式') && err.message.includes('VP203'),
+  );
+
+  // 6. 同源 HTTP 路由 GET /rmp/upload-meta 与 POST /rmp/docs/upload 二进制上传
+  const httpApi = createWorkbenchHttpApi(svc, {
+    getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
+  });
+  const metaRes = await httpApi.dispatch({
+    method: 'GET',
+    pathname: '/api/forge-devops-workbench/rmp/upload-meta',
+    headers: { 'x-forge-workbench-request': '1' },
+  });
+  assert.equal(metaRes.status, 200);
+  assert.equal(metaRes.body.defaultFolder.path, '/业务需求文档');
+
+  const uploadHttpRes = await httpApi.dispatch({
+    method: 'POST',
+    pathname: '/api/forge-devops-workbench/rmp/docs/upload',
+    params: new URLSearchParams({ fileName: 'HTTP上传测试.docx', folderId: 'ID-FOLDER-BIZ-004' }),
+    headers: { 'x-forge-workbench-request': '1', 'content-type': 'application/octet-stream' },
+    rawBody: Buffer.from('PK\x03\x04http-upload-bytes'),
+  });
+  assert.equal(uploadHttpRes.status, 200);
+  assert.equal(uploadHttpRes.body.ok, true);
+  assert.equal(uploadHttpRes.body.folder.id, 'ID-FOLDER-BIZ-004');
+});

@@ -118,6 +118,9 @@
 - `GET /api/forge-devops-workbench/dev/stories/:storyId/changes`：懒加载指定故事下挂的系统变更列表（纯数组契约，支持合法空态 `[]` 及变更详情安全外链）。
 - `GET /api/forge-devops-workbench/dev/changes/:changeId/detail?storyId=<id>`：按需读取单条系统变更详情（`/asd/api/systemChange/one/:id`）并可选聚合所属故事验收标准（`/asd/api/story/one/:id` `storyAC`），清洗富文本为纯文本，将存量 `description` 归位为「系统变更 AC」并把所属故事 `storyAC` 作为可折叠对照区，供「验收标准」弹窗只读展示。
 - `GET /api/forge-devops-workbench/rmp/my-docs?scope=mine|assigned|all&search=<kw>&currentPage=1&numPerPage=10`：对接 `POST /rdp/vpgatway/vrmprovider/vrm/doc/listPage` 返回「我的需求文档」分页列表，并并联调用 `rms/api/listReqDoc` 标注各文档是否处于未提出可发起 `OA审批` 状态（辅助接口失败时静默降级不阻塞主列表）。
+- `GET /api/forge-devops-workbench/rmp/upload-meta`：并联调用 `vrm/documentfolder/getFolderTreeData?authTree=true` 与 `vrm/doc/getUploadFileSize(code=file_size)` 返回授权目录树（按 `useAuth === 2` 标注 `selectable`）、动态解析的默认目录 `/业务需求文档` 及业务需求文档上传体积上限。
+- `POST /api/forge-devops-workbench/rmp/docs/upload?fileName=<name>&folderId=<id>`：仅该路由按原始二进制流读取（上限 105 MiB，其他路由维持 128 KiB JSON 限额），校验 `.doc/.docx/.wps` 扩展名与目标目录 `useAuth === 2` 后，串行调用 `vrm/upload` 与 `vrm/doc/saveDoc` 上传业务需求说明书（`idoc_type="1"`）并返回 `docId` 与安全详情外链。
+- `POST /api/forge-devops-workbench/deliverables/:deliveryId/upload-rdp`：复用受控交付物白名单校验读取已生成 Word（`.docx`），按用户所选目录（默认 `/业务需求文档`）调用同一上传链路并自动注入 `ai_doc_flag: "1"`（不传 `aidoctplDocId`）。
 - `GET /api/forge-devops-workbench/rmp/docs?quickSearch=<kw>&latestOnly=true|false&reqCode=<code>&currentPage=1&numPerPage=10` 与 `GET /api/forge-devops-workbench/rmp/outline?docId=<id>`：经 `src/shared/rmp-sso.mjs` 完成 `/sso` 换票后检索 RDP 文档列表及单篇大纲树（路径保留 `/rmp/*` 兼容，用户界面统一展示为 RDP）。
 - `GET /api/forge-devops-workbench/templates`：返回固定双语义业务需求模板清单与适用阶段提示（默认选中需求分析阶段业务需求说明书 V1.6）。
 - `GET /api/forge-devops-workbench/deliverables/:deliveryId/download`：受控交付物下载兜底路由，二次复核白名单路径与合法 ZIP 后流式输出 `.docx`（强制依赖 `x-forge-workbench-request: 1` 自定义请求头，禁止直接作为 `<a href>` 外链）。
