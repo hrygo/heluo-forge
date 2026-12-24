@@ -1,1 +1,0 @@
-- 同一员工包可为开发测试网和办公网分别预置模型网关、个人凭证控制台和桌面更新源。应用按安装时确定的网络选择地址，已保存的通用个人 Key 继续使用。原有单地址配置保持有效。分网更新时，将 `common.desktop.feedUrl` 替换为 `common.desktop.dev.feedUrl` 和 `common.desktop.office.feedUrl`（关联 #776）。

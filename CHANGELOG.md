@@ -8,6 +8,20 @@
 
 ## [Unreleased]
 
+## [0.3.1-test.7] - 2026-12-24
+
+同一员工包支持按开发测试网与办公网分别预置模型网关、个人凭证控制台及桌面更新源并按安装网络自动选用，同时支持企业遥测节点配置反向代理路径前缀；「使用统计」新增按模型展示平均 Token 输出速度，云文档授权按钮也已调整至最终回答下方以提升日常使用清晰度。
+
+### Added
+
+- 「使用统计」按模型展示平均输出速度（tok/s），可切换今天、近 7 天和近 30 天。缺少有效样本时显示「—」，历史调用仍计入次数和首响统计（#1197）。
+- 支持在企业遥测节点 `clusterNodes` 中配置反向代理路径前缀（如 `https://proxy.corp.example/api/telemetry`）（#1278）。
+- 同一员工包可为开发测试网和办公网分别预置模型网关、个人凭证控制台和桌面更新源。应用按安装时确定的网络选择地址，已保存的通用个人 Key 继续使用。原有单地址配置保持有效。分网更新时，将 `common.desktop.feedUrl` 替换为 `common.desktop.dev.feedUrl` 和 `common.desktop.office.feedUrl`（关联 #776）。
+
+### Fixed
+
+- 云文档授权按钮改到最终回答下方显示，思考过程只保留错误提示；宿主不支持轮次尾入口时自动回落过程区按钮。
+
 ## [0.3.1-test.6] - 2026-12-23
 
 统一企业研发工具（IAM / DevOps / Gitee）仅通过运行期依赖托管判定安装就绪并简化设置页，检查更新与自动更新同步联动 Teamflow 与运行期依赖；同时为云文档插件的连接状态查询补充对话卡片与直达授权登录按钮。
@@ -449,7 +463,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.6...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.7...HEAD
+[0.3.1-test.7]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.6...v0.3.1-test.7
 [0.3.1-test.6]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.5...v0.3.1-test.6
 [0.3.1-test.5]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.4...v0.3.1-test.5
 [0.3.1-test.4]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.3...v0.3.1-test.4
