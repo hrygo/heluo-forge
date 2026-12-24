@@ -91,7 +91,7 @@
 |---|---|
 | 规划包名 | `@heluo/forge-plugin-mail` |
 | 形态 | Host + Client 复合插件（Client 承载工作区 UI 与邮件内本地伴随面板；Host 承载本地索引、增量同步、只读联动适配与受控发信执行器） |
-| 目标 DSH 与 SDK | 仓库根 `.dsh-version` 锁定的 `0.3.0-rc.2`；Client 使用 `slots`、`locale`、`layout` 服务与 `ctx.inject`；Host 使用 Cordis 插件 `apply`、`ctx.provide`/`ctx.inject`、`ctx.effect` |
+| 目标 DSH 与 SDK | 以仓库根 `.dsh-version` 为唯一真源；Client 使用 `slots`、`locale`、`layout` 服务与 `ctx.inject`；Host 使用 Cordis 插件 `apply`、`ctx.provide`/`ctx.inject`、`ctx.effect` |
 | 挂载插槽 | `sidebar.panellist`（`id: forge-mail`，16×16 `currentColor` 线性信封图标；`sidebar.panellist.trailing` 在宿主声明时注册未读/待审计数）、`main`（keyed，key/panelId 与侧栏 id 同为 `forge-mail`）、`settings.section`（`id: forge-mail`，仅邮件专属设置项）与可选 `settings.section.icon`（同 id） |
 | 不修改的核心 | DSH 宿主外壳、企业底座 `@heluo/forge-enterprise-bundle`、其他业务插件源码；不注入宿主 DOM、不读取其他插件 DOM/样式/源码、不替换应用根或自建对话页 |
 
