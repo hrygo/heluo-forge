@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
@@ -103,15 +103,10 @@ export function registerHostCliBindingTests(cases) {
       writeFileSync(marker, registration);
       if (obstruct) mkdirSync(activation);
       if (busy) {
+        // Legacy write-lock directories no longer block Host startup or CLI receipt publication (#1283).
         const lock = join(dir, '.heluo-iam-cli-write.lock');
         mkdirSync(lock);
         writeFileSync(join(lock, `${process.pid}-abcdef`), '');
-        assert.throws(() => fixture.boot({ waitForReady: true }), {
-          actual: 1, message: /CLI credential binding could not be confirmed inactive/u,
-        });
-        assert.equal(existsSync(marker), true);
-        assert.equal(existsSync(activation), false);
-        rmSync(lock, { recursive: true });
       }
       const otherPatch = join(fixture.root, 'unrelated.patch.yml');
       if (overlay === 'other') writeFileSync(otherPatch, '- id: heluo-policy\n  config:\n    audit:\n      keepDays: 17\n');
@@ -145,15 +140,11 @@ export function registerHostCliBindingTests(cases) {
         assert.equal(existsSync(receipt), bound);
         if (bound) {
           const proof = JSON.parse(readFileSync(receipt));
-          const pipeline = join(dir, 'node_modules', base, 'node_modules', '@heluo/forge-core-policy', 'src', 'pipeline.mjs');
+          assert.equal(proof.schema, 2);
           assert.equal(proof.installId, installId);
           assert.equal(proof.bindingId, bindingId);
-          assert.equal(proof.inputs[pipeline], hash(pipeline));
+          assert.deepEqual(proof.inputs, {});
           if (installed.includes('forge-plugin-experts')) {
-            const expertsDir = join(dir, 'node_modules', '@heluo', 'forge-plugin-experts');
-            assert.equal(proof.inputs[join(expertsDir, 'package.json')], hash(join(expertsDir, 'package.json')));
-            assert.equal(proof.inputs[join(expertsDir, 'cordis.patch.yml')], hash(join(expertsDir, 'cordis.patch.yml')));
-            assert.equal(proof.inputs[join(dirname(dirname(dir)), 'cordis.patch.yml')], null);
             assert.ok(existsSync(join(fixture.root, 'home', '.anonymous-user-id')));
             const go = spawnSync('go', ['version'], { timeout: 5000 });
             const skipCli = process.env.DSH_HOST_PROBE_REQUIRED !== '1' && go.error?.code === 'ENOENT'

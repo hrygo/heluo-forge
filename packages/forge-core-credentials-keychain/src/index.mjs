@@ -7,7 +7,7 @@ import { createJointStore, JOINT_STORE_SERVICE } from './joint-store.mjs';
 import { createIamClientSecretSource, matchesDeliveryClientSecret, readIamSession, storeIamClientSecret } from './iam-client-secret.mjs';
 import { assertCredentialValue } from './text.mjs';
 import { selectDefaultStoreDirectory } from './default-store-directory.mjs';
-import { activeCliPolicyDirectory, cliSessionForProfile, hasReadyCliIam, prepareCliBinding, withCliManagement } from './cli-binding.mjs';
+import { cliSessionForProfile, prepareCliBinding, withCliManagement } from './cli-binding.mjs';
 import { prepareCliStore } from './cli-store-binding.mjs';
 
 export const name = 'forge-credentials-keychain';
@@ -436,35 +436,11 @@ export function apply(ctx, rawConfig = {}) {
           isDefault,
           source: isDefault ? 'platform-default' : 'config',
         })));
-        const ready = publishCliBinding === null ? undefined : ctx.get('appReady');
-        if (typeof ready?.onReady === 'function') {
-          // The credentials and policy fibers mount independently. Wait for
-          // the launcher to confirm startup before inspecting the active gate.
-          disposers.push(ready.onReady(() => {
-            if (closed) return;
-            let published = false;
-            let reason = 'store-unavailable';
-            try {
-              if (cliStore !== undefined) {
-                if (!hasReadyCliIam(ctx, profile.name)) {
-                  reason = 'iam-not-ready';
-                } else {
-                  const policyDirectory = activeCliPolicyDirectory(ctx);
-                  if (policyDirectory === undefined) {
-                    reason = 'policy-unverified';
-                  } else {
-                    published = publishCliBinding({ directory: resolvedDirectory, ...namespace, policyDirectory, store: cliStore });
-                    if (!published) reason = 'receipt-publish-failed';
-                  }
-                }
-              }
-            } catch {
-              reason = 'receipt-publish-failed';
-            }
-            if (!published) {
-              try { ctx.logger?.warn?.(`CLI 绑定未确认（${reason}）。请核对对应 Host 的企业底座、IAM 服务与组合策略后重启。`); } catch { /* Reporting is optional. */ }
-            }
-          }));
+        if (publishCliBinding !== null && cliStore !== undefined) {
+          const published = publishCliBinding({ directory: resolvedDirectory, ...namespace, store: cliStore });
+          if (!published) {
+            try { ctx.logger?.warn?.('CLI 凭据目录回执写入失败，CLI 将回退到默认凭据目录。'); } catch { /* Reporting is optional. */ }
+          }
         }
       }
       return teardown;

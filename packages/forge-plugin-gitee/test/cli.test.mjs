@@ -757,3 +757,29 @@ test('IAM CLI 使用前门禁：就绪后 Gitee 调用正常启动', async () =>
   assert.equal(result.exitCode, 0);
   assert.equal(calls.length, 1);
 });
+
+test('Gitee 调用遇到认证失效输出时强制静默重同步并重试一次', async () => {
+  const gateOptions = [];
+  let attempt = 0;
+  const { execFile, calls } = fakeExecFile(() => {
+    attempt += 1;
+    if (attempt === 1) {
+      const error = Object.assign(new Error('Command failed'), { code: 1 });
+      return { error, stdout: '', stderr: 'Error: Not authenticated. Please run iam auth login.' };
+    }
+    return { stdout: '[{"number":1}]', stderr: '' };
+  });
+  const runner = createGiteeRunner({
+    execFile,
+    env: {},
+    requireIamCli: async (opts) => {
+      gateOptions.push(opts ?? {});
+      return { ready: true, state: 'available' };
+    },
+  });
+  const result = await runner.run({ bin: BIN, args: ['issue', 'list', '--json'] });
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stdout, '[{"number":1}]');
+  assert.equal(calls.length, 2, '认证失败后应强制重同步并重试一次');
+  assert.deepEqual(gateOptions, [{ force: false }, { force: true }]);
+});

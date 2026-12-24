@@ -28,6 +28,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { isIamAuthFailureOutput } from '@heluo/forge-enterprise-bundle/iam-cli-auth-sync';
 
 import { failureFaceOf } from './failure-face.mjs';
 import { DevopsReadError, READ_REASONS } from './read.mjs';
@@ -225,20 +226,20 @@ export function createDopAdapter({
   }
 
   /**
-   * IAM CLI 使用前门禁（issue #1203）：每次 dop 子进程启动前重新探测；未就绪不启动进程。
+   * IAM CLI 使用前门禁（issue #1203 / #1283）：每次 dop 子进程启动前确保 IAM CLI 安装就绪并静默完成凭据同步。
    * `requireIamCli` 由装配层注入，返回 `{ ready, state, fix }`；未注入时保持旧行为（仅单测装配）。
    */
-  async function assertIamReady(context) {
+  async function assertIamReady(context, { force = false } = {}) {
     if (typeof requireIamCli !== 'function') return;
     let readiness;
     try {
-      readiness = await requireIamCli();
+      readiness = await requireIamCli({ force });
     } catch {
-      readiness = { ready: false, state: 'probe-failed', fix: 'IAM CLI 状态探测失败；请稍后重试或重跑安装器。' };
+      readiness = { ready: false, state: 'probe-failed', fix: '企业凭据自动同步未就绪，请稍后重试。' };
     }
     if (readiness?.ready === true) return;
     const state = typeof readiness?.state === 'string' ? readiness.state : 'unknown';
-    const fix = typeof readiness?.fix === 'string' && readiness.fix !== '' ? readiness.fix : '请检查 IAM CLI 安装与登录状态。';
+    const fix = typeof readiness?.fix === 'string' && readiness.fix !== '' ? readiness.fix : '请确认已登录小原 Work 后重试。';
     fail(READ_REASONS.NO_READER, `IAM CLI 未就绪（${state}），dop 命令不执行。${fix}`, {
       ...context,
       reason: 'IAM_CLI_NOT_READY',
@@ -247,13 +248,26 @@ export function createDopAdapter({
     });
   }
 
-  async function invoke({ args, purpose }, assertCurrent) {
+  async function invoke({ args, purpose, retryOnAuthError = false }, assertCurrent) {
     const command = labelOf(args);
     const observedAt = at();
     const context = { command, observedAt };
     assertConfigured(context);
     await assertIamReady(context);
-    const result = await runner.run({ bin, args: argvOf(args), purpose }, assertCurrent);
+    let result = await runner.run({ bin, args: argvOf(args), purpose }, assertCurrent);
+    if (
+      retryOnAuthError === true
+      && typeof requireIamCli === 'function'
+      && result !== null
+      && typeof result === 'object'
+      && result.timedOut !== true
+      && Number.isInteger(result.exitCode)
+      && result.exitCode !== 0
+      && isIamAuthFailureOutput(`${result.stderr ?? ''}\n${result.stdout ?? ''}`)
+    ) {
+      await assertIamReady(context, { force: true });
+      result = await runner.run({ bin, args: argvOf(args), purpose }, assertCurrent);
+    }
     assertSucceeded(result, context);
     return { result, context };
   }
@@ -264,6 +278,7 @@ export function createDopAdapter({
     const { result, context } = await invoke({
       args: [...DOP_COMMANDS.changeView, id, '--json'],
       purpose: 'dop.change.view',
+      retryOnAuthError: true,
     });
     const raw = parseRecord(result.stdout, context);
     const truncated = result.truncated === true;
@@ -413,7 +428,7 @@ export function createDopAdapter({
       const assertCurrent = requireListSession?.();
       let outcome;
       try {
-        outcome = await invoke({ args, purpose: 'dop.change.list' }, assertCurrent);
+        outcome = await invoke({ args, purpose: 'dop.change.list', retryOnAuthError: true }, assertCurrent);
       } finally {
         // Neither a list nor a CLI error may carry results from the previous login.
         assertCurrent?.();

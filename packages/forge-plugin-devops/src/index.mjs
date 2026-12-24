@@ -265,10 +265,35 @@ function runtimeDepProjectionOf(ctx) {
   });
 }
 
-function iamCliCheckerOf(ctx) {
+function iamCliReadinessOf(ctx) {
   const deps = runtimeDepsOf(ctx);
   if (deps === null) return null;
   return () => iamCliReadiness({ runtimeDeps: deps });
+}
+
+function iamCliCheckerOf(ctx) {
+  const base = typeof ctx?.get === 'function' ? ctx.get(BASE_SERVICE) : undefined;
+  const deps = base?.deps ?? null;
+  if (deps === null) return null;
+  return async ({ force = false } = {}) => {
+    const readiness = await iamCliReadiness({ runtimeDeps: deps });
+    if (readiness?.ready !== true) return readiness;
+    if (typeof base?.ensureIamCliAuth === 'function') {
+      const synced = await base.ensureIamCliAuth({ force });
+      if (synced?.ok !== true) {
+        const state = typeof synced?.state === 'string' ? synced.state : 'auth-sync-failed';
+        return Object.freeze({
+          ...readiness,
+          ready: false,
+          state,
+          fix: state === 'not-signed-in'
+            ? '请先登录小原 Work 桌面应用后重试。'
+            : '企业凭据自动同步未就绪，请确认已登录小原 Work 后重试。',
+        });
+      }
+    }
+    return readiness;
+  };
 }
 
 /**
@@ -559,8 +584,8 @@ export function apply(ctx, rawConfig = {}) {
     snapshot: ({ refresh } = {}) => withReadiness(refresh === true ? refreshSnapshot() : access.snapshot()),
     // 保存走 service 端口：只有它知道"写成功后要重建读面"，也才有 `applied` 可透传（§3.4）。
     save: (options) => service.saveCliConfig(options),
-    // IAM CLI 状态（issue #1203）：每次 GET 优先从 runtime-deps 解析并重探测认证状态。
-    iamReadiness: iamCliCheckerOf(ctx),
+    // IAM CLI 状态（issue #1203）：每次 GET 仅从 runtime-deps 读取安装就绪状态（零子进程）。
+    iamReadiness: iamCliReadinessOf(ctx),
   });
   const cliRoute = toNodeRoute(cliApi);
   // 会话起始变更选择器（r19）读的是**同一条只读链路**：同一策略门禁、同一适配器、同一原因词表。

@@ -34,6 +34,7 @@
 
 import { execFile as nodeExecFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { isIamAuthFailureOutput } from '@heluo/forge-enterprise-bundle/iam-cli-auth-sync';
 
 import { GITEE_CREDENTIAL_DESCRIPTOR } from './credential-descriptor.mjs';
 import {
@@ -692,27 +693,30 @@ export function createGiteeRunner({
     );
   }
 
+  async function ensureIamReady({ force = false } = {}) {
+    if (typeof requireIamCli !== 'function') return;
+    let readiness;
+    try {
+      readiness = await requireIamCli({ force });
+    } catch {
+      readiness = null;
+    }
+    if (readiness?.ready !== true) {
+      const state = typeof readiness?.state === 'string' ? readiness.state : 'unknown';
+      const fix = typeof readiness?.fix === 'string' && readiness.fix !== '' ? readiness.fix : '请确认已登录小原 Work 后重试。';
+      throw new GiteeCliError(`IAM CLI 未就绪（${state}），Gitee 命令不执行。${fix}`, {
+        code: 'IAM_CLI_NOT_READY',
+        reason: 'IAM_CLI_NOT_READY',
+        status: 'denied',
+        detail: { iamState: state, fix },
+      });
+    }
+  }
+
   /** 两个命令面共用的执行体：唯一调子进程的地方、有界、出口统一脱敏。 */
   async function execute(bin, args, { cwd, extraEnv, withAuth = true } = {}) {
-    // IAM CLI 使用前门禁（issue #1203）：只挡需要认证的调用（gitee CLI 与远端 git），本地 git 读取不挡。
-    if (withAuth && typeof requireIamCli === 'function') {
-      let readiness;
-      try {
-        readiness = await requireIamCli();
-      } catch {
-        readiness = null;
-      }
-      if (readiness?.ready !== true) {
-        const state = typeof readiness?.state === 'string' ? readiness.state : 'unknown';
-        const fix = typeof readiness?.fix === 'string' && readiness.fix !== '' ? readiness.fix : '请检查 IAM CLI 安装与登录状态。';
-        throw new GiteeCliError(`IAM CLI 未就绪（${state}），Gitee 命令不执行。${fix}`, {
-          code: 'IAM_CLI_NOT_READY',
-          reason: 'IAM_CLI_NOT_READY',
-          status: 'denied',
-          detail: { iamState: state, fix },
-        });
-      }
-    }
+    // IAM CLI 使用前门禁（issue #1203 / #1283）：只挡需要认证的调用（gitee CLI 与远端 git），本地 git 读取不挡。
+    if (withAuth) await ensureIamReady();
     let resolvedEnv = {};
     const extraTokens = [];
     if (typeof resolveChildEnv === 'function') {
@@ -769,13 +773,27 @@ export function createGiteeRunner({
     };
     if (typeof cwd === 'string' && cwd.length > 0) options.cwd = cwd;
 
-    const startedAt = now();
-    const outcome = await invoke(execFile, bin, args, options);
-    const durationMs = Math.max(0, now() - startedAt);
+    const runOnce = async () => {
+      const startedAt = now();
+      const outcome = await invoke(execFile, bin, args, options);
+      const durationMs = Math.max(0, now() - startedAt);
+      return outcome.promiseResult !== undefined
+        ? { ...fromPromiseResult(outcome.promiseResult, maxOutputBytes), durationMs }
+        : buildResult(outcome, maxOutputBytes, durationMs);
+    };
 
-    const result = outcome.promiseResult !== undefined
-      ? { ...fromPromiseResult(outcome.promiseResult, maxOutputBytes), durationMs }
-      : buildResult(outcome, maxOutputBytes, durationMs);
+    let result = await runOnce();
+    if (
+      withAuth
+      && typeof requireIamCli === 'function'
+      && result.timedOut !== true
+      && Number.isInteger(result.exitCode)
+      && result.exitCode !== 0
+      && isIamAuthFailureOutput(`${result.stderr ?? ''}\n${result.stdout ?? ''}`)
+    ) {
+      await ensureIamReady({ force: true });
+      result = await runOnce();
+    }
 
     const allTokens = extraTokens.length > 0 ? [...tokens, ...extraTokens] : tokens;
     // 出口统一脱敏：适配器与工具面拿到的 stdout/stderr 里不该出现令牌（AC-22）。
