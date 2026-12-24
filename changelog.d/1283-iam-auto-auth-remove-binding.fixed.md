@@ -1,1 +1,0 @@
-- 移除 heluo-forge CLI 静态文件哈希绑定校验并由 Host 自动静默完成 IAM CLI 认证同步与凭据失效单次重试
