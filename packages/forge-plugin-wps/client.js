@@ -22,9 +22,19 @@ window.__ModuleLoader__.load({
     const API = '/api/forge-docs';
     const STYLE_ID = 'heluo-forge-docs-style';
     const SLOT_TOOLVIEW = 'tool.call.toolview';
+    const SLOT_TURN_TAIL = 'conversation.chat.turnTail';
     const SLOT_SETTINGS = 'settings.section';
+    /** 轮次尾卡片的读取键：宿主会话引擎把本轮认证错误挂到 turn.data 上。 */
+    const AUTH_TURN_KEY = 'forge-docs-auth';
+    const AUTH_CODES = new Set(['DOCS_NOT_LOGGED_IN', 'DOCS_NEED_REAUTH']);
+    const AUTH_REASONS = new Set(['NOT_LOGGED_IN', 'NEED_REAUTH']);
     /** 宿主内置浏览器页签的 kind（`@deepseek-ai/dsh-client-ui-sidebar-browser` 注册的那个）。 */
     const BROWSER_TAB = 'browser';
+
+    /** turnTail 与 uiConversation 都就绪时，授权按钮只出现在回答下方，过程区不再重复。 */
+    let turnTailReady = false;
+    let uiConversationReady = false;
+    const toolShowsLoginButton = () => !(turnTailReady && uiConversationReady);
 
     /** apply 时记下来：宿主未用壳内登录会话打开授权页时，回退链要靠它开右侧浏览器页签。 */
     let hostCtx = null;
@@ -43,6 +53,7 @@ window.__ModuleLoader__.load({
       'card.dir': '文件夹',
       'card.open': '在浏览器打开',
       'card.notShared': '未开启分享',
+      'turn.auth.hint': '尚未连接云文档，请完成授权后重试',
       'card.copyPath': '复制路径',
       'card.copied': '已复制',
       'card.savedTo': '已保存到',
@@ -104,6 +115,7 @@ window.__ModuleLoader__.load({
       'card.dir': 'Folder',
       'card.open': 'Open in browser',
       'card.notShared': 'Sharing not enabled',
+      'turn.auth.hint': 'Not connected to cloud docs. Authorize to continue.',
       'card.copyPath': 'Copy path',
       'card.copied': 'Copied',
       'card.savedTo': 'Saved to',
@@ -232,7 +244,7 @@ window.__ModuleLoader__.load({
      * 用户在对话框里查云文档撞到未登录时，不必自己猜去哪点。
      * 按钮点击才请求 `/login`，不违反「渲染期不读文件、不读时钟、不发请求」。
      */
-    function ErrorLine({ message, code, reason, t }) {
+    function ErrorLine({ message, code, reason, t, showLoginButton = true }) {
       const [busy, setBusy] = useState(false);
       const [note, setNote] = useState('');
       const [blockedUrl, setBlockedUrl] = useState('');
@@ -267,7 +279,7 @@ window.__ModuleLoader__.load({
       };
       return h('div', { className: 'hfd-error' },
         message || t('card.empty'),
-        needLogin
+        needLogin && showLoginButton
           ? h('div', { className: 'hfd-actions' },
             h('button', {
               className: 'hfd-btn hfd-btn-primary',
@@ -292,7 +304,7 @@ window.__ModuleLoader__.load({
       const view = viewOf(props.block);
       if (!view || view.ok === false || view.kind === 'doc-error' || view.connected === false) {
         return h('div', { className: 'hfd-card' },
-          h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t }));
+          h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t, showLoginButton: props.showLoginButton }));
       }
       return h('div', { className: 'hfd-card' },
         h('div', { className: 'hfd-head' }, t('account.title'),
@@ -310,6 +322,60 @@ window.__ModuleLoader__.load({
                   : 'account.binding.unverified')))));
     }
 
+    const eventDataOf = (event) => (event?.data && typeof event.data === 'object' ? event.data : {});
+
+    /** 只认本插件 presentationMeta 产出的认证类错误，不误收网络错误或其他插件的结果。 */
+    function authErrorOf(meta) {
+      if (!meta || typeof meta !== 'object' || meta.kind !== 'doc-error') return null;
+      const code = typeof meta.code === 'string' ? meta.code : '';
+      const reason = typeof meta.reason === 'string' ? meta.reason : '';
+      if (!AUTH_CODES.has(code) && !AUTH_REASONS.has(reason)) return null;
+      return { kind: 'doc-error', code, reason, message: typeof meta.message === 'string' ? meta.message : '' };
+    }
+
+    function applyAuthEvent(state, event) {
+      const error = authErrorOf(eventDataOf(event).meta);
+      return error === null ? state : { turn: state.turn, error };
+    }
+
+    /**
+     * 宿主会话引擎的节点定义：累计本轮认证错误并挂到 turn.data，供回答下方的入口读取。
+     * 只从 tool/result 的 meta 快照取值，不回看思考过程里的行，也不含 path/query/code/state。
+     */
+    const authTurnDefinition = {
+      kind: AUTH_TURN_KEY,
+      match(event) {
+        const data = eventDataOf(event);
+        if (event?.type !== 'tool/result') return null;
+        if (typeof data.turn !== 'number' || !Number.isFinite(data.turn)) return null;
+        return { id: String(data.turn), role: 'start' };
+      },
+      start(_context, match) {
+        return applyAuthEvent({ turn: Number(eventDataOf(match.event).turn), error: null }, match.event);
+      },
+      update(context, match) {
+        return applyAuthEvent(context.state ?? { turn: Number(eventDataOf(match.event).turn), error: null }, match.event);
+      },
+      buildLocationData(context, scope, previous) {
+        if (scope !== 'turn' || !context.state?.error) return null;
+        const value = { error: context.state.error };
+        if (previous?.kind === 'turn' && previous.turn === context.state.turn
+          && previous.key === AUTH_TURN_KEY && previous.value?.error === value.error) return previous;
+        return { kind: 'turn', turn: context.state.turn, key: AUTH_TURN_KEY, value };
+      },
+    };
+
+    /** 回答下方、操作栏之前的唯一授权入口；无认证错误时不渲染。 */
+    function AuthTurnCard(props) {
+      const t = props.t;
+      const store = props.turn?.data;
+      const value = store && typeof store.get === 'function' ? store.get(AUTH_TURN_KEY) : null;
+      const error = authErrorOf(value?.error);
+      if (!error) return null;
+      return h('div', { className: 'hfd-card' },
+        h(ErrorLine, { message: t('turn.auth.hint'), code: error.code, reason: error.reason, t }));
+    }
+
     function DocListCard(props) {
       const t = props.t;
       const phase = props.phase;
@@ -318,7 +384,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'hfd-card' }, h('div', { className: 'hfd-note' }, t('card.loading')));
       }
       if (!view || view.ok === false || view.kind === 'doc-error') {
-        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t }));
+        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t, showLoginButton: props.showLoginButton }));
       }
       const items = Array.isArray(view.items) ? view.items : [];
       const source = String(view.source ?? '');
@@ -371,7 +437,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'hfd-card' }, h('div', { className: 'hfd-note' }, t('card.loading')));
       }
       if (!view || view.ok === false || view.kind === 'doc-error') {
-        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t }));
+        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t, showLoginButton: props.showLoginButton }));
       }
       const rows = [
         [t('card.path'), view.path],
@@ -404,7 +470,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'hfd-card' }, h('div', { className: 'hfd-note' }, t('card.loading')));
       }
       if (!view || view.ok === false || view.kind === 'doc-error') {
-        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t }));
+        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t, showLoginButton: props.showLoginButton }));
       }
       const onCopy = () => {
         const path = String(view.filePath ?? '');
@@ -451,7 +517,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'hfd-card' }, h('div', { className: 'hfd-note' }, t('card.loading')));
       }
       if (!view || view.ok === false || view.kind === 'doc-error') {
-        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t }));
+        return h('div', { className: 'hfd-card' }, h(ErrorLine, { message: view?.message, code: view?.code, reason: view?.reason, t, showLoginButton: props.showLoginButton }));
       }
 
       const name = String(view.fileName ?? '');
@@ -774,6 +840,40 @@ window.__ModuleLoader__.load({
         return () => tag.remove();
       }, 'forge-docs: styles');
 
+      // 回答下方的授权入口：先注册会话节点定义与轮次尾卡片，再让过程区卡片按就绪状态决定是否重复按钮。
+      if (typeof ctx.inject === 'function') {
+        ctx.inject(['uiConversation'], (scoped) => {
+          const events = scoped?.uiConversation?.events;
+          if (!events || typeof events.register !== 'function') return;
+          const register = () => {
+            const dispose = events.register(authTurnDefinition);
+            uiConversationReady = true;
+            return () => {
+              uiConversationReady = false;
+              if (typeof dispose === 'function') dispose();
+            };
+          };
+          if (typeof scoped.effect === 'function') scoped.effect(register, 'forge-docs: auth turn definition');
+          else register();
+        });
+      }
+      ctx.effect(
+        () => ctx.slots.inject(SLOT_TURN_TAIL, () => {
+          const dispose = ctx.slots.register({
+            name: SLOT_TURN_TAIL,
+            id: AUTH_TURN_KEY,
+            order: 40,
+            locale: NS,
+          }, AuthTurnCard);
+          turnTailReady = true;
+          return () => {
+            turnTailReady = false;
+            if (typeof dispose === 'function') dispose();
+          };
+        }),
+        'forge-docs: auth turn card',
+      );
+
       const cards = [
         ['forge_docs_whoami', WhoamiCard],
         ['forge_docs_search', DocListCard],
@@ -789,7 +889,7 @@ window.__ModuleLoader__.load({
             name: SLOT_TOOLVIEW,
             key,
             locale: NS,
-            inject: () => ({ t }),
+            inject: () => ({ t, showLoginButton: toolShowsLoginButton() }),
           }, Component)),
           `forge-docs: card ${key}`,
         );
@@ -825,7 +925,7 @@ window.__ModuleLoader__.load({
     // `openAuthorization` / `authorizePlacement` 导出：登录落在哪个窗口是用户可感知的行为，必须可测。
     return {
       apply, inject, openAuthorization, authorizePlacement, WhoamiCard, DocListCard, DocCard, DownloadCard, UploadCard,
-      AccountSection, ErrorLine,
+      AccountSection, ErrorLine, AuthTurnCard, authTurnDefinition,
     };
   },
 });
