@@ -316,6 +316,18 @@ test('zoned IAM never publishes a partial or guessed gateway on missing, invalid
   }
 });
 
+test('IAM refuses a file whose iam section still names a retired RP sign-out key, and says which', (t) => {
+  const dir = profile(t);
+  // The value is never read: it is an address so that `refused` can tell it never reached the reason.
+  for (const key of ['logoutMode', 'endSessionEndpoint', 'postLogoutRedirectUri']) {
+    writeFileSync(join(dir, PROFILE_ENTERPRISE_CONFIG_FILE), fileOf({ iam: { ...FILE_IAM, [key]: 'https://iam.corp.example/retired-sentinel' } }));
+    const fx = host({ profileDir: dir });
+    refused(() => fx.mount(NAMED), new RegExp(`\\b${key}: RP sign-out configuration is removed`, 'u'));
+    assert.equal(fx.provided.size, 0, 'nothing is provided');
+    assert.deepEqual(fx.routes, [], 'no route is registered');
+  }
+});
+
 test('IAM refuses to load when its row names the file and the profile has none, or one that cannot be trusted', async (t) => {
   const dir = profile(t);
   for (const [text, pattern] of [

@@ -361,7 +361,7 @@ Host 插件通过 `ctx.iam.getIdentityProfile()` 读取当前授权已加载的 
 
 授权请求恒定携带 `code_challenge` 与 `code_challenge_method=S256`；`pkce`、`pkceMethod`、`codeChallengeMethod`、`disablePkce` 一律按禁止配置项处理，不能通过配置关闭或降级。2026-11-23 答复确认 `S256` 可正常发码、`plain` 与 `S256` 均可用且不强制，并说明**省略该参数时按 `plain` 处理**；因此参数必须显式携带，不能依赖默认值。本实现固定使用 S256，不提供 `plain` 降级。`redirect_uri` 不受服务端校验后，S256 是授权码被转投时唯一有效的防护，见 ADR-33。
 
-含旧配置项 `allowInsecureHttp` 的有效 profile 仍可使用；该项按未知键忽略，不出现在规范化结果中。新配置不得设置该项，调用方不得依赖其开关行为。已移除的 RP 登出配置项 `logoutMode`、`endSessionEndpoint` 与 `postLogoutRedirectUri` 同样按未知键忽略，旧 profile 可继续加载，退出不再读取它们；发布配置文档携带这三个键时以 `CONFIG_UNKNOWN_KEY` 拒绝，发版前须先从文档移除。
+含旧配置项 `allowInsecureHttp` 的有效 profile 仍可使用；该项按未知键忽略，不出现在规范化结果中。新配置不得设置该项，调用方不得依赖其开关行为。已移除的 RP 登出配置项 `logoutMode`、`endSessionEndpoint` 与 `postLogoutRedirectUri` 不按未知键处理：profile 携带其中任一项时配置校验失败，激活以 `IAM_CONFIG_INVALID` 结束并在原因里指出键名，不读取其值；发布配置文档携带它们时以 `CONFIG_UNKNOWN_KEY` 拒绝并指出键名。升级前须从 profile 与发布配置文档删掉这三个键。
 
 **配置来源与合并次序**。IAM 的配置有两个可能的来源：补丁行，以及安装器放在 profile 根目录的统一配置文件（`.heluo-enterprise-config.json`）。行里的 `configFrom` 决定两者的关系，文件的结构见[企业配置声明与读取机制 §7](../../architecture/enterprise-config.md#72-底座对象与读取次序)：
 
@@ -1204,7 +1204,7 @@ flowchart TD
 
 ### 11.2 升级策略
 
-- **配置向前兼容**：旧 profile 携带的已移除配置项（如 `logoutMode`）按未知键忽略，不阻断加载；新增配置字段保持默认值兼容；
+- **配置向前兼容**：未知键忽略，不阻断加载；新增配置字段保持默认值兼容；已移除的 RP 登出配置项（`logoutMode`、`endSessionEndpoint`、`postLogoutRedirectUri`）除外，携带它们的旧 profile 校验失败并指出键名；
 - **存储版本递进**：凭据记录使用带版本的序列化格式（`IamGrantV1`、网关元数据 `version: 2`），遇到旧格式执行保护，不盲目覆写；
 - **补丁防回灌校验**：DSH 升级后重新打入并校验官方禁用补丁，防止官方行被系统默认覆盖回灌。
 

@@ -37,6 +37,10 @@ const FORBIDDEN_AUTH_FIELDS = [
   'pkce', 'pkceMethod', 'codeChallengeMethod', 'code_challenge_method', 'disablePkce',
 ];
 
+// RP sign-out left with the web login. A profile that still names one of its keys is refused
+// by name: read as an unknown key, it would turn an RP sign-out profile into a local one unnoticed.
+const RETIRED_RP_SIGNOUT_FIELDS = ['logoutMode', 'endSessionEndpoint', 'postLogoutRedirectUri'];
+
 export const NETWORK_ZONE_IDS = Object.freeze(['dev', 'office']);
 export const hasGatewayZones = (config) => NETWORK_ZONE_IDS.some(zone => Object.hasOwn(config, zone));
 
@@ -213,6 +217,9 @@ export function validateConfig(input) {
 
   for (const key of FORBIDDEN_AUTH_FIELDS) {
     if (Object.hasOwn(source, key)) issues.push(issue(key, 'authentication overrides and PKCE switches are not supported'));
+  }
+  for (const key of RETIRED_RP_SIGNOUT_FIELDS) {
+    if (Object.hasOwn(source, key)) issues.push(issue(key, 'RP sign-out configuration is removed; delete this key'));
   }
   if (source.configFrom !== undefined && source.configFrom !== null) {
     if (!['patch', 'unified-file'].includes(source.configFrom)) {
