@@ -269,11 +269,11 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
       'dev.clusterNodes': {
         sensitivity: 'private', kind: 'list', required: false,
-        description: '开发测试网 ES REST 地址，可与办公网共用，多个以英文逗号分隔。推荐 HTTPS，HTTP 会明文传输凭据和事件数据',
+        description: '开发测试网 ES REST 地址，可与办公网共用，支持反向代理基础路径（如 https://proxy.corp.example/api/telemetry），不含账号、查询串或片段；多个以英文逗号分隔。推荐 HTTPS，HTTP 会明文传输凭据和事件数据',
       },
       'office.clusterNodes': {
         sensitivity: 'private', kind: 'list', required: false,
-        description: '办公网 ES REST 地址，可与开发测试网共用，多个以英文逗号分隔。推荐 HTTPS，HTTP 会明文传输凭据和事件数据',
+        description: '办公网 ES REST 地址，可与开发测试网共用，支持反向代理基础路径（如 https://proxy.corp.example/api/telemetry），不含账号、查询串或片段；多个以英文逗号分隔。推荐 HTTPS，HTTP 会明文传输凭据和事件数据',
       },
       'secrets.username': {
         sensitivity: 'secret', kind: 'text', required: false, validate: nonEmptySecret,

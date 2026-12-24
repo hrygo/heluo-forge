@@ -106,7 +106,15 @@ test('every extension besides the enterprise base is one role of the list: the e
   for (const key of Object.keys(es).filter(k => k.startsWith('plugin.'))) {
     expectCode(() => build('invalid', { ...es, [key]: '' }), 'CONFIG_INVALID', /plugin\.telemetry/u);
   }
-  expectCode(() => build('invalid', { ...es, 'plugin.telemetry.dev.clusterNodes': 'http://bad.corp.example/path' }), 'CONFIG_INVALID', /plugin\.telemetry/u);
+  expectCode(() => build('invalid', { ...es, 'plugin.telemetry.dev.clusterNodes': 'http://bad.corp.example/?query=1' }), 'CONFIG_INVALID', /plugin\.telemetry/u);
+  const proxiedOfficeNode = 'http://proxy.corp.example/api/telemetry';
+  const proxiedEs = build('proxied-es', {
+    ...es, 'plugin.telemetry.office.clusterNodes': `${proxiedOfficeNode}/`,
+  });
+  assert.deepEqual(enterpriseConfigOf(proxiedEs.output).config.telemetry, {
+    clusterName: 'forge-test', dev: { clusterNodes: es['plugin.telemetry.dev.clusterNodes'] },
+    office: { clusterNodes: `${proxiedOfficeNode}/` },
+  });
   // Telemetry needs the zone entries; the fixture states them, so this one is built without them.
   expectCode(() => build('invalid', TELEMETRY, withoutZoneMechanism(VALUES)), 'CONFIG_INVALID', /common\.networkZones/u);
   const sharedNode = 'http://es.corp.example:9200';

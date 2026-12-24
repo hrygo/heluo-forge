@@ -1,0 +1,1 @@
+- 支持在企业遥测节点 `clusterNodes` 中配置反向代理路径前缀（如 `https://proxy.corp.example/api/telemetry`）（#1278）。

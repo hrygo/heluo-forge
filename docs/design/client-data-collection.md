@@ -24,7 +24,7 @@
 
 [发布配置](../architecture/enterprise-config.md)在 `HELUO_RELEASE_CONFIG` 的 `plugin.telemetry` 下有五个字符串。两网共用 `clusterName`、`secrets.username`、`secrets.password`，分别填写 `dev.clusterNodes` 与 `office.clusterNodes`，允许部分或全部节点相同。各网独立按配置顺序去重、切换，事件仍带安装时判定的 `network_zone`。五项全空时不配置上报，部分设置或缺安装网络规则时拒绝制包。Host 用时从凭据库按引用获取密钥。
 
-节点填写 HTTP 或 HTTPS REST 来源，多个地址用英文逗号分隔，不含账号、密码、业务路径、查询串或片段。推荐 HTTPS。**使用 HTTP 时，网络上可读取写入凭据和事件数据，包括随员工事件发送的姓名、工号与部门信息。** 部署前须评估传输风险。
+节点填写 HTTP 或 HTTPS REST 基址，支持反向代理路径前缀（规范化去掉末尾斜杠），多个地址用英文逗号分隔，不含账号、密码、查询串或片段。推荐 HTTPS。**使用 HTTP 时，网络上可读取写入凭据和事件数据，包括随员工事件发送的姓名、工号与部门信息。** 部署前须评估传输风险。
 
 ## 2. 事件契约
 
