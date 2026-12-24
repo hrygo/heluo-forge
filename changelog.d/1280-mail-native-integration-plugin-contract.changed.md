@@ -1,0 +1,1 @@
+- 小原邮件 DSH 原生集成设计对齐真实插件扩展契约：改用 main keyed 槽位与 settings.section，按 Host/Client 及可选 Host 服务边界重写跨插件联动，补齐主对话 conversation.input 草稿交接与 fail-closed/降级规范（#1280）。

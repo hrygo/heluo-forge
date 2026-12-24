@@ -602,7 +602,7 @@
     .fiam-sep { width: 0.5px; height: 20px; background: var(--dsw-alias-border-l2); flex-shrink: 0; }
 
     /* =========================================================================
-       5. Main Content Area (shell.overlay / Chat / Settings)
+       5. Main Content Area (host-simulated layout: mail main panel / DSH chat / settings)
        ========================================================================= */
     .dsh-main {
       flex: 1;
@@ -643,7 +643,7 @@
     }
 
     /* =========================================================================
-       6. Mail Canvas (shell.overlay Keep-Alive, 40px Shell-less Top Bar)
+       6. Mail Canvas (main keyed panel, 40px compact top bar)
        ========================================================================= */
     .mail-topbar {
       height: 40px;
@@ -1190,7 +1190,7 @@
     }
 
     /* =========================================================================
-       9. Chat View (tool.call.toolview, turnTail, input.right, mail-migrate)
+       9. Host Chat View Simulation (DSH main conversation; handoff only writes draft via conversation.input)
        ========================================================================= */
     .chat-topbar {
       height: 40px; flex-shrink: 0;
@@ -2757,7 +2757,7 @@
     }
 
 
-    /* Enterprise IAM Org Pill & Embedded DLP Scanner */
+    /* Demo Recipient Directory Pill & Local Sensitive Hint (mock data only) */
     .iam-org-pill {
       display: inline-flex; align-items: center; gap: 4px;
       padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 500;
@@ -3432,6 +3432,7 @@
        DSH Desktop Shell
        ======================================================================= -->
   <div id="dsh-app" class="dsh-app platform-mac">
+    <div id="proto-disclaimer" role="note" style="position:fixed;left:12px;bottom:8px;z-index:9999;padding:3px 8px;border-radius:6px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);border:0.5px solid var(--dsw-alias-border-l3);font-size:10.5px;opacity:.92;pointer-events:none;">离线交互原型 · 非 DSH 插件实现 · 宿主外壳/聊天/目录为演示</div>
     <!-- Windows 140px Caption Safe Area Controls (visible only in platform-win) -->
     <div id="win-caption-controls" class="win-caption-controls hidden" aria-label="Windows 窗口控制区">
       <button class="win-cap-btn" title="最小化" onclick="showToast('Windows 原生窗口控制区 (140px 安全区避让)')">─</button>
@@ -3439,9 +3440,9 @@
       <button class="win-cap-btn close" title="关闭" onclick="showToast('演示环境已拦截窗口关闭')">✕</button>
     </div>
 
-    <!-- Left DSH Sidebar -->
-    <aside id="dsh-sidebar" class="dsh-sidebar" data-dsh-slot="sidebar.panellist">
-      <span class="dev-spec-badge">slot: sidebar.panellist</span>
+    <!-- Left DSH Sidebar (host shell simulation; only #nav-mail is this plugin's slot contribution) -->
+    <aside id="dsh-sidebar" class="dsh-sidebar">
+      <span class="dev-spec-badge">宿主壳模拟（非插件）· #nav-mail 注册 sidebar.panellist</span>
 
       <!-- Top Window Chrome (macOS Traffic Lights) -->
       <div class="sb-top-chrome">
@@ -3519,7 +3520,7 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span class="sb-hide-collapsed">小原对话</span>
         </button>
-        <button id="nav-mail" class="sb-nav-item active" onclick="switchTopView('mail')" title="小原邮件">
+        <button id="nav-mail" class="sb-nav-item active" data-dsh-slot="sidebar.panellist" data-dsh-id="forge-mail" onclick="switchTopView('mail')" title="小原邮件（由 sidebar.panellist 注册）">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
           <span class="sb-hide-collapsed">小原邮件</span>
           <span class="sb-nav-badges sb-hide-collapsed">
@@ -3565,7 +3566,7 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72 1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
           </button>
         </div>
-        <!-- Upward IAM Popover -->
+        <!-- Current-user IAM session popover (host shell simulation) -->
         <div id="iam-popover" class="popover hidden" style="left:10px; right:10px; bottom:58px;">
           <div style="padding:6px 10px; border-bottom:0.5px solid var(--dsw-alias-border-l2); margin-bottom:4px;">
             <div style="font-size:12px; font-weight:600;">王明 · 智算平台部</div>
@@ -3582,10 +3583,10 @@
     <!-- Main Right Viewport -->
     <main class="dsh-main">
       <!-- ===================================================================
-           VIEW 1: NATIVE MAIL CANVAS (shell.overlay Keep-Alive)
+           VIEW 1: MAIL PANEL (main keyed slot, key = forge-mail; host layout is simulated)
            =================================================================== -->
-      <section id="view-mail" class="view-pane" data-dsh-slot="shell.overlay (keep-alive)">
-        <span class="dev-spec-badge">slot: shell.overlay · /api/forge-mail/*</span>
+      <section id="view-mail" class="view-pane" data-dsh-slot="main" data-dsh-key="forge-mail">
+        <span class="dev-spec-badge">slot: main (key=forge-mail) · Host route /api/forge-mail/*</span>
 
         <!-- 40px Shell-less Top Navigation Bar (Streamlined 4-Tab Native Architecture) -->
         <div class="mail-topbar">
@@ -3923,9 +3924,9 @@
         </div>
           </div> <!-- /mail-main-stage -->
 
-          <!-- NATIVE SPLIT-SCREEN XIAOYUAN COPILOT DOCK (No Context Switch!) -->
-          <aside id="mail-copilot-dock" class="mail-copilot-dock hidden" data-dsh-slot="copilot.dock (context-bound)" ondragover="handleCopilotDragOver(event)" ondragleave="handleCopilotDragLeave(event)" ondrop="handleCopilotDrop(event)">
-            <span class="dev-spec-badge" style="top:6px;right:40px;">slot: copilot.dock (原生伴随)</span>
+          <!-- LOCAL XIAOYUAN COMPANION PANEL (plugin-local React state; NOT a DSH slot) -->
+          <aside id="mail-copilot-dock" class="mail-copilot-dock hidden" ondragover="handleCopilotDragOver(event)" ondragleave="handleCopilotDragLeave(event)" ondrop="handleCopilotDrop(event)">
+            <span class="dev-spec-badge" style="top:6px;right:40px;">本地伴随面板（非 DSH 插槽）· 主对话交接走 conversation.input 草稿</span>
             <div class="copilot-head">
               <div style="display:flex;align-items:center;gap:7px;">
                 <span class="brand-ai-pill">✦ AI</span>
@@ -3979,15 +3980,15 @@
         </div>
 
         <div class="chat-composer-wrap">
-          <div class="chat-composer-box" data-dsh-slot="conversation.input.right">
-            <span class="dev-spec-badge">slot: conversation.input.right</span>
+          <div class="chat-composer-box">
+            <span class="dev-spec-badge">service: conversation.input 草稿交接（宿主主对话模拟，非邮件插件 UI）</span>
             <div id="chat-attached-mail" class="hidden" style="display:flex;align-items:center;justify-content:space-between;padding:5px 9px;border-radius:6px;background:var(--dsw-alias-state-business-soft);border:0.5px solid var(--dsw-alias-state-business-border);font-size:11.5px;color:var(--dsw-alias-state-business-deep);"></div>
-            <textarea id="chat-input" class="chat-input" placeholder="让小原帮你检索邮件、总结 P0 风险、起草回复或迁移旧版数据…" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChatMessage();}"></textarea>
+            <textarea id="chat-input" class="chat-input" placeholder="主对话草稿区（原型模拟）：由邮件「主对话 ↗」写入上下文；请审阅后手动发送…" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChatMessage();}"></textarea>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
               <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                 <button class="filter-chip" onclick="quickChat('帮我汇总今日 P0 紧急邮件并列出行动项')">汇总今日 P0</button>
                 <button class="filter-chip" onclick="quickChat('给林总起草一封 BW1100 压测进度回复')">起草高管回复</button>
-                <button class="filter-chip" onclick="quickChat('导入历史邮箱本地记录与分类规则')">导入历史邮箱记录</button>
+                <button class="filter-chip" onclick="quickChat('请基于当前引用的邮件起草一封专业回复草稿')">生成回复草稿</button>
               </div>
               <div style="display:flex;align-items:center;gap:6px;position:relative;">
                 <button class="btn btn-secondary btn-sm" onclick="toggleMailRefPopover(event)">@引用邮件</button>
@@ -4002,8 +4003,8 @@
       <!-- ===================================================================
            VIEW 3: UNIFIED DSH SETTINGS (CORP-DSH-DESIGN-018)
            =================================================================== -->
-      <section id="view-settings" class="view-pane hidden" data-dsh-slot="settings.section (forge-mail)">
-        <span class="dev-spec-badge">slot: settings.section · max-w: 720px · .fiam-card</span>
+      <section id="view-settings" class="view-pane hidden" data-dsh-slot="settings.section" data-dsh-id="forge-mail">
+        <span class="dev-spec-badge">slot: settings.section (id=forge-mail) · 可选 settings.section.icon 同 id</span>
         <div class="settings-topbar chat-topbar">
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-weight:600;font-size:14px;">小原邮件设置</span>
@@ -4579,7 +4580,7 @@
       document.body.classList.toggle('dev-spec-on', state.devSpec);
       const el = document.getElementById('menu-dev-spec-state');
       if (el) el.textContent = state.devSpec ? '开' : '关';
-      showToast(state.devSpec ? '已开启研发对照标注：高亮显示 DSH 插件插槽与 API 边界' : '已关闭研发对照标注');
+      showToast(state.devSpec ? '已开启开发对照标注：仅高亮真实 DSH 槽位/本地面板，宿主模拟区已注明' : '已关闭开发对照标注');
     }
 
     function toggleSidebar() {
@@ -6239,7 +6240,7 @@
     }
 
     /* =========================================================================
-       VIEW 2: XIAOYUAN CHAT (toolview, turnTail, input.right, mail-migrate)
+       VIEW 2: HOST CHAT SIMULATION (toolview / turnTail belong to host chat; mail plugin only hands off draft)
        ========================================================================= */
     function handoffToXiaoyuan(mailId, promptText = '') {
       state.chatAttachedMailId = mailId;
@@ -6267,8 +6268,12 @@
     }
 
     function quickChat(text) {
-      document.getElementById('chat-input').value = text;
-      sendChatMessage();
+      const inp = document.getElementById('chat-input');
+      if (!inp) return;
+      if (inp.value.trim()) inp.value = inp.value.replace(/\s+$/u, '') + '\n\n' + text;
+      else inp.value = text;
+      inp.focus();
+      showToast('已填入主对话草稿，请审阅后手动发送');
     }
 
     function runLegacyMigrationSkill() {
@@ -6294,13 +6299,7 @@
       inp.value = '';
       state.chatAttachedMailId = null;
 
-      if (txt.includes('迁移') || txt.toLowerCase().includes('migrate')) {
-        state.chatMessages.push({
-          id: 'c' + (Date.now() + 1), role: 'assistant',
-          text: '已为您打开旧版邮箱迁移助手，可一键将历史邮件规则与待办导入新版小原邮件：',
-          migrateWidget: true
-        });
-      } else if (txt.includes('起草') || txt.includes('回复')) {
+      if (txt.includes('起草') || txt.includes('回复')) {
         const draftId = 'd' + (state.drafts.length + 1);
         state.drafts.unshift({
           id: draftId, status: 'pending', actor: 'agent', linkedMailId: attached ? attached.id : 'm1',
@@ -6358,7 +6357,7 @@
         if (msg.toolView) {
           toolHtml = `
             <div class="toolview-card" data-dsh-slot="tool.call.toolview">
-              <span class="dev-spec-badge">slot: tool.call.toolview</span>
+              <span class="dev-spec-badge">宿主对话模拟 · slot: tool.call.toolview（非邮件插件注册）</span>
               <div class="toolview-head">
                 <span>✦ 已检索企业邮箱</span>
                 <span class="badge-pill green">本地只读</span>
@@ -6382,7 +6381,7 @@
             const isProt = d.protectedMatched.length > 0;
             tailHtml = `
               <div class="turntail-card" data-dsh-slot="conversation.chat.turnTail">
-                <span class="dev-spec-badge">slot: conversation.chat.turnTail</span>
+                <span class="dev-spec-badge">宿主对话模拟 · slot: conversation.chat.turnTail（演示审批卡，不由邮件插件写入宿主聊天状态）</span>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
                   <div style="display:flex;align-items:center;gap:6px;">
                     <span class="badge-pill ${d.status === 'sent' ? 'green' : d.status === 'rejected' ? 'red' : 'amber'}">${d.status === 'sent' ? '已发送' : d.status === 'rejected' ? '已驳回' : '待确认草稿'}</span>
@@ -6586,10 +6585,10 @@
           <div class="fiam-card">
             <div class="fiam-card-head">
               <div>
-                <div class="fiam-card-title">旧版邮箱数据导入</div>
-                <div class="fiam-card-desc">如果您曾使用旧版邮箱客户端，可一键导入历史规则与待办事项</div>
+                <div class="fiam-card-title">草稿自动暂存</div>
+                <div class="fiam-card-desc">切换视图或刷新时保留本地未发送草稿；本原型不包含历史邮箱迁移入口</div>
               </div>
-              <button class="btn btn-secondary btn-sm" onclick="switchTopView('chat');quickChat('执行老用户数据迁移助手')">打开迁移助手</button>
+              <span class="fiam-badge ok">已启用</span>
             </div>
           </div>
         `;
@@ -6864,22 +6863,22 @@
 
 
     /* =========================================================================
-       ENTERPRISE IAM DIRECTORY & EMBEDDED DLP ENGINE (Scenario 6)
+       DEMO RECIPIENT DIRECTORY & LOCAL SENSITIVE HINT — MOCK DATA ONLY (NOT IAM/POLICY)
        ========================================================================= */
-    const IAM_DIRECTORY = {
+    const DEMO_RECIPIENT_DIRECTORY = {
       'linzong\u0040corp.example': { name: '林志远', dept: '信息科技部', title: '首席信息官 (CIO)', relation: '上级领导', tier: '高敏复核', badgeClass: 'exec', policy: '汇报线上级领导：外发前强制进入审批台二次确认并留存审计凭证' },
       'zhoumx\u0040corp.example': { name: '周明轩', dept: '零售业务部', title: '业务总监', relation: '跨部门协作', tier: '跨部提醒', badgeClass: '', policy: '跨业务条线协作者：自动提示项目口径与附件脱敏核查' },
       'chenjing\u0040corp.example': { name: '陈静', dept: '测试与质量保障部', title: '高级测试经理', relation: '同中心协作', tier: '常规直发', badgeClass: '', policy: '同中心协作研发与测试团队：无敏感数据命中的常规邮件可直接发送' },
       'lixue\u0040corp.example': { name: '李雪', dept: '法律合规部', title: '合规审查顾问', relation: '合规职能', tier: '常规直发', badgeClass: '', policy: '法律合规职能接口人：推荐关联 @安全合规专家 与制度条款引用' },
       'sunyue\u0040corp.example': { name: '孙悦', dept: '智算运维组', title: '资深运维工程师', relation: '团队成员', tier: '常规直发', badgeClass: '', policy: '本团队核心运维成员：支持常规直发与巡检指标自动解析' },
-      'partner\u0040vendor-cloud.com': { name: '外部云算力服务商', dept: '外部机构', title: '技术交付接口人', relation: '外部域名', tier: '外发严审', badgeClass: 'ext', policy: '非本企业域名外发：强制开启实时 DLP 脱敏扫描与外发审批留痕' }
+      'partner\u0040vendor-cloud.com': { name: '外部云算力服务商', dept: '外部机构', title: '技术交付接口人', relation: '外部域名', tier: '外发严审', badgeClass: 'ext', policy: '演示：非本企业域名外发时展示本地敏感信息提示并进入人工确认' }
     };
 
     function getIamProfile(email) {
       const key = (email || '').toLowerCase();
-      if (IAM_DIRECTORY[key]) return IAM_DIRECTORY[key];
+      if (DEMO_RECIPIENT_DIRECTORY[key]) return DEMO_RECIPIENT_DIRECTORY[key];
       if (!key.endsWith('@corp.example')) {
-        return { name: email, dept: '外部机构', title: '外部联系人', relation: '外部域名', tier: '外发严审', badgeClass: 'ext', policy: '外部域名收发件人：自动阻止追踪像素并在外发前执行 DLP 体检' };
+        return { name: email, dept: '外部机构', title: '外部联系人', relation: '外部域名', tier: '外发严审', badgeClass: 'ext', policy: '演示：外部域名收件人触发本地提醒；追踪像素拦截与企业 发前敏感检查 不属于插件能力' };
       }
       return { name: email.split('@')[0], dept: '河洛企业', title: '内部员工', relation: '企业内同事', tier: '常规直发', badgeClass: '', policy: '企业内标准通信策略：自动同步企业通讯录与离线缓存' };
     }
@@ -6887,7 +6886,7 @@
     function renderIamOrgPill(email) {
       const p = getIamProfile(email);
       const icon = p.badgeClass === 'exec' ? '🛡' : p.badgeClass === 'ext' ? '🌐' : '🏢';
-      return `<button type="button" class="iam-org-pill ${p.badgeClass}" onclick="openNativeLinkModal('iam','${esc(email)}')" title="点击查看企业 IAM 组织架构与安全策略">${icon} ${esc(p.dept)} · ${esc(p.relation)}</button>`;
+      return `<button type="button" class="iam-org-pill ${p.badgeClass}" onclick="openNativeLinkModal('iam','${esc(email)}')" title="演示数据：收件人目录（非 IAM 实时查询）">${icon} ${esc(p.dept)} · ${esc(p.relation)}</button>`;
     }
 
     function scanDlpRisks(text) {
@@ -6914,7 +6913,7 @@
     function addExternalRecipientQuick() {
       addComposeRecipient('partner\u0040vendor-cloud.com');
       renderFloatingCompose();
-      showToast('已添加外部域收件人，自动触发企业 IAM 外发严审策略', 'warn');
+      showToast('已添加外部域收件人，展示本地外部域提醒（演示）', 'warn');
     }
 
     function injectSampleDlpRisk() {
@@ -6922,7 +6921,7 @@
       const sample = '\n\n【测试数据待脱敏】联调客户手机 ' + ['138','1234','8821'].join('') + '，测试借记卡 6228480012345678912，临时测试密钥 ' + ['sk','helu','o9f8a7b6c5d4e'].join('-') + '。';
       state.compose.body = (state.compose.body || '').trim() + sample;
       renderFloatingCompose();
-      showToast('🛡 已触发企业 DLP 实时敏感体检，可点击下方「一键脱敏」', 'warn');
+      showToast('已触发本地发前敏感信息提示，可点击下方「一键脱敏」', 'warn');
     }
 
     /* =========================================================================
@@ -6938,22 +6937,23 @@
         const email = sub || 'linzong\u0040corp.example';
         const p = getIamProfile(email);
         badge.className = p.badgeClass === 'exec' ? 'badge-pill amber' : p.badgeClass === 'ext' ? 'badge-pill amber' : 'badge-pill blue';
-        badge.textContent = '企业 IAM 与安全策略';
-        title.textContent = `${p.name} · ${p.dept}（${p.relation}）`;
+        badge.textContent = '演示：目录模拟 + 本地提示';
+        title.textContent = `${p.name} · ${p.dept}（演示数据，非 IAM 查询）`;
         body.innerHTML = `
           <div class="fiam-kv-grid">
-            <div class="fiam-kv"><div class="fiam-kv-k">组织归属</div><div class="fiam-kv-v">${esc(p.dept)} · ${esc(p.title)}</div></div>
-            <div class="fiam-kv"><div class="fiam-kv-k">协作关系</div><div class="fiam-kv-v">${esc(p.relation)}</div></div>
-            <div class="fiam-kv"><div class="fiam-kv-k">外发策略等级</div><div class="fiam-kv-v" style="color:var(--dsw-alias-state-business-deep);">${esc(p.tier)}</div></div>
-            <div class="fiam-kv"><div class="fiam-kv-k">企业邮箱账号</div><div class="fiam-kv-v tabular">${esc(email)}</div></div>
+            <div class="fiam-kv"><div class="fiam-kv-k">演示目录部门（模拟）</div><div class="fiam-kv-v">${esc(p.dept)} · ${esc(p.title)}</div></div>
+            <div class="fiam-kv"><div class="fiam-kv-k">演示协作关系（模拟）</div><div class="fiam-kv-v">${esc(p.relation)}</div></div>
+            <div class="fiam-kv"><div class="fiam-kv-k">本地提示等级</div><div class="fiam-kv-v" style="color:var(--dsw-alias-state-business-deep);">${esc(p.tier)}</div></div>
+            <div class="fiam-kv"><div class="fiam-kv-k">邮箱账号</div><div class="fiam-kv-v tabular">${esc(email)}</div></div>
           </div>
           <div style="padding:12px 14px;border-radius:10px;background:var(--dsw-alias-bg-layer-2);font-size:12.5px;line-height:1.7;">
-            <strong>🛡 动态策略与内嵌式 DLP 说明</strong><br>
-            • <strong>组织感知策略：</strong>${esc(p.policy)}；<br>
-            • <strong>写信期实时体检：</strong>写信或回复时静默扫描客户手机号、身份证号、企业卡号与内网 API 密钥，命中后支持「✦ 一键脱敏」并留痕。
+            <strong>原型演示说明（非现有 DSH/IAM/Policy 能力）</strong><br>
+            • 当前登录员工身份与会话状态应来自底座 <code>iam</code> 服务；此处收件人部门、头衔、汇报关系均为演示数据，IAM 不提供按邮箱查询组织目录；<br>
+            • 演示规则：${esc(p.policy)}；<br>
+            • 写信或回复时，插件本地确定性规则对手机号、身份证号、卡号与密钥样例做有上限的提示，支持「✦ 一键脱敏」建议并留痕；这不是企业 发前敏感检查、不宣称覆盖率。
           </div>
           <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding-top:4px;">
-            <button class="btn btn-secondary" onclick="closeModal('modal-native-link'); openFloatingCompose({to:['${esc(email)}']}); injectSampleDlpRisk();">🛡 打开写信窗体验 DLP 实时脱敏</button>
+            <button class="btn btn-secondary" onclick="closeModal('modal-native-link'); openFloatingCompose({to:['${esc(email)}']}); injectSampleDlpRisk();">🛡 打开写信窗体验本地发前提示</button>
             <button class="btn btn-primary" onclick="closeModal('modal-native-link'); openSettings('mail');">查看发前安全提醒设置</button>
           </div>`;
       } else if (kind === 'dop') {
@@ -7340,22 +7340,31 @@
 
     function promoteCopilotToChat() {
       const m = getActiveMailContext();
-      if (state.copilotHistory && state.copilotHistory.length > 0) {
-        const summaryLines = state.copilotHistory.slice(-4).map(h => (h.role === 'user' ? '你：' : '小原：') + h.html.replace(/<[^>]+>/g, '').slice(0, 120)).join('\n');
-        state.chatMessages.push({
-          role: 'user',
-          text: `延续刚才在伴随小原中关于《${m ? m.subject : '当前邮件'}》的讨论：\n${summaryLines}`
-        });
-        state.chatMessages.push({
-          role: 'ai',
-          text: `已完整承接伴随小原的 ${state.copilotHistory.length} 条讨论上下文，我们可以继续深入处理《${m ? m.subject : '当前邮件'}》。`,
-          mailCardId: m ? m.id : null
-        });
-        switchTopView('chat');
-        showToast('已将伴随小原的完整对话承接至主对话', 'success');
+      const lines = (state.copilotHistory || []).slice(-4).map(h => (h.role === 'user' ? '我：' : '伴随摘要：') + (h.html || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 120));
+      const prompt = [
+        '请基于以下邮件上下文继续协助我（由小原邮件写入主对话草稿，尚未发送）：',
+        `邮件主题：${m ? m.subject : '当前邮件'}`,
+        m ? `邮件摘要：${(m.aiSummary || m.body || '').replace(/\s+/g, ' ').slice(0, 300)}` : '',
+        ...(lines.length ? ['伴随面板摘要：', ...lines] : []),
+        '请先确认我的目标，再给出处理建议或待审草稿；不要自动发送邮件。'
+      ].filter(Boolean).join('\n');
+      const inp = document.getElementById('chat-input');
+      if (!inp) {
+        copyText(prompt, '主对话输入框暂不可用，邮件摘要已复制到剪贴板');
         return;
       }
-      handoffToXiaoyuan(m ? m.id : state.selectedMailId);
+      if (inp.value.trim()) {
+        const append = window.confirm('主对话输入框已有草稿。\n确定：追加到现有草稿；取消：继续选择替换或保留。');
+        if (append) inp.value = inp.value.replace(/\s+$/u, '') + '\n\n' + prompt;
+        else if (window.confirm('替换现有草稿？\n确定：替换；取消：保留原草稿并复制摘要到剪贴板。')) inp.value = prompt;
+        else { copyText(prompt, '已保留原主对话草稿，邮件摘要已复制到剪贴板'); return; }
+      } else {
+        inp.value = prompt;
+      }
+      state.chatAttachedMailId = m ? m.id : null;
+      switchTopView('chat');
+      inp.focus();
+      showToast('已将邮件上下文写入主对话草稿（未自动发送，请审阅）', 'success');
     }
 
     function popOutQuickReplyToCompose(mailId) {
@@ -7482,17 +7491,17 @@
       let s = '';
       if (dlpHits.length > 0) {
         s += `<div class="compose-dlp-alert">
-          <span>🛡 <strong>企业 DLP 实时体检：</strong>检测到 ${dlpHits.map(h => h.label).join('、')}，建议发送前脱敏</span>
+          <span>🛡 <strong>本地发前敏感信息提示（非企业 发前敏感检查）：</strong>检测到 ${dlpHits.map(h => h.label).join('、')}，建议发送前脱敏</span>
           <div style="display:flex;gap:5px;flex-shrink:0;">
             <button class="btn btn-primary btn-sm" onclick="maskComposeDlpRisks()">✦ 一键脱敏</button>
-            <button class="btn btn-ghost btn-sm" onclick="openNativeLinkModal('iam', state.compose.to[0] || 'linzong\u0040corp.example')">策略依据</button>
+            <button class="btn btn-ghost btn-sm" onclick="openNativeLinkModal('iam', state.compose.to[0] || 'linzong\u0040corp.example')">演示说明</button>
           </div>
         </div>`;
       }
       if (extRecip) {
-        s += `<div class="compose-attach-warn" style="margin-top:0;"><span>🌐 <strong>企业 IAM 感知（外部域名）：</strong>${esc(extRecip)} 为外部域，已自动启用外发严审与敏感脱敏保护</span></div>`;
+        s += `<div class="compose-attach-warn" style="margin-top:0;"><span>🌐 <strong>外部域提醒（本地判断）：</strong>${esc(extRecip)} 为外部域，将展示本地提醒并进入人工确认</span></div>`;
       } else if (knownExec) {
-        s += `<div class="compose-smart-hint" style="margin-top:0;"><span>🏢 <strong>企业 IAM 感知：</strong>林志远 · 信息科技部 CIO（上级领导）· 偏好结论前置 · 发送前自动进入审批留痕</span></div>`;
+        s += `<div class="compose-smart-hint" style="margin-top:0;"><span>🏢 <strong>演示目录数据（模拟，非 IAM）：</strong>林志远 · 信息科技部 CIO · 发送前进入人工确认</span></div>`;
       } else if (hasProt) {
         s += `<div class="compose-attach-warn" style="margin-top:0;"><span>🛡 包含受保护收件人：点击发送后将自动转入审批台由您二次确认</span></div>`;
       }
@@ -8105,7 +8114,7 @@ ${lines}
             <button class="popover-item" onclick="aiPolishFloatingCompose('polite')"><span>礼貌委婉协商</span></button>
             <button class="popover-item" onclick="aiPolishFloatingCompose('metrics')"><span>插入本周压测指标</span></button>
             <div style="height:1px;background:var(--dsw-alias-border-l2);margin:4px 8px;"></div>
-            <button class="popover-item" onclick="injectSampleDlpRisk()"><span>🛡 测试 DLP 敏感信息体检</span></button>
+            <button class="popover-item" onclick="injectSampleDlpRisk()"><span>🛡 测试本地发前敏感提示</span></button>
           </div>
           <button class="btn btn-ghost btn-sm" onclick="addSampleAttachment()" title="添加附件">📎 附件</button>
           <select id="fc-template" onchange="applyComposeTemplate(this.value);this.value='';" style="height:26px;padding:0 7px;border-radius:6px;border:0.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer;">
@@ -8174,7 +8183,7 @@ ${lines}
             <tr>
               <td><strong>2. 伴随小原副驾驶</strong></td>
               <td>点「交给小原」强制跳出邮箱进入独立对话页，丢失邮件正文与附件上下文</td>
-              <td>新增 <strong>右侧滑出伴随小原 (`copilot.dock`)</strong>，自动绑定当前邮件上下文，支持原地拟稿、提行动项、解读附件，必要时一键转主对话</td>
+              <td>新增<strong>邮件面板内本地伴随小原</strong>（插件本地状态，<strong>不是 DSH 槽位</strong>），绑定当前邮件上下文；主对话交接只写 <code>conversation.input</code> 草稿，不自动发送</td>
               <td><span class="fiam-badge ok">体验跃升</span></td>
             </tr>
             <tr>
@@ -8196,10 +8205,10 @@ ${lines}
               <td><span class="fiam-badge ok">安全增强</span></td>
             </tr>
             <tr>
-              <td><strong>6. 老用户迁移解耦</strong></td>
-              <td>为极少数老用户背负历史表结构与双写包袱</td>
-              <td>全新 <code>forge_mail.db</code> 干净模型，通过原生 <code>skills/mail-migrate</code> 引导式一次性导入</td>
-              <td><span class="fiam-badge ok">零债务</span></td>
+              <td><strong>6. 主对话交接安全</strong></td>
+              <td>复制粘贴上下文易丢失，或直接注入消息绕过人工确认</td>
+              <td>按 DSH <code>conversation.input</code> 草稿 API 只写当前会话草稿，冲突确认（替换/追加/取消）、未知草稿不覆盖、不自动发送，失败回退剪贴板</td>
+              <td><span class="fiam-badge ok">安全无损</span></td>
             </tr>
           </tbody>
         </table>
