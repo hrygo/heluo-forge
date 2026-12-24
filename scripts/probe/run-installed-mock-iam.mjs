@@ -8,12 +8,13 @@
  * 并在 App 退出或收到信号时停止本轮模拟服务。不会修改 profile 配置、凭据或业务数据。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { readProfileIamConfig } from '../../packages/forge-core-iam/src/enterprise-config-file.mjs';
 
 const PROFILE = 'heluo-desktop';
 const DEFAULT_APP = '/Applications/heluo-forge-enterprise.app';
@@ -152,16 +153,8 @@ export function parseIamConfigFromDump(text) {
 }
 
 function readUnifiedIam(dshHome) {
-  const file = path.join(dshHome, 'profiles', PROFILE, '.heluo-enterprise-config.json');
-  if (!existsSync(file)) return undefined;
-  let document;
-  try {
-    document = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    throw new Error('无法解析当前 profile 的统一企业配置；未启动任何服务。');
-  }
-  const iam = document?.config?.iam;
-  if (!iam || typeof iam !== 'object') return undefined;
+  const { config: iam, issues } = readProfileIamConfig(path.join(dshHome, 'profiles', PROFILE));
+  if (issues) throw new Error('请检查当前 profile 的统一企业配置和安装网络区域，未启动任何服务。');
   return {
     authMode: iam.authMode,
     clientId: iam.clientId,

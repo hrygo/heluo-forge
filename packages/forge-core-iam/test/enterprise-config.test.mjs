@@ -17,7 +17,7 @@ import {
   RESERVED_NAMESPACES,
   unifiedIamConfig,
 } from '../src/enterprise-config-file.mjs';
-import { apply, inject } from '../src/index.mjs';
+import { apply, createIamService, inject } from '../src/index.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { isolateHostDiagnostics } from './support/isolated-host-diagnostics.mjs';
 
@@ -244,6 +244,76 @@ test("IAM reads its configuration from the profile file when its row names the f
   plainOverridden.mountPlain({ ...NAMED, redirectPath: '/enterprise/callback' });
   assert.deepEqual(plainOverridden.callbackPaths(), ['/enterprise/callback']);
   await plainOverridden.unload();
+});
+
+const entries = { dev: 'https://dev-dop.corp.example', office: 'https://office-dop.corp.example' };
+const zoned = {
+  ...FILE_IAM,
+  defaultProvider: 'route-1',
+  gatewayCredentialGuideUrl: 'https://docs.corp.example/key',
+  dev: { managedModels: { baseURL: 'https://dev.corp.example/v1' }, gatewayConsoleUrl: 'https://dev.corp.example/keys?new#key' },
+  office: { managedModels: { baseURL: 'https://office.corp.example/api/v1' }, gatewayConsoleUrl: 'https://office.corp.example/console' },
+};
+const zoneRecord = (zone, origins = entries) => JSON.stringify({ schema: 1, zone, entries: origins, detectedAt: '2026-12-24T00:00:00Z' });
+
+test('one IAM file selects the API and console together on each profile load, keeping shared settings', async (t) => {
+  const dir = profile(t);
+  const file = join(dir, PROFILE_ENTERPRISE_CONFIG_FILE);
+  const record = join(dir, '.heluo-network-zone.json');
+  writeFileSync(file, fileOf({ iam: zoned }, { networkZones: entries }));
+  for (const zone of ['dev', 'office', 'dev']) {
+    writeFileSync(record, zoneRecord(zone));
+    const fx = host({ profileDir: dir });
+    fx.mount({ ...NAMED, redirectPath: '/custom/callback' });
+    const view = fx.provided.get('iam').getView();
+    assert.equal(view.modelAccess.baseURL, zoned[zone].managedModels.baseURL);
+    assert.equal(view.gatewayConsoleUrl, zoned[zone].gatewayConsoleUrl);
+    assert.equal(view.gatewayCredentialGuideUrl, zoned.gatewayCredentialGuideUrl);
+    assert.deepEqual(fx.callbackPaths(), ['/custom/callback']);
+    await fx.unload();
+  }
+  const mock = host({ profileDir: dir });
+  mock.mount({ ...NAMED, managedModels: { baseURL: 'http://127.0.0.1:8317/v1' } });
+  assert.equal(mock.provided.get('iam').getView().modelAccess.baseURL, 'http://127.0.0.1:8317/v1');
+  assert.equal(mock.provided.get('iam').getView().gatewayConsoleUrl, zoned.dev.gatewayConsoleUrl);
+  await mock.unload();
+  // The same profile can still load a single-address package without a zone record.
+  rmSync(record);
+  writeFileSync(file, fileOf({ iam: { ...FILE_IAM, ...zoned.dev } }));
+  const single = host({ profileDir: dir });
+  single.mount(NAMED);
+  assert.equal(single.provided.get('iam').getView().modelAccess.baseURL, zoned.dev.managedModels.baseURL);
+  assert.equal(single.provided.get('iam').getView().gatewayConsoleUrl, zoned.dev.gatewayConsoleUrl);
+  await single.unload();
+});
+
+test('the standalone service refuses unresolved network groups without a selected gateway', () => {
+  assert.throws(() => createIamService(zoned), { code: 'IAM_CONFIG_INVALID' });
+});
+
+test('zoned IAM never publishes a partial or guessed gateway on missing, invalid or stale input', (t) => {
+  const dir = profile(t);
+  const file = join(dir, PROFILE_ENTERPRISE_CONFIG_FILE);
+  const record = join(dir, '.heluo-network-zone.json');
+  const check = (pattern, row = NAMED) => {
+    const fx = host({ profileDir: dir });
+    refused(() => fx.mount(row), pattern);
+    assert.equal(fx.provided.size, 0);
+    assert.deepEqual(fx.routes, []);
+  };
+  writeFileSync(file, fileOf({ iam: zoned }, { networkZones: entries }));
+  check(/network zone/u);
+  for (const text of ['{', zoneRecord('lab'), zoneRecord('dev', { ...entries, office: 'https://stale.corp.example' })]) {
+    writeFileSync(record, text);
+    check(/network zone/u);
+  }
+  writeFileSync(record, zoneRecord('office'));
+  writeFileSync(file, fileOf({ iam: { ...zoned, gatewayConsoleUrl: 'https://wrong.corp.example' } }, { networkZones: entries }));
+  check(/gatewayConsoleUrl/u);
+  for (const dev of [{}, { ...zoned.dev, gatewayConsoleUrl: 'not a URL' }, { ...zoned.dev, clientId: 'other' }]) {
+    writeFileSync(file, fileOf({ iam: { ...zoned, dev } }, { networkZones: entries }));
+    check(/dev/u);
+  }
 });
 
 test('IAM refuses to load when its row names the file and the profile has none, or one that cannot be trusted', async (t) => {

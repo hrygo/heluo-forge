@@ -48,6 +48,8 @@ import { readBundleEntries } from './bundle-archive.mjs';
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
 import { readManifest, readProductIcons, verifyAsset } from '../derive-brand-icons.mjs';
 import {
+  assertIamConfigCarrier,
+  hasGatewayZones,
   inspectPublicTarball,
   isLoginConfigured,
   makePrivateBundle,
@@ -411,6 +413,7 @@ export function buildDelivery(input) {
   const installerFiles = installerSources(toolRoot);
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
   const config = requireValidatedConfig(input.config);
+  assertIamConfigCarrier(config, input.iamConfigCarrier);
   // 密钥在打包时加密写入交付目录、不进 tgz（插件拒收内联密钥）：安装器装完后在内存中
   // 解密并写入目标机凭据库，然后按交付形态清理或保留。
   // 员工构建写密钥清单：`secrets/` 下每个密钥一个加密文件，清单逐条列出，IAM 客户端
@@ -450,7 +453,7 @@ export function buildDelivery(input) {
     configValues: 'redacted',
     clientSecretEmbedded: config.secret !== undefined,
     loginReady: isLoginConfigured(config.iam),
-    gatewayConfigured: Boolean(config.iam.managedModels && config.iam.defaultProvider),
+    gatewayConfigured: Boolean((config.iam.managedModels || hasGatewayZones(config.iam)) && config.iam.defaultProvider),
     embeddedSecrets: [],
     revocationConfigured: Boolean(config.iam.revocationEndpoint),
     discovery: input.discovery ?? { checked: false, reason: 'not-run' },

@@ -47,7 +47,7 @@ export const fileIam = Object.freeze({
   redirectPath: '/from-file/callback',
 });
 export const fileDesktop = { presentation: { iamDisplayName: '集团统一认证' } };
-export const unifiedFile = (config) => `${JSON.stringify({ schema: 'heluo-enterprise-config/1', config }, null, 2)}\n`;
+export const unifiedFile = (config, install) => `${JSON.stringify({ schema: 'heluo-enterprise-config/1', config, install }, null, 2)}\n`;
 
 /** The same tarball with its patch rewritten: a base built for another carrier of its rows' configuration. */
 function variantOf(t, tarball, rewrite) {

@@ -240,6 +240,7 @@ unset MOCK_IAM_CLIENT_SECRET
 
 `public` 模式跳过 `printf`、`read`、`export` 三行。默认启动 `/Applications/heluo-forge-enterprise.app`，安装到别处用 `--app <路径>`；默认模拟访问令牌有效期 90 秒，要改时用 `--ttl-seconds <秒>`。`--check` 只校验并打印启动计划，不启动任何进程、不发信号。`MOCK_IAM_CLIENT_SECRET` 只经环境传给本轮 mock，启动的 App 不带该变量；不要把密钥或真实网关 Key 写进命令参数、补丁、日志或对话。
 
+- 分网配置包按安装时写入的区域记录取当前网络的 `managedModels.baseURL`。安装记录必须与包内两处判定入口匹配。显式写在 profile 的回环地址只覆盖本轮测试目标，不改包内的网关和控制台地址。验证分网选址时移除这项本地地址覆盖，使用合成配置。
 - 启动前从生效 `heluo-iam` 行取 `discoveryUrl`，以其主机名、端口启动交互模拟 IAM，并开启逐请求日志（常见端口 15599）。以 `managedModels.baseURL` 决定网关：`127.0.0.1` 的该端口已有服务监听时作为用户网关复用（不监听内置模拟网关）；端口空闲时用内置模拟网关在该主机、端口与路径前缀启动；远端地址原样经 `MOCK_GATEWAY_URL` 交给模拟 IAM，不探测也不管理其凭据。
 - 已有旧 App 进程时脚本拒绝启动并列出 PID；先按 `⌘Q` 完全退出，或显式传 `--quit-old-app` 让脚本向旧进程发 `SIGTERM` 并等待退出。Discovery 端口已被监听时同样拒绝启动，先在原终端停掉自己启动的上轮 mock。脚本不会杀占用者，也不接管别人的 mock。
 - 脚本等 Discovery 与 JWKS 均成功后才启动 App：给 App 设置 `HELUO_DESKTOP_IAM_MOCK=1`，并去掉继承的 `ELECTRON_RUN_AS_NODE`；App 退出时自动停止本轮 mock，在启动终端 `Ctrl+C` 会停止两个子进程。只关闭窗口只会隐藏 App，不会退出或停止本轮 mock，此时仍按 `⌘Q` 或 `Ctrl+C` 收尾。

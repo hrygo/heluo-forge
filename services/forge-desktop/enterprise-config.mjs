@@ -163,7 +163,23 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
       'managedModels.baseURL': {
         sensitivity: 'private', kind: 'url', required: false,
-        description: '企业模型网关的 Base URL，通常以 /v1 结尾，默认仅允许 https',
+        description: '两网共用的模型网关 Base URL，通常以 /v1 结尾，默认仅允许 https；按网络配置时留空',
+      },
+      'dev.managedModels.baseURL': {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '开发测试网模型网关 Base URL，默认仅允许 https；分网时须配置 common.networkZones、plugin.iam.defaultProvider 及两网各自的网关和控制台地址',
+      },
+      'dev.gatewayConsoleUrl': {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '开发测试网申请个人 Key 的控制台地址，分网时必填；与 plugin.iam.dev.managedModels.baseURL 一起选用',
+      },
+      'office.managedModels.baseURL': {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '办公网模型网关 Base URL，默认仅允许 https；分网时须配置 common.networkZones、plugin.iam.defaultProvider 及两网各自的网关和控制台地址',
+      },
+      'office.gatewayConsoleUrl': {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '办公网申请个人 Key 的控制台地址，分网时必填；与 plugin.iam.office.managedModels.baseURL 一起选用',
       },
       defaultProvider: {
         sensitivity: 'private', kind: 'text', required: false,
@@ -187,7 +203,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
       gatewayConsoleUrl: {
         sensitivity: 'private', kind: 'url', required: false,
-        description: '企业网关控制台地址，可选，供用户在客户端跳转查看或管理个人网关 Key',
+        description: '两网共用的网关控制台地址，可选，供用户在客户端跳转查看或管理个人网关 Key；按网络配置时留空',
       },
       gatewayCredentialGuideUrl: {
         sensitivity: 'private', kind: 'url', required: false,

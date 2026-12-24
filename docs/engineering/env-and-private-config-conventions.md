@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V1.1.1 |
+| 版本 | V1.2.0 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-22 |
+| 最后更新 | 2026-12-24 |
 | 门禁 | 新增、改名或退役发布配置键，登记可随员工包交付的桌面扩展，改动仓库构建配置文件 `deploy/build.json` 的形状或读取方式，或修改制包脚本的配置入口时对照复核；改声明后运行 `node scripts/env-contract.mjs report` 核对清单，并运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json` 重新生成 JSON Schema。各条款的实现状态见 §1.3 |
 | 确认人 | 项目负责人（当前用户） |
 | 确认日期 | 2026-12-19 |
@@ -80,7 +80,7 @@
 | 条款 | 状态 | 依据 |
 |---|---|---|
 | §3 命名与分类 | 已实现 | 小原的键是 9 个标量键，一个键对应一个标量 |
-| §4 声明与发布配置文档 | 已实现 | 全部 72 个键登记在统一声明里，加载时自检；文档可携带其中 67 个，分布在两部分的 9 个段里；扩展列表、禁用列表与三个区域键从仓库的构建配置文件读取，文档写了即拒绝并指向该文件，有用例。文档的解析、渲染、骨架、逐类拒绝与按路径报错有离线用例；插件的段去掉 `secrets` 后原样进统一配置文件，密钥只写在所属分组的 `secrets` 里、引用名由路径推出，有用例与变异记录；键只以路径为名，文档与读取方认同一路径，有用例；JSON Schema 与声明一致，有用例 |
+| §4 声明与发布配置文档 | 已实现 | 全部发布配置键登记在统一声明里，加载时自检。可携带的键见 `report`。扩展列表、禁用列表与区域键从仓库的构建配置文件读取，文档写了即拒绝并指向该文件，有用例。文档的解析、渲染、骨架、逐类拒绝与按路径报错有离线用例；插件的段去掉 `secrets` 后原样进统一配置文件，密钥只写在所属分组的 `secrets` 里、引用名由路径推出，有用例与变异记录；键只以路径为名，文档与读取方认同一路径，有用例；JSON Schema 与声明一致，有用例 |
 | §4.4 仓库的构建配置文件 | 已实现，离线验证 | 文件的解析与逐类拒绝、按列表裁剪键记录、禁用标记写进员工包清单并由安装器保持不选中、文档拒收扩展列表、禁用列表与区域键，都有离线用例；统一构建读 tag 里这份文件的实跑待发版时完成 |
 | §5.1 GitHub 环境 | 已实现 | 无 |
 | §5.2 工作流交接 | 已实现 | 全工作流只映射 `HELUO_RELEASE_CONFIG` 一个 Secret，不读 Variable；映射它的步骤运行暂存命令，不运行构建；构建步骤带 `--config-json` 与 `--remove-config-json`；同一作业在构建之后有一步无论成败都删除暂存文件。`check:repo` 核对工作流，用例对每一项约束做过变异 |
@@ -113,20 +113,23 @@
 
 ### 2.2 键目录
 
-共 72 个发布配置键，其中 67 个经发布配置文档传入，5 个（扩展列表、禁用列表与三个区域键）由仓库的构建配置文件 `deploy/build.json` 给出（§4.4）。表中是键在文档里的路径，省略各行的共同前缀；读取方与报错用的也是它。
+`node scripts/env-contract.mjs report` 列出全部键。扩展列表、禁用列表与区域键由仓库的构建配置文件 `deploy/build.json` 给出（§4.4），其余键经发布配置文档传入。表中是键在文档里的路径，省略各行的共同前缀；读取方与报错用的也是它。
 
 | 模块 | 路径 | 数量 | 类别 | 文档 | 落点 |
 |---|---|---|---|---|---|
 | IAM 登录 | `plugin.iam.` 加 `authMode`、`issuer`、`discoveryUrl`、`revocationEndpoint`、`clientId`、`scopes`、`callbackPort`、`callbackAddress`、`clientAuthMethod`、`clientSecretRef`、`secrets.clientSecret`、`allowInsecureHttp`、`managedModels.baseURL`、`defaultProvider` | 14 | 私有配置 13，密钥 1 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份；密钥走员工包的密钥清单 |
-| IAM 其余 | `plugin.iam.` 加 `authorizationEndpoint`、`tokenEndpoint`、`jwksUri`、`userInfoEndpoint`、`endSessionEndpoint`、`profileFields`、`redirectPath`、`postLogoutRedirectUri`、`gatewayResource`、`gatewayConsoleUrl`、`gatewayCredentialGuideUrl`、`defaultModel`、`modelStreamIdleTimeoutMs`、`modelStreamMaxRetries` | 14 | 私有配置 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份 |
+| IAM 分网网关 | `plugin.iam.dev` 和 `plugin.iam.office` 下各有 `managedModels.baseURL`、`gatewayConsoleUrl` | 4 | 私有配置 | 是 | 统一配置文件的 `config.iam.dev` 和 `config.iam.office`。四项成组填写，须提供两个区域入口和共用的 `defaultProvider`，不得混填全局网关与控制台地址。[配置示例](../architecture/enterprise-config-end-to-end.md#42-填写规则) |
+| IAM 其余 | `plugin.iam.` 加 `authorizationEndpoint`、`tokenEndpoint`、`jwksUri`、`userInfoEndpoint`、`endSessionEndpoint`、`profileFields`、`redirectPath`、`postLogoutRedirectUri`、`gatewayResource`、`gatewayConsoleUrl`、`gatewayCredentialGuideUrl`、`defaultModel`、`modelStreamIdleTimeoutMs`、`modelStreamMaxRetries`、`maxContextWindow` | 15 | 私有配置 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份 |
 | 登录页显示名 | `common.desktop.iamDisplayName` | 1 | 私有配置 | 是 | 统一配置文件的 `config.desktop.presentation` |
 | 壳内登录会话 | `common.desktop.iam.` 加 `sessionReuse`、`trustedOpenOrigins`、`trustedOpenCallbacks` | 3 | 私有配置 | 是 | 统一配置文件的 `config.desktop.iam`；后两项是 `插件包名=地址` 的列表，构建时按插件归组并交壳的读取器判定，登记而未开 `sessionReuse` 即拒绝 |
 | 桌面更新 | `common.desktop.` 加 `feedUrl`、`channel`、`publicKey`、`allowInsecureHttp` | 4 | 私有配置 | 是 | 统一配置文件的 `config.desktop.update` |
 | 网络区域 | `common.networkZones.dev`、`common.networkZones.office` | 2 | 私有配置 | 是 | 统一配置文件的 `install.networkZones` |
 | 包源 | `common.packageSources.dev.npmRegistry`、`common.packageSources.dev.pythonIndex`、`common.packageSources.office.npmRegistry`、`common.packageSources.office.pythonIndex` | 4 | 私有配置 | 是 | 统一配置文件的 `install.packageSources`；四个键必填，并要求 `common.networkZones` 两个入口。安装器按判定的区域取当前网络那一组，写进 profile 的 `.npmrc`、用户级 `~/.npmrc` 与 pip 的用户配置，见[安装期网络区域判定与消费机制 §5.5](../architecture/network-zone.md#55-包源规则与包管理器配置) |
-| 桌面扩展 | `common.build.desktopExtensions`、`common.build.disabledExtensions`，以及每个可以限定网络的扩展一个 `common.build.extensionZones.<插件目录名>`，现在是 `common.build.extensionZones.forge-plugin-xiaoyuan`、`common.build.extensionZones.forge-plugin-skills-manager` 与 `common.build.extensionZones.forge-plugin-experts`。这五个键不进文档，取值写在 `deploy/build.json` 的 `build` 段里（§4.4） | 5 | 普通配置 | 否 | 员工包清单 `packages` 里的行：角色、可选的 `networkZones` 与可选的 `disabled: true`；不进任何配置文件 |
+| 桌面扩展 | `common.build.desktopExtensions`、`common.build.disabledExtensions`，以及每个可以限定网络的扩展一个 `common.build.extensionZones.<插件目录名>`，现在是 `common.build.extensionZones.forge-plugin-xiaoyuan`、`common.build.extensionZones.forge-plugin-skills-manager`、`common.build.extensionZones.forge-plugin-experts` 与 `common.build.extensionZones.forge-plugin-wps`。这六个键不进文档，取值写在 `deploy/build.json` 的 `build` 段里（§4.4） | 6 | 普通配置 | 否 | 员工包清单 `packages` 里的行：角色、可选的 `networkZones` 与可选的 `disabled: true`；不进任何配置文件 |
 | 技能管理器 | `plugin.skills-manager.` 加 `dev.`、`office.` 各接 `serverUrl`、`namespaceId`、`secrets.username`、`secrets.password` | 8 | 私有配置 4，密钥 4 | 是 | 统一配置文件的 `config.skillsManager`；四个只读账号密码走员工包的密钥清单 |
 | 桌面采集 | `plugin.telemetry.` 下的 `clusterName`、`dev.clusterNodes`、`office.clusterNodes`、`secrets.username`、`secrets.password` | 5 | 私有配置 3，密钥 2 | 是 | `config.telemetry` 与密钥清单，五项一起配置或全部省略 |
+| 托管依赖 | `common.runtimeDependencies` 下的 `dev.packages`、`office.packages` | 2 | 私有配置 | 是 | 统一配置文件的 `config.runtimeDependencies` |
+| 云文档 | `plugin.docs` 下的 `dev`、`office` 分别填写 `ksoBaseUrl`、`appId`、`secrets.appKey` | 6 | 私有配置 4，密钥 2 | 是 | 站点和应用标识进 `config.docs`，密钥进员工包密钥清单 |
 | 原生插件市场 | `common.pluginMarket.dev.indexes`、`common.pluginMarket.office.indexes` | 2 | 私有配置 | 是 | 通用配置：统一配置文件的 `config.pluginMarket.dev.indexes`、`config.pluginMarket.office.indexes`；文档里英文逗号分隔，出包按锁定宿主规则校验规范化后为该网络数组；底座按网络区域选当前网络，以 profile 侧预置记录区分企业默认与用户选择并经原生 `pluginMarket.setIndexes` 写入、更换或清除；要求 `common.networkZones` 两个入口 |
 | 小原 | `plugin.xiaoyuan.` 加 `dev.`、`office.` 各接 `apiBaseUrl`、`brokerUrl`、`pulsarNamespace`、`secrets.pulsarToken`，以及 `botName` | 9 | 私有配置 7，密钥 2 | 是 | 统一配置文件的 `config.xiaoyuan`；两个令牌走员工包的密钥清单 |
 | 统一构建 | `common.build.publicLicense` | 1 | 普通配置 | 是 | 构建自己的输入，不进任何文件；构建不向任何注册表取包 |
@@ -328,7 +331,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 文档是 Secret `HELUO_RELEASE_CONFIG` 的取值，由 `scripts/lib/release-config.mjs` 的 `releaseConfigFromJsonText` 解析：
 
 - 一个 JSON 对象，分 `common` 与 `plugin` 两部分：`common` 放不属于任何插件的取值，`plugin` 放插件自己的取值。每个命名空间在所属部分里有一段，段名是声明给的，缺省同命名空间名；段里每个键在它的路径上，取值是字符串；随网络变化的键在段里按网络再分一层，如 `plugin.xiaoyuan.office.apiBaseUrl`；密钥只写在所属分组的 `secrets` 里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`（§2.2）。现在有 8 个段携带取值：`common` 里的 `desktop`、`networkZones`、`pluginMarket` 与 `build`，`plugin` 里的 `iam`、`xiaoyuan`、`skills-manager` 与 `telemetry`。没有取值的部分可以不写，写了的部分必须是 JSON 对象。顶层还可以有 `$schema`，写文档形状的 JSON Schema 的地址：它只给编辑器用，构建不读它，键记录与暂存写出的文件都不带它；它不是字符串时拒绝。
-- 可携带的键是声明中 `ci` 为真的键，共 67 个。其余键写入即拒绝：声明里有、文档不携带的 5 个报 `CONFIG_INVALID` 并说明原因（扩展列表、禁用列表与三个区域键），声明里没有的报 `CONFIG_UNKNOWN_KEY`，已退役的键（如 `plugin.iam.secrets.clientSecretFile`、`plugin.gitee.host`）也在其中。两类拒绝都不猜测键的归属。扩展列表、禁用列表与区域键的报错把它们指向仓库的构建配置文件（§4.4）。
+- 可携带的键是声明中 `ci` 为真的键。其余键写入即拒绝。声明里有、文档不携带的键报 `CONFIG_INVALID` 并说明原因（扩展列表、禁用列表与区域键），声明里没有的报 `CONFIG_UNKNOWN_KEY`，已退役的键（如 `plugin.iam.secrets.clientSecretFile`、`plugin.gitee.host`）也在其中。两类拒绝都不猜测键的归属。扩展列表、禁用列表与区域键的报错把它们指向仓库的构建配置文件（§4.4）。
 - 未知的部分、未知的段与未知的路径报 `CONFIG_UNKNOWN_KEY` 并点名。段写在另一个部分之下，或仍按没有部分时的写法直接写在顶层，同样算未知，报错指出它所在的部分。部分、段与分组不是 JSON 对象，或取值不是字符串、带换行与空字节，报 `CONFIG_INVALID` 并点名路径。
 - 取值为空白的键按未设置处理，不进入暂存文件。
 - 不是合法 JSON 时报 `CONFIG_INVALID`，只给出行列位置。JSON 解析器自己的报错会引用出错处附近的原文，那里可能是凭据，所以不转发它。

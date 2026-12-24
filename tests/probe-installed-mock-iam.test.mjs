@@ -13,6 +13,7 @@ import {
   describeMockStartupFailure,
   findAppProcessIds,
   isListeningPort,
+  loadEffectiveIam,
   mergeIamConfig,
   parseCli,
   parseDiscoveryUrl,
@@ -290,6 +291,32 @@ test('--quit-old-app 只向目标旧 App 发 SIGTERM 并等待退出，不影响
     /旧 App 未在 .*内退出（PID 4242）/
   );
   assert.deepEqual(sent, [[4242, 'SIGTERM']]);
+});
+
+test('the installed mock uses the same selected gateway as IAM and keeps explicit profile overrides', { skip: process.platform === 'win32' }, async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'forge-mock-zoned-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(dir, { recursive: true });
+  const entries = { dev: 'https://dev-dop.corp.example', office: 'https://office-dop.corp.example' };
+  const iam = {
+    authMode: 'public', clientId: 'desktop', defaultProvider: 'enterprise',
+    dev: { managedModels: { baseURL: 'https://dev.corp.example/v1' }, gatewayConsoleUrl: 'https://dev.corp.example/keys' },
+    office: { managedModels: { baseURL: 'https://office.corp.example/v1' }, gatewayConsoleUrl: 'https://office.corp.example/keys' },
+  };
+  writeFileSync(path.join(dir, '.heluo-enterprise-config.json'), JSON.stringify({
+    schema: 'heluo-enterprise-config/1', config: { iam }, install: { networkZones: entries },
+  }));
+  const env = { ...process.env, DSH_HOME: root, DSH_BIN: path.join(root, 'dump'), FAKE_DUMP_FILE: path.join(root, 'row') };
+  writeFileSync(env.DSH_BIN, '#!/bin/sh\ncat "$FAKE_DUMP_FILE"\n', { mode: 0o755 });
+  writeFileSync(env.FAKE_DUMP_FILE, DUMP.split('    managedModels:')[0]);
+  await assert.rejects(loadEffectiveIam({ env }), /安装网络区域/u);
+  for (const zone of ['dev', 'office']) {
+    writeFileSync(path.join(dir, '.heluo-network-zone.json'), JSON.stringify({ schema: 1, zone, entries, detectedAt: '2026-12-24T00:00:00Z' }));
+    assert.equal((await loadEffectiveIam({ env })).managedBaseUrl, iam[zone].managedModels.baseURL);
+  }
+  writeFileSync(env.FAKE_DUMP_FILE, DUMP);
+  assert.equal((await loadEffectiveIam({ env })).managedBaseUrl, 'http://127.0.0.1:8317/v1');
 });
 
 function freePort() {

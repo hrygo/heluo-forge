@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { NETWORK_ZONE_RECORD_FILE } from '../packages/forge-enterprise-bundle/src/network.mjs';
 
 import {
   fileIam, fileDesktop, unifiedFile, options, setup, namedRow, profileEnterpriseConfig, observe, identityKeys,
@@ -65,6 +66,26 @@ test('native Host: IAM runs with the unified file when its row names it, refuses
     assert.deepEqual(refused.clients, [], `a file ${of}`);
     // The reason reaches the console, carried by the message the Host reports.
     assert.ok(fx.output.stderr.includes(`IamError: IAM configuration is invalid: ${reason}`), `a file ${of}: ${fx.output.stderr}`);
+  }
+});
+
+test('native Host: IAM and the base use the same installer zone before and after a switch', options, (t) => {
+  const fx = setup(t, { installed: [], selected: [], basePatch: namedRow });
+  const entries = { dev: 'https://dev-dop.corp.example', office: 'https://office-dop.corp.example' };
+  const iam = {
+    ...fileIam, defaultProvider: 'enterprise',
+    dev: { managedModels: { baseURL: 'https://dev-api.corp.example/v1' }, gatewayConsoleUrl: 'https://dev.corp.example/keys' },
+    office: { managedModels: { baseURL: 'https://office-api.corp.example/v1' }, gatewayConsoleUrl: 'https://office.corp.example/keys' },
+  };
+  writeFileSync(join(fx.dir, profileEnterpriseConfig), unifiedFile({ iam }, { networkZones: entries }));
+  const missing = fx.boot({ observeGateway: true });
+  assert.equal(missing.before.base, null);
+  assert.equal(missing.gateway, null);
+  for (const zone of ['dev', 'office']) {
+    writeFileSync(join(fx.dir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({ schema: 1, zone, entries, detectedAt: '2026-12-24T00:00:00Z' }));
+    const { before, gateway } = fx.boot({ observeGateway: true });
+    assert.equal(before.base.network.zone, zone);
+    assert.deepEqual(gateway, { baseURL: iam[zone].managedModels.baseURL, consoleUrl: iam[zone].gatewayConsoleUrl });
   }
 });
 

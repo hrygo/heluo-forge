@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.21.0 |
+| 版本 | V3.22.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-23 |
+| 最后更新 | 2026-12-24 |
 | 门禁 | G0 认领；G1 接入与生命周期契约；G2 双端联调准入；改配置来源、合并次序或 `configFrom` 时对照 §5.1 |
 | 模块状态 | 可用（设计阶段；实现与验证见设计索引 §2.2） |
 
@@ -339,6 +339,9 @@ IAM 回函给出的轮换生效窗口最长为两分钟，既发访问令牌按�
 | `callbackPort` | number | 空 | 否 | 省略时沿用宿主 Origin（开发/兼容）；`0` 由系统分配回环端口；1024–65535 固定该端口 |
 | `callbackAddress` | string | `auto` | 否 | `auto` 始终先试 `127.0.0.1`，仅在该地址族不可用时退到 `::1`；也可固定其中之一。IPv6 需 IAM 额外登记 `http://[::1]` |
 | `redirectUri` | string | 空 | 否 | 显式 HTTP(S) 回调 URI，Origin 必须匹配所选实时回调 Origin；固定端口时必须等于 `http://<callbackAddress>:<callbackPort><redirectPath>`，系统分配端口时不可设置；省略 `callbackPort` 时可使用宿主地址 |
+| `managedModels.baseURL` | string | 空 | 否 | 企业模型目录与推理 API 共用的根地址，企业预置后只读 |
+| `dev`、`office` | object | 无 | 条件 | 统一配置文件中的分网网关。两个分组各含 `managedModels.baseURL` 与 `gatewayConsoleUrl`，禁止与文件内同名共用地址混填 |
+| `gatewayCredentialGuideUrl` | string | 空 | 否 | 两网共用的个人凭证教程 |
 | `gatewayConsoleUrl` | string | 空 | 否 | UAG 网关个人访问凭证控制台链接，仅用于界面指引 |
 | `defaultProvider` | string | `enterprise` | 否 | 企业模型提供方标识 |
 | `modelStreamIdleTimeoutMs` | integer | 630000 | 否 | 受管流的解析事件空闲上限，范围 1000–900000 毫秒。相对企业网关的 600 秒读超时留出 30 秒回执余量。 |
@@ -366,6 +369,7 @@ Host 插件通过 `ctx.iam.getIdentityProfile()` 读取当前授权已加载的 
 
 - `patch`（默认）：只看行配置，不读文件。公版与已投放的旧包不带这个字段。
 - `unified-file`：以文件 `config.iam` 段为底，行里写出的字段覆盖其上，合并结果交给本节的校验。对象逐层合并，数组与标量整体覆盖。员工包的 IAM 行只写 `configFrom: "unified-file"`，取值都在文件里。
+- [分网模式](../../architecture/enterprise-config-end-to-end.md#42-填写规则)在文件层校验两组地址，按安装区域选取网关和控制台，再合并原始行。IAM 不探测网络，不从另一网区或凭据记录补地址。记录缺失、无效或与 `install.networkZones` 不匹配时以 `IAM_CONFIG_INVALID` 拒绝加载。地址变化仍按 §6 的凭据绑定规则处理，同一可信 issuer 和员工可继续使用两网通用的个人 Key。
 - `unified-file` 之下文件是必需的。profile 里没有可读的文件，或文件没有 `iam` 段，IAM 以 `IAM_CONFIG_INVALID` 拒绝加载，不回落到上表的默认值：一台员工终端不能因为文件缺失而变成公版模式。文件在而那一段不合法时同样拒绝，与行配置不合法的结果相同。
 - 覆盖层是补丁层写下的原始行配置（`ctx.fiber.rawConfig`；没有 fiber 的直接嵌入取 `apply` 的入参），不是宿主交给 `apply` 的归一化对象。后者带着上表的默认值，盖在文件上会把文件里的取值换成默认值。
 - 宿主对后一层补丁写的行配置是整段替换。profile 级补丁要覆盖 IAM 的一个字段时，须重写 `configFrom: "unified-file"` 再写出该字段；漏写时这一行成为唯一的来源。
