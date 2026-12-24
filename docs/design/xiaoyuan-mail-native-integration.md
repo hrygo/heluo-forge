@@ -97,11 +97,11 @@
 
 ### 4.1 包结构与装配约束
 
-- **Host / Client 双侧产物**：单包 `@heluo/forge-plugin-mail`，`package.json` 声明 `private: true`、`engines.dsh: ">=0.3.0-rc.2"`、真实 `scripts.test = "node --test"`、`exports` 含 `.` / `./client` / `./package.json` / `./icon` / `./locale/*.json`，以及 `dsh.bundle.patch: "./cordis.patch.yml"` 与 `dsh.client.platform: "web"`。Host 入口 `src/index.mjs` 导出 `apply(ctx, config)` 并 `ctx.provide('forgeMail', service)`；Client 入口 `client.js` 为宿主 module loader 可加载的单文件 React 组件，使用宿主提供的 React 基线，不导入其他 Harness Client 包。
+- **Host / Client 双侧产物**：单包 `@heluo/forge-plugin-mail`，`package.json` 声明 `private: true`、`engines.dsh: ">=0.3.0-rc.2"`、真实 `scripts.test = "node --test"`、`exports` 含 `.` / `./client` / `./package.json` / `./icon` / `./locale/*.json`、`dsh.bundle.patch: "./cordis.patch.yml"`，以及 `dsh.client: { platform: "web", immediately: true, inject: ["slots", "locale"] }`。Host 入口 `src/index.mjs` 导出 `apply(ctx, config)` 并 `ctx.provide('forgeMail', service)`；Client 入口 `client.js` 为宿主 module loader 可加载的单文件 React 组件，使用宿主提供的 React 基线，不导入其他 Harness Client 包。
 - **补丁层与登记**：`cordis.patch.yml` 以 `cordis:group` 门控底座并写入显式 `config`；落包时按 `add-forge-plugin` 流程同步登记 `services/forge-desktop/enterprise-config.mjs` 的扩展表与 `deploy/build.json` 的 `build.desktopExtensions`（含角色与 zone），否则不能声称可随员工包交付。`settings.section.icon` 与 `sidebar.panellist.trailing` 属于可选宿主槽位：通过 `ctx.slots.inject(...)` 等待声明，缺失时只降级相应图标/计数，不探测其他插件或写入宿主 DOM。
 - **Host 路由与清理**：邮件业务只经插件自有 `/api/forge-mail/*` Host 路由（`webServer.register`，`connection.admit` 准入）提供；同步、索引、发信和只读联动适配都在 Host 侧，并通过 `ctx.effect(() => () => cleanup())` 释放注册、定时器/轮询与在途请求。Client 不持有邮箱凭据，不直接访问 Coremail/IMAP/SMTP，也不直接调用其他插件的 Client 模块。
-- **配置与本地存储**：插件设置由 Host `Config`/Schema 驱动，只暴露邮件域配置，见 §7.1；本地邮件索引与未发送草稿属于插件自有数据，放当前用户隔离目录（或宿主提供的 `storageDomain` 服务），退出登录只清理内存态与可重建缓存，不丢弃用户未发送草稿。MQ 与外部协议细节按实施阶段单独核验，本文不宣称已完成企业联调。
-- **UI 约束**：Client 沿用宿主主题变量 `--dsw-alias-*` 与浅/深色主题，不硬编码颜色或静态色 Token，不注入独立字体/整页样式，不以 iframe 页面承载邮件 UI；实现阶段以覆盖 `packages/forge-plugin-mail` 的 Token/静态检查与插槽单测为门禁。当前仓库已有 `tests/engineering-design-tokens.test.mjs` 仅覆盖既有工程套件包；本设计不声称 `design-tokens.test.mjs` 已存在或已通过。
+- **配置与本地存储**：插件设置由 Host `Config`/Schema 驱动，只暴露邮件域配置，见 §7.1；本地邮件索引与未发送草稿属于插件自有数据，放当前用户隔离目录（或宿主提供的 `storageDomain` 服务），退出登录只清理内存态与可重建缓存，不丢弃用户未发送草稿。IMAP/SMTP 与 Coremail 协议细节按实施阶段单独核验，本文不宣称已完成企业联调。
+- **UI 约束**：Client 沿用宿主主题变量 `--dsw-alias-*` 与浅/深色主题，不硬编码颜色或静态色 Token，不注入独立字体/整页样式，不以 iframe 页面承载邮件 UI；功能图标统一使用线性 SVG、`stroke=currentColor`，不以 emoji、实心字符或品牌彩色图标作为功能图标（原型中的文字符号仅作离线交互示意）。实现阶段以覆盖 `packages/forge-plugin-mail` 的 Token/静态检查与插槽单测为门禁。当前仓库已有 `tests/engineering-design-tokens.test.mjs` 仅覆盖既有工程套件包；本设计不声称 `design-tokens.test.mjs` 已存在或已通过。
 
 ### 4.2 DSH 扩展点与原生交互契约
 
@@ -143,13 +143,13 @@
 | 列表列宽 | `--workspace-mail-list-dsh-width: clamp(260px, 25vw, 328px)` | 采用 `clamp(276px, 26vw, 328px)`，确保 13 寸屏右侧阅读区占比 ≥ 68% |
 | 双行紧凑顶栏 | `mailbox-panel__header`（Row 1 标题+计数+模式切换+搜索；Row 2 单行筛选条） | Row 1：`收件箱` + `共 N 封邮件` 胶囊 + `会话 / 逐封` 滑动切换器 + `搜索` 触发按钮；Row 2：单行横滚语义筛选条（`全部` / `● 未读` / `待处理` / `P0` / `P1`） |
 | 批量选择条 | `mail-selection-bar`（30px 高度，全选框 + 下拉预设 + 快捷键提示） | 全选框支持半选态（`indeterminate`），`▾` 菜单提供 `全选本页 / 选择未读 / 选择已读 / 选择待处理 / 反选本页 / 清空选择` 及实时计数；右侧提示 `Shift / ⌘ 点击可多选` |
-| 紧凑邮件行 | `mail-row`（主题前置 + 左侧 3px 蓝条 + 4 层按需折叠） | Row 1：企业内复选框 + 可点击已读/未读圆点切换 + **主题（未读加粗）** + 右侧 `P0/P1/P2` 高对比徽章；Row 2：发件人 + 右侧时间戳（`tabular-nums`）；Row 3：单行摘要截断；Row 4：仅在存在信号时渲染（`✓ 已处理`、`✦ DOP/Gitee/专家`、`📎 附件`、`○ 待办`），无信号时占 0 高度 |
-| 悬浮快捷操作 | 鼠标悬停行右上角浮出 | 不占常规布局空间，提供 `✦ 投喂小原`、`★ 标星`、`✓ 已处理`、`📦 归档` |
-| 底部批量栏与分页 | `mail-batch-bar`（仅多选时出现）+ 34px `mailbox-panel__footer` | 选中 ≥1 封时底部固定 2 行批量栏（`✦ 小原总结` + 4 列按钮 `已读 / 未读 / 已处理 / 归档`）；底部 34px 紧凑分页条（`第 1–N / 共 N 封` + 翻页 + 每页条数） |
+| 紧凑邮件行 | `mail-row`（主题前置 + 左侧 3px 蓝条 + 4 层按需折叠） | Row 1：企业内复选框 + 可点击已读/未读圆点切换 + **主题（未读加粗）** + 右侧 `P0/P1/P2` 高对比徽章；Row 2：发件人 + 右侧时间戳（`tabular-nums`）；Row 3：单行摘要截断；Row 4：仅在存在信号时渲染（`已处理`、`DOP/Gitee/专家`、`附件`、`○ 待办`），无信号时占 0 高度 |
+| 悬浮快捷操作 | 鼠标悬停行右上角浮出 | 不占常规布局空间，提供 `投喂小原`、`标星`、`已处理`、`归档` |
+| 底部批量栏与分页 | `mail-batch-bar`（仅多选时出现）+ 34px `mailbox-panel__footer` | 选中 ≥1 封时底部固定 2 行批量栏（`小原总结` + 4 列按钮 `已读 / 未读 / 已处理 / 归档`）；底部 34px 紧凑分页条（`第 1–N / 共 N 封` + 翻页 + 每页条数） |
 
 ### 5.2 阅读区与伴随小原上下文总线
 
-- **双层阅读顶栏**：第一层为可点击调整的优先级徽章（`P0/P1/P2`）+ 主题 + 会话数；第二层为精简操作条（`✦ 问小原` / `回复` / `全部回复` / `转发` / `标星` / `归档`），底部固定单行可展开「快速回复」停靠栏（按 `R` 聚焦）。
+- **双层阅读顶栏**：第一层为可点击调整的优先级徽章（`P0/P1/P2`）+ 主题 + 会话数；第二层为精简操作条（`问小原` / `回复` / `全部回复` / `转发` / `标星` / `归档`），底部固定单行可展开「快速回复」停靠栏（按 `R` 聚焦）。
 - **伴随小原上下文面板**：点击列表或阅读区任意邮件时，邮件 Client 状态自动同步当前上下文；支持「锁定当前邮件」防止切信覆盖。一键「主对话 ↗」将邮件摘要、已获取的只读关联事实与需要继续处理的问题组装为纯文本草稿，按 §4.2 的 `conversation.input` 草稿交接路径写入当前 DSH 主对话输入框并切回对话，用户审阅后自行发送；不自动提交，不调用不存在的跨插件事件总线或聊天 API。服务不可用时回退剪贴板/手动复制摘要。
 - **全键盘效率**：支持 `J`/`K` 上下切换邮件、`R` 快速回复、`S` 标星、`A` 归档、`E` 标记已处理、`C` 写邮件、`/` 或 `⌘K` 全局搜索、`⌘Enter` 提交审批/发送、`Esc` 退出全屏或关闭浮层。
 
