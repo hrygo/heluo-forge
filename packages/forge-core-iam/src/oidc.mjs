@@ -372,7 +372,6 @@ export async function loadMetadata(config, { fetchImpl, timeoutMs, signal, optio
   const tokenEndpoint = config.tokenEndpoint || document.token_endpoint;
   const jwksUri = config.jwksUri || document.jwks_uri;
   const revocationEndpoint = config.revocationEndpoint || (document.issuer ? document.revocation_endpoint : undefined);
-  const endSessionEndpoint = config.endSessionEndpoint || (document.issuer && document.end_session_endpoint);
   const userInfoEndpoint = config.userInfoEndpoint || (document.issuer && document.userinfo_endpoint);
 
   requireString(issuer, 'issuer');
@@ -386,9 +385,6 @@ export async function loadMetadata(config, { fetchImpl, timeoutMs, signal, optio
   const revokeUrl = revocationEndpoint
     ? assertHttpEndpoint(revocationEndpoint, 'revocationEndpoint')
     : undefined;
-  const logoutUrl = endSessionEndpoint
-    ? assertHttpEndpoint(endSessionEndpoint, 'endSessionEndpoint')
-    : undefined;
   const userInfoUrl = userInfoEndpoint
     ? assertHttpEndpoint(userInfoEndpoint, 'userInfoEndpoint')
     : undefined;
@@ -401,7 +397,6 @@ export async function loadMetadata(config, { fetchImpl, timeoutMs, signal, optio
     revocationEndpoint: revokeUrl?.href,
     // Core and UserInfo reads still use valid fields from the same document.
     ...(revocationEndpoint !== undefined && !revokeUrl ? { invalidRevocationEndpoint: true } : {}),
-    endSessionEndpoint: logoutUrl?.href,
     userInfoEndpoint: userInfoUrl?.href,
   };
 }

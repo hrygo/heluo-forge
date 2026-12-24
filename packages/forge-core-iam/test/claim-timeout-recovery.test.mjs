@@ -6,7 +6,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createCredentialStore, createKeychainProvider } from '@heluo/forge-core-credentials-keychain';
 import { refreshBaseId } from '../src/session-identity.mjs';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 
@@ -106,9 +106,9 @@ test('a claim callback arriving after a timeout cannot produce a pending record'
   await assert.rejects(service.getAccessToken(), { code: 'IAM_REAUTH_REQUIRED' });
   assert.equal(typeof late, 'function');
   const replacement = { ...initial, subject: 'synthetic-replacement', refreshToken: 'replacement-refresh' };
-  credentials.records.set(GRANT_KEY, { kind: 'grant', payload: replacement });
+  credentials.records.set(DESKTOP_GRANT_KEY, { kind: 'grant', payload: replacement });
   const result = await late({ kind: 'grant', payload: structuredClone(initial) }).catch(() => undefined);
-  if (result !== undefined) credentials.records.set(GRANT_KEY, result);
+  if (result !== undefined) credentials.records.set(DESKTOP_GRANT_KEY, result);
   assert.equal(result === undefined, true, 'a late callback must not return a write candidate');
   assert.deepEqual((await store.read()).grant, replacement);
   assert.equal(requests.posts, 0);
@@ -158,7 +158,7 @@ test('a claim timeout after producing a candidate never retries or sends a refre
   };
   await assert.rejects(service.getAccessToken(), { code: 'IAM_REAUTH_REQUIRED' });
   assert.equal(candidate?.payload?.refreshOperation?.state, 'pending');
-  credentials.records.set(GRANT_KEY, candidate); // The unknown write commits after the error.
+  credentials.records.set(DESKTOP_GRANT_KEY, candidate); // The unknown write commits after the error.
   await delay(2300);
   assert.equal(attempts, 1);
   assert.equal(requests.posts, 0);

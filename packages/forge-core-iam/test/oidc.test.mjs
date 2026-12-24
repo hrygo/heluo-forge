@@ -298,14 +298,13 @@ test('metadata accepts explicit HTTP endpoints on loopback and remote hosts with
     const meta = await loadMetadata({
       issuer: origin, authorizationEndpoint: `${origin}/authorize`, tokenEndpoint: `${origin}/token`,
       jwksUri: `${origin}/jwks`, revocationEndpoint: `${origin}/revoke`,
-      endSessionEndpoint: `${origin}/logout`, userInfoEndpoint: `${origin}/userinfo`,
+      userInfoEndpoint: `${origin}/userinfo`,
     });
     assert.equal(meta.issuer, origin);
     assert.equal(meta.authorizationEndpoint, `${origin}/authorize`);
     assert.equal(meta.tokenEndpoint, `${origin}/token`);
     assert.equal(meta.jwksUri, `${origin}/jwks`);
     assert.equal(meta.revocationEndpoint, `${origin}/revoke`);
-    assert.equal(meta.endSessionEndpoint, `${origin}/logout`);
     assert.equal(meta.userInfoEndpoint, `${origin}/userinfo`);
   }
 });
@@ -471,7 +470,7 @@ test('metadata discovery accepts remote HTTP while rejecting non-HTTP endpoint s
   });
   assert.equal(metadata.issuer, config.issuer);
   assert.equal(metadata.tokenEndpoint, config.tokenEndpoint);
-  for (const field of ['issuer', 'authorizationEndpoint', 'tokenEndpoint', 'jwksUri', 'revocationEndpoint', 'endSessionEndpoint', 'userInfoEndpoint']) {
+  for (const field of ['issuer', 'authorizationEndpoint', 'tokenEndpoint', 'jwksUri', 'revocationEndpoint', 'userInfoEndpoint']) {
     await assert.rejects(() => loadMetadata({ ...config, [field]: 'ftp://iam.corp.example/resource' }),
       (error) => error.code === 'IAM_CONFIG_INVALID', field);
   }
@@ -538,7 +537,6 @@ test('missing optional endpoints are discovered only when requested and bound to
       token_endpoint: issuer + '/other-token',
       revocation_endpoint: issuer + '/other-revoke',
       userinfo_endpoint: issuer + '/userinfo',
-      end_session_endpoint: issuer + '/logout',
     });
   };
 
@@ -549,7 +547,6 @@ test('missing optional endpoints are discovered only when requested and bound to
   const meta = await loadMetadata(config, { fetchImpl, optional: 'userInfoEndpoint' });
   assert.equal(requests, 1);
   assert.equal(meta.userInfoEndpoint, issuer + '/userinfo');
-  assert.equal(meta.endSessionEndpoint, issuer + '/logout');
   assert.equal(meta.tokenEndpoint, config.tokenEndpoint);
   assert.equal(meta.revocationEndpoint, config.revocationEndpoint);
 

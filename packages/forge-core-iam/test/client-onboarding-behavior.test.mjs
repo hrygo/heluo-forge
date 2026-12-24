@@ -22,19 +22,29 @@ const modelAttempt = (path, init) => path === preferencePath && init?.method ===
 
 async function mountModelStep(t, initialAccess, { storage, fetch: extraFetch } = {}) {
   const view = { ...configured, modelAccess: initialAccess };
+  // 登录即导航：客户端不再请求 sign-in，已登录视图经轮询送达。
+  let signedInSeen = false;
   const panel = await mountPanel(async (path, init) => {
     const result = await extraFetch?.(path, init);
     if (result) return result;
     const attempt = modelAttempt(path, init);
     if (attempt) return attempt;
-    if (path === '/api/forge-iam/view') return Response.json(signedOut);
-    if (path === '/api/forge-iam/sign-in') return Response.json({ view });
+    if (path === '/api/forge-iam/view') return Response.json(signedInSeen ? view : signedOut);
     if (path === '/api/forge-iam/cancel') return Response.json({ view });
     throw new Error(`unexpected request: ${path}`);
   }, { componentId: 'forge-iam-onboarding', storage });
   t.after(() => panel.close());
+  const login = async () => {
+    const loginButton = panel.findButton(panel.render(), '登录企业账号');
+    assert.ok(loginButton, 'missing the onboarding login button');
+    await loginButton.props.onClick();
+    assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+    signedInSeen = true;
+    await panel.tick();
+  };
   return {
     panel,
+    login,
     button: (name) => panel.findButton(panel.render(), name),
     card: (name) => nodes(panel.render()).find((node) => node.props?.role === 'radio' && panel.text(node).includes(name)),
   };
@@ -51,8 +61,8 @@ for (const [name, access, instruction] of [
   ['selection write error', { ...available, selectionError: 'IAM_MODEL_SELECTION_UNWRITTEN' }, /保存首选企业模型/],
 ]) {
   test(`step 3 offers recovery or an explicit skip for a ${name} catalogue`, async (t) => {
-    const { panel, button } = await mountModelStep(t, access);
-    await button('登录企业账号').props.onClick();
+    const { panel, button, login } = await mountModelStep(t, access);
+    await login();
     assert.equal(button('开始使用小原 Work'), undefined);
     assert.match(panel.text(panel.render()), instruction);
     assert.equal(button('刷新模型目录').props.disabled, false);
@@ -104,7 +114,7 @@ test('step 3 checks a non-persisted preferred model before letting the employee 
   let writes = 0;
   let confirmations = 0;
   let ticketChecks = 0;
-  const { panel, button, card } = await mountModelStep(t, initial, {
+  const { panel, button, card, login } = await mountModelStep(t, initial, {
     fetch: (path, init) => {
       if (path === '/api/forge-iam/view') {
         return Response.json(currentView);
@@ -125,7 +135,9 @@ test('step 3 checks a non-persisted preferred model before letting the employee 
       return Response.json({ persisted: writes === 2, view: currentView });
     },
   });
-  await button('登录企业账号').props.onClick();
+  await login();
+  currentView = { ...configured, modelAccess: initial };
+  await panel.tick();
   await card('Beta').props.onClick();
   await panel.tick(); // The host may publish the in-memory result before it is durable.
   assert.equal(button('开始使用小原 Work'), undefined);
@@ -156,14 +168,14 @@ test('step 3 checks a non-persisted preferred model before letting the employee 
 test('a stalled directory refresh can be retried and its late result cannot overwrite the recovery', async (t) => {
   const stalled = Promise.withResolvers();
   let reads = 0;
-  const { panel, button } = await mountModelStep(t, { state: 'loading', models: [] }, {
+  const { panel, button, login } = await mountModelStep(t, { state: 'loading', models: [] }, {
     fetch: (path) => {
       if (path !== '/api/forge-iam/models') return;
       reads++;
       return reads === 1 ? stalled.promise : Response.json({ view: { ...configured, modelAccess: available } });
     },
   });
-  await button('登录企业账号').props.onClick();
+  await login();
   const refreshing = button('刷新模型目录').props.onClick();
   assert.equal(button('刷新模型目录').props.disabled, true);
   assert.equal(button('开始使用小原 Work'), undefined);
@@ -182,7 +194,7 @@ test('the final model check rejects an empty persisted record even while the vie
   const view = { ...configured, modelAccess: available };
   let hostView = signedOut;
   let preferenceReads = 0;
-  const { panel, button } = await mountModelStep(t, available, {
+  const { panel, button, login } = await mountModelStep(t, available, {
     fetch: (path) => {
       if (path === '/api/forge-iam/view') return Response.json(hostView);
       if (path === preferencePath) {
@@ -191,8 +203,9 @@ test('the final model check rejects an empty persisted record even while the vie
       }
     },
   });
-  await button('登录企业账号').props.onClick();
+  await login();
   hostView = view;
+  await panel.tick();
   await button('开始使用小原 Work').props.onClick();
   assert.equal(panel.storage.get(markerKey), undefined);
   assert.equal(preferenceReads, 1);
@@ -212,10 +225,9 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     let checkedState = 'applied';
     const writes = [];
     let signal;
-    const { panel, button, card } = await mountModelStep(t, access, {
+    const { panel, button, card, login } = await mountModelStep(t, access, {
       fetch: (path, init) => {
         if (path === '/api/forge-iam/view') return Response.json(hostView ?? signedOut);
-        if (path === '/api/forge-iam/sign-in') return Response.json({ view: firstView });
         if (path === preferencePath && !init?.method) return Response.json({ view: hostView, persistedDefaultModelId });
         if (path === `${preferencePath}/check`) {
           assert.equal(init?.method, 'POST');
@@ -230,7 +242,10 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
         return failure === 'response body timeout' ? { ok: true, status: 200, json: () => stalled.promise } : stalled.promise;
       },
     });
-    await button('登录企业账号').props.onClick();
+    // 已登录视图经轮询送达：向导先在未登录视图上开出登录步，登录后进入模型步。
+    await login();
+    hostView = firstView;
+    await panel.tick();
     const selecting = card('Beta').props.onClick();
     assert.equal(button('开始使用小原 Work').props.disabled, true);
     await new Promise(setImmediate);
@@ -297,7 +312,7 @@ for (const terminalState of ['not-applied', 'inactive']) test(`a terminal ${term
   const writes = [];
   const issued = [];
   let result = { state: 'pending' };
-  const { panel, button, card } = await mountModelStep(t, access, {
+  const { panel, button, card, login } = await mountModelStep(t, access, {
     fetch: (path, init) => {
       if (path === preferencePath && init?.method === 'POST') {
         assert.equal(init.headers['x-forge-iam-request'], '1');
@@ -317,7 +332,7 @@ for (const terminalState of ['not-applied', 'inactive']) test(`a terminal ${term
       } });
     },
   });
-  await button('登录企业账号').props.onClick();
+  await login();
   const selection = card('Beta').props.onClick();
   await new Promise(setImmediate);
   assert.deepEqual(issued, [{ defaultModelId: beta.id, attemptId: 'attempt-1' }]);
@@ -344,7 +359,7 @@ test('a saved model removed from a fresh catalogue can be replaced after a timed
   const initial = { ...available, models: [model, beta] };
   const withdrawn = { ...configured, modelAccess: { ...available, defaultModelId: beta.id } };
   const writes = [];
-  const { panel, button, card } = await mountModelStep(t, initial, {
+  const { panel, button, card, login } = await mountModelStep(t, initial, {
     fetch: (path, init) => {
       if (path === `${preferencePath}/check`) {
         return Response.json({ state: 'applied', persistedDefaultModelId: beta.id, view: withdrawn });
@@ -361,7 +376,7 @@ test('a saved model removed from a fresh catalogue can be replaced after a timed
     },
   });
   t.after(() => delayedPut.resolve(Response.json({ persisted: true, view: withdrawn })));
-  await button('登录企业账号').props.onClick();
+  await login();
   const selecting = card('Beta').props.onClick();
   await putStarted.promise;
   panel.advanceTime(30_000);
@@ -389,11 +404,17 @@ for (const changed of ['principal', 'baseURL', 'generation', 'sessionBinding']) 
     sessionBinding: 'synthetic-next-login',
   }[changed] };
   let hostView = signedOut;
+  let loginSeen = false;
+  // 登录后、刷新视图到达前，轮询先送出旧绑定的已登录视图。
+  const startView = { ...configured, modelAccess: access };
   const issues = [];
   const writes = [];
-  const { panel, button, card } = await mountModelStep(t, access, {
+  const { panel, button, card, login } = await mountModelStep(t, access, {
     fetch: (path, init) => {
-      if (path === '/api/forge-iam/view') return hostView === signedOut ? Response.json(signedOut) : refreshedView.promise;
+      if (path === '/api/forge-iam/view') {
+        if (hostView !== signedOut) return refreshedView.promise;
+        return Response.json(loginSeen ? startView : signedOut);
+      }
       if (path === preferencePath && init?.method === 'POST') {
         const request = JSON.parse(init.body);
         issues.push(request);
@@ -408,7 +429,9 @@ for (const changed of ['principal', 'baseURL', 'generation', 'sessionBinding']) 
       }
     },
   });
-  await button('登录企业账号').props.onClick();
+  await login();
+  loginSeen = true;
+  await panel.tick();
   hostView = {
     ...configured, principal: newBinding.principal, sessionBinding: newBinding.sessionBinding, modelAccess: access,
     gatewayCredential: { ...configured.gatewayCredential, baseURL: newBinding.baseURL, generation: newBinding.generation },
@@ -433,7 +456,7 @@ test('a stalled attempt issuance never sends a delayed model write', async (t) =
   const access = { ...available, models: [model, beta] };
   let writes = 0;
   let signal;
-  const { panel, button, card } = await mountModelStep(t, access, {
+  const { panel, button, card, login } = await mountModelStep(t, access, {
     fetch: (path, init) => {
       if (path === preferencePath && init?.method === 'POST') {
         signal = init.signal;
@@ -444,7 +467,7 @@ test('a stalled attempt issuance never sends a delayed model write', async (t) =
       return Response.json({ persisted: true, view: { ...configured, modelAccess: access } });
     },
   });
-  await button('登录企业账号').props.onClick();
+  await login();
   const selecting = card('Beta').props.onClick();
   await new Promise(setImmediate);
   panel.advanceTime(30_000);
@@ -463,13 +486,15 @@ test('a selection interrupted by temporary session loss still offers a check on 
   const access = { ...available, models: [model, beta] };
   const attached = { ...configured, modelAccess: access };
   let view = signedOut;
-  const { panel, button, card } = await mountModelStep(t, access, {
+  const { panel, button, card, login } = await mountModelStep(t, access, {
     fetch: (path, init) => {
       if (path === '/api/forge-iam/view') return Response.json(view);
       if (path === '/api/forge-iam/models' && init?.method === 'PUT') return put.promise;
     },
   });
-  await button('登录企业账号').props.onClick();
+  await login();
+  view = attached;
+  await panel.tick();
   const selecting = card('Beta').props.onClick();
   await new Promise(setImmediate);
   view = { ...attached, state: 'expired' };
@@ -554,7 +579,7 @@ test('switching accounts at step 3 lets the new account configure credentials wh
   const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
   const access = { ...available, models: [model, beta] };
   let view = signedOut;
-  const { panel, button, card } = await mountModelStep(t, access, {
+  const { panel, button, card, login } = await mountModelStep(t, access, {
     fetch: (path, init) => {
       if (path === '/api/forge-iam/view') return Response.json(view);
       if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
@@ -564,7 +589,9 @@ test('switching accounts at step 3 lets the new account configure credentials wh
     },
   });
   t.after(() => pending.resolve(Response.json({ persisted: false, view: configured })));
-  await button('登录企业账号').props.onClick();
+  await login();
+  view = { ...configured, modelAccess: access };
+  await panel.tick();
   const selecting = card('Beta').props.onClick();
   await writeStarted.promise;
 
@@ -586,7 +613,7 @@ test('an older selection receipt cannot restore model readiness after a newer vi
   const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
   const initial = { ...available, models: [model, beta] };
   let currentView = signedOut;
-  const { panel, button, card } = await mountModelStep(t, initial, {
+  const { panel, button, card, login } = await mountModelStep(t, initial, {
     fetch: (path, init) => {
       if (path === '/api/forge-iam/view') return Response.json(currentView);
       if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
@@ -595,7 +622,9 @@ test('an older selection receipt cannot restore model readiness after a newer vi
       }
     },
   });
-  await button('登录企业账号').props.onClick();
+  await login();
+  currentView = { ...configured, modelAccess: initial };
+  await panel.tick();
   const originalFinish = button('开始使用小原 Work');
   const selecting = card('Beta').props.onClick();
   assert.equal(button('开始使用小原 Work').props.disabled, true);
@@ -626,10 +655,9 @@ for (const change of ['account', 'gateway credential']) {
       modelAccess: { ...available, models: [model, gamma] } };
     let view = signedOut;
     const writes = [];
-    const { panel, button, card } = await mountModelStep(t, first.modelAccess, {
+    const { panel, button, card, login } = await mountModelStep(t, first.modelAccess, {
       fetch: (path, init) => {
         if (path === '/api/forge-iam/view') return Response.json(view);
-        if (path === '/api/forge-iam/sign-in') return Response.json({ view: first });
         if (path !== '/api/forge-iam/models' || init?.method !== 'PUT') return;
         const id = JSON.parse(init.body).defaultModelId;
         writes.push(id);
@@ -637,7 +665,9 @@ for (const change of ['account', 'gateway credential']) {
         return Response.json({ persisted: true, view: { ...next, modelAccess: { ...next.modelAccess, defaultModelId: id } } });
       },
     });
-    await button('登录企业账号').props.onClick();
+    await login();
+    view = first;
+    await panel.tick();
     const selecting = card('Beta').props.onClick();
     view = { ...first, state: 'expired', gatewayCredential: { state: 'unknown' } };
     await panel.tick();
@@ -775,7 +805,7 @@ for (const outcome of ['saved after an older poll', 'timed out', 'still in fligh
     let writes = 0;
     const page = await mountPage(async (path, init) => {
       if (path === '/api/forge-iam/view') return Response.json(view);
-      if (path === '/api/forge-iam/sign-in' || path === '/api/forge-iam/cancel') return Response.json({ view: initial });
+      if (path === '/api/forge-iam/cancel') return Response.json({ view: initial });
       const attempt = modelAttempt(path, init);
       if (attempt) return attempt;
       if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
@@ -793,8 +823,11 @@ for (const outcome of ['saved after an older poll', 'timed out', 'still in fligh
     page.mount(banner);
     page.mount(launcher, { wide: true });
     await page.settled();
+    // 登录即导航：已登录视图经轮询送达，客户端不再请求 sign-in。
     await button(tour, '登录企业账号').props.onClick();
+    assert.deepEqual(page.locations, ['/__heluo_desktop_iam__/sign-in']);
     view = initial;
+    await page.tick();
     const betaCard = nodes(page.render(tour)).find((node) => node.props?.role === 'radio' && nodes(node).some((child) => child.children.includes(beta.name)));
     const selecting = betaCard.props.onClick();
     await page.settled();
@@ -825,16 +858,20 @@ for (const outcome of ['saved after an older poll', 'timed out', 'still in fligh
 test('clipboard completion from an older request cannot replace the latest prompt feedback', async (t) => {
   const oldCopy = Promise.withResolvers();
   let requests = 0;
+  let signedInSeen = false;
   const panel = await mountPanel(async (path) => {
-    if (path === '/api/forge-iam/view') return Response.json(signedOut);
-    if (path === '/api/forge-iam/sign-in') return Response.json({ view: { ...configured, modelAccess: available } });
+    if (path === '/api/forge-iam/view') return Response.json(signedInSeen ? { ...configured, modelAccess: available } : signedOut);
     throw new Error(`unexpected request: ${path}`);
   }, { componentId: 'forge-iam-onboarding', navigator: { clipboard: { writeText() {
     requests++;
     return requests === 1 ? oldCopy.promise : Promise.resolve();
   } } } });
   t.after(() => panel.close());
+  // 登录即导航：已登录视图经轮询送达，客户端不再请求 sign-in。
   await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+  signedInSeen = true;
+  await panel.tick();
   const prompt = (text) => nodes(panel.render()).find((node) => node.type === 'button' && panel.text(node).includes(text));
   const copying = prompt('改成一则简短的工作通知').props.onClick();
   await prompt('提取待办、负责人和期限').props.onClick();
@@ -849,10 +886,6 @@ async function onboarding(t, { save, loginView = ready } = {}) {
   let view = signedOut;
   const panel = await mountPanel(async (path, init) => {
     if (path === '/api/forge-iam/view') return Response.json(view);
-    if (path === '/api/forge-iam/sign-in') {
-      view = loginView;
-      return Response.json({ view });
-    }
     if (path === '/api/forge-iam/credential') {
       writes.push(JSON.parse(init.body));
       if (save) return save();
@@ -867,7 +900,11 @@ async function onboarding(t, { save, loginView = ready } = {}) {
     return result;
   };
   assert.match(panel.text(panel.render()), /步骤 1 \/ 3/);
+  // 登录即导航：点击后由轮询送达已登录视图，客户端不再请求 sign-in。
   await button('登录企业账号').props.onClick();
+  assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+  view = loginView;
+  await panel.tick();
   assert.match(panel.text(panel.render()), /启用 AI 服务/);
   assert.match(panel.text(panel.render()), /步骤 2 \/ 3/);
   return { panel, button, writes };
@@ -924,26 +961,18 @@ test('a pending credential save cannot be repeated and exposes no skip button', 
   assert.match(panel.text(panel.render()), /步骤 3 \/ 3/);
 });
 
-test('onboarding clears stale authorization link on timeout and returns from step 2 to step 1 on session loss', async (t) => {
+test('onboarding returns from step 2 to step 1 on session loss', async (t) => {
   let polledView = { state: 'signed-out', canSignIn: true };
   const panel = await mountPanel(async (path) => {
     if (path === '/api/forge-iam/view') return Response.json(polledView);
-    if (path === '/api/forge-iam/sign-in') {
-      return Response.json({
-        view: { state: 'authenticating', canSignIn: false },
-        authorizationUrl: 'https://idp.corp.example/authorize?state=1',
-      });
-    }
     throw new Error(`unexpected request: ${path}`);
   }, { componentId: 'forge-iam-onboarding' });
   t.after(() => panel.close());
   const button = (name) => panel.findButton(panel.render(), name);
+  // 登录即导航：客户端不开窗、不请求 sign-in，等待轮询送达会话结果。
   await button('登录企业账号').props.onClick();
-  assert.match(panel.text(panel.render()), /点此继续登录/);
-
-  polledView = { state: 'error', error: 'IAM_ATTEMPT_EXPIRED', canSignIn: true };
-  await panel.tick();
-  assert.doesNotMatch(panel.text(panel.render()), /点此继续登录/);
+  assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+  assert.doesNotMatch(panel.text(panel.render()), /浏览器未打开|点此继续登录/);
 
   polledView = ready;
   await panel.tick();
@@ -1272,13 +1301,12 @@ for (const confirmed of [true, false]) {
   });
 }
 
-test('a stale banner recalls onboarding for the account already observed by the tour', async (t) => {
+test('the banner recalls onboarding at the step the tour already observed', async (t) => {
   const { mountPage } = await import('./support/client-page.mjs');
-  const currentAccount = { ...configured, principal: 'person-bob', modelAccess: available };
+  const currentAccount = { ...configured, principal: 'person-bob', modelAccess: { state: 'ready', models: [] } };
   let view = signedOut;
   const page = await mountPage(async (path) => {
     if (path === '/api/forge-iam/view') return Response.json(view);
-    if (path === '/api/forge-iam/sign-in') return Response.json({ view: currentAccount });
     throw new Error(`unexpected request: ${path}`);
   });
   t.after(() => page.close());
@@ -1287,15 +1315,20 @@ test('a stale banner recalls onboarding for the account already observed by the 
   const button = (id, label) => nodes(page.render(id)).find((node) => node.type === 'button' && node.children.includes(label));
   page.mount(tour);
   await page.settled();
-  view = { ...currentAccount, principal: 'person-alice', gatewayCredential: { state: 'unconfigured' } };
   page.mount(banner);
   await page.settled();
-  view = currentAccount;
+  // 登录即导航：已登录视图经轮询送达，客户端不再请求 sign-in。
   await button(tour, '登录企业账号').props.onClick();
-  assert.ok(button(tour, '开始使用小原 Work'));
-  button(banner, '继续配置').props.onClick();
+  assert.deepEqual(page.locations, ['/__heluo_desktop_iam__/sign-in']);
+  view = currentAccount;
+  await page.tick();
+  // 向导已观察到该账号并停在模型步；横幅按同一视图提供继续配置入口。
   assert.equal(button(tour, '保存并继续'), undefined);
-  assert.ok(button(tour, '开始使用小原 Work'));
+  assert.ok(button(banner, '继续配置'));
+  button(banner, '继续配置').props.onClick();
+  assert.ok(button(tour, '刷新模型目录'), 'recall must reopen the observed model step');
+  assert.equal(button(tour, '保存并继续'), undefined);
+  assert.equal(page.storage.get(markerKey), undefined);
 });
 
 for (const [observed, sameAccount] of [[true, false], [false, false], [true, true], [false, true]]) test(`${sameAccount ? 'a new login by the same account' : 'an account change'} ${observed ? 'observed by the tour' : 'rejected by Host'} requires a new credential draft`, async (t) => {
@@ -1368,9 +1401,9 @@ test('step 3 selects default model via PUT /api/forge-iam/models and copies firs
       ],
     },
   };
+  let signedInSeen = false;
   const panel = await mountPanel(async (path, init) => {
-    if (path === '/api/forge-iam/view') return Response.json(signedOut);
-    if (path === '/api/forge-iam/sign-in') return Response.json({ view: modelsView });
+    if (path === '/api/forge-iam/view') return Response.json(signedInSeen ? modelsView : signedOut);
     const attempt = modelAttempt(path, init);
     if (attempt) return attempt;
     if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
@@ -1402,7 +1435,11 @@ test('step 3 selects default model via PUT /api/forge-iam/models and copies firs
   });
   t.after(() => panel.close());
 
+  // 登录即导航：已登录视图经轮询送达，客户端不再请求 sign-in。
   await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+  signedInSeen = true;
+  await panel.tick();
   const tree = panel.render();
   assert.match(panel.text(tree), /步骤 3 \/ 3/);
   assert.match(panel.text(tree), /开始使用小原 Work/);
@@ -1542,7 +1579,6 @@ test('step 3 does not mark done when models failed/unset and allows selecting fi
   let view = signedOut;
   const panel = await mountPanel(async (path, init) => {
     if (path === '/api/forge-iam/view') return Response.json(view);
-    if (path === '/api/forge-iam/sign-in') return Response.json({ view: noDefaultView });
     if (path === '/api/forge-iam/cancel') return Response.json({ view: noDefaultView });
     if (path === preferencePath && !init?.method) return Response.json({ view, persistedDefaultModelId: 'alpha' });
     const attempt = modelAttempt(path, init);
@@ -1555,7 +1591,11 @@ test('step 3 does not mark done when models failed/unset and allows selecting fi
   }, { componentId: 'forge-iam-onboarding' });
   t.after(() => panel.close());
 
+  // 登录即导航：已登录视图经轮询送达，客户端不再请求 sign-in。
   await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+  view = noDefaultView;
+  await panel.tick();
   const tree = panel.render();
   // Alpha is not pre-checked and the user can leave the tour unfinished.
   assert.ok(panel.findButton(tree, '稍后设置'));
@@ -1742,21 +1782,20 @@ test('runtime rebind-required automatically reopens a previously closed onboardi
   assert.match(text(page.render(tour)), /前往企业 AI 网关创建凭证/);
 });
 
-test('step 1 disables primary button with waiting label while authenticating and allows cancel', async (t) => {
+test('step 1 disables primary button with waiting label while the Host reports an active attempt and allows cancel', async (t) => {
+  let view = signedOut;
   const panel = await mountPanel(async (path) => {
-    if (path === '/api/forge-iam/view') return Response.json(signedOut);
-    if (path === '/api/forge-iam/sign-in') {
-      return Response.json({
-        view: { state: 'authenticating', canSignIn: false },
-        authorizationUrl: 'https://idp.corp.example/authorize?state=auth1',
-      });
-    }
-    if (path === '/api/forge-iam/cancel') return Response.json({ view: signedOut });
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    if (path === '/api/forge-iam/cancel') { view = signedOut; return Response.json({ view: signedOut }); }
     throw new Error(`unexpected request: ${path}`);
   }, { componentId: 'forge-iam-onboarding' });
   t.after(() => panel.close());
 
+  // 登录即导航：sign-in 由桌面壳完成，客户端经轮询看到 authenticating 视图。
   await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+  view = { state: 'authenticating', canSignIn: false };
+  await panel.tick();
   const waitingBtn = panel.findButton(panel.render(), '等待登录完成…');
   assert.ok(waitingBtn, 'primary button should switch to waiting label during authentication');
   assert.equal(waitingBtn.props.disabled, true);
@@ -1797,13 +1836,13 @@ test('step 3 distinguishes auto-selection spinner copy from manual model switch 
   const pendingPut = Promise.withResolvers();
   const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
   const initial = { ...available, models: [model, beta] };
-  const { panel, button, card } = await mountModelStep(t, initial, {
+  const { panel, button, card, login } = await mountModelStep(t, initial, {
     fetch: (path, init) => {
       if (path === '/api/forge-iam/models' && init?.method === 'PUT') return pendingPut.promise;
     },
   });
   t.after(() => pendingPut.resolve(Response.json({ persisted: true, view: { ...configured, modelAccess: initial } })));
-  await button('登录企业账号').props.onClick();
+  await login();
   const switching = card('Beta').props.onClick();
   assert.match(panel.text(panel.render()), /正在保存首选企业模型…/);
   assert.doesNotMatch(panel.text(panel.render()), /正在为你自动配置首选企业模型…/);
@@ -1829,14 +1868,9 @@ test('step 3 returns to step 1 when session transitions to failed state', async 
 test('cancelLogin is single-flight and preserves current view when cancel response omits view', async (t) => {
   const pendingCancel = Promise.withResolvers();
   let cancelCalls = 0;
+  let view = signedOut;
   const panel = await mountPanel(async (path) => {
-    if (path === '/api/forge-iam/view') return Response.json(signedOut);
-    if (path === '/api/forge-iam/sign-in') {
-      return Response.json({
-        view: { state: 'authenticating', canSignIn: false },
-        authorizationUrl: 'https://idp.corp.example/authorize?state=auth2',
-      });
-    }
+    if (path === '/api/forge-iam/view') return Response.json(view);
     if (path === '/api/forge-iam/cancel') {
       cancelCalls++;
       return pendingCancel.promise;
@@ -1845,7 +1879,11 @@ test('cancelLogin is single-flight and preserves current view when cancel respon
   }, { componentId: 'forge-iam-onboarding' });
   t.after(() => { pendingCancel.resolve(Response.json({})); panel.close(); });
 
+  // 登录即导航：壳登录期间轮询送达 authenticating 视图，取消按钮随之出现。
   await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+  view = { state: 'authenticating', canSignIn: false };
+  await panel.tick();
   const cancelBtn = panel.findButton(panel.render(), '取消本次登录');
   const first = cancelBtn.props.onClick();
   const second = cancelBtn.props.onClick();

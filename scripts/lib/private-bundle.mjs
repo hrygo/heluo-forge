@@ -250,7 +250,7 @@ export function buildConfig(record) {
   if (clientSecret !== undefined && mode !== 'confidential') {
     problems.push(`${secretKeys[0]} is only valid with ${IAM.authMode}=confidential`);
   }
-  for (const field of ['issuer', 'discoveryUrl', 'authorizationEndpoint', 'tokenEndpoint', 'jwksUri', 'revocationEndpoint', 'endSessionEndpoint', 'userInfoEndpoint']) {
+  for (const field of ['issuer', 'discoveryUrl', 'authorizationEndpoint', 'tokenEndpoint', 'jwksUri', 'revocationEndpoint', 'userInfoEndpoint']) {
     const value = iam[field];
     if (value === undefined) continue;
     // The declaration names the path: deriving it from the field spelled userInfoEndpoint wrong.

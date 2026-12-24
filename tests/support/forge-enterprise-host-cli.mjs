@@ -88,7 +88,10 @@ export function registerHostCliBindingTests(cases) {
       }
       const desktop = profile === 'heluo-desktop';
       const installId = 'synthetic-host-install';
-      fixture.env.HELUO_IAM_DESKTOP = desktop ? '1' : '0';
+      // 桌面 profile 的夹具由套件按桌面壳的真实启动方式带上 HELUO_IAM_DESKTOP=1；
+      // 其余 profile 保持没有该变量，如同宿主在任何其他载体里启动。
+      if (desktop) fixture.env.HELUO_IAM_DESKTOP = '1';
+      else delete fixture.env.HELUO_IAM_DESKTOP;
       const marker = join(dir, '.heluo-iam-cli-target.json');
       const activation = join(dir, '.heluo-iam-cli-binding.json');
       const hash = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');

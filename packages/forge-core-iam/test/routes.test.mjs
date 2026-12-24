@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { createIamRoutes } from '../src/routes.mjs';
 import { IamError } from '../src/errors.mjs';
 import { createManagedModelRuntime } from '../src/managed-models.mjs';
-import { createGrantStore, createModelSelectionStore, GATEWAY_RECORD_KEY, GRANT_KEY, MODEL_SELECTION_KEY } from '../src/store.mjs';
+import { createGrantStore, createModelSelectionStore, GATEWAY_RECORD_KEY, DESKTOP_GRANT_KEY, MODEL_SELECTION_KEY } from '../src/store.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 import { createIamService as createUntrustedService } from '../src/service.mjs';
 import { validateConfig } from '../src/config.mjs';
@@ -63,7 +63,7 @@ function service(overrides = {}) {
   return {
     getView: () => view,
     startSignIn: async () => ({ view: { ...view, state: 'authenticating' }, authorizationUrl: 'https://iam.example/authorize' }),
-    signOut: async () => ({ view, logoutUrl: null }),
+    signOut: async () => ({ view }),
     cancelSignIn: async () => ({ ...view, state: 'signed-out' }),
     handleCallback: async () => view,
     loadGatewayCredential: async () => ({ state: 'unconfigured' }),
@@ -73,14 +73,14 @@ function service(overrides = {}) {
   };
 }
 
-test('the desktop sign-in URL is issued only for a desktop presentation request', async () => {
+test('the desktop sign-in URL is issued only to the desktop shell sign-in request', async () => {
   let started = 0;
   const handler = routes(service({
     startSignIn: async () => {
       started++;
       return { authorizationUrl: 'https://iam.example/authorize' };
     },
-  }), { loginPresentation: 'desktop' });
+  }));
   const headers = { 'x-forge-iam-request': '1', 'content-type': 'application/json' };
   const browser = await call(handler, 'POST', '/api/forge-iam/sign-in', headers);
   assert.equal(browser.statusCode, 403);
@@ -158,7 +158,7 @@ test('unverified atomic store produces a safe 503 for sign-in', async () => {
   const credentials = new MemoryCredentials();
   const config = { issuer: 'https://iam.example', authorizationEndpoint: 'https://iam.example/authorize', tokenEndpoint: 'https://iam.example/token', jwksUri: 'https://iam.example/jwks', clientId: 'client', redirectUri: 'http://127.0.0.1:4567/iam/callback' };
   const handler = routes(createUntrustedService(config, { credentials }));
-  const result = await call(handler, 'POST', '/api/forge-iam/sign-in', { 'x-forge-iam-request': '1', 'content-type': 'application/json' });
+  const result = await call(handler, 'POST', '/api/forge-iam/sign-in', { 'x-forge-iam-request': '1', 'content-type': 'application/json', 'x-forge-iam-desktop': '1' });
   assert.equal(result.statusCode, 503);
   assert.equal(result.json().error.code, 'IAM_ATOMIC_STORE_UNVERIFIED');
   assert.doesNotMatch(result.text(), /refresh-token|access-token/);
@@ -242,7 +242,7 @@ test('sign-in requires the custom request header', async () => {
   const missing = await call(handler, 'POST', '/api/forge-iam/sign-in');
   assert.equal(missing.statusCode, 403);
   assert.equal(missing.json().error.code, 'IAM_REQUEST_HEADER_REQUIRED');
-  const ok = await call(handler, 'POST', '/api/forge-iam/sign-in', { 'x-forge-iam-request': '1', 'content-type': 'application/json', host: '127.0.0.1:4567' });
+  const ok = await call(handler, 'POST', '/api/forge-iam/sign-in', { 'x-forge-iam-request': '1', 'content-type': 'application/json', host: '127.0.0.1:4567', 'x-forge-iam-desktop': '1' });
   assert.equal(ok.statusCode, 200);
   assert.equal(ok.json().view.state, 'authenticating');
   assert.equal(ok.json().authorizationUrl, 'https://iam.example/authorize');
@@ -252,37 +252,37 @@ test('sign-in error status is mapped without leaking tokens', async () => {
   const handler = routes(service({
     startSignIn: async () => { throw Object.assign(new Error('nope'), { code: 'IAM_UNREACHABLE', details: {} }); },
   }));
-  const res = await call(handler, 'POST', '/api/forge-iam/sign-in', { 'x-forge-iam-request': '1', 'content-type': 'application/json', host: '127.0.0.1:4567' });
+  const res = await call(handler, 'POST', '/api/forge-iam/sign-in', { 'x-forge-iam-request': '1', 'content-type': 'application/json', host: '127.0.0.1:4567', 'x-forge-iam-desktop': '1' });
   assert.equal(res.statusCode, 502);
   assert.equal(res.json().error.code, 'IAM_UNREACHABLE');
 });
 
-test('sign-out returns the view and optional logout URL', async () => {
+test('sign-out returns the view without a logout URL', async () => {
   const handler = routes(service({
-    signOut: async () => ({ view, logoutUrl: 'https://iam.example/logout' }),
+    signOut: async () => ({ view }),
   }));
   const res = await call(handler, 'POST', '/api/forge-iam/sign-out', { 'x-forge-iam-request': '1', 'content-type': 'application/json', host: '127.0.0.1:4567' });
   assert.equal(res.statusCode, 200);
   assert.equal(res.json().view.state, 'signed-out');
-  assert.equal(res.json().logoutUrl, 'https://iam.example/logout');
+  assert.equal('logoutUrl' in res.json(), false);
 });
 
-test('sign-out unknown suppresses logout URL and reports unavailable', async () => {
+test('sign-out unknown reports unavailable without a logout URL', async () => {
   const handler = routes(service({
-    signOut: async () => ({ view: { ...view, state: 'error', error: 'IAM_CREDENTIALS_CLEAR_FAILED' }, revocation: 'unknown', logoutUrl: 'https://iam.example/logout' }),
+    signOut: async () => ({ view: { ...view, state: 'error', error: 'IAM_CREDENTIALS_CLEAR_FAILED' }, revocation: 'unknown' }),
   }));
   const res = await call(handler, 'POST', '/api/forge-iam/sign-out', { 'x-forge-iam-request': '1', 'content-type': 'application/json', host: '127.0.0.1:4567' });
   assert.equal(res.statusCode, 503);
   assert.equal(res.json().error.code, 'IAM_CREDENTIALS_CLEAR_FAILED');
   assert.equal(res.json().revocation, 'unknown');
-  assert.equal(res.json().logoutUrl, null);
+  assert.equal('logoutUrl' in res.json(), false);
   assert.equal('accessToken' in res.json(), false);
   assert.equal('refreshToken' in res.json(), false);
 });
 
 test('sign-out preserves an unconfirmed remote revocation warning', async () => {
   const handler = routes(service({
-    signOut: async () => ({ view: { ...view, error: 'IAM_REVOCATION_FAILED' }, revocation: 'failed', logoutUrl: null }),
+    signOut: async () => ({ view: { ...view, error: 'IAM_REVOCATION_FAILED' }, revocation: 'failed' }),
   }));
   const res = await call(handler, 'POST', '/api/forge-iam/sign-out', { 'x-forge-iam-request': '1', 'content-type': 'application/json', host: '127.0.0.1:4567' });
   assert.equal(res.statusCode, 200);
@@ -1078,7 +1078,7 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
     let selectionWrites = 0;
     let firstGrantRead = true;
     credentials.readRecord = async key => {
-      if (key === GRANT_KEY && firstGrantRead) {
+      if (key === DESKTOP_GRANT_KEY && firstGrantRead) {
         firstGrantRead = false;
         preflightEntered.resolve();
         await preflightReleased.promise;
@@ -1170,7 +1170,7 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
             const result = await update(...args);
             assert.equal(result.persisted, !failBeforeAdmission);
             credentials.readRecord = async key => {
-              if (key === GRANT_KEY) throw new Error('synthetic confirmation read failure');
+              if (key === DESKTOP_GRANT_KEY) throw new Error('synthetic confirmation read failure');
               return read(key);
             };
             return result;

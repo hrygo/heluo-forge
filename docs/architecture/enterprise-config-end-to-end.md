@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.25 |
+| 版本 | V0.26 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -134,12 +134,11 @@ flowchart LR
 | 作业 | 做什么 | 读取的取值 |
 |---|---|---|
 | `build-employee-bundle` | 暂存发布配置文档，运行统一构建：产出员工包，列出的每个扩展各构建一次，与归档摘要 | 一个 Secret `HELUO_RELEASE_CONFIG`，整份文档 |
-| `attach-standalone-plugin-assets` | 从员工包取出企业底座，作为唯一独立的插件资产挂回草稿；其余扩展只随员工包交付 | 下游，读草稿里的员工包 |
 | `build-desktop-windows-x64`、`build-desktop-macos-arm64`、`build-desktop-linux-x64-deb`、`build-desktop-linux-arm64-deb` | 逐端构建桌面安装包，员工包带小原插件时取对应目标的 Pulsar SDK | 下游，读草稿里的员工包 |
 | `build-download-site` | 构建内网下载站包 | 下游 |
 | `verify-draft-assets` | 终检草稿上的每一项资产 | 下游 |
 
-- 八个作业都声明 `environment: release-bundle`，只有进入该环境的作业能读到环境的 Secret；工作流只在员工包作业映射它。
+- 七个作业都声明 `environment: release-bundle`，只有进入该环境的作业能读到环境的 Secret；工作流只在员工包作业映射它。
 - 员工包作业先暂存再构建。暂存步骤在 `env:` 下映射这一个 Secret，运行 `node scripts/env-contract.mjs stage --output "$RUNNER_TEMP/release-config.json"`：解析文档，用构建自己的规则校验，为每个取值登记遮盖，写出 `0600` 的文件，并把各部分与段里写出的路径写进步骤摘要。构建步骤带 `--config-json` 与 `--remove-config-json` 读这个文件，读完即删，不读环境，也不读自带的文件；作业的最后一步无论成败都再删一次，覆盖没走到构建的运行。`check:repo` 核对这几步的形态。
 - 只有员工包作业读取配置取值。桌面作业读草稿里的员工包：员工包作业已经把列出的每个扩展各构建一次，哪些随包、各自适用哪个网络写在员工包清单的行里。桌面作业照包原样暂存，不构建。各桌面作业是否取 Pulsar SDK，由同次运行里员工包暂存步骤的输出决定。
 - 文档里出现声明不知道的部分、段或路径，段放错了部分，或声明里有、文档不携带的键，暂存步骤以 `CONFIG_UNKNOWN_KEY` 或 `CONFIG_INVALID` 停止并点名路径。
@@ -278,13 +277,11 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `plugin.iam.jwksUri` | `config.iam.jwksUri` | 可选 | JWKS 地址；显式端点模式必填 |
 | `plugin.iam.scopes` | `config.iam.scopes` | 可选 | 授权范围，必须包含 openid；IAM 6.0.3 下填 openid profile |
 | `plugin.iam.revocationEndpoint` | `config.iam.revocationEndpoint` | 可选 | 访问令牌撤销端点 |
-| `plugin.iam.endSessionEndpoint` | `config.iam.endSessionEndpoint` | 可选 | RP 全局登出端点 |
 | `plugin.iam.userInfoEndpoint` | `config.iam.userInfoEndpoint` | 可选 | UserInfo 端点 |
 | `plugin.iam.profileFields` | `config.iam.profileFields` | 可选 | UserInfo 字段映射，如 `workNo=work_no,name=pinyin` |
 | `plugin.iam.callbackAddress` | `config.iam.callbackAddress` | 可选 | 回环监听地址，不接受 localhost |
 | `plugin.iam.callbackPort` | `config.iam.callbackPort` | 可选 | 回环监听端口，0 为系统动态分配 |
 | `plugin.iam.redirectPath` | `config.iam.redirectPath` | 可选 | 回调路径，默认 `/iam/callback` |
-| `plugin.iam.postLogoutRedirectUri` | `config.iam.postLogoutRedirectUri` | 可选 | 登出后的回跳地址 |
 | `plugin.iam.managedModels.baseURL` | `config.iam.managedModels.baseURL` | 可选 | 企业模型网关的 Base URL，通常以 `/v1` 结尾 |
 | `plugin.iam.<网络>.managedModels.baseURL` | `config.iam.<网络>.managedModels.baseURL` | 分网必填 | `dev`、`office` 各一处，按网关实际 API 前缀填写 |
 | `plugin.iam.<网络>.gatewayConsoleUrl` | `config.iam.<网络>.gatewayConsoleUrl` | 分网必填 | 同一网络的个人 Key 申请页面，可包含路径、查询和片段 |
@@ -334,7 +331,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 - **原生插件市场**：通用配置按网络分别提供 `common.pluginMarket.dev.indexes`（开发测试网）和 `common.pluginMarket.office.indexes`（办公网）；出包时按锁定 DSH `0.3.0-rc.2` 的地址规则校验并规范化各项，转成数组写入统一配置文件的 `config.pluginMarket.dev.indexes` 与 `config.pluginMarket.office.indexes`，无效 Git 地址或规范化后重复按该网络键路径以 `CONFIG_INVALID` 拒绝。它们是 DSH 原生 `@deepseek-ai/dsh-plugin-market` 的企业默认索引源，不是该插件的 `Config` 形状；由企业底座按 `network.zone` 选当前网络那一组，通过该服务的 `setIndexes` 写入。员工安装器把官方实验性市场 bundle `@deepseek-ai/dsh-experimental-plugin-market-bundle` 选入有企业底座的 profile 的 `dsh.profile.bundles`（不写 `dependencies`），选择在首次包操作成功后写入并随安装事务回滚；同版本维护只在全部核验成功后写入。底座把最近一次企业预置列表记在 profile 根 `.heluo-plugin-market-defaults.json`（`0600`）：Settings 用户层仍等于该记录时，换网络会更新为当前网络默认值，当前网络没有默认值时写入空列表清除旧预置；用户保存或显式清空后删除记录并永久保留用户选择；区域未判定时不预置也不改写，Settings 不可读时不写入。发布配置写了任意一组时，`common.networkZones.dev` 与 `.office` 必须同时给出，否则出包以 `CONFIG_INVALID` 停止。它归属于底座预置行为，不属于桌面扩展列表，也不新增 Forge 插件。
 - **小原**：文档的 `plugin.xiaoyuan` 段去掉各分组里的 `secrets` 后原样是统一配置文件里的 `config.xiaoyuan`。每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<网络>`，另有机器人名称 `botName`。小原没有限定网络时，两个环境都随包交付，用哪个环境不由配置决定：插件按底座公布的 `network.zone` 选用一个，没有键也没有字段表示默认环境。两个网络在文档、统一配置文件和插件配置里都叫 `dev` 与 `office`；照小原以前的叫法写 `oa`，会作为未知路径被拒绝。两个 Pulsar 令牌各写在所属网络的 `secrets` 里（`plugin.xiaoyuan.dev.secrets.pulsarToken`、`plugin.xiaoyuan.office.secrets.pulsarToken`），经密钥清单交付；清单里的名字是 `xiaoyuan.dev.pulsarToken` 与 `xiaoyuan.office.pulsarToken`，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_office_pulsar_token`，都由路径推出。小原是桌面扩展的一个角色：仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 没有列出它时员工包不带小原插件，它在文档里的键不交付，写了也不报错；列出时它的键必须齐全：区域键 `build.extensionZones.forge-plugin-xiaoyuan` 不写即 9 个；限定了网络，只要那些网络的键，每个网络三个连接字段加一个令牌，别的网络的键不交付，安装器也只在那些网络的终端上装它（[安装期网络区域判定 CORP-DSH-ARCH-008 §4.3](network-zone.md#43-安装期裁剪不适用的扩展)）。不齐时出包以 `CONFIG_INVALID` 停止并点名。密钥只随员工包交付，没有在终端上补写的命令。插件在每次连接时按引用读取所在区域环境的令牌。
 - **网络区域**由安装器判定。分网时 IAM 和桌面更新器将安装记录中的两个入口与配置核对。底座公布的 `network` 来自安装记录，机制见[安装期网络区域判定与消费机制](network-zone.md)。
-- **桌面扩展**：除企业底座外，随员工包交付的插件都是桌面扩展，登记在声明里，构建配置文件按插件在 `packages/` 下的目录名称呼它们：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）、EGM（`forge-plugin-egm`）与桌面右键菜单（`forge-plugin-desktop-actions`）。哪些随包由仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 决定，哪些安装后不启用由同一文件的 `build.disabledExtensions` 决定，各自适用哪个网络由同一文件的 `build.extensionZones.<插件目录名>` 决定；员工包作业把每个列出的扩展各构建一次，结论写进员工包清单的行（禁用的行带 `disabled: true`），四个桌面目标照包原样暂存。禁用只让安装器保留依赖安装而不写入 `dsh.profile.bundles`，不改变 tarball 内容；终端资产只有企业底座，扩展不单独发布。
+- **桌面扩展**：除企业底座外，随员工包交付的插件都是桌面扩展，登记在声明里，构建配置文件按插件在 `packages/` 下的目录名称呼它们：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）、EGM（`forge-plugin-egm`）与桌面右键菜单（`forge-plugin-desktop-actions`）。哪些随包由仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 决定，哪些安装后不启用由同一文件的 `build.disabledExtensions` 决定，各自适用哪个网络由同一文件的 `build.extensionZones.<插件目录名>` 决定；员工包作业把每个列出的扩展各构建一次，结论写进员工包清单的行（禁用的行带 `disabled: true`），四个桌面目标照包原样暂存。禁用只让安装器保留依赖安装而不写入 `dsh.profile.bundles`，不改变 tarball 内容；草稿上不发布任何插件 tarball，企业底座与扩展都只随员工包交付。
 
 ## 10. 命名空间怎么划分
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createIamService } from '../../src/service.mjs';
-import { GRANT_KEY } from '../../src/store.mjs';
+import { DESKTOP_GRANT_KEY } from '../../src/store.mjs';
 import { MemoryCredentials } from './memory-credentials.mjs';
 import { startMockOidc } from './mock-oidc.mjs';
 import { createClientSecretFixture } from './client-secret-source.mjs';
@@ -20,7 +20,7 @@ export async function confidentialHarness(t, method = 'client_secret_basic', { c
   const options = { ...fixtureOrigin, ...fixture.options, verifyAtomicStore: (candidate) => candidate === credentials, ...extraOptions };
   const service = createIamService(config, options);
   t.after(() => service.dispose());
-  return { fixture, mock, config, options, service, credentials, record: async () => (await credentials.readRecord(GRANT_KEY))?.payload };
+  return { fixture, mock, config, options, service, credentials, record: async () => (await credentials.readRecord(DESKTOP_GRANT_KEY))?.payload };
 }
 
 export async function authorization(service) {

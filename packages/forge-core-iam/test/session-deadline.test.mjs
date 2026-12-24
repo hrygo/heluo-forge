@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { accessTokenOf, sessionFromRecord } from '../src/cli-session.mjs';
+import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 
@@ -23,7 +24,7 @@ const grant = (expiresAt) => ({ kind: 'grant', payload: {
 test('CLI and Host project the same expired session using the same clock', async (t) => {
   const record = grant(now - 1000);
   const credentials = new MemoryCredentials();
-  await credentials.modifyRecord('heluo-iam/session', () => record);
+  await credentials.modifyRecord(DESKTOP_GRANT_KEY, () => record);
   const service = createIamService(config, { credentials, now: () => now });
   t.after(() => service.dispose());
   await service.syncFromStore();

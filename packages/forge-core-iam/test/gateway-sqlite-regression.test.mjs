@@ -39,7 +39,7 @@ test('SQLite save does not wait for or publish a pre-commit gateway read', async
     await rm(root, { recursive: true, force: true });
   });
 
-  await credentials.modifyRecord('heluo-iam/session', () => ({ kind: 'grant', payload: {
+  await credentials.modifyRecord('heluo-iam/desktop-session', () => ({ kind: 'grant', payload: {
     version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'),
     issuer: config.issuer, subject: 'synthetic-user', clientId: config.clientId,
     refreshToken: 'synthetic-refresh', accessToken: 'synthetic-access', scope: 'openid',

@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.22.0 |
+| 版本 | V3.23.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -32,7 +32,7 @@
 1. **企业唯一登录源**：企业 IAM 为系统唯一认证入口，官方账号体系（`deepseek-account` 等）由 `@heluo/forge-enterprise-bundle` 在组合层禁用，切断官方 API Key 旁路；
 2. **三层准入解耦**：严格区分应用外壳展示、员工身份凭据和模型执行授权：
    - **外壳展示**：未登录不拦截 DSH 本地外壳与工作区启动；
-   - **身份凭据**：企业 IAM 登录会话（存储于 `heluo-iam/session`）仅证明员工身份合法性与有效期；
+   - **身份凭据**：企业 IAM 登录会话（存储于 `heluo-iam/desktop-session`）仅证明员工身份合法性与有效期；
    - **模型执行凭证**：个人模型调用凭证（`ENTERPRISE_STATIC_KEY`）由统一模型网关控制台签发并录入，与 IAM 会话分记录加密、独立管理生命周期；
 3. **入口强鉴权与 Fail-Closed**：企业模型与工具调用必须在入口处校验当前身份与授权有效性；凭据失效或环境异常时严格遵循 Fail-Closed 原则拒绝调用，并向用户提供明确的重新认证指引。
 
@@ -48,7 +48,7 @@
 3. **撤销与退出语义闭环**：
    - 访问令牌通过专用端点 `GET /idp/oauth2/revokeToken?access_token=...` 实现单令牌实时幂等撤销；
    - 刷新令牌服务端不开放撤销接口，依赖服务端自然失效（7300 秒）；
-   - 默认退出流程执行“撤销访问令牌 + 本地清理会话记录 + 写入逻辑墓碑”，严禁默认调用影响同浏览器全局会话的 RP 登出；
+   - 默认退出流程执行“撤销本次访问令牌 + 本地清理会话记录 + 写入逻辑墓碑”，不提供影响同浏览器全局会话的 RP 全局登出；
 4. **新会话默认模型由用户选择**：模型目录刷新、启用集变更和登录状态变化均不自动修改宿主默认模型。当前选择不可用时，用户在宿主中选择可用模型。
 
 | 能力领域 | 规范设计基线 | 当前验证现状与实施边界 |
@@ -65,7 +65,7 @@
 ### 2.1 目标
 
 - **企业 IAM 独占身份建立**：企业 IAM 为系统唯一认证源；组合层全面禁用官方登录入口、模型路由与官方 API Key 旁路；
-- **标准授权码与 PKCE 强化**。桌面版在应用内的认证窗口完成授权交互，这是产品唯一的交付形态；Web 版经浏览器授权的流程已没有产品入口，其代码按 [Issue #827](https://github.com/hrygo/heluo-forge/issues/827) 移除。两种流程均由本机 Loopback 端点（`/iam/callback`）处理回调并强制使用 PKCE S256。
+- **标准授权码与 PKCE 强化**。授权交互在小原 Work 桌面壳的认证窗口内完成，桌面壳是产品唯一的登录形态；浏览器直达工作区的授权流程已随非壳交付形态移除（[issue #1192](https://github.com/hrygo/heluo-forge/issues/1192)）。授权码回调由本机 Loopback 端点（`/iam/callback`）处理，并强制使用 PKCE S256。
 - **规范 OIDC 声明校验**：支持 OIDC Discovery 与显式端点配置；严格校验 `state`、`nonce`、`iss`、`aud`、JWT 签名（RS256/PS256/ES256）及有效期时钟容差。登录回调与刷新换票共用同一组时间窗口：`iat` 晚于本机时间不超过 300 秒，`nbf` 晚于本机时间不超过 60 秒，`exp` 早于本机时间不足 60 秒；`iat` 与 `exp` 必须存在且为数值，`nbf` 可省略。`iat` 窗口与企业 IAM 的签发规则对齐：按 [IAM 独立问询函](../../collaboration/iam-confirmation-letter.md) §4.5.2 记录的实测样例，企业 IAM 签发的 `nbf` 早于 `iat` 300 秒，为时钟滞后的终端预留了同一窗口；在该签发规则下，未做时间同步的终端慢几分钟时登录仍然成立。该规则来自样例记录而非签发契约：签发方若不回拨 `nbf`，滞后超过 60 秒的终端仍以 `IAM_ID_TOKEN_NOT_BEFORE` 拒绝，并得到同样的校时指引。`nbf` 是签发方的生效时间，过期宽限也无需随之放宽，两者保持 60 秒。越出窗口的令牌按时间类错误码拒绝。窗口只作用于时间声明，不放宽签名、`nonce` 与 PKCE 的绑定；
 - **锁外安全刷新与防重放**：会话令牌写入宿主受保护凭据存储；通过“原子声明 pending → 锁外单次换票 → 条件提交 complete”协议防御并发刷新击穿与重放；
 - **双凭据生命周期隔离与感知**：账户面板与 3 步向导明确区分员工身份与网关个人访问凭证，双准入就绪状态实时可视；
@@ -171,7 +171,7 @@ flowchart TB
     direction TB
     subgraph Store_Partition["双凭据独立记录与生命周期"]
       direction LR
-      F_SessionStore["员工身份凭据存储<br/>(heluo-iam/session / 专有 Grant)"]
+      F_SessionStore["员工身份凭据存储<br/>(heluo-iam/desktop-session / 专有 Grant)"]
       F_GatewayStore["网关个人访问凭证独立存储<br/>(ENTERPRISE_STATIC_KEY 引用)"]
       F_MetaStore["网关凭据元数据与代际<br/>(heluo-iam/gateway-credential)"]
     end
@@ -219,7 +219,7 @@ flowchart TB
 
 ### 4.2 扩展形态与插件宿主集成
 
-- **扩展形态**：Host 服务插件（Node.js / Cordis） + Client 界面插件（React / Web & Desktop 双端）；
+- **扩展形态**：Host 服务插件（Node.js / Cordis） + Client 界面插件（React，随工作区在桌面壳内渲染）；
 - **执行宿主**：本机 Host 执行核心鉴权与协议交互；Client 负责界面渲染、用户触发与状态同步；
 - **宿主集成缝**：`ctx.credentials`、`ctx.webServer`、`ctx.connection`、`ctx.settings`、`ctx.slots`、`llm`、`agentDefaultModel`、`profileContext`（只为定位 profile 根目录的统一配置文件）；
 - **核心独立性**：不修改 DSH 内核，不分发修改版 DSH，官方账号体系仅通过组合层禁用实现隔离。
@@ -266,7 +266,7 @@ flowchart TB
 
 ### 4.5 回调与浏览器交互规范
 
-桌面壳启动的 Host 标明 `loginPresentation: desktop`。桌面工作区发送固定的壳内登录动作，壳使用经过 DSH Connection 认证的本地会话请求授权地址。Host 在桌面模式下要求 `x-forge-iam-desktop: 1`，缺少该标头时返回 `403 IAM_DESKTOP_PRESENTATION_REQUIRED`。管理接口的访问由宿主身份守卫判定。壳以独立的内存浏览会话呈现 IAM 认证页面，回调与换票由 Host 处理。桌面授权记录键为 `heluo-iam/desktop-session`，DSH Web 使用 `heluo-iam/session`。后台续期读取当前运行形态的授权记录。桌面退出使用本次授权的撤销与本地清理流程。桌面窗口与验证条件见[桌面壳设计](../services/desktop-shell.md#壳内企业认证)。
+桌面壳是唯一的登录形态，Host 视图恒带 `loginPresentation: 'desktop'`。`HELUO_IAM_DESKTOP` 只表示 Host 运行在桌面壳内：它用于挂载壳的 IPC 通道（`ctx.iam.openTrusted`）与随包遥测门控，不再切换登录形态；命令行启动器仍向子进程传递该变量以兼容旧入口。插件在壳外照常加载并提供 `ctx.iam`，但发起新的企业登录只由桌面壳进行：`POST /api/forge-iam/sign-in` 无条件要求请求头 `x-forge-iam-desktop: 1`，缺少时返回 `403 IAM_DESKTOP_PRESENTATION_REQUIRED`；工作区界面的登录入口把工作区导航到壳路由 `/__heluo_desktop_iam__/sign-in`，由壳携带该标头发起请求。壳外 `ctx.iam.openTrusted` 以 `IAM_TRUSTED_OPEN_UNAVAILABLE` 拒绝。管理接口的访问由宿主身份守卫判定。壳以独立的内存浏览会话呈现 IAM 认证页面，回调与换票由 Host 处理。授权记录键只有 `heluo-iam/desktop-session`，非壳的 `heluo-iam/session` 不再读写；后台续期读取该记录。桌面退出使用本次授权的撤销与本地清理流程。桌面窗口与验证条件见[桌面壳设计](../services/desktop-shell.md#壳内企业认证)。
 
 #### 4.5.1 回调监听归属
 
@@ -281,7 +281,7 @@ flowchart TB
 | 校验归属 | 回调合法性由客户端承担：插件只使用自己绑定的回环地址，Host 必须等于实际监听主机、路径必须逐字节相等、对端必须是回环，其他主机写法一律拒绝。`redirect_uri` 不受服务端约束，授权码被转投时的唯一边界是 PKCE S256，见 [ADR-33](../../architecture/platform-architecture.md#14-架构决策记录) |
 | 显式 URI | 配置 `callbackPort` 时，仅固定端口允许显式 `redirectUri`，且必须与固定回环地址逐字节相等；省略 `callbackPort` 时可使用宿主回调 URI。显式 URI 必须与所选实时回调 Origin 同源，不符以 `IAM_CONFIG_INVALID` 拒绝 |
 | 端口冲突 | 绑定失败记 `IAM_CALLBACK_PORT_UNAVAILABLE`，登录发起即拒；不回落宿主端口，不改写 `redirect_uri`。地址族只在 `EADDRNOTAVAIL`／`EAFNOSUPPORT` 时切换，端口占用不切换 |
-| Origin 来源 | 省略 `callbackPort` 时取宿主实时 Origin；配置后取已绑定回环监听的实时 Origin，二者不互相回落。所选 Origin 缺失、获取异常或不是有效 HTTP(S) 地址时，以 `IAM_CALLBACK_UNAVAILABLE` 拒绝登录，不生成授权链接。复用登录链接前重新核验地址，来源失效或变更时取消旧尝试 |
+| Origin 来源 | 省略 `callbackPort` 时取宿主实时 Origin；配置后取已绑定回环监听的实时 Origin，二者不互相回落。所选 Origin 缺失、获取异常或不是有效 HTTP(S) 地址时，以 `IAM_CALLBACK_UNAVAILABLE` 拒绝登录，不生成授权链接。复用在途登录尝试前重新核验地址，来源失效或变更时取消旧尝试 |
 
 企业部署默认采用系统分配端口（`callbackPort: 0`）：服务端不校验回调地址后，前缀登记不再提供约束，系统分配端口的价值只剩避免端口被占用；路径、主机与回环属性全部由插件校验。需要固定端口审计时才改为登记固定端口。两种形态不在同一部署交替使用，也不在失败时互相回落。
 
@@ -332,7 +332,6 @@ IAM 回函给出的轮换生效窗口最长为两分钟，既发访问令牌按�
 | `jwksUri` | string | 空 | 条件 | 显式公钥集地址，用于验签算法核验 |
 | `revocationEndpoint` | string | 空 | 否 | 令牌撤销端点。缺失时使用匹配 issuer 的发现文档值 |
 | `revocationMode` | string | `access_token_query` | 否 | 回调清理和退出共用的撤销协议。`access_token_query` 使用企业访问令牌撤销 GET，`rfc7009` 使用 OAuth 表单 POST。IAM 6.0.3 反馈只有按访问令牌一条路径且刷新令牌不可撤销，企业部署固定使用 `access_token_query` |
-| `endSessionEndpoint` | string | 空 | 条件 | RP 退出端点。启用 RP 时由显式配置或匹配 issuer 的发现文档提供 |
 | `userInfoEndpoint` | string | 空 | 否 | 有身份字段映射时读取的 UserInfo 端点。缺失时按需发现 |
 | `scopes` | string[] | `['openid', 'profile', 'offline_access']` | 是 | 申请授权范围，必须显式包含 `openid`。IAM 6.0.3 反馈的换票响应直接返回 `refresh_token`，未把 `offline_access` 列为必要条件，企业部署模板显式设置不含该项的 `scopes`（不依赖插件默认值）；兼容默认值保持不变 |
 | `redirectPath` | string | `/iam/callback` | 否 | 本机 Loopback 回调绝对路径 |
@@ -350,7 +349,6 @@ IAM 回函给出的轮换生效窗口最长为两分钟，既发访问令牌按�
 | `refreshSkewSeconds` | number | 60 | 否 | 前台按需取票的预刷新窗口（秒）。后台剩余有效期短于 4 分钟时使用该提前量，最长为剩余时间的一半。完整规则见[后台续期时机与恢复余量](#731-后台续期时机与恢复余量) |
 | `attemptTimeoutSeconds` | number | 300 | 否 | 单次登录 Attempt 超时时间（秒） |
 | `httpTimeoutMs` | number | 10000 | 否 | HTTP 请求默认超时上限（毫秒）；刷新与撤销请求设 5000ms 硬上限 |
-| `logoutMode` | string | `local` | 否 | `local` 完成本地退出与已配置的撤销。`rp` 还可生成全局登出地址 |
 | `requireExclusive` | boolean | `true` | 否 | 排他性强断言开关；检测到官方服务残留时阻断就绪 |
 | `iamTokenHeader` | string | `X-IAM-Token` | 否 | 网关身份头名，须为 RFC 7230 token；改名前确认网关接受新头 |
 | `consumerTypeHeader` | string | `X-Consumer-Type` | 否 | 消费方类型头名，同样须为 token |
@@ -363,7 +361,7 @@ Host 插件通过 `ctx.iam.getIdentityProfile()` 读取当前授权已加载的 
 
 授权请求恒定携带 `code_challenge` 与 `code_challenge_method=S256`；`pkce`、`pkceMethod`、`codeChallengeMethod`、`disablePkce` 一律按禁止配置项处理，不能通过配置关闭或降级。2026-11-23 答复确认 `S256` 可正常发码、`plain` 与 `S256` 均可用且不强制，并说明**省略该参数时按 `plain` 处理**；因此参数必须显式携带，不能依赖默认值。本实现固定使用 S256，不提供 `plain` 降级。`redirect_uri` 不受服务端校验后，S256 是授权码被转投时唯一有效的防护，见 ADR-33。
 
-含旧配置项 `allowInsecureHttp` 的有效 profile 仍可使用；该项按未知键忽略，不出现在规范化结果中。新配置不得设置该项，调用方不得依赖其开关行为。
+含旧配置项 `allowInsecureHttp` 的有效 profile 仍可使用；该项按未知键忽略，不出现在规范化结果中。新配置不得设置该项，调用方不得依赖其开关行为。已移除的 RP 登出配置项 `logoutMode`、`endSessionEndpoint` 与 `postLogoutRedirectUri` 不按未知键处理：profile 携带其中任一项时配置校验失败，激活以 `IAM_CONFIG_INVALID` 结束并在原因里指出键名，不读取其值；发布配置文档携带它们时以 `CONFIG_UNKNOWN_KEY` 拒绝并指出键名。升级前须从 profile 与发布配置文档删掉这三个键。
 
 **配置来源与合并次序**。IAM 的配置有两个可能的来源：补丁行，以及安装器放在 profile 根目录的统一配置文件（`.heluo-enterprise-config.json`）。行里的 `configFrom` 决定两者的关系，文件的结构见[企业配置声明与读取机制 §7](../../architecture/enterprise-config.md#72-底座对象与读取次序)：
 
@@ -390,7 +388,7 @@ Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷�
 | `getView()` | 无 | 同步返回当前 `IamView` 快照（不含敏感令牌） |
 | `watch(signal)` | `AbortSignal` | 异步迭代器，订阅视图快照与变更流通知 |
 | `hydrate()` / `syncFromStore()` | 无 | 异步从安全存储恢复会话状态及网关凭据元数据；discovery-only 冷启动先解析 Discovery issuer，再读取并校验已保存记录 |
-| `startSignIn()` | 无 | 开启或复用活跃 Attempt，返回 `{ view, authorizationUrl }`。桌面授权另含 `attemptExpiresAt`，表示同一 Attempt 的截止时间（Unix 毫秒） |
+| `startSignIn()` | 无 | 开启或复用活跃 Attempt，返回 `{ view, authorizationUrl, attemptExpiresAt }`；`attemptExpiresAt` 表示同一 Attempt 的截止时间（Unix 毫秒），恒在结果中，视图恒带 `loginPresentation: 'desktop'` |
 | `cancelSignIn()` | 无 | 取消当前 Attempt 并恢复前序状态 |
 | `handleCallback(rawUrl)` | `rawUrl: string` | 接收并处理回调 URL，执行状态校对、换票与验签落盘 |
 | `signOut()` | 无 | 执行登出，按规范撤销访问令牌并写入逻辑墓碑 |
@@ -411,10 +409,10 @@ Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷�
 |---|---|---|
 | `GET /api/forge-iam/session` | 同源校验 | 返回只读身份快照（`getSession()`），不触发刷新，永不含令牌 |
 | `POST /api/forge-iam/token` | 同源 + Header | 返回 `{ token, expiresAt }`；响应头显式禁用缓存 |
-| `POST /api/forge-iam/bridge/token` | Loopback + 当前 Host 形态的 Bearer 能力值 | 供 CLI 取票，返回 `{ token, expiresAt }`。形态错配时在解析令牌前拒绝 |
+| `POST /api/forge-iam/bridge/token` | Loopback + 桌面桥接能力值（记录 `heluo-iam/desktop-bridge-capability`）的 Bearer | 供 CLI 取票，返回 `{ token, expiresAt }`。非桌面能力值在解析令牌前拒绝 |
 | `GET /api/forge-iam/view` | 同源校验 | 返回完整 `IamView` 快照，供前端回退轮询与状态读取 |
 | `GET /api/forge-iam/events` | 同源校验 | SSE 推送 `watch()` 视图；同页组件共享连接，失败时回退轮询 |
-| `POST /api/forge-iam/sign-in` | 同源 + Header。桌面 Host 额外要求 `x-forge-iam-desktop: 1` | 返回 `startSignIn()` 的结果，桌面窗口使用 `attemptExpiresAt` 同步 Host 授权期限 |
+| `POST /api/forge-iam/sign-in` | 同源 + Header，并无条件要求 `x-forge-iam-desktop: 1`；该请求只由桌面壳发出，缺少桌面标头时返回 403 `IAM_DESKTOP_PRESENTATION_REQUIRED` | 返回 `startSignIn()` 的结果，桌面窗口使用 `attemptExpiresAt` 同步 Host 授权期限 |
 | `POST /api/forge-iam/cancel` | 同源 + Header | 取消在途登录尝试，返回最新 `IamView` |
 | `POST /api/forge-iam/sign-out` | 同源 + Header | 执行退出流程，返回登出结果对象 |
 | `GET /api/forge-iam/credential` | 同源校验 | 返回网关凭据状态视图对象 `{ credential }` |
@@ -585,7 +583,7 @@ export interface IamView {
 
 ```text
 DSH 凭据存储 (ctx.credentials)
-├── GrantRecord (heluo-iam/session)
+├── GrantRecord (heluo-iam/desktop-session)
 │   └── payload: IamGrantV1 { issuer, subject, accessToken, refreshToken, ... }
 │       └── [用途]: 仅供员工身份建立、会话轮换与生命周期绑定；不镜像模型 Key
 │
@@ -602,11 +600,11 @@ DSH 凭据存储 (ctx.credentials)
 
 | 数据项 | 物理载体与存储键 | 生命周期管理规范 | 失效与异常处置策略 |
 |---|---|---|---|
-| **Refresh Token** | `GrantRecord` (`heluo-iam/session`) | 轮换后旧值作废；最长持续至登出或自然过期（7300s） | 写入失败阻断进入 `ready`；存储不可用时 Fail-Closed |
-| **Access Token** | 内存及 `heluo-iam/session`；不镜像到网关 Key 记录 | 短生命周期（按 IAM TTL 7200 秒）；路线 B 推理请求按契约携带 | 过期前 60 秒静默刷新；刷新失败要求重登 |
+| **Refresh Token** | `GrantRecord` (`heluo-iam/desktop-session`) | 轮换后旧值作废；最长持续至登出或自然过期（7300s） | 写入失败阻断进入 `ready`；存储不可用时 Fail-Closed |
+| **Access Token** | 内存及 `heluo-iam/desktop-session`；不镜像到网关 Key 记录 | 短生命周期（按 IAM TTL 7200 秒）；路线 B 推理请求按契约携带 | 过期前 60 秒静默刷新；刷新失败要求重登 |
 | **网关个人访问凭证** | `CredentialRef` (`ENTERPRISE_STATIC_KEY`) | 长期凭据（建议 90 天有效期） | 未配置或失效阻断模型调用；登出默认保留 |
 | **授权码与 Verifier** | 仅 Host 内存活跃 Attempt | 单次尝试有效（≤ 300 秒） | 兑换一次即作废；超时立即从内存销毁 |
-| **ID Token** | 仅 `logoutMode=rp` 落盘，其余仅内存验签 | 仅维持至会话退出 | 验签失败直接阻断登录；不向第三方泄露 |
+| **ID Token** | 仅在内存中验签，不写入授权记录；移除前的旧记录可含可选 `idToken` 字段，只读不续写 | 仅维持至会话退出；旧记录经下一次刷新后不再保留该字段 | 验签失败直接阻断登录；不向第三方泄露 |
 | **最小主体 Principal** | 内存结构体 `{ issuer, subject }` | 会话运行期 | 严禁向模型上下文注入真实姓名/工号等 PII 数据 |
 | **网关元数据** | `GrantRecord` (`heluo-iam/gateway-credential`) | 随个人访问凭证同步存在 | 换人登录检测属主不匹配时立即阻断网关调用 |
 | **凭据绑定** | 网关元数据内的 `issuer` 与 `ownerSubject`（记录版本 3）；`baseURL` 保存录入时的目标地址 | 与可信 IAM issuer 及当前主体同生命周期 | issuer 变化、记录版本低于 3 或绑定无法证明时进入 `rebind-required`，阻止发送并要求一次性重录；企业配置的网关地址变更不触发重录，已保存的 Key 发往配置的当前地址 |
@@ -695,7 +693,7 @@ Linux 使用当前绝对路径形式的 `XDG_DATA_HOME`；未设置或无效时�
 flowchart TD
   A[DSH 启动 / 插件加载] --> B{"配置是否完整 (可含 discovery)?"}
   B -->|否| C[状态: unconfigured]
-  B -->|是| D{"存在 heluo-iam/session 记录?"}
+  B -->|是| D{"存在 heluo-iam/desktop-session 记录?"}
   D -->|否| E[状态: signed-out]
   D -->|是| P{"Issuer 上下文可解析且匹配?"}
   P -->|否| Q[状态: error; 保留持久记录; 不提供令牌]
@@ -732,18 +730,11 @@ sequenceDiagram
 
   Note over User, Store: 阶段一：发起 OIDC 授权码登录 (PKCE S256)
   User->>Client: 点击“登录” (首启向导或账号设置面板)
-  alt 小原 Work 桌面版
-    Client->>Shell: 固定同源登录动作
-    Shell->>Transport: POST /api/forge-iam/sign-in（工作台会话与桌面标头）
-    Transport->>Host: 身份守卫通过并发起 startSignIn()
-    Host-->>Shell: 返回授权地址与认证状态
-    Shell->>Browser: 在独立内存浏览会话中加载授权地址
-  else DSH Web
-    Client->>Transport: POST /api/forge-iam/sign-in（浏览器会话与变更标头）
-    Transport->>Host: 身份守卫通过并发起 startSignIn()
-    Host-->>Client: 返回授权地址与认证状态
-    Client->>Browser: 在浏览器中打开授权地址
-  end
+  Client->>Shell: 导航到壳登录路由 /__heluo_desktop_iam__/sign-in
+  Shell->>Transport: POST /api/forge-iam/sign-in（工作台会话与桌面标头）
+  Transport->>Host: 身份守卫通过并发起 startSignIn()
+  Host-->>Shell: 返回授权地址与认证状态
+  Shell->>Browser: 在独立内存浏览会话中加载授权地址
 
   Note over Browser, IAM: 阶段二：用户身份认证与授权码重定向
   Browser->>IAM: GET /authorize (携带 client_id, code_challenge, state, nonce)
@@ -780,7 +771,7 @@ flowchart TD
   A[用户点击登录] --> B[Host startSignIn]
   B --> C[生成 state / nonce / PKCE verifier 与 attemptId]
   C --> D[构造并返回 authorizationUrl]
-  D --> E[按运行形态打开 IAM 认证视图]
+  D --> E[在桌面壳认证窗口打开 IAM 认证视图]
   E --> F[用户在企业 IAM 完成身份认证]
   F --> G[浏览器携带 Code 与 State 回调 /iam/callback]
   G --> H{State 是否匹配当前 Attempt?}
@@ -788,7 +779,7 @@ flowchart TD
   H -->|是| J[POST /token 换票 携带 code_verifier]
   J --> K{ID Token 验签与声明是否全部合规?}
   K -->|否| I
-  K -->|是| L[写入当前运行形态的授权记录]
+  K -->|是| L[写入桌面授权记录]
   L --> M[更新状态机为 ready; 释放 Attempt]
 ```
 
@@ -835,13 +826,13 @@ OAuth 安全最佳实践规定公共客户端刷新令牌的重放防护，并�
   └── 2. 核验受信存储、发行者及 Grant 快照，在同记录锁内写入 signOutOperation pending
   └── 3. 按需发现可选撤销端点并条件绑定该端点，准备客户端认证，在锁外撤销令牌
   └── 4. 撤销确认后重取锁并核对 pending，再写入无敏感信息的逻辑墓碑；未配置撤销端点时可本地完成，结果为 skipped
-  └── 5. 仅本地清理确认后切换至 signed-out；显式配置 logoutMode=rp 时才生成全局登出 URL
+  └── 5. 仅本地清理确认后切换至 signed-out；退出不生成全局登出地址，结果不含 logoutUrl
       撤销失败、未知或提交不确定时保留 pending / 原记录，清除本实例内存会话，报告 error 和未知或失败，不重发旧令牌
 ```
 
 - 企业 D1 使用 `GET /idp/oauth2/revokeToken?access_token=...`，凭访问令牌完成幂等撤销。显式 RFC 7009 路径使用原授权绑定的客户端认证，以表单 POST 优先撤销刷新令牌。
 - 退出 pending 沿用原记录格式。需要可选 Discovery 时，先绑定已核验的原授权、发现来源、撤销协议和资源，再条件绑定解析出的规范化端点。机密 RFC 7009 请求在发送前因端点协议被拒绝时，保留原授权的退出意图，修正端点后可在相同绑定下显式重试。已绑定撤销端点的 pending 仍要求端点精确匹配。重试核验同一持久记录及当前存储信任。面板同步和普通令牌读取发现退出 pending 后拒绝取用，按原登录和存储记录保留重试归属。未绑定撤销上下文的旧标记只支持通过显式配置且与已核验 issuer 同源的 D1 端点重试。
-- 退出确认完成时写会话墓碑，保留已配置的 `ENTERPRISE_STATIC_KEY`。RP 登出链接仅在退出后回读仍无登录时返回。可选端点发现失败、存储不可读或已发生新登录时，仍保留已经确认的本地退出结果。
+- 退出确认完成时写会话墓碑，保留已配置的 `ENTERPRISE_STATIC_KEY`。退出结果只含视图与撤销状态，不生成浏览器全局登出链接。可选端点发现失败、存储不可读或已发生新登录时，仍保留已经确认的本地退出结果。
 
 ### 7.5 模型门禁纯判定与只读编排
 
@@ -964,7 +955,7 @@ flowchart TD
 | 异常场景 | 系统行为机制 | 用户可见结果 | 恢复与重试途径 |
 |---|---|---|---|
 | IAM 未配置 | 进入 `unconfigured` 状态，不发起任何网络调用 | 界面提示“联系 IT 管理员配置企业 IAM” | 否，配置修正后重启 |
-| 浏览器未唤起 | Attempt 保持有效直到 300 秒超时或主动取消 | 员工可打开登录页或复制链接。自动复制失败时，向导与工作台提示提供可选取的当前登录链接，授权结束即清除 | 是，手动在浏览器打开 |
+| 认证窗口未能加载授权页 | Attempt 保持有效直到 300 秒超时或由壳取消 | 壳内登录窗口给出失败提示；员工关闭窗口后重新发起登录 | 是，重新发起登录 |
 | 向导配置模型时确认登录或凭证变化 | 依据宿主已确认的会话与网关状态续接。同一绑定暂待核对时保留状态，已解除绑定的保存操作仅在原绑定下核对 | 已退出、需重新登录时回到登录；当前已登录但需录入凭证时回到凭证步骤 | 是，完成当前缺项后继续 |
 | 回调端口不可达 | Attempt 失败，记录原因日志 | 提示“请检查本机 127.0.0.1 端口与防火墙规则” | 是，排查网络后重试 |
 | 用户主动取消 | 终止本实例 Attempt，不发任何补偿撤销请求 | 恢复到未登录或取消前界面快照 | 是，可再次发起登录 |
@@ -1134,7 +1125,7 @@ flowchart TD
 | `iam.login` | 主体标识（`iss` + `sub`）、终端形态、耗时、结果类别 | 本地审计日志 | 90 天 |
 | `iam.refresh` | 主体标识、耗时、换票结果、操作代际 ID | 本地审计日志 | 90 天 |
 | `iam.credential` | 网关凭据状态、设备标签、耗时（绝不记录 Key 原文） | 本地审计日志 | 90 天 |
-| `iam.logout` | 主体标识、撤销结果状态、是否调用 RP 登出 | 本地审计日志 | 90 天 |
+| `iam.logout` | 主体标识、撤销结果状态 | 本地审计日志 | 90 天 |
 | `iam.violation` | 独占冲突组件标识、违规配置项、策略拒绝原因 | 本地审计日志 | 30 天 |
 
 ### 9.2 数据脱敏与合规底线
@@ -1165,13 +1156,13 @@ flowchart TD
 - **卸载生命周期**：框架 effect 触发后注销 `ctx.iam`、服务进入 `signed-out`，保留持久凭据记录（`test/service.test.mjs`）；
 - **凭据事件隔离**：监听器同步异常不阻断后续执行，异步拒绝被收敛且不污染已完成提交（`test/lifecycle.test.mjs`）；
 - **客户端交互契约**：Overlay 遮罩显式接收事件；登录后持续监听退出；完成屏不被重复轮询回退（`test/client-shape.test.mjs`）；
-- **剪贴板安全保障**：账户页仅导出白名单枚举与诊断布尔，无网络外发，不导出凭据与敏感字段（`test/client-clipboard-behavior.test.mjs`）。
+- **剪贴板安全保障**：账户页仅导出白名单枚举与诊断布尔，无网络外发，不导出凭据与敏感字段（`test/client-settings-ux.test.mjs`）。
 
 ### 10.3 关键安全矩阵断言
 
 - **授权码重放阻断**：换票成功后再次携带相同参数请求，被 `IAM_STATE_MISMATCH` 拦截，不再触发 Token 端点；
 - **错误脱敏兜底**：当服务端回显请求体或回调包含恶意参数时，抛出的错误及 `getView()` 严格脱敏；
-- **RP 登出完整性**：开启 `logoutMode: 'rp'` 时生成的登出 URL 携带合规的 `id_token_hint` 与重定向地址；
+- **无 RP 全局登出**：退出只撤销本次访问令牌并本地清理，任何配置下都不生成全局登出地址，退出响应不含 `logoutUrl`；
 - **撤销失败闭合**：远端撤销接口报 503 或结果未知时保留 pending，不宣称本地清理成功或进入 `signed-out`，也不重发旧令牌。
 
 ### 10.4 双进程并发刷新实测
@@ -1213,7 +1204,7 @@ flowchart TD
 
 ### 11.2 升级策略
 
-- **配置向前兼容**：配置字段保持向下兼容，仅增不减；
+- **配置向前兼容**：未知键忽略，不阻断加载；新增配置字段保持默认值兼容；已移除的 RP 登出配置项（`logoutMode`、`endSessionEndpoint`、`postLogoutRedirectUri`）除外，携带它们的旧 profile 校验失败并指出键名；
 - **存储版本递进**：凭据记录使用带版本的序列化格式（`IamGrantV1`、网关元数据 `version: 2`），遇到旧格式执行保护，不盲目覆写；
 - **补丁防回灌校验**：DSH 升级后重新打入并校验官方禁用补丁，防止官方行被系统默认覆盖回灌。
 
@@ -1263,7 +1254,7 @@ flowchart TD
 | **多账号共存模式** | 支持多角色即时切换 | 大幅增加本地存储、状态机与前端上下文复杂度 | **明确不采用**，仅维护单用户当前会话 |
 | **MCP Token Broker** | 为每个 MCP 分发独立令牌 | 扩大一期范围，需要企业 IAM 签发细粒度 audience | **明确不采用**，仅预留 `tokenFor` 接口声明 |
 | **静默 SSO 自动登录** | 减少用户手动点击登录 | 依赖企业浏览器策略，失败路径隐蔽且难以排障 | **明确不采用**，坚持显式点击授权 |
-| **CLI 纯命令行登录** | 满足无桌面终端场景 | 不属于当前主要目标终端范围 | **明确不采用**，当前聚焦 Web 与 Desktop 双端 |
+| **CLI 纯命令行登录** | 满足无桌面终端场景 | 不属于当前主要目标终端范围 | **明确不采用**，桌面壳是唯一登录形态 |
 | **营销级 Onboarding** | 视觉体验更丰富完整 | 增加前端工作量与品牌评审成本 | **明确不采用**，保持标准 3 步实用引导 |
 
 ---

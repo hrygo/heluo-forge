@@ -12,8 +12,7 @@ import { createIamService } from './support/trusted-service.mjs';
 import { FileCredentials } from './support/file-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
 import { validateConfig } from '../src/config.mjs';
-
-const RECORD_KEY = 'heluo-iam/session';
+import { DESKTOP_GRANT_KEY as RECORD_KEY } from '../src/store.mjs';
 
 function configFor(mock) {
   return validateConfig({

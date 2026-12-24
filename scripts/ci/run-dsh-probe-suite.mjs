@@ -26,7 +26,6 @@ export const L1_TEST_FILES = Object.freeze([
   'tests/forge-enterprise-host-iam.test.mjs',
   'tests/forge-enterprise-host-market-zones.test.mjs',
   'tests/forge-enterprise-host-cli.test.mjs',
-  'tests/forge-enterprise-host-cli-web.test.mjs',
   'tests/forge-enterprise-host-runtime.test.mjs',
   'tests/forge-enterprise-host-market.test.mjs',
   'tests/forge-enterprise-host-offline.test.mjs',

@@ -20,7 +20,6 @@ async function fixture(t, kind, save, { cancel } = {}) {
   let writes = 0;
   const panel = await mountPanel(async (path) => {
     if (path === '/api/forge-iam/view') return Response.json(view);
-    if (path === '/api/forge-iam/sign-in') { view = onboardingReady; return Response.json({ view }); }
     if (path === '/api/forge-iam/sign-out') { view = signedOut; return Response.json({ view, revocation: 'ok' }); }
     if (path === '/api/forge-iam/cancel') return cancel ? cancel() : Response.json({ view });
     if (path === '/api/forge-iam/credential') { writes++; return save(); }
@@ -30,7 +29,11 @@ async function fixture(t, kind, save, { cancel } = {}) {
   t.after(() => panel.close());
   const button = (label) => panel.findButton(panel.render(), label);
   if (kind === 'onboarding') {
+    // 登录即导航：点击后由轮询送达已登录视图，客户端不再请求 sign-in。
     await button('登录企业账号').props.onClick();
+    assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+    view = onboardingReady;
+    await panel.tick();
   } else {
     button('更换密钥').props.onClick();
   }
@@ -226,7 +229,6 @@ test('关闭向导等待 cancel 结果后才释放界面', async (t) => {
 
 test('向导步骤 1 不可跳过，步骤 3 关闭为单飞且结束后设置页可开始新登录', async (t) => {
   const cancellations = [];
-  let signIns = 0;
   let view = signedOut;
   const step3Empty = { ...saved, modelAccess: { configured: true, state: 'ready', models: [], defaultModelId: null } };
   const panel = await mountPanel(async (path) => {
@@ -236,7 +238,6 @@ test('向导步骤 1 不可跳过，步骤 3 关闭为单飞且结束后设置�
       cancellations.push(pending);
       return pending.promise;
     }
-    if (path === '/api/forge-iam/sign-in') { signIns++; view = account; return Response.json({ view }); }
     throw new Error(`unexpected synthetic request: ${path}`);
   }, { componentId: 'forge-iam-onboarding' });
   t.after(() => {
@@ -262,7 +263,9 @@ test('向导步骤 1 不可跳过，步骤 3 关闭为单飞且结束后设置�
   view = { ...account, state: 'expired', canSignIn: true, canSignOut: false };
   await panel.switchComponent('forge-iam');
   await button('登录企业账号').props.onClick();
-  assert.equal(signIns, 1);
+  assert.deepEqual(panel.locations.slice(-1), ['/__heluo_desktop_iam__/sign-in']);
+  view = account;
+  await panel.tick();
   assert.match(visibleText(panel.render()), /synthetic-person/);
   await oldClose();
   assert.equal(cancellations.length, 1, 'the old close cannot cancel a later settings login');
@@ -304,15 +307,16 @@ test('向导保存后获取模型期间换号，旧账号模型响应不能覆�
   let view = signedOut;
   const panel = await mountPanel(async (path) => {
     if (path === '/api/forge-iam/view') return Response.json(view);
-    if (path === '/api/forge-iam/sign-in') { view = onboardingReady; return Response.json({ view }); }
     if (path === '/api/forge-iam/credential') return Response.json({ view: saved });
     if (path === '/api/forge-iam/models') return models.promise;
     throw new Error(`unexpected synthetic request: ${path}`);
   }, { componentId: 'forge-iam-onboarding' });
   t.after(() => panel.close());
   const button = (name) => panel.findButton(panel.render(), name);
-  /* The current onboarding starts at sign-in. */
+  /* 登录即导航：点击后由轮询送达已登录视图。 */
   await button('登录企业账号').props.onClick();
+  view = onboardingReady;
+  await panel.tick();
   nodes(panel.render()).find((node) => node.props['aria-label'] === '个人访问凭证').props.onChange({ target: { value: 'synthetic-credential' } });
   await button('保存并继续').props.onClick();
   view = { ...saved, principal: 'synthetic-other' };
@@ -328,15 +332,15 @@ for (const kind of ['settings', 'onboarding']) {
     const oldRead = Promise.withResolvers();
     let reads = 0;
     const panel = await mountPanel(async (path) => {
-      if (path === '/api/forge-iam/view') return reads++ === 0 ? Response.json(kind === 'onboarding' ? signedOut : account) : oldRead.promise;
-      if (path === '/api/forge-iam/sign-in') return Response.json({ view: onboardingReady });
+      if (path === '/api/forge-iam/view') return reads++ === 0 ? Response.json(kind === 'onboarding' ? onboardingReady : account) : oldRead.promise;
       if (path === '/api/forge-iam/credential') return Response.json({ view: saved });
       if (path === '/api/forge-iam/models') return new Promise(() => {});
       throw new Error(`unexpected synthetic request: ${path}`);
     }, { componentId: kind === 'onboarding' ? 'forge-iam-onboarding' : 'forge-iam' });
     t.after(() => panel.close());
     const button = (name) => panel.findButton(panel.render(), name);
-    if (kind === 'onboarding') { await button('登录企业账号').props.onClick(); } else { button('更换密钥').props.onClick(); }
+    // 登录即导航：向导 variant 直接以轮询送达的已登录视图开到凭据步，不再点击登录。
+    if (kind !== 'onboarding') button('更换密钥').props.onClick();
     nodes(panel.render()).find((node) => node.props['aria-label'] === '个人访问凭证').props.onChange({ target: { value: 'synthetic-credential' } });
     const polling = panel.tick();
     await button(kind === 'onboarding' ? '保存并继续' : '保存凭据').props.onClick();
@@ -358,15 +362,15 @@ for (const kind of ['settings', 'onboarding']) {
     }
     const deferred = Promise.withResolvers();
     const panel = await mountPanel(async (path) => {
-      if (path === '/api/forge-iam/view') return Response.json(kind === 'onboarding' ? signedOut : account);
-      if (path === '/api/forge-iam/sign-in') return Response.json({ view: onboardingReady });
+      if (path === '/api/forge-iam/view') return Response.json(kind === 'onboarding' ? onboardingReady : account);
       if (path === '/api/forge-iam/credential') return deferred.promise;
       if (path === '/api/forge-iam/models') return new Promise(() => {});
       throw new Error(`unexpected synthetic request: ${path}`);
     }, { componentId: kind === 'onboarding' ? 'forge-iam-onboarding' : 'forge-iam', eventSource: FakeEventSource });
     t.after(() => panel.close());
     const button = (name) => panel.findButton(panel.render(), name);
-    if (kind === 'onboarding') { await button('登录企业账号').props.onClick(); } else { button('更换密钥').props.onClick(); }
+    // 登录即导航：向导 variant 直接以轮询送达的已登录视图开到凭据步，不再点击登录。
+    if (kind !== 'onboarding') button('更换密钥').props.onClick();
     nodes(panel.render()).find((node) => node.props['aria-label'] === '个人访问凭证').props.onChange({ target: { value: 'synthetic-credential' } });
     const original = streams[0];
     const saving = button(kind === 'onboarding' ? '保存并继续' : '保存凭据').props.onClick();

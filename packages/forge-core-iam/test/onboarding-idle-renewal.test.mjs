@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
+import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 
 test('closing onboarding after PKCE sign-in does not stop idle renewal', async (t) => {
@@ -80,6 +81,6 @@ test('closing onboarding cannot resend a refresh with an unknown result', async 
   await delay(2000);
   // `refresh` counts only accepted tokens; `token` counts rejected POSTs too.
   assert.equal(oidc.counts.token, 2, 'an unconfirmed refresh cannot be sent again');
-  const record = await credentials.readRecord('heluo-iam/session');
+  const record = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(record?.payload?.refreshOperation?.state, 'pending');
 });

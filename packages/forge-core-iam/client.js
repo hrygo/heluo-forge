@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     // 分区索引（锚点只标职责、不写行号；新增逻辑落到既有分区，跨区改动在评审里说明）
     // 1 包装与共享常量 / 2 样式表 / 3 图标与纯工具 / 4 状态标签 / 5 HTTP 封装
-    // 6 网关状态与徽章 / 7 登录窗口 / 8 本地存储 / 9 错误文案 / 10 诊断快照
+    // 6 网关状态与徽章 / 7 桌面登录导航 / 8 本地存储 / 9 错误文案 / 10 诊断快照
     // 11 会话轮询 / 12 卡片与旅程条 / 13 模型卡与缓存 / 14 面板 / 15 启动器
     // 16 未登录横幅与引导 / 17 出口
     // §1 包装与共享常量
@@ -2708,99 +2708,16 @@ window.__ModuleLoader__.load({
     }
 
 
-    // §7 登录窗口
+    // §7 桌面登录导航
     const SIGN_IN_TIMEOUT_MS = 15000;
     // Warn before the sliding refresh window ends; the Host renews well ahead of
     // it, so reaching this window means renewal is not happening.
     const RENEWAL_WARNING_MS = 300000;
-    // A blank window reads as a broken popup. The window itself cannot be
-    // created after the awaited sign-in request (browsers treat that as a
-    // blocker), so it is rendered as a quiet spinner page instead of an empty
-    // document; it is replaced by the IAM page as soon as the URL arrives.
-    const LOGIN_PLACEHOLDER = '<!doctype html><meta charset="utf-8"><title>企业登录</title>'
-      + '<style>html,body{height:100%}body{margin:0;display:grid;place-items:center;'
-      + 'background:#fff;color:#8b949e;font:12px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}'
-      + '.wrap{display:flex;flex-direction:column;align-items:center;gap:12px}'
-      + '.spinner{width:18px;height:18px;border:2px solid #e6e8eb;border-top-color:#2563eb;'
-      + 'border-radius:50%;animation:heluo-spin .9s linear infinite}'
-      + '@media (prefers-color-scheme:dark){body{background:#151517;color:#6e7681}'
-      + '.spinner{border-color:#2d2f33;border-top-color:#3b82f6}}'
-      + '@media (prefers-reduced-motion:reduce){.spinner{animation:none;border-top-color:#2563eb}}'
-      + '@keyframes heluo-spin{to{transform:rotate(360deg)}}</style>'
-      + '<div class="wrap"><div class="spinner" role="status" aria-label="正在打开企业登录"></div>'
-      + '<p id="heluo-login-message" style="margin:0">正在打开企业登录…</p></div>';
 
-    // The popup is opened before the server answers so that a user gesture
-    // exists. Until then it must not look broken: render a readable status page
-    // that later becomes the fallback surface when navigation cannot happen.
-    function writeLoginMessage(popup, title, detail = '') {
-      if (!popup) return;
-      try {
-        popup.document.open();
-        popup.document.write('<!doctype html><meta charset="utf-8"><title>企业登录</title>'
-          + '<body style="margin:0;padding:28px;font:13px/1.6 system-ui,-apple-system,sans-serif;color:#1f2328;background:#fff">'
-          + `<p style="margin:0 0 6px;font-weight:600">${title}</p>`
-          + (detail ? `<p style="margin:0;color:#57606a">${detail}</p>` : '')
-          + '</body>');
-        popup.document.close();
-      } catch { /* cross-origin popup: keep whatever it shows */ }
-    }
-
-    function startDesktopLogin(view) {
-      if (view?.loginPresentation !== 'desktop') return false;
+    // 桌面壳是唯一登录形态：登录动作就是把工作区导航到壳的登录路由，
+    // 由壳完成 sign-in 并经会话轮询回传结果。
+    function startDesktopLogin() {
       window.location.assign('/__heluo_desktop_iam__/sign-in');
-      return true;
-    }
-
-    function openLoginWindow() {
-      try {
-        const popup = window.open('', '_blank');
-        if (popup) {
-          try {
-            popup.document.open();
-            popup.document.write(LOGIN_PLACEHOLDER);
-            popup.document.close();
-          } catch { /* about:blank stays usable for navigation */ }
-          // Tell the callback page this is a dedicated login window. A name
-          // survives the cross-origin round trip and is the only signal that
-          // closing is safe: the same callback also runs in the working tab
-          // when the popup fallback takes over, and that tab must stay open.
-          try { popup.name = 'dsh-iam-login'; } catch { /* name is advisory */ }
-          try { popup.opener = null; } catch { /* cross-origin about:blank is still usable */ }
-        }
-        return popup;
-      } catch {
-        return null;
-      }
-    }
-
-    function navigateLoginWindow(popup, url) {
-      if (!popup) {
-        if (url) {
-          try { window.open(url, '_blank', 'noopener,noreferrer'); } catch { /* visible fallback link remains */ }
-        }
-        return;
-      }
-      if (!url) {
-        writeLoginMessage(popup, '没有收到企业登录地址', '登录服务未返回授权地址。请关闭本页后重试；如果持续出现，请联系管理员检查 IAM 配置。');
-        return;
-      }
-      try {
-        popup.location.replace(url);
-      } catch {
-        writeLoginMessage(popup, '无法自动打开企业登录页', '浏览器阻止了跳转。本页会尝试在当前标签页继续；若仍未跳转，请使用页面上的“打开登录页”链接。');
-        try { popup.close(); } catch { /* already closed */ }
-        try { window.location.assign(url); } catch { /* fallback link remains */ }
-        return;
-      }
-      // Some embedded browsers keep the pre-opened window on about:blank when
-      // the navigation is refused. Detect that and continue in this tab.
-      setTimeout(() => {
-        try {
-          if (popup.closed) return;
-          if (popup.location.href === 'about:blank') window.location.assign(url);
-        } catch { /* cross-origin means the navigation happened */ }
-      }, 1500);
     }
 
     async function writeClipboardText(text) {
@@ -2810,51 +2727,6 @@ window.__ModuleLoader__.load({
       const receipt = clipboard.writeText(text);
       if (!receipt || typeof receipt.then !== 'function') throw new Error('unconfirmed');
       await receipt;
-    }
-
-    const COPY_LOGIN_LINK_OK = '登录链接已复制，请粘贴到浏览器（如 Edge / Chrome）打开，勿转发他人。';
-    const COPY_LOGIN_LINK_MANUAL = '未能自动复制。请选中下方登录链接，用 Ctrl+C 或 ⌘C 复制后在浏览器打开。';
-    const EMPTY_LOGIN_LINK = { authorizationUrl: null, showManualLoginLink: false };
-
-    function loginResponseSuperseded(view, observed) {
-      const observedSession = deriveSessionUi(observed);
-      // The Host can publish the active attempt before returning its URL.
-      if (!observed || observedSession.authenticating) return false;
-      if (Number.isSafeInteger(view?.sampledAt) && Number.isSafeInteger(observed.sampledAt)) {
-        return observed.sampledAt >= view.sampledAt;
-      }
-      return observedSession.ready || observed.error === 'IAM_ATTEMPT_EXPIRED' || observed.error === 'IAM_ATTEMPT_CANCELLED';
-    }
-
-    function makeCopyLoginLink({ getUrl, isBlocked = () => false, setState }) {
-      return async () => {
-        const url = getUrl();
-        if (!url || isBlocked()) return;
-        try {
-          await writeClipboardText(url);
-          setState((current) => (current.authorizationUrl === url && !isBlocked()
-            ? { ...current, notice: COPY_LOGIN_LINK_OK, showManualLoginLink: false }
-            : current));
-        } catch {
-          setState((current) => (current.authorizationUrl === url && !isBlocked()
-            ? { ...current, notice: COPY_LOGIN_LINK_MANUAL, showManualLoginLink: true }
-            : current));
-        }
-      };
-    }
-
-    function renderManualLoginLink(h, { authorizationUrl, showManualLoginLink }) {
-      if (!authorizationUrl || !showManualLoginLink) return null;
-      return h('input', {
-        type: 'text',
-        'aria-label': '登录链接',
-        value: authorizationUrl,
-        readOnly: true,
-        autoComplete: 'off',
-        spellCheck: false,
-        onFocus: (event) => event.currentTarget.select(),
-        style: { ...inputStyle, width: '100%', minWidth: 0 },
-      });
     }
 
     // §8 本地存储
@@ -3450,10 +3322,10 @@ window.__ModuleLoader__.load({
     function renderAccountCard(ctx) {
       const { h, ui: input, actions } = ctx;
       const {
-        view, label, principal, expiry, missing, issues, exclusive, hostError, notice, loginLink, state, copy, copyTools,
+        view, label, principal, expiry, missing, issues, exclusive, hostError, notice, copyTools,
         renewalNotice, sessionUi: ui,
       } = input;
-      const { login, cancelLogin, load, signOut, copyLink, copyDiagnostic, isViewCurrent, viewBarrier, linkIdentity } = actions;
+      const { login, cancelLogin, load, signOut, copyDiagnostic, viewBarrier } = actions;
       const badge = ui.verifying || ui.expiredRenewable || ui.storageRecovering ? 'warn' : statusBadge(ui.state);
       return h('div', { id: 'fiam-section-account', className: 'fiam-card' },
         h('div', { className: 'fiam-card-header' },
@@ -3486,24 +3358,16 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite' },
             h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 10 } },
               h('div', { className: 'fiam-spinner', style: { width: 16, height: 16 } }),
-              h('span', null, view.loginPresentation === 'desktop' ? '请在小原 Work 内完成企业登录。'
-                : (state.authorizationUrl ? '已唤起浏览器授权页，请在浏览器中完成企业登录。' : '请在浏览器中完成登录；如果无法继续，请取消后重试。')),
+              h('span', null, '请在小原 Work 内完成企业登录。'),
             ),
-            loginLink,
           )
-          : loginLink,
+          : null,
         h('div', { className: 'fiam-actions' },
           view.canSignIn ? h('button', { type: 'button', className: 'forge-iam-primary', style: primaryButton, onClick: login }, '登录企业账号') : null,
           ui.authenticating ? h('button', { type: 'button', style: button, onClick: cancelLogin }, '取消登录') : null,
           h('button', { type: 'button', style: button, disabled: viewBarrier.current.pending, onClick: load }, '刷新'),
           view.canSignOut ? h('button', { type: 'button', style: button, onClick: signOut }, ui.signOutPending ? '重试退出' : '退出') : null,
-          deriveSessionUi(state.view).authenticating && linkIdentity.current && state.authorizationUrl === linkIdentity.current
-            ? h('button', { type: 'button', style: button, disabled: copy.pending || viewBarrier.current.pending, onClick: copyLink }, '复制登录链接') : null,
         ),
-        // The account card owns the link-copy feedback; the acknowledgement must
-        // be visible while 诊断 is collapsed, not only after opening it.
-        copy.notice && copy.url && isViewCurrent(copy.epoch) && copy.url === linkIdentity.current
-          ? h('div', { role: 'status', 'aria-live': 'polite', className: 'fiam-notice fiam-notice-success' }, copy.notice) : null,
       );
     }
 
@@ -5263,11 +5127,10 @@ window.__ModuleLoader__.load({
         };
       }, []);
 
-      const linkIdentity = React.useRef(null);
       const copyRequest = React.useRef(null);
       const copyLive = React.useRef(true);
       const wasReadyRef = React.useRef(false);
-      const [copy, setCopy] = React.useState({ pending: false, notice: null, epoch: null, url: null });
+      const [copy, setCopy] = React.useState({ pending: false, notice: null, epoch: null });
       React.useEffect(() => {
         copyLive.current = true;
         return () => { copyLive.current = false; copyRequest.current = null; };
@@ -5285,16 +5148,14 @@ window.__ModuleLoader__.load({
           if (wasReadyRef.current && !readyNow) viewBarrier.current.epoch += 1;
           wasReadyRef.current = readyNow;
           form.observeView(view);
-          if (!deriveSessionUi(view).authenticating) linkIdentity.current = null;
-          setState((current) => ({ ...current, phase: 'ready', view, error: null, ...(deriveSessionUi(view).authenticating ? {} : { authorizationUrl: null }) }));
+          setState((current) => ({ ...current, phase: 'ready', view, error: null }));
           form.noteModelsSynced(view);
           void catalogue.actions.syncFromView(view);
         } catch (error) {
           if (viewBarrier.current.pending || viewBarrier.current.epoch !== epoch || viewRevision.current !== revision) return;
           noteSessionView(null);
           wasReadyRef.current = false;
-          linkIdentity.current = null;
-          setState({ phase: 'error', view: null, error: error.message, notice: null, authorizationUrl: null });
+          setState({ phase: 'error', view: null, error: error.message, notice: null });
         }
       }, []);
 
@@ -5305,49 +5166,21 @@ window.__ModuleLoader__.load({
         if (wasReadyRef.current && !readyNow) viewBarrier.current.epoch += 1;
         wasReadyRef.current = readyNow;
         form.observeView(view);
-        if (!deriveSessionUi(view).authenticating) linkIdentity.current = null;
-        setState((current) => ({
-          ...current, phase: 'ready', view, error: null,
-          ...(deriveSessionUi(view).authenticating ? {} : { authorizationUrl: null }),
-        }));
+        setState((current) => ({ ...current, phase: 'ready', view, error: null }));
         form.noteModelsSynced(view);
         void catalogue.actions.syncFromView(view);
       }, viewBarrier, viewRevision);
 
       const login = async () => {
         if (viewBarrier.current.pending) return;
-        linkIdentity.current = null;
         // A new explicit login invalidates acknowledgements of the old view.
         advanceViewEpoch(viewBarrier);
-        const epoch = viewBarrier.current.epoch;
         setState((current) => ({ ...current, notice: null }));
-        if (startDesktopLogin(state.view)) return;
-        const popup = openLoginWindow();
-        try {
-          const result = await postJson('/api/forge-iam/sign-in', { timeoutMs: SIGN_IN_TIMEOUT_MS });
-          if (!isCurrentEpoch(epoch)) {
-            try { popup?.close(); } catch { /* already closed */ }
-            return;
-          }
-          if (!result.ok) {
-            try { popup?.close(); } catch { /* already closed */ }
-            setState((current) => ({ ...current, notice: resultNotice(result) }));
-            return;
-          }
-          const view = result.body?.view ?? null;
-          const authorizationUrl = result.body?.authorizationUrl ?? null;
-          linkIdentity.current = deriveSessionUi(view).authenticating && typeof authorizationUrl === 'string' && authorizationUrl.trim() ? authorizationUrl : null;
-          navigateLoginWindow(popup, authorizationUrl);
-          setState((current) => ({ ...current, view, authorizationUrl, notice: null }));
-        } catch {
-          try { popup?.close(); } catch { /* already closed */ }
-          if (isCurrentEpoch(epoch)) setState((current) => ({ ...current, notice: '暂时无法连接服务，请稍后重试。' }));
-        }
+        startDesktopLogin();
       };
 
       const cancelLogin = async () => {
         if (viewBarrier.current.pending) return;
-        linkIdentity.current = null;
         const epoch = viewBarrier.current.epoch;
         try {
           const result = await postJson('/api/forge-iam/cancel');
@@ -5356,7 +5189,7 @@ window.__ModuleLoader__.load({
             setState((current) => ({ ...current, notice: resultNotice(result) }));
             return;
           }
-          setState((current) => ({ ...current, view: result.body?.view ?? null, authorizationUrl: null, notice: null }));
+          setState((current) => ({ ...current, view: result.body?.view ?? null, notice: null }));
         } catch {
           if (isCurrentEpoch(epoch)) setState((current) => ({ ...current, notice: '暂时无法连接服务，请稍后重试。' }));
         }
@@ -5364,17 +5197,15 @@ window.__ModuleLoader__.load({
 
       const signOut = async () => {
         if (viewBarrier.current.pending) return;
-        linkIdentity.current = null;
         advanceViewEpoch(viewBarrier);
         viewBarrier.current.pending = true;
-        setState((current) => ({ ...current, view: null, authorizationUrl: null, notice: '正在退出…' }));
+        setState((current) => ({ ...current, view: null, notice: '正在退出…' }));
         try {
           const result = await postJson('/api/forge-iam/sign-out');
           if (!result.ok) {
             setState((current) => ({
               ...current,
               view: result.body?.view ?? null,
-              authorizationUrl: null,
               notice: resultNotice(result),
             }));
             return;
@@ -5388,33 +5219,29 @@ window.__ModuleLoader__.load({
           setState((current) => ({
             ...current,
             view,
-            authorizationUrl: null,
             // An unconfirmed revocation must stay attributable after the local
             // session is gone; silently showing "signed out" would overclaim.
             notice: view?.error ? errorNotice(view.error) : signedOutNotice,
           }));
-          if (result.body?.logoutUrl && state.view?.loginPresentation !== 'desktop') window.location.assign(result.body.logoutUrl);
         } catch {
-          setState((current) => ({ ...current, view: null, authorizationUrl: null, notice: '无法连接服务，退出结果未确认。请刷新页面查看登录状态。' }));
+          setState((current) => ({ ...current, view: null, notice: '无法连接服务，退出结果未确认。请刷新页面查看登录状态。' }));
         } finally {
           advanceViewEpoch(viewBarrier);
           viewBarrier.current.pending = false;
         }
       };
 
-      const copyText = async (text, url = null) => {
+      const copyText = async (text) => {
         if (!copyLive.current || viewBarrier.current.pending || copyRequest.current) return;
         const request = {};
         const epoch = viewBarrier.current.epoch;
-        const isCurrent = () => copyLive.current && isCurrentEpoch(epoch)
-          && (!url || linkIdentity.current === url);
+        const isCurrent = () => copyLive.current && isCurrentEpoch(epoch);
         copyRequest.current = request;
-        setCopy({ pending: true, notice: null, epoch, url });
+        setCopy({ pending: true, notice: null, epoch });
         try {
           await writeClipboardText(text);
           if (isCurrent()) setCopy((current) => ({
-            ...current, notice: url
-              ? '登录链接已复制，请勿转发给他人。' : '问题信息已复制，反映复制时的状态，不含账号和凭证。'
+            ...current, notice: '问题信息已复制，反映复制时的状态，不含账号和凭证。',
           }));
         } catch {
           if (isCurrent()) setCopy((current) => ({ ...current, notice: '未确认复制，请检查浏览器剪贴板权限；页面内容已保留。' }));
@@ -5425,22 +5252,17 @@ window.__ModuleLoader__.load({
           }
         }
       };
-      const copyLink = () => {
-        const url = linkIdentity.current;
-        if (!url || url !== state.authorizationUrl || !deriveSessionUi(state.view).authenticating) return;
-        return copyText(url, url);
-      };
       const copyDiagnostic = () => copyText(JSON.stringify(diagnosticSnapshot(state)));
 
 
       return {
-        linkIdentity, copy, load, login, cancelLogin, signOut, copyText, copyLink, copyDiagnostic, isViewCurrent: isCurrentEpoch,
+        copy, load, login, cancelLogin, signOut, copyText, copyDiagnostic, isViewCurrent: isCurrentEpoch,
       };
     }
 
     // §14 面板
     function Panel(props) {
-      const [state, setState] = React.useState({ phase: 'loading', view: null, error: null, notice: null, authorizationUrl: null });
+      const [state, setState] = React.useState({ phase: 'loading', view: null, error: null, notice: null });
       const [expandGateway, setExpandGateway] = React.useState(false);
 
       // Waking a laptop or returning to the tab is when a signed-in session is
@@ -5459,10 +5281,8 @@ window.__ModuleLoader__.load({
         h('div', { style: { font: 'var(--dsw-font-m-18)', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' } }, '企业账号'),
       );
       const copyTools = h('div', { className: 'fiam-actions' },
-        deriveSessionUi(state.view).authenticating && session.linkIdentity.current && state.authorizationUrl === session.linkIdentity.current
-          ? h('button', { type: 'button', style: button, disabled: session.copy.pending || viewBarrier.current.pending, onClick: session.copyLink }, '复制登录链接') : null,
         h('button', { type: 'button', style: button, disabled: session.copy.pending || viewBarrier.current.pending, onClick: session.copyDiagnostic }, '复制问题信息'),
-        session.copy.notice && session.isViewCurrent(session.copy.epoch) && (!session.copy.url || session.copy.url === session.linkIdentity.current)
+        session.copy.notice && session.isViewCurrent(session.copy.epoch)
           ? h('div', { role: 'status', 'aria-live': 'polite', className: 'fiam-notice fiam-notice-success' }, session.copy.notice) : null,
       );
 
@@ -5496,7 +5316,7 @@ window.__ModuleLoader__.load({
                   h('button', { type: 'button', className: 'forge-iam-primary', style: primaryButton, onClick: session.load }, '重试'),
                   h('button', { type: 'button', style: button, disabled: session.copy.pending || viewBarrier.current.pending, onClick: session.copyDiagnostic }, '复制问题信息'),
                 ),
-                session.copy.notice && session.isViewCurrent(session.copy.epoch) && (!session.copy.url || session.copy.url === session.linkIdentity.current)
+                session.copy.notice && session.isViewCurrent(session.copy.epoch)
                   ? h('div', { role: 'status', 'aria-live': 'polite', className: 'fiam-notice fiam-notice-success' }, session.copy.notice) : null,
               )
             )
@@ -5545,9 +5365,6 @@ window.__ModuleLoader__.load({
         : null;
       const notice = state.notice && (!hostErrorText || state.notice !== hostErrorText)
         ? h('div', { className: 'fiam-notice fiam-notice-warn' }, state.notice) : null;
-      const loginLink = state.authorizationUrl
-        ? h('div', { style: { marginTop: 8 } }, h('a', { href: state.authorizationUrl, target: '_blank', rel: 'noreferrer' }, '浏览器未打开？点此继续登录'))
-        : null;
 
       const gateway = form.credential.uncertain ? { state: 'unknown' } : (view.gatewayCredential ?? { state: 'unknown' });
       const gatewayUi = deriveGatewayUi(gateway);
@@ -5609,11 +5426,10 @@ window.__ModuleLoader__.load({
 
       const accountCard = renderAccountCard({
         h,
-        ui: { view, sessionUi, label, principal, expiry, missing, issues, hostError, notice, loginLink, state, copy: session.copy, copyTools, renewalNotice },
+        ui: { view, sessionUi, label, principal, expiry, missing, issues, hostError, notice, copyTools, renewalNotice },
         actions: {
           login: session.login, cancelLogin: session.cancelLogin, load: session.load, signOut: session.signOut,
-          copyLink: session.copyLink, copyDiagnostic: session.copyDiagnostic, isViewCurrent: session.isViewCurrent,
-          viewBarrier, linkIdentity: session.linkIdentity,
+          copyDiagnostic: session.copyDiagnostic, viewBarrier,
         },
       });
 
@@ -5643,9 +5459,8 @@ window.__ModuleLoader__.load({
         h('div', { className: 'fiam-actions', style: { marginTop: 8 } },
           h('button', { type: 'button', style: button, disabled: session.copy.pending || viewBarrier.current.pending, onClick: session.copyDiagnostic }, '复制问题信息'),
         ),
-        // Only the diagnostic copy's own acknowledgement belongs here; the
-        // account card renders the link copy's feedback in its visible area.
-        session.copy.notice && !session.copy.url && session.isViewCurrent(session.copy.epoch)
+        // Only the diagnostic copy's own acknowledgement belongs here.
+        session.copy.notice && session.isViewCurrent(session.copy.epoch)
           ? h('div', { role: 'status', 'aria-live': 'polite', className: 'fiam-notice fiam-notice-success' }, session.copy.notice) : null,
       );
 
@@ -5934,7 +5749,7 @@ window.__ModuleLoader__.load({
 
     // §14.5 模型面板
     function ModelsPanel(props) {
-      const [state, setState] = React.useState({ phase: 'loading', view: null, error: null, notice: null, authorizationUrl: null });
+      const [state, setState] = React.useState({ phase: 'loading', view: null, error: null, notice: null });
       const viewBarrier = React.useRef({ epoch: 0, pending: false });
       const setView = (next) => setState((current) => ({ ...current, view: next ?? current.view }));
       const catalogue = useModelCatalogue({ view: state.view, viewBarrier, setView });
@@ -6203,7 +6018,6 @@ window.__ModuleLoader__.load({
       const rootRef = React.useRef(null);
       const mainBtnRef = React.useRef(null);
       const noticeTimerRef = React.useRef(null);
-      const signingInRef = React.useRef(false);
       const viewRevision = React.useRef(0);
 
       const showNotice = React.useCallback((message, durationMs = 2500) => {
@@ -6292,26 +6106,7 @@ window.__ModuleLoader__.load({
           return;
         }
         if (!isSignedIn) {
-          if (signingInRef.current) return;
-          if (startDesktopLogin(view)) return;
-          signingInRef.current = true;
-          const popup = openLoginWindow();
-          postJson('/api/forge-iam/sign-in', { timeoutMs: SIGN_IN_TIMEOUT_MS })
-            .then((result) => {
-              if (!result.ok) {
-                try { popup?.close(); } catch { }
-                return;
-              }
-              if (result.body?.view) setView(result.body.view);
-              const authorizationUrl = result.body?.authorizationUrl ?? null;
-              navigateLoginWindow(popup, authorizationUrl);
-            })
-            .catch(() => {
-              try { popup?.close(); } catch { }
-            })
-            .finally(() => {
-              signingInRef.current = false;
-            });
+          startDesktopLogin();
           return;
         }
         setMenuOpen((current) => !current);
@@ -6462,10 +6257,8 @@ window.__ModuleLoader__.load({
     }
 
     function SignedOutBanner() {
-      const [state, setState] = React.useState({ notice: null, view: null, ...EMPTY_LOGIN_LINK });
-      const signingInRef = React.useRef(false);
+      const [state, setState] = React.useState({ notice: null, view: null });
       const viewRevision = React.useRef(0);
-      const latestView = React.useRef(null);
 
       const SESSION_LABEL = {
         unconfigured: '企业登录尚未设置',
@@ -6482,7 +6275,6 @@ window.__ModuleLoader__.load({
         fetchView()
           .then((view) => {
             if (!live || viewRevision.current !== revision) return;
-            latestView.current = view;
             noteSessionView(view);
             setState((current) => ({ ...current, view }));
           })
@@ -6496,12 +6288,10 @@ window.__ModuleLoader__.load({
       // the view, so keying the poll on `visible` would stop observing as soon
       // as a session becomes ready and never notice a later sign-out.
       const noteSessionView = useSessionPoll(true, (view) => {
-        latestView.current = view;
         setState((current) => ({
           ...current,
           view,
           ...(deriveSessionUi(view).authenticating ? {} : {
-            ...EMPTY_LOGIN_LINK,
             ...(deriveSessionUi(current.view).authenticating
               ? { notice: deriveSessionUi(view).failed ? errorNotice(view.error ?? 'IAM_REQUEST_FAILED') : null }
               : current.view ? {} : { notice: null }),
@@ -6509,48 +6299,9 @@ window.__ModuleLoader__.load({
         }));
       }, undefined, viewRevision);
 
-      const login = async () => {
-        if (signingInRef.current) return;
-        if (startDesktopLogin(state.view)) return;
-        signingInRef.current = true;
-        const revision = viewRevision.current;
-        const popup = openLoginWindow();
-        try {
-          const result = await postJson('/api/forge-iam/sign-in', { timeoutMs: SIGN_IN_TIMEOUT_MS });
-          if (!result.ok) {
-            try { popup?.close(); } catch { /* already closed */ }
-            setState((current) => ({ ...current, notice: resultNotice(result) }));
-            return;
-          }
-          const view = result.body?.view;
-          if (viewRevision.current !== revision && loginResponseSuperseded(view, latestView.current)) {
-            try { popup?.close(); } catch { /* already closed */ }
-            return;
-          }
-          latestView.current = view;
-          const authorizationUrl = result.body?.authorizationUrl ?? null;
-          navigateLoginWindow(popup, authorizationUrl);
-          setState((current) => ({
-            ...current,
-            view,
-            authorizationUrl,
-            showManualLoginLink: false,
-            notice: deriveSessionUi(view).authenticating
-              ? (popup ? '浏览器已打开，等待登录完成。' : '若未自动弹出浏览器，可点击“打开登录页”或“复制链接”到 Edge 等浏览器打开。')
-              : null,
-          }));
-        } catch {
-          try { popup?.close(); } catch { /* already closed */ }
-          setState((current) => ({ ...current, notice: '暂时无法连接服务，请稍后重试。' }));
-        } finally {
-          signingInRef.current = false;
-        }
+      const login = () => {
+        startDesktopLogin();
       };
-
-      const copyLoginLink = makeCopyLoginLink({
-        getUrl: () => state.authorizationUrl,
-        setState,
-      });
 
       const cancelLogin = async () => {
         try {
@@ -6560,9 +6311,8 @@ window.__ModuleLoader__.load({
             return;
           }
           const view = result.body?.view ?? null;
-          latestView.current = view;
           noteSessionView(view);
-          setState((current) => ({ ...current, view, ...EMPTY_LOGIN_LINK, notice: null }));
+          setState((current) => ({ ...current, view, notice: null }));
         } catch {
           setState((current) => ({ ...current, notice: '暂时无法连接服务，请稍后重试。' }));
         }
@@ -6613,16 +6363,9 @@ window.__ModuleLoader__.load({
         sessionUi.authenticating
           ? h('button', { type: 'button', style: { ...secondaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: cancelLogin }, '取消')
           : null,
-        state.authorizationUrl
-          ? h('a', { href: state.authorizationUrl, target: '_blank', rel: 'noreferrer', style: { fontSize: 12, fontWeight: 500 } }, '打开登录页')
-          : null,
-        state.authorizationUrl
-          ? h('button', { type: 'button', style: { ...secondaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: copyLoginLink }, '复制链接')
-          : null,
         !sessionUi.ready && state.notice && state.notice !== message
           ? h('span', { role: 'status', style: { color: 'var(--dsw-alias-state-warn-primary)', fontSize: 12 } }, state.notice)
           : null,
-        renderManualLoginLink(h, state),
       );
     }
 
@@ -6680,7 +6423,7 @@ window.__ModuleLoader__.load({
         || !onboardingCredentialPrincipal(view) || !presentSession(view).ready
         || !deriveGatewayUi(view?.gatewayCredential).configured) return current;
       return {
-        ...current, view, ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT, ...EMPTY_LOGIN_LINK,
+        ...current, view, ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT,
         step: 2, showAdvanced: false, notice: null,
       };
     }
@@ -7081,12 +6824,11 @@ window.__ModuleLoader__.load({
     function Onboarding() {
       const [state, setState] = React.useState({
         phase: 'loading', view: null, step: 0, notice: null, modelNotice: null, open: false,
-        ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT, ...EMPTY_LOGIN_LINK, showAdvanced: false,
+        ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT, showAdvanced: false,
         saving: false, closing: false, canceling: false, modelAction: null, modelPersisted: true, modelSelectionPending: false,
         copiedPromptId: null, promptCopyNotice: null, copiedTroubleshoot: false, troubleshootNotice: null,
       });
       const savingRef = React.useRef(false);
-      const signingInRef = React.useRef(false);
       const closingRef = React.useRef(false);
       const cancelingRef = React.useRef(false);
       const modelRequestRef = React.useRef(null);
@@ -7154,7 +6896,6 @@ window.__ModuleLoader__.load({
           closing: false,
           saving: false,
           notice: null,
-          ...EMPTY_LOGIN_LINK,
           modelNotice: modelSelectionPending ? MODEL_SAVE_PENDING_NOTICE : null,
           modelAction: null,
           modelPersisted: !modelSelectionPending,
@@ -7190,7 +6931,7 @@ window.__ModuleLoader__.load({
             setState((current) => ({
               ...current,
               closing: false,
-              ...(openGenerationRef.current === gen ? { open: false, ...EMPTY_LOGIN_LINK } : {}),
+              ...(openGenerationRef.current === gen ? { open: false } : {}),
             }));
           }
         }
@@ -7261,7 +7002,6 @@ window.__ModuleLoader__.load({
                 showAdvanced: next.step === 1 ? !onboardingPresetBaseURL(view) : false,
                 notice: null,
                 open: next.open,
-                ...EMPTY_LOGIN_LINK,
               }));
             })
             .catch(() => {
@@ -7291,7 +7031,6 @@ window.__ModuleLoader__.load({
             showAdvanced: initialStart.step === 1 ? !onboardingPresetBaseURL(view) : false,
             notice: null,
             open: initialStart.open,
-            ...EMPTY_LOGIN_LINK,
           };
           const sessionUi = deriveSessionUi(view);
           const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
@@ -7308,7 +7047,6 @@ window.__ModuleLoader__.load({
                 copiedTroubleshoot: false,
                 troubleshootNotice: null,
                 ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT,
-                ...EMPTY_LOGIN_LINK,
               };
             }
             return { ...current, view };
@@ -7329,7 +7067,6 @@ window.__ModuleLoader__.load({
           return {
             ...current,
             view,
-            ...(sessionUi.authenticating ? {} : EMPTY_LOGIN_LINK),
             ...(sessionUi.ready && (current.step === 0 || changedLogin || lostCredential)
               ? {
                 step: newCredentialStep,
@@ -7337,7 +7074,7 @@ window.__ModuleLoader__.load({
                 notice: resetCredential && newCredentialStep === 1 ? ONBOARDING_CREDENTIAL_CONTEXT_CHANGED : null,
               }
               : {}),
-            ...(lostSession ? { step: 0, ...EMPTY_LOGIN_LINK, notice: '登录状态已变化，请重新登录企业账号。' } : {}),
+            ...(lostSession ? { step: 0, notice: '登录状态已变化，请重新登录企业账号。' } : {}),
             ...(resetCredential ? EMPTY_ONBOARDING_CREDENTIAL_DRAFT : {}),
             ...(editingCredential && !changedLogin && onboardingCredentialAddressChanged(current, view)
               ? ONBOARDING_ADDRESS_POLICY_CHANGED : {}),
@@ -7352,51 +7089,9 @@ window.__ModuleLoader__.load({
         setState((current) => advanceOnboardingAfterCredential(current, current.view, credentialWrite.state));
       }, [writeState, state.saving]);
 
-      const startLogin = async () => {
-        if (signingInRef.current || closingRef.current) return;
-        if (startDesktopLogin(sessionRef.current.view)) return;
-        signingInRef.current = true;
-        const { epoch } = sessionRef.current;
-        const revision = viewRevision.current;
-        const popup = openLoginWindow();
-        try {
-          const result = await postJson('/api/forge-iam/sign-in', { timeoutMs: SIGN_IN_TIMEOUT_MS });
-          if (!live.current || closingRef.current || sessionRef.current.epoch !== epoch) {
-            try { popup?.close(); } catch { /* already closed */ }
-            return;
-          }
-          if (!result.ok) {
-            try { popup?.close(); } catch { /* already closed */ }
-            setState((current) => ({ ...current, notice: resultNotice(result) }));
-            return;
-          }
-          const view = result.body?.view;
-          if (viewRevision.current !== revision && loginResponseSuperseded(view, sessionRef.current.view)) {
-            try { popup?.close(); } catch { /* already closed */ }
-            return;
-          }
-          observeOnboardingView(view);
-          navigateLoginWindow(popup, result.body?.authorizationUrl);
-          const nextStep = deriveSessionUi(view).ready
-            ? (deriveGatewayUi(view.gatewayCredential).configured ? 2 : 1)
-            : state.step;
-          setState((current) => ({
-            ...current,
-            view,
-            step: nextStep,
-            ...(nextStep === 1 ? { showAdvanced: !onboardingPresetBaseURL(view) } : {}),
-            authorizationUrl: result.body?.authorizationUrl,
-            showManualLoginLink: false,
-            notice: deriveSessionUi(view).ready
-              ? null
-              : '若未自动打开浏览器，可点击下方链接或“复制链接”到 Edge 等浏览器访问。',
-          }));
-        } catch {
-          try { popup?.close(); } catch { /* already closed */ }
-          if (!closingRef.current) setState((current) => ({ ...current, notice: '暂时无法连接服务，请稍后重试。' }));
-        } finally {
-          signingInRef.current = false;
-        }
+      const startLogin = () => {
+        if (closingRef.current) return;
+        startDesktopLogin();
       };
 
       const cancelLogin = async () => {
@@ -7416,7 +7111,7 @@ window.__ModuleLoader__.load({
             observeOnboardingView(view);
             noteSessionView(view);
           }
-          setState((current) => ({ ...current, ...(view ? { view } : {}), ...EMPTY_LOGIN_LINK, notice: null }));
+          setState((current) => ({ ...current, ...(view ? { view } : {}), notice: null }));
         } catch {
           if (live.current && !closingRef.current && sessionRef.current.epoch === epoch) {
             setState((current) => ({ ...current, notice: '暂时无法连接服务，请稍后重试。' }));
@@ -7426,12 +7121,6 @@ window.__ModuleLoader__.load({
           if (live.current) setState((current) => ({ ...current, canceling: false }));
         }
       };
-
-      const copyLoginLink = makeCopyLoginLink({
-        getUrl: () => state.authorizationUrl,
-        isBlocked: () => closingRef.current,
-        setState,
-      });
 
       const renderedSessionEpoch = sessionRef.current.epoch;
       const saveCredential = async () => {
@@ -7831,13 +7520,6 @@ window.__ModuleLoader__.load({
             onCheckModelSelection: checkModelSelection, onCopyPrompt: copyPrompt, onCopyTroubleshoot: copyTroubleshoot,
           }),
           (writeState === 'unknown' || state.notice) ? h('p', { role: 'status', 'aria-live': 'polite', style: { margin: '12px 0 0', color: 'var(--dsw-alias-state-warn-primary)' } }, writeState === 'unknown' ? CREDENTIAL_SAVE_UNKNOWN_NOTICE : state.notice) : null,
-          state.authorizationUrl && !state.closing
-            ? h('p', { style: { marginTop: 10, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 } },
-              h('a', { href: state.authorizationUrl, target: '_blank', rel: 'noreferrer' }, '浏览器未打开？点此继续登录'),
-              h('button', { type: 'button', style: { ...secondaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: copyLoginLink }, '复制链接'),
-            )
-            : null,
-          state.closing ? null : renderManualLoginLink(h, state),
           h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 24 } },
             step.primary ? h('button', {
               type: 'button', className: 'forge-iam-primary', style: primaryButton, disabled: primaryDisabled, onClick: step.onPrimary,

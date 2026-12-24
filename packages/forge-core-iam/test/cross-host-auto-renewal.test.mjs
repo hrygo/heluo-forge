@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { createClientSecretFixture } from './support/client-secret-source.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { createIamService } from './support/trusted-service.mjs';
@@ -123,7 +123,7 @@ for (const change of ['base', 'identity']) {
     const read = credentials.readRecord.bind(credentials);
     credentials.readRecord = async (key) => {
       const record = await read(key);
-      if (key === GRANT_KEY) observed.resolve();
+      if (key === DESKTOP_GRANT_KEY) observed.resolve();
       return record;
     };
     await within(observed.promise, 4000);

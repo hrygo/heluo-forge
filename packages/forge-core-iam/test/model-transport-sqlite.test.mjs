@@ -10,7 +10,7 @@ import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promi
 import { createCredentialStore, createJointStore, createKeychainProvider, namespacePrefixes } from '@heluo/forge-core-credentials-keychain';
 import { createManagedModelRuntime } from '../src/managed-models.mjs';
 import { createIamService } from '../src/service.mjs';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 
 const request = { provider: 'enterprise', model: 'synthetic-model', messages: [{ role: 'user', content: 'synthetic prompt' }] };
 const issuer = 'https://iam.corp.example';
@@ -198,7 +198,7 @@ async function fixture(t, { renewalHost } = {}) {
   let holdRead;
   const readRecord = first.credentials.readRecord.bind(first.credentials);
   t.mock.method(first.credentials, 'readRecord', async (key) => {
-    if (key !== GRANT_KEY) return readRecord(key);
+    if (key !== DESKTOP_GRANT_KEY) return readRecord(key);
     readCount++;
     const read = readRecord(key);
     pendingReads.add(read);
@@ -354,12 +354,12 @@ for (const scenario of invalidContinuations) {
     await f.advance(f.start + 45_000);
     await scenario.arrange(f);
     await f.second.service.dispose();
-    const shared = await f.second.credentials.readRecord(GRANT_KEY);
+    const shared = await f.second.credentials.readRecord(DESKTOP_GRANT_KEY);
     await f.approach(f.originalDeadline);
     await assertIdleCutoff(f, f.originalDeadline, waiting);
     assertSingleDispatch(f);
     assert.deepEqual(f.iamCalls.second, scenario.iamCalls);
-    assert.deepEqual(await f.second.credentials.readRecord(GRANT_KEY), shared);
+    assert.deepEqual(await f.second.credentials.readRecord(DESKTOP_GRANT_KEY), shared);
   });
 }
 
@@ -473,7 +473,7 @@ test('two Hosts reaching the same scheduled renewal time exchange their shared r
   await f.advance(f.renewalAt);
   await f.refreshRequested;
   assert.ok(f.reads > 0, 'the first Host reads the grant at the renewal point');
-  assert.ok(secondRead.mock.calls.some(({ arguments: [key] }) => key === GRANT_KEY),
+  assert.ok(secondRead.mock.calls.some(({ arguments: [key] }) => key === DESKTOP_GRANT_KEY),
     'the second Host also reads the grant at the renewal point');
 
   const pending = (await f.secondStore.read()).grant;

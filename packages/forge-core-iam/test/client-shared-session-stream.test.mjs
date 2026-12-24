@@ -251,10 +251,8 @@ test('首帧持续迟到时每次成功轮询最多重建一次，仍持续更�
 test('等待首帧的旧轮询不能跨登录屏障回写', async (t) => {
   const stream = events();
   const delayedView = Promise.withResolvers();
-  const login = Promise.withResolvers();
   let defer = false;
   const page = await mountPage(async (path, options) => {
-    if (path === '/api/forge-iam/sign-in') return login.promise;
     if (path !== '/api/forge-iam/view') throw new Error(`unexpected synthetic request: ${path}`);
     return defer && options?.signal ? delayedView.promise : Response.json(signedOut);
   }, { eventSource: stream.EventSource });
@@ -263,15 +261,15 @@ test('等待首帧的旧轮询不能跨登录屏障回写', async (t) => {
   defer = true;
   const oldPoll = page.tick();
   const oldSource = stream.streams.at(-1);
-  const signingIn = button(page, 'forge-iam', '登录企业账号').props.onClick();
+  // 登录即导航：点击推进登录屏障，不发起 sign-in 请求。
+  await button(page, 'forge-iam', '登录企业账号').props.onClick();
+  assert.deepEqual(page.locations, ['/__heluo_desktop_iam__/sign-in']);
   const current = stream.streams.at(-1);
   assert.equal(oldSource.closed, true);
   delayedView.resolve(Response.json(ready));
   await oldPoll;
   assert.doesNotMatch(text(page.render('forge-iam-launcher')), /synthetic-person/);
   assert.equal(stream.streams.at(-1), current);
-  login.resolve(Response.json({ view: { ...signedOut, state: 'authenticating', canSignIn: false } }));
-  await signingIn;
   assert.doesNotMatch(text(page.render('forge-iam')), /synthetic-person/);
   oldSource.emit(ready);
   assert.doesNotMatch(text(page.render('forge-iam-launcher')), /synthetic-person/);
@@ -440,16 +438,18 @@ test('登录与向导关闭推进各自 epoch 后，其余组件仍持续订阅'
   const page = await mountPage(async (path) => {
     if (path === '/api/forge-iam/view') return Response.json(view);
     if (path === '/api/forge-iam/models/preference') return Response.json({ view, persistedDefaultModelId: view.modelAccess?.defaultModelId });
-    if (path === '/api/forge-iam/sign-in') return Response.json({ view: ready });
     if (path === '/api/forge-iam/cancel') return Response.json({ view: signedOut });
     throw new Error(`unexpected synthetic request: ${path}`);
   }, { eventSource: stream.EventSource });
   t.after(() => page.close());
   await mountAll(page);
   const beforeLogin = stream.streams.at(-1);
+  // 登录即导航：已登录视图经轮询送达，客户端不再请求 sign-in。
   await button(page, 'forge-iam', '登录企业账号').props.onClick();
+  assert.deepEqual(page.locations, ['/__heluo_desktop_iam__/sign-in']);
   assert.equal(beforeLogin.closed, true);
   view = other;
+  await page.tick();
   stream.streams.at(-1).emit(other);
   assert.match(text(page.render('forge-iam-onboarding')), /准备就绪/);
   const beforeClose = stream.streams.at(-1);
@@ -1830,7 +1830,7 @@ for (const [scenario, canSignIn, verify] of [
     const requests = [];
     const page = await mountPage(async (path, init) => {
       requests.push([path, init?.method ?? 'GET']);
-      if (path === '/api/forge-iam/sign-in' || (verify && requests.length > 1)) return Response.json({}, { status: 503 });
+      if (verify && requests.length > 1) return Response.json({}, { status: 503 });
       return Response.json(renewable);
     }, { eventSource: stream.EventSource, now });
     t.after(() => page.close());
@@ -1847,6 +1847,13 @@ for (const [scenario, canSignIn, verify] of [
     requests.length = 0;
     primary.props.onClick({ stopPropagation() {} });
     await page.settled();
-    assert.deepEqual(requests, canSignIn && !verify ? [['/api/forge-iam/sign-in', 'POST']] : [['/api/forge-iam/view', 'GET']]);
+    if (canSignIn && !verify) {
+      // 重新登录 = 导航到壳登录路由，不发任何请求。
+      assert.deepEqual(page.locations, ['/__heluo_desktop_iam__/sign-in']);
+      assert.deepEqual(requests, []);
+    } else {
+      assert.deepEqual(page.locations, []);
+      assert.deepEqual(requests, [['/api/forge-iam/view', 'GET']]);
+    }
   });
 }

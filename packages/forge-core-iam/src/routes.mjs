@@ -319,9 +319,9 @@ function hasMutationHeader(req) {
  * desktop login view has no DSH browser cookie.
  *
  * @param {{ getView: Function, startSignIn: Function, signOut: Function, handleCallback: Function }} service
- * @param {{ callbackPath?: string, getOrigin?: () => string | undefined, getConnection?: () => object | undefined, loginPresentation?: 'desktop' }} [options]
+ * @param {{ callbackPath?: string, getOrigin?: () => string | undefined, getConnection?: () => object | undefined }} [options]
  */
-export function createIamRoutes(service, { callbackPath = '/iam/callback', getOrigin, getConnection, getBridgeSecret, loginPresentation } = {}) {
+export function createIamRoutes(service, { callbackPath = '/iam/callback', getOrigin, getConnection, getBridgeSecret } = {}) {
   return async function handle(req, res) {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
@@ -638,7 +638,8 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
       if (url.pathname === '/api/forge-iam/sign-in') {
         if (req.method !== 'POST') return methodNotAllowed(res, 'POST');
         if (!hasMutationHeader(req)) return sendJson(res, 403, { error: { code: 'IAM_REQUEST_HEADER_REQUIRED' } });
-        if (loginPresentation === 'desktop' && req.headers?.['x-forge-iam-desktop'] !== '1') {
+        // The desktop shell is the only login presentation: its sign-in request is the only one answered.
+        if (req.headers?.['x-forge-iam-desktop'] !== '1') {
           return sendJson(res, 403, { error: { code: 'IAM_DESKTOP_PRESENTATION_REQUIRED' } });
         }
         try {
@@ -668,7 +669,7 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
           // A local clear that happened is a completed sign-out; an unconfirmed
           // revocation stays a 200 with a view error the client must show.
           if (result?.view?.error === 'IAM_CREDENTIALS_CLEAR_FAILED') {
-            return sendJson(res, 503, { ...result, logoutUrl: null, error: { code: 'IAM_CREDENTIALS_CLEAR_FAILED' } });
+            return sendJson(res, 503, { ...result, error: { code: 'IAM_CREDENTIALS_CLEAR_FAILED' } });
           }
           return sendJson(res, 200, result);
         } catch (error) {

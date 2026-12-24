@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V1.3.0 |
+| 版本 | V1.3.1 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -32,7 +32,7 @@
 - 环境里只有一个配置 Secret：`HELUO_RELEASE_CONFIG`。它的取值是一份 JSON 文档（下称发布配置文档），分 `common` 与 `plugin` 两部分：不属于任何插件的取值在 `common`，插件自己的取值在 `plugin`，一个插件一段，段里用它自己配置里的字段名，每个取值是一个字符串。取值随网络变化的键写在网络的名称 `dev` 或 `office` 之下；扩展没有限定网络时，两个网络的取值都随包交付。不设配置 Variable，也不逐键保存 Secret。
 - 一个键只有一个名字：它在发布配置文档里的路径，如 `plugin.iam.clientId`。声明、文档、读取方、报错与清单都只认这个路径；除承载整份文档的 `HELUO_RELEASE_CONFIG` 外，没有 `HELUO_` 键名，也没有逐键的环境变量。
 - 声明只有一个文件。一个键对应一个标量、一处声明；取值落在它路径所指的配置字段上。除企业底座外，随员工包交付的插件都是桌面扩展，登记在同一个文件里；哪些随包、适用哪个网络，是仓库构建配置文件 `deploy/build.json` 里的键（§4.4），不是文档里的键。
-- 扩展只走一条通道。每个桌面扩展由员工包作业构建一次，随员工包交付，不单独发布；终端资产只有企业底座。
+- 扩展只走一条通道。每个桌面扩展由员工包作业构建一次，随员工包交付，不单独发布；草稿上没有插件 tarball。
 - 新增一个键不改工作流。管理员在这个插件的段里加一行；工作流只有一个映射行，把整份文档交给员工包作业的暂存步骤。
 - 管理员照 `node scripts/env-contract.mjs report` 录入，在 `template` 输出的骨架上填写，保存前用 `validate` 核对；文档的形状与每个键的说明另由 `schema` 生成为 JSON Schema `docs/contracts/release-config.schema.json`，在文档里写 `$schema` 指向它，编辑器即补全键名并标出不合形状的写法。这些命令都只输出路径与说明，不输出取值。
 - 私有配置在制包时写入私版制品，公版制品保持中性。
@@ -62,7 +62,6 @@
 | 登记表 | 声明里 `build.extensions` 一项：每个桌面扩展的包名、它在员工包里的短名（`role`），以及它能否限定网络；插件目录名由包名去掉作用域得出 |
 | 插件目录名 | 插件的包名去掉作用域，即它在 `packages/` 下的目录，如 `@heluo/forge-plugin-xiaoyuan` 是 `forge-plugin-xiaoyuan`；构建配置文件用它称呼一个插件 |
 | 构建配置文件 | `deploy/build.json`：仓库里写明哪些桌面扩展随包、各自适用哪个网络的文件，随代码评审；它不是取值入口（§4.4） |
-| 终端资产 | 草稿 Release 上供终端单独下载的插件 tarball，只有企业底座一个 |
 | 员工包 | 统一构建产出的交付包，含插件、安装器和统一配置文件 |
 | 统一配置文件 | 员工包根的 `enterprise-config.json`，承载构建收到的全部非密钥取值；安装器把它复制到 profile 根目录 |
 | 公版制品 | 配置中性的公开制品 |
@@ -119,7 +118,7 @@
 |---|---|---|---|---|---|
 | IAM 登录 | `plugin.iam.` 加 `authMode`、`issuer`、`discoveryUrl`、`revocationEndpoint`、`clientId`、`scopes`、`callbackPort`、`callbackAddress`、`clientAuthMethod`、`clientSecretRef`、`secrets.clientSecret`、`allowInsecureHttp`、`managedModels.baseURL`、`defaultProvider` | 14 | 私有配置 13，密钥 1 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份；密钥走员工包的密钥清单 |
 | IAM 分网网关 | `plugin.iam.dev` 和 `plugin.iam.office` 下各有 `managedModels.baseURL`、`gatewayConsoleUrl` | 4 | 私有配置 | 是 | 统一配置文件的 `config.iam.dev` 和 `config.iam.office`。四项成组填写，须提供两个区域入口和共用的 `defaultProvider`，不得混填全局网关与控制台地址。[配置示例](../architecture/enterprise-config-end-to-end.md#42-填写规则) |
-| IAM 其余 | `plugin.iam.` 加 `authorizationEndpoint`、`tokenEndpoint`、`jwksUri`、`userInfoEndpoint`、`endSessionEndpoint`、`profileFields`、`redirectPath`、`postLogoutRedirectUri`、`gatewayResource`、`gatewayConsoleUrl`、`gatewayCredentialGuideUrl`、`defaultModel`、`modelStreamIdleTimeoutMs`、`modelStreamMaxRetries`、`maxContextWindow` | 15 | 私有配置 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份 |
+| IAM 其余 | `plugin.iam.` 加 `authorizationEndpoint`、`tokenEndpoint`、`jwksUri`、`userInfoEndpoint`、`profileFields`、`redirectPath`、`gatewayResource`、`gatewayConsoleUrl`、`gatewayCredentialGuideUrl`、`defaultModel`、`modelStreamIdleTimeoutMs`、`modelStreamMaxRetries`、`maxContextWindow` | 13 | 私有配置 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份。已退役的 RP 登出键 `plugin.iam.endSessionEndpoint` 与 `plugin.iam.postLogoutRedirectUri` 随非壳登录形态移除一并从声明删除，文档携带即按未知键拒绝并指出键名；`config.iam` 段携带 `logoutMode` 等已移除键时由 IAM 在加载时以 `IAM_CONFIG_INVALID` 指出键名 |
 | 登录页显示名 | `common.desktop.iamDisplayName` | 1 | 私有配置 | 是 | 统一配置文件的 `config.desktop.presentation` |
 | 壳内登录会话 | `common.desktop.iam.` 加 `sessionReuse`、`trustedOpenOrigins`、`trustedOpenCallbacks` | 3 | 私有配置 | 是 | 统一配置文件的 `config.desktop.iam`；后两项是 `插件包名=地址` 的列表，构建时按插件归组并交壳的读取器判定，登记而未开 `sessionReuse` 即拒绝 |
 | 桌面更新 | `common.desktop.` 加 `feedUrl`、`dev.feedUrl`、`office.feedUrl`、`channel`、`publicKey`、`allowInsecureHttp` | 6 | 私有配置 | 是 | `config.desktop.update`。共用地址与分网地址互斥。分网需两网地址和 `common.networkZones` 两个入口，通道、公钥和 HTTP 开关共用。[配置示例](../architecture/enterprise-config-end-to-end.md#42-填写规则) |

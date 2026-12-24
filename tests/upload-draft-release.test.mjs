@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { releaseBodySha256 } from '../scripts/lib/changelog.mjs';
 import { DESKTOP_EXTENSION_REGISTRY } from '../scripts/lib/release-config.mjs';
 import { RELEASE_MANIFEST_FILE } from '../scripts/lib/release-manifest.mjs';
-import { listAssets, MANAGED_TARBALL, managedTarballName, parseArguments, ReleaseUploadError, uploadDraftRelease } from '../scripts/upload-draft-release.mjs';
+import { listAssets, MANAGED_TARBALL, parseArguments, ReleaseUploadError, uploadDraftRelease } from '../scripts/upload-draft-release.mjs';
 
 // Assembled at runtime and deliberately unlike a real token format: the public
 // source archive is scanned without the test-line exemption.
@@ -216,7 +216,6 @@ test('site pruning is available only for an employee ZIP and optional Release ma
   const employeeWithManifest = directory(t, { [EMPLOYEE_ZIP]: 'bytes', [RELEASE_MANIFEST_FILE]: '{}' });
   await rejects(run(github, wrong, { pruneSitePackage: true }), 'BAD_ARGUMENT');
   await rejects(run(github, extra, { pruneSitePackage: true }), 'BAD_ARGUMENT');
-  await rejects(run(github, employee, { pruneSitePackage: true, pruneTarballs: true }), 'BAD_ARGUMENT');
   assert.deepEqual(github.calls, []);
   const allowed = fakeGitHub({ releases: [rebuildDraft()] });
   assert.equal((await run(allowed, employeeWithManifest, { pruneSitePackage: true })).employeeAssetId > 0, true);
@@ -422,42 +421,6 @@ test('a draft body changed after the note update fails the readback', async (t) 
   );
 });
 
-test('the standalone plugin job attaches the guide beside the TGZ on the same draft', { skip: process.platform === 'win32' }, async (t) => {
-  const workflow = readFileSync(new URL('../.github/workflows/release-bundle.yml', import.meta.url), 'utf8');
-  const pluginJob = /^  attach-standalone-plugin-assets:\n([\s\S]*?)(?=^  [\w-]+:\n)/mu.exec(workflow)?.[1];
-  assert.ok(pluginJob);
-  const stage = /^      - name: Stage the developer integration guide\n        run: \|\n((?: {10}[^\n]+\n)+)/mu.exec(pluginJob);
-  assert.ok(stage);
-  assert.match(pluginJob.slice(stage.index + stage[0].length), /node scripts\/upload-draft-release\.mjs[\s\S]+--directory "\$RUNNER_TEMP\/upload"/u);
-
-  const runnerTemp = directory(t, {});
-  const uploadDir = join(runnerTemp, 'upload');
-  mkdirSync(uploadDir);
-  const tgzName = 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz';
-  const guideName = 'heluo-forge-enterprise-plugin-guide.md';
-  writeFileSync(join(uploadDir, tgzName), 'existing TGZ bytes');
-  const stageResult = spawnSync('bash', ['-e', '-c', stage[1]], {
-    cwd: fileURLToPath(new URL('../', import.meta.url)),
-    encoding: 'utf8',
-    env: { PATH: process.env.PATH, RUNNER_TEMP: runnerTemp },
-  });
-  assert.equal(stageResult.status, 0, stageResult.error?.message ?? stageResult.stderr);
-  const guideBytes = readFileSync(join(uploadDir, guideName));
-  assert.deepEqual(guideBytes, readFileSync(new URL('../deploy/clients/enterprise-plugin-quickstart.md', import.meta.url)));
-  const guide = guideBytes.toString('utf8');
-  assert.doesNotMatch(guide, /https?:\/\/[^\s)<>`]+\.tgz\b/iu);
-  assert.equal((guide.match(/^```mermaid$/gmu) ?? []).length, 2);
-
-  const source = { id: 42, name: EMPLOYEE_ZIP, size: 9 };
-  const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [source, { id: 43, name: guideName, size: 3 }] }] });
-  await run(github, uploadDir, { expectReleaseId: 7, expectSourceAssetId: source.id, expectSourceAssetName: source.name, pruneTarballs: true });
-  assert.deepEqual(github.of('POST', /\/assets$/u).map((call) => [call.query, call.body.toString('utf8')]), [
-    [`?name=${tgzName}`, 'existing TGZ bytes'],
-    [`?name=${guideName}`, guide],
-  ]);
-  assert.deepEqual(github.of('DELETE', /./u).map((call) => call.path), [`/repos/${REPO}/releases/assets/43`]);
-});
-
 test('an upload bound to a release id refuses a different draft', async (t) => {
   const draft = (id) => ({ id, tag_name: TAG, draft: true, upload_url: uploadUrlOf(id), assets: [] });
   const dir = directory(t, { 'a.zip': '01234567' });
@@ -510,49 +473,11 @@ test('an upload bound to the source asset refuses a replaced employee package', 
   assert.equal(parseArguments(['--tag', TAG, '--directory', 'd', '--expect-source-asset-id', '43']).expectSourceAssetId, 43);
 });
 
-test('a stale plugin tarball is pruned after the uploads, and only when asked', async (t) => {
-  const draft = {
-    id: 7,
-    tag_name: TAG,
-    draft: true,
-    upload_url: uploadUrlOf(7),
-    assets: [
-      // Left by an earlier build, when an extension was still attached beside the install unit.
-      { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 },
-      { id: 16, name: 'heluo-forge-plugin-skills-manager-1.2.3.tgz', size: 9 },
-      { id: 12, name: 'heluo-forge-employee-assets.zip', size: 9 },
-      { id: 13, name: 'heluo-forge-enterprise-v1.2.3-mac-arm64.dmg', size: 9 },
-      // Someone else's tarball: not named after a package this job installs.
-      { id: 15, name: 'release-tools-1.0.0.tgz', size: 9 },
-      { id: 14, name: 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz', size: 9 },
-    ],
-  };
-  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
-
-  const pruned = fakeGitHub({ releases: [structuredClone(draft)] });
-  await run(pruned, dir, { pruneTarballs: true });
-  for (const id of [11, 16]) {
-    assert.deepEqual(pruned.of('DELETE', new RegExp(`/releases/assets/${id}$`, 'u')).length, 1, `asset ${id} is removed`);
-  }
-  assert.deepEqual(pruned.state.releases[0].assets.map((asset) => asset.name), [
-    'heluo-forge-employee-assets.zip',
-    'heluo-forge-enterprise-v1.2.3-mac-arm64.dmg',
-    'release-tools-1.0.0.tgz',
-    'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz',
-  ]);
-
-  // Without the flag nothing is pruned: the default stays non-destructive.
-  const plain = fakeGitHub({ releases: [structuredClone(draft)] });
-  await run(plain, dir);
-  assert.equal(plain.of('DELETE', /\/assets\/11$/u).length, 0);
-  assert.equal(plain.state.releases[0].assets.length, 6);
-});
-
-test('the tarballs pruning recognises are the ones the build can name: the install unit and every extension of the registry', () => {
+test('the tarballs the draft refuses are the ones the build can name: the enterprise base and every extension of the registry', () => {
   // The list is read from the registry, so there is no second one to keep equal; this pins
   // that a role added to the registry is recognised, and that nothing else is claimed.
   const packages = ['@heluo/forge-enterprise-bundle', ...DESKTOP_EXTENSION_REGISTRY.map(({ package: name }) => name)];
-  assert.deepEqual(packages.map((name) => managedTarballName(name, '1.2.3')), [
+  assert.deepEqual(packages.map((packageName) => `heluo-forge-${packageName.replace('@heluo/forge-', '')}-1.2.3.tgz`), [
     'heluo-forge-enterprise-bundle-1.2.3.tgz',
     'heluo-forge-engineering-bundle-1.2.3.tgz',
     'heluo-forge-plugin-xiaoyuan-1.2.3.tgz',
@@ -564,7 +489,7 @@ test('the tarballs pruning recognises are the ones the build can name: the insta
     'heluo-forge-plugin-wps-1.2.3.tgz',
   ]);
   for (const packageName of packages) {
-    assert.equal(MANAGED_TARBALL.test(managedTarballName(packageName, '1.2.3-corp.1')), true, packageName);
+    assert.equal(MANAGED_TARBALL.test(`heluo-forge-${packageName.replace('@heluo/forge-', '')}-1.2.3-corp.1.tgz`), true, packageName);
   }
   // Nothing else: another publisher's tarball, the employee package, an installer, a name that
   // only starts like one, or one reached through a directory.
@@ -637,11 +562,10 @@ test('a rollback removes the assets this run created, never a namesake', async (
   assert.deepEqual(remaining.sort(), [77, 999]);
 });
 
-test('a rollback that cannot remove its assets says so, and the source package is not pruned', async (t) => {
+test('a rollback that cannot remove its assets says so', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
-  const stale = { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 };
   const github = fakeGitHub({
-    releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, stale] }],
+    releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }],
     faults: { delete: 403 },
   });
   const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
@@ -659,13 +583,10 @@ test('a rollback that cannot remove its assets says so, and the source package i
   };
 
   await rejects(
-    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, expectSourceAssetName: employee.name, pruneTarballs: true }),
+    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, expectSourceAssetName: employee.name }),
     'SOURCE_ASSET_MISMATCH',
     /could not be removed and are still attached/u,
   );
-  // Pruning must wait for the source check: the stale tarball still matches the
-  // package that is on the draft now.
-  assert.equal(github.state.releases[0].assets.some((asset) => asset.id === 11), true, 'the stale tarball was pruned despite the drift');
 });
 
 test('a failed upload removes the assets already attached by this run', async (t) => {
@@ -693,7 +614,7 @@ test('a failed upload removes the assets already attached by this run', async (t
   assert.deepEqual(ids, [42], 'an asset from the failed run was left on the draft');
 });
 
-test('a Release published while the assets upload stops the run before any pruning', async (t) => {
+test('a Release published while the assets upload stops the run', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const stale = { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, stale] }] });
@@ -710,11 +631,11 @@ test('a Release published while the assets upload stops the run before any pruni
   };
 
   await rejects(
-    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, pruneTarballs: true }),
+    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42 }),
     'RELEASE_PUBLISHED',
     /was published while the assets were attached/u,
   );
-  assert.equal(github.of('DELETE', /\/releases\/assets\/11$/u).length, 0, 'a published Release was pruned');
+  assert.equal(github.of('DELETE', /\/releases\/assets\/\d+$/u).length, 0, 'a published Release was touched');
 });
 
 test('a package swapped after the first read-back is caught by the final check', async (t) => {
@@ -845,25 +766,6 @@ test('a replaced asset of the same name and size fails the final check', async (
   await rejects(run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42 }), 'ASSET_MISMATCH', /this run uploaded/u);
 });
 
-test('the old tarball is pruned only after the new one is verified on the Release', async (t) => {
-  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
-  const stale = { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 };
-  const github = fakeGitHub({
-    releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, stale] }],
-    // The upload answers 201 but lands short: the new asset does not match.
-    faults: { resize: -3 },
-  });
-  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
-
-  await rejects(run(github, dir, { expectReleaseId: 7, expectSourceAssetId: 42, pruneTarballs: true }), 'ASSET_MISMATCH', /were removed/u);
-  assert.equal(github.of('DELETE', /\/releases\/assets\/11$/u).length, 0, 'the old tarball was pruned before the new one was verified');
-  // The asset that did not match is not left behind either; the stale one stays,
-  // because pruning is what would have removed it and pruning never ran.
-  const names = github.state.releases[0].assets.map((asset) => asset.name);
-  assert.equal(names.includes('heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz'), false);
-  assert.equal(names.includes('heluo-forge-engineering-bundle-0.1.0.tgz'), true);
-});
-
 test('a package swapped between two uploads stops the next one', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
@@ -915,64 +817,6 @@ test('an unbound upload keeps what it already attached when a later file fails',
   await rejects(run(github, dir, { fetchImpl, expectReleaseId: 7 }), 'ASSET_UPLOAD_FAILED', /are still attached/u);
   assert.equal(github.of('DELETE', /\/releases\/assets\/\d+$/u).length, 0);
   assert.equal(github.state.releases[0].assets.filter((asset) => asset.name.endsWith('.tgz')).length, 1);
-});
-
-test('pruning works from the fresh snapshot when a stale tarball disappears', async (t) => {
-  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
-  const stale = { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 };
-  const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, stale] }] });
-  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
-
-  // Someone removed the stale tarball while this run was uploading: the id from
-  // the pre-upload snapshot is gone, and deleting it again would 404.
-  let removed = false;
-  const fetchImpl = async (url, init = {}) => {
-    const response = await github.fetchImpl(url, init);
-    if (!removed && (init.method ?? 'GET') === 'POST' && /\/assets$/u.test(new URL(url).pathname)) {
-      removed = true;
-      github.state.releases[0].assets = github.state.releases[0].assets.filter((asset) => asset.id !== 11);
-    }
-    return response;
-  };
-
-  const receipt = await run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, pruneTarballs: true });
-  assert.equal(receipt.releaseId, 7);
-  assert.deepEqual(github.state.releases[0].assets.map((asset) => asset.name).sort(), [
-    'heluo-forge-employee-assets.zip',
-    'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz',
-  ]);
-});
-
-test('a package swapped between two prunings leaves the rest in place', async (t) => {
-  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
-  const staleOne = { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 };
-  const staleTwo = { id: 12, name: 'heluo-forge-engineering-bundle-0.0.9.tgz', size: 9 };
-  const github = fakeGitHub({
-    releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, staleOne, staleTwo] }],
-  });
-  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
-
-  // The first removal frees the name; then the employee package is replaced.
-  let deletes = 0;
-  const fetchImpl = async (url, init = {}) => {
-    if ((init.method ?? 'GET') === 'DELETE') {
-      deletes += 1;
-      const response = await github.fetchImpl(url, init);
-      if (deletes === 1) {
-        const release = github.state.releases[0];
-        release.assets = release.assets.filter((asset) => asset.id !== 42).concat({ id: 77, name: employee.name, size: 9 });
-      }
-      return response;
-    }
-    return github.fetchImpl(url, init);
-  };
-
-  await rejects(
-    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, expectSourceAssetName: employee.name, pruneTarballs: true }),
-    'SOURCE_ASSET_MISMATCH',
-    /were left in place/u,
-  );
-  assert.equal(github.state.releases[0].assets.some((asset) => asset.id === 12), true, 'pruning continued past the swap');
 });
 
 test('a Release published before the final check ends the run without a rollback', async (t) => {

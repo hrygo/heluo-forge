@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createIamService } from '../src/service.mjs';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 
 const now = Date.parse('2030-01-01T00:00:00.000Z');
@@ -26,7 +26,7 @@ function pauseRead(credentials, fail = false) {
   let paused = false;
   credentials.readRecord = async (key) => {
     const record = await read(key);
-    if (key === GRANT_KEY && !paused) {
+    if (key === DESKTOP_GRANT_KEY && !paused) {
       paused = true;
       entered.resolve();
       await released.promise;
@@ -217,7 +217,7 @@ test('an older sync cannot revive a grant after a newer sync confirms it absent'
   t.after(() => { gate.release(); return service.dispose(); });
   const pending = service.syncFromStore();
   await gate.entered;
-  await credentials.deleteRecord(GRANT_KEY);
+  await credentials.deleteRecord(DESKTOP_GRANT_KEY);
   assert.equal((await service.syncFromStore()).signedIn, false);
   gate.release();
   assert.equal((await pending).signedIn, false);
@@ -232,7 +232,7 @@ test('starting another read does not starve a still-current completed sync', asy
   let reads = 0;
   credentials.readRecord = async (key) => {
     const record = await read(key);
-    if (key === GRANT_KEY) {
+    if (key === DESKTOP_GRANT_KEY) {
       const gate = gates[reads++];
       if (gate) { gate.entered.resolve(); await gate.released.promise; }
     }

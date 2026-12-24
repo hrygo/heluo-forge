@@ -8,9 +8,6 @@ import { grantIdentity, refreshBaseId } from './session-identity.mjs';
 import { inspectSessionRecord, sessionView } from './session-read.mjs';
 import { isAccessExpired } from './record.mjs';
 
-/** The record key the IAM service uses for its session (see store.mjs). */
-export const SESSION_RECORD_KEY = 'heluo-iam/session';
-
 /** Interpret the same validated grant format as the Host store. */
 export function classifySessionRecord(record) {
   const session = inspectSessionRecord(record);

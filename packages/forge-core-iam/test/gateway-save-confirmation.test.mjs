@@ -5,7 +5,7 @@ import { apply } from '../src/index.mjs';
 import { createManagedModelRuntime } from '../src/managed-models.mjs';
 import { createServiceGateway } from '../src/service-gateway.mjs';
 import { createIamService } from '../src/service.mjs';
-import { createGatewayCredentialStore, createGrantStore, GATEWAY_RECORD_KEY, GRANT_KEY } from '../src/store.mjs';
+import { createGatewayCredentialStore, createGrantStore, GATEWAY_RECORD_KEY, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { createAtomicGatewayFixture, seedGateway } from './support/atomic-gateway.mjs';
 import { isolateHostDiagnostics } from './support/isolated-host-diagnostics.mjs';
 
@@ -172,7 +172,7 @@ test('a gateway replacement while the post-commit identity read waits cannot con
   let pause = true;
   f.credentials.readRecord = async (key) => {
     const record = await read(key);
-    if (key === GRANT_KEY && f.adapter.commits > 0 && pause) {
+    if (key === DESKTOP_GRANT_KEY && f.adapter.commits > 0 && pause) {
       pause = false;
       entered.resolve();
       await release.promise;

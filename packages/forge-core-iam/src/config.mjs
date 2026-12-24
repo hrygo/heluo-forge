@@ -37,6 +37,10 @@ const FORBIDDEN_AUTH_FIELDS = [
   'pkce', 'pkceMethod', 'codeChallengeMethod', 'code_challenge_method', 'disablePkce',
 ];
 
+// RP sign-out left with the web login. A profile that still names one of its keys is refused
+// by name: read as an unknown key, it would turn an RP sign-out profile into a local one unnoticed.
+const RETIRED_RP_SIGNOUT_FIELDS = ['logoutMode', 'endSessionEndpoint', 'postLogoutRedirectUri'];
+
 export const NETWORK_ZONE_IDS = Object.freeze(['dev', 'office']);
 export const hasGatewayZones = (config) => NETWORK_ZONE_IDS.some(zone => Object.hasOwn(config, zone));
 
@@ -54,14 +58,12 @@ export const CONFIG_FIELDS = [
   'jwksUri',
   'revocationEndpoint',
   'revocationMode',
-  'endSessionEndpoint',
   'userInfoEndpoint',
   'clientId',
   'scopes',
   'redirectPath',
   'callbackPort',
   'callbackAddress',
-  'postLogoutRedirectUri',
   'redirectUri',
   'gatewayResource',
   'gatewayConsoleUrl',
@@ -81,7 +83,6 @@ export const CONFIG_FIELDS = [
   'modelStreamIdleTimeoutMs',
   'modelStreamMaxRetries',
   'maxContextWindow',
-  'logoutMode',
   'requireExclusive',
 ];
 
@@ -92,10 +93,8 @@ const STRING_FIELDS = [
   'tokenEndpoint',
   'jwksUri',
   'revocationEndpoint',
-  'endSessionEndpoint',
   'userInfoEndpoint',
   'clientId',
-  'postLogoutRedirectUri',
   'redirectUri',
   'gatewayResource',
   'gatewayConsoleUrl',
@@ -127,12 +126,10 @@ const DEFAULTS = {
   jwksUri: '',
   revocationEndpoint: '',
   revocationMode: 'access_token_query',
-  endSessionEndpoint: '',
   userInfoEndpoint: '',
   clientId: '',
   scopes: ['openid', 'profile', 'offline_access'],
   redirectPath: '/iam/callback',
-  postLogoutRedirectUri: '',
   redirectUri: '',
   gatewayResource: '',
   gatewayConsoleUrl: '',
@@ -157,7 +154,6 @@ const DEFAULTS = {
   modelStreamIdleTimeoutMs: DEFAULT_MODEL_STREAM_IDLE_MS,
   modelStreamMaxRetries: DEFAULT_MODEL_STREAM_RETRIES,
   maxContextWindow: MAX_USER_CONTEXT_WINDOW,
-  logoutMode: 'local',
   requireExclusive: true,
 };
 
@@ -221,6 +217,9 @@ export function validateConfig(input) {
 
   for (const key of FORBIDDEN_AUTH_FIELDS) {
     if (Object.hasOwn(source, key)) issues.push(issue(key, 'authentication overrides and PKCE switches are not supported'));
+  }
+  for (const key of RETIRED_RP_SIGNOUT_FIELDS) {
+    if (Object.hasOwn(source, key)) issues.push(issue(key, 'RP sign-out configuration is removed; delete this key'));
   }
   if (source.configFrom !== undefined && source.configFrom !== null) {
     if (!['patch', 'unified-file'].includes(source.configFrom)) {
@@ -404,12 +403,6 @@ export function validateConfig(input) {
     }
   }
 
-  if (value.postLogoutRedirectUri) {
-    if (!parseHttpUrl(value.postLogoutRedirectUri)) {
-      issues.push(issue('postLogoutRedirectUri', 'postLogoutRedirectUri must be an absolute HTTP or HTTPS URL'));
-    }
-  }
-
   for (const field of ['gatewayConsoleUrl', 'gatewayCredentialGuideUrl']) {
     if (!value[field]) continue;
     if (!validGatewayLink(value[field])) {
@@ -455,24 +448,12 @@ export function validateConfig(input) {
     }
   }
 
-  if (source.logoutMode !== undefined && source.logoutMode !== null) {
-    if (source.logoutMode !== 'local' && source.logoutMode !== 'rp') {
-      issues.push(issue('logoutMode', 'logoutMode must be local or rp'));
-    } else {
-      value.logoutMode = source.logoutMode;
-    }
-  }
-
   if (source.requireExclusive !== undefined && source.requireExclusive !== null) {
     if (typeof source.requireExclusive !== 'boolean') {
       issues.push(issue('requireExclusive', 'requireExclusive must be a boolean'));
     } else {
       value.requireExclusive = source.requireExclusive;
     }
-  }
-
-  if (value.logoutMode === 'rp' && !value.endSessionEndpoint && !value.discoveryUrl) {
-    issues.push(issue('endSessionEndpoint', 'RP-initiated logout requires endSessionEndpoint or discoveryUrl'));
   }
 
   const managed = validateManagedModels(source.managedModels);

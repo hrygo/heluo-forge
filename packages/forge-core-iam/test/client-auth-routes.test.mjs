@@ -2,13 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createIamRoutes } from '../src/routes.mjs';
-import { GRANT_KEY } from '../src/store.mjs';
+import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { confidentialHarness, signIn } from './support/client-auth-service.mjs';
 
 async function request(handler, method, path, body) {
   const req = new EventEmitter();
   req.method = method; req.url = path;
   req.headers = { 'x-forge-iam-request': '1', 'content-type': 'application/json',
+    // The desktop shell is the only login presentation; only sign-in reads this.
+    'x-forge-iam-desktop': '1',
     host: '127.0.0.1:4567', origin: 'http://127.0.0.1:4567', 'sec-fetch-site': 'same-origin' };
   req.destroy = () => {};
   const res = { statusCode: 0, headers: {}, headersSent: false, text: '',
@@ -31,7 +33,7 @@ for (const [code, status] of [['IAM_CLIENT_AUTH_UNVERIFIED', 503], ['IAM_CLIENT_
       if (code === 'IAM_CLIENT_AUTH_CHANGED') h.fixture.replace();
       else {
         const grant = structuredClone(await h.record()); grant.authContext.method = 'client_secret_post';
-        await h.credentials.modifyRecord(GRANT_KEY, () => ({ kind: 'grant', payload: grant }));
+        await h.credentials.modifyRecord(DESKTOP_GRANT_KEY, () => ({ kind: 'grant', payload: grant }));
       }
     }
     const body = { key: `uag-${'a'.repeat(32)}` };
