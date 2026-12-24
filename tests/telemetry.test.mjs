@@ -14,6 +14,7 @@ import { mountTelemetry } from '../packages/forge-enterprise-bundle/src/telemetr
 import { employeeLabels, validEvent, validData, mappings } from '../packages/forge-enterprise-bundle/src/telemetry/schema.mjs';
 import { parseTelemetryConfig } from '../packages/forge-enterprise-bundle/src/telemetry/config.mjs';
 import { createSender, classifyBatch, bulkBody } from '../packages/forge-enterprise-bundle/src/telemetry/transport.mjs';
+import { createSummaryReader } from '../packages/forge-enterprise-bundle/src/telemetry/reader.mjs';
 import { openQueue } from '../services/forge-desktop/src/telemetry/store.mjs';
 import { crashEvent } from '../services/forge-desktop/src/telemetry/crash.mjs';
 import { desktopTelemetry } from '../services/forge-desktop/src/telemetry/index.mjs';
@@ -50,15 +51,18 @@ function fixture(dir) {
   return { ctx, emit: events.emit.bind(events), login: name => { subject = name; }, close: () => disposers.forEach(fn => fn()) };
 }
 
-test('ES nodes allow HTTP and shared origins while preserving per-zone order', () => {
+test('ES nodes allow HTTP, reverse-proxy base paths, and shared origins while preserving per-zone order', () => {
   const shared = 'http://es.corp.example:9200';
+  const proxied = 'http://proxy.corp.example/api/telemetry';
   const office = config.office.clusterNodes;
   assert.deepEqual(parseTelemetryConfig({
     ...config, dev: { clusterNodes: shared }, office: { clusterNodes: shared },
   }), { clusterName: 'test', dev: [shared], office: [shared] });
   assert.deepEqual(parseTelemetryConfig({
-    ...config, dev: { clusterNodes: office + ', ' + shared + ', ' + office + '/' },
-  }), { clusterName: 'test', dev: [office, shared], office: [office] });
+    ...config,
+    dev: { clusterNodes: `${office}, ${shared}, ${office}/, ${proxied}/` },
+    office: { clusterNodes: `${proxied}, ${proxied}/` },
+  }), { clusterName: 'test', dev: [office, shared, proxied], office: [proxied] });
 });
 
 test('IAM, node allowlist and payload schema fail closed', () => {
@@ -72,7 +76,7 @@ test('IAM, node allowlist and payload schema fail closed', () => {
   assert.equal(employee(fx.ctx.iam), null);
   assert.equal(employee({}), null);
   for (const clusterNodes of ['ftp://a.corp.example', 'https://svc-ci@[::1]', 'https://a.corp.example/?x=y',
-    'https://a.corp.example/data', 'http://svc-ci@[::1]', 'http://a.corp.example/#fragment', '']) {
+    'https://a.corp.example//data', 'http://svc-ci@[::1]', 'http://a.corp.example/#fragment', '']) {
     assert.equal(parseTelemetryConfig({ ...config, dev: { clusterNodes } }), null);
   }
   assert.ok(validEvent(event()));
@@ -876,4 +880,78 @@ test('strict legacy indices retry only the rejected anonymous crash without opti
   assert.deepEqual(sent, [[crash, second], [{ ...crash, data: { action: 'crash', outcome: 'failed' } }]]);
   assert.deepEqual(result, { accepted: [second.event_id], dropped: [crash.event_id], retry: false });
   assert.deepEqual(warnings, ['ES_CRASH_UNMAPPED']);
+});
+
+test('sender and summary reader preserve reverse-proxy base paths without double slashes', async () => {
+  const parsed = parseTelemetryConfig({
+    clusterName: 'proxy-test',
+    dev: { clusterNodes: 'https://proxy.corp.example/api/telemetry/' },
+    office: { clusterNodes: 'http://proxy.corp.example/aic/api/telemetry/' },
+  });
+  assert.deepEqual(parsed, {
+    clusterName: 'proxy-test',
+    dev: ['https://proxy.corp.example/api/telemetry'],
+    office: ['http://proxy.corp.example/aic/api/telemetry'],
+  });
+  const credentials = fixture().ctx.credentials;
+  const bulkUrls = [];
+  const send = createSender({
+    nodes: parsed.office, zone: 'office', credentials, currentUser: () => userId,
+    fetchImpl: async (url, { body }) => {
+      bulkUrls.push(url);
+      const idLine = JSON.parse(body.trim().split('\n')[0]).create._id;
+      return Response.json({ items: [{ create: { _id: idLine, status: 201 } }] });
+    },
+  });
+  const row = event();
+  const sent = await send([row], new AbortController().signal);
+  assert.deepEqual(sent.accepted, [row.event_id]);
+  assert.deepEqual(bulkUrls, ['http://proxy.corp.example/aic/api/telemetry/_bulk']);
+
+  const readUrls = [];
+  const read = createSummaryReader({
+    nodes: parsed.office, credentials,
+    fetchImpl: async (url) => {
+      readUrls.push(url);
+      if (url.includes('/_field_caps')) {
+        return Response.json({
+          fields: {
+            user_id: { keyword: { searchable: true, aggregatable: true } },
+            event_type: { keyword: { searchable: true, aggregatable: true } },
+            'data.outcome': { keyword: { searchable: true, aggregatable: true } },
+            'data.task_type': { keyword: { searchable: true, aggregatable: true } },
+            'data.model_id': { keyword: { searchable: true, aggregatable: true } },
+            'data.action': { keyword: { searchable: true, aggregatable: true } },
+            'data.feature_type': { keyword: { searchable: true, aggregatable: true } },
+            'data.feature_id': { keyword: { searchable: true, aggregatable: true } },
+            'data.skill_name': { keyword: { searchable: true, aggregatable: true } },
+          },
+        });
+      }
+      const zero = {
+        doc_count: 0,
+        conversation: { sessions: { value: 0 }, messages: { value: 0 } },
+        turns: {
+          doc_count: 0,
+          completed: { doc_count: 0, duration: { value: null }, total: { value: 0 } },
+          cancelled: { doc_count: 0 },
+        },
+        tools: { calls: { value: 0 } },
+        experts: { calls: { value: 0 } },
+        skills: { calls: { value: 0 }, kinds: { value: 0 }, legacy: { kinds: { value: 0 } } },
+        models: { doc_count: 0, names: { sum_other_doc_count: 0, buckets: [] } },
+      };
+      return Response.json({
+        timed_out: false,
+        _shards: { failed: 0, successful: 1 },
+        aggregations: { periods: { buckets: { today: zero, last7Days: zero, last30Days: zero } } },
+      });
+    },
+  });
+  const now = Date.parse('2026-12-24T04:00:00.000Z');
+  const summary = await read(userId, new AbortController().signal, now, () => userId);
+  assert.equal(summary.today.empty, true);
+  assert.equal(readUrls.length, 2);
+  assert.match(readUrls[0], /^http:\/\/proxy\.corp\.example\/aic\/api\/telemetry\/heluo-telemetry-[^/]+\/_field_caps\?/u);
+  assert.match(readUrls[1], /^http:\/\/proxy\.corp\.example\/aic\/api\/telemetry\/heluo-telemetry-[^/]+\/_search\?/u);
 });

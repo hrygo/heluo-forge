@@ -8,8 +8,9 @@ function nodes(value) {
     if (!/^https?:\/\//u.test(raw) || /[?#@\s\\]/u.test(raw)) return null;
     let url;
     try { url = new URL(raw); } catch { return null; }
-    if (url.username || url.password || url.pathname !== '/') return null;
-    list.push(url.origin);
+    if (url.username || url.password || url.search || url.hash || /\/{2,}/u.test(url.pathname)) return null;
+    const basePath = url.pathname.replace(/\/+$/u, '');
+    list.push(url.origin + basePath);
   }
   return [...new Set(list)];
 }
