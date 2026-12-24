@@ -51,14 +51,16 @@ async function loadPlugin() {
   });
 }
 
-function makeCtx({ withSidebarRight = true, withBrowserTab = true } = {}) {
+function makeCtx({ withSidebarRight = true, withBrowserTab = true, withUiConversation = true, withTurnTail = true } = {}) {
   const tabs = [];
   const registered = [];
   const opened = [];
   const effects = [];
+  const definitions = [];
 
   const slots = {
-    inject: (_name, factory) => {
+    inject: (name, factory) => {
+      if (name === 'conversation.chat.turnTail' && !withTurnTail) return () => {};
       const dispose = factory();
       return typeof dispose === 'function' ? dispose : () => {};
     },
@@ -94,12 +96,22 @@ function makeCtx({ withSidebarRight = true, withBrowserTab = true } = {}) {
           },
           subscribe: () => () => {},
         },
+        ...(withUiConversation ? {
+          uiConversation: {
+            events: {
+              register: (def) => {
+                definitions.push(def);
+                return () => {};
+              },
+            },
+          },
+        } : {}),
       };
       return callback(scope);
     },
   };
 
-  return { ctx, tabs, registered, opened };
+  return { ctx, tabs, registered, opened, definitions };
 }
 
 test('右侧预览页签已移除：不注册页签定义与右侧槽位，也不导出 openPreview', async () => {
@@ -410,4 +422,153 @@ test('插件说明页与界面提示不出现应用密钥/凭据库等内部术�
       `${rel} 面向使用者，不应出现密钥实现术语`,
     );
   }
+});
+
+// ---------------------------------------------------------------------------
+// 最终回答下方的授权入口：`tool.call.toolview` 的卡片只在思考过程里显示，
+// 认证错误还要经会话引擎节点累计到 turn.data，再由 turnTail 渲染一次。
+// ---------------------------------------------------------------------------
+
+test('回答下方注册授权入口：认证错误来自本轮 tool/result 的 meta 快照', async () => {
+  const plugin = await loadPlugin();
+  const { ctx, registered, definitions } = makeCtx();
+  plugin.apply(ctx);
+
+  const tail = registered.find((r) => r.meta.name === 'conversation.chat.turnTail');
+  assert.ok(tail, '最终结果下方应有轮次尾槽位');
+  assert.equal(tail.meta.id, 'forge-docs-auth');
+  assert.equal(tail.component, plugin.AuthTurnCard);
+  assert.ok(definitions.includes(plugin.authTurnDefinition), '应注册宿主会话节点定义');
+
+  const def = plugin.authTurnDefinition;
+  const authEvent = {
+    type: 'tool/result',
+    data: {
+      turn: 7,
+      meta: {
+        kind: 'doc-error', code: 'DOCS_NOT_LOGGED_IN', reason: 'NOT_LOGGED_IN', message: '尚未连接云文档',
+      },
+    },
+  };
+  const match = def.match(authEvent);
+  assert.deepEqual(match, { id: '7', role: 'start' });
+  assert.equal(def.match({ type: 'tool/result', data: { meta: authEvent.data.meta } }), null, '没有轮次号不认');
+  assert.equal(def.match({ type: 'tool/call', data: { turn: 7, name: 'forge_docs_list' } }), null, '只看结果事件');
+
+  let state = def.start({}, { event: authEvent, ...match });
+  state = def.update({ state }, { event: authEvent, ...match });
+  const published = def.buildLocationData({ state }, 'turn', null);
+  assert.equal(published.kind, 'turn');
+  assert.equal(published.turn, 7);
+  assert.equal(published.key, 'forge-docs-auth');
+  assert.equal(published.value.error.code, 'DOCS_NOT_LOGGED_IN');
+  assert.equal(def.buildLocationData({ state }, 'step', null), null, '只挂到轮上，不挂到步上');
+  assert.equal(def.buildLocationData({ state }, 'turn', published), published, '结果没变不重新发布');
+
+  const t = (key) => key;
+  const turn = { data: { get: (key) => (key === 'forge-docs-auth' ? published.value : null) } };
+  const tree = plugin.AuthTurnCard({ turn, t });
+  const errorLine = tree.children.find((node) => typeof node.type === 'function');
+  assert.ok(errorLine, '轮次尾卡片应交由 ErrorLine 渲染');
+  assert.equal(errorLine.props.message, 'turn.auth.hint');
+  const btn = findNode(plugin.ErrorLine({ ...errorLine.props, t }), (node) => node.type === 'button');
+  assert.ok(btn, '回答下方应给出「云文档授权」按钮');
+  assert.equal(btn.children[0], 'account.login');
+});
+
+test('轮次尾只认本插件的认证错误，无错误时不渲染卡片', async () => {
+  const plugin = await loadPlugin();
+  const def = plugin.authTurnDefinition;
+  const t = (key) => key;
+  const network = {
+    type: 'tool/result',
+    data: { turn: 2, meta: { kind: 'doc-error', code: 'DOCS_NETWORK', reason: 'NETWORK_UNREACHABLE', message: '连不上' } },
+  };
+  let state = def.start({}, { event: network, ...def.match(network) });
+  assert.equal(state.error, null, '网络错误不应弹授权按钮');
+  const foreign = {
+    type: 'tool/result',
+    data: { turn: 2, meta: { kind: 'other', code: 'DOCS_NOT_LOGGED_IN' } },
+  };
+  state = def.update({ state }, { event: foreign, ...def.match(foreign) });
+  assert.equal(state.error, null, '非本插件 meta 不应误收');
+  assert.equal(def.buildLocationData({ state }, 'turn', null), null);
+  assert.equal(plugin.AuthTurnCard({ turn: { data: { get: () => null } }, t }), null, '无认证错误时不渲染卡片');
+
+  const reauth = {
+    type: 'tool/result',
+    data: { turn: 2, meta: { kind: 'doc-error', code: 'DOCS_NEED_REAUTH', reason: 'NEED_REAUTH', message: '授权失效' } },
+  };
+  state = def.update({ state }, { event: reauth, ...def.match(reauth) });
+  assert.equal(state.error.code, 'DOCS_NEED_REAUTH', '授权失效也要给重新授权入口');
+});
+
+test('turnTail 与 uiConversation 都就绪时过程区不再重复按钮；老宿主保留降级按钮', async () => {
+  const t = (key) => key;
+  const plugin = await loadPlugin();
+  const full = makeCtx();
+  plugin.apply(full.ctx);
+  const fullMeta = full.registered.find(
+    (r) => r.meta.name === 'tool.call.toolview' && r.meta.key === 'forge_docs_whoami',
+  ).meta;
+  assert.equal(fullMeta.inject().showLoginButton, false, '回答下方已有唯一入口，过程区不再重复');
+
+  const block = {
+    meta: { kind: 'doc-error', code: 'DOCS_NOT_LOGGED_IN', reason: 'NOT_LOGGED_IN', message: '尚未连接云文档' },
+  };
+  const hidden = plugin.WhoamiCard({ phase: 'result', t, showLoginButton: false, block });
+  const hiddenLine = hidden.children.find((node) => typeof node.type === 'function');
+  assert.equal(
+    findNode(plugin.ErrorLine({ ...hiddenLine.props, t }), (node) => node.type === 'button'),
+    null,
+    '过程区错误行只保留提示文本',
+  );
+
+  const legacyPlugin = await loadPlugin();
+  const legacy = makeCtx({ withUiConversation: false, withTurnTail: false });
+  legacyPlugin.apply(legacy.ctx);
+  const legacyMeta = legacy.registered.find(
+    (r) => r.meta.name === 'tool.call.toolview' && r.meta.key === 'forge_docs_whoami',
+  ).meta;
+  assert.equal(legacyMeta.inject().showLoginButton, true, '老宿主回落过程区按钮，不能没有入口');
+  const visible = legacyPlugin.WhoamiCard({ phase: 'result', t, showLoginButton: true, block });
+  const visibleLine = visible.children.find((node) => typeof node.type === 'function');
+  assert.ok(findNode(legacyPlugin.ErrorLine({ ...visibleLine.props, t }), (node) => node.type === 'button'));
+});
+
+test('回答下方的授权按钮点击调 /login 并复用壳内受信打开', async () => {
+  const plugin = await loadPlugin();
+  const { ctx, opened } = makeCtx();
+  plugin.apply(ctx);
+  const def = plugin.authTurnDefinition;
+  const event = {
+    type: 'tool/result',
+    data: { turn: 1, meta: { kind: 'doc-error', code: 'DOCS_NOT_LOGGED_IN', reason: 'NOT_LOGGED_IN', message: '尚未连接' } },
+  };
+  const state = def.start({}, { event, ...def.match(event) });
+  const published = def.buildLocationData({ state }, 'turn', null);
+  const t = (key) => key;
+  const tree = plugin.AuthTurnCard({ turn: { data: { get: () => published.value } }, t });
+  const line = tree.children.find((node) => typeof node.type === 'function');
+  const btn = findNode(plugin.ErrorLine({ ...line.props, t }), (node) => node.type === 'button');
+  assert.ok(btn, '回答下方的按钮必须可点击');
+
+  const prevFetch = globalThis.fetch;
+  let called = '';
+  globalThis.fetch = async (url, opts) => {
+    called = `${opts?.method} ${url}`;
+    return {
+      json: async () => ({
+        ok: true,
+        value: { authorizeUrl: 'https://v7.kso.net/openapi/oauth2/auth', openedVia: 'trusted' },
+      }),
+    };
+  };
+  try {
+    await btn.props.onClick();
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+  assert.equal(called, 'POST /api/forge-docs/login');
+  assert.equal(opened.length, 0, '受信打开不能再开第二个浏览器');
 });
