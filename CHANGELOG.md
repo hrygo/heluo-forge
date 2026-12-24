@@ -8,6 +8,24 @@
 
 ## [Unreleased]
 
+## [0.3.1-test.8] - 2026-12-24
+
+桌面壳持久化企业 IAM 受信会话并在退出或切号时即时清理，同时由 Host 自动静默完成 IAM CLI 认证同步与凭据失效单次重试；技能管理新增企业技能版本更新检测、行级 Diff 对比与失败自动回滚升级闭环，优化回收站去重及冲突提示，并将市场与对话安装默认范围调整为项目级。
+
+### Added
+
+- 技能管理新增企业技能版本更新检测、零依赖 SKILL.md 行级 Diff 对比与失败自动回滚升级闭环（默认保持当前启用状态，可取消勾选转为停用；新技能下载/安装提供默认勾选的自动启用选项），支持本地修改强确认与对话内受控升级（#800）。
+
+### Changed
+
+- 技能管理回收站支持同名同位置同内容去重合并，展示技能版本、来源与本地已修改标记，并在同名技能在用时置灰恢复按钮并提示冲突。
+- 技能管理「发现技能」、「技能仓库」及对话内 `skills_install` 安装默认选中项目级（优先匹配当前会话所在已登记工作区，无可用工作区时自动回退到全局技能）。
+
+### Fixed
+
+- 桌面壳持久化企业 IAM 受信会话分区与元数据，重启后插件可继续在壳内复用单点登录会话，并在退出或切号时即时清理
+- 移除 heluo-forge CLI 静态文件哈希绑定校验并由 Host 自动静默完成 IAM CLI 认证同步与凭据失效单次重试
+
 ## [0.3.1-test.7] - 2026-12-24
 
 同一员工包支持按开发测试网与办公网分别预置模型网关、个人凭证控制台及桌面更新源并按安装网络自动选用，同时支持企业遥测节点配置反向代理路径前缀；「使用统计」新增按模型展示平均 Token 输出速度，云文档授权按钮也已调整至最终回答下方以提升日常使用清晰度。
@@ -463,7 +481,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.7...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.8...HEAD
+[0.3.1-test.8]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.7...v0.3.1-test.8
 [0.3.1-test.7]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.6...v0.3.1-test.7
 [0.3.1-test.6]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.5...v0.3.1-test.6
 [0.3.1-test.5]: https://github.com/hrygo/heluo-forge/compare/v0.3.1-test.4...v0.3.1-test.5
