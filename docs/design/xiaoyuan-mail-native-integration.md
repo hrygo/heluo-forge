@@ -25,6 +25,19 @@
 >
 > 方案关系：本方案规划独立的 `@heluo/forge-plugin-mail` 原生面板形态，不替代或废止 `CORP-DSH-DESIGN-032` 的双态交付基线。两者实施前须先冻结演替关系；同一用户不得同时暴露两个邮件入口（不得重复注册同一 `sidebar.panellist`/`main` key），旧入口下线条件写入实施计划。
 
+### 分模块独立落地详设索引
+
+为便于研发并行建包、逐阶段评审与验收，本主方案已按功能与架构边界拆分为 6 份独立受控子设计文档（位于 [`docs/design/xiaoyuan-mail-native-integration/`](xiaoyuan-mail-native-integration/)）：
+
+| 编号 | 模块 | 对应阶段 | 详设文档 |
+| --- | --- | --- | --- |
+| `CORP-DSH-DESIGN-040A` | 模块 1：DSH 宿主外壳融合、Design Tokens 与导航规范 | Phase 1 | [01-dsh-shell-tokens-and-navigation.md](xiaoyuan-mail-native-integration/01-dsh-shell-tokens-and-navigation.md) |
+| `CORP-DSH-DESIGN-040B` | 模块 2：原 Zy-Mail 高密度邮件列表、阅读区与伴随小原总线 | Phase 1 | [02-high-density-mailbox-and-reading-pane.md](xiaoyuan-mail-native-integration/02-high-density-mailbox-and-reading-pane.md) |
+| `CORP-DSH-DESIGN-040C` | 模块 3：悬浮/全屏专注写信与三层安全审批台（HITL） | Phase 1 | [03-compose-and-approval-safety-console.md](xiaoyuan-mail-native-integration/03-compose-and-approval-safety-console.md) |
+| `CORP-DSH-DESIGN-040D` | 模块 4：今日决策台、邮件待办与 2-Pane 知识规则工作台 | Phase 3 | [04-knowledge-workbench-and-priority-rules.md](xiaoyuan-mail-native-integration/04-knowledge-workbench-and-priority-rules.md) |
+| `CORP-DSH-DESIGN-040E` | 模块 5：四大企业原生业务联动与优雅降级 | Phase 2 | [05-native-ecosystem-linkages.md](xiaoyuan-mail-native-integration/05-native-ecosystem-linkages.md) |
+| `CORP-DSH-DESIGN-040F` | 模块 6：安全防护、内嵌式 DLP、同步引擎与验收矩阵 | Phase 1–3 | [06-security-dlp-sync-and-verification.md](xiaoyuan-mail-native-integration/06-security-dlp-sync-and-verification.md) |
+
 ---
 
 ## 1. 结论
