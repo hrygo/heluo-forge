@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-002 |
 | 文档名称 | 逐模块设计索引 |
-| 版本 | V0.56.2 |
+| 版本 | V0.56.1 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-22 |
+| 最后更新 | 2026-12-25 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -33,7 +33,6 @@
 | `@heluo/forge-enterprise-bundle` | umbrella bundle（通用底座：企业账号与模型） | [plugins/forge-enterprise.md](plugins/forge-enterprise.md) |
 | `@heluo/forge-engineering-bundle` | umbrella bundle（企业研发工具套件） | [plugins/forge-engineering.md](plugins/forge-engineering.md) |
 | `@heluo/forge-plugin-xiaoyuan` | Host + Client 插件（小原AI助手通道） | [plugins/forge-xiaoyuan.md](plugins/forge-xiaoyuan.md) |
-| `@heluo/forge-plugin-wps` | Host + Client 插件（云文档接入：列目录、搜索、详情、下载、上传） | [plugins/forge-docs.md](plugins/forge-docs.md) |
 | `@heluo/forge-gateway` | 配置 bundle | [plugins/forge-gateway.md](plugins/forge-gateway.md) |
 | `@heluo/forge-hindsight` | Host + Client 插件 | [plugins/forge-hindsight.md](plugins/forge-hindsight.md) |
 | `@heluo/forge-core-brand` | 配置 bundle | [plugins/forge-brand.md](plugins/forge-brand.md) |
@@ -76,6 +75,8 @@
 
 [CI 合并与发版链路分阶段耗时优化设计](ci-pipeline-staged-optimization.md)（CORP-DSH-DESIGN-038；草案）记录 `check.yml`、`scripts/ci-classify-changes.mjs`、`dsh-rehearsal-nightly.yml` 与 `release-bundle.yml` 的 as-built 状态、门禁与缓存缺口及 Phase 0–5 收敛架构，覆盖 PR base 变更重验、DSH L1/L2 fail-closed 路由、夜间冷装单一所有者、文档快路径守卫、Node 原生分片和发版缓存完整性，整改与验收跟踪 [issue #1204](https://github.com/hrygo/heluo-forge/issues/1204)。
 
+[小原邮件（Zy-Mail）DSH 原生集成与体验改造方案](xiaoyuan-mail-native-integration.md)（CORP-DSH-DESIGN-040，V3.0.0；正式发布）及其十份独立详设（[模块 1 宿主壳层与 Tokens](xiaoyuan-mail-native-integration/01-dsh-shell-tokens-and-navigation.md) CORP-DSH-DESIGN-040A、[模块 2 高密度列表与阅读区](xiaoyuan-mail-native-integration/02-high-density-mailbox-and-reading-pane.md) CORP-DSH-DESIGN-040B、[模块 3 专注写信与发送安全](xiaoyuan-mail-native-integration/03-compose-and-approval-safety-console.md) CORP-DSH-DESIGN-040C、[模块 4 今日工作台与知识／附件／规则工作台](xiaoyuan-mail-native-integration/04-knowledge-workbench-and-priority-rules.md) CORP-DSH-DESIGN-040D 非 V1 规划存档、[模块 5 企业生态联动与域名提示](xiaoyuan-mail-native-integration/05-native-ecosystem-linkages.md) CORP-DSH-DESIGN-040E 非 V1 规划存档、[模块 6 安全、同步与传输](xiaoyuan-mail-native-integration/06-security-dlp-sync-and-verification.md) CORP-DSH-DESIGN-040F、[模块 7 原生工具与随包 Skill](xiaoyuan-mail-native-integration/07-native-tools-and-agent-skills.md) CORP-DSH-DESIGN-040G 非 V1 规划存档、[模块 8 V1.0 实施合同](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md) CORP-DSH-DESIGN-040H、[模块 9 SQLite 扩展数据模型](xiaoyuan-mail-native-integration/09-sqlite-data-model.md) CORP-DSH-DESIGN-040I 非 V1 规划存档、[模块 10 原生每日晨报与研判工作台](xiaoyuan-mail-native-integration/10-native-daily-briefing.md) CORP-DSH-DESIGN-040J 独立原生增强）定义 `@heluo/forge-plugin-mail`（待建包实现）零修改 DSH 宿主挂载与 V1.0 最小基础邮件闭环（单账号列信、读信、纯文本写信、Host `SendGate`、真实传输端口与最小持久化），并保留后 V1 规划存档（工作台、生态联动、原生工具/Skill 与 19 表 `STRICT` + 1 `FTS5` 扩展 SQLite 模型）；附离线[交互原型](../assets/coremail-native-migration-demo.html)（仅作信息密度与交互走查）。
+
 Delegra 侧的专家执行面横跨运行时镜像与 Kubernetes 沙箱，同属跨模块设计：[运行时镜像设计](delegra-runtime-images.md)（CORP-DSH-DESIGN-022）定义 17 个 `linux/arm64` 制品与按摘要选用；[Kubernetes 智能调度设计](delegra-k8s-scheduling.md)（CORP-DSH-DESIGN-024，V2.0.0）及其五份独立落地详设（[模块 1 路由与 ARM64](delegra-k8s-scheduling/01-profile-routing-arm64.md) CORP-DSH-DESIGN-024A、[模块 2 单向预热池](delegra-k8s-scheduling/02-warm-pool-sandbox-claim.md) CORP-DSH-DESIGN-024B、[模块 3 集群级零信任代理](delegra-k8s-scheduling/03-cluster-gateway-proxy-authz.md) CORP-DSH-DESIGN-024C、[模块 4 Cilium 与 Kata-FC](delegra-k8s-scheduling/04-cilium-isolation-kata-fc.md) CORP-DSH-DESIGN-024D、[模块 5 SSA 与弹性反压](delegra-k8s-scheduling/05-ssa-quota-backpressure.md) CORP-DSH-DESIGN-024E）定义按专家画像路由、`agent-sandbox v1beta1` 单向预热池、集群级零信任代理与逐请求撤权、Cilium/Kata-FC 硬隔离及 SSA 配额反压，三阶段分别由 `hrygo/Delegra` 的 #72、#73 与 #74、#75 与 #76 承接，本仓库按 [issue #420](https://github.com/hrygo/heluo-forge/issues/420) 跟踪并以 #394、#395、#397 验收；[专家智能体运行时策略、Guardrails 与 HITL 门禁设计](expert-runtime-policy-hitl.md)（CORP-DSH-DESIGN-029）定义独立于 Skill 与静态工具清单的运行时三态裁决契约、终端与云端单调收紧协同边界、高风险动作 HITL 强绑定确认流及安全测试矩阵，按 [issue #540](https://github.com/hrygo/heluo-forge/issues/540) 跟踪。
 
 ### 2.2 实现与验证入口
@@ -95,7 +96,6 @@ Delegra 侧的专家执行面横跨运行时镜像与 Kubernetes 沙箱，同属
 | `forge-brand` | [品牌与外观实现与验证记录](plugins/forge-brand.md#实现与验证记录) |
 | `forge-engineering` | [研发工具组合](plugins/forge-engineering.md#实现与验证记录) |
 | `forge-xiaoyuan` | [小原AI助手通道](plugins/forge-xiaoyuan.md#实现与验证记录) |
-| `forge-wps` | [云文档接入实现与验证记录](plugins/forge-docs.md#实现与验证记录) |
 | `forge-devops` | [DevOps 接入](plugins/forge-devops.md#实现与验证记录) |
 | `forge-devops-workbench` | [DOP 工作台实现与验证记录](plugins/forge-devops-workbench.md#实现与验证记录) |
 | `forge-gitee` | [Gitee 接入](plugins/forge-gitee.md#实现与验证记录) |
