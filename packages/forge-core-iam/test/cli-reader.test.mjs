@@ -11,7 +11,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { apply as applyCredentials, setIamClientSecret } from '@heluo/forge-core-credentials-keychain';
 import { DESKTOP_BRIDGE_REF } from '../src/bridge.mjs';
-import { SESSION_RECORD_KEY } from '../src/cli-session.mjs';
 import { refreshBaseId } from '../src/service-helpers.mjs';
 import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 
@@ -31,8 +30,8 @@ export async function openCredentialReader(options) {
   if (process.env.TEST_OPEN_ERROR) throw error(process.env.TEST_OPEN_ERROR);
   return {
     async readRecord(key) { mark({read:key}); if (process.env.TEST_READ_ERROR) throw error(process.env.TEST_READ_ERROR); reads++; if (reads > 1 && process.env.TEST_RECHECK_ERROR) throw error(process.env.TEST_RECHECK_ERROR); return JSON.parse((reads > 1 && process.env.TEST_RECORD_AFTER !== undefined ? process.env.TEST_RECORD_AFTER : process.env.TEST_RECORD) || 'null'); },
-    async readIamSession(selectBinding, {desktop} = {}) {
-      const record = await this.readRecord(desktop ? ${JSON.stringify(DESKTOP_GRANT_KEY)} : ${JSON.stringify(SESSION_RECORD_KEY)});
+    async readIamSession(selectBinding) {
+      const record = await this.readRecord(${JSON.stringify(DESKTOP_GRANT_KEY)});
       return { record, clientSecretCurrent: selectBinding(record) === undefined };
     },
     async resolve(key) { mark({resolve:key}); if (process.env.TEST_RESOLVE_ERROR) throw error(process.env.TEST_RESOLVE_ERROR); return {value:'placeholder-capability'}; },
@@ -266,8 +265,8 @@ test('the product CLI reads only the desktop grant, whatever the inherited envir
     finally { await rm(directory, { recursive: true }); }
   });
   const credentials = services.get('credentials');
-  // The grant the retired Web edition left behind is never read by the CLI.
-  await credentials.modifyRecord(SESSION_RECORD_KEY, () => grant);
+  // The grant the retired single-session key left behind is never read by the CLI.
+  await credentials.modifyRecord('heluo-iam/session', () => grant);
   const invoke = (desktopEnv, ...args) => {
     const env = { HELUO_FORGE_STORE_DIRECTORY: directory, NODE_NO_WARNINGS: '1' };
     if (desktopEnv !== undefined) env.HELUO_IAM_DESKTOP = desktopEnv;
@@ -696,7 +695,7 @@ test('client-secret set surfaces SQLITE_<errcode> instead of ERR_SQLITE_ERROR fo
     try { await close(); }
     finally { await rm(storeDir, { recursive: true, force: true }); }
   });
-  await services.get('credentials').modifyRecord(SESSION_RECORD_KEY, () => grant);
+  await services.get('credentials').modifyRecord(DESKTOP_GRANT_KEY, () => grant);
   await close();
   await writeFile(join(storeDir, 'credentials.sqlite'), 'not-a-sqlite-db');
 

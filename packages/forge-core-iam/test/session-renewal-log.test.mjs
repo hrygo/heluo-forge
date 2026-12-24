@@ -10,7 +10,7 @@ import { setImmediate } from 'node:timers/promises';
 import { apply } from '../src/index.mjs';
 import { OidcError } from '../src/oidc.mjs';
 import { createSessionRenewalLogger, renewalErrorFields } from '../src/session-renewal-log.mjs';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 
 const start = Date.parse('2030-01-01T00:00:00.000Z');
@@ -391,7 +391,7 @@ test('a token endpoint timeout is distinct from an IAM rejection and keeps pendi
   assert.equal(failure.code, 'IAM_REAUTH_REQUIRED');
   assert.equal(failure.timedOut, true);
   assert.equal(failure.requestUnsent, undefined);
-  const { refreshOperation, ...retained } = (await host.credentials.readRecord(GRANT_KEY)).payload;
+  const { refreshOperation, ...retained } = (await host.credentials.readRecord(DESKTOP_GRANT_KEY)).payload;
   assert.equal(refreshOperation.state, 'pending');
   assert.deepEqual(retained, original);
   assert.equal((await host.iam.syncFromStore()).state, 'ready');
@@ -428,7 +428,7 @@ test('a non-2xx token response whose body times out retains the HTTP status and 
   assert.equal(failure.timedOut, true);
   assert.equal(failure.oauthError, undefined);
   assert.equal(failure.requestUnsent, undefined);
-  assert.equal((await host.credentials.readRecord(GRANT_KEY)).payload.refreshOperation.state, 'pending');
+  assert.equal((await host.credentials.readRecord(DESKTOP_GRANT_KEY)).payload.refreshOperation.state, 'pending');
   assert.equal(host.posts(), 1);
   assert.doesNotMatch(JSON.stringify(rows), /synthetic-private-response-timeout/);
 });
@@ -442,7 +442,7 @@ test('an invalid ID token yields its exact validation code without logging the t
   assert.equal(failure.stage, 'validate-response');
   assert.equal(failure.causeCode, 'IAM_ID_TOKEN_INVALID');
   assert.equal(failure.code, 'IAM_REAUTH_REQUIRED');
-  assert.equal((await host.credentials.readRecord(GRANT_KEY)).payload.refreshOperation.state, 'pending');
+  assert.equal((await host.credentials.readRecord(DESKTOP_GRANT_KEY)).payload.refreshOperation.state, 'pending');
   assert.equal(host.posts(), 1);
   assert.doesNotMatch(JSON.stringify(rows), /synthetic-private-id-token/);
 });
@@ -486,7 +486,7 @@ test('a refresh whose ID token is past the 60 s expiry grace is rejected and not
   assert.equal(failure.stage, 'validate-response');
   assert.equal(failure.causeCode, 'IAM_ID_TOKEN_EXPIRED');
   assert.equal(failure.code, 'IAM_REAUTH_REQUIRED');
-  assert.equal((await host.credentials.readRecord(GRANT_KEY)).payload.refreshOperation.state, 'pending');
+  assert.equal((await host.credentials.readRecord(DESKTOP_GRANT_KEY)).payload.refreshOperation.state, 'pending');
   assert.equal(host.posts(), 1);
   assert.doesNotMatch(JSON.stringify(rows), /synthetic-rotated-access/);
 });
@@ -569,7 +569,7 @@ test('logs a credential read lock timeout before any claim or token request', as
   const readRecord = credentials.readRecord.bind(credentials);
   let reads = 0;
   t.mock.method(credentials, 'readRecord', async (key) => {
-    if (key === GRANT_KEY && ++reads === 1) {
+    if (key === DESKTOP_GRANT_KEY && ++reads === 1) {
       throw Object.assign(new Error('synthetic-private-path'), { code: 'CRED_LOCK_TIMEOUT' });
     }
     return readRecord(key);
@@ -579,7 +579,7 @@ test('logs a credential read lock timeout before any claim or token request', as
   const retry = rows.find((row) => row.event === 'refresh-retry');
   assert.equal(host.iam.getView().state, 'ready');
   assert.equal(host.posts(), 0);
-  assert.deepEqual((await readRecord(GRANT_KEY)).payload, original);
+  assert.deepEqual((await readRecord(DESKTOP_GRANT_KEY)).payload, original);
   assert.equal(retry.stage, 'store-read');
   assert.equal(retry.code, 'IAM_CREDENTIALS_UNAVAILABLE');
   assert.equal(retry.causeCode, 'CRED_LOCK_TIMEOUT');
@@ -613,7 +613,7 @@ for (const [response, oauthError, oauthErrorResponse, httpStatus = 401] of [
     assert.ok(rows.some((row) => row.event === 'refresh-stage' && row.stage === 'token-endpoint'
       && row.clientAuthMethod === 'none'));
     assert.equal(host.iam.getView().state, 'ready');
-    assert.equal((await host.credentials.readRecord(GRANT_KEY)).payload.refreshOperation.state, rejected ? 'rejected' : 'pending');
+    assert.equal((await host.credentials.readRecord(DESKTOP_GRANT_KEY)).payload.refreshOperation.state, rejected ? 'rejected' : 'pending');
     assert.equal(host.posts(), 1);
     assert.doesNotMatch(JSON.stringify(rows), /synthetic-private-response/);
   });
@@ -629,6 +629,6 @@ test('logs an unchanged refresh token as a response validation failure and keeps
   assert.equal(failure.httpStatus, undefined);
   assert.equal(failure.oauthErrorResponse, undefined);
   assert.equal(failure.clientAuthMethod, undefined);
-  assert.equal((await host.credentials.readRecord(GRANT_KEY)).payload.refreshOperation.state, 'pending');
+  assert.equal((await host.credentials.readRecord(DESKTOP_GRANT_KEY)).payload.refreshOperation.state, 'pending');
   assert.equal(host.posts(), 1);
 });

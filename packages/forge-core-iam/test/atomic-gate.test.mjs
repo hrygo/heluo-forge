@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createIamService } from '../src/service.mjs';
-import { createGrantStore } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 
 const config = { issuer: 'https://iam.example', authorizationEndpoint: 'https://iam.example/authorize', tokenEndpoint: 'https://iam.example/token', jwksUri: 'https://iam.example/jwks', clientId: 'test', redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 7200 };
@@ -104,6 +104,6 @@ test('untrusted signOut does not mutate or delete stored record', async () => {
   credentials.deleteRecord = async () => { mutations++; };
   const result = await createIamService({ ...config, revocationEndpoint: 'https://iam.example/revoke' }, { credentials, fetch: async () => { requests++; throw Error('unexpected'); } }).signOut();
   assert.equal(mutations, 0); assert.equal(requests, 0);
-  assert.equal((await credentials.readRecord('heluo-iam/session')).payload.refreshToken, grant.refreshToken);
+  assert.equal((await credentials.readRecord(DESKTOP_GRANT_KEY)).payload.refreshToken, grant.refreshToken);
   assert.equal(result.view.error, 'IAM_CREDENTIALS_CLEAR_FAILED');
 });

@@ -1,0 +1,1 @@
+- 移除 IAM 非壳登录形态，小原 Work 桌面壳成为唯一登录形态：工作区不再提供浏览器弹窗登录、复制登录链接与退出后的全局登出跳转，企业登录只在应用内认证窗口完成，已登录的桌面会话升级后保持登录。同时移除发布配置键 plugin.iam.endSessionEndpoint 与 plugin.iam.postLogoutRedirectUri。迁移：出包前从 HELUO_RELEASE_CONFIG 删掉这两个键，文档仍带它们时暂存以 CONFIG_UNKNOWN_KEY 停止（#1192）。

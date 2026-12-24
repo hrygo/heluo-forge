@@ -912,7 +912,6 @@ const iam = createServer(async (req, res) => {
       token_endpoint: `${ISSUER}/token`,
       jwks_uri: `${ISSUER}/jwks`,
       revocation_endpoint: `${ISSUER}/revoke`,
-      end_session_endpoint: `${ISSUER}/logout`,
       userinfo_endpoint: `${ISSUER}/userinfo`,
       response_types_supported: ['code'],
       code_challenge_methods_supported: ['S256'],
@@ -1009,12 +1008,6 @@ const iam = createServer(async (req, res) => {
     const email = EMAIL || (EMAIL_DOMAIN && workNo && !workNo.includes('@') ? `${workNo}@${EMAIL_DOMAIN}` : '');
     if (email) claims[EMAIL_CLAIM] = email;
     return send(res, 200, claims);
-  }
-  if (url.pathname === '/logout') {
-    if (INTERACTIVE) clearBrowserSession(req, res);
-    const target = url.searchParams.get('post_logout_redirect_uri');
-    if (target) return redirect(res, target);
-    return send(res, 200, 'logged out', 'text/plain');
   }
   send(res, 404, { error: 'not_found' });
 });

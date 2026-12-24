@@ -179,7 +179,6 @@ test('DSH lifecycle, package closure, tests, fixtures and unknown paths all defa
     'tests/forge-enterprise-host-market-zones.test.mjs',
     'tests/forge-enterprise-host-offline.test.mjs',
     'tests/forge-enterprise-host-cli.test.mjs',
-    'tests/forge-enterprise-host-cli-web.test.mjs',
     'tests/forge-enterprise-host-iam.test.mjs',
     'tests/forge-enterprise-host-xiaoyuan.test.mjs',
     'tests/forge-enterprise-host-offline-suite.test.mjs',

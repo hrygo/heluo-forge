@@ -119,7 +119,7 @@ test('a provisioned IAM client secret is confined to its dedicated storage port'
   await t.test('offline session reads reveal only whether the reserved record matches', async () => {
     const binding = { ...scope, revision: pinned.revision };
     const session = { kind: 'grant', payload: binding };
-    await credentials.modifyRecord('heluo-iam/session', () => session);
+    await credentials.modifyRecord('heluo-iam/desktop-session', () => session);
     assert.deepEqual(await reader.readIamSession((record) => record.payload), { record: session, clientSecretCurrent: true });
     for (const change of [{ clientId: 'other-client' }, { method: 'client_secret_post' }, { ref: 'absent' }, { revision: 'old-revision' }]) {
       assert.deepEqual(await reader.readIamSession((record) => ({ ...record.payload, ...change })),

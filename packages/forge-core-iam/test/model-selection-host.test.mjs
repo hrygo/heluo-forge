@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import iamManifest from '../package.json' with { type: 'json' };
 import { apply } from '../src/index.mjs';
 import { createIamService } from '../src/service.mjs';
-import { createGrantStore, GRANT_KEY, GATEWAY_REF } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY, GATEWAY_REF } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { seedGateway } from './support/atomic-gateway.mjs';
 import { isolateHostDiagnostics } from './support/isolated-host-diagnostics.mjs';
@@ -348,7 +348,7 @@ for (const failure of ['list', 'current', 'list-getter', 'current-getter']) {
     assert.equal(view.state, 'ready');
     await settle();
     readonly(await service.reconcileDefaultModel(), 'model-read-failed');
-    const grant = await credentials.readRecord(GRANT_KEY);
+    const grant = await credentials.readRecord(DESKTOP_GRANT_KEY);
     assert.equal(grant?.payload?.refreshToken === 'synthetic-refresh', true);
     assert.equal(service.getView().signedIn, true);
     assert.equal(revocations, 0);

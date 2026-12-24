@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createIamService } from '../src/service.mjs';
-import { createGrantStore, GRANT_KEY, GATEWAY_RECORD_KEY, GATEWAY_REF } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY, GATEWAY_RECORD_KEY, GATEWAY_REF } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { createAtomicGatewayFixture } from './support/atomic-gateway.mjs';
 
@@ -27,7 +27,7 @@ async function fixture(t, { trusted = false, gatewayTrusted = false, pin, grant 
     obtainedAt: new Date(clock - 3600000).toISOString(),
     accessExpiresAt: new Date(clock + 3600000).toISOString(), ...grant,
   });
-  const original = structuredClone(await credentials.readRecord(GRANT_KEY));
+  const original = structuredClone(await credentials.readRecord(DESKTOP_GRANT_KEY));
   const requests = [];
   let mutations = 0;
   const modify = credentials.modifyRecord.bind(credentials);
@@ -88,7 +88,7 @@ test('concurrent cold syncs share one discovery resolution', async (t) => {
 
 test('a failed cold discovery attempt is not repeated by later syncs in the same process', async (t) => {
   const f = await fixture(t, { discoveryFails: true });
-  await f.credentials.deleteRecord(GRANT_KEY);
+  await f.credentials.deleteRecord(DESKTOP_GRANT_KEY);
   await f.service.syncFromStore();
   await f.service.syncFromStore();
   assert.equal(f.service.getView().state, 'signed-out');
@@ -102,7 +102,7 @@ test('a failed cold discovery attempt fails closed and preserves a saved grant',
   assert.equal(f.service.getView().error, 'IAM_GRANT_CONTEXT_MISMATCH');
   assert.equal(f.requests.length, 1);
   assert.equal(f.mutations(), 0);
-  assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+  assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
 });
 
 for (const trusted of [false, true]) {
@@ -112,7 +112,7 @@ for (const trusted of [false, true]) {
     assertNoIdentity(f.service);
     assert.equal(f.requests.length, 0);
     assert.equal(f.mutations(), 0);
-    assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+    assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
   });
   for (const operation of ['hydrate', 'syncFromStore']) {
     test(`cold discovery-only ${operation} resolves the document issuer before restoring V1, atomicTrusted=${trusted}`, async (t) => {
@@ -124,7 +124,7 @@ for (const trusted of [false, true]) {
       assert.equal(view.state, 'ready');
       assert.equal(view.principal, 'synthetic-subject');
       assert.equal(f.mutations(), 0);
-      assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+      assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
     });
   }
   test(`cold discovery-only hydrate refuses V1 when the document declares another issuer, atomicTrusted=${trusted}`, async (t) => {
@@ -134,7 +134,7 @@ for (const trusted of [false, true]) {
     assert.equal(f.service.getView().error, 'IAM_GRANT_CONTEXT_MISMATCH');
     assert.equal(f.requests.length, 1);
     assert.equal(f.mutations(), 0);
-    assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+    assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
   });
   test(`cold discovery-only hydrate resolves the issuer but leaves a pending rotation unbound, atomicTrusted=${trusted}`, async (t) => {
     const f = await fixture(t, { trusted, grant: {
@@ -146,7 +146,7 @@ for (const trusted of [false, true]) {
     assert.equal(f.service.getView().error, 'IAM_REAUTH_REQUIRED');
     assert.equal(f.requests.length, 1);
     assert.equal(f.mutations(), 0);
-    assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+    assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
   });
   for (const state of ['expired', 'pending']) {
     test(`cold discovery-only ${state} resolveToken cannot trigger refresh or claim, atomicTrusted=${trusted}`, async (t) => {
@@ -160,7 +160,7 @@ for (const trusted of [false, true]) {
       assertNoIdentity(f.service);
       assert.equal(f.requests.length, 0);
       assert.equal(f.mutations(), 0);
-      assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+      assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
     });
   }
   test(`gateway save cannot adopt an unbound V1 subject, atomicTrusted=${trusted}`, async (t) => {
@@ -169,7 +169,7 @@ for (const trusted of [false, true]) {
     assert.equal(await f.credentials.resolve(GATEWAY_REF), undefined);
     assert.equal(await f.credentials.readRecord(GATEWAY_RECORD_KEY), undefined);
     assert.equal(f.requests.length, 0);
-    assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+    assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
   });
 }
 
@@ -182,7 +182,7 @@ for (const operation of ['hydrate', 'syncFromStore', 'resolveToken']) {
     assert.equal(f.service.getView().principal, 'synthetic-subject');
     assert.equal(f.requests.length, 0);
     assert.equal(f.mutations(), 0);
-    assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+    assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
   });
   test(`explicit wrong issuer rejects V1 ${operation} offline`, async (t) => {
     const f = await fixture(t, { pin: issuerB });
@@ -191,7 +191,7 @@ for (const operation of ['hydrate', 'syncFromStore', 'resolveToken']) {
     } else await f.service[operation]();
     assertNoIdentity(f.service);
     assert.equal(f.requests.length, 0);
-    assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+    assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
   });
   test(`this instance's verified discovery issuer permits V1 ${operation}`, async (t) => {
     const f = await fixture(t, { trusted: true });
@@ -204,7 +204,7 @@ for (const operation of ['hydrate', 'syncFromStore', 'resolveToken']) {
     assert.equal(f.service.getView().principal, 'synthetic-subject');
     assert.equal(f.requests.length, 1);
     assert.equal(f.mutations(), 0);
-    assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+    assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
   });
 }
 
@@ -213,7 +213,7 @@ test('gateway save accepts a bound IAM subject with exact gateway capability and
   await f.service.saveGatewayCredential({ key });
   assert.equal((await f.credentials.readRecord(GATEWAY_RECORD_KEY)).payload.ownerSubject, 'synthetic-subject');
   assert.equal(f.requests.length, 0);
-  assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+  assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
 });
 
 test('verified metadata context is instance-local, not inherited by another service over the same record', async (t) => {
@@ -226,7 +226,7 @@ test('verified metadata context is instance-local, not inherited by another serv
   t.after(() => cold.dispose());
   await assert.rejects(cold.resolveToken(), { code: 'IAM_GRANT_CONTEXT_MISMATCH' });
   assertNoIdentity(cold);
-  assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+  assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
 });
 
 for (const discoveredIssuer of [issuerA, issuerB]) {
@@ -242,7 +242,7 @@ for (const discoveredIssuer of [issuerA, issuerB]) {
       assert.equal(await f.credentials.resolve(GATEWAY_REF), undefined);
     }
     assert.equal(f.requests.length, 1);
-    assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+    assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
   });
 }
 
@@ -253,7 +253,7 @@ function pauseGrantRead(t, credentials) {
   let armed = true;
   credentials.readRecord = async (recordKey) => {
     const record = await original(recordKey);
-    if (armed && recordKey === GRANT_KEY) {
+    if (armed && recordKey === DESKTOP_GRANT_KEY) {
       armed = false;
       entered.resolve();
       await released.promise;
@@ -320,7 +320,7 @@ for (const operation of ['syncFromStore', 'saveGatewayCredential', 'resolveToken
         // The newer issuer B context must not authorize the issuer A record.
         await assert.rejects(f.service.resolveToken(), { code: 'IAM_GRANT_CONTEXT_MISMATCH' });
       }
-      assert.deepEqual(await f.credentials.readRecord(GRANT_KEY), f.original);
+      assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
       assert.equal(f.requests.length, contextAtStart === 'issuer-a' || operation === 'syncFromStore' ? 2 : 1);
     });
   }
@@ -354,7 +354,7 @@ test('an issuer B caller cannot join an issuer A refresh promise after late meta
   released.resolve();
   assert.deepEqual(await first, { accepted: true });
   assert.equal(await second, 'IAM_GRANT_CONTEXT_MISMATCH');
-  const persisted = await f.credentials.readRecord(GRANT_KEY);
+  const persisted = await f.credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(persisted.payload.issuer, issuerA);
   assert.equal(persisted.payload.refreshToken === 'synthetic-rotated-refresh', true);
   assert.equal(persisted.payload.refreshOperation.state, 'complete');

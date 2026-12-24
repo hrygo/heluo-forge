@@ -7,7 +7,7 @@ description: 在 macOS 上用本机模拟 IAM 与模型网关验收 Heluo Forge 
 
 ## 范围与边界
 
-本技能覆盖 **macOS 已安装桌面测试包** 的本地模拟 IAM 验收。首选 [run-installed-mock-iam.mjs](../../../scripts/probe/run-installed-mock-iam.mjs)：读取当前 `heluo-desktop` profile 的生效配置，一条命令启动模拟 IAM、所需网关与 App，并处理环境与清理。完整参数和证据边界以 [IAM 本地模拟验收指南](../../../packages/forge-core-iam/docs/local-mock-testing.md) 为准。源码 Host 的 `run-iam-local-uat.sh` UAT 与 `run-iam-managed-models-probe.mjs` 等自动探针不在本技能主流程内，按指南与脚本自身输出执行。
+本技能覆盖 **macOS 已安装桌面测试包** 的本地模拟 IAM 验收。首选 [run-installed-mock-iam.mjs](../../../scripts/probe/run-installed-mock-iam.mjs)：读取当前 `heluo-desktop` profile 的生效配置，一条命令启动模拟 IAM、所需网关与 App，并处理环境与清理。完整参数和证据边界以 [IAM 本地模拟验收指南](../../../packages/forge-core-iam/docs/local-mock-testing.md) 为准。源码 Host 的 `run-iam-managed-models-probe.mjs` 等自动探针不在本技能主流程内，按指南与脚本自身输出执行。
 
 - 模拟 IAM 使用明文 HTTP 与合成身份，只证明本机模拟链路。真实企业 IAM、真实上游网关仍须在目标网络用获准测试账号单独取证，不要把 mock 通过写成企业联调通过。
 - 合成 client secret、网关 Key、访问/刷新令牌、一次性授权码不得写进命令行参数、配置补丁、日志摘录或对话。密钥值经环境变量或标准输入提供；只有脚本内置的 `mock-user` / `mock-password` / `123456` 是固定测试值。

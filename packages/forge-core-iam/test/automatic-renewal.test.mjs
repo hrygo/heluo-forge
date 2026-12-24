@@ -4,7 +4,7 @@ import { EventEmitter, once } from 'node:events';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { createManagedModelRuntime } from '../src/managed-models.mjs';
 import { createServiceGrant } from '../src/service-grant.mjs';
-import { createGrantStore } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { seedGateway } from './support/atomic-gateway.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
@@ -635,7 +635,7 @@ test('a lost refresh response keeps the ready view and leaves pending without re
   renewal.fireBefore(deadline);
   await failed;
   assert.equal((await service.syncFromStore()).state, 'ready');
-  assert.equal((await credentials.readRecord('heluo-iam/session')).payload.refreshOperation.state, 'pending');
+  assert.equal((await credentials.readRecord(DESKTOP_GRANT_KEY)).payload.refreshOperation.state, 'pending');
   t.mock.timers.tick(600);
   await setImmediate();
   assert.equal(refreshPosts, 1, 'the ambiguous POST is not replayed');

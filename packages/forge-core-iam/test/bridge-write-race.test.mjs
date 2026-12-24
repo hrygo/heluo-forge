@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCredentialStore, createJointStore, createKeychainProvider, namespacePrefixes } from '@heluo/forge-core-credentials-keychain';
-import { BRIDGE_REF } from '../src/bridge.mjs';
+import { DESKTOP_BRIDGE_REF } from '../src/bridge.mjs';
 import { createIamService } from '../src/service.mjs';
 
 const config = {
@@ -12,7 +12,7 @@ const config = {
   tokenEndpoint: 'https://iam.corp.example/token', jwksUri: 'https://iam.corp.example/jwks',
   clientId: 'fixture', redirectUri: 'http://127.0.0.1:4567/iam/callback',
 };
-const recordKey = 'heluo-iam/bridge-capability';
+const recordKey = 'heluo-iam/desktop-bridge-capability';
 
 async function fixture(t, wrapAdapter) {
   const root = await mkdtemp(join(tmpdir(), 'forge-bridge-race-'));
@@ -56,7 +56,7 @@ test('a concurrent ref creation is preserved when bridge initialization races it
       const pair = await adapter.snapshot(scope);
       if (!injected && pair.value === undefined) {
         injected = true;
-        await other.set(BRIDGE_REF, competing);
+        await other.set(DESKTOP_BRIDGE_REF, competing);
       }
       return pair;
     },
@@ -66,16 +66,16 @@ test('a concurrent ref creation is preserved when bridge initialization races it
   let reads = 0;
   first.resolve = async (ref) => {
     const value = await resolve(ref);
-    if (ref === BRIDGE_REF && ++reads === 2) {
+    if (ref === DESKTOP_BRIDGE_REF && ++reads === 2) {
       injected = true;
-      await second.set(BRIDGE_REF, competing);
+      await second.set(DESKTOP_BRIDGE_REF, competing);
     }
     return value;
   };
   await assert.rejects(service.bridgeCapability());
   assert.equal(injected, true);
   assert.equal(commits, 1);
-  assert.equal((await second.resolve(BRIDGE_REF)).value, competing);
+  assert.equal((await second.resolve(DESKTOP_BRIDGE_REF)).value, competing);
 });
 
 for (const interruption of ['dispose service', 'replace provider']) test(`${interruption} before the actual bridge commit leaves no record or ref`, async (t) => {
@@ -112,7 +112,7 @@ for (const interruption of ['dispose service', 'replace provider']) test(`${inte
   release();
   await assert.rejects(pending);
   assert.equal((await second.readRecord(recordKey)) === undefined, true);
-  assert.equal(await second.resolve(BRIDGE_REF), undefined);
+  assert.equal(await second.resolve(DESKTOP_BRIDGE_REF), undefined);
 });
 
 test('an unknown post-commit result is not retried or read back', async (t) => {
@@ -130,7 +130,7 @@ test('an unknown post-commit result is not retried or read back', async (t) => {
   assert.equal(commits, 1);
   assert.equal(snapshots, 1);
   assert.equal(Boolean(await second.readRecord(recordKey)), true);
-  assert.equal(Boolean(await second.resolve(BRIDGE_REF)), true);
+  assert.equal(Boolean(await second.resolve(DESKTOP_BRIDGE_REF)), true);
 });
 
 test('a repeated commit guard is rejected and its transaction rolls back', async (t) => {
@@ -145,7 +145,7 @@ test('a repeated commit guard is rejected and its transaction rolls back', async
   await assert.rejects(service.bridgeCapability());
   assert.equal(commits, 1);
   assert.equal((await second.readRecord(recordKey)) === undefined, true);
-  assert.equal(await second.resolve(BRIDGE_REF), undefined);
+  assert.equal(await second.resolve(DESKTOP_BRIDGE_REF), undefined);
 });
 
 test('single-record trust alone cannot authorize a bridge joint write', async (t) => {
@@ -161,5 +161,5 @@ test('single-record trust alone cannot authorize a bridge joint write', async (t
     await assert.rejects(service.bridgeCapability());
   }
   assert.equal((await second.readRecord(recordKey)) === undefined, true);
-  assert.equal(await second.resolve(BRIDGE_REF), undefined);
+  assert.equal(await second.resolve(DESKTOP_BRIDGE_REF), undefined);
 });

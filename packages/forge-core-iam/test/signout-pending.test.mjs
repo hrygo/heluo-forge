@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createIamService } from './support/trusted-service.mjs';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { createClientSecretFixture } from './support/client-secret-source.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 
@@ -75,16 +75,16 @@ test('sign-out observing an in-flight refresh preserves pending and reports unkn
     entered.promise,
     refresh.then(() => { throw new Error('refresh completed before reaching the mock endpoint'); }),
   ]);
-  assert.equal((await credentials.readRecord(GRANT_KEY)).payload.refreshOperation.state, 'pending');
+  assert.equal((await credentials.readRecord(DESKTOP_GRANT_KEY)).payload.refreshOperation.state, 'pending');
   const result = await signingOut.signOut();
   assert.equal(result.view.state, 'error');
   assert.equal(result.view.error, 'IAM_CREDENTIALS_CLEAR_FAILED');
   assert.equal(result.revocation, 'unknown');
   assert.equal(revocations, 0);
-  assert.equal((await credentials.readRecord(GRANT_KEY)).payload.refreshOperation.state, 'pending');
+  assert.equal((await credentials.readRecord(DESKTOP_GRANT_KEY)).payload.refreshOperation.state, 'pending');
   release.resolve();
   assert.equal(await refresh, 'synthetic-new-access');
-  assert.equal((await credentials.readRecord(GRANT_KEY)).payload.refreshOperation.state, 'complete');
+  assert.equal((await credentials.readRecord(DESKTOP_GRANT_KEY)).payload.refreshOperation.state, 'complete');
 });
 
 async function startLocalRefresh(t, tokenResponse) {
@@ -123,7 +123,7 @@ async function startLocalRefresh(t, tokenResponse) {
     entered.promise,
     refresh.then(() => { throw new Error('refresh completed before reaching the mock endpoint'); }),
   ]);
-  const pending = await credentials.readRecord(GRANT_KEY);
+  const pending = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(pending.payload.refreshOperation.state, 'pending');
   return { credentials, grant, pending, release, requests, service, refresh, renewalEvents };
 }
@@ -155,7 +155,7 @@ test('same-Host sign-out revokes the confirmed refresh without publishing its to
   assert.equal(observed.at(-1)?.state, 'signed-out');
   assert.ok(observed.every((view) => view.accessExpiresAt == null || view.accessExpiresAt === grant.accessExpiresAt));
   await assert.rejects(service.getAccessToken(), { code: 'IAM_NOT_SIGNED_IN' });
-  assert.deepEqual(await credentials.readRecord(GRANT_KEY), {
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), {
     kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' },
   });
   assert.equal(requests.length, 2);
@@ -222,7 +222,7 @@ async function signOutWhilePinReadWaits(t, stage, dispatched) {
     ...(dispatched ? [{ method: 'POST', path: '/token' }] : []),
     { method: 'GET', path: '/revoke', accessToken: dispatched ? 'synthetic-new-access' : 'synthetic-old-access' },
   ]);
-  assert.deepEqual(await credentials.readRecord(GRANT_KEY), {
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), {
     kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' },
   });
 }
@@ -262,7 +262,7 @@ test('same-Host sign-out stops waiting for an in-flight refresh and ignores a la
   release.resolve();
   await blockedGetter;
   assert.deepEqual(requests, [{ method: 'POST', path: '/token' }]);
-  assert.deepEqual(await credentials.readRecord(GRANT_KEY), pending);
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), pending);
 });
 
 for (const [failure, tokenResponse] of [
@@ -280,6 +280,6 @@ for (const [failure, tokenResponse] of [
     assert.equal(result.view.error, 'IAM_CREDENTIALS_CLEAR_FAILED');
     assert.equal((await service.signOut()).revocation, 'unknown');
     assert.deepEqual(requests, [{ method: 'POST', path: '/token' }]);
-    assert.deepEqual(await credentials.readRecord(GRANT_KEY), pending);
+    assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), pending);
   });
 }

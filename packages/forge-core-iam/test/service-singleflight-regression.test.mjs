@@ -84,7 +84,7 @@ for (const shouldFail of [false, true]) {
     assert.equal(writes, 1);
     assert.equal(a.view.error, shouldFail ? 'IAM_CREDENTIALS_CLEAR_FAILED' : null);
     if (shouldFail) {
-      const pending = await credentials.readRecord('heluo-iam/session');
+      const pending = await credentials.readRecord('heluo-iam/desktop-session');
       assert.equal(pending.payload.signOutOperation.state, 'pending');
       await assert.rejects(service.resolveToken());
       failCommit = false;
@@ -92,7 +92,7 @@ for (const shouldFail of [false, true]) {
       assert.equal(retry.view.error, null);
       assert.equal(retry.revocation, 'skipped');
       assert.equal(writes, 2);
-      assert.equal((await credentials.readRecord('heluo-iam/session')).payload.type, 'heluo-iam-session-tombstone');
+      assert.equal((await credentials.readRecord('heluo-iam/desktop-session')).payload.type, 'heluo-iam-session-tombstone');
     }
   });
 }
@@ -121,7 +121,7 @@ test('getSession withdraws identity as soon as sign-out starts and while cleanup
   const release = deferred();
   const readRecord = credentials.readRecord.bind(credentials);
   credentials.readRecord = async (key) => {
-    if (key === 'heluo-iam/session') {
+    if (key === 'heluo-iam/desktop-session') {
       entered.resolve();
       await release.promise;
     }
@@ -153,14 +153,14 @@ test('getSession withdraws identity during disposal, before grant cleanup', asyn
   t.after(() => service.dispose());
   await service.hydrate();
   assert.equal(service.getSession().signedIn, true);
-  const stored = await credentials.readRecord('heluo-iam/session');
+  const stored = await credentials.readRecord('heluo-iam/desktop-session');
 
   await service.dispose();
 
   const hidden = { status: 'ready', signedIn: false, principal: undefined, accessExpiresAt: null, scope: null };
   assert.deepEqual(duringDispose, hidden, 'a disposed provider must not publish identity from its retained grant');
   assert.deepEqual(service.getSession(), { ...hidden, status: 'signed-out' });
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), stored, 'disposal is not logout');
+  assert.deepEqual(await credentials.readRecord('heluo-iam/desktop-session'), stored, 'disposal is not logout');
 });
 
 test('trusted provider replacement invalidates the old authorization attempt', async (t) => {

@@ -196,12 +196,12 @@ export function apply(ctx, rawConfig = {}, { env = process.env, ipc = process } 
   let connectionAdmission;
   let modelServices;
   let managedRuntime;
-  const loginPresentation = env.HELUO_IAM_DESKTOP === '1' ? 'desktop' : undefined;
-  // Under the desktop shell the base owns the channel to it: a plugin asks `ctx.iam.openTrusted`,
-  // and nothing is sent unless the employee's own session is confirmed by the service first.
-  const desktopChannel = mountDesktopChannel(ctx, { desktop: loginPresentation === 'desktop', ipc, getPrincipal: () => service.getPrincipal() });
+  // The desktop shell is the only login presentation. Whether this Host runs in it
+  // decides one thing: under the shell the base owns the channel to it, a plugin asks
+  // `ctx.iam.openTrusted`, and nothing is sent unless the employee's own session is
+  // confirmed by the service first; anywhere else every ask is refused.
+  const desktopChannel = mountDesktopChannel(ctx, { desktop: env.HELUO_IAM_DESKTOP === '1', ipc, getPrincipal: () => service.getPrincipal() });
   const service = createIamService(result.value, {
-    loginPresentation,
     openTrusted: desktopChannel.openTrusted,
     exclusive,
     recheckExclusive: () => checkExclusive(ctx, result.value),
@@ -507,7 +507,6 @@ export function apply(ctx, rawConfig = {}, { env = process.env, ipc = process } 
         currentWebServer = binding;
         const routes = createIamRoutes(service, {
           callbackPath: result.value.redirectPath,
-          loginPresentation,
           getOrigin: () => host.webServer.getOrigin?.(),
           getBridgeSecret: () => service.bridgeCapability().catch(() => undefined),
           getConnection: connectionAdmission?.getConnection,

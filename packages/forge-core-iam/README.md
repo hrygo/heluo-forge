@@ -36,9 +36,9 @@
 | Host 服务 | `src/service.mjs`：OIDC 登录、state/nonce、PKCE S256、token 交换、ID Token/JWKS 校验、刷新、撤销 |
 | 登录/刷新/撤销 | 协议和存储门禁有离线 mock 测试；真实 IAM 与目标机联调未完成 |
 | 凭据 provider | 独立包 `@heluo/forge-core-credentials-keychain` 使用 SQLite 值级加密；组合根绑定受信的单记录及联合存储。插件已有 Windows、麒麟、UOS、macOS 多机实测，具体版本及存储重启、权限、隔离与恢复专项仍待归档核验 |
-| Client UI | `settings.section` 双分区（`-10` 企业账号、`10` 企业模型，各自注册同名 `settings.section.icon`）、纯 3 步通用引导与未登录横幅；登录使用浏览器回调 |
+| Client UI | `settings.section` 双分区（`-10` 企业账号、`10` 企业模型，各自注册同名 `settings.section.icon`）、纯 3 步通用引导与未登录横幅；登录经桌面壳认证窗口完成，`POST /api/forge-iam/sign-in` 只由桌面壳发出 |
 
-账户页退出时清除旧视图并丢弃该操作前及操作中的迟到结果；非 2xx 的返回视图与网络结果未知分别展示，不将未知结果显示为退出成功。账户页、横幅和引导在同一页面共享事件流及回退轮询，各自维护视图代际；不同标签页各有连接，不同目标版本的 GUI 调度仍需专项核验。登录请求若在退出完成后才由 Host 处理，旧响应会被丢弃，界面可能停留在无链接的登录中状态，需取消后重试。引导完成页不会因轮询回退；overlay 显式开启 pointer events。
+账户页退出时清除旧视图并丢弃该操作前及操作中的迟到结果；非 2xx 的返回视图与网络结果未知分别展示，不将未知结果显示为退出成功。账户页、横幅和引导在同一页面共享事件流及回退轮询，各自维护视图代际；不同标签页各有连接，不同目标版本的 GUI 调度仍需专项核验。登录请求若在退出完成后才由 Host 处理，旧响应会被丢弃，界面可能停留在登录中状态，需取消后重试。引导完成页不会因轮询回退；overlay 显式开启 pointer events。
 
 ## Host 分轴模块
 
@@ -107,7 +107,7 @@
 
 - 授权码 + PKCE S256；回调绑定单次 `state`/`nonce`，校验 ID Token 签名（RS256/PS256/ES256，拒绝 `none`/HS*）、issuer、audience（含多 audience 的 `azp`）、nonce、exp；`kid` 未命中时重取一次 JWKS。
 - 企业 IAM 要求客户端认证时显式配置 `confidential`、登记一致的 `client_secret_basic` 或 `client_secret_post` 及预置引用；换票和刷新共用该认证方法。兼容默认 `public` / `none` 只适用于允许无客户端认证换票和刷新的部署。
-- token 交换与刷新只由 Host 发起。账户页和引导使用授权 URL 与非敏感 `IamView`；已通过 Connection 鉴权的同源页面可按需调用令牌接口，见[凭据接入指南](docs/credential-access.md)。
+- token 交换与刷新只由 Host 发起。登录授权地址由桌面壳的登录流程取得并加载；账户页和引导使用非敏感 `IamView`。已通过 Connection 鉴权的同源页面可按需调用令牌接口，见[凭据接入指南](docs/credential-access.md)。
 - 回调路径默认 `/iam/callback`，由 `redirectPath` 注册；不得为站点根或以 `/` 结尾（DSH 路由是不带尾斜杠的绝对路径）。显式 `redirectUri` 必须为 HTTP(S) 地址，其 path 与 `redirectPath` 一致且不含 query/fragment；运行时还须与实时回调 Origin 同源，否则以 `IAM_CONFIG_INVALID` 拒绝。生产值须符合 IAM 的登记规则。
 - 生产形态配置 `callbackPort: 0`：插件自建回环监听，端口由系统分配，回调地址在登录发起时才确定，监听也只在这次尝试期间存在（RFC 8252 §8.3）。需要固定端口时填 1024–65535；绑定失败直接拒登录并报 `IAM_CALLBACK_PORT_UNAVAILABLE`。省略 `callbackPort` 时仅使用宿主实时 Origin，供开发与兼容；配置后仅使用已绑定回环监听的实时 Origin，两者不互相回落。Origin 缺失、获取异常或不是有效 HTTP(S) 地址时，以 `IAM_CALLBACK_UNAVAILABLE` 拒绝登录，不生成授权链接。`callbackAddress` 默认 `auto`，始终先试 `127.0.0.1`，只在该地址族不可用时退到 `::1`；IPv6 需另行登记前缀 `http://[::1]`。
 - 内网 HTTP IAM 通过发布配置文档的 `plugin.iam.allowInsecureHttp=true` 启用。机密模式下，该项自动带入 Host 的 `allowInsecureClientAuthHttp: true`，同时许可 HTTP Discovery 和 HTTP 客户端认证 POST。公共客户端和网关支持 HTTP(S)，旧 Host 配置项 `allowInsecureHttp` 按未知键忽略。HTTP 会以明文传输凭据和请求内容。
@@ -124,7 +124,7 @@
 - 续期或面板同步首次读取会话时遇到 `CRED_LOCK_TIMEOUT`，Host 在本次 SQLite 等锁结束后退避 1 秒再读。后台续期保留已有 `ready` 状态，令牌派发仍须完成读库核验。面板轮询共享重试，读回同一份授权后沿用原续期时点，已到期则立即安排续期。
 - 写入 pending 前，Discovery 或 JWKS 预检发生网络故障、HTTP 408、429 或 5xx 时，保留未失效的刷新授权并退避重试。获取刷新写锁超时且回调尚未进入时，使该次回调失效，对未变的可刷新会话退避重试；本次调用仍返回 `IAM_REAUTH_REQUIRED`。回调已进入或提交结果未知时失败关闭。
 - 写入 `pending` 后，确认请求未发送且原认证仍可核验时，Host 在原信任绑定内条件还原原记录。后台续期收到 HTTP `401` 的 `invalid_client`、空响应或非标准响应时，可以在同一绑定内将操作结算为 `rejected`。该结算保留令牌原值与原期限，停止使用拒绝的刷新令牌。模型仍按既有门禁核验当前授权。
-- 凭据持续不可用时，面板提供显式重试。Host 先核验原子存储绑定并回读持久授权，再恢复已有会话或开启浏览器登录。
+- 凭据持续不可用时，面板提供显式重试。Host 先核验原子存储绑定并回读持久授权，再恢复已有会话或经由桌面壳发起登录。
 - 后台续期失败保留原会话的 `ready` 状态至原访问令牌到期。结果未确认或收到 `invalid_grant` 时保留 `pending`，令牌消费失败关闭。明确退出或确认记录缺失仍按会话生命周期处理。可刷新的过期会话可在后台恢复。
 - 无需刷新的令牌读取在采用 grant 前复查 provider 实例；读取期间 provider 被替换或撤销时拒绝返回旧令牌。此检查不覆盖所有状态同步和 provider 生命周期交错，也不证明真实执行门禁。
 - Host 启动或凭据服务重新绑定后，凭据与对应的原子存储信任均就绪时恢复已有会话并安排续期；信任暂不可用时不启动后台刷新，重新绑定后继续恢复。刷新写入结果未知时仍保持失败关闭。
@@ -195,7 +195,7 @@
 
 ## 本地 mock
 
-完整的浏览器模拟登录、网关和模型对话步骤见[本地模拟验收指南](<docs/local-mock-testing.md>)。以下命令分别启动测试用 OIDC 服务和运行模拟测试，不解除正式组合的存储门禁：
+完整的模拟登录、网关和模型对话步骤见[本地模拟验收指南](<docs/local-mock-testing.md>)。以下命令分别启动测试用 OIDC 服务和运行模拟测试，不解除正式组合的存储门禁：
 
 ```sh
 # 打印 mock 端点配置（仅供隔离测试）

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { accessTokenOf, sessionFromRecord } from '../src/cli-session.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { validateGrant } from '../src/record.mjs';
@@ -17,7 +17,7 @@ test('interrupted revoke leaves a durable pending grant that ordinary reads and 
   await store.write(grant);
   let calls = 0;
   assert.deepEqual(await store.signOutSnapshot(grant, async () => { calls++; throw Error('simulated crash'); }), { ok: false });
-  const record = await credentials.readRecord(GRANT_KEY);
+  const record = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(record.payload.signOutOperation.state, 'pending');
   assert.equal((await store.read()).ok, false);
   assert.notEqual(sessionFromRecord(record).status, 'ready');
@@ -47,7 +47,7 @@ test('a repeated finish mutator fails closed without replaying revoke', async ()
   assert.deepEqual(await store.signOutSnapshot(grant, async () => { revocations++; }), { ok: false });
   assert.equal(finishCalls, 2);
   assert.equal(revocations, 1);
-  assert.equal((await credentials.readRecord(GRANT_KEY)).payload.signOutOperation.state, 'pending');
+  assert.equal((await credentials.readRecord(DESKTOP_GRANT_KEY)).payload.signOutOperation.state, 'pending');
   assert.deepEqual(await store.signOutSnapshot(grant, async () => { revocations++; }), { ok: true, decision: 'pending' });
   assert.equal(revocations, 1);
 });
@@ -97,7 +97,7 @@ test('confirmed, failed, unknown and skipped revoke have explicit durable outcom
         redirectUri: 'http://127.0.0.1:4567/iam/callback', ...(endpoint ? { revocationEndpoint: endpoint } : {}) }, { credentials, fetch: countedFetch });
       t.after(() => service.dispose());
       const result = await service.signOut();
-      const raw = await credentials.readRecord(GRANT_KEY);
+      const raw = await credentials.readRecord(DESKTOP_GRANT_KEY);
       if (cleared) {
         assert.equal(raw.payload.type, 'heluo-iam-session-tombstone');
         assert.equal(result.revocation, name === 'skipped' ? 'skipped' : 'ok');
@@ -110,7 +110,7 @@ test('confirmed, failed, unknown and skipped revoke have explicit durable outcom
         const callsBeforeRetry = calls;
         assert.equal((await service.signOut()).view.error, 'IAM_CREDENTIALS_CLEAR_FAILED');
         assert.equal(calls, callsBeforeRetry + 1);
-        assert.deepEqual(await credentials.readRecord(GRANT_KEY), raw);
+        assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), raw);
       }
     });
   }
@@ -136,7 +136,7 @@ await s.signOutSnapshot(${JSON.stringify(grant)}, async () => { process.stdout.w
   await new Promise((resolve, reject) => { child.stdout.once('data', resolve); child.once('error', reject); child.once('close', () => reject(new Error('child ended before revoke'))); });
   child.kill('SIGKILL');
   assert.equal((await ended).signal, 'SIGKILL');
-  const raw = await credentials.readRecord(GRANT_KEY);
+  const raw = await credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(raw.payload.signOutOperation.state, 'pending');
   assert.equal((await store.read()).ok, false);
   assert.equal(accessTokenOf(raw).ok, false);
@@ -159,5 +159,5 @@ test('abort timeout leaves sign-out pending', async (t) => {
   t.after(() => service.dispose());
   const result = await service.signOut();
   assert.equal(result.revocation, 'unknown');
-  assert.equal((await credentials.readRecord(GRANT_KEY)).payload.signOutOperation.state, 'pending');
+  assert.equal((await credentials.readRecord(DESKTOP_GRANT_KEY)).payload.signOutOperation.state, 'pending');
 });

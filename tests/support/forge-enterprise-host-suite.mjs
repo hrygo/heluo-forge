@@ -86,6 +86,9 @@ function buildFixture(t, { installedBase = true, selectedBase = true, installed 
     pnpm_config_userconfig: npmrc, pnpm_config_offline: 'true', pnpm_config_ignore_scripts: 'true',
     FORGE_HOST_RESULT: join(root, 'result.json'),
     FORGE_EXPECT_VERSION: bundles['forge-enterprise-bundle'].manifest.version,
+    // 桌面壳启动 Host 时恒带该标记（services/forge-desktop/src/main.mjs）；它只表示
+    // Host 运行在桌面壳内，桌面 profile 的夹具与真实启动方式一致。
+    ...(profile === 'heluo-desktop' ? { HELUO_IAM_DESKTOP: '1' } : {}),
   };
   function run(...args) {
     const result = spawnSync(dsh, args, { env, cwd: root, encoding: 'utf8', timeout: 60_000 });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createIamService } from '../src/service.mjs';
-import { createGrantStore } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 
 const config = {
@@ -180,7 +180,7 @@ for (const legacy of [false, true]) {
   const refresh = service.resolveToken();
   await Promise.race([entered, refresh.then(() => { throw new Error('refresh completed before the mock gate'); })]);
   const replacement = grant('new-user', 3, 2, legacy);
-  if (legacy) await credentials.modifyRecord('heluo-iam/session', () => ({ kind: 'grant', payload: replacement }));
+  if (legacy) await credentials.modifyRecord(DESKTOP_GRANT_KEY, () => ({ kind: 'grant', payload: replacement }));
   else await store.write(replacement);
   const view = await service.syncFromStore();
   assert.equal(view.principal, legacy ? null : 'new-user');
@@ -188,7 +188,7 @@ for (const legacy of [false, true]) {
   await assert.rejects(refresh);
   assert.equal(service.getView().state, legacy ? 'error' : 'ready');
   assert.equal(service.getView().principal, legacy ? null : 'new-user');
-  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), { kind: 'grant', payload: replacement });
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), { kind: 'grant', payload: replacement });
   });
 }
 
@@ -203,7 +203,7 @@ test('an old empty read cannot erase a later session on the same provider', asyn
   let first = true;
   credentials.readRecord = async (key) => {
     const value = await read(key);
-    if (first && key === 'heluo-iam/session') { first = false; entered(); await blocked; }
+    if (first && key === DESKTOP_GRANT_KEY) { first = false; entered(); await blocked; }
     return value;
   };
   const service = createIamService(config, { credentials });
@@ -279,7 +279,7 @@ test('a pending refresh does not expose an old ready view while waiting', async 
   let reads = 0;
   credentials.readRecord = async (key) => {
     const value = await read(key);
-    if (key === 'heluo-iam/session' && ++reads === 2) { entered(); await blocked; }
+    if (key === DESKTOP_GRANT_KEY && ++reads === 2) { entered(); await blocked; }
     return value;
   };
   t.after(() => release());

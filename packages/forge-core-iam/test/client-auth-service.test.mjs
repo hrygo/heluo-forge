@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createIamService } from '../src/service.mjs';
-import { GRANT_KEY } from '../src/store.mjs';
+import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { confidentialHarness, authorization, signIn, hold } from './support/client-auth-service.mjs';
 import { createClientSecretFixture } from './support/client-secret-source.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
@@ -24,7 +24,7 @@ for (const method of ['client_secret_basic', 'client_secret_post']) {
         obtainedAt: new Date(now - 600_000).toISOString(), accessExpiresAt: new Date(now + 1000).toISOString(),
         authContext: { mode: 'confidential', method, secretRef: ref, secretRevision: fixture.snapshot().revision },
       } };
-      if (flow === 'refresh') credentials.records.set(GRANT_KEY, structuredClone(before));
+      if (flow === 'refresh') credentials.records.set(DESKTOP_GRANT_KEY, structuredClone(before));
       const sessionWrites = t.mock.method(credentials, 'modifyRecord');
       let discoveryRequests = 0;
       let httpPosts = 0;
@@ -66,7 +66,7 @@ for (const method of ['client_secret_basic', 'client_secret_post']) {
       assert.equal(httpsPosts, flow === 'callback cleanup' ? 1 : 0);
       assert.equal(reason?.code, flow === 'callback cleanup' ? 'IAM_ID_TOKEN_INVALID' : 'IAM_CONFIG_INVALID');
       assert.equal(sessionWrites.mock.callCount(), 0);
-      assert.deepEqual(await credentials.readRecord(GRANT_KEY), flow === 'refresh' ? before : undefined);
+      assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), flow === 'refresh' ? before : undefined);
       assert.equal(service.getView().signedIn, false);
     });
   }
@@ -256,7 +256,7 @@ for (const field of ['method', 'secretRef', 'secretRevision']) {
     const h = await confidentialHarness(t); await signIn(h);
     const grant = structuredClone(await h.record());
     grant.authContext[field] = field === 'method' ? 'client_secret_post' : 'different';
-    await h.credentials.modifyRecord(GRANT_KEY, () => ({ kind: 'grant', payload: grant }));
+    await h.credentials.modifyRecord(DESKTOP_GRANT_KEY, () => ({ kind: 'grant', payload: grant }));
     const restored = createIamService(h.config, h.options); t.after(() => restored.dispose());
     assert.notEqual((await restored.hydrate()).state, 'ready');
     await assert.rejects(restored.resolveToken());

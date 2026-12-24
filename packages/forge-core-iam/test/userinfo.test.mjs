@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createIamService } from './support/trusted-service.mjs';
 import { validateConfig } from '../src/config.mjs';
-import { createGrantStore } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { createProfileStore } from '../src/profile-store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
@@ -230,7 +230,7 @@ test('profile never outlives the grant that produced it', async (t) => {
   t.after(() => service.dispose());
   await signIn(service);
   assert.deepEqual(service.getIdentityProfile(), { workNo: '10001234' });
-  await credentials.deleteRecord('heluo-iam/session');
+  await credentials.deleteRecord(DESKTOP_GRANT_KEY);
   await service.syncFromStore();
   assert.equal(service.getView().state, 'signed-out');
   assert.equal(service.getIdentityProfile(), undefined, 'a stale profile must not survive its grant');

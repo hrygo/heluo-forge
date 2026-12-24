@@ -5,7 +5,6 @@ import { parseGrant, validateGrant } from './record.mjs';
 import { grantIdentity } from './session-identity.mjs';
 import { inspectSessionRecord, isSessionTombstone as isTombstone, SESSION_TOMBSTONE as TOMBSTONE } from './session-read.mjs';
 
-export const GRANT_KEY = 'heluo-iam/session';
 export const DESKTOP_GRANT_KEY = 'heluo-iam/desktop-session';
 export const GATEWAY_REF = 'ENTERPRISE_STATIC_KEY';
 // The credentials seam defines exactly two record kinds (`api-key`, `grant`);
@@ -103,7 +102,7 @@ function canResumeSignOut(grant, revocationContext, allowLegacyRecovery) {
  */
 export function createGrantStore(credentials, options = {}) {
   assertCredentials(credentials);
-  const key = options.key ?? GRANT_KEY;
+  const key = options.key ?? DESKTOP_GRANT_KEY;
 
   function atomicVerified() {
     try {

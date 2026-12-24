@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { createIamService } from '../src/service.mjs';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 
 const issuerA = 'https://issuer-a.corp.example';
@@ -30,12 +30,12 @@ async function fixture(t, discoveredIssuer, overrides = {}, discoveryFails = fal
     obtainedAt: '2026-01-01T00:00:00.000Z', accessExpiresAt: '2026-01-01T00:59:00.000Z',
     scope: 'openid profile offline_access',
   });
-  const initial = structuredClone(await credentials.readRecord(GRANT_KEY));
+  const initial = structuredClone(await credentials.readRecord(DESKTOP_GRANT_KEY));
   let pendingClaims = 0;
   const modify = credentials.modifyRecord.bind(credentials);
   credentials.modifyRecord = (key, mutate) => modify(key, async (current) => {
     const next = await mutate(current);
-    if (key === GRANT_KEY && next?.payload?.refreshOperation?.state === 'pending') pendingClaims++;
+    if (key === DESKTOP_GRANT_KEY && next?.payload?.refreshOperation?.state === 'pending') pendingClaims++;
     return next;
   });
   const requests = [];
@@ -108,7 +108,7 @@ test('discovery-only refresh rejects issuer B before claiming or sending issuer 
   await f.service.startSignIn();
   await f.service.cancelSignIn();
   const outcome = await f.service.resolveToken().then(() => 'accepted', (error) => error.code);
-  const persisted = await f.credentials.readRecord(GRANT_KEY);
+  const persisted = await f.credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.deepEqual({
     discoveryLoaded: discoveryLoaded(f),
     tokenPostsToB: posts(f, issuerB, 'token').length,
@@ -131,7 +131,7 @@ test('discovery-only signOut rejects issuer B revocation and retains issuer A pe
     discoveryLoaded: discoveryLoaded(f),
     revocationPostsToB: posts(f, issuerB, 'revoke').length,
     revocation: result.revocation,
-    grantPreserved: isDeepStrictEqual(await f.credentials.readRecord(GRANT_KEY), f.initial),
+    grantPreserved: isDeepStrictEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.initial),
     state: result.view.state,
     error: result.view.error,
   }, {
@@ -147,7 +147,7 @@ for (const discoveryFails of [false, true]) {
     assert.equal(discoveryLoaded(f), true);
     assert.equal(posts(f, issuerB, 'revoke').length, 0);
     assert.equal(result.revocation, 'unknown');
-    assert.equal(isDeepStrictEqual(await f.credentials.readRecord(GRANT_KEY), f.initial), true);
+    assert.equal(isDeepStrictEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.initial), true);
   });
 }
 
@@ -157,7 +157,7 @@ test('discovery-only matching issuer refresh accepts a rotated refresh token aft
   await f.service.cancelSignIn();
   assert.equal(await f.service.resolveToken() === 'synthetic-new-access', true);
   const [request] = posts(f, issuerA, 'token');
-  const persisted = await f.credentials.readRecord(GRANT_KEY);
+  const persisted = await f.credentials.readRecord(DESKTOP_GRANT_KEY);
   assert.deepEqual({
     discoveryLoaded: discoveryLoaded(f),
     tokenPosts: posts(f, issuerA, 'token').length,

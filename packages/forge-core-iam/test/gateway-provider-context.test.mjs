@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createIamService } from '../src/service.mjs';
-import { createGrantStore, createGatewayCredentialStore, GRANT_KEY, GATEWAY_RECORD_KEY, GATEWAY_REF } from '../src/store.mjs';
+import { createGrantStore, createGatewayCredentialStore, DESKTOP_GRANT_KEY, GATEWAY_RECORD_KEY, GATEWAY_REF } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { createAtomicGatewayFixture, gatewayAtomicOptions, seedGateway } from './support/atomic-gateway.mjs';
 
@@ -224,7 +224,7 @@ for (const change of ['provider', 'dispose', 'signout']) {
     const next = new MemoryCredentials();
     await seedGrant(old);
     const { service, replace } = fixture(t, old, [oldAtomic]);
-    const gate = pause(old, 'readRecord', false, GRANT_KEY);
+    const gate = pause(old, 'readRecord', false, DESKTOP_GRANT_KEY);
     t.after(gate.release);
     const pending = service.saveGatewayCredential({ key: value }).then(() => null, (error) => error);
     await gate.entered;

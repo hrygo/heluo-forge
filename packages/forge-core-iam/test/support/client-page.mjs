@@ -62,6 +62,7 @@ export async function mountPage(fetch, { eventSource, now = Date.now(), navigato
     },
   };
   const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const locations = [];
   const window = Object.assign(new EventTarget(), {
     __ModuleLoader__: { load(definition) {
       const plugin = definition.factory((name) => { assert.equal(name, 'react'); return React; });
@@ -71,7 +72,7 @@ export async function mountPage(fetch, { eventSource, now = Date.now(), navigato
       } });
     } },
     localStorage, EventSource: eventSource, AbortSignal: globalThis.AbortSignal,
-    location: { assign() {} }, open: () => null, navigator,
+    location: { assign: (url) => locations.push(url) }, open: () => null, navigator,
   });
   class PageDate extends Date {
     static now() { return wall; }
@@ -130,7 +131,7 @@ export async function mountPage(fetch, { eventSource, now = Date.now(), navigato
     retired.push(instance);
   };
   return {
-    mount, unmount, render, storage: persisted,
+    mount, unmount, render, storage: persisted, locations,
     async settled() { await new Promise(setImmediate); },
     async tick() { await Promise.all([...intervals.values()].map((callback) => callback())); },
     advanceTime(ms, { advanceWall = true } = {}) {
