@@ -36,7 +36,8 @@
     "./reflow": "./src/reflow.mjs",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
-    "./iam-cli-readiness": "./src/iam-cli-readiness.mjs"
+    "./iam-cli-readiness": "./src/iam-cli-readiness.mjs",
+    "./iam-cli-auth-sync": "./src/iam-cli-auth-sync.mjs"
   },
   "files": [
     "src",

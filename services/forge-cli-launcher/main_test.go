@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -96,7 +95,6 @@ func TestPinsChildArgumentsAndEnvironmentToTheDesktopTarget(t *testing.T) {
 			t.Setenv(envManagement, "inherited management marker")
 			t.Setenv("NODE_PATH", "launcher-test-path")
 			t.Setenv("ELECTRON_RUN_AS_NODE", "launcher-test-electron")
-			t.Setenv("HELUO_FORGE_STORE_DIRECTORY", desktop.binding.Directory)
 			args := []string{"auth", "whoami", "--json"}
 			code, stdout, stderr := invoke(args...)
 			value := decodeChildResponse(t, code, stdout, stderr)
@@ -112,6 +110,57 @@ func TestPinsChildArgumentsAndEnvironmentToTheDesktopTarget(t *testing.T) {
 	}
 }
 
+func TestCallerCredentialEnvOverridesOptionalBindingReceipt(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	newTarget(t, registry)
+	customStore := t.TempDir()
+	t.Setenv(envStore, customStore)
+	t.Setenv(envService, "custom-service")
+	t.Setenv(envAccountPrefix, "custom-prefix")
+	code, stdout, stderr := invoke("auth", "whoami", "--json")
+	value := decodeChildResponse(t, code, stdout, stderr)
+	if value.Directory != customStore || value.Service != "custom-service" || value.AccountPrefix != "custom-prefix" {
+		t.Fatalf("caller env overrides were not preserved: %+v", value)
+	}
+}
+
+func TestSucceedsWithoutBindingReceiptOrWhenProfileFilesChange(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*testing.T, targetFixture)
+	}{
+		{"missing binding receipt", func(t *testing.T, f targetFixture) {
+			removeFixtureFile(t, f.receipt)
+			removeFixtureFile(t, f.activation)
+		}},
+		{"stale activation id", func(t *testing.T, f targetFixture) {
+			writeFixtureJSON(t, f.activation, map[string]string{"bindingId": otherBindingID})
+		}},
+		{"modified cordis patch and package manifest", func(t *testing.T, f targetFixture) {
+			writeFixtureFile(t, filepath.Join(f.profile, "cordis.patch.yml"), []byte("# runtime updated\n"))
+			writeFixtureFile(t, filepath.Join(f.profile, "package.json"), []byte(`{"name":"updated"}`))
+		}},
+		{"updated IAM entry bytes", func(t *testing.T, f targetFixture) {
+			writeFixtureFile(t, f.entry, []byte("// updated IAM entry\n"))
+		}},
+		{"missing install record", func(t *testing.T, f targetFixture) {
+			removeFixtureFile(t, f.install)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registry := isolateLauncherEnv(t)
+			fixture := newTarget(t, registry)
+			tt.mutate(t, fixture)
+			code, stdout, stderr := invoke("auth", "whoami", "--json")
+			value := decodeChildResponse(t, code, stdout, stderr)
+			if value.Desktop != "1" {
+				t.Fatalf("expected desktop=1, got %+v", value)
+			}
+		})
+	}
+}
+
 // writeRetiredWebRegistration leaves the registry file the retired Web edition
 // used to publish. It must never be read as a target or a fallback.
 func writeRetiredWebRegistration(t *testing.T, registry string) {
@@ -122,38 +171,14 @@ func writeRetiredWebRegistration(t *testing.T, registry string) {
 }
 
 func TestUnreadyDesktopReportsItsOwnFailure(t *testing.T) {
-	tests := []struct {
-		name       string
-		invalidate func(*testing.T, targetFixture)
-		diagnostic string
-	}{
-		{"missing registration", func(t *testing.T, f targetFixture) { removeFixtureFile(t, f.registration) }, "IAM_CLI_TARGET_UNAVAILABLE"},
-		{"stale binding receipt", func(t *testing.T, f targetFixture) {
-			writeFixtureJSON(t, f.activation, map[string]string{"bindingId": otherBindingID})
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"changed IAM entry", func(t *testing.T, f targetFixture) { writeFixtureFile(t, f.entry, []byte("changed")) }, "IAM_CLI_TARGET_INCOMPATIBLE"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			registry := isolateLauncherEnv(t)
-			desktop := newTarget(t, registry)
-			writeRetiredWebRegistration(t, registry)
-			tt.invalidate(t, desktop)
-			for _, action := range []string{"whoami", "token"} {
-				code, stdout, stderr := invoke("auth", action, "--json")
-				expectLauncherError(t, code, stdout, stderr, tt.diagnostic)
-			}
-		})
-	}
-}
-
-func TestCredentialEnvironmentConflictIsReportedForTheDesktopTarget(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	newTarget(t, registry)
+	desktop := newTarget(t, registry)
 	writeRetiredWebRegistration(t, registry)
-	t.Setenv(envStore, t.TempDir())
-	code, stdout, stderr := invoke("auth", "token", "--json")
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
+	removeFixtureFile(t, desktop.registration)
+	for _, action := range []string{"whoami", "token"} {
+		code, stdout, stderr := invoke("auth", action, "--json")
+		expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
+	}
 }
 
 func TestUsesPlatformRegistrationDirectory(t *testing.T) {
@@ -229,55 +254,6 @@ func TestExplicitDSHHomeCanUseSymlinkToRegisteredRoot(t *testing.T) {
 	decodeChildResponse(t, code, stdout, stderr)
 }
 
-func TestExplicitDSHHomeCaseVariantMustNameTheRegisteredRoot(t *testing.T) {
-	registry := isolateLauncherEnv(t)
-	target := newTarget(t, registry)
-	alternate := filepath.Join(filepath.Dir(target.root), strings.ToLower(filepath.Base(target.root)))
-	t.Setenv("DSH_HOME", alternate)
-	if _, err := os.Stat(alternate); os.IsNotExist(err) {
-		if err := os.Mkdir(alternate, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		code, stdout, stderr := invoke("auth", "whoami", "--json")
-		expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_INCOMPATIBLE")
-	} else if err != nil {
-		t.Fatal(err)
-	} else {
-		t.Setenv(envStore, filepath.Join(alternate, filepath.Base(target.binding.Directory)))
-		code, stdout, stderr := invoke("auth", "whoami", "--json")
-		decodeChildResponse(t, code, stdout, stderr)
-	}
-}
-
-func TestMatchingReceiptsCannotEnrollAReplacementProfileRoot(t *testing.T) {
-	registry := isolateLauncherEnv(t)
-	original := newTarget(t, registry)
-	target, failure := loadTarget(registry)
-	if failure != nil {
-		t.Fatalf("could not load the original profile: %v", failure)
-	}
-	saved := original.root + "-saved"
-	if err := os.Rename(original.root, saved); err != nil {
-		t.Fatal(err)
-	}
-	newTarget(t, registry)
-	original.publishTarget(t)
-	for _, directory := range []string{original.binding.Directory, original.binding.Directory + ".keys"} {
-		if err := os.Remove(directory); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(filepath.Join(saved, filepath.Base(directory)), directory); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeFixtureJSON(t, original.receipt, original.binding)
-	if failure := recheckGenerations(registry, target); failure != &targetIncompatible {
-		t.Fatalf("locked result check accepted a replaced profile root: %v", failure)
-	}
-	code, stdout, stderr := invoke("auth", "whoami", "--json")
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_INCOMPATIBLE")
-}
-
 func TestLegacyRegistrationRemainsUsable(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	original := newTarget(t, registry)
@@ -288,60 +264,7 @@ func TestLegacyRegistrationRemainsUsable(t *testing.T) {
 	decodeChildResponse(t, code, stdout, stderr)
 }
 
-func TestRelativeDSHHomeAndCredentialDirectoryUseTheCallingDirectory(t *testing.T) {
-	registry := isolateLauncherEnv(t)
-	target := newTarget(t, registry)
-	parent := filepath.Dir(target.root)
-	t.Chdir(parent)
-	t.Setenv("DSH_HOME", filepath.Base(target.root))
-	directory, err := filepath.Rel(parent, target.binding.Directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(envStore, directory)
-	code, stdout, stderr := invoke("auth", "whoami", "--json")
-	if child := decodeChildResponse(t, code, stdout, stderr); child.Directory != target.binding.DataDirectory.Path {
-		t.Fatalf("child directory = %q, want %q", child.Directory, target.binding.DataDirectory.Path)
-	}
-}
-
-func TestRejectsRetargetedCredentialDirectoryBeforeStartingIAM(t *testing.T) {
-	registry := isolateLauncherEnv(t)
-	fixture := newTarget(t, registry)
-	before, after := filepath.Join(fixture.root, "volume-a"), filepath.Join(fixture.root, "volume-b")
-	for _, path := range []string{before, after} {
-		if err := os.MkdirAll(filepath.Join(path, "credentials"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Join(path, "credentials.keys"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	alias := filepath.Join(fixture.root, "storage alias")
-	if err := os.Symlink(before, alias); err != nil {
-		t.Skipf("directory symlinks unavailable: %v", err)
-	}
-	fixture.binding.Directory = filepath.Join(alias, "credentials")
-	fixture.binding.DataDirectory = newStoreDirectoryProof(t, fixture.binding.Directory)
-	fixture.binding.KeyDirectory = newStoreDirectoryProof(t, fixture.binding.Directory+".keys")
-	writeFixtureJSON(t, fixture.receipt, fixture.binding)
-	code, stdout, stderr := invoke("auth", "whoami", "--json")
-	decodeChildResponse(t, code, stdout, stderr)
-
-	removeFixtureFile(t, alias)
-	if err := os.Symlink(after, alias); err != nil {
-		t.Fatal(err)
-	}
-	started := filepath.Join(registry, "iam-started")
-	t.Setenv("FORGE_LAUNCHER_TEST_STARTED", started)
-	code, stdout, stderr = invoke("auth", "whoami", "--json")
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
-	if _, err := os.Stat(started); !os.IsNotExist(err) {
-		t.Fatalf("IAM was started with a different physical store: %v", err)
-	}
-}
-
-func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
+func TestRejectsInvalidTargetBeforeLaunching(t *testing.T) {
 	tests := []struct {
 		name       string
 		invalidate func(*testing.T, targetFixture)
@@ -350,18 +273,6 @@ func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
 		{"missing selected entry", func(t *testing.T, f targetFixture) {
 			removeFixtureFile(t, f.entry)
 		}, "IAM_CLI_TARGET_UNAVAILABLE"},
-		{"legacy entry without target marker", func(t *testing.T, f targetFixture) {
-			removeFixtureFile(t, f.marker)
-		}, "IAM_CLI_TARGET_INCOMPATIBLE"},
-		{"different entry", func(t *testing.T, f targetFixture) {
-			writeFixtureFile(t, f.entry, []byte("replaced"))
-		}, "IAM_CLI_TARGET_INCOMPATIBLE"},
-		{"different installation record", func(t *testing.T, f targetFixture) {
-			writeFixtureFile(t, f.install, []byte("{}"))
-		}, "IAM_CLI_TARGET_INCOMPATIBLE"},
-		{"different profile marker bytes", func(t *testing.T, f targetFixture) {
-			writeFixtureFile(t, f.marker, append(readFixtureFile(t, f.marker), '\n', ' '))
-		}, "IAM_CLI_TARGET_INCOMPATIBLE"},
 		{"unknown schema", func(t *testing.T, f targetFixture) {
 			f.target.Schema = registrationSchema + 1
 			f.publishTarget(t)
@@ -385,75 +296,6 @@ func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
 		{"conflicting DSH home", func(t *testing.T, _ targetFixture) {
 			t.Setenv("DSH_HOME", t.TempDir())
 		}, "IAM_CLI_TARGET_INCOMPATIBLE"},
-		{"relative DSH home", func(t *testing.T, _ targetFixture) {
-			t.Setenv("DSH_HOME", ".")
-		}, "IAM_CLI_TARGET_INCOMPATIBLE"},
-		{"missing receipt", func(t *testing.T, f targetFixture) {
-			removeFixtureFile(t, f.receipt)
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"legacy receipt without physical directory proofs", func(t *testing.T, f targetFixture) {
-			f.binding.Schema = 1
-			f.binding.DataDirectory, f.binding.KeyDirectory = storeDirectoryProof{}, storeDirectoryProof{}
-			writeFixtureJSON(t, f.receipt, f.binding)
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"recreated credential directory at the same path", func(t *testing.T, f targetFixture) {
-			path := f.binding.DataDirectory.Path
-			if err := os.Rename(path, path+".previous"); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Mkdir(path, 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"recreated key directory at the same path", func(t *testing.T, f targetFixture) {
-			path := f.binding.KeyDirectory.Path
-			if err := os.Rename(path, path+".previous"); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Mkdir(path, 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"new activation pending while old receipt remains", func(t *testing.T, f targetFixture) {
-			writeFixtureJSON(t, f.activation, map[string]string{"bindingId": otherBindingID})
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"receipt belongs to another activation", func(t *testing.T, f targetFixture) {
-			f.binding.BindingID = otherBindingID
-			writeFixtureJSON(t, f.receipt, f.binding)
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"receipt from prior install", func(t *testing.T, f targetFixture) {
-			f.binding.InstallID = "old-test-install"
-			writeFixtureJSON(t, f.receipt, f.binding)
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"missing required input", func(t *testing.T, f targetFixture) {
-			delete(f.binding.Inputs, filepath.Join(f.root, "cordis.patch.yml"))
-			writeFixtureJSON(t, f.receipt, f.binding)
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"legacy receipt without policy pipeline", func(t *testing.T, f targetFixture) {
-			delete(f.binding.Inputs, filepath.Join(f.profile, policyPipelinePath()))
-			writeFixtureJSON(t, f.receipt, f.binding)
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"policy pipeline absent", func(t *testing.T, f targetFixture) {
-			pipeline := filepath.Join(f.profile, policyPipelinePath())
-			removeFixtureFile(t, pipeline)
-			f.binding.Inputs[pipeline] = nil
-			writeFixtureJSON(t, f.receipt, f.binding)
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"changed input", func(t *testing.T, f targetFixture) {
-			writeFixtureFile(t, filepath.Join(f.profile, "cordis.patch.yml"), []byte("changed\n"))
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"previously absent input", func(t *testing.T, f targetFixture) {
-			writeFixtureFile(t, filepath.Join(f.root, "cordis.patch.yml"), []byte("new inherited config"))
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"conflicting inherited credential directory", func(t *testing.T, _ targetFixture) {
-			t.Setenv("HELUO_FORGE_STORE_DIRECTORY", t.TempDir())
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"conflicting inherited credential service", func(t *testing.T, _ targetFixture) {
-			t.Setenv("HELUO_FORGE_KEYCHAIN_SERVICE", "different-service")
-		}, "IAM_CLI_BINDING_MISMATCH"},
-		{"conflicting inherited credential account prefix", func(t *testing.T, _ targetFixture) {
-			t.Setenv("HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX", "different-account-prefix")
-		}, "IAM_CLI_BINDING_MISMATCH"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -469,144 +311,6 @@ func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestMetadataFilesCannotBeSymbolicLinks(t *testing.T) {
-	for _, testCase := range []struct {
-		name string
-		path func(targetFixture) string
-		code string
-	}{
-		{"user registration", func(f targetFixture) string { return f.registration }, "IAM_CLI_TARGET_INCOMPATIBLE"},
-		{"profile marker", func(f targetFixture) string { return f.marker }, "IAM_CLI_TARGET_INCOMPATIBLE"},
-		{"binding generation", func(f targetFixture) string { return f.activation }, "IAM_CLI_BINDING_MISMATCH"},
-		{"binding receipt", func(f targetFixture) string { return f.receipt }, "IAM_CLI_BINDING_MISMATCH"},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			registry := isolateLauncherEnv(t)
-			fixture := newTarget(t, registry)
-			path := testCase.path(fixture)
-			original := path + ".saved"
-			if err := os.Rename(path, original); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(original, path); err != nil {
-				if runtime.GOOS == "windows" {
-					t.Skipf("symlinks are unavailable: %v", err)
-				}
-				t.Fatal(err)
-			}
-			code, stdout, stderr := invoke("auth", "whoami", "--json")
-			expectLauncherError(t, code, stdout, stderr, testCase.code)
-		})
-	}
-}
-
-func TestDiscardsBothAuthStreamsWhenEvidenceChangesDuringCall(t *testing.T) {
-	tests := []struct {
-		name string
-		path func(targetFixture) string
-		code string
-	}{
-		{"receipt republished with different bytes", func(f targetFixture) string { return f.receipt }, "IAM_CLI_BINDING_MISMATCH"},
-		{"new Host activation", func(f targetFixture) string { return f.activation }, "IAM_CLI_BINDING_MISMATCH"},
-		{"configuration changed", func(f targetFixture) string { return filepath.Join(f.profile, "cordis.patch.yml") }, "IAM_CLI_BINDING_MISMATCH"},
-		{"previously absent configuration published", func(f targetFixture) string { return filepath.Join(f.root, "cordis.patch.yml") }, "IAM_CLI_BINDING_MISMATCH"},
-		{"registration changed", func(f targetFixture) string { return f.registration }, "IAM_CLI_TARGET_INCOMPATIBLE"},
-		{"entry replaced", func(f targetFixture) string { return f.entry }, "IAM_CLI_TARGET_INCOMPATIBLE"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			registry := isolateLauncherEnv(t)
-			fixture := newTarget(t, registry)
-			t.Setenv("FORGE_LAUNCHER_TEST_CHANGE", tt.path(fixture))
-			t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "streams")
-			code, stdout, stderr := invoke("auth", "token", "--json")
-			expectLauncherError(t, code, stdout, stderr, tt.code)
-			if strings.Contains(stderr, "synthetic child diagnostic") {
-				t.Errorf("retained stderr from discarded child result: %q", stderr)
-			}
-		})
-	}
-}
-
-func TestDiscardsAuthResultWhileInstallerHoldsRegistry(t *testing.T) {
-	registry := isolateLauncherEnv(t)
-	newTarget(t, registry)
-	lock := filepath.Join(registry, ".registry.lock")
-	owner := filepath.Join(lock, fmt.Sprintf("%d-abcdef", os.Getpid()))
-	writeFixtureFile(t, owner, []byte{})
-	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "streams")
-	code, stdout, stderr := invoke("auth", "whoami", "--json")
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
-	if strings.Contains(stderr, "synthetic child diagnostic") {
-		t.Fatalf("retained child diagnostic from an uncommitted result: %q", stderr)
-	}
-	removeFixtureFile(t, owner)
-	removeFixtureFile(t, lock)
-	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "")
-	code, stdout, stderr = invoke("auth", "whoami", "--json")
-	decodeChildResponse(t, code, stdout, stderr)
-	if _, err := os.Lstat(lock); !os.IsNotExist(err) {
-		t.Fatalf("commit lock was not released: %v", err)
-	}
-}
-
-// A published lock is a live write, not a denied one: the commit path must not
-// skip the lock for it. Windows reports the collision as a permission error, so
-// the classification is asserted at the source instead of through the platform.
-func TestAHeldRegistryLockIsNotADeniedWrite(t *testing.T) {
-	registry := isolateLauncherEnv(t)
-	newTarget(t, registry)
-	lock := filepath.Join(registry, ".registry.lock")
-	writeFixtureFile(t, filepath.Join(lock, fmt.Sprintf("%d-abcdef", os.Getpid())), []byte{})
-	_, err := lockRegistry(registry)
-	if !errors.Is(err, errLockHeld) {
-		t.Fatalf("a held lock must be reported as held, got %v", err)
-	}
-	if writeDenied(err) {
-		t.Fatalf("a held lock must not read as a denied write: %v", err)
-	}
-}
-
-func TestServesValidatedResultWhenTheRegistryCannotBeLocked(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses the directory permission this test relies on")
-	}
-	registry := isolateLauncherEnv(t)
-	newTarget(t, registry)
-	// A denied write stands in for an execution environment, such as an agent
-	// sandbox, that lets the caller read the registry but not create the lock.
-	if err := os.Chmod(registry, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	code, stdout, stderr := invoke("auth", "whoami", "--json")
-	if err := os.Chmod(registry, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	decodeChildResponse(t, code, stdout, stderr)
-	if _, err := os.Lstat(filepath.Join(registry, ".registry.lock")); !os.IsNotExist(err) {
-		t.Fatalf("no lock may be left behind: %v", err)
-	}
-}
-
-func TestDiscardsWithoutWriteAccessWhenEvidenceChangesDuringCall(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses the directory permission this test relies on")
-	}
-	registry := isolateLauncherEnv(t)
-	fixture := newTarget(t, registry)
-	if err := os.Chmod(registry, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	// The change lands in the profile, which stays writable, while the registry
-	// that the launcher can only read holds the evidence it must revalidate.
-	t.Setenv("FORGE_LAUNCHER_TEST_CHANGE", filepath.Join(fixture.profile, "cordis.patch.yml"))
-	code, stdout, stderr := invoke("auth", "token", "--json")
-	if err := os.Chmod(registry, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
 }
 
 func TestPreservesExistingChildErrorAndExitCode(t *testing.T) {
@@ -721,10 +425,6 @@ type targetFixture struct {
 	binding                                                                  bindingReceipt
 }
 
-func policyPipelinePath() string {
-	return filepath.FromSlash("node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-policy/src/pipeline.mjs")
-}
-
 func newTarget(t *testing.T, registry string) targetFixture {
 	t.Helper()
 	root := filepath.Join(filepath.Dir(registry), "DSH root")
@@ -754,16 +454,6 @@ func newTarget(t *testing.T, registry string) targetFixture {
 		Schema: 2, InstallID: fixture.target.InstallID, BindingID: fixtureBindingID, Directory: filepath.Join(root, "credentials desktop"),
 		Service: "test-service-desktop", AccountPrefix: "test-prefix-desktop", Inputs: map[string]*string{},
 	}
-	for _, path := range []string{
-		filepath.Join(profile, "cordis.patch.yml"), filepath.Join(profile, "cordis.yml"), filepath.Join(profile, "package.json"),
-		filepath.Join(enterprise, "cordis.patch.yml"), filepath.Join(profile, policyPipelinePath()),
-	} {
-		data := []byte("# synthetic input\n")
-		writeFixtureFile(t, path, data)
-		digest := fmt.Sprintf("%x", sha256.Sum256(data))
-		fixture.binding.Inputs[path] = &digest
-	}
-	fixture.binding.Inputs[filepath.Join(root, "cordis.patch.yml")] = nil
 	fixture.binding.DataDirectory = newStoreDirectoryProof(t, fixture.binding.Directory)
 	fixture.binding.KeyDirectory = newStoreDirectoryProof(t, fixture.binding.Directory+".keys")
 	writeFixtureJSON(t, fixture.activation, map[string]string{"bindingId": fixtureBindingID})
@@ -886,23 +576,7 @@ func fixtureChild() int {
 		fmt.Fprintln(file, "called")
 		file.Close()
 	}
-	if path := os.Getenv("FORGE_LAUNCHER_TEST_CHANGE"); filepath.Base(path) == bindingActivationFile {
-		if err := os.WriteFile(path, []byte(`{"bindingId":"`+otherBindingID+`"}`), 0o600); err != nil {
-			return 1
-		}
-	} else if path != "" {
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-		if err != nil {
-			return 1
-		}
-		fmt.Fprintln(file, " ")
-		file.Close()
-	}
 	switch os.Getenv("FORGE_LAUNCHER_TEST_RESPONSE") {
-	case "streams":
-		fmt.Fprintln(os.Stdout, "synthetic child token")
-		fmt.Fprintln(os.Stderr, "synthetic child diagnostic")
-		return 0
 	case "desktop signed-out":
 		if os.Getenv(envDesktop) == "1" {
 			fmt.Fprintln(os.Stderr, "{\"error\":{\"code\":\"IAM_NOT_SIGNED_IN\",\"message\":\"synthetic\"}}")

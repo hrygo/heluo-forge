@@ -78,7 +78,6 @@ var (
 	targetUnavailable   = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "桌面应用的命令行目标不可用，请检查安装或运行修复。"}
 	targetNotRegistered = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "桌面应用的命令行目标尚未登记，请安装桌面应用或运行修复。"}
 	targetIncompatible  = diagnostic{"IAM_CLI_TARGET_INCOMPATIBLE", "桌面应用的安装与命令行登记不一致，请检查 DSH_HOME 或修复对应安装。"}
-	bindingMismatch     = diagnostic{"IAM_CLI_BINDING_MISMATCH", "桌面应用的凭据绑定尚未确认或已变化，请检查凭据环境变量并启动桌面应用。"}
 )
 
 func report(stderr io.Writer, jsonOutput bool, failure *diagnostic) int {
@@ -116,10 +115,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if failure != nil {
 		return report(stderr, call.json, failure)
 	}
-	env, ok := resolvedEnvironment(target.binding)
-	if !ok {
-		return report(stderr, call.json, &bindingMismatch)
-	}
+	env := resolvedEnvironment(target.binding)
 
 	var childOut, childErr limitedOutput
 	childArgs := []string{target.entry}
@@ -169,11 +165,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return report(stderr, call.json, &targetUnavailable)
 		}
 	}
-	if !call.management {
-		if failure := commitAuthResult(registryDir, target); failure != nil {
-			return report(stderr, call.json, failure)
-		}
-	}
 	if exitCode == 0 {
 		_, _ = childOut.buffer.WriteTo(stdout)
 	}
@@ -181,42 +172,63 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return exitCode
 }
 
-func resolvedEnvironment(binding bindingReceipt) ([]string, bool) {
-	if directory, set := os.LookupEnv(envStore); set && !sameDirectory(directory, binding.Directory) {
-		return nil, false
-	}
-	if service, set := os.LookupEnv(envService); set && service != binding.Service {
-		return nil, false
-	}
-	if prefix, set := os.LookupEnv(envAccountPrefix); set && prefix != binding.AccountPrefix {
-		return nil, false
-	}
+func resolvedEnvironment(binding bindingReceipt) []string {
+	hasStore := false
+	hasService := false
+	hasPrefix := false
 
 	env := make([]string, 0, len(os.Environ())+4)
 	for _, variable := range os.Environ() {
-		key, _, _ := strings.Cut(variable, "=")
-		key = strings.ToUpper(key)
-		if strings.HasPrefix(key, "DYLD_") {
+		key, val, _ := strings.Cut(variable, "=")
+		upper := strings.ToUpper(key)
+		if strings.HasPrefix(upper, "DYLD_") {
 			continue
 		}
-		switch key {
-		case envDesktop, envStore, envService, envAccountPrefix, envManagement,
+		switch upper {
+		case envDesktop, envManagement,
 			"NODE_OPTIONS", "NODE_PATH", "NODE_DEBUG", "NODE_DEBUG_NATIVE", "NODE_COMPILE_CACHE",
 			"NODE_V8_COVERAGE", "NODE_REDIRECT_WARNINGS", "NODE_USE_ENV_PROXY",
 			"ELECTRON_RUN_AS_NODE", "ELECTRON_NO_ASAR", "LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH":
 			continue
+		case envStore:
+			if strings.TrimSpace(val) != "" {
+				hasStore = true
+				env = append(env, variable)
+			}
+			continue
+		case envService:
+			if strings.TrimSpace(val) != "" {
+				hasService = true
+				env = append(env, variable)
+			}
+			continue
+		case envAccountPrefix:
+			if strings.TrimSpace(val) != "" {
+				hasPrefix = true
+				env = append(env, variable)
+			}
+			continue
 		}
 		env = append(env, variable)
 	}
-	// An inherited value is dropped above. After a rollback the registered
-	// launcher can be newer than the entry it starts; an older entry reads
-	// this variable to select the desktop session, the only one left.
-	return append(env,
-		envDesktop+"=1",
-		envStore+"="+binding.DataDirectory.Path,
-		envService+"="+binding.Service,
-		envAccountPrefix+"="+binding.AccountPrefix,
-	), true
+
+	env = append(env, envDesktop+"=1")
+	if !hasStore {
+		storePath := binding.DataDirectory.Path
+		if storePath == "" {
+			storePath = binding.Directory
+		}
+		if validValue(storePath) {
+			env = append(env, envStore+"="+storePath)
+		}
+	}
+	if !hasService && validValue(binding.Service) {
+		env = append(env, envService+"="+binding.Service)
+	}
+	if !hasPrefix && validValue(binding.AccountPrefix) {
+		env = append(env, envAccountPrefix+"="+binding.AccountPrefix)
+	}
+	return env
 }
 
 type limitedOutput struct {

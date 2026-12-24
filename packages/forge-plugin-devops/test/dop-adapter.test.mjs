@@ -519,3 +519,43 @@ test('IAM CLI 使用前门禁：探测抛错按未就绪处理，仍不启动 do
   });
   assert.equal(runner.calls.length, 0);
 });
+
+test('只读命令遇到认证失效输出时强制静默重同步并重试一次，写命令 updateChange 不重放', async () => {
+  const gateOptions = [];
+  let attempt = 0;
+  const readRunner = fakeRunner(() => {
+    attempt += 1;
+    if (attempt === 1) {
+      return { exitCode: 1, stdout: '', stderr: 'Error: No saved API keys found. Run iam auth login.', durationMs: 1, timedOut: false };
+    }
+    return { exitCode: 0, stdout: JSON.stringify([{ code: 'ARD999999', summary: '重试后成功' }]), stderr: '', durationMs: 1, timedOut: false };
+  });
+  const readAdapter = adapterWith(readRunner, {
+    requireIamCli: async (opts) => {
+      gateOptions.push(opts ?? {});
+      return { ready: true, state: 'available' };
+    },
+  });
+  const listed = await readAdapter.listChanges({});
+  assert.equal(listed.count, 1);
+  assert.equal(listed.items[0].code, 'ARD999999');
+  assert.equal(readRunner.calls.length, 2, '只读命令首次认证失败后应重试一次');
+  assert.deepEqual(gateOptions, [{ force: false }, { force: true }], '重试前应携带 force: true 强制重同步 IAM 凭据');
+
+  // updateChange 不可自动重放，即便 stderr 包含认证失效提示也只调用一次写命令（随后按规则回读）
+  const writeGateOptions = [];
+  const writeRunner = updateRunner([
+    { exitCode: 1, stderr: 'Error: No saved API keys found' },
+    { exitCode: 0, stdout: READBACK_STALE },
+  ]);
+  const writeAdapter = adapterWith(writeRunner, {
+    requireIamCli: async (opts) => {
+      writeGateOptions.push(opts ?? {});
+      return { ready: true, state: 'available' };
+    },
+  });
+  const updated = await writeAdapter.updateChange({ changeId: 'ARD123456', summary: '优化启动性能' });
+  assert.equal(updated.status, 'failed');
+  assert.equal(writeRunner.calls.filter((call) => call.purpose === 'dop.change.update').length, 1, '写命令不得重放');
+  assert.equal(writeGateOptions.some((o) => o.force === true), false, '写命令失败不得触发强制重同步重放');
+});
