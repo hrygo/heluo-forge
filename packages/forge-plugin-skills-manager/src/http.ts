@@ -101,7 +101,7 @@ async function runFetch(task: () => unknown, afterSuccess?: () => void, headOnly
     }, headOnly);
   }
 }
-type RequestBody = { skillName?: unknown; version?: unknown; operationId?: unknown; url?: unknown; ref?: unknown; subdirectory?: unknown; rollback?: unknown; token?: unknown; overwrite?: unknown; confirmOverwriteModified?: unknown; keepEnabled?: unknown; enableAfterInstall?: unknown } & CreateInput & UploadInput & {root?: string; source?: string; conflict?: string; dryRun?: boolean; workspace?: string; enabled?: boolean; location?: string; category?: string; targetName?: string; position?: "before" | "after"; path?: string; key?: string; id?: string; label?: unknown; group?: unknown; sources?: unknown[]; note?: string};
+type RequestBody = { skillName?: unknown; version?: unknown; operationId?: unknown; url?: unknown; ref?: unknown; subdirectory?: unknown; rollback?: unknown; token?: unknown; remoteDigest?: unknown; overwrite?: unknown; confirmOverwriteModified?: unknown; keepEnabled?: unknown; enableAfterInstall?: unknown } & CreateInput & UploadInput & {root?: string; source?: string; conflict?: string; dryRun?: boolean; workspace?: string; enabled?: boolean; location?: string; category?: string; targetName?: string; position?: "before" | "after"; path?: string; key?: string; id?: string; label?: unknown; group?: unknown; sources?: unknown[]; note?: string};
 export function installHttp(ctx: HostContext, dependencies: {
  local: HttpLocalPort; nacos: ReturnType<typeof createNacosClient>; gitRepos?: ReturnType<typeof createGitRepoClient>; log: Log;
  operations: ReturnType<typeof createInstallOperations>;
@@ -424,6 +424,9 @@ const activeRepoRefreshes = new Set<string>();
         if (typeof b.token !== "string" || !/^[a-f0-9]{64}$/.test(b.token)) {
           throw Object.assign(new Error("缺少有效的变更预览凭证，请先查看变更后再升级"), { code: "error.nacos.query", statusCode: 400 });
         }
+        if (b.remoteDigest !== undefined && (typeof b.remoteDigest !== "string" || !/^[a-f0-9]{64}$/.test(b.remoteDigest))) {
+          throw Object.assign(new Error("remoteDigest 格式无效"), { code: "error.nacos.query", statusCode: 400 });
+        }
         if (b.confirmOverwriteModified !== undefined && typeof b.confirmOverwriteModified !== "boolean") {
           throw Object.assign(new Error("confirmOverwriteModified 必须是布尔值"), { code: "error.nacos.query", statusCode: 400 });
         }
@@ -451,6 +454,8 @@ const activeRepoRefreshes = new Set<string>();
               name: skillName,
               root: "dsh",
               ...(b.workspace === undefined ? {} : { workspace: b.workspace }),
+              token: b.token as string,
+              ...(b.remoteDigest === undefined ? {} : { remoteDigest: b.remoteDigest as string }),
               confirmOverwriteModified: b.confirmOverwriteModified === true,
             });
             originalDigest = preflight.currentDigest;

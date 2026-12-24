@@ -426,6 +426,7 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
             version: selected.version,
             ...destinationPayload(target),
             token: diffData.token,
+            remoteDigest: diffData.remoteDigest,
             confirmOverwriteModified: diffData.localModified ? confirmOverwrite : false,
             keepEnabled: diffData.currentlyEnabled ? keepEnabled : false,
             operationId,

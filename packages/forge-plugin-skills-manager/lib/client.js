@@ -18726,6 +18726,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
             version: selected.version,
             ...destinationPayload2(target),
             token: diffData.token,
+            remoteDigest: diffData.remoteDigest,
             confirmOverwriteModified: diffData.localModified ? confirmOverwrite : false,
             keepEnabled: diffData.currentlyEnabled ? keepEnabled : false,
             operationId

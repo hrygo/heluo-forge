@@ -317,6 +317,7 @@ test('local modification gate blocks without confirmOverwriteModified (zero down
     skillName: 'example-skill',
     version: '1.1.0',
     token: diffRes.data.token,
+    remoteDigest: diffRes.data.remoteDigest,
   });
   assert.equal(blocked.status, 409);
   assert.equal(blocked.code, 'error.nacos.localModified');
@@ -324,12 +325,13 @@ test('local modification gate blocks without confirmOverwriteModified (zero down
   assert.equal(ui.clientDownloads(), downloadsBefore, 'localModified rejection must not trigger Nacos download');
   assert.equal(await readFile(join(ui.installedDir, 'scripts', 'example.txt'), 'utf8'), 'local-custom-edit');
 
-  // Local file changes AFTER diff preview -> stalePreview TOCTOU rejection
+  // Local file changes AFTER diff preview -> stalePreview TOCTOU rejection (even without confirmOverwriteModified)
   await writeFile(join(ui.installedDir, 'scripts', 'example.txt'), 'edited-after-diff');
   const stale = await ui.request('/nacos/upgrade', {
     skillName: 'example-skill',
     version: '1.1.0',
     token: diffRes.data.token,
+    remoteDigest: diffRes.data.remoteDigest,
     confirmOverwriteModified: true,
   });
   assert.equal(stale.status, 409);
@@ -343,10 +345,51 @@ test('local modification gate blocks without confirmOverwriteModified (zero down
     skillName: 'example-skill',
     version: '1.1.0',
     token: freshDiff.data.token,
+    remoteDigest: freshDiff.data.remoteDigest,
     confirmOverwriteModified: true,
   });
   assert.equal(confirmed.status, 200);
   assert.equal(await readFile(join(ui.installedDir, 'scripts', 'example.txt'), 'utf8'), 'resource-v2');
+});
+
+test('clean preview mutated on disk before submit returns stalePreview (not localModified) without polluting Nacos downloads', async context => {
+  const ui = await createHarness(context);
+  ui.setRemoteVersion('1.0.0', 'Original clean body', 'resource-v1');
+  await ui.request('/nacos/install', { skillName: 'example-skill', version: '1.0.0' });
+
+  ui.setRemoteVersion('1.1.0', 'Remote v2 body', 'resource-v2');
+  const diffRes = await ui.request('/nacos/diff', { skillName: 'example-skill', version: '1.1.0' });
+  assert.equal(diffRes.status, 200);
+  assert.equal(diffRes.data.localModified, false);
+
+  // Mutate the local file AFTER diff preview while the confirmation UI has no overwrite checkbox
+  const skillMdPath = join(ui.installedDir, 'SKILL.md');
+  const original = await readFile(skillMdPath, 'utf8');
+  await writeFile(skillMdPath, `${original}\n<!-- edited after preview -->\n`);
+
+  const downloadsBefore = ui.clientDownloads();
+  const stale = await ui.request('/nacos/upgrade', {
+    skillName: 'example-skill',
+    version: '1.1.0',
+    token: diffRes.data.token,
+    remoteDigest: diffRes.data.remoteDigest,
+    confirmOverwriteModified: false,
+  });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.code, 'error.nacos.stalePreview');
+  assert.equal(stale.outcome, 'rejected');
+  assert.equal(ui.clientDownloads(), downloadsBefore, 'stalePreview rejection in preflight must not trigger Nacos download');
+  assert.match(await readFile(skillMdPath, 'utf8'), /edited after preview/);
+
+  // Invalid remoteDigest format is rejected cleanly with 400
+  const invalid = await ui.request('/nacos/upgrade', {
+    skillName: 'example-skill',
+    version: '1.1.0',
+    token: diffRes.data.token,
+    remoteDigest: 'not-a-digest',
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.code, 'error.nacos.query');
 });
 
 test('upgradeCatalog rolls back cleanly on target lock (EBUSY), mid-swap failure, and converges pendingUpgrade on crash recovery', async context => {

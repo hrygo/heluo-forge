@@ -404,6 +404,9 @@ function installHttp(ctx, dependencies) {
         if (typeof b.token !== "string" || !/^[a-f0-9]{64}$/.test(b.token)) {
           throw Object.assign(new Error("\u7F3A\u5C11\u6709\u6548\u7684\u53D8\u66F4\u9884\u89C8\u51ED\u8BC1\uFF0C\u8BF7\u5148\u67E5\u770B\u53D8\u66F4\u540E\u518D\u5347\u7EA7"), { code: "error.nacos.query", statusCode: 400 });
         }
+        if (b.remoteDigest !== void 0 && (typeof b.remoteDigest !== "string" || !/^[a-f0-9]{64}$/.test(b.remoteDigest))) {
+          throw Object.assign(new Error("remoteDigest \u683C\u5F0F\u65E0\u6548"), { code: "error.nacos.query", statusCode: 400 });
+        }
         if (b.confirmOverwriteModified !== void 0 && typeof b.confirmOverwriteModified !== "boolean") {
           throw Object.assign(new Error("confirmOverwriteModified \u5FC5\u987B\u662F\u5E03\u5C14\u503C"), { code: "error.nacos.query", statusCode: 400 });
         }
@@ -430,6 +433,8 @@ function installHttp(ctx, dependencies) {
               name: skillName,
               root: "dsh",
               ...b.workspace === void 0 ? {} : { workspace: b.workspace },
+              token: b.token,
+              ...b.remoteDigest === void 0 ? {} : { remoteDigest: b.remoteDigest },
               confirmOverwriteModified: b.confirmOverwriteModified === true
             });
             originalDigest = preflight.currentDigest;

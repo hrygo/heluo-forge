@@ -1458,6 +1458,22 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
       const currentFiles = fileIndex(localTree);
       const currentDigest = signature(currentFiles);
       const localModified = currentDigest !== signature(record.files);
+      if (typeof input.token === "string" && typeof input.remoteDigest === "string") {
+        const expectedToken = computeCatalogUpgradeToken({
+          seriesId: input.seriesId,
+          fromId: record.id,
+          fromVersion: record.installedVersion ?? null,
+          toId: input.targetId,
+          toVersion: input.targetVersion,
+          root: "dsh",
+          workspace: record.workspace ?? null,
+          currentFiles,
+          remoteDigest: input.remoteDigest
+        });
+        if (input.token !== expectedToken) {
+          throw Object.assign(failure("\u672C\u5730\u6587\u4EF6\u6216\u8FDC\u7AEF\u7248\u672C\u5728\u9884\u89C8\u540E\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u67E5\u770B\u53D8\u66F4\u540E\u518D\u5347\u7EA7", "error.nacos.stalePreview"), { statusCode: 409 });
+        }
+      }
       if (localModified && input.confirmOverwriteModified !== true) {
         throw Object.assign(failure("\u68C0\u6D4B\u5230\u672C\u5730\u6587\u4EF6\u5DF2\u88AB\u4FEE\u6539\uFF0C\u8BF7\u786E\u8BA4\u8986\u76D6\u672C\u5730\u4FEE\u6539\u540E\u518D\u5347\u7EA7", "error.nacos.localModified"), { statusCode: 409 });
       }

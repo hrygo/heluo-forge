@@ -1488,7 +1488,7 @@ prepareCatalogUpgradePreview: (input: { seriesId: string; targetId: string; targ
         currentlyEnabled,
       };
     }),
-preflightCatalogUpgrade: (input: { seriesId: string; targetId: string; targetVersion: string; name: string; root?: unknown; workspace?: string; confirmOverwriteModified?: boolean }) => serialize(async () => {
+preflightCatalogUpgrade: (input: { seriesId: string; targetId: string; targetVersion: string; name: string; root?: unknown; workspace?: string; token?: string; remoteDigest?: string; confirmOverwriteModified?: boolean }) => serialize(async () => {
       // 预检与投影查询一样先走本地恢复：上一次升级中断后残留的意图在这里收敛，重试不会被「已有未确认操作」挡住。
       if (input.root !== undefined && input.root !== "dsh") {
         throw Object.assign(failure("企业技能只能升级 DSH 全局或已登记项目副本", "error.nacos.query"), { statusCode: 400 });
@@ -1507,6 +1507,23 @@ preflightCatalogUpgrade: (input: { seriesId: string; targetId: string; targetVer
       const currentFiles = fileIndex(localTree);
       const currentDigest = signature(currentFiles);
       const localModified = currentDigest !== signature(record.files!);
+      // 预览后磁盘已变化时优先返回 stalePreview（先于 localModified），避免弹窗陷入无勾选框且无「重新获取变更」的死胡同。
+      if (typeof input.token === "string" && typeof input.remoteDigest === "string") {
+        const expectedToken = computeCatalogUpgradeToken({
+          seriesId: input.seriesId,
+          fromId: record.id,
+          fromVersion: record.installedVersion ?? null,
+          toId: input.targetId,
+          toVersion: input.targetVersion,
+          root: "dsh",
+          workspace: record.workspace ?? null,
+          currentFiles,
+          remoteDigest: input.remoteDigest,
+        });
+        if (input.token !== expectedToken) {
+          throw Object.assign(failure("本地文件或远端版本在预览后已变化，请重新查看变更后再升级", "error.nacos.stalePreview"), { statusCode: 409 });
+        }
+      }
       if (localModified && input.confirmOverwriteModified !== true) {
         throw Object.assign(failure("检测到本地文件已被修改，请确认覆盖本地修改后再升级", "error.nacos.localModified"), { statusCode: 409 });
       }
