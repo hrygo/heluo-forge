@@ -104,6 +104,7 @@ export function prepareCliBinding(profile, { onUnavailable } = {}) {
       removeReceipt(receiptPathOf(profile.dir, previous));
     }
   } catch {
+    removeReceipt(activationPath);
     onUnavailable?.('activation-unavailable');
     return null;
   }

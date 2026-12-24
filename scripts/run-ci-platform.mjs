@@ -45,14 +45,10 @@ const windowsCredentials = [
     'an ordinary read waits for a short exclusive writer instead of reporting busy',
     'another process reclaims a finished live owner after a read blocks release'),
   casesIn(`${credentialPath}/test/cli-binding.test.mjs`,
-    'managed Host receipt captures the mounted namespace and tracks missing and present inputs',
-    'overlays and stale files revoke the offline binding without selecting a different store',
-    'policy attribution requires the live Loader entry to resolve the enrolled policy entry module',
-    'profile-installed non-official bundles are fingerprinted and reject unsafe patches',
-    'runtime writes to DSH_HOME during startup do not fail binding when home cordis.patch.yml is absent',
-    'an absent home patch requires matching mounted composition after startup writes',
-    'editable patches allow literal text describing YAML expressions',
-    'editable patches reject parsed expression nodes'),
+    'prepareCliBinding publishes store-location receipt and cleans up superseded receipts',
+    'prepareCliBinding still publishes when target marker or config files are absent or modified',
+    'apply publishes store receipt immediately for built-in backend and never blocks startup on activation error',
+    'withCliManagement validates management payload shape without static file-hash checks'),
 ];
 
 const windowsIam = [
