@@ -6242,13 +6242,38 @@
     /* =========================================================================
        VIEW 2: HOST CHAT SIMULATION (toolview / turnTail belong to host chat; mail plugin only hands off draft)
        ========================================================================= */
+    function writeChatDraftWithGuard(inp, text) {
+      if (!inp) return false;
+      if (!inp.value.trim()) {
+        inp.value = text;
+        return true;
+      }
+      const append = window.confirm('主对话输入框已有草稿。\n确定：追加到现有草稿；取消：继续选择替换或保留。');
+      if (append) {
+        inp.value = inp.value.replace(/\s+$/u, '') + '\n\n' + text;
+        return true;
+      }
+      if (window.confirm('替换现有草稿？\n确定：替换；取消：保留原草稿并复制摘要到剪贴板。')) {
+        inp.value = text;
+        return true;
+      }
+      copyText(text, '已保留原主对话草稿，邮件摘要已复制到剪贴板');
+      return false;
+    }
+
     function handoffToXiaoyuan(mailId, promptText = '') {
+      const inp = document.getElementById('chat-input');
+      const text = promptText || '请结合这封邮件帮我提炼关键风险，并起草一封专业回复。';
+      if (!inp) {
+        copyText(text, '主对话输入框暂不可用，邮件摘要已复制到剪贴板');
+        return;
+      }
+      if (!writeChatDraftWithGuard(inp, text)) return;
       state.chatAttachedMailId = mailId;
       switchTopView('chat');
-      const inp = document.getElementById('chat-input');
-      inp.value = promptText || '请结合这封邮件帮我提炼关键风险，并起草一封专业回复。';
       inp.focus();
       renderChat();
+      showToast('已将邮件上下文写入主对话草稿（未自动发送，请审阅）', 'success');
     }
 
     function toggleMailRefPopover(e) {
@@ -6269,9 +6294,7 @@
 
     function quickChat(text) {
       const inp = document.getElementById('chat-input');
-      if (!inp) return;
-      if (inp.value.trim()) inp.value = inp.value.replace(/\s+$/u, '') + '\n\n' + text;
-      else inp.value = text;
+      if (!inp || !writeChatDraftWithGuard(inp, text)) return;
       inp.focus();
       showToast('已填入主对话草稿，请审阅后手动发送');
     }
