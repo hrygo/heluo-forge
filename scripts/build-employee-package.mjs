@@ -510,6 +510,9 @@ function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
   const desktopPresentation = desktopPresentationOf(record);
   const desktopTrustedOpen = desktopTrustedOpenOf(record);
   const networkZones = networkZonesOf(record);
+  if (desktopUpdate?.dev && networkZones === null) {
+    fail('CONFIG_INVALID', `per-network desktop update feeds require ${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office}`);
+  }
   if (hasGatewayZones(pluginConfig.iam) && networkZones === null) {
     fail('CONFIG_INVALID', `per-network IAM gateways require ${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office}`);
   }

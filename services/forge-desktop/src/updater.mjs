@@ -9,7 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 
-import { ENTERPRISE_CONFIG_FILE, parseEnterpriseConfig } from './enterprise-config-file.mjs';
+import { ENTERPRISE_CONFIG_FILE, hasZonedUpdateFeeds, parseEnterpriseConfig, parseUpdateFeeds } from './enterprise-config-file.mjs';
 
 /** The schema of the update configuration once read and normalized; the packaged file carries its own. */
 export const UPDATE_CONFIG_SCHEMA = 'heluo-desktop-update/1';
@@ -55,28 +55,22 @@ function updaterError(code, message) {
  * once the packager has opted in); only the boolean `true` counts, and it only
  * ever admits `http:`.
  */
-export function validateUpdateConfig(raw, { allowInsecureHttp = false } = {}) {
+export function validateUpdateConfig(raw, { allowInsecureHttp = false, networkZones, record } = {}) {
   if (raw === null || typeof raw !== 'object') {
     throw updaterError('UPDATE_CONFIG_INVALID', 'desktop update config must be an object');
   }
-  if (typeof raw.feedUrl !== 'string' || raw.feedUrl.trim() === '') {
-    throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl is required');
-  }
-  let parsed;
-  try {
-    parsed = new URL(raw.feedUrl.trim());
-  } catch {
-    throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl must be an absolute URL');
-  }
-  const insecureAccepted = allowInsecureHttp === true || raw.allowInsecureHttp === true;
-  if (parsed.protocol !== 'https:' && !(insecureAccepted && parsed.protocol === 'http:')) {
-    throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl must use https://');
-  }
-  if (parsed.username !== '' || parsed.password !== '') {
-    throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl must not contain embedded credentials');
-  }
-  if (parsed.search || parsed.hash) {
-    throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl must not contain query or hash');
+  const feeds = parseUpdateFeeds(raw, allowInsecureHttp === true || raw.allowInsecureHttp === true);
+  if (feeds.reason) throw updaterError('UPDATE_CONFIG_INVALID', `${feeds.field} ${feeds.reason}`);
+  let { feedUrl } = feeds.value;
+  if (feeds.value.dev) {
+    // The installer validates the record. Only use it to select a packaged URL,
+    // never as a source of URLs or as a reason to probe the network again.
+    if (!['dev', 'office'].includes(record?.zone) || !networkZones?.dev || !networkZones.office
+      || networkZones.dev === networkZones.office || record.entries?.dev !== networkZones.dev
+      || record.entries.office !== networkZones.office) {
+      throw updaterError('UPDATE_CONFIG_INVALID', 'missing or stale installation network record');
+    }
+    feedUrl = feeds.value[record.zone].feedUrl;
   }
   const channel = typeof raw.channel === 'string' && raw.channel.trim() !== '' ? raw.channel.trim() : 'stable';
   if (!CHANNEL_RE.test(channel)) {
@@ -85,7 +79,7 @@ export function validateUpdateConfig(raw, { allowInsecureHttp = false } = {}) {
   const publicKey = typeof raw.publicKey === 'string' && raw.publicKey.trim() !== '' ? raw.publicKey.trim() : undefined;
   return {
     schema: UPDATE_CONFIG_SCHEMA,
-    feedUrl: parsed.href.replace(/\/+$/u, ''),
+    feedUrl,
     channel,
     ...(publicKey === undefined ? {} : { publicKey }),
   };
@@ -96,6 +90,8 @@ export function validateUpdateConfig(raw, { allowInsecureHttp = false } = {}) {
  * enterprise configuration file. Returns null when the package carries no file
  * or no such section (intranet auto-update disabled); a file or a section that
  * is there but not well-formed is reported, never read as if it were empty.
+ * Only zoned feeds ask the installer for its validated profile record. The
+ * shell supplies a lazy reader so shared feeds can still prefetch at boot.
  */
 export async function readUpdateConfig(packageDir, options = {}) {
   let text;
@@ -111,7 +107,9 @@ export async function readUpdateConfig(packageDir, options = {}) {
   }
   const desktop = parsed.value.config.desktop;
   if (desktop === undefined || !Object.hasOwn(desktop, 'update')) return null;
-  return validateUpdateConfig(desktop.update, options);
+  const raw = desktop.update;
+  const record = hasZonedUpdateFeeds(raw) ? await options.readNetworkZoneRecord?.() : null;
+  return validateUpdateConfig(raw, { allowInsecureHttp: options.allowInsecureHttp, networkZones: parsed.value.install.networkZones, record });
 }
 
 function parseSemver(version) {

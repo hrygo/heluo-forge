@@ -260,6 +260,17 @@ test('员工包未配置更新：没有更新源目录，安装包仍在版本�
   assert.doesNotMatch(html, /<script|<link(?! rel="icon" )|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
 });
 
+test('分网桌面更新源沿用同一站点通道，站点无需选择终端网络', async (t) => {
+  const update = { dev: { feedUrl: 'https://dev-feed.corp.example' }, office: { feedUrl: 'https://office-feed.corp.example' }, channel: 'beta' };
+  const release = fakeRelease(t, { update });
+  const output = join(release.root, 'site');
+  const receipt = await buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE });
+  assert.equal(receipt.channel, 'beta');
+  const site = siteFilesOf(join(output, ARCHIVE));
+  assert.ok(site.has('beta/latest.yml'));
+  assert.doesNotMatch(String(site.get('index.html')), /corp\.example/u);
+});
+
 test('通道目录取自员工包的更新配置，与壳对同一份配置的读法一致：写 beta 就落在 beta/，不写或只写空白按 stable，写得不合规即拒绝', async (t) => {
   for (const [channel, expected] of [['beta', 'beta'], ['', 'stable'], ['   ', 'stable'], [' beta ', 'beta']]) {
     const release = fakeRelease(t, { channel });

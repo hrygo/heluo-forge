@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-008 |
 | 文档名称 | 安装期网络区域判定与消费机制 |
-| 版本 | V0.10.0 |
+| 版本 | V0.11.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -62,7 +62,7 @@
 |---|---|---|---|
 | `enterprise-config.json` 的 `install.networkZones` | 员工包根，列入 `SHA256SUMS` | 统一构建 | 安装器 |
 | `employee-manifest.json` | 员工包根，列入 `SHA256SUMS` | 统一构建：每个列出的扩展一行，带它适用的区域 | 桌面壳盘点、安装器 |
-| `.heluo-network-zone.json` | profile 根（`<DSH_HOME>/profiles/<名>/`），权限 `0600` | 安装器 | 企业底座、配置分网网关的 IAM |
+| `.heluo-network-zone.json` | profile 根（`<DSH_HOME>/profiles/<名>/`），权限 `0600` | 安装器 | 企业底座、配置分网网关的 IAM、配置分网更新源的桌面壳 |
 | `forgeEnterpriseBase.network` | 运行期对象字段，不落盘 | 企业底座 | DOP 插件、工作台和小原AI助手 |
 | `enterprise-config.json` 的 `install.packageSources` | 员工包根，列入 `SHA256SUMS` | 统一构建 | 安装器 |
 | profile 的 `.npmrc` | profile 根，安装器自己的文件 | 安装器 | 宿主的 `dsh plugin`（在 profile 目录里运行的 pnpm） |
@@ -143,7 +143,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 安装器命令行和桌面壳首启选择页负责确定安装区域。企业底座读取并公布结论，各插件据此选择自身的连接配置。
 
 - **安装器**（`node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <名> [--network-zone <dev|office>] [--dry-run] [--json]`）：先按 `SHA256SUMS` 核对统一配置文件并取其中的判定规则，再按 §4.2 确定区域。区域确定后读取清单各扩展条目的 `networkZones`，把不适用当前区域的扩展从本次写入中去掉，随即把当前网络的 npm 源写进 profile 的 `.npmrc`（§5.5），随后安装底座与研发套件、写入扩展，成功后写区域记录与用户级的两处包源配置。包内有判定规则时，`--json` 的结果带 `networkZone` 字段，包内有包源时带 `packageSources` 字段；探测明细以 `http-<状态码>`（任意合法 HTTP 响应均可达，如 `http-200`、`http-302`）、`timeout`、`dns`、`tcp`、`error` 等取值描述每个入口。
-- **桌面壳**：盘点员工包清单，把企业底座、研发套件与小原AI助手以外的条目对应的归档作为扩展交给安装器。安装器以 `NETWORK_ZONE_UNDETERMINED` 退出时，首启状态页显示「我在办公网」「我在开发测试网」两个选择和「重新自动检测」；用户选择后带 `--network-zone` 重跑安装器，不再探测。桌面壳只在执行安装器的启动路径上获得记录，不执行安装器的启动不补判。
+- **桌面壳**：盘点员工包清单，把企业底座、研发套件与小原AI助手以外的条目对应的归档作为扩展交给安装器。安装器以 `NETWORK_ZONE_UNDETERMINED` 退出时，首启状态页显示「我在办公网」「我在开发测试网」两个选择和「重新自动检测」；用户选择后带 `--network-zone` 重跑安装器，不再探测。配置[分网更新源](enterprise-config-end-to-end.md#42-填写规则)后，桌面壳在安装结束或日常启动时调用安装器的记录读取函数，两个入口与当前包一致才按区域选择 `feedUrl`。更新请求失败不切网，记录无效不补判。
 - **IAM** 在分网模式下校验两组地址和安装记录，仅在记录的两个入口与当前包一致时，选取对应的模型网关和个人凭证控制台。区域记录不可用时拒绝装配，避免沿用旧地址。共用地址模式不读该记录。[分网配置](enterprise-config-end-to-end.md#42-填写规则)
 - **企业底座**：挂载时读取 profile 根的区域记录，放进 `forgeEnterpriseBase` 的 `network` 字段，不探测、不改写。改写记录文件后须重载 profile 才生效。
 - **`@heluo/forge-plugin-devops`**：自身配置合并后 `dopEndpoint` 仍没有值时，取 `network.entry`，调用 dop 时追加 `--api-endpoint <入口>`；配置或环境变量已给出地址时原样保留。底座公布或被撤回时重建读面。传入的入口是否被 dop 采用须核验 CLI 版本（[DevOps 接入详细设计 §5](../design/plugins/forge-devops.md#5-接口与配置)）。

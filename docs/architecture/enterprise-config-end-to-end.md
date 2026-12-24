@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.24 |
+| 版本 | V0.25 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -109,6 +109,19 @@ flowchart LR
 - 仅使用原有共用地址时，无需调整配置。两种方式均共用 `defaultProvider`、`defaultModel` 和 `gatewayCredentialGuideUrl`。个人 Key 由员工保存，两个网络互通，不写入发布配置。
 - 两组地址随同一员工包交付。IAM 在启动时根据[安装区域记录](network-zone.md#42-安装期确定区域)选择一组。安装区域变化时重新运行安装器并重载 profile。网关访问失败不会触发切网。
 
+**分网预置桌面更新源**。桌面更新源可以独立于 IAM 网关启用分网。保留 `common.networkZones.dev`、`common.networkZones.office` 两个判定入口，在 `common.desktop` 中去掉共用的 `feedUrl`，按下例配置两个地址。
+
+```json
+{
+  "dev": { "feedUrl": "https://updates-dev.corp.example/desktop" },
+  "office": { "feedUrl": "https://updates-office.corp.example/desktop" },
+  "channel": "stable"
+}
+```
+
+- 两个网络共用 `channel`、`publicKey` 和 `allowInsecureHttp`。地址不带账号、密码、查询串或片段，默认使用 HTTPS。两个地址缺一或与共用地址混填时，校验和构建均拒绝。
+- 安装区域确定后，桌面壳只向对应更新源请求清单、签名和安装包。重选安装区域后重启应用。继续使用 `common.desktop.feedUrl` 的员工包无需迁移，所有地址留空时不启用更新源。
+
 ### 4.3 什么时候生效
 
 - 环境里的文档在下一次出包时生效。已安装的终端不随环境变化，要拿到新取值须重新出包并升级。
@@ -146,7 +159,7 @@ flowchart LR
 |---|---|---|
 | 密钥 | 凭据库。IAM 客户端密钥沿用带绑定的保留记录域，引用名取自 `clientSecretRef`；其余密钥的引用名为 `<命名空间>_<名字>`，名字是它在文档里的路径去掉 `secrets` | `iam-client-secret-source` 端口，或 `ctx.credentials.resolve(引用)` |
 | 有归属的非密钥 | 统一配置文件的 `config.<命名空间>` | `forgeEnterpriseBase.<命名空间>` |
-| 没有归属的非密钥 | 网络区域的入口与终端取包的企业源只供安装器使用，写进统一配置文件的 `install` 段；扩展列表、禁用列表与各扩展的区域（在仓库构建配置文件 `deploy/build.json` 里）决定员工包带哪些扩展以及哪些安装后不启用，写进员工包清单的行 | 安装器、桌面作业 |
+| 没有归属的非密钥 | 网络区域的入口与终端取包的企业源写进统一配置文件的 `install` 段，IAM 和桌面更新器在各自启用分网时核对区域入口；扩展列表、禁用列表与各扩展的区域（在仓库构建配置文件 `deploy/build.json` 里）决定员工包带哪些扩展以及哪些安装后不启用，写进员工包清单的行 | 安装器、桌面作业 |
 | 只在出包时用的输入 | 由构建从文档读取，不进任何文件 | 无 |
 | 终端上用户可改的设置 | 插件的行配置，例如 Gitee 的命令行路径与超时 | `apply(ctx, config)` |
 
@@ -202,7 +215,7 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | IAM | `config.iam`，分网时还核对 `install.networkZones` 和安装区域记录 | `configFrom: "unified-file"` 以文件为底，分网时先选网关与控制台，再应用原始行覆盖。文件缺失或分网时无法确定区域则拒绝加载 |
 | 其他扩展 | `forgeEnterpriseBase.<命名空间>` | 以它为底，原始行配置覆盖其上，交给自己的校验器 |
 | 任何扩展的密钥 | 系统凭据库 | `ctx.credentials.resolve(引用)`；配置里只有引用名 |
-| 桌面壳 | 包内的统一配置文件 | 启动时从校验过的包目录读 `config.desktop` |
+| 桌面壳 | 包内的统一配置文件，分网更新时还读取安装区域记录 | 从校验过的包目录读 `config.desktop`。分网时核对记录与 `install.networkZones`，按区域选择更新源 |
 
 合并次序：统一配置文件里的取值先，行配置里显式写出的字段覆盖它。
 
@@ -290,7 +303,8 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 |---|---|---|
 | `plugin.iam.allowInsecureHttp` | `config.iam.allowInsecureClientAuthHttp`，另派生 `config.desktop.iam.allowedHttpOrigin` | 前者只在机密模式下为真；后者是桌面壳放行的唯一明文 HTTP 来源，只在允许且存在 HTTP 端点时出现 |
 | `plugin.iam.secrets.clientSecret` | 凭据库记录 `iam-client-secret/<clientSecretRef>` | 不进统一配置文件；随包以加密文件交付，安装时写入 |
-| `common.desktop.feedUrl` | `config.desktop.update.feedUrl` | 桌面更新源地址 |
+| `common.desktop.feedUrl` | `config.desktop.update.feedUrl` | 两网共用的桌面更新源地址 |
+| `common.desktop.<网络>.feedUrl` | `config.desktop.update.<网络>.feedUrl` | 分网更新源，`dev`、`office` 各一处，与共用地址互斥 |
 | `common.desktop.channel` | `config.desktop.update.channel` | 更新通道，缺省 stable |
 | `common.desktop.publicKey` | `config.desktop.update.publicKey` | 更新包签名的 Ed25519 公钥 |
 | `common.desktop.allowInsecureHttp` | `config.desktop.update.allowInsecureHttp` | 是否接受内网明文更新源；与 IAM 的同名开关相互独立 |
@@ -319,7 +333,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 - **桌面采集**由底座装配，`plugin.telemetry` 五项同进同退，不占用扩展列表。配置与密钥分开交付，网络边界见[桌面数据采集与存储](../design/client-data-collection.md)。
 - **原生插件市场**：通用配置按网络分别提供 `common.pluginMarket.dev.indexes`（开发测试网）和 `common.pluginMarket.office.indexes`（办公网）；出包时按锁定 DSH `0.3.0-rc.2` 的地址规则校验并规范化各项，转成数组写入统一配置文件的 `config.pluginMarket.dev.indexes` 与 `config.pluginMarket.office.indexes`，无效 Git 地址或规范化后重复按该网络键路径以 `CONFIG_INVALID` 拒绝。它们是 DSH 原生 `@deepseek-ai/dsh-plugin-market` 的企业默认索引源，不是该插件的 `Config` 形状；由企业底座按 `network.zone` 选当前网络那一组，通过该服务的 `setIndexes` 写入。员工安装器把官方实验性市场 bundle `@deepseek-ai/dsh-experimental-plugin-market-bundle` 选入有企业底座的 profile 的 `dsh.profile.bundles`（不写 `dependencies`），选择在首次包操作成功后写入并随安装事务回滚；同版本维护只在全部核验成功后写入。底座把最近一次企业预置列表记在 profile 根 `.heluo-plugin-market-defaults.json`（`0600`）：Settings 用户层仍等于该记录时，换网络会更新为当前网络默认值，当前网络没有默认值时写入空列表清除旧预置；用户保存或显式清空后删除记录并永久保留用户选择；区域未判定时不预置也不改写，Settings 不可读时不写入。发布配置写了任意一组时，`common.networkZones.dev` 与 `.office` 必须同时给出，否则出包以 `CONFIG_INVALID` 停止。它归属于底座预置行为，不属于桌面扩展列表，也不新增 Forge 插件。
 - **小原**：文档的 `plugin.xiaoyuan` 段去掉各分组里的 `secrets` 后原样是统一配置文件里的 `config.xiaoyuan`。每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<网络>`，另有机器人名称 `botName`。小原没有限定网络时，两个环境都随包交付，用哪个环境不由配置决定：插件按底座公布的 `network.zone` 选用一个，没有键也没有字段表示默认环境。两个网络在文档、统一配置文件和插件配置里都叫 `dev` 与 `office`；照小原以前的叫法写 `oa`，会作为未知路径被拒绝。两个 Pulsar 令牌各写在所属网络的 `secrets` 里（`plugin.xiaoyuan.dev.secrets.pulsarToken`、`plugin.xiaoyuan.office.secrets.pulsarToken`），经密钥清单交付；清单里的名字是 `xiaoyuan.dev.pulsarToken` 与 `xiaoyuan.office.pulsarToken`，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_office_pulsar_token`，都由路径推出。小原是桌面扩展的一个角色：仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 没有列出它时员工包不带小原插件，它在文档里的键不交付，写了也不报错；列出时它的键必须齐全：区域键 `build.extensionZones.forge-plugin-xiaoyuan` 不写即 9 个；限定了网络，只要那些网络的键，每个网络三个连接字段加一个令牌，别的网络的键不交付，安装器也只在那些网络的终端上装它（[安装期网络区域判定 CORP-DSH-ARCH-008 §4.3](network-zone.md#43-安装期裁剪不适用的扩展)）。不齐时出包以 `CONFIG_INVALID` 停止并点名。密钥只随员工包交付，没有在终端上补写的命令。插件在每次连接时按引用读取所在区域环境的令牌。
-- **网络区域**：两个入口只给安装器。底座公布的 `network` 来自安装器写下的探测记录，不是统一配置文件里的取值，机制见[安装期网络区域判定与消费机制](network-zone.md)。
+- **网络区域**由安装器判定。分网时 IAM 和桌面更新器将安装记录中的两个入口与配置核对。底座公布的 `network` 来自安装记录，机制见[安装期网络区域判定与消费机制](network-zone.md)。
 - **桌面扩展**：除企业底座外，随员工包交付的插件都是桌面扩展，登记在声明里，构建配置文件按插件在 `packages/` 下的目录名称呼它们：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）、EGM（`forge-plugin-egm`）与桌面右键菜单（`forge-plugin-desktop-actions`）。哪些随包由仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 决定，哪些安装后不启用由同一文件的 `build.disabledExtensions` 决定，各自适用哪个网络由同一文件的 `build.extensionZones.<插件目录名>` 决定；员工包作业把每个列出的扩展各构建一次，结论写进员工包清单的行（禁用的行带 `disabled: true`），四个桌面目标照包原样暂存。禁用只让安装器保留依赖安装而不写入 `dsh.profile.bundles`，不改变 tarball 内容；终端资产只有企业底座，扩展不单独发布。
 
 ## 10. 命名空间怎么划分
@@ -330,8 +344,8 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 |---|---|
 | 按归属划分 | 声明里每个命名空间写明 `owner`，取值是所属包的包名。键的 `field` 相对该命名空间的配置对象 |
 | 归属是插件的 | 命名空间名取包名去掉作用域与 `forge-`、`plugin-`、`core-` 前缀后的部分：`@heluo/forge-core-iam` 对应 `iam`，`@heluo/forge-plugin-xiaoyuan` 对应 `xiaoyuan` |
-| 归属是桌面壳的 | 桌面壳不进 profile，底座在运行期不读声明，所以桌面壳读的字段单列一个命名空间 `desktop`，按读取方分子段：`update`、`presentation`、`iam` |
-| 没有归属的 | 归属是安装器或构建的取值单列没有 `owner` 的命名空间：`network` 只供安装器，写进 `install` 段；`build` 是构建自己的输入，不进任何配置文件 |
+| 归属是桌面壳的 | 桌面壳从包内读取 `desktop` 命名空间，按读取方分为 `update`、`presentation`、`iam` 三个子段 |
+| 没有归属的 | 归属是安装器或构建的取值单列没有 `owner` 的命名空间：`network` 写进 `install` 段，供安装器探测和分网读取方核对；`build` 是构建自己的输入，不进任何配置文件 |
 | 一个键只属于一个命名空间 | 键在它所在的命名空间里只有一个路径，一个路径也只属于一个键 |
 | 文档的部分与段 | 文档分 `common` 与 `plugin` 两部分，命名空间的 `under` 指明它的段在哪一个之下：不属于任何插件的在 `common`，属于插件的在 `plugin`。每个命名空间一段，段名由命名空间的 `section` 给出，不给时就是命名空间名；归属是插件的，段名是插件的角色名。段里的路径就是键在声明里的属性名，规则见[规范 §4.3](../engineering/env-and-private-config-conventions.md)。插件的段去掉各分组里的 `secrets` 后原样是统一配置文件里的 `config.<命名空间>`，段里的名字就是插件配置里的名字 |
 | 保留名 | `contractVersion`、`packageName`、`version`、`profile`、`network` 是底座对象自己的字段，命名空间不得使用 |
@@ -342,8 +356,8 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | 命名空间 | 归属 | 键数 | 进不进员工包 |
 |---|---|---|---|
 | `iam` | `@heluo/forge-core-iam` | 33 | 进 |
-| `desktop` | `@heluo/forge-desktop` | 8 | 进，由桌面壳读 |
-| `network` | 无 | 2 | 进，安装器探测、分网配置的 IAM 核对记录；在文档的 `common` 部分，段名是 `networkZones` |
+| `desktop` | `@heluo/forge-desktop` | 10 | 进，由桌面壳读 |
+| `network` | 无 | 2 | 进，安装器探测，分网配置的 IAM 和桌面更新器核对记录；在文档的 `common` 部分，段名是 `networkZones` |
 | `telemetry` | `@heluo/forge-enterprise-bundle` | 5 | 可选，集群名与双网地址进统一配置文件，账号与密码进密钥清单 |
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 可选：7 个进统一配置文件，2 个令牌进密钥清单 |
 | `pluginMarket` | `@heluo/forge-enterprise-bundle` | 2 | 进：通用配置，可选，按网络写成 `config.pluginMarket.dev.indexes`、`config.pluginMarket.office.indexes`，供原生插件市场；由底座按当前网络和用户选择预置/清除企业默认值，并要求 `common.networkZones` |

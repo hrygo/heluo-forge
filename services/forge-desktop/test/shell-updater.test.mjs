@@ -9,15 +9,15 @@
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { ShellError } from '../src/errors.mjs';
 import { createUpdateNoticeState } from '../src/update-notice-state.mjs';
-import { createUpdater } from '../src/updater.mjs';
-import { ORIGIN, LAUNCH, tick, temp, employeePackage, world, toldOf, desktopLogin, iamNavigation, iamFetchFixture, findTrayItem, trayItems } from './helpers/fake-electron.mjs';
+import { createUpdater, readUpdateConfig } from '../src/updater.mjs';
+import { ORIGIN, LAUNCH, tick, temp, employeePackage, world, toldOf, desktopLogin, iamNavigation, iamFetchFixture, findTrayItem, trayItems, asInstallerModule, sha256Of, until } from './helpers/fake-electron.mjs';
 
 function readyUpdate(action, { currentVersion = '0.2.0', target = '0.3.0', force = false, open, apply } = {}) {
   const available = { version: target, force };
@@ -631,6 +631,56 @@ test('delayed forced update blocks workspace before loading URL even when downlo
   assert.ok(lastFileLoad, 'status page must block workspace when forced update download fails');
   assert.equal(lastFileLoad.query.code, 'UPDATE_REQUIRED');
   assert.ok(fx.trays[0].menu.some((item) => item.label === '重试下载更新'));
+});
+
+test('分网更新等首启写完区域记录再检查，办公网强制更新在工作台启动前生效', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'));
+  const profile = temp(t);
+  const entries = { dev: 'https://dev.corp.example', office: 'https://office.corp.example' };
+  const update = { dev: { feedUrl: 'https://dev-feed.corp.example' }, office: { feedUrl: 'https://office-feed.corp.example' } };
+  const content = JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { desktop: { update } }, install: { networkZones: entries } });
+  writeFileSync(join(pkg.directory, 'enterprise-config.json'), content);
+  appendFileSync(join(pkg.directory, 'SHA256SUMS'), `${sha256Of(content)}  enterprise-config.json\n`);
+  const installing = Promise.withResolvers();
+  const reads = [];
+  const requests = [];
+  let zone = 'dev';
+  let resolving = false;
+  const fx = world(t, {
+    assets: pkg.directory,
+    resolveEnv: async () => ({ PATH: '/usr/bin', directory: profile }),
+    resolveProfileDir: env => env.directory,
+    loadInstaller: () => ({
+      ...asInstallerModule(async () => {
+        await installing.promise;
+        zone = 'office';
+        pkg.consumeSecret();
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      }),
+      readNetworkZoneRecord: directory => { reads.push([directory, zone]); return { zone, entries }; },
+    }),
+    resolveUpdater: async (directory, options) => {
+      const config = await readUpdateConfig(directory, {
+        readNetworkZoneRecord: () => { resolving = true; return options.readNetworkZoneRecord(); },
+      });
+      return {
+        checkForUpdates: async () => {
+          requests.push(config.feedUrl);
+          return { status: 'available', available: { version: '0.4.0', force: true } };
+        },
+        downloadUpdate: async () => ({ status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } }),
+      };
+    },
+  });
+  await until(() => resolving, '等待更新器请求安装区域');
+  assert.deepEqual(reads, []);
+  assert.deepEqual(requests, []);
+  installing.resolve();
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  assert.deepEqual(reads, [[profile, 'office']]);
+  assert.deepEqual(requests, [update.office.feedUrl]);
+  assert.equal(fx.processes.length, 0);
 });
 
 test('tampered package prevents resolveUpdater from loading untrusted update config', async (t) => {

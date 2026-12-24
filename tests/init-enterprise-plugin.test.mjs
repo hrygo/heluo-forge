@@ -95,6 +95,7 @@ import {
 } from '../packages/forge-enterprise-bundle/src/network.mjs';
 import { openCredentialReader } from '@heluo/forge-core-credentials-keychain';
 import { readProfileIamConfig } from '@heluo/forge-core-iam/enterprise-config';
+import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/init-enterprise-plugin.mjs', import.meta.url));
 const TOOL_ROOT = dirname(dirname(SCRIPT));
@@ -5842,18 +5843,25 @@ test('network zone: the installer and the enterprise base declare the same recor
     { zone: 'office', source: 'install', entries: ZONE_ENTRIES, entry: ZONE_ENTRIES.office });
 });
 
-test('network zone: the same employee package selects both IAM addresses from the installed zone', async (t) => {
+test('network zone: the same employee package selects IAM and desktop update addresses from the installed zone', async (t) => {
   const network = zoneFetch({ [ZONE_OFFICE]: 200 });
   const fx = foundationFixture(t, { fetchImpl: network.fetchImpl });
   const release = writeFoundationRelease(fx.root);
   const dev = { managedModels: { baseURL: 'https://dev.corp.example/v1' }, gatewayConsoleUrl: 'https://dev.corp.example/keys' };
   const office = { managedModels: { baseURL: 'https://office.corp.example/v1' }, gatewayConsoleUrl: 'https://office.corp.example/keys' };
-  writeNetworkZoneRules(fx.root, { mutate: raw => { raw.config.iam = { defaultProvider: 'enterprise', dev, office }; } });
+  const update = { dev: { feedUrl: 'https://dev-feed.corp.example' }, office: { feedUrl: 'https://office-feed.corp.example' } };
+  writeNetworkZoneRules(fx.root, { mutate: raw => {
+    raw.config.iam = { defaultProvider: 'enterprise', dev, office };
+    raw.config.desktop = { update };
+  } });
   const effective = () => readProfileIamConfig(fx.profileDir).config;
+  const desktop = () => readUpdateConfig(fx.root, { readNetworkZoneRecord: () => readNetworkZoneRecord(fx.profileDir) });
   assert.equal((await fx.run(release)).code, 0);
   assert.deepEqual(effective(), { defaultProvider: 'enterprise', ...office });
+  assert.equal((await desktop()).feedUrl, update.office.feedUrl);
   assert.equal((await fx.run(release, '--network-zone', 'dev')).code, 0);
   assert.deepEqual(effective(), { defaultProvider: 'enterprise', ...dev });
+  assert.equal((await desktop()).feedUrl, update.dev.feedUrl);
   assert.equal(network.calls.length, 2, 'only the two initial zone probes run');
 });
 

@@ -292,7 +292,15 @@ export const ENTERPRISE_CONFIG = Object.freeze({
     keys: {
       feedUrl: {
         sensitivity: 'private', kind: 'url', required: false,
-        description: '桌面更新源地址，必须是 https；内网 http 需同时设 common.desktop.allowInsecureHttp=true',
+        description: '两网共用的桌面更新源，与 dev.feedUrl 和 office.feedUrl 互斥。默认使用 HTTPS，内网 HTTP 需设置 common.desktop.allowInsecureHttp=true',
+      },
+      'dev.feedUrl': {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '开发测试网桌面更新源，分网时与 office.feedUrl 和 common.networkZones 两个入口一同填写。默认使用 HTTPS，内网 HTTP 需设置 common.desktop.allowInsecureHttp=true',
+      },
+      'office.feedUrl': {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '办公网桌面更新源，分网时与 dev.feedUrl 和 common.networkZones 两个入口一同填写。默认使用 HTTPS，内网 HTTP 需设置 common.desktop.allowInsecureHttp=true',
       },
       channel: {
         sensitivity: 'private', kind: 'enum', required: false,

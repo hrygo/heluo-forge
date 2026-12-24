@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, verify } from 'node:crypto';
-import { readNetworkZoneRules, readPackageSourceRules, readSecretsDelivery, SECRETS_DELIVERY_FILE, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
+import { NETWORK_ZONE_RECORD_FILE, NETWORK_ZONE_RECORD_SCHEMA, readNetworkZoneRecord, readNetworkZoneRules, readPackageSourceRules, readSecretsDelivery, SECRETS_DELIVERY_FILE, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
 import test from 'node:test';
 import { ENTERPRISE_CONFIG_FILE, ENTERPRISE_CONFIG_SCHEMA } from '../scripts/lib/enterprise-config-file.mjs';
 
@@ -871,6 +871,65 @@ test('desktop update configuration validates URL scheme, channel and strips trai
   assert.throws(() => desktopUpdateOf({ 'common.desktop.feedUrl': ['https://', 'corp-user', '@update.corp.example/feed'].join('') }), (e) => e.code === 'CONFIG_INVALID');
   assert.throws(() => desktopUpdateOf({ 'common.desktop.feedUrl': 'https://update.corp.example/feed?x=1' }), (e) => e.code === 'CONFIG_INVALID');
   assert.throws(() => desktopUpdateOf({ 'common.desktop.feedUrl': 'https://update.corp.example/feed', 'common.desktop.channel': '../bad' }), (e) => e.code === 'CONFIG_INVALID');
+});
+
+const UPDATE_FEEDS = {
+  'common.desktop.dev.feedUrl': 'https://updates-dev.corp.example/feed/',
+  'common.desktop.office.feedUrl': 'https://updates-office.corp.example/release///',
+};
+
+test('一份员工包携带两个桌面更新源，壳只使用安装器记录对应的地址和共用通道', async (t) => {
+  const { root, commit } = sourceRepo(t);
+  const { output } = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(temp(t, 'forge-feed-out-'), 'employee'),
+    document: recordOf({ ...VALUES, ...UPDATE_FEEDS, 'common.desktop.channel': 'canary' }),
+    buildConfig: {}, buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  const { entries } = readNetworkZoneRules(output);
+  const update = enterpriseConfigOf(output).config.desktop.update;
+  assert.deepEqual(update, {
+    dev: { feedUrl: 'https://updates-dev.corp.example/feed' },
+    office: { feedUrl: 'https://updates-office.corp.example/release' },
+    channel: 'canary',
+  });
+  const profileDir = temp(t, 'forge-feed-profile-');
+  const select = (zone, rules = entries) => writeFileSync(join(profileDir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({
+    schema: NETWORK_ZONE_RECORD_SCHEMA, zone, entries: rules, detectedAt: new Date().toISOString(),
+  }));
+  const read = () => readUpdateConfig(output, { readNetworkZoneRecord: () => readNetworkZoneRecord(profileDir) });
+  await assert.rejects(read, { code: 'UPDATE_CONFIG_INVALID' });
+  for (const zone of ['dev', 'office']) {
+    select(zone);
+    assert.deepEqual(await read(), { schema: 'heluo-desktop-update/1', channel: 'canary', feedUrl: update[zone].feedUrl });
+  }
+  select('dev', { ...entries, office: 'https://stale.corp.example' });
+  await assert.rejects(read, { code: 'UPDATE_CONFIG_INVALID' });
+  writeFileSync(join(profileDir, NETWORK_ZONE_RECORD_FILE), '{');
+  await assert.rejects(read, { code: 'UPDATE_CONFIG_INVALID' });
+});
+
+test('桌面更新源分网时拒绝混填、缺项、无区域规则和不安全地址，报错只带键名', () => {
+  const refuse = (record, path) => {
+    const error = refusalOf(() => readReleaseConfiguration({ document: recordOf(record), buildConfig: {} }));
+    assert.equal(error.code, 'CONFIG_INVALID');
+    assert.ok(error.message.includes(path), error.message);
+    assert.doesNotMatch(error.message, /corp\.example/u);
+  };
+  const values = { ...VALUES, ...UPDATE_FEEDS };
+  refuse({ ...values, 'common.desktop.feedUrl': 'https://updates.corp.example' }, 'common.desktop.feedUrl');
+  refuse(withoutZoneMechanism(values), 'common.networkZones.dev');
+  for (const path of Object.keys(UPDATE_FEEDS)) {
+    const withUser = new URL(UPDATE_FEEDS[path]);
+    withUser.username = 'svc-ci';
+    for (const bad of ['', 'ftp://updates.corp.example', withUser.href, 'https://updates.corp.example/?q', 'https://updates.corp.example/#x']) {
+      refuse({ ...values, [path]: bad }, path);
+    }
+    const http = { ...values, [path]: 'http://updates.corp.example', 'plugin.iam.allowInsecureHttp': 'true' };
+    refuse(http, path);
+    const allowed = desktopUpdateOf({ ...http, 'common.desktop.allowInsecureHttp': 'true' });
+    assert.equal(allowed.allowInsecureHttp, true);
+    assert.equal(allowed.channel, 'stable');
+  }
 });
 
 test('sign-in 平台名默认缺省，值受长度与控制字符约束，并作为发布配置键被接受', () => {

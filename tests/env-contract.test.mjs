@@ -481,6 +481,7 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
   // A key is written where the plugin reads it: the field of its path, grouped the way the plugin
   // groups it. Only the network entries land elsewhere, in the install section of the packaged file.
   assert.deepEqual(DESKTOP_PATHS, {
+    'dev.feedUrl': 'common.desktop.dev.feedUrl', 'office.feedUrl': 'common.desktop.office.feedUrl',
     feedUrl: 'common.desktop.feedUrl', channel: 'common.desktop.channel', publicKey: 'common.desktop.publicKey',
     allowInsecureHttp: 'common.desktop.allowInsecureHttp', iamDisplayName: 'common.desktop.iamDisplayName',
     'iam.sessionReuse': 'common.desktop.iam.sessionReuse',
@@ -776,7 +777,11 @@ test('the desktop keys name the fields of the sections the shell reads', () => {
   // The shell's own settings land in the desktop section of the same file, each in the field its
   // path names; a path with a dot names a field of one of the section's groups, as the build
   // writes them: the update feed, the presentation and the sign-in session's policy.
-  const desktop = { ...update, ...presentation, iam: trustedOpen };
+  const zoned = desktopUpdateOf({
+    'common.desktop.dev.feedUrl': 'https://updates-dev.corp.example',
+    'common.desktop.office.feedUrl': 'https://updates-office.corp.example',
+  });
+  const desktop = { ...zoned, ...update, ...presentation, iam: trustedOpen };
   for (const [field, path] of Object.entries(DESKTOP_PATHS)) {
     const carried = field.split('.').reduce((value, step) => value?.[step], desktop);
     assert.notEqual(carried, undefined, `${path} names a field no desktop section carries`);
@@ -1276,6 +1281,11 @@ test('the command judges a document with the build\'s own rules and prints no va
     refused(incomplete, new RegExp(`CONFIG_INVALID: deploy/build\\.json: build\\.desktopExtensions lists forge-plugin-xiaoyuan, so its nine keys are required; not set: ${missing.join(', ').replaceAll('.', '\\.')}\\n$`, 'u'));
   }
   refused(withLeaf(acceptedOf(), 'common.desktop.feedUrl', 'ftp://update-7c2a.corp.example/feed'), /CONFIG_INVALID: common\.desktop\.feedUrl must use https/u);
+  const feeds = withLeaf(acceptedOf(), 'common.desktop.dev.feedUrl', 'https://updates-dev.corp.example');
+  refused(feeds, /CONFIG_INVALID: common\.desktop\.office\.feedUrl is required/u);
+  write(withLeaf(feeds, 'common.desktop.office.feedUrl', 'https://updates-office.corp.example'));
+  const both = run('validate', document);
+  assert.equal(both.status, 0, both.stderr);
   // The update public key is written on one line and judged as a key; the refusal names the path and keeps the value out.
   const feed = withLeaf(acceptedOf(), 'common.desktop.feedUrl', 'https://update-7c2a.corp.example/feed');
   write(withLeaf(feed, 'common.desktop.publicKey', UPDATE_KEY.body));

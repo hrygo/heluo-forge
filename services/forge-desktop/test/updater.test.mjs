@@ -99,10 +99,80 @@ test('包内更新配置自带 allowInsecureHttp: true 时接受 http 更新源�
   write({ feedUrl: 'https://update.corp.example/heluo' });
   assert.deepEqual(await readUpdateConfig(dir), { schema: UPDATE_CONFIG_SCHEMA, feedUrl: 'https://update.corp.example/heluo', channel: 'stable' });
 
-  // 壳不做自己的判断：是否接受内网 http 完全由包内配置决定，壳读取时不传任何覆盖项。
+  // 壳只传安装记录读取器，是否接受内网 http 完全由包内配置决定。
   const main = readFileSync(join(import.meta.dirname, '..', 'src', 'main.mjs'), 'utf8');
-  assert.match(main, /readUpdateConfig\(trustedPackageDir\)/u);
+  assert.match(main, /readUpdateConfig\(trustedPackageDir, \{ readNetworkZoneRecord \}\)/u);
   assert.doesNotMatch(main, /allowInsecureHttp/u);
+});
+
+test('分网更新只向所选源请求清单、签名和安装包，换网后不沿用另一源的离线强制策略', async (t) => {
+  const dir = tempDir(t);
+  const cacheDir = join(dir, 'updates');
+  const entries = { dev: 'https://dev.corp.example', office: 'https://office.corp.example' };
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const update = {
+    dev: { feedUrl: 'https://dev-feed.corp.example/releases' },
+    office: { feedUrl: 'http://office-feed.corp.example/app' },
+    allowInsecureHttp: true, channel: 'beta', publicKey: publicKey.export({ type: 'spki', format: 'pem' }),
+  };
+  writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), JSON.stringify({
+    schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop: { update } }, install: { networkZones: entries },
+  }));
+  const payload = Buffer.from('installer');
+  const text = `version: 0.2.0\npath: setup.exe\nsha512: ${sha512Base64(payload)}\nforceUpdate: true\n`;
+  const signature = cryptoSign(null, Buffer.from(manifestSigningPayload({
+    platform: 'win32', channel: 'beta', manifest: parseUpdateManifest(text, 'win32'),
+  })), privateKey).toString('base64');
+  const calls = [];
+  let offline = false;
+  const updaterFor = async (zone) => createUpdater({
+    ...await readUpdateConfig(dir, { readNetworkZoneRecord: () => ({ zone, entries }) }),
+    currentVersion: '0.1.0', platform: 'win32', cacheDir,
+    fetchText: async (url) => {
+      calls.push(url);
+      if (offline) throw new Error('offline');
+      return url.endsWith('.sig') ? signature : text;
+    },
+    fetchBuffer: async () => { throw new Error('no previous blockmap'); },
+    downloadFile: async (url, dest) => { calls.push(url); writeFileSync(dest, payload); },
+  });
+  const dev = await updaterFor('dev');
+  const office = await updaterFor('office');
+  assert.notEqual(dev.getScopeKey(), office.getScopeKey());
+  const devRoot = `${update.dev.feedUrl}/beta`;
+  const officeRoot = `${update.office.feedUrl}/beta`;
+  const first = await dev.checkForUpdates();
+  assert.equal(first.available.force, true);
+  assert.equal(first.available.blockmapUrl, `${devRoot}/setup.exe.blockmap`);
+  assert.deepEqual(calls.splice(0), [`${devRoot}/latest.yml`, `${devRoot}/latest.yml.sig`]);
+  offline = true;
+  assert.equal((await office.checkForUpdates()).status, 'error');
+  assert.deepEqual(calls.splice(0), [`${officeRoot}/latest.yml`]);
+  offline = false;
+  assert.equal((await office.checkForUpdates()).available.force, true);
+  assert.equal((await office.downloadUpdate()).status, 'ready');
+  assert.deepEqual(calls, [`${officeRoot}/latest.yml`, `${officeRoot}/latest.yml.sig`, `${officeRoot}/setup.exe`]);
+});
+
+test('更新器校验两个网络的配置，缺记录或配置混填时不选默认源', async (t) => {
+  const dir = tempDir(t);
+  const entries = { dev: 'https://dev.corp.example', office: 'https://office.corp.example' };
+  const dev = { feedUrl: 'https://dev-feed.corp.example' };
+  const office = { feedUrl: 'https://office-feed.corp.example' };
+  const write = update => writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), JSON.stringify({
+    schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop: { update } }, install: { networkZones: entries },
+  }));
+  const read = zone => readUpdateConfig(dir, { readNetworkZoneRecord: () => ({ zone, entries }) });
+  for (const bad of [{ dev }, { dev, office, ...dev }, { dev, office: { feedUrl: 'http://office-feed.corp.example' } },
+    { dev, office: { ...office, channel: 'beta' } }, { dev, office: { feedUrl: 'https://bad.corp.example/#x' } }]) {
+    write(bad);
+    await assert.rejects(read('dev'), { code: 'UPDATE_CONFIG_INVALID' });
+  }
+  write({ dev, office });
+  await assert.rejects(read('lab'), { code: 'UPDATE_CONFIG_INVALID' });
+  await assert.rejects(readUpdateConfig(dir), { code: 'UPDATE_CONFIG_INVALID' });
+  write(dev);
+  assert.equal((await readUpdateConfig(dir, { readNetworkZoneRecord: () => assert.fail('unexpected profile read') })).feedUrl, dev.feedUrl);
 });
 
 test('compareSemver orders release, prerelease and v-prefixed versions', () => {

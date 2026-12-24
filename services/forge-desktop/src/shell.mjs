@@ -331,11 +331,9 @@ export function startShell(electron, options) {
       });
     };
     if (needed && platform === 'win32' && installTiming !== null) deferredEnvironmentProbe = installTiming.drive;
-    // The update check needs nothing but the package, so it is under way while the
-    // environment, a first run and the profile check proceed. Its answer is kept
-    // for the workspace start, which consults it before any workspace appears; no
-    // update is offered until then.
-    void bridge.prepareUpdater().then((updater) => {
+    // A shared feed can be checked immediately. A per-network feed waits for
+    // the installed profile before starting the same pre-workspace check.
+    void bridge.prepareUpdater({ prefetch: true }).then((updater) => {
       if (updater !== null && !context.lifecycle.quitting) {
         bridge.prefetchUpdateCheck();
       }
