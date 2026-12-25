@@ -271,31 +271,6 @@ function iamCliReadinessOf(ctx) {
   return () => iamCliReadiness({ runtimeDeps: deps });
 }
 
-function iamCliCheckerOf(ctx) {
-  const base = typeof ctx?.get === 'function' ? ctx.get(BASE_SERVICE) : undefined;
-  const deps = base?.deps ?? null;
-  if (deps === null) return null;
-  return async ({ force = false } = {}) => {
-    const readiness = await iamCliReadiness({ runtimeDeps: deps });
-    if (readiness?.ready !== true) return readiness;
-    if (typeof base?.ensureIamCliAuth === 'function') {
-      const synced = await base.ensureIamCliAuth({ force });
-      if (synced?.ok !== true) {
-        const state = typeof synced?.state === 'string' ? synced.state : 'auth-sync-failed';
-        return Object.freeze({
-          ...readiness,
-          ready: false,
-          state,
-          fix: state === 'not-signed-in'
-            ? '请先登录小原 Work 桌面应用后重试。'
-            : '企业凭据自动同步未就绪，请确认已登录小原 Work 后重试。',
-        });
-      }
-    }
-    return readiness;
-  };
-}
-
 /**
  * @param {{ get?: Function, provide?: Function, effect?: Function, tools?: object, commands?: object }} ctx
  * @param {object} rawConfig
@@ -339,8 +314,6 @@ export function apply(ctx, rawConfig = {}) {
       config,
       env: config === null ? {} : null,
       unavailable,
-      // IAM CLI 使用前门禁：每次 dop 子进程前优先从 runtime-deps 解析并探测认证状态。
-      requireIamCli: iamCliCheckerOf(ctx),
     });
   const injectedReader = typeof ctx.get === 'function' ? ctx.get(READER_KEY) : undefined;
   // 读面初值：宿主流入的那份协作者先就位（它不是我们建的，永远不重建）；自建的那份留给第一次

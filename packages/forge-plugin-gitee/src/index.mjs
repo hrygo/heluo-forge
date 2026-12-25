@@ -268,31 +268,6 @@ function iamCliReadinessOf(ctx) {
   return () => iamCliReadiness({ runtimeDeps: deps });
 }
 
-function iamCliCheckerOf(ctx) {
-  const base = typeof ctx?.get === 'function' ? ctx.get('forgeEnterpriseBase') : undefined;
-  const deps = base?.deps ?? null;
-  if (deps === null) return null;
-  return async ({ force = false } = {}) => {
-    const readiness = await iamCliReadiness({ runtimeDeps: deps });
-    if (readiness?.ready !== true) return readiness;
-    if (typeof base?.ensureIamCliAuth === 'function') {
-      const synced = await base.ensureIamCliAuth({ force });
-      if (synced?.ok !== true) {
-        const state = typeof synced?.state === 'string' ? synced.state : 'auth-sync-failed';
-        return Object.freeze({
-          ...readiness,
-          ready: false,
-          state,
-          fix: state === 'not-signed-in'
-            ? '请先登录小原 Work 桌面应用后重试。'
-            : '企业凭据自动同步未就绪，请确认已登录小原 Work 后重试。',
-        });
-      }
-    }
-    return readiness;
-  };
-}
-
 /**
  * 是否显式指定了 `cliPath`：看快照里这一项的来源层，`default` 说明只是默认命令名，
  * 不该压过 runtime-deps；`config`/`env` 才是显式选择。
@@ -313,6 +288,7 @@ function buildFaces({ policy, resolved, ctx = null, access = null, managedDep = 
         });
         return resolver ? resolver() : {};
       };
+  let cliBin = null;
   const runner = createGiteeRunner({
     env: process.env,
     timeoutMs: resolved.timeoutMs,
@@ -321,8 +297,8 @@ function buildFaces({ policy, resolved, ctx = null, access = null, managedDep = 
     // 落盘凭据的处置策略归配置层（缺省 'warn'）：'block' 只留给合规场景。
     persistentTokenPolicy: resolved.persistentToken,
     resolveChildEnv,
-    // IAM CLI 使用前门禁：仅检查 runtime-deps 安装就绪，不再探测登录状态。
-    requireIamCli: iamCliCheckerOf(ctx),
+    // 每次需要认证的调用前由 runner 执行 gh auth status / gh auth login；git push 也用同一个入口。
+    cliBin: () => cliBin,
   });
   let git;
   try {
@@ -368,7 +344,7 @@ function buildFaces({ policy, resolved, ctx = null, access = null, managedDep = 
       tool: 'gh',
     });
   }
-  const cliBin = entryFacts.bin;
+  cliBin = entryFacts.bin;
   if (access !== null && typeof access.adoptEntryFacts === 'function') {
     access.adoptEntryFacts(cacheKey, entryFacts.entry);
   }

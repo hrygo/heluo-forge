@@ -10,7 +10,7 @@ function fakeResponse() {
   return response;
 }
 
-test('IAM CLI 状态端点：每次 GET 都调用 readiness，返回完整状态与修复提示', async () => {
+test('IAM CLI 状态端点：每次 GET 都调用 readiness，返回安装状态与修复提示', async () => {
   let calls = 0;
   const handler = createIamCliHandler({
     resolveProfileDir: () => '/synthetic/profile',
@@ -18,13 +18,13 @@ test('IAM CLI 状态端点：每次 GET 都调用 readiness，返回完整状态
       calls += 1;
       assert.equal(input.profileDir, '/synthetic/profile');
       return {
-        state: calls === 1 ? 'not-authenticated' : 'available',
+        state: calls === 1 ? 'missing' : 'available',
         ready: calls !== 1,
         version: '1.0.0',
         source: 'profile',
         entry: '/synthetic/iam',
-        auth: { state: calls === 1 ? 'not-authenticated' : 'authenticated', credentials: calls === 1 ? 1 : 2 },
-        fix: calls === 1 ? '请执行 iam auth login。' : null,
+        auth: null,
+        fix: calls === 1 ? '运行期依赖尚未就绪；请点击上方「检查更新」或「重新检测」。' : null,
       };
     },
   });
@@ -34,13 +34,13 @@ test('IAM CLI 状态端点：每次 GET 都调用 readiness，返回完整状态
   assert.equal(first.headers['cache-control'], 'no-store');
   const firstBody = JSON.parse(first.body);
   assert.equal(firstBody.ok, true);
-  assert.equal(firstBody.iamCli.state, 'not-authenticated');
+  assert.equal(firstBody.iamCli.state, 'missing');
   assert.equal(firstBody.iamCli.ready, false);
 
   const second = fakeResponse();
   await handler({ method: 'GET', url: IAM_CLI_API_PREFIX }, second);
   const secondBody = JSON.parse(second.body);
-  assert.equal(calls, 2, '不得缓存上一次认证结论');
+  assert.equal(calls, 2, '不得缓存上一次安装结论');
   assert.equal(secondBody.iamCli.state, 'available');
 });
 

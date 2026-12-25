@@ -36,11 +36,18 @@ function stableStringify(value) {
 }
 const canonicalSha12 = (jsonText) => sha12(stableStringify(JSON.parse(jsonText)));
 
-function fakeRunner(handler = null) {
+function fakeRunner(handler = null, { authHandler = null } = {}) {
   const calls = [];
+  const authCalls = [];
   const runner = {
     calls,
+    authCalls,
     run: async (input) => {
+      if (input.args[0] === 'auth') {
+        authCalls.push({ bin: input.bin, args: [...input.args], purpose: input.purpose });
+        if (authHandler !== null) return authHandler(input, authCalls.length - 1);
+        return { exitCode: 0, stdout: 'Logged in', stderr: '', durationMs: 1, timedOut: false };
+      }
       calls.push({ bin: input.bin, args: [...input.args], purpose: input.purpose });
       if (handler !== null) return handler(input, calls.length - 1);
       return { exitCode: 0, stdout: ARD123456, stderr: '', durationMs: 1, timedOut: false, truncated: false };
@@ -352,11 +359,18 @@ const READBACK_OK = JSON.stringify({
 });
 const READBACK_STALE = JSON.stringify({ summary: '旧标题', description: '', userStory: null });
 
-const updateRunner = (outcomes) => {
+const updateRunner = (outcomes, { authHandler = null } = {}) => {
   const calls = [];
+  const authCalls = [];
   const runner = {
     calls,
+    authCalls,
     run: async (input) => {
+      if (input.args[0] === 'auth') {
+        authCalls.push({ args: [...input.args], purpose: input.purpose });
+        if (authHandler !== null) return authHandler(input, authCalls.length - 1);
+        return { exitCode: 0, stdout: 'Logged in', stderr: '', durationMs: 1, timedOut: false };
+      }
       calls.push({ args: [...input.args], purpose: input.purpose });
       const next = outcomes[Math.min(calls.length - 1, outcomes.length - 1)];
       return { stderr: '', stdout: '', durationMs: 1, timedOut: false, ...next };
@@ -492,70 +506,114 @@ test('issue #636 回归：dop change view 内容版本对键序稳定，且验�
   assert.notEqual(a.source_revision, c.source_revision, '修改权威验收内容后，需求内容版本必须可区分');
 });
 
-test('IAM CLI 使用前门禁：未就绪时 dop 零调用并返回 IAM_CLI_NOT_READY，就绪后才启动', async () => {
-  const blocked = fakeRunner();
-  const adapter = adapterWith(blocked, {
-    requireIamCli: async () => ({ ready: false, state: 'not-authenticated', fix: '请执行 iam auth login。' }),
+test('dop 授权门禁：auth status 未通过时执行 auth login，然后再启动业务命令', async () => {
+  const runner = fakeRunner(null, {
+    authHandler: (input) => input.args[1] === 'status'
+      ? { exitCode: 1, stdout: '', stderr: 'Not authenticated', durationMs: 1, timedOut: false }
+      : { exitCode: 0, stdout: 'Logged in', stderr: '', durationMs: 1, timedOut: false },
   });
-  await rejectsWith(adapter.readChange({ changeId: 'ARD123456' }), READ_REASONS.NO_READER);
-  assert.equal(blocked.calls.length, 0, '门禁拒绝时不得启动 dop 子进程');
-
-  const allowed = fakeRunner();
-  const ready = adapterWith(allowed, { requireIamCli: async () => ({ ready: true, state: 'available' }) });
-  const result = await ready.readChange({ changeId: 'ARD123456' });
+  const result = await adapterWith(runner).readChange({ changeId: 'ARD123456' });
   assert.equal(result.status, 'succeeded');
-  assert.equal(allowed.calls.length, 1);
+  assert.deepEqual(runner.authCalls.map((call) => call.purpose), ['dop.auth.status', 'dop.auth.login']);
+  assert.equal(runner.calls.length, 1);
 });
 
-test('IAM CLI 使用前门禁：探测抛错按未就绪处理，仍不启动 dop', async () => {
+test('dop 授权门禁：auth status 已通过时不调用 auth login', async () => {
   const runner = fakeRunner();
-  const adapter = adapterWith(runner, { requireIamCli: async () => { throw new Error('probe failed'); } });
-  await assert.rejects(adapter.listChanges({}), (error) => {
+  const result = await adapterWith(runner).readChange({ changeId: 'ARD123456' });
+  assert.equal(result.status, 'succeeded');
+  assert.deepEqual(runner.authCalls.map((call) => call.purpose), ['dop.auth.status']);
+});
+
+test('dop 授权门禁：auth status 超时时不启动登录或业务命令', async () => {
+  const runner = fakeRunner(null, {
+    authHandler: () => ({ exitCode: null, stdout: '', stderr: '', durationMs: 1, timedOut: true }),
+  });
+  await assert.rejects(adapterWith(runner).readChange({ changeId: 'ARD123456' }), (error) => {
     assert.equal(error.code, READ_REASONS.NO_READER);
-    assert.equal(error.detail.reason, 'IAM_CLI_NOT_READY');
-    assert.equal(error.detail.iamState, 'probe-failed');
-    assert.match(error.message, /probe-failed/u);
+    assert.equal(error.detail.reason, 'AUTH_TIMEOUT');
+    assert.equal(error.detail.authState, 'status-timeout');
+    assert.match(error.message, /dop auth status 超时/u);
     return true;
   });
+  assert.deepEqual(runner.authCalls.map((call) => call.purpose), ['dop.auth.status']);
   assert.equal(runner.calls.length, 0);
 });
 
-test('只读命令遇到认证失效输出时强制静默重同步并重试一次，写命令 updateChange 不重放', async () => {
-  const gateOptions = [];
+test('dop 授权门禁：auth login 失败时返回 AUTH_REQUIRED 且不启动业务命令', async () => {
+  const runner = fakeRunner(null, {
+    authHandler: (input) => input.args[1] === 'status'
+      ? { exitCode: 1, stdout: '', stderr: 'Not authenticated', durationMs: 1, timedOut: false }
+      : { exitCode: 1, stdout: '', stderr: 'login failed', durationMs: 1, timedOut: false },
+  });
+  await assert.rejects(adapterWith(runner).readChange({ changeId: 'ARD123456' }), (error) => {
+    assert.equal(error.code, READ_REASONS.NO_READER);
+    assert.equal(error.detail.reason, 'AUTH_REQUIRED');
+    assert.equal(error.detail.authState, 'not-authenticated');
+    assert.equal(error.detail.statusExitCode, 1);
+    assert.equal(error.detail.loginExitCode, 1);
+    assert.equal(error.detail.fix, '请在终端运行 dop auth login 后重试。');
+    return true;
+  });
+  assert.deepEqual(runner.authCalls.map((call) => call.purpose), ['dop.auth.status', 'dop.auth.login']);
+  assert.equal(runner.calls.length, 0);
+});
+
+test('只读命令遇到认证失效输出时执行 dop auth login 并重试一次，写命令 updateChange 不重放', async () => {
   let attempt = 0;
   const readRunner = fakeRunner(() => {
     attempt += 1;
     if (attempt === 1) {
-      return { exitCode: 1, stdout: '', stderr: 'Error: No saved API keys found. Run iam auth login.', durationMs: 1, timedOut: false };
+      return { exitCode: 1, stdout: '', stderr: 'Error: No saved API keys found. Run dop auth login.', durationMs: 1, timedOut: false };
     }
     return { exitCode: 0, stdout: JSON.stringify([{ code: 'ARD999999', summary: '重试后成功' }]), stderr: '', durationMs: 1, timedOut: false };
   });
-  const readAdapter = adapterWith(readRunner, {
-    requireIamCli: async (opts) => {
-      gateOptions.push(opts ?? {});
-      return { ready: true, state: 'available' };
-    },
-  });
-  const listed = await readAdapter.listChanges({});
+  const listed = await adapterWith(readRunner).listChanges({});
   assert.equal(listed.count, 1);
   assert.equal(listed.items[0].code, 'ARD999999');
   assert.equal(readRunner.calls.length, 2, '只读命令首次认证失败后应重试一次');
-  assert.deepEqual(gateOptions, [{ force: false }, { force: true }], '重试前应携带 force: true 强制重同步 IAM 凭据');
+  assert.deepEqual(readRunner.authCalls.map((call) => call.purpose), ['dop.auth.status', 'dop.auth.login']);
 
-  // updateChange 不可自动重放，即便 stderr 包含认证失效提示也只调用一次写命令（随后按规则回读）
-  const writeGateOptions = [];
   const writeRunner = updateRunner([
     { exitCode: 1, stderr: 'Error: No saved API keys found' },
     { exitCode: 0, stdout: READBACK_STALE },
   ]);
-  const writeAdapter = adapterWith(writeRunner, {
-    requireIamCli: async (opts) => {
-      writeGateOptions.push(opts ?? {});
-      return { ready: true, state: 'available' };
-    },
-  });
-  const updated = await writeAdapter.updateChange({ changeId: 'ARD123456', summary: '优化启动性能' });
+  const updated = await adapterWith(writeRunner).updateChange({ changeId: 'ARD123456', summary: '优化启动性能' });
   assert.equal(updated.status, 'failed');
   assert.equal(writeRunner.calls.filter((call) => call.purpose === 'dop.change.update').length, 1, '写命令不得重放');
-  assert.equal(writeGateOptions.some((o) => o.force === true), false, '写命令失败不得触发强制重同步重放');
+  assert.equal(writeRunner.authCalls.some((call) => call.purpose === 'dop.auth.login'), false, '写命令失败不得触发 auth login 重放');
+});
+
+test('dop 授权门禁：auth login 超时返回 AUTH_TIMEOUT 与 login-timeout 且零业务子进程', async () => {
+  const runner = fakeRunner(null, {
+    authHandler: (input) => input.args[1] === 'status'
+      ? { exitCode: 1, stdout: '', stderr: 'Not authenticated', durationMs: 1, timedOut: false }
+      : { exitCode: null, stdout: '', stderr: '', durationMs: 1, timedOut: true },
+  });
+  await assert.rejects(adapterWith(runner).readChange({ changeId: 'ARD123456' }), (error) => {
+    assert.equal(error.code, READ_REASONS.NO_READER);
+    assert.equal(error.detail.reason, 'AUTH_TIMEOUT');
+    assert.equal(error.detail.authState, 'login-timeout');
+    assert.equal(error.detail.statusExitCode, 1);
+    assert.equal(error.detail.loginExitCode, null);
+    assert.match(error.message, /dop auth login 超时/u);
+    return true;
+  });
+  assert.deepEqual(runner.authCalls.map((call) => call.purpose), ['dop.auth.status', 'dop.auth.login']);
+  assert.equal(runner.calls.length, 0);
+});
+
+test('配置 dopEndpoint 时 auth status/login 不透传 --api-endpoint，业务命令照常透传', async () => {
+  const endpoint = 'https://dop.example/api';
+  const runner = fakeRunner(null, {
+    authHandler: (input) => input.args[1] === 'status'
+      ? { exitCode: 1, stdout: '', stderr: 'Not authenticated', durationMs: 1, timedOut: false }
+      : { exitCode: 0, stdout: 'Logged in', durationMs: 1, timedOut: false },
+  });
+  await adapterWith(runner, { dopEndpoint: endpoint }).readChange({ changeId: 'ARD123456' });
+  assert.deepEqual(runner.authCalls.map((call) => call.args), [
+    ['auth', 'status'],
+    ['auth', 'login'],
+  ]);
+  assert.deepEqual(runner.calls[0].args, ['change', 'view', 'ARD123456', '--json', '--api-endpoint', endpoint]);
 });

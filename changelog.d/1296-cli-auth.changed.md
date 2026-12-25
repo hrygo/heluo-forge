@@ -1,0 +1,1 @@
+- dop 与 gh 改由各自 CLI 的 auth status / auth login 管理授权，未授权时自动执行各自登录并在失败时给出明确提示；登录小原 Work 后自动同步 dop 与 gh 授权，不再通过 IAM CLI 登录，工程设置页保留 IAM 工具安装状态卡（#1296）。

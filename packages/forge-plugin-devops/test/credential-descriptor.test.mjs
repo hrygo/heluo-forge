@@ -51,7 +51,11 @@ test('无 IAM broker 时（standalone 模式，ADR-0012）把注入环境交给�
   // 断言写在假 execFile 外面：`invoke()` 会把回调里抛出的异常吞成失败结果，
   // 写在里面的断言永远不会执行（本用例曾因此恒绿）。
   const childEnvs = [];
-  const execFile = (_bin, _args, options, callback) => {
+  const execFile = (_bin, args, options, callback) => {
+    if (args[0] === 'auth') {
+      callback(null, 'Logged in', '');
+      return;
+    }
     childEnvs.push(options.env);
     callback(null, JSON.stringify({ id: 'ARD123456', title: 'test', status: 'open', type: 'bug' }), '');
   };
@@ -165,7 +169,11 @@ test('流程构造后 IAM broker 才就绪：之后的命令用托管令牌，�
     get: (key) => (key === 'forgeIamCredentialBroker' ? broker : undefined),
   };
   const childEnvs = [];
-  const execFile = (_bin, _args, options, callback) => {
+  const execFile = (_bin, args, options, callback) => {
+    if (args[0] === 'auth') {
+      callback(null, 'Logged in', '');
+      return;
+    }
     childEnvs.push(options.env);
     callback(null, JSON.stringify({ id: 'ARD123456', title: 'test', status: 'open', type: 'bug' }), '');
   };

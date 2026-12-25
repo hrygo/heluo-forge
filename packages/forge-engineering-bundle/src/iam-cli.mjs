@@ -1,6 +1,6 @@
 /**
- * 设置页的 IAM CLI 状态端点（issue #1203）：只读，不写盘、不记录用户名或令牌。
- * 每次 GET 都重读 profile 的工具链记录并重新探测认证状态，页面刷新即可看到最新结论。
+ * 设置页的 IAM CLI 安装状态端点（issue #1203）：只读，不写盘、不探测登录态，也不记录用户名或令牌。
+ * 每次 GET 都重新读取运行期依赖的安装就绪状态，页面刷新即可看到最新结论。
  */
 import { iamCliReadiness } from '@heluo/forge-enterprise-bundle/iam-cli-readiness';
 
@@ -19,7 +19,7 @@ const readContextService = (target, key) => {
   return target[key];
 };
 
-/** 同源 GET：返回当前 IAM CLI 的安装位置、来源、版本、认证状态与修复提示。 */
+/** 同源 GET：返回当前 IAM CLI 的安装位置、来源、版本与修复提示。 */
 export function createIamCliHandler({ resolveRuntimeDeps = () => null, resolveProfileDir = () => null, env = process.env, now = () => new Date(), readiness = iamCliReadiness } = {}) {
   return async (req, res) => {
     try {

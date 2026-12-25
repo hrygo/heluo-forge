@@ -1,15 +1,16 @@
 /**
- * IAM CLI 静默自动认证同步（issue #1283）。
+ * 研发 CLI 静默自动认证同步。
  *
- * 目标：终端用户永远不需要手动执行 `iam auth login`（`iam` 本身也不在全局 PATH 中）。
- * 宿主在以下时机自动以非交互方式调用受管 `iam auth login`，把桌面端已登录的 IAM 会话
- * 静默同步为 `dop`/`gh` 可用的本地 API Key：
- *   1. Host 启动且桌面端 IAM 已登录 + `iam-cli` 运行期依赖就绪；
+ * 宿主在以下时机以非交互方式调用受管 `dop auth login` / `gh auth login`，
+ * 让桌面端已登录的 IAM 会话被各自 CLI 识别：
+ *   1. Host 启动且桌面端 IAM 已登录，对应 CLI 运行期依赖已就绪；
  *   2. 桌面端 IAM 登录 / 切换账号事件（通过 `iam.watch`）；
- *   3. `iam-cli` 运行期依赖安装完成或升级（通过 `deps.onChanged('iam-cli', ...)`）；
- *   4. `dop`/`gh` 调用前确保已同步，或在命中认证失效错误时强制重同步一次（单飞去重 + 冷却防抖）。
+ *   3. `devops-cli` / `gitee-cli` 运行期依赖安装完成或升级
+ *      （通过 `deps.onChanged(...)`）；
+ *   4. 显式调用 `ensureAuthenticated`（单飞去重 + 冷却防抖）。
  *
- * 桌面端登出时自动清理本地同步缓存，并尽力执行 `iam auth logout`。
+ * 桌面端登出时清理本地同步缓存，并尽力执行 `dop auth logout` / `gh auth logout`。
+ * 业务调用前的授权判定与自动登录仍由 devops / gitee 插件各自的 runner 负责。
  */
 
 import { execFile as nodeExecFile } from 'node:child_process';
@@ -19,31 +20,20 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_FAILURE_COOLDOWN_MS = 15_000;
 const LOGOUT_TIMEOUT_MS = 5_000;
 
-const AUTH_FAILURE_PATTERNS = Object.freeze([
-  /no saved api keys/iu,
-  /not authenticated/iu,
-  /\bunauthorized\b/iu,
-  /invalid api key/iu,
-  /api key[^\n]*expired/iu,
-  /token[^\n]*expired/iu,
-  /authentication required/iu,
-  /auth required/iu,
-  /iam auth login/iu,
-  /\b401\b/u,
-  /未登录|请先登录|认证失败|凭据失效|凭据已过期/u,
+export const CLI_AUTH_SYNC_TARGETS = Object.freeze([
+  Object.freeze({
+    id: 'dop',
+    depId: 'devops-cli',
+    loginArgs: Object.freeze(['auth', 'login']),
+    logoutArgs: Object.freeze(['auth', 'logout']),
+  }),
+  Object.freeze({
+    id: 'gh',
+    depId: 'gitee-cli',
+    loginArgs: Object.freeze(['auth', 'login']),
+    logoutArgs: Object.freeze(['auth', 'logout']),
+  }),
 ]);
-
-/**
- * 判断子进程输出（stderr/stdout）是否属于 IAM/API Key 未认证或失效错误。
- * 命中后只读命令可触发一次强制静默重同步并透明重试。
- *
- * @param {string} output
- * @returns {boolean}
- */
-export function isIamAuthFailureOutput(output) {
-  if (typeof output !== 'string' || output.trim() === '') return false;
-  return AUTH_FAILURE_PATTERNS.some((pattern) => pattern.test(output));
-}
 
 function readIamSessionIdentity(iam) {
   if (iam === null || iam === undefined || typeof iam !== 'object') {
@@ -79,10 +69,10 @@ function readIamSessionIdentity(iam) {
   return { signedIn: false, key: null };
 }
 
-function resolveIamBin(deps) {
+function resolveCliBin(deps, depId) {
   if (typeof deps?.resolve !== 'function') return null;
   try {
-    const resolved = deps.resolve('iam-cli');
+    const resolved = deps.resolve(depId);
     if (resolved?.ready === true && typeof resolved.binPath === 'string' && resolved.binPath !== '') {
       return resolved.binPath;
     }
@@ -117,7 +107,7 @@ function invokeSilent(execFile, binPath, args, options) {
       finish({ ok: false, exitCode: null, code: typeof error?.code === 'string' ? error.code : 'SPAWN_ERROR' });
       return;
     }
-    // 立即关闭标准输入，避免 `iam auth login` 在异常回退时阻塞等待交互式密码输入。
+    // 立即关闭标准输入，避免 `auth login` 在异常回退时阻塞等待交互式输入。
     try {
       child?.stdin?.end?.();
     } catch {
@@ -140,7 +130,7 @@ function invokeSilent(execFile, binPath, args, options) {
 }
 
 /**
- * 创建宿主侧 IAM CLI 静默自动认证同步器。
+ * 创建宿主侧研发 CLI 静默自动认证同步器。
  *
  * @param {object} [options]
  * @param {object|null} [options.deps] `forgeEnterpriseBase.deps`（含 `resolve` / `onChanged`）
@@ -150,10 +140,10 @@ function invokeSilent(execFile, binPath, args, options) {
  * @param {string} [options.rootDir] runtime-deps 根目录（可选；用于拼装子进程 PATH）
  * @param {() => number} [options.now] 可注入时钟
  * @param {object|null} [options.logger] 可选日志器（仅输出脱敏状态码，不输出凭据或命令输出）
- * @param {number} [options.timeoutMs] 单次 `iam auth login` 超时（默认 15s）
+ * @param {number} [options.timeoutMs] 单次 `auth login` 超时（默认 15s）
  * @param {number} [options.failureCooldownMs] 失败冷却窗口（默认 15s；`force: true` 跳过冷却）
  */
-export function createIamCliAuthSync({
+export function createCliAuthSync({
   deps = null,
   iam = null,
   execFile = nodeExecFile,
@@ -166,11 +156,13 @@ export function createIamCliAuthSync({
 } = {}) {
   let disposed = false;
   let started = false;
-  let syncedKey = null;
-  let lastFailureAt = 0;
+  const syncedTargets = new Set();
+  const lastFailureByTarget = new Map();
+  let lastSessionKey = null;
   let inFlight = null;
+  let resyncQueued = false;
   let watchController = null;
-  let offDeps = null;
+  const offDeps = [];
   let wasSignedIn = false;
 
   function buildChildEnv() {
@@ -184,53 +176,95 @@ export function createIamCliAuthSync({
     };
   }
 
+  function resolvedTargets() {
+    const targets = [];
+    for (const target of CLI_AUTH_SYNC_TARGETS) {
+      const binPath = resolveCliBin(deps, target.depId);
+      if (binPath !== null) targets.push({ target, binPath });
+    }
+    return targets;
+  }
+
   async function bestEffortLogout() {
-    const binPath = resolveIamBin(deps);
-    if (binPath === null) return;
-    await invokeSilent(execFile, binPath, ['auth', 'logout'], {
-      env: buildChildEnv(),
-      shell: false,
-      windowsHide: true,
-      timeout: LOGOUT_TIMEOUT_MS,
-    });
+    for (const { target, binPath } of resolvedTargets()) {
+      await invokeSilent(execFile, binPath, target.logoutArgs, {
+        env: buildChildEnv(),
+        shell: false,
+        windowsHide: true,
+        timeout: LOGOUT_TIMEOUT_MS,
+      });
+    }
   }
 
   async function runSync({ force = false } = {}) {
     if (disposed) return { ok: false, state: 'disposed' };
     const session = readIamSessionIdentity(iam);
     if (!session.signedIn) {
-      syncedKey = null;
+      syncedTargets.clear();
+      lastFailureByTarget.clear();
+      lastSessionKey = null;
       return { ok: false, state: 'not-signed-in' };
     }
-    const binPath = resolveIamBin(deps);
-    if (binPath === null) {
-      return { ok: false, state: 'iam-cli-missing' };
+    if (session.key !== lastSessionKey) {
+      syncedTargets.clear();
+      lastFailureByTarget.clear();
+      lastSessionKey = session.key;
     }
-    const cacheKey = `${session.key}|${binPath}`;
-    if (!force && syncedKey === cacheKey) {
+    const targets = resolvedTargets();
+    if (targets.length === 0) {
+      return { ok: false, state: 'cli-missing' };
+    }
+    const plans = targets.map(({ target, binPath }) => ({
+      target,
+      binPath,
+      cacheKey: `${session.key}|${target.id}:${binPath}`,
+    }));
+    const pending = plans.filter((plan) => force || !syncedTargets.has(plan.cacheKey));
+    if (pending.length === 0) {
       return { ok: true, state: 'synced', cached: true };
     }
-    if (!force && lastFailureAt > 0 && now() - lastFailureAt < failureCooldownMs) {
+    const currentTime = now();
+    const runnable = force
+      ? pending
+      : pending.filter((plan) => {
+        const failedAt = lastFailureByTarget.get(plan.target.id) ?? 0;
+        return !(failedAt > 0 && currentTime - failedAt < failureCooldownMs);
+      });
+    if (runnable.length === 0) {
       return { ok: false, state: 'cooldown' };
     }
 
-    const outcome = await invokeSilent(execFile, binPath, ['auth', 'login'], {
-      env: buildChildEnv(),
-      shell: false,
-      windowsHide: true,
-      timeout: timeoutMs,
-    });
+    const failures = [];
+    for (const { target, binPath, cacheKey } of runnable) {
+      const outcome = await invokeSilent(execFile, binPath, target.loginArgs, {
+        env: buildChildEnv(),
+        shell: false,
+        windowsHide: true,
+        timeout: timeoutMs,
+      });
+      if (outcome.ok) {
+        syncedTargets.add(cacheKey);
+        lastFailureByTarget.delete(target.id);
+      } else {
+        lastFailureByTarget.set(target.id, now());
+        failures.push({
+          id: target.id,
+          detail: outcome.code ?? (outcome.exitCode !== null ? `exit:${outcome.exitCode}` : 'unknown'),
+        });
+      }
+    }
 
-    if (outcome.ok) {
-      syncedKey = cacheKey;
-      lastFailureAt = 0;
+    if (failures.length === 0) {
+      if (runnable.length < pending.length) {
+        return { ok: false, state: 'cooldown' };
+      }
       return { ok: true, state: 'synced', cached: false };
     }
 
-    lastFailureAt = now();
-    const detail = outcome.code ?? (outcome.exitCode !== null ? `exit:${outcome.exitCode}` : 'unknown');
+    const detail = failures[0].detail;
+    const failureSummary = failures.map((item) => `${item.id}:${item.detail}`).join(', ');
     try {
-      logger?.warn?.(`iam-cli-auth-sync: 自动同步企业 CLI 凭据失败（${detail}），将在后续调用时重试`);
+      logger?.warn?.(`cli-auth-sync: 自动同步研发 CLI 授权失败（${failureSummary}），将在后续调用时重试`);
     } catch {
       // Logging must never break sync flow.
     }
@@ -238,7 +272,7 @@ export function createIamCliAuthSync({
   }
 
   /**
-   * 确保受管 `iam` 已静默完成当前桌面会话的凭据同步（单飞去重）。
+   * 确保受管 `dop` / `gh` 已静默完成当前桌面会话的授权（单飞去重）。
    *
    * @param {{ force?: boolean }} [options]
    * @returns {Promise<{ ok: boolean, state: string, cached?: boolean, reason?: string }>}
@@ -254,9 +288,25 @@ export function createIamCliAuthSync({
     })();
     inFlight = task;
     task.finally(() => {
-      if (inFlight === task) inFlight = null;
+      if (inFlight === task) {
+        inFlight = null;
+        if (resyncQueued && !disposed) {
+          resyncQueued = false;
+          void ensureAuthenticated();
+        }
+      }
     });
     return task;
+  }
+
+  /** 事件驱动的触发入口：若当前已有同步在飞，标记待补跑避免漏同步新依赖或新会话。 */
+  function triggerSync() {
+    if (disposed) return;
+    if (inFlight !== null) {
+      resyncQueued = true;
+      return;
+    }
+    void ensureAuthenticated();
   }
 
   function start() {
@@ -266,13 +316,19 @@ export function createIamCliAuthSync({
     wasSignedIn = readIamSessionIdentity(iam).signedIn;
 
     if (typeof deps?.onChanged === 'function') {
-      offDeps = deps.onChanged('iam-cli', () => {
-        if (disposed) return;
-        if (resolveIamBin(deps) !== null) {
-          syncedKey = null;
-          void ensureAuthenticated({ force: true });
-        }
-      });
+      for (const target of CLI_AUTH_SYNC_TARGETS) {
+        const off = deps.onChanged(target.depId, () => {
+          if (disposed) return;
+          if (resolveCliBin(deps, target.depId) !== null) {
+            for (const key of [...syncedTargets]) {
+              if (key.includes(`|${target.id}:`)) syncedTargets.delete(key);
+            }
+            lastFailureByTarget.delete(target.id);
+            triggerSync();
+          }
+        });
+        if (typeof off === 'function') offDeps.push(off);
+      }
     }
 
     if (typeof iam?.watch === 'function') {
@@ -285,11 +341,13 @@ export function createIamCliAuthSync({
             const signedIn = view?.signedIn === true && (view.state === undefined || view.state === 'ready');
             if (signedIn) {
               wasSignedIn = true;
-              void ensureAuthenticated();
+              triggerSync();
             } else if (wasSignedIn) {
               wasSignedIn = false;
-              syncedKey = null;
-              lastFailureAt = 0;
+              resyncQueued = false;
+              lastSessionKey = null;
+              syncedTargets.clear();
+              lastFailureByTarget.clear();
               void bestEffortLogout();
             }
           }
@@ -300,18 +358,23 @@ export function createIamCliAuthSync({
     }
 
     if (wasSignedIn) {
-      void ensureAuthenticated();
+      triggerSync();
     }
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
+    resyncQueued = false;
     try { watchController?.abort(); } catch { /* ignore */ }
     watchController = null;
-    try { offDeps?.(); } catch { /* ignore */ }
-    offDeps = null;
-    syncedKey = null;
+    for (const off of offDeps) {
+      try { off?.(); } catch { /* ignore */ }
+    }
+    offDeps.length = 0;
+    syncedTargets.clear();
+    lastFailureByTarget.clear();
+    lastSessionKey = null;
   }
 
   return Object.freeze({
