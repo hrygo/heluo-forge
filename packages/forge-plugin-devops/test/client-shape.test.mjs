@@ -1613,6 +1613,47 @@ test('issue #1267: DevopsEngineeringTab 仅展示 runtime-deps 就绪态并响�
     const missingText = textOf(tree);
     assert.ok(missingText.includes(tZh('tab.pill.missing')), '缺失态显示「缺失」胶囊');
     assert.ok(missingText.includes(tZh('tab.desc.missing')), '缺失态显示重检/更新提示');
+
+    // issue #1326: runtimeDep 就绪但实际生效入口因环境变量失效（snapshot.ready=false, CLI_CONFIG_INVALID）时，不得假绿
+    const invalidGuidance = '命令行配置不可用（dopBin：找不到这个文件）· 请到「设置 → 企业 DevOps」修正';
+    currentSnapshot = {
+      ...snapshotOf({ dopBin: { origin: 'env', path: null, candidates: [{ path: PATH_DOP }] } }),
+      ready: false,
+      reason: 'CLI_CONFIG_INVALID',
+      guidance: invalidGuidance,
+      runtimeDep: { ready: true, state: 'available', version: '1.0.7', source: 'runtime-deps', entry: PATH_DOP },
+    };
+    for (const fn of recheckHandlers) fn();
+    await settle();
+    assert.equal(tree.props['data-tool-ready'], 'false', '生效入口不可用时不得标为 ready');
+    assert.equal(tree.props['data-tool-state'], 'invalid');
+    const findByClass = (node, cls) => {
+      if (!node || typeof node !== 'object') return [];
+      const self = typeof node.props?.className === 'string' && node.props.className.split(/\s+/).includes(cls) ? [node] : [];
+      const children = Array.isArray(node.children) ? node.children.flatMap((child) => findByClass(child, cls)) : [];
+      return [...self, ...children];
+    };
+    const invalidPill = findByClass(tree, 'fdv-tab-pill')[0];
+    assert.equal(invalidPill?.props?.['data-tone'], 'error', '失效态胶囊必须为 error 语义而非 ok 假绿');
+    assert.equal(textOf(invalidPill), tZh('tab.pill.invalid'), '应显示「配置不可用」胶囊');
+    const invalidText = textOf(tree);
+    assert.ok(invalidText.includes(invalidGuidance), '应向用户展示实际配置失效指引');
+    assert.ok(!invalidText.includes(PATH_DOP), '生效入口失败时不得展示托管路径冒充当前入口');
+
+    // issue #1326: 显式环境变量指向有效入口时，展示实际生效来源与路径而非托管层路径
+    currentSnapshot = {
+      ...snapshotOf({ dopBin: { origin: 'env', path: PATH_NEW, candidates: [{ path: PATH_DOP }] } }),
+      ready: true,
+      runtimeDep: { ready: true, state: 'available', version: '1.0.7', source: 'runtime-deps', entry: PATH_DOP },
+    };
+    for (const fn of recheckHandlers) fn();
+    await settle();
+    assert.equal(tree.props['data-tool-ready'], 'true');
+    const envOverrideText = textOf(tree);
+    assert.ok(envOverrideText.includes(tZh('tab.pill.ready')));
+    assert.ok(envOverrideText.includes(tZh('origin.env')), '显式环境变量生效时应如实显示「环境变量」来源');
+    assert.ok(envOverrideText.includes(PATH_NEW), '应展示实际生效路径而非被覆盖的托管路径');
+    assert.ok(!envOverrideText.includes(PATH_DOP), '不得继续把被覆盖的托管路径当成当前生效入口展示');
   } finally {
     harness.unmount();
     globalThis.fetch = originalFetch;

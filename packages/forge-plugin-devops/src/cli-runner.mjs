@@ -91,8 +91,9 @@ export const ENV_ALLOWLIST = Object.freeze([
   // 企业私有 CA / 证书目录（Go 与 TLS 栈都读这两个）。
   'SSL_CERT_FILE',
   'SSL_CERT_DIR',
-  // 桌面端 IAM 环回桥接地址与桌面端模式标识（非凭据），供 heluo-forge / dop 续期与无头模式使用。
+  // 桌面端 IAM 环回桥接地址、助手路径与桌面端模式标识（非凭据），供 heluo-forge / iam / dop 续期与无头模式使用。
   'HELUO_FORGE_IAM_URL',
+  'HELUO_FORGE_BIN',
   'HELUO_IAM_DESKTOP',
   'DEVOPS_API_KEY',
 ]);
