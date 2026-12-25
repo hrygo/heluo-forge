@@ -7721,7 +7721,12 @@ window.__ModuleLoader__.load({
           || !presentSession(currentView).ready || !deriveGatewayUi(currentView?.gatewayCredential).configured
           || !sameOnboardingBinding(state.view, currentView)) return;
         try {
-          const result = await withOnboardingModelDeadline((signal) => getJson('/api/forge-iam/models/preference', { signal }));
+          const initialize = readMarker() !== 'done';
+          const result = await withOnboardingModelDeadline((signal) => initialize
+            ? postJson('/api/forge-iam/models/preference/finish', {
+              signal, payload: { defaultModelId: preferredId, expectedBinding: expectedOnboardingModelBinding(currentView) },
+            })
+            : getJson('/api/forge-iam/models/preference', { signal }));
           if (!isCurrent()) return;
           const view = result?.ok ? result.body?.view : null;
           const sameBinding = sameOnboardingBinding(currentView, view);
@@ -7729,6 +7734,12 @@ window.__ModuleLoader__.load({
           if (view && adopt(view) && sameBinding && presentSession(view).ready
             && deriveGatewayUi(view.gatewayCredential).configured && confirmedPreferredModelId(view) === preferredId) {
             if (result.body.persistedDefaultModelId === preferredId) {
+              if (initialize && !['aligned', 'kept'].includes(result.body.hostDefaultModel)) {
+                setState((current) => ({
+                  ...current, modelNotice: '首选企业模型已保存，未能确认对话默认模型。请重试，或稍后在对话框中手动选择。',
+                }));
+                return;
+              }
               await close('done');
               return;
             }
@@ -7752,7 +7763,7 @@ window.__ModuleLoader__.load({
         : gatewayUi.configured
         ? (sessionReady
           ? (onboardingComplete
-            ? '首选企业模型已就绪。在新对话中选择企业模型，再粘贴任务示例。'
+            ? '首选企业模型已就绪。首次完成配置后，新对话将使用首选模型，已有的模型选择会保留。'
             : '个人访问凭证已保存。确认首选企业模型后，可在新对话的模型选择器中使用。')
           : '个人访问凭证已保存。请前往“设置 → 企业账号”登录后继续。')
         : gatewayUi.unconfigured
@@ -7845,7 +7856,7 @@ window.__ModuleLoader__.load({
             state.step === 0 && authenticating
               ? h('button', { type: 'button', style: secondaryButton, disabled: state.closing || state.canceling, onClick: cancelLogin }, state.canceling ? '正在取消…' : '取消本次登录')
               : null,
-            state.step === 2 && canSetupModel && (!onboardingComplete || state.modelAction === 'verify')
+            state.step === 2 && canSetupModel && (!onboardingComplete || state.modelAction === 'verify' || state.modelNotice)
               ? h('button', { type: 'button', style: secondaryButton, disabled: state.closing, onClick: () => close('skipped') }, '稍后设置')
               : null,
           ),

@@ -531,11 +531,13 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
         return methodNotAllowed(res, 'POST');
       }
 
-      if (url.pathname === '/api/forge-iam/models/preference' || url.pathname === '/api/forge-iam/models/preference/check') {
+      if (url.pathname === '/api/forge-iam/models/preference' || url.pathname === '/api/forge-iam/models/preference/check'
+        || url.pathname === '/api/forge-iam/models/preference/finish') {
         const checking = url.pathname.endsWith('/check');
+        const finishing = url.pathname.endsWith('/finish');
         try {
-          if (!checking && req.method === 'GET') return sendJson(res, 200, await service.readModelPreference());
-          if (req.method !== 'POST') return methodNotAllowed(res, checking ? 'POST' : 'GET, POST');
+          if (!checking && !finishing && req.method === 'GET') return sendJson(res, 200, await service.readModelPreference());
+          if (req.method !== 'POST') return methodNotAllowed(res, checking || finishing ? 'POST' : 'GET, POST');
           if (!hasMutationHeader(req)) return sendJson(res, 403, { error: { code: 'IAM_REQUEST_HEADER_REQUIRED' } });
           const body = await readJsonBody(req);
           if (checking && isModelPreferenceAttemptId(body?.attemptId)) {
@@ -543,7 +545,8 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
           }
           const defaultModelId = typeof body?.defaultModelId === 'string' ? body.defaultModelId.trim() : undefined;
           const expectedBinding = body?.expectedBinding;
-          if (!checking && isModelId(defaultModelId) && (expectedBinding === undefined || isModelPreferenceBinding(expectedBinding))) {
+          if (!checking && isModelId(defaultModelId) && ((!finishing && expectedBinding === undefined) || isModelPreferenceBinding(expectedBinding))) {
+            if (finishing) return sendJson(res, 200, await service.finishModelPreference(defaultModelId, expectedBinding));
             return sendJson(res, 200, service.issueModelPreference(defaultModelId, expectedBinding));
           }
           return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });

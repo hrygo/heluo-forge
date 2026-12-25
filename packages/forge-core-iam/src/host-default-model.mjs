@@ -1,7 +1,5 @@
-// Observe DSH's new-conversation default without changing it. The user chooses
-// a model even when the previous selection is unavailable. The legacy function
-// name and result codes remain available to existing callers; `kept` means the
-// selection was left unchanged, not that it is usable or authorized.
+// Background observation stays read-only. Only onboarding completion may
+// initialize a profile that still inherits DSH's disabled official default.
 
 export const HOST_DEFAULT_RESULTS = Object.freeze({
   ALIGNED: 'aligned',
@@ -15,6 +13,34 @@ export const HOST_DEFAULT_RESULTS = Object.freeze({
 
 const isSelection = value => value !== null && typeof value === 'object' && !Array.isArray(value)
   && typeof value.provider === 'string' && typeof value.model === 'string';
+
+/**
+ * DSH reports an inherited model even on a fresh profile. Check the user layer
+ * and use the settings revision so a concurrent choice wins over onboarding.
+ * saveSelection() has no revision guard.
+ */
+export async function initializeHostDefaultModel({ settings, service, provider, target, isCurrent }) {
+  if (typeof settings?.describe !== 'function' || typeof settings.update !== 'function'
+    || typeof service?.currentSelection !== 'function') return HOST_DEFAULT_RESULTS.UNSUPPORTED;
+  try {
+    const row = settings.describe({ redactSecrets: true }).find(item => item.ns === 'agent-default-model');
+    if (!row || !Number.isSafeInteger(row.revision) || !row.user || typeof row.user !== 'object'
+      || Array.isArray(row.user)) return HOST_DEFAULT_RESULTS.UNKNOWN;
+    if (Object.keys(row.user).length > 0) return HOST_DEFAULT_RESULTS.KEPT;
+    const current = service.currentSelection();
+    if (!isSelection(current) || !isSelection(row.base)) return HOST_DEFAULT_RESULTS.UNKNOWN;
+    if (current.provider !== 'deepseek-official' || current.provider !== row.base.provider
+      || current.model !== row.base.model || current.reasoningEffort !== undefined) return HOST_DEFAULT_RESULTS.KEPT;
+    if (!isCurrent()) return HOST_DEFAULT_RESULTS.STALE;
+    await settings.update(row.ns, { provider, model: target }, row.revision);
+    if (!isCurrent()) return HOST_DEFAULT_RESULTS.STALE;
+    const saved = service.currentSelection();
+    return saved?.provider === provider && saved.model === target ? HOST_DEFAULT_RESULTS.ALIGNED : HOST_DEFAULT_RESULTS.FAILED;
+  } catch {
+    // A revision conflict or a failed editor must not cause an unconditional retry.
+    return HOST_DEFAULT_RESULTS.FAILED;
+  }
+}
 
 /**
  * Decide whether a non-enterprise selection is routable right now.

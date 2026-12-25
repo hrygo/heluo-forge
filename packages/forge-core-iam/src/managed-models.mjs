@@ -19,7 +19,7 @@ import {
 } from './header-contract.mjs';
 import { beginObservation } from './model-observation.mjs';
 import { failureCode, gatewayCode, IMAGE_REQUEST_CODES, USER_CODE_BY_INTERNAL } from './gateway-failure.mjs';
-import { alignHostDefaultModel, HOST_DEFAULT_RESULTS } from './host-default-model.mjs';
+import { alignHostDefaultModel, initializeHostDefaultModel, HOST_DEFAULT_RESULTS } from './host-default-model.mjs';
 import { adapterInitializationDetailCode } from './model-failure-log.mjs';
 import { modelFetchOptions, modelPreconnectFault, modelTransportDiagnostic, retryAfterHint, trackModelAttempt, trackModelCall, currentModelCall, observeModelCompletion } from './model-transport.mjs';
 import {
@@ -1704,6 +1704,21 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     retryTimer.unref?.();
   }
 
+  function initializeChatDefault(target) {
+    const mine = version;
+    const isCurrent = () => {
+      const view = sample();
+      const model = enabledModel(provider, target);
+      return !disposed && mine === version && !permit(view) && !credentialRevoked()
+        && catalogState === 'ready' && !selectionError && !selectionWriteError
+        && target === defaultModelId && Boolean(model && installed(model));
+    };
+    if (!isCurrent()) return HOST_DEFAULT_RESULTS.NO_TARGET;
+    return initializeHostDefaultModel({
+      settings: host.get?.('settings'), service: getHostDefaultModel(), provider, target, isCurrent,
+    });
+  }
+
   /** Single-flight observation of DSH's new-conversation default. */
   function syncHostDefault() {
     if (alignment) { alignQueued = true; return alignment; }
@@ -2206,7 +2221,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   }
 
   return {
-    ready, refresh,
+    ready, refresh, initializeChatDefault,
     syncDefaultModel: () => syncHostDefault(),
     updateModelOptions(nextOptions = undefined, settings = iam.captureModelSettings?.(), extra = {}) {
       return queueSettings(applyOptions, nextOptions, settings, extra);

@@ -543,6 +543,7 @@ export function createIamService(rawConfig, options = {}) {
 
     refreshGatewayModels: gateway.refreshModels,
     readModelPreference: gateway.readModelPreference,
+    finishModelPreference: gateway.finishModelPreference,
     issueModelPreference: gateway.issueModelPreference,
     checkModelPreference: gateway.checkModelPreference,
     updateModelOptions: gateway.updateModelOptions,

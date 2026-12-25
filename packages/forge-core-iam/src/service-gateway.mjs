@@ -396,13 +396,31 @@ export function createServiceGateway(env) {
     if (!isDeepStrictEqual(binding, currentPreferenceBinding())) throw preferenceChanged();
   }
 
-  function issueModelPreference(defaultModelId, expectedBinding) {
+  function requirePreferenceBinding(expectedBinding) {
     const binding = currentPreferenceBinding();
     if (expectedBinding !== undefined && (expectedBinding?.principal !== binding.grant.subject
       || expectedBinding.baseURL !== binding.baseURL || expectedBinding.generation !== binding.generation
       || expectedBinding.sessionBinding !== modelPreferenceSessionBinding(binding.grant))) {
       throw preferenceChanged();
     }
+    return binding;
+  }
+
+  async function finishModelPreference(defaultModelId, expectedBinding) {
+    if (!expectedBinding) throw preferenceChanged();
+    const binding = requirePreferenceBinding(expectedBinding);
+    const { persistedDefaultModelId, view } = await readModelPreference();
+    assertPreferenceBinding(binding);
+    const runtime = getManagedModelRuntime?.();
+    if (!runtime || view.state !== 'ready' || persistedDefaultModelId !== defaultModelId
+      || view.modelAccess.defaultModelId !== defaultModelId) throw preferenceChanged();
+    const hostDefaultModel = await runtime.initializeChatDefault(defaultModelId);
+    assertPreferenceBinding(binding);
+    return { persistedDefaultModelId, view: ctx.view(), hostDefaultModel };
+  }
+
+  function issueModelPreference(defaultModelId, expectedBinding) {
+    const binding = requirePreferenceBinding(expectedBinding);
     for (const attempt of preferenceAttempts.values()) {
       if ((attempt.state === 'claimed' || attempt.state === 'unknown') && isDeepStrictEqual(binding, attempt.binding)) {
         throw new IamError('IAM_MODEL_PREFERENCE_PENDING', '上一次模型选择仍在保存，请先核对结果。');
@@ -760,6 +778,6 @@ export function createServiceGateway(env) {
 
   return {
     read, load, refreshSessionSummary, withModelSettings, refreshModels, updateModelOptions,
-    readModelPreference, issueModelPreference, checkModelPreference, resolveConnection, saveCredential, clearCredential,
+    readModelPreference, finishModelPreference, issueModelPreference, checkModelPreference, resolveConnection, saveCredential, clearCredential,
   };
 }

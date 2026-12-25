@@ -16,6 +16,7 @@ const configured = {
 const model = { id: 'alpha', name: 'Alpha', streaming: true, enabled: true, isDefault: true };
 const available = { state: 'ready', defaultModelId: model.id, models: [model] };
 const preferencePath = '/api/forge-iam/models/preference';
+const finishPath = `${preferencePath}/finish`;
 const attemptIdFor = (id) => `attempt-for-${id}`;
 const modelAttempt = (path, init) => path === preferencePath && init?.method === 'POST'
   ? Response.json({ attemptId: attemptIdFor(JSON.parse(init.body).defaultModelId) }) : undefined;
@@ -60,6 +61,49 @@ for (const [name, access, instruction] of [
     assert.equal(panel.storage.get(markerKey), 'skipped');
   });
 }
+
+test('only the first tour completion asks the host to initialize chat, and only marks done after confirmation', async t => {
+  const view = { ...configured, modelAccess: available };
+  const submissions = [];
+  const { panel, button } = await mountModelStep(t, available, {
+    fetch(path, init) {
+      if (path === preferencePath) return Response.json({ view, persistedDefaultModelId: model.id });
+      if (path !== finishPath) return;
+      submissions.push({ method: init.method, header: init.headers['x-forge-iam-request'], body: JSON.parse(init.body) });
+      return Response.json({ view, persistedDefaultModelId: model.id, hostDefaultModel: submissions.length === 1 ? 'failed' : 'aligned' });
+    },
+  });
+  await button('登录企业账号').props.onClick();
+  assert.equal(submissions.length, 0);
+  await button('开始使用小原 Work').props.onClick();
+  assert.deepEqual(submissions, [{ method: 'POST', header: '1', body: {
+    defaultModelId: 'alpha', expectedBinding: {
+      principal: configured.principal, sessionBinding: configured.sessionBinding,
+      baseURL: configured.gatewayCredential.baseURL, generation: null,
+    },
+  } }]);
+  assert.equal(panel.storage.get(markerKey), undefined);
+  assert.match(panel.text(panel.render()), /手动选择/);
+  assert.ok(button('稍后设置'));
+  await button('开始使用小原 Work').props.onClick();
+  assert.equal(panel.storage.get(markerKey), 'done');
+});
+
+test('signing in after onboarding only verifies the preference without reinitializing chat', async t => {
+  const requests = [];
+  const { panel, button } = await mountModelStep(t, available, {
+    storage: { [markerKey]: 'done' },
+    fetch(path, init) {
+      if (!path.startsWith(preferencePath)) return;
+      requests.push([path, init?.method ?? 'GET']);
+      return Response.json({ view: { ...configured, modelAccess: available }, persistedDefaultModelId: model.id });
+    },
+  });
+  await button('登录企业账号').props.onClick();
+  await button('开始使用小原 Work').props.onClick();
+  assert.deepEqual(requests, [[preferencePath, 'GET']]);
+  assert.equal(panel.render(), null);
+});
 
 test('a fresh tour resumes step 3 after saving a credential when the preferred model is still missing', async (t) => {
   let access = { state: 'loading', models: [] };
@@ -109,9 +153,10 @@ test('step 3 checks a non-persisted preferred model before letting the employee 
       if (path === '/api/forge-iam/view') {
         return Response.json(currentView);
       }
-      if (path === preferencePath && !init?.method) {
+      if (path === finishPath && init?.method === 'POST') {
         confirmations++;
-        return Response.json({ view: currentView, persistedDefaultModelId: beta.id });
+        assert.equal(JSON.parse(init.body).defaultModelId, beta.id);
+        return Response.json({ view: currentView, persistedDefaultModelId: beta.id, hostDefaultModel: 'aligned' });
       }
       if (path === `${preferencePath}/check`) {
         ticketChecks++;
@@ -185,7 +230,7 @@ test('the final model check rejects an empty persisted record even while the vie
   const { panel, button } = await mountModelStep(t, available, {
     fetch: (path) => {
       if (path === '/api/forge-iam/view') return Response.json(hostView);
-      if (path === preferencePath) {
+      if (path === finishPath) {
         preferenceReads++;
         return Response.json({ view, persistedDefaultModelId: null });
       }
@@ -216,7 +261,7 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
       fetch: (path, init) => {
         if (path === '/api/forge-iam/view') return Response.json(hostView ?? signedOut);
         if (path === '/api/forge-iam/sign-in') return Response.json({ view: firstView });
-        if (path === preferencePath && !init?.method) return Response.json({ view: hostView, persistedDefaultModelId });
+        if (path === finishPath && init?.method === 'POST') return Response.json({ view: hostView, persistedDefaultModelId, hostDefaultModel: 'aligned' });
         if (path === `${preferencePath}/check`) {
           assert.equal(init?.method, 'POST');
           assert.equal(init?.headers['x-forge-iam-request'], '1');
@@ -1406,7 +1451,7 @@ test('step 3 selects default model via PUT /api/forge-iam/models and copies firs
   const tree = panel.render();
   assert.match(panel.text(tree), /步骤 3 \/ 3/);
   assert.match(panel.text(tree), /开始使用小原 Work/);
-  assert.match(panel.text(tree), /在新对话中选择企业模型，再粘贴任务示例/);
+  assert.match(panel.text(tree), /新对话将使用首选模型，已有的模型选择会保留/);
 
   // Non-streamable model card is disabled.
   const noStreamBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('No Stream'));
@@ -1544,7 +1589,7 @@ test('step 3 does not mark done when models failed/unset and allows selecting fi
     if (path === '/api/forge-iam/view') return Response.json(view);
     if (path === '/api/forge-iam/sign-in') return Response.json({ view: noDefaultView });
     if (path === '/api/forge-iam/cancel') return Response.json({ view: noDefaultView });
-    if (path === preferencePath && !init?.method) return Response.json({ view, persistedDefaultModelId: 'alpha' });
+    if (path === finishPath && init?.method === 'POST') return Response.json({ view, persistedDefaultModelId: 'alpha', hostDefaultModel: 'aligned' });
     const attempt = modelAttempt(path, init);
     if (attempt) return attempt;
     if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
