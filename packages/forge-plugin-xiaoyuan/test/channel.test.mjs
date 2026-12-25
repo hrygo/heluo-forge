@@ -2200,8 +2200,8 @@ test('同一次交办只回传多段思考起止，思考结束先于正文且�
   const expected = [
     ['reasoning_start', { seqInReasoning: 0 }],
     ['reasoning_end', { seqInReasoning: 1 }],
-    ['tool_call_start', { toolName: 'read_file', seqInToolCall: 0 }],
-    ['tool_call_end', { toolName: 'read_file', seqInToolCall: 0 }],
+    ['tool_call_start', { toolName: '读取文件', seqInToolCall: 0 }],
+    ['tool_call_end', { toolName: '读取文件', seqInToolCall: 0 }],
     ['reasoning_start', { seqInReasoning: 2 }],
     ['reasoning_end', { seqInReasoning: 3 }],
     ['delta', { seqInReply: 0, text: '本周完成三项。' }],
@@ -2246,6 +2246,34 @@ test('同一次交办只回传多段思考起止，思考结束先于正文且�
     ['reasoning_start', requestId(1), 1, 0], ['reasoning_end', requestId(1), 1, 1],
   ]);
   env.complete(second, '第二次答复');
+});
+
+test('工具起止帧只在 toolName 显示中文，未登记的工具保留原名', async (t) => {
+  const env = await fixture(t, { bound: true, manualClaim: true });
+  await env.tick();
+  await env.receive(input(7, '处理文件'));
+  await until(() => env.submitted.length === 1);
+  const [prompt] = env.submitted;
+  const turn = env.claim(prompt);
+  const names = [
+    ['read', '读取文件'], ['write', '写入文件'], ['apply_patch', '编辑文件'],
+    ['grep', '搜索代码'], ['glob', '搜索代码'], ['bash', '运行命令'], ['web_search', '搜索网页'],
+    ['forge_docs_upload', '上传云文档'], ['deliver_file', '交付文件'], ['skills_search', '搜索技能'],
+    ['forge_experts_delegate', '委派专家任务'], ['forge_workbench_kb_search', '搜索知识库'],
+    ['forge_devops_query', '查询研发平台'], ['forge_gitee_pr_read', '查看 Gitee 合并请求'],
+    ['custom_read', 'custom_read'], ['constructor', 'constructor'],
+  ];
+  for (const [index, [name]] of names.entries()) {
+    const tool = env.tool(prompt, 'call-' + index, turn, { name, args: { title: '工具参数留在本机' } });
+    tool.finish(await tool.dispatch(async () => ({ isError: false, content: [] })));
+  }
+  env.complete(prompt, '完成');
+  await until(() => env.deliveries.at(-1)?.type === 'result');
+  assert.deepEqual(env.deliveries.slice(0, -1).map(({ type, data }) => [type, data]),
+    names.flatMap(([, toolName], seqInToolCall) => [
+      ['tool_call_start', { toolName, seqInToolCall }],
+      ['tool_call_end', { toolName, seqInToolCall }],
+    ]));
 });
 
 test('同名工具并行开始和反序结束按调用序号配对，未分派和其他轮次无回包', async (t) => {
@@ -2293,7 +2321,7 @@ test('同名工具并行开始和反序结束按调用序号配对，未分派�
     ['tool_call_start', 0], ['tool_call_start', 1], ['tool_call_end', 1], ['tool_call_end', 0],
   ].map(([type, seqInToolCall]) => ({
     schemaVersion: 1, type, botId: env.calls[0].params.botId, userId: USER,
-    requestId: requestId(8), seq: 8, timestamp: 11500, data: { toolName: 'read_file', seqInToolCall },
+    requestId: requestId(8), seq: 8, timestamp: 11500, data: { toolName: '读取文件', seqInToolCall },
   })));
   assert.equal(env.deliveries.at(-1).type, 'result');
 
@@ -2342,8 +2370,8 @@ test('停止任务时保留已分派工具的起止帧，终态等待这些帧�
   await env.tick();
   assert.deepEqual(env.deliveries.map(({ type, requestId: id, data }) => [type, id, data]), [
     ['delta', requestId(12), { seqInReply: 0, text: '已开始' }],
-    ['tool_call_start', requestId(12), { toolName: 'read_file', seqInToolCall: 0 }],
-    ['tool_call_end', requestId(12), { toolName: 'read_file', seqInToolCall: 0 }],
+    ['tool_call_start', requestId(12), { toolName: '读取文件', seqInToolCall: 0 }],
+    ['tool_call_end', requestId(12), { toolName: '读取文件', seqInToolCall: 0 }],
     ['result', requestId(12), { status: 'FAILED', error: { message: '任务已取消' } }],
     ['result', requestId(13), { status: 'SUCCESS', content: { type: 'text', text: '已停止当前任务' } }],
   ]);

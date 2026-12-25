@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ChannelError } from './errors.mjs';
 import { mobileReplyText } from './mobile-text.mjs';
+import { mobileToolName } from './tool-names.mjs';
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
 const TOPIC = /^persistent:\/\/[a-z\d_.-]+\/[a-z\d_.-]+\/[a-z\d_.-]+$/iu;
@@ -136,7 +137,7 @@ export function replyReasoning(input, active, seqInReasoning, timestamp) {
 }
 
 export function replyToolCall(input, type, { toolName, seqInToolCall }, timestamp) {
-  return reply(input, type, { toolName, seqInToolCall }, timestamp);
+  return reply(input, type, { toolName: mobileToolName(toolName), seqInToolCall }, timestamp);
 }
 
 export function replyInteraction(input, data, timestamp) {
