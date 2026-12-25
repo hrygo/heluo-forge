@@ -83,8 +83,9 @@
 | `packageSources` | 无 | 4 | 终端取包的企业源：开发测试网与办公网各一个 npm 源与一个 Python 包索引，必填，并要求给出 `network` 的两个入口；不属于任何插件，只进统一配置文件的 `install.packageSources` |
 | `skillsManager` | `@heluo/forge-plugin-skills-manager` | 8 | 可选（文档段 `plugin.skills-manager`）：两个环境各 2 个非密钥连接键进统一配置文件，各 2 个只读账号密码进密钥清单 |
 | `docs` | `@heluo/forge-plugin-wps` | 6 | 两网各自的站点和应用标识进统一配置文件，两个应用密钥进密钥清单 |
+| `meeting` | `@heluo/forge-plugin-meeting` | 1 | 可选：会议服务的根地址进统一配置文件，两个网络同一个地址；插件不需要密钥 |
 | `runtimeDependencies` | `@heluo/forge-enterprise-bundle` | 2 | 两网的托管依赖包名映射进统一配置文件 |
-| `build` | 无 | 12 | 构建自身的输入由构建从发布配置文档读取：许可（普通配置）、PPT 汇报原版资产的仓库坐标与三个指针（私有配置）、构建专用只读令牌（`common.build.secrets.pptReportReadToken`，不随员工包交付）；后五项只在列出 `forge-plugin-ppt-report` 时必填。扩展列表、禁用列表与四个区域键从仓库的构建配置文件读取（`ci: false`），类别是普通配置；另有扩展登记表 |
+| `build` | 无 | 13 | 构建自身的输入由构建从发布配置文档读取：许可（普通配置）、PPT 汇报原版资产的仓库坐标与三个指针（私有配置）、构建专用只读令牌（`common.build.secrets.pptReportReadToken`，不随员工包交付）；后五项只在列出 `forge-plugin-ppt-report` 时必填。扩展列表、禁用列表与五个区域键从仓库的构建配置文件读取（`ci: false`），类别是普通配置；另有扩展登记表 |
 
 声明里键的属性名是它在文档的段里的路径，前面加上部分与段名是它在文档里的完整路径，如 `authMode` 是 `plugin.iam.authMode`。这是键唯一的名字：读取方、报错与清单都认它，键记录也用它。扩展列表、禁用列表与区域键沿用声明给它们的名字（如 `common.build.desktopExtensions`），只是写在仓库构建配置文件的 `build` 段下；区域键以插件目录名为名。拒绝点名文件与键在段里的位置，如 `deploy/build.json: build.desktopExtensions`。
 

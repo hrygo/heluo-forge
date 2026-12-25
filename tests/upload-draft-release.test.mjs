@@ -489,6 +489,7 @@ test('the tarballs the draft refuses are the ones the build can name: the enterp
     'heluo-forge-plugin-desktop-actions-1.2.3.tgz',
     'heluo-forge-plugin-wps-1.2.3.tgz',
     'heluo-forge-plugin-mail-1.2.3.tgz',
+    'heluo-forge-plugin-meeting-1.2.3.tgz',
   ]);
   for (const packageName of packages) {
     assert.equal(MANAGED_TARBALL.test(`heluo-forge-${packageName.replace('@heluo/forge-', '')}-1.2.3-corp.1.tgz`), true, packageName);

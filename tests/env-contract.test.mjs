@@ -341,6 +341,7 @@ test('the desktop extension registry is well formed: every plugin besides the en
     ['desktop-actions', '@heluo/forge-plugin-desktop-actions', 'forge-plugin-desktop-actions', false],
     ['docs', '@heluo/forge-plugin-wps', 'forge-plugin-wps', true],
     ['mail', '@heluo/forge-plugin-mail', 'forge-plugin-mail', false],
+    ['meeting', '@heluo/forge-plugin-meeting', 'forge-plugin-meeting', true],
   ]);
   assert.deepEqual(DESKTOP_EXTENSION_CONFIG_PATHS, ['common.build.desktopExtensions', 'common.build.disabledExtensions',
     ...registered.filter(({ zoneKey }) => zoneKey).map(({ package: packageName }) => desktopExtensionZonesPath(extensionDirectoryOf(packageName)))]);
@@ -489,13 +490,13 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
   }
   // The document has one section per namespace, and every key sits at exactly one path of its
   // section: carried by the document exactly when the declaration says it may be.
-  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'xiaoyuan', 'skills-manager', 'docs', 'mail', 'telemetry', 'desktop', 'networkZones', 'pluginMarket', 'runtimeDependencies', 'packageSources', 'build']);
+  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'xiaoyuan', 'skills-manager', 'docs', 'mail', 'meeting', 'telemetry', 'desktop', 'networkZones', 'pluginMarket', 'runtimeDependencies', 'packageSources', 'build']);
   const placed = new Set();
   // Each namespace says which part of the document holds its section: the plugins' own values
   // under `plugin`, what belongs to no plugin under `common`, which is written first.
   assert.deepEqual(RELEASE_DOCUMENT_PARTS, ['common', 'plugin']);
   assert.deepEqual(Object.fromEntries(RELEASE_DOCUMENT_SECTIONS.map(({ namespace, under }) => [namespace, under])), {
-    iam: 'plugin', xiaoyuan: 'plugin', skillsManager: 'plugin', docs: 'plugin', mail: 'plugin', telemetry: 'plugin', desktop: 'common', network: 'common', pluginMarket: 'common',
+    iam: 'plugin', xiaoyuan: 'plugin', skillsManager: 'plugin', docs: 'plugin', mail: 'plugin', meeting: 'plugin', telemetry: 'plugin', desktop: 'common', network: 'common', pluginMarket: 'common',
     runtimeDependencies: 'common', packageSources: 'common', build: 'common',
   });
   for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
@@ -959,7 +960,7 @@ test('which desktop extensions ship, and in which networks, is stated by the rep
     [entry('forge-plugin-experts', ['office']), entry('forge-plugin-skills-manager', ['dev', 'office'])]);
   const refused = (source, expected) => assert.throws(() => desktopExtensionsOf(source), (caught) => caught.code === 'CONFIG_INVALID' && expected.test(caught.message));
   // A refusal names the file and the key's place in it, as the developer who edited the file wrote it.
-  refused({ [list]: 'forge-plugin-skills-manager, tools' }, /^deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository \(plugin directories: forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm, forge-plugin-ppt-report, forge-plugin-desktop-actions, forge-plugin-wps, forge-plugin-mail\)$/u);
+  refused({ [list]: 'forge-plugin-skills-manager, tools' }, /^deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository \(plugin directories: forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm, forge-plugin-ppt-report, forge-plugin-desktop-actions, forge-plugin-wps, forge-plugin-mail, forge-plugin-meeting\)$/u);
   // The role is the short name of the package's manifest row and directory, not how the file names an extension.
   refused({ [list]: 'skills-manager' }, /lists skills-manager, which is not a desktop extension of this repository/u);
   refused({ [list]: 'forge-plugin-skills-manager,forge-plugin-skills-manager' }, /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-skills-manager twice$/u);
@@ -993,6 +994,7 @@ test('which desktop extensions ship, and in which networks, is stated by the rep
   assert.equal(extensionZonesPath('forge-engineering-bundle') in ENTERPRISE_CONFIG.build.keys, false);
   assert.equal(extensionZonesPath('forge-plugin-devops-workbench') in ENTERPRISE_CONFIG.build.keys, false);
   assert.equal(extensionZonesPath('forge-plugin-xiaoyuan') in ENTERPRISE_CONFIG.build.keys, true);
+  assert.equal(extensionZonesPath('forge-plugin-meeting') in ENTERPRISE_CONFIG.build.keys, true);
   // The build configuration accepts a zone key by directory or full package name; both mean the same key.
   const configOf = (zones) => buildConfigFromJsonText(JSON.stringify({ build: { desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: zones } }));
   assert.deepEqual(configOf({ '@heluo/forge-plugin-xiaoyuan': 'office' }), configOf({ 'forge-plugin-xiaoyuan': 'office' }));
@@ -1000,7 +1002,7 @@ test('which desktop extensions ship, and in which networks, is stated by the rep
   assert.throws(() => configOf({ 'forge-plugin-xiaoyuan': 'office', '@heluo/forge-plugin-xiaoyuan': 'dev' }),
     (error) => error.code === 'CONFIG_INVALID' && /^deploy\/build\.json: build\.extensionZones names forge-plugin-xiaoyuan twice: as forge-plugin-xiaoyuan and @heluo\/forge-plugin-xiaoyuan$/u.test(error.message));
   assert.throws(() => configOf({ xiaoyuan: 'office' }),
-    (error) => error.code === 'CONFIG_UNKNOWN_KEY' && /plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-wps/u.test(error.message));
+    (error) => error.code === 'CONFIG_UNKNOWN_KEY' && /plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-wps, forge-plugin-meeting/u.test(error.message));
   // Exported scoping helpers tolerate a malformed secret or an unknown path instead of throwing.
   assert.equal(extensionDelivers([{ role: 'xiaoyuan', networkZones: ['office'] }], 'xiaoyuan', undefined), true);
   assert.deepEqual(scopedToExtensions({ 'unknown.path': 'kept' }).record, { 'unknown.path': 'kept' });
@@ -1144,7 +1146,7 @@ test('the command lists every key and prints the skeleton of the document', () =
   const skeleton = JSON.parse(run('template').stdout);
   assert.deepEqual(Object.keys(skeleton), ['common', 'plugin']);
   assert.deepEqual(Object.keys(skeleton.common), ['desktop', 'networkZones', 'pluginMarket', 'runtimeDependencies', 'packageSources', 'build']);
-  assert.deepEqual(Object.keys(skeleton.plugin), ['iam', 'xiaoyuan', 'skills-manager', 'docs', 'mail', 'telemetry']);
+  assert.deepEqual(Object.keys(skeleton.plugin), ['iam', 'xiaoyuan', 'skills-manager', 'docs', 'mail', 'meeting', 'telemetry']);
   assert.equal(leavesOf(skeleton).length, RELEASE_DOCUMENT_KEYS.length);
   // The order is the document's: common before plugin, and under a part the declaration's order.
   const documentOrder = RELEASE_DOCUMENT_PARTS.flatMap((part) => RELEASE_DOCUMENT_SECTIONS.filter((section) => section.under === part)
@@ -1179,6 +1181,8 @@ test('the command lists every key and prints the skeleton of the document', () =
   assert.deepEqual(Object.keys(skeleton.plugin.docs), ['dev', 'office']);
   assert.deepEqual(Object.keys(skeleton.plugin.docs.dev), ['ksoBaseUrl', 'appId', 'secrets']);
   assert.deepEqual([skeleton.plugin.docs.dev.secrets, skeleton.plugin.docs.office.secrets], [{ appKey: '' }, { appKey: '' }]);
+  // The meeting service is one address for both networks: the plugin's section is that key alone.
+  assert.deepEqual(skeleton.plugin.meeting, { serverUrl: '' });
   // The client secret belongs to the IAM section as a whole: its group is the section's last key,
   // though the key is declared fourth, and holds the one key the document may carry.
   const iamGroups = [...new Set(RELEASE_DOCUMENT_KEYS.filter((key) => releaseEntryOf(key).namespace === 'iam' && releaseEntryOf(key).sensitivity !== 'secret')
@@ -1518,6 +1522,7 @@ test('the contract report lists every section, key and path, and no value', () =
     ['plugin', 'skills-manager', 'skillsManager', '@heluo/forge-plugin-skills-manager'],
     ['plugin', 'docs', 'docs', '@heluo/forge-plugin-wps'],
     ['plugin', 'mail', 'mail', '@heluo/forge-plugin-mail'],
+    ['plugin', 'meeting', 'meeting', '@heluo/forge-plugin-meeting'],
     ['plugin', 'telemetry', 'telemetry', '@heluo/forge-enterprise-bundle'],
     ['common', 'desktop', 'desktop', '@heluo/forge-desktop'], ['common', 'networkZones', 'network', null], ['common', 'pluginMarket', 'pluginMarket', '@heluo/forge-enterprise-bundle'],
     ['common', 'runtimeDependencies', 'runtimeDependencies', '@heluo/forge-enterprise-bundle'],
