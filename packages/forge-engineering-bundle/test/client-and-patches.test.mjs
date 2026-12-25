@@ -691,3 +691,128 @@ test('UpdateBar 与 runtime-deps 联动：检查更新与自动更新开关同�
   assert.equal(tfChecked, 1);
   assert.equal(depsChecked, 1);
 });
+
+test('UpdateBar 先提示再确认下载：runtime-deps 发现更新时展示提示并在点击立即更新后调用 applyUpdates', async () => {
+  const { exports } = loadClientModule();
+  let tfRunUpdate = 0;
+  let depsApply = 0;
+
+  // Teamflow is already up-to-date at 0.3.7 (latestVersion === installedVersion), only devops-cli has an update
+  const bar = exports.UpdateBar({
+    t: teamflowT,
+    controller: {
+      state: { status: 'installed', installedVersion: '0.3.7', latestVersion: '0.3.7', autoUpdate: true, updateAvailable: false },
+      updatePhase: 'up-to-date',
+      autoUpdate: true,
+      runUpdate: () => { tfRunUpdate += 1; },
+    },
+    runtimeDeps: {
+      checking: false,
+      updating: false,
+      autoUpdateBusy: false,
+      pendingUpdates: [{ id: 'devops-cli', status: 'update-available', latestVersion: '1.2.0' }],
+      applyUpdates: () => { depsApply += 1; },
+    },
+  });
+
+  assert.equal(bar.props['data-update-state'], 'update-available');
+  const serialized = JSON.stringify(bar);
+  assert.match(serialized, /updateDepsPendingHint/);
+  assert.match(serialized, /devops-cli \(v1\.2\.0\)/);
+  assert.doesNotMatch(serialized, /v0\.3\.7/, 'Teamflow 无更新时胶囊不得误拼接 Teamflow 当前版本号');
+
+  // Updating only runtime-deps must also not display Teamflow's already-installed version in pill
+  const updatingDepsBar = exports.UpdateBar({
+    t: teamflowT,
+    controller: {
+      state: { status: 'installed', installedVersion: '0.3.7', latestVersion: '0.3.7', autoUpdate: true, updateAvailable: false },
+      updatePhase: 'up-to-date',
+      autoUpdate: true,
+    },
+    runtimeDeps: {
+      checking: false,
+      updating: true,
+      pendingUpdates: [{ id: 'devops-cli', status: 'update-available', latestVersion: '1.2.0' }],
+    },
+  });
+  assert.equal(updatingDepsBar.props['data-update-state'], 'updating');
+  assert.doesNotMatch(JSON.stringify(updatingDepsBar), /v0\.3\.7/, '仅更新 runtime-deps 时胶囊不得误显示 Teamflow 版本号');
+
+  const updateBtn = findButtons(bar).find((btn) => JSON.stringify(btn.children).includes('updateNowAction'));
+  assert.ok(updateBtn, '发现 runtime-deps 可更新时必须展示立即更新按钮');
+  updateBtn.props.onClick();
+  assert.equal(depsApply, 1, '点击立即更新应触发 runtimeDeps.applyUpdates');
+  assert.equal(tfRunUpdate, 0, 'Teamflow 已最新时不应误触发 Teamflow 更新');
+
+  // Error feedback & Retry for runtime-deps install failure
+  let retriedApply = 0;
+  let retriedCheck = 0;
+  const failedDepsBar = exports.UpdateBar({
+    t: teamflowT,
+    controller: {
+      state: { status: 'installed', installedVersion: '0.3.7', autoUpdate: true, updateAvailable: false },
+      updatePhase: 'up-to-date',
+      autoUpdate: true,
+      checkUpdate: () => { retriedCheck += 1; },
+    },
+    runtimeDeps: {
+      checking: false,
+      updating: false,
+      updateError: 'devops-cli: 文件被占用',
+      pendingUpdates: [{ id: 'devops-cli', status: 'update-available', latestVersion: '1.2.0' }],
+      applyUpdates: () => { retriedApply += 1; },
+      checkUpdates: () => { retriedCheck += 1; },
+    },
+  });
+  assert.equal(failedDepsBar.props['data-update-state'], 'error');
+  const failedSerialized = JSON.stringify(failedDepsBar);
+  assert.match(failedSerialized, /updateDepsInstallFailed/);
+  assert.match(failedSerialized, /devops-cli: 文件被占用/);
+  const retryBtn = findButtons(failedDepsBar).find((btn) => JSON.stringify(btn.children).includes('updateRetryAction'));
+  assert.ok(retryBtn);
+  retryBtn.props.onClick();
+  assert.equal(retriedApply, 1, 'runtime-deps 安装失败后点击重试应重新执行 applyUpdates');
+  assert.equal(retriedCheck, 0);
+
+  // Verify useRuntimeDepsController: checkUpdates -> failed applyUpdates returns error -> refresh prunes resolved items
+  const calls = [];
+  let failInstall = true;
+  const ctrl = exports.useRuntimeDepsController({
+    request: async (method, subpath, payload) => {
+      calls.push({ method, subpath, payload });
+      if (subpath === 'check') {
+        return {
+          ok: true,
+          results: [{ id: 'devops-cli', status: 'update-available', latestVersion: '1.2.0', enqueued: false }],
+          items: [],
+        };
+      }
+      if (subpath === 'devops-cli/install') {
+        if (failInstall) return { ok: false, reason: 'file-locked', message: '目标工具正在运行' };
+        return { ok: true, items: [{ id: 'devops-cli', ready: true, version: '1.2.0' }] };
+      }
+      if (method === 'GET') {
+        return { ok: true, items: [{ id: 'devops-cli', ready: true, version: '1.2.0' }] };
+      }
+      return { ok: true, items: [] };
+    },
+  });
+  await ctrl.checkUpdates();
+  assert.deepEqual(calls[0], {
+    method: 'POST',
+    subpath: 'check',
+    payload: { forceCheck: true, autoEnqueue: false, priority: 'high' },
+  });
+  const failedRes = await ctrl.applyUpdates();
+  assert.equal(failedRes.ok, false);
+  assert.match(failedRes.error, /devops-cli: 目标工具正在运行/);
+  assert.deepEqual(calls[1], { method: 'POST', subpath: 'devops-cli/install', payload: undefined });
+
+  // refresh() prunes already-updated items so a subsequent applyUpdates() becomes a no-op
+  await ctrl.refresh(true);
+  failInstall = false;
+  const afterRefresh = await ctrl.applyUpdates();
+  assert.equal(afterRefresh.ok, true);
+  assert.deepEqual(afterRefresh.results, []);
+  assert.equal(calls.length, 3, 'refresh 清理已就绪项后不应再重复触发 install');
+});

@@ -72,16 +72,32 @@ export function ensureRuntimeDepsManifest(rootDir) {
   }
 }
 
+function sanitizeErrorDetail(error) {
+  const raw = typeof error?.stderr === 'string' && error.stderr.trim() !== ''
+    ? error.stderr
+    : (typeof error?.message === 'string' ? error.message : '');
+  const lines = raw
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+  if (lines.length === 0) return 'pnpm add failed';
+  const tail = lines.slice(-3).join(' | ').replace(/https?:\/\/[^/\s@]+@/giu, 'https://***@');
+  return tail.length > 240 ? `${tail.slice(0, 237)}...` : tail;
+}
+
 /**
  * Build child process env for built-in `pnpm`:
  * Reuses the existing `.npmrc` written by installer (`common.packageSources`, PR #1215)
- * without passing `--registry`. When `<profileDir>/.npmrc` exists and `npm_config_userconfig`
- * is not explicitly set, points `npm_config_userconfig` at `<profileDir>/.npmrc`.
+ * without passing `--registry`. When `<profileDir>/.npmrc` exists and neither
+ * `npm_config_userconfig` nor `pnpm_config_userconfig` is explicitly set, points
+ * `npm_config_userconfig` at `<profileDir>/.npmrc`.
  */
 export function buildPnpmEnv({ profileDir, packageManager, baseEnv = process.env } = {}) {
   const pmEnv = packageManager?.env && typeof packageManager.env === 'object' ? packageManager.env : {};
   const env = { ...baseEnv, ...pmEnv };
-  const hasUserConfig = Object.keys(env).some((key) => key.toLowerCase() === 'npm_config_userconfig' && env[key]);
+  const hasUserConfig = Object.keys(env).some(
+    (key) => (key.toLowerCase() === 'npm_config_userconfig' || key.toLowerCase() === 'pnpm_config_userconfig') && env[key],
+  );
   if (!hasUserConfig && typeof profileDir === 'string' && profileDir !== '') {
     const profileNpmrc = join(profileDir, '.npmrc');
     if (existsSync(profileNpmrc)) {
@@ -182,7 +198,7 @@ export function createPnpmRunner({
         locked: false,
         reason: isTimeoutError(error) ? 'timeout' : 'install-failed',
         code: typeof error?.code === 'string' ? error.code : 'INSTALL_FAILED',
-        message: typeof error?.message === 'string' ? error.message : 'pnpm add failed',
+        message: sanitizeErrorDetail(error),
       });
     }
   }

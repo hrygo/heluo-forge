@@ -628,3 +628,188 @@ test('bin-export: heluoForgeCliBinDir and ensureProcessHeluoForgeCliPath append 
   assert.equal(ensureProcessHeluoForgeCliPath({ env: missingWinEnv, platform: 'win32' }), false);
   assert.equal(missingWinEnv.Path, 'C:\\Windows\\System32');
 });
+
+test('pnpm-runner: preserves explicit userconfig and ignore_scripts env vars, and surfaces sanitized stderr on failure', async (t) => {
+  const rootDir = makeTempDir(t, 'forge-pnpm11-env-');
+  const profileDir = makeTempDir(t, 'forge-pnpm11-profile-');
+  const npmrcPath = join(profileDir, '.npmrc');
+  writeFileSync(npmrcPath, 'registry=https://npm.corp.example/\n');
+
+  // When neither userconfig env var is set, sets npm_config_userconfig without overriding host ignore_scripts
+  const defaultEnv = buildPnpmEnv({
+    profileDir,
+    baseEnv: {
+      npm_config_ignore_scripts: 'true',
+      pnpm_config_ignore_scripts: 'true',
+      KEEP_ME: 'yes',
+    },
+  });
+  assert.equal(defaultEnv.npm_config_userconfig, npmrcPath);
+  assert.equal(defaultEnv.pnpm_config_userconfig, undefined);
+  assert.equal(defaultEnv.npm_config_ignore_scripts, 'true');
+  assert.equal(defaultEnv.pnpm_config_ignore_scripts, 'true');
+  assert.equal(defaultEnv.KEEP_ME, 'yes');
+
+  // Explicit host npm_config_userconfig or pnpm_config_userconfig must not be overwritten
+  const customNpmEnv = buildPnpmEnv({
+    profileDir,
+    baseEnv: { npm_config_userconfig: '/custom/host/.npmrc' },
+  });
+  assert.equal(customNpmEnv.npm_config_userconfig, '/custom/host/.npmrc');
+  assert.equal(customNpmEnv.pnpm_config_userconfig, undefined);
+
+  const customPnpmEnv = buildPnpmEnv({
+    profileDir,
+    baseEnv: { pnpm_config_userconfig: '/custom/pnpm/.npmrc' },
+  });
+  assert.equal(customPnpmEnv.pnpm_config_userconfig, '/custom/pnpm/.npmrc');
+  assert.equal(customPnpmEnv.npm_config_userconfig, undefined);
+
+  const fakeAuthUrl = ['https://', 'demo', ':', 'placeholder', '@npm.corp.example/pkg'].join('');
+  const runner = createPnpmRunner({
+    rootDir,
+    profileDir,
+    exec: async () => {
+      const err = new Error('Command failed');
+      err.stderr = `ERR_PNPM_FETCH_403\nGET ${fakeAuthUrl} failed\n`;
+      throw err;
+    },
+  });
+  const failed = await runner.installOrUpdate('@example/dop');
+  assert.equal(failed.ok, false);
+  assert.equal(failed.reason, 'install-failed');
+  assert.match(failed.message, /ERR_PNPM_FETCH_403/);
+  assert.match(failed.message, /https:\/\/\*\*\*@npm\.corp\.example\/pkg/);
+  assert.equal(failed.message.includes('placeholder'), false);
+});
+
+test('manager & http: checkUpdates deduplicates pnpm view without cross-contaminating caller options and POST /check defaults to check-only', async (t) => {
+  const rootDir = makeTempDir(t, 'forge-check-dedup-');
+  installFakePackage(rootDir, '@example/dop', { version: '1.0.0', bin: { dop: 'bin/dop' } }, { 'bin/dop': 'x' });
+
+  let viewCalls = 0;
+  let installCalls = 0;
+  let releaseView;
+  const manager = createRuntimeDepsManager({
+    rootDir,
+    zone: 'dev',
+    enterpriseConfig: { 'devops-cli': { kind: 'cli', bin: 'dop', package: '@example/dop' } },
+    defaults: {},
+    runner: {
+      checkUpdate: async () => {
+        viewCalls += 1;
+        await new Promise((resolve) => { releaseView = resolve; });
+        return { ok: true, reason: null, latestVersion: '1.1.0' };
+      },
+      installOrUpdate: async () => {
+        installCalls += 1;
+        return { ok: true, locked: false, reason: null };
+      },
+    },
+    pollIntervalMs: 0,
+  });
+  t.after(() => manager.dispose());
+
+  // Concurrent checkUpdates share a single pnpm view round
+  const p1 = manager.checkUpdates({ autoEnqueue: false, forceCheck: true });
+  const p2 = manager.checkUpdates({ autoEnqueue: false, forceCheck: true });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(viewCalls, 1, 'concurrent checkUpdates must share one in-flight view');
+  releaseView();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1[0].status, 'update-available');
+  assert.equal(r1[0].enqueued, false);
+  assert.equal(r2[0].status, 'update-available');
+  assert.equal(installCalls, 0, 'autoEnqueue=false must not trigger install');
+
+  // Regression: manual forceCheck overlapping background autoEnqueue on an autoUpdate=false dep must NOT leak forceCheck/autoEnqueue
+  const pinnedRoot = makeTempDir(t, 'forge-check-isolation-');
+  installFakePackage(pinnedRoot, '@example/dop', { version: '1.0.0', bin: { dop: 'bin/dop' } }, { 'bin/dop': 'x' });
+  let pinnedViewCalls = 0;
+  let pinnedInstallCalls = 0;
+  let releasePinnedView;
+  const pinnedManager = createRuntimeDepsManager({
+    rootDir: pinnedRoot,
+    zone: 'dev',
+    enterpriseConfig: { 'devops-cli': { kind: 'cli', bin: 'dop', package: '@example/dop', autoUpdate: false } },
+    defaults: {},
+    runner: {
+      checkUpdate: async () => {
+        pinnedViewCalls += 1;
+        await new Promise((resolve) => { releasePinnedView = resolve; });
+        return { ok: true, reason: null, latestVersion: '2.0.0' };
+      },
+      installOrUpdate: async () => {
+        pinnedInstallCalls += 1;
+        return { ok: true, locked: false, reason: null };
+      },
+    },
+    pollIntervalMs: 0,
+  });
+  t.after(() => pinnedManager.dispose());
+
+  // Manual check starts first, background check overlaps: background must still see auto-update-disabled and never install
+  const manualP = pinnedManager.checkUpdates({ autoEnqueue: false, forceCheck: true, priority: 'high' });
+  const bgP = pinnedManager.checkUpdates({ autoEnqueue: true, forceCheck: false, priority: 'low' });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pinnedViewCalls, 1);
+  releasePinnedView();
+  const [manualRes, bgRes] = await Promise.all([manualP, bgP]);
+  assert.equal(manualRes[0].status, 'update-available');
+  assert.equal(manualRes[0].enqueued, false);
+  assert.equal(bgRes[0].status, 'auto-update-disabled');
+  assert.equal(bgRes[0].enqueued, false);
+  assert.equal(pinnedInstallCalls, 0, 'pinned dep with autoUpdate=false must never be auto-upgraded during overlap');
+
+  // Reverse overlap on an autoUpdate=true dep: background autoEnqueue=true starts first, manual autoEnqueue=false overlaps
+  const enabledRoot = makeTempDir(t, 'forge-check-reverse-');
+  installFakePackage(enabledRoot, '@example/dop', { version: '1.0.0', bin: { dop: 'bin/dop' } }, { 'bin/dop': 'x' });
+  let revViewCalls = 0;
+  let revInstallCalls = 0;
+  let releaseRevView;
+  const enabledManager = createRuntimeDepsManager({
+    rootDir: enabledRoot,
+    zone: 'dev',
+    enterpriseConfig: { 'devops-cli': { kind: 'cli', bin: 'dop', package: '@example/dop', autoUpdate: true } },
+    defaults: {},
+    runner: {
+      checkUpdate: async () => {
+        revViewCalls += 1;
+        await new Promise((resolve) => { releaseRevView = resolve; });
+        return { ok: true, reason: null, latestVersion: '2.0.0' };
+      },
+      installOrUpdate: async () => {
+        revInstallCalls += 1;
+        return { ok: true, locked: false, reason: null };
+      },
+    },
+    pollIntervalMs: 0,
+  });
+  t.after(() => enabledManager.dispose());
+
+  const revBgP = enabledManager.checkUpdates({ autoEnqueue: true, forceCheck: false, priority: 'low' });
+  const revManualP = enabledManager.checkUpdates({ autoEnqueue: false, forceCheck: true, priority: 'high' });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(revViewCalls, 1, 'reverse overlap must still share single pnpm view');
+  releaseRevView();
+  const [revBgRes, revManualRes] = await Promise.all([revBgP, revManualP]);
+  assert.equal(revBgRes[0].enqueued, true);
+  assert.equal(revManualRes[0].enqueued, false);
+  assert.equal(revInstallCalls, 1);
+
+  // HTTP POST /check defaults to autoEnqueue=false
+  const handler = createRuntimeDepsHandler({ manager, zone: 'dev' });
+  const checkRes = mockRes();
+  const checkPromise = handler({
+    method: 'POST',
+    url: `${RUNTIME_DEPS_API_PREFIX}/check`,
+    body: { forceCheck: true, priority: 'high' },
+  }, checkRes);
+  await new Promise((r) => setImmediate(r));
+  releaseView();
+  await checkPromise;
+  assert.equal(checkRes.statusCode, 200);
+  assert.equal(checkRes.json().results[0].status, 'update-available');
+  assert.equal(checkRes.json().results[0].enqueued, false);
+  assert.equal(installCalls, 0, 'POST /check without autoEnqueue=true must not enqueue install');
+});

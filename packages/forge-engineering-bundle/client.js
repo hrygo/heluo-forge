@@ -120,6 +120,9 @@ window.__ModuleLoader__.load({
       updateErrorDetailToggle: '查看失败原因',
       updateLastChecked: '上次检查',
       updateRestartHint: '新版本已安装，重启后生效。',
+      updateDepsPendingHint: '以下研发工具可安装或更新：',
+      updateDepsListSep: '、',
+      updateDepsInstallFailed: '研发工具更新失败',
       empty: '当前未启用任何研发扩展工具，可在插件市场启用后使用。',
       teamflowTitle: 'Teamflow',
       teamflowInstalledLabel: '已就绪',
@@ -164,7 +167,7 @@ window.__ModuleLoader__.load({
       iamSource: '来源',
       'iam.source.runtimeDeps': '运行期依赖托管',
       iamEntry: '位置',
-      'iam.fix.missing': '运行期依赖尚未就绪；请点击上方「检查更新」或「重新检测」。',
+      'iam.fix.missing': '运行期依赖尚未就绪；请点击上方「检查更新」，发现可安装项后点击「立即更新」。',
     };
 
     const en = {
@@ -190,6 +193,9 @@ window.__ModuleLoader__.load({
       updateErrorDetailToggle: 'View error details',
       updateLastChecked: 'Last checked',
       updateRestartHint: 'New version installed. Restart to apply.',
+      updateDepsPendingHint: 'Engineering tools ready to install or update: ',
+      updateDepsListSep: ', ',
+      updateDepsInstallFailed: 'Engineering tool update failed',
       empty: 'No engineering extensions are currently active. Enable DevOps or Gitee modules in Plugin Manager to configure them.',
       teamflowTitle: 'Teamflow',
       teamflowInstalledLabel: 'Ready',
@@ -234,7 +240,7 @@ window.__ModuleLoader__.load({
       iamSource: 'Source',
       'iam.source.runtimeDeps': 'Managed runtime deps',
       iamEntry: 'Location',
-      'iam.fix.missing': 'Managed runtime dependency is not ready yet. Click Check for updates or Recheck above.',
+      'iam.fix.missing': 'Managed runtime dependency is not ready yet. Click Check for updates above, then click Update now.',
     };
 
     /** 通知所有子槽位工具同步重新检测本机状态。 */
@@ -649,23 +655,49 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** runtime-deps 控制器：联动顶部检查更新、自动更新开关与页首重新检测。 */
+    function prunePendingUpdates(pending, items) {
+      if (!Array.isArray(pending) || pending.length === 0) return [];
+      if (!Array.isArray(items) || items.length === 0) return pending;
+      const byId = new Map(items.filter((item) => item && typeof item.id === 'string').map((item) => [item.id, item]));
+      return pending.filter((entry) => {
+        if (!entry || typeof entry.id !== 'string') return false;
+        const item = byId.get(entry.id);
+        if (!item || item.ready !== true) return true;
+        if (entry.status === 'missing') return false;
+        if (typeof entry.latestVersion === 'string' && entry.latestVersion !== '' && item.version === entry.latestVersion) {
+          return false;
+        }
+        return true;
+      });
+    }
+
+    /** runtime-deps 控制器：联动顶部检查更新（先提示再确认下载）、自动更新开关与页首重新检测。 */
     function useRuntimeDepsController(options = {}) {
       const request = typeof options.request === 'function' ? options.request : runtimeDepsRequest;
       const [state, setState] = React.useState({
         loading: false,
         checking: false,
+        updating: false,
         autoUpdateBusy: false,
+        updateError: null,
         items: [],
+        pendingUpdates: [],
       });
+      const pendingRef = typeof React.useRef === 'function' ? React.useRef([]) : { current: [] };
 
       const refresh = (forceRefresh = false) => {
         setState((prev) => ({ ...prev, loading: true }));
         return Promise.resolve(request('GET', forceRefresh ? '?refresh=1' : '')).then((result) => {
+          const nextItems = Array.isArray(result?.items) ? result.items : null;
+          if (nextItems) {
+            pendingRef.current = prunePendingUpdates(pendingRef.current, nextItems);
+          }
           setState((prev) => ({
             ...prev,
             loading: false,
-            items: Array.isArray(result?.items) ? result.items : prev.items,
+            items: nextItems ?? prev.items,
+            pendingUpdates: nextItems ? pendingRef.current : prev.pendingUpdates,
+            ...(nextItems && pendingRef.current.length === 0 ? { updateError: null } : {}),
           }));
           return result;
         }, () => {
@@ -675,12 +707,18 @@ window.__ModuleLoader__.load({
       };
 
       const checkUpdates = () => {
-        setState((prev) => ({ ...prev, checking: true }));
-        return Promise.resolve(request('POST', 'check', { forceCheck: true, priority: 'high' })).then((result) => {
+        setState((prev) => ({ ...prev, checking: true, updateError: null }));
+        return Promise.resolve(request('POST', 'check', { forceCheck: true, autoEnqueue: false, priority: 'high' })).then((result) => {
+          const pendingUpdates = Array.isArray(result?.results)
+            ? result.results.filter((entry) => entry && (entry.status === 'update-available' || entry.status === 'missing'))
+            : [];
+          pendingRef.current = pendingUpdates;
           setState((prev) => ({
             ...prev,
             checking: false,
+            updateError: null,
             items: Array.isArray(result?.items) ? result.items : prev.items,
+            pendingUpdates,
           }));
           dispatchEngineeringRecheck();
           return result;
@@ -688,6 +726,48 @@ window.__ModuleLoader__.load({
           setState((prev) => ({ ...prev, checking: false }));
           return { ok: false };
         });
+      };
+
+      const applyUpdates = async () => {
+        const targets = pendingRef.current;
+        if (!Array.isArray(targets) || targets.length === 0) return { ok: true, error: null, results: [] };
+        setState((prev) => ({ ...prev, updating: true, updateError: null }));
+        const remaining = [];
+        const failureDetails = [];
+        let latestItems = null;
+        const outcomes = [];
+        try {
+          for (const entry of targets) {
+            let outcome;
+            try {
+              outcome = await Promise.resolve(request('POST', `${encodeURIComponent(entry.id)}/install`));
+            } catch (error) {
+              outcome = { ok: false, reason: 'network-error', message: typeof error?.message === 'string' ? error.message : 'network-error' };
+            }
+            outcomes.push(outcome);
+            if (Array.isArray(outcome?.items)) latestItems = outcome.items;
+            if (!outcome || outcome.ok !== true) {
+              remaining.push(entry);
+              const detail = typeof outcome?.message === 'string' && outcome.message !== ''
+                ? outcome.message
+                : (typeof outcome?.reason === 'string' && outcome.reason !== '' ? outcome.reason : 'install-failed');
+              failureDetails.push(`${entry.id}: ${detail}`);
+            }
+          }
+        } finally {
+          const errorSummary = failureDetails.length > 0 ? failureDetails.join('; ') : null;
+          pendingRef.current = remaining;
+          setState((prev) => ({
+            ...prev,
+            updating: false,
+            updateError: errorSummary,
+            items: latestItems ?? prev.items,
+            pendingUpdates: remaining,
+          }));
+          dispatchEngineeringRecheck();
+        }
+        const errorSummary = failureDetails.length > 0 ? failureDetails.join('; ') : null;
+        return { ok: remaining.length === 0, error: errorSummary, results: outcomes };
       };
 
       const setAutoUpdate = (enabled) => {
@@ -709,12 +789,26 @@ window.__ModuleLoader__.load({
       return {
         loading: state.loading,
         checking: state.checking,
+        updating: state.updating,
         autoUpdateBusy: state.autoUpdateBusy,
+        updateError: state.updateError,
         items: state.items,
+        pendingUpdates: state.pendingUpdates,
         refresh,
         checkUpdates,
+        applyUpdates,
         setAutoUpdate,
       };
+    }
+
+    function formatPendingDeps(pendingUpdates, separator = '、') {
+      if (!Array.isArray(pendingUpdates) || pendingUpdates.length === 0) return '';
+      return pendingUpdates
+        .map((entry) => (typeof entry?.latestVersion === 'string' && entry.latestVersion !== ''
+          ? `${entry.id} (v${entry.latestVersion})`
+          : String(entry?.id ?? '')))
+        .filter((text) => text !== '')
+        .join(separator);
     }
 
     /** 顶部统一「版本与更新」条展示模型（完整覆盖 5 种更新状态与 runtime-deps 联动）。 */
@@ -723,7 +817,20 @@ window.__ModuleLoader__.load({
       const rawPhase = typeof controller?.updatePhase === 'string'
         ? controller.updatePhase
         : (state.status !== 'installed' ? 'idle' : (state.updateAvailable === true ? 'update-available' : 'up-to-date'));
-      const phase = runtimeDeps?.checking === true && rawPhase !== 'updating' ? 'checking' : rawPhase;
+      const pendingDeps = Array.isArray(runtimeDeps?.pendingUpdates) ? runtimeDeps.pendingUpdates : [];
+      const hasDepsUpdates = pendingDeps.length > 0;
+      const teamflowHasUpdate = state.updateAvailable === true || rawPhase === 'update-available';
+      const teamflowUpdating = rawPhase === 'updating';
+      const depsError = typeof runtimeDeps?.updateError === 'string' && runtimeDeps.updateError !== ''
+        ? runtimeDeps.updateError
+        : '';
+      const phase = runtimeDeps?.updating === true
+        ? 'updating'
+        : (runtimeDeps?.checking === true && !teamflowUpdating
+          ? 'checking'
+          : (depsError !== '' && !teamflowUpdating && rawPhase !== 'error'
+            ? 'error'
+            : (hasDepsUpdates && !teamflowUpdating && rawPhase !== 'error' ? 'update-available' : rawPhase)));
       const autoUpdate = controller?.autoUpdate !== undefined
         ? controller.autoUpdate !== false
         : state.autoUpdate !== false;
@@ -737,13 +844,13 @@ window.__ModuleLoader__.load({
         pillText = t('updateChecking');
         pillTone = 'neutral';
       } else if (phase === 'update-available') {
-        pillText = latestVersion !== '' ? `${t('updateAvailable')} v${latestVersion}` : t('updateAvailable');
+        pillText = teamflowHasUpdate && latestVersion !== '' ? `${t('updateAvailable')} v${latestVersion}` : t('updateAvailable');
         pillTone = 'accent';
       } else if (phase === 'updating') {
-        pillText = latestVersion !== '' ? `${t('updateUpdating')} v${latestVersion}` : t('updateUpdating');
+        pillText = teamflowUpdating && latestVersion !== '' ? `${t('updateUpdating')} v${latestVersion}` : t('updateUpdating');
         pillTone = 'accent';
       } else if (phase === 'error') {
-        pillText = t('updateError');
+        pillText = rawPhase === 'error' ? t('updateError') : t('updateDepsInstallFailed');
         pillTone = 'error';
       } else if (state.status !== 'installed') {
         const nonInstalledLabels = {
@@ -760,10 +867,21 @@ window.__ModuleLoader__.load({
           ? 'error'
           : (state.status === 'installing' ? 'accent' : 'neutral');
       }
-      const errorText = phase === 'error' ? teamflowReasonText(t, controller?.updateError) : '';
+      let errorText = '';
+      if (phase === 'error') {
+        const parts = [];
+        if (rawPhase === 'error') parts.push(teamflowReasonText(t, controller?.updateError));
+        if (depsError !== '') parts.push(depsError);
+        errorText = parts.join('; ');
+      }
+      const rawSep = t('updateDepsListSep');
+      const listSep = typeof rawSep === 'string' && rawSep !== '' && rawSep !== 'updateDepsListSep' ? rawSep : '、';
+      const pendingDepsText = formatPendingDeps(pendingDeps, listSep);
       const subText = showRestart
         ? t('updateRestartHint')
-        : (autoUpdate ? t('updateAutoOnHint') : t('updateAutoOffHint'));
+        : (phase === 'update-available' && pendingDepsText !== ''
+          ? `${t('updateDepsPendingHint')}${pendingDepsText}`
+          : (autoUpdate ? t('updateAutoOnHint') : t('updateAutoOffHint')));
       return {
         phase,
         autoUpdate,
@@ -775,7 +893,7 @@ window.__ModuleLoader__.load({
         subText,
         errorText,
         showRestart,
-        busy: phase === 'checking' || phase === 'updating' || controller?.pending === true || runtimeDeps?.checking === true,
+        busy: phase === 'checking' || phase === 'updating' || controller?.pending === true || runtimeDeps?.checking === true || runtimeDeps?.updating === true,
       };
     }
 
@@ -812,8 +930,14 @@ window.__ModuleLoader__.load({
             className: 'heluo-engineering-teamflow-button primary',
             disabled: view.busy,
             onClick: () => {
-              controller?.runUpdate?.();
-              runtimeDeps?.checkUpdates?.();
+              if (controller?.state?.updateAvailable === true || controller?.updatePhase === 'update-available') {
+                controller?.runUpdate?.();
+              }
+              if (typeof runtimeDeps?.applyUpdates === 'function') {
+                runtimeDeps.applyUpdates();
+              } else {
+                runtimeDeps?.checkUpdates?.();
+              }
             },
           },
           t('updateNowAction'),
@@ -836,8 +960,12 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'heluo-engineering-teamflow-button',
             onClick: () => {
-              if (controller?.state?.updateAvailable === true) controller?.runUpdate?.();
-              else triggerCheckAll();
+              const retryTeamflow = controller?.state?.updateAvailable === true;
+              const retryDeps = Array.isArray(runtimeDeps?.pendingUpdates) && runtimeDeps.pendingUpdates.length > 0
+                && typeof runtimeDeps?.applyUpdates === 'function';
+              if (retryTeamflow) controller?.runUpdate?.();
+              if (retryDeps) runtimeDeps.applyUpdates();
+              if (!retryTeamflow && !retryDeps) triggerCheckAll();
             },
           },
           t('updateRetryAction'),

@@ -59,6 +59,8 @@ export function createRuntimeDepsManager({
   let timer = null;
   let running = false;
   let activeId = null;
+  /** @type {Map<string, Promise<object>>} */
+  const inFlightViews = new Map();
 
   /** @type {Map<string, Set<(resolved: object) => void>>} */
   const listeners = new Map();
@@ -186,7 +188,7 @@ export function createRuntimeDepsManager({
           resolved: after,
         });
       }
-      logDebug('INSTALL_FAILED', `${id} reason=${result.reason}`);
+      logDebug('INSTALL_FAILED', `${id} reason=${result.reason}${result.message ? ` detail=${result.message}` : ''}`);
       return Object.freeze({
         ok: false,
         id,
@@ -292,6 +294,18 @@ export function createRuntimeDepsManager({
    * - Installed + `autoUpdate !== false` + newer version → enqueue `'low'` upgrade.
    * - Timeout / network error → silent skip (diagnostic log only).
    */
+  function checkPackageVersion(packageName) {
+    const existing = inFlightViews.get(packageName);
+    if (existing) return existing;
+    const pending = Promise.resolve(runner.checkUpdate(packageName)).finally(() => {
+      if (inFlightViews.get(packageName) === pending) {
+        inFlightViews.delete(packageName);
+      }
+    });
+    inFlightViews.set(packageName, pending);
+    return pending;
+  }
+
   async function checkUpdates({ autoEnqueue = true, forceCheck = false, priority = 'low' } = {}) {
     if (disposed) return [];
     const effectivePriority = normalizePriority(priority);
@@ -324,7 +338,7 @@ export function createRuntimeDepsManager({
           });
         }
 
-        const checked = await runner.checkUpdate(spec.packageName);
+        const checked = await checkPackageVersion(spec.packageName);
         if (!checked.ok) {
           logDebug('CHECK_SKIPPED', `${spec.id} reason=${checked.reason}`);
           return Object.freeze({
