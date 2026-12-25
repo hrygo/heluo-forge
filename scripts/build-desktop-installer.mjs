@@ -46,6 +46,8 @@ const WIN_ICON = 'app-icon.ico';
 const MAC_ICON = 'app-icon.icns';
 const LINUX_ICONS_DIR = 'linux-icons';
 export const LINUX_ICON_SIZES = Object.freeze([16, 32, 48, 64, 128, 256, 512]);
+/** What macOS asks of the person before the app records the screen; shown once, then remembered. */
+export const MAC_SCREEN_USAGE_DESCRIPTION = '小原 Work 会在会议中共享屏幕或窗口时录制屏幕。只共享你在选择窗口中选中的那一块屏幕或窗口，你可以随时停止共享。';
 const DEFAULT_BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
 const DEFAULT_APP_DIR = join('services', 'forge-desktop');
 const DEFAULT_AFTER_PACK = fileURLToPath(new URL('./lib/desktop-after-pack.mjs', import.meta.url));
@@ -294,6 +296,9 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
     mac: {
       icon: join(iconsDir, MAC_ICON),
       target: macTargets.map((kind) => ({ target: kind, arch: [macArch] })),
+      // Why the app may record the screen: the workspace sharing a screen or a window the person
+      // chose in the shell's picker (`display-capture.mjs`). macOS shows it where the choice is made.
+      extendInfo: { NSScreenUsageDescription: MAC_SCREEN_USAGE_DESCRIPTION },
     },
     // Emit update metadata for macOS feed checking (unsigned app still prompts user replacement).
     dmg: { writeUpdateInfo: true },
