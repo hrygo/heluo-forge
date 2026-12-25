@@ -239,6 +239,7 @@ function nativeSubmitHarness({ options = { legacyNativeClaims: true }, send = as
     candidates: () => source.candidates({ sessionId: 'session-1' }, { query: '', position: 'leading' }),
     ...loaded, requests, eventSources, registered, actx, restored,
     setSession(value) { sessionId = value; },
+    renderNotice(node) { stateIndex = 0; return node.type(node.props); },
     async pick() {
       const [candidate] = await source.candidates({ sessionId: 'session-1' }, { query: '', position: 'leading' });
       return source.onPick({ candidate, session: { sessionId: 'session-1' }, position: 'leading' }).claim;
@@ -411,6 +412,24 @@ test('expert labels survive host text redraws and remounts without touching assi
     notify([{ type: 'childList', addedNodes: [restored] }]);
     assert.equal(restored.text.data, header + 'quoted');
   } finally { stop(); }
+});
+
+test('background wait notice expires, can be dismissed and stays hidden on replay', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 });
+  const harness = nativeSubmitHarness();
+  try {
+    const wait = harness.registered.find(({ meta }) => meta.key === 'forge_experts_wait_result');
+    const result = { taskId: 'task-1', status: 'running', waitTimedOut: true, waitTimedOutAt: Date.now() };
+    const node = wait.component({ phase: 'result', block: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
+    const first = harness.renderNotice(node);
+    assert.equal(first.props.role, 'status');
+    first.children[1].props.onClick();
+    assert.equal(harness.renderNotice(node), null);
+    assert.ok(node.type(node.props));
+    t.mock.timers.tick(6000);
+    assert.equal(node.type(node.props), null);
+    assert.equal(harness.requests.length, 0);
+  } finally { harness.dispose(); }
 });
 
 test('native task presentation registers supported keyed tool views and reads actual tool result content', () => {

@@ -33,8 +33,9 @@ function checkManifest(pkg) {
 function checkPatchLayer(text) {
   assert.match(text, /id:\s*forge-experts/u);
   assert.match(text, /name:\s*'@heluo\/forge-plugin-experts'/u);
-  assert.match(text, /managementEnabled:\s*false/u);
-  assert.match(text, /dispatchEnabled:\s*false/u);
+  assert.match(text, /managementEnabled:\s*true/u);
+  assert.match(text, /dispatchEnabled:\s*true/u);
+  assert.match(text, /isolatedMentionsPreviewEnabled:\s*true/u);
   assert.doesNotMatch(text, /^\s+isolate:/mu);
   assert.doesNotMatch(text, /^\s+(permission|sandbox):/mu);
 }
@@ -60,7 +61,7 @@ test('bundled icon.svg is byte-identical to official forge-experts-symbol brandi
   assert.equal(Buffer.compare(actual, canonical), 0);
 });
 
-test('cordis.patch.yml keeps management and dispatch disabled by default without isolate', () => {
+test('cordis.patch.yml enables management, dispatch and mention previews without isolate', () => {
   checkPatchLayer(patchText);
 });
 
@@ -71,8 +72,10 @@ test('P9 mutation proof: package-shape guards fail when violated', () => {
   const nonOptionalPeer = { ...manifest, peerDependenciesMeta: { react: { optional: false } } };
   assert.throws(() => checkManifest(nonOptionalPeer));
 
-  const enabledPatch = patchText.replace('managementEnabled: false', 'managementEnabled: true');
-  assert.throws(() => checkPatchLayer(enabledPatch));
+  for (const key of ['managementEnabled', 'dispatchEnabled', 'isolatedMentionsPreviewEnabled']) {
+    const disabledPatch = patchText.replace(`${key}: true`, `${key}: false`);
+    assert.throws(() => checkPatchLayer(disabledPatch));
+  }
 
   const isolatedPatch = `${patchText}      isolate: { policy: experts }\n`;
   assert.throws(() => checkPatchLayer(isolatedPatch));

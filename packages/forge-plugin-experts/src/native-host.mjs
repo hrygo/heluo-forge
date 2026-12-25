@@ -64,7 +64,7 @@ function checkedPrompt(args, binding) {
   return args.taskPrompt;
 }
 
-export function createNativeHostAdapter({ ctx, getHost, onRejected } = {}) {
+export function createNativeHostAdapter({ ctx, getHost, onRejected, getEmployeeSession } = {}) {
   if (typeof ctx?.on !== 'function' || typeof service(ctx, 'agents')?.get !== 'function') {
     throw new ExpertsError('EXPERT_HOST_UNAVAILABLE', 'Native expert integration requires DSH events and the agent registry');
   }
@@ -88,10 +88,10 @@ export function createNativeHostAdapter({ ctx, getHost, onRejected } = {}) {
 
   async function verifyEmployeeScope(scope) {
     const iam = service(ctx, 'iam');
-    if (typeof iam?.getSession !== 'function') {
+    if (!getEmployeeSession && typeof iam?.getSession !== 'function') {
       throw new ExpertsError('EXPERT_UNAUTHENTICATED', 'Forge IAM is unavailable');
     }
-    const employee = await iam.getSession();
+    const employee = getEmployeeSession ? await getEmployeeSession() : await iam.getSession();
     const principal = employee?.principal ?? employee;
     const ready = employee?.signedIn !== false
       && (employee?.state === 'ready' || (employee?.status === 'ready' && employee?.signedIn === true))
@@ -335,7 +335,7 @@ export function createNativeHostAdapter({ ctx, getHost, onRejected } = {}) {
             }
             if (!['accepted', 'queued', 'running', 'cancelling'].includes(task.status)) return task;
             const remaining = deadline - Date.now();
-            if (remaining <= 0) return { ...task, waitTimedOut: true };
+            if (remaining <= 0) return { ...task, waitTimedOut: true, waitTimedOutAt: Date.now() };
             await delay(Math.min(4000, remaining), undefined, { signal: exec.signal });
           }
         },

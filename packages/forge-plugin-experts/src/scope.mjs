@@ -119,7 +119,8 @@ export function createScopeManager(ports) {
   async function readIamSession() {
     try {
       return normalizeIamSession(await ports.getIamSession());
-    } catch {
+    } catch (error) {
+      if (error instanceof ExpertsError) throw error;
       throw new ExpertsError('EXPERT_UNAUTHENTICATED', 'Unable to read active IAM session', { retryable: true });
     }
   }

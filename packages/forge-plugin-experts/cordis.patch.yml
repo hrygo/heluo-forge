@@ -1,5 +1,5 @@
 # 本层由已选中的企业底座约束，底座服务不可用时不加载子行。
-# 管理与委派分别默认关闭；企业 IAM/政策准入保持独立。
+# 随包开启专家管理、委派与 @ 候选，企业 IAM 和策略校验仍独立生效。
 - insert:
     - id: heluo-experts-gate
       name: cordis:group
@@ -9,5 +9,6 @@
         - id: forge-experts
           name: '@heluo/forge-plugin-experts'
           config:
-            managementEnabled: false
-            dispatchEnabled: false
+            managementEnabled: true
+            dispatchEnabled: true
+            isolatedMentionsPreviewEnabled: true

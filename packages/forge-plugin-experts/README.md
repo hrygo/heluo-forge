@@ -10,7 +10,7 @@
 |---|---|
 | 包名 / 形态 | `@heluo/forge-plugin-experts` · DSH Host + Web Client 插件（兼容 DSH 见 `package.json` 的 `engines.dsh`） |
 | 当前阶段（Stage 3A-1/3A-2） | 提供「设置 → 专家智能体」浏览目录、「我的专家」视图、个人手动启停（默认未启用）、同源 SSE 失效通知，以及隔离配置下的只读 `@` 候选投影（`GET /api/forge-experts/mentions`） |
-| 默认关闭（Fail-Closed） | `cordis.patch.yml` 显式声明 `managementEnabled: false` 与 `dispatchEnabled: false`；`isolatedMentionsPreviewEnabled` 在 `src/index.mjs` 中默认亦为 `false`。生产 `@` 点选与真实委派须待 [#244](https://github.com/hrygo/heluo-forge/issues/244)、[#245](https://github.com/hrygo/heluo-forge/issues/245)、[#247](https://github.com/hrygo/heluo-forge/issues/247) 准入通过后开放 |
+| 随包默认开启 | `cordis.patch.yml` 将 `managementEnabled`、`dispatchEnabled` 和 `isolatedMentionsPreviewEnabled` 均设为 `true`。直接加载插件时，未配置的开关仍保持关闭。实际委派仍需通过身份和策略校验。 |
 | 架构约束 | 遵循 [DSH 插件高阶规范（P1–P9）](../../docs/engineering/dsh-plugin-conventions.md)：浏览器侧单 bundle `client.js`、Host `src/index.mjs` 仅做装配、业务轴零互导、`storageDomain` 为唯一偏好真源 |
 
 ## 目录结构与核心入口

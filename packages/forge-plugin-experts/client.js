@@ -5602,9 +5602,32 @@ window.__ModuleLoader__.load({
       return h('div', { ref, hidden: true, 'data-testid': 'fexp-chat-files' }, children);
     }
 
+    function BackgroundWaitNotice({ timedOutAt }) {
+      // Tool results are replayed when reopening a conversation.
+      const [expires] = React.useState(() => {
+        const now = Date.now();
+        return (Number.isFinite(timedOutAt) ? Math.min(now, timedOutAt) : now) + 6000;
+      });
+      const [closed, setClosed] = React.useState(false);
+      React.useEffect(() => {
+        const remaining = expires - Date.now();
+        if (closed || remaining <= 0) return;
+        const timer = setTimeout(() => setClosed(true), remaining);
+        return () => clearTimeout(timer);
+      }, [closed, expires]);
+      if (closed || Date.now() >= expires) return null;
+      return h('span', { role: 'status', className: 'fexp-task-callout' },
+        '本次等待已结束，可在任务卡查看最新进度。',
+        h('button', {
+          type: 'button', 'aria-label': '关闭后台任务提示',
+          style: { background: 'transparent', color: 'inherit', border: 0, cursor: 'pointer', padding: '2px 6px' },
+          onClick: () => setClosed(true),
+        }, '×'));
+    }
+
     function WaitNotice({ state }) {
       const label = { failed: '专家任务执行失败，请查看任务详情。', waiting_user: '专家需要补充信息，请查看任务详情。',
-        timeout: '专家仍在后台执行，可在任务卡刷新进度。', cancelled: '专家任务已取消。' }[state];
+        cancelled: '专家任务已取消。' }[state];
       return label ? h('span', { role: 'status', className: 'fexp-task-callout' }, label) : null;
     }
 
@@ -5615,8 +5638,14 @@ window.__ModuleLoader__.load({
         let result;
         try { result = JSON.parse(part.text); } catch { continue; }
         if (!normalizeCardId(result?.taskId)) continue;
-        if (result.waitTimedOut || ['failed', 'waiting_user', 'cancelled'].includes(result.status)) {
-          return h(WaitNotice, { state: result.waitTimedOut ? 'timeout' : result.status });
+        if (['failed', 'waiting_user', 'cancelled'].includes(result.status)) {
+          return h(WaitNotice, { state: result.status });
+        }
+        if (result.waitTimedOut && !['completed', 'succeeded'].includes(result.status)) {
+          return h(BackgroundWaitNotice, {
+            key: JSON.stringify([result.taskId, result.runGeneration, result.waitTimedOutAt]),
+            timedOutAt: result.waitTimedOutAt,
+          });
         }
         if (!['completed', 'succeeded'].includes(result.status)) continue;
         const files = filterAuthorizedCardItems(result.artifacts).filter(file => file.downloadable === true && file.id);
