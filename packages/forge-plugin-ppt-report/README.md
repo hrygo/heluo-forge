@@ -8,6 +8,7 @@
 
 ## 运行边界
 
+- **仅限小原 Work 内置授权**：原版技能拥有者未授权将该技能上架 Skills 市场，仅授权在小原 Work 内预置使用；因此本插件只随员工包内置交付，不提供市场发布、独立技能安装或运行时按需下载。
 - **只读包内快照**：运行时不联网、不执行 `pip install`、不读取 `~/.agents/skills` 或 `~/.dsh/skills`，也不向用户技能目录复制文件。
 - **原版内容构建时注入**：仓库只保留通用插件壳与 `third_party/fontTools/` 构建输入。`.skill` 归档只存在于专用私有 GitHub 仓库的 Release Asset；注入时归档内每个文件逐字节保留，原版技能的名称、正文、路径与品牌内容均不混淆、不脱敏、不改写。
 - **只做增量构建适配**：为让桌面内置 Python 离线渲染，额外注入 fontTools 4.66.1 最小 MIT 子集到 `scripts/fontTools/`，不改动归档内任何已有文件；该注入记入产物 `source.json` 的 `adaptations`。`tests/fixtures/` 作为原版运行时数据原位保留，员工包校验器仅对 `@heluo/forge-plugin-ppt-report` 的 `upstream/tests/fixtures/` 放行，其他测试目录仍拒绝。
