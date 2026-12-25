@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-002 |
 | 文档名称 | 逐模块设计索引 |
-| 版本 | V0.56.4 |
+| 版本 | V0.56.5 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
@@ -34,6 +34,7 @@
 | `@heluo/forge-engineering-bundle` | umbrella bundle（企业研发工具套件） | [plugins/forge-engineering.md](plugins/forge-engineering.md) |
 | `@heluo/forge-plugin-xiaoyuan` | Host + Client 插件（小原AI助手通道） | [plugins/forge-xiaoyuan.md](plugins/forge-xiaoyuan.md) |
 | `@heluo/forge-plugin-wps` | Host + Client 插件（云文档接入：列目录、搜索、详情、下载、上传） | [plugins/forge-docs.md](plugins/forge-docs.md) |
+| `@heluo/forge-plugin-meeting` | Host + Client 插件（小原会议：发起、加入、观看与在应用内共享屏幕） | [plugins/forge-meeting.md](plugins/forge-meeting.md) |
 | `@heluo/forge-gateway` | 配置 bundle | [plugins/forge-gateway.md](plugins/forge-gateway.md) |
 | `@heluo/forge-hindsight` | Host + Client 插件 | [plugins/forge-hindsight.md](plugins/forge-hindsight.md) |
 | `@heluo/forge-core-brand` | 配置 bundle | [plugins/forge-brand.md](plugins/forge-brand.md) |
@@ -101,6 +102,7 @@ Delegra 侧的专家执行面横跨运行时镜像与 Kubernetes 沙箱，同属
 | `forge-engineering` | [研发工具组合](plugins/forge-engineering.md#实现与验证记录) |
 | `forge-xiaoyuan` | [小原AI助手通道](plugins/forge-xiaoyuan.md#实现与验证记录) |
 | `forge-wps` | [云文档接入实现与验证记录](plugins/forge-docs.md#实现与验证记录) |
+| `forge-meeting` | [小原会议实现与验证记录](verification/forge-meeting.md) |
 | `forge-devops` | [DevOps 接入](plugins/forge-devops.md#实现与验证记录) |
 | `forge-devops-workbench` | [DOP 工作台实现与验证记录](plugins/forge-devops-workbench.md#实现与验证记录) |
 | `forge-gitee` | [Gitee 接入](plugins/forge-gitee.md#实现与验证记录) |
