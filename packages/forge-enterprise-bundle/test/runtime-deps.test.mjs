@@ -628,3 +628,99 @@ test('bin-export: heluoForgeCliBinDir and ensureProcessHeluoForgeCliPath append 
   assert.equal(ensureProcessHeluoForgeCliPath({ env: missingWinEnv, platform: 'win32' }), false);
   assert.equal(missingWinEnv.Path, 'C:\\Windows\\System32');
 });
+
+test('pnpm-runner: syncs pnpm_config_userconfig, strips ignore_scripts env vars, and surfaces sanitized stderr on failure', async (t) => {
+  const rootDir = makeTempDir(t, 'forge-pnpm11-env-');
+  const profileDir = makeTempDir(t, 'forge-pnpm11-profile-');
+  const npmrcPath = join(profileDir, '.npmrc');
+  writeFileSync(npmrcPath, 'registry=https://npm.corp.example/\n');
+
+  const env = buildPnpmEnv({
+    profileDir,
+    baseEnv: {
+      npm_config_ignore_scripts: 'true',
+      pnpm_config_ignore_scripts: 'true',
+      NPM_CONFIG_IGNORE_SCRIPTS: '1',
+      KEEP_ME: 'yes',
+    },
+  });
+  assert.equal(env.npm_config_userconfig, npmrcPath);
+  assert.equal(env.pnpm_config_userconfig, npmrcPath);
+  assert.equal(env.npm_config_ignore_scripts, undefined);
+  assert.equal(env.pnpm_config_ignore_scripts, undefined);
+  assert.equal(env.NPM_CONFIG_IGNORE_SCRIPTS, undefined);
+  assert.equal(env.KEEP_ME, 'yes');
+
+  const fakeAuthUrl = ['https://', 'demo', ':', 'placeholder', '@npm.corp.example/pkg'].join('');
+  const runner = createPnpmRunner({
+    rootDir,
+    profileDir,
+    exec: async () => {
+      const err = new Error('Command failed');
+      err.stderr = `ERR_PNPM_FETCH_403\nGET ${fakeAuthUrl} failed\n`;
+      throw err;
+    },
+  });
+  const failed = await runner.installOrUpdate('@example/dop');
+  assert.equal(failed.ok, false);
+  assert.equal(failed.reason, 'install-failed');
+  assert.match(failed.message, /ERR_PNPM_FETCH_403/);
+  assert.match(failed.message, /https:\/\/\*\*\*@npm\.corp\.example\/pkg/);
+  assert.equal(failed.message.includes('placeholder'), false);
+});
+
+test('manager & http: checkUpdates deduplicates concurrent checks and POST /check defaults to check-only (autoEnqueue=false)', async (t) => {
+  const rootDir = makeTempDir(t, 'forge-check-dedup-');
+  installFakePackage(rootDir, '@example/dop', { version: '1.0.0', bin: { dop: 'bin/dop' } }, { 'bin/dop': 'x' });
+
+  let viewCalls = 0;
+  let installCalls = 0;
+  let releaseView;
+  const manager = createRuntimeDepsManager({
+    rootDir,
+    zone: 'dev',
+    enterpriseConfig: { 'devops-cli': { kind: 'cli', bin: 'dop', package: '@example/dop' } },
+    defaults: {},
+    runner: {
+      checkUpdate: async () => {
+        viewCalls += 1;
+        await new Promise((resolve) => { releaseView = resolve; });
+        return { ok: true, reason: null, latestVersion: '1.1.0' };
+      },
+      installOrUpdate: async () => {
+        installCalls += 1;
+        return { ok: true, locked: false, reason: null };
+      },
+    },
+    pollIntervalMs: 0,
+  });
+  t.after(() => manager.dispose());
+
+  // Concurrent checkUpdates share a single pnpm view round
+  const p1 = manager.checkUpdates({ autoEnqueue: false, forceCheck: true });
+  const p2 = manager.checkUpdates({ autoEnqueue: false, forceCheck: true });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(viewCalls, 1, 'concurrent checkUpdates must share one in-flight check');
+  releaseView();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1[0].status, 'update-available');
+  assert.equal(r1[0].enqueued, false);
+  assert.equal(r2[0].status, 'update-available');
+  assert.equal(installCalls, 0, 'autoEnqueue=false must not trigger install');
+
+  // HTTP POST /check defaults to autoEnqueue=false
+  const handler = createRuntimeDepsHandler({ manager, zone: 'dev' });
+  const checkRes = mockRes();
+  const checkPromise = handler({
+    method: 'POST',
+    url: `${RUNTIME_DEPS_API_PREFIX}/check`,
+    body: { forceCheck: true, priority: 'high' },
+  }, checkRes);
+  await new Promise((r) => setImmediate(r));
+  releaseView();
+  await checkPromise;
+  assert.equal(checkRes.statusCode, 200);
+  assert.equal(checkRes.json().results[0].status, 'update-available');
+  assert.equal(checkRes.json().results[0].enqueued, false);
+  assert.equal(installCalls, 0, 'POST /check without autoEnqueue=true must not enqueue install');
+});

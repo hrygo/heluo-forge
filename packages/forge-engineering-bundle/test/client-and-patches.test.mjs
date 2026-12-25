@@ -691,3 +691,62 @@ test('UpdateBar 与 runtime-deps 联动：检查更新与自动更新开关同�
   assert.equal(tfChecked, 1);
   assert.equal(depsChecked, 1);
 });
+
+test('UpdateBar 先提示再确认下载：runtime-deps 发现更新时展示提示并在点击立即更新后调用 applyUpdates', async () => {
+  const { exports } = loadClientModule();
+  let tfRunUpdate = 0;
+  let depsApply = 0;
+
+  const bar = exports.UpdateBar({
+    t: teamflowT,
+    controller: {
+      state: { status: 'installed', installedVersion: '0.3.7', autoUpdate: true, updateAvailable: false },
+      updatePhase: 'up-to-date',
+      autoUpdate: true,
+      runUpdate: () => { tfRunUpdate += 1; },
+    },
+    runtimeDeps: {
+      checking: false,
+      updating: false,
+      autoUpdateBusy: false,
+      pendingUpdates: [{ id: 'devops-cli', status: 'update-available', latestVersion: '1.2.0' }],
+      applyUpdates: () => { depsApply += 1; },
+    },
+  });
+
+  assert.equal(bar.props['data-update-state'], 'update-available');
+  const serialized = JSON.stringify(bar);
+  assert.match(serialized, /updateDepsPendingHint/);
+  assert.match(serialized, /devops-cli \(v1\.2\.0\)/);
+
+  const updateBtn = findButtons(bar).find((btn) => JSON.stringify(btn.children).includes('updateNowAction'));
+  assert.ok(updateBtn, '发现 runtime-deps 可更新时必须展示立即更新按钮');
+  updateBtn.props.onClick();
+  assert.equal(depsApply, 1, '点击立即更新应触发 runtimeDeps.applyUpdates');
+  assert.equal(tfRunUpdate, 0, 'Teamflow 已最新时不应误触发 Teamflow 更新');
+
+  // Verify useRuntimeDepsController sends autoEnqueue: false on checkUpdates and calls POST /:id/install on applyUpdates
+  const calls = [];
+  const ctrl = exports.useRuntimeDepsController({
+    request: async (method, subpath, payload) => {
+      calls.push({ method, subpath, payload });
+      if (subpath === 'check') {
+        return {
+          ok: true,
+          results: [{ id: 'devops-cli', status: 'update-available', latestVersion: '1.2.0', enqueued: false }],
+          items: [],
+        };
+      }
+      return { ok: true, items: [] };
+    },
+  });
+  await ctrl.checkUpdates();
+  assert.deepEqual(calls[0], {
+    method: 'POST',
+    subpath: 'check',
+    payload: { forceCheck: true, autoEnqueue: false, priority: 'high' },
+  });
+  await ctrl.applyUpdates();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], { method: 'POST', subpath: 'devops-cli/install', payload: undefined });
+});

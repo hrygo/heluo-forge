@@ -72,20 +72,41 @@ export function ensureRuntimeDepsManifest(rootDir) {
   }
 }
 
+const IGNORE_SCRIPTS_ENV_KEY = /^(?:npm|pnpm)_config_ignore_scripts$/iu;
+
+function sanitizeErrorDetail(error) {
+  const raw = typeof error?.stderr === 'string' && error.stderr.trim() !== ''
+    ? error.stderr
+    : (typeof error?.message === 'string' ? error.message : '');
+  const lines = raw
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+  if (lines.length === 0) return 'pnpm add failed';
+  const tail = lines.slice(-3).join(' | ').replace(/https?:\/\/[^/\s@]+@/giu, 'https://***@');
+  return tail.length > 240 ? `${tail.slice(0, 237)}...` : tail;
+}
+
 /**
  * Build child process env for built-in `pnpm`:
  * Reuses the existing `.npmrc` written by installer (`common.packageSources`, PR #1215)
- * without passing `--registry`. When `<profileDir>/.npmrc` exists and `npm_config_userconfig`
- * is not explicitly set, points `npm_config_userconfig` at `<profileDir>/.npmrc`.
+ * without passing `--registry`. When `<profileDir>/.npmrc` exists and userconfig is not
+ * explicitly set, points both `npm_config_userconfig` and `pnpm_config_userconfig`
+ * (pnpm 11 prefix) at `<profileDir>/.npmrc`, and strips inherited `ignore_scripts` flags.
  */
 export function buildPnpmEnv({ profileDir, packageManager, baseEnv = process.env } = {}) {
   const pmEnv = packageManager?.env && typeof packageManager.env === 'object' ? packageManager.env : {};
   const env = { ...baseEnv, ...pmEnv };
-  const hasUserConfig = Object.keys(env).some((key) => key.toLowerCase() === 'npm_config_userconfig' && env[key]);
-  if (!hasUserConfig && typeof profileDir === 'string' && profileDir !== '') {
+  for (const key of Object.keys(env)) {
+    if (IGNORE_SCRIPTS_ENV_KEY.test(key)) delete env[key];
+  }
+  const hasNpmUserConfig = Object.keys(env).some((key) => key.toLowerCase() === 'npm_config_userconfig' && env[key]);
+  const hasPnpmUserConfig = Object.keys(env).some((key) => key.toLowerCase() === 'pnpm_config_userconfig' && env[key]);
+  if ((!hasNpmUserConfig || !hasPnpmUserConfig) && typeof profileDir === 'string' && profileDir !== '') {
     const profileNpmrc = join(profileDir, '.npmrc');
     if (existsSync(profileNpmrc)) {
-      env.npm_config_userconfig = profileNpmrc;
+      if (!hasNpmUserConfig) env.npm_config_userconfig = profileNpmrc;
+      if (!hasPnpmUserConfig) env.pnpm_config_userconfig = profileNpmrc;
     }
   }
   return env;
@@ -182,7 +203,7 @@ export function createPnpmRunner({
         locked: false,
         reason: isTimeoutError(error) ? 'timeout' : 'install-failed',
         code: typeof error?.code === 'string' ? error.code : 'INSTALL_FAILED',
-        message: typeof error?.message === 'string' ? error.message : 'pnpm add failed',
+        message: sanitizeErrorDetail(error),
       });
     }
   }

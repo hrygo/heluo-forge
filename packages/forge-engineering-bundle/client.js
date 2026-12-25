@@ -120,6 +120,7 @@ window.__ModuleLoader__.load({
       updateErrorDetailToggle: '查看失败原因',
       updateLastChecked: '上次检查',
       updateRestartHint: '新版本已安装，重启后生效。',
+      updateDepsPendingHint: '以下研发工具可安装或更新：',
       empty: '当前未启用任何研发扩展工具，可在插件市场启用后使用。',
       teamflowTitle: 'Teamflow',
       teamflowInstalledLabel: '已就绪',
@@ -190,6 +191,7 @@ window.__ModuleLoader__.load({
       updateErrorDetailToggle: 'View error details',
       updateLastChecked: 'Last checked',
       updateRestartHint: 'New version installed. Restart to apply.',
+      updateDepsPendingHint: 'Engineering tools ready to install or update: ',
       empty: 'No engineering extensions are currently active. Enable DevOps or Gitee modules in Plugin Manager to configure them.',
       teamflowTitle: 'Teamflow',
       teamflowInstalledLabel: 'Ready',
@@ -649,15 +651,18 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** runtime-deps 控制器：联动顶部检查更新、自动更新开关与页首重新检测。 */
+    /** runtime-deps 控制器：联动顶部检查更新（先提示再确认下载）、自动更新开关与页首重新检测。 */
     function useRuntimeDepsController(options = {}) {
       const request = typeof options.request === 'function' ? options.request : runtimeDepsRequest;
       const [state, setState] = React.useState({
         loading: false,
         checking: false,
+        updating: false,
         autoUpdateBusy: false,
         items: [],
+        pendingUpdates: [],
       });
+      const pendingRef = typeof React.useRef === 'function' ? React.useRef([]) : { current: [] };
 
       const refresh = (forceRefresh = false) => {
         setState((prev) => ({ ...prev, loading: true }));
@@ -676,11 +681,16 @@ window.__ModuleLoader__.load({
 
       const checkUpdates = () => {
         setState((prev) => ({ ...prev, checking: true }));
-        return Promise.resolve(request('POST', 'check', { forceCheck: true, priority: 'high' })).then((result) => {
+        return Promise.resolve(request('POST', 'check', { forceCheck: true, autoEnqueue: false, priority: 'high' })).then((result) => {
+          const pendingUpdates = Array.isArray(result?.results)
+            ? result.results.filter((entry) => entry && (entry.status === 'update-available' || entry.status === 'missing'))
+            : [];
+          pendingRef.current = pendingUpdates;
           setState((prev) => ({
             ...prev,
             checking: false,
             items: Array.isArray(result?.items) ? result.items : prev.items,
+            pendingUpdates,
           }));
           dispatchEngineeringRecheck();
           return result;
@@ -688,6 +698,33 @@ window.__ModuleLoader__.load({
           setState((prev) => ({ ...prev, checking: false }));
           return { ok: false };
         });
+      };
+
+      const applyUpdates = async () => {
+        const targets = pendingRef.current;
+        if (!Array.isArray(targets) || targets.length === 0) return { ok: true, results: [] };
+        setState((prev) => ({ ...prev, updating: true }));
+        const remaining = [];
+        let latestItems = null;
+        const outcomes = [];
+        try {
+          for (const entry of targets) {
+            const outcome = await Promise.resolve(request('POST', `${encodeURIComponent(entry.id)}/install`));
+            outcomes.push(outcome);
+            if (Array.isArray(outcome?.items)) latestItems = outcome.items;
+            if (!outcome || outcome.ok !== true) remaining.push(entry);
+          }
+        } finally {
+          pendingRef.current = remaining;
+          setState((prev) => ({
+            ...prev,
+            updating: false,
+            items: latestItems ?? prev.items,
+            pendingUpdates: remaining,
+          }));
+          dispatchEngineeringRecheck();
+        }
+        return { ok: remaining.length === 0, results: outcomes };
       };
 
       const setAutoUpdate = (enabled) => {
@@ -709,12 +746,25 @@ window.__ModuleLoader__.load({
       return {
         loading: state.loading,
         checking: state.checking,
+        updating: state.updating,
         autoUpdateBusy: state.autoUpdateBusy,
         items: state.items,
+        pendingUpdates: state.pendingUpdates,
         refresh,
         checkUpdates,
+        applyUpdates,
         setAutoUpdate,
       };
+    }
+
+    function formatPendingDeps(pendingUpdates) {
+      if (!Array.isArray(pendingUpdates) || pendingUpdates.length === 0) return '';
+      return pendingUpdates
+        .map((entry) => (typeof entry?.latestVersion === 'string' && entry.latestVersion !== ''
+          ? `${entry.id} (v${entry.latestVersion})`
+          : String(entry?.id ?? '')))
+        .filter((text) => text !== '')
+        .join('、');
     }
 
     /** 顶部统一「版本与更新」条展示模型（完整覆盖 5 种更新状态与 runtime-deps 联动）。 */
@@ -723,7 +773,13 @@ window.__ModuleLoader__.load({
       const rawPhase = typeof controller?.updatePhase === 'string'
         ? controller.updatePhase
         : (state.status !== 'installed' ? 'idle' : (state.updateAvailable === true ? 'update-available' : 'up-to-date'));
-      const phase = runtimeDeps?.checking === true && rawPhase !== 'updating' ? 'checking' : rawPhase;
+      const pendingDeps = Array.isArray(runtimeDeps?.pendingUpdates) ? runtimeDeps.pendingUpdates : [];
+      const hasDepsUpdates = pendingDeps.length > 0;
+      const phase = runtimeDeps?.updating === true
+        ? 'updating'
+        : (runtimeDeps?.checking === true && rawPhase !== 'updating'
+          ? 'checking'
+          : (hasDepsUpdates && rawPhase !== 'updating' && rawPhase !== 'error' ? 'update-available' : rawPhase));
       const autoUpdate = controller?.autoUpdate !== undefined
         ? controller.autoUpdate !== false
         : state.autoUpdate !== false;
@@ -761,9 +817,12 @@ window.__ModuleLoader__.load({
           : (state.status === 'installing' ? 'accent' : 'neutral');
       }
       const errorText = phase === 'error' ? teamflowReasonText(t, controller?.updateError) : '';
+      const pendingDepsText = formatPendingDeps(pendingDeps);
       const subText = showRestart
         ? t('updateRestartHint')
-        : (autoUpdate ? t('updateAutoOnHint') : t('updateAutoOffHint'));
+        : (phase === 'update-available' && pendingDepsText !== ''
+          ? `${t('updateDepsPendingHint')}${pendingDepsText}`
+          : (autoUpdate ? t('updateAutoOnHint') : t('updateAutoOffHint')));
       return {
         phase,
         autoUpdate,
@@ -775,7 +834,8 @@ window.__ModuleLoader__.load({
         subText,
         errorText,
         showRestart,
-        busy: phase === 'checking' || phase === 'updating' || controller?.pending === true || runtimeDeps?.checking === true,
+        hasDepsUpdates,
+        busy: phase === 'checking' || phase === 'updating' || controller?.pending === true || runtimeDeps?.checking === true || runtimeDeps?.updating === true,
       };
     }
 
@@ -812,8 +872,14 @@ window.__ModuleLoader__.load({
             className: 'heluo-engineering-teamflow-button primary',
             disabled: view.busy,
             onClick: () => {
-              controller?.runUpdate?.();
-              runtimeDeps?.checkUpdates?.();
+              if (controller?.state?.updateAvailable === true || controller?.updatePhase === 'update-available') {
+                controller?.runUpdate?.();
+              }
+              if (typeof runtimeDeps?.applyUpdates === 'function') {
+                runtimeDeps.applyUpdates();
+              } else {
+                runtimeDeps?.checkUpdates?.();
+              }
             },
           },
           t('updateNowAction'),

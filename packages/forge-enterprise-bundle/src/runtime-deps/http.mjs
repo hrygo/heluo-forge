@@ -70,7 +70,7 @@ export function createRuntimeDepsHandler({ manager, zone = null } = {}) {
         return;
       }
       const results = await manager.checkUpdates({
-        autoEnqueue: true,
+        autoEnqueue: body?.autoEnqueue === true,
         forceCheck: body?.forceCheck === true,
         priority: body?.priority === 'high' ? 'high' : 'low',
       });
