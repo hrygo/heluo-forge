@@ -59,8 +59,8 @@ export function createRuntimeDepsManager({
   let timer = null;
   let running = false;
   let activeId = null;
-  /** @type {Promise<Array<object>> | null} */
-  let inFlightCheck = null;
+  /** @type {Map<string, Promise<object>>} */
+  const inFlightViews = new Map();
 
   /** @type {Map<string, Set<(resolved: object) => void>>} */
   const listeners = new Map();
@@ -294,90 +294,80 @@ export function createRuntimeDepsManager({
    * - Installed + `autoUpdate !== false` + newer version → enqueue `'low'` upgrade.
    * - Timeout / network error → silent skip (diagnostic log only).
    */
+  function checkPackageVersion(packageName) {
+    const existing = inFlightViews.get(packageName);
+    if (existing) return existing;
+    const pending = Promise.resolve(runner.checkUpdate(packageName)).finally(() => {
+      if (inFlightViews.get(packageName) === pending) {
+        inFlightViews.delete(packageName);
+      }
+    });
+    inFlightViews.set(packageName, pending);
+    return pending;
+  }
+
   async function checkUpdates({ autoEnqueue = true, forceCheck = false, priority = 'low' } = {}) {
     if (disposed) return [];
     const effectivePriority = normalizePriority(priority);
+    const specs = currentSpecs();
+    const entries = Object.values(specs).filter((spec) => spec.packageName !== null);
 
-    if (inFlightCheck !== null) {
-      const shared = await inFlightCheck;
-      if (!autoEnqueue || disposed) return shared;
-      return shared.map((item) => {
-        if ((item.status === 'missing' || item.status === 'update-available') && !item.enqueued) {
-          void install(item.id, { priority: effectivePriority });
-          return Object.freeze({ ...item, enqueued: true });
-        }
-        return item;
-      });
-    }
-
-    const runCheck = (async () => {
-      const specs = currentSpecs();
-      const entries = Object.values(specs).filter((spec) => spec.packageName !== null);
-
-      const settled = await Promise.allSettled(
-        entries.map(async (spec) => {
-          const current = resolveById(spec.id);
-          if (!current.ready) {
-            if (autoEnqueue && !disposed) {
-              void install(spec.id, { priority: effectivePriority });
-            }
-            return Object.freeze({
-              id: spec.id,
-              status: 'missing',
-              currentVersion: null,
-              latestVersion: null,
-              enqueued: autoEnqueue && !disposed,
-            });
-          }
-
-          if (spec.autoUpdate === false && forceCheck !== true) {
-            return Object.freeze({
-              id: spec.id,
-              status: 'auto-update-disabled',
-              currentVersion: current.version,
-              latestVersion: null,
-              enqueued: false,
-            });
-          }
-
-          const checked = await runner.checkUpdate(spec.packageName);
-          if (!checked.ok) {
-            logDebug('CHECK_SKIPPED', `${spec.id} reason=${checked.reason}`);
-            return Object.freeze({
-              id: spec.id,
-              status: 'check-skipped',
-              reason: checked.reason,
-              currentVersion: current.version,
-              latestVersion: null,
-              enqueued: false,
-            });
-          }
-
-          const needsUpdate = current.version !== checked.latestVersion;
-          if (needsUpdate && autoEnqueue && !disposed) {
+    const settled = await Promise.allSettled(
+      entries.map(async (spec) => {
+        const current = resolveById(spec.id);
+        if (!current.ready) {
+          if (autoEnqueue && !disposed) {
             void install(spec.id, { priority: effectivePriority });
           }
           return Object.freeze({
             id: spec.id,
-            status: needsUpdate ? 'update-available' : 'up-to-date',
-            currentVersion: current.version,
-            latestVersion: checked.latestVersion,
-            enqueued: needsUpdate && autoEnqueue && !disposed,
+            status: 'missing',
+            currentVersion: null,
+            latestVersion: null,
+            enqueued: autoEnqueue && !disposed,
           });
-        }),
-      );
+        }
 
-      return settled
-        .filter((item) => item.status === 'fulfilled')
-        .map((item) => item.value);
-    })();
+        if (spec.autoUpdate === false && forceCheck !== true) {
+          return Object.freeze({
+            id: spec.id,
+            status: 'auto-update-disabled',
+            currentVersion: current.version,
+            latestVersion: null,
+            enqueued: false,
+          });
+        }
 
-    inFlightCheck = runCheck;
-    try {
-      return await runCheck;
-    } finally {
-      if (inFlightCheck === runCheck) inFlightCheck = null;
-    }
+        const checked = await checkPackageVersion(spec.packageName);
+        if (!checked.ok) {
+          logDebug('CHECK_SKIPPED', `${spec.id} reason=${checked.reason}`);
+          return Object.freeze({
+            id: spec.id,
+            status: 'check-skipped',
+            reason: checked.reason,
+            currentVersion: current.version,
+            latestVersion: null,
+            enqueued: false,
+          });
+        }
+
+        const needsUpdate = current.version !== checked.latestVersion;
+        if (needsUpdate && autoEnqueue && !disposed) {
+          void install(spec.id, { priority: effectivePriority });
+        }
+        return Object.freeze({
+          id: spec.id,
+          status: needsUpdate ? 'update-available' : 'up-to-date',
+          currentVersion: current.version,
+          latestVersion: checked.latestVersion,
+          enqueued: needsUpdate && autoEnqueue && !disposed,
+        });
+      }),
+    );
+
+    return settled
+      .filter((item) => item.status === 'fulfilled')
+      .map((item) => item.value);
   }
 
   function list() {

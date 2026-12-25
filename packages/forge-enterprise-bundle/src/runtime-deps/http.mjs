@@ -37,7 +37,7 @@ async function readJsonBody(req) {
  *
  * Routes:
  * - `GET  /`                → list all runtime deps & current status (`?refresh=1` syncs bins first)
- * - `POST /check`           → run parallel update check & enqueue updates (`forceCheck`, `priority`)
+ * - `POST /check`           → run parallel update check (check-only by default; pass `autoEnqueue: true` to enqueue)
  * - `POST /auto-update`     → toggle `autoUpdate` for all managed runtime deps (`{ enabled: boolean }`)
  * - `POST /:id/install`     → high-priority manual install/upgrade
  * - `POST /:id/preferences` → update L3 preferences (`autoUpdate` only; rejects `binPath` & `installCommand`)
