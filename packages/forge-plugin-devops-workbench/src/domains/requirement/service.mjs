@@ -3,20 +3,241 @@
  */
 import { Buffer } from 'node:buffer';
 import os from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 import { ERROR_CODES, toErrorEnvelope, WorkbenchError } from '../../shared/errors.mjs';
 import { MAX_DOC_INJECT_BYTES, stripHtmlToText, truncateUtf8Bytes } from '../../shared/prompt-utils.mjs';
 import { createRequirementApi } from './api.mjs';
 import { createAttachmentStage } from './attachment-stage.mjs';
 import { createDeliverableRegistry } from './deliverable.mjs';
+import { createDocgenSessionManager } from './docgen-session.mjs';
 import { createDocInspector } from './doc-inspector.mjs';
 import { createDocRenderer } from './doc-renderer.mjs';
 import { createKbApi } from './kb-api.mjs';
 import { buildRequirementPrompt, REQUIREMENT_PROMPT_ACTION_KEYS } from './prompts.mjs';
+import { createRdpLandingService } from './rdp-landing.mjs';
 import { createTemplateStore } from './template-store.mjs';
 
 const MAX_LOCAL_CONTENT_BYTES = 32 * 1024;
 const MAX_RMP_SECTIONS_PER_PROMPT = 12;
+const MY_REQ_DOC_SCOPES = Object.freeze(['mine', 'assigned', 'all']);
+const ASSIGNED_SCAN_PAGE_SIZE = 500;
+const ASSIGNED_SCAN_MAX_PAGES = 10;
+const MAX_OA_PROPOSE_DOCS = 20;
+const MAX_OA_REQ_NAME_CHARS = 200;
+const MAX_OA_TEXT_FIELD_CHARS = 8000;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u;
+const ALLOWED_BIZ_DOC_EXTS = Object.freeze(['.doc', '.docx', '.wps']);
+const DEFAULT_UPLOAD_MAX_MB = 100;
+const DEFAULT_BIZ_FOLDER_PATH = '/业务需求文档';
+const BIZ_DOC_MIME_BY_EXT = Object.freeze({
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.doc': 'application/msword',
+  '.wps': 'application/vnd.ms-works',
+});
+
+function normalizeFolderNode(rawNode) {
+  if (!rawNode || typeof rawNode !== 'object') return null;
+  const id = String(rawNode.id ?? '').trim();
+  const name = String(rawNode.name ?? '').trim();
+  const rawPath = String(rawNode.path ?? '').trim();
+  const path = rawPath || (id === '0' ? '/' : (name ? `/${name}` : ''));
+  const useAuth = Number(rawNode.useAuth ?? 0);
+  const createAuth = Number(rawNode.createAuth ?? 0);
+  const rawChildren = Array.isArray(rawNode.childFolders) ? rawNode.childFolders : [];
+  const childFolders = rawChildren.map(normalizeFolderNode).filter(Boolean);
+  return {
+    id,
+    name: name || path || id,
+    parentId: rawNode.parentId === null || rawNode.parentId === undefined ? null : String(rawNode.parentId),
+    path,
+    useAuth,
+    createAuth,
+    // 对齐 RDP 前端 ChooseReqEntity.tsx 真实源码口径：仅 useAuth === 2 节点允许点选
+    selectable: useAuth === 2,
+    childFolders,
+  };
+}
+
+function flattenFolders(node, out = []) {
+  if (!node) return out;
+  out.push(node);
+  for (const child of node.childFolders ?? []) {
+    flattenFolders(child, out);
+  }
+  return out;
+}
+
+function pickDefaultBizFolder(root) {
+  const flat = flattenFolders(root);
+  const byPath = flat.find(
+    (n) => n.selectable && (n.path === DEFAULT_BIZ_FOLDER_PATH || n.path === '业务需求文档'),
+  );
+  if (byPath) return { id: byPath.id, name: byPath.name, path: byPath.path };
+  const byName = flat.find((n) => n.selectable && n.name === '业务需求文档');
+  if (byName) return { id: byName.id, name: byName.name, path: byName.path };
+  const firstNonRoot = flat.find((n) => n.selectable && n.id && n.id !== '0');
+  if (firstNonRoot) return { id: firstNonRoot.id, name: firstNonRoot.name, path: firstNonRoot.path };
+  const rootFallback = flat.find((n) => n.id === '0') ?? flat[0] ?? null;
+  return rootFallback
+    ? { id: rootFallback.id || '0', name: rootFallback.name || '/', path: rootFallback.path || '/' }
+    : { id: '0', name: '/', path: '/' };
+}
+
+function sanitizeUploadFileName(rawName) {
+  const cleaned = basename(String(rawName ?? ''))
+    .replaceAll('\0', '')
+    .replace(/[\r\n<>:"/\\|?*]+/gu, '_')
+    .trim();
+  return cleaned;
+}
+
+function stripFileExt(fileName) {
+  const ext = extname(fileName);
+  return ext ? fileName.slice(0, -ext.length) : fileName;
+}
+
+function formatTodayLocalDate() {
+  const d = new Date();
+  const y = String(d.getFullYear());
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function resolveDocPublishStatusLabel({ statusName = '', lastPubVersion = '', version = '' } = {}) {
+  const raw = String(statusName ?? '').trim();
+  const lastPub = String(lastPubVersion ?? '').trim();
+  const ver = String(version ?? '').trim();
+  if (raw === '已发版' || lastPub !== '') return '已发版';
+  if (raw === '草稿' || raw === '编写中' || raw === '已入库' || ver === '0.0.1' || !raw) {
+    return '草稿';
+  }
+  return raw;
+}
+
+function resolveRawOaStateLabel(src) {
+  const candidates = [
+    src.sraisestatus,
+    src.iraisestatus,
+    src.sproposestatus,
+    src.iproposestatus,
+    src.sreqstatus,
+    src.sputstatus,
+    src.raiseStatusName,
+    src.proposeStatusName,
+    src.oaStateLabel,
+  ];
+  for (const raw of candidates) {
+    const v = String(raw ?? '').trim();
+    if (!v) continue;
+    if (v === '1002235' || v === '1002236' || v === '已提出' || v === 'OA已提出' || v === '审批通过') {
+      return 'OA已提出';
+    }
+    if (v === '1002234' || v === '未提出' || v === 'OA未提出') {
+      return 'OA未提出';
+    }
+  }
+  return '';
+}
+
+function normalizeMyReqDocRow(row, portalLinks) {
+  const src = row && typeof row === 'object' ? row : {};
+  const docId = String(src.idoc_id ?? src.docid ?? '').trim();
+  const iid = String(src.iid ?? '').trim();
+  const currentHandler = typeof src.currentHandlerUser === 'string'
+    ? src.currentHandlerUser.trim()
+    : String(src.currentHandlerUser?.name ?? '').trim();
+  const version = String(src.sdoc_version ?? src.docver ?? '').trim();
+  const lastPubVersion = String(src.slast_pub_version ?? '').trim();
+  const statusName = String(src.scurrenttaskname ?? '').trim();
+  const publishStatusLabel = resolveDocPublishStatusLabel({ statusName, lastPubVersion, version });
+  return {
+    docId,
+    iid,
+    code: String(src.scode ?? src.code ?? '').trim(),
+    name: String(src.sname ?? src.docname ?? '').trim(),
+    version,
+    lastPubVersion,
+    ownerName: String(src.inamerole ?? '').trim(),
+    ownerId: String(src.inamerolevpval ?? '').trim(),
+    departmentName: String(src.idepartmentid ?? src.deptname ?? '').trim(),
+    currentHandler,
+    statusName,
+    publishStatusLabel,
+    docType: String(src.idoc_type ?? '').trim(),
+    writingTask: String(src._writingtask ?? '') === '1',
+    createdDate: String(src.dcreatordate ?? '').trim(),
+    modifiedDate: String(src.dmodified ?? '').trim(),
+    oaProposable: false,
+    oaStateLabel: resolveRawOaStateLabel(src),
+    portalUrl: portalLinks.rdpDocDetailUrl(docId),
+  };
+}
+
+function enrichOaProposableFlags(items, proposableDocIds) {
+  if (proposableDocIds instanceof Set) {
+    return items.map((item) => {
+      const hit = Boolean(item.docId && proposableDocIds.has(item.docId));
+      if (hit) {
+        return {
+          ...item,
+          oaProposable: true,
+          oaStateLabel: 'OA未提出',
+        };
+      }
+      const fallbackLabel = item.oaStateLabel
+        || (item.publishStatusLabel === '已发版' ? 'OA已提出' : 'OA未提出');
+      return {
+        ...item,
+        oaProposable: false,
+        oaStateLabel: fallbackLabel,
+      };
+    });
+  }
+  // 辅助接口不可用或静默降级时，仅对已发版文档开放发起入口，由提交前工具端再次核验
+  return items.map((item) => {
+    const published = Boolean(item.docId && item.publishStatusLabel === '已发版');
+    return {
+      ...item,
+      oaProposable: published,
+      oaStateLabel: item.oaStateLabel || (published ? '' : 'OA未提出'),
+    };
+  });
+}
+
+function buildSyncFileItem(doc, idx) {
+  const docId = String(doc.docId ?? doc.docid ?? doc.idoc_id ?? '').trim();
+  const iid = String(doc.iid ?? docId).trim();
+  const code = String(doc.code ?? doc.scode ?? '').trim();
+  const name = String(doc.name ?? doc.sname ?? doc.docName ?? '').trim();
+  const version = String(doc.lastPubVersion ?? doc.version ?? doc.sdoc_version ?? doc.ver ?? '').trim();
+  const dept = String(doc.departmentName ?? doc.idepartmentid ?? '').trim();
+  const owner = String(doc.ownerName ?? doc.inamerole ?? doc.functionaryname ?? '').trim();
+  const docType = String(doc.docType ?? doc.idoc_type ?? doc.doctypename ?? '').trim();
+  const createdDate = String(doc.createdDate ?? doc.dcreatordate ?? '').trim();
+  return {
+    row_id: idx + 1,
+    iid,
+    key: iid,
+    ireqiid: iid,
+    docid: docId,
+    code,
+    sfilecode: code,
+    name,
+    sname: name,
+    version,
+    sdoc_version: version,
+    departmentname: dept,
+    idepartmentid: dept,
+    functionaryname: owner,
+    inamerole: owner,
+    creator: owner,
+    icreator: owner,
+    doctypename: docType,
+    idoc_type: docType,
+    dcreatordate: createdDate,
+  };
+}
 
 /**
  * 创建需求域服务实例。
@@ -110,6 +331,18 @@ export function createRequirementDomain({
     logger,
   });
   docRendererRef = docRenderer;
+
+  const docgenSession = createDocgenSessionManager({
+    runtime,
+    logger,
+  });
+
+  const rdpLanding = createRdpLandingService({
+    runtime,
+    getRmpClient: () => runtime.rmpClient,
+    readDeliveryBinary: deliverableRegistry.readDeliveryBinary,
+    logger,
+  });
 
   async function getRequirements({ view = 'managedByMe', search = '', pageNum = 1, pageSize = 20 } = {}) {
     runtime.assertActive();
@@ -229,6 +462,486 @@ export function createRequirementDomain({
         totalRows,
         currentPage: Number(raw?.data?.currentPage ?? currentPage),
         numPerPage: Number(raw?.data?.numPerPage ?? numPerPage),
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function resolveCurrentUserCode(sessionKey, signal) {
+    const rdpUser = await api.getRdpUserInfo({ sessionKey, signal }).catch(() => null);
+    if (rdpUser?.userName) {
+      return {
+        userCode: rdpUser.userName,
+        rdpUserId: rdpUser.rdpUserId || '',
+        nickName: rdpUser.nickName || '',
+      };
+    }
+    const profile = await runtime.loadCachedProfile(sessionKey, { signal }).catch(() => null);
+    const fallbackCode = String(profile?.loginCode ?? profile?.userName ?? profile?.employeeNo ?? '').trim();
+    return {
+      userCode: fallbackCode,
+      rdpUserId: rdpUser?.rdpUserId || '',
+      nickName: rdpUser?.nickName || String(profile?.name ?? '').trim(),
+    };
+  }
+
+  async function tryFetchProposableDocIdSet(sessionKey, signal) {
+    try {
+      const { userCode } = await resolveCurrentUserCode(sessionKey, signal);
+      if (!userCode) return null;
+      const res = await api.listReqDoc({ sessionKey, userId: userCode, signal });
+      const rows = Array.isArray(res?.data) ? res.data : [];
+      const ids = new Set();
+      for (const row of rows) {
+        const id = String(row?.docId ?? row?.idoc_id ?? row?.docid ?? '').trim();
+        if (id) ids.add(id);
+      }
+      return ids;
+    } catch {
+      return null;
+    }
+  }
+
+  async function listMyReqDocs({
+    scope = 'mine',
+    search = '',
+    currentPage = 1,
+    numPerPage = 10,
+  } = {}) {
+    runtime.assertActive();
+    const cleanScope = String(scope ?? 'mine').trim();
+    if (!MY_REQ_DOC_SCOPES.includes(cleanScope)) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `不支持的需求文档视角: ${cleanScope}`);
+    }
+    const cleanSearch = String(search ?? '').trim();
+    const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    const signal = tracked.controller.signal;
+
+    try {
+      const portalLinks = runtime.portalLinks;
+      const portalUrl = portalLinks.rdpPortalUrl();
+      const proposableIdsPromise = tryFetchProposableDocIdSet(authState.sessionKey, signal);
+
+      if (cleanScope === 'assigned') {
+        // 「分给我的」不可下推过滤，必须以 _writingtask === "1" 为口径做有界分页扫描；有搜索词时先下推 sname 收窄
+        const conditions = cleanSearch ? [{ field_name: 'sname', field_value: cleanSearch }] : [];
+        const matched = [];
+        const startPage = Math.max(1, Number(currentPage) || 1);
+        let scanPage = startPage;
+        let lastScannedPage = startPage - 1;
+        let upstreamTotalPages = 0;
+        let upstreamTotalRows = 0;
+        let scannedPages = 0;
+
+        while (scannedPages < ASSIGNED_SCAN_MAX_PAGES) {
+          const raw = await api.listReqDocsPage({
+            sessionKey: authState.sessionKey,
+            currentPage: scanPage,
+            numPerPage: ASSIGNED_SCAN_PAGE_SIZE,
+            conditions,
+            signal,
+          });
+          const data = raw?.data && typeof raw.data === 'object' ? raw.data : {};
+          const rows = Array.isArray(data.resultList) ? data.resultList : [];
+          upstreamTotalRows = Number(data.totalRows ?? rows.length) || 0;
+          upstreamTotalPages = Number(data.totalPages ?? (upstreamTotalRows > 0 ? Math.ceil(upstreamTotalRows / ASSIGNED_SCAN_PAGE_SIZE) : 0)) || 0;
+          lastScannedPage = scanPage;
+          scannedPages += 1;
+
+          for (const row of rows) {
+            if (String(row?._writingtask ?? '') === '1') {
+              matched.push(normalizeMyReqDocRow(row, portalLinks));
+            }
+          }
+          if (upstreamTotalPages <= 0 || scanPage >= upstreamTotalPages || rows.length === 0) {
+            break;
+          }
+          scanPage += 1;
+        }
+
+        const proposableIds = await proposableIdsPromise;
+        const enriched = enrichOaProposableFlags(matched, proposableIds);
+        const hasMore = upstreamTotalPages > 0 && lastScannedPage < upstreamTotalPages;
+        return {
+          ok: true,
+          scope: cleanScope,
+          search: cleanSearch,
+          items: enriched,
+          oaStatusResolved: proposableIds instanceof Set,
+          totalRows: enriched.length,
+          totalPages: upstreamTotalPages,
+          currentPage: lastScannedPage,
+          nextPage: hasMore ? lastScannedPage + 1 : null,
+          numPerPage: ASSIGNED_SCAN_PAGE_SIZE,
+          hasMore,
+          scannedPages,
+          scannedTotalRows: upstreamTotalRows,
+          portalUrl,
+        };
+      }
+
+      const conditions = [];
+      if (cleanScope === 'mine') {
+        const rdpUserId = await api.getRdpUserId({
+          sessionKey: authState.sessionKey,
+          signal,
+        });
+        if (!rdpUserId) {
+          throw new WorkbenchError(
+            ERROR_CODES.UPSTREAM_SCHEMA_DRIFT,
+            '未能从 RDP 会话（_u_info）获取当前用户标识，请重试或重新登录后再查看「我负责的」文档',
+            { httpStatus: 502, upstream: 'rmp-sso', retryable: true },
+          );
+        }
+        conditions.push({ field_name: 'inamerole', field_value: rdpUserId });
+      }
+      if (cleanSearch) {
+        conditions.push({ field_name: 'sname', field_value: cleanSearch });
+      }
+
+      const [raw, proposableIds] = await Promise.all([
+        api.listReqDocsPage({
+          sessionKey: authState.sessionKey,
+          currentPage,
+          numPerPage,
+          conditions,
+          signal,
+        }),
+        proposableIdsPromise,
+      ]);
+      const data = raw?.data && typeof raw.data === 'object' ? raw.data : {};
+      const rows = Array.isArray(data.resultList) ? data.resultList : [];
+      const items = enrichOaProposableFlags(rows.map((row) => normalizeMyReqDocRow(row, portalLinks)), proposableIds);
+      const totalRows = Number(data.totalRows ?? items.length) || 0;
+      const effPage = Number(data.currentPage ?? currentPage) || currentPage;
+      const effSize = Number(data.numPerPage ?? numPerPage) || numPerPage;
+      const totalPages = Number(data.totalPages ?? (totalRows > 0 ? Math.ceil(totalRows / effSize) : 0)) || 0;
+      const hasMore = totalPages > 0 && effPage < totalPages;
+
+      return {
+        ok: true,
+        scope: cleanScope,
+        search: cleanSearch,
+        items,
+        oaStatusResolved: proposableIds instanceof Set,
+        totalRows,
+        totalPages,
+        currentPage: effPage,
+        nextPage: hasMore ? effPage + 1 : null,
+        numPerPage: effSize,
+        hasMore,
+        portalUrl,
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function listProposableOaDocs({ listAll = false } = {}) {
+    runtime.assertActive();
+    const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    const signal = tracked.controller.signal;
+    try {
+      const portalLinks = runtime.portalLinks;
+      const { userCode, rdpUserId, nickName } = await resolveCurrentUserCode(authState.sessionKey, signal);
+      if (!userCode) {
+        throw new WorkbenchError(
+          ERROR_CODES.UPSTREAM_SCHEMA_DRIFT,
+          '未能从 RDP 会话（_u_info）或用户档案获取当前工号，无法查询未提出的需求文档',
+          { httpStatus: 502, upstream: 'rmp-sso', retryable: true },
+        );
+      }
+      const raw = await api.listReqDoc({
+        sessionKey: authState.sessionKey,
+        userId: userCode,
+        listAll: Boolean(listAll),
+        signal,
+      });
+      const rows = Array.isArray(raw?.data) ? raw.data : [];
+      const items = rows.map((row) => {
+        const docId = String(row?.docId ?? row?.idoc_id ?? row?.docid ?? '').trim();
+        return {
+          docId,
+          iid: String(row?.iid ?? '').trim(),
+          code: String(row?.code ?? '').trim(),
+          name: String(row?.docName ?? row?.sname ?? '').trim(),
+          version: String(row?.ver ?? row?.docVer ?? '').trim(),
+          departmentName: String(row?.departmentName ?? row?.idepartmentid ?? row?.deptname ?? '').trim(),
+          ownerName: String(row?.ownerName ?? row?.inamerole ?? nickName ?? '').trim(),
+          createdDate: String(row?.createdDate ?? row?.dcreatordate ?? '').trim(),
+          unitId: String(row?.unitid ?? '').trim(),
+          oaProposable: true,
+          oaStateLabel: 'OA未提出',
+          portalUrl: portalLinks.rdpDocDetailUrl(docId),
+        };
+      });
+      return {
+        ok: true,
+        applicantName: nickName || '',
+        hasRdpUserId: Boolean(rdpUserId),
+        total: items.length,
+        items,
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function draftOaRequirementProposal({
+    docs,
+    requirementName,
+    demandBackground,
+    description,
+    assignDate,
+  } = {}) {
+    runtime.assertActive();
+    const rawDocs = Array.isArray(docs) ? docs.filter((d) => d && typeof d === 'object') : [];
+    if (rawDocs.length === 0) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '请至少传入 1 份待提交 OA审批 的需求文档');
+    }
+    if (rawDocs.length > MAX_OA_PROPOSE_DOCS) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `单次 OA审批 最多关联 ${MAX_OA_PROPOSE_DOCS} 份需求文档`);
+    }
+
+    const portalLinks = runtime.portalLinks;
+    const dedupedDocs = [];
+    const seenDocIds = new Set();
+    for (const item of rawDocs) {
+      const docId = String(item.docId ?? item.docid ?? item.idoc_id ?? '').trim();
+      if (!docId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '待提交需求文档缺少有效 docId');
+      }
+      if (seenDocIds.has(docId)) continue;
+      seenDocIds.add(docId);
+      dedupedDocs.push({
+        docId,
+        iid: String(item.iid ?? '').trim(),
+        code: String(item.code ?? item.scode ?? '').trim(),
+        name: String(item.name ?? item.sname ?? item.docName ?? '').trim() || docId,
+        version: String(item.lastPubVersion ?? item.version ?? item.sdoc_version ?? item.ver ?? '').trim(),
+        departmentName: String(item.departmentName ?? item.idepartmentid ?? item.deptname ?? '').trim(),
+        ownerName: String(item.ownerName ?? item.inamerole ?? '').trim(),
+        docType: String(item.docType ?? item.idoc_type ?? '').trim(),
+        createdDate: String(item.createdDate ?? item.dcreatordate ?? '').trim(),
+        portalUrl: portalLinks.rdpDocDetailUrl(docId),
+      });
+    }
+
+    const cleanDate = assignDate !== undefined && assignDate !== null && String(assignDate).trim() !== ''
+      ? String(assignDate).trim()
+      : formatTodayLocalDate();
+    if (!ISO_DATE_RE.test(cleanDate)) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '申请日期 assignDate 必须为 YYYY-MM-DD 格式');
+    }
+
+    const cleanName = String(requirementName ?? '').trim().slice(0, MAX_OA_REQ_NAME_CHARS);
+    const cleanBg = String(demandBackground ?? '').trim().slice(0, MAX_OA_TEXT_FIELD_CHARS);
+    const cleanDesc = String(description ?? '').trim().slice(0, MAX_OA_TEXT_FIELD_CHARS);
+
+    let applicantName = '';
+    try {
+      const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+      const tracked = runtime.trackController();
+      try {
+        const userMeta = await resolveCurrentUserCode(authState.sessionKey, tracked.controller.signal);
+        applicantName = String(userMeta?.nickName ?? '').trim();
+      } finally {
+        tracked.release();
+      }
+    } catch {
+      // 草稿模式允许在离线/未登录档案时降级回退至文档负责人或空串，实际发送时由服务端严格鉴权
+    }
+    if (!applicantName) {
+      applicantName = dedupedDocs.find((d) => d.ownerName)?.ownerName || '';
+    }
+
+    const draftId = `oa_draft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    return {
+      ok: true,
+      mode: 'draft',
+      oaDraft: {
+        draftId,
+        applicantName,
+        assignDate: cleanDate,
+        requirementName: cleanName,
+        demandBackground: cleanBg,
+        description: cleanDesc,
+        docs: dedupedDocs,
+      },
+      nextHint:
+        '已在当前对话下方生成可编辑的「OA 需求提出审批单」表单卡片。' +
+        '请用简洁文字提醒用户：可直接在该卡片中修改需求名称、申请时间、需求背景及必要性分析、需求概述或调整关联文档，确认无误后直接点击卡片上的「发送 OA 审批」按钮完成提交。严禁自行传入 confirmed: true 提交。',
+    };
+  }
+
+  async function proposeOaRequirement({
+    mode = 'submit',
+    docs,
+    requirementName,
+    demandBackground,
+    description,
+    assignDate,
+    busReqId,
+    confirmed,
+  } = {}) {
+    if (String(mode ?? '').trim().toLowerCase() === 'draft') {
+      return draftOaRequirementProposal({
+        docs,
+        requirementName,
+        demandBackground,
+        description,
+        assignDate,
+      });
+    }
+    runtime.assertActive();
+    if (confirmed !== true) {
+      throw new WorkbenchError(
+        ERROR_CODES.BAD_REQUEST,
+        '提交 OA审批 前必须先向用户展示完整申请字段预览，并在获得明确确认后传入 confirmed: true',
+      );
+    }
+
+    const rawDocs = Array.isArray(docs) ? docs.filter((d) => d && typeof d === 'object') : [];
+    if (rawDocs.length === 0) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '请至少传入 1 份待提交 OA审批 的需求文档');
+    }
+    if (rawDocs.length > MAX_OA_PROPOSE_DOCS) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `单次 OA审批 最多关联 ${MAX_OA_PROPOSE_DOCS} 份需求文档`);
+    }
+
+    const dedupedDocs = [];
+    const seenDocIds = new Set();
+    for (const item of rawDocs) {
+      const docId = String(item.docId ?? item.docid ?? item.idoc_id ?? '').trim();
+      if (!docId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '待提交需求文档缺少有效 docId');
+      }
+      if (seenDocIds.has(docId)) continue;
+      seenDocIds.add(docId);
+      dedupedDocs.push({ ...item, docId });
+    }
+
+    const cleanBusReqId = String(busReqId ?? '').trim();
+    const cleanName = String(requirementName ?? '').trim();
+    const cleanBg = String(demandBackground ?? '').trim();
+    const cleanDesc = String(description ?? '').trim();
+
+    if (!cleanBusReqId) {
+      if (!cleanName) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少需求名称（requirementName）');
+      }
+      if (cleanName.length > MAX_OA_REQ_NAME_CHARS) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `需求名称不能超过 ${MAX_OA_REQ_NAME_CHARS} 个字符`);
+      }
+      if (!cleanBg) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少需求背景及必要性分析（demandBackground）');
+      }
+      if (cleanBg.length > MAX_OA_TEXT_FIELD_CHARS) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `需求背景及必要性分析不能超过 ${MAX_OA_TEXT_FIELD_CHARS} 个字符`);
+      }
+      if (!cleanDesc) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少需求概述（description）');
+      }
+      if (cleanDesc.length > MAX_OA_TEXT_FIELD_CHARS) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `需求概述不能超过 ${MAX_OA_TEXT_FIELD_CHARS} 个字符`);
+      }
+    }
+
+    const cleanDate = assignDate !== undefined && assignDate !== null && String(assignDate).trim() !== ''
+      ? String(assignDate).trim()
+      : formatTodayLocalDate();
+    if (!ISO_DATE_RE.test(cleanDate)) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '申请日期 assignDate 必须为 YYYY-MM-DD 格式');
+    }
+    const assignTime = `${cleanDate} 00:00:00`;
+
+    const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    const signal = tracked.controller.signal;
+
+    try {
+      let effectiveBusReqId = cleanBusReqId;
+      let createdName = cleanName;
+      if (!effectiveBusReqId) {
+        const rdpUserId = await api.getRdpUserId({
+          sessionKey: authState.sessionKey,
+          signal,
+        });
+        if (!rdpUserId) {
+          throw new WorkbenchError(
+            ERROR_CODES.UPSTREAM_SCHEMA_DRIFT,
+            '未能从 RDP 会话（_u_info）获取当前申请人 19 位用户标识，请重新登录后重试',
+            { httpStatus: 502, upstream: 'rmp-sso', retryable: true },
+          );
+        }
+        // 严格保留 RDP 后端真实拼写：sbussinessname（双 s）、sfileinifo（inifo）
+        const created = await api.createBusinessTask({
+          sessionKey: authState.sessionKey,
+          sparam: {
+            sbussinessname: cleanName,
+            rbrproposerperson: rdpUserId,
+            tbr_assign_time: assignTime,
+            sdemandbackground: cleanBg,
+            sdescription: cleanDesc,
+            sfileinifo: '',
+          },
+          signal,
+        });
+        effectiveBusReqId = String(created?.data?.iid ?? '').trim();
+        createdName = String(created?.data?.sname ?? cleanName).trim() || cleanName;
+      }
+
+      const syncFiles = dedupedDocs.map((doc, idx) => buildSyncFileItem(doc, idx));
+      try {
+        await api.demandSynchronization({
+          sessionKey: authState.sessionKey,
+          busReqId: effectiveBusReqId,
+          files: syncFiles,
+          signal,
+        });
+      } catch (err) {
+        const baseMsg = err instanceof WorkbenchError ? err.message : '同步 OA 审批流程失败';
+        const wrapped = new WorkbenchError(
+          err instanceof WorkbenchError ? err.code : ERROR_CODES.UNAVAILABLE,
+          `业务需求申请单已创建（busReqId: ${effectiveBusReqId}），但同步 OA 失败：${baseMsg}。如需重试，请保留该 busReqId 直接重试第二步以避免重复建单`,
+          {
+            httpStatus: err instanceof WorkbenchError ? err.httpStatus : 502,
+            upstream: 'rmp-api',
+            retryable: true,
+            cause: err,
+          },
+        );
+        wrapped.busReqId = effectiveBusReqId;
+        wrapped.failedStep = 'demandSynchronization';
+        throw wrapped;
+      }
+
+      logger?.('workbench.oa.proposed', {
+        docCount: syncFiles.length,
+        reusedBusReqId: Boolean(cleanBusReqId),
+        outcome: 'ok',
+      });
+
+      const portalLinks = runtime.portalLinks;
+      return {
+        ok: true,
+        busReqId: effectiveBusReqId,
+        reusedBusReqId: Boolean(cleanBusReqId),
+        requirementName: createdName,
+        assignTime,
+        docCount: syncFiles.length,
+        docs: dedupedDocs.map((d) => ({
+          docId: d.docId,
+          code: String(d.code ?? '').trim(),
+          name: String(d.name ?? d.docName ?? '').trim(),
+          version: String(d.lastPubVersion ?? d.version ?? '').trim(),
+          portalUrl: portalLinks.rdpDocDetailUrl(d.docId),
+        })),
+        flag: true,
+        nextStepHint: 'OA审批流程已提交并流转至发起人本人节点，后续审批状态由 RDP 平台自动同步。',
       };
     } finally {
       tracked.release();
@@ -355,6 +1068,13 @@ export function createRequirementDomain({
             warnings,
           });
         }
+      } else if (actionKey === 'req.oa.propose') {
+        const profile = await runtime.loadCachedProfile(authState.sessionKey, { signal }).catch(() => null);
+        promptResult = buildRequirementPrompt({
+          actionKey,
+          docs: input.docs,
+          ownerName: input.ownerName || profile?.name || '当前用户',
+        });
       } else if (actionKey === 'req.card.clarify_and_split') {
         const requirement = await api.getRequirementOne({ id: input.requirementId, signal });
         promptResult = buildRequirementPrompt({
@@ -529,9 +1249,408 @@ export function createRequirementDomain({
     }
   }
 
+  async function resolveUploadMaxMb(sessionKey, signal) {
+    try {
+      const res = await api.getUploadFileSize({ sessionKey, code: 'file_size', signal });
+      const parsedMb = Number(res?.data);
+      if (Number.isFinite(parsedMb) && parsedMb > 0 && parsedMb <= 500) {
+        return Math.floor(parsedMb);
+      }
+    } catch {
+      // 限额接口异常时静默回退 RDP 默认 100 MB
+    }
+    return DEFAULT_UPLOAD_MAX_MB;
+  }
+
+  async function getRmpUploadMeta() {
+    runtime.assertActive();
+    const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    const signal = tracked.controller.signal;
+    try {
+      const [treeRes, maxFileSizeMb] = await Promise.all([
+        api.getFolderTreeData({ sessionKey: authState.sessionKey, authTree: true, signal }),
+        resolveUploadMaxMb(authState.sessionKey, signal),
+      ]);
+      const rawRoot = treeRes?.data?.resultList ?? null;
+      const folderTree = normalizeFolderNode(rawRoot);
+      const defaultFolder = pickDefaultBizFolder(folderTree);
+      return {
+        ok: true,
+        docType: { value: '1', label: '业务需求说明书' },
+        allowedExtensions: [...ALLOWED_BIZ_DOC_EXTS],
+        maxFileSizeMb,
+        maxFileSizeBytes: maxFileSizeMb * 1024 * 1024,
+        defaultFolder,
+        folderTree,
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function uploadBusinessReqDoc({
+    fileBuffer,
+    fileName,
+    folderId = '',
+    aiDocFlag = false,
+    docTitle = '',
+  } = {}) {
+    runtime.assertActive();
+    const cleanName = sanitizeUploadFileName(fileName);
+    if (!cleanName) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '请选择待上传的业务需求文档');
+    }
+    const ext = extname(cleanName).toLowerCase();
+    if (!ALLOWED_BIZ_DOC_EXTS.includes(ext)) {
+      throw new WorkbenchError(
+        ERROR_CODES.BAD_REQUEST,
+        `业务需求说明书仅支持 ${ALLOWED_BIZ_DOC_EXTS.join(' / ')} 格式，当前文件扩展名不支持：${ext || '无扩展名'}`,
+      );
+    }
+    const buf = Buffer.isBuffer(fileBuffer) ? fileBuffer : Buffer.from(fileBuffer ?? []);
+    if (buf.length === 0) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '待上传文档内容为空（0 字节）');
+    }
+
+    const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    const signal = tracked.controller.signal;
+    try {
+      const [treeRes, maxFileSizeMb] = await Promise.all([
+        api.getFolderTreeData({ sessionKey: authState.sessionKey, authTree: true, signal }),
+        resolveUploadMaxMb(authState.sessionKey, signal),
+      ]);
+      const maxBytes = maxFileSizeMb * 1024 * 1024;
+      if (buf.length > maxBytes) {
+        throw new WorkbenchError(
+          ERROR_CODES.BAD_REQUEST,
+          `上传文件体积超出 RDP 允许上限（最大 ${maxFileSizeMb} MB）`,
+        );
+      }
+
+      const folderTree = normalizeFolderNode(treeRes?.data?.resultList ?? null);
+      const flatFolders = flattenFolders(folderTree);
+      const requestedFolderId = String(folderId ?? '').trim();
+      let resolvedFolder;
+      if (requestedFolderId) {
+        const matched = flatFolders.find((n) => n.id === requestedFolderId);
+        if (matched) {
+          if (!matched.selectable) {
+            throw new WorkbenchError(
+              ERROR_CODES.BAD_REQUEST,
+              `所选目录「${matched.path || matched.name}」无上传权限（需 useAuth=2），请选择其他有权限的目录`,
+            );
+          }
+          resolvedFolder = { id: matched.id, name: matched.name, path: matched.path };
+        } else {
+          resolvedFolder = { id: requestedFolderId, name: requestedFolderId, path: requestedFolderId };
+        }
+      } else {
+        resolvedFolder = pickDefaultBizFolder(folderTree);
+      }
+
+      const mimeType = BIZ_DOC_MIME_BY_EXT[ext] || 'application/octet-stream';
+      const uploadRes = await api.uploadDocFile({
+        sessionKey: authState.sessionKey,
+        fileBuffer: buf,
+        fileName: cleanName,
+        mimeType,
+        signal,
+      });
+      const fileid = String(uploadRes?.data?.fileid ?? '').trim();
+      const uploadedName = String(uploadRes?.data?.filename ?? cleanName).trim() || cleanName;
+
+      // 仅支持业务需求说明书（idoc_type="1"）；需求澄清交付卡片场景设置 ai_doc_flag="1"（不传 aidoctplDocId）
+      const cleanTitle = String(docTitle ?? '').trim() || stripFileExt(uploadedName);
+      const sparam = aiDocFlag
+        ? {
+          sname: cleanTitle,
+          file: fileid,
+          file_label: uploadedName,
+          ai_doc_flag: '1',
+          rbelong_sys: '',
+          rfolder: resolvedFolder.id,
+          icreate_type: '3',
+          idoc_type: '1',
+        }
+        : {
+          idoc_type: '1',
+          screaterequirementcp: { file: fileid, file_label: uploadedName },
+          rfolder: resolvedFolder.id,
+          rbelong_sys: '',
+          icreate_type: '1',
+          sdoc_source: '1',
+        };
+
+      const saveRes = await api.saveDoc({
+        sessionKey: authState.sessionKey,
+        sparam,
+        entityid: '55',
+        viewcode: 'all',
+        signal,
+      });
+      const docId = String(saveRes?.data?.docId ?? '').trim();
+      const iid = String(saveRes?.data?.iid ?? '').trim();
+      const portalLinks = runtime.portalLinks;
+
+      logger?.('workbench.rmp.doc_uploaded', {
+        docType: '1',
+        aiDocFlag: Boolean(aiDocFlag),
+        byteSize: buf.length,
+        hasDocId: Boolean(docId),
+        outcome: 'ok',
+      });
+
+      return {
+        ok: true,
+        iid,
+        docId,
+        fileId: fileid,
+        fileName: uploadedName,
+        docType: '1',
+        docTypeLabel: '业务需求说明书',
+        aiDocFlag: Boolean(aiDocFlag),
+        folder: resolvedFolder,
+        portalUrl: docId ? portalLinks.rdpDocDetailUrl(docId) : portalLinks.rdpPortalUrl(),
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function uploadDeliverableToRdp({ deliveryId, folderId = '' } = {}) {
+    runtime.assertActive();
+    const bin = deliverableRegistry.readDeliveryBinary(deliveryId);
+    return uploadBusinessReqDoc({
+      fileBuffer: bin.buffer,
+      fileName: bin.fileName,
+      folderId,
+      aiDocFlag: true,
+      docTitle: bin.docTitle || '',
+    });
+  }
+
+  async function getRmpDocVersions({ docId } = {}) {
+    runtime.assertActive();
+    const cleanDocId = String(docId ?? '').trim();
+    if (!cleanDocId) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '查询文档版本历史缺少 docId');
+    }
+    const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    const signal = tracked.controller.signal;
+    try {
+      const [listSettled, draftSettled] = await Promise.allSettled([
+        api.listDocVersions({ sessionKey: authState.sessionKey, docId: cleanDocId, signal }),
+        api.getDraftVerInfo({ sessionKey: authState.sessionKey, docId: cleanDocId, signal }),
+      ]);
+      if (listSettled.status === 'rejected' && draftSettled.status === 'rejected') {
+        throw listSettled.reason;
+      }
+
+      const rawRows = listSettled.status === 'fulfilled'
+        ? (Array.isArray(listSettled.value?.data?.resultList)
+          ? listSettled.value.data.resultList
+          : (Array.isArray(listSettled.value?.data) ? listSettled.value.data : []))
+        : [];
+      const versions = rawRows.map((row) => ({
+        docVerId: String(row?.docverid ?? '').trim(),
+        docId: String(row?.docid ?? '').trim(),
+        docIdCode: String(row?.docidcode ?? cleanDocId).trim(),
+        version: String(row?.docver ?? '').trim(),
+        docVerName: String(row?.docvername ?? '').trim(),
+        distributeTypeCode: Number(row?.distributetype ?? 4) || 4,
+        distributeTypeLabel: String(row?.distributeType ?? '发布版本').trim() || '发布版本',
+        distributeDes: String(row?.distributeDes ?? '').trim(),
+        description: String(row?.docverdescr ?? '').trim(),
+        addCount: Number(row?.addcount ?? 0) || 0,
+        updateCount: Number(row?.updatecount ?? 0) || 0,
+        deleteCount: Number(row?.deletecount ?? 0) || 0,
+        creatorName: String(row?.creusername ?? row?.lastmodifyusername ?? '').trim(),
+        createdTime: String(row?.credttm ?? row?.lastmodifytime ?? '').trim(),
+        fileSize: String(row?.filesize ?? '').trim(),
+      }));
+
+      const rawDraft = draftSettled.status === 'fulfilled' ? draftSettled.value?.data : null;
+      const draft = rawDraft && typeof rawDraft === 'object' && (rawDraft.ver || rawDraft.docname)
+        ? {
+          version: String(rawDraft.ver ?? '0.0.1').trim() || '0.0.1',
+          docName: String(rawDraft.docname ?? '').trim(),
+          creatorName: String(rawDraft.sname ?? '').trim(),
+          createdDate: String(rawDraft.dcreatordate ?? '').trim(),
+          checkVer: Boolean(rawDraft.checkVer),
+        }
+        : null;
+
+      return {
+        ok: true,
+        docId: cleanDocId,
+        draft,
+        versions,
+        latestPublishedVersion: versions[0]?.version || '',
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function publishRmpDocVersion({
+    docId,
+    reqDocId = '',
+    docverdescr = '',
+    precheckOnly = false,
+  } = {}) {
+    runtime.assertActive();
+    const cleanDocId = String(docId ?? '').trim();
+    const cleanReqDocId = String(reqDocId ?? '').trim();
+    if (!cleanDocId) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '文档发版缺少必填参数 docId');
+    }
+    const cleanDescr = String(docverdescr ?? '').trim();
+    if (cleanDescr.length > 500) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '版本说明长度不能超过 500 个字符');
+    }
+
+    const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    const signal = tracked.controller.signal;
+    try {
+      // 需求编写页标准发版固定 verType=4, distributeType=4（0.1.0 递增规则）
+      const res = await api.saveRequirementDocVersion({
+        sessionKey: authState.sessionKey,
+        docId: cleanDocId,
+        reqDocId: cleanReqDocId,
+        verType: 4,
+        distributeType: 4,
+        docverdescr: cleanDescr,
+        yc: precheckOnly ? '1' : '',
+        signal,
+      });
+
+      const data = res?.data && typeof res.data === 'object' ? res.data : {};
+      const verDocId = String(data.Ver_docId ?? '').trim();
+      const lastPubVersion = String(data.slast_pub_version ?? data.version ?? '').trim();
+      const docIdCode = String(data.doc_id_code ?? cleanDocId).trim();
+
+      if (!precheckOnly) {
+        logger?.('workbench.rmp.doc_published', {
+          verType: 4,
+          distributeType: 4,
+          hasDescription: cleanDescr.length > 0,
+          hasNewVersion: Boolean(lastPubVersion),
+          outcome: 'ok',
+        });
+      }
+
+      const portalLinks = runtime.portalLinks;
+      return {
+        ok: true,
+        docId: cleanDocId,
+        reqDocId: cleanReqDocId,
+        precheckOnly: Boolean(precheckOnly),
+        verDocId,
+        lastPubVersion,
+        docIdCode,
+        portalUrl: portalLinks.rdpDocDetailUrl(cleanDocId),
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function renderDocument(input = {}, callOpts = {}) {
+    const out = await docRenderer.renderDocument(input, callOpts);
+    if (out?.ok && out.delivery) {
+      const targetSid = input?.sessionId || 'latest';
+      docgenSession.recordDelivery(targetSid, out.delivery);
+    }
+    return out;
+  }
+
+  function deliverDocument(input = {}, callOpts = {}) {
+    const out = deliverableRegistry.deliverDocument(input, callOpts);
+    if (out?.ok && out.delivery) {
+      const targetSid = input?.sessionId || 'latest';
+      docgenSession.recordDelivery(targetSid, out.delivery);
+    }
+    return out;
+  }
+
+  async function renderDocgenSession(sessionId, input = {}) {
+    runtime.assertActive();
+    const { session, sections } = docgenSession.buildSectionsForRender(sessionId);
+    const out = await docRenderer.renderDocument({
+      stage: 'render',
+      docTitle: input.docTitle || session.docTitle,
+      templateId: input.templateId || session.templateId,
+      coverSubject: input.coverSubject || session.docTitle.replace(/_?业务需求(?:说明书|方案).*$/u, ''),
+      version: input.version || 'V1.0.0',
+      author: input.author,
+      reviewer: input.reviewer,
+      revisionSummary: input.revisionSummary || '依据业务需求文档工作区初稿自动成文',
+      sections,
+      sourceRefs: session.sourceRefs,
+      reqCode: session.reqCode,
+      autoDeliver: true,
+    });
+    if (out?.ok && out.delivery) {
+      docgenSession.recordDelivery(session.sessionId, out.delivery);
+    }
+    return {
+      ...out,
+      session: docgenSession.getSession(session.sessionId).session,
+    };
+  }
+
+  async function listRdpFolders() {
+    runtime.assertActive();
+    const tracked = runtime.trackController();
+    try {
+      return await rdpLanding.listFolders({ signal: tracked.controller.signal });
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function landDocgenSessionToRdp(sessionId, input = {}) {
+    runtime.assertActive();
+    const current = docgenSession.getSession(sessionId).session;
+    const deliveryId = String(input.deliveryId ?? current?.delivery?.deliveryId ?? '').trim();
+    const sname = String(input.sname ?? current?.docTitle ?? '').trim();
+    const rfolder = String(input.rfolder ?? '').trim();
+    const tracked = runtime.trackController();
+    try {
+      const res = await rdpLanding.landBusinessRequirementDoc({
+        deliveryId,
+        sname,
+        rfolder,
+        rbelongSys: String(input.rbelongSys ?? ''),
+        signal: tracked.controller.signal,
+        onStepUpdate: (snap) => {
+          docgenSession.recordLandingSnapshot(current.sessionId, snap);
+        },
+      });
+      return {
+        ...res,
+        session: docgenSession.getSession(current.sessionId).session,
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
   return Object.freeze({
     getRequirements,
     searchRmpDocs,
+    listMyReqDocs,
+    listProposableOaDocs,
+    proposeOaRequirement,
+    getRmpUploadMeta,
+    uploadBusinessReqDoc,
+    uploadDeliverableToRdp,
+    getRmpDocVersions,
+    publishRmpDocVersion,
     getRmpOutline,
     readRequirementDetail,
     readRequirementStories,
@@ -544,10 +1663,27 @@ export function createRequirementDomain({
     inspectDocument: docInspector.inspectDocument,
     listTemplates: templateStore.listTemplates,
     fetchTemplate: templateStore.fetchTemplate,
-    renderDocument: docRenderer.renderDocument,
-    deliverDocument: deliverableRegistry.deliverDocument,
+    renderDocument,
+    deliverDocument,
     readDeliveryBinary: deliverableRegistry.readDeliveryBinary,
     buildPrompt,
+    listDocgenSessions: docgenSession.listSessions,
+    createDocgenSession: docgenSession.createSession,
+    getDocgenSession: docgenSession.getSession,
+    setDocgenAnalysis: docgenSession.setAnalysisSections,
+    updateDocgenOutline: docgenSession.updateOutline,
+    saveManualDocgenChapter: docgenSession.saveManualChapterEdit,
+    saveDocgenSection: docgenSession.saveSection,
+    buildDocgenStepTransition: docgenSession.buildStepTransitionPrompt,
+    buildDocgenChapterAction: docgenSession.buildChapterActionPrompt,
+    applyDocgenRevision: docgenSession.applyRevision,
+    dismissDocgenRevision: docgenSession.dismissRevision,
+    uploadDocgenAsset: docgenSession.uploadAsset,
+    readDocgenAsset: docgenSession.readAsset,
+    syncDocgenSession: docgenSession.syncFromAgent,
+    renderDocgenSession,
+    listRdpFolders,
+    landDocgenSessionToRdp,
     _internal: Object.freeze({
       kbApi,
       attachmentStage,
@@ -555,6 +1691,8 @@ export function createRequirementDomain({
       templateStore,
       docRenderer,
       deliverableRegistry,
+      docgenSession,
+      rdpLanding,
     }),
   });
 }

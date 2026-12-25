@@ -20,6 +20,7 @@ const REL_OFFICE_NUMBERING = 'http://schemas.openxmlformats.org/officeDocument/2
 const REL_OFFICE_SETTINGS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings';
 const REL_OFFICE_FOOTER = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer';
 const REL_OFFICE_DOCUMENT = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument';
+const REL_OFFICE_IMAGE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image';
 const ALREADY_COMPRESSED_EXT_RE = /\.(?:png|jpe?g|gif|webp|zip|emf|wmf)$/iu;
 
 const CRC32_TABLE = (() => {
@@ -168,7 +169,37 @@ function defaultRunPropertiesXml({ font = '仿宋', sz = 21, bold = false, color
   return `<w:rPr><w:rFonts ${fontAttr}/>${boldXml}${colorXml}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr>`;
 }
 
-function buildParagraphXml(text, styleId = '', { pPrXml = '', rPrXml = '', align = '', bookmarkId = null, bookmarkName = '' } = {}) {
+function buildRichRunsXml(text, baseRPrXml = '') {
+  const str = String(text ?? '');
+  if (!str.includes('**')) {
+    return `<w:r>${baseRPrXml || ''}<w:t xml:space="preserve">${escapeXml(str)}</w:t></w:r>`;
+  }
+  const runs = [];
+  const boldRe = /\*\*([^*\r\n]+?)\*\*/gu;
+  let lastIdx = 0;
+  let m;
+  while ((m = boldRe.exec(str)) !== null) {
+    if (m.index > lastIdx) {
+      const plain = str.slice(lastIdx, m.index);
+      runs.push(`<w:r>${baseRPrXml || ''}<w:t xml:space="preserve">${escapeXml(plain)}</w:t></w:r>`);
+    }
+    const boldText = m[1];
+    const boldRPr = baseRPrXml
+      ? buildCustomRunPropsFromBase(baseRPrXml, { bold: true })
+      : defaultRunPropertiesXml({ font: '仿宋', sz: 21, bold: true });
+    runs.push(`<w:r>${boldRPr}<w:t xml:space="preserve">${escapeXml(boldText)}</w:t></w:r>`);
+    lastIdx = m.index + m[0].length;
+  }
+  if (lastIdx < str.length) {
+    const tail = str.slice(lastIdx);
+    runs.push(`<w:r>${baseRPrXml || ''}<w:t xml:space="preserve">${escapeXml(tail)}</w:t></w:r>`);
+  }
+  return runs.length > 0
+    ? runs.join('')
+    : `<w:r>${baseRPrXml || ''}<w:t xml:space="preserve">${escapeXml(str)}</w:t></w:r>`;
+}
+
+function buildParagraphXml(text, styleId = '', { pPrXml = '', rPrXml = '', align = '', bookmarkId = null, bookmarkName = '', parseInlineBold = false } = {}) {
   const txt = String(text ?? '');
   let finalPPr = pPrXml;
   if (!finalPPr) {
@@ -181,7 +212,10 @@ function buildParagraphXml(text, styleId = '', { pPrXml = '', rPrXml = '', align
   const hasBookmark = bookmarkName && Number.isInteger(bookmarkId);
   const bmStart = hasBookmark ? `<w:bookmarkStart w:id="${bookmarkId}" w:name="${escapeXml(bookmarkName)}"/>` : '';
   const bmEnd = hasBookmark ? `<w:bookmarkEnd w:id="${bookmarkId}"/>` : '';
-  return `<w:p>${finalPPr}${bmStart}<w:r>${runPr}<w:t xml:space="preserve">${escapeXml(txt)}</w:t></w:r>${bmEnd}</w:p>`;
+  const runsXml = parseInlineBold
+    ? buildRichRunsXml(txt, runPr)
+    : `<w:r>${runPr}<w:t xml:space="preserve">${escapeXml(txt)}</w:t></w:r>`;
+  return `<w:p>${finalPPr}${bmStart}${runsXml}${bmEnd}</w:p>`;
 }
 
 function normalizeTableCellSpec(rawCell) {
@@ -2359,6 +2393,58 @@ export function buildDocxBufferFromOoxmlShell(shellSpec, brandLogoOptions = null
  * @param {{ maxOutputBytes?: number, styleProfileOverride?: object | null }} [options]
  * @returns {{ buffer: Buffer, sectionCount: number, tableCount: number, profile: object }}
  */
+function buildInlineImageParagraphXml({ relId, docPrId, name, cx, cy }) {
+  const safeName = escapeXml(name || `docimg_${docPrId}`);
+  return '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="80" w:after="60"/></w:pPr>'
+    + '<w:r><w:drawing>'
+    + '<wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">'
+    + `<wp:extent cx="${cx}" cy="${cy}"/>`
+    + '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+    + `<wp:docPr id="${docPrId}" name="${safeName}"/>`
+    + '<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>'
+    + '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+    + '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+    + '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+    + `<pic:nvPicPr><pic:cNvPr id="${docPrId}" name="${safeName}"/><pic:cNvPicPr/></pic:nvPicPr>`
+    + `<pic:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
+    + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>`
+    + '</pic:pic></a:graphicData></a:graphic>'
+    + '</wp:inline></w:drawing></w:r></w:p>';
+}
+
+function appendEmbeddedImagesToZip(zipEntries, embeddedImages) {
+  if (!Array.isArray(embeddedImages) || embeddedImages.length === 0) return zipEntries;
+  const next = [...zipEntries];
+  const extMimeMap = new Map();
+  const relLines = [];
+
+  for (const img of embeddedImages) {
+    next.push({ entryName: `word/media/${img.mediaName}`, data: img.buffer });
+    relLines.push(`<Relationship Id="${img.relId}" Type="${REL_OFFICE_IMAGE}" Target="media/${img.mediaName}"/>`);
+    extMimeMap.set(img.ext, img.ext === 'png' ? 'image/png' : 'image/jpeg');
+  }
+
+  const relsIdx = next.findIndex((e) => e.entryName === 'word/_rels/document.xml.rels');
+  if (relsIdx >= 0) {
+    const oldXml = next[relsIdx].data.toString('utf8');
+    const patched = oldXml.replace(/<\/Relationships>\s*$/u, `${relLines.join('')}</Relationships>`);
+    next[relsIdx] = { ...next[relsIdx], data: Buffer.from(patched, 'utf8') };
+  }
+
+  const ctIdx = next.findIndex((e) => e.entryName === '[Content_Types].xml');
+  if (ctIdx >= 0) {
+    let ctXml = next[ctIdx].data.toString('utf8');
+    for (const [ext, mime] of extMimeMap.entries()) {
+      const hasExt = new RegExp(`<Default\\b[^>]*Extension="${ext}"`, 'iu').test(ctXml);
+      if (!hasExt) {
+        ctXml = ctXml.replace(/<\/Types>\s*$/u, `<Default Extension="${ext}" ContentType="${mime}"/></Types>`);
+      }
+    }
+    next[ctIdx] = { ...next[ctIdx], data: Buffer.from(ctXml, 'utf8') };
+  }
+  return next;
+}
+
 export function renderDocxFromTemplate(templateBuffer, contentModel, { maxOutputBytes = DEFAULT_MAX_ZIP_OUTPUT_BYTES, styleProfileOverride = null } = {}) {
   const profile = styleProfileOverride && typeof styleProfileOverride === 'object'
     ? styleProfileOverride
@@ -2440,6 +2526,103 @@ export function renderDocxFromTemplate(templateBuffer, contentModel, { maxOutput
   let sectionCount = 0;
   let tableCount = 0;
   let diagramCount = 0;
+  let imageCount = 0;
+  const embeddedImages = [];
+  const maxImgWidthEmu = Math.min(5486400, Math.max(3200000, Math.round((Number(profile.contentWidthDxa) || 8640) * 635)));
+  const maxImgHeightEmu = 4200000;
+
+  const renderParagraphText = (rawPara) => {
+    const replacedPara = replaceBodyPlaceholders(rawPara, contentModel);
+    for (const line of replacedPara.split(/\r?\n/u)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      renderedBodyParts.push(buildParagraphXml(trimmed, 'BodyText', {
+        pPrXml: profile.bodyPPr,
+        rPrXml: profile.bodyRPr,
+        parseInlineBold: true,
+      }));
+    }
+  };
+
+  const renderTableSpec = (tblSpecRaw) => {
+    if (!tblSpecRaw || typeof tblSpecRaw !== 'object') return;
+    const tblSpec = {
+      ...tblSpecRaw,
+      headers: Array.isArray(tblSpecRaw.headers)
+        ? tblSpecRaw.headers.map((h) => replaceBodyPlaceholders(h, contentModel))
+        : tblSpecRaw.headers,
+      rows: Array.isArray(tblSpecRaw.rows)
+        ? tblSpecRaw.rows.map((r) => (
+          Array.isArray(r)
+            ? r.map((cell) => (typeof cell === 'string'
+              ? replaceBodyPlaceholders(cell, contentModel)
+              : (cell && typeof cell === 'object' && typeof cell.text === 'string'
+                ? { ...cell, text: replaceBodyPlaceholders(cell.text, contentModel) }
+                : cell)))
+            : r
+        ))
+        : tblSpecRaw.rows,
+      matrixRows: Array.isArray(tblSpecRaw.matrixRows)
+        ? tblSpecRaw.matrixRows.map((r) => (
+          Array.isArray(r)
+            ? r.map((cell) => (typeof cell === 'string'
+              ? replaceBodyPlaceholders(cell, contentModel)
+              : (cell && typeof cell === 'object' && typeof cell.text === 'string'
+                ? { ...cell, text: replaceBodyPlaceholders(cell.text, contentModel) }
+                : cell)))
+            : r
+        ))
+        : tblSpecRaw.matrixRows,
+    };
+    if (tblSpec.caption) {
+      renderedBodyParts.push(buildParagraphXml(replaceBodyPlaceholders(String(tblSpec.caption), contentModel), 'BodyText', {
+        pPrXml: profile.bodyPPr,
+        rPrXml: profile.bodyRPr,
+      }));
+    }
+    const matchedStyle = matchTableStyleFromProfile(tblSpec, profile);
+    const tblXml = buildTableXml(tblSpec, {
+      ...matchedStyle,
+      bodyRPr: profile.bodyRPr,
+    });
+    if (tblXml) {
+      tableCount += 1;
+      renderedBodyParts.push(tblXml);
+    }
+  };
+
+  const renderImageSpec = (rawImg) => {
+    if (!rawImg || !Buffer.isBuffer(rawImg.buffer) || rawImg.buffer.length < 24) return;
+    const ext = String(rawImg.ext ?? '').toLowerCase() === 'jpg' || String(rawImg.mimeType ?? '').includes('jpeg')
+      ? 'jpg'
+      : 'png';
+    imageCount += 1;
+    const relId = `rIdWbDocImg${imageCount}`;
+    const mediaName = `wb_docimg_${imageCount}.${ext}`;
+    const wPx = Math.max(1, Number(rawImg.widthPx) || 800);
+    const hPx = Math.max(1, Number(rawImg.heightPx) || 450);
+    let cx = Math.min(maxImgWidthEmu, Math.round(wPx * 9525));
+    let cy = Math.round((cx * hPx) / wPx);
+    if (cy > maxImgHeightEmu) {
+      cy = maxImgHeightEmu;
+      cx = Math.max(914400, Math.round((cy * wPx) / hPx));
+    }
+    embeddedImages.push({ relId, mediaName, ext, buffer: rawImg.buffer });
+    renderedBodyParts.push(buildInlineImageParagraphXml({
+      relId,
+      docPrId: 80000 + imageCount,
+      name: mediaName,
+      cx,
+      cy,
+    }));
+    const imgCaption = replaceBodyPlaceholders(String(rawImg.caption ?? '').trim(), contentModel);
+    if (imgCaption) {
+      renderedBodyParts.push(buildParagraphXml(`图：${imgCaption}`, 'BodyText', {
+        pPrXml: buildKeepNextCenteredPPr(profile.bodyPPr),
+        rPrXml: buildCustomRunPropsFromBase(profile.bodyRPr, { bold: false, color: '595959' }),
+      }));
+    }
+  };
 
   for (const sec of flatSections) {
     const rawHeading = replaceBodyPlaceholders(String(sec.heading ?? '').trim(), contentModel);
@@ -2482,65 +2665,27 @@ export function renderDocxFromTemplate(templateBuffer, contentModel, { maxOutput
       }));
     }
 
-    if (Array.isArray(sec.paragraphs)) {
-      for (const rawPara of sec.paragraphs) {
-        const replacedPara = replaceBodyPlaceholders(rawPara, contentModel);
-        for (const line of replacedPara.split(/\r?\n/u)) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-          renderedBodyParts.push(buildParagraphXml(trimmed, 'BodyText', {
-            pPrXml: profile.bodyPPr,
-            rPrXml: profile.bodyRPr,
-          }));
+    if (Array.isArray(sec.blocks) && sec.blocks.length > 0) {
+      for (const blk of sec.blocks) {
+        if (!blk || typeof blk !== 'object') continue;
+        if (blk.type === 'paragraph') {
+          renderParagraphText(blk.text ?? blk.content ?? '');
+        } else if (blk.type === 'table') {
+          renderTableSpec(blk);
+        } else if (blk.type === 'image') {
+          renderImageSpec(blk);
         }
       }
-    }
-
-    if (Array.isArray(sec.tables)) {
-      for (const tblSpecRaw of sec.tables) {
-        if (!tblSpecRaw || typeof tblSpecRaw !== 'object') continue;
-        const tblSpec = {
-          ...tblSpecRaw,
-          headers: Array.isArray(tblSpecRaw.headers)
-            ? tblSpecRaw.headers.map((h) => replaceBodyPlaceholders(h, contentModel))
-            : tblSpecRaw.headers,
-          rows: Array.isArray(tblSpecRaw.rows)
-            ? tblSpecRaw.rows.map((r) => (
-              Array.isArray(r)
-                ? r.map((cell) => (typeof cell === 'string'
-                  ? replaceBodyPlaceholders(cell, contentModel)
-                  : (cell && typeof cell === 'object' && typeof cell.text === 'string'
-                    ? { ...cell, text: replaceBodyPlaceholders(cell.text, contentModel) }
-                    : cell)))
-                : r
-            ))
-            : tblSpecRaw.rows,
-          matrixRows: Array.isArray(tblSpecRaw.matrixRows)
-            ? tblSpecRaw.matrixRows.map((r) => (
-              Array.isArray(r)
-                ? r.map((cell) => (typeof cell === 'string'
-                  ? replaceBodyPlaceholders(cell, contentModel)
-                  : (cell && typeof cell === 'object' && typeof cell.text === 'string'
-                    ? { ...cell, text: replaceBodyPlaceholders(cell.text, contentModel) }
-                    : cell)))
-                : r
-            ))
-            : tblSpecRaw.matrixRows,
-        };
-        if (tblSpec.caption) {
-          renderedBodyParts.push(buildParagraphXml(replaceBodyPlaceholders(String(tblSpec.caption), contentModel), 'BodyText', {
-            pPrXml: profile.bodyPPr,
-            rPrXml: profile.bodyRPr,
-          }));
+    } else {
+      if (Array.isArray(sec.paragraphs)) {
+        for (const rawPara of sec.paragraphs) {
+          renderParagraphText(rawPara);
         }
-        const matchedStyle = matchTableStyleFromProfile(tblSpec, profile);
-        const tblXml = buildTableXml(tblSpec, {
-          ...matchedStyle,
-          bodyRPr: profile.bodyRPr,
-        });
-        if (tblXml) {
-          tableCount += 1;
-          renderedBodyParts.push(tblXml);
+      }
+
+      if (Array.isArray(sec.tables)) {
+        for (const tblSpecRaw of sec.tables) {
+          renderTableSpec(tblSpecRaw);
         }
       }
     }
@@ -2570,6 +2715,12 @@ export function renderDocxFromTemplate(templateBuffer, contentModel, { maxOutput
         }
       }
     }
+
+    if (!(Array.isArray(sec.blocks) && sec.blocks.length > 0) && Array.isArray(sec.images)) {
+      for (const rawImg of sec.images) {
+        renderImageSpec(rawImg);
+      }
+    }
   }
 
   prefixXmlJoined = rebuildTocInPrefixXml(prefixXmlJoined, tocEntries);
@@ -2578,6 +2729,7 @@ export function renderDocxFromTemplate(templateBuffer, contentModel, { maxOutput
   const nextDocumentXml = `${documentXml.slice(0, bodyMatch.index)}${nextBody}${documentXml.slice(bodyMatch.index + bodyMatch[0].length)}`;
 
   zipEntries[docIdx] = { ...zipEntries[docIdx], data: Buffer.from(nextDocumentXml, 'utf8') };
+  zipEntries = appendEmbeddedImagesToZip(zipEntries, embeddedImages);
   zipEntries = ensureSettingsUpdateFields(zipEntries);
 
   return {
@@ -2585,6 +2737,7 @@ export function renderDocxFromTemplate(templateBuffer, contentModel, { maxOutput
     sectionCount,
     tableCount,
     diagramCount,
+    imageCount,
     tocCount: tocEntries.length,
     profile,
   };

@@ -1620,6 +1620,39 @@ test('点击「生成提示词」一步直达写入新/当前会话草稿箱，�
           }),
         };
       }
+      if (url.includes('/docgen/sessions') && !url.includes('/outline')) {
+        buildPromptCount += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            items: [],
+            activeSession: null,
+            session: {
+              sessionId: `dg_mock_${buildPromptCount}`,
+              docTitle: '业务需求说明书',
+              templateId: 'business-req-v1.6',
+              phase: 'define',
+              outline: [{ id: 'sec-1', level: 1, heading: '1 业务理解与背景目标', guidance: '' }],
+              chapters: [{ id: 'sec-1', level: 1, heading: '1 业务理解与背景目标', status: 'pending', wordCount: 0, paragraphs: [] }],
+              progress: {
+                phase: 'define',
+                phaseIndex: 1,
+                totalPhases: 4,
+                percent: 10,
+                stepLabel: '已创建业务需求会话',
+                completedChapters: 0,
+                totalChapters: 1,
+                elapsedMs: 1000,
+                estimatedRemainingMs: 18000,
+                startedAtMs: Date.now() - 1000,
+              },
+            },
+            launchPrompt: `生成的业务需求工作区提示词 #${buildPromptCount}`,
+          }),
+        };
+      }
       if (url.includes('/prompt/build')) {
         buildPromptCount += 1;
         return {
@@ -1705,18 +1738,27 @@ test('点击「生成提示词」一步直达写入新/当前会话草稿箱，�
   await new Promise((r) => setTimeout(r, 15));
   let tree = rerender();
 
-  // 1. 打开弹窗 -> 保持默认勾选「开启新会话」-> 点击「生成提示词」一步直达新会话且保持打开右侧工作台
-  findNodeByTestId(tree, 'wb-req-clarify-btn').props.onClick();
+  // 1. 「智能生成业需文档」科技感按钮位于「上传文档」左侧 -> 点击自动收起上方进展板并打开右侧工作区 -> 一步直达新会话后默认保持工作区展开并展示待发送引导
+  const clarifyBtn = findNodeByTestId(tree, 'wb-req-clarify-btn');
+  assert.ok(clarifyBtn && String(clarifyBtn.props.className).includes('heluo-wb-ai-tech-btn'), '入口按钮应带科技感样式类');
+  const treeStr = JSON.stringify(tree);
+  assert.ok(
+    treeStr.indexOf('wb-req-clarify-btn') < treeStr.indexOf('wb-mydoc-upload-btn'),
+    '「智能生成业需文档」按钮应位于「上传文档」左侧',
+  );
+  clarifyBtn.props.onClick();
   tree = rerender();
   await new Promise((r) => setTimeout(r, 15));
   tree = rerender();
-  assert.ok(findNodeByTestId(tree, 'wb-req-clarify-modal'));
-  findNodeByTestId(tree, 'wb-clarify-idea').props.onChange({ target: { value: '一步直达新会话诉求' } });
+  assert.equal(findNodeByTestId(tree, 'wb-req-clarify-modal'), null, '旧澄清弹窗应保持代码级静默');
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-workspace'), '点击入口应直接展开右侧业务需求文档工作区');
+  assert.equal(findNodeByTestId(tree, 'wb-prog-collapse').children.join(''), '展开 ▾', '进入文档工作区应自动收起顶部进展看板');
+  findNodeByTestId(tree, 'wb-docgen-theme-input').props.onChange({ target: { value: '一步直达新会话诉求' } });
   tree = rerender();
-  await findNodeByTestId(tree, 'wb-clarify-submit-btn').props.onClick();
+  await findNodeByTestId(tree, 'wb-docgen-start-btn').props.onClick();
   tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-awaiting-send'), '写入左侧草稿箱后应展示待发送引导提示条');
 
-  assert.equal(findNodeByTestId(tree, 'wb-req-clarify-modal'), null, '一步直达后应关闭澄清弹窗');
   assert.equal(findNodeByTestId(tree, 'wb-copy-prompt-btn'), null, '一步直达成功后不得弹出二次确认弹窗');
   assert.equal(findNodeByTestId(tree, 'wb-deliver-new-session-btn'), null);
   assert.deepEqual(openCalls, ['ws-main']);
@@ -1726,18 +1768,28 @@ test('点击「生成提示词」一步直达写入新/当前会话草稿箱，�
   assert.equal(notifyCalls.length, 0, '新会话写入不得触发宿主 notify(info) 持久灰条');
   assert.equal(sendCalls, 0);
 
-  // 2. 再次打开弹窗 -> 取消勾选「开启新会话」-> 一步直达写入当前会话草稿箱，仍不跳二次确认页
-  findNodeByTestId(tree, 'wb-req-clarify-btn').props.onClick();
+  // 2. 切回定义页签 -> 取消勾选「开启新会话」-> 一步直达写入当前会话草稿箱，仍不跳二次确认页
+  findNodeByTestId(tree, 'wb-docgen-step-define').props.onClick();
   tree = rerender();
-  await new Promise((r) => setTimeout(r, 15));
+  const newSessCheckbox = (() => {
+    const walk = (n) => {
+      if (!n || typeof n !== 'object') return null;
+      if (Array.isArray(n)) {
+        for (const c of n) { const r = walk(c); if (r) return r; }
+        return null;
+      }
+      if (n.type === 'input' && n.props?.type === 'checkbox') return n;
+      return n.children ? walk(n.children) : null;
+    };
+    return walk(findNodeByTestId(tree, 'wb-docgen-panel-define'));
+  })();
+  assert.ok(newSessCheckbox);
+  newSessCheckbox.props.onChange({ target: { checked: false } });
+  findNodeByTestId(tree, 'wb-docgen-theme-input').props.onChange({ target: { value: '写入当前会话诉求' } });
   tree = rerender();
-  findNodeByTestId(tree, 'wb-clarify-new-session-checkbox').props.onChange({ target: { checked: false } });
-  findNodeByTestId(tree, 'wb-clarify-idea').props.onChange({ target: { value: '写入当前会话诉求' } });
-  tree = rerender();
-  await findNodeByTestId(tree, 'wb-clarify-submit-btn').props.onClick();
+  await findNodeByTestId(tree, 'wb-docgen-start-btn').props.onClick();
   tree = rerender();
 
-  assert.equal(findNodeByTestId(tree, 'wb-req-clarify-modal'), null);
   assert.equal(findNodeByTestId(tree, 'wb-copy-prompt-btn'), null, '写入当前会话后同样不应弹出二次确认页');
   assert.equal(draftCalls.length, 1);
   assert.equal(draftCalls[0].sid, 'sess-new-direct');
@@ -1746,14 +1798,24 @@ test('点击「生成提示词」一步直达写入新/当前会话草稿箱，�
 
   // 3. 工作区缺失导致新会话写入失败时，安全回退到二次确认弹窗供复制兜底
   workspaceItems.length = 0;
-  findNodeByTestId(tree, 'wb-req-clarify-btn').props.onClick();
+  findNodeByTestId(tree, 'wb-docgen-step-define').props.onClick();
   tree = rerender();
-  await new Promise((r) => setTimeout(r, 15));
+  const newSessCheckbox2 = (() => {
+    const walk = (n) => {
+      if (!n || typeof n !== 'object') return null;
+      if (Array.isArray(n)) {
+        for (const c of n) { const r = walk(c); if (r) return r; }
+        return null;
+      }
+      if (n.type === 'input' && n.props?.type === 'checkbox') return n;
+      return n.children ? walk(n.children) : null;
+    };
+    return walk(findNodeByTestId(tree, 'wb-docgen-panel-define'));
+  })();
+  newSessCheckbox2.props.onChange({ target: { checked: true } });
+  findNodeByTestId(tree, 'wb-docgen-theme-input').props.onChange({ target: { value: '失败回退测试' } });
   tree = rerender();
-  findNodeByTestId(tree, 'wb-clarify-new-session-checkbox').props.onChange({ target: { checked: true } });
-  findNodeByTestId(tree, 'wb-clarify-idea').props.onChange({ target: { value: '失败回退测试' } });
-  tree = rerender();
-  await findNodeByTestId(tree, 'wb-clarify-submit-btn').props.onClick();
+  await findNodeByTestId(tree, 'wb-docgen-start-btn').props.onClick();
   tree = rerender();
 
   assert.ok(findNodeByTestId(tree, 'wb-copy-prompt-btn'), '直写失败时应安全回退二次确认弹窗提供复制能力');
@@ -1942,6 +2004,42 @@ test('TopBar 分队选择、进展板悬停收敛、动态 brandStore 与无 URL
         }
         return { ok: true, status: 200, json: async () => ({ ok: true, preferences: mockBoot.preferences }) };
       }
+      if (url.includes('/docgen/sessions')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            items: [],
+            activeSession: null,
+            session: {
+              sessionId: 'dg_brand_1',
+              revisionSeq: 1,
+              docTitle: '动态品牌测试文档',
+              templateId: 'business-req-v1.6',
+              phase: 'draft',
+              analysisReady: true,
+              outlineReady: true,
+              analysisSections: [{ id: 'a1', level: 1, heading: '1 业务理解', paragraphs: ['说明'] }],
+              outline: [{ id: 's1', level: 1, heading: '1 业务理解', guidance: '说明' }],
+              chapters: [],
+              pendingRevisions: {},
+              egmReview: { status: 'idle', outlineStatus: 'idle', findingsSummary: '' },
+              progress: {
+                phase: 'draft',
+                phaseIndex: 4,
+                totalPhases: 4,
+                activityState: 'idle',
+                percent: 50,
+                completedChapters: 0,
+                totalChapters: 0,
+                elapsedMs: 0,
+                estimatedRemainingMs: 0,
+              },
+            },
+          }),
+        };
+      }
       return { ok: true, status: 200, json: async () => ({ ok: true, items: [] }) };
     },
   });
@@ -2040,17 +2138,24 @@ test('TopBar 分队选择、进展板悬停收敛、动态 brandStore 与无 URL
   assert.equal(String(acceptedNode.props.className).includes('heluo-wb-clickable'), true);
   assert.equal(typeof acceptedNode.props.onClick, 'function');
 
-  // 4. ReqClarifyModal 页签标题随 brandStore 动态更新
+  // 4. 新版 DocgenWorkspace 落库顶栏随 brandStore 动态更新且绝不含禁用词
   findNodeByTestId(tree, 'wb-req-clarify-btn').props.onClick();
   tree = rerender();
   await new Promise((r) => setTimeout(r, 15));
   tree = rerender();
-  const modalNode = findNodeByTestId(tree, 'wb-req-clarify-modal');
-  assert.ok(modalNode);
-  const modalText = JSON.stringify(modalNode);
-  assert.ok(modalText.includes('动态RDP 文档'));
-  assert.ok(modalText.includes('动态DOP 需求与附件'));
-  assert.equal(modalText.includes('原效'), false);
+  const wsNode = findNodeByTestId(tree, 'wb-docgen-workspace');
+  assert.ok(wsNode);
+  findNodeByTestId(tree, 'wb-docgen-theme-input').props.onChange({ target: { value: '测试动态品牌工作区' } });
+  tree = rerender();
+  await findNodeByTestId(tree, 'wb-docgen-start-btn').props.onClick();
+  tree = rerender();
+  findNodeByTestId(tree, 'wb-docgen-step-draft').props.onClick();
+  tree = rerender();
+  const landBar = findNodeByTestId(tree, 'wb-docgen-land-bar');
+  assert.ok(landBar);
+  const landText = JSON.stringify(landBar);
+  assert.ok(landText.includes('动态RDP'));
+  assert.equal(landText.includes('原效'), false);
 
   for (const disposer of ctx.effects) {
     if (typeof disposer === 'function') disposer();
@@ -2753,6 +2858,1802 @@ test('TeamDropdown supports full-list search by team/group name, omits group row
   findNodeByTestId(tree, 'wb-team-search').props.onChange({ target: { value: '不存在的关键字' } });
   tree = rerender();
   assert.ok(JSON.stringify(findNodeByTestId(tree, 'wb-team-dropdown')).includes('未找到匹配的分队或小组'));
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});
+
+test('RequirementDomain 默认激活最左侧「我的需求文档」子页签，支持三视角、搜索清空、分页加载、外链跳转与空态', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+  const memoHooksRuntime = {
+    ...treeHarness.hooksRuntime,
+    useCallback: (fn, deps) => treeHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+  const docRequests = [];
+
+  const mockDocsByKey = {
+    'mine|1|': {
+      ok: true,
+      scope: 'mine',
+      totalRows: 2,
+      totalPages: 1,
+      currentPage: 1,
+      nextPage: null,
+      hasMore: false,
+      portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+      items: [
+        {
+          docId: 'ID-MOCK-3012',
+          code: 'DOC-MOCK-0012',
+          name: '示例业务需求说明书-test',
+          version: '0.2.1',
+          ownerName: '示例用户000001',
+          departmentName: '示例部门1',
+          statusName: '编写中',
+          docType: '业务需求说明书',
+          writingTask: true,
+          modifiedDate: '2026-12-22',
+          portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3012',
+        },
+        {
+          docId: 'ID-MOCK-3011',
+          code: 'DOC-MOCK-0011',
+          name: '示例软件需求说明书',
+          version: '0.1.1',
+          ownerName: '示例用户000001',
+          departmentName: '示例部门1',
+          statusName: '已发版',
+          docType: '软件需求说明书',
+          writingTask: false,
+          modifiedDate: '2026-12-21',
+          portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3011',
+        },
+      ],
+    },
+    'assigned|1|': {
+      ok: true,
+      scope: 'assigned',
+      totalRows: 1,
+      totalPages: 1,
+      currentPage: 1,
+      nextPage: null,
+      hasMore: false,
+      portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+      items: [
+        {
+          docId: 'ID-MOCK-3009',
+          code: 'DOC-MOCK-0009',
+          name: '示例协同编写需求文档',
+          version: '0.4.1',
+          ownerName: '示例用户000002',
+          departmentName: '示例部门2',
+          statusName: '编写中',
+          docType: '业务需求说明书',
+          writingTask: true,
+          modifiedDate: '2026-12-18',
+          portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3009',
+        },
+      ],
+    },
+    'all|1|': {
+      ok: true,
+      scope: 'all',
+      totalRows: 3,
+      totalPages: 2,
+      currentPage: 1,
+      nextPage: 2,
+      hasMore: true,
+      portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+      items: [
+        {
+          docId: 'ID-MOCK-3012',
+          code: 'DOC-MOCK-0012',
+          name: '示例文档第一页项',
+          version: '0.2.1',
+          ownerName: '示例用户000001',
+          departmentName: '示例部门1',
+          statusName: '已发版',
+          docType: '业务需求说明书',
+          writingTask: false,
+          modifiedDate: '2026-12-22',
+          portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3012',
+        },
+      ],
+    },
+    'all|2|': {
+      ok: true,
+      scope: 'all',
+      totalRows: 3,
+      totalPages: 2,
+      currentPage: 2,
+      nextPage: null,
+      hasMore: false,
+      portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+      items: [
+        {
+          docId: 'ID-MOCK-3001',
+          code: 'DOC-MOCK-0001',
+          name: '示例文档末页项',
+          version: '1.0.0',
+          ownerName: '示例用户000004',
+          departmentName: '示例部门4',
+          statusName: '已入库',
+          docType: '业务需求说明书',
+          writingTask: false,
+          modifiedDate: '2026-12-01',
+          portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3001',
+        },
+      ],
+    },
+    'all|1|空结果关键词': {
+      ok: true,
+      scope: 'all',
+      totalRows: 0,
+      totalPages: 0,
+      currentPage: 1,
+      nextPage: null,
+      hasMore: false,
+      portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+      items: [],
+    },
+  };
+
+  const { plugin, openedUrls } = loadClientModule(source, {
+    hooksRuntime: memoHooksRuntime,
+    fetchImpl: async (url) => {
+      if (url.includes('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            isLoopbackEndpoint: false,
+            profile: { loginCode: '000001', name: '示例用户1', defaultTeamId: '', teams: [] },
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement'],
+              visibleDomains: ['requirement'],
+              domainOrder: ['requirement'],
+              activeTeamId: '',
+            },
+          }),
+        };
+      }
+      if (url.includes('/summary')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, todos: { totalCount: 0, categories: {} }, boards: {} }) };
+      }
+      if (url.includes('/requirements')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, requirements: { items: [], totalItems: 0 }, stories: { items: [], totalItems: 0 } }) };
+      }
+      if (url.includes('/rmp/my-docs')) {
+        const u = new URL(url, 'http://127.0.0.1:48388');
+        const scope = u.searchParams.get('scope') || 'mine';
+        const page = u.searchParams.get('currentPage') || '1';
+        const search = u.searchParams.get('search') || '';
+        const key = `${scope}|${page}|${search}`;
+        docRequests.push(key);
+        const hit = mockDocsByKey[key] ?? mockDocsByKey['all|1|空结果关键词'];
+        return { ok: true, status: 200, json: async () => hit };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-mydocs-1' }));
+
+  rerender();
+  await new Promise((r) => setTimeout(r, 25));
+  let tree = rerender();
+
+  // 1. 子页签顺序为 docs -> reqs -> stories，且默认选中「我的需求文档」
+  const docsTab = findNodeByTestId(tree, 'wb-subtab-docs');
+  const reqsTab = findNodeByTestId(tree, 'wb-subtab-reqs');
+  const storiesTab = findNodeByTestId(tree, 'wb-subtab-stories');
+  assert.ok(docsTab && reqsTab && storiesTab);
+  assert.equal(docsTab.props['aria-selected'], true);
+  assert.equal(reqsTab.props['aria-selected'], false);
+  const treeJson = JSON.stringify(tree);
+  assert.ok(treeJson.indexOf('wb-subtab-docs') < treeJson.indexOf('wb-subtab-reqs'), '「我的需求文档」必须位于「我的需求」左侧');
+  assert.ok(treeJson.indexOf('wb-subtab-reqs') < treeJson.indexOf('wb-subtab-stories'));
+
+  // 2. 默认拉取 mine 第 1 页，仅展示业务需求文档（过滤软件需求说明书）且子页签计数精确对齐
+  assert.equal(docRequests[0], 'mine|1|');
+  assert.equal(docsTab.children.join(''), '我的需求文档 (1)', '过滤非业务需求文档后子页签计数必须与列表一致');
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3011'), null, '软件需求说明书不应出现在我的需求文档列表中');
+  const firstCard = findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3012');
+  assert.ok(firstCard);
+  const firstText = JSON.stringify(firstCard);
+  const firstTopText = JSON.stringify(firstCard.children?.[0] ?? null);
+  assert.ok(firstText.includes('DOC-MOCK-0012'));
+  assert.ok(firstText.includes('v0.2.1'));
+  assert.ok(firstText.includes('示例用户000001'));
+  assert.ok(firstText.includes('示例部门1'));
+  assert.equal(firstTopText.includes('业务需求说明书'), false, '卡片头部标签不再展示冗余文档类型');
+  assert.equal(firstText.includes('已入库'), false, '卡片不再展示「已入库」');
+  assert.ok(findNodeByTestId(firstCard, 'wb-mydoc-pub-tag-ID-MOCK-3012'), '卡片应展示发版状态标签');
+
+  // 点击文档名与「需求平台 ↗」打开正确外链
+  const docLink = findNodeByTestId(tree, 'wb-mydoc-link-ID-MOCK-3012');
+  docLink.props.onClick({ preventDefault() {} });
+  const portalBtn = findNodeByTestId(tree, 'wb-mydoc-portal-btn');
+  assert.ok(portalBtn);
+  portalBtn.props.onClick({ preventDefault() {} });
+  assert.deepEqual(
+    openedUrls.map((item) => item.url),
+    [
+      'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3012',
+      'https://dop.corp.example/rdp/#/createRequirement',
+    ],
+  );
+
+  // 3. 切换「分给我的」
+  findNodeByTestId(tree, 'wb-mydoc-scope-assigned').props.onClick();
+  await new Promise((r) => setTimeout(r, 20));
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3009'));
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-load-more'), null);
+
+  // 4. 切换「全部」并测试分页加载更多 + 末页隐藏按钮
+  findNodeByTestId(tree, 'wb-mydoc-scope-all').props.onClick();
+  await new Promise((r) => setTimeout(r, 20));
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3012'));
+  const loadMoreBtn = findNodeByTestId(tree, 'wb-mydoc-load-more');
+  assert.ok(loadMoreBtn, '存在下一页时必须展示加载更多按钮');
+  loadMoreBtn.props.onClick();
+  await new Promise((r) => setTimeout(r, 20));
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3012'), '加载更多后应保留第 1 页记录');
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3001'), '加载更多后应追加第 2 页记录');
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-load-more'), null, '到达 totalPages 末页后必须隐藏加载更多入口');
+
+  // 5. 搜索空态与清空重置
+  findNodeByTestId(tree, 'wb-mydoc-search').props.onChange({ target: { value: '空结果关键词' } });
+  tree = rerender();
+  findNodeByTestId(tree, 'wb-mydoc-search-btn').props.onClick();
+  await new Promise((r) => setTimeout(r, 20));
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-empty'), '无结果时必须展示空态提示');
+
+  findNodeByTestId(tree, 'wb-mydoc-search-clear').props.onClick();
+  await new Promise((r) => setTimeout(r, 20));
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-search').props.value, '');
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-3012'));
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});
+
+test('「我的需求文档」OA审批：单卡发起与多选合并发起写入会话草稿箱（不自动发送）', async () => {
+  const treeHarness = createTreeHooksHarness();
+  const memoHooksRuntime = {
+    ...treeHarness.hooksRuntime,
+    useCallback: (fn, deps) => treeHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+  const promptCalls = [];
+
+  const mockMyDocsResponse = {
+    ok: true,
+    scope: 'mine',
+    search: '',
+    totalRows: 3,
+    totalPages: 1,
+    currentPage: 1,
+    nextPage: null,
+    hasMore: false,
+    oaStatusResolved: true,
+    portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+    items: [
+      {
+        docId: 'ID-MOCK-4001',
+        iid: 'ID-MOCK-4001-ITEM',
+        code: 'DOC-MOCK-4001',
+        name: '示例已发版文档A',
+        version: '1.0.0',
+        lastPubVersion: '1.0.0',
+        ownerName: '示例用户000001',
+        departmentName: '示例部门1',
+        statusName: '已发版',
+        docType: '业务需求说明书',
+        writingTask: false,
+        oaProposable: true,
+        oaStateLabel: '未提出',
+        portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-4001',
+      },
+      {
+        docId: 'ID-MOCK-4002',
+        iid: 'ID-MOCK-4002-ITEM',
+        code: 'DOC-MOCK-4002',
+        name: '示例已发版文档B',
+        version: '0.4.1',
+        lastPubVersion: '0.4.1',
+        ownerName: '示例用户000001',
+        departmentName: '示例部门1',
+        statusName: '已发版',
+        docType: '业务需求说明书',
+        writingTask: false,
+        oaProposable: true,
+        oaStateLabel: '未提出',
+        portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-4002',
+      },
+      {
+        docId: 'ID-MOCK-4003',
+        iid: 'ID-MOCK-4003-ITEM',
+        code: 'DOC-MOCK-4003',
+        name: '示例编写中草稿文档',
+        version: '0.1.0',
+        lastPubVersion: '',
+        ownerName: '示例用户000001',
+        departmentName: '示例部门1',
+        statusName: '编写中',
+        docType: '业务需求说明书',
+        writingTask: true,
+        oaProposable: false,
+        oaStateLabel: '',
+        portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-4003',
+      },
+    ],
+  };
+
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime: memoHooksRuntime,
+    fetchImpl: async (url, init) => {
+      const u = new URL(url, 'http://127.0.0.1:48388');
+      if (u.pathname.endsWith('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            endpointKind: 'enterprise',
+            isLoopbackEndpoint: false,
+            profile: { name: '示例用户000001', loginCode: '000001', defaultTeamId: '', teams: [] },
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement'],
+              visibleDomains: ['requirement'],
+              domainOrder: ['requirement'],
+              activeTeamId: '',
+            },
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/summary')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, boards: {}, todos: { totalCount: 0, categories: {} } }) };
+      }
+      if (u.pathname.endsWith('/requirements')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            requirements: { items: [], totalItems: 0 },
+            stories: { items: [], totalItems: 0 },
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/rmp/my-docs')) {
+        return { ok: true, status: 200, json: async () => mockMyDocsResponse };
+      }
+      if (u.pathname.endsWith('/prompt/build')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        promptCalls.push(body);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            prompt: `[OA审批提示词] 共 ${body.docs?.length ?? 0} 份文档`,
+            meta: { promptKind: 'req.oa.propose', docCount: body.docs?.length ?? 0 },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: true });
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-oa-1' }));
+
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  let tree = rerender();
+
+  // 1. 可提文档展示「OA未提出」+「已发版」彩色标签、复选框与「OA审批」按钮；卡片不再展示「发版」按钮、文档类型或「已入库」
+  const oaTag1 = findNodeByTestId(tree, 'wb-mydoc-oa-tag-ID-MOCK-4001');
+  assert.ok(oaTag1);
+  assert.equal(oaTag1.children.join(''), 'OA未提出');
+  assert.ok(oaTag1.props.className.includes('heluo-wb-tag-amber'));
+  const pubTag1 = findNodeByTestId(tree, 'wb-mydoc-pub-tag-ID-MOCK-4001');
+  assert.ok(pubTag1);
+  assert.equal(pubTag1.children.join(''), '已发版');
+  assert.ok(pubTag1.props.className.includes('heluo-wb-tag-blue'));
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-publish-btn-ID-MOCK-4001'), null, '卡片不再展示「发版」按钮');
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4001'));
+  const singleOaBtn = findNodeByTestId(tree, 'wb-mydoc-oa-btn-ID-MOCK-4001');
+  assert.ok(singleOaBtn);
+  assert.equal(singleOaBtn.children.join(''), 'OA审批');
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4003'), null);
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-oa-btn-ID-MOCK-4003'), null);
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-oa-batch-bar'), null, '未勾选文档时不应显示批量条');
+
+  // 2. 点击单卡「OA审批」直接写入当前会话左侧对话框（不新开页签/会话、不自动发送），并弹出左侧发送指引
+  let openedNewSessionCount = 0;
+  ctx.uiWorkspace = {
+    openWorkspace: async () => { openedNewSessionCount += 1; },
+  };
+  await singleOaBtn.props.onClick();
+  tree = rerender();
+  assert.equal(openedNewSessionCount, 0, 'OA审批不得默认打开新会话/新页签');
+  assert.equal(promptCalls.length, 1);
+  assert.equal(promptCalls[0].actionKey, 'req.oa.propose');
+  assert.equal(promptCalls[0].docs.length, 1);
+  assert.equal(promptCalls[0].docs[0].docId, 'ID-MOCK-4001');
+  assert.equal(ctx.sessionInput.setDraftCalls.length, 1);
+  assert.ok(ctx.sessionInput.setDraftCalls[0].includes('共 1 份文档'));
+  const cardCue = findNodeByTestId(findNodeByTestId(tree, 'wb-mydoc-item-ID-MOCK-4001'), 'wb-handoff-banner');
+  assert.ok(cardCue, '点击单卡「OA审批」后，浮层提示应紧邻该卡片「OA审批」按钮展示，不占顶部整行');
+  assert.equal(cardCue.props['data-floating'], 'true', '按钮旁提示应以浮层方式呈现');
+
+  // 3. 勾选 2 份文档后出现批量条，点击批量「OA审批」打包送入对话并自动清空勾选
+  findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4001').props.onChange();
+  tree = rerender();
+  findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4002').props.onChange();
+  tree = rerender();
+  const batchBar = findNodeByTestId(tree, 'wb-mydoc-oa-batch-bar');
+  assert.ok(batchBar);
+  assert.ok(JSON.stringify(batchBar).includes('已选 2 份文档'));
+  const batchSubmitBtn = findNodeByTestId(tree, 'wb-mydoc-oa-batch-submit');
+  assert.equal(batchSubmitBtn.children.join(''), '批量OA审批');
+
+  await batchSubmitBtn.props.onClick();
+  tree = rerender();
+  assert.equal(promptCalls.length, 2);
+  assert.equal(promptCalls[1].actionKey, 'req.oa.propose');
+  assert.deepEqual(promptCalls[1].docs.map((d) => d.docId), ['ID-MOCK-4001', 'ID-MOCK-4002']);
+  assert.equal(ctx.sessionInput.setDraftCalls.length, 2);
+  assert.ok(ctx.sessionInput.setDraftCalls[1].includes('共 2 份文档'));
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-oa-batch-bar'), null, '提交后应自动清空勾选并隐藏批量条');
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});
+
+test('业务需求文档上传 UI：工作台本地上传弹窗与交付卡片上传均默认 /业务需求文档且允许切换 useAuth=2 目录', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+  const memoHooksRuntime = {
+    ...treeHarness.hooksRuntime,
+    useCallback: (fn, deps) => treeHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+
+  const mockUploadMeta = {
+    ok: true,
+    docType: { value: '1', label: '业务需求说明书' },
+    allowedExtensions: ['.doc', '.docx', '.wps'],
+    maxFileSizeMb: 100,
+    maxFileSizeBytes: 100 * 1024 * 1024,
+    defaultFolder: { id: 'ID-FOLDER-BIZ-001', name: '业务需求文档', path: '/业务需求文档' },
+    folderTree: {
+      id: '0',
+      name: '/',
+      path: '/',
+      useAuth: 2,
+      selectable: true,
+      childFolders: [
+        {
+          id: 'ID-FOLDER-BIZ-001',
+          name: '业务需求文档',
+          path: '/业务需求文档',
+          useAuth: 2,
+          selectable: true,
+          childFolders: [
+            {
+              id: 'ID-FOLDER-BIZ-002',
+              name: '示例业务线1',
+              path: '/业务需求文档/示例业务线1',
+              useAuth: 0,
+              selectable: false,
+              childFolders: [
+                {
+                  id: 'ID-FOLDER-BIZ-003',
+                  name: '示例部门1',
+                  path: '/业务需求文档/示例业务线1/示例部门1',
+                  useAuth: 2,
+                  selectable: true,
+                  childFolders: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  let myDocsFetchCount = 0;
+  const uploadUrls = [];
+  const deliverableUploadCalls = [];
+
+  const { plugin, exports } = loadClientModule(source, {
+    hooksRuntime: memoHooksRuntime,
+    fetchImpl: async (url, init) => {
+      const u = new URL(url, 'http://127.0.0.1:48388');
+      if (u.pathname.endsWith('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            endpointKind: 'enterprise',
+            isLoopbackEndpoint: false,
+            profile: { name: '示例用户000001', loginCode: '000001', defaultTeamId: '', teams: [] },
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement'],
+              visibleDomains: ['requirement'],
+              domainOrder: ['requirement'],
+              activeTeamId: '',
+            },
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/summary')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, boards: {}, todos: { totalCount: 0, categories: {} } }) };
+      }
+      if (u.pathname.endsWith('/requirements')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, requirements: { items: [], totalItems: 0 }, stories: { items: [], totalItems: 0 } }),
+        };
+      }
+      if (u.pathname.endsWith('/rmp/my-docs')) {
+        myDocsFetchCount += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            scope: 'mine',
+            totalRows: 0,
+            totalPages: 0,
+            currentPage: 1,
+            nextPage: null,
+            hasMore: false,
+            portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+            items: [],
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/rmp/upload-meta')) {
+        return { ok: true, status: 200, json: async () => mockUploadMeta };
+      }
+      if (u.pathname.endsWith('/rmp/docs/upload')) {
+        uploadUrls.push(u.search);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            docId: 'ID-MOCK-UP-1',
+            iid: 'ID-MOCK-ITEM-1',
+            folder: { id: u.searchParams.get('folderId') || 'ID-FOLDER-BIZ-001', path: '/业务需求文档/示例业务线1/示例部门1' },
+            portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-UP-1',
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/upload-rdp')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        deliverableUploadCalls.push({ pathname: u.pathname, body });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            docId: 'ID-MOCK-UP-AI-1',
+            aiDocFlag: true,
+            folder: { id: body.folderId || 'ID-FOLDER-BIZ-001', path: '/业务需求文档/示例业务线1/示例部门1' },
+            portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-UP-AI-1',
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  // 入口 A：工作台「我的需求文档」→ 点击「上传文档」→ 改选目录并上传
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-upload-1' }));
+
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  let tree = rerender();
+
+  const openUploadBtn = findNodeByTestId(tree, 'wb-mydoc-upload-btn');
+  assert.ok(openUploadBtn, '「我的需求文档」必须提供上传文档按钮');
+  openUploadBtn.props.onClick();
+  tree = rerender();
+  await new Promise((r) => setTimeout(r, 25));
+  tree = rerender();
+
+  assert.ok(findNodeByTestId(tree, 'wb-rdp-upload-modal'));
+  assert.equal(findNodeByTestId(tree, 'wb-rdp-upload-doctype'), null, '上传弹窗不应再展示冗余的固定文档类型栏');
+  assert.equal(findNodeByTestId(tree, 'wb-rdp-upload-folder-current').children.join(''), '/业务需求文档');
+
+  // 展开目录树：useAuth=0 节点禁用，useAuth=2 节点可点选切换
+  findNodeByTestId(tree, 'wb-rdp-upload-folder-toggle').props.onClick();
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-rdp-upload-folder-node-ID-FOLDER-BIZ-002').props.disabled, true);
+  const deptNode = findNodeByTestId(tree, 'wb-rdp-upload-folder-node-ID-FOLDER-BIZ-003');
+  assert.equal(deptNode.props.disabled, false);
+  deptNode.props.onClick();
+  tree = rerender();
+  assert.equal(
+    findNodeByTestId(tree, 'wb-rdp-upload-folder-current').children.join(''),
+    '/业务需求文档/示例业务线1/示例部门1',
+  );
+
+  // 非法格式前端前置拒绝
+  const fileInput = findNodeByTestId(tree, 'wb-rdp-upload-file-input');
+  fileInput.props.onChange({ target: { files: [{ name: 'bad.pdf', size: 1024 }] } });
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-rdp-upload-error'));
+
+  // 合法 .docx 文件提交后自动关闭弹窗并刷新我的需求文档列表
+  const beforeUploadListCount = myDocsFetchCount;
+  fileInput.props.onChange({ target: { files: [{ name: '示例业务需求.docx', size: 2048 }] } });
+  tree = rerender();
+  await findNodeByTestId(tree, 'wb-rdp-upload-submit').props.onClick();
+  await new Promise((r) => setTimeout(r, 25));
+  tree = rerender();
+  assert.equal(uploadUrls.length, 1);
+  assert.ok(uploadUrls[0].includes('folderId=ID-FOLDER-BIZ-003'));
+  assert.equal(findNodeByTestId(tree, 'wb-rdp-upload-modal'), null, '上传完成后弹窗应自动关闭');
+  assert.ok(myDocsFetchCount > beforeUploadListCount, '上传成功后必须自动刷新我的需求文档列表');
+
+  // 入口 B：需求澄清 Word 交付卡片（ReqDeliverableTailCard）点击「上传至需求平台」可改选目录并确认上传
+  const cardHarness = createTreeHooksHarness();
+  const cardHooks = {
+    ...cardHarness.hooksRuntime,
+    useCallback: (fn, deps) => cardHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+  const { plugin: cardPlugin } = loadClientModule(source, {
+    hooksRuntime: cardHooks,
+    fetchImpl: async (url, init) => {
+      const u = new URL(url, 'http://127.0.0.1:48388');
+      if (u.pathname.endsWith('/rmp/upload-meta')) {
+        return { ok: true, status: 200, json: async () => mockUploadMeta };
+      }
+      if (u.pathname.endsWith('/upload-rdp')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        deliverableUploadCalls.push({ pathname: u.pathname, body });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            docId: 'ID-MOCK-UP-AI-1',
+            aiDocFlag: true,
+            folder: { id: body.folderId || 'ID-FOLDER-BIZ-001', path: '/业务需求文档/示例业务线1/示例部门1' },
+            portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-UP-AI-1',
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+  const fakeTurn = {
+    data: new Map([
+      [
+        'forge-req-deliverables',
+        {
+          deliveries: [
+            {
+              deliveryId: 'dlv_0123456789abcdef01234567',
+              docTitle: '示例AI需求文档',
+              fileName: '示例AI需求文档.docx',
+              byteSize: 4096,
+              sectionCount: 6,
+              templateName: '业务需求说明书V1.6',
+              sourceRefs: [],
+            },
+          ],
+        },
+      ],
+    ]),
+  };
+  const renderCard = () => cardHarness.renderTree({
+    type: cardPlugin.ReqDeliverableTailCard,
+    props: { turn: fakeTurn, sessionId: 'sess-card-1' },
+    children: [],
+  });
+  let cardTree = renderCard();
+  const dlvUploadBtn = findNodeByTestId(cardTree, 'wb-dlv-upload-rdp-btn');
+  assert.ok(dlvUploadBtn);
+  dlvUploadBtn.props.onClick();
+  await new Promise((r) => setTimeout(r, 25));
+  cardTree = renderCard();
+  assert.ok(findNodeByTestId(cardTree, 'wb-dlv-rdp-panel'));
+  assert.equal(findNodeByTestId(cardTree, 'wb-dlv-folder-current').children.join(''), '/业务需求文档');
+
+  // 交付卡片中同样允许切换目录后确认上传
+  findNodeByTestId(cardTree, 'wb-dlv-folder-toggle').props.onClick();
+  cardTree = renderCard();
+  findNodeByTestId(cardTree, 'wb-dlv-folder-node-ID-FOLDER-BIZ-003').props.onClick();
+  cardTree = renderCard();
+  findNodeByTestId(cardTree, 'wb-dlv-rdp-confirm-btn').props.onClick();
+  await new Promise((r) => setTimeout(r, 25));
+  cardTree = renderCard();
+  assert.equal(deliverableUploadCalls.length, 1);
+  assert.equal(deliverableUploadCalls[0].body.folderId, 'ID-FOLDER-BIZ-003');
+  assert.ok(findNodeByTestId(cardTree, 'wb-dlv-rdp-open-link'));
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});
+
+test('我的需求文档卡片：隐藏「发版」按钮与「已入库」/文档类型，以彩色徽标展示 OA未提出/OA已提出 与 已发版/草稿', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+  const memoHooksRuntime = {
+    ...treeHarness.hooksRuntime,
+    useCallback: (fn, deps) => treeHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime: memoHooksRuntime,
+    fetchImpl: async (url) => {
+      const u = new URL(url, 'http://127.0.0.1:48388');
+      if (u.pathname.endsWith('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            endpointKind: 'enterprise',
+            isLoopbackEndpoint: false,
+            profile: { name: '示例用户000001', loginCode: '000001', defaultTeamId: '', teams: [] },
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement'],
+              visibleDomains: ['requirement'],
+              domainOrder: ['requirement'],
+              activeTeamId: '',
+            },
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/summary')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, boards: {}, todos: { totalCount: 0, categories: {} } }) };
+      }
+      if (u.pathname.endsWith('/requirements')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, requirements: { items: [], totalItems: 0 }, stories: { items: [], totalItems: 0 } }),
+        };
+      }
+      if (u.pathname.endsWith('/rmp/my-docs')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            scope: 'mine',
+            totalRows: 3,
+            totalPages: 1,
+            currentPage: 1,
+            nextPage: null,
+            hasMore: false,
+            portalUrl: 'https://dop.corp.example/rdp/#/createRequirement',
+            items: [
+              {
+                docId: 'ID-CARD-STOCKED',
+                iid: 'IID-1',
+                code: 'DOC-001',
+                name: '示例已发版已提出文档',
+                version: '0.4.0',
+                lastPubVersion: '0.2.2',
+                ownerName: '示例用户000001',
+                departmentName: '示例部门1',
+                statusName: '已入库',
+                publishStatusLabel: '已发版',
+                docType: '业务需求说明书',
+                writingTask: false,
+                oaProposable: false,
+                oaStateLabel: 'OA已提出',
+                portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-CARD-STOCKED',
+              },
+              {
+                docId: 'ID-CARD-UNPROPOSED',
+                iid: 'IID-2',
+                code: 'DOC-002',
+                name: '示例已发版未提出文档',
+                version: '0.1.1',
+                lastPubVersion: '0.1.0',
+                ownerName: '示例用户000001',
+                departmentName: '示例部门1',
+                statusName: '已发版',
+                publishStatusLabel: '已发版',
+                docType: '业务需求说明书',
+                writingTask: false,
+                oaProposable: true,
+                oaStateLabel: 'OA未提出',
+                portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-CARD-UNPROPOSED',
+              },
+              {
+                docId: 'ID-CARD-DRAFT',
+                iid: 'IID-3',
+                code: 'DOC-003',
+                name: '示例草稿文档',
+                version: '0.0.1',
+                lastPubVersion: '',
+                ownerName: '示例用户000001',
+                departmentName: '示例部门1',
+                statusName: '编写中',
+                publishStatusLabel: '草稿',
+                docType: '业务需求说明书',
+                writingTask: false,
+                oaProposable: false,
+                oaStateLabel: 'OA未提出',
+                portalUrl: 'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-CARD-DRAFT',
+              },
+            ],
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-pub-1' }));
+
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  const tree = rerender();
+
+  // 1. 所有卡片均不展示「发版」按钮、「已入库」与文档类型标签
+  for (const id of ['ID-CARD-STOCKED', 'ID-CARD-UNPROPOSED', 'ID-CARD-DRAFT']) {
+    assert.equal(findNodeByTestId(tree, `wb-mydoc-publish-btn-${id}`), null, `${id} 不应展示发版按钮`);
+    const cardJson = JSON.stringify(findNodeByTestId(tree, `wb-mydoc-item-${id}`));
+    assert.equal(cardJson.includes('已入库'), false, `${id} 卡片不得展示「已入库」`);
+    assert.equal(cardJson.includes('业务需求说明书'), false, `${id} 卡片不得展示冗余文档类型`);
+  }
+
+  // 2. 核对彩色状态徽标：OA已提出(绿) + 已发版(蓝)、OA未提出(琥珀) + 已发版(蓝)、OA未提出(琥珀) + 草稿(紫)
+  const oaStocked = findNodeByTestId(tree, 'wb-mydoc-oa-tag-ID-CARD-STOCKED');
+  const pubStocked = findNodeByTestId(tree, 'wb-mydoc-pub-tag-ID-CARD-STOCKED');
+  assert.equal(oaStocked.children.join(''), 'OA已提出');
+  assert.ok(oaStocked.props.className.includes('heluo-wb-tag-green'));
+  assert.equal(pubStocked.children.join(''), '已发版');
+  assert.ok(pubStocked.props.className.includes('heluo-wb-tag-blue'));
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-oa-btn-ID-CARD-STOCKED'), null);
+
+  const oaUnproposed = findNodeByTestId(tree, 'wb-mydoc-oa-tag-ID-CARD-UNPROPOSED');
+  assert.equal(oaUnproposed.children.join(''), 'OA未提出');
+  assert.ok(oaUnproposed.props.className.includes('heluo-wb-tag-amber'));
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-oa-btn-ID-CARD-UNPROPOSED'));
+
+  const oaDraft = findNodeByTestId(tree, 'wb-mydoc-oa-tag-ID-CARD-DRAFT');
+  const pubDraft = findNodeByTestId(tree, 'wb-mydoc-pub-tag-ID-CARD-DRAFT');
+  assert.equal(oaDraft.children.join(''), 'OA未提出');
+  assert.ok(oaDraft.props.className.includes('heluo-wb-tag-amber'));
+  assert.equal(pubDraft.children.join(''), '草稿');
+  assert.ok(pubDraft.props.className.includes('heluo-wb-tag-purple'));
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-oa-btn-ID-CARD-DRAFT'), null);
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});
+
+test('DocgenWorkspace 4步渐进所见即所得：无编辑按钮直接改表格并保存、重新生成上下双框预览对比与替换', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+  const memoHooksRuntime = {
+    ...treeHarness.hooksRuntime,
+    useCallback: (fn, deps) => treeHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+
+  let activeSession = {
+    sessionId: 'dg_ui_test_1',
+    revisionSeq: 1,
+    docTitle: '服务方案变动主动提醒_业务需求说明书',
+    templateId: 'business-req-v1.6',
+    phase: 'draft',
+    analysisReady: true,
+    analysisSections: [
+      { id: 'ana-1', level: 1, heading: '1 业务理解', paragraphs: ['主动提醒核心价值'], tables: [], images: [] },
+    ],
+    clarification: { round: 1, understood: ['仅覆盖个人客群'], openQuestions: [], assumptions: [] },
+    outline: [
+      {
+        id: 'c1',
+        level: 1,
+        heading: '1 业务理解与背景目标',
+        guidance: '编写说明：量化目标指标',
+        paragraphs: ['编写说明：量化目标指标'],
+        tables: [{ caption: '示例表', headers: ['指标', '目标值'], rows: [['触达率', '98%']] }],
+        images: [],
+      },
+    ],
+    chapters: [
+      {
+        id: 'c1',
+        level: 1,
+        heading: '1 业务理解与背景目标',
+        status: 'done',
+        wordCount: 50,
+        revisionCount: 0,
+        updatedAtMs: 1000,
+        paragraphs: ['旧正文段落'],
+        tables: [{ caption: '表 1-1 量化指标', headers: ['目标指标', '目标值'], rows: [['触发触达率', '≥98%']] }],
+        images: [],
+      },
+      {
+        id: 'c2',
+        level: 1,
+        heading: '2 业务流程',
+        guidance: '上一步大纲编写说明-绝不能冒充初稿正文',
+        status: 'pending',
+        wordCount: 0,
+        revisionCount: 0,
+        updatedAtMs: 0,
+        paragraphs: [],
+        tables: [],
+        images: [],
+      },
+    ],
+    pendingRevisions: {},
+    egmReview: { status: 'idle', outlineStatus: 'idle', findingsSummary: '' },
+    progress: {
+      phase: 'draft',
+      phaseIndex: 4,
+      totalPhases: 4,
+      activityState: 'idle',
+      percent: 80,
+      stepLabel: '已完成第 1/1 章',
+      completedChapters: 1,
+      totalChapters: 1,
+      elapsedMs: 5000,
+      estimatedRemainingMs: 0,
+      startedAtMs: Date.now() - 5000,
+    },
+  };
+
+  const savedPayloads = [];
+  const regenPayloads = [];
+  const applyCalls = [];
+  let landAttempt = 0;
+
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime: memoHooksRuntime,
+    fetchImpl: async (url, init) => {
+      const u = new URL(url, 'http://127.0.0.1:48388');
+      if (u.pathname.endsWith('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            profile: { name: '示例用户000001', loginCode: '000001', defaultTeamId: '', teams: [] },
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement'],
+              visibleDomains: ['requirement'],
+              domainOrder: ['requirement'],
+            },
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/summary')) return { ok: true, status: 200, json: async () => ({ ok: true, boards: {}, todos: { totalCount: 0, categories: {} } }) };
+      if (u.pathname.endsWith('/requirements')) return { ok: true, status: 200, json: async () => ({ ok: true, requirements: { items: [] }, stories: { items: [] } }) };
+      if (u.pathname.endsWith('/rmp/my-docs')) return { ok: true, status: 200, json: async () => ({ ok: true, items: [], totalRows: 0 }) };
+      if (u.pathname.endsWith('/rmp/upload-meta')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            defaultFolder: { id: 'F-1', name: '业务需求文档', path: '/业务需求文档' },
+            folderTree: { id: 'F-1', name: '业务需求文档', path: '/业务需求文档', useAuth: 2, selectable: true, childFolders: [] },
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/docgen/sessions') && (!init?.method || init.method === 'GET')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, activeSession, items: [] }) };
+      }
+      if (u.pathname.endsWith('/docgen/sessions/dg_ui_test_1/sections/chapter/c1')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        savedPayloads.push(body);
+        activeSession = {
+          ...activeSession,
+          revisionSeq: activeSession.revisionSeq + 1,
+          chapters: [{
+            ...activeSession.chapters[0],
+            heading: body.heading || activeSession.chapters[0].heading,
+            blocks: Array.isArray(body.blocks) ? body.blocks : activeSession.chapters[0].blocks,
+            paragraphs: Array.isArray(body.paragraphs) ? body.paragraphs : (body.content ? [body.content] : []),
+            tables: body.tables || [],
+            images: body.images || [],
+            updatedAtMs: Date.now(),
+          }],
+        };
+        return { ok: true, status: 200, json: async () => ({ ok: true, session: activeSession }) };
+      }
+      if (u.pathname.endsWith('/docgen/sessions/dg_ui_test_1/step-transition')) {
+        activeSession = {
+          ...activeSession,
+          revisionSeq: activeSession.revisionSeq + 1,
+          phase: 'outline',
+          progress: {
+            ...activeSession.progress,
+            phase: 'outline',
+            activityState: 'awaiting_send',
+            awaitingSendTip: '「形成大纲文档」提示词已填入左侧对话框，请核对后点击发送。',
+          },
+        };
+        return { ok: true, status: 200, json: async () => ({ ok: true, prompt: '形成大纲提示词', session: activeSession }) };
+      }
+      if (u.pathname.endsWith('/docgen/sessions/dg_ui_test_1/chapter-action')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        regenPayloads.push(body);
+        activeSession = {
+          ...activeSession,
+          revisionSeq: activeSession.revisionSeq + 1,
+          pendingRevisions: {
+            'chapter:c1': {
+              revisionId: 'rev_ready_1',
+              scope: 'chapter',
+              sectionId: 'c1',
+              heading: '1 业务理解与背景目标',
+              status: 'ready',
+              paragraphs: ['扩写后的候选新段落'],
+              tables: [{ caption: '表 1-1 扩写版', headers: ['指标', '目标'], rows: [['触达率', '≥99%']] }],
+              images: [],
+              plainText: '扩写后的候选新段落',
+            },
+          },
+        };
+        return { ok: true, status: 200, json: async () => ({ ok: true, prompt: '重新生成提示词', session: activeSession }) };
+      }
+      if (u.pathname.endsWith('/docgen/sessions/dg_ui_test_1/render')) {
+        activeSession = {
+          ...activeSession,
+          revisionSeq: activeSession.revisionSeq + 1,
+          delivery: { deliveryId: 'dlv_latest_1', fileName: '利率提醒.docx', docTitle: '利率提醒' },
+        };
+        return { ok: true, status: 200, json: async () => ({ ok: true, delivery: activeSession.delivery, session: activeSession }) };
+      }
+      if (u.pathname.endsWith('/docgen/sessions/dg_ui_test_1/land-rdp')) {
+        landAttempt += 1;
+        if (landAttempt === 1) {
+          return { ok: false, status: 502, json: async () => ({ ok: false, message: '模拟落库临时网络超时' }) };
+        }
+        activeSession = {
+          ...activeSession,
+          revisionSeq: activeSession.revisionSeq + 1,
+          landing: {
+            status: 'done',
+            steps: [
+              { key: 'upload', label: '上传高保真 Word 至 RDP', status: 'done', percent: 100 },
+              { key: 'saveDoc', label: '创建业务需求文档（实体 55）', status: 'done', percent: 100 },
+              { key: 'parse', label: 'RDP 服务端文档解析', status: 'done', percent: 100 },
+              { key: 'publish', label: '自动发布初始版本（0.1.0）', status: 'done', percent: 100 },
+            ],
+            result: {
+              docId: 'ID-MOCK-LAND-1',
+              reqDocId: 'ID-MOCK-ITEM-1',
+              version: '0.1.0',
+              editorUrl: 'https://rdp.corp.example/rdp/vpword/index.html#/?rid=abc',
+              editorLinkMode: 'rid',
+            },
+          },
+        };
+        return { ok: true, status: 200, json: async () => ({ ok: true, landing: activeSession.landing, session: activeSession }) };
+      }
+      if (u.pathname.endsWith('/docgen/sessions/dg_ui_test_1/revisions/chapter/c1/apply')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        applyCalls.push(body);
+        activeSession = {
+          ...activeSession,
+          revisionSeq: activeSession.revisionSeq + 1,
+          chapters: [{
+            ...activeSession.chapters[0],
+            paragraphs: ['扩写后的候选新段落'],
+            tables: [{ caption: '表 1-1 扩写版', headers: ['指标', '目标'], rows: [['触达率', '≥99%']] }],
+            revisionCount: 1,
+            updatedAtMs: Date.now(),
+          }],
+          pendingRevisions: {},
+        };
+        return { ok: true, status: 200, json: async () => ({ ok: true, session: activeSession }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: true });
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-dg-wysiwyg' }));
+
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  let tree = rerender();
+
+  // 进入智能生成业需文档 -> 自动落到 STEP 4 初稿画布
+  findNodeByTestId(tree, 'wb-req-clarify-btn').props.onClick();
+  tree = rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  tree = rerender();
+
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-panel-draft'));
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-sticky-top')?.props?.className, 'heluo-wb-dg-sticky-top', '顶部标题栏、4 步导航与进度条应固定悬浮');
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-role-badge'), '应展示大象/金鱼协作角色徽标');
+  // 大象/金鱼 2 处问号说明：点击可展开通俗中文含义解释
+  findNodeByTestId(tree, 'wb-docgen-egm-role-help').props.onClick({ stopPropagation() {} });
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-egm-role-help-pop'), '顶部大象/金鱼徽标旁问号点击应展开含义说明');
+  findNodeByTestId(tree, 'wb-docgen-egm-review-help').props.onClick({ stopPropagation() {} });
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-egm-review-help-pop'), '金鱼终审按钮旁问号点击应展开含义说明');
+  // 底部落库按钮文案改为「保存至需求平台」
+  assert.ok(JSON.stringify(findNodeByTestId(tree, 'wb-docgen-land-submit')).includes('保存至需求平台'));
+  // 进度条支持一键收起为紧凑单行并随时展开
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-progress'));
+  findNodeByTestId(tree, 'wb-docgen-progress-toggle').props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-progress-mini'), '点击收起后进度条应折叠为紧凑单行');
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-progress'), null);
+  findNodeByTestId(tree, 'wb-docgen-progress-toggle').props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-progress'), '再次点击展开后应恢复完整进度条');
+  // 1. 无需点击「编辑」按钮：直接可见富文本段落与可编辑表格单元格，且底部操作条为固定悬浮
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-edit-ch-c1'), null, '所见即所得画布不再需要多余的编辑按钮');
+  assert.equal(findNodeByTestId(tree, 'wb-dg-save-chapter-c1'), null, '未发生修改前不显示保存徽标');
+  assert.equal(
+    findNodeByTestId(tree, 'wb-docgen-sticky-foot-draft')?.props?.className,
+    'heluo-wb-dg-sticky-foot',
+    'STEP 4 底部操作条应固定悬浮',
+  );
+  const bodyBlock = findNodeByTestId(tree, 'wb-dg-body-chapter-c1');
+  assert.ok(bodyBlock && bodyBlock.props.contentEditable === true, '正文段落应使用支持加粗与光标定位的富文本块');
+  assert.equal(
+    'dangerouslySetInnerHTML' in (bodyBlock?.props || {}),
+    false,
+    'contentEditable 富文本块严禁传 dangerouslySetInnerHTML，否则每次输入重渲染都会重置光标回开头',
+  );
+  // 模拟真实 DOM 节点挂载、连续打字与中文 IME 组合输入：验证输入期绝不覆写 innerHTML（光标不跳回开头）
+  let innerHtmlWriteCount = 0;
+  let fakeInnerHtml = '';
+  const fakeEditorEl = {
+    nodeType: 1,
+    childNodes: [],
+    get innerHTML() {
+      return fakeInnerHtml;
+    },
+    set innerHTML(val) {
+      innerHtmlWriteCount += 1;
+      fakeInnerHtml = String(val ?? '');
+      this.childNodes = fakeInnerHtml ? [{ nodeType: 3, nodeValue: fakeInnerHtml }] : [];
+    },
+  };
+  bodyBlock.props.ref(fakeEditorEl);
+  assert.equal(innerHtmlWriteCount, 1, '首次挂载应写入 1 次初始 HTML');
+  // 模拟用户输入第 1 个字符「测」触发 onInput -> onChange -> 重渲染
+  fakeEditorEl.childNodes = [{ nodeType: 3, nodeValue: '旧正文段落测' }];
+  bodyBlock.props.onInput({ currentTarget: fakeEditorEl });
+  tree = rerender();
+  assert.equal(innerHtmlWriteCount, 1, '用户输入字符重渲染时严禁重写 innerHTML 导致光标跳回开头');
+  // 回调 ref 引用必须跨输入重渲染保持恒等，防止 React 反复执行 ref(null)->ref(el) 重写 innerHTML
+  const bodyBlockAfter = findNodeByTestId(tree, 'wb-dg-body-chapter-c1');
+  assert.equal(bodyBlockAfter.props.ref, bodyBlock.props.ref, 'contentEditable 回调 ref 引用必须跨渲染保持恒等');
+  // 模拟中文输入法组合态（拼音输入期间不提前触发 onChange，上屏后同步完整文字且仍不重写 innerHTML）
+  bodyBlockAfter.props.onCompositionStart();
+  fakeEditorEl.childNodes = [{ nodeType: 3, nodeValue: '旧正文段落测s' }];
+  bodyBlockAfter.props.onInput({ currentTarget: fakeEditorEl });
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-dg-body-chapter-c1')?.props?.['data-value'], '旧正文段落测', 'IME 组合期间不应提前同步半成品拼音');
+  fakeEditorEl.childNodes = [{ nodeType: 3, nodeValue: '旧正文段落测试' }];
+  bodyBlockAfter.props.onCompositionEnd({ currentTarget: fakeEditorEl });
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-dg-body-chapter-c1')?.props?.['data-value'], '旧正文段落测试', 'IME 上屏后应完整同步中文内容');
+  assert.equal(innerHtmlWriteCount, 1, 'IME 上屏后重渲染同样严禁重写 innerHTML');
+  // 撤销还原回旧正文，避免影响后续保存断言
+  findNodeByTestId(tree, 'wb-dg-discard-chapter-c1').props.onClick();
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-dg-body-chapter-c1')?.props?.['data-value'], '旧正文段落', '撤销后应还原回旧正文');
+  assert.equal(innerHtmlWriteCount, 2, '外部触发撤销还原值时应正常刷新 DOM innerHTML');
+  // 未生成的 pending 章节（c2）绝不能把上一步大纲的 guidance 填进 STEP 4 初稿正文框，且必须标出「待生成」
+  assert.ok(findNodeByTestId(tree, 'wb-dg-pending-c2'), '未生成的章节必须展示「待生成」徽标');
+  const pendingBody = findNodeByTestId(tree, 'wb-dg-body-chapter-c2');
+  assert.equal(pendingBody?.props?.['data-value'], '', '未生成初稿章节绝不得用上一步大纲编写说明冒充正文');
+  const cell01 = findNodeByTestId(tree, 'wb-dg-cell-chapter-c1-0-0-1');
+  assert.ok(cell01 && cell01.props.value === '≥98%', '表格单元格必须在画布内直接可编辑');
+  cell01.props.onChange({ target: { value: '≥99.5%' } });
+  tree = rerender();
+
+  // 聚焦章节后在光标位置点击「+ 表格」，验证保存载荷携带完整有序 blocks
+  findNodeByTestId(tree, 'wb-docgen-sec-chapter-c1').props.onFocus();
+  tree = rerender();
+  findNodeByTestId(tree, 'wb-dg-add-tbl-chapter-c1').props.onClick();
+  tree = rerender();
+
+  const savePill = findNodeByTestId(tree, 'wb-dg-save-chapter-c1');
+  assert.ok(savePill, '修改表格单元格后应立即亮出保存徽标');
+  await savePill.props.onClick();
+  tree = rerender();
+  assert.equal(savedPayloads.length, 1);
+  assert.equal(savedPayloads[0].tables.length, 2, '光标处插入的新表格应随有序 blocks 一并保存');
+  assert.equal(savedPayloads[0].tables[1].rows[0][1], '≥99.5%', '新表格应精准插入光标所在段落之后、原有表格之前，且原表格修改无损保留');
+  assert.deepEqual(savedPayloads[0].blocks.map((b) => b.type), ['paragraph', 'table', 'table'], 'blocks 顺序应严格反映光标处插入位置');
+
+  // 2. 点击「重新生成」必须紧贴在目标章节标题/按钮行正下方、正文内容之前展开
+  findNodeByTestId(tree, 'wb-dg-regen-chapter-c1').props.onClick();
+  tree = rerender();
+  const secCardNode = findNodeByTestId(tree, 'wb-docgen-sec-chapter-c1');
+  const secChildren = (secCardNode?.children || []).filter(Boolean);
+  const regenIdx = secChildren.findIndex((n) => n?.props?.['data-testid'] === 'wb-dg-regen-inline-chapter-c1');
+  const blocksIdx = secChildren.findIndex((n) => n?.props?.['data-testid'] === 'wb-dg-blocks-chapter-c1');
+  assert.ok(regenIdx > 0 && blocksIdx > regenIdx, '重新生成面板必须紧贴在章节按钮行正下方、正文内容块之前展开');
+  assert.ok(findNodeByTestId(secCardNode, 'wb-docgen-regen-panel'), '重新生成双框面板必须位于章节卡片子树内');
+  findNodeByTestId(tree, 'wb-regen-input').props.onChange({ target: { value: '扩展写一下' } });
+  tree = rerender();
+  await findNodeByTestId(tree, 'wb-regen-send').props.onClick();
+  tree = rerender();
+  assert.equal(regenPayloads.length, 1);
+  assert.equal(regenPayloads[0].previewOnly, true);
+  assert.ok(findNodeByTestId(tree, 'wb-regen-result-preview'), '收到候选修订后下方生成结果框应渲染预览与表格');
+  assert.ok(findNodeByTestId(tree, 'wb-regen-copy'));
+
+  await findNodeByTestId(tree, 'wb-regen-replace').props.onClick();
+  tree = rerender();
+  assert.equal(applyCalls.length, 1);
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-regen-panel'), null, '点击替换后应关闭重新生成面板并更新正文');
+
+  // 3. 切到 STEP 2 需求分析与 STEP 3 构建大纲，确认富文档画布、固定悬浮底部条与金鱼审大纲按钮就绪
+  findNodeByTestId(tree, 'wb-docgen-step-analyze').props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-analyze-paper'));
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-sticky-foot-analyze')?.props?.className, 'heluo-wb-dg-sticky-foot', 'STEP 2 底部操作条应固定悬浮');
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-to-outline-btn'));
+
+  // 点击「形成大纲文档 →」后，提示条必须就近渲染在 STEP 3 底部悬浮条内，紧贴按钮附近，而非顶部
+  await findNodeByTestId(tree, 'wb-docgen-to-outline-btn').props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-outline-paper'));
+  const outlineFoot = findNodeByTestId(tree, 'wb-docgen-sticky-foot-outline');
+  assert.equal(outlineFoot?.props?.className, 'heluo-wb-dg-sticky-foot', 'STEP 3 底部操作条应固定悬浮');
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-step-outline')?.props?.disabled, false);
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-outline-prev-btn'), 'STEP 3 底部应提供「← 上一步」返回需求分析');
+  assert.ok(findNodeByTestId(outlineFoot, 'wb-docgen-awaiting-send'), '待发送提示横幅应紧贴底部操作按钮渲染');
+  assert.ok(JSON.stringify(findNodeByTestId(outlineFoot, 'wb-docgen-awaiting-send')).includes('heluo-wb-handoff-arrows'), '统一 DraftHandoffCue 应包含向左闪烁箭头动效');
+  assert.ok(findNodeByTestId(tree, 'wb-dg-tbl-outline-c1-0'), 'STEP 3 大纲必须支持直接展示并编辑参考示例表格');
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-egm-outline-btn'), 'STEP 3 应提供金鱼审大纲入口');
+
+  // 4. 切回 STEP 4，验证「← 上一步」按钮、空段落按 Backspace 可删，以及「确认落库 RDP」居中弹窗
+  findNodeByTestId(tree, 'wb-docgen-step-draft').props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-draft-prev-btn'), 'STEP 4 底部应提供「← 上一步」返回大纲');
+  // 模拟清空某段文字后按 Backspace 删除多余空行（确保两张表之间的空行可删）
+  const pBlock = findNodeByTestId(tree, 'wb-dg-body-chapter-c1');
+  pBlock.props.onChange({ target: { value: '' } });
+  tree = rerender();
+  const rmEmptyBtn = findNodeByTestId(tree, 'wb-dg-rm-empty-chapter-c1-0');
+  assert.ok(rmEmptyBtn, '多块场景下的空段落聚焦时应展示「× 删空行」按钮');
+  let backspacePrevented = false;
+  findNodeByTestId(tree, 'wb-dg-body-chapter-c1').props.onKeyDown({
+    key: 'Backspace',
+    preventDefault() { backspacePrevented = true; },
+  });
+  tree = rerender();
+  assert.equal(backspacePrevented, true, '空段落按 Backspace 应触发删除空行');
+  assert.equal(findNodeByTestId(tree, 'wb-dg-body-chapter-c1'), null, '按 Backspace 后空段落块应从画布彻底移除');
+
+  // 切到新建会话状态，验证未完成前序步骤时 STEP 2/3/4 Tab 严格置灰禁用
+  await findNodeByTestId(tree, 'wb-docgen-land-submit').props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-land-modal'), '点击确认落库应立即弹出居中落库进度弹窗');
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-land-modal-error'), '首次落库失败应在弹窗内醒目展示错误原因');
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-land-modal-retry'), '失败时应提供一键重试落库按钮');
+
+  // 点击弹窗内「重试落库」 -> 成功展示 4 步进度与成功卡片
+  await findNodeByTestId(tree, 'wb-docgen-land-modal-retry').props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-land-modal-success'), '重试成功后弹窗应展示成功落库与版本号');
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-land-modal-open-editor'), '成功后弹窗应提供打开 RDP 在线编辑按钮');
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-land-modal-copy-docid'), '成功后弹窗应提供复制 docId 按钮');
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-land-modal-my-docs'), '成功后弹窗应提供返回我的需求文档按钮');
+
+  // 关闭弹窗后底部条保留「✓ 已落库 v0.1.0」查看入口，再次点击可重新打开结果弹窗
+  findNodeByTestId(tree, 'wb-docgen-land-modal-close').props.onClick();
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-land-modal'), null);
+  const viewLandBtn = findNodeByTestId(tree, 'wb-docgen-view-land-result-btn');
+  assert.ok(viewLandBtn, '落库完成后底部操作条应保留快速查看结果按钮');
+  viewLandBtn.props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-land-modal'), '点击底部已落库按钮应重新打开结果弹窗');
+
+  // 5. 模拟用户点开右侧 .md 文件页签导致工作台卸载，再切回工作台重新挂载：必须自动恢复停留在智能生成业需文档及原步骤
+  const remountHarness = createTreeHooksHarness();
+  const { plugin: remountPlugin } = loadClientModule(source, { hooksRuntime: remountHarness.hooksRuntime });
+  void remountPlugin;
+  // 在同一插件实例下卸载并重新挂载同 sessionId 的 WorkbenchRoot
+  const remountTreeHarness = createTreeHooksHarness();
+  const prevSetState = treeHarness.hooksRuntime;
+  void prevSetState;
+  treeHarness.unmountAll();
+  const restoredTree = treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-dg-wysiwyg' }));
+  await new Promise((r) => setTimeout(r, 30));
+  const restoredTree2 = treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-dg-wysiwyg' }));
+  assert.ok(findNodeByTestId(restoredTree2, 'wb-docgen-workspace'), '切换右侧其他页签再切回工作台后必须保持在智能生成业需文档页面');
+  assert.ok(findNodeByTestId(restoredTree2, 'wb-docgen-panel-draft'), '重新切回工作台后必须停留在先前的 STEP 4 初稿步骤');
+  void restoredTree;
+  void remountTreeHarness;
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});
+
+test('DraftHandoffCue 在用户点击左侧发送（草稿清空或会话进入运行态）后自动消失且切页签不诈尸', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+  const memoHooksRuntime = {
+    ...treeHarness.hooksRuntime,
+    useCallback: (fn, deps) => treeHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+
+  let draftText = '';
+  const draftListeners = new Set();
+  const setHostDraft = (val) => {
+    draftText = String(val ?? '');
+    for (const fn of [...draftListeners]) fn();
+  };
+
+  let sessSnap = { status: 'idle', messages: [] };
+  const sessListeners = new Set();
+  const updateHostSession = (next) => {
+    sessSnap = next;
+    for (const fn of [...sessListeners]) fn();
+  };
+
+  const activeSession = {
+    sessionId: 'dg_auto_dismiss_1',
+    revisionSeq: 2,
+    docTitle: '服务方案变动主动提醒_业务需求说明书',
+    templateId: 'business-req-v1.6',
+    phase: 'analyze',
+    analysisReady: false,
+    analysisSections: [],
+    clarification: { round: 0, understood: [], openQuestions: [], assumptions: [] },
+    outline: [],
+    chapters: [],
+    pendingRevisions: {},
+    egmReview: { status: 'idle', outlineStatus: 'idle', findingsSummary: '' },
+    progress: {
+      phase: 'analyze',
+      phaseIndex: 2,
+      totalPhases: 4,
+      activityState: 'awaiting_send',
+      awaitingSendTip: '「需求分析」已填入左侧对话框，请点击发送',
+      percent: 15,
+      stepLabel: '待在左侧发送需求分析提示词',
+      completedChapters: 0,
+      totalChapters: 0,
+      elapsedMs: 0,
+      estimatedRemainingMs: 0,
+      startedAtMs: Date.now(),
+    },
+  };
+
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime: memoHooksRuntime,
+    fetchImpl: async (url) => {
+      const u = new URL(url, 'http://127.0.0.1:48388');
+      if (u.pathname.endsWith('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            profile: { name: '示例用户000001', loginCode: '000001', defaultTeamId: '', teams: [] },
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement'],
+              visibleDomains: ['requirement'],
+              domainOrder: ['requirement'],
+            },
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/summary')) return { ok: true, status: 200, json: async () => ({ ok: true, boards: {}, todos: { totalCount: 0, categories: {} } }) };
+      if (u.pathname.endsWith('/requirements')) return { ok: true, status: 200, json: async () => ({ ok: true, requirements: { items: [] }, stories: { items: [] } }) };
+      if (u.pathname.endsWith('/rmp/my-docs')) return { ok: true, status: 200, json: async () => ({ ok: true, items: [], totalRows: 0 }) };
+      if (u.pathname.endsWith('/docgen/sessions')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, activeSession, items: [] }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  const bindingCtx = { sid: 'sess-auto-dismiss' };
+  const fakeFace = {
+    setDraft: (text) => setHostDraft(text),
+    focus() {},
+    state: {
+      getSnapshot: () => ({ draft: draftText }),
+      subscribe: (fn) => {
+        draftListeners.add(fn);
+        return () => draftListeners.delete(fn);
+      },
+    },
+  };
+  const fakeBinding = {
+    ctx: bindingCtx,
+    session: {
+      getSnapshot: () => sessSnap,
+      subscribe: (fn) => {
+        sessListeners.add(fn);
+        return () => sessListeners.delete(fn);
+      },
+    },
+  };
+
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
+  ctx.conversation = {
+    input: {
+      for: () => fakeFace,
+    },
+  };
+  ctx.sessions = {
+    binding: (sid) => (sid === 'sess-auto-dismiss' ? fakeBinding : null),
+  };
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-auto-dismiss' }));
+
+  let tree = rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  tree = rerender();
+
+  // 进入智能生成工作区（此时草稿尚未初始化完成，为空，绝不能误消提示）
+  findNodeByTestId(tree, 'wb-req-clarify-btn').props.onClick();
+  tree = rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-awaiting-send'), '草稿初始化延迟到达前不得误消待发送提示');
+
+  // 宿主把提示词写入左侧草稿框（由空 -> 非空）：仍应保留提示
+  setHostDraft('请帮我分析服务方案变动主动提醒需求');
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-awaiting-send'), '草稿填入后未发送前应继续展示提示');
+
+  // 模拟用户点击左侧发送按钮：宿主立刻清空草稿框（非空 -> 空） -> 提示应瞬间自动消失
+  setHostDraft('');
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-awaiting-send'), null, '用户点击发送清空草稿后应自动隐藏提示');
+
+  // 模拟用户中途切去预览 .md 页签后重挂载工作台（此时后端仍未调工具，还是 awaiting_send）：已关闭提示不得诈尸
+  treeHarness.unmountAll();
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-workspace'));
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-step-analyze')?.props?.disabled, false, '应已完成 DocgenWorkspace 会话拉取');
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-awaiting-send'), null, '发送后切走再切回工作台，已消失的提示不得重新弹出');
+
+  // 验证第二路兜底：即便草稿未被清空，只要会话进入 streaming 或消息数增长，提示也能自动消失
+  activeSession.revisionSeq = 3;
+  activeSession.progress.awaitingSendTip = '「形成大纲文档」已填入左侧对话框，请点击发送';
+  treeHarness.unmountAll();
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-awaiting-send'), '新一轮 awaiting_send 应正常展示提示');
+  updateHostSession({ status: 'streaming', messages: [{ role: 'user', content: 'hi' }] });
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-awaiting-send'), null, '会话切入流式回复/新增消息时也应自动隐藏提示');
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});
+
+test('批量 OA 审批弹窗与会话内可编辑 OA 审批表单卡片：不新开会话、原地改字段、支持追加文档与失败复用 busReqId 重试发送', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+  const memoHooksRuntime = {
+    ...treeHarness.hooksRuntime,
+    useCallback: (fn, deps) => treeHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+
+  const promptCalls = [];
+  const oaSubmitPayloads = [];
+  let failSyncOnce = true;
+
+  const proposableDocs = [
+    {
+      docId: 'ID-OA-1',
+      iid: 'IID-OA-1',
+      code: 'DOC-OA-1',
+      name: '示例业务需求A',
+      version: '0.1.1',
+      docType: '业务需求说明书',
+      departmentName: '示例部门1',
+      ownerName: '示例用户000001',
+      createdDate: '2026-12-25',
+      oaProposable: true,
+      oaStateLabel: 'OA未提出',
+    },
+    {
+      docId: 'ID-OA-2',
+      iid: 'IID-OA-2',
+      code: 'DOC-OA-2',
+      name: '示例业务需求B',
+      version: '0.2.1',
+      docType: '业务需求说明书',
+      departmentName: '示例部门1',
+      ownerName: '示例用户000001',
+      createdDate: '2026-12-24',
+      oaProposable: true,
+      oaStateLabel: 'OA未提出',
+    },
+  ];
+
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime: memoHooksRuntime,
+    fetchImpl: async (url, init) => {
+      const u = new URL(url, 'http://127.0.0.1:48388');
+      if (u.pathname.endsWith('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            profile: { name: '示例用户000001', loginCode: '000001', defaultTeamId: '', teams: [] },
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement'],
+              visibleDomains: ['requirement'],
+              domainOrder: ['requirement'],
+            },
+          }),
+        };
+      }
+      if (u.pathname.endsWith('/summary')) return { ok: true, status: 200, json: async () => ({ ok: true, boards: {}, todos: { totalCount: 0, categories: {} } }) };
+      if (u.pathname.endsWith('/requirements')) return { ok: true, status: 200, json: async () => ({ ok: true, requirements: { items: [] }, stories: { items: [] } }) };
+      if (u.pathname.endsWith('/rmp/my-docs')) return { ok: true, status: 200, json: async () => ({ ok: true, items: proposableDocs, totalRows: 2 }) };
+      if (u.pathname.endsWith('/rmp/oa/proposable')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, applicantName: '示例用户000001', total: 2, items: proposableDocs }) };
+      }
+      if (u.pathname.endsWith('/prompt/build')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        promptCalls.push(body);
+        return { ok: true, status: 200, json: async () => ({ ok: true, prompt: `批量OA提示词（${body.docs.length}份）` }) };
+      }
+      if (u.pathname.endsWith('/rmp/oa/propose')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        oaSubmitPayloads.push(body);
+        if (failSyncOnce) {
+          failSyncOnce = false;
+          return {
+            ok: false,
+            status: 502,
+            json: async () => ({
+              ok: false,
+              error: {
+                code: 'UNAVAILABLE',
+                message: '业务需求申请单已创建（busReqId: 9100000888），但同步 OA 失败：网关超时',
+              },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            busReqId: body.busReqId || '9100000888',
+            requirementName: body.requirementName,
+            docCount: body.docs.length,
+            assignTime: `${body.assignDate} 00:00:00`,
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  // 1. 顶部不再渲染重复的「批量 OA 审批」按钮，统一使用勾选栏中的「批量OA审批」并写入当前会话（绝不新开会话）
+  let openedNewSession = 0;
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: true });
+  ctx.uiWorkspace = { openWorkspace: async () => { openedNewSession += 1; } };
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-batch-oa' }));
+
+  rerender();
+  await new Promise((r) => setTimeout(r, 30));
+  let tree = rerender();
+
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-batch-oa-btn'), null, '需求平台旁不再保留重复的批量 OA 审批按钮');
+  findNodeByTestId(tree, 'wb-mydoc-chk-ID-OA-1').props.onChange();
+  tree = rerender();
+  findNodeByTestId(tree, 'wb-mydoc-chk-ID-OA-2').props.onChange();
+  tree = rerender();
+  const batchSubmit = findNodeByTestId(tree, 'wb-mydoc-oa-batch-submit');
+  assert.ok(batchSubmit);
+  assert.equal(batchSubmit.children.join(''), '批量OA审批', '已选行按钮应更名为「批量OA审批」');
+  await batchSubmit.props.onClick();
+  tree = rerender();
+
+  assert.equal(openedNewSession, 0, '批量OA审批必须写入当前会话草稿箱，绝不新开会话');
+  assert.equal(promptCalls.length, 1);
+  assert.equal(promptCalls[0].actionKey, 'req.oa.propose');
+  assert.equal(promptCalls[0].docs.length, 2);
+  assert.equal(ctx.sessionInput.setDraftCalls.length, 1);
+  assert.equal(findNodeByTestId(tree, 'wb-handoff-banner')?.props?.['data-floating'], 'true', '批量OA审批后应就近展示浮层提示');
+
+  // 2. 测试会话内可编辑「OA 需求提出审批单」卡片（经 forgeReqDeliverablesDefinition 折叠并由 ReqDeliverableTailCard 渲染）
+  const def = plugin.forgeReqDeliverablesDefinition;
+  let st = def.start({}, { event: { type: 'turn/start', data: { turn: 9 } } });
+  st = def.update({ state: st }, {
+    event: {
+      type: 'tool/call',
+      data: { turn: 9, callId: 'call-oa-1', name: 'forge_workbench_oa_req_propose' },
+    },
+  });
+  st = def.update({ state: st }, {
+    event: {
+      type: 'tool/result',
+      surfaceOp: 'append',
+      data: {
+        turn: 9,
+        message: {
+          isError: false,
+          source: { callId: 'call-oa-1' },
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              ok: true,
+              mode: 'draft',
+              oaDraft: {
+                draftId: 'oa_draft_card_1',
+                applicantName: '示例用户000001',
+                assignDate: '2026-12-25',
+                requirementName: 'AI 生成的初始需求名称',
+                demandBackground: 'AI 生成的背景分析',
+                description: 'AI 生成的需求概述',
+                docs: [proposableDocs[0]],
+              },
+            }),
+          }],
+        },
+      },
+    },
+  });
+  const loc = def.buildLocationData({ state: st }, 'turn', null);
+  assert.equal(loc.value.oaDrafts.length, 1);
+
+  const tailHarness = createTreeHooksHarness();
+  const tailHooksRuntime = {
+    ...tailHarness.hooksRuntime,
+    useCallback: (fn, deps) => tailHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+  const { plugin: tailPlugin } = loadClientModule(source, {
+    hooksRuntime: tailHooksRuntime,
+    fetchImpl: async (url, init) => {
+      const u = new URL(url, 'http://127.0.0.1:48388');
+      if (u.pathname.endsWith('/rmp/oa/proposable')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, items: proposableDocs }) };
+      }
+      if (u.pathname.endsWith('/rmp/oa/propose')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        oaSubmitPayloads.push(body);
+        if (failSyncOnce) {
+          failSyncOnce = false;
+          return {
+            ok: false,
+            status: 502,
+            json: async () => ({
+              ok: false,
+              error: {
+                code: 'UNAVAILABLE',
+                message: '业务需求申请单已创建（busReqId: 9100000888），但同步 OA 失败：网关超时',
+              },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            busReqId: body.busReqId || '9100000888',
+            requirementName: body.requirementName,
+            docCount: body.docs.length,
+            assignTime: `${body.assignDate} 00:00:00`,
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  const turnObj = { data: new Map([[loc.key, loc.value]]) };
+  const renderCard = () => tailHarness.renderTree(
+    tailPlugin.ReqDeliverableTailCard({ turn: turnObj }),
+  );
+  let cardTree = renderCard();
+
+  assert.ok(findNodeByTestId(cardTree, 'wb-oa-card-oa_draft_card_1'), '会话回复下方应渲染可编辑 OA 审批表单卡片');
+  // 原地编辑需求名称、背景、概述
+  findNodeByTestId(cardTree, 'wb-oa-card-name-oa_draft_card_1').props.onChange({ target: { value: '用户微调后的需求名称' } });
+  findNodeByTestId(cardTree, 'wb-oa-card-bg-oa_draft_card_1').props.onChange({ target: { value: '用户微调后的背景分析' } });
+  findNodeByTestId(cardTree, 'wb-oa-card-desc-oa_draft_card_1').props.onChange({ target: { value: '用户微调后的需求概述' } });
+  cardTree = renderCard();
+
+  // 首次点击「发送 OA 审批」：遇到第 2 步失败，保留 busReqId 并切换为「重试同步 OA」
+  await findNodeByTestId(cardTree, 'wb-oa-card-submit-oa_draft_card_1').props.onClick();
+  cardTree = renderCard();
+  assert.equal(oaSubmitPayloads.length, 1);
+  assert.equal(oaSubmitPayloads[0].confirmed, true);
+  assert.equal(oaSubmitPayloads[0].requirementName, '用户微调后的需求名称');
+  assert.ok(findNodeByTestId(cardTree, 'wb-oa-card-err-oa_draft_card_1'));
+  assert.equal(
+    findNodeByTestId(cardTree, 'wb-oa-card-submit-oa_draft_card_1').children.join(''),
+    '重试同步 OA',
+    '第 2 步失败后应保留 busReqId 并提供一键重试同步 OA',
+  );
+
+  // 再次点击「重试同步 OA」：复传 busReqId，成功后原地展示绿色成功态
+  await findNodeByTestId(cardTree, 'wb-oa-card-submit-oa_draft_card_1').props.onClick();
+  cardTree = renderCard();
+  assert.equal(oaSubmitPayloads.length, 2);
+  assert.equal(oaSubmitPayloads[1].busReqId, '9100000888', '重试发送必须复用已有 busReqId，绝不重复建单');
+  const okBanner = findNodeByTestId(cardTree, 'wb-oa-card-success-oa_draft_card_1');
+  assert.ok(okBanner && JSON.stringify(okBanner).includes('9100000888'));
 
   for (const disposer of ctx.effects) {
     if (typeof disposer === 'function') disposer();

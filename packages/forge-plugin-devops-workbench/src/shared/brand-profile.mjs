@@ -43,6 +43,10 @@ export const DEFAULT_TEMPLATE_BRAND_META = Object.freeze({
   }),
 });
 
+export const DEFAULT_RDP_EDITOR_META = Object.freeze({
+  ridAesKey: '',
+});
+
 export const DEFAULT_BRAND_PROFILE = Object.freeze({
   source: 'default',
   profileVersion: 'default',
@@ -59,6 +63,7 @@ export const DEFAULT_BRAND_PROFILE = Object.freeze({
     extentCx: 1943100,
     extentCy: 457200,
   }),
+  rdpEditor: DEFAULT_RDP_EDITOR_META,
   templates: DEFAULT_TEMPLATE_BRAND_META,
 });
 
@@ -76,6 +81,21 @@ function normalizeUiLabels(rawLabels) {
     dopPlatformName: sanitizeShortText(src.dopPlatformName, DEFAULT_BRAND_UI_LABELS.dopPlatformName, 24),
     rdpPlatformName: sanitizeShortText(src.rdpPlatformName, DEFAULT_BRAND_UI_LABELS.rdpPlatformName, 24),
   });
+}
+
+function normalizeRdpEditorMeta(rawEditor) {
+  if (!rawEditor || typeof rawEditor !== 'object') {
+    return DEFAULT_RDP_EDITOR_META;
+  }
+  const rawKey = typeof rawEditor.ridAesKey === 'string'
+    ? rawEditor.ridAesKey.replace(/[\r\n\0]+/gu, '').trim()
+    : '';
+  const byteLen = rawKey ? Buffer.byteLength(rawKey, 'utf8') : 0;
+  // AES-ECB 合法密钥长度仅限 16 / 24 / 32 字节
+  if (byteLen !== 16 && byteLen !== 24 && byteLen !== 32) {
+    return DEFAULT_RDP_EDITOR_META;
+  }
+  return Object.freeze({ ridAesKey: rawKey });
 }
 
 function normalizePositiveInt(value, fallback) {
@@ -182,6 +202,7 @@ export function parseBrandProfileResponse(rawPayload) {
   const profileVersion = sanitizeShortText(d.profileVersion, '1.0.0', 64);
   const uiLabels = normalizeUiLabels(d.uiLabels);
   const logo = decodeVerifiedLogo(d.logo);
+  const rdpEditor = normalizeRdpEditorMeta(d.rdpEditor);
 
   const rawTpls = d.templates && typeof d.templates === 'object' ? d.templates : {};
   const templates = Object.freeze({
@@ -207,12 +228,13 @@ export function parseBrandProfileResponse(rawPayload) {
     techDeptName,
     uiLabels,
     logo,
+    rdpEditor,
     templates,
   });
 }
 
 /**
- * 裁剪为可安全下发浏览器的非二进制品牌摘要（剥离 Logo 字节与 SHA）。
+ * 裁剪为可安全下发浏览器的非二进制品牌摘要（剥离 Logo 字节、SHA 及 RDP 编辑器加密密钥）。
  *
  * @param {object | null | undefined} profile
  */
@@ -226,6 +248,7 @@ export function getPublicBrandSummary(profile) {
     techDeptName: src.techDeptName || DEFAULT_TECH_DEPT_NAME,
     uiLabels: src.uiLabels ?? DEFAULT_BRAND_UI_LABELS,
     hasLogoPng: Boolean(src.logo?.pngBuffer && src.logo.pngBuffer.length > 0),
+    hasRdpEditorKey: Boolean(src.rdpEditor?.ridAesKey),
     templates: src.templates ?? DEFAULT_TEMPLATE_BRAND_META,
   });
 }

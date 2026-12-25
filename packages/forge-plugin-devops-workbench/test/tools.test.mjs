@@ -120,13 +120,13 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
   });
 
   assert.deepEqual(service.toolNames(), [...WORKBENCH_TOOLS]);
-  assert.equal(registered.size, 12);
+  assert.equal(registered.size, 15);
   for (const name of WORKBENCH_TOOLS) {
     assert.ok(registered.has(name), `missing tool ${name}`);
   }
   assert.equal(registeredProviders.length, 1);
   const bundledSkills = await registeredProviders[0].list();
-  assert.equal(bundledSkills[0].name, 'req-clarify');
+  assert.equal(bundledSkills[0].name, 'dop-req-docgen');
 
   // 1. forge_workbench_requirement_read（按 ID/编号匹配对应需求 + 未知 ID 拦截）
   const reqOut = parseToolJson(await registered.get('forge_workbench_requirement_read').execute({
@@ -595,11 +595,11 @@ test('apply survives strict Cordis proxy throwing on uninjected properties and b
     }
   }
 
-  assert.equal(registeredTools.size, 12);
+  assert.equal(registeredTools.size, 15);
   assert.equal(registeredSkillProviders.length, 1);
   const asyncListed = await registeredSkillProviders[0].list();
-  assert.equal(asyncListed[0].name, 'req-clarify');
-  const asyncGot = await registeredSkillProviders[0].get('req-clarify');
+  assert.equal(asyncListed[0].name, 'dop-req-docgen');
+  const asyncGot = await registeredSkillProviders[0].get('dop-req-docgen');
   assert.ok(asyncGot && typeof asyncGot.content === 'string' && asyncGot.content.length > 0);
   assert.ok(registeredRoute && registeredRoute.path === '/api/forge-devops-workbench');
 

@@ -183,5 +183,116 @@ export function createRequirementApi(getDopOrPorts, getRmpArg) {
     getTabContent(params = {}) {
       return rmp().getTabContent(params);
     },
+
+    getRdpUserId(params = {}) {
+      const client = rmp();
+      if (typeof client.getRdpUserId !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持获取 _u_info 用户标识', { upstream: 'rmp-api' });
+      }
+      return client.getRdpUserId(params);
+    },
+
+    getRdpUserInfo(params = {}) {
+      const client = rmp();
+      if (typeof client.getRdpUserInfo === 'function') {
+        return client.getRdpUserInfo(params);
+      }
+      if (typeof client.getRdpUserId === 'function') {
+        return Promise.resolve(client.getRdpUserId(params)).then((rdpUserId) => ({
+          rdpUserId: String(rdpUserId ?? '').trim(),
+          userName: '',
+          nickName: '',
+        }));
+      }
+      throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持获取 _u_info 用户信息', { upstream: 'rmp-api' });
+    },
+
+    listReqDocsPage(params = {}) {
+      const client = rmp();
+      if (typeof client.listReqDocsPage !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持文档分页查询', { upstream: 'rmp-api' });
+      }
+      return client.listReqDocsPage(params);
+    },
+
+    listReqDoc(params = {}) {
+      const client = rmp();
+      if (typeof client.listReqDoc !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持未提出文档查询', { upstream: 'rmp-api' });
+      }
+      return client.listReqDoc(params);
+    },
+
+    createBusinessTask(params = {}) {
+      const client = rmp();
+      if (typeof client.createBusinessTask !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持创建业务需求申请单', { upstream: 'rmp-api' });
+      }
+      return client.createBusinessTask(params);
+    },
+
+    demandSynchronization(params = {}) {
+      const client = rmp();
+      if (typeof client.demandSynchronization !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持同步 OA 审批流程', { upstream: 'rmp-api' });
+      }
+      return client.demandSynchronization(params);
+    },
+
+    getUploadFileSize(params = {}) {
+      const client = rmp();
+      if (typeof client.getUploadFileSize !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持获取上传大小配置', { upstream: 'rmp-api' });
+      }
+      return client.getUploadFileSize(params);
+    },
+
+    getFolderTreeData(params = {}) {
+      const client = rmp();
+      if (typeof client.getFolderTreeData !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持获取需求文档目录树', { upstream: 'rmp-api' });
+      }
+      return client.getFolderTreeData(params);
+    },
+
+    uploadDocFile(params = {}) {
+      const client = rmp();
+      if (typeof client.uploadDocFile !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持上传需求文档文件', { upstream: 'rmp-api' });
+      }
+      return client.uploadDocFile(params);
+    },
+
+    saveDoc(params = {}) {
+      const client = rmp();
+      if (typeof client.saveDoc !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持保存需求文档记录', { upstream: 'rmp-api' });
+      }
+      return client.saveDoc(params);
+    },
+
+    listDocVersions(params = {}) {
+      const client = rmp();
+      if (typeof client.listDocVersions !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持查询文档版本历史', { upstream: 'rmp-api' });
+      }
+      return client.listDocVersions(params);
+    },
+
+    getDraftVerInfo(params = {}) {
+      const client = rmp();
+      if (typeof client.getDraftVerInfo !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持查询草稿版本信息', { upstream: 'rmp-api' });
+      }
+      return client.getDraftVerInfo(params);
+    },
+
+    saveRequirementDocVersion(params = {}) {
+      const client = rmp();
+      if (typeof client.saveRequirementDocVersion !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持需求文档发版', { upstream: 'rmp-api' });
+      }
+      return client.saveRequirementDocVersion(params);
+    },
   });
 }

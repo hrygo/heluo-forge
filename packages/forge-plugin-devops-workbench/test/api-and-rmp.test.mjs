@@ -18,10 +18,12 @@ import { validateConfig } from '../src/shared/config.mjs';
 import { createDopClient, projectMyProfile } from '../src/shared/dop-client.mjs';
 import { ERROR_CODES } from '../src/shared/errors.mjs';
 import { createPreferencesStore, validatePreferencesPatch } from '../src/shared/preferences.mjs';
-import { createRmpClient, extractTkCookie } from '../src/shared/rmp-sso.mjs';
+import { createRmpClient, extractTkCookie, extractUInfoMeta, extractUInfoUserId } from '../src/shared/rmp-sso.mjs';
+import { createWorkbenchHttpApi } from '../src/http.mjs';
 import { sanitizeTrustedPortalUrl } from '../src/shared/url-safety.mjs';
 import { createOverviewApi } from '../src/domains/overview/api.mjs';
 import { createWorkbenchService } from '../src/service.mjs';
+import { buildWorkbenchTools } from '../src/tools.mjs';
 
 const MOCK_SERVER_SCRIPT = resolve(
   fileURLToPath(new URL('../../../scripts/probe/mock-dop-server.mjs', import.meta.url)),
@@ -856,4 +858,480 @@ test('brand-profile: parses code 200/0, verifies PNG SHA-256, degrades silently 
   const degraded = await errClient.loadBrandProfile();
   assert.equal(degraded, DEFAULT_BRAND_PROFILE);
   assert.deepEqual({ ...degraded.uiLabels }, { ...DEFAULT_BRAND_UI_LABELS });
+});
+
+test('rmp-sso: extractUInfoUserId parses base64 _u_info cookie, handles URL-encoding/quotes, and ignores empty extraInfo', () => {
+  const mkB64 = (obj) => Buffer.from(JSON.stringify(obj), 'utf8').toString('base64');
+  const valid = mkB64({
+    userid: '9000000001',
+    username: '000001',
+    extraInfo: { userid: null },
+  });
+  assert.equal(
+    extractUInfoUserId({
+      getSetCookie: () => [
+        '_tk=tk-opaque-token; Path=/; HttpOnly',
+        `_u_info=${valid}; Path=/`,
+      ],
+    }),
+    '9000000001',
+  );
+  // 单串合并 + 引号 + URL 编码
+  assert.equal(
+    extractUInfoUserId({
+      'set-cookie': `_tk=tk-abc; Expires=Wed, 21 Oct 2026 07:28:00 GMT, _u_info="${encodeURIComponent(valid)}"; Path=/`,
+    }),
+    '9000000001',
+  );
+  // 顶层无 userid（仅 extraInfo 或非数字）必须返回空串
+  assert.equal(
+    extractUInfoUserId({
+      getSetCookie: () => [`_u_info=${mkB64({ extraInfo: { userid: '9000000001' } })}; Path=/`],
+    }),
+    '',
+  );
+  assert.equal(
+    extractUInfoUserId({
+      getSetCookie: () => [`_u_info=${mkB64({ userid: 'not-a-numeric-id' })}; Path=/`],
+    }),
+    '',
+  );
+});
+
+test('my-req-docs: end-to-end mine/assigned/all scopes, search, pagination, _u_info Fail-Closed, and HTTP route', async (t) => {
+  const baseUrl = await startMockServerProcess(t);
+  const config = validateConfig({
+    enabled: true,
+    apiBaseUrl: baseUrl,
+    authMode: 'iam',
+    requestTimeoutMs: 5000,
+  });
+
+  const svc = createWorkbenchService({
+    config,
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+  });
+  t.after(() => svc.dispose());
+
+  // 1. 禁止传入 expression:"like"（本地先防踩 500 坑）
+  await assert.rejects(
+    () => svc._internal.rmpClient.listReqDocsPage({
+      sessionKey: '000001',
+      conditions: [{ field_name: 'sname', field_value: 'test', expression: 'like' }],
+    }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST,
+  );
+
+  // 2. 「我负责的」自动从 _u_info 提取 19 位 userid 传 inamerole
+  const mine = await svc.listMyReqDocs({ scope: 'mine', currentPage: 1, numPerPage: 10 });
+  assert.equal(mine.ok, true);
+  assert.equal(mine.scope, 'mine');
+  assert.equal(mine.totalRows, 4);
+  assert.equal(mine.items.length, 4);
+  assert.equal(mine.hasMore, false);
+  assert.equal(mine.portalUrl, `${baseUrl}/rdp/#/createRequirement`);
+  assert.equal(mine.items[0].docId, 'ID-MOCK-3012');
+  assert.equal(mine.items[0].version, '0.2.1');
+  assert.equal(mine.items[0].departmentName, '示例部门1');
+  assert.equal(mine.items[0].statusName, '编写中');
+  assert.equal(mine.items[0].docType, '业务需求说明书');
+  assert.equal(mine.items[0].writingTask, true);
+  assert.equal(mine.items[0].portalUrl, `${baseUrl}/rdp/#/createRequirement/detail?docId=ID-MOCK-3012`);
+  assert.equal(mine.items[1].writingTask, false);
+
+  // 3. 「我负责的」+ 关键词叠加（含前后空格自动 trim）
+  const mineSearch = await svc.listMyReqDocs({ scope: 'mine', search: '  test  ', currentPage: 1, numPerPage: 10 });
+  assert.equal(mineSearch.totalRows, 2);
+  assert.equal(mineSearch.items.length, 2);
+
+  // 4. 「全部」分页：第 1 页 10 条 hasMore=true，第 2 页 2 条 hasMore=false
+  const allP1 = await svc.listMyReqDocs({ scope: 'all', currentPage: 1, numPerPage: 10 });
+  assert.equal(allP1.totalRows, 12);
+  assert.equal(allP1.totalPages, 2);
+  assert.equal(allP1.items.length, 10);
+  assert.equal(allP1.hasMore, true);
+  assert.equal(allP1.nextPage, 2);
+
+  const allP2 = await svc.listMyReqDocs({ scope: 'all', currentPage: 2, numPerPage: 10 });
+  assert.equal(allP2.items.length, 2);
+  assert.equal(allP2.hasMore, false);
+  assert.equal(allP2.nextPage, null);
+
+  // 5. 「分给我的」严格按 _writingtask === "1" 过滤，含跨负责人协同文档
+  const assigned = await svc.listMyReqDocs({ scope: 'assigned' });
+  assert.equal(assigned.ok, true);
+  assert.equal(assigned.items.length, 2);
+  assert.deepEqual(
+    assigned.items.map((it) => it.docId),
+    ['ID-MOCK-3012', 'ID-MOCK-3009'],
+  );
+  assert.equal(assigned.hasMore, false);
+
+  // 6. 无结果空态正常返回
+  const empty = await svc.listMyReqDocs({ scope: 'all', search: '不存在的文档关键词XYZ' });
+  assert.equal(empty.ok, true);
+  assert.equal(empty.totalRows, 0);
+  assert.equal(empty.items.length, 0);
+  assert.equal(empty.hasMore, false);
+
+  // 7. 非法 scope 拒绝
+  await assert.rejects(
+    () => svc.listMyReqDocs({ scope: 'invalid_scope' }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST,
+  );
+
+  // 8. 同源 HTTP 路由 GET /api/forge-devops-workbench/rmp/my-docs
+  const httpApi = createWorkbenchHttpApi(svc, {
+    getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
+  });
+  const res = await httpApi.dispatch({
+    method: 'GET',
+    pathname: '/api/forge-devops-workbench/rmp/my-docs',
+    params: new URLSearchParams({ scope: 'mine', search: 'test', currentPage: '1', numPerPage: '10' }),
+    headers: { 'x-forge-workbench-request': '1' },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.totalRows, 2);
+
+  // 9. 当 SSO 响应缺失 _u_info Cookie 时，「我负责的」必须 Fail-Closed 报错而非误返全量
+  const noUInfoSvc = createWorkbenchService({
+    config,
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000099' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+    fetchImpl: async (url, init) => {
+      if (String(url).includes('/rms/api/sso')) {
+        return new Response('', {
+          status: 302,
+          headers: { location: '/rdp/vpgatway/home', 'set-cookie': '_tk=tk-no-uinfo; Path=/' },
+        });
+      }
+      return globalThis.fetch(url, init);
+    },
+  });
+  t.after(() => noUInfoSvc.dispose());
+  await assert.rejects(
+    () => noUInfoSvc.listMyReqDocs({ scope: 'mine' }),
+    (err) => err.code === ERROR_CODES.UPSTREAM_SCHEMA_DRIFT,
+  );
+});
+
+test('OA审批链路：_u_info 元数据提取、listReqDoc 标注、req.oa.propose 提示词、强确认门禁、两步提交与失败续传 busReqId', async (t) => {
+  const baseUrl = await startMockServerProcess(t);
+  const config = validateConfig({ enabled: true, apiBaseUrl: baseUrl, authMode: 'iam', requestTimeoutMs: 5000 });
+
+  // 1. extractUInfoMeta 提取顶层 userid / username / nickName，忽略 extraInfo
+  const encoded = Buffer.from(
+    JSON.stringify({
+      userid: '9000000001',
+      username: '000001',
+      nickName: '示例用户000001',
+      extraInfo: { userid: '9999999999', username: '999999' },
+    }),
+    'utf8',
+  ).toString('base64');
+  const metaHeaders = new Headers();
+  metaHeaders.append('set-cookie', `_u_info=${encoded}; Path=/`);
+  assert.deepEqual(extractUInfoMeta(metaHeaders), {
+    rdpUserId: '9000000001',
+    userName: '000001',
+    nickName: '示例用户000001',
+  });
+
+  const svc = createWorkbenchService({
+    config,
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+  });
+  t.after(() => svc.dispose());
+
+  // 2. listMyReqDocs 并联 listReqDoc，准确标注已发版未提出文档的 oaProposable、OA未提出/OA已提出 与 发版状态（不展示已入库）
+  const mine = await svc.listMyReqDocs({ scope: 'mine', currentPage: 1, numPerPage: 10 });
+  assert.equal(mine.oaStatusResolved, true);
+  const draftDoc = mine.items.find((it) => it.docId === 'ID-MOCK-3012');
+  const stockedDoc = mine.items.find((it) => it.docId === 'ID-MOCK-3004');
+  const pubDocs = mine.items.filter((it) => it.oaProposable);
+  assert.equal(draftDoc?.oaProposable, false, '编写中文档不应允许直接发起 OA审批');
+  assert.ok(pubDocs.length >= 2, '我负责的列表中应至少包含 2 份已发版未提出文档');
+  assert.equal(pubDocs[0].oaStateLabel, 'OA未提出');
+  assert.equal(pubDocs[0].publishStatusLabel, '已发版');
+  assert.equal(stockedDoc?.publishStatusLabel, '已发版', '已入库但已有发布版本的文档应归一为「已发版」而非「已入库」');
+  assert.equal(stockedDoc?.oaStateLabel, 'OA已提出', '已发版且不在未提出清单中的文档应标注为「OA已提出」');
+
+  // 3. req.oa.propose 提示词构造（支持单文档/多文档，空列表拒绝）
+  await assert.rejects(
+    () => svc.buildPrompt({ actionKey: 'req.oa.propose', docs: [] }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST,
+  );
+  const promptRes = await svc.buildPrompt({
+    actionKey: 'req.oa.propose',
+    docs: pubDocs.slice(0, 2),
+  });
+  assert.equal(promptRes.ok, true);
+  assert.equal(promptRes.meta.promptKind, 'req.oa.propose');
+  assert.equal(promptRes.meta.docCount, 2);
+  assert.ok(promptRes.prompt.includes('forge_workbench_oa_req_propose'));
+  assert.ok(promptRes.prompt.includes('confirmed: true'));
+  assert.ok(promptRes.prompt.includes('领导审批'));
+  assert.ok(promptRes.prompt.includes('严禁在正文中出现任何文档章节编号'));
+  assert.ok(promptRes.prompt.includes('严禁暴露内部编写或审稿过程'));
+  assert.ok(promptRes.prompt.includes(pubDocs[0].docId));
+  assert.ok(promptRes.prompt.includes(pubDocs[1].docId));
+
+  const tools = buildWorkbenchTools(svc);
+  const listTool = tools.find((item) => item.name === 'forge_workbench_oa_req_docs_list');
+  const proposeTool = tools.find((item) => item.name === 'forge_workbench_oa_req_propose');
+  assert.ok(listTool && proposeTool);
+  const parseToolJson = (res) => JSON.parse(res.content[0].text);
+
+  // 4. 只读工具 forge_workbench_oa_req_docs_list 返回当前用户未提出文档
+  const listOut = parseToolJson(await listTool.execute({}));
+  assert.equal(listOut.ok, true);
+  assert.ok(listOut.total >= 2);
+  assert.ok(listOut.items.some((d) => d.docId === pubDocs[0].docId));
+
+  // 5. 未确认门禁：默认 submit 模式下 confirmed !== true 必须拒绝且不修改服务端状态
+  const unconfirmed = parseToolJson(await proposeTool.execute({
+    confirmed: false,
+    docs: [{ docId: pubDocs[0].docId, name: pubDocs[0].name }],
+    requirementName: '示例OA需求',
+    demandBackground: '示例背景',
+    description: '示例概述',
+  }));
+  assert.equal(unconfirmed.ok, false);
+  assert.equal(unconfirmed.code, ERROR_CODES.BAD_REQUEST);
+
+  // 5.5 只读草稿模式：mode="draft" + confirmed=false 不触发上游写接口，返回 oaDraft 供会话内渲染交互式审批单
+  const draftRes = parseToolJson(await proposeTool.execute({
+    mode: 'draft',
+    confirmed: false,
+    docs: pubDocs.slice(0, 2),
+    requirementName: '示例统一对账与清分联合改造需求',
+    demandBackground: '基于两份已发版需求文档背景：解决多渠道人工核对耗时问题。',
+    description: '建设自动化对账任务调度并扩展清分统计报表导出能力。',
+    assignDate: '2026-12-23',
+  }));
+  assert.equal(draftRes.ok, true);
+  assert.equal(draftRes.mode, 'draft');
+  assert.ok(draftRes.oaDraft?.draftId?.startsWith('oa_draft_'));
+  assert.equal(draftRes.oaDraft.docs.length, 2);
+  assert.equal(draftRes.oaDraft.requirementName, '示例统一对账与清分联合改造需求');
+  assert.equal(draftRes.oaDraft.assignDate, '2026-12-23');
+  // 确认草稿模式零副作用：两份文档仍在未提出清单中
+  const stillProposable = parseToolJson(await listTool.execute({}));
+  assert.equal(stillProposable.items.some((d) => d.docId === pubDocs[0].docId), true);
+  assert.equal(stillProposable.items.some((d) => d.docId === pubDocs[1].docId), true);
+
+  // 6. 确认提交（多文档合并提 OA）：执行 createBusinessTask + demandSynchronization 成功
+  const proposed = parseToolJson(await proposeTool.execute({
+    confirmed: true,
+    docs: pubDocs.slice(0, 2),
+    requirementName: '示例统一对账与清分联合改造需求',
+    demandBackground: '基于两份已发版需求文档背景：解决多渠道人工核对耗时问题。',
+    description: '建设自动化对账任务调度并扩展清分统计报表导出能力。',
+    assignDate: '2026-12-23',
+  }));
+  assert.equal(proposed.ok, true);
+  assert.ok(proposed.busReqId.startsWith('9100000'));
+  assert.equal(proposed.docCount, 2);
+  assert.equal(proposed.flag, true);
+  assert.equal(proposed.reusedBusReqId, false);
+  assert.equal(proposed.assignTime, '2026-12-23 00:00:00');
+
+  // 提交成功后，这两份文档变为已提出（1002235），不再出现在 listReqDoc 未提出清单中
+  const afterSubmit = parseToolJson(await listTool.execute({}));
+  assert.equal(afterSubmit.items.some((d) => d.docId === pubDocs[0].docId), false);
+  assert.equal(afterSubmit.items.some((d) => d.docId === pubDocs[1].docId), false);
+
+  // 经 OA 回调 invalid 回退 1002234 后，文档重新恢复可提状态
+  const invalidCb = await (await fetch(`${baseUrl}/rdp/vpgatway/vrmprovider/rms/api/syncOAReqStatus`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ phase: 'invalid', docIds: pubDocs[0].docId }),
+  })).json();
+  assert.equal(invalidCb.infocode, 'VP000000');
+  const afterInvalid = parseToolJson(await listTool.execute({}));
+  assert.equal(afterInvalid.items.some((d) => d.docId === pubDocs[0].docId), true);
+
+  // 7. 第一步建单成功但第二步同步失败时，必须安全回传 busReqId；随后传 busReqId 仅重试第二步直接成功
+  let failSyncOnce = true;
+  let createCallCount = 0;
+  let syncCallCount = 0;
+  const retrySvc = createWorkbenchService({
+    config,
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+    fetchImpl: async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/vrm/business/createBusinessTask')) {
+        createCallCount += 1;
+        assert.ok(init?.body instanceof FormData, 'createBusinessTask 必须使用 FormData (multipart/form-data)');
+        const sparam = JSON.parse(String(init.body.get('sparam') ?? '{}'));
+        assert.equal(sparam.rbrproposerperson, '9000000001');
+        assert.equal(sparam.sfileinifo, '');
+        assert.ok(sparam.sbussinessname);
+      }
+      if (urlStr.includes('/rms/dataSync/demandSynchronization')) {
+        syncCallCount += 1;
+        assert.ok(init?.body instanceof FormData, 'demandSynchronization 必须使用 FormData (multipart/form-data)');
+        if (failSyncOnce) {
+          failSyncOnce = false;
+          const headers = new Headers(init?.headers ?? {});
+          headers.set('x-mock-oa-fail', '1');
+          return globalThis.fetch(url, { ...init, headers });
+        }
+      }
+      return globalThis.fetch(url, init);
+    },
+  });
+  t.after(() => retrySvc.dispose());
+  const retryProposeTool = buildWorkbenchTools(retrySvc).find((item) => item.name === 'forge_workbench_oa_req_propose');
+
+  const firstAttempt = parseToolJson(await retryProposeTool.execute({
+    confirmed: true,
+    docs: [{ docId: pubDocs[0].docId, name: pubDocs[0].name }],
+    requirementName: '示例重试链路需求',
+    demandBackground: '示例重试背景',
+    description: '示例重试概述',
+  }));
+  assert.equal(firstAttempt.ok, false);
+  assert.ok(firstAttempt.busReqId, '第一步成功第二步失败时必须回传已创建的 busReqId');
+  assert.equal(firstAttempt.failedStep, 'demandSynchronization');
+  assert.equal(createCallCount, 1);
+  assert.equal(syncCallCount, 1);
+
+  const secondAttempt = parseToolJson(await retryProposeTool.execute({
+    confirmed: true,
+    busReqId: firstAttempt.busReqId,
+    docs: [{ docId: pubDocs[0].docId, name: pubDocs[0].name }],
+  }));
+  assert.equal(secondAttempt.ok, true);
+  assert.equal(secondAttempt.busReqId, firstAttempt.busReqId);
+  assert.equal(secondAttempt.reusedBusReqId, true);
+  assert.equal(createCallCount, 1, '携带 busReqId 重试第二步时绝不得重复调用 createBusinessTask');
+  assert.equal(syncCallCount, 2);
+});
+
+test('业务需求文档上传链路：目录树与限额解析、useAuth=2 校验、本地上传与交付物 ai_doc_flag=1 上传、VP203 报错透传及列表可见', async (t) => {
+  const baseUrl = await startMockServerProcess(t);
+  const config = validateConfig({ enabled: true, apiBaseUrl: baseUrl, authMode: 'iam', requestTimeoutMs: 5000 });
+
+  const capturedSaveParams = [];
+  const svc = createWorkbenchService({
+    config,
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+    fetchImpl: async (url, init) => {
+      if (String(url).includes('/vrm/doc/saveDoc') && init?.body instanceof FormData) {
+        capturedSaveParams.push(JSON.parse(String(init.body.get('sparam') ?? '{}')));
+      }
+      return globalThis.fetch(url, init);
+    },
+  });
+  t.after(() => svc.dispose());
+
+  // 1. 拉取目录树与上传限额，自动定位默认目录 /业务需求文档（零硬编码 ID）
+  const meta = await svc.getRmpUploadMeta();
+  assert.equal(meta.ok, true);
+  assert.equal(meta.docType.value, '1');
+  assert.equal(meta.maxFileSizeMb, 100);
+  assert.equal(meta.defaultFolder.path, '/业务需求文档');
+  assert.equal(meta.defaultFolder.id, 'ID-FOLDER-BIZ-001');
+  const bizLineNode = meta.folderTree.childFolders[0].childFolders[0];
+  assert.equal(bizLineNode.useAuth, 0);
+  assert.equal(bizLineNode.selectable, false, 'useAuth !== 2 的分组目录不可点选');
+  assert.equal(bizLineNode.childFolders[0].selectable, true, 'useAuth === 2 的部门子目录可选');
+
+  // 2. 非法扩展名与无权目录（useAuth !== 2）拦截
+  await assert.rejects(
+    () => svc.uploadBusinessReqDoc({ fileBuffer: Buffer.from('hello'), fileName: 'readme.pdf' }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST,
+  );
+  await assert.rejects(
+    () => svc.uploadBusinessReqDoc({
+      fileBuffer: Buffer.from('PK\x03\x04dummy'),
+      fileName: '示例业务需求.docx',
+      folderId: 'ID-FOLDER-BIZ-002',
+    }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('useAuth=2'),
+  );
+
+  // 3. 常规本地上传（默认 /业务需求文档，不设 ai_doc_flag）
+  const localOut = await svc.uploadBusinessReqDoc({
+    fileBuffer: Buffer.from('PK\x03\x04local-docx-content'),
+    fileName: '示例本地上传业务需求说明书.docx',
+  });
+  assert.equal(localOut.ok, true);
+  assert.ok(localOut.docId.startsWith('ID-MOCK-UP-'));
+  assert.equal(localOut.aiDocFlag, false);
+  assert.equal(localOut.folder.id, 'ID-FOLDER-BIZ-001');
+  assert.equal(localOut.portalUrl, `${baseUrl}/rdp/#/createRequirement/detail?docId=${localOut.docId}`);
+  assert.equal(capturedSaveParams[0].idoc_type, '1');
+  assert.equal(capturedSaveParams[0].ai_doc_flag, undefined);
+  assert.equal(capturedSaveParams[0].rfolder, 'ID-FOLDER-BIZ-001');
+  assert.equal(capturedSaveParams[0].screaterequirementcp.file_label, '示例本地上传业务需求说明书.docx');
+
+  // 上传成功后在「我的需求文档」列表中立刻可见
+  const mineAfterUpload = await svc.listMyReqDocs({ scope: 'mine', currentPage: 1, numPerPage: 10 });
+  assert.equal(mineAfterUpload.items[0].docId, localOut.docId);
+
+  // 4. 需求澄清交付卡片场景（aiDocFlag=true + 用户改选子目录 ID-FOLDER-BIZ-003，不传 aidoctplDocId）
+  const aiOut = await svc.uploadBusinessReqDoc({
+    fileBuffer: Buffer.from('PK\x03\x04ai-docx-content'),
+    fileName: '示例AI生成业务需求说明书.docx',
+    folderId: 'ID-FOLDER-BIZ-003',
+    aiDocFlag: true,
+    docTitle: '示例AI生成业务需求说明书',
+  });
+  assert.equal(aiOut.ok, true);
+  assert.equal(aiOut.aiDocFlag, true);
+  assert.equal(aiOut.folder.path, '/业务需求文档/示例业务线1/示例部门1');
+  assert.equal(capturedSaveParams[1].ai_doc_flag, '1');
+  assert.equal(capturedSaveParams[1].icreate_type, '3');
+  assert.equal(capturedSaveParams[1].idoc_type, '1');
+  assert.equal(capturedSaveParams[1].rfolder, 'ID-FOLDER-BIZ-003');
+  assert.equal('aidoctplDocId' in capturedSaveParams[1], false);
+
+  // 5. 上游 VP203 修订模式业务错误（HTTP 500 + JSON 壳）必须精准透传中文提示
+  await assert.rejects(
+    () => svc.uploadBusinessReqDoc({
+      fileBuffer: Buffer.from('PK\x03\x04revise'),
+      fileName: '示例_REVISE_ERR_需求说明书.docx',
+    }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('修订模式') && err.message.includes('VP203'),
+  );
+
+  // 6. 同源 HTTP 路由 GET /rmp/upload-meta 与 POST /rmp/docs/upload 二进制上传
+  const httpApi = createWorkbenchHttpApi(svc, {
+    getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
+  });
+  const metaRes = await httpApi.dispatch({
+    method: 'GET',
+    pathname: '/api/forge-devops-workbench/rmp/upload-meta',
+    headers: { 'x-forge-workbench-request': '1' },
+  });
+  assert.equal(metaRes.status, 200);
+  assert.equal(metaRes.body.defaultFolder.path, '/业务需求文档');
+
+  const uploadHttpRes = await httpApi.dispatch({
+    method: 'POST',
+    pathname: '/api/forge-devops-workbench/rmp/docs/upload',
+    params: new URLSearchParams({ fileName: 'HTTP上传测试.docx', folderId: 'ID-FOLDER-BIZ-004' }),
+    headers: { 'x-forge-workbench-request': '1', 'content-type': 'application/octet-stream' },
+    rawBody: Buffer.from('PK\x03\x04http-upload-bytes'),
+  });
+  assert.equal(uploadHttpRes.status, 200);
+  assert.equal(uploadHttpRes.body.ok, true);
+  assert.equal(uploadHttpRes.body.folder.id, 'ID-FOLDER-BIZ-004');
 });

@@ -12,7 +12,7 @@ import { bindConnectionAdmission } from '@heluo/forge-enterprise-bundle/connecti
 import { createWorkbenchHttpApi, toNodeRoute, WORKBENCH_API_PREFIX } from './http.mjs';
 import { createPreferencesStore } from './shared/preferences.mjs';
 import { createRuntimeConfigStore } from './shared/runtime-config.mjs';
-import { registerReqClarifySkill } from './domains/requirement/req-clarify-skill.mjs';
+import { registerDocgenSkill } from './domains/requirement/req-clarify-skill.mjs';
 import { createWorkbenchService } from './service.mjs';
 import { buildWorkbenchTools } from './tools.mjs';
 
@@ -166,7 +166,7 @@ export function apply(ctx, rawConfig = {}) {
     mountedSkills = skillsSvc;
     let handle = null;
     try {
-      handle = registerReqClarifySkill(skillsSvc, { logger: logEvent });
+      handle = registerDocgenSkill(skillsSvc, { logger: logEvent });
     } catch (err) {
       if (mountedSkills === skillsSvc) mountedSkills = null;
       warnEvent('workbench.skills.register_failed', { reason: String(err?.message ?? err) });

@@ -15,7 +15,10 @@ import { ERROR_CODES, WorkbenchError } from '../../shared/errors.mjs';
 
 /** 与 DSH 宿主 `BUNDLED_SKILL_RANK` 对齐（rc.5 `dsh-skill`）。 */
 export const BUNDLED_SKILL_RANK = 600;
+/** 旧需求澄清 Skill 代码级静默开关：保留源码与导出，默认不随宿主激活注册。 */
+export const LEGACY_REQ_CLARIFY_ENABLED = false;
 export const REQ_CLARIFY_SKILL_NAME = 'req-clarify';
+export const DOP_REQ_DOCGEN_SKILL_NAME = 'dop-req-docgen';
 export const REQ_CLARIFY_PROVIDER_NAME = 'forge-devops-workbench-skills';
 export const DEFAULT_SKILLS_ROOT = resolve(
   fileURLToPath(new URL('../../../skills', import.meta.url)),
@@ -114,34 +117,54 @@ export function parseSkillFrontmatter(rawText, { expectedName = REQ_CLARIFY_SKIL
   };
 }
 
-/**
- * 从包内或指定目录读取并校验 `req-clarify/SKILL.md`。
- *
- * @param {{ skillsRoot?: string }} [options]
- */
-export function loadReqClarifySkill({ skillsRoot = DEFAULT_SKILLS_ROOT } = {}) {
+function loadBundledSkillByName(skillName, whenToUse, { skillsRoot = DEFAULT_SKILLS_ROOT } = {}) {
   const rootDir = resolve(skillsRoot || DEFAULT_SKILLS_ROOT);
-  const skillDir = join(rootDir, REQ_CLARIFY_SKILL_NAME);
+  const skillDir = join(rootDir, skillName);
   const skillFile = join(skillDir, 'SKILL.md');
   if (!existsSync(skillFile)) {
-    throw new WorkbenchError(ERROR_CODES.NOT_FOUND, `缺少随包 Skill 文件: ${REQ_CLARIFY_SKILL_NAME}/SKILL.md`);
+    throw new WorkbenchError(ERROR_CODES.NOT_FOUND, `缺少随包 Skill 文件: ${skillName}/SKILL.md`);
   }
 
   const rawText = readFileSync(skillFile, 'utf8');
   const { frontmatter, body } = parseSkillFrontmatter(rawText, {
-    expectedName: REQ_CLARIFY_SKILL_NAME,
+    expectedName: skillName,
   });
 
   return Object.freeze({
     name: frontmatter.name,
     description: frontmatter.description,
-    whenToUse:
-      '当用户从工作台「需求澄清与编写」发起需求梳理、在主对话附带文档或原型截图讨论需求、或使用 /req-clarify 期望产出一份结构化 Word（.docx）需求文档时加载。',
+    whenToUse,
     body,
     path: skillFile,
     resourceBase: Object.freeze({ kind: 'directory', path: skillDir }),
     bytes: Buffer.byteLength(body, 'utf8'),
   });
+}
+
+/**
+ * 从包内或指定目录读取并校验旧版 `req-clarify/SKILL.md`（代码级静默保留）。
+ *
+ * @param {{ skillsRoot?: string }} [options]
+ */
+export function loadReqClarifySkill({ skillsRoot = DEFAULT_SKILLS_ROOT } = {}) {
+  return loadBundledSkillByName(
+    REQ_CLARIFY_SKILL_NAME,
+    '当用户从工作台「需求澄清与编写」发起需求梳理、在主对话附带文档或原型截图讨论需求、或使用 /req-clarify 期望产出一份结构化 Word（.docx）需求文档时加载。',
+    { skillsRoot },
+  );
+}
+
+/**
+ * 从包内或指定目录读取并校验新版业务需求工作区 Skill `dop-req-docgen/SKILL.md`。
+ *
+ * @param {{ skillsRoot?: string }} [options]
+ */
+export function loadDocgenSkill({ skillsRoot = DEFAULT_SKILLS_ROOT } = {}) {
+  return loadBundledSkillByName(
+    DOP_REQ_DOCGEN_SKILL_NAME,
+    '当用户从工作台「业务需求文档工作区」发起业务需求多轮澄清、逐章成文、单章润色、可选金鱼独立评审（EGM）并落库 RDP，或使用 /dop-req-docgen 时加载。',
+    { skillsRoot },
+  );
 }
 
 function matchesSkillRequest(request, expectedName) {
@@ -158,14 +181,7 @@ function matchesSkillRequest(request, expectedName) {
   return request.name === expectedName;
 }
 
-/**
- * 向 DSH 宿主 `ctx.skills` 幂等注册随包 `req-clarify` Skill。
- * 优先走 `registerProvider` 懒加载；仅支持 `register` 时优雅回退直接注册；缺少服务时安全跳过不报错。
- *
- * @param {object | null | undefined} skillsSvc
- * @param {{ skillsRoot?: string, logger?: Function }} [options]
- */
-export function registerReqClarifySkill(skillsSvc, { skillsRoot = DEFAULT_SKILLS_ROOT, logger } = {}) {
+function registerLoadedSkill(skillsSvc, loaded, { logger } = {}) {
   if (
     !skillsSvc
     || (typeof skillsSvc.registerProvider !== 'function' && typeof skillsSvc.register !== 'function')
@@ -173,17 +189,16 @@ export function registerReqClarifySkill(skillsSvc, { skillsRoot = DEFAULT_SKILLS
     return Object.freeze({
       registered: false,
       mode: 'unavailable',
-      skillName: REQ_CLARIFY_SKILL_NAME,
+      skillName: loaded.name,
       dispose: () => {},
     });
   }
 
   const existing = activeRegistrations.get(skillsSvc);
-  if (existing) {
+  if (existing && existing.skillName === loaded.name) {
     return existing;
   }
 
-  const loaded = loadReqClarifySkill({ skillsRoot });
   const policy = Object.freeze({
     modelInvocable: true,
     userInvocable: true,
@@ -266,4 +281,49 @@ export function registerReqClarifySkill(skillsSvc, { skillsRoot = DEFAULT_SKILLS
   });
 
   return handle;
+}
+
+/**
+ * 向 DSH 宿主 `ctx.skills` 幂等注册旧版随包 `req-clarify` Skill（代码级静默，仅显式调用时使用）。
+ *
+ * @param {object | null | undefined} skillsSvc
+ * @param {{ skillsRoot?: string, logger?: Function }} [options]
+ */
+export function registerReqClarifySkill(skillsSvc, { skillsRoot = DEFAULT_SKILLS_ROOT, logger } = {}) {
+  if (
+    !skillsSvc
+    || (typeof skillsSvc.registerProvider !== 'function' && typeof skillsSvc.register !== 'function')
+  ) {
+    return Object.freeze({
+      registered: false,
+      mode: 'unavailable',
+      skillName: REQ_CLARIFY_SKILL_NAME,
+      dispose: () => {},
+    });
+  }
+  const loaded = loadReqClarifySkill({ skillsRoot });
+  return registerLoadedSkill(skillsSvc, loaded, { logger });
+}
+
+/**
+ * 向 DSH 宿主 `ctx.skills` 幂等注册默认活跃的业务需求文档工作区 Skill (`dop-req-docgen`)。
+ * 旧版 `req-clarify` 保持代码级静默不默认挂载。
+ *
+ * @param {object | null | undefined} skillsSvc
+ * @param {{ skillsRoot?: string, logger?: Function }} [options]
+ */
+export function registerDocgenSkill(skillsSvc, { skillsRoot = DEFAULT_SKILLS_ROOT, logger } = {}) {
+  if (
+    !skillsSvc
+    || (typeof skillsSvc.registerProvider !== 'function' && typeof skillsSvc.register !== 'function')
+  ) {
+    return Object.freeze({
+      registered: false,
+      mode: 'unavailable',
+      skillName: DOP_REQ_DOCGEN_SKILL_NAME,
+      dispose: () => {},
+    });
+  }
+  const loaded = loadDocgenSkill({ skillsRoot });
+  return registerLoadedSkill(skillsSvc, loaded, { logger });
 }
