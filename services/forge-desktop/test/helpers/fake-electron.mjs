@@ -98,7 +98,7 @@ export function employeePackage(directory, { version = '1.2.3', cli = false, cli
 }
 
 /** A stand-in for the Electron interface that records what the shell does with it. */
-function fakeElectron({ lock = true, tray = true, notificationsSupported = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, displays, foreground = true, iamFetch, answers: dialogAnswers = [], dialogGate, userDataDir, isPackaged = false, shortcutFails = false, loginItemFails = false, exePath = '/apps/electron', executeJavaScript: executeJavaScriptImpl } = {}) {
+function fakeElectron({ lock = true, tray = true, notificationsSupported = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, displays, foreground = true, iamFetch, answers: dialogAnswers = [], dialogGate, userDataDir, isPackaged = false, shortcutFails = false, loginItemFails = false, exePath = '/apps/electron', executeJavaScript: executeJavaScriptImpl, displaySources: displaySourcesOf = [], mediaAccess = {} } = {}) {
   const log = [];
   const handlers = {};
   const windows = [];
@@ -115,6 +115,9 @@ function fakeElectron({ lock = true, tray = true, notificationsSupported = true,
   const loginItems = [];
   const shortcuts = new Map();
   const ipc = {};
+  const sourceRequests = [];
+  let displaySources = displaySourcesOf;
+  let sourceFailure = null;
   let answers = [...dialogAnswers];
   let nextPageId = 1;
   let shortcutRefused = shortcutFails;
@@ -398,6 +401,10 @@ function fakeElectron({ lock = true, tray = true, notificationsSupported = true,
       setDevicePermissionHandler(handler) {
         this.device = handler;
       },
+      setDisplayMediaRequestHandler(handler, options) {
+        this.displayMedia = handler;
+        this.displayMediaOptions = options;
+      },
       clearStorageData: async function () { this.storageCleared = true; },
       clearCache: async function () { this.cacheCleared = true; },
       closeAllConnections: async function () { this.connectionsClosed = true; },
@@ -534,6 +541,18 @@ function fakeElectron({ lock = true, tray = true, notificationsSupported = true,
     },
     clipboard: { writeText: (text) => copies.push(text) },
     powerMonitor: new EventEmitter(),
+    // What the system lists as screens and windows, and how its media access answers; a test sets both.
+    desktopCapturer: {
+      getSources: async (request) => {
+        sourceRequests.push(request);
+        if (sourceFailure !== null) throw new Error(sourceFailure);
+        const listed = typeof displaySources === 'function' ? displaySources() : displaySources;
+        return listed.map((source) => ({ ...source }));
+      },
+    },
+    systemPreferences: {
+      getMediaAccessStatus: (type) => mediaAccess?.[type],
+    },
   };
   return {
     electron,
@@ -556,8 +575,11 @@ function fakeElectron({ lock = true, tray = true, notificationsSupported = true,
     loginItems,
     shortcuts,
     unregisterAllCount: () => unregisterAllCount,
+    sourceRequests,
     setShortcutFails: (value) => { shortcutRefused = Boolean(value); },
     setLoginItemFails: (value) => { loginItemRefused = Boolean(value); },
+    setDisplaySources: (list) => { displaySources = typeof list === 'function' ? list : () => list; },
+    setSourceFailure: (message) => { sourceFailure = message; },
     triggerShortcut: (accelerator) => shortcuts.get(accelerator)?.(),
     emitThemeUpdated: (dark) => {
       nativeTheme.shouldUseDarkColors = dark;
@@ -681,7 +703,7 @@ export function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-export function world(t, { electron = {}, installer, executeJavaScript, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, installTimingPath, probeInstallEnvironment, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamSessionMetaPath, windowStatePath, preferencesPath, argv, isPackaged, allowDevTools, userEnv, homeDir, execPath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer, iamChannel, notifyChannel, desktopIam, disableWaitGame, waitGameHandoffCeilingMs, contextActionRetryDelayMs, contextActionMaxAttempts, contextActionCoalesceMs, telemetry } = {}) {
+export function world(t, { electron = {}, installer, executeJavaScript, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, installTimingPath, probeInstallEnvironment, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, displayPickerPage, osRelease, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamSessionMetaPath, windowStatePath, preferencesPath, argv, isPackaged, allowDevTools, userEnv, homeDir, execPath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer, iamChannel, notifyChannel, desktopIam, disableWaitGame, waitGameHandoffCeilingMs, contextActionRetryDelayMs, contextActionMaxAttempts, contextActionCoalesceMs, telemetry } = {}) {
   const fx = fakeElectron({
     ...electron,
     ...(executeJavaScript === undefined ? {} : { executeJavaScript }),
@@ -764,6 +786,8 @@ export function world(t, { electron = {}, installer, executeJavaScript, bindHost
     trayIcon: '/apps/tray.png',
     statusPage: '/brand/status.html',
     updatePage,
+    ...(displayPickerPage === undefined ? {} : { displayPickerPage }),
+    ...(osRelease === undefined ? {} : { osRelease }),
     updateStatePath,
     updateProcessRunning,
     log: shellLog,

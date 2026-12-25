@@ -2,7 +2,7 @@
 
 > 本目录存放面向真实 DSH 宿主、隔离 profile、Electron 桌面壳与合成服务端（Mock IAM/网关/DOP）的可复跑探针脚本，用于将设计中的“待实测”边界转化为可复现本地证据。除按 IAM 本地模拟验收指南启动已安装测试包的 `run-installed-mock-iam.mjs` 会读取当前 `heluo-desktop` 生效配置并启动本机 App 外，探针均使用独立临时目录或回环地址，不触碰用户日常 profile，也不替代真实企业生产环境联调。
 
-## 脚本全量索引（34 个脚本 + `fixtures/`）
+## 脚本全量索引（35 个脚本 + `fixtures/`）
 
 | 分类 | 文件 | 用途 | 常用入口 |
 |---|---|---|---|
@@ -28,6 +28,7 @@
 | | `issue100-user-agent-probe.mjs` | 真实 `llm/stream → pi-ai → loopback` 线路核验 UA 与请求头 | `node scripts/probe/issue100-user-agent-probe.mjs` |
 | 桌面壳与内置运行时 | `run-primary-runtime-probe.mjs` / `primary-runtime-probe-plugin.mjs` / `packed-runtime-facts.mjs` | 验证内置运行时在 `web` profile 与 `.app` 包内到达 agent 的全链路与归档事实 | `node scripts/probe/run-primary-runtime-probe.mjs --resources <dir>` |
 | | `run-desktop-shell-chrome-probe.mjs` | 用锁定 Electron 运行真实 `shell.mjs` 验证首启页、无边框避让、托盘退出与事件日志 | `services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shell-chrome-probe.mjs` |
+| | `run-desktop-shell-display-capture-probe.mjs` | 用锁定 Electron 运行真实 `shell.mjs` 验证工作台屏幕采集的放行与回绝、壳自绘的屏幕选择器与只交付视频 | `services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shell-display-capture-probe.mjs` |
 | 研发工具与专家插件 | `devops-read-probe.mjs` / `devops-reader-probe-plugin.mjs` | 宿主管线端到端验证 `@heluo/forge-plugin-devops` 只读工具经策略门禁到达适配器 | `node scripts/probe/devops-read-probe.mjs` |
 | | `mock-dop-server.mjs` | 127.0.0.1 离线 DOP/RMP 分域 HTTP 挡板（裸 Authorization / RMP `_tk` SSO） | `node scripts/probe/mock-dop-server.mjs` |
 | | `verify-dual-entry-association.mjs` | DOP/Gitee 双入口权威关联与需求版本只读取证（合成回归 / 企业授权） | `node scripts/probe/verify-dual-entry-association.mjs --mode synthetic` |
@@ -176,6 +177,14 @@ services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shel
 ```
 
 须用 Electron 启动（用 `node` 启动将返回退出码 `2`），无需员工包与 `dsh`。核验首启页可见性、无系统标题栏与顶部拖拽、原生窗口控制按钮避让（macOS 侧栏上内边距 38px / Windows 顶栏 ≥138px）、关窗隐藏、托盘恢复/打开日志/无确认退出，以及事件日志脱敏无令牌。macOS 上进程获辅助功能信任时，另以系统鼠标事件双击窗口顶边拖拽带与侧栏避让区，核验窗口缩放并回到原尺寸、拖拽带以下的双击仍到达页面，并单击两条拖拽带里的按钮，核验控件照常可点；信任只询问不弹窗，未获信任时这 7 项标为未询问，退出码不受影响。设计矩阵见[桌面壳详细设计 §10](../../docs/design/services/desktop-shell.md#10-测试矩阵)。
+
+### 桌面壳屏幕采集（`run-desktop-shell-display-capture-probe.mjs`）
+
+```sh
+services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shell-display-capture-probe.mjs
+```
+
+须用 Electron 启动，无需员工包与 `dsh`。核验工作台页面的屏幕采集：无手势的请求被回绝（`NO_GESTURE`）、摄像头与同源子框架被拒；带手势的请求打开壳的选择器（模态、加固配置、只加载壳页面、列出本机屏幕与窗口）；Esc 取消不交付；选定一个来源后页面拿到 1 路视频与 0 路音频；日志只记事件与原因码。探针把 `osRelease` 设为 macOS 14，以走壳的选择器而不是 macOS 15 的系统选择器；选定后会短暂采集一次屏幕并立即停止，不保存任何画面。macOS 未授权屏幕录制时「选定后交付」一项记为未询问。记录见[小原会议实现与验证记录](../../docs/design/verification/forge-meeting.md)。
 
 ---
 

@@ -142,8 +142,8 @@ test('桌面入口从 ASAR 固定相对路径延迟加载同源核验器', async
   assert.equal(pairedVerifier(main.replaceAll("'./init-enterprise-plugin.mjs'", 'assets.installerPath')), false);
 });
 
-/** Loaded where each is first used — a sign-in or a trusted open asked for, a diagnosis run, an updater at hand — and never on the way to the window. */
-export const ON_DEMAND_MODULES = ['iam-login.mjs', 'auth-frame.mjs', 'trusted-open.mjs', 'iam-window-size.mjs', 'iam-probe.mjs', 'updater.mjs', 'update-notice-state.mjs'];
+/** Loaded where each is first used — a sign-in or a trusted open asked for, a screen to choose, a diagnosis run, an updater at hand — and never on the way to the window. */
+export const ON_DEMAND_MODULES = ['iam-login.mjs', 'auth-frame.mjs', 'trusted-open.mjs', 'iam-window-size.mjs', 'iam-probe.mjs', 'updater.mjs', 'update-notice-state.mjs', 'display-picker.mjs'];
 
 /** The modules a source imports as it is evaluated — `import … from`, `export … from`, a bare `import '…'` — and never `import(…)`. */
 export function staticImports(source) {
@@ -203,7 +203,7 @@ export function entryProblems(main, cli, layout) {
   if (!/dshEntry: join\(resources, \.\.\.APP_ARCHIVE_PARTS, \.\.\.DSH_ENTRY_PARTS\)/u.test(cli)) problems.push('the embedded runtime entry must be looked for inside the archive');
   if (!/const DSH_ENTRY = join\(process\.resourcesPath, \.\.\.APP_ARCHIVE_PARTS, \.\.\.DSH_ENTRY_PARTS\);/u.test(main)) problems.push('main.mjs must look for the embedded runtime entry inside the archive');
   // The entries' paths are the layout's, never spelled out here.
-  if (!/\{ APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts, windowIconParts \} from '\.\/layout\.mjs'/u.test(main)) {
+  if (!/\{ APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, DISPLAY_PICKER_PAGE_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts, windowIconParts \} from '\.\/layout\.mjs'/u.test(main)) {
     problems.push('main.mjs must read the resource paths from layout.mjs');
   }
   if (/'pnpm', 'bin'|'node_modules', '@deepseek-ai'|'primary-runtime', 'dependencies'/u.test(`${main}\n${cli}`)) problems.push('resource paths must come from layout.mjs, not be inlined');
@@ -236,6 +236,9 @@ test('布局契约：main.mjs 消费 layout.mjs 的导出，不内联资源路�
   assert.match(main, /STATUS_PAGE_PARTS/u, 'main.mjs must read the setup page path from layout.mjs');
   assert.match(layout, /export const UPDATE_PAGE_PARTS/u);
   assert.match(main, /updatePage: join\(process\.resourcesPath, \.\.\.UPDATE_PAGE_PARTS\)/u);
+  // 屏幕选择器页面与另外两页同一条链：路径取自 layout.mjs，不内联。
+  assert.match(layout, /export const DISPLAY_PICKER_PAGE_PARTS/u);
+  assert.match(main, /displayPickerPage: join\(process\.resourcesPath, \.\.\.DISPLAY_PICKER_PAGE_PARTS\)/u);
 });
 
 test('入口契约：dsh 只经壳的入口启动（载荷 pnpm 由此交给 dsh），入口路径都取自 layout.mjs', async () => {

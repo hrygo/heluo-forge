@@ -44,7 +44,7 @@ export { guidanceFor } from './shell/messages.mjs';
  *   embeddedCommand: string, env?: object, resolveEnv?: Function, exec: Function, loadInstaller: Function, preflightDesktopDelivery?: Function,
  *   createRuntime: Function, spawnProfile: Function, verifyWorkspace?: (signal?: AbortSignal) => Promise<{foundation: boolean}>,
  *   runtimeOptions?: object, trayIcon?: string,
- *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
+ *   statusPage?: string, updatePage?: string, displayPickerPage?: string, osRelease?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, installTimingPath?: string, probeInstallEnvironment?: Function, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
  *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, windowStatePath?: string, preferencesPath?: string,

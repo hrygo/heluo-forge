@@ -38,7 +38,7 @@
 | `src/runtime.mjs` | dsh 子进程的生命周期状态机 | 解析输出、创建窗口 |
 | `src/launch-url.mjs` | 从子进程输出取 launch URL 并校验回环；给出这段输出里什么可以保留：地址不带查询串与片段，`token=` 不带值 | 启动进程 |
 | `src/loopback.mjs` | 回环地址的唯一判定 | 其他 URL 策略 |
-| `src/navigation.mjs` | 窗口对目标地址的处置判定与权限请求判定 | 窗口操作 |
+| `src/navigation.mjs` | 窗口对目标地址的处置判定、壳自带页面地址的校验（状态页与屏幕选择器的页内信号以此识别）与权限请求判定（剪贴板写入；屏幕采集只判是不是屏幕、是否来自可信主框架） | 窗口操作；采集请求的其余判定（`display-capture.mjs`） |
 | `src/shell-env.mjs` | 登录 shell 环境解析、合并与子进程环境净化；登录 shell 相对图形进程环境的差量，及其加密留存 | 启动 shell（由调用方注入） |
 | `src/process.mjs` | 一次性子命令的执行与超时；交给安装器的两个执行器 | 命令内容 |
 | `src/embedded-cli.mjs` | dsh 的唯一入口：以 Node 运行，把载荷的 Node 与 pnpm 作为包管理器交给 dsh 的命令行；dsh 自归档加载时，先装好物理路径层与 Windows Office 引擎按需解压钩子再链接 dsh | 窗口、托盘与首启判断 |
@@ -59,14 +59,16 @@
 | `src/updater.mjs` | 内网应用升级的状态机、更新源 URL 校验（默认 `https://`；包内配置 `allowInsecureHttp: true` 时另接受 `http://`，只认布尔 `true`）、清单解析（`latest*.yml`；`latest-linux.json` 按本机架构选取条目，缺本机架构的条目即判清单无效，不回落到另一种架构）与可选的 Ed25519 清单验签、块级差分（`.blockmap`）的区间合并、并发取块与回退整包判定、整包下载的断点续传判定（`.part`）、节流的下载进度报告与取消、SHA-512 校验判定，以及清单可选字段 `releaseNotes` 的纯文本整理 | 网络请求与文件落盘（由注入执行器执行）、直接触发进程退出 |
 | `src/update-notice-state.mjs` | 更新提示、延后时间与安装目标的本地记录，核对运行版本与已知安装进程状态 | 更新策略、制品校验与操作执行 |
 | `src/update-notice-view.mjs`、`resources/update.html` | 右上角本地浮层、独立沙箱、固定操作信号与焦点处理；下载进度的原位告知（只传数字）与更新摘要的纯文本列表 | 下载、停止工作台与安装权限 |
-| `src/shell.mjs` | 装配根：单实例锁、应用事件的接线与启动编排；企业登录与受信打开按需加载并各共用一个实例，登录会话池按员工包设置建立；把共享依赖（Electron 接口、状态、日志、登录服务、环境、耗时记录、员工包校验器）交给 `src/shell/` 下的控制器，并让它们经 `bridge` 彼此可达 | 写入状态、业务判断；会话池本身的建立与释放（`iam-session.mjs`） |
+| `src/display-capture.mjs` | 屏幕采集请求的判定与答复：请求帧、来源、用户手势、是否请求画面与单飞；macOS 15 及以上交给系统选择器，其余平台调用壳的选择器并交付用户选定的一个来源（只含视频）；macOS 15 以下系统已拒绝屏幕录制时给出设置指引；页面消失、窗口关闭时收尾在途请求 | 列出来源与画选择器窗口（`display-picker.mjs`）；权限请求的放行（`navigation.mjs` 与窗口控制器） |
+| `src/display-picker.mjs`、`resources/display-picker.html` | 壳自绘的屏幕选择器：按需加载的模态子窗口（零 preload、加固配置），以 `executeJavaScript` 把来源列表作为文本交给页面，页面只以自身文件的页内片段应答（选定序号、取消、去系统设置）；Esc 与关窗即取消；窗口几何随工作区裁剪 | 判定请求是否放行；来源列表与交付（`display-capture.mjs`） |
+| `src/shell.mjs` | 装配根：单实例锁、应用事件的接线与启动编排；企业登录、受信打开与屏幕选择器按需加载并各共用一个实例，登录会话池按员工包设置建立；把共享依赖（Electron 接口、状态、日志、登录服务、环境、耗时记录、员工包校验器）交给 `src/shell/` 下的控制器，并让它们经 `bridge` 彼此可达 | 写入状态、业务判断；会话池本身的建立与释放（`iam-session.mjs`） |
 | `src/shell/asset-verifier.mjs` | 一次启动的员工包校验：按清单摘要识别当前包，单飞复用同一次异步校验，缓存其可选展示与传输策略设置；重置或强制刷新时丢弃已有答案 | 完整性判定（`first-run.mjs`）；安装与首启 |
 | `src/shell/context.mjs` | 壳的状态容器：按唯一写入者分组的初始值 | 任何判定；状态的改写（各控制器只写自己的一组） |
 | `src/shell/lifecycle-controller.mjs` | 退出与致命失败：`quit`（先等首启安装、没人读的 profile 核对与命令行修复，中止并有界等待后台工具链对账，最后停 `heluo-desktop` 的本机服务）、`report`、更新交接后的退出；`quitting` 的唯一写入者 | 状态页内的失败呈现、更新策略 |
 | `src/shell/context-action-controller.mjs` | 系统菜单动作队列：受理冷启动、`second-instance` 解析出的动作，短窗口合并连续文件动作为单个去重请求（上限 16 路径）并按路径去重入队；工作区页面加载并就绪后经 `webContents.executeJavaScript` 调用页面 `window.__heluoDesktopAction` 有界重试投递，超时丢弃并记日志，不记路径 | 动作的工作区匹配、弹窗与草稿写入（由页面客户端插件执行） |
 | `src/shell/first-run-controller.mjs` | 首启与停住后的恢复：员工包校验与安装（在安装器源码与内置副本逐字节一致时传入 `runtimePatch` 并复用其通过门禁的核验结果）、首启标记、命令行工具及研发工具链的后台对账/修复、重试首启、重试工作台与重置桌面配置 | 安装细节（委托安装器）；工作台进程 |
 | `src/shell/workspace-controller.mjs` | 工作台的启动与停止：profile 核对（每次启动一份，与更新答案并行，或复用随包同源安装器带 `runtimePatch` 产出的通过结果）、运行时的创建、停止与有界等待、启动失败后的原地重试、首个工作台页面的加载，以及渲染进程结束后在存活服务上重载页面或重启已退出的服务；受信工作区页面的宿主重启请求先有界停止存活的本机宿主，再原地重试启动并保留窗口 | 更新策略、首启；请求来源与页面注入（窗口控制器）；重启文案与失败状态 |
-| `src/shell/window-controller.mjs` | 主窗口与内容视图：开窗、状态页与失败呈现、自愈信号的受理、导航、外链与权限处理器、尺寸与全屏跟随、焦点、更新浮层的快捷键入口，以及渲染进程结束与无响应的处置；工作区页面加载后注入受限桌面重启桥 | 更新策略；凭据；宿主进程停止与重启（工作台控制器）；重启失败呈现 |
+| `src/shell/window-controller.mjs` | 主窗口与内容视图：开窗、状态页与失败呈现、自愈信号的受理、导航、外链与权限处理器、屏幕采集请求处理器的注册与随窗口注销、尺寸与全屏跟随、焦点、更新浮层的快捷键入口，以及渲染进程结束与无响应的处置；工作区页面加载后注入受限桌面重启桥 | 更新策略；凭据；宿主进程停止与重启（工作台控制器）；重启失败呈现 |
 | `src/desktop-commands.mjs` | 桌面端统一命令模型（无 Electron 依赖）：单一事实源声明应用/托盘/帮助菜单命令、显隐与启用谓词、版本号规范化格式化、各界面变更修订键（revision key）及显式版本化工作台设置契约脚本（`window.__heluoDesktopCommand` v1） | 菜单渲染、窗口操作与状态写入 |
 | `src/shell/application-menu.mjs` | macOS 原生中文应用菜单薄适配层：消费 `desktop-commands.mjs` 的解析结果、保留系统原生 `role` 项，按修订键缓存重建并将点击统一转交 `dispatchCommand` | 命令状态判定、业务执行与窗口操作 |
 | `src/shell/tray-controller.mjs` | 统一菜单与托盘控制器：提供单一状态刷新入口（`syncMenus` / `refreshTray`）与统一命令分发器（`dispatchCommand`，含实时二次校验、同步/异步异常捕获与受控日志），按修订键增量更新托盘、macOS 应用菜单及 Windows/Linux 无托盘「帮助」菜单 | 更新判定、窗口内容 |
@@ -162,7 +164,9 @@ primaryRuntimeVariable(resources)   // { DSH_PRIMARY_RUNTIME: <resources>/primar
 
 ```js title="navigation：窗口边界"
 classifyTarget(url, { origin })  // 'load'（本机服务同源）| 'external'（http/https，交系统浏览器）| 'block'
-permissionAllowed(permission, details, isTrustedPage) // 仅接受通过调用方校验的主框架剪贴板写入
+permissionAllowed(permission, details, isTrustedPage) // 仅接受通过调用方校验的主框架剪贴板写入；权限检查只用它
+displayCaptureAllowed(permission, details, isTrustedPage) // 仅接受通过调用方校验的主框架屏幕采集（`media` 且 `mediaTypes` 为空）
+parseShellPageUrl(rawUrl, pagePath) // 页内导航地址是否就是壳自带的那个页面文件；不是则为 null
 ```
 
 ```js title="preferences 与 native-ux：桌面原生交互"

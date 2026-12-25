@@ -17,7 +17,7 @@
 | `package.json` | `devDependencies` 精确钉死 `electron@44.11.5` 与 `electron-builder@26.0.12`（`package-shape.test.mjs` 拒绝浮动版本；该版内置 Node 24.22.3 满足仓库 `>=24.22.3` 下限，并位于 dsh 原生加载器 `node-addon-require-builtin@0.1.10` 的 Electron 指纹白名单内；白名单外版本在宿主启动准备阶段失败）；`engines.dsh` 与锁定运行时一致，仓库离线单测无需安装 `electron` |
 | `runtime-lock.json` | 锁定 `@deepseek-ai/dsh` 与 `pnpm`（与根 `packageManager` 同版）制品的字节数与 SHA-256；`pnpm` 由内置运行时暂存器统一解包，应用内仅保留一份 |
 | `primary-runtime-lock.json` | 逐字节钉住上游同版本内置运行时载荷（Node.js 与根 `.node-version` 同版、CPython 及 Office Python wheel） |
-| `resources/status.html` / `resources/update.html` | 壳自带零 preload、零外链的本地品牌引导/失败诊断页与更新提示浮层页 |
+| `resources/status.html` / `resources/update.html` / `resources/display-picker.html` | 壳自带零 preload、零外链的本地品牌引导/失败诊断页、更新提示浮层页与屏幕选择器页 |
 | `enterprise-config.mjs` | 企业配置的声明，全仓库只此一份：登记每个发布配置键的归属、类别、落点与说明，只写键不写取值。出包工具链与检查器读取它，工作流的映射块由它生成；它不在 `files` 里，不随包分发，壳的运行时也不导入它。见[企业配置声明与读取机制](../../docs/architecture/enterprise-config.md) |
 
 > Electron 二进制与 builder 依赖可通过环境变量 `ELECTRON_MIRROR` / `ELECTRON_BUILDER_BINARIES_MIRROR` 指定镜像源（仅环境配置，不入库）。
@@ -48,7 +48,7 @@
 | | `src/shell/lifecycle-controller.mjs` | 退出与致命失败：`quit`、`report` 与更新交接后的退出 |
 | | `src/shell/first-run-controller.mjs` | 首启、命令行工具的登记与修复，以及各项重试 |
 | | `src/shell/workspace-controller.mjs` | 工作台的启动、停止、profile 核对与首个页面加载 |
-| | `src/shell/window-controller.mjs` | 主窗口与内容视图、状态页、导航与权限处理器 |
+| | `src/shell/window-controller.mjs` | 主窗口与内容视图、状态页、导航与权限处理器、屏幕采集请求处理器的注册与随窗口注销 |
 | | `src/desktop-commands.mjs` | 桌面端统一命令模型（纯模块）：声明跨平台命令、启用谓词、版本号格式化、修订键与显式工作台设置契约脚本（`window.__heluoDesktopCommand` v1） |
 | | `src/shell/application-menu.mjs` | macOS 原生中文应用菜单适配层：消费命令模型、保留原生 `role` 并按修订键缓存重建 |
 | | `src/shell/tray-controller.mjs` | 统一菜单与托盘控制器：单一刷新入口（`syncMenus` / `refreshTray`）与统一命令分发器（`dispatchCommand`），同步托盘、macOS 应用菜单与 Windows/Linux 无托盘「帮助」菜单 |
@@ -82,7 +82,9 @@
 | | `src/preferences.mjs` | `userData/preferences.json`（schema 1，0600 原子写入）的读取、校验与保存 |
 | 窗口、导航与更新 | `src/launch-url.mjs` | 解析 `dsh web: <url>` 行、识别端口冲突；`repeatable` 剥离查询串、片段与 `token=` 值 |
 | | `src/loopback.mjs` | 唯一回环地址判定（仅允许 `http://127.0.0.1:<port>`） |
-| | `src/navigation.mjs` | 导航与新窗口处置（外部 `http(s)` 交系统浏览器，其余与权限请求一律拒绝） |
+| | `src/navigation.mjs` | 导航与新窗口处置（外部 `http(s)` 交系统浏览器，其余拦截）、壳自带页面地址校验与权限请求判定（剪贴板写入；屏幕采集只判是不是屏幕与是否可信主框架） |
+| | `src/display-capture.mjs` | 屏幕采集请求的判定与答复：帧、来源、用户手势、画面与单飞；macOS 15 及以上交给系统选择器，其余平台调用壳的选择器并交付用户选定的一个来源（只含视频） |
+| | `src/display-picker.mjs` + `resources/display-picker.html` | 壳自绘的屏幕选择器（首次需要时加载）：模态加固窗口，来源以文本下发，页面只以自身文件的页内片段应答 |
 | | `src/lifecycle.mjs` | 关窗隐藏、托盘恢复与退出时序判定 |
 | | `src/renderer-health.mjs` | 渲染进程结束的滑动窗口、自动重载退避与无响应宽限状态机；时钟与定时器注入，不依赖 Electron |
 | | `src/window-chrome.mjs` | 平台无边框判定、原生控制按钮布局配色，以及向内容页注入顶部拖拽与按钮避让样式 |
@@ -130,7 +132,7 @@
 ## 运行边界
 
 - **独占 profile 与固定回环端口**：仅监听 `127.0.0.1:30810` 并独占 `heluo-desktop` profile（端口不与上游 `dsh web` 的默认 `3080` 相同，不共用官方 `desktop` profile），窗口 origin 跨启动不变以保留 `localStorage` 草稿与布局；会话位于 `$DSH_HOME` 顶层，同一 `$DSH_HOME` 下的其他 profile 可读到，企业凭据库按 OS 用户目录独立存放。
-- **窗口先行与安全隔离**：首启或初始化失败时先展示本地 `resources/status.html`（无 preload、无外链），托盘支持「重试企业配置」幂等续跑，不在企业补丁装配前暴露未打补丁的默认界面。所有内容视图与认证视图均启用 `contextIsolation` + `sandbox`、禁用 `nodeIntegration` 与 preload，权限请求一律拒绝。
+- **窗口先行与安全隔离**：首启或初始化失败时先展示本地 `resources/status.html`（无 preload、无外链），托盘支持「重试企业配置」幂等续跑，不在企业补丁装配前暴露未打补丁的默认界面。所有内容视图、认证视图与屏幕选择器均启用 `contextIsolation` + `sandbox`、禁用 `nodeIntegration` 与 preload。权限检查一律拒绝；权限请求只放行可信主框架的剪贴板写入，以及已完成加载的同源工作台主框架的屏幕采集——后者还须经采集请求处理器判定（帧、来源、用户手势、单飞）并由用户在壳的选择器（macOS 15 及以上为系统选择器）中选定，只交付视频，摄像头、麦克风与读取剪贴板仍拒绝。口径见[壳内认证与数据](../../docs/design/services/desktop-shell/02-iam-security-and-data.md)。
 - **渲染进程异常自愈**：工作台渲染进程结束（`crashed`/`oom`/`killed` 等，`clean-exit` 除外）时在 60 秒滑动窗口内至多自动重载 2 次（退避 1 秒、3 秒）；第 3 次停在 `status.html`，错误码 `RENDERER_CRASH_LOOP`，主操作「重新加载工作台」。重载只换页面，不停止仍在运行的 `dsh` 服务；服务已退出时改走工作台重试。加载期间发生的渲染进程结束也走同一恢复路径，不会误判为致命启动失败。更新操作期间的结束先挂起，更新流程结束而应用未退出时立即重载。工作台持续无响应超过 15 秒时照常计时；窗口在前台立即弹出「继续等待」/「重新加载工作台」，不在前台则等窗口重新获得焦点再提示。提示打开期间页面恢复，两个选项都不再生效。挂起的渲染进程在用户选择重载后先被强制结束，再走同一恢复路径立即重载页面，服务不重启；强制结束标记在一个短等待后自行失效。状态页自身渲染进程结束只重载一次，避免状态页循环。`status.html` 带严格 CSP 与 `prefers-reduced-motion` 适配。
 - **启动链路**：窗口与托盘先出现；更新检查随窗口发起、工作台启动前读取结论（命中强制更新不启动工作台；开窗时的答案超过 30 秒即重新请求）；profile 核对与更新检查并行，同一次启动只做一次并保留到工作台门禁；命令行登记文件先于 Host 启动落盘，PATH 暴露与工作台启动并行，缺失、陈旧或撤销的登记先于工作台补发，已与安装证据一致的登记不被并行核对改写。每次启动在工作台页面加载或失败后记一行 `startup.timing`（各阶段耗时，以及窗口首次显示的时刻 `windowReadyMs`）。登录 shell 按交互式登录读取（与终端一致），每次尝试至多 5 秒；它的答案加密留存给下一次启动（见下一条），`startup.timing` 的 `envSource` 记下本次用的是留存答案（`cache`）、本次询问（`live`）还是沿用图形进程环境（`fallback`）。企业登录、IAM 连通性诊断与升级模块在首次用到时才加载，开窗之前不解析。
 - **登录 shell 环境留存**：应用数据目录下的 `shell-env-cache.bin` 与 `shell-env-cache.key`（均 0600）留存登录 shell 相对图形进程环境的差量，整份记录经 AES-256-GCM 加密，任何环境变量都不以明文落盘；密钥与密文同目录，不阻止同账户进程解密。同一 shell 路径、同一主目录、启动文件（zsh 与 bash 的各启动文件）未变且未超过 24 小时才使用；其他 shell 每次实时询问。用了留存答案的启动在工作台加载 5 秒后后台再询问一次，答案只留给下一次启动。用户从托盘「修复命令行工具」时先重新询问登录 shell；`HELUO_DESKTOP_REFRESH_ENV=1` 让本次启动照常询问。
@@ -155,6 +157,7 @@
 - **登录 shell 环境留存与按需加载的真机表现**：装有 nvm、conda、oh-my-zsh 的机器上命中留存答案时的 `envMs` 前后对照，启动文件之外的变化滞后一次启动的体感，托盘修复重新询问的等待，以及 Windows 冷盘与 Defender 扫描下开窗前解析量的变化。目前只有离线用例与本机探针（命中路径亚毫秒级；本机 Electron 44.7.0 下开窗前整图导入约 6.5ms 降到约 3.3ms，暖盘缓存、未打包运行）。取证读同一台机器连续两次启动的 `startup.timing`（`envMs`、`envSource`、`windowReadyMs`）。
 - **主窗口几何记忆的真机验收**：Windows、macOS 与 Linux 真机上 `unmaximize` 事件与窗口几何的时序、最大化状态下拔掉所在显示器、外接屏热拔插与 125%/150% DPI 切换，以及 Windows 上 `renameSync` 覆盖已存在文件的语义；目前只有离线用例。
 - **跨平台菜单命令模型与设置契约的真机验收**：macOS 原生中文菜单与工作台 `window.__heluoDesktopCommand`（v1）「设置…」实机联调，以及 Windows/Linux 托盘设置/关于入口与无托盘「帮助」菜单兜底；目前只有离线用例。
+- **屏幕采集的真机验收**：Windows 与银河麒麟上壳自绘选择器的出现、来源列表（麒麟 Wayland 下可能取不到来源）与选定后的观看；成品安装包内 macOS 15 及以上系统选择器的接管、macOS 15 以下的系统授权弹窗。目前只有 macOS 15.6 上走壳选择器的实机探针（把系统版本设为 macOS 14）与离线用例。
 - **桌面原生交互的真机验收**：macOS/Windows 登录项与 `--hidden` 参数传递、Windows `titleBarOverlay` 在缩放倍率下的布局、银河麒麟/UOS 的 XDG 自启与托盘勾选、全局热键在目标桌面的注册/冲突/退出注销；目前只有离线单测与装配用例。
 
 ## 验证
@@ -169,5 +172,6 @@ node --test tests/stage-primary-runtime.test.mjs tests/zip-archive.test.mjs test
 
 # 实机探针（无需员工包与 dsh）
 services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shell-chrome-probe.mjs
+services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shell-display-capture-probe.mjs
 node scripts/probe/run-primary-runtime-probe.mjs --resources <暂存目录>
 ```
