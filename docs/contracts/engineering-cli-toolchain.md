@@ -30,7 +30,7 @@
 | `@cli-tools/dop` | `dop` | 变更流程 |
 | `@cli-tools/gh` | `gh` | Gitee 代码托管 |
 
-本契约规定**安装、定位与运行期 CLI 认证门禁**，并坚持**单版本、单路径**：员工机上一个 CLI 只保留一处生效入口，不为同一工具同时维护 profile 副本与 PATH 副本。三个包不是 DSH 插件模块，不写入 `@heluo/forge-engineering-bundle` 的 `dependencies`/`bundledDependencies`，也不进入 `dsh.profile.bundles`。
+本契约规定**安装、定位、运行期 CLI 自管认证与 IAM 工具安装就绪展示**，并坚持**单版本、单路径**：员工机上一个 CLI 只保留一处生效入口，不为同一工具同时维护 profile 副本与 PATH 副本。三个包不是 DSH 插件模块，不写入 `@heluo/forge-engineering-bundle` 的 `dependencies`/`bundledDependencies`，也不进入 `dsh.profile.bundles`。
 
 不在本契约内：三个 CLI 的业务命令、凭据存储格式、离线资产、插件自身的 `forge-iam` 身份门禁。
 
@@ -166,14 +166,15 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 
 - `forge-devops` 的每次 `dop` 业务命令启动前执行 `dop auth status`；退出码非 0 则执行 `dop auth login`，登录成功才执行原业务命令；`auth status` 超时直接拒绝且不启动登录或业务命令。登录失败或超时返回 `NO_READER`，`detail.reason` 为 `AUTH_REQUIRED` 或 `AUTH_TIMEOUT`，`detail.authState` 区分 `status-timeout` 与 `not-authenticated`，并携带退出码与 `请在终端运行 dop auth login 后重试。` 修复提示；此时零业务子进程。只读业务命令遇到认证失效输出时可执行一次 `dop auth login` 并只重试该只读命令一次；写命令的认证失败不得重放写请求。
 - `forge-gitee` 的 Gitee 业务调用（adapter 发出的 `gitee.*` purpose）与远端 `git.push` 启动前执行 `gh auth status`；退出码非 0 则执行 `gh auth login`，登录成功才执行原业务命令；`auth status` 超时直接拒绝且不启动登录或业务命令。登录失败或超时抛 `GiteeCliError`，`code='AUTH_MISSING'`、`reason='AUTH_MISSING'`，`detail.authState` 取 `status-timeout`、`login-timeout` 或 `not-authenticated`，并携带退出码与 `请在终端运行 gh auth login 后重试。` 修复提示；此时零业务子进程。业务命令返回认证失效文本时可执行一次 `gh auth login` 并只重试该业务命令一次。`gh version` 自检、本地 git 读取（如 `git.status`、`git.push-content`）以及直接调用 runner 的通用子进程不触发认证；认证探测自身不再递归校验。
-- `forge-devops` 与 `forge-gitee` 均不再探测 `iam auth status`，不读取 `.heluo-cli-toolchain.json` 或 `runtime-deps` 的 IAM CLI 安装/认证状态作为门禁，也不在 IAM 登录或退出时执行 `iam auth login` / `iam auth logout`。
+- 桌面端 IAM 登录后，底座在对应 CLI 运行期依赖就绪时静默执行 `dop auth login` 与 `gh auth login`（关闭 stdin、单次 15 秒超时）；切换账号或 CLI 依赖安装/升级后重新同步，按目标去重并把失败后的重试冷却 15 秒。桌面端登出时清理同步缓存并尽力执行 `dop auth logout` / `gh auth logout`（5 秒超时）。同步失败只记录告警，不阻塞登录，也不改变业务调用的授权判定或修复提示；同步链路不执行 `iam auth login` / `iam auth logout`。
+- `forge-devops` 与 `forge-gitee` 均不再探测 `iam auth status`，不读取 `.heluo-cli-toolchain.json` 或 `runtime-deps` 的 IAM CLI 安装/认证状态作为业务调用的门禁。
 - 显式配置 `DEVOPS_API_KEY` / `GITEE_TOKEN` 等业务凭据只决定业务命令的凭据来源，不绕过上述各自 CLI 的授权检查。
 - Forge 员工身份门禁不变：`forge-iam` 的当前员工会话检查仍在最前，不因 CLI 授权状态被跳过或放宽。
 
 ### 5.2 设置页状态
 
-- `forge-devops` 与 `forge-gitee` 的配置快照 GET、保存 POST、自检 POST 均不合并或输出 `iamCli`；设置页就绪结论只依据各工具自身状态，不判断 IAM CLI 状态。
-- 工程设置页不注册 `GET /api/forge-engineering/iam-cli` 路由，不提供 IAM 工具状态卡或对应文案、导出。
+- IAM 工具卡与 `GET /api/forge-engineering/iam-cli` 路由保留。端点只读运行期依赖的 `iam-cli` 安装状态，返回 `available`/`missing`、是否就绪、入口/来源/版本、修复提示与检测时刻；不探测 `iam auth status`，`auth` 固定为 `null`。每次 GET 重新读取，不缓存安装结论；仅接受 GET/HEAD，探测异常按 fail-closed 记未就绪。
+- `forge-devops` 与 `forge-gitee` 的配置快照 GET、保存 POST、自检 POST 合并同一份 `iamCli` 安装就绪状态；IAM 工具安装缺失时就绪结论按未就绪处理并显示修复提示。该结论只判断安装，不判断也不阻断 DOP/Gitee 的登录态。
 - 状态文案不显示令牌或用户名；`entry` 只在本机同源设置页展示。
 
 ## 6. 身份边界
@@ -185,6 +186,6 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 ## 7. 验收
 
 - 安装器单测：PATH 命中不装 profile、缺失才装、旧版 npm 全局更新、profile 副本清理、身份未确认（外部 `gh`）不就绪也不另装、`--version` 企业标记确认归属、低于已取证版本不按就绪复用、来源从 PATH 变为 profile 记 `installed`、移除失败记 `degraded`、保留原生安装不写工具链、`degraded` 不阻断、回执字段、dry-run 不写盘、重跑幂等；安装器不探测 IAM CLI 登录态、记录不含认证态、用户名或令牌；
-- 运行期门禁：`dop` 依次执行 `dop auth status` →（未授权）`dop auth login` → 业务命令，`gh` 同理；登录失败时不启动业务命令；写命令认证失败不重放；`dop` / `gh` 的 `--version` 自检与本地 git 读取零认证调用；不探测 `iam auth status`、不执行 `iam auth login/logout`；GET/POST/自检快照不含 `iamCli`，设置页无 IAM 工具卡及对应路由；
+- 运行期门禁与同步：`dop` 依次执行 `dop auth status` →（未授权）`dop auth login` → 业务命令，`gh` 同理；登录失败时不启动业务命令；写命令认证失败不重放；`dop` / `gh` 的 `--version` 自检与本地 git 读取零认证调用；桌面登录、切换账号和 CLI 安装完成时静默同步目标，登出时尽力登出，同步失败只告警；不探测 `iam auth status`、同步链路不执行 `iam auth login/logout`；IAM 工具卡端点返回安装就绪状态，GET/POST/自检快照保留 `iamCli` 且缺失时提示未就绪；
 - `pnpm check`；
 - 三平台实机：全新安装、PATH 已有旧版、PATH 已有新版、PATH 上是同名外部工具、registry 不可达、`postinstall` 失败、PATH 与 profile 并存时只保留一处。

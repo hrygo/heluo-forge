@@ -40,6 +40,7 @@ import { createPolicyGuard } from './policy-guard.mjs';
 import { CLI_FIELDS, CLI_ORIGINS, CLI_PAGE_HINT, CLI_REASONS, deriveSourceType } from './cli-config.mjs';
 import { DEFAULT_ENTRY_ID, createCliAccess } from './cli-access.mjs';
 import { buildReadiness } from './readiness.mjs';
+import { iamCliReadiness } from '@heluo/forge-enterprise-bundle/iam-cli-readiness';
 import { CLI_API_PREFIX, createCliApi, toNodeRoute } from './http.mjs';
 import { CHANGES_READ_TARGET, CHANGES_ROUTE_PATH, createChangesApi, toChangesRoute } from './changes-api.mjs';
 import { PROMPT_ROUTE_PATH, createPromptApi, toPromptRoute } from './prompt-api.mjs';
@@ -262,6 +263,12 @@ function runtimeDepProjectionOf(ctx) {
     version: null,
     entry: null,
   });
+}
+
+function iamCliReadinessOf(ctx) {
+  const deps = runtimeDepsOf(ctx);
+  if (deps === null) return null;
+  return () => iamCliReadiness({ runtimeDeps: deps });
 }
 
 /**
@@ -550,6 +557,8 @@ export function apply(ctx, rawConfig = {}) {
     snapshot: ({ refresh } = {}) => withReadiness(refresh === true ? refreshSnapshot() : access.snapshot()),
     // 保存走 service 端口：只有它知道"写成功后要重建读面"，也才有 `applied` 可透传（§3.4）。
     save: (options) => service.saveCliConfig(options),
+    // IAM CLI 状态（issue #1203）：每次 GET 仅从 runtime-deps 读取安装就绪状态（零子进程）。
+    iamReadiness: iamCliReadinessOf(ctx),
   });
   const cliRoute = toNodeRoute(cliApi);
   // 会话起始变更选择器（r19）读的是**同一条只读链路**：同一策略门禁、同一适配器、同一原因词表。

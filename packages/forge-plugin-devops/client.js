@@ -500,6 +500,7 @@ window.__ModuleLoader__.load({
       'picker.insert.failed': '插入失败：编辑器正在发送，请稍后重试',
       'picker.insert.blocked': '当前编辑器不可用，无法插入',
       'status.ready': 'dop 已自动找到',
+      'status.iamNotReady': 'IAM CLI 未就绪 · 请按上方 IAM CLI 提示处理',
       'status.checking': '正在检测命令行位置',
       'status.unchanged': '位置未变',
       'status.missing': '未找到 {cli} · 已查 PATH、候选目录、环境变量',
@@ -595,8 +596,10 @@ window.__ModuleLoader__.load({
       'readiness.key.verified': 'Key 已验证',
       'readiness.tools.dop.ready': 'dop 已找到',
       'readiness.tools.dop.missing': 'dop 未找到',
+      'readiness.tools.dop.iamNotReady': 'dop 待 IAM CLI 就绪',
       'readiness.tools.gitee.unconfigured': 'Gitee 未配置',
       'readiness.tools.gitee.ready': 'Gitee 已配置',
+      'readiness.tools.gitee.iamNotReady': 'Gitee 待 IAM CLI 就绪',
       'readiness.detail.title': '详情',
       'readiness.detail.public': '公共参数：企业分发，本机不可改',
       'readiness.footer': '本页只显示本机可见性，不代表业务授权。公共参数由企业分发；写权限由企业侧判定，本页不判断。',
@@ -762,6 +765,7 @@ window.__ModuleLoader__.load({
       'picker.insert.failed': 'Insert failed: the composer is busy, try again',
       'picker.insert.blocked': 'The composer is unavailable right now',
       'status.ready': 'dop found automatically',
+      'status.iamNotReady': 'IAM CLI not ready · follow the IAM CLI guidance above',
       'status.checking': 'Detecting command-line locations',
       'status.unchanged': 'locations unchanged',
       'status.missing': '{cli} not found · searched PATH, candidate folders, environment',
@@ -856,9 +860,11 @@ window.__ModuleLoader__.load({
       'readiness.key.unverified': 'key unverified',
       'readiness.key.verified': 'key verified',
       'readiness.tools.dop.ready': 'dop found',
+      'readiness.tools.dop.iamNotReady': 'dop waiting for IAM CLI',
       'readiness.tools.dop.missing': 'dop not found',
       'readiness.tools.gitee.unconfigured': 'Gitee not configured',
       'readiness.tools.gitee.ready': 'Gitee configured',
+      'readiness.tools.gitee.iamNotReady': 'Gitee waiting for IAM CLI',
       'readiness.detail.title': 'Details',
       'readiness.detail.public': 'Shared settings: distributed by the enterprise; cannot be changed here',
       'readiness.footer': 'This page shows local visibility only; it does not represent business authorization. Shared settings are distributed by the enterprise; write access is decided by the enterprise and not judged here.',
@@ -1714,11 +1720,13 @@ window.__ModuleLoader__.load({
         return t(keyReasonKey(iam, keyState));
       }
 
-      function dopPhrase(state) {
+      function dopPhrase(state, iamNotReady = false) {
+        if (iamNotReady) return t('readiness.tools.dop.iamNotReady');
         return state === READINESS_STATES.configured ? t('readiness.tools.dop.ready') : t('readiness.tools.dop.missing');
       }
 
-      function giteePhrase(state) {
+      function giteePhrase(state, iamNotReady = false) {
+        if (iamNotReady) return t('readiness.tools.gitee.iamNotReady');
         return state === READINESS_STATES.configured ? t('readiness.tools.gitee.ready') : t('readiness.tools.gitee.unconfigured');
       }
 
@@ -1730,11 +1738,13 @@ window.__ModuleLoader__.load({
         const overrides = localOverrides(devops, gitee);
         const identityState = iamStateOf(iam);
         const keyState = keyStateOf(iam);
+        const devopsIamNotReady = devops.ok && devops.body?.iamCli?.ready === false;
+        const giteeIamNotReady = gitee.ok && gitee.body?.iamCli?.ready === false;
         const devopsState = devops.ok
-          ? (devops.body?.ready === true ? READINESS_STATES.configured : READINESS_STATES.unconfigured)
+          ? (devops.body?.ready === true && !devopsIamNotReady ? READINESS_STATES.configured : READINESS_STATES.unconfigured)
           : sourceState(devops);
         const giteeState = gitee.ok
-          ? (gitee.body?.ready === true ? READINESS_STATES.configured : READINESS_STATES.unconfigured)
+          ? (gitee.body?.ready === true && !giteeIamNotReady ? READINESS_STATES.configured : READINESS_STATES.unconfigured)
           : sourceState(gitee);
         const devopsView = readinessOf(devops.body);
 
@@ -1787,7 +1797,7 @@ window.__ModuleLoader__.load({
             id: 'devops',
             state: devopsState,
             detail: devops.ok ? null : t(`readiness.state.${sourceState(devops)}`),
-            phrase: dopPhrase(devopsState),
+            phrase: dopPhrase(devopsState, devopsIamNotReady),
             next: { kind: 'text', key: 'readiness.next.check' },
             layers: devopsLayersOf(devops.body),
             plugin: devopsView?.plugin ?? (isObject(devops.body?.plugin) ? devops.body.plugin : null),
@@ -1797,7 +1807,7 @@ window.__ModuleLoader__.load({
             id: 'gitee',
             state: giteeState,
             detail: gitee.ok ? null : t(`readiness.state.${sourceState(gitee)}`),
-            phrase: giteePhrase(giteeState),
+            phrase: giteePhrase(giteeState, giteeIamNotReady),
             // Gitee 一行只答"本页不探测连通性"：分层与来源在 `forge-gitee` 自己的分区里看，
             // 这里再摊一份只会在未配置时印出一排「未知」。
             next: { kind: 'text', key: 'readiness.next.giteeBlocked' },
@@ -2543,6 +2553,9 @@ window.__ModuleLoader__.load({
         if (!snapshot || snapshot.ready !== true) {
           return { tone: 'missing', text: t('status.missing', { cli: 'dop' }) };
         }
+        if (snapshot.iamCli?.ready === false) {
+          return { tone: 'missing', text: t('status.iamNotReady') };
+        }
         const text = t('status.ready');
         return { tone: 'ready', text: steady ? `${text} · ${t('status.unchanged')}` : text };
       }
@@ -2753,7 +2766,7 @@ window.__ModuleLoader__.load({
                     'p',
                     { className: 'fdv-receipt-hint', key: 'checkResult', role: 'status' },
                     t('receipt.check', {
-                      state: `${snapshot && snapshot.ready === true ? t('status.ready') : t('status.missing', { cli: 'dop' })} · ${formatTime(checkedAt)}`,
+                      state: `${snapshot && snapshot.ready === true ? (snapshot.iamCli?.ready === false ? t('status.iamNotReady') : t('status.ready')) : t('status.missing', { cli: 'dop' })} · ${formatTime(checkedAt)}`,
                     }),
                   )
                 : null,

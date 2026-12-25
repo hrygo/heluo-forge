@@ -50,6 +50,7 @@ import { GITEE_API_PREFIX, GITEE_CONFIG_ROUTE, createGiteeApi, toNodeRoute } fro
 import { createSelfCheck } from './selfcheck.mjs';
 import { createGiteeAdapter } from './gitee-adapter.mjs';
 import { createGiteeRunner, detectPersistentToken } from './gitee-cli.mjs';
+import { iamCliReadiness } from '@heluo/forge-enterprise-bundle/iam-cli-readiness';
 import {
   GITEE_CREDENTIAL_DESCRIPTOR,
   createGiteeResolveChildEnv,
@@ -259,6 +260,12 @@ function managedGiteeDep(ctx) {
     return resolved;
   }
   return null;
+}
+
+function iamCliReadinessOf(ctx) {
+  const deps = runtimeDepsOf(ctx);
+  if (deps === null) return null;
+  return () => iamCliReadiness({ runtimeDeps: deps });
 }
 
 /**
@@ -709,6 +716,8 @@ export function apply(ctx, rawConfig = {}) {
       save: (options) => service.saveGiteeConfig(options),
     },
     snapshot: (request) => refreshSnapshot({ refresh: request?.refresh === true }),
+    // IAM CLI 状态（issue #1203）：每次 GET 仅从 runtime-deps 读取安装就绪状态（零子进程）。
+    iamReadiness: iamCliReadinessOf(ctx),
   });
   const giteeRoute = toNodeRoute(giteeApi);
   let disposeRoute = null;

@@ -326,7 +326,7 @@ flowchart TD
 
 **验证结果与限制**：对应设计中的测试矩阵为目标，不是执行结果。
 
-**CLI 自管认证**：每次 `dop` 业务命令启动前执行 `dop auth status`；非 0 则执行 `dop auth login`（`auth status` 超时直接拒绝，不启动登录），登录仍失败时返回 `NO_READER`（`detail.reason='AUTH_REQUIRED'` 或 `AUTH_TIMEOUT`、`detail.authState`、退出码与 `dop auth login` 修复提示）且不执行业务命令。只读命令遇到认证失效输出时可执行一次 `dop auth login` 并只重试该只读命令一次；写命令的登录失败不会重放写请求。配置快照 GET、保存与自检响应不再合并或输出 `iamCli`，设置页就绪结论也不判断 IAM CLI 状态；员工身份门禁仍由 `forge-iam` 负责。
+**CLI 自管认证**：每次 `dop` 业务命令启动前执行 `dop auth status`；非 0 则执行 `dop auth login`（`auth status` 超时直接拒绝，不启动登录），登录仍失败时返回 `NO_READER`（`detail.reason='AUTH_REQUIRED'` 或 `AUTH_TIMEOUT`、`detail.authState`、退出码与 `dop auth login` 修复提示）且不执行业务命令。只读命令遇到认证失效输出时可执行一次 `dop auth login` 并只重试该只读命令一次；写命令的登录失败不会重放写请求。配置快照 GET、保存与自检响应保留同一份 `iamCli` 安装就绪状态，IAM 工具安装缺失时就绪结论按未就绪提示；运行期不探测 `iam auth status`，也不把 IAM CLI 登录态作为调用门禁。员工身份门禁仍由 `forge-iam` 负责。
 
 ## 准入核对要点
 

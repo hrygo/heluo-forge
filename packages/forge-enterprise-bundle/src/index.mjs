@@ -4,7 +4,7 @@
  * 本包只包含通用底座装配与官方行回灌检测（`reflow.mjs`）；不承载研发域能力、
  * 研发 UI 或研发 Skill。
  */
-import { getRuntimeDepsManager, mountEnterpriseBase, waitForCompactionDefaults } from './base.mjs';
+import { getCliAuthSync, getRuntimeDepsManager, mountEnterpriseBase, waitForCompactionDefaults } from './base.mjs';
 import { applyPluginMarketDefaults, pluginMarketDefaultsForZone, pluginMarketDefaultsState } from './plugin-market.mjs';
 import { schedulePythonRuntimePrompt } from './python-runtime-prompt.mjs';
 import {
@@ -23,7 +23,8 @@ export {
 
 export const name = 'forge-enterprise';
 export const inject = ['profileContext', 'iam', 'policy', 'credentials', 'iam-atomic-store', 'loader'];
-export { getRuntimeDepsManager, mountEnterpriseBase, waitForCompactionDefaults };
+export { getCliAuthSync, getRuntimeDepsManager, mountEnterpriseBase, waitForCompactionDefaults };
+export { CLI_AUTH_SYNC_TARGETS, createCliAuthSync } from './cli-auth-sync.mjs';
 export {
   PLUGIN_MARKET_DEFAULTS_STATE_FILE, PLUGIN_MARKET_ROW, applyPluginMarketDefaults,
   pluginMarketDefaultsForZone, pluginMarketDefaultsState, readPluginMarketDefaultsState,
@@ -63,6 +64,7 @@ export function scheduleRuntimeDeps(ctx, status) {
   if (!manager) return;
   manager.start();
   ensureProcessRuntimeDepsPath(manager.rootDir);
+  getCliAuthSync(status)?.start();
   if (typeof ctx?.inject !== 'function') return;
   ctx.inject(['webServer'], (scope) => {
     const server = scope?.webServer ?? scope?.get?.('webServer');

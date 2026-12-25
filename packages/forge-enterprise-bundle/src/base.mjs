@@ -8,6 +8,7 @@ import { readEnterpriseNamespaces } from './namespaces.mjs';
 import { mountTelemetry } from './telemetry/index.mjs';
 import { readNetworkZone } from './network.mjs';
 import { createRuntimeDepsManager } from './runtime-deps/index.mjs';
+import { createCliAuthSync } from './cli-auth-sync.mjs';
 
 export const BASE_PACKAGE = '@heluo/forge-enterprise-bundle';
 export const BASE_SERVICE = 'forgeEnterpriseBase';
@@ -18,6 +19,7 @@ const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 export const hasDirectPrivateMember = (profile) => PRIVATE_MEMBERS.some(name => existsSync(join(profile.dir, 'node_modules', name, 'package.json')));
 
 const runtimeDepsManagers = new WeakMap();
+const cliAuthSyncs = new WeakMap();
 
 /**
  * Retrieve the internal runtime-deps controller associated with a mounted `forgeEnterpriseBase`
@@ -28,6 +30,12 @@ export function getRuntimeDepsManager(base) {
   return base && typeof base === 'object' ? runtimeDepsManagers.get(base) ?? null : null;
 }
 
+/**
+ * Retrieve the internal dop/gh silent auth synchronizer associated with `forgeEnterpriseBase`.
+ */
+export function getCliAuthSync(base) {
+  return base && typeof base === 'object' ? cliAuthSyncs.get(base) ?? null : null;
+}
 
 const SUITE_PACKAGE = '@heluo/forge-engineering-bundle';
 const SUITE_MEMBERS = Object.freeze(['@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee']);
@@ -136,7 +144,14 @@ export function mountEnterpriseBase(ctx) {
     enterpriseConfig: namespaces.runtimeDependencies ?? null,
     logger: ctx.logger ?? null,
   });
+  const cliAuthSync = createCliAuthSync({
+    deps: runtimeDepsManager.deps,
+    iam: ctx.iam ?? (typeof ctx.get === 'function' ? ctx.get('iam') : null) ?? null,
+    rootDir: runtimeDepsManager.rootDir,
+    logger: ctx.logger ?? null,
+  });
   ctx.effect?.(() => () => {
+    cliAuthSync.dispose();
     runtimeDepsManager.dispose();
   });
   const status = {
@@ -150,6 +165,7 @@ export function mountEnterpriseBase(ctx) {
   mountDesktopNotifications(ctx, status);
   Object.freeze(status);
   runtimeDepsManagers.set(status, runtimeDepsManager);
+  cliAuthSyncs.set(status, cliAuthSync);
   // Cordis owns both services: losing a required provider revokes both, which
   // disposes the dependent groups (and with them the Host and Client entries).
   ctx.provide(BASE_SERVICE, status);

@@ -29,6 +29,8 @@ window.__ModuleLoader__.load({
     const TEAMFLOW_PACKAGE = 'dsh-plugin-teamflow';
     const TEAMFLOW_API = '/api/forge-engineering/teamflow';
     const RUNTIME_DEPS_API = '/api/forge-enterprise/runtime-deps';
+    const IAM_CLI_API = '/api/forge-engineering/iam-cli';
+    const IAM_CLI_STATES = new Set(['available', 'missing']);
 
     const CSS = `
 .heluo-engineering-section{box-sizing:border-box;width:100%;max-width:720px;padding:0 0 24px;display:flex;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14);container-type:inline-size}
@@ -77,6 +79,8 @@ window.__ModuleLoader__.load({
 .heluo-engineering-teamflow[data-teamflow-state="failed"] .heluo-engineering-teamflow-status{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 14%,transparent);color:var(--dsw-alias-state-error-primary)}
 .heluo-engineering-teamflow[data-teamflow-state="incompatible"] .heluo-engineering-teamflow-status,.heluo-engineering-teamflow[data-teamflow-state="not-installed"] .heluo-engineering-teamflow-status{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 14%,transparent);color:var(--dsw-alias-state-warn-primary)}
 .heluo-engineering-teamflow-detail{margin:0;font:var(--dsw-font-xxs-12);line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.heluo-engineering-iam[data-iam-state="available"] .heluo-engineering-teamflow-status{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-state-success-primary)}
+.heluo-engineering-iam:not([data-iam-state="available"]):not([data-iam-state="loading"]) .heluo-engineering-teamflow-status{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 14%,transparent);color:var(--dsw-alias-state-warn-primary)}
 .heluo-engineering-teamflow-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:2px}
 .heluo-engineering-teamflow-button{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:500;padding:0 12px;cursor:pointer;transition:background-color 100ms var(--ds-ease-in-out),border-color 100ms var(--ds-ease-in-out)}
 .heluo-engineering-teamflow-button:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover)}
@@ -150,6 +154,17 @@ window.__ModuleLoader__.load({
       teamflowErrorNetwork: '无法连接到本地安装服务',
       teamflowBannerAria: 'Teamflow 安装状态',
       teamflowBannerDismiss: '暂时关闭',
+      iamTitle: 'IAM 工具',
+      'iam.state.loading': '检测中…',
+      'iam.state.available': '可用',
+      'iam.state.missing': '缺失',
+      'iam.state.error': '状态不可用',
+      'iam.state.unknown': '状态未知',
+      iamVersion: '版本',
+      iamSource: '来源',
+      'iam.source.runtimeDeps': '运行期依赖托管',
+      iamEntry: '位置',
+      'iam.fix.missing': '运行期依赖尚未就绪；请点击上方「检查更新」或「重新检测」。',
     };
 
     const en = {
@@ -209,6 +224,17 @@ window.__ModuleLoader__.load({
       teamflowErrorNetwork: 'Cannot reach the local installation service',
       teamflowBannerAria: 'Teamflow installation status',
       teamflowBannerDismiss: 'Dismiss for now',
+      iamTitle: 'IAM tools',
+      'iam.state.loading': 'Checking…',
+      'iam.state.available': 'Available',
+      'iam.state.missing': 'Missing',
+      'iam.state.error': 'Status unavailable',
+      'iam.state.unknown': 'Unknown',
+      iamVersion: 'Version',
+      iamSource: 'Source',
+      'iam.source.runtimeDeps': 'Managed runtime deps',
+      iamEntry: 'Location',
+      'iam.fix.missing': 'Managed runtime dependency is not ready yet. Click Check for updates or Recheck above.',
     };
 
     /** 通知所有子槽位工具同步重新检测本机状态。 */
@@ -1093,10 +1119,105 @@ window.__ModuleLoader__.load({
       return renderTeamflowBanner(t, controller, () => setClosed(true));
     }
 
+    async function iamCliRequest() {
+      try {
+        if (typeof fetch !== 'function') return null;
+        const response = await fetch(IAM_CLI_API, { credentials: 'same-origin' });
+        if (!response || typeof response.json !== 'function') return null;
+        return await response.json();
+      } catch {
+        return null;
+      }
+    }
+
+    /** IAM CLI 状态控制器：进入页面即探测；页首「重新检测」事件与全局刷新都会重读。 */
+    function useIamCliController(options = {}) {
+      const request = typeof options.request === 'function' ? options.request : iamCliRequest;
+      const [state, setState] = React.useState({ loading: true, data: null, error: false });
+      const [tick, setTick] = React.useState(0);
+      React.useEffect(() => {
+        let cancelled = false;
+        setState((prev) => ({ ...prev, loading: true, error: false }));
+        Promise.resolve()
+          .then(() => request())
+          .then((response) => {
+            if (cancelled) return;
+            if (response !== null && typeof response === 'object' && response.ok === true
+              && response.iamCli !== null && typeof response.iamCli === 'object' && typeof response.iamCli.state === 'string') {
+              setState({ loading: false, data: response.iamCli, error: false });
+            } else {
+              setState({ loading: false, data: null, error: true });
+            }
+          })
+          .catch(() => {
+            if (cancelled) return;
+            setState({ loading: false, data: null, error: true });
+          });
+        return () => { cancelled = true; };
+      }, [request, tick]);
+      React.useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+        const onRecheck = () => setTick((value) => value + 1);
+        window.addEventListener(RECHECK_EVENT, onRecheck);
+        return () => window.removeEventListener(RECHECK_EVENT, onRecheck);
+      }, []);
+      return { ...state, refresh: () => setTick((value) => value + 1) };
+    }
+
+    function iamCliView(t, controller) {
+      const data = controller?.data ?? null;
+      const state = controller?.loading === true
+        ? 'loading'
+        : (controller?.error === true || data === null ? 'error' : (IAM_CLI_STATES.has(data.state) ? data.state : 'unknown'));
+      const ready = state === 'available' && data?.ready === true;
+      const fix = ready
+        ? null
+        : (state === 'missing' ? t('iam.fix.missing') : (typeof data?.fix === 'string' && data.fix !== '' ? data.fix : null));
+      return { state, ready, title: t(`iam.state.${state}`), data, fix };
+    }
+
+    function IamCliCard(props) {
+      const t = props?.t ?? ((key) => zh[key] ?? key);
+      const view = iamCliView(t, props?.controller ?? {});
+      const data = view.data;
+      const details = [];
+      if (data !== null && typeof data === 'object') {
+        if (typeof data.version === 'string' && data.version !== '') details.push(`${t('iamVersion')} ${data.version}`);
+        if (data.source === 'runtime-deps') details.push(`${t('iamSource')} ${t('iam.source.runtimeDeps')}`);
+        if (typeof data.entry === 'string' && data.entry !== '') details.push(`${t('iamEntry')} ${data.entry}`);
+      }
+      return h(
+        'div',
+        {
+          className: 'heluo-engineering-teamflow heluo-engineering-iam',
+          'data-iam-state': view.state,
+          'data-iam-ready': view.ready ? 'true' : 'false',
+        },
+        h(
+          'div',
+          { className: 'heluo-engineering-teamflow-head' },
+          h('h3', { className: 'heluo-engineering-teamflow-title' }, t('iamTitle')),
+          h(
+            'p',
+            {
+              className: 'heluo-engineering-teamflow-status',
+              role: 'status',
+              'aria-live': 'polite',
+              'aria-busy': view.state === 'loading' ? 'true' : undefined,
+            },
+            view.title,
+          ),
+        ),
+        details.length > 0 ? h('p', { className: 'heluo-engineering-teamflow-detail' }, details.join(' · ')) : null,
+        view.fix !== null ? h('p', { className: 'heluo-engineering-teamflow-detail', role: 'alert' }, view.fix) : null,
+      );
+    }
+
     function EngineeringSection(props) {
       const t = props?.t ?? ((k) => zh[k] ?? k);
       const controller = useTeamflowController(props);
       const runtimeDeps = useRuntimeDepsController(props?.runtimeDepsOptions);
+      const iamCliController = useIamCliController();
       const onRecheck = () => {
         controller.refresh();
         runtimeDeps.refresh(true);
@@ -1128,6 +1249,7 @@ window.__ModuleLoader__.load({
         ),
         h(UpdateBar, { t, controller, runtimeDeps }),
         h(TeamflowCard, { t, controller }),
+        h(IamCliCard, { t, controller: iamCliController }),
         h('div', { className: 'heluo-engineering-slot' }, renderTabArea(props, t)),
       );
     }
@@ -1220,6 +1342,9 @@ window.__ModuleLoader__.load({
       updateBarView,
       useTeamflowController,
       useRuntimeDepsController,
+      useIamCliController,
+      iamCliView,
+      IamCliCard,
       restartTeamflowHost,
       UpdateBar,
       TeamflowCard,
