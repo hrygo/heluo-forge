@@ -219,3 +219,97 @@ test('start() reacts to sign-in, devops-cli/gitee-cli installation, sign-out log
 
   sync.dispose();
 });
+
+test('in-flight sync queues follow-up resync when a new CLI becomes ready mid-flight', async () => {
+  const calls = [];
+  let releaseDop;
+  const dopGate = new Promise((resolve) => { releaseDop = resolve; });
+
+  const execFile = (bin, args, _options, cb) => {
+    calls.push(`${bin} ${args.join(' ')}`);
+    if (bin === DOP_DEP.binPath) {
+      dopGate.then(() => cb(null, 'ok', ''));
+    } else {
+      cb(null, 'ok', '');
+    }
+    return { stdin: { end() {} } };
+  };
+
+  const deps = makeDeps({
+    'devops-cli': DOP_DEP,
+    'gitee-cli': { ready: false, source: 'none', binPath: null },
+  });
+  const iam = makeIam();
+  const sync = createCliAuthSync({ deps, iam, execFile });
+  sync.start();
+
+  // Wait until dop auth login is in flight, then mark gitee-cli ready.
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(calls, ['/mock/runtime-deps/bin/dop auth login']);
+
+  deps.set('gitee-cli', GH_DEP);
+  releaseDop();
+  await new Promise((r) => setTimeout(r, 30));
+
+  assert.deepEqual(calls, [
+    '/mock/runtime-deps/bin/dop auth login',
+    '/mock/runtime-deps/bin/gh auth login',
+  ]);
+  sync.dispose();
+});
+
+test('switching IAM account clears cooldown and logs per-target failure details', async () => {
+  let clock = 1000;
+  let shouldFail = true;
+  const calls = [];
+  const warnings = [];
+  const execFile = (bin, args, _options, cb) => {
+    calls.push(`${bin} ${args.join(' ')}`);
+    if (!shouldFail) {
+      cb(null, 'ok', '');
+    } else if (bin === DOP_DEP.binPath) {
+      cb(Object.assign(new Error('dop failed'), { exitCode: 1 }), '', '');
+    } else {
+      cb(Object.assign(new Error('gh timeout'), { code: 'ETIMEDOUT' }), '', '');
+    }
+    return { stdin: { end() {} } };
+  };
+
+  const iam = makeIam({
+    signedIn: true,
+    state: 'ready',
+    issuer: 'https://iam.corp.example',
+    principal: { subject: 'E1001' },
+    sessionBinding: 'b1',
+  });
+  const sync = createCliAuthSync({
+    deps: makeDeps(),
+    iam,
+    execFile,
+    now: () => clock,
+    failureCooldownMs: 15_000,
+    logger: { warn: (msg) => warnings.push(msg) },
+  });
+  sync.start();
+
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(calls.length, 2);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /dop:exit:1/);
+  assert.match(warnings[0], /gh:ETIMEDOUT/);
+
+  // Within cooldown window, switch IAM account -> cooldown must reset and sync immediately.
+  clock += 2000;
+  shouldFail = false;
+  iam.push({
+    signedIn: true,
+    state: 'ready',
+    issuer: 'https://iam.corp.example',
+    principal: { subject: 'E1002' },
+    sessionBinding: 'b2',
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(calls.length, 4);
+
+  sync.dispose();
+});

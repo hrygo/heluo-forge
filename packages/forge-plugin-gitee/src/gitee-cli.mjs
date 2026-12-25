@@ -120,11 +120,22 @@ export const ENV_ALLOWLIST = Object.freeze([
   // 企业私有 CA / 证书目录。
   'SSL_CERT_FILE',
   'SSL_CERT_DIR',
-  // 桌面端 IAM 环回桥接地址（非凭据），供 heluo-forge 续期使用。
+  // 桌面端 IAM 环回桥接地址与桌面端模式标识（非凭据），供 heluo-forge / gh 续期与无头模式使用。
   'HELUO_FORGE_IAM_URL',
+  'HELUO_IAM_DESKTOP',
   // 唯一凭据例外：本 CLI 的认证模型（规格 §1.3），见上方白名单注释。
   'GITEE_TOKEN',
 ]);
+
+/** 仅只读 Gitee 业务命令允许在认证失效后自动重登并重试一次；写命令与 git.push 永不重放。 */
+const READONLY_RETRY_PURPOSES = Object.freeze(new Set([
+  'gitee.repository.view',
+  'gitee.repository.list',
+  'gitee.issue.view',
+  'gitee.issue.list',
+  'gitee.pr.view',
+  'gitee.pr.list',
+]));
 
 /** 凭据面的固定原因码（TECHNICAL §8.3）：落盘令牌阻断、缺令牌。 */
 export const CREDENTIAL_REASONS = Object.freeze({
@@ -482,6 +493,12 @@ function invoke(execFile, bin, args, options) {
       return;
     }
 
+    try {
+      returned?.stdin?.end?.();
+    } catch {
+      // 尽力关闭子进程 stdin，避免 auth login 等命令在非交互管道上阻塞等待输入。
+    }
+
     if (returned !== null && typeof returned === 'object' && typeof returned.then === 'function') {
       returned.then(
         (result) => settle({ error: null, promiseResult: result }),
@@ -827,7 +844,7 @@ export function createGiteeRunner({
     if (
       withAuth
       && authorize
-      && (giteeOperation || remoteGit)
+      && READONLY_RETRY_PURPOSES.has(purpose)
       && args[0] !== 'auth'
       && result.timedOut !== true
       && Number.isInteger(result.exitCode)

@@ -244,7 +244,7 @@ test('本模块源码只用 execFile（无 shell 拼串、无同步 exec）', ()
   assert.ok(/execFile/.test(text));
 });
 
-test('ENV_ALLOWLIST 剥离 DEEPSEEK_API_KEY 与 GITEE_TOKEN 等无关环境变量，并放行 HELUO_FORGE_IAM_URL', async () => {
+test('ENV_ALLOWLIST 剥离 DEEPSEEK_API_KEY 与 GITEE_TOKEN 等无关环境变量，并放行 HELUO_FORGE_IAM_URL 与 HELUO_IAM_DESKTOP', async () => {
   const { execFile, calls } = fakeExecFile((_call, callback) => callback(null, '', ''));
   const iamUrl = ['http', '://127.0.0.1:30810'].join('');
   const runner = createCliRunner({
@@ -252,6 +252,7 @@ test('ENV_ALLOWLIST 剥离 DEEPSEEK_API_KEY 与 GITEE_TOKEN 等无关环境变�
     processEnv: {
       PATH: '/usr/bin',
       HELUO_FORGE_IAM_URL: iamUrl,
+      HELUO_IAM_DESKTOP: '1',
       DEVOPS_API_KEY: 'dop-env-token',
       DEEPSEEK_API_KEY: 'ds-secret-must-not-leak',
       GITEE_TOKEN: 'gitee-secret-must-not-leak',
@@ -263,8 +264,10 @@ test('ENV_ALLOWLIST 剥离 DEEPSEEK_API_KEY 与 GITEE_TOKEN 等无关环境变�
   const passedEnv = calls[0].options.env;
   assert.ok(ENV_ALLOWLIST.includes('DEVOPS_API_KEY'));
   assert.ok(ENV_ALLOWLIST.includes('HELUO_FORGE_IAM_URL'));
+  assert.ok(ENV_ALLOWLIST.includes('HELUO_IAM_DESKTOP'));
   assert.equal(passedEnv.PATH, '/usr/bin');
   assert.equal(passedEnv.HELUO_FORGE_IAM_URL, iamUrl);
+  assert.equal(passedEnv.HELUO_IAM_DESKTOP, '1');
   assert.equal(passedEnv.DEVOPS_API_KEY, 'dop-env-token');
   assert.equal(passedEnv.DEEPSEEK_API_KEY, undefined);
   assert.equal(passedEnv.GITEE_TOKEN, undefined);
@@ -496,4 +499,31 @@ test('按字节截断落在多字节字符中间时不残留替换字符', async
   assert.equal(result.truncated, true);
   assert.equal(result.stdout, '中');
   assert.equal(result.stdout.includes('\uFFFD'), false, '截断边界不应残留 U+FFFD');
+});
+
+test('子进程启动后立即关闭 stdin，且 stdin.end() 抛错不影响返回结果', async () => {
+  let ended = 0;
+  const execFile = (_bin, _args, _options, callback) => {
+    setImmediate(() => callback(null, 'ok', ''));
+    return {
+      pid: 4242,
+      stdin: { end() { ended += 1; } },
+    };
+  };
+  const runner = createCliRunner({ execFile });
+  const result = await runner.run({ bin: DOP_BIN, args: ['auth', 'login'] });
+  assert.equal(result.exitCode, 0);
+  assert.equal(ended, 1, '应主动关闭子进程 stdin 防止交互式阻塞');
+
+  const throwingExecFile = (_bin, _args, _options, callback) => {
+    setImmediate(() => callback(null, 'ok-after-throw', ''));
+    return {
+      pid: 4243,
+      stdin: { end() { throw new Error('already closed'); } },
+    };
+  };
+  const tolerant = createCliRunner({ execFile: throwingExecFile });
+  const res2 = await tolerant.run({ bin: DOP_BIN, args: ['auth', 'login'] });
+  assert.equal(res2.exitCode, 0);
+  assert.equal(res2.stdout, 'ok-after-throw');
 });

@@ -157,8 +157,10 @@ export function createCliAuthSync({
   let disposed = false;
   let started = false;
   const syncedTargets = new Set();
-  let lastFailureAt = 0;
+  const lastFailureByTarget = new Map();
+  let lastSessionKey = null;
   let inFlight = null;
+  let resyncQueued = false;
   let watchController = null;
   const offDeps = [];
   let wasSignedIn = false;
@@ -199,7 +201,14 @@ export function createCliAuthSync({
     const session = readIamSessionIdentity(iam);
     if (!session.signedIn) {
       syncedTargets.clear();
+      lastFailureByTarget.clear();
+      lastSessionKey = null;
       return { ok: false, state: 'not-signed-in' };
+    }
+    if (session.key !== lastSessionKey) {
+      syncedTargets.clear();
+      lastFailureByTarget.clear();
+      lastSessionKey = session.key;
     }
     const targets = resolvedTargets();
     if (targets.length === 0) {
@@ -214,12 +223,19 @@ export function createCliAuthSync({
     if (pending.length === 0) {
       return { ok: true, state: 'synced', cached: true };
     }
-    if (!force && lastFailureAt > 0 && now() - lastFailureAt < failureCooldownMs) {
+    const currentTime = now();
+    const runnable = force
+      ? pending
+      : pending.filter((plan) => {
+        const failedAt = lastFailureByTarget.get(plan.target.id) ?? 0;
+        return !(failedAt > 0 && currentTime - failedAt < failureCooldownMs);
+      });
+    if (runnable.length === 0) {
       return { ok: false, state: 'cooldown' };
     }
 
     const failures = [];
-    for (const { target, binPath, cacheKey } of pending) {
+    for (const { target, binPath, cacheKey } of runnable) {
       const outcome = await invokeSilent(execFile, binPath, target.loginArgs, {
         env: buildChildEnv(),
         shell: false,
@@ -228,7 +244,9 @@ export function createCliAuthSync({
       });
       if (outcome.ok) {
         syncedTargets.add(cacheKey);
+        lastFailureByTarget.delete(target.id);
       } else {
+        lastFailureByTarget.set(target.id, now());
         failures.push({
           id: target.id,
           detail: outcome.code ?? (outcome.exitCode !== null ? `exit:${outcome.exitCode}` : 'unknown'),
@@ -237,14 +255,16 @@ export function createCliAuthSync({
     }
 
     if (failures.length === 0) {
-      lastFailureAt = 0;
+      if (runnable.length < pending.length) {
+        return { ok: false, state: 'cooldown' };
+      }
       return { ok: true, state: 'synced', cached: false };
     }
 
-    lastFailureAt = now();
     const detail = failures[0].detail;
+    const failureSummary = failures.map((item) => `${item.id}:${item.detail}`).join(', ');
     try {
-      logger?.warn?.(`cli-auth-sync: 自动同步研发 CLI 授权失败（${failures.map((item) => item.id).join('/')} ${detail}），将在后续调用时重试`);
+      logger?.warn?.(`cli-auth-sync: 自动同步研发 CLI 授权失败（${failureSummary}），将在后续调用时重试`);
     } catch {
       // Logging must never break sync flow.
     }
@@ -268,9 +288,25 @@ export function createCliAuthSync({
     })();
     inFlight = task;
     task.finally(() => {
-      if (inFlight === task) inFlight = null;
+      if (inFlight === task) {
+        inFlight = null;
+        if (resyncQueued && !disposed) {
+          resyncQueued = false;
+          void ensureAuthenticated();
+        }
+      }
     });
     return task;
+  }
+
+  /** 事件驱动的触发入口：若当前已有同步在飞，标记待补跑避免漏同步新依赖或新会话。 */
+  function triggerSync() {
+    if (disposed) return;
+    if (inFlight !== null) {
+      resyncQueued = true;
+      return;
+    }
+    void ensureAuthenticated();
   }
 
   function start() {
@@ -287,8 +323,8 @@ export function createCliAuthSync({
             for (const key of [...syncedTargets]) {
               if (key.includes(`|${target.id}:`)) syncedTargets.delete(key);
             }
-            lastFailureAt = 0;
-            void ensureAuthenticated();
+            lastFailureByTarget.delete(target.id);
+            triggerSync();
           }
         });
         if (typeof off === 'function') offDeps.push(off);
@@ -305,11 +341,13 @@ export function createCliAuthSync({
             const signedIn = view?.signedIn === true && (view.state === undefined || view.state === 'ready');
             if (signedIn) {
               wasSignedIn = true;
-              void ensureAuthenticated();
+              triggerSync();
             } else if (wasSignedIn) {
               wasSignedIn = false;
+              resyncQueued = false;
+              lastSessionKey = null;
               syncedTargets.clear();
-              lastFailureAt = 0;
+              lastFailureByTarget.clear();
               void bestEffortLogout();
             }
           }
@@ -320,13 +358,14 @@ export function createCliAuthSync({
     }
 
     if (wasSignedIn) {
-      void ensureAuthenticated();
+      triggerSync();
     }
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
+    resyncQueued = false;
     try { watchController?.abort(); } catch { /* ignore */ }
     watchController = null;
     for (const off of offDeps) {
@@ -334,6 +373,8 @@ export function createCliAuthSync({
     }
     offDeps.length = 0;
     syncedTargets.clear();
+    lastFailureByTarget.clear();
+    lastSessionKey = null;
   }
 
   return Object.freeze({

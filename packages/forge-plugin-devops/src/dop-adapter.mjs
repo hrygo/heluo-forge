@@ -227,13 +227,18 @@ export function createDopAdapter({
   /** 授权状态失败时的统一出口：不回显 auth 子进程输出，不泄露 endpoint。 */
   function authFailed(context, { statusTimedOut = false, loginTimedOut = false, loginExitCode = null, statusExitCode = null } = {}) {
     const reason = statusTimedOut || loginTimedOut ? 'AUTH_TIMEOUT' : 'AUTH_REQUIRED';
+    const authState = statusTimedOut
+      ? 'status-timeout'
+      : (loginTimedOut ? 'login-timeout' : 'not-authenticated');
     const message = statusTimedOut
       ? `dop auth status 超时，未取得授权状态，dop 命令不执行。请在终端运行 dop auth login 后重试。`
-      : `dop 未登录且自动登录失败，命令不执行。请在终端运行 dop auth login 后重试。`;
+      : loginTimedOut
+        ? `dop auth login 超时，dop 命令不执行。请在终端运行 dop auth login 后重试。`
+        : `dop 未登录且自动登录失败，命令不执行。请在终端运行 dop auth login 后重试。`;
     fail(READ_REASONS.NO_READER, message, {
       ...context,
       reason,
-      authState: statusTimedOut ? 'status-timeout' : 'not-authenticated',
+      authState,
       statusExitCode,
       loginExitCode,
       fix: '请在终端运行 dop auth login 后重试。',
@@ -242,19 +247,19 @@ export function createDopAdapter({
 
   /**
    * 每次业务命令前用 `dop auth status` 确认工具授权；未授权时执行 `dop auth login`。
-   * 不再探测或同步全局 IAM CLI。
+   * 不再探测或同步全局 IAM CLI；auth 子命令本身不附带 `--api-endpoint`。
    */
   async function ensureAuthorized(context, assertCurrent, { forceLogin = false } = {}) {
     let statusExitCode = null;
     if (!forceLogin) {
-      const status = await runner.run({ bin, args: argvOf(['auth', 'status']), purpose: 'dop.auth.status' }, assertCurrent);
+      const status = await runner.run({ bin, args: ['auth', 'status'], purpose: 'dop.auth.status' }, assertCurrent);
       if (status !== null && typeof status === 'object' && status.timedOut === true) {
         authFailed(context, { statusTimedOut: true, statusExitCode: null });
       }
       statusExitCode = status !== null && typeof status === 'object' && Number.isInteger(status.exitCode) ? status.exitCode : null;
       if (statusExitCode === 0) return;
     }
-    const login = await runner.run({ bin, args: argvOf(['auth', 'login']), purpose: 'dop.auth.login' }, assertCurrent);
+    const login = await runner.run({ bin, args: ['auth', 'login'], purpose: 'dop.auth.login' }, assertCurrent);
     if (login !== null && typeof login === 'object' && login.timedOut === true) {
       authFailed(context, { statusExitCode, loginTimedOut: true });
     }

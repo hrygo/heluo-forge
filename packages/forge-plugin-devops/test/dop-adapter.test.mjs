@@ -583,3 +583,37 @@ test('只读命令遇到认证失效输出时执行 dop auth login 并重试一�
   assert.equal(writeRunner.calls.filter((call) => call.purpose === 'dop.change.update').length, 1, '写命令不得重放');
   assert.equal(writeRunner.authCalls.some((call) => call.purpose === 'dop.auth.login'), false, '写命令失败不得触发 auth login 重放');
 });
+
+test('dop 授权门禁：auth login 超时返回 AUTH_TIMEOUT 与 login-timeout 且零业务子进程', async () => {
+  const runner = fakeRunner(null, {
+    authHandler: (input) => input.args[1] === 'status'
+      ? { exitCode: 1, stdout: '', stderr: 'Not authenticated', durationMs: 1, timedOut: false }
+      : { exitCode: null, stdout: '', stderr: '', durationMs: 1, timedOut: true },
+  });
+  await assert.rejects(adapterWith(runner).readChange({ changeId: 'ARD123456' }), (error) => {
+    assert.equal(error.code, READ_REASONS.NO_READER);
+    assert.equal(error.detail.reason, 'AUTH_TIMEOUT');
+    assert.equal(error.detail.authState, 'login-timeout');
+    assert.equal(error.detail.statusExitCode, 1);
+    assert.equal(error.detail.loginExitCode, null);
+    assert.match(error.message, /dop auth login 超时/u);
+    return true;
+  });
+  assert.deepEqual(runner.authCalls.map((call) => call.purpose), ['dop.auth.status', 'dop.auth.login']);
+  assert.equal(runner.calls.length, 0);
+});
+
+test('配置 dopEndpoint 时 auth status/login 不透传 --api-endpoint，业务命令照常透传', async () => {
+  const endpoint = 'https://dop.example/api';
+  const runner = fakeRunner(null, {
+    authHandler: (input) => input.args[1] === 'status'
+      ? { exitCode: 1, stdout: '', stderr: 'Not authenticated', durationMs: 1, timedOut: false }
+      : { exitCode: 0, stdout: 'Logged in', durationMs: 1, timedOut: false },
+  });
+  await adapterWith(runner, { dopEndpoint: endpoint }).readChange({ changeId: 'ARD123456' });
+  assert.deepEqual(runner.authCalls.map((call) => call.args), [
+    ['auth', 'status'],
+    ['auth', 'login'],
+  ]);
+  assert.deepEqual(runner.calls[0].args, ['change', 'view', 'ARD123456', '--json', '--api-endpoint', endpoint]);
+});

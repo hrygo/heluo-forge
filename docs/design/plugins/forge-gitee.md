@@ -332,7 +332,7 @@ flowchart LR
 
 **验证结果与限制**：2026-10-29 `node --test "packages/forge-plugin-gitee/test/*.test.mjs"` 171 例、`node --test tests/bundle-gitee.test.mjs tests/plugin-patch-layers.test.mjs` 8 例离线通过（覆盖只读信封降级、写动作四状态与回读、默认禁用零调用、宿主 `register()` 判据、真实补丁层装载、共存形态与跨包策略行一致性、`buildBundle` 闭包与产物逐字节一致）；**未验**企业 Gitee CLI 联调、aarch64 产物、真实 profile 装入与 `--json` 字段稳定性；r10 增删模块后的条数与结果以本需求 QA 实测为准，明细见包 README 证据表与 NOT RUN 清单。
 
-**CLI 自管认证**：Gitee 业务调用与远端 `git push` 启动前，由 runner 执行 `gh auth status`；非 0 则执行 `gh auth login`（`auth status` 超时直接拒绝，不启动登录），登录仍失败时抛 `GiteeCliError`（`code='AUTH_MISSING'`，`detail.authState` 区分 `status-timeout`、`login-timeout` 与 `not-authenticated`，并给出 `gh auth login` 修复提示）且不执行业务命令。业务命令返回认证失效文本时执行一次 `gh auth login` 并只重试该业务命令一次；`gh version` 自检与本地 git 读取不触发认证，认证探测自身不递归校验。配置快照 GET、保存与自检响应保留同一份 `iamCli` 安装就绪状态，IAM 工具安装缺失时就绪结论按未就绪提示；运行期不探测 `iam auth status`，也不把 IAM CLI 登录态作为 Gitee 调用门禁。
+**CLI 自管认证**：Gitee 业务调用与远端 `git push` 启动前，由 runner 执行 `gh auth status`；非 0 则执行 `gh auth login`（`auth status` 超时直接拒绝，不启动登录），登录仍失败时抛 `GiteeCliError`（`code='AUTH_MISSING'`，`detail.authState` 区分 `status-timeout`、`login-timeout` 与 `not-authenticated`，并给出 `gh auth login` 修复提示）且不执行业务命令。只读 Gitee 业务命令返回认证失效文本时执行一次 `gh auth login` 并只重试该只读命令一次；写命令（`issue.create`/`issue.comment`/`pr.create`/`pr.comment`）与 `git.push` 的认证失败不得重放；`gh version` 自检与本地 git 读取不触发认证，认证探测自身不递归校验。配置快照 GET、保存与自检响应保留同一份 `iamCli` 安装就绪状态，IAM 工具安装缺失时就绪结论按未就绪提示；运行期不探测 `iam auth status`，也不把 IAM CLI 登录态作为 Gitee 调用门禁。
 
 ## 准入核对要点
 

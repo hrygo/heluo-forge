@@ -91,8 +91,9 @@ export const ENV_ALLOWLIST = Object.freeze([
   // 企业私有 CA / 证书目录（Go 与 TLS 栈都读这两个）。
   'SSL_CERT_FILE',
   'SSL_CERT_DIR',
-  // 桌面端 IAM 环回桥接地址（非凭据），供 heluo-forge auth token 续期使用。
+  // 桌面端 IAM 环回桥接地址与桌面端模式标识（非凭据），供 heluo-forge / dop 续期与无头模式使用。
   'HELUO_FORGE_IAM_URL',
+  'HELUO_IAM_DESKTOP',
   'DEVOPS_API_KEY',
 ]);
 
@@ -322,6 +323,12 @@ function invoke(execFile, bin, args, options) {
     } catch (error) {
       settle({ error, stdout: '', stderr: '' });
       return;
+    }
+
+    try {
+      returned?.stdin?.end?.();
+    } catch {
+      // 尽力关闭子进程 stdin，避免 auth login 等命令在非交互管道上阻塞等待输入。
     }
 
     if (returned !== null && typeof returned === 'object' && typeof returned.then === 'function') {
