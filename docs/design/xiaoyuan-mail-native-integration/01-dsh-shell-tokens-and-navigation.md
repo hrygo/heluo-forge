@@ -1,0 +1,97 @@
+# 模块 1：DSH 宿主外壳融合、Design Tokens 与导航（Stage 1）
+
+## 文档信息
+
+| 项 | 内容 |
+| --- | --- |
+| 文档编号 | CORP-DSH-DESIGN-040A |
+| 文档名称 | 模块 1：DSH 宿主外壳融合、Design Tokens 与导航（Stage 1） |
+| 版本 | V2.2.0 |
+| 文档状态 | 评审稿 |
+| 密级 | — |
+| 编制 | Agent（代拟） |
+| 负责 | DSH 平台组 |
+| 审核 | 待定 |
+| 批准 | 待定 |
+| 最后更新 | 2026-12-24 |
+| 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
+| 门禁 | 当前无 `@heluo/forge-plugin-mail` 实现包或实机结果；本文为 Stage 1 待建包设计，不构成验收通过证据。 |
+| 模块状态 | 规划 |
+
+> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[小原 Work UI 设计规范](../ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`）及 `@heluo/forge-plugin-skills-manager` 前端构建范式。Stage 1 实施合同与验收唯一权威见[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）。
+
+## 1. 范围、前端工程形态与硬约束
+
+- **单一原生面板与真实槽位**：Stage 1 只挂载一个原生邮件面板，严格使用锁定 `.dsh-version` 中已核验的公开槽位：`sidebar.panellist`（`id: forge-mail`，`order: 30`）、keyed `main`（`key: forge-mail`）、`settings.section`（`id: forge-mail`，固定 `order: 58`，位于 `xiaoyuan: 55` 与 `devops: 60` 之间），以及可选槽位 `sidebar.panellist.trailing`、`settings.section.icon`。`shell.overlay` 仅保留为可选短暂提示槽位，不承载持久工作区。
+- **前端工程形态（原生运行态 + 多文件开发态 + 单文件打包态）**：
+  - **运行态**：标准原生 DSH 插件，零主面板 iframe（仅阅读区不可信邮件 HTML 使用 `srcdoc` 沙箱 iframe），直接共享宿主 React（`external: true`）、`--dsw-*` 语义 Token、IAM、焦点与快捷键体系。
+  - **开发态**：采用多文件 React + TSX + CSS 模块化源码（`src/client.ts`、`src/ui/*.tsx`、`src/ui/styles/*.css`），配套 `src/client-jsx-runtime.ts` 将 `react/jsx-runtime` 映射至宿主 `React.createElement` / `Fragment`，并提供独立开发预览台（`dev/preview.html` + `dev/mock-host.ts`，严格排除在发布包之外）。
+  - **构建态**：经 `scripts/build.mjs` 调用 `esbuild`（`loader: { '.css': 'text' }`，注入单实例 `<style id="heluo-forge-mail-style">`）确定性打包为 `lib/client.js`，并由 `scripts/check-generated.mjs`（SHA-256）、`tsc --noEmit` 与跨文件导入图/符号所有权静态守卫闭环校验。
+- **零修改宿主源码**：插件不扫描或改写宿主 DOM，不调用 `history.replaceState`，不注册常驻宿主级全局快捷键。面板退出或卸载时，组件立即清理在途查询、模态、事件监听与定时器。
+- **CSS 与容器严格隔离**：所有样式选择器统一以 `.fmail-root` 为根，类名使用 `.fmail-*`，容器查询命名为 `fmail-root`、`fmail-mailbox-list`、`fmail-detail`。颜色全量映射宿主 `--dsw-*` 语义 Token，禁止裸写 Hex/`rgb()`/`rgba()`。图标统一使用 `16×16` 线性 SVG（`stroke="currentColor"`、`fill="none"`），禁用功能性 Emoji。`prefers-reduced-motion: reduce` 规则只作用于 `.fmail-root *`。
+- **语言与数据边界**：面向用户的文案统一使用中文，不暴露包名、协议细节或内部错误码。Client 只调用[模块 8 §5](08-v1-implementation-contract.md#5-stage-1-host-apictxwebserver-下相对前缀-mailv1) 定义的路由，不计算权威摘要或安全裁决。
+
+## 2. 真实槽位与装配
+
+| 槽位 | 注册方式 | Stage 1 用途 | 禁止行为 |
+| --- | --- | --- | --- |
+| `sidebar.panellist` | 经宿主公开槽位契约注册列表项 | 展示邮件入口及未读/同步状态（未读不可用时显示未知，不伪造 `0`） | 自建侧栏、彩色圆角品牌图标、实心字符图标 |
+| `main`（keyed） | `key: forge-mail`、`panelId: forge-mail`；经 `ctx.inject(['layout'])` 公开切换 | 渲染 `<MailWorkspace/>`（列表 + 阅读区，以及面板内悬浮/全屏写信与发送状态） | 虚构 `main.workspace`、改写宿主 URL、非激活态响应快捷键 |
+| `settings.section` | 固定 `order: 58`，单列卡片 `max-width: 720px` | 配置同步间隔、OAB 刷新间隔、发送撤销窗口、显式联系人绑定与受保护收件人名单；不提供 DLP 关闭开关 | 虚构 `settings.sections`、静默覆盖已有设置项、渲染无后端支撑的假控件 |
+| `sidebar.panellist.trailing` / `settings.section.icon`（可选） | 宿主公开注入；不可用时平滑降级 | 显示未读徽标或线性图标 | 因可选槽位缺失导致主面板加载失败 |
+| `shell.overlay`（可选） | 仅在宿主确认支持时用于短暂提示 | Stage 1 可不启用 | 承载工作区、设置页或写信主体 |
+
+必需槽位注册失败时，Host 在 `apply` 阶段显式报错并隔离故障，不拖垮其他插件。
+
+## 3. 容器布局与响应式约束
+
+各视口像素级空间预算唯一以[模块 2 §1.2](02-high-density-mailbox-and-reading-pane.md#12-1280800-1440900-空间预算唯一真值) 为准。本模块定义容器级布局规则：
+
+- `.fmail-root` 声明 `container-name: fmail-root; container-type: inline-size;`，内边距 `16px`，列表与阅读区列间距 `8px`。
+- 列表列宽采用 `clamp(276px, 26cqi, 328px)`（相对 `.fmail-root` 容器宽度，禁止使用 `vw`），阅读区采用 `flex: 1; min-width: 0;`。
+- 断点规则：`@container fmail-root (max-width: 920px)` 切换为单栏钻取模式并提供返回列表按钮；`@container fmail-detail (max-width: 680px)` 将阅读区操作栏收拢为紧凑图标与提示。
+- 定位与滚动：全屏写信使用 `.fmail-root` 内部定位（禁止 `100vw`/`100vh` 或逃逸容器的 `position: fixed`）；列表与阅读区独立 `overflow: auto`，满足 `scrollWidth <= clientWidth`。
+
+## 4. Design Tokens、深色主题与纸面隔离
+
+- **语义 Token 映射**：文字、底面、描边、警示、危险态与焦点环全部取自锁定版本存在的 `--dsw-*` 语义 Token 或 `.fmail-*` 别名，不编造未知 Token，也不用裸色值兜底；焦点环宽度使用 `--dsw-focus-ring-width`。
+- **纸面与深色模式**：不可信邮件 HTML 在隔离沙箱 iframe 内以白底深字呈现，避免邮件内联样式反向污染宿主主题；外层工具栏、列表与写信区全部跟随宿主深浅主题。对比度需在建包后经双主题无障碍测试实测。
+- **减弱动态效果**：`@media (prefers-reduced-motion: reduce)` 仅限定 `.fmail-root *, .fmail-root *::before, .fmail-root *::after` 关闭过渡与动画。
+
+## 5. 导航、视图状态与键盘交互
+
+### 5.1 Stage 1 信息架构与后续演进位
+
+- **面板顶栏**：Stage 1 仅展示产品名称（小原邮件）、文件夹选择器、只读同步状态与手动刷新按钮、`写邮件` 按钮和设置入口；不渲染 Stage 2–4 尚未启用功能的假按钮。后续 Stage 2 增量挂载「每日晨报」抽屉入口，Stage 3 增量挂载「今日工作台」与「知识与规则」页签。
+- **主面板内容**：左侧高密度邮件列表，右侧安全阅读区（回复、全部回复、转发与新写邮件）。
+- **视图状态与恢复**：当前选中文件夹与打开邮件属 Client 内存视图状态，切号、IAM 失效或重载时由 Host `GET /bootstrap` 重建。
+
+### 5.2 快捷键（Stage 1 唯一列表）
+
+| 按键 | 生效条件 | 执行行为 |
+| --- | --- | --- |
+| `J`/`↓`、`K`/`↑` | 邮件面板激活、非输入态、无模态或菜单遮挡 | 选中下一封/上一封邮件并滚动至可见区域，将焦点移至该行打开按钮 |
+| `C` | 同上 | 打开新邮件写信窗（不创建发送作业） |
+| `R` | 当前已打开非垃圾邮件、非输入态 | 打开回复草稿窗（需显式点击发送） |
+| `?` | 同上 | 打开或关闭快捷键帮助浮层 |
+| `⌘Enter` / `Ctrl+Enter` | 写信或回复文本域内 | **只保存当前草稿**，不创建确认或发送作业 |
+| `Esc` | 邮件面板激活且非 IME 组合态 | 按唯一顺序收口：最顶层模态/发送确认对话框 → 当前浮层/菜单 → 退出全屏写信（或关闭悬浮写信，未保存时先提示）；IME 组合态交还输入法 |
+| `Tab` / `Shift+Tab` | 模态与对话框内 | 执行标准焦点圈定，关闭后将焦点归还触发控件 |
+
+单键监听绑定在根组件上并随挂载周期释放。焦点位于输入控件或菜单中时放行单键；处理前检查 `event.isComposing || event.keyCode === 229`。Stage 1 不绑定 `/`（留待 Stage 3 本地检索启用）且不劫持宿主 `⌘K`/`Ctrl+K`。
+
+### 5.3 浮层、菜单与无障碍焦点
+
+- 同一时刻至多打开一个 `activePopoverId`；点击外部、按 `Esc`、切面板或失活时关闭并归还焦点。菜单使用 `role="menu"`，模态使用 `role="dialog"` + `aria-modal="true"`。
+- 邮件列表采用语义 `<ul role="list">`，每行保留可聚焦打开按钮；装饰图标标记 `aria-hidden="true"`。仅保存、发送与可操作错误经 `role="status"` / `aria-live="polite"` 播报。
+
+## 6. 失败处理、验收映射与待确认表
+
+- **失败处理**：可选槽位缺失平滑降级，必需槽位注册失败显式隔离；收到 401/403 时清空内存邮件内容并引导重新认证。
+- **验收映射**：对应[模块 8 §10](08-v1-implementation-contract.md#10-stage-1v10验收目标待建包后执行) 的 `V1-M1-01`（槽位、TSX+`esbuild` 构建与静态守卫、`.fmail-root` 隔离、`order: 58`）与 `V1-M1-02`（空间布局与键盘/IME/焦点闭环）。
+
+### 待确认表
+
+| 编号 | 具体问题 | 回答责任方 | 截止门禁 |
+| --- | --- | --- | --- |
+| `040A-Q1` | 锁定 `.dsh-version` 下 `sidebar.panellist.trailing` 与 `shell.overlay` 可选槽位的精确声明形状 | 小原 Work 宿主平台组 | M1 建包前 |

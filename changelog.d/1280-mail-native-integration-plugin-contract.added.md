@@ -1,0 +1,1 @@
+- 新增小原邮件（Zy-Mail）演进为 DSH 原生插件 `@heluo/forge-plugin-mail` 的 M0 + 四阶段完整重构规划设计（`CORP-DSH-DESIGN-040` 及 10 份子文档与脱敏交互走查原型，当前仅设计规划、未建包实现）（#1280）。
