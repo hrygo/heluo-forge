@@ -10,10 +10,11 @@ test('client declares settings.launcher injection and registration', () => {
   assert.match(clientSource, /id:\s*['"]forge-iam-launcher['"]/);
 });
 
-test('client contains IamLauncher component and shield icon renderer', () => {
+test('client contains IamLauncher component and mosaic SVG avatar renderer', () => {
   assert.match(clientSource, /function IamLauncher\(/);
   assert.match(clientSource, /fiam-launcher/);
-  assert.match(clientSource, /IamShieldIcon/);
+  assert.match(clientSource, /function UserMosaicAvatar\(/);
+  assert.match(clientSource, /MOSAIC_AVATAR_PRESETS/);
 });
 
 test('launcher renders composite status indicator for gateway and session', () => {
@@ -97,7 +98,7 @@ test('launcher displays principal in wide mode and distinguishes owner-mismatch 
 });
 
 for (const wide of [true, false]) {
-  test(`the ${wide ? 'wide' : 'collapsed'} account launcher uses the XiaoYuan Guard icon`, async t => {
+  test(`the ${wide ? 'wide' : 'collapsed'} account launcher renders a mosaic SVG avatar and omits the menu header avatar`, async t => {
     const { mountPanel } = await import('./support/client-panel.mjs');
     const panel = await mountPanel(async () => Response.json({
       state: 'ready', principal: 'E90210', gatewayCredential: { state: 'unconfigured' },
@@ -106,23 +107,93 @@ for (const wide of [true, false]) {
     const main = panel.render().children.find((node) => node?.props?.className === 'fiam-launcher-btn');
     assert.match(main.props['aria-label'], /E90210.*已登录/u);
     const [launcherAvatar] = main.children[0].children;
-    assert.equal(typeof launcherAvatar?.type, 'function', 'the launcher renders a guard avatar');
-    const launcherIcon = launcherAvatar.type(launcherAvatar.props);
-    assert.equal(launcherIcon.type, 'img');
-    assert.equal(launcherIcon.props.className, 'fiam-guard-icon');
-    assert.ok(launcherIcon.props.src?.startsWith('data:image/png;base64,'));
+    assert.equal(typeof launcherAvatar?.type, 'function', 'the launcher renders a mosaic SVG avatar');
+    const launcherSvg = launcherAvatar.type(launcherAvatar.props);
+    assert.equal(launcherSvg.type, 'svg');
+    assert.equal(launcherSvg.props.className, 'fiam-mosaic-avatar');
+    assert.ok(launcherSvg.children.length > 5, 'mosaic SVG renders background and mosaic tile rects');
+    assert.ok(launcherSvg.children.every((child) => child.type === 'rect'));
 
     main.props.onClick({ stopPropagation() {} });
     const menu = panel.render().children.find((node) => node?.type?.name === 'IamLauncherMenu');
-    const header = menu.type(menu.props).children.find((node) => node?.props?.className === 'fiam-launcher-menu-header');
-    const [headerAvatar] = header.children[0].children;
-    assert.equal(typeof headerAvatar?.type, 'function', 'the menu header renders a guard avatar');
-    const headerIcon = headerAvatar.type(headerAvatar.props);
-    assert.equal(headerIcon.type, 'img');
-    assert.ok(headerIcon.props.src === launcherIcon.props.src, 'the menu and launcher use the same icon');
+    const menuTree = menu.type(menu.props);
+    const header = menuTree.children.find((node) => node?.props?.className === 'fiam-launcher-menu-header');
+    assert.equal(header.children.length, 1, 'menu header omits the duplicate avatar block');
+    assert.equal(header.children[0].props.className, 'fiam-launcher-menu-userinfo');
     assert.match(panel.text(header), /E90210.*企业账号已登录/u);
   });
 }
+
+test('launcher supports selecting preset mosaic avatars, randomizing, and restoring default with persistence', async t => {
+  const { mountPanel } = await import('./support/client-panel.mjs');
+  const find = (node, predicate) => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (predicate(node)) return node;
+    for (const child of node.children ?? []) {
+      const found = find(child, predicate);
+      if (found) return found;
+    }
+  };
+  const findAll = (node, predicate, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (predicate(node)) out.push(node);
+    for (const child of node.children ?? []) findAll(child, predicate, out);
+    return out;
+  };
+
+  const panel = await mountPanel(async () => Response.json({
+    state: 'ready', principal: 'E90210', gatewayCredential: { state: 'configured' },
+  }), { componentId: 'forge-iam-launcher', componentProps: { wide: true } });
+  t.after(() => panel.close());
+
+  const currentAvatarId = () => {
+    const main = find(panel.render(), (n) => n.props?.className === 'fiam-launcher-btn');
+    const [avatarEl] = main.children[0].children;
+    return avatarEl.type(avatarEl.props).props['data-avatar-id'];
+  };
+  const defaultId = currentAvatarId();
+  assert.ok(defaultId, 'should assign a default mosaic avatar');
+
+  // Open launcher menu and expand avatar picker
+  find(panel.render(), (n) => n.props?.className === 'fiam-launcher-btn').props.onClick({ stopPropagation() {} });
+  let menuEl = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
+  let menuTree = menuEl.type(menuEl.props);
+  const toggleBtn = find(menuTree, (n) => n.type === 'button' && panel.text(n).includes('更换用户头像'));
+  assert.ok(toggleBtn, 'menu should include change user avatar button');
+  toggleBtn.props.onClick();
+
+  menuEl = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
+  menuTree = menuEl.type(menuEl.props);
+  const options = findAll(menuTree, (n) => n.type === 'button' && String(n.props?.className || '').includes('fiam-avatar-option'));
+  assert.equal(options.length, 8, 'avatar picker should render 8 preset mosaic options');
+
+  // Select a different preset and confirm persistence
+  const otherOption = options.find((opt) => !opt.props['aria-pressed']);
+  assert.ok(otherOption);
+  otherOption.props.onClick();
+  const selectedId = currentAvatarId();
+  assert.notEqual(selectedId, defaultId);
+  assert.equal(JSON.parse(panel.storage.get('forge-iam.user-avatar.v1')).E90210, `preset:${selectedId}`);
+
+  // Randomize avatar
+  menuEl = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
+  menuTree = menuEl.type(menuEl.props);
+  const randomBtn = find(menuTree, (n) => n.type === 'button' && panel.text(n) === '随机换一个');
+  assert.ok(randomBtn);
+  randomBtn.props.onClick();
+  const randomId = currentAvatarId();
+  assert.match(randomId, /^seed:[0-9a-f]+$/u);
+  assert.equal(JSON.parse(panel.storage.get('forge-iam.user-avatar.v1')).E90210, randomId);
+
+  // Restore default
+  menuEl = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
+  menuTree = menuEl.type(menuEl.props);
+  const resetBtn = find(menuTree, (n) => n.type === 'button' && panel.text(n) === '恢复默认');
+  assert.ok(resetBtn);
+  resetBtn.props.onClick();
+  assert.equal(currentAvatarId(), defaultId);
+  assert.equal(JSON.parse(panel.storage.get('forge-iam.user-avatar.v1')).E90210, undefined);
+});
 
 for (const [gatewayCredential, modelAccess, expectedStatus, expectedDot] of [
   [undefined, undefined, '已登录 · 凭据状态需核对', 'warn'],
