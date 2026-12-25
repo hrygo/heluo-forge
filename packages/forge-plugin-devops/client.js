@@ -738,6 +738,7 @@ window.__ModuleLoader__.load({
       'tab.title': 'DevOps 工具',
       'tab.pill.ready': '可用',
       'tab.pill.missing': '缺失',
+      'tab.pill.invalid': '配置不可用',
       'tab.pill.checking': '检测中…',
       'tab.pill.unavailable': '状态不可用',
       'tab.version': '版本',
@@ -745,6 +746,7 @@ window.__ModuleLoader__.load({
       'tab.source.runtimeDeps': '运行期依赖托管',
       'tab.entry': '位置',
       'tab.desc.missing': '未检测到运行期托管的 DevOps 工具；请点击上方「检查更新」或「重新检测」。',
+      'tab.desc.invalid': '当前生效的 DevOps 工具配置不可用，请修正自定义配置或环境变量后重新检测。',
       'tab.desc.unavailable': '暂时无法读取 DevOps 工具状态，请点击上方「重新检测」重试。',
     };
 
@@ -1003,6 +1005,7 @@ window.__ModuleLoader__.load({
       'tab.title': 'DevOps Tool',
       'tab.pill.ready': 'Available',
       'tab.pill.missing': 'Missing',
+      'tab.pill.invalid': 'Config invalid',
       'tab.pill.checking': 'Checking…',
       'tab.pill.unavailable': 'Status unavailable',
       'tab.version': 'Version',
@@ -1010,6 +1013,7 @@ window.__ModuleLoader__.load({
       'tab.source.runtimeDeps': 'Managed runtime deps',
       'tab.entry': 'Location',
       'tab.desc.missing': 'Managed DevOps tool was not found. Click Check for updates or Recheck above.',
+      'tab.desc.invalid': 'The active DevOps tool configuration is invalid. Fix the custom configuration or environment setting and recheck.',
       'tab.desc.unavailable': 'Unable to read DevOps tool status right now. Click Recheck above to retry.',
     };
 
@@ -3225,27 +3229,50 @@ window.__ModuleLoader__.load({
 
       const snapshot = view.snapshot;
       const dep = snapshot?.runtimeDep ?? null;
-      const ready = view.mode === 'ready' && (dep !== null ? dep.ready === true : snapshot?.ready === true);
+      const effectiveEntry = snapshot?.entries?.dopBin ?? null;
+      const effectiveOrigin = typeof effectiveEntry?.origin === 'string' && effectiveEntry.origin !== ''
+        ? effectiveEntry.origin
+        : null;
+      const effectivePath = normalize(effectiveEntry?.path);
+      const snapshotReady = snapshot?.ready === true;
+      const configInvalid = view.mode === 'ready' && snapshotReady === false && snapshot?.reason === 'CLI_CONFIG_INVALID';
+      const ready = view.mode === 'ready' && snapshotReady && (dep !== null ? (dep.ready === true || effectivePath !== '') : true);
       const state = view.mode === 'loading'
         ? 'loading'
-        : (view.mode === 'error' ? 'error' : (ready ? 'available' : 'missing'));
-      const pillTone = state === 'available' ? 'ok' : (state === 'missing' ? 'warn' : (state === 'error' ? 'error' : 'quiet'));
+        : (view.mode === 'error'
+          ? 'error'
+          : (configInvalid ? 'invalid' : (ready ? 'available' : 'missing')));
+      const pillTone = state === 'available'
+        ? 'ok'
+        : (state === 'missing' ? 'warn' : (state === 'error' || state === 'invalid' ? 'error' : 'quiet'));
       const pillText = state === 'loading'
         ? t('tab.pill.checking')
-        : (state === 'error' ? t('tab.pill.unavailable') : (state === 'available' ? t('tab.pill.ready') : t('tab.pill.missing')));
+        : (state === 'error'
+          ? t('tab.pill.unavailable')
+          : (state === 'invalid'
+            ? t('tab.pill.invalid')
+            : (state === 'available' ? t('tab.pill.ready') : t('tab.pill.missing'))));
       const details = [];
       if (ready) {
-        const version = typeof dep?.version === 'string' && dep.version !== '' ? dep.version : null;
-        const entry = typeof dep?.entry === 'string' && dep.entry !== ''
-          ? dep.entry
-          : normalize(snapshot?.entries?.dopBin?.path);
+        const usingRuntimeDep = dep?.ready === true && (effectiveOrigin === null || effectiveOrigin === 'discovered');
+        const version = usingRuntimeDep && typeof dep?.version === 'string' && dep.version !== '' ? dep.version : null;
+        const entry = usingRuntimeDep
+          ? (typeof dep?.entry === 'string' && dep.entry !== '' ? dep.entry : effectivePath)
+          : effectivePath;
+        const sourceLabel = usingRuntimeDep
+          ? t('tab.source.runtimeDeps')
+          : (effectiveOrigin === 'config' || effectiveOrigin === 'env'
+            ? t(`origin.${effectiveOrigin}`)
+            : t('tab.source.runtimeDeps'));
         if (version !== null) details.push(`${t('tab.version')} ${version}`);
-        details.push(`${t('tab.source')} ${t('tab.source.runtimeDeps')}`);
+        details.push(`${t('tab.source')} ${sourceLabel}`);
         if (entry !== '') details.push(`${t('tab.entry')} ${entry}`);
       }
-      const alertText = state === 'missing'
-        ? t('tab.desc.missing')
-        : (state === 'error' ? t('tab.desc.unavailable') : null);
+      const alertText = state === 'invalid'
+        ? (normalize(snapshot?.guidance) || t('tab.desc.invalid'))
+        : (state === 'missing'
+          ? t('tab.desc.missing')
+          : (state === 'error' ? t('tab.desc.unavailable') : null));
 
       return h(
         'div',

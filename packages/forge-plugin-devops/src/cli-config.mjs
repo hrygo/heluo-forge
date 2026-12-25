@@ -314,11 +314,12 @@ function settleEntry({ field, origin, value, overrides, sources, invalid }) {
     });
   }
   const form = entryFormOf(value, sources.platform);
+  const notFound = isPlainObject(outcome) && outcome.reason === 'not-found';
   invalid.push(
     Object.freeze({
       field,
       origin,
-      message: needsInterpreter(form) ? WRAPPER_UNRESOLVED_MESSAGE : '找不到这个文件',
+      message: notFound ? '找不到这个文件' : needsInterpreter(form) ? WRAPPER_UNRESOLVED_MESSAGE : '找不到这个文件',
     }),
   );
   return null;

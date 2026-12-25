@@ -130,8 +130,10 @@ export function createDevopsFlow({
   // 注入的 `env` 是覆盖项而不是宿主环境的替代：只拿它当基线会让子进程丢掉
   // PATH/HOME 等宿主变量（`dopBin` 可写裸名、Go CLI 要读 HOME），与 gitee 的
   // `{ ...process.env, ...overrides }` 语义对齐。
+  // 配置解析仍以调用方显式传入的 `env` 为准：装配层在 `access.ready === false` 时传 `env: {}`，
+  // 不得经 `baseEnv` 复活 `process.env.FORGE_DEVOPS_DOP_BIN` 绕过装配期校验。
   const baseEnv = env === null || env === undefined ? process.env : { ...process.env, ...env };
-  const resolution = normalizeResolution(config, baseEnv);
+  const resolution = normalizeResolution(config, env);
   const runtime = resolution.ok === true ? resolution.value : null;
   const sourceType = text(runtime?.sourceType) === '' ? 'mock' : runtime.sourceType;
   // 可用性优先：调用方直接给的原因字符串/信封压过解析结果（装配层已做过三层合并，解析结论只是兜底）。

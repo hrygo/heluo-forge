@@ -229,6 +229,31 @@ test('未配置运行时环境：产出 blocked 卡、未知项点名 CONFIG_MIS
   assert.equal(calls.length, 0, '未配置时不得发起任何子进程（AC-22）');
 });
 
+test('issue #1326: 显式传入 env: {} 时不得复活 process.env.FORGE_DEVOPS_DOP_BIN 绕过装配层拒绝', async (t) => {
+  const origDopBin = process.env.FORGE_DEVOPS_DOP_BIN;
+  process.env.FORGE_DEVOPS_DOP_BIN = '/nonexistent/dead/dop.cmd';
+  t.after(() => {
+    if (origDopBin === undefined) delete process.env.FORGE_DEVOPS_DOP_BIN;
+    else process.env.FORGE_DEVOPS_DOP_BIN = origDopBin;
+  });
+
+  const { calls, execFile } = fakeCli();
+  const unavailable = {
+    code: READ_REASONS.NO_READER,
+    message: '命令行配置不可用（dopBin：找不到这个文件）· 请到「设置 → 企业 DevOps」修正',
+    detail: { reason: CLI_REASONS.INVALID, next: CLI_PAGE_HINT },
+  };
+  const flow = createDevopsFlow({ config: null, env: {}, unavailable, execFile, now });
+  assert.equal(flow.describe().configured, false, '显式空 env 时流程必须保持未配置，不得回读 process.env.FORGE_DEVOPS_DOP_BIN');
+
+  await assert.rejects(flow.reader.read({ action: 'change.list', target: '@me' }), (error) => {
+    assert.equal(error.code, READ_REASONS.NO_READER);
+    assert.equal(error.detail.reason, CLI_REASONS.INVALID);
+    return true;
+  });
+  assert.equal(calls.length, 0, '装配层判定不可用时不得启动任何子进程');
+});
+
 test('写端口已随模块删除：flow 只暴露读面与聚合读，不再有跨平台写入口', async () => {
   const { execFile } = fakeCli();
   const flow = createDevopsFlow({ config: CONFIG, execFile, now });

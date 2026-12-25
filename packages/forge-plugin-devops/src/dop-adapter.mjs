@@ -245,26 +245,55 @@ export function createDopAdapter({
     });
   }
 
+  /** auth 子命令未启动（非超时且无整数退出码）或结果为空时的统一失败出口：走 failureFaceOf，不误报为未登录。 */
+  function assertAuthStarted(result, authArgs, context) {
+    const authCommand = labelOf(authArgs);
+    if (result === null || typeof result !== 'object') {
+      fail(READ_REASONS.MALFORMED_RESULT, `${authCommand} 没有返回命令结果`, {
+        ...context,
+        command: authCommand,
+      });
+    }
+    if (result.timedOut === true) return;
+    if (!Number.isInteger(result.exitCode)) {
+      const face = failureFaceOf({
+        command: authCommand,
+        bin,
+        platform: hostPlatform,
+        exitCode: null,
+        evidence: '',
+        observedAt: context.observedAt,
+      });
+      fail(face.code, face.message, face.detail);
+    }
+  }
+
   /**
    * 每次业务命令前用 `dop auth status` 确认工具授权；未授权时执行 `dop auth login`。
    * 不再探测或同步全局 IAM CLI；auth 子命令本身不附带 `--api-endpoint`。
+   * 子进程未能启动（非超时且 `exitCode === null`）时立即经 `failureFaceOf` 抛出 `CLI_SPAWN_FAILED`，
+   * 不继续执行 `auth login`，也不误报为未登录。
    */
   async function ensureAuthorized(context, assertCurrent, { forceLogin = false } = {}) {
     let statusExitCode = null;
     if (!forceLogin) {
-      const status = await runner.run({ bin, args: ['auth', 'status'], purpose: 'dop.auth.status' }, assertCurrent);
-      if (status !== null && typeof status === 'object' && status.timedOut === true) {
+      const statusArgs = ['auth', 'status'];
+      const status = await runner.run({ bin, args: statusArgs, purpose: 'dop.auth.status' }, assertCurrent);
+      assertAuthStarted(status, statusArgs, context);
+      if (status.timedOut === true) {
         authFailed(context, { statusTimedOut: true, statusExitCode: null });
       }
-      statusExitCode = status !== null && typeof status === 'object' && Number.isInteger(status.exitCode) ? status.exitCode : null;
-      const statusOutput = `${status?.stderr ?? ''}\n${status?.stdout ?? ''}`;
+      statusExitCode = status.exitCode;
+      const statusOutput = `${status.stderr ?? ''}\n${status.stdout ?? ''}`;
       if (statusExitCode === 0 && !isCliAuthFailureOutput(statusOutput)) return;
     }
-    const login = await runner.run({ bin, args: ['auth', 'login'], purpose: 'dop.auth.login' }, assertCurrent);
-    if (login !== null && typeof login === 'object' && login.timedOut === true) {
+    const loginArgs = ['auth', 'login'];
+    const login = await runner.run({ bin, args: loginArgs, purpose: 'dop.auth.login' }, assertCurrent);
+    assertAuthStarted(login, loginArgs, context);
+    if (login.timedOut === true) {
       authFailed(context, { statusExitCode, loginTimedOut: true });
     }
-    const loginExitCode = login !== null && typeof login === 'object' && Number.isInteger(login.exitCode) ? login.exitCode : null;
+    const loginExitCode = login.exitCode;
     if (loginExitCode !== 0) authFailed(context, { statusExitCode, loginExitCode });
   }
 

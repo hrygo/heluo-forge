@@ -802,6 +802,16 @@ test('r18 装配期 fail closed：非包装脚本的解析失败给"找不到这
   assert.equal(access.ready, false);
   assert.equal(access.invalid[0].message, '找不到这个文件');
   assert.equal(/包装脚本/.test(cliGuidance(access)), false, '原因不同则文案不同：别把"文件不在"说成"壳起不来"');
+
+  const missingCmd = resolve({
+    config: {},
+    env: { [ENV_KEYS.dopBin]: WIN_NPM_CMD },
+    discovery: discoveryOf({}),
+    resolveEntry: () => ({ ok: false, reason: 'not-found' }),
+  });
+  assert.equal(missingCmd.ready, false);
+  assert.equal(missingCmd.invalid[0].origin, CLI_ORIGINS.ENV);
+  assert.equal(missingCmd.invalid[0].message, '找不到这个文件', '不存在的 .cmd 文件应直报找不到文件，而非误判为存在的包装脚本');
 });
 
 test('r18 未注入 resolveEntry：行为与 r8 一致，解析是附加判断不是新门槛（AC-1 不回归）', () => {

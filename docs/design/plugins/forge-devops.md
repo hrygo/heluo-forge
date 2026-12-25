@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-009 |
 | 文档名称 | DevOps 接入详细设计 |
-| 版本 | V0.15.2 |
+| 版本 | V0.15.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-10 |
+| 最后更新 | 2026-12-25 |
 | 门禁 | G1 |
 | 模块状态 | 可用（四个工具：只读 runner（`change.read` / `change.list`）、上下文卡、受控写回（`change update`）、产物落盘（含 clarify/plan 机检）；新会话编辑器提供变更选择器（只读清单 + 模板插入）；写回默认关闭，企业 dop CLI 未联调，见设计索引 §2.2） |
 
@@ -326,10 +326,10 @@ flowchart TD
 
 **验证结果与限制**：对应设计中的测试矩阵为目标，不是执行结果。
 
-**CLI 自管认证**：每次 `dop` 业务命令启动前执行 `dop auth status`；非 0 则执行 `dop auth login`（`auth status` 超时直接拒绝，不启动登录），登录仍失败时返回 `NO_READER`（`detail.reason='AUTH_REQUIRED'` 或 `AUTH_TIMEOUT`、`detail.authState`、退出码与 `dop auth login` 修复提示）且不执行业务命令。只读命令遇到认证失效输出时可执行一次 `dop auth login` 并只重试该只读命令一次；写命令的登录失败不会重放写请求。配置快照 GET、保存与自检响应保留同一份 `iamCli` 安装就绪状态，IAM 工具安装缺失时就绪结论按未就绪提示；运行期不探测 `iam auth status`，也不把 IAM CLI 登录态作为调用门禁。员工身份门禁仍由 `forge-iam` 负责。
+**CLI 自管认证**：每次 `dop` 业务命令启动前执行 `dop auth status`；非超时且未取得整数退出码（`exitCode === null`，进程未启动）时立即经 `failureFaceOf` 抛出 `COMMAND_FAILED`（`detail.spawnFailed=true`、`detail.reason='CLI_SPAWN_FAILED'`），不执行 `dop auth login` 也不误报未登录；整数退出码非 0 或输出命中未认证提示时执行 `dop auth login`（`auth status` 超时直接拒绝，不启动登录），`auth login` 未启动同样按 `CLI_SPAWN_FAILED` 拒绝，登录以非 0 整数退出或超时返回 `NO_READER`（`detail.reason='AUTH_REQUIRED'` 或 `AUTH_TIMEOUT`、`detail.authState`、退出码与 `dop auth login` 修复提示）且不执行业务命令。只读命令遇到认证失效输出时可执行一次 `dop auth login` 并只重试该只读命令一次；写命令的登录失败不会重放写请求。配置快照 GET、保存与自检响应保留同一份 `iamCli` 安装就绪状态，IAM 工具安装缺失时就绪结论按未就绪提示；运行期不探测 `iam auth status`，也不把 IAM CLI 登录态作为调用门禁。员工身份门禁仍由 `forge-iam` 负责。
 
 ## 准入核对要点
 
-**设计与接入边界**：容器在场时 `devops` 配置面板挂入 `heluo.engineering.tab`/order 10（页首不再叠就绪总览），独立回退保留 `devops-readiness`/29 与 `devops`/60；凭据卡片内置于 DevOps 面板，`cli-runner.mjs` 使用 `ENV_ALLOWLIST` 与托管优先链；真实 `dop` 系统凭据库未联调。
+**设计与接入边界**：容器在场时 `devops` 配置面板挂入 `heluo.engineering.tab`/order 10（页首不再叠就绪总览），状态胶囊与展示入口以实际生效快照（`snapshot.ready` 与 `entries.dopBin`）为准，独立回退保留 `devops-readiness`/29 与 `devops`/60；凭据卡片内置于 DevOps 面板，`cli-runner.mjs` 使用 `ENV_ALLOWLIST`（含 `HELUO_FORGE_IAM_URL`、`HELUO_FORGE_BIN`、`HELUO_IAM_DESKTOP`）与托管优先链；真实 `dop` 系统凭据库未联调。
 
 **准入关注点**：系统变更/独立验收映射、aarch64 产物、凭据/输出；受控写范围、C3 分类与回查待批待验；真实 `dop` 凭据库未联调。

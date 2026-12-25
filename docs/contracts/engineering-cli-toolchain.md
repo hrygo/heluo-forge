@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-CONTRACT-021 |
 | 文档名称 | 研发套件 CLI 工具链契约 |
-| 版本 | V1.4.0 |
+| 版本 | V1.4.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-22 |
+| 最后更新 | 2026-12-25 |
 | 门禁 | 安装器单测与 `pnpm check`；三平台实机待联调 |
 
 > 编制依据：依据[研发套件设计](../design/plugins/forge-engineering.md)、[DOP CLI 规格](dop-cli-spec.md)、[Gitee CLI 规格](gh-cli-spec.md)与员工包安装器现有安装流程编制。三个 CLI 的包内原生程序布局、真实 registry 认证与三平台实机安装待联调核验。
@@ -164,7 +164,7 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 
 ### 5.1 CLI 自管认证
 
-- `forge-devops` 的每次 `dop` 业务命令启动前执行 `dop auth status`；退出码非 0 则执行 `dop auth login`，登录成功才执行原业务命令；`auth status` 超时直接拒绝且不启动登录或业务命令。登录失败或超时返回 `NO_READER`，`detail.reason` 为 `AUTH_REQUIRED` 或 `AUTH_TIMEOUT`，`detail.authState` 区分 `status-timeout`、`login-timeout` 与 `not-authenticated`，并携带退出码与 `请在终端运行 dop auth login 后重试。` 修复提示；此时零业务子进程。只读业务命令遇到认证失效输出时可执行一次 `dop auth login` 并只重试该只读命令一次；写命令的认证失败不得重放写请求。
+- `forge-devops` 的每次 `dop` 业务命令启动前执行 `dop auth status`；非超时且无整数退出码（`exitCode === null`，进程未能启动）时立即按 `COMMAND_FAILED`（`detail.spawnFailed=true`、`detail.reason='CLI_SPAWN_FAILED'`）拒绝，不执行 `dop auth login` 也不误报未登录；整数退出码非 0 或退出码 0 但输出命中未认证提示时执行 `dop auth login`（`auth status` 超时直接拒绝且不启动登录或业务命令）。`auth login` 同样区分未启动（`CLI_SPAWN_FAILED`）与认证失败/超时：登录以非 0 整数退出或超时返回 `NO_READER`，`detail.reason` 为 `AUTH_REQUIRED` 或 `AUTH_TIMEOUT`，`detail.authState` 区分 `status-timeout`、`login-timeout` 与 `not-authenticated`，并携带退出码与 `请在终端运行 dop auth login 后重试。` 修复提示；此时零业务子进程。`cli-runner` 白名单透传 `HELUO_FORGE_IAM_URL`、`HELUO_FORGE_BIN` 与 `HELUO_IAM_DESKTOP` 供 `dop auth login` 桥接使用。只读业务命令遇到认证失效输出时可执行一次 `dop auth login` 并只重试该只读命令一次；写命令的认证失败不得重放写请求。
 - `forge-gitee` 的 Gitee 业务调用（adapter 发出的 `gitee.*` purpose）与远端 `git.push` 启动前执行 `gh auth status`；退出码非 0 则执行 `gh auth login`，登录成功才执行原业务命令；`auth status` 超时直接拒绝且不启动登录或业务命令。登录失败或超时抛 `GiteeCliError`，`code='AUTH_MISSING'`、`reason='AUTH_MISSING'`，`detail.authState` 取 `status-timeout`、`login-timeout` 或 `not-authenticated`，并携带退出码与 `请在终端运行 gh auth login 后重试。` 修复提示；此时零业务子进程。只读 Gitee 业务命令返回认证失效文本时可执行一次 `gh auth login` 并只重试该只读命令一次；写命令（`issue.create`/`issue.comment`/`pr.create`/`pr.comment`）与 `git.push` 的认证失败不得重放。`gh version` 自检、本地 git 读取（如 `git.status`、`git.push-content`）以及直接调用 runner 的通用子进程不触发认证；认证探测自身不再递归校验。
 - 桌面端 IAM 登录后，底座在对应 CLI 运行期依赖就绪时静默执行 `dop auth login` 与 `gh auth login`（关闭 stdin、单次 15 秒超时）；切换账号或 CLI 依赖安装/升级后重新同步，按目标去重并把失败后的重试冷却 15 秒。桌面端登出时清理同步缓存并尽力执行 `dop auth logout` / `gh auth logout`（5 秒超时）。同步失败只记录告警，不阻塞登录，也不改变业务调用的授权判定或修复提示；同步链路不执行 `iam auth login` / `iam auth logout`。
 - `forge-devops` 与 `forge-gitee` 均不再探测 `iam auth status`，不读取 `.heluo-cli-toolchain.json` 或 `runtime-deps` 的 IAM CLI 安装/认证状态作为业务调用的门禁。
