@@ -98,6 +98,8 @@ export const PULSAR_SDK_DIR = 'pulsar-sdk';
 /** The shell's own setup page, resources-relative: no preload, no links, no values. */
 export const STATUS_PAGE_PARTS = ['brand', 'status.html'];
 export const UPDATE_PAGE_PARTS = ['brand', 'update.html'];
+/** The shell's own screen picker (`display-picker.mjs`), resources-relative: no preload, no links, no values. */
+export const DISPLAY_PICKER_PAGE_PARTS = ['brand', 'display-picker.html'];
 
 /**
  * Where the Windows single-archive Office engine travels, resources-relative:

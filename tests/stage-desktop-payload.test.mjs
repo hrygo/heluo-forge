@@ -14,7 +14,7 @@ import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ASSETS_DIR, DSH_ENTRY_PARTS, LINUX_APP_ICON_PARTS, OFFICE_ENGINE_DIR, OFFICE_ENGINE_MANIFEST_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, WIN_APP_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, DISPLAY_PICKER_PAGE_PARTS, LINUX_APP_ICON_PARTS, OFFICE_ENGINE_DIR, OFFICE_ENGINE_MANIFEST_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, WIN_APP_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
 import { CLIENT_SECRET_CIPHER, encryptDeliverySecret, readPrivateRelease, SECRETS_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
 import { pngSize } from '../scripts/derive-brand-icons.mjs';
@@ -444,6 +444,9 @@ test('暂存布局与 layout.mjs 双向契约：dsh 入口与托盘图标落在 
   assert.equal(record.layout.statusMarkFailed, STATUS_MARK_FAILED_PARTS.join('/'));
   assert.equal(existsSync(join(resources, ...STATUS_PAGE_PARTS)), true, 'the setup page must sit beside the tray icon');
   assert.deepEqual(readFileSync(join(resources, ...UPDATE_PAGE_PARTS)), readFileSync(join(REPO_ROOT, 'services/forge-desktop/resources/update.html')));
+  assert.deepEqual(readFileSync(join(resources, ...DISPLAY_PICKER_PAGE_PARTS)), readFileSync(join(REPO_ROOT, 'services/forge-desktop/resources/display-picker.html')));
+  assert.equal(record.displayPickerPage.source, DISPLAY_PICKER_PAGE_PARTS.join('/'));
+  assert.equal(record.displayPickerPage.bytes, readFileSync(join(REPO_ROOT, 'services/forge-desktop/resources/display-picker.html')).length);
   assert.equal(
     readFileSync(join(resources, ...STATUS_PAGE_PARTS)).equals(readFileSync(join(REPO_ROOT, 'services/forge-desktop/resources/status.html'))),
     true,

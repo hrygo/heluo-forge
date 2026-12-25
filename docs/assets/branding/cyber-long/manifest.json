@@ -869,6 +869,11 @@
       "sha256": "fc2014ac92d606a438820a7e01722cf907b4d0aa57eed9aa28a4bebe42337929"
     },
     {
+      "path": "components/forge-meeting-symbol-on-light.svg",
+      "bytes": 2554,
+      "sha256": "795c84115eff55afa2974974ebfd9e2665fa3736df73732f8b9d68813d428d42"
+    },
+    {
       "path": "components/forge-policy-app-icon.png",
       "bytes": 44356,
       "sha256": "08c7247b717a5fe45bae42ec91ec51979234e9602144d56eb8107a4b4741a1ee"
@@ -2794,6 +2799,9 @@
     },
     "forge-xiaoyuan": {
       "design": "灵犀传讯：苍螭环抱圆角对话气泡与四芒星 AI 镂空，象征手机端小原 AI 助手与桌面端双向通道"
+    },
+    "forge-meeting": {
+      "design": "螭屏共览：苍螭环抱圆角共享屏与播放三角，象征会议中共享与观看同在应用内一屏"
     }
   },
   "productIcon": {

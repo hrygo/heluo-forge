@@ -22,7 +22,7 @@ import { adHocSignMacApp, afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../
 import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources, treeFilter, unpackedTrees } from '../scripts/lib/desktop-payload.mjs';
 import { isLicenceDocument } from '../scripts/lib/licence-documents.mjs';
 import { PULSAR_SDK_FILES } from '../scripts/lib/pulsar-sdk.mjs';
-import { LINUX_ICON_SIZES, builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
+import { LINUX_ICON_SIZES, MAC_SCREEN_USAGE_DESCRIPTION, builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
 import { adaptInstallerHelpers, adaptInstallSection, archiveWriteMacros, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, processCheckMacro, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
 import { cliLayout } from '../scripts/lib/cli-registration.mjs';
 import { TRAY_ICON_2X_PARTS } from '../services/forge-desktop/src/layout.mjs';
@@ -100,6 +100,15 @@ test('配置逐字段来自身份真源：appId/GUID/productName/可执行名/�
   assert.equal(config.extraResources.length, 1);
   assert.equal(config.win.icon, join(BRAND_DIR, 'icons', 'app-icon.ico'));
   assert.equal(config.mac.icon, join(BRAND_DIR, 'icons', 'app-icon.icns'));
+  // macOS shows this where it asks whether the app may record the screen: the workspace sharing a chosen screen.
+  assert.deepEqual(Object.keys(config.mac.extendInfo), ['NSScreenUsageDescription']);
+  assert.equal(config.mac.extendInfo.NSScreenUsageDescription, MAC_SCREEN_USAGE_DESCRIPTION);
+  assert.match(MAC_SCREEN_USAGE_DESCRIPTION, /小原 Work/u);
+  assert.doesNotMatch(MAC_SCREEN_USAGE_DESCRIPTION, /小芳|小原办公|小原Work|corp\.example/u);
+  for (const target of ['win', 'linux']) {
+    const other = builderConfig({ identity, version: '1.2.3', resourcesDir: 'r', iconsDir: 'i', appDir: 'a', outputDir: 'o', target });
+    assert.deepEqual(other.mac.extendInfo, { NSScreenUsageDescription: MAC_SCREEN_USAGE_DESCRIPTION }, 'the macOS section is the same whatever is built now');
+  }
 });
 
 test('Windows 卸载使用随应用交付的 CLI 清理助手，清理失败时保留应用文件', (t) => {
@@ -244,6 +253,7 @@ test('安装包内容：运行时不读取的文件类型、第三方文档测�
     'brand/xiaoyuan-failed.png',
     'brand/status.html',
     'brand/update.html',
+    'brand/display-picker.html',
     'enterprise-assets/employee-manifest.json',
     'enterprise-assets/INSTALL.md',
   ]) {

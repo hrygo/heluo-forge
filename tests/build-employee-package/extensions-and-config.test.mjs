@@ -39,6 +39,8 @@ import {
   DOCS,
   DOCS_LISTED,
   DOCS_SECRETS,
+  MEETING,
+  MEETING_LISTED,
   NETWORK_ZONE_ENTRIES,
   PACKAGE_SOURCES,
   PPT_REPORT_READ_TOKEN,
@@ -335,13 +337,16 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
 
   // Validate and build against the same extension list as the release workflow.
   const repository = buildConfigOf(TOOL_ROOT);
-  const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry] = DESKTOP_EXTENSION_REGISTRY;
+  const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry, meetingEntry] = DESKTOP_EXTENSION_REGISTRY;
   assert.deepEqual(desktopExtensionsOf(repository), [
     engineering, xiaoyuanEntry, skillsManager,
     { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry,
   ]);
   const pptArchive = writeSyntheticPptReportArchive(t);
   const pptPointer = pptReportPointerValuesOf(pptArchive);
+  // The meeting plugin is registered, so the list may name it, but the repository's list does not:
+  // it does not ship, needs no key, and its key would not be delivered were the document to carry one.
+  assert.deepEqual(meetingEntry, { role: 'meeting', package: '@heluo/forge-plugin-meeting', directory: 'forge-plugin-meeting', zoneKey: true });
   const document = recordOf({ ...VALUES, ...rules, ...XIAOYUAN, ...DOCS, ...pptPointer });
   const stated = judgeReleaseConfiguration({ document, buildConfig: repository });
   assert.deepEqual(stated.undelivered, []);
@@ -350,6 +355,8 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
     readToken: PPT_REPORT_READ_TOKEN,
     pointer: { assetId: pptArchive.assetId, sha256: pptArchive.sha256, version: pptArchive.version },
   });
+  assert.equal(stated.meeting, null);
+  assert.deepEqual(judgeReleaseConfiguration({ document: recordOf({ ...document, ...MEETING }), buildConfig: repository }).undelivered, ['plugin.meeting.serverUrl']);
   assert.deepEqual(stated.xiaoyuan, enterpriseConfigOf(both.output).config.xiaoyuan);
   const archive = writeSyntheticEgmArchive(t);
   setSyntheticEgmLock(root, archive);
@@ -965,4 +972,54 @@ test('the cloud docs plugin is carried when the list names it: connections in th
   assert.deepEqual(unlisted.packages.map(({ role }) => role), ['enterprise']);
   assert.equal(Object.hasOwn(enterpriseConfigOf(unlisted.output).config, 'docs'), false);
   assert.deepEqual(unlisted.deliveredSecrets, ['iam.clientSecret']);
+});
+
+test('the meeting plugin is carried when the list names it: its one address in the unified file, required and judged by path, with no credential and no zone entry of its own', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-private-meeting-');
+  copyExtensionSources(root);
+  const build = (name, env, baseValues = VALUES) => buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), document: recordOf({ ...baseValues, ...env }),
+    buildConfig: selectionOf(env),
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  const listed = { 'common.build.desktopExtensions': 'forge-plugin-meeting' };
+  const address = MEETING['plugin.meeting.serverUrl'];
+  const required = /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-meeting, so its key is required; not set: plugin\.meeting\.serverUrl$/u;
+
+  // Listed with its key: the package carries the plugin in both networks, and the unified file
+  // carries the address as it was written. The meeting service proves no one, so nothing is delivered as a secret.
+  const full = build('full', MEETING_LISTED);
+  assert.deepEqual(full.packages.map(({ role, networkZones }) => [role, networkZones]), [['enterprise', undefined], ['meeting', undefined]]);
+  assert.deepEqual(enterpriseConfigOf(full.output).config.meeting, { serverUrl: address });
+  assert.deepEqual(full.deliveredSecrets, ['iam.clientSecret']);
+  assert.equal(inspectEmployeePackage(full.output).ok, true);
+
+  // Listed without its key, or with a blank one: named before anything is built.
+  expectCode(() => build('missing', listed), 'CONFIG_INVALID', required);
+  expectCode(() => build('blank', { ...listed, 'plugin.meeting.serverUrl': '  ' }), 'CONFIG_INVALID', required);
+
+  // An address the plugin would refuse at load time is refused here, by its path: the service's
+  // root is where its own page lives, so a room, a query or a fragment is not an address.
+  for (const [name, bad] of [['room', `${address}/room`], ['query', `${address}/?roomId=ABC-123-DEF`], ['fragment', `${address}#top`]]) {
+    expectCode(() => build(name, { ...listed, 'plugin.meeting.serverUrl': bad }), 'CONFIG_INVALID', /^invalid meeting configuration: serverUrl$/u);
+  }
+  // Read as the plugin reads it: a lone slash is the root.
+  const rooted = build('rooted', { ...listed, 'plugin.meeting.serverUrl': `${address}/` });
+  assert.deepEqual(enterpriseConfigOf(rooted.output).config.meeting, { serverUrl: address });
+
+  // Limited to a network: the package says so and the same address travels; a zone without the
+  // zone entries is refused, as the installer could never decide where it is.
+  const zones = desktopExtensionZonesPath('forge-plugin-meeting');
+  const rules = { 'common.networkZones.dev': 'http://devops.corp.example', 'common.networkZones.office': 'http://devopsbg.corp.example' };
+  const office = build('office', { ...listed, [zones]: 'office', ...MEETING, ...rules });
+  assert.deepEqual(office.packages.map(({ role, networkZones }) => [role, networkZones]), [['enterprise', undefined], ['meeting', ['office']]]);
+  assert.deepEqual(enterpriseConfigOf(office.output).config.meeting, { serverUrl: address });
+  expectCode(() => build('no-zones', { ...listed, [zones]: 'office', ...MEETING }, withoutZoneMechanism(VALUES)), 'DESKTOP_CONFIG_INVALID',
+    /^deploy\/build\.json: build\.extensionZones\.forge-plugin-meeting limits forge-plugin-meeting to networks, but the configuration gives no network zone entries$/u);
+
+  // Unlisted: no meeting package and no meeting section, even if the key is written.
+  const unlisted = build('unlisted', MEETING);
+  assert.deepEqual(unlisted.packages.map(({ role }) => role), ['enterprise']);
+  assert.equal(Object.hasOwn(enterpriseConfigOf(unlisted.output).config, 'meeting'), false);
 });

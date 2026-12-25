@@ -10,13 +10,14 @@
  * writes only the `ui` group of the state.
  */
 
-import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { release as osRelease } from 'node:os';
+import { join } from 'node:path';
 
+import { createDisplayCapture } from '../display-capture.mjs';
 import { diagnosisRecord, externalOpenFailed, failureRecord, firstRunStopped, installerVerdict, readDiagnosisTarget, rendererCrashRecord, statusQuery } from '../diagnostic.mjs';
 import { closeAction } from '../lifecycle.mjs';
 import { consoleLevel } from '../log.mjs';
-import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from '../navigation.mjs';
+import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, displayCaptureAllowed, isDesktopIamTarget, parseShellPageUrl, permissionAllowed } from '../navigation.mjs';
 import { crashEvent } from '../telemetry/crash.mjs';
 import { createRendererHealth } from '../renderer-health.mjs';
 import { WINDOW_STATE_DEFAULT, createWindowStateStore, isWindowVisible, resolveInitialBounds } from '../window-state.mjs';
@@ -88,29 +89,6 @@ export function createWindowController({ electron, options, context, log, now, r
     }
   }
 
-  /** Validate that an in-page navigation URL belongs to the given shell-owned file. */
-  function parseShellPageUrl(rawUrl, pagePath) {
-    if (typeof pagePath !== 'string' || pagePath === '') return null;
-    let parsed;
-    try {
-      parsed = new URL(rawUrl);
-    } catch {
-      return null;
-    }
-    if (parsed.protocol !== 'file:') return null;
-    try {
-      const expectedPath = resolve(pagePath);
-      const expectedUrl = pathToFileURL(expectedPath);
-      if (parsed.host !== expectedUrl.host) return null;
-      const sameUrl = parsed.origin === expectedUrl.origin && parsed.pathname === expectedUrl.pathname;
-      const samePath = resolve(fileURLToPath(parsed)) === expectedPath;
-      if (!sameUrl && !samePath) return null;
-    } catch {
-      return null;
-    }
-    return parsed;
-  }
-
   function runStatusScript(code) {
     const wc = context.ui.content?.webContents;
     if (!wc || wc.isDestroyed?.() || typeof wc.executeJavaScript !== 'function') {
@@ -167,6 +145,10 @@ export function createWindowController({ electron, options, context, log, now, r
    * dropped: their page is gone.
    */
   let clearPendingRecovery = () => {};
+  // The screen capture in flight, if any, ends the moment the page that asked for it goes
+  // (`display-capture.mjs`); wired in `openWindow`, where the workspace and its session are.
+  let cancelDisplayCapture = () => {};
+  let disposeDisplayCapture = () => {};
   // Held only while the user is actively playing the optional first-run mini-game
   // on a visible status page; never exposed on context or sent to the page.
   let pendingWorkspaceHandoff = null;
@@ -265,6 +247,7 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.workspaceLoaded = false;
     context.update.updateNotice?.hide();
     void iamLogin.cancel();
+    cancelDisplayCapture();
     log.info('window.status', { state: query?.state, ...(query?.code === undefined ? {} : { code: query.code }) });
     context.ui.statusAction = query?.action ?? null;
     context.ui.statusQuery = query ?? null;
@@ -646,6 +629,7 @@ export function createWindowController({ electron, options, context, log, now, r
       if (crashedUrl !== null) context.ui.recoveryUrl = crashedUrl;
       // The page is no longer live: a power recovery or an update must not treat it as one.
       bridge.workspaceLeft();
+      cancelDisplayCapture();
       context.update.updateNotice?.hide();
       if (context.update.updateOperation || context.update.updateStopPending) {
         // The update flow owns the window now; the recovery waits for it to end.
@@ -878,6 +862,7 @@ export function createWindowController({ electron, options, context, log, now, r
       clearStatusReloadTimer();
       clearPendingHandoff();
       void iamLogin.cancel();
+      cancelDisplayCapture();
     });
     // The local web profile loads in this view. Ordinary external web links
     // go to the system browser and legacy IAM authorization links are blocked.
@@ -922,19 +907,42 @@ export function createWindowController({ electron, options, context, log, now, r
       return { action: 'deny' };
     });
     bridge.attachNativeUx?.({ window, workspace, openExternal: guard });
+    // The status page is trusted for a clipboard write; the loaded workspace alone for a screen.
+    const isWorkspacePage = (url) => !context.ui.onStatusPage && context.ui.workspaceLoaded
+      && context.ui.trustedOrigin !== null && classifyTarget(url, { origin: context.ui.trustedOrigin }) === 'load';
     const isTrustedClipboardPage = (url) => context.ui.onStatusPage
       ? parseShellPageUrl(url, options.statusPage) !== null
-      : context.ui.workspaceLoaded && classifyTarget(url, { origin: context.ui.trustedOrigin }) === 'load';
+      : isWorkspacePage(url);
     const allowsPermission = (contents, permission, details) => contents === workspace
       && !context.lifecycle.quitting && permissionAllowed(permission, details, isTrustedClipboardPage);
     electron.session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-      callback(allowsPermission(contents, permission, details));
+      callback(allowsPermission(contents, permission, details)
+        || (contents === workspace && !context.lifecycle.quitting && displayCaptureAllowed(permission, details, isWorkspacePage)));
     });
+    // The check carries no media list, so it could not tell a screen from a camera: it grants none.
     electron.session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
       return allowsPermission(contents, permission, details);
     });
+    // What the workspace may show of this desktop: a screen or a window the person chose, one request
+    // at a time. The picker is loaded when it is first needed; the handler itself is only registered.
+    const displayCapture = createDisplayCapture({
+      electron, window, workspace, platform,
+      osRelease: options.osRelease ?? osRelease(),
+      pickerPage: options.displayPickerPage,
+      windowIcon: options.windowIcon,
+      isReady: () => context.ui.workspaceLoaded && !context.ui.onStatusPage && !context.lifecycle.quitting,
+      origin: () => context.ui.trustedOrigin,
+      onEvent: ({ type, ...detail }) => log.info('window.display-capture', { event: type, ...detail }),
+    });
+    cancelDisplayCapture = displayCapture.cancel;
+    disposeDisplayCapture = () => {
+      displayCapture.dispose();
+      electron.session.defaultSession.setDisplayMediaRequestHandler?.(null);
+    };
+    electron.session.defaultSession.setDisplayMediaRequestHandler?.(displayCapture.handler, displayCapture.handlerOptions);
     window.on('close', (event) => {
       void iamLogin.cancel();
+      cancelDisplayCapture();
       const action = closeAction({ platform, trayAttached: context.menu.tray !== null });
       if (context.firstRun.firstRunInstall === null && context.lifecycle.quitting) return;
       event.preventDefault();
@@ -1082,6 +1090,7 @@ export function createWindowController({ electron, options, context, log, now, r
     window.on('closed', () => {
       clearStatusReloadTimer();
       clearPendingHandoff();
+      disposeDisplayCapture();
       if (reloadTimer !== null) {
         clearTimer(reloadTimer);
         reloadTimer = null;

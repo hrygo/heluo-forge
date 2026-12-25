@@ -12,6 +12,7 @@
  *   <output>/resources/brand/xiaoyuan-failed.png                256px failed status-page mascot
  *   <output>/resources/brand/status.html                        local status/setup page
  *   <output>/resources/brand/update.html                        local update notice
+ *   <output>/resources/brand/display-picker.html                 local screen picker
  *   <output>/resources/enterprise-assets/                       optional employee package
  *
  * The pnpm every package operation runs is the one of the primary runtime:
@@ -61,7 +62,7 @@ import { stableJson } from './lib/release-support.mjs';
 import { ENTERPRISE_CONFIG_FILE, composeEnterpriseConfig, readEnterpriseConfig } from './lib/enterprise-config-file.mjs';
 import { IAM_SECRET_PLUGIN, SECRETS_DELIVERY_FILE, SECRETS_DIRECTORY, listSecretsDelivery, readPrivateRelease } from './init-enterprise-plugin.mjs';
 import { CLIENT_SECRET_BINDING_PATH, CLIENT_SECRET_PATH, MANIFEST_FILE, SUMS_FILE, employeePackageHasCli, inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
-import { ASSETS_DIR, DSH_ENTRY_PARTS, LINUX_APP_ICON_PARTS, OFFICE_ENGINE_DIR, OFFICE_ENGINE_MANIFEST_PARTS, PULSAR_SDK_DIR, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, WIN_APP_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, DISPLAY_PICKER_PAGE_PARTS, LINUX_APP_ICON_PARTS, OFFICE_ENGINE_DIR, OFFICE_ENGINE_MANIFEST_PARTS, PULSAR_SDK_DIR, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, WIN_APP_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { OFFICE_ENGINE_SCHEMA, packOfficeEngineArchive } from '../services/forge-desktop/src/office-engine.mjs';
 import { ICO_SIZES, buildIco, pngSize, readManifest, verifyAsset } from './derive-brand-icons.mjs';
 
@@ -1130,13 +1131,13 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
     const statusMarkFailed = stageStatusMark(brand, byPath, 'states/xiaoyuan-failed-256.png', join(resources, ...STATUS_MARK_FAILED_PARTS));
 
     // Local pages travel beside the branding assets and receive display state at runtime.
-    for (const parts of [STATUS_PAGE_PARTS, UPDATE_PAGE_PARTS]) {
+    for (const parts of [STATUS_PAGE_PARTS, UPDATE_PAGE_PARTS, DISPLAY_PICKER_PAGE_PARTS]) {
       const source = join(repoRoot, 'services', 'forge-desktop', 'resources', ...parts.slice(1));
       if (!existsSync(source)) fail('STATUS_PAGE_MISSING', `local desktop page not found: ${source}`);
       mkdirSync(join(resources, ...parts.slice(0, -1)), { recursive: true });
       writeFileSync(join(resources, ...parts), readFileSync(source));
     }
-    const requiredParts = [TRAY_ICON_PARTS, STATUS_MARK_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_PAGE_PARTS, UPDATE_PAGE_PARTS, ...(windowIconParts ? [windowIconParts] : [])];
+    const requiredParts = [TRAY_ICON_PARTS, STATUS_MARK_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_PAGE_PARTS, UPDATE_PAGE_PARTS, DISPLAY_PICKER_PAGE_PARTS, ...(windowIconParts ? [windowIconParts] : [])];
     for (const parts of requiredParts) {
       if (!existsSync(join(resources, ...parts))) {
         fail('STAGE_LAYOUT_INVALID', `staged resource missing: ${parts.join('/')}`);
@@ -1209,6 +1210,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       },
       statusPage: { source: STATUS_PAGE_PARTS.join('/'), bytes: readFileSync(join(resources, ...STATUS_PAGE_PARTS)).length },
       updatePage: { source: UPDATE_PAGE_PARTS.join('/'), bytes: readFileSync(join(resources, ...UPDATE_PAGE_PARTS)).length },
+      displayPickerPage: { source: DISPLAY_PICKER_PAGE_PARTS.join('/'), bytes: readFileSync(join(resources, ...DISPLAY_PICKER_PAGE_PARTS)).length },
       // Where the source of the Office engine is published: written when the staging left the engine's sources out.
       thirdPartySources: sourceNotice === null ? null : THIRD_PARTY_SOURCES_PARTS.join('/'),
       officeEngineArchive,

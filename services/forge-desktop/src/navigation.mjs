@@ -1,3 +1,6 @@
+import { resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
 export const DESKTOP_IAM_SIGN_IN_PATH = '/__heluo_desktop_iam__/sign-in';
 
 export function parseWebTarget(target) {
@@ -17,6 +20,34 @@ export function isLoopbackLiteral(url) {
 
 export function isDesktopIamTarget(target) {
   return parseWebTarget(target)?.pathname === DESKTOP_IAM_SIGN_IN_PATH;
+}
+
+/**
+ * The address of an in-page navigation, when it is the shell's own page at
+ * `pagePath` and nothing else; null for any other file, any other host or a
+ * non-file address. The status page and the display picker send their signals
+ * as such navigations, so this is what tells the shell's page from a look-alike.
+ */
+export function parseShellPageUrl(rawUrl, pagePath) {
+  if (typeof pagePath !== 'string' || pagePath === '') return null;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'file:') return null;
+  try {
+    const expectedPath = resolve(pagePath);
+    const expectedUrl = pathToFileURL(expectedPath);
+    if (parsed.host !== expectedUrl.host) return null;
+    const sameUrl = parsed.origin === expectedUrl.origin && parsed.pathname === expectedUrl.pathname;
+    const samePath = resolve(fileURLToPath(parsed)) === expectedPath;
+    if (!sameUrl && !samePath) return null;
+  } catch {
+    return null;
+  }
+  return parsed;
 }
 
 export function isLegacyIamAuthorization(url) {
@@ -68,10 +99,35 @@ export function isTrustedNavigation(target, policy) {
   return origins.includes(url.origin) ? 'origin' : null;
 }
 
-/** Only clipboard writes from a trusted main-frame document are eligible. */
-export function permissionAllowed(permission, details, isTrustedPage) {
-  return permission === 'clipboard-sanitized-write'
-    && details?.isMainFrame === true
+/** A trusted page's main frame: where a permission may be asked from at all. */
+function trustedMainFrame(details, isTrustedPage) {
+  return details?.isMainFrame === true
     && typeof details.requestingUrl === 'string'
     && isTrustedPage?.(details.requestingUrl) === true;
+}
+
+/** Only clipboard writes from a trusted main-frame document are eligible. */
+export function permissionAllowed(permission, details, isTrustedPage) {
+  return permission === 'clipboard-sanitized-write' && trustedMainFrame(details, isTrustedPage);
+}
+
+/**
+ * Whether a `media` request asks for the screen rather than a camera or a
+ * microphone. Chromium reports a display capture (`getDisplayMedia`) with an
+ * empty `mediaTypes` list, and a camera or a microphone with what it asks for.
+ * The permission *check* carries no list at all, so it can never tell them
+ * apart: only the request handler grants a screen.
+ */
+export function isDisplayCaptureRequest(details) {
+  return Array.isArray(details?.mediaTypes) && details.mediaTypes.length === 0;
+}
+
+/**
+ * Whether a page may start a screen capture: only the screen is asked for, and
+ * only from the frame the shell loaded on the origin it trusts — `isTrustedPage`
+ * is the caller's judgement of that page. Whether a screen is then handed over
+ * is the display handler's to decide (`display-capture.mjs`): it asks the person.
+ */
+export function displayCaptureAllowed(permission, details, isTrustedPage) {
+  return permission === 'media' && isDisplayCaptureRequest(details) && trustedMainFrame(details, isTrustedPage);
 }

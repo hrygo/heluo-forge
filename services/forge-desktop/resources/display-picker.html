@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>选择要共享的内容</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #F4F8FC;
+    --card: #FFFFFF;
+    --card-border: #D7E3F0;
+    --ink: #0E2A52;
+    --muted: #48607E;
+    --accent: #2563EB;
+    --accent-hover: #1D4ED8;
+    --pill-bg: #EFF5FB;
+    --pill-border: #C0D6EC;
+    --btn-secondary-bg: #F8FAFC;
+    --btn-secondary-hover: #EEF4FA;
+    --placeholder: #E8EFF7;
+    --focus: #2563EB;
+    --shadow: 0 16px 40px -12px rgba(14, 42, 82, 0.12), 0 4px 12px rgba(14, 42, 82, 0.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #090E1A;
+      --card: #111827;
+      --card-border: rgba(148, 163, 184, 0.18);
+      --ink: #F1F5F9;
+      --muted: #94A3B8;
+      --accent: #2563EB;
+      --accent-hover: #1D4ED8;
+      --pill-bg: rgba(37, 99, 235, 0.14);
+      --pill-border: rgba(56, 189, 248, 0.28);
+      --btn-secondary-bg: rgba(30, 41, 59, 0.72);
+      --btn-secondary-hover: rgba(51, 65, 85, 0.85);
+      --placeholder: rgba(148, 163, 184, 0.12);
+      --focus: #93C5FD;
+      --shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.55);
+    }
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    min-height: 100vh; display: flex; flex-direction: column;
+    background: var(--bg); color: var(--ink);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    user-select: none;
+  }
+  header { padding: 24px 28px 12px; }
+  h1 { font-size: 18px; font-weight: 600; line-height: 26px; color: var(--ink); }
+  header p { margin-top: 4px; font-size: 13px; color: var(--muted); }
+  main { flex: 1; min-height: 0; padding: 8px 28px 12px; overflow-y: auto; }
+  #sources {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px;
+  }
+  .source {
+    display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px;
+    background: var(--card); border: 1px solid var(--card-border); border-radius: 14px;
+    box-shadow: var(--shadow); font: inherit; color: var(--ink); text-align: left; cursor: pointer;
+    transition: border-color 120ms ease, transform 120ms ease;
+  }
+  .source:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .source:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .thumb {
+    width: 100%; aspect-ratio: 16 / 10; display: block; border-radius: 8px;
+    background: var(--placeholder); object-fit: cover;
+  }
+  .thumb[hidden] { visibility: hidden; }
+  .source-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .source-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .kind {
+    flex-shrink: 0; font-size: 12px; line-height: 18px; color: var(--muted);
+    background: var(--pill-bg); border: 1px solid var(--pill-border); border-radius: 999px; padding: 0 8px;
+  }
+  .note {
+    padding: 28px 20px; text-align: center; color: var(--muted);
+    background: var(--card); border: 1px solid var(--card-border); border-radius: 14px;
+  }
+  .note[hidden], #sources[hidden], #settings[hidden] { display: none; }
+  footer { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 28px 22px; }
+  button {
+    font: inherit; font-weight: 500; white-space: nowrap; color: var(--ink);
+    background: var(--btn-secondary-bg); border: 1px solid var(--card-border); border-radius: 10px;
+    padding: 7px 16px; cursor: pointer; transition: background-color 120ms ease;
+  }
+  button:hover { background: var(--btn-secondary-hover); }
+  button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .primary { color: #FFFFFF; background: var(--accent); border-color: var(--accent); }
+  .primary:hover { background: var(--accent-hover); }
+  .esc { align-self: center; margin-right: auto; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">选择要共享的内容</h1>
+  <p id="hint">选中的屏幕或窗口会显示在小原 Work 的工作台里，直到你停止共享。</p>
+</header>
+<main>
+  <div id="sources" role="group" aria-labelledby="title"></div>
+  <p class="note" id="empty" hidden>没有找到可以共享的屏幕或窗口。</p>
+  <p class="note" id="denied" hidden>
+    小原 Work 还没有录制屏幕的权限。<br>
+    请在「系统设置 → 隐私与安全性 → 屏幕录制」中允许小原 Work，然后回到工作台重新共享。
+  </p>
+</main>
+<footer>
+  <span class="esc">按 Esc 取消</span>
+  <button type="button" class="primary" id="settings" hidden>打开系统设置</button>
+  <button type="button" id="cancel">取消</button>
+</footer>
+<script>
+  // The one way back to the shell: a same-document navigation whose fragment names the choice.
+  // The fragment is then dropped, so a later choice can use the same navigation.
+  function signal(targetHash) {
+    location.hash = targetHash;
+    try {
+      history.replaceState(null, '', location.pathname);
+    } catch {
+      // Ignore if history replacement is unavailable.
+    }
+  }
+
+  const sources = document.getElementById('sources');
+  const empty = document.getElementById('empty');
+  const denied = document.getElementById('denied');
+  const settings = document.getElementById('settings');
+  const cancel = document.getElementById('cancel');
+  const hint = document.getElementById('hint');
+
+  function card(source) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'source';
+    button.setAttribute('aria-label', (source.kind === 'screen' ? '共享屏幕：' : '共享窗口：') + source.name);
+    const thumb = document.createElement('img');
+    thumb.className = 'thumb';
+    thumb.alt = '';
+    thumb.draggable = false;
+    if (source.thumbnail) thumb.src = source.thumbnail;
+    else thumb.hidden = true;
+    const row = document.createElement('div');
+    row.className = 'source-row';
+    const name = document.createElement('span');
+    name.className = 'source-name';
+    // A window's name is whatever the system says it is: it is shown as text and never read as markup.
+    name.textContent = source.name;
+    name.title = source.name;
+    const kind = document.createElement('span');
+    kind.className = 'kind';
+    kind.textContent = source.kind === 'screen' ? '屏幕' : '窗口';
+    row.append(name, kind);
+    button.append(thumb, row);
+    button.addEventListener('click', () => signal('#heluo-pick-' + source.index));
+    return button;
+  }
+
+  // What the shell asks the page to show: the sources to choose from, or the way to the system settings.
+  function render(model) {
+    const list = model && model.mode === 'denied' ? [] : (model && Array.isArray(model.sources) ? model.sources : []);
+    sources.replaceChildren(...list.map(card));
+    sources.hidden = model && model.mode === 'denied';
+    empty.hidden = !(model && model.mode !== 'denied' && list.length === 0);
+    denied.hidden = !(model && model.mode === 'denied');
+    // The way to the settings is offered exactly while the page says they are needed.
+    settings.hidden = denied.hidden;
+    cancel.textContent = denied.hidden ? '取消' : '以后再说';
+    hint.textContent = denied.hidden
+      ? '选中的屏幕或窗口会显示在小原 Work 的工作台里，直到你停止共享。'
+      : '没有这个权限时，工作台无法共享你的屏幕。';
+    const first = sources.querySelector('.source');
+    if (first) first.focus();
+  }
+  window.__heluoPickerRender = render;
+
+  cancel.addEventListener('click', () => signal('#heluo-pick-cancel'));
+  settings.addEventListener('click', () => signal('#heluo-pick-settings'));
+</script>
+</body>
+</html>

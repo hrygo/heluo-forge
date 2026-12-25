@@ -9,12 +9,13 @@ import { ShellError } from '../src/errors.mjs';
 import { addressInUse, findLaunchUrl } from '../src/launch-url.mjs';
 import { closeAction } from '../src/lifecycle.mjs';
 import { LOOPBACK_HOST, loopbackUrl } from '../src/loopback.mjs';
-import { classifyTarget, isTrustedNavigation, permissionAllowed } from '../src/navigation.mjs';
+import { classifyTarget, displayCaptureAllowed, isDisplayCaptureRequest, isTrustedNavigation, permissionAllowed } from '../src/navigation.mjs';
 import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv, readLoginEnvironment } from '../src/shell-env.mjs';
 
 // A process token in an announcement. Its absence from every refusal is asserted.
 const TOKEN = 'process-token-7f3a9c';
-const LAUNCH = `http://${LOOPBACK_HOST}:43210/?token=${TOKEN}`;
+const WORKSPACE = `http://${LOOPBACK_HOST}:43210`;
+const LAUNCH = `${WORKSPACE}/?token=${TOKEN}`;
 // Assembled at runtime: the checker's text rules must not meet the pattern in source.
 const WITH_CREDENTIALS = ['http://user', TOKEN].join(':') + '@';
 
@@ -86,6 +87,40 @@ test('the default policy denies every permission without a trusted page', () => 
   for (const kind of ['media', 'geolocation', 'notifications', 'fullscreen', 'clipboard-read', 'clipboard-sanitized-write', 'pointerLock', 'openExternal', 'unknown']) {
     assert.equal(permissionAllowed(kind), false);
   }
+  // Nor is a screen: a request that says all the right things of itself is still not trusted.
+  assert.equal(displayCaptureAllowed('media', { isMainFrame: true, requestingUrl: `${WORKSPACE}/`, mediaTypes: [] }), false);
+  assert.equal(displayCaptureAllowed('media'), false);
+});
+
+test('a media request is a screen capture only by its empty media list', () => {
+  assert.equal(isDisplayCaptureRequest({ mediaTypes: [] }), true);
+  for (const details of [{ mediaTypes: ['video'] }, { mediaTypes: ['audio'] }, { mediaTypes: ['audio', 'video'] }, {}, { mediaTypes: undefined }, { mediaTypes: null }, { mediaTypes: '' }, { mediaTypes: {} }, undefined, null]) {
+    assert.equal(isDisplayCaptureRequest(details), false, JSON.stringify(details));
+  }
+});
+
+test('the loaded workspace may ask for its screen; a camera, a microphone, another page or another permission may not', () => {
+  const isWorkspacePage = (url) => typeof url === 'string' && url.startsWith(`${WORKSPACE}/`);
+  const screen = { isMainFrame: true, requestingUrl: `${WORKSPACE}/session/abc`, mediaTypes: [] };
+  assert.equal(displayCaptureAllowed('media', screen, isWorkspacePage), true);
+  // The same permission string with a list is a camera or a microphone.
+  for (const mediaTypes of [['video'], ['audio'], ['audio', 'video']]) {
+    assert.equal(displayCaptureAllowed('media', { ...screen, mediaTypes }, isWorkspacePage), false, mediaTypes.join('+'));
+  }
+  // Only the main frame of the page the shell loaded.
+  assert.equal(displayCaptureAllowed('media', { ...screen, isMainFrame: false }, isWorkspacePage), false);
+  assert.equal(displayCaptureAllowed('media', { ...screen, isMainFrame: undefined }, isWorkspacePage), false);
+  for (const requestingUrl of ['https://elsewhere.corp.example/', `${WORKSPACE}:9999/`, 'file:///brand/status.html', undefined]) {
+    assert.equal(displayCaptureAllowed('media', { ...screen, requestingUrl }, isWorkspacePage), false, String(requestingUrl));
+  }
+  // Only this permission: the clipboard rules did not grow a screen.
+  for (const kind of ['clipboard-sanitized-write', 'clipboard-read', 'geolocation', 'fullscreen', 'unknown']) {
+    assert.equal(displayCaptureAllowed(kind, screen, isWorkspacePage), false, kind);
+  }
+  assert.equal(permissionAllowed('media', screen, isWorkspacePage), false, 'the check handler, which has no media list, grants no screen');
+  // Without a page to trust nothing is trusted.
+  assert.equal(displayCaptureAllowed('media', screen), false);
+  assert.equal(displayCaptureAllowed('media', screen, null), false);
 });
 
 test('a trusted open window loads only its registered origins and its own registered callback, by origin and path', () => {

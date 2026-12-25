@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V1.3.0 |
+| 版本 | V1.5.0 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-24 |
+| 最后更新 | 2026-12-25 |
 | 门禁 | 新增、改名或退役发布配置键，登记可随员工包交付的桌面扩展，改动仓库构建配置文件 `deploy/build.json` 的形状或读取方式，或修改制包脚本的配置入口时对照复核；改声明后运行 `node scripts/env-contract.mjs report` 核对清单，并运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json` 重新生成 JSON Schema。各条款的实现状态见 §1.3 |
 | 确认人 | 项目负责人（当前用户） |
 | 确认日期 | 2026-12-19 |
@@ -125,11 +125,12 @@
 | 桌面更新 | `common.desktop.` 加 `feedUrl`、`dev.feedUrl`、`office.feedUrl`、`channel`、`publicKey`、`allowInsecureHttp` | 6 | 私有配置 | 是 | `config.desktop.update`。共用地址与分网地址互斥。分网需两网地址和 `common.networkZones` 两个入口，通道、公钥和 HTTP 开关共用。[配置示例](../architecture/enterprise-config-end-to-end.md#42-填写规则) |
 | 网络区域 | `common.networkZones.dev`、`common.networkZones.office` | 2 | 私有配置 | 是 | 统一配置文件的 `install.networkZones` |
 | 包源 | `common.packageSources.dev.npmRegistry`、`common.packageSources.dev.pythonIndex`、`common.packageSources.office.npmRegistry`、`common.packageSources.office.pythonIndex` | 4 | 私有配置 | 是 | 统一配置文件的 `install.packageSources`；四个键必填，并要求 `common.networkZones` 两个入口。安装器按判定的区域取当前网络那一组，写进 profile 的 `.npmrc`、用户级 `~/.npmrc` 与 pip 的用户配置，见[安装期网络区域判定与消费机制 §5.5](../architecture/network-zone.md#55-包源规则与包管理器配置) |
-| 桌面扩展 | `common.build.desktopExtensions`、`common.build.disabledExtensions`，以及每个可以限定网络的扩展一个 `common.build.extensionZones.<插件目录名>`，现在是 `common.build.extensionZones.forge-plugin-xiaoyuan`、`common.build.extensionZones.forge-plugin-skills-manager`、`common.build.extensionZones.forge-plugin-experts` 与 `common.build.extensionZones.forge-plugin-wps`。这六个键不进文档，取值写在 `deploy/build.json` 的 `build` 段里（§4.4） | 6 | 普通配置 | 否 | 员工包清单 `packages` 里的行：角色、可选的 `networkZones` 与可选的 `disabled: true`；不进任何配置文件 |
+| 桌面扩展 | `common.build.desktopExtensions`、`common.build.disabledExtensions`，以及每个可以限定网络的扩展一个 `common.build.extensionZones.<插件目录名>`，现在是 `common.build.extensionZones.forge-plugin-xiaoyuan`、`common.build.extensionZones.forge-plugin-skills-manager`、`common.build.extensionZones.forge-plugin-experts`、`common.build.extensionZones.forge-plugin-wps` 与 `common.build.extensionZones.forge-plugin-meeting`。这七个键不进文档，取值写在 `deploy/build.json` 的 `build` 段里（§4.4） | 7 | 普通配置 | 否 | 员工包清单 `packages` 里的行：角色、可选的 `networkZones` 与可选的 `disabled: true`；不进任何配置文件 |
 | 技能管理器 | `plugin.skills-manager.` 加 `dev.`、`office.` 各接 `serverUrl`、`namespaceId`、`secrets.username`、`secrets.password` | 8 | 私有配置 4，密钥 4 | 是 | 统一配置文件的 `config.skillsManager`；四个只读账号密码走员工包的密钥清单 |
 | 桌面采集 | `plugin.telemetry.` 下的 `clusterName`、`dev.clusterNodes`、`office.clusterNodes`、`secrets.username`、`secrets.password` | 5 | 私有配置 3，密钥 2 | 是 | `config.telemetry` 与密钥清单，五项一起配置或全部省略 |
 | 托管依赖 | `common.runtimeDependencies` 下的 `dev.packages`、`office.packages` | 2 | 私有配置 | 是 | 统一配置文件的 `config.runtimeDependencies` |
 | 云文档 | `plugin.docs` 下的 `dev`、`office` 分别填写 `ksoBaseUrl`、`appId`、`secrets.appKey` | 6 | 私有配置 4，密钥 2 | 是 | 站点和应用标识进 `config.docs`，密钥进员工包密钥清单 |
+| 小原会议 | `plugin.meeting.serverUrl` | 1 | 私有配置 | 是 | 统一配置文件的 `config.meeting`：会议服务的根地址，两个网络同一个；`deploy/build.json` 的 `build.desktopExtensions` 列有 `forge-plugin-meeting` 时必填 |
 | 原生插件市场 | `common.pluginMarket.dev.indexes`、`common.pluginMarket.office.indexes` | 2 | 私有配置 | 是 | 通用配置：统一配置文件的 `config.pluginMarket.dev.indexes`、`config.pluginMarket.office.indexes`；文档里英文逗号分隔，出包按锁定宿主规则校验规范化后为该网络数组；底座按网络区域选当前网络，以 profile 侧预置记录区分企业默认与用户选择并经原生 `pluginMarket.setIndexes` 写入、更换或清除；要求 `common.networkZones` 两个入口 |
 | 小原 | `plugin.xiaoyuan.` 加 `dev.`、`office.` 各接 `apiBaseUrl`、`brokerUrl`、`pulsarNamespace`、`secrets.pulsarToken`，以及 `botName` | 9 | 私有配置 7，密钥 2 | 是 | 统一配置文件的 `config.xiaoyuan`；两个令牌走员工包的密钥清单 |
 | 统一构建 | `common.build.publicLicense` | 1 | 普通配置 | 是 | 构建自己的输入，不进任何文件；构建不向任何注册表取包 |
@@ -145,6 +146,8 @@
 | `plugin` | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | `<网络>.<字段>`，另有 `botName`；每个网络的令牌在 `<网络>.secrets.pulsarToken` | `plugin.xiaoyuan.dev.apiBaseUrl`、`plugin.xiaoyuan.office.secrets.pulsarToken` |
 | `common` | `pluginMarket` | `@heluo/forge-enterprise-bundle` | 通用配置：`<网络>.indexes` 是各网络的英文逗号分隔索引源，不是原生插件配置；统一配置文件中该网络是数组 | `common.pluginMarket.dev.indexes`、`common.pluginMarket.office.indexes` |
 | `plugin` | `skills-manager` | `@heluo/forge-plugin-skills-manager` | `<网络>.<字段>`；只读凭据在 `<网络>.secrets.username`、`<网络>.secrets.password` | `plugin.skills-manager.dev.serverUrl`、`plugin.skills-manager.office.secrets.password` |
+| `plugin` | `docs` | `@heluo/forge-plugin-wps` | `<网络>.<字段>`；应用密钥在 `<网络>.secrets.appKey` | `plugin.docs.dev.ksoBaseUrl`、`plugin.docs.office.secrets.appKey` |
+| `plugin` | `meeting` | `@heluo/forge-plugin-meeting` | `serverUrl`，两个网络同一个地址，没有密钥 | `plugin.meeting.serverUrl` |
 | `common` | `desktop` | `@heluo/forge-desktop` | 分网更新源在 `dev`、`office` 下，壳内登录会话在 `iam` 下 | `common.desktop.dev.feedUrl`、`common.desktop.allowInsecureHttp`、`common.desktop.iamDisplayName`、`common.desktop.iam.sessionReuse` |
 | `common` | `networkZones` | 没有归属，供安装器探测和分网读取方核对 | `dev`、`office` | `common.networkZones.dev` |
 | `common` | `packageSources` | 没有归属，只供安装器按网络区域写入终端 | `<网络>.npmRegistry`、`<网络>.pythonIndex`，四个键必填 | `common.packageSources.dev.npmRegistry`、`common.packageSources.office.pythonIndex` |
@@ -160,7 +163,7 @@
 
 `common.build.secrets` 下的密钥是构建专用输入：统一构建在构建期读取，用来取得受保护的上游制品，当前只有 `common.build.secrets.pptReportReadToken`（读取承载原版 PPT 汇报技能归档的专用私有 GitHub 仓库的 Release Asset，建议使用仅授予该仓库 `Contents: Read` 的 fine-grained PAT）。它不随员工包交付，不进入密钥清单、凭据库或运行时配置；可携带的密钥清单不包含它，构建自检仍核对它未出现在任何产物中。
 
-除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里，括号里是插件在 `packages/` 下的目录名：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）、EGM（`forge-plugin-egm`，双网通用、没有配置键）、PPT 汇报（`forge-plugin-ppt-report`，双网通用、没有运行时配置键）与桌面右键菜单（`forge-plugin-desktop-actions`，双网通用、没有配置键）。`deploy/build.json` 的 `build.desktopExtensions` 是逗号分隔的插件目录名列表，写完整包名也认，取值只能是登记表里的插件，这个键或整个文件不写时员工包只带企业底座（§4.4）。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。`build.disabledExtensions` 是同一文件里的禁用列表，逗号分隔，写已列在 `build.desktopExtensions` 中的插件目录名或完整包名；列在其中的扩展仍构建、随包并安装进 profile 依赖，但安装后不写入 `dsh.profile.bundles`，不加载插件，也不要求员工重装；研发套件与小原走专属装配通道，不能写在这个列表里。小原、技能管理器与专家可以限定网络，各有一个区域键 `build.extensionZones.<插件目录名>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的插件有意义，可与禁用列表同时出现：不适用当前网络的配置裁剪照常先于安装进行；小原限定了网络，必填的键也只有那些网络的（§5）。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
+除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里，括号里是插件在 `packages/` 下的目录名：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）、EGM（`forge-plugin-egm`，双网通用、没有配置键）、PPT 汇报（`forge-plugin-ppt-report`，双网通用、没有运行时配置键）与桌面右键菜单（`forge-plugin-desktop-actions`，双网通用、没有配置键）、云文档（`forge-plugin-wps`）与小原会议（`forge-plugin-meeting`，当前不在仓库 `deploy/build.json` 的列表里，不随员工包交付）。`deploy/build.json` 的 `build.desktopExtensions` 是逗号分隔的插件目录名列表，写完整包名也认，取值只能是登记表里的插件，这个键或整个文件不写时员工包只带企业底座（§4.4）。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。`build.disabledExtensions` 是同一文件里的禁用列表，逗号分隔，写已列在 `build.desktopExtensions` 中的插件目录名或完整包名；列在其中的扩展仍构建、随包并安装进 profile 依赖，但安装后不写入 `dsh.profile.bundles`，不加载插件，也不要求员工重装；研发套件与小原走专属装配通道，不能写在这个列表里。小原、技能管理器、专家、云文档与小原会议可以限定网络，各有一个区域键 `build.extensionZones.<插件目录名>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的插件有意义，可与禁用列表同时出现：不适用当前网络的配置裁剪照常先于安装进行；小原限定了网络，必填的键也只有那些网络的（§5）。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
 员工包里的研发套件保持配置中性，企业底座没有 Gitee 行：Gitee 插件不随员工包交付，它的主机与命令行配置在目标 profile 上，令牌在运行时取自用户的凭据库，所以没有对应的发布配置键。技能管理器的 8 个键（`plugin.skills-manager`）按桌面扩展规则与 `dev` / `office` 双网规则接入统一构建：列表没列 `forge-plugin-skills-manager` 时其在文档里的键不交付也不报错（§4.4）；列出时允许全留空，填任意项则适用网络 4 项齐全；非密钥进 `config.skillsManager`，账号密码经密钥清单写入凭据库，运行时仅在 `network.zone` 为 `'dev'` 或 `'office'` 时启用对应网络。统一构建的输入只有一个由构建自己从文档读取：许可。构建不向任何注册表取包，伴随包的 tgz 只来自交给构建的目录。网络区域的两个键写进员工包统一配置文件的 `install.networkZones`：安装器在安装时探测两个入口并记录所在网络，IAM 和桌面更新器在各自启用分网时核对这两个入口，机制见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。包源的四个键写进同一个文件的 `install.packageSources`：安装器按判定的区域取当前网络那一组，写进包管理器的配置；内网地址按 §3.1 归入私有配置，在日志里被遮盖。
 
