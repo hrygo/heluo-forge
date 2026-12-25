@@ -38,17 +38,15 @@ function checkManifest(pkg) {
   }
   assert.equal(pkg.exports['./locale/*.json'], './locale/*.json');
   // The upstream snapshot is injected only when a release package is built from a
-  // private GitHub Release asset; neither it nor the build-time vendor tree ships
+  // private GitHub Release asset; neither it nor any other build-time input ships
   // in, or is exported from, the source package.
   for (const baked of ['skills', 'upstream', 'third_party', 'source.json', 'vendor']) {
     assert.equal(pkg.files.includes(baked), false, `files must not include build-time input ${baked}`);
   }
-  for (const baked of ['skills', 'upstream', 'source.json']) {
+  for (const baked of ['skills', 'upstream', 'third_party', 'source.json', 'vendor']) {
     assert.equal(existsSync(join(pkgDir, baked)), false, `the source checkout must not carry ${baked}`);
   }
   assert.equal(pkg.exports['./source.json'], undefined);
-  assert.equal(existsSync(join(pkgDir, 'third_party', 'fontTools')), true, 'the build-time fontTools subset stays beside the shell');
-  assert.equal(existsSync(join(pkgDir, 'vendor')), false, 'no native-resource vendor directory may sit in the shell');
 }
 
 function checkPatchLayer(text) {

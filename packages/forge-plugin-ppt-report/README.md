@@ -10,8 +10,8 @@
 
 - **仅限小原 Work 内置授权**：原版技能拥有者未授权将该技能上架 Skills 市场，仅授权在小原 Work 内预置使用；因此本插件只随员工包内置交付，不提供市场发布、独立技能安装或运行时按需下载。
 - **只读包内快照**：运行时不联网、不执行 `pip install`、不读取 `~/.agents/skills` 或 `~/.dsh/skills`，也不向用户技能目录复制文件。
-- **原版内容构建时注入**：仓库只保留通用插件壳与 `third_party/fontTools/` 构建输入。`.skill` 归档只存在于专用私有 GitHub 仓库的 Release Asset；注入时按原路径逐字节写入，不依赖某一版本的文件目录清单，原版升级只需替换资产与发布配置指针。
-- **最小依赖注入**：归档未自带 `scripts/fontTools/` 时，构建期补入 fontTools 4.66.1 最小 MIT 子集供桌面内置 Python 离线渲染；归档若已自带该目录则原样保留，不覆盖上游内容。
+- **原版内容构建时注入**：仓库只保留通用插件壳。`.skill` 归档只存在于专用私有 GitHub 仓库的 Release Asset；注入时按原路径逐字节写入，不追加、覆盖或改写任何原版文件，不依赖某一版本的文件目录清单，原版升级只需替换资产与发布配置指针。
+- **运行依赖随原版归档**：原版 `.skill` 归档自带其脚本所需的 Python 依赖（含原版内置的第三方库）与资源；插件壳不注入依赖、不执行 `pip install`，也不改写原版内容。
 - **双网通用且无运行时配置**：插件不读取企业配置；发布配置只在构建期提供专用私有仓库的坐标、Release Asset 指针与只读令牌（`common.build.pptReportRepository`、`common.build.pptReportAssetId`、`common.build.pptReportSha256`、`common.build.pptReportVersion` 与 `common.build.secrets.pptReportReadToken`），不进入源码、运行时配置或凭据库。
 - **优先级与调用策略**：provider `rank` 为 `600`；项目技能（`100/200`）与用户个人技能（`400/500`）优先覆盖同名条目；技能允许自然语言自动触发与用户显式调用（`modelInvocable: true`、`userInvocable: true`）。
 - **准入失败即拒绝（fail-closed）**：若 `upstream/`、`SKILL.md` 或 `VERSION` 缺失、根目录或 `SKILL.md` 是符号链接、frontmatter 缺少合法的 `name`/`description`，provider 抛出 `PptReportSnapshotError` 并拒绝注册。
@@ -22,7 +22,6 @@
 - `src/provider.mjs`：`ppt-report` provider 构造、`resourceBase` 映射与 DSH 适配提示；技能名与版本取自注入快照。
 - `src/index.mjs`：Cordis Host 装配入口（`inject: ['skills']`，同 Context 幂等注册与 `ctx.effect` 回收）。
 - `docs/DETAIL.zh.md` / `docs/DETAIL.md`：面向终端用户的中英文插件详情页。
-- `third_party/fontTools/`：构建期注入用的最小 MIT 运行子集，不作为本包发布文件。
 - 构建产物内另含 `upstream/`（注入的原版技能）与 `source.json`（精简的 Release Asset 溯源）；两者不在源码中。
 
 ## 验证与未验项

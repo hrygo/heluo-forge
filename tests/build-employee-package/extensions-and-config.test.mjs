@@ -357,8 +357,8 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
     repoRoot: root, tag: 'v1.2.3', output: join(out, 'production'), document, buildConfig: repository,
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
     egmUpstreamImpl: stageSyntheticEgmArchive(archive),
-    pptReportUpstreamImpl: ({ destination, pointer, fontToolsDir }) => extractAndStagePptReportArchive({
-      archiveBytes: pptArchive.bytes, destination, pointer, fontToolsDir,
+    pptReportUpstreamImpl: ({ destination, pointer }) => extractAndStagePptReportArchive({
+      archiveBytes: pptArchive.bytes, destination, pointer,
     }),
   });
   assert.deepEqual(production.packages.map(({ role, networkZones }) => [role, networkZones]), [

@@ -1,11 +1,6 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-import { FONTTOOLS_PATH } from '../../src/snapshot.mjs';
-
-const PACKAGE_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 export function createTempDir(t, prefix = 'forge-ppt-report-test-') {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -17,7 +12,6 @@ export function writeSyntheticPptReportSnapshot(root, {
   name = 'sample-report',
   description = 'Synthetic PPT report fixture used by tests.',
   version = '24.1.1',
-  includeFontTools = true,
 } = {}) {
   const write = (rel, content) => {
     const target = join(root, ...rel.split('/'));
@@ -42,9 +36,6 @@ export function writeSyntheticPptReportSnapshot(root, {
   write('assets/brand/brand-profile.json', '{"website":{"text":"www.example.com"}}\n');
   write('tests/fixtures/components.json', '{"components":[]}\n');
   write('tests/fixtures/opaque.bin', 'tests/fixtures/unchanged\n');
-  if (includeFontTools) {
-    cpSync(join(PACKAGE_ROOT, 'third_party', 'fontTools'), join(root, ...FONTTOOLS_PATH.split('/')), { recursive: true });
-  }
   return root;
 }
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -17,22 +17,25 @@ import {
   parsePptReportRepository,
 } from '../scripts/lib/ppt-report-upstream.mjs';
 import {
-  FONTTOOLS_PATH,
-  FONTTOOLS_VERSION,
   SOURCE_SCHEMA,
   validateAndLoadPptReportSnapshot,
 } from '../packages/forge-plugin-ppt-report/src/snapshot.mjs';
 import { writeZip } from './fixtures/zip-writer.mjs';
 import {
-  TOOL_ROOT,
   temp,
   writeSyntheticPptReportArchive,
 } from './support/employee-package-fixture.mjs';
 
-const FONTTOOLS_DIR = join(TOOL_ROOT, 'packages', 'forge-plugin-ppt-report', 'third_party', 'fontTools');
 const FETCH_SCRIPT = fileURLToPath(new URL('../scripts/fetch-ppt-report-upstream.mjs', import.meta.url));
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const codes = PPT_REPORT_UPSTREAM_ERROR_CODES;
+
+function filesUnder(root, prefix = '') {
+  return readdirSync(join(root, prefix), { withFileTypes: true }).flatMap((entry) => {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    return entry.isDirectory() ? filesUnder(root, rel) : [rel];
+  });
+}
 
 const pointerFor = (bytes, overrides = {}) => ({
   assetId: '424242',
@@ -170,7 +173,7 @@ test('download enforces archive budgets and token presence', async () => {
   );
 });
 
-test('extract keeps every upstream file byte-for-byte and injects fontTools when absent', async (t) => {
+test('extract keeps every upstream file byte-for-byte and adds nothing', async (t) => {
   const archive = writeSyntheticPptReportArchive(t);
   const work = temp(t, 'forge-ppt-report-stage-');
   const destination = join(work, 'upstream');
@@ -178,7 +181,6 @@ test('extract keeps every upstream file byte-for-byte and injects fontTools when
   const provenance = await downloadAndStagePptReportArchive({
     pointer,
     destination,
-    fontToolsDir: FONTTOOLS_DIR,
     repository: 'corp/heluo',
     token: 'synthetic-token',
     apiBase: 'https://api.github.example',
@@ -194,19 +196,17 @@ test('extract keeps every upstream file byte-for-byte and injects fontTools when
     archiveSha256: archive.sha256,
     archiveBytes: archive.bytes.length,
     skillName: 'sample-report',
-    fontToolsInjected: true,
-    fontToolsVersion: FONTTOOLS_VERSION,
   });
   for (const [rel, expected] of archive.originals) {
     assert.deepEqual(readFileSync(join(destination, ...rel.split('/'))), expected, rel);
   }
-  assert.equal(existsSync(join(destination, ...FONTTOOLS_PATH.split('/'), '__init__.py')), true);
+  assert.deepEqual(filesUnder(destination).sort(), [...archive.originals.keys()].sort());
   const loaded = validateAndLoadPptReportSnapshot(destination);
   assert.equal(loaded.skill.name, 'sample-report');
   assert.equal(loaded.version, '24.1.1');
 });
 
-test('extract accepts a flat archive and preserves an upstream-provided fontTools tree', (t) => {
+test('extract accepts a flat archive and preserves an upstream-bundled dependency tree', (t) => {
   const archive = writeSyntheticPptReportArchive(t);
   const files = new Map(archive.originals);
   files.set('scripts/fontTools/__init__.py', Buffer.from('version = __version__ = "custom"\n'));
@@ -216,27 +216,26 @@ test('extract accepts a flat archive and preserves an upstream-provided fontTool
     archiveBytes: bytes,
     destination,
     pointer: pointerFor(bytes),
-    fontToolsDir: FONTTOOLS_DIR,
   });
-  assert.equal(provenance.fontToolsInjected, false);
-  assert.equal(provenance.fontToolsVersion, null);
+  assert.equal(provenance.skillName, 'sample-report');
+  assert.deepEqual(filesUnder(destination).sort(), [...files.keys()].sort());
   assert.equal(readFileSync(join(destination, 'scripts', 'fontTools', '__init__.py'), 'utf8'), 'version = __version__ = "custom"\n');
 });
 
-test('extract fails closed on digest, version, occupied destination and missing fontTools', (t) => {
+test('extract fails closed on digest, version and occupied destination', (t) => {
   const archive = writeSyntheticPptReportArchive(t);
   const destination = (label) => join(temp(t, `forge-ppt-report-${label}-`), 'upstream');
   assert.throws(
     () => extractAndStagePptReportArchive({
       archiveBytes: archive.bytes, destination: destination('digest'),
-      pointer: pointerFor(archive.bytes, { sha256: '0'.repeat(64) }), fontToolsDir: FONTTOOLS_DIR,
+      pointer: pointerFor(archive.bytes, { sha256: '0'.repeat(64) }),
     }),
     isUpstreamError(codes.ARCHIVE_INVALID),
   );
   assert.throws(
     () => extractAndStagePptReportArchive({
       archiveBytes: archive.bytes, destination: destination('version'),
-      pointer: pointerFor(archive.bytes, { version: '99.0.0' }), fontToolsDir: FONTTOOLS_DIR,
+      pointer: pointerFor(archive.bytes, { version: '99.0.0' }),
     }),
     isUpstreamError(codes.VALIDATION_FAILED),
   );
@@ -246,18 +245,11 @@ test('extract fails closed on digest, version, occupied destination and missing 
   assert.throws(
     () => extractAndStagePptReportArchive({
       archiveBytes: archive.bytes, destination: occupied,
-      pointer: pointerFor(archive.bytes), fontToolsDir: FONTTOOLS_DIR,
+      pointer: pointerFor(archive.bytes),
     }),
     isUpstreamError(codes.VALIDATION_FAILED),
   );
   assert.equal(readFileSync(join(occupied, 'keep.txt'), 'utf8'), 'existing');
-  assert.throws(
-    () => extractAndStagePptReportArchive({
-      archiveBytes: archive.bytes, destination: destination('no-fonttools'),
-      pointer: pointerFor(archive.bytes), fontToolsDir: join(temp(t, 'absent-'), 'fontTools'),
-    }),
-    isUpstreamError(codes.VALIDATION_FAILED),
-  );
 });
 
 test('extract rejects unsafe, encrypted, duplicate, link and multi-root archives', (t) => {
@@ -266,7 +258,6 @@ test('extract rejects unsafe, encrypted, duplicate, link and multi-root archives
     archiveBytes: bytes,
     destination: join(temp(t, 'forge-ppt-report-unsafe-'), 'upstream'),
     pointer: pointerFor(bytes),
-    fontToolsDir: FONTTOOLS_DIR,
   });
   const base = entriesFrom(archive.originals);
   for (const bytes of [
@@ -286,24 +277,6 @@ test('extract rejects unsafe, encrypted, duplicate, link and multi-root archives
   assert.throws(() => attempt(zip64), isUpstreamError(codes.ARCHIVE_INVALID));
 });
 
-test('extract rejects symlinks in the build-time fontTools vendor tree', (t) => {
-  if (process.platform === 'win32') return;
-  const archive = writeSyntheticPptReportArchive(t);
-  const vendor = temp(t, 'forge-ppt-report-vendor-');
-  mkdirSync(join(vendor, 'fontTools'), { recursive: true });
-  writeFileSync(join(vendor, 'fontTools', '__init__.py'), 'version = __version__ = "4.66.1"\n');
-  symlinkSync(join(vendor, 'fontTools', '__init__.py'), join(vendor, 'fontTools', 'link.py'));
-  assert.throws(
-    () => extractAndStagePptReportArchive({
-      archiveBytes: archive.bytes,
-      destination: join(temp(t, 'forge-ppt-report-vendor-dest-'), 'upstream'),
-      pointer: pointerFor(archive.bytes),
-      fontToolsDir: join(vendor, 'fontTools'),
-    }),
-    (error) => error.code === codes.ARCHIVE_INVALID && /symlink/u.test(error.message),
-  );
-});
-
 test('build-time CLI fails closed without a token and prints no secret', (t) => {
   const archive = writeSyntheticPptReportArchive(t);
   const work = temp(t, 'forge-ppt-report-cli-');
@@ -313,7 +286,6 @@ test('build-time CLI fails closed without a token and prints no secret', (t) => 
       pointer: pointerFor(archive.bytes),
       repository: 'corp/private-assets',
       destination: join(work, 'upstream'),
-      fontToolsDir: FONTTOOLS_DIR,
     }),
     env: { ...process.env, PPT_REPORT_ASSET_TOKEN: '', GH_TOKEN: '', GITHUB_TOKEN: '' },
   });

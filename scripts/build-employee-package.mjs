@@ -701,8 +701,8 @@ function collectEgmUpstreamEntries(snapshotDir) {
   }));
 }
 
-function defaultPptReportUpstream({ destination, pointer, repository, token, fontToolsDir }) {
-  const request = JSON.stringify({ pointer, repository, destination, fontToolsDir });
+function defaultPptReportUpstream({ destination, pointer, repository, token }) {
+  const request = JSON.stringify({ pointer, repository, destination });
   let stdout;
   try {
     stdout = execFileSync(process.execPath, [FETCH_PPT_REPORT_UPSTREAM_SCRIPT], {
@@ -817,7 +817,6 @@ function buildDesktopExtension({
         pointer: pptReportArchive.pointer,
         repository: pptReportArchive.repository,
         token: pptReportArchive.readToken,
-        fontToolsDir: join(root, 'packages', 'forge-plugin-ppt-report', 'third_party', 'fontTools'),
       });
     } catch (error) {
       if (error instanceof EmployeePackageError) throw error;

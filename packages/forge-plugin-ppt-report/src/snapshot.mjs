@@ -12,8 +12,6 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SOURCE_SCHEMA = 'heluo-ppt-report-upstream/1';
-export const FONTTOOLS_VERSION = '4.66.1';
-export const FONTTOOLS_PATH = 'scripts/fontTools';
 
 export const DEFAULT_SKILL_DIR = fileURLToPath(new URL('../upstream', import.meta.url));
 

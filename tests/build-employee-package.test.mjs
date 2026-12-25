@@ -79,10 +79,10 @@ test('every extension besides the enterprise base is one role of the list: the e
   const pptPointer = pptReportPointerValuesOf(pptArchive);
   const builds = {
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
-    pptReportUpstreamImpl: ({ destination, pointer, repository, token, fontToolsDir }) => {
+    pptReportUpstreamImpl: ({ destination, pointer, repository, token }) => {
       assert.equal(repository, PPT_REPORT_SOURCE_REPOSITORY);
       assert.equal(token, PPT_REPORT_READ_TOKEN);
-      return extractAndStagePptReportArchive({ archiveBytes: pptArchive.bytes, destination, pointer, fontToolsDir });
+      return extractAndStagePptReportArchive({ archiveBytes: pptArchive.bytes, destination, pointer });
     },
   };
   // The extension keys of a configuration go to the build apart from its values: they are the
@@ -221,7 +221,6 @@ test('every extension besides the enterprise base is one role of the list: the e
     'upstream/tests/fixtures/opaque.bin',
     'upstream/references/runtime.md',
     'upstream/scripts/render_deck.py',
-    'upstream/scripts/fontTools/__init__.py',
   ]) {
     assert.equal(pptReportFiles.has(path), true, `the employee package carries ${path}`);
   }
@@ -229,7 +228,7 @@ test('every extension besides the enterprise base is one role of the list: the e
   for (const content of pptReportFiles.values()) {
     assert.equal(content.includes(Buffer.from(PPT_REPORT_READ_TOKEN)), false, 'the private-repository token never enters the plugin tarball');
   }
-  // Every upstream file is preserved byte for byte; only fontTools and source.json are added.
+  // Every upstream file is preserved byte for byte; only source.json is added.
   for (const [rel, expected] of pptArchive.originals) {
     assert.deepEqual(pptReportFiles.get(`upstream/${rel}`), expected, `upstream/${rel}`);
   }
@@ -241,8 +240,6 @@ test('every extension besides the enterprise base is one role of the list: the e
   assert.equal(provenance.archiveSha256, pptArchive.sha256);
   assert.equal(provenance.archiveBytes, pptArchive.bytes.length);
   assert.equal(provenance.skillName, 'sample-report');
-  assert.equal(provenance.fontToolsInjected, true);
-  assert.equal(provenance.fontToolsVersion, '4.66.1');
   // Unpack the shipped plugin tarball and admit the injected snapshot as the desktop will.
   const unpacked = temp(t, 'ppt-report-unpacked-');
   for (const [path, content] of pptReportFiles) {

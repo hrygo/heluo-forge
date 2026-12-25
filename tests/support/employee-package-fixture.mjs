@@ -163,8 +163,7 @@ export function copyExtensionSources(root) {
     const destination = join(root, 'packages', slug);
     const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
     mkdirSync(destination, { recursive: true });
-    const buildOnly = slug === 'forge-plugin-ppt-report' ? ['third_party'] : [];
-    for (const name of [...manifest.files, ...buildOnly, 'package.json']) {
+    for (const name of [...manifest.files, 'package.json']) {
       cpSync(join(source, name), join(destination, name), { recursive: true });
     }
   }
@@ -392,8 +391,7 @@ export const PPT_REPORT_READ_TOKEN = 'synthetic-ppt-report-read-token-6a7c';
 
 /**
  * A synthetic upstream `.skill` archive in the shape the private release asset has:
- * one top-level directory, the fixture skill without the vendored fontTools (the build
- * injects it), and runtime fixtures left in place under `tests/fixtures/`.
+ * one top-level directory and runtime fixtures left in place under `tests/fixtures/`.
  */
 export function writeSyntheticPptReportArchive(t, {
   topLevel = 'sample-skill',
@@ -402,7 +400,7 @@ export function writeSyntheticPptReportArchive(t, {
   assetId = '424242',
 } = {}) {
   const work = temp(t, 'forge-ppt-report-archive-');
-  const dir = writeSyntheticPptReportSnapshot(join(work, 'tree'), { name, version, includeFontTools: false });
+  const dir = writeSyntheticPptReportSnapshot(join(work, 'tree'), { name, version });
   writeFileSync(join(dir, 'tests', 'fixtures', 'opaque.bin'), 'tests/fixtures/unchanged\n');
 
   const entries = [{ path: topLevel, directory: true }];

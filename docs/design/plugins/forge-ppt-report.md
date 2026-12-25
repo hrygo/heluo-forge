@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-041 |
 | 文档名称 | Forge PPT 汇报随包技能插件详细设计 |
-| 版本 | V0.6 |
+| 版本 | V0.7 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -43,9 +43,9 @@
 
 1. **单一技能可用**：运行时 catalog 恰有一个条目，provider id 固定为 `ppt-report`；条目的 `name`、`description`、`metadata.version` 来自注入的 `SKILL.md` 与 `VERSION`；`source: 'bundled'`、`provider: 'ppt-report'`、`rank: 600`；项目（100/200）和用户（400/500）同名技能继续优先。
 2. **原版资源可解析**：`resourceBase` 指向包内 `upstream/`，原版 `references/`、`scripts/`、`assets/` 与运行时数据目录按原相对路径可读；provider 只在正文前附加简短运行提示，正文和其余归档文件逐字节保留。
-3. **离线可运行**：运行时不联网、不执行 `pip install`、不创建 `.venv`；桌面内置 Python 提供 `python-pptx`、`lxml`、`Pillow`，归档没有自带 `fontTools` 时由构建期补入仓库固定的 MIT 运行子集。
+3. **离线可运行**：运行时不联网、不执行 `pip install`、不创建 `.venv`；桌面内置 Python 提供 `python-pptx`、`lxml`、`Pillow`，原版归档自带其脚本所需的其余 Python 依赖与资源，构建期不注入第三方包。
 4. **构建期受控下载**：只有 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-ppt-report` 时才消费五个私有构建输入。仓库坐标、资产指针与只读令牌缺失或格式非法时在第一次构建前按路径拒绝且不回显取值。下载前匿名确认资产返回 404，确认后仅由构建子进程携带只读令牌下载，日志、错误和路径中均不输出令牌。
-5. **原版保真**：归档内所有普通文件按原相对路径、原字节写入物化目录，不校验或改写某一版本的文件目录清单、正文、版式规则或品牌素材。归档已自带 `scripts/fontTools/` 时原样保留；仅当缺失时才注入仓库内的 `third_party/fontTools/`，该事实记入 `source.json`。
+5. **原版保真**：归档内所有普通文件按原相对路径、原字节写入物化目录，不新增、删除或改写任何文件；不校验或改写某一版本的文件目录清单、正文、版式规则、品牌素材或原版自带的依赖目录（如 `scripts/fontTools/`）。
 6. **最小准入失败即拒绝**：快照根、`SKILL.md` 或 `VERSION` 缺失、根或 `SKILL.md` 为符号链接、frontmatter 缺少合法 `name`/`description`、归档版本与指针不符时，构建或 provider 直接拒绝，不注册残缺技能。
 7. **随包交付与停用一致**：员工包在 `deploy/build.json` 的 `build.desktopExtensions` 中列出本插件时构建并随四端交付；停用扩展后 provider 撤销，技能从目录消失，用户个人技能目录不受影响；重新启用后恢复。
 
@@ -74,16 +74,14 @@
 
 `packages/forge-plugin-ppt-report/` 的发布文件为：
 
-- `src/snapshot.mjs`：只读取 `SKILL.md`、`VERSION` 与最小 frontmatter，不依赖原版目录布局，不计算整棵快照摘要，不检查 Markdown 链接或 fontTools 许可文本。
+- `src/snapshot.mjs`：只读取 `SKILL.md`、`VERSION` 与最小 frontmatter，不依赖原版目录布局，不计算整棵快照摘要，不检查 Markdown 链接或第三方许可文本。
 - `src/provider.mjs`：`ppt-report` SkillProvider、动态候选构造、资源基准与简短 DSH 运行提示。
 - `src/index.mjs`：纯装配入口；同一 ctx 用 `WeakMap` 幂等注册，`ctx.effect` 与返回的 teardown 撤销 provider。
 - `docs/DETAIL.zh.md`、`docs/DETAIL.md`、`locale/zh.json`、`locale/en.json`、`icon.svg`、`README.md`、`LICENSE`。
-- `third_party/fontTools/`：fontTools 4.66.1 最小 MIT 运行子集，仅作为构建输入存在，不进入 `package.json` 的 `files`，不随通用插件壳发布。
-
 构建产物中的插件归档额外包含：
 
-- `upstream/`：从私有 Release Asset 原位展开的原版技能目录；原文件按原路径逐字节保留，仅在归档缺失 `scripts/fontTools/` 时额外加入仓库内的字体库子集。
-- `source.json`：简化的溯源清单，字段为 `schema`（`heluo-ppt-report-upstream/1`）、`source`（`github-release-asset`）、`assetId`、`version`、`archiveSha256`、`archiveBytes`、`skillName`、`fontToolsInjected` 与 `fontToolsVersion`。
+- `upstream/`：从私有 Release Asset 原位展开的原版技能目录；原文件按原路径逐字节保留，不追加、覆盖或改写任何文件，脚本运行依赖随原版归档一并展开。
+- `source.json`：简化的溯源清单，字段为 `schema`（`heluo-ppt-report-upstream/1`）、`source`（`github-release-asset`）、`assetId`、`version`、`archiveSha256`、`archiveBytes` 与 `skillName`。
 
 源码仓库不含 `upstream/`、`skills/` 或 `source.json`。
 
@@ -121,8 +119,7 @@ candidate:
 - `scripts/lib/ppt-report-upstream.mjs` 的 `parsePptReportRepository` 与 `parsePptReportArchivePointer` 严格校验坐标和指针字段；`fetch-ppt-report-upstream.mjs` 是构建子进程入口。
 - `downloadGithubReleaseAsset` 先匿名请求资产 URL，只有 404 才继续；随后带 `Authorization: Bearer <token>` 下载。流式读取设置归档上限，HTTP、网络、令牌与响应体失败均不回显敏感值。
 - 解包复用 `scripts/lib/zip-archive.mjs`，拒绝 ZIP64、加密、符号链接、路径穿越、重复路径、绝对路径与 CRC 错误；解压总量、单文件与条目数各有预算。
-- 归档允许 `SKILL.md` 位于根目录，或位于唯一顶层目录下。除 ZIP 安全规则外，不按版本硬编码必需目录、文件名、测试路径或缓存路径，也不改写原版文件；`tests/` 等上游目录按原路径保留。
-- 归档没有 `scripts/fontTools/` 时，构建器从仓库 `third_party/fontTools/` 注入最小 MIT 运行子集；若归档已自带该目录则保留上游版本，不进行覆盖。
+- 归档允许 `SKILL.md` 位于根目录，或位于唯一顶层目录下。除 ZIP 安全规则外，不按版本硬编码必需目录、文件名、测试路径或缓存路径，也不新增或改写原版文件；`tests/` 等上游目录与原版自带的脚本运行依赖按原路径保留。
 - 物化到临时目录后调用 `validateAndLoadPptReportSnapshot` 核对最小技能契约与 `VERSION`，与配置的 `pptReportVersion` 不符即失败；通过后原子 rename 到目标并清理失败临时目录。
 - 员工包构建把 `upstream/**` 与 `source.json` 追加进插件归档；员工包校验器将 `@heluo/forge-plugin-ppt-report/upstream/` 视为不可改写的原版内容树，允许其中保留上游测试数据，但其他包或壳内测试文件仍被拒绝。
 - 令牌只进入构建子进程环境变量与出包秘密扫描清单，不写入归档、清单、凭据库或运行时配置。
@@ -142,11 +139,11 @@ candidate:
 3. 员工包构建按 `deploy/build.json` 生成通用插件壳；列出本插件时读取五个构建输入，在子进程中下载并物化原版 `.skill`，追加 `upstream/**` 与 `source.json` 后重新验证员工包。
 4. `scripts/init-enterprise-plugin.mjs` 要求选中本扩展时存在唯一 `heluo-ppt-report-gate` / `heluo-ppt-report-skills` 组合且底座版本精确匹配；未选中或停用后拒绝残留活动行。
 5. 停用或卸载后 provider 撤销，目录不再出现该技能；不触碰用户个人技能目录。重新启用时重新校验并注册。
-6. **原版升级**：在专用私有 GitHub 仓库的 Release 上传新的 `.skill` 资产，把仓库坐标、asset ID、SHA-256 与版本写入 `HELUO_RELEASE_CONFIG` 的四个 `common.build.pptReport*` 键，并确认 `common.build.secrets.pptReportReadToken` 仍可读取该仓库，再打新的 `v*` tag。只要新归档仍满足最小 `SKILL.md`/`VERSION` 契约，插件壳与构建逻辑不需要改动；只有上游需要新依赖时再更新 `third_party/fontTools/` 或运行提示。
+6. **原版升级**：在专用私有 GitHub 仓库的 Release 上传新的 `.skill` 资产，把仓库坐标、asset ID、SHA-256 与版本写入 `HELUO_RELEASE_CONFIG` 的四个 `common.build.pptReport*` 键，并确认 `common.build.secrets.pptReportReadToken` 仍可读取该仓库，再打新的 `v*` tag。只要新归档仍满足最小 `SKILL.md`/`VERSION` 契约，插件壳与构建逻辑不需要改动；上游新增或升级的运行依赖由原版归档自带，只有最小契约或运行提示需要调整时才更新插件壳。
 
 ## 6. 信任边界、风险与缓解
 
-**受信输入**：专用私有 GitHub 仓库 Release 中的原始 `.skill` 归档、本仓库内受审的通用插件壳与 fontTools 最小 MIT 子集、发布管理员维护的 `HELUO_RELEASE_CONFIG` 文档（含仓库坐标、资产指针与构建专用只读令牌）。归档摘要与版本校验证明输入与配置一致，不替代对原版内容的安全审阅。
+**受信输入**：专用私有 GitHub 仓库 Release 中的原始 `.skill` 归档（含其自带的脚本与运行依赖）、本仓库内受审的通用插件壳、发布管理员维护的 `HELUO_RELEASE_CONFIG` 文档（含仓库坐标、资产指针与构建专用只读令牌）。归档摘要与版本校验证明输入与配置一致，不替代对原版内容的安全审阅。
 
 **随包文本是指令来源**：注入的 `SKILL.md` 与资源会作为技能内容被模型读取，和普通技能一样只提供流程指令，不能绕过 DSH 工具权限、用户确认与会话边界。
 
@@ -157,7 +154,7 @@ candidate:
 | 私有资产被替换或篡改 | 指针钉住 `assetId` 与 `archiveSha256`；下载后核对摘要、版本、大小和 ZIP 完整性 | 发布管理员须保护 `HELUO_RELEASE_CONFIG` 与私有仓库 |
 | 上游升级导致目录布局变化 | 不硬编码文件清单、链接全集或整棵快照摘要；只要求 `SKILL.md`、`VERSION` 与合法的 provider 字段 | 上游若移除 `VERSION` 或改变 frontmatter 契约，需要更新适配器 |
 | 原版技能超出授权范围被再分发 | 授权限定为小原 Work 内置随包使用；不进入 Skills 市场、不作为独立技能商品分发；通用壳与仓库保持通用 | 若变更交付渠道、公开范围或用途，须先另行取得拥有者授权并更新设计 |
-| Python 环境缺少依赖 | 内置 Python 已有核心依赖；缺少 `scripts/fontTools/` 时构建期注入 MIT 子集；不联网安装 | 可选 LibreOffice/PDF 工具缺失时按技能提示跳过并告知 |
+| Python 环境缺少依赖 | 内置 Python 提供核心依赖；其余脚本运行依赖随原版归档自带，插件壳不注入、不联网安装 | 发布新版归档前须确认依赖已随包；缺失时对应脚本失败并如实提示；可选 LibreOffice/PDF 工具缺失时按技能提示跳过并告知 |
 | 缺失或损坏快照导致半注册 | 单一最小加载器；provider 创建失败即不注册；错误码固定 | 需通过升级/重装正确员工包恢复 |
 | 安装后门禁缺失或版本错配 | 补丁组双服务精确依赖与安装器有效配置核验 | 真实四端首启/升级仍需实机验收 |
 
@@ -180,14 +177,14 @@ candidate:
 | 层级 | 覆盖范围 | 入口 |
 |---|---|---|
 | 插件壳单测 | 最小快照加载、frontmatter、动态 provider、资源基准、装配幂等与 teardown、包形状与变异反证 | `node --test packages/forge-plugin-ppt-report/test/*.test.mjs` |
-| 构建期资产模块 | 仓库坐标与指针严格校验、匿名私有性探测、带令牌下载、大小预算、令牌与响应体不回显、逐字节解包、fontTools 缺失时注入且已有时不覆盖、source.json、ZIP 安全拒绝与 CLI 失败 | `node --test tests/ppt-report-upstream.test.mjs` |
+| 构建期资产模块 | 仓库坐标与指针严格校验、匿名私有性探测、带令牌下载、大小预算、令牌与响应体不回显、逐字节解包与保真、source.json、ZIP 安全拒绝与 CLI 失败 | `node --test tests/ppt-report-upstream.test.mjs` |
 | 员工包与安装器 | `deploy/build.json` 登记、合成 Release Asset 物化进插件归档、原版树保留、令牌不进入归档/清单、未列出时不消费输入、安装后门禁、发布配置与文档门禁 | `node --test tests/build-employee-package.test.mjs tests/build-employee-package/extensions-and-config.test.mjs tests/env-contract.test.mjs tests/bundle-verify.test.mjs tests/init-enterprise-plugin.test.mjs tests/upload-draft-release.test.mjs` |
 | 全仓 | 格式、文档、技能、依赖、全部单测 | `pnpm check` |
 
 ### 实现与验证记录
 
 - 插件壳最小加载、provider 与装配测试通过；原版目录布局不参与运行时校验。
-- 构建期资产模块与员工包合成测试通过：匿名探测、下载、SHA-256/版本校验、原文件逐字节保留、fontTools 条件注入、source.json 与 ZIP 安全拒绝均已覆盖。
+- 构建期资产模块与员工包合成测试通过：匿名探测、下载、SHA-256/版本校验、原文件逐字节保留且无额外新增、source.json 与 ZIP 安全拒绝均已覆盖。
 - `pnpm check:static`、`sensitive-scan/verify.mjs` 与托管 CI 必需检查作为交付门禁执行；真实 `v*` tag 构建与四端安装验收待发布环境执行。
 
 ## 9. 未决事项与最迟处理门禁
@@ -198,4 +195,4 @@ candidate:
 | 保持授权边界：仅小原 Work 内置随包使用，不上架 Skills 市场 | 项目负责人与发布管理员 | 超出授权范围的渠道变化可能构成未授权再分发 | 每次改变交付渠道、公开范围或用途前 |
 | 四端真实员工包首启、升级、停用与重启用 | 发布验收负责人 | 能否宣称已在目标终端可用 | 正式 `v*` tag 发布前 |
 | 原版后续升级（新资产、指针更新、依赖或 frontmatter 变化） | 维护者 | 原版能否无壳改动升级 | 每次原版升级前 |
-| fontTools 子集与桌面 Python 依赖变化核对 | 维护者 | 离线渲染能否继续运行 | 每次桌面 Python 依赖变化时 |
+| 原版归档自带脚本运行依赖核对（如 `fontTools`） | 维护者 | 离线渲染能否继续运行 | 每次原版升级与真实员工包构建前 |

@@ -7,7 +7,7 @@
  * Input on stdin (JSON):
  *   { "pointer": { "assetId", "sha256", "version" },
  *     "repository": "owner/name",
- *     "destination": "/abs/path/upstream", "fontToolsDir": "/abs/path/third_party/fontTools" }
+ *     "destination": "/abs/path/upstream" }
  *
  * Output on stdout: the provenance JSON written beside the package as source.json.
  * The token is read from PPT_REPORT_ASSET_TOKEN, falling back to GH_TOKEN or
@@ -34,14 +34,10 @@ async function main() {
   if (typeof request?.destination !== 'string' || request.destination === '') {
     throw new Error('destination is required');
   }
-  if (typeof request?.fontToolsDir !== 'string' || request.fontToolsDir === '') {
-    throw new Error('fontToolsDir is required');
-  }
   const token = process.env.PPT_REPORT_ASSET_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
   const provenance = await downloadAndStagePptReportArchive({
     pointer,
     destination: resolve(request.destination),
-    fontToolsDir: resolve(request.fontToolsDir),
     repository: request.repository,
     token,
   });

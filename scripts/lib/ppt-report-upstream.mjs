@@ -2,17 +2,13 @@
  * Build-time acquisition and materialization of the upstream PPT report skill.
  *
  * The private release asset is treated as opaque upstream content: its bytes
- * are verified, unzipped safely, and copied to their original paths. The only
- * added runtime is the small MIT fontTools subset needed by the skill when the
- * desktop's bundled Python does not provide it.
+ * are verified, unzipped safely, and copied to their original paths. Nothing
+ * else is added, rewritten, or removed.
  */
 import { createHash } from 'node:crypto';
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
-  readdirSync,
-  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -20,8 +16,6 @@ import {
 import { dirname, join, resolve } from 'node:path';
 
 import {
-  FONTTOOLS_PATH,
-  FONTTOOLS_VERSION,
   PptReportSnapshotError,
   PPT_REPORT_ERROR_CODES,
   SOURCE_SCHEMA,
@@ -216,26 +210,6 @@ export async function downloadGithubReleaseAsset({
   return readCappedBody(response, maxBytes, assetId);
 }
 
-function walkFiles(root, prefix = '') {
-  const files = [];
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    const full = join(root, entry.name);
-    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-    const stats = lstatSync(full);
-    if (stats.isSymbolicLink()) {
-      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `vendored fontTools contains a symlink: ${rel}`);
-    }
-    if (stats.isDirectory()) {
-      files.push(...walkFiles(full, rel));
-    } else if (stats.isFile()) {
-      files.push(rel);
-    } else {
-      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `vendored fontTools contains a non-regular entry: ${rel}`);
-    }
-  }
-  return files;
-}
-
 function assertCleanDestination(destination) {
   const dest = resolve(destination);
   if (existsSync(dest)) {
@@ -250,14 +224,13 @@ function normalizedArchivePath(path) {
 
 /**
  * Safely extract a verified `.skill` archive into a clean snapshot directory.
- * All upstream files keep their original relative paths and bytes; only the
- * missing fontTools runtime is added.
+ * All upstream files keep their original relative paths and bytes; nothing is
+ * added, rewritten, or removed.
  */
 export function extractAndStagePptReportArchive({
   archiveBytes,
   destination,
   pointer,
-  fontToolsDir,
 }) {
   const normalized = parsePptReportArchivePointer(pointer);
   if (!(archiveBytes instanceof Uint8Array)) {
@@ -317,16 +290,6 @@ export function extractAndStagePptReportArchive({
     files.set(rel, Buffer.from(entry.content));
   }
 
-  const upstreamHasFontTools = [...files.keys()].some((rel) => rel.startsWith(`${FONTTOOLS_PATH}/`));
-  if (!upstreamHasFontTools) {
-    if (!existsSync(fontToolsDir) || !lstatSync(fontToolsDir).isDirectory()) {
-      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, 'vendored fontTools directory is missing from the build checkout');
-    }
-    for (const rel of walkFiles(fontToolsDir)) {
-      files.set(`${FONTTOOLS_PATH}/${rel}`, readFileSync(join(fontToolsDir, ...rel.split('/'))));
-    }
-  }
-
   const dest = assertCleanDestination(destination);
   const parent = dirname(dest);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -358,8 +321,6 @@ export function extractAndStagePptReportArchive({
       archiveSha256: normalized.sha256,
       archiveBytes: bytes.length,
       skillName: loaded.skill.name,
-      fontToolsInjected: !upstreamHasFontTools,
-      fontToolsVersion: upstreamHasFontTools ? null : FONTTOOLS_VERSION,
     };
     renameSync(staging, dest);
     return provenance;
@@ -373,7 +334,6 @@ export function extractAndStagePptReportArchive({
 export async function downloadAndStagePptReportArchive({
   pointer,
   destination,
-  fontToolsDir,
   repository,
   token,
   fetchImpl,
@@ -389,5 +349,5 @@ export async function downloadAndStagePptReportArchive({
     apiBase,
     requirePrivate,
   });
-  return extractAndStagePptReportArchive({ archiveBytes, destination, pointer: normalized, fontToolsDir });
+  return extractAndStagePptReportArchive({ archiveBytes, destination, pointer: normalized });
 }

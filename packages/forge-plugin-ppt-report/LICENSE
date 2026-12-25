@@ -7,8 +7,3 @@ private GitHub repository's Release asset and injected into the plugin archive
 as provided. Its author attribution remains in the injected skill's `AUTHORS` file;
 no separate open-source license is granted for the upstream skill by this
 package.
-
-The minimal vendored fontTools subset under `third_party/fontTools/` (injected
-into the built skill as `scripts/fontTools/`) is Copyright (c) 2017 Just van
-Rossum and licensed under the MIT License. See
-`third_party/fontTools/LICENSE` for the full text.
