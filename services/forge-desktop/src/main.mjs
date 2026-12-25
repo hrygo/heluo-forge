@@ -30,6 +30,7 @@ import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { createRuntimePidStore } from './runtime-pid.mjs';
 import { createIamChannel } from './iam-channel.mjs';
+import { createNotifyChannel } from './notify-channel.mjs';
 import { desktopTelemetry } from './telemetry/index.mjs';
 import { startShell } from './shell.mjs';
 import { bundledPulsarEnvironment, childEnvironment, createLoginEnvironment, heluoForgeCliBinDir } from './shell-env.mjs';
@@ -152,6 +153,7 @@ function profileDirectory(env) {
 
 let telemetry;
 let iamChannel;
+let notifyChannel;
 /**
  * The shell's profile process: this app's binary as Node, running the embedded
  * dsh through the shell's entry. It listens on the shell's own fixed port, so a
@@ -162,13 +164,14 @@ function spawnProfile(env) {
     const guard = foundation ? ['--patch', FOUNDATION_WEB_PATCH] : [];
     const child = spawn(process.execPath, [EMBEDDED_ENTRY, '--profile', PROFILE, ...guard, '--host', BIND_HOST, '--port', PORT, '--no-open'], {
       env: { ...env, ELECTRON_RUN_AS_NODE: '1', HELUO_IAM_DESKTOP: '1', HELUO_FORGE_IAM_URL: `http://${BIND_HOST}:${PORT}` },
-      // The IPC handle carries the channels the shell and the Host's base speak on: telemetry's
-      // and the sign-in session's. Each decides for itself, from the verified package, whether it is in use.
+      // The IPC handle carries the channels the shell and the Host's base speak on: telemetry's,
+      // the sign-in session's, and confirmation notifications. Each decides for itself whether it is in use.
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
     telemetry?.attach(child);
     iamChannel?.attach(child);
+    notifyChannel?.attach(child);
     return {
       pid: child.pid,
       kill: (signal) => child.kill(signal),
@@ -358,9 +361,11 @@ async function main() {
     });
   }
   iamChannel = createIamChannel({ onEvent: ({ code }) => SHELL_LOG.warn('iam.channel', { code }) });
+  notifyChannel = createNotifyChannel({ onEvent: ({ code }) => SHELL_LOG.warn('notify.channel', { code }) });
   await startShell(electron, {
     telemetry,
     iamChannel,
+    notifyChannel,
     platform: process.platform,
     assetsCandidates,
     markerPath: join(USER_DATA, 'first-run.json'),

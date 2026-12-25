@@ -98,12 +98,14 @@ export function employeePackage(directory, { version = '1.2.3', cli = false, cli
 }
 
 /** A stand-in for the Electron interface that records what the shell does with it. */
-function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, displays, foreground = true, iamFetch, answers: dialogAnswers = [], dialogGate, userDataDir, isPackaged = false, shortcutFails = false, loginItemFails = false, exePath = '/apps/electron', executeJavaScript: executeJavaScriptImpl } = {}) {
+function fakeElectron({ lock = true, tray = true, notificationsSupported = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, displays, foreground = true, iamFetch, answers: dialogAnswers = [], dialogGate, userDataDir, isPackaged = false, shortcutFails = false, loginItemFails = false, exePath = '/apps/electron', executeJavaScript: executeJavaScriptImpl } = {}) {
   const log = [];
   const handlers = {};
   const windows = [];
   const views = [];
   const trays = [];
+  const notifications = [];
+  const dockBounces = [];
   const applicationMenus = [];
   const messages = [];
   const copies = [];
@@ -364,6 +366,26 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       this.own[event] = handler;
     }
   }
+  class Notification extends EventEmitter {
+    static isSupported() {
+      return notificationsSupported;
+    }
+    constructor(options = {}) {
+      super();
+      this.options = options;
+      this.shown = false;
+      this.closed = false;
+      notifications.push(this);
+    }
+    show() {
+      this.shown = true;
+      this.emit('show');
+    }
+    close() {
+      this.closed = true;
+      this.emit('close');
+    }
+  }
   const sessions = [];
   const newSession = () => {
     return Object.assign(new EventEmitter(), {
@@ -442,6 +464,12 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
         loginItems.push(settings);
       },
       getLoginItemSettings: () => loginItems.at(-1) ?? { openAtLogin: false },
+      dock: {
+        bounce: (type = 'informational') => {
+          dockBounces.push(type);
+          return dockBounces.length;
+        },
+      },
     },
     BrowserWindow: class Recorded extends Window {
       constructor(options) {
@@ -456,6 +484,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       },
     },
     Tray,
+    Notification,
     // The shell builds the tray's menu and sets no application menu; a test says so.
     Menu: {
       buildFromTemplate: (template) => {
@@ -513,6 +542,8 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     windows,
     views,
     trays,
+    notifications,
+    dockBounces,
     applicationMenus,
     messages,
     copies,
@@ -650,7 +681,7 @@ export function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-export function world(t, { electron = {}, installer, executeJavaScript, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, installTimingPath, probeInstallEnvironment, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamSessionMetaPath, windowStatePath, preferencesPath, argv, isPackaged, allowDevTools, userEnv, homeDir, execPath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer, iamChannel, desktopIam, disableWaitGame, waitGameHandoffCeilingMs, contextActionRetryDelayMs, contextActionMaxAttempts, contextActionCoalesceMs, telemetry } = {}) {
+export function world(t, { electron = {}, installer, executeJavaScript, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, installTimingPath, probeInstallEnvironment, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamSessionMetaPath, windowStatePath, preferencesPath, argv, isPackaged, allowDevTools, userEnv, homeDir, execPath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer, iamChannel, notifyChannel, desktopIam, disableWaitGame, waitGameHandoffCeilingMs, contextActionRetryDelayMs, contextActionMaxAttempts, contextActionCoalesceMs, telemetry } = {}) {
   const fx = fakeElectron({
     ...electron,
     ...(executeJavaScript === undefined ? {} : { executeJavaScript }),
@@ -767,6 +798,7 @@ export function world(t, { electron = {}, installer, executeJavaScript, bindHost
     ...(setTimer === undefined ? {} : { setTimer }),
     ...(clearTimer === undefined ? {} : { clearTimer }),
     ...(iamChannel === undefined ? {} : { iamChannel }),
+    ...(notifyChannel === undefined ? {} : { notifyChannel }),
     ...(disableWaitGame === undefined ? {} : { disableWaitGame }),
     ...(waitGameHandoffCeilingMs === undefined ? {} : { waitGameHandoffCeilingMs }),
   });
