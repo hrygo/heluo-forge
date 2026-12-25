@@ -195,6 +195,133 @@ test('launcher supports selecting preset mosaic avatars, randomizing, and restor
   assert.equal(JSON.parse(panel.storage.get('forge-iam.user-avatar.v1')).E90210, undefined);
 });
 
+test('launcher supports uploading custom avatar images via file picker and drag-and-drop with validation', async t => {
+  const { mountPanel } = await import('./support/client-panel.mjs');
+  const find = (node, predicate) => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (predicate(node)) return node;
+    for (const child of node.children ?? []) {
+      const hit = find(child, predicate);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  const validPngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const panel = await mountPanel(async () => Response.json({
+    state: 'ready', principal: 'E90210', gatewayCredential: { state: 'configured' },
+  }), { componentId: 'forge-iam-launcher', componentProps: { wide: true } });
+  t.after(() => panel.close());
+
+  panel.window.FileReader = class MockFileReader {
+    readAsDataURL(file) {
+      this.result = file.__dataUrl;
+      queueMicrotask(() => this.onload?.());
+    }
+  };
+
+  const renderAvatar = () => {
+    const main = find(panel.render(), (n) => n.props?.className === 'fiam-launcher-btn');
+    const [avatarEl] = main.children[0].children;
+    return avatarEl.type(avatarEl.props);
+  };
+  const openPicker = () => {
+    const main = find(panel.render(), (n) => n.props?.className === 'fiam-launcher-btn');
+    main.props.onClick({ stopPropagation() {} });
+    let menuEl = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
+    let menuTree = menuEl.type(menuEl.props);
+    const toggleBtn = find(menuTree, (n) => n.type === 'button' && panel.text(n).includes('更换用户头像'));
+    toggleBtn.props.onClick();
+  };
+  const getMenuTree = () => {
+    const menuEl = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
+    return menuEl.type(menuEl.props);
+  };
+
+  openPicker();
+
+  // Default state disables reset button and displays preview bar
+  let menuTree = getMenuTree();
+  assert.ok(find(menuTree, (n) => n.props?.className === 'fiam-avatar-preview-bar'));
+  const initialResetBtn = find(menuTree, (n) => n.type === 'button' && panel.text(n) === '恢复默认');
+  assert.equal(initialResetBtn.props.disabled, true);
+
+  // Reject unsupported SVG upload with inline alert
+  const fileInput = find(menuTree, (n) => n.type === 'input' && n.props?.type === 'file');
+  assert.ok(fileInput, 'avatar picker renders hidden file input');
+  fileInput.props.onChange({
+    target: { value: 'avatar.svg', files: [{ name: 'avatar.svg', type: 'image/svg+xml', size: 128, __dataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' }] },
+  });
+  await new Promise(setImmediate);
+  menuTree = getMenuTree();
+  const svgError = find(menuTree, (n) => n.props?.role === 'alert');
+  assert.match(panel.text(svgError), /仅支持 PNG、JPG、WebP 或 GIF 格式图片/);
+  assert.equal(renderAvatar().type, 'svg');
+
+  // Reject oversized image (> 5 MB)
+  fileInput.props.onChange({
+    target: { value: 'huge.png', files: [{ name: 'huge.png', type: 'image/png', size: 6 * 1024 * 1024, __dataUrl: validPngDataUrl }] },
+  });
+  await new Promise(setImmediate);
+  menuTree = getMenuTree();
+  assert.match(panel.text(find(menuTree, (n) => n.props?.role === 'alert')), /5 MB 以内/);
+
+  // Upload valid PNG via file input
+  fileInput.props.onChange({
+    target: { value: 'me.png', files: [{ name: 'me.png', type: 'image/png', size: 1024, __dataUrl: validPngDataUrl }] },
+  });
+  await new Promise(setImmediate);
+  const customAvatar = renderAvatar();
+  assert.equal(customAvatar.type, 'img');
+  assert.equal(customAvatar.props['data-avatar-id'], 'custom');
+  assert.match(customAvatar.props.className, /fiam-custom-avatar/);
+  assert.equal(customAvatar.props.src, validPngDataUrl);
+  assert.equal(JSON.parse(panel.storage.get('forge-iam.user-avatar.v1')).E90210, `custom:${validPngDataUrl}`);
+
+  menuTree = getMenuTree();
+  assert.match(panel.text(find(menuTree, (n) => n.props?.className === 'fiam-avatar-preview-bar')), /自定义图片.*自定义/u);
+  assert.ok(find(menuTree, (n) => n.type === 'button' && panel.text(n) === '更换自定义图片'));
+  assert.equal(find(menuTree, (n) => n.type === 'button' && panel.text(n) === '恢复默认').props.disabled, false);
+
+  // Drag-and-drop highlight and drop upload
+  const picker = find(menuTree, (n) => String(n.props?.className || '').includes('fiam-avatar-picker'));
+  picker.props.onDragOver({ preventDefault() {}, stopPropagation() {} });
+  menuTree = getMenuTree();
+  const draggingPicker = find(menuTree, (n) => String(n.props?.className || '').includes('fiam-avatar-picker'));
+  assert.match(draggingPicker.props.className, /is-drag-over/);
+  draggingPicker.props.onDrop({
+    preventDefault() {},
+    stopPropagation() {},
+    dataTransfer: { files: [{ name: 'drop.png', type: 'image/png', size: 512, __dataUrl: validPngDataUrl }] },
+  });
+  await new Promise(setImmediate);
+  assert.equal(renderAvatar().type, 'img');
+
+  // Restore default returns to mosaic SVG
+  menuTree = getMenuTree();
+  find(menuTree, (n) => n.type === 'button' && panel.text(n) === '恢复默认').props.onClick();
+  assert.equal(renderAvatar().type, 'svg');
+  assert.equal(JSON.parse(panel.storage.get('forge-iam.user-avatar.v1')).E90210, undefined);
+});
+
+test('launcher ignores unsafe stored custom avatar data URLs and falls back to mosaic SVG', async t => {
+  const { mountPanel } = await import('./support/client-panel.mjs');
+  const panel = await mountPanel(async () => Response.json({
+    state: 'ready', principal: 'E90210', gatewayCredential: { state: 'configured' },
+  }), {
+    componentId: 'forge-iam-launcher',
+    componentProps: { wide: true },
+    storage: {
+      'forge-iam.user-avatar.v1': JSON.stringify({ E90210: 'custom:data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' }),
+    },
+  });
+  t.after(() => panel.close());
+  const main = panel.render().children.find((n) => n?.props?.className === 'fiam-launcher-btn');
+  const [avatarEl] = main.children[0].children;
+  const rendered = avatarEl.type(avatarEl.props);
+  assert.equal(rendered.type, 'svg');
+  assert.notEqual(rendered.props['data-avatar-id'], 'custom');
+});
+
 for (const [gatewayCredential, modelAccess, expectedStatus, expectedDot] of [
   [undefined, undefined, '已登录 · 凭据状态需核对', 'warn'],
   [{ state: 'unconfigured' }, undefined, '已登录 · 凭证待配置', 'warn'],

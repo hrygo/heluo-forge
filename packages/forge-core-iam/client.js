@@ -1343,7 +1343,12 @@ window.__ModuleLoader__.load({
       .fiam-mosaic-avatar {
         display: block;
         border-radius: 26%;
-        transition: filter 220ms ease, opacity 220ms ease;
+        transition: filter 220ms ease, opacity 220ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+        box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-border-l2) 45%, transparent);
+      }
+      .fiam-custom-avatar {
+        object-fit: cover;
+        background: var(--dsw-alias-bg-layer-2);
       }
       .fiam-mosaic-avatar-muted {
         filter: saturate(0.32) brightness(0.96);
@@ -1473,39 +1478,180 @@ window.__ModuleLoader__.load({
         margin-bottom: 10px;
         border-bottom: 0.5px solid var(--dsw-alias-border-l3);
       }
+      @keyframes fiam-picker-in {
+        from { opacity: 0; transform: translateY(-4px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .fiam-sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      .fiam-avatar-toggle-chevron {
+        margin-left: auto;
+        color: var(--dsw-alias-label-tertiary);
+        flex-shrink: 0;
+        transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms ease;
+      }
+      .fiam-avatar-toggle-chevron.is-open {
+        transform: rotate(180deg);
+        color: var(--dsw-alias-state-business-primary);
+      }
       .fiam-avatar-picker {
-        background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 82%, transparent);
-        border: 0.5px solid var(--dsw-alias-border-l4);
-        border-radius: var(--dsw-radius-md, 10px);
-        padding: 9px 10px;
+        background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 88%, transparent);
+        border: 0.5px solid var(--dsw-alias-border-l3);
+        border-radius: var(--dsw-radius-lg, 12px);
+        padding: 10px;
         margin: 4px 0 6px;
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 9px;
+        animation: fiam-picker-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+      }
+      .fiam-avatar-picker.is-drag-over {
+        border: 1px dashed var(--dsw-alias-state-business-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, var(--dsw-alias-bg-layer-2));
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+      }
+      .fiam-avatar-preview-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 8px;
+        border-radius: var(--dsw-radius-md, 9px);
+        background: var(--dsw-alias-bg-layer-1);
+        border: 0.5px solid var(--dsw-alias-border-l4);
+      }
+      .fiam-avatar-preview-thumb {
+        width: 40px;
+        height: 40px;
+        border-radius: 11px;
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 2px 8px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
+      }
+      .fiam-avatar-preview-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        flex: 1;
+      }
+      .fiam-avatar-preview-title-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .fiam-avatar-preview-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--dsw-alias-label-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .fiam-avatar-preview-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 5px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--dsw-alias-state-business-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
+        flex-shrink: 0;
+      }
+      .fiam-avatar-preview-hint {
+        font-size: 11px;
+        color: var(--dsw-alias-label-secondary);
+        line-height: 1.3;
       }
       .fiam-avatar-grid {
         display: grid;
         grid-template-columns: repeat(4, 1fr);
-        gap: 6px;
+        gap: 7px;
       }
       .fiam-avatar-option {
+        position: relative;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        padding: 3px;
-        border-radius: var(--dsw-radius-md, 8px);
-        border: 1.5px solid transparent;
+        padding: 4px;
+        border-radius: var(--dsw-radius-md, 9px);
+        border: 1.5px solid var(--dsw-alias-border-l4);
         background: var(--dsw-alias-bg-layer-1);
         cursor: pointer;
-        transition: border-color 140ms ease, transform 120ms ease, box-shadow 140ms ease;
+        transition: border-color 140ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, background-color 140ms ease;
       }
       .fiam-avatar-option:hover {
         border-color: var(--dsw-alias-border-l2);
         transform: translateY(-1px);
+        box-shadow: 0 3px 8px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
+      }
+      .fiam-avatar-option:focus-visible {
+        outline: 2px solid var(--dsw-alias-state-business-primary);
+        outline-offset: 1px;
       }
       .fiam-avatar-option.is-active {
         border-color: var(--dsw-alias-state-business-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 7%, var(--dsw-alias-bg-layer-1));
         box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 20%, transparent);
+      }
+      .fiam-avatar-option-check {
+        position: absolute;
+        top: -4px;
+        right: -4px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--dsw-alias-state-business-primary);
+        color: var(--dsw-alias-bg-layer-1);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 1px 3px color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent);
+        pointer-events: none;
+      }
+      .fiam-avatar-upload-btn {
+        width: 100%;
+        height: 30px;
+        border-radius: var(--dsw-radius-md, 8px);
+        border: 1px dashed color-mix(in srgb, var(--dsw-alias-state-business-primary) 46%, var(--dsw-alias-border-l2));
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 7%, var(--dsw-alias-bg-layer-1));
+        color: var(--dsw-alias-state-business-primary);
+        font: var(--dsw-font-xxs-12);
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 0 10px;
+        transition: border-color 140ms ease, background-color 140ms ease, transform 120ms ease;
+      }
+      .fiam-avatar-upload-btn:hover:not(:disabled) {
+        border-style: solid;
+        border-color: var(--dsw-alias-state-business-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 13%, var(--dsw-alias-bg-layer-1));
+      }
+      .fiam-avatar-upload-btn:focus-visible {
+        outline: 2px solid var(--dsw-alias-state-business-primary);
+        outline-offset: 1px;
+      }
+      .fiam-avatar-upload-btn:disabled {
+        opacity: 0.6;
+        cursor: wait;
       }
       .fiam-avatar-picker-actions {
         display: flex;
@@ -1514,8 +1660,8 @@ window.__ModuleLoader__.load({
       }
       .fiam-avatar-picker-btn {
         flex: 1;
-        height: 26px;
-        border-radius: var(--dsw-radius-sm, 6px);
+        height: 27px;
+        border-radius: var(--dsw-radius-sm, 7px);
         border: 0.5px solid var(--dsw-alias-border-l3);
         background: var(--dsw-alias-bg-layer-1);
         color: var(--dsw-alias-label-primary);
@@ -1525,12 +1671,30 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 4px;
+        gap: 5px;
         padding: 0 8px;
+        transition: border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
       }
-      .fiam-avatar-picker-btn:hover {
+      .fiam-avatar-picker-btn:hover:not(:disabled) {
         border-color: var(--dsw-alias-border-l2);
         background: var(--dsw-alias-button-floating-hover);
+      }
+      .fiam-avatar-picker-btn:focus-visible {
+        outline: 2px solid var(--dsw-alias-state-business-primary);
+        outline-offset: 1px;
+      }
+      .fiam-avatar-picker-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .fiam-avatar-picker-feedback {
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--dsw-alias-state-error-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, var(--dsw-alias-bg-layer-1));
+        border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 28%, transparent);
+        border-radius: var(--dsw-radius-sm, 6px);
+        padding: 5px 8px;
       }
       .fiam-launcher-menu-userinfo {
         display: flex;
@@ -1917,20 +2081,142 @@ window.__ModuleLoader__.load({
       return name || 'default';
     }
 
+    const CUSTOM_AVATAR_PREFIX = 'custom:';
+    const MAX_CUSTOM_AVATAR_FILE_BYTES = 5 * 1024 * 1024;
+    const MAX_CUSTOM_AVATAR_DATA_URL_LENGTH = 260000;
+    const CUSTOM_AVATAR_TARGET_PX = 128;
+    const CUSTOM_AVATAR_MIME_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+    const CUSTOM_AVATAR_ACCEPT = CUSTOM_AVATAR_MIME_TYPES.join(',');
+    const CUSTOM_AVATAR_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/u;
+    const CUSTOM_AVATAR_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/iu;
+
+    function isValidCustomAvatarDataUrl(value) {
+      return typeof value === 'string'
+        && value.length > 0
+        && value.length <= MAX_CUSTOM_AVATAR_DATA_URL_LENGTH
+        && CUSTOM_AVATAR_DATA_URL_RE.test(value);
+    }
+
+    function isSupportedAvatarFile(file) {
+      if (!file || typeof file !== 'object') return false;
+      const mime = typeof file.type === 'string' ? file.type.trim().toLowerCase() : '';
+      if (mime) return CUSTOM_AVATAR_MIME_TYPES.includes(mime);
+      const name = typeof file.name === 'string' ? file.name.trim() : '';
+      return CUSTOM_AVATAR_EXT_RE.test(name);
+    }
+
+    function readFileAsDataUrl(file) {
+      const FileReaderCtor = window.FileReader ?? (typeof FileReader !== 'undefined' ? FileReader : null);
+      if (typeof FileReaderCtor !== 'function') {
+        return Promise.reject(new Error('当前环境不支持读取本地图片'));
+      }
+      return new Promise((resolve, reject) => {
+        const reader = new FileReaderCtor();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error('图片读取失败，请重新选择'));
+        };
+        reader.onerror = () => reject(new Error('图片读取失败，请重试'));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function resizeAvatarDataUrl(rawDataUrl) {
+      const ImageCtor = window.Image ?? (typeof Image !== 'undefined' ? Image : null);
+      const doc = window.document ?? (typeof document !== 'undefined' ? document : null);
+      if (typeof ImageCtor !== 'function' || typeof doc?.createElement !== 'function') {
+        return Promise.resolve(rawDataUrl);
+      }
+      return new Promise((resolve, reject) => {
+        const img = new ImageCtor();
+        img.onload = () => {
+          try {
+            const width = img.naturalWidth || img.width || 0;
+            const height = img.naturalHeight || img.height || 0;
+            if (width <= 0 || height <= 0) {
+              reject(new Error('无法解析图片尺寸，请更换其他图片'));
+              return;
+            }
+            const canvas = doc.createElement('canvas');
+            if (!canvas || typeof canvas.getContext !== 'function') {
+              resolve(rawDataUrl);
+              return;
+            }
+            canvas.width = CUSTOM_AVATAR_TARGET_PX;
+            canvas.height = CUSTOM_AVATAR_TARGET_PX;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(rawDataUrl);
+              return;
+            }
+            const side = Math.min(width, height);
+            const sx = (width - side) / 2;
+            const sy = (height - side) / 2;
+            ctx.imageSmoothingEnabled = true;
+            if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(img, sx, sy, side, side, 0, 0, CUSTOM_AVATAR_TARGET_PX, CUSTOM_AVATAR_TARGET_PX);
+            const candidates = [
+              () => canvas.toDataURL('image/webp', 0.88),
+              () => canvas.toDataURL('image/jpeg', 0.88),
+              () => canvas.toDataURL('image/png'),
+            ];
+            for (const encode of candidates) {
+              try {
+                const encoded = encode();
+                if (isValidCustomAvatarDataUrl(encoded)) {
+                  resolve(encoded);
+                  return;
+                }
+              } catch { }
+            }
+            resolve(rawDataUrl);
+          } catch {
+            resolve(rawDataUrl);
+          }
+        };
+        img.onerror = () => reject(new Error('图片已损坏或格式不受支持，请更换图片'));
+        img.src = rawDataUrl;
+      });
+    }
+
+    async function readAvatarImageFile(file) {
+      if (!file || typeof file !== 'object') {
+        throw new Error('请选择要上传的图片文件');
+      }
+      if (!isSupportedAvatarFile(file)) {
+        throw new Error('仅支持 PNG、JPG、WebP 或 GIF 格式图片');
+      }
+      if (typeof file.size === 'number' && file.size > MAX_CUSTOM_AVATAR_FILE_BYTES) {
+        throw new Error('图片过大，请选择 5 MB 以内的图片');
+      }
+      const rawDataUrl = await readFileAsDataUrl(file);
+      const processed = await resizeAvatarDataUrl(rawDataUrl);
+      if (!isValidCustomAvatarDataUrl(processed)) {
+        throw new Error('图片格式不受支持或压缩后体积超限，请更换图片');
+      }
+      return `${CUSTOM_AVATAR_PREFIX}${processed}`;
+    }
+
     function resolveUserAvatarSpec(view, storedChoice) {
       if (typeof storedChoice === 'string' && storedChoice.trim()) {
         const choice = storedChoice.trim();
+        if (choice.startsWith(CUSTOM_AVATAR_PREFIX)) {
+          const dataUrl = choice.slice(CUSTOM_AVATAR_PREFIX.length);
+          if (isValidCustomAvatarDataUrl(dataUrl)) {
+            return { id: 'custom', kind: 'custom', label: '自定义图片', src: dataUrl, choice };
+          }
+        }
         if (choice.startsWith('preset:')) {
           const preset = MOSAIC_AVATAR_PRESETS.find((item) => item.id === choice.slice(7));
-          if (preset) return { ...preset, choice };
+          if (preset) return { ...preset, kind: 'preset', choice };
         }
         if (choice.startsWith('seed:') && choice.length > 5) {
-          return { ...buildSeededMosaicSpec(choice.slice(5)), choice };
+          return { ...buildSeededMosaicSpec(choice.slice(5)), kind: 'seed', choice };
         }
       }
       const key = avatarAccountKey(view);
       const preset = MOSAIC_AVATAR_PRESETS[hashAvatarSeed(key) % MOSAIC_AVATAR_PRESETS.length];
-      return { ...preset, choice: `preset:${preset.id}`, isDefault: true };
+      return { ...preset, kind: 'preset', choice: `preset:${preset.id}`, isDefault: true };
     }
 
     function generateRandomAvatarChoice(currentChoice) {
@@ -1944,6 +2230,21 @@ window.__ModuleLoader__.load({
 
     function UserMosaicAvatar({ spec, size = 32, grayscale = false }) {
       const active = spec || MOSAIC_AVATAR_PRESETS[0];
+      if (active.kind === 'custom' && isValidCustomAvatarDataUrl(active.src)) {
+        return h('img', {
+          src: active.src,
+          alt: '',
+          width: size,
+          height: size,
+          draggable: false,
+          'aria-hidden': 'true',
+          'data-avatar-id': 'custom',
+          className: grayscale
+            ? 'fiam-mosaic-avatar fiam-custom-avatar fiam-mosaic-avatar-muted'
+            : 'fiam-mosaic-avatar fiam-custom-avatar',
+          style: { width: size, height: size },
+        });
+      }
       const tiles = [];
       for (let row = 0; row < 5; row += 1) {
         for (let col = 0; col < 5; col += 1) {
@@ -6140,7 +6441,9 @@ window.__ModuleLoader__.load({
     function IamLauncherMenu(props) {
       const {
         view, writeState, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose,
-        avatarSpec, avatarPickerOpen, onToggleAvatarPicker, onSelectAvatar, onRandomAvatar,
+        avatarSpec, avatarPickerOpen, avatarError, avatarUploading, avatarDragging, avatarFileInputRef,
+        onToggleAvatarPicker, onSelectAvatar, onRandomAvatar, onUploadAvatarFile,
+        onTriggerAvatarUpload, onAvatarDragOver, onAvatarDragLeave, onAvatarDrop,
       } = props;
       const isSignedIn = deriveSessionUi(view).ready;
       const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
@@ -6257,12 +6560,52 @@ window.__ModuleLoader__.load({
             className: 'fiam-launcher-menu-item',
             'aria-expanded': Boolean(avatarPickerOpen),
             onClick: onToggleAvatarPicker,
-          }, avatarGridSvg, h('span', null, '更换用户头像')) : null,
-          isSignedIn && avatarPickerOpen ? h('div', {
-            className: 'fiam-avatar-picker',
-            role: 'region',
-            'aria-label': '选择马赛克头像',
           },
+            avatarGridSvg,
+            h('span', null, '更换用户头像'),
+            h('svg', {
+              viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.7,
+              strokeLinecap: 'round', strokeLinejoin: 'round',
+              className: `fiam-avatar-toggle-chevron${avatarPickerOpen ? ' is-open' : ''}`,
+              'aria-hidden': 'true',
+            }, h('path', { d: 'M4.5 6.5L8 10l3.5-3.5' })),
+          ) : null,
+          isSignedIn && avatarPickerOpen ? h('div', {
+            className: `fiam-avatar-picker${avatarDragging ? ' is-drag-over' : ''}`,
+            role: 'region',
+            'aria-label': '选择或上传用户头像',
+            onDragOver: onAvatarDragOver,
+            onDragLeave: onAvatarDragLeave,
+            onDrop: onAvatarDrop,
+          },
+            h('input', {
+              ref: avatarFileInputRef,
+              type: 'file',
+              accept: CUSTOM_AVATAR_ACCEPT,
+              className: 'fiam-sr-only',
+              'aria-label': '上传自定义头像图片',
+              onChange: (e) => {
+                const file = e?.target?.files?.[0] ?? null;
+                if (e?.target) e.target.value = '';
+                if (file) onUploadAvatarFile?.(file);
+              },
+            }),
+            h('div', { className: 'fiam-avatar-preview-bar' },
+              h('div', { className: 'fiam-avatar-preview-thumb', 'aria-hidden': 'true' },
+                h(UserMosaicAvatar, { spec: avatarSpec, size: 40 }),
+              ),
+              h('div', { className: 'fiam-avatar-preview-meta' },
+                h('div', { className: 'fiam-avatar-preview-title-row' },
+                  h('span', { className: 'fiam-avatar-preview-title' }, avatarSpec?.label || '默认头像'),
+                  avatarSpec?.isDefault ? h('span', { className: 'fiam-avatar-preview-badge' }, '默认')
+                    : avatarSpec?.kind === 'custom' ? h('span', { className: 'fiam-avatar-preview-badge' }, '自定义')
+                      : avatarSpec?.kind === 'seed' ? h('span', { className: 'fiam-avatar-preview-badge' }, '随机')
+                        : null,
+                ),
+                h('span', { className: 'fiam-avatar-preview-hint' },
+                  avatarDragging ? '松开即可设为当前头像' : '支持预设马赛克、随机或拖入图片'),
+              ),
+            ),
             h('div', { className: 'fiam-avatar-grid' },
               ...MOSAIC_AVATAR_PRESETS.map((preset) => {
                 const choice = `preset:${preset.id}`;
@@ -6275,21 +6618,53 @@ window.__ModuleLoader__.load({
                   'aria-label': `选择头像：${preset.label}`,
                   'aria-pressed': active,
                   onClick: () => onSelectAvatar?.(choice),
-                }, h(UserMosaicAvatar, { spec: preset, size: 34 }));
+                },
+                  h(UserMosaicAvatar, { spec: preset, size: 34 }),
+                  active ? h('span', { className: 'fiam-avatar-option-check', 'aria-hidden': 'true' },
+                    h('svg', { viewBox: '0 0 12 12', width: 8, height: 8, fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+                      h('path', { d: 'M2.5 6.2L5 8.7L9.5 3.5' }),
+                    ),
+                  ) : null,
+                );
               }),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'fiam-avatar-upload-btn',
+              disabled: Boolean(avatarUploading),
+              onClick: onTriggerAvatarUpload,
+            },
+              h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                h('path', { d: 'M8 10.5V3.5M5.2 6.2L8 3.4l2.8 2.8' }),
+                h('path', { d: 'M2.5 11.2v1.3a1 1 0 001 1h9a1 1 0 001-1v-1.3' }),
+              ),
+              h('span', null, avatarUploading ? '正在处理图片…' : (avatarSpec?.kind === 'custom' ? '更换自定义图片' : '上传自定义图片')),
             ),
             h('div', { className: 'fiam-avatar-picker-actions' },
               h('button', {
                 type: 'button',
                 className: 'fiam-avatar-picker-btn',
                 onClick: onRandomAvatar,
-              }, '随机换一个'),
+              },
+                h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                  h('path', { d: 'M11.5 2.5h2v2M2.5 11.5h2.2l5.8-7H13.5M11.5 13.5h2v-2M2.5 4.5h2.2l1.6 2M9.2 9.8l1.3 1.7H13.5' }),
+                ),
+                h('span', null, '随机换一个'),
+              ),
               h('button', {
                 type: 'button',
                 className: 'fiam-avatar-picker-btn',
+                disabled: Boolean(avatarSpec?.isDefault),
                 onClick: () => onSelectAvatar?.(null),
-              }, '恢复默认'),
+              },
+                h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                  h('path', { d: 'M3.2 7.5A4.8 4.8 0 118 12.8a4.7 4.7 0 01-3.3-1.4' }),
+                  h('path', { d: 'M3.2 4.2v3.3h3.3' }),
+                ),
+                h('span', null, '恢复默认'),
+              ),
             ),
+            avatarError ? h('div', { className: 'fiam-avatar-picker-feedback', role: 'alert' }, avatarError) : null,
           ) : null,
           statsAvailable && view?.personalStats && isSignedIn && openSettings ? h('button', {
             type: 'button', className: 'fiam-launcher-menu-item',
@@ -6335,6 +6710,10 @@ window.__ModuleLoader__.load({
       const [menuOpen, setMenuOpen] = React.useState(false);
       const [avatarPickerOpen, setAvatarPickerOpen] = React.useState(false);
       const [avatarMap, setAvatarMap] = React.useState(() => clientStore.avatar.read());
+      const [avatarError, setAvatarError] = React.useState('');
+      const [avatarUploading, setAvatarUploading] = React.useState(false);
+      const [avatarDragging, setAvatarDragging] = React.useState(false);
+      const avatarFileInputRef = React.useRef(null);
       const [notice, setNotice] = React.useState(null);
       const [confirmSignOut, setConfirmSignOut] = React.useState(false);
       const [signingOut, setSigningOut] = React.useState(false);
@@ -6504,17 +6883,68 @@ window.__ModuleLoader__.load({
       const accountKey = avatarAccountKey(view);
       const avatarSpec = resolveUserAvatarSpec(view, isSignedIn ? avatarMap[accountKey] : null);
       const onSelectAvatar = (choice) => {
+        setAvatarError('');
+        let saveFailed = false;
         setAvatarMap((prev) => {
           const next = { ...prev };
           if (choice === null) delete next[accountKey];
           else next[accountKey] = choice;
-          clientStore.avatar.write(next);
+          try {
+            clientStore.avatar.write(next);
+          } catch {
+            saveFailed = true;
+            return prev;
+          }
           return next;
         });
-        showNotice(choice === null ? '已恢复默认头像' : '头像已更新', 1800);
+        if (saveFailed) {
+          const msg = '本地存储空间不足，头像保存失败';
+          setAvatarError(msg);
+          showNotice(msg, 3000);
+          return;
+        }
+        const noticeText = choice === null
+          ? '已恢复默认头像'
+          : (typeof choice === 'string' && choice.startsWith(CUSTOM_AVATAR_PREFIX) ? '已设为自定义头像' : '头像已更新');
+        showNotice(noticeText, 1800);
       };
       const onRandomAvatar = () => {
         onSelectAvatar(generateRandomAvatarChoice(avatarSpec.choice));
+      };
+      const onUploadAvatarFile = async (file) => {
+        setAvatarError('');
+        setAvatarUploading(true);
+        try {
+          const choice = await readAvatarImageFile(file);
+          onSelectAvatar(choice);
+        } catch (err) {
+          const msg = err instanceof Error && err.message ? err.message : '图片上传失败，请重试';
+          setAvatarError(msg);
+          showNotice(msg, 3200);
+        } finally {
+          setAvatarUploading(false);
+        }
+      };
+      const onTriggerAvatarUpload = () => {
+        setAvatarError('');
+        avatarFileInputRef.current?.click?.();
+      };
+      const onAvatarDragOver = (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        if (!avatarDragging) setAvatarDragging(true);
+      };
+      const onAvatarDragLeave = (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        setAvatarDragging(false);
+      };
+      const onAvatarDrop = (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        setAvatarDragging(false);
+        const file = e?.dataTransfer?.files?.[0] ?? null;
+        if (file) void onUploadAvatarFile(file);
       };
       // 收起态的 tooltip 明细与展开态同一道 isSignedIn 门（评审 P2）：过期会话
       // 的身份不进任何文案，避免「未登录」状态提示与旧画像同屏并存。
@@ -6581,10 +7011,19 @@ window.__ModuleLoader__.load({
           openSettings,
           avatarSpec,
           avatarPickerOpen,
-          onToggleAvatarPicker: () => setAvatarPickerOpen((open) => !open),
+          avatarError,
+          avatarUploading,
+          avatarDragging,
+          avatarFileInputRef,
+          onToggleAvatarPicker: () => { setAvatarError(''); setAvatarDragging(false); setAvatarPickerOpen((open) => !open); },
           onSelectAvatar,
           onRandomAvatar,
-          onClose: () => { setMenuOpen(false); setAvatarPickerOpen(false); },
+          onUploadAvatarFile,
+          onTriggerAvatarUpload,
+          onAvatarDragOver,
+          onAvatarDragLeave,
+          onAvatarDrop,
+          onClose: () => { setMenuOpen(false); setAvatarPickerOpen(false); setAvatarError(''); setAvatarDragging(false); },
         }) : null,
       );
     }

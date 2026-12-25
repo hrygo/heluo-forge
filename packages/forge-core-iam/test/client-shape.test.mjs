@@ -123,6 +123,8 @@ test('the bottom-left launcher uses SVG mosaic avatars and omits the menu header
   assert.match(client, /function UserMosaicAvatar\(/);
   assert.match(client, /fiam-mosaic-avatar/);
   assert.match(client, /更换用户头像/);
+  assert.match(client, /上传自定义图片/);
+  assert.match(client, /fiam-custom-avatar/);
   assert.doesNotMatch(client, /const GUARD_AVATAR\b/);
   assert.doesNotMatch(client, /fiam-launcher-menu-avatar/);
 });
