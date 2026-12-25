@@ -1,11 +1,11 @@
-# 小原邮件（Zy-Mail）DSH 原生集成与体验改造方案
+# 小原邮件（Zy-Mail）DSH 原生集成与重构规划方案
 
 ## 文档信息
 
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040 |
-| 文档名称 | 小原邮件（Zy-Mail）DSH 原生集成与体验改造方案 |
+| 文档名称 | 小原邮件（Zy-Mail）DSH 原生集成与重构规划方案 |
 | 版本 | V3.0.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
@@ -15,125 +15,96 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-24 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 当前仓库尚未建立 `@heluo/forge-plugin-mail` 包，也无宿主 Coremail 认证适配、插件测试或实机记录。本方案、空间预算、验收项与离线原型均为待实现目标，不代表已实现或门禁通过。V1.0 实施合同与准出标准唯一以[模块 8](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md)为准。 |
-| 模块状态 | V1 核心模块（模块 1/2/3/6/8）：规划（待建包实现；非插件实现）；后 V1 模块（模块 4/5/7/9）：非 V1 规划存档（不参与当前实施与验收） |
+| 门禁 | 当前仓库尚未建立 `@heluo/forge-plugin-mail` 包，也无宿主 Coremail 认证适配、插件测试或实机记录。本方案为分阶段完整重构规划蓝图，不代表已实现或门禁通过；Stage 1（V1.0）实施合同与准出标准唯一以[模块 8](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md)为准。 |
+| 模块状态 | 规划 |
 
-> **方案定位**：本文定义小原邮件从独立 WebUI/桥接形态演进为 DSH 原生插件（`@heluo/forge-plugin-mail`）的顶层架构。**当前唯一进入建包与验收承诺的范围是 V1.0 基础邮件闭环**：单账号列信、安全读信、纯文本写信、Host `SendGate`、受控传输端口与最小持久化。Today 工作台、待办、知识卡片、优先级规则、生态联动、原生 Agent 工具/Skill 与扩展数据模型均归入后 V1 规划存档，后续须各自独立立项与评审，不自动继承 V1 范围。
+> **编制依据**：[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范](../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、[小原 Work 产品 UI 设计规范](ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`）、`@heluo/forge-core-policy` 现行源码、`@heluo/forge-plugin-skills-manager` 前端构建范式，以及上游 Zy-Mail `v2.0.11` 能力与架构盘点。
+>
+> **方案定位**：本文定义小原邮件（Zy-Mail）演进为 DSH 原生插件（`@heluo/forge-plugin-mail`）的完整重构规划。全套 `1 + 10` 文档采用「**M0 前置 + 四阶段演进 + 双级成熟度**」统一治理：Stage 1（V1.0）为已收敛至实施合同级的最小安全收发闭环；Stage 2–4 为分阶段增量演进规划草案，各阶段均受独立前置门禁约束，并共享一套跨阶段增量演进的 SQLite 数据架构（[模块 9](xiaoyuan-mail-native-integration/09-sqlite-data-model.md)）。
 
-## 1. 建设背景、目标与范围
+## 1. 建设背景、目标与架构原则
 
 ### 1.1 要解决的三个核心问题
 
-1. **宿主融合割裂**：独立邮件 WebUI 与桌面助手分属两套界面，无法复用 DSH 的主题、样式与导航体系。V1.0 只通过 DSH 公开槽位挂载原生面板，不修改任何宿主源码。
-2. **高密度阅读体验不足**：在 `1280×800` 视口且宿主侧栏展开（`224px`）的原生壳内，界面需要兼顾窄列表浏览与宽阅读区读信。V1.0 设定明确的可测目标：同屏至少完整呈现 5 行邮件摘要，阅读区净宽占比 `≥ 68%`。完整空间预算与断点定义统一维护在[模块 2](xiaoyuan-mail-native-integration/02-high-density-mailbox-and-reading-pane.md) §1.2，其余文档只引用、不重复计算。
-3. **发信安全边界分散**：V1.0 由 Host 唯一负责草稿摘要计算、内容 DLP 检查、受保护收件人核验、发送确认、投递作业调度与零正文审计。任意安全环节不可用时系统执行失败关闭（fail-closed），对结果未知的投递绝不伪装成功、绝不自动重投。
+1. **宿主融合割裂**：独立邮件 WebUI 与桌面助手分属两套界面，无法复用 DSH 的主题、样式与导航体系。原生插件零修改挂载 DSH 公开槽位，在运行态完全融入小原 Work 桌面壳。
+2. **高密度阅读体验不足**：在 `1280×800` 视口且宿主侧栏展开（`224px`）的原生壳内，界面兼顾窄列表浏览与宽阅读区读信。Stage 1 设定明确可测目标：同屏至少完整呈现 5 行邮件摘要，阅读区净宽占比 `≥ 68%`（唯一像素真值见[模块 2 §1.2](xiaoyuan-mail-native-integration/02-high-density-mailbox-and-reading-pane.md#12-1280800-1440900-空间预算唯一真值)）。
+3. **发信安全边界分散**：Host 唯一负责草稿摘要计算、共享引擎 DLP 检查、受保护收件人核验、发送确认、投递作业调度与零正文审计。任一安全环节不可用时执行失败关闭（fail-closed），对结果未知的投递绝不伪装成功、绝不自动重投。
 
 ### 1.2 全局硬约束
 
-- **零修改 DSH 宿主源码**：插件只使用锚定 `.dsh-version` 的真实公开槽位：`sidebar.panellist`、keyed `main`（`key: 'forge-mail'`）、`settings.section`，以及可选的 `sidebar.panellist.trailing`、`settings.section.icon`、`shell.overlay`；不虚构 `main.workspace`、`settings.sections`、`copilot.dock` 或未核验的 Client API。
-- **样式与容器隔离**：插件所有 CSS 选择器统一以 `.fmail-root` 为根，类名使用 `.fmail-*`，容器查询命名为 `fmail-root`、`fmail-mailbox-list`、`fmail-detail`；自适应宽度采用容器相对单位 `cqi`（不用 `vw`）；颜色全部映射宿主 `--dsw-*` 语义 Token，禁止裸写 Hex/`rgb()`/`rgba()`；图标统一采用 `16×16` 线性 SVG（`currentColor`），禁用功能性 Emoji。
-- **交互与快捷键边界**：V1.0 不含搜索，`/` 不绑定动作，也不劫持宿主 `⌘K`/`Ctrl+K`；`⌘Enter`/`Ctrl+Enter` **只保存本地草稿**，不创建确认或发送作业；`发送` 仅响应显式按钮点击；`Esc` 严格按[模块 1 §5.2](xiaoyuan-mail-native-integration/01-dsh-shell-tokens-and-navigation.md#52-快捷键唯一-v1-列表) 的唯一顺序收口；输入法（IME）合成态下不拦截快捷键。
-- **Host 唯一权威**：Host 唯一产生并持久化草稿修订、`draftDigest`、受保护收件人策略、`spam_state`、DLP 判定、发送确认、发送作业、对账证据与零正文审计；Client 只渲染 Host 快照并提交期望版本号，不自行裁决权限、摘要、取消窗口或发送成功状态。
-- **失败关闭与证据诚实**：当共享内容规则不可用、扫描不完整、受保护策略损坏、IAM 失效或传输结果不明时，Host 拒绝发送且不生成派生结果，并严格区分“已知未接受（`failed_known`）”与“结果未知（`sent_unknown`）”。文档不将待实现目标写成已建包或已验收结论。
+- **零修改 DSH 宿主源码**：插件仅使用锚定 `.dsh-version` 的真实公开槽位（`sidebar.panellist`、keyed `main`、`settings.section` 及可选辅助槽位），不改写宿主 DOM 或 URL。
+- **前端工程形态（原生运行态 + 多文件开发态 + 单文件打包态）**：运行态为原生 DSH 插件（零主面板 iframe，仅不可信邮件正文使用 `srcdoc` 沙箱）；开发态使用多文件 React + TSX + CSS 模块化开发；构建态通过 `esbuild`（复用 `client-jsx-runtime.ts` 与 `loader: { '.css': 'text' }`）确定性打包为单文件 `lib/client.js`，并配套 SHA-256 产物校验、`tsc --noEmit`、静态隔离守卫与开发态独立预览台。
+- **样式与容器隔离**：全部 CSS 选择器以 `.fmail-root` 为根，类名使用 `.fmail-*`，容器查询命名为 `fmail-root`、`fmail-mailbox-list`、`fmail-detail`，自适应宽度采用 `cqi`（不用 `vw`），颜色全量映射宿主 `--dsw-*` 语义 Token，图标采用 `16×16` 线性 SVG（`currentColor`），禁用功能性 Emoji。
+- **Host 唯一权威与失败关闭**：草稿修订、`draftDigest`、受保护收件人策略、`spam_state`、DLP、发送确认、发送作业、对账证据与零正文审计全部由 Host 唯一产生；Client 只渲染快照并提交期望版本。共享内容规则加载失败（含 `loadOrgPolicy()` 返回 `invalid`）、扫描不完整、策略损坏或 IAM 失效时一律拒绝发送。
+- **统一数据模型基线**：全套 4 个阶段共享同一套 SQLite 命名与约束基线（`account_id`、`mail_message`、`mail_draft`、`mail_send_confirmation`、`mail_send_job`、`mail_audit_event`、`spam_state`、全表 `STRICT` + `json_valid` + ISO-8601 UTC `TEXT` 时间戳），Stage 2–4 在 Stage 1 基表上纯增量演进，不另起平行表结构。
 
-### 1.3 架构取舍与 V1.0 范围边界
+### 1.3 架构取舍
 
 | 备选方案 | 评估结论 | 决策 |
 | --- | --- | --- |
-| 继续演进 `032G` iframe 桥接 | 复用既有 WebUI 最快，但状态权威与发送审批分裂在两端，无法收敛 Host 唯一权威问题 | 否决作为终态；与 `032` 的过渡关系不进入 V1.0 |
-| 内嵌现有 WebUI 并渐进替换 | 初期改动小，但长期并存两套身份与权限桥，维护成本高 | 不选为终态；若后续需灰度迁移，另立迁移方案 |
-| 原生壳内整体复制上游全量功能 | 会一次性引入 Today/知识/规则/CLI/工具等多个高耦合域，阻塞核心安全收发落地 | 否决整体重写；未来按域独立立项，优先评估纯领域逻辑共享 |
-| **先交付 V1.0 最小安全收发闭环** | 直接解决宿主融合、高密度阅读与发信安全三个核心问题，并允许在无真实认证桥时先离线验证安全核心 | **采用** |
-| 将宿主认证桥与插件同批交付 | 依赖宿主源码与安全团队排期，当前尚未立项且无公开契约 | 单列为外部 `M0` go/no-go 门禁；`M0` 未过不打包、不默认启用 |
+| 继续演进 `032G` iframe 桥接 | 状态权威与发送审批分裂在两端，无法收敛 Host 唯一权威 | 否决作为终态 |
+| 内嵌现有 WebUI 并渐进替换 | 长期并存两套身份与权限桥，维护成本高 | 否决作为终态 |
+| 一次性重写并交付上游全量功能 | 会将 Today/知识/规则/CLI/工具高耦合域与核心收发捆绑，拉长安全上线周期 | 否决一次性交付 |
+| **按四阶段分步重构，Stage 1 首发最小安全收发闭环（含智能收件人排序与 4.5s 延迟撤销）** | 直接解决宿主融合、高密度阅读与发信安全，允许在 M0 就绪前离线验证安全核心，同时为 Stage 2–4 预留统一演进锚点 | **采用** |
+| 前端单文件手写大脚本 vs. 多文件 TSX + `esbuild` 打包 | 邮件应用页面复杂，单文件手写难以维护；借鉴 `forge-plugin-skills-manager` 打包为单文件 `lib/client.js` 兼顾工程可维护性与原生运行态 | **采用 TSX + `esbuild` 打包** |
 
-**V1.0 明确不包含以下能力**：AI 改写与模型调用（`ctx.llm`）、主对话草稿/剪贴板交接、发后撤回审批、附件上传下载与内嵌图片、今日工作台、邮件待办、知识卡片、优先级规则与历史重算、本地/服务端搜索（FTS）、邮件模板、原生 Agent 工具/Skill（含 Agent `contacts_lookup` 工具）及旧 CLI 清理门禁、DOP/Gitee/专家生态联动。收件人 14 级排序、显式姓名绑定与全量 OAB 通讯录本地缓存已纳入 V1.0 Host WebUI 写信闭环（见模块 3/6/8）。模块 4/5/7/9 已退出当前基线，仅保留为后续独立立项的规划存档。
-
-### 1.4 全局详细设计原则：既有资产继承与 DSH 原生融合创新
-
-各子模块在开展详细设计与建包实现时，统一遵循“**盘点继承 Zy-Mail 既有高价值资产 → 彻底剥离外部通道与历史兼容债务 → 结合 DSH 宿主能力做原生融合创新**”三步法，避免另起炉灶重复踩坑，也避免机械照搬独立应用形态：
+### 1.4 既有资产继承与 DSH 原生融合矩阵
 
 | 模块 | 继承 Zy-Mail 既有高价值资产 | 明确剥离的历史包袱 | DSH（小原 Work）原生融合创新 |
 | --- | --- | --- | --- |
-| **模块 1 壳层与导航** | 快捷键速查（`HotkeysHelpModal`）、IME 合成态防误触、非侵入同步状态反馈（`SyncStatusWidget`） | 独立桌面壳状态条、独立更新弹窗、自绘主题与独立侧边栏 | 零修改挂载 DSH 公开槽位，全面映射 `--dsw-*` 语义 Token 与 `cqi` 容器查询，融入宿主状态与快捷键体系 |
-| **模块 2 列表与阅读** | 线索聚合与主题归一化（`thread-resolver` / `thread-subject-advisory`）、通讯录反查显示名（`participant-names`）、分页-水位解耦与线索时间轴 | 本地 Bayes 启发式垃圾分类（`spam-bayes-store`）、旧双态迁移投影 | `1280×800` 原生壳内阅读区净宽 `≥ 68%`、无 `allow-same-origin` 沙箱净化，并原生内嵌模块 10「晨报研判」卡 |
-| **模块 3 写信与发送安全** | 14 级收件人排序与 `RecipientPicker`（含全量 OAB 与显式绑定，**已入 V1**）、发前预警（`mail-draft-preview-warnings`）、受保护收件人、签名与后 V1 模板校验 | 独立写信弹窗路由、手写局部正则敏感词表、非原子草稿覆盖 | 与 `@heluo/forge-core-policy` 共享 DLP 与 Host `SendGate` 单一确认合流，预留主对话 AI 起草到草稿修订的强绑定交接 |
-| **模块 4 工作台与规则** | 中文搜索归一化与相关性排序（`search-normalize` / `search-ranking`）、确定性规则与历史重算回执（`priority-rule-history`）、稍后提醒、安全附件读取（`agent-attachment-read`） | Obsidian/飞书外部同步字段、影子重放表与旧管线 | 邮件待办与知识卡片原生对接 DSH `forge-hindsight` / `forge-ontology` 与主对话，而非孤立小工具箱 |
-| **模块 5 企业生态联动** | 邮件上下文一键唤起 AI（`AgentPromptAction`）、发件人画像头（`ContactHeader`） | 剪贴板硬拷贝与外部独立跳转桥接 | 直接复用同底座的 `forge-devops`、`forge-gitee`、`forge-experts` 与主对话上下文流转 |
-| **模块 6 安全、同步与传输** | Coremail HTTP 协议契约（`coremail-gateway`）、单次投递幂等与 `SENT_UNKNOWN` 强证据对账（`mail-delivery-reconcile`）、退避抖动与 OAB 低频调度（`sync-scheduler`） | 自建浏览器/CDP/`safeStorage` 抓 Cookie、`api-session.<shellId>.json`、旧 CLI 子进程 | 凭据收口 M0 `HostCoremailSessionPort` + `ctx.iam`，内容安全复用共享策略包，审计严格零正文闭集 |
-| **模块 7 原生工具与 Skill** | 预算受控的 Agent 读模型与分页游标（`agent-mail-query` / `agent-context-bundle`）、防幻觉与发送安全指令 | 50+ 零散 CLI 子命令、手工 `send_commit` 绕过路径 | 通过 DSH `ctx.tools.register` + `ctx.skills` 随包交付，写动作强制接入宿主 HITL 问答确认卡 |
-| **模块 8/9 合同与存储** | 不可变草稿修订、`draftDigest` 强绑定、部分唯一索引防重投、全量 OAB 与显式绑定表 | Zy-Mail 97 张历史表中的 `workspace_migration_*`、`*_next`、`pipeline_*` 等迁移债务 | 收敛为 V1 15 张表（+ 模块 10 的 3 张 `STRICT` 表），`account_id` 强隔离，原生运行于 `node:sqlite` + WAL |
-| **模块 10 原生每日晨报** | `local-briefing` 确定性预处理、`daily-view-model` 纯函数层（倒金字塔 + P2 风险提级 + 6 级行动排序 + 期限冲突检测）、晨报抽屉与读信研判卡（**已独立建模块**） | Obsidian 归档、飞书卡片 2.0、`lark-cli` 与 `patrol` 旧管线 | 融合 DSH 原生定时任务、`ctx.llm` + `ContextEgressGate`、主对话消息推送与宿主桌面通知 |
+| **模块 1 壳层与导航** | 快捷键速查、IME 合成态防误触、非侵入同步反馈 | 独立桌面壳状态条、独立更新弹窗、自绘主题与独立侧边栏 | 零修改挂载 DSH 公开槽位、TSX + `esbuild` 单文件打包、全量 `--dsw-*` Token 与 `cqi` 容器查询 |
+| **模块 2 列表与阅读** | 线索聚合、通讯录反查显示名、分页-水位解耦 | 本地 Bayes 启发式垃圾分类、旧双态迁移投影 | `1280×800` 原生壳阅读区净宽 `≥ 68%`、`srcdoc` + Host 白名单 CSP 沙箱，预留 Stage 2 读信研判卡位 |
+| **模块 3 写信与发送安全** | 14 级收件人排序与 `RecipientPicker`（含最小化 OAB 与显式绑定）、发前预警、受保护收件人、4.5s 延迟撤销 | 独立写信弹窗、手写局部正则敏感词表、非原子草稿覆盖 | 接入 `@heluo/forge-core-policy` 共享 DLP 与 `loadOrgPolicy()`，与 Host `SendGate` 单一确认合流 |
+| **模块 4 工作台与规则** | 中文搜索归一化、确定性规则与历史重算回执、稍后提醒、安全附件引用 | Obsidian/飞书外部同步字段、影子重放表与旧管线 | 邮件待办与知识卡片原生融入面板与主对话交接，按需对接企业生态底座 |
+| **模块 5 企业生态联动** | 邮件上下文唤起 AI、发件人域名范围提示 | 剪贴板硬拷贝与外部 iframe `postMessage` 桥接 | 复用同底座 `forge-devops-workbench`、`forge-gitee` 公开只读服务与主对话草稿交接 |
+| **模块 6 安全、同步与传输** | Coremail HTTP 协议契约、单次投递幂等与 `sent_unknown` 强证据对账、退避抖动与低频 OAB 调度 | 自建浏览器/CDP/`safeStorage` 抓 Cookie、`api-session.<shellId>.json`、旧 CLI 子进程 | 凭据收口 M0 `HostCoremailSessionPort` + `ctx.iam`，内容安全复用共享策略包，审计严格零正文闭集 |
+| **模块 7 原生工具与 Skill** | 预算受控的 Agent 读模型与分页游标、防幻觉与发送安全指令 | 55 个零散 CLI 命令、手工 `send_commit` 绕过路径 | 收口为受策略审计的 `forge_mail_*` 原生工具面与随包 Skill，写授权严格由 UI 独占 |
+| **模块 8/9 合同与存储** | 不可变草稿修订、`draftDigest` 强绑定、部分唯一索引防重投、显式绑定表 | Zy-Mail `v2.0.11`（`schema-v2.sql` 48 张表、含运行时辅助与迁移表共 54 张）中的历史迁移与双态兼容债务 | 收敛为统一 `STRICT` 增量架构：Stage 1 核心基表（模块 8）+ Stage 2–4 纯增量扩展（模块 9/10） |
+| **模块 10 原生每日晨报** | `briefing-prep` 无模型确定性预处理、`daily-view-model` 纯函数层（倒金字塔 + P2 风险提级 + 6 级行动排序 + 期限冲突检测） | Obsidian 归档、飞书卡片 2.0、`lark-cli` 与 `patrol` 旧管线 | 经 M0-B 探针核验后，原生融合 DSH 定时调度、`ctx.llm`、主对话推送、宿主通知与 WebUI 晨报抽屉 |
 
-## 2. 一主多子文档索引
+## 2. 四阶段演进路线与一主十子文档地图
 
-本方案采用“**1 份总纲主文档 + 5 份 V1 核心子文档 + 1 份独立原生增强模块（模块 10） + 4 份后 V1 规划存档**”结构。若主文档或模块 1/2/3/6 与模块 8 存在条文冲突，V1.0 范围内一律以[模块 8](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md)为准。
+所有 10 份子文档均为完整重构规划的正式组成，按交付阶段、前置门禁与成熟度分层治理。Stage 1 范围内若存在跨文档细则重叠，唯一以[模块 8](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md)为准。
 
-### 2.1 V1.0 核心文档（当前评审与建包基线）
+| 阶段 | 阶段名称 | 归属文档 | 文档状态 | 前置门禁 | 交付目标 |
+| --- | --- | --- | --- | --- | --- |
+| **M0** | 宿主认证前置 | [模块 6](xiaoyuan-mail-native-integration/06-security-dlp-sync-and-verification.md)、[模块 8](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md)（端口契约） | 外部 Go/No-Go | 宿主安全组发布版本化 `HostCoremailSessionPort` 并实测 | 解决认证桥、邮箱一致性与会话隔离；未通过前仅运行离线 M1，不上架、不启用 |
+| **Stage 1（V1.0）** | 最小安全收发闭环 | `040`（本文件）、[模块 1](xiaoyuan-mail-native-integration/01-dsh-shell-tokens-and-navigation.md)（`040A`）、[模块 2](xiaoyuan-mail-native-integration/02-high-density-mailbox-and-reading-pane.md)（`040B`）、[模块 3](xiaoyuan-mail-native-integration/03-compose-and-approval-safety-console.md)（`040C`）、[模块 6](xiaoyuan-mail-native-integration/06-security-dlp-sync-and-verification.md)（`040F`）、**[模块 8](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md)（`040H`，实施权威）** | **评审稿** | M1 离线全量测试 + M0（M2 实网验收）；首发遵循**上架企业插件市场按需安装** | 单账号列信、安全沙箱阅读、纯文本写信、14 级智能收件人、4.5s 延迟撤销、`SendGate` + 共享 DLP + 零正文审计、最小持久化 |
+| **Stage 2（V1.x）** | 原生智能增强（每日晨报） | [模块 10](xiaoyuan-mail-native-integration/10-native-daily-briefing.md)（`040J`） | **草案**（待 M0-B 核验后升评审稿） | 依赖 Stage 1 + **M0-B 宿主能力探针**（核验定时调度、主对话推送、宿主通知、`ctx.llm`） | 无模型确定性预处理 + `daily-view-model` 统一视图 + 主对话/WebUI 双消费面（彻底剥离 Obsidian/飞书） |
+| **Stage 3（V2.0）** | 个人工作台与生态联动 | [模块 4](xiaoyuan-mail-native-integration/04-knowledge-workbench-and-priority-rules.md)（`040D`）、[模块 5](xiaoyuan-mail-native-integration/05-native-ecosystem-linkages.md)（`040E`） | **草案** | 依赖 Stage 1；附件解析、主对话交接、peer 只读服务与 FTS5 逐项过安全与宿主核验门禁 | 承接今日工作台、待办、知识卡片、附件引用、本地检索、确定性规则与 DOP/Gitee 只读联动 |
+| **Stage 4（V2.x）** | 原生 Agent 工具与 Skill | [模块 7](xiaoyuan-mail-native-integration/07-native-tools-and-agent-skills.md)（`040G`） | **草案** | 依赖 Stage 1/3 + 5 项立项门禁（`forge-policy` 动作目录扩展、`contentGate` 单一化、受管模型出口、UI 独占授权、模板/联系人权威） | 替代旧 `zy-mail` CLI 55 命令，收口为受策略审计的原生工具面与随包 Skill |
+| **贯通全阶段** | 统一 SQLite 数据架构 | [模块 9](xiaoyuan-mail-native-integration/09-sqlite-data-model.md)（`040I`） | **草案**（演进蓝图；Stage 1 以模块 8 DDL 为准） | `CORP-DSH-ENG-004` + 目标运行态 `node:sqlite`/FTS5 核验 | 统一全阶段表命名、`account_id` 隔离、`STRICT` 约束与纯增量迁移路径 |
+| **体验全景** | 离线交互原型 | [coremail-native-migration-demo.html](../assets/coremail-native-migration-demo.html) | **全阶段体验走查原型** | 全量脱敏 + 阶段徽标标注 | 直观展示 Stage 1–3 目标体验与信息密度，不作为单阶段实现承诺 |
 
-| 编号 | 文档 | 版本 | 状态 | V1.0 职责 |
-| --- | --- | --- | --- | --- |
-| `040` | 本文件（总纲主文档） | `V3.0.0` | 评审稿 | 顶层问题、架构取舍、全局约束、文档地图与唯一交付路线 |
-| `040A` | [模块 1：DSH 宿主外壳融合、Design Tokens 与导航](xiaoyuan-mail-native-integration/01-dsh-shell-tokens-and-navigation.md) | `V2.2.0` | 评审稿 | 真实槽位装配、CSS 隔离与 Token 映射、键盘与焦点规范 |
-| `040B` | [模块 2：高密度邮件列表与安全阅读](xiaoyuan-mail-native-integration/02-high-density-mailbox-and-reading-pane.md) | `V2.3.0` | 评审稿 | 空间预算唯一真值、高密度列表、Host HTML 净化与无脚本沙箱 |
-| `040C` | [模块 3：专注写信与发送安全](xiaoyuan-mail-native-integration/03-compose-and-approval-safety-console.md) | `V3.0.0` | 评审稿 | 纯文本写信、Host 草稿修订、受保护收件人、`SendGate` 与状态展示 |
-| `040F` | [模块 6：安全、同步与传输](xiaoyuan-mail-native-integration/06-security-dlp-sync-and-verification.md) | `V3.0.0` | 评审稿 | IAM 准入、M0 宿主认证前置、传输端口剖面、共享 DLP 与零正文审计 |
-| `040H` | [模块 8：V1.0 基础邮件闭环实施合同](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md) | `V1.0.0` | 评审稿 | **V1.0 唯一实施权威**：权威模型、文件边界、HTTP API、SQLite DDL、摘要/状态机、配置与验收 |
-
-### 2.2 后 V1 规划存档（不参与当前 V1.0 实施与验收）
-
-| 编号 | 文档 | 版本 | 状态 | 存档说明 |
-| --- | --- | --- | --- | --- |
-| `040D` | [模块 4：今日工作台与知识／附件／规则工作台](xiaoyuan-mail-native-integration/04-knowledge-workbench-and-priority-rules.md) | `V2.1.1` | 非 V1 规划存档 | Today、待办、知识卡片、附件中心、FTS 检索与确定性规则；需独立立项 |
-| `040E` | [模块 5：企业生态联动与发件人域名提示](xiaoyuan-mail-native-integration/05-native-ecosystem-linkages.md) | `V2.1.1` | 非 V1 规划存档 | DOP/Gitee 只读联动、主对话交接与本地域名提示；需独立立项 |
-| `040G` | [模块 7：DSH 原生工具与随包 Agent Skill](xiaoyuan-mail-native-integration/07-native-tools-and-agent-skills.md) | `V0.4.0` | 非 V1 规划存档 | 10 个原生工具、随包 Skill 与旧 CLI 剪裁；需从域模型重新论证 |
-| `040I` | [模块 9：SQLite 本地数据模型扩展设计](xiaoyuan-mail-native-integration/09-sqlite-data-model.md) | `V0.2.0` | 非 V1 规划存档 | 承接模块 4/5/7 扩展域的 19 张 `STRICT` + 1 张 `FTS5` 扩展模型；V1 存储以模块 8 为准 |
-| `040J` | [模块 10：原生每日晨报与研判工作台](xiaoyuan-mail-native-integration/10-native-daily-briefing.md) | `V1.0.0` | 评审稿（独立增强） | 继承 Zy-Mail 每日晨报算法与视图模型，砍掉 Obsidian/飞书通道，原生融合 DSH 定时任务、主对话、`ctx.llm` 与 WebUI 晨报抽屉/读信研判卡 |
-
-模块 4/5/7/9 均在篇首声明非 V1 存档状态。其中的旧阶段编号、工具计数、模板、AI 能力、整库备份与历史重算内容不构成本次 V1.0 规范；后续重新激活前，必须按新业务问题修订并通过独立评审。
-
-## 3. 核心架构与安全闭环
+## 3. 核心架构与安全闭环（Stage 1 基线与演进主干）
 
 ### 3.1 分层链路
 
 ```text
-React WebUI（.fmail-*，含 RecipientPicker）
+多文件 React+TSX+CSS（.fmail-*，esbuild 打包至 lib/client.js）
   ──▶ Host HTTP 路由（/mail/v1，逐请求校验 IAM 与账号作用域）
-        ──▶ V1 领域服务（SendGate / SendCoordinator / Drafts / ContactsRanking / OabSync / Protected / SpamAuthority / MailDlp）
-              ──▶ 插件 SQLite（WAL + foreign_keys） + TransportPort
+        ──▶ Stage 1 领域服务（SendGate / SendCoordinator / Drafts / ContactsRanking / OabSync / Protected / SpamAuthority / MailDlp / Settings）
+              ──▶ 统一 SQLite（STRICT + WAL + foreign_keys） + TransportPort
                     ──▶ M0 宿主认证端口（HostCoremailSessionPort） ──▶ Coremail
 ```
 
-V1.0 不接入 `ctx.tools`、`ctx.skills`、`ctx.llm` 或主对话输入接缝，也不调用旧 Zy-Mail CLI。内容检查直接复用 `@heluo/forge-core-policy` 既有导出函数，不修改该包，也不登记 `mail.*` 策略动作。
+Stage 2–4 在上述主干上增量挂载：Stage 2 接入 `BriefingCoordinator` 与经 M0-B 核验的宿主定时/主对话/`ctx.llm` 能力；Stage 3 接入工作台与可选 peer 只读服务；Stage 4 在 5 项安全门禁通过后挂载 `ctx.tools.register` 与随包 `ctx.skills`。
 
-### 3.2 垃圾判定、DLP 与单一发送确认
+### 3.2 垃圾权威、共享 DLP 与发信状态机
 
-- **垃圾权威（`SpamAuthority`）**：`SpamAuthority` 是 `spam_state` 的唯一写入者，只依据传输层提供的受信任文件夹角色或服务端显式分类写入 `clean`、`spam` 或 `unknown`。服务端标记为 `spam` 时写入 `spam`；M0 确认具备分类能力且位于非垃圾文件夹时写入 `clean`；角色缺失或分类能力未确认时写入 `unknown`。`isSpam === false` 仅是 `spam_state === 'clean'` 的只读别名，`unknown` 不满足非垃圾条件，也不代表内容可信。V1.0 仅如实反映服务端分类，不提供用户手动标垃圾/移出操作。
-- **共享引擎 DLP（`MailDlp`）**：每次发信前，Host 从数据库重建完整纯文本草稿快照，调用 `@heluo/forge-core-policy` 的 `compileContentRules([], 'org')` 与 `scanPayloads`（固定 `262144` 字节预算）。命中 `hard`、`skipped`/截断或规则加载失败时直接阻断；命中 `confirm` 时要求用户在 Host UI 完成一次确认；命中 `soft` 时仅记审计计数。插件不另建第二套正则表或严重度算法。
-- **单一确认记录（`mail_send_confirmation`）**：当 DLP `confirm` 或受保护收件人名单命中时，Host 生成唯一确认记录，强绑定当前员工、账号、草稿修订、`draftDigest`、受保护策略版本、规则集版本、挑战列表与 5 分钟 TTL，并在 Host UI 显式确认后单次消费。任一绑定字段变化或过期均使旧确认失效。
+- **唯一垃圾权威（`SpamAuthority`）**：仅依据服务端受信任 `folderRole` 或显式分类写入 `spam_state`（`clean` / `spam` / `unknown`）。`spam` 禁用回复与转发；`unknown` 允许只读阅读并在显式“未判级”警示下手动写信，绝不进入非垃圾视图、收件人历史提取或 Stage 2–4 晨报/索引链路。
+- **共享引擎 DLP（`MailDlp`）**：每次发信前从库重建完整纯文本快照，经 `@heluo/forge-core-policy/org-policy` 的 `loadOrgPolicy()` 与 `@heluo/forge-core-policy/content-rules` 的 `compileContentRules`/`scanPayloads` 执行扫描（`subject + text <= 262144` 字节）。`orgPolicy.state === 'invalid'`、`hard` 或任一 `skipped`（`binary-skipped`/`truncated`/`redaction-unknown`）均执行 fail-closed 阻断；`confirm` 与受保护收件人合并进入唯一 `mail_send_confirmation`，仅经 `POST /confirmations/:id/confirm` 单次消费建作业。
+- **单次投递与防休眠补发**：`pending_undo → ready → sending → sent | failed_known | sent_unknown`。草稿在存在有效/已发作业时锁定；`ready` 领取前校验 `dispatch_before` 并实时复核 IAM/绑定/策略版本，不通过转 `failed_known`；重启时遗留 `sending` 投影为 `sent_unknown`（永不自动重投），未领取 `pending_undo`/`ready` 转 `expired_unsent`。详细 DDL、错误码与状态机见[模块 8 §5–§8](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md#5-stage-1-host-apictxwebserver-下相对前缀-mailv1)。
 
-### 3.3 发信状态机、取消窗口与未知对账
+## 4. 离线交互原型与当前验证边界
 
-1. **创建作业**：Host 在单个 `BEGIN IMMEDIATE` 事务中依次完成 IAM、草稿 CAS、受保护名单、DLP 与（必要时的）发送确认消费，然后创建 `mail_send_job`。当 `mail.send.undoDelayMs > 0`（默认 `4500ms`，允许 `0–10000`）时，作业进入 `pending_undo` 并记录 `cancelBefore = created_at + undoDelayMs`；当延迟为 `0` 时，作业直接进入 `ready`。代码与接口统一采用模块 8 的小写下划线规范状态名，界面只展示对应中文文案。
-2. **取消与唯一投递**：仅当作业处于 `pending_undo` 且 Host 时钟早于 `cancelBefore` 时，用户才能取消作业；取消请求与到期调度在同一 SQLite 写事务中串行竞争，至多一方成功。唯一调度器在 `BEGIN IMMEDIATE` 事务中领取 `ready` 作业，插入唯一 `mail_send_attempt` 行并将状态原子更新为 `sending`，提交事务后再调用 `DeliveryPort` 一次。
-3. **保守结果与崩溃恢复**：服务器明确接受并持久化回执时转为 `sent`；服务器明确拒绝且证明未提交时转为 `failed_known`；遇到超时、断连、响应损坏或进程在 `sending` 阶段崩溃时一律转为 `sent_unknown`，永不自动重投。插件重启时，启动恢复将遗留 `sending` 投影为 `sent_unknown`，将尚未领取的 `pending_undo`/`ready` 转为 `expired_unsent` 并提示用户显式重新发送。
-4. **有界只读对账**：仅当传输层明确声明具备已发送箱关联查询能力时，`SentReconciler` 才对 `sent_unknown` 作业发起有界只读查询（受超时与频控约束）。只有服务端返回与本次尝试强匹配的保存 ID 或唯一关联标识时，Host 才写入 `mail_sent_evidence` 并将状态转为 `sent`；未查到、超时或不确定时一律保持 `sent_unknown`，绝不推断为“未投递”。
+- **全阶段体验走查原型**：[coremail-native-migration-demo.html](../assets/coremail-native-migration-demo.html) 已完成敏感信息脱敏、移除违背 M0 红线的插件内密码弹窗，并在界面顶栏与帮助区标注各能力所属阶段（Stage 1 / Stage 2 / Stage 3）。原型用于走查信息密度与交互体验，不构成单阶段实现或 API 承诺。
+- **验证边界**：本仓库当前尚未创建 `@heluo/forge-plugin-mail` 代码包，现阶段验证仅覆盖文档规范校验（`node scripts/check-docs.mjs .`）、跨文档口径一致性与原型静态检查；各阶段代码与实机验收项须在对应里程碑完成后逐项回写证据。
 
-### 3.4 首启策略与本地数据边界
+## 5. 待确认表
 
-- **默认就绪的受保护收件人策略**：账号首次绑定时，Host 在同一事务中自动创建 `status = 'ready'`、`version = 1`、空名单的受保护策略，用户无需手工初始化即可正常发信。该策略不设自动过期（无 `expires_at`），也不提供整库回滚。若读取失败或记录损坏，Host 绝不将其静默视为空名单，而是直接阻断发信，仅允许用户经 IAM 复核与显式确认后执行 `reset` 重建空策略并记审计。
-- **本地存储与零正文审计**：本地持久化以操作系统账户隔离和当前用户专属目录权限为边界；磁盘加密作为部署建议，不作为软件落盘前置条件。V1.0 不自研字段加密，也不宣称具备 SQLCipher 或不可篡改存储。审计表采用闭集字段，绝不记录邮件正文、主题、邮箱地址或文件夹名。
-
-## 4. 唯一交付路线与前置门禁
-
-全方案统一采用 `M0 → M1 → M2` 三段路线，不再并行维护多套阶段编号；详细准出项见[模块 8 §3、§10](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md#3-唯一里程碑与门禁)。
-
-| 里程碑 | 性质 | 核心交付 | 准出与失败处置 |
+| 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
-| **M0 宿主认证 go/no-go** | 外部前置依赖（未立项） | 宿主安全组发布版本化 `HostCoremailSessionPort` 契约，明确会话隔离、换号/注销/过期、取消/超时/未知分类，以及文件夹分类与发送关联查询能力 | 受控企业账号通过实测并获批准版本；**未通过时仅允许运行 M1 离线虚拟传输，不打包、不默认启用、不宣称支持真实收发** |
-| **M1 离线安全核心** | 本仓可独立实施 | 建立 `@heluo/forge-plugin-mail` 包、SQLite 迁移、`draftDigest`、共享 DLP 适配、`SpamAuthority`、写信与发送协调器、`FakeTransport`、UI 与单元/集成测试 | 通过模块 8 §10 全部 `V1-M1-*` 用例及 `node scripts/check-docs.mjs .`；当前尚未建包，全部待执行 |
-| **M2 真实传输与受控验收** | 依赖 M0 + M1 | 实现 `HostCoremailTransport` 适配器，基于 M0 批准接口在受控账号完成同步、阅读、发信、取消与未知对账实测，并履行打包审批 | 通过 `V1-M2-01` 实机验收与发布评审后方可随包启用；未通过前禁止默认启用 |
-
-## 5. 离线原型与验证边界
-
-- **离线交互原型**：[coremail-native-migration-demo.html](../assets/coremail-native-migration-demo.html) 仅用于辅助走查高密度布局与交互体验。原型中可能仍展示后 V1 规划项，凡超出 V1.0 范围的界面元素均不构成 V1.0 范围或 API 承诺。
-- **当前验证边界**：本轮交付仅覆盖设计文档收敛与静态校验（Markdown 结构、文档编号唯一性、相对链接与锚点、术语与跨文档一致性）。仓库当前尚无可执行邮件代码、宿主认证桥或真实联调记录；建包后的测试命令与里程碑准出以模块 8 为准，未实测项一律保持“待实现/待验”。
+| `040-Q1` | M0 `HostCoremailSessionPort` 版本化接口契约与目标企业 Coremail 能力清单（`folderRole`、Sent 关联查询、OAB 只读） | 小原 Work 宿主安全组 / 邮件运维 | Stage 1 M0 / M2 准出前 |
+| `040-Q2` | M0-B 宿主能力探针结果（锁定 `.dsh-version` 下原生定时调度、主对话推送、宿主通知与 `ctx.llm` 直调的公开 API 形状） | 小原 Work 宿主平台组 | Stage 2（模块 10）升评审稿前 |
+| `040-Q3` | 目标运行态 `node:sqlite` 与 `FTS5` 编译选项实机可用性，以及 Stage 3/4 跨插件 peer 与 `forge-policy` 动作目录扩展排期 | DSH 平台组 / 策略组 | Stage 3 / Stage 4 立项评审前 |

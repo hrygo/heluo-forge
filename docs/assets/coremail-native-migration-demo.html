@@ -1190,7 +1190,7 @@
     }
 
     /* =========================================================================
-       9. Chat View (tool.call.toolview, turnTail, input.right, mail-migrate)
+       9. Chat View (tool.call.toolview, turnTail, input.right, native-import)
        ========================================================================= */
     .chat-topbar {
       height: 40px; flex-shrink: 0;
@@ -3425,6 +3425,31 @@
       cursor: pointer;
     }
 
+    .stage-chip {
+      display: inline-flex;
+      align-items: center;
+      font-size: 9.5px;
+      font-weight: 600;
+      line-height: 1;
+      padding: 2px 4px;
+      border-radius: 4px;
+      margin-left: 4px;
+      letter-spacing: 0.02em;
+      color: var(--dsw-alias-label-tertiary);
+      background: var(--dsw-alias-bg-layer-2);
+      border: 0.5px solid var(--dsw-alias-border-l2);
+      vertical-align: middle;
+    }
+    .stage-chip.s1 {
+      color: var(--dsw-alias-state-business-primary);
+      background: var(--dsw-alias-state-business-soft);
+      border-color: var(--dsw-alias-state-business-border);
+    }
+    .btn-primary .stage-chip.s1 {
+      color: rgba(255,255,255,0.92);
+      background: rgba(255,255,255,0.18);
+      border-color: rgba(255,255,255,0.28);
+    }
   </style>
 </head>
 <body>
@@ -3569,12 +3594,12 @@
         <div id="iam-popover" class="popover hidden" style="left:10px; right:10px; bottom:58px;">
           <div style="padding:6px 10px; border-bottom:0.5px solid var(--dsw-alias-border-l2); margin-bottom:4px;">
             <div style="font-size:12px; font-weight:600;">王明 · 智算平台部</div>
-            <div style="font-size:11px; color:var(--dsw-alias-label-tertiary);">工号 ZY-08421 · 已登录企业邮箱</div>
+            <div style="font-size:11px; color:var(--dsw-alias-label-tertiary);">员工已认证 · 已绑定企业邮箱</div>
           </div>
           <button class="popover-item" onclick="closePopovers(); openSettings('mail')"><span>小原邮件设置</span><span class="badge-pill green">已连接</span></button>
           <button class="popover-item" onclick="toggleTheme(); closePopovers();"><span id="iam-theme-label">切换深蓝暗夜主题</span><span id="iam-theme-icon" style="font-size:12px;">☾</span></button>
           <button class="popover-item" onclick="closePopovers(); openHotkeysModal()"><span>键盘快捷键</span><span class="kbd">?</span></button>
-          <button class="popover-item" onclick="closePopovers(); openReloginModal()"><span>重新登录企业邮箱</span><span style="font-size:11px;color:var(--dsw-alias-state-business-primary);">刷新会话</span></button>
+          <button class="popover-item" onclick="closePopovers(); openReloginModal()"><span>刷新宿主邮箱会话</span><span style="font-size:11px;color:var(--dsw-alias-state-business-primary);">刷新会话</span></button>
         </div>
       </div>
     </aside>
@@ -3585,19 +3610,19 @@
            VIEW 1: NATIVE MAIL CANVAS (slot: main, key: forge-mail)
            =================================================================== -->
       <section id="view-mail" class="view-pane" data-dsh-slot="main (key: forge-mail)">
-        <span class="dev-spec-badge">slot: main (key: forge-mail) · /api/forge-mail/*</span>
+        <span class="dev-spec-badge">slot: main (key: forge-mail) · /mail/v1/*</span>
 
         <!-- 40px Shell-less Top Navigation Bar (Streamlined 4-Tab Native Architecture) -->
         <div class="mail-topbar">
           <div class="mail-nav-group">
-            <button id="mtab-today" class="mail-tab-btn" onclick="switchMailTab('today')" title="今日重点邮件与待办事项">
-              今日工作台 <span id="cnt-today" class="mail-tab-count">4</span>
+            <button id="mtab-today" class="mail-tab-btn" onclick="switchMailTab('today')" title="Stage 3（V2.0 规划）：今日重点邮件与待办事项；内含 Stage 2 每日晨报入口">
+              今日工作台 <span id="cnt-today" class="mail-tab-count">4</span><span class="stage-chip">S2/S3</span>
             </button>
 
             <div style="position:relative;">
-              <button id="mtab-inbox" class="mail-tab-btn active" onclick="handleInboxTabClick(event)">
+              <button id="mtab-inbox" class="mail-tab-btn active" onclick="handleInboxTabClick(event)" title="Stage 1（V1.0 评审稿）：最小安全收发闭环">
                 <span id="inbox-folder-label">收件箱</span>
-                <span id="cnt-inbox" class="mail-tab-count">3</span>
+                <span id="cnt-inbox" class="mail-tab-count">3</span><span class="stage-chip s1">S1</span>
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
               </button>
               <div id="folder-popover" class="popover hidden" style="left:0; top:34px; width:208px;">
@@ -3613,10 +3638,10 @@
               </div>
             </div>
 
-            <button id="mtab-drafts" class="mail-tab-btn" onclick="switchMailTab('drafts')" title="AI 待确认草稿与外发安全放行台">
-              审批台 <span id="cnt-drafts" class="mail-tab-count warn">2</span>
+            <button id="mtab-drafts" class="mail-tab-btn" onclick="switchMailTab('drafts')" title="Stage 1 发送安全放行 + Stage 4 AI 待确认草稿审批">
+              审批台 <span id="cnt-drafts" class="mail-tab-count warn">2</span><span class="stage-chip">S1/S4</span>
             </button>
-            <button id="mtab-knowledge" class="mail-tab-btn" onclick="switchMailTab('knowledge')" title="知识卡片、附件中心与优先级规则">知识与规则</button>
+            <button id="mtab-knowledge" class="mail-tab-btn" onclick="switchMailTab('knowledge')" title="Stage 3（V2.0 规划）：知识卡片、附件中心与优先级规则">知识与规则<span class="stage-chip">S3</span></button>
             <!-- Hidden compatibility stubs for legacy tab references -->
             <span id="mtab-sent" class="hidden"></span>
             <span id="mtab-actions" class="hidden"><span id="cnt-actions">4</span></span>
@@ -3631,14 +3656,14 @@
               <span class="kbd">/</span>
             </button>
 
-            <button id="mtab-compose" class="btn btn-primary" onclick="openFloatingCompose()">
+            <button id="mtab-compose" class="btn btn-primary" onclick="openFloatingCompose()" title="Stage 1（V1.0 评审稿）：纯文本写信、智能收件人与发送安全放行">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-              写邮件
+              写邮件<span class="stage-chip s1">S1</span>
               <span id="compose-dirty-dot" class="hidden" style="width:6px;height:6px;border-radius:50%;background:#fde047;"></span>
             </button>
 
-            <button id="btn-toggle-copilot" class="btn btn-ai" onclick="toggleMailCopilot()" title="在邮箱内侧滑打开伴随小原，无需跳出当前邮件">
-              ✦ 伴随小原
+            <button id="btn-toggle-copilot" class="btn btn-ai" onclick="toggleMailCopilot()" title="Stage 3（V2.0 规划）：在邮箱内侧滑打开伴随小原，交接主对话处理">
+              ✦ 伴随小原<span class="stage-chip">S3</span>
             </button>
 
             <!-- SyncStatusWidget -->
@@ -3675,6 +3700,7 @@
                 <button class="popover-item" onclick="closePopovers(); openHotkeysModal()"><span>键盘快捷键</span><span class="kbd">?</span></button>
                 <button class="popover-item" onclick="toggleTheme(); closePopovers();"><span id="menu-theme-label">切换深蓝暗夜</span><span id="menu-theme-icon" style="font-size:12px;">☾</span></button>
                 <div style="height:1px;background:var(--dsw-alias-border-l2);margin:4px 8px;"></div>
+                <div style="padding:4px 10px 6px;font-size:10.5px;line-height:1.45;color:var(--dsw-alias-label-secondary);border-bottom:0.5px solid var(--dsw-alias-border-l2);margin-bottom:4px;"><strong>全阶段原型图例</strong><br/>S1 最小收发闭环 · S2 每日晨报 · S3 工作台/生态 · S4 Agent 工具</div>
                 <div style="padding:3px 10px;font-size:10.5px;font-weight:600;color:var(--dsw-alias-label-tertiary);">演示与研发对照</div>
                 <button class="popover-item" onclick="closePopovers(); openUpgradeDiffModal()"><span>✦ 改良对照说明</span><span style="font-size:11px;color:var(--dsw-alias-state-business-primary);">查看</span></button>
                 <button class="popover-item" onclick="toggleDevSpec(); closePopovers();"><span>开发对照标注</span><span id="menu-dev-spec-state" style="font-size:11px;color:var(--dsw-alias-label-tertiary);">关</span></button>
@@ -3694,7 +3720,7 @@
             <span class="status-dot red"></span>
             <span><strong>企业邮箱登录已过期</strong> — 已缓存的邮件与正在编辑的草稿不受影响，重新登录后即可恢复收发。</span>
           </div>
-          <button class="btn btn-primary btn-sm" onclick="openReloginModal()">重新登录企业邮箱</button>
+          <button class="btn btn-primary btn-sm" onclick="openReloginModal()">刷新宿主邮箱会话</button>
         </div>
 
         <div class="mail-body-shell">
@@ -3986,7 +4012,7 @@
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
               <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                 <button class="filter-chip" onclick="quickChat('帮我汇总今日 P0 紧急邮件并列出行动项')">汇总今日 P0</button>
-                <button class="filter-chip" onclick="quickChat('给林总起草一封 BW1100 压测进度回复')">起草高管回复</button>
+                <button class="filter-chip" onclick="quickChat('给林总起草一封 推理集群 压测进度回复')">起草高管回复</button>
                 <button class="filter-chip" onclick="quickChat('导入历史邮箱本地记录与分类规则')">导入历史邮箱记录</button>
               </div>
               <div style="display:flex;align-items:center;gap:6px;position:relative;">
@@ -4059,39 +4085,10 @@
         <div style="display:flex;justify-content:space-between;"><span>关闭插件浮层</span><span class="kbd">ESC</span></div>
       </div>
       <div style="padding:8px 16px 12px;border-top:0.5px solid var(--dsw-alias-border-l2);font-size:11px;color:var(--dsw-alias-label-tertiary);">
-        CORP-DSH-DESIGN-040 V2.2.0 · 离线设计走查原型（核心交互示意，不含真实 Host 传输、10 个 Native Tools 与旧 CLI 门禁实现）
+        CORP-DSH-DESIGN-040 V3.0.0 · 全阶段体验走查原型（Stage 1 收发闭环 / Stage 2 每日晨报 / Stage 3 工作台与生态联动；仅作交互走查）
       </div>
     </div>
   </div>
-
-  <!-- Electron Partition 企业邮箱 Re-login Sheet -->
-  <div id="modal-relogin" class="modal-scrim hidden" onclick="if(event.target===this)closeModal('modal-relogin')">
-    <div class="modal-card" style="max-width:440px;">
-      <div style="padding:14px 16px;border-bottom:0.5px solid var(--dsw-alias-border-l2);display:flex;align-items:center;justify-content:space-between;">
-        <div>
-          <div style="font-weight:650;font-size:14px;">重新登录企业邮箱</div>
-          <div style="font-size:11.5px;color:var(--dsw-alias-label-tertiary);">独立安全登录通道 · 密码不落盘</div>
-        </div>
-        <button class="icon-btn" onclick="closeModal('modal-relogin')">✕</button>
-      </div>
-      <div style="padding:16px;display:flex;flex-direction:column;gap:12px;">
-        <div style="padding:10px 12px;border-radius:8px;background:var(--dsw-alias-state-business-soft);border:0.5px solid var(--dsw-alias-state-business-border);font-size:12px;color:var(--dsw-alias-state-business-deep);">
-          登录凭证仅加密保存于本机安全空间，不会以明文形式存储或传输密码。
-        </div>
-        <div>
-          <label style="display:block;font-size:11.5px;color:var(--dsw-alias-label-secondary);margin-bottom:4px;">企业邮箱账号</label>
-          <input type="text" value="wangming&#64;corp.example" readonly style="width:100%;height:34px;padding:0 10px;border-radius:8px;border:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2);font-size:12.5px;" />
-        </div>
-        <div>
-          <label style="display:block;font-size:11.5px;color:var(--dsw-alias-label-secondary);margin-bottom:4px;">动态口令 / 门户验证码</label>
-          <input id="relogin-otp" type="password" value="••••••••" style="width:100%;height:34px;padding:0 10px;border-radius:8px;border:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);font-size:12.5px;" />
-        </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
-          <button class="btn btn-secondary" onclick="closeModal('modal-relogin')">取消</button>
-          <button class="btn btn-primary" onclick="completeRelogin()">验证并重新连接</button>
-        </div>
-      </div>
-    </div>
   </div>
 
   <!-- Today Daily Report Slide-Over Drawer -->
@@ -4196,7 +4193,7 @@
           { pattern: 'president\u0040corp.example', label: '负责人信箱 (受保护收件人)', scope: 'exact' },
           { pattern: 'linzong\u0040corp.example', label: '林总 · 首席信息官', scope: 'exact' },
           { pattern: 'all-staff\u0040corp.example', label: '全司员工邮件组', scope: 'group' },
-          { pattern: '*@cbirc.gov.cn', label: '监管机构域名', scope: 'domain' }
+          { pattern: '*@regulator.example', label: '外部合规机构域名', scope: 'domain' }
         ],
 
         mails: [
@@ -4272,7 +4269,7 @@
             sender: '孙悦 · 智算运维组', email: 'sunyue\u0040corp.example', avatar: '孙', avatarClass: 'av-teal',
             to: '王明 <wangming\u0040corp.example>', cc: '',
             time: '昨天 18:30', date: '2026-12-23 18:30',
-            subject: 'HG-230~235 集群夜间例行巡检与容量健康报告',
+            subject: '推理集群 A 组 集群夜间例行巡检与容量健康报告',
             pinyin: 'sunyue zhisuan yunwei hg230 xunjian rongliang jiankang baogao',
             snippet: '8 节点推理集群夜间巡检正常，TP99 首字延迟 164ms，显存水位峰值 71%，无异常告警…',
             aiSummary: '智算集群夜间巡检全部健康，TP99 首字延迟 164ms，容量冗余充足，无需紧急干预。',
@@ -4281,7 +4278,7 @@
             attachments: [
               { name: '集群夜间巡检报告_20261223.pdf', size: '540 KB', type: 'PDF' }
             ],
-            body: `王明：\n\n昨晚 HG-230~235 与 AS-070/040 8 节点推理集群例行巡检已完成：\n- 服务可用率 100%，TP99 首字延迟稳定在 164ms；\n- 显存峰值水位 71%，KV Cache 命中率 82.4%，无 OOM 或温度告警。\n\n详细指标见附件。\n孙悦`,
+            body: `王明：\n\n昨晚 推理集群 GPU-Node-01~08 8 节点推理集群例行巡检已完成：\n- 服务可用率 100%，TP99 首字延迟稳定在 164ms；\n- 显存峰值水位 71%，KV Cache 命中率 82.4%，无 OOM 或温度告警。\n\n详细指标见附件。\n孙悦`,
             timeline: [
               { dir: 'inbound', who: '孙悦 · 智算运维组', time: '12-23 18:30', text: '8 节点夜间巡检全部通过，指标健康。' }
             ]
@@ -4419,9 +4416,9 @@
 
         protectedRecipients: [
           { id: 'p1', pattern: 'linzong\u0040corp.example', label: '林总 · 首席信息官', enabled: true },
-          { id: 'p2', pattern: 'president\u0040corp.example', label: '行长办公室', enabled: true },
+          { id: 'p2', pattern: 'president\u0040corp.example', label: '高管办公室', enabled: true },
           { id: 'p3', pattern: 'all-staff\u0040corp.example', label: '全司群发邮件组', enabled: true },
-          { id: 'p4', pattern: '*@cbirc.gov.cn', label: '外部监管机构域名', enabled: true }
+          { id: 'p4', pattern: '*@regulator.example', label: '外部合规机构域名', enabled: true }
         ],
 
         settings: {
@@ -4615,7 +4612,7 @@
         protectedMatched: ['president\u0040corp.example (负责人信箱)', 'linzong\u0040corp.example (林总)'],
         forceConfirmed: false,
         readbackStage: 1,
-        body: `各位负责人：\n\n本周智算集群 8 节点压测 TP99 稳定在 164ms，小原 Work 小原邮件已完成安全复核，计划下周一启动首批 20 人灰度试点。\n\n特此汇报。`,
+        body: `各位负责人：\n\n本周智算集群 8 节点压测 TP99 稳定在 164ms，小原邮件已完成安全复核，计划下周一启动首批 20 人灰度试点。\n\n特此汇报。`,
         audit: [
           { time: '刚刚', actor: '小原助手', text: '根据最新周报数据自动起草高管汇报草稿' },
           { time: '刚刚', actor: '安全闸门', text: '包含重要收件人，已自动转入发前复核' }
@@ -5427,7 +5424,7 @@
       let tabBody = '';
       if (state.mailDetailSubTab === 'body') {
         tabBody = `
-          ${m.folder === 'spam' ? `<div class="protected-guard-box"><strong>垃圾/钓鱼邮件防护（V2.1.0）：</strong>已阻断外部链接、远程图片、附件预览/下载、回复/转发及全部 AI/Agent 触发。</div>` : ''}
+          ${m.folder === 'spam' ? `<div class="protected-guard-box"><strong>垃圾/钓鱼邮件防护：</strong>已阻断外部链接、远程图片、附件预览/下载、回复/转发及全部 AI/Agent 触发。</div>` : ''}
           ${m.snoozedUntil ? `<div class="today-draft-inline-row" style="margin-bottom:10px;"><span>⏰ 已设稍后提醒：<strong>${esc(m.snoozedUntil)}</strong> 自动回到今日工作台</span><button class="btn btn-primary btn-sm" onclick="unsnoozeMail('${m.id}')">提前召回</button></div>` : ''}
           <div class="email-sandbox-wrap">
             ${m.blockedTrackers > 0 ? `<div class="email-sandbox-bar"><span>🛡 已自动拦截 ${m.blockedTrackers} 个远程追踪像素</span><span>划词可随时唤起小原</span></div>` : ''}
@@ -6123,7 +6120,7 @@
       const knownExec = state.compose.to.find(a => /linzong@/i.test(a));
       let extraHtml = '';
       if (knownExec) {
-        extraHtml += `<div class="compose-smart-hint"><span>✦ <strong>收件人偏好：</strong>林志远 (CIO) 偏好结论前置，最近往来提及 BW1100 压测验收</span></div>`;
+        extraHtml += `<div class="compose-smart-hint"><span>✦ <strong>收件人偏好：</strong>林志远 (CIO) 偏好结论前置，最近往来提及 推理集群 压测验收</span></div>`;
       }
       if (mentionsAttach) {
         extraHtml += `<div class="compose-attach-warn"><span>📎 正文提及「附件」，但当前尚未添加附件</span><button class="btn btn-secondary btn-sm" onclick="addSampleAttachment()">+ 添加压测报告</button></div>`;
@@ -6143,7 +6140,7 @@
         const mentionsAttach = /附件|附后|附上/.test(state.compose.body || '') && state.compose.attachments.length === 0;
         const knownExec = state.compose.to.find(a => /linzong@/i.test(a));
         let extraHtml = '';
-        if (knownExec) extraHtml += `<div class="compose-smart-hint"><span>✦ <strong>收件人偏好：</strong>林志远 (CIO) 偏好结论前置，最近往来提及 BW1100 压测验收</span></div>`;
+        if (knownExec) extraHtml += `<div class="compose-smart-hint"><span>✦ <strong>收件人偏好：</strong>林志远 (CIO) 偏好结论前置，最近往来提及 推理集群 压测验收</span></div>`;
         if (mentionsAttach) extraHtml += `<div class="compose-attach-warn"><span>📎 正文提及「附件」，但当前尚未添加附件</span><button class="btn btn-secondary btn-sm" onclick="addSampleAttachment()">+ 添加压测报告</button></div>`;
         guardEl.innerHTML = (hasProtected
           ? `<span style="color:var(--dsw-alias-state-error-ink);font-weight:600;">🛡 包含重要收件人：发送前将进入审批台由您二次确认。</span>`
@@ -6170,16 +6167,16 @@
     }
 
     function addSampleAttachment() {
-      if (!state.compose.attachments.includes('BW1100_TP99_压测报告.pdf')) {
-        state.compose.attachments.push('BW1100_TP99_压测报告.pdf');
+      if (!state.compose.attachments.includes('推理集群_TP99_压测报告.pdf')) {
+        state.compose.attachments.push('推理集群_TP99_压测报告.pdf');
         renderComposePanel();
       }
     }
 
     function applyComposeTemplate(key) {
       const tpls = {
-        weekly: { s: '【周报】第 52 周智算算力与小原 Work 推广进展', b: '各位领导：\n\n本周智算集群运行平稳，小原 Work 小原邮件已完成 V0.4.0 架构定稿与研发对照原型确认。\n\n王明' },
-        incident: { s: '【同步】集群压测窗口调整说明', b: '各位同事：\n\n因 HG-233 节点固件升级，原定今晚压测顺延至明早 09:00，预计不影响整体验收节点。' },
+        weekly: { s: '【周报】第 52 周智算算力与小原 Work 推广进展', b: '各位领导：\n\n本周智算集群运行平稳，小原邮件已完成 V3.0.0 四阶段重构蓝图与研发对照原型确认。\n\n王明' },
+        incident: { s: '【同步】集群压测窗口调整说明', b: '各位同事：\n\n因 GPU-Node-04 节点固件升级，原定今晚压测顺延至明早 09:00，预计不影响整体验收节点。' },
         meeting: { s: '【纪要】原生邮箱迁移评审结论与行动项', b: '会议结论：\n1. 新版小原邮件支持本地离线缓存与重要收件人发前复核；\n2. 历史邮箱用户支持一键无损导入本地记录与分类规则。' }
       };
       if (tpls[key]) {
@@ -6252,7 +6249,7 @@
     }
 
     /* =========================================================================
-       VIEW 2: XIAOYUAN CHAT (toolview, turnTail, input.right, mail-migrate)
+       VIEW 2: XIAOYUAN CHAT (toolview, turnTail, input.right, native-import)
        ========================================================================= */
     function handoffToXiaoyuan(mailId, promptText = '') {
       state.chatAttachedMailId = mailId;
@@ -6318,7 +6315,7 @@
         state.drafts.unshift({
           id: draftId, status: 'pending', actor: 'agent', linkedMailId: attached ? attached.id : 'm1',
           to: [attached ? attached.email : 'linzong\u0040corp.example'], cc: [],
-          subject: 'Re: ' + (attached ? attached.subject : 'BW1100 压测进度同步'),
+          subject: 'Re: ' + (attached ? attached.subject : '推理集群 压测进度同步'),
           updatedAt: '刚刚',
           protectedMatched: isProtectedAddress(attached ? attached.email : 'linzong\u0040corp.example') ? ['林总 · 首席信息官'] : [],
           forceConfirmed: false, readbackStage: 1,
@@ -6541,11 +6538,11 @@
             </div>
             <div class="fiam-kv-grid">
               <div class="fiam-kv"><div class="fiam-kv-k">绑定邮箱</div><div class="fiam-kv-v mono">wangming\u0040corp.example</div></div>
-              <div class="fiam-kv"><div class="fiam-kv-k">安全登录通道</div><div class="fiam-kv-v">独立加密隔离 · 密码不落盘</div></div>
+              <div class="fiam-kv"><div class="fiam-kv-k">安全登录通道</div><div class="fiam-kv-v">由宿主 M0 认证桥托管 · 插件零凭据</div></div>
             </div>
             <div style="display:flex;justify-content:flex-end;gap:8px;">
               <button class="btn btn-secondary btn-sm" onclick="toggleSessionExpired()">${state.sessionExpired ? '恢复登录状态' : '测试过期提醒'}</button>
-              <button class="btn btn-primary btn-sm" onclick="openReloginModal()">重新登录企业邮箱</button>
+              <button class="btn btn-primary btn-sm" onclick="openReloginModal()">刷新宿主邮箱会话</button>
             </div>
           </div>
 
@@ -6634,7 +6631,7 @@
               `).join('')}
             </div>
             <div style="display:flex;gap:6px;margin-top:4px;">
-              <input id="new-prot-input" type="text" placeholder="添加邮箱或域名规则，如 *@pbc.gov.cn" style="flex:1;height:30px;padding:0 10px;border-radius:6px;border:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2);font-size:12px;" onkeydown="if(event.key==='Enter')addProtectedPolicy()" />
+              <input id="new-prot-input" type="text" placeholder="添加邮箱或域名规则，如 *@regulator.example" style="flex:1;height:30px;padding:0 10px;border-radius:6px;border:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2);font-size:12px;" onkeydown="if(event.key==='Enter')addProtectedPolicy()" />
               <button class="btn btn-primary btn-sm" onclick="addProtectedPolicy()">+ 添加规则</button>
             </div>
             <div class="safety-test-row">
@@ -6806,16 +6803,11 @@
 
     function openReloginModal() {
       closePopovers();
-      document.getElementById('modal-relogin').classList.remove('hidden');
-    }
-
-    function completeRelogin() {
       state.sessionExpired = false;
       const el = document.getElementById('menu-expire-state');
       if (el) el.textContent = '正常';
-      closeModal('modal-relogin');
       renderAll();
-      showToast('企业邮箱会话已刷新，草稿与同步已自动恢复', 'success');
+      showToast('已通过小原 Work 宿主 M0 认证桥刷新邮箱会话（插件零凭据），草稿与同步已恢复', 'info');
     }
 
     /* Plugin-Scoped Keyboard Shortcuts (V2.1.0: / for mail search, never hijack host ⌘K, ⌘Enter draft-only) */
@@ -6829,7 +6821,7 @@
           toggleFloatingComposeExpand();
           return;
         }
-        ['modal-search', 'modal-hotkeys', 'modal-relogin', 'drawer-daily', 'modal-native-link'].forEach(closeModal);
+        ['modal-search', 'modal-hotkeys', 'drawer-daily', 'modal-native-link'].forEach(closeModal);
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -7015,7 +7007,7 @@
           </div>`;
       } else {
         badge.className = 'badge-pill blue';
-        badge.textContent = '主对话合规协查（V2.1.0 仅填草稿）';
+        badge.textContent = '主对话合规协查（仅填草稿）';
         title.textContent = '《大模型算力采购补充协议》主对话草稿交接';
         const isComp = sub !== 'legal';
         body.innerHTML = `
@@ -7205,7 +7197,7 @@
     function openMailCopilotForMail(mailId) {
       const target = state.mails.find(x => x.id === (mailId || state.selectedMailId));
       if (target && target.folder === 'spam') {
-        showToast('垃圾邮件已按 V2.1.0 安全规范禁用所有 AI/Agent 触发', 'warn');
+        showToast('垃圾邮件已按安全规范禁用所有 AI/Agent 触发', 'warn');
         return;
       }
       if (mailId) state.selectedMailId = mailId;
@@ -7215,7 +7207,7 @@
     function openMailCopilotWithAction(action) {
       const target = state.mails.find(x => x.id === state.selectedMailId);
       if (target && target.folder === 'spam') {
-        showToast('垃圾邮件已按 V2.1.0 安全规范禁用所有 AI/Agent 触发', 'warn');
+        showToast('垃圾邮件已按安全规范禁用所有 AI/Agent 触发', 'warn');
         return;
       }
       toggleMailCopilot(true);
@@ -7258,7 +7250,7 @@
           to: [m.email],
           cc: m.cc ? [m.cc] : [],
           subject: 'Re: ' + m.subject,
-          body: `${m.sender.split(' ')[0]}，您好：\n\n关于《${m.subject}》，核心进展确认如下：\n1. 8 节点混布压测（BW1100 + 910B3）TP99 首字延迟已收敛至 164ms（优于 180ms 基线）；\n2. 新版小原邮件与历史记录一键导入 已就绪，具备下周一 20 人灰度条件。\n\n详单已附在周报台账，请审阅。\n王明`,
+          body: `${m.sender.split(' ')[0]}，您好：\n\n关于《${m.subject}》，核心进展确认如下：\n1. 8 节点混布压测（异构推理集群）TP99 首字延迟已收敛至 164ms（优于 180ms 基线）；\n2. 新版小原邮件与历史记录一键导入 已就绪，具备下周一 20 人灰度条件。\n\n详单已附在周报台账，请审阅。\n王明`,
           readbackStage: 1,
           protectedMatched: isProt ? [m.email] : [],
           forceConfirmed: false,
@@ -7419,7 +7411,7 @@
       const inp = document.getElementById('quick-reply-input');
       if (!inp) return;
       if (mode === 'confirm') {
-        inp.value = '收到，BW1100 混布压测 TP99 已收敛至 164ms，小原邮件已具备下周一 20 人灰度条件，18:00 前发送完整材料。';
+        inp.value = '收到，推理集群 混布压测 TP99 已收敛至 164ms，小原邮件已具备下周一 20 人灰度条件，18:00 前发送完整材料。';
       } else {
         inp.value = '收到，正在汇总最终压测数据，预计明早 09:30 前完整反馈，感谢理解。';
       }
@@ -7588,14 +7580,14 @@
       closePopovers();
       const raw = (state.compose.body || '').trim();
       if (mode === 'metrics') {
-        const snippet = '【压测核心指标】HG-230~235 混布压测 48 小时：TP99 首字延迟 164ms（优于 180ms 基线），KV Cache 命中率 82.4%，无 OOM 告警。';
+        const snippet = '【压测核心指标】推理集群 A 组 混布压测 48 小时：TP99 首字延迟 164ms（优于 180ms 基线），KV Cache 命中率 82.4%，无 OOM 告警。';
         state.compose.body = raw ? raw + '\n\n' + snippet : snippet;
         renderFloatingCompose();
         showToast('✦ 已插入最新智算集群压测指标', 'success');
         return;
       }
       if (mode === 'exec') {
-        state.compose.body = `林总，您好：\n\n【核心结论】BW1100 压测已达标（TP99 164ms），新版小原邮件具备下周一 20 人灰度条件。\n\n【关键进展】\n1. 8 节点混布满载压测 48 小时零告警，KV Cache 命中率 82.4%；\n2. 历史邮件一键导入与外发安全复核已完成演练。\n\n详细数据附后，请审阅。\n王明`;
+        state.compose.body = `林总，您好：\n\n【核心结论】推理集群 压测已达标（TP99 164ms），新版小原邮件具备下周一 20 人灰度条件。\n\n【关键进展】\n1. 8 节点混布满载压测 48 小时零告警，KV Cache 命中率 82.4%；\n2. 历史邮件一键导入与外发安全复核已完成演练。\n\n详细数据附后，请审阅。\n王明`;
       } else if (mode === 'polite') {
         state.compose.body = raw
           ? `您好：\n\n感谢您的及时同步！关于以下事项，我们正在加紧核对：\n${raw}\n\n如有任何细节需要调整，欢迎随时沟通，非常感谢支持。\n\n王明`
@@ -7638,9 +7630,9 @@
       const d = state.drafts.find(x => x.id === draftId);
       if (!d) return;
       const templates = {
-        concise: `林总，您好：\n\n核心结论三点汇报如下：\n1. 性能达标：BW1100 + 910B3 混布压测 TP99 稳定 164ms（< 180ms 基线）。\n2. 灰度就绪：新版小原邮件与历史记录导入 已验收，可于下周一启动 20 人灰度。\n3. 风险可控：保留 发前强制复核 高管审批闸门与本地 SQLite 离线缓存。\n\n王明`,
-        polite: `林总，您好：\n\n感谢您对本周投产评审事项的指导。现将两项核心确认结果向您汇报：目前 8 节点混布压测 TP99 首字延迟已平稳收敛在 164ms 左右，符合 180ms 预期目标；小原 Work 小原邮件及历史记录一键导入 也已完成全链路联调，诚请您审批下周一开启 20 人试点灰度。\n\n如有任何需要补充之处，我们随时响应。\n王明`,
-        metrics: `林总，您好：\n\n补充完整压测基线数据供评审参考：\n• 集群拓扑：HG-230~235（Hygon BW1100）+ AS-070/040（Ascend 910B3）\n• 首字延迟：TP50 98ms / TP95 142ms / TP99 164ms（达标 <180ms）\n• 吞吐与稳定性：并发 64 路持续 12 小时零 OOM，原生插件内存占用降低 41%。\n\n下周一可按计划开启 20 人灰度，请审阅。\n王明`,
+        concise: `林总，您好：\n\n核心结论三点汇报如下：\n1. 性能达标：异构推理集群 混布压测 TP99 稳定 164ms（< 180ms 基线）。\n2. 灰度就绪：新版小原邮件与历史记录导入 已验收，可于下周一启动 20 人灰度。\n3. 风险可控：保留 发前强制复核 高管审批闸门与本地 SQLite 离线缓存。\n\n王明`,
+        polite: `林总，您好：\n\n感谢您对本周投产评审事项的指导。现将两项核心确认结果向您汇报：目前 8 节点混布压测 TP99 首字延迟已平稳收敛在 164ms 左右，符合 180ms 预期目标；小原邮件及历史记录一键导入 也已完成全链路联调，诚请您审批下周一开启 20 人试点灰度。\n\n如有任何需要补充之处，我们随时响应。\n王明`,
+        metrics: `林总，您好：\n\n补充完整压测基线数据供评审参考：\n• 集群拓扑：推理集群 A 组（GPU-Node-01~06）+ B 组（GPU-Node-07~08）\n• 首字延迟：TP50 98ms / TP95 142ms / TP99 164ms（达标 <180ms）\n• 吞吐与稳定性：并发 64 路持续 12 小时零 OOM，原生插件内存占用降低 41%。\n\n下周一可按计划开启 20 人灰度，请审阅。\n王明`,
         formal: `尊敬的林总：\n\n兹就本周五投产评审会两项核心议题书面复核如下：\n一、算力压测验收情况：8 节点异构混布压测 TP99 首字延迟已收敛至 164ms，满足投产 SLA 要求；\n二、小原 Work 原生邮箱灰度准备：插件本体、发送前自动核对与历史记录一键导入均已通过安全合规审查，具备下周一启动 20 人试点灰度条件。\n\n妥否，请批示。\n智算平台部 王明`
       };
       const labels = { concise: '更精炼（三点式）', polite: '更委婉专业', metrics: '补全 TP99 指标', formal: '正式高管汇报体' };
@@ -7895,9 +7887,9 @@ ${lines}
           <table class="ql-table">
             <thead><tr><th>推理集群节点</th><th>并发路数</th><th>首字延迟 TP99</th><th>吞吐速率</th><th>验收结论</th></tr></thead>
             <tbody>
-              <tr><td>HG-230 ~ HG-232</td><td>64 并发</td><td class="tabular">158 ms</td><td class="tabular">412 tok/s</td><td><span class="badge-pill green">达标</span></td></tr>
-              <tr><td>HG-233 ~ HG-235</td><td>64 并发</td><td class="tabular">164 ms</td><td class="tabular">398 tok/s</td><td><span class="badge-pill green">达标</span></td></tr>
-              <tr><td>AS-070 / AS-040</td><td>64 并发</td><td class="tabular">171 ms</td><td class="tabular">386 tok/s</td><td><span class="badge-pill green">达标</span></td></tr>
+              <tr><td>GPU-Node-01 ~ 03</td><td>64 并发</td><td class="tabular">158 ms</td><td class="tabular">412 tok/s</td><td><span class="badge-pill green">达标</span></td></tr>
+              <tr><td>GPU-Node-04 ~ 06</td><td>64 并发</td><td class="tabular">164 ms</td><td class="tabular">398 tok/s</td><td><span class="badge-pill green">达标</span></td></tr>
+              <tr><td>GPU-Node-07 ~ 08</td><td>64 并发</td><td class="tabular">171 ms</td><td class="tabular">386 tok/s</td><td><span class="badge-pill green">达标</span></td></tr>
               <tr><td><strong>8 节点全混布峰值</strong></td><td><strong>128 并发</strong></td><td class="tabular"><strong>164 ms</strong></td><td class="tabular"><strong>1,196 tok/s</strong></td><td><span class="badge-pill blue">优于 180ms 基线</span></td></tr>
             </tbody>
           </table>`;
@@ -7907,7 +7899,7 @@ ${lines}
             <div style="font-weight:650;font-size:13.5px;margin-bottom:6px;">${esc(name)}</div>
             <div style="color:var(--dsw-alias-label-secondary);line-height:1.7;">
               <div>1. <strong>核心结论</strong>：已完成全链路安全隔离验证与重要收件人发前复核机制演练，满足下周一 20 人灰度试点要求。</div>
-              <div style="margin-top:6px;">2. <strong>留痕要素</strong>：发前确认记录完整保存操作人工号、命中保护规则名称与发送回执状态。</div>
+              <div style="margin-top:6px;">2. <strong>留痕要素</strong>：发前确认记录完整保存操作人匿名作用域标识、命中保护规则名称与发送回执状态。</div>
               <div style="margin-top:6px;">3. <strong>体验基线</strong>：支持浅瓷与深蓝暗夜双主题，离线可读已缓存邮件，写信切换视图自动保稿。</div>
             </div>
           </div>`;
@@ -7957,7 +7949,7 @@ ${lines}
       if (!slashTargetEl) return;
       const snippets = {
         report: '您好，核心进展向您汇报：1）8 节点混布压测首字延迟已稳定收敛在 164ms（优于 180ms 目标）；2）新版小原邮件已完成全链路验收，具备下周一开启 20 人灰度试点条件。',
-        metrics: '【本周核心压测指标】HG-230~235 + AS-070/040 8 节点混布，128 并发下首字延迟 TP99 为 164ms，整体吞吐 1,196 tok/s，48 小时无异常告警。',
+        metrics: '【本周核心压测指标】推理集群 GPU-Node-01~08 8 节点混布，128 并发下首字延迟 TP99 为 164ms，整体吞吐 1,196 tok/s，48 小时无异常告警。',
         meeting: '建议定于本周五 14:30 召开投产评审会（线上会议室已预留），议程：1. 压测指标复核；2. 20 人灰度名单确认；3. 上线应急预案确认。',
         ack: '收到，已同步安排跟进，预计今日 17:30 前整理完最终数据并书面回复您。'
       };
@@ -8233,7 +8225,7 @@ ${lines}
             <tr>
               <td><strong>6. 老用户迁移解耦</strong></td>
               <td>为极少数老用户背负历史表结构与双写包袱</td>
-              <td>全新 <code>forge_mail.db</code> 干净模型，通过原生 <code>skills/mail-migrate</code> 引导式一次性导入</td>
+              <td>全新 <code>forge_mail.db</code> 干净模型，通过原生 <code>原生数据导入（Stage 3）</code> 引导式一次性导入</td>
               <td><span class="fiam-badge ok">零债务</span></td>
             </tr>
           </tbody>

@@ -1,11 +1,11 @@
-# 模块 3：专注写信与发送安全（V1.0）
+# 模块 3：专注写信与发送安全（Stage 1）
 
 ## 文档信息
 
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040C |
-| 文档名称 | 模块 3：专注写信与发送安全（V1.0） |
+| 文档名称 | 模块 3：专注写信与发送安全（Stage 1） |
 | 版本 | V3.0.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
@@ -15,95 +15,69 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-24 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 当前无实现包、邮件测试或宿主认证桥；本文为待建包目标，不构成验收通过证据。 |
-| 模块状态 | V1 核心模块：规划（待建包实现；非插件实现） |
+| 门禁 | 当前无实现包、邮件测试或宿主认证桥；本文为 Stage 1 待建包目标，不构成验收通过证据。 |
+| 模块状态 | 规划 |
 
-> **文档关系**：所属主设计[小原邮件 DSH 原生集成方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）；V1.0 API、数据表、摘要、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
+> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、`@heluo/forge-core-policy` 既有内容规则导出。Stage 1 API、数据表、摘要、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
 
 ## 1. 范围与安全红线
 
-- **V1.0 交付范围**：纯文本新写、回复与转发（纯文本引用）；基于 14 级多信号排序的智能收件人选择器（历史衰减、同组共现、零输入推荐、组织亲近度与显式绑定）；Host 托管草稿修订；用户显式点击发送；Host `SendGate` 综合校验；受保护收件人额外确认；共享引擎 DLP 检查；可配置延迟窗口内本地取消；结果未知作业的有界只读对账。
-- **V1.0 明确排除**：富文本/HTML 写信、附件上传与引用、AI 帮写与 `ctx.llm`、主对话草稿交接、生态回执带入、队列式审批台、发后撤回审批、邮件模板、5 秒草稿补偿写以及整库备份回滚。
-- **Host 唯一权威**：Host 唯一产生草稿修订号、`draftDigest`、受保护策略版本、DLP 结果、发送确认、作业状态、取消窗口与投递结果。Client 只展示 Host 快照并提交期望版本号，不自行计算摘要、不裁决安全通过，也不将 2xx 或超时推断为“已发送”。
-- **唯一发送路径**：用户显式点击“发送”或“确认并发送”按钮 → Host `SendGate` 校验 → 创建 `SendJob`。`⌘Enter`/`Ctrl+Enter` **只保存草稿**，不创建确认或发送作业；任何快捷键、聊天文本或前端跳转均不能触发发信。
+- **Stage 1 交付范围**：纯文本新写、回复、全部回复与转发（纯文本引用）；基于 14 级多信号排序的智能收件人选择器（历史衰减、同组共现、零输入推荐、最小化 OAB 组织亲近度与显式绑定）；Host 托管草稿修订与发送锁定；用户显式点击发送；Host `SendGate` 综合校验；受保护收件人额外确认；共享引擎 DLP（接入 `loadOrgPolicy()`）；可配置 4.5s 延迟窗口内本地取消；结果未知作业的有界只读对账。
+- **留待 Stage 2–4 的能力**：富文本写信、附件上传与引用、主对话草稿交接（Stage 3）、发后撤回审批与邮件模板库（Stage 4）。
+- **Host 唯一权威**：草稿修订、`draftDigest`、受保护策略版本、DLP 结果、发送确认、作业状态、取消/投递截止时间与投递结果全部由 Host 产生；Client 只展示快照并提交期望版本与 `idempotencyKey`。
+- **唯一发送路径**：用户显式点击「发送」或「确认并发送」按钮 → Host `SendGate` 校验 → 创建 `mail_send_job`。`⌘Enter`/`Ctrl+Enter` **只保存草稿**，不触发发送。
 
 ## 2. 写信工作台
 
-### 2.1 窗口形态与草稿生命周期
+### 2.1 窗口形态、草稿生命周期与发送锁定
 
-- 写信窗在 `forge-mail` 面板内支持右侧悬浮窗与全屏专注模式，容器宽度遵循模块 1/2 约束（`≤ 920px` 自动降级单栏）；切换形态不丢失已输入内容，且输入法合成态下不触发快捷键。
-- “发送”按钮固定为显式操作控件，默认不获得初始焦点，也不绑定 `Enter`/`⌘Enter`/`Ctrl+Enter`。`Esc` 严格按[模块 1 §5.2](01-dsh-shell-tokens-and-navigation.md#52-快捷键唯一-v1-列表) 的唯一顺序收口（最顶层模态/发送确认对话框 → 当前浮层/菜单 → 退出全屏写信或关闭悬浮写信）。
-- Host 通过 `POST /drafts` 创建草稿；编辑停顿 `1000ms` 后，Client 携带当前 `expectedRevision` 串行自动保存，并丢弃乱序到达的旧响应。若 Host 返回 `STALE_REVISION`，界面提示“草稿已在别处更新，请重新加载”，保留用户本地未提交文本供复制或重载，不强行覆盖。
-- 保存失败、已软取消或已提交发送的草稿不再允许编辑；发起发送前，Client 先确保最新自动保存完成并从 Host 取得最新修订号与 `draftDigest`。切换账号或登出时，Client 清空内存态，Host 保留原账号作用域内的未发送草稿且绝不展示给其他账号。
-- 取消草稿采用 Host 软取消（`active → cancelled`），保留历史修订供审计追踪，不做物理删除。
+- 写信窗在 `forge-mail` 面板内支持右侧悬浮窗与全屏专注模式（`≤ 920px` 自动降级单栏）；切换形态不丢失内容，IME 合成态下不拦截快捷键。
+- 「发送」按钮默认不获初始焦点，不绑定 `Enter`/`⌘Enter`/`Ctrl+Enter`；`Esc` 严格按[模块 1 §5.2](01-dsh-shell-tokens-and-navigation.md#52-快捷键stage-1-唯一列表) 顺序收口。
+- Host 通过 `POST /drafts`（`kind: "new" | "reply" | "reply_all" | "forward"`）创建草稿；停顿 `1000ms` 后携带 `expectedRevision` 串行自动保存。版本冲突（`STALE_REVISION`）时保留用户本地文本供复制或重载，不强行覆盖。
+- **草稿发送锁定**：一旦草稿存在处于 `pending_undo | ready | sending | sent | failed_known | sent_unknown` 的发送作业，Host 锁定该草稿，拒绝任何 `PATCH /drafts/:id` 或 `POST /drafts/:id/cancel`；仅当作业转为 `cancelled` 或 `expired_unsent` 时自动解锁。
+- **垃圾态写信边界**：`spam_state === 'spam'` 的邮件禁止创建回复/转发草稿；`spam_state === 'unknown'` 的邮件允许用户在显式「未判级」警示下手动发起回复/转发，但其地址不进入收件人历史提取。
 
-### 2.2 邮件头与智能收件人选择器（`RecipientPicker`）
+### 2.2 邮件头与智能收件人选择器（`RecipientPicker.tsx`）
 
-- 发件人固定为当前 IAM 绑定邮箱且只读；`To` 至少填写一个合法地址，`Cc`/`Bcc` 可折叠；`Bcc` 仅在可编辑态向当前用户展示，不进入普通预览、日志或通知。收件人同时支持智能候选点选与手工键入完整邮箱（以逗号、分号或换行分隔），失焦时执行基本 RFC 规范化（去首尾空白与小写化）并标出非法地址；显示名不视为身份凭证。
-- **零输入推荐与 14 级排序检索**：聚焦输入框或按 `ArrowDown` 且输入为空时，Client 调用 `GET /contacts/suggest?query=&limit=8&context=...`（`100ms` 防抖），结合当前已填 `To`/`Cc`/`Bcc` 展示“常同组协作与常用联系人”或“最近常用联系人”；输入关键词后以 `180ms` 防抖调用 `limit=12`，完整消费 Host 14 级确定性排序结果（算法细则见[模块 8 §7.3](08-v1-implementation-contract.md#73-收件人-14-级确定性多信号排序算法)）。
-- **高亮、关系徽标与重名消歧**：候选列表使用 `pinyin-pro` 做中文与拼音字级高亮；按 Host 返回元信息展示 `已绑定` / `常同组` / `常用` 徽标与 `本部门` / `下级部门` / `上级部门` / `同级部门` 组织关系徽标（无 OAB 缓存时自动省略组织徽标）；对已存在于任一栏的地址标注跨栏状态（`已添加` / `已在收件人` / `已在抄送` / `已在密送`）；已选 chip 遇到同名不同邮箱时自动追加 `姓名（末级部门或邮箱前缀）` 消歧，下拉面板预留输入法（IME）候选框避让偏移。
-- **显式绑定管理**：用户可在设置页或重名消歧后维护本账号的姓名-邮箱首选绑定（`GET/PUT/DELETE /contact-bindings`），绑定信息只作用于当前账号的排序加权与消歧，不跨账号共享。
-- 主题为单行纯文本并剥离控制字符；主题为空时 Host 给出提醒但不自行篡改。回复/转发前缀与引用均由 Host 从本账号已读取邮件构造纯文本，不拉取附件，也不自动带入未读取正文。
+- 发件人固定为当前 IAM 绑定邮箱且只读；`To` 至少填写一个合法地址，`Cc`/`Bcc` 可折叠；`Bcc` 仅在可编辑态向当前用户展示，不进入日志或通知。支持智能候选点选与手工键入完整邮箱（逗号/分号/换行分隔）。
+- **零输入推荐与 14 级排序检索**：聚焦或按 `ArrowDown` 且输入为空时调用 `GET /contacts/suggest?query=&limit=8&context=...`（`100ms` 防抖）；输入关键词以 `180ms` 防抖调用 `limit=12`。前端直接渲染 Host 返回的 `candidates[]` 与 `highlightRanges`（排序算法与对象 Schema 见[模块 8 §5.3、§7.3](08-v1-implementation-contract.md#53-get-contactssuggest-候选对象-schema)）。
+- **徽标、跨栏提示与重名消歧**：按 Host 返回字段渲染 `已绑定` / `常同组` / `常用` 与组织关系徽标（无 OAB 缓存时省略组织徽标）；对已存在于任一栏的地址标注跨栏状态；已选 chip 遇同名不同邮箱时展示 Host 提供的 `disambiguationLabel`（末级部门或邮箱前缀）；下拉面板预留 IME 候选框避让偏移。
+- **显式绑定管理**：用户可在设置页或重名消歧后经 `GET/PUT/DELETE /contact-bindings` 维护当前账号的首选姓名-邮箱绑定，仅作用于当前账号。
+- 主题为单行纯文本并剥离控制字符；回复/全部回复/转发的纯文本引用由 Host 从本账号已读邮件构造，不拉取附件。
 
-### 2.3 纯文本正文与附件边界
+### 2.3 纯文本正文与发前体验提示
 
-- V1.0 正文严格为纯文本，不解析 HTML/Markdown，不加载远程资源。`subject` 与 `text` 经 Unicode NFC 与 LF 行尾规范化后交由 Host 持久化；正文超过 `262144` UTF-8 字节时，Host 直接拒绝保存与发送并提示上限。
-- 回复/转发引用视作不可信纯文本展示，可折叠查看；发送前 Host 将完整草稿正文（含引用）纳入 DLP 扫描。
-- V1.0 无附件上传/下载控件；对于带附件的来信，阅读区仅提示“当前版本不支持附件”，Host 返回空附件列表。
-
-### 2.4 发送前体验提示
-
-- 当主题或正文包含常见附件提示词（如“附件”“附上”“请查收”“attached”“attachment”）时，Client 仅弹出非阻塞提示“当前版本不支持附件，请核对后继续”。该提示只作体验提醒，不作为安全放行依据；Host 仍在发送时执行完整模式与 DLP 校验。
-- 点击“发送”时界面冻结当前草稿快照；若仍有自动保存请求在途，Client 等待保存成功并使用 Host 返回的最新 `revision` 与 `draftDigest` 发起提交。保存失败、冲突或已取消的草稿禁止进入 `SendGate`。
+- Stage 1 正文严格为纯文本，经 Unicode NFC 与 LF 行尾规范化；`Buffer.byteLength(subject, 'utf8') + Buffer.byteLength(text, 'utf8') > 262144` 时 Host 直接拒绝保存与发送。
+- 主题或正文包含常见附件提示词（如「附件」「附上」「请查收」「attached」「attachment」）时，Client 仅弹出非阻塞提示「当前版本不支持附件，请核对后继续」，不作为安全放行依据。
 
 ## 3. 受保护收件人（单一本地策略）
 
-- **定位与命中规则**：受保护收件人名单是面向个人的本地防误发策略，不是企业目录或全局外发黑名单。只要规范化后的邮箱地址在 `To`、`Cc` 或 `Bcc` 中精确匹配名单条目（大小写不敏感），即判定命中；仅显示名相同不触发命中。
-- **默认就绪与更新语义**：账号首次绑定时，Host 在同一事务中自动创建 `status = 'ready'`、`version = 1`、空名单的策略记录，用户无需手工初始化即可正常发信。设置页携带 `expectedVersion` 执行完整替换（冲突返回 `409`），Host 负责地址归一化、去重与格式校验，审计只记录名单数量而不记录邮箱地址。策略不设有效期（无 `expires_at`），不自动失效。若策略记录损坏或读取失败，Host 直接阻断发送，绝不静默视为空名单；仅允许用户经 IAM 复核与显式确认后执行 `reset` 重建空策略并写入审计。
-- **确认交互**：当 `SendGate` 检测到命中且其他门禁通过时，Host 返回确认挑战（含命中地址、`draftDigest`、策略版本、确认 ID 与过期时间）。用户在 Host UI 显式点击“确认并发送”后，Host 原子消费该确认并创建 `SendJob`；禁止自动勾选、默认聚焦或前端参数绕过。`Bcc` 命中地址仅在当前确认面板展示，不写入日志。
+- 面向个人的本地防误发策略：规范化邮箱在 `To`/`Cc`/`Bcc` 中精确匹配（大小写不敏感）即判定命中；仅显示名相同不触发。
+- 账号首次绑定时 Host 同事务自动创建 `status = 'ready'`、`version = 1`、空名单记录；无自动过期（无 `expires_at`）。设置页经 `PUT /protected-recipients` 携带 `expectedVersion` 完整替换，审计仅记条数。记录损坏或读取失败时直接阻断发送，仅允许经 IAM 复核与显式确认后调用 `POST /protected-recipients/reset` 重建空名单。
 
-## 4. 唯一发送闸门与内容检查
+## 4. 唯一发送闸门与单一确认入口
 
-### 4.1 `SendGate` 顺序校验（Host 内部执行）
+1. 用户点击「发送」后，Client 冻结草稿快照并提交 `POST /drafts/:id/send`（携带 `expectedRevision`、`expectedDigest`、`idempotencyKey`；该路由不接受 `confirmationId`）。
+2. Host 顺序执行 IAM 复核、草稿 CAS 与锁定检查、纯文本与 `262144` 字节上限校验、受保护收件人求交以及共享引擎 DLP 扫描（经 `loadOrgPolicy()` + `compileContentRules` + `scanPayloads`）。
+3. 无需确认时，Host 同事务按 `idempotencyKey` 幂等创建 `mail_send_job` 并返回作业快照；命中 `dlp_confirm` 或 `protected_recipients` 时，Host 创建唯一 `mail_send_confirmation`（TTL 5 分钟、绑定全部版本与摘要）并返回合并后的 `challenges[]` 明细（受保护地址与 `redactExcerpt` 脱敏摘录）。
+4. 用户在 Host UI 单一确认面板点击「确认并发送」后，Client 调用**唯一确认建作业入口** `POST /confirmations/:id/confirm`（携带 `expectedDigest` 与 `idempotencyKey`）；Host 在单个 `BEGIN IMMEDIATE` 事务中消费该确认并创建绑定 `confirmation_id UNIQUE` 的 `mail_send_job`。任何字段变更、超时、跨账号或重复消费均返回 `CONFIRMATION_STALE`。
 
-1. 重新校验当前员工 IAM、账号绑定与同源 Host 会话。
-2. 按 `expectedRevision` 与 `expectedDigest` 核对权威草稿；版本或摘要不一致时返回 `STALE_REVISION` 并退回可编辑态。
-3. 校验纯文本字段、收件人格式、大小上限（`262144` 字节）、无附件且无未知字段；不合法时返回 `INVALID_INPUT`。
-4. 读取受保护收件人策略并与 `To`/`Cc`/`Bcc` 求交；策略损坏或不可用时直接阻断。
-5. 调用模块 6 的共享 DLP 适配层扫描完整草稿的 `subject` 与 `text`；命中 `hard`、扫描截断/跳过或规则不可用时直接阻断，命中 `confirm` 时标记需确认，命中 `soft` 时仅记计数。
-6. 若无需确认，Host 在单个 `BEGIN IMMEDIATE` 事务中复核摘要与策略版本并创建 `SendJob`；若需要确认，Host 创建唯一 `mail_send_confirmation`（绑定员工、账号、修订、摘要、规则版本、策略版本、挑战集合与 5 分钟 TTL），待用户显式确认后在同一事务消费确认并创建作业。重复请求只返回已存在作业或冲突，绝不生成第二个作业。
+## 5. `SendJob`、取消窗口与结果状态展示
 
-### 4.2 单一确认面板与 `draftDigest`
+状态机与 UI 中文文案唯一映射遵循[模块 8 §8.3](08-v1-implementation-contract.md#83-sendjobstate规范名与-ui-中文文案唯一映射)：
 
-- `draftDigest` 的规范化输入、RFC 8785 JCS 与 SHA-256 算法以[模块 8 §7.1](08-v1-implementation-contract.md#71-draftdigest唯一实现) 为唯一标准；Client 只原样透传 Host 下发的摘要值。
-- 当 `dlp_confirm` 与 `protected_recipients` 同时命中时，UI 在同一确认面板中合并展示所有挑战，用户只需完成一次显式确认。任意正文、收件人、主题、线程字段、规则集版本或保护策略版本变更，以及超时或账号切换，均立即使旧确认失效。确认通过仅代表用户授权提交，不代表邮件已送达。
+- `pending_undo`（待发送，可撤销）：`mail.send.undoDelayMs > 0`（默认 `4500ms`，范围 `0–10000`）时进入，Client 仅做只读倒计时展示；点击取消调用 `POST /send-jobs/:id/cancel`，与到期领取在单事务内竞争。
+- `ready`（准备投递）：领取前 Host 校验 `dispatch_before`（防休眠唤醒静默补发，超时转 `expired_unsent`）并实时复核 IAM、绑定与策略版本，不通过直接转 `failed_known`。
+- `sending`（投递中）：写入唯一 `mail_send_attempt`（含 `claim_token` 与预生成 `attempt_correlation_id`）后仅调用投递端口一次；崩溃遗留 `sending` 在重启恢复时投影为 `sent_unknown`。
+- `sent_unknown`（发送结果待确认）：绝不自动重投，绝不改为 `failed_known`；仅当传输层声明支持已发送箱关联查询时，提供「核对发送结果」按钮调用有界只读 `POST /send-jobs/:id/reconcile`，仅强证据命中才转为 `sent`。
 
-## 5. `SendJob`、取消窗口与结果状态
+## 6. 失败处理、验收映射与待确认表
 
-接口与数据库统一使用[模块 8 §8.3](08-v1-implementation-contract.md#83-sendjobstate规范名ui-中文映射单列) 定义的小写下划线状态名，界面仅展示对应中文状态：
+- 401/会话失效时立即清空内存态、停止自动保存与倒计时；403/404 不泄露跨账号存在性；`DLP_BLOCKED` 仅展示稳定类别与通用中文提示，不提供「仍然发送」；`SAFETY_UNAVAILABLE` 阻断发送。
+- 验收映射[模块 8 §10](08-v1-implementation-contract.md#10-stage-1v10验收目标待建包后执行) 的 `V1-M1-03`、`V1-M1-04` 与 `V1-M1-06`。
 
-- **创建与取消窗口**：当 `mail.send.undoDelayMs = 0` 时，作业创建后直接进入 `ready`；否则进入 `pending_undo`，并由 Host 计算 `cancelBefore = created_at + undoDelayMs`（默认 `4500ms`，允许 `0–10000`）。Client 倒计时仅做只读展示，不能延长或缩短窗口。
-- **`pending_undo` 取消竞态**：仅当作业处于 `pending_undo` 且 Host 时钟早于 `cancelBefore` 时，用户才能调用 `POST /send-jobs/:id/cancel`。取消请求与到期调度在同一 SQLite 写事务中串行竞争，至多一方成功。取消成功后状态转为 `cancelled` 且保留草稿不变；用户可显式重新发起发送并生成新作业，旧作业与旧 `attempt` 永不复用。
-- **`ready` 领取与重启收敛**：唯一调度器在事务内原子领取 `ready` 作业，插入唯一 `mail_send_attempt` 行并将状态更新为 `sending`，提交后再调用 `DeliveryPort`。投递前若再次复核不通过，作业转为 `failed_known` 或安全阻断。插件停服或重启时，启动恢复先将尚未领取的 `pending_undo`/`ready` 作业统一转为 `expired_unsent` 并提示用户显式重发，绝不自动补发。
-- **`sending` 单次投递与崩溃恢复**：网络适配器只执行一次投递调用。服务器明确接受并持久化回执时转为 `sent`（仅表示服务器已接受，不代表收件人已读）；服务器明确拒绝且证明未提交时转为 `failed_known`；超时、断连、响应损坏或调用期间进程崩溃时一律转为 `sent_unknown`。重启时发现遗留 `sending` 作业，Host 直接将其更新为 `sent_unknown` 并写审计，绝不再次调用投递。
-- **`sent_unknown` 只读对账**：Host 对 `sent_unknown` 作业绝不自动重投，也不自动改为 `failed_known`。仅当传输层声明支持已发送箱关联查询时，`SentReconciler` 才发起有界只读查询；只有服务端保存 ID 或唯一关联标识与本次尝试强匹配，Host 才写入 `mail_sent_evidence` 并转为 `sent`；未命中或查询失败一律保持 `sent_unknown`。用户可另写新草稿重新发送，该操作会创建新草稿与新作业并重走全部门禁。
+### 待确认表
 
-## 6. 失败处理、零正文审计与安全提示
-
-- **会话与权限错误**：收到 401/会话失效时，Client 清空内存视图与敏感状态、停止自动保存与倒计时，Host 不沿用旧身份；收到 403/跨账号请求时，Host 直接拒绝且不泄露对象是否存在；收到 409 冲突时，UI 保留本地文本供复制或重载，绝不伪装成已保存或已发送。
-- **DLP 阻断与降级**：命中 `hard` 时仅展示通用中文原因与稳定规则类别，不回显原文，也不提供“仍然发送”；命中 `confirm` 时仅展示脱敏命中摘要供用户确认；规则加载/扫描异常或内容截断一律返回 `SAFETY_UNAVAILABLE` 并禁用发送。
-- **零正文审计**：审计事件只记录时间、账号伪标识、动作名、结果与稳定错误码、草稿/作业 ID、摘要前缀、规则集版本与数量计数；严禁写入主题、邮箱地址、文件夹名、正文、附件名、原文摘要或凭据。
-
-## 7. 与其他模块的边界
-
-- **模块 1/2**：写信窗只复用面板槽位、容器断点与列表读取结果，不修改宿主 URL 或全局路由。
-- **模块 6**：提供共享 DLP 适配、IAM 与传输错误分类；真实投递与对账依赖 M0 宿主认证桥，未就绪时禁用真实发信。
-- **模块 8**：定义 V1.0 唯一实施合同（API、DDL、摘要、状态机、配置与验收），本文与其冲突处一律以模块 8 为准。
-- **模块 4/5/7/9**：均为非 V1 规划存档，本模块不调用其能力，也不引入 AI、模板、Agent 工具或旧 CLI。
-
-## 8. V1.0 验收线索（待执行目标）
-
-- **`V1-M1-03`**：草稿 CAS 与 `draftDigest` 固定向量；受保护策略默认 `ready` 空名单、版本冲突 `409` 与 `reset` 审计；DLP `hard`/`confirm`/`skipped`/`truncated` 行为；单一确认的 TTL、摘要漂移、重复消费与跨账号拒绝。
-- **`V1-M1-04`**：`undoDelayMs`（`0`/`4500`/`10000`）取消与到期竞态、唯一 `attempt`、重启不补发、`sending` 崩溃转 `sent_unknown`、只读对账强证据转 `sent`、零正文审计，以及 UI/API 无撤回/审批队列/AI 入口。
-- **`V1-M1-06`**：14 级收件人排序确定性、零输入推荐与同组共现、5 级组织亲近度、`pinyin-pro` 高亮、跨栏重复提示、同名 chip 消歧、显式绑定、垃圾邮件零污染候选，以及无 OAB 能力时平滑降级为纯本地排序。
-- 完整测试命令与准出标准见[模块 8 §3、§10](08-v1-implementation-contract.md#3-唯一里程碑与门禁)。
+| 编号 | 具体问题 | 回答责任方 | 截止门禁 |
+| --- | --- | --- | --- |
+| `040C-Q1` | 默认撤销延迟 `4500ms` 与 `dispatch_before` 宽限窗（当前 `cancelBefore + 60s`）在低配终端唤醒场景下的体验阈值 | DSH 平台组 / 产品负责人 | M1 集成测试前 |
