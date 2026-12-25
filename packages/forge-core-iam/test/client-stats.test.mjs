@@ -44,6 +44,7 @@ async function mount(t, month = '2026-12') {
   let closed = false;
   return {
     calendar: () => find(panel.render(), 'div', 'fiam-stat-grid').children,
+    tokens: () => find(panel.render(), 'dl', 'fiam-stat-card fiam-stat-tokens').children,
     requests, advance: panel.advanceTime, text: () => panel.text(panel.render()), refresh: () => find(panel.render(), 'button').props.onClick(),
     period: value => find(panel.render(), 'segments').props.onChange(value),
     setAnswer: fn => { answer = fn; },
@@ -124,8 +125,8 @@ test('usage statistics keeps four overview metrics for every period and omits ga
     p.period(period);
     assert.match(p.text(), /使用统计更新于/);
     assert.match(p.text(), period === 'today'
-      ? /本机 Token 用量1,300输入1,000其中缓存命中200输出300/
-      : /本机 Token 用量2,600输入2,000其中缓存命中400输出600/);
+      ? /本机 Token 用量1,300输入1,000输出300缓存命中率20\.0%/
+      : /本机 Token 用量2,600输入2,000输出600缓存命中率20\.0%/);
     const overview = p.text().split('使用概览').at(-1).split('Token 活动')[0];
     assert.match(overview, /新建会话.*发送消息.*处理总时长.*技能数/);
     assert.doesNotMatch(overview, /完成轮次|工具调用|技能触发|NaN/);
@@ -138,6 +139,39 @@ test('usage statistics keeps four overview metrics for every period and omits ga
   assert.equal(p.requests.length, 1);
 });
 
+test('large token counts are static compact text and the calendar uses the same units', async t => {
+  const p = await mount(t);
+  p.setAnswer(() => Response.json({ ...summary, localActivity: {
+    today: '2026-12-15', days: { '2026-12-15': { input: 123456789, output: 123456, cacheRead: 98765432 } },
+  } }));
+  await p.refresh();
+  assert.match(p.text(), /本机 Token 用量1\.24亿输入1\.23亿输出12\.3万缓存命中率80\.0%/);
+  for (const cell of p.tokens()) {
+    const value = find(cell, 'dd');
+    assert.equal(typeof value.children[0], 'string');
+    assert.equal(value.props.title, undefined);
+    assert.equal(value.props.onClick, undefined);
+  }
+  const today = p.calendar().find(c => c.children?.[0]?.props['aria-current']);
+  assert.equal(today.props.label, '2026年12月15日\n1.24亿 Token');
+  assert.equal(today.children[0].props['aria-label'], today.props.label);
+});
+
+test('cache hit rate uses the period sums, including all input, and distinguishes zero hits from zero input', async t => {
+  const p = await mount(t);
+  p.setAnswer(() => Response.json({ ...summary, localActivity: {
+    today: '2026-12-15', days: {
+      '2026-12-14': { input: 30000, output: 0, cacheRead: 30000 },
+      '2026-12-15': { input: 10000, output: 9999, cacheRead: 0 },
+    },
+  } }));
+  await p.refresh();
+  assert.match(p.text(), /本机 Token 用量5万输入4万输出9,999缓存命中率75\.0%/);
+  p.period('today');
+  assert.match(p.text(), /本机 Token 用量2万输入1万输出9,999缓存命中率0\.0%/);
+  assert.equal(p.requests.length, 2);
+});
+
 test('period totals include the first Beijing date and exclude older days across the new year', async t => {
   const p = await mount(t);
   const day = { input: 10, output: 2, cacheRead: 6 };
@@ -147,11 +181,11 @@ test('period totals include the first Beijing date and exclude older days across
     },
   } }));
   await p.refresh();
-  assert.match(p.text(), /本机 Token 用量24输入20其中缓存命中12输出4/);
+  assert.match(p.text(), /本机 Token 用量24输入20输出4缓存命中率60\.0%/);
   p.period('today');
-  assert.match(p.text(), /本机 Token 用量12输入10其中缓存命中6输出2/);
+  assert.match(p.text(), /本机 Token 用量12输入10输出2缓存命中率60\.0%/);
   p.period('last30Days');
-  assert.match(p.text(), /本机 Token 用量48输入40其中缓存命中24输出8/);
+  assert.match(p.text(), /本机 Token 用量48输入40输出8缓存命中率60\.0%/);
   assert.equal(p.requests.length, 2);
 });
 
@@ -227,16 +261,16 @@ test('local activity survives ES failure and never falls back to zeros on a read
   await p.refresh();
   assert.match(todayLabel(), /\n37 Token$/);
   assert.match(p.text(), /概览刷新失败/);
-  assert.match(p.text(), /本机 Token 用量37输入30其中缓存命中15输出7/);
+  assert.match(p.text(), /本机 Token 用量37输入30输出7缓存命中率50\.0%/);
   p.setAnswer(() => Response.json({ ...summary, localActivity: null }));
   await p.refresh();
   assert.match(p.text(), /暂时无法读取本机记录/);
-  assert.match(p.text(), /本机 Token 用量—输入—其中缓存命中—输出—/);
+  assert.match(p.text(), /本机 Token 用量—输入—输出—缓存命中率—/);
   assert.match(p.text(), /完成轮次7/);
   p.setAnswer(() => Response.json({ ...summary, localActivity: { today: '2026-12-15', days: {} } }));
   await p.refresh();
   assert.match(todayLabel(), /\n0 Token$/);
-  assert.match(p.text(), /本机 Token 用量0输入0其中缓存命中0输出0/);
+  assert.match(p.text(), /本机 Token 用量0输入0输出0缓存命中率—/);
   await p.change({ state: 'ready', signedIn: true, sessionBinding: 'login-b' });
   assert.match(p.text(), /账号状态已变化/);
   assert.doesNotMatch(p.text(), /完成轮次7/);
@@ -270,13 +304,13 @@ test('an ES read denial explains the missing overview and keeps local Tokens', a
   }, { status: 503 }));
   await p.refresh();
   assert.match(p.text(), /统计账号没有查询权限/);
-  assert.match(p.text(), /本机 Token 用量30输入20其中缓存命中1输出10/);
+  assert.match(p.text(), /本机 Token 用量30输入20输出10缓存命中率5\.0%/);
   p.setAnswer(() => Response.json({
     error: { code: 'STATS_INDEX_UNAVAILABLE' },
     localActivity: { today: '2026-12-15', days: { '2026-12-15': { input: 20, output: 10, cacheRead: 1 } } },
   }, { status: 503 }));
   await p.refresh();
   assert.match(p.text(), /请联系管理员检查统计索引和读取权限/);
-  assert.match(p.text(), /本机 Token 用量30输入20其中缓存命中1输出10/);
+  assert.match(p.text(), /本机 Token 用量30输入20输出10缓存命中率5\.0%/);
   assert.doesNotMatch(p.text(), /完成轮次7/);
 });

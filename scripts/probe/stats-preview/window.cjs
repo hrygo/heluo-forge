@@ -67,7 +67,7 @@ async function start() {
   assert.equal(await run("document.querySelector('.fiam-stat-heading h2').textContent"), '使用统计');
   assert.doesNotMatch(await run("document.querySelector('.fiam-stats').innerText"), /Token 消耗|预算|输入占比|示例/);
   const usage = () => run("[...document.querySelectorAll('.fiam-stat-tokens dd')].map(el => el.textContent)");
-  assert.deepEqual(await usage(), ['0', '0', '0', '0']);
+  assert.deepEqual(await usage(), ['0', '0', '0', '—']);
   if (!smoke) return;
   const capture = async name => {
     await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
@@ -140,11 +140,13 @@ async function start() {
   assert.equal((await recordedEvent)[0].type, 'stats-probe-recorded');
   await click('.fiam-stat-refresh');
   await until("document.querySelector('.fiam-stat-refresh')?.disabled === false");
-  const recorded = "document.querySelector('.fiam-stat-day[aria-current]')?.getAttribute('aria-label').endsWith('1,300 Token')";
+  const recorded = "document.querySelector('.fiam-stat-day[aria-current]')?.getAttribute('aria-label').endsWith('1.03亿 Token')";
   await until(recorded);
-  assert.deepEqual(await usage(), ['1,300', '1,000', '200', '300']);
+  const expectedUsage = ['1.03亿', '1亿', '300万', '20.0%'];
+  assert.deepEqual(await usage(), expectedUsage);
+  assert.equal(await run("!!document.querySelector('.fiam-stat-tokens :is(button, [title])')"), false);
   await click('.fiam-stat-day[aria-current]');
-  await until("document.querySelector('[role=tooltip]')?.textContent.endsWith('1,300 Token')");
+  await until("document.querySelector('[role=tooltip]')?.textContent.endsWith('1.03亿 Token')");
   await capture('activity');
   await click('.fiam-stat-day[aria-current]');
   await until("!document.querySelector('[role=tooltip]')");
@@ -156,7 +158,7 @@ async function start() {
   await run(section('使用统计') + '.click()');
   await until("!!document.querySelector('.fiam-stat-heading time')");
   await until(recorded);
-  assert.deepEqual(await usage(), ['1,300', '1,000', '200', '300']);
+  assert.deepEqual(await usage(), expectedUsage);
   assert.equal(queries, 3);
   window.setSize(960, 640);
   await capture('compact');

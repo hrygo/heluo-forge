@@ -1675,7 +1675,7 @@ window.__ModuleLoader__.load({
         gap: 12px; background: linear-gradient(110deg,color-mix(in srgb,var(--accent) 7%,var(--surface)),var(--surface) 65%); }
       .fiam-stat-tokens dt { font-size: 13px; color: var(--soft); }
       .fiam-stat-tokens dd { font-size: clamp(15px,3.2cqi,19px); font-weight: 600; line-height: 1.3;
-        margin-top: 6px; overflow-wrap: anywhere; letter-spacing: -.02em; }
+        margin-top: 6px; white-space: nowrap; letter-spacing: -.02em; }
       .fiam-stat-tokens > div:first-child { border-inline-end: var(--stroke) solid var(--line); padding-inline-end: 10px; }
       .fiam-stat-tokens > div:first-child dt { color: inherit; display: flex; align-items: center; gap: 6px; font-weight: 500; }
       .fiam-stat-tokens > div:first-child dd { font-size: clamp(22px,4.7cqi,28px); }
@@ -1740,6 +1740,11 @@ window.__ModuleLoader__.load({
         .fiam-stat-models th > span { display: block; }
         .fiam-stat-models td:last-child { white-space: normal; }
         .fiam-stat-models table { table-layout: fixed; }
+      }
+      @container (max-width: 299px) {
+        .fiam-stat-tokens { grid-template-columns: minmax(0,1fr); }
+        .fiam-stat-tokens > div:not(:first-child) { display: flex; align-items: center; justify-content: space-between; }
+        .fiam-stat-tokens > div:not(:first-child) dd { margin-top: 0; }
       }
       @media (prefers-reduced-motion: no-preference) {
         .fiam-stat-day { transition: outline-color 100ms; }
@@ -5672,6 +5677,8 @@ window.__ModuleLoader__.load({
       { value: 'last30Days', label: '近 30 天', days: 30 },
     ];
     const statsNumber = n => n.toLocaleString('zh-CN');
+    const compactTokens = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumSignificantDigits: 3, useGrouping: false });
+    const statsTokens = n => n < 10_000 ? statsNumber(n) : compactTokens.format(n);
     const statsPercent = (n, total) => total > 0 ? (100 * n / total).toFixed(1) + '%' : '—';
     const statsDuration = ms => ms == null ? '—' : (ms / 1000).toFixed(1) + ' 秒';
     const statsModelNames = {
@@ -5791,10 +5798,12 @@ window.__ModuleLoader__.load({
         }
       }
       const metric = (name, value, icon) => h('div', null,
-        h('dt', null, icon, name), h('dd', null, activity ? statsNumber(value) : '—'));
+        h('dt', null, icon, name), h('dd', null, activity ? value : '—'));
+      // Local input already includes the cached tokens. Weight by the whole period's input.
       return h('dl', { className: 'fiam-stat-card fiam-stat-tokens' },
-        metric('本机 Token 用量', statsTokenTotal(counts), statsGlyph('tokens')),
-        metric('输入', counts.input), metric('其中缓存命中', counts.cacheRead), metric('输出', counts.output));
+        metric('本机 Token 用量', statsTokens(statsTokenTotal(counts)), statsGlyph('tokens')),
+        metric('输入', statsTokens(counts.input)), metric('输出', statsTokens(counts.output)),
+        metric('缓存命中率', statsPercent(counts.cacheRead, counts.input)));
     }
 
     function statsHeatmap(activity, Tooltip, pending) {
@@ -5821,7 +5830,7 @@ window.__ModuleLoader__.load({
         }
         const date = new Date(start + i * dayMs).toISOString().slice(0, 10);
         const value = date <= today && days[date] ? statsTokenTotal(days[date]) : 0;
-        const label = date.replace(/^(\d+)-(\d+)-(\d+)$/, '$1年$2月$3日') + '\n' + statsNumber(value) + ' Token';
+        const label = date.replace(/^(\d+)-(\d+)-(\d+)$/, '$1年$2月$3日') + '\n' + statsTokens(value) + ' Token';
         const level = !value ? 0 : positive[0] === positive.at(-1) ? 3 : 1 + limits.filter(limit => value > limit).length;
         if (date.endsWith('-01')) months.push(h('span', { key: date, style: { gridColumn: column } }, Number(date.slice(5, 7)) + '月'));
         return h(Tooltip, { key: date, label, portal: true, side: 'top', openOnClick: true },
