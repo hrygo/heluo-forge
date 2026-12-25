@@ -802,8 +802,6 @@
       "policy": "issue #1050",
       "consumers": [
         ".github/release.yml",
-        "packages/forge-plugin-ppt-report/src/snapshot.mjs",
-        "packages/forge-plugin-ppt-report/test/helpers/snapshot-fixture.mjs",
         "scripts/changelog.mjs",
         "scripts/lib/changelog.mjs",
         "scripts/lib/release-manifest.mjs",

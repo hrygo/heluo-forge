@@ -241,10 +241,8 @@ test('every extension besides the enterprise base is one role of the list: the e
   assert.equal(provenance.archiveSha256, pptArchive.sha256);
   assert.equal(provenance.archiveBytes, pptArchive.bytes.length);
   assert.equal(provenance.skillName, 'sample-report');
-  assert.match(provenance.bundleSha256, /^[0-9a-f]{64}$/u);
-  assert.equal(provenance.adaptations.length, 1);
-  assert.ok(provenance.adaptations[0].includes('fontTools'));
-  assert.ok(provenance.adaptations[0].includes('逐字节保留'));
+  assert.equal(provenance.fontToolsInjected, true);
+  assert.equal(provenance.fontToolsVersion, '4.66.1');
   // Unpack the shipped plugin tarball and admit the injected snapshot as the desktop will.
   const unpacked = temp(t, 'ppt-report-unpacked-');
   for (const [path, content] of pptReportFiles) {
@@ -252,10 +250,9 @@ test('every extension besides the enterprise base is one role of the list: the e
     mkdirSync(join(target, '..'), { recursive: true });
     writeFileSync(target, content);
   }
-  const admitted = validateAndLoadPptReportSnapshot(join(unpacked, 'upstream'), { sourceManifestPath: join(unpacked, 'source.json') });
+  const admitted = validateAndLoadPptReportSnapshot(join(unpacked, 'upstream'));
   assert.equal(admitted.skill.name, 'sample-report');
   assert.equal(admitted.version, '24.1.1');
-  assert.equal(admitted.source.archiveSha256, pptArchive.sha256);
   // Without the plugin in the list the build inputs have no recipient: they are named among
   // the keys left out and never reach the enterprise base.
   const unlistedSource = readReleaseConfiguration({

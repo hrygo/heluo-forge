@@ -16,7 +16,7 @@ const ASSEMBLED = new WeakMap();
  * Mount the bundled ppt-report SkillProvider onto the DSH `skills` service.
  *
  * @param {{skills?: {registerProvider?: Function}, effect?: Function}} ctx
- * @param {{snapshotDir?: string, adapterDocPath?: string, requireSourceManifest?: boolean}} [config]
+ * @param {{snapshotDir?: string}} [config]
  * @returns {(() => void) | undefined}
  */
 export function apply(ctx, config = {}) {
@@ -31,8 +31,6 @@ export function apply(ctx, config = {}) {
 
   const provider = createPptReportSkillProvider({
     snapshotDir: config?.snapshotDir,
-    adapterDocPath: config?.adapterDocPath,
-    requireSourceManifest: config?.requireSourceManifest,
   });
 
   const unregister = skills.registerProvider(() => provider);

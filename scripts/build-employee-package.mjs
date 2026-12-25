@@ -831,7 +831,6 @@ function buildDesktopExtension({
       || provenance.archiveSha256 !== pptReportArchive.pointer.sha256
       || !Number.isSafeInteger(provenance.archiveBytes)
       || provenance.archiveBytes <= 0
-      || !SHA256_HEX.test(provenance.bundleSha256 ?? '')
       || typeof provenance.skillName !== 'string'
       || provenance.skillName.trim() === ''
     ) {

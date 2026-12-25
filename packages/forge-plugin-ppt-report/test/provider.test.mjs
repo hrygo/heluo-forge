@@ -5,11 +5,9 @@ import test from 'node:test';
 
 import { apply } from '../src/index.mjs';
 import {
-  ADAPTER_DOC_RELATIVE_PATH,
   BUNDLED_SKILL_RANK,
   buildAdapterNotice,
   createPptReportSkillProvider,
-  DEFAULT_ADAPTER_DOC,
   invocationPolicyFor,
   PROVIDER_NAME,
   SOURCE_NAME,
@@ -57,21 +55,18 @@ test('provider.get accepts candidate, name and locator forms, prepends the notic
   const fixture = createSyntheticInstalledSnapshot(t);
   const provider = createPptReportSkillProvider({ snapshotDir: fixture.snapshotDir });
   const [candidate] = await provider.list();
-  const notice = buildAdapterNotice({ source: provider.snapshot.source });
+  const notice = buildAdapterNotice(provider.snapshot.version);
   const loaded = await provider.get(candidate);
 
   assert.equal(loaded.name, candidate.name);
   assert.equal(loaded.content, `${notice}\n\n${provider.snapshot.skill.body}`);
-  assert.ok(loaded.content.startsWith('> **DSH Runtime Adapter Notice**\n'));
+  assert.ok(loaded.content.startsWith('> **DSH 运行提示**\n'));
   assert.ok(loaded.content.includes('24.1.1'));
-  assert.ok(loaded.content.includes(ADAPTER_DOC_RELATIVE_PATH));
   assert.ok(loaded.content.includes('load_workspace_dependencies'));
   assert.ok(loaded.content.includes('python3'));
-  assert.ok(loaded.content.includes('scripts/fontTools'));
-  assert.ok(loaded.content.includes('tests/fixtures/'));
   assert.ok(loaded.content.includes('ask_user_question'));
   assert.ok(loaded.content.includes('multi_select: false'));
-  assert.equal(loaded.content.includes(DEFAULT_ADAPTER_DOC), false, 'notice must not leak a host-local absolute path');
+  assert.equal(loaded.content.includes(fixture.packageRoot), false, 'notice must not leak a host-local absolute path');
   assert.equal(loaded.content.includes(['', 'Users', ''].join('/')), false);
 
   assert.equal((await provider.get('sample-report')).content, loaded.content);
@@ -84,20 +79,11 @@ test('provider.get accepts candidate, name and locator forms, prepends the notic
   assert.equal(await provider.get(null), undefined);
 });
 
-test('provider fails closed when its snapshot or DSH adapter guide is missing', (t) => {
+test('provider fails closed when its snapshot is missing', (t) => {
   assert.throws(
     () => createPptReportSkillProvider({ snapshotDir: join(createTempDir(t), 'missing') }),
     (error) => error instanceof PptReportSnapshotError
       && error.code === PPT_REPORT_ERROR_CODES.SNAPSHOT_MISSING,
-  );
-  const fixture = createSyntheticInstalledSnapshot(t);
-  assert.throws(
-    () => createPptReportSkillProvider({
-      snapshotDir: fixture.snapshotDir,
-      adapterDocPath: join(createTempDir(t), 'missing.md'),
-    }),
-    (error) => error instanceof PptReportSnapshotError
-      && error.code === PPT_REPORT_ERROR_CODES.SNAPSHOT_INVALID,
   );
 });
 

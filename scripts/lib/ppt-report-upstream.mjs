@@ -1,12 +1,10 @@
 /**
  * Build-time acquisition and materialization of the upstream PPT report skill.
  *
- * The repository carries only the generic plugin shell. A release build fetches
- * the original `.skill` archive from a release asset in a dedicated private
- * GitHub repository named by the release configuration document, confirms the
- * asset is not publicly reachable, verifies its SHA-256, safely extracts it,
- * and materializes a read-only snapshot for the installed plugin. Nothing from
- * the archive is written to the source checkout.
+ * The private release asset is treated as opaque upstream content: its bytes
+ * are verified, unzipped safely, and copied to their original paths. The only
+ * added runtime is the small MIT fontTools subset needed by the skill when the
+ * desktop's bundled Python does not provide it.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -24,10 +22,9 @@ import { dirname, join, resolve } from 'node:path';
 import {
   FONTTOOLS_PATH,
   FONTTOOLS_VERSION,
-  PPT_REPORT_ERROR_CODES,
   PptReportSnapshotError,
+  PPT_REPORT_ERROR_CODES,
   SOURCE_SCHEMA,
-  snapshotSummary,
   validateAndLoadPptReportSnapshot,
 } from '../../packages/forge-plugin-ppt-report/src/snapshot.mjs';
 import { readZipEntries } from './zip-archive.mjs';
@@ -60,7 +57,6 @@ const ASSET_ID_PATTERN = /^[1-9][0-9]{0,19}$/u;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
 const VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/u;
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
-const FORBIDDEN_SEGMENTS = new Set(['.git', '.venv', '__pycache__', 'coverage', 'node_modules', 'test', 'tests']);
 
 function fail(code, message, details = undefined) {
   throw new PptReportUpstreamError(code, message, details);
@@ -79,49 +75,36 @@ export function parsePptReportRepository(value) {
   if (
     typeof value !== 'string'
     || !REPOSITORY_PATTERN.test(value)
-    || /\s/u.test(value)
     || value.split('/').some((part) => part === '.' || part === '..')
   ) {
-    fail(
-      PPT_REPORT_UPSTREAM_ERROR_CODES.POINTER_INVALID,
-      'must be a GitHub repository in owner/name form',
-      { field: 'repository' },
-    );
+    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.POINTER_INVALID, 'must be a GitHub repository in owner/name form', { field: 'repository' });
   }
   return value;
 }
 
 /** Validate the compact pointer stored in the release configuration document. */
 export function parsePptReportArchivePointer(value) {
-  if (!isRecord(value)) fail(PPT_REPORT_UPSTREAM_ERROR_CODES.POINTER_INVALID, 'ppt-report archive pointer must be an object', { field: 'assetId' });
+  if (!isRecord(value)) {
+    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.POINTER_INVALID, 'ppt-report archive pointer must be an object', { field: 'assetId' });
+  }
   const expected = ['assetId', 'sha256', 'version'];
   const keys = Object.keys(value).sort();
   if (keys.length !== expected.length || keys.some((key, index) => key !== expected[index])) {
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.POINTER_INVALID, 'ppt-report archive pointer has an invalid field set', { field: 'assetId' });
   }
-  if (typeof value.assetId !== 'string' || !ASSET_ID_PATTERN.test(value.assetId) || /[\r\n]/u.test(value.assetId)) {
+  if (typeof value.assetId !== 'string' || !ASSET_ID_PATTERN.test(value.assetId)) {
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.POINTER_INVALID, 'must be a positive decimal GitHub Release asset ID', { field: 'assetId' });
   }
-  if (typeof value.sha256 !== 'string' || !SHA256_PATTERN.test(value.sha256) || /[\r\n]/u.test(value.sha256)) {
+  if (typeof value.sha256 !== 'string' || !SHA256_PATTERN.test(value.sha256)) {
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.POINTER_INVALID, 'must be 64 lowercase hexadecimal characters', { field: 'sha256' });
   }
-  if (typeof value.version !== 'string' || !VERSION_PATTERN.test(value.version) || /[\r\n]/u.test(value.version)) {
+  if (typeof value.version !== 'string' || !VERSION_PATTERN.test(value.version)) {
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.POINTER_INVALID, 'must be a three-part version such as 1.2.3', { field: 'version' });
   }
   return Object.freeze({ assetId: value.assetId, sha256: value.sha256, version: value.version });
 }
 
 async function readCappedBody(response, maxBytes, assetId) {
-  const lengthHeader = response?.headers?.get?.('content-length');
-  if (lengthHeader !== undefined && lengthHeader !== null && lengthHeader !== '') {
-    const declared = Number(lengthHeader);
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      fail(
-        PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID,
-        `GitHub Release asset ${assetId} exceeds the ${maxBytes}-byte archive budget`,
-      );
-    }
-  }
   if (response?.body === null || response?.body === undefined || typeof response.body.getReader !== 'function') {
     let bytes;
     try {
@@ -130,10 +113,7 @@ async function readCappedBody(response, maxBytes, assetId) {
       fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} could not be read`);
     }
     if (bytes.length === 0 || bytes.length > maxBytes) {
-      fail(
-        PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID,
-        `GitHub Release asset ${assetId} is empty or exceeds the ${maxBytes}-byte archive budget`,
-      );
+      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `GitHub Release asset ${assetId} is empty or exceeds the ${maxBytes}-byte budget`);
     }
     return bytes;
   }
@@ -147,11 +127,8 @@ async function readCappedBody(response, maxBytes, assetId) {
       const chunk = Buffer.from(value);
       total += chunk.length;
       if (total > maxBytes) {
-        try { await reader.cancel(); } catch { /* the size refusal is the outcome */ }
-        fail(
-          PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID,
-          `GitHub Release asset ${assetId} exceeds the ${maxBytes}-byte archive budget`,
-        );
+        try { await reader.cancel(); } catch { /* size refusal is the outcome */ }
+        fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `GitHub Release asset ${assetId} exceeds the ${maxBytes}-byte budget`);
       }
       chunks.push(chunk);
     }
@@ -159,7 +136,7 @@ async function readCappedBody(response, maxBytes, assetId) {
     if (error instanceof PptReportUpstreamError) throw error;
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} could not be read`);
   } finally {
-    try { reader.releaseLock?.(); } catch { /* nothing left to release */ }
+    try { reader.releaseLock?.(); } catch { /* already released */ }
   }
   if (total === 0) {
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `GitHub Release asset ${assetId} is empty`);
@@ -167,11 +144,6 @@ async function readCappedBody(response, maxBytes, assetId) {
   return Buffer.concat(chunks, total);
 }
 
-/**
- * A public repository exposes assets of published Releases to everyone. Probe
- * without credentials first: a private repository or an unpublished draft
- * Release answers 404, while a publicly reachable asset redirects or succeeds.
- */
 async function assertAssetNotPublic({ assetId, repository, fetchImpl, apiBase }) {
   const url = `${apiBase.replace(/\/$/u, '')}/repos/${repository}/releases/assets/${assetId}`;
   let response;
@@ -189,27 +161,20 @@ async function assertAssetNotPublic({ assetId, repository, fetchImpl, apiBase })
   }
   const status = Number.isInteger(response?.status) ? response.status : 'unknown';
   if (status >= 200 && status < 400) {
-    try { await response.body?.cancel?.(); } catch { /* the refusal is the outcome */ }
-    fail(
-      PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED,
-      `GitHub Release asset ${assetId} is publicly reachable; store it in a private repository`,
-    );
+    try { await response.body?.cancel?.(); } catch { /* refusal is the outcome */ }
+    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} is publicly reachable; store it in a private repository`);
   }
   if (status !== 404) {
-    try { await response?.body?.cancel?.(); } catch { /* the refusal is the outcome */ }
-    fail(
-      PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED,
-      `GitHub Release asset ${assetId} privacy could not be confirmed (HTTP ${status})`,
-    );
+    try { await response?.body?.cancel?.(); } catch { /* refusal is the outcome */ }
+    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} privacy could not be confirmed (HTTP ${status})`);
   }
-  try { await response?.body?.cancel?.(); } catch { /* nothing left to release */ }
+  try { await response?.body?.cancel?.(); } catch { /* already consumed */ }
 }
 
 /**
- * Download one private GitHub Release asset from the configured repository. The
- * token and the response body never appear in a refusal message. Unless the caller
- * explicitly opts out for a unit test, an unauthenticated probe must answer
- * 404 before the authenticated download runs.
+ * Download one private GitHub Release asset. A token-free probe must answer 404
+ * before the authenticated download runs; token and response bodies never
+ * appear in errors.
  */
 export async function downloadGithubReleaseAsset({
   assetId,
@@ -251,32 +216,6 @@ export async function downloadGithubReleaseAsset({
   return readCappedBody(response, maxBytes, assetId);
 }
 
-function cleanArchivePath(rawPath) {
-  if (typeof rawPath !== 'string' || rawPath === '' || rawPath.includes('\0') || rawPath.includes('\\')) {
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, 'archive contains an unsafe member path');
-  }
-  if (rawPath.startsWith('/')) {
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `archive contains an absolute member path: ${rawPath}`);
-  }
-  const parts = rawPath.split('/');
-  if (parts.some((part) => part === '' || part === '.' || part === '..')) {
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `archive contains an unsafe member path: ${rawPath}`);
-  }
-  return rawPath;
-}
-
-function isMacMetadata(path) {
-  return path === '__MACOSX' || path.startsWith('__MACOSX/') || path.endsWith('/.DS_Store') || path === '.DS_Store';
-}
-
-/** The upstream skill's runtime data lives in `tests/fixtures/` and stays untouched. */
-function runtimeFixtureParts(rel) {
-  if (rel === 'tests' || rel === 'tests/fixtures' || rel.startsWith('tests/fixtures/')) {
-    return rel.split('/').slice(2);
-  }
-  return rel.split('/');
-}
-
 function walkFiles(root, prefix = '') {
   const files = [];
   for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -287,10 +226,8 @@ function walkFiles(root, prefix = '') {
       fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `vendored fontTools contains a symlink: ${rel}`);
     }
     if (stats.isDirectory()) {
-      if (FORBIDDEN_SEGMENTS.has(entry.name) || entry.name === '__pycache__') continue;
       files.push(...walkFiles(full, rel));
     } else if (stats.isFile()) {
-      if (entry.name === '.DS_Store' || entry.name.endsWith('.pyc')) continue;
       files.push(rel);
     } else {
       fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `vendored fontTools contains a non-regular entry: ${rel}`);
@@ -301,17 +238,20 @@ function walkFiles(root, prefix = '') {
 
 function assertCleanDestination(destination) {
   const dest = resolve(destination);
-  if (!existsSync(dest)) return dest;
-  const stats = lstatSync(dest);
-  if (!stats.isDirectory() || readdirSync(dest).length > 0) {
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, 'PPT report snapshot destination must not already exist or be non-empty');
+  if (existsSync(dest)) {
+    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, 'PPT report snapshot destination must not exist');
   }
   return dest;
 }
 
+function normalizedArchivePath(path) {
+  return path.startsWith('./') ? path.slice(2) : path;
+}
+
 /**
- * Extract a verified `.skill` archive into a clean snapshot directory.
- * Returns the provenance manifest that the build writes beside the package.
+ * Safely extract a verified `.skill` archive into a clean snapshot directory.
+ * All upstream files keep their original relative paths and bytes; only the
+ * missing fontTools runtime is added.
  */
 export function extractAndStagePptReportArchive({
   archiveBytes,
@@ -348,7 +288,9 @@ export function extractAndStagePptReportArchive({
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `archive must contain 1 to ${PPT_REPORT_ARCHIVE_LIMITS.entries} entries`);
   }
 
-  const fileEntries = entries.filter((entry) => !entry.directory && !isMacMetadata(entry.path));
+  const fileEntries = entries
+    .filter((entry) => !entry.directory)
+    .map((entry) => ({ ...entry, path: normalizedArchivePath(entry.path) }));
   if (fileEntries.length === 0) {
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, 'archive contains no regular files');
   }
@@ -356,24 +298,18 @@ export function extractAndStagePptReportArchive({
   let rootPrefix = '';
   if (!fileEntries.some((entry) => entry.path === 'SKILL.md')) {
     const tops = new Set(fileEntries.map((entry) => entry.path.split('/')[0]));
-    if (tops.size !== 1) {
+    const top = [...tops][0];
+    if (tops.size !== 1 || !fileEntries.some((entry) => entry.path === `${top}/SKILL.md`)) {
       fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, 'archive must contain SKILL.md at its root or under one top-level directory');
     }
-    const top = [...tops][0];
     rootPrefix = `${top}/`;
-    if (!fileEntries.every((entry) => entry.path.startsWith(rootPrefix))) {
-      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, 'archive top-level directory contains an unexpected path');
-    }
   }
 
   const files = new Map();
   for (const entry of fileEntries) {
-    const rel = cleanArchivePath(rootPrefix === '' ? entry.path : entry.path.slice(rootPrefix.length));
-    if (runtimeFixtureParts(rel).some((part) => FORBIDDEN_SEGMENTS.has(part))) {
-      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `archive contains a non-release path: ${rel}`);
-    }
-    if (rel === '.DS_Store' || rel.endsWith('/.DS_Store') || rel.endsWith('.pyc') || /\.test\.[cm]?js$/u.test(rel)) {
-      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `archive contains a non-release file: ${rel}`);
+    const rel = rootPrefix === '' ? entry.path : entry.path.slice(rootPrefix.length);
+    if (rel === '' || rel.startsWith('/') || rel.split('/').includes('..')) {
+      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, 'archive contains an invalid upstream path');
     }
     if (files.has(rel)) {
       fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `archive contains duplicate path: ${rel}`);
@@ -381,19 +317,15 @@ export function extractAndStagePptReportArchive({
     files.set(rel, Buffer.from(entry.content));
   }
 
-  if (!existsSync(fontToolsDir) || !lstatSync(fontToolsDir).isDirectory()) {
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, 'vendored fontTools directory is missing from the build checkout');
+  const upstreamHasFontTools = [...files.keys()].some((rel) => rel.startsWith(`${FONTTOOLS_PATH}/`));
+  if (!upstreamHasFontTools) {
+    if (!existsSync(fontToolsDir) || !lstatSync(fontToolsDir).isDirectory()) {
+      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, 'vendored fontTools directory is missing from the build checkout');
+    }
+    for (const rel of walkFiles(fontToolsDir)) {
+      files.set(`${FONTTOOLS_PATH}/${rel}`, readFileSync(join(fontToolsDir, ...rel.split('/'))));
+    }
   }
-  if ([...files.keys()].some((rel) => rel.startsWith(`${FONTTOOLS_PATH}/`))) {
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, 'upstream archive already contains scripts/fontTools; resolve the vendored runtime conflict before building');
-  }
-  for (const rel of walkFiles(fontToolsDir)) {
-    files.set(`${FONTTOOLS_PATH}/${rel}`, readFileSync(join(fontToolsDir, rel)));
-  }
-
-  const adaptations = [
-    `仅追加注入 ${FONTTOOLS_PATH}/（fontTools ${FONTTOOLS_VERSION} 最小 MIT 运行子集），补足内置 Python 的离线渲染依赖；归档内原有文件逐字节保留。`,
-  ];
 
   const dest = assertCleanDestination(destination);
   const parent = dirname(dest);
@@ -406,20 +338,18 @@ export function extractAndStagePptReportArchive({
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, content, { mode: 0o644 });
     }
-
     let loaded;
     try {
-      loaded = validateAndLoadPptReportSnapshot(staging, { requireSourceManifest: false });
+      loaded = validateAndLoadPptReportSnapshot(staging);
     } catch (error) {
       if (error instanceof PptReportSnapshotError) {
-        fail(PPT_REPORT_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, error.message, { snapshotCode: error.code, ...error.details });
+        fail(PPT_REPORT_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, error.message, { snapshotCode: error.code });
       }
       throw error;
     }
     if (loaded.version !== normalized.version) {
       fail(PPT_REPORT_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, 'archive VERSION does not match configured pptReportVersion');
     }
-    const summary = snapshotSummary(staging);
     const provenance = {
       schema: SOURCE_SCHEMA,
       source: 'github-release-asset',
@@ -428,11 +358,8 @@ export function extractAndStagePptReportArchive({
       archiveSha256: normalized.sha256,
       archiveBytes: bytes.length,
       skillName: loaded.skill.name,
-      bundleSha256: summary.sha256,
-      bundledFiles: summary.files,
-      bundledBytes: summary.bytes,
-      fontTools: { version: FONTTOOLS_VERSION, license: 'MIT', path: FONTTOOLS_PATH },
-      adaptations,
+      fontToolsInjected: !upstreamHasFontTools,
+      fontToolsVersion: upstreamHasFontTools ? null : FONTTOOLS_VERSION,
     };
     renameSync(staging, dest);
     return provenance;

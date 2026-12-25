@@ -239,7 +239,7 @@ test('structure rules catch workspace references, shipped tests and a non-execut
   assert.equal(verifyBundle(artifact(t, { manifest: false }).tarballPath).manifest, null);
 });
 
-test('only the ppt-report plugin may keep its upstream runtime data under tests/fixtures', (t) => {
+test('only the ppt-report plugin may keep its opaque upstream tree verbatim', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'forge-verify-ppt-fixture-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const tarball = join(dir, 'ppt-report.tgz');
@@ -256,20 +256,19 @@ test('only the ppt-report plugin may keep its upstream runtime data under tests/
   writeFileSync(tarball, tarStream([
     ...base('@heluo/forge-plugin-ppt-report'),
     { name: 'package/upstream/tests/fixtures/nested/page.json', body: '{}\n' },
+    { name: 'package/upstream/tests/unit.mjs', body: 'export default 1;\n' },
+    { name: 'package/upstream/tests/fixtures/unit.test.js', body: 'export default 1;\n' },
   ]));
   verdict = verifyBundle(tarball);
   assert.equal(verdict.ok, true, verdict.errors.join('\n'));
 
-  for (const extra of [
-    { name: 'package/upstream/tests/unit.mjs', body: 'export default 1;\n' },
-    { name: 'package/upstream/tests/fixtures/test/unit.mjs', body: 'export default 1;\n' },
-    { name: 'package/upstream/tests/fixtures/unit.test.js', body: 'export default 1;\n' },
-  ]) {
-    writeFileSync(tarball, tarStream([...base('@heluo/forge-plugin-ppt-report'), extra]));
-    verdict = verifyBundle(tarball);
-    assert.equal(verdict.ok, false, extra.name);
-    assert.ok(verdict.errors.some((line) => line.includes(extra.name) && line.includes('must not ship tests')), verdict.errors.join('\n'));
-  }
+  writeFileSync(tarball, tarStream([
+    ...base('@heluo/forge-plugin-ppt-report'),
+    { name: 'package/tests/shell.test.mjs', body: 'export default 1;\n' },
+  ]));
+  verdict = verifyBundle(tarball);
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.errors.some((line) => line.includes('package/tests/shell.test.mjs') && line.includes('must not ship tests')));
 
   writeFileSync(tarball, tarStream(base('@heluo/forge-plugin-another')));
   verdict = verifyBundle(tarball);
