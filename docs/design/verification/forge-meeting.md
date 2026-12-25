@@ -35,13 +35,22 @@
 | 变异验证 | 对每条新增规则做一次改动后重跑上列四份用例 | 40 项中 39 项有用例失败 | 存活的一项是「状态页可信判定」的等价变异：状态页上 `workspaceLoaded` 恒为 `false`，该子条件在现有状态机下不可达。页面用例在编写时还抓出选择器页面「打开系统设置」按钮显隐写反的一处缺陷，修复后通过 |
 | 暂存与安装包 | `node --test tests/stage-desktop-payload.test.mjs tests/build-desktop-installer.test.mjs` | 50 + 39 通过 | 选择器页面随包、逐字节一致并记入暂存记录；macOS 构建配置带屏幕录制用途声明 |
 | 桌面壳屏幕采集（真实 Electron） | `services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shell-display-capture-probe.mjs` | 30/30 成立（macOS 15.6 arm64，Electron 44.11.5） | 真实 `shell.mjs` 加合成工作台：无手势被回绝（`NO_GESTURE`）、摄像头与子框架被拒、带手势的请求打开壳的选择器（模态、加固配置、只加载壳页面、列出 21 个来源）、Esc 取消不交付、选定后页面拿到 1 路视频与 0 路音频、日志只记 `asked` 与 `granted via=shell-picker` 且不含画面名称、退出流程照常。探针把系统版本设为 macOS 14 以走壳的选择器 |
+| 插件包全量 | 在 `packages/forge-plugin-meeting/` 下 `node --test 'test/*.test.mjs'` | 88/88 通过（Node 24.22.3） | 配置 5、装配准入与身份 16、会议号与邀请链接 6、信令 10、SFU 7、会议引擎 21、客户端 14、包形状 9。会议服务以按已部署服务端源码写的替身模拟，mediasoup 设备与传输以替身代替 |
+| 生成产物与类型 | 仓库根 `node --run check:meeting` | 通过 | `lib/client.js`（582,296 字节）与 `lib/THIRD-PARTY-NOTICES.txt`（14 个包）与源码一致；`tsc --noEmit` 无错误 |
+| Client bundle 无头加载与边界 | 包内 `test/client.test.mjs`、`test/package-shape.test.mjs` | 通过 | bundle 只 `require('react')`；登记文案、样式、左侧栏入口与 `main` 面板，用宿主的 React 可渲染；不含 `alert`、`innerHTML`、`window.open` 与本机路径；`files` 之外的目录不随包，形状被改动时用例失败 |
+| 仓库级契约 | `node --test tests/brand-assets-closure.test.mjs tests/plugin-display-metadata.test.mjs tests/forge-enterprise-dependencies.test.mjs` | 8 + 34 + 6 通过 | 图标与品牌资产逐字节一致；双语文案与详情页；下游插件的底座依赖契约与底座内件不被复制 |
+| 仓库结构 | `node scripts/check-repo.mjs`、`node scripts/check-bundle-tarballs.mjs` | 通过（19 个包完成打包核对） | 根目录条目已登记；各包可打包 |
+
+用例在编写时抓出六处缺陷，均在本页证据产生之前修复：信令把数组当成事件对象、标识为空的事件也被派发；socket 已连接时没有记下「曾经连上」；进入已有人共享的房间时把共享者清空；入会超时被报成「已离开会议」；SFU 打开失败后留下半开的传输；共享可用性只判断 `getDisplayMedia` 是否存在，在浏览器里会打开系统自己的选择器。这些缺陷没有进入任何提交，因此没有保留「未修版本上失败」的对照记录；插件侧也没有像桌面壳那样逐条规则做变异验证，只有包形状用例自带一组变异证明。
 
 ## 未验项（目标环境）
 
 | 验收项 | 当前状态 | 解除判据 |
 |---|---|---|
+| 锁定版 DSH 内的装配与本机端点 | 未验证（包内用例以替身宿主覆盖 `apply()`、`auth: 'anonymous'` 路由与 `connection.admit`） | 在已安装的 `0.3.0-rc.2` Profile 中由同一企业底座放行插件行；渲染端带意图头请求 `GET /api/forge-meeting/session` 得到 200 与显示名、服务地址 |
 | 已部署会议服务上发起、加入、观看与两端互看共享 | 未验证 | 在真实服务地址上完成一次发起方与加入方的共享互看，记录服务版本与网络 |
 | 房间满员、断线重连后重新入会、多人观看 | 未验证 | 在真实服务上复现并核对界面状态 |
+| 传输层中断而信令未断时的表现 | 未验证（插件不监听传输状态，预期画面停住、需离开后重新加入） | 在真实服务上复现（例如拦住媒体端口），据结果决定是否加自愈 |
 | 员工包登录后在「小原会议」完成一次会议 | 未验证 | 员工包或桌面测试包内实测，记录包版本 |
 | macOS 15 及以上系统选择器在成品安装包内的采集 | 未验证（系统选择器接管时壳的处理器不被调用，离线用例与探针覆盖不到） | 安装包实测：系统选择器出现、选定后共享、取消后按钮复原 |
 | macOS 15 以下的系统授权弹窗与壳自绘选择器 | 未验证（本机探针只是把系统版本设为 macOS 14） | 目标机实测授权引导与选择器 |
