@@ -35,6 +35,7 @@
 - 桌面端携带内置运行时时注入全局 Python 环境提示指引，引导在无用户 Python、命中系统占位桩或缺少常用库时调用 `load_workspace_dependencies` 使用内置解释器（#1142）。
 - 新增内网浏览器自动化技能 `enterprise-browser-automation`：Windows、macOS、Linux 按平台预设先检查企业 npm 源，再按需安装 `playwright-core` 并用系统 Edge/Chrome 做浏览器级自动化（#1149）。
 - 新增 DSH 锁定版本升级技能与检查清单，覆盖相邻版本升级指南、版本单一真源、宿主接口、实验性 bundle 与锁定宿主验收（#1111）。
+- 新增小原邮件（Zy-Mail）演进为 DSH 原生插件 `@heluo/forge-plugin-mail` 的 M0 + 四阶段完整重构规划设计（`CORP-DSH-DESIGN-040` 及 10 份子文档与脱敏交互走查原型，当前仅设计规划、未建包实现）（#1280）。
 
 ### Changed
 
@@ -75,6 +76,7 @@
 
 ### Fixed
 
+- 修复研发 CLI 静默认证同步参数顺序错误导致 `iam CLI not found`、`dop auth status` 退出码 `0` 但未认证时跳过 `dop auth login` 的问题，并在宿主进程级按非劫持方式注入 `runtime-deps/bin`、`heluo-forge` CLI 及内置 Node.js/Python 运行时 `PATH` 与非 `DSH_*` 变量 `HELUO_PRIMARY_RUNTIME`（不修改系统全局 `PATH`）（#1321）。
 - 桌面壳持久化企业 IAM 受信会话分区与元数据，重启后插件可继续在壳内复用单点登录会话，并在退出或切号时即时清理。
 - 移除 `heluo-forge` CLI 静态文件哈希绑定校验并由 Host 自动静默完成 IAM CLI 认证同步与凭据失效单次重试。
 - 首次完成启用向导后，空白对话自动使用已确认的首选企业模型，避免第一条消息因未选模型而失败。已手动选择的模型和推理强度保持不变（#584）。
