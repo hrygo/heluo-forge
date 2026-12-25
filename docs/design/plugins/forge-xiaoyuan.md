@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-031 |
 | 文档名称 | 小原AI助手通道插件详细设计 |
-| 版本 | V0.37.0 |
+| 版本 | V0.38.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -82,7 +82,9 @@ Host 在实例数据目录内生成并保存一个 UUID 作为 `botId`。同时�
 
 Host 按原生会话、轮次和模型调用过滤流式事件。思考状态变化时发送 `reasoning_start` 或 `reasoning_end`，状态报文只含序号，思考文字保留在 DSH。可见文本增量通过 `delta` 发送。Host 对移动端正文的本机链接保留显示文字，增量和终态共用同一规则。流式处理中暂存尚未完整的链接，普通文字即时发送。入队正文前，Host 先结束仍在展示的思考段。原生思考块全部关闭或模型调用正常提交时也结束该段。后续恢复思考时，Host 开启下一段并延续原请求的状态序号。 [流式报文](../../contracts/yxim-dsh-channel.md#a7-delta-流式文本片段)
 
-Host 在当前会话轮次的工具分派中记录开始事件，用原生执行令牌匹配最终工具结果。每次分派取得一个 `seqInToolCall`，对应的结束事件回显同一值。工具成功、失败或取消后结束该次调用，工具参数与输出保留在原生会话。 [工具报文](../../contracts/yxim-dsh-channel.md#a9-工具调用)
+Host 在当前会话轮次的工具分派中记录开始事件，用原生执行令牌匹配最终工具结果。每次分派取得一个 `seqInToolCall`，对应的结束事件回显同一值。工具成功、失败或取消后结束该次调用，工具参数与输出保留在原生会话。
+
+发送 `tool_call_start` 和 `tool_call_end` 时，Host 用[工具名称表](../../../packages/forge-plugin-xiaoyuan/src/tool-names.mjs)将注册名转换为中文操作名称，写入 `data.toolName`。未匹配时保留原名。映射仅用于[工具报文](../../contracts/yxim-dsh-channel.md#a9-工具调用)，原生分派、审批和文件交付继续使用注册名。
 
 主 Agent 调用工具派工时，Host 记录该轮创建的子任务及其后续派工。DSH 准备结束轮次时，有活动子任务的 Agent 等待可供本轮处理的输入。子任务发回问题或结论后，DSH 继续执行本轮，其他聊天独立调度。主 Agent 的最终答复沿用原交办的 `requestId` 和 `seq`。停止交办或切换会话时，Host 中断该交办仍在执行的子任务，并移除它们迟到的自动通知。
 
@@ -572,3 +574,7 @@ Host 在 `result.data.files` 中提供每份成品的显示名和访问地址，
 | 离线回归 | macOS ARM64、Node.js 24.22.3，在[通道测试](../../../packages/forge-plugin-xiaoyuan/test/channel.test.mjs)中用合成消息和传输替身验证。基线 `39680649` 因缺少回包，4 项相关用例均失败。修复后插件 120 项通过，覆盖 `/plan`、单行及多行参数、过期、任务交错、重投与发送失败后重启补发。 |
 | 隔离宿主 | DSH 0.3.0-rc.2 上的[装配与凭据测试](../../../tests/forge-enterprise-host-xiaoyuan.test.mjs)两项通过，仅核验插件加载和凭据引用。 |
 | 待验 | 用已绑定的手机向机器人发送 `/plan` 和带参数的命令。通过真实 Pulsar 核对每条 `result` 的 `requestId`、`seq` 与输入一致，服务端收到 `FAILED` 和 `UNSUPPORTED_COMMAND` 后结束等待，小程序在原聊天显示提示。重投同一请求时只显示一条回复。 |
+
+### 2026-12-25 工具中文名称验证
+
+macOS ARM64、Node.js 24.22.3 下，[通道测试](../../../packages/forge-plugin-xiaoyuan/test/channel.test.mjs)用合成工具事件核对起止帧。基线 `d4373f7e` 的 4 项用例返回注册名，映射后插件 121 项通过，覆盖内置工具、企业扩展、未知名称、并行反序结束及取消。真实 Pulsar 和小程序待联调，需核对同名工具按调用序号独立显示与结束。
