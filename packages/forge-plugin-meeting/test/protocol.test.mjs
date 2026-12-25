@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRoomId, inviteLink, parseRoomInput } from '../src/client/protocol.ts';
-import { API_PATH, INTENT_HEADER, readSession } from '../src/client/session.ts';
+import { API_PATH, INTENT_HEADER, apiUrl, readSession } from '../src/client/session.ts';
 import { isFailureCode } from '../src/client/failures.ts';
 
 test('a new meeting code is nine characters of A-Z0-9 in three groups, from the bytes it is given', () => {
@@ -71,6 +71,27 @@ test('the session is read from the Host route with the intent header, and only a
     [null, { broken: true }],
   ]) {
     await assert.rejects(readSession(async () => sessionResponse(body, options)), (error) => error.code === 'MEETING_HOST_UNAVAILABLE', JSON.stringify(body));
+  }
+});
+
+test('the endpoint is read under the base of the page, as the Host front-end reads its own; without a page it is a root path', async () => {
+  const endpoint = `${API_PATH}/session`;
+  // A reverse proxy may mount DSH under a path prefix: the endpoint follows it.
+  assert.equal(apiUrl(endpoint, 'https://host.corp.example/app/dsh/'), 'https://host.corp.example/app/dsh/api/forge-meeting/session');
+  // A page addressed without a trailing slash keeps its last segment.
+  assert.equal(apiUrl(endpoint, 'https://host.corp.example/app/dsh'), 'https://host.corp.example/app/dsh/api/forge-meeting/session');
+  assert.equal(apiUrl(endpoint, 'http://127.0.0.1:57031'), 'http://127.0.0.1:57031/api/forge-meeting/session');
+  for (const base of [undefined, '', 'not an address']) assert.equal(apiUrl(endpoint, base), endpoint, String(base));
+  // On a page the base is the page's own.
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { value: { baseURI: 'https://host.corp.example/app/dsh/' }, configurable: true, writable: true });
+  try {
+    let asked;
+    await readSession(async (url) => { asked = url; return sessionResponse({ displayName: '张三', serverUrl: 'http://meeting.corp.example:3000' }); });
+    assert.equal(asked, 'https://host.corp.example/app/dsh/api/forge-meeting/session');
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'document', previous);
+    else delete globalThis.document;
   }
 });
 

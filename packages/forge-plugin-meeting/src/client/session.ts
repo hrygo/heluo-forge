@@ -11,6 +11,29 @@ export interface Session {
   readonly serverUrl: string;
 }
 
+function pageBase(): string | undefined {
+  return typeof document === 'undefined' ? undefined : document.baseURI;
+}
+
+/**
+ * The endpoint under the base of the page, the way the Host's own front-end
+ * resolves its API paths: DSH may sit behind a reverse proxy that mounts it
+ * under a path prefix, and a root-absolute path would lose the prefix. Without
+ * a usable base — not in a page, or a base that is not an address — the path is
+ * the caller's.
+ */
+export function apiUrl(path: string, base: string | undefined = pageBase()): string {
+  if (typeof base !== 'string' || base === '') return path;
+  try {
+    const page = new URL(base);
+    // A page addressed without a trailing slash would otherwise resolve away its last segment.
+    if (!page.pathname.endsWith('/')) page.pathname += '/';
+    return new URL(path.replace(/^\//u, ''), page).href;
+  } catch {
+    return path;
+  }
+}
+
 /**
  * Asks the Host who is signed in and where the meeting service is. Any answer
  * but a complete one is a failure, and nothing of another shape is used.
@@ -18,7 +41,7 @@ export interface Session {
 export async function readSession(fetchImpl: typeof fetch = globalThis.fetch): Promise<Session> {
   let response: Response;
   try {
-    response = await fetchImpl(`${API_PATH}/session`, {
+    response = await fetchImpl(apiUrl(`${API_PATH}/session`), {
       headers: { [INTENT_HEADER]: '1' },
       cache: 'no-store',
       signal: AbortSignal.timeout(SESSION_TIMEOUT_MS),
