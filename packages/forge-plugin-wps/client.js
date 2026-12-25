@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
     const PLUGIN_ID = '@heluo/forge-plugin-wps';
     const NS = 'forgeDocs';
     const API = '/api/forge-docs';
-    const STYLE_ID = 'heluo-forge-docs-style';
+    const STYLE_ID = '@heluo/forge-plugin-wps/client.css';
     const SLOT_TOOLVIEW = 'tool.call.toolview';
     const SLOT_TURN_TAIL = 'conversation.chat.turnTail';
     const SLOT_SETTINGS = 'settings.section';
@@ -62,6 +62,7 @@ window.__ModuleLoader__.load({
       'card.path': '位置',
       'card.revision': '版本',
       'account.title': '云文档',
+      'account.subtitle': '连接企业云文档，查看、下载与上传文件',
       'account.site': '站点',
       'account.user': '账号',
       'account.status': '状态',
@@ -124,6 +125,7 @@ window.__ModuleLoader__.load({
       'card.path': 'Location',
       'card.revision': 'Revision',
       'account.title': 'Cloud Docs',
+      'account.subtitle': 'Connect to enterprise cloud docs to view, download, and upload files',
       'account.site': 'Site',
       'account.user': 'Account',
       'account.status': 'Status',
@@ -168,35 +170,86 @@ window.__ModuleLoader__.load({
     };
 
     const CSS = `
-.hfd-card{display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.5}
+.hfd-card{display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}
 .hfd-head{display:flex;align-items:baseline;gap:8px;font-weight:500}
 .hfd-sub{font-size:12px;opacity:.66;font-weight:400}
 .hfd-list{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
-.hfd-row{display:flex;align-items:baseline;gap:8px;padding:5px 0;border-top:1px solid rgba(127,127,127,.16)}
+.hfd-row{display:flex;align-items:baseline;gap:8px;padding:5px 0;border-top:0.5px solid var(--dsw-alias-border-l4)}
 .hfd-row:first-child{border-top:0}
 .hfd-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hfd-meta{flex:0 0 auto;font-size:12px;opacity:.66;font-variant-numeric:tabular-nums}
-.hfd-note{font-size:12px;opacity:.6}
+.hfd-note{font-size:12px;color:var(--dsw-alias-label-secondary)}
 .hfd-fallback{margin-top:2px}
-.hfd-link{color:#3b6d11;text-decoration:underline;word-break:break-all}
-.hfd-error{font-size:12px;color:#a32d2d}
-.hfd-btn{font:inherit;font-size:12px;padding:3px 10px;border-radius:6px;border:1px solid rgba(127,127,127,.3);background:transparent;color:inherit;cursor:pointer}
-.hfd-btn:hover{border-color:rgba(127,127,127,.55)}
+.hfd-link{color:var(--dsw-alias-state-business-primary);text-decoration:underline;word-break:break-all;overflow-wrap:anywhere}
+.hfd-error{font-size:12px;color:var(--dsw-alias-state-error-primary)}
+.hfd-btn{font:inherit;font-size:12px;padding:3px 10px;border-radius:var(--dsw-radius-md,8px);border:0.5px solid var(--dsw-alias-border-l3);background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer}
+.hfd-btn:hover{border-color:var(--dsw-alias-border-l2)}
+.hfd-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .hfd-btn[disabled]{opacity:.45;cursor:default}
-.hfd-btn-primary{border-color:rgba(99,153,34,.55);color:#3b6d11}
+.hfd-btn-primary{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 55%,transparent);color:var(--dsw-alias-state-business-primary)}
 .hfd-share{flex:0 1 auto;min-width:60px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .hfd-url{word-break:break-all}
-.hfd-state{display:inline-flex;align-items:center;gap:6px;font-size:12px;opacity:.7}
-.hfd-dot{width:7px;height:7px;border-radius:50%;background:#9a9a92}
-.hfd-dot.on{background:#639922}
-.hfd-dot.warn{background:#e2a33a}
+.hfd-state{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary)}
+.hfd-dot{width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-state-idle-primary)}
+.hfd-dot.on{background:var(--dsw-alias-state-success-primary)}
+.hfd-dot.warn{background:var(--dsw-alias-state-warn-primary)}
 .hfd-sec{display:flex;flex-direction:column;gap:12px;font-size:13px}
 .hfd-kv{display:grid;grid-template-columns:88px 1fr;gap:6px 12px;font-size:13px}
 .hfd-k{opacity:.6}
 .hfd-v{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hfd-actions{display:flex;gap:8px;flex-wrap:wrap}
-.hfd-btn-mini{font-size:11px;padding:1px 7px;border-radius:5px}
+.hfd-btn-mini{font-size:11px;padding:1px 7px;border-radius:var(--dsw-radius-sm,6px)}
+.hfd-set-root{box-sizing:border-box;width:100%;max-width:720px;display:flex;flex-direction:column;gap:12px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14,14px/1.5 sans-serif);container-type:inline-size}
+.hfd-set-card{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;padding:14px 16px;border:0.5px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-settings-card-fill);transition:border-color 100ms var(--ds-ease-in-out,ease)}
+.hfd-set-card:hover{border-color:var(--dsw-alias-border-l3)}
+.hfd-set-header{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.hfd-set-title-group{display:flex;align-items:center;gap:10px;min-width:0}
+.hfd-set-avatar{width:34px;height:34px;border-radius:50%;flex:none;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-state-business-primary)}
+.hfd-set-title{margin:0;font-size:15px;font-weight:600;line-height:22px;color:var(--dsw-alias-label-primary)}
+.hfd-set-subtitle{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.hfd-set-badge{display:inline-flex;align-items:center;gap:5px;flex:none;height:20px;padding:1px 8px;border-radius:var(--dsw-radius-xs,4px);border:0.5px solid transparent;font-size:11px;font-weight:500;line-height:16px;white-space:nowrap}
+.hfd-set-badge-dot{width:6px;height:6px;border-radius:50%;flex:none}
+.hfd-set-badge-success{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 10%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 22%,transparent);color:var(--dsw-alias-state-success-primary)}
+.hfd-set-badge-success .hfd-set-badge-dot{background:var(--dsw-alias-state-success-primary)}
+.hfd-set-badge-warn{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 10%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 22%,transparent);color:var(--dsw-alias-state-warn-primary)}
+.hfd-set-badge-warn .hfd-set-badge-dot{background:var(--dsw-alias-state-warn-primary)}
+.hfd-set-badge-error{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 22%,transparent);color:var(--dsw-alias-state-error-primary)}
+.hfd-set-badge-error .hfd-set-badge-dot{background:var(--dsw-alias-state-error-primary)}
+.hfd-set-badge-idle{background:color-mix(in srgb,var(--dsw-alias-label-secondary) 8%,transparent);border-color:var(--dsw-alias-border-l4);color:var(--dsw-alias-label-secondary)}
+.hfd-set-badge-idle .hfd-set-badge-dot{background:var(--dsw-alias-label-tertiary)}
+.hfd-set-kv{display:flex;flex-direction:column;min-width:0}
+.hfd-set-row{display:grid;grid-template-columns:104px minmax(0,1fr);gap:12px;align-items:baseline;padding:8px 0;border-top:0.5px solid var(--dsw-alias-border-l4);font-size:13px;line-height:20px}
+.hfd-set-row:first-child{border-top:0;padding-top:0}
+.hfd-set-k{color:var(--dsw-alias-label-secondary)}
+.hfd-set-v{min-width:0;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.hfd-set-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.hfd-set-primary{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 16px;border:0 none;border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font:inherit;font-size:13px;font-weight:500;line-height:1;cursor:pointer;transition:background-color 100ms var(--ds-ease-in-out,ease)}
+.hfd-set-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}
+.hfd-set-primary:active:not(:disabled){opacity:.9}
+.hfd-set-primary:disabled{cursor:default;opacity:.45}
+.hfd-set-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 12px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;font-weight:500;line-height:1;cursor:pointer;transition:background-color 100ms var(--ds-ease-in-out,ease),border-color 100ms var(--ds-ease-in-out,ease)}
+.hfd-set-btn:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover);border-color:var(--dsw-alias-border-l2)}
+.hfd-set-btn:disabled{cursor:default;opacity:.45}
+.hfd-set-primary:focus-visible,.hfd-set-btn:focus-visible,.hfd-set-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.hfd-set-notice{display:flex;align-items:flex-start;gap:6px;padding:6px 12px;border-radius:var(--dsw-radius-sm,6px);font-size:12px;line-height:18px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,transparent);color:var(--dsw-alias-label-primary)}
+.hfd-set-notice-warn{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 12%,transparent);color:var(--dsw-alias-state-warn-primary)}
+.hfd-set-notice-error{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary)}
+.hfd-set-link{appearance:none;margin:0;padding:0;border:0;background:none;cursor:pointer;font:inherit;font-size:12px;line-height:18px;color:var(--dsw-alias-state-business-primary);text-decoration:underline;overflow-wrap:anywhere}
+.hfd-set-callout{padding:10px 12px;border-radius:var(--dsw-radius-sm,6px);background:color-mix(in srgb,var(--dsw-alias-label-secondary) 6%,transparent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.hfd-set-skeleton{height:14px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-layer-2);animation:hfd-set-pulse 1200ms var(--ds-ease-in-out,ease) infinite}
+@keyframes hfd-set-pulse{0%,100%{opacity:1}50%{opacity:.55}}
+@media (prefers-reduced-motion: reduce){.hfd-set-root *{animation:none!important;transition:none!important}}
+@container (max-width: 519px){.hfd-set-header{flex-wrap:wrap}.hfd-set-row{grid-template-columns:minmax(0,1fr);gap:4px}}
 `;
+
+    /** 设置卡头与设置侧栏共用的描边文档图标（CORP-DSH-DESIGN-036 §4.2：stroke="currentColor"）。 */
+    const SETTINGS_DOC_ICON = h('svg', {
+      viewBox: '0 0 20 20', width: 20, height: 20, fill: 'none',
+      stroke: 'currentColor', strokeWidth: 1.6, 'aria-hidden': 'true',
+    },
+      h('path', { d: 'M5 2.75h6.5L16 7.25V17a.75.75 0 0 1-.75.75h-10A.75.75 0 0 1 4.5 17V3.5A.75.75 0 0 1 5.25 2.75Z' }),
+      h('path', { d: 'M11.5 2.75v4.5h4.5' }),
+      h('path', { d: 'M7.25 11.5h5.5M7.25 14.25h3.5' }));
 
     /**
      * 从块里取卡片数据：优先 `meta`（Host 快照），退回到 content 里的 JSON。
@@ -680,6 +733,11 @@ window.__ModuleLoader__.load({
       return body;
     }
 
+    /** 设置侧栏矢量描边图标，经 settings.section.icon 门控注册。 */
+    function SettingsNavIcon() {
+      return SETTINGS_DOC_ICON;
+    }
+
     function AccountSection(props) {
       const t = props.t;
       const [state, setState] = useState({ loading: true });
@@ -761,8 +819,23 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const skeleton = (width, key) => h('div', { key, className: 'hfd-set-skeleton', style: { width } });
+
+      // 与真实内容同构的骨架屏，避免状态就绪时页面跳动（CORP-DSH-DESIGN-036 §5.2）。
       if (state.loading) {
-        return h('div', { className: 'hfd-sec' }, h('div', { className: 'hfd-note' }, t('card.loading')));
+        return h('div', { className: 'hfd-set-root', role: 'status', 'aria-live': 'polite', 'aria-label': t('card.loading') },
+          h('div', { className: 'hfd-set-card' },
+            h('div', { className: 'hfd-set-header' },
+              h('div', { className: 'hfd-set-title-group' },
+                h('div', { className: 'hfd-set-avatar' }, SETTINGS_DOC_ICON),
+                h('div', null,
+                  h('div', { className: 'hfd-set-title' }, t('account.title')),
+                  skeleton('180px', 'subtitle'))),
+              skeleton('84px', 'badge')),
+            h('div', { className: 'hfd-set-kv' },
+              ['42%', '36%', '52%', '30%'].map((width, index) => h('div', { key: index, className: 'hfd-set-row' },
+                skeleton('104px', 'k'), skeleton(width, 'v')))),
+            h('div', { className: 'hfd-set-actions' }, skeleton('112px', 'action'))));
       }
 
       const connected = state.connected === true;
@@ -771,57 +844,72 @@ window.__ModuleLoader__.load({
         : state.state === 'mismatch' ? t('account.mismatch')
           : state.state === 'expired' ? t('account.expired')
             : t('account.disconnected');
+      const badge = connected ? 'success'
+        : state.state === 'expired' || state.state === 'mismatch' || state.error ? 'warn'
+          : 'idle';
 
-      return h('div', { className: 'hfd-sec' },
-        h('div', { className: 'hfd-head' }, t('account.title'),
-          h('span', { className: 'hfd-state' },
-            h('span', { className: `hfd-dot${connected ? ' on' : state.state === 'expired' || state.state === 'mismatch' ? ' warn' : ''}` }),
-            statusText)),
-        h('div', { className: 'hfd-kv' },
-          h('span', { className: 'hfd-k' }, t('account.site')),
-          h('span', { className: 'hfd-v', title: String(state.site ?? '') }, String(state.site ?? '—')),
-          h('span', { className: 'hfd-k' }, t('account.user')),
-          // 姓名优先（人最直观），没有就用脱敏工号，再没有才落到内部 id。
-          h('span', { className: 'hfd-v' }, state.userName || state.account || state.userId || '—'),
-          h('span', { className: 'hfd-k' }, t('account.identity')),
-          // 这一行是 issue #260 的落地：把「核验到什么程度」直接摆给用户，
-          // 而不是用一个「已连接」把「没核验」也盖过去。
-          h('span', { className: 'hfd-v' }, t(`account.binding.${state.binding || 'unverified'}`)),
-          h('span', { className: 'hfd-k' }, t('account.expires')),
-          h('span', { className: 'hfd-v' }, state.expiresAt ? fmtTime(new Date(state.expiresAt).toISOString()) : '—')),
-        h('div', { className: 'hfd-actions' },
-          h('button', {
-            className: 'hfd-btn hfd-btn-primary',
-            type: 'button',
-            disabled: busy !== '',
-            onClick: onLogin,
-          }, connected ? t('account.relogin') : t('account.login')),
-          connected
-            ? h('button', { className: 'hfd-btn', type: 'button', disabled: busy !== '', onClick: onDisconnect }, t('account.disconnect'))
-            : null),
-        message ? h('div', { className: 'hfd-note' }, message) : null,
-        // 自动打开全失败时，链接必须就地露出来：这是"点了没反应"的唯一出口。
-        blockedUrl !== ''
-          ? h('div', { className: 'hfd-note' },
-            h('a', { href: blockedUrl, target: '_blank', rel: 'noopener noreferrer' }, t('account.openHere')))
-          : null,
-        // 壳内页签已经打开，但认证站可能在壳里跑不起来；给一个不改配置的退路。
-        fallbackUrl !== ''
-          ? h('div', { className: 'hfd-note' },
+      return h('div', { className: 'hfd-set-root' },
+        h('div', { className: 'hfd-set-card' },
+          h('div', { className: 'hfd-set-header' },
+            h('div', { className: 'hfd-set-title-group' },
+              h('div', { className: 'hfd-set-avatar' }, SETTINGS_DOC_ICON),
+              h('div', null,
+                h('div', { className: 'hfd-set-title' }, t('account.title')),
+                h('div', { className: 'hfd-set-subtitle' }, t('account.subtitle')))),
+            h('span', { className: `hfd-set-badge hfd-set-badge-${badge}` },
+              h('span', { className: 'hfd-set-badge-dot' }), statusText)),
+          h('div', { className: 'hfd-set-kv' },
+            h('div', { className: 'hfd-set-row' },
+              h('span', { className: 'hfd-set-k' }, t('account.site')),
+              h('span', { className: 'hfd-set-v', title: String(state.site ?? '') }, String(state.site ?? '—'))),
+            // 姓名优先（人最直观），没有就用脱敏工号，再没有才落到内部 id。
+            h('div', { className: 'hfd-set-row' },
+              h('span', { className: 'hfd-set-k' }, t('account.user')),
+              h('span', { className: 'hfd-set-v' }, state.userName || state.account || state.userId || '—')),
+            // 这一行是 issue #260 的落地：把「核验到什么程度」直接摆给用户，
+            // 而不是用一个「已连接」把「没核验」也盖过去。
+            h('div', { className: 'hfd-set-row' },
+              h('span', { className: 'hfd-set-k' }, t('account.identity')),
+              h('span', { className: 'hfd-set-v' }, t(`account.binding.${state.binding || 'unverified'}`))),
+            h('div', { className: 'hfd-set-row' },
+              h('span', { className: 'hfd-set-k' }, t('account.expires')),
+              h('span', { className: 'hfd-set-v' }, state.expiresAt ? fmtTime(new Date(state.expiresAt).toISOString()) : '—'))),
+          h('div', { className: 'hfd-set-actions' },
             h('button', {
-              className: 'hfd-btn',
+              className: 'hfd-set-primary',
               type: 'button',
-              onClick: () => {
-                try {
-                  globalThis.open?.(fallbackUrl, '_blank', 'noopener,noreferrer');
-                } catch {
-                  // 弹窗被拦时上面的链接仍在，不额外报错
-                }
-              },
-            }, t('account.useExternal')))
-          : null,
-        state.error ? h(ErrorLine, { message: state.error.message, code: state.error.code, reason: state.error.reason, t }) : null,
-        h('div', { className: 'hfd-note' }, t('account.hint')));
+              disabled: busy !== '',
+              onClick: onLogin,
+            }, connected ? t('account.relogin') : t('account.login')),
+            connected
+              ? h('button', { className: 'hfd-set-btn', type: 'button', disabled: busy !== '', onClick: onDisconnect }, t('account.disconnect'))
+              : null),
+          message ? h('div', { className: 'hfd-set-notice', role: 'status', 'aria-live': 'polite' }, message) : null,
+          // 自动打开全失败时，链接必须就地露出来：这是"点了没反应"的唯一出口。
+          blockedUrl !== ''
+            ? h('div', { className: 'hfd-set-notice hfd-set-notice-warn' },
+              h('a', { className: 'hfd-set-link', href: blockedUrl, target: '_blank', rel: 'noopener noreferrer' }, t('account.openHere')))
+            : null,
+          // 壳内页签已经打开，但认证站可能在壳里跑不起来；给一个不改配置的退路。
+          fallbackUrl !== ''
+            ? h('div', { className: 'hfd-set-actions' },
+              h('button', {
+                className: 'hfd-set-btn',
+                type: 'button',
+                onClick: () => {
+                  try {
+                    globalThis.open?.(fallbackUrl, '_blank', 'noopener,noreferrer');
+                  } catch {
+                    // 弹窗被拦时上面的链接仍在，不额外报错
+                  }
+                },
+              }, t('account.useExternal')))
+            : null,
+          state.error
+            ? h('div', { className: 'hfd-set-notice hfd-set-notice-error', role: 'alert' },
+              h(ErrorLine, { message: state.error.message, code: state.error.code, reason: state.error.reason, t, showLoginButton: false }))
+            : null,
+          h('div', { className: 'hfd-set-callout' }, t('account.hint'))));
     }
 
     function apply(ctx) {
@@ -896,6 +984,15 @@ window.__ModuleLoader__.load({
       }
 
       ctx.effect(
+        () => ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: 'forge-docs',
+          locale: NS,
+        }, SettingsNavIcon)),
+        'forge-docs: settings nav icon',
+      );
+
+      ctx.effect(
         () => ctx.slots.inject(SLOT_SETTINGS, () => ctx.slots.register({
           name: SLOT_SETTINGS,
           id: 'forge-docs',
@@ -925,7 +1022,7 @@ window.__ModuleLoader__.load({
     // `openAuthorization` / `authorizePlacement` 导出：登录落在哪个窗口是用户可感知的行为，必须可测。
     return {
       apply, inject, openAuthorization, authorizePlacement, WhoamiCard, DocListCard, DocCard, DownloadCard, UploadCard,
-      AccountSection, ErrorLine, AuthTurnCard, authTurnDefinition,
+      AccountSection, SettingsNavIcon, ErrorLine, AuthTurnCard, authTurnDefinition,
     };
   },
 });

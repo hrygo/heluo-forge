@@ -33,7 +33,7 @@ function findNode(node, pred) {
   return null;
 }
 
-async function loadPlugin() {
+async function loadPlugin(stateOverride = null) {
   const source = await readFile(join(ROOT, 'client.js'), 'utf8');
   let captured = null;
   const previousWindow = globalThis.window;
@@ -45,9 +45,17 @@ async function loadPlugin() {
     globalThis.window = previousWindow;
   }
   assert.ok(captured, 'client.js 必须通过 window.__ModuleLoader__.load 注册');
+  const react = stateOverride === null ? REACT_STUB : {
+    ...REACT_STUB,
+    useState: (init) => [
+      typeof init === 'object' && init !== null && 'loading' in init ? stateOverride
+        : (typeof init === 'function' ? init() : init),
+      () => {},
+    ],
+  };
   return captured.factory((id) => {
     assert.equal(id, 'react', `客户端只允许 require('react')，实际取了 ${id}`);
-    return REACT_STUB;
+    return react;
   });
 }
 
@@ -571,4 +579,80 @@ test('回答下方的授权按钮点击调 /login 并复用壳内受信打开', 
   }
   assert.equal(called, 'POST /api/forge-docs/login');
   assert.equal(opened.length, 0, '受信打开不能再开第二个浏览器');
+});
+
+test('设置区样式对齐 DSH 原生 Token，零硬编码色值与废弃变量', async () => {
+  const source = await readFile(join(ROOT, 'client.js'), 'utf8');
+  const css = source.match(/const CSS = `([\s\S]*?)`;/)?.[1] ?? '';
+  assert.ok(css.length > 0, 'client.js 应注入样式表');
+
+  for (const token of [
+    '--dsw-alias-settings-card-fill', '--dsw-alias-settings-card-stroke',
+    '--dsw-alias-bg-layer-2', '--dsw-alias-border-l2', '--dsw-alias-border-l3', '--dsw-alias-border-l4',
+    '--dsw-alias-button-primary-fill', '--dsw-alias-button-primary-hover', '--dsw-alias-button-floating-hover',
+    '--dsw-alias-label-primary', '--dsw-alias-label-primary-foreground', '--dsw-alias-label-secondary', '--dsw-alias-label-tertiary',
+    '--dsw-alias-state-business-primary', '--dsw-alias-state-success-primary',
+    '--dsw-alias-state-warn-primary', '--dsw-alias-state-error-primary', '--dsw-alias-state-idle-primary',
+    '--dsw-radius-xs', '--dsw-radius-sm', '--dsw-radius-md', '--dsw-radius-xl',
+    '--dsw-focus-ring-width', '--dsw-font-s-14',
+  ]) {
+    assert.ok(css.includes(token), `设置区样式应消费宿主 Token ${token}`);
+  }
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(/iu, '宿主内插件样式禁止硬编码色值');
+  assert.doesNotMatch(css, /--dsw-static-|--dsw-alias-brand-primary|--dsw-alias-label-primary-inverted|--dsw-alias-interactive-bg-hover|--dsw-alias-border-subtle/u, '禁止废弃与非标变量');
+  assert.match(css, /\.hfd-set-root\{[^}]*max-width:720px[^}]*container-type:inline-size/u, '设置分区内容区按 720px 单列并声明容器查询');
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\{\.hfd-set-root \*/u, '动效降级必须限定在插件根类作用域内');
+  assert.match(css, /@container \(max-width: 519px\)/u, '窄容器须折行防溢出');
+  assert.match(css, /:focus-visible\{outline:var\(--dsw-focus-ring-width/u, '可交互控件须保留焦点环');
+  assert.match(source, /const STYLE_ID = '@heluo\/forge-plugin-wps\/client\.css'/u, '样式表标识应按规范命名');
+  assert.match(source, /tag\.dataset\.pluginCss = STYLE_ID/u, '样式应按 data-plugin-css 注入并随 effect 释放');
+});
+
+test('设置区注册描边侧栏图标并渲染原生同构卡片与骨架屏', async () => {
+  const plugin = await loadPlugin();
+  const { ctx, registered } = makeCtx();
+  plugin.apply(ctx);
+  const byKey = (name, id) => registered.find((entry) => entry.meta.name === name && entry.meta.id === id);
+  const icon = byKey('settings.section.icon', 'forge-docs');
+  const section = byKey('settings.section', 'forge-docs');
+  assert.ok(icon && section, '设置分区与侧栏图标均应经 slots.inject 注册');
+  assert.equal(plugin.SettingsNavIcon().props.strokeWidth, 1.6, '设置侧栏图标须为 1.6 描边矢量图标');
+  assert.equal(plugin.SettingsNavIcon().props['aria-hidden'], 'true', '纯装饰图标须对读屏隐藏');
+
+  const loading = plugin.AccountSection({ t: (key) => key });
+  assert.equal(loading.props.className, 'hfd-set-root');
+  assert.equal(loading.props.role, 'status');
+  assert.equal(loading.props['aria-live'], 'polite');
+  assert.ok(findNode(loading, (node) => node.props?.className === 'hfd-set-skeleton'), '加载态应为同构骨架屏');
+  assert.ok(findNode(loading, (node) => node.props?.className === 'hfd-set-avatar'), '骨架屏应保留卡片头头像位');
+});
+
+test('设置区已连接与未连接态复用原生徽章、按钮层级与状态语义', async () => {
+  const t = (key) => key;
+  const connected = loadPlugin({
+    loading: false, connected: true, site: 'https://docs.example',
+    userName: '张三', binding: 'verified', expiresAt: '2026-12-30T00:00:00Z',
+  }).then((plugin) => plugin.AccountSection({ t }));
+  const disconnected = loadPlugin({ loading: false, connected: false, state: 'disconnected' })
+    .then((plugin) => plugin.AccountSection({ t }));
+  const [ok, off] = await Promise.all([connected, disconnected]);
+
+  assert.ok(findNode(ok, (node) => node.props?.className === 'hfd-set-badge hfd-set-badge-success'), '已连接显示成功徽章');
+  assert.ok(findNode(off, (node) => node.props?.className === 'hfd-set-badge hfd-set-badge-idle'), '未连接显示空闲徽章');
+  assert.ok(findNode(ok, (node) => node.type === 'button' && node.props?.className === 'hfd-set-primary'), '主操作使用 32px 主按钮');
+  assert.ok(findNode(ok, (node) => node.type === 'button' && node.props?.className === 'hfd-set-btn'), '断开使用次级描边按钮');
+  assert.ok(findNode(off, (node) => node.type === 'button' && node.props?.className === 'hfd-set-primary' && node.children.includes('account.login')), '未连接主按钮为云文档授权');
+  assert.equal(findNode(off, (node) => node.type === 'button' && node.props?.className === 'hfd-set-btn'), null, '未连接不显示断开按钮');
+  assert.ok(findNode(ok, (node) => node.props?.className === 'hfd-set-callout'), '保留断开口径说明');
+});
+
+test('设置区字典中英键集完全一致', async () => {
+  const source = await readFile(join(ROOT, 'client.js'), 'utf8');
+  const dict = (name) => {
+    const body = source.match(new RegExp(`const ${name} = \\{([\\s\\S]*?)\\n    \\};`))?.[1];
+    assert.ok(body, `缺少 ${name} 字典`);
+    // eslint-disable-next-line no-new-func
+    return new Function(`return {${body}}`)();
+  };
+  assert.deepEqual(Object.keys(dict('zh')).sort(), Object.keys(dict('en')).sort(), '中英字典键集必须一致');
 });
