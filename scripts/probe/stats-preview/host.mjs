@@ -15,7 +15,7 @@ async function recordTurn(ctx) {
     ctx.sessions.announce(session);
     session.append('turn/start', { turn: 1 });
     session.append('step/start', { turn: 1, step: 1 });
-    const usage = { inputTokens: 800, cacheReadTokens: 200, outputTokens: 300 };
+    const usage = { inputTokens: 80_000_000, cacheReadTokens: 20_000_000, outputTokens: 3_000_123 };
     session.append('assistant/message', {
       turn: 1, step: 1, usage, stream: [{ type: 'chunk', time: Date.now(), chunk: { type: 'usage', usage } }],
       message: { id: randomUUID(), role: 'assistant', content: [],
