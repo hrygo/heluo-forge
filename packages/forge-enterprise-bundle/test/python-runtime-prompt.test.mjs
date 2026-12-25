@@ -8,8 +8,8 @@ import {
   schedulePythonRuntimePrompt,
 } from '../src/python-runtime-prompt.mjs';
 
-test('DSH_PRIMARY_RUNTIME 未设置或为空时不注入 systemPrompt', () => {
-  for (const env of [{}, { DSH_PRIMARY_RUNTIME: '' }, { DSH_PRIMARY_RUNTIME: '   ' }]) {
+test('DSH_PRIMARY_RUNTIME 与 HELUO_PRIMARY_RUNTIME 均未设置或为空时不注入 systemPrompt', () => {
+  for (const env of [{}, { DSH_PRIMARY_RUNTIME: '' }, { DSH_PRIMARY_RUNTIME: '   ' }, { HELUO_PRIMARY_RUNTIME: '  ' }]) {
     let injected = false;
     schedulePythonRuntimePrompt({ inject: () => { injected = true; } }, env);
     assert.equal(injected, false);
@@ -55,6 +55,23 @@ test('DSH_PRIMARY_RUNTIME 已设置时注册内置 Python 指引并在销毁时�
   assert.equal(disposed, false);
   cleanup();
   assert.equal(disposed, true);
+});
+
+test('仅设置 HELUO_PRIMARY_RUNTIME 时同样注册内置 Python 指引', () => {
+  const sections = [];
+  schedulePythonRuntimePrompt({
+    inject(_deps, callback) {
+      callback({
+        systemPrompt: {
+          section(entry) {
+            sections.push(entry);
+          },
+        },
+      });
+    },
+  }, { HELUO_PRIMARY_RUNTIME: '/resources/primary-runtime' });
+  assert.equal(sections.length, 1);
+  assert.equal(sections[0].name, PYTHON_RUNTIME_PROMPT_SECTION);
 });
 
 test('缺少 inject 或 systemPrompt.section 时静默跳过不抛错', () => {

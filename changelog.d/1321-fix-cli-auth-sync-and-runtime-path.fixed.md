@@ -1,0 +1,1 @@
+- 修复研发 CLI 静默认证同步参数顺序错误导致 `iam CLI not found`、`dop auth status` 退出码 `0` 但未认证时跳过 `dop auth login` 的问题，并在宿主进程级按非劫持方式注入 `runtime-deps/bin`、`heluo-forge` CLI 及内置 Node.js/Python 运行时 `PATH` 与非 `DSH_*` 变量 `HELUO_PRIMARY_RUNTIME`（不修改系统全局 `PATH`）（#1321）。

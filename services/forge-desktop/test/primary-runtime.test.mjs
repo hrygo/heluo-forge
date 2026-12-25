@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { PRIMARY_RUNTIME_DIR, PRIMARY_RUNTIME_VARIABLE } from '../src/layout.mjs';
+import { HELUO_PRIMARY_RUNTIME_VARIABLE, PRIMARY_RUNTIME_DIR, PRIMARY_RUNTIME_VARIABLE } from '../src/layout.mjs';
 import { primaryRuntimeVariable } from '../src/primary-runtime.mjs';
 import { childEnvironment, parseNulEnv, parseShellEnv } from '../src/shell-env.mjs';
 
@@ -55,14 +55,19 @@ function mainProblems(main) {
   return problems;
 }
 
-test('布局：载荷目录与变量名是 layout.mjs 的两个常量', () => {
+test('布局：载荷目录与变量名是 layout.mjs 的常量', () => {
   assert.equal(PRIMARY_RUNTIME_DIR, 'primary-runtime');
   assert.equal(PRIMARY_RUNTIME_VARIABLE, 'DSH_PRIMARY_RUNTIME', "upstream's rows are keyed to this exact name");
+  assert.equal(HELUO_PRIMARY_RUNTIME_VARIABLE, 'HELUO_PRIMARY_RUNTIME');
 });
 
-test('随包运行时以一个变量交出载荷目录，壳不读载荷内部', (t) => {
+test('随包运行时同时导出 DSH_PRIMARY_RUNTIME 与非 DSH_* 别名 HELUO_PRIMARY_RUNTIME', (t) => {
   const root = resources(t, NATIVE);
-  assert.deepEqual(primaryRuntimeVariable(root), { [PRIMARY_RUNTIME_VARIABLE]: join(root, PRIMARY_RUNTIME_DIR) });
+  const expectedDir = join(root, PRIMARY_RUNTIME_DIR);
+  assert.deepEqual(primaryRuntimeVariable(root), {
+    [PRIMARY_RUNTIME_VARIABLE]: expectedDir,
+    [HELUO_PRIMARY_RUNTIME_VARIABLE]: expectedDir,
+  });
 });
 
 test('反向：载荷缺失、清单不可读或为别的机器构建时，壳拒绝启动（变异证明）', (t) => {
@@ -80,15 +85,32 @@ test('反向：载荷缺失、清单不可读或为别的机器构建时，壳�
 
 test('继承环境里的同名变量被剥离，只有壳给出的位置到达子进程', (t) => {
   const root = resources(t, NATIVE);
-  const gui = { PATH: '/usr/bin', [PRIMARY_RUNTIME_VARIABLE]: '/from/the/gui/environment' };
-  const login = { [PRIMARY_RUNTIME_VARIABLE]: '/from/the/login/shell', HOME: '/profiles/someone' };
+  const gui = {
+    PATH: '/usr/bin',
+    [PRIMARY_RUNTIME_VARIABLE]: '/from/the/gui/environment',
+    [HELUO_PRIMARY_RUNTIME_VARIABLE]: '/from/the/gui/environment',
+  };
+  const login = {
+    [PRIMARY_RUNTIME_VARIABLE]: '/from/the/login/shell',
+    [HELUO_PRIMARY_RUNTIME_VARIABLE]: '/from/the/login/shell',
+    HOME: '/profiles/someone',
+  };
   const inherited = childEnvironment(gui, login, { prepend: [] });
   assert.equal(PRIMARY_RUNTIME_VARIABLE in inherited, false, 'neither the GUI environment nor the login shell names the payload');
-  assert.equal('DSH_PRIMARY_RUNTIME' in parseNulEnv(`DSH_PRIMARY_RUNTIME=/from/env-0\0HOME=/profiles/someone\0`), false);
-  assert.equal('DSH_PRIMARY_RUNTIME' in parseShellEnv(`DSH_PRIMARY_RUNTIME=/from/printenv\nHOME=/profiles/someone\n`), false);
+  assert.equal(HELUO_PRIMARY_RUNTIME_VARIABLE in inherited, false, 'neither the GUI environment nor the login shell names the non-DSH alias');
+  assert.equal('DSH_PRIMARY_RUNTIME' in parseNulEnv(`DSH_PRIMARY_RUNTIME=/from/env-0\0HELUO_PRIMARY_RUNTIME=/from/env-0\0HOME=/profiles/someone\0`), false);
+  assert.equal('HELUO_PRIMARY_RUNTIME' in parseNulEnv(`DSH_PRIMARY_RUNTIME=/from/env-0\0HELUO_PRIMARY_RUNTIME=/from/env-0\0HOME=/profiles/someone\0`), false);
+  assert.equal('DSH_PRIMARY_RUNTIME' in parseShellEnv(`DSH_PRIMARY_RUNTIME=/from/printenv\nHELUO_PRIMARY_RUNTIME=/from/printenv\nHOME=/profiles/someone\n`), false);
+  assert.equal('HELUO_PRIMARY_RUNTIME' in parseShellEnv(`DSH_PRIMARY_RUNTIME=/from/printenv\nHELUO_PRIMARY_RUNTIME=/from/printenv\nHOME=/profiles/someone\n`), false);
+  const expectedDir = join(root, PRIMARY_RUNTIME_DIR);
   assert.deepEqual(
     { ...inherited, ...primaryRuntimeVariable(root) },
-    { PATH: '/usr/bin', HOME: '/profiles/someone', DSH_PRIMARY_RUNTIME: join(root, PRIMARY_RUNTIME_DIR) },
+    {
+      PATH: '/usr/bin',
+      HOME: '/profiles/someone',
+      DSH_PRIMARY_RUNTIME: expectedDir,
+      HELUO_PRIMARY_RUNTIME: expectedDir,
+    },
     'the app\u2019s own location is the only one a child ever sees',
   );
 });

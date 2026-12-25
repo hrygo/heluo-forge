@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { createCliAuthSync } from '../src/cli-auth-sync.mjs';
 
 const DOP_DEP = Object.freeze({ ready: true, source: 'runtime-deps', binPath: '/mock/runtime-deps/bin/dop' });
@@ -111,6 +112,45 @@ test('ensureAuthenticated runs dop and gh auth login once per session, closes st
   const r4 = await sync.ensureAuthenticated({ force: true });
   assert.deepEqual(r4, { ok: true, state: 'synced', cached: false });
   assert.equal(calls.length, 4);
+
+  sync.dispose();
+});
+
+test('issue #1321 regression: passing rootDir preserves baseEnv and appends runtime-deps/bin to PATH', async () => {
+  const calls = [];
+  const execFile = (bin, args, options, cb) => {
+    calls.push({ bin, args, options });
+    cb(null, 'ok\n', '');
+    return { stdin: { end() {} } };
+  };
+
+  const rootDir = '/mock/dsh/runtime-deps';
+  const sync = createCliAuthSync({
+    deps: makeDeps(),
+    iam: makeIam(),
+    execFile,
+    rootDir,
+    getEnv: () => ({
+      PATH: '/usr/bin',
+      HOME: '/mock/home',
+      HELUO_FORGE_IAM_URL: 'http://127.0.0.1:30810',
+    }),
+  });
+
+  const result = await sync.ensureAuthenticated();
+  assert.deepEqual(result, { ok: true, state: 'synced', cached: false });
+  assert.equal(calls.length, 2);
+  const expectedBinDir = join(rootDir, 'bin');
+  for (const call of calls) {
+    const env = call.options.env;
+    const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
+    assert.equal(env.HOME, '/mock/home');
+    assert.equal(env.HELUO_FORGE_IAM_URL, 'http://127.0.0.1:30810');
+    assert.equal(env.HELUO_IAM_DESKTOP, '1');
+    assert.equal(Object.hasOwn(env, '0'), false, 'rootDir string must not be spread into env');
+    assert.ok(env[pathKey].includes('/usr/bin'));
+    assert.ok(env[pathKey].includes(expectedBinDir));
+  }
 
   sync.dispose();
 });
