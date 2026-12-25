@@ -6,15 +6,16 @@
 |---|---|
 | 文档编号 | CORP-DSH-CHANNEL-001 |
 | 文档名称 | 小原AI助手与 DSH 远程协作方案及接口契约 |
-| 版本 | V0.38.0 |
+| 版本 | V0.39.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-23 |
+| 最后更新 | 2026-12-25 |
 | 门禁 | G1 机器人身份、消息接口、宿主接缝与分发核验，G2 企业环境实机联调 |
 | 确认人 | 项目负责人（当前用户） |
+| 命令回应确认 | 2026-12-25，插件收到不支持的斜杠命令时须明确回应，让服务端结束该请求的等待。 |
 | 文件交付与桌面同步确认范围 | 2026-11-26，限小原AI助手创建的 DSH 会话。Host 为桌面提问生成序号，回复和追问卡片沿用原提问序号。文件交付以最终回复中的文件列表提供显示名和访问地址。 |
 | 绑定请求确认 | 2026-12-23，桌面端取码时以应用 ID 填写 `packageName`，取码与轮询均不传 `channel`。 |
 | 绑定地址确认 | 2026-12-09，开发网和办公网均可配置 HTTP 或 HTTPS。 |
@@ -221,7 +222,9 @@ Host 将有效答复交给当前原生等待项。DSH 结束等待后，桌面�
 | `/status` | 返回机器人连接状态及本聊天的任务进展，包括已受理、最新执行阶段（工具调用附名称）、待答复或最终结果 |
 | `/help` | 返回命令说明 |
 
-Host 用 `result` 交付 `/new` 和 `/stop` 的处理结果，外层回显该命令自己的 `requestId` 和 `seq`。服务端按命令的 `requestId` 关联原聊天并交付回复。
+服务端直接处理 `/help` 和 `/status`。Host 用 `result` 交付会话命令的处理结果，外层回显该命令自己的 `requestId` 和 `seq`。服务端按命令的 `requestId` 关联原聊天并交付回复。
+
+Host 收到 `/plan` 等不支持的斜杠命令时，立即返回失败结果，提示用户直接描述任务。命令不进入任务队列，不改变当前会话或打断正在执行的任务。
 
 Host 收到 `/new` 后停止从旧会话取任务，立即取消其中全部排队任务。每项取消均以该任务的 `requestId` 与 `seq` 回传 `result`（`data.status=FAILED`，`data.error.message` 说明取消原因）。如有正在执行或等待答复的任务，Host 停止接收对旧追问的答复，请求停止任务，并按实际终态回传结果。旧会话空闲后，Host 创建新会话，并在同一事务中保存新会话映射和命令的成功结果“已开启新会话”。首次使用时直接创建。已知无法切换时回传 `FAILED` 并说明原因，创建结果未定时按 §4.2 核对。
 
@@ -526,17 +529,18 @@ Host 按下表顺序处理首次接收的输入。表中的 `receipt` 与 `statu
 
 | 输入与当前会话状态 | Host 处理 | 回传 |
 |---|---|---|
-| 完整命令 `/new` 或 `/stop` | `/new` 结束旧会话并取消其全部排队任务，`/stop` 只停止当前聊天的活动任务。命令按纯文本提交 | 命令自己的 `result`，原任务另行回传各自的结果 |
 | 带 `data.replyTo` 的自由文本答复 | Host 按附录 A.10 核对卡片归属与原生等待项，转交有效答复 | DSH 接收答复后上报 `interaction(closed)`。原交办结束时交付其 `result` |
+| 完整命令 `/new` 或 `/stop` | `/new` 结束旧会话并取消其全部排队任务，`/stop` 只停止当前聊天的活动任务。命令按纯文本提交 | 命令自己的 `result`，原任务另行回传各自的结果 |
+| Host 收到的其他斜杠命令（含带参数的命令） | 直接结束该请求，不提交给模型 | 命令自己的 `result`，`data.status=FAILED`，`data.error.code=UNSUPPORTED_COMMAND`。已过期的输入优先返回过期说明 |
 | 其余普通输入 | 在接收时选中的工作区，为本聊天查找或创建会话并排队。出队后接收附件，将正文和附件提交到同一轮。会话切换期间按 §4.1 处理 | 原输入的 `status` 和最终 `result`（都按原请求的 `requestId` 关联）。附件接收失败时直接回传 `result` |
 
-`/help` 和 `/status` 由服务端就地处理。其他斜杠命令的拒绝回执待接入。Host 先按 `requestId` 查重。同号同内容复用原处理记录，同号异内容按 `REQUEST_ID_CONFLICT` 处理。带 `data.replyTo` 的答复按附录 A.10 处理。未就绪时收到其他首次输入，Host 以 `receipt` 返回 `rejected` 和 `DSH_NOT_READY`。
+Host 先按 `requestId` 查重。同号同内容复用原处理记录，同号异内容按 `REQUEST_ID_CONFLICT` 处理。未就绪时拒绝新交办的 `receipt`（`rejected`、`DSH_NOT_READY`）待接入。
 
 小原服务端仅向已完成附件接收验证的 Host 下发 `files`。灰度顺序为升级 Host、核验文件链路、开放附件交办。旧版 Host 会忽略 `files`，带正文的输入可能被当成纯文本执行。
 
 ### A.3 result 交付最终回复
 
-**Host → 小原AI助手服务端。** 任务、`/new` 和 `/stop` 各以一条最终结果结束。Host 在外层带回该请求的 `requestId` 和 `seq`。服务端按 `requestId` 关联与去重，按 `seq` 核对归属并记入 `reply_to_seq`。任务结束后一次回传完整内容，命令在状态确认后回传结果。服务端首次保存时为该条机器人回复分配新的会话 `seq`。
+**Host → 小原AI助手服务端。** 交办和发给 Host 的斜杠命令各以一条最终结果结束。Host 在外层带回该请求的 `requestId` 和 `seq`。服务端按 `requestId` 关联与去重，按 `seq` 核对归属并记入 `reply_to_seq`。任务结束后一次回传完整内容，命令在状态确认后回传结果。服务端首次保存时为该条机器人回复分配新的会话 `seq`。
 
 **发布到哪个 topic**：`result` 发布到**共享的回包 topic**，`data.topic` 那种按用户隔离的请求 topic 只用于**接收**，不能用来回包。名字按接入环境的 `app.bot.response-topic` 配置（u8：`persistent://aim/aim-ns/aim-yai-bot-response`；dev：`persistent://aim/dev/aim-yai-bot-response`），订阅名 `bot-gateway-response`。回包 topic 全局只有一条，服务端靠外层 `botId` 与 `requestId` 分辨归属，因此**报文里不需要、也不允许**自带 topic 字段（见 A.1 的 Topic 拓扑）。
 
@@ -548,7 +552,7 @@ Host 按下表顺序处理首次接收的输入。表中的 `receipt` 与 `statu
 | `files` | 数组 | `status=SUCCESS` 且交付文件时填写。每个已上传文件占一项 |
 | `files[].display` | 字符串 | 文件项必填，供小程序展示的文件名，保留扩展名 |
 | `files[].url` | 字符串 | 文件项必填，查看端可直接访问的绝对地址，包含 `http://` 或 `https://` |
-| `error.code` | 字符串 | 达到模型输出上限时为 `OUTPUT_TOKEN_LIMIT`。输入附件接收失败时为 `INPUT_FILE_FAILED`。其余失败可省略 |
+| `error.code` | 字符串 | 不支持的命令为 `UNSUPPORTED_COMMAND`。达到模型输出上限时为 `OUTPUT_TOKEN_LIMIT`。输入附件接收失败时为 `INPUT_FILE_FAILED`。其余失败可省略 |
 | `error.message` | 字符串 | `status=FAILED` 时必填，填写可向用户展示的说明 |
 
 成功结果的回复正文放在 `data.content`。Host 在发送前将内联 Markdown 中指向工作区相对路径、文件地址或本机回环地址的链接和图片引用转成显示文字，普通网页链接保留。文件访问入口由 `data.files` 提供。仅交付文件时，`content.text` 填写简短说明。服务端保存正文和文件列表，小程序以 `display` 显示文件名，点开后访问 `url`。附录 E 的正文长度限制作用于 `content.text`，文件列表中的地址按原值保存。重复交付沿用已保存的文件列表和地址。
@@ -648,6 +652,7 @@ Host 核对请求归属后，发现附件校验、下载或原生接收失败时
 ```mermaid
 stateDiagram-v2
     [*] --> accepted
+    accepted --> failed: 命令不支持或请求已过期
     accepted --> queued: Host 持久接收
     accepted --> rejected: 首次接收被拒绝
     queued --> running: 轮到执行并提交原生任务

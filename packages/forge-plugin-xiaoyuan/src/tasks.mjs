@@ -6,7 +6,7 @@ import {
 } from './protocol.mjs';
 
 const sameConversation = (a, b) => a.conversationId === b.conversationId && a.workspace === b.workspace;
-const command = /^\/[a-z][a-z-]*(?:\s.*)?$/iu;
+const commandPrefix = /^\/[a-z][a-z-]*(?:\s|$)/iu;
 const sessionCommands = new Map([['/new', 'new'], ['/stop', 'stop']]);
 
 function createReplyPreview(input, publish, now, report) {
@@ -355,12 +355,12 @@ export function createTasks({
     }
     const admitted = { ...input, workspace };
     const text = input.text.trim();
-    const kind = sessionCommands.get(text) ?? 'task';
-    if (input.deadlineAt !== undefined && now() >= input.deadlineAt) {
+    const kind = sessionCommands.get(text) ?? (commandPrefix.test(text) ? 'control' : 'task');
+    const expired = input.deadlineAt !== undefined && now() >= input.deadlineAt;
+    if (expired || kind === 'control') {
       store.atomic(() => {
         store.add(input, workspace, kind);
-        if (kind === 'task' && command.test(text)) store.finish(input.requestId);
-        else finish(input, OUTCOME.expired);
+        finish(input, expired ? OUTCOME.expired : OUTCOME.unsupportedCommand);
       });
       return;
     }
@@ -375,7 +375,7 @@ export function createTasks({
       if (target) cancel(target, true);
       return;
     }
-    if (kind === 'task' && (command.test(text) || text === '允许本次' || text === '拒绝')) {
+    if (text === '允许本次' || text === '拒绝') {
       store.atomic(() => {
         store.add(input, workspace, 'control');
         store.finish(input.requestId);
