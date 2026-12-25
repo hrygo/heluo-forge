@@ -67,6 +67,7 @@ const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'ppt-report', package: '@heluo/forge-plugin-ppt-report', zoneKey: false }),
   Object.freeze({ role: 'desktop-actions', package: '@heluo/forge-plugin-desktop-actions', zoneKey: false }),
   Object.freeze({ role: 'docs', package: '@heluo/forge-plugin-wps', zoneKey: true }),
+  Object.freeze({ role: 'meeting', package: '@heluo/forge-plugin-meeting', zoneKey: true }),
 ]);
 const ZONED_EXTENSIONS = DESKTOP_EXTENSIONS.filter(({ zoneKey }) => zoneKey);
 
@@ -453,6 +454,20 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
         description: '企业技能库办公网（OA 环境）的只读账号密码；不进统一配置文件，随员工包以加密文件交付，安装时按引用 skills_manager_office_password 写入凭据库',
+      },
+    },
+  },
+  // 小原会议（CORP-DSH-DESIGN-041）只有一个键：会议服务的根地址。deploy/build.json 的
+  // build.desktopExtensions 列有 forge-plugin-meeting 时必填，列表没列它时该键不交付。
+  // 会议服务端不校验身份，插件不需要密钥；员工身份由企业底座 IAM 证明。
+  meeting: {
+    owner: '@heluo/forge-plugin-meeting',
+    under: 'plugin',
+    description: '小原会议：屏幕共享会议服务的根地址',
+    keys: {
+      serverUrl: {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '会议服务（信令与媒体转发所在服务）的根地址，http 或 https，可带端口，不带路径、查询串、片段或账号，如 http://meeting.corp.example:3000；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-meeting 时必填，列表没列它时不交付',
       },
     },
   },

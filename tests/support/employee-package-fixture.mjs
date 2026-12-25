@@ -142,6 +142,14 @@ export const DOCS_LISTED = Object.freeze({
   ...DOCS,
 });
 
+/** The one meeting key as an administrator saves it: the root address of the meeting service. */
+export const MEETING = Object.freeze({ 'plugin.meeting.serverUrl': 'http://meeting.corp.example:3000' });
+/** A configuration that lists the meeting plugin, by its plugin directory, and gives its key. */
+export const MEETING_LISTED = Object.freeze({
+  'common.build.desktopExtensions': 'forge-plugin-meeting',
+  ...MEETING,
+});
+
 /**
  * The extension keys of a values object, each under its path: what the build reads from the
  * repository's build configuration. A document never carries them, so a test that lists an
@@ -158,7 +166,7 @@ export function copyExtensionSources(root) {
   mkdirSync(join(root, 'packages', 'forge-enterprise-bundle'), { recursive: true });
   cpSync(join(TOOL_ROOT, 'packages', 'forge-enterprise-bundle', 'package.json'),
     join(root, 'packages', 'forge-enterprise-bundle', 'package.json'));
-  for (const slug of ['forge-plugin-skills-manager', 'forge-plugin-experts', 'forge-plugin-xiaoyuan', 'forge-plugin-devops-workbench', 'forge-plugin-egm', 'forge-plugin-ppt-report', 'forge-plugin-desktop-actions', 'forge-plugin-wps']) {
+  for (const slug of ['forge-plugin-skills-manager', 'forge-plugin-experts', 'forge-plugin-xiaoyuan', 'forge-plugin-devops-workbench', 'forge-plugin-egm', 'forge-plugin-ppt-report', 'forge-plugin-desktop-actions', 'forge-plugin-wps', 'forge-plugin-meeting']) {
     const source = join(TOOL_ROOT, 'packages', slug);
     const destination = join(root, 'packages', slug);
     const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));

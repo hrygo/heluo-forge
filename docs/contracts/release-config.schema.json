@@ -66,6 +66,9 @@
         "docs": {
           "$ref": "#/$defs/docs"
         },
+        "meeting": {
+          "$ref": "#/$defs/meeting"
+        },
         "telemetry": {
           "$ref": "#/$defs/telemetry"
         }
@@ -678,6 +681,17 @@
             }
           },
           "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "meeting": {
+      "type": "object",
+      "description": "小原会议：屏幕共享会议服务的根地址（@heluo/forge-plugin-meeting）",
+      "properties": {
+        "serverUrl": {
+          "type": "string",
+          "description": "会议服务（信令与媒体转发所在服务）的根地址，http 或 https，可带端口，不带路径、查询串、片段或账号，如 http://meeting.corp.example:3000；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-meeting 时必填，列表没列它时不交付"
         }
       },
       "additionalProperties": false

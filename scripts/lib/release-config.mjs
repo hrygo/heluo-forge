@@ -60,7 +60,7 @@ export const BUILD_CONFIG_PATH = 'deploy/build.json';
 export const buildConfigKey = (sectionPath) => `${BUILD_CONFIG_PATH}: build.${sectionPath}`;
 
 /** Namespaces that hold keys, in the order every list below is built. */
-const NAMESPACE_ORDER = Object.freeze(['iam', 'xiaoyuan', 'skillsManager', 'docs', 'telemetry', 'desktop', 'network', 'pluginMarket', 'runtimeDependencies', 'packageSources', 'build']);
+const NAMESPACE_ORDER = Object.freeze(['iam', 'xiaoyuan', 'skillsManager', 'docs', 'meeting', 'telemetry', 'desktop', 'network', 'pluginMarket', 'runtimeDependencies', 'packageSources', 'build']);
 
 // `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
 // is a maker-side switch kept in the configuration snapshot and written into the patch

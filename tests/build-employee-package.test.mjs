@@ -36,7 +36,7 @@ import {
   networkZonesOf,
   releaseConfigFromJsonText,
 } from '../scripts/lib/release-config.mjs';
-import { copyExtensionSources, NETWORK_ZONE_ENTRIES, PACKAGE_SOURCES, PPT_REPORT_READ_TOKEN, PPT_REPORT_SOURCE_REPOSITORY, pptReportPointerValuesOf, recordOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, selectionOf, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, withoutZoneMechanism, writeSyntheticPptReportArchive, XIAOYUAN, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
+import { copyExtensionSources, NETWORK_ZONE_ENTRIES, PACKAGE_SOURCES, PPT_REPORT_READ_TOKEN, PPT_REPORT_SOURCE_REPOSITORY, pptReportPointerValuesOf, recordOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, selectionOf, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, withoutZoneMechanism, writeSyntheticPptReportArchive, XIAOYUAN, XIAOYUAN_LISTED, MEETING, MEETING_LISTED } from './support/employee-package-fixture.mjs';
 import {
   BASE_ONLY,
   ENGINEERING,
@@ -161,6 +161,7 @@ test('every extension besides the enterprise base is one role of the list: the e
     { role: 'ppt-report', package: '@heluo/forge-plugin-ppt-report', directory: 'forge-plugin-ppt-report', zoneKey: false },
     { role: 'desktop-actions', package: '@heluo/forge-plugin-desktop-actions', directory: 'forge-plugin-desktop-actions', zoneKey: false },
     { role: 'docs', package: '@heluo/forge-plugin-wps', directory: 'forge-plugin-wps', zoneKey: true },
+    { role: 'meeting', package: '@heluo/forge-plugin-meeting', directory: 'forge-plugin-meeting', zoneKey: true },
   ]);
   const standard = build('standard', { 'common.build.desktopExtensions': 'forge-plugin-skills-manager' });
   assert.deepEqual(enterpriseConfigOf(standard.output).install, INSTALL_SECTION);
@@ -282,6 +283,21 @@ test('every extension besides the enterprise base is one role of the list: the e
   assert.match(invalidPointer.message, /common\.build\.pptReportAssetId/u);
   assert.equal(invalidPointer.message.includes(secretPointer), false);
   assert.equal(existsSync(join(out, 'ppt-report-invalid-pointer')), false);
+  // The meeting plugin is a role like the others, with one key that is no network's: listed, the
+  // package carries it in both networks without a zone entry of its own, and the address reaches
+  // the unified configuration file as it was written.
+  const meeting = build('meeting', MEETING_LISTED);
+  const meetingInspection = stage(meeting, 'meeting-staged');
+  assert.deepEqual(roles(meetingInspection), ['enterprise', 'meeting']);
+  assert.equal(meetingInspection.manifest.packages.find(({ role }) => role === 'meeting').name, '@heluo/forge-plugin-meeting');
+  assert.deepEqual(enterpriseConfigOf(meeting.output).config.meeting, { serverUrl: MEETING['plugin.meeting.serverUrl'] });
+  assert.deepEqual(enterpriseConfigOf(meeting.output).install, INSTALL_SECTION, 'the meeting service is one address in both networks');
+  // The key of an extension the list leaves out is not delivered, whichever are set.
+  const meetingUnlisted = build('meeting-unlisted', { ...MEETING, 'common.build.desktopExtensions': 'forge-plugin-skills-manager' });
+  assert.equal(Object.hasOwn(enterpriseConfigOf(meetingUnlisted.output).config, 'meeting'), false);
+  // An address the plugin would refuse at load time is refused here, by its path.
+  assert.throws(() => build('meeting-refused', { ...MEETING_LISTED, 'plugin.meeting.serverUrl': 'http://meeting.corp.example:3000/room' }),
+    { code: 'CONFIG_INVALID', message: /^invalid meeting configuration: serverUrl$/u });
 
   // 适用区域声明（issue #776）：区域由文档自己的键给出，随包声明，清单条目带区域。
   const zoned = build('zoned', { 'common.build.desktopExtensions': 'forge-plugin-experts, forge-plugin-skills-manager', [expertsZones]: 'office', ...rules });
@@ -317,15 +333,17 @@ test('every extension besides the enterprise base is one role of the list: the e
     [{ desktopExtensions: 'forge-plugin-experts', extensionZones: { 'forge-plugin-experts': 'office' } }, 'DESKTOP_CONFIG_INVALID', /^deploy\/build\.json: build\.extensionZones\.forge-plugin-experts limits forge-plugin-experts to networks, but the configuration gives no network zone entries$/u, undefined, withoutZoneMechanism(VALUES)],
     // The suite and the workbench run in both networks: a zone key for either is not a key at all.
     [{ desktopExtensions: 'forge-plugin-skills-manager', extensionZones: { 'forge-engineering-bundle': 'dev' } }, 'CONFIG_UNKNOWN_KEY',
-      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-engineering-bundle \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-wps\)$/u],
+      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-engineering-bundle \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-wps, forge-plugin-meeting\)$/u],
     [{ desktopExtensions: 'forge-plugin-devops-workbench', extensionZones: { 'forge-plugin-devops-workbench': 'office' } }, 'CONFIG_UNKNOWN_KEY',
-      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-plugin-devops-workbench \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-wps\)$/u],
+      /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.forge-plugin-devops-workbench \(refusing to guess where it belongs; plugin directories that can be limited to networks: forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-wps, forge-plugin-meeting\)$/u],
     [{ desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: { xiaoyuan: 'office' } }, 'CONFIG_UNKNOWN_KEY',
       /^unknown configuration key in deploy\/build\.json: build\.extensionZones\.xiaoyuan \(refusing to guess where it belongs; plugin directories that can be limited to networks: /u],
     [{ desktopExtensions: 'forge-plugin-xiaoyuan', extensionZones: { 'forge-plugin-xiaoyuan': 'office', '@heluo/forge-plugin-xiaoyuan': 'dev' } }, 'CONFIG_INVALID',
       /^deploy\/build\.json: build\.extensionZones names forge-plugin-xiaoyuan twice: as forge-plugin-xiaoyuan and @heluo\/forge-plugin-xiaoyuan$/u],
     // Xiaoyuan is an extension like the others: listed, the package carries it and needs its keys (the next test).
     [{ desktopExtensions: 'forge-plugin-xiaoyuan' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl/u],
+    // Listed, the meeting plugin needs the one address a terminal could never be given.
+    [{ desktopExtensions: 'forge-plugin-meeting' }, 'CONFIG_INVALID', /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-meeting, so its key is required; not set: plugin\.meeting\.serverUrl$/u],
     // A disabled list only names a listed extension, once each, and not those on a dedicated install path.
     [{ desktopExtensions: 'forge-plugin-skills-manager', disabledExtensions: 'tools' }, 'CONFIG_INVALID',
       /^deploy\/build\.json: build\.disabledExtensions lists tools, which is not a desktop extension of this repository/u],
