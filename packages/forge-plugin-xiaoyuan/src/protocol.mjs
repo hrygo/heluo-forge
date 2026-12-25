@@ -95,6 +95,7 @@ export const OUTCOME = Object.freeze({
   success: (text) => ({ text }),
   outputTokenLimit: (text) => ({ text, errorCode: 'OUTPUT_TOKEN_LIMIT', error: '已达到模型输出上限，回复未完成。' }),
   newSession: { text: '已开启新会话' },
+  unsupportedCommand: { errorCode: 'UNSUPPORTED_COMMAND', error: '暂不支持该命令，请直接描述你想完成的任务。' },
   stopped: { text: '已停止当前任务' },
   noActiveTask: { error: '当前聊天没有可停止的任务' },
   alreadyFinished: { error: '原任务已结束' },

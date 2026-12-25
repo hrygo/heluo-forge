@@ -2491,6 +2491,71 @@ test('新会话取消旧会话排队项并保留其他聊天，停止命令只�
   assert.deepEqual(env.cancelled, [first.sessionId, other.sessionId]);
 });
 
+test('不支持的命令立即回传失败，重投复用原结果且不创建会话', async (t) => {
+  const env = await fixture(t, { bound: true });
+  await env.tick();
+  const plan = input(1, '/plan');
+  await env.receive(plan);
+  await env.receive(input(2, '/plan 整理本周进度'));
+  await env.receive(input(3, '  /other-command  '));
+  await env.tick();
+  assert.deepEqual(env.deliveries.map(({ type, requestId, seq }) => [type, requestId, seq]), [
+    ['result', requestId(1), 1], ['result', requestId(2), 2], ['result', requestId(3), 3],
+  ]);
+  for (const { data } of env.deliveries) {
+    assert.deepEqual(data, {
+      status: 'FAILED',
+      error: { code: 'UNSUPPORTED_COMMAND', message: '暂不支持该命令，请直接描述你想完成的任务。' },
+    });
+  }
+
+  await env.receive(plan);
+  await env.tick();
+  assert.deepEqual(env.deliveries.slice(3), [env.deliveries[0]]);
+  assert.deepEqual(env.created, []);
+  assert.deepEqual(env.submitted, []);
+});
+
+test('不支持的命令不等待或打断当前任务，也不改变排队顺序', async (t) => {
+  const env = await fixture(t, { bound: true });
+  await env.tick();
+  await env.receive(input(1, '当前任务'));
+  await until(() => env.submitted.length === 1);
+  await env.receive(input(2, '排队任务'));
+  await env.receive(input(3, '/stop now'));
+  await env.receive(input(4, '/plan 制定计划\n分两步执行'));
+  await until(() => env.deliveries.length === 2);
+  assert.deepEqual(env.deliveries.map(({ seq, data }) => [seq, data.error?.code]), [
+    [3, 'UNSUPPORTED_COMMAND'], [4, 'UNSUPPORTED_COMMAND'],
+  ]);
+  assert.deepEqual(env.cancelled, []);
+  assert.equal(env.submitted.length, 1);
+
+  env.complete(env.submitted[0], '当前任务完成');
+  await until(() => env.submitted.length === 2);
+  assert.equal(env.submitted[1].requestId, requestId(2));
+  assert.equal(env.submitted[1].sessionId, env.submitted[0].sessionId);
+  env.complete(env.submitted[1], '排队任务完成');
+  await until(() => env.deliveries.length === 4);
+  assert.deepEqual(env.deliveries.slice(2).map(({ seq, data }) => [seq, data.status]), [[1, 'SUCCESS'], [2, 'SUCCESS']]);
+});
+
+test('不支持的命令回包发送失败，重启后原样补发', async (t) => {
+  const env = await fixture(t, { bound: true });
+  await env.tick();
+  env.setSend(false);
+  await env.receive(input(1, '/plan'));
+  await until(() => env.attempted.length === 1);
+  assert.equal(env.attempted[0].data.error.code, 'UNSUPPORTED_COMMAND');
+  assert.deepEqual(env.deliveries, []);
+
+  env.setSend(true);
+  await env.restart();
+  await env.tick();
+  assert.deepEqual(env.deliveries, [env.attempted[0]]);
+  assert.deepEqual(env.submitted, []);
+});
+
 test('会话指令对无活动任务、不可用工作区和过期输入回传失败', async (t) => {
   const env = await fixture(t, { bound: true, multi: true });
   await env.tick();
@@ -2502,13 +2567,17 @@ test('会话指令对无活动任务、不可用工作区和过期输入回传�
   await env.service.chooseWorkspace('workspace-a');
   env.setWorkspaceAvailable('workspace-a', false);
   await env.receive(input(4, '/new'));
-  await setImmediate();
+  await until(() => env.deliveries.length === 4);
+  await env.receive(input(5, '/plan', 'chat', {
+    data: { content: { type: 'text', text: '/plan' }, deadlineAt: 1 },
+  }));
   await env.tick();
   assert.deepEqual(env.deliveries.map(({ seq, data }) => [seq, data.status, data.error?.message]), [
     [1, 'FAILED', '当前聊天没有可停止的任务'],
     [2, 'FAILED', '所选工作区不可用'],
     [3, 'FAILED', '任务已超过处理期限'],
     [4, 'FAILED', '所选工作区不可用'],
+    [5, 'FAILED', '任务已超过处理期限'],
   ]);
   assert.deepEqual(env.created, []);
   assert.deepEqual(env.cancelled, []);
