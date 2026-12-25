@@ -439,7 +439,7 @@ test('登录与向导关闭推进各自 epoch 后，其余组件仍持续订阅'
   let view = signedOut;
   const page = await mountPage(async (path) => {
     if (path === '/api/forge-iam/view') return Response.json(view);
-    if (path === '/api/forge-iam/models/preference') return Response.json({ view, persistedDefaultModelId: view.modelAccess?.defaultModelId });
+    if (path === '/api/forge-iam/models/preference/finish') return Response.json({ view, persistedDefaultModelId: view.modelAccess?.defaultModelId, hostDefaultModel: 'aligned' });
     if (path === '/api/forge-iam/sign-in') return Response.json({ view: ready });
     if (path === '/api/forge-iam/cancel') return Response.json({ view: signedOut });
     throw new Error(`unexpected synthetic request: ${path}`);
@@ -449,8 +449,8 @@ test('登录与向导关闭推进各自 epoch 后，其余组件仍持续订阅'
   const beforeLogin = stream.streams.at(-1);
   await button(page, 'forge-iam', '登录企业账号').props.onClick();
   assert.equal(beforeLogin.closed, true);
-  view = other;
-  stream.streams.at(-1).emit(other);
+  view = { ...other, sessionBinding: 'synthetic-other-login' };
+  stream.streams.at(-1).emit(view);
   assert.match(text(page.render('forge-iam-onboarding')), /准备就绪/);
   const beforeClose = stream.streams.at(-1);
   await button(page, 'forge-iam-onboarding', '开始使用小原 Work').props.onClick();

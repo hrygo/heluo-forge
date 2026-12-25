@@ -1005,9 +1005,20 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
   t.after(async () => { await runtime?.dispose(); await iam.dispose(); });
   await iam.hydrate();
   let directoryReads = 0;
+  const initial = { provider: 'deepseek-official', model: 'deepseek-flash' };
+  let chosen = initial;
+  const writes = [];
+  const settings = {
+    describe: () => [{ ns: 'agent-default-model', revision: 7, base: initial, user: chosen === initial ? {} : chosen }],
+    async update(ns, patch, revision) {
+      writes.push({ ns, patch, revision });
+      chosen = patch;
+    },
+  };
   runtime = createManagedModelRuntime({
     iam, config,
-    host: { llm: { registerAdapter: () => () => {} }, on: () => () => {} },
+    host: { llm: { registerAdapter: () => () => {} }, on: () => () => {}, get: key => key === 'settings' ? settings : undefined },
+    getHostDefaultModel: () => ({ currentSelection: () => chosen }),
     createAdapter: async () => ({}),
     requestHeaders: async () => ({}),
     fetch: async () => {
@@ -1034,6 +1045,27 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
   assert.equal(accepted.statusCode, 200);
   assert.equal(accepted.json().persisted, true);
   assert.deepEqual((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.models, { ...models, 'model-b': {} });
+
+  await t.test('finishing onboarding initializes the blank chat from the confirmed preference once', async () => {
+    const path = '/api/forge-iam/models/preference/finish';
+    const { principal, gatewayCredential, sessionBinding } = iam.getView();
+    const expectedBinding = { principal, baseURL: gatewayCredential.baseURL, generation: gatewayCredential.generation, sessionBinding };
+    const request = { defaultModelId: 'model-b', expectedBinding };
+    const finish = body => call(handler, 'POST', path, headers, body);
+    assert.equal((await call(handler, 'POST', path, {}, request)).statusCode, 403);
+    assert.equal((await finish({ defaultModelId: 'model-b' })).statusCode, 400);
+    assert.equal((await finish({ ...request, expectedBinding: { ...expectedBinding, principal: 'other' } })).statusCode, 409);
+    assert.equal((await finish({ ...request, defaultModelId: 'model-a' })).statusCode, 409);
+    await call(handler, 'GET', '/api/forge-iam/models/preference');
+    assert.deepEqual(writes, [], 'loading, saving the preference and readback are all read-only for the chat');
+    const result = await finish(request);
+    assert.equal(result.statusCode, 200, result.body);
+    assert.equal(result.json().hostDefaultModel, 'aligned');
+    assert.deepEqual(writes, [{ ns: 'agent-default-model', patch: { provider: 'enterprise', model: 'model-b' }, revision: 7 }]);
+    chosen = { provider: 'enterprise', model: 'model-a', reasoningEffort: 'high' };
+    assert.equal((await finish(request)).json().hostDefaultModel, 'kept');
+    assert.equal(writes.length, 1);
+  });
 
   await t.test('preference tickets close undelivered writes and fence duplicate submissions', async t => {
     const path = '/api/forge-iam/models/preference';

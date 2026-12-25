@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-033 |
 | 文档名称 | 小原办公启动旅程与员工体验实施方案 |
-| 版本 | V0.8.0 |
+| 版本 | V0.8.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | 平台组（Agent 代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-09 |
+| 最后更新 | 2026-12-25 |
 | 门禁 | P1 桌面壳秒开、零白闪与原地自愈 → P2 向导品牌化与企业模型首选项 → P3 Windows/macOS 桌面壳和企业环境取证 |
 
 > 编制依据：2026-12-01 核验仓库现状并经 2026-12-02 对抗式设计及源码对照审查复核（`services/forge-desktop/src/{main,shell,window-chrome,diagnostic,first-run,lifecycle}.mjs`、`services/forge-desktop/resources/status.html`、`packages/forge-core-iam/client.js`、`packages/forge-core-iam/src/{routes,service,managed-models}.mjs`、`packages/forge-core-brand/client.js` 及对应测试套件）与 2025–2026 年桌面端 AI 应用启动与首次启用最佳实践调研。**未验项**：Electron 实机冷/热启动耗时、浅/深双模式渲染零白闪、企业内网 OAuth + 强制更新联调与 10 人内测 TTFV 均待对应门禁在真机环境取证，本方案落盘不构成生产就绪声明。
@@ -190,7 +190,7 @@ flowchart LR
 
 ## 6. Phase 2 详细设计：欢迎向导品牌化与默认模型闭环（Issue #584）
 
-> 对应模块：`packages/forge-core-iam/src/{routes,service,managed-models}.mjs`、`packages/forge-core-iam/client.js` 及单测。本节原有标题中的「默认模型」指企业模型首选项。新对话模型由员工在 DSH 宿主选择，见 [IAM 详细设计 §7.6.2](../design/plugins/forge-iam.md#762-新会话默认模型只读观察)。
+> 对应模块：`packages/forge-core-iam/src/{routes,service,managed-models}.mjs`、`packages/forge-core-iam/client.js` 及单测。本节原有标题中的「默认模型」指企业模型首选项。首次完成向导时用首选项初始化尚未选择模型的空白对话，保留已有选择，见 [IAM 详细设计 §7.6.2](../design/plugins/forge-iam.md#762-新会话默认模型)。
 
 ### 6.1 后端默认模型原子指定扩展（向下兼容）
 

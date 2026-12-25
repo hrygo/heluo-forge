@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alignHostDefaultModel, HOST_DEFAULT_RESULTS as R } from '../src/host-default-model.mjs';
+import { alignHostDefaultModel, initializeHostDefaultModel, HOST_DEFAULT_RESULTS as R } from '../src/host-default-model.mjs';
 import { createManagedModelRuntime } from '../src/managed-models.mjs';
 
 function sdk({ selection, providers = [{ id: 'enterprise', name: '企业模型' }], models = {} } = {}) {
@@ -26,6 +26,45 @@ function sdk({ selection, providers = [{ id: 'enterprise', name: '企业模型' 
 }
 const enabledSet = (...ids) => id => ids.includes(id);
 const base = { provider: 'enterprise', target: 'alpha', enterpriseUsable: enabledSet('alpha', 'beta'), isCurrent: () => true };
+
+test('onboarding changes only an inherited official selection with a known settings revision', async () => {
+  const official = { provider: 'deepseek-official', model: 'deepseek-flash' };
+  const inherited = { ns: 'agent-default-model', revision: 0, user: {}, base: official };
+  let writes = 0;
+  const initialize = (row, selection = official, isCurrent = () => true) => initializeHostDefaultModel({
+    ...base, isCurrent, service: { currentSelection: () => selection },
+    settings: { describe: () => [row], update: () => { writes++; } },
+  });
+  assert.equal(await initialize({ ...inherited, user: official }), R.KEPT);
+  assert.equal(await initialize({ ...inherited, user: { reasoningEffort: 'high' } }), R.KEPT);
+  assert.equal(await initialize(inherited, { provider: 'local', model: 'custom' }), R.KEPT);
+  assert.equal(await initialize(inherited, null), R.UNKNOWN);
+  assert.equal(await initialize({ ...inherited, user: undefined }), R.UNKNOWN);
+  assert.equal(await initialize({ ...inherited, revision: undefined }), R.UNKNOWN);
+  assert.equal(await initialize(inherited, official, () => false), R.STALE);
+  assert.equal(writes, 0);
+  assert.equal(await initialize(inherited), R.FAILED, 'a no-op editor must not report a successful initialization');
+  assert.equal(writes, 1);
+});
+
+test('an intervening manual choice wins a settings revision conflict without any retry', async () => {
+  let selection = { provider: 'deepseek-official', model: 'deepseek-flash' };
+  const manual = { provider: 'enterprise', model: 'beta', reasoningEffort: 'high' };
+  const pending = Promise.withResolvers();
+  const revisions = [];
+  const result = initializeHostDefaultModel({
+    ...base, service: { currentSelection: () => selection },
+    settings: {
+      describe: () => [{ ns: 'agent-default-model', revision: 4, user: {}, base: selection }],
+      update(_ns, _patch, revision) { revisions.push(revision); return pending.promise; },
+    },
+  });
+  selection = manual;
+  pending.reject(new Error('settings conflict'));
+  assert.equal(await result, R.FAILED);
+  assert.deepEqual(revisions, [4]);
+  assert.deepEqual(selection, manual);
+});
 
 test('a default pointing at a disabled official provider is preserved for the user to change', async () => {
   const s = sdk({ selection: { provider: 'deepseek-account', model: 'deepseek-chat' } });

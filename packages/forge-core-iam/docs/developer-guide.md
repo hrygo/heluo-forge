@@ -37,7 +37,7 @@ Host 提供 `ctx.iam`、OIDC 回调与同源管理 HTTP API；[Client](<../clien
 | `gatewayResource` | 空 | 可选的授权/令牌请求 resource 与 grant 上下文约束；不证明已实现网关目标授权。 |
 | `gatewayConsoleUrl` | 空 | 网关控制台引导链接，不参与鉴权。 |
 | `gatewayCredentialGuideUrl` | 空 | 创建个人网关凭证的操作教程链接，不参与鉴权。 |
-| `defaultProvider` / `defaultModel` | `enterprise` / 空 | 只读编排的观察目标；`defaultModel` 为空时该编排不注册模型注入、不取 SDK。受管目录也可将其作为首跑启用的优先项；不会自动写入宿主默认模型。 |
+| `defaultProvider` / `defaultModel` | `enterprise` / 空 | 只读编排的观察目标；`defaultModel` 为空时该编排不注册模型注入、不取 SDK。受管目录可将其作为首跑启用的优先项，向导按最终确认的首选项初始化空白对话。 |
 | `refreshSkewSeconds` | `60` | 前台预刷新窗口。后台续期以访问令牌与已知刷新令牌中较早的到期时间为准，目标提前量为 10 分钟。剩余时间短于 4 分钟时采用此配置，配置为 `0` 且刷新令牌先于或同时到期时按 1 秒计算。后台提前量以排程时剩余时间的一半为上限。 |
 | `attemptTimeoutSeconds` | `300` | 登录尝试时限。 |
 | `httpTimeoutMs` | `10000` | 协议请求超时参数；刷新与退出撤销请求取该值和 5000ms 的较小值，不是整个操作总时限。 |
@@ -339,16 +339,18 @@ Host 已接入严格只读编排：可选绑定 llm 与 agentDefaultModel，在 
 
 为兼容现有原因码，`selection-write-failed` 仍表示写入调用报错，不表示设置必然未变。 调用方应使用 `written === false` 判断未调用，不能用 `!written` 将 `null` 误当作可安全重试的未写入。SDK 异常与不一致回读的原文不进入 notes；结果对象仍含调用方模型标识，不能未经筛选当作脱敏诊断导出。
 
-SDK 的 `currentSelection()` 声明始终返回 provider/model 对象，没有 explicit 或已定义的空态；`saveSelection(next)` 完整覆盖选择，省略 reasoningEffort 会清除该设置。保存按提交顺序排队，没有比较快照、同步 guard 或取消接口；无配置 editor 时，调用可能未改设置但正常返回。因此不能将 null/undefined、双方空串或 provider 暂时未注册直接解释为“用户没有显式选择”，也不能承诺写前检查能撤回已排队的保存。默认模型由用户选择，插件不自动保存。
+SDK 的 `currentSelection()` 声明始终返回 provider/model 对象，没有 explicit 或已定义的空态；`saveSelection(next)` 完整覆盖选择，省略 reasoningEffort 会清除该设置。保存按提交顺序排队，没有比较快照、同步 guard 或取消接口；无配置 editor 时，调用可能未改设置但正常返回。因此不能将 null/undefined、双方空串或 provider 暂时未注册直接解释为“用户没有显式选择”，也不能承诺写前检查能撤回已排队的保存。后台观察保留宿主选择。首次完成向导时使用带修订号的 `settings.update`。
 
 ### 新对话默认模型只读观察
 
-企业补丁禁用官方行后，指向不可用官方模型的宿主默认选择无法用于新对话；用户需在宿主中选择已启用的企业模型。企业模型运行时在目录就绪或启用集保存后调用 `src/host-default-model.mjs` 只读观察，保留既有 `syncDefaultModel()` 接口与结果字段：
+企业补丁禁用官方模型后，空白对话仍可能继承官方默认值。首次完成向导时，`POST /api/forge-iam/models/preference/finish` 核验账号、凭证和已保存的模型，调用 `initializeHostDefaultModel`。它检查 `agent-default-model` 的用户层，仅在没有用户设置且仍继承官方模型时按修订号写入，并回读确认。冲突时不盲目重试。
+
+企业模型运行时在目录就绪或启用集保存后调用 `src/host-default-model.mjs` 只读观察，保留既有 `syncDefaultModel()` 接口与结果字段：
 
 - 当前选择无论可用与否都不会被修改，也不读取 `saveSelection` 属性。`currentSelection()` 读不出、返回异步值或 `listModels` 抛错时按未知处理。
 - 观察采用单飞，进行中再次触发只补跑一次；会话或模型上下文失效时不采纳旧结果。
-- `modelAccess.hostDefaultModel` 保留固定结果代码：`kept` 表示选择未被更改，不证明模型可用；`no-target`、`unsupported`、`unknown`、`stale`、`failed` 表示无法完成观察的不同原因。旧代码 `aligned` 为兼容保留，不再由该路径产生。结果不含选择原文、主体或 SDK 异常。
-- `modelAccess.defaultModelId` 是企业目录启用集的首选项，不是宿主新对话默认模型。首次同步可自动启用目录中的一个模型，但不代替用户在宿主中选择。
+- `modelAccess.hostDefaultModel` 保留固定结果代码：`kept` 表示选择未被更改，不证明模型可用；`no-target`、`unsupported`、`unknown`、`stale`、`failed` 表示无法完成观察的不同原因。仅向导完成请求的顶层 `hostDefaultModel` 会返回 `aligned`，表示写入后已回读确认。结果不含选择原文、主体或 SDK 异常。
+- `modelAccess.defaultModelId` 是企业目录启用集的首选项，不是宿主新对话默认模型。首次同步可自动启用目录中的一个模型。此后刷新目录不会切换对话模型。
 
 ## 会话续期诊断
 
@@ -395,7 +397,7 @@ Host 将授权码换票失败和会话续期事件写入 `$DSH_HOME/logs/forge-i
 
 [模型运行时](<../src/managed-models.mjs>)通过公开 `llm.registerAdapter` 注册单一企业路由，通过 `llm/stream` 阻断其他提供方和本机未启用的模型。目录请求带宿主 `attributionHeaders()`，只请求 `${baseURL}/models`，禁用重定向、限制响应大小与数量、去重校验 ID；例如 `baseURL` 为 `https://gateway.corp.example/v1` 时，请求路径为 `/v1/models`。Host 先从当前账号本机记录和同一网关上次成功目录还原已启用模型，再请求目录。目录在途或失败时保留已装配的适配器，目录错误在设置页单独提示，最近一次成功目录标记 `stale`。连接、超时、限流等可重试错误按 2/5/15/30/60 秒退避。目录返回 `401` 或 `403` 时仍独立执行推理鉴权，调用使用当前网关连接、IAM 令牌、凭据归属及启用校验。身份或网关变化、显式退出会清空目录。准备阶段的调用复查配置代际；已启动的流在同主体且授权仍有效时，不因保存 Key、停用或切换模型而中止。主体、会话或凭据授权丢失以及显式退出会中止本地流；迟到目录和内容不交付。展示用目录不随访问令牌过期清空：同一主体与网关下保留列表并以 `stale` 标注，新请求在原会话仍可续期时最多等待现有 IAM 单飞 5 秒，之后重新检查会话实例、当前访问令牌、Key 归属及启用校验。显式退出或授权会话切换使等待中的旧请求失效。传输复用宿主公开 `PiAiAdapter` 与 SDK OpenAI-compatible 协议，不自写流协议。目录条目按网关声明解释：`capabilities` 的上下文长度、最大输出、输入模态与流式能力按声明值采用，用户覆盖优先；`compliance` 的合规等级与部署区域只用于界面展示、不参与授权判定；声明 `streaming: false` 的模型不进入可选集合。契约只固定这些语义，未固定 JSON 字段名，因此解析器接受一组已记录的别名（如 `context_length`/`contextWindow`、`max_output_tokens`/`maxTokens`、`input_modalities`/`modalities`），字段名以网关书面确认为准。未声明或声明不可用（非正整数、超过网关容量解析上限、含未知模态）时按缺失处理，回落 `min(256000, maxContextWindow)` 上下文窗口（`maxContextWindow` 来自企业配置 SSOT `plugin.iam.maxContextWindow`，缺省 `256000`）、`32000`（`32K`）最大输出（若 `contextWindow` 过小则在可解范围内钳位）与纯文本输入，不因此判目录非法；缺失或重复模型 ID 仍按目录非法 fail closed。
 
-宿主公共模块经 `loader.import` 读取；能力缺失关闭模型入口。企业补丁同时关闭 `llm-pi-ai` 与 `ui-settings-models`，不创建其可写 namespace；IAM Standard Schema 不提供 volatile 配置字段，通用设置写接口不能添加自由提供方。用户对网关的修改统一走账号页及受信凭据事务；新对话模型由用户在宿主中选择。`IAM_LOGIN_REQUIRED` 与网关凭证拒绝、403、目录异常分别展示；不使用原生 `AUTH` 表示退出。绑定恢复与建连恢复共用一次重试预算。只有直接发往已绑定推理端点的首次 POST 在 `connect` 阶段明确被 `ECONNREFUSED` 拒绝时，才允许按建连失败重试。等待 200 毫秒后重新检查取消和准入，再由 SDK 解析凭据。推理拒绝自动跟随重定向，HTTP 错误和派发状态不明的传输故障均禁止建连重试。
+宿主公共模块经 `loader.import` 读取；能力缺失关闭模型入口。企业补丁同时关闭 `llm-pi-ai` 与 `ui-settings-models`，不创建其可写 namespace；IAM Standard Schema 不提供 volatile 配置字段，通用设置写接口不能添加自由提供方。用户对网关的修改统一走账号页及受信凭据事务；完成向导后可在对话中手动切换模型。`IAM_LOGIN_REQUIRED` 与网关凭证拒绝、403、目录异常分别展示；不使用原生 `AUTH` 表示退出。绑定恢复与建连恢复共用一次重试预算。只有直接发往已绑定推理端点的首次 POST 在 `connect` 阶段明确被 `ECONNREFUSED` 拒绝时，才允许按建连失败重试。等待 200 毫秒后重新检查取消和准入，再由 SDK 解析凭据。推理拒绝自动跟随重定向，HTTP 错误和派发状态不明的传输故障均禁止建连重试。
 
 插件将企业模型调用失败和目录同步期间的适配器初始化异常写入 `$DSH_HOME/logs/forge-iam-model-failures.jsonl`，未设置 `DSH_HOME` 时使用 `~/.dsh/logs/forge-iam-model-failures.jsonl`。记录包含固定文案、已登记错误码、时间、阶段以及调用所带 provider、model 和可选 session ID 的 SHA-256 摘要。日志排除异常原文、堆栈、请求内容和凭据。插件本地门禁拒绝标为 `local`，无法判断是否派发时标为 `unknown`。适配器初始化异常标为 `adapter-initialization`，用白名单区分模块缺失、常见程序异常和其他初始化失败。推理诊断还可记录 `transport`，提供派发阶段、白名单网络码、HTTP 状态、限长后的 `Retry-After` 毫秒值、是否已有输出和是否计划重试。目录同步独立报告网关结果，已装配且配置仍匹配的模型可以继续通过鉴权调用。日志写入失败时发出固定警告，调用与目录结果照常返回。本地日志由使用者清理，不替代审计或宿主调试视图。摘要可能被用于猜测常见标识，分享日志前应评估其敏感性。
 
