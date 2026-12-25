@@ -1,0 +1,189 @@
+# 模块 11：小原 Work 桌面壳融合登录、配置交付与会话保活设计（Stage 1 / M0）
+
+## 文档信息
+
+| 项 | 内容 |
+| --- | --- |
+| 文档编号 | CORP-DSH-DESIGN-040K |
+| 文档名称 | 模块 11：小原 Work 桌面壳融合登录、配置交付与会话保活设计（Stage 1 / M0） |
+| 版本 | V1.0.0 |
+| 文档状态 | 评审稿 |
+| 密级 | — |
+| 编制 | Agent（代拟） |
+| 负责 | 小原 Work 桌面壳组 / 邮件插件实施组 |
+| 审核 | 待定 |
+| 批准 | 待定 |
+| 确认人 | 项目负责人（当前用户） |
+| 确认日期 | 2026-12-25 |
+| 确认事项 | 确定采用随员工包交付（`HELUO_RELEASE_CONFIG` 存固定 `webmailUrl` 与 `emailDomain`）、`principal.subject` 派生工号邮箱、`auth-frame` 壳内隔离登录窗（预填锁定用户名 + 官方页输密码与首登 2FA）、零密码留存 + 低频定期只读 `ping` 保活，以及方案 P2（壳取票 + Host 受控层经 `ctx.credentials` 持会话与发请求） |
+| 适用范围 | `@heluo/forge-plugin-mail` 的 M0 桌面壳登录桥、企业配置契约与 M2 实网会话层 |
+| 最后更新 | 2026-12-25 |
+| 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
+| 门禁 | 当前尚未实现 `services/forge-desktop` Coremail 登录桥与 `@heluo/forge-plugin-mail` 代码包；本文件为 M0 桌面壳认证桥与 M2 实网会话层详细设计，须通过 §7 全部验收断言与企业环境实测后方可用于正式启用 |
+| 模块状态 | 规划 |
+
+> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[模块 6 安全、同步与传输](06-security-dlp-sync-and-verification.md)（`CORP-DSH-DESIGN-040F`）、[模块 8 Stage 1 实施合同](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、[企业配置声明与读取机制](../../architecture/enterprise-config.md)、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`），以及小原 Work 桌面壳既有 `auth-frame.mjs`、`iam-channel.mjs`、`@heluo/forge-plugin-wps` 独立注入范式与上游 Zy-Mail `v2.0.11` 的 `login-state.js`、`keepalive-runner.js`、`session-health.js`。
+>
+> **关联文档**：[主设计方案](../xiaoyuan-mail-native-integration.md)、[模块 6 安全、同步与传输](06-security-dlp-sync-and-verification.md)、[模块 8 Stage 1 实施合同](08-v1-implementation-contract.md)、[企业配置声明与读取机制](../../architecture/enterprise-config.md)、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)。
+
+## 1. 架构边界与方案 P2 职责切分
+
+本模块采用 **方案 P2（壳内隔离窗取票 + Host 受控传输层持会话与发请求）** 与 **零密码留存 + 低频定期只读 `ping` 保活** 架构，将五层职责物理隔离：
+
+| 层级 | 组件 | 持有的数据与权限 | 严格禁止 |
+| --- | --- | --- | --- |
+| **发布与配置层** | GitHub `release-bundle` Secret `HELUO_RELEASE_CONFIG` + `services/forge-desktop/enterprise-config.mjs` + `deploy/build.json` | 固定企业私有配置 `plugin.mail.webmailUrl` 与 `plugin.mail.emailDomain`；随员工包交付（未达正式默认启用红线前列入 `disabledExtensions`） | 写入 Git 仓库、读取运行时任意 URL 或 Client 上报地址作为 Origin 白名单 |
+| **桌面壳主进程（M0）** | `services/forge-desktop/src/{coremail-login,coremail-channel,main}.mjs`（复用 `auth-frame.mjs`） | 隔离登录窗、30 天设备信任分区 `persist:coremail-auth-<accountHash>`、受信任 Origin 白名单、认证单飞队列 | 读取/记录/落盘用户邮箱密码；向渲染层/Client 返回 `sid` 或 Cookie |
+| **内部 IPC 通道** | `services/forge-desktop/src/coremail-channel.mjs`（参照 `iam-channel.mjs`） | 父子进程间私有 IPC 消息 `{ channel: 'heluo-coremail-auth', ... }`，仅在桌面壳主进程与 Host 之间交接认证票据与稳定错误码 | 经由渲染进程、浏览器页面、公网或回环明文 HTTP 暴露 |
+| **Host 受控层（M2）** | `packages/forge-plugin-mail/src/transport/{session-store,host-coremail,keepalive}.mjs` | 经独立 `ctx.inject(['iam'])` 与 `ctx.inject(['credentials'])` 加密持久化 `sid`/Cookies；锁死 Origin、禁跨域 3xx、字节上限、单飞刷新、低频只读 `ping` 保活 | 将 `sid`/Cookie/密码写入业务 SQLite；在日志、审计、HTTP 响应或工具面输出凭据；保存用户密码 |
+| **Client 渲染层** | `packages/forge-plugin-mail/src/ui/*.tsx` | 仅展示绑定状态（如 `<subject>@<emailDomain>`）、`SESSION_EXPIRED` 提示与「登录 / 重新验证」按钮 | 收集邮箱密码、接触 Cookie/`sid`/认证脚本、发起直连 Coremail 请求 |
+
+```mermaid
+flowchart TD
+  CFG["HELUO_RELEASE_CONFIG (plugin.mail.webmailUrl / emailDomain)"]
+  IAM["底座 ctx.iam (实时核验 + principal.subject)"]
+  CRED["底座 ctx.credentials (加密持久化 sid + cookies)"]
+  DERIVE["Host 派生唯一邮箱: principal.subject + '@' + emailDomain"]
+  CLIENT["邮件面板 Client (零密码 / 零 Cookie / 零 sid)"]
+  HOST["Host 受控传输层 (host-coremail + session-store + keepalive)"]
+  IPC["内部父子进程 IPC (heluo-coremail-auth)"]
+  SHELL["桌面壳主进程 coremail-login (复用 auth-frame.mjs)"]
+  PART["隔离分区 persist:coremail-auth-accountHash (30 天设备信任)"]
+  CM["企业 Coremail 服务器 (唯一锁定 webmailUrl Origin)"]
+
+  CFG --> SHELL
+  CFG --> HOST
+  IAM --> DERIVE
+  DERIVE --> HOST
+  CLIENT -->|"触发登录 / 重新验证"| HOST
+  HOST -->|"1. 发起认证请求 (mode / accountHash / canonicalEmail)"| IPC
+  IPC --> SHELL
+  SHELL --> PART
+  SHELL -->|"2. 预填锁定 #uid, 用户输密码 + 首登 2FA"| CM
+  CM -->|"3. 校验 Origin + 三条件完成判定, 提取 sid + cookies"| SHELL
+  SHELL -->|"4. 仅经内部 IPC 返回票据"| IPC
+  IPC --> HOST
+  HOST -->|"5. 探活反核实际邮箱 === canonicalEmail"| CM
+  HOST -->|"6. 校验通过后加密写入 (禁入业务 SQLite)"| CRED
+  HOST -->|"7. 低频只读 ping (默认 900s, 三态分诊)"| CM
+  CLIENT -.->|"仅通过 /mail/v1 读业务快照与状态"| HOST
+```
+
+## 2. 企业配置与随员工包交付契约
+
+1. **发布配置声明（`services/forge-desktop/enterprise-config.mjs`）**：
+   - 新增 `mail` 命名空间（`owner: '@heluo/forge-plugin-mail'`、`under: 'plugin'`、`section: 'mail'`），并在 `DESKTOP_EXTENSIONS` 登记 `{ role: 'mail', package: '@heluo/forge-plugin-mail', zoneKey: false }`（是否按网络限区待 `040K-Q1` 实测确认）。
+   - 声明两个固定企业私有键（`sensitivity: 'private'`，统一存于 GitHub `release-bundle` 环境单一 Secret `HELUO_RELEASE_CONFIG`）：
+     - `plugin.mail.webmailUrl`（`kind: 'url'`，`required: false`）：企业 Coremail 服务根地址，示例 `https://mail.corp.example`，须为 `https`（不含账号、查询串或片段）；`deploy/build.json` 列出 `forge-plugin-mail` 时必填。
+     - `plugin.mail.emailDomain`（`kind: 'text'`，`required: false`）：企业邮箱 `@` 后域名后缀，示例 `corp.example`，小写规范化域名（不含前导 `@`、空白或路径）；`deploy/build.json` 列出 `forge-plugin-mail` 时必填。
+   - 更新声明后须运行 `node scripts/env-contract.mjs report` 并重新生成 `docs/contracts/release-config.schema.json`。
+2. **随员工包交付策略（`deploy/build.json`）**：
+   - `@heluo/forge-plugin-mail` 在完成 M0/M1/M2 后登记入 `deploy/build.json` 的 `build.desktopExtensions`，保证桌面壳与 Host 读取同一份受信任的 `plugin.mail.webmailUrl` 与 `plugin.mail.emailDomain`。
+   - 在全部正式默认启用红线（开箱即用与实机验收）达成前，将 `forge-plugin-mail` 同时列入 `build.disabledExtensions`（随包交付、默认禁用、用户按需启用）。
+   - **唯一 Origin 白名单**：桌面壳导航守卫与票据回收校验只认随员工包注入的 `plugin.mail.webmailUrl` 的 `origin`（`scheme + host + port`），拒绝任何插件动态传入、用户手输或重定向跳转的外部域名。
+
+## 3. IAM 工号绑定与账号一致性门禁
+
+1. **独立服务注入**：遵循 `@heluo/forge-plugin-wps` 工程范式，Host 在装配时分别执行 `ctx.inject(['iam'], ...)` 与 `ctx.inject(['credentials'], ...)`（禁止写进同一个注入数组造成互相等待阻塞）。
+2. **工号权威来源**：当前员工工号直接取自 `ctx.iam` 实时会话的 **`principal.subject`**（核验 `status === 'ready'`、`signedIn === true` 且未过期）。
+3. **唯一邮箱派生与校验**：
+   - `canonicalEmail = normalize(`${principal.subject}@${emailDomain}`)`（去首尾空白并转小写）；
+   - `principal.subject` 缺失、为空、包含 `@`/空白/控制字符，或 `emailDomain` 非法时，一律 fail-closed 拒绝登录与所有邮箱访问，绝不回退用户手输地址。
+   - `accountHash = sha256(`${issuer}:${canonicalEmail}`).slice(0, 16)`，用于隔离桌面壳认证分区 `persist:coremail-auth-<accountHash>` 与 `ctx.credentials` 存储键名。
+4. **登录完成反核一致性**：Host 收到桌面壳返回的 `{ sid, cookieString, auth, finalUrl }` 后，必须先发起实网只读探活并核对服务端返回的实际归属邮箱 `=== canonicalEmail`；不一致时立返 `AUTH_ACCOUNT_MISMATCH`，拒绝写入 `ctx.credentials`，并通知桌面壳清理该账号的 `persist:coremail-auth-<accountHash>` 分区，杜绝串号。
+5. **登出与切号熔断**：`ctx.iam` 发生登出、令牌撤销或 `subject` 变更时，立即中止桌面壳在途 Coremail 登录窗、清空 Host 内存会话句柄与 60s 联系人排序缓存、停止 `ping` 与后台同步定时器。
+
+## 4. 壳内隔离登录窗与首登 2FA 闭环（零密码经手）
+
+### 4.1 交互首登与重登（`mode: 'interactive'`）
+
+- **复用 `auth-frame.mjs`**：桌面壳新建 `BrowserWindow` + `WebContentsView`（`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`、`webSecurity: true`、`devTools: false`），顶栏仅显示「企业邮箱登录」、受信任 Origin、HTTPS 锁与「取消」按钮；硬超时 `300s`。
+- **持久化隔离分区**：常规模式使用 `electron.session.fromPartition('persist:coremail-auth-' + accountHash)` 保留 Coremail 30 天设备信任 Cookie；在 Linux 缺失系统加密后端（`safeStorage.isEncryptionAvailable() === false`）时强制改用非持久化内存分区 `electron.session.fromPartition('coremail-auth-mem-' + accountHash)`，避免 Cookie 落盘。
+- **导航与下载拦截**：复用 `webRequest.onBeforeRequest`、`will-frame-navigate`、`will-redirect`、`setWindowOpenHandler` 与 `will-download`，仅放行已配置 `plugin.mail.webmailUrl` 的精确 Origin。
+- **预填与锁定用户名**：仅在顶层帧注入受控辅助脚本，执行：
+  1. 将 `#uid` 设为 `canonicalEmail` 并设为只读/锁定（防用户手动切换他人账号）；
+  2. 聚焦 `#fakePassword` 密码框，用户直接在官方页面输入密码并在首登时完成短信/动态 2FA；
+  3. 自动勾选 `input.j-authorize-device`（若页面存在且未勾选），以启用 30 天设备信任 Cookie。
+  - **桌面壳与插件绝不读取、监听、记录或存储密码输入框的值**。
+- **确定性完成判定（对齐 Zy-Mail `src/auth/login-state.js`）**：禁止仅靠 URL 含 `sid=` 判定成功（2FA 页面同样带 `sid=`）。必须同时满足：
+  1. 终端 URL 的 Origin 精确等于 `plugin.mail.webmailUrl` 的 Origin；
+  2. URL 含有效 `sid=`；
+  3. `.sms-verify-wrap` 不可见；
+  4. `#mailList`、`.maillist-container` 或 `.main-content` 任一核心容器可见（随后由 Host API 探活二次确认并反核邮箱一致）。
+
+### 4.2 隐藏静默续期（`mode: 'silent'`）与单飞队列
+
+- **触发条件**：仅当 Host 低频 `ping` 或正常 API 请求收到明确的 Coremail 会话拒绝（`reason: 'api-rejected'`）时触发。
+- **执行约束**：挂载同一 `persist:coremail-auth-<accountHash>` 分区，`show: false`、`backgroundThrottling: false`，固定硬超时 `30s`。
+- **阻塞与交互即刻退出**：监听 `select-client-certificate`、`login` 与 CDP `Page.javascriptDialogOpening`（立即拒绝关闭），并在窗口关闭/销毁时 `detach()`；一旦检出登录框（`#fakePassword`/`#uid`）、2FA 页面（`.sms-verify-wrap`）或任意原生弹窗，**立即销毁隐藏窗并返回 `AUTH_INTERACTIVE_REQUIRED`**，由 UI 展示「重新验证」按钮引导用户触发交互登录（30 天设备信任期内仅需重输一次密码，免 2FA）。
+- **单点认证队列（Single-Flight）**：桌面壳主进程维护按 `accountHash` 键控的单飞锁，并发静默请求合并复用同一 Promise；交互登录打开期间拒绝并行新建第二个窗口。
+
+## 5. 内部 IPC 通道与 Host 会话持久化（方案 P2）
+
+### 5.1 内部父子进程 IPC（`services/forge-desktop/src/coremail-channel.mjs`）
+
+参照既有 `services/forge-desktop/src/iam-channel.mjs` 的安全消息模式，在桌面壳与 Host 子进程之间建立私有 IPC 通道（标签 `heluo-coremail-auth`）：
+
+- **请求（Host → 桌面壳）**：`{ channel: 'heluo-coremail-auth', type: 'authenticate' | 'abort' | 'clear-partition', id, mode?: 'silent' | 'interactive', accountHash, canonicalEmail }`。
+- **响应（桌面壳 → Host）**：
+  - 成功：`{ channel: 'heluo-coremail-auth', type: 'authenticate-result', id, ok: true, sid, cookieString, auth, finalUrl }`；
+  - 失败：`{ channel: 'heluo-coremail-auth', type: 'authenticate-result', id, ok: false, code }`，其中 `code` 闭集为 `AUTH_INTERACTIVE_REQUIRED`、`AUTH_CANCELLED`、`AUTH_TIMEOUT`、`AUTH_ORIGIN_MISMATCH`、`AUTH_NETWORK_UNREACHABLE`、`AUTH_UNAVAILABLE`、`AUTH_INVALID_REQUEST`。
+- **隔离硬约束**：消息仅走父子进程内部 IPC，绝不经由渲染进程、WebUI、回环 HTTP 或 `postMessage`；桌面壳对 `canonicalEmail` 校验域名后缀与 `plugin.mail.emailDomain` 一致，异常直接拒绝。
+
+### 5.2 Host 会话持久化与受控传输边界
+
+- **加密会话存储（`src/transport/session-store.mjs`）**：通过底座 `ctx.inject(['credentials'])` 将 `{ sid, cookieString, auth, canonicalEmail, updatedAt }` 加密保存在按 `accountHash` 隔离的凭据引用下（如 `mail_session_<accountHash>`）。**严禁写入插件业务 SQLite，严禁保存用户邮箱密码**。
+- **受控传输层（`src/transport/host-coremail.mjs`）**：
+  - 所有 Coremail HTTP 请求统一在此发起，插件领域层、路由层、Client 渲染层、日志、审计与后续工具面严禁接触 `sid` 或 `cookieString`；
+  - 强制锁死请求 Origin === `plugin.mail.webmailUrl` Origin；
+  - 严格禁止跟随跨域 `3xx` 重定向（遇登录页 HTML 或跨域跳转归类为 `SESSION_EXPIRED`）；
+  - 强制配置并发上限、请求超时与响应体字节上限；
+  - 遇明确 `api-rejected` 时经单飞锁触发一次 `mode: 'silent'` 刷新，刷新成功则**仅对幂等只读请求**重放一次；**投递类请求（`DeliveryPort`）遇超时/断连/会话异常一律落 `sent_unknown`，绝不自动重投**。
+
+## 6. 低频定期只读 `ping` 保活机制
+
+为在**零密码留存**前提下最大化延长 `sid` 活跃窗口、减少用户重输密码频次，Host 在 `session-store` 持有有效会话且当前 `ctx.iam` 就绪时启动低频只读保活（`src/transport/keepalive.mjs`），算法参照上游 Zy-Mail `src/auth/keepalive-runner.js` 与 `src/infrastructure/coremail/session-health.js`：
+
+1. **探测请求**：只读调用 `POST /common/mbox/compose.jsp` 同源 Coremail JSON 端点 `mbox:listMessages`（参数 `fid: 1, start: 0, limit: 1, mode: "count", returnTotal: true`），不改变任何邮件已读状态；默认间隔 **`mail.keepalive.intervalSec = 900`（15 分钟）**，允许范围 `300–3600` 秒，并支持在面板停用或 IAM 失效时自动暂停。
+2. **三态严格分诊（防断网弹窗风暴）**：
+
+| `ping` 结果 | 判定条件 | 处置动作 |
+| --- | --- | --- |
+| **存活（`alive`）** | `ok === true` | 保持会话活跃、重置退避计数，等待下一周期 |
+| **不可判 / 网络异常（`request-error` / `health-inconclusive`）** | 离线、DNS 故障、超时、代理/门户页 HTML、非预期响应 | 仅记录脱敏诊断状态并按有界退避等待下轮；**绝不触发静默刷新，绝不弹登录窗** |
+| **明确会话拒绝（`api-rejected`）** | Coremail 返回明确会话失效/拒绝码 | 经单飞锁触发一次 `mode: 'silent'` 隐藏窗刷新；成功则更新 `ctx.credentials` 并恢复；返回 `AUTH_INTERACTIVE_REQUIRED` 则置 `SESSION_EXPIRED`、停止同步与发信，并在 UI 温和提示「登录已过期，点击重新验证」（30 天设备信任期内免 2FA） |
+
+## 7. M0 / M2 文件 allowlist、验收矩阵与待确认项
+
+### 7.1 新增与修改文件清单
+
+| 阶段 | 路径 | 动作 | 职责 |
+| --- | --- | --- | --- |
+| **M0** | `services/forge-desktop/enterprise-config.mjs` | Modify | 注册 `forge-plugin-mail` 到 `DESKTOP_EXTENSIONS` 并声明 `plugin.mail.webmailUrl`、`plugin.mail.emailDomain` |
+| **M0** | `docs/contracts/release-config.schema.json` | Modify | 由 `node scripts/env-contract.mjs report` / `schema` 派生更新 |
+| **M0** | `services/forge-desktop/src/coremail-login.mjs` | Create | 复用 `auth-frame.mjs` 实现交互首登（预填锁 `#uid` + 2FA + 勾选信任设备）与 30s 隐藏静默续期 |
+| **M0** | `services/forge-desktop/src/coremail-channel.mjs` | Create | 参照 `iam-channel.mjs` 实现 `heluo-coremail-auth` 私有父子进程 IPC 通道 |
+| **M0** | `services/forge-desktop/src/main.mjs` | Modify | 装配 `coremail-channel`、读取受信任 `plugin.mail.*` 配置并在 IAM 登出/切号时熔断清理 |
+| **M0** | `services/forge-desktop/test/coremail-login.test.mjs`、`coremail-channel.test.mjs` | Create | 覆盖 Origin 白名单、预填锁脚本边界、三条件完成判定、隐藏窗拦截、单飞锁与 IPC 闭集错误码 |
+| **M2** | `packages/forge-plugin-mail/src/transport/session-store.mjs` | Create | 独立 `ctx.inject(['credentials'])` 加密持久化 `{ sid, cookieString, auth, canonicalEmail }`（零密码、零 SQLite） |
+| **M2** | `packages/forge-plugin-mail/src/transport/keepalive.mjs` | Create | 低频只读 `ping` 保活与三态严格分诊（默认 `900s`） |
+| **M2** | `packages/forge-plugin-mail/src/transport/host-coremail.mjs` | Create | 方案 P2 受控传输适配器（锁 Origin、禁 3xx、响应上限、单飞刷新、投递永不自动重投） |
+| **M2** | `deploy/build.json` | Modify（受控验收阶段） | 登记 `forge-plugin-mail` 随包交付（正式达标前同时列入 `disabledExtensions`） |
+
+### 7.2 `V1-M0-01` 细化验收断言
+
+| 断言 ID | 验收项 | 可观察通过标准 |
+| --- | --- | --- |
+| `M0-A1` | 配置与 Origin 白名单 | `plugin.mail.webmailUrl` 与 `emailDomain` 仅来自 `HELUO_RELEASE_CONFIG` 随包配置；非白名单 Origin 或跨域 3xx 跳转全部拦截 |
+| `M0-A2` | `subject` 绑定与防错绑 | `canonicalEmail` 严格取 `principal.subject + '@' + emailDomain`；`subject` 缺失/非法直接拒绝；登录实测邮箱不符返回 `AUTH_ACCOUNT_MISMATCH` 并清理分区 |
+| `M0-A3` | 隔离登录窗与零密码留存 | 交互窗预填并锁定 `#uid`，仅在官方页输密码与首登 2FA，自动勾选信任设备；全仓库源码、钥匙串与业务 SQLite 零邮箱密码留存 |
+| `M0-A4` | 确定性完成与隐藏窗收口 | 2FA 页含 `sid=` 不误判为完成；隐藏窗遇登录框/2FA/JS 弹窗/证书请求在 `30s` 内立即销毁并返回 `AUTH_INTERACTIVE_REQUIRED` |
+| `M0-A5` | 方案 P2 内部 IPC 与存储隔离 | 票据仅经 `heluo-coremail-auth` 内部 IPC 交接；Client 渲染层、日志、审计与业务 SQLite 零 Cookie/`sid`；`ctx.credentials` 加密落盘且按 `accountHash` 隔离 |
+| `M0-A6` | 低频 `ping` 三态分诊与 IAM 熔断 | 断网/超时/`health-inconclusive` 绝不触发刷新或弹窗；仅 `api-rejected` 触发单飞静默刷新；IAM 登出/切号立即关窗、清内存缓存并停 `ping` |
+
+### 7.3 待确认表
+
+| 编号 | 具体问题 | 回答责任方 | 截止门禁 |
+| --- | --- | --- | --- |
+| `040K-Q1` | 开发测试网（`dev`）与办公网（`office`）是否共用同一组 `plugin.mail.webmailUrl` / `emailDomain`，还是需按网络拆分为双套键并设 `zoneKey: true` | 邮件运维团队 / 项目负责人 | M0 改 `enterprise-config.mjs` 前 |
+| `040K-Q2` | 目标企业 Coremail 在真实环境下：`mbox:listMessages` 低频 `ping`（默认 `900s`）的实际保活上限，以及 `sid` 过期后仅凭 30 天信任 Cookie 能否由隐藏窗无感换取新 `sid` | 邮件运维团队 / M2 实测 | M2 受控账号实测阶段 |

@@ -26,9 +26,9 @@
 
 ### 1.1 Stage 1 交付主线
 
-Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，首发遵循企业插件市场按需安装原则：
+Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**随员工包交付**（在满足正式默认启用红线前于 `deploy/build.json` 列入 `disabledExtensions` 默认禁用、按需启用；固定服务器地址与域名后缀经 `HELUO_RELEASE_CONFIG` 下发，融合登录与保活详设见[模块 11](11-desktop-auth-and-session-bridge.md)）：
 
-1. 经当前员工 IAM 与 Host 绑定的**单个**企业邮箱账号打开原生邮件面板（运行态为原生 DSH 插件，开发态多文件 React + TSX + CSS，经 `esbuild` 打包为单文件 `lib/client.js`）。
+1. 经当前员工 IAM `principal.subject` 与 `plugin.mail.emailDomain` 派生并绑定**单个**企业邮箱账号（壳内 `auth-frame` 隔离登录窗预填锁 `#uid` + 官方页输密码与首登 2FA，零密码留存，Host 低频只读 `ping` 保活），打开原生邮件面板（运行态为原生 DSH 插件，开发态多文件 React + TSX + CSS，经 `esbuild` 打包为单文件 `lib/client.js`）。
 2. 收件箱/文件夹列表、显式同步、高密度两栏阅读；正文按不可信 HTML 净化并在无 `allow-same-origin` 的 `srcdoc` 沙箱与 Host 注入 CSP 下渲染，远程图片与可点击链接默认阻断。
 3. 纯文本写信、回复、全部回复、转发（不转附件；回复/转发正文从本账号已读邮件构造纯文本引用），按 Host 草稿模型自动保存；提供基于 14 级确定性多信号排序的收件人智能选择器（整合正常邮件历史衰减、同组共现、零输入推荐、最小字段企业通讯录含组织亲近度与显式姓名绑定，同时保留手工键入完整地址）。
 4. 本地可编辑的**受保护收件人**名单（默认就绪的空名单）与 Host `SendGate`：IAM、草稿修订与摘要、受保护收件人、共享规则引擎 DLP（经 `ctx.policy.scanContent` 公开端口）、附件禁用、唯一发送确认。
@@ -48,7 +48,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，首
 | 事实 / 谓词 | 唯一产生者 | 存储与作用域 | 失效 / 重判 |
 | --- | --- | --- | --- |
 | 当前员工与会话 | Host IAM；每次 Host HTTP 入口校验 | 不写插件凭证表；以 Host 注入身份为准 | IAM 失效立即拒绝并清空 Client 上下文与内存缓存 |
-| 邮箱账号绑定与传输会话 | M0 宿主 `HostCoremailSessionPort`；插件 `account_id` 由 Host 在 IAM 作用域内签发 | `account_binding` 只存 `account_id`、作用域、显示邮箱与 `active` 状态 | 解绑默认执行软解绑（`active = 0`）并关闭旧句柄与任务；仅用户显式清理本地数据时按逆拓扑顺序清除记录 |
+| 邮箱账号绑定与传输会话 | M0 桌面壳隔离登录桥（`auth-frame.mjs` + 内部 IPC `heluo-coremail-auth`）取票，Host 受控层（方案 P2，`session-store.mjs`）经 `ctx.inject(['credentials'])` 加密持会话并发请求；绑定邮箱由 `principal.subject + '@' + emailDomain` 派生并经实网探活反核一致（详设见[模块 11](11-desktop-auth-and-session-bridge.md)） | 业务库 `account_binding` 只存 `account_id`、作用域、显示邮箱与 `active` 状态；`sid`/Cookie 仅存 `ctx.credentials`（严禁入业务 SQLite）；**零用户邮箱密码留存** | 解绑默认执行软解绑（`active = 0`）并关闭旧句柄、停止 `ping` 与任务；IAM 登出或切号立即关窗并清理内存缓存；仅用户显式清理本地数据时按逆拓扑顺序清除记录 |
 | 邮件与服务端文件夹角色 | `TransportPort.syncFolder` / `TransportPort.syncMessages` 归一化服务端数据 | `mail_folder`、`mail_message`；每行带 `account_id` | 显式同步替换/合并对应文件夹；消息移动后角色变化立即重算 `spam_state` 并清除派生摘要与排序缓存 |
 | `spam_state`（`clean` / `spam` / `unknown`） | 只由 `SpamAuthority` 在同一持久化事务内写入；输入是 `mail_folder.role` 或受信任传输显式分类 | `mail_message.spam_state`、`spam_source`、`spam_rule_version` | 服务端文件夹角色=`spam` → `spam`；角色=`inbox`/`sent`/`archive`/`other` 且分类能力已确认 → `clean`；角色缺失/分类能力未确认 → `unknown`。`spam` 禁用回复与转发；`unknown` 允许只读阅读，且仅可在显式“未判级”警示下由用户手动发起回复/转发，**绝不进入任何非垃圾派生视图、收件人历史提取或后续晨报/索引链路** |
 | 本地通讯录与组织路径缓存 | `OabSyncAuthority` 经 M0 `DirectorySyncPort` 分页拉取并落盘 | `mail_oab_contact`（按 `account_id` 隔离；仅保存最小必要结构化字段） | 每账号单在途、低频周期刷新（默认 6h）；M0 未声明能力或同步失败时自动降级为纯本地历史 + 显式绑定排序，不阻断写信；账号切换/登出时立即清空内存排序缓存 |
@@ -68,10 +68,10 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，首
 
 | 里程碑 | 范围与交付 | 前置 | 可执行准出 |
 | --- | --- | --- | --- |
-| **M0 宿主认证 go/no-go（外部依赖）** | 宿主安全组发布版本化的 `HostCoremailSessionPort`：账号绑定与 Coremail 邮箱一致性校验、受控调用、单飞刷新、响应字节上限、禁跨域 3xx 重定向、会话过期/撤销通知、取消/超时/未知分类、并发限制、卸载清理；同步确认服务端 `folderRole`/垃圾分类、发送关联查询与可选 OAB 只读同步能力 | 宿主侧安全评审、锁定 `.dsh-version` 目标源码 | 受控企业账号通过会话隔离、邮箱一致校验、换号/注销、过期、取消与未知分类重放；发布接口版本与证据。**未通过则 Stage 1 仅运行 M1 离线虚拟传输，不上架、不默认启用、不宣称安全收发。** |
+| **M0 桌面壳融合登录与配置前置（本仓 + 能力核验）** | 在 `services/forge-desktop` 落地 `plugin.mail.{webmailUrl,emailDomain}` 配置声明（`HELUO_RELEASE_CONFIG`）、复用 `auth-frame.mjs` 的隔离登录窗（预填锁 `#uid` + 2FA + 30 天信任分区 + 30s 隐藏静默窗）、私有内部 IPC `heluo-coremail-auth` 与 IAM 登出熔断；同步确认企业 Coremail `folderRole`、Sent 关联查询与可选 OAB 只读能力（详设见[模块 11](11-desktop-auth-and-session-bridge.md)） | 确认 `040K-Q1`（分网单/双地址）与 `040H-Q2`（Coremail 能力清单） | 桌面壳单测与受控企业账号通过 Origin 白名单、`principal.subject` 绑定与错绑拒收、预填锁、隐藏窗 30s 收口、零密码留存与 IPC 隔离断言（`V1-M0-01`）。**未通过则 Stage 1 仅运行 M1 离线虚拟传输，不启用实网。** |
 | **M1-P 策略公开内容扫描端口（本仓前置）** | `@heluo/forge-core-policy` 在现有 `ctx.policy` 服务上新增只读 `contentScanInfo`/`scanContent`/`redactExcerpt`；不改变既有 gate 判定、不复制规则；契约测试覆盖 `verified`/`absent`/`invalid`/`unavailable`、`ruleSetVersion`、`maxPayloadBytes`、`skipped`/`truncated` 与零原文日志 | 策略组评审；M1 DLP 开工前合入 | `node --test packages/forge-core-policy/test/content-scan-service.test.mjs` 通过；邮件插件只经 `ctx.inject(['policy'])` 消费，不出现 `@heluo/forge-core-policy` 导入或依赖 |
 | **M1 离线安全核心（本仓可独立构建/测试）** | 新包、多文件 React+TSX+CSS 及 `esbuild` 打包链、SQLite 迁移、digest、DLP 适配、`SendCoordinator`、`FakeTransport`、HTTP/Client 列表阅读写信与发送交互、单元/集成测试与静态守卫 | M0 端口形状草案；不依赖真实认证 | `node --test packages/forge-plugin-mail/test/unit/*.test.mjs`、`.../test/integration/*.test.mjs`、`pnpm --filter @heluo/forge-plugin-mail run check`（含 `check-generated` + `tsc --noEmit`）、`node scripts/check-docs.mjs .` 全部通过；无真实网络调用 |
-| **M2 真实传输与受控验收** | 实现 `HostCoremailTransport` 适配器；基于 M0 批准接口在受控测试账号完成真实同步/读取/发送/取消/已知失败/未知对账；履行企业插件市场发布评审 | M0 批准且 M1 通过 | 受控账号实测记录完整；未知不重投；企业插件市场上架与安全审批通过 |
+| **M2 真实传输、保活与随包受控验收** | 实现方案 P2 的 `session-store.mjs`（`ctx.credentials`）、`keepalive.mjs`（低频只读 `ping` 三态分诊）与 `host-coremail.mjs`；基于 M0 登录桥在受控测试账号完成真实同步/读取/发送/取消/已知失败/未知对账与保活验收；按 `deploy/build.json`（先 `disabledExtensions` 默认禁用、按需启用）登记随员工包交付 | M0 批准且 M1 通过 | 受控账号实测记录完整；未知不重投；随包交付与安全审批通过 |
 
 ## 4. 文件边界、前端工程形态与实施步骤
 
@@ -102,14 +102,17 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，首
 | `packages/forge-plugin-mail/src/domain/{digest,drafts,contacts-ranking,contact-bindings,oab-sync,protected-recipients,spam-authority,dlp,html-sanitizer,send-gate,send-coordinator,sent-reconciler,audit,settings}.mjs` | Create | M1 | Stage 1 全部领域权威服务；零自有 DLP 正则表，零手写正则 HTML 解析器 |
 | `packages/forge-plugin-mail/src/store/{sqlite,migrations}.mjs` | Create | M1 | WAL、`foreign_keys=ON`、`busy_timeout=5000`、`synchronous=NORMAL` 与 §6 迁移 |
 | `packages/forge-plugin-mail/src/transport/{port,error-map,fake}.mjs` | Create | M1 | 传输端口接口、稳定错误分类与确定性测试替身 |
-| `packages/forge-plugin-mail/src/transport/host-coremail.mjs` | Create | M2 | 经 M0 批准接口的实网适配器；M1 不创建 |
+| `services/forge-desktop/enterprise-config.mjs`、`docs/contracts/release-config.schema.json` | Modify | M0 | 注册 `forge-plugin-mail` 与 `plugin.mail.{webmailUrl,emailDomain}`（`HELUO_RELEASE_CONFIG`）；运行 `node scripts/env-contract.mjs report` 并重生成 Schema |
+| `services/forge-desktop/src/{coremail-login,coremail-channel}.mjs`、`src/main.mjs`、`test/coremail-{login,channel}.test.mjs` | Create/Modify | M0 | 复用 `auth-frame.mjs` 实现壳内隔离登录窗（预填锁 `#uid` + 2FA + 30 天信任分区 + 30s 隐藏静默窗）、私有 IPC `heluo-coremail-auth` 与 IAM 登出熔断 |
+| `packages/forge-plugin-mail/src/transport/{host-coremail,session-store,keepalive}.mjs` | Create | M2 | 方案 P2 受控传输适配器、独立 `ctx.inject(['credentials'])` 加密会话存储（零密码、零业务 SQLite）与低频只读 `ping` 三态保活；M1 不创建 |
+| `deploy/build.json` | Modify | M2 | 登记 `forge-plugin-mail` 随员工包交付（未达正式默认启用红线前同时列入 `disabledExtensions`） |
 | `packages/forge-plugin-mail/test/unit/*.test.mjs`、`test/integration/*.test.mjs`、`test/contract/*.test.mjs` | Create | M1/M2 | 单测、FakeTransport 端到端集成测试、静态守卫（CSS/导入图/符号所有权）与 M0 契约测试 |
 | `packages/forge-plugin-mail/README.md`、`docs/DETAIL.zh.md`、`docs/DETAIL.md` | Create | M1 | README 面向开发与当前边界；两份 DETAIL 首行分别严格匹配同语言 `meta.title`，按 P10 三段式（一句话概述、`## 主要功能`/`## Features` 3 条左右、`## 使用方式`/`## Usage` 2–3 步），面向终端用户，无内部实现/开发命令/越界链接；`meta.detail` 不得指向 README.md |
 | `packages/forge-core-policy/src/{installer,content-scan}.mjs` | Modify/Create | M1-P | 仅在现有 `ctx.policy` 服务新增只读 `contentScanInfo`/`scanContent`/`redactExcerpt`；复用现有 `compileContentRules`/`scanPayloads`/`redactExcerpt`，不改变既有 gate 判定；由策略组独立 PR 合入 |
 | `packages/forge-core-policy/test/content-scan-service.test.mjs` | Create | M1-P | 公开端口契约测试：`verified`/`absent`/`invalid`/`unavailable`、`ruleSetVersion`、`maxPayloadBytes`、`skipped`/`truncated`、无原文日志；邮件插件无内件导入/依赖的静态守卫 |
 | `packages/forge-core-policy/README.md` | Modify | M1-P | 记录公开内容扫描服务契约与调用示例 |
 
-**Stage 1 明确不修改**：`services/forge-desktop/enterprise-config.mjs`、任何其他业务插件代码。`packages/forge-core-policy/**` 仅允许 M1-P 前置 PR 新增公开只读内容扫描端口，不得改变既有 gate 判定、复制规则或让邮件插件直接导入该包；邮件插件本身不得声明该内件依赖。
+**阶段修改边界**：M1 离线核心阶段不修改 `services/forge-desktop/enterprise-config.mjs` 与 `deploy/build.json`；M0/M2 阶段仅按[模块 11](11-desktop-auth-and-session-bridge.md) 受控修改 `enterprise-config.mjs`、`docs/contracts/release-config.schema.json`、`services/forge-desktop/src/{coremail-login,coremail-channel,main}.mjs` 与 `deploy/build.json`。全程不修改任何其他业务插件代码；`packages/forge-core-policy/**` 仅允许 M1-P 前置 PR 新增公开只读内容扫描端口，不得改变既有 gate 判定、复制规则或让邮件插件直接导入该包。
 
 ### 4.3 实施顺序（每步独立可测）
 
@@ -548,6 +551,9 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 
 | key | 层级 / 默认 | 类型与范围 | 生效 / 失败 |
 | --- | --- | --- | --- |
+| `plugin.mail.webmailUrl` | 发布私有配置（`HELUO_RELEASE_CONFIG`），随员工包交付 | `https` URL（不含账号/查询串/片段），唯一 Origin 白名单 | 缺失或非法时 M0/M2 拒绝启动登录与实网传输 |
+| `plugin.mail.emailDomain` | 发布私有配置（`HELUO_RELEASE_CONFIG`），随员工包交付 | 小写规范化域名（无前导 `@`） | 与 `ctx.iam` 的 `principal.subject` 拼装 `canonicalEmail` |
+| `mail.keepalive.intervalSec` | Host 内置保活配置，默认 `900`（15 分钟）；允许 `300–3600` 整数 | 低频只读 `ping` 保活周期 | 仅 `api-rejected` 触发单飞刷新，断网/不可判不弹窗 |
 | `mail.sync.intervalSec` | 本地用户设置（`mail_settings`），默认 `60`；允许 `15–3600` 整数 | 后台只读同步间隔 | 下一轮调度生效；非法值拒绝保存 |
 | `mail.oab.syncIntervalSec` | 本地用户设置（`mail_settings`），默认 `21600`（6h）；允许 `3600–86400` 整数，失败退避 `1800` | 低频 OAB 刷新 | M0 不支持或失败时降级纯本地排序 |
 | `mail.send.undoDelayMs` | 本地用户设置（`mail_settings`），默认 `4500`；允许 `0–10000` 整数 | 仅影响新作业 `cancelBefore` | 0 时直接进入 `ready`，不可取消 |
@@ -559,7 +565,7 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 
 | ID | 里程碑 | 可观察通过标准 |
 | --- | --- | --- |
-| `V1-M0-01` | M0 | 宿主认证桥获批准版本：受控账号登录/读取/发送、邮箱与 IAM 一致性校验、单飞刷新、响应上限、禁跨域 3xx、会话失效/换号/注销/取消/超时分类均有测试证据；未就绪时 `transport.available = false` |
+| `V1-M0-01` | M0 | 通过[模块 11 §7.2](11-desktop-auth-and-session-bridge.md#72-v1-m0-01-细化验收断言) `M0-A1`–`M0-A6`：`plugin.mail.*` 配置注入与 Origin 白名单、`principal.subject` 派生与错绑拒收、`auth-frame` 预填锁 `#uid` + 30 天信任分区、零密码留存、隐藏窗 30s 拦截与退出、内部 IPC 隔离、`ctx.credentials` 加密落盘（业务 SQLite 零凭据）、低频 `ping` 三态分诊与 IAM 登出熔断；未就绪时 `transport.available = false` |
 | `V1-M1-01` | M1 | 包仅注册真实槽位/路由与 §4.2 allowlist；`scripts/check-generated.mjs`、`tsc --noEmit`、CSS `.fmail-root` 隔离、跨文件导入图与符号所有权静态守卫全部通过；`settings.order = 58`；无 Stage 2–4 延期入口；`cordis.patch.yml` 的 `forgeEnterpriseBase` + 精确版本组门在底座缺失/未选择时不导入；`tests/plugin-display-metadata.test.mjs` 通过（中英文 `meta.detail` 与随包 DETAIL 首行匹配） |
 | `V1-M1-02` | M1 | `1280×800` 同屏 ≥5 行且阅读区 ≥68%；`srcdoc` + 白名单 CSP 沙箱阻断脚本/远程图片/点击链接；IME/焦点/纯键盘闭环；`spam`/`unknown` 隔离 |
 | `V1-M1-03` | M1 | 草稿 CAS 与锁定不变量、`draftDigest` 固定向量、受保护默认 `ready` 空策略与 409/reset、`ctx.policy.scanContent` 的 `invalid`/`unavailable` fail-closed、DLP `hard`/`confirm`/`binary-skipped`/`truncated`/`redaction-unknown`、单一确认入口与 `confirmation_id UNIQUE` |
@@ -567,13 +573,13 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 | `V1-M1-05` | M1 | 全部 15 个错误码 HTTP 状态码映射、输入校验、错误不泄原文/凭据、无真实网络依赖 |
 | `V1-M1-06` | M1 | 14 级排序确定性（含第 10 级 `orgOrder` 与第 14 级 `order`）、30 天半衰期/共现/零输入/组织亲近度、`pinyin-pro` 与 `highlightRanges`、显式绑定、全量判歧义后截断、最小化 OAB 落盘、切号清缓存与无 OAB 降级 |
 | `V1-M1-07` | M1 | M1-P 公开内容扫描端口契约测试通过；邮件插件源码、产物与 `package.json` 无 `@heluo/forge-core-policy` 导入/依赖；`ctx.inject(['policy'])` 缺失或未就绪时拒绝发送且不回退本地规则 |
-| `V1-M2-01` | M2 | M0 批准接口驱动的真实 Coremail 适配器通过同步/读取/发送/取消/未知核对（及可选 OAB 同步）受控测试；通过企业插件市场发布评审 |
+| `V1-M2-01` | M2 | 方案 P2 `host-coremail.mjs` / `session-store.mjs` / `keepalive.mjs` 通过受控企业账号同步/读取/发送/取消/未知核对/低频 `ping` 保活（及可选 OAB 同步）实测；`deploy/build.json` 随员工包交付（未达正式默认启用红线前处于 `disabledExtensions` 默认禁用）并通过安全审批 |
 
 ## 11. 待确认表
 
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
-| `040H-Q1` | `HostCoremailSessionPort` 的版本化接口契约、邮箱与 `ctx.iam` 一致性校验、单飞刷新、响应上限及 3xx 策略发布时间 | 小原 Work 宿主安全组 | M0 准出前 |
+| `040H-Q1` | 桌面壳融合登录与保活架构已由[模块 11](11-desktop-auth-and-session-bridge.md)（`040K`）定稿；待确认项收窄为 `dev`/`office` 是否共用 `webmailUrl`/`emailDomain`（`040K-Q1`）及目标 Coremail 低频 `ping`/30 天信任 Cookie 实测行为（`040K-Q2`） | 邮件运维团队 / 桌面壳组 | M0 / M2 准出前 |
 | `040H-Q2` | 目标企业 Coremail 环境是否支持 `folderRole` 垃圾分类、已发送箱关联查询（`attempt_correlation_id` 或 Saved Sent ID）及 OAB 只读接口 | 邮件运维团队 / 宿主安全组 | M0 / M2 联调前 |
 | `040H-Q3` | Host 侧白名单 HTML 净化库最终选型（`sanitize-html` 或 `DOMPurify` + `linkedom`，须满足零正则解析与许可证合规） | DSH 平台组 | M1 建包前 |
 | `040H-Q4` | M1-P 策略服务公开内容扫描端口（`contentScanInfo`/`scanContent`/`redactExcerpt`）的策略组评审与落地排期 | 策略与审计组 | Stage 1 M1 DLP 开工前 |
