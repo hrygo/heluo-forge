@@ -54,6 +54,13 @@ export function primaryRuntimeNodeParts(platform = process.platform) {
  */
 export const PRIMARY_RUNTIME_VARIABLE = 'DSH_PRIMARY_RUNTIME';
 
+/**
+ * Non-`DSH_*` alias for the bundled primary runtime root. DSH 0.3.0-rc.2 strips
+ * inherited `DSH_*` variables when spawning child processes (AI shell tools and
+ * the built-in terminal), whereas `HELUO_*` survives into those children.
+ */
+export const HELUO_PRIMARY_RUNTIME_VARIABLE = 'HELUO_PRIMARY_RUNTIME';
+
 /** The tray icon, relative to the resources root. */
 export const TRAY_ICON_PARTS = ['brand', 'tray.png'];
 /** Electron picks up the macOS Retina representation beside the base icon. */

@@ -234,3 +234,51 @@ export function ensureProcessHeluoForgeCliPath({
   if (binDir === null) return false;
   return ensureProcessBinDirOnPath(binDir, { env, platform });
 }
+
+/**
+ * Executable directories inside the bundled `primary-runtime` payload (Node.js and CPython).
+ * Returned in append order so existing user-installed interpreters on PATH are never hijacked.
+ */
+export function primaryRuntimeBinDirs(
+  primaryRuntimeDir,
+  { platform = process.platform } = {},
+) {
+  if (typeof primaryRuntimeDir !== 'string' || primaryRuntimeDir.trim() === '') return [];
+  const root = primaryRuntimeDir.trim();
+  if (platform === 'win32') {
+    return [
+      win32.join(root, 'dependencies', 'node', 'bin'),
+      win32.join(root, 'dependencies', 'python'),
+      win32.join(root, 'dependencies', 'python', 'Scripts'),
+    ];
+  }
+  return [
+    posix.join(root, 'dependencies', 'node', 'bin'),
+    posix.join(root, 'dependencies', 'python', 'bin'),
+  ];
+}
+
+/**
+ * Append bundled `primary-runtime` Node.js and Python directories to the current Host process
+ * `PATH` in place (process-scoped memory only; never modifies global OS PATH).
+ *
+ * Reads `HELUO_PRIMARY_RUNTIME` first (survives DSH child-process `DSH_*` filtering) and falls
+ * back to `DSH_PRIMARY_RUNTIME`. Only appends directories that exist on disk.
+ */
+export function ensureProcessPrimaryRuntimePath({
+  env = process.env,
+  platform = process.platform,
+  existsSyncFn = existsSync,
+} = {}) {
+  if (!env || typeof env !== 'object') return false;
+  const primaryRuntimeDir = (typeof env.HELUO_PRIMARY_RUNTIME === 'string' && env.HELUO_PRIMARY_RUNTIME.trim() !== ''
+    ? env.HELUO_PRIMARY_RUNTIME.trim()
+    : (typeof env.DSH_PRIMARY_RUNTIME === 'string' ? env.DSH_PRIMARY_RUNTIME.trim() : ''));
+  if (primaryRuntimeDir === '') return false;
+  let changed = false;
+  for (const dir of primaryRuntimeBinDirs(primaryRuntimeDir, { platform })) {
+    if (typeof existsSyncFn === 'function' && !existsSyncFn(dir)) continue;
+    if (ensureProcessBinDirOnPath(dir, { env, platform })) changed = true;
+  }
+  return changed;
+}

@@ -168,7 +168,7 @@ export function createCliAuthSync({
   function buildChildEnv() {
     const baseEnv = typeof getEnv === 'function' ? (getEnv() ?? {}) : {};
     const withPath = typeof rootDir === 'string' && rootDir !== ''
-      ? withRuntimeDepsPath(rootDir, baseEnv)
+      ? withRuntimeDepsPath(baseEnv, rootDir)
       : { ...baseEnv };
     return {
       ...withPath,

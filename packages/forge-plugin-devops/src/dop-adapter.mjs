@@ -257,7 +257,8 @@ export function createDopAdapter({
         authFailed(context, { statusTimedOut: true, statusExitCode: null });
       }
       statusExitCode = status !== null && typeof status === 'object' && Number.isInteger(status.exitCode) ? status.exitCode : null;
-      if (statusExitCode === 0) return;
+      const statusOutput = `${status?.stderr ?? ''}\n${status?.stdout ?? ''}`;
+      if (statusExitCode === 0 && !isCliAuthFailureOutput(statusOutput)) return;
     }
     const login = await runner.run({ bin, args: ['auth', 'login'], purpose: 'dop.auth.login' }, assertCurrent);
     if (login !== null && typeof login === 'object' && login.timedOut === true) {

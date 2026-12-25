@@ -7,7 +7,12 @@ import { mountDesktopNotifications } from './desktop-notifications.mjs';
 import { readEnterpriseNamespaces } from './namespaces.mjs';
 import { mountTelemetry } from './telemetry/index.mjs';
 import { readNetworkZone } from './network.mjs';
-import { createRuntimeDepsManager } from './runtime-deps/index.mjs';
+import {
+  createRuntimeDepsManager,
+  ensureProcessHeluoForgeCliPath,
+  ensureProcessPrimaryRuntimePath,
+  ensureProcessRuntimeDepsPath,
+} from './runtime-deps/index.mjs';
 import { createCliAuthSync } from './cli-auth-sync.mjs';
 
 export const BASE_PACKAGE = '@heluo/forge-enterprise-bundle';
@@ -144,6 +149,9 @@ export function mountEnterpriseBase(ctx) {
     enterpriseConfig: namespaces.runtimeDependencies ?? null,
     logger: ctx.logger ?? null,
   });
+  ensureProcessRuntimeDepsPath(runtimeDepsManager.rootDir);
+  ensureProcessHeluoForgeCliPath();
+  ensureProcessPrimaryRuntimePath();
   const cliAuthSync = createCliAuthSync({
     deps: runtimeDepsManager.deps,
     iam: ctx.iam ?? (typeof ctx.get === 'function' ? ctx.get('iam') : null) ?? null,

@@ -1,11 +1,12 @@
 /**
  * Register a system prompt section directing the model to use the bundled
  * Python returned by `load_workspace_dependencies` when `DSH_PRIMARY_RUNTIME`
- * is provided by the desktop shell.
+ * (or its non-`DSH_*` alias `HELUO_PRIMARY_RUNTIME`) is provided by the
+ * desktop shell.
  *
  * This generalizes the guidance that upstream `@deepseek-ai/dsh-skill-office`
- * attaches only to Office skills, without modifying `PATH` or overriding an
- * explicit user / project Python environment.
+ * attaches only to Office skills, without overriding an explicit user /
+ * project Python environment.
  */
 export const PYTHON_RUNTIME_PROMPT_SECTION = 'heluo-python-runtime';
 export const PYTHON_RUNTIME_PROMPT_ORDER = 640;
@@ -16,7 +17,8 @@ export const PYTHON_RUNTIME_PROMPT_TEXT = [
 ].join('\n');
 
 export function schedulePythonRuntimePrompt(ctx, env = process.env) {
-  const primaryRuntime = typeof env?.DSH_PRIMARY_RUNTIME === 'string' && env.DSH_PRIMARY_RUNTIME.trim() !== '';
+  const primaryRuntime = [env?.DSH_PRIMARY_RUNTIME, env?.HELUO_PRIMARY_RUNTIME]
+    .some((value) => typeof value === 'string' && value.trim() !== '');
   if (!primaryRuntime || typeof ctx?.inject !== 'function') return;
   ctx.inject(['systemPrompt'], (scope) => {
     if (typeof scope?.systemPrompt?.section !== 'function') return;
