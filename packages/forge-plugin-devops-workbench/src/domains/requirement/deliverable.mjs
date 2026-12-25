@@ -318,6 +318,7 @@ export function createDeliverableRegistry({
     return {
       buffer,
       fileName: rec.fileName,
+      docTitle: rec.docTitle,
       contentType: DOCX_MIME,
       byteSize: buffer.length,
       deliveryId: id,

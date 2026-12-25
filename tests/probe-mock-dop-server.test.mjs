@@ -634,4 +634,221 @@ test('mock-dop-server 完整仿真 DOP 双轨鉴权、7 路待办、三大进展
   const assistHtml = await fetch(`${base}/dop/asd/assisStoryDetail?id=e30e39cddd8148689cddf92f1255bfe2`);
   assert.equal(assistHtml.status, 200);
   assert.ok((await assistHtml.text()).includes('辅办'));
+
+  // 11. RDP SSO _u_info Cookie + POST /rdp/vpgatway/vrmprovider/vrm/doc/listPage 协议仿真
+  const docSsoRes = await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/api/sso?page=createRequirement&token=${TOKEN}`, {
+    redirect: 'manual',
+  });
+  assert.equal(docSsoRes.status, 302);
+  const ssoCookies = docSsoRes.headers.getSetCookie();
+  const docTkCookie = ssoCookies.find((c) => c.startsWith('_tk=')) ?? '';
+  const docUInfoCookie = ssoCookies.find((c) => c.startsWith('_u_info=')) ?? '';
+  assert.ok(docTkCookie.startsWith('_tk=tk-'));
+  assert.ok(docUInfoCookie.startsWith('_u_info='));
+  const docTkVal = docTkCookie.split(';')[0].slice(4);
+  const uInfoObj = JSON.parse(Buffer.from(docUInfoCookie.split(';')[0].slice(8), 'base64').toString('utf8'));
+  assert.equal(uInfoObj.userid, '9000000001');
+
+  const docRmpBearer = { authorization: `Bearer ${docTkVal}` };
+
+  // 10a. form-encoded 传 19 位 inamerole 命中 4 条；传工号或姓名命中 0 条
+  const listPageUrl = `${base}/rdp/vpgatway/vrmprovider/vrm/doc/listPage`;
+  const mineForm = await (await fetch(listPageUrl, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+    body: new URLSearchParams({
+      currentPage: '1',
+      numPerPage: '10',
+      condition: JSON.stringify([{ field_name: 'inamerole', field_value: uInfoObj.userid }]),
+    }).toString(),
+  })).json();
+  assert.equal(mineForm.infocode, 'VP000000');
+  assert.equal(mineForm.data.totalRows, 4);
+  assert.equal(mineForm.data.resultList[0]._writingtask, '1');
+
+  const empNoForm = await (await fetch(listPageUrl, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+    body: new URLSearchParams({
+      currentPage: '1',
+      numPerPage: '10',
+      condition: JSON.stringify([{ field_name: 'inamerole', field_value: '000001' }]),
+    }).toString(),
+  })).json();
+  assert.equal(empNoForm.data.totalRows, 0, 'inamerole 传 6 位工号必须返回 0 条');
+
+  // 10b. JSON body 传参被静默忽略（返回全量 12 条）
+  const ignoredJsonBody = await (await fetch(listPageUrl, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      currentPage: 1,
+      numPerPage: 10,
+      condition: JSON.stringify([{ field_name: 'inamerole', field_value: uInfoObj.userid }]),
+    }),
+  })).json();
+  assert.equal(ignoredJsonBody.data.totalRows, 12, 'JSON body 传参应按实测被静默忽略并返回全量');
+
+  // 10c. condition 含 expression:"like" 必须模拟后端 VP302503 500 错误
+  const likeErr = await (await fetch(listPageUrl, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+    body: new URLSearchParams({
+      currentPage: '1',
+      numPerPage: '10',
+      condition: JSON.stringify([{ field_name: 'sname', field_value: 'test', expression: 'like' }]),
+    }).toString(),
+  })).json();
+  assert.equal(likeErr.infocode, 'VP302503');
+  assert.equal(likeErr.status, 500);
+
+  // 12. OA审批两步写链路与提出状态机仿真（listReqDoc -> createBusinessTask -> demandSynchronization -> syncOAReqStatus）
+  const unproposedRes = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/api/listReqDoc`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/json' },
+    body: JSON.stringify({ userId: uInfoObj.username }),
+  })).json();
+  assert.equal(unproposedRes.infocode, 'VP000000');
+  assert.ok(Array.isArray(unproposedRes.data) && unproposedRes.data.length >= 2);
+  const targetDoc = unproposedRes.data[0];
+
+  // 非 multipart/form-data 或缺失拼写字段被拒
+  const badCreate = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/business/createBusinessTask`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/json' },
+    body: JSON.stringify({ sparam: '{}' }),
+  })).json();
+  assert.equal(badCreate.infocode, 'VP400002');
+
+  const createFd = new FormData();
+  createFd.append('sparam', JSON.stringify({
+    sbussinessname: '挡板测试OA需求',
+    rbrproposerperson: uInfoObj.userid,
+    tbr_assign_time: '2026-12-23 00:00:00',
+    sdemandbackground: '挡板测试背景',
+    sdescription: '挡板测试概述',
+    sfileinifo: '',
+  }));
+  const createdTask = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/business/createBusinessTask`, {
+    method: 'POST',
+    headers: docRmpBearer,
+    body: createFd,
+  })).json();
+  assert.equal(createdTask.infocode, 'VP000000');
+  assert.ok(createdTask.data?.iid);
+
+  // 可控同步失败头 x-mock-oa-fail: 1
+  const syncFdFail = new FormData();
+  syncFdFail.append('busReqId', createdTask.data.iid);
+  syncFdFail.append('filesStr', JSON.stringify([{ docid: targetDoc.docId }]));
+  const syncFailRes = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/dataSync/demandSynchronization`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'x-mock-oa-fail': '1' },
+    body: syncFdFail,
+  })).json();
+  assert.equal(syncFailRes.infocode, 'VP500001');
+  assert.equal(syncFailRes.data.flag, false);
+
+  // 正常同步成功，文档状态切为 1002235（已提出）并从 listReqDoc 消失
+  const syncFdOk = new FormData();
+  syncFdOk.append('busReqId', createdTask.data.iid);
+  syncFdOk.append('filesStr', JSON.stringify([{ docid: targetDoc.docId }]));
+  const syncOkRes = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/dataSync/demandSynchronization`, {
+    method: 'POST',
+    headers: docRmpBearer,
+    body: syncFdOk,
+  })).json();
+  assert.equal(syncOkRes.infocode, 'VP000000');
+  assert.equal(syncOkRes.data.flag, true);
+
+  const afterSync = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/api/listReqDoc`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/json' },
+    body: JSON.stringify({ userId: uInfoObj.username }),
+  })).json();
+  assert.equal(afterSync.data.some((d) => d.docId === targetDoc.docId), false);
+
+  // OA 回调 invalid 回退 1002234 后重新出现；finished 置 1002236
+  const cbInvalid = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/api/syncOAReqStatus`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ phase: 'invalid', docIds: targetDoc.docId }),
+  })).json();
+  assert.equal(cbInvalid.data.stateCode, 1002234);
+  const afterRollback = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/api/listReqDoc`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/json' },
+    body: JSON.stringify({ userId: uInfoObj.username }),
+  })).json();
+  assert.equal(afterRollback.data.some((d) => d.docId === targetDoc.docId), true);
+
+  // 13. 业务需求文档上传仿真（getFolderTreeData -> getUploadFileSize -> vrm/upload -> saveDoc 含 VP203 修订错误）
+  const treeRes = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/documentfolder/getFolderTreeData?authTree=true`, {
+    headers: docRmpBearer,
+  })).json();
+  assert.equal(treeRes.infocode, 'VP000000');
+  assert.equal(treeRes.data.resultList.childFolders[0].path, '/业务需求文档');
+  assert.equal(treeRes.data.resultList.childFolders[0].useAuth, 2);
+
+  // getUploadFileSize 传 JSON body 必报 HTTP 500 VP300500，form-urlencoded 返回 "100"
+  const badSizeRes = await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/doc/getUploadFileSize`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/json' },
+    body: JSON.stringify({ code: 'file_size' }),
+  });
+  assert.equal(badSizeRes.status, 500);
+  const okSizeJson = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/doc/getUploadFileSize`, {
+    method: 'POST',
+    headers: { ...docRmpBearer, 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'code=file_size',
+  })).json();
+  assert.equal(okSizeJson.data, '100');
+
+  // 上传文件 + 保存文档 + 修订模式 VP203 校验
+  const upFd = new FormData();
+  upFd.append('file', new Blob([Buffer.from('PK\x03\x04mock-docx')], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), '挡板测试业务需求.docx');
+  const upJson = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/upload`, {
+    method: 'POST',
+    headers: docRmpBearer,
+    body: upFd,
+  })).json();
+  assert.equal(upJson.infocode, 'VP000000');
+  assert.ok(upJson.data.fileid.startsWith('20261224/'));
+
+  const saveFd = new FormData();
+  saveFd.append('entityid', '55');
+  saveFd.append('viewcode', 'all');
+  saveFd.append('sparam', JSON.stringify({
+    idoc_type: '1',
+    screaterequirementcp: { file: upJson.data.fileid, file_label: upJson.data.filename },
+    rfolder: 'ID-FOLDER-BIZ-001',
+    rbelong_sys: '',
+    icreate_type: '1',
+    sdoc_source: '1',
+  }));
+  const saveJson = await (await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/doc/saveDoc`, {
+    method: 'POST',
+    headers: docRmpBearer,
+    body: saveFd,
+  })).json();
+  assert.equal(saveJson.infocode, 'VP000000');
+  assert.ok(saveJson.data.docId.startsWith('ID-MOCK-UP-'));
+
+  const reviseFd = new FormData();
+  reviseFd.append('entityid', '55');
+  reviseFd.append('viewcode', 'all');
+  reviseFd.append('sparam', JSON.stringify({
+    idoc_type: '1',
+    screaterequirementcp: { file: upJson.data.fileid, file_label: 'REVISE_ERR_文档.docx' },
+    rfolder: 'ID-FOLDER-BIZ-001',
+  }));
+  const reviseRes = await fetch(`${base}/rdp/vpgatway/vrmprovider/vrm/doc/saveDoc`, {
+    method: 'POST',
+    headers: docRmpBearer,
+    body: reviseFd,
+  });
+  assert.equal(reviseRes.status, 500);
+  const reviseJson = await reviseRes.json();
+  assert.equal(reviseJson.infocode, 'VP203');
+  assert.ok(reviseJson.msg.includes('修订模式'));
 });

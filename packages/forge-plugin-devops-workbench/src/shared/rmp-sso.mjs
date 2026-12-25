@@ -17,6 +17,7 @@ const MAX_RMP_TK_TTL_MS = 11.5 * 60 * 60 * 1000;
 const DEFAULT_BINARY_MAX_BYTES = 20 * 1024 * 1024;
 const MAX_BINARY_TIMEOUT_MS = 60000;
 const HTML_BODY_RE = /^\s*(?:<!doctype\s+html|<html\b)/iu;
+const VP_BIZ_ERR_RE = /^VP2\d{2,}(?:_[A-Z0-9_]+)?$/u;
 
 async function readBoundedBinary(response, { maxBytes, upstream, requestId }) {
   const rawLength = Number(response.headers?.get?.('content-length'));
@@ -175,16 +176,13 @@ function awaitWithSignal(promise, signal, requestId = '') {
 }
 
 /**
- * 从 Fetch Response Headers 提取 `_tk` Cookie 值及有效 TTL（毫秒）。
- * 优先逐条读取 `headers.getSetCookie()`，只提取分号前的 `name=value`，避免 `Expires=Wed, ...` 日期逗号干扰。
+ * 从 Fetch Response Headers 拆解全部 `Set-Cookie` 原文列表（兼容 `getSetCookie()` 与合并头）。
  *
  * @param {Headers | Record<string, unknown>} headers
- * @param {number} [nowMs]
- * @param {number} [maxTtlMs]
- * @returns {{ tk: string, ttlMs: number }}
+ * @returns {string[]}
  */
-function extractTkCookieMeta(headers, nowMs = Date.now(), maxTtlMs = MAX_RMP_TK_TTL_MS) {
-  if (!headers) return { tk: '', ttlMs: maxTtlMs };
+function collectSetCookieLines(headers) {
+  if (!headers) return [];
   const candidates = [];
   if (typeof headers.getSetCookie === 'function') {
     candidates.push(...headers.getSetCookie());
@@ -197,6 +195,20 @@ function extractTkCookieMeta(headers, nowMs = Date.now(), maxTtlMs = MAX_RMP_TK_
       candidates.push(...single);
     }
   }
+  return candidates;
+}
+
+/**
+ * 从 Fetch Response Headers 提取 `_tk` Cookie 值及有效 TTL（毫秒）。
+ * 优先逐条读取 `headers.getSetCookie()`，只提取分号前的 `name=value`，避免 `Expires=Wed, ...` 日期逗号干扰。
+ *
+ * @param {Headers | Record<string, unknown>} headers
+ * @param {number} [nowMs]
+ * @param {number} [maxTtlMs]
+ * @returns {{ tk: string, ttlMs: number }}
+ */
+function extractTkCookieMeta(headers, nowMs = Date.now(), maxTtlMs = MAX_RMP_TK_TTL_MS) {
+  const candidates = collectSetCookieLines(headers);
 
   for (const rawCookie of candidates) {
     const line = String(rawCookie ?? '').trim();
@@ -225,6 +237,69 @@ function extractTkCookieMeta(headers, nowMs = Date.now(), maxTtlMs = MAX_RMP_TK_
     return { tk, ttlMs: Math.min(maxTtlMs, parsedTtlMs) };
   }
   return { tk: '', ttlMs: maxTtlMs };
+}
+
+/**
+ * 从 SSO 响应的 `_u_info` Cookie（Base64 编码 JSON）提取当前登录人的顶层身份元数据：
+ *   - `rdpUserId`: 顶层 19 位 RDP 用户 ID（`userid`）
+ *   - `userName`: 顶层工号（`username`）
+ *   - `nickName`: 顶层姓名（`nickName`）
+ * 严禁读取 `extraInfo` 空壳占位，且不将任何原始 Cookie 内容写入日志。
+ *
+ * @param {Headers | Record<string, unknown>} headers
+ * @returns {{ rdpUserId: string, userName: string, nickName: string }}
+ */
+export function extractUInfoMeta(headers) {
+  const candidates = collectSetCookieLines(headers);
+  for (const rawCookie of candidates) {
+    const line = String(rawCookie ?? '').trim();
+    const nameVal = (line.split(';')[0] ?? '').trim();
+    if (!nameVal.startsWith('_u_info=')) continue;
+    let encoded = nameVal.slice(8).trim();
+    if (encoded.startsWith('"') && encoded.endsWith('"') && encoded.length >= 2) {
+      encoded = encoded.slice(1, -1).trim();
+    }
+    if (!encoded) continue;
+    try {
+      if (encoded.includes('%')) {
+        encoded = decodeURIComponent(encoded);
+      }
+    } catch {
+      // 保留原文继续尝试 Base64 解码
+    }
+    try {
+      const normalized = encoded.replace(/-/gu, '+').replace(/_/gu, '/');
+      const text = Buffer.from(normalized, 'base64').toString('utf8').trim();
+      if (!text.startsWith('{')) continue;
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object') continue;
+      const rawUserId = parsed.userid;
+      const cleanId = typeof rawUserId === 'string' && /^\d{6,30}$/u.test(rawUserId.trim())
+        ? rawUserId.trim()
+        : '';
+      const rawUserName = parsed.username;
+      const cleanUserName = typeof rawUserName === 'string' ? rawUserName.trim() : '';
+      const rawNickName = parsed.nickName;
+      const cleanNickName = typeof rawNickName === 'string' ? rawNickName.trim() : '';
+      if (cleanId || cleanUserName) {
+        return { rdpUserId: cleanId, userName: cleanUserName, nickName: cleanNickName };
+      }
+    } catch {
+      // 忽略损坏的 Cookie 值
+    }
+  }
+  return { rdpUserId: '', userName: '', nickName: '' };
+}
+
+/**
+ * 从 SSO 响应的 `_u_info` Cookie（Base64 编码 JSON）提取当前登录人的顶层 19 位 RDP 用户 ID（`userid`）。
+ * 严禁读取 `extraInfo` 空壳占位，且不将任何原始 Cookie 内容写入日志。
+ *
+ * @param {Headers | Record<string, unknown>} headers
+ * @returns {string}
+ */
+export function extractUInfoUserId(headers) {
+  return extractUInfoMeta(headers).rdpUserId;
 }
 
 /**
@@ -272,7 +347,7 @@ export function createRmpClient(options) {
     }
   }
 
-  /** @type {Map<string, { tk: string, expiresAtMs: number }>} */
+  /** @type {Map<string, { tk: string, rdpUserId: string, userName: string, nickName: string, expiresAtMs: number }>} */
   const tkCache = new Map();
   /** @type {Map<string, Promise<string>>} */
   const inFlightExchange = new Map();
@@ -390,6 +465,7 @@ export function createRmpClient(options) {
         });
 
         const { tk, ttlMs: cookieTtlMs } = extractTkCookieMeta(response.headers, now(), effectiveTtlMs);
+        const uInfo = extractUInfoMeta(response.headers);
         if (!tk || (response.status !== 302 && response.status !== 301 && response.status !== 200)) {
           logger?.('workbench.rmp.sso_exchange', { outcome: 'failed', httpStatus: response.status, requestId });
           throw new WorkbenchError(ERROR_CODES.RMP_SSO_EXCHANGE_FAILED, undefined, {
@@ -404,7 +480,13 @@ export function createRmpClient(options) {
           ? epochOf(sessionKey) === capturedEpoch
           : normalEpochOf(sessionKey) === capturedNormalEpoch;
         if (!disposeController.signal.aborted && epochStillValid) {
-          tkCache.set(sessionKey, { tk, expiresAtMs: now() + cookieTtlMs });
+          tkCache.set(sessionKey, {
+            tk,
+            rdpUserId: uInfo.rdpUserId,
+            userName: uInfo.userName,
+            nickName: uInfo.nickName,
+            expiresAtMs: now() + cookieTtlMs,
+          });
         }
         logger?.('workbench.rmp.sso_exchange', {
           outcome: forceRefresh ? 'refreshed' : 'exchanged',
@@ -454,6 +536,9 @@ export function createRmpClient(options) {
     query = null,
     jsonBody = undefined,
     formBody = undefined,
+    multipartBody = undefined,
+    extraHeaders = null,
+    timeoutMs = undefined,
     sessionKey = 'default',
     signal,
     routeKey = path,
@@ -463,6 +548,7 @@ export function createRmpClient(options) {
       throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, undefined, { upstream: 'rmp-api', requestId });
     }
     throwIfDisposed('rmp-api', requestId);
+    const effectiveTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs >= 1000 ? timeoutMs : requestTimeoutMs;
 
     let attempt = 0;
     while (attempt < 2) {
@@ -472,10 +558,23 @@ export function createRmpClient(options) {
       const headers = {
         authorization: `Bearer ${tk}`,
         accept: 'application/json',
+        ...(extraHeaders && typeof extraHeaders === 'object' ? extraHeaders : {}),
       };
       const init = { method, headers, redirect: 'manual' };
 
-      if (formBody !== undefined) {
+      if (multipartBody !== undefined) {
+        const fd = new FormData();
+        for (const [k, v] of Object.entries(multipartBody)) {
+          if (v && typeof v === 'object' && v.blob instanceof Blob) {
+            fd.append(k, v.blob, String(v.fileName ?? 'document.docx'));
+          } else if (v instanceof Blob) {
+            fd.append(k, v);
+          } else {
+            fd.append(k, v === undefined || v === null ? '' : String(v));
+          }
+        }
+        init.body = fd;
+      } else if (formBody !== undefined) {
         headers['content-type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
         const params = new URLSearchParams();
         for (const [k, v] of Object.entries(formBody)) {
@@ -487,7 +586,7 @@ export function createRmpClient(options) {
         init.body = JSON.stringify(jsonBody);
       }
 
-      const linked = linkAbortSignals([signal, disposeController.signal], requestTimeoutMs);
+      const linked = linkAbortSignals([signal, disposeController.signal], effectiveTimeoutMs);
       init.signal = linked.signal;
       let response;
       try {
@@ -557,6 +656,24 @@ export function createRmpClient(options) {
         }
 
         if (response.status >= 500) {
+          // RDP 文档校验类业务异常（如 VP203 修订模式/非可信 Word/扩展名或体积超限）以 HTTP 500 + JSON 壳返回，透出明确中文提示
+          if (text && !HTML_BODY_RE.test(text)) {
+            try {
+              const errJson = JSON.parse(text);
+              const infoCode = typeof errJson?.infocode === 'string' ? errJson.infocode.trim() : '';
+              const bizMsg = typeof errJson?.msg === 'string' ? errJson.msg.trim() : '';
+              if (bizMsg && VP_BIZ_ERR_RE.test(infoCode)) {
+                throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `${bizMsg}（${infoCode}）`, {
+                  httpStatus: 400,
+                  upstream: 'rmp-api',
+                  retryable: false,
+                  requestId,
+                });
+              }
+            } catch (parseOrBizErr) {
+              if (parseOrBizErr instanceof WorkbenchError) throw parseOrBizErr;
+            }
+          }
           throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, `RMP 上游返回 HTTP ${response.status}（${routeKey}）`, {
             httpStatus: 503,
             upstream: 'rmp-api',
@@ -715,6 +832,24 @@ export function createRmpClient(options) {
           });
         }
         if (response.status >= 500) {
+          // RDP 文档校验类业务异常（如 VP203 修订模式/非可信 Word/扩展名或体积超限）以 HTTP 500 + JSON 壳返回，透出明确中文提示
+          if (text && !HTML_BODY_RE.test(text)) {
+            try {
+              const errJson = JSON.parse(text);
+              const infoCode = typeof errJson?.infocode === 'string' ? errJson.infocode.trim() : '';
+              const bizMsg = typeof errJson?.msg === 'string' ? errJson.msg.trim() : '';
+              if (bizMsg && VP_BIZ_ERR_RE.test(infoCode)) {
+                throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `${bizMsg}（${infoCode}）`, {
+                  httpStatus: 400,
+                  upstream: 'rmp-api',
+                  retryable: false,
+                  requestId,
+                });
+              }
+            } catch (parseOrBizErr) {
+              if (parseOrBizErr instanceof WorkbenchError) throw parseOrBizErr;
+            }
+          }
           throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, `RMP 上游返回 HTTP ${response.status}（${routeKey}）`, {
             httpStatus: 503,
             upstream: 'rmp-api',
@@ -965,6 +1100,203 @@ export function createRmpClient(options) {
       });
     },
 
+    async getRdpUserInfo({ sessionKey = 'default', forceRefresh = false, signal, requestId = '' } = {}) {
+      if (!forceRefresh) {
+        const hit = tkCache.get(sessionKey);
+        if (hit && hit.expiresAtMs > now() && (hit.rdpUserId || hit.userName)) {
+          return {
+            rdpUserId: hit.rdpUserId ?? '',
+            userName: hit.userName ?? '',
+            nickName: hit.nickName ?? '',
+          };
+        }
+      }
+      await exchangeTk({ sessionKey, forceRefresh, signal, requestId });
+      const latest = tkCache.get(sessionKey);
+      return {
+        rdpUserId: latest?.rdpUserId ?? '',
+        userName: latest?.userName ?? '',
+        nickName: latest?.nickName ?? '',
+      };
+    },
+
+    async getRdpUserId({ sessionKey = 'default', forceRefresh = false, signal, requestId = '' } = {}) {
+      if (!forceRefresh) {
+        const hit = tkCache.get(sessionKey);
+        if (hit && hit.expiresAtMs > now() && hit.rdpUserId) {
+          return hit.rdpUserId;
+        }
+      }
+      await exchangeTk({ sessionKey, forceRefresh, signal, requestId });
+      const latest = tkCache.get(sessionKey);
+      return latest?.rdpUserId ?? '';
+    },
+
+    async listReqDoc({ sessionKey = 'default', userId, listAll = false, signal, requestId = '' } = {}) {
+      const cleanUserId = String(userId ?? '').trim();
+      if (!cleanUserId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '查询未提出需求文档缺少用户工号 userId', { requestId });
+      }
+      const jsonBody = listAll ? { userId: cleanUserId, listAll: true } : { userId: cleanUserId };
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/rms/api/listReqDoc',
+        jsonBody,
+        sessionKey,
+        routeKey: 'rmp.listReqDoc',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      if (infoCode && infoCode !== 'VP000000') {
+        const msg = typeof parsed?.msg === 'string' && parsed.msg.trim()
+          ? `未提出需求文档查询失败（${infoCode}）：${parsed.msg.trim()}`
+          : `未提出需求文档查询失败（${infoCode}）`;
+        throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, msg, {
+          httpStatus: 502,
+          upstream: 'rmp-api',
+          retryable: false,
+          requestId,
+        });
+      }
+      return parsed;
+    },
+
+    async createBusinessTask({ sessionKey = 'default', sparam, signal, requestId = '' } = {}) {
+      if (!sparam || typeof sparam !== 'object') {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '创建业务需求申请单缺少 sparam 参数', { requestId });
+      }
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/vrm/business/createBusinessTask',
+        multipartBody: { sparam: JSON.stringify(sparam) },
+        sessionKey,
+        routeKey: 'rmp.createBusinessTask',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      const createdId = String(parsed?.data?.iid ?? '').trim();
+      if ((infoCode && infoCode !== 'VP000000') || !createdId) {
+        const reason = typeof parsed?.msg === 'string' && parsed.msg.trim() ? `：${parsed.msg.trim()}` : '';
+        throw new WorkbenchError(
+          ERROR_CODES.UNAVAILABLE,
+          `创建业务需求申请单失败（${infoCode || 'NO_IID'}）${reason}`,
+          {
+            httpStatus: 502,
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+          },
+        );
+      }
+      return parsed;
+    },
+
+    async demandSynchronization({ sessionKey = 'default', busReqId, files, signal, requestId = '' } = {}) {
+      const cleanBusReqId = String(busReqId ?? '').trim();
+      if (!cleanBusReqId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '同步 OA 审批缺少业务需求单号 busReqId', { requestId });
+      }
+      if (!Array.isArray(files) || files.length === 0) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '同步 OA 审批缺少待关联需求文档列表 files', { requestId });
+      }
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/rms/dataSync/demandSynchronization',
+        multipartBody: {
+          busReqId: cleanBusReqId,
+          filesStr: JSON.stringify(files),
+        },
+        sessionKey,
+        routeKey: 'rmp.demandSynchronization',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      const flag = parsed?.data?.flag === true;
+      if ((infoCode && infoCode !== 'VP000000') || !flag) {
+        const reason = typeof parsed?.msg === 'string' && parsed.msg.trim() ? `：${parsed.msg.trim()}` : '';
+        throw new WorkbenchError(
+          ERROR_CODES.UNAVAILABLE,
+          `同步 OA 审批失败（${infoCode || 'FLAG_FALSE'}）${reason}`,
+          {
+            httpStatus: 502,
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+          },
+        );
+      }
+      return parsed;
+    },
+
+    async listReqDocsPage({
+      sessionKey = 'default',
+      currentPage = 1,
+      numPerPage = 10,
+      conditions = [],
+      signal,
+      requestId = '',
+    } = {}) {
+      const normalizedConditions = [];
+      if (conditions !== undefined && conditions !== null) {
+        if (!Array.isArray(conditions)) {
+          throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'listPage condition 必须为数组', { requestId });
+        }
+        for (const item of conditions) {
+          if (!item || typeof item !== 'object') {
+            throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'listPage condition 条目必须为对象', { requestId });
+          }
+          if (item.expression !== undefined && item.expression !== null && String(item.expression).trim() !== '') {
+            throw new WorkbenchError(
+              ERROR_CODES.BAD_REQUEST,
+              'listPage condition 禁止传入 expression（实测会触发上游 500）',
+              { requestId },
+            );
+          }
+          const fieldName = String(item.field_name ?? '').trim();
+          const fieldValue = String(item.field_value ?? '');
+          if (!fieldName) {
+            throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'listPage condition 条目缺少 field_name', { requestId });
+          }
+          normalizedConditions.push({ field_name: fieldName, field_value: fieldValue });
+        }
+      }
+
+      const formBody = {
+        currentPage: String(currentPage),
+        numPerPage: String(numPerPage),
+      };
+      if (normalizedConditions.length > 0) {
+        formBody.condition = JSON.stringify(normalizedConditions);
+      }
+
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/vrm/doc/listPage',
+        formBody,
+        sessionKey,
+        routeKey: 'rmp.vrmDocListPage',
+        signal,
+        requestId,
+      });
+
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      if (infoCode && infoCode !== 'VP000000') {
+        const msg = typeof parsed?.msg === 'string' && parsed.msg.trim()
+          ? `RDP 文档列表查询失败（${infoCode}）：${parsed.msg.trim()}`
+          : `RDP 文档列表查询失败（${infoCode}）`;
+        throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, msg, {
+          httpStatus: 502,
+          upstream: 'rmp-api',
+          retryable: false,
+          requestId,
+        });
+      }
+      return parsed;
+    },
+
     downloadDoc({ sessionKey = 'default', docId, maxBytes, signal, requestId } = {}) {
       const cleanDocId = String(docId ?? '').trim();
       if (cleanDocId === '') {
@@ -980,6 +1312,264 @@ export function createRmpClient(options) {
         signal,
         requestId,
       });
+    },
+
+    async getUploadFileSize({ sessionKey = 'default', code = 'file_size', signal, requestId = '' } = {}) {
+      const cleanCode = String(code ?? 'file_size').trim() || 'file_size';
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/vrm/doc/getUploadFileSize',
+        formBody: { code: cleanCode },
+        sessionKey,
+        routeKey: 'rmp.getUploadFileSize',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      if (infoCode && infoCode !== 'VP000000') {
+        const msg = typeof parsed?.msg === 'string' && parsed.msg.trim()
+          ? `获取上传大小配置失败（${infoCode}）：${parsed.msg.trim()}`
+          : `获取上传大小配置失败（${infoCode}）`;
+        throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, msg, {
+          httpStatus: 502,
+          upstream: 'rmp-api',
+          retryable: false,
+          requestId,
+        });
+      }
+      return parsed;
+    },
+
+    async getFolderTreeData({ sessionKey = 'default', authTree = true, signal, requestId = '' } = {}) {
+      const parsed = await requestRmp({
+        method: 'GET',
+        path: '/rdp/vpgatway/vrmprovider/vrm/documentfolder/getFolderTreeData',
+        query: authTree ? { authTree: 'true' } : null,
+        sessionKey,
+        routeKey: 'rmp.getFolderTreeData',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      if (infoCode && infoCode !== 'VP000000') {
+        const msg = typeof parsed?.msg === 'string' && parsed.msg.trim()
+          ? `获取需求文档目录树失败（${infoCode}）：${parsed.msg.trim()}`
+          : `获取需求文档目录树失败（${infoCode}）`;
+        throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, msg, {
+          httpStatus: 502,
+          upstream: 'rmp-api',
+          retryable: false,
+          requestId,
+        });
+      }
+      return parsed;
+    },
+
+    async uploadDocFile({
+      sessionKey = 'default',
+      fileBuffer,
+      fileName,
+      mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      signal,
+      requestId = '',
+    } = {}) {
+      const buf = Buffer.isBuffer(fileBuffer) ? fileBuffer : Buffer.from(fileBuffer ?? []);
+      const cleanName = String(fileName ?? '').trim();
+      if (!cleanName || buf.length === 0) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '上传文件缺少有效文件名或文件内容为空', { requestId });
+      }
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/vrm/upload',
+        multipartBody: {
+          file: { blob: new Blob([buf], { type: mimeType }), fileName: cleanName },
+          name: cleanName,
+          type: mimeType,
+          size: String(buf.length),
+        },
+        timeoutMs: Math.max(requestTimeoutMs, 60000),
+        sessionKey,
+        routeKey: 'rmp.uploadDocFile',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      const fileid = String(parsed?.data?.fileid ?? '').trim();
+      if ((infoCode && infoCode !== 'VP000000') || !fileid) {
+        const reason = typeof parsed?.msg === 'string' && parsed.msg.trim() ? `：${parsed.msg.trim()}` : '';
+        throw new WorkbenchError(
+          ERROR_CODES.UNAVAILABLE,
+          `上传需求文档文件失败（${infoCode || 'NO_FILEID'}）${reason}`,
+          { httpStatus: 502, upstream: 'rmp-api', retryable: false, requestId },
+        );
+      }
+      return parsed;
+    },
+
+    async saveDoc({
+      sessionKey = 'default',
+      sparam,
+      entityid = '55',
+      viewcode = 'all',
+      signal,
+      requestId = '',
+    } = {}) {
+      if (!sparam || typeof sparam !== 'object') {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '保存需求文档缺少 sparam 参数', { requestId });
+      }
+      const operateInfo = encodeURI(JSON.stringify({
+        uniqueKey: new Date().toISOString(),
+        menu: '需求编写',
+        button: '创建需求',
+      }));
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/vrm/doc/saveDoc',
+        multipartBody: {
+          sparam: JSON.stringify(sparam),
+          entityid: String(entityid),
+          viewcode: String(viewcode),
+        },
+        extraHeaders: { operateInfo },
+        timeoutMs: Math.max(requestTimeoutMs, 60000),
+        sessionKey,
+        routeKey: 'rmp.saveDoc',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      const docId = String(parsed?.data?.docId ?? '').trim();
+      const iid = String(parsed?.data?.iid ?? '').trim();
+      if ((infoCode && infoCode !== 'VP000000') || (!docId && !iid)) {
+        const reason = typeof parsed?.msg === 'string' && parsed.msg.trim() ? `：${parsed.msg.trim()}` : '';
+        throw new WorkbenchError(
+          ERROR_CODES.UNAVAILABLE,
+          `创建需求文档记录失败（${infoCode || 'NO_DOC_ID'}）${reason}`,
+          { httpStatus: 502, upstream: 'rmp-api', retryable: false, requestId },
+        );
+      }
+      return parsed;
+    },
+
+    async listDocVersions({ sessionKey = 'default', docId, signal, requestId = '' } = {}) {
+      const cleanDocId = String(docId ?? '').trim();
+      if (!cleanDocId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '查询文档版本历史缺少 docId', { requestId });
+      }
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/vrm/doc/listVer',
+        formBody: { docId: cleanDocId },
+        sessionKey,
+        routeKey: 'rmp.listDocVersions',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      if (infoCode && infoCode !== 'VP000000') {
+        const msg = typeof parsed?.msg === 'string' && parsed.msg.trim()
+          ? `查询文档版本历史失败（${infoCode}）：${parsed.msg.trim()}`
+          : `查询文档版本历史失败（${infoCode}）`;
+        throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, msg, {
+          httpStatus: 502,
+          upstream: 'rmp-api',
+          retryable: false,
+          requestId,
+        });
+      }
+      return parsed;
+    },
+
+    async getDraftVerInfo({ sessionKey = 'default', docId, signal, requestId = '' } = {}) {
+      const cleanDocId = String(docId ?? '').trim();
+      if (!cleanDocId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '查询草稿版本信息缺少 docId', { requestId });
+      }
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/vrm/doc/getDraftVerInfo',
+        formBody: { docId: cleanDocId },
+        sessionKey,
+        routeKey: 'rmp.getDraftVerInfo',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      if (infoCode && infoCode !== 'VP000000') {
+        const msg = typeof parsed?.msg === 'string' && parsed.msg.trim()
+          ? `查询草稿版本信息失败（${infoCode}）：${parsed.msg.trim()}`
+          : `查询草稿版本信息失败（${infoCode}）`;
+        throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, msg, {
+          httpStatus: 502,
+          upstream: 'rmp-api',
+          retryable: false,
+          requestId,
+        });
+      }
+      return parsed;
+    },
+
+    async saveRequirementDocVersion({
+      sessionKey = 'default',
+      docId,
+      reqDocId = '',
+      verType = 4,
+      docverdescr = '',
+      distributeType = 4,
+      yc = '',
+      signal,
+      requestId = '',
+    } = {}) {
+      const cleanDocId = String(docId ?? '').trim();
+      const cleanReqDocId = String(reqDocId ?? '').trim();
+      if (!cleanDocId && !cleanReqDocId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '发版缺少必填参数 docId 或 reqDocId', { requestId });
+      }
+      const operateInfo = encodeURIComponent(JSON.stringify({
+        uniqueKey: new Date().toISOString(),
+        menu: '需求编写',
+        button: '发版',
+      }));
+      const multipartBody = {
+        docId: cleanDocId,
+        reqDocId: cleanReqDocId,
+        verType: String(verType),
+        docverdescr: String(docverdescr ?? ''),
+        distributeType: String(distributeType),
+      };
+      if (yc !== undefined && yc !== null && String(yc).trim() !== '') {
+        multipartBody.yc = String(yc).trim();
+      }
+      const parsed = await requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/vrm/doc/saveVer',
+        multipartBody,
+        extraHeaders: { operateInfo },
+        timeoutMs: Math.max(requestTimeoutMs, 60000),
+        sessionKey,
+        routeKey: 'rmp.saveRequirementDocVersion',
+        signal,
+        requestId,
+      });
+      const infoCode = typeof parsed?.infocode === 'string' ? parsed.infocode.trim() : '';
+      if (infoCode && infoCode !== 'VP000000') {
+        const bizMsg = typeof parsed?.msg === 'string' ? parsed.msg.trim() : '';
+        if (bizMsg && VP_BIZ_ERR_RE.test(infoCode)) {
+          throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `${bizMsg}（${infoCode}）`, {
+            httpStatus: 400,
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+          });
+        }
+        const reason = bizMsg ? `：${bizMsg}` : '';
+        throw new WorkbenchError(
+          ERROR_CODES.UNAVAILABLE,
+          `需求文档发版失败（${infoCode}）${reason}`,
+          { httpStatus: 502, upstream: 'rmp-api', retryable: false, requestId },
+        );
+      }
+      return parsed;
     },
   });
 }

@@ -16,7 +16,154 @@ export const REQUIREMENT_TOOL_NAMES = Object.freeze([
   'forge_workbench_template_fetch',
   'forge_workbench_doc_render',
   'forge_workbench_doc_deliver',
+  'forge_workbench_oa_req_docs_list',
+  'forge_workbench_oa_req_propose',
+  'forge_workbench_docgen_sync',
 ]);
+
+function stripSectionForAgent(sec, { includeFullBody = true } = {}) {
+  if (!sec || typeof sec !== 'object') return sec;
+  const base = {
+    id: sec.id,
+    level: sec.level,
+    heading: sec.heading,
+    ...(sec.status ? { status: sec.status } : {}),
+    ...(Number.isFinite(sec.wordCount) ? { wordCount: sec.wordCount } : {}),
+  };
+  if (!includeFullBody) {
+    if (sec.guidance) base.guidance = String(sec.guidance).slice(0, 180);
+    if (Array.isArray(sec.images) && sec.images.length > 0) {
+      base.images = sec.images.map((img) => ({ assetId: img.assetId, caption: img.caption || '' }));
+    }
+    if (Array.isArray(sec.tables) && sec.tables.length > 0) {
+      base.tableCount = sec.tables.length;
+    }
+    return base;
+  }
+  if (sec.guidance) base.guidance = sec.guidance;
+  if (Array.isArray(sec.paragraphs) && sec.paragraphs.length > 0) base.paragraphs = sec.paragraphs;
+  if (Array.isArray(sec.tables) && sec.tables.length > 0) base.tables = sec.tables;
+  if (Array.isArray(sec.images) && sec.images.length > 0) {
+    base.images = sec.images.map((img) => ({ assetId: img.assetId, caption: img.caption || '' }));
+  }
+  return base;
+}
+
+function compactGetSessionForAgent(res, args = {}) {
+  if (!res || typeof res !== 'object' || !res.session) return res;
+  const sess = res.session;
+  const filterScope = String(args?.scope ?? '').trim();
+  const filterId = String(args?.chapterId ?? args?.sectionId ?? '').trim();
+
+  // 按单节精准读取
+  if (filterId) {
+    const scope = filterScope || (sess.phase === 'analyze' ? 'analysis' : (sess.phase === 'outline' ? 'outline' : 'chapter'));
+    const list = scope === 'analysis'
+      ? (sess.analysisSections || [])
+      : (scope === 'outline' ? (sess.outline || []) : (sess.chapters || []));
+    const hit = list.find((it) => it.id === filterId) || null;
+    return {
+      ok: Boolean(res.ok),
+      sessionId: sess.sessionId,
+      revisionSeq: sess.revisionSeq,
+      phase: sess.phase,
+      scope,
+      section: hit ? stripSectionForAgent(hit, { includeFullBody: true }) : null,
+    };
+  }
+
+  // 全量读取时剔除 blocks/paragraphs 双倍重复，并按当前阶段合理控制非活跃区体积
+  const totalOutline = Array.isArray(sess.outline) ? sess.outline.length : 0;
+  const compactMode = totalOutline > 24 && !filterScope;
+  const includeAnalysis = !filterScope || filterScope === 'analysis';
+  const includeOutline = !filterScope || filterScope === 'outline';
+  const includeChapters = !filterScope || filterScope === 'chapter';
+
+  return {
+    ok: Boolean(res.ok),
+    session: {
+      sessionId: sess.sessionId,
+      revisionSeq: sess.revisionSeq,
+      docTitle: sess.docTitle,
+      templateId: sess.templateId,
+      templateName: sess.templateName,
+      phase: sess.phase,
+      analysisReady: sess.analysisReady,
+      clarification: sess.clarification,
+      assetCount: sess.assetCount,
+      egmReview: sess.egmReview,
+      progress: sess.progress,
+      ...(includeAnalysis
+        ? {
+          analysisSections: (sess.analysisSections || []).map((s) =>
+            stripSectionForAgent(s, { includeFullBody: !compactMode || sess.phase === 'analyze' || filterScope === 'analysis' }),
+          ),
+        }
+        : {}),
+      ...(includeOutline
+        ? {
+          outline: (sess.outline || []).map((n) =>
+            stripSectionForAgent(n, { includeFullBody: !compactMode || sess.phase === 'outline' || filterScope === 'outline' }),
+          ),
+        }
+        : {}),
+      ...(includeChapters
+        ? {
+          chapters: (sess.chapters || []).map((c) =>
+            stripSectionForAgent(c, { includeFullBody: !compactMode || filterScope === 'chapter' }),
+          ),
+        }
+        : {}),
+    },
+    ...(compactMode
+      ? { hint: 'Compact view returned for large document (>24 sections). Pass scope="analysis"|"outline"|"chapter" or chapterId to inspect full text of specific sections.' }
+      : {}),
+  };
+}
+
+function compactDocgenToolResult(action, res, args = {}) {
+  if (!res || typeof res !== 'object') return res;
+  if (action === 'get_session') return compactGetSessionForAgent(res, args);
+  if (action === 'export_snapshot') return res;
+  const sess = res.session;
+  if (!sess || typeof sess !== 'object') return res;
+
+  let nextHint = '';
+  if (action === 'append_outline_nodes') {
+    nextHint = 'Batch synced to STEP 3 canvas. Continue calling append_outline_nodes (<=6 nodes per batch) for remaining chapters, or summarize once all chapters are synced.';
+  } else if (action === 'upsert_analysis_section') {
+    nextHint = 'Section synced to STEP 2 canvas. Continue calling upsert_analysis_section for remaining sections.';
+  } else if (action === 'upsert_chapter') {
+    const done = sess.progress?.completedChapters ?? 0;
+    const total = sess.progress?.totalChapters ?? 0;
+    nextHint = done < total
+      ? `Chapter synced (${done}/${total}). Proceed to next chapter with update_progress -> upsert_chapter.`
+      : `All ${total} chapters synced to STEP 4 canvas. Notify user to review, run optional EGM review, or land to RDP.`;
+  } else if (action === 'propose_revision') {
+    nextHint = 'Candidate revision pushed to right-hand regeneration preview box. Ask user to copy or click Replace.';
+  }
+
+  return {
+    ok: Boolean(res.ok),
+    action,
+    sessionId: sess.sessionId,
+    revisionSeq: sess.revisionSeq,
+    phase: sess.phase,
+    stepLabel: sess.progress?.stepLabel || '',
+    percent: sess.progress?.percent ?? 0,
+    counts: {
+      analysis: Array.isArray(sess.analysisSections) ? sess.analysisSections.length : 0,
+      outline: Array.isArray(sess.outline) ? sess.outline.length : 0,
+      completedChapters: sess.progress?.completedChapters ?? 0,
+      totalChapters: sess.progress?.totalChapters ?? 0,
+    },
+    ...(res.sectionId ? { sectionId: res.sectionId } : {}),
+    ...(res.chapterId ? { chapterId: res.chapterId } : {}),
+    ...(res.revision?.revisionId ? { revisionId: res.revision.revisionId } : {}),
+    ...(Number.isInteger(res.addedCount) ? { batchCount: res.addedCount } : {}),
+    ...(nextHint ? { nextHint } : {}),
+  };
+}
 
 /**
  * 构造需求域只读工具定义。
@@ -617,6 +764,262 @@ export function buildRequirementTools(service) {
           }, { trustedWorkspaceRoots }));
         } catch (err) {
           return toolFailure('forge_workbench_doc_deliver', err);
+        }
+      },
+    },
+    {
+      name: 'forge_workbench_oa_req_docs_list',
+      description:
+        'Read-only lookup of published RDP requirement documents owned by the current user that have not yet ' +
+        'been proposed to OA (/rdp/vpgatway/vrmprovider/rms/api/listReqDoc). Use this to verify candidate docIds ' +
+        'and latest published versions before drafting an OA requirement approval proposal.',
+      parameters: {
+        type: 'object',
+        properties: {
+          listAll: {
+            type: 'boolean',
+            description: 'Optional flag passed to listReqDoc when querying broader unproposed documents (default false).',
+          },
+        },
+        additionalProperties: false,
+      },
+      output: TOOL_OUTPUT,
+      async execute(args) {
+        try {
+          return json(await service.listProposableOaDocs({
+            listAll: Boolean(args?.listAll),
+          }));
+        } catch (err) {
+          return toolFailure('forge_workbench_oa_req_docs_list', err);
+        }
+      },
+    },
+    {
+      name: 'forge_workbench_oa_req_propose',
+      description:
+        'Draft or submit one or more published RDP requirement documents for OA approval. ' +
+        'PREFERRED WORKFLOW: After reading the document contents and summarizing requirementName / demandBackground / ' +
+        'description, call this tool FIRST with mode="draft" and confirmed=false. That renders an interactive, ' +
+        'editable "OA 需求提出审批单" form card right below your reply so the user can edit any field and click ' +
+        'the "发送 OA 审批" button directly in the chat. ' +
+        'Only pass mode="submit" with confirmed=true if the user explicitly asks you in text to submit directly ' +
+        'after reviewing the full preview. If step 1 succeeded and step 2 failed, retry with the returned busReqId ' +
+        'to avoid creating duplicate business requirement records.',
+      parameters: {
+        type: 'object',
+        properties: {
+          mode: {
+            type: 'string',
+            enum: ['draft', 'submit'],
+            description:
+              'Use "draft" (read-only, zero upstream writes) to render the interactive editable OA approval form ' +
+              'card in the chat for the user to review and click "发送 OA 审批". Defaults to "submit".',
+          },
+          confirmed: {
+            type: 'boolean',
+            description: 'Must be false when mode="draft". Must be explicitly true ONLY for mode="submit" after explicit user confirmation.',
+          },
+          docs: {
+            type: 'array',
+            description: 'One or more published RDP documents to associate (each must contain docId).',
+            items: {
+              type: 'object',
+              properties: {
+                docId: { type: 'string', description: 'RDP document primary key (idoc_id / docId).' },
+                iid: { type: 'string', description: 'Optional RDP list item iid.' },
+                code: { type: 'string', description: 'Optional document code.' },
+                name: { type: 'string', description: 'Optional document name.' },
+                version: { type: 'string', description: 'Optional published version.' },
+                departmentName: { type: 'string', description: 'Optional proposing department name.' },
+                ownerName: { type: 'string', description: 'Optional document owner name.' },
+                docType: { type: 'string', description: 'Optional document type label.' },
+                createdDate: { type: 'string', description: 'Optional creation date.' },
+              },
+              required: ['docId'],
+            },
+          },
+          requirementName: {
+            type: 'string',
+            description: 'Business requirement title (sbussinessname). Required when busReqId is not provided.',
+          },
+          demandBackground: {
+            type: 'string',
+            description: 'Business background and necessity analysis (sdemandbackground). Required when busReqId is not provided.',
+          },
+          description: {
+            type: 'string',
+            description: 'Requirement overview (sdescription). Required when busReqId is not provided.',
+          },
+          assignDate: {
+            type: 'string',
+            description: 'Optional application date in YYYY-MM-DD format (defaults to today).',
+          },
+          busReqId: {
+            type: 'string',
+            description: 'Optional existing busReqId returned from a prior step-1 success when retrying step-2 sync only.',
+          },
+        },
+        required: ['confirmed', 'docs'],
+        additionalProperties: false,
+      },
+      output: TOOL_OUTPUT,
+      async execute(args) {
+        try {
+          return json(await service.proposeOaRequirement({
+            mode: args?.mode,
+            confirmed: args?.confirmed,
+            docs: args?.docs,
+            requirementName: args?.requirementName,
+            demandBackground: args?.demandBackground,
+            description: args?.description,
+            assignDate: args?.assignDate,
+            busReqId: args?.busReqId,
+          }));
+        } catch (err) {
+          const failure = toolFailure('forge_workbench_oa_req_propose', err);
+          if (err && typeof err === 'object' && err.busReqId) {
+            try {
+              const rawText = failure?.content?.[0]?.text;
+              const parsed = JSON.parse(String(rawText ?? '{}'));
+              parsed.busReqId = err.busReqId;
+              parsed.failedStep = err.failedStep || 'demandSynchronization';
+              return json(parsed);
+            } catch {
+              return failure;
+            }
+          }
+          return failure;
+        }
+      },
+    },
+    {
+      name: 'forge_workbench_docgen_sync',
+      description:
+        'Synchronize local in-memory 4-stage business requirement drafting workspace state (phase progress, ETA estimation, ' +
+        'STEP 2 analysis document, STEP 3 rich outline with tables, STEP 4 incremental per-chapter drafts, and non-destructive ' +
+        'regeneration previews) with the right-hand workbench panel. Strictly local memory only: NEVER writes to external DOP/RDP servers.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: [
+              'init_session',
+              'get_session',
+              'update_progress',
+              'set_analysis',
+              'upsert_analysis_section',
+              'set_outline',
+              'append_outline_nodes',
+              'upsert_chapter',
+              'propose_revision',
+              'export_snapshot',
+            ],
+            description:
+              'Workspace sync operation (keep each call small <=3000 chars for fast streaming & retry safety): ' +
+              '"init_session" creates/attaches a session; "get_session" reads latest user edits (returns full session); ' +
+              '"update_progress" updates live step label/phase/activeChapterId; "upsert_analysis_section" (PREFERRED for STEP 2, 1 section/call) ' +
+              'or "set_analysis" populates STEP 2 analysis; "append_outline_nodes" (PREFERRED for STEP 3: send <=6 nodes per batch, ' +
+              'set replace=true on batch 1 to clear placeholder) or "set_outline" (only for small outlines <=6 nodes) publishes STEP 3 outline; ' +
+              '"upsert_chapter" pushes one completed STEP 4 chapter immediately; "propose_revision" sends a regeneration candidate ' +
+              'without overwriting existing text. Write actions return a compact <500B receipt to preserve context budget.',
+          },
+          sessionId: { type: 'string', description: 'Target workspace sessionId (or "latest").' },
+          docTitle: { type: 'string', description: 'Business requirement document title.' },
+          templateId: { type: 'string', description: 'Target templateId ("business-req-v1.6" or "business-req-initiation-v1.6").' },
+          themeSummary: { type: 'string', description: 'Concise requirement theme summary.' },
+          phase: {
+            type: 'string',
+            enum: ['define', 'analyze', 'outline', 'draft'],
+            description: 'Current 4-stage workflow phase (define | analyze | outline | draft).',
+          },
+          stepLabel: { type: 'string', description: 'Short human-readable live status shown on the progress bar.' },
+          percent: { type: 'integer', description: 'Optional progress percentage hint (0-100).' },
+          activeChapterId: { type: 'string', description: 'Chapter id currently being drafted (highlights section and starts ETA timer).' },
+          clarification: {
+            type: 'object',
+            description: 'Optional clarification summary ({ round, understood[], openQuestions[], assumptions[] }).',
+          },
+          egmReview: {
+            type: 'object',
+            description: 'Optional EGM Goldfish review summary ({ status, outlineStatus, findingsSummary }).',
+          },
+          analysisSections: {
+            type: 'array',
+            description: 'STEP 2 requirement analysis sections [{ id?, level?, heading, paragraphs?, content?, tables? }] for action="set_analysis".',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                level: { type: 'integer' },
+                heading: { type: 'string' },
+                paragraphs: { type: 'array', items: { type: 'string' } },
+                content: { type: 'string' },
+                tables: { type: 'array', items: { type: 'object' } },
+              },
+              required: ['heading'],
+            },
+          },
+          outline: {
+            type: 'array',
+            description: 'STEP 3 rich outline items [{ id?, level, heading, guidance?, paragraphs?, tables? }] for action="append_outline_nodes" (recommended <=6 items/batch) or "set_outline".',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                level: { type: 'integer' },
+                heading: { type: 'string' },
+                guidance: { type: 'string' },
+                paragraphs: { type: 'array', items: { type: 'string' } },
+                tables: { type: 'array', items: { type: 'object' } },
+                images: { type: 'array', items: { type: 'object' } },
+              },
+              required: ['heading'],
+            },
+          },
+          replace: {
+            type: 'boolean',
+            description: 'For action="append_outline_nodes": set true ONLY on the first batch to replace default placeholder nodes; omit or false on subsequent batches.',
+          },
+          done: {
+            type: 'boolean',
+            description: 'Set true on the final batch/section of the current stage (e.g. last append_outline_nodes or last analysis section) to mark syncing complete on the right-hand canvas.',
+          },
+          blocks: {
+            type: 'array',
+            items: { type: 'object' },
+            description: 'Optional ordered rich blocks ([{ type: "paragraph", text } | { type: "table", caption?, headers[], rows[][] } | { type: "image", assetId, caption? }]).',
+          },
+          scope: {
+            type: 'string',
+            enum: ['analysis', 'outline', 'chapter'],
+            description: 'Target document scope for action="propose_revision" or filtered action="get_session".',
+          },
+          sectionId: { type: 'string', description: 'Target section id for "upsert_analysis_section", "propose_revision", or single-section "get_session".' },
+          chapterId: { type: 'string', description: 'Target chapter id for action="upsert_chapter", "propose_revision", or single-chapter "get_session".' },
+          level: { type: 'integer', description: 'Heading level (1-5).' },
+          heading: { type: 'string', description: 'Section/chapter heading.' },
+          paragraphs: { type: 'array', items: { type: 'string' }, description: 'Structured paragraphs.' },
+          content: { type: 'string', description: 'Plain/Markdown paragraph text alternative.' },
+          tables: { type: 'array', items: { type: 'object' }, description: 'Optional structured tables ({ caption?, headers[], rows[][] }).' },
+          images: { type: 'array', items: { type: 'object' }, description: 'Optional user-uploaded image references ({ assetId, caption? }) inherited from prior steps.' },
+          diagrams: { type: 'array', items: { type: 'object' }, description: 'Optional native OOXML diagrams.' },
+          sourceRefs: { type: 'array', items: { type: 'string' }, description: 'Optional source citations used in this chapter.' },
+          reqCode: { type: 'string', description: 'Optional linked DOP requirement code.' },
+          instruction: { type: 'string', description: 'Optional user instruction context for action="propose_revision".' },
+          mode: { type: 'string', description: 'Optional regeneration mode for action="propose_revision".' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+      output: TOOL_OUTPUT,
+      async execute(args) {
+        try {
+          const action = String(args?.action ?? '').trim();
+          const res = await service.syncDocgenSession(args ?? {});
+          return json(compactDocgenToolResult(action, res, args ?? {}));
+        } catch (err) {
+          return toolFailure('forge_workbench_docgen_sync', err);
         }
       },
     },

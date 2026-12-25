@@ -195,22 +195,27 @@ function renderPortalPage({ title, badge, rows = [], bodyHtml = '', backTitle = 
 </html>`;
 }
 
-function readBody(req) {
+function readBodyBuffer(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolveBody, reject) => {
     const chunks = [];
     let total = 0;
     req.on('data', (chunk) => {
-      total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
         reject(new Error('REQUEST_BODY_TOO_LARGE'));
         req.destroy();
         return;
       }
-      chunks.push(chunk);
+      chunks.push(buf);
     });
-    req.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => resolveBody(Buffer.concat(chunks)));
     req.on('error', reject);
   });
+}
+
+function readBody(req) {
+  return readBodyBuffer(req, MAX_BODY_BYTES).then((buf) => buf.toString('utf8'));
 }
 
 function parseJsonSafe(raw) {
@@ -365,6 +370,318 @@ export function createMockDopServer(options = {}) {
   const tkStore = new Map();
   /** 内存缓存 `/uam/api/auth/oidcExchange` 签发的短期 DOP 会话令牌。 */
   const exchangedDopTokens = new Set();
+  /** 内存模拟 RDP 提出状态机（docId -> 1002234 未提出 / 1002235 已提出 / 1002236 审批通过）。 */
+  const oaRaiseState = new Map();
+  const extraOaDocsEnabled = process.env.MOCK_DOP_EXTRA_OA_DOCS === '1';
+  const EXTRA_OA_MOCK_DOCS = [
+    {
+      idoc_id: 'ID-MOCK-5001',
+      iid: 'ID-MOCK-6001',
+      scode: 'DOC-MOCK-1001',
+      sname: '客户套餐变动主动提醒业务需求说明书',
+      sdoc_version: '0.1.1',
+      slast_pub_version: '0.1.0',
+      idoc_type: '业务需求说明书',
+      idoc_typevpval: '1',
+      inamerole: '示例用户000001',
+      inamerolevpval: '9000000001',
+      currentHandlerUser: '示例用户000001',
+      idepartmentid: '示例部门1',
+      idepartmentidvpval: 'DEPT-MOCK-01',
+      scurrenttaskname: '已发版',
+      _writingtask: null,
+      dcreatordate: '2026-12-24',
+      dmodified: '2026-12-25',
+      row_id: 101,
+    },
+    {
+      idoc_id: 'ID-MOCK-5002',
+      iid: 'ID-MOCK-6002',
+      scode: 'DOC-MOCK-1002',
+      sname: '企业高频订单异常流转智能监控需求说明书',
+      sdoc_version: '0.2.1',
+      slast_pub_version: '0.2.0',
+      idoc_type: '业务需求说明书',
+      idoc_typevpval: '1',
+      inamerole: '示例用户000001',
+      inamerolevpval: '9000000001',
+      currentHandlerUser: '示例用户000001',
+      idepartmentid: '示例部门1',
+      idepartmentidvpval: 'DEPT-MOCK-01',
+      scurrenttaskname: '已发版',
+      _writingtask: null,
+      dcreatordate: '2026-12-22',
+      dmodified: '2026-12-24',
+      row_id: 102,
+    },
+    {
+      idoc_id: 'ID-MOCK-5003',
+      iid: 'ID-MOCK-6003',
+      scode: 'DOC-MOCK-1003',
+      sname: '活跃客户流失预警与精准留存运营需求说明书',
+      sdoc_version: '0.1.1',
+      slast_pub_version: '0.1.0',
+      idoc_type: '业务需求说明书',
+      idoc_typevpval: '1',
+      inamerole: '示例用户000001',
+      inamerolevpval: '9000000001',
+      currentHandlerUser: '示例用户000001',
+      idepartmentid: '示例部门1',
+      idepartmentidvpval: 'DEPT-MOCK-01',
+      scurrenttaskname: '已发版',
+      _writingtask: null,
+      dcreatordate: '2026-12-20',
+      dmodified: '2026-12-23',
+      row_id: 103,
+    },
+    {
+      idoc_id: 'ID-MOCK-5004',
+      iid: 'ID-MOCK-6004',
+      scode: 'DOC-MOCK-1004',
+      sname: '移动端多维度电子凭证批量导出需求说明书',
+      sdoc_version: '0.1.1',
+      slast_pub_version: '0.1.0',
+      idoc_type: '业务需求说明书',
+      idoc_typevpval: '1',
+      inamerole: '示例用户000001',
+      inamerolevpval: '9000000001',
+      currentHandlerUser: '示例用户000001',
+      idepartmentid: '示例部门1',
+      idepartmentidvpval: 'DEPT-MOCK-01',
+      scurrenttaskname: '已发版',
+      _writingtask: null,
+      dcreatordate: '2026-12-18',
+      dmodified: '2026-12-22',
+      row_id: 104,
+    },
+    {
+      idoc_id: 'ID-MOCK-5005',
+      iid: 'ID-MOCK-6005',
+      scode: 'DOC-MOCK-1005',
+      sname: '企业服务资源配额年度自动复核需求说明书',
+      sdoc_version: '0.2.1',
+      slast_pub_version: '0.2.0',
+      idoc_type: '业务需求说明书',
+      idoc_typevpval: '1',
+      inamerole: '示例用户000001',
+      inamerolevpval: '9000000001',
+      currentHandlerUser: '示例用户000001',
+      idepartmentid: '示例部门1',
+      idepartmentidvpval: 'DEPT-MOCK-01',
+      scurrenttaskname: '已发版',
+      _writingtask: null,
+      dcreatordate: '2026-12-16',
+      dmodified: '2026-12-21',
+      row_id: 105,
+    },
+  ];
+  const EXTRA_OA_DOC_CONTENT = {
+    'ID-MOCK-5001': [
+      {
+        iid: '95001001',
+        title: '1 业务背景与目标',
+        html: '<p>在服务方案动态调整常态化背景下，客户对规则变动感知滞后，易引发咨询压力与客户流失。本项目拟构建套餐变动主动提醒能力，通过移动端消息推送与短信协同触达，提升客户知情满意度与续约留存率。</p>',
+      },
+      {
+        iid: '95001002',
+        title: '2 核心功能需求',
+        html: '<p>支持移动端与 Web 端客户自主订阅或撤回变更提醒；系统在方案生效后自动圈选受影响客群，按免打扰时段与单日频次上限规则完成精准推送，并提供变更明细查询与客服回溯支撑。</p>',
+      },
+    ],
+    'ID-MOCK-5002': [
+      {
+        iid: '95002001',
+        title: '1 业务背景与目标',
+        html: '<p>重点企业客户的高频异常订单流转依赖人工 T+1 抽查，风险识别滞后且人工核查成本高。本项目旨在建设企业异常流转实时监控与分级预警体系，缩短响应时间并降低业务运营风险。</p>',
+      },
+      {
+        iid: '95002002',
+        title: '2 核心功能需求',
+        html: '<p>按企业规模与业务类型配置单笔及日累计阈值预警规则，触发异常后自动生成核查工单推送至客户经理与运营专员，实现预警派发、人工核实、结果闭环与审计报送全流程留痕。</p>',
+      },
+    ],
+    'ID-MOCK-5003': [
+      {
+        iid: '95003001',
+        title: '1 业务背景与目标',
+        html: '<p>核心活跃客户在停用或缩减服务前缺乏提前预警手段，运营团队介入偏晚。本项目通过整合使用频次、到期合约及渠道活跃度数据，建立流失预警与精准留存运营机制，稳定核心客户规模。</p>',
+      },
+      {
+        iid: '95003002',
+        title: '2 核心功能需求',
+        html: '<p>构建客户流失风险评分模型并每日更新重点关注名单；自动向运营经理推送跟进任务及匹配方案建议，追踪触达转化率与续约回流成效，为管理层运营决策提供量化看板支撑。</p>',
+      },
+    ],
+    'ID-MOCK-5004': [
+      {
+        iid: '95004001',
+        title: '1 业务背景与目标',
+        html: '<p>企业及高频使用客户在季度对账与归档期间需逐笔下载电子凭证，操作繁琐且易造成服务台咨询压力。本项目拟提供移动端多维度电子凭证批量导出能力，提升自助服务体验并压降人工服务成本。</p>',
+      },
+      {
+        iid: '95004002',
+        title: '2 核心功能需求',
+        html: '<p>支持客户按时间区间、单据类型、额度范围筛选并一键批量导出 PDF/压缩包格式电子凭证（单次支持近 12 个月、最多 500 笔），大批量任务异步打包并通过消息中心推送下载链接，全程加盖电子签章与操作留痕。</p>',
+      },
+    ],
+    'ID-MOCK-5005': [
+      {
+        iid: '95005001',
+        title: '1 业务背景与目标',
+        html: '<p>企业存量客户年度服务资源配额复核依赖人工逐户调取经营与履约数据，审批周期长、影响续期体验。本项目通过规则引擎与多源数据自动核验实现配额智能复核，提升服务效率与风险可控度。</p>',
+      },
+      {
+        iid: '95005002',
+        title: '2 核心功能需求',
+        html: '<p>到期前 30 天自动触发存量客户使用流水、履约指标批量核验，无异常信号客户支持自动续期并通知客户确认，命中预警规则的客户自动转入人工复审队列并附风险提示摘要。</p>',
+      },
+    ],
+  };
+  const getExtraOaDocs = () => (extraOaDocsEnabled ? EXTRA_OA_MOCK_DOCS.map((d) => ({ ...d })) : []);
+  /** 内存模拟 vrm_businessreq 主表（busReqId -> 业务需求单记录）。 */
+  const oaBusinessTasks = new Map();
+  let oaBusReqSeq = 9100000000;
+  /** 内存模拟 vrm/upload 文件存储与 saveDoc 已建档业务需求文档。 */
+  const uploadedFiles = new Map();
+  const uploadedDocs = [];
+  /** 内存模拟基础夹具文档发版后的叠加状态（docId -> { sdoc_version, slast_pub_version, scurrenttaskname }）。 */
+  const docPublishOverlay = new Map();
+  /** 内存模拟 /vrm/doc/listVer 文档版本历史表（docId -> VersionRow[]）。 */
+  const docVersionsStore = new Map();
+  let uploadFileSeq = 9200000000;
+  let savedDocSeq = 9300000000;
+  let docVerSeq = 9400000000;
+
+  const bumpRdpDocVersion = (currentVer, verTypeNum) => {
+    const clean = String(currentVer ?? '').trim();
+    const parts = /^(\d+)\.(\d+)\.(\d+)$/u.exec(clean);
+    let major = parts ? Number(parts[1]) : 0;
+    let minor = parts ? Number(parts[2]) : 0;
+    let patch = parts ? Number(parts[3]) : 0;
+    if (verTypeNum === 3) {
+      major = major >= 1 ? major + 1 : 1;
+      minor = 0;
+      patch = 0;
+    } else if (verTypeNum === 4) {
+      if (!parts || (major === 0 && minor === 0)) {
+        major = 0;
+        minor = 1;
+        patch = 0;
+      } else {
+        minor += 1;
+        patch = 0;
+      }
+    } else {
+      patch += 1;
+    }
+    return `${major}.${minor}.${patch}`;
+  };
+
+  const applyDocPublishOverlay = (row) => {
+    if (!row || typeof row !== 'object') return row;
+    const docId = String(row.idoc_id ?? '').trim();
+    const overlay = docId ? docPublishOverlay.get(docId) : null;
+    return overlay ? { ...row, ...overlay } : row;
+  };
+
+  const buildSeedVersionRows = (docRow) => {
+    if (!docRow) return [];
+    const docId = String(docRow.idoc_id ?? '').trim();
+    const lastPub = String(docRow.slast_pub_version ?? '').trim();
+    if (!docId || !lastPub) return [];
+    const docName = String(docRow.sname ?? '示例业务需求文档').trim();
+    const ownerName = String(docRow.inamerole ?? '示例用户000001').trim() || '示例用户000001';
+    return [
+      {
+        docver: lastPub,
+        docverid: `VER-SEED-${docId}`,
+        docid: `VDOC-SEED-${docId}`,
+        docidcode: docId,
+        distributetype: 4,
+        distributeType: '发布版本',
+        distributeDes: '【新增】：0个条目\n【修改】：0个条目\n【删除】：0个条目',
+        docvername: `${docName}-${lastPub}`,
+        docverdescr: '',
+        filestate: 0,
+        busoutlinesum: 1.0,
+        addcount: 0,
+        updatecount: 0,
+        deletecount: 0,
+        nowhseartcount: 0,
+        relflag: 1,
+        atchurl: null,
+        ssheet_unit_id: null,
+        filesize: '42.00KB',
+        creuserid: '9000000001',
+        creusername: ownerName,
+        lastmodifyuserid: '9000000001',
+        lastmodifyusername: ownerName,
+        credttm: '20261220100000000',
+        lastmodifytime: '20261220100000000',
+        row_id: 1,
+      },
+    ];
+  };
+
+  const parseMultipartParts = (rawBuffer, contentType) => {
+    const ctype = String(contentType ?? '');
+    const m = /boundary=(?:"([^"]+)"|([^;\s]+))/iu.exec(ctype);
+    if (!ctype.toLowerCase().includes('multipart/form-data') || !m) {
+      return null;
+    }
+    const boundary = m[1] || m[2];
+    const latin1 = Buffer.isBuffer(rawBuffer) ? rawBuffer.toString('latin1') : String(rawBuffer ?? '');
+    const segments = latin1.split(`--${boundary}`);
+    const fields = {};
+    const files = {};
+    for (const part of segments) {
+      if (!part || part === '--' || part === '--\r\n' || part === '--\n') continue;
+      const sepIdx = part.indexOf('\r\n\r\n');
+      const altSepIdx = sepIdx >= 0 ? sepIdx : part.indexOf('\n\n');
+      if (altSepIdx < 0) continue;
+      const headerLen = sepIdx >= 0 ? 4 : 2;
+      const headerBlock = Buffer.from(part.slice(0, altSepIdx), 'latin1').toString('utf8');
+      const nameMatch = /name="([^"]+)"/iu.exec(headerBlock);
+      if (!nameMatch) continue;
+      let rawVal = part.slice(altSepIdx + headerLen);
+      if (rawVal.endsWith('\r\n')) rawVal = rawVal.slice(0, -2);
+      else if (rawVal.endsWith('\n')) rawVal = rawVal.slice(0, -1);
+      const fileNameMatch = /filename="([^"]*)"/iu.exec(headerBlock);
+      const valBuf = Buffer.from(rawVal, 'latin1');
+      if (fileNameMatch) {
+        files[nameMatch[1]] = { fileName: fileNameMatch[1], buffer: valBuf };
+      } else {
+        fields[nameMatch[1]] = valBuf.toString('utf8');
+      }
+    }
+    return { fields, files };
+  };
+
+  const parseMultipartFormFields = (rawBody, contentType) => {
+    const ctype = String(contentType ?? '');
+    const m = /boundary=(?:"([^"]+)"|([^;\s]+))/iu.exec(ctype);
+    if (!ctype.toLowerCase().includes('multipart/form-data') || !m) {
+      return null;
+    }
+    const boundary = m[1] || m[2];
+    const parts = String(rawBody ?? '').split(`--${boundary}`);
+    const fields = {};
+    for (const part of parts) {
+      if (!part || part === '--' || part === '--\r\n' || part === '--\n') continue;
+      const sepIdx = part.indexOf('\r\n\r\n');
+      const altSepIdx = sepIdx >= 0 ? sepIdx : part.indexOf('\n\n');
+      if (altSepIdx < 0) continue;
+      const headerLen = sepIdx >= 0 ? 4 : 2;
+      const headerBlock = part.slice(0, altSepIdx);
+      const nameMatch = /name="([^"]+)"/iu.exec(headerBlock);
+      if (!nameMatch) continue;
+      let val = part.slice(altSepIdx + headerLen);
+      if (val.endsWith('\r\n')) val = val.slice(0, -2);
+      else if (val.endsWith('\n')) val = val.slice(0, -1);
+      fields[nameMatch[1]] = val;
+    }
+    return fields;
+  };
 
   const isValidRawToken = (token) => {
     if (typeof token !== 'string') return false;
@@ -1026,9 +1343,24 @@ export function createMockDopServer(options = {}) {
       }
       const tk = `tk-${randomBytes(12).toString('hex')}`;
       tkStore.set(tk, { expiresAt: Date.now() + TK_TTL_MS });
+      const uInfoPayload = Buffer.from(
+        JSON.stringify({
+          userid: '9000000001',
+          username: '000001',
+          nickName: '示例用户000001',
+          departmentId: 'DEPT-MOCK-01',
+          departmentName: '示例部门1',
+          userCode: 'USER-MOCK-001',
+          extraInfo: { userid: null, username: null, userCode: null, departmentId: null, departmentName: null },
+        }),
+        'utf8',
+      ).toString('base64');
       return sendEmpty(res, 302, {
         location: '/rdp/vpgatway/home',
-        'set-cookie': `_tk=${tk}; Path=/; HttpOnly`,
+        'set-cookie': [
+          `_tk=${tk}; Path=/; HttpOnly`,
+          `_u_info=${uInfoPayload}; Path=/`,
+        ],
       });
     }
 
@@ -1036,6 +1368,37 @@ export function createMockDopServer(options = {}) {
       const docId = searchParams.get('docId') || searchParams.get('unitId') || 'DOC-MOCK-1001';
       return sendEmpty(res, 302, {
         location: `/rdp/#/sso_login?_tk=mock-tk-preview&href=docContent&docId=${encodeURIComponent(docId)}`,
+      });
+    }
+
+    // OA → RDP 审批状态回调（无鉴权，propose=1002235 / finished=1002236 / invalid=1002234）
+    if (req.method === 'POST' && pathname === '/__mock/reset-oa') {
+      await readBody(req);
+      oaRaiseState.clear();
+      return sendJson(res, 200, { ok: true, resetCount: 'all', message: 'All mock OA raise states reset to 1002234 (OA未提出)' });
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/rms/api/syncOAReqStatus') {
+      const body = parseJsonSafe(await readBody(req)) ?? {};
+      const phase = String(body.phase ?? '').trim();
+      const phaseMap = { propose: 1002235, finished: 1002236, invalid: 1002234 };
+      const nextState = phaseMap[phase];
+      const docIds = String(body.docIds ?? '')
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean);
+      if (!nextState || docIds.length === 0) {
+        return sendJson(res, 200, { infocode: 'VP400001', msg: '无效的 phase 或 docIds', data: false, status: 400 });
+      }
+      for (const id of docIds) {
+        oaRaiseState.set(id, nextState);
+      }
+      return sendJson(res, 200, {
+        timestamp: '2026-12-23 10:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        data: { updated: docIds.length, phase, stateCode: nextState },
+        status: 200,
       });
     }
 
@@ -1139,6 +1502,684 @@ export function createMockDopServer(options = {}) {
 
     if (!isValidTkBearer(req.headers.authorization)) {
       return sendEmpty(res, 401);
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/vrm/doc/listPage') {
+      const ctype = String(req.headers['content-type'] ?? '').toLowerCase();
+      const raw = await readBody(req);
+      const payload = getFixture('rdp_vrm_doc_listPage.json');
+      const baseRows = (Array.isArray(payload.data?.resultList) ? payload.data.resultList : []).map(applyDocPublishOverlay);
+      const allRows = [...uploadedDocs, ...getExtraOaDocs().map(applyDocPublishOverlay), ...baseRows];
+
+      if (emptyScenario) {
+        return sendJson(res, 200, {
+          ...payload,
+          data: { currentPage: 1, numPerPage: 10, totalPages: 0, totalRows: 0, resultList: [] },
+        });
+      }
+
+      // 对齐实测行为：仅 application/x-www-form-urlencoded 表单参数生效；JSON body 会被后端静默忽略并返回全量
+      const isForm = ctype.includes('application/x-www-form-urlencoded');
+      const form = isForm ? new URLSearchParams(raw) : new URLSearchParams();
+      const currentPage = Math.max(1, Number.parseInt(form.get('currentPage') || '1', 10) || 1);
+      const numPerPage = Math.max(1, Number.parseInt(form.get('numPerPage') || '10', 10) || 10);
+
+      let filtered = [...allRows];
+      const rawCondition = form.get('condition');
+      if (isForm && rawCondition && rawCondition.trim() !== '') {
+        const conds = parseJsonSafe(rawCondition);
+        if (!Array.isArray(conds)) {
+          return sendJson(res, 200, {
+            timestamp: '2026-12-23 09:00:00',
+            infocode: 'VP302503',
+            msg: 'condition 参数格式错误',
+            data: null,
+            status: 500,
+          });
+        }
+        for (const item of conds) {
+          if (!item || typeof item !== 'object') continue;
+          if (item.expression !== undefined && item.expression !== null && String(item.expression).trim() !== '') {
+            return sendJson(res, 200, {
+              timestamp: '2026-12-23 09:00:00',
+              infocode: 'VP302503',
+              msg: '执行数据库操作出错',
+              data: null,
+              status: 500,
+            });
+          }
+          const fieldName = String(item.field_name ?? '').trim();
+          const fieldValue = String(item.field_value ?? '');
+          if (fieldName === 'inamerole') {
+            // 严格只认 19 位 RDP userid（inamerolevpval）；传工号或姓名均返回 0 条
+            filtered = filtered.filter((row) => String(row.inamerolevpval ?? '') === fieldValue);
+          } else if (fieldName === 'sname') {
+            const terms = fieldValue.split(/\s+/u).filter(Boolean);
+            if (fieldValue !== '' && terms.length === 0) {
+              // 纯空白不 trim，字面匹配
+              filtered = filtered.filter((row) => String(row.sname ?? '').includes(fieldValue));
+            } else if (terms.length > 0) {
+              // 多词 OR 字面模糊匹配（不把 % / _ 当 SQL 通配符）
+              filtered = filtered.filter((row) => {
+                const nameLower = String(row.sname ?? '').toLowerCase();
+                return terms.some((term) => nameLower.includes(term.toLowerCase()));
+              });
+            }
+          } else if (fieldName === 'idoc_id') {
+            filtered = filtered.filter((row) => String(row.idoc_id ?? '') === fieldValue);
+          } else if (fieldName === 'inamerolevpval') {
+            // 实测后端不认 vpval 列名作为 condition 字段，返回空
+            filtered = [];
+          }
+        }
+      }
+
+      const totalRows = filtered.length;
+      const totalPages = totalRows > 0 ? Math.ceil(totalRows / numPerPage) : 0;
+      const start = (currentPage - 1) * numPerPage;
+      const pageRows = filtered.slice(start, start + numPerPage);
+      return sendJson(res, 200, {
+        ...payload,
+        data: {
+          currentPage,
+          numPerPage,
+          totalPages,
+          totalRows,
+          resultList: pageRows,
+        },
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/rms/api/listReqDoc') {
+      const body = parseJsonSafe(await readBody(req)) ?? {};
+      const userId = String(body.userId ?? '').trim();
+      if (!userId) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP400001',
+          msg: '缺少 userId 参数',
+          data: [],
+          status: 400,
+        });
+      }
+      if (emptyScenario) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP000000',
+          msg: null,
+          data: [],
+          status: 200,
+        });
+      }
+      const listAll = Boolean(body.listAll);
+      const payload = getFixture('rdp_vrm_doc_listPage.json');
+      const baseRows = (Array.isArray(payload.data?.resultList) ? payload.data.resultList : []).map(applyDocPublishOverlay);
+      const allRows = [...uploadedDocs, ...getExtraOaDocs().map(applyDocPublishOverlay), ...baseRows];
+      const candidates = allRows
+        .filter((row) => {
+          const docId = String(row.idoc_id ?? '').trim();
+          if (!docId) return false;
+          const isPublished = String(row.scurrenttaskname ?? '').trim() === '已发版';
+          if (!isPublished) return false;
+          if (!listAll && String(row.inamerolevpval ?? '').trim() !== '9000000001') return false;
+          const raiseState = oaRaiseState.get(docId) ?? 1002234;
+          return raiseState === 1002234;
+        })
+        .map((row) => ({
+          ver: String(row.slast_pub_version || row.sdoc_version || '0.1.0'),
+          docName: String(row.sname ?? ''),
+          code: String(row.scode ?? ''),
+          iid: String(row.iid ?? ''),
+          docId: String(row.idoc_id ?? ''),
+          unitid: String(row.idoc_id ?? ''),
+        }));
+      return sendJson(res, 200, {
+        timestamp: '2026-12-23 10:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        data: candidates,
+        status: 200,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/vrm/business/createBusinessTask') {
+      const raw = await readBody(req);
+      const fields = parseMultipartFormFields(raw, req.headers['content-type']);
+      if (!fields || !fields.sparam) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP400002',
+          msg: 'createBusinessTask 必须通过 multipart/form-data 传入 sparam 字段',
+          data: null,
+          status: 400,
+        });
+      }
+      const sparam = parseJsonSafe(fields.sparam);
+      if (
+        !sparam
+        || typeof sparam !== 'object'
+        || !String(sparam.sbussinessname ?? '').trim()
+        || !String(sparam.rbrproposerperson ?? '').trim()
+        || !String(sparam.tbr_assign_time ?? '').trim()
+        || !String(sparam.sdemandbackground ?? '').trim()
+        || !String(sparam.sdescription ?? '').trim()
+        || !Object.prototype.hasOwnProperty.call(sparam, 'sfileinifo')
+      ) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP400003',
+          msg: 'sparam 缺少必填字段或拼写不符（需含 sbussinessname/rbrproposerperson/tbr_assign_time/sdemandbackground/sdescription/sfileinifo）',
+          data: null,
+          status: 400,
+        });
+      }
+      oaBusReqSeq += 1;
+      const busReqId = String(oaBusReqSeq);
+      const sname = String(sparam.sbussinessname).trim();
+      oaBusinessTasks.set(busReqId, { iid: busReqId, sname, sparam, docIds: [] });
+      return sendJson(res, 200, {
+        timestamp: '2026-12-23 10:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        redirectUrl: null,
+        data: { iid: busReqId, sname },
+        status: 200,
+        requestTraceId: `mock-trace-${busReqId}`,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/rms/dataSync/demandSynchronization') {
+      const raw = await readBody(req);
+      const fields = parseMultipartFormFields(raw, req.headers['content-type']);
+      if (!fields || !fields.busReqId || !fields.filesStr) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP400004',
+          msg: 'demandSynchronization 必须通过 multipart/form-data 传入 busReqId 与 filesStr',
+          data: { flag: false },
+          status: 400,
+        });
+      }
+      const busReqId = String(fields.busReqId).trim();
+      const task = oaBusinessTasks.get(busReqId);
+      if (!task) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP400404',
+          msg: `未找到业务需求单 busReqId=${busReqId}`,
+          data: { flag: false },
+          status: 404,
+        });
+      }
+      const files = parseJsonSafe(fields.filesStr);
+      if (!Array.isArray(files) || files.length === 0 || files.some((f) => !f || !String(f.docid ?? '').trim())) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP400005',
+          msg: 'filesStr 必须为非空 JSON 数组且每项包含 docid',
+          data: { flag: false },
+          status: 400,
+        });
+      }
+      if (req.headers['x-mock-oa-fail'] === '1') {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-23 10:00:00',
+          infocode: 'VP500001',
+          msg: 'OA 下游模拟推送失败',
+          data: { flag: false },
+          status: 500,
+        });
+      }
+      const docIds = files.map((f) => String(f.docid).trim());
+      task.docIds = docIds;
+      for (const id of docIds) {
+        oaRaiseState.set(id, 1002235);
+      }
+      return sendJson(res, 200, {
+        timestamp: '2026-12-23 10:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        redirectUrl: null,
+        data: { flag: true },
+        status: 200,
+        requestTraceId: `mock-sync-${busReqId}`,
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/rdp/vpgatway/vrmprovider/vrm/documentfolder/getFolderTreeData') {
+      const payload = getFixture('rdp_folder_tree.json');
+      return sendJson(res, 200, payload);
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/vrm/doc/getUploadFileSize') {
+      const ctype = String(req.headers['content-type'] ?? '').toLowerCase();
+      const raw = await readBody(req);
+      if (!ctype.includes('application/x-www-form-urlencoded')) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP300500',
+          msg: 'getUploadFileSize 仅接受 application/x-www-form-urlencoded 表单参数',
+          data: null,
+          status: 500,
+        });
+      }
+      const form = new URLSearchParams(raw);
+      const code = String(form.get('code') ?? '').trim();
+      const sizeByCode = {
+        file_size: '100',
+        annex_file_size: '50',
+        excel_file_size: '20',
+      };
+      if (!sizeByCode[code]) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP303001',
+          msg: `缺少系统参数配置: ${code}`,
+          data: null,
+          status: 500,
+        });
+      }
+      return sendJson(res, 200, {
+        timestamp: '2026-12-24 09:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        redirectUrl: null,
+        data: sizeByCode[code],
+        status: 200,
+        requestTraceId: 'RDPRMS261224000000000002',
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/vrm/upload') {
+      const rawBuf = await readBodyBuffer(req, 110 * 1024 * 1024);
+      const parsed = parseMultipartParts(rawBuf, req.headers['content-type']);
+      const uploaded = parsed?.files?.file;
+      if (!uploaded || !uploaded.buffer || uploaded.buffer.length === 0) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: '上传文件为空或缺少 file 字段',
+          data: null,
+          status: 500,
+        });
+      }
+      const fileName = String(uploaded.fileName || parsed?.fields?.name || 'document.docx').trim();
+      const extMatch = /\.([a-z0-9]+)$/iu.exec(fileName);
+      const ext = extMatch ? extMatch[1].toLowerCase() : '';
+      const allowed = new Set([
+        'doc', 'docx', 'wps', 'xls', 'xlsx', 'pdf', 'png', 'jpg',
+        'gif', 'bmp', 'jpeg', 'txt', 'pptx', 'ppt', 'zip', 'rar', 'tar',
+      ]);
+      if (!allowed.has(ext)) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: '上传的文件不是指定类型的文档，请确认后在上传！',
+          data: null,
+          status: 500,
+        });
+      }
+      uploadFileSeq += 1;
+      const fileid = `20261224/${uploadFileSeq}`;
+      uploadedFiles.set(fileid, {
+        fileid,
+        filename: fileName,
+        size: uploaded.buffer.length,
+        ext,
+      });
+      return sendJson(res, 200, {
+        timestamp: '2026-12-24 09:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        redirectUrl: null,
+        data: {
+          options: { delete: true, download: true, preview: true, edit: true, update: true },
+          fileid,
+          filename: fileName,
+          size: uploaded.buffer.length,
+          createtime: '2026-12-24 09:00:00',
+          creator: '000001',
+          iid: String(uploadFileSeq),
+          fileextension: ext,
+          viewurl: `/rdp/vpgatway/vrmprovider/file/view?fileId=${encodeURIComponent(fileid)}`,
+        },
+        status: 200,
+        requestTraceId: `RDPRMS${uploadFileSeq}`,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/vrm/doc/saveDoc') {
+      const rawBuf = await readBodyBuffer(req, MAX_BODY_BYTES);
+      const parsed = parseMultipartParts(rawBuf, req.headers['content-type']);
+      if (!parsed || !parsed.fields?.sparam) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: 'saveDoc 必须通过 multipart/form-data 传入 sparam、entityid 与 viewcode',
+          data: null,
+          status: 500,
+        });
+      }
+      const sparam = parseJsonSafe(parsed.fields.sparam);
+      const fileId = String(sparam?.screaterequirementcp?.file ?? sparam?.file ?? '').trim();
+      const fileLabel = String(sparam?.screaterequirementcp?.file_label ?? sparam?.file_label ?? '').trim();
+      if (!fileId) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: '需求文档创建【file】参数丢失',
+          data: null,
+          status: 500,
+        });
+      }
+      const stored = uploadedFiles.get(fileId);
+      const effectiveFileName = fileLabel || stored?.filename || '未命名文档.docx';
+      if (effectiveFileName.includes('REVISE_ERR')) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: '您选择的文档存在修订模式，请修改后上传!',
+          data: null,
+          status: 500,
+        });
+      }
+      if (effectiveFileName.includes('INVALID_WORD')) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: `文档${effectiveFileName}是非法word文档，请选择正确的文档上传!`,
+          data: null,
+          status: 500,
+        });
+      }
+      const extMatch = /\.([a-z0-9]+)$/iu.exec(effectiveFileName);
+      const ext = extMatch ? extMatch[1].toLowerCase() : (stored?.ext || 'docx');
+      if (!['doc', 'docx', 'wps'].includes(ext)) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 09:00:00',
+          infocode: 'VP203',
+          msg: '上传的文件不是指定类型的文档，请确认后在上传',
+          data: null,
+          status: 500,
+        });
+      }
+      savedDocSeq += 1;
+      const docId = `ID-MOCK-UP-${savedDocSeq}`;
+      const iid = `ID-MOCK-ITEM-${savedDocSeq}`;
+      const docName = String(sparam?.sname ?? '').trim() || effectiveFileName.replace(/\.[^.]+$/u, '');
+      const folderId = String(sparam?.rfolder ?? '').trim() || '0';
+      uploadedDocs.unshift({
+        idoc_id: docId,
+        iid,
+        scode: `DOC-MOCK-UP-${savedDocSeq}`,
+        sname: docName,
+        sdoc_version: '0.0.1',
+        slast_pub_version: '',
+        idoc_type: '业务需求说明书',
+        idoc_typevpval: String(sparam?.idoc_type ?? '1'),
+        inamerole: '示例用户000001',
+        inamerolevpval: '9000000001',
+        currentHandlerUser: '示例用户000001',
+        idepartmentid: '示例部门1',
+        idepartmentidvpval: 'DEPT-MOCK-01',
+        scurrenttaskname: '编写中',
+        _writingtask: null,
+        dcreatordate: '2026-12-24',
+        dmodified: '2026-12-24',
+        rfolder: folderId,
+        ai_doc_flag: sparam?.ai_doc_flag ?? null,
+        row_id: 0,
+      });
+      return sendJson(res, 200, {
+        timestamp: '2026-12-24 09:00:00',
+        infocode: 'VP000000',
+        msg: null,
+        redirectUrl: null,
+        data: {
+          iid,
+          docId,
+          ai_doc_flag: sparam?.ai_doc_flag ?? null,
+          rfolder: folderId,
+        },
+        status: 200,
+        requestTraceId: `RDPRMS${savedDocSeq}`,
+      });
+    }
+
+    if (
+      (req.method === 'POST' || req.method === 'GET')
+      && (pathname === '/rdp/vpgatway/vrmprovider/vrm/doc/listVer'
+        || pathname === '/rdp/vpgatway/vrmprovider/vrm/doc/getDocVer')
+    ) {
+      let docId = String(searchParams.get('docId') ?? '').trim();
+      if (!docId && req.method === 'POST') {
+        const raw = await readBody(req);
+        const ctype = String(req.headers['content-type'] ?? '').toLowerCase();
+        if (ctype.includes('application/json')) {
+          docId = String((parseJsonSafe(raw) ?? {}).docId ?? '').trim();
+        } else {
+          docId = String(new URLSearchParams(raw).get('docId') ?? '').trim();
+        }
+      }
+      if (!docId) {
+        return sendJson(res, 400, { status: 400, infocode: 'VP400001', msg: 'listVer missing docId' });
+      }
+      const listPayload = getFixture('rdp_vrm_doc_listPage.json');
+      const baseRows = (Array.isArray(listPayload.data?.resultList) ? listPayload.data.resultList : []).map(applyDocPublishOverlay);
+      const docRow = [...uploadedDocs, ...baseRows].find((r) => String(r.idoc_id) === docId) ?? null;
+      const rows = docVersionsStore.has(docId)
+        ? docVersionsStore.get(docId)
+        : buildSeedVersionRows(docRow);
+      return sendJson(res, 200, {
+        timestamp: '2026-12-24 14:30:00',
+        infocode: 'VP000000',
+        msg: null,
+        data: {
+          resultList: emptyScenario ? [] : rows,
+        },
+        status: 200,
+      });
+    }
+
+    if (
+      (req.method === 'POST' || req.method === 'GET')
+      && pathname === '/rdp/vpgatway/vrmprovider/vrm/doc/getDraftVerInfo'
+    ) {
+      let docId = String(searchParams.get('docId') ?? '').trim();
+      if (!docId && req.method === 'POST') {
+        const raw = await readBody(req);
+        const ctype = String(req.headers['content-type'] ?? '').toLowerCase();
+        if (ctype.includes('application/json')) {
+          docId = String((parseJsonSafe(raw) ?? {}).docId ?? '').trim();
+        } else {
+          docId = String(new URLSearchParams(raw).get('docId') ?? '').trim();
+        }
+      }
+      if (!docId) {
+        return sendJson(res, 400, { status: 400, infocode: 'VP400001', msg: 'getDraftVerInfo missing docId' });
+      }
+      const listPayload = getFixture('rdp_vrm_doc_listPage.json');
+      const baseRows = (Array.isArray(listPayload.data?.resultList) ? listPayload.data.resultList : []).map(applyDocPublishOverlay);
+      const docRow = [...uploadedDocs, ...baseRows].find((r) => String(r.idoc_id) === docId) ?? null;
+      return sendJson(res, 200, {
+        timestamp: '2026-12-24 14:30:00',
+        infocode: 'VP000000',
+        msg: null,
+        data: {
+          checkVer: true,
+          ver: '0.0.1',
+          code: 'true',
+          sname: String(docRow?.inamerole ?? '示例用户000001'),
+          docid: docId,
+          dcreatordate: `${String(docRow?.dcreatordate ?? '2026-12-24')} 09:00`,
+          icreator: '9000000001',
+          docname: String(docRow?.sname ?? '示例业务需求文档'),
+        },
+        status: 200,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/vrm/doc/saveVer') {
+      const rawBuf = await readBodyBuffer(req, MAX_BODY_BYTES);
+      const ctype = String(req.headers['content-type'] ?? '').toLowerCase();
+      let fields = {};
+      if (ctype.includes('multipart/form-data')) {
+        fields = parseMultipartParts(rawBuf, req.headers['content-type'])?.fields ?? {};
+      } else if (ctype.includes('application/x-www-form-urlencoded')) {
+        const sp = new URLSearchParams(rawBuf.toString('utf8'));
+        for (const [k, v] of sp.entries()) fields[k] = v;
+      } else {
+        fields = parseJsonSafe(rawBuf.toString('utf8')) ?? {};
+      }
+
+      const rawDocId = String(fields.docId ?? '').trim();
+      const rawReqDocId = String(fields.reqDocId ?? '').trim();
+      const rawVerType = String(fields.verType ?? '').trim();
+      const docverdescr = String(fields.docverdescr ?? '').trim();
+      const distributeTypeNum = Number(fields.distributeType ?? 4) || 4;
+      const isPrecheck = String(fields.yc ?? '').trim() !== '';
+
+      if (!rawDocId && !rawReqDocId) {
+        return sendJson(res, 400, { status: 400, infocode: 'VP400001', msg: 'saveVer missing docId or reqDocId' });
+      }
+      if (!rawVerType) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 14:30:00',
+          infocode: 'VP203_MISS_PARAMETER',
+          msg: '发版类型必输!',
+          data: null,
+          status: 500,
+        });
+      }
+
+      const listPayload = getFixture('rdp_vrm_doc_listPage.json');
+      const baseRows = (Array.isArray(listPayload.data?.resultList) ? listPayload.data.resultList : []).map(applyDocPublishOverlay);
+      const uploadedMatch = uploadedDocs.find(
+        (d) => (rawDocId && String(d.idoc_id) === rawDocId) || (rawReqDocId && String(d.iid) === rawReqDocId),
+      );
+      const baseMatch = uploadedMatch
+        ? null
+        : baseRows.find(
+          (d) => (rawDocId && String(d.idoc_id) === rawDocId) || (rawReqDocId && String(d.iid) === rawReqDocId),
+        );
+      const targetDoc = uploadedMatch ?? baseMatch ?? null;
+      const resolvedDocId = rawDocId || String(targetDoc?.idoc_id ?? '').trim() || rawReqDocId;
+      const docName = String(targetDoc?.sname ?? '示例业务需求文档').trim();
+
+      const faultMode = String(req.headers['x-mock-savever-error'] ?? '').trim().toUpperCase();
+      if (faultMode === 'LOCKED' || docName.includes('LOCKED_ERR')) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 14:30:00',
+          infocode: 'VP200010',
+          msg: '存在文档锁,解锁后手动发版!',
+          data: null,
+          status: 500,
+        });
+      }
+      if (faultMode === 'CHANGE_TASK' || docName.includes('CHANGE_TASK_ERR')) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 14:30:00',
+          infocode: 'VP200010',
+          msg: '存在未完成的变更任务',
+          data: null,
+          status: 500,
+        });
+      }
+      if (faultMode === 'TASK_NOT_COMPLETE' || docName.includes('TASK_PENDING_ERR')) {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 14:30:00',
+          infocode: 'VP203_TASK_NOT_COMPLETE',
+          msg: '请等待编制任务完成后进行发版。',
+          data: null,
+          status: 500,
+        });
+      }
+      if (faultMode === 'CREATING') {
+        return sendJson(res, 500, {
+          timestamp: '2026-12-24 14:30:00',
+          infocode: 'VP203_WORD_CREATE_VERSION',
+          msg: '文档正在生成版本,请稍候...',
+          data: null,
+          status: 500,
+        });
+      }
+
+      // yc 预检分支：仅执行前置校验不生成新版本
+      if (isPrecheck) {
+        return sendJson(res, 200, {
+          timestamp: '2026-12-24 14:30:00',
+          infocode: 'VP000000',
+          msg: null,
+          data: null,
+          status: 200,
+        });
+      }
+
+      const verTypeNum = Number(rawVerType) || 4;
+      const existingRows = docVersionsStore.has(resolvedDocId)
+        ? [...docVersionsStore.get(resolvedDocId)]
+        : buildSeedVersionRows(targetDoc);
+      const prevPubVer = existingRows[0]?.docver || String(targetDoc?.slast_pub_version ?? '').trim();
+      const nextVer = bumpRdpDocVersion(prevPubVer, verTypeNum);
+
+      docVerSeq += 1;
+      const verDocId = `VDOC-MOCK-${docVerSeq}`;
+      const docVerId = `VER-MOCK-${docVerSeq}`;
+      const nowStamp = '20261224143000000';
+      const newVersionRow = {
+        docver: nextVer,
+        docverid: docVerId,
+        docid: verDocId,
+        docidcode: resolvedDocId,
+        distributetype: distributeTypeNum,
+        distributeType: distributeTypeNum === 3 ? '发布基线' : '发布版本',
+        distributeDes: '【新增】：0个条目\n【修改】：0个条目\n【删除】：0个条目',
+        docvername: `${docName}-${nextVer}`,
+        docverdescr,
+        filestate: 0,
+        busoutlinesum: 1.0,
+        addcount: 0,
+        updatecount: 0,
+        deletecount: 0,
+        nowhseartcount: 0,
+        relflag: 1,
+        atchurl: null,
+        ssheet_unit_id: null,
+        filesize: '45.20KB',
+        creuserid: '9000000001',
+        creusername: '示例用户000001',
+        lastmodifyuserid: '9000000001',
+        lastmodifyusername: '示例用户000001',
+        credttm: nowStamp,
+        lastmodifytime: nowStamp,
+        row_id: 1,
+      };
+      const updatedRows = [newVersionRow, ...existingRows].map((row, i) => ({ ...row, row_id: i + 1 }));
+      docVersionsStore.set(resolvedDocId, updatedRows);
+
+      if (uploadedMatch) {
+        uploadedMatch.sdoc_version = nextVer;
+        uploadedMatch.slast_pub_version = nextVer;
+        uploadedMatch.scurrenttaskname = '已发版';
+      } else if (baseMatch) {
+        docPublishOverlay.set(resolvedDocId, {
+          sdoc_version: nextVer,
+          slast_pub_version: nextVer,
+          scurrenttaskname: '已发版',
+        });
+      }
+
+      return sendJson(res, 200, {
+        timestamp: '2026-12-24 14:30:00',
+        infocode: 'VP000000',
+        msg: null,
+        data: {
+          Ver_docId: verDocId,
+          slast_pub_version: nextVer,
+          doc_id_code: resolvedDocId,
+        },
+        status: 200,
+      });
     }
 
     if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/rms/newService/listPageByDocVer') {
@@ -1273,8 +2314,33 @@ export function createMockDopServer(options = {}) {
         });
       }
       const form = new URLSearchParams(raw);
-      if (!form.get('docId')) {
+      const requestedDocId = String(form.get('docId') ?? '').trim();
+      if (!requestedDocId) {
         return sendJson(res, 400, { status: 400, infocode: 'VP400003', msg: 'Missing required form field docId' });
+      }
+      if (!emptyScenario && EXTRA_OA_DOC_CONTENT[requestedDocId]) {
+        const docMeta = EXTRA_OA_MOCK_DOCS.find((d) => d.idoc_id === requestedDocId);
+        const sections = EXTRA_OA_DOC_CONTENT[requestedDocId];
+        return sendJson(res, 200, {
+          timestamp: '2026-12-25 10:00:00',
+          infocode: 'VP000000',
+          msg: null,
+          redirectUrl: null,
+          status: 200,
+          data: sections.map((sec, idx) => ({
+            scode: `ART-${requestedDocId}-${idx + 1}`,
+            doc_name: docMeta?.sname || requestedDocId,
+            parent_id: requestedDocId,
+            sname: sec.title,
+            idoc_id: sec.iid,
+            disp_indx: (idx + 1) * 10,
+            doc_outline_id: `${sec.iid}0`,
+            sys_name: '核心业务系统',
+            sbus_version: docMeta?.sdoc_version || '0.1.1',
+            row_id: idx,
+            bus_flag: '1',
+          })),
+        });
       }
       const payload = getFixture('rmp_getOutlineTree.json');
       if (emptyScenario) payload.data = [];
@@ -1284,6 +2350,13 @@ export function createMockDopServer(options = {}) {
     if (req.method === 'GET' && pathname === '/rdp/vpgatway/vrmprovider/vrm/docArt/getTabContent') {
       const payload = getFixture('rmp_getTabContent.json');
       const iid = searchParams.get('iid') ?? '';
+      const matchedExtra = Object.values(EXTRA_OA_DOC_CONTENT)
+        .flat()
+        .find((sec) => sec.iid === iid);
+      if (matchedExtra && payload.data) {
+        payload.data.html = matchedExtra.html;
+        return sendJson(res, 200, payload);
+      }
       if ((searchParams.get('emptyContent') === '1' || iid === '90002003') && payload.data) {
         payload.data.html = '<p class="nodata"></p>';
       } else if (iid === '90002002' && payload.data) {
@@ -1583,6 +2656,13 @@ export function createMockDopServer(options = {}) {
               extentCy: 457200,
               svg: null,
             },
+            ...(req.headers['x-mock-no-editor-key'] === '1'
+              ? {}
+              : {
+                rdpEditor: {
+                  ridAesKey: '0123456789ABCDEF',
+                },
+              }),
             templates: {
               'business-req-v1.6': {
                 fileNamePrefix: orgShortName,
@@ -1612,6 +2692,114 @@ export function createMockDopServer(options = {}) {
       return sendJson(res, 404, { error: 'Not Found', path: url.pathname });
     } catch (error) {
       return sendJson(res, 500, { error: 'Mock Server Internal Error', detail: String(error?.message ?? error) });
+    }
+  });
+
+  // 仿真 RDP Engine.IO v3 + Socket.IO v2 (/doc) 文档解析 WebSocket 协议
+  const sendWsTextFrame = (socket, text) => {
+    if (socket.destroyed) return;
+    const payload = Buffer.from(String(text), 'utf8');
+    let header;
+    if (payload.length < 126) {
+      header = Buffer.from([0x81, payload.length]);
+    } else if (payload.length < 65536) {
+      header = Buffer.allocUnsafe(4);
+      header[0] = 0x81;
+      header[1] = 126;
+      header.writeUInt16BE(payload.length, 2);
+    } else {
+      header = Buffer.allocUnsafe(10);
+      header[0] = 0x81;
+      header[1] = 127;
+      header.writeBigUInt64BE(BigInt(payload.length), 2);
+    }
+    socket.write(Buffer.concat([header, payload]));
+  };
+
+  server.on('upgrade', (req, socket) => {
+    try {
+      const url = new URL(req.url ?? '/', `http://${host}:${port}`);
+      if (!url.pathname.startsWith('/rdp/socket.io')) {
+        socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const tk = String(url.searchParams.get('token') ?? '').trim();
+      if (!tk || !tkStore.has(tk)) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const wsKey = String(req.headers['sec-websocket-key'] ?? '');
+      if (!wsKey) {
+        socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const acceptKey = createHash('sha1')
+        .update(`${wsKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest('base64');
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\n'
+        + 'Upgrade: websocket\r\n'
+        + 'Connection: Upgrade\r\n'
+        + `Sec-WebSocket-Accept: ${acceptKey}\r\n\r\n`,
+      );
+
+      sendWsTextFrame(socket, `0${JSON.stringify({ sid: randomBytes(8).toString('hex'), upgrades: [], pingInterval: 25000, pingTimeout: 60000 })}`);
+      sendWsTextFrame(socket, '40');
+
+      let buf = Buffer.alloc(0);
+      socket.on('data', (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.length >= 2) {
+          const opcode = buf[0] & 0x0f;
+          const masked = (buf[1] & 0x80) !== 0;
+          let len = buf[1] & 0x7f;
+          let offset = 2;
+          if (len === 126) {
+            if (buf.length < 4) return;
+            len = buf.readUInt16BE(2);
+            offset = 4;
+          } else if (len === 127) {
+            if (buf.length < 10) return;
+            len = Number(buf.readBigUInt64BE(2));
+            offset = 10;
+          }
+          const maskLen = masked ? 4 : 0;
+          if (buf.length < offset + maskLen + len) return;
+          const maskKey = masked ? buf.subarray(offset, offset + 4) : null;
+          const raw = Buffer.from(buf.subarray(offset + maskLen, offset + maskLen + len));
+          if (maskKey) {
+            for (let i = 0; i < raw.length; i += 1) raw[i] ^= maskKey[i % 4];
+          }
+          buf = buf.subarray(offset + maskLen + len);
+
+          if (opcode === 0x08) {
+            socket.end();
+            return;
+          }
+          if (opcode !== 0x01) continue;
+          const msg = raw.toString('utf8');
+          if (msg === '2') {
+            sendWsTextFrame(socket, '3');
+          } else if (msg === '40/doc' || msg === '40/doc,') {
+            sendWsTextFrame(socket, '40/doc,');
+          } else if (msg.startsWith('42/doc,0[')) {
+            sendWsTextFrame(socket, '43/doc,0["VP000000","ok","0"]');
+          } else if (msg.startsWith('42/doc,[')) {
+            sendWsTextFrame(socket, '42/doc,["doc process start","VP000000","开始解析业务需求文档"]');
+            setTimeout(() => sendWsTextFrame(socket, '42/doc,["doc process percent","VP000000",30]'), 25);
+            setTimeout(() => sendWsTextFrame(socket, '42/doc,["doc process percent","VP000000",75]'), 55);
+            setTimeout(() => {
+              sendWsTextFrame(socket, '42/doc,["doc process percent","VP000000",100]');
+              sendWsTextFrame(socket, '42/doc,["doc process end","VP000000","文档解析完成"]');
+            }, 90);
+          }
+        }
+      });
+    } catch {
+      try { socket.destroy(); } catch { /* ignore */ }
     }
   });
 

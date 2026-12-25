@@ -333,6 +333,23 @@ window.__ModuleLoader__.load({
   display:flex;flex-direction:column;gap:6px;transition:all .15s ease;
 }
 .heluo-wb-item:hover{border-color:var(--wb-border-hover);box-shadow:0 3px 10px color-mix(in srgb,black 8%,transparent)}
+.heluo-wb-item.selected{border-color:var(--wb-blue);background:var(--wb-blue-soft)}
+.heluo-wb-oa-batch{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 9px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--wb-blue-border);background:var(--wb-blue-soft);font-size:11.5px;color:var(--wb-text)}
+.heluo-wb-doc-chk{margin:0;width:14px;height:14px;accent-color:var(--wb-blue);cursor:pointer;flex-shrink:0}
+.heluo-wb-upload-zone{border:1.5px dashed var(--wb-border-hover);border-radius:var(--dsw-radius-md,8px);padding:12px;text-align:center;background:var(--wb-sub-bg);cursor:pointer;display:flex;flex-direction:column;gap:4px;align-items:center}
+.heluo-wb-upload-zone.has-file{border-color:var(--wb-blue);background:var(--wb-blue-soft)}
+.heluo-wb-folder-box{display:flex;flex-direction:column;gap:6px}
+.heluo-wb-folder-cur{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--wb-border);background:var(--wb-sub-bg);font-size:12px;color:var(--wb-text)}
+.heluo-wb-folder-tree{max-height:180px;overflow-y:auto;border:1px solid var(--wb-border);border-radius:var(--dsw-radius-md,8px);background:var(--wb-surface);padding:5px;display:flex;flex-direction:column;gap:2px}
+.heluo-wb-folder-node{width:100%;text-align:left;border:none;background:transparent;color:var(--wb-text);border-radius:var(--dsw-radius-sm,6px);padding:4px 7px;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer}
+.heluo-wb-folder-node:hover:not(:disabled){background:var(--wb-hover-fill)}
+.heluo-wb-folder-node.selected{background:var(--wb-blue-soft);color:var(--wb-blue);font-weight:600}
+.heluo-wb-folder-node.disabled,.heluo-wb-folder-node:disabled{color:var(--wb-text-muted);opacity:.65;cursor:not-allowed}
+.heluo-wb-ver-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 9px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--wb-border);background:var(--wb-sub-bg);font-size:12px;color:var(--wb-text)}
+.heluo-wb-ver-list{max-height:190px;overflow-y:auto;border:1px solid var(--wb-border);border-radius:var(--dsw-radius-md,8px);background:var(--wb-surface);padding:6px;display:flex;flex-direction:column;gap:6px}
+.heluo-wb-ver-row{padding:6px 8px;border-radius:var(--dsw-radius-sm,6px);border:1px solid var(--wb-border-soft);background:var(--wb-sub-bg);display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:var(--wb-text)}
+.heluo-wb-ver-row-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.heluo-wb-ver-desc{font-size:11px;color:var(--wb-text-muted);line-height:1.45;white-space:pre-line;word-break:break-word}
 .heluo-wb-item-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .heluo-wb-item-code{font-family:var(--wb-mono);font-size:11.5px;font-weight:700;color:var(--wb-blue)}
 .heluo-wb-item-title{font-size:13px;font-weight:600;color:var(--wb-text);line-height:1.4;word-break:break-word}
@@ -558,7 +575,321 @@ window.__ModuleLoader__.load({
 }
 .heluo-wb-dimmed{opacity:.56;transition:opacity .15s ease}
 .heluo-wb-icon-btn.spinning .heluo-wb-refresh-glyph{display:inline-block;animation:heluo-wb-spin .85s linear infinite}
-@media (max-width:340px){.heluo-wb-kpi-4{grid-template-columns:repeat(2,minmax(0,1fr))}.heluo-wb-rail-5{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.heluo-wb-dg-wrap{display:flex;flex-direction:column;gap:9px}
+.heluo-wb-dg-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.heluo-wb-dg-title{font-size:13.5px;font-weight:700;color:var(--wb-text);display:flex;align-items:center;gap:6px}
+.heluo-wb-dg-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.heluo-wb-dg-step{
+  border:1px solid var(--wb-border);border-radius:var(--dsw-radius-sm,6px);background:var(--wb-surface);
+  color:var(--wb-text-sub);padding:5px 4px;font-size:11px;font-weight:600;cursor:pointer;text-align:center;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:all .14s;
+}
+.heluo-wb-dg-step.active{background:var(--wb-blue);border-color:var(--wb-blue);color:var(--wb-on-primary)}
+.heluo-wb-dg-step.done{
+  background:color-mix(in srgb,var(--wb-green) 12%,var(--wb-surface));
+  border-color:color-mix(in srgb,var(--wb-green) 36%,transparent);color:var(--wb-green);
+}
+.heluo-wb-dg-step:disabled{opacity:.46;cursor:not-allowed;color:var(--wb-text-muted);background:var(--wb-bg-soft)}
+.heluo-wb-dg-prog-card{
+  border:1px solid var(--wb-blue-border);border-radius:var(--dsw-radius-md,8px);
+  background:color-mix(in srgb,var(--wb-blue) 6%,var(--wb-surface));padding:8px 10px;
+  display:flex;flex-direction:column;gap:6px;
+}
+.heluo-wb-dg-prog-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
+.heluo-wb-dg-prog-label{font-weight:600;color:var(--wb-text);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.heluo-wb-dg-prog-pct{font-weight:700;color:var(--wb-blue);flex-shrink:0}
+.heluo-wb-dg-prog-track{height:6px;border-radius:99px;background:var(--wb-bg-soft);overflow:hidden}
+.heluo-wb-dg-prog-fill{height:100%;border-radius:99px;background:var(--wb-blue);transition:width .25s ease}
+.heluo-wb-dg-prog-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--wb-text-muted)}
+.heluo-wb-dg-outline-row{
+  display:flex;align-items:center;gap:5px;padding:5px 7px;border-radius:var(--dsw-radius-sm,6px);
+  border:1px solid var(--wb-border);background:var(--wb-surface);
+}
+.heluo-wb-dg-outline-input{
+  flex:1;min-width:0;height:26px;padding:0 6px;border:1px solid var(--wb-border);
+  border-radius:var(--dsw-radius-xs,5px);background:var(--wb-bg);color:var(--wb-text);font-size:12px;
+}
+.heluo-wb-dg-ch-card{
+  border:1px solid var(--wb-border);border-radius:var(--dsw-radius-md,8px);
+  background:var(--wb-surface);padding:9px 10px;display:flex;flex-direction:column;gap:6px;
+}
+.heluo-wb-dg-ch-card.generating{
+  border-color:var(--wb-blue);
+  background:color-mix(in srgb,var(--wb-blue) 5%,var(--wb-surface));
+}
+.heluo-wb-dg-ch-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.heluo-wb-dg-ch-title{font-size:12.5px;font-weight:700;color:var(--wb-text);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.heluo-wb-dg-ch-body{font-size:12px;color:var(--wb-text-sub);line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.heluo-wb-dg-polish-bar{display:flex;flex-wrap:wrap;gap:4px;padding-top:4px;border-top:1px dashed var(--wb-border)}
+.heluo-wb-dg-folder-tree{
+  max-height:160px;overflow:auto;border:1px solid var(--wb-border);border-radius:var(--dsw-radius-sm,6px);
+  background:var(--wb-bg);padding:6px;display:flex;flex-direction:column;gap:3px;
+}
+.heluo-wb-dg-folder-btn{
+  display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;text-align:left;
+  border:1px solid transparent;border-radius:var(--dsw-radius-xs,5px);background:transparent;
+  color:var(--wb-text);font-size:12px;padding:4px 6px;cursor:pointer;
+}
+.heluo-wb-dg-folder-btn.selected{
+  background:var(--wb-blue-soft);border-color:var(--wb-blue-border);color:var(--wb-blue);font-weight:600;
+}
+.heluo-wb-dg-folder-btn:disabled{color:var(--wb-text-muted);cursor:not-allowed;opacity:.65}
+.heluo-wb-dg-land-step{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;
+  padding:5px 8px;border-radius:var(--dsw-radius-xs,5px);border:1px solid var(--wb-border);background:var(--wb-bg);
+}
+.heluo-wb-ai-tech-btn{
+  height:28px;padding:0 10px;border-radius:var(--dsw-radius-md,8px);cursor:pointer;
+  display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;letter-spacing:.2px;
+  color:var(--wb-on-primary);
+  border:1px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 75%,var(--wb-on-primary));
+  background:linear-gradient(
+    135deg,
+    var(--dsw-alias-state-business-primary) 0%,
+    color-mix(in srgb,var(--dsw-alias-state-business-primary) 78%,var(--wb-purple)) 100%
+  );
+  box-shadow:0 1px 6px color-mix(in srgb,var(--dsw-alias-state-business-primary) 28%,transparent);
+  transition:transform .14s ease,box-shadow .16s ease,filter .14s ease;white-space:nowrap;
+}
+.heluo-wb-ai-tech-btn:hover:not(:disabled){
+  transform:translateY(-1px);filter:brightness(1.06);color:var(--wb-on-primary);
+  box-shadow:0 3px 10px color-mix(in srgb,var(--dsw-alias-state-business-primary) 38%,transparent);
+}
+.heluo-wb-ai-tech-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.heluo-wb-ai-tech-btn:disabled{opacity:.55;cursor:not-allowed;transform:none}
+@keyframes heluoWbCueIn{
+  0%{opacity:.4;transform:translateX(10px);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-business-primary) 26%,transparent)}
+  100%{opacity:1;transform:translateX(0);box-shadow:0 0 0 0 transparent}
+}
+@keyframes heluoWbArrowLeft{
+  0%,100%{transform:translateX(0);opacity:1}
+  50%{transform:translateX(-5px);opacity:.45}
+}
+.heluo-wb-handoff-banner{
+  border:1px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 42%,transparent);
+  border-radius:var(--dsw-radius-md,8px);
+  background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 9%,var(--wb-surface));
+  padding:6px 9px;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font-size:12px;line-height:1.35;color:var(--wb-text);
+  animation:heluoWbCueIn .32s ease-out;
+  transition:opacity .38s ease,transform .38s ease;
+}
+.heluo-wb-cue-anchor{position:relative;display:inline-flex;align-items:center}
+.heluo-wb-handoff-banner.floating{
+  position:absolute;z-index:28;width:max-content;max-width:250px;
+  padding:4px 8px;gap:6px;font-size:11.5px;
+  background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,var(--wb-surface));
+  box-shadow:0 4px 14px color-mix(in srgb,var(--wb-text) 14%,transparent);
+  backdrop-filter:blur(6px);
+}
+.heluo-wb-handoff-banner.floating.pos-left{
+  right:calc(100% + 8px);top:50%;transform:translateY(-50%);
+}
+.heluo-wb-handoff-banner.floating.pos-bottom-right{
+  top:calc(100% + 6px);right:0;
+}
+.heluo-wb-handoff-banner.floating.pos-top-right{
+  bottom:calc(100% + 6px);right:0;
+}
+.heluo-wb-handoff-banner.fading{opacity:0;pointer-events:none}
+.heluo-wb-handoff-banner.floating.pos-left.fading{transform:translate(-4px,-50%)}
+.heluo-wb-handoff-banner.floating.pos-bottom-right.fading{transform:translateY(-4px)}
+.heluo-wb-handoff-banner.floating.pos-top-right.fading{transform:translateY(4px)}
+.heluo-wb-handoff-main{display:inline-flex;align-items:center;gap:6px;min-width:0;flex:1}
+.heluo-wb-handoff-arrows{
+  display:inline-flex;align-items:center;flex:none;color:var(--dsw-alias-state-business-primary);
+  animation:heluoWbArrowLeft 1.05s ease-in-out infinite;
+}
+.heluo-wb-handoff-title{
+  font-weight:700;color:var(--dsw-alias-state-business-primary);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.heluo-wb-dg-para-row{position:relative;display:flex;align-items:flex-start;gap:4px}
+.heluo-wb-dg-para-row>.heluo-wb-dg-rich-para{flex:1;min-width:0}
+.heluo-wb-dg-para-rm{
+  flex:none;margin-top:4px;height:20px;padding:0 6px;border-radius:var(--dsw-radius-xs,4px);
+  border:1px solid var(--wb-border);background:var(--wb-surface);color:var(--wb-text-muted);
+  font-size:10.5px;cursor:pointer;white-space:nowrap;
+}
+.heluo-wb-dg-para-rm:hover{border-color:var(--wb-red-border);color:var(--wb-red);background:var(--wb-red-soft)}
+.heluo-wb-help-wrap{position:relative;display:inline-flex;align-items:center}
+.heluo-wb-help-btn{
+  width:17px;height:17px;border-radius:99px;padding:0;border:1px solid var(--wb-border);
+  background:var(--wb-surface);color:var(--wb-text-muted);font-size:10.5px;font-weight:700;
+  line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+}
+.heluo-wb-help-btn:hover,.heluo-wb-help-btn[aria-expanded="true"]{
+  border-color:var(--wb-blue-border);color:var(--wb-blue);background:var(--wb-blue-soft);
+}
+.heluo-wb-help-pop{
+  position:absolute;z-index:20;width:250px;padding:8px 10px;border-radius:var(--dsw-radius-md,8px);
+  border:1px solid var(--wb-blue-border);background:var(--wb-surface);color:var(--wb-text);
+  font-size:11.5px;line-height:1.5;font-weight:400;text-align:left;white-space:normal;
+  box-shadow:0 6px 18px color-mix(in srgb,var(--wb-text) 14%,transparent);
+}
+.heluo-wb-help-pop.down{top:calc(100% + 5px);left:0}
+.heluo-wb-help-pop.up{bottom:calc(100% + 5px);left:0}
+.heluo-wb-help-pop-title{font-weight:700;color:var(--wb-text);margin-bottom:3px;display:flex;justify-content:space-between;align-items:center}
+.heluo-wb-dg-toc{
+  display:flex;flex-wrap:wrap;gap:4px;padding:6px 8px;border-radius:var(--dsw-radius-sm,6px);
+  border:1px solid var(--wb-border);background:var(--wb-bg-soft);
+}
+.heluo-wb-dg-toc-pill{
+  border:1px solid var(--wb-border);background:var(--wb-surface);color:var(--wb-text-sub);
+  border-radius:99px;padding:2px 8px;font-size:11px;cursor:pointer;max-width:160px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.heluo-wb-dg-toc-pill.active,.heluo-wb-dg-toc-pill:hover{
+  border-color:var(--wb-blue-border);background:var(--wb-blue-soft);color:var(--wb-blue);font-weight:600;
+}
+.heluo-wb-dg-paper{
+  border:1px solid var(--wb-border);border-radius:var(--dsw-radius-md,8px);
+  background:var(--wb-surface);padding:10px 12px;display:flex;flex-direction:column;gap:12px;
+}
+.heluo-wb-dg-sec{
+  padding:8px 9px;border-radius:var(--dsw-radius-sm,6px);border:1px solid transparent;
+  border-bottom:1px dashed var(--wb-border);display:flex;flex-direction:column;gap:6px;transition:all .14s;
+}
+.heluo-wb-dg-sec:last-child{border-bottom-color:transparent}
+.heluo-wb-dg-sec:hover{border-color:var(--wb-blue-border);background:color-mix(in srgb,var(--wb-blue) 3%,var(--wb-surface))}
+.heluo-wb-dg-sec.targeted{
+  border-color:var(--dsw-alias-state-business-primary);
+  background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 6%,var(--wb-surface));
+}
+.heluo-wb-dg-sec.fresh{
+  border-color:var(--wb-blue-border);
+  background:color-mix(in srgb,var(--wb-blue) 6%,var(--wb-surface));
+}
+.heluo-wb-dg-sec-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.heluo-wb-dg-sec-h1{font-size:13.5px;font-weight:700;color:var(--wb-text)}
+.heluo-wb-dg-sec-h2{font-size:12.5px;font-weight:700;color:var(--wb-text);padding-left:8px}
+.heluo-wb-dg-sec-h3{font-size:12px;font-weight:600;color:var(--wb-text-sub);padding-left:16px}
+.heluo-wb-dg-sec-tools{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+.heluo-wb-dg-table{width:100%;border-collapse:collapse;font-size:11.5px;margin:4px 0}
+.heluo-wb-dg-table th,.heluo-wb-dg-table td{
+  border:1px solid var(--wb-border);padding:4px 6px;text-align:left;vertical-align:top;word-break:break-word;
+}
+.heluo-wb-dg-table th{background:var(--wb-bg-soft);font-weight:600;color:var(--wb-text)}
+.heluo-wb-dg-recent-chip{
+  border:1px solid var(--wb-border);border-radius:var(--dsw-radius-xs,5px);background:var(--wb-bg);
+  color:var(--wb-text-sub);font-size:11.5px;padding:3px 7px;cursor:pointer;text-align:left;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;
+}
+.heluo-wb-dg-recent-chip:hover{border-color:var(--wb-blue-border);color:var(--wb-blue);background:var(--wb-blue-soft)}
+.heluo-wb-dg-sec.dirty{border-color:var(--wb-amber-border);background:color-mix(in srgb,var(--wb-amber) 5%,var(--wb-surface))}
+.heluo-wb-dg-heading-input{
+  flex:1;min-width:120px;border:1px solid transparent;border-radius:var(--dsw-radius-xs,5px);
+  background:transparent;color:var(--wb-text);font-weight:700;padding:2px 4px;line-height:1.35;
+}
+.heluo-wb-dg-heading-input:hover,.heluo-wb-dg-heading-input:focus{
+  border-color:var(--wb-blue-border);background:var(--wb-bg);outline:none;
+}
+.heluo-wb-dg-heading-input.h1{font-size:14px}
+.heluo-wb-dg-heading-input.h2{font-size:13px;padding-left:8px}
+.heluo-wb-dg-heading-input.h3{font-size:12.5px;padding-left:14px;color:var(--wb-text-sub)}
+.heluo-wb-dg-wysiwyg-body{
+  width:100%;box-sizing:border-box;border:1px solid transparent;border-radius:var(--dsw-radius-xs,5px);
+  background:transparent;color:var(--wb-text-sub);font:inherit;font-size:12.5px;line-height:1.65;
+  padding:4px 6px;resize:vertical;min-height:48px;white-space:pre-wrap;word-break:break-word;
+}
+.heluo-wb-dg-wysiwyg-body:hover,.heluo-wb-dg-wysiwyg-body:focus{
+  border-color:var(--wb-blue-border);background:var(--wb-bg);color:var(--wb-text);outline:none;
+}
+.heluo-wb-dg-rich-para{
+  width:100%;box-sizing:border-box;border:1px solid transparent;border-radius:var(--dsw-radius-xs,5px);
+  background:transparent;color:var(--wb-text-sub);font:inherit;font-size:12.5px;line-height:1.68;
+  padding:4px 6px;min-height:32px;white-space:pre-wrap;word-break:break-word;outline:none;cursor:text;
+}
+.heluo-wb-dg-rich-para:hover,.heluo-wb-dg-rich-para:focus{
+  border-color:var(--wb-blue-border);background:var(--wb-bg);color:var(--wb-text);
+}
+.heluo-wb-dg-rich-para:empty::before{
+  content:attr(data-placeholder);color:var(--wb-text-muted);pointer-events:none;
+}
+.heluo-wb-dg-rich-para strong,.heluo-wb-dg-rich-para b{font-weight:700;color:var(--wb-text)}
+.heluo-wb-dg-blocks{display:flex;flex-direction:column;gap:4px}
+.heluo-wb-dg-regen-inline{
+  margin:2px 0 4px;padding-bottom:6px;border-bottom:1px dashed var(--wb-blue-border);
+}
+.heluo-wb-dg-sticky-top{
+  position:sticky;top:-11px;z-index:7;
+  background:var(--wb-bg);padding:8px 0 6px;margin:-8px 0 0;
+  display:flex;flex-direction:column;gap:7px;
+  border-bottom:1px solid var(--wb-border-soft);
+  box-shadow:0 4px 10px color-mix(in srgb,var(--wb-text) 5%,transparent);
+}
+.heluo-wb-dg-prog-mini{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:4px 8px;border:1px solid var(--wb-blue-border);border-radius:var(--dsw-radius-sm,6px);
+  background:color-mix(in srgb,var(--wb-blue) 5%,var(--wb-surface));font-size:11.5px;color:var(--wb-text-sub);
+}
+.heluo-wb-dg-prog-mini-track{
+  width:56px;height:4px;border-radius:99px;background:var(--wb-border-soft);overflow:hidden;flex:none;
+}
+.heluo-wb-dg-sticky-foot{
+  position:sticky;bottom:0;z-index:6;
+  background:var(--wb-surface);border:1px solid var(--wb-border);border-radius:var(--dsw-radius-md,8px);
+  padding:8px 10px;display:flex;flex-direction:column;gap:7px;
+  box-shadow:0 -4px 14px color-mix(in srgb,var(--wb-text) 9%,transparent),0 14px 0 4px var(--wb-bg);
+}
+.heluo-wb-dg-fmt-bar{
+  display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:3px 6px;
+  border-radius:var(--dsw-radius-xs,5px);background:var(--wb-bg-soft);border:1px solid var(--wb-border-soft);
+}
+.heluo-wb-dg-save-pill{
+  height:22px;padding:0 9px;border-radius:99px;border:1px solid var(--wb-amber-border);
+  background:var(--wb-amber-soft);color:var(--wb-amber);font-size:11px;font-weight:700;cursor:pointer;
+}
+.heluo-wb-dg-save-pill:hover:not(:disabled){background:var(--wb-amber);color:var(--wb-on-primary)}
+.heluo-wb-dg-tbl-wrap{
+  margin:4px 0;padding:6px;border-radius:var(--dsw-radius-xs,5px);
+  border:1px solid var(--wb-border-soft);background:var(--wb-bg);display:flex;flex-direction:column;gap:4px;
+}
+.heluo-wb-dg-tbl-cap{
+  width:100%;box-sizing:border-box;border:1px solid transparent;border-radius:var(--dsw-radius-xs,4px);
+  background:transparent;color:var(--wb-text-sub);font-size:11.5px;font-weight:600;padding:2px 4px;
+}
+.heluo-wb-dg-tbl-cap:hover,.heluo-wb-dg-tbl-cap:focus{border-color:var(--wb-blue-border);background:var(--wb-surface);outline:none}
+.heluo-wb-dg-tbl-cell{
+  width:100%;box-sizing:border-box;border:1px solid transparent;background:transparent;color:inherit;
+  font:inherit;font-size:11.5px;padding:2px 3px;min-width:56px;
+}
+.heluo-wb-dg-tbl-cell:focus{border-color:var(--wb-blue-border);background:var(--wb-surface);outline:none;border-radius:3px}
+.heluo-wb-dg-tbl-ops{display:flex;align-items:center;justify-content:flex-end;gap:4px;flex-wrap:wrap}
+.heluo-wb-dg-img-list{display:flex;flex-direction:column;gap:6px;margin:4px 0}
+.heluo-wb-dg-img-card{
+  border:1px solid var(--wb-border);border-radius:var(--dsw-radius-sm,6px);background:var(--wb-bg);
+  padding:6px;display:flex;flex-direction:column;gap:4px;align-items:center;
+}
+.heluo-wb-dg-img-card img{max-width:100%;max-height:220px;border-radius:var(--dsw-radius-xs,4px);object-fit:contain}
+.heluo-wb-dg-regen-panel{
+  border:1.5px solid var(--wb-blue-border);border-radius:var(--dsw-radius-md,8px);
+  background:var(--wb-surface);padding:9px 10px;display:flex;flex-direction:column;gap:8px;
+  box-shadow:0 4px 14px color-mix(in srgb,var(--wb-blue) 12%,transparent);
+}
+.heluo-wb-dg-regen-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;font-weight:700;color:var(--wb-text)}
+.heluo-wb-dg-regen-box{
+  border:1px solid var(--wb-border);border-radius:var(--dsw-radius-sm,6px);background:var(--wb-bg);
+  padding:7px 8px;display:flex;flex-direction:column;gap:6px;
+}
+.heluo-wb-dg-regen-result{
+  max-height:220px;overflow-y:auto;font-size:12px;line-height:1.55;color:var(--wb-text);
+  white-space:pre-wrap;word-break:break-word;
+}
+.heluo-wb-dg-live-foot{
+  display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--wb-blue);font-weight:600;
+  padding:4px 2px;
+}
+.heluo-wb-dg-live-foot.done{color:var(--wb-text-muted);font-weight:500}
+.heluo-wb-dg-follow-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;
+  font-size:11px;color:var(--wb-blue);
+}
+.heluo-wb-dg-land-bar{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;
+  padding:8px;border:1px solid var(--wb-border);border-radius:var(--dsw-radius-md,8px);background:var(--wb-bg-soft);
+}
+@media (max-width:340px){.heluo-wb-kpi-4{grid-template-columns:repeat(2,minmax(0,1fr))}.heluo-wb-rail-5{grid-template-columns:repeat(3,minmax(0,1fr))}.heluo-wb-dg-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (prefers-reduced-motion:reduce){.heluo-wb-root,.heluo-wb-root *{transition:none!important;animation:none!important}}
 ${CFG_CSS}`;
 
@@ -605,6 +936,16 @@ ${CFG_CSS}`;
 .heluo-wb-dlv-btn:disabled{opacity:.55;cursor:not-allowed}
 .heluo-wb-dlv-status{font-size:12px;color:var(--dsw-alias-state-success-primary)}
 .heluo-wb-dlv-status.err{color:var(--dsw-alias-state-error-primary)}
+.heluo-wb-dlv-link{font-size:12px;color:var(--dsw-alias-state-business-primary);text-decoration:none;font-weight:600;cursor:pointer}
+.heluo-wb-dlv-link:hover{text-decoration:underline}
+.heluo-wb-dlv-rdp-panel{margin-top:4px;padding:9px 10px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2);display:flex;flex-direction:column;gap:7px}
+.heluo-wb-dlv-folder-cur{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:var(--dsw-radius-sm,6px);border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);font-size:12px;color:var(--dsw-alias-label-primary)}
+.heluo-wb-dlv-folder-tree{max-height:160px;overflow-y:auto;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-layer-1);padding:4px;display:flex;flex-direction:column;gap:2px}
+.heluo-wb-dlv-folder-node{width:100%;text-align:left;border:none;background:transparent;color:var(--dsw-alias-label-primary);border-radius:var(--dsw-radius-xs,5px);padding:4px 7px;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer}
+.heluo-wb-dlv-folder-node:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover)}
+.heluo-wb-dlv-folder-node.selected{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-state-business-primary);font-weight:600}
+.heluo-wb-dlv-folder-node:disabled{color:var(--dsw-alias-label-secondary);opacity:.6;cursor:not-allowed}
+.heluo-wb-dlv-input{width:100%;box-sizing:border-box;height:28px;padding:0 8px;border-radius:var(--dsw-radius-sm,6px);border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:12px}
 .heluo-wb-toolrow{
   border-radius:var(--dsw-radius-md,8px);border:1px solid var(--dsw-alias-border-l3);
   background:var(--dsw-alias-bg-layer-1);padding:7px 10px;font-size:12.5px;
@@ -612,6 +953,61 @@ ${CFG_CSS}`;
 }
 .heluo-wb-toolrow-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .heluo-wb-toolrow-btn{border:none;background:transparent;color:var(--dsw-alias-state-business-primary);font-size:11.5px;cursor:pointer;padding:0 4px}
+.heluo-wb-oa-card{
+  border-radius:var(--dsw-radius-md,10px);
+  border:1px solid var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-bg-layer-2);
+  padding:12px 14px;display:flex;flex-direction:column;gap:10px;
+  color:var(--dsw-alias-label-primary);font-size:12.5px;
+}
+.heluo-wb-oa-card-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.heluo-wb-oa-card-title{font-size:13.5px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+.heluo-wb-oa-badge{
+  font-size:11px;font-weight:500;padding:2px 8px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);
+}
+.heluo-wb-oa-badge.ok{border-color:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-state-success-primary)}
+.heluo-wb-oa-badge.pending{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}
+.heluo-wb-oa-sec{display:flex;flex-direction:column;gap:7px}
+.heluo-wb-oa-sec-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.heluo-wb-oa-sec-title{
+  font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary);
+  padding-left:8px;border-left:3px solid var(--dsw-alias-state-business-primary);line-height:1.2;
+}
+.heluo-wb-oa-tbl-wrap{
+  width:100%;overflow-x:auto;border:1px solid var(--dsw-alias-border-l3);
+  border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-layer-1);
+}
+.heluo-wb-oa-tbl{width:100%;border-collapse:collapse;font-size:11.5px;text-align:left}
+.heluo-wb-oa-tbl th,.heluo-wb-oa-tbl td{padding:6px 8px;border-bottom:1px solid var(--dsw-alias-border-l3);vertical-align:middle}
+.heluo-wb-oa-tbl th{font-weight:600;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);white-space:nowrap}
+.heluo-wb-oa-tbl tr:last-child td{border-bottom:none}
+.heluo-wb-oa-form{display:flex;flex-direction:column;gap:8px}
+.heluo-wb-oa-row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.heluo-wb-oa-field{display:flex;flex-direction:column;gap:4px}
+.heluo-wb-oa-label{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary);display:inline-flex;align-items:center;gap:3px}
+.heluo-wb-oa-star{color:var(--dsw-alias-state-error-primary)}
+.heluo-wb-oa-input,.heluo-wb-oa-textarea{
+  width:100%;box-sizing:border-box;border-radius:var(--dsw-radius-sm,6px);
+  border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);
+  color:var(--dsw-alias-label-primary);font-size:12.5px;font-family:inherit;outline:none;
+}
+.heluo-wb-oa-input{height:30px;padding:0 9px}
+.heluo-wb-oa-textarea{padding:7px 9px;line-height:1.5;resize:vertical;min-height:66px}
+.heluo-wb-oa-input:focus,.heluo-wb-oa-textarea:focus{border-color:var(--dsw-alias-state-business-primary)}
+.heluo-wb-oa-input[readonly]{opacity:.85;cursor:default}
+.heluo-wb-oa-field-err{font-size:11px;color:var(--dsw-alias-state-error-primary)}
+.heluo-wb-oa-picker{
+  border:1px dashed var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);
+  padding:8px 10px;background:var(--dsw-alias-bg-layer-1);display:flex;flex-direction:column;gap:6px;
+}
+.heluo-wb-oa-picker-list{max-height:150px;overflow-y:auto;display:flex;flex-direction:column;gap:4px}
+.heluo-wb-oa-picker-item{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 6px;
+  border-radius:var(--dsw-radius-xs,5px);font-size:12px;cursor:pointer;
+}
+.heluo-wb-oa-picker-item:hover{background:var(--dsw-alias-bg-layer-2)}
+.heluo-wb-oa-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--dsw-alias-border-l3)}
 @media (prefers-reduced-motion:reduce){.heluo-wb-dlv-wrap,.heluo-wb-dlv-wrap *,.heluo-wb-toolrow,.heluo-wb-toolrow *{transition:none!important;animation:none!important}}
 `;
 
@@ -1053,6 +1449,57 @@ ${CFG_CSS}`;
         apiRequest(`/dev/stories/${encodeURIComponent(String(storyId ?? ''))}/changes`, opts),
       getDevChangeDetail: (changeId, query = null, opts = {}) =>
         apiRequest(`/dev/changes/${encodeURIComponent(String(changeId ?? ''))}/detail`, { ...opts, query }),
+      listMyReqDocs: (query, opts = {}) => apiRequest('/rmp/my-docs', { ...opts, query }),
+      listProposableOaDocs: (query, opts = {}) => apiRequest('/rmp/oa/proposable', { ...opts, query }),
+      submitOaProposal: (body, opts = {}) => apiRequest('/rmp/oa/propose', { ...opts, method: 'POST', body }),
+      getRmpUploadMeta: (opts = {}) => apiRequest('/rmp/upload-meta', opts),
+      async uploadBusinessReqDoc({ file, fileName, folderId = '', aiDocFlag = false, docTitle = '', signal } = {}) {
+        const fetchFn = globalThis.fetch;
+        if (typeof fetchFn !== 'function') {
+          throw new Error('Browser fetch is unavailable');
+        }
+        const params = new URLSearchParams();
+        if (fileName) params.set('fileName', String(fileName));
+        if (folderId) params.set('folderId', String(folderId));
+        if (aiDocFlag) params.set('aiDocFlag', '1');
+        if (docTitle) params.set('docTitle', String(docTitle));
+        const qs = params.toString();
+        const url = `${API_PREFIX}/rmp/docs/upload${qs ? `?${qs}` : ''}`;
+        const init = {
+          method: 'POST',
+          headers: {
+            [REQUEST_HEADER]: '1',
+            'content-type': 'application/octet-stream',
+          },
+          body: file,
+          credentials: 'same-origin',
+        };
+        if (signal) init.signal = signal;
+        const res = await fetchFn(url, init);
+        const data = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+        if (!res.ok || data?.ok === false) {
+          const msg = data?.error?.message || `HTTP ${res.status}`;
+          const err = new Error(msg);
+          err.code = data?.error?.code || 'HTTP_ERROR';
+          err.httpStatus = res.status;
+          throw err;
+        }
+        return data;
+      },
+      uploadDeliverableToRdp: (deliveryId, body = {}, opts = {}) =>
+        apiRequest(`/deliverables/${encodeURIComponent(String(deliveryId ?? ''))}/upload-rdp`, {
+          ...opts,
+          method: 'POST',
+          body,
+        }),
+      getRmpDocVersions: (docId, opts = {}) =>
+        apiRequest(`/rmp/docs/${encodeURIComponent(String(docId ?? ''))}/versions`, opts),
+      publishRmpDocVersion: (docId, body = {}, opts = {}) =>
+        apiRequest(`/rmp/docs/${encodeURIComponent(String(docId ?? ''))}/publish`, {
+          ...opts,
+          method: 'POST',
+          body,
+        }),
       listTemplates: (opts = {}) => apiRequest('/templates', opts),
       listRequirementAttachments: (requirementId, opts = {}) =>
         apiRequest(`/requirements/${encodeURIComponent(String(requirementId ?? ''))}/attachments`, opts),
@@ -1060,6 +1507,88 @@ ${CFG_CSS}`;
       getRmpOutline: (query, opts = {}) => apiRequest('/rmp/outline', { ...opts, query }),
       buildPrompt: (body, opts = {}) => apiRequest('/prompt/build', { ...opts, method: 'POST', body }),
       savePreferences: (body, opts = {}) => apiRequest('/preferences', { ...opts, method: 'PUT', body }),
+      listDocgenSessions: (opts = {}) => apiRequest('/docgen/sessions', opts),
+      createDocgenSession: (body, opts = {}) => apiRequest('/docgen/sessions', { ...opts, method: 'POST', body }),
+      getDocgenSession: (sessionId = 'latest', query = null, opts = {}) =>
+        apiRequest(`/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}`, { ...opts, query }),
+      setDocgenAnalysis: (sessionId, body, opts = {}) =>
+        apiRequest(`/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}/analysis`, { ...opts, method: 'PUT', body }),
+      updateDocgenOutline: (sessionId, body, opts = {}) =>
+        apiRequest(`/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}/outline`, { ...opts, method: 'PUT', body }),
+      saveDocgenSection: (sessionId, scope, sectionId, body, opts = {}) =>
+        apiRequest(
+          `/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}/sections/${encodeURIComponent(String(scope || 'chapter'))}/${encodeURIComponent(String(sectionId || ''))}`,
+          { ...opts, method: 'PUT', body },
+        ),
+      saveManualDocgenChapter: (sessionId, chapterId, body, opts = {}) =>
+        apiRequest(
+          `/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}/chapters/${encodeURIComponent(String(chapterId || ''))}`,
+          { ...opts, method: 'PUT', body },
+        ),
+      buildDocgenStepTransition: (sessionId, body, opts = {}) =>
+        apiRequest(`/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}/step-transition`, { ...opts, method: 'POST', body }),
+      buildDocgenChapterAction: (sessionId, body, opts = {}) =>
+        apiRequest(`/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}/chapter-action`, { ...opts, method: 'POST', body }),
+      applyDocgenRevision: (sessionId, scope, sectionId, body = {}, opts = {}) =>
+        apiRequest(
+          `/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}/revisions/${encodeURIComponent(String(scope || 'chapter'))}/${encodeURIComponent(String(sectionId || ''))}/apply`,
+          { ...opts, method: 'POST', body },
+        ),
+      dismissDocgenRevision: (sessionId, scope, sectionId, opts = {}) =>
+        apiRequest(
+          `/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}/revisions/${encodeURIComponent(String(scope || 'chapter'))}/${encodeURIComponent(String(sectionId || ''))}/dismiss`,
+          { ...opts, method: 'POST', body: {} },
+        ),
+      async uploadDocgenAsset(sessionId, { file, fileName = '', caption = '', signal } = {}) {
+        const fetchFn = globalThis.fetch;
+        if (typeof fetchFn !== 'function') throw new Error('Browser fetch is unavailable');
+        const params = new URLSearchParams();
+        if (fileName) params.set('fileName', String(fileName));
+        if (caption) params.set('caption', String(caption));
+        const qs = params.toString();
+        const url = `${API_PREFIX}/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}/assets${qs ? `?${qs}` : ''}`;
+        const init = {
+          method: 'POST',
+          headers: {
+            [REQUEST_HEADER]: '1',
+            'content-type': 'application/octet-stream',
+          },
+          body: file,
+          credentials: 'same-origin',
+        };
+        if (signal) init.signal = signal;
+        const res = await fetchFn(url, init);
+        const data = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+        if (!res.ok || data?.ok === false) {
+          const err = new Error(data?.error?.message || `HTTP ${res.status}`);
+          err.code = data?.error?.code || 'HTTP_ERROR';
+          throw err;
+        }
+        return data;
+      },
+      async fetchDocgenAssetBlobUrl(sessionId, assetId, { signal } = {}) {
+        const fetchFn = globalThis.fetch;
+        if (typeof fetchFn !== 'function') return '';
+        const url = `${API_PREFIX}/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}/assets/${encodeURIComponent(String(assetId || ''))}`;
+        const init = {
+          method: 'GET',
+          headers: { [REQUEST_HEADER]: '1' },
+          credentials: 'same-origin',
+        };
+        if (signal) init.signal = signal;
+        const res = await fetchFn(url, init);
+        if (!res.ok || typeof res.blob !== 'function') return '';
+        const blob = await res.blob();
+        if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+          return URL.createObjectURL(blob);
+        }
+        return '';
+      },
+      renderDocgenSession: (sessionId, body = {}, opts = {}) =>
+        apiRequest(`/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}/render`, { ...opts, method: 'POST', body }),
+      listRdpFolders: (opts = {}) => apiRequest('/rdp/folders', opts),
+      landDocgenSessionToRdp: (sessionId, body, opts = {}) =>
+        apiRequest(`/docgen/sessions/${encodeURIComponent(String(sessionId || 'latest'))}/land-rdp`, { ...opts, method: 'POST', body }),
       resolveItsmOpenUrl: (wjbiid, opts = {}) => apiRequest('/itsm/open-url', { ...opts, query: { wjbiid } }),
       async downloadDeliverableBlob(deliveryId, { signal } = {}) {
         const fetchFn = globalThis.fetch;
@@ -1141,6 +1670,76 @@ ${CFG_CSS}`;
     };
 
     // §4 Host Conversation Draft Bridge
+    /**
+     * 通用「新会话来源页面承接表」：
+     * 任意工作台入口通过 writeDraftInNewSession 开启新会话时，可登记来源视图、是否自动收起顶部进展板
+     * 及待发送引导提示，确保新会话右侧工作台挂载时精准回到来源页面并提示用户核对提示词后点击发送。
+     */
+    const SESSION_HANDOFF_TTL_MS = 120 * 1000;
+    const sessionHandoffMap = new Map();
+
+    function registerSessionHandoff(targetSessionId, spec) {
+      if (!spec || typeof spec !== 'object') return;
+      const nowMs = Date.now();
+      for (const [k, v] of sessionHandoffMap.entries()) {
+        if (!v || nowMs - v.createdAtMs > SESSION_HANDOFF_TTL_MS) {
+          sessionHandoffMap.delete(k);
+        }
+      }
+      const key = String(targetSessionId ?? '').trim() || '__next__';
+      sessionHandoffMap.set(key, {
+        domain: spec.domain || 'requirement',
+        subTab: spec.subTab || 'docs',
+        openDocgenWorkspace: Boolean(spec.openDocgenWorkspace),
+        docgenSessionId: String(spec.docgenSessionId ?? '').trim(),
+        docgenStep: String(spec.docgenStep ?? '').trim(),
+        collapseProgress: spec.collapseProgress !== false,
+        awaitingSendTip: String(spec.awaitingSendTip ?? '').trim()
+          || '提示词已填入左侧对话框，请查看提示词并点击发送开始对话。',
+        createdAtMs: nowMs,
+      });
+    }
+
+    function consumeSessionHandoff(currentSessionId) {
+      const nowMs = Date.now();
+      const cleanId = String(currentSessionId ?? '').trim();
+      const lookupKeys = cleanId ? [cleanId, '__next__'] : ['__next__'];
+      for (const key of lookupKeys) {
+        const entry = sessionHandoffMap.get(key);
+        if (!entry) continue;
+        sessionHandoffMap.delete(key);
+        if (nowMs - entry.createdAtMs <= SESSION_HANDOFF_TTL_MS) {
+          return entry;
+        }
+      }
+      return null;
+    }
+
+    // 按 sessionId 持久保存工作台视图状态：当用户点开 .md 文件等其他右侧页签导致工作台临时卸载、
+    // 再切回工作台重新挂载时，自动还原回「智能生成业需文档」与原步骤，不重置回首页。
+    const MAX_UI_STATE_SESSIONS = 30;
+    const workbenchUiStateBySession = new Map();
+
+    function uiStateKeyOf(sessionId) {
+      return String(sessionId ?? '').trim() || '__default__';
+    }
+
+    function readSessionUiState(sessionId) {
+      return workbenchUiStateBySession.get(uiStateKeyOf(sessionId)) || null;
+    }
+
+    function writeSessionUiState(sessionId, patch) {
+      if (!patch || typeof patch !== 'object') return;
+      const key = uiStateKeyOf(sessionId);
+      const prev = workbenchUiStateBySession.get(key) || {};
+      workbenchUiStateBySession.delete(key);
+      workbenchUiStateBySession.set(key, { ...prev, ...patch, updatedAtMs: Date.now() });
+      while (workbenchUiStateBySession.size > MAX_UI_STATE_SESSIONS) {
+        const oldest = workbenchUiStateBySession.keys().next().value;
+        workbenchUiStateBySession.delete(oldest);
+      }
+    }
+
     function sanitizePortalHref(rawUrl) {
       if (typeof rawUrl !== 'string' || rawUrl.trim() === '') return '';
       const trimmed = rawUrl.trim();
@@ -1285,11 +1884,180 @@ ${CFG_CSS}`;
       );
       const canAttachFiles = Boolean(convSvc && typeof convSvc.createDrafts === 'function');
 
+      const resolveLiveContext = () => {
+        let liveBinding = currentBinding;
+        let liveFace = face;
+        if ((!liveBinding || !liveFace) && resolver && typeof resolver.for === 'function') {
+          if (!liveBinding && sessionId && typeof sessSvc?.binding === 'function') {
+            try {
+              liveBinding = sessSvc.binding(sessionId);
+            } catch {
+              liveBinding = null;
+            }
+          }
+          if (!liveFace && liveBinding?.ctx) {
+            try {
+              liveFace = resolver.for(liveBinding.ctx);
+            } catch {
+              liveFace = null;
+            }
+          }
+          if (!liveFace && actxArg) {
+            try {
+              liveFace = resolver.for(actxArg);
+            } catch {
+              liveFace = null;
+            }
+          }
+        }
+        return { liveBinding, liveFace };
+      };
+
+      const ACTIVE_SESSION_STATES = new Set([
+        'running',
+        'streaming',
+        'busy',
+        'generating',
+        'thinking',
+        'responding',
+        'in_progress',
+      ]);
+
+      const readDraftText = (targetFace) => {
+        if (!targetFace) return null;
+        try {
+          const snap = typeof targetFace.state?.getSnapshot === 'function'
+            ? targetFace.state.getSnapshot()
+            : null;
+          if (snap && typeof snap.draft === 'string') return snap.draft;
+          if (typeof targetFace.getDraft === 'function') {
+            const val = targetFace.getDraft();
+            if (typeof val === 'string') return val;
+          }
+        } catch {
+          return null;
+        }
+        return null;
+      };
+
+      const readSessionSignal = (binding) => {
+        try {
+          const snap = typeof binding?.session?.getSnapshot === 'function'
+            ? binding.session.getSnapshot()
+            : null;
+          if (!snap || typeof snap !== 'object') return null;
+          const status = String(snap.status ?? snap.state ?? snap.phase ?? '').toLowerCase();
+          const running = Boolean(
+            ACTIVE_SESSION_STATES.has(status)
+            || snap.streaming === true
+            || snap.isStreaming === true
+            || snap.running === true
+            || snap.isRunning === true
+            || snap.busy === true,
+          );
+          const msgCount = Array.isArray(snap.messages)
+            ? snap.messages.length
+            : (Array.isArray(snap.turns)
+              ? snap.turns.length
+              : (typeof snap.messageCount === 'number' ? snap.messageCount : null));
+          return { running, msgCount };
+        } catch {
+          return null;
+        }
+      };
+
       return {
         canWriteDraft: canSetDraft,
         canAppendDraft,
         canOpenNewSession,
         canAttachFiles,
+        watchDraftConsumed(onConsumed) {
+          if (typeof onConsumed !== 'function') return () => {};
+          let stopped = false;
+          let sawNonEmptyDraft = false;
+          let baselineSignal = null;
+          let unsubFace = null;
+          let unsubSession = null;
+          let pollTimer = null;
+
+          const cleanup = () => {
+            if (stopped) return;
+            stopped = true;
+            if (pollTimer && typeof clearInterval === 'function') {
+              clearInterval(pollTimer);
+              pollTimer = null;
+            }
+            if (typeof unsubFace === 'function') {
+              try { unsubFace(); } catch {}
+              unsubFace = null;
+            }
+            if (typeof unsubSession === 'function') {
+              try { unsubSession(); } catch {}
+              unsubSession = null;
+            }
+          };
+
+          const trigger = () => {
+            if (stopped) return;
+            cleanup();
+            onConsumed();
+          };
+
+          const evaluate = () => {
+            if (stopped) return;
+            const { liveBinding, liveFace } = resolveLiveContext();
+            if (!unsubFace && typeof liveFace?.state?.subscribe === 'function') {
+              try {
+                const off = liveFace.state.subscribe(() => evaluate());
+                if (typeof off === 'function') unsubFace = off;
+              } catch {}
+            }
+            if (!unsubSession && typeof liveBinding?.session?.subscribe === 'function') {
+              try {
+                const off = liveBinding.session.subscribe(() => evaluate());
+                if (typeof off === 'function') unsubSession = off;
+              } catch {}
+            }
+            const hasFaceSubOrUnneeded = Boolean(unsubFace || !liveFace?.state?.getSnapshot);
+            const hasSessSubOrUnneeded = Boolean(unsubSession || !liveBinding?.session?.getSnapshot);
+            if (pollTimer && (unsubFace || unsubSession) && hasFaceSubOrUnneeded && hasSessSubOrUnneeded && typeof clearInterval === 'function') {
+              clearInterval(pollTimer);
+              pollTimer = null;
+            }
+
+            const draftText = readDraftText(liveFace);
+            if (typeof draftText === 'string') {
+              if (draftText.trim().length > 0) {
+                sawNonEmptyDraft = true;
+              } else if (sawNonEmptyDraft) {
+                trigger();
+                return;
+              }
+            }
+
+            const sig = readSessionSignal(liveBinding);
+            if (sig) {
+              if (!baselineSignal) {
+                baselineSignal = sig;
+              } else {
+                const hasNewMessage = baselineSignal.msgCount !== null
+                  && sig.msgCount !== null
+                  && sig.msgCount > baselineSignal.msgCount;
+                const enteredRunning = !baselineSignal.running && sig.running;
+                if (hasNewMessage || enteredRunning) {
+                  trigger();
+                  return;
+                }
+              }
+            }
+          };
+
+          evaluate();
+          if (!stopped && (!unsubFace && !unsubSession) && typeof setInterval === 'function') {
+            pollTimer = setInterval(evaluate, 250);
+          }
+          return cleanup;
+        },
         writeDraft(promptText, mode = 'replace', files = []) {
           if (!canSetDraft) return { ok: false, target: 'unsupported' };
           let nextText = String(promptText ?? '');
@@ -1314,7 +2082,7 @@ ${CFG_CSS}`;
             attachmentWarning: attOutcome.warning,
           };
         },
-        async writeDraftInNewSession(promptText, files = []) {
+        async writeDraftInNewSession(promptText, files = [], handoffSpec = null) {
           if (!canOpenNewSession) {
             return { ok: false, target: 'new-session-unsupported', attachedCount: 0, attachmentWarning: '' };
           }
@@ -1324,6 +2092,7 @@ ${CFG_CSS}`;
             const targetWorkspaceId = resolveTargetWorkspaceId(workspacesSvc, sessSvc, sessionId);
             if (!targetWorkspaceId) {
               if (fileList.length === 0 && typeof uiWorkspaceSvc.startSession === 'function') {
+                if (handoffSpec) registerSessionHandoff('__next__', handoffSpec);
                 uiWorkspaceSvc.startSession(undefined, { prompt: nextText, whenDraftExists: 'replace' });
                 if (onNewSessionOpened) onNewSessionOpened(null);
                 return { ok: true, target: 'new-session', sessionId: null, attachedCount: 0, attachmentWarning: '' };
@@ -1342,6 +2111,7 @@ ${CFG_CSS}`;
             try {
               await uiWorkspaceSvc.openWorkspace(targetWorkspaceId, (newSessionId) => {
                 openedSessionId = newSessionId;
+                if (handoffSpec) registerSessionHandoff(newSessionId, handoffSpec);
                 const binding = typeof sessSvc?.binding === 'function' ? sessSvc.binding(newSessionId) : null;
                 if (typeof resolver?.requestDraftInitialization === 'function' && binding) {
                   const initStatus = resolver.requestDraftInitialization(binding, {
@@ -3201,6 +3971,9 @@ ${CFG_CSS}`;
     }
 
     // §6.1 Requirement Domain & Modals
+    /** 旧需求澄清模态框代码级静默：保留 ReqClarifyModal 源码不删除，默认切入方案 A 业务需求文档工作区。 */
+    const LEGACY_REQ_CLARIFY_UI_ENABLED = false;
+
     const DEFAULT_CLARIFY_TEMPLATE = Object.freeze({
       templateId: 'business-req-v1.6',
       name: '（适用需求分析阶段）业务需求说明书V1.6',
@@ -3238,10 +4011,587 @@ ${CFG_CSS}`;
       return sorted.map((it, idx) => ({ ...it, isDefault: idx === defaultIdx }));
     }
 
+    const BIZ_DOC_UPLOAD_EXTS = ['.doc', '.docx', '.wps'];
+
+    function flattenFolderNodesForUi(rootNode, depth = 0, out = []) {
+      if (!rootNode || typeof rootNode !== 'object') return out;
+      out.push({ node: rootNode, depth });
+      const children = Array.isArray(rootNode.childFolders) ? rootNode.childFolders : [];
+      for (const child of children) {
+        flattenFolderNodesForUi(child, depth + 1, out);
+      }
+      return out;
+    }
+
+    function RdpFolderPicker({
+      folderTree,
+      selectedFolder,
+      onSelect,
+      loading = false,
+      error = '',
+      onRetry,
+      compact = false,
+      disabled = false,
+      testIdPrefix = 'wb-rdp-folder',
+    }) {
+      const [expanded, setExpanded] = useState(false);
+      const [keyword, setKeyword] = useState('');
+      const allRows = useMemo(() => flattenFolderNodesForUi(folderTree), [folderTree]);
+      const cleanKw = keyword.trim().toLowerCase();
+      const visibleRows = useMemo(() => {
+        if (!cleanKw) return allRows;
+        return allRows.filter(({ node }) => {
+          const name = String(node.name ?? '').toLowerCase();
+          const path = String(node.path ?? '').toLowerCase();
+          return name.includes(cleanKw) || path.includes(cleanKw);
+        });
+      }, [allRows, cleanKw]);
+
+      const curClass = compact ? 'heluo-wb-dlv-folder-cur' : 'heluo-wb-folder-cur';
+      const treeClass = compact ? 'heluo-wb-dlv-folder-tree' : 'heluo-wb-folder-tree';
+      const nodeClass = compact ? 'heluo-wb-dlv-folder-node' : 'heluo-wb-folder-node';
+      const inputClass = compact ? 'heluo-wb-dlv-input' : 'heluo-wb-input';
+      const toggleBtnClass = compact ? 'heluo-wb-dlv-btn' : 'heluo-wb-btn-sm';
+
+      return h(
+        'div',
+        { className: 'heluo-wb-folder-box', 'data-testid': `${testIdPrefix}-picker` },
+        h(
+          'div',
+          { className: curClass },
+          h(
+            'span',
+            { 'data-testid': `${testIdPrefix}-current`, style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+            loading
+              ? '正在加载目录树…'
+              : (selectedFolder?.path || selectedFolder?.name || '/业务需求文档'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: toggleBtnClass,
+              style: compact ? { height: '24px', padding: '0 8px', fontSize: '11px' } : undefined,
+              'data-testid': `${testIdPrefix}-toggle`,
+              disabled: disabled || loading || !folderTree,
+              onClick: () => setExpanded((v) => !v),
+            },
+            expanded ? '收起目录 ▴' : '更改目录 ▾',
+          ),
+        ),
+        error
+          ? h(
+            'div',
+            { className: compact ? 'heluo-wb-dlv-status err' : 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 } },
+            h('span', null, error),
+            onRetry
+              ? h('button', { type: 'button', className: toggleBtnClass, onClick: onRetry }, '重试')
+              : null,
+          )
+          : null,
+        expanded && folderTree
+          ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: '5px' }, 'data-testid': `${testIdPrefix}-tree-wrap` },
+            h('input', {
+              type: 'search',
+              className: inputClass,
+              'data-testid': `${testIdPrefix}-search`,
+              placeholder: '筛选文件夹名称或路径…',
+              value: keyword,
+              onChange: (e) => setKeyword(e.target.value),
+            }),
+            h(
+              'div',
+              { className: treeClass, role: 'listbox', 'aria-label': 'RDP 文件夹列表', 'data-testid': `${testIdPrefix}-tree` },
+              visibleRows.length === 0
+                ? h('div', { style: { padding: '8px', fontSize: '11.5px', opacity: 0.7, textAlign: 'center' } }, '未找到匹配的文件夹')
+                : visibleRows.map(({ node, depth }) => {
+                  const canPick = Boolean(node.selectable);
+                  const isSel = Boolean(selectedFolder?.id && selectedFolder.id === node.id);
+                  const padLeft = cleanKw ? 8 : Math.min(8 + depth * 14, 72);
+                  return h(
+                    'button',
+                    {
+                      key: node.id || node.path,
+                      type: 'button',
+                      role: 'option',
+                      'aria-selected': isSel,
+                      disabled: !canPick || disabled,
+                      className: `${nodeClass}${isSel ? ' selected' : ''}${!canPick ? ' disabled' : ''}`,
+                      style: { paddingLeft: `${padLeft}px` },
+                      'data-testid': `${testIdPrefix}-node-${node.id}`,
+                      onClick: () => {
+                        if (!canPick || disabled) return;
+                        onSelect({ id: node.id, name: node.name, path: node.path });
+                        setExpanded(false);
+                      },
+                    },
+                    h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, cleanKw ? (node.path || node.name) : node.name),
+                    h(
+                      'span',
+                      { style: { fontSize: '10.5px', opacity: 0.72, flexShrink: 0 } },
+                      isSel ? '已选' : (canPick ? '' : '无权'),
+                    ),
+                  );
+                }),
+            ),
+          )
+          : null,
+      );
+    }
+
+    function RdpDocUploadModal({ onClose, onUploaded }) {
+      const dialogRef = useRef(null);
+      const fileInputRef = useRef(null);
+      const [metaLoading, setMetaLoading] = useState(true);
+      const [metaError, setMetaError] = useState('');
+      const [uploadMeta, setUploadMeta] = useState(null);
+      const [selectedFolder, setSelectedFolder] = useState({ id: '', name: '业务需求文档', path: '/业务需求文档' });
+      const [selectedFile, setSelectedFile] = useState(null);
+      const [uploading, setUploading] = useState(false);
+      const [errorMsg, setErrorMsg] = useState('');
+
+      useDialogA11y({ open: true, onClose, busy: uploading, containerRef: dialogRef });
+
+      const loadMeta = useCallback(async () => {
+        setMetaLoading(true);
+        setMetaError('');
+        try {
+          const res = await workbenchApi.getRmpUploadMeta();
+          setUploadMeta(res);
+          if (res?.defaultFolder) {
+            setSelectedFolder(res.defaultFolder);
+          }
+        } catch (err) {
+          setMetaError(err?.message || '读取 RDP 目录树失败');
+        } finally {
+          setMetaLoading(false);
+        }
+      }, []);
+
+      useEffect(() => {
+        void loadMeta();
+      }, [loadMeta]);
+
+      const maxMb = Number(uploadMeta?.maxFileSizeMb) || 100;
+      const maxBytes = Number(uploadMeta?.maxFileSizeBytes) || (maxMb * 1024 * 1024);
+
+      const handlePickFile = (file) => {
+        setErrorMsg('');
+        if (!file) return;
+        const name = String(file.name ?? '').trim();
+        const dotIdx = name.lastIndexOf('.');
+        const ext = dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : '';
+        if (!BIZ_DOC_UPLOAD_EXTS.includes(ext)) {
+          setSelectedFile(null);
+          setErrorMsg(`业务需求说明书仅支持 ${BIZ_DOC_UPLOAD_EXTS.join(' / ')} 格式`);
+          return;
+        }
+        const size = Number(file.size ?? 0);
+        if (size <= 0) {
+          setSelectedFile(null);
+          setErrorMsg('所选文档为空文件（0 字节），请重新选择');
+          return;
+        }
+        if (size > maxBytes) {
+          setSelectedFile(null);
+          setErrorMsg(`文档体积超过上限（最大 ${maxMb} MB）`);
+          return;
+        }
+        setSelectedFile(file);
+      };
+
+      const handleSubmit = async () => {
+        if (!selectedFile || uploading) return;
+        setUploading(true);
+        setErrorMsg('');
+        try {
+          const res = await workbenchApi.uploadBusinessReqDoc({
+            file: selectedFile,
+            fileName: selectedFile.name,
+            folderId: selectedFolder?.id || '',
+            aiDocFlag: false,
+          });
+          if (typeof onUploaded === 'function') {
+            onUploaded(res);
+          }
+          if (typeof onClose === 'function') {
+            onClose();
+          }
+        } catch (err) {
+          setErrorMsg(err?.message || '上传失败，请稍后重试');
+        } finally {
+          setUploading(false);
+        }
+      };
+
+      return h(
+        'div',
+        {
+          className: 'heluo-wb-modal-backdrop',
+          'data-testid': 'wb-rdp-upload-modal',
+          onMouseDown: (e) => {
+            if (e.target === e.currentTarget && !uploading) onClose();
+          },
+        },
+        h(
+          'div',
+          { ref: dialogRef, tabIndex: -1, className: 'heluo-wb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '上传业务需求文档' },
+          h(
+            'div',
+            { className: 'heluo-wb-modal-head' },
+            h('span', null, '上传业务需求文档'),
+            h('button', { type: 'button', className: 'heluo-wb-modal-close', disabled: uploading, onClick: onClose, 'aria-label': '关闭' }, '×'),
+          ),
+          h(
+            'div',
+            { className: 'heluo-wb-modal-body' },
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+              h(
+                'div',
+                { style: { fontSize: '12px', fontWeight: 600, color: 'var(--wb-text)', display: 'flex', justifyContent: 'space-between', gap: '6px' } },
+                h('span', null, '选择本地文档 *'),
+                h('span', { style: { fontWeight: 400, fontSize: '11px', color: 'var(--wb-text-muted)' } }, `支持 .doc/.docx/.wps（上限 ${maxMb} MB）`),
+              ),
+              h('input', {
+                ref: fileInputRef,
+                type: 'file',
+                accept: '.doc,.docx,.wps',
+                style: { display: 'none' },
+                'data-testid': 'wb-rdp-upload-file-input',
+                onChange: (e) => {
+                  const f = e?.target?.files?.[0] ?? null;
+                  handlePickFile(f);
+                },
+              }),
+              h(
+                'div',
+                {
+                  className: `heluo-wb-upload-zone${selectedFile ? ' has-file' : ''}`,
+                  'data-testid': 'wb-rdp-upload-dropzone',
+                  onClick: () => {
+                    if (!uploading) fileInputRef.current?.click?.();
+                  },
+                  onDragOver: (e) => {
+                    e?.preventDefault?.();
+                  },
+                  onDrop: (e) => {
+                    e?.preventDefault?.();
+                    if (uploading) return;
+                    const f = e?.dataTransfer?.files?.[0] ?? null;
+                    handlePickFile(f);
+                  },
+                },
+                selectedFile
+                  ? h(
+                    React.Fragment,
+                    null,
+                    h('strong', { style: { fontSize: '12.5px', color: 'var(--wb-text)' } }, selectedFile.name),
+                    h('span', { style: { fontSize: '11px', color: 'var(--wb-text-muted)' } }, `${formatByteSize(selectedFile.size)} · 点击可重新选择`),
+                  )
+                  : h(
+                    React.Fragment,
+                    null,
+                    h('span', { style: { fontSize: '12.5px', fontWeight: 600, color: 'var(--wb-text)' } }, '点击选择或拖拽业务需求文档至此'),
+                    h('span', { style: { fontSize: '11px', color: 'var(--wb-text-muted)' } }, '上传前请确认 Word 未开启修订模式'),
+                  ),
+              ),
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+              h('div', { style: { fontSize: '12px', fontWeight: 600, color: 'var(--wb-text)' } }, '所属文件夹 *（默认 /业务需求文档，可更改）'),
+              h(RdpFolderPicker, {
+                folderTree: uploadMeta?.folderTree ?? null,
+                selectedFolder,
+                onSelect: setSelectedFolder,
+                loading: metaLoading,
+                error: metaError,
+                onRetry: () => void loadMeta(),
+                disabled: uploading,
+                testIdPrefix: 'wb-rdp-upload-folder',
+              }),
+            ),
+            errorMsg
+              ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 }, 'data-testid': 'wb-rdp-upload-error' }, errorMsg)
+              : null,
+          ),
+          h(
+            'div',
+            { className: 'heluo-wb-modal-foot' },
+            h(
+              'button',
+              { type: 'button', className: 'heluo-wb-btn-sm', disabled: uploading, onClick: onClose },
+              '取消',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-btn-sm heluo-wb-btn-primary',
+                'data-testid': 'wb-rdp-upload-submit',
+                disabled: uploading || metaLoading || !selectedFile,
+                onClick: handleSubmit,
+              },
+              uploading ? '上传中…' : '确认上传',
+            ),
+          ),
+        ),
+      );
+    }
+
+    function formatRdpCompactTime(raw) {
+      const s = String(raw ?? '').trim();
+      const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/u.exec(s);
+      if (m) return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}`;
+      return s;
+    }
+
+    function RdpDocPublishModal({ doc, onClose, onPublished }) {
+      const dialogRef = useRef(null);
+      const [loadingVersions, setLoadingVersions] = useState(true);
+      const [versionsError, setVersionsError] = useState('');
+      const [versionInfo, setVersionInfo] = useState(null);
+      const [descr, setDescr] = useState('');
+      const [publishing, setPublishing] = useState(false);
+      const [errorMsg, setErrorMsg] = useState('');
+
+      useDialogA11y({ open: true, onClose, busy: publishing, containerRef: dialogRef });
+
+      const docId = String(doc?.docId ?? '').trim();
+      const reqDocId = String(doc?.iid ?? '').trim();
+
+      const loadVersions = useCallback(async () => {
+        if (!docId) return;
+        setLoadingVersions(true);
+        setVersionsError('');
+        try {
+          const res = await workbenchApi.getRmpDocVersions(docId);
+          setVersionInfo(res);
+        } catch (err) {
+          setVersionsError(err?.message || '读取文档版本历史失败');
+        } finally {
+          setLoadingVersions(false);
+        }
+      }, [docId]);
+
+      useEffect(() => {
+        void loadVersions();
+      }, [loadVersions]);
+
+      const handlePublish = async () => {
+        if (!docId || publishing) return;
+        setPublishing(true);
+        setErrorMsg('');
+        try {
+          const res = await workbenchApi.publishRmpDocVersion(docId, {
+            reqDocId,
+            docverdescr: descr.trim(),
+          });
+          if (typeof onPublished === 'function') {
+            onPublished(res, doc);
+          }
+          if (typeof onClose === 'function') {
+            onClose();
+          }
+        } catch (err) {
+          setErrorMsg(err?.message || '文档发版失败，请稍后重试');
+        } finally {
+          setPublishing(false);
+        }
+      };
+
+      const versions = Array.isArray(versionInfo?.versions) ? versionInfo.versions : [];
+      const draftVer = versionInfo?.draft?.version || '0.0.1';
+      const latestPubVer = versionInfo?.latestPublishedVersion || doc?.lastPubVersion || '';
+
+      return h(
+        'div',
+        {
+          className: 'heluo-wb-modal-backdrop',
+          'data-testid': 'wb-rdp-publish-modal',
+          onMouseDown: (e) => {
+            if (e.target === e.currentTarget && !publishing) onClose();
+          },
+        },
+        h(
+          'div',
+          { ref: dialogRef, tabIndex: -1, className: 'heluo-wb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '业务需求文档发版' },
+          h(
+            'div',
+            { className: 'heluo-wb-modal-head' },
+            h('span', null, '文档发版'),
+            h('button', { type: 'button', className: 'heluo-wb-modal-close', disabled: publishing, onClick: onClose, 'aria-label': '关闭' }, '×'),
+          ),
+          h(
+            'div',
+            { className: 'heluo-wb-modal-body' },
+            h(
+              'div',
+              { className: 'heluo-wb-ver-summary', 'data-testid': 'wb-rdp-publish-summary' },
+              h('strong', { style: { fontSize: '12.5px', flex: '1 1 100%' } }, doc?.name || '未命名需求文档'),
+              doc?.code ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, doc.code) : null,
+              doc?.statusName ? h('span', { className: `heluo-wb-tag ${stateTagClass(doc.statusName)}` }, doc.statusName) : null,
+              h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, `草稿 v${draftVer}`),
+              latestPubVer
+                ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue', 'data-testid': 'wb-rdp-publish-latest-ver' }, `最新已发 v${latestPubVer}`)
+                : h('span', { className: 'heluo-wb-tag heluo-wb-tag-amber' }, '尚未发版（首版 0.1.0）'),
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+              h(
+                'div',
+                { style: { fontSize: '12px', fontWeight: 600, color: 'var(--wb-text)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+                h('span', null, `历史发版记录（${versions.length}）`),
+                versionsError
+                  ? h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: loadingVersions, onClick: () => void loadVersions() }, '重试')
+                  : null,
+              ),
+              loadingVersions
+                ? h('div', { className: 'heluo-wb-empty', style: { padding: '10px' }, 'data-testid': 'wb-rdp-publish-loading' }, '正在加载版本记录…')
+                : (versionsError
+                  ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-warn', style: { margin: 0 } }, versionsError)
+                  : (versions.length === 0
+                    ? h('div', { className: 'heluo-wb-empty', style: { padding: '10px' }, 'data-testid': 'wb-rdp-publish-empty-vers' }, '暂无历史发版记录，确认后将按标准规则发布 0.1.0 正式版本并解锁 OA审批。')
+                    : h(
+                      'div',
+                      { className: 'heluo-wb-ver-list', 'data-testid': 'wb-rdp-publish-ver-list' },
+                      versions.map((ver, idx) =>
+                        h(
+                          'div',
+                          { key: ver.docVerId || `${ver.version}-${idx}`, className: 'heluo-wb-ver-row', 'data-testid': `wb-rdp-ver-row-${ver.version || idx}` },
+                          h(
+                            'div',
+                            { className: 'heluo-wb-ver-row-head' },
+                            h(
+                              'div',
+                              { style: { display: 'inline-flex', alignItems: 'center', gap: '5px' } },
+                              h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue' }, `v${ver.version || '--'}`),
+                              ver.distributeTypeLabel ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, ver.distributeTypeLabel) : null,
+                            ),
+                            h(
+                              'span',
+                              { style: { fontSize: '11px', color: 'var(--wb-text-muted)' } },
+                              [ver.creatorName, formatRdpCompactTime(ver.createdTime)].filter(Boolean).join(' · '),
+                            ),
+                          ),
+                          ver.distributeDes ? h('div', { className: 'heluo-wb-ver-desc' }, ver.distributeDes) : null,
+                          ver.description ? h('div', { className: 'heluo-wb-ver-desc' }, `说明：${ver.description}`) : null,
+                        ),
+                      ),
+                    ))),
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+              h('label', { style: { fontSize: '12px', fontWeight: 600, color: 'var(--wb-text)' } }, '版本说明（选填）'),
+              h('textarea', {
+                className: 'heluo-wb-textarea',
+                rows: 3,
+                maxLength: 500,
+                disabled: publishing,
+                'data-testid': 'wb-rdp-publish-descr',
+                placeholder: '选填：记录本次发版的核心变更点，留空也可直接发版',
+                value: descr,
+                onChange: (e) => setDescr(e?.target?.value ?? ''),
+              }),
+            ),
+            errorMsg
+              ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 }, 'data-testid': 'wb-rdp-publish-error' }, errorMsg)
+              : null,
+          ),
+          h(
+            'div',
+            { className: 'heluo-wb-modal-foot' },
+            h(
+              'button',
+              { type: 'button', className: 'heluo-wb-btn-sm', disabled: publishing, onClick: onClose },
+              '取消',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-btn-sm heluo-wb-btn-primary',
+                'data-testid': 'wb-rdp-publish-submit',
+                disabled: publishing || !docId,
+                onClick: handlePublish,
+              },
+              publishing ? '发版中…' : '确认发版',
+            ),
+          ),
+        ),
+      );
+    }
+
+    function isBusinessReqDocItem(doc) {
+      if (!doc || typeof doc !== 'object') return false;
+      const dtCode = String(doc.docTypeCode ?? doc.idoc_typevpval ?? '').trim();
+      if (dtCode === '1') return true;
+      const dt = String(doc.docType ?? doc.idoc_type ?? '').trim();
+      return /业务需求/u.test(dt);
+    }
+
+    const oaSubmittedListeners = new Set();
+    const oaSubmittedByDraftId = new Map();
+
+    function notifyOaSubmitted(payload) {
+      for (const fn of [...oaSubmittedListeners]) {
+        try { fn(payload); } catch {}
+      }
+    }
+
+    function subscribeOaSubmitted(fn) {
+      if (typeof fn !== 'function') return () => {};
+      oaSubmittedListeners.add(fn);
+      return () => oaSubmittedListeners.delete(fn);
+    }
+
+    function rememberOaSubmitted(draftId, result) {
+      const key = String(draftId ?? '').trim();
+      if (!key) return;
+      if (oaSubmittedByDraftId.size >= 100) {
+        const oldest = oaSubmittedByDraftId.keys().next().value;
+        if (oldest !== undefined) oaSubmittedByDraftId.delete(oldest);
+      }
+      oaSubmittedByDraftId.set(key, result);
+    }
+
+    function extractBusReqIdFromError(err) {
+      const direct = String(err?.busReqId ?? err?.details?.busReqId ?? '').trim();
+      if (direct) return direct;
+      const msg = String(err?.message ?? '');
+      const m = msg.match(/busReqId[:：\s]+([A-Za-z0-9_-]+)/u);
+      return m ? m[1] : '';
+    }
+
     function RequirementDomain({
       reqData,
+      myDocsData,
       subTab,
       onSubTabChange,
+      myDocScope,
+      myDocSearch,
+      onMyDocScopeChange,
+      onMyDocSearchChange,
+      onMyDocSearchSubmit,
+      onMyDocSearchClear,
+      onMyDocLoadMore,
+      onMyDocRetry,
+      selectedOaDocs = [],
+      onToggleOaDocSelect,
+      onClearOaDocSelection,
+      onTriggerOaApprove,
+      handoffTip = '',
+      handoffAnchor = null,
+      onDismissHandoffTip,
+      onOpenDocUpload,
+      onOpenDocPublish,
+      busyAction = false,
       reqListView,
       search,
       onSearchChange,
@@ -3256,29 +4606,39 @@ ${CFG_CSS}`;
       const dopLabel = brandLabels?.dopPlatformName || 'DOP';
       const reqItems = Array.isArray(reqData?.requirements?.items) ? reqData.requirements.items : [];
       const storyItems = Array.isArray(reqData?.stories?.items) ? reqData.stories.items : [];
+      const rawDocItems = Array.isArray(myDocsData?.items) ? myDocsData.items : [];
+      const docItems = rawDocItems.filter(isBusinessReqDocItem);
+      const filteredOutDocCount = rawDocItems.length - docItems.length;
+      const docHasMore = Boolean(myDocsData?.hasMore);
+      const rawDocTotal = Number.isFinite(Number(myDocsData?.totalRows)) ? Number(myDocsData.totalRows) : rawDocItems.length;
+      const docTotal = docHasMore
+        ? Math.max(docItems.length, rawDocTotal - filteredOutDocCount)
+        : docItems.length;
       const reqTotal = reqData?.requirements?.totalItems ?? reqItems.length;
       const storyTotal = reqData?.stories?.totalItems ?? storyItems.length;
+      const rdpPortalHref = sanitizePortalHref(myDocsData?.portalUrl);
+      const docLoading = Boolean(myDocsData?.loading);
+      const docLoadingMore = Boolean(myDocsData?.loadingMore);
+      const docError = String(myDocsData?.error ?? '');
 
       return h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', gap: '9px' } },
         h(
           'div',
-          { className: 'heluo-wb-quick-single' },
+          { className: 'heluo-wb-subtabs', role: 'tablist', 'aria-label': '需求子页签' },
           h(
             'button',
             {
               type: 'button',
-              className: 'heluo-wb-quick-btn',
-              onClick: onOpenClarify,
-              'data-testid': 'wb-req-clarify-btn',
+              role: 'tab',
+              'aria-selected': subTab === 'docs',
+              'data-testid': 'wb-subtab-docs',
+              className: `heluo-wb-subtab${subTab === 'docs' ? ' active' : ''}`,
+              onClick: () => onSubTabChange('docs'),
             },
-            '需求澄清与编写',
+            `我的需求文档 (${docTotal})`,
           ),
-        ),
-        h(
-          'div',
-          { className: 'heluo-wb-subtabs', role: 'tablist', 'aria-label': '需求子页签' },
           h(
             'button',
             {
@@ -3304,7 +4664,337 @@ ${CFG_CSS}`;
             `我的用户故事 (${storyTotal})`,
           ),
         ),
-        subTab === 'reqs'
+        subTab === 'docs'
+          ? h(
+            React.Fragment,
+            null,
+            h(
+              'div',
+              { className: 'heluo-wb-filter-bar', style: { position: 'relative' } },
+              h(
+                'div',
+                { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } },
+                h(SegmentedSwitch, {
+                  options: [
+                    { key: 'mine', label: '我负责的' },
+                    { key: 'assigned', label: '分给我的' },
+                    { key: 'all', label: '全部' },
+                  ],
+                  value: myDocScope,
+                  onChange: onMyDocScopeChange,
+                  testIdPrefix: 'wb-mydoc-scope',
+                }),
+                h(
+                  'div',
+                  { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-ai-tech-btn',
+                      'data-testid': 'wb-req-clarify-btn',
+                      onClick: onOpenClarify,
+                    },
+                    h(
+                      'svg',
+                      { width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                      h('path', {
+                        d: 'M8 1.5l1.45 3.95L13.5 7l-4.05 1.55L8 12.5l-1.45-3.95L2.5 7l4.05-1.55L8 1.5zm4.6 8.3l.65 1.75 1.75.65-1.75.65-.65 1.75-.65-1.75-1.75-.65 1.75-.65.65-1.75z',
+                        fill: 'currentColor',
+                      }),
+                    ),
+                    '智能生成业需文档',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm',
+                      'data-testid': 'wb-mydoc-upload-btn',
+                      onClick: onOpenDocUpload,
+                    },
+                    '上传文档',
+                  ),
+                  rdpPortalHref
+                    ? h(
+                      'a',
+                      {
+                        href: rdpPortalHref,
+                        target: '_blank',
+                        rel: 'noopener noreferrer',
+                        className: 'heluo-wb-sso-link',
+                        'data-testid': 'wb-mydoc-portal-btn',
+                        onClick: (e) => {
+                          e.preventDefault();
+                          openExternalUrl(rdpPortalHref);
+                        },
+                      },
+                      '需求平台 ↗',
+                    )
+                    : null,
+                ),
+              ),
+              h(
+                'div',
+                { className: 'heluo-wb-search-row' },
+                h('input', {
+                  type: 'search',
+                  className: 'heluo-wb-input',
+                  'data-testid': 'wb-mydoc-search',
+                  placeholder: '输入需求文档名称…',
+                  value: myDocSearch,
+                  onChange: (e) => onMyDocSearchChange(e.target.value),
+                  onKeyDown: (e) => {
+                    if (e.key === 'Enter') onMyDocSearchSubmit();
+                  },
+                }),
+                myDocSearch
+                  ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm',
+                      style: { height: '30px' },
+                      'data-testid': 'wb-mydoc-search-clear',
+                      'aria-label': '清空文档搜索',
+                      disabled: docLoading,
+                      onClick: onMyDocSearchClear,
+                    },
+                    '清空',
+                  )
+                  : null,
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-wb-btn-sm',
+                    style: { height: '30px' },
+                    'data-testid': 'wb-mydoc-search-btn',
+                    onClick: onMyDocSearchSubmit,
+                    disabled: docLoading,
+                  },
+                  '搜索',
+                ),
+              ),
+              handoffTip && handoffAnchor?.target === 'batch-oa'
+                ? h(DraftHandoffCue, {
+                  text: handoffTip,
+                  pulseKey: `${handoffAnchor?.seq || 0}:${handoffTip}`,
+                  testId: 'wb-handoff-banner',
+                  floating: true,
+                  placement: 'bottom-right',
+                  autoFadeMs: 4500,
+                  onDismiss: onDismissHandoffTip,
+                })
+                : null,
+            ),
+            docError
+              ? h(
+                'div',
+                { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 }, 'data-testid': 'wb-mydoc-error' },
+                h('span', null, docError),
+                h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: onMyDocRetry }, '重试'),
+              )
+              : null,
+            Array.isArray(selectedOaDocs) && selectedOaDocs.length > 0
+              ? h(
+                'div',
+                { className: 'heluo-wb-oa-batch', 'data-testid': 'wb-mydoc-oa-batch-bar' },
+                h('span', null, `已选 ${selectedOaDocs.length} 份文档`),
+                h(
+                  'div',
+                  { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm',
+                      'data-testid': 'wb-mydoc-oa-batch-clear',
+                      disabled: busyAction,
+                      onClick: onClearOaDocSelection,
+                    },
+                    '清空',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm heluo-wb-btn-primary',
+                      'data-testid': 'wb-mydoc-oa-batch-submit',
+                      disabled: busyAction,
+                      onClick: () => onTriggerOaApprove && onTriggerOaApprove(selectedOaDocs, { target: 'batch-oa' }),
+                    },
+                    '批量OA审批',
+                  ),
+                ),
+              )
+              : null,
+            docLoading && docItems.length === 0
+              ? h('div', { className: 'heluo-wb-empty' }, '正在加载需求文档…')
+              : (docItems.length === 0
+                ? h(
+                  'div',
+                  { className: 'heluo-wb-empty', 'data-testid': 'wb-mydoc-empty' },
+                  myDocScope === 'assigned'
+                    ? '当前暂无分给我的在办编写任务文档'
+                    : '暂无符合条件的需求文档',
+                )
+                : h(
+                  React.Fragment,
+                  null,
+                  docItems.map((doc, idx) => {
+                    const docHref = sanitizePortalHref(doc.portalUrl);
+                    const rowKey = doc.docId || doc.iid || doc.code || `doc-${idx}`;
+                    const ownerLabel = doc.ownerName || doc.currentHandler;
+                    const canProposeOa = Boolean(doc.oaProposable && doc.docId);
+                    const isSelected = canProposeOa
+                      && Array.isArray(selectedOaDocs)
+                      && selectedOaDocs.some((item) => item.docId === doc.docId);
+                    const publishLabel = (() => {
+                      const explicit = String(doc.publishStatusLabel ?? '').trim();
+                      if (explicit && explicit !== '已入库') return explicit;
+                      const raw = String(doc.statusName ?? '').trim();
+                      const lastPub = String(doc.lastPubVersion ?? '').trim();
+                      const ver = String(doc.version ?? '').trim();
+                      if (raw === '已发版' || lastPub !== '') return '已发版';
+                      if (raw === '草稿' || raw === '编写中' || raw === '已入库' || ver === '0.0.1') return '草稿';
+                      return raw;
+                    })();
+                    const oaLabel = (() => {
+                      const raw = String(doc.oaStateLabel ?? '').trim();
+                      if (!raw) return '';
+                      if (raw === '未提出') return 'OA未提出';
+                      if (raw === '已提出') return 'OA已提出';
+                      return raw;
+                    })();
+                    const oaTagCls = oaLabel === 'OA已提出'
+                      ? 'heluo-wb-tag-green'
+                      : (oaLabel === 'OA未提出' ? 'heluo-wb-tag-amber' : 'heluo-wb-tag-gray');
+                    const pubTagCls = publishLabel === '已发版'
+                      ? 'heluo-wb-tag-blue'
+                      : (publishLabel === '草稿' ? 'heluo-wb-tag-purple' : 'heluo-wb-tag-gray');
+                    return h(
+                      'div',
+                      {
+                        key: rowKey,
+                        className: `heluo-wb-item${isSelected ? ' selected' : ''}`,
+                        'data-testid': `wb-mydoc-item-${rowKey}`,
+                      },
+                      h(
+                        'div',
+                        { className: 'heluo-wb-item-top' },
+                        h(
+                          'div',
+                          { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+                          canProposeOa
+                            ? h('input', {
+                              type: 'checkbox',
+                              className: 'heluo-wb-doc-chk',
+                              'data-testid': `wb-mydoc-chk-${rowKey}`,
+                              'aria-label': `选择文档 ${doc.name || rowKey}`,
+                              checked: isSelected,
+                              onChange: () => onToggleOaDocSelect && onToggleOaDocSelect(doc),
+                            })
+                            : null,
+                          h('span', { className: 'heluo-wb-item-code' }, doc.code || doc.docId || '--'),
+                        ),
+                        h(
+                          'div',
+                          { style: { display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', justifyContent: 'flex-end' } },
+                          oaLabel
+                            ? h('span', { className: `heluo-wb-tag ${oaTagCls}`, 'data-testid': `wb-mydoc-oa-tag-${rowKey}` }, oaLabel)
+                            : null,
+                          publishLabel
+                            ? h('span', { className: `heluo-wb-tag ${pubTagCls}`, 'data-testid': `wb-mydoc-pub-tag-${rowKey}` }, publishLabel)
+                            : null,
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { className: 'heluo-wb-item-title' },
+                        docHref
+                          ? h(
+                            'a',
+                            {
+                              href: docHref,
+                              target: '_blank',
+                              rel: 'noopener noreferrer',
+                              className: 'heluo-wb-link',
+                              'data-testid': `wb-mydoc-link-${rowKey}`,
+                              onClick: (e) => {
+                                e.preventDefault();
+                                openExternalUrl(docHref);
+                              },
+                            },
+                            doc.name || '未命名需求文档',
+                            ' ↗',
+                          )
+                          : (doc.name || '未命名需求文档'),
+                      ),
+                      h(
+                        'div',
+                        { className: 'heluo-wb-item-meta' },
+                        doc.version ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue' }, `v${doc.version}`) : null,
+                        ownerLabel ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-purple' }, `负责人: ${ownerLabel}`) : null,
+                        doc.departmentName ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, doc.departmentName) : null,
+                        doc.modifiedDate ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, doc.modifiedDate) : null,
+                      ),
+                      canProposeOa
+                        ? h(
+                          'div',
+                          { className: 'heluo-wb-item-actions', style: { justifyContent: 'flex-end' } },
+                          h(
+                            'span',
+                            { className: 'heluo-wb-cue-anchor' },
+                            handoffTip && handoffAnchor?.target === 'doc-oa' && handoffAnchor?.key === doc.docId
+                              ? h(DraftHandoffCue, {
+                                text: handoffTip,
+                                pulseKey: `${handoffAnchor?.seq || 0}:${doc.docId}`,
+                                testId: 'wb-handoff-banner',
+                                floating: true,
+                                placement: 'left',
+                                autoFadeMs: 4500,
+                                onDismiss: onDismissHandoffTip,
+                              })
+                              : null,
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'heluo-wb-btn-sm',
+                                'data-testid': `wb-mydoc-oa-btn-${rowKey}`,
+                                disabled: busyAction,
+                                onClick: () => onTriggerOaApprove && onTriggerOaApprove([doc], { target: 'doc-oa', key: doc.docId }),
+                              },
+                              'OA审批',
+                            ),
+                          ),
+                        )
+                        : null,
+                    );
+                  }),
+                  docHasMore
+                    ? h(
+                      'div',
+                      { style: { display: 'flex', justifyContent: 'center', paddingTop: '2px' } },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'heluo-wb-btn-sm',
+                          'data-testid': 'wb-mydoc-load-more',
+                          disabled: docLoadingMore,
+                          onClick: onMyDocLoadMore,
+                        },
+                        docLoadingMore
+                          ? '正在加载…'
+                          : (myDocScope === 'assigned' ? '继续扫描更多' : '加载更多'),
+                      ),
+                    )
+                    : null,
+                )),
+          )
+          : (subTab === 'reqs'
           ? h(
             React.Fragment,
             null,
@@ -3492,7 +5182,7 @@ ${CFG_CSS}`;
               );
             }),
               ),
-          ),
+          )),
       );
     }
 
@@ -4291,6 +5981,3184 @@ ${CFG_CSS}`;
             ),
           ),
         ),
+      );
+    }
+
+    function formatDurationCompact(ms) {
+      const sec = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+      if (sec < 60) return `${sec}s`;
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return s > 0 ? `${m}分${s}秒` : `${m}分钟`;
+    }
+
+    function flattenFolderNodes(nodes, depth = 0, out = []) {
+      if (!Array.isArray(nodes)) return out;
+      for (const n of nodes) {
+        if (!n || typeof n !== 'object') continue;
+        out.push({ ...n, depth });
+        const kids = Array.isArray(n.children) ? n.children : (Array.isArray(n.childFolders) ? n.childFolders : []);
+        if (kids.length > 0) {
+          flattenFolderNodes(kids, depth + 1, out);
+        }
+      }
+      return out;
+    }
+
+    const DOCGEN_STEP_META = Object.freeze([
+      { key: 'define', label: '1.定义主题' },
+      { key: 'analyze', label: '2.需求分析' },
+      { key: 'outline', label: '3.构建大纲' },
+      { key: 'draft', label: '4.生成初稿' },
+    ]);
+
+    const DOCGEN_REGEN_QUICK_ACTIONS = Object.freeze([
+      { mode: 'expand', label: '扩写' },
+      { mode: 'shorten', label: '精简' },
+      { mode: 'polish', label: '润色' },
+      { mode: 'proofread', label: '纠错' },
+      { mode: 'add_table', label: '补充表格' },
+    ]);
+
+    const DOCGEN_GENERIC_THEME_SKELETON = [
+      '请作为资深业务产品经理，为我编写一份【业务/产品名称】业务需求说明书。关键诉求包含：',
+      '1、基本信息：产品名称【XX】、适用渠道【移动端/Web端/服务台等】、面向客群【XX】、关联系统【XX】；',
+      '2、背景与目标：明确当前业务痛点，业务目标需可量化（如通过率提升至 XX%、处理时长缩短至 XX）；',
+      '3、核心功能：按用户操作流程拆分功能点（如申请、校验、审批、签约、执行、查询与异常处理）；',
+      '4、专项与非功能要求：综合考虑收费/凭证/核算规则、数据埋点指标、合规风控、性能、安全与多端兼容性。',
+    ].join('\n');
+
+    const RECENT_THEMES_STORAGE_KEY = 'heluo.wb.docgen.recentThemes.v1';
+    const recentDocgenThemes = (() => {
+      try {
+        const raw = globalThis.localStorage?.getItem?.(RECENT_THEMES_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed)
+          ? parsed.map((s) => String(s ?? '').trim()).filter(Boolean).slice(0, 5)
+          : [];
+      } catch {
+        return [];
+      }
+    })();
+
+    function pushRecentDocgenTheme(text) {
+      const clean = String(text ?? '').trim();
+      if (!clean) return;
+      const idx = recentDocgenThemes.indexOf(clean);
+      if (idx >= 0) recentDocgenThemes.splice(idx, 1);
+      recentDocgenThemes.unshift(clean);
+      if (recentDocgenThemes.length > 5) recentDocgenThemes.length = 5;
+      try {
+        globalThis.localStorage?.setItem?.(RECENT_THEMES_STORAGE_KEY, JSON.stringify(recentDocgenThemes));
+      } catch {
+        // 无 localStorage 时退回进程内存
+      }
+    }
+
+    function normalizeDocgenStepKey(raw) {
+      const s = String(raw ?? '').trim();
+      if (s === 'define' || s === 'analyze' || s === 'outline' || s === 'draft') return s;
+      if (s === 'clarify_outline') return 'outline';
+      if (s === 'draft_polish' || s === 'deliver_land') return 'draft';
+      return 'define';
+    }
+
+    function cloneTablesForEdit(rawTables) {
+      if (!Array.isArray(rawTables)) return [];
+      return rawTables
+        .filter((t) => t && typeof t === 'object')
+        .map((t) => ({
+          caption: String(t.caption ?? ''),
+          headers: Array.isArray(t.headers) ? t.headers.map((x) => String(x ?? '')) : [],
+          rows: Array.isArray(t.rows)
+            ? t.rows.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '')) : [String(r ?? '')]))
+            : [],
+        }));
+    }
+
+    function cloneImagesForEdit(rawImages) {
+      if (!Array.isArray(rawImages)) return [];
+      return rawImages
+        .filter((img) => img && typeof img === 'object' && img.assetId)
+        .map((img) => ({
+          assetId: String(img.assetId),
+          caption: String(img.caption ?? ''),
+          fileName: String(img.fileName ?? ''),
+          mimeType: String(img.mimeType ?? 'image/png'),
+          widthPx: Number(img.widthPx) || 0,
+          heightPx: Number(img.heightPx) || 0,
+        }));
+    }
+
+    function renderChapterTable(tbl, keyPrefix) {
+      if (!tbl || typeof tbl !== 'object') return null;
+      const headers = Array.isArray(tbl.headers) ? tbl.headers : [];
+      const rows = Array.isArray(tbl.rows) ? tbl.rows : [];
+      if (headers.length === 0 && rows.length === 0) return null;
+      return h(
+        'div',
+        { key: keyPrefix, style: { overflowX: 'auto' } },
+        tbl.caption ? h('div', { style: { fontSize: '11.5px', fontWeight: 600, color: 'var(--wb-text-sub)', marginBottom: '3px' } }, tbl.caption) : null,
+        h(
+          'table',
+          { className: 'heluo-wb-dg-table' },
+          headers.length > 0
+            ? h('thead', null, h('tr', null, headers.map((col, ci) => h('th', { key: `${keyPrefix}-h-${ci}` }, String(col ?? '')))))
+            : null,
+          rows.length > 0
+            ? h(
+              'tbody',
+              null,
+              rows.map((row, ri) =>
+                h(
+                  'tr',
+                  { key: `${keyPrefix}-r-${ri}` },
+                  (Array.isArray(row) ? row : [row]).map((cell, ci) => h('td', { key: `${keyPrefix}-c-${ri}-${ci}` }, String(cell ?? ''))),
+                ),
+              ),
+            )
+            : null,
+        ),
+      );
+    }
+
+    const docgenAssetUrlCache = new Map();
+
+    function DocgenAssetImage({
+      sessionId,
+      image,
+      canMoveUp = false,
+      canMoveDown = false,
+      onMoveUp,
+      onMoveDown,
+      onChangeCaption,
+      onRemove,
+    }) {
+      const cacheKey = `${sessionId}:${image.assetId}`;
+      const [blobUrl, setBlobUrl] = useState(() => docgenAssetUrlCache.get(cacheKey) || '');
+
+      useEffect(() => {
+        if (!sessionId || !image?.assetId) return undefined;
+        if (docgenAssetUrlCache.has(cacheKey)) {
+          setBlobUrl(docgenAssetUrlCache.get(cacheKey));
+          return undefined;
+        }
+        let cancelled = false;
+        void workbenchApi.fetchDocgenAssetBlobUrl(sessionId, image.assetId)
+          .then((url) => {
+            if (!cancelled && url) {
+              docgenAssetUrlCache.set(cacheKey, url);
+              setBlobUrl(url);
+            }
+          })
+          .catch(() => {});
+        return () => { cancelled = true; };
+      }, [sessionId, image?.assetId, cacheKey]);
+
+      return h(
+        'div',
+        { className: 'heluo-wb-dg-img-card', 'data-testid': `wb-dg-img-${image.assetId}` },
+        blobUrl
+          ? h('img', { src: blobUrl, alt: image.caption || image.fileName || '需求插图' })
+          : h('div', { style: { fontSize: '11.5px', color: 'var(--wb-text-muted)', padding: '10px' } }, `🖼 ${image.fileName || image.assetId}`),
+        h(
+          'div',
+          { style: { width: '100%', display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' } },
+          h('input', {
+            className: 'heluo-wb-dg-tbl-cap',
+            style: { flex: 1, textAlign: 'center', minWidth: '120px' },
+            placeholder: '输入图注（例如：图 3-1 业务流程示意图）...',
+            value: image.caption || '',
+            onChange: (e) => onChangeCaption && onChangeCaption(e.target.value),
+          }),
+          canMoveUp && onMoveUp
+            ? h('button', { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '20px', fontSize: '10.5px', padding: '0 5px' }, title: '上移图片位置', onClick: onMoveUp }, '↑')
+            : null,
+          canMoveDown && onMoveDown
+            ? h('button', { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '20px', fontSize: '10.5px', padding: '0 5px' }, title: '下移图片位置', onClick: onMoveDown }, '↓')
+            : null,
+          onRemove
+            ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-btn-sm',
+                style: { height: '20px', fontSize: '10.5px', padding: '0 6px' },
+                onClick: onRemove,
+              },
+              '删图',
+            )
+            : null,
+        ),
+      );
+    }
+
+    let docgenBlockUidSeq = 1;
+    function nextBlockUid(prefix = 'blk') {
+      docgenBlockUidSeq += 1;
+      return `${prefix}_${docgenBlockUidSeq}`;
+    }
+
+    function escapeHtmlSafe(raw) {
+      return String(raw ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    }
+
+    function markdownInlineToSafeHtml(rawText) {
+      const escaped = escapeHtmlSafe(rawText);
+      return escaped
+        .replace(/\*\*([^*\r\n]+?)\*\*/gu, '<strong>$1</strong>')
+        .replace(/\r?\n/gu, '<br>');
+    }
+
+    function domNodeToMarkdownInline(rootEl) {
+      if (!rootEl) return '';
+      if (typeof rootEl.childNodes === 'undefined') {
+        return String(rootEl.textContent ?? rootEl.innerText ?? '');
+      }
+      const walk = (node) => {
+        if (!node) return '';
+        if (node.nodeType === 3) return String(node.nodeValue ?? '');
+        if (node.nodeType !== 1) return '';
+        const tag = String(node.tagName || '').toUpperCase();
+        if (tag === 'BR') return '\n';
+        let inner = '';
+        for (const child of Array.from(node.childNodes || [])) {
+          inner += walk(child);
+        }
+        const fw = node.style?.fontWeight;
+        const isBold = tag === 'STRONG' || tag === 'B' || fw === 'bold' || Number(fw) >= 600;
+        if (isBold) {
+          const trimmed = inner.replace(/^\*\*|\*\*$/gu, '');
+          return trimmed ? `**${trimmed}**` : '';
+        }
+        if (tag === 'DIV' || tag === 'P' || tag === 'LI') {
+          return `\n${inner}`;
+        }
+        return inner;
+      };
+      let out = '';
+      for (const child of Array.from(rootEl.childNodes || [])) {
+        out += walk(child);
+      }
+      return out.replace(/^\n/u, '').replace(/\u00A0/gu, ' ').replace(/\n{3,}/gu, '\n\n');
+    }
+
+    function getSelectionTextOffset(el) {
+      try {
+        const win = typeof window !== 'undefined' ? window : null;
+        const sel = win?.getSelection?.();
+        if (!el || !sel || sel.rangeCount === 0) return null;
+        const range = sel.getRangeAt(0);
+        if (typeof el.contains === 'function' && !el.contains(range.startContainer)) return null;
+        const preRange = range.cloneRange();
+        preRange.selectNodeContents(el);
+        preRange.setEnd(range.startContainer, range.startOffset);
+        return preRange.toString().length;
+      } catch {
+        return null;
+      }
+    }
+
+    function buildEditableBlocksFromSection(section, scope = 'chapter') {
+      const rawBlocks = Array.isArray(section?.blocks) && section.blocks.length > 0
+        ? section.blocks
+        : null;
+      const out = [];
+      if (rawBlocks) {
+        for (const blk of rawBlocks) {
+          if (!blk || typeof blk !== 'object') continue;
+          if (blk.type === 'paragraph') {
+            out.push({ uid: nextBlockUid('p'), type: 'paragraph', text: String(blk.text ?? blk.content ?? '') });
+          } else if (blk.type === 'table') {
+            const cloned = cloneTablesForEdit([blk])[0];
+            if (cloned) out.push({ uid: nextBlockUid('t'), type: 'table', ...cloned });
+          } else if (blk.type === 'image' && blk.assetId) {
+            const cloned = cloneImagesForEdit([blk])[0];
+            if (cloned) out.push({ uid: nextBlockUid('i'), type: 'image', ...cloned });
+          }
+        }
+      } else {
+        // 仅 STEP 3 大纲作用域将 guidance 作为编写说明内容；STEP 4 初稿绝不拿上一步大纲 guidance 冒充正文
+        const paras = Array.isArray(section?.paragraphs) && section.paragraphs.length > 0
+          ? section.paragraphs
+          : (scope === 'outline' && section?.guidance ? [String(section.guidance)] : []);
+        for (const p of paras) {
+          out.push({ uid: nextBlockUid('p'), type: 'paragraph', text: String(p ?? '') });
+        }
+        for (const tbl of cloneTablesForEdit(section?.tables)) {
+          out.push({ uid: nextBlockUid('t'), type: 'table', ...tbl });
+        }
+        for (const img of cloneImagesForEdit(section?.images)) {
+          out.push({ uid: nextBlockUid('i'), type: 'image', ...img });
+        }
+      }
+      if (!out.some((b) => b.type === 'paragraph')) {
+        out.push({ uid: nextBlockUid('p'), type: 'paragraph', text: '' });
+      }
+      return out;
+    }
+
+    function blocksToSavePayload(blocks) {
+      const cleanBlocks = [];
+      const paragraphs = [];
+      const tables = [];
+      const images = [];
+      for (const blk of Array.isArray(blocks) ? blocks : []) {
+        if (!blk || typeof blk !== 'object') continue;
+        if (blk.type === 'paragraph') {
+          const text = String(blk.text ?? '').trim();
+          if (!text) continue;
+          cleanBlocks.push({ type: 'paragraph', text });
+          paragraphs.push(text);
+        } else if (blk.type === 'table') {
+          const tbl = {
+            caption: String(blk.caption ?? ''),
+            headers: Array.isArray(blk.headers) ? [...blk.headers] : [],
+            rows: Array.isArray(blk.rows) ? blk.rows.map((r) => (Array.isArray(r) ? [...r] : [])) : [],
+          };
+          cleanBlocks.push({ type: 'table', ...tbl });
+          tables.push(tbl);
+        } else if (blk.type === 'image' && blk.assetId) {
+          const img = {
+            assetId: String(blk.assetId),
+            caption: String(blk.caption ?? ''),
+            fileName: String(blk.fileName ?? ''),
+            mimeType: String(blk.mimeType ?? 'image/png'),
+            widthPx: Number(blk.widthPx) || 0,
+            heightPx: Number(blk.heightPx) || 0,
+          };
+          cleanBlocks.push({ type: 'image', ...img });
+          images.push(img);
+        }
+      }
+      return { blocks: cleanBlocks, paragraphs, tables, images };
+    }
+
+    function InlineHelpTip({ title, body, placement = 'down', testId }) {
+      const [open, setOpen] = useState(false);
+      return h(
+        'span',
+        { className: 'heluo-wb-help-wrap' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'heluo-wb-help-btn',
+            'aria-label': `${title || '说明'}`,
+            'aria-expanded': open,
+            title: `${title}：${body}`,
+            'data-testid': testId,
+            onClick: (e) => {
+              e?.stopPropagation?.();
+              setOpen((v) => !v);
+            },
+          },
+          '?',
+        ),
+        open
+          ? h(
+            'div',
+            {
+              className: `heluo-wb-help-pop ${placement === 'up' ? 'up' : 'down'}`,
+              role: 'tooltip',
+              'data-testid': testId ? `${testId}-pop` : undefined,
+            },
+            h(
+              'div',
+              { className: 'heluo-wb-help-pop-title' },
+              h('span', null, title),
+              h('button', { type: 'button', className: 'heluo-wb-modal-close', style: { fontSize: '13px', padding: 0 }, onClick: () => setOpen(false), 'aria-label': '关闭说明' }, '×'),
+            ),
+            h('div', { style: { color: 'var(--wb-text-sub)' } }, body),
+          )
+          : null,
+      );
+    }
+
+    function DraftHandoffCue({
+      text = '已填入左侧对话框，请点击发送',
+      pulseKey = '',
+      testId = 'wb-docgen-awaiting-send',
+      floating = false,
+      placement = 'left',
+      autoFadeMs = 4500,
+      style,
+      onDismiss,
+    }) {
+      const compact = String(text ?? '').trim() || '已填入左侧对话框，请点击发送';
+      const [fading, setFading] = useState(false);
+
+      useEffect(() => {
+        setFading(false);
+        if (!autoFadeMs || autoFadeMs <= 0 || typeof setTimeout !== 'function') return undefined;
+        let removeTimer = null;
+        const fadeTimer = setTimeout(() => {
+          setFading(true);
+          if (typeof onDismiss === 'function') {
+            removeTimer = setTimeout(() => {
+              onDismiss();
+            }, 380);
+          }
+        }, autoFadeMs);
+        return () => {
+          clearTimeout(fadeTimer);
+          if (removeTimer) clearTimeout(removeTimer);
+        };
+      }, [pulseKey, compact, autoFadeMs, onDismiss]);
+
+      const cls = [
+        'heluo-wb-handoff-banner',
+        floating ? `floating pos-${placement}` : '',
+        fading ? 'fading' : '',
+      ].filter(Boolean).join(' ');
+
+      return h(
+        'div',
+        {
+          key: pulseKey ? `cue-${pulseKey}` : undefined,
+          className: cls,
+          style,
+          'data-testid': testId,
+          'data-floating': floating ? 'true' : 'false',
+        },
+        h(
+          'div',
+          { className: 'heluo-wb-handoff-main' },
+          h(
+            'span',
+            { className: 'heluo-wb-handoff-arrows', 'aria-hidden': 'true' },
+            h(
+              'svg',
+              { width: 16, height: 12, viewBox: '0 0 18 14', fill: 'none' },
+              h('path', { d: 'M8.5 2.5L4 7l4.5 4.5', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+              h('path', { d: 'M14 2.5L9.5 7l4.5 4.5', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', opacity: 0.55 }),
+            ),
+          ),
+          h('span', { className: 'heluo-wb-handoff-title', title: compact }, compact),
+        ),
+        !floating && onDismiss
+          ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'heluo-wb-btn-sm',
+              style: { height: '20px', fontSize: '11px', padding: '0 6px', flex: 'none' },
+              'aria-label': '关闭提示',
+              onClick: onDismiss,
+            },
+            '×',
+          )
+          : null,
+      );
+    }
+
+    function RichParagraphBlock({
+      value,
+      placeholder,
+      testId,
+      blockIndex,
+      canRemoveEmpty = false,
+      onChange,
+      onCaretChange,
+      onPasteImages,
+      onRemoveEmpty,
+    }) {
+      const editorRef = useRef(null);
+      const lastSyncedTextRef = useRef(null);
+      const composingRef = useRef(false);
+      const latestValueRef = useRef(value);
+      latestValueRef.current = value;
+
+      const syncHtmlToDom = useCallback((el, rawValue) => {
+        if (!el || typeof el.innerHTML !== 'string') return;
+        const normalized = String(rawValue ?? '');
+        if (lastSyncedTextRef.current === normalized) return;
+        const curText = domNodeToMarkdownInline(el);
+        if (curText !== normalized || lastSyncedTextRef.current === null) {
+          el.innerHTML = markdownInlineToSafeHtml(normalized);
+        }
+        lastSyncedTextRef.current = normalized;
+      }, []);
+
+      // 回调 ref 引用必须跨渲染恒定（绝不依赖 value），防止 React 每次重渲染触发 ref(null)->ref(el) 重写 innerHTML
+      const bindEditorRef = useCallback((el) => {
+        editorRef.current = el;
+        if (!el) {
+          lastSyncedTextRef.current = null;
+          return;
+        }
+        if (lastSyncedTextRef.current === null) {
+          syncHtmlToDom(el, latestValueRef.current);
+        }
+      }, [syncHtmlToDom]);
+
+      useEffect(() => {
+        if (composingRef.current) return;
+        syncHtmlToDom(editorRef.current, value);
+      }, [value, syncHtmlToDom]);
+
+      const reportCaret = () => {
+        const el = editorRef.current;
+        const offset = getSelectionTextOffset(el);
+        const fallbackOffset = String(value ?? '').length;
+        onCaretChange?.(blockIndex, offset === null ? fallbackOffset : offset, el);
+      };
+
+      const syncFromDom = (e) => {
+        if (composingRef.current) return;
+        const el = editorRef.current || e?.currentTarget;
+        const nextText = typeof e?.target?.value === 'string'
+          ? e.target.value
+          : domNodeToMarkdownInline(el);
+        lastSyncedTextRef.current = nextText;
+        onChange?.(nextText);
+        const offset = getSelectionTextOffset(el);
+        onCaretChange?.(blockIndex, offset === null ? nextText.length : offset, el);
+      };
+
+      const handleCompositionStart = () => {
+        composingRef.current = true;
+      };
+
+      const handleCompositionEnd = (e) => {
+        composingRef.current = false;
+        syncFromDom(e);
+      };
+
+      const handleBlur = (e) => {
+        if (composingRef.current) {
+          composingRef.current = false;
+          syncFromDom(e);
+        }
+      };
+
+      const handleKeyDown = (e) => {
+        if (composingRef.current) return;
+        const key = String(e?.key || '').toLowerCase();
+        if ((key === 'backspace' || key === 'delete') && canRemoveEmpty) {
+          const domText = editorRef.current ? domNodeToMarkdownInline(editorRef.current) : String(value ?? '');
+          if (domText.trim() === '' && String(value ?? '').trim() === '') {
+            e?.preventDefault?.();
+            onRemoveEmpty?.(blockIndex);
+            return;
+          }
+        }
+        if ((e?.ctrlKey || e?.metaKey) && key === 'b') {
+          e?.preventDefault?.();
+          if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+            document.execCommand('bold', false);
+            syncFromDom({ currentTarget: editorRef.current });
+          } else {
+            const cur = String(value ?? '');
+            const next = cur ? `${cur}**重点**` : '**重点**';
+            lastSyncedTextRef.current = next;
+            onChange?.(next);
+          }
+        }
+      };
+
+      const handlePaste = (e) => {
+        const items = Array.from(e?.clipboardData?.items || []);
+        const imgFiles = items
+          .filter((it) => it && it.kind === 'file' && String(it.type || '').startsWith('image/'))
+          .map((it) => it.getAsFile?.())
+          .filter(Boolean);
+        if (imgFiles.length > 0) {
+          e?.preventDefault?.();
+          const offset = getSelectionTextOffset(editorRef.current);
+          onPasteImages?.(blockIndex, offset === null ? String(value ?? '').length : offset, imgFiles);
+          return;
+        }
+        const plain = e?.clipboardData?.getData?.('text/plain');
+        if (typeof plain === 'string' && typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+          e?.preventDefault?.();
+          document.execCommand('insertText', false, plain);
+          syncFromDom({ currentTarget: editorRef.current });
+        }
+      };
+
+      // 严禁在 contentEditable 上同时传 dangerouslySetInnerHTML：每次用户输入重渲染都会覆写 innerHTML，导致光标跳回开头
+      return h('div', {
+        ref: bindEditorRef,
+        className: 'heluo-wb-dg-rich-para',
+        contentEditable: true,
+        suppressContentEditableWarning: true,
+        role: 'textbox',
+        'aria-multiline': 'true',
+        'data-testid': testId,
+        'data-block-index': String(blockIndex),
+        'data-placeholder': placeholder,
+        'data-value': String(value ?? ''),
+        onInput: syncFromDom,
+        onChange: syncFromDom,
+        onCompositionStart: handleCompositionStart,
+        onCompositionEnd: handleCompositionEnd,
+        onBlur: handleBlur,
+        onFocus: reportCaret,
+        onKeyUp: reportCaret,
+        onMouseUp: reportCaret,
+        onKeyDown: handleKeyDown,
+        onPaste: handlePaste,
+      });
+    }
+
+    function WysiwygSectionCard({
+      sessionId,
+      scope,
+      section,
+      isGenerating = false,
+      isTargeted = false,
+      isFresh = false,
+      hasPendingRevision = false,
+      isRegenOpen = false,
+      inlineRegenPanel = null,
+      allowOutlineOps = false,
+      outlineCount = 1,
+      onOutlineRelative,
+      onDeleteOutline,
+      onSaveSection,
+      onRegisterDirtySaver,
+      onOpenRegenerate,
+      onUploadAsset,
+      busy = false,
+    }) {
+      const imgInputRef = useRef(null);
+      const caretRef = useRef({ blockIndex: 0, offset: null, el: null });
+      const [heading, setHeading] = useState(() => String(section?.heading ?? ''));
+      const [blocks, setBlocks] = useState(() => buildEditableBlocksFromSection(section, scope));
+      const [focused, setFocused] = useState(false);
+      const [dirty, setDirty] = useState(false);
+      const [uploadingImg, setUploadingImg] = useState(false);
+
+      const serverStamp = `${section?.updatedAtMs || 0}:${section?.revisionCount || 0}:${(section?.blocks || []).length}:${(section?.paragraphs || []).length}:${(section?.tables || []).length}:${(section?.images || []).length}:${section?.heading || ''}:${section?.guidance || ''}`;
+      const lastStampRef = useRef(serverStamp);
+      useEffect(() => {
+        if (lastStampRef.current === serverStamp) return;
+        lastStampRef.current = serverStamp;
+        if (!dirty) {
+          setHeading(String(section?.heading ?? ''));
+          setBlocks(buildEditableBlocksFromSection(section, scope));
+        }
+      }, [serverStamp, dirty, section, scope]);
+
+      const markDirty = () => {
+        if (!dirty) setDirty(true);
+      };
+
+      const handleDiscard = () => {
+        setHeading(String(section?.heading ?? ''));
+        setBlocks(buildEditableBlocksFromSection(section, scope));
+        setDirty(false);
+      };
+
+      const handleSave = async () => {
+        if (typeof onSaveSection !== 'function') return false;
+        const payload = blocksToSavePayload(blocks);
+        const ok = await onSaveSection(scope, section.id, {
+          heading: heading.trim() || section.heading,
+          ...payload,
+        });
+        if (ok) setDirty(false);
+        return Boolean(ok);
+      };
+
+      const saveLatestRef = useRef(handleSave);
+      saveLatestRef.current = handleSave;
+      useEffect(() => {
+        if (typeof onRegisterDirtySaver !== 'function') return undefined;
+        const key = `${scope}:${section.id}`;
+        if (dirty) {
+          onRegisterDirtySaver(key, () => saveLatestRef.current());
+        } else {
+          onRegisterDirtySaver(key, null);
+        }
+        return () => onRegisterDirtySaver(key, null);
+      }, [dirty, scope, section.id, onRegisterDirtySaver]);
+
+      const insertBlocksAtCaret = (newBlocks, overrideTarget = null) => {
+        const toInsert = Array.isArray(newBlocks) ? newBlocks : [newBlocks];
+        if (toInsert.length === 0) return;
+        setBlocks((prev) => {
+          const list = Array.isArray(prev) ? [...prev] : [];
+          let targetIdx = overrideTarget?.blockIndex ?? caretRef.current.blockIndex;
+          if (!Number.isInteger(targetIdx) || targetIdx < 0 || targetIdx >= list.length || list[targetIdx]?.type !== 'paragraph') {
+            targetIdx = -1;
+            for (let i = list.length - 1; i >= 0; i -= 1) {
+              if (list[i]?.type === 'paragraph') {
+                targetIdx = i;
+                break;
+              }
+            }
+          }
+          if (targetIdx < 0) {
+            return [...list, ...toInsert, { uid: nextBlockUid('p'), type: 'paragraph', text: '' }];
+          }
+          const targetPara = list[targetIdx];
+          const fullText = String(targetPara.text ?? '');
+          const rawOffset = overrideTarget?.offset !== undefined ? overrideTarget.offset : caretRef.current.offset;
+          const splitAt = Number.isInteger(rawOffset) && rawOffset >= 0 && rawOffset <= fullText.length
+            ? rawOffset
+            : fullText.length;
+          const beforeText = fullText.slice(0, splitAt).replace(/\s+$/u, '');
+          const afterText = fullText.slice(splitAt).replace(/^\s+/u, '');
+          const replacement = [];
+          if (beforeText) {
+            replacement.push({ ...targetPara, text: beforeText });
+          }
+          replacement.push(...toInsert);
+          if (afterText) {
+            replacement.push({ uid: nextBlockUid('p'), type: 'paragraph', text: afterText });
+          } else if (targetIdx === list.length - 1) {
+            // 若新插入的表/图位于章末，补一个可继续输入的空段落块
+            replacement.push({ uid: nextBlockUid('p'), type: 'paragraph', text: '' });
+          }
+          const next = [...list.slice(0, targetIdx), ...replacement, ...list.slice(targetIdx + 1)];
+          caretRef.current = { blockIndex: targetIdx + replacement.length - 1, offset: 0, el: null };
+          return next;
+        });
+        markDirty();
+      };
+
+      const applyInlineTextTool = (mode) => {
+        if (mode === 'bold') {
+          const el = caretRef.current.el;
+          if (typeof document !== 'undefined' && typeof document.execCommand === 'function' && el) {
+            const win = typeof window !== 'undefined' ? window : null;
+            const sel = win?.getSelection?.();
+            if (sel && sel.rangeCount > 0 && !sel.isCollapsed && typeof el.contains === 'function' && el.contains(sel.anchorNode)) {
+              document.execCommand('bold', false);
+              const nextText = domNodeToMarkdownInline(el);
+              const bi = caretRef.current.blockIndex;
+              setBlocks((prev) => prev.map((b, idx) => (idx === bi && b.type === 'paragraph' ? { ...b, text: nextText } : b)));
+              markDirty();
+              return;
+            }
+          }
+        }
+        const snippetMap = {
+          bold: '**重点规则**',
+          bullet: '- 要点说明',
+          numbered: '1. 步骤说明',
+        };
+        const snippet = snippetMap[mode] || '';
+        if (!snippet) return;
+        setBlocks((prev) => {
+          const list = [...prev];
+          let bi = caretRef.current.blockIndex;
+          if (!Number.isInteger(bi) || bi < 0 || bi >= list.length || list[bi]?.type !== 'paragraph') {
+            bi = list.findIndex((b) => b.type === 'paragraph');
+          }
+          if (bi < 0) {
+            return [...list, { uid: nextBlockUid('p'), type: 'paragraph', text: snippet }];
+          }
+          const cur = String(list[bi].text ?? '');
+          const pos = Number.isInteger(caretRef.current.offset) && caretRef.current.offset >= 0 && caretRef.current.offset <= cur.length
+            ? caretRef.current.offset
+            : cur.length;
+          const prefix = cur.slice(0, pos);
+          const suffix = cur.slice(pos);
+          const sep = mode === 'bold' ? '' : (prefix && !prefix.endsWith('\n') ? '\n' : '');
+          list[bi] = { ...list[bi], text: `${prefix}${sep}${snippet}${suffix}` };
+          caretRef.current.offset = (prefix + sep + snippet).length;
+          return list;
+        });
+        markDirty();
+      };
+
+      const handleAddTableAtCaret = () => {
+        insertBlocksAtCaret({
+          uid: nextBlockUid('t'),
+          type: 'table',
+          caption: `表：${heading.slice(0, 14) || '业务规则'}`,
+          headers: ['项目', '规则说明', '备注'],
+          rows: [['', '', ''], ['', '', '']],
+        });
+      };
+
+      const updateBlockAt = (bi, updater) => {
+        setBlocks((prev) => prev.map((b, idx) => (idx === bi ? updater(b) : b)));
+        markDirty();
+      };
+
+      const moveBlock = (bi, delta) => {
+        setBlocks((prev) => {
+          const target = bi + delta;
+          if (target < 0 || target >= prev.length) return prev;
+          const next = [...prev];
+          const [item] = next.splice(bi, 1);
+          next.splice(target, 0, item);
+          return next;
+        });
+        markDirty();
+      };
+
+      const removeBlockAt = (bi) => {
+        setBlocks((prev) => {
+          const next = prev.filter((_, idx) => idx !== bi);
+          return next.length > 0
+            ? next
+            : [{ uid: nextBlockUid('p'), type: 'paragraph', text: '' }];
+        });
+        markDirty();
+      };
+
+      const handleAddParagraph = () => {
+        setBlocks((prev) => [...prev, { uid: nextBlockUid('p'), type: 'paragraph', text: '' }]);
+        markDirty();
+      };
+
+      const handleUploadFiles = async (fileList, overrideTarget = null) => {
+        const files = Array.from(fileList || []).filter((f) => f && String(f.type || '').startsWith('image/'));
+        if (files.length === 0 || typeof onUploadAsset !== 'function') return;
+        setUploadingImg(true);
+        try {
+          const uploadedBlocks = [];
+          for (const f of files.slice(0, 4)) {
+            const asset = await onUploadAsset(f, f.name || 'image.png');
+            if (asset?.assetId) {
+              uploadedBlocks.push({
+                uid: nextBlockUid('i'),
+                type: 'image',
+                ...asset,
+              });
+            }
+          }
+          if (uploadedBlocks.length > 0) {
+            insertBlocksAtCaret(uploadedBlocks, overrideTarget);
+          }
+        } finally {
+          setUploadingImg(false);
+        }
+      };
+
+      const lvl = Math.min(3, Math.max(1, Number(section?.level) || 1));
+      const hInputCls = `heluo-wb-dg-heading-input h${lvl}`;
+      const isPendingChapter = scope === 'chapter'
+        && !isGenerating
+        && section?.status === 'pending'
+        && (section?.paragraphs || []).length === 0
+        && (section?.tables || []).length === 0
+        && (section?.images || []).length === 0;
+      let paraRenderSeq = 0;
+      let tableRenderSeq = 0;
+
+      return h(
+        'div',
+        {
+          className: `heluo-wb-dg-sec${isTargeted || isGenerating || isRegenOpen ? ' targeted' : ''}${isFresh ? ' fresh' : ''}${dirty ? ' dirty' : ''}`,
+          'data-testid': `wb-docgen-sec-${scope}-${section.id}`,
+          onFocus: () => setFocused(true),
+        },
+        h(
+          'div',
+          { className: 'heluo-wb-dg-sec-head' },
+          allowOutlineOps ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, `H${section.level || 1}`) : null,
+          h('input', {
+            className: hInputCls,
+            'data-testid': `wb-dg-heading-${scope}-${section.id}`,
+            value: heading,
+            onChange: (e) => {
+              setHeading(e.target.value);
+              markDirty();
+            },
+          }),
+          h(
+            'div',
+            { className: 'heluo-wb-dg-sec-tools' },
+            isGenerating ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue' }, '撰写中...') : null,
+            isPendingChapter ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray', 'data-testid': `wb-dg-pending-${section.id}` }, '待生成') : null,
+            hasPendingRevision ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue' }, '有新结果') : null,
+            dirty
+              ? h(
+                React.Fragment,
+                null,
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-wb-dg-save-pill',
+                    'data-testid': `wb-dg-save-${scope}-${section.id}`,
+                    disabled: busy,
+                    onClick: handleSave,
+                  },
+                  '保存',
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-wb-btn-sm',
+                    style: { height: '22px', fontSize: '11px', padding: '0 6px' },
+                    title: '放弃未保存修改',
+                    'data-testid': `wb-dg-discard-${scope}-${section.id}`,
+                    onClick: handleDiscard,
+                  },
+                  '×',
+                ),
+              )
+              : null,
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `heluo-wb-btn-sm ${isRegenOpen ? 'solid' : 'primary'}`,
+                style: { height: '22px', fontSize: '11px', padding: '0 7px' },
+                'data-testid': `wb-dg-regen-${scope}-${section.id}`,
+                onClick: () => onOpenRegenerate && onOpenRegenerate(scope, section),
+              },
+              isRegenOpen ? '收起重新生成' : '重新生成',
+            ),
+            allowOutlineOps
+              ? h(
+                React.Fragment,
+                null,
+                h('button', { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '22px', fontSize: '10.5px', padding: '0 5px' }, title: '上方添加同级节点', onClick: () => onOutlineRelative && onOutlineRelative('above') }, '+上'),
+                h('button', { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '22px', fontSize: '10.5px', padding: '0 5px' }, title: '下方添加同级节点', onClick: () => onOutlineRelative && onOutlineRelative('below') }, '+下'),
+                h('button', { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '22px', fontSize: '10.5px', padding: '0 5px' }, title: '添加子节点', onClick: () => onOutlineRelative && onOutlineRelative('child') }, '+子'),
+                h('button', { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '22px', fontSize: '10.5px', padding: '0 5px' }, disabled: outlineCount <= 1, onClick: () => onDeleteOutline && onDeleteOutline() }, '删'),
+              )
+              : null,
+          ),
+        ),
+        inlineRegenPanel
+          ? h('div', { className: 'heluo-wb-dg-regen-inline', 'data-testid': `wb-dg-regen-inline-${scope}-${section.id}` }, inlineRegenPanel)
+          : null,
+        (focused || dirty)
+          ? h(
+            'div',
+            { className: 'heluo-wb-dg-fmt-bar', 'data-testid': `wb-dg-fmt-${scope}-${section.id}` },
+            h('button', {
+              type: 'button',
+              className: 'heluo-wb-btn-sm',
+              style: { height: '20px', fontSize: '10.5px', padding: '0 6px', fontWeight: 700 },
+              title: '加粗选中文字（快捷键 Ctrl+B / Cmd+B）',
+              onMouseDown: (e) => e?.preventDefault?.(),
+              onClick: () => applyInlineTextTool('bold'),
+            }, 'B 加粗 (Ctrl+B)'),
+            h('button', {
+              type: 'button',
+              className: 'heluo-wb-btn-sm',
+              style: { height: '20px', fontSize: '10.5px', padding: '0 6px' },
+              onMouseDown: (e) => e?.preventDefault?.(),
+              onClick: () => applyInlineTextTool('bullet'),
+            }, '• 列表'),
+            h('button', {
+              type: 'button',
+              className: 'heluo-wb-btn-sm',
+              style: { height: '20px', fontSize: '10.5px', padding: '0 6px' },
+              onMouseDown: (e) => e?.preventDefault?.(),
+              onClick: () => applyInlineTextTool('numbered'),
+            }, '1. 编号'),
+            h('button', {
+              type: 'button',
+              className: 'heluo-wb-btn-sm',
+              style: { height: '20px', fontSize: '10.5px', padding: '0 6px' },
+              title: '追加文字段落',
+              onMouseDown: (e) => e?.preventDefault?.(),
+              onClick: handleAddParagraph,
+            }, '+ 段落'),
+            h('button', {
+              type: 'button',
+              className: 'heluo-wb-btn-sm',
+              style: { height: '20px', fontSize: '10.5px', padding: '0 6px' },
+              title: '在当前光标位置插入表格',
+              'data-testid': `wb-dg-add-tbl-${scope}-${section.id}`,
+              onMouseDown: (e) => e?.preventDefault?.(),
+              onClick: handleAddTableAtCaret,
+            }, '+ 表格'),
+            h('input', {
+              ref: imgInputRef,
+              type: 'file',
+              accept: 'image/png,image/jpeg,image/webp',
+              style: { display: 'none' },
+              onChange: (e) => {
+                void handleUploadFiles(e?.target?.files);
+                if (e?.target) e.target.value = '';
+              },
+            }),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-btn-sm',
+                style: { height: '20px', fontSize: '10.5px', padding: '0 6px' },
+                title: '在当前光标位置插入图片（或直接 Ctrl+V 粘贴截图）',
+                disabled: uploadingImg,
+                'data-testid': `wb-dg-add-img-${scope}-${section.id}`,
+                onMouseDown: (e) => e?.preventDefault?.(),
+                onClick: () => imgInputRef.current?.click?.(),
+              },
+              uploadingImg ? '上传中...' : '🖼 插图',
+            ),
+            h('span', { style: { fontSize: '10.5px', color: 'var(--wb-text-muted)', marginLeft: 'auto' } }, '光标定位处插图/插表 · Ctrl+B 加粗 · Ctrl+V 贴图'),
+          )
+          : null,
+        h(
+          'div',
+          { className: 'heluo-wb-dg-blocks', 'data-testid': `wb-dg-blocks-${scope}-${section.id}` },
+          blocks.map((blk, bi) => {
+            if (blk.type === 'paragraph') {
+              const pIdx = paraRenderSeq;
+              paraRenderSeq += 1;
+              const isEmptyRemovable = blocks.length > 1 && String(blk.text ?? '').trim() === '';
+              return h(
+                'div',
+                { key: blk.uid || `p-${bi}`, className: 'heluo-wb-dg-para-row' },
+                h(RichParagraphBlock, {
+                  value: blk.text,
+                  blockIndex: bi,
+                  canRemoveEmpty: blocks.length > 1,
+                  testId: pIdx === 0 ? `wb-dg-body-${scope}-${section.id}` : `wb-dg-para-${scope}-${section.id}-${pIdx}`,
+                  placeholder: scope === 'outline'
+                    ? '点击编写说明（Ctrl+B 加粗，Ctrl+V 贴图，空行按 Backspace 可删）...'
+                    : (isPendingChapter
+                      ? '本章尚未生成：请在左侧发送指令，大模型将逐章填充正文与表格（也可直接点击手工编写）...'
+                      : '点击原地修改正文（Ctrl+B 加粗，Ctrl+V 贴图，空行按 Backspace 可删）...'),
+                  onChange: (nextText) => updateBlockAt(bi, (cur) => ({ ...cur, text: nextText })),
+                  onCaretChange: (idx, offset, el) => {
+                    caretRef.current = { blockIndex: idx, offset, el };
+                  },
+                  onPasteImages: (idx, offset, files) => {
+                    void handleUploadFiles(files, { blockIndex: idx, offset });
+                  },
+                  onRemoveEmpty: (idx) => removeBlockAt(idx),
+                }),
+                isEmptyRemovable && (focused || dirty)
+                  ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-dg-para-rm',
+                      'data-testid': `wb-dg-rm-empty-${scope}-${section.id}-${bi}`,
+                      title: '删除此空行（也可直接按 Backspace）',
+                      onMouseDown: (e) => e?.preventDefault?.(),
+                      onClick: () => removeBlockAt(bi),
+                    },
+                    '× 删空行',
+                  )
+                  : null,
+              );
+            }
+
+            if (blk.type === 'table') {
+              const ti = tableRenderSeq;
+              tableRenderSeq += 1;
+              return h(
+                'div',
+                { key: blk.uid || `t-${bi}`, className: 'heluo-wb-dg-tbl-wrap', 'data-testid': `wb-dg-tbl-${scope}-${section.id}-${ti}` },
+                h('input', {
+                  className: 'heluo-wb-dg-tbl-cap',
+                  placeholder: '表题（可选）...',
+                  value: blk.caption || '',
+                  onChange: (e) => updateBlockAt(bi, (cur) => ({ ...cur, caption: e.target.value })),
+                }),
+                h(
+                  'div',
+                  { style: { overflowX: 'auto' } },
+                  h(
+                    'table',
+                    { className: 'heluo-wb-dg-table' },
+                    blk.headers.length > 0
+                      ? h(
+                        'thead',
+                        null,
+                        h(
+                          'tr',
+                          null,
+                          blk.headers.map((col, ci) =>
+                            h(
+                              'th',
+                              { key: `th-${ci}` },
+                              h('input', {
+                                className: 'heluo-wb-dg-tbl-cell',
+                                style: { fontWeight: 600 },
+                                'data-testid': `wb-dg-th-${scope}-${section.id}-${ti}-${ci}`,
+                                value: col,
+                                onChange: (e) => updateBlockAt(bi, (cur) => ({
+                                  ...cur,
+                                  headers: cur.headers.map((x, k) => (k === ci ? e.target.value : x)),
+                                })),
+                              }),
+                            ),
+                          ),
+                        ),
+                      )
+                      : null,
+                    h(
+                      'tbody',
+                      null,
+                      blk.rows.map((row, ri) =>
+                        h(
+                          'tr',
+                          { key: `tr-${ri}` },
+                          row.map((cell, ci) =>
+                            h(
+                              'td',
+                              { key: `td-${ri}-${ci}` },
+                              h('input', {
+                                className: 'heluo-wb-dg-tbl-cell',
+                                'data-testid': `wb-dg-cell-${scope}-${section.id}-${ti}-${ri}-${ci}`,
+                                value: cell,
+                                onChange: (e) => updateBlockAt(bi, (cur) => ({
+                                  ...cur,
+                                  rows: cur.rows.map((r, rk) => (
+                                    rk === ri ? r.map((c, ck) => (ck === ci ? e.target.value : c)) : r
+                                  )),
+                                })),
+                              }),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                (focused || dirty)
+                  ? h(
+                    'div',
+                    { className: 'heluo-wb-dg-tbl-ops' },
+                    bi > 0
+                      ? h('button', { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '20px', fontSize: '10.5px', padding: '0 5px' }, title: '上移表格位置', onClick: () => moveBlock(bi, -1) }, '↑')
+                      : null,
+                    bi < blocks.length - 1
+                      ? h('button', { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '20px', fontSize: '10.5px', padding: '0 5px' }, title: '下移表格位置', onClick: () => moveBlock(bi, 1) }, '↓')
+                      : null,
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'heluo-wb-btn-sm',
+                        style: { height: '20px', fontSize: '10.5px', padding: '0 6px' },
+                        onClick: () => updateBlockAt(bi, (cur) => ({
+                          ...cur,
+                          rows: [...cur.rows, Array(Math.max(1, cur.headers.length || cur.rows[0]?.length || 3)).fill('')],
+                        })),
+                      },
+                      '+行',
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'heluo-wb-btn-sm',
+                        style: { height: '20px', fontSize: '10.5px', padding: '0 6px' },
+                        onClick: () => updateBlockAt(bi, (cur) => ({
+                          ...cur,
+                          headers: [...cur.headers, `列${cur.headers.length + 1}`],
+                          rows: cur.rows.map((r) => [...r, '']),
+                        })),
+                      },
+                      '+列',
+                    ),
+                    blk.rows.length > 1
+                      ? h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'heluo-wb-btn-sm',
+                          style: { height: '20px', fontSize: '10.5px', padding: '0 6px' },
+                          onClick: () => updateBlockAt(bi, (cur) => ({ ...cur, rows: cur.rows.slice(0, -1) })),
+                        },
+                        '删末行',
+                      )
+                      : null,
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'heluo-wb-btn-sm',
+                        style: { height: '20px', fontSize: '10.5px', padding: '0 6px' },
+                        onClick: () => removeBlockAt(bi),
+                      },
+                      '删表',
+                    ),
+                  )
+                  : null,
+              );
+            }
+
+            if (blk.type === 'image') {
+              return h(DocgenAssetImage, {
+                key: blk.uid || blk.assetId || `img-${bi}`,
+                sessionId,
+                image: blk,
+                canMoveUp: bi > 0,
+                canMoveDown: bi < blocks.length - 1,
+                onMoveUp: () => moveBlock(bi, -1),
+                onMoveDown: () => moveBlock(bi, 1),
+                onChangeCaption: (nextCap) => updateBlockAt(bi, (cur) => ({ ...cur, caption: nextCap })),
+                onRemove: () => removeBlockAt(bi),
+              });
+            }
+
+            return null;
+          }),
+        ),
+      );
+    }
+
+    function RegeneratePanel({
+      target,
+      pendingRevision,
+      awaitingBanner = null,
+      busy = false,
+      onClose,
+      onSendInstruction,
+      onCopyResult,
+      onReplaceResult,
+    }) {
+      const [instruction, setInstruction] = useState('');
+      const [manualResult, setManualResult] = useState('');
+      const hasAiResult = Boolean(pendingRevision && pendingRevision.status === 'ready');
+      const displayPlainText = manualResult || pendingRevision?.plainText || '';
+
+      useEffect(() => {
+        setManualResult('');
+      }, [target?.scope, target?.sectionId, pendingRevision?.revisionId]);
+
+      if (!target) return null;
+
+      return h(
+        'div',
+        { className: 'heluo-wb-dg-regen-panel', 'data-testid': 'wb-docgen-regen-panel' },
+        h(
+          'div',
+          { className: 'heluo-wb-dg-regen-head' },
+          h('span', null, `重新生成 · ${target.heading}`),
+          h('button', { type: 'button', className: 'heluo-wb-modal-close', onClick: onClose, 'aria-label': '关闭重新生成' }, '×'),
+        ),
+        h(
+          'div',
+          { className: 'heluo-wb-dg-regen-box' },
+          h('div', { style: { fontSize: '11.5px', fontWeight: 600, color: 'var(--wb-text)' } }, '用户需求'),
+          h(
+            'div',
+            { style: { display: 'flex', flexWrap: 'wrap', gap: '4px' } },
+            DOCGEN_REGEN_QUICK_ACTIONS.map((act) =>
+              h(
+                'button',
+                {
+                  key: act.mode,
+                  type: 'button',
+                  className: 'heluo-wb-btn-sm',
+                  style: { height: '21px', fontSize: '11px', padding: '0 7px' },
+                  disabled: busy,
+                  onClick: () => onSendInstruction(act.mode, instruction),
+                },
+                act.label,
+              ),
+            ),
+          ),
+          h('textarea', {
+            className: 'heluo-wb-textarea',
+            style: { minHeight: '62px' },
+            'data-testid': 'wb-regen-input',
+            placeholder: '输入您的修改要求（例如：扩展写一下、补充异常场景表、精简到 300 字）...',
+            value: instruction,
+            onChange: (e) => setInstruction(e.target.value),
+          }),
+          h(
+            'div',
+            { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' } },
+            h('span', { style: { fontSize: '11px', color: 'var(--wb-text-muted)' } }, '将定向指令填入左侧对话，结果返回至下方框对比后替换'),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-btn-sm solid',
+                'data-testid': 'wb-regen-send',
+                disabled: busy || !instruction.trim(),
+                onClick: () => onSendInstruction('custom', instruction),
+              },
+              '发送到左侧生成',
+            ),
+          ),
+          awaitingBanner,
+        ),
+        h(
+          'div',
+          { className: 'heluo-wb-dg-regen-box' },
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' } },
+            h('span', { style: { fontSize: '11.5px', fontWeight: 600, color: 'var(--wb-text)' } }, '生成结果'),
+            h(
+              'div',
+              { style: { display: 'inline-flex', gap: '5px' } },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-btn-sm',
+                  style: { height: '22px', fontSize: '11px', padding: '0 8px' },
+                  'data-testid': 'wb-regen-copy',
+                  disabled: !displayPlainText,
+                  onClick: () => onCopyResult && onCopyResult(displayPlainText),
+                },
+                '复制',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-btn-sm solid',
+                  style: { height: '22px', fontSize: '11px', padding: '0 8px' },
+                  'data-testid': 'wb-regen-replace',
+                  disabled: busy || (!hasAiResult && !manualResult.trim()),
+                  onClick: () => onReplaceResult && onReplaceResult(manualResult.trim() ? { content: manualResult } : {}),
+                },
+                '替换',
+              ),
+            ),
+          ),
+          hasAiResult && !manualResult
+            ? h(
+              'div',
+              { className: 'heluo-wb-dg-regen-result', 'data-testid': 'wb-regen-result-preview' },
+              pendingRevision.paragraphs?.length > 0
+                ? h('div', null, pendingRevision.paragraphs.join('\n\n'))
+                : null,
+              Array.isArray(pendingRevision.tables) && pendingRevision.tables.length > 0
+                ? pendingRevision.tables.map((t, ti) => renderChapterTable(t, `rev-tbl-${ti}`))
+                : null,
+            )
+            : h('textarea', {
+              className: 'heluo-wb-textarea',
+              style: { minHeight: '88px' },
+              'data-testid': 'wb-regen-result-input',
+              placeholder: pendingRevision?.status === 'pending'
+                ? '等待左侧大模型发送并推送新结果（也可直接粘贴左侧回复内容后点「替换」）...'
+                : '发送需求后将在此实时显示生成结果；也可直接粘贴内容点击「替换」...',
+              value: manualResult,
+              onChange: (e) => setManualResult(e.target.value),
+            }),
+        ),
+      );
+    }
+
+    function RdpLandingProgressModal({
+      rdpLabel = 'RDP',
+      docName = '',
+      folderName = '',
+      landing,
+      busyLabel = '',
+      errMsg = '',
+      onClose,
+      onRetry,
+      onDownloadWord,
+      onCopyDocId,
+      onBackToMyDocs,
+    }) {
+      const dialogRef = useRef(null);
+      const isRunning = Boolean(busyLabel) || landing?.status === 'running';
+      const isDone = landing?.status === 'done' && Boolean(landing?.result);
+      const isError = !isRunning && (landing?.status === 'error' || Boolean(errMsg));
+      const steps = Array.isArray(landing?.steps) ? landing.steps : [];
+
+      useDialogA11y({ open: true, onClose, busy: isRunning, containerRef: dialogRef });
+
+      return h(
+        'div',
+        {
+          className: 'heluo-wb-modal-backdrop',
+          'data-testid': 'wb-docgen-land-modal-backdrop',
+          onMouseDown: (e) => {
+            if (!isRunning && e.target === e.currentTarget) onClose?.();
+          },
+        },
+        h(
+          'div',
+          {
+            ref: dialogRef,
+            className: 'heluo-wb-modal',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': '保存至需求平台进度与结果',
+            tabIndex: -1,
+            'data-testid': 'wb-docgen-land-modal',
+            style: { maxWidth: '480px', width: '92%' },
+          },
+          h(
+            'div',
+            { className: 'heluo-wb-modal-hdr' },
+            h(
+              'span',
+              { className: 'heluo-wb-modal-title' },
+              isDone
+                ? '✓ 已成功保存至需求平台'
+                : (isError ? '保存至需求平台失败' : '正在保存至需求平台...'),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-modal-close',
+                'data-testid': 'wb-docgen-land-modal-close',
+                disabled: isRunning,
+                onClick: onClose,
+                'aria-label': '关闭保存弹窗',
+              },
+              '×',
+            ),
+          ),
+          h(
+            'div',
+            { className: 'heluo-wb-modal-body', style: { display: 'flex', flexDirection: 'column', gap: '9px' } },
+            h(
+              'div',
+              { style: { fontSize: '12px', color: 'var(--wb-text-sub)', lineHeight: 1.5 } },
+              h('div', null, `文档名称：${docName || '--'}`),
+              folderName ? h('div', null, `目标目录：${folderName}`) : null,
+            ),
+            isRunning && steps.length === 0
+              ? h('div', { className: 'heluo-wb-dg-live-foot', 'data-testid': 'wb-docgen-land-modal-running' }, `✦ ${busyLabel || '正在生成高保真 Word 并保存至需求平台...'}`)
+              : null,
+            steps.length > 0
+              ? h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: '5px' }, 'data-testid': 'wb-docgen-land-modal-steps' },
+                steps.map((step) => {
+                  const badge = step.status === 'done'
+                    ? '✓ 完成'
+                    : (step.status === 'running' ? `${step.percent || 0}%` : (step.status === 'error' ? '✕ 失败' : '等待'));
+                  return h(
+                    'div',
+                    { key: step.key, className: 'heluo-wb-dg-land-step' },
+                    h('span', null, `${step.label}${step.detail ? ` · ${step.detail}` : ''}`),
+                    h('span', { className: `heluo-wb-tag ${step.status === 'done' ? 'heluo-wb-tag-green' : (step.status === 'error' ? 'heluo-wb-tag-red' : 'heluo-wb-tag-blue')}` }, badge),
+                  );
+                }),
+              )
+              : null,
+            isError
+              ? h(
+                'div',
+                { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 }, 'data-testid': 'wb-docgen-land-modal-error' },
+                errMsg || landing?.error || '保存至需求平台失败，请重试或下载本地 Word',
+              )
+              : null,
+            isDone
+              ? h(
+                'div',
+                { className: 'heluo-wb-banner', style: { margin: 0, flexDirection: 'column', alignItems: 'stretch', gap: '4px' }, 'data-testid': 'wb-docgen-land-modal-success' },
+                h('div', { style: { fontWeight: 700, color: 'var(--wb-green)' } }, `已成功保存至需求平台并发布 v${landing.result.version || '0.1.0'} 版本`),
+                h('div', { style: { fontSize: '11.5px', color: 'var(--wb-text-sub)' } }, `docId: ${landing.result.docId} · reqDocId: ${landing.result.reqDocId || '--'}`),
+              )
+              : null,
+          ),
+          h(
+            'div',
+            { className: 'heluo-wb-modal-foot', style: { display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } },
+            h(
+              'div',
+              { style: { display: 'inline-flex', gap: '6px', flexWrap: 'wrap' } },
+              isDone && landing.result.editorUrl
+                ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-wb-btn-sm solid',
+                    'data-testid': 'wb-docgen-land-modal-open-editor',
+                    onClick: () => openExternalUrl(landing.result.editorUrl),
+                  },
+                  landing.result.editorLinkMode === 'rid' ? `打开 ${rdpLabel} 在线编辑 ↗` : `打开 ${rdpLabel} 文档查看 ↗`,
+                )
+                : null,
+              isDone
+                ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-wb-btn-sm',
+                    'data-testid': 'wb-docgen-land-modal-copy-docid',
+                    onClick: () => onCopyDocId?.(landing.result.docId),
+                  },
+                  '复制 docId',
+                )
+                : null,
+              isDone && onBackToMyDocs
+                ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-wb-btn-sm primary',
+                    'data-testid': 'wb-docgen-land-modal-my-docs',
+                    onClick: onBackToMyDocs,
+                  },
+                  '返回我的需求文档',
+                )
+                : null,
+              isError
+                ? h(
+                  React.Fragment,
+                  null,
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm solid',
+                      'data-testid': 'wb-docgen-land-modal-retry',
+                      onClick: onRetry,
+                    },
+                    '重试保存',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm',
+                      onClick: onDownloadWord,
+                    },
+                    '下载本地 Word',
+                  ),
+                )
+                : null,
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-btn-sm',
+                disabled: isRunning,
+                onClick: onClose,
+              },
+              isRunning ? '执行中...' : '关闭',
+            ),
+          ),
+        ),
+      );
+    }
+
+    function DocgenWorkspace({
+      brandLabels = DEFAULT_BRAND_LABELS,
+      canOpenNewSession = true,
+      handoffTip = '',
+      initialStepHint = '',
+      initialDismissedTipKey = '',
+      watchDraftConsumed = null,
+      onStepChange,
+      onDismissTipKeyChange,
+      onDismissHandoffTip,
+      onBack,
+      onDeliverDraft,
+      onNotice,
+      onLanded,
+    }) {
+      const rdpLabel = brandLabels?.rdpPlatformName || 'RDP';
+      const [session, setSession] = useState(null);
+      const [activeStep, setActiveStepRaw] = useState(() => normalizeDocgenStepKey(initialStepHint || 'define'));
+      const setActiveStep = useCallback((next) => {
+        const clean = normalizeDocgenStepKey(next);
+        setActiveStepRaw(clean);
+        onStepChange?.(clean);
+      }, [onStepChange]);
+      const [templateId, setTemplateId] = useState('business-req-v1.6');
+      const [docTitleInput, setDocTitleInput] = useState('');
+      const [themeInput, setThemeInput] = useState('');
+      const [recentThemes, setRecentThemes] = useState(() => [...recentDocgenThemes]);
+      const [localFiles, setLocalFiles] = useState([]);
+      const [dragActive, setDragActive] = useState(false);
+      const [useNewSession, setUseNewSession] = useState(Boolean(canOpenNewSession));
+      const [newHeadingText, setNewHeadingText] = useState('');
+      const [focusedSecId, setFocusedSecId] = useState('');
+      const [regenTarget, setRegenTarget] = useState(null);
+      const [fuseKbAssets, setFuseKbAssets] = useState(true);
+      const [showFolderPicker, setShowFolderPicker] = useState(false);
+      const [folders, setFolders] = useState([]);
+      const [foldersLoading, setFoldersLoading] = useState(false);
+      const [landSname, setLandSname] = useState('');
+      const [selectedFolderId, setSelectedFolderId] = useState('');
+      const [busyLabel, setBusyLabel] = useState('');
+      const [errMsg, setErrMsg] = useState('');
+      const [dismissedTipKey, setDismissedTipKey] = useState(() => String(initialDismissedTipKey || ''));
+      const [cuePulseSeq, setCuePulseSeq] = useState(1);
+      const [progressCollapsed, setProgressCollapsed] = useState(false);
+      const [showLandModal, setShowLandModal] = useState(false);
+      const [followPaused, setFollowPaused] = useState(false);
+      const [freshSecIds, setFreshSecIds] = useState(() => []);
+      const [tickNow, setTickNow] = useState(() => Date.now());
+      const fileInputRef = useRef(null);
+      const wrapRef = useRef(null);
+      const dirtySaversRef = useRef(new Map());
+      const lastSeqRef = useRef(0);
+      const prevOutlineIdsRef = useRef([]);
+      const prevAnalysisIdsRef = useRef([]);
+      const autoFollowRef = useRef(true);
+      const lastScrollTopRef = useRef(0);
+      const programmaticScrollUntilRef = useRef(0);
+
+      const findScrollContainer = useCallback(() => {
+        let cur = wrapRef.current?.parentElement || null;
+        while (cur) {
+          const cls = String(cur.className || '');
+          if (cls.includes('heluo-wb-body')) return cur;
+          if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+            const oy = window.getComputedStyle(cur)?.overflowY;
+            if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight + 2) {
+              return cur;
+            }
+          }
+          cur = cur.parentElement;
+        }
+        return null;
+      }, []);
+
+      const scrollToLatest = useCallback((targetChapterId = '') => {
+        const scroller = findScrollContainer();
+        if (!scroller) return;
+        programmaticScrollUntilRef.current = Date.now() + 520;
+        const doScroll = () => {
+          if (targetChapterId && typeof wrapRef.current?.querySelector === 'function') {
+            const targetEl = wrapRef.current.querySelector(`[data-testid="wb-docgen-sec-chapter-${targetChapterId}"]`);
+            if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              lastScrollTopRef.current = scroller.scrollTop;
+              return;
+            }
+          }
+          const targetTop = Math.max(0, (scroller.scrollHeight || 0) - (scroller.clientHeight || 0));
+          if (typeof scroller.scrollTo === 'function') {
+            scroller.scrollTo({ top: targetTop, behavior: 'smooth' });
+          } else {
+            scroller.scrollTop = targetTop;
+          }
+          lastScrollTopRef.current = targetTop;
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(doScroll);
+        } else {
+          doScroll();
+        }
+      }, [findScrollContainer]);
+
+      useEffect(() => {
+        const scroller = findScrollContainer();
+        if (!scroller || typeof scroller.addEventListener !== 'function') return undefined;
+        lastScrollTopRef.current = scroller.scrollTop || 0;
+        const handleScroll = () => {
+          const curTop = scroller.scrollTop || 0;
+          const distToBottom = (scroller.scrollHeight || 0) - curTop - (scroller.clientHeight || 0);
+          const scrolledUpByUser = curTop < lastScrollTopRef.current - 12;
+          if (distToBottom <= 90) {
+            autoFollowRef.current = true;
+            setFollowPaused(false);
+          } else if (scrolledUpByUser || Date.now() > programmaticScrollUntilRef.current) {
+            autoFollowRef.current = false;
+            setFollowPaused(true);
+          }
+          lastScrollTopRef.current = curTop;
+        };
+        scroller.addEventListener('scroll', handleScroll, { passive: true });
+        return () => scroller.removeEventListener('scroll', handleScroll);
+      }, [findScrollContainer, activeStep, Boolean(session?.sessionId)]);
+
+      const syncSessionState = useCallback((nextSess, { followPhase = false, fromPoll = false } = {}) => {
+        if (!nextSess) return;
+        const prevSeq = lastSeqRef.current;
+        const nextSeq = Number(nextSess.revisionSeq) || prevSeq;
+        setSession(nextSess);
+        lastSeqRef.current = nextSeq;
+        if (nextSess.templateId) setTemplateId(nextSess.templateId);
+        if (nextSess.docTitle) {
+          setLandSname((prev) => prev || nextSess.docTitle);
+        }
+        if (nextSess.progress?.activityState === 'running' && typeof onDismissHandoffTip === 'function') {
+          onDismissHandoffTip();
+        }
+        if (followPhase && nextSess.phase) {
+          if (nextSess.progress?.activityState !== 'awaiting_send') {
+            setActiveStep(normalizeDocgenStepKey(nextSess.phase));
+          }
+        }
+
+        // 记录本轮新增同步的节点以便视觉高亮并按需自动跟随滚到底部/最新章节
+        const nextOutlineIds = Array.isArray(nextSess.outline) ? nextSess.outline.map((n) => n.id) : [];
+        const nextAnaIds = Array.isArray(nextSess.analysisSections) ? nextSess.analysisSections.map((s) => s.id) : [];
+        if (fromPoll && nextSeq > prevSeq) {
+          const prevOutlineSet = new Set(prevOutlineIdsRef.current);
+          const prevAnaSet = new Set(prevAnalysisIdsRef.current);
+          const addedIds = [
+            ...nextOutlineIds.filter((id) => !prevOutlineSet.has(id)),
+            ...nextAnaIds.filter((id) => !prevAnaSet.has(id)),
+          ];
+          if (nextSess.progress?.activeChapterId) {
+            addedIds.push(nextSess.progress.activeChapterId);
+          } else if (nextSess.progress?.lastUpdatedChapterId) {
+            addedIds.push(nextSess.progress.lastUpdatedChapterId);
+          }
+          if (addedIds.length > 0) {
+            setFreshSecIds(addedIds.slice(-8));
+          }
+          if (autoFollowRef.current && !focusedSecId) {
+            const targetCh = nextSess.phase === 'draft'
+              ? (nextSess.progress?.activeChapterId || nextSess.progress?.lastUpdatedChapterId || '')
+              : '';
+            scrollToLatest(targetCh);
+          }
+        }
+        prevOutlineIdsRef.current = nextOutlineIds;
+        prevAnalysisIdsRef.current = nextAnaIds;
+      }, [onDismissHandoffTip, focusedSecId, scrollToLatest]);
+
+      const refreshActiveSession = useCallback(async ({ followPhase = false } = {}) => {
+        try {
+          const res = await workbenchApi.listDocgenSessions();
+          if (res?.activeSession) {
+            syncSessionState(res.activeSession, { followPhase });
+          }
+        } catch {
+          // 忽略初始无会话状态
+        }
+      }, [syncSessionState]);
+
+      useEffect(() => {
+        void refreshActiveSession({ followPhase: !initialStepHint });
+      }, [refreshActiveSession, initialStepHint]);
+
+      // 800ms 差量 sinceSeq 实时同步：仅在会话 revisionSeq 变更时回传完整数据，亚秒级呈现左侧模型写入结果
+      useEffect(() => {
+        if (!session?.sessionId || typeof setInterval !== 'function' || typeof clearInterval !== 'function') {
+          return undefined;
+        }
+        const isRunning = session?.progress?.activityState === 'running' || session?.landing?.status === 'running';
+        const clockTimer = isRunning ? setInterval(() => setTickNow(Date.now()), 1000) : null;
+        const pollTimer = setInterval(() => {
+          void workbenchApi.getDocgenSession(session.sessionId, { sinceSeq: lastSeqRef.current })
+            .then((res) => {
+              if (res?.unchanged) return;
+              if (res?.session) {
+                syncSessionState(res.session, { followPhase: true, fromPoll: true });
+              }
+            })
+            .catch(() => {});
+        }, 800);
+        return () => {
+          if (clockTimer) clearInterval(clockTimer);
+          clearInterval(pollTimer);
+        };
+      }, [session?.sessionId, session?.progress?.activityState, session?.landing?.status, syncSessionState]);
+
+      const loadRdpFolders = useCallback(async () => {
+        setFoldersLoading(true);
+        setErrMsg('');
+        try {
+          const res = await workbenchApi.getRmpUploadMeta();
+          const rootNodes = res?.folderTree ? [res.folderTree] : [];
+          const flat = flattenFolderNodes(rootNodes);
+          setFolders(flat);
+          if (!selectedFolderId && res?.defaultFolder?.id) {
+            setSelectedFolderId(res.defaultFolder.id);
+          }
+        } catch (err) {
+          setErrMsg(err?.message || `加载 ${rdpLabel} 授权文件夹树失败`);
+        } finally {
+          setFoldersLoading(false);
+        }
+      }, [rdpLabel, selectedFolderId]);
+
+      useEffect(() => {
+        if (activeStep === 'draft' && folders.length === 0 && !foldersLoading) {
+          void loadRdpFolders();
+        }
+      }, [activeStep, folders.length, foldersLoading, loadRdpFolders]);
+
+      const appendFiles = (rawList) => {
+        const incoming = Array.from(rawList || []).filter((f) => f && typeof f.name === 'string' && f.name.trim() !== '');
+        if (incoming.length === 0) return;
+        setLocalFiles((prev) => [...prev, ...incoming].slice(0, 10));
+      };
+
+      const handleStartDocgen = async () => {
+        const cleanTheme = themeInput.trim();
+        if (!cleanTheme && localFiles.length === 0) {
+          setErrMsg('请填写业务需求主题，或先拖入本地参考文档');
+          return;
+        }
+        setBusyLabel('正在准备需求分析与澄清上下文...');
+        setErrMsg('');
+        try {
+          if (cleanTheme) {
+            pushRecentDocgenTheme(cleanTheme);
+            setRecentThemes([...recentDocgenThemes]);
+          }
+          const res = await workbenchApi.createDocgenSession({
+            templateId,
+            docTitle: docTitleInput.trim(),
+            themeSummary: cleanTheme,
+            localFiles: localFiles.map((f) => ({ name: f.name, size: Number(f.size) || 0 })),
+          });
+          if (res?.session) {
+            syncSessionState(res.session);
+            setLandSname(res.session.docTitle || '');
+            setActiveStep('analyze');
+          }
+          if (res?.launchPrompt) {
+            await onDeliverDraft(
+              {
+                ok: true,
+                prompt: res.launchPrompt,
+                meta: {
+                  title: `智能生成业需文档 · ${res.session?.docTitle || '新建会话'}`,
+                  deliveryNote: '提示词已填入左侧对话框，请核对后点击发送开始需求分析。',
+                },
+              },
+              localFiles,
+              {
+                openNewSession: Boolean(useNewSession && canOpenNewSession),
+                openDocgenWorkspace: true,
+                docgenSessionId: res.session?.sessionId || '',
+                docgenStep: 'analyze',
+                handoffTip: '「需求分析」已填入左侧对话框，请点击发送',
+              },
+            );
+            setDismissedTipKey('');
+            onDismissTipKeyChange?.('');
+            setCuePulseSeq((n) => n + 1);
+          }
+        } catch (err) {
+          setErrMsg(err?.message || '启动业务需求会话失败');
+        } finally {
+          setBusyLabel('');
+        }
+      };
+
+      const handleSaveSection = async (scope, sectionId, payload) => {
+        if (!session?.sessionId || !sectionId) return false;
+        setBusyLabel('正在保存章节修改...');
+        setErrMsg('');
+        try {
+          const res = await workbenchApi.saveDocgenSection(session.sessionId, scope, sectionId, payload);
+          if (res?.session) {
+            syncSessionState(res.session);
+          }
+          onNotice?.('章节修改已保存');
+          return true;
+        } catch (err) {
+          setErrMsg(err?.message || '保存章节修改失败');
+          return false;
+        } finally {
+          setBusyLabel('');
+        }
+      };
+
+      const handleUploadAsset = async (file, fileName) => {
+        if (!session?.sessionId || !file) return null;
+        setErrMsg('');
+        try {
+          const res = await workbenchApi.uploadDocgenAsset(session.sessionId, { file, fileName });
+          if (res?.asset) {
+            onNotice?.(`已插入图片：${res.asset.fileName}`);
+            return res.asset;
+          }
+          return null;
+        } catch (err) {
+          setErrMsg(err?.message || '图片上传失败');
+          return null;
+        }
+      };
+
+      const handleOutlineRelative = async (idx, position) => {
+        if (!session?.sessionId) return;
+        const current = Array.isArray(session.outline) ? session.outline : [];
+        const target = current[idx];
+        if (!target) return;
+        const baseLevel = Number(target.level) || 1;
+        const nextLevel = position === 'child' ? Math.min(5, baseLevel + 1) : baseLevel;
+        const created = {
+          id: `sec-u-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          level: nextLevel,
+          heading: position === 'child' ? `${target.heading} · 子节` : '新增业务需求章节',
+          guidance: '编写说明：补充本节核心业务规则与边界要求。',
+          paragraphs: ['编写说明：补充本节核心业务规则与边界要求。'],
+          tables: [],
+          images: [],
+        };
+        const insertAt = position === 'above' ? idx : idx + 1;
+        const next = [...current];
+        next.splice(insertAt, 0, created);
+        setBusyLabel('正在更新大纲结构...');
+        try {
+          const res = await workbenchApi.updateDocgenOutline(session.sessionId, { outline: next, phase: 'outline' });
+          if (res?.session) syncSessionState(res.session);
+        } catch (err) {
+          setErrMsg(err?.message || '更新大纲失败');
+        } finally {
+          setBusyLabel('');
+        }
+      };
+
+      const handleDeleteOutline = async (idx) => {
+        if (!session?.sessionId) return;
+        const current = Array.isArray(session.outline) ? session.outline : [];
+        if (current.length <= 1) return;
+        const next = current.filter((_, i) => i !== idx);
+        setBusyLabel('正在删除大纲章节...');
+        try {
+          const res = await workbenchApi.updateDocgenOutline(session.sessionId, { outline: next, phase: 'outline' });
+          if (res?.session) syncSessionState(res.session);
+        } catch (err) {
+          setErrMsg(err?.message || '删除大纲章节失败');
+        } finally {
+          setBusyLabel('');
+        }
+      };
+
+      const handleAppendOutline = async () => {
+        const clean = newHeadingText.trim();
+        if (!clean || !session?.sessionId) return;
+        const next = [
+          ...(session.outline || []),
+          {
+            id: `sec-u-${Date.now()}`,
+            level: 1,
+            heading: clean,
+            guidance: '编写说明：补充本节业务规则与要点。',
+            paragraphs: ['编写说明：补充本节业务规则与要点。'],
+            tables: [],
+            images: [],
+          },
+        ];
+        setNewHeadingText('');
+        setBusyLabel('正在追加大纲章节...');
+        try {
+          const res = await workbenchApi.updateDocgenOutline(session.sessionId, { outline: next, phase: 'outline' });
+          if (res?.session) syncSessionState(res.session);
+        } catch (err) {
+          setErrMsg(err?.message || '追加大纲失败');
+        } finally {
+          setBusyLabel('');
+        }
+      };
+
+      const registerDirtySaver = useCallback((key, fn) => {
+        if (typeof fn === 'function') {
+          dirtySaversRef.current.set(key, fn);
+        } else {
+          dirtySaversRef.current.delete(key);
+        }
+      }, []);
+
+      const flushDirtySections = useCallback(async () => {
+        const savers = [...dirtySaversRef.current.values()];
+        for (const fn of savers) {
+          await fn();
+        }
+      }, []);
+
+      const handleStepTransition = async (targetStep) => {
+        if (!session?.sessionId) return;
+        setBusyLabel(targetStep === 'outline' ? '正在保存修改并构造大纲生成指令...' : '正在保存修改并构造初稿生成指令...');
+        setErrMsg('');
+        try {
+          // 切到下一步前自动把画布上尚未点「保存」的文字/表格/插图全部落库，确保下一步 100% 参考与继承
+          await flushDirtySections();
+          const res = await workbenchApi.buildDocgenStepTransition(session.sessionId, {
+            targetStep,
+            templateId,
+            fuseKbAssets,
+          });
+          if (res?.session) syncSessionState(res.session);
+          setActiveStep(targetStep);
+          setFocusedSecId('');
+          setRegenTarget(null);
+          autoFollowRef.current = true;
+          setFollowPaused(false);
+          await onDeliverDraft(res, [], {
+            openNewSession: false,
+            handoffTip: res?.session?.progress?.awaitingSendTip || '已填入左侧对话框，请点击发送',
+          });
+          setDismissedTipKey('');
+          onDismissTipKeyChange?.('');
+          setCuePulseSeq((n) => n + 1);
+        } catch (err) {
+          setErrMsg(err?.message || '推进阶段失败');
+        } finally {
+          setBusyLabel('');
+        }
+      };
+
+      const handleSendRegen = async (mode, instruction = '') => {
+        if (!session?.sessionId || !regenTarget) return;
+        setBusyLabel('正在构造重新生成指令...');
+        setErrMsg('');
+        try {
+          const res = await workbenchApi.buildDocgenChapterAction(session.sessionId, {
+            mode,
+            scope: regenTarget.scope,
+            sectionId: regenTarget.sectionId,
+            chapterId: regenTarget.sectionId,
+            instruction,
+            previewOnly: true,
+          });
+          if (res?.session) syncSessionState(res.session);
+          await onDeliverDraft(res, [], {
+            openNewSession: false,
+            handoffTip: res?.session?.progress?.awaitingSendTip
+              || '「重新生成」已填入左侧对话框，请点击发送',
+          });
+          setDismissedTipKey('');
+          onDismissTipKeyChange?.('');
+          setCuePulseSeq((n) => n + 1);
+        } catch (err) {
+          setErrMsg(err?.message || '生成重新生成指令失败');
+        } finally {
+          setBusyLabel('');
+        }
+      };
+
+      const handleReplaceRevision = async (overridePayload = {}) => {
+        if (!session?.sessionId || !regenTarget) return;
+        setBusyLabel('正在替换章节内容...');
+        setErrMsg('');
+        try {
+          const res = await workbenchApi.applyDocgenRevision(
+            session.sessionId,
+            regenTarget.scope,
+            regenTarget.sectionId,
+            overridePayload,
+          );
+          if (res?.session) syncSessionState(res.session);
+          setRegenTarget(null);
+          onNotice?.(`已替换为最新生成结果：${regenTarget.heading}`);
+        } catch (err) {
+          setErrMsg(err?.message || '替换章节内容失败');
+        } finally {
+          setBusyLabel('');
+        }
+      };
+
+      const handleTriggerEgm = async (mode) => {
+        if (!session?.sessionId) return;
+        setBusyLabel('正在准备金鱼独立评审指令...');
+        setErrMsg('');
+        try {
+          const res = await workbenchApi.buildDocgenChapterAction(session.sessionId, { mode });
+          if (res?.session) syncSessionState(res.session);
+          await onDeliverDraft(res, [], {
+            openNewSession: false,
+            handoffTip: res?.session?.progress?.awaitingSendTip || '「金鱼评审」已填入左侧对话框，请点击发送',
+          });
+          setDismissedTipKey('');
+          onDismissTipKeyChange?.('');
+          setCuePulseSeq((n) => n + 1);
+        } catch (err) {
+          setErrMsg(err?.message || '发起金鱼评审失败');
+        } finally {
+          setBusyLabel('');
+        }
+      };
+
+      const handleRenderDocx = async () => {
+        if (!session?.sessionId) return null;
+        setBusyLabel('正在套用 V1.6 母版渲染高保真 Word...');
+        setErrMsg('');
+        try {
+          const res = await workbenchApi.renderDocgenSession(session.sessionId, {
+            docTitle: landSname.trim() || session.docTitle,
+            templateId,
+          });
+          if (res?.session) {
+            syncSessionState(res.session);
+            setLandSname(res.session.docTitle || landSname);
+          }
+          onNotice?.('高保真 Word (.docx) 已生成，可下载或点击「保存至需求平台」');
+          return res?.delivery ?? res?.session?.delivery ?? null;
+        } catch (err) {
+          setErrMsg(err?.message || '高保真 Word 渲染失败');
+          return null;
+        } finally {
+          setBusyLabel('');
+        }
+      };
+
+      const handleDownloadLocalDocx = async () => {
+        let dlv = session?.delivery;
+        if (!dlv?.deliveryId) {
+          dlv = await handleRenderDocx();
+        }
+        if (!dlv?.deliveryId) return;
+        setBusyLabel('正在下载本地 Word...');
+        try {
+          await downloadDeliverableFile({ delivery: dlv });
+          onNotice?.('已触发高保真 Word (.docx) 下载');
+        } catch (err) {
+          setErrMsg(err?.message || '下载 Word 失败');
+        } finally {
+          setBusyLabel('');
+        }
+      };
+
+      const handleLandToRdp = async () => {
+        if (!session?.sessionId) return;
+        if (!selectedFolderId) {
+          setShowFolderPicker(true);
+          setErrMsg(`请先选择一个有写权限的 ${rdpLabel} 所属文件夹`);
+          return;
+        }
+        const cleanSname = landSname.trim() || session.docTitle;
+        if (!cleanSname) {
+          setErrMsg('请填写落库文档名称');
+          return;
+        }
+        setShowLandModal(true);
+        setErrMsg('');
+        setBusyLabel('正在保存修改并渲染最新高保真 Word...');
+        let deliveryId = '';
+        try {
+          await flushDirtySections();
+          const dlv = await handleRenderDocx();
+          deliveryId = dlv?.deliveryId || '';
+        } catch (err) {
+          setErrMsg(err?.message || '渲染高保真 Word 失败');
+          setBusyLabel('');
+          return;
+        }
+        if (!deliveryId) {
+          setBusyLabel('');
+          return;
+        }
+
+        setBusyLabel('正在保存至需求平台（上传→建档→解析→发版）...');
+        setErrMsg('');
+        try {
+          const res = await workbenchApi.landDocgenSessionToRdp(session.sessionId, {
+            deliveryId,
+            sname: cleanSname,
+            rfolder: selectedFolderId,
+          });
+          if (res?.session) syncSessionState(res.session);
+          const landedVer = res?.landing?.result?.version || '0.1.0';
+          onNotice?.(`文档已成功保存至需求平台并自动发布 v${landedVer} 版本`);
+          onLanded?.(res?.landing?.result);
+        } catch (err) {
+          setErrMsg(err?.message || '保存至需求平台失败，本地 Word 仍可正常下载');
+        } finally {
+          setBusyLabel('');
+        }
+      };
+
+      const progress = session?.progress;
+      const isAwaitingSend = Boolean(handoffTip || (progress && progress.activityState === 'awaiting_send'));
+      const awaitingBannerText = handoffTip || progress?.awaitingSendTip || '';
+      const awaitingTipKey = `${session?.revisionSeq || 0}:${awaitingBannerText}`;
+      const showAwaitingBanner = Boolean(isAwaitingSend && awaitingBannerText && dismissedTipKey !== awaitingTipKey);
+      const isActivelyRunning = Boolean(
+        progress && (progress.activityState === 'running' || session?.landing?.status === 'running'),
+      );
+      const sinceLastSyncMs = session?.updatedAtMs
+        ? Math.max(0, tickNow - session.updatedAtMs)
+        : 0;
+      const isAnalyzeStreaming = Boolean(
+        isActivelyRunning && session?.phase === 'analyze' && sinceLastSyncMs <= 30000,
+      );
+      const isOutlineStreaming = Boolean(
+        isActivelyRunning && session?.phase === 'outline' && sinceLastSyncMs <= 30000,
+      );
+      const isDraftStreaming = Boolean(
+        isActivelyRunning
+        && session?.phase === 'draft'
+        && (progress?.totalChapters === 0 || (progress?.completedChapters || 0) < (progress?.totalChapters || 0))
+        && (Boolean(progress?.activeChapterId) || sinceLastSyncMs <= 30000),
+      );
+      const isAnyStreaming = isAnalyzeStreaming || isOutlineStreaming || isDraftStreaming || session?.landing?.status === 'running';
+      const liveElapsedMs = progress && isAnyStreaming
+        ? Math.max(progress.elapsedMs, tickNow - progress.startedAtMs)
+        : (progress?.elapsedMs || 0);
+      const freshIdSet = new Set(freshSecIds);
+      const resumeFollowBanner = (followPaused && isAnyStreaming)
+        ? h(
+          'div',
+          { className: 'heluo-wb-dg-follow-bar', 'data-testid': 'wb-docgen-resume-follow-bar' },
+          h('span', null, '已暂停自动跟随（您正在浏览上方章节）'),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'heluo-wb-btn-sm primary',
+              style: { height: '21px', fontSize: '11px', padding: '0 8px' },
+              'data-testid': 'wb-docgen-resume-follow-btn',
+              onClick: () => {
+                autoFollowRef.current = true;
+                setFollowPaused(false);
+                scrollToLatest(activeStep === 'draft' ? (progress?.activeChapterId || '') : '');
+              },
+            },
+            '↓ 回到最新生成',
+          ),
+        )
+        : null;
+      const phaseIdx = progress?.phaseIndex ?? 1;
+      const analysisSections = Array.isArray(session?.analysisSections) ? session.analysisSections : [];
+      const outlineNodes = Array.isArray(session?.outline) ? session.outline : [];
+      const chapters = Array.isArray(session?.chapters) ? session.chapters : [];
+      const isAnalysisDone = Boolean(session && (session.analysisReady || phaseIdx >= 3));
+      const isOutlineDone = Boolean(
+        session && outlineNodes.length > 0 && (session.outlineReady || phaseIdx >= 4 || (progress?.completedChapters || 0) > 0),
+      );
+      const stepUnlockMeta = {
+        define: { unlocked: true, reason: '' },
+        analyze: { unlocked: Boolean(session), reason: '请先在「1.定义主题」点击「开始需求分析」' },
+        outline: { unlocked: isAnalysisDone, reason: '请先完成「2.需求分析」再进入构建大纲' },
+        draft: { unlocked: isOutlineDone && (phaseIdx >= 4 || (progress?.completedChapters || 0) > 0), reason: '请先在「3.构建大纲」确认并点击「生成文档初稿」' },
+      };
+      const pendingRevs = session?.pendingRevisions || {};
+      const activeRegenRev = regenTarget ? pendingRevs[`${regenTarget.scope}:${regenTarget.sectionId}`] : null;
+      const landing = session?.landing;
+      const selectedFolderObj = folders.find((f) => f.id === selectedFolderId) || null;
+      const egmBadgeText = session?.egmReview?.status === 'done'
+        ? '🐟 金鱼已终审'
+        : (session?.egmReview?.outlineStatus === 'done' ? '🐟 金鱼已审大纲' : '🐘 大象协同起草');
+
+      const handleDismissAwaitingTip = useCallback(() => {
+        setDismissedTipKey(awaitingTipKey);
+        onDismissTipKeyChange?.(awaitingTipKey);
+        onDismissHandoffTip?.();
+      }, [awaitingTipKey, onDismissTipKeyChange, onDismissHandoffTip]);
+
+      // 用户点击左侧发送按钮后（输入框草稿由非空变为清空，或会话开始流式回复/新增消息）立即自动消除待发送提示
+      useEffect(() => {
+        if (!showAwaitingBanner || typeof watchDraftConsumed !== 'function') return undefined;
+        return watchDraftConsumed(() => {
+          handleDismissAwaitingTip();
+        });
+      }, [showAwaitingBanner, watchDraftConsumed, handleDismissAwaitingTip]);
+
+      const awaitingBannerEl = showAwaitingBanner
+        ? h(DraftHandoffCue, {
+          text: awaitingBannerText,
+          pulseKey: `${cuePulseSeq}:${awaitingTipKey}`,
+          testId: 'wb-docgen-awaiting-send',
+          onDismiss: handleDismissAwaitingTip,
+        })
+        : null;
+
+      const isRegenAwaiting = Boolean(
+        showAwaitingBanner
+        && regenTarget
+        && (activeRegenRev?.status === 'pending' || progress?.pendingChapterId === regenTarget.sectionId),
+      );
+      const footerAwaitingBanner = isRegenAwaiting ? null : awaitingBannerEl;
+
+      const toggleRegenTarget = (sc, targetSec) => {
+        setRegenTarget((prev) => (
+          prev && prev.scope === sc && prev.sectionId === targetSec.id
+            ? null
+            : { scope: sc, sectionId: targetSec.id, heading: targetSec.heading }
+        ));
+      };
+
+      const renderInlineRegen = (sc, sec) => {
+        if (!regenTarget || regenTarget.scope !== sc || regenTarget.sectionId !== sec.id) {
+          return null;
+        }
+        return h(RegeneratePanel, {
+          target: regenTarget,
+          pendingRevision: activeRegenRev,
+          awaitingBanner: isRegenAwaiting ? awaitingBannerEl : null,
+          busy: Boolean(busyLabel),
+          onClose: () => {
+            if (session?.sessionId && regenTarget) {
+              void workbenchApi.dismissDocgenRevision(session.sessionId, regenTarget.scope, regenTarget.sectionId).catch(() => {});
+            }
+            setRegenTarget(null);
+          },
+          onSendInstruction: handleSendRegen,
+          onCopyResult: (text) => {
+            void copyTextToClipboard(text).then((ok) => onNotice?.(ok ? '已复制生成结果' : '复制失败'));
+          },
+          onReplaceResult: handleReplaceRevision,
+        });
+      };
+
+      return h(
+        'div',
+        { ref: wrapRef, className: 'heluo-wb-dg-wrap', 'data-testid': 'wb-docgen-workspace' },
+        h(
+          'div',
+          { className: 'heluo-wb-dg-sticky-top', 'data-testid': 'wb-docgen-sticky-top' },
+          h(
+            'div',
+            { className: 'heluo-wb-dg-hdr' },
+            h(
+              'div',
+              { className: 'heluo-wb-dg-title' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-btn-sm',
+                  'data-testid': 'wb-docgen-back-btn',
+                  onClick: onBack,
+                  style: { display: 'inline-flex', alignItems: 'center', gap: '4px' },
+                },
+                h(
+                  'svg',
+                  { width: 12, height: 12, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                  h('path', { d: 'M10 3.5L5.5 8 10 12.5', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+                ),
+                '返回',
+              ),
+              h('span', null, '智能生成业需文档'),
+              session
+                ? h(
+                  'span',
+                  { style: { display: 'inline-flex', alignItems: 'center', gap: '4px' } },
+                  h('span', { className: 'heluo-wb-tag heluo-wb-tag-purple', 'data-testid': 'wb-docgen-role-badge' }, egmBadgeText),
+                  h(InlineHelpTip, {
+                    title: '什么是「大象与金鱼」协同模式？',
+                    body: '🐘 大象＝当前对话助手，携完整上下文与知识库陪你多轮澄清、建大纲并逐章起草；🐟 金鱼＝零前序记忆的独立盲审团，专门跳出思维定式，帮你在定稿前挑出遗漏场景、口径矛盾与合规风险。',
+                    placement: 'down',
+                    testId: 'wb-docgen-egm-role-help',
+                  }),
+                )
+                : null,
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-btn-sm',
+                style: { height: '24px', fontSize: '11px' },
+                onClick: () => {
+                  setSession(null);
+                  setActiveStep('define');
+                  setFocusedSecId('');
+                  setRegenTarget(null);
+                  setErrMsg('');
+                },
+              },
+              '+ 新建文档',
+            ),
+          ),
+          h(
+            'div',
+            { className: 'heluo-wb-dg-steps', role: 'tablist', 'aria-label': '业务需求生成阶段' },
+            DOCGEN_STEP_META.map((st, idx) => {
+              const isCur = activeStep === st.key;
+              const isDone = session && idx + 1 < phaseIdx;
+              const lockInfo = stepUnlockMeta[st.key] || { unlocked: true, reason: '' };
+              return h(
+                'button',
+                {
+                  key: st.key,
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': isCur,
+                  disabled: !lockInfo.unlocked,
+                  title: lockInfo.unlocked ? st.label : lockInfo.reason,
+                  'data-testid': `wb-docgen-step-${st.key}`,
+                  className: `heluo-wb-dg-step${isCur ? ' active' : (isDone ? ' done' : '')}`,
+                  onClick: () => {
+                    if (!lockInfo.unlocked) return;
+                    setActiveStep(st.key);
+                    setFocusedSecId('');
+                  },
+                },
+                st.label,
+              );
+            }),
+          ),
+          session && progress && !isAwaitingSend
+            ? (progressCollapsed
+              ? h(
+                'div',
+                { className: 'heluo-wb-dg-prog-mini', 'data-testid': 'wb-docgen-progress-mini' },
+                h(
+                  'div',
+                  { style: { display: 'inline-flex', alignItems: 'center', gap: '7px', minWidth: 0, overflow: 'hidden' } },
+                  h(
+                    'div',
+                    { className: 'heluo-wb-dg-prog-mini-track' },
+                    h('div', { className: 'heluo-wb-dg-prog-fill', style: { width: `${Math.min(100, Math.max(4, progress.percent))}%` } }),
+                  ),
+                  h('strong', { style: { color: 'var(--wb-blue)', flex: 'none' } }, `${progress.percent}%`),
+                  h(
+                    'span',
+                    { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                    `章节 ${progress.completedChapters}/${progress.totalChapters} · ${progress.estimatedRemainingMs > 0 ? `预计 ~${formatDurationCompact(progress.estimatedRemainingMs)}` : '当前阶段已就绪'}`,
+                  ),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-wb-btn-sm',
+                    style: { height: '20px', fontSize: '10.5px', padding: '0 6px', flex: 'none' },
+                    'data-testid': 'wb-docgen-progress-toggle',
+                    onClick: () => setProgressCollapsed(false),
+                  },
+                  '展开 ▼',
+                ),
+              )
+              : h(
+                'div',
+                { className: 'heluo-wb-dg-prog-card', 'data-testid': 'wb-docgen-progress' },
+                h(
+                  'div',
+                  { className: 'heluo-wb-dg-prog-top' },
+                  h('span', { className: 'heluo-wb-dg-prog-label' }, busyLabel || progress.stepLabel),
+                  h(
+                    'div',
+                    { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', flex: 'none' } },
+                    h('span', { className: 'heluo-wb-dg-prog-pct' }, `${progress.percent}%`),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'heluo-wb-btn-sm',
+                        style: { height: '20px', fontSize: '10.5px', padding: '0 6px' },
+                        'data-testid': 'wb-docgen-progress-toggle',
+                        onClick: () => setProgressCollapsed(true),
+                      },
+                      '收起 ▲',
+                    ),
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'heluo-wb-dg-prog-track' },
+                  h('div', { className: 'heluo-wb-dg-prog-fill', style: { width: `${Math.min(100, Math.max(4, progress.percent))}%` } }),
+                ),
+                h(
+                  'div',
+                  { className: 'heluo-wb-dg-prog-meta' },
+                  h('span', null, `章节 ${progress.completedChapters}/${progress.totalChapters}`),
+                  h('span', null, liveElapsedMs > 0 ? `已耗时 ${formatDurationCompact(liveElapsedMs)}` : '同步就绪'),
+                  h(
+                    'span',
+                    { 'data-testid': 'wb-docgen-eta' },
+                    progress.estimatedRemainingMs > 0
+                      ? `预计剩余 ~${formatDurationCompact(progress.estimatedRemainingMs)}`
+                      : '当前阶段已就绪',
+                  ),
+                ),
+              ))
+            : null,
+        ),
+        errMsg ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 } }, errMsg) : null,
+
+        activeStep === 'define'
+          ? h(
+            'div',
+            { className: 'heluo-wb-card', 'data-testid': 'wb-docgen-panel-define' },
+            h(
+              'div',
+              { className: 'heluo-wb-cfg-field' },
+              h('label', { className: 'heluo-wb-cfg-label', htmlFor: 'wb-dg-title' }, h('span', null, '文档标题（可选）')),
+              h('input', {
+                id: 'wb-dg-title',
+                className: 'heluo-wb-input',
+                'data-testid': 'wb-docgen-title-input',
+                placeholder: '例如：移动端方案变动主动提醒_业务需求说明书',
+                value: docTitleInput,
+                onChange: (e) => setDocTitleInput(e.target.value),
+              }),
+            ),
+            h(
+              'div',
+              { className: 'heluo-wb-cfg-field' },
+              h(
+                'div',
+                { className: 'heluo-wb-cfg-label' },
+                h('label', { htmlFor: 'wb-dg-theme' }, '业务需求主题与关键诉求'),
+                h(
+                  'div',
+                  { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm',
+                      style: { height: '22px', fontSize: '11px' },
+                      'data-testid': 'wb-docgen-fill-skeleton-btn',
+                      onClick: () => setThemeInput(DOCGEN_GENERIC_THEME_SKELETON),
+                    },
+                    '填入通用诉求骨架',
+                  ),
+                  h('span', { className: 'heluo-wb-cfg-hint' }, `${themeInput.length}/4000`),
+                ),
+              ),
+              h('textarea', {
+                id: 'wb-dg-theme',
+                className: 'heluo-wb-textarea',
+                style: { minHeight: '98px' },
+                maxLength: 4000,
+                'data-testid': 'wb-docgen-theme-input',
+                placeholder: '描述产品/业务目标、适用渠道、核心功能点、量化指标与合规要求；或点右上角「填入通用诉求骨架」...',
+                value: themeInput,
+                onChange: (e) => setThemeInput(e.target.value),
+              }),
+            ),
+            recentThemes.length > 0
+              ? h(
+                'div',
+                { className: 'heluo-wb-cfg-field', 'data-testid': 'wb-docgen-recent-themes' },
+                h('div', { className: 'heluo-wb-cfg-label' }, h('span', null, '近期主题（点击回填，本机自动保存）')),
+                h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+                  recentThemes.map((item, idx) =>
+                    h(
+                      'button',
+                      {
+                        key: `recent-${idx}`,
+                        type: 'button',
+                        className: 'heluo-wb-dg-recent-chip',
+                        onClick: () => setThemeInput(item),
+                      },
+                      `${idx + 1}. ${item.replace(/\s+/gu, ' ').slice(0, 72)}`,
+                    ),
+                  ),
+                ),
+              )
+              : null,
+            h(
+              'div',
+              { className: 'heluo-wb-cfg-field' },
+              h('div', { className: 'heluo-wb-cfg-label' }, h('span', null, '本地参考文件 / 原型图（可选）'), h('span', { className: 'heluo-wb-cfg-hint' }, `已选 ${localFiles.length} 个`)),
+              h('input', {
+                ref: fileInputRef,
+                type: 'file',
+                multiple: true,
+                accept: '.doc,.docx,.pdf,.md,.markdown,.txt,.png,.jpg,.jpeg,.webp',
+                style: { display: 'none' },
+                'data-testid': 'wb-clarify-file-input',
+                onChange: (e) => {
+                  appendFiles(e?.target?.files);
+                  if (e?.target) e.target.value = '';
+                },
+              }),
+              h(
+                'div',
+                {
+                  className: `heluo-wb-clarify-dropzone${dragActive ? ' dragging' : ''}`,
+                  role: 'button',
+                  tabIndex: 0,
+                  'data-testid': 'wb-clarify-file-dropzone',
+                  onClick: () => fileInputRef.current?.click?.(),
+                  onDragOver: (e) => { e.preventDefault?.(); setDragActive(true); },
+                  onDragLeave: () => setDragActive(false),
+                  onDrop: (e) => {
+                    e.preventDefault?.();
+                    setDragActive(false);
+                    appendFiles(e.dataTransfer?.files);
+                  },
+                },
+                h('strong', { style: { color: 'var(--wb-blue)' } }, dragActive ? '松手加入参考文件' : '点击选择或拖拽 Word / PDF / 原型图'),
+                h('span', { style: { fontSize: '11.5px', color: 'var(--wb-text-muted)' } }, '将随主对话附件栏带入，结合企业知识库进行大象多轮澄清'),
+              ),
+              localFiles.length > 0
+                ? h(
+                  'div',
+                  { className: 'heluo-wb-clarify-file-chips' },
+                  localFiles.map((f, idx) =>
+                    h(
+                      'span',
+                      { key: `${f.name}-${idx}`, className: 'heluo-wb-clarify-file-chip' },
+                      h('span', null, `${f.name} (${formatLocalFileSize(f.size)})`),
+                      h('button', { type: 'button', onClick: () => setLocalFiles((prev) => prev.filter((_, i) => i !== idx)) }, '×'),
+                    ),
+                  ),
+                )
+                : null,
+            ),
+            footerAwaitingBanner,
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
+              h(
+                'label',
+                { className: `heluo-wb-new-sess-opt${canOpenNewSession ? '' : ' disabled'}` },
+                h('input', {
+                  type: 'checkbox',
+                  checked: Boolean(useNewSession && canOpenNewSession),
+                  disabled: !canOpenNewSession || Boolean(busyLabel),
+                  onChange: (e) => setUseNewSession(Boolean(e?.target?.checked)),
+                }),
+                h('span', null, '开启新会话'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-ai-tech-btn',
+                  'data-testid': 'wb-docgen-start-btn',
+                  disabled: Boolean(busyLabel),
+                  onClick: handleStartDocgen,
+                },
+                busyLabel ? '准备中...' : '开始需求分析 →',
+              ),
+            ),
+          )
+          : null,
+
+        activeStep === 'analyze'
+          ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: '8px' }, 'data-testid': 'wb-docgen-panel-analyze' },
+            !session
+              ? h('div', { className: 'heluo-wb-empty' }, '请先在「1.定义主题」发起业务需求分析')
+              : h(
+                React.Fragment,
+                null,
+                session.clarification && (session.clarification.understood.length > 0 || session.clarification.openQuestions.length > 0)
+                  ? h(
+                    'div',
+                    { className: 'heluo-wb-card', 'data-testid': 'wb-docgen-clarify-summary' },
+                    h(
+                      'div',
+                      { className: 'heluo-wb-card-hdr' },
+                      h('span', { className: 'heluo-wb-card-title' }, `🐘 大象澄清共识（第 ${session.clarification.round || 1} 轮）`),
+                      h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue' }, `已确认 ${session.clarification.understood.length} 项`),
+                    ),
+                    session.clarification.understood.length > 0
+                      ? h('div', { style: { fontSize: '11.5px', color: 'var(--wb-text-sub)', lineHeight: 1.5 } }, session.clarification.understood.map((u) => `✓ ${u}`).join('；'))
+                      : null,
+                    session.clarification.openQuestions.length > 0
+                      ? h('div', { style: { fontSize: '11.5px', color: 'var(--wb-amber)', lineHeight: 1.5 } }, `待澄清：${session.clarification.openQuestions.join('；')}`)
+                      : null,
+                  )
+                  : null,
+                h(
+                  'div',
+                  { className: 'heluo-wb-dg-paper', 'data-testid': 'wb-docgen-analyze-paper' },
+                  !isAnalysisDone
+                    ? h(
+                      'div',
+                      { className: 'heluo-wb-empty', 'data-testid': 'wb-docgen-analyze-pending' },
+                      '⏳ 需求分析尚未生成：请在左侧对话框点击发送，大象助手完成澄清后将逐节实时呈现在此。',
+                    )
+                    : analysisSections.map((sec) =>
+                      h(WysiwygSectionCard, {
+                        key: sec.id,
+                        sessionId: session.sessionId,
+                        scope: 'analysis',
+                        section: sec,
+                        isTargeted: progress?.pendingChapterId === sec.id,
+                        isFresh: freshIdSet.has(sec.id),
+                        hasPendingRevision: pendingRevs[`analysis:${sec.id}`]?.status === 'ready',
+                        isRegenOpen: Boolean(regenTarget && regenTarget.scope === 'analysis' && regenTarget.sectionId === sec.id),
+                        inlineRegenPanel: renderInlineRegen('analysis', sec),
+                        onSaveSection: handleSaveSection,
+                        onRegisterDirtySaver: registerDirtySaver,
+                        onUploadAsset: handleUploadAsset,
+                        onOpenRegenerate: toggleRegenTarget,
+                        busy: Boolean(busyLabel),
+                      }),
+                    ),
+                  isAnalyzeStreaming
+                    ? h('div', { className: 'heluo-wb-dg-live-foot', 'data-testid': 'wb-docgen-analyze-streaming' }, '✦ 需求分析正在逐节实时同步中...')
+                    : null,
+                ),
+                h(
+                  'div',
+                  { className: 'heluo-wb-dg-sticky-foot', 'data-testid': 'wb-docgen-sticky-foot-analyze' },
+                  resumeFollowBanner,
+                  footerAwaitingBanner,
+                  h(
+                    'div',
+                    { className: 'heluo-wb-cfg-field' },
+                    h('label', { className: 'heluo-wb-cfg-label', htmlFor: 'wb-dg-tpl-step2' }, h('span', null, '选择需求文档模板（用于生成大纲）')),
+                    h(
+                      'select',
+                      {
+                        id: 'wb-dg-tpl-step2',
+                        className: 'heluo-wb-input',
+                        'data-testid': 'wb-docgen-template-select',
+                        value: templateId,
+                        onChange: (e) => setTemplateId(e.target.value),
+                      },
+                      DEFAULT_CLARIFY_TEMPLATES.map((tpl) =>
+                        h('option', { key: tpl.templateId, value: tpl.templateId }, tpl.name),
+                      ),
+                    ),
+                  ),
+                  h(
+                    'div',
+                    { style: { display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
+                    h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: () => setActiveStep('define') }, '← 上一步'),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'heluo-wb-btn-sm solid',
+                        'data-testid': 'wb-docgen-to-outline-btn',
+                        disabled: Boolean(busyLabel) || !isAnalysisDone,
+                        title: isAnalysisDone ? '基于当前需求分析形成大纲文档' : '请先在左侧发送并完成需求分析',
+                        onClick: () => handleStepTransition('outline'),
+                      },
+                      '形成大纲文档 →',
+                    ),
+                  ),
+                ),
+              ),
+          )
+          : null,
+
+        activeStep === 'outline'
+          ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: '8px' }, 'data-testid': 'wb-docgen-panel-outline' },
+            !session
+              ? h('div', { className: 'heluo-wb-empty' }, '请先完成「1.定义主题」与「2.需求分析」')
+              : h(
+                React.Fragment,
+                null,
+                isOutlineDone && outlineNodes.length > 0
+                  ? h(
+                    'div',
+                    { className: 'heluo-wb-dg-toc', 'data-testid': 'wb-docgen-outline-toc' },
+                    outlineNodes.map((n) =>
+                      h(
+                        'button',
+                        {
+                          key: `otoc-${n.id}`,
+                          type: 'button',
+                          className: `heluo-wb-dg-toc-pill${focusedSecId === n.id ? ' active' : ''}`,
+                          onClick: () => setFocusedSecId((prev) => (prev === n.id ? '' : n.id)),
+                        },
+                        n.heading,
+                      ),
+                    ),
+                  )
+                  : null,
+                h(
+                  'div',
+                  { className: 'heluo-wb-dg-paper', 'data-testid': 'wb-docgen-outline-paper' },
+                  !isOutlineDone
+                    ? h(
+                      'div',
+                      { className: 'heluo-wb-empty', 'data-testid': 'wb-docgen-outline-pending' },
+                      '⏳ 大纲文档尚未生成：请在左侧对话框点击发送，分级大纲与参考示例表将分批实时呈现在此。',
+                    )
+                    : outlineNodes
+                      .map((node, idx) => ({ node, idx }))
+                      .filter(({ node }) => !focusedSecId || node.id === focusedSecId)
+                      .map(({ node, idx }) =>
+                        h(WysiwygSectionCard, {
+                          key: node.id,
+                          sessionId: session.sessionId,
+                          scope: 'outline',
+                          section: node,
+                          isTargeted: progress?.pendingChapterId === node.id,
+                          isFresh: freshIdSet.has(node.id),
+                          hasPendingRevision: pendingRevs[`outline:${node.id}`]?.status === 'ready',
+                          isRegenOpen: Boolean(regenTarget && regenTarget.scope === 'outline' && regenTarget.sectionId === node.id),
+                          inlineRegenPanel: renderInlineRegen('outline', node),
+                          allowOutlineOps: true,
+                          outlineCount: outlineNodes.length,
+                          onOutlineRelative: (pos) => handleOutlineRelative(idx, pos),
+                          onDeleteOutline: () => handleDeleteOutline(idx),
+                          onSaveSection: handleSaveSection,
+                          onRegisterDirtySaver: registerDirtySaver,
+                          onUploadAsset: handleUploadAsset,
+                          onOpenRegenerate: toggleRegenTarget,
+                          busy: Boolean(busyLabel),
+                        }),
+                      ),
+                  isOutlineStreaming
+                    ? h('div', { className: 'heluo-wb-dg-live-foot', 'data-testid': 'wb-docgen-outline-streaming' }, '✦ 大纲正在实时同步生成中...')
+                    : (isOutlineDone && outlineNodes.length > 0 && !isAwaitingSend
+                      ? h('div', { className: 'heluo-wb-dg-live-foot done', 'data-testid': 'wb-docgen-outline-done' }, `✓ 已同步 ${outlineNodes.length} 节大纲 · 可直接编辑或点击下方「生成文档初稿」`)
+                      : null),
+                ),
+                h(
+                  'div',
+                  { className: 'heluo-wb-dg-sticky-foot', 'data-testid': 'wb-docgen-sticky-foot-outline' },
+                  resumeFollowBanner,
+                  footerAwaitingBanner,
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: '6px' } },
+                    h('input', {
+                      className: 'heluo-wb-input',
+                      style: { flex: 1 },
+                      placeholder: '末尾追加大纲章节标题（例如：9 监管合规与风控要求）...',
+                      value: newHeadingText,
+                      onChange: (e) => setNewHeadingText(e.target.value),
+                    }),
+                    h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: Boolean(busyLabel) || !newHeadingText.trim(), onClick: handleAppendOutline }, '+ 追加章节'),
+                  ),
+                  h(
+                    'div',
+                    { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } },
+                    h(
+                      'div',
+                      { style: { display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'heluo-wb-btn-sm',
+                          'data-testid': 'wb-docgen-outline-prev-btn',
+                          onClick: () => setActiveStep('analyze'),
+                        },
+                        '← 上一步',
+                      ),
+                      h(
+                        'label',
+                        { style: { display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', color: 'var(--wb-text-sub)', cursor: 'pointer' } },
+                        h('input', { type: 'checkbox', checked: fuseKbAssets, onChange: (e) => setFuseKbAssets(Boolean(e?.target?.checked)) }),
+                        h('span', null, '融合知识库与参考资产'),
+                      ),
+                    ),
+                    h(
+                      'div',
+                      { style: { display: 'inline-flex', gap: '6px', flexWrap: 'wrap' } },
+                      h(
+                        'span',
+                        { style: { display: 'inline-flex', alignItems: 'center', gap: '4px' } },
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'heluo-wb-btn-sm',
+                            'data-testid': 'wb-docgen-egm-outline-btn',
+                            disabled: Boolean(busyLabel) || !isOutlineDone,
+                            title: isOutlineDone ? '发起金鱼独立评审大纲' : '请先等待大纲生成完成',
+                            onClick: () => handleTriggerEgm('egm_outline_review'),
+                          },
+                          '🐟 金鱼审大纲',
+                        ),
+                        h(InlineHelpTip, {
+                          title: '🐟 金鱼审大纲说明',
+                          body: '自动导出当前大纲快照，由无前序上下文记忆的独立评审员平行检查：是否遗漏关键业务场景、异常分支、核算/合规/埋点章节及表样口径冲突；不会擅自改写你的大纲，由你确认后再采纳。',
+                          placement: 'up',
+                          testId: 'wb-docgen-egm-outline-help',
+                        }),
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'heluo-wb-btn-sm solid',
+                          'data-testid': 'wb-docgen-to-draft-btn',
+                          disabled: Boolean(busyLabel) || !isOutlineDone,
+                          title: isOutlineDone ? '按当前审定大纲逐章生成文档初稿' : '请先在左侧发送并完成大纲生成',
+                          onClick: () => handleStepTransition('draft'),
+                        },
+                        '生成文档初稿 →',
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          )
+          : null,
+
+        activeStep === 'draft'
+          ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: '8px' }, 'data-testid': 'wb-docgen-panel-draft' },
+            !session
+              ? h('div', { className: 'heluo-wb-empty' }, '尚无活跃业务需求会话，请先在「1.定义主题」发起')
+              : h(
+                React.Fragment,
+                null,
+                h(
+                  'div',
+                  { className: 'heluo-wb-dg-land-bar', 'data-testid': 'wb-docgen-land-bar' },
+                  h(
+                    'div',
+                    { className: 'heluo-wb-cfg-field' },
+                    h('label', { className: 'heluo-wb-cfg-label', htmlFor: 'wb-dg-land-sname' }, h('span', null, '文档名称')),
+                    h('input', {
+                      id: 'wb-dg-land-sname',
+                      className: 'heluo-wb-input',
+                      'data-testid': 'wb-docgen-land-sname',
+                      value: landSname,
+                      placeholder: '输入落库文档名称',
+                      onChange: (e) => setLandSname(e.target.value),
+                    }),
+                  ),
+                  h(
+                    'div',
+                    { className: 'heluo-wb-cfg-field' },
+                    h(
+                      'div',
+                      { className: 'heluo-wb-cfg-label' },
+                      h('span', null, `所属文件夹（${rdpLabel}）`),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'heluo-wb-btn-sm',
+                          style: { height: '19px', fontSize: '10.5px', padding: '0 5px' },
+                          disabled: foldersLoading,
+                          onClick: () => {
+                            setShowFolderPicker((v) => !v);
+                            if (folders.length === 0) void loadRdpFolders();
+                          },
+                        },
+                        showFolderPicker ? '收起' : '选择目录',
+                      ),
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'heluo-wb-input',
+                        style: { textAlign: 'left', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                        'data-testid': 'wb-docgen-folder-trigger',
+                        onClick: () => {
+                          setShowFolderPicker((v) => !v);
+                          if (folders.length === 0) void loadRdpFolders();
+                        },
+                      },
+                      selectedFolderObj ? (selectedFolderObj.path || selectedFolderObj.name) : (foldersLoading ? '加载目录中...' : '请选择授权文件夹'),
+                    ),
+                  ),
+                ),
+                showFolderPicker
+                  ? h(
+                    'div',
+                    { className: 'heluo-wb-dg-folder-tree', 'data-testid': 'wb-docgen-folder-tree' },
+                    folders.length === 0
+                      ? h('div', { style: { fontSize: '12px', color: 'var(--wb-text-muted)', padding: '6px', textAlign: 'center' } }, foldersLoading ? '正在加载授权文件夹树...' : '暂无可用目录')
+                      : folders.map((f) =>
+                        h(
+                          'button',
+                          {
+                            key: f.id,
+                            type: 'button',
+                            className: `heluo-wb-dg-folder-btn${selectedFolderId === f.id ? ' selected' : ''}`,
+                            style: { paddingLeft: `${6 + f.depth * 14}px` },
+                            disabled: !f.selectable,
+                            'data-testid': `wb-docgen-folder-${f.id}`,
+                            onClick: () => {
+                              setSelectedFolderId(f.id);
+                              setShowFolderPicker(false);
+                            },
+                          },
+                          h('span', null, `${f.selectable ? '📁' : '🔒'} ${f.name}`),
+                          h('span', { style: { fontSize: '11px', color: 'var(--wb-text-muted)' } }, f.selectable ? '可选' : '只读'),
+                        ),
+                      ),
+                  )
+                  : null,
+                chapters.length > 0
+                  ? h(
+                    'div',
+                    { className: 'heluo-wb-dg-toc', 'data-testid': 'wb-docgen-toc' },
+                    chapters.map((ch) =>
+                      h(
+                        'button',
+                        {
+                          key: `toc-${ch.id}`,
+                          type: 'button',
+                          className: `heluo-wb-dg-toc-pill${focusedSecId === ch.id ? ' active' : ''}`,
+                          onClick: () => setFocusedSecId((prev) => (prev === ch.id ? '' : ch.id)),
+                        },
+                        ch.heading,
+                      ),
+                    ),
+                  )
+                  : null,
+                h(
+                  'div',
+                  { className: 'heluo-wb-dg-paper', 'data-testid': 'wb-docgen-paper' },
+                  chapters.length > 0 && (progress?.completedChapters || 0) === 0
+                    ? h(
+                      'div',
+                      { className: 'heluo-wb-banner', style: { margin: 0 }, 'data-testid': 'wb-docgen-draft-awaiting-notice' },
+                      `⏳ 尚未开始生成初稿（0/${chapters.length} 章）：请在左侧对话框点击发送，各章正文与表格将逐章实时写入下方。`,
+                    )
+                    : null,
+                  chapters
+                    .filter((ch) => !focusedSecId || ch.id === focusedSecId)
+                    .map((ch) =>
+                      h(WysiwygSectionCard, {
+                        key: ch.id,
+                        sessionId: session.sessionId,
+                        scope: 'chapter',
+                        section: ch,
+                        isGenerating: ch.status === 'generating',
+                        isTargeted: progress?.pendingChapterId === ch.id,
+                        isFresh: freshIdSet.has(ch.id),
+                        hasPendingRevision: pendingRevs[`chapter:${ch.id}`]?.status === 'ready',
+                        isRegenOpen: Boolean(regenTarget && regenTarget.scope === 'chapter' && regenTarget.sectionId === ch.id),
+                        inlineRegenPanel: renderInlineRegen('chapter', ch),
+                        onSaveSection: handleSaveSection,
+                        onRegisterDirtySaver: registerDirtySaver,
+                        onUploadAsset: handleUploadAsset,
+                        onOpenRegenerate: toggleRegenTarget,
+                        busy: Boolean(busyLabel),
+                      }),
+                    ),
+                  isDraftStreaming
+                    ? h('div', { className: 'heluo-wb-dg-live-foot', 'data-testid': 'wb-docgen-draft-streaming' }, '✦ 文档正在逐章实时同步生成中...')
+                    : (progress && progress.totalChapters > 0 && progress.completedChapters >= progress.totalChapters
+                      ? h('div', { className: 'heluo-wb-dg-live-foot done', 'data-testid': 'wb-docgen-draft-done' }, `✓ 全文 ${progress.totalChapters} 章已同步完成 · 可发起金鱼终审、下载 Word 或保存至需求平台`)
+                      : null),
+                ),
+                h(
+                  'div',
+                  { className: 'heluo-wb-dg-sticky-foot', 'data-testid': 'wb-docgen-sticky-foot-draft' },
+                  resumeFollowBanner,
+                  footerAwaitingBanner,
+                  h(
+                    'div',
+                    { style: { display: 'flex', flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: '6px' } },
+                    h(
+                      'div',
+                      { style: { display: 'inline-flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'heluo-wb-btn-sm',
+                          'data-testid': 'wb-docgen-draft-prev-btn',
+                          onClick: () => setActiveStep('outline'),
+                        },
+                        '← 上一步',
+                      ),
+                      h(
+                        'span',
+                        { style: { display: 'inline-flex', alignItems: 'center', gap: '4px' } },
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'heluo-wb-btn-sm',
+                            'data-testid': 'wb-docgen-egm-review-btn',
+                            disabled: Boolean(busyLabel),
+                            onClick: () => handleTriggerEgm('egm_review'),
+                          },
+                          '🐟 金鱼终审',
+                        ),
+                        h(InlineHelpTip, {
+                          title: '🐟 金鱼终审说明',
+                          body: '系统会毫秒级导出当前全文初稿快照，派发 3 位无上下文记忆的独立盲审员（极简范围、业务口径边界、落地合规）交叉挑刺并给出 P0/P1/P2 清单，由你勾选确认后再精准修订对应章节。',
+                          placement: 'up',
+                          testId: 'wb-docgen-egm-review-help',
+                        }),
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'heluo-wb-btn-sm',
+                          'data-testid': 'wb-docgen-download-docx-btn',
+                          disabled: Boolean(busyLabel),
+                          onClick: handleDownloadLocalDocx,
+                        },
+                        session.delivery ? '下载 Word (.docx)' : '生成并下载 Word',
+                      ),
+                    ),
+                    h(
+                      'div',
+                      { style: { display: 'inline-flex', gap: '6px', flexWrap: 'wrap' } },
+                      landing?.status === 'done' && landing.result
+                        ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'heluo-wb-btn-sm primary',
+                            'data-testid': 'wb-docgen-view-land-result-btn',
+                            onClick: () => setShowLandModal(true),
+                          },
+                          `✓ 已保存 v${landing.result.version || '0.1.0'}`,
+                        )
+                        : null,
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'heluo-wb-btn-sm solid',
+                          'data-testid': 'wb-docgen-land-submit',
+                          disabled: Boolean(busyLabel) || !landSname.trim(),
+                          onClick: handleLandToRdp,
+                        },
+                        busyLabel ? '保存中...' : (landing?.status === 'done' ? '重新保存至需求平台' : '保存至需求平台'),
+                      ),
+                    ),
+                  ),
+                ),
+                showLandModal
+                  ? h(RdpLandingProgressModal, {
+                    rdpLabel,
+                    docName: landSname.trim() || session.docTitle,
+                    folderName: selectedFolderObj ? (selectedFolderObj.path || selectedFolderObj.name) : '',
+                    landing,
+                    busyLabel,
+                    errMsg,
+                    onClose: () => setShowLandModal(false),
+                    onRetry: handleLandToRdp,
+                    onDownloadWord: handleDownloadLocalDocx,
+                    onCopyDocId: (docId) => {
+                      void copyTextToClipboard(docId).then((ok) => {
+                        onNotice?.(ok ? `已复制 docId: ${docId}` : `docId: ${docId}`);
+                      });
+                    },
+                    onBackToMyDocs: () => {
+                      setShowLandModal(false);
+                      onBack?.();
+                    },
+                  })
+                  : null,
+                landing && Array.isArray(landing.steps) && landing.steps.length > 0
+                  ? h(
+                    'div',
+                    { className: 'heluo-wb-card', style: { gap: '5px' }, 'data-testid': 'wb-docgen-land-steps' },
+                    landing.steps.map((step) => {
+                      const badge = step.status === 'done'
+                        ? '✓ 完成'
+                        : (step.status === 'running' ? `${step.percent || 0}%` : (step.status === 'error' ? '✕ 失败' : '等待'));
+                      return h(
+                        'div',
+                        { key: step.key, className: 'heluo-wb-dg-land-step' },
+                        h('span', null, `${step.label}${step.detail ? ` · ${step.detail}` : ''}`),
+                        h('span', { className: `heluo-wb-tag ${step.status === 'done' ? 'heluo-wb-tag-green' : (step.status === 'error' ? 'heluo-wb-tag-red' : 'heluo-wb-tag-blue')}` }, badge),
+                      );
+                    }),
+                  )
+                  : null,
+                landing?.status === 'done' && landing.result
+                  ? h(
+                    'div',
+                    { className: 'heluo-wb-banner', style: { flexDirection: 'column', alignItems: 'stretch', gap: '6px' }, 'data-testid': 'wb-docgen-land-result' },
+                    h('div', { style: { fontWeight: 700 } }, `已成功保存至需求平台并发布 v${landing.result.version || '0.1.0'}`),
+                    h('div', { style: { fontSize: '11.5px', color: 'var(--wb-text-sub)' } }, `docId: ${landing.result.docId} · reqDocId: ${landing.result.reqDocId}`),
+                    h(
+                      'div',
+                      { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+                      landing.result.editorUrl
+                        ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'heluo-wb-btn-sm solid',
+                            'data-testid': 'wb-docgen-open-editor-btn',
+                            onClick: () => openExternalUrl(landing.result.editorUrl),
+                          },
+                          landing.result.editorLinkMode === 'rid' ? `打开 ${rdpLabel} 在线编辑 ↗` : `打开 ${rdpLabel} 文档查看 ↗`,
+                        )
+                        : null,
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'heluo-wb-btn-sm',
+                          'data-testid': 'wb-docgen-copy-docid-btn',
+                          onClick: () => {
+                            void copyTextToClipboard(landing.result.docId).then((ok) => {
+                              onNotice?.(ok ? `已复制 docId: ${landing.result.docId}` : `docId: ${landing.result.docId}`);
+                            });
+                          },
+                        },
+                        '复制 docId',
+                      ),
+                    ),
+                  )
+                  : null,
+              ),
+          )
+          : null,
       );
     }
 
@@ -5141,16 +10009,62 @@ ${CFG_CSS}`;
 
     const DOMAIN_VIEW_RENDERERS = {
       requirement(ctx) {
+        if (ctx.showDocgenWorkspace) {
+          return h(DocgenWorkspace, {
+            brandLabels: ctx.brandLabels,
+            canOpenNewSession: ctx.canOpenNewSession,
+            handoffTip: ctx.handoffTip,
+            initialStepHint: ctx.handoffDocgenStep,
+            initialDismissedTipKey: ctx.dismissedAwaitingTipKey,
+            watchDraftConsumed: ctx.watchDraftConsumed,
+            onStepChange: ctx.setHandoffDocgenStep,
+            onDismissTipKeyChange: ctx.setDismissedAwaitingTipKey,
+            onDismissHandoffTip: () => ctx.setHandoffTip(''),
+            onBack: () => {
+              ctx.setShowDocgenWorkspace(false);
+              ctx.setHandoffTip('');
+            },
+            onDeliverDraft: ctx.handleDeliverDraftDirect,
+            onNotice: ctx.setNotice,
+            onLanded: ctx.handleDocgenLanded,
+          });
+        }
         return h(RequirementDomain, {
           reqData: ctx.reqData,
+          myDocsData: ctx.myDocsData,
           subTab: ctx.reqSubTab,
           onSubTabChange: ctx.setReqSubTab,
+          myDocScope: ctx.myDocScope,
+          myDocSearch: ctx.myDocSearch,
+          onMyDocScopeChange: ctx.handleMyDocScopeChange,
+          onMyDocSearchChange: ctx.setMyDocSearch,
+          onMyDocSearchSubmit: ctx.handleMyDocSearchSubmit,
+          onMyDocSearchClear: ctx.handleMyDocSearchClear,
+          onMyDocLoadMore: ctx.handleMyDocLoadMore,
+          onMyDocRetry: ctx.handleMyDocRetry,
+          selectedOaDocs: ctx.selectedOaDocs,
+          onToggleOaDocSelect: ctx.handleToggleOaDocSelect,
+          onClearOaDocSelection: ctx.handleClearOaDocSelection,
+          onTriggerOaApprove: ctx.handleTriggerOaApprove,
+          handoffTip: ctx.handoffTip,
+          handoffAnchor: ctx.handoffAnchor,
+          onDismissHandoffTip: ctx.clearHandoffTip,
+          onOpenDocUpload: () => ctx.setShowUploadDocModal(true),
+          onOpenDocPublish: (doc) => ctx.setPublishTargetDoc(doc),
+          busyAction: ctx.busyAction,
           reqListView: ctx.reqListView,
           search: ctx.reqSearch,
           onSearchChange: ctx.setReqSearch,
           onSearchSubmit: () => ctx.loadAll(),
           onReqListViewChange: ctx.setReqListView,
-          onOpenClarify: () => ctx.setShowClarifyModal(true),
+          onOpenClarify: () => {
+            if (LEGACY_REQ_CLARIFY_UI_ENABLED) {
+              ctx.setShowClarifyModal(true);
+            } else {
+              ctx.setProgressCollapsed(true);
+              ctx.setShowDocgenWorkspace(true);
+            }
+          },
           onTriggerReqAction: (requirementId, mode) =>
             ctx.handleBuildPrompt({ actionKey: 'req.card.clarify_and_split', requirementId, mode }),
           onTriggerStoryAction: (storyId) =>
@@ -5175,6 +10089,7 @@ ${CFG_CSS}`;
     const DELIVERABLE_KEY = 'forge-req-deliverables';
     const DELIVERABLE_TOOL_NAME = 'forge_workbench_doc_deliver';
     const RENDER_TOOL_NAME = 'forge_workbench_doc_render';
+    const OA_PROPOSE_TOOL_NAME = 'forge_workbench_oa_req_propose';
     const DELIVERABLE_TOOL_NAMES = new Set([DELIVERABLE_TOOL_NAME, RENDER_TOOL_NAME]);
 
     function formatByteSize(bytes) {
@@ -5226,6 +10141,21 @@ ${CFG_CSS}`;
       }
     }
 
+    function parseOaDraftPayload(rawText) {
+      if (typeof rawText !== 'string' || rawText.trim() === '') return null;
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed?.ok !== true || parsed?.mode !== 'draft') return null;
+        const draft = parsed?.oaDraft;
+        if (!draft || typeof draft !== 'object') return null;
+        if (typeof draft.draftId !== 'string' || !draft.draftId) return null;
+        if (!Array.isArray(draft.docs) || draft.docs.length === 0) return null;
+        return draft;
+      } catch {
+        return null;
+      }
+    }
+
     const forgeReqDeliverablesDefinition = {
       kind: DELIVERABLE_KEY,
       match(event) {
@@ -5244,6 +10174,7 @@ ${CFG_CSS}`;
           turn: match.event.data.turn,
           callNames: new Map(),
           deliveries: [],
+          oaDrafts: [],
         };
       },
       update(context, match) {
@@ -5258,8 +10189,20 @@ ${CFG_CSS}`;
         const message = event.data?.message;
         if (!message || message.isError === true) return state;
         const callId = String(message.source?.callId ?? '');
-        if (!DELIVERABLE_TOOL_NAMES.has(state.callNames.get(callId))) return state;
-        const delivery = parseDeliveryPayload(extractToolResultText(message.content));
+        const toolName = state.callNames.get(callId);
+        const rawText = extractToolResultText(message.content);
+        if (toolName === OA_PROPOSE_TOOL_NAME) {
+          const oaDraft = parseOaDraftPayload(rawText);
+          if (!oaDraft) return state;
+          const prevDrafts = Array.isArray(state.oaDrafts) ? state.oaDrafts : [];
+          const idx = prevDrafts.findIndex((item) => item.draftId === oaDraft.draftId);
+          const nextOaDrafts = idx >= 0
+            ? prevDrafts.map((item, i) => (i === idx ? oaDraft : item))
+            : [...prevDrafts, oaDraft];
+          return { ...state, oaDrafts: nextOaDrafts };
+        }
+        if (!DELIVERABLE_TOOL_NAMES.has(toolName)) return state;
+        const delivery = parseDeliveryPayload(rawText);
         if (!delivery) return state;
         const key = delivery.docxPath || delivery.deliveryId;
         const idx = state.deliveries.findIndex((item) => (item.docxPath || item.deliveryId) === key);
@@ -5275,6 +10218,7 @@ ${CFG_CSS}`;
           && previous.turn === context.state.turn
           && previous.key === DELIVERABLE_KEY
           && previous.value?.deliveries === context.state.deliveries
+          && previous.value?.oaDrafts === context.state.oaDrafts
         ) {
           return previous;
         }
@@ -5282,7 +10226,10 @@ ${CFG_CSS}`;
           kind: 'turn',
           turn: context.state.turn,
           key: DELIVERABLE_KEY,
-          value: { deliveries: context.state.deliveries },
+          value: {
+            deliveries: context.state.deliveries,
+            oaDrafts: Array.isArray(context.state.oaDrafts) ? context.state.oaDrafts : [],
+          },
         };
       },
     };
@@ -5375,18 +10322,381 @@ ${CFG_CSS}`;
       return { ok: true, channel: 'same-origin-http' };
     }
 
+    function OaProposeDraftCard({ draft }) {
+      const [docs, setDocs] = useState(() => (Array.isArray(draft?.docs) ? draft.docs : []));
+      const [requirementName, setRequirementName] = useState(() => String(draft?.requirementName ?? ''));
+      const [assignDate, setAssignDate] = useState(() => String(draft?.assignDate ?? ''));
+      const [demandBackground, setDemandBackground] = useState(() => String(draft?.demandBackground ?? ''));
+      const [description, setDescription] = useState(() => String(draft?.description ?? ''));
+      const [submitting, setSubmitting] = useState(false);
+      const [validationTouched, setValidationTouched] = useState(false);
+      const [errorMsg, setErrorMsg] = useState('');
+      const [retryBusReqId, setRetryBusReqId] = useState('');
+      const [submittedResult, setSubmittedResult] = useState(() => oaSubmittedByDraftId.get(draft?.draftId) ?? null);
+      const [pickerOpen, setPickerOpen] = useState(false);
+      const [pickerLoading, setPickerLoading] = useState(false);
+      const [pickerError, setPickerError] = useState('');
+      const [pickerItems, setPickerItems] = useState([]);
+
+      useEffect(() => {
+        ensureDeliverableStyle();
+      }, []);
+
+      const isDone = Boolean(submittedResult);
+      const applicantName = String(draft?.applicantName ?? '').trim() || '当前登录人';
+
+      const handleOpenPicker = async () => {
+        if (pickerOpen) {
+          setPickerOpen(false);
+          return;
+        }
+        setPickerOpen(true);
+        setPickerLoading(true);
+        setPickerError('');
+        try {
+          const res = await workbenchApi.listProposableOaDocs();
+          setPickerItems(Array.isArray(res?.items) ? res.items : []);
+        } catch (err) {
+          setPickerError(err?.message || '读取可关联的需求文档失败');
+        } finally {
+          setPickerLoading(false);
+        }
+      };
+
+      const handleTogglePickerDoc = (item) => {
+        if (!item?.docId || isDone) return;
+        setDocs((prev) => {
+          const exists = prev.some((d) => d.docId === item.docId);
+          if (exists) return prev.filter((d) => d.docId !== item.docId);
+          if (prev.length >= 20) return prev;
+          return [...prev, item];
+        });
+      };
+
+      const handleSendOa = async () => {
+        if (submitting || isDone) return;
+        setValidationTouched(true);
+        setErrorMsg('');
+        const cleanName = requirementName.trim();
+        const cleanBg = demandBackground.trim();
+        const cleanDesc = description.trim();
+        if (docs.length === 0) {
+          setErrorMsg('请至少关联 1 份需求文档后再发送 OA 审批');
+          return;
+        }
+        if (!retryBusReqId && (!cleanName || !cleanBg || !cleanDesc)) {
+          setErrorMsg('请补全必填字段（需求名称、需求背景及必要性分析、需求概述）');
+          return;
+        }
+        setSubmitting(true);
+        try {
+          const res = await workbenchApi.submitOaProposal({
+            confirmed: true,
+            docs,
+            requirementName: cleanName,
+            demandBackground: cleanBg,
+            description: cleanDesc,
+            assignDate: assignDate.trim(),
+            busReqId: retryBusReqId,
+          });
+          const outcome = {
+            busReqId: String(res?.busReqId ?? retryBusReqId ?? ''),
+            requirementName: String(res?.requirementName ?? cleanName),
+            docCount: Number(res?.docCount ?? docs.length) || docs.length,
+            assignTime: String(res?.assignTime ?? assignDate),
+          };
+          rememberOaSubmitted(draft?.draftId, outcome);
+          setSubmittedResult(outcome);
+          setRetryBusReqId('');
+          setPickerOpen(false);
+          notifyOaSubmitted(outcome);
+        } catch (err) {
+          const recoveredId = extractBusReqIdFromError(err);
+          if (recoveredId) setRetryBusReqId(recoveredId);
+          setErrorMsg(err?.message || '发送 OA 审批失败，请稍后重试');
+        } finally {
+          setSubmitting(false);
+        }
+      };
+
+      const draftId = String(draft?.draftId ?? 'oa');
+
+      return h(
+        'div',
+        { className: 'heluo-wb-oa-card', 'data-testid': `wb-oa-card-${draftId}` },
+        h(
+          'div',
+          { className: 'heluo-wb-oa-card-hdr' },
+          h('div', { className: 'heluo-wb-oa-card-title' }, 'OA 需求提出审批单'),
+          h(
+            'span',
+            { className: `heluo-wb-oa-badge ${isDone ? 'ok' : 'pending'}` },
+            isDone ? '✓ 已发送 OA 审批' : `待您确认发送 · ${docs.length} 份文档`,
+          ),
+        ),
+        h(
+          'div',
+          { className: 'heluo-wb-oa-sec' },
+          h(
+            'div',
+            { className: 'heluo-wb-oa-sec-hdr' },
+            h('span', { className: 'heluo-wb-oa-sec-title' }, '需求文档'),
+            !isDone
+              ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-dlv-btn',
+                  style: { height: '24px', fontSize: '11.5px', padding: '0 8px' },
+                  'data-testid': `wb-oa-card-add-doc-${draftId}`,
+                  disabled: submitting,
+                  onClick: () => void handleOpenPicker(),
+                },
+                pickerOpen ? '收起选文' : '+ 关联需求文档',
+              )
+              : null,
+          ),
+          pickerOpen && !isDone
+            ? h(
+              'div',
+              { className: 'heluo-wb-oa-picker', 'data-testid': `wb-oa-card-picker-${draftId}` },
+              pickerLoading
+                ? h('div', { style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)' } }, '正在加载可关联的未提出文档…')
+                : (pickerError
+                  ? h('div', { className: 'heluo-wb-oa-field-err' }, pickerError)
+                  : (pickerItems.length === 0
+                    ? h('div', { style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)' } }, '暂无更多可关联的「OA未提出」文档')
+                    : h(
+                      'div',
+                      { className: 'heluo-wb-oa-picker-list' },
+                      pickerItems.map((it) => {
+                        const selected = docs.some((d) => d.docId === it.docId);
+                        return h(
+                          'label',
+                          { key: it.docId, className: 'heluo-wb-oa-picker-item' },
+                          h(
+                            'span',
+                            { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+                            h('input', {
+                              type: 'checkbox',
+                              checked: selected,
+                              onChange: () => handleTogglePickerDoc(it),
+                            }),
+                            h('span', null, it.name || it.docId),
+                          ),
+                          it.version
+                            ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, `v${it.version}`)
+                            : null,
+                        );
+                      }),
+                    ))),
+            )
+            : null,
+          h(
+            'div',
+            { className: 'heluo-wb-oa-tbl-wrap' },
+            h(
+              'table',
+              { className: 'heluo-wb-oa-tbl' },
+              h(
+                'thead',
+                null,
+                h(
+                  'tr',
+                  null,
+                  h('th', null, '序号'),
+                  h('th', null, '文档名称'),
+                  h('th', null, '提出部门'),
+                  h('th', null, '负责人'),
+                  h('th', null, '版本'),
+                  h('th', null, '创建日期'),
+                  !isDone ? h('th', null, '操作') : null,
+                ),
+              ),
+              h(
+                'tbody',
+                null,
+                docs.length === 0
+                  ? h('tr', null, h('td', { colSpan: isDone ? 6 : 7, style: { textAlign: 'center', color: 'var(--dsw-alias-label-secondary)' } }, '暂无关联文档'))
+                  : docs.map((doc, idx) => h(
+                    'tr',
+                    { key: doc.docId || `row-${idx}` },
+                    h('td', null, String(idx + 1)),
+                    h('td', null, doc.name || doc.docId),
+                    h('td', null, doc.departmentName || '--'),
+                    h('td', null, doc.ownerName || '--'),
+                    h('td', null, doc.version ? `v${doc.version}` : '--'),
+                    h('td', null, doc.createdDate || '--'),
+                    !isDone
+                      ? h(
+                        'td',
+                        null,
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'heluo-wb-toolrow-btn',
+                            disabled: submitting,
+                            onClick: () => setDocs((prev) => prev.filter((d) => d.docId !== doc.docId)),
+                          },
+                          '移除',
+                        ),
+                      )
+                      : null,
+                  )),
+              ),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'heluo-wb-oa-sec' },
+          h('span', { className: 'heluo-wb-oa-sec-title' }, '基本信息'),
+          h(
+            'div',
+            { className: 'heluo-wb-oa-form' },
+            h(
+              'div',
+              { className: 'heluo-wb-oa-field' },
+              h('label', { className: 'heluo-wb-oa-label' }, h('span', { className: 'heluo-wb-oa-star' }, '*'), '需求名称'),
+              h('input', {
+                type: 'text',
+                className: 'heluo-wb-oa-input',
+                'data-testid': `wb-oa-card-name-${draftId}`,
+                placeholder: '请输入需求名称',
+                value: requirementName,
+                readOnly: isDone || submitting,
+                onChange: (e) => setRequirementName(e.target.value),
+              }),
+              validationTouched && !requirementName.trim()
+                ? h('span', { className: 'heluo-wb-oa-field-err' }, '输入内容不能为空！')
+                : null,
+            ),
+            h(
+              'div',
+              { className: 'heluo-wb-oa-row2' },
+              h(
+                'div',
+                { className: 'heluo-wb-oa-field' },
+                h('label', { className: 'heluo-wb-oa-label' }, h('span', { className: 'heluo-wb-oa-star' }, '*'), '申请人'),
+                h('input', {
+                  type: 'text',
+                  className: 'heluo-wb-oa-input',
+                  'data-testid': `wb-oa-card-applicant-${draftId}`,
+                  value: applicantName,
+                  readOnly: true,
+                }),
+              ),
+              h(
+                'div',
+                { className: 'heluo-wb-oa-field' },
+                h('label', { className: 'heluo-wb-oa-label' }, '申请时间'),
+                h('input', {
+                  type: 'date',
+                  className: 'heluo-wb-oa-input',
+                  'data-testid': `wb-oa-card-date-${draftId}`,
+                  value: assignDate,
+                  readOnly: isDone || submitting,
+                  disabled: isDone || submitting,
+                  onChange: (e) => setAssignDate(e.target.value),
+                }),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'heluo-wb-oa-field' },
+              h('label', { className: 'heluo-wb-oa-label' }, h('span', { className: 'heluo-wb-oa-star' }, '*'), '需求背景及必要性分析'),
+              h('textarea', {
+                className: 'heluo-wb-oa-textarea',
+                rows: 3,
+                'data-testid': `wb-oa-card-bg-${draftId}`,
+                placeholder: '请输入需求背景及必要性分析',
+                value: demandBackground,
+                readOnly: isDone || submitting,
+                onChange: (e) => setDemandBackground(e.target.value),
+              }),
+              validationTouched && !demandBackground.trim()
+                ? h('span', { className: 'heluo-wb-oa-field-err' }, '输入内容不能为空！')
+                : null,
+            ),
+            h(
+              'div',
+              { className: 'heluo-wb-oa-field' },
+              h('label', { className: 'heluo-wb-oa-label' }, h('span', { className: 'heluo-wb-oa-star' }, '*'), '需求概述'),
+              h('textarea', {
+                className: 'heluo-wb-oa-textarea',
+                rows: 3,
+                'data-testid': `wb-oa-card-desc-${draftId}`,
+                placeholder: '请输入需求概述',
+                value: description,
+                readOnly: isDone || submitting,
+                onChange: (e) => setDescription(e.target.value),
+              }),
+              validationTouched && !description.trim()
+                ? h('span', { className: 'heluo-wb-oa-field-err' }, '输入内容不能为空！')
+                : null,
+            ),
+          ),
+        ),
+        errorMsg
+          ? h('div', { className: 'heluo-wb-oa-field-err', 'data-testid': `wb-oa-card-err-${draftId}` }, errorMsg)
+          : null,
+        isDone
+          ? h(
+            'div',
+            {
+              className: 'heluo-wb-dlv-status ok',
+              'data-testid': `wb-oa-card-success-${draftId}`,
+              style: { fontSize: '12px' },
+            },
+            `✓ 已发送 OA 审批（申请单号：${submittedResult.busReqId || '--'} · 关联 ${submittedResult.docCount} 份文档），请前往 OA 待办完成后续审批`,
+          )
+          : h(
+            'div',
+            { className: 'heluo-wb-oa-foot' },
+            h(
+              'span',
+              { style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)' } },
+              retryBusReqId
+                ? `已创建申请单（busReqId: ${retryBusReqId}），点击右侧重试同步 OA 不会重复建单`
+                : '支持直接修改上方字段，核对无误后点击发送',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-dlv-btn primary',
+                'data-testid': `wb-oa-card-submit-${draftId}`,
+                disabled: submitting,
+                onClick: () => handleSendOa(),
+              },
+              submitting
+                ? '正在发送 OA 审批…'
+                : (retryBusReqId ? '重试同步 OA' : '发送 OA 审批'),
+            ),
+          ),
+      );
+    }
+
     function ReqDeliverableTailCard(props) {
       const data = props?.turn?.data?.get?.(DELIVERABLE_KEY);
       const deliveries = Array.isArray(data?.deliveries) ? data.deliveries : [];
+      const oaDrafts = Array.isArray(data?.oaDrafts) ? data.oaDrafts : [];
       const [busyId, setBusyId] = useState('');
       const [statusById, setStatusById] = useState({});
+      const [rdpOpenId, setRdpOpenId] = useState('');
+      const [rdpMeta, setRdpMeta] = useState(null);
+      const [rdpMetaLoading, setRdpMetaLoading] = useState(false);
+      const [rdpMetaError, setRdpMetaError] = useState('');
+      const [rdpFolderById, setRdpFolderById] = useState({});
+      const [rdpUploadedById, setRdpUploadedById] = useState({});
       const busyRef = useRef(false);
 
       useEffect(() => {
         ensureDeliverableStyle();
       }, []);
 
-      if (deliveries.length === 0) return null;
+      if (deliveries.length === 0 && oaDrafts.length === 0) return null;
 
       const hostSvcs = typeof props?.getDeliverableHostServices === 'function'
         ? props.getDeliverableHostServices()
@@ -5394,6 +10704,65 @@ ${CFG_CSS}`;
       const workspaceFiles = props?.workspaceFiles ?? hostSvcs?.workspaceFiles ?? null;
       const fileActions = props?.fileActions ?? hostSvcs?.fileActions ?? null;
       const downloadBlob = props?.downloadBlob ?? workbenchApi.downloadDeliverableBlob;
+
+      const loadRdpUploadMeta = async (deliveryId) => {
+        setRdpMetaLoading(true);
+        setRdpMetaError('');
+        try {
+          const meta = await workbenchApi.getRmpUploadMeta();
+          setRdpMeta(meta);
+          if (meta?.defaultFolder) {
+            setRdpFolderById((prev) => (prev[deliveryId] ? prev : { ...prev, [deliveryId]: meta.defaultFolder }));
+          }
+        } catch (err) {
+          setRdpMetaError(err?.message || '读取 RDP 目录树失败');
+        } finally {
+          setRdpMetaLoading(false);
+        }
+      };
+
+      const handleOpenRdpPanel = async (dlv) => {
+        if (rdpOpenId === dlv.deliveryId) {
+          setRdpOpenId('');
+          return;
+        }
+        setRdpOpenId(dlv.deliveryId);
+        if (!rdpMeta) {
+          await loadRdpUploadMeta(dlv.deliveryId);
+        } else if (rdpMeta?.defaultFolder && !rdpFolderById[dlv.deliveryId]) {
+          setRdpFolderById((prev) => ({ ...prev, [dlv.deliveryId]: rdpMeta.defaultFolder }));
+        }
+      };
+
+      const handleConfirmUploadToRdp = async (dlv) => {
+        if (busyRef.current) return;
+        busyRef.current = true;
+        setBusyId(`rdp:${dlv.deliveryId}`);
+        setStatusById((prev) => ({ ...prev, [dlv.deliveryId]: { tone: 'info', text: '' } }));
+        try {
+          const chosenFolder = rdpFolderById[dlv.deliveryId] ?? rdpMeta?.defaultFolder ?? null;
+          const res = await workbenchApi.uploadDeliverableToRdp(dlv.deliveryId, {
+            folderId: chosenFolder?.id || '',
+          });
+          setRdpUploadedById((prev) => ({ ...prev, [dlv.deliveryId]: res }));
+          setRdpOpenId('');
+          setStatusById((prev) => ({
+            ...prev,
+            [dlv.deliveryId]: {
+              tone: 'ok',
+              text: `已上传至 ${res?.folder?.path || '/业务需求文档'}`,
+            },
+          }));
+        } catch (err) {
+          setStatusById((prev) => ({
+            ...prev,
+            [dlv.deliveryId]: { tone: 'err', text: err?.message || '上传至需求平台失败，请重试' },
+          }));
+        } finally {
+          busyRef.current = false;
+          setBusyId('');
+        }
+      };
 
       const handleDownload = async (dlv) => {
         if (busyRef.current) return;
@@ -5430,7 +10799,14 @@ ${CFG_CSS}`;
         { className: 'heluo-wb-dlv-wrap', 'data-testid': 'wb-req-deliverable-list' },
         deliveries.map((dlv) => {
           const isBusy = busyId === dlv.deliveryId;
+          const isUploadingRdp = busyId === `rdp:${dlv.deliveryId}`;
+          const isRdpPanelOpen = rdpOpenId === dlv.deliveryId;
           const st = statusById[dlv.deliveryId];
+          const uploadedRdp = rdpUploadedById[dlv.deliveryId] ?? null;
+          const uploadedHref = sanitizePortalHref(uploadedRdp?.portalUrl);
+          const selectedFolder = rdpFolderById[dlv.deliveryId]
+            ?? rdpMeta?.defaultFolder
+            ?? { id: '', name: '业务需求文档', path: '/业务需求文档' };
           const refs = [
             ...(dlv.reqCode ? [`需求:${dlv.reqCode}`] : []),
             ...(Array.isArray(dlv.sourceRefs) ? dlv.sourceRefs : []),
@@ -5504,12 +10880,86 @@ ${CFG_CSS}`;
                   '侧边栏预览',
                 )
                 : null,
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-dlv-btn',
+                  'data-testid': 'wb-dlv-upload-rdp-btn',
+                  disabled: Boolean(busyId),
+                  onClick: () => void handleOpenRdpPanel(dlv),
+                },
+                isUploadingRdp ? '上传中...' : (uploadedRdp ? '再次上传至需求平台' : '上传至需求平台'),
+              ),
               st?.text
-                ? h('span', { className: `heluo-wb-dlv-status${st.tone === 'err' ? ' err' : ''}` }, st.text)
+                ? h('span', { className: `heluo-wb-dlv-status${st.tone === 'err' ? ' err' : ''}`, 'data-testid': 'wb-dlv-status' }, st.text)
+                : null,
+              uploadedHref
+                ? h(
+                  'a',
+                  {
+                    href: uploadedHref,
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    className: 'heluo-wb-dlv-link',
+                    'data-testid': 'wb-dlv-rdp-open-link',
+                    onClick: (e) => {
+                      e.preventDefault();
+                      openExternalUrl(uploadedHref);
+                    },
+                  },
+                  '查看文档 ↗',
+                )
                 : null,
             ),
+            isRdpPanelOpen
+              ? h(
+                'div',
+                { className: 'heluo-wb-dlv-rdp-panel', 'data-testid': 'wb-dlv-rdp-panel' },
+                h('div', { style: { fontSize: '11.5px', fontWeight: 600 } }, '选择归档目录（业务需求说明书 · 默认 /业务需求文档）'),
+                h(RdpFolderPicker, {
+                  folderTree: rdpMeta?.folderTree ?? null,
+                  selectedFolder,
+                  onSelect: (folder) => setRdpFolderById((prev) => ({ ...prev, [dlv.deliveryId]: folder })),
+                  loading: rdpMetaLoading,
+                  error: rdpMetaError,
+                  onRetry: () => void loadRdpUploadMeta(dlv.deliveryId),
+                  compact: true,
+                  disabled: Boolean(busyId),
+                  testIdPrefix: 'wb-dlv-folder',
+                }),
+                h(
+                  'div',
+                  { style: { display: 'flex', justifyContent: 'flex-end', gap: '6px' } },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-dlv-btn',
+                      style: { height: '26px', fontSize: '11.5px' },
+                      disabled: Boolean(busyId),
+                      onClick: () => setRdpOpenId(''),
+                    },
+                    '取消',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-dlv-btn primary',
+                      style: { height: '26px', fontSize: '11.5px' },
+                      'data-testid': 'wb-dlv-rdp-confirm-btn',
+                      disabled: Boolean(busyId) || rdpMetaLoading,
+                      onClick: () => void handleConfirmUploadToRdp(dlv),
+                    },
+                    isUploadingRdp ? '上传中…' : '确认上传',
+                  ),
+                ),
+              )
+              : null,
           );
         }),
+        ...oaDrafts.map((draft) => h(OaProposeDraftCard, { key: draft.draftId, draft })),
       );
     }
 
@@ -5522,12 +10972,23 @@ ${CFG_CSS}`;
       const block = props?.block ?? {};
       const toolName = String(props?.toolName || block?.name || DELIVERABLE_TOOL_NAME);
       const isRenderTool = toolName === RENDER_TOOL_NAME;
+      const isOaTool = toolName === OA_PROPOSE_TOOL_NAME;
 
       if (props?.phase === 'preparing') {
         return h(
           'div',
           { className: 'heluo-wb-toolrow', 'data-tool': toolName, 'data-state': 'preparing' },
-          h('div', { className: 'heluo-wb-toolrow-head' }, h('span', null, isRenderTool ? '正在按模板套壳渲染需求 Word 文档...' : '正在准备交付需求 Word 文档...')),
+          h(
+            'div',
+            { className: 'heluo-wb-toolrow-head' },
+            h(
+              'span',
+              null,
+              isOaTool
+                ? '正在整理 OA 需求提出审批表单...'
+                : (isRenderTool ? '正在按模板套壳渲染需求 Word 文档...' : '正在准备交付需求 Word 文档...'),
+            ),
+          ),
         );
       }
 
@@ -5535,14 +10996,21 @@ ${CFG_CSS}`;
       const isErr = Boolean(settled && block.isError);
       const state = !settled ? 'running' : (isErr ? 'error' : 'ok');
       const rawText = settled ? extractToolResultText(block.content) : '';
-      const dlv = state === 'ok' ? parseDeliveryPayload(rawText) : null;
-      const appendInfo = state === 'ok' && !dlv ? parseRenderAppendPayload(rawText) : null;
+      const dlv = state === 'ok' && !isOaTool ? parseDeliveryPayload(rawText) : null;
+      const appendInfo = state === 'ok' && !isOaTool && !dlv ? parseRenderAppendPayload(rawText) : null;
+      const oaDraft = state === 'ok' && isOaTool ? parseOaDraftPayload(rawText) : null;
 
-      let summaryText = isRenderTool ? '正在按母版样式渲染 .docx 并生成交付卡片...' : '正在校验 .docx 结构并登记交付卡片...';
+      let summaryText = isOaTool
+        ? '正在生成 OA 需求提出审批表单...'
+        : (isRenderTool ? '正在按母版样式渲染 .docx 并生成交付卡片...' : '正在校验 .docx 结构并登记交付卡片...');
       if (state === 'error') {
-        summaryText = `${isRenderTool ? '模板渲染失败' : '交付校验未通过'}：${block.error?.message || rawText || '未知错误'}`;
+        summaryText = `${isOaTool ? 'OA 审批表单处理失败' : (isRenderTool ? '模板渲染失败' : '交付校验未通过')}：${block.error?.message || rawText || '未知错误'}`;
       } else if (state === 'ok') {
-        if (dlv) {
+        if (oaDraft) {
+          summaryText = `已生成 OA 需求提出审批单 · 《${oaDraft.requirementName || '待补充名称'}》（关联 ${oaDraft.docs.length} 份文档，可在下方直接修改并发送）`;
+        } else if (isOaTool) {
+          summaryText = '已完成 OA 审批提交流程';
+        } else if (dlv) {
           summaryText = `已生成交付卡片 · 《${dlv.docTitle}》 · ${dlv.templateName || '标准模板'}`;
         } else if (appendInfo) {
           summaryText = `已暂存文档草稿（第 ${appendInfo.chunkIndex} 批，+${appendInfo.addedSections} 节，累计 ${appendInfo.totalSections} 节）${appendInfo.docTitle ? ` · 《${appendInfo.docTitle}》` : ''}`;
@@ -5604,17 +11072,95 @@ ${CFG_CSS}`;
       const [showTodos, setShowTodos] = useState(false);
       const [showCustomize, setShowCustomize] = useState(false);
       const [showClarifyModal, setShowClarifyModal] = useState(false);
+      const [initialHandoff] = useState(() => consumeSessionHandoff(sessionId));
+      const [restoredUiState] = useState(() => readSessionUiState(sessionId));
+      const [showDocgenWorkspace, setShowDocgenWorkspace] = useState(() => Boolean(
+        initialHandoff?.openDocgenWorkspace ?? restoredUiState?.showDocgenWorkspace,
+      ));
+      const [handoffTip, setHandoffTip] = useState(() => String(initialHandoff?.awaitingSendTip ?? ''));
+      const [handoffAnchor, setHandoffAnchor] = useState(null);
+      const handoffSeqRef = useRef(0);
+      const clearHandoffTip = useCallback(() => {
+        setHandoffTip('');
+        setHandoffAnchor(null);
+      }, []);
+      const [handoffDocgenStep, setHandoffDocgenStep] = useState(() => String(
+        initialHandoff?.docgenStep || restoredUiState?.docgenStep || '',
+      ));
+      const [dismissedAwaitingTipKey, setDismissedAwaitingTipKey] = useState(() => (
+        initialHandoff?.awaitingSendTip ? '' : String(restoredUiState?.dismissedAwaitingTipKey || '')
+      ));
+      const [showUploadDocModal, setShowUploadDocModal] = useState(false);
+      const [publishTargetDoc, setPublishTargetDoc] = useState(null);
       const [pendingPrompt, setPendingPrompt] = useState(null);
       const [pendingLocalFiles, setPendingLocalFiles] = useState([]);
       const [showManualSignInGuide, setShowManualSignInGuide] = useState(false);
 
       const [activeBoardTab, setActiveBoardTab] = useState('requirement');
-      const [progressCollapsed, setProgressCollapsed] = useState(false);
+      const [progressCollapsed, setProgressCollapsed] = useState(() => Boolean(
+        initialHandoff?.collapseProgress ?? restoredUiState?.progressCollapsed,
+      ));
       const [reqView, setReqView] = useState('manager');
       const [implView, setImplView] = useState('responsible');
       const [projView, setProjView] = useState('responsible');
-      const [activeDomain, setActiveDomain] = useState('requirement');
-      const [reqSubTab, setReqSubTab] = useState('reqs');
+      const [activeDomain, setActiveDomain] = useState(() => initialHandoff?.domain || restoredUiState?.activeDomain || 'requirement');
+      const [reqSubTab, setReqSubTab] = useState(() => initialHandoff?.subTab || restoredUiState?.reqSubTab || 'docs');
+
+      // 实时记忆当前会话的视图与步骤，避免切换去预览 .md 等右侧页签后再切回工作台时重置回首页
+      useEffect(() => {
+        writeSessionUiState(sessionId, {
+          showDocgenWorkspace,
+          docgenStep: handoffDocgenStep,
+          dismissedAwaitingTipKey,
+          activeDomain,
+          reqSubTab,
+          progressCollapsed,
+        });
+      }, [sessionId, showDocgenWorkspace, handoffDocgenStep, dismissedAwaitingTipKey, activeDomain, reqSubTab, progressCollapsed]);
+
+      // 若同一挂载实例切换了 sessionId，也消费对应新会话的来源承接上下文或恢复已记忆视图
+      const prevSessionIdRef = useRef(sessionId);
+      useEffect(() => {
+        if (prevSessionIdRef.current === sessionId) return;
+        prevSessionIdRef.current = sessionId;
+        const handoff = consumeSessionHandoff(sessionId);
+        if (handoff) {
+          if (handoff.domain) setActiveDomain(handoff.domain);
+          if (handoff.subTab) setReqSubTab(handoff.subTab);
+          if (handoff.openDocgenWorkspace) setShowDocgenWorkspace(true);
+          if (handoff.docgenStep) setHandoffDocgenStep(handoff.docgenStep);
+          if (handoff.collapseProgress) setProgressCollapsed(true);
+          if (handoff.awaitingSendTip) {
+            setHandoffTip(handoff.awaitingSendTip);
+            setDismissedAwaitingTipKey('');
+          }
+          return;
+        }
+        const saved = readSessionUiState(sessionId);
+        if (saved) {
+          setShowDocgenWorkspace(Boolean(saved.showDocgenWorkspace));
+          setHandoffDocgenStep(String(saved.docgenStep || ''));
+          setDismissedAwaitingTipKey(String(saved.dismissedAwaitingTipKey || ''));
+          if (saved.activeDomain) setActiveDomain(saved.activeDomain);
+          if (saved.reqSubTab) setReqSubTab(saved.reqSubTab);
+          setProgressCollapsed(Boolean(saved.progressCollapsed));
+        }
+      }, [sessionId]);
+      const [myDocScope, setMyDocScope] = useState('mine');
+      const [myDocSearch, setMyDocSearch] = useState('');
+      const [selectedOaDocs, setSelectedOaDocs] = useState([]);
+      const [myDocsData, setMyDocsData] = useState({
+        items: [],
+        totalRows: 0,
+        totalPages: 0,
+        currentPage: 1,
+        nextPage: null,
+        hasMore: false,
+        portalUrl: '',
+        loading: false,
+        loadingMore: false,
+        error: '',
+      });
       const [reqListView, setReqListView] = useState('managedByMe');
       const [reqSearch, setReqSearch] = useState('');
       const [devRefreshToken, setDevRefreshToken] = useState(0);
@@ -5627,8 +11173,72 @@ ${CFG_CSS}`;
 
       const summarySeqRef = useRef(0);
       const summaryAbortRef = useRef(null);
+      const myDocsSeqRef = useRef(0);
+      const myDocsAbortRef = useRef(null);
+      const myDocScopeRef = useRef(myDocScope);
+      myDocScopeRef.current = myDocScope;
+      const myDocSearchRef = useRef(myDocSearch);
+      myDocSearchRef.current = myDocSearch;
+      const myDocsDataRef = useRef(myDocsData);
+      myDocsDataRef.current = myDocsData;
       const reqSearchRef = useRef(reqSearch);
       reqSearchRef.current = reqSearch;
+
+      const loadMyReqDocs = useCallback(async ({
+        scope = myDocScopeRef.current,
+        search = myDocSearchRef.current,
+        page = 1,
+        append = false,
+      } = {}) => {
+        const mySeq = ++myDocsSeqRef.current;
+        if (myDocsAbortRef.current) myDocsAbortRef.current.abort();
+        const ac = new AbortController();
+        myDocsAbortRef.current = ac;
+
+        setMyDocsData((prev) => ({
+          ...prev,
+          loading: !append,
+          loadingMore: append,
+          error: '',
+          ...(append ? {} : { items: [], hasMore: false, nextPage: null }),
+        }));
+        try {
+          const res = await workbenchApi.listMyReqDocs(
+            { scope, search: String(search ?? '').trim(), currentPage: page, numPerPage: 10 },
+            { signal: ac.signal },
+          );
+          if (mySeq !== myDocsSeqRef.current) return;
+          const nextItems = Array.isArray(res?.items) ? res.items : [];
+          setMyDocsData((prev) => {
+            const mergedItems = append ? [...prev.items, ...nextItems] : nextItems;
+            const totalRows = scope === 'assigned'
+              ? mergedItems.length
+              : Number(res?.totalRows ?? mergedItems.length);
+            return {
+              ...prev,
+              items: mergedItems,
+              totalRows,
+              totalPages: Number(res?.totalPages ?? 0),
+              currentPage: Number(res?.currentPage ?? page),
+              nextPage: res?.nextPage ?? null,
+              hasMore: Boolean(res?.hasMore),
+              portalUrl: String(res?.portalUrl ?? prev.portalUrl ?? ''),
+              loading: false,
+              loadingMore: false,
+              error: '',
+            };
+          });
+        } catch (err) {
+          if (err?.name !== 'AbortError' && mySeq === myDocsSeqRef.current) {
+            setMyDocsData((prev) => ({
+              ...prev,
+              loading: false,
+              loadingMore: false,
+              error: err?.message || '需求文档列表加载失败',
+            }));
+          }
+        }
+      }, []);
 
       useEffect(() => {
         if (!showTodos || typeof document === 'undefined') return undefined;
@@ -5646,6 +11256,9 @@ ${CFG_CSS}`;
         const timer = setTimeout(() => setNotice(''), 5000);
         return () => clearTimeout(timer);
       }, [notice]);
+
+      const loadMyReqDocsRef = useRef(loadMyReqDocs);
+      loadMyReqDocsRef.current = loadMyReqDocs;
 
       const loadAll = useCallback(async ({ refresh = false } = {}) => {
         const mySeq = ++summarySeqRef.current;
@@ -5667,10 +11280,12 @@ ${CFG_CSS}`;
           if (!boot?.ready) {
             setSummary(null);
             setReqData(null);
+            setMyDocsData((prev) => ({ ...prev, items: [], totalRows: 0, hasMore: false, loading: false, loadingMore: false, error: '' }));
             return;
           }
           setShowManualSignInGuide(false);
 
+          void loadMyReqDocsRef.current({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: 1, append: false });
           const [sumRes, reqRes] = await Promise.all([
             workbenchApi.getSummary(
               { reqView, implView, projView, ...(refresh ? { refresh: '1' } : {}) },
@@ -5698,10 +11313,72 @@ ${CFG_CSS}`;
 
       useEffect(() => {
         void loadAll();
+        const unsubOa = subscribeOaSubmitted(() => {
+          void loadMyReqDocsRef.current({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: 1, append: false });
+        });
         return () => {
+          unsubOa();
           if (summaryAbortRef.current) summaryAbortRef.current.abort();
+          if (myDocsAbortRef.current) myDocsAbortRef.current.abort();
         };
       }, [loadAll]);
+
+      const handleMyDocScopeChange = useCallback((nextScope) => {
+        setMyDocScope(nextScope);
+        myDocScopeRef.current = nextScope;
+        void loadMyReqDocs({ scope: nextScope, search: myDocSearchRef.current, page: 1, append: false });
+      }, [loadMyReqDocs]);
+
+      const handleMyDocSearchSubmit = useCallback(() => {
+        void loadMyReqDocs({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: 1, append: false });
+      }, [loadMyReqDocs]);
+
+      const handleMyDocSearchClear = useCallback(() => {
+        setMyDocSearch('');
+        myDocSearchRef.current = '';
+        void loadMyReqDocs({ scope: myDocScopeRef.current, search: '', page: 1, append: false });
+      }, [loadMyReqDocs]);
+
+      const handleMyDocLoadMore = useCallback(() => {
+        const cur = myDocsDataRef.current;
+        if (!cur?.hasMore || cur.loading || cur.loadingMore) return;
+        const nextPage = Number(cur.nextPage || (cur.currentPage + 1));
+        void loadMyReqDocs({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: nextPage, append: true });
+      }, [loadMyReqDocs]);
+
+      const handleMyDocRetry = useCallback(() => {
+        void loadMyReqDocs({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: 1, append: false });
+      }, [loadMyReqDocs]);
+
+      const handleToggleOaDocSelect = useCallback((doc) => {
+        const docId = String(doc?.docId ?? '').trim();
+        if (!docId) return;
+        setSelectedOaDocs((prev) => {
+          const list = Array.isArray(prev) ? prev : [];
+          if (list.some((item) => item.docId === docId)) {
+            return list.filter((item) => item.docId !== docId);
+          }
+          if (list.length >= 20) {
+            setGlobalError('单次 OA审批 最多勾选 20 份需求文档');
+            return list;
+          }
+          return [...list, doc];
+        });
+      }, []);
+
+      const handleClearOaDocSelection = useCallback(() => {
+        setSelectedOaDocs([]);
+      }, []);
+
+      const handleBodyScroll = useCallback((e) => {
+        if (activeDomain !== 'requirement' || reqSubTab !== 'docs') return;
+        const target = e?.currentTarget;
+        if (!target) return;
+        const remaining = Number(target.scrollHeight) - Number(target.scrollTop) - Number(target.clientHeight);
+        if (Number.isFinite(remaining) && remaining <= 48) {
+          handleMyDocLoadMore();
+        }
+      }, [activeDomain, reqSubTab, handleMyDocLoadMore]);
 
       const prefs = bootstrap?.preferences || {
         rolePreset: 'req_mgr',
@@ -5733,6 +11410,16 @@ ${CFG_CSS}`;
           hostServices.openWorkbenchInSession,
         ],
       );
+
+      // 非智能生成工作区（如 OA 审批）展示左侧发送提示时，用户一点发送即自动清除
+      useEffect(() => {
+        if (!handoffTip || showDocgenWorkspace || typeof draftBridge.watchDraftConsumed !== 'function') {
+          return undefined;
+        }
+        return draftBridge.watchDraftConsumed(() => {
+          clearHandoffTip();
+        });
+      }, [handoffTip, showDocgenWorkspace, draftBridge, clearHandoffTip]);
 
       const handleTeamChange = async (nextTeamId) => {
         const cleanId = String(nextTeamId ?? '').trim();
@@ -5810,6 +11497,48 @@ ${CFG_CSS}`;
         }
       };
 
+      const handleDeliverDraftDirect = async (result, rawLocalFiles = [], options = {}) => {
+        const fileList = Array.isArray(rawLocalFiles) ? rawLocalFiles : [];
+        const preferNewSession = options?.openNewSession === true && draftBridge.canOpenNewSession;
+        const tipText = String(options?.handoffTip ?? '').trim()
+          || '提示词已填入左侧对话框，请核对提示词与附件后点击发送，大模型回复后右侧工作区将自动同步。';
+        if (preferNewSession) {
+          const out = await draftBridge.writeDraftInNewSession(result.prompt, fileList, {
+            domain: 'requirement',
+            subTab: 'docs',
+            openDocgenWorkspace: options?.openDocgenWorkspace !== false,
+            docgenSessionId: options?.docgenSessionId || '',
+            docgenStep: options?.docgenStep || '',
+            collapseProgress: true,
+            awaitingSendTip: tipText,
+          });
+          if (out.ok) {
+            setHandoffTip(tipText);
+            const attPart = out.attachedCount > 0 ? `并带入 ${out.attachedCount} 个附件` : '';
+            setNotice(`已在新会话草稿箱填入提示词${attPart}（未自动发送）`);
+            return;
+          }
+          setPendingLocalFiles(fileList);
+          setPendingPrompt(result);
+          return;
+        }
+        if (draftBridge.canWriteDraft) {
+          const out = draftBridge.writeDraft(result.prompt, 'replace', fileList);
+          if (out.ok) {
+            setHandoffTip(tipText);
+            const attPart = out.attachedCount > 0 ? `并带入 ${out.attachedCount} 个附件` : '';
+            setNotice(`已写入当前会话草稿箱${attPart}（未自动发送）`);
+            return;
+          }
+        }
+        setPendingLocalFiles(fileList);
+        setPendingPrompt(result);
+      };
+
+      const handleDocgenLanded = () => {
+        void loadMyReqDocs({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: 1, append: false });
+      };
+
       const handleClarifyDirectSubmit = async (payload, rawLocalFiles = [], options = {}) => {
         setBusyAction(true);
         setGlobalError('');
@@ -5817,8 +11546,17 @@ ${CFG_CSS}`;
           const result = await workbenchApi.buildPrompt(payload);
           const fileList = Array.isArray(rawLocalFiles) ? rawLocalFiles : [];
           const preferNewSession = options?.openNewSession !== false && draftBridge.canOpenNewSession;
+          const handoffSpec = options?.handoffSpec ?? (payload?.actionKey === 'req.oa.propose'
+            ? {
+              domain: 'requirement',
+              subTab: 'docs',
+              openDocgenWorkspace: false,
+              collapseProgress: true,
+              awaitingSendTip: '已填入左侧对话框，请点击发送',
+            }
+            : null);
           if (preferNewSession) {
-            const out = await draftBridge.writeDraftInNewSession(result.prompt, fileList);
+            const out = await draftBridge.writeDraftInNewSession(result.prompt, fileList, handoffSpec);
             setShowClarifyModal(false);
             if (out.ok) {
               const attPart = out.attachedCount > 0 ? `并带入 ${out.attachedCount} 个附件` : '';
@@ -5835,9 +11573,13 @@ ${CFG_CSS}`;
             const out = draftBridge.writeDraft(result.prompt, 'replace', fileList);
             setShowClarifyModal(false);
             if (out.ok) {
-              const attPart = out.attachedCount > 0 ? `并带入 ${out.attachedCount} 个附件` : '';
-              const warnPart = out.attachmentWarning ? `（注意：${out.attachmentWarning}）` : '';
-              setNotice(`已写入当前会话草稿箱${attPart}（未自动发送）${warnPart}`);
+              if (handoffSpec?.awaitingSendTip) {
+                handoffSeqRef.current += 1;
+                setHandoffTip(handoffSpec.awaitingSendTip);
+                setHandoffAnchor(options?.cueAnchor
+                  ? { ...options.cueAnchor, seq: handoffSeqRef.current }
+                  : null);
+              }
               return;
             }
             setPendingLocalFiles(fileList);
@@ -5850,6 +11592,31 @@ ${CFG_CSS}`;
         } finally {
           setBusyAction(false);
         }
+      };
+
+      const handleTriggerOaApprove = async (docs, cueAnchor = { target: 'batch-oa' }) => {
+        const cleanDocs = (Array.isArray(docs) ? docs : []).filter((d) => d && d.docId);
+        if (cleanDocs.length === 0) return;
+        await handleClarifyDirectSubmit(
+          {
+            actionKey: 'req.oa.propose',
+            docs: cleanDocs.map((d) => ({
+              docId: d.docId,
+              iid: d.iid,
+              code: d.code,
+              name: d.name,
+              version: d.version,
+              lastPubVersion: d.lastPubVersion,
+              departmentName: d.departmentName,
+              ownerName: d.ownerName,
+              docType: d.docType,
+              createdDate: d.createdDate,
+            })),
+          },
+          [],
+          { openNewSession: false, cueAnchor },
+        );
+        setSelectedOaDocs([]);
       };
 
       const renderNotReady = () => {
@@ -6010,6 +11777,16 @@ ${CFG_CSS}`;
           busyAction,
           t,
         }),
+        handoffTip && !showDocgenWorkspace && !handoffAnchor
+          ? h(DraftHandoffCue, {
+            text: handoffTip,
+            pulseKey: handoffTip,
+            testId: 'wb-handoff-banner',
+            autoFadeMs: 4500,
+            style: { margin: '6px 10px 0' },
+            onDismiss: clearHandoffTip,
+          })
+          : null,
         notice
           ? h(
             'div',
@@ -6114,18 +11891,50 @@ ${CFG_CSS}`;
                 : null,
               h(
                 'div',
-                { className: 'heluo-wb-body' },
+                { className: 'heluo-wb-body', onScroll: handleBodyScroll },
                 typeof DOMAIN_VIEW_RENDERERS[effectiveDomain] === 'function'
                   ? DOMAIN_VIEW_RENDERERS[effectiveDomain]({
                     reqData,
+                    myDocsData,
                     reqSubTab,
                     setReqSubTab,
+                    myDocScope,
+                    myDocSearch,
+                    handleMyDocScopeChange,
+                    setMyDocSearch,
+                    handleMyDocSearchSubmit,
+                    handleMyDocSearchClear,
+                    handleMyDocLoadMore,
+                    handleMyDocRetry,
+                    selectedOaDocs,
+                    handleToggleOaDocSelect,
+                    handleClearOaDocSelection,
+                    handleTriggerOaApprove,
+                    setShowUploadDocModal,
+                    setPublishTargetDoc,
+                    busyAction,
                     reqListView,
                     reqSearch,
                     setReqSearch,
                     loadAll,
                     setReqListView,
                     setShowClarifyModal,
+                    showDocgenWorkspace,
+                    setShowDocgenWorkspace,
+                    setProgressCollapsed,
+                    handoffTip,
+                    setHandoffTip,
+                    handoffAnchor,
+                    clearHandoffTip,
+                    handoffDocgenStep,
+                    setHandoffDocgenStep,
+                    dismissedAwaitingTipKey,
+                    setDismissedAwaitingTipKey,
+                    watchDraftConsumed: draftBridge.watchDraftConsumed,
+                    canOpenNewSession: draftBridge.canOpenNewSession,
+                    handleDeliverDraftDirect,
+                    handleDocgenLanded,
+                    setNotice,
                     handleBuildPrompt,
                     handleStartChangeDev,
                     startingChangeId,
@@ -6150,7 +11959,7 @@ ${CFG_CSS}`;
             busy: busyAction,
           })
           : null,
-        showClarifyModal
+        LEGACY_REQ_CLARIFY_UI_ENABLED && showClarifyModal
           ? h(ReqClarifyModal, {
             initialRequirements: reqData?.requirements?.items || [],
             canOpenNewSession: draftBridge.canOpenNewSession,
@@ -6158,6 +11967,26 @@ ${CFG_CSS}`;
             onClose: () => setShowClarifyModal(false),
             onBuildPrompt: handleClarifyDirectSubmit,
             busy: busyAction,
+          })
+          : null,
+        showUploadDocModal
+          ? h(RdpDocUploadModal, {
+            onClose: () => setShowUploadDocModal(false),
+            onUploaded: (res) => {
+              setNotice(`已上传业务需求文档至 ${res?.folder?.path || '/业务需求文档'}`);
+              void loadMyReqDocs({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: 1, append: false });
+            },
+          })
+          : null,
+        publishTargetDoc
+          ? h(RdpDocPublishModal, {
+            doc: publishTargetDoc,
+            onClose: () => setPublishTargetDoc(null),
+            onPublished: (res, docItem) => {
+              const verLabel = res?.lastPubVersion ? `（v${res.lastPubVersion}）` : '';
+              setNotice(`文档《${docItem?.name || '需求文档'}》已发版${verLabel}`);
+              void loadMyReqDocs({ scope: myDocScopeRef.current, search: myDocSearchRef.current, page: 1, append: false });
+            },
           })
           : null,
         pendingPrompt
@@ -6670,7 +12499,7 @@ ${CFG_CSS}`;
               },
               BoundReqDeliverableTailCard,
             ));
-            for (const key of [DELIVERABLE_TOOL_NAME, RENDER_TOOL_NAME]) {
+            for (const key of [DELIVERABLE_TOOL_NAME, RENDER_TOOL_NAME, OA_PROPOSE_TOOL_NAME]) {
               const d = slotsSvc.inject('tool.call.toolview', () => slotsSvc.register(
                 {
                   name: 'tool.call.toolview',
@@ -6800,6 +12629,8 @@ ${CFG_CSS}`;
       CustomPreferencesModal,
       PromptConfirmModal,
       ReqClarifyModal,
+      RdpDocUploadModal,
+      RdpDocPublishModal,
       forgeReqDeliverablesDefinition,
       ReqDeliverableTailCard,
       ReqDeliverToolRow,

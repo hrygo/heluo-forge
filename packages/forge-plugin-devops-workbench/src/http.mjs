@@ -111,25 +111,29 @@ function parseJsonBody(rawBody) {
   }
 }
 
-async function readRequestBody(req) {
+async function readRequestBody(req, { maxBytes = MAX_BODY_BYTES, binary = false } = {}) {
   if (isPlainObject(req) && (typeof req.body === 'string' || Buffer.isBuffer(req.body) || isPlainObject(req.body))) {
+    if (binary && typeof req.body === 'string') {
+      return { text: Buffer.from(req.body, 'utf8'), tooLarge: false };
+    }
     return { text: req.body, tooLarge: false };
   }
   if (!req || typeof req[Symbol.asyncIterator] !== 'function') {
-    return { text: '', tooLarge: false };
+    return { text: binary ? Buffer.alloc(0) : '', tooLarge: false };
   }
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
     size += buf.length;
-    if (size > MAX_BODY_BYTES) {
+    if (size > maxBytes) {
       if (typeof req.destroy === 'function') req.destroy();
-      return { text: '', tooLarge: true };
+      return { text: binary ? Buffer.alloc(0) : '', tooLarge: true };
     }
     chunks.push(buf);
   }
-  return { text: Buffer.concat(chunks).toString('utf8'), tooLarge: false };
+  const joined = Buffer.concat(chunks);
+  return { text: binary ? joined : joined.toString('utf8'), tooLarge: false };
 }
 
 function buildSafeContentDisposition(fileName) {
@@ -371,7 +375,20 @@ export function createWorkbenchHttpApi(service, options = {}) {
     }
   }
 
-  return Object.freeze({ dispatch });
+  function resolveRouteMeta(pathname) {
+    const subPath = pathname.startsWith(WORKBENCH_API_PREFIX)
+      ? pathname.slice(WORKBENCH_API_PREFIX.length) || '/'
+      : pathname;
+    const normSub = normalizePath(subPath);
+    const staticMatch = routeTable.get(normSub);
+    if (staticMatch) return staticMatch;
+    for (const item of dynamicRoutes) {
+      if (item.regex.test(normSub)) return item.route;
+    }
+    return null;
+  }
+
+  return Object.freeze({ dispatch, resolveRouteMeta });
 }
 
 /**
@@ -383,11 +400,19 @@ export function toNodeRoute(api) {
     try {
       const { pathname, params } = splitRequestUrl(req?.url);
       const method = String(req?.method ?? 'GET').toUpperCase();
-      let rawBody = '';
+      const routeMeta = typeof api?.resolveRouteMeta === 'function' ? api.resolveRouteMeta(pathname) : null;
+      const maxBytes = Number.isInteger(routeMeta?.maxBodyBytes) && routeMeta.maxBodyBytes > 0
+        ? routeMeta.maxBodyBytes
+        : MAX_BODY_BYTES;
+      const isBinaryBody = routeMeta?.binaryBody === true;
+      let rawBody = isBinaryBody ? Buffer.alloc(0) : '';
       if (method === 'POST' || method === 'PUT') {
-        const body = await readRequestBody(req);
+        const body = await readRequestBody(req, { maxBytes, binary: isBinaryBody });
         if (body.tooLarge) {
-          result = failFromError(new WorkbenchError(ERROR_CODES.BAD_REQUEST, '请求体超过 128 KiB 上限'));
+          const limitLabel = maxBytes >= 1024 * 1024
+            ? `${Math.round(maxBytes / (1024 * 1024))} MiB`
+            : `${Math.round(maxBytes / 1024)} KiB`;
+          result = failFromError(new WorkbenchError(ERROR_CODES.BAD_REQUEST, `请求体超过 ${limitLabel} 上限`));
           writeResponse(res, result);
           return;
         }
@@ -404,8 +429,8 @@ export function toNodeRoute(api) {
           ? { destroyed: req.socket.destroyed === true }
           : undefined,
       });
-    } catch {
-      result = failFromError(new WorkbenchError(ERROR_CODES.INTERNAL_ERROR));
+    } catch (err) {
+      result = failFromError(err);
     }
     writeResponse(res, result);
   };

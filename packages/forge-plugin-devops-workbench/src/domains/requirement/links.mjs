@@ -23,5 +23,14 @@ export function buildRequirementLinks(join) {
         ? join(`/rdp/vpgatway/vrmprovider/rms/api/viewDocContent?docId=${encodeURIComponent(clean)}`)
         : '';
     },
+    rdpPortalUrl() {
+      return join('/rdp/#/createRequirement');
+    },
+    rdpDocDetailUrl(docId) {
+      const clean = String(docId ?? '').trim();
+      return clean
+        ? join(`/rdp/#/createRequirement/detail?docId=${encodeURIComponent(clean)}`)
+        : '';
+    },
   });
 }
