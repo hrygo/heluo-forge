@@ -1,0 +1,70 @@
+{
+  "name": "@heluo/forge-plugin-meeting",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Start, join and watch screen-sharing meetings inside XiaoYuan Work, and share a chosen screen or window",
+  "icon": "./icon.svg",
+  "engines": {
+    "dsh": ">=0.3.0-rc.2"
+  },
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./client": "./lib/client.js",
+    "./config": "./src/config.mjs",
+    "./errors": "./src/errors.mjs",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "src",
+    "lib",
+    "locale",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test",
+    "verify": "node scripts/check-generated.mjs && npm run typecheck && node --test"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.4",
+    "@types/react": "19.3.1",
+    "esbuild": "0.25.0",
+    "mediasoup-client": "3.18.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "socket.io-client": "4.8.1",
+    "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "@heluo/forge-enterprise-bundle": "workspace:*",
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "slots",
+        "locale"
+      ]
+    }
+  }
+}
