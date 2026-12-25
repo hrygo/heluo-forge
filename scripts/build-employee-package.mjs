@@ -415,7 +415,7 @@ const MEETING_KEYS = DECLARED_RELEASE_KEYS.filter(({ namespace }) => namespace =
  * meeting service proves no one, so the plugin has no credential), and without it the plugin
  * would load on every desk only to say the service is not configured. The address is the same
  * in both networks: it is a key of no network, and a zone only decides where the plugin installs.
- * The plugin's own validator judges the section (CORP-DSH-DESIGN-041 §5.1).
+ * The plugin's own validator judges the section (CORP-DSH-DESIGN-042 §5.1).
  *
  * @param {Record<string, string>} record the release keys that were set, each under its path
  * @param {{listed?: boolean}} [options]

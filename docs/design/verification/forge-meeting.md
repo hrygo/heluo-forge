@@ -1,6 +1,6 @@
 # 小原会议实现与验证记录
 
-设计规格见[小原会议插件详细设计](../plugins/forge-meeting.md)（`CORP-DSH-DESIGN-041`），关联 [issue #1327](https://github.com/hrygo/heluo-forge/issues/1327)。本页记录已执行的本地离线验证证据与尚未在目标环境验证的项。会议服务端与信令协议不在本仓库范围内，联调结论只以真实服务上的实测为准。
+设计规格见[小原会议插件详细设计](../plugins/forge-meeting.md)（`CORP-DSH-DESIGN-042`），关联 [issue #1327](https://github.com/hrygo/heluo-forge/issues/1327)。本页记录已执行的本地离线验证证据与尚未在目标环境验证的项。会议服务端与信令协议不在本仓库范围内，联调结论只以真实服务上的实测为准。
 
 ## 固定代码基线
 

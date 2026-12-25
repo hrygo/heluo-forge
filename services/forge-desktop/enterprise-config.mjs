@@ -457,7 +457,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
     },
   },
-  // 小原会议（CORP-DSH-DESIGN-041）只有一个键：会议服务的根地址。deploy/build.json 的
+  // 小原会议（CORP-DSH-DESIGN-042）只有一个键：会议服务的根地址。deploy/build.json 的
   // build.desktopExtensions 列有 forge-plugin-meeting 时必填，列表没列它时该键不交付。
   // 会议服务端不校验身份，插件不需要密钥；员工身份由企业底座 IAM 证明。
   meeting: {
