@@ -36,6 +36,7 @@
 - 新增内网浏览器自动化技能 `enterprise-browser-automation`：Windows、macOS、Linux 按平台预设先检查企业 npm 源，再按需安装 `playwright-core` 并用系统 Edge/Chrome 做浏览器级自动化（#1149）。
 - 新增 DSH 锁定版本升级技能与检查清单，覆盖相邻版本升级指南、版本单一真源、宿主接口、实验性 bundle 与锁定宿主验收（#1111）。
 - 新增小原邮件（Zy-Mail）演进为 DSH 原生插件 `@heluo/forge-plugin-mail` 的 M0 + 四阶段完整重构规划设计（`CORP-DSH-DESIGN-040` 及 10 份子文档与脱敏交互走查原型，当前仅设计规划、未建包实现）（#1280）。
+- 按原版技能拥有者授权边界（仅小原 Work 内置使用、不上架 Skills 市场），小原 Work 员工包预置 `ppt-report` 汇报技能插件：本仓库只保留通用插件壳，原版 `.skill` 归档（含其自带的脚本运行依赖与资源）由独立专用私有 GitHub 仓库的 Release Asset 承载；构建员工包时按发布配置的仓库坐标、资产指针与构建专用只读令牌，先确认资产不可公开访问，再下载原版归档、核对 SHA-256 与版本并逐字节注入插件归档，不追加、覆盖或改写任何原版文件，安装后可直接通过自然语言调用，不再依赖单独安装的用户级技能。原版升级只需向该私有仓库上传新的 Release Asset，并更新发布配置 `common.build.pptReportRepository`、`common.build.pptReportAssetId`、`common.build.pptReportSha256`、`common.build.pptReportVersion` 与 `common.build.secrets.pptReportReadToken`（#1306）。
 
 ### Changed
 
