@@ -55,7 +55,7 @@ export function primaryRuntimeNodeParts(platform = process.platform) {
 export const PRIMARY_RUNTIME_VARIABLE = 'DSH_PRIMARY_RUNTIME';
 
 /**
- * Non-`DSH_*` alias for the bundled primary runtime root. DSH 0.3.0-rc.2 strips
+ * Non-`DSH_*` alias for the bundled primary runtime root. DSH strips
  * inherited `DSH_*` variables when spawning child processes (AI shell tools and
  * the built-in terminal), whereas `HELUO_*` survives into those children.
  */
