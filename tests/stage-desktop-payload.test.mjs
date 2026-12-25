@@ -1844,7 +1844,7 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   const toleratedMac = mac.replace('    environment: release-bundle\n', '    environment: release-bundle\n    continue-on-error: true\n');
   assert.throws(() => checkMacReleaseSmoke(workflow.replace(mac, toleratedMac)), /must fail on smoke test failure/u);
   const finalGate = jobBlock(workflow, 'verify-draft-assets');
-  const requiredJobs = ['build-employee-bundle', 'attach-standalone-plugin-assets', 'build-desktop-macos-arm64',
+  const requiredJobs = ['build-employee-bundle', 'build-desktop-macos-arm64',
     'build-desktop-windows-x64', 'build-desktop-linux-x64-deb', 'build-desktop-linux-arm64-deb'];
   assert.ok(finalGate.includes(`    needs: [${requiredJobs.join(', ')}, build-download-site]`));
   assert.ok(finalGate.includes('    if: ${{ !cancelled() }}'));
@@ -1888,10 +1888,6 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   writeFileSync(buildResult, JSON.stringify({ archiveSha256: archiveSha256.toUpperCase() }));
   assert.throws(writeReceipt, { status: 1 });
   assert.equal(existsSync(handoff), false);
-  const plugin = jobBlock(workflow, 'attach-standalone-plugin-assets');
-  const extract = commands(plugin, 'extract-plugin-assets');
-  assert.equal(extract.length, 1);
-  checkDraftSource(plugin, extract[0], 'plugin');
   const fromDesktop = workflow.indexOf('  build-desktop-macos-arm64:');
   const missingDesktopDigest = workflow.slice(0, fromDesktop) + workflow.slice(fromDesktop).replace(receiptPath, '--sha256 "$UNVERIFIED"');
   assert.throws(() => checkDesktopJobs(missingDesktopDigest), { name: 'AssertionError' });

@@ -16,14 +16,14 @@ import { parseArgs } from 'node:util';
 
 import { EMPLOYEE_MANIFEST_FILE } from './build-employee-package.mjs';
 import { SITE_PACKAGE_SCHEMA } from './build-site-package.mjs';
-import { declaredPluginTarballs, downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt, readEmployeeZip, standalonePluginTarballs } from './extract-plugin-assets.mjs';
+import { downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt, readEmployeeZip } from './extract-plugin-assets.mjs';
 import {
   CHANNEL_RE, DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, SITE_INSTALLER_ROLES,
   desktopArtifactEmbedsClientSecret, desktopReceiptName, embedsSecret, installerName, matchesXiaoyuanDelivery, planSite, siteArchiveName, versionOfTag,
 } from './lib/desktop-update-feed.mjs';
 import { canonicalizeReleaseBody, releaseBodySha256, releaseNoteForTag } from './lib/changelog.mjs';
 import { RELEASE_MANIFEST_FILE, RELEASE_MANIFEST_SCHEMA } from './lib/release-manifest.mjs';
-import { GITHUB_API, MANAGED_TARBALL, managedTarballName } from './upload-draft-release.mjs';
+import { GITHUB_API, MANAGED_TARBALL } from './upload-draft-release.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CHANGELOG_PATH = resolve(REPO_ROOT, 'CHANGELOG.md');
@@ -262,9 +262,12 @@ function verifySiteInstallers(receipt, receiptName, desktopAssets) {
   }
 }
 
-function refuseUnexpectedAssets(assets, pluginNames, forbiddenSiteNames) {
-  if (assets.some((name) => MANAGED_TARBALL.test(name) && !pluginNames.has(name))) {
-    fail('ASSET_UNEXPECTED', 'the draft carries a managed plugin the employee package does not declare');
+function refuseUnexpectedAssets(assets, forbiddenSiteNames) {
+  // No plugin tarball is an asset of the draft: the enterprise base and every
+  // extension travel only inside the employee package, so a managed tarball is
+  // a leftover or a hand-attached file, whichever put it there.
+  if (assets.some((name) => MANAGED_TARBALL.test(name))) {
+    fail('ASSET_UNEXPECTED', 'the draft carries a managed plugin tarball; the plugins travel inside the employee package only');
   }
   if (assets.some((name) => forbiddenSiteNames.includes(name))) {
     fail('ASSET_UNEXPECTED', 'the draft carries a site asset although the site job skipped');
@@ -307,25 +310,10 @@ export async function verifyDraftRelease(input) {
     fail('ASSET_MISMATCH', `${source.name} upload metadata does not match the employee source receipt`);
   }
 
-  const declared = declaredPluginTarballs(manifest);
-  if (new Set(declared.map((entry) => entry.package)).size !== declared.length) {
-    fail('PACKAGE_INCOMPLETE', 'the employee manifest declares a plugin more than once');
-  }
-  // Only a standalone asset has a tarball of its own on the draft; the other declared rows travel inside the package.
-  const plugins = standalonePluginTarballs(declared);
-  const pluginNames = new Set(plugins.map((entry) => entry.name));
   verifyReleaseManifest(
     await readAssetReceipt(input, assets.require(RELEASE_MANIFEST_FILE)),
     { expectedNote, input, source, employeeArchive, employeeManifest: manifest },
   );
-  for (const { name, package: packageName, version: packageVersion, sha256: digest } of plugins) {
-    if (name !== managedTarballName(packageName, packageVersion)) {
-      fail('PACKAGE_INCOMPLETE', 'the employee manifest declares a noncanonical plugin asset name');
-    }
-    if (assets.require(name).digest !== `sha256:${digest}`) {
-      fail('ASSET_MISMATCH', `${name} upload metadata does not match the employee manifest`);
-    }
-  }
 
   const siteName = siteArchiveName(input.tag);
   const siteReceiptName = siteName.replace(/\.zip$/u, '.receipt.json');
@@ -359,7 +347,7 @@ export async function verifyDraftRelease(input) {
     fail('SITE_RESULT_MISMATCH', `the release workflow requires the site job to finish with ${siteExpected}`);
   }
   const forbiddenSiteNames = [];
-  refuseUnexpectedAssets(assets.names, pluginNames, forbiddenSiteNames);
+  refuseUnexpectedAssets(assets.names, forbiddenSiteNames);
   if (siteExpected === 'success') {
     const file = assets.require(siteName);
     const receipt = await readAssetReceipt(input, assets.require(siteReceiptName));
@@ -373,7 +361,7 @@ export async function verifyDraftRelease(input) {
   const readback = await readbackRelease(input);
   verifyReleaseBody(readback, expectedNote, 'during the final readback');
   assets.verifyReadback(readback);
-  refuseUnexpectedAssets(readback.assets.map((asset) => asset?.name), pluginNames, forbiddenSiteNames);
+  refuseUnexpectedAssets(readback.assets.map((asset) => asset?.name), forbiddenSiteNames);
   return {
     tag: input.tag,
     releaseId: release.id,

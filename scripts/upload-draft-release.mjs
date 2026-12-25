@@ -22,7 +22,7 @@
  *     --directory <dir> [--repo <owner/name>] [--name <title>] [--notes <file>] \
  *     [--expect-notes-sha256 <sha256>] \
  *     [--expect-release-id <id>] [--expect-source-asset-id <id>] \
- *     [--expect-source-asset-name <name>] [--prune-tarballs | --prune-site-package] [--json]
+ *     [--expect-source-asset-name <name>] [--prune-site-package] [--json]
  *
  * `--expect-release-id` binds the upload to the draft the files were read from:
  * a draft deleted and recreated for the same tag between the two steps would
@@ -32,14 +32,14 @@
  * the extracted assets would then sit beside a different package.
  * `--expect-source-asset-name` adds the name: the same asset id must still be
  * the one that name points at, so a renamed leftover is not mistaken for it.
- * `--prune-tarballs` removes the plugin tarballs this run did not upload: the
- * install unit is the only `.tgz` a draft is meant to carry, and one left by an
- * earlier build must not linger. The extensions (the engineering suite,
- * Xiaoyuan, the skill manager and the experts) are never assets; a tarball of
- * theirs is pruned the same way.
  * `--prune-site-package` is for an employee ZIP and its optional provenance
  * manifest. A verified rebuild invalidates the old site ZIP and receipt for
  * that same tag.
+ *
+ * No plugin tarball is an asset of the draft: the enterprise base and every
+ * desktop extension travel only inside the employee package. `MANAGED_TARBALL`
+ * names the tarballs the build could produce, and the draft verification
+ * refuses any of them on a draft.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -56,24 +56,16 @@ export const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 /** The part of a package name an asset name carries: `@heluo/forge-plugin-xiaoyuan` gives `plugin-xiaoyuan`. */
 const assetSlugOf = (packageName) => String(packageName).replace(/^@heluo\/forge-/u, '');
 /**
- * The tarballs named after the packages an employee package can carry: the install unit and
- * every extension of the registry, the engineering suite and Xiaoyuan included. Only the
- * install unit is ever attached, since an extension reaches a terminal inside the package
- * alone; the others are matched so that a stray one is pruned and refused. The list is the
- * registry's own, so a role added there is recognised here without a second edit. Pruning
- * never claims a `.tgz` outside this shape, so a tarball someone else attached to the draft stays.
+ * The tarballs named after the packages an employee package can carry: the enterprise base and
+ * every extension of the registry, the engineering suite and Xiaoyuan included. None of them is
+ * ever an asset of the draft — they reach a terminal only inside the package — so a name this
+ * regex matches is refused by the draft verification wherever it appears. The list is the
+ * registry's own, so a role added there is recognised here without a second edit. A `.tgz`
+ * outside this shape is someone else's and stays untouched.
  */
 export const MANAGED_TARBALL = new RegExp(`^heluo-forge-(?:${['@heluo/forge-enterprise-bundle', ...DESKTOP_EXTENSION_REGISTRY.map(({ package: packageName }) => packageName)]
   .map((packageName) => assetSlugOf(packageName).replaceAll(/[$()*+.?[\\\]^{|}]/gu, '\\$&')).join('|')})-[^/]+\\.tgz$`, 'u');
 
-/**
- * The asset name of a package tarball: the name the build gives it, and the only
- * one the extraction accepts, so what can be attached is exactly what pruning
- * recognises.
- */
-export function managedTarballName(packageName, version) {
-  return `heluo-forge-${assetSlugOf(packageName)}-${version}.tgz`;
-}
 const TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const SHA256 = /^[a-f0-9]{64}$/u;
@@ -104,7 +96,6 @@ export function parseArguments(argv) {
     expectReleaseId: undefined,
     expectSourceAssetId: undefined,
     expectSourceAssetName: undefined,
-    pruneTarballs: false,
     pruneSitePackage: false,
     json: false,
   };
@@ -130,10 +121,6 @@ export function parseArguments(argv) {
     }
     if (argument === '--json') {
       options.json = true;
-      continue;
-    }
-    if (argument === '--prune-tarballs') {
-      options.pruneTarballs = true;
       continue;
     }
     if (argument === '--prune-site-package') {
@@ -485,8 +472,8 @@ export async function uploadDraftRelease(input) {
   if (input.pruneSitePackage === true) {
     const names = assets.map(({ name }) => name);
     const extra = names.filter((name) => name !== EMPLOYEE_PACKAGE_ZIP && name !== RELEASE_MANIFEST_FILE);
-    if (!names.includes(EMPLOYEE_PACKAGE_ZIP) || extra.length > 0 || input.pruneTarballs === true) {
-      fail('BAD_ARGUMENT', '--prune-site-package requires the employee ZIP and optional Release manifest, and cannot be combined with --prune-tarballs');
+    if (!names.includes(EMPLOYEE_PACKAGE_ZIP) || extra.length > 0) {
+      fail('BAD_ARGUMENT', '--prune-site-package requires the employee ZIP and optional Release manifest');
     }
     if (versionOfTag(input.tag) === null) fail('TAG_INVALID', 'site pruning requires a canonical release tag');
     const archive = siteArchiveName(input.tag);
@@ -578,14 +565,14 @@ export async function uploadDraftRelease(input) {
     throw error;
   }
 
-  // The source package is checked again before anything is pruned: if it was
-  // replaced while the uploads ran, the stale tarballs of the previous build are
-  // still the ones that match it, and removing them would leave nothing.
+  // The source package is checked again after the uploads: if it was replaced
+  // while they ran, the files just attached belong to a package that is no
+  // longer on the draft, and a rollback removes them.
   const afterUpload = await github.getRelease(release.id);
   if (!isDraftRelease(afterUpload)) {
     // Published between the uploads and now: its assets are not this uploader's
-    // to prune any more, so nothing is deleted and the run stops here.
-    fail('RELEASE_PUBLISHED', `Release ${input.tag} was published while the assets were attached; nothing was pruned`);
+    // to remove any more, so nothing is deleted and the run stops here.
+    fail('RELEASE_PUBLISHED', `Release ${input.tag} was published while the assets were attached`);
   }
   const drifted = describeSourceProblem(afterUpload.assets, input);
   if (drifted !== null) fail('SOURCE_ASSET_MISMATCH', await rollbackReason(github, attachedIds, drifted));
@@ -623,40 +610,13 @@ export async function uploadDraftRelease(input) {
     }
   }
 
-  if (input.pruneTarballs === true) {
-    // A stale tarball is one this job owns by name and the current package no
-    // longer carries; anything else on the draft stays. Runs only after every
-    // upload succeeded and the source package was confirmed.
-    const keep = new Set(assets.map((asset) => asset.name));
-    // The snapshot read after the uploads, not the one from before them: an asset
-    // attached by that upload must not be a pruning candidate.
-    const stale = afterUpload.assets.filter((item) => typeof item.name === 'string' && MANAGED_TARBALL.test(item.name) && !keep.has(item.name));
-    for (const [index, item] of stale.entries()) {
-      if (index > 0) {
-        // Each removal is another window: the set being pruned must still be the
-        // set this run read, or the next delete could hit a re-enabled extension.
-        const between = await github.getRelease(release.id);
-        if (!isDraftRelease(between)) {
-          fail('RELEASE_PUBLISHED', `Release ${input.tag} was published while the stale tarballs were removed; ${stale.length - index} were left`);
-        }
-        const swapped = describeSourceProblem(between.assets, input);
-        if (swapped !== null) {
-          fail('SOURCE_ASSET_MISMATCH', `${swapped}; ${stale.length - index} stale tarball(s) were left in place`);
-        }
-      }
-      const removed = await github.deleteAsset(item.id);
-      if (!removed) fail('ASSET_PRUNE_FAILED', `removing the stale tarball ${item.name}`);
-    }
-  }
-
-
   const after = await github.getRelease(release.id);
   if (!isDraftRelease(after)) {
     // Publishing made the assets public; they are not this uploader's to remove
     // any more, so the run stops without a rollback.
     fail('RELEASE_PUBLISHED', `Release ${input.tag} was published before the run finished; the assets were attached before that`);
   }
-  // Checked once more, because pruning itself took time: the assets are only
+  // Checked once more, because the site pruning itself takes time: the assets are only
   // correct next to the package they were read from. The window that remains is
   // the job's own end — the draft can always be edited after this run.
   const driftedLate = describeSourceProblem(after.assets, input);
@@ -699,7 +659,6 @@ async function main() {
     expectReleaseId: options.expectReleaseId,
     expectSourceAssetId: options.expectSourceAssetId,
     expectSourceAssetName: options.expectSourceAssetName,
-    pruneTarballs: options.pruneTarballs,
     pruneSitePackage: options.pruneSitePackage,
     repo: options.repo ?? process.env.GITHUB_REPOSITORY,
     name: options.name,
