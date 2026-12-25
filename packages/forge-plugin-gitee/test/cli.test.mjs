@@ -719,67 +719,75 @@ test('托管注入返回的凭据只进业务调用，不进本地 git（issue #
   assert.equal(git.options.env.PATH, '/synthetic/bin');
 });
 
-test('IAM CLI 使用前门禁：未就绪时 Gitee 调用零子进程，本地 git 读取不受影响', async () => {
-  const { execFile, calls } = fakeExecFile(() => ({ stdout: '' }));
-  let gateCalls = 0;
-  const runner = createGiteeRunner({
-    execFile,
-    env: {},
-    requireIamCli: async () => { gateCalls += 1; return { ready: false, state: 'not-authenticated', fix: '请执行 iam auth login。' }; },
+test('gh auth 使用前门禁：未授权且登录失败时零业务子进程，本地 git 读取不受影响', async () => {
+  const { execFile, calls } = fakeExecFile(({ args }) => {
+    if (args[0] === 'auth' && args[1] === 'status') {
+      return { error: Object.assign(new Error('not logged in'), { code: 1 }), stdout: '', stderr: 'You are not logged into any GitHub hosts.' };
+    }
+    if (args[0] === 'auth' && args[1] === 'login') {
+      return { error: Object.assign(new Error('login failed'), { code: 1 }), stdout: '', stderr: '' };
+    }
+    return { stdout: '[]' };
   });
-  await assert.rejects(runner.run({ bin: BIN, args: ['issue', 'list', '--json'] }), (error) => {
+  const runner = createGiteeRunner({ execFile, env: {} });
+
+  await assert.rejects(runner.run({ bin: BIN, args: ['issue', 'list', '--json'], purpose: 'gitee.issue.list' }), (error) => {
     assert.equal(error instanceof GiteeCliError, true);
-    assert.equal(error.code, 'IAM_CLI_NOT_READY');
-    assert.match(error.message, /not-authenticated/u);
+    assert.equal(error.code, 'AUTH_MISSING');
+    assert.equal(error.detail.authState, 'not-authenticated');
+    assert.equal(error.detail.statusExitCode, 1);
+    assert.equal(error.detail.loginExitCode, 1);
+    assert.match(error.message, /gh auth login/u);
     return true;
   });
-  await assert.rejects(runner.runGit({ args: ['push', 'origin', 'HEAD'], purpose: 'git.push' }), (error) => {
-    assert.equal(error.code, 'IAM_CLI_NOT_READY');
-    return true;
-  });
-  assert.equal(calls.length, 0, '门禁拒绝时不得启动 gitee CLI 或远端 git');
+  assert.deepEqual(calls.map((call) => call.args.slice(0, 2)), [['auth', 'status'], ['auth', 'login']]);
+  assert.equal(calls.some((call) => call.args[0] === 'issue'), false, '授权未通过时不得启动 Gitee 业务命令');
 
-  // 本地 git 读取不需要认证：不触发 IAM 门禁，仍可执行。
-  const before = gateCalls;
+  // 本地 git 读取不需要认证：不触发授权检查，仍可执行。
+  const before = calls.length;
   await runner.runGit({ args: ['status', '--short'], purpose: 'git.snapshot' });
-  assert.equal(calls.length, 1);
-  assert.equal(gateCalls, before, '本地 git 读取不得被 IAM 门禁挡住');
-});
+  assert.equal(calls.length, before + 1);
+  assert.deepEqual(calls.at(-1).args, ['status', '--short']);
 
-test('IAM CLI 使用前门禁：就绪后 Gitee 调用正常启动', async () => {
-  const { execFile, calls } = fakeExecFile(() => ({ stdout: '[]' }));
-  const runner = createGiteeRunner({
-    execFile,
-    env: {},
-    requireIamCli: async () => ({ ready: true, state: 'available' }),
+  // 远端 push 必须通过授权；未通过时不得启动 git push。
+  const beforePush = calls.length;
+  await assert.rejects(runner.runGit({ args: ['push', 'origin', 'HEAD'], purpose: 'git.push' }), (error) => {
+    assert.equal(error.code, 'AUTH_MISSING');
+    return true;
   });
-  const result = await runner.run({ bin: BIN, args: ['issue', 'list', '--json'] });
-  assert.equal(result.exitCode, 0);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.slice(beforePush).some((call) => call.args[0] === 'push'), false);
 });
 
-test('Gitee 调用遇到认证失效输出时强制静默重同步并重试一次', async () => {
-  const gateOptions = [];
-  let attempt = 0;
-  const { execFile, calls } = fakeExecFile(() => {
-    attempt += 1;
-    if (attempt === 1) {
-      const error = Object.assign(new Error('Command failed'), { code: 1 });
-      return { error, stdout: '', stderr: 'Error: Not authenticated. Please run iam auth login.' };
+test('gh auth 已登录时 Gitee 调用只检查状态并正常启动业务命令', async () => {
+  const { execFile, calls } = fakeExecFile(({ args }) => {
+    if (args[0] === 'auth' && args[1] === 'status') return { stdout: 'Logged in' };
+    return { stdout: '[]' };
+  });
+  const runner = createGiteeRunner({ execFile, env: {} });
+  const result = await runner.run({ bin: BIN, args: ['issue', 'list', '--json'], purpose: 'gitee.issue.list' });
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(calls.map((call) => call.args.slice(0, 2)), [['auth', 'status'], ['issue', 'list']]);
+});
+
+test('Gitee 调用遇到认证失效输出时执行 auth login 并重试一次', async () => {
+  let attempts = 0;
+  const { execFile, calls } = fakeExecFile(({ args }) => {
+    if (args[0] === 'auth' && args[1] === 'status') return { stdout: 'Logged in' };
+    if (args[0] === 'auth' && args[1] === 'login') return { stdout: 'Logged in' };
+    attempts += 1;
+    if (attempts === 1) {
+      return { error: Object.assign(new Error('Command failed'), { code: 1 }), stdout: '', stderr: 'Error: Not authenticated. Please run gh auth login.' };
     }
     return { stdout: '[{"number":1}]', stderr: '' };
   });
-  const runner = createGiteeRunner({
-    execFile,
-    env: {},
-    requireIamCli: async (opts) => {
-      gateOptions.push(opts ?? {});
-      return { ready: true, state: 'available' };
-    },
-  });
-  const result = await runner.run({ bin: BIN, args: ['issue', 'list', '--json'] });
+  const runner = createGiteeRunner({ execFile, env: {} });
+  const result = await runner.run({ bin: BIN, args: ['issue', 'list', '--json'], purpose: 'gitee.issue.list' });
   assert.equal(result.exitCode, 0);
   assert.equal(result.stdout, '[{"number":1}]');
-  assert.equal(calls.length, 2, '认证失败后应强制重同步并重试一次');
-  assert.deepEqual(gateOptions, [{ force: false }, { force: true }]);
+  assert.deepEqual(calls.map((call) => call.args.slice(0, 2)), [
+    ['auth', 'status'],
+    ['issue', 'list'],
+    ['auth', 'login'],
+    ['issue', 'list'],
+  ]);
 });

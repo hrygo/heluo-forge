@@ -617,46 +617,9 @@ test('UAT Bug #3: UpdateBar never reports up-to-date when Teamflow is not instal
   }
 });
 
-test('IAM CLI 状态卡片：仅关注 runtime-deps 安装就绪（available / missing），不展示登录态或令牌', () => {
-  const { exports } = loadClientModule();
-  const t = (key) => key;
-  const missingData = {
-    state: 'missing',
-    ready: false,
-    version: null,
-    source: 'runtime-deps',
-    entry: null,
-    fix: 'server-fix',
-  };
-  const missingView = exports.iamCliView(t, { data: missingData });
-  assert.equal(missingView.state, 'missing');
-  assert.equal(missingView.title, 'iam.state.missing');
-  assert.equal(missingView.fix, 'iam.fix.missing');
-
-  const availableData = {
-    state: 'available',
-    ready: true,
-    version: '1.0.4',
-    source: 'runtime-deps',
-    entry: '/synthetic/dsh-home/runtime-deps/node_modules/@cli-tools/iam/bin/iam',
-    fix: null,
-  };
-  const card = exports.IamCliCard({ t, controller: { data: availableData } });
-  const serialized = JSON.stringify(card);
-  assert.match(serialized, /iam\.state\.available/u);
-  assert.match(serialized, /iamVersion/u);
-  assert.match(serialized, /iamSource/u);
-  assert.match(serialized, /iam\.source\.runtimeDeps/u);
-  assert.match(serialized, /\/synthetic\/dsh-home\/runtime-deps\/node_modules\/@cli-tools\/iam\/bin\/iam/u);
-  assert.equal(serialized.includes('token'), false, '状态卡片不得输出令牌');
-
-  const available = exports.iamCliView(t, { data: availableData });
-  assert.equal(available.ready, true);
-  assert.equal(available.fix, null);
-
-  const loading = exports.iamCliView(t, { loading: true, data: null });
-  assert.equal(loading.state, 'loading');
-  assert.equal(loading.fix, null);
+test('工程设置不再渲染 IAM CLI 状态卡片或请求其端点', () => {
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /IamCliCard|useIamCliController|iamCliView|IAM_CLI_API|forge-engineering\/iam-cli/u);
 });
 
 test('UpdateBar 与 runtime-deps 联动：检查更新与自动更新开关同时驱动 Teamflow 与 runtime-deps', () => {

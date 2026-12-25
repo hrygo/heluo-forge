@@ -25,7 +25,6 @@ import {
   GITEE_REBUILD_REASON,
 } from './config-access.mjs';
 import { describeSelfCheck } from './selfcheck.mjs';
-import { iamCliFailure } from '@heluo/forge-enterprise-bundle/iam-cli-readiness';
 
 /** 路由前缀：`index.mjs` 用它注册（`kind:'prefix'`），页面用它拼端点。 */
 export const GITEE_API_PREFIX = '/api/forge-gitee';
@@ -198,28 +197,13 @@ function parseBody(rawBody) {
  * @returns {{handleGet: (request?: object) => object, handlePost: (request?: object) => Promise<object>}}
  */
 export function createGiteeApi(options = {}) {
-  const { access = null, snapshot = null, now = Date.now, selfcheck = null, iamReadiness = null } = options ?? {};
+  const { access = null, snapshot = null, now = Date.now, selfcheck = null } = options ?? {};
   const clock = typeof now === 'function' ? now : Date.now;
   const source = typeof snapshot === 'function' ? snapshot : null;
   const canRead = source !== null || (isPlainObject(access) && typeof access.snapshot === 'function');
   const canSave = isPlainObject(access) && typeof access.save === 'function';
   const readSnapshot = source !== null ? source : (request) => access.snapshot(request);
   const canSelfCheck = isPlainObject(selfcheck) && typeof selfcheck.check === 'function';
-
-  async function readIamCli() {
-    if (typeof iamReadiness !== 'function') return null;
-    try {
-      return await iamReadiness();
-    } catch {
-      // 探测自身异常必须 fail-closed：带上显式未就绪状态，不能让响应缺字段后被前端当成就绪。
-      return iamCliFailure();
-    }
-  }
-
-  async function withIamCli(snapshotValue) {
-    if (snapshotValue === null || typeof snapshotValue !== 'object' || typeof iamReadiness !== 'function') return snapshotValue;
-    return { ...snapshotValue, iamCli: await readIamCli() };
-  }
 
   /**
    * 用快照里的 cliPath 解析事实跑一次自检。只认解析出的 `bin`，不接受调用方传路径：
@@ -266,13 +250,7 @@ export function createGiteeApi(options = {}) {
         );
       }
     };
-    const response = build();
-    // IAM CLI 状态（issue #1203）：注入时每次 GET 都重读记录并重探测；不注入时保持旧同步语义。
-    if (typeof iamReadiness !== 'function' || response.status !== 200) return response;
-    return (async () => {
-      const iamCli = await readIamCli();
-      return { ...response, body: { ...(response.body ?? {}), iamCli } };
-    })();
+    return build();
   }
 
   /** POST：预检头 → JSON → 形状 → 保存，状态码见 TECHNICAL §3.2。 */
@@ -323,8 +301,7 @@ export function createGiteeApi(options = {}) {
     }
 
     if (isPlainObject(result) && result.ok === true && result.snapshot) {
-      // 保存后的 snapshot 也必须带 IAM CLI 状态，否则页面用响应覆盖本地状态后会退回「已就绪」。
-      const snapshot = await withIamCli(result.snapshot);
+      const snapshot = result.snapshot;
       const body = { ok: true, snapshot };
       // `applied` 是增量字段（§3.4）：有就原样透传，没有就不编一个"已应用"。
       if (isPlainObject(result.applied)) body.applied = { ...result.applied };
@@ -360,7 +337,7 @@ export function createGiteeApi(options = {}) {
     } catch {
       return fail(500, CODES.SNAPSHOT_FAILED, '读取 Gitee 配置失败，请刷新重试');
     }
-    const snapshot = await withIamCli(snapshotValue);
+    const snapshot = snapshotValue;
     const report = await runSelfCheck(snapshot);
     if (report === null) return fail(503, GITEE_ACCESS_REASONS.UNAVAILABLE, '启动自检尚未装配');
     return ok({ ok: true, selfcheck: report, snapshot }, stamp());

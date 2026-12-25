@@ -612,54 +612,24 @@ test('selfcheck 路由：请求体超限直接 400，不进自检器（与保存
   assert.equal(calls.length, 0);
 });
 
-test('IAM CLI 状态：注入 iamReadiness 时 GET 每次重探测并合并 iamCli', async () => {
+test('CLI 配置接口不再探测或输出 IAM CLI 状态', async () => {
   let calls = 0;
   const api = createCliApi({
-    snapshot: () => SNAPSHOT,
+    access: makeAccess({
+      saveResult: { ok: true, snapshot: { ...SNAPSHOT, revision: 'rev-next' }, applied: { ok: true } },
+    }),
+    now: () => AT,
     iamReadiness: async () => {
       calls += 1;
-      return { state: calls === 1 ? 'not-authenticated' : 'available', ready: calls !== 1, version: '1.0.0' };
+      return { state: 'available', ready: true };
     },
-  });
-  const first = await api.handleGet({ query: new URLSearchParams('') });
-  assert.equal(first.status, 200);
-  assert.equal(first.body.iamCli.state, 'not-authenticated');
-  assert.equal(first.body.ready, true, '原有 DOP 快照字段不变');
-  const second = await api.handleGet({});
-  assert.equal(second.body.iamCli.state, 'available');
-  assert.equal(calls, 2, '每次 GET 都重新探测');
-});
-
-test('POST 保存返回的 snapshot 也合并 IAM CLI 状态', async () => {
-  const access = makeAccess({
-    saveResult: { ok: true, snapshot: { ...SNAPSHOT, revision: 'rev-next' }, applied: { ok: true } },
-  });
-  const api = createCliApi({
-    access,
-    now: () => AT,
-    iamReadiness: async () => ({ state: 'not-authenticated', ready: false, fix: '请执行 iam auth login。' }),
-  });
-  const response = await post(api, { body: { revision: SNAPSHOT.revision, fields: {} } });
-  assert.equal(response.status, 200);
-  assert.equal(response.body.snapshot.revision, 'rev-next');
-  assert.equal(response.body.snapshot.iamCli.state, 'not-authenticated');
-  assert.equal(response.body.snapshot.iamCli.ready, false);
-  assert.equal(response.body.applied.ok, true);
-});
-
-test('IAM CLI 状态探测异常时 GET 与 POST 均 fail-closed 写入 missing', async () => {
-  const api = createCliApi({
-    access: makeAccess({ saveResult: { ok: true, snapshot: SNAPSHOT } }),
-    now: () => AT,
-    iamReadiness: async () => { throw new Error('probe crashed'); },
   });
   const get = await api.handleGet({});
   assert.equal(get.status, 200);
-  assert.equal(get.body.iamCli.state, 'missing');
-  assert.equal(get.body.iamCli.ready, false);
-
+  assert.equal(Object.hasOwn(get.body, 'iamCli'), false);
   const saved = await post(api, { body: { revision: SNAPSHOT.revision, fields: {} } });
   assert.equal(saved.status, 200);
-  assert.equal(saved.body.snapshot.iamCli.state, 'missing');
-  assert.equal(saved.body.snapshot.iamCli.ready, false);
+  assert.equal(saved.body.snapshot.revision, 'rev-next');
+  assert.equal(Object.hasOwn(saved.body.snapshot, 'iamCli'), false);
+  assert.equal(calls, 0, '注入的旧探测函数不得再被调用');
 });

@@ -326,7 +326,7 @@ flowchart TD
 
 **验证结果与限制**：对应设计中的测试矩阵为目标，不是执行结果。
 
-**IAM 工具使用前门禁（issue #1203）**：`forgeEnterpriseBase.deps` 或 profile 上下文可用时，每次 `dop` 子进程启动前优先从 `runtime-deps` 解析 `@cli-tools/iam`（兼容回落历史 `.heluo-cli-toolchain.json` / `PATH`）并探测 `iam auth status --json`；IAM 工具未就绪时返回 `NO_READER`（`detail.reason='IAM_CLI_NOT_READY'`、`iamState`、修复提示）且零子进程。设置快照 GET 合并同一份 `iamCli` 状态，就绪总览按未就绪处理。员工身份门禁仍由 `forge-iam` 负责。
+**CLI 自管认证**：每次 `dop` 业务命令启动前执行 `dop auth status`；非 0 则执行 `dop auth login`（`auth status` 超时直接拒绝，不启动登录），登录仍失败时返回 `NO_READER`（`detail.reason='AUTH_REQUIRED'` 或 `AUTH_TIMEOUT`、`detail.authState`、退出码与 `dop auth login` 修复提示）且不执行业务命令。只读命令遇到认证失效输出时可执行一次 `dop auth login` 并只重试该只读命令一次；写命令的登录失败不会重放写请求。配置快照 GET、保存与自检响应不再合并或输出 `iamCli`，设置页就绪结论也不判断 IAM CLI 状态；员工身份门禁仍由 `forge-iam` 负责。
 
 ## 准入核对要点
 

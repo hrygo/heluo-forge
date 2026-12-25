@@ -28,7 +28,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { isIamAuthFailureOutput } from '@heluo/forge-enterprise-bundle/iam-cli-auth-sync';
+import { isCliAuthFailureOutput } from '@heluo/forge-enterprise-bundle/cli-auth-failure';
 
 import { failureFaceOf } from './failure-face.mjs';
 import { DevopsReadError, READ_REASONS } from './read.mjs';
@@ -172,7 +172,6 @@ export function createDopAdapter({
   now = () => new Date().toISOString(),
   platform = process.platform,
   requireListSession,
-  requireIamCli = null,
 } = {}) {
   if (runner === null || typeof runner !== 'object' || typeof runner.run !== 'function') {
     throw new TypeError('createDopAdapter 需要可注入的 runner（{ run({bin,args,purpose}) }），不允许在适配器内自建子进程');
@@ -225,27 +224,42 @@ export function createDopAdapter({
     }
   }
 
-  /**
-   * IAM CLI 使用前门禁（issue #1203 / #1283）：每次 dop 子进程启动前确保 IAM CLI 安装就绪并静默完成凭据同步。
-   * `requireIamCli` 由装配层注入，返回 `{ ready, state, fix }`；未注入时保持旧行为（仅单测装配）。
-   */
-  async function assertIamReady(context, { force = false } = {}) {
-    if (typeof requireIamCli !== 'function') return;
-    let readiness;
-    try {
-      readiness = await requireIamCli({ force });
-    } catch {
-      readiness = { ready: false, state: 'probe-failed', fix: '企业凭据自动同步未就绪，请稍后重试。' };
-    }
-    if (readiness?.ready === true) return;
-    const state = typeof readiness?.state === 'string' ? readiness.state : 'unknown';
-    const fix = typeof readiness?.fix === 'string' && readiness.fix !== '' ? readiness.fix : '请确认已登录小原 Work 后重试。';
-    fail(READ_REASONS.NO_READER, `IAM CLI 未就绪（${state}），dop 命令不执行。${fix}`, {
+  /** 授权状态失败时的统一出口：不回显 auth 子进程输出，不泄露 endpoint。 */
+  function authFailed(context, { statusTimedOut = false, loginTimedOut = false, loginExitCode = null, statusExitCode = null } = {}) {
+    const reason = statusTimedOut || loginTimedOut ? 'AUTH_TIMEOUT' : 'AUTH_REQUIRED';
+    const message = statusTimedOut
+      ? `dop auth status 超时，未取得授权状态，dop 命令不执行。请在终端运行 dop auth login 后重试。`
+      : `dop 未登录且自动登录失败，命令不执行。请在终端运行 dop auth login 后重试。`;
+    fail(READ_REASONS.NO_READER, message, {
       ...context,
-      reason: 'IAM_CLI_NOT_READY',
-      iamState: state,
-      fix,
+      reason,
+      authState: statusTimedOut ? 'status-timeout' : 'not-authenticated',
+      statusExitCode,
+      loginExitCode,
+      fix: '请在终端运行 dop auth login 后重试。',
     });
+  }
+
+  /**
+   * 每次业务命令前用 `dop auth status` 确认工具授权；未授权时执行 `dop auth login`。
+   * 不再探测或同步全局 IAM CLI。
+   */
+  async function ensureAuthorized(context, assertCurrent, { forceLogin = false } = {}) {
+    let statusExitCode = null;
+    if (!forceLogin) {
+      const status = await runner.run({ bin, args: argvOf(['auth', 'status']), purpose: 'dop.auth.status' }, assertCurrent);
+      if (status !== null && typeof status === 'object' && status.timedOut === true) {
+        authFailed(context, { statusTimedOut: true, statusExitCode: null });
+      }
+      statusExitCode = status !== null && typeof status === 'object' && Number.isInteger(status.exitCode) ? status.exitCode : null;
+      if (statusExitCode === 0) return;
+    }
+    const login = await runner.run({ bin, args: argvOf(['auth', 'login']), purpose: 'dop.auth.login' }, assertCurrent);
+    if (login !== null && typeof login === 'object' && login.timedOut === true) {
+      authFailed(context, { statusExitCode, loginTimedOut: true });
+    }
+    const loginExitCode = login !== null && typeof login === 'object' && Number.isInteger(login.exitCode) ? login.exitCode : null;
+    if (loginExitCode !== 0) authFailed(context, { statusExitCode, loginExitCode });
   }
 
   async function invoke({ args, purpose, retryOnAuthError = false }, assertCurrent) {
@@ -253,19 +267,18 @@ export function createDopAdapter({
     const observedAt = at();
     const context = { command, observedAt };
     assertConfigured(context);
-    await assertIamReady(context);
+    await ensureAuthorized(context, assertCurrent);
     let result = await runner.run({ bin, args: argvOf(args), purpose }, assertCurrent);
     if (
       retryOnAuthError === true
-      && typeof requireIamCli === 'function'
       && result !== null
       && typeof result === 'object'
       && result.timedOut !== true
       && Number.isInteger(result.exitCode)
       && result.exitCode !== 0
-      && isIamAuthFailureOutput(`${result.stderr ?? ''}\n${result.stdout ?? ''}`)
+      && isCliAuthFailureOutput(`${result.stderr ?? ''}\n${result.stdout ?? ''}`)
     ) {
-      await assertIamReady(context, { force: true });
+      await ensureAuthorized(context, assertCurrent, { forceLogin: true });
       result = await runner.run({ bin, args: argvOf(args), purpose }, assertCurrent);
     }
     assertSucceeded(result, context);

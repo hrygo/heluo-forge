@@ -34,7 +34,7 @@
 
 import { execFile as nodeExecFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { isIamAuthFailureOutput } from '@heluo/forge-enterprise-bundle/iam-cli-auth-sync';
+import { isCliAuthFailureOutput } from '@heluo/forge-enterprise-bundle/cli-auth-failure';
 
 import { GITEE_CREDENTIAL_DESCRIPTOR } from './credential-descriptor.mjs';
 import {
@@ -628,14 +628,11 @@ export function createGiteeRunner({
   gitCwd,
   persistentTokenPolicy = DEFAULT_PERSISTENT_TOKEN_POLICY,
   resolveChildEnv = null,
-  requireIamCli = null,
+  cliBin: cliBinOption = 'gh',
 } = {}) {
   assertOptions({ execFile, timeoutMs, maxOutputBytes, now });
   if (resolveChildEnv !== undefined && resolveChildEnv !== null && typeof resolveChildEnv !== 'function') {
     throw new GiteeCliError('resolveChildEnv 必须是函数或未提供');
-  }
-  if (requireIamCli !== undefined && requireIamCli !== null && typeof requireIamCli !== 'function') {
-    throw new GiteeCliError('requireIamCli 必须是函数或未提供');
   }
   const authNames = normalizeAuthEnv(authEnv);
   if (typeof readFile !== 'function') throw new GiteeCliError('readFile 必须是函数（凭据自检注入点）');
@@ -643,6 +640,10 @@ export function createGiteeRunner({
     throw new GiteeCliError('gitBin 必须是非空可执行标识');
   }
   const workdir = asText(gitCwd);
+  const authBinOf = () => {
+    const candidate = typeof cliBinOption === 'function' ? cliBinOption() : cliBinOption;
+    return typeof candidate === 'string' && candidate.trim() !== '' ? candidate.trim() : null;
+  };
   const policy = assertPolicy(persistentTokenPolicy);
 
   const overrides = normalizeEnv(env);
@@ -693,33 +694,73 @@ export function createGiteeRunner({
     );
   }
 
-  async function ensureIamReady({ force = false } = {}) {
-    if (typeof requireIamCli !== 'function') return;
-    let readiness;
-    try {
-      readiness = await requireIamCli({ force });
-    } catch {
-      readiness = null;
+  /** auth 命令自身失败时的统一出口：不回显子进程输出，不把内部路径带进文案。 */
+  function authError(message, detail) {
+    throw new GiteeCliError(message, {
+      code: 'AUTH_MISSING',
+      reason: 'AUTH_MISSING',
+      status: 'denied',
+      detail: { ...detail, fix: '请在终端运行 gh auth login 后重试。' },
+    });
+  }
+
+  /**
+   * 每次需要认证的调用前，按工具自己的 `auth status` 验证授权；未授权则执行 `auth login`。
+   * 不再探测或同步全局 IAM CLI。
+   */
+  async function ensureAuthorized({ bin = null, forceLogin = false } = {}) {
+    const authBin = asText(bin) ?? authBinOf();
+    if (authBin === null) {
+      authError('未配置 gh 可执行入口，Gitee 命令不执行。请在终端运行 gh auth login 后重试。', {
+        authState: 'missing-bin',
+      });
     }
-    if (readiness?.ready !== true) {
-      const state = typeof readiness?.state === 'string' ? readiness.state : 'unknown';
-      const fix = typeof readiness?.fix === 'string' && readiness.fix !== '' ? readiness.fix : '请确认已登录小原 Work 后重试。';
-      throw new GiteeCliError(`IAM CLI 未就绪（${state}），Gitee 命令不执行。${fix}`, {
-        code: 'IAM_CLI_NOT_READY',
-        reason: 'IAM_CLI_NOT_READY',
-        status: 'denied',
-        detail: { iamState: state, fix },
+    let statusExitCode = null;
+    if (!forceLogin) {
+      const status = await execute(authBin, ['auth', 'status'], {
+        authorize: false,
+        resolveEnv: false,
+      });
+      if (status.timedOut === true) {
+        authError('gh auth status 超时，未取得授权状态，Gitee 命令不执行。请在终端运行 gh auth login 后重试。', {
+          authState: 'status-timeout',
+        });
+      }
+      statusExitCode = Number.isInteger(status.exitCode) ? status.exitCode : null;
+      if (statusExitCode === 0) return;
+    }
+    const login = await execute(authBin, ['auth', 'login'], {
+      authorize: false,
+      resolveEnv: false,
+    });
+    if (login.timedOut === true) {
+      authError('gh auth login 超时，Gitee 命令不执行。请在终端运行 gh auth login 后重试。', {
+        authState: 'login-timeout',
+        statusExitCode,
+      });
+    }
+    const loginExitCode = Number.isInteger(login.exitCode) ? login.exitCode : null;
+    if (loginExitCode !== 0) {
+      authError('gh 未登录且自动登录失败，Gitee 命令不执行。请在终端运行 gh auth login 后重试。', {
+        authState: 'not-authenticated',
+        statusExitCode,
+        loginExitCode,
       });
     }
   }
 
   /** 两个命令面共用的执行体：唯一调子进程的地方、有界、出口统一脱敏。 */
-  async function execute(bin, args, { cwd, extraEnv, withAuth = true } = {}) {
-    // IAM CLI 使用前门禁（issue #1203 / #1283）：只挡需要认证的调用（gitee CLI 与远端 git），本地 git 读取不挡。
-    if (withAuth) await ensureIamReady();
+  async function execute(bin, args, { cwd, extraEnv, withAuth = true, authorize = true, resolveEnv = true, authBin = null, purpose = '' } = {}) {
+    // 只挡 Gitee 业务调用（adapter 发出的 gitee.* purpose）与远端 git 写；版本自检、本地 git 读取
+    // 以及直接调用 run() 的通用子进程都不挡；认证探测自身不再递归校验。
+    const remoteGit = purpose === 'git.push';
+    const giteeOperation = typeof purpose === 'string' && purpose.startsWith('gitee.');
+    if (withAuth && authorize && (giteeOperation || remoteGit) && args[0] !== 'auth') {
+      await ensureAuthorized({ bin: authBin ?? bin });
+    }
     let resolvedEnv = {};
     const extraTokens = [];
-    if (typeof resolveChildEnv === 'function') {
+    if (resolveEnv && typeof resolveChildEnv === 'function') {
       let resolved;
       try {
         resolved = await resolveChildEnv();
@@ -785,13 +826,15 @@ export function createGiteeRunner({
     let result = await runOnce();
     if (
       withAuth
-      && typeof requireIamCli === 'function'
+      && authorize
+      && (giteeOperation || remoteGit)
+      && args[0] !== 'auth'
       && result.timedOut !== true
       && Number.isInteger(result.exitCode)
       && result.exitCode !== 0
-      && isIamAuthFailureOutput(`${result.stderr ?? ''}\n${result.stdout ?? ''}`)
+      && isCliAuthFailureOutput(`${result.stderr ?? ''}\n${result.stdout ?? ''}`)
     ) {
-      await ensureIamReady({ force: true });
+      await ensureAuthorized({ bin: authBin ?? bin, forceLogin: true });
       result = await runOnce();
     }
 
@@ -821,9 +864,9 @@ export function createGiteeRunner({
    *   durationMs: number, timedOut: boolean, truncated: boolean}>}
    */
   async function run(invocation) {
-    const { bin, args } = normalizeInvocation(invocation);
+    const { bin, args, purpose } = normalizeInvocation(invocation);
     assertCredentialsOpen();
-    return execute(bin, args);
+    return execute(bin, args, { purpose });
   }
 
   /**
@@ -839,7 +882,7 @@ export function createGiteeRunner({
     // 凭据按调用面分配：只有远端写（push）需要认证；本地读取（写前正文、提交解析、快照）
     // 一律不注入（issue #405 review）。
     const withAuth = purpose === 'git.push';
-    return execute(gitBin, args, { cwd: cwd ?? workdir, extraEnv: GIT_ENV_OVERRIDES, withAuth });
+    return execute(gitBin, args, { cwd: cwd ?? workdir, extraEnv: GIT_ENV_OVERRIDES, withAuth, authBin: authBinOf(), purpose });
   }
 
   function describe() {

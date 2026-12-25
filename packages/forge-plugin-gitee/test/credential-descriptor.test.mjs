@@ -141,7 +141,11 @@ test('白名单保留代理与 CA 变量，剥离无关密钥', async () => {
 
 test('只有 git push 拿得到托管令牌，本地 git 读取一律不注入', async () => {
   const calls = [];
-  const execFile = (_bin, _args, options, callback) => {
+  const execFile = (_bin, args, options, callback) => {
+    if (args[0] === 'auth') {
+      callback(null, 'Logged in', '');
+      return;
+    }
     calls.push(options.env);
     callback(null, 'ok', '');
   };

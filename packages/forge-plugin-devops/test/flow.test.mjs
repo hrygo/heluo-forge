@@ -43,6 +43,10 @@ const CONFIG = Object.freeze({
 function fakeCli() {
   const calls = [];
   const execFile = (bin, args, options, callback) => {
+    if (args[0] === 'auth') {
+      process.nextTick(() => callback(null, 'Logged in\n', ''));
+      return;
+    }
     calls.push({ bin, args: [...args] });
     const joined = args.join(' ');
     const payload = joined.startsWith('change view ') ? JSON.stringify(CHANGE) : 'null';
@@ -65,8 +69,15 @@ function employeeFlow({ resolveChildEnv, execFile, signedIn = true, now: clock =
   };
   const broker = { resolveChildEnv };
   const ctx = { get: (key) => key === 'iam' ? iam : key === 'forgeIamCredentialBroker' ? broker : undefined };
+  const gateAwareExecFile = (bin, args, options, callback) => {
+    if (args[0] === 'auth') {
+      process.nextTick(() => callback(null, 'Logged in\n', ''));
+      return;
+    }
+    return execFile(bin, args, options, callback);
+  };
   return {
-    flow: createDevopsFlow({ ctx, config: CONFIG, env: { DEVOPS_API_KEY: 'synthetic-env-key' }, execFile, now: clock }),
+    flow: createDevopsFlow({ ctx, config: CONFIG, env: { DEVOPS_API_KEY: 'synthetic-env-key' }, execFile: gateAwareExecFile, now: clock }),
     setSession: (next) => { current = next; },
   };
 }
@@ -266,7 +277,7 @@ function writeShim(dir, logPath) {
   const payload = JSON.stringify({ id: 'ARD123456', status: 'in_progress', title: '刷新用例' });
   writeFileSync(
     file,
-    `#!/bin/sh\nprintf '%s\\n' "$0 $*" >> '${logPath}'\nprintf '%s\\n' '${payload}'\n`,
+    `#!/bin/sh\nif [ "$1" = "auth" ]; then printf '%s\\n' 'Logged in'; exit 0; fi\nprintf '%s\\n' "$0 $*" >> '${logPath}'\nprintf '%s\\n' '${payload}'\n`,
     'utf8',
   );
   if (process.platform !== 'win32') chmodSync(file, 0o755);
