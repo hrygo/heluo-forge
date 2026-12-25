@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-25 |
 | 门禁 | 设计：索引登记与评审；实机：已部署会议服务联调与三端桌面壳屏幕采集；发布：列入 `deploy/build.json` 与 `plugin.meeting.serverUrl` 取值（见 §11、§12） |
-| 模块状态 | 可用（Host 与 Client 已实现，包内离线用例 88 项通过；已部署会议服务联调与三端桌面壳采集待验，见[小原会议实现与验证记录](../verification/forge-meeting.md)） |
+| 模块状态 | 可用（Host 与 Client 已实现，包内离线用例 89 项通过，引擎已对同源码会议服务在本机实测；已部署会议服务联调与三端桌面壳采集待验，见[小原会议实现与验证记录](../verification/forge-meeting.md)） |
 
 > 编制依据：目标宿主 DSH 以仓库根 `.dsh-version` 锁定的 `0.3.0-rc.2` 为准。2026-12-25 在同版本安装产物中核验了客户端注册面（`slots` 的 `main` 键控全幅面板、`sidebar.panellist` 列表项、`layout.selectPanel` 与 `panelInfo`）与页面内容安全策略（宿主前端与桌面壳均未设置，渲染端可直连内网会议服务）；Host 侧 `webServer.register`、`connection.admit` 与 `forgeEnterpriseBase` 的用法取自同版本已在用的下游插件（[小原AI助手通道](forge-xiaoyuan.md)、[云文档接入](forge-docs.md)）。会议服务协议取自已部署服务端的源码与现有网页端（Socket.IO 信令与 mediasoup SFU），未在真实服务上验证的部分登记于 §12。
 >
@@ -77,7 +77,7 @@
 |---|---|
 | 形态 | 下游单安装单元：Host 插件（`src/index.mjs`，导出 `name: 'forge-meeting'`）+ Client 插件（`lib/client.js`），由 `cordis.patch.yml` 以 `cordis:group` 版本化企业底座装配门包住插件子行（`id: heluo-meeting`）；角色为 consumer，可经插件市场安装或随员工包交付 |
 | 运行位置 | Host 在本机 DSH Host 进程，只提供本机端点；Client 在渲染端，直接连接会议服务（WebSocket 信令与 SFU 媒体）。Host 不接触媒体与信令 |
-| 目标 DSH 与 SDK | 目标版本见仓库根 `.dsh-version`（`engines.dsh: '>=0.3.0-rc.2'`）；Client 以 TypeScript 编写，经 `esbuild` 打成单个 `lib/client.js`，React 取自宿主（`require('react')`），不自带 React 副本 |
+| 目标 DSH 与 SDK | 目标版本见仓库根 `.dsh-version`（本插件 `engines.dsh` 跟随该基线）；Client 以 TypeScript 编写，经 `esbuild` 打成单个 `lib/client.js`，React 取自宿主（`require('react')`），不自带 React 副本 |
 | 使用的 seam 或服务 | Host：`webServer`（本机端点，`auth: 'anonymous'` + 自行经 `connection.admit` 校验）、`connection` + `connection.authentication`（访问准入）、`forgeEnterpriseBase`（`meeting` 命名空间）、`iam`（`getSession()` 与 `getView()`）。Client：`slots`（`main` 面板与 `sidebar.panellist`）、`locale`、`layout` |
 | 配置与密钥来源 | 非密钥配置：发布配置文档 `plugin.meeting.serverUrl` → `enterprise-config.mjs` 声明 → `build-employee-package.mjs` 校验 → 员工包 `enterprise-config.json` → 底座 `forgeEnterpriseBase.meeting`。本插件不需要密钥 |
 | 不修改的核心 | 不改 DSH 宿主、企业底座、其他插件；不注册 Agent 工具、命令或设置页；不提供后台常驻进程 |
@@ -99,7 +99,7 @@
 
 ### 5.2 本机 HTTP 端点
 
-Host 通过 `webServer.register({ kind: 'prefix', path: '/api/forge-meeting', auth: 'anonymous' })` 注册（声明 `anonymous` 是因为处理器自行校验，避免宿主在处理器之前拦成 401），只服务 Client 半：
+Host 通过 `webServer.register({ kind: 'prefix', path: '/api/forge-meeting', auth: 'anonymous' })` 注册（声明 `anonymous` 是因为处理器自行校验，避免宿主在处理器之前拦成 401），只服务 Client 半。Client 按页面所在的 base 解析端点，与宿主前端和技能管理器同一约定：DSH 被反向代理挂在路径前缀下时，根绝对路径会丢掉前缀；不在页面里或 base 不是地址时路径原样使用。
 
 | 方法与路径 | 用途 | 返回要点 |
 |---|---|---|
@@ -244,6 +244,7 @@ flowchart TD
 | 客户端 | 左侧栏入口与 `main` 面板注册、大厅 / 会中 / 未登录 / 未配置渲染、文案键齐全、Design Token 与 `.fmeet-` 前缀 | `node --test test/client.test.mjs` |
 | 包形状 | 清单、补丁层、双语文案与详情页、图标、Client bundle 只依赖 `react` 且不含 `alert` / `innerHTML` / `window.open`、声明文件齐全、变更后用例确实失败 | `node --test test/package-shape.test.mjs` |
 | 生成产物与类型 | `lib/client.js` 与第三方声明同源码一致，TypeScript 无类型错误 | 仓库根 `node --run check:meeting`（`check:static` 的一部分） |
+| 真实会议服务 | 发起、按邀请链接加入、两个方向的共享与观看（真实编解码与 ICE）、共享互斥、停止、系统结束共享、离开与页面消失后的清理、非法会议号 | `services/forge-desktop/node_modules/.bin/electron packages/forge-plugin-meeting/scripts/probe-meeting-service.mjs <服务地址>` |
 | 员工包/发布配置契约（`tests/`） | `plugin.meeting.serverUrl` 声明、列出插件时必填、schema 同步、图标逐字节一致、显示信息与详情页 | `node --test tests/build-employee-package.test.mjs tests/env-contract.test.mjs tests/brand-assets-closure.test.mjs tests/plugin-display-metadata.test.mjs` |
 | 桌面壳（仓库根） | 屏幕采集放行规则与选择器，见[壳内认证与数据](../services/desktop-shell/02-iam-security-and-data.md)与[测试矩阵](../services/desktop-shell/06-testing-and-open-issues.md) | `node --test services/forge-desktop/test` |
 | 实机 | 已部署会议服务上两端互看共享；三端桌面壳的选择器与系统授权 | 目标环境人工取证，见验证记录 |
