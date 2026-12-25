@@ -268,6 +268,7 @@ flowchart TB
 | `@heluo/forge-plugin-gitee` | 可选 CLI 扩展 | 复用 Gitee 的 `gh` 兼容 CLI；不自建 MCP 或交叉编译 | 企业底座；`policy`、凭据注入、工具注册 |
 | `@heluo/forge-plugin-devops-workbench` | 可选 Host + Client 扩展 | DOP 工作台，复用企业 IAM 会话读取平台数据 | 企业底座；同源路由、宿主右侧页签 |
 | `@heluo/forge-plugin-egm` | 可选 Host bundle（Skill Provider） | 随包 EGM：9 个 `/egm*` 技能与只读上游快照、DSH 适配 | 企业底座能力门控；`skills.registerProvider` |
+| `@heluo/forge-plugin-ppt-report` | 可选 Host bundle（Skill Provider） | 通用 PPT 汇报插件壳：构建时按发布配置从专用私有 GitHub 仓库的 Release Asset 下载，先确认资产不可公开访问，再校验并逐字节注入原版 `.skill` 快照，增量补入离线 fontTools 子集；技能名称、版本与内容取自注入产物，仓库源码不含原版内容 | 企业底座能力门控；`skills.registerProvider` |
 | `@heluo/forge-plugin-desktop-actions` | 可选 Client 扩展 | 系统文件管理器右键文件/文件夹：在小原 Work 新对话写入 `@` 引用或切到该目录，只写草稿 | 企业底座能力门控；宿主会话与工作区服务；桌面壳 `executeJavaScript` 投递 |
 | `@heluo/forge-plugin-experts` | 可选 Host + Client 扩展 | 企业专家目录、个人启停与按阶段开放的委派入口 | 企业底座；IAM、宿主会话与设置 |
 | `@heluo/forge-gateway` | 设计与配置入口 | 企业模型路由由 IAM 受控运行时承载，不作为独立安装单元 | `llm-pi-ai` 协议 |

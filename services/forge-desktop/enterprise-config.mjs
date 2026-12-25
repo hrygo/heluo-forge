@@ -64,6 +64,7 @@ const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'experts', package: '@heluo/forge-plugin-experts', zoneKey: true }),
   Object.freeze({ role: 'devops-workbench', package: '@heluo/forge-plugin-devops-workbench', zoneKey: false }),
   Object.freeze({ role: 'egm', package: '@heluo/forge-plugin-egm', zoneKey: false }),
+  Object.freeze({ role: 'ppt-report', package: '@heluo/forge-plugin-ppt-report', zoneKey: false }),
   Object.freeze({ role: 'desktop-actions', package: '@heluo/forge-plugin-desktop-actions', zoneKey: false }),
   Object.freeze({ role: 'docs', package: '@heluo/forge-plugin-wps', zoneKey: true }),
 ]);
@@ -544,6 +545,26 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         sensitivity: 'public', kind: 'list', required: false, ci: false, reason: EXTENSIONS_FROM_REPOSITORY,
         description: `${extensionDirectoryOf(packageName)} 只适用的网络：dev、office 或两者，逗号分隔，不写即双网通用；只在 build.desktopExtensions 列有 ${extensionDirectoryOf(packageName)} 时有效`,
       }])),
+      pptReportRepository: {
+        sensitivity: 'private', kind: 'text', required: false,
+        description: '保存 PPT 汇报原版 `.skill` 归档的独立私有 GitHub 仓库，写成 owner/name；仅在 deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-ppt-report 时用于构建期下载，不写入运行时配置或凭据库',
+      },
+      pptReportAssetId: {
+        sensitivity: 'private', kind: 'integer', required: false,
+        description: 'PPT 汇报原版 `.skill` 归档在专用私有仓库 Release 中的 GitHub Release Asset ID；仅在 deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-ppt-report 时用于构建期下载，不写入运行时配置或凭据库',
+      },
+      pptReportSha256: {
+        sensitivity: 'private', kind: 'text', required: false,
+        description: 'PPT 汇报原版 `.skill` 归档的 64 位小写 SHA-256 摘要；构建期下载后先核对摘要再解包，不写入运行时配置或凭据库',
+      },
+      pptReportVersion: {
+        sensitivity: 'private', kind: 'text', required: false,
+        description: 'PPT 汇报原版 `.skill` 归档的版本号，须与归档内 VERSION 文件一致；用于构建期校验并写入 source.json 溯源，不写入运行时配置或凭据库',
+      },
+      'secrets.pptReportReadToken': {
+        sensitivity: 'secret', kind: 'text', required: false, validate: nonEmptySecret,
+        description: '读取专用私有仓库 Release Asset 的 GitHub 令牌，建议使用仅授予该仓库 Contents: Read 的 fine-grained PAT；只在构建期交给取证子进程，不进入员工包、运行时配置或凭据库',
+      },
     },
   },
 });

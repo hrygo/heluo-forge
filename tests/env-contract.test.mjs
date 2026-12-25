@@ -118,12 +118,22 @@ const recordOf = (extra = {}) => flatOf(extra);
 
 /** The network zone entries: the repository's build configuration limits extensions to networks, so a document the build accepts gives both. */
 const ZONES = Object.freeze({ 'common.networkZones.dev': 'http://devops-dev.corp.example', 'common.networkZones.office': 'http://devops-oa.corp.example' });
+/** The build inputs of the private release asset the repository's extension list requires. */
+const PPT_REPORT_SOURCE = Object.freeze({
+  'common.build.pptReportRepository': 'corp/private-assets',
+  'common.build.pptReportAssetId': '424242',
+  'common.build.pptReportSha256': 'b'.repeat(64),
+  'common.build.pptReportVersion': '24.1.1',
+  'common.build.secrets.pptReportReadToken': 'synthetic-ppt-report-read-token-7f3a',
+});
 /**
  * A document the build accepts under the repository's extension list: the fixture's values, the
  * license, the network zone entries and the keys of the extensions the list names. A command judges
  * against the checkout's list and no other, so this is every document a command accepts.
  */
-const acceptedOf = (extra = {}) => releaseDocumentOf({ ...VALUES, 'common.build.publicLicense': 'UNLICENSED', ...ZONES, ...XIAOYUAN, ...DOCS, ...extra });
+const acceptedOf = (extra = {}) => releaseDocumentOf({
+  ...VALUES, 'common.build.publicLicense': 'UNLICENSED', ...ZONES, ...XIAOYUAN, ...DOCS, ...PPT_REPORT_SOURCE, ...extra,
+});
 
 /** The same document with one leaf added or replaced, at its path: `withLeaf(source, 'plugin.xiaoyuan.dev.secrets.pulsarToken', 'x')`. */
 function withLeaf(source, path, value) {
@@ -321,6 +331,7 @@ test('the desktop extension registry is well formed: every plugin besides the en
     ['experts', '@heluo/forge-plugin-experts', 'forge-plugin-experts', true],
     ['devops-workbench', '@heluo/forge-plugin-devops-workbench', 'forge-plugin-devops-workbench', false],
     ['egm', '@heluo/forge-plugin-egm', 'forge-plugin-egm', false],
+    ['ppt-report', '@heluo/forge-plugin-ppt-report', 'forge-plugin-ppt-report', false],
     ['desktop-actions', '@heluo/forge-plugin-desktop-actions', 'forge-plugin-desktop-actions', false],
     ['docs', '@heluo/forge-plugin-wps', 'forge-plugin-wps', true],
   ]);
@@ -444,6 +455,17 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
   for (const key of ['common.build.publicLicense', ...Object.values(PACKAGE_SOURCE_PATHS), 'plugin.iam.secrets.clientSecret']) {
     assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), true, key);
   }
+  for (const key of [
+    'common.build.pptReportRepository',
+    'common.build.pptReportAssetId',
+    'common.build.pptReportSha256',
+    'common.build.pptReportVersion',
+    'common.build.secrets.pptReportReadToken',
+  ]) {
+    assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), true, key);
+  }
+  assert.equal(DELIVERED_SECRET_KEYS.includes('common.build.secrets.pptReportReadToken'), false,
+    'a build-only secret is never delivered in the employee package');
   // Which extensions ship is the repository's decision, in its build configuration: no key of
   // the list comes from the document, and each says where it comes from.
   for (const key of DESKTOP_EXTENSION_CONFIG_PATHS) {
@@ -929,7 +951,7 @@ test('which desktop extensions ship, and in which networks, is stated by the rep
     [entry('forge-plugin-experts', ['office']), entry('forge-plugin-skills-manager', ['dev', 'office'])]);
   const refused = (source, expected) => assert.throws(() => desktopExtensionsOf(source), (caught) => caught.code === 'CONFIG_INVALID' && expected.test(caught.message));
   // A refusal names the file and the key's place in it, as the developer who edited the file wrote it.
-  refused({ [list]: 'forge-plugin-skills-manager, tools' }, /^deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository \(plugin directories: forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm, forge-plugin-desktop-actions, forge-plugin-wps\)$/u);
+  refused({ [list]: 'forge-plugin-skills-manager, tools' }, /^deploy\/build\.json: build\.desktopExtensions lists tools, which is not a desktop extension of this repository \(plugin directories: forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm, forge-plugin-ppt-report, forge-plugin-desktop-actions, forge-plugin-wps\)$/u);
   // The role is the short name of the package's manifest row and directory, not how the file names an extension.
   refused({ [list]: 'skills-manager' }, /lists skills-manager, which is not a desktop extension of this repository/u);
   refused({ [list]: 'forge-plugin-skills-manager,forge-plugin-skills-manager' }, /^deploy\/build\.json: build\.desktopExtensions lists forge-plugin-skills-manager twice$/u);
@@ -1157,8 +1179,22 @@ test('the command lists every key and prints the skeleton of the document', () =
   assert.deepEqual(skeleton.plugin.iam.secrets, { clientSecret: '' });
   assert.equal(skeleton.plugin.iam.clientSecret, undefined);
   // The extension list is not in the skeleton: it is the repository's, in its build configuration.
-  assert.deepEqual(skeleton.common.build, { publicLicense: '<required>' });
-  assert.deepEqual(leavesOf(skeleton.common.build).map(([path]) => path), ['publicLicense']);
+  assert.deepEqual(skeleton.common.build, {
+    publicLicense: '<required>',
+    pptReportRepository: '',
+    pptReportAssetId: '',
+    pptReportSha256: '',
+    pptReportVersion: '',
+    secrets: { pptReportReadToken: '' },
+  });
+  assert.deepEqual(leavesOf(skeleton.common.build).map(([path]) => path), [
+    'publicLicense',
+    'pptReportRepository',
+    'pptReportAssetId',
+    'pptReportSha256',
+    'pptReportVersion',
+    'secrets.pptReportReadToken',
+  ]);
   assert.deepEqual(skeleton.common.networkZones, { dev: '', office: '' });
   assert.deepEqual(skeleton.common.packageSources, {
     dev: { npmRegistry: '<required>', pythonIndex: '<required>' }, office: { npmRegistry: '<required>', pythonIndex: '<required>' },
@@ -1425,7 +1461,7 @@ test('staging reads the Secret, masks each value and writes the document for the
   });
   assert.equal(noticed.status, 0, noticed.stderr);
   const noticedText = readFileSync(leftSummary, 'utf8');
-  const notDelivered = [...devKeys, ...Object.keys(DOCS)];
+  const notDelivered = [...devKeys, ...Object.keys(DOCS), ...Object.keys(PPT_REPORT_SOURCE)];
   assert.match(noticedText, new RegExp(`\\nNot delivered, their extension not listed or limited to other networks: ${notDelivered.map((path) => path.replaceAll('.', '\\.')).join(', ')}\\.\\n`, 'u'));
   for (const value of Object.values(XIAOYUAN)) assert.equal(noticedText.includes(value), false, 'the summary names the keys left out, never a value');
 });
@@ -1600,6 +1636,7 @@ test('the shape of the document is one JSON Schema, generated from the declarati
   assert.equal(order.filter((path) => path.startsWith('plugin.iam.')).at(-1), 'plugin.iam.secrets.clientSecret');
   const secretGroups = objects.filter(([path]) => path.endsWith('.secrets'));
   assert.deepEqual(secretGroups.map(([path]) => path), [
+    'common.build.secrets',
     'plugin.iam.secrets',
     'plugin.xiaoyuan.dev.secrets',
     'plugin.xiaoyuan.office.secrets',
@@ -1609,7 +1646,13 @@ test('the shape of the document is one JSON Schema, generated from the declarati
     'plugin.docs.office.secrets',
     'plugin.telemetry.secrets',
   ]);
-  for (const [, group] of secretGroups) assert.match(group.description, /^这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时.*写入凭据库$/u);
+  for (const [path, group] of secretGroups) {
+    if (path === 'common.build.secrets') {
+      assert.match(group.description, /^这个分组的密钥：只供统一构建在构建期使用，不进入员工包、凭据库或运行时配置$/u);
+    } else {
+      assert.match(group.description, /^这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时.*写入凭据库$/u);
+    }
+  }
   assert.match(objects.find(([path]) => path === 'plugin.iam.secrets')[1].description, /安装时按 plugin\.iam\.clientSecretRef 给出的引用名写入凭据库/u);
   assert.match(objects.find(([path]) => path === 'plugin.xiaoyuan.dev.secrets')[1].description, /安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库/u);
   assert.match(objects.find(([path]) => path === 'plugin.xiaoyuan.office.secrets')[1].description, /安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库/u);

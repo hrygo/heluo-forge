@@ -186,6 +186,7 @@ export const DSH_L1_SAFE_INPUTS = Object.freeze([
   'packages/forge-plugin-experts/src/',
   'packages/forge-plugin-gitee/src/',
   'packages/forge-plugin-skills-manager/lib/',
+  'packages/forge-plugin-ppt-report/src/',
 ]);
 
 // These files are normally isolated from the cross-platform matrix, but they

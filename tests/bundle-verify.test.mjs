@@ -239,6 +239,44 @@ test('structure rules catch workspace references, shipped tests and a non-execut
   assert.equal(verifyBundle(artifact(t, { manifest: false }).tarballPath).manifest, null);
 });
 
+test('only the ppt-report plugin may keep its upstream runtime data under tests/fixtures', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-verify-ppt-fixture-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tarball = join(dir, 'ppt-report.tgz');
+  const base = (name) => [
+    { name: 'package/package.json', body: json({ name, version: '0.1.0' }) },
+    { name: 'package/README.md', body: '# PPT report shell\n' },
+    { name: 'package/upstream/tests/fixtures/components.json', body: '{"components":[]}\n' },
+  ];
+
+  writeFileSync(tarball, tarStream(base('@heluo/forge-plugin-ppt-report')));
+  let verdict = verifyBundle(tarball);
+  assert.equal(verdict.ok, true, verdict.errors.join('\n'));
+
+  writeFileSync(tarball, tarStream([
+    ...base('@heluo/forge-plugin-ppt-report'),
+    { name: 'package/upstream/tests/fixtures/nested/page.json', body: '{}\n' },
+  ]));
+  verdict = verifyBundle(tarball);
+  assert.equal(verdict.ok, true, verdict.errors.join('\n'));
+
+  for (const extra of [
+    { name: 'package/upstream/tests/unit.mjs', body: 'export default 1;\n' },
+    { name: 'package/upstream/tests/fixtures/test/unit.mjs', body: 'export default 1;\n' },
+    { name: 'package/upstream/tests/fixtures/unit.test.js', body: 'export default 1;\n' },
+  ]) {
+    writeFileSync(tarball, tarStream([...base('@heluo/forge-plugin-ppt-report'), extra]));
+    verdict = verifyBundle(tarball);
+    assert.equal(verdict.ok, false, extra.name);
+    assert.ok(verdict.errors.some((line) => line.includes(extra.name) && line.includes('must not ship tests')), verdict.errors.join('\n'));
+  }
+
+  writeFileSync(tarball, tarStream(base('@heluo/forge-plugin-another')));
+  verdict = verifyBundle(tarball);
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.errors.some((line) => line.includes('upstream/tests/fixtures/components.json') && line.includes('must not ship tests')), verdict.errors.join('\n'));
+});
+
 test('a Windows-shaped pack (bins at 0644) is normalized to the mode the index decided', () => {
   // `npm pack` copies the filesystem's stat mode: on NTFS nothing holds the
   // executable bit, so a Windows build packs every bin as 0644 no matter what

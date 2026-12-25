@@ -19,9 +19,19 @@ import { auditPackagedNativeResources, describeNativeFindings, NATIVE_CHECKSUMS 
 const MANIFEST_FILE = 'bundle-manifest.json';
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 const USAGE = 'usage: node scripts/verify-enterprise-bundle.mjs <tarball> [--manifest <json>] [--json]';
+const PPT_REPORT_PACKAGE = '@heluo/forge-plugin-ppt-report';
+const PPT_REPORT_FIXTURE_PREFIX = 'upstream/tests/fixtures/';
+const FORBIDDEN_FIXTURE_SEGMENTS = new Set(['.git', '.venv', '__pycache__', 'coverage', 'node_modules', 'test', 'tests']);
 
 const shown = (path) => `package/${path}`;
 const stripPrefix = (message, prefix) => String(message).replace(new RegExp(`^${prefix}`, 'u'), '');
+
+/** The generic ppt-report shell preserves the upstream runtime data under this path. */
+const isPptReportRuntimeFixture = (root, path) => {
+  if (root?.name !== PPT_REPORT_PACKAGE || !path.startsWith(PPT_REPORT_FIXTURE_PREFIX)) return false;
+  const rest = path.slice(PPT_REPORT_FIXTURE_PREFIX.length).split('/');
+  return rest.length > 0 && rest.every((part) => part !== '' && !FORBIDDEN_FIXTURE_SEGMENTS.has(part));
+};
 
 /** Structural rules that must hold with or without a manifest. */
 function inspectBundle(entries) {
@@ -103,7 +113,9 @@ function inspectBundle(entries) {
     }
   }
   for (const entry of entries) {
-    if (/(?:^|\/)(?:test|tests)\//u.test(entry.path) || /\.test\.[cm]?js$/u.test(entry.path)) errors.push(`${shown(entry.path)}: must not ship tests`);
+    const shipsTestDirectory = /(?:^|\/)(?:test|tests)\//u.test(entry.path)
+      && !isPptReportRuntimeFixture(root, entry.path);
+    if (shipsTestDirectory || /\.test\.[cm]?js$/u.test(entry.path)) errors.push(`${shown(entry.path)}: must not ship tests`);
   }
   // A vendor resource without its record has no checksum to audit. Apply this
   // to every shipped package, while allowing packages without vendor resources.

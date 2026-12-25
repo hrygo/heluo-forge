@@ -102,6 +102,8 @@ import {
 } from './lib/companion-manifest.mjs';
 import { readDshVersion } from './lib/dsh-version.mjs';
 import { EGM_UPSTREAM_LOCK_PATH, readEgmUpstreamLock } from './lib/egm-upstream.mjs';
+import { parsePptReportArchivePointer, parsePptReportRepository } from './lib/ppt-report-upstream.mjs';
+import { SOURCE_SCHEMA as PPT_REPORT_SOURCE_SCHEMA } from '../packages/forge-plugin-ppt-report/src/snapshot.mjs';
 import {
   buildConfig,
   hasGatewayZones,
@@ -150,10 +152,12 @@ const XIAOYUAN_ENTRY = '@heluo/forge-plugin-xiaoyuan';
 const SKILLS_MANAGER_ENTRY = '@heluo/forge-plugin-skills-manager';
 const DOCS_ENTRY = '@heluo/forge-plugin-wps';
 const EGM_ENTRY = '@heluo/forge-plugin-egm';
+const PPT_REPORT_ENTRY = '@heluo/forge-plugin-ppt-report';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
 const COMMIT = /^[0-9a-f]{40}$/u;
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 const FETCH_EGM_UPSTREAM_SCRIPT = fileURLToPath(new URL('./fetch-egm-upstream.mjs', import.meta.url));
+const FETCH_PPT_REPORT_UPSTREAM_SCRIPT = fileURLToPath(new URL('./fetch-ppt-report-upstream.mjs', import.meta.url));
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -462,7 +466,7 @@ export function resolveEmployeeConfig({ config, record } = {}) {
  *   networkZones: object|null, packageSources: object|null, desktopExtensions: Array<{role: string, package: string, directory: string, networkZones?: string[]}>|null,
  *   xiaoyuan: object|null, skillsManager: object|null, pluginMarket: object|null, runtimeDependencies: object|null, telemetry: object|undefined, tokens: object[], secrets: Array<object>|null|undefined,
  *   undelivered: string[], document: Record<string, string>|undefined,
- *   inputs: {license?: string, withEngineering: boolean}}}
+ *   inputs: {license?: string, withEngineering: boolean, pptReportArchive?: {repository: string, readToken: string, pointer: {assetId: string, sha256: string, version: string}}}}}
  */
 export function readReleaseConfiguration(source = {}) {
   const { config, configJson, document: parsed, removeConfigJson = false } = source;
@@ -565,7 +569,7 @@ function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
   if (packageSources !== null && networkZones === null) {
     fail('CONFIG_INVALID', `${PACKAGE_SOURCE_PATHS['dev.npmRegistry']} and the other package sources require ${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office} to select the current network`);
   }
-  const inputs = buildInputsOfDocument(document, lists(ENGINEERING_ENTRY));
+  const inputs = buildInputsOfDocument(document, lists(ENGINEERING_ENTRY), lists(PPT_REPORT_ENTRY));
   return {
     config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, pluginMarket, runtimeDependencies, telemetry, tokens,
     secrets: shipped, undelivered: [...leftOut, ...inputs.undelivered], document, inputs: inputs.inputs,
@@ -578,16 +582,70 @@ export function judgeReleaseConfiguration(source) {
 }
 
 /**
- * The build's own inputs: whether the engineering suite ships comes from the extension list;
- * the license comes from the document alone, and a caller that gives a snapshot passes it
- * itself. Each refusal names the path, never the value.
+ * The build's own inputs: whether each extension ships comes from the extension list; the
+ * license and the private release-asset source come from the document alone, and a caller that
+ * gives a snapshot passes the license itself. Each refusal names the path, never the value.
  */
-function buildInputsOfDocument(document, withEngineering) {
-  if (document === undefined) return { inputs: { withEngineering }, undelivered: [] };
-  const { publicLicense } = BUILD_INPUT_PATHS;
+function buildInputsOfDocument(document, withEngineering, withPptReport) {
+  if (document === undefined) {
+    if (withPptReport) {
+      fail('CONFIG_INVALID', 'the ppt-report extension requires its private release-asset source in the release configuration document');
+    }
+    return { inputs: { withEngineering }, undelivered: [] };
+  }
+  const {
+    publicLicense,
+    pptReportRepository: repositoryPath,
+    pptReportAssetId: assetIdPath,
+    pptReportSha256: shaPath,
+    pptReportVersion: versionPath,
+    pptReportReadToken: tokenPath,
+  } = BUILD_INPUT_PATHS;
   const license = document[publicLicense];
   if (license === undefined) fail('CONFIG_INVALID', `${publicLicense} is not set; the build needs an explicit license decision`);
-  return { inputs: { license, withEngineering }, undelivered: [] };
+  const reportPaths = [repositoryPath, assetIdPath, shaPath, versionPath, tokenPath];
+  let pptReportArchive;
+  if (withPptReport) {
+    const missing = reportPaths.filter((path) => document[path] === undefined);
+    if (missing.length > 0) {
+      fail(
+        'CONFIG_INVALID',
+        `${buildConfigKey('desktopExtensions')} lists ${extensionDirectoryOf(PPT_REPORT_ENTRY)}, so its ${reportPaths.length} build inputs are required; not set: ${missing.join(', ')}`,
+      );
+    }
+    let repository;
+    try {
+      repository = parsePptReportRepository(document[repositoryPath]);
+    } catch (error) {
+      fail('CONFIG_INVALID', `${repositoryPath}: ${error?.message ?? 'invalid PPT report asset repository'}`);
+    }
+    let pointer;
+    try {
+      pointer = parsePptReportArchivePointer({
+        assetId: document[assetIdPath],
+        sha256: document[shaPath],
+        version: document[versionPath],
+      });
+    } catch (error) {
+      const byField = { assetId: assetIdPath, sha256: shaPath, version: versionPath };
+      const path = byField[error?.details?.field] ?? assetIdPath;
+      fail('CONFIG_INVALID', `${path}: ${error?.message ?? 'invalid ppt-report release asset pointer'}`);
+    }
+    const readToken = document[tokenPath];
+    if (typeof readToken !== 'string' || readToken.trim() === '' || /\s/u.test(readToken)) {
+      fail('CONFIG_INVALID', `${tokenPath}: must be a non-empty GitHub token without whitespace`);
+    }
+    pptReportArchive = Object.freeze({ repository, readToken, pointer });
+  }
+  const reportPresent = reportPaths.filter((path) => document[path] !== undefined);
+  return {
+    inputs: {
+      license,
+      withEngineering,
+      ...(pptReportArchive === undefined ? {} : { pptReportArchive }),
+    },
+    undelivered: !withPptReport ? reportPresent : [],
+  };
 }
 
 function desktopAllowedHttpOrigin(config) {
@@ -643,6 +701,38 @@ function collectEgmUpstreamEntries(snapshotDir) {
   }));
 }
 
+function defaultPptReportUpstream({ destination, pointer, repository, token, fontToolsDir }) {
+  const request = JSON.stringify({ pointer, repository, destination, fontToolsDir });
+  let stdout;
+  try {
+    stdout = execFileSync(process.execPath, [FETCH_PPT_REPORT_UPSTREAM_SCRIPT], {
+      encoding: 'utf8',
+      input: request,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, PPT_REPORT_ASSET_TOKEN: token },
+    });
+  } catch (error) {
+    const detail = error?.stderr?.toString?.().trim() || error?.message || String(error);
+    fail('PPT_REPORT_UPSTREAM_FAILED', `failed to fetch and materialize ppt-report upstream archive: ${detail}`);
+  }
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    fail('PPT_REPORT_UPSTREAM_FAILED', 'fetch-ppt-report-upstream returned invalid JSON provenance');
+  }
+}
+
+function collectPptReportEntries(snapshotDir, provenance) {
+  return [
+    ...filesOf(snapshotDir).map((relPath) => ({
+      path: `upstream/${relPath}`,
+      mode: 0o644,
+      body: readFileSync(join(snapshotDir, relPath)),
+    })),
+    { path: 'source.json', mode: 0o644, body: Buffer.from(stableJson(provenance)) },
+  ];
+}
+
 /**
  * Build one extension of the registry into `<role>-plugin/` and return its row of the employee
  * manifest. The extension comes as its registry entry, with the networks the build configuration
@@ -651,7 +741,7 @@ function collectEgmUpstreamEntries(snapshotDir) {
  */
 function buildDesktopExtension({
   root, content, staging, version, role, packageName, networkZones, disabled,
-  egmUpstreamImpl,
+  egmUpstreamImpl, pptReportArchive, pptReportUpstreamImpl,
 }) {
   const built = buildBundle({ root, entry: packageName, destination: join(staging, role), version, enterpriseBaseVersion: version });
   const directory = join(content, `${role}-plugin`);
@@ -713,6 +803,58 @@ function buildDesktopExtension({
     };
     process.stderr.write(
       `egm upstream: ${upstream.repository}@${upstream.ref} commit=${upstream.commit} version=${upstream.version} sha256=${upstream.archiveSha256}\n`,
+    );
+  } else if (packageName === PPT_REPORT_ENTRY) {
+    if (pptReportArchive === undefined) {
+      fail('PPT_REPORT_UPSTREAM_FAILED', 'ppt-report release asset source is missing');
+    }
+    const snapshotDir = join(staging, 'ppt-report-upstream');
+    const stagePptReport = pptReportUpstreamImpl ?? defaultPptReportUpstream;
+    let provenance;
+    try {
+      provenance = stagePptReport({
+        destination: snapshotDir,
+        pointer: pptReportArchive.pointer,
+        repository: pptReportArchive.repository,
+        token: pptReportArchive.readToken,
+        fontToolsDir: join(root, 'packages', 'forge-plugin-ppt-report', 'third_party', 'fontTools'),
+      });
+    } catch (error) {
+      if (error instanceof EmployeePackageError) throw error;
+      fail('PPT_REPORT_UPSTREAM_FAILED', error?.message ?? String(error));
+    }
+    if (
+      provenance?.schema !== PPT_REPORT_SOURCE_SCHEMA
+      || provenance.source !== 'github-release-asset'
+      || provenance.assetId !== pptReportArchive.pointer.assetId
+      || provenance.version !== pptReportArchive.pointer.version
+      || provenance.archiveSha256 !== pptReportArchive.pointer.sha256
+      || !Number.isSafeInteger(provenance.archiveBytes)
+      || provenance.archiveBytes <= 0
+      || !SHA256_HEX.test(provenance.bundleSha256 ?? '')
+      || typeof provenance.skillName !== 'string'
+      || provenance.skillName.trim() === ''
+    ) {
+      fail('PPT_REPORT_UPSTREAM_FAILED', 'PPT report upstream provenance metadata is incomplete');
+    }
+    const baseEntries = readBundleEntries(built.tarball, { withContent: true }).map((entry) => ({
+      path: entry.path,
+      mode: Number.parseInt(entry.mode, 8),
+      body: entry.content,
+    }));
+    const upstreamEntries = collectPptReportEntries(snapshotDir, provenance);
+    if (upstreamEntries.length <= 1) {
+      fail('PPT_REPORT_UPSTREAM_FAILED', 'PPT report upstream archive produced no files');
+    }
+    writeFileSync(file, writeBundleTarball([...baseEntries, ...upstreamEntries]), { mode: 0o644 });
+    upstream = {
+      source: provenance.source,
+      assetId: provenance.assetId,
+      version: provenance.version,
+      archiveSha256: provenance.archiveSha256,
+    };
+    process.stderr.write(
+      `ppt-report upstream: asset=${upstream.assetId} version=${upstream.version} sha256=${upstream.archiveSha256}\n`,
     );
   } else {
     copyFileSync(built.tarball, file);
@@ -916,6 +1058,7 @@ function packCompanions({ engineeringTarball, content, from }) {
  *   allowDirty?: boolean, zipCommand?: string,
  *   companionsFrom?: string, buildConfig?: Record<string, string>,
  *   secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>,
+ *   pptReportUpstreamImpl?: Function,
  *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function,
  *   buildCliLaunchersImpl?: Function}} input
  *   The configuration is a document: the build reads it from a file (`configJson`, the staged
@@ -926,7 +1069,8 @@ function packCompanions({ engineeringTarball, content, from }) {
  *   They are read here and in the delivery builder, and nowhere else: what the build
  *   returns and prints names them, never their values. With a document as the source, the
  *   declared secrets of the other extensions are read from it as well (the Xiaoyuan Pulsar
- *   tokens), and so is the license, at its path in the document's `common.build` section.
+ *   tokens), and so are the license and the private PPT report release-asset source, at their
+ *   paths in the document's `common.build` section.
  *   Which extensions ship, the engineering suite included, comes from the
  *   repository's build configuration, `deploy/build.json` of `repoRoot`, whatever the source;
  *   `buildConfig` is its keys already read, for a test.
@@ -966,7 +1110,13 @@ export function buildEmployeePackage(input) {
   // the secrets of an extension the list leaves out are the one thing taken out of it.
   const delivered = tokens.length === 0 ? handed
     : handed == null ? tokens : [...(Array.isArray(handed) ? handed : [handed]), ...tokens];
-  const secretValues = deliveredSecrets(config, { previousIssuers, secrets: delivered });
+  const deliveredSecretValues = deliveredSecrets(config, { previousIssuers, secrets: delivered });
+  const secretValues = inputs.pptReportArchive === undefined
+    ? deliveredSecretValues
+    : [...deliveredSecretValues, {
+      name: 'common.build.secrets.pptReportReadToken',
+      plaintext: Buffer.from(inputs.pptReportArchive.readToken, 'utf8'),
+    }];
   const plaintextSkillsManagerUrls = skillsManager === null ? [] : NETWORKS
     .filter((network) => skillsManager[network]?.serverUrl?.startsWith('http://'))
     .map((network) => `plugin.skills-manager.${network}.serverUrl`);
@@ -1064,6 +1214,8 @@ export function buildEmployeePackage(input) {
         networkZones,
         disabled,
         egmUpstreamImpl: input.egmUpstreamImpl,
+        pptReportArchive: inputs.pptReportArchive,
+        pptReportUpstreamImpl: input.pptReportUpstreamImpl,
       }));
     }
 

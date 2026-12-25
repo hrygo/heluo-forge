@@ -137,7 +137,11 @@ export function schema({ sections = RELEASE_DOCUMENT_SECTIONS } = {}) {
       } else {
         // Of the groups only `secrets` says what it is: a section does, in its own definition.
         const said = step === RELEASE_SECRETS
-          ? { description: `这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，${deliveredBy(section, here)}` }
+          ? {
+            description: section.namespace === 'build'
+              ? '这个分组的密钥：只供统一构建在构建期使用，不进入员工包、凭据库或运行时配置'
+              : `这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，${deliveredBy(section, here)}`,
+          }
           : {};
         const child = objectOf(section, here, from + 1);
         properties[step] = { type: 'object', ...said, ...child };
@@ -206,6 +210,7 @@ function report() {
     'Parts and sections follow the declaration; a key is written at <part>.<section>.<path>.',
     'A plugin\'s section is its configuration as the plugin itself names it: the package carries it as it is written, without the secrets, which travel in the secrets manifest.',
     'A secret sits in the secrets group of the block it belongs to, a network\'s token in that network, and nowhere else: the package delivers it under the reference that follows from its place, as dev.secrets.pulsarToken under xiaoyuan_dev_pulsar_token.',
+    'A secret in common.build.secrets is a build-only input: the build consumes it and it never enters the employee package, the credential store or the runtime configuration.',
     'A value that differs by network is written under its network, dev or office: the package carries both, and the plugin uses the one for the network the installer found.',
     `Which extensions the package carries is not a key of the document: it is the repository's build configuration, ${BUILD_CONFIG_PATH}, written by its plugin directory under packages/, as forge-plugin-xiaoyuan, or by its full package name. The zone keys are build.extensionZones.<plugin directory>. A document is judged against that list with the same rules. The values an extension needs stay in the document.`,
     `The shape of the document with every description is ${SCHEMA_PATH}, printed by: node scripts/env-contract.mjs schema`,

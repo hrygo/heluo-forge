@@ -345,7 +345,7 @@ const declared = NAMESPACE_ORDER.flatMap((namespace) => {
  * names in a field (`refField`) is delivered under what that field holds, and has neither.
  */
 function deliveredAs(namespace, sectionPath, entry) {
-  if (entry?.sensitivity !== 'secret' || entry.refField !== undefined) return {};
+  if (entry?.sensitivity !== 'secret' || entry.refField !== undefined || namespace === 'build') return {};
   const steps = pathSteps(sectionPath);
   if (steps === undefined || !steps.includes(RELEASE_SECRETS)) return {};
   const field = steps.filter((step) => step !== RELEASE_SECRETS).join('.');
@@ -392,7 +392,7 @@ export const XIAOYUAN_CONFIG_KEYS = pathsOf(({ namespace, sensitivity }) => name
  * follows from its place in the document: the employee package lists them in its secrets
  * manifest, one encrypted file each (CORP-DSH-ARCH-009 §7.3).
  */
-export const DELIVERED_SECRET_KEYS = pathsOf(({ ci, sensitivity, ref }) => ci && sensitivity === 'secret' && ref !== undefined);
+export const DELIVERED_SECRET_KEYS = pathsOf(({ namespace, ci, sensitivity, ref }) => namespace !== 'build' && ci && sensitivity === 'secret' && ref !== undefined);
 
 /**
  * The delivered secrets the record gives, each as the manifest lists it: the owning package,
@@ -401,7 +401,7 @@ export const DELIVERED_SECRET_KEYS = pathsOf(({ ci, sensitivity, ref }) => ci &&
  */
 export function deliveredSecretsOf(record = {}) {
   return DECLARED_RELEASE_KEYS
-    .filter(({ path, ci, sensitivity, ref }) => ci && sensitivity === 'secret' && ref !== undefined
+    .filter(({ path, namespace, ci, sensitivity, ref }) => namespace !== 'build' && ci && sensitivity === 'secret' && ref !== undefined
       && typeof record[path] === 'string' && record[path].trim() !== '')
     .map(({ path, namespace, field }) => ({ plugin: ENTERPRISE_CONFIG[namespace].owner, namespace, field, value: record[path] }));
 }
@@ -419,7 +419,14 @@ export const RELEASE_DOCUMENT_KEYS = pathsOf(({ ci }) => ci);
  * The build's own inputs, which the document alone gives: the license. The workflow reads it
  * from the document.
  */
-export const BUILD_INPUT_PATHS = Object.freeze({ publicLicense: BUILD_PATHS.publicLicense });
+export const BUILD_INPUT_PATHS = Object.freeze({
+  publicLicense: BUILD_PATHS.publicLicense,
+  pptReportRepository: BUILD_PATHS.pptReportRepository,
+  pptReportAssetId: BUILD_PATHS.pptReportAssetId,
+  pptReportSha256: BUILD_PATHS.pptReportSha256,
+  pptReportVersion: BUILD_PATHS.pptReportVersion,
+  pptReportReadToken: BUILD_PATHS['secrets.pptReportReadToken'],
+});
 
 /** The entry a key was declared with, declared or legacy. */
 export function releaseEntryOf(path) {

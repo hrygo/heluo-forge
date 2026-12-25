@@ -21,6 +21,8 @@ import {
 } from '../scripts/build-employee-package.mjs';
 import { releaseManifestOf } from '../scripts/lib/release-manifest.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
+import { extractAndStagePptReportArchive } from '../scripts/lib/ppt-report-upstream.mjs';
+import { validateAndLoadPptReportSnapshot } from '../packages/forge-plugin-ppt-report/src/snapshot.mjs';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { buildConfig } from '../scripts/lib/private-bundle.mjs';
@@ -34,7 +36,7 @@ import {
   networkZonesOf,
   releaseConfigFromJsonText,
 } from '../scripts/lib/release-config.mjs';
-import { copyExtensionSources, NETWORK_ZONE_ENTRIES, PACKAGE_SOURCES, recordOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, selectionOf, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, withoutZoneMechanism, XIAOYUAN, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
+import { copyExtensionSources, NETWORK_ZONE_ENTRIES, PACKAGE_SOURCES, PPT_REPORT_READ_TOKEN, PPT_REPORT_SOURCE_REPOSITORY, pptReportPointerValuesOf, recordOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, selectionOf, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, withoutZoneMechanism, writeSyntheticPptReportArchive, XIAOYUAN, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
 import {
   BASE_ONLY,
   ENGINEERING,
@@ -73,7 +75,16 @@ test('every extension besides the enterprise base is one role of the list: the e
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-private-extensions-');
   copyExtensionSources(root);
-  const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers };
+  const pptArchive = writeSyntheticPptReportArchive(t);
+  const pptPointer = pptReportPointerValuesOf(pptArchive);
+  const builds = {
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+    pptReportUpstreamImpl: ({ destination, pointer, repository, token, fontToolsDir }) => {
+      assert.equal(repository, PPT_REPORT_SOURCE_REPOSITORY);
+      assert.equal(token, PPT_REPORT_READ_TOKEN);
+      return extractAndStagePptReportArchive({ archiveBytes: pptArchive.bytes, destination, pointer, fontToolsDir });
+    },
+  };
   // The extension keys of a configuration go to the build apart from its values: they are the
   // repository's build configuration, which a document never carries.
   const build = (name, configuration, base = VALUES) => buildEmployeePackage({
@@ -147,6 +158,7 @@ test('every extension besides the enterprise base is one role of the list: the e
     { role: 'experts', package: '@heluo/forge-plugin-experts', directory: 'forge-plugin-experts', zoneKey: true },
     { role: 'devops-workbench', package: '@heluo/forge-plugin-devops-workbench', directory: 'forge-plugin-devops-workbench', zoneKey: false },
     { role: 'egm', package: '@heluo/forge-plugin-egm', directory: 'forge-plugin-egm', zoneKey: false },
+    { role: 'ppt-report', package: '@heluo/forge-plugin-ppt-report', directory: 'forge-plugin-ppt-report', zoneKey: false },
     { role: 'desktop-actions', package: '@heluo/forge-plugin-desktop-actions', directory: 'forge-plugin-desktop-actions', zoneKey: false },
     { role: 'docs', package: '@heluo/forge-plugin-wps', directory: 'forge-plugin-wps', zoneKey: true },
   ]);
@@ -182,6 +194,100 @@ test('every extension besides the enterprise base is one role of the list: the e
   assert.deepEqual(enterpriseConfigOf(workbench.output).install, INSTALL_SECTION, 'the workbench needs no network zone entry of its own');
   assert.equal(workbenchInspection.extensions.length, 2, 'the shell hands both archives to the installer');
   assert.ok(workbenchInspection.extensions.some((file) => basename(file).includes('devops-workbench')));
+
+  // The preset ppt-report plugin is a generic shell: the build downloads the original
+  // `.skill` archive from a private Release asset in the configured dedicated repository,
+  // verifies it, and materializes it inside the plugin tarball. The source never carries it.
+  const pptReport = build('ppt-report', {
+    'common.build.desktopExtensions': 'forge-plugin-ppt-report',
+    ...pptPointer,
+  });
+  const pptReportInspection = stage(pptReport, 'ppt-report-staged');
+  assert.deepEqual(roles(pptReportInspection), ['enterprise', 'ppt-report']);
+  const pptReportEntry = pptReportInspection.manifest.packages.find(({ role }) => role === 'ppt-report');
+  assert.equal(pptReportEntry.name, '@heluo/forge-plugin-ppt-report');
+  assert.deepEqual(pptReportEntry.upstream, {
+    source: 'github-release-asset',
+    assetId: pptArchive.assetId,
+    version: pptArchive.version,
+    archiveSha256: pptArchive.sha256,
+  });
+  const pptReportEntries = readBundleEntries(join(pptReport.output, pptReportEntry.file), { withContent: true });
+  const pptReportFiles = new Map(pptReportEntries.map(({ path, content }) => [path, content]));
+  for (const path of [
+    'source.json',
+    'upstream/SKILL.md',
+    'upstream/tests/fixtures/components.json',
+    'upstream/tests/fixtures/opaque.bin',
+    'upstream/references/runtime.md',
+    'upstream/scripts/render_deck.py',
+    'upstream/scripts/fontTools/__init__.py',
+  ]) {
+    assert.equal(pptReportFiles.has(path), true, `the employee package carries ${path}`);
+  }
+  assert.equal(pptReportFiles.has('upstream/fixtures'), false, 'fixtures are not relocated');
+  for (const content of pptReportFiles.values()) {
+    assert.equal(content.includes(Buffer.from(PPT_REPORT_READ_TOKEN)), false, 'the private-repository token never enters the plugin tarball');
+  }
+  // Every upstream file is preserved byte for byte; only fontTools and source.json are added.
+  for (const [rel, expected] of pptArchive.originals) {
+    assert.deepEqual(pptReportFiles.get(`upstream/${rel}`), expected, `upstream/${rel}`);
+  }
+  const provenance = JSON.parse(pptReportFiles.get('source.json').toString('utf8'));
+  assert.equal(provenance.schema, 'heluo-ppt-report-upstream/1');
+  assert.equal(provenance.source, 'github-release-asset');
+  assert.equal(provenance.assetId, pptArchive.assetId);
+  assert.equal(provenance.version, '24.1.1');
+  assert.equal(provenance.archiveSha256, pptArchive.sha256);
+  assert.equal(provenance.archiveBytes, pptArchive.bytes.length);
+  assert.equal(provenance.skillName, 'sample-report');
+  assert.match(provenance.bundleSha256, /^[0-9a-f]{64}$/u);
+  assert.equal(provenance.adaptations.length, 1);
+  assert.ok(provenance.adaptations[0].includes('fontTools'));
+  assert.ok(provenance.adaptations[0].includes('逐字节保留'));
+  // Unpack the shipped plugin tarball and admit the injected snapshot as the desktop will.
+  const unpacked = temp(t, 'ppt-report-unpacked-');
+  for (const [path, content] of pptReportFiles) {
+    const target = join(unpacked, ...path.split('/'));
+    mkdirSync(join(target, '..'), { recursive: true });
+    writeFileSync(target, content);
+  }
+  const admitted = validateAndLoadPptReportSnapshot(join(unpacked, 'upstream'), { sourceManifestPath: join(unpacked, 'source.json') });
+  assert.equal(admitted.skill.name, 'sample-report');
+  assert.equal(admitted.version, '24.1.1');
+  assert.equal(admitted.source.archiveSha256, pptArchive.sha256);
+  // Without the plugin in the list the build inputs have no recipient: they are named among
+  // the keys left out and never reach the enterprise base.
+  const unlistedSource = readReleaseConfiguration({
+    document: recordOf({ ...VALUES, ...pptPointer }),
+    buildConfig: {},
+  });
+  assert.deepEqual(unlistedSource.undelivered, [
+    'common.build.pptReportRepository',
+    'common.build.pptReportAssetId',
+    'common.build.pptReportSha256',
+    'common.build.pptReportVersion',
+    'common.build.secrets.pptReportReadToken',
+  ]);
+  assert.equal(unlistedSource.inputs.pptReportArchive, undefined);
+  // A listed extension without its source is refused before any build runs, naming the keys.
+  const missingSource = refusalOf(() => build('ppt-report-missing-source', {
+    'common.build.desktopExtensions': 'forge-plugin-ppt-report',
+  }));
+  assert.equal(missingSource.code, 'CONFIG_INVALID');
+  assert.match(missingSource.message, /common\.build\.pptReportRepository, common\.build\.pptReportAssetId, common\.build\.pptReportSha256, common\.build\.pptReportVersion, common\.build\.secrets\.pptReportReadToken/u);
+  assert.equal(existsSync(join(out, 'ppt-report-missing-source')), false);
+  // A malformed pointer is refused by path only; the raw value never appears.
+  const secretPointer = 'synthetic-pointer-sentinel-4e8a';
+  const invalidPointer = refusalOf(() => build('ppt-report-invalid-pointer', {
+    'common.build.desktopExtensions': 'forge-plugin-ppt-report',
+    ...pptPointer,
+    'common.build.pptReportAssetId': secretPointer,
+  }));
+  assert.equal(invalidPointer.code, 'CONFIG_INVALID');
+  assert.match(invalidPointer.message, /common\.build\.pptReportAssetId/u);
+  assert.equal(invalidPointer.message.includes(secretPointer), false);
+  assert.equal(existsSync(join(out, 'ppt-report-invalid-pointer')), false);
 
   // 适用区域声明（issue #776）：区域由文档自己的键给出，随包声明，清单条目带区域。
   const zoned = build('zoned', { 'common.build.desktopExtensions': 'forge-plugin-experts, forge-plugin-skills-manager', [expertsZones]: 'office', ...rules });

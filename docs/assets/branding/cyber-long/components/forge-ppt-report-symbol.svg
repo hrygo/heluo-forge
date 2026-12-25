@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>通用 PPT 汇报</title>
+  <rect width="64" height="64" rx="14" fill="#F4F8FC"/>
+  <rect x="9" y="11" width="46" height="34" rx="6" fill="#0C59A8"/>
+  <path d="M14 19h36" stroke="#5AA9E6" stroke-width="3" stroke-linecap="round"/>
+  <path d="M17 36h6v5h-6zm9-6h6v11h-6zm9-5h6v16h-6zm9 8h6v8h-6z" fill="#FFFFFF"/>
+  <path d="M25 51h14M32 44v7" fill="none" stroke="#0C59A8" stroke-width="4" stroke-linecap="round"/>
+</svg>

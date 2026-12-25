@@ -6878,6 +6878,38 @@ function foundationDumpWithEgm(dump, version = '0.2.0') {
   ].join('\n');
 }
 
+function foundationDumpWithPptReport(dump, version = '0.2.0') {
+  return dump.replace(/\n$/u, '\n') + [
+    '- id: heluo-ppt-report-gate',
+    '  name: cordis:group',
+    '  group: true',
+    '  inject:',
+    '    forgeEnterpriseBase: true',
+    `    forgeEnterpriseBase@${version}: true`,
+    '  config:',
+    '    - id: heluo-ppt-report-skills',
+    "      name: '@heluo/forge-plugin-ppt-report'",
+    '',
+  ].join('\n');
+}
+
+test('verifyFoundationDump enforces the ppt-report gate and its exact base version', () => {
+  const version = '0.2.0';
+  const name = '@heluo/forge-plugin-ppt-report';
+  const base = foundationDump({ version });
+  assert.throws(
+    () => verifyFoundationDump(base, { version, standalone: [name] }),
+    (error) => error?.code === 'VERIFY_FAILED' && error.message.includes('heluo-ppt-report-gate'),
+  );
+  assert.doesNotThrow(
+    () => verifyFoundationDump(foundationDumpWithPptReport(base, version), { version, standalone: [name] }),
+  );
+  assert.throws(
+    () => verifyFoundationDump(foundationDumpWithPptReport(base, '0.1.0'), { version, standalone: [name] }),
+    (error) => error?.code === 'VERIFY_FAILED' && error.message.includes('heluo-ppt-report-gate'),
+  );
+});
+
 function writeEgmExtension(fx, version) {
   const name = '@heluo/forge-plugin-egm';
   const manifest = { name, version, peerDependencies: { [ENTRY_PACKAGE]: version } };

@@ -133,6 +133,8 @@
 | 原生插件市场 | `common.pluginMarket.dev.indexes`、`common.pluginMarket.office.indexes` | 2 | 私有配置 | 是 | 通用配置：统一配置文件的 `config.pluginMarket.dev.indexes`、`config.pluginMarket.office.indexes`；文档里英文逗号分隔，出包按锁定宿主规则校验规范化后为该网络数组；底座按网络区域选当前网络，以 profile 侧预置记录区分企业默认与用户选择并经原生 `pluginMarket.setIndexes` 写入、更换或清除；要求 `common.networkZones` 两个入口 |
 | 小原 | `plugin.xiaoyuan.` 加 `dev.`、`office.` 各接 `apiBaseUrl`、`brokerUrl`、`pulsarNamespace`、`secrets.pulsarToken`，以及 `botName` | 9 | 私有配置 7，密钥 2 | 是 | 统一配置文件的 `config.xiaoyuan`；两个令牌走员工包的密钥清单 |
 | 统一构建 | `common.build.publicLicense` | 1 | 普通配置 | 是 | 构建自己的输入，不进任何文件；构建不向任何注册表取包 |
+| 统一构建：PPT 汇报原版资产 | `common.build.pptReportRepository`、`common.build.pptReportAssetId`、`common.build.pptReportSha256`、`common.build.pptReportVersion` | 4 | 私有配置 | 是 | 构建自己的输入，只在 `deploy/build.json` 的 `build.desktopExtensions` 列有 `forge-plugin-ppt-report` 时由构建读取，不进任何文件或终端 |
+| 统一构建：构建专用令牌 | `common.build.secrets.pptReportReadToken` | 1 | 密钥 | 是 | 只在构建期交给下载子进程，用于读取专用私有仓库的 Release Asset；不进入员工包、密钥清单、凭据库或运行时配置 |
 
 发布配置文档分两部分。`common` 放不属于任何插件的取值：出包自己的输入、桌面壳的设置、两个网络判定入口、两个网络的企业包源与原生插件市场的企业默认索引源。`plugin` 放插件自己的取值，一个插件一段。每个命名空间在所属部分里有一段，段里每个键在它的路径上：
 
@@ -146,7 +148,7 @@
 | `common` | `desktop` | `@heluo/forge-desktop` | 分网更新源在 `dev`、`office` 下，壳内登录会话在 `iam` 下 | `common.desktop.dev.feedUrl`、`common.desktop.allowInsecureHttp`、`common.desktop.iamDisplayName`、`common.desktop.iam.sessionReuse` |
 | `common` | `networkZones` | 没有归属，供安装器探测和分网读取方核对 | `dev`、`office` | `common.networkZones.dev` |
 | `common` | `packageSources` | 没有归属，只供安装器按网络区域写入终端 | `<网络>.npmRegistry`、`<网络>.pythonIndex`，四个键必填 | `common.packageSources.dev.npmRegistry`、`common.packageSources.office.pythonIndex` |
-| `common` | `build` | 没有归属，统一构建自己的输入 | 各键自己的路径 | `common.build.publicLicense`；扩展列表、禁用列表与区域键不进文档，见 §4.4 |
+| `common` | `build` | 没有归属，统一构建自己的输入 | 各键自己的路径 | `common.build.publicLicense`、`common.build.pptReportRepository`、`common.build.secrets.pptReportReadToken`；扩展列表、禁用列表与区域键不进文档，见 §4.4 |
 
 小原是桌面扩展的一个角色。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-xiaoyuan`（插件在 `packages/` 下的目录名）时，四端载荷都保留该扩展。默认填写两个网络的 9 项配置。限定单个网络时，只填写机器人名称和该网络的 4 项配置。未列出时小原的配置不交付，文档里写了也不报错（§4.4）。文档里的两个网络叫 `dev` 与 `office`，与网络判定入口、扩展的区域键是同一组名称；小原的配置里也叫这个名字，它的段去掉各分组里的 `secrets` 后原样是统一配置文件的 `config.xiaoyuan`（§5.4）。
 
@@ -156,7 +158,9 @@
 
 密钥只写在所属分组的 `secrets` 里，别处不写：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`，与那个网络的连接信息放在一起；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。`secrets` 只放密钥，不是密钥的键写进去，声明加载即失败；每个分组里 `secrets` 排在最后。引用名不另行声明，由路径得出：去掉 `secrets` 是密钥在密钥清单里的名字（`xiaoyuan.office.pulsarToken`），`<命名空间>_<名字>` 转成小写下划线是凭据引用（`xiaoyuan_office_pulsar_token`）。只有插件自己的配置用一个字段给出引用名时例外，即 IAM 的 `clientSecretRef`，那时声明用 `refField` 指出那个字段。
 
-除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里，括号里是插件在 `packages/` 下的目录名：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）、EGM（`forge-plugin-egm`，双网通用、没有配置键）与桌面右键菜单（`forge-plugin-desktop-actions`，双网通用、没有配置键）。`deploy/build.json` 的 `build.desktopExtensions` 是逗号分隔的插件目录名列表，写完整包名也认，取值只能是登记表里的插件，这个键或整个文件不写时员工包只带企业底座（§4.4）。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。`build.disabledExtensions` 是同一文件里的禁用列表，逗号分隔，写已列在 `build.desktopExtensions` 中的插件目录名或完整包名；列在其中的扩展仍构建、随包并安装进 profile 依赖，但安装后不写入 `dsh.profile.bundles`，不加载插件，也不要求员工重装；研发套件与小原走专属装配通道，不能写在这个列表里。小原、技能管理器与专家可以限定网络，各有一个区域键 `build.extensionZones.<插件目录名>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的插件有意义，可与禁用列表同时出现：不适用当前网络的配置裁剪照常先于安装进行；小原限定了网络，必填的键也只有那些网络的（§5）。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
+`common.build.secrets` 下的密钥是构建专用输入：统一构建在构建期读取，用来取得受保护的上游制品，当前只有 `common.build.secrets.pptReportReadToken`（读取承载原版 PPT 汇报技能归档的专用私有 GitHub 仓库的 Release Asset，建议使用仅授予该仓库 `Contents: Read` 的 fine-grained PAT）。它不随员工包交付，不进入密钥清单、凭据库或运行时配置；可携带的密钥清单不包含它，构建自检仍核对它未出现在任何产物中。
+
+除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里，括号里是插件在 `packages/` 下的目录名：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）、EGM（`forge-plugin-egm`，双网通用、没有配置键）、PPT 汇报（`forge-plugin-ppt-report`，双网通用、没有运行时配置键）与桌面右键菜单（`forge-plugin-desktop-actions`，双网通用、没有配置键）。`deploy/build.json` 的 `build.desktopExtensions` 是逗号分隔的插件目录名列表，写完整包名也认，取值只能是登记表里的插件，这个键或整个文件不写时员工包只带企业底座（§4.4）。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。`build.disabledExtensions` 是同一文件里的禁用列表，逗号分隔，写已列在 `build.desktopExtensions` 中的插件目录名或完整包名；列在其中的扩展仍构建、随包并安装进 profile 依赖，但安装后不写入 `dsh.profile.bundles`，不加载插件，也不要求员工重装；研发套件与小原走专属装配通道，不能写在这个列表里。小原、技能管理器与专家可以限定网络，各有一个区域键 `build.extensionZones.<插件目录名>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的插件有意义，可与禁用列表同时出现：不适用当前网络的配置裁剪照常先于安装进行；小原限定了网络，必填的键也只有那些网络的（§5）。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
 员工包里的研发套件保持配置中性，企业底座没有 Gitee 行：Gitee 插件不随员工包交付，它的主机与命令行配置在目标 profile 上，令牌在运行时取自用户的凭据库，所以没有对应的发布配置键。技能管理器的 8 个键（`plugin.skills-manager`）按桌面扩展规则与 `dev` / `office` 双网规则接入统一构建：列表没列 `forge-plugin-skills-manager` 时其在文档里的键不交付也不报错（§4.4）；列出时允许全留空，填任意项则适用网络 4 项齐全；非密钥进 `config.skillsManager`，账号密码经密钥清单写入凭据库，运行时仅在 `network.zone` 为 `'dev'` 或 `'office'` 时启用对应网络。统一构建的输入只有一个由构建自己从文档读取：许可。构建不向任何注册表取包，伴随包的 tgz 只来自交给构建的目录。网络区域的两个键写进员工包统一配置文件的 `install.networkZones`：安装器在安装时探测两个入口并记录所在网络，IAM 和桌面更新器在各自启用分网时核对这两个入口，机制见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。包源的四个键写进同一个文件的 `install.packageSources`：安装器按判定的区域取当前网络那一组，写进包管理器的配置；内网地址按 §3.1 归入私有配置，在日志里被遮盖。
 
@@ -415,9 +419,9 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 |---|---|
 | 读取声明 | 导入统一声明，以及待构建的每个包的 `Config` 校验器；校验器与制品按字节绑定 |
 | 解析 | 文档按 §4.3 解析并展开成键记录，未知的部分、段或路径、不能携带的键即失败。构建只有这一个配置来源：它从暂存写出的文件读文档，没有读环境变量或别的文件的选项 |
-| 读取输入 | 许可从文档 `common.build` 段的 `publicLicense` 读取，包源从 `common.packageSources` 段的四个键读取，哪些扩展随包、各自适用哪个网络从仓库构建配置文件 `deploy/build.json` 读取（§4.4）。文档没给许可即失败；四个包源键缺一、取值不是不带账号、查询串与片段的 http(s) 地址，或没给两个区域入口，同样失败并点名路径。构建不向任何注册表取包 |
+| 读取输入 | 许可从文档 `common.build` 段的 `publicLicense` 读取，包源从 `common.packageSources` 段的四个键读取，哪些扩展随包、各自适用哪个网络从仓库构建配置文件 `deploy/build.json` 读取（§4.4）。列表列有 `forge-plugin-ppt-report` 时，文档还必须给出 `common.build` 的四个原版资产键与构建专用密钥 `common.build.secrets.pptReportReadToken`，由构建读取后仅在构建期使用。文档没给许可即失败；四个包源键缺一、取值不是不带账号、查询串与片段的 http(s) 地址，或没给两个区域入口，同样失败并点名路径。构建不向任何注册表取包 |
 | 校验 | 非密钥经插件的 `Config` 校验并做跨字段检查；密钥经声明的 `validate` 校验。键记录先按 `deploy/build.json` 的扩展列表裁剪（§4.4）。列表列出小原时它的键必须齐全：区域键不写即九个，限了网络只有那些网络的五个；没列的扩展的键与被区域键排除的网络的键不交付，不报错 |
-| 必填 | 声明中 `required` 为真的键缺失即失败，文档里的 `plugin.iam.authMode`、`plugin.iam.clientId`、`common.build.publicLicense` 与 `common.packageSources` 的四个键，共七个 |
+| 必填 | 声明中 `required` 为真的键缺失即失败，文档里的 `plugin.iam.authMode`、`plugin.iam.clientId`、`common.build.publicLicense` 与 `common.packageSources` 的四个键，共七个。另有两种按条件必填：列出小原时它的键必须齐全；列出 `forge-plugin-ppt-report` 时 `common.build.pptReportRepository`、`common.build.pptReportAssetId`、`common.build.pptReportSha256`、`common.build.pptReportVersion` 与 `common.build.secrets.pptReportReadToken` 必须齐全 |
 | 插件的段 | `plugin` 里一个插件的段就是它的配置：去掉各分组里的 `secrets` 后原样是统一配置文件的 `config.<命名空间>`，段里的名字即插件配置里的名字，不按键另行拼装。小原由 `releaseSectionOf` 取段，交给它自己的校验器；IAM 的段另有出包开关与密钥绑定，由它自己的读取函数处理 |
 | 写入 | 非密钥写入员工包根的统一配置文件；哪些扩展随包、各自适用哪个网络写进员工包清单的行；密钥写入密钥交付清单 |
 | 报错 | 只点名键的路径，不回显取值；来自 `deploy/build.json` 的键写作 `deploy/build.json: build.<键在段里的路径>` |
