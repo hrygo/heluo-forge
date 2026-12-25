@@ -21,6 +21,8 @@ import {
   extractAndValidateUpstreamArchive,
 } from '../../scripts/lib/egm-upstream.mjs';
 import { EGM_SKILL_NAMES, writeSyntheticEgmSnapshot } from '../../packages/forge-plugin-egm/test/helpers/egm-fixture.mjs';
+import { writeSyntheticPptReportSnapshot } from '../../packages/forge-plugin-ppt-report/test/helpers/snapshot-fixture.mjs';
+import { writeZip } from '../fixtures/zip-writer.mjs';
 
 export const TOOL_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -156,7 +158,7 @@ export function copyExtensionSources(root) {
   mkdirSync(join(root, 'packages', 'forge-enterprise-bundle'), { recursive: true });
   cpSync(join(TOOL_ROOT, 'packages', 'forge-enterprise-bundle', 'package.json'),
     join(root, 'packages', 'forge-enterprise-bundle', 'package.json'));
-  for (const slug of ['forge-plugin-skills-manager', 'forge-plugin-experts', 'forge-plugin-xiaoyuan', 'forge-plugin-devops-workbench', 'forge-plugin-egm', 'forge-plugin-desktop-actions', 'forge-plugin-wps']) {
+  for (const slug of ['forge-plugin-skills-manager', 'forge-plugin-experts', 'forge-plugin-xiaoyuan', 'forge-plugin-devops-workbench', 'forge-plugin-egm', 'forge-plugin-ppt-report', 'forge-plugin-desktop-actions', 'forge-plugin-wps']) {
     const source = join(TOOL_ROOT, 'packages', slug);
     const destination = join(root, 'packages', slug);
     const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
@@ -380,5 +382,54 @@ export function fakePublicBuilder({ commit, calls = [], tag, cli, extra }) {
       }, null, 2)}\n`,
     );
     return { output: input.output, tarball, sha256: sha256Of(bytes), version, manifest };
+  };
+}
+
+/** The synthetic build inputs naming one private release asset. */
+export const PPT_REPORT_SOURCE_REPOSITORY = 'corp/assets';
+export const PPT_REPORT_READ_TOKEN = 'synthetic-ppt-report-read-token-6a7c';
+
+/**
+ * A synthetic upstream `.skill` archive in the shape the private release asset has:
+ * one top-level directory and runtime fixtures left in place under `tests/fixtures/`.
+ */
+export function writeSyntheticPptReportArchive(t, {
+  topLevel = 'sample-skill',
+  name = 'sample-report',
+  version = '24.1.1',
+  assetId = '424242',
+} = {}) {
+  const work = temp(t, 'forge-ppt-report-archive-');
+  const dir = writeSyntheticPptReportSnapshot(join(work, 'tree'), { name, version });
+  writeFileSync(join(dir, 'tests', 'fixtures', 'opaque.bin'), 'tests/fixtures/unchanged\n');
+
+  const entries = [{ path: topLevel, directory: true }];
+  const walk = (current, prefix) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name);
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        entries.push({ path: `${topLevel}/${rel}`, directory: true });
+        walk(full, rel);
+      } else {
+        entries.push({ path: `${topLevel}/${rel}`, content: readFileSync(full) });
+      }
+    }
+  };
+  walk(dir, '');
+  const bytes = writeZip(entries);
+  const originals = new Map(entries.filter((entry) => !entry.directory)
+    .map((entry) => [entry.path.slice(topLevel.length + 1), Buffer.from(entry.content)]));
+  return { bytes, sha256: sha256Of(bytes), assetId, version, name, topLevel, originals };
+}
+
+/** The build-input document keys naming one synthetic private release asset. */
+export function pptReportPointerValuesOf(archive) {
+  return {
+    'common.build.pptReportRepository': PPT_REPORT_SOURCE_REPOSITORY,
+    'common.build.pptReportAssetId': archive.assetId,
+    'common.build.pptReportSha256': archive.sha256,
+    'common.build.pptReportVersion': archive.version,
+    'common.build.secrets.pptReportReadToken': PPT_REPORT_READ_TOKEN,
   };
 }

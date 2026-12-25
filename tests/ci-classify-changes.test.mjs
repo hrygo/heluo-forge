@@ -339,6 +339,8 @@ test('DSH routes distinguish safe package sources from all other platform inputs
     'packages/forge-plugin-devops-workbench/cordis.patch.yml',
     'packages/forge-plugin-egm/cordis.patch.yml',
     'packages/forge-plugin-egm/src/provider.mjs',
+    'packages/forge-plugin-ppt-report/cordis.patch.yml',
+    'packages/forge-plugin-ppt-report/src/provider.mjs',
     'packages/forge-plugin-experts/cordis.patch.yml',
     'packages/forge-plugin-skills-manager/cordis.patch.yml',
     'package.json',
@@ -356,6 +358,7 @@ test('DSH routes distinguish safe package sources from all other platform inputs
       || path.startsWith('packages/forge-core-brand/src/')
       || path.startsWith('packages/forge-engineering-bundle/src/')
       || path.startsWith('packages/forge-plugin-egm/src/')
+      || path.startsWith('packages/forge-plugin-ppt-report/src/')
       ? 'contract'
       : 'rehearsal';
     assert.equal(result.dsh_mode, expected, path);

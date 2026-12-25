@@ -19,9 +19,13 @@ import { auditPackagedNativeResources, describeNativeFindings, NATIVE_CHECKSUMS 
 const MANIFEST_FILE = 'bundle-manifest.json';
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 const USAGE = 'usage: node scripts/verify-enterprise-bundle.mjs <tarball> [--manifest <json>] [--json]';
+const PPT_REPORT_PACKAGE = '@heluo/forge-plugin-ppt-report';
 
 const shown = (path) => `package/${path}`;
 const stripPrefix = (message, prefix) => String(message).replace(new RegExp(`^${prefix}`, 'u'), '');
+
+/** The injected upstream tree is opaque original content and keeps its own layout. */
+const isPptReportUpstream = (root, path) => root?.name === PPT_REPORT_PACKAGE && path.startsWith('upstream/');
 
 /** Structural rules that must hold with or without a manifest. */
 function inspectBundle(entries) {
@@ -103,7 +107,10 @@ function inspectBundle(entries) {
     }
   }
   for (const entry of entries) {
-    if (/(?:^|\/)(?:test|tests)\//u.test(entry.path) || /\.test\.[cm]?js$/u.test(entry.path)) errors.push(`${shown(entry.path)}: must not ship tests`);
+    if (!isPptReportUpstream(root, entry.path)
+      && (/(?:^|\/)(?:test|tests)\//u.test(entry.path) || /\.test\.[cm]?js$/u.test(entry.path))) {
+      errors.push(`${shown(entry.path)}: must not ship tests`);
+    }
   }
   // A vendor resource without its record has no checksum to audit. Apply this
   // to every shipped package, while allowing packages without vendor resources.

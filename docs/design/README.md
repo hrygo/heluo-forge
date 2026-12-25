@@ -13,7 +13,7 @@
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-24 |
+| 最后更新 | 2026-12-25 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -42,6 +42,7 @@
 | `@heluo/forge-plugin-gitee` | CLI 接入（工具面 + 设置页） | [plugins/forge-gitee.md](plugins/forge-gitee.md) |
 | `@heluo/forge-plugin-experts` | Host + Client 插件 | [专家智能体管理插件详细设计](plugins/forge-experts.md) |
 | `@heluo/forge-plugin-egm` | Host 插件（EGM 技能集随包交付） | [plugins/forge-egm.md](plugins/forge-egm.md) |
+| `@heluo/forge-plugin-ppt-report` | Host 插件（PPT 汇报技能随包交付） | [plugins/forge-ppt-report.md](plugins/forge-ppt-report.md) |
 | `@heluo/forge-plugin-desktop-actions` | Client 插件（系统文件管理器右键菜单动作） | [plugins/forge-plugin-desktop-actions.md](plugins/forge-plugin-desktop-actions.md) |
 | `@heluo/forge-plugin-ontology` | Host + Client 插件（项目本体与团队经验层，随包 Skill） | [plugins/forge-ontology.md](plugins/forge-ontology.md) |
 | `@heluo/forge-plugin-mail` | Host + Client 插件（规划中，企业邮件原生集成与四阶段重构蓝图；未建包） | [xiaoyuan-mail-native-integration.md](xiaoyuan-mail-native-integration.md) |
@@ -93,6 +94,7 @@ Delegra 侧的专家执行面横跨运行时镜像与 Kubernetes 沙箱，同属
 | `forge-policy` | [策略与审计实测边界](verification/forge-policy.md) |
 | `forge-experts` | [专家智能体实现与验证记录](verification/forge-experts.md) |
 | `forge-egm` | [EGM 随包技能插件](plugins/forge-egm.md#实现与验证记录) |
+| `forge-ppt-report` | [PPT 汇报随包技能插件](plugins/forge-ppt-report.md#实现与验证记录) |
 | `forge-plugin-desktop-actions` | [系统右键菜单实现与验证记录](verification/forge-plugin-desktop-actions.md) |
 | `forge-enterprise` | [企业账号与模型组合](plugins/forge-enterprise.md#实现与验证记录) |
 | `forge-brand` | [品牌与外观实现与验证记录](plugins/forge-brand.md#实现与验证记录) |

@@ -273,6 +273,33 @@
           "minLength": 1,
           "pattern": "\\S",
           "description": "公开制品声明的许可证标识"
+        },
+        "pptReportRepository": {
+          "type": "string",
+          "description": "保存 PPT 汇报原版 `.skill` 归档的独立私有 GitHub 仓库，写成 owner/name；仅在 deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-ppt-report 时用于构建期下载，不写入运行时配置或凭据库"
+        },
+        "pptReportAssetId": {
+          "type": "string",
+          "description": "PPT 汇报原版 `.skill` 归档在专用私有仓库 Release 中的 GitHub Release Asset ID；仅在 deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-ppt-report 时用于构建期下载，不写入运行时配置或凭据库"
+        },
+        "pptReportSha256": {
+          "type": "string",
+          "description": "PPT 汇报原版 `.skill` 归档的 64 位小写 SHA-256 摘要；构建期下载后先核对摘要再解包，不写入运行时配置或凭据库"
+        },
+        "pptReportVersion": {
+          "type": "string",
+          "description": "PPT 汇报原版 `.skill` 归档的版本号，须与归档内 VERSION 文件一致；用于构建期校验并写入 source.json 溯源，不写入运行时配置或凭据库"
+        },
+        "secrets": {
+          "type": "object",
+          "description": "这个分组的密钥：只供统一构建在构建期使用，不进入员工包、凭据库或运行时配置",
+          "properties": {
+            "pptReportReadToken": {
+              "type": "string",
+              "description": "读取专用私有仓库 Release Asset 的 GitHub 令牌，建议使用仅授予该仓库 Contents: Read 的 fine-grained PAT；只在构建期交给取证子进程，不进入员工包、运行时配置或凭据库"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [

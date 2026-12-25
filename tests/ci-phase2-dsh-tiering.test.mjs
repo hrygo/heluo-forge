@@ -83,7 +83,7 @@ test('documentation and explicitly isolated paths stay on none while mixed platf
 });
 
 test('only the explicit safe business-source allowlist takes contract mode', (t) => {
-  assert.equal(DSH_L1_SAFE_INPUTS.length, 12);
+  assert.equal(DSH_L1_SAFE_INPUTS.length, 13);
   assert.ok(DSH_L1_SAFE_INPUTS.every((prefix) => prefix.startsWith('packages/') && prefix.endsWith('/')));
 
   const repo = createGitFixture(t);

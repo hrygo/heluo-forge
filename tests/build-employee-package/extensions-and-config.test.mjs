@@ -20,6 +20,7 @@ import {
 } from '../../scripts/build-employee-package.mjs';
 import { releaseManifestOf } from '../../scripts/lib/release-manifest.mjs';
 import { readBundleEntries } from '../../scripts/lib/bundle-archive.mjs';
+import { extractAndStagePptReportArchive } from '../../scripts/lib/ppt-report-upstream.mjs';
 import { buildConfig } from '../../scripts/lib/private-bundle.mjs';
 import {
   DECLARED_RELEASE_KEYS,
@@ -40,6 +41,8 @@ import {
   DOCS_SECRETS,
   NETWORK_ZONE_ENTRIES,
   PACKAGE_SOURCES,
+  PPT_REPORT_READ_TOKEN,
+  PPT_REPORT_SOURCE_REPOSITORY,
   copyExtensionSources,
   recordOf,
   documentTextOf,
@@ -57,7 +60,9 @@ import {
   TOOL_ROOT,
   VALUES,
   withoutZoneMechanism,
+  pptReportPointerValuesOf,
   writeSyntheticEgmArchive,
+  writeSyntheticPptReportArchive,
   XIAOYUAN,
   XIAOYUAN_LISTED,
   XIAOYUAN_TOKENS,
@@ -330,14 +335,21 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
 
   // Validate and build against the same extension list as the release workflow.
   const repository = buildConfigOf(TOOL_ROOT);
-  const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry, desktopActionsEntry, docsEntry] = DESKTOP_EXTENSION_REGISTRY;
+  const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry] = DESKTOP_EXTENSION_REGISTRY;
   assert.deepEqual(desktopExtensionsOf(repository), [
     engineering, xiaoyuanEntry, skillsManager,
-    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, desktopActionsEntry, docsEntry,
+    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry,
   ]);
-  const document = recordOf({ ...VALUES, ...rules, ...XIAOYUAN, ...DOCS });
+  const pptArchive = writeSyntheticPptReportArchive(t);
+  const pptPointer = pptReportPointerValuesOf(pptArchive);
+  const document = recordOf({ ...VALUES, ...rules, ...XIAOYUAN, ...DOCS, ...pptPointer });
   const stated = judgeReleaseConfiguration({ document, buildConfig: repository });
   assert.deepEqual(stated.undelivered, []);
+  assert.deepEqual(stated.inputs.pptReportArchive, {
+    repository: PPT_REPORT_SOURCE_REPOSITORY,
+    readToken: PPT_REPORT_READ_TOKEN,
+    pointer: { assetId: pptArchive.assetId, sha256: pptArchive.sha256, version: pptArchive.version },
+  });
   assert.deepEqual(stated.xiaoyuan, enterpriseConfigOf(both.output).config.xiaoyuan);
   const archive = writeSyntheticEgmArchive(t);
   setSyntheticEgmLock(root, archive);
@@ -345,10 +357,13 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
     repoRoot: root, tag: 'v1.2.3', output: join(out, 'production'), document, buildConfig: repository,
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
     egmUpstreamImpl: stageSyntheticEgmArchive(archive),
+    pptReportUpstreamImpl: ({ destination, pointer }) => extractAndStagePptReportArchive({
+      archiveBytes: pptArchive.bytes, destination, pointer,
+    }),
   });
   assert.deepEqual(production.packages.map(({ role, networkZones }) => [role, networkZones]), [
     ['enterprise', undefined], ['engineering', undefined], ['xiaoyuan', undefined], ['skills-manager', undefined],
-    ['experts', ['dev']], ['devops-workbench', undefined], ['egm', undefined], ['desktop-actions', undefined], ['docs', undefined],
+    ['experts', ['dev']], ['devops-workbench', undefined], ['egm', undefined], ['ppt-report', undefined], ['desktop-actions', undefined], ['docs', undefined],
   ]);
   assert.deepEqual(enterpriseConfigOf(production.output).config.xiaoyuan, stated.xiaoyuan);
   assert.deepEqual(production.deliveredSecrets.filter((name) => name.startsWith('xiaoyuan.')), ['xiaoyuan.dev.pulsarToken', 'xiaoyuan.office.pulsarToken']);

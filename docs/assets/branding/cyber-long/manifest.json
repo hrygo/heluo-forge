@@ -1154,6 +1154,11 @@
       "sha256": "e8ec74a99bfb094540eb2f4ce2d6d3ac82ed48b06f974ea84408a8498caaf63a"
     },
     {
+      "path": "components/forge-ppt-report-symbol.svg",
+      "bytes": 514,
+      "sha256": "c1331dd7572e5764530ee09842a7e55c6e3c710e80330b9d6dc0706c1aafde81"
+    },
+    {
       "path": "components/market-index-app-icon.png",
       "bytes": 38050,
       "sha256": "b01ccf419cc96b3539e2e00a3b233c8b4793cb3ce3dc78620444579e5a33010f"
@@ -2943,5 +2948,5 @@
       "from": "sizes/app-icon-1024.png"
     }
   ],
-  "updated": "2026-12-08"
+  "updated": "2026-12-25"
 }

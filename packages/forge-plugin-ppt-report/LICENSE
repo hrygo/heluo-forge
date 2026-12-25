@@ -1,0 +1,9 @@
+# License
+
+This internal Heluo Forge package is distributed for use within XiaoYuan Work.
+
+The upstream `.skill` archive is fetched at release-build time from a dedicated
+private GitHub repository's Release asset and injected into the plugin archive
+as provided. Its author attribution remains in the injected skill's `AUTHORS` file;
+no separate open-source license is granted for the upstream skill by this
+package.

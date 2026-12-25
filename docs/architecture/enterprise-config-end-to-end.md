@@ -87,7 +87,7 @@ flowchart LR
 - 每个键的含义与填写约束就是清单里它下面那一行，来自声明里的 `description`。
 - Secret 保存后读不回。在仓库之外保留文档的一份副本；改一个键时在副本上改，重新 `validate` 后再保存。录入前先确认取值的来源仍在。
 - 小原是桌面扩展的一个角色，它的 9 个键都是可选的。仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 没有列出 `forge-plugin-xiaoyuan`（插件在 `packages/` 下的目录名）时，员工包不带小原，这 9 个键在文档里不交付，写了也不报错；列出时它的键必须齐全，两个令牌在内：区域键 `build.extensionZones.forge-plugin-xiaoyuan` 不写，9 个键都要；写了，只要列出的网络的 5 个，即机器人名称加那个网络的四个，别的网络的键不交付。不齐时出包以 `CONFIG_INVALID` 停止并点名文件与缺失的键。密钥只随员工包交付，没有在终端上补写的命令。
-- 桌面扩展：除企业底座外，随员工包交付的插件都是桌面扩展。哪些随包不在文档里，在仓库的构建配置文件 `deploy/build.json`：`build.desktopExtensions` 写随包的插件，逗号分隔，每项是它在 `packages/` 下的目录名，写完整包名也认；可以列出哪些见 `report` 末尾的登记表：研发套件、小原、技能管理器、专家、DOP 工作台、EGM 与桌面右键菜单。不写时员工包只带企业底座。只在一个网络运行的扩展，再写它的区域 `build.extensionZones.<插件目录名>`，取值是 `dev`、`office` 或 `dev, office`；区域只对列表里有的插件有意义。随包但安装后不启用的扩展写进同一文件的 `build.disabledExtensions`，逗号分隔，每项必须同时在 `build.desktopExtensions` 中且不是研发套件或小原；安装器保留依赖安装但不把它写入 `dsh.profile.bundles`，再次安装与升级保持不选中。文档里再写扩展列表、禁用列表或区域键会被拒绝并指向该文件。
+- 桌面扩展：除企业底座外，随员工包交付的插件都是桌面扩展。哪些随包不在文档里，在仓库的构建配置文件 `deploy/build.json`：`build.desktopExtensions` 写随包的插件，逗号分隔，每项是它在 `packages/` 下的目录名，写完整包名也认；可以列出哪些见 `report` 末尾的登记表：研发套件、小原、技能管理器、专家、DOP 工作台、EGM、PPT 汇报、桌面右键菜单与云文档。不写时员工包只带企业底座。只在一个网络运行的扩展，再写它的区域 `build.extensionZones.<插件目录名>`，取值是 `dev`、`office` 或 `dev, office`；区域只对列表里有的插件有意义。随包但安装后不启用的扩展写进同一文件的 `build.disabledExtensions`，逗号分隔，每项必须同时在 `build.desktopExtensions` 中且不是研发套件或小原；安装器保留依赖安装但不把它写入 `dsh.profile.bundles`，再次安装与升级保持不选中。文档里再写扩展列表、禁用列表或区域键会被拒绝并指向该文件。
 
 **分网预置模型网关**。在 `HELUO_RELEASE_CONFIG` 的 `plugin.iam` 段内，保留登录配置和实际路由标识 `defaultProvider`，将原来的 `managedModels` 和 `gatewayConsoleUrl` 移入各网络分组。以下是该段的局部示例，地址和路由标识均为占位符。
 
@@ -325,6 +325,8 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `common.pluginMarket.<网络>.indexes`（2 个） | `config.pluginMarket.<网络>.indexes` | 原生插件市场按网络的企业默认索引源，通用配置，不是原生插件的 `Config`。逗号分隔的字符串在出包时按锁定宿主规则校验规范化，写成该网络数组。安装器默认选择原生市场 bundle；底座按 `network.zone` 选当前网络，用 profile 侧预置记录区分企业默认与用户选择，经原生 `setIndexes` 写入、换网络时更新或清除，用户保存或清空后不覆盖 |
 | `common.packageSources.<网络>.npmRegistry`、`.pythonIndex`（4 个，网络是 `dev` 或 `office`） | `install.packageSources.<网络>.npmRegistry`、`.pythonIndex`，原样 | 终端取包的企业源，必填，并要求 `common.networkZones` 齐全。安装器按判定的区域取当前网络那一组，写进 profile 的 `.npmrc`、用户级 `~/.npmrc` 与 pip 的用户配置，见[安装期网络区域判定与消费机制 §5.5](network-zone.md#55-包源规则与包管理器配置) |
 | `common.build.publicLicense` | 构建自己的输入 | 由构建从文档读取，不进任何文件，不进终端 |
+| `common.build.pptReportRepository`、`.pptReportAssetId`、`.pptReportSha256`、`.pptReportVersion`（4 个） | 构建自己的输入 | 由构建从文档读取，只在 `deploy/build.json` 列出 `forge-plugin-ppt-report` 时必填；不进任何文件，不进终端。四个键分别是承载原版资产的专用私有 GitHub 仓库坐标、Release Asset ID、归档 SHA-256 与归档版本 |
+| `common.build.secrets.pptReportReadToken` | 构建自己的输入（密钥） | 只交给构建期下载子进程，用于读取专用私有仓库的 Release Asset；不进统一配置文件、密钥清单、凭据库、员工包或终端。建议使用仅授予该仓库 `Contents: Read` 的 fine-grained PAT |
 
 ### 9.2 需要单独说明的键
 
@@ -334,7 +336,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 - **原生插件市场**：通用配置按网络分别提供 `common.pluginMarket.dev.indexes`（开发测试网）和 `common.pluginMarket.office.indexes`（办公网）；出包时按锁定 DSH `0.3.0-rc.2` 的地址规则校验并规范化各项，转成数组写入统一配置文件的 `config.pluginMarket.dev.indexes` 与 `config.pluginMarket.office.indexes`，无效 Git 地址或规范化后重复按该网络键路径以 `CONFIG_INVALID` 拒绝。它们是 DSH 原生 `@deepseek-ai/dsh-plugin-market` 的企业默认索引源，不是该插件的 `Config` 形状；由企业底座按 `network.zone` 选当前网络那一组，通过该服务的 `setIndexes` 写入。员工安装器把官方实验性市场 bundle `@deepseek-ai/dsh-experimental-plugin-market-bundle` 选入有企业底座的 profile 的 `dsh.profile.bundles`（不写 `dependencies`），选择在首次包操作成功后写入并随安装事务回滚；同版本维护只在全部核验成功后写入。底座把最近一次企业预置列表记在 profile 根 `.heluo-plugin-market-defaults.json`（`0600`）：Settings 用户层仍等于该记录时，换网络会更新为当前网络默认值，当前网络没有默认值时写入空列表清除旧预置；用户保存或显式清空后删除记录并永久保留用户选择；区域未判定时不预置也不改写，Settings 不可读时不写入。发布配置写了任意一组时，`common.networkZones.dev` 与 `.office` 必须同时给出，否则出包以 `CONFIG_INVALID` 停止。它归属于底座预置行为，不属于桌面扩展列表，也不新增 Forge 插件。
 - **小原**：文档的 `plugin.xiaoyuan` 段去掉各分组里的 `secrets` 后原样是统一配置文件里的 `config.xiaoyuan`。每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<网络>`，另有机器人名称 `botName`。小原没有限定网络时，两个环境都随包交付，用哪个环境不由配置决定：插件按底座公布的 `network.zone` 选用一个，没有键也没有字段表示默认环境。两个网络在文档、统一配置文件和插件配置里都叫 `dev` 与 `office`；照小原以前的叫法写 `oa`，会作为未知路径被拒绝。两个 Pulsar 令牌各写在所属网络的 `secrets` 里（`plugin.xiaoyuan.dev.secrets.pulsarToken`、`plugin.xiaoyuan.office.secrets.pulsarToken`），经密钥清单交付；清单里的名字是 `xiaoyuan.dev.pulsarToken` 与 `xiaoyuan.office.pulsarToken`，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_office_pulsar_token`，都由路径推出。小原是桌面扩展的一个角色：仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 没有列出它时员工包不带小原插件，它在文档里的键不交付，写了也不报错；列出时它的键必须齐全：区域键 `build.extensionZones.forge-plugin-xiaoyuan` 不写即 9 个；限定了网络，只要那些网络的键，每个网络三个连接字段加一个令牌，别的网络的键不交付，安装器也只在那些网络的终端上装它（[安装期网络区域判定 CORP-DSH-ARCH-008 §4.3](network-zone.md#43-安装期裁剪不适用的扩展)）。不齐时出包以 `CONFIG_INVALID` 停止并点名。密钥只随员工包交付，没有在终端上补写的命令。插件在每次连接时按引用读取所在区域环境的令牌。
 - **网络区域**由安装器判定。分网时 IAM 和桌面更新器将安装记录中的两个入口与配置核对。底座公布的 `network` 来自安装记录，机制见[安装期网络区域判定与消费机制](network-zone.md)。
-- **桌面扩展**：除企业底座外，随员工包交付的插件都是桌面扩展，登记在声明里，构建配置文件按插件在 `packages/` 下的目录名称呼它们：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）、EGM（`forge-plugin-egm`）与桌面右键菜单（`forge-plugin-desktop-actions`）。哪些随包由仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 决定，哪些安装后不启用由同一文件的 `build.disabledExtensions` 决定，各自适用哪个网络由同一文件的 `build.extensionZones.<插件目录名>` 决定；员工包作业把每个列出的扩展各构建一次，结论写进员工包清单的行（禁用的行带 `disabled: true`），四个桌面目标照包原样暂存。禁用只让安装器保留依赖安装而不写入 `dsh.profile.bundles`，不改变 tarball 内容；终端资产只有企业底座，扩展不单独发布。
+- **桌面扩展**：除企业底座外，随员工包交付的插件都是桌面扩展，登记在声明里，构建配置文件按插件在 `packages/` 下的目录名称呼它们：研发套件（`forge-engineering-bundle`）、小原（`forge-plugin-xiaoyuan`）、技能管理器（`forge-plugin-skills-manager`）、专家（`forge-plugin-experts`）、DOP 工作台（`forge-plugin-devops-workbench`）、EGM（`forge-plugin-egm`）、PPT 汇报（`forge-plugin-ppt-report`）、桌面右键菜单（`forge-plugin-desktop-actions`）与云文档（`forge-plugin-wps`）。哪些随包由仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 决定，哪些安装后不启用由同一文件的 `build.disabledExtensions` 决定，各自适用哪个网络由同一文件的 `build.extensionZones.<插件目录名>` 决定；员工包作业把每个列出的扩展各构建一次，结论写进员工包清单的行（禁用的行带 `disabled: true`），四个桌面目标照包原样暂存。列出 `forge-plugin-ppt-report` 时，构建期还要求 `common.build` 的四个原版资产键与 `common.build.secrets.pptReportReadToken`；该令牌只供构建读取专用私有仓库的 Release Asset，不随包交付。禁用只让安装器保留依赖安装而不写入 `dsh.profile.bundles`，不改变 tarball 内容；终端资产只有企业底座，扩展不单独发布。
 
 ## 10. 命名空间怎么划分
 
@@ -365,7 +367,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `packageSources` | 无 | 4 | 进，只供安装器；在文档的 `common` 部分，段名是 `packageSources`，必填并要求 `common.networkZones` |
 | `docs` | `@heluo/forge-plugin-wps` | 6 | 两网各自的站点和应用标识进统一配置文件，两个应用密钥进密钥清单 |
 | `runtimeDependencies` | `@heluo/forge-enterprise-bundle` | 2 | 两网的托管依赖包名映射进统一配置文件 |
-| `build` | 无 | 7 | 不进：构建自身的输入 1 个在文档里；扩展列表、禁用列表与区域键 6 个在仓库的构建配置文件 `deploy/build.json`，写进员工包清单的行 |
+| `build` | 无 | 12 | 不进：构建自身的输入 6 个在文档里（许可、4 个原版资产键与 1 个构建专用只读令牌，其中后五项只在列出 `forge-plugin-ppt-report` 时必填，令牌不随包交付）；扩展列表、禁用列表与区域键 6 个在仓库的构建配置文件 `deploy/build.json`，写进员工包清单的行 |
 
 表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`skillsManager`（段名 `skills-manager`）、`telemetry`、`docs` 在 `plugin` 部分，`desktop`、`network`、`pluginMarket`、`runtimeDependencies`、`packageSources`、`build` 在 `common` 部分。
 
