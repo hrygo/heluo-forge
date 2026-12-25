@@ -117,6 +117,17 @@ test('the package ships plugin display metadata and an icon', async () => {
   }
 });
 
+test('embedded assistant avatar stays byte-identical to the official brand asset', async () => {
+  const client = await read('client.js');
+  const asset = await readFile(join(here, '../../docs/assets/branding/cyber-long/sizes/app-icon-32.png'));
+  const expectedBase64 = asset.toString('base64');
+  const match = client.match(/const ASSISTANT_AVATAR = 'data:image\/png;base64,'([\s\S]*?);/);
+  assert.ok(match, 'ASSISTANT_AVATAR data URI must exist in client.js');
+  const embeddedBase64 = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]).join('');
+  assert.equal(embeddedBase64, expectedBase64);
+  assert.match(client, /src: ASSISTANT_AVATAR/);
+});
+
 test('the bottom-left launcher uses SVG mosaic avatars and omits the menu header avatar', async () => {
   const client = await read('client.js');
   assert.match(client, /const MOSAIC_AVATAR_PRESETS = Object\.freeze\(/);

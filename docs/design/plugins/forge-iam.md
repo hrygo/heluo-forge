@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.22.2 |
+| 版本 | V3.23.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -247,13 +247,21 @@ flowchart TB
 
 #### 4.4.1 左下角企业账号启动器（settings.launcher）规格
 
-1. **品牌视觉**：采用精炼盘龙盾徽标识 `packages/forge-core-iam/icon.svg`。展开态采用 28×28px 圆形容器内嵌 18×18px 盾徽；折叠态（Rail, 56px）采用 36×36px 圆角卡片内嵌 22×22px 盾徽；
-2. **复合状态指示点（7px 实心）**：
-   - 🟢 **绿色（双就绪）**：`state === 'ready'` 且 `gatewayCredential.state === 'configured'`；
-   - 🟡 **黄色（缺少凭据）**：`state === 'ready'` 但网关凭据未配置或属主不匹配；
-   - 🔴 **红色（凭据异常）**：`state === 'expired'` 或 `state === 'error'`；
-   - ⚪ **灰色（未登录态）**：`state === 'signed-out'` 或 `state === 'unconfigured'`；
-3. **原生弹窗菜单**：已登录态点击弹出毛玻璃卡片，支持展示主体工号、跳转网关设置、复制脱敏诊断信息以及安全退出设备。
+1. **头像视觉与令牌色板**：左下角入口不再内嵌盾徽 PNG（`packages/forge-core-iam/icon.svg` 保留为插件列表图标，`ASSISTANT_AVATAR` 仍与品牌 `sizes/app-icon-32.png` 逐字节一致）；改用 5×5 左右对称马赛克风格 SVG 头像（展开态容器与头像 `32×32px`、圆角 `9px`，折叠态 `Rail` 按钮 `38×38px`、头像容器与头像 `34×34px`、圆角 `10px`，未登录态降饱和灰度呈现、悬停恢复）。8 套预设（`cobalt`、`emerald`、`amber`、`violet`、`coral`、`teal`、`indigo`、`rose`）与随机种子马赛克的颜色均通过 `.fiam-avatar-tone-*` 由宿主语义令牌（`--dsw-alias-state-business-primary`、`--dsw-alias-state-success-primary`、`--dsw-alias-state-warn-primary`、`--dsw-alias-state-error-primary`、`--dsw-alias-bg-layer-1`、`--dsw-alias-label-primary`）经 `color-mix()` 派生，不硬编码 Hex/RGB/HSL；
+2. **账号键与确定性分配**：账号键按 `subject → principal → identityPrimaryName → 'default'` 顺序选取（均去首尾空白）；未保存覆盖项时以 FNV-1a 哈希对 8 套预设取模，确定性分配默认马赛克头像；
+3. **复合状态指示点（8px 实心圆点，`2px` `--dsw-alias-bg-layer-1` 描边）**：
+   - 🟢 **绿色（`success`）**：已登录且网关凭据与模型目录均就绪；
+   - 🟡 **黄色（`warn`）**：正在核验或恢复会话、连接登录受阻，或已登录但网关凭据/模型未完全就绪；
+   - 🔴 **红色（`error`）**：会话已过期（不可续期）或授权已失效；
+   - 🔵 **蓝色脉冲（`authenticating`）**：正在等待企业身份授权；
+   - ⚪ **灰色（`idle`）**：未登录、未配置或登录状态待确认；
+4. **原生弹窗菜单与身份去重**：已登录态点击弹出毛玻璃卡片，头部仅展示主标题与登录状态文案，不渲染重复头像；身份明细区过滤与主标题重复的「姓名」行（仅剩姓名时隐藏明细区），收起态 tooltip 与 `aria-label` 保留完整身份明细；菜单支持跳转企业设置、复制脱敏诊断信息、更换用户头像及二次确认退出当前账号；
+5. **更换用户头像面板与本地持久化**：通过 `localStorage` 键 `forge-iam.user-avatar.v1` 按账号键持久化（全部存储访问收口在 `createClientStore.avatar`），支持：
+   - 8 套预设马赛克切换（`preset:<id>`）；
+   - 「随机换一个」生成 5×5 对称种子像素阵（`seed:<8位十六进制>`，配色仍取自上述 8 套令牌色板）；
+   - 「恢复默认」删除当前账号覆盖项，回到确定性默认预设；
+   - 本地图片上传与拖拽（`custom:<data-url>`）：仅接受 PNG / JPG / WebP / GIF（MIME 优先，无 MIME 时按扩展名校验），原文件上限 `5 MB`，经 `<canvas>` 居中裁切并重编码为 `128×128`（依次尝试 WebP `0.88`、JPEG `0.88`、PNG；环境无 `<canvas>` 或编码异常时保留原 data URL 并做相同校验），持久化 data URL 长度上限 `260000` 字符；读取时拒绝非法或超限值（含 SVG）并回退至默认马赛克；
+   - **并发与失败语义**：上传处理中禁用预设、随机、恢复默认、上传与拖拽入口并以 `ref` 防重入；`createClientStore.write` 捕获存储异常并返回布尔值，事件处理器在 React state updater 之外同步写入存储，写入成功后再更新状态并提示成功；写入失败（如配额满或存储不可用）时保持当前头像与存储不变，不弹出成功提示，并在选择器内（`role="alert"`）与菜单提示条展示「本地存储空间不足，头像保存失败」。动效降级在 `.fiam-*` 作用域内遵循 `prefers-reduced-motion: reduce`。
 
 #### 4.4.2 使用统计
 

@@ -1350,6 +1350,35 @@ window.__ModuleLoader__.load({
         object-fit: cover;
         background: var(--dsw-alias-bg-layer-2);
       }
+      .fiam-avatar-tone-cobalt {
+        --fiam-avatar-base: var(--dsw-alias-state-business-primary);
+      }
+      .fiam-avatar-tone-emerald {
+        --fiam-avatar-base: var(--dsw-alias-state-success-primary);
+      }
+      .fiam-avatar-tone-amber {
+        --fiam-avatar-base: var(--dsw-alias-state-warn-primary);
+      }
+      .fiam-avatar-tone-rose {
+        --fiam-avatar-base: var(--dsw-alias-state-error-primary);
+      }
+      .fiam-avatar-tone-violet {
+        --fiam-avatar-base: color-mix(in srgb, var(--dsw-alias-state-business-primary) 62%, var(--dsw-alias-state-error-primary));
+      }
+      .fiam-avatar-tone-indigo {
+        --fiam-avatar-base: color-mix(in srgb, var(--dsw-alias-state-business-primary) 82%, var(--dsw-alias-state-error-primary));
+      }
+      .fiam-avatar-tone-coral {
+        --fiam-avatar-base: color-mix(in srgb, var(--dsw-alias-state-error-primary) 64%, var(--dsw-alias-state-warn-primary));
+      }
+      .fiam-avatar-tone-teal {
+        --fiam-avatar-base: color-mix(in srgb, var(--dsw-alias-state-success-primary) 58%, var(--dsw-alias-state-business-primary));
+      }
+      .fiam-mosaic-avatar:not(.fiam-custom-avatar) {
+        --fiam-avatar-bg: color-mix(in srgb, var(--fiam-avatar-base) 14%, var(--dsw-alias-bg-layer-1));
+        --fiam-avatar-fg: var(--fiam-avatar-base);
+        --fiam-avatar-accent: color-mix(in srgb, var(--fiam-avatar-base) 55%, var(--dsw-alias-label-primary));
+      }
       .fiam-mosaic-avatar-muted {
         filter: saturate(0.32) brightness(0.96);
         opacity: 0.8;
@@ -1594,10 +1623,14 @@ window.__ModuleLoader__.load({
         cursor: pointer;
         transition: border-color 140ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, background-color 140ms ease;
       }
-      .fiam-avatar-option:hover {
+      .fiam-avatar-option:hover:not(:disabled) {
         border-color: var(--dsw-alias-border-l2);
         transform: translateY(-1px);
         box-shadow: 0 3px 8px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
+      }
+      .fiam-avatar-option:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
       }
       .fiam-avatar-option:focus-visible {
         outline: 2px solid var(--dsw-alias-state-business-primary);
@@ -1822,11 +1855,17 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-state-error-primary);
       }
       @media (prefers-reduced-motion: reduce) {
-        .fiam-launcher-menu {
+        .fiam-launcher-menu,
+        .fiam-avatar-picker {
           animation: none;
         }
+        .fiam-mosaic-avatar,
+        .fiam-avatar-toggle-chevron {
+          transition: none;
+        }
         .fiam-launcher-btn:hover .fiam-launcher-avatar-wrap,
-        .fiam-launcher-gear:hover svg {
+        .fiam-launcher-gear:hover svg,
+        .fiam-avatar-option:hover:not(:disabled) {
           transform: none;
         }
       }
@@ -2008,38 +2047,39 @@ window.__ModuleLoader__.load({
       return h('img', { src: ASSISTANT_AVATAR, alt: '', width: size, height: size, 'aria-hidden': 'true' });
     }
 
-    // 默认马赛克风格 SVG 用户头像（5×5 左右对称像素阵，3 列镜像展开为 5 列：0=底色 1=主色 2=点缀色）
+    // 默认马赛克风格 SVG 用户头像（5×5 左右对称像素阵，3 列镜像展开为 5 列：0=底色 1=主色 2=点缀色）。
+    // 色板统一由宿主语义 Token 派生，预设只保存图形编号、文案与半幅像素阵。
     const MOSAIC_AVATAR_PRESETS = Object.freeze([
       Object.freeze({
-        id: 'cobalt', label: '科技蓝', bg: '#eff6ff', fg: '#2563eb', accent: '#60a5fa',
+        id: 'cobalt', label: '科技蓝',
         half: [0, 1, 1, 1, 2, 1, 1, 1, 2, 0, 1, 1, 1, 0, 2],
       }),
       Object.freeze({
-        id: 'emerald', label: '翡翠绿', bg: '#ecfdf5', fg: '#059669', accent: '#34d399',
+        id: 'emerald', label: '翡翠绿',
         half: [1, 0, 1, 1, 2, 0, 0, 1, 1, 1, 1, 2, 0, 1, 0],
       }),
       Object.freeze({
-        id: 'amber', label: '琥珀金', bg: '#fffbeb', fg: '#d97706', accent: '#fbbf24',
+        id: 'amber', label: '琥珀金',
         half: [0, 1, 2, 1, 1, 0, 1, 2, 1, 0, 1, 0, 1, 1, 2],
       }),
       Object.freeze({
-        id: 'violet', label: '紫罗兰', bg: '#f5f3ff', fg: '#7c3aed', accent: '#a78bfa',
+        id: 'violet', label: '紫罗兰',
         half: [1, 1, 0, 0, 2, 1, 1, 1, 1, 1, 0, 2, 0, 1, 1],
       }),
       Object.freeze({
-        id: 'coral', label: '珊瑚橙', bg: '#fff7ed', fg: '#ea580c', accent: '#fb923c',
+        id: 'coral', label: '珊瑚橙',
         half: [0, 0, 1, 1, 1, 2, 1, 2, 1, 1, 0, 1, 0, 1, 0],
       }),
       Object.freeze({
-        id: 'teal', label: '青碧色', bg: '#f0fdfa', fg: '#0d9488', accent: '#2dd4bf',
+        id: 'teal', label: '青碧色',
         half: [1, 2, 0, 1, 0, 1, 0, 1, 2, 1, 1, 0, 1, 0, 1],
       }),
       Object.freeze({
-        id: 'indigo', label: '靛青蓝', bg: '#eef2ff', fg: '#4f46e5', accent: '#818cf8',
+        id: 'indigo', label: '靛青蓝',
         half: [0, 1, 0, 1, 1, 1, 2, 0, 1, 1, 2, 1, 0, 1, 2],
       }),
       Object.freeze({
-        id: 'rose', label: '玫瑰红', bg: '#fff1f2', fg: '#e11d48', accent: '#fb7185',
+        id: 'rose', label: '玫瑰红',
         half: [1, 0, 2, 0, 1, 1, 1, 1, 2, 0, 2, 1, 1, 0, 0],
       }),
     ]);
@@ -2069,7 +2109,7 @@ window.__ModuleLoader__.load({
       if (filled < 6) {
         half[1] = 1; half[4] = 2; half[6] = 1; half[7] = 1; half[10] = 2; half[13] = 1;
       }
-      return { id: `seed:${seedText}`, label: '随机马赛克', bg: palette.bg, fg: palette.fg, accent: palette.accent, half };
+      return { id: `seed:${seedText}`, tone: palette.id, label: '随机马赛克', half };
     }
 
     function avatarAccountKey(view) {
@@ -2246,6 +2286,7 @@ window.__ModuleLoader__.load({
         });
       }
       const tiles = [];
+      const toneId = active.tone || active.id;
       for (let row = 0; row < 5; row += 1) {
         for (let col = 0; col < 5; col += 1) {
           const srcCol = col <= 2 ? col : 4 - col;
@@ -2258,7 +2299,7 @@ window.__ModuleLoader__.load({
             width: 4.6,
             height: 4.6,
             rx: 0.9,
-            fill: tone === 2 ? active.accent : active.fg,
+            fill: tone === 2 ? 'var(--fiam-avatar-accent)' : 'var(--fiam-avatar-fg)',
           }));
         }
       }
@@ -2269,9 +2310,9 @@ window.__ModuleLoader__.load({
         role: 'img',
         'aria-hidden': 'true',
         'data-avatar-id': active.id,
-        className: grayscale ? 'fiam-mosaic-avatar fiam-mosaic-avatar-muted' : 'fiam-mosaic-avatar',
+        className: `fiam-mosaic-avatar fiam-avatar-tone-${toneId}${grayscale ? ' fiam-mosaic-avatar-muted' : ''}`,
       },
-        h('rect', { x: 0, y: 0, width: 32, height: 32, rx: 8, fill: active.bg }),
+        h('rect', { x: 0, y: 0, width: 32, height: 32, rx: 8, fill: 'var(--fiam-avatar-bg)' }),
         ...tiles,
       );
     }
@@ -3238,13 +3279,13 @@ window.__ModuleLoader__.load({
 
     // §8 本地存储
     // 键名、序列化与失败兜底都收在这里，其余代码不直接访问浏览器存储。
-    // 存储不可用（硬化环境）时读操作给默认值、写操作静默跳过，会话保持可用且不回落到文件。
+    // 存储不可用或配额不足时，读操作返回默认值、写操作捕获异常并返回 false，由需要持久化确认的调用方显式报错。
     function createClientStore() {
       const read = (key) => {
         try { return window.localStorage.getItem(key); } catch { return null; }
       };
       const write = (key, value) => {
-        try { window.localStorage.setItem(key, value); } catch { /* 存储不可用时静默跳过 */ }
+        try { window.localStorage.setItem(key, value); return true; } catch { /* localStorage 不可用或配额满时交由调用方处理 */ return false; }
       };
       const remove = (key) => {
         try { window.localStorage.removeItem(key); } catch { /* 同上 */ }
@@ -6584,6 +6625,7 @@ window.__ModuleLoader__.load({
               accept: CUSTOM_AVATAR_ACCEPT,
               className: 'fiam-sr-only',
               'aria-label': '上传自定义头像图片',
+              disabled: Boolean(avatarUploading),
               onChange: (e) => {
                 const file = e?.target?.files?.[0] ?? null;
                 if (e?.target) e.target.value = '';
@@ -6617,6 +6659,7 @@ window.__ModuleLoader__.load({
                   title: preset.label,
                   'aria-label': `选择头像：${preset.label}`,
                   'aria-pressed': active,
+                  disabled: Boolean(avatarUploading),
                   onClick: () => onSelectAvatar?.(choice),
                 },
                   h(UserMosaicAvatar, { spec: preset, size: 34 }),
@@ -6644,6 +6687,7 @@ window.__ModuleLoader__.load({
               h('button', {
                 type: 'button',
                 className: 'fiam-avatar-picker-btn',
+                disabled: Boolean(avatarUploading),
                 onClick: onRandomAvatar,
               },
                 h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
@@ -6654,7 +6698,7 @@ window.__ModuleLoader__.load({
               h('button', {
                 type: 'button',
                 className: 'fiam-avatar-picker-btn',
-                disabled: Boolean(avatarSpec?.isDefault),
+                disabled: Boolean(avatarSpec?.isDefault || avatarUploading),
                 onClick: () => onSelectAvatar?.(null),
               },
                 h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
@@ -6710,8 +6754,10 @@ window.__ModuleLoader__.load({
       const [menuOpen, setMenuOpen] = React.useState(false);
       const [avatarPickerOpen, setAvatarPickerOpen] = React.useState(false);
       const [avatarMap, setAvatarMap] = React.useState(() => clientStore.avatar.read());
+      const avatarMapRef = React.useRef(avatarMap);
       const [avatarError, setAvatarError] = React.useState('');
       const [avatarUploading, setAvatarUploading] = React.useState(false);
+      const avatarUploadingRef = React.useRef(false);
       const [avatarDragging, setAvatarDragging] = React.useState(false);
       const avatarFileInputRef = React.useRef(null);
       const [notice, setNotice] = React.useState(null);
@@ -6882,56 +6928,58 @@ window.__ModuleLoader__.load({
       const principalName = identityPrimaryName(view);
       const accountKey = avatarAccountKey(view);
       const avatarSpec = resolveUserAvatarSpec(view, isSignedIn ? avatarMap[accountKey] : null);
-      const onSelectAvatar = (choice) => {
+      const persistAvatarChoice = (choice) => {
         setAvatarError('');
-        let saveFailed = false;
-        setAvatarMap((prev) => {
-          const next = { ...prev };
-          if (choice === null) delete next[accountKey];
-          else next[accountKey] = choice;
-          try {
-            clientStore.avatar.write(next);
-          } catch {
-            saveFailed = true;
-            return prev;
-          }
-          return next;
-        });
-        if (saveFailed) {
+        const next = { ...avatarMapRef.current };
+        if (choice === null) delete next[accountKey];
+        else next[accountKey] = choice;
+        if (!clientStore.avatar.write(next)) {
           const msg = '本地存储空间不足，头像保存失败';
           setAvatarError(msg);
           showNotice(msg, 3000);
-          return;
+          return false;
         }
+        avatarMapRef.current = next;
+        setAvatarMap(next);
         const noticeText = choice === null
           ? '已恢复默认头像'
           : (typeof choice === 'string' && choice.startsWith(CUSTOM_AVATAR_PREFIX) ? '已设为自定义头像' : '头像已更新');
         showNotice(noticeText, 1800);
+        return true;
+      };
+      const onSelectAvatar = (choice) => {
+        if (avatarUploadingRef.current) return false;
+        return persistAvatarChoice(choice);
       };
       const onRandomAvatar = () => {
         onSelectAvatar(generateRandomAvatarChoice(avatarSpec.choice));
       };
       const onUploadAvatarFile = async (file) => {
+        if (avatarUploadingRef.current) return;
+        avatarUploadingRef.current = true;
         setAvatarError('');
         setAvatarUploading(true);
         try {
           const choice = await readAvatarImageFile(file);
-          onSelectAvatar(choice);
+          persistAvatarChoice(choice);
         } catch (err) {
           const msg = err instanceof Error && err.message ? err.message : '图片上传失败，请重试';
           setAvatarError(msg);
           showNotice(msg, 3200);
         } finally {
+          avatarUploadingRef.current = false;
           setAvatarUploading(false);
         }
       };
       const onTriggerAvatarUpload = () => {
+        if (avatarUploadingRef.current) return;
         setAvatarError('');
         avatarFileInputRef.current?.click?.();
       };
       const onAvatarDragOver = (e) => {
         e?.preventDefault?.();
         e?.stopPropagation?.();
+        if (avatarUploadingRef.current) return;
         if (!avatarDragging) setAvatarDragging(true);
       };
       const onAvatarDragLeave = (e) => {
@@ -6943,6 +6991,7 @@ window.__ModuleLoader__.load({
         e?.preventDefault?.();
         e?.stopPropagation?.();
         setAvatarDragging(false);
+        if (avatarUploadingRef.current) return;
         const file = e?.dataTransfer?.files?.[0] ?? null;
         if (file) void onUploadAvatarFile(file);
       };
