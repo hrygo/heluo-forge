@@ -14,6 +14,7 @@ import { createEnvironment } from './shell/environment.mjs';
 import { createFirstRunController } from './shell/first-run-controller.mjs';
 import { createLifecycleController } from './shell/lifecycle-controller.mjs';
 import { createNativeUxController } from './shell/native-ux-controller.mjs';
+import { createNotificationController } from './shell/notification-controller.mjs';
 import { createStartupTiming } from './shell/startup-timing.mjs';
 import { createTrayController } from './shell/tray-controller.mjs';
 import { createUpdateController } from './shell/update-controller.mjs';
@@ -205,6 +206,7 @@ export function startShell(electron, options) {
   Object.assign(bridge,
     createLifecycleController(shared),
     createNativeUxController(shared),
+    createNotificationController(shared),
     createTrayController(shared),
     createUpdateController(shared),
     createFirstRunController(shared),
@@ -212,6 +214,10 @@ export function startShell(electron, options) {
     createWorkspaceController(shared),
     createContextActionController(shared),
   );
+  options.notifyChannel?.serve({
+    onRequested: (request) => bridge.showConfirmationNotification(request),
+    onSettled: ({ id }) => bridge.dismissConfirmationNotification(id),
+  });
 
   // Pass the untouched process argv in `additionalData` so the primary instance
   // does not have to rely solely on Chromium's reordered `second-instance` argv

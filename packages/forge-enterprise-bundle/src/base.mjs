@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { PROFILE_ENTERPRISE_CONFIG_FILE } from '@heluo/forge-core-iam/enterprise-config';
+import { mountDesktopNotifications } from './desktop-notifications.mjs';
 import { readEnterpriseNamespaces } from './namespaces.mjs';
 import { mountTelemetry } from './telemetry/index.mjs';
 import { readNetworkZone } from './network.mjs';
@@ -161,6 +162,7 @@ export function mountEnterpriseBase(ctx) {
   };
   for (const method of ['reportMetric', 'registerSkillInventory', 'registerEgmSkills']) delete status[method];
   Object.assign(status, mountTelemetry(ctx, status));
+  mountDesktopNotifications(ctx, status);
   Object.defineProperty(status, 'ensureIamCliAuth', {
     value: (options) => iamCliAuthSync.ensureAuthenticated(options),
     enumerable: false,

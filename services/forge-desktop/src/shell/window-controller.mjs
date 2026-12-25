@@ -1060,6 +1060,7 @@ export function createWindowController({ electron, options, context, log, now, r
     window.on('focus', () => {
       syncWindowsChromeState({ focused: true });
       content.webContents.focus();
+      bridge.clearConfirmationNotifications?.();
       if (pendingUnresponsivePrompt) {
         pendingUnresponsivePrompt = false;
         void handleUnresponsiveTimeout({ foreground: true });
