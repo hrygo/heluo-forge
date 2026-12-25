@@ -13,16 +13,16 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-24 |
+| 最后更新 | 2026-12-25 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 当前无实现包、邮件测试或宿主认证桥；本文为 Stage 1 待建包目标，不构成验收通过证据。 |
 | 模块状态 | 规划 |
 
-> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、`@heluo/forge-core-policy` 既有内容规则导出。Stage 1 API、数据表、摘要、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
+> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、`@heluo/forge-core-policy` 既有内容规则引擎（经公开 `ctx.policy` 服务消费）。Stage 1 API、数据表、摘要、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
 
 ## 1. 范围与安全红线
 
-- **Stage 1 交付范围**：纯文本新写、回复、全部回复与转发（纯文本引用）；基于 14 级多信号排序的智能收件人选择器（历史衰减、同组共现、零输入推荐、最小化 OAB 组织亲近度与显式绑定）；Host 托管草稿修订与发送锁定；用户显式点击发送；Host `SendGate` 综合校验；受保护收件人额外确认；共享引擎 DLP（接入 `loadOrgPolicy()`）；可配置 4.5s 延迟窗口内本地取消；结果未知作业的有界只读对账。
+- **Stage 1 交付范围**：纯文本新写、回复、全部回复与转发（纯文本引用）；基于 14 级多信号排序的智能收件人选择器（历史衰减、同组共现、零输入推荐、最小化 OAB 组织亲近度与显式绑定）；Host 托管草稿修订与发送锁定；用户显式点击发送；Host `SendGate` 综合校验；受保护收件人额外确认；共享引擎 DLP（经 `ctx.policy.scanContent` 公开端口）；可配置 4.5s 延迟窗口内本地取消；结果未知作业的有界只读对账。
 - **留待 Stage 2–4 的能力**：富文本写信、附件上传与引用、主对话草稿交接（Stage 3）、发后撤回审批与邮件模板库（Stage 4）。
 - **Host 唯一权威**：草稿修订、`draftDigest`、受保护策略版本、DLP 结果、发送确认、作业状态、取消/投递截止时间与投递结果全部由 Host 产生；Client 只展示快照并提交期望版本与 `idempotencyKey`。
 - **唯一发送路径**：用户显式点击「发送」或「确认并发送」按钮 → Host `SendGate` 校验 → 创建 `mail_send_job`。`⌘Enter`/`Ctrl+Enter` **只保存草稿**，不触发发送。
@@ -58,8 +58,8 @@
 ## 4. 唯一发送闸门与单一确认入口
 
 1. 用户点击「发送」后，Client 冻结草稿快照并提交 `POST /drafts/:id/send`（携带 `expectedRevision`、`expectedDigest`、`idempotencyKey`；该路由不接受 `confirmationId`）。
-2. Host 顺序执行 IAM 复核、草稿 CAS 与锁定检查、纯文本与 `262144` 字节上限校验、受保护收件人求交以及共享引擎 DLP 扫描（经 `loadOrgPolicy()` + `compileContentRules` + `scanPayloads`）。
-3. 无需确认时，Host 同事务按 `idempotencyKey` 幂等创建 `mail_send_job` 并返回作业快照；命中 `dlp_confirm` 或 `protected_recipients` 时，Host 创建唯一 `mail_send_confirmation`（TTL 5 分钟、绑定全部版本与摘要）并返回合并后的 `challenges[]` 明细（受保护地址与 `redactExcerpt` 脱敏摘录）。
+2. Host 顺序执行 IAM 复核、草稿 CAS 与锁定检查、纯文本与 `maxPayloadBytes` 字节上限校验、受保护收件人求交以及共享引擎 DLP 扫描（经 `ctx.policy.contentScanInfo()` + `ctx.policy.scanContent()`）。
+3. 无需确认时，Host 同事务按 `idempotencyKey` 幂等创建 `mail_send_job` 并返回作业快照；命中 `dlp_confirm` 或 `protected_recipients` 时，Host 创建唯一 `mail_send_confirmation`（TTL 5 分钟、绑定全部版本与摘要）并返回合并后的 `challenges[]` 明细（受保护地址与 `ctx.policy.redactExcerpt` 脱敏摘录）。
 4. 用户在 Host UI 单一确认面板点击「确认并发送」后，Client 调用**唯一确认建作业入口** `POST /confirmations/:id/confirm`（携带 `expectedDigest` 与 `idempotencyKey`）；Host 在单个 `BEGIN IMMEDIATE` 事务中消费该确认并创建绑定 `confirmation_id UNIQUE` 的 `mail_send_job`。任何字段变更、超时、跨账号或重复消费均返回 `CONFIRMATION_STALE`。
 
 ## 5. `SendJob`、取消窗口与结果状态展示

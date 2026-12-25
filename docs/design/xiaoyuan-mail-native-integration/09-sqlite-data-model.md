@@ -13,12 +13,12 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-24 |
+| 最后更新 | 2026-12-25 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 贯通 Stage 1–4 的统一数据演进蓝图：Stage 1 核心基表唯一以[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict)为准，Stage 2–4 增量表须在对应阶段前置门禁通过且完成 `node:sqlite`/FTS5 运行态核验后随迁移版本逐步引入。 |
 | 模块状态 | 规划 |
 
-> **编制依据**：[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`），以及上游 Zy-Mail `v2.0.11`（`src/db/schema-v2.sql`，实测 51 张表）盘点。
+> **编制依据**：[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`），以及上游 Zy-Mail `v2.0.11`（`src/db/schema-v2.sql`，实测 48 张表）盘点。
 
 ## 1. 全阶段统一存储基线与安全红线
 
@@ -26,7 +26,7 @@
 
 1. **独立业务库，严禁混入凭据库**：业务库存放于平台用户数据目录且在 Git 工作区与安装目录之外；严禁写入 `@heluo/forge-core-credentials-keychain` 凭据库，严禁保存邮箱密码、Cookie、SID 或令牌。
 2. **统一命名与约束规范**：
-   - 账号隔离列全库统一为 `account_id`（关联 `account_binding(account_id)`），所有子表采用复合 `(account_id, ...)` 外键并在查询中强制携带 `WHERE account_id = ?`。
+   - 账号隔离列全库统一为 `account_id`（关联 `account_binding(account_id)`）；除按设计保留、不设账号外键的零正文审计表 `mail_audit_event` 外，所有业务子表采用复合 `(account_id, ...)` 外键并在查询中强制携带 `WHERE account_id = ?`。
    - 垃圾状态列全库统一为 `spam_state`（`'clean' | 'spam' | 'unknown'`），彻底取消旧的 `is_spam` 布尔列。
    - 全部常规业务表声明 `STRICT`，所有 JSON 列强制 `CHECK(json_valid(...) = 1)`，所有时间戳统一采用固定宽度 ISO-8601 UTC `TEXT`（`YYYY-MM-DDTHH:MM:SS.sssZ`）。
    - 所有连接由 Host 唯一创建并显式执行：`PRAGMA journal_mode = WAL;`、`PRAGMA foreign_keys = ON;`、`PRAGMA busy_timeout = 5000;`、`PRAGMA synchronous = NORMAL;`。

@@ -13,12 +13,12 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-24 |
+| 最后更新 | 2026-12-25 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 当前无实现包、宿主认证桥或测试执行结果；本文为 Stage 1 待建包安全与传输设计，不构成实测证据。 |
 | 模块状态 | 规划 |
 
-> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、`@heluo/forge-core-policy` 现行源码（`src/content-rules.mjs`、`src/org-policy.mjs`）、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）。Stage 1 API、SQLite DDL、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
+> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、`@heluo/forge-core-policy` 当前内容规则引擎（`src/content-rules.mjs`、`src/org-policy.mjs`，作为策略服务实现依据；邮件插件不直接导入）、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）。Stage 1 API、SQLite DDL、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
 
 ## 1. 安全红线与边界
 
@@ -26,7 +26,7 @@
 2. **失败关闭而非猜测**：当组织策略 `invalid`、规则编译/扫描异常、内容被跳过/截断、受保护策略损坏或身份/会话失效时，Host 直接拒绝请求，并严格区分权限失败、内容阻断与结果未知。
 3. **最小数据面与零正文审计**：Client 不接触凭据、服务器原始响应或任意下载 URL；日志与审计严禁记录正文、主题、邮箱地址、文件名、手机号或文件夹名。Stage 1 不接入 `ctx.llm`。
 4. **单次受控投递**：真实投递只能由 Host `SendCoordinator` 经 M0 宿主认证桥与 `DeliveryPort` 发起一次；超时、断连或崩溃一律落 `sent_unknown`，绝不自动重投。
-5. **复用共享内容引擎**：插件仅导入 `@heluo/forge-core-policy/org-policy`（`loadOrgPolicy`）与 `@heluo/forge-core-policy/content-rules`（`MAX_PAYLOAD_BYTES`、`compileContentRules`、`scanPayloads`、`digestContent`、`redactExcerpt`），不复制正则或严重度表，不修改策略包源码。
+5. **复用共享内容引擎**：插件仅经底座公开的 `ctx.policy` 只读服务消费内容扫描能力（`contentScanInfo`、`scanContent`、`redactExcerpt`），不导入 `@heluo/forge-core-policy` 任何子路径、不声明该内件依赖、不复制正则或严重度表；策略服务实现由 M1-P 前置 PR 落地，邮件插件不修改策略包源码。
 
 ## 2. 身份、凭据与本地数据生命周期
 
@@ -43,7 +43,7 @@
 | Coremail 会话、Cookie、网页凭据、令牌 | M0 宿主私有能力（插件不读取、不保存） | 插件仅经宿主受控端口调用，不落盘任何凭据明文；插件仅保存 Host 在 IAM 作用域内签发的 `account_id` |
 | 已同步邮件摘要与正文缓存 | 插件 SQLite（`mail_message`、`mail_folder`），按 `account_id` 隔离 | 软解绑时停止任务并阻断访问；仅在用户显式清除本地数据时按逆拓扑顺序删除。缓存可由服务端重建 |
 | 企业通讯录最小缓存与显式绑定 | 插件 SQLite（`mail_oab_contact`、`mail_contact_binding`），按 `account_id` 隔离 | **`mail_oab_contact` 落实数据最小化**：仅保留排序与组织亲近度所需结构化字段（`email`、`name`、`duty`、`dept`、`org_order`、`oab_id`），**不落盘明文手机号（`mobile`）与无界 `raw_oab_json`**；切号/登出即清空内存排序缓存 |
-| 草稿/修订、受保护策略、DLP 评估、确认、作业/尝试、对账证据、设置与审计 | 插件 SQLite（全量 `STRICT`，表结构见模块 8 §6） | 全表通过复合 `(account_id, ...)` 外键隔离；审计闭集零正文；卸载时由用户显式选择保留或彻底清理 |
+| 草稿/修订、受保护策略、DLP 评估、确认、作业/尝试、对账证据、设置与审计 | 插件 SQLite（全量 `STRICT`，表结构见模块 8 §6） | 除按设计保留的 `mail_audit_event` 外，全表通过复合 `(account_id, ...)` 外键隔离；审计闭集零正文；卸载时由用户显式选择保留或彻底清理 |
 
 - **持久化边界**：以操作系统账户隔离和当前用户专属目录权限为边界，不自研字段加密，也不宣称 SQLCipher 或不可篡改存储；终端全盘加密作为运维部署建议。
 
@@ -84,21 +84,19 @@
 
 ## 4. 外发内容检查（复用共享引擎）
 
-### 4.1 源码对齐的规则加载与求值
+### 4.1 经公开策略服务消费共享内容引擎
 
-- **真实导出导入**：
-  - 从 `@heluo/forge-core-policy/org-policy` 导入 `loadOrgPolicy`；
-  - 从 `@heluo/forge-core-policy/content-rules` 导入 `MAX_PAYLOAD_BYTES`（`262144`）、`compileContentRules`、`scanPayloads`、`digestContent`、`redactExcerpt`。
+- **唯一消费面（M1-P 前置）**：邮件插件不导入 `@heluo/forge-core-policy` 任何子路径，也不在 `package.json` 声明该内件依赖；只在 `forgeEnterpriseBase` 组门内通过 `ctx.inject(['policy'], ...)` 使用底座提供的 `ctx.policy` 服务。公开方法契约见[模块 8 §7.1](08-v1-implementation-contract.md#71-draftdigest-与-rulesetversion唯一实现)。
 - **组织策略接入与 fail-closed**：
-  - `loadOrgPolicy()` 返回 `state === 'verified'` → 调用 `compileContentRules(orgPolicy.contentRules, 'org')`；
-  - `state === 'absent'` → 调用 `compileContentRules([], 'org')`；
-  - `state === 'invalid'` → **强制 fail-closed**，立即返回 `SAFETY_UNAVAILABLE` 并阻断发送。
-- **版本指纹与字节预算**：`ruleSetVersion` 按编译后规则对象的 `rule.regex.source`、`rule.regex.flags` 与 `rule.pathRegexes` 计算（详见[模块 8 §7.1](08-v1-implementation-contract.md#71-draftdigest-与-rulesetversion唯一实现)）。扫描前先校验 `Buffer.byteLength(subject, 'utf8') + Buffer.byteLength(text, 'utf8') <= MAX_PAYLOAD_BYTES`（`262144`），超限直接拒绝。
-- **结果裁决**：`hard` → `DLP_BLOCKED`；`skipped` 非空（规范枚举 `'binary-skipped' | 'truncated' | 'redaction-unknown'`）或执行异常 → `SAFETY_UNAVAILABLE`（fail-closed）；`confirm` → 合并进入唯一 `mail_send_confirmation`（仅向 UI 返回 `redactExcerpt` 脱敏摘录）；`soft` → 仅记分类计数。
+  - `ctx.policy.contentScanInfo()` 返回 `state`（`verified` / `absent` / `invalid` / `unavailable`）、`ruleSetVersion` 与 `maxPayloadBytes`；
+  - `state === 'verified'` 或 `'absent'` → 调用 `ctx.policy.scanContent([{ field: 'subject', text: subject }, { field: 'text', text: text }])`；
+  - `state === 'invalid'` 或 `'unavailable'` → **强制 fail-closed**，立即返回 `SAFETY_UNAVAILABLE` 并阻断发送；服务缺失、未就绪或调用异常同样按 `SAFETY_UNAVAILABLE` 处理，不得回退到本地规则或空规则。
+- **版本指纹与字节预算**：`ruleSetVersion` 由策略服务计算并作为不透明 `sha256:` 值返回（公式见模块 8 §7.1），邮件插件不读取编译后的正则对象。扫描前先校验 `Buffer.byteLength(subject, 'utf8') + Buffer.byteLength(text, 'utf8') <= contentScanInfo().maxPayloadBytes`（当前 `262144`），超限直接拒绝；`scanContent` 自身也按同一预算截断并报告 `skipped`/`truncated`。
+- **结果裁决**：`state` 非 `verified`/`absent` → `SAFETY_UNAVAILABLE`；`hard` → `DLP_BLOCKED`；`skipped` 非空（规范枚举 `'binary-skipped' | 'truncated' | 'redaction-unknown'`）或 `truncated === true` 或执行异常 → `SAFETY_UNAVAILABLE`（fail-closed）；`confirm` → 合并进入唯一 `mail_send_confirmation`（仅向 UI 返回 `findings[].excerpt` 或 `ctx.policy.redactExcerpt` 脱敏摘录）；`soft` → 仅记分类计数。
 
 ### 4.2 禁止事项
 
-严禁复制 `content-rules.mjs` 正则或严重度表；严禁在错误消息或日志中带出原文；严禁因全局工具 `contentGate` 默认关闭而跳过 `SendGate` 本地 DLP；严禁提供关闭 DLP 的用户开关。
+严禁导入 `@heluo/forge-core-policy` 子路径或声明该内件依赖；严禁复制 `content-rules.mjs` 正则或严重度表；严禁在错误消息或日志中带出原文；严禁因全局工具 `contentGate` 默认关闭而跳过 `SendGate` 本地 DLP；严禁提供关闭 DLP 的用户开关。
 
 ## 5. 发信事务、零正文审计与回退策略
 
@@ -111,4 +109,4 @@
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
 | `040F-Q1` | M0 `HostCoremailSessionPort` 的邮箱一致性校验字段来源、单飞刷新锁与最大响应体字节阈值 | 小原 Work 宿主安全组 | M0 准出前 |
-| `040F-Q2` | 企业签发组织内容策略（`loadOrgPolicy()`）在邮件场景下的默认启用规则集清单 | 策略与安全合规组 | M2 灰度前 |
+| `040F-Q2` | 企业签发组织内容策略（经 `ctx.policy` 公开端口读取）在邮件场景下的默认启用规则集清单 | 策略与安全合规组 | M2 灰度前 |

@@ -13,7 +13,7 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-24 |
+| 最后更新 | 2026-12-25 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 归属 Stage 4（V2.x）规划草案，依赖 Stage 1/3 完成并通过 §1.1 全部 5 项立项前置门禁后方可升评审稿并建包。 |
 | 模块状态 | 规划 |
@@ -26,9 +26,9 @@
 
 Stage 4 将旧 `zy-mail` CLI（55 个顶层命令）收口为受策略审计的 10 个 DSH 原生工具与 6 文件随包 Skill，但必须先逐项关闭以下 **5 项架构与安全前置门禁**，未全部通过前禁止挂载任何 `ctx.tools.register` 或 `ctx.skills`：
 
-1. **`forge-policy` 动作目录扩展门禁**：当前策略引擎仅登记写动作、读动作出闸；须与策略组完成评审，明确 `mail.*` 写动作（`mail.draft.write`、`mail.send.request`、`mail.recall.request`、`mail.todo.write`、`mail.knowledge.write`）在 `@heluo/forge-core-policy` 中的登记方案，同时为读工具确立不依赖策略目录的独立 IAM + `ContextEgressGate` 强制守卫。
+1. **`forge-policy` 动作目录扩展门禁**：当前策略引擎仅登记写动作、读动作出闸；须与策略组完成评审，明确 `mail.*` 写动作（`mail.draft.write`、`mail.send.request`、`mail.recall.request`、`mail.todo.write`、`mail.knowledge.write`）在 `@heluo/forge-core-policy` 中的登记方案，同时为读工具确立不依赖策略目录的独立 IAM + `ContextEgressGate` 强制守卫。Stage 1 的 M1-P 公开内容扫描端口先于本门禁落地，Stage 4 只扩展动作目录与 `contentGate` 单一化。
 2. **`contentGate` 单一化门禁**：消除 `forge-policy` 全局工具 `contentGate` 与邮件插件内 `SendGate` DLP 的双重确认冲突，确立单一内容检查权威与单一确认单语义。
-3. **受管模型出口门禁**：所有返回给模型的邮件片段、正文、联系人与模板预览必须统一经 `ContextEgressGate`（复用[模块 6 §4](06-security-dlp-sync-and-verification.md#4-外发内容检查复用共享引擎) 共享规则与 `loadOrgPolicy()` fail-closed），并定义 `CONFIRM` 命中后在 Host UI 完成文本确认再回传的闭环状态。
+3. **受管模型出口门禁**：所有返回给模型的邮件片段、正文、联系人与模板预览必须统一经 `ContextEgressGate`（复用[模块 6 §4](06-security-dlp-sync-and-verification.md#4-外发内容检查复用共享引擎) 共享规则与 `ctx.policy.scanContent` fail-closed），并定义 `CONFIRM` 命中后在 Host UI 完成文本确认再回传的闭环状态。
 4. **UI 独占授权闭环门禁**：确保 `SendApprovalAuthority`、`RecallAuthority` 与 `SendGate` 投递入口在依赖注入层与工具上下文物理隔离；工具面绝不暴露 `send_commit`/`approve`/`recall_commit`/`force`。
 5. **模板与联系人权威门禁**：落地[模块 9 §6](09-sqlite-data-model.md#6-stage-4-增量表发后撤回确认与模板库) 的 `mail_template` 与 `mail_recall_confirmation` 表；明确 **WebUI 与 Agent 联系人查询边界**——Stage 1（[模块 8](08-v1-implementation-contract.md)）已面向 Host WebUI 提供最小化 `mail_oab_contact`（`DirectorySyncPort`）与 14 级排序，而 Stage 4 的 Agent 工具 `forge_mail_contacts_lookup` **刻意收敛为仅查询当前账号 `mail_contact_binding`（显式首选绑定）与已授权最小候选，禁止向模型批量导出企业 OAB 名册**。
 
@@ -69,7 +69,7 @@ Stage 4 将旧 `zy-mail` CLI（55 个顶层命令）收口为受策略审计的 
 - **`SEND_AUTH`（外发与撤回）**：真实投递与已发邮件撤回必须由当前员工在 `forge-mail` UI 显式确认，经 Host 独占授权用例推进至 `mail_send_job`（`pending_undo` → 到期投递）或 `RecallExecutorPort`。工具面不注入 `SendApprovalAuthority`/`RecallAuthority`，不存在 `send_commit`/`recall_commit`。
 - **`DAMAGE_AUTH`（破坏性操作）**：永久删除、清空、解绑/覆盖联系人首选绑定、覆盖已确认知识，仅限 UI 显式确认，工具面不提供。
 - **`WRITE_LOCAL`（可逆本地写）**：草稿修订、待办与知识草稿、创建待确认请求，凭 IAM、策略审计与乐观锁执行，不叠加冗余弹窗。
-- **`READ`（受控只读）**：逐请求校验 IAM 与账号作用域；返回模型的文本统一经 `ContextEgressGate`（复用[模块 6 §4](06-security-dlp-sync-and-verification.md#4-外发内容检查复用共享引擎) 共享规则与 `loadOrgPolicy()` fail-closed），`hard`/异常直接阻断，`confirm` 返回 `needs_user_action` / `DLP_CONFIRM_REQUIRED` 由用户在 Host UI 确认。
+- **`READ`（受控只读）**：逐请求校验 IAM 与账号作用域；返回模型的文本统一经 `ContextEgressGate`（复用[模块 6 §4](06-security-dlp-sync-and-verification.md#4-外发内容检查复用共享引擎) 共享规则与 `ctx.policy.scanContent` fail-closed），`hard`/异常直接阻断，`confirm` 返回 `needs_user_action` / `DLP_CONFIRM_REQUIRED` 由用户在 Host UI 确认。
 
 ### 3.3 统一结果信封
 
@@ -98,12 +98,12 @@ Stage 4 将旧 `zy-mail` CLI（55 个顶层命令）收口为受策略审计的 
 | --- | --- | --- |
 | `M7-01` | 10 工具注册与物理隔离 | 恰好注册 10 个工具，无 `send_commit`/`recall_commit`/`write_confirmed`/`attachment_read`；工具模块不导入传输层或 UI 授权用例；`contacts_lookup` 不批量暴露 OAB |
 | `M7-02` | UI 独占 HITL 与发送闭环 | `send_request`/`recall_request` 零网络投递；仅 UI 确认推进 `pending_undo` 作业；重放/聊天文字无法自证授权 |
-| `M7-03` | 策略映射、出口 DLP 与垃圾隔离 | `mail.*` 写动作全接入策略审计；`spam_state !== 'clean'` 零返回；`ContextEgressGate` 覆盖全部返回文本并对齐 `loadOrgPolicy()` fail-closed |
+| `M7-03` | 策略映射、出口 DLP 与垃圾隔离 | `mail.*` 写动作全接入策略审计；`spam_state !== 'clean'` 零返回；`ContextEgressGate` 覆盖全部返回文本并对齐 `ctx.policy.scanContent` fail-closed |
 | `M7-04` | 旧 CLI 预检与随包 Skill | 检出旧 `zy-mail` 残留时拒绝挂载 Agent 面；6 份随包文档可读且卸载时完整清理 provider |
 
 ### 待确认表
 
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
-| `040G-Q1` | `@heluo/forge-core-policy` 新增 5 条 `mail.*` 写动作及与 `SendGate` DLP `contentGate` 单一化的策略评审结论 | 策略与审计组 | Stage 4 升评审稿前 |
+| `040G-Q1` | 在 M1-P 公开内容扫描端口之上，`@heluo/forge-core-policy` 新增 5 条 `mail.*` 写动作及与 `SendGate` DLP `contentGate` 单一化的策略评审结论 | 策略与审计组 | Stage 4 升评审稿前 |
 | `040G-Q2` | `ContextEgressGate` 命中 `confirm` 时，Host UI 确认并返回原工具调用轮次的宿主交互协议 | 小原 Work 宿主平台组 | Stage 4 建包前 |

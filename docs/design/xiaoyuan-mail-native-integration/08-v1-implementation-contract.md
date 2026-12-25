@@ -13,12 +13,12 @@
 | 负责 | 邮件插件实施组；宿主认证桥由小原 Work 宿主安全组负责 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-24 |
+| 最后更新 | 2026-12-25 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 当前仓库尚未建立 `@heluo/forge-plugin-mail` 实现包、无宿主 Coremail 认证桥、无邮件测试执行结果。本文件为 Stage 1（V1.0）唯一实施合同，不构成实现或验收通过证据。 |
 | 模块状态 | 规划 |
 
-> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、`@heluo/forge-core-policy` 现行导出（`content-rules.mjs`、`org-policy.mjs`）、`@heluo/forge-plugin-skills-manager` 前端 TSX + `esbuild` 单文件打包工程范式。
+> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、`@heluo/forge-core-policy` 当前内容规则引擎（`content-rules.mjs`、`org-policy.mjs`，作为策略服务实现依据；邮件插件只经公开 `ctx.policy` 服务消费）、`@heluo/forge-plugin-skills-manager` 前端 TSX + `esbuild` 单文件打包工程范式。
 >
 > **合同权威**：本文件是 **Stage 1（V1.0）唯一实施合同**。主设计及模块 1–3、6 中涉及 Stage 1 范围、接口、状态、存储、工程形态或验收项的条文，以本文件为准。Stage 2–4（模块 10、4、5、7）及全阶段数据演进（模块 9）在满足各自前置门禁后，基于本文件核心表与契约执行纯增量扩展。
 
@@ -31,7 +31,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，首
 1. 经当前员工 IAM 与 Host 绑定的**单个**企业邮箱账号打开原生邮件面板（运行态为原生 DSH 插件，开发态多文件 React + TSX + CSS，经 `esbuild` 打包为单文件 `lib/client.js`）。
 2. 收件箱/文件夹列表、显式同步、高密度两栏阅读；正文按不可信 HTML 净化并在无 `allow-same-origin` 的 `srcdoc` 沙箱与 Host 注入 CSP 下渲染，远程图片与可点击链接默认阻断。
 3. 纯文本写信、回复、全部回复、转发（不转附件；回复/转发正文从本账号已读邮件构造纯文本引用），按 Host 草稿模型自动保存；提供基于 14 级确定性多信号排序的收件人智能选择器（整合正常邮件历史衰减、同组共现、零输入推荐、最小字段企业通讯录含组织亲近度与显式姓名绑定，同时保留手工键入完整地址）。
-4. 本地可编辑的**受保护收件人**名单（默认就绪的空名单）与 Host `SendGate`：IAM、草稿修订与摘要、受保护收件人、共享规则引擎 DLP（接入 `loadOrgPolicy()` 组织策略）、附件禁用、唯一发送确认。
+4. 本地可编辑的**受保护收件人**名单（默认就绪的空名单）与 Host `SendGate`：IAM、草稿修订与摘要、受保护收件人、共享规则引擎 DLP（经 `ctx.policy.scanContent` 公开端口）、附件禁用、唯一发送确认。
 5. 可配置延迟窗口（默认 `4500ms`）内的本地取消、到期单次投递、投递前实时复核、已知失败与 `sent_unknown` 保守结果；未知结果仅做有界只读核对，绝不自动重投。
 6. 零正文审计、只读内建诊断与关闭/卸载后的最小数据保留。
 
@@ -55,7 +55,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，首
 | 显式联系人绑定与收件人排序 | `ContactBindingAuthority` + `ContactsRankingEngine` | `mail_contact_binding`（按 `account_id` 隔离）+ 60s 内存指纹缓存 | 仅扫描 `spam_state = 'clean'` 邮件与本账号本地发件历史；按表行数与最大更新时间指纹自动失效，切号/登出立即清空；全量候选先判定歧义再截断 `limit = 20` |
 | 草稿正文与修订 | `DraftAuthority`；唯一写入口 `createDraft/reviseDraft/softCancelDraft` | `mail_draft` + `mail_draft_revision`，CAS `draft.revision` | 任何发件人/收件人/主题/正文/线程字段改变递增修订并重算 `draftDigest`；**存在有效或已发 `mail_send_job` 时草稿锁定，禁止 `PATCH` 与 `cancel`** |
 | 受保护收件人策略 | `ProtectedRecipientAuthority` | `mail_protected_policy`，与插件同一 SQLite，唯一权威 | 账号首次绑定在同一事务原子创建 `ready, version = 1, recipients = []`；修改携带 `expected_version`；无 `expires_at`、无自动失效。损坏/缺失读失败 → 阻断发送；仅用受 IAM 与显式确认保护的 `reset` 重建空名单并写审计、递增版本 |
-| 内容风险与摘要 | `MailDlp` 调 `@heluo/forge-core-policy/org-policy` 的 `loadOrgPolicy()` 与 `@heluo/forge-core-policy/content-rules` 的 `compileContentRules`/`scanPayloads`；`draftDigest` 只由 `digest.mjs` 计算 | `mail_dlp_eval`，以摘要、规则版本、作用域绑定 | 不写第二套规则表/严重度算法；`orgPolicy.state === 'invalid'`、`hard`、`skipped`（`binary-skipped`/`truncated`/`redaction-unknown`）、超字节预算或异常一律阻断；`confirm` 触发单一发送确认；`soft` 仅审计分类计数 |
+| 内容风险与摘要 | `MailDlp` 经 `ctx.policy.contentScanInfo()`/`ctx.policy.scanContent()` 消费共享内容引擎；`draftDigest` 只由 `digest.mjs` 计算 | `mail_dlp_eval`，以摘要、规则版本、作用域绑定 | 不写第二套规则表/严重度算法；`scanContent` 返回 `invalid`/`unavailable`、`hard`、`skipped`（`binary-skipped`/`truncated`/`redaction-unknown`）、超字节预算或异常一律阻断；`confirm` 触发单一发送确认；`soft` 仅审计分类计数 |
 | 发送确认 | `SendGate`：`mail_send_confirmation` | 绑定员工、账号、草稿修订、摘要、受保护策略版本、规则集版本、挑战列表、过期与单次消费 | 任一字段变化/摘要漂移/过期/跨账号/重复消费拒绝；仅通过 Host UI 确认；`POST /confirmations/:id/confirm` 是确认后建作业的唯一入口 |
 | 发送作业与投递尝试 | `SendCoordinator` / 唯一调度器；一次作业至多一次网络投递尝试 | `mail_send_job` + `mail_send_attempt` | `pending_undo → ready → sending`；领取前校验 `dispatch_before` 并实时复核 IAM/绑定/策略版本，不通过转 `failed_known`；`sending` 前持久化 attempt 行与预生成 `attempt_correlation_id`；重启遗留 `sending → sent_unknown`，未领取 `pending_undo/ready → expired_unsent`；无自动重投路径 |
 | 已发送强证据 | `SentReconciler` 将传输返回的已保存 Sent ID 或服务端 `attempt_correlation_id` 匹配到持久作业 | `mail_sent_evidence` | 仅在传输明确声明支持关联查询且证据唯一匹配时 `sent_unknown → sent`；查不到/超时/不确定保持 `sent_unknown`，绝不派生“未投递” |
@@ -69,6 +69,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，首
 | 里程碑 | 范围与交付 | 前置 | 可执行准出 |
 | --- | --- | --- | --- |
 | **M0 宿主认证 go/no-go（外部依赖）** | 宿主安全组发布版本化的 `HostCoremailSessionPort`：账号绑定与 Coremail 邮箱一致性校验、受控调用、单飞刷新、响应字节上限、禁跨域 3xx 重定向、会话过期/撤销通知、取消/超时/未知分类、并发限制、卸载清理；同步确认服务端 `folderRole`/垃圾分类、发送关联查询与可选 OAB 只读同步能力 | 宿主侧安全评审、锁定 `.dsh-version` 目标源码 | 受控企业账号通过会话隔离、邮箱一致校验、换号/注销、过期、取消与未知分类重放；发布接口版本与证据。**未通过则 Stage 1 仅运行 M1 离线虚拟传输，不上架、不默认启用、不宣称安全收发。** |
+| **M1-P 策略公开内容扫描端口（本仓前置）** | `@heluo/forge-core-policy` 在现有 `ctx.policy` 服务上新增只读 `contentScanInfo`/`scanContent`/`redactExcerpt`；不改变既有 gate 判定、不复制规则；契约测试覆盖 `verified`/`absent`/`invalid`/`unavailable`、`ruleSetVersion`、`maxPayloadBytes`、`skipped`/`truncated` 与零原文日志 | 策略组评审；M1 DLP 开工前合入 | `node --test packages/forge-core-policy/test/content-scan-service.test.mjs` 通过；邮件插件只经 `ctx.inject(['policy'])` 消费，不出现 `@heluo/forge-core-policy` 导入或依赖 |
 | **M1 离线安全核心（本仓可独立构建/测试）** | 新包、多文件 React+TSX+CSS 及 `esbuild` 打包链、SQLite 迁移、digest、DLP 适配、`SendCoordinator`、`FakeTransport`、HTTP/Client 列表阅读写信与发送交互、单元/集成测试与静态守卫 | M0 端口形状草案；不依赖真实认证 | `node --test packages/forge-plugin-mail/test/unit/*.test.mjs`、`.../test/integration/*.test.mjs`、`pnpm --filter @heluo/forge-plugin-mail run check`（含 `check-generated` + `tsc --noEmit`）、`node scripts/check-docs.mjs .` 全部通过；无真实网络调用 |
 | **M2 真实传输与受控验收** | 实现 `HostCoremailTransport` 适配器；基于 M0 批准接口在受控测试账号完成真实同步/读取/发送/取消/已知失败/未知对账；履行企业插件市场发布评审 | M0 批准且 M1 通过 | 受控账号实测记录完整；未知不重投；企业插件市场上架与安全审批通过 |
 
@@ -83,16 +84,16 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，首
 3. **构建态确定性单文件打包**：`scripts/build.mjs` 使用 `esbuild`（`loader: { '.css': 'text' }`）将样式注入单实例 `<style id="heluo-forge-mail-style">` 并打包输出至 `lib/client.js`；`package.json` `exports` 指向 `./lib/client.js`。同步提供 `scripts/check-generated.mjs`（SHA-256 校验产物与源码一致）并接入根 `check:static`、`tsc --noEmit` 与跨文件导入图/符号所有权静态守卫。
 4. **开发态独立预览台**：提供 `dev/preview.html` + `dev/mock-host.ts` 供本地浏览器快速走查视觉与交互，严格排除在 `package.json` `files` 发布白名单之外。
 
-### 4.2 Stage 1 新建文件 allowlist（实施不得越界改其他业务包）
+### 4.2 Stage 1 文件 allowlist（新建与 M1-P 策略公开端口）
 
 | 路径 | 动作 | 里程碑 | 内容 / 完成判据 |
 | --- | --- | --- | --- |
-| `packages/forge-plugin-mail/package.json` | Create | M1 | 私有包 `@heluo/forge-plugin-mail`，`files` 白名单含 `lib/`、`src/`、`locale/`、`icon.svg`、`cordis.patch.yml`（排除 `dev/`），声明 `build`/`check`/`test` 脚本与 `engines.dsh` |
+| `packages/forge-plugin-mail/package.json` | Create | M1 | 私有包 `@heluo/forge-plugin-mail`，`private: true`；`files` 白名单含 `lib/`、`src/`、`locale/`、`icon.svg`、`cordis.patch.yml`、`docs/DETAIL.zh.md`、`docs/DETAIL.md`（排除 `dev/`）；声明 `build`/`check`/`test` 脚本、`engines.dsh`、`dsh.manifestVersion: 1`、`dsh.bundle.patch`、`dsh.client` 与 `peerDependencies["@heluo/forge-enterprise-bundle"]`（源码 `workspace:*`，发布包精确版本）；不得声明 `@heluo/forge-core-policy` 依赖 |
 | `packages/forge-plugin-mail/tsconfig.json` | Create | M1 | `jsx: "react-jsx"`、`jsxImportSource` 指向 `client-jsx-runtime`，供 `tsc --noEmit` 静态检查 |
-| `packages/forge-plugin-mail/cordis.patch.yml` | Create | M1 | 仅装配邮件插件；Stage 1 无工具/Skill/LLM 子插件 |
+| `packages/forge-plugin-mail/cordis.patch.yml` | Create | M1 | 用 `cordis:group`（稳定组 ID `heluo-mail-gate`）包裹邮件插件 Host 行，`inject` 同时声明 `forgeEnterpriseBase: true` 与 `forgeEnterpriseBase@<精确底座版本>: true`；`dsh.client` 随该插件清单加载；Stage 1 无工具/Skill/LLM 子插件 |
 | `packages/forge-plugin-mail/scripts/build.mjs`、`scripts/check-generated.mjs` | Create | M1 | `esbuild` 确定性打包 `src/client.ts` → `lib/client.js` 与 SHA-256 漂移守卫 |
 | `packages/forge-plugin-mail/lib/client.js`、`lib/THIRD-PARTY-NOTICES.txt` | Create | M1 | 经构建脚本生成的 WebUI 单文件产物及第三方依赖声明（如 `pinyin-pro`、白名单 HTML 净化库） |
-| `packages/forge-plugin-mail/locale/{zh,en}.json`、`icon.svg` | Create | M1 | 中文为主，稳定错误码映射；`16×16` 线性 SVG（`currentColor`） |
+| `packages/forge-plugin-mail/locale/{zh,en}.json`、`icon.svg` | Create | M1 | `locale/zh.json` 与 `locale/en.json` 的 `meta` 分别声明 `title`、`description`、`detail`；`meta.detail` 指向随包 `docs/DETAIL.zh.md` / `docs/DETAIL.md`，首行严格匹配同语言 `meta.title`；中文为主，稳定错误码映射；`16×16` 线性 SVG（`currentColor`） |
 | `packages/forge-plugin-mail/src/client.ts`、`src/client-jsx-runtime.ts` | Create | M1 | WebUI 槽位注册入口与宿主 React JSX 运行时桥；不持有权威权限 |
 | `packages/forge-plugin-mail/src/ui/{App,MailList,Reader,Compose,RecipientPicker,SendJobStatus,Settings}.tsx` | Create | M1 | 高密度列表/阅读、纯文本写信、智能收件人选择器、确认/发送状态、受保护名单与设置 UI |
 | `packages/forge-plugin-mail/src/ui/styles/{tokens,layout,list-reader,compose,overlays}.css` | Create | M1 | 模块化 CSS，统一 `.fmail-root` 根作用域、`--dsw-*` Token 映射与 `cqi` 容器查询 |
@@ -103,15 +104,18 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，首
 | `packages/forge-plugin-mail/src/transport/{port,error-map,fake}.mjs` | Create | M1 | 传输端口接口、稳定错误分类与确定性测试替身 |
 | `packages/forge-plugin-mail/src/transport/host-coremail.mjs` | Create | M2 | 经 M0 批准接口的实网适配器；M1 不创建 |
 | `packages/forge-plugin-mail/test/unit/*.test.mjs`、`test/integration/*.test.mjs`、`test/contract/*.test.mjs` | Create | M1/M2 | 单测、FakeTransport 端到端集成测试、静态守卫（CSS/导入图/符号所有权）与 M0 契约测试 |
-| `packages/forge-plugin-mail/README.md`、`docs/DETAIL.zh.md` | Create | M1 | 包使用与当前边界说明 |
+| `packages/forge-plugin-mail/README.md`、`docs/DETAIL.zh.md`、`docs/DETAIL.md` | Create | M1 | README 面向开发与当前边界；两份 DETAIL 首行分别严格匹配同语言 `meta.title`，按 P10 三段式（一句话概述、`## 主要功能`/`## Features` 3 条左右、`## 使用方式`/`## Usage` 2–3 步），面向终端用户，无内部实现/开发命令/越界链接；`meta.detail` 不得指向 README.md |
+| `packages/forge-core-policy/src/{installer,content-scan}.mjs` | Modify/Create | M1-P | 仅在现有 `ctx.policy` 服务新增只读 `contentScanInfo`/`scanContent`/`redactExcerpt`；复用现有 `compileContentRules`/`scanPayloads`/`redactExcerpt`，不改变既有 gate 判定；由策略组独立 PR 合入 |
+| `packages/forge-core-policy/test/content-scan-service.test.mjs` | Create | M1-P | 公开端口契约测试：`verified`/`absent`/`invalid`/`unavailable`、`ruleSetVersion`、`maxPayloadBytes`、`skipped`/`truncated`、无原文日志；邮件插件无内件导入/依赖的静态守卫 |
+| `packages/forge-core-policy/README.md` | Modify | M1-P | 记录公开内容扫描服务契约与调用示例 |
 
-**Stage 1 明确不修改**：`packages/forge-core-policy/**`（仅导入既有公开子路径）、`services/forge-desktop/enterprise-config.mjs`、任何其他业务插件代码。
+**Stage 1 明确不修改**：`services/forge-desktop/enterprise-config.mjs`、任何其他业务插件代码。`packages/forge-core-policy/**` 仅允许 M1-P 前置 PR 新增公开只读内容扫描端口，不得改变既有 gate 判定、复制规则或让邮件插件直接导入该包；邮件插件本身不得声明该内件依赖。
 
 ### 4.3 实施顺序（每步独立可测）
 
 1. 建包骨架、`esbuild` 构建链、`check-generated`、`tsc --noEmit` 与静态隔离守卫。
 2. 落 §6 `STRICT` 迁移与存储层；运行迁移幂等、作用域隔离、软解绑与逆拓扑清理测试。
-3. 落 §7 `digest` 与 `MailDlp`（含 `loadOrgPolicy()` fail-closed）；验证固定测试向量与全量枚举分支。
+3. 先合入 M1-P 公开内容扫描端口；落 §7 `digest` 与 `MailDlp`（经 `ctx.policy.scanContent` fail-closed）；验证固定测试向量与全量枚举分支。
 4. 落账号/文件夹/消息同步、`SpamAuthority`、`OabSyncAuthority`、`ContactsRankingEngine` 与 `ContactBindingAuthority`。
 5. 落草稿锁、受保护名单、单一发送确认、`SendCoordinator`、`SentReconciler`、`SettingsAuthority` 与零正文审计；故障注入覆盖 §8 全部窗口。
 6. 落 §5 Host 路由与 15 错误码 HTTP 状态映射契约测试。
@@ -362,6 +366,7 @@ CREATE TABLE mail_send_job (
   sent_at TEXT,
   reconcile_checked_at TEXT,
   UNIQUE(account_id, idempotency_key),
+  UNIQUE(account_id, job_id),
   FOREIGN KEY(account_id, draft_id, revision)
     REFERENCES mail_draft_revision(account_id, draft_id, revision) ON DELETE RESTRICT,
   FOREIGN KEY(account_id, confirmation_id)
@@ -374,21 +379,27 @@ CREATE UNIQUE INDEX mail_one_effective_job_per_draft
   WHERE state IN ('pending_undo', 'ready', 'sending', 'sent', 'failed_known', 'sent_unknown');
 
 CREATE TABLE mail_send_attempt (
-  job_id TEXT PRIMARY KEY REFERENCES mail_send_job(job_id) ON DELETE RESTRICT,
+  account_id TEXT NOT NULL,
+  job_id TEXT NOT NULL,
   attempt_no INTEGER NOT NULL CHECK(attempt_no = 1),
   claimed_at TEXT NOT NULL,
   claim_token TEXT NOT NULL UNIQUE,
   attempt_correlation_id TEXT NOT NULL UNIQUE,
   outcome TEXT NOT NULL CHECK(outcome IN ('in_flight', 'accepted', 'rejected_known', 'unknown')),
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, job_id),
+  FOREIGN KEY(account_id, job_id) REFERENCES mail_send_job(account_id, job_id) ON DELETE RESTRICT
 ) STRICT;
 
 CREATE TABLE mail_sent_evidence (
-  job_id TEXT PRIMARY KEY REFERENCES mail_send_job(job_id) ON DELETE RESTRICT,
+  account_id TEXT NOT NULL,
+  job_id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK(kind IN ('server_ack', 'sent_lookup')),
   server_message_id TEXT NOT NULL,
   observed_at TEXT NOT NULL,
-  UNIQUE(job_id, server_message_id)
+  PRIMARY KEY(account_id, job_id),
+  UNIQUE(account_id, job_id, server_message_id),
+  FOREIGN KEY(account_id, job_id) REFERENCES mail_send_job(account_id, job_id) ON DELETE RESTRICT
 ) STRICT;
 
 -- 仅保存 14 级收件人排序与组织亲近度所需最小结构化字段，不落盘手机号与未裁剪 raw JSON
@@ -445,7 +456,7 @@ CREATE INDEX idx_mail_audit_acct_at ON mail_audit_event(account_id, at DESC);
 - **解除外键级联死锁**：全部业务表对 `account_binding` 统一使用 `ON DELETE RESTRICT`（不再混用 `CASCADE` 与 `RESTRICT`）。日常解绑/换号仅执行**软解绑**（`UPDATE account_binding SET active = 0, unbound_at = ?`），停止同步/发送并清理内存缓存；仅当用户在设置/卸载向导中显式选择“彻底清除该账号本地数据”时，Host 在单个 `BEGIN IMMEDIATE` 事务内按逆拓扑顺序删除子表（`mail_sent_evidence → mail_send_attempt → mail_send_job → mail_send_confirmation → mail_dlp_eval → mail_draft_revision → mail_draft → mail_message → mail_folder → mail_oab_contact → mail_contact_binding → mail_protected_policy → mail_settings → account_binding`），并保留审计记录（或按用户选择整体删库）。
 - **全阶段演进锚点**：`mail_folder` 预留 `unread_count`/`sync_cursor`，`mail_message` 预留 `is_read`/`thread_id`/单调递增 `ingest_seq`，使 Stage 2（模块 10 增量晨报游标）与 Stage 3/4（模块 4/5/7 扩展表）无需重建基表。
 - **最小化通讯录落盘**：`mail_oab_contact` 仅持久化 `email`、`name`、`duty`、`dept`（规范化 `/` 组织路径）、`org_order` 与 `oab_id`，不保存明文手机号（`mobile`）与无界 `raw_oab_json`；切号、登出或 IAM 失效时立即清空内存中的 60s 排序缓存。
-- **复合 `account_id` 隔离**：所有草稿修订、DLP、确认、作业均使用复合 `(account_id, ...)` 外键，在数据库层阻断跨账号引用；所有业务 SQL 必须带 `WHERE account_id = ?`。
+- **复合 `account_id` 隔离**：所有草稿修订、DLP、确认、作业、投递尝试与发送证据均使用复合 `(account_id, ...)` 外键，在数据库层阻断跨账号引用；所有业务 SQL 必须带 `WHERE account_id = ?`。`mail_audit_event` 为按设计保留的零正文审计表，不设账号外键，账号彻底清理时保留审计记录或按用户选择整体删库。
 
 ## 7. 摘要、共享 DLP 与收件人排序
 
@@ -471,22 +482,26 @@ CREATE INDEX idx_mail_audit_acct_at ON mail_audit_event(account_id, at DESC);
 }
 ```
 
-**共享策略源码对齐**：
-- 从 `@heluo/forge-core-policy/org-policy` 导入 `loadOrgPolicy`；从 `@heluo/forge-core-policy/content-rules` 导入 `MAX_PAYLOAD_BYTES`（`262144`）、`compileContentRules`、`scanPayloads`、`digestContent`、`redactExcerpt`。
-- 规则编译入口：先调用 `loadOrgPolicy()`：
-  - `state === 'verified'` → `compileContentRules(orgPolicy.contentRules, 'org')`；
-  - `state === 'absent'` → `compileContentRules([], 'org')`；
-  - `state === 'invalid'` → **fail-closed**，直接返回 `SAFETY_UNAVAILABLE` 并阻断发送。
-- `ruleSetVersion` 按编译后规则对象的真实属性计算（不读取不存在的顶层 `pattern`/`flags`）：
-  `ruleSetVersion = "sha256:" + SHA-256(JCS({ schema: "fmail-dlp-rules-v1", orgPolicyDigest: orgPolicy.digest ?? null, rules: compiled.rules.map(r => ({ id: r.id, severity: r.severity, source: r.source, pattern: r.regex.source, flags: r.regex.flags, pathPatterns: (r.pathRegexes ?? []).map(p => p.source) })) }))`。
+**共享策略公开服务契约（M1-P 前置，唯一消费面）**：
+
+- 邮件插件不导入 `@heluo/forge-core-policy` 任何子路径，也不在 `package.json` 声明该内件依赖；只在 `forgeEnterpriseBase` 组门内通过 `ctx.inject(['policy'], ...)` 消费 `ctx.policy`。
+- 策略包在现有 `ctx.policy` 服务上新增以下只读方法（`schema: "heluo.policy.content-scan.v1"`），并复用现有 `compileContentRules`/`scanPayloads`/`redactExcerpt` 与同一份已编译规则：
+  - `contentScanInfo()` → `{ schema, state, ruleSetVersion, maxPayloadBytes }`；`state ∈ verified|absent|invalid|unavailable`，`ruleSetVersion` 为 `sha256:` 前缀字符串或 `null`，`maxPayloadBytes` 为正整数（当前 `262144`）。
+  - `scanContent(payloads)`，`payloads: [{ field, text }]` → `{ schema, state, ruleSetVersion, maxPayloadBytes, findings, hard, confirm, soft, skipped, truncated }`；`findings` 每项 `{ rule, severity, source, field, excerpt }`，`excerpt` 由策略服务脱敏；`skipped` 原因仅 `'binary-skipped' | 'truncated' | 'redaction-unknown'`；`state` 为 `invalid` 或 `unavailable` 时其余判定数组为空，调用方必须 fail-closed。
+  - `redactExcerpt(value)` → 与共享引擎同源的脱敏摘录；仅用于受保护收件人挑战展示，不用于日志或审计。
+- 策略服务必须使用与 `contentGate` 同一份已编译规则与同一组织策略状态；`invalid`/`unavailable` 不得降级为内置规则或空规则。`scanContent` 内部异常由服务转换为 `state: 'unavailable'`，不得抛出后让调用方放行。
+- `ruleSetVersion` 由策略服务按以下公式计算并作为不透明值返回（邮件插件不读取编译后的正则对象）：
+  `ruleSetVersion = "sha256:" + SHA-256(JCS({ schema: "heluo.policy.content-rules.v1", orgPolicyDigest: orgPolicy.state === "verified" ? orgPolicy.digest : null, rules: compiled.rules.map(r => ({ id: r.id, severity: r.severity, source: r.source, pattern: r.regex.source, flags: r.regex.flags, pathPatterns: (r.pathRegexes ?? []).map(p => p.source) })) }))`。
+- M1-P 实现与契约测试由策略组独立 PR 合入；未合入前邮件插件不得以测试替身替代生产 DLP，也不得宣称 Stage 1 DLP 完成。
 
 ### 7.2 发送内容检查
 
-- 输入是 Host 从数据库读取的完整当前草稿快照 `{ subject, text }`；发前先校验 `Buffer.byteLength(subject, 'utf8') + Buffer.byteLength(text, 'utf8') <= MAX_PAYLOAD_BYTES`（`262144`），超限直接拒绝。
-- 调用 `scanPayloads(compiled.rules, [{ field: 'subject', text: subject }, { field: 'text', text: text }], { maxBytes: MAX_PAYLOAD_BYTES })`：
+- 输入是 Host 从数据库读取的完整当前草稿快照 `{ subject, text }`；发前先调用 `ctx.policy.contentScanInfo()`：若 `state` 为 `invalid`/`unavailable` 或 `maxPayloadBytes` 非正整数 → `SAFETY_UNAVAILABLE`；再校验 `Buffer.byteLength(subject, 'utf8') + Buffer.byteLength(text, 'utf8') <= maxPayloadBytes`，超限直接拒绝。
+- 调用 `ctx.policy.scanContent([{ field: 'subject', text: subject }, { field: 'text', text: text }])`：
+  - 返回 `state` 非 `verified`/`absent` → `SAFETY_UNAVAILABLE`（fail-closed）；
   - `hard` 非空 → `DLP_BLOCKED`；
-  - `skipped` 非空（共享包规范枚举为 `'binary-skipped' | 'truncated' | 'redaction-unknown'`）或执行异常 → `SAFETY_UNAVAILABLE`（fail-closed）；
-  - `confirm` 非空且无 hard/skipped → `DLP_CONFIRM_REQUIRED`，与受保护收件人命中合并进入同一个 `mail_send_confirmation`，仅向 UI 返回 `redactExcerpt` 脱敏摘录；
+  - `skipped` 非空（规范枚举 `'binary-skipped' | 'truncated' | 'redaction-unknown'`）或 `truncated === true` 或执行异常 → `SAFETY_UNAVAILABLE`（fail-closed）；
+  - `confirm` 非空且无 hard/skipped → `DLP_CONFIRM_REQUIRED`，与受保护收件人命中合并进入同一个 `mail_send_confirmation`，仅向 UI 返回 `findings[].excerpt` 或 `ctx.policy.redactExcerpt` 脱敏摘录；
   - `soft` 仅记录类别计数。
 - 受保护收件人与 DLP 在同一 `SendGate` 事务阶段求值；需确认时生成唯一 `confirmationId`（TTL 5 分钟、单次消费），用户仅在 Host UI 点击确认后经 `POST /confirmations/:id/confirm` 创建作业。
 
@@ -519,15 +534,15 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 | --- | --- | --- | --- | --- |
 | `pending_undo` | 待发送（可撤销） | 建作业且 `cancelBefore > now` | `ready` / `cancelled` / `expired_unsent` | 不产生网络请求；`cancelBefore = created_at + undoDelayMs`，`dispatch_before = cancelBefore + 60s`（防系统休眠唤醒后静默延迟补发） |
 | `ready` | 准备投递 | 初始窗口为 0 或到期事务 | `sending` / `failed_known` / `expired_unsent` | 领取前校验 `now <= dispatch_before`（超时转 `expired_unsent`）并实时复核 IAM、账号绑定、组织策略与规则版本（任一不通过直接转 `failed_known`，不调用投递） |
-| `sending` | 投递中 | 领取事务原子更新并写入 `mail_send_attempt`（含 `claim_token` 与预生成 `attempt_correlation_id`）后调用投递 | `sent` / `failed_known` / `sent_unknown` | 写回结果必须携带 `WHERE job_id = ? AND state = 'sending'` 并校验 `claim_token` 匹配；进程崩溃遗留 `sending` 在重启恢复时投影为 `sent_unknown` |
+| `sending` | 投递中 | 领取事务原子更新并写入 `mail_send_attempt`（含 `account_id`、`claim_token` 与预生成 `attempt_correlation_id`）后调用投递 | `sent` / `failed_known` / `sent_unknown` | 写回结果必须携带 `WHERE account_id = ? AND job_id = ? AND state = 'sending'` 并校验 `claim_token` 匹配；进程崩溃遗留 `sending` 在重启恢复时投影为 `sent_unknown` |
 | `cancelled` | 已取消发送 | 仅从 `pending_undo` 且 `now < cancelBefore` 原子迁移 | 终态 | 与到期任务竞态至多一方成功；草稿解锁 |
 | `expired_unsent` | 已过期未发送 | 重启时遗留未领取的 `pending_undo`/`ready`，或休眠唤醒超过 `dispatch_before` | 终态 | 证明从未调用投递端口；草稿解锁，由用户显式重新发起 |
 | `failed_known` | 发送失败（未发出） | 投递前实时复核不通过，或传输明确返回服务器未接受且证明未提交 | 终态 | 不掩盖超时/断连；用户可新建草稿重发 |
 | `sent` | 已交邮件服务器 | 投递明确接受并持久化，或对账强证据命中 | 终态 | 仅代表服务器已接受，不代表收件人已读 |
 | `sent_unknown` | 发送结果待确认 | 超时、断连、响应损坏、写回失败或重启遗留 `sending` | 仅强证据 → `sent` | 绝不转 `failed_known`、绝不自动重投；仅在传输支持关联查询时执行有界只读对账 |
 
-- 投递调用前，Host 在同一 `BEGIN IMMEDIATE` 事务内插入 `mail_send_attempt`（预生成 `attempt_correlation_id` 与唯一 `claim_token`）并将 `mail_send_job` 更新为 `sending`，提交后再调用 `DeliveryPort` 一次（透传 `attempt_correlation_id`）。
-- 投递完成后，Host 在同一 `BEGIN IMMEDIATE` 事务中按 `claim_token` 原子写回 `mail_send_attempt.outcome`、`mail_send_job.state`、`mail_sent_evidence`（如有）与审计记录；写回失败不得凭内存补写 `sent`，重启恢复统一按 `sent_unknown` 处理。
+- 投递调用前，Host 在同一 `BEGIN IMMEDIATE` 事务内插入带 `account_id` 的 `mail_send_attempt`（预生成 `attempt_correlation_id` 与唯一 `claim_token`）并将 `mail_send_job` 更新为 `sending`，提交后再调用 `DeliveryPort` 一次（透传 `attempt_correlation_id`）。
+- 投递完成后，Host 在同一 `BEGIN IMMEDIATE` 事务中按 `account_id` 与 `claim_token` 原子写回 `mail_send_attempt.outcome`、`mail_send_job.state`、`mail_sent_evidence`（如有）与审计记录；写回失败不得凭内存补写 `sent`，重启恢复统一按 `sent_unknown` 处理。
 
 ## 9. 配置契约（Host 持久化并下发只读快照）
 
@@ -536,7 +551,7 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 | `mail.sync.intervalSec` | 本地用户设置（`mail_settings`），默认 `60`；允许 `15–3600` 整数 | 后台只读同步间隔 | 下一轮调度生效；非法值拒绝保存 |
 | `mail.oab.syncIntervalSec` | 本地用户设置（`mail_settings`），默认 `21600`（6h）；允许 `3600–86400` 整数，失败退避 `1800` | 低频 OAB 刷新 | M0 不支持或失败时降级纯本地排序 |
 | `mail.send.undoDelayMs` | 本地用户设置（`mail_settings`），默认 `4500`；允许 `0–10000` 整数 | 仅影响新作业 `cancelBefore` | 0 时直接进入 `ready`，不可取消 |
-| `mail.dlp.maxPayloadBytes` | 常量，引用 `@heluo/forge-core-policy/content-rules` `MAX_PAYLOAD_BYTES`（`262144`） | 不可配置、不暴露开关 | 超限或 `skipped` 一律 fail-closed |
+| `mail.dlp.maxPayloadBytes` | 常量，由 `ctx.policy.contentScanInfo().maxPayloadBytes` 返回（当前 `262144`），不由邮件插件导入或硬编码 | 不可配置、不暴露开关 | 超限、`skipped` 或 `truncated` 一律 fail-closed |
 | `mail.protectedPolicy` | Host 内置（`mail_protected_policy`），默认 `ready` 空名单 | 无 TTL | 损坏即阻断，仅经 `reset` 恢复 |
 | `settings.section order` | 固定 `58`（位于 `xiaoyuan: 55` 与 `devops: 60` 之间） | 整数，唯一 | 冲突即显式报错，不静默覆盖 |
 
@@ -545,12 +560,13 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 | ID | 里程碑 | 可观察通过标准 |
 | --- | --- | --- |
 | `V1-M0-01` | M0 | 宿主认证桥获批准版本：受控账号登录/读取/发送、邮箱与 IAM 一致性校验、单飞刷新、响应上限、禁跨域 3xx、会话失效/换号/注销/取消/超时分类均有测试证据；未就绪时 `transport.available = false` |
-| `V1-M1-01` | M1 | 包仅注册真实槽位/路由与 §4.2 allowlist；`scripts/check-generated.mjs`、`tsc --noEmit`、CSS `.fmail-root` 隔离、跨文件导入图与符号所有权静态守卫全部通过；`settings.order = 58`；无 Stage 2–4 延期入口 |
+| `V1-M1-01` | M1 | 包仅注册真实槽位/路由与 §4.2 allowlist；`scripts/check-generated.mjs`、`tsc --noEmit`、CSS `.fmail-root` 隔离、跨文件导入图与符号所有权静态守卫全部通过；`settings.order = 58`；无 Stage 2–4 延期入口；`cordis.patch.yml` 的 `forgeEnterpriseBase` + 精确版本组门在底座缺失/未选择时不导入；`tests/plugin-display-metadata.test.mjs` 通过（中英文 `meta.detail` 与随包 DETAIL 首行匹配） |
 | `V1-M1-02` | M1 | `1280×800` 同屏 ≥5 行且阅读区 ≥68%；`srcdoc` + 白名单 CSP 沙箱阻断脚本/远程图片/点击链接；IME/焦点/纯键盘闭环；`spam`/`unknown` 隔离 |
-| `V1-M1-03` | M1 | 草稿 CAS 与锁定不变量、`draftDigest` 固定向量、受保护默认 `ready` 空策略与 409/reset、`loadOrgPolicy()` `invalid` fail-closed、DLP `hard`/`confirm`/`binary-skipped`/`truncated`/`redaction-unknown`、单一确认入口与 `confirmation_id UNIQUE` |
+| `V1-M1-03` | M1 | 草稿 CAS 与锁定不变量、`draftDigest` 固定向量、受保护默认 `ready` 空策略与 409/reset、`ctx.policy.scanContent` 的 `invalid`/`unavailable` fail-closed、DLP `hard`/`confirm`/`binary-skipped`/`truncated`/`redaction-unknown`、单一确认入口与 `confirmation_id UNIQUE` |
 | `V1-M1-04` | M1 | `undoDelayMs = 0/4500/10000` 取消竞态、`dispatch_before` 防休眠补发、投递前实时复核失败转 `failed_known`、重启不补发、`sending` 崩溃投影 `sent_unknown`、`claim_token` 写回保护、只读对账强证据转 `sent`、软解绑与逆拓扑清理、零正文审计 |
 | `V1-M1-05` | M1 | 全部 15 个错误码 HTTP 状态码映射、输入校验、错误不泄原文/凭据、无真实网络依赖 |
 | `V1-M1-06` | M1 | 14 级排序确定性（含第 10 级 `orgOrder` 与第 14 级 `order`）、30 天半衰期/共现/零输入/组织亲近度、`pinyin-pro` 与 `highlightRanges`、显式绑定、全量判歧义后截断、最小化 OAB 落盘、切号清缓存与无 OAB 降级 |
+| `V1-M1-07` | M1 | M1-P 公开内容扫描端口契约测试通过；邮件插件源码、产物与 `package.json` 无 `@heluo/forge-core-policy` 导入/依赖；`ctx.inject(['policy'])` 缺失或未就绪时拒绝发送且不回退本地规则 |
 | `V1-M2-01` | M2 | M0 批准接口驱动的真实 Coremail 适配器通过同步/读取/发送/取消/未知核对（及可选 OAB 同步）受控测试；通过企业插件市场发布评审 |
 
 ## 11. 待确认表
@@ -560,3 +576,4 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 | `040H-Q1` | `HostCoremailSessionPort` 的版本化接口契约、邮箱与 `ctx.iam` 一致性校验、单飞刷新、响应上限及 3xx 策略发布时间 | 小原 Work 宿主安全组 | M0 准出前 |
 | `040H-Q2` | 目标企业 Coremail 环境是否支持 `folderRole` 垃圾分类、已发送箱关联查询（`attempt_correlation_id` 或 Saved Sent ID）及 OAB 只读接口 | 邮件运维团队 / 宿主安全组 | M0 / M2 联调前 |
 | `040H-Q3` | Host 侧白名单 HTML 净化库最终选型（`sanitize-html` 或 `DOMPurify` + `linkedom`，须满足零正则解析与许可证合规） | DSH 平台组 | M1 建包前 |
+| `040H-Q4` | M1-P 策略服务公开内容扫描端口（`contentScanInfo`/`scanContent`/`redactExcerpt`）的策略组评审与落地排期 | 策略与审计组 | Stage 1 M1 DLP 开工前 |
