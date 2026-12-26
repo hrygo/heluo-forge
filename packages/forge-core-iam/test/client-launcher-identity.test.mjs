@@ -98,19 +98,30 @@ test('全部字段缺失时回退到占位文案，不渲染空的身份明细�
   assert.equal(find(tree, (node) => node.props?.className === 'fiam-launcher-identity-section'), undefined);
 });
 
-test('展开菜单列出已采集字段的明细，未采集字段不出现', async (t) => {
+test('展开菜单列出已采集字段的明细，去掉与头部重复的姓名行，未采集字段不出现', async (t) => {
   const panel = await launcher(t, baseView({ identity: { name: '张三', workNo: 'A0001', email: EMAIL } }));
-  const section = identitySection(openMenuTree(panel));
-  assert.ok(section, '有画像时应渲染明细区');
+  const menu = openMenuTree(panel);
+  const header = find(menu, (node) => node.props?.className === 'fiam-launcher-menu-header');
+  assert.match(panel.text(header), /张三/);
+  const section = identitySection(menu);
+  assert.ok(section, '有其余画像字段时应渲染明细区');
   const text = panel.text(section);
-  assert.match(text, /姓名/);
-  assert.match(text, /张三/);
+  // 姓名已在菜单头部展示，明细区不得重复出现第二遍姓名。
+  assert.doesNotMatch(text, /姓名|张三/);
   assert.match(text, /工号/);
   assert.match(text, /A0001/);
   assert.match(text, /邮箱/);
   assert.match(text, EMAIL_RE);
   // 没有采集到的字段既不留空行也不显示标签。
   assert.doesNotMatch(text, /部门|OA 账号/);
+});
+
+test('仅有姓名且无其余明细字段时，不渲染空的身份明细区', async (t) => {
+  const panel = await launcher(t, baseView({ identity: { name: '张三' } }));
+  const menu = openMenuTree(panel);
+  const header = find(menu, (node) => node.props?.className === 'fiam-launcher-menu-header');
+  assert.match(panel.text(header), /张三/);
+  assert.equal(identitySection(menu), undefined);
 });
 
 test('明细区不再展示部门路径，即使已采集（#1112）', async (t) => {

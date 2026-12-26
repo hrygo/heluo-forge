@@ -39,7 +39,7 @@ export async function mountPanel(fetch, { open = () => null, navigator, componen
     useState(initial) {
       recordHook('useState');
       const index = cursor++;
-      if (!(index in cells)) cells[index] = initial;
+      if (!(index in cells)) cells[index] = typeof initial === 'function' ? initial() : initial;
       return [cells[index], (next) => { if (closed) lateUpdates++; cells[index] = typeof next === 'function' ? next(cells[index]) : next; }];
     },
     useRef(initial) {

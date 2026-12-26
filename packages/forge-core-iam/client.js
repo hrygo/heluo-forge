@@ -11,6 +11,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const ONBOARDING_KEY = 'forge-iam.onboarding.v1';
     const MODEL_OPTIONS_KEY = 'forge-iam.model-options.v1';
+    const USER_AVATAR_KEY = 'forge-iam.user-avatar.v1';
     const REQUEST_HEADERS = { 'x-forge-iam-request': '1', 'content-type': 'application/json' };
     // Use the host palette so the embedded controls follow light and dark themes.
     const inputStyle = {
@@ -1339,17 +1340,50 @@ window.__ModuleLoader__.load({
       .fiam-launcher-account-avatar {
         box-shadow: 0 2px 8px color-mix(in srgb, var(--dsw-alias-state-business-primary) 26%, transparent);
       }
-      .fiam-guard-icon {
+      .fiam-mosaic-avatar {
         display: block;
         border-radius: 26%;
+        transition: filter 220ms ease, opacity 220ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+        box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-border-l2) 45%, transparent);
+      }
+      .fiam-custom-avatar {
         object-fit: cover;
-        transition: filter 220ms ease, opacity 220ms ease;
+        background: var(--dsw-alias-bg-layer-2);
       }
-      .fiam-guard-icon-muted {
-        filter: saturate(0.42) brightness(0.96);
-        opacity: 0.84;
+      .fiam-avatar-tone-cobalt {
+        --fiam-avatar-base: var(--dsw-alias-state-business-primary);
       }
-      .fiam-launcher-btn:hover .fiam-guard-icon-muted {
+      .fiam-avatar-tone-emerald {
+        --fiam-avatar-base: var(--dsw-alias-state-success-primary);
+      }
+      .fiam-avatar-tone-amber {
+        --fiam-avatar-base: var(--dsw-alias-state-warn-primary);
+      }
+      .fiam-avatar-tone-rose {
+        --fiam-avatar-base: var(--dsw-alias-state-error-primary);
+      }
+      .fiam-avatar-tone-violet {
+        --fiam-avatar-base: color-mix(in srgb, var(--dsw-alias-state-business-primary) 62%, var(--dsw-alias-state-error-primary));
+      }
+      .fiam-avatar-tone-indigo {
+        --fiam-avatar-base: color-mix(in srgb, var(--dsw-alias-state-business-primary) 82%, var(--dsw-alias-state-error-primary));
+      }
+      .fiam-avatar-tone-coral {
+        --fiam-avatar-base: color-mix(in srgb, var(--dsw-alias-state-error-primary) 64%, var(--dsw-alias-state-warn-primary));
+      }
+      .fiam-avatar-tone-teal {
+        --fiam-avatar-base: color-mix(in srgb, var(--dsw-alias-state-success-primary) 58%, var(--dsw-alias-state-business-primary));
+      }
+      .fiam-mosaic-avatar:not(.fiam-custom-avatar) {
+        --fiam-avatar-bg: color-mix(in srgb, var(--fiam-avatar-base) 14%, var(--dsw-alias-bg-layer-1));
+        --fiam-avatar-fg: var(--fiam-avatar-base);
+        --fiam-avatar-accent: color-mix(in srgb, var(--fiam-avatar-base) 55%, var(--dsw-alias-label-primary));
+      }
+      .fiam-mosaic-avatar-muted {
+        filter: saturate(0.32) brightness(0.96);
+        opacity: 0.8;
+      }
+      .fiam-launcher-btn:hover .fiam-mosaic-avatar-muted {
         filter: none;
         opacity: 1;
       }
@@ -1473,15 +1507,227 @@ window.__ModuleLoader__.load({
         margin-bottom: 10px;
         border-bottom: 0.5px solid var(--dsw-alias-border-l3);
       }
-      .fiam-launcher-menu-avatar {
+      @keyframes fiam-picker-in {
+        from { opacity: 0; transform: translateY(-4px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .fiam-sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      .fiam-avatar-toggle-chevron {
+        margin-left: auto;
+        color: var(--dsw-alias-label-tertiary);
+        flex-shrink: 0;
+        transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms ease;
+      }
+      .fiam-avatar-toggle-chevron.is-open {
+        transform: rotate(180deg);
+        color: var(--dsw-alias-state-business-primary);
+      }
+      .fiam-avatar-picker {
+        background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 88%, transparent);
+        border: 0.5px solid var(--dsw-alias-border-l3);
+        border-radius: var(--dsw-radius-lg, 12px);
+        padding: 10px;
+        margin: 4px 0 6px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        animation: fiam-picker-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+      }
+      .fiam-avatar-picker.is-drag-over {
+        border: 1px dashed var(--dsw-alias-state-business-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, var(--dsw-alias-bg-layer-2));
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+      }
+      .fiam-avatar-preview-bar {
         display: flex;
         align-items: center;
-        justify-content: center;
-        width: 38px;
-        height: 38px;
+        gap: 10px;
+        padding: 7px 8px;
+        border-radius: var(--dsw-radius-md, 9px);
+        background: var(--dsw-alias-bg-layer-1);
+        border: 0.5px solid var(--dsw-alias-border-l4);
+      }
+      .fiam-avatar-preview-thumb {
+        width: 40px;
+        height: 40px;
         border-radius: 11px;
-        box-shadow: 0 4px 12px color-mix(in srgb, var(--dsw-alias-state-business-primary) 24%, transparent);
         flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 2px 8px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
+      }
+      .fiam-avatar-preview-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        flex: 1;
+      }
+      .fiam-avatar-preview-title-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .fiam-avatar-preview-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--dsw-alias-label-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .fiam-avatar-preview-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 5px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--dsw-alias-state-business-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
+        flex-shrink: 0;
+      }
+      .fiam-avatar-preview-hint {
+        font-size: 11px;
+        color: var(--dsw-alias-label-secondary);
+        line-height: 1.3;
+      }
+      .fiam-avatar-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 7px;
+      }
+      .fiam-avatar-option {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 4px;
+        border-radius: var(--dsw-radius-md, 9px);
+        border: 1.5px solid var(--dsw-alias-border-l4);
+        background: var(--dsw-alias-bg-layer-1);
+        cursor: pointer;
+        transition: border-color 140ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, background-color 140ms ease;
+      }
+      .fiam-avatar-option:hover:not(:disabled) {
+        border-color: var(--dsw-alias-border-l2);
+        transform: translateY(-1px);
+        box-shadow: 0 3px 8px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
+      }
+      .fiam-avatar-option:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      .fiam-avatar-option:focus-visible {
+        outline: 2px solid var(--dsw-alias-state-business-primary);
+        outline-offset: 1px;
+      }
+      .fiam-avatar-option.is-active {
+        border-color: var(--dsw-alias-state-business-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 7%, var(--dsw-alias-bg-layer-1));
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 20%, transparent);
+      }
+      .fiam-avatar-option-check {
+        position: absolute;
+        top: -4px;
+        right: -4px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--dsw-alias-state-business-primary);
+        color: var(--dsw-alias-bg-layer-1);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 1px 3px color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent);
+        pointer-events: none;
+      }
+      .fiam-avatar-upload-btn {
+        width: 100%;
+        height: 30px;
+        border-radius: var(--dsw-radius-md, 8px);
+        border: 1px dashed color-mix(in srgb, var(--dsw-alias-state-business-primary) 46%, var(--dsw-alias-border-l2));
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 7%, var(--dsw-alias-bg-layer-1));
+        color: var(--dsw-alias-state-business-primary);
+        font: var(--dsw-font-xxs-12);
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 0 10px;
+        transition: border-color 140ms ease, background-color 140ms ease, transform 120ms ease;
+      }
+      .fiam-avatar-upload-btn:hover:not(:disabled) {
+        border-style: solid;
+        border-color: var(--dsw-alias-state-business-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 13%, var(--dsw-alias-bg-layer-1));
+      }
+      .fiam-avatar-upload-btn:focus-visible {
+        outline: 2px solid var(--dsw-alias-state-business-primary);
+        outline-offset: 1px;
+      }
+      .fiam-avatar-upload-btn:disabled {
+        opacity: 0.6;
+        cursor: wait;
+      }
+      .fiam-avatar-picker-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .fiam-avatar-picker-btn {
+        flex: 1;
+        height: 27px;
+        border-radius: var(--dsw-radius-sm, 7px);
+        border: 0.5px solid var(--dsw-alias-border-l3);
+        background: var(--dsw-alias-bg-layer-1);
+        color: var(--dsw-alias-label-primary);
+        font: var(--dsw-font-xxs-12);
+        font-weight: 500;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        padding: 0 8px;
+        transition: border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
+      }
+      .fiam-avatar-picker-btn:hover:not(:disabled) {
+        border-color: var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-button-floating-hover);
+      }
+      .fiam-avatar-picker-btn:focus-visible {
+        outline: 2px solid var(--dsw-alias-state-business-primary);
+        outline-offset: 1px;
+      }
+      .fiam-avatar-picker-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .fiam-avatar-picker-feedback {
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--dsw-alias-state-error-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, var(--dsw-alias-bg-layer-1));
+        border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 28%, transparent);
+        border-radius: var(--dsw-radius-sm, 6px);
+        padding: 5px 8px;
       }
       .fiam-launcher-menu-userinfo {
         display: flex;
@@ -1609,11 +1855,17 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-state-error-primary);
       }
       @media (prefers-reduced-motion: reduce) {
-        .fiam-launcher-menu {
+        .fiam-launcher-menu,
+        .fiam-avatar-picker {
           animation: none;
         }
+        .fiam-mosaic-avatar,
+        .fiam-avatar-toggle-chevron {
+          transition: none;
+        }
         .fiam-launcher-btn:hover .fiam-launcher-avatar-wrap,
-        .fiam-launcher-gear:hover svg {
+        .fiam-launcher-gear:hover svg,
+        .fiam-avatar-option:hover:not(:disabled) {
           transform: none;
         }
       }
@@ -1757,101 +2009,6 @@ window.__ModuleLoader__.load({
     // §3 图标与纯工具
     const interactionStyle = () => h('style', null, interactionStyles);
 
-    // 小原守护（XiaoYuan Guard）子品牌图标，字节与品牌清单 sub-brands/guard/app-icon-64.png 一致。
-    const GUARD_AVATAR = 'data:image/png;base64,'
-      + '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';
-
     // 小原静态角色图标，字节与品牌清单 sizes/app-icon-32.png 一致。
     const ASSISTANT_AVATAR = 'data:image/png;base64,'
       + 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAJLklEQVR42oWXa4xdVRXHf2uffc65j5l777w6M860paW0QAnQCvVZBYwR'
@@ -1890,16 +2047,274 @@ window.__ModuleLoader__.load({
       return h('img', { src: ASSISTANT_AVATAR, alt: '', width: size, height: size, 'aria-hidden': 'true' });
     }
 
-    function IamShieldIcon({ size = 32, grayscale = false }) {
-      return h('img', {
-        src: GUARD_AVATAR,
-        alt: '',
+    // 默认马赛克风格 SVG 用户头像（5×5 左右对称像素阵，3 列镜像展开为 5 列：0=底色 1=主色 2=点缀色）。
+    // 色板统一由宿主语义 Token 派生，预设只保存图形编号、文案与半幅像素阵。
+    const MOSAIC_AVATAR_PRESETS = Object.freeze([
+      Object.freeze({
+        id: 'cobalt', label: '科技蓝',
+        half: [0, 1, 1, 1, 2, 1, 1, 1, 2, 0, 1, 1, 1, 0, 2],
+      }),
+      Object.freeze({
+        id: 'emerald', label: '翡翠绿',
+        half: [1, 0, 1, 1, 2, 0, 0, 1, 1, 1, 1, 2, 0, 1, 0],
+      }),
+      Object.freeze({
+        id: 'amber', label: '琥珀金',
+        half: [0, 1, 2, 1, 1, 0, 1, 2, 1, 0, 1, 0, 1, 1, 2],
+      }),
+      Object.freeze({
+        id: 'violet', label: '紫罗兰',
+        half: [1, 1, 0, 0, 2, 1, 1, 1, 1, 1, 0, 2, 0, 1, 1],
+      }),
+      Object.freeze({
+        id: 'coral', label: '珊瑚橙',
+        half: [0, 0, 1, 1, 1, 2, 1, 2, 1, 1, 0, 1, 0, 1, 0],
+      }),
+      Object.freeze({
+        id: 'teal', label: '青碧色',
+        half: [1, 2, 0, 1, 0, 1, 0, 1, 2, 1, 1, 0, 1, 0, 1],
+      }),
+      Object.freeze({
+        id: 'indigo', label: '靛青蓝',
+        half: [0, 1, 0, 1, 1, 1, 2, 0, 1, 1, 2, 1, 0, 1, 2],
+      }),
+      Object.freeze({
+        id: 'rose', label: '玫瑰红',
+        half: [1, 0, 2, 0, 1, 1, 1, 1, 2, 0, 2, 1, 1, 0, 0],
+      }),
+    ]);
+
+    function hashAvatarSeed(input) {
+      const str = String(input || 'xiaoyuan');
+      let hash = 2166136261;
+      for (let i = 0; i < str.length; i += 1) {
+        hash ^= str.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      return hash >>> 0;
+    }
+
+    function buildSeededMosaicSpec(seedText) {
+      let state = hashAvatarSeed(seedText) || 1;
+      const palette = MOSAIC_AVATAR_PRESETS[state % MOSAIC_AVATAR_PRESETS.length];
+      const half = [];
+      let filled = 0;
+      for (let i = 0; i < 15; i += 1) {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        const bit = (state >>> 28) & 3;
+        const cell = bit === 0 ? 0 : (bit === 3 ? 2 : 1);
+        if (cell !== 0) filled += 1;
+        half.push(cell);
+      }
+      if (filled < 6) {
+        half[1] = 1; half[4] = 2; half[6] = 1; half[7] = 1; half[10] = 2; half[13] = 1;
+      }
+      return { id: `seed:${seedText}`, tone: palette.id, label: '随机马赛克', half };
+    }
+
+    function avatarAccountKey(view) {
+      const subject = typeof view?.subject === 'string' ? view.subject.trim() : '';
+      if (subject) return subject;
+      const principal = typeof view?.principal === 'string' ? view.principal.trim() : '';
+      if (principal) return principal;
+      const name = identityPrimaryName(view, '');
+      return name || 'default';
+    }
+
+    const CUSTOM_AVATAR_PREFIX = 'custom:';
+    const MAX_CUSTOM_AVATAR_FILE_BYTES = 5 * 1024 * 1024;
+    const MAX_CUSTOM_AVATAR_DATA_URL_LENGTH = 260000;
+    const CUSTOM_AVATAR_TARGET_PX = 128;
+    const CUSTOM_AVATAR_MIME_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+    const CUSTOM_AVATAR_ACCEPT = CUSTOM_AVATAR_MIME_TYPES.join(',');
+    const CUSTOM_AVATAR_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/u;
+    const CUSTOM_AVATAR_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/iu;
+
+    function isValidCustomAvatarDataUrl(value) {
+      return typeof value === 'string'
+        && value.length > 0
+        && value.length <= MAX_CUSTOM_AVATAR_DATA_URL_LENGTH
+        && CUSTOM_AVATAR_DATA_URL_RE.test(value);
+    }
+
+    function isSupportedAvatarFile(file) {
+      if (!file || typeof file !== 'object') return false;
+      const mime = typeof file.type === 'string' ? file.type.trim().toLowerCase() : '';
+      if (mime) return CUSTOM_AVATAR_MIME_TYPES.includes(mime);
+      const name = typeof file.name === 'string' ? file.name.trim() : '';
+      return CUSTOM_AVATAR_EXT_RE.test(name);
+    }
+
+    function readFileAsDataUrl(file) {
+      const FileReaderCtor = window.FileReader ?? (typeof FileReader !== 'undefined' ? FileReader : null);
+      if (typeof FileReaderCtor !== 'function') {
+        return Promise.reject(new Error('当前环境不支持读取本地图片'));
+      }
+      return new Promise((resolve, reject) => {
+        const reader = new FileReaderCtor();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error('图片读取失败，请重新选择'));
+        };
+        reader.onerror = () => reject(new Error('图片读取失败，请重试'));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function resizeAvatarDataUrl(rawDataUrl) {
+      const ImageCtor = window.Image ?? (typeof Image !== 'undefined' ? Image : null);
+      const doc = window.document ?? (typeof document !== 'undefined' ? document : null);
+      if (typeof ImageCtor !== 'function' || typeof doc?.createElement !== 'function') {
+        return Promise.resolve(rawDataUrl);
+      }
+      return new Promise((resolve, reject) => {
+        const img = new ImageCtor();
+        img.onload = () => {
+          try {
+            const width = img.naturalWidth || img.width || 0;
+            const height = img.naturalHeight || img.height || 0;
+            if (width <= 0 || height <= 0) {
+              reject(new Error('无法解析图片尺寸，请更换其他图片'));
+              return;
+            }
+            const canvas = doc.createElement('canvas');
+            if (!canvas || typeof canvas.getContext !== 'function') {
+              resolve(rawDataUrl);
+              return;
+            }
+            canvas.width = CUSTOM_AVATAR_TARGET_PX;
+            canvas.height = CUSTOM_AVATAR_TARGET_PX;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(rawDataUrl);
+              return;
+            }
+            const side = Math.min(width, height);
+            const sx = (width - side) / 2;
+            const sy = (height - side) / 2;
+            ctx.imageSmoothingEnabled = true;
+            if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(img, sx, sy, side, side, 0, 0, CUSTOM_AVATAR_TARGET_PX, CUSTOM_AVATAR_TARGET_PX);
+            const candidates = [
+              () => canvas.toDataURL('image/webp', 0.88),
+              () => canvas.toDataURL('image/jpeg', 0.88),
+              () => canvas.toDataURL('image/png'),
+            ];
+            for (const encode of candidates) {
+              try {
+                const encoded = encode();
+                if (isValidCustomAvatarDataUrl(encoded)) {
+                  resolve(encoded);
+                  return;
+                }
+              } catch { }
+            }
+            resolve(rawDataUrl);
+          } catch {
+            resolve(rawDataUrl);
+          }
+        };
+        img.onerror = () => reject(new Error('图片已损坏或格式不受支持，请更换图片'));
+        img.src = rawDataUrl;
+      });
+    }
+
+    async function readAvatarImageFile(file) {
+      if (!file || typeof file !== 'object') {
+        throw new Error('请选择要上传的图片文件');
+      }
+      if (!isSupportedAvatarFile(file)) {
+        throw new Error('仅支持 PNG、JPG、WebP 或 GIF 格式图片');
+      }
+      if (typeof file.size === 'number' && file.size > MAX_CUSTOM_AVATAR_FILE_BYTES) {
+        throw new Error('图片过大，请选择 5 MB 以内的图片');
+      }
+      const rawDataUrl = await readFileAsDataUrl(file);
+      const processed = await resizeAvatarDataUrl(rawDataUrl);
+      if (!isValidCustomAvatarDataUrl(processed)) {
+        throw new Error('图片格式不受支持或压缩后体积超限，请更换图片');
+      }
+      return `${CUSTOM_AVATAR_PREFIX}${processed}`;
+    }
+
+    function resolveUserAvatarSpec(view, storedChoice) {
+      if (typeof storedChoice === 'string' && storedChoice.trim()) {
+        const choice = storedChoice.trim();
+        if (choice.startsWith(CUSTOM_AVATAR_PREFIX)) {
+          const dataUrl = choice.slice(CUSTOM_AVATAR_PREFIX.length);
+          if (isValidCustomAvatarDataUrl(dataUrl)) {
+            return { id: 'custom', kind: 'custom', label: '自定义图片', src: dataUrl, choice };
+          }
+        }
+        if (choice.startsWith('preset:')) {
+          const preset = MOSAIC_AVATAR_PRESETS.find((item) => item.id === choice.slice(7));
+          if (preset) return { ...preset, kind: 'preset', choice };
+        }
+        if (choice.startsWith('seed:') && choice.length > 5) {
+          return { ...buildSeededMosaicSpec(choice.slice(5)), kind: 'seed', choice };
+        }
+      }
+      const key = avatarAccountKey(view);
+      const preset = MOSAIC_AVATAR_PRESETS[hashAvatarSeed(key) % MOSAIC_AVATAR_PRESETS.length];
+      return { ...preset, kind: 'preset', choice: `preset:${preset.id}`, isDefault: true };
+    }
+
+    function generateRandomAvatarChoice(currentChoice) {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const rand = Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0');
+        const next = `seed:${rand}`;
+        if (next !== currentChoice) return next;
+      }
+      return `seed:${Date.now().toString(16)}`;
+    }
+
+    function UserMosaicAvatar({ spec, size = 32, grayscale = false }) {
+      const active = spec || MOSAIC_AVATAR_PRESETS[0];
+      if (active.kind === 'custom' && isValidCustomAvatarDataUrl(active.src)) {
+        return h('img', {
+          src: active.src,
+          alt: '',
+          width: size,
+          height: size,
+          draggable: false,
+          'aria-hidden': 'true',
+          'data-avatar-id': 'custom',
+          className: grayscale
+            ? 'fiam-mosaic-avatar fiam-custom-avatar fiam-mosaic-avatar-muted'
+            : 'fiam-mosaic-avatar fiam-custom-avatar',
+          style: { width: size, height: size },
+        });
+      }
+      const tiles = [];
+      const toneId = active.tone || active.id;
+      for (let row = 0; row < 5; row += 1) {
+        for (let col = 0; col < 5; col += 1) {
+          const srcCol = col <= 2 ? col : 4 - col;
+          const tone = active.half[row * 3 + srcCol];
+          if (!tone) continue;
+          tiles.push(h('rect', {
+            key: `${row}-${col}`,
+            x: 3.7 + col * 5,
+            y: 3.7 + row * 5,
+            width: 4.6,
+            height: 4.6,
+            rx: 0.9,
+            fill: tone === 2 ? 'var(--fiam-avatar-accent)' : 'var(--fiam-avatar-fg)',
+          }));
+        }
+      }
+      return h('svg', {
+        viewBox: '0 0 32 32',
         width: size,
         height: size,
-        draggable: false,
+        role: 'img',
         'aria-hidden': 'true',
-        className: grayscale ? 'fiam-guard-icon fiam-guard-icon-muted' : 'fiam-guard-icon',
-      });
+        'data-avatar-id': active.id,
+        className: `fiam-mosaic-avatar fiam-avatar-tone-${toneId}${grayscale ? ' fiam-mosaic-avatar-muted' : ''}`,
+      },
+        h('rect', { x: 0, y: 0, width: 32, height: 32, rx: 8, fill: 'var(--fiam-avatar-bg)' }),
+        ...tiles,
+      );
     }
 
     function GearIcon({ size = 16 }) {
@@ -2864,13 +3279,13 @@ window.__ModuleLoader__.load({
 
     // §8 本地存储
     // 键名、序列化与失败兜底都收在这里，其余代码不直接访问浏览器存储。
-    // 存储不可用（硬化环境）时读操作给默认值、写操作静默跳过，会话保持可用且不回落到文件。
+    // 存储不可用或配额不足时，读操作返回默认值、写操作捕获异常并返回 false，由需要持久化确认的调用方显式报错。
     function createClientStore() {
       const read = (key) => {
         try { return window.localStorage.getItem(key); } catch { return null; }
       };
       const write = (key, value) => {
-        try { window.localStorage.setItem(key, value); } catch { /* 存储不可用时静默跳过 */ }
+        try { window.localStorage.setItem(key, value); return true; } catch { /* localStorage 不可用或配额满时交由调用方处理 */ return false; }
       };
       const remove = (key) => {
         try { window.localStorage.removeItem(key); } catch { /* 同上 */ }
@@ -2891,6 +3306,10 @@ window.__ModuleLoader__.load({
         modelOptions: {
           read: () => readObject(MODEL_OPTIONS_KEY, {}),
           write: (next) => write(MODEL_OPTIONS_KEY, JSON.stringify(next)),
+        },
+        avatar: {
+          read: () => readObject(USER_AVATAR_KEY, {}),
+          write: (next) => write(USER_AVATAR_KEY, JSON.stringify(next)),
         },
         models: {
           read(key) {
@@ -6061,7 +6480,12 @@ window.__ModuleLoader__.load({
       });
     }
     function IamLauncherMenu(props) {
-      const { view, writeState, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose } = props;
+      const {
+        view, writeState, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose,
+        avatarSpec, avatarPickerOpen, avatarError, avatarUploading, avatarDragging, avatarFileInputRef,
+        onToggleAvatarPicker, onSelectAvatar, onRandomAvatar, onUploadAvatarFile,
+        onTriggerAvatarUpload, onAvatarDragOver, onAvatarDragLeave, onAvatarDrop,
+      } = props;
       const isSignedIn = deriveSessionUi(view).ready;
       const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
       const gwState = gatewayUi.state;
@@ -6071,9 +6495,20 @@ window.__ModuleLoader__.load({
         : writeState === 'unknown' ? '保存结果待核对'
             : gwConfigured ? '已就绪' : gatewayLabel(gwState, '状态待核对');
       const principalName = identityPrimaryName(view);
-      const identityRows = identityDetailRows(view);
+      // 菜单头部已展示主身份名（通常为姓名），明细区去掉与之重复的「姓名」行。
+      const identityRows = identityDetailRows(view).filter(
+        (row) => !(row.key === 'name' && row.value === principalName),
+      );
 
       // Professional Feather/Lucide-style micro SVGs
+      const avatarGridSvg = h('svg', {
+        viewBox: '0 0 16 16', width: 15, height: 15, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', className: 'fiam-launcher-item-icon',
+      },
+        h('rect', { x: 2.2, y: 2.2, width: 4.8, height: 4.8, rx: 1 }),
+        h('rect', { x: 9, y: 2.2, width: 4.8, height: 4.8, rx: 1 }),
+        h('rect', { x: 2.2, y: 9, width: 4.8, height: 4.8, rx: 1 }),
+        h('rect', { x: 9, y: 9, width: 4.8, height: 4.8, rx: 1 }),
+      );
       const settingsSvg = h('svg', {
         viewBox: '0 0 16 16', width: 15, height: 15, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', className: 'fiam-launcher-item-icon',
       },
@@ -6107,11 +6542,8 @@ window.__ModuleLoader__.load({
         'aria-label': '企业身份与控制台',
         onClick: (e) => e.stopPropagation(),
       },
-        // 小原守护身份卡头
+        // 身份卡头（不重复渲染头像图标）
         h('div', { className: 'fiam-launcher-menu-header' },
-          h('div', { className: 'fiam-launcher-menu-avatar', 'aria-hidden': 'true' },
-            h(IamShieldIcon, { size: 38, grayscale: !isSignedIn }),
-          ),
           h('div', { className: 'fiam-launcher-menu-userinfo' },
             h('div', { className: 'fiam-launcher-menu-username', title: isSignedIn ? principalName : '企业账号' },
               isSignedIn ? principalName : '企业账号'),
@@ -6164,6 +6596,120 @@ window.__ModuleLoader__.load({
         ),
         // Action List
         h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 } },
+          isSignedIn ? h('button', {
+            type: 'button',
+            className: 'fiam-launcher-menu-item',
+            'aria-expanded': Boolean(avatarPickerOpen),
+            onClick: onToggleAvatarPicker,
+          },
+            avatarGridSvg,
+            h('span', null, '更换用户头像'),
+            h('svg', {
+              viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.7,
+              strokeLinecap: 'round', strokeLinejoin: 'round',
+              className: `fiam-avatar-toggle-chevron${avatarPickerOpen ? ' is-open' : ''}`,
+              'aria-hidden': 'true',
+            }, h('path', { d: 'M4.5 6.5L8 10l3.5-3.5' })),
+          ) : null,
+          isSignedIn && avatarPickerOpen ? h('div', {
+            className: `fiam-avatar-picker${avatarDragging ? ' is-drag-over' : ''}`,
+            role: 'region',
+            'aria-label': '选择或上传用户头像',
+            onDragOver: onAvatarDragOver,
+            onDragLeave: onAvatarDragLeave,
+            onDrop: onAvatarDrop,
+          },
+            h('input', {
+              ref: avatarFileInputRef,
+              type: 'file',
+              accept: CUSTOM_AVATAR_ACCEPT,
+              className: 'fiam-sr-only',
+              'aria-label': '上传自定义头像图片',
+              disabled: Boolean(avatarUploading),
+              onChange: (e) => {
+                const file = e?.target?.files?.[0] ?? null;
+                if (e?.target) e.target.value = '';
+                if (file) onUploadAvatarFile?.(file);
+              },
+            }),
+            h('div', { className: 'fiam-avatar-preview-bar' },
+              h('div', { className: 'fiam-avatar-preview-thumb', 'aria-hidden': 'true' },
+                h(UserMosaicAvatar, { spec: avatarSpec, size: 40 }),
+              ),
+              h('div', { className: 'fiam-avatar-preview-meta' },
+                h('div', { className: 'fiam-avatar-preview-title-row' },
+                  h('span', { className: 'fiam-avatar-preview-title' }, avatarSpec?.label || '默认头像'),
+                  avatarSpec?.isDefault ? h('span', { className: 'fiam-avatar-preview-badge' }, '默认')
+                    : avatarSpec?.kind === 'custom' ? h('span', { className: 'fiam-avatar-preview-badge' }, '自定义')
+                      : avatarSpec?.kind === 'seed' ? h('span', { className: 'fiam-avatar-preview-badge' }, '随机')
+                        : null,
+                ),
+                h('span', { className: 'fiam-avatar-preview-hint' },
+                  avatarDragging ? '松开即可设为当前头像' : '支持预设马赛克、随机或拖入图片'),
+              ),
+            ),
+            h('div', { className: 'fiam-avatar-grid' },
+              ...MOSAIC_AVATAR_PRESETS.map((preset) => {
+                const choice = `preset:${preset.id}`;
+                const active = avatarSpec?.choice === choice;
+                return h('button', {
+                  key: preset.id,
+                  type: 'button',
+                  className: `fiam-avatar-option${active ? ' is-active' : ''}`,
+                  title: preset.label,
+                  'aria-label': `选择头像：${preset.label}`,
+                  'aria-pressed': active,
+                  disabled: Boolean(avatarUploading),
+                  onClick: () => onSelectAvatar?.(choice),
+                },
+                  h(UserMosaicAvatar, { spec: preset, size: 34 }),
+                  active ? h('span', { className: 'fiam-avatar-option-check', 'aria-hidden': 'true' },
+                    h('svg', { viewBox: '0 0 12 12', width: 8, height: 8, fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+                      h('path', { d: 'M2.5 6.2L5 8.7L9.5 3.5' }),
+                    ),
+                  ) : null,
+                );
+              }),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'fiam-avatar-upload-btn',
+              disabled: Boolean(avatarUploading),
+              onClick: onTriggerAvatarUpload,
+            },
+              h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                h('path', { d: 'M8 10.5V3.5M5.2 6.2L8 3.4l2.8 2.8' }),
+                h('path', { d: 'M2.5 11.2v1.3a1 1 0 001 1h9a1 1 0 001-1v-1.3' }),
+              ),
+              h('span', null, avatarUploading ? '正在处理图片…' : (avatarSpec?.kind === 'custom' ? '更换自定义图片' : '上传自定义图片')),
+            ),
+            h('div', { className: 'fiam-avatar-picker-actions' },
+              h('button', {
+                type: 'button',
+                className: 'fiam-avatar-picker-btn',
+                disabled: Boolean(avatarUploading),
+                onClick: onRandomAvatar,
+              },
+                h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                  h('path', { d: 'M11.5 2.5h2v2M2.5 11.5h2.2l5.8-7H13.5M11.5 13.5h2v-2M2.5 4.5h2.2l1.6 2M9.2 9.8l1.3 1.7H13.5' }),
+                ),
+                h('span', null, '随机换一个'),
+              ),
+              h('button', {
+                type: 'button',
+                className: 'fiam-avatar-picker-btn',
+                disabled: Boolean(avatarSpec?.isDefault || avatarUploading),
+                onClick: () => onSelectAvatar?.(null),
+              },
+                h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                  h('path', { d: 'M3.2 7.5A4.8 4.8 0 118 12.8a4.7 4.7 0 01-3.3-1.4' }),
+                  h('path', { d: 'M3.2 4.2v3.3h3.3' }),
+                ),
+                h('span', null, '恢复默认'),
+              ),
+            ),
+            avatarError ? h('div', { className: 'fiam-avatar-picker-feedback', role: 'alert' }, avatarError) : null,
+          ) : null,
           statsAvailable && view?.personalStats && isSignedIn && openSettings ? h('button', {
             type: 'button', className: 'fiam-launcher-menu-item',
             onClick: () => { onClose(); openSettings('forge-my-stats'); },
@@ -6206,6 +6752,14 @@ window.__ModuleLoader__.load({
         updateView(next);
       };
       const [menuOpen, setMenuOpen] = React.useState(false);
+      const [avatarPickerOpen, setAvatarPickerOpen] = React.useState(false);
+      const [avatarMap, setAvatarMap] = React.useState(() => clientStore.avatar.read());
+      const avatarMapRef = React.useRef(avatarMap);
+      const [avatarError, setAvatarError] = React.useState('');
+      const [avatarUploading, setAvatarUploading] = React.useState(false);
+      const avatarUploadingRef = React.useRef(false);
+      const [avatarDragging, setAvatarDragging] = React.useState(false);
+      const avatarFileInputRef = React.useRef(null);
       const [notice, setNotice] = React.useState(null);
       const [confirmSignOut, setConfirmSignOut] = React.useState(false);
       const [signingOut, setSigningOut] = React.useState(false);
@@ -6266,6 +6820,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (isSignedIn) return;
         setMenuOpen(false);
+        setAvatarPickerOpen(false);
         setConfirmSignOut(false);
       }, [isSignedIn]);
 
@@ -6274,12 +6829,14 @@ window.__ModuleLoader__.load({
         const onDocClick = (e) => {
           if (rootRef.current && !rootRef.current.contains(e.target)) {
             setMenuOpen(false);
+            setAvatarPickerOpen(false);
             setConfirmSignOut(false);
           }
         };
         const onKey = (e) => {
           if (e.key === 'Escape') {
             setMenuOpen(false);
+            setAvatarPickerOpen(false);
             setConfirmSignOut(false);
             mainBtnRef.current?.focus?.();
           }
@@ -6369,6 +6926,75 @@ window.__ModuleLoader__.load({
 
       const rootClassName = `fiam-launcher-root forge-iam-ui${wide ? '' : ' fiam-launcher-rail'}`;
       const principalName = identityPrimaryName(view);
+      const accountKey = avatarAccountKey(view);
+      const avatarSpec = resolveUserAvatarSpec(view, isSignedIn ? avatarMap[accountKey] : null);
+      const persistAvatarChoice = (choice) => {
+        setAvatarError('');
+        const next = { ...avatarMapRef.current };
+        if (choice === null) delete next[accountKey];
+        else next[accountKey] = choice;
+        if (!clientStore.avatar.write(next)) {
+          const msg = '本地存储空间不足，头像保存失败';
+          setAvatarError(msg);
+          showNotice(msg, 3000);
+          return false;
+        }
+        avatarMapRef.current = next;
+        setAvatarMap(next);
+        const noticeText = choice === null
+          ? '已恢复默认头像'
+          : (typeof choice === 'string' && choice.startsWith(CUSTOM_AVATAR_PREFIX) ? '已设为自定义头像' : '头像已更新');
+        showNotice(noticeText, 1800);
+        return true;
+      };
+      const onSelectAvatar = (choice) => {
+        if (avatarUploadingRef.current) return false;
+        return persistAvatarChoice(choice);
+      };
+      const onRandomAvatar = () => {
+        onSelectAvatar(generateRandomAvatarChoice(avatarSpec.choice));
+      };
+      const onUploadAvatarFile = async (file) => {
+        if (avatarUploadingRef.current) return;
+        avatarUploadingRef.current = true;
+        setAvatarError('');
+        setAvatarUploading(true);
+        try {
+          const choice = await readAvatarImageFile(file);
+          persistAvatarChoice(choice);
+        } catch (err) {
+          const msg = err instanceof Error && err.message ? err.message : '图片上传失败，请重试';
+          setAvatarError(msg);
+          showNotice(msg, 3200);
+        } finally {
+          avatarUploadingRef.current = false;
+          setAvatarUploading(false);
+        }
+      };
+      const onTriggerAvatarUpload = () => {
+        if (avatarUploadingRef.current) return;
+        setAvatarError('');
+        avatarFileInputRef.current?.click?.();
+      };
+      const onAvatarDragOver = (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        if (avatarUploadingRef.current) return;
+        if (!avatarDragging) setAvatarDragging(true);
+      };
+      const onAvatarDragLeave = (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        setAvatarDragging(false);
+      };
+      const onAvatarDrop = (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        setAvatarDragging(false);
+        if (avatarUploadingRef.current) return;
+        const file = e?.dataTransfer?.files?.[0] ?? null;
+        if (file) void onUploadAvatarFile(file);
+      };
       // 收起态的 tooltip 明细与展开态同一道 isSignedIn 门（评审 P2）：过期会话
       // 的身份不进任何文案，避免「未登录」状态提示与旧画像同屏并存。
       const identityDetail = sessionUi.ready ? identityTooltipDetail(view) : '';
@@ -6397,7 +7023,7 @@ window.__ModuleLoader__.load({
             className: `fiam-launcher-avatar-wrap${isSignedIn ? ' fiam-launcher-account-avatar' : ''}`,
             'aria-hidden': 'true',
           },
-            h(IamShieldIcon, { size: wide ? 32 : 34, grayscale: !isSignedIn }),
+            h(UserMosaicAvatar, { spec: avatarSpec, size: wide ? 32 : 34, grayscale: !isSignedIn }),
             h('span', { className: `fiam-launcher-dot ${status.dotClass}` }),
           ),
           wide ? h('div', { className: 'fiam-launcher-details' },
@@ -6432,7 +7058,21 @@ window.__ModuleLoader__.load({
           signingOut,
           notice,
           openSettings,
-          onClose: () => setMenuOpen(false),
+          avatarSpec,
+          avatarPickerOpen,
+          avatarError,
+          avatarUploading,
+          avatarDragging,
+          avatarFileInputRef,
+          onToggleAvatarPicker: () => { setAvatarError(''); setAvatarDragging(false); setAvatarPickerOpen((open) => !open); },
+          onSelectAvatar,
+          onRandomAvatar,
+          onUploadAvatarFile,
+          onTriggerAvatarUpload,
+          onAvatarDragOver,
+          onAvatarDragLeave,
+          onAvatarDrop,
+          onClose: () => { setMenuOpen(false); setAvatarPickerOpen(false); setAvatarError(''); setAvatarDragging(false); },
         }) : null,
       );
     }
