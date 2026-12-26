@@ -1278,7 +1278,8 @@ export function buildEmployeePackage(input) {
 
     // The build checks itself before it packages: every secret it received, as plaintext,
     // must be nowhere in what it is about to ship. Below this point only key names are used.
-    const fetchedSkillDirs = (desktopExtensions ?? []).flatMap(({ package: pkg }) => {
+    const fetchedSkillDirs = (desktopExtensions ?? []).flatMap(({ package: pkg, disabled }) => {
+      if (disabled) return [];
       if (pkg === EGM_ENTRY) return [{ bundle: 'forge-plugin-egm', dir: join(staging, 'egm-upstream'), layout: 'skills-subdir' }];
       if (pkg === PPT_REPORT_ENTRY) return [{ bundle: 'forge-plugin-ppt-report', dir: join(staging, 'ppt-report-upstream'), layout: 'root-skill' }];
       return [];

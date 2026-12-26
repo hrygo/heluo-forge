@@ -7,7 +7,7 @@
 | 文档编号 | CORP-DSH-DESIGN-042 |
 | 文档名称 | 常驻上下文 FinOps 门禁设计 |
 | 版本 | V1.4.0 |
-| 文档状态 | 草案（已完成五轮 EGM 评审与验收标准冻结，待实现） |
+| 文档状态 | 评审稿（阶段 1–4 工程门禁与 9 包纯抽离已落地并固化 mode: "enforced"，待审核批准转生效） |
 | 密级 | — |
 | 编制 | hrygo |
 | 负责 | hrygo |
@@ -39,7 +39,7 @@
 
 - **统一采集与双段硬门禁**：全部 9 个注册聊天工具的包统一导出无副作用子路径 `./resident-context`（`apply(ctx)` 消费同一份 spec）。门禁拆分为两段：（1）**PR 静态源码段**由根目录零依赖脚本 `scripts/check-resident-context.mjs` 纯离线执行，直接 `import` 采集 9 个工具包并扫描仓库内静态 `packages/*/skills/*/SKILL.md` frontmatter（`skills.repoStatic` 子桶），接入 `check:static`；（2）**发版 Post-Fetch 制品段**在 `scripts/build-employee-package.mjs` 完成 `forge-plugin-egm` / `forge-plugin-ppt-report` 上游技能落盘（`skills.fetchedUpstream` 子桶）后，按 `deploy/build.json` 真实拓扑与分区执行全量双桶绝对预算校验。
 - **纯离线防盲删质量对冲**：鉴于无法获取线上遥测数据，质量兜底全部收敛在 CI/PR 离线侧——将压降手段从“删字”转为“冷热分层”（常驻热层保留触发条件、反面边界与最小强类型契约，长示例、复杂排错指南与结构化参数错误提示下沉至冷层），在 `.agents/skills/review-forge-pr/SKILL.md` 中挂载 **6 项可证伪的 Pass/Fail 结构化审计条例（5 项 P1 阻塞 + 1 项 P2 建议）**，并配套 `>= 15 条` 离线高频工具调用黄金回归集。
-- **限期收敛与渐进引导**：阶段 1 通过 `mode: "bootstrap"` 与 `pendingMigrationPackages` 同口径差值（Matched-Set Delta）解除循环自举死锁；窗口期内完成全量 8 包基线采集与存量压降；`2027-01-10T23:59:59+08:00` 到期后零豁免，常规发版与热修统一硬阻断，任一已启用制品 Profile 或待打包插件超标时 `build-employee-package.mjs` 整包构建失败。
+- **限期收敛与渐进引导**：阶段 1 通过 `mode: "bootstrap"` 与 `pendingMigrationPackages` 同口径差值（Matched-Set Delta）解除循环自举死锁；窗口期内完成全量 9 包基线采集与存量压降；`2027-01-10T23:59:59+08:00` 到期后零豁免，常规发版与热修统一硬阻断，任一已启用制品 Profile 或待打包插件超标时 `build-employee-package.mjs` 整包构建失败。
 
 ### 为什么要迁移与迁移什么
 
@@ -80,7 +80,7 @@ flowchart LR
 1. **全量常驻资产按真实拓扑纳管**：覆盖仓库内全部 9 个注册聊天工具的包、仓库静态 `packages/*/skills/*/SKILL.md`（`repoStatic`），以及 `build-employee-package.mjs` 构建期拉取的上游技能包（`forge-plugin-egm`、`forge-plugin-ppt-report`，`fetchedUpstream`）；仓库研发自用的 `.agents/skills/` 不随员工制品分发，不计入员工制品预算；`forge-plugin-desktop-actions` 经核查含 0 处 `ctx.tools.register(...)` 与 0 个 `SKILL.md`，显式归档为零常驻开销包。
 2. **经济性与稳定性双指标受控**：以版本锁定的离线加权 token 估算（`weighted-v1`，码点级迭代）替代纯字符计数，同时校验确定性排序与动态字符串禁令以保护 KV-Cache 前缀命中率；CI 硬门禁直接锚定按 `deploy/build.json` 分区固化的制品双桶绝对上限（`tools` / `skills` 配比容差校验和为 `1.0`，默认 `0.85` / `0.15`，`skills` 桶内进一步拆分 `repoStatic` 与 `fetchedUpstream` 独立子上限）及每包固定绝对上限 `packageBudgets`（弹性公式 `B_base + k * tool_count` 仅作 Day 2 初始定额推导参考，不作为 CI 自动上浮公式）。
 3. **精确归因与本地快速反馈**：CI 与本地命令输出精确到 `pkg -> file -> tool/skill -> field` 的 Top-N 占用及 `Baseline vs PR Delta`，联动检查 TS 包（`forge-plugin-skills-manager`）`scripts/build.mjs` 与 `lib/` 一致性及 Bundle tarball 一致性。
-4. **纯离线防盲删评审闭环**：在 `.agents/skills/review-forge-pr/SKILL.md` 中新增路由条目，挂载 **6 项可证伪的 Pass/Fail 结构化审计条例（5 项 P1 阻塞 + 1 项 P2 建议）**；配套 `>= 15 条` CI 离线高频工具调用黄金回归集（覆盖全部 8 包与 `>= 3` 组易混淆工具对），不依赖任何线上遥测数据。
+4. **纯离线防盲删评审闭环**：在 `.agents/skills/review-forge-pr/SKILL.md` 中新增路由条目，挂载 **6 项可证伪的 Pass/Fail 结构化审计条例（5 项 P1 阻塞 + 1 项 P2 建议）**；配套 `>= 15 条` CI 离线高频工具调用黄金回归集（覆盖全部 9 包与 `>= 3` 组易混淆工具对），不依赖任何线上遥测数据。
 5. **限期清零与绝对零豁免门禁**：`2026-12-26T00:00:00+08:00` 起启动存量整改，`2027-01-10T23:59:59+08:00` 截止；到期后常规发版与热修统一硬阻断、无任何豁免清单或例外通道，超标时 `build-employee-package.mjs` 整包构建失败（退出码 `1`）。
 
 ## Non-Goals
@@ -301,7 +301,7 @@ flowchart LR
   | Phase 1a 骨架落地（Day 1） | `bootstrap`，`now <= deadline` | 列出全部 9 个待迁入包 | 仅 PR-1a 首次落盘 `baseline.json`（含 `skillBundles`）时允许 `--allow-initial-baseline` | 仅校验已填入的非 `null` 上限 |
   | Phase 1b 全量摸底固化（Day 2） | 切换 `enforced`，`now <= deadline` | 仍列出 9 个待迁入包（按单调收缩规则逐步移除） | 本地一次性只读摸底全量 9 包后，将所有正整数预算写入 `budget.json` 并切换 `enforced`（**禁止**使用 `--allow-initial-baseline`） | 全部预算字段必须为正整数（`null`/`<= 0` exit `2`） |
   | Phase 2–3 迁移压降（Day 3–13） | `enforced`，`now <= deadline` | 逐包单调收缩（`currPending ⊆ prevPending`） | **按 Profile 隔离的 Matched-Set Delta**：对每个既有活跃包与技能包（`prevActive ∩ currActive`）严格要求 `newTokens <= prevTokens`；本 PR 新迁入包满足 `addedPackages === removedFromPending`；对每个分区 Profile `P ∈ {office, dev}` 独立要求 `delta(P.staticTotalTokens) <= sum(observedTokens(pkg) for pkg ∈ addedPackages ∩ enabledPackages(P))`（迁入禁用/独立或仅属 `office` 的包对 `dev` Profile 贡献 `0` 允许增量，且允许同 PR 同步压缩既有活跃包） | 存量高于上限时打印剩余天数与字段级缺口（增量仍硬阻断） |
-  | Phase 4 收口（Day 14–15） | `enforced`，`now <= deadline` | 必须为空 `[]` | 全量 8 包 + `skillBundles` 严格单调不增 | 全量 8 包与双分区 Profile 必须达标 |
+  | Phase 4 收口（Day 14–15） | `enforced`，`now <= deadline` | 必须为空 `[]` | 全量 9 包 + `skillBundles` 严格单调不增 | 全量 9 包与双分区 Profile 必须达标 |
   | 到期后绝对冻结（`2027-01-11T00:00:00+08:00` 起） | `enforced`，`now > deadline` | 必须为空 `[]`（非空 exit `2`） | 全量严格单调不增（或经 CODEOWNERS 同步在同 Profile 内调低腾出方 `packageBudgets` 实现净零和） | **全量硬阻断（exit `1`），零豁免、无 P0 热修例外通道** |
 
   - **时间基准与浅克隆防绕过**：CI 默认使用 Runner UTC 时钟与闭区间截止时刻 `deadline`（`2027-01-10T23:59:59+08:00`）比对（`now <= deadline` 为窗口期内，`now > deadline` 进入绝对冻结）；`--now <ISO-8601>` 仅限单测与历史 tag 重建 CI 注入（必须含明确时区偏移，否则 exit `2`）；CI 必须确保 `merge-base` 可达（`fetch-depth: 0` 或显式拉取 base sha），除显式 `--allow-initial-baseline`（仅限 PR-1a `bootstrap` 模式）外 `--base-ref` 不可解析一律 **fail-closed（exit `2`）**；仓库当前尚未配置 `CODEOWNERS`，由 PR-1a 新建 `.github/CODEOWNERS` 将 `config/resident-context-*.json` 纳入审批保护。
@@ -344,7 +344,7 @@ flowchart LR
 
 | 参数 | 说明与适用边界 |
 |---|---|
-| （无参数） | 全量检查全部 8 包与仓库静态 `SKILL.md`，按 `deploy/build.json` 校验所有启用 Profile 静态上限与单包上限，输出 Top-N 归因与 Matched-Set Delta。CI `check:static` 必须使用此全量模式。 |
+| （无参数） | 全量检查全部 9 包与仓库静态 `SKILL.md`，按 `deploy/build.json` 校验所有启用 Profile 静态上限与单包上限，输出 Top-N 归因与 Matched-Set Delta。CI `check:static` 必须使用此全量模式。 |
 | `--pkg <package-dir>` | 仅用于本地开发单包快速反馈（如 `--pkg forge-plugin-skills-manager`），跳过全局 Profile 双桶汇总；**当环境变量 `CI=true` 时传入 `--pkg` 直接报错（退出码 `2`）**。 |
 | `--profile <office\|dev>` | 仅输出指定分区的 Profile 汇总。 |
 | `--json` | 输出机器可读 JSON 报告（PR 静态段显式标注 `scope: "static"`，Post-Fetch 段标注 `scope: "post-fetch"`）。 |
@@ -371,7 +371,7 @@ flowchart LR
 ### 3. 双轨采集过渡（5 个构造包导出 `./resident-context`，3 个内联包由单测产出 Manifest）
 
 - **方案机制**：仅要求已有 `build*Tools` 的 5 个包导出 `./resident-context`，对 `forge-plugin-experts`、`forge-plugin-xiaoyuan`、`forge-core-policy` 3 个内联注册包改由其单测吐出临时文件给门禁读取。
-- **作者否决**：3 个内联包总计仅 4 个工具，抽离为 `./resident-context` 改造成本可控；双轨模式会导致仓库存在两套采集口径并重新引入 mock 债，因此统一在整改窗口内全部 8 包落地 `./resident-context` 纯导出。
+- **作者否决**：3 个内联包总计仅 4 个工具，抽离为 `./resident-context` 改造成本可控；双轨模式会导致仓库存在两套采集口径并重新引入 mock 债，因此统一在整改窗口内全部 9 包落地 `./resident-context` 纯导出。
 
 ### 4. 全局单一字符数上限或引入外部离线 BPE Tokenizer
 
@@ -503,17 +503,17 @@ flowchart LR
 | **G2** | 纯离线零遥测 | `pnpm run check:context` 与全量单测在完全断网环境下可独立跑通，零 HTTP/DNS/Socket 出站、零线上遥测依赖，端到端耗时 `<= 5s` | 断网环境下运行 `pnpm run check:context && node --test tests/resident-context-*.test.mjs` | 退出码非 `0`，硬阻断合并 |
 | **G3** | 窗口与时区严格绑定 | 整改窗口锁定为闭区间 `[2026-12-26T00:00:00+08:00, 2027-01-10T23:59:59+08:00]`（`now <= deadline` 为窗口期内，`now > deadline` 即 `2027-01-11T00:00:00+08:00` 起为绝对冻结）；`--now` 缺时区偏移直接报错 | 固定时钟边界测试（`deadline` 当秒、`deadline + 1s` 与无时区输入） | 越界或非法时区退出码 `1` / `2` |
 | **G4** | 绝对冻结零豁免 | 到期后不存在任何豁免清单、TTL 租约、P0 热修例外通道或 `--skip`/`--waive`/`--force` 绕过参数；`CI=true` 禁止 `--pkg` | 扫描 CLI 参数定义与配置 schema，并注入绕过参数执行负向测试 | 退出码 `1` / `2`，硬阻断合并与制包 |
-| **G5** | KV-Cache 确定性与防绕过 | 连续两次运行及 `TZ=UTC` + 切换 `cwd` 子进程冒烟测试输出 `manifestHash` 100% 字节一致；全部 8 包单测验证 `runtimeSchemaHash === manifestSchemaHash` 与白名单守卫 | 运行 `tests/resident-context-gate.test.mjs` 与各包单测 | 任意漂移或未声明工具即失败 |
+| **G5** | KV-Cache 确定性与防绕过 | 连续两次运行及 `TZ=UTC` + 切换 `cwd` 子进程冒烟测试输出 `manifestHash` 100% 字节一致；全部 9 包单测验证 `runtimeSchemaHash === manifestSchemaHash` 与白名单守卫 | 运行 `tests/resident-context-gate.test.mjs` 与各包单测 | 任意漂移或未声明工具即失败 |
 | **G6** | 默认失败关闭（Fail-Closed） | 缺失/损坏配置或基线、`bucketRatios` 不满足 `0 < tools, skills < 1` 或和不为 `1.0`、`enforced`/到期后存在 `null`/`<= 0` 预算、到期后（`now > deadline`）存在非空 `pendingMigrationPackages`、`--base-ref` 不可解析、畸形 frontmatter 一律非 `0` 退出 | 执行强制负向测试矩阵 `AC-NEG-01..12` | 任何静默跳过或 `exit 0` 均判阻断缺陷 |
 
 ### 2. 分阶段退出门禁表（Phase 1–4 Exit Gates）
 
 | 阶段 | 量化退出判据（全部满足方可进入下一阶段） | 必跑验收命令 | 预期退出码 |
 |---|---|---|---|
-| **阶段 1（Day 1–2）** | 1. PR-1a 完成骨架脚本、初始 `baseline.json`（含 `skillBundles`）、`CORP-DSH-ENG-006` 规范与新建 `.github/CODEOWNERS` 落盘，并刷新 `scripts/ci/docs-lane-manifest.json`；<br>2. PR-1b（Day 2）完成全量 8 包本地只读摸底并切换 `mode: "enforced"`（禁止 `--allow-initial-baseline`），8 包 `packageBudgets`、双分区 `profiles`（含 `repoStatic`/`fetchedUpstream` 子上限）、`maxSingleToolTokens`、`maxSingleSkillTokens` 全部固化为正整数；<br>3. `config/resident-context-*.json` 受 `.github/CODEOWNERS` 保护且未加入 `DSH_L1_SAFE_INPUTS`；<br>4. `check-docs.mjs` 与 `check-docs-lane-guard.mjs` 零报错。 | `pnpm check:docs && node scripts/ci/check-docs-lane-guard.mjs && pnpm run check:context` | `0` |
+| **阶段 1（Day 1–2）** | 1. PR-1a 完成骨架脚本、初始 `baseline.json`（含 `skillBundles`）、`CORP-DSH-ENG-006` 规范与新建 `.github/CODEOWNERS` 落盘，并刷新 `scripts/ci/docs-lane-manifest.json`；<br>2. PR-1b（Day 2）完成全量 9 包本地只读摸底并切换 `mode: "enforced"`（禁止 `--allow-initial-baseline`），9 包 `packageBudgets`、双分区 `profiles`（含 `repoStatic`/`fetchedUpstream` 子上限）、`maxSingleToolTokens`、`maxSingleSkillTokens` 全部固化为正整数；<br>3. `config/resident-context-*.json` 受 `.github/CODEOWNERS` 保护且未加入 `DSH_L1_SAFE_INPUTS`；<br>4. `check-docs.mjs` 与 `check-docs-lane-guard.mjs` 零报错。 | `pnpm check:docs && node scripts/ci/check-docs-lane-guard.mjs && pnpm run check:context` | `0` |
 | **阶段 2（Day 3–6）** | 1. `forge-plugin-skills-manager` 导出 `./resident-context` 并运行 `scripts/build.mjs` 重生成 `lib/`（无需改动 `build.mjs`）；<br>2. `packages/forge-plugin-skills-manager/scripts/check-generated.mjs` SHA-256 校验与 `tsc --noEmit` 通过；<br>3. `skills-manager` 满足 `totalTokens <= packageBudgets['forge-plugin-skills-manager']` 且 `paramUniquenessRatio >= 0.60`（消除 Issue #1323 的 `0.42` 冗余告警）；<br>4. `runtimeSchemaHash === manifestSchemaHash` 与白名单单测通过；<br>5. 已从 `pendingMigrationPackages` 移除。 | `pnpm run check:skills-manager && pnpm run check:context -- --pkg forge-plugin-skills-manager && pnpm run check:context` | `0` |
 | **阶段 3（Day 7–13）** | 1. 其余 7 个工具包全部导出 `./resident-context` 并通过各自 `runtimeSchemaHash === manifestSchemaHash` 与白名单单测；<br>2. 仓库静态 `SKILL.md` 全部满足 `maxSingleSkillTokens` 与 `repoStaticSkillsMaxTokens`；<br>3. `pendingMigrationPackages` 清零（`length === 0`）；<br>4. `check-bundle-tarballs.mjs` 通过。 | `pnpm run check:static && node scripts/check-bundle-tarballs.mjs` | `0` |
-| **阶段 4（Day 14–15）** | 1. 强制测试矩阵 `AC-POS-01..05` 与 `AC-NEG-01..12` 100% 通过；<br>2. `tests/resident-context-golden.test.mjs` `>= 15 条`（覆盖全部 8 包 + `>= 3` 组易混淆工具对）100% 通过；<br>3. `build-employee-package.test.mjs` 验证同步 Post-Fetch 阶段（含 `egm`/`ppt-report`）超标必抛 `RESIDENT_CONTEXT_EXCEEDED` 且退出码 `1`；<br>4. 全量 8 包及 `office`/`dev` 双分区 Profile 全部达标，零 P0/P1 未决项。 | `node --run test:unit && pnpm run check:static && pnpm check:docs` | `0` |
+| **阶段 4（Day 14–15）** | 1. 强制测试矩阵 `AC-POS-01..05` 与 `AC-NEG-01..12` 100% 通过；<br>2. `tests/resident-context-golden.test.mjs` `>= 15 条`（覆盖全部 9 包 + `>= 3` 组易混淆工具对）100% 通过；<br>3. `build-employee-package.test.mjs` 验证同步 Post-Fetch 阶段（含 `egm`/`ppt-report`）超标必抛 `RESIDENT_CONTEXT_EXCEEDED` 且退出码 `1`；<br>4. 全量 9 包及 `office`/`dev` 双分区 Profile 全部达标，零 P0/P1 未决项。 | `node --run test:unit && pnpm run check:static && pnpm check:docs` | `0` |
 
 ### 3. 强制正负向测试矩阵（Mandatory Test Matrix）
 
@@ -521,7 +521,7 @@ flowchart LR
 
 | 用例 ID | 类型 | 关联门禁 | 输入 / 前置条件 | 预期行为 | 退出码 |
 |---|---|---|---|---|---|
-| **AC-POS-01** | 正向 | G1, G2 | 断网环境 + `mode: "enforced"` + 全量 8 包与 `repoStatic` 均 `<=` 上限且 `delta <= 0` | 输出 Top-N 归因与 `scope: "static"` JSON 报告，零出站请求，耗时 `<= 5s` | `0` |
+| **AC-POS-01** | 正向 | G1, G2 | 断网环境 + `mode: "enforced"` + 全量 9 包与 `repoStatic` 均 `<=` 上限且 `delta <= 0` | 输出 Top-N 归因与 `scope: "static"` JSON 报告，零出站请求，耗时 `<= 5s` | `0` |
 | **AC-POS-02** | 正向 | G3 | 注入 `--now 2027-01-10T23:59:59+08:00`（`now <= deadline`）与 `--now 2027-01-11T00:00:00+08:00`（`now > deadline`）且全量达标 | 正确区分窗口期末尾（含当秒）与绝对冻结期，达标输入均通过 | `0` |
 | **AC-POS-03** | 正向 | G5 | 同一提交连续执行 2 次 + 子进程 `TZ=UTC` 切换非仓根 `cwd` 执行 1 次 | `manifestHash` 与 `schemaHash` 100% 字节一致 | `0` |
 | **AC-POS-04** | 正向 | Phase 2–3 | 迁移 PR 将包 `pkg` 移出 `pendingMigrationPackages`（`currPending ⊆ prevPending`），既有活跃包 `delta <= 0` 且各分区 Profile `P` 满足 `delta(P.staticTotalTokens) <= sum(observedTokens(x) for x ∈ added ∩ enabledPackages(P))`（含同 PR 压缩既有包及迁入非 `dev` 包时 `dev` 允许增量为 `0`） | 按 Profile 隔离的 Matched-Set Delta 校验通过，允许渐进迁入 | `0` |

@@ -146,8 +146,13 @@ test('evaluatePolicy enforces closed interval now <= deadline, monotonic shrink,
       dev: { toolsTokens: 90, repoStaticSkillsTokens: 50, staticTotalTokens: 140 },
     },
   };
+  const migrationConfig = (overrides = {}) => baseEnforcedConfig({
+    packageBudgets: { 'pkg-a': 400, 'pkg-b': 400, 'pkg-office-only': 400 },
+    pendingMigrationPackages: ['pkg-other'],
+    ...overrides,
+  });
   const ok = evaluatePolicy({
-    config: baseEnforcedConfig({ pendingMigrationPackages: ['pkg-other'] }),
+    config: migrationConfig(),
     baseline,
     current: validCurr,
     nowMs: DEADLINE_MS,
@@ -165,7 +170,7 @@ test('evaluatePolicy enforces closed interval now <= deadline, monotonic shrink,
     },
   };
   const badCross = evaluatePolicy({
-    config: baseEnforcedConfig({ pendingMigrationPackages: ['pkg-other'] }),
+    config: migrationConfig(),
     baseline,
     current: crossProfileCurr,
     nowMs: DEADLINE_MS,
@@ -176,7 +181,7 @@ test('evaluatePolicy enforces closed interval now <= deadline, monotonic shrink,
 
   // Re-inserting a package into pendingMigrationPackages fails with exitCode 1
   const badPending = evaluatePolicy({
-    config: baseEnforcedConfig({ pendingMigrationPackages: ['pkg-other', 'pkg-new'] }),
+    config: migrationConfig({ pendingMigrationPackages: ['pkg-other', 'pkg-new'] }),
     baseline,
     current: validCurr,
     nowMs: DEADLINE_MS,
@@ -187,7 +192,7 @@ test('evaluatePolicy enforces closed interval now <= deadline, monotonic shrink,
 
   // Exact deadline + 1s switches frozen=true and rejects non-empty pending list with exitCode 2
   const frozenErr = evaluatePolicy({
-    config: baseEnforcedConfig({ pendingMigrationPackages: ['pkg-other'] }),
+    config: migrationConfig(),
     baseline,
     current: validCurr,
     nowMs: DEADLINE_MS + 1000,
@@ -419,5 +424,111 @@ test('CLI enforces KNOWN_TOOL_PACKAGES export requirement even when source does 
     assert.ok(report.violations.some((v) => v.includes('forge-plugin-wps') && v.includes('known tool package must export ./resident-context')));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('evaluatePolicy denies allowedDelta and rejects missing packageBudgets for brand-new packages after pending list is empty', () => {
+  const baseline = {
+    pendingMigrationPackages: [],
+    toolPackages: { 'pkg-a': { totalTokens: 100, items: [] } },
+    skillBundles: {},
+    profiles: {
+      office: { toolsTokens: 100, repoStaticSkillsTokens: 0, staticTotalTokens: 100 },
+      dev: { toolsTokens: 100, repoStaticSkillsTokens: 0, staticTotalTokens: 100 },
+    },
+  };
+  const current = {
+    toolPackages: {
+      'pkg-a': { totalTokens: 100, items: [] },
+      'pkg-rogue': { totalTokens: 50, items: [] },
+    },
+    skillBundles: {},
+    profiles: {
+      office: { toolsTokens: 150, repoStaticSkillsTokens: 0, staticTotalTokens: 150 },
+      dev: { toolsTokens: 100, repoStaticSkillsTokens: 0, staticTotalTokens: 100 },
+    },
+  };
+  const res = evaluatePolicy({
+    config: baseEnforcedConfig({ pendingMigrationPackages: [] }),
+    baseline,
+    current,
+    nowMs: DEADLINE_MS,
+    enabledPackagesByProfile: {
+      office: new Set(['pkg-a', 'pkg-rogue']),
+      dev: new Set(['pkg-a']),
+    },
+  });
+  assert.equal(res.exitCode, 1);
+  assert.ok(res.policyViolations.some((v) => v.includes('profiles.office.staticTotalTokens') && v.includes('allowedDelta +0')));
+  assert.ok(res.policyViolations.some((v) => v.includes('toolPackages.pkg-rogue: missing positive packageBudgets')));
+});
+
+test('CI pull_request shallow checkout without origin/main fails closed with exitCode 2 even without --base-ref', () => {
+  const shallow = mkdtempSync(join(tmpdir(), 'finops-pr-shallow-'));
+  try {
+    const clone = spawnSync('git', ['clone', '--depth=1', `file://${REPO_ROOT}`, shallow], { encoding: 'utf8' });
+    assert.equal(clone.status, 0, clone.stderr);
+    assert.equal(spawnSync('git', ['-C', shallow, 'checkout', '--detach', 'HEAD'], { encoding: 'utf8' }).status, 0);
+    assert.equal(spawnSync('git', ['-C', shallow, 'remote', 'remove', 'origin'], { encoding: 'utf8' }).status, 0);
+    writeFileSync(join(shallow, 'scripts', 'check-resident-context.mjs'), readFileSync(join(REPO_ROOT, 'scripts', 'check-resident-context.mjs')));
+    writeFileSync(join(shallow, 'scripts', 'lib', 'resident-context-policy.mjs'), readFileSync(join(REPO_ROOT, 'scripts', 'lib', 'resident-context-policy.mjs')));
+
+    const prRun = spawnSync(
+      process.execPath,
+      [join(shallow, 'scripts', 'check-resident-context.mjs'), '--json'],
+      { cwd: shallow, env: { ...process.env, CI: 'true', GITHUB_EVENT_NAME: 'pull_request' }, encoding: 'utf8' },
+    );
+    assert.equal(prRun.status, 2, `expected exit 2 in PR CI without origin/main, got ${prRun.status}: ${prRun.stderr}\n${prRun.stdout}`);
+  } finally {
+    rmSync(shallow, { recursive: true, force: true });
+  }
+});
+
+test('CLI emits non-blocking soft warning for cold SKILL.md body and includes deltas attribution in JSON output', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rc-soft-warn-'));
+  try {
+    mkdirSync(join(root, 'config'), { recursive: true });
+    mkdirSync(join(root, 'deploy'), { recursive: true });
+    mkdirSync(join(root, 'packages', 'pkg-skill', 'skills', 'demo'), { recursive: true });
+    writeFileSync(join(root, 'deploy', 'build.json'), JSON.stringify({
+      build: { desktopExtensions: 'pkg-skill', extensionZones: {}, disabledExtensions: '' },
+    }));
+    writeFileSync(join(root, 'config', 'resident-context-budget.json'), JSON.stringify(baseEnforcedConfig({
+      coldSkillBodySoftWarnTokens: 20,
+      packageBudgets: {},
+    })));
+    writeFileSync(join(root, 'config', 'resident-context.baseline.json'), JSON.stringify({
+      schemaVersion: 1,
+      pendingMigrationPackages: [],
+      toolPackages: {},
+      skillBundles: {
+        'pkg-skill': {
+          sourceType: 'repoStatic',
+          totalTokens: 30,
+          items: [{ id: 'demo', tokens: 30, sourceFile: 'packages/pkg-skill/skills/demo/SKILL.md' }],
+        },
+      },
+      profiles: {
+        office: { toolsTokens: 0, repoStaticSkillsTokens: 30, staticTotalTokens: 30 },
+        dev: { toolsTokens: 0, repoStaticSkillsTokens: 30, staticTotalTokens: 30 },
+      },
+    }));
+    const longBody = 'x'.repeat(140);
+    writeFileSync(
+      join(root, 'packages', 'pkg-skill', 'skills', 'demo', 'SKILL.md'),
+      `---\nname: demo\ndescription: Short trigger.\n---\n\n# Demo\n\n${longBody}\n`,
+    );
+
+    const payload = JSON.stringify({ root, fetchedSkillDirs: [], now: '2026-12-26T15:00:00+08:00' });
+    const res = runGate(['--post-fetch', '--json'], { input: payload });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    const report = JSON.parse(res.stdout);
+    assert.ok(report.warnings.some((w) => w.includes('cold SKILL.md body=') && w.includes('(> 20)')));
+    assert.ok(report.deltas && report.deltas.profiles);
+    assert.equal(typeof report.deltas.profiles.office, 'number');
+    assert.ok(Array.isArray(report.deltas.items));
+    assert.ok(report.deltas.items.some((item) => item.label.includes('pkg-skill -> packages/pkg-skill/skills/demo/SKILL.md -> demo')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

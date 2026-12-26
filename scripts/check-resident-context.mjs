@@ -18,6 +18,7 @@ import {
   computeParamUniqueness,
   computeSkillMetrics,
   computeToolMetrics,
+  estimateWeightedV1Tokens,
   ESTIMATOR_VERSION,
   findDynamicStringViolations,
 } from './lib/resident-context-meter.mjs';
@@ -139,10 +140,11 @@ function readBuildTopology(root) {
   };
 }
 
-function readSkillBundle(bundle, skillPaths, root, sourceType) {
+function readSkillBundle(bundle, skillPaths, root, sourceType, { coldSkillBodySoftWarnTokens } = {}) {
   const items = [];
   const rawForHash = [];
   const violations = [];
+  const warnings = [];
   for (const skillPath of skillPaths) {
     const text = readFileSync(skillPath, 'utf8');
     const parsed = parseFrontmatter(text, { allowBlockScalars: sourceType === 'fetchedUpstream' });
@@ -159,6 +161,17 @@ function readSkillBundle(bundle, skillPaths, root, sourceType) {
     }
     const metrics = computeSkillMetrics({ name, description, sourceFile: rel });
     violations.push(...findDynamicStringViolations(metrics.serialized, rel));
+    if (
+      typeof coldSkillBodySoftWarnTokens === 'number'
+      && Number.isFinite(coldSkillBodySoftWarnTokens)
+      && coldSkillBodySoftWarnTokens > 0
+      && typeof parsed.body === 'string'
+    ) {
+      const bodyTokens = estimateWeightedV1Tokens(parsed.body);
+      if (bodyTokens > coldSkillBodySoftWarnTokens) {
+        warnings.push(`${rel}: cold SKILL.md body=${bodyTokens} tokens (> ${coldSkillBodySoftWarnTokens})`);
+      }
+    }
     items.push({ id: metrics.id, tokens: metrics.tokens, schemaHash: metrics.schemaHash, sourceFile: rel });
     rawForHash.push({ name, description });
   }
@@ -172,12 +185,14 @@ function readSkillBundle(bundle, skillPaths, root, sourceType) {
       items,
     },
     violations,
+    warnings,
   };
 }
 
-function collectFetchedUpstreamSkills(fetchedSkillDirs) {
+function collectFetchedUpstreamSkills(fetchedSkillDirs, { coldSkillBodySoftWarnTokens } = {}) {
   const bundles = {};
   const violations = [];
+  const warnings = [];
   for (const spec of fetchedSkillDirs ?? []) {
     const { bundle, dir, layout } = spec;
     const found = [];
@@ -200,14 +215,21 @@ function collectFetchedUpstreamSkills(fetchedSkillDirs) {
       violations.push(`${bundle}: fetchedUpstream directory matched 0 SKILL.md files (layout=${layout})`);
       continue;
     }
-    const res = readSkillBundle(bundle, found.sort(), dir, 'fetchedUpstream');
+    const res = readSkillBundle(bundle, found.sort(), dir, 'fetchedUpstream', { coldSkillBodySoftWarnTokens });
     bundles[bundle] = res.entry;
     violations.push(...res.violations);
+    warnings.push(...res.warnings);
   }
-  return { bundles, violations };
+  return { bundles, violations, warnings };
 }
 
-async function collectCurrentState({ root, pendingSet, pkgFilter, fetchedSkillDirs }) {
+async function collectCurrentState({ root, pendingSet, pkgFilter, fetchedSkillDirs, config = {} }) {
+  const paramUniquenessWarnThreshold = typeof config.paramUniquenessWarnThreshold === 'number'
+    ? config.paramUniquenessWarnThreshold
+    : 0.6;
+  const coldSkillBodySoftWarnTokens = typeof config.coldSkillBodySoftWarnTokens === 'number'
+    ? config.coldSkillBodySoftWarnTokens
+    : undefined;
   const toolPackages = {};
   const skillBundles = {};
   const lintViolations = [];
@@ -246,8 +268,8 @@ async function collectCurrentState({ root, pendingSet, pkgFilter, fetchedSkillDi
           items.push({ id: metrics.id, tokens: metrics.tokens, schemaHash: metrics.schemaHash, sourceFile: metrics.sourceFile });
         }
         const uniq = computeParamUniqueness(desc.tools);
-        if (!uniq.na && uniq.ratio < 0.6) {
-          warnings.push(`${pkgDir}: paramUniquenessRatio=${uniq.ratio.toFixed(2)} (< 0.60)`);
+        if (!uniq.na && uniq.ratio < paramUniquenessWarnThreshold) {
+          warnings.push(`${pkgDir}: paramUniquenessRatio=${uniq.ratio.toFixed(2)} (< ${paramUniquenessWarnThreshold.toFixed(2)})`);
         }
         toolPackages[pkgDir] = {
           totalTokens: items.reduce((acc, it) => acc + it.tokens, 0),
@@ -281,15 +303,17 @@ async function collectCurrentState({ root, pendingSet, pkgFilter, fetchedSkillDi
     groupedSkills.get(pkgDir).push(skillPath);
   }
   for (const [bundle, paths] of [...groupedSkills.entries()].sort()) {
-    const res = readSkillBundle(bundle, paths, root, 'repoStatic');
+    const res = readSkillBundle(bundle, paths, root, 'repoStatic', { coldSkillBodySoftWarnTokens });
     skillBundles[bundle] = res.entry;
     lintViolations.push(...res.violations);
+    warnings.push(...res.warnings);
   }
 
   if (fetchedSkillDirs && fetchedSkillDirs.length > 0) {
-    const fetched = collectFetchedUpstreamSkills(fetchedSkillDirs);
+    const fetched = collectFetchedUpstreamSkills(fetchedSkillDirs, { coldSkillBodySoftWarnTokens });
     Object.assign(skillBundles, fetched.bundles);
     lintViolations.push(...fetched.violations);
+    warnings.push(...fetched.warnings);
   }
 
   const topology = readBuildTopology(root);
@@ -355,6 +379,47 @@ function formatTopAttribution(current) {
   return rows.sort((a, b) => b.tokens - a.tokens).slice(0, 10);
 }
 
+function collectItemTokensMap(state) {
+  const map = new Map();
+  if (!state) return map;
+  for (const [pkg, entry] of Object.entries(state.toolPackages ?? {})) {
+    for (const item of entry.items ?? []) {
+      map.set(`${pkg} -> ${item.sourceFile} -> ${item.id}`, item.tokens);
+    }
+  }
+  for (const [bundle, entry] of Object.entries(state.skillBundles ?? {})) {
+    if (entry?.sourceType === 'fetchedUpstream') continue;
+    for (const item of entry.items ?? []) {
+      map.set(`${bundle} -> ${item.sourceFile} -> ${item.id}`, item.tokens);
+    }
+  }
+  return map;
+}
+
+function formatDeltaAttribution(baseline, current) {
+  if (!baseline) {
+    return { profiles: null, items: [] };
+  }
+  const profiles = {
+    office: (current.profiles?.office?.staticTotalTokens ?? 0) - (baseline.profiles?.office?.staticTotalTokens ?? 0),
+    dev: (current.profiles?.dev?.staticTotalTokens ?? 0) - (baseline.profiles?.dev?.staticTotalTokens ?? 0),
+  };
+  const baseMap = collectItemTokensMap(baseline);
+  const currMap = collectItemTokensMap(current);
+  const allLabels = new Set([...baseMap.keys(), ...currMap.keys()]);
+  const items = [];
+  for (const label of allLabels) {
+    const baselineTokens = baseMap.get(label) ?? 0;
+    const currentTokens = currMap.get(label) ?? 0;
+    const delta = currentTokens - baselineTokens;
+    if (delta !== 0) {
+      items.push({ label, baselineTokens, currentTokens, delta });
+    }
+  }
+  items.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  return { profiles, items };
+}
+
 /**
  * Synchronous Post-Fetch gate wrapper for `scripts/build-employee-package.mjs`.
  * Avoids leaking an unawaited Promise from sync `buildEmployeePackage()`.
@@ -406,6 +471,7 @@ async function main() {
     pendingSet,
     pkgFilter: opts.pkg,
     fetchedSkillDirs,
+    config,
   });
 
   if (opts.updateBaseline) {
@@ -434,6 +500,8 @@ async function main() {
     writeFileSync(baselinePath, `${JSON.stringify(nextBaseline, null, 2)}\n`);
   }
 
+  const isCiPr = process.env.CI === 'true'
+    && (process.env.GITHUB_EVENT_NAME === 'pull_request' || process.env.GITHUB_EVENT_NAME === 'pull_request_target');
   let baseline;
   if (!opts.allowInitialBaseline) {
     if (opts.postFetch && existsSync(baselinePath)) {
@@ -441,7 +509,7 @@ async function main() {
     } else {
       const loaded = loadBaselineFromRef(root, opts.baseRef);
       if (!loaded.refValid) {
-        if (!opts.baseRefExplicit && existsSync(baselinePath)) {
+        if (!opts.baseRefExplicit && !isCiPr && existsSync(baselinePath)) {
           baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
         } else {
           failWith(2, `unable to resolve git ref --base-ref=${opts.baseRef}`);
@@ -473,6 +541,7 @@ async function main() {
   const allWarnings = [...current.warnings, ...result.warnings];
   const exitCode = result.configErrors.length > 0 ? 2 : allViolations.length > 0 ? 1 : 0;
   const top = formatTopAttribution(current);
+  const deltas = formatDeltaAttribution(baseline, current);
 
   if (opts.json) {
     process.stdout.write(`${JSON.stringify({
@@ -481,6 +550,7 @@ async function main() {
       mode: config.mode,
       frozen: result.frozen,
       profiles: opts.profile ? { [opts.profile]: current.profiles[opts.profile] } : current.profiles,
+      deltas,
       top,
       configErrors: result.configErrors,
       violations: allViolations,
@@ -489,6 +559,15 @@ async function main() {
   } else {
     process.stdout.write(`resident-context (${scope}, mode=${config.mode}, frozen=${result.frozen}): office=${current.profiles.office.staticTotalTokens} dev=${current.profiles.dev.staticTotalTokens}\n`);
     for (const row of top) process.stdout.write(`  - ${row.label}: ${row.tokens} tokens\n`);
+    if (deltas.profiles) {
+      const fmtSigned = (n) => (n > 0 ? `+${n}` : String(n));
+      process.stdout.write(`Baseline vs PR Delta: office=${fmtSigned(deltas.profiles.office)} dev=${fmtSigned(deltas.profiles.dev)} (changed items: ${deltas.items.length})\n`);
+      for (const item of deltas.items) {
+        process.stdout.write(`  Δ ${item.label}: ${item.baselineTokens} -> ${item.currentTokens} (${fmtSigned(item.delta)})\n`);
+      }
+    } else {
+      process.stdout.write('Baseline vs PR Delta: initial baseline (changed items: 0)\n');
+    }
     for (const w of allWarnings) process.stderr.write(`warn: ${w}\n`);
     for (const e of result.configErrors) process.stderr.write(`config-error: ${e}\n`);
     for (const v of allViolations) process.stderr.write(`violation: ${v}\n`);

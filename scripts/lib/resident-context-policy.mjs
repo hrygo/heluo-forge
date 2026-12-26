@@ -146,12 +146,14 @@ export function evaluatePolicy({
     }
 
     // Per-profile isolated Matched-Set Delta
+    const isLegitimateMigration = (pkg) => !frozen && prevPending.has(pkg) && !currPending.has(pkg);
+    const legitimateAddedPkgs = addedPkgs.filter(isLegitimateMigration);
     for (const profile of ['office', 'dev']) {
       const prevTotal = baseline.profiles?.[profile]?.staticTotalTokens ?? 0;
       const currTotal = current.profiles?.[profile]?.staticTotalTokens ?? 0;
       const enabledSet = enabledPackagesByProfile?.[profile] ?? new Set();
       let allowedDelta = 0;
-      for (const pkg of addedPkgs) {
+      for (const pkg of legitimateAddedPkgs) {
         if (enabledSet.has(pkg)) allowedDelta += currTools[pkg].totalTokens;
       }
       if (currTotal - prevTotal > allowedDelta) {
@@ -173,6 +175,10 @@ export function evaluatePolicy({
   // Absolute ceiling checks (hard fail when frozen or budget is populated)
   const ratios = config.bucketRatios;
   for (const [pkg, entry] of Object.entries(current.toolPackages ?? {})) {
+    const hasBudget = Object.hasOwn(config.packageBudgets ?? {}, pkg);
+    if (!hasBudget && (frozen || config.mode === 'enforced')) {
+      policyViolations.push(`toolPackages.${pkg}: missing positive packageBudgets entry in enforced/frozen mode`);
+    }
     const budget = config.packageBudgets?.[pkg];
     if (Number.isSafeInteger(budget) && budget > 0 && entry.totalTokens > budget) {
       const msg = `toolPackages.${pkg}: ${entry.totalTokens} tokens exceeds packageBudget ${budget} (+${entry.totalTokens - budget})`;

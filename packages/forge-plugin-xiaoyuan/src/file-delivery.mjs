@@ -2,7 +2,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { ChannelError } from './errors.mjs';
 import { OUTCOME, populated } from './protocol.mjs';
-import { DELIVER_FILE_PARAMETERS as PARAMETERS, DELIVER_FILE_TOOL_SPEC } from './resident-context.mjs';
+import { DELIVER_FILE_TOOL_SPEC } from './resident-context.mjs';
 
 const OUTPUT = {
   type: 'object', properties: { uploaded: { type: 'boolean' } },

@@ -465,6 +465,10 @@
       "consumers": []
     },
     {
+      "path": "docs/design/xiaoyuan-mail-native-integration/11-desktop-auth-and-session-bridge.md",
+      "consumers": []
+    },
+    {
       "path": "docs/engineering/development-conventions.md",
       "consumers": [
         "scripts/link-workspace.mjs"
@@ -815,6 +819,10 @@
     },
     {
       "path": "docs/plans/2026-12-20-ci-optimization-baseline.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-25-xiaoyuan-mail-implementation-plan.md",
       "consumers": []
     },
     {
