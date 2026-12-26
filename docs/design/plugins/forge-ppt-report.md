@@ -113,7 +113,7 @@ candidate:
 | `common.build.pptReportRepository` | `owner/name` | 承载原版 `.skill` 归档的独立专用私有 GitHub 仓库 |
 | `common.build.pptReportAssetId` | 正十进制字符串 | 该仓库 Release 中保存的 `.skill` 文件 ID |
 | `common.build.pptReportSha256` | 64 位小写十六进制 | 资产字节的 SHA-256 |
-| `common.build.pptReportVersion` | 三段式版本字符串 | 必须与归档内 `VERSION` 一致 |
+| `common.build.pptReportVersion` | 三段式版本字符串，可带 `-`/`+` 预发布后缀或 `.rN` 维护修订号（如 `24.1.1.r2`） | 必须与归档内 `VERSION` 一致 |
 | `common.build.secrets.pptReportReadToken` | 非空且不含空白的 GitHub 令牌 | 构建专用只读令牌，建议仅授予该私有仓库 `Contents: Read` 的 fine-grained PAT，不随员工包交付 |
 
 - `scripts/lib/ppt-report-upstream.mjs` 的 `parsePptReportRepository` 与 `parsePptReportArchivePointer` 严格校验坐标和指针字段；`fetch-ppt-report-upstream.mjs` 是构建子进程入口。
