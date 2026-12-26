@@ -307,3 +307,35 @@ test('AC-NEG-12: gate scripts import only Node built-ins and relative local modu
     }
   }
 });
+
+test('CI shallow checkout without origin/main falls back to local baseline when --base-ref is omitted', () => {
+  const shallow = mkdtempSync(join(tmpdir(), 'finops-shallow-'));
+  try {
+    const clone = spawnSync('git', ['clone', '--depth=1', `file://${REPO_ROOT}`, shallow], { encoding: 'utf8' });
+    assert.equal(clone.status, 0, clone.stderr);
+    const detach = spawnSync('git', ['-C', shallow, 'checkout', '--detach', 'HEAD'], { encoding: 'utf8' });
+    assert.equal(detach.status, 0, detach.stderr);
+    const rmRemote = spawnSync('git', ['-C', shallow, 'remote', 'remove', 'origin'], { encoding: 'utf8' });
+    writeFileSync(join(shallow, 'scripts', 'check-resident-context.mjs'), readFileSync(join(REPO_ROOT, 'scripts', 'check-resident-context.mjs')));
+    assert.equal(rmRemote.status, 0, rmRemote.stderr);
+
+    const okRun = spawnSync(process.execPath, [join(shallow, 'scripts', 'check-resident-context.mjs'), '--json'], {
+      cwd: shallow,
+      env: { ...process.env, CI: 'true' },
+      encoding: 'utf8',
+    });
+    assert.equal(okRun.status, 0, `expected shallow CI fallback to pass: ${okRun.stderr}\n${okRun.stdout}`);
+    const report = JSON.parse(okRun.stdout);
+    assert.deepEqual(report.violations, []);
+    assert.deepEqual(report.configErrors, []);
+
+    const explicitBad = spawnSync(
+      process.execPath,
+      [join(shallow, 'scripts', 'check-resident-context.mjs'), '--base-ref', 'origin/main'],
+      { cwd: shallow, env: { ...process.env, CI: 'true' }, encoding: 'utf8' },
+    );
+    assert.equal(explicitBad.status, 2, 'explicit --base-ref origin/main must still fail closed with exitCode 2');
+  } finally {
+    rmSync(shallow, { recursive: true, force: true });
+  }
+});

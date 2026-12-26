@@ -8,7 +8,7 @@
  *   2 — config / environment error (bad bucketRatios, CI=true with --pkg, unresolvable --base-ref, bad --now)
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -61,6 +61,7 @@ function parseArgs(argv) {
     profile: undefined,
     json: false,
     baseRef: 'origin/main',
+    baseRefExplicit: false,
     allowInitialBaseline: false,
     updateBaseline: false,
     postFetch: false,
@@ -83,7 +84,10 @@ function parseArgs(argv) {
       else if (arg === '--profile') {
         if (val !== 'office' && val !== 'dev') failWith(2, `--profile must be office or dev (got ${val})`);
         opts.profile = val;
-      } else if (arg === '--base-ref') opts.baseRef = val;
+      } else if (arg === '--base-ref') {
+        opts.baseRef = val;
+        opts.baseRefExplicit = true;
+      }
       else if (arg === '--now') opts.now = val;
     }
   }
@@ -430,14 +434,19 @@ async function main() {
     } else {
       const loaded = loadBaselineFromRef(root, opts.baseRef);
       if (!loaded.refValid) {
-        failWith(2, `unable to resolve git ref --base-ref=${opts.baseRef}`);
-      }
-      baseline = loaded.baseline;
-      if (!baseline) {
-        if (existsSync(baselinePath) && opts.baseRef === 'origin/main') {
+        if (!opts.baseRefExplicit && existsSync(baselinePath)) {
           baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
         } else {
-          failWith(2, `unable to resolve baseline at ${opts.baseRef}:config/resident-context.baseline.json (pass --allow-initial-baseline only in bootstrap PR-1a)`);
+          failWith(2, `unable to resolve git ref --base-ref=${opts.baseRef}`);
+        }
+      } else {
+        baseline = loaded.baseline;
+        if (!baseline) {
+          if (existsSync(baselinePath) && opts.baseRef === 'origin/main') {
+            baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
+          } else {
+            failWith(2, `unable to resolve baseline at ${opts.baseRef}:config/resident-context.baseline.json (pass --allow-initial-baseline only in bootstrap PR-1a)`);
+          }
         }
       }
     }
@@ -480,7 +489,15 @@ async function main() {
   process.exitCode = exitCode;
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === THIS_FILE) {
+function sameRealPath(a, b) {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return resolve(a) === resolve(b);
+  }
+}
+
+if (process.argv[1] !== undefined && sameRealPath(process.argv[1], THIS_FILE)) {
   main().catch((err) => {
     process.stderr.write(`${err?.message ?? err}\n`);
     process.exitCode = err?.exitCode ?? 1;
