@@ -445,7 +445,22 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       contents.on('before-input-event', cancelOnEscape);
       modal.contentView.addChildView(view);
       lease ??= keptSession.attach(contents, guard);
-      layout = createAuthLayout({ modal, view, contents });
+      layout = createAuthLayout({ modal, view, contents, platform });
+      const syncFrameState = (patch) => {
+        if (!modal.isDestroyed() && reason === undefined) {
+          void toolbarChrome(modal.webContents, patch).catch(() => {});
+        }
+      };
+      const syncWindowState = () => {
+        syncFrameState({ maximized: Boolean(modal.isMaximized?.() || modal.isFullScreen?.()) });
+        layout();
+      };
+      modal.on('focus', () => syncFrameState({ focused: true }));
+      modal.on('blur', () => syncFrameState({ focused: false }));
+      modal.on('maximize', syncWindowState);
+      modal.on('unmaximize', syncWindowState);
+      modal.on('enter-full-screen', syncWindowState);
+      modal.on('leave-full-screen', syncWindowState);
       modal.on('resize', () => {
         rememberSize();
         layout();
@@ -514,7 +529,12 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       });
       toolbarReady = modal.webContents.loadURL(TOOLBAR_URL).then(async () => {
         if (reason === undefined) {
-          await toolbarChrome(modal.webContents, { platform, dark: resolveDark() });
+          await toolbarChrome(modal.webContents, {
+            platform,
+            dark: resolveDark(),
+            focused: true,
+            maximized: Boolean(modal.isMaximized?.() || modal.isFullScreen?.()),
+          });
           if (reason !== undefined || modal.isDestroyed()) return;
           modal.show();
           shown = true;

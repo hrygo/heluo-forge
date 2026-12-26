@@ -998,3 +998,52 @@ test('successful callback shows a brief confirmation transition and focuses the 
   assert.equal(modal.destroyed, true);
   assert.ok((owner.focuses ?? 0) >= focusBefore, 'returns focus to owner window');
 });
+
+test('frameless auth window applies elevated surface, hairline border, and focus/maximize state sync', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch, platform: 'win32' } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const modal = fx.windows[1];
+  const html = decodeURIComponent(modal.webContents.loads[0].split(',', 2)[1]);
+  assert.match(html, /--toolbar-bg: #111827;/u, 'dark toolbar steps one elevation level above main window');
+  assert.match(html, /--frame-border: rgba\(255, 255, 255, 0\.16\);/u, 'dark mode uses crisp translucent rim');
+  assert.match(html, /box-shadow: inset 0 1px 0 var\(--top-highlight\);/u, 'toolbar includes subtle top inner bevel');
+  assert.match(html, /@media \(forced-colors: active\)/u, 'high contrast mode falls back to ActiveBorder');
+
+  // Restored Windows frameless window insets the WebContentsView by 1px so the 4-sided border stays visible.
+  assert.deepEqual(modal.page.bounds, { x: 1, y: 48, width: 1178, height: 791 });
+
+  // Focus/blur toggles data-focused for active/inactive border and toolbar dimming.
+  modal.own.blur?.();
+  await tick();
+  assert.match(modal.webContents.probes.at(-1), /dataset\.focused = "false"/u);
+  modal.own.focus?.();
+  await tick();
+  assert.match(modal.webContents.probes.at(-1), /dataset\.focused = "true"/u);
+
+  // Maximizing collapses the 1px inset to 0 and marks data-maximized="true".
+  modal.maximized = true;
+  modal.own.maximize?.();
+  await tick();
+  assert.match(modal.webContents.probes.at(-1), /dataset\.maximized = "true"/u);
+  assert.deepEqual(modal.page.bounds, { x: 0, y: 48, width: 1180, height: 792 });
+
+  modal.maximized = false;
+  modal.own.unmaximize?.();
+  await tick();
+  assert.match(modal.webContents.probes.at(-1), /dataset\.maximized = "false"/u);
+  assert.deepEqual(modal.page.bounds, { x: 1, y: 48, width: 1178, height: 791 });
+});
+
+test('macOS frameless auth window keeps zero WebContentsView inset to preserve native rounded corners', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch, platform: 'darwin' } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  assert.deepEqual(fx.windows[1].page.bounds, { x: 0, y: 48, width: 1180, height: 792 });
+});

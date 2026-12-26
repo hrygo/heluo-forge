@@ -25,6 +25,8 @@ export const WEB_PREFERENCES = Object.freeze({
 });
 
 export const TOOLBAR_HEIGHT = 48;
+/** Outer 1px frame border width on Windows when the frameless auth window is restored. */
+export const FRAME_BORDER = 1;
 // The sign-in page keeps its own responsive layout: the viewport follows the
 // window up to this width, is centred beyond it, and only shrinks (with a
 // proportional zoom) below the floor. Both numbers are P0 candidates
@@ -97,10 +99,15 @@ export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(
 :root {
   color-scheme: light dark;
   --bg: ${LIGHT_BACKGROUND};
+  --toolbar-bg: #FFFFFF;
+  --toolbar-bg-inactive: #F8FAFC;
   --surface: #FFFFFF;
   --ink: #0E2A52;
   --muted: #48607E;
   --border: #D7E3F0;
+  --frame-border: rgba(14, 42, 82, 0.24);
+  --frame-border-inactive: rgba(14, 42, 82, 0.13);
+  --top-highlight: rgba(255, 255, 255, 0.85);
   --pill-bg: #EFF5FB;
   --pill-border: #C0D6EC;
   --btn-bg: #F8FAFC;
@@ -115,11 +122,16 @@ export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: ${DARK_BACKGROUND};
+    --bg: #0D1424;
+    --toolbar-bg: #111827;
+    --toolbar-bg-inactive: #0D1424;
     --surface: #111827;
     --ink: #F1F5F9;
     --muted: #94A3B8;
     --border: rgba(148, 163, 184, 0.18);
+    --frame-border: rgba(255, 255, 255, 0.16);
+    --frame-border-inactive: rgba(255, 255, 255, 0.08);
+    --top-highlight: rgba(255, 255, 255, 0.09);
     --pill-bg: rgba(37, 99, 235, 0.14);
     --pill-border: rgba(56, 189, 248, 0.28);
     --btn-bg: rgba(30, 41, 59, 0.72);
@@ -134,11 +146,16 @@ export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: ${DARK_BACKGROUND};
+  --bg: #0D1424;
+  --toolbar-bg: #111827;
+  --toolbar-bg-inactive: #0D1424;
   --surface: #111827;
   --ink: #F1F5F9;
   --muted: #94A3B8;
   --border: rgba(148, 163, 184, 0.18);
+  --frame-border: rgba(255, 255, 255, 0.16);
+  --frame-border-inactive: rgba(255, 255, 255, 0.08);
+  --top-highlight: rgba(255, 255, 255, 0.09);
   --pill-bg: rgba(37, 99, 235, 0.14);
   --pill-border: rgba(56, 189, 248, 0.28);
   --btn-bg: rgba(30, 41, 59, 0.72);
@@ -161,9 +178,31 @@ html, body {
   overflow: hidden;
 }
 body {
+  position: relative;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   user-select: none;
+  transition: border-color 120ms ease;
+}
+body[data-platform="win32"]:not([data-maximized="true"]) {
+  border: ${FRAME_BORDER}px solid var(--frame-border);
+}
+body[data-platform="win32"][data-focused="false"]:not([data-maximized="true"]) {
+  border-color: var(--frame-border-inactive);
+}
+body[data-platform="darwin"]:not([data-maximized="true"])::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  border: 1px solid var(--frame-border);
+  border-radius: 10px;
+  pointer-events: none;
+  z-index: 9999;
+  transition: border-color 120ms ease;
+}
+body[data-platform="darwin"][data-focused="false"]:not([data-maximized="true"])::after {
+  border-color: var(--frame-border-inactive);
 }
 .toolbar {
   position: relative;
@@ -175,10 +214,18 @@ body {
   justify-content: space-between;
   gap: 12px;
   height: ${TOOLBAR_HEIGHT}px;
-  background: var(--bg);
+  background: var(--toolbar-bg);
   color: var(--ink);
   border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--top-highlight);
+  transition: background-color 120ms ease;
   -webkit-app-region: drag;
+}
+body[data-platform="win32"]:not([data-maximized="true"]) .toolbar {
+  height: ${TOOLBAR_HEIGHT - FRAME_BORDER}px;
+}
+body[data-focused="false"] .toolbar {
+  background: var(--toolbar-bg-inactive);
 }
 body[data-platform="darwin"] .toolbar { padding-left: 80px; }
 body[data-platform="win32"] .toolbar { padding-right: 144px; }
@@ -189,6 +236,11 @@ body[data-platform="win32"] .toolbar { padding-right: 144px; }
   align-items: center;
   gap: 8px;
   overflow: hidden;
+  transition: opacity 120ms ease;
+}
+body[data-focused="false"] .status,
+body[data-focused="false"] .actions {
+  opacity: 0.72;
 }
 .indicator {
   flex-shrink: 0;
@@ -367,11 +419,18 @@ body[data-state="error"] .error-panel { display: flex; }
   gap: 8px;
   margin-top: 4px;
 }
+@media (forced-colors: active) {
+  body[data-platform="win32"]:not([data-maximized="true"]),
+  body[data-platform="darwin"]:not([data-maximized="true"])::after {
+    border-color: ActiveBorder;
+  }
+  .toolbar { box-shadow: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .pulse-dot, .shimmer-bar { animation: none; }
 }
 </style>
-<body data-state="preparing" data-loading="true">
+<body data-state="preparing" data-loading="true" data-focused="true" data-maximized="false">
   <header class="toolbar">
     <div class="status" role="status" aria-live="polite">
       <span class="indicator" aria-hidden="true">
@@ -421,7 +480,7 @@ body[data-state="error"] .error-panel { display: flex; }
 </html>`);
 
 /** Writes the toolbar's read-only status slots; everything else in that page stays as loaded. */
-function statusScript(label, site, { state, cancelText = null, loading = null, errorMessage = null, platform = null, dark = null } = {}) {
+function statusScript(label, site, { state, cancelText = null, loading = null, errorMessage = null, platform = null, dark = null, focused = null, maximized = null } = {}) {
   const displaySite = formatSiteDisplay(site);
   const fullSite = typeof site === 'string' ? site : '';
   return `(() => {
@@ -435,6 +494,8 @@ function statusScript(label, site, { state, cancelText = null, loading = null, e
     document.body.dataset.state = ${JSON.stringify(state)};
     ${loading === null ? '' : `document.body.dataset.loading = ${JSON.stringify(loading ? 'true' : 'false')};`}
     ${platform === null ? '' : `document.body.dataset.platform = ${JSON.stringify(platform)};`}
+    ${focused === null ? '' : `document.body.dataset.focused = ${JSON.stringify(focused ? 'true' : 'false')};`}
+    ${maximized === null ? '' : `document.body.dataset.maximized = ${JSON.stringify(maximized ? 'true' : 'false')};`}
   }
   ${dark === null ? '' : `if (document.documentElement) document.documentElement.dataset.theme = ${JSON.stringify(dark ? 'dark' : 'light')};`}
   ${cancelText === null ? '' : `const cancel = document.getElementById('cancel'); if (cancel) cancel.textContent = ${JSON.stringify(cancelText)};`}
@@ -456,10 +517,12 @@ export async function toolbarLoading(webContents, loading) {
   );
 }
 
-/** Syncs platform spacing and effective light/dark theme to the toolbar document. */
-export async function toolbarChrome(webContents, { platform = null, dark = null } = {}) {
+/** Syncs platform spacing, focus, maximize state, and effective light/dark theme to the toolbar document. */
+export async function toolbarChrome(webContents, { platform = null, dark = null, focused = null, maximized = null } = {}) {
   await webContents.executeJavaScript(`(() => {
   ${platform === null ? '' : `if (document.body) document.body.dataset.platform = ${JSON.stringify(platform)};`}
+  ${focused === null ? '' : `if (document.body) document.body.dataset.focused = ${JSON.stringify(focused ? 'true' : 'false')};`}
+  ${maximized === null ? '' : `if (document.body) document.body.dataset.maximized = ${JSON.stringify(maximized ? 'true' : 'false')};`}
   ${dark === null ? '' : `if (document.documentElement) document.documentElement.dataset.theme = ${JSON.stringify(dark ? 'dark' : 'light')};`}
   return true;
 })();`);
@@ -472,7 +535,7 @@ export async function toolbarChrome(webContents, { platform = null, dark = null 
  * zoom applied, for a committed page that may have reset the view's zoom.
  * `hide()` collapses the view so the shell's own error recovery panel is shown.
  */
-export function createAuthLayout({ modal, view, contents }) {
+export function createAuthLayout({ modal, view, contents, platform = process.platform }) {
   contents.setZoomMode?.('isolated');
   let lastZoom = null;
   let hidden = false;
@@ -484,9 +547,16 @@ export function createAuthLayout({ modal, view, contents }) {
     }
     const [width, height] = modal.getContentSize();
     if (!(width > 0) || !(height > 0)) return;
-    const viewWidth = Math.min(width, VIEWPORT_MAX_WIDTH);
-    const viewHeight = Math.max(0, height - TOOLBAR_HEIGHT);
-    const bounds = { x: Math.floor((width - viewWidth) / 2), y: TOOLBAR_HEIGHT, width: viewWidth, height: viewHeight };
+    const inset = platform === 'win32' && !modal.isMaximized?.() && !modal.isFullScreen?.() ? FRAME_BORDER : 0;
+    const availWidth = Math.max(0, width - inset * 2);
+    const viewWidth = Math.min(availWidth, VIEWPORT_MAX_WIDTH);
+    const viewHeight = Math.max(0, height - TOOLBAR_HEIGHT - inset);
+    const bounds = {
+      x: inset + Math.floor((availWidth - viewWidth) / 2),
+      y: TOOLBAR_HEIGHT,
+      width: viewWidth,
+      height: viewHeight,
+    };
     const targetZoom = Math.min(1, Math.max(MIN_ZOOM, viewWidth / VIEWPORT_FLOOR_WIDTH));
     const needsZoom = viewHeight > 0 && (lastZoom === null || Math.abs(targetZoom - lastZoom) > 1e-6);
     const zoomOut = targetZoom < (lastZoom ?? contents.getZoomFactor?.() ?? 1);

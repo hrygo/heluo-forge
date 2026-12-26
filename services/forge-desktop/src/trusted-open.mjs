@@ -240,7 +240,22 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
     lease = kept.attach(contents, guard);
     contents.on('before-input-event', cancelOnEscape);
     modal.contentView.addChildView(view);
-    const layout = createAuthLayout({ modal, view, contents });
+    const layout = createAuthLayout({ modal, view, contents, platform });
+    const syncFrameState = (patch) => {
+      if (!modal.isDestroyed() && result === null) {
+        void toolbarChrome(modal.webContents, patch).catch(() => {});
+      }
+    };
+    const syncWindowState = () => {
+      syncFrameState({ maximized: Boolean(modal.isMaximized?.() || modal.isFullScreen?.()) });
+      layout();
+    };
+    modal.on('focus', () => syncFrameState({ focused: true }));
+    modal.on('blur', () => syncFrameState({ focused: false }));
+    modal.on('maximize', syncWindowState);
+    modal.on('unmaximize', syncWindowState);
+    modal.on('enter-full-screen', syncWindowState);
+    modal.on('leave-full-screen', syncWindowState);
     modal.on('resize', layout);
     layout();
     contents.on('will-frame-navigate', guardNavigation);
@@ -296,7 +311,7 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
     return Promise.resolve(toolbarReady)
       .then(async () => {
         if (result !== null) throw endedCode();
-        await toolbarStatus(modal.webContents, labelFor(origin), origin, { state: secure ? 'https' : 'http', loading: true, platform, dark: resolveDark(), cancelText: '取消授权' });
+        await toolbarStatus(modal.webContents, labelFor(origin), origin, { state: secure ? 'https' : 'http', loading: true, platform, dark: resolveDark(), focused: true, maximized: Boolean(modal.isMaximized?.() || modal.isFullScreen?.()), cancelText: '取消授权' });
         if (result !== null) throw endedCode();
         modal.show();
         modal.focus?.();
