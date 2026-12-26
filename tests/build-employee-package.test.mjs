@@ -1372,3 +1372,26 @@ function sha256SumsOf(output) {
   }
   return sums;
 }
+
+test('buildEmployeePackage synchronously aborts with RESIDENT_CONTEXT_EXCEEDED when Post-Fetch gate rejects', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-finops-');
+  const output = join(out, 'heluo-forge-employee-1.2.3-assets');
+  assert.throws(
+    () => buildEmployeePackage({
+      repoRoot: root,
+      tag: TAG,
+      output,
+      document: recordOf(VALUES),
+      buildConfig: listing('forge-engineering-bundle'),
+      buildPublicReleaseImpl: fakePublicBuilder({ commit, calls: [] }),
+      buildCliLaunchersImpl: fakeCliLaunchers,
+      residentContextGateImpl: () => {
+        const err = new Error('fetchedUpstreamSkillsTokens exceeded ceiling');
+        err.code = 'RESIDENT_CONTEXT_EXCEEDED';
+        throw err;
+      },
+    }),
+    (err) => err?.code === 'RESIDENT_CONTEXT_EXCEEDED',
+  );
+});

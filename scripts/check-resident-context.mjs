@@ -105,7 +105,7 @@ function walkFiles(dir, out = []) {
 
 function readBuildTopology(root) {
   const buildJsonPath = join(root, 'deploy', 'build.json');
-  const raw = JSON.parse(readFileSync(buildJsonPath, 'utf8'));
+  const raw = existsSync(buildJsonPath) ? JSON.parse(readFileSync(buildJsonPath, 'utf8')) : { build: {} };
   const build = raw.build ?? {};
   const list = (s) => (typeof s === 'string' ? s.split(',').map((x) => x.trim()).filter(Boolean) : []);
   const desktopExtensions = list(build.desktopExtensions);
@@ -306,15 +306,30 @@ async function collectCurrentState({ root, pendingSet, pkgFilter, fetchedSkillDi
   return { toolPackages, skillBundles, profiles, topology, lintViolations, warnings };
 }
 
+function verifyGitRef(root, ref) {
+  try {
+    execFileSync('git', ['-C', root, 'rev-parse', '--verify', ref], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function loadBaselineFromRef(root, baseRef) {
+  if (!verifyGitRef(root, baseRef)) {
+    return { refValid: false, baseline: undefined };
+  }
   try {
     const raw = execFileSync('git', ['-C', root, 'show', `${baseRef}:config/resident-context.baseline.json`], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    return JSON.parse(raw);
+    return { refValid: true, baseline: JSON.parse(raw) };
   } catch {
-    return undefined;
+    return { refValid: true, baseline: undefined };
   }
 }
 
@@ -410,12 +425,20 @@ async function main() {
 
   let baseline;
   if (!opts.allowInitialBaseline) {
-    baseline = loadBaselineFromRef(root, opts.baseRef);
-    if (!baseline) {
-      if (existsSync(baselinePath) && opts.postFetch) {
-        baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
-      } else {
-        failWith(2, `unable to resolve baseline at ${opts.baseRef}:config/resident-context.baseline.json (pass --allow-initial-baseline only in bootstrap PR-1a)`);
+    if (opts.postFetch && existsSync(baselinePath)) {
+      baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
+    } else {
+      const loaded = loadBaselineFromRef(root, opts.baseRef);
+      if (!loaded.refValid) {
+        failWith(2, `unable to resolve git ref --base-ref=${opts.baseRef}`);
+      }
+      baseline = loaded.baseline;
+      if (!baseline) {
+        if (existsSync(baselinePath) && opts.baseRef === 'origin/main') {
+          baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
+        } else {
+          failWith(2, `unable to resolve baseline at ${opts.baseRef}:config/resident-context.baseline.json (pass --allow-initial-baseline only in bootstrap PR-1a)`);
+        }
       }
     }
   }

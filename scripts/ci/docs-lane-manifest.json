@@ -484,7 +484,9 @@
     },
     {
       "path": "docs/engineering/resident-context-finops-conventions.md",
-      "consumers": []
+      "consumers": [
+        "tests/skills-standard.test.mjs"
+      ]
     },
     {
       "path": "docs/engineering/reviews/2026-11-16-drift-report.md",

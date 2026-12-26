@@ -248,3 +248,19 @@ test('the enterprise issue-delivery pack still loads and registers under its ski
   assert.ok(registrations[0].content.startsWith('# 单 Issue 可信待验收交付'));
   assert.doesNotMatch(registrations[0].content, /^---/u);
 });
+
+test('check-skills named exports and review-forge-pr FinOps routing link remain valid', async () => {
+  const { existsSync, readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const { parseFrontmatter, PERSONAL_PATH, discoverPackageSkills } = await import('../scripts/check-skills.mjs');
+  assert.equal(typeof parseFrontmatter, 'function');
+  assert.ok(PERSONAL_PATH instanceof RegExp);
+  const pkgSkills = discoverPackageSkills(repoRoot);
+  assert.ok(pkgSkills.length >= 4);
+  assert.ok(pkgSkills.every((p) => !p.includes('.agents/skills')));
+
+  const reviewSkill = readFileSync(join(repoRoot, '.agents/skills/review-forge-pr/SKILL.md'), 'utf8');
+  assert.match(reviewSkill, /resident-context-finops-conventions\.md/u);
+  const resolvedTarget = resolve(join(repoRoot, '.agents/skills/review-forge-pr'), '../../../docs/engineering/resident-context-finops-conventions.md');
+  assert.ok(existsSync(resolvedTarget), `missing routed conventions doc: ${resolvedTarget}`);
+});

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -203,17 +203,17 @@ test('CLI rejects bypass flags, CI=true with --pkg, and missing timezone on --no
     assert.equal(res.status, 2, `expected exit 2 for ${badFlag}`);
   }
   assert.equal(runGate(['--pkg', 'forge-plugin-gitee'], { env: { CI: 'true' } }).status, 2);
-  assert.equal(runGate(['--allow-initial-baseline', '--now', '2026-12-26T15:00:00']).status, 2);
+  assert.equal(runGate(['--now', '2026-12-26T15:00:00']).status, 2);
 });
 
 test('CLI produces deterministic JSON across TZ=UTC and different cwd', () => {
   const otherCwd = mkdtempSync(join(tmpdir(), 'rc-cwd-'));
   try {
-    const r1 = runGate(['--allow-initial-baseline', '--json', '--now', '2026-12-26T15:00:00+08:00'], {
+    const r1 = runGate(['--json', '--now', '2026-12-26T15:00:00+08:00'], {
       cwd: REPO_ROOT,
       env: { TZ: 'Asia/Shanghai' },
     });
-    const r2 = runGate(['--allow-initial-baseline', '--json', '--now', '2026-12-26T15:00:00+08:00'], {
+    const r2 = runGate(['--json', '--now', '2026-12-26T15:00:00+08:00'], {
       cwd: otherCwd,
       env: { TZ: 'UTC' },
     });
@@ -273,5 +273,37 @@ test('CLI --post-fetch fails closed when an upstream bundle matches 0 SKILL.md f
     assert.ok(JSON.parse(failRes.stdout).violations.some((v) => v.includes('matched 0 SKILL.md')));
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AC-NEG-07: parseFrontmatter fails closed on missing frontmatter or unclosed delimiter', async () => {
+  const { parseFrontmatter } = await import('../scripts/check-skills.mjs');
+  const missing = parseFrontmatter('# No frontmatter here\n');
+  assert.ok(missing.error);
+  const unclosed = parseFrontmatter('---\nname: broken\ndescription: oops\n');
+  assert.ok(unclosed.error);
+});
+
+test('AC-NEG-11: CLI fails closed with exitCode 2 when --base-ref is unresolvable', () => {
+  const badRef = runGate(['--base-ref', 'refs/heads/definitely-does-not-exist-finops']);
+  assert.equal(badRef.status, 2);
+});
+
+test('AC-NEG-12: gate scripts import only Node built-ins and relative local modules (zero external deps)', () => {
+  const files = [
+    join(REPO_ROOT, 'scripts', 'check-resident-context.mjs'),
+    join(REPO_ROOT, 'scripts', 'lib', 'resident-context-meter.mjs'),
+    join(REPO_ROOT, 'scripts', 'lib', 'resident-context-policy.mjs'),
+  ];
+  const importRe = /^\s*import\s+(?:[^'"]+\s+from\s+)?['"]([^'"]+)['"]/gmu;
+  for (const file of files) {
+    const src = readFileSync(file, 'utf8');
+    for (const match of src.matchAll(importRe)) {
+      const spec = match[1];
+      assert.ok(
+        spec.startsWith('node:') || spec.startsWith('./') || spec.startsWith('../'),
+        `disallowed external import in ${file}: ${spec}`,
+      );
+    }
   }
 });
