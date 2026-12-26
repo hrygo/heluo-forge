@@ -15,6 +15,7 @@ description: 将 Heluo Forge 仓库需求、设计变更或待界定的 Issue �
   - 存在近期关闭的 Issue 或已合并/关闭的 PR：先核对当前问题属于回归、遗漏场景还是新需求，在正文引用原 Issue/PR 编号并写明差异后，再决定重开或新建；
   - 确认无重复且确需新建：只读评估交付建议或草稿，在授权范围内按模板新建，并在「参考资料」中写明本次审查过的相关 Issue/PR 编号及边界区分（未命中相关项时显式注明「已检索当前 Issue 与 PR，未发现同源项」）。 [缺陷模板](../../../.github/ISSUE_TEMPLATE/defect.md) · [任务模板](../../../.github/ISSUE_TEMPLATE/task.md) · [设计变更模板](../../../.github/ISSUE_TEMPLATE/design-change.md)
 - **无法检索时不得直建**：若因离线或权限限制无法检索远端 Issue 与 PR，仅交付只读 Issue 草稿并标注「待核查当前已有 Issue 与 PR 后创建」，不得跳过审查直接新建。
+- **创建 Issue 必须纳入里程碑**：新建任何 Issue 前，必须先查询当前开放里程碑（`gh api 'repos/hrygo/heluo-forge/milestones?state=open'`），结合优先级、中国节假日与有效工作日排期，在创建时通过 `--milestone "<里程碑标题>"` 显式归入对应里程碑，**禁止创建无里程碑的游离 Issue**。子 Issue 默认与所属 Epic 里程碑一致（确需跨期拆分时须在正文说明）；若无匹配开放里程碑或无法查询远端里程碑，须先停下交付草稿并请用户确认里程碑安排，不得留空创建。
 
 ### 确认范围、宪法准入与冲突
 
