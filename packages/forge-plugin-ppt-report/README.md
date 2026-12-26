@@ -26,5 +26,5 @@
 
 ## 验证与未验项
 
-- 本地可运行 `node --test packages/forge-plugin-ppt-report/test/*.test.mjs` 与 `node --test tests/ppt-report-upstream.test.mjs`。
+- 本地可运行 `node --test packages/forge-plugin-ppt-report/test/*.test.mjs` 与 `node --test tests/ppt-report-upstream.test.mjs`。隔离 DSH Host 测试须显式设置 `DSH_HOST_PROBE_REQUIRED=1`：`DSH_HOST_PROBE_REQUIRED=1 node --test tests/forge-ppt-report-host.test.mjs`（使用与 `.dsh-version` 一致的 DSH 可执行；未设置时声明性跳过）。
 - 专用私有仓库中的真实 Release Asset 下载、真实 `v*` tag 构建、四端目标机安装/升级与停用恢复待发布环境验证，见[设计文档实现与验证记录](../../docs/design/plugins/forge-ppt-report.md#实现与验证记录)。
