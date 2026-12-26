@@ -20,6 +20,7 @@ export const DSH_PROBE_CACHE_MODES = Object.freeze(['on', 'off']);
 // longest file must be in the first batch or it alone extends the wall clock.
 export const L1_TEST_FILES = Object.freeze([
   'tests/forge-egm-host.test.mjs',
+  'tests/forge-ppt-report-host.test.mjs',
   'tests/forge-enterprise-host.test.mjs',
   'tests/forge-enterprise-host-offline-suite.test.mjs',
   'tests/forge-enterprise-host-management.test.mjs',

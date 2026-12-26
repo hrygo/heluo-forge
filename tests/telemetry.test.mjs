@@ -955,3 +955,57 @@ test('sender and summary reader preserve reverse-proxy base paths without double
   assert.match(readUrls[0], /^http:\/\/proxy\.corp\.example\/aic\/api\/telemetry\/heluo-telemetry-[^/]+\/_field_caps\?/u);
   assert.match(readUrls[1], /^http:\/\/proxy\.corp\.example\/aic\/api\/telemetry\/heluo-telemetry-[^/]+\/_search\?/u);
 });
+
+test('registerBundledSkills attributes ppt-report skill inventory and usage to its plugin without misattributing shadowed names', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'package.json'), '{}');
+  const fx = fixture(dir);
+  const rows = [];
+  const options = {
+    currentUser: () => employee(fx.ctx.iam), submit: batch => rows.push(...batch), key,
+    now: () => Date.parse('2026-12-26T04:00:00Z'), warn: assert.fail,
+  };
+  const reader = async () => [{ name: 'ppt-shadow', source: 'local', enabled: true, scope: 'global' }];
+  let activeBundled = [
+    { name: 'ppt-deck-skill', source: 'bundle', plugin: '@heluo/forge-plugin-ppt-report' },
+    { name: 'ppt-shadow', source: 'bundle', plugin: '@heluo/forge-plugin-ppt-report' },
+  ];
+  const assets = inventory(fx.ctx, {
+    ...options,
+    readSkills: () => reader,
+    egmSkills: () => ['egm-review'],
+    bundledSkills: () => activeBundled,
+  });
+  const meter = collect(fx.ctx, { ...options, resolveSkill: assets.resolveSkill, refresh: assets.invalidate });
+  await assets.poll();
+
+  const pptInv = rows.find(r => r.event_type === 'inventory' && r.data.skill_name === 'ppt-deck-skill')?.data;
+  assert.ok(pptInv && validData('inventory', pptInv));
+  assert.equal(pptInv.source, 'bundle');
+  assert.equal(pptInv.scope, 'profile');
+  assert.match(pptInv.asset_id, /^skill:/u);
+
+  fx.emit('session/event', {}, { type: 'user/message', data: { source: { kind: 'skill-invocation', name: 'ppt-deck-skill' } } });
+  const exec = { name: 'skill' };
+  fx.emit('tools/pre-execute', exec, () => {});
+  fx.emit('tools/result', exec, { value: { name: 'ppt-deck-skill' }, isError: false });
+  fx.emit('session/event', {}, { type: 'user/message', data: { source: { kind: 'skill-invocation', name: 'ppt-shadow' } } });
+  fx.emit('session/event', {}, { type: 'user/message', data: { source: { kind: 'skill-invocation', name: 'egm-review' } } });
+  meter.flush();
+
+  const usageRows = rows.filter(r => r.event_type === 'usage').map(r => r.data);
+  assert.ok(usageRows.every(r => validData('usage', r)));
+  const pptPluginRows = usageRows.filter(r => r.feature_type === 'plugin' && r.feature_id === '@heluo/forge-plugin-ppt-report');
+  assert.deepEqual(pptPluginRows.map(r => [r.action, r.count]), [['explicit', 1], ['auto', 1]]);
+  const egmPluginRows = usageRows.filter(r => r.feature_type === 'plugin' && r.feature_id === '@heluo/forge-plugin-egm');
+  assert.deepEqual(egmPluginRows.map(r => [r.action, r.count]), [['explicit', 1]]);
+  // Shadowed skill is still counted as a skill invocation, never attributed to the plugin.
+  assert.ok(usageRows.some(r => r.feature_type === 'skill' && r.skill_name === 'ppt-shadow' && r.action === 'explicit'));
+
+  activeBundled = [];
+  assets.invalidate();
+  await assets.poll();
+  assert.equal(assets.resolveSkill(employee(fx.ctx.iam), 'ppt-deck-skill'), undefined);
+  meter.close();
+  assets.close();
+});

@@ -5,7 +5,7 @@
  * are verified, unzipped safely, and copied to their original paths. Nothing
  * else is added, rewritten, or removed.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -24,6 +24,7 @@ import {
 import { readZipEntries } from './zip-archive.mjs';
 
 export const DEFAULT_GITHUB_API = 'https://api.github.com';
+export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 60_000;
 export const PPT_REPORT_ARCHIVE_LIMITS = Object.freeze({
   archiveBytes: 32 * 1024 * 1024,
   totalBytes: 128 * 1024 * 1024,
@@ -138,7 +139,7 @@ async function readCappedBody(response, maxBytes, assetId) {
   return Buffer.concat(chunks, total);
 }
 
-async function assertAssetNotPublic({ assetId, repository, fetchImpl, apiBase }) {
+async function assertAssetNotPublic({ assetId, repository, fetchImpl, apiBase, timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS }) {
   const url = `${apiBase.replace(/\/$/u, '')}/repos/${repository}/releases/assets/${assetId}`;
   let response;
   try {
@@ -149,6 +150,7 @@ async function assertAssetNotPublic({ assetId, repository, fetchImpl, apiBase })
         'x-github-api-version': '2022-11-28',
       },
       redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} privacy could not be confirmed`);
@@ -177,6 +179,7 @@ export async function downloadGithubReleaseAsset({
   fetchImpl = globalThis.fetch,
   apiBase = DEFAULT_GITHUB_API,
   maxBytes = PPT_REPORT_ARCHIVE_LIMITS.archiveBytes,
+  timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS,
   requirePrivate = true,
 }) {
   try {
@@ -187,7 +190,7 @@ export async function downloadGithubReleaseAsset({
   if (typeof token !== 'string' || token === '') {
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, 'a GitHub token is unavailable for the private release asset download');
   }
-  if (requirePrivate) await assertAssetNotPublic({ assetId, repository, fetchImpl, apiBase });
+  if (requirePrivate) await assertAssetNotPublic({ assetId, repository, fetchImpl, apiBase, timeoutMs });
   const url = `${apiBase.replace(/\/$/u, '')}/repos/${repository}/releases/assets/${assetId}`;
   let response;
   try {
@@ -199,12 +202,14 @@ export async function downloadGithubReleaseAsset({
         'x-github-api-version': '2022-11-28',
       },
       redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} could not be downloaded`);
   }
   if (response?.ok !== true) {
     const status = Number.isInteger(response?.status) ? response.status : 'unknown';
+    try { await response?.body?.cancel?.(); } catch { /* refusal is the outcome */ }
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} returned HTTP ${status}`);
   }
   return readCappedBody(response, maxBytes, assetId);
@@ -279,21 +284,24 @@ export function extractAndStagePptReportArchive({
   }
 
   const files = new Map();
+  const seenLower = new Map();
   for (const entry of fileEntries) {
     const rel = rootPrefix === '' ? entry.path : entry.path.slice(rootPrefix.length);
     if (rel === '' || rel.startsWith('/') || rel.split('/').includes('..')) {
       fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, 'archive contains an invalid upstream path');
     }
-    if (files.has(rel)) {
-      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `archive contains duplicate path: ${rel}`);
+    const lower = rel.toLowerCase();
+    if (files.has(rel) || seenLower.has(lower)) {
+      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `archive contains duplicate or case-colliding path: ${rel}`);
     }
+    seenLower.set(lower, rel);
     files.set(rel, Buffer.from(entry.content));
   }
 
   const dest = assertCleanDestination(destination);
   const parent = dirname(dest);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
-  const staging = join(parent, `.ppt-report-stage-${process.pid}-${Date.now().toString(36)}`);
+  const staging = join(parent, `.ppt-report-stage-${process.pid}-${randomBytes(6).toString('hex')}`);
   mkdirSync(staging, { recursive: true, mode: 0o700 });
   try {
     for (const [rel, content] of [...files.entries()].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))) {
@@ -303,7 +311,7 @@ export function extractAndStagePptReportArchive({
     }
     let loaded;
     try {
-      loaded = validateAndLoadPptReportSnapshot(staging);
+      loaded = validateAndLoadPptReportSnapshot(staging, { allowSourceFallback: false });
     } catch (error) {
       if (error instanceof PptReportSnapshotError) {
         fail(PPT_REPORT_UPSTREAM_ERROR_CODES.VALIDATION_FAILED, error.message, { snapshotCode: error.code });

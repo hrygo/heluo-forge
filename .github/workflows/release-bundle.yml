@@ -52,7 +52,7 @@ name: release-bundle
 #   input that is not a value: `deploy/build.json` of the tagged checkout states
 #   it (`build.desktopExtensions`, with `forge-engineering-bundle` adding the
 #   engineering suite and `forge-plugin-xiaoyuan`, `forge-plugin-skills-manager`,
-#   `forge-plugin-experts`, `forge-plugin-devops-workbench` and `forge-plugin-egm`
+#   `forge-plugin-experts`, `forge-plugin-devops-workbench`, `forge-plugin-egm`, `forge-plugin-ppt-report`, `forge-plugin-desktop-actions` and `forge-plugin-wps`
 #   their plugins, and `build.extensionZones` limiting a plugin directory to
 #   networks). It changes with the code, under review; the document gives the
 #   values an extension needs, and a value whose extension is not listed is

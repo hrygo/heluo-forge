@@ -4,7 +4,7 @@
 
 > 关联设计：[PPT 汇报随包技能插件详细设计](../../docs/design/plugins/forge-ppt-report.md) · 关联规范：[DSH 插件高阶规范](../../docs/engineering/dsh-plugin-conventions.md)
 
-`@heluo/forge-plugin-ppt-report` 是小原 Work 的预置插件壳，以通用 provider id `ppt-report` 随员工包交付。原版 `.skill` 归档不在仓库源码中：员工包构建时按发布配置从专用私有 GitHub 仓库的 Release Asset 下载，先确认资产不可公开访问，再核对 SHA-256 与版本并注入插件归档；运行时通过 DSH `skills.registerProvider('ppt-report')` 提供注入的技能及其 `references/`、`scripts/`、`assets/`、`tests/fixtures/` 资源。
+`@heluo/forge-plugin-ppt-report` 是小原 Work 的预置插件壳，以通用 provider id `ppt-report` 随员工包交付。原版 `.skill` 归档不在仓库源码中：员工包构建时按发布配置从专用私有 GitHub 仓库的 Release Asset 下载，先确认资产不可公开访问，再核对 SHA-256 与版本并注入插件归档；运行时通过 DSH `skills.registerProvider('ppt-report')` 提供注入的技能及其随归档附带的全部相对路径资源。
 
 ## 运行边界
 
@@ -26,5 +26,5 @@
 
 ## 验证与未验项
 
-- 本地可运行 `node --test packages/forge-plugin-ppt-report/test/*.test.mjs` 与 `node --test tests/ppt-report-upstream.test.mjs`。
+- 本地可运行 `node --test packages/forge-plugin-ppt-report/test/*.test.mjs` 与 `node --test tests/ppt-report-upstream.test.mjs`。隔离 DSH Host 测试须显式设置 `DSH_HOST_PROBE_REQUIRED=1`：`DSH_HOST_PROBE_REQUIRED=1 node --test tests/forge-ppt-report-host.test.mjs`（使用与 `.dsh-version` 一致的 DSH 可执行；未设置时声明性跳过）。
 - 专用私有仓库中的真实 Release Asset 下载、真实 `v*` tag 构建、四端目标机安装/升级与停用恢复待发布环境验证，见[设计文档实现与验证记录](../../docs/design/plugins/forge-ppt-report.md#实现与验证记录)。

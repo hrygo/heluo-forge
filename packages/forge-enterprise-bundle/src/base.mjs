@@ -168,7 +168,7 @@ export function mountEnterpriseBase(ctx) {
     deps: runtimeDepsManager.deps,
     ...namespaces,
   };
-  for (const method of ['reportMetric', 'registerSkillInventory', 'registerEgmSkills']) delete status[method];
+  for (const method of ['reportMetric', 'registerSkillInventory', 'registerEgmSkills', 'registerBundledSkills']) delete status[method];
   Object.assign(status, mountTelemetry(ctx, status));
   mountDesktopNotifications(ctx, status);
   Object.freeze(status);

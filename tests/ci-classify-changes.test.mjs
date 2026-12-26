@@ -327,6 +327,8 @@ test('DSH routes distinguish safe package sources from all other platform inputs
     'tests/support/forge-enterprise-host.mjs',
     'tests/forge-egm-host.test.mjs',
     'tests/support/forge-egm-host.mjs',
+    'tests/forge-ppt-report-host.test.mjs',
+    'tests/support/forge-ppt-report-host.mjs',
     'services/forge-desktop/runtime-lock.json',
     'packages/forge-enterprise-bundle/cordis.patch.yml',
     'packages/forge-plugin-devops/cordis.patch.yml',

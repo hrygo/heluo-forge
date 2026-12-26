@@ -7,7 +7,7 @@
  * through `resourceBase`. Upstream-specific layouts are deliberately not pinned
  * here so upgrading only requires replacing the release asset.
  */
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,18 +35,31 @@ function fail(code, message) {
   throw new PptReportSnapshotError(code, message);
 }
 
+function lstatOrNull(path) {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
 function isRegularFile(path) {
-  if (!existsSync(path)) return false;
-  const stats = lstatSync(path);
-  return stats.isFile() && !stats.isSymbolicLink();
+  const stats = lstatOrNull(path);
+  return stats !== null && stats.isFile() && !stats.isSymbolicLink();
 }
 
 function unquoteScalar(value) {
-  if (
-    value.length >= 2
-    && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
-  ) {
-    return value.slice(1, -1);
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+    return value.slice(1, -1).replace(/\\([\\"ntr])/gu, (_, ch) => {
+      if (ch === 'n') return '\n';
+      if (ch === 't') return '\t';
+      if (ch === 'r') return '\r';
+      return ch;
+    });
+  }
+  if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+    return value.slice(1, -1).replace(/''/gu, "'");
   }
   return value;
 }
@@ -99,12 +112,12 @@ export function parseSkillFrontmatter(text, label = 'SKILL.md') {
   if (typeof text !== 'string') {
     fail(PPT_REPORT_ERROR_CODES.FRONTMATTER_INVALID, `skill "${label}" content must be a string`);
   }
-  const normalized = text.replace(/\r\n/gu, '\n');
-  if (!normalized.startsWith('---\n')) {
+  const normalized = text.replace(/^\uFEFF/u, '').replace(/\r\n/gu, '\n');
+  const lines = normalized.split('\n');
+  if (lines[0]?.trim() !== '---') {
     fail(PPT_REPORT_ERROR_CODES.FRONTMATTER_INVALID, `skill "${label}" is missing YAML frontmatter`);
   }
-  const lines = normalized.split('\n');
-  const close = lines.indexOf('---', 1);
+  const close = lines.findIndex((line, index) => index >= 1 && line.trim() === '---');
   if (close === -1) {
     fail(PPT_REPORT_ERROR_CODES.FRONTMATTER_INVALID, `skill "${label}" frontmatter is not closed`);
   }
@@ -156,19 +169,26 @@ export function parseSkillFrontmatter(text, label = 'SKILL.md') {
   };
 }
 
-function readVersion(skillDir) {
+function readVersion(skillDir, { allowSourceFallback = true } = {}) {
   const versionPath = join(skillDir, 'VERSION');
-  if (isRegularFile(versionPath)) {
+  const versionStats = lstatOrNull(versionPath);
+  if (versionStats !== null) {
+    if (!versionStats.isFile() || versionStats.isSymbolicLink()) {
+      fail(PPT_REPORT_ERROR_CODES.SNAPSHOT_INVALID, 'skill snapshot VERSION must be a regular file');
+    }
     const value = readFileSync(versionPath, 'utf8').trim();
     if (value !== '' && value.length <= 64 && !/[\r\n]/u.test(value)) return value;
+    fail(PPT_REPORT_ERROR_CODES.SNAPSHOT_INVALID, 'skill snapshot VERSION is empty or malformed');
   }
-  const sourcePath = join(dirname(skillDir), 'source.json');
-  if (isRegularFile(sourcePath)) {
-    try {
-      const source = JSON.parse(readFileSync(sourcePath, 'utf8'));
-      if (typeof source?.version === 'string' && source.version.trim() !== '') return source.version.trim();
-    } catch {
-      // The explicit error below is the stable refusal.
+  if (allowSourceFallback) {
+    const sourcePath = join(dirname(skillDir), 'source.json');
+    if (isRegularFile(sourcePath)) {
+      try {
+        const source = JSON.parse(readFileSync(sourcePath, 'utf8'));
+        if (typeof source?.version === 'string' && source.version.trim() !== '') return source.version.trim();
+      } catch {
+        // The explicit error below is the stable refusal.
+      }
     }
   }
   fail(PPT_REPORT_ERROR_CODES.SNAPSHOT_INVALID, 'skill snapshot has no readable VERSION');
@@ -178,14 +198,15 @@ function readVersion(skillDir) {
  * Validate the minimal DSH contract and load the single bundled SKILL.md.
  *
  * @param {string} [skillDir]
+ * @param {{allowSourceFallback?: boolean}} [options]
  * @returns {{root: string, version: string, skill: Readonly<Record<string, unknown>>}}
  */
-export function validateAndLoadPptReportSnapshot(skillDir = DEFAULT_SKILL_DIR) {
+export function validateAndLoadPptReportSnapshot(skillDir = DEFAULT_SKILL_DIR, { allowSourceFallback = true } = {}) {
   const root = resolve(skillDir);
-  if (!existsSync(root)) {
+  const rootStats = lstatOrNull(root);
+  if (rootStats === null) {
     fail(PPT_REPORT_ERROR_CODES.SNAPSHOT_MISSING, `skill snapshot does not exist: ${root}`);
   }
-  const rootStats = lstatSync(root);
   if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) {
     fail(PPT_REPORT_ERROR_CODES.SNAPSHOT_INVALID, 'skill snapshot root must be a real directory');
   }
@@ -193,15 +214,18 @@ export function validateAndLoadPptReportSnapshot(skillDir = DEFAULT_SKILL_DIR) {
   if (!isRegularFile(skillFile)) {
     fail(PPT_REPORT_ERROR_CODES.SNAPSHOT_INVALID, 'skill snapshot is missing a regular SKILL.md');
   }
-  const version = readVersion(root);
+  const version = readVersion(root, { allowSourceFallback });
   const { frontmatter, body } = parseSkillFrontmatter(readFileSync(skillFile, 'utf8'), 'SKILL.md');
+  const whenToUse = typeof frontmatter['when-to-use'] === 'string'
+    ? frontmatter['when-to-use']
+    : (typeof frontmatter.whenToUse === 'string' ? frontmatter.whenToUse : undefined);
   return Object.freeze({
     root,
     version,
     skill: Object.freeze({
       name: frontmatter.name,
       description: frontmatter.description,
-      whenToUse: typeof frontmatter.whenToUse === 'string' ? frontmatter.whenToUse : undefined,
+      whenToUse,
       disableModelInvocation: frontmatter['disable-model-invocation'] === true
         || frontmatter['disable-model-invocation'] === 'true',
       dir: root,
