@@ -161,6 +161,7 @@ test('every extension besides the enterprise base is one role of the list: the e
     { role: 'ppt-report', package: '@heluo/forge-plugin-ppt-report', directory: 'forge-plugin-ppt-report', zoneKey: false },
     { role: 'desktop-actions', package: '@heluo/forge-plugin-desktop-actions', directory: 'forge-plugin-desktop-actions', zoneKey: false },
     { role: 'docs', package: '@heluo/forge-plugin-wps', directory: 'forge-plugin-wps', zoneKey: true },
+    { role: 'mail', package: '@heluo/forge-plugin-mail', directory: 'forge-plugin-mail', zoneKey: false },
   ]);
   const standard = build('standard', { 'common.build.desktopExtensions': 'forge-plugin-skills-manager' });
   assert.deepEqual(enterpriseConfigOf(standard.output).install, INSTALL_SECTION);

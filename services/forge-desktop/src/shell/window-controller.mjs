@@ -37,7 +37,7 @@ const WINDOW_STATE_DEBOUNCE_MS = 300;
 /** Main-process ceiling for deferred workspace handoff if the status renderer stops responding. */
 const WORKSPACE_HANDOFF_CEILING_MS = 35_000;
 
-export function createWindowController({ electron, options, context, log, now, record, iamLogin, probeIam, timing, bridge }) {
+export function createWindowController({ electron, options, context, log, now, record, iamLogin, coremailLogin, probeIam, timing, bridge }) {
   const { platform } = options;
   const probe = probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
   // The main window's geometry is remembered across restarts in the user data
@@ -1175,6 +1175,7 @@ export function createWindowController({ electron, options, context, log, now, r
   /** The workspace service is being recovered after sleep: the page is no longer live. */
   function workspaceLeft() {
     context.ui.workspaceLoaded = false;
+    coremailLogin?.abortAll();
     bridge.refreshTray?.();
   }
 

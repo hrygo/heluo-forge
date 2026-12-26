@@ -67,6 +67,7 @@ const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'ppt-report', package: '@heluo/forge-plugin-ppt-report', zoneKey: false }),
   Object.freeze({ role: 'desktop-actions', package: '@heluo/forge-plugin-desktop-actions', zoneKey: false }),
   Object.freeze({ role: 'docs', package: '@heluo/forge-plugin-wps', zoneKey: true }),
+  Object.freeze({ role: 'mail', package: '@heluo/forge-plugin-mail', zoneKey: false }),
 ]);
 const ZONED_EXTENSIONS = DESKTOP_EXTENSIONS.filter(({ zoneKey }) => zoneKey);
 
@@ -256,6 +257,27 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
         description: '云文档办公网（OA 环境）的 WPS 365 开放平台 APPKEY（client_secret）；不进统一配置文件，随员工包以加密文件交付，安装时按引用 docs_office_app_key 写入凭据库；列表没列它或限在开发测试网时不交付',
+      },
+    },
+  },
+  // 小原邮件（@heluo/forge-plugin-mail）随员工包交付（CORP-DSH-DESIGN-040K §2）：
+  // 固定企业 Coremail 服务地址与邮箱域名后缀，不按 dev/office 网络拆键，由公共 GitHub Actions Secret（HELUO_RELEASE_CONFIG）下发。
+  // 架构特例：因企业邮箱地址公网可达、便于公网测试，不沿用 build.extensionZones 的 dev/office 判定，
+  // 而是直接按 plugin.mail.webmailUrl 的可达性决定邮件插件对整个用户旅程（安装器、Host、前端导航与设置）是否可见；
+  // 不可达时完整隐藏/不装入，避免对不可达用户造成干扰。
+  mail: {
+    owner: '@heluo/forge-plugin-mail',
+    under: 'plugin',
+    section: 'mail',
+    description: '小原邮件：企业 Coremail 固定服务地址与邮箱域名后缀（按 webmailUrl 可达性决定整个用户旅程可见性的架构特例）',
+    keys: {
+      webmailUrl: {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '企业 Coremail 服务根地址（https://，不含账号、查询串或片段）；配置在公共 GitHub Actions Secret HELUO_RELEASE_CONFIG 中，既作为唯一 Origin 白名单，也作为邮件插件全用户旅程可见性的直连可达性探测目标（架构特例，不走 dev/office 区域判定，便于公网测试）；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-mail 时必填',
+      },
+      emailDomain: {
+        sensitivity: 'private', kind: 'text', required: false,
+        description: '企业邮箱 @ 后域名后缀（小写规范化域名，不含前导 @、空白或路径）；用于校验 IAM UserInfo email；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-mail 时必填',
       },
     },
   },

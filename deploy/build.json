@@ -1,9 +1,9 @@
 {
   "build": {
-    "desktopExtensions": "forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm, forge-plugin-ppt-report, forge-plugin-desktop-actions, forge-plugin-wps",
+    "desktopExtensions": "forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm, forge-plugin-ppt-report, forge-plugin-desktop-actions, forge-plugin-wps, forge-plugin-mail",
     "extensionZones": {
       "forge-plugin-experts": "dev"
     },
-    "disabledExtensions": "forge-plugin-devops-workbench, forge-plugin-experts"
+    "disabledExtensions": "forge-plugin-devops-workbench, forge-plugin-experts, forge-plugin-mail"
   }
 }

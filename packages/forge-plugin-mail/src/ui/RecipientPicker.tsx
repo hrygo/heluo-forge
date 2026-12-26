@@ -1,0 +1,298 @@
+import * as React from 'react';
+import { mergeRecipientValues, normalizeRecipientAddress, parseRecipientInput } from './recipient-utils.ts';
+import type { MailSharedStore, SuggestCandidate } from './types.ts';
+
+export interface RecipientPickerProps {
+  label: string;
+  values: string[];
+  contextEmails: string[];
+  onChange: (next: string[]) => void;
+  store: MailSharedStore;
+  inputId: string;
+}
+
+export interface RecipientPickerHandle {
+  commitPending(): { values: string[]; invalid: string[] };
+  focus(): void;
+}
+
+const BADGE_LABEL: Record<string, string> = {
+  bound: '已绑定',
+  cooccurring: '常协作',
+  frequent: '常用',
+};
+
+const ORG_LABEL: Record<string, string> = {
+  same_dept: '同部门',
+  child_dept: '下级部门',
+  parent_dept: '上级部门',
+  sibling_dept: '平级部门',
+  none: '',
+};
+
+function renderHighlighted(text: string, ranges: Array<[number, number]>) {
+  if (!ranges || ranges.length === 0) return text;
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    if (start > cursor) parts.push(text.slice(cursor, start));
+    parts.push(<mark key={`${start}-${end}`}>{text.slice(start, end)}</mark>);
+    cursor = end;
+  }
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return parts;
+}
+
+export const RecipientPicker = React.forwardRef<RecipientPickerHandle, RecipientPickerProps>(function RecipientPicker({
+  label,
+  values,
+  contextEmails,
+  onChange,
+  store,
+  inputId,
+}, ref) {
+  const [query, setQuery] = React.useState('');
+  const [open, setOpen] = React.useState(false);
+  const [composing, setComposing] = React.useState(false);
+  const [candidates, setCandidates] = React.useState<SuggestCandidate[]>([]);
+  const [activeIndex, setActiveIndex] = React.useState(0);
+  const [error, setError] = React.useState('');
+  const queryRef = React.useRef(query);
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const menuRef = React.useRef<HTMLDivElement | null>(null);
+  const requestSeqRef = React.useRef(0);
+  const blurTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const activeEl = menuRef.current?.querySelector<HTMLElement>('[data-active="true"]');
+    activeEl?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeIndex, open]);
+
+  React.useEffect(() => () => {
+    if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+  }, []);
+
+  const commitText = React.useCallback((raw: string, showError: boolean) => {
+    const parsed = parseRecipientInput(raw);
+    const nextValues = parsed.valid.length > 0
+      ? mergeRecipientValues(values, parsed.valid)
+      : values;
+    if (parsed.valid.length > 0) onChange(nextValues);
+    const remainingInvalid = parsed.invalid.join(' ');
+    setQuery(remainingInvalid);
+    queryRef.current = remainingInvalid;
+    if (parsed.invalid.length > 0) {
+      if (showError) {
+        setError(`邮箱格式不正确：${parsed.invalid[0]}`);
+        inputRef.current?.focus();
+      }
+    } else {
+      setError('');
+      setOpen(false);
+    }
+    return { values: nextValues, invalid: parsed.invalid };
+  }, [onChange, values]);
+
+  React.useImperativeHandle(ref, () => ({
+    commitPending() {
+      return commitText(queryRef.current, true);
+    },
+    focus() {
+      inputRef.current?.focus();
+    },
+  }), [commitText]);
+
+  const loadSuggestions = React.useCallback(async (q: string) => {
+    const seq = ++requestSeqRef.current;
+    const params = new URLSearchParams();
+    if (q.trim()) params.set('query', q.trim());
+    params.set('limit', '20');
+    if (contextEmails.length > 0) params.set('context', contextEmails.slice(0, 20).join(','));
+    const res = await store.apiFetch<{ candidates: SuggestCandidate[] }>(`/contacts/suggest?${params.toString()}`);
+    if (seq !== requestSeqRef.current) return;
+    if (res.ok) {
+      setCandidates(res.data.candidates.filter((c) => !values.includes(c.email)));
+      setActiveIndex(0);
+    }
+  }, [contextEmails, store, values]);
+
+  React.useEffect(() => {
+    if (!open || composing) return;
+    const timer = window.setTimeout(() => {
+      void loadSuggestions(query);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [composing, loadSuggestions, open, query]);
+
+  function addAddress(raw: string) {
+    const email = normalizeRecipientAddress(raw);
+    if (!email) {
+      setError('请选择建议收件人或输入完整邮箱地址');
+      return;
+    }
+    if (!values.includes(email)) onChange([...values, email]);
+    setQuery('');
+    queryRef.current = '';
+    setError('');
+    setActiveIndex(0);
+    setOpen(false);
+  }
+
+  function removeAddress(email: string) {
+    onChange(values.filter((item) => item !== email));
+    setError('');
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (composing || (event.nativeEvent as KeyboardEvent).isComposing) return;
+    if (event.key === 'ArrowDown' && candidates.length > 0) {
+      event.preventDefault();
+      setOpen(true);
+      setActiveIndex((prev) => (prev + 1) % candidates.length);
+    } else if (event.key === 'ArrowUp' && candidates.length > 0) {
+      event.preventDefault();
+      setOpen(true);
+      setActiveIndex((prev) => (prev - 1 + candidates.length) % candidates.length);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (open && candidates[activeIndex]) {
+        addAddress(candidates[activeIndex].email);
+      } else {
+        commitText(queryRef.current, true);
+      }
+    } else if (event.key === 'Escape' && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+    } else if (event.key === 'Backspace' && query === '' && values.length > 0) {
+      removeAddress(values[values.length - 1]);
+    }
+  }
+
+  function handlePaste(event: React.ClipboardEvent<HTMLInputElement>) {
+    const pasted = event.clipboardData?.getData('text') ?? '';
+    if (!pasted) return;
+    if (/[\s,;，；]/u.test(pasted.trim())) {
+      event.preventDefault();
+      commitText(queryRef.current ? `${queryRef.current} ${pasted}` : pasted, true);
+    }
+  }
+
+  const listboxId = `${inputId}-listbox`;
+  const errorId = `${inputId}-error`;
+  const activeCandidate = open && candidates[activeIndex] ? candidates[activeIndex] : null;
+
+  return (
+    <div className="fmail-field-row">
+      <label className="fmail-field-label" htmlFor={inputId}>{label}</label>
+      <div className="fmail-picker">
+        <div
+          className="fmail-chip-list"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) inputRef.current?.focus();
+          }}
+        >
+          {values.map((email) => (
+            <span key={email} className="fmail-chip">
+              <span className="fmail-chip-text" title={email}>{email}</span>
+              <button
+                type="button"
+                className="fmail-chip-remove"
+                aria-label={`移除 ${email}`}
+                title={`移除 ${email}`}
+                onClick={() => removeAddress(email)}
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4l-8 8" />
+                </svg>
+              </button>
+            </span>
+          ))}
+          <input
+            ref={inputRef}
+            id={inputId}
+            type="text"
+            className="fmail-chip-input"
+            value={query}
+            placeholder="输入姓名、拼音或邮箱"
+            autoComplete="off"
+            role="combobox"
+            aria-haspopup="listbox"
+            aria-autocomplete="list"
+            aria-expanded={open && candidates.length > 0}
+            aria-controls={listboxId}
+            aria-activedescendant={activeCandidate ? `${inputId}-option-${activeIndex}` : undefined}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            onFocus={() => setOpen(true)}
+            onBlur={() => {
+              if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+              blurTimerRef.current = window.setTimeout(() => {
+                blurTimerRef.current = null;
+                const parsed = parseRecipientInput(queryRef.current);
+                if (parsed.valid.length > 0 && parsed.invalid.length === 0) {
+                  commitText(queryRef.current, false);
+                } else if (parsed.invalid.length > 0 && queryRef.current.includes('@')) {
+                  setError('邮箱格式不正确，请检查地址后重试');
+                }
+                setOpen(false);
+              }, 150);
+            }}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              queryRef.current = event.target.value;
+              setError('');
+              setOpen(true);
+            }}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={(event) => {
+              setComposing(false);
+              setQuery(event.currentTarget.value);
+              queryRef.current = event.currentTarget.value;
+            }}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
+          />
+        </div>
+
+        {activeCandidate ? (
+          <div ref={menuRef} className="fmail-suggest-menu" id={listboxId} role="listbox" aria-label={`${label}候选`}>
+            {candidates.map((cand, index) => (
+              <div
+                key={cand.email}
+                id={`${inputId}-option-${index}`}
+                role="option"
+                aria-selected={index === activeIndex}
+                data-active={index === activeIndex ? 'true' : 'false'}
+                className="fmail-suggest-item"
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  addAddress(cand.email);
+                }}
+              >
+                <div className="fmail-list-row-head">
+                  <strong>
+                    {cand.name ? renderHighlighted(cand.name, cand.highlightRanges.name) : cand.email}
+                  </strong>
+                  <span>
+                    {cand.badges.map((b) => BADGE_LABEL[b]).filter(Boolean).join(' · ')}
+                  </span>
+                </div>
+                <div className="fmail-list-row-head">
+                  <span>{renderHighlighted(cand.email, cand.highlightRanges.email)}</span>
+                  <span>
+                    {cand.ambiguousName && cand.disambiguationLabel
+                      ? cand.disambiguationLabel
+                      : (ORG_LABEL[cand.orgRelation] || cand.dept)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {error ? <div className="fmail-field-error" id={errorId} role="alert">{error}</div> : null}
+      </div>
+    </div>
+  );
+});

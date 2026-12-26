@@ -1,0 +1,43 @@
+const EMAIL_DOMAIN_RE = /^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u;
+const EMAIL_LOCAL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/u;
+
+export function normalizeRecipientAddress(raw: string): string | null {
+  const email = String(raw ?? '').trim().toLowerCase();
+  if (!email || email.length > 254 || /\s/u.test(email)) return null;
+  const parts = email.split('@');
+  if (parts.length !== 2) return null;
+  const [local, domain] = parts;
+  if (
+    !local
+    || local.length > 64
+    || local.startsWith('.')
+    || local.endsWith('.')
+    || local.includes('..')
+    || !EMAIL_LOCAL_RE.test(local)
+  ) return null;
+  if (!domain || !EMAIL_DOMAIN_RE.test(domain)) return null;
+  return email;
+}
+
+export function parseRecipientInput(raw: string): { valid: string[]; invalid: string[] } {
+  const tokens = String(raw ?? '')
+    .split(/[\s,;，；]+/u)
+    .map((token) => token.trim())
+    .filter(Boolean);
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  for (const token of tokens) {
+    const normalized = normalizeRecipientAddress(token);
+    if (normalized) valid.push(normalized);
+    else invalid.push(token);
+  }
+  return { valid, invalid };
+}
+
+export function mergeRecipientValues(existing: string[], incoming: string[]): string[] {
+  const next = [...existing];
+  for (const address of incoming) {
+    if (!next.includes(address)) next.push(address);
+  }
+  return next;
+}

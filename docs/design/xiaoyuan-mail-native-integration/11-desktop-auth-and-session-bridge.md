@@ -19,8 +19,8 @@
 | 适用范围 | `@heluo/forge-plugin-mail` 的 M0 桌面壳登录桥、企业配置契约与 M2 实网会话层 |
 | 最后更新 | 2026-12-26 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 当前尚未实现 `services/forge-desktop` Coremail 融合登录桥与 `@heluo/forge-plugin-mail` 代码包；本文件为 M0 桌面壳融合登录桥与 M2 实网会话层详细设计，须通过 §7 全部验收断言与企业环境实测后方可用于正式启用 |
-| 模块状态 | 规划 |
+| 门禁 | 已实现 `services/forge-desktop` Coremail 隔离登录窗（`coremail-login.mjs`）、`heluo-coremail-auth` IPC 通道（`coremail-channel.mjs`）、`plugin.mail.*` 配置声明及 M2 方案 P2 `session-store`/`keepalive`/`host-coremail`；假 Electron 与模拟契约测试已通过，真实企业 IAM（`040K-Q3`）与 Coremail 实机保活（`040K-Q2`）待验。 |
+| 模块状态 | 本地实现与离线验收通过（企业实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[模块 6 安全、同步与传输](06-security-dlp-sync-and-verification.md)（`CORP-DSH-DESIGN-040F`）、[模块 8 Stage 1 实施合同](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、[企业配置声明与读取机制](../../architecture/enterprise-config.md)、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`），以及小原 Work 桌面壳既有 `auth-frame.mjs`、`iam-channel.mjs`、`@heluo/forge-plugin-wps` 独立注入范式与上游 Zy-Mail `v2.0.11` 的 `login-state.js`、`keepalive-runner.js`、`session-health.js`。
 >
@@ -220,9 +220,9 @@ flowchart TD
 | `needs-login` | 无有效会话，或一次尝试被取消、超时、网络失败 | 连接引导或非模态提示；`reason` 为 `initial`/`session-expired`/`cancelled`/`timeout`/`network` | 点击唯一主操作 → `POST /auth/start` 进入 `authorizing` |
 | `authorizing` | `POST /auth/start` 已触发桌面壳开窗（按 `accountHash` 单飞） | 「已打开登录窗口，请完成企业邮箱验证」；只保留「取消」/重试线索，不重复开窗 | 成功 → `connected`；取消/超时/网络失败 → `needs-login` 对应 reason |
 | `connected` | Host 探活通过、`canonicalEmail` 归属反核通过并已加密落盘 | 直接显示邮箱主界面；无连接遮罩 | 会话过期且交互续期失败 → `needs-login(session-expired)` |
-| `unavailable` | 配置缺失、IAM 邮箱未映射、归属不一致或桥不可用 | 页面内说明原因与下一步；不显示无法成功的登录按钮；`reason` 为 `email-unmapped`/`config-missing`/`transport-unavailable`/`account-mismatch` | 条件修复后重新 `GET /bootstrap` 回到 `needs-login` 或 `connected` |
+| `unavailable` | 配置缺失、IAM 邮箱未映射、归属不一致或桥不可用 | 页面内说明原因与下一步；`reason` 为 `email-unmapped`/`config-missing`/`transport-unavailable`/`account-mismatch`；仅 `account-mismatch` 提供显式重新登录，其余不显示无法成功的登录按钮 | 条件修复后重新 `GET /bootstrap` 回到 `needs-login` 或 `connected`；`account-mismatch` 可点击「重新登录企业邮箱」重试 |
 
-`POST /auth/start` 仅从 `needs-login` 发起；重复点击或已有 `authorizing` 时复用同一 attempt，不叠第二个窗口。`POST /auth/cancel` 只取消当前 `authorizing`，成功后回到 `needs-login(cancelled)`。`authorizing` 是进程内状态，桌面壳或 Host 重启后由 `GET /bootstrap` 回到 `needs-login`。原始 HTTP/IPC 错误码只用于 Host 诊断，不直接展示给用户。
+`POST /auth/start` 从 `needs-login` 或 `unavailable(account-mismatch)` 发起；重复点击或已有 `authorizing` 时复用同一 attempt，不叠第二个窗口。`POST /auth/cancel` 只取消当前 `authorizing`，成功后回到 `needs-login(cancelled)`。`authorizing` 是进程内状态，桌面壳或 Host 重启后由 `GET /bootstrap` 回到 `needs-login`。原始 HTTP/IPC 错误码只用于 Host 诊断，不直接展示给用户。
 
 ### 8.3 用户旅程
 
@@ -231,8 +231,8 @@ flowchart TD
 3. **连接成功**：桌面壳判定登录完成后自动关闭并交回 Host；Host 完成归属反核、验活与加密落盘后置 `connected`。Client 在 `authorizing` 期间每 `1s` 拉取 `GET /bootstrap`（最多覆盖 300s 窗口，页面隐藏时暂停，回来可见时立即补拉一次）；看到 `connected` 后直接加载文件夹与收件箱，不要求手动刷新。以 `role="status"` 播报「企业邮箱已连接」并把焦点移到主面板标题。可访问的文件夹/选中邮件只有内存中的非敏感 ID 会被保留用于恢复，否则回落到收件箱。
 4. **再次进入（已连接）**：`GET /bootstrap` 返回前只显示「正在恢复邮箱连接…」骨架，不闪登录页；返回 `connected` 后直接呈现上次文件夹或收件箱。不会自动打开登录窗，也不重复展示首次连接页。
 5. **会话过期与静默续期失败**：任一邮件请求返回 `SESSION_EXPIRED`，或保活遇到 `api-rejected` 而隐藏窗返回 `AUTH_INTERACTIVE_REQUIRED`，Host 置 `needs-login(session-expired)` 并清空内存会话句柄。Client 先清空正文内存视图，再在主面板顶部显示非模态横幅「邮箱连接已过期，重新验证后继续。」及主按钮「重新验证」；不弹全局 toast、系统通知或自动登录窗。当前文件夹/邮件只保留内存中的 ID，重验成功后仍可访问则恢复；本地草稿与设置不丢。
-6. **失败与不可用**：按 §8.4 呈现对应文案，并保留回到连接页的路径。`cancelled`、`timeout`、`network` 可重新发起；`account-mismatch`、`email-unmapped`、`config-missing` 不提供会反复失败的登录按钮，只提示联系管理员或稍后重试；`transport-unavailable` 的「重试」只重取状态，不发起登录。`IAM_DENIED` 由 DSH 全局身份登录处理：邮件面板清空正文并显示「请先登录企业账号」，不显示企业邮箱登录按钮；重新完成 IAM 登录后重新读取 `bootstrap`。
-7. **设置页与可发现性**：`settings.section` 的「邮箱连接」卡片与主面板共享同一状态，展示 `auth.email`、当前状态与 `lastVerifiedAt` 的本地时间；可操作状态只给与主面板相同的一个主按钮，`connected` 时为只读账号信息，不提供切换账号或配置密码/域名。连接成功后不新增全局导航入口；仅当宿主支持 `sidebar.panellist.trailing` 时，在需重新验证时显示非交互的「需验证」提示，其余沿用未读计数规则（未知不显示 0）。
+6. **失败与不可用**：按 §8.4 呈现对应文案，并保留回到连接页的路径。`cancelled`、`timeout`、`network` 可重新发起；`account-mismatch` 提供「重新登录企业邮箱」显式重试入口，`email-unmapped`、`config-missing` 不提供会反复失败的登录按钮，只提示联系管理员或稍后重试；`transport-unavailable` 的「重试」只重取状态，不发起登录。`IAM_DENIED` 由 DSH 全局身份登录处理：邮件面板清空正文并显示「请先登录企业账号」，不显示企业邮箱登录按钮；重新完成 IAM 登录后重新读取 `bootstrap`。
+7. **设置页与可发现性**：`settings.section` 的「邮箱连接」卡片与主面板共享同一状态，展示 `auth.email`、当前状态与 `lastVerifiedAt` 的本地时间；可操作状态只给与主面板相同的一个主按钮，`connected` 时仅提供显式「重新验证」（`POST /auth/start {revalidate:true}`）入口，不提供切换账号或配置密码/域名。连接成功后不新增全局导航入口；仅当宿主支持 `sidebar.panellist.trailing` 时，在需重新验证时显示非交互的「需验证」提示，其余沿用未读计数规则（未知不显示 0）。
 
 ### 8.4 文案与动作映射
 
@@ -245,7 +245,7 @@ flowchart TD
 | 网络失败 | `needs-login` / `network` | 「暂时无法连接企业邮箱，请检查办公网络或 VPN 后重试。」 | 重试 |
 | 配置未就绪 | `unavailable` / `config-missing` | 「企业邮箱连接尚未配置完成，请联系管理员。」 | 无 |
 | 邮箱未映射 | `unavailable` / `email-unmapped` | 「当前企业账号尚未关联企业邮箱，请联系管理员。」 | 无 |
-| 归属不一致 | `unavailable` / `account-mismatch` | 「当前账号与邮箱归属不一致，请联系管理员核对。」 | 无 |
+| 归属不一致 | `unavailable` / `account-mismatch` | 「当前账号与邮箱归属不一致，请重新登录企业邮箱；如仍无法连接，请联系管理员核对。」 | 重新登录企业邮箱 |
 | 传输不可用 | `unavailable` / `transport-unavailable` | 「邮箱连接服务暂不可用，请稍后重试。」 | 重试状态 |
 | IAM 失效 | `IAM_DENIED`（全局 IAM 处理） | 「请先登录企业账号。」 | DSH 登录入口 |
 

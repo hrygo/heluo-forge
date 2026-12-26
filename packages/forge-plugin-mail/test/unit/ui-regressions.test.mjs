@@ -1,0 +1,714 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import React from 'react';
+import TestRenderer, { act } from 'react-test-renderer';
+
+import { mergeRecipientValues, normalizeRecipientAddress, parseRecipientInput } from '../../src/ui/recipient-utils.ts';
+import { authCopyFor } from '../../src/ui/types.ts';
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const PKG_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const CLIENT_FILE = join(PKG_ROOT, 'lib/client.js');
+const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
+const draft = {
+  draftId: 'dr_1',
+  kind: 'new',
+  revision: 1,
+  state: 'active',
+  to: [],
+  cc: [],
+  bcc: [],
+  subject: '',
+  text: 'original',
+  draftDigest: 'sha256:old',
+  lockedByJobId: null,
+};
+
+function loadUiClient(documentStubOverride = null) {
+  let captured = null;
+  const documentStub = documentStubOverride ?? {
+    hidden: false,
+    body: {},
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const sandbox = {
+    window: {
+      __ModuleLoader__: { load(definition) { captured = definition; } },
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      setInterval: globalThis.setInterval.bind(globalThis),
+      clearInterval: globalThis.clearInterval.bind(globalThis),
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    document: documentStub,
+    URLSearchParams,
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+  };
+  vm.runInNewContext(readFileSync(CLIENT_FILE, 'utf8'), sandbox, { filename: CLIENT_FILE });
+  assert.ok(captured, 'client module must register with the host loader');
+  return captured.factory((name) => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected browser import: ${name}`);
+  });
+}
+
+function buttons(renderer) {
+  return renderer.root.findAllByType('button');
+}
+
+function buttonByText(renderer, text) {
+  return buttons(renderer).find((button) => button.props.children === text);
+}
+
+async function settle() {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+test('recipient input parser splits pasted separators and rejects malformed tokens', () => {
+  const pasted = ` ${addr('Alice', 'Corp.Example')}; ${addr('bob')}, oops，${addr('carol')}`;
+  assert.deepEqual(parseRecipientInput(pasted),
+    {
+      valid: [addr('alice'), addr('bob'), addr('carol')],
+      invalid: ['oops'],
+    });
+  assert.equal(normalizeRecipientAddress('no-at-sign'), null);
+  assert.equal(normalizeRecipientAddress(addr('a', 'bad')), null);
+  assert.deepEqual(mergeRecipientValues([addr('a')], [addr('a'), addr('b')]), [addr('a'), addr('b')]);
+  const mismatch = authCopyFor({
+    state: 'unavailable',
+    email: addr('alice'),
+    reason: 'account-mismatch',
+    lastVerifiedAt: null,
+  }, false);
+  assert.equal(mismatch.mode, 'start');
+  assert.equal(mismatch.actionLabel, '重新登录企业邮箱');
+});
+
+test('Compose collapse auto-saves dirty text before closing and never closes when save fails', async () => {
+  const { Compose } = loadUiClient();
+  const calls = [];
+  let closes = 0;
+  const store = {
+    apiFetch: async (path, init = {}) => {
+      calls.push({ path, init });
+      if (init.method === 'PATCH') {
+        return { ok: true, status: 200, data: { revision: 2, draftDigest: 'sha256:new' } };
+      }
+      throw new Error(`unexpected request ${init.method ?? 'GET'} ${path}`);
+    },
+  };
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(Compose, {
+      draft,
+      store,
+      onClose: () => { closes += 1; },
+      onJobCreated: () => {},
+    }));
+  });
+  const textarea = renderer.root.findByType('textarea');
+  await act(async () => {
+    textarea.props.onChange({ target: { value: 'edited but unsaved' } });
+    renderer.root.find((node) => node.type === 'input' && node.props.id === 'fmail-to')
+      .props.onChange({ target: { value: addr('bob') } });
+  });
+  const collapse = buttonByText(renderer, '收起');
+  assert.ok(collapse, 'collapse control exists');
+  await act(async () => {
+    await collapse.props.onClick();
+    await settle();
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init.method, 'PATCH');
+  assert.deepEqual(JSON.parse(calls[0].init.body).patch, {
+    to: [addr('bob')],
+    cc: [],
+    bcc: [],
+    subject: '',
+    text: 'edited but unsaved',
+  });
+  assert.equal(closes, 1);
+  await act(async () => renderer.unmount());
+
+  let failedClose = 0;
+  const failingStore = {
+    apiFetch: async () => ({ ok: false, status: 503, code: 'TRANSPORT_UNAVAILABLE' }),
+  };
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(Compose, {
+      draft,
+      store: failingStore,
+      onClose: () => { failedClose += 1; },
+      onJobCreated: () => {},
+    }));
+  });
+  await act(async () => {
+    renderer.root.findByType('textarea').props.onChange({ target: { value: 'keep me' } });
+  });
+  await act(async () => {
+    await buttonByText(renderer, '收起').props.onClick();
+    await settle();
+  });
+  assert.equal(failedClose, 0, 'failed auto-save must keep the compose panel mounted');
+  assert.ok(renderer.root.findAllByType('textarea').length === 1);
+  await act(async () => renderer.unmount());
+});
+
+test('Compose send commits a valid recipient still sitting in the picker input', async () => {
+  const { Compose } = loadUiClient();
+  const calls = [];
+  let closes = 0;
+  const store = {
+    apiFetch: async (path, init = {}) => {
+      calls.push({ path, init });
+      if (path.startsWith('/contacts/suggest')) return { ok: true, status: 200, data: { candidates: [] } };
+      if (init.method === 'PATCH') return { ok: true, status: 200, data: { revision: 2, draftDigest: 'sha256:new' } };
+      if (path.endsWith('/send')) {
+        return {
+          ok: true,
+          status: 202,
+          data: { kind: 'job', sendJobId: 'sj_1', state: 'pending_undo', cancelBefore: '2030-01-01T00:00:00.000Z' },
+        };
+      }
+      throw new Error(`unexpected request ${init.method ?? 'GET'} ${path}`);
+    },
+  };
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(Compose, {
+      draft,
+      store,
+      onClose: () => { closes += 1; },
+      onJobCreated: () => {},
+    }));
+  });
+  const toInput = renderer.root.find((node) => node.type === 'input' && node.props.id === 'fmail-to');
+  await act(async () => {
+    toInput.props.onChange({ target: { value: addr('bob') } });
+  });
+  await act(async () => {
+    await buttonByText(renderer, '发送').props.onClick();
+    await settle();
+  });
+  const patch = calls.find((call) => call.init.method === 'PATCH');
+  assert.ok(patch, 'send must save the pending recipient before submitting');
+  assert.deepEqual(JSON.parse(patch.init.body).patch.to, [addr('bob')]);
+  const send = calls.find((call) => call.path.endsWith('/send'));
+  assert.ok(send);
+  assert.equal(closes, 1);
+  await act(async () => renderer.unmount());
+});
+
+test('App keeps an open dirty Compose mounted across an authorizing re-authentication', async () => {
+  const { App } = loadUiClient();
+  let snapshot = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    statusMessage: '',
+    bootstrap: {
+      account: { accountId: 'acc_1', email: addr('alice') },
+      bound: true,
+      auth: { state: 'connected', email: addr('alice'), lastVerifiedAt: null },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: true },
+      settings: null,
+      sync: { inFlight: false },
+    },
+  };
+  const listeners = new Set();
+  const emit = () => {
+    for (const listener of [...listeners]) listener();
+  };
+  let startAuthCalls = 0;
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    refreshBootstrap: async () => snapshot.bootstrap,
+    startAuth: async () => { startAuthCalls += 1; },
+    cancelAuth: async () => {},
+    announce: (message) => { snapshot = { ...snapshot, statusMessage: message }; emit(); },
+    setOffline: (offline) => { snapshot = { ...snapshot, offline }; emit(); },
+    apiFetch: async (path, init = {}) => {
+      if (path === '/folders') {
+        return { ok: true, status: 200, data: { folders: [{ id: 'inbox', name: '收件箱', role: 'inbox' }] } };
+      }
+      if (path.startsWith('/send-jobs?')) return { ok: true, status: 200, data: { items: [] } };
+      if (path.startsWith('/messages?')) return { ok: true, status: 200, data: { items: [], nextCursor: null } };
+      if (path === '/drafts' && init.method === 'POST') {
+        return { ok: true, status: 201, data: { draftId: 'dr_1', revision: 1, draftDigest: 'sha256:old' } };
+      }
+      if (path === '/drafts/dr_1') return { ok: true, status: 200, data: { ...draft } };
+      throw new Error(`unexpected request ${init.method ?? 'GET'} ${path}`);
+    },
+  };
+
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(App, { store }));
+    await settle();
+  });
+  const writeButton = buttonByText(renderer, '写邮件');
+  assert.ok(writeButton);
+  await act(async () => {
+    writeButton.props.onClick();
+    await settle();
+  });
+  const textarea = renderer.root.findByType('textarea');
+  await act(async () => {
+    textarea.props.onChange({ target: { value: 'kept across reauth' } });
+  });
+
+  await act(async () => {
+    snapshot = {
+      ...snapshot,
+      bootstrap: {
+        ...snapshot.bootstrap,
+        bound: false,
+        auth: { ...snapshot.bootstrap.auth, state: 'needs-login', reason: 'session-expired' },
+      },
+    };
+    emit();
+  });
+  const revalidate = buttonByText(renderer, '重新验证');
+  assert.ok(revalidate);
+  await act(async () => {
+    revalidate.props.onClick();
+    await settle();
+    snapshot = {
+      ...snapshot,
+      bootstrap: {
+        ...snapshot.bootstrap,
+        bound: false,
+        auth: { ...snapshot.bootstrap.auth, state: 'authorizing' },
+      },
+    };
+    emit();
+  });
+
+  assert.equal(startAuthCalls, 1);
+  const keptTextarea = renderer.root.findByType('textarea');
+  assert.equal(keptTextarea.props.value, 'kept across reauth');
+  assert.ok(buttonByText(renderer, '取消'), 'authorizing state is visible while the draft stays mounted');
+
+  await act(async () => {
+    snapshot = {
+      ...snapshot,
+      bootstrap: {
+        ...snapshot.bootstrap,
+        bound: true,
+        auth: { ...snapshot.bootstrap.auth, state: 'connected' },
+      },
+    };
+    emit();
+  });
+  assert.equal(renderer.root.findByType('textarea').props.value, 'kept across reauth');
+  await act(async () => renderer.unmount());
+});
+
+test('App keeps the server nextCursor and appends the next message page', async () => {
+  const { App } = loadUiClient();
+  const snapshot = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    statusMessage: '',
+    bootstrap: {
+      account: { accountId: 'acc_1', email: addr('alice') },
+      bound: true,
+      auth: { state: 'connected', email: addr('alice'), lastVerifiedAt: null },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: true },
+      settings: null,
+      sync: { inFlight: false },
+    },
+  };
+  const message = (id) => ({
+    id,
+    folderId: 'inbox',
+    spamState: 'clean',
+    isRead: true,
+    from: { name: 'Bob', email: addr('bob') },
+    subject: `subject-${id}`,
+    snippet: `snippet-${id}`,
+    receivedAt: '2026-12-26T08:00:00.000Z',
+    hasHtml: false,
+  });
+  const messagePaths = [];
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => {},
+    refreshBootstrap: async () => snapshot.bootstrap,
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    announce: () => {},
+    setOffline: () => {},
+    apiFetch: async (path) => {
+      if (path === '/folders') return { ok: true, status: 200, data: { folders: [{ id: 'inbox', name: '收件箱', role: 'inbox' }] } };
+      if (path.startsWith('/send-jobs?')) return { ok: true, status: 200, data: { items: [] } };
+      if (path.startsWith('/messages?')) {
+        messagePaths.push(path);
+        if (path.includes('cursor=1')) return { ok: true, status: 200, data: { items: [message('m2')], nextCursor: null } };
+        return { ok: true, status: 200, data: { items: [message('m1')], nextCursor: '1' } };
+      }
+      throw new Error(`unexpected request ${path}`);
+    },
+  };
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(App, { store }));
+    await settle();
+  });
+  assert.ok(renderer.root.findAll((node) => node.props['data-mail-row-id'] === 'm1').length > 0);
+  assert.equal(renderer.root.findAll((node) => node.props['data-mail-row-id'] === 'm2').length, 0);
+  const more = buttonByText(renderer, '加载更多');
+  assert.ok(more, 'nextCursor produces a load-more control');
+  await act(async () => {
+    more.props.onClick();
+    await settle();
+  });
+  assert.ok(messagePaths.some((path) => path.includes('cursor=1')));
+  assert.ok(renderer.root.findAll((node) => node.props['data-mail-row-id'] === 'm1').length > 0);
+  assert.ok(renderer.root.findAll((node) => node.props['data-mail-row-id'] === 'm2').length > 0);
+  assert.equal(buttonByText(renderer, '加载更多'), undefined);
+  await act(async () => renderer.unmount());
+});
+
+test('RecipientPicker exposes combobox semantics, inline invalid feedback, and SVG remove controls', async () => {
+  const { RecipientPicker } = loadUiClient();
+  const store = {
+    apiFetch: async () => ({ ok: true, status: 200, data: { candidates: [] } }),
+  };
+  function Harness() {
+    const [values, setValues] = React.useState([]);
+    return React.createElement(RecipientPicker, {
+      label: '收件人',
+      inputId: 'fmail-to',
+      values,
+      contextEmails: [],
+      store,
+      onChange: setValues,
+    });
+  }
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(Harness));
+  });
+  let input = renderer.root.find((node) => node.type === 'input' && node.props.id === 'fmail-to');
+  assert.equal(input.props.role, 'combobox');
+  assert.equal(input.props['aria-autocomplete'], 'list');
+  assert.equal(input.props['aria-controls'], 'fmail-to-listbox');
+  let prevented = false;
+  await act(async () => {
+    input.props.onPaste({
+      clipboardData: { getData: () => `${addr('alice')}; bad, ${addr('bob')}` },
+      preventDefault: () => { prevented = true; },
+    });
+    await settle();
+  });
+  assert.equal(prevented, true, 'multi-address paste is handled by the picker');
+  assert.equal(renderer.root.findAll((node) => node.props.className === 'fmail-chip').length, 2);
+  input = renderer.root.find((node) => node.type === 'input' && node.props.id === 'fmail-to');
+  assert.equal(input.props.value, 'bad');
+  assert.equal(input.props['aria-invalid'], true);
+  assert.ok(input.props['aria-describedby']);
+  assert.equal(renderer.root.find((node) => node.props.id === 'fmail-to-error').props.role, 'alert');
+  const remove = renderer.root.findAll((node) => node.type === 'button' && String(node.props.className).includes('fmail-chip-remove'))[0];
+  assert.ok(remove.findAllByType('svg').length >= 1);
+  assert.equal(String(remove.props.children).includes('×'), false);
+  await act(async () => renderer.unmount());
+});
+
+test('SendJobStatus reports still-unknown reconcile honestly and restores draft after undo cancel', async () => {
+  const { SendJobStatus } = loadUiClient();
+  const messages = [];
+  const updates = [];
+  let reopenedDraft = null;
+  const store = {
+    apiFetch: async (path) => {
+      if (path.endsWith('/reconcile')) {
+        return { ok: true, status: 202, data: { state: 'sent_unknown' } };
+      }
+      if (path.endsWith('/cancel')) {
+        return { ok: true, status: 200, data: { id: 'sj_undo', state: 'cancelled' } };
+      }
+      throw new Error(`unexpected request ${path}`);
+    },
+    announce: (message) => messages.push(message),
+  };
+  const unknownJob = { id: 'sj_unknown', state: 'sent_unknown', cancelBefore: null, draftId: 'dr_unknown', revision: 1, errorCode: null };
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(SendJobStatus, {
+      jobs: [unknownJob],
+      store,
+      onJobUpdated: (job) => updates.push(job),
+    }));
+  });
+  await act(async () => {
+    await buttonByText(renderer, '核对发送结果').props.onClick();
+    await settle();
+  });
+  assert.deepEqual(messages, ['仍无法确认发送结果，请稍后再核对']);
+  await act(async () => renderer.unmount());
+
+  messages.length = 0;
+  updates.length = 0;
+  const undoJob = { id: 'sj_undo', state: 'pending_undo', cancelBefore: '2030-01-01T00:00:00.000Z', draftId: 'dr_undo', revision: 1, errorCode: null };
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(SendJobStatus, {
+      jobs: [undoJob],
+      store,
+      onJobUpdated: (job) => updates.push(job),
+      onDraftReopen: async (draftId) => { reopenedDraft = draftId; return true; },
+    }));
+  });
+  await act(async () => {
+    await buttonByText(renderer, '撤销发送').props.onClick();
+    await settle();
+  });
+  assert.equal(reopenedDraft, 'dr_undo');
+  assert.equal(messages[0], '已撤销发送，草稿已恢复到编辑框');
+  await act(async () => renderer.unmount());
+});
+
+test('Settings keeps Save disabled until dirty and maps a service failure to a precise notice', async () => {
+  const { Settings } = loadUiClient();
+  const store = {
+    getSnapshot: () => ({
+      initialized: true,
+      iamDenied: false,
+      offline: false,
+      statusMessage: '',
+      bootstrap: {
+        account: { accountId: 'acc_1', email: addr('alice') },
+        bound: true,
+        auth: { state: 'connected', email: addr('alice'), lastVerifiedAt: null },
+        transport: { available: true },
+        capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: true },
+        settings: null,
+        sync: { inFlight: false },
+      },
+    }),
+    subscribe: () => () => {},
+    apiFetch: async (path, init = {}) => {
+      if (path === '/settings' && !init.method) {
+        return { ok: true, status: 200, data: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, updatedAt: null } };
+      }
+      if (path === '/contact-bindings') return { ok: true, status: 200, data: { bindings: [] } };
+      if (path === '/protected-recipients') return { ok: true, status: 200, data: { status: 'ready', version: 1, recipients: [], available: true } };
+      if (path === '/settings' && init.method === 'PATCH') {
+        return { ok: false, status: 503, code: 'SAFETY_UNAVAILABLE' };
+      }
+      throw new Error(`unexpected request ${init.method ?? 'GET'} ${path}`);
+    },
+  };
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(Settings, { store }));
+    await settle();
+  });
+  let save = buttonByText(renderer, '保存设置');
+  assert.equal(save.props.disabled, true, 'Save is disabled before the loaded form becomes dirty');
+  const syncInput = renderer.root.findAllByType('input').find((input) => input.props.value === 60);
+  assert.ok(syncInput);
+  await act(async () => {
+    syncInput.props.onChange({ target: { value: '30' } });
+  });
+  save = buttonByText(renderer, '保存设置');
+  assert.equal(save.props.disabled, false);
+  await act(async () => {
+    await save.props.onClick();
+    await settle();
+  });
+  assert.ok(renderer.root.findAll((node) => node.props.children === '暂时无法连接邮件服务，请稍后重试。').length > 0);
+  await act(async () => renderer.unmount());
+});
+
+test('MailList does not steal focus when items refresh and only focuses on selection change when list owns focus', async () => {
+  const bodyEl = { tagName: 'BODY' };
+  const outsideTextarea = { tagName: 'TEXTAREA' };
+  const doc = {
+    hidden: false,
+    body: bodyEl,
+    activeElement: outsideTextarea,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const { MailList } = loadUiClient(doc);
+
+  const mkItem = (id) => ({
+    id,
+    folderId: 'inbox',
+    spamState: 'clean',
+    isRead: true,
+    from: { name: 'Bob', email: addr('bob') },
+    subject: `sub-${id}`,
+    snippet: `snip-${id}`,
+    receivedAt: '2026-12-26T08:00:00.000Z',
+    hasHtml: false,
+  });
+
+  const rowStats = new Map();
+  const makeRowEl = (id) => {
+    const stats = { focusCalls: 0, scrollCalls: 0 };
+    rowStats.set(id, stats);
+    return {
+      dataset: { mailRowId: id },
+      focus: () => { stats.focusCalls += 1; },
+      scrollIntoView: () => { stats.scrollCalls += 1; },
+    };
+  };
+  let renderedRows = [makeRowEl('m1'), makeRowEl('m2')];
+  const listContainer = {
+    querySelectorAll: () => renderedRows,
+    contains: (el) => renderedRows.includes(el),
+  };
+  const createNodeMock = (element) => {
+    if (element.type === 'div' && element.props.className === 'fmail-list-scroll') return listContainer;
+    return null;
+  };
+
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      React.createElement(MailList, {
+        items: [mkItem('m1'), mkItem('m2')],
+        selectedId: 'm1',
+        onSelect: () => {},
+        loading: false,
+      }),
+      { createNodeMock },
+    );
+  });
+  assert.equal(rowStats.get('m1').scrollCalls, 1);
+  assert.equal(rowStats.get('m1').focusCalls, 0, 'must not steal focus from an outside editor on initial selection');
+
+  // Switching selection while focus is on document.body (keyboard navigation) focuses the newly selected row.
+  doc.activeElement = bodyEl;
+  await act(async () => {
+    renderer.update(React.createElement(MailList, {
+      items: [mkItem('m1'), mkItem('m2')],
+      selectedId: 'm2',
+      onSelect: () => {},
+      loading: false,
+    }));
+  });
+  assert.equal(rowStats.get('m2').scrollCalls, 1);
+  assert.equal(rowStats.get('m2').focusCalls, 1);
+
+  // Appending more items (e.g. Load More / Refresh) with unchanged selectedId must NOT re-focus or re-scroll.
+  renderedRows = [...renderedRows, makeRowEl('m3')];
+  await act(async () => {
+    renderer.update(React.createElement(MailList, {
+      items: [mkItem('m1'), mkItem('m2'), mkItem('m3')],
+      selectedId: 'm2',
+      onSelect: () => {},
+      loading: false,
+    }));
+  });
+  assert.equal(rowStats.get('m2').scrollCalls, 1, 'items refresh must not re-scroll unchanged selection');
+  assert.equal(rowStats.get('m2').focusCalls, 1, 'items refresh must not steal focus back to the selected row');
+  await act(async () => renderer.unmount());
+});
+
+test('Reader wraps long subjects, displays To/Cc recipients, and shows loading feedback on switch', async () => {
+  const { Reader } = loadUiClient();
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(Reader, {
+      message: null,
+      loading: true,
+      onBack: () => {},
+      onReply: () => {},
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-reader-skeleton').length, 1);
+
+  const msg = {
+    id: 'm1',
+    folderId: 'inbox',
+    spamState: 'clean',
+    isRead: true,
+    headersWhitelist: {},
+    from: { name: 'Bob', email: addr('bob') },
+    to: [addr('alice')],
+    cc: [addr('carol')],
+    subject: 'Very long subject that must wrap cleanly across multiple lines',
+    receivedAt: '2026-12-26T08:00:00.000Z',
+    bodyView: { kind: 'text', text: 'Hello' },
+    attachments: [],
+  };
+  await act(async () => {
+    renderer.update(React.createElement(Reader, {
+      message: msg,
+      loading: true,
+      onBack: () => {},
+      onReply: () => {},
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-reader-subject').length, 1);
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-reader-loading-bar').length, 1);
+  const recipientText = renderer.root.find((n) => n.props.className === 'fmail-reader-recipients').children
+    .map((child) => (typeof child === 'string' ? child : child.props.children))
+    .flat()
+    .join(' ');
+  assert.ok(recipientText.includes(addr('alice')));
+  assert.ok(recipientText.includes(addr('carol')));
+  await act(async () => renderer.unmount());
+});
+
+test('Compose collapses empty Cc/Bcc until requested and SendJobStatus can dismiss terminal jobs', async () => {
+  const { Compose, SendJobStatus } = loadUiClient();
+  const store = {
+    apiFetch: async () => ({ ok: true, status: 200, data: { revision: 2, draftDigest: 'sha256:new' } }),
+    announce: () => {},
+  };
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(Compose, {
+      draft,
+      store,
+      onClose: () => {},
+      onJobCreated: () => {},
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-cc').length, 0);
+  const toggleBtn = buttonByText(renderer, '添加抄送 / 密送');
+  assert.ok(toggleBtn);
+  await act(async () => {
+    toggleBtn.props.onClick();
+  });
+  assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-cc').length, 1);
+  assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-bcc').length, 1);
+  await act(async () => renderer.unmount());
+
+  const sentJob = { id: 'sj_done', state: 'sent', cancelBefore: null, draftId: 'dr_done', revision: 1, errorCode: null };
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(SendJobStatus, {
+      jobs: [sentJob],
+      store,
+      onJobUpdated: () => {},
+    }));
+  });
+  const dismissBtn = buttonByText(renderer, '关闭');
+  assert.ok(dismissBtn);
+  await act(async () => {
+    dismissBtn.props.onClick();
+  });
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-job-bar').length, 0);
+  await act(async () => renderer.unmount());
+});

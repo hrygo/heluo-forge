@@ -48,6 +48,7 @@ const PPT_REPORT_PACKAGE = '@heluo/forge-plugin-ppt-report';
 const DEVOPS_PACKAGE = '@heluo/forge-plugin-devops';
 const GITEE_PACKAGE = '@heluo/forge-plugin-gitee';
 const XIAOYUAN_PACKAGE = '@heluo/forge-plugin-xiaoyuan';
+const MAIL_PACKAGE = '@heluo/forge-plugin-mail';
 const ENGINEERING_MEMBERS = [DEVOPS_PACKAGE, GITEE_PACKAGE];
 /**
  * 成员包在 profile 依赖里的写法：链接到套件归档自带的同名副本。裸包名由解析器解析，
@@ -5176,6 +5177,60 @@ function cutExtensionsByNetworkZone(extensions, plan, packageRoot) {
 }
 
 /**
+ * 读取小原邮件在统一配置文件里的 webmailUrl Origin（来自公共 GitHub Actions Secret HELUO_RELEASE_CONFIG）。
+ * 架构特例：邮件插件不沿用 dev/office 区域判定，而是直接按该地址是否可达决定整个用户旅程是否可见（便于公网测试）。
+ */
+export function readMailWebmailOrigin(packageRoot, preloadedEnterpriseConfig = undefined) {
+  const read = preloadedEnterpriseConfig === undefined ? readEnterpriseConfigFile(packageRoot) : preloadedEnterpriseConfig;
+  if (read === null || read.value === undefined) return null;
+  const raw = read.value.config?.mail?.webmailUrl;
+  if (typeof raw !== 'string' || raw.trim() === '') return null;
+  let parsed;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== '') return null;
+  return parsed.origin;
+}
+
+/**
+ * 探测邮件 webmailUrl 是否可达：发一次无认证 `GET <origin>/`，收到任意合法 HTTP 1xx-5xx 响应即视为可达。
+ * 任何网络/解析/超时异常均 fail-closed 返回 `reachable: false`，不抛出，不打印地址。
+ */
+export async function probeMailReachability(origin, {
+  fetchImpl = fetch,
+  timeoutMs = NETWORK_PROBE_TIMEOUT_MS,
+} = {}) {
+  if (typeof origin !== 'string' || !origin.startsWith('https://')) {
+    return { reachable: false, verdict: 'config-missing' };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    if (!controller.signal.aborted) {
+      controller.abort(Object.assign(new Error('mail reachability probe timed out'), { name: 'TimeoutError' }));
+    }
+  }, timeoutMs);
+  timer.unref?.();
+  try {
+    const response = await fetchImpl(`${origin}/`, {
+      method: 'GET',
+      redirect: 'manual',
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+    void response?.body?.cancel?.().catch(() => {});
+    const verdict = `http-${response.status}`;
+    return { reachable: answeredVerdict(verdict), verdict };
+  } catch (error) {
+    return { reachable: false, verdict: probeFailure(error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * 读取规则与已有记录，必要时探测一次。只读：安装流程在成功路径上才调用 `settleNetworkZone`
  * 落盘，失败的安装因此不会留下记录。包里没有规则时返回 null。
  */
@@ -6109,6 +6164,17 @@ export async function runInit(input = {}) {
       ? planDesktopXiaoyuan(profile, xiaoyuanDelivery, desktopArchiveDigest, release.version)
       : null;
     const incomingExtensions = foundation === null ? new Map() : readIncomingExtensions(input.extensions, release.version);
+    // 架构特例：小原邮件不走 dev/office 区域判定，而是直接按 HELUO_RELEASE_CONFIG 下发的 webmailUrl 是否可达
+    // 决定是否对整个用户旅程可见；不可达时在安装期即裁除，避免写入 profile 或在任何安装/界面环节造成干扰。
+    if (foundation !== null && incomingExtensions.has(MAIL_PACKAGE)) {
+      const mailOrigin = readMailWebmailOrigin(dirname(release.dir), enterpriseConfig);
+      const mailProbe = mailOrigin === null
+        ? { reachable: false, verdict: 'config-missing' }
+        : await probeMailReachability(mailOrigin, { fetchImpl });
+      if (!mailProbe.reachable) {
+        incomingExtensions.delete(MAIL_PACKAGE);
+      }
+    }
     const manifestDisabledExtensions = foundation === null ? new Set() : readEmployeeManifestDisabledExtensions(dirname(release.dir));
     const disabledExtensions = new Set([...incomingExtensions.keys()].filter((name) => manifestDisabledExtensions.has(name)));
     const retiredStandalone = [];

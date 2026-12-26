@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "title": "XiaoYuan Mail",
+    "description": "Connect your enterprise mailbox to browse, read, compose, and send mail safely inside the workspace.",
+    "detail": "docs/DETAIL.md"
+  },
+  "workspace": {
+    "title": "XiaoYuan Mail",
+    "sync": "Sync",
+    "compose": "Compose",
+    "settings": "Settings",
+    "checking": "Checking mailbox connection...",
+    "restoring": "Restoring mailbox connection...",
+    "connectedStatus": "Enterprise mailbox connected",
+    "emptyFolder": "No messages in this folder",
+    "selectMessage": "Select a message to read"
+  }
+}

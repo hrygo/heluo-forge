@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const PKG_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const CLIENT_FILE = join(PKG_ROOT, 'lib/client.js');
+const CSS_MARKER = '@heluo/forge-plugin-mail/client.css';
+
+function makeDocument() {
+  const head = [];
+  const listeners = new Map();
+  const document = {
+    hidden: false,
+    head: {
+      appendChild(element) {
+        head.push(element);
+      },
+    },
+    querySelector(selector) {
+      const match = /^style\[data-plugin-css="([^"]+)"\]$/u.exec(selector);
+      if (!match) return null;
+      return head.find((element) => element.dataset?.pluginCss === match[1]) ?? null;
+    },
+    createElement(tagName) {
+      const element = {
+        tagName: String(tagName).toUpperCase(),
+        dataset: {},
+        textContent: '',
+        remove() {
+          const index = head.indexOf(element);
+          if (index >= 0) head.splice(index, 1);
+        },
+      };
+      return element;
+    },
+    addEventListener(type, callback) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(callback);
+    },
+    removeEventListener(type, callback) {
+      listeners.get(type)?.delete(callback);
+    },
+  };
+  return { document, head, listeners };
+}
+
+function makeWindow() {
+  const listeners = new Map();
+  const window = {
+    addEventListener(type, callback) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(callback);
+    },
+    removeEventListener(type, callback) {
+      listeners.get(type)?.delete(callback);
+    },
+    dispatch(type) {
+      for (const callback of [...(listeners.get(type) ?? [])]) callback();
+    },
+    listenerCount(type) {
+      return listeners.get(type)?.size ?? 0;
+    },
+  };
+  return window;
+}
+
+function makeRuntime() {
+  const declared = new Set();
+  const injections = new Map();
+  const registrations = [];
+  const calls = [];
+  let available = true;
+
+  const ctx = {
+    get(name) {
+      if (name === 'settings') return { openSection() {} };
+      return undefined;
+    },
+    effect(callback) {
+      const cleanup = callback();
+      if (typeof cleanup === 'function') effects.push(cleanup);
+      return () => {};
+    },
+    slots: {
+      inject(name, callback) {
+        const record = { name, callback, cleanup: undefined, active: true };
+        if (!injections.has(name)) injections.set(name, []);
+        injections.get(name).push(record);
+        if (declared.has(name)) record.cleanup = callback();
+        return () => {
+          if (!record.active) return;
+          record.active = false;
+          if (typeof record.cleanup === 'function') record.cleanup();
+          record.cleanup = undefined;
+          const list = injections.get(name) ?? [];
+          const index = list.indexOf(record);
+          if (index >= 0) list.splice(index, 1);
+        };
+      },
+      register(options, component, ...extra) {
+        calls.push({ options, component, extra });
+        if (!options || typeof options !== 'object') {
+          throw new Error(`register expects an options object, got ${typeof options}`);
+        }
+        if (typeof options.name !== 'string' || !declared.has(options.name)) {
+          throw new Error(`slot "${String(options.name)}" is not declared`);
+        }
+        if (typeof component !== 'function') {
+          throw new Error(`slot "${options.name}" needs a component argument`);
+        }
+        const entry = { ...options, component, released: false };
+        registrations.push(entry);
+        return () => {
+          entry.released = true;
+        };
+      },
+    },
+  };
+  const effects = [];
+
+  function declare(name) {
+    if (declared.has(name)) return;
+    declared.add(name);
+    for (const record of [...(injections.get(name) ?? [])]) {
+      record.cleanup = record.callback();
+    }
+  }
+
+  return {
+    ctx,
+    calls,
+    registrations,
+    effects,
+    declare,
+    injections,
+    setAvailable(value) { available = value; },
+    isAvailable() { return available; },
+  };
+}
+
+function fakeReact() {
+  const base = {
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    Fragment: Symbol.for('react.fragment'),
+    forwardRef: (render) => render,
+    useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useRef: (initial) => ({ current: initial }),
+    useEffect: () => {},
+    useLayoutEffect: () => {},
+    useCallback: (callback) => callback,
+    useMemo: (factory) => factory(),
+    useId: () => 'fmail-test-id',
+  };
+  return new Proxy(base, {
+    get(target, key) {
+      if (key in target) return target[key];
+      return () => {};
+    },
+  });
+}
+
+function loadMailClient() {
+  const source = readFileSync(CLIENT_FILE, 'utf8');
+  const win = makeWindow();
+  const doc = makeDocument();
+  let captured = null;
+  const timers = [];
+  let timerSeq = 1;
+  const runtime = makeRuntime();
+
+  const sandbox = {
+    window: {
+      ...win,
+      addEventListener: win.addEventListener,
+      removeEventListener: win.removeEventListener,
+      __ModuleLoader__: { load(definition) { captured = definition; } },
+    },
+    document: doc.document,
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+    setTimeout(callback, delay) {
+      const id = timerSeq;
+      timerSeq += 1;
+      timers.push({ id, callback, delay, cleared: false });
+      return id;
+    },
+    clearTimeout(id) {
+      const timer = timers.find((entry) => entry.id === id);
+      if (timer) timer.cleared = true;
+    },
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        visible: runtime.isAvailable(),
+        reachable: runtime.isAvailable(),
+        reason: runtime.isAvailable() ? 'ok' : 'unreachable',
+      }),
+    }),
+  };
+  sandbox.window.window = sandbox.window;
+  // Event callbacks are driven explicitly from the test via these helpers.
+  const winListeners = new Map();
+  sandbox.window.dispatch = (type) => {
+    for (const callback of [...(winListeners.get(type) ?? [])]) callback();
+  };
+  sandbox.window.addEventListener = (type, callback) => {
+    if (!winListeners.has(type)) winListeners.set(type, new Set());
+    winListeners.get(type).add(callback);
+  };
+  sandbox.window.removeEventListener = (type, callback) => {
+    winListeners.get(type)?.delete(callback);
+  };
+  sandbox.window.listenerCount = (type) => winListeners.get(type)?.size ?? 0;
+
+  vm.runInNewContext(source, sandbox, { filename: CLIENT_FILE });
+  assert.ok(captured, 'client bundle must call window.__ModuleLoader__.load');
+  const react = fakeReact();
+  const exported = captured.factory((name) => {
+    if (name === 'react') return react;
+    throw new Error(`unexpected browser import: ${name}`);
+  });
+
+  return {
+    exported,
+    runtime,
+    window: sandbox.window,
+    document: doc,
+    timers,
+    setFetch(nextFetch) { sandbox.fetch = nextFetch; },
+  };
+}
+
+async function flush() {
+  for (let i = 0; i < 12; i += 1) await Promise.resolve();
+}
+
+test('client slot contract uses slots.inject + register(options, Component), real ids, and full disposal', async () => {
+  const { exported, runtime, window, document, timers } = loadMailClient();
+  assert.ok(exported.inject.includes('slots'));
+  assert.ok(exported.inject.includes('locale'));
+
+  exported.apply(runtime.ctx);
+  await flush();
+
+  assert.equal(runtime.registrations.length, 0, 'slot registrations must wait for the host declaration');
+  for (const slot of ['sidebar.panellist', 'main', 'settings.section', 'settings.section.icon', 'sidebar.panellist.trailing']) {
+    runtime.declare(slot);
+  }
+
+  const active = () => runtime.registrations.filter((entry) => !entry.released);
+  const byName = (name) => active().find((entry) => entry.name === name);
+  assert.equal(active().length, 5);
+  assert.equal(runtime.calls.every((call) => call.extra.length === 0 && typeof call.component === 'function'), true);
+
+  const sidebar = byName('sidebar.panellist');
+  assert.equal(sidebar.id, 'forge-mail');
+  assert.equal(sidebar.order, 30);
+  assert.equal(typeof sidebar.label, 'string');
+  assert.equal('render' in sidebar, false);
+  assert.equal('panelId' in sidebar, false);
+
+  const main = byName('main');
+  assert.equal(main.key, 'forge-mail');
+  assert.equal(byName('settings.section').id, 'forge-mail');
+  assert.equal(byName('settings.section').order, 58);
+  assert.equal(byName('settings.section.icon').id, 'forge-mail');
+  assert.equal(byName('sidebar.panellist.trailing').id, 'forge-mail');
+  assert.equal(runtime.calls.some((call) => call.options.onSelect), false, 'sidebar list updates its own id panel');
+  assert.equal(runtime.calls.some((call) => 'render' in call.options), false);
+
+  const styles = document.head.filter((element) => element.tagName === 'STYLE');
+  assert.equal(styles.length, 1);
+  assert.equal(styles[0].dataset.pluginCss, CSS_MARKER);
+  assert.equal(styles[0].dataset.plugin, '@heluo/forge-plugin-mail');
+  assert.ok(styles[0].textContent.includes('--dsw-alias-settings-card-fill'));
+  assert.ok(!styles[0].textContent.includes('--dsw-bg-base'));
+
+  // Offline must retain the mounted workspace and schedule a bounded retry.
+  window.dispatch('offline');
+  await flush();
+  assert.equal(active().length, 5, 'offline must not dispose the mounted workspace');
+  assert.equal(document.head.filter((element) => element.tagName === 'STYLE').length, 1);
+  assert.ok(timers.some((timer) => !timer.cleared && timer.delay === 5_000), 'offline schedules first retry');
+  runtime.setAvailable(false);
+  const retryTimer = timers.find((timer) => !timer.cleared && timer.delay === 5_000);
+  await actWithoutReact(retryTimer.callback);
+  assert.equal(active().length, 5, 'a failed background probe keeps the mounted workspace and draft');
+  assert.ok(timers.some((timer) => !timer.cleared && timer.delay === 15_000), 'next retry uses capped backoff');
+
+  // Online wakes immediately and removes the pending retry.
+  runtime.setAvailable(true);
+  window.dispatch('online');
+  await flush();
+  assert.equal(timers.find((timer) => timer.delay === 15_000)?.cleared, true, 'online clears the pending retry');
+
+  for (const cleanup of runtime.effects) cleanup();
+  assert.equal(active().length, 0, 'teardown disposes every slot');
+  assert.equal(document.head.length, 0, 'teardown removes the data-plugin-css style tag');
+  assert.equal(window.listenerCount('online'), 0);
+  assert.equal(window.listenerCount('offline'), 0);
+});
+
+async function actWithoutReact(callback) {
+  await callback();
+  await flush();
+}
+
+test('createMailStore exposes offline state and maps network failure to a stable error code', async () => {
+  const { exported, setFetch } = loadMailClient();
+  const store = exported.createMailStore('/mail/v1');
+  assert.equal(store.getSnapshot().offline, false);
+  store.setOffline(true);
+  assert.equal(store.getSnapshot().offline, true);
+  store.setOffline(false);
+  assert.equal(store.getSnapshot().offline, false);
+
+  setFetch(async () => { throw new Error('offline'); });
+  const result = await store.apiFetch('/messages');
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 0);
+  assert.equal(result.code, 'TRANSPORT_UNAVAILABLE');
+});

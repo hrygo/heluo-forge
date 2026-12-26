@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 
 import { appendDiagnostic, consumeInstallTiming, iamLoginRecord, installEnvironmentEntry, installTimingEntry } from './diagnostic.mjs';
 import { hasContextActionFlag, parseContextAction } from './context-action.mjs';
+import { sessionEndOf, subscribeIamEvents } from './iam-events.mjs';
 import { clearPersistedIamSession, createIamSession } from './iam-session.mjs';
 import { closeAction } from './lifecycle.mjs';
 import { silentShellLog } from './log.mjs';
@@ -12,6 +13,7 @@ import { createContextActionController } from './shell/context-action-controller
 import { createShellContext } from './shell/context.mjs';
 import { createEnvironment } from './shell/environment.mjs';
 import { createFirstRunController } from './shell/first-run-controller.mjs';
+import { createCoremailController } from './shell/coremail-controller.mjs';
 import { createLifecycleController } from './shell/lifecycle-controller.mjs';
 import { createNativeUxController } from './shell/native-ux-controller.mjs';
 import { createNotificationController } from './shell/notification-controller.mjs';
@@ -89,11 +91,91 @@ export function startShell(electron, options) {
     ? (iamSession ??= createIamSession(electron, {
       metaPath: iamSessionMetaPath,
       now: () => now().getTime(),
-      onEvent: ({ type, ...detail }) => log.info('iam.session', { event: type, ...detail }),
+      onEvent: ({ type, ...detail }) => {
+        log.info('iam.session', { event: type, ...detail });
+        if (type === 'released') abortAllCoremail();
+      },
     }))
     : null);
+  // Independent Host IAM watch so Coremail login windows abort on IAM sign-out / account-switch
+  // even when trustedOpen.sessionReuse is disabled (the default). The stream is opened only
+  // while a Coremail authentication is in flight, so the shell does not read the Host's IAM
+  // state while no Coremail sign-in window exists.
+  let coremailWatchTarget = null;
+  let coremailAuthInFlight = 0;
+  let coremailIamWatch = null;
+  let coremailIamPrincipal = null;
+  function stopCoremailIamWatch() {
+    const prev = coremailIamWatch;
+    coremailIamWatch = null;
+    coremailIamPrincipal = null;
+    if (prev !== null) {
+      try {
+        const stopped = prev.stop();
+        if (stopped && typeof stopped.catch === 'function') void stopped.catch(() => {});
+      } catch {}
+    }
+  }
+  function attachCoremailIamWatch(workspaceSession, origin) {
+    if (typeof workspaceSession?.fetch !== 'function' || typeof origin !== 'string' || origin === '') return;
+    if (coremailIamWatch !== null && coremailIamWatch.workspaceSession === workspaceSession && coremailIamWatch.origin === origin) {
+      return;
+    }
+    stopCoremailIamWatch();
+    const entry = { workspaceSession, origin, stop: () => {} };
+    try {
+      const sub = subscribeIamEvents(workspaceSession, origin, {
+        onView: (view) => {
+          if (coremailIamWatch !== entry) return;
+          const ended = sessionEndOf(view, coremailIamPrincipal);
+          if (ended !== null) {
+            coremailIamPrincipal = null;
+            abortAllCoremail();
+            return;
+          }
+          if (typeof view?.principal === 'string' && view.principal !== '') {
+            coremailIamPrincipal = view.principal;
+          }
+        },
+        onError: () => {},
+      });
+      entry.stop = sub.stop;
+      coremailIamWatch = entry;
+    } catch {
+      // Ignore malformed origin or unsupported mock session.
+    }
+  }
+  function syncCoremailIamWatch() {
+    if (coremailAuthInFlight > 0 && coremailWatchTarget !== null) {
+      attachCoremailIamWatch(coremailWatchTarget.workspaceSession, coremailWatchTarget.origin);
+    } else {
+      stopCoremailIamWatch();
+    }
+  }
+  function beginCoremailIamWatch() {
+    coremailAuthInFlight += 1;
+    syncCoremailIamWatch();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      coremailAuthInFlight = Math.max(0, coremailAuthInFlight - 1);
+      syncCoremailIamWatch();
+    };
+  }
   const iamSessionLifecycle = {
-    attachHostWatch: (workspaceSession, origin) => keptSession()?.attachHostWatch(workspaceSession, origin),
+    attachHostWatch: (workspaceSession, origin) => {
+      keptSession()?.attachHostWatch(workspaceSession, origin);
+      if (typeof workspaceSession?.fetch === 'function' && typeof origin === 'string' && origin !== '') {
+        coremailWatchTarget = { workspaceSession, origin };
+        syncCoremailIamWatch();
+      }
+    },
+    stopCoremailWatch: () => {
+      coremailWatchTarget = null;
+      coremailAuthInFlight = 0;
+      stopCoremailIamWatch();
+    },
     clearIfDisabled: () => {
       if (context.ui.trustedOpen?.sessionReuse !== true) {
         void clearPersistedIamSession(electron, { metaPath: iamSessionMetaPath });
@@ -144,6 +226,7 @@ export function startShell(electron, options) {
 
   function cancelIamLogin() {
     signInEpoch += 1;
+    abortAllCoremail();
     return iamLogin?.cancel();
   }
 
@@ -176,6 +259,19 @@ export function startShell(electron, options) {
   // Until the shell is assembled every ask is refused as unavailable; after that it is the trusted open's to judge.
   options.iamChannel?.serve((request) => loadTrustedOpen().then((service) => service.open(request)));
 
+  const coremailController = createCoremailController({
+    electron,
+    coremailChannel: options.coremailChannel,
+    getVerifiedAssets: () => verifiedAssets,
+    getOwnerWindow: () => context.ui.window,
+    platform,
+    windowIcon: options.windowIcon,
+    onCoremailConfig: options.onCoremailConfig,
+    beginIamWatch: beginCoremailIamWatch,
+    log,
+  });
+  const abortAllCoremail = () => coremailController.abortAll();
+
   // The shell's state, one group per controller: a controller writes only its own group and asks the owner for any other change.
   const context = createShellContext({
     platform,
@@ -201,7 +297,7 @@ export function startShell(electron, options) {
   const probeIam = options.probeIam ?? (async (url) => (await import('./iam-probe.mjs')).probeIam(url));
   // What one controller may ask of another: the same functions by name, whoever owns them.
   const bridge = {};
-  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, iamSession: iamSessionLifecycle, environment, verifiedAssets, probeIam, timing, bridge };
+  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, coremailLogin: { abortAll: () => abortAllCoremail() }, iamSession: iamSessionLifecycle, environment, verifiedAssets, probeIam, timing, bridge };
   // The controllers, each made with the same shared dependencies; what each one returns is what the others may ask of it.
   Object.assign(bridge,
     createLifecycleController(shared),

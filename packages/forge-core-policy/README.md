@@ -22,7 +22,7 @@
 | `src/catalog.mjs` / `src/classify.mjs` / `src/config.mjs` | 写动作目录编译（仅接受 `action`/`target`/`category`，拒绝未知键与旧键）、动作分类表与配置校验 |
 | `src/pipeline.mjs` / `src/gate.mjs` | 判定流水线装配与一次性收据/执行前 `recheck` 屏障 |
 | `src/confirm.mjs` / `src/reuse.mjs` / `./delegation` 导出 | 宿主 `userQuestions` 确认卡片（默认超时 `120000` ms）、主会话代问与进程内 LRU（≤32 条）允许决策复用 |
-| `src/content-rules.mjs` / `src/process-rules.mjs` | P2 内容闸（9 条内置规则、256 KiB 跨字段预算）与 P3 流程闸（保护分支、强制推送、验收小节、评审来源） |
+| `src/content-rules.mjs` / `src/content-scan.mjs` / `src/process-rules.mjs` | P2 内容闸（9 条内置规则、256 KiB 跨字段预算）、`ctx.policy` 只读内容扫描公开端口（`heluo.policy.content-scan.v1`）与 P3 流程闸（保护分支、强制推送、验收小节、评审来源） |
 | `src/store-protection.mjs` | IAM 凭据存档与取票命令拦截守卫（消费 `credentials-store-location`，发生在目录解析之前） |
 | `src/paths.mjs` / `src/path-sources.mjs` | 受保护路径归一化与包含判定（默认 9 类敏感文件名 + 追加根） |
 | `src/audit.mjs` / `src/audit-query.mjs` / `src/audit-command.mjs` | `memory`（默认缓冲 1000 条）与 `file`（按天 JSONL、保留 `keepDays` 天）审计落点及 `/policy-audit [N]` 只读命令 |

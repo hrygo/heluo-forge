@@ -20,6 +20,7 @@ export {
   Config, collectPathTemplates, resolveConfig, validateConfig,
 } from './config.mjs';
 export { MAX_RULES, compileContentRules, digestContent, redactExcerpt, scanPayloads } from './content-rules.mjs';
+export { CONTENT_RULES_SCHEMA, CONTENT_SCAN_SCHEMA, computeRuleSetVersion, createContentScanService } from './content-scan.mjs';
 export { PERSONA, agentKindOf, personaOf } from './delegation.mjs';
 export {
   CONFIRM_CODES, CONFIRM_LABELS, CONFIRM_REASONS, buildConfirmationCard, createConfirmationGateway, readConfirmationAnswer,
