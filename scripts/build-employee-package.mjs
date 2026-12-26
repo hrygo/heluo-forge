@@ -83,6 +83,7 @@ import {
 } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
 import { validateEnterpriseConfig as validateSkillsManagerEnterprise } from '../packages/forge-plugin-skills-manager/lib/nacos.js';
 import { validateEnterpriseConfig as validateDocsEnterprise } from '../packages/forge-plugin-wps/src/config.mjs';
+import { validateEnterpriseConfig as validateMailEnterprise } from '../packages/forge-plugin-mail/src/config.mjs';
 import { parseTelemetryConfig } from '../packages/forge-enterprise-bundle/src/telemetry/config.mjs';
 import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
@@ -151,6 +152,7 @@ export const ENGINEERING_ENTRY = '@heluo/forge-engineering-bundle';
 const XIAOYUAN_ENTRY = '@heluo/forge-plugin-xiaoyuan';
 const SKILLS_MANAGER_ENTRY = '@heluo/forge-plugin-skills-manager';
 const DOCS_ENTRY = '@heluo/forge-plugin-wps';
+const MAIL_ENTRY = '@heluo/forge-plugin-mail';
 const EGM_ENTRY = '@heluo/forge-plugin-egm';
 const PPT_REPORT_ENTRY = '@heluo/forge-plugin-ppt-report';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
@@ -404,6 +406,33 @@ export function docsConfigOf(record = {}, { listed = false, networks = NETWORKS,
   return checked.value;
 }
 
+const MAIL_KEYS = DECLARED_RELEASE_KEYS.filter(({ namespace }) => namespace === 'mail');
+
+/**
+ * The mail plugin's fixed enterprise configuration (`plugin.mail.{webmailUrl,emailDomain}`).
+ * Returns null when `forge-plugin-mail` is not listed in `deploy/build.json`; when listed,
+ * both keys are required and validated by `@heluo/forge-plugin-mail/config`.
+ *
+ * @param {Record<string, string>} record
+ * @param {{listed?: boolean}} [options]
+ */
+export function mailConfigOf(record = {}, { listed = false } = {}) {
+  if (!listed) return null;
+  const missing = MAIL_KEYS
+    .filter(({ path }) => typeof record[path] !== 'string' || record[path].trim() === '')
+    .map(({ path }) => path);
+  if (missing.length > 0) {
+    fail('CONFIG_INVALID', `${buildConfigKey('desktopExtensions')} lists ${extensionDirectoryOf(MAIL_ENTRY)}, so its keys are required; not set: ${missing.join(', ')}`);
+  }
+  const neededPaths = new Set(MAIL_KEYS.map(({ path }) => path));
+  const namespace = releaseSectionOf(Object.fromEntries(Object.entries(record).filter(([path]) => neededPaths.has(path))), 'mail');
+  const checked = validateMailEnterprise(namespace);
+  if (checked.issues) {
+    fail('CONFIG_INVALID', `invalid mail configuration: ${checked.issues.map(({ path }) => path.join('.')).join(', ')}`);
+  }
+  return checked.value;
+}
+
 /** The part of a record that lies under the given paths. */
 function pick(record, paths) {
   return Object.fromEntries(paths.filter((path) => Object.hasOwn(record, path)).map((path) => [path, record[path]]));
@@ -532,6 +561,7 @@ function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
     fail('CONFIG_INVALID', 'plugin.skills-manager requires common.networkZones.dev and common.networkZones.office so the installer can select the active network');
   }
   const docs = docsConfigOf(record, { listed: lists(DOCS_ENTRY), networks: networksOf(DOCS_ENTRY), secrets: shipped });
+  const mail = mailConfigOf(record, { listed: lists(MAIL_ENTRY) });
   const pluginMarket = pluginMarketIndexesOf(record);
   if (pluginMarket !== null && networkZones === null) {
     fail('CONFIG_INVALID', `${PLUGIN_MARKET_PATHS['dev.indexes']} and ${PLUGIN_MARKET_PATHS['office.indexes']} require ${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office} to select the current network`);
@@ -571,7 +601,7 @@ function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
   }
   const inputs = buildInputsOfDocument(document, lists(ENGINEERING_ENTRY), lists(PPT_REPORT_ENTRY));
   return {
-    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, pluginMarket, runtimeDependencies, telemetry, tokens,
+    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, mail, pluginMarket, runtimeDependencies, telemetry, tokens,
     secrets: shipped, undelivered: [...leftOut, ...inputs.undelivered], document, inputs: inputs.inputs,
   };
 }
@@ -1091,7 +1121,7 @@ export function buildEmployeePackage(input) {
   // Judged before the first build runs: a bad key must not cost a build. `env-contract.mjs stage`
   // judges the workflow's document with the same function, before the build starts.
   const {
-    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, pluginMarket, runtimeDependencies, telemetry, tokens, secrets: handed, inputs,
+    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, mail, pluginMarket, runtimeDependencies, telemetry, tokens, secrets: handed, inputs,
   } = readReleaseConfiguration({
     config: input.config, configJson: input.configJson, document: input.document, removeConfigJson: input.removeConfigJson === true,
     secrets: input.secrets, buildConfig: input.buildConfig, repoRoot: root,
@@ -1235,6 +1265,7 @@ export function buildEmployeePackage(input) {
         ...(xiaoyuan === null ? {} : { xiaoyuan }),
         ...(skillsManager === null ? {} : { skillsManager }),
         ...(docs === null ? {} : { docs }),
+        ...(mail === null ? {} : { mail }),
         ...(pluginMarket === null ? {} : { pluginMarket }),
         ...(runtimeDependencies === null ? {} : { runtimeDependencies }),
       },
@@ -1254,7 +1285,7 @@ export function buildEmployeePackage(input) {
     const configKeys = [...delivery.configKeys, ...(desktopUpdate === null ? [] : ['desktopUpdate']), ...(networkZones === null ? [] : ['networkZones']),
       ...(packageSources === null ? [] : ['packageSources']),
       ...(desktopTrustedOpen === null ? [] : ['desktopIam']),
-      ...(telemetry ? ['telemetry'] : []), ...(xiaoyuan === null ? [] : ['xiaoyuan']), ...(skillsManager === null ? [] : ['skillsManager']), ...(docs === null ? [] : ['docs']),
+      ...(telemetry ? ['telemetry'] : []), ...(xiaoyuan === null ? [] : ['xiaoyuan']), ...(skillsManager === null ? [] : ['skillsManager']), ...(docs === null ? [] : ['docs']), ...(mail === null ? [] : ['mail']),
       ...(pluginMarket === null ? [] : ['pluginMarket']), ...(runtimeDependencies === null ? [] : ['runtimeDependencies'])];
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,

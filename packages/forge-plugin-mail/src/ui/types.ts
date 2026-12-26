@@ -1,0 +1,189 @@
+export type AuthState = 'needs-login' | 'authorizing' | 'connected' | 'unavailable';
+export type AuthReason =
+  | 'initial'
+  | 'session-expired'
+  | 'cancelled'
+  | 'timeout'
+  | 'network'
+  | 'email-unmapped'
+  | 'config-missing'
+  | 'transport-unavailable'
+  | 'account-mismatch';
+
+export interface AuthSnapshot {
+  state: AuthState;
+  email: string | null;
+  reason?: AuthReason;
+  lastVerifiedAt: string | null;
+}
+
+export interface BootstrapSnapshot {
+  account: { accountId: string; email: string } | null;
+  bound: boolean;
+  auth: AuthSnapshot;
+  transport: { available: boolean; reason?: string };
+  capabilities: {
+    supportsFolderRole: boolean;
+    supportsSentLookup: boolean;
+    supportsOab: boolean;
+  };
+  settings: MailSettings | null;
+  sync: { inFlight: boolean };
+}
+
+export interface MailSettings {
+  syncIntervalSec: number;
+  oabSyncIntervalSec: number;
+  undoDelayMs: number;
+  updatedAt: string | null;
+}
+
+export interface MailFolder {
+  id: string;
+  name: string;
+  role: string;
+  unreadCount?: number;
+}
+
+export interface MailListItem {
+  id: string;
+  folderId: string;
+  spamState: 'clean' | 'spam' | 'unknown';
+  isRead: boolean;
+  from: { name: string; email: string };
+  subject: string;
+  snippet: string;
+  receivedAt: string;
+  hasHtml: boolean;
+}
+
+export interface MailDetail {
+  id: string;
+  folderId: string;
+  spamState: 'clean' | 'spam' | 'unknown';
+  isRead: boolean;
+  from: { name: string; email: string };
+  to: unknown[];
+  cc: unknown[];
+  subject: string;
+  receivedAt: string;
+  bodyView: { kind: 'html'; sanitizedHtml: string } | { kind: 'text'; text: string };
+}
+
+export interface SuggestCandidate {
+  email: string;
+  name: string;
+  dept: string;
+  duty: string;
+  orgRelation: 'same_dept' | 'child_dept' | 'parent_dept' | 'sibling_dept' | 'none';
+  badges: Array<'bound' | 'cooccurring' | 'frequent'>;
+  ambiguousName: boolean;
+  disambiguationLabel: string | null;
+  highlightRanges: { name: Array<[number, number]>; email: Array<[number, number]> };
+}
+
+export interface SendChallenge {
+  kind: 'dlp_confirm' | 'protected_recipients';
+  ruleIds?: string[];
+  redactedExcerpts?: string[];
+  matchedAddresses?: string[];
+  count?: number;
+}
+
+export interface SendJobSnapshot {
+  id: string;
+  state: 'pending_undo' | 'ready' | 'cancelled' | 'expired_unsent' | 'sending' | 'failed_known' | 'sent' | 'sent_unknown';
+  cancelBefore: string | null;
+  dispatchBefore?: string;
+  draftId: string;
+  revision: number;
+  errorCode: string | null;
+}
+
+export interface DraftSnapshot {
+  draftId: string;
+  kind: 'new' | 'reply' | 'reply_all' | 'forward';
+  revision: number;
+  state: 'active' | 'cancelled';
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+  draftDigest: string;
+  lockedByJobId?: string | null;
+}
+
+export interface ContactBinding {
+  normalizedName: string;
+  displayName: string;
+  email: string;
+  updatedAt: string;
+}
+
+export const SEND_JOB_LABELS: Record<SendJobSnapshot['state'], string> = {
+  pending_undo: '待发送（可撤销）',
+  ready: '准备投递',
+  cancelled: '已取消发送',
+  expired_unsent: '已过期未发送',
+  sending: '投递中',
+  failed_known: '发送失败（未发出）',
+  sent: '已交邮件服务器',
+  sent_unknown: '发送结果待确认',
+};
+
+export function authCopyFor(auth: AuthSnapshot | null, iamDenied: boolean): { text: string; actionLabel: string | null; mode: 'none' | 'start' | 'refresh' | 'iam' } {
+  if (iamDenied) {
+    return { text: '请先登录企业账号。', actionLabel: null, mode: 'iam' };
+  }
+  if (!auth) {
+    return { text: '正在检查邮箱连接…', actionLabel: null, mode: 'none' };
+  }
+  if (auth.state === 'authorizing') {
+    return { text: '已打开登录窗口，请在官方页面输入密码并完成首登验证。', actionLabel: '取消', mode: 'none' };
+  }
+  if (auth.state === 'connected') {
+    return { text: '企业邮箱已连接。', actionLabel: null, mode: 'none' };
+  }
+  if (auth.state === 'needs-login') {
+    switch (auth.reason) {
+      case 'session-expired':
+        return { text: '邮箱连接已过期，重新验证后继续。', actionLabel: '重新验证', mode: 'start' };
+      case 'cancelled':
+        return { text: '已取消登录，可随时重新连接。', actionLabel: '登录企业邮箱', mode: 'start' };
+      case 'timeout':
+        return { text: '登录窗口已超时，请重新尝试。', actionLabel: '重新登录', mode: 'start' };
+      case 'network':
+        return { text: '暂时无法连接企业邮箱，请检查办公网络或 VPN 后重试。', actionLabel: '重试', mode: 'start' };
+      default:
+        return { text: '连接企业邮箱，开始查看企业邮件。', actionLabel: '登录企业邮箱', mode: 'start' };
+    }
+  }
+  switch (auth.reason) {
+    case 'config-missing':
+      return { text: '企业邮箱连接尚未配置完成，请联系管理员。', actionLabel: null, mode: 'none' };
+    case 'email-unmapped':
+      return { text: '当前企业账号尚未关联企业邮箱，请联系管理员。', actionLabel: null, mode: 'none' };
+    case 'account-mismatch':
+      return { text: '当前账号与邮箱归属不一致，请联系管理员核对。', actionLabel: null, mode: 'none' };
+    default:
+      return { text: '邮箱连接服务暂不可用，请稍后重试。', actionLabel: '重试状态', mode: 'refresh' };
+  }
+}
+
+export interface MailStoreSnapshot {
+  initialized: boolean;
+  iamDenied: boolean;
+  bootstrap: BootstrapSnapshot | null;
+  statusMessage: string;
+}
+
+export interface MailSharedStore {
+  getSnapshot(): MailStoreSnapshot;
+  subscribe(listener: () => void): () => void;
+  refreshBootstrap(): Promise<BootstrapSnapshot | null>;
+  startAuth(): Promise<void>;
+  cancelAuth(): Promise<void>;
+  announce(message: string): void;
+  apiFetch<T>(path: string, init?: RequestInit): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string }>;
+}

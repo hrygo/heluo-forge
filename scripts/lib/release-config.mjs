@@ -60,7 +60,7 @@ export const BUILD_CONFIG_PATH = 'deploy/build.json';
 export const buildConfigKey = (sectionPath) => `${BUILD_CONFIG_PATH}: build.${sectionPath}`;
 
 /** Namespaces that hold keys, in the order every list below is built. */
-const NAMESPACE_ORDER = Object.freeze(['iam', 'xiaoyuan', 'skillsManager', 'docs', 'telemetry', 'desktop', 'network', 'pluginMarket', 'runtimeDependencies', 'packageSources', 'build']);
+const NAMESPACE_ORDER = Object.freeze(['iam', 'xiaoyuan', 'skillsManager', 'docs', 'mail', 'telemetry', 'desktop', 'network', 'pluginMarket', 'runtimeDependencies', 'packageSources', 'build']);
 
 // `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
 // is a maker-side switch kept in the configuration snapshot and written into the patch
@@ -574,6 +574,8 @@ export const XIAOYUAN_PATHS = releasePathsOf('xiaoyuan');
 export const SKILLS_MANAGER_PATHS = releasePathsOf('skillsManager');
 /** The document paths of the cloud docs keys, by the path they have in their section: `dev.ksoBaseUrl` and the other five. */
 export const DOCS_PATHS = releasePathsOf('docs');
+/** The document paths of the mail plugin keys: `webmailUrl` and `emailDomain`. */
+export const MAIL_PATHS = releasePathsOf('mail');
 /** The document paths of the desktop keys and of the network zone entries, by the name each has in its section. */
 export const DESKTOP_PATHS = releasePathsOf('desktop');
 export const NETWORK_ZONE_PATHS = releasePathsOf('network');

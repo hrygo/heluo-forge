@@ -1,0 +1,287 @@
+/**
+ * Stage 1 unified SQLite schema (`schema_version = 1`) for `@heluo/forge-plugin-mail`.
+ *
+ * Exact contract from `CORP-DSH-DESIGN-040H §6` and `CORP-DSH-DESIGN-040I`:
+ * - 16 `STRICT` tables
+ * - 9 indexes (1 partial unique index + 8 secondary indexes)
+ * - Composite `(account_id, ...)` foreign keys with uniform `ON DELETE RESTRICT`
+ * - `json_valid(...) = 1` checks on every JSON column
+ */
+
+export const SCHEMA_VERSION = 1;
+
+export const STAGE1_TABLES = Object.freeze([
+  'mail_meta',
+  'account_binding',
+  'mail_settings',
+  'mail_folder',
+  'mail_message',
+  'mail_draft',
+  'mail_draft_revision',
+  'mail_protected_policy',
+  'mail_dlp_eval',
+  'mail_send_confirmation',
+  'mail_send_job',
+  'mail_send_attempt',
+  'mail_sent_evidence',
+  'mail_oab_contact',
+  'mail_contact_binding',
+  'mail_audit_event',
+]);
+
+/** Reverse-topological purge order for deleting one account's local data (audit kept separately). */
+export const ACCOUNT_PURGE_ORDER = Object.freeze([
+  'mail_sent_evidence',
+  'mail_send_attempt',
+  'mail_send_job',
+  'mail_send_confirmation',
+  'mail_dlp_eval',
+  'mail_draft_revision',
+  'mail_draft',
+  'mail_message',
+  'mail_folder',
+  'mail_oab_contact',
+  'mail_contact_binding',
+  'mail_protected_policy',
+  'mail_settings',
+  'account_binding',
+]);
+
+export const SCHEMA_V1_DDL = `
+CREATE TABLE IF NOT EXISTS mail_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS account_binding (
+  account_id TEXT PRIMARY KEY,
+  employee_scope TEXT NOT NULL,
+  mailbox_email TEXT NOT NULL,
+  bound_at TEXT NOT NULL,
+  active INTEGER NOT NULL CHECK(active IN (0, 1)),
+  unbound_at TEXT,
+  UNIQUE(employee_scope, mailbox_email)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_settings (
+  account_id TEXT PRIMARY KEY REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  sync_interval_sec INTEGER NOT NULL DEFAULT 60 CHECK(sync_interval_sec BETWEEN 15 AND 3600),
+  oab_sync_interval_sec INTEGER NOT NULL DEFAULT 21600 CHECK(oab_sync_interval_sec BETWEEN 3600 AND 86400),
+  undo_delay_ms INTEGER NOT NULL DEFAULT 4500 CHECK(undo_delay_ms BETWEEN 0 AND 10000),
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_folder (
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  folder_id TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  role TEXT NOT NULL CHECK(role IN ('inbox', 'sent', 'archive', 'spam', 'other', 'unknown')),
+  unread_count INTEGER CHECK(unread_count IS NULL OR unread_count >= 0),
+  sync_cursor TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, folder_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_message (
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  message_id TEXT NOT NULL,
+  ingest_seq INTEGER NOT NULL CHECK(ingest_seq >= 1),
+  server_mid TEXT NOT NULL,
+  folder_id TEXT NOT NULL,
+  thread_id TEXT,
+  direction TEXT NOT NULL DEFAULT 'inbound' CHECK(direction IN ('inbound', 'outbound')),
+  is_read INTEGER NOT NULL DEFAULT 0 CHECK(is_read IN (0, 1)),
+  spam_state TEXT NOT NULL CHECK(spam_state IN ('clean', 'spam', 'unknown')),
+  spam_source TEXT NOT NULL CHECK(spam_source IN ('folder_role', 'server_classifier', 'none')),
+  spam_rule_version TEXT NOT NULL,
+  from_name TEXT,
+  from_addr TEXT,
+  to_json TEXT NOT NULL CHECK(json_valid(to_json) = 1),
+  cc_json TEXT NOT NULL CHECK(json_valid(cc_json) = 1),
+  subject TEXT NOT NULL,
+  sent_at TEXT,
+  received_at TEXT NOT NULL,
+  snippet TEXT NOT NULL DEFAULT '',
+  body_text TEXT,
+  body_html_sanitized TEXT,
+  raw_headers_whitelist_json TEXT NOT NULL CHECK(json_valid(raw_headers_whitelist_json) = 1),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, message_id),
+  UNIQUE(account_id, ingest_seq),
+  UNIQUE(account_id, server_mid),
+  FOREIGN KEY(account_id, folder_id) REFERENCES mail_folder(account_id, folder_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_draft (
+  draft_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  revision INTEGER NOT NULL CHECK(revision >= 1),
+  state TEXT NOT NULL CHECK(state IN ('active', 'cancelled')),
+  kind TEXT NOT NULL CHECK(kind IN ('new', 'reply', 'reply_all', 'forward')),
+  source_message_id TEXT,
+  from_addr TEXT NOT NULL,
+  to_json TEXT NOT NULL CHECK(json_valid(to_json) = 1),
+  cc_json TEXT NOT NULL CHECK(json_valid(cc_json) = 1),
+  bcc_json TEXT NOT NULL CHECK(json_valid(bcc_json) = 1),
+  subject TEXT NOT NULL,
+  text_body TEXT NOT NULL,
+  thread_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(thread_json) = 1),
+  draft_digest TEXT NOT NULL CHECK(draft_digest GLOB 'sha256:*'),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, draft_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_draft_revision (
+  account_id TEXT NOT NULL,
+  draft_id TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK(revision >= 1),
+  digest TEXT NOT NULL CHECK(digest GLOB 'sha256:*'),
+  snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json) = 1),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, draft_id, revision),
+  FOREIGN KEY(account_id, draft_id) REFERENCES mail_draft(account_id, draft_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_protected_policy (
+  account_id TEXT PRIMARY KEY REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  status TEXT NOT NULL CHECK(status IN ('ready')),
+  version INTEGER NOT NULL CHECK(version >= 1),
+  recipients_json TEXT NOT NULL CHECK(json_valid(recipients_json) = 1),
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_dlp_eval (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  draft_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  digest TEXT NOT NULL CHECK(digest GLOB 'sha256:*'),
+  rule_set_version TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK(outcome IN ('pass', 'block', 'confirm_required', 'unavailable')),
+  hit_codes_json TEXT NOT NULL CHECK(json_valid(hit_codes_json) = 1),
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(account_id, draft_id, revision)
+    REFERENCES mail_draft_revision(account_id, draft_id, revision) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_send_confirmation (
+  confirmation_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  draft_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  digest TEXT NOT NULL CHECK(digest GLOB 'sha256:*'),
+  protected_version INTEGER NOT NULL,
+  rule_set_version TEXT NOT NULL,
+  challenges_json TEXT NOT NULL CHECK(json_valid(challenges_json) = 1),
+  state TEXT NOT NULL CHECK(state IN ('valid', 'consumed', 'expired', 'cancelled')),
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(account_id, confirmation_id),
+  FOREIGN KEY(account_id, draft_id, revision)
+    REFERENCES mail_draft_revision(account_id, draft_id, revision) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_send_job (
+  job_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  draft_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  confirmation_id TEXT UNIQUE,
+  idempotency_key TEXT NOT NULL,
+  digest TEXT NOT NULL CHECK(digest GLOB 'sha256:*'),
+  rule_set_version TEXT NOT NULL,
+  protected_version INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK(state IN (
+    'pending_undo', 'ready', 'cancelled', 'expired_unsent',
+    'sending', 'failed_known', 'sent', 'sent_unknown'
+  )),
+  cancel_before TEXT,
+  dispatch_before TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  error_code TEXT,
+  sent_at TEXT,
+  reconcile_checked_at TEXT,
+  UNIQUE(account_id, idempotency_key),
+  UNIQUE(account_id, job_id),
+  FOREIGN KEY(account_id, draft_id, revision)
+    REFERENCES mail_draft_revision(account_id, draft_id, revision) ON DELETE RESTRICT,
+  FOREIGN KEY(account_id, confirmation_id)
+    REFERENCES mail_send_confirmation(account_id, confirmation_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS mail_one_effective_job_per_draft
+  ON mail_send_job(account_id, draft_id)
+  WHERE state IN ('pending_undo', 'ready', 'sending', 'sent', 'failed_known', 'sent_unknown');
+
+CREATE TABLE IF NOT EXISTS mail_send_attempt (
+  account_id TEXT NOT NULL,
+  job_id TEXT NOT NULL,
+  attempt_no INTEGER NOT NULL CHECK(attempt_no = 1),
+  claimed_at TEXT NOT NULL,
+  claim_token TEXT NOT NULL UNIQUE,
+  attempt_correlation_id TEXT NOT NULL UNIQUE,
+  outcome TEXT NOT NULL CHECK(outcome IN ('in_flight', 'accepted', 'rejected_known', 'unknown')),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, job_id),
+  FOREIGN KEY(account_id, job_id) REFERENCES mail_send_job(account_id, job_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_sent_evidence (
+  account_id TEXT NOT NULL,
+  job_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('server_ack', 'sent_lookup')),
+  server_message_id TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, job_id),
+  UNIQUE(account_id, job_id, server_message_id),
+  FOREIGN KEY(account_id, job_id) REFERENCES mail_send_job(account_id, job_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_oab_contact (
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  email TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  duty TEXT NOT NULL DEFAULT '',
+  dept TEXT NOT NULL DEFAULT '',
+  org_order INTEGER NOT NULL DEFAULT 0,
+  oab_id TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, email)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_contact_binding (
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  normalized_name TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, normalized_name)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_audit_event (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  actor_event TEXT NOT NULL,
+  action TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  code TEXT,
+  job_id TEXT,
+  draft_id TEXT,
+  digest TEXT,
+  count INTEGER,
+  rule_set_version TEXT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_mail_message_folder_recv ON mail_message(account_id, folder_id, received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_message_spam_dir ON mail_message(account_id, spam_state, direction, received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_message_thread ON mail_message(account_id, thread_id, received_at ASC);
+CREATE INDEX IF NOT EXISTS idx_mail_message_ingest ON mail_message(account_id, ingest_seq ASC);
+CREATE INDEX IF NOT EXISTS idx_mail_draft_acct_state ON mail_draft(account_id, state, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_send_job_acct_state ON mail_send_job(account_id, state, cancel_before);
+CREATE INDEX IF NOT EXISTS idx_mail_contact_binding_email ON mail_contact_binding(account_id, email);
+CREATE INDEX IF NOT EXISTS idx_mail_audit_acct_at ON mail_audit_event(account_id, at DESC);
+`;

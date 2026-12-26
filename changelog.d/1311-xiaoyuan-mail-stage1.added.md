@@ -1,0 +1,1 @@
+- 新增 `@heluo/forge-plugin-mail` Stage 1 插件骨架、16 表 `STRICT` SQLite 存储、共享 DLP 公开内容扫描端口（`ctx.policy`）、桌面壳 Coremail 融合登录窗与 `heluo-coremail-auth` IPC 通道、`plugin.mail.{webmailUrl,emailDomain}` 配置声明及随包默认禁用登记（`disabledExtensions`）（关联 issue #1311、#1312、#1313、#1314、#1315、#1316、#1317、#1318、#1319、#1320）。

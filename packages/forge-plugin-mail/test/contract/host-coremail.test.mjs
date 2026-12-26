@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { createHostCoremailTransport } from '../../src/transport/host-coremail.mjs';
+import { createKeepaliveRunner } from '../../src/transport/keepalive.mjs';
+import { createMailSessionStore, sessionCredentialRef } from '../../src/transport/session-store.mjs';
+
+const HASH = '0123456789abcdef';
+const BASE = 'https://mail.corp.example';
+const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
+
+function makeMemoryCredentials() {
+  const store = new Map();
+  return {
+    store,
+    async get(key) {
+      return store.has(key) ? store.get(key) : null;
+    },
+    async set(key, value) {
+      if (typeof value !== 'string' || value.length === 0) throw new Error('non-empty string required');
+      store.set(key, value);
+    },
+    async delete(key) {
+      store.delete(key);
+    },
+  };
+}
+
+test('M2-A1: session-store persists single versioned JSON string under mail_session_<hash> and fails closed on corruption', async () => {
+  const creds = makeMemoryCredentials();
+  const store = createMailSessionStore({ getCredentials: () => creds });
+  const ref = sessionCredentialRef(HASH);
+  assert.equal(ref, `mail_session_${HASH}`);
+
+  const written = await store.write(HASH, {
+    sid: 'sid_abc',
+    cookieString: 'Coremail.sid=sid_abc',
+    auth: 'sid_abc',
+    canonicalEmail: addr('Alice', 'Corp.Example'),
+    updatedAt: '2026-12-26T08:00:00.000Z',
+  });
+  assert.equal(written.ok, true);
+  assert.equal(typeof creds.store.get(ref), 'string');
+  assert.equal(JSON.parse(creds.store.get(ref)).version, 1);
+
+  const loaded = await store.read(HASH);
+  assert.equal(loaded.status, 'ok');
+  assert.equal(loaded.session.canonicalEmail, addr('alice'));
+
+  // Unknown version -> fail-closed without auto-clearing.
+  creds.store.set(ref, JSON.stringify({ version: 99, sid: 'x', cookieString: 'y', canonicalEmail: addr('a'), updatedAt: '2026-12-26T08:00:00.000Z' }));
+  const badVer = await store.read(HASH);
+  assert.equal(badVer.status, 'unavailable');
+  assert.ok(creds.store.has(ref));
+
+  // Malformed JSON -> fail-closed without auto-clearing.
+  creds.store.set(ref, '{not-json');
+  const corrupt = await store.read(HASH);
+  assert.equal(corrupt.status, 'unavailable');
+  assert.ok(creds.store.has(ref));
+});
+
+test('M2-A2: keepalive 3-state triage never refreshes on network/inconclusive and expires on AUTH_INTERACTIVE_REQUIRED', async () => {
+  let refreshes = 0;
+  let expired = 0;
+  let nextPing = { status: 'request-error' };
+  let renewResult = { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' };
+
+  const runner = createKeepaliveRunner({
+    intervalSec: 900,
+    ping: async () => nextPing,
+    onApiRejected: async () => {
+      refreshes += 1;
+      return renewResult;
+    },
+    onSessionExpired: () => {
+      expired += 1;
+    },
+    setTimer: () => ({ unref() {} }),
+    clearTimer: () => {},
+  });
+
+  // Network error & health-inconclusive NEVER trigger silent refresh or session expiry.
+  assert.equal((await runner.runOnce()).status, 'inconclusive');
+  nextPing = { status: 'health-inconclusive' };
+  assert.equal((await runner.runOnce()).status, 'inconclusive');
+  assert.equal(refreshes, 0);
+  assert.equal(expired, 0);
+
+  // api-rejected triggers silent refresh -> succeeds -> keeps running.
+  nextPing = { status: 'api-rejected' };
+  renewResult = { ok: true };
+  assert.equal((await runner.runOnce()).status, 'renewed');
+  assert.equal(refreshes, 1);
+  assert.equal(expired, 0);
+
+  // api-rejected -> AUTH_INTERACTIVE_REQUIRED stops runner and notifies expiry.
+  renewResult = { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' };
+  assert.equal((await runner.runOnce()).status, 'session-expired');
+  assert.equal(expired, 1);
+  assert.equal(runner.isStopped(), true);
+});
+
+test('host-coremail verifies mailbox owner (clear-partition on mismatch), blocks 3xx, and never auto-retries delivery', async () => {
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  const cleared = [];
+  const fetchCalls = [];
+  let ownerEmail = addr('wrong');
+  let deliverBehavior = 'timeout';
+  let listCount = 0;
+
+  const ipcClient = {
+    async authenticate() {
+      return {
+        ok: true,
+        sid: 'sid_1',
+        cookieString: 'Coremail.sid=sid_1',
+        auth: 'sid_1',
+        finalUrl: `${BASE}/XT5/index.jsp?sid=sid_1`,
+      };
+    },
+    async abort() { return { ok: true }; },
+    async clearPartition(hash) { cleared.push(hash); },
+  };
+
+  const fetchImpl = async (url, init) => {
+    fetchCalls.push({ url, redirect: init?.redirect });
+    assert.equal(new URL(url).origin, BASE);
+    assert.equal(init?.redirect, 'manual');
+
+    if (url.includes('user%3AgetAttrs')) {
+      return new Response(JSON.stringify({ code: 'S_OK', var: { email: ownerEmail } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (url.includes('mbox%3AgetAllFolders')) {
+      listCount += 1;
+      if (listCount === 1) {
+        return new Response('', { status: 302, headers: { location: 'https://evil.example/login' } });
+      }
+      return new Response(JSON.stringify({ code: 'S_OK', var: [{ id: 1, name: '收件箱', specialType: 1 }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (url.includes('mbox%3Acompose')) {
+      if (deliverBehavior === 'timeout') throw new Error('timeout');
+      return new Response(JSON.stringify({ code: 'S_OK', var: { mid: 'srv_m1' } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ code: 'S_OK', var: [] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    fetchImpl,
+  });
+
+  // Account mismatch refuses persistence and clears partition!
+  const mismatch = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') });
+  assert.deepEqual(mismatch, { ok: false, code: 'AUTH_ACCOUNT_MISMATCH' });
+  assert.deepEqual(cleared, [HASH]);
+  assert.equal((await sessionStore.read(HASH)).status, 'absent');
+
+  // Matching owner persists encrypted session.
+  ownerEmail = addr('alice');
+  const okAuth = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') });
+  assert.equal(okAuth.ok, true);
+  assert.equal((await sessionStore.read(HASH)).status, 'ok');
+
+  // Cross-origin 3xx on idempotent read triggers single silent renewal and replays once.
+  const folders = await transport.syncFolders({ accountId: `acc_${HASH}` });
+  assert.equal(folders.folders.length, 1);
+
+  // Delivery timeout returns unknown and executes strictly ONCE (no auto-retry).
+  const beforeDeliver = fetchCalls.length;
+  const deliv = await transport.deliver({
+    draftSnapshot: { to: [addr('bob')], cc: [], bcc: [], subject: 'Hi', text: 'Body' },
+    attemptCorrelationId: 'att_1',
+  });
+  assert.deepEqual(deliv, { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' });
+  assert.equal(fetchCalls.length - beforeDeliver, 1);
+});

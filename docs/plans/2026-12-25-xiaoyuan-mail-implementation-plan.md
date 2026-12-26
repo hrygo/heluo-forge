@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 适用范围 | `@heluo/forge-plugin-mail` 的 M0 桌面壳融合登录桥、M1-P 策略端口、Stage 1（V1.0）实施与 Stage 2–4 增量演进路线 |
 | 最后更新 | 2026-12-26 |
-| 门禁 | 当前尚未建立 `@heluo/forge-plugin-mail` 实现包与桌面壳 Coremail 登录桥；Stage 1 准出严格以模块 8（`CORP-DSH-DESIGN-040H`）与模块 11（`CORP-DSH-DESIGN-040K`）的 `V1-M0-01` 至 `V1-M2-01` 为准，Stage 2–4 须通过各自前置门禁后方可升评审稿并实施 |
+| 门禁 | 本地实现与离线/模拟验收已覆盖 M1-P（#1313）、M1（#1314–#1319）、M0 桌面壳登录桥与配置链（#1312）及 M2 方案 P2 代码与模拟契约（#1320）；`deploy/build.json` 已登记 `forge-plugin-mail` 并列入 `disabledExtensions` 默认禁用。真实企业 IAM（`040K-Q3`）与真实企业 Coremail（`040K-Q2`、`040H-Q2`）实机联调待验，Stage 2–4 须通过各自前置门禁后方可升评审稿并实施 |
 
 > 编制依据：[主设计方案（`CORP-DSH-DESIGN-040 V3.0.0`）](../design/xiaoyuan-mail-native-integration.md)、[模块 8 Stage 1 实施合同（`CORP-DSH-DESIGN-040H`）](../design/xiaoyuan-mail-native-integration/08-v1-implementation-contract.md)、[模块 11 桌面壳融合登录与会话保活（`CORP-DSH-DESIGN-040K`）](../design/xiaoyuan-mail-native-integration/11-desktop-auth-and-session-bridge.md)、[模块 9 统一 SQLite 数据架构（`CORP-DSH-DESIGN-040I`）](../design/xiaoyuan-mail-native-integration/09-sqlite-data-model.md)、[模块 10 原生每日晨报（`CORP-DSH-DESIGN-040J`）](../design/xiaoyuan-mail-native-integration/10-native-daily-briefing.md)、[平台化拓展指导纲领（`CORP-DSH-ARCH-011`）](../architecture/platform-extensibility-charter.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范（`CORP-DSH-ENG-004`）](../engineering/sqlite-storage-conventions.md)。
 >

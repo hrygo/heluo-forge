@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "title": "小原邮件",
+    "description": "连接企业邮箱，在工作台内安全浏览、阅读、撰写并受控发送邮件。",
+    "detail": "docs/DETAIL.zh.md"
+  },
+  "workspace": {
+    "title": "小原邮件",
+    "sync": "刷新同步",
+    "compose": "写邮件",
+    "settings": "设置",
+    "checking": "正在检查邮箱连接…",
+    "restoring": "正在恢复邮箱连接…",
+    "connectedStatus": "企业邮箱已连接",
+    "emptyFolder": "当前文件夹暂无邮件",
+    "selectMessage": "选择一封邮件查看内容"
+  }
+}

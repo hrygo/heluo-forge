@@ -67,6 +67,7 @@ const DESKTOP_EXTENSIONS = Object.freeze([
   Object.freeze({ role: 'ppt-report', package: '@heluo/forge-plugin-ppt-report', zoneKey: false }),
   Object.freeze({ role: 'desktop-actions', package: '@heluo/forge-plugin-desktop-actions', zoneKey: false }),
   Object.freeze({ role: 'docs', package: '@heluo/forge-plugin-wps', zoneKey: true }),
+  Object.freeze({ role: 'mail', package: '@heluo/forge-plugin-mail', zoneKey: false }),
 ]);
 const ZONED_EXTENSIONS = DESKTOP_EXTENSIONS.filter(({ zoneKey }) => zoneKey);
 
@@ -256,6 +257,24 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
         description: '云文档办公网（OA 环境）的 WPS 365 开放平台 APPKEY（client_secret）；不进统一配置文件，随员工包以加密文件交付，安装时按引用 docs_office_app_key 写入凭据库；列表没列它或限在开发测试网时不交付',
+      },
+    },
+  },
+  // 小原邮件（@heluo/forge-plugin-mail）随员工包交付（CORP-DSH-DESIGN-040K §2）：
+  // 固定企业 Coremail 服务地址与邮箱域名后缀，不按网络拆键，由 HELUO_RELEASE_CONFIG 下发。
+  mail: {
+    owner: '@heluo/forge-plugin-mail',
+    under: 'plugin',
+    section: 'mail',
+    description: '小原邮件：企业 Coremail 固定服务地址与邮箱域名后缀',
+    keys: {
+      webmailUrl: {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '企业 Coremail 服务根地址（https://，不含账号、查询串或片段）；唯一 Origin 白名单；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-mail 时必填',
+      },
+      emailDomain: {
+        sensitivity: 'private', kind: 'text', required: false,
+        description: '企业邮箱 @ 后域名后缀（小写规范化域名，不含前导 @、空白或路径）；用于校验 IAM UserInfo email；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-mail 时必填',
       },
     },
   },
