@@ -134,7 +134,7 @@
 
 ## 6. 敏感扫描与 Git 提交纪律
 
-- **建 Issue 前必查存量**：新建 Issue 前必须检索已有 Issue（open + 近期 closed）与 PR（open / draft / 近期 merged/closed），已有同源问题或跟踪修复时优先沿用补充，禁止重复新建（步骤见 [plan-forge-change](.agents/skills/plan-forge-change/SKILL.md#创建-issue-前审查已有-issue-与-pr)）。
+- **建 Issue 必查存量且必挂里程碑**：新建 Issue 前必须检索已有 Issue（open + 近期 closed）与 PR（open / draft / 近期 merged/closed），已有同源问题或跟踪修复时优先沿用补充，禁止重复新建；确认新建时**必须**查询当前开放里程碑并通过 `--milestone` 纳入对应里程碑，禁止创建无里程碑的游离 Issue（步骤见 [plan-forge-change](.agents/skills/plan-forge-change/SKILL.md#创建-issue-前审查已有-issue-与-pr)）。
 - **同仓 PR 与关联写法**：从 `origin` 任务分支发起 PR，正文独立一行写 `Closes #编号` 或 `Part of #编号`。提交信息引用 Issue 用内联写法（如 `关联 issue #12`），避免 `#` 开头被 `git stripspace --strip-comments` 剥离。
 - **验签与基线更新**：签名绑定提交说明、树与父树，推送前按 [§7.1](#71-阶梯式验证流程) 验签。更新基线或修复签名须走本地重放、钩子重签与复验（[验签与分支重签 SOP](scripts/sensitive-scan/README.md#updating-a-pull-request-branch)）；**严禁在网页端更新基线**（会破坏签名）。
 - **评审拦截红线**：先对照当前差异与可复跑证据核实意见；凡发现拟在正式版默认启用但未达开箱即用标准、或在 UI 给用户造成困扰的未就绪入口/报错/配置负担，**一律按 P1 拦截并发布 RC（`Request Changes`）**，整改通过前禁止合入。
