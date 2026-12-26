@@ -1,10 +1,13 @@
 import * as React from 'react';
 import { Compose } from './Compose.tsx';
+import { DraftsPanel } from './DraftsPanel.tsx';
+import { FolderPicker } from './FolderPicker.tsx';
 import { MailList } from './MailList.tsx';
 import { Reader } from './Reader.tsx';
 import { SendJobStatus } from './SendJobStatus.tsx';
 import {
   authCopyFor,
+  type DraftListItem,
   type DraftSnapshot,
   type MailDetail,
   type MailFolder,
@@ -24,6 +27,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [folders, setFolders] = React.useState<MailFolder[]>([]);
   const [activeFolderId, setActiveFolderId] = React.useState<string>('');
   const [messages, setMessages] = React.useState<MailListItem[]>([]);
+  const [nextCursor, setNextCursor] = React.useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = React.useState(false);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [detail, setDetail] = React.useState<MailDetail | null>(null);
   const [loadingList, setLoadingList] = React.useState(false);
@@ -32,16 +37,23 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [mobileView, setMobileView] = React.useState<'list' | 'reader'>('list');
   const [composeDraft, setComposeDraft] = React.useState<DraftSnapshot | null>(null);
   const [jobs, setJobs] = React.useState<SendJobSnapshot[]>([]);
+  const [draftsOpen, setDraftsOpen] = React.useState(false);
+  const [drafts, setDrafts] = React.useState<DraftListItem[]>([]);
+  const [loadingDrafts, setLoadingDrafts] = React.useState(false);
+  const [draftsError, setDraftsError] = React.useState('');
 
   const headingRef = React.useRef<HTMLHeadingElement | null>(null);
   const loginButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const prevAuthState = React.useRef<string | null>(null);
+  const composeDraftRef = React.useRef<DraftSnapshot | null>(null);
 
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
   React.useEffect(() => {
     void store.refreshBootstrap();
   }, [store]);
+
+  composeDraftRef.current = composeDraft;
 
   const auth = snap.bootstrap?.auth ?? null;
   const isConnected = !snap.iamDenied && auth?.state === 'connected';
@@ -75,9 +87,12 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   // Clear in-memory message body & workspace lists when session expires or IAM is denied.
   React.useEffect(() => {
     if (!isConnected) {
+      detailReqIdRef.current += 1;
+      listReqIdRef.current += 1;
       setSelectedId(null);
       setDetail(null);
       setMessages([]);
+      setNextCursor(null);
       setFolders([]);
       setJobs([]);
     }
@@ -91,36 +106,62 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     const nextState = auth?.state ?? null;
     if (prevAuthState.current === 'authorizing' && nextState === 'connected') {
       store.announce('企业邮箱已连接');
-      headingRef.current?.focus();
+      if (!composeDraftRef.current) headingRef.current?.focus();
     } else if (prevAuthState.current === 'authorizing' && nextState === 'needs-login' && auth?.reason === 'cancelled') {
       store.announce('已取消登录');
-      loginButtonRef.current?.focus();
+      if (!composeDraftRef.current) loginButtonRef.current?.focus();
     }
     prevAuthState.current = nextState;
   }, [auth?.reason, auth?.state, store]);
 
   const activeFolderIdRef = React.useRef(activeFolderId);
   activeFolderIdRef.current = activeFolderId;
+  const nextCursorRef = React.useRef<string | null>(null);
   const listReqIdRef = React.useRef(0);
   const detailReqIdRef = React.useRef(0);
   const creatingDraftRef = React.useRef(false);
+  const syncingRef = React.useRef(false);
+  const autoSyncRef = React.useRef(false);
+  const draftsSeqRef = React.useRef(0);
 
-  const loadFolderMessages = React.useCallback(async (folderId: string) => {
-    const reqId = ++listReqIdRef.current;
-    setLoadingList(true);
+  const loadFolderMessages = React.useCallback(async (
+    folderId: string,
+    cursor: string | null = null,
+    append = false,
+  ) => {
+    const reqId = append ? listReqIdRef.current : ++listReqIdRef.current;
+    if (append) setLoadingMore(true);
+    else setLoadingList(true);
     try {
-      const qs = folderId ? `?folder=${encodeURIComponent(folderId)}&limit=50` : '?limit=50';
-      const res = await store.apiFetch<{ items: MailListItem[] }>(`/messages${qs}`);
+      const params = new URLSearchParams({ limit: '50' });
+      if (folderId) params.set('folder', folderId);
+      if (cursor) params.set('cursor', cursor);
+      const res = await store.apiFetch<{ items: MailListItem[]; nextCursor?: string | null }>(
+        `/messages?${params.toString()}`,
+      );
       if (reqId !== listReqIdRef.current) return;
       if (res.ok) {
-        setMessages(res.data.items);
+        const page = res.data.items ?? [];
+        setMessages((prev) => {
+          if (!append) return page;
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...page.filter((item) => !seen.has(item.id))];
+        });
+        const next = res.data.nextCursor ?? null;
+        nextCursorRef.current = next;
+        setNextCursor(next);
+      } else {
+        store.announce(append ? '加载更多邮件失败，请稍后重试' : '邮件列表加载失败，请稍后重试');
       }
     } finally {
-      if (reqId === listReqIdRef.current) setLoadingList(false);
+      if (reqId === listReqIdRef.current) {
+        if (append) setLoadingMore(false);
+        else setLoadingList(false);
+      }
     }
   }, [store]);
 
-  const loadMailbox = React.useCallback(async () => {
+  const loadMailbox = React.useCallback(async (): Promise<number | null> => {
     const [fRes, jRes] = await Promise.all([
       store.apiFetch<{ folders: MailFolder[] }>('/folders'),
       store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?limit=5'),
@@ -135,15 +176,36 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       activeFolderIdRef.current = nextId;
       setActiveFolderId(nextId);
       await loadFolderMessages(nextId);
+      if (jRes.ok) setJobs(jRes.data.items);
+      return fRes.data.folders.length;
     }
-    if (jRes.ok) setJobs(jRes.data.items);
+    store.announce('文件夹加载失败，请稍后重试');
+    return null;
   }, [loadFolderMessages, store]);
 
   React.useEffect(() => {
-    if (isConnected) {
-      void loadMailbox();
+    if (!isConnected) {
+      autoSyncRef.current = false;
+      return undefined;
     }
-  }, [isConnected, loadMailbox]);
+    let cancelled = false;
+    void (async () => {
+      const folderCount = await loadMailbox();
+      if (cancelled || folderCount !== 0 || autoSyncRef.current) return;
+      autoSyncRef.current = true;
+      const syncRes = await store.apiFetch('/sync', { method: 'POST', body: JSON.stringify({}) });
+      if (cancelled) return;
+      if (!syncRes.ok) {
+        store.announce('首次同步失败，请点击“刷新同步”重试');
+        return;
+      }
+      await loadMailbox();
+      if (!cancelled) store.announce('邮箱同步完成');
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isConnected, loadMailbox, store]);
 
   const openMessage = React.useCallback(async (id: string) => {
     const reqId = ++detailReqIdRef.current;
@@ -153,26 +215,58 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     try {
       const res = await store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(id)}`);
       if (reqId !== detailReqIdRef.current) return;
-      if (res.ok) setDetail(res.data);
+      if (res.ok) {
+        setDetail(res.data);
+      } else {
+        setDetail(null);
+        store.announce(res.code === 'NOT_FOUND' ? '邮件不存在或已不可访问' : '打开邮件失败，请稍后重试');
+      }
     } finally {
       if (reqId === detailReqIdRef.current) setLoadingDetail(false);
     }
   }, [store]);
 
   const handleSync = React.useCallback(async () => {
+    if (syncingRef.current || !isConnected) return;
+    syncingRef.current = true;
     setSyncing(true);
     try {
       const res = await store.apiFetch('/sync', { method: 'POST', body: JSON.stringify({}) });
       if (res.ok) {
         await loadMailbox();
         store.announce('同步完成');
+      } else {
+        store.announce('同步失败，请检查网络后重试');
       }
     } finally {
+      syncingRef.current = false;
       setSyncing(false);
     }
-  }, [loadMailbox, store]);
+  }, [isConnected, loadMailbox, store]);
+
+  const openDraftById = React.useCallback(async (draftId: string): Promise<boolean> => {
+    if (composeDraftRef.current) {
+      store.announce('请先保存或收起当前草稿');
+      return false;
+    }
+    const res = await store.apiFetch<DraftSnapshot>(`/drafts/${encodeURIComponent(draftId)}`);
+    if (!res.ok) {
+      store.announce('草稿加载失败，请稍后重试');
+      return false;
+    }
+    if (res.data.state !== 'active' || res.data.lockedByJobId) {
+      store.announce('该草稿正在发送处理中，暂不可编辑');
+      return false;
+    }
+    setComposeDraft(res.data);
+    return true;
+  }, [store]);
 
   const openDraftFor = React.useCallback(async (kind: 'new' | 'reply' | 'reply_all' | 'forward', sourceMessageId?: string) => {
+    if (composeDraftRef.current) {
+      store.announce('请先保存或收起当前草稿');
+      return;
+    }
     if (creatingDraftRef.current) return;
     creatingDraftRef.current = true;
     try {
@@ -188,17 +282,60 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           text: '',
         }),
       });
-      if (!createRes.ok) return;
+      if (!createRes.ok) {
+        store.announce('创建草稿失败，请稍后重试');
+        return;
+      }
       const getRes = await store.apiFetch<DraftSnapshot>(`/drafts/${encodeURIComponent(createRes.data.draftId)}`);
       if (getRes.ok) setComposeDraft(getRes.data);
+      else store.announce('加载新草稿失败，请稍后重试');
     } finally {
       creatingDraftRef.current = false;
     }
   }, [store]);
 
+  const refreshDrafts = React.useCallback(async () => {
+    const seq = ++draftsSeqRef.current;
+    setLoadingDrafts(true);
+    setDraftsError('');
+    const res = await store.apiFetch<{ items: DraftListItem[] }>('/drafts?state=active&limit=50');
+    if (seq !== draftsSeqRef.current) return;
+    if (res.ok) {
+      setDrafts(res.data.items ?? []);
+      setDraftsError('');
+    } else {
+      setDraftsError('草稿列表加载失败，请稍后重试');
+    }
+    setLoadingDrafts(false);
+  }, [store]);
+
+  const showDrafts = React.useCallback(() => {
+    setDraftsOpen(true);
+    void refreshDrafts();
+  }, [refreshDrafts]);
+
+  const changeFolder = React.useCallback((nextId: string) => {
+    if (nextId === activeFolderIdRef.current) return;
+    detailReqIdRef.current += 1;
+    activeFolderIdRef.current = nextId;
+    setActiveFolderId(nextId);
+    setSelectedId(null);
+    setDetail(null);
+    setMessages([]);
+    nextCursorRef.current = null;
+    setNextCursor(null);
+    void loadFolderMessages(nextId);
+  }, [loadFolderMessages]);
+
+  const loadMoreMessages = React.useCallback(() => {
+    const cursor = nextCursorRef.current;
+    if (!cursor || loadingMore) return;
+    void loadFolderMessages(activeFolderIdRef.current, cursor, true);
+  }, [loadFolderMessages, loadingMore]);
+
   // Panel-scoped keyboard shortcuts (040A §5.2).
   React.useEffect(() => {
-    if (!panelActive || !isConnected || composeDraft) return;
+    if (!panelActive || !isConnected || composeDraft || draftsOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
@@ -232,14 +369,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [composeDraft, detail, isConnected, messages, openDraftFor, openMessage, panelActive, selectedId]);
+  }, [composeDraft, detail, draftsOpen, isConnected, messages, openDraftFor, openMessage, panelActive, selectedId]);
 
   // Local skeleton before first GET /bootstrap returns (never flashes login screen).
   if (!snap.initialized) {
     return (
       <div className="fmail-root">
         <div className="fmail-auth-card" aria-busy="true">
-          <div className="fmail-skeleton-line" />
+          <div className="fmail-skeleton-line" style={{ width: '45%' }} />
           <div className="fmail-skeleton-line" style={{ width: '65%' }} />
           <span role="status" aria-live="polite" style={{ fontSize: '13px' }}>
             正在检查邮箱连接…
@@ -250,7 +387,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   }
 
   // Non-connected view (first login, authorizing, unavailable, IAM denied).
-  if (!isConnected && !isExpired) {
+  // Keep the workspace mounted whenever a local draft is open so a re-auth /
+  // authorizing transition can never discard unsaved text.
+  const keepWorkspaceForDraft = Boolean(composeDraft);
+  if (!isConnected && !isExpired && !keepWorkspaceForDraft) {
     const copy = authCopyFor(auth, snap.iamDenied);
     return (
       <div className="fmail-root">
@@ -260,6 +400,9 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             <div className="fmail-auth-email">{auth.email}</div>
           ) : null}
           <p role="status" aria-live="polite" style={{ margin: 0, fontSize: '13px' }}>{copy.text}</p>
+          {snap.offline ? (
+            <p role="status" className="fmail-offline-note">当前网络不可用，连接恢复后会自动重新检查。</p>
+          ) : null}
           {!snap.iamDenied && auth?.state === 'needs-login' ? (
             <p style={{ margin: 0, fontSize: '12px', color: 'var(--fmail-text-muted)' }}>
               邮箱账号由当前企业身份自动确定。登录只在企业邮箱官方页面进行，小原 Work 不保存邮箱密码。
@@ -284,6 +427,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
               <button type="button" className="fmail-btn" onClick={() => void store.refreshBootstrap()}>
                 {copy.actionLabel}
               </button>
+            ) : !auth && !snap.iamDenied ? (
+              <button type="button" className="fmail-btn" onClick={() => void store.refreshBootstrap()}>
+                重试
+              </button>
             ) : null}
           </div>
         </div>
@@ -291,42 +438,33 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     );
   }
 
+  const authCopy = authCopyFor(auth, snap.iamDenied);
+
   return (
     <div className="fmail-root">
-      <div className="fmail-sr-only" role="status" aria-live="polite">{snap.statusMessage}</div>
+      {snap.statusMessage ? (
+        <div className="fmail-status-line" role="status" aria-live="polite">{snap.statusMessage}</div>
+      ) : null}
 
       <header className="fmail-topbar">
         <div className="fmail-topbar-left">
           <h1 className="fmail-title" ref={headingRef} tabIndex={-1}>小原邮件</h1>
           {folders.length > 0 ? (
-            <select
-              className="fmail-select"
-              style={{ width: 'auto' }}
-              aria-label="选择文件夹"
-              value={activeFolderId}
-              onChange={(event) => {
-                const nextId = event.target.value;
-                setActiveFolderId(nextId);
-                void loadFolderMessages(nextId);
-              }}
-            >
-              {folders.map((folder) => (
-                <option key={folder.id} value={folder.id}>
-                  {folder.name}{typeof folder.unreadCount === 'number' ? ` (${folder.unreadCount})` : ''}
-                </option>
-              ))}
-            </select>
+            <FolderPicker folders={folders} activeFolderId={activeFolderId} onSelect={changeFolder} />
           ) : null}
         </div>
         <div className="fmail-topbar-right">
-          <button type="button" className="fmail-btn" disabled={syncing || isExpired} onClick={() => void handleSync()}>
+          <button type="button" className="fmail-btn" disabled={syncing || !isConnected} onClick={() => void handleSync()}>
             {syncing ? '同步中…' : '刷新同步'}
+          </button>
+          <button type="button" className="fmail-btn" disabled={!isConnected} onClick={showDrafts}>
+            草稿
           </button>
           <button
             type="button"
             className="fmail-btn"
             data-variant="primary"
-            disabled={isExpired}
+            disabled={!isConnected || Boolean(composeDraft)}
             onClick={() => void openDraftFor('new')}
           >
             写邮件
@@ -339,12 +477,30 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         </div>
       </header>
 
-      {isExpired ? (
+      {!isConnected ? (
         <div className="fmail-banner" role="status">
-          <span>邮箱连接已过期，重新验证后继续。</span>
-          <button type="button" className="fmail-btn" data-variant="primary" onClick={() => void store.startAuth()}>
-            重新验证
-          </button>
+          <span>{authCopy.text}</span>
+          <div className="fmail-topbar-right">
+            {auth?.state === 'authorizing' ? (
+              <button type="button" className="fmail-btn" onClick={() => void store.cancelAuth()}>
+                取消
+              </button>
+            ) : authCopy.mode === 'start' && authCopy.actionLabel ? (
+              <button type="button" className="fmail-btn" data-variant="primary" onClick={() => void store.startAuth()}>
+                {authCopy.actionLabel}
+              </button>
+            ) : authCopy.mode === 'refresh' && authCopy.actionLabel ? (
+              <button type="button" className="fmail-btn" onClick={() => void store.refreshBootstrap()}>
+                {authCopy.actionLabel}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {snap.offline ? (
+        <div className="fmail-banner fmail-offline-banner" role="status">
+          当前网络不可用，正在保留当前编辑内容并自动重连。
         </div>
       ) : null}
 
@@ -352,11 +508,23 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         jobs={jobs}
         store={store}
         onJobUpdated={(updated) => setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)))}
+        onDraftReopen={openDraftById}
       />
 
       <main className="fmail-main-grid" data-mobile-view={mobileView}>
         <section className="fmail-list-col" aria-label="邮件列表栏">
-          <MailList items={messages} selectedId={selectedId} onSelect={(id) => void openMessage(id)} loading={loadingList} />
+          <MailList
+            items={messages}
+            selectedId={selectedId}
+            onSelect={(id) => void openMessage(id)}
+            loading={loadingList}
+            hasMore={Boolean(nextCursor)}
+            loadingMore={loadingMore}
+            onLoadMore={loadMoreMessages}
+            onSync={() => void handleSync()}
+            syncing={syncing}
+            connected={isConnected}
+          />
         </section>
         <section className="fmail-reader-col" aria-label="邮件阅读区">
           <Reader
@@ -373,9 +541,24 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           key={composeDraft.draftId}
           draft={composeDraft}
           store={store}
-          sessionExpired={isExpired}
+          sessionExpired={!isConnected}
           onClose={() => setComposeDraft(null)}
           onJobCreated={(job) => setJobs((prev) => [job, ...prev])}
+        />
+      ) : null}
+
+      {draftsOpen ? (
+        <DraftsPanel
+          items={drafts}
+          loading={loadingDrafts}
+          error={draftsError}
+          onOpen={(draftId) => {
+            void openDraftById(draftId).then((opened) => {
+              if (opened) setDraftsOpen(false);
+            });
+          }}
+          onClose={() => setDraftsOpen(false)}
+          onRetry={() => void refreshDrafts()}
         />
       ) : null}
     </div>

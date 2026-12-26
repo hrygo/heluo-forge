@@ -10,6 +10,20 @@ export interface SettingsProps {
   store: MailSharedStore;
 }
 
+function settingsDirty(current: MailSettings, saved: MailSettings | null): boolean {
+  if (!saved) return false;
+  return Number(current.syncIntervalSec) !== Number(saved.syncIntervalSec)
+    || Number(current.oabSyncIntervalSec) !== Number(saved.oabSyncIntervalSec)
+    || Number(current.undoDelayMs) !== Number(saved.undoDelayMs);
+}
+
+function settingsSaveError(code: string): string {
+  if (code === 'INVALID_INPUT') return '设置数值超出允许范围，请检查后重试。';
+  if (code === 'RATE_LIMITED') return '操作过于频繁，请稍后重试。';
+  if (code === 'TRANSPORT_UNAVAILABLE' || code === 'SAFETY_UNAVAILABLE') return '暂时无法连接邮件服务，请稍后重试。';
+  return '保存设置失败，请稍后重试。';
+}
+
 export function Settings({ store }: SettingsProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   const [settings, setSettings] = React.useState<MailSettings>({
@@ -18,6 +32,7 @@ export function Settings({ store }: SettingsProps) {
     undoDelayMs: 4500,
     updatedAt: null,
   });
+  const [savedSettings, setSavedSettings] = React.useState<MailSettings | null>(null);
   const [bindings, setBindings] = React.useState<ContactBinding[]>([]);
   const [protectedList, setProtectedList] = React.useState<{ status: string; version: number | null; recipientsText: string; available: boolean }>({
     status: 'ready',
@@ -44,7 +59,7 @@ export function Settings({ store }: SettingsProps) {
   const connected = auth?.state === 'connected';
 
   React.useEffect(() => {
-    if (!connected) return;
+    if (!connected) return undefined;
     let cancelled = false;
     void (async () => {
       const [sRes, bRes, pRes] = await Promise.all([
@@ -53,7 +68,10 @@ export function Settings({ store }: SettingsProps) {
         store.apiFetch<{ status: string; version: number | null; recipients: string[]; available: boolean }>('/protected-recipients'),
       ]);
       if (cancelled) return;
-      if (sRes.ok) setSettings(sRes.data);
+      if (sRes.ok) {
+        setSettings(sRes.data);
+        setSavedSettings(sRes.data);
+      }
       if (bRes.ok) setBindings(bRes.data.bindings);
       if (pRes.ok) {
         setProtectedList({
@@ -70,6 +88,7 @@ export function Settings({ store }: SettingsProps) {
   }, [connected, store]);
 
   const copy = authCopyFor(auth, snap.iamDenied);
+  const dirty = settingsDirty(settings, savedSettings);
   const lastVerifiedLabel = auth?.lastVerifiedAt && !Number.isNaN(Date.parse(auth.lastVerifiedAt))
     ? new Date(auth.lastVerifiedAt).toLocaleString('zh-CN')
     : '尚未验证';
@@ -85,6 +104,7 @@ export function Settings({ store }: SettingsProps) {
   }
 
   function saveSettings() {
+    if (busy || !dirty) return;
     return runMutation(async () => {
       const res = await store.apiFetch<MailSettings>('/settings', {
         method: 'PATCH',
@@ -97,9 +117,10 @@ export function Settings({ store }: SettingsProps) {
       if (!mountedRef.current) return;
       if (res.ok) {
         setSettings(res.data);
+        setSavedSettings(res.data);
         setNotice('已保存邮件设置');
       } else {
-        setNotice('设置数值超出允许范围');
+        setNotice(settingsSaveError(res.code));
       }
     });
   }
@@ -119,7 +140,7 @@ export function Settings({ store }: SettingsProps) {
         if (refreshed.ok) setBindings(refreshed.data.bindings);
         setNotice('已保存联系人绑定');
       } else {
-        setNotice('请填写有效的姓名与邮箱');
+        setNotice(res.code === 'INVALID_INPUT' ? '请填写有效的姓名与邮箱' : '保存联系人绑定失败，请稍后重试');
       }
     });
   }
@@ -140,6 +161,7 @@ export function Settings({ store }: SettingsProps) {
   }
 
   function saveProtected() {
+    if (!protectedList.available) return;
     if (protectedList.version === null) {
       setNotice('受保护名单当前不可用，请先重置或刷新后重试');
       return;
@@ -157,8 +179,12 @@ export function Settings({ store }: SettingsProps) {
       if (res.ok) {
         setProtectedList((prev) => ({ ...prev, version: res.data.version, status: res.data.status, available: true }));
         setNotice('已保存受保护收件人名单');
-      } else {
+      } else if (res.code === 'INVALID_INPUT') {
         setNotice('保存失败，请确认邮箱格式或刷新后重试');
+      } else if (res.code === 'STALE_REVISION') {
+        setNotice('名单已被更新，请刷新后重试');
+      } else {
+        setNotice('保存受保护收件人名单失败，请稍后重试');
       }
     });
   }
@@ -183,7 +209,7 @@ export function Settings({ store }: SettingsProps) {
     <div className="fmail-settings">
       <section className="fmail-settings-card" aria-label="邮箱连接">
         <h3 className="fmail-title">邮箱连接</h3>
-        <div className="fmail-list-row-head">
+        <div className="fmail-settings-meta">
           <span>企业邮箱：{auth?.email ?? '未关联'}</span>
           <span>最近验证：{lastVerifiedLabel}</span>
         </div>
@@ -206,6 +232,12 @@ export function Settings({ store }: SettingsProps) {
               {copy.actionLabel}
             </button>
           </div>
+        ) : connected ? (
+          <div>
+            <button type="button" className="fmail-btn" onClick={() => void store.startAuth(true)}>
+              重新验证
+            </button>
+          </div>
         ) : null}
       </section>
 
@@ -213,7 +245,7 @@ export function Settings({ store }: SettingsProps) {
         <>
           <section className="fmail-settings-card" aria-label="同步与发送窗口">
             <h3 className="fmail-title">同步与发送窗口</h3>
-            <label>
+            <label className="fmail-settings-field">
               后台同步间隔（15–3600 秒）
               <input
                 type="number"
@@ -224,7 +256,7 @@ export function Settings({ store }: SettingsProps) {
                 onChange={(e) => setSettings((s) => ({ ...s, syncIntervalSec: Number(e.target.value) }))}
               />
             </label>
-            <label>
+            <label className="fmail-settings-field">
               通讯录刷新间隔（3600–86400 秒）
               <input
                 type="number"
@@ -235,7 +267,7 @@ export function Settings({ store }: SettingsProps) {
                 onChange={(e) => setSettings((s) => ({ ...s, oabSyncIntervalSec: Number(e.target.value) }))}
               />
             </label>
-            <label>
+            <label className="fmail-settings-field">
               发送撤销窗口（0–10000 毫秒）
               <input
                 type="number"
@@ -247,7 +279,13 @@ export function Settings({ store }: SettingsProps) {
               />
             </label>
             <div>
-              <button type="button" className="fmail-btn" data-variant="primary" disabled={busy} onClick={() => void saveSettings()}>
+              <button
+                type="button"
+                className="fmail-btn"
+                data-variant="primary"
+                disabled={busy || !dirty}
+                onClick={() => void saveSettings()}
+              >
                 保存设置
               </button>
             </div>
@@ -267,11 +305,18 @@ export function Settings({ store }: SettingsProps) {
             <textarea
               className="fmail-input"
               rows={4}
+              aria-label="受保护收件人邮箱列表"
               value={protectedList.recipientsText}
+              disabled={!protectedList.available}
               onChange={(e) => setProtectedList((p) => ({ ...p, recipientsText: e.target.value }))}
             />
             <div>
-              <button type="button" className="fmail-btn" disabled={busy} onClick={() => void saveProtected()}>
+              <button
+                type="button"
+                className="fmail-btn"
+                disabled={busy || !protectedList.available}
+                onClick={() => void saveProtected()}
+              >
                 保存名单
               </button>
             </div>
@@ -279,10 +324,11 @@ export function Settings({ store }: SettingsProps) {
 
           <section className="fmail-settings-card" aria-label="联系人绑定">
             <h3 className="fmail-title">联系人绑定</h3>
-            <div style={{ display: 'flex', gap: '8px' }}>
+            <div className="fmail-binding-form">
               <input
                 type="text"
                 className="fmail-input"
+                aria-label="常用称呼或姓名"
                 placeholder="常用称呼或姓名"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
@@ -290,6 +336,7 @@ export function Settings({ store }: SettingsProps) {
               <input
                 type="email"
                 className="fmail-input"
+                aria-label="邮箱地址"
                 placeholder="邮箱地址"
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
@@ -310,7 +357,7 @@ export function Settings({ store }: SettingsProps) {
         </>
       ) : null}
 
-      {notice ? <div role="status" aria-live="polite">{notice}</div> : null}
+      {notice ? <div role="status" aria-live="polite" className="fmail-settings-notice">{notice}</div> : null}
     </div>
   );
 }

@@ -166,7 +166,8 @@ function findBodyNodes(doc) {
 /**
  * Sanitize untrusted email HTML into a self-contained sandboxed HTML document
  * with one authoritative CSP `<meta>` tag, blocked links, blocked remote images,
- * and white-paper readable defaults.
+ * and theme-adaptive readable defaults. The iframe is isolated from host CSS,
+ * so its paper palette is local and follows the system color scheme.
  *
  * @param {string} rawHtml
  * @returns {string}
@@ -180,7 +181,7 @@ export function sanitizeEmailHtml(rawHtml) {
     'body',
     [{
       name: 'style',
-      value: 'margin:0;padding:16px;background:#ffffff;color:#1f2329;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere;',
+      value: 'margin:0;padding:16px;',
     }],
     safeBodyChildren,
   );
@@ -191,12 +192,21 @@ export function sanitizeEmailHtml(rawHtml) {
       { name: 'http-equiv', value: 'Content-Security-Policy' },
       { name: 'content', value: SANDBOX_CSP },
     ]),
+    makeElement('meta', [
+      { name: 'name', value: 'color-scheme' },
+      { name: 'content', value: 'light dark' },
+    ]),
     makeElement('style', [], [
       makeText(
-        'a[data-fmail-blocked-link]{color:#475569;text-decoration:underline dotted;cursor:not-allowed;}'
-        + 'img[data-fmail-blocked-img]{display:inline-block;padding:2px 6px;border:1px dashed #94a3b8;font-size:12px;color:#475569;}'
-        + 'blockquote{margin:8px 0;padding:4px 12px;border-left:3px solid #cbd5e1;color:#475569;}'
-        + 'pre{overflow:auto;padding:8px;background:#f8fafc;border-radius:4px;}'
+        ':root{color-scheme:light dark;--fmail-paper-bg:#ffffff;--fmail-paper-text:#1f2329;--fmail-paper-muted:#475569;--fmail-paper-border:#cbd5e1;--fmail-paper-code-bg:#f8fafc;--fmail-paper-mark:#fef3c7;}'
+        + '@media (prefers-color-scheme: dark){:root{--fmail-paper-bg:#111827;--fmail-paper-text:#e5e7eb;--fmail-paper-muted:#a8b3c4;--fmail-paper-border:#475569;--fmail-paper-code-bg:#0b1220;--fmail-paper-mark:#5a4318;}}'
+        + 'html{background:var(--fmail-paper-bg);}'
+        + 'body{background:var(--fmail-paper-bg);color:var(--fmail-paper-text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere;}'
+        + 'a[data-fmail-blocked-link]{color:var(--fmail-paper-muted);text-decoration:underline dotted;cursor:not-allowed;}'
+        + 'img[data-fmail-blocked-img]{display:inline-block;padding:2px 6px;border:1px dashed var(--fmail-paper-border);font-size:12px;color:var(--fmail-paper-muted);}'
+        + 'blockquote{margin:8px 0;padding:4px 12px;border-left:3px solid var(--fmail-paper-border);color:var(--fmail-paper-muted);}'
+        + 'pre{overflow:auto;padding:8px;background:var(--fmail-paper-code-bg);border-radius:4px;}'
+        + 'mark{background:var(--fmail-paper-mark);color:inherit;}'
         + 'table{border-collapse:collapse;max-width:100%;}',
       ),
     ]),

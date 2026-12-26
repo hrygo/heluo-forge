@@ -114,6 +114,16 @@ export interface DraftSnapshot {
   lockedByJobId?: string | null;
 }
 
+export interface DraftListItem {
+  draftId: string;
+  kind: 'new' | 'reply' | 'reply_all' | 'forward';
+  revision: number;
+  state: 'active' | 'cancelled';
+  lockedByJobId?: string | null;
+  subject: string;
+  updatedAt: string;
+}
+
 export interface ContactBinding {
   normalizedName: string;
   displayName: string;
@@ -165,7 +175,11 @@ export function authCopyFor(auth: AuthSnapshot | null, iamDenied: boolean): { te
     case 'email-unmapped':
       return { text: '当前企业账号尚未关联企业邮箱，请联系管理员。', actionLabel: null, mode: 'none' };
     case 'account-mismatch':
-      return { text: '当前账号与邮箱归属不一致，请联系管理员核对。', actionLabel: null, mode: 'none' };
+      return {
+        text: '当前账号与邮箱归属不一致，请重新登录企业邮箱；如仍无法连接，请联系管理员核对。',
+        actionLabel: '重新登录企业邮箱',
+        mode: 'start',
+      };
     default:
       return { text: '邮箱连接服务暂不可用，请稍后重试。', actionLabel: '重试状态', mode: 'refresh' };
   }
@@ -174,6 +188,7 @@ export function authCopyFor(auth: AuthSnapshot | null, iamDenied: boolean): { te
 export interface MailStoreSnapshot {
   initialized: boolean;
   iamDenied: boolean;
+  offline: boolean;
   bootstrap: BootstrapSnapshot | null;
   statusMessage: string;
 }
@@ -182,8 +197,9 @@ export interface MailSharedStore {
   getSnapshot(): MailStoreSnapshot;
   subscribe(listener: () => void): () => void;
   refreshBootstrap(): Promise<BootstrapSnapshot | null>;
-  startAuth(): Promise<void>;
+  startAuth(revalidate?: boolean): Promise<void>;
   cancelAuth(): Promise<void>;
   announce(message: string): void;
+  setOffline(offline: boolean): void;
   apiFetch<T>(path: string, init?: RequestInit): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string }>;
 }

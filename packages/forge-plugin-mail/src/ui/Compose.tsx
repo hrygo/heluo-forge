@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { RecipientPicker } from './RecipientPicker.tsx';
+import { RecipientPicker, type RecipientPickerHandle } from './RecipientPicker.tsx';
+import { useModalFocus } from './use-modal-focus.ts';
 import type { DraftSnapshot, MailSharedStore, SendChallenge, SendJobSnapshot } from './types.ts';
 
 export interface ComposeProps {
@@ -10,8 +11,42 @@ export interface ComposeProps {
   onJobCreated: (job: SendJobSnapshot) => void;
 }
 
+interface ComposeFields {
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+}
+
+function fieldsOf(draft: DraftSnapshot): ComposeFields {
+  return {
+    to: [...draft.to],
+    cc: [...draft.cc],
+    bcc: [...draft.bcc],
+    subject: draft.subject,
+    text: draft.text,
+  };
+}
+
+function sameFields(left: ComposeFields, right: ComposeFields): boolean {
+  const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
+  return left.subject === right.subject
+    && left.text === right.text
+    && sameList(left.to, right.to)
+    && sameList(left.cc, right.cc)
+    && sameList(left.bcc, right.bcc);
+}
+
 function nextIdempotencyKey(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function saveErrorNotice(code: string): string {
+  if (code === 'INVALID_INPUT') return '保存草稿失败，请检查收件人地址或内容长度';
+  if (code === 'STALE_REVISION') return '草稿已在别处变更，请重新打开后再编辑';
+  if (code === 'TRANSPORT_UNAVAILABLE' || code === 'RATE_LIMITED') return '暂时无法连接邮件服务，请稍后重试';
+  return '保存草稿失败，请稍后重试';
 }
 
 export function Compose({ draft: initialDraft, store, sessionExpired = false, onClose, onJobCreated }: ComposeProps) {
@@ -22,43 +57,127 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
   const [bcc, setBcc] = React.useState<string[]>(initialDraft.bcc);
   const [subject, setSubject] = React.useState(initialDraft.subject);
   const [text, setText] = React.useState(initialDraft.text);
+  const [savedFields, setSavedFields] = React.useState<ComposeFields>(() => fieldsOf(initialDraft));
   const [saving, setSaving] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [notice, setNotice] = React.useState('');
   const [confirmation, setConfirmation] = React.useState<{ confirmationId: string; challenges: SendChallenge[]; digest: string } | null>(null);
+  const toPickerRef = React.useRef<RecipientPickerHandle | null>(null);
+  const ccPickerRef = React.useRef<RecipientPickerHandle | null>(null);
+  const bccPickerRef = React.useRef<RecipientPickerHandle | null>(null);
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  const cancelButtonRef = React.useRef<HTMLButtonElement | null>(null);
 
-  const saveDraft = React.useCallback(async () => {
+  const fields: ComposeFields = { to, cc, bcc, subject, text };
+  const dirty = !sameFields(fields, savedFields);
+
+  async function saveDraft(fieldsToSave: ComposeFields = fields) {
+    if (saving) return { ok: false as const, code: 'BUSY' };
     setSaving(true);
     try {
       const res = await store.apiFetch<{ revision: number; draftDigest: string }>(`/drafts/${encodeURIComponent(draftId)}`, {
         method: 'PATCH',
         body: JSON.stringify({
           expectedRevision: revision,
-          patch: { to, cc, bcc, subject, text },
+          patch: {
+            to: fieldsToSave.to,
+            cc: fieldsToSave.cc,
+            bcc: fieldsToSave.bcc,
+            subject: fieldsToSave.subject,
+            text: fieldsToSave.text,
+          },
         }),
       });
       if (res.ok) {
         setRevision(res.data.revision);
+        setSavedFields({
+          to: [...fieldsToSave.to],
+          cc: [...fieldsToSave.cc],
+          bcc: [...fieldsToSave.bcc],
+          subject: fieldsToSave.subject,
+          text: fieldsToSave.text,
+        });
         setNotice('已保存草稿');
         return { ok: true as const, revision: res.data.revision, digest: res.data.draftDigest };
       }
-      setNotice('保存草稿失败，请检查收件人地址或刷新重试');
-      return { ok: false as const };
+      setNotice(saveErrorNotice(res.code));
+      return { ok: false as const, code: res.code };
     } finally {
       setSaving(false);
     }
-  }, [bcc, cc, draftId, revision, store, subject, text, to]);
+  }
+
+  function invalidRecipientMessage(invalid: string[]): string {
+    const first = invalid[0] ?? '';
+    return `请检查收件人邮箱格式${first ? `：${first}` : ''}`;
+  }
+
+  function collectFieldsFromPickers(): { fieldsToUse: ComposeFields; invalid: string[] } {
+    const toResult = toPickerRef.current?.commitPending() ?? { values: to, invalid: [] };
+    const ccResult = ccPickerRef.current?.commitPending() ?? { values: cc, invalid: [] };
+    const bccResult = bccPickerRef.current?.commitPending() ?? { values: bcc, invalid: [] };
+    const invalid = [...toResult.invalid, ...ccResult.invalid, ...bccResult.invalid];
+    return {
+      fieldsToUse: {
+        to: toResult.values,
+        cc: ccResult.values,
+        bcc: bccResult.values,
+        subject,
+        text,
+      },
+      invalid,
+    };
+  }
+
+  async function handleSaveDraft() {
+    if (submitting || saving || sessionExpired) return;
+    const collected = collectFieldsFromPickers();
+    if (collected.invalid.length > 0) {
+      setNotice(invalidRecipientMessage(collected.invalid));
+      return;
+    }
+    setTo(collected.fieldsToUse.to);
+    setCc(collected.fieldsToUse.cc);
+    setBcc(collected.fieldsToUse.bcc);
+    await saveDraft(collected.fieldsToUse);
+  }
+
+  async function handleCollapse() {
+    if (saving || submitting) return;
+    const collected = collectFieldsFromPickers();
+    if (collected.invalid.length > 0) {
+      setNotice(invalidRecipientMessage(collected.invalid));
+      return;
+    }
+    setTo(collected.fieldsToUse.to);
+    setCc(collected.fieldsToUse.cc);
+    setBcc(collected.fieldsToUse.bcc);
+    if (!sameFields(collected.fieldsToUse, savedFields)) {
+      const saved = await saveDraft(collected.fieldsToUse);
+      if (!saved.ok) return;
+    }
+    onClose();
+  }
 
   async function handleSend() {
     if (submitting || saving || sessionExpired) return;
-    if (to.length === 0 && cc.length === 0 && bcc.length === 0) {
+    const collected = collectFieldsFromPickers();
+    const { fieldsToUse: fieldsToSend, invalid } = collected;
+    if (invalid.length > 0) {
+      setNotice(invalidRecipientMessage(invalid));
+      return;
+    }
+    if (fieldsToSend.to.length === 0 && fieldsToSend.cc.length === 0 && fieldsToSend.bcc.length === 0) {
       setNotice('请至少填写一个收件人');
       return;
     }
+    setTo(fieldsToSend.to);
+    setCc(fieldsToSend.cc);
+    setBcc(fieldsToSend.bcc);
     setSubmitting(true);
     setNotice('');
     try {
-      const saved = await saveDraft();
+      const saved = await saveDraft(fieldsToSend);
       if (!saved.ok) return;
       const idempotencyKey = nextIdempotencyKey('idk');
       const res = await store.apiFetch<
@@ -168,6 +287,10 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
     }
   }
 
+  useModalFocus(Boolean(confirmation), dialogRef, cancelButtonRef, () => {
+    void handleCancelConfirmation();
+  });
+
   const contextEmails = [...to, ...cc];
 
   return (
@@ -177,19 +300,19 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
           {initialDraft.kind === 'forward' ? '转发邮件' : initialDraft.kind === 'new' ? '写邮件' : '回复邮件'}
         </h2>
         <div className="fmail-topbar-right">
-          <button type="button" className="fmail-btn" disabled={saving || submitting || sessionExpired} onClick={() => void saveDraft()}>
-            保存草稿
+          <button type="button" className="fmail-btn" disabled={saving || submitting || sessionExpired} onClick={() => void handleSaveDraft()}>
+            {saving ? '保存中…' : '保存草稿'}
           </button>
-          <button type="button" className="fmail-btn" onClick={onClose}>
+          <button type="button" className="fmail-btn" disabled={saving || submitting} onClick={() => void handleCollapse()}>
             收起
           </button>
         </div>
       </div>
 
       <div className="fmail-compose-fields">
-        <RecipientPicker label="收件人" inputId="fmail-to" values={to} contextEmails={contextEmails} onChange={setTo} store={store} />
-        <RecipientPicker label="抄送" inputId="fmail-cc" values={cc} contextEmails={contextEmails} onChange={setCc} store={store} />
-        <RecipientPicker label="密送" inputId="fmail-bcc" values={bcc} contextEmails={contextEmails} onChange={setBcc} store={store} />
+        <RecipientPicker ref={toPickerRef} label="收件人" inputId="fmail-to" values={to} contextEmails={contextEmails} onChange={setTo} store={store} />
+        <RecipientPicker ref={ccPickerRef} label="抄送" inputId="fmail-cc" values={cc} contextEmails={contextEmails} onChange={setCc} store={store} />
+        <RecipientPicker ref={bccPickerRef} label="密送" inputId="fmail-bcc" values={bcc} contextEmails={contextEmails} onChange={setBcc} store={store} />
         <div className="fmail-field-row">
           <label className="fmail-field-label" htmlFor="fmail-subject">主题</label>
           <input
@@ -213,7 +336,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
 
       <div className="fmail-compose-foot">
         <span role="status" aria-live="polite" style={{ fontSize: '12px' }}>
-          {notice || `修订 ${revision}`}
+          {notice || (dirty ? '有未保存更改' : `修订 ${revision}`)}
         </span>
         <div className="fmail-topbar-right">
           <button type="button" className="fmail-btn" disabled={saving || submitting || sessionExpired} onClick={() => void handleDiscardDraft()}>
@@ -233,7 +356,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
 
       {confirmation ? (
         <div className="fmail-modal-backdrop" role="dialog" aria-modal="true" aria-label="发送前确认">
-          <div className="fmail-modal">
+          <div className="fmail-modal" ref={dialogRef} tabIndex={-1}>
             <h3 className="fmail-title">发送前请确认</h3>
             {confirmation.challenges.map((ch, idx) => (
               <div key={`${ch.kind}-${idx}`} className="fmail-banner" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
@@ -254,10 +377,23 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
               </div>
             ))}
             <div className="fmail-topbar-right" style={{ justifyContent: 'flex-end' }}>
-              <button type="button" className="fmail-btn" disabled={submitting} onClick={() => void handleCancelConfirmation()}>
+              <button
+                ref={cancelButtonRef}
+                type="button"
+                className="fmail-btn"
+                data-variant="primary"
+                disabled={submitting}
+                onClick={() => void handleCancelConfirmation()}
+              >
                 取消发送
               </button>
-              <button type="button" className="fmail-btn" data-variant="primary" disabled={submitting} onClick={() => void handleConfirmSend()}>
+              <button
+                type="button"
+                className="fmail-btn"
+                data-variant="danger"
+                disabled={submitting}
+                onClick={() => void handleConfirmSend()}
+              >
                 确认发送
               </button>
             </div>

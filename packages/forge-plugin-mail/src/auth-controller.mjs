@@ -91,7 +91,8 @@ export function createAuthStateController({
   async function startLogin(identity) {
     syncPrincipal(identity);
     const snapshot = getAuthSnapshot(identity);
-    if (snapshot.state === 'connected' || snapshot.state === 'unavailable') {
+    const canRetryMismatch = snapshot.state === 'unavailable' && snapshot.reason === 'account-mismatch';
+    if (snapshot.state === 'connected' || (snapshot.state === 'unavailable' && !canRetryMismatch)) {
       return snapshot;
     }
     if (inFlightPromise) {

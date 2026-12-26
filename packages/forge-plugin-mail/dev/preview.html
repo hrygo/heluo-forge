@@ -5,34 +5,75 @@
   <title>小原邮件 Stage 1 本地预览</title>
   <style>
     :root {
-      --dsw-bg-base: #f5f7fa;
-      --dsw-bg-surface: #ffffff;
-      --dsw-bg-subtle: #eef2f6;
-      --dsw-border-default: #d7e0ea;
-      --dsw-text-primary: #1f2329;
-      --dsw-text-secondary: #5c6672;
-      --dsw-accent-primary: #2563eb;
-      --dsw-text-on-accent: #ffffff;
-      --dsw-status-warn-bg: #fff8e6;
-      --dsw-status-warn-text: #8a5a00;
-      --dsw-status-danger-bg: #fef2f2;
-      --dsw-status-danger-text: #991b1b;
+      --dsw-alias-bg-base: #f4f8fc;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #eef2f6;
+      --dsw-alias-bg-overlay: #ffffff;
+      --dsw-alias-border-l3: #d7e0ea;
+      --dsw-alias-border-l4: #bdcad9;
+      --dsw-alias-settings-card-fill: #ffffff;
+      --dsw-alias-settings-card-stroke: #d7e0ea;
+      --dsw-alias-label-primary: #1f2329;
+      --dsw-alias-label-secondary: #5c6672;
+      --dsw-alias-label-tertiary: #6e7a88;
+      --dsw-alias-label-primary-foreground: #ffffff;
+      --dsw-alias-state-business-primary: #2563eb;
+      --dsw-alias-state-warn-primary: #8a5a00;
+      --dsw-alias-state-error-primary: #991b1b;
+      --dsw-alias-state-success-primary: #117a37;
+      --dsw-alias-state-idle-primary: #6e7a88;
+      --dsw-alias-button-primary-fill: #2563eb;
+      --dsw-alias-button-primary-hover: #1d4ed8;
+      --dsw-alias-button-floating-hover: #eef2f6;
       --dsw-focus-ring-width: 2px;
-      --dsw-radius-md: 8px;
-      --dsw-radius-sm: 6px;
-      --dsw-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --dsw-radius-xs: 4px;
+      --dsw-radius-sm: 8px;
+      --dsw-radius-md: 12px;
+      --dsw-radius-lg: 16px;
+      --dsw-radius-xl: 20px;
+      --dsw-font-s-14: 14px/22px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --dsw-font-s-strong-14: 500 14px/22px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --dsw-font-m-18: 500 16px/28px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --ds-font-family-code: "SF Mono", Consolas, monospace;
+      --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --dsw-alias-bg-base: #090e1a;
+        --dsw-alias-bg-layer-1: #111827;
+        --dsw-alias-bg-layer-2: #182132;
+        --dsw-alias-bg-overlay: #111827;
+        --dsw-alias-border-l3: #2d3b4f;
+        --dsw-alias-border-l4: #3e4d63;
+        --dsw-alias-settings-card-fill: #111827;
+        --dsw-alias-settings-card-stroke: #2d3b4f;
+        --dsw-alias-label-primary: #f1f5f9;
+        --dsw-alias-label-secondary: #94a3b8;
+        --dsw-alias-label-tertiary: #7c8ca1;
+        --dsw-alias-label-primary-foreground: #08111f;
+        --dsw-alias-state-business-primary: #60a5fa;
+        --dsw-alias-state-warn-primary: #fbbf24;
+        --dsw-alias-state-error-primary: #fb7185;
+        --dsw-alias-state-success-primary: #4ade80;
+        --dsw-alias-state-idle-primary: #94a3b8;
+        --dsw-alias-button-primary-fill: #2563eb;
+        --dsw-alias-button-primary-hover: #3b82f6;
+        --dsw-alias-button-floating-hover: #1e293b;
+      }
     }
     html, body, #root {
       margin: 0;
       padding: 0;
       height: 100%;
-      font-family: var(--dsw-font-sans);
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font: var(--dsw-font-s-14);
     }
   </style>
 </head>
 <body>
   <div id="root"></div>
-  <p style="position:fixed;right:12px;bottom:8px;margin:0;font-size:12px;color:#5c6672;">
+  <p style="position:fixed;right:12px;bottom:8px;margin:0;font-size:12px;color:var(--dsw-alias-label-secondary);">
     开发态预览台（已排除在发布包外）
   </p>
 </body>

@@ -26,7 +26,7 @@
 - **前端工程形态（原生运行态 + 多文件开发态 + 单文件打包态）**：
   - **运行态**：标准原生 DSH 插件，零主面板 iframe（仅阅读区不可信邮件 HTML 使用 `srcdoc` 沙箱 iframe），直接共享宿主 React（`external: true`）、`--dsw-*` 语义 Token、IAM、焦点与快捷键体系。
   - **开发态**：采用多文件 React + TSX + CSS 模块化源码（`src/client.ts`、`src/ui/*.tsx`、`src/ui/styles/*.css`），配套 `src/client-jsx-runtime.ts` 将 `react/jsx-runtime` 映射至宿主 `React.createElement` / `Fragment`，并提供独立开发预览台（`dev/preview.html` + `dev/mock-host.ts`，严格排除在发布包之外）。
-  - **构建态**：经 `scripts/build.mjs` 调用 `esbuild`（`loader: { '.css': 'text' }`，注入单实例 `<style id="heluo-forge-mail-style">`）确定性打包为 `lib/client.js`，并由 `scripts/check-generated.mjs`（SHA-256）、`tsc --noEmit` 与跨文件导入图/符号所有权静态守卫闭环校验。
+  - **构建态**：经 `scripts/build.mjs` 调用 `esbuild`（`loader: { '.css': 'text' }`，注入带 `data-plugin-css="@heluo/forge-plugin-mail/client.css"` 标记的单实例 `<style>`，插件 teardown 时移除）确定性打包为 `lib/client.js`，并由 `scripts/check-generated.mjs`（SHA-256）、`tsc --noEmit` 与跨文件导入图/符号所有权静态守卫闭环校验。
 - **零修改宿主源码**：插件不扫描或改写宿主 DOM，不调用 `history.replaceState`，不注册常驻宿主级全局快捷键。面板退出或卸载时，组件立即清理在途查询、模态、事件监听与定时器。
 - **CSS 与容器严格隔离**：所有样式选择器统一以 `.fmail-root` 为根，类名使用 `.fmail-*`，容器查询命名为 `fmail-root`、`fmail-mailbox-list`、`fmail-detail`。颜色全量映射宿主 `--dsw-*` 语义 Token，禁止裸写 Hex/`rgb()`/`rgba()`。图标统一使用 `16×16` 线性 SVG（`stroke="currentColor"`、`fill="none"`），禁用功能性 Emoji。`prefers-reduced-motion: reduce` 规则只作用于 `.fmail-root *`。
 - **语言与数据边界**：面向用户的文案统一使用中文，不暴露包名、协议细节或内部错误码。Client 只调用[模块 8 §5](08-v1-implementation-contract.md#5-stage-1-host-apictxwebserver-下相对前缀-mailv1) 定义的路由，不计算权威摘要或安全裁决。
@@ -55,7 +55,7 @@
 ## 4. Design Tokens、深色主题与纸面隔离
 
 - **语义 Token 映射**：文字、底面、描边、警示、危险态与焦点环全部取自锁定版本存在的 `--dsw-*` 语义 Token 或 `.fmail-*` 别名，不编造未知 Token，也不用裸色值兜底；焦点环宽度使用 `--dsw-focus-ring-width`。
-- **纸面与深色模式**：不可信邮件 HTML 在隔离沙箱 iframe 内以白底深字呈现，避免邮件内联样式反向污染宿主主题；外层工具栏、列表与写信区全部跟随宿主深浅主题。对比度需在建包后经双主题无障碍测试实测。
+- **纸面与深色模式**：不可信邮件 HTML 在隔离沙箱 iframe 内以局部 `color-scheme: light dark` 与 `prefers-color-scheme` 自适应纸面、文本、引用块和代码底色，避免邮件内联样式反向污染宿主主题；外层工具栏、列表与写信区全部跟随宿主深浅主题。对比度需在建包后经双主题无障碍测试实测。
 - **减弱动态效果**：`@media (prefers-reduced-motion: reduce)` 仅限定 `.fmail-root *, .fmail-root *::before, .fmail-root *::after` 关闭过渡与动画。
 
 ## 5. 导航、视图状态与键盘交互

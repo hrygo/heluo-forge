@@ -169,6 +169,12 @@ test('html-sanitizer.mjs uses parse5 AST to strip XSS/meta, inject single CSP, d
   assert.ok(clean.includes('data-fmail-blocked-img="1"'));
   assert.ok(clean.includes('color: #111'));
   assert.ok(clean.includes('font-size: 14px'));
+  assert.ok(clean.includes('name="color-scheme"'));
+  assert.match(clean, /color-scheme:\s*light dark/u);
+  assert.ok(clean.includes('@media (prefers-color-scheme: dark)'));
+  assert.ok(clean.includes('background:var(--fmail-paper-bg)'));
+  assert.ok(!clean.includes('background: #ffffff'));
+  assert.ok(clean.includes('mark{background:var(--fmail-paper-mark)'));
 });
 
 test('SpamAuthority enforces deterministic role/classifier rules with zero Bayes', () => {

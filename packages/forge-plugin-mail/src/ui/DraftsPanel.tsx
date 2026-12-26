@@ -1,0 +1,81 @@
+import * as React from 'react';
+import { useModalFocus } from './use-modal-focus.ts';
+import type { DraftListItem } from './types.ts';
+
+export interface DraftsPanelProps {
+  items: DraftListItem[];
+  loading: boolean;
+  error: string;
+  onOpen: (draftId: string) => void;
+  onClose: () => void;
+  onRetry: () => void;
+}
+
+const KIND_LABEL: Record<DraftListItem['kind'], string> = {
+  new: '新邮件',
+  reply: '回复',
+  reply_all: '全部回复',
+  forward: '转发',
+};
+
+function formatUpdatedAt(iso: string): string {
+  const time = Date.parse(iso);
+  return Number.isNaN(time) ? '' : new Date(time).toLocaleString('zh-CN');
+}
+
+export function DraftsPanel({ items, loading, error, onOpen, onClose, onRetry }: DraftsPanelProps) {
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  const closeRef = React.useRef<HTMLButtonElement | null>(null);
+  useModalFocus(true, dialogRef, closeRef, onClose);
+
+  return (
+    <div className="fmail-modal-backdrop" role="dialog" aria-modal="true" aria-label="草稿列表">
+      <div className="fmail-modal fmail-drafts-modal" ref={dialogRef} tabIndex={-1}>
+        <div className="fmail-drafts-head">
+          <h3 className="fmail-title">草稿</h3>
+          <button ref={closeRef} type="button" className="fmail-btn" onClick={onClose}>关闭</button>
+        </div>
+        {loading ? (
+          <div className="fmail-drafts-skeleton" aria-busy="true" aria-label="正在加载草稿">
+            <div className="fmail-skeleton-line" />
+            <div className="fmail-skeleton-line" />
+          </div>
+        ) : error ? (
+          <div role="alert" className="fmail-danger-note">
+            {error}
+            <button type="button" className="fmail-btn" style={{ marginLeft: '8px' }} onClick={onRetry}>
+              重试
+            </button>
+          </div>
+        ) : items.length === 0 ? (
+          <div className="fmail-empty fmail-empty-state">还没有可继续编辑的草稿。</div>
+        ) : (
+          <ul className="fmail-drafts-list" role="list">
+            {items.map((item) => {
+              const locked = Boolean(item.lockedByJobId);
+              return (
+                <li key={item.draftId}>
+                  <button
+                    type="button"
+                    className="fmail-draft-item"
+                    disabled={locked}
+                    onClick={() => onOpen(item.draftId)}
+                  >
+                    <span className="fmail-draft-item-head">
+                      <strong>{item.subject || '（无主题）'}</strong>
+                      <span className="fmail-draft-time">{formatUpdatedAt(item.updatedAt)}</span>
+                    </span>
+                    <span className="fmail-draft-meta">
+                      {KIND_LABEL[item.kind] ?? item.kind}
+                      {locked ? ' · 发送处理中，暂不可编辑' : ' · 点击继续编辑'}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

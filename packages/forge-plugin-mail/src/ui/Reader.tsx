@@ -79,13 +79,18 @@ export function Reader({ message, loading, onBack, onReply }: ReaderProps) {
 
       <div className="fmail-reader-body">
         {message.bodyView.kind === 'html' ? (
-          <iframe
-            className="fmail-reader-iframe"
-            title={message.subject || '邮件正文'}
-            sandbox=""
-            srcDoc={message.bodyView.sanitizedHtml}
-            referrerPolicy="no-referrer"
-          />
+          <>
+            <p className="fmail-security-note">
+              为保护邮箱安全，邮件中的外部链接和图片已禁用，仅显示安全文本与表格内容。
+            </p>
+            <iframe
+              className="fmail-reader-iframe"
+              title={message.subject || '邮件正文'}
+              sandbox=""
+              srcDoc={message.bodyView.sanitizedHtml}
+              referrerPolicy="no-referrer"
+            />
+          </>
         ) : (
           <pre className="fmail-reader-text">{message.bodyView.text}</pre>
         )}

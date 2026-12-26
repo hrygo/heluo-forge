@@ -1,6 +1,9 @@
 import * as React from 'react';
 import { App } from './ui/App.tsx';
+import { Compose } from './ui/Compose.tsx';
+import { RecipientPicker } from './ui/RecipientPicker.tsx';
 import { Settings } from './ui/Settings.tsx';
+import { SendJobStatus } from './ui/SendJobStatus.tsx';
 import type { BootstrapSnapshot, MailSharedStore, MailStoreSnapshot } from './ui/types.ts';
 import tokensCss from './ui/styles/tokens.css';
 import layoutCss from './ui/styles/layout.css';
@@ -11,22 +14,38 @@ import overlaysCss from './ui/styles/overlays.css';
 export const PLUGIN_ID = '@heluo/forge-plugin-mail';
 export const MAIN_PANEL_KEY = 'forge-mail';
 export const SETTINGS_SECTION_ORDER = 58;
-const STYLE_ID = 'heluo-forge-mail-style';
+export const SIDEBAR_ENTRY_ORDER = 30;
+export const STYLE_PLUGIN_CSS = '@heluo/forge-plugin-mail/client.css';
 const API_PREFIX = '/mail/v1';
+const REACHABILITY_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000] as const;
 
-export function injectMailStyles(): void {
-  if (typeof document === 'undefined') return;
-  if (document.getElementById(STYLE_ID)) return;
+/** Cordis service dependencies for the browser half. */
+export const inject = ['slots', 'locale'];
+
+/**
+ * Insert the single plugin stylesheet. Returns its disposer only when this
+ * module created the tag, so a co-mounted instance never removes a tag it does
+ * not own. The `data-plugin-css` marker is the host-wide stylesheet contract.
+ */
+export function injectMailStyles(): (() => void) | null {
+  if (typeof document === 'undefined') return null;
+  const existing = document.querySelector(`style[data-plugin-css="${STYLE_PLUGIN_CSS}"]`);
+  if (existing) return null;
   const style = document.createElement('style');
-  style.id = STYLE_ID;
+  style.dataset.plugin = PLUGIN_ID;
+  style.dataset.pluginCss = STYLE_PLUGIN_CSS;
   style.textContent = [tokensCss, layoutCss, listReaderCss, composeCss, overlaysCss].join('\n');
   document.head.appendChild(style);
+  return () => {
+    style.remove();
+  };
 }
 
 export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
   let snapshot: MailStoreSnapshot = {
     initialized: false,
     iamDenied: false,
+    offline: false,
     bootstrap: null,
     statusMessage: '',
   };
@@ -49,13 +68,19 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
       headers['content-type'] = 'application/json';
       headers['x-heluo-mail'] = '1';
     }
-    const response = await fetch(`${apiBase}${path}`, {
-      ...init,
-      method,
-      headers,
-      credentials: 'same-origin',
-    });
-    const text = await response.text();
+    let response: Response;
+    let text: string;
+    try {
+      response = await fetch(`${apiBase}${path}`, {
+        ...init,
+        method,
+        headers,
+        credentials: 'same-origin',
+      });
+      text = await response.text();
+    } catch {
+      return { ok: false, status: 0, code: 'TRANSPORT_UNAVAILABLE' };
+    }
     let parsed: Record<string, unknown> = {};
     if (text) {
       try {
@@ -97,10 +122,10 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
     return res.data;
   }
 
-  async function postAuthAction(path: '/auth/start' | '/auth/cancel'): Promise<void> {
+  async function postAuthAction(path: '/auth/start' | '/auth/cancel', body: Record<string, unknown> = {}): Promise<void> {
     const res = await apiFetch<{ auth: BootstrapSnapshot['auth'] }>(path, {
       method: 'POST',
-      body: JSON.stringify({}),
+      body: JSON.stringify(body),
     });
     if (res.ok && snapshot.bootstrap) {
       emit({
@@ -115,7 +140,10 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
     }
   }
 
-  const startAuth = (): Promise<void> => postAuthAction('/auth/start');
+  const startAuth = (revalidate = false): Promise<void> => postAuthAction(
+    '/auth/start',
+    revalidate ? { revalidate: true } : {},
+  );
   const cancelAuth = (): Promise<void> => postAuthAction('/auth/cancel');
 
   return {
@@ -132,18 +160,37 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
     announce(message) {
       emit({ statusMessage: message });
     },
+    setOffline(offline) {
+      if (snapshot.offline !== offline) emit({ offline });
+    },
     apiFetch,
   };
 }
 
+interface SlotRegistrationOptions {
+  name: string;
+  id?: string;
+  key?: string;
+  order?: number;
+  label?: string | (() => string);
+}
+
+interface SlotService {
+  inject(name: string, callback: () => void | (() => void)): (() => void) | void;
+  register(options: SlotRegistrationOptions, component: React.ComponentType<any>): (() => void) | void;
+}
+
+interface SettingsNavigationService {
+  openSection?: (sectionId: string) => void;
+  selectSection?: (sectionId: string) => void;
+}
+
 interface SlotContext {
-  slots?: {
-    register?: (slot: string, entry: Record<string, unknown>) => unknown;
-  };
+  slots?: SlotService;
   layout?: {
-    openPanel?: (key: string) => void;
-    openSettings?: (sectionId: string) => void;
+    selectPanel?: (panelId: string | null) => void;
   };
+  get?: (name: string) => unknown;
   effect?: (callback: () => void | (() => void)) => unknown;
   on?: (event: string, listener: () => void) => unknown;
 }
@@ -154,15 +201,62 @@ interface AvailabilitySnapshot {
   reason?: string;
 }
 
+function settingsOpenerFor(ctx: SlotContext): ((sectionId: string) => void) | null {
+  let service: unknown = null;
+  try {
+    service = typeof ctx.get === 'function' ? ctx.get('settings') : null;
+  } catch {
+    // Optional host service is not available through the strict context proxy.
+  }
+  if (!service || typeof service !== 'object') return null;
+  const candidate = service as SettingsNavigationService;
+  const fn = typeof candidate.openSection === 'function'
+    ? candidate.openSection
+    : typeof candidate.selectSection === 'function'
+      ? candidate.selectSection
+      : null;
+  if (!fn) return null;
+  return (sectionId: string) => {
+    try {
+      fn.call(service, sectionId);
+    } catch {
+      // The topbar fallback stays hidden when the host refuses navigation.
+    }
+  };
+}
+
 export function apply(ctx: SlotContext): void {
-  const register = ctx?.slots?.register;
-  if (typeof register !== 'function') return;
+  if (typeof ctx?.slots?.register !== 'function' || typeof ctx?.slots?.inject !== 'function') return;
 
   const store = createMailStore(API_PREFIX);
+  const openSettings = settingsOpenerFor(ctx);
   let mounted = false;
   let disposed = false;
   let checking = false;
-  let slotDisposers: Array<() => void> = [];
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryAttempt = 0;
+  let styleDisposer: (() => void) | null = null;
+  const slotDisposers: Array<() => void> = [];
+
+  function MailIcon({ size = 16 }: { size?: number; active?: boolean }) {
+    return React.createElement(
+      'svg',
+      {
+        xmlns: 'http://www.w3.org/2000/svg',
+        width: size,
+        height: size,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+      },
+      React.createElement('rect', { key: 'body', x: 2, y: 3.25, width: 12, height: 9.5, rx: 1.5 }),
+      React.createElement('path', { key: 'flap', d: 'M2.5 4.25 8 8.5l5.5-4.25' }),
+    );
+  }
 
   function SidebarExpiredBadge() {
     const [snap, setSnap] = React.useState(() => store.getSnapshot());
@@ -174,49 +268,70 @@ export function apply(ctx: SlotContext): void {
     return null;
   }
 
-  function recordDisposer(handle: unknown): void {
-    if (typeof handle === 'function') {
-      slotDisposers.push(handle as () => void);
+  function MailMain(props: {
+    usePanelInfo?: (selector: (info: { activePanelId: string | null }) => string | null) => string | null;
+  }) {
+    const activePanelId = typeof props?.usePanelInfo === 'function'
+      ? props.usePanelInfo((info) => info.activePanelId)
+      : null;
+    const active = typeof props?.usePanelInfo === 'function'
+      ? activePanelId === MAIN_PANEL_KEY
+      : true;
+    return React.createElement(App, {
+      store,
+      panelActive: active,
+      onOpenSettings: openSettings ? () => openSettings(MAIN_PANEL_KEY) : undefined,
+    });
+  }
+
+  function SettingsSection() {
+    return React.createElement(Settings, { store });
+  }
+
+  function injectSlot(name: string, setup: () => void | (() => void), optional = false): void {
+    try {
+      const dispose = ctx.slots!.inject(name, setup);
+      if (typeof dispose === 'function') slotDisposers.push(dispose);
+    } catch (error) {
+      if (!optional) throw error;
     }
   }
 
   function mountSlots(): void {
     if (mounted || disposed) return;
     mounted = true;
-    injectMailStyles();
+    if (!styleDisposer) styleDisposer = injectMailStyles();
 
-    recordDisposer(register('sidebar.panellist', {
+    // The list id addresses the matching keyed `main` slot: the host owns
+    // selection, so no private layout call is needed to open the panel.
+    injectSlot('sidebar.panellist', () => ctx.slots!.register({
+      name: 'sidebar.panellist',
       id: MAIN_PANEL_KEY,
-      panelId: MAIN_PANEL_KEY,
+      order: SIDEBAR_ENTRY_ORDER,
       label: '小原邮件',
-      onSelect: () => ctx.layout?.openPanel?.(MAIN_PANEL_KEY),
-    }));
+    }, MailIcon));
 
-    recordDisposer(register('main', {
+    injectSlot('main', () => ctx.slots!.register({
+      name: 'main',
       key: MAIN_PANEL_KEY,
-      panelId: MAIN_PANEL_KEY,
-      render: (props?: { active?: boolean }) => React.createElement(App, {
-        store,
-        panelActive: props?.active ?? true,
-        onOpenSettings: () => ctx.layout?.openSettings?.(MAIN_PANEL_KEY),
-      }),
-    }));
+    }, MailMain));
 
-    recordDisposer(register('settings.section', {
+    injectSlot('settings.section', () => ctx.slots!.register({
+      name: 'settings.section',
       id: MAIN_PANEL_KEY,
       order: SETTINGS_SECTION_ORDER,
-      title: '小原邮件',
-      render: () => React.createElement(Settings, { store }),
-    }));
+      label: '小原邮件',
+    }, SettingsSection));
 
-    try {
-      recordDisposer(register('sidebar.panellist.trailing', {
-        id: MAIN_PANEL_KEY,
-        render: () => React.createElement(SidebarExpiredBadge),
-      }));
-    } catch {
-      // Optional slot unavailable on this host.
-    }
+    injectSlot('settings.section.icon', () => ctx.slots!.register({
+      name: 'settings.section.icon',
+      id: MAIN_PANEL_KEY,
+    }, MailIcon), true);
+
+    injectSlot('sidebar.panellist.trailing', () => ctx.slots!.register({
+      name: 'sidebar.panellist.trailing',
+      id: MAIN_PANEL_KEY,
+    }, SidebarExpiredBadge), true);
   }
 
   function unmountSlots(): void {
@@ -232,23 +347,42 @@ export function apply(ctx: SlotContext): void {
     }
   }
 
+  function clearRetry(): void {
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+
+  function scheduleRetry(): void {
+    if (disposed || retryTimer !== null) return;
+    const delay = REACHABILITY_RETRY_DELAYS_MS[Math.min(retryAttempt, REACHABILITY_RETRY_DELAYS_MS.length - 1)];
+    retryAttempt += 1;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (disposed) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void refreshAvailability(true);
+    }, delay);
+  }
+
   async function refreshAvailability(force = false): Promise<void> {
     if (disposed || checking) return;
     checking = true;
+    let reachable = false;
     try {
       const res = await store.apiFetch<AvailabilitySnapshot>(
         force ? '/availability?refresh=1' : '/availability',
       );
       if (disposed) return;
-      if (res.ok && res.data.visible === true && res.data.reachable === true) {
+      reachable = res.ok && res.data.visible === true && res.data.reachable === true;
+      store.setOffline(!reachable);
+      if (reachable) {
+        retryAttempt = 0;
+        clearRetry();
         mountSlots();
-      } else {
-        unmountSlots();
       }
-    } catch {
-      if (!disposed) unmountSlots();
     } finally {
       checking = false;
+      if (!disposed && !reachable) scheduleRetry();
     }
   }
 
@@ -257,8 +391,16 @@ export function apply(ctx: SlotContext): void {
 
   const cleanupListeners: Array<() => void> = [];
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    const onOnline = () => { void refreshAvailability(true); };
-    const onOffline = () => { unmountSlots(); };
+    const onOnline = () => {
+      clearRetry();
+      void refreshAvailability(true);
+    };
+    // Never tear down a mounted workspace on a transient browser offline event:
+    // the draft may hold the user's only copy of unsaved text.
+    const onOffline = () => {
+      store.setOffline(true);
+      scheduleRetry();
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     cleanupListeners.push(() => {
@@ -268,7 +410,7 @@ export function apply(ctx: SlotContext): void {
   }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     const onVisibility = () => {
-      if (!document.hidden) void refreshAvailability(false);
+      if (!document.hidden) void refreshAvailability(!mounted || store.getSnapshot().offline);
     };
     document.addEventListener('visibilitychange', onVisibility);
     cleanupListeners.push(() => {
@@ -278,6 +420,7 @@ export function apply(ctx: SlotContext): void {
 
   const teardown = () => {
     disposed = true;
+    clearRetry();
     for (const cleanup of cleanupListeners.splice(0)) {
       try {
         cleanup();
@@ -286,6 +429,14 @@ export function apply(ctx: SlotContext): void {
       }
     }
     unmountSlots();
+    if (styleDisposer) {
+      try {
+        styleDisposer();
+      } catch {
+        // Ignore.
+      }
+      styleDisposer = null;
+    }
   };
 
   if (typeof ctx.effect === 'function') {
@@ -295,4 +446,4 @@ export function apply(ctx: SlotContext): void {
   }
 }
 
-export { App, Settings };
+export { App, Compose, RecipientPicker, SendJobStatus, Settings };

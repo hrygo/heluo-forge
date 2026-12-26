@@ -1,23 +1,55 @@
-/* All rules scoped under .fmail-root / .fmail-settings; semantic --dsw-* tokens only. */
+/* All rules are scoped under .fmail-root / .fmail-settings.
+ * Only live DSH semantic tokens (CORP-DSH-DESIGN-036 §2.2) feed these aliases.
+ * No invented --dsw-* fallback is allowed: a missing token must stay visible in
+ * design-tokens.test.mjs instead of silently degrading to an unstyled surface. */
 .fmail-root,
 .fmail-settings {
-  --fmail-bg: var(--dsw-bg-base, var(--dsw-surface-base));
-  --fmail-surface: var(--dsw-bg-surface, var(--dsw-surface-elevated));
-  --fmail-surface-subtle: var(--dsw-bg-subtle, var(--dsw-surface-muted));
-  --fmail-border: var(--dsw-border-default, var(--dsw-border-subtle));
-  --fmail-text: var(--dsw-text-primary);
-  --fmail-text-muted: var(--dsw-text-secondary);
-  --fmail-accent: var(--dsw-accent-primary, var(--dsw-brand-primary));
-  --fmail-accent-text: var(--dsw-text-on-accent, var(--dsw-surface-base));
-  --fmail-warn-bg: var(--dsw-status-warn-bg, var(--dsw-bg-subtle));
-  --fmail-warn-text: var(--dsw-status-warn-text, var(--dsw-text-primary));
-  --fmail-danger-bg: var(--dsw-status-danger-bg, var(--dsw-bg-subtle));
-  --fmail-danger-text: var(--dsw-status-danger-text, var(--dsw-text-primary));
-  --fmail-focus-width: var(--dsw-focus-ring-width, 2px);
-  --fmail-radius: var(--dsw-radius-md, 8px);
-  --fmail-radius-sm: var(--dsw-radius-sm, 6px);
+  --fmail-bg: var(--dsw-alias-bg-base);
+  --fmail-surface: var(--dsw-alias-bg-layer-1);
+  --fmail-surface-subtle: var(--dsw-alias-bg-layer-2);
+  --fmail-overlay: var(--dsw-alias-bg-overlay);
+  --fmail-border: var(--dsw-alias-border-l3);
+  --fmail-border-strong: var(--dsw-alias-border-l4);
+  --fmail-card-border: var(--dsw-alias-settings-card-stroke);
+  --fmail-text: var(--dsw-alias-label-primary);
+  --fmail-text-muted: var(--dsw-alias-label-secondary);
+  --fmail-text-tertiary: var(--dsw-alias-label-tertiary);
+  --fmail-accent: var(--dsw-alias-state-business-primary);
+  --fmail-accent-text: var(--dsw-alias-label-primary-foreground);
+  --fmail-button-primary: var(--dsw-alias-button-primary-fill);
+  --fmail-button-primary-hover: var(--dsw-alias-button-primary-hover);
+  --fmail-hover: var(--dsw-alias-button-floating-hover);
+  --fmail-warn-bg: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
+  --fmail-warn-text: var(--dsw-alias-state-warn-primary);
+  --fmail-warn-border: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 35%, transparent);
+  --fmail-danger-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  --fmail-danger-text: var(--dsw-alias-state-error-primary);
+  --fmail-danger-border: color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent);
+  --fmail-success-text: var(--dsw-alias-state-success-primary);
+  --fmail-focus-width: var(--dsw-focus-ring-width);
+  --fmail-radius-xs: var(--dsw-radius-xs);
+  --fmail-radius-sm: var(--dsw-radius-sm);
+  --fmail-radius-md: var(--dsw-radius-md);
+  --fmail-radius-lg: var(--dsw-radius-lg);
+  --fmail-radius-xl: var(--dsw-radius-xl);
+  --fmail-hairline: 0.5px;
+  --fmail-ease: var(--ds-ease-in-out);
+  --fmail-font: var(--dsw-font-s-14);
+  --fmail-font-strong: var(--dsw-font-s-strong-14);
+  --fmail-font-title: var(--dsw-font-m-18);
+  --fmail-font-mono: var(--ds-font-family-code);
+  --fmail-shadow: 0 16px 40px color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent),
+    0 2px 8px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
   color: var(--fmail-text);
-  font-family: var(--dsw-font-sans, inherit);
+  background: var(--fmail-bg);
+  font: var(--fmail-font);
+}
+
+@media (max-resolution: 1.5dppx) {
+  .fmail-root,
+  .fmail-settings {
+    --fmail-hairline: 1px;
+  }
 }
 
 .fmail-root :focus-visible,

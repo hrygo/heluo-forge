@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { mergeRecipientValues, normalizeRecipientAddress, parseRecipientInput } from './recipient-utils.ts';
 import type { MailSharedStore, SuggestCandidate } from './types.ts';
 
 export interface RecipientPickerProps {
@@ -8,6 +9,11 @@ export interface RecipientPickerProps {
   onChange: (next: string[]) => void;
   store: MailSharedStore;
   inputId: string;
+}
+
+export interface RecipientPickerHandle {
+  commitPending(): { values: string[]; invalid: string[] };
+  focus(): void;
 }
 
 const BADGE_LABEL: Record<string, string> = {
@@ -37,25 +43,58 @@ function renderHighlighted(text: string, ranges: Array<[number, number]>) {
   return parts;
 }
 
-export function RecipientPicker({
+export const RecipientPicker = React.forwardRef<RecipientPickerHandle, RecipientPickerProps>(function RecipientPicker({
   label,
   values,
   contextEmails,
   onChange,
   store,
   inputId,
-}: RecipientPickerProps) {
+}, ref) {
   const [query, setQuery] = React.useState('');
   const [open, setOpen] = React.useState(false);
   const [composing, setComposing] = React.useState(false);
   const [candidates, setCandidates] = React.useState<SuggestCandidate[]>([]);
   const [activeIndex, setActiveIndex] = React.useState(0);
+  const [error, setError] = React.useState('');
+  const queryRef = React.useRef(query);
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
   const requestSeqRef = React.useRef(0);
   const blurTimerRef = React.useRef<number | null>(null);
 
   React.useEffect(() => () => {
     if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
   }, []);
+
+  const commitText = React.useCallback((raw: string, showError: boolean) => {
+    const parsed = parseRecipientInput(raw);
+    const nextValues = parsed.valid.length > 0
+      ? mergeRecipientValues(values, parsed.valid)
+      : values;
+    if (parsed.valid.length > 0) onChange(nextValues);
+    const remainingInvalid = parsed.invalid.join(' ');
+    setQuery(remainingInvalid);
+    queryRef.current = remainingInvalid;
+    if (parsed.invalid.length > 0) {
+      if (showError) {
+        setError(`邮箱格式不正确：${parsed.invalid[0]}`);
+        inputRef.current?.focus();
+      }
+    } else {
+      setError('');
+      setOpen(false);
+    }
+    return { values: nextValues, invalid: parsed.invalid };
+  }, [onChange, values]);
+
+  React.useImperativeHandle(ref, () => ({
+    commitPending() {
+      return commitText(queryRef.current, true);
+    },
+    focus() {
+      inputRef.current?.focus();
+    },
+  }), [commitText]);
 
   const loadSuggestions = React.useCallback(async (q: string) => {
     const seq = ++requestSeqRef.current;
@@ -80,15 +119,22 @@ export function RecipientPicker({
   }, [composing, loadSuggestions, open, query]);
 
   function addAddress(raw: string) {
-    const email = raw.trim().toLowerCase();
-    if (!email || !email.includes('@')) return;
+    const email = normalizeRecipientAddress(raw);
+    if (!email) {
+      setError('请选择建议收件人或输入完整邮箱地址');
+      return;
+    }
     if (!values.includes(email)) onChange([...values, email]);
     setQuery('');
+    queryRef.current = '';
+    setError('');
+    setActiveIndex(0);
     setOpen(false);
   }
 
   function removeAddress(email: string) {
     onChange(values.filter((item) => item !== email));
+    setError('');
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
@@ -105,8 +151,8 @@ export function RecipientPicker({
       event.preventDefault();
       if (open && candidates[activeIndex]) {
         addAddress(candidates[activeIndex].email);
-      } else if (query.trim()) {
-        addAddress(query);
+      } else {
+        commitText(queryRef.current, true);
       }
     } else if (event.key === 'Escape') {
       setOpen(false);
@@ -114,6 +160,19 @@ export function RecipientPicker({
       removeAddress(values[values.length - 1]);
     }
   }
+
+  function handlePaste(event: React.ClipboardEvent<HTMLInputElement>) {
+    const pasted = event.clipboardData?.getData('text') ?? '';
+    if (!pasted) return;
+    if (/[\s,;，；]/u.test(pasted.trim())) {
+      event.preventDefault();
+      commitText(queryRef.current ? `${queryRef.current} ${pasted}` : pasted, true);
+    }
+  }
+
+  const listboxId = `${inputId}-listbox`;
+  const errorId = `${inputId}-error`;
+  const activeCandidate = open && candidates[activeIndex] ? candidates[activeIndex] : null;
 
   return (
     <div className="fmail-field-row">
@@ -125,50 +184,70 @@ export function RecipientPicker({
               <span>{email}</span>
               <button
                 type="button"
+                className="fmail-chip-remove"
                 aria-label={`移除 ${email}`}
+                title={`移除 ${email}`}
                 onClick={() => removeAddress(email)}
-                style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'inherit' }}
               >
-                ×
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4l-8 8" />
+                </svg>
               </button>
             </span>
           ))}
           <input
+            ref={inputRef}
             id={inputId}
             type="text"
             className="fmail-chip-input"
             value={query}
             placeholder="输入姓名、拼音或邮箱"
             autoComplete="off"
+            role="combobox"
+            aria-haspopup="listbox"
             aria-autocomplete="list"
             aria-expanded={open && candidates.length > 0}
+            aria-controls={listboxId}
+            aria-activedescendant={activeCandidate ? `${inputId}-option-${activeIndex}` : undefined}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
             onFocus={() => setOpen(true)}
             onBlur={() => {
               if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
               blurTimerRef.current = window.setTimeout(() => {
                 blurTimerRef.current = null;
+                const parsed = parseRecipientInput(queryRef.current);
+                if (parsed.valid.length > 0 && parsed.invalid.length === 0) {
+                  commitText(queryRef.current, false);
+                } else if (parsed.invalid.length > 0 && queryRef.current.includes('@')) {
+                  setError('邮箱格式不正确，请检查地址后重试');
+                }
                 setOpen(false);
               }, 150);
             }}
             onChange={(event) => {
               setQuery(event.target.value);
+              queryRef.current = event.target.value;
+              setError('');
               setOpen(true);
             }}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={(event) => {
               setComposing(false);
               setQuery(event.currentTarget.value);
+              queryRef.current = event.currentTarget.value;
             }}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
           />
         </div>
 
-        {open && candidates.length > 0 ? (
-          <div className="fmail-suggest-menu" role="listbox" aria-label={`${label}候选`}>
+        {activeCandidate ? (
+          <div className="fmail-suggest-menu" id={listboxId} role="listbox" aria-label={`${label}候选`}>
             {candidates.map((cand, index) => (
-              <button
+              <div
                 key={cand.email}
-                type="button"
+                id={`${inputId}-option-${index}`}
                 role="option"
                 aria-selected={index === activeIndex}
                 data-active={index === activeIndex ? 'true' : 'false'}
@@ -194,11 +273,12 @@ export function RecipientPicker({
                       : (ORG_LABEL[cand.orgRelation] || cand.dept)}
                   </span>
                 </div>
-              </button>
+              </div>
             ))}
           </div>
         ) : null}
+        {error ? <div className="fmail-field-error" id={errorId} role="alert">{error}</div> : null}
       </div>
     </div>
   );
-}
+});

@@ -323,3 +323,88 @@ test('EGM R2 regression: strict pagination validation, POST /sync folderId type,
     mounted.teardown();
   }
 });
+
+test('account-mismatch can recover via explicit POST /auth/start after the host condition is fixed', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'u_mismatch_retry' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('alice') });
+  const transport = createFakeTransport();
+  let mismatch = true;
+  transport.startInteractiveAuth = async () => (
+    mismatch
+      ? { ok: false, code: 'AUTH_ACCOUNT_MISMATCH' }
+      : { ok: true, verifiedAt: '2026-12-26T08:00:00.000Z' }
+  );
+  transport.abortAuth = async () => ({ ok: true });
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+
+  try {
+    assert.equal((await invoke(mounted.handler, 'GET', '/bootstrap')).status, 200);
+    assert.equal((await invoke(mounted.handler, 'POST', '/auth/start', {})).status, 202);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    const unavailable = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(unavailable.body.auth.state, 'unavailable');
+    assert.equal(unavailable.body.auth.reason, 'account-mismatch');
+
+    mismatch = false;
+    const retried = await invoke(mounted.handler, 'POST', '/auth/start', {});
+    assert.equal(retried.status, 202, 'account-mismatch must not be a permanent dead end');
+    await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    const recovered = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(recovered.body.auth.state, 'connected');
+    assert.equal(recovered.body.bound, true);
+  } finally {
+    mounted.teardown();
+  }
+});
+
+test('connected account can explicitly revalidate without changing identity', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'u_revalidate' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('alice') });
+  const transport = createFakeTransport();
+  let authCalls = 0;
+  transport.startInteractiveAuth = async () => {
+    authCalls += 1;
+    return { ok: true, verifiedAt: '2026-12-26T08:00:00.000Z' };
+  };
+  transport.abortAuth = async () => ({ ok: true });
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    assert.equal((await invoke(mounted.handler, 'GET', '/bootstrap')).body.auth.state, 'connected');
+    assert.equal((await invoke(mounted.handler, 'POST', '/auth/start', {})).status, 200);
+    assert.equal(authCalls, 1);
+
+    const revalidated = await invoke(mounted.handler, 'POST', '/auth/start', { revalidate: true });
+    assert.equal(revalidated.status, 202);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    assert.equal(authCalls, 2);
+    assert.equal((await invoke(mounted.handler, 'GET', '/bootstrap')).body.auth.state, 'connected');
+    assert.equal((await invoke(mounted.handler, 'POST', '/auth/start', { revalidate: 'yes' })).status, 400);
+  } finally {
+    mounted.teardown();
+  }
+});

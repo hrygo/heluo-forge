@@ -29,7 +29,7 @@
 Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**随员工包交付**（在满足正式默认启用红线前于 `deploy/build.json` 列入 `disabledExtensions` 默认禁用、按需启用；固定服务器地址与域名后缀经 `HELUO_RELEASE_CONFIG` 下发，融合登录与保活详设见[模块 11](11-desktop-auth-and-session-bridge.md)）：
 
 1. 经当前员工 IAM 受信邮箱（`plugin.iam.profileFields` 的 `email` 映射，`getIdentityProfile()`/`resolveIdentityProfile()` 读取）与 `plugin.mail.emailDomain` 校验并绑定**单个**企业邮箱账号；不提供账号切换入口，邮箱身份与当前 IAM 主体强绑定；`principal.subject` 仅作主体标识，不用于拼邮箱（壳内 `auth-frame` 隔离登录窗预填锁 `#uid` + 官方页输密码与首登 2FA，零密码留存，Host 低频只读 `ping` 保活），打开原生邮件面板（运行态为原生 DSH 插件，开发态多文件 React + TSX + CSS，经 `esbuild` 打包为单文件 `lib/client.js`）。
-2. 收件箱/文件夹列表、显式同步、高密度两栏阅读；正文按不可信 HTML 净化并在无 `allow-same-origin` 的 `srcdoc` 沙箱与 Host 注入 CSP 下渲染，远程图片与可点击链接默认阻断。
+2. 收件箱/文件夹列表、显式同步（首次连接且本地文件夹为空时自动触发一次）、高密度两栏阅读；正文按不可信 HTML 净化并在无 `allow-same-origin` 的 `srcdoc` 沙箱与 Host 注入 CSP 下渲染，远程图片与可点击链接默认阻断。
 3. 纯文本写信、回复、全部回复、转发（不转附件；回复/转发正文从本账号已读邮件构造纯文本引用），按 Host 草稿模型自动保存；提供基于 14 级确定性多信号排序的收件人智能选择器（整合正常邮件历史衰减、同组共现、零输入推荐、最小字段企业通讯录含组织亲近度与显式姓名绑定，同时保留手工键入完整地址）。
 4. 本地可编辑的**受保护收件人**名单（默认就绪的空名单）与 Host `SendGate`：IAM、草稿修订与摘要、受保护收件人、共享规则引擎 DLP（经 `ctx.policy.scanContent` 公开端口）、附件禁用、唯一发送确认。
 5. 可配置延迟窗口（默认 `4500ms`）内的本地取消、到期单次投递、投递前实时复核、已知失败与 `sent_unknown` 保守结果；未知结果仅做有界只读核对，绝不自动重投。
@@ -81,7 +81,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 
 1. **运行态零主面板 iframe**：运行态为标准原生 DSH 插件（共享宿主 React `external: true`、`--dsw-*` Tokens、IAM、焦点与快捷键）；仅阅读区不可信邮件 HTML 使用 `srcdoc` 沙箱 iframe。
 2. **开发态多文件 React + TSX + CSS**：UI 按组件拆分为 `src/ui/*.tsx` 与 `src/ui/styles/*.css`，并配置 `src/client-jsx-runtime.ts` 将 `react/jsx-runtime` 映射至宿主 `React.createElement` / `Fragment`。
-3. **构建态确定性单文件打包**：`scripts/build.mjs` 使用 `esbuild`（`loader: { '.css': 'text' }`）将样式注入单实例 `<style id="heluo-forge-mail-style">` 并打包输出至 `lib/client.js`；`package.json` `exports` 指向 `./lib/client.js`。同步提供 `scripts/check-generated.mjs`（SHA-256 校验产物与源码一致）并接入根 `check:static`、`tsc --noEmit` 与跨文件导入图/符号所有权静态守卫。
+3. **构建态确定性单文件打包**：`scripts/build.mjs` 使用 `esbuild`（`loader: { '.css': 'text' }`）将样式注入带 `data-plugin-css="@heluo/forge-plugin-mail/client.css"` 标记的单实例 `<style>`，卸载时移除，并打包输出至 `lib/client.js`；`package.json` `exports` 指向 `./lib/client.js`。同步提供 `scripts/check-generated.mjs`（SHA-256 校验产物与源码一致）并接入根 `check:static`、`tsc --noEmit` 与跨文件导入图/符号所有权静态守卫。
 4. **开发态独立预览台**：提供 `dev/preview.html` + `dev/mock-host.ts` 供本地浏览器快速走查视觉与交互，严格排除在 `package.json` `files` 发布白名单之外。
 
 ### 4.2 Stage 1 文件 allowlist（新建与 M1-P 策略公开端口）
@@ -155,7 +155,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 | Method & path | 请求 / 响应关键字段 | 约束 |
 | --- | --- | --- |
 | `GET /bootstrap` | → `{account,bound,auth:{state,email,reason?,lastVerifiedAt?},transport:{available,reason?},capabilities,settings,sync}` | 只读；未连接也返回 200。`bound` 保留且恒等于 `auth.state === 'connected'`；`auth.state` 为 `needs-login`/`authorizing`/`connected`/`unavailable`，不含任何凭据；Client 首次响应前只在本地渲染 `checking` 骨架 |
-| `POST /auth/start` | `{}` → `202 {auth}`（`state:'authorizing'`）；已连接返回 `200 {auth}` | 仅 IAM 主体当前唯一账号；只从 `needs-login` 发起，已有 `authorizing` 复用同一单飞 attempt 不叠窗；`unavailable` 返回 `409 MAIL_NOT_BOUND`，Client 不应对 `unavailable` 提供登录按钮 |
+| `POST /auth/start` | `{revalidate?: boolean}` → `202 {auth}`（`state:'authorizing'`）；已连接默认返回 `200 {auth}`，`revalidate: true` 时重新进入 `authorizing` | 仅 IAM 主体当前唯一账号；从 `needs-login`、`unavailable(account-mismatch)` 或显式 `connected + revalidate:true` 发起，已有 `authorizing` 复用同一单飞 attempt 不叠窗；其他 `unavailable` 返回 `409 MAIL_NOT_BOUND`，Client 不应对其提供登录按钮 |
 | `POST /auth/cancel` | `{}` → `200 {auth}` | 幂等取消当前 `authorizing` attempt；仅影响当前 IAM 主体的连接，不改变 `needs-login`/`connected` 的已落盘会话 |
 | `POST /sync` | `{folderId?}` → `{started,syncToken}` 或同步结果摘要 | 每账号单在途；不替代读取授权 |
 | `GET /folders` | → `{folders:[{id,name,role,unreadCount?}]}` | 只返回当前 account |

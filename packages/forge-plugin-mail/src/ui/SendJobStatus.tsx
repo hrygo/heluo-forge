@@ -5,11 +5,12 @@ export interface SendJobStatusProps {
   jobs: SendJobSnapshot[];
   store: MailSharedStore;
   onJobUpdated: (job: SendJobSnapshot) => void;
+  onDraftReopen?: (draftId: string) => Promise<boolean> | boolean;
 }
 
 const NON_TERMINAL_STATES = new Set<SendJobSnapshot['state']>(['pending_undo', 'ready', 'sending']);
 
-export function SendJobStatus({ jobs, store, onJobUpdated }: SendJobStatusProps) {
+export function SendJobStatus({ jobs, store, onJobUpdated, onDraftReopen }: SendJobStatusProps) {
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [now, setNow] = React.useState(() => Date.now());
   const jobsRef = React.useRef(jobs);
@@ -71,11 +72,13 @@ export function SendJobStatus({ jobs, store, onJobUpdated }: SendJobStatusProps)
   const activeJobs = prioritized.slice(0, 3);
   if (activeJobs.length === 0) return null;
 
-  async function refreshSingleJob(job: SendJobSnapshot) {
+  async function refreshSingleJob(job: SendJobSnapshot): Promise<boolean> {
     const refreshed = await store.apiFetch<SendJobSnapshot>(`/send-jobs/${encodeURIComponent(job.id)}`);
     if (refreshed.ok) {
       onJobUpdated({ ...job, ...refreshed.data });
+      return true;
     }
+    return false;
   }
 
   async function handleCancel(job: SendJobSnapshot) {
@@ -87,10 +90,18 @@ export function SendJobStatus({ jobs, store, onJobUpdated }: SendJobStatusProps)
       );
       if (res.ok) {
         onJobUpdated({ ...job, state: res.data.state });
-        store.announce('已取消发送');
+        let restored = false;
+        if (typeof onDraftReopen === 'function') {
+          try {
+            restored = Boolean(await onDraftReopen(job.draftId));
+          } catch {
+            restored = false;
+          }
+        }
+        store.announce(restored ? '已撤销发送，草稿已恢复到编辑框' : '已取消发送，可在草稿列表中继续编辑');
       } else {
-        await refreshSingleJob(job);
-        store.announce('撤销窗口已结束或状态已更新');
+        const refreshed = await refreshSingleJob(job);
+        store.announce(refreshed ? '撤销窗口已结束或状态已更新' : '暂时无法刷新发送状态，请稍后重试');
       }
     } finally {
       setBusyId(null);
@@ -105,11 +116,17 @@ export function SendJobStatus({ jobs, store, onJobUpdated }: SendJobStatusProps)
         { method: 'POST', body: JSON.stringify({}) },
       );
       if (res.ok) {
-        onJobUpdated({ ...job, state: res.data.state });
-        store.announce('已更新发送结果');
+        onJobUpdated({ ...job, ...res.data });
+        if (res.data.state === 'sent_unknown') {
+          store.announce('仍无法确认发送结果，请稍后再核对');
+        } else if (res.data.state === 'sent') {
+          store.announce('已确认邮件发送成功');
+        } else {
+          store.announce('已更新发送结果');
+        }
       } else {
-        await refreshSingleJob(job);
-        store.announce('暂无法核对发送结果，请稍后重试');
+        const refreshed = await refreshSingleJob(job);
+        store.announce(refreshed ? '暂无法核对发送结果，请稍后重试' : '暂时无法刷新发送状态，请稍后重试');
       }
     } finally {
       setBusyId(null);
