@@ -1,19 +1,423 @@
 {
   "schemaVersion": 1,
   "estimatorVersion": "weighted-v1",
-  "generatedAt": "2026-12-26T15:00:00+08:00",
-  "pendingMigrationPackages": [
-    "forge-plugin-skills-manager",
-    "forge-plugin-gitee",
-    "forge-plugin-devops",
-    "forge-plugin-devops-workbench",
-    "forge-plugin-market",
-    "forge-plugin-experts",
-    "forge-plugin-xiaoyuan",
-    "forge-core-policy",
-    "forge-plugin-wps"
-  ],
-  "toolPackages": {},
+  "generatedAt": "2026-12-26T08:16:31.607Z",
+  "pendingMigrationPackages": [],
+  "toolPackages": {
+    "forge-core-policy": {
+      "totalTokens": 0,
+      "manifestHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "items": []
+    },
+    "forge-plugin-devops": {
+      "totalTokens": 1698,
+      "manifestHash": "bf7f4fed6921914feb83539eab6c19d834dd84b285f053bc346ebff99b1b37ab",
+      "items": [
+        {
+          "id": "forge_devops_query",
+          "tokens": 299,
+          "schemaHash": "80e848f68613276d5e20b2a40eb9f2f0ce344531c37c74f72e3936b04dec463c",
+          "sourceFile": "packages/forge-plugin-devops/src/tools.mjs"
+        },
+        {
+          "id": "forge_devops_change_context",
+          "tokens": 164,
+          "schemaHash": "c7d29aff0c1f6e9a61eb4549dc5ee3311ca30aa0422f38fb714b5950b8ad1b48",
+          "sourceFile": "packages/forge-plugin-devops/src/tools.mjs"
+        },
+        {
+          "id": "forge_devops_change_update",
+          "tokens": 389,
+          "schemaHash": "e1321f40230435532f999e729a8d507376cf641bad0380562366342985a9adf5",
+          "sourceFile": "packages/forge-plugin-devops/src/tools.mjs"
+        },
+        {
+          "id": "forge_devops_artifact_write",
+          "tokens": 846,
+          "schemaHash": "bb131b7f220349eda4de4000d431181749715a9f99b6de59067ba001773cc5fb",
+          "sourceFile": "packages/forge-plugin-devops/src/tools.mjs"
+        }
+      ]
+    },
+    "forge-plugin-devops-workbench": {
+      "totalTokens": 7056,
+      "manifestHash": "221cd7ddff2729ddcff20578b43f7ec00808acff8c3b98233a543e141c2170df",
+      "items": [
+        {
+          "id": "forge_workbench_requirement_read",
+          "tokens": 152,
+          "schemaHash": "25cdc2970ed739860ab5d14539b97af239de9dbb09c49e0ccdec8527e9d81638",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_story_read",
+          "tokens": 143,
+          "schemaHash": "166091d87d8f34415e591bae0ecfa9211ca0eb45076ce93fa82ce9b9028bc0d4",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_rmp_doc_search",
+          "tokens": 163,
+          "schemaHash": "a903728f1ef5b9c45cec761ffe9e373e573882cce623bafef3cc05bb8fb72e87",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_rmp_outline_read",
+          "tokens": 110,
+          "schemaHash": "788902f55915f6738b8eac0983c3a888f02fb555727333c9cb75d7316904b71d",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_rmp_section_read",
+          "tokens": 118,
+          "schemaHash": "7f8164c0e556f0126c4134cee971ff78085b5f1fcdf6d641b7c30293a279f2d0",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_kb_search",
+          "tokens": 506,
+          "schemaHash": "bd828436f3e15389915802d565ee8e10746551db9bfeb05abea0aa4494848694",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_requirement_attachments",
+          "tokens": 230,
+          "schemaHash": "3d73323c6fa1fb38fbaae87167c34ac6e293d9671c7ec4c402ed2e38456cfaea",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_doc_inspect",
+          "tokens": 291,
+          "schemaHash": "32a22051051b0be5921f4d45612a98c6051d50a685543c3b5db1791302212fe4",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_template_fetch",
+          "tokens": 312,
+          "schemaHash": "0d6759cd8e9f4ea1c677e01d3d8ce91e45d615aad2dc49ef85e081fbd8106fdf",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_doc_render",
+          "tokens": 1865,
+          "schemaHash": "93015c92d5423ae4b863394be83120e5a9ce009a9568fe838d3dbff20d5bd815",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_doc_deliver",
+          "tokens": 355,
+          "schemaHash": "c03675ec03da3c970be78a168b41c41c96b7c7deab3bba643a514f70bdec4bb5",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_oa_req_docs_list",
+          "tokens": 161,
+          "schemaHash": "51a208a78a98cb2e409702709e51a866039e58c1c09dea2d4eb37f5c186496b3",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_oa_req_propose",
+          "tokens": 817,
+          "schemaHash": "3473e61d0c410aa5e62016772658bb31cd7352dd27d3e9b5d60e42bd3a6bfe39",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_docgen_sync",
+          "tokens": 1693,
+          "schemaHash": "b24589ed51f8044d97d31601a949644bf18323b6ebcd06004418af2352ed43d3",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/requirement/tools.mjs"
+        },
+        {
+          "id": "forge_workbench_todo_summary",
+          "tokens": 140,
+          "schemaHash": "e1eea6d0e5ed0a9e2d2d0605ee6a5793be25359f08123185e63ff651935b6461",
+          "sourceFile": "packages/forge-plugin-devops-workbench/src/domains/overview/tools.mjs"
+        }
+      ]
+    },
+    "forge-plugin-experts": {
+      "totalTokens": 626,
+      "manifestHash": "637948939dcacb4e297c55f70aa0620e30d6ab3d0f78516b274eab88243c8428",
+      "items": [
+        {
+          "id": "forge_experts_delegate",
+          "tokens": 140,
+          "schemaHash": "d69b579fbeba7d031f02fb7ba036a6901f4583bb80297b60ac7caaa27f387aef",
+          "sourceFile": "packages/forge-plugin-experts/src/tool.mjs"
+        },
+        {
+          "id": "forge_experts_followup",
+          "tokens": 116,
+          "schemaHash": "2ace8621ab3cba58f81938022f0f86d93d283065c4d2db065aa81c7c0c5f062d",
+          "sourceFile": "packages/forge-plugin-experts/src/tool.mjs"
+        },
+        {
+          "id": "forge_experts_get_status",
+          "tokens": 66,
+          "schemaHash": "ce9ae63e1aad4c28c13a3e815643e0ef2e223a22135f2c880828aa3a60f0ec2b",
+          "sourceFile": "packages/forge-plugin-experts/src/tool.mjs"
+        },
+        {
+          "id": "forge_experts_get_result",
+          "tokens": 78,
+          "schemaHash": "669678c9b457d2785c8d428ab0da3afcf789049d5bbe1c48109e4dae727866be",
+          "sourceFile": "packages/forge-plugin-experts/src/tool.mjs"
+        },
+        {
+          "id": "forge_experts_wait_result",
+          "tokens": 80,
+          "schemaHash": "3e69e559cbd6fa2a2abc093807069022386c95461a73ccbc34fb43dd87a36cbc",
+          "sourceFile": "packages/forge-plugin-experts/src/native-host.mjs"
+        },
+        {
+          "id": "forge_experts_reconcile",
+          "tokens": 72,
+          "schemaHash": "d5f81b3254695e1c44ec46e9677cfcdb66339fb7374f3c5f3944dbc5ffa5b0ee",
+          "sourceFile": "packages/forge-plugin-experts/src/tool.mjs"
+        },
+        {
+          "id": "forge_experts_cancel",
+          "tokens": 74,
+          "schemaHash": "f323ad974a30641efaad72b28e9933ab3365f714fd73c997ff21d1946d473420",
+          "sourceFile": "packages/forge-plugin-experts/src/tool.mjs"
+        }
+      ]
+    },
+    "forge-plugin-gitee": {
+      "totalTokens": 4485,
+      "manifestHash": "85e69af3dfc2da3809f7d2c0f64fc1c824845bc56a6479b4e33c03aeffc8bb3f",
+      "items": [
+        {
+          "id": "forge_gitee_repository_read",
+          "tokens": 252,
+          "schemaHash": "97b0dc97106c7a8946fccf4736164d4f56091ad9f3016087578504468d5650f9",
+          "sourceFile": "packages/forge-plugin-gitee/src/gitee-tools.mjs"
+        },
+        {
+          "id": "forge_gitee_issue_read",
+          "tokens": 621,
+          "schemaHash": "a7441fcd5fb1441f861f1ded2bf1453f857a073ce5b9993343cae3810c4bc395",
+          "sourceFile": "packages/forge-plugin-gitee/src/gitee-tools.mjs"
+        },
+        {
+          "id": "forge_gitee_pr_read",
+          "tokens": 497,
+          "schemaHash": "77383f05f54156391b6bd199692b63d5ae0d1b62fbdf93b0545836aeb5b2d828",
+          "sourceFile": "packages/forge-plugin-gitee/src/gitee-tools.mjs"
+        },
+        {
+          "id": "forge_gitee_issue_write",
+          "tokens": 494,
+          "schemaHash": "e4603e3868d77978f2e399fb4d736692e82bd24516b37fc37f3b07cd08b943a6",
+          "sourceFile": "packages/forge-plugin-gitee/src/gitee-tools.mjs"
+        },
+        {
+          "id": "forge_gitee_pr_write",
+          "tokens": 648,
+          "schemaHash": "68715fe1546e76e0bf22b21d32e0fadc8d029608c155d5d65c48bc3c8c9dd348",
+          "sourceFile": "packages/forge-plugin-gitee/src/gitee-tools.mjs"
+        },
+        {
+          "id": "forge_gitee_review_publish",
+          "tokens": 370,
+          "schemaHash": "8aaf11cec85c87e112eec26d2d026566aa13d7cb68479e27556ad01512751863",
+          "sourceFile": "packages/forge-plugin-gitee/src/gitee-tools.mjs"
+        },
+        {
+          "id": "forge_gitee_review_record",
+          "tokens": 361,
+          "schemaHash": "72061874d03c16b95d7c0e069664eb6cdbc5ac7678fce3a4d002f8605c7024fe",
+          "sourceFile": "packages/forge-plugin-gitee/src/gitee-tools.mjs"
+        },
+        {
+          "id": "forge_gitee_delivery_gate",
+          "tokens": 456,
+          "schemaHash": "391fd8d5e62769560fa330ec57c15bd8c1aef0dede89889f8a26b42b1f6984b3",
+          "sourceFile": "packages/forge-plugin-gitee/src/gitee-tools.mjs"
+        },
+        {
+          "id": "forge_gitee_delivery_snapshot",
+          "tokens": 171,
+          "schemaHash": "14b83ed024c38e7931451b08f49cb81a730a033c2fd2e891a284f8d55da486e1",
+          "sourceFile": "packages/forge-plugin-gitee/src/gitee-tools.mjs"
+        },
+        {
+          "id": "forge_gitee_git_commit",
+          "tokens": 249,
+          "schemaHash": "5a42bcc5d134168425b6b64e39726f082d901efe20c50d7e3f6eaa4046f7b87f",
+          "sourceFile": "packages/forge-plugin-gitee/src/gitee-tools.mjs"
+        },
+        {
+          "id": "forge_gitee_git_push",
+          "tokens": 366,
+          "schemaHash": "1f9d22cc5cbae8a3675f8e269975f904079c51e5f5c83982041a412ed90682ab",
+          "sourceFile": "packages/forge-plugin-gitee/src/gitee-tools.mjs"
+        }
+      ]
+    },
+    "forge-plugin-market": {
+      "totalTokens": 1177,
+      "manifestHash": "5e194534dcf736da14e035866c5653b531549bbe1aab7df5c4f9d84c5e9a73e2",
+      "items": [
+        {
+          "id": "market_search",
+          "tokens": 173,
+          "schemaHash": "8cf08bee376ededcba02c12f2ff98f2bf50d260f305e9234c2e7ef2e942ace19",
+          "sourceFile": "packages/forge-plugin-market/src/market-tools.mjs"
+        },
+        {
+          "id": "market_detail",
+          "tokens": 89,
+          "schemaHash": "c54bbe170130773bac2842b876fedb9d1f78c8398d1dde991f97762361467389",
+          "sourceFile": "packages/forge-plugin-market/src/market-tools.mjs"
+        },
+        {
+          "id": "market_submit",
+          "tokens": 163,
+          "schemaHash": "c78f1a0a366a3fb4e9c843996531e290aa0d31dc1ff866601636dbeb71817f00",
+          "sourceFile": "packages/forge-plugin-market/src/market-tools.mjs"
+        },
+        {
+          "id": "market_mine",
+          "tokens": 58,
+          "schemaHash": "c1d53ead9f656f31c5cfe21a9d045a09f0186aa569600674b4e6d03d8e361a9d",
+          "sourceFile": "packages/forge-plugin-market/src/market-tools.mjs"
+        },
+        {
+          "id": "market_verify",
+          "tokens": 143,
+          "schemaHash": "fbb010107e85c6a6bd487809cab0ed4fdd99c47874053e134a01e765d9c1faba",
+          "sourceFile": "packages/forge-plugin-market/src/market-tools.mjs"
+        },
+        {
+          "id": "market_diagnostics",
+          "tokens": 61,
+          "schemaHash": "5a30759a070d2fe7803eea34a82c78da673ce91d82d83958e6e09ac032a804b1",
+          "sourceFile": "packages/forge-plugin-market/src/market-tools.mjs"
+        },
+        {
+          "id": "market_check_update",
+          "tokens": 112,
+          "schemaHash": "bf02cdc7cc5621492c70051edb27fcbd0cc1942893c33f26d10e07961a49530d",
+          "sourceFile": "packages/forge-plugin-market/src/market-tools.mjs"
+        },
+        {
+          "id": "market_registration",
+          "tokens": 124,
+          "schemaHash": "c625f2ecf7ce260b5c495ef72779f664f7d87e6cda8e3d0909ec7054fbd7821a",
+          "sourceFile": "packages/forge-plugin-market/src/market-tools.mjs"
+        },
+        {
+          "id": "market_install",
+          "tokens": 144,
+          "schemaHash": "c7e7a9a1b31bc5a3b4241bcf6cd3dca3ec91327d1dbf78be656038e31e60fb1b",
+          "sourceFile": "packages/forge-plugin-market/src/market-tools.mjs"
+        },
+        {
+          "id": "market_plan_install",
+          "tokens": 110,
+          "schemaHash": "52d82e0aee46df4c01a17d9e88578fd1897675d82949b0adc1699be217e3a248",
+          "sourceFile": "packages/forge-plugin-market/src/market-tools.mjs"
+        }
+      ]
+    },
+    "forge-plugin-skills-manager": {
+      "totalTokens": 3228,
+      "manifestHash": "8002b7082a18194bc8f7aabb05f51b29e27438c39b440c4b8a5a82a1b33047f5",
+      "items": [
+        {
+          "id": "skills_search",
+          "tokens": 773,
+          "schemaHash": "03ade99081aef7e8e0751e94a297b4d5559b8fb3c4f0b6357cbd84316bd1a703",
+          "sourceFile": "packages/forge-plugin-skills-manager/src/query-tools.ts"
+        },
+        {
+          "id": "skills_detail",
+          "tokens": 567,
+          "schemaHash": "b0781f94f92ce59560124e0b9c2838fb82d9d15e9ea11b0c037b440ea1d8f6b4",
+          "sourceFile": "packages/forge-plugin-skills-manager/src/query-tools.ts"
+        },
+        {
+          "id": "skills_install",
+          "tokens": 639,
+          "schemaHash": "6a99d04aeb47090a39965d3b2aed1fdf830ce75ca08704951dae47f40a47357b",
+          "sourceFile": "packages/forge-plugin-skills-manager/src/action-tools.ts"
+        },
+        {
+          "id": "skills_toggle",
+          "tokens": 328,
+          "schemaHash": "1fa6b51a47b01f822c7a4c6139cf018804a7e95ae611bee2419296766f061b2b",
+          "sourceFile": "packages/forge-plugin-skills-manager/src/action-tools.ts"
+        },
+        {
+          "id": "skills_uninstall",
+          "tokens": 331,
+          "schemaHash": "838faa767072059f0671d29c425b2c5a7d1a22f27640a8cf6c8f01728464c56f",
+          "sourceFile": "packages/forge-plugin-skills-manager/src/action-tools.ts"
+        },
+        {
+          "id": "skills_update",
+          "tokens": 590,
+          "schemaHash": "9a325577f3ba3934956e76ab7f89c508677de8bda5795f5ec7d89078185b9d5b",
+          "sourceFile": "packages/forge-plugin-skills-manager/src/action-tools.ts"
+        }
+      ]
+    },
+    "forge-plugin-wps": {
+      "totalTokens": 1494,
+      "manifestHash": "3f518676a9524ab31502fc7ff8bf78f4b02530a120216691b4667f1df60c56b7",
+      "items": [
+        {
+          "id": "forge_docs_whoami",
+          "tokens": 86,
+          "schemaHash": "3b7b7a69294b92eca10ba08dbe6b8114973512c308feb8bb139aeef5e2fcfc33",
+          "sourceFile": "packages/forge-plugin-wps/src/tools.mjs"
+        },
+        {
+          "id": "forge_docs_list",
+          "tokens": 309,
+          "schemaHash": "bb3ed1227317e690e7cbb05038ce6d14eae6591b0baac5e64b31261ca3f77581",
+          "sourceFile": "packages/forge-plugin-wps/src/tools.mjs"
+        },
+        {
+          "id": "forge_docs_search",
+          "tokens": 277,
+          "schemaHash": "a052fc28e8de7ff56b7d52e3d5e6e1e71605fc65b33b442b5fe17f168291f478",
+          "sourceFile": "packages/forge-plugin-wps/src/tools.mjs"
+        },
+        {
+          "id": "forge_docs_meta",
+          "tokens": 116,
+          "schemaHash": "800e3289764bf65c4ae9ed96a78ee7da4d9c337adedafe89401e31d7707e0978",
+          "sourceFile": "packages/forge-plugin-wps/src/tools.mjs"
+        },
+        {
+          "id": "forge_docs_download",
+          "tokens": 161,
+          "schemaHash": "ad93e814213fe47d3eb22ff125baff8d4ff7f273918e3c03ea73217897d03fab",
+          "sourceFile": "packages/forge-plugin-wps/src/tools.mjs"
+        },
+        {
+          "id": "forge_docs_upload",
+          "tokens": 545,
+          "schemaHash": "be6307f65172666e0e2cf5711cf1b55d8bed9a471726079a9008e6a6659183a4",
+          "sourceFile": "packages/forge-plugin-wps/src/tools.mjs"
+        }
+      ]
+    },
+    "forge-plugin-xiaoyuan": {
+      "totalTokens": 91,
+      "manifestHash": "d83ed1329abc5cc0773cdf187ebc631202e02329e128b72df8d35e21cb15aa22",
+      "items": [
+        {
+          "id": "deliver_file",
+          "tokens": 91,
+          "schemaHash": "c2b6d8c9805c907c53581e447b1fbe99a2df6cc668dbb9fc80d8b1e82fc3c5ac",
+          "sourceFile": "packages/forge-plugin-xiaoyuan/src/file-delivery.mjs"
+        }
+      ]
+    }
+  },
   "skillBundles": {
     "forge-engineering-bundle": {
       "sourceType": "repoStatic",
@@ -56,14 +460,14 @@
   },
   "profiles": {
     "office": {
-      "toolsTokens": 0,
+      "toolsTokens": 10996,
       "repoStaticSkillsTokens": 268,
-      "staticTotalTokens": 268
+      "staticTotalTokens": 11264
     },
     "dev": {
-      "toolsTokens": 0,
+      "toolsTokens": 10996,
       "repoStaticSkillsTokens": 268,
-      "staticTotalTokens": 268
+      "staticTotalTokens": 11264
     }
   }
 }

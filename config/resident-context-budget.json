@@ -3,17 +3,7 @@
   "mode": "bootstrap",
   "estimatorVersion": "weighted-v1",
   "deadline": "2027-01-10T23:59:59+08:00",
-  "pendingMigrationPackages": [
-    "forge-plugin-skills-manager",
-    "forge-plugin-gitee",
-    "forge-plugin-devops",
-    "forge-plugin-devops-workbench",
-    "forge-plugin-market",
-    "forge-plugin-experts",
-    "forge-plugin-xiaoyuan",
-    "forge-core-policy",
-    "forge-plugin-wps"
-  ],
+  "pendingMigrationPackages": [],
   "bucketRatios": {
     "tools": 0.85,
     "skills": 0.15

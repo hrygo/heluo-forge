@@ -46,6 +46,7 @@ const KNOWN_TOOL_PACKAGES = [
   'forge-plugin-experts',
   'forge-plugin-xiaoyuan',
   'forge-core-policy',
+  'forge-plugin-wps',
 ];
 
 function failWith(code, message) {

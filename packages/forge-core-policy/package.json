@@ -30,7 +30,8 @@
     "./store-protection": "./src/store-protection.mjs",
     "./pipeline": "./src/pipeline.mjs",
     "./process-rules": "./src/process-rules.mjs",
-    "./reuse": "./src/reuse.mjs"
+    "./reuse": "./src/reuse.mjs",
+    "./resident-context": "./src/resident-context.mjs"
   },
   "files": [
     "src",

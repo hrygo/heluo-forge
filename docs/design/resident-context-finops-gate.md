@@ -41,6 +41,40 @@
 - **纯离线防盲删质量对冲**：鉴于无法获取线上遥测数据，质量兜底全部收敛在 CI/PR 离线侧——将压降手段从“删字”转为“冷热分层”（常驻热层保留触发条件、反面边界与最小强类型契约，长示例、复杂排错指南与结构化参数错误提示下沉至冷层），在 `.agents/skills/review-forge-pr/SKILL.md` 中挂载 **6 项可证伪的 Pass/Fail 结构化审计条例（5 项 P1 阻塞 + 1 项 P2 建议）**，并配套 `>= 15 条` 离线高频工具调用黄金回归集。
 - **限期收敛与渐进引导**：阶段 1 通过 `mode: "bootstrap"` 与 `pendingMigrationPackages` 同口径差值（Matched-Set Delta）解除循环自举死锁；窗口期内完成全量 8 包基线采集与存量压降；`2027-01-10T23:59:59+08:00` 到期后零豁免，常规发版与热修统一硬阻断，任一已启用制品 Profile 或待打包插件超标时 `build-employee-package.mjs` 整包构建失败。
 
+### 为什么要迁移与迁移什么
+
+#### 1. 为什么要迁移（解耦原理）
+
+```mermaid
+flowchart LR
+    subgraph Before["迁移前：工具定义内联在 apply(ctx)"]
+        B1["apply(ctx) 闭包内联注册\n强依赖宿主运行时，无法离线计量"]
+        B2["门禁盲区与膨胀失控\nToken 隐性暴涨 · KV-Cache 失效"]
+        B1 -->|"无模拟宿主 / AST 解析器"| B2
+    end
+
+    subgraph After["迁移后：抽离 ./resident-context 单一事实源"]
+        A0["./resident-context\n无副作用纯 JSON 声明"]
+        A1["FinOps 门禁脚本\n精准计量与防膨胀拦截"]
+        A2["插件 apply(ctx)\n消费同源 spec 挂 handler · 哈希对账"]
+        A0 -->|"CI 离线直采"| A1
+        A0 -->|"运行时复用"| A2
+    end
+```
+
+#### 2. 单个工具插件具体迁移什么（纯抽取 4 步闭环）
+
+```mermaid
+flowchart LR
+    S1["1. 抽离 ./resident-context\n导出无副作用 describeResidentContext()"]
+    S2["2. 暴露 package.json 导出\nexports[\"./resident-context\"]"]
+    S3["3. 运行时复用 + 离线单测\napply(ctx) 同源注册 · 哈希与白名单校验"]
+    S4["4. 移出过渡名单并刷新基线\npendingMigrationPackages 清零"]
+    S1 --> S2 --> S3 --> S4
+```
+
+> 注：仓库当前共 9 个注册聊天工具的包纳入 `./resident-context` 迁移范围（上述 8 包加 `forge-plugin-wps`）；不注册聊天工具的包无需改动代码，仅含 `SKILL.md` 的包由门禁自动扫描 frontmatter。
+
 ## Goals
 
 1. **全量常驻资产按真实拓扑纳管**：覆盖仓库内全部 8 个注册聊天工具的包、仓库静态 `packages/*/skills/*/SKILL.md`（`repoStatic`），以及 `build-employee-package.mjs` 构建期拉取的上游技能包（`forge-plugin-egm`、`forge-plugin-ppt-report`，`fetchedUpstream`）；仓库研发自用的 `.agents/skills/` 不随员工制品分发，不计入员工制品预算；`forge-plugin-desktop-actions` 经核查含 0 处 `ctx.tools.register(...)` 与 0 个 `SKILL.md`，显式归档为零常驻开销包。
