@@ -66,6 +66,7 @@ CI      出包：地址写进员工包的配置文件，令牌加密放进密钥
 - 自己的凭据经 `ctx.credentials` 保存，见[凭据接入指南 §3.4](../../../packages/forge-core-iam/docs/credential-access.md#34-保存业务插件自己的凭据)；凭据不进日志、视图和错误体。
 - 每个对外能力先判准入，拒绝分支都要有用例；对外失败映射到固定错误码；每条结构要求落成会失败的测试。
 - **内置默认启用门槛**：新增插件默认遵循「增量市场优先、默认关闭」；拟在正式 `vX.Y.Z` 标签默认启用时，须满足[平台化拓展指导纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)的**开箱即用与 UI 零困扰**红线（[复核清单第 15 项](../../../docs/engineering/dsh-plugin-conventions.md#4-复核清单)），否则严禁默认启用。
+- **常驻上下文 FinOps 门禁**：若插件注册聊天工具（`ctx.tools.register(...)`），必须按[常驻上下文 FinOps 规范](../../../docs/engineering/resident-context-finops-conventions.md)（`CORP-DSH-ENG-006`）在 `package.json` 的 `exports` 中暴露无副作用纯函数子路径 `"./resident-context"`（`describeResidentContext()`），运行时 `apply(ctx)` 消费同一份声明，并配 `test/resident-context.test.mjs` 断言 `runtimeSchemaHash === manifestSchemaHash` 与未声明工具名白名单；在 `config/resident-context-budget.json` 登记正整数 `packageBudgets`（受 `.github/CODEOWNERS` 保护，并受 `office`/`dev` 双分区 Profile 上限与单调不增门禁约束）。若随包携带 `skills/*/SKILL.md`，frontmatter 遵循冷热分层，仅留触发动作/对象与反面边界，长示例下沉正文。
 
 ### 4. 登记表与出包
 
@@ -197,7 +198,7 @@ const token = (await ctx.credentials.resolve('notice_api_token'))?.value;
 
 ## 验证
 
-1. 包内测试：`pnpm --filter <包名> test`。
+1. 包内测试：`pnpm --filter <包名> test`。涉及聊天工具或随包 `SKILL.md` 时，本地用 `node scripts/check-resident-context.mjs --pkg <包目录名>` 快速核对单包，提交前跑全量 `pnpm run check:context`。
 2. 声明与出包：改了声明先运行 `node scripts/env-contract.mjs report` 与 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json`，再运行 `node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs`。
 3. 需要在真实宿主上看装载与就绪时，把包加进 [隔离宿主用例的包列表](../../../tests/support/forge-enterprise-host.mjs)，跑 `tests/forge-enterprise-host.test.mjs`。
 4. 全量：`pnpm check`。涉及随包运行时、首启或系统交互时，再按 [verify-app-regressions](../verify-app-regressions/SKILL.md)补对应平台的实测。
@@ -207,9 +208,10 @@ const token = (await ctx.credentials.resolve('notice_api_token'))?.value;
 
 走 [prepare-forge-pr](../prepare-forge-pr/SKILL.md)。随发布交付的包都取 tag 版本，不用手工改版本号。用户可感知的新增插件与行为变更按 [changelog-entry](../changelog-entry/SKILL.md) 写 `changelog.d/` 碎片，本地 `pnpm check` 已做主路径预检。
 
-## 最容易漏的四处
+## 最容易漏的五处
 
 - 出包用例断言的是整张登记表，加了一行没同步用例，用例就失败。
 - 测试夹具里没加包目录名，出包用例找不到源码。
 - 密钥还按「留空、让管理员在各终端预置」来设计。现在密钥只能随包交付，包里没有的引用在终端上无处补写。
 - 登记了却没把插件目录名写进 `deploy/build.json`，插件不随包；或者让管理员在文档里写 `common.build.desktopExtensions`，暂存步骤会拒绝并指向该文件。
+- 注册聊天工具的新插件未导出 `./resident-context`、未补 `test/resident-context.test.mjs` 或未在 `config/resident-context-budget.json` 登记 `packageBudgets`，会在 `check:static` 的 `check-resident-context.mjs` 阶段直接被拦截。
