@@ -16,7 +16,8 @@
     ".": "./src/index.mjs",
     "./client": "./client.js",
     "./icon": "./icon.svg",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./resident-context": "./src/resident-context.mjs"
   },
   "files": [
     "src",

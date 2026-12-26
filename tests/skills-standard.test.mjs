@@ -248,3 +248,60 @@ test('the enterprise issue-delivery pack still loads and registers under its ski
   assert.ok(registrations[0].content.startsWith('# 单 Issue 可信待验收交付'));
   assert.doesNotMatch(registrations[0].content, /^---/u);
 });
+
+test('check-skills named exports and review-forge-pr FinOps routing link remain valid', async () => {
+  const { existsSync, readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const { parseFrontmatter, PERSONAL_PATH, discoverPackageSkills } = await import('../scripts/check-skills.mjs');
+  assert.equal(typeof parseFrontmatter, 'function');
+  assert.ok(PERSONAL_PATH instanceof RegExp);
+  const pkgSkills = discoverPackageSkills(repoRoot);
+  assert.ok(pkgSkills.length >= 4);
+  assert.ok(pkgSkills.every((p) => !p.includes('.agents/skills')));
+
+  const reviewSkill = readFileSync(join(repoRoot, '.agents/skills/review-forge-pr/SKILL.md'), 'utf8');
+  assert.match(reviewSkill, /resident-context-finops-conventions\.md/u);
+  const resolvedTarget = resolve(join(repoRoot, '.agents/skills/review-forge-pr'), '../../../docs/engineering/resident-context-finops-conventions.md');
+  assert.ok(existsSync(resolvedTarget), `missing routed conventions doc: ${resolvedTarget}`);
+});
+
+test('parseFrontmatter keeps flat strictness by default and parses upstream YAML subset on demand', async () => {
+  const { parseFrontmatter } = await import('../scripts/check-skills.mjs');
+  const upstream = [
+    '---',
+    '# upstream comment',
+    'name: egm-review',
+    'license: Apache-2.0',
+    'disable-model-invocation: true',
+    'description: >-',
+    '  Orchestrates the EGM Goldfish Review Protocol.',
+    '  Executes five review phases with fresh-context reviewers.',
+    'tags:',
+    '  - ppt',
+    '  - report',
+    'metadata:',
+    '  logo: assets/icon.svg',
+    '  author:',
+    '    name: demo',
+    '---',
+    '# /egm-review',
+  ].join('\r\n');
+
+  assert.ok(parseFrontmatter(upstream).error);
+  assert.ok(parseFrontmatter('---\r\nname: flat\r\ndescription: crlf.\r\n---\r\n').error);
+  assert.ok(parseFrontmatter('---\n# comment\nname: flat\ndescription: ok.\n---\n').error);
+  assert.ok(parseFrontmatter('---\nname: flat\ndescription: ok.\ntags:\n  - a\n---\n').error);
+
+  const parsed = parseFrontmatter(upstream, { allowBlockScalars: true });
+  assert.equal(parsed.fields.get('name'), 'egm-review');
+  assert.equal(
+    parsed.fields.get('description'),
+    'Orchestrates the EGM Goldfish Review Protocol. Executes five review phases with fresh-context reviewers.',
+  );
+  assert.equal(parsed.fields.get('metadata.logo'), 'assets/icon.svg');
+  assert.equal(parsed.body, '# /egm-review');
+
+  assert.ok(parseFrontmatter('---\nname: broken\ndescription: >-\nnot-indented\n---\n', { allowBlockScalars: true }).error);
+  assert.ok(parseFrontmatter('# no frontmatter\n', { allowBlockScalars: true }).error);
+  assert.ok(parseFrontmatter('---\nname: broken\ndescription: unclosed\n', { allowBlockScalars: true }).error);
+});

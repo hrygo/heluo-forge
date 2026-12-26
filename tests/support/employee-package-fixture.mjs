@@ -255,6 +255,9 @@ export function sourceRepo(t) {
   const root = temp(t, 'forge-employee-source-');
   writeFileSync(join(root, '.dsh-version'), readFileSync(join(TOOL_ROOT, '.dsh-version')));
   writeFileSync(join(root, 'README.md'), '# Source fixture\n');
+  mkdirSync(join(root, 'config'), { recursive: true });
+  writeFileSync(join(root, 'config', 'resident-context-budget.json'), readFileSync(join(TOOL_ROOT, 'config', 'resident-context-budget.json')));
+  writeFileSync(join(root, 'config', 'resident-context.baseline.json'), readFileSync(join(TOOL_ROOT, 'config', 'resident-context.baseline.json')));
   const git = (...args) =>
     execFileSync('git', ['-C', root, '-c', 'user.name=Forge Test', '-c', 'user.email=forge-test', ...args], {
       encoding: 'utf8',

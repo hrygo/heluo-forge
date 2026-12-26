@@ -229,6 +229,10 @@
       ]
     },
     {
+      "path": "docs/design/plugins/forge-docs.md",
+      "consumers": []
+    },
+    {
       "path": "docs/design/plugins/forge-egm.md",
       "consumers": []
     },
@@ -297,6 +301,10 @@
       ]
     },
     {
+      "path": "docs/design/plugins/forge-ppt-report.md",
+      "consumers": []
+    },
+    {
       "path": "docs/design/plugins/forge-sdd.md",
       "consumers": []
     },
@@ -309,11 +317,11 @@
       "consumers": []
     },
     {
-      "path": "docs/design/plugins/forge-ppt-report.md",
+      "path": "docs/design/policy-model.md",
       "consumers": []
     },
     {
-      "path": "docs/design/policy-model.md",
+      "path": "docs/design/resident-context-finops-gate.md",
       "consumers": []
     },
     {
@@ -413,6 +421,54 @@
       "consumers": []
     },
     {
+      "path": "docs/design/xiaoyuan-mail-native-integration.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/xiaoyuan-mail-native-integration/01-dsh-shell-tokens-and-navigation.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/xiaoyuan-mail-native-integration/02-high-density-mailbox-and-reading-pane.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/xiaoyuan-mail-native-integration/03-compose-and-approval-safety-console.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/xiaoyuan-mail-native-integration/04-knowledge-workbench-and-priority-rules.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/xiaoyuan-mail-native-integration/05-native-ecosystem-linkages.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/xiaoyuan-mail-native-integration/06-security-dlp-sync-and-verification.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/xiaoyuan-mail-native-integration/07-native-tools-and-agent-skills.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/xiaoyuan-mail-native-integration/08-v1-implementation-contract.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/xiaoyuan-mail-native-integration/09-sqlite-data-model.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/xiaoyuan-mail-native-integration/10-native-daily-briefing.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/xiaoyuan-mail-native-integration/11-desktop-auth-and-session-bridge.md",
+      "consumers": []
+    },
+    {
       "path": "docs/engineering/development-conventions.md",
       "consumers": [
         "scripts/link-workspace.mjs"
@@ -429,6 +485,12 @@
     {
       "path": "docs/engineering/repository-structure-design.md",
       "consumers": []
+    },
+    {
+      "path": "docs/engineering/resident-context-finops-conventions.md",
+      "consumers": [
+        "tests/skills-standard.test.mjs"
+      ]
     },
     {
       "path": "docs/engineering/reviews/2026-11-16-drift-report.md",
@@ -753,6 +815,14 @@
     },
     {
       "path": "docs/plans/2026-12-18-platform-extensibility-execution-plan.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-20-ci-optimization-baseline.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-25-xiaoyuan-mail-implementation-plan.md",
       "consumers": []
     },
     {

@@ -19,7 +19,7 @@ const SKILL_DESCRIPTION_MAX = 1024;
 const SKIP_DIRECTORIES = new Set(['node_modules', '.git']);
 // Match filesystem tokens in prose and examples without matching URL paths.
 // DSH_HOME is a portable product setting for the target host's profile path.
-const PERSONAL_PATH = /(?:^|[\s"'(<=>`])(?:\/(?:Users|home)\/|[A-Za-z]:[\\/][Uu]sers[\\/]|(?:~|\$(?:HOME|\{HOME\}))\/\.(?:agents|codex)\/|\$(?:CODEX_HOME|\{CODEX_HOME\})\/)/u;
+export const PERSONAL_PATH = /(?:^|[\s"'(<=>`])(?:\/(?:Users|home)\/|[A-Za-z]:[\\/][Uu]sers[\\/]|(?:~|\$(?:HOME|\{HOME\}))\/\.(?:agents|codex)\/|\$(?:CODEX_HOME|\{CODEX_HOME\})\/)/u;
 
 /**
  * 判断目录是否落在检查器应当忽略的位置。`tests/fixtures` 只用于测试负例，
@@ -66,6 +66,27 @@ function walk(root, directory, found) {
  * @param {string} root repository root
  * @returns {string[]} absolute paths, sorted for deterministic findings
  */
+/**
+ * Discover every `SKILL.md` under `packages/*\/skills/` (excluding repo-internal `.agents/skills/`).
+ *
+ * @param {string} root repository root
+ * @returns {string[]} absolute paths, sorted for deterministic findings
+ */
+export function discoverPackageSkills(root) {
+  const roots = [];
+  const packages = join(root, 'packages');
+  if (existsSync(packages)) {
+    for (const entry of readdirSync(packages, { withFileTypes: true })) {
+      if (!entry.isDirectory() || ignored(root, join(packages, entry.name))) continue;
+      const skills = join(packages, entry.name, 'skills');
+      if (existsSync(skills)) roots.push(skills);
+    }
+  }
+  const found = [];
+  for (const skillsRoot of roots) walk(root, skillsRoot, found);
+  return found.sort();
+}
+
 export function discoverSkills(root) {
   const roots = [];
   const agentSkills = join(root, '.agents', 'skills');
@@ -98,24 +119,142 @@ function unquote(value) {
 }
 
 /**
- * Parse the leading YAML frontmatter block. Only flat `key: value` lines are
- * supported; unknown keys are kept and ignored by the caller.
+ * Parse a folded (`>`) or literal (`|`) YAML block scalar starting at `startIndex`.
+ * Mirrors the subset used by upstream EGM `SKILL.md` frontmatter.
+ */
+function parseBlockScalar(lines, startIndex, style) {
+  const folded = style.startsWith('>');
+  const chompStrip = style.endsWith('-');
+  const chompKeep = style.endsWith('+');
+  const collected = [];
+  let blockIndent = null;
+  let cursor = startIndex;
+
+  while (cursor < lines.length) {
+    const line = lines[cursor];
+    if (line.trim().length === 0) {
+      collected.push('');
+      cursor += 1;
+      continue;
+    }
+    const indent = line.length - line.trimStart().length;
+    if (indent === 0) break;
+    if (blockIndent === null) blockIndent = indent;
+    if (indent < blockIndent) break;
+    collected.push(line.slice(blockIndent));
+    cursor += 1;
+  }
+
+  let trailingNewlines = 0;
+  while (collected.length > 0 && collected.at(-1) === '') {
+    collected.pop();
+    trailingNewlines += 1;
+  }
+
+  let value;
+  if (folded) {
+    const parts = [];
+    for (const current of collected) {
+      if (current === '') {
+        parts.push('\n');
+      } else {
+        if (parts.length > 0 && parts.at(-1) !== '\n') parts.push(' ');
+        parts.push(current);
+      }
+    }
+    value = parts.join('');
+  } else {
+    value = collected.join('\n');
+  }
+
+  if (chompKeep && trailingNewlines > 0) value += '\n'.repeat(trailingNewlines + 1);
+  else if (!chompStrip && collected.length > 0) value = value.trimEnd();
+  return { value: value.trim(), nextIndex: cursor };
+}
+
+/**
+ * Parse a nested YAML block (e.g. `metadata:\n  logo: assets/icon.svg` or list items).
+ * One-level `key: value` pairs are flattened as `parent.child` to preserve the
+ * Map<string, string> contract; lists, deeper nesting, and unknown indented lines
+ * are skipped to match upstream `forge-plugin-ppt-report` snapshot parsing.
+ */
+function parseNestedMapping(lines, startIndex) {
+  const mapping = {};
+  let childIndent = null;
+  let cursor = startIndex;
+  while (cursor < lines.length) {
+    const line = lines[cursor];
+    const trimmed = line.trimStart();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) {
+      cursor += 1;
+      continue;
+    }
+    const indent = line.length - trimmed.length;
+    if (indent === 0) break;
+    if (childIndent === null) childIndent = indent;
+    if (indent < childIndent) break;
+    if (indent > childIndent || trimmed.startsWith('-')) {
+      cursor += 1;
+      continue;
+    }
+    const match = /^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$/u.exec(trimmed);
+    if (match === null) {
+      cursor += 1;
+      continue;
+    }
+    mapping[match[1]] = unquote(match[2].trim());
+    cursor += 1;
+  }
+  return { value: mapping, nextIndex: cursor };
+}
+
+/**
+ * Parse the leading YAML frontmatter block. Flat `key: value` lines are always
+ * supported; when `allowBlockScalars` is true, CRLF newlines, top-level comments,
+ * folded/literal block scalars, nested mappings, and indented lists used by
+ * upstream EGM / PPT-report skills are accepted as well.
+ * Unknown keys are kept and ignored by the caller.
  *
  * @param {string} text
+ * @param {{allowBlockScalars?: boolean}} [options]
  * @returns {{fields?: Map<string, string>, body?: string, error?: string}}
  */
-function parseFrontmatter(text) {
-  if (!text.startsWith('---\n')) return { error: 'missing YAML frontmatter (the file must start with "---")' };
-  const lines = text.split('\n');
+export function parseFrontmatter(text, { allowBlockScalars = false } = {}) {
+  const source = allowBlockScalars ? text.replace(/\r\n/gu, '\n') : text;
+  if (!source.startsWith('---\n')) return { error: 'missing YAML frontmatter (the file must start with "---")' };
+  const lines = source.split('\n');
   const close = lines.indexOf('---', 1);
   if (close === -1) return { error: 'frontmatter is not closed by a "---" line' };
+  const frontLines = lines.slice(0, close);
   const fields = new Map();
-  for (let index = 1; index < close; index += 1) {
-    const line = lines[index];
-    if (line.trim().length === 0) continue;
+  let index = 1;
+  while (index < close) {
+    const line = frontLines[index];
+    if (line.trim().length === 0 || (allowBlockScalars && line.trimStart().startsWith('#'))) {
+      index += 1;
+      continue;
+    }
     const match = /^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$/u.exec(line);
     if (match === null) return { error: `frontmatter line ${index + 1} is not a simple "key: value" pair` };
-    fields.set(match[1], unquote(match[2].trim()));
+    const key = match[1];
+    const rest = match[2].trim();
+    if (allowBlockScalars && /^[>|][+-]?$/u.test(rest)) {
+      const parsed = parseBlockScalar(frontLines, index + 1, rest);
+      fields.set(key, parsed.value);
+      index = parsed.nextIndex;
+      continue;
+    }
+    if (allowBlockScalars && rest === '') {
+      const parsed = parseNestedMapping(frontLines, index + 1);
+      if (parsed.error) return { error: parsed.error };
+      for (const [childKey, childValue] of Object.entries(parsed.value)) {
+        fields.set(`${key}.${childKey}`, childValue);
+      }
+      index = parsed.nextIndex;
+      continue;
+    }
+    fields.set(key, unquote(rest));
+    index += 1;
   }
   return { fields, body: lines.slice(close + 1).join('\n') };
 }

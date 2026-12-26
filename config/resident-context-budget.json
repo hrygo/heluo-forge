@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "mode": "enforced",
+  "estimatorVersion": "weighted-v1",
+  "deadline": "2027-01-10T23:59:59+08:00",
+  "pendingMigrationPackages": [],
+  "bucketRatios": {
+    "tools": 0.85,
+    "skills": 0.15
+  },
+  "profiles": {
+    "office": {
+      "maxTokens": 13000,
+      "repoStaticSkillsMaxTokens": 350,
+      "fetchedUpstreamSkillsMaxTokens": 1600
+    },
+    "dev": {
+      "maxTokens": 13000,
+      "repoStaticSkillsMaxTokens": 350,
+      "fetchedUpstreamSkillsMaxTokens": 1600
+    }
+  },
+  "packageBudgets": {
+    "forge-plugin-skills-manager": 3228,
+    "forge-plugin-gitee": 4485,
+    "forge-plugin-devops": 1698,
+    "forge-plugin-devops-workbench": 7056,
+    "forge-plugin-market": 1177,
+    "forge-plugin-experts": 626,
+    "forge-plugin-xiaoyuan": 91,
+    "forge-core-policy": 1,
+    "forge-plugin-wps": 1494
+  },
+  "maxSingleToolTokens": 1865,
+  "maxSingleSkillTokens": 450,
+  "coldSkillBodySoftWarnTokens": 4000,
+  "paramUniquenessWarnThreshold": 0.6
+}
