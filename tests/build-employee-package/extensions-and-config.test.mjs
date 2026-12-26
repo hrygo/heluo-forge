@@ -39,6 +39,7 @@ import {
   DOCS,
   DOCS_LISTED,
   DOCS_SECRETS,
+  MAIL,
   NETWORK_ZONE_ENTRIES,
   PACKAGE_SOURCES,
   PPT_REPORT_READ_TOKEN,
@@ -335,14 +336,14 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
 
   // Validate and build against the same extension list as the release workflow.
   const repository = buildConfigOf(TOOL_ROOT);
-  const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry] = DESKTOP_EXTENSION_REGISTRY;
+  const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry, mailEntry] = DESKTOP_EXTENSION_REGISTRY;
   assert.deepEqual(desktopExtensionsOf(repository), [
     engineering, xiaoyuanEntry, skillsManager,
-    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry,
+    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry, { ...mailEntry, disabled: true },
   ]);
   const pptArchive = writeSyntheticPptReportArchive(t);
   const pptPointer = pptReportPointerValuesOf(pptArchive);
-  const document = recordOf({ ...VALUES, ...rules, ...XIAOYUAN, ...DOCS, ...pptPointer });
+  const document = recordOf({ ...VALUES, ...rules, ...XIAOYUAN, ...DOCS, ...MAIL, ...pptPointer });
   const stated = judgeReleaseConfiguration({ document, buildConfig: repository });
   assert.deepEqual(stated.undelivered, []);
   assert.deepEqual(stated.inputs.pptReportArchive, {
@@ -363,7 +364,7 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   });
   assert.deepEqual(production.packages.map(({ role, networkZones }) => [role, networkZones]), [
     ['enterprise', undefined], ['engineering', undefined], ['xiaoyuan', undefined], ['skills-manager', undefined],
-    ['experts', ['dev']], ['devops-workbench', undefined], ['egm', undefined], ['ppt-report', undefined], ['desktop-actions', undefined], ['docs', undefined],
+    ['experts', ['dev']], ['devops-workbench', undefined], ['egm', undefined], ['ppt-report', undefined], ['desktop-actions', undefined], ['docs', undefined], ['mail', undefined],
   ]);
   assert.deepEqual(enterpriseConfigOf(production.output).config.xiaoyuan, stated.xiaoyuan);
   assert.deepEqual(production.deliveredSecrets.filter((name) => name.startsWith('xiaoyuan.')), ['xiaoyuan.dev.pulsarToken', 'xiaoyuan.office.pulsarToken']);
@@ -415,9 +416,9 @@ test('a desktop extension listed as disabled is still built and staged, and its 
     assert.equal(sha256Of(readFileSync(join(built.output, row.file))), row.sha256);
   }
 
-  // The repository's own build configuration disables the DOP workbench and experts, with experts still limited to dev.
+  // The repository's own build configuration disables the DOP workbench, experts (still limited to dev), and mail.
   assert.deepEqual(desktopExtensionsOf(buildConfigOf(TOOL_ROOT)).filter(({ disabled }) => disabled).map(({ directory }) => directory),
-    ['forge-plugin-experts', 'forge-plugin-devops-workbench']);
+    ['forge-plugin-experts', 'forge-plugin-devops-workbench', 'forge-plugin-mail']);
 });
 
 test('a refused Xiaoyuan value is refused by its path, before the first build', (t) => {
@@ -965,4 +966,42 @@ test('the cloud docs plugin is carried when the list names it: connections in th
   assert.deepEqual(unlisted.packages.map(({ role }) => role), ['enterprise']);
   assert.equal(Object.hasOwn(enterpriseConfigOf(unlisted.output).config, 'docs'), false);
   assert.deepEqual(unlisted.deliveredSecrets, ['iam.clientSecret']);
+});
+
+test('mail extension validates required HTTPS webmailUrl and lowercase emailDomain and omits them when unlisted', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-private-mail-');
+  copyExtensionSources(root);
+  const base = { ...VALUES, 'common.networkZones.dev': 'http://devops.corp.example', 'common.networkZones.office': 'http://devopsbg.corp.example' };
+  const build = (name, env) => buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), document: recordOf({ ...base, ...env }),
+    buildConfig: selectionOf(env),
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  const listed = { 'common.build.desktopExtensions': 'forge-plugin-mail' };
+
+  const full = build('mail-full', { ...listed, ...MAIL });
+  assert.deepEqual(full.packages.map(({ role }) => role), ['enterprise', 'mail']);
+  assert.deepEqual(enterpriseConfigOf(full.output).config.mail, {
+    webmailUrl: MAIL['plugin.mail.webmailUrl'],
+    emailDomain: MAIL['plugin.mail.emailDomain'],
+  });
+  assert.equal(full.configKeys.includes('mail'), true);
+
+  // Missing keys refused.
+  expectCode(() => build('mail-missing', listed), 'CONFIG_INVALID',
+    /lists forge-plugin-mail, so its keys are required; not set: plugin\.mail\.webmailUrl, plugin\.mail\.emailDomain/u);
+
+  // Plain HTTP rejected.
+  expectCode(() => build('mail-http', { ...listed, 'plugin.mail.webmailUrl': 'http://mail.corp.example', 'plugin.mail.emailDomain': 'corp.example' }),
+    'CONFIG_INVALID', /invalid mail configuration: webmailUrl/u);
+
+  // Invalid domain rejected.
+  expectCode(() => build('mail-bad-domain', { ...listed, 'plugin.mail.webmailUrl': 'https://mail.corp.example', 'plugin.mail.emailDomain': '@corp.example' }),
+    'CONFIG_INVALID', /invalid mail configuration: emailDomain/u);
+
+  // Unlisted omits config.mail even when keys are present.
+  const unlisted = build('mail-unlisted', MAIL);
+  assert.deepEqual(unlisted.packages.map(({ role }) => role), ['enterprise']);
+  assert.equal(Object.hasOwn(enterpriseConfigOf(unlisted.output).config, 'mail'), false);
 });

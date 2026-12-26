@@ -1,0 +1,215 @@
+/**
+ * Whitelist HTML sanitizer for untrusted email bodies using `parse5` AST traversal.
+ * Zero regex HTML parsing (`040H §1.1`, `PLAN-050`).
+ *
+ * Output is a complete HTML document suitable for `<iframe sandbox="" srcDoc={...}>`:
+ * - Strips all dangerous elements/subtrees including all incoming `<meta>`, `<script>`, `<style>`, `<iframe>`, `<svg>`, `<math>`, `<form>`.
+ * - Injects one strict CSP `<meta>` header blocking scripts, images, forms, and external fetches.
+ * - Disables clickable `<a>` links by stripping `href` / `target` / `ping`.
+ * - Blocks remote `<img>` loading by stripping `src` and preserving `alt` text.
+ * - Filters inline `style` attributes to a strict typography/layout allowlist with zero `url()` / `expression()`.
+ */
+import { parse, serialize } from '../../lib/vendor-parse5.js';
+
+export const SANDBOX_CSP = "default-src 'none'; img-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
+
+const DROP_SUBTREE_TAGS = new Set([
+  'script', 'style', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet',
+  'form', 'input', 'button', 'select', 'textarea', 'base', 'link', 'meta',
+  'svg', 'math', 'template', 'noscript', 'audio', 'video', 'source', 'track',
+  'canvas', 'portal', 'head', 'title',
+]);
+
+const ALLOWED_TAGS = new Set([
+  'div', 'span', 'p', 'br', 'hr', 'blockquote', 'pre', 'code',
+  'ul', 'ol', 'li', 'dl', 'dt', 'dd',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption', 'colgroup', 'col',
+  'strong', 'b', 'em', 'i', 'u', 's', 'del', 'ins', 'sub', 'sup', 'small', 'mark', 'abbr', 'cite', 'q',
+  'a', 'img',
+]);
+
+const ALLOWED_GLOBAL_ATTRS = new Set(['title', 'dir', 'lang', 'style']);
+const ALLOWED_TAG_ATTRS = Object.freeze({
+  a: new Set(['title']),
+  img: new Set(['alt', 'width', 'height', 'title']),
+  th: new Set(['colspan', 'rowspan', 'scope', 'align', 'valign']),
+  td: new Set(['colspan', 'rowspan', 'align', 'valign']),
+  table: new Set(['border', 'cellpadding', 'cellspacing', 'width', 'align']),
+  col: new Set(['span', 'width']),
+  colgroup: new Set(['span', 'width']),
+  ol: new Set(['start', 'type']),
+});
+
+const ALLOWED_CSS_PROPS = new Set([
+  'color', 'background-color', 'font-size', 'font-weight', 'font-style', 'font-family',
+  'text-align', 'text-decoration', 'line-height', 'letter-spacing', 'white-space', 'vertical-align',
+  'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+  'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'border', 'border-top', 'border-right', 'border-bottom', 'border-left',
+  'border-color', 'border-style', 'border-width', 'border-collapse',
+  'width', 'max-width', 'min-width', 'height', 'max-height',
+]);
+
+const FORBIDDEN_CSS_VALUE_RE = /url\s*\(|expression\s*\(|@import|javascript\s*:|vbscript\s*:|behavior\s*:|-moz-binding|data\s*:/iu;
+
+function sanitizeStyle(rawValue) {
+  const safe = [];
+  for (const decl of String(rawValue ?? '').split(';')) {
+    const colon = decl.indexOf(':');
+    if (colon <= 0) continue;
+    const prop = decl.slice(0, colon).trim().toLowerCase();
+    const val = decl.slice(colon + 1).trim();
+    if (!ALLOWED_CSS_PROPS.has(prop)) continue;
+    if (!val || val.length > 200) continue;
+    if (FORBIDDEN_CSS_VALUE_RE.test(val)) continue;
+    if (/[<>\\]/u.test(val)) continue;
+    safe.push(`${prop}: ${val}`);
+  }
+  return safe.join('; ');
+}
+
+function escapeHtmlText(text) {
+  return String(text ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+function sanitizeAttrs(tagName, attrs = []) {
+  const out = [];
+  const tagAllowed = ALLOWED_TAG_ATTRS[tagName];
+  let hadHref = false;
+  let hadImgSrc = false;
+
+  for (const attr of attrs) {
+    const name = String(attr.name ?? '').toLowerCase();
+    if (name.startsWith('on')) continue;
+    if (tagName === 'a' && (name === 'href' || name === 'target' || name === 'ping' || name === 'rel')) {
+      if (name === 'href') hadHref = true;
+      continue;
+    }
+    if (tagName === 'img' && (name === 'src' || name === 'srcset' || name === 'usemap' || name === 'longdesc')) {
+      if (name === 'src' || name === 'srcset') hadImgSrc = true;
+      continue;
+    }
+    if (!ALLOWED_GLOBAL_ATTRS.has(name) && !(tagAllowed && tagAllowed.has(name))) continue;
+    if (name === 'style') {
+      const cleaned = sanitizeStyle(attr.value);
+      if (cleaned) out.push({ name: 'style', value: cleaned });
+      continue;
+    }
+    out.push({ name, value: String(attr.value ?? '') });
+  }
+
+  if (tagName === 'a' && hadHref) {
+    out.push({ name: 'data-fmail-blocked-link', value: '1' });
+  }
+  if (tagName === 'img' && hadImgSrc) {
+    out.push({ name: 'data-fmail-blocked-img', value: '1' });
+  }
+  return out;
+}
+
+function makeElement(tagName, attrs = [], childNodes = []) {
+  const node = {
+    nodeName: tagName,
+    tagName,
+    attrs,
+    namespaceURI: 'http://www.w3.org/1999/xhtml',
+    childNodes,
+    parentNode: null,
+  };
+  for (const child of childNodes) child.parentNode = node;
+  return node;
+}
+
+function makeText(value) {
+  return { nodeName: '#text', value, parentNode: null };
+}
+
+function sanitizeNodeList(nodes) {
+  const out = [];
+  for (const node of nodes ?? []) {
+    if (node.nodeName === '#text') {
+      out.push(makeText(node.value));
+      continue;
+    }
+    // Drop comments, document types, and processing instructions.
+    if (node.nodeName.startsWith('#')) continue;
+    const tagName = String(node.tagName ?? node.nodeName ?? '').toLowerCase();
+    if (DROP_SUBTREE_TAGS.has(tagName)) continue;
+
+    if (!ALLOWED_TAGS.has(tagName)) {
+      // Unwrap unknown safe container tags (e.g. font/center/body/html) while sanitizing children.
+      out.push(...sanitizeNodeList(node.childNodes));
+      continue;
+    }
+
+    const attrs = sanitizeAttrs(tagName, node.attrs);
+    const children = tagName === 'br' || tagName === 'hr' || tagName === 'img' || tagName === 'col'
+      ? []
+      : sanitizeNodeList(node.childNodes);
+    out.push(makeElement(tagName, attrs, children));
+  }
+  return out;
+}
+
+function findBodyNodes(doc) {
+  const html = (doc.childNodes ?? []).find((n) => n.tagName === 'html');
+  if (!html) return doc.childNodes ?? [];
+  const body = (html.childNodes ?? []).find((n) => n.tagName === 'body');
+  return body ? body.childNodes ?? [] : html.childNodes ?? [];
+}
+
+/**
+ * Sanitize untrusted email HTML into a self-contained sandboxed HTML document
+ * with one authoritative CSP `<meta>` tag, blocked links, blocked remote images,
+ * and white-paper readable defaults.
+ *
+ * @param {string} rawHtml
+ * @returns {string}
+ */
+export function sanitizeEmailHtml(rawHtml) {
+  const input = typeof rawHtml === 'string' ? rawHtml : '';
+  const parsed = parse(input);
+  const safeBodyChildren = sanitizeNodeList(findBodyNodes(parsed));
+
+  const bodyNode = makeElement(
+    'body',
+    [{
+      name: 'style',
+      value: 'margin:0;padding:16px;background:#ffffff;color:#1f2329;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere;',
+    }],
+    safeBodyChildren,
+  );
+
+  const headNode = makeElement('head', [], [
+    makeElement('meta', [{ name: 'charset', value: 'utf-8' }]),
+    makeElement('meta', [
+      { name: 'http-equiv', value: 'Content-Security-Policy' },
+      { name: 'content', value: SANDBOX_CSP },
+    ]),
+    makeElement('style', [], [
+      makeText(
+        'a[data-fmail-blocked-link]{color:#475569;text-decoration:underline dotted;cursor:not-allowed;}'
+        + 'img[data-fmail-blocked-img]{display:inline-block;padding:2px 6px;border:1px dashed #94a3b8;font-size:12px;color:#475569;}'
+        + 'blockquote{margin:8px 0;padding:4px 12px;border-left:3px solid #cbd5e1;color:#475569;}'
+        + 'pre{overflow:auto;padding:8px;background:#f8fafc;border-radius:4px;}'
+        + 'table{border-collapse:collapse;max-width:100%;}',
+      ),
+    ]),
+  ]);
+
+  const htmlNode = makeElement('html', [{ name: 'lang', value: 'zh-CN' }], [headNode, bodyNode]);
+  const doc = { nodeName: '#document', mode: 'no-quirks', childNodes: [htmlNode] };
+  htmlNode.parentNode = doc;
+  return `<!doctype html>${serialize(doc)}`;
+}
+
+/**
+ * Wrap plain text into an equally sandboxed HTML view if ever needed.
+ */
+export function renderPlainTextAsHtml(text) {
+  return sanitizeEmailHtml(`<pre>${escapeHtmlText(text)}</pre>`);
+}

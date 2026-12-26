@@ -14,7 +14,7 @@
   },
   "scripts": {
     "check": "node --run check:static && node --run check:pr && node --run test:unit",
-    "check:static": "node scripts/link-workspace.mjs && node --run check:skills-manager && node scripts/check-docs.mjs && node scripts/check-repo.mjs && node scripts/ci/check-docs-lane-guard.mjs && node scripts/check-skills.mjs && node scripts/check-bundle-tarballs.mjs && node scripts/dsh-version.mjs check && node scripts/changelog.mjs check",
+    "check:static": "node scripts/link-workspace.mjs && node --run check:skills-manager && node --run check:mail && node scripts/check-docs.mjs && node scripts/check-repo.mjs && node scripts/ci/check-docs-lane-guard.mjs && node scripts/check-skills.mjs && node scripts/check-bundle-tarballs.mjs && node scripts/dsh-version.mjs check && node scripts/changelog.mjs check",
     "check:docs": "node scripts/check-docs.mjs",
     "check:changelog": "node scripts/changelog.mjs check",
     "check:pr": "node scripts/changelog.mjs check-pr --worktree",
@@ -36,6 +36,7 @@
     "build:engineering": "node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-engineering-bundle",
     "verify:bundle": "node scripts/verify-enterprise-bundle.mjs",
     "uninstall:devops": "node scripts/uninstall-devops.mjs",
-    "check:skills-manager": "node packages/forge-plugin-skills-manager/scripts/check-generated.mjs && node packages/forge-plugin-skills-manager/node_modules/typescript/bin/tsc --noEmit -p packages/forge-plugin-skills-manager/tsconfig.json"
+    "check:skills-manager": "node packages/forge-plugin-skills-manager/scripts/check-generated.mjs && node packages/forge-plugin-skills-manager/node_modules/typescript/bin/tsc --noEmit -p packages/forge-plugin-skills-manager/tsconfig.json",
+    "check:mail": "node packages/forge-plugin-mail/scripts/check-generated.mjs && node packages/forge-plugin-mail/node_modules/typescript/bin/tsc --noEmit -p packages/forge-plugin-mail/tsconfig.json"
   }
 }

@@ -19,8 +19,8 @@
 | 适用范围 | `@heluo/forge-plugin-mail` 的 M0 桌面壳登录桥、企业配置契约与 M2 实网会话层 |
 | 最后更新 | 2026-12-26 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 当前尚未实现 `services/forge-desktop` Coremail 融合登录桥与 `@heluo/forge-plugin-mail` 代码包；本文件为 M0 桌面壳融合登录桥与 M2 实网会话层详细设计，须通过 §7 全部验收断言与企业环境实测后方可用于正式启用 |
-| 模块状态 | 规划 |
+| 门禁 | 已实现 `services/forge-desktop` Coremail 隔离登录窗（`coremail-login.mjs`）、`heluo-coremail-auth` IPC 通道（`coremail-channel.mjs`）、`plugin.mail.*` 配置声明及 M2 方案 P2 `session-store`/`keepalive`/`host-coremail`；假 Electron 与模拟契约测试已通过，真实企业 IAM（`040K-Q3`）与 Coremail 实机保活（`040K-Q2`）待验。 |
+| 模块状态 | 本地实现与离线验收通过（企业实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[模块 6 安全、同步与传输](06-security-dlp-sync-and-verification.md)（`CORP-DSH-DESIGN-040F`）、[模块 8 Stage 1 实施合同](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、[企业配置声明与读取机制](../../architecture/enterprise-config.md)、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`），以及小原 Work 桌面壳既有 `auth-frame.mjs`、`iam-channel.mjs`、`@heluo/forge-plugin-wps` 独立注入范式与上游 Zy-Mail `v2.0.11` 的 `login-state.js`、`keepalive-runner.js`、`session-health.js`。
 >
