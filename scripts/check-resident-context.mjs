@@ -145,7 +145,7 @@ function readSkillBundle(bundle, skillPaths, root, sourceType) {
   const violations = [];
   for (const skillPath of skillPaths) {
     const text = readFileSync(skillPath, 'utf8');
-    const parsed = parseFrontmatter(text);
+    const parsed = parseFrontmatter(text, { allowBlockScalars: sourceType === 'fetchedUpstream' });
     const rel = relative(root, skillPath).split(sep).join('/');
     if (parsed.error) {
       violations.push(`${rel}: ${parsed.error}`);

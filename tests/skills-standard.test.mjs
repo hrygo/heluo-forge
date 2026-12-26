@@ -264,3 +264,37 @@ test('check-skills named exports and review-forge-pr FinOps routing link remain 
   const resolvedTarget = resolve(join(repoRoot, '.agents/skills/review-forge-pr'), '../../../docs/engineering/resident-context-finops-conventions.md');
   assert.ok(existsSync(resolvedTarget), `missing routed conventions doc: ${resolvedTarget}`);
 });
+
+test('parseFrontmatter keeps flat strictness by default and parses upstream YAML subset on demand', async () => {
+  const { parseFrontmatter } = await import('../scripts/check-skills.mjs');
+  const upstream = [
+    '---',
+    'name: egm-review',
+    'license: Apache-2.0',
+    'disable-model-invocation: true',
+    'description: >-',
+    '  Orchestrates the EGM Goldfish Review Protocol.',
+    '  Executes five review phases with fresh-context reviewers.',
+    'metadata:',
+    '  logo: assets/icon.svg',
+    '---',
+    '# /egm-review',
+  ].join('\n');
+
+  const strict = parseFrontmatter(upstream);
+  assert.ok(strict.error);
+
+  const parsed = parseFrontmatter(upstream, { allowBlockScalars: true });
+  assert.equal(parsed.fields.get('name'), 'egm-review');
+  assert.equal(
+    parsed.fields.get('description'),
+    'Orchestrates the EGM Goldfish Review Protocol. Executes five review phases with fresh-context reviewers.',
+  );
+  assert.equal(parsed.fields.get('metadata.logo'), 'assets/icon.svg');
+  assert.equal(parsed.body, '# /egm-review');
+
+  const malformed = parseFrontmatter('---\nname: broken\ndescription: >-\nnot-indented\n---\n', { allowBlockScalars: true });
+  assert.ok(malformed.error);
+  const tooDeep = parseFrontmatter('---\nname: broken\nmetadata:\n  logo: assets/icon.svg\n    deep: too\n---\n', { allowBlockScalars: true });
+  assert.ok(tooDeep.error);
+});
