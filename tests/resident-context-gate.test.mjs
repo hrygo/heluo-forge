@@ -42,9 +42,12 @@ function baseEnforcedConfig(overrides = {}) {
 }
 
 function runGate(args, { cwd = REPO_ROOT, env = {}, input } = {}) {
+  const childEnv = { ...process.env };
+  delete childEnv.CI;
+  delete childEnv.GITHUB_EVENT_NAME;
   return spawnSync(process.execPath, [GATE_SCRIPT, ...args], {
     cwd,
-    env: { ...process.env, ...env },
+    env: { ...childEnv, ...env },
     input,
     encoding: 'utf8',
   });
@@ -324,9 +327,10 @@ test('CI shallow checkout without origin/main falls back to local baseline when 
     writeFileSync(join(shallow, 'scripts', 'check-resident-context.mjs'), readFileSync(join(REPO_ROOT, 'scripts', 'check-resident-context.mjs')));
     assert.equal(rmRemote.status, 0, rmRemote.stderr);
 
+    const nonPrCiEnv = { ...process.env, CI: 'true', GITHUB_EVENT_NAME: 'push' };
     const okRun = spawnSync(process.execPath, [join(shallow, 'scripts', 'check-resident-context.mjs'), '--json'], {
       cwd: shallow,
-      env: { ...process.env, CI: 'true' },
+      env: nonPrCiEnv,
       encoding: 'utf8',
     });
     assert.equal(okRun.status, 0, `expected shallow CI fallback to pass: ${okRun.stderr}\n${okRun.stdout}`);
@@ -337,7 +341,7 @@ test('CI shallow checkout without origin/main falls back to local baseline when 
     const explicitBad = spawnSync(
       process.execPath,
       [join(shallow, 'scripts', 'check-resident-context.mjs'), '--base-ref', 'origin/main'],
-      { cwd: shallow, env: { ...process.env, CI: 'true' }, encoding: 'utf8' },
+      { cwd: shallow, env: nonPrCiEnv, encoding: 'utf8' },
     );
     assert.equal(explicitBad.status, 2, 'explicit --base-ref origin/main must still fail closed with exitCode 2');
   } finally {
