@@ -173,8 +173,10 @@ function parseBlockScalar(lines, startIndex, style) {
 }
 
 /**
- * Parse a one-level nested YAML mapping (e.g. `metadata:\n  logo: assets/icon.svg`).
- * Nested keys are flattened as `parent.child` to preserve the Map<string, string> contract.
+ * Parse a nested YAML block (e.g. `metadata:\n  logo: assets/icon.svg` or list items).
+ * One-level `key: value` pairs are flattened as `parent.child` to preserve the
+ * Map<string, string> contract; lists, deeper nesting, and unknown indented lines
+ * are skipped to match upstream `forge-plugin-ppt-report` snapshot parsing.
  */
 function parseNestedMapping(lines, startIndex) {
   const mapping = {};
@@ -182,17 +184,24 @@ function parseNestedMapping(lines, startIndex) {
   let cursor = startIndex;
   while (cursor < lines.length) {
     const line = lines[cursor];
-    if (line.trim().length === 0 || line.trimStart().startsWith('#')) {
+    const trimmed = line.trimStart();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) {
       cursor += 1;
       continue;
     }
-    const indent = line.length - line.trimStart().length;
+    const indent = line.length - trimmed.length;
     if (indent === 0) break;
     if (childIndent === null) childIndent = indent;
     if (indent < childIndent) break;
-    if (indent > childIndent) return { error: `frontmatter line ${cursor + 1} has unexpected deeper indentation` };
-    const match = /^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$/u.exec(line.trimStart());
-    if (match === null) return { error: `frontmatter line ${cursor + 1} is not a simple "key: value" pair` };
+    if (indent > childIndent || trimmed.startsWith('-')) {
+      cursor += 1;
+      continue;
+    }
+    const match = /^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$/u.exec(trimmed);
+    if (match === null) {
+      cursor += 1;
+      continue;
+    }
     mapping[match[1]] = unquote(match[2].trim());
     cursor += 1;
   }
@@ -201,8 +210,9 @@ function parseNestedMapping(lines, startIndex) {
 
 /**
  * Parse the leading YAML frontmatter block. Flat `key: value` lines are always
- * supported; when `allowBlockScalars` is true, folded/literal block scalars and
- * one-level nested mappings used by upstream EGM skills are accepted as well.
+ * supported; when `allowBlockScalars` is true, CRLF newlines, top-level comments,
+ * folded/literal block scalars, nested mappings, and indented lists used by
+ * upstream EGM / PPT-report skills are accepted as well.
  * Unknown keys are kept and ignored by the caller.
  *
  * @param {string} text
@@ -210,8 +220,9 @@ function parseNestedMapping(lines, startIndex) {
  * @returns {{fields?: Map<string, string>, body?: string, error?: string}}
  */
 export function parseFrontmatter(text, { allowBlockScalars = false } = {}) {
-  if (!text.startsWith('---\n')) return { error: 'missing YAML frontmatter (the file must start with "---")' };
-  const lines = text.split('\n');
+  const source = allowBlockScalars ? text.replace(/\r\n/gu, '\n') : text;
+  if (!source.startsWith('---\n')) return { error: 'missing YAML frontmatter (the file must start with "---")' };
+  const lines = source.split('\n');
   const close = lines.indexOf('---', 1);
   if (close === -1) return { error: 'frontmatter is not closed by a "---" line' };
   const frontLines = lines.slice(0, close);
@@ -219,7 +230,7 @@ export function parseFrontmatter(text, { allowBlockScalars = false } = {}) {
   let index = 1;
   while (index < close) {
     const line = frontLines[index];
-    if (line.trim().length === 0) {
+    if (line.trim().length === 0 || (allowBlockScalars && line.trimStart().startsWith('#'))) {
       index += 1;
       continue;
     }

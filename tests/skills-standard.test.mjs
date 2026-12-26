@@ -269,20 +269,28 @@ test('parseFrontmatter keeps flat strictness by default and parses upstream YAML
   const { parseFrontmatter } = await import('../scripts/check-skills.mjs');
   const upstream = [
     '---',
+    '# upstream comment',
     'name: egm-review',
     'license: Apache-2.0',
     'disable-model-invocation: true',
     'description: >-',
     '  Orchestrates the EGM Goldfish Review Protocol.',
     '  Executes five review phases with fresh-context reviewers.',
+    'tags:',
+    '  - ppt',
+    '  - report',
     'metadata:',
     '  logo: assets/icon.svg',
+    '  author:',
+    '    name: demo',
     '---',
     '# /egm-review',
-  ].join('\n');
+  ].join('\r\n');
 
-  const strict = parseFrontmatter(upstream);
-  assert.ok(strict.error);
+  assert.ok(parseFrontmatter(upstream).error);
+  assert.ok(parseFrontmatter('---\r\nname: flat\r\ndescription: crlf.\r\n---\r\n').error);
+  assert.ok(parseFrontmatter('---\n# comment\nname: flat\ndescription: ok.\n---\n').error);
+  assert.ok(parseFrontmatter('---\nname: flat\ndescription: ok.\ntags:\n  - a\n---\n').error);
 
   const parsed = parseFrontmatter(upstream, { allowBlockScalars: true });
   assert.equal(parsed.fields.get('name'), 'egm-review');
@@ -293,8 +301,7 @@ test('parseFrontmatter keeps flat strictness by default and parses upstream YAML
   assert.equal(parsed.fields.get('metadata.logo'), 'assets/icon.svg');
   assert.equal(parsed.body, '# /egm-review');
 
-  const malformed = parseFrontmatter('---\nname: broken\ndescription: >-\nnot-indented\n---\n', { allowBlockScalars: true });
-  assert.ok(malformed.error);
-  const tooDeep = parseFrontmatter('---\nname: broken\nmetadata:\n  logo: assets/icon.svg\n    deep: too\n---\n', { allowBlockScalars: true });
-  assert.ok(tooDeep.error);
+  assert.ok(parseFrontmatter('---\nname: broken\ndescription: >-\nnot-indented\n---\n', { allowBlockScalars: true }).error);
+  assert.ok(parseFrontmatter('# no frontmatter\n', { allowBlockScalars: true }).error);
+  assert.ok(parseFrontmatter('---\nname: broken\ndescription: unclosed\n', { allowBlockScalars: true }).error);
 });

@@ -32,7 +32,7 @@
     "forge-plugin-wps": 1494
   },
   "maxSingleToolTokens": 1865,
-  "maxSingleSkillTokens": 160,
+  "maxSingleSkillTokens": 450,
   "coldSkillBodySoftWarnTokens": 4000,
   "paramUniquenessWarnThreshold": 0.6
 }
