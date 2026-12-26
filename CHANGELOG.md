@@ -8,6 +8,24 @@
 
 ## [Unreleased]
 
+## [0.3.2-alpha-1] - 2026-12-27
+
+本 alpha 测试版优化 IAM 登录浏览器壳的首登过渡、状态反馈与内网信任呈现并消除明暗主题切换白屏闪烁，新增可自定义的账号马赛克头像，落地小原邮件原生集成第一阶段底座（随包默认禁用），同时加固随员工包交付的 PPT 汇报技能构建链路，并修复 DevOps 命令行工具启动失败时误报未登录与设置页状态不一致的问题。
+
+### Added
+
+- 新增 `@heluo/forge-plugin-mail` Stage 1 插件骨架、16 表 `STRICT` SQLite 存储、共享 DLP 公开内容扫描端口（`ctx.policy`）、桌面壳 Coremail 融合登录窗与 `heluo-coremail-auth` IPC 通道、`plugin.mail.{webmailUrl,emailDomain}` 配置声明及随包默认禁用登记（`disabledExtensions`）（关联 issue #1311、#1312、#1313、#1314、#1315、#1316、#1317、#1318、#1319、#1320）。
+
+### Changed
+
+- 左下角账号入口改用基于宿主语义令牌配色的 5×5 对称马赛克 SVG 头像，精简身份弹窗头部并支持预设切换、随机生成、本地图片上传/拖拽自定义头像及保存失败显式提示（#1298）。
+- 优化 IAM 登录浏览器壳的界面与交互：完善首登过渡、成功与错误态反馈、快捷键及内网 HTTP/HTTPS 信任呈现，并同步明暗主题背景避免白屏闪烁（#1344）。
+
+### Fixed
+
+- 修复 DevOps 插件在 CLI 进程无法启动时误报「dop 未登录」、子进程环境白名单遗漏 HELUO_FORGE_BIN，以及环境变量指向失效路径时设置页仍显示可用且运行面复活旧路径的问题（#1326）。
+- 加固随员工包交付的 ppt-report 汇报技能：收紧注入快照的准入校验与上游归档下载安全、隔离构建令牌，并将随包技能遥测纳入通用注册（#1341）。
+
 ## [0.3.1] - 2026-12-25
 
 本版为 0.3.1 正式版，整合全部 0.3.1-test.1 至 0.3.1-test.8 测试版与后续待发版变更：新增企业云文档插件、统一运行期依赖管理与双网包源自动配置，支持同一员工包按安装网络选择模型网关、个人凭证控制台与桌面更新源，并上线 DOP 工作台「我的需求文档」、「研发」页签、五平台「待处理流程」汇聚、4 步智能业需文档生成与会话内 OA 审批单；桌面端全面补齐右键快速对话、后台确认系统通知、使用统计（含输出速度与缓存命中率）、企业技能 Diff 对比与受控回滚升级、持久化的 IAM 受信会话及多端图标与菜单体验，同时通过 V8 编译缓存、Office 引擎按需解压、Pulsar SDK 精简和目标平台 CLI 裁剪显著优化安装包体积与启动性能，收敛旧版 Coremail 集成与本机独立制包入口，并修复升级恢复、授权引导、模型压缩预算及多项跨平台稳定性问题。
@@ -402,7 +420,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-1...HEAD
+[0.3.2-alpha-1]: https://github.com/hrygo/heluo-forge/compare/v0.3.1...v0.3.2-alpha-1
 [0.3.1]: https://github.com/hrygo/heluo-forge/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...v0.3.0
 [0.2.7]: https://github.com/hrygo/heluo-forge/compare/v0.2.6...v0.2.7
