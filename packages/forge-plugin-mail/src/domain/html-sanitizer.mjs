@@ -17,7 +17,7 @@ const DROP_SUBTREE_TAGS = new Set([
   'script', 'style', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet',
   'form', 'input', 'button', 'select', 'textarea', 'base', 'link', 'meta',
   'svg', 'math', 'template', 'noscript', 'audio', 'video', 'source', 'track',
-  'canvas', 'portal', 'head', 'title',
+  'canvas', 'portal', 'head', 'title', 'noembed', 'noframes', 'xmp', 'plaintext',
 ]);
 
 const ALLOWED_TAGS = new Set([
@@ -62,6 +62,7 @@ function sanitizeStyle(rawValue) {
     const val = decl.slice(colon + 1).trim();
     if (!ALLOWED_CSS_PROPS.has(prop)) continue;
     if (!val || val.length > 200) continue;
+    if (/\/\*|\*\//u.test(val)) continue;
     if (FORBIDDEN_CSS_VALUE_RE.test(val)) continue;
     if (/[<>\\]/u.test(val)) continue;
     safe.push(`${prop}: ${val}`);

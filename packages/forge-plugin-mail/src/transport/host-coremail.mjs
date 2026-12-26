@@ -126,7 +126,8 @@ export function createHostCoremailTransport({
   const allowedOrigin = new URL(baseUrl).origin;
   const emailDomain = String(config?.emailDomain ?? '').trim().toLowerCase();
 
-  let memorySession = null; // { accountHash, sid, cookieString, auth, canonicalEmail, updatedAt }
+  let memorySession = null;
+  let sessionEpoch = 0; // { accountHash, sid, cookieString, auth, canonicalEmail, updatedAt }
   let silentInFlight = null;
   let activeRequests = 0;
   const waiters = [];
@@ -254,7 +255,15 @@ export function createHostCoremailTransport({
   }
 
   async function completeAndPersistAuth({ mode, accountHash, canonicalEmail }) {
-    const ticket = await ipcClient.authenticate({ mode, accountHash, canonicalEmail });
+    const epoch = sessionEpoch;
+    const normalizedEmail = String(canonicalEmail ?? '').trim().toLowerCase();
+    if (!normalizedEmail.endsWith(`@${emailDomain}`)) {
+      return { ok: false, code: 'AUTH_ACCOUNT_MISMATCH' };
+    }
+    const ticket = await ipcClient.authenticate({ mode, accountHash, canonicalEmail: normalizedEmail });
+    if (epoch !== sessionEpoch) {
+      return { ok: false, code: 'AUTH_CANCELLED' };
+    }
     if (!ticket?.ok) {
       return { ok: false, code: ticket?.code ?? 'AUTH_UNAVAILABLE' };
     }
@@ -269,18 +278,18 @@ export function createHostCoremailTransport({
         return { ok: false, code: 'AUTH_ORIGIN_MISMATCH' };
       }
     }
-    if (!canonicalEmail.endsWith(`@${emailDomain}`)) {
-      return { ok: false, code: 'AUTH_ACCOUNT_MISMATCH' };
-    }
     const candidate = {
       accountHash,
       sid: ticket.sid,
       cookieString: ticket.cookieString,
       auth: ticket.auth ?? null,
-      canonicalEmail: canonicalEmail.trim().toLowerCase(),
+      canonicalEmail: normalizedEmail,
       updatedAt: new Date(clock()).toISOString(),
     };
     const verified = await verifyMailboxOwner(candidate, candidate.canonicalEmail);
+    if (epoch !== sessionEpoch) {
+      return { ok: false, code: 'AUTH_CANCELLED' };
+    }
     if (verified.mismatch) {
       await ipcClient.clearPartition?.(accountHash);
       return { ok: false, code: 'AUTH_ACCOUNT_MISMATCH' };
@@ -289,6 +298,9 @@ export function createHostCoremailTransport({
       return { ok: false, code: 'AUTH_NETWORK_UNREACHABLE' };
     }
     const saved = await sessionStore.write(accountHash, candidate);
+    if (epoch !== sessionEpoch) {
+      return { ok: false, code: 'AUTH_CANCELLED' };
+    }
     if (!saved.ok) {
       return { ok: false, code: 'AUTH_UNAVAILABLE' };
     }
@@ -335,7 +347,9 @@ export function createHostCoremailTransport({
     },
 
     async restoreSession(accountHash) {
+      const epoch = sessionEpoch;
       const loaded = await sessionStore.read(accountHash);
+      if (epoch !== sessionEpoch) return { status: 'absent', session: null };
       if (loaded.status !== 'ok' || !loaded.session) return loaded;
       memorySession = { accountHash, ...loaded.session };
       return loaded;
@@ -359,6 +373,7 @@ export function createHostCoremailTransport({
     },
 
     reset() {
+      sessionEpoch += 1;
       memorySession = null;
       silentInFlight = null;
     },

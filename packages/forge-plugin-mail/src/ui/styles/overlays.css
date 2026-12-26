@@ -6,7 +6,7 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: color-mix(in srgb, var(--dsw-text-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--fmail-text) 35%, transparent);
 }
 
 .fmail-root .fmail-modal {

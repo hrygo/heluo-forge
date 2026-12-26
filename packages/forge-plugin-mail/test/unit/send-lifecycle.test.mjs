@@ -286,3 +286,72 @@ test('V1-M1-03/04: draft CAS/lock, protected policy reset, single confirmation, 
     closeMailDatabase(db);
   }
 });
+
+test('EGM regression: DLP_BLOCKED and expired confirmation persist audit/state without transaction rollback', () => {
+  const db = openMailDatabase(':memory:');
+  const nowMs = Date.parse('2026-12-26T08:00:00.000Z');
+  const alice = ['alice', 'corp.test'].join('@');
+  const bob = ['bob', 'corp.test'].join('@');
+  ensureAccountBinding(db, {
+    accountId: 'acc_egm_audit',
+    employeeScope: 'emp_egm',
+    mailboxEmail: alice,
+    nowIso: '2026-12-26T08:00:00.000Z',
+  });
+  const draft = createDraft(db, {
+    accountId: 'acc_egm_audit',
+    employeeScope: 'emp_egm',
+    fromEmail: alice,
+    input: { kind: 'new', to: [bob], subject: 'Secret', text: 'hard-secret-token' },
+    nowIso: '2026-12-26T08:00:00.000Z',
+  });
+  const ruleVer = 'sha256:' + 'a'.repeat(64);
+  const blockingPolicy = {
+    contentScanInfo: () => ({ schema: 'heluo.policy.content-scan.v1', state: 'verified', ruleSetVersion: ruleVer, maxPayloadBytes: 1024 * 1024 }),
+    scanContent: () => ({ schema: 'heluo.policy.content-scan.v1', state: 'verified', ruleSetVersion: ruleVer, hard: [{ rule: 'R-HARD' }], confirm: [], soft: [], skipped: [], truncated: false }),
+    redactExcerpt: (t) => t,
+  };
+  assert.throws(() => submitDraftSend(db, {
+    accountId: 'acc_egm_audit',
+    draftId: draft.draftId,
+    expectedRevision: draft.revision,
+    expectedDigest: draft.draftDigest,
+    idempotencyKey: 'idem-dlp-block',
+    policy: blockingPolicy,
+    nowMs,
+  }), (err) => err?.code === 'DLP_BLOCKED');
+
+  const dlpRows = db.prepare('SELECT outcome FROM mail_dlp_eval WHERE account_id = ?').all('acc_egm_audit');
+  const auditRows = db.prepare("SELECT action, outcome, code FROM mail_audit_event WHERE account_id = ? AND action = 'send.dlp'").all('acc_egm_audit');
+  assert.equal(dlpRows.length, 1);
+  assert.equal(dlpRows[0].outcome, 'block');
+  assert.equal(auditRows.length, 1);
+  assert.equal(auditRows[0].code, 'DLP_BLOCKED');
+
+  const confirmPolicy = {
+    contentScanInfo: () => ({ schema: 'heluo.policy.content-scan.v1', state: 'verified', ruleSetVersion: ruleVer, maxPayloadBytes: 1024 * 1024 }),
+    scanContent: () => ({ schema: 'heluo.policy.content-scan.v1', state: 'verified', ruleSetVersion: ruleVer, hard: [], confirm: [{ rule: 'R-CONF', excerpt: '***' }], soft: [], skipped: [], truncated: false }),
+    redactExcerpt: () => '***',
+  };
+  const pending = submitDraftSend(db, {
+    accountId: 'acc_egm_audit',
+    draftId: draft.draftId,
+    expectedRevision: draft.revision,
+    expectedDigest: draft.draftDigest,
+    idempotencyKey: 'idem-conf-exp',
+    policy: confirmPolicy,
+    nowMs,
+  });
+  assert.equal(pending.kind, 'confirmation');
+  assert.throws(() => confirmSend(db, {
+    accountId: 'acc_egm_audit',
+    confirmationId: pending.confirmationId,
+    expectedDigest: draft.draftDigest,
+    idempotencyKey: 'idem-conf-exp-2',
+    policy: confirmPolicy,
+    nowMs: nowMs + 10 * 60 * 1000,
+  }), (err) => err?.code === 'CONFIRMATION_STALE');
+  const confRow = db.prepare('SELECT state FROM mail_send_confirmation WHERE confirmation_id = ?').get(pending.confirmationId);
+  assert.equal(confRow.state, 'expired');
+  closeMailDatabase(db);
+});

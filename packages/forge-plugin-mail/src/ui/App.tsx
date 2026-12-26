@@ -51,15 +51,20 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   React.useEffect(() => {
     if (auth?.state !== 'authorizing') return;
     const deadline = Date.now() + 300_000;
-    const tick = () => {
-      if (Date.now() > deadline) return;
-      if (document.hidden) return;
-      void store.refreshBootstrap();
-    };
-    const timer = window.setInterval(tick, 1000);
+    let timer = 0;
     const onVis = () => {
       if (!document.hidden) void store.refreshBootstrap();
     };
+    const tick = () => {
+      if (Date.now() > deadline) {
+        window.clearInterval(timer);
+        document.removeEventListener('visibilitychange', onVis);
+        return;
+      }
+      if (document.hidden) return;
+      void store.refreshBootstrap();
+    };
+    timer = window.setInterval(tick, 1000);
     document.addEventListener('visibilitychange', onVis);
     return () => {
       window.clearInterval(timer);
@@ -67,13 +72,19 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     };
   }, [auth?.state, store]);
 
-  // Clear in-memory message body when session expires or IAM is denied.
+  // Clear in-memory message body & workspace lists when session expires or IAM is denied.
   React.useEffect(() => {
     if (!isConnected) {
+      setSelectedId(null);
       setDetail(null);
       setMessages([]);
+      setFolders([]);
+      setJobs([]);
     }
-  }, [isConnected]);
+    if (snap.iamDenied) {
+      setComposeDraft(null);
+    }
+  }, [isConnected, snap.iamDenied]);
 
   // Focus & screen-reader announcements on auth state transitions (040K §8.3).
   React.useEffect(() => {
@@ -341,6 +352,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
 
       {composeDraft ? (
         <Compose
+          key={composeDraft.draftId}
           draft={composeDraft}
           store={store}
           onClose={() => setComposeDraft(null)}

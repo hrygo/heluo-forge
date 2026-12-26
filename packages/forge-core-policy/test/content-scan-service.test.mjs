@@ -203,3 +203,13 @@ test('scanContent converts invalid payload inputs and internal errors into unava
   assert.equal(thrown.ruleSetVersion, null);
   assert.deepEqual(thrown.findings, []);
 });
+
+test('EGM regression: verified org policy with missing digest fails closed', () => {
+  const svc = createContentScanService({
+    getOrgPolicy: () => ({ state: 'verified', digest: '', rules: [] }),
+    getCompiledRules: () => [],
+  });
+  const info = svc.contentScanInfo();
+  assert.equal(info.state, 'unavailable');
+  assert.equal(info.ruleSetVersion, null);
+});

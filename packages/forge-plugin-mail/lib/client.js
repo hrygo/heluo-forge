@@ -98,12 +98,19 @@ function RecipientPicker({
   const [composing, setComposing] = React.useState(false);
   const [candidates, setCandidates] = React.useState([]);
   const [activeIndex, setActiveIndex] = React.useState(0);
+  const requestSeqRef = React.useRef(0);
+  const blurTimerRef = React.useRef(null);
+  React.useEffect(() => () => {
+    if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+  }, []);
   const loadSuggestions = React.useCallback(async (q) => {
+    const seq = ++requestSeqRef.current;
     const params = new URLSearchParams();
     if (q.trim()) params.set("query", q.trim());
     params.set("limit", "20");
     if (contextEmails.length > 0) params.set("context", contextEmails.slice(0, 20).join(","));
     const res = await store.apiFetch(`/contacts/suggest?${params.toString()}`);
+    if (seq !== requestSeqRef.current) return;
     if (res.ok) {
       setCandidates(res.data.candidates.filter((c) => !values.includes(c.email)));
       setActiveIndex(0);
@@ -178,7 +185,13 @@ function RecipientPicker({
             "aria-autocomplete": "list",
             "aria-expanded": open && candidates.length > 0,
             onFocus: () => setOpen(true),
-            onBlur: () => window.setTimeout(() => setOpen(false), 150),
+            onBlur: () => {
+              if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+              blurTimerRef.current = window.setTimeout(() => {
+                blurTimerRef.current = null;
+                setOpen(false);
+              }, 150);
+            },
             onChange: (event) => {
               setQuery(event.target.value);
               setOpen(true);
@@ -683,15 +696,20 @@ function App({ store, panelActive = true, onOpenSettings }) {
   React4.useEffect(() => {
     if (auth?.state !== "authorizing") return;
     const deadline = Date.now() + 3e5;
-    const tick = () => {
-      if (Date.now() > deadline) return;
-      if (document.hidden) return;
-      void store.refreshBootstrap();
-    };
-    const timer = window.setInterval(tick, 1e3);
+    let timer = 0;
     const onVis = () => {
       if (!document.hidden) void store.refreshBootstrap();
     };
+    const tick = () => {
+      if (Date.now() > deadline) {
+        window.clearInterval(timer);
+        document.removeEventListener("visibilitychange", onVis);
+        return;
+      }
+      if (document.hidden) return;
+      void store.refreshBootstrap();
+    };
+    timer = window.setInterval(tick, 1e3);
     document.addEventListener("visibilitychange", onVis);
     return () => {
       window.clearInterval(timer);
@@ -700,10 +718,16 @@ function App({ store, panelActive = true, onOpenSettings }) {
   }, [auth?.state, store]);
   React4.useEffect(() => {
     if (!isConnected) {
+      setSelectedId(null);
       setDetail(null);
       setMessages([]);
+      setFolders([]);
+      setJobs([]);
     }
-  }, [isConnected]);
+    if (snap.iamDenied) {
+      setComposeDraft(null);
+    }
+  }, [isConnected, snap.iamDenied]);
   React4.useEffect(() => {
     const nextState = auth?.state ?? null;
     if (prevAuthState.current === "authorizing" && nextState === "connected") {
@@ -919,7 +943,8 @@ function App({ store, panelActive = true, onOpenSettings }) {
         store,
         onClose: () => setComposeDraft(null),
         onJobCreated: (job) => setJobs((prev) => [job, ...prev])
-      }
+      },
+      composeDraft.draftId
     ) : null
   ] });
 }
@@ -949,12 +974,14 @@ function Settings({ store }) {
   const connected = auth?.state === "connected";
   React5.useEffect(() => {
     if (!connected) return;
+    let cancelled = false;
     void (async () => {
       const [sRes, bRes, pRes] = await Promise.all([
         store.apiFetch("/settings"),
         store.apiFetch("/contact-bindings"),
         store.apiFetch("/protected-recipients")
       ]);
+      if (cancelled) return;
       if (sRes.ok) setSettings(sRes.data);
       if (bRes.ok) setBindings(bRes.data.bindings);
       if (pRes.ok) {
@@ -966,6 +993,9 @@ function Settings({ store }) {
         });
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [connected, store]);
   const copy = authCopyFor(auth, snap.iamDenied);
   const lastVerifiedLabel = auth?.lastVerifiedAt && !Number.isNaN(Date.parse(auth.lastVerifiedAt)) ? new Date(auth.lastVerifiedAt).toLocaleString("zh-CN") : "\u5C1A\u672A\u9A8C\u8BC1";
@@ -1001,12 +1031,20 @@ function Settings({ store }) {
     }
   }
   async function removeBinding(normalizedName) {
-    await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: "DELETE" });
+    const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: "DELETE" });
+    if (!res.ok) {
+      setNotice("\u79FB\u9664\u8054\u7CFB\u4EBA\u7ED1\u5B9A\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+      return;
+    }
     const refreshed = await store.apiFetch("/contact-bindings");
     if (refreshed.ok) setBindings(refreshed.data.bindings);
+    setNotice("\u5DF2\u79FB\u9664\u8054\u7CFB\u4EBA\u7ED1\u5B9A");
   }
   async function saveProtected() {
-    if (protectedList.version === null) return;
+    if (protectedList.version === null) {
+      setNotice("\u53D7\u4FDD\u62A4\u540D\u5355\u5F53\u524D\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5148\u91CD\u7F6E\u6216\u5237\u65B0\u540E\u91CD\u8BD5");
+      return;
+    }
     const recipients = protectedList.recipientsText.split(/[\n,;]+/u).map((item) => item.trim()).filter(Boolean);
     const res = await store.apiFetch("/protected-recipients", {
       method: "PUT",
@@ -1027,6 +1065,8 @@ function Settings({ store }) {
     if (res.ok) {
       setProtectedList({ status: res.data.status, version: res.data.version, recipientsText: "", available: true });
       setNotice("\u5DF2\u91CD\u7F6E\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u540D\u5355");
+    } else {
+      setNotice("\u91CD\u7F6E\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u540D\u5355\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     }
   }
   return /* @__PURE__ */ jsxs("div", { className: "fmail-settings", children: [
@@ -1162,7 +1202,7 @@ var list_reader_default = '.fmail-root .fmail-list-scroll {\n  flex: 1;\n  min-h
 var compose_default = '.fmail-root .fmail-compose-panel {\n  position: absolute;\n  inset: 16px;\n  z-index: 20;\n  display: flex;\n  flex-direction: column;\n  border: 1px solid var(--fmail-border);\n  border-radius: var(--fmail-radius);\n  background: var(--fmail-surface);\n  overflow: hidden;\n}\n\n.fmail-root .fmail-compose-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  padding: 10px 14px;\n  border-bottom: 1px solid var(--fmail-border);\n}\n\n.fmail-root .fmail-compose-fields {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  padding: 12px 14px;\n  border-bottom: 1px solid var(--fmail-border);\n}\n\n.fmail-root .fmail-field-row {\n  display: flex;\n  align-items: flex-start;\n  gap: 8px;\n}\n\n.fmail-root .fmail-field-label {\n  width: 56px;\n  flex-shrink: 0;\n  padding-top: 6px;\n  font-size: 12px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-root .fmail-input,\n.fmail-root .fmail-select,\n.fmail-settings .fmail-input {\n  width: 100%;\n  padding: 6px 10px;\n  border-radius: var(--fmail-radius-sm);\n  border: 1px solid var(--fmail-border);\n  background: var(--fmail-bg);\n  color: var(--fmail-text);\n  font-size: 13px;\n}\n\n.fmail-root .fmail-compose-textarea {\n  flex: 1;\n  min-height: 160px;\n  padding: 14px;\n  border: none;\n  resize: none;\n  background: var(--fmail-bg);\n  color: var(--fmail-text);\n  font: inherit;\n  font-size: 13px;\n  line-height: 1.6;\n}\n\n.fmail-root .fmail-compose-foot {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  padding: 10px 14px;\n  border-top: 1px solid var(--fmail-border);\n}\n\n.fmail-root .fmail-picker {\n  position: relative;\n  flex: 1;\n  min-width: 0;\n}\n\n.fmail-root .fmail-chip-list {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 4px;\n  align-items: center;\n  padding: 4px;\n  border: 1px solid var(--fmail-border);\n  border-radius: var(--fmail-radius-sm);\n  background: var(--fmail-bg);\n}\n\n.fmail-root .fmail-chip {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  padding: 2px 8px;\n  border-radius: 999px;\n  font-size: 12px;\n  background: var(--fmail-surface-subtle);\n  border: 1px solid var(--fmail-border);\n}\n\n.fmail-root .fmail-chip-input {\n  flex: 1;\n  min-width: 140px;\n  border: none;\n  background: transparent;\n  color: var(--fmail-text);\n  font-size: 13px;\n  padding: 2px 4px;\n}\n\n.fmail-root .fmail-suggest-menu {\n  position: absolute;\n  left: 0;\n  right: 0;\n  top: 100%;\n  margin-top: 4px;\n  max-height: 240px;\n  overflow: auto;\n  z-index: 30;\n  border: 1px solid var(--fmail-border);\n  border-radius: var(--fmail-radius-sm);\n  background: var(--fmail-surface);\n}\n\n.fmail-root .fmail-suggest-item {\n  width: 100%;\n  text-align: left;\n  padding: 8px 10px;\n  border: none;\n  border-bottom: 1px solid var(--fmail-border);\n  background: transparent;\n  color: var(--fmail-text);\n  cursor: pointer;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n}\n\n.fmail-root .fmail-suggest-item[data-active="true"],\n.fmail-root .fmail-suggest-item:hover {\n  background: var(--fmail-surface-subtle);\n}\n';
 
 // src/ui/styles/overlays.css
-var overlays_default = ".fmail-root .fmail-modal-backdrop {\n  position: absolute;\n  inset: 0;\n  z-index: 40;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 16px;\n  background: color-mix(in srgb, var(--dsw-text-primary) 35%, transparent);\n}\n\n.fmail-root .fmail-modal {\n  width: min(480px, 100%);\n  padding: 20px;\n  border-radius: var(--fmail-radius);\n  border: 1px solid var(--fmail-border);\n  background: var(--fmail-surface);\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n}\n\n.fmail-root .fmail-job-bar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n  padding: 8px 12px;\n  border-radius: var(--fmail-radius-sm);\n  border: 1px solid var(--fmail-border);\n  background: var(--fmail-surface-subtle);\n  font-size: 13px;\n}\n\n.fmail-root .fmail-danger-note {\n  padding: 8px 10px;\n  border-radius: var(--fmail-radius-sm);\n  background: var(--fmail-danger-bg);\n  color: var(--fmail-danger-text);\n  font-size: 12px;\n}\n\n.fmail-root .fmail-skeleton-line {\n  height: 14px;\n  border-radius: 4px;\n  background: var(--fmail-surface-subtle);\n}\n";
+var overlays_default = ".fmail-root .fmail-modal-backdrop {\n  position: absolute;\n  inset: 0;\n  z-index: 40;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 16px;\n  background: color-mix(in srgb, var(--fmail-text) 35%, transparent);\n}\n\n.fmail-root .fmail-modal {\n  width: min(480px, 100%);\n  padding: 20px;\n  border-radius: var(--fmail-radius);\n  border: 1px solid var(--fmail-border);\n  background: var(--fmail-surface);\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n}\n\n.fmail-root .fmail-job-bar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n  padding: 8px 12px;\n  border-radius: var(--fmail-radius-sm);\n  border: 1px solid var(--fmail-border);\n  background: var(--fmail-surface-subtle);\n  font-size: 13px;\n}\n\n.fmail-root .fmail-danger-note {\n  padding: 8px 10px;\n  border-radius: var(--fmail-radius-sm);\n  background: var(--fmail-danger-bg);\n  color: var(--fmail-danger-text);\n  font-size: 12px;\n}\n\n.fmail-root .fmail-skeleton-line {\n  height: 14px;\n  border-radius: 4px;\n  background: var(--fmail-surface-subtle);\n}\n";
 
 // src/client.ts
 var PLUGIN_ID = "@heluo/forge-plugin-mail";
@@ -1281,7 +1321,9 @@ function createMailStore(apiBase = API_PREFIX) {
     getSnapshot: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     refreshBootstrap,
     startAuth,
@@ -1318,16 +1360,19 @@ function apply(ctx) {
     title: "\u5C0F\u539F\u90AE\u4EF6",
     render: () => React6.createElement(Settings, { store })
   });
+  function SidebarExpiredBadge() {
+    const [snap, setSnap] = React6.useState(() => store.getSnapshot());
+    React6.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
+    const auth = snap.bootstrap?.auth;
+    if (auth?.state === "needs-login" && auth.reason === "session-expired") {
+      return React6.createElement("span", { className: "fmail-badge" }, "\u9700\u9A8C\u8BC1");
+    }
+    return null;
+  }
   try {
     register("sidebar.panellist.trailing", {
       id: MAIN_PANEL_KEY,
-      render: () => {
-        const auth = store.getSnapshot().bootstrap?.auth;
-        if (auth?.state === "needs-login" && auth.reason === "session-expired") {
-          return React6.createElement("span", { className: "fmail-badge" }, "\u9700\u9A8C\u8BC1");
-        }
-        return null;
-      }
+      render: () => React6.createElement(SidebarExpiredBadge)
     });
   } catch {
   }

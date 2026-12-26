@@ -57,7 +57,10 @@ export function appendAuditEvent(db, event) {
   if (!accountId || !actorEvent || !action || !outcome) {
     throw new Error('MAIL_AUDIT_INVALID: accountId, actorEvent, action, outcome are required');
   }
-  const at = typeof event.at === 'string' && event.at ? event.at : toIsoUtc();
+  const at = event.at === undefined || event.at === null ? toIsoUtc() : event.at;
+  if (typeof at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(at)) {
+    throw new Error('MAIL_AUDIT_INVALID: at must be an ISO-8601 UTC timestamp');
+  }
   const code = assertSafeToken('code', event.code);
   const jobId = assertSafeToken('jobId', event.jobId);
   const draftId = assertSafeToken('draftId', event.draftId);

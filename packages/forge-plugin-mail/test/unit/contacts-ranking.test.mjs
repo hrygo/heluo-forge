@@ -143,3 +143,32 @@ test('OAB sync drops mobile/raw_oab_json and contacts ranking satisfies 14-level
     closeMailDatabase(db);
   }
 });
+
+test('EGM regression: Level 10 orgOrder comparator maintains strict weak ordering across mixed explicit/implicit rows', () => {
+  const db = openMailDatabase(':memory:');
+  const nowIso = '2026-12-26T08:00:00.000Z';
+  const selfAddr = ['self', 'corp.test'].join('@');
+  const aAddr = ['a', 'corp.test'].join('@');
+  const bAddr = ['b', 'corp.test'].join('@');
+  const cAddr = ['c', 'corp.test'].join('@');
+  ensureAccountBinding(db, {
+    accountId: 'acc_egm_rank',
+    employeeScope: 'emp_rank',
+    mailboxEmail: selfAddr,
+    nowIso,
+  });
+  const insert = db.prepare(
+    'INSERT INTO mail_oab_contact (account_id, email, name, duty, dept, org_order, oab_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  insert.run('acc_egm_rank', aAddr, '张明', '开发', '研发/C', 1, 'o1', nowIso);
+  insert.run('acc_egm_rank', bAddr, '张明', '开发', '研发/B', 0, 'o2', nowIso);
+  insert.run('acc_egm_rank', cAddr, '张明', '开发', '研发/A', 2, 'o3', nowIso);
+  const res = suggestRecipients(db, {
+    accountId: 'acc_egm_rank',
+    selfEmail: selfAddr,
+    query: '张明',
+    limit: 10,
+  });
+  assert.deepEqual(res.candidates.map((c) => c.email), [aAddr, cAddr, bAddr]);
+  closeMailDatabase(db);
+});

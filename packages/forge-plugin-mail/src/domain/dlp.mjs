@@ -99,6 +99,22 @@ export function evaluateDraftDlp({ policy, subject, text }) {
     };
   }
 
+  if (
+    result.ruleSetVersion !== undefined
+    && (typeof result.ruleSetVersion !== 'string'
+      || !/^sha256:[0-9a-f]{64}$/u.test(result.ruleSetVersion)
+      || result.ruleSetVersion !== info.ruleSetVersion)
+  ) {
+    return {
+      outcome: 'unavailable',
+      code: 'SAFETY_UNAVAILABLE',
+      ruleSetVersion: info.ruleSetVersion,
+      hitCodes: ['policy-version-mismatch'],
+      confirmFindings: [],
+      softCounts: {},
+    };
+  }
+
   const skipped = Array.isArray(result.skipped) ? result.skipped : [];
   if (result.truncated === true || skipped.length > 0) {
     const reasons = skipped

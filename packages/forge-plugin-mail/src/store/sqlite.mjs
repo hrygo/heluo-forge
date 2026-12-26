@@ -147,7 +147,9 @@ export function migrateDatabase(db) {
 export function ensureAccountBinding(db, { accountId, employeeScope, mailboxEmail, nowIso = toIsoUtc() }) {
   return withImmediateTransaction(db, () => {
     const normalizedEmail = String(mailboxEmail).trim().toLowerCase();
-    const existing = db.prepare('SELECT account_id, active FROM account_binding WHERE account_id = ?').get(accountId);
+    const existing = db.prepare(
+      'SELECT account_id, employee_scope, mailbox_email, active FROM account_binding WHERE account_id = ?',
+    ).get(accountId);
     if (!existing) {
       db.prepare(
         `INSERT INTO account_binding (account_id, employee_scope, mailbox_email, bound_at, active, unbound_at)
@@ -155,8 +157,10 @@ export function ensureAccountBinding(db, { accountId, employeeScope, mailboxEmai
       ).run(accountId, employeeScope, normalizedEmail, nowIso);
     } else if (existing.active !== 1) {
       db.prepare(
-        'UPDATE account_binding SET active = 1, unbound_at = NULL, mailbox_email = ?, bound_at = ? WHERE account_id = ?',
-      ).run(normalizedEmail, nowIso, accountId);
+        'UPDATE account_binding SET active = 1, unbound_at = NULL, employee_scope = ?, mailbox_email = ?, bound_at = ? WHERE account_id = ?',
+      ).run(employeeScope, normalizedEmail, nowIso, accountId);
+    } else if (existing.employee_scope !== employeeScope || existing.mailbox_email !== normalizedEmail) {
+      throw new MailStoreError('ACCOUNT_BINDING_MISMATCH', 'Active account binding does not match principal identity');
     }
 
     db.prepare(

@@ -90,3 +90,20 @@ test('coremail-channel returns tickets only over private IPC and clamps unknown 
   assert.equal(byId.get('ab1').ok, true);
   assert.equal(byId.get('cp1').ok, true);
 });
+
+test('EGM regression: coremail-channel rejects control chars and suffix-bypass domains', async () => {
+  const channel = createCoremailChannel({ getEmailDomain: () => 'corp.test' });
+  channel.serve({
+    authenticate: async () => ({ ok: true, sid: 's', cookieString: 'a=1', auth: null }),
+    abort: async () => {},
+    clearPartition: async () => ({ ok: true }),
+  });
+  const child = makeChildHandle();
+  channel.attach(child);
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'authenticate', id: 'req-ctrl', mode: 'interactive', accountHash: HASH, canonicalEmail: addr('alice\0', 'corp.test') });
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'authenticate', id: 'req-suffix', mode: 'interactive', accountHash: HASH, canonicalEmail: addr('alice', 'evilcorp.test') });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(child.sent.length, 2);
+  assert.equal(child.sent[0].code, COREMAIL_AUTH_CODES.INVALID_REQUEST);
+  assert.equal(child.sent[1].code, COREMAIL_AUTH_CODES.INVALID_REQUEST);
+});

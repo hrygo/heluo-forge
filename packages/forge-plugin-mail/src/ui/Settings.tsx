@@ -36,12 +36,14 @@ export function Settings({ store }: SettingsProps) {
 
   React.useEffect(() => {
     if (!connected) return;
+    let cancelled = false;
     void (async () => {
       const [sRes, bRes, pRes] = await Promise.all([
         store.apiFetch<MailSettings>('/settings'),
         store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings'),
         store.apiFetch<{ status: string; version: number | null; recipients: string[]; available: boolean }>('/protected-recipients'),
       ]);
+      if (cancelled) return;
       if (sRes.ok) setSettings(sRes.data);
       if (bRes.ok) setBindings(bRes.data.bindings);
       if (pRes.ok) {
@@ -53,6 +55,9 @@ export function Settings({ store }: SettingsProps) {
         });
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [connected, store]);
 
   const copy = authCopyFor(auth, snap.iamDenied);
@@ -94,13 +99,21 @@ export function Settings({ store }: SettingsProps) {
   }
 
   async function removeBinding(normalizedName: string) {
-    await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: 'DELETE' });
+    const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: 'DELETE' });
+    if (!res.ok) {
+      setNotice('移除联系人绑定失败，请稍后重试');
+      return;
+    }
     const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
     if (refreshed.ok) setBindings(refreshed.data.bindings);
+    setNotice('已移除联系人绑定');
   }
 
   async function saveProtected() {
-    if (protectedList.version === null) return;
+    if (protectedList.version === null) {
+      setNotice('受保护名单当前不可用，请先重置或刷新后重试');
+      return;
+    }
     const recipients = protectedList.recipientsText
       .split(/[\n,;]+/u)
       .map((item) => item.trim())
@@ -125,6 +138,8 @@ export function Settings({ store }: SettingsProps) {
     if (res.ok) {
       setProtectedList({ status: res.data.status, version: res.data.version, recipientsText: '', available: true });
       setNotice('已重置受保护收件人名单');
+    } else {
+      setNotice('重置受保护收件人名单失败，请稍后重试');
     }
   }
 

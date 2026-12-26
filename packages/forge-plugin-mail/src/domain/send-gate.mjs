@@ -113,7 +113,7 @@ export function submitDraftSend(db, {
   }
 
   const nowIso = toIsoUtc(nowMs);
-  return withImmediateTransaction(db, () => {
+  const outcome = withImmediateTransaction(db, () => {
     const existingByKey = db.prepare(
       'SELECT job_id, draft_id, digest, state, cancel_before FROM mail_send_job WHERE account_id = ? AND idempotency_key = ?',
     ).get(accountId, idempotencyKey);
@@ -158,7 +158,7 @@ export function submitDraftSend(db, {
         draftId,
         digest: draft.draft_digest.slice(0, 23),
       });
-      throw new MailError('SAFETY_UNAVAILABLE');
+      return { throwError: new MailError('SAFETY_UNAVAILABLE') };
     }
 
     const dlp = evaluateDraftDlp({
@@ -195,7 +195,7 @@ export function submitDraftSend(db, {
         digest: draft.draft_digest.slice(0, 23),
         ruleSetVersion: dlp.ruleSetVersion,
       });
-      throw new MailError('SAFETY_UNAVAILABLE');
+      return { throwError: new MailError('SAFETY_UNAVAILABLE') };
     }
 
     if (dlp.outcome === 'block') {
@@ -211,7 +211,7 @@ export function submitDraftSend(db, {
         count: dlp.hitCodes.length,
         ruleSetVersion: dlp.ruleSetVersion,
       });
-      throw new MailError('DLP_BLOCKED', { details: { ruleIds: dlp.hitCodes } });
+      return { throwError: new MailError('DLP_BLOCKED', { details: { ruleIds: dlp.hitCodes } }) };
     }
 
     const protectedSet = new Set(protectedPolicy.recipients);
@@ -285,6 +285,8 @@ export function submitDraftSend(db, {
     });
     return { kind: 'job', ...job };
   });
+  if (outcome?.throwError) throw outcome.throwError;
+  return outcome;
 }
 
 /**
@@ -306,7 +308,7 @@ export function confirmSend(db, {
   }
   const nowIso = toIsoUtc(nowMs);
 
-  return withImmediateTransaction(db, () => {
+  const outcome = withImmediateTransaction(db, () => {
     const existingByKey = db.prepare(
       'SELECT job_id, confirmation_id, state, cancel_before FROM mail_send_job WHERE account_id = ? AND idempotency_key = ?',
     ).get(accountId, idempotencyKey);
@@ -333,7 +335,7 @@ export function confirmSend(db, {
       db.prepare(
         "UPDATE mail_send_confirmation SET state = 'expired' WHERE account_id = ? AND confirmation_id = ?",
       ).run(accountId, confirmationId);
-      throw new MailError('CONFIRMATION_STALE');
+      return { throwError: new MailError('CONFIRMATION_STALE') };
     }
     if (conf.digest !== expectedDigest) {
       throw new MailError('CONFIRMATION_STALE');
@@ -393,6 +395,8 @@ export function confirmSend(db, {
       nowMs,
     });
   });
+  if (outcome?.throwError) throw outcome.throwError;
+  return outcome;
 }
 
 export function cancelConfirmation(db, { accountId, confirmationId, nowIso = toIsoUtc() }) {

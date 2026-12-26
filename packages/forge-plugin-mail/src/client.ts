@@ -135,7 +135,9 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
     getSnapshot: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     refreshBootstrap,
     startAuth,
@@ -188,16 +190,20 @@ export function apply(ctx: SlotContext): void {
   });
 
   // Optional trailing badge slot — gracefully ignored if host omits it.
+  function SidebarExpiredBadge() {
+    const [snap, setSnap] = React.useState(() => store.getSnapshot());
+    React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
+    const auth = snap.bootstrap?.auth;
+    if (auth?.state === 'needs-login' && auth.reason === 'session-expired') {
+      return React.createElement('span', { className: 'fmail-badge' }, '需验证');
+    }
+    return null;
+  }
+
   try {
     register('sidebar.panellist.trailing', {
       id: MAIN_PANEL_KEY,
-      render: () => {
-        const auth = store.getSnapshot().bootstrap?.auth;
-        if (auth?.state === 'needs-login' && auth.reason === 'session-expired') {
-          return React.createElement('span', { className: 'fmail-badge' }, '需验证');
-        }
-        return null;
-      },
+      render: () => React.createElement(SidebarExpiredBadge),
     });
   } catch {
     // Optional slot unavailable on this host.

@@ -29,7 +29,7 @@ function normalizeEmailForDomain(rawEmail, emailDomain) {
   if (typeof rawEmail !== 'string' || typeof emailDomain !== 'string') return null;
   const domain = emailDomain.trim().toLowerCase();
   const email = rawEmail.trim().toLowerCase();
-  if (!domain || !email || /\s/u.test(email)) return null;
+  if (!domain || !email || /[\u0000-\u001f\u007f\s]/u.test(email)) return null;
   const parts = email.split('@');
   if (parts.length !== 2 || !parts[0] || parts[1] !== domain) return null;
   return email;

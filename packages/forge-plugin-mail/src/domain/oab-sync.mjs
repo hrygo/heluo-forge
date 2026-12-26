@@ -6,6 +6,7 @@
  */
 import { normalizeEmailAddress } from '../config.mjs';
 import { appendAuditEvent } from './audit.mjs';
+import { clearContactsCache } from './contacts-ranking.mjs';
 import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 
 const inFlightByAccount = new Map();
@@ -38,6 +39,7 @@ export async function syncOabContacts({
 
   const run = (async () => {
     const collected = [];
+    let completedFullSync = false;
     let cursor = null;
     for (let page = 0; page < maxPages; page += 1) {
       const response = await transport.listDirectoryContacts({ accountId, cursor });
@@ -56,7 +58,10 @@ export async function syncOabContacts({
           oabId: String(raw?.oabId ?? raw?.oab_id ?? '').trim().slice(0, 120),
         });
       }
-      if (!response?.nextCursor || response.nextCursor === cursor) break;
+      if (!response?.nextCursor || response.nextCursor === cursor) {
+        completedFullSync = !response?.nextCursor;
+        break;
+      }
       cursor = response.nextCursor;
     }
 
@@ -84,6 +89,14 @@ export async function syncOabContacts({
           nowIso,
         );
       }
+      if (completedFullSync && collected.length > 0) {
+        const syncedEmails = new Set(collected.map((c) => c.email));
+        const existingRows = db.prepare('SELECT email FROM mail_oab_contact WHERE account_id = ?').all(accountId);
+        const removeStmt = db.prepare('DELETE FROM mail_oab_contact WHERE account_id = ? AND email = ?');
+        for (const row of existingRows) {
+          if (!syncedEmails.has(row.email)) removeStmt.run(accountId, row.email);
+        }
+      }
       appendAuditEvent(db, {
         at: nowIso,
         accountId,
@@ -94,6 +107,7 @@ export async function syncOabContacts({
       });
     });
 
+    clearContactsCache(accountId);
     return { started: true, syncedCount: collected.length, updatedAt: nowIso };
   })();
 

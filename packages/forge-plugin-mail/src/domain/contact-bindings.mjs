@@ -6,6 +6,7 @@ import { normalizeEmailAddress } from '../config.mjs';
 import { MailError } from '../transport/error-map.mjs';
 import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 import { appendAuditEvent } from './audit.mjs';
+import { clearContactsCache } from './contacts-ranking.mjs';
 
 export function normalizeBindingName(displayName) {
   return String(displayName ?? '')
@@ -62,6 +63,7 @@ export function upsertContactBinding(db, { accountId, displayName, email, nowIso
       count: 1,
     });
 
+    clearContactsCache(accountId);
     return {
       normalizedName,
       displayName: cleanDisplay,
@@ -89,6 +91,7 @@ export function deleteContactBinding(db, { accountId, normalizedName, nowIso = t
       outcome: deleted ? 'ok' : 'not_found',
       count: deleted ? 1 : 0,
     });
+    if (deleted) clearContactsCache(accountId);
     return { deleted };
   });
 }

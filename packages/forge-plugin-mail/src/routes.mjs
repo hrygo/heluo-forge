@@ -31,7 +31,6 @@ export const MAX_REQUEST_BODY_BYTES = 512 * 1024;
 export const CSRF_HEADER = 'x-heluo-mail';
 
 const FORBIDDEN_OVERRIDE_KEYS = new Set(['accountId', 'account_id', 'employeeId', 'employee_id', 'employeeScope', 'principal']);
-const syncInFlightByAccount = new Set();
 
 function writeJson(res, status, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
@@ -41,6 +40,14 @@ function writeJson(res, status, payload, extraHeaders = {}) {
     ...extraHeaders,
   });
   res.end(body);
+}
+
+function safeDecodeParam(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new MailError('INVALID_INPUT', { details: { field: 'path' } });
+  }
 }
 
 function readHeader(req, name) {
@@ -54,9 +61,10 @@ function isSameOriginMutation(req) {
   const origin = readHeader(req, 'origin');
   const host = readHeader(req, 'host');
   if (origin) {
+    if (!host) return false;
     try {
       const parsed = new URL(origin);
-      if (host && parsed.host !== host) return false;
+      if (parsed.host !== host) return false;
     } catch {
       return false;
     }
@@ -83,6 +91,9 @@ async function readJsonBody(req) {
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (raw === '') return {};
+  if (!contentType.includes('application/json')) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'content-type' } });
+  }
   let parsed;
   try {
     parsed = JSON.parse(raw);
@@ -234,6 +245,7 @@ export function createMailApiHandler({
   onIdentitySeen = () => {},
   clock = () => Date.now(),
 }) {
+  const syncInFlightByAccount = new Set();
   function requireBoundAccount(identity) {
     if (!identity.ok) {
       throw new MailError('MAIL_NOT_BOUND', { details: { reason: identity.reason } });
@@ -428,6 +440,9 @@ export function createMailApiHandler({
 
       // 1. GET /bootstrap
       if (method === 'GET' && pathname === '/bootstrap') {
+        if (typeof authController.ensureRestored === 'function') {
+          await authController.ensureRestored(identity);
+        }
         const auth = authController.getAuthSnapshot(identity);
         const bound = auth.state === 'connected';
         if (bound && identity.ok) {
@@ -559,7 +574,7 @@ export function createMailApiHandler({
       // 7. GET /messages/:id
       const msgMatch = /^\/messages\/([^/]+)$/u.exec(pathname);
       if (method === 'GET' && msgMatch) {
-        const messageId = decodeURIComponent(msgMatch[1]);
+        const messageId = safeDecodeParam(msgMatch[1]);
         const row = db.prepare(
           'SELECT * FROM mail_message WHERE account_id = ? AND message_id = ?',
         ).get(accountId, messageId);
@@ -608,13 +623,13 @@ export function createMailApiHandler({
       // 10. GET /drafts/:id
       const draftMatch = /^\/drafts\/([^/]+)$/u.exec(pathname);
       if (method === 'GET' && draftMatch) {
-        const draftId = decodeURIComponent(draftMatch[1]);
+        const draftId = safeDecodeParam(draftMatch[1]);
         return writeJson(res, 200, getDraft(db, { accountId, draftId }));
       }
 
       // 11. PATCH /drafts/:id
       if (method === 'PATCH' && draftMatch) {
-        const draftId = decodeURIComponent(draftMatch[1]);
+        const draftId = safeDecodeParam(draftMatch[1]);
         const body = await readJsonBody(req);
         assertOnlyKeys(body, new Set(['expectedRevision', 'patch']));
         const updated = reviseDraft(db, {
@@ -631,7 +646,7 @@ export function createMailApiHandler({
       // 12. POST /drafts/:id/cancel
       const draftCancelMatch = /^\/drafts\/([^/]+)\/cancel$/u.exec(pathname);
       if (method === 'POST' && draftCancelMatch) {
-        const draftId = decodeURIComponent(draftCancelMatch[1]);
+        const draftId = safeDecodeParam(draftCancelMatch[1]);
         const body = await readJsonBody(req);
         assertOnlyKeys(body, new Set(['expectedRevision']));
         return writeJson(res, 200, softCancelDraft(db, {
@@ -645,7 +660,7 @@ export function createMailApiHandler({
       // 13. POST /drafts/:id/send
       const draftSendMatch = /^\/drafts\/([^/]+)\/send$/u.exec(pathname);
       if (method === 'POST' && draftSendMatch) {
-        const draftId = decodeURIComponent(draftSendMatch[1]);
+        const draftId = safeDecodeParam(draftSendMatch[1]);
         const body = await readJsonBody(req);
         if (Object.hasOwn(body, 'confirmationId')) {
           throw new MailError('INVALID_INPUT', { details: { field: 'confirmationId' } });
@@ -667,7 +682,7 @@ export function createMailApiHandler({
       // 14. POST /confirmations/:id/confirm
       const confConfirmMatch = /^\/confirmations\/([^/]+)\/confirm$/u.exec(pathname);
       if (method === 'POST' && confConfirmMatch) {
-        const confirmationId = decodeURIComponent(confConfirmMatch[1]);
+        const confirmationId = safeDecodeParam(confConfirmMatch[1]);
         const body = await readJsonBody(req);
         assertOnlyKeys(body, new Set(['expectedDigest', 'idempotencyKey']));
         const job = confirmSend(db, {
@@ -684,7 +699,7 @@ export function createMailApiHandler({
       // 15. POST /confirmations/:id/cancel
       const confCancelMatch = /^\/confirmations\/([^/]+)\/cancel$/u.exec(pathname);
       if (method === 'POST' && confCancelMatch) {
-        const confirmationId = decodeURIComponent(confCancelMatch[1]);
+        const confirmationId = safeDecodeParam(confCancelMatch[1]);
         const body = await readJsonBody(req);
         assertOnlyKeys(body, new Set());
         return writeJson(res, 200, cancelConfirmation(db, {
@@ -707,7 +722,7 @@ export function createMailApiHandler({
       // 17. GET /send-jobs/:id
       const jobMatch = /^\/send-jobs\/([^/]+)$/u.exec(pathname);
       if (method === 'GET' && jobMatch) {
-        const jobId = decodeURIComponent(jobMatch[1]);
+        const jobId = safeDecodeParam(jobMatch[1]);
         const snapshot = getSendJob(db, { accountId, jobId });
         return writeJson(res, snapshot.state === 'sent_unknown' ? 202 : 200, snapshot);
       }
@@ -715,7 +730,7 @@ export function createMailApiHandler({
       // 18. POST /send-jobs/:id/cancel
       const jobCancelMatch = /^\/send-jobs\/([^/]+)\/cancel$/u.exec(pathname);
       if (method === 'POST' && jobCancelMatch) {
-        const jobId = decodeURIComponent(jobCancelMatch[1]);
+        const jobId = safeDecodeParam(jobCancelMatch[1]);
         const body = await readJsonBody(req);
         assertOnlyKeys(body, new Set());
         return writeJson(res, 200, cancelSendJob(db, { accountId, jobId, clock }));
@@ -724,7 +739,7 @@ export function createMailApiHandler({
       // 19. POST /send-jobs/:id/reconcile
       const jobReconcileMatch = /^\/send-jobs\/([^/]+)\/reconcile$/u.exec(pathname);
       if (method === 'POST' && jobReconcileMatch) {
-        const jobId = decodeURIComponent(jobReconcileMatch[1]);
+        const jobId = safeDecodeParam(jobReconcileMatch[1]);
         const body = await readJsonBody(req);
         assertOnlyKeys(body, new Set());
         const result = await reconcileSendJob({
@@ -774,7 +789,7 @@ export function createMailApiHandler({
       // 23. DELETE /contact-bindings/:normalizedName
       const bindingDelMatch = /^\/contact-bindings\/([^/]+)$/u.exec(pathname);
       if (method === 'DELETE' && bindingDelMatch) {
-        const normalizedName = decodeURIComponent(bindingDelMatch[1]);
+        const normalizedName = safeDecodeParam(bindingDelMatch[1]);
         return writeJson(res, 200, deleteContactBinding(db, {
           accountId,
           normalizedName,

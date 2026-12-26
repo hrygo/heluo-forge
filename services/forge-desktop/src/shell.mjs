@@ -148,6 +148,7 @@ export function startShell(electron, options) {
 
   function cancelIamLogin() {
     signInEpoch += 1;
+    coremailLogin?.abortAll();
     return iamLogin?.cancel();
   }
 

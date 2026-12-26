@@ -330,8 +330,11 @@ function compareCandidates(a, b) {
   if (a.hasOrg !== b.hasOrg) return b.hasOrg - a.hasOrg;
   // 9. orgDistance ASC
   if (a.orgDistance !== b.orgDistance) return a.orgDistance - b.orgDistance;
-  // 10. orgOrder ASC (explicit numeric order first, else dept UTF-16 ascending)
-  if (a.hasExplicitOrgOrder && b.hasExplicitOrgOrder && a.orgOrder !== b.orgOrder) {
+  // 10. orgOrder ASC (explicit numeric order strictly partitioned ahead of implicit, then dept UTF-16)
+  if (a.hasExplicitOrgOrder !== b.hasExplicitOrgOrder) {
+    return a.hasExplicitOrgOrder ? -1 : 1;
+  }
+  if (a.hasExplicitOrgOrder && a.orgOrder !== b.orgOrder) {
     return a.orgOrder - b.orgOrder;
   }
   const deptCmp = compareTextUtf16(a.dept, b.dept);

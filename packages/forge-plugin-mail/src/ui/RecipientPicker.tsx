@@ -50,13 +50,21 @@ export function RecipientPicker({
   const [composing, setComposing] = React.useState(false);
   const [candidates, setCandidates] = React.useState<SuggestCandidate[]>([]);
   const [activeIndex, setActiveIndex] = React.useState(0);
+  const requestSeqRef = React.useRef(0);
+  const blurTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => () => {
+    if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+  }, []);
 
   const loadSuggestions = React.useCallback(async (q: string) => {
+    const seq = ++requestSeqRef.current;
     const params = new URLSearchParams();
     if (q.trim()) params.set('query', q.trim());
     params.set('limit', '20');
     if (contextEmails.length > 0) params.set('context', contextEmails.slice(0, 20).join(','));
     const res = await store.apiFetch<{ candidates: SuggestCandidate[] }>(`/contacts/suggest?${params.toString()}`);
+    if (seq !== requestSeqRef.current) return;
     if (res.ok) {
       setCandidates(res.data.candidates.filter((c) => !values.includes(c.email)));
       setActiveIndex(0);
@@ -135,7 +143,13 @@ export function RecipientPicker({
             aria-autocomplete="list"
             aria-expanded={open && candidates.length > 0}
             onFocus={() => setOpen(true)}
-            onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+            onBlur={() => {
+              if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+              blurTimerRef.current = window.setTimeout(() => {
+                blurTimerRef.current = null;
+                setOpen(false);
+              }, 150);
+            }}
             onChange={(event) => {
               setQuery(event.target.value);
               setOpen(true);

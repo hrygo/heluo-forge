@@ -87,26 +87,30 @@ export async function reconcileSendJob({
 
     return withImmediateTransaction(db, () => {
       if (matchedServerMessageId !== null) {
-        db.prepare(
-          `INSERT OR IGNORE INTO mail_sent_evidence (account_id, job_id, kind, server_message_id, observed_at)
-           VALUES (?, ?, 'sent_lookup', ?, ?)`,
-        ).run(accountId, jobId, matchedServerMessageId, checkedAt);
-        db.prepare(
+        const upd = db.prepare(
           `UPDATE mail_send_job
            SET state = 'sent', error_code = NULL, sent_at = ?, reconcile_checked_at = ?, updated_at = ?
            WHERE account_id = ? AND job_id = ? AND state = 'sent_unknown'`,
         ).run(checkedAt, checkedAt, checkedAt, accountId, jobId);
-        appendAuditEvent(db, {
-          at: checkedAt,
-          accountId,
-          actorEvent: 'user',
-          action: 'send_job.reconcile',
-          outcome: 'sent',
-          jobId,
-          draftId: job.draft_id,
-          digest: job.digest.slice(0, 23),
-        });
-        return { state: 'sent', evidence: 'sent_lookup', checkedAt };
+        if (Number(upd.changes ?? 0) === 1) {
+          db.prepare(
+            `INSERT OR IGNORE INTO mail_sent_evidence (account_id, job_id, kind, server_message_id, observed_at)
+             VALUES (?, ?, 'sent_lookup', ?, ?)`,
+          ).run(accountId, jobId, matchedServerMessageId, checkedAt);
+          appendAuditEvent(db, {
+            at: checkedAt,
+            accountId,
+            actorEvent: 'user',
+            action: 'send_job.reconcile',
+            outcome: 'sent',
+            jobId,
+            draftId: job.draft_id,
+            digest: job.digest.slice(0, 23),
+          });
+          return { state: 'sent', evidence: 'sent_lookup', checkedAt };
+        }
+        const latest = db.prepare('SELECT state FROM mail_send_job WHERE account_id = ? AND job_id = ?').get(accountId, jobId);
+        return { state: latest?.state ?? job.state, evidence: null, checkedAt };
       }
 
       db.prepare(

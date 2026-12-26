@@ -7,7 +7,7 @@
  */
 import { join } from 'node:path';
 
-import { validateEnterpriseConfig } from './config.mjs';
+import { computeAccountHash, validateEnterpriseConfig } from './config.mjs';
 import { clearAllContactsCaches } from './domain/contacts-ranking.mjs';
 import { createSendCoordinator, recoverOnStartup } from './domain/send-coordinator.mjs';
 import { createMailApiHandler, MAIL_API_PREFIX } from './routes.mjs';
@@ -38,12 +38,14 @@ function pickService(ctx, serviceName) {
   return null;
 }
 
-function createAuthStateController({ getMailConfig, getTransport, db, clock, onReset }) {
+function createAuthStateController({ getMailConfig, getTransport, db, clock, onConnected = () => {}, onSessionExpired = () => {}, onReset }) {
   let activeKey = null; // `${issuer}:${subject}:${canonicalEmail}`
   let state = 'needs-login';
   let reason = 'initial';
   let lastVerifiedAt = null;
   let inFlightPromise = null;
+  let restoreInFlight = null;
+  let restoredAttemptedForKey = null;
 
   function reset(nextReason = 'initial') {
     activeKey = null;
@@ -51,6 +53,8 @@ function createAuthStateController({ getMailConfig, getTransport, db, clock, onR
     reason = nextReason;
     lastVerifiedAt = null;
     inFlightPromise = null;
+    restoreInFlight = null;
+    restoredAttemptedForKey = null;
     clearAllContactsCaches();
     onReset();
   }
@@ -137,6 +141,7 @@ function createAuthStateController({ getMailConfig, getTransport, db, clock, onR
             mailboxEmail: identity.canonicalEmail,
             nowIso: lastVerifiedAt,
           });
+          onConnected();
         } else if (res?.code === 'AUTH_ACCOUNT_MISMATCH') {
           state = 'unavailable';
           reason = 'account-mismatch';
@@ -184,19 +189,57 @@ function createAuthStateController({ getMailConfig, getTransport, db, clock, onR
     return getAuthSnapshot(identity);
   }
 
+  async function ensureRestored(identity) {
+    syncPrincipal(identity);
+    if (!identity.ok || state !== 'needs-login' || reason !== 'initial') return;
+    if (restoredAttemptedForKey === activeKey) return;
+    const transport = getTransport();
+    if (typeof transport?.restoreSession !== 'function') return;
+    if (restoreInFlight) return restoreInFlight;
+    const keyAtStart = activeKey;
+    restoredAttemptedForKey = keyAtStart;
+    restoreInFlight = Promise.resolve()
+      .then(() => transport.restoreSession(identity.accountHash))
+      .then((loaded) => {
+        if (activeKey !== keyAtStart) return;
+        if (loaded?.status === 'ok' && loaded.session) {
+          state = 'connected';
+          reason = null;
+          lastVerifiedAt = loaded.session.updatedAt ?? toIsoUtc(clock());
+          ensureAccountBinding(db, {
+            accountId: identity.accountId,
+            employeeScope: identity.employeeScope,
+            mailboxEmail: identity.canonicalEmail,
+            nowIso: lastVerifiedAt,
+          });
+          onConnected();
+        }
+      })
+      .catch(() => {
+        // Fail closed into needs-login.
+      })
+      .finally(() => {
+        if (activeKey === keyAtStart) restoreInFlight = null;
+      });
+    return restoreInFlight;
+  }
+
   return {
     getAuthSnapshot,
+    ensureRestored,
     startLogin,
     cancelLogin,
     markConnected(verifiedAt) {
       state = 'connected';
       reason = null;
       lastVerifiedAt = verifiedAt;
+      onConnected();
     },
     markSessionExpired() {
       state = 'needs-login';
       reason = 'session-expired';
       clearAllContactsCaches();
+      onSessionExpired();
     },
     markVerified(verifiedAt) {
       lastVerifiedAt = verifiedAt;
@@ -250,13 +293,20 @@ export function apply(ctx, rawConfig = {}) {
     activeTransport = createUnavailableTransport(mailConfig ? 'transport-unavailable' : 'config-missing');
   }
 
+  const startKeepalive = () => {
+    try {
+      keepaliveRunner?.start();
+    } catch {
+      // Ignore keepalive start errors.
+    }
+  };
+
   const stopKeepalive = () => {
     try {
       keepaliveRunner?.stop();
     } catch {
-      // Ignore teardown error.
+      // Ignore stop error.
     }
-    keepaliveRunner = null;
   };
 
   const authController = createAuthStateController({
@@ -264,6 +314,12 @@ export function apply(ctx, rawConfig = {}) {
     getTransport: () => activeTransport,
     db,
     clock,
+    onConnected() {
+      startKeepalive();
+    },
+    onSessionExpired() {
+      stopKeepalive();
+    },
     onReset() {
       stopKeepalive();
       if (typeof activeTransport?.reset === 'function') {
@@ -295,7 +351,7 @@ export function apply(ctx, rawConfig = {}) {
         }
         const parts = lastIdentityKey.split(':');
         if (parts.length < 2) return { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' };
-        const accountHash = (await import('./config.mjs')).computeAccountHash({
+        const accountHash = computeAccountHash({
           issuer: session.principal.issuer,
           subject: session.principal.subject,
           canonicalEmail,
@@ -349,18 +405,27 @@ export function apply(ctx, rawConfig = {}) {
   }
 
   // Listen to IAM sign-out / principal change events when emitted by the Host.
+  const eventUnsubscribers = [];
   if (typeof ctx?.on === 'function') {
-    ctx.on('iam/signed-out', () => {
+    const u1 = ctx.on('iam/signed-out', () => {
       lastIdentityKey = null;
       authController.reset('initial');
     });
-    ctx.on('iam/session-changed', () => {
+    const u2 = ctx.on('iam/session-changed', () => {
       const session = iamRef?.getSession?.();
       if (!session || session.status !== 'ready' || session.signedIn !== true) {
         lastIdentityKey = null;
         authController.reset('initial');
+        return;
+      }
+      const nextKey = session.principal ? `${session.principal.issuer}:${session.principal.subject}` : null;
+      if (lastIdentityKey !== null && nextKey !== lastIdentityKey) {
+        lastIdentityKey = nextKey;
+        authController.reset('initial');
       }
     });
+    if (typeof u1 === 'function') eventUnsubscribers.push(u1);
+    if (typeof u2 === 'function') eventUnsubscribers.push(u2);
   }
 
   // Connection admission follows the enterprise bundle contract when available.
@@ -406,6 +471,14 @@ export function apply(ctx, rawConfig = {}) {
 
   const teardown = () => {
     stopKeepalive();
+    keepaliveRunner = null;
+    for (const unsub of eventUnsubscribers.splice(0)) {
+      try {
+        unsub();
+      } catch {
+        // Ignore.
+      }
+    }
     if (ipcClient && typeof ipcClient.dispose === 'function') {
       try {
         ipcClient.dispose();

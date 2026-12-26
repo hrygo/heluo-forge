@@ -190,3 +190,34 @@ test('host-coremail verifies mailbox owner (clear-partition on mismatch), blocks
   assert.deepEqual(deliv, { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' });
   assert.equal(fetchCalls.length - beforeDeliver, 1);
 });
+
+test('EGM regression: reset() invalidates stale in-flight auth via sessionEpoch and normalizes mixed-case canonicalEmail', async () => {
+  let resolveAuth;
+  const creds = new Map();
+  const aliceLower = ['alice', 'corp.test'].join('@');
+  const aliceMixed = ['Alice', 'Corp.Test'].join('@');
+  const sessionStore = createMailSessionStore({
+    getCredentials: () => ({
+      get: async (k) => creds.get(k) ?? null,
+      set: async (k, v) => { creds.set(k, v); },
+      delete: async (k) => { creds.delete(k); },
+    }),
+  });
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: 'https://mail.corp.test', emailDomain: 'corp.test' },
+    sessionStore,
+    ipcClient: {
+      authenticate: () => new Promise((r) => { resolveAuth = r; }),
+      abort: async () => ({ ok: true }),
+      clearPartition: async () => ({ ok: true }),
+    },
+    fetchImpl: async () => new Response(JSON.stringify({ code: 'S_OK', var: { email: aliceLower } }), { status: 200 }),
+  });
+  const inflight = transport.startInteractiveAuth({ accountHash: '0123456789abcdef', canonicalEmail: aliceMixed });
+  transport.reset();
+  resolveAuth({ ok: true, sid: 'sid-old', cookieString: 'Coremail.sid=sid-old', auth: null, finalUrl: 'https://mail.corp.test/?sid=sid-old' });
+  const res = await inflight;
+  assert.equal(res.ok, false);
+  assert.equal(res.code, 'AUTH_CANCELLED');
+  assert.equal(creds.size, 0);
+});

@@ -49,8 +49,15 @@ export function buildPrefillLockScript(canonicalEmail) {
         uid.value = email;
         uid.setAttribute('readonly', 'readonly');
         uid.setAttribute('aria-readonly', 'true');
-        uid.addEventListener('input', () => { uid.value = email; }, true);
-        uid.addEventListener('keydown', (e) => { e.preventDefault(); }, true);
+        const restore = () => { uid.value = email; };
+        uid.addEventListener('input', restore, true);
+        uid.addEventListener('change', restore, true);
+        uid.addEventListener('paste', (e) => { e.preventDefault(); restore(); }, true);
+        uid.addEventListener('drop', (e) => { e.preventDefault(); restore(); }, true);
+        uid.addEventListener('keydown', (e) => {
+          if (e.key === 'Tab' || e.key === 'Escape' || e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
+          e.preventDefault();
+        }, true);
       }
       const trust = document.querySelector('input.j-authorize-device');
       if (trust && !trust.checked) {
@@ -130,7 +137,7 @@ export function evaluateCoremailCompletion({ url, allowedOrigin, domState }) {
 }
 
 function isAllowedRequestUrl(rawUrl, allowedOrigin) {
-  if (rawUrl === TOOLBAR_URL || String(rawUrl).startsWith('about:blank')) return true;
+  if (rawUrl === TOOLBAR_URL || rawUrl === 'about:blank') return true;
   try {
     const parsed = new URL(rawUrl);
     return parsed.origin === allowedOrigin && parsed.protocol === 'https:';
@@ -174,7 +181,7 @@ export function createDesktopCoremailLogin(electron, {
     if (!cfg || typeof cfg.webmailUrl !== 'string' || typeof cfg.emailDomain !== 'string') return null;
     try {
       const parsed = new URL(cfg.webmailUrl);
-      if (parsed.protocol !== 'https:') return null;
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) return null;
       return {
         webmailUrl: cfg.webmailUrl.replace(/\/+$/u, ''),
         emailDomain: cfg.emailDomain.trim().toLowerCase(),
@@ -185,7 +192,7 @@ export function createDesktopCoremailLogin(electron, {
     }
   }
 
-  async function runAttempt({ mode, accountHash, canonicalEmail, config }) {
+  function runAttempt({ mode, accountHash, canonicalEmail, config }) {
     const { allowedOrigin, webmailUrl } = config;
     const isSilent = mode === 'silent';
     const partition = partitionNameForAccount(electron, accountHash, platform);
@@ -257,6 +264,14 @@ export function createDesktopCoremailLogin(electron, {
         partitionSession.on('will-download', onWillDownload);
         cleanups.push(() => partitionSession.removeListener?.('will-download', onWillDownload));
       }
+      if (typeof partitionSession?.setPermissionRequestHandler === 'function') {
+        partitionSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+        cleanups.push(() => partitionSession.setPermissionRequestHandler(null));
+      }
+      if (typeof partitionSession?.setPermissionCheckHandler === 'function') {
+        partitionSession.setPermissionCheckHandler(() => false);
+        cleanups.push(() => partitionSession.setPermissionCheckHandler(null));
+      }
 
       const webPreferences = {
         ...WEB_PREFERENCES,
@@ -307,7 +322,8 @@ export function createDesktopCoremailLogin(electron, {
 
       // Navigation & popup guards.
       const rejectExternal = (event, navUrl) => {
-        if (!isAllowedRequestUrl(navUrl, allowedOrigin)) {
+        const targetUrl = typeof navUrl === 'string' ? navUrl : event?.url;
+        if (!isAllowedRequestUrl(targetUrl, allowedOrigin)) {
           event?.preventDefault?.();
           finish({ ok: false, code: COREMAIL_AUTH_CODES.ORIGIN_MISMATCH });
         }
@@ -322,14 +338,24 @@ export function createDesktopCoremailLogin(electron, {
         return { action: 'deny' };
       });
 
-      // Interactive prompts immediately fail silent mode.
-      pageWc?.on?.('select-client-certificate', (event) => {
+      // Interactive prompts immediately fail silent mode and never hang interactive mode.
+      pageWc?.on?.('select-client-certificate', (event, _url, _list, callback) => {
         event?.preventDefault?.();
+        if (typeof callback === 'function') callback(undefined);
         if (isSilent) finish({ ok: false, code: COREMAIL_AUTH_CODES.INTERACTIVE_REQUIRED });
       });
-      pageWc?.on?.('login', (event) => {
+      pageWc?.on?.('login', (event, _req, _authInfo, callback) => {
         event?.preventDefault?.();
+        if (typeof callback === 'function') callback();
         if (isSilent) finish({ ok: false, code: COREMAIL_AUTH_CODES.INTERACTIVE_REQUIRED });
+      });
+      pageWc?.on?.('certificate-error', (event, _url, _err, _cert, callback) => {
+        event?.preventDefault?.();
+        if (typeof callback === 'function') callback(false);
+        finish({
+          ok: false,
+          code: isSilent ? COREMAIL_AUTH_CODES.INTERACTIVE_REQUIRED : COREMAIL_AUTH_CODES.NETWORK_UNREACHABLE,
+        });
       });
 
       if (isSilent && pageWc?.debugger?.attach) {
@@ -366,8 +392,11 @@ export function createDesktopCoremailLogin(electron, {
         }
       });
 
+      let polling = false;
       const poll = async () => {
-        if (settled) return;
+        if (settled || polling) return;
+        polling = true;
+        try {
         const currentUrl = typeof pageWc?.getURL === 'function' ? pageWc.getURL() : '';
         if (!currentUrl || currentUrl === 'about:blank') return;
         let domState = null;
@@ -397,6 +426,9 @@ export function createDesktopCoremailLogin(electron, {
             finalUrl: evaluated.finalUrl,
           });
         }
+        } finally {
+          polling = false;
+        }
       };
 
       const timeoutMs = isSilent ? silentTimeoutMs : interactiveTimeoutMs;
@@ -416,7 +448,11 @@ export function createDesktopCoremailLogin(electron, {
       if (!isSilent) {
         win.show?.();
       }
-      await pageWc?.loadURL?.(webmailUrl);
+      Promise.resolve()
+        .then(() => pageWc?.loadURL?.(webmailUrl))
+        .catch(() => {
+          finish({ ok: false, code: COREMAIL_AUTH_CODES.NETWORK_UNREACHABLE });
+        });
     } catch {
       finish({ ok: false, code: COREMAIL_AUTH_CODES.NETWORK_UNREACHABLE });
     }
@@ -446,7 +482,7 @@ export function createDesktopCoremailLogin(electron, {
         activeByAccount.delete(accountHash);
       }
 
-      const handle = await runAttempt({ mode, accountHash, canonicalEmail, config });
+      const handle = runAttempt({ mode, accountHash, canonicalEmail, config });
       activeByAccount.set(accountHash, { mode, ...handle });
       try {
         return await handle.promise;

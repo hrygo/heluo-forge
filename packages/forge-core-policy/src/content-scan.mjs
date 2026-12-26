@@ -24,14 +24,20 @@ const EMPTY_LIST = Object.freeze([]);
  * @returns {string}
  */
 function canonicalJsonJcs(value) {
-  if (value === null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
     return JSON.stringify(value);
   }
-  if (value === undefined) return 'null';
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => (item === undefined ? 'null' : canonicalJsonJcs(item))).join(',')}]`;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new TypeError('Non-finite number is not valid in RFC 8785 JCS');
+    return JSON.stringify(Object.is(value, -0) ? 0 : value);
   }
-  const keys = Object.keys(value).filter((key) => value[key] !== undefined).sort();
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') return 'null';
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined || typeof item === 'function' || typeof item === 'symbol' ? 'null' : canonicalJsonJcs(item))).join(',')}]`;
+  }
+  const keys = Object.keys(value)
+    .filter((key) => value[key] !== undefined && typeof value[key] !== 'function' && typeof value[key] !== 'symbol')
+    .sort();
   return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJsonJcs(value[key])}`).join(',')}}`;
 }
 
@@ -58,9 +64,10 @@ export function computeRuleSetVersion(org, compiledRules) {
   const state = resolveContentScanState(org);
   if (state !== 'verified' && state !== 'absent') return null;
   if (!Array.isArray(compiledRules)) return null;
+  if (state === 'verified' && (typeof org?.digest !== 'string' || org.digest.trim() === '')) return null;
   const payload = {
     schema: CONTENT_RULES_SCHEMA,
-    orgPolicyDigest: state === 'verified' ? (org.digest ?? null) : null,
+    orgPolicyDigest: state === 'verified' ? org.digest : null,
     rules: compiledRules.map((rule) => ({
       id: rule.id,
       severity: rule.severity,

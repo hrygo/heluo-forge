@@ -256,9 +256,9 @@ export function createSendCoordinator({
       if (scanInfo.ruleSetVersion !== job.rule_set_version) return failKnown('CONFIRMATION_STALE');
 
       const rev = db.prepare(
-        'SELECT snapshot_json FROM mail_draft_revision WHERE account_id = ? AND draft_id = ? AND revision = ?',
+        'SELECT digest, snapshot_json FROM mail_draft_revision WHERE account_id = ? AND draft_id = ? AND revision = ?',
       ).get(accountId, job.draft_id, job.revision);
-      if (!rev) return failKnown('STALE_REVISION');
+      if (!rev || rev.digest !== job.digest) return failKnown('STALE_REVISION');
 
       let snapshot;
       try {
