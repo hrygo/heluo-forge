@@ -13,9 +13,9 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-25 |
+| 最后更新 | 2026-12-26 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 当前无实现包、宿主认证桥或测试执行结果；本文为 Stage 1 待建包安全与传输设计，不构成实测证据。 |
+| 门禁 | 当前无实现包、桌面壳 Coremail 融合登录桥或测试执行结果；本文为 Stage 1 待建包安全与传输设计，不构成实测证据。 |
 | 模块状态 | 规划 |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、`@heluo/forge-core-policy` 当前内容规则引擎（`src/content-rules.mjs`、`src/org-policy.mjs`，作为策略服务实现依据；邮件插件不直接导入）、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）。Stage 1 API、SQLite DDL、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
@@ -25,7 +25,7 @@
 1. **Host 唯一权威**：IAM 准入、账号作用域、草稿、垃圾态、DLP 判定、受保护策略、发送确认、发送作业、对账证据与零正文审计全部由 Host 唯一产生；Client 不裁决任何安全状态。
 2. **失败关闭而非猜测**：当组织策略 `invalid`、规则编译/扫描异常、内容被跳过/截断、受保护策略损坏或身份/会话失效时，Host 直接拒绝请求，并严格区分权限失败、内容阻断与结果未知。
 3. **最小数据面与零正文审计**：Client 不接触凭据、服务器原始响应或任意下载 URL；日志与审计严禁记录正文、主题、邮箱地址、文件名、手机号或文件夹名。Stage 1 不接入 `ctx.llm`。
-4. **单次受控投递**：真实投递只能由 Host `SendCoordinator` 经 M0 宿主认证桥与 `DeliveryPort` 发起一次；超时、断连或崩溃一律落 `sent_unknown`，绝不自动重投。
+4. **单次受控投递**：真实投递只能由 Host `SendCoordinator` 经 M0 桌面壳融合登录桥取票、Host 受控传输层与 `DeliveryPort` 发起一次；超时、断连或崩溃一律落 `sent_unknown`，绝不自动重投。
 5. **复用共享内容引擎**：插件仅经底座公开的 `ctx.policy` 只读服务消费内容扫描能力（`contentScanInfo`、`scanContent`、`redactExcerpt`），不导入 `@heluo/forge-core-policy` 任何子路径、不声明该内件依赖、不复制正则或严重度表；策略服务实现由 M1-P 前置 PR 落地，邮件插件不修改策略包源码。
 
 ## 2. 身份、凭据与本地数据生命周期
@@ -40,22 +40,23 @@
 
 | 数据类别 | 唯一所有者与存储位置 | 保护、保留与清理策略 |
 | --- | --- | --- |
-| Coremail 会话、Cookie、网页凭据、令牌 | M0 宿主私有能力（插件不读取、不保存） | 插件仅经宿主受控端口调用，不落盘任何凭据明文；插件仅保存 Host 在 IAM 作用域内签发的 `account_id` |
+| Coremail 会话、Cookie | 桌面壳持久分区 `persist:coremail-auth-<accountHash>`（仅存 30 天设备信任 Cookie）；Host 受控层 `src/transport/session-store.mjs` 经 `ctx.inject(['credentials'])` 加密持久化 `{ sid, cookieString, auth, canonicalEmail }`（**方案 P2**） | **零用户邮箱密码留存**；严禁写入业务 SQLite，Client 渲染层、日志、审计与工具面严格零接触 Cookie/`sid`；IAM 登出或会话失效立即关窗、清空内存会话句柄与排序缓存 |
 | 已同步邮件摘要与正文缓存 | 插件 SQLite（`mail_message`、`mail_folder`），按 `account_id` 隔离 | 软解绑时停止任务并阻断访问；仅在用户显式清除本地数据时按逆拓扑顺序删除。缓存可由服务端重建 |
-| 企业通讯录最小缓存与显式绑定 | 插件 SQLite（`mail_oab_contact`、`mail_contact_binding`），按 `account_id` 隔离 | **`mail_oab_contact` 落实数据最小化**：仅保留排序与组织亲近度所需结构化字段（`email`、`name`、`duty`、`dept`、`org_order`、`oab_id`），**不落盘明文手机号（`mobile`）与无界 `raw_oab_json`**；切号/登出即清空内存排序缓存 |
+| 企业通讯录最小缓存与显式绑定 | 插件 SQLite（`mail_oab_contact`、`mail_contact_binding`），按 `account_id` 隔离 | **`mail_oab_contact` 落实数据最小化**：仅保留排序与组织亲近度所需结构化字段（`email`、`name`、`duty`、`dept`、`org_order`、`oab_id`），**不落盘明文手机号（`mobile`）与无界 `raw_oab_json`**；IAM 登出或失效即清空内存排序缓存 |
 | 草稿/修订、受保护策略、DLP 评估、确认、作业/尝试、对账证据、设置与审计 | 插件 SQLite（全量 `STRICT`，表结构见模块 8 §6） | 除按设计保留的 `mail_audit_event` 外，全表通过复合 `(account_id, ...)` 外键隔离；审计闭集零正文；卸载时由用户显式选择保留或彻底清理 |
 
 - **持久化边界**：以操作系统账户隔离和当前用户专属目录权限为边界，不自研字段加密，也不宣称 SQLCipher 或不可篡改存储；终端全盘加密作为运维部署建议。
 
-## 3. M0 宿主认证桥与同步传输
+## 3. M0 桌面壳融合登录桥与同步传输
 
-### 3.1 M0 宿主认证桥（外部 Go/No-Go 前置）
+### 3.1 M0 桌面壳融合登录桥与方案 P2 边界（详设见[模块 11](11-desktop-auth-and-session-bridge.md)）
 
-插件不自建浏览器窗口、不读取外部 Cookie 库或 `safeStorage`、不启动 CDP、不收集邮箱密码。实网收发依赖宿主安全组提供的版本化 `HostCoremailSessionPort`，至少冻结以下安全与行为契约：
+插件不自建浏览器窗口、不读取外部 Cookie 库、不启动 CDP、**不收集或保存用户邮箱密码**。桌面壳（`services/forge-desktop`）与 Host 插件受控传输层按 **方案 P2** 分工协作（完整设计见[模块 11 `CORP-DSH-DESIGN-040K`](11-desktop-auth-and-session-bridge.md)）：
 
-- **身份与邮箱一致性校验**：绑定与每次会话建立/刷新时，校验 Coremail 实际归属邮箱与当前 `ctx.iam` 员工声明一致，防止跨员工会话错绑或越权。
-- **受控调用与单飞刷新**：插件仅持宿主签发的不透明作用域标识调用受控接口，不接触 Cookie/SID/密码；并发请求遇会话过期时执行**单飞（single-flight）刷新**，避免并发雪崩重登。
-- **响应上限与禁跨域 3xx**：所有传输调用强制配置并发限制、截止时间与**响应体字节上限**；**严格禁止跟随跨域 3xx 重定向**（遇登录页 HTML 或跨域跳转直接归类为 `SESSION_EXPIRED` 或失败，不透传凭据）。
+- **随员工包配置与唯一 Origin 白名单**：邮件服务器地址 `plugin.mail.webmailUrl` 与邮箱后缀 `plugin.mail.emailDomain` 存于 GitHub `release-bundle` 单一 Secret `HELUO_RELEASE_CONFIG` 并随员工包注入；桌面壳与 Host 均以 `plugin.mail.webmailUrl` 的精确 Origin 为唯一白名单。
+- **IAM 邮箱映射与一致性校验**：Host 通过 `ctx.iam.getIdentityProfile()` / `resolveIdentityProfile()` 读取 IAM UserInfo 的 `email`（来自 `plugin.iam.profileFields` 的显式映射），校验 `@emailDomain` 后缀得到 `canonicalEmail`；`principal.subject` 仅作主体标识，不用于拼邮箱。桌面壳 `auth-frame` 隔离登录窗（`persist:coremail-auth-<accountHash>`）预填并锁定 `#uid = canonicalEmail`、勾选 30 天设备信任（`input.j-authorize-device`），用户仅在官方页输入密码与首登 2FA；登录完成后 Host 探活反核实际归属邮箱 `=== canonicalEmail`，不一致即拒绝落盘并清理分区。
+- **内部 IPC 交接与 Host 受控请求**：桌面壳仅经父子进程私有 IPC（`heluo-coremail-auth`，参照 `iam-channel.mjs`）向 Host 交接 `{ sid, cookieString, auth, finalUrl }`，绝不经由渲染层/Client；Host 受控传输层（`session-store.mjs` + `host-coremail.mjs`）经 `ctx.inject(['credentials'])` 加密持久化会话（不入业务 SQLite），并集中强制执行 **Origin 锁定、禁跨域 3xx 重定向、并发与响应体字节上限、超时与单飞（single-flight）刷新**。
+- **零密码留存 + 低频定期只读 `ping` 保活**：Host `keepalive.mjs` 按低频间隔（默认 `mail.keepalive.intervalSec = 900`，范围 `300–3600`）调用只读 `mbox:listMessages`（`mode: "count", limit: 1`），严格区分 `request-error`/`health-inconclusive`（不触发刷新、防弹窗风暴）与明确 `api-rejected`（单飞触发 30s 隐藏窗静默刷新；需交互时提示重登，30 天设备信任期内免 2FA）。
 - **取消/超时/未知分类**：调用取消或超时绝不推断为远端未执行，投递类超时/断连一律归类为 `unknown`。
 - **能力声明**：明确声明是否支持服务端 `folderRole`、已发送箱关联查询（Saved Sent ID 或唯一 `attempt_correlation_id`）及可选 OAB 只读同步；缺失时插件显式降级为 `unknown`、禁用对账或退化为纯本地历史 + 绑定排序。
 - M0 未通过前，Host 返回 `transport.available = false`，同步、发信与对账禁用，仅允许 M1 `FakeTransport` 离线测试。
@@ -108,5 +109,5 @@
 
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
-| `040F-Q1` | M0 `HostCoremailSessionPort` 的邮箱一致性校验字段来源、单飞刷新锁与最大响应体字节阈值 | 小原 Work 宿主安全组 | M0 准出前 |
+| `040F-Q1` | 融合登录架构已由[模块 11](11-desktop-auth-and-session-bridge.md)（`040K`）定稿；待实机核验 `dev`/`office` 是否共用 `webmailUrl`/`emailDomain`（`040K-Q1`）、目标企业 IAM 的 `email` 映射（`040K-Q3`）及目标 Coremail 低频 `ping` 与 30 天信任 Cookie 静默续期实测行为（`040K-Q2`） | 邮件运维团队 / 桌面壳组 | M0 / M2 准出前 |
 | `040F-Q2` | 企业签发组织内容策略（经 `ctx.policy` 公开端口读取）在邮件场景下的默认启用规则集清单 | 策略与安全合规组 | M2 灰度前 |
