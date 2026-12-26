@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "estimatorVersion": "weighted-v1",
+  "generatedAt": "2026-12-26T15:00:00+08:00",
+  "pendingMigrationPackages": [
+    "forge-plugin-skills-manager",
+    "forge-plugin-gitee",
+    "forge-plugin-devops",
+    "forge-plugin-devops-workbench",
+    "forge-plugin-market",
+    "forge-plugin-experts",
+    "forge-plugin-xiaoyuan",
+    "forge-core-policy",
+    "forge-plugin-wps"
+  ],
+  "toolPackages": {},
+  "skillBundles": {
+    "forge-engineering-bundle": {
+      "sourceType": "repoStatic",
+      "totalTokens": 268,
+      "manifestHash": "bde00d3c4cf77f24fdc8b7431a7f9a79d290bcc3435eedf3f91b6e62d06ca840",
+      "items": [
+        {
+          "id": "browser-automation",
+          "tokens": 152,
+          "schemaHash": "7b749c2abe61dd182706cd81075f9ec134f010c61a663ef44366db6241a81257",
+          "sourceFile": "packages/forge-engineering-bundle/skills/browser-automation/SKILL.md"
+        },
+        {
+          "id": "issue-delivery",
+          "tokens": 116,
+          "schemaHash": "9eae9b5e8b665198d89bd129aeb4da9d36a9da0195d8d0955cce24a3fd322ae0",
+          "sourceFile": "packages/forge-engineering-bundle/skills/issue-delivery/SKILL.md"
+        }
+      ]
+    },
+    "forge-plugin-devops-workbench": {
+      "sourceType": "repoStatic",
+      "totalTokens": 273,
+      "manifestHash": "0a615c1a3cb31b0e6a615053648215b1cd8409d8a9085c77c85c56693d556f40",
+      "items": [
+        {
+          "id": "dop-req-docgen",
+          "tokens": 138,
+          "schemaHash": "945a30e524434f780aed7cb554b48f5a586f1f106b7090d9f7f52451391e5097",
+          "sourceFile": "packages/forge-plugin-devops-workbench/skills/dop-req-docgen/SKILL.md"
+        },
+        {
+          "id": "req-clarify",
+          "tokens": 135,
+          "schemaHash": "7560c506e20180035a383397e2b136bec9d2da6e48e7d27a526ecdc99d595a53",
+          "sourceFile": "packages/forge-plugin-devops-workbench/skills/req-clarify/SKILL.md"
+        }
+      ]
+    }
+  },
+  "profiles": {
+    "office": {
+      "toolsTokens": 0,
+      "repoStaticSkillsTokens": 268,
+      "staticTotalTokens": 268
+    },
+    "dev": {
+      "toolsTokens": 0,
+      "repoStaticSkillsTokens": 268,
+      "staticTotalTokens": 268
+    }
+  }
+}

@@ -87,6 +87,7 @@ import { parseTelemetryConfig } from '../packages/forge-enterprise-bundle/src/te
 import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
 import { assertNoSecretValues, buildDelivery, deliveredSecrets } from './lib/delivery.mjs';
+import { assertResidentContextBudgetSync } from './check-resident-context.mjs';
 import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
 import { ENTERPRISE_CONFIG_FILE, composeEnterpriseConfig } from './lib/enterprise-config-file.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
@@ -1277,6 +1278,23 @@ export function buildEmployeePackage(input) {
 
     // The build checks itself before it packages: every secret it received, as plaintext,
     // must be nowhere in what it is about to ship. Below this point only key names are used.
+    const fetchedSkillDirs = (desktopExtensions ?? []).flatMap(({ package: pkg }) => {
+      if (pkg === EGM_ENTRY) return [{ bundle: 'forge-plugin-egm', dir: join(staging, 'egm-upstream'), layout: 'skills-subdir' }];
+      if (pkg === PPT_REPORT_ENTRY) return [{ bundle: 'forge-plugin-ppt-report', dir: join(staging, 'ppt-report-upstream'), layout: 'root-skill' }];
+      return [];
+    });
+    try {
+      (input.residentContextGateImpl ?? assertResidentContextBudgetSync)({
+        root,
+        desktopExtensions,
+        fetchedSkillDirs,
+        now: input.now ?? new Date().toISOString(),
+      });
+    } catch (error) {
+      if (error instanceof EmployeePackageError) throw error;
+      fail('RESIDENT_CONTEXT_EXCEEDED', error?.message ?? String(error));
+    }
+
     assertNoSecretValues({
       content,
       secrets: secretValues,

@@ -19,7 +19,7 @@ const SKILL_DESCRIPTION_MAX = 1024;
 const SKIP_DIRECTORIES = new Set(['node_modules', '.git']);
 // Match filesystem tokens in prose and examples without matching URL paths.
 // DSH_HOME is a portable product setting for the target host's profile path.
-const PERSONAL_PATH = /(?:^|[\s"'(<=>`])(?:\/(?:Users|home)\/|[A-Za-z]:[\\/][Uu]sers[\\/]|(?:~|\$(?:HOME|\{HOME\}))\/\.(?:agents|codex)\/|\$(?:CODEX_HOME|\{CODEX_HOME\})\/)/u;
+export const PERSONAL_PATH = /(?:^|[\s"'(<=>`])(?:\/(?:Users|home)\/|[A-Za-z]:[\\/][Uu]sers[\\/]|(?:~|\$(?:HOME|\{HOME\}))\/\.(?:agents|codex)\/|\$(?:CODEX_HOME|\{CODEX_HOME\})\/)/u;
 
 /**
  * 判断目录是否落在检查器应当忽略的位置。`tests/fixtures` 只用于测试负例，
@@ -66,6 +66,27 @@ function walk(root, directory, found) {
  * @param {string} root repository root
  * @returns {string[]} absolute paths, sorted for deterministic findings
  */
+/**
+ * Discover every `SKILL.md` under `packages/*\/skills/` (excluding repo-internal `.agents/skills/`).
+ *
+ * @param {string} root repository root
+ * @returns {string[]} absolute paths, sorted for deterministic findings
+ */
+export function discoverPackageSkills(root) {
+  const roots = [];
+  const packages = join(root, 'packages');
+  if (existsSync(packages)) {
+    for (const entry of readdirSync(packages, { withFileTypes: true })) {
+      if (!entry.isDirectory() || ignored(root, join(packages, entry.name))) continue;
+      const skills = join(packages, entry.name, 'skills');
+      if (existsSync(skills)) roots.push(skills);
+    }
+  }
+  const found = [];
+  for (const skillsRoot of roots) walk(root, skillsRoot, found);
+  return found.sort();
+}
+
 export function discoverSkills(root) {
   const roots = [];
   const agentSkills = join(root, '.agents', 'skills');
@@ -104,7 +125,7 @@ function unquote(value) {
  * @param {string} text
  * @returns {{fields?: Map<string, string>, body?: string, error?: string}}
  */
-function parseFrontmatter(text) {
+export function parseFrontmatter(text) {
   if (!text.startsWith('---\n')) return { error: 'missing YAML frontmatter (the file must start with "---")' };
   const lines = text.split('\n');
   const close = lines.indexOf('---', 1);

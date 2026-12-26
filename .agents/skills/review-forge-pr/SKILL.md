@@ -22,6 +22,7 @@ description: 对 Heluo Forge 同仓 PR 执行只读代码与文档审查，按�
 | 员工身份、凭据、SQLite、安全边界 | [AGENTS.md §4](../../../AGENTS.md#4-工程实现与代码修改约定) · [凭据接入指南](../../../packages/forge-core-iam/docs/credential-access.md) · [SQLite 规范](../../../docs/engineering/sqlite-storage-conventions.md) |
 | 发布配置、工作流、制包、`vX.Y.Z` 正式标签 | [私有配置规范](../../../docs/engineering/env-and-private-config-conventions.md) · [工程检查与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci) · [纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先) |
 | 架构、契约、受控文档、技能 | [宪法分层总览](../../../docs/README.md#211-宪法与治理分层总览) · [AGENTS.md §2.2](../../../AGENTS.md#22-文档终态与事实化表述默认) · [文档编写约定](../../../docs/README.md#6-编写约定) |
+| `ctx.tools.register(...)`、`resident-context.*`、`packages/*/skills/*/SKILL.md` frontmatter、`config/resident-context-budget.json` | [常驻上下文 FinOps 规范](../../../docs/engineering/resident-context-finops-conventions.md)（6 项 Pass/Fail 条例：5 项 P1 阻塞 + 1 项 P2 建议） |
 | 缺陷修复与回归用例 | [AGENTS.md §4.1](../../../AGENTS.md#41-缺陷修复与防回归)（未修失败/修后通过证据） |
 | 所有 PR（默认） | [changelog-entry](../changelog-entry/SKILL.md)：按 `changelog.d/` 碎片或已有 `no-changelog` 标签核对变更记录，不修改豁免规则 |
 
