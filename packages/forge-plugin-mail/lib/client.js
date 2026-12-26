@@ -35,6 +35,7 @@ __export(client_exports, {
   App: () => App,
   Compose: () => Compose,
   MAIN_PANEL_KEY: () => MAIN_PANEL_KEY,
+  MailList: () => MailList,
   PLUGIN_ID: () => PLUGIN_ID,
   RecipientPicker: () => RecipientPicker,
   SETTINGS_SECTION_ORDER: () => SETTINGS_SECTION_ORDER,
@@ -938,13 +939,23 @@ function MailList({
   connected = true
 }) {
   const listRef = React6.useRef(null);
+  const prevSelectedIdRef = React6.useRef(null);
   React6.useEffect(() => {
-    if (!selectedId) return;
+    if (!selectedId) {
+      prevSelectedIdRef.current = null;
+      return;
+    }
+    if (selectedId === prevSelectedIdRef.current) return;
     const rows = Array.from(listRef.current?.querySelectorAll("[data-mail-row-id]") ?? []);
     const target = rows.find((row) => row.dataset.mailRowId === selectedId);
     if (!target) return;
+    prevSelectedIdRef.current = selectedId;
     target.scrollIntoView?.({ block: "nearest" });
-    target.focus({ preventScroll: true });
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    const listOwnsFocus = !active || active === document.body || Boolean(listRef.current?.contains(active));
+    if (listOwnsFocus) {
+      target.focus({ preventScroll: true });
+    }
   }, [selectedId, items]);
   if (loading && items.length === 0) {
     return /* @__PURE__ */ jsx("div", { className: "fmail-list-scroll", "aria-busy": "true", "aria-label": "\u6B63\u5728\u52A0\u8F7D\u90AE\u4EF6", children: [0, 1, 2, 3, 4].map((key) => /* @__PURE__ */ jsxs("div", { className: "fmail-list-skeleton-row", "aria-hidden": "true", children: [

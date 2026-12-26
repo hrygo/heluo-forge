@@ -25,6 +25,8 @@ export function createAuthStateController({
   let state = 'needs-login';
   let reason = 'initial';
   let lastVerifiedAt = null;
+  let revalidatingFromConnected = false;
+  let authAttemptSeq = 0;
   let inFlightPromise = null;
   let restoreInFlight = null;
   let restoredAttemptedForKey = null;
@@ -34,6 +36,8 @@ export function createAuthStateController({
     state = 'needs-login';
     reason = nextReason;
     lastVerifiedAt = null;
+    revalidatingFromConnected = false;
+    authAttemptSeq += 1;
     inFlightPromise = null;
     restoreInFlight = null;
     restoredAttemptedForKey = null;
@@ -88,11 +92,12 @@ export function createAuthStateController({
     return { state: 'needs-login', email: identity.canonicalEmail, reason, lastVerifiedAt };
   }
 
-  async function startLogin(identity) {
+  async function startLogin(identity, { revalidate = false } = {}) {
     syncPrincipal(identity);
     const snapshot = getAuthSnapshot(identity);
     const canRetryMismatch = snapshot.state === 'unavailable' && snapshot.reason === 'account-mismatch';
-    if (snapshot.state === 'connected' || (snapshot.state === 'unavailable' && !canRetryMismatch)) {
+    const isRevalidating = snapshot.state === 'connected' && revalidate === true;
+    if ((snapshot.state === 'connected' && !isRevalidating) || (snapshot.state === 'unavailable' && !canRetryMismatch)) {
       return snapshot;
     }
     if (inFlightPromise) {
@@ -103,18 +108,21 @@ export function createAuthStateController({
       return { state: 'unavailable', email: identity.canonicalEmail, reason: 'transport-unavailable', lastVerifiedAt: null };
     }
 
+    revalidatingFromConnected = isRevalidating;
     state = 'authorizing';
     reason = null;
 
     const keyAtStart = activeKey;
+    const attemptId = ++authAttemptSeq;
     inFlightPromise = Promise.resolve()
       .then(() => transport.startInteractiveAuth({
         accountHash: identity.accountHash,
         canonicalEmail: identity.canonicalEmail,
       }))
       .then((res) => {
-        if (activeKey !== keyAtStart) return;
+        if (activeKey !== keyAtStart || attemptId !== authAttemptSeq) return;
         if (res?.ok) {
+          revalidatingFromConnected = false;
           state = 'connected';
           reason = null;
           lastVerifiedAt = res.verifiedAt ?? toIsoUtc(clock());
@@ -126,20 +134,27 @@ export function createAuthStateController({
           });
           onConnected();
         } else if (res?.code === 'AUTH_ACCOUNT_MISMATCH') {
+          revalidatingFromConnected = false;
           state = 'unavailable';
           reason = AUTH_ERROR_REASON.AUTH_ACCOUNT_MISMATCH;
+        } else if (res?.code === 'AUTH_CANCELLED' && revalidatingFromConnected) {
+          revalidatingFromConnected = false;
+          state = 'connected';
+          reason = null;
         } else {
+          revalidatingFromConnected = false;
           state = 'needs-login';
           reason = AUTH_ERROR_REASON[res?.code] ?? 'network';
         }
       })
       .catch(() => {
-        if (activeKey !== keyAtStart) return;
+        if (activeKey !== keyAtStart || attemptId !== authAttemptSeq) return;
+        revalidatingFromConnected = false;
         state = 'needs-login';
         reason = 'network';
       })
       .finally(() => {
-        if (activeKey === keyAtStart) inFlightPromise = null;
+        if (activeKey === keyAtStart && attemptId === authAttemptSeq) inFlightPromise = null;
       });
 
     return { state: 'authorizing', email: identity.canonicalEmail, lastVerifiedAt };
@@ -149,8 +164,15 @@ export function createAuthStateController({
     syncPrincipal(identity);
     const transport = getTransport();
     if (state === 'authorizing') {
-      state = 'needs-login';
-      reason = 'cancelled';
+      authAttemptSeq += 1;
+      if (revalidatingFromConnected) {
+        revalidatingFromConnected = false;
+        state = 'connected';
+        reason = null;
+      } else {
+        state = 'needs-login';
+        reason = 'cancelled';
+      }
       inFlightPromise = null;
       if (identity.ok && typeof transport?.abortAuth === 'function') {
         try {
@@ -204,12 +226,14 @@ export function createAuthStateController({
     startLogin,
     cancelLogin,
     markConnected(verifiedAt) {
+      revalidatingFromConnected = false;
       state = 'connected';
       reason = null;
       lastVerifiedAt = verifiedAt;
       onConnected();
     },
     markSessionExpired() {
+      revalidatingFromConnected = false;
       state = 'needs-login';
       reason = 'session-expired';
       clearAllContactsCaches();

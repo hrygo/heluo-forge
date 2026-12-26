@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { App } from './ui/App.tsx';
 import { Compose } from './ui/Compose.tsx';
+import { MailList } from './ui/MailList.tsx';
 import { RecipientPicker } from './ui/RecipientPicker.tsx';
 import { Settings } from './ui/Settings.tsx';
 import { SendJobStatus } from './ui/SendJobStatus.tsx';
@@ -446,4 +447,4 @@ export function apply(ctx: SlotContext): void {
   }
 }
 
-export { App, Compose, RecipientPicker, SendJobStatus, Settings };
+export { App, Compose, MailList, RecipientPicker, SendJobStatus, Settings };

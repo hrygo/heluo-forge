@@ -29,10 +29,12 @@ const draft = {
   lockedByJobId: null,
 };
 
-function loadUiClient() {
+function loadUiClient(documentStubOverride = null) {
   let captured = null;
-  const documentStub = {
+  const documentStub = documentStubOverride ?? {
     hidden: false,
+    body: {},
+    activeElement: null,
     addEventListener() {},
     removeEventListener() {},
   };
@@ -533,5 +535,92 @@ test('Settings keeps Save disabled until dirty and maps a service failure to a p
     await settle();
   });
   assert.ok(renderer.root.findAll((node) => node.props.children === '暂时无法连接邮件服务，请稍后重试。').length > 0);
+  await act(async () => renderer.unmount());
+});
+
+test('MailList does not steal focus when items refresh and only focuses on selection change when list owns focus', async () => {
+  const bodyEl = { tagName: 'BODY' };
+  const outsideTextarea = { tagName: 'TEXTAREA' };
+  const doc = {
+    hidden: false,
+    body: bodyEl,
+    activeElement: outsideTextarea,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const { MailList } = loadUiClient(doc);
+
+  const mkItem = (id) => ({
+    id,
+    folderId: 'inbox',
+    spamState: 'clean',
+    isRead: true,
+    from: { name: 'Bob', email: addr('bob') },
+    subject: `sub-${id}`,
+    snippet: `snip-${id}`,
+    receivedAt: '2026-12-26T08:00:00.000Z',
+    hasHtml: false,
+  });
+
+  const rowStats = new Map();
+  const makeRowEl = (id) => {
+    const stats = { focusCalls: 0, scrollCalls: 0 };
+    rowStats.set(id, stats);
+    return {
+      dataset: { mailRowId: id },
+      focus: () => { stats.focusCalls += 1; },
+      scrollIntoView: () => { stats.scrollCalls += 1; },
+    };
+  };
+  let renderedRows = [makeRowEl('m1'), makeRowEl('m2')];
+  const listContainer = {
+    querySelectorAll: () => renderedRows,
+    contains: (el) => renderedRows.includes(el),
+  };
+  const createNodeMock = (element) => {
+    if (element.type === 'div' && element.props.className === 'fmail-list-scroll') return listContainer;
+    return null;
+  };
+
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      React.createElement(MailList, {
+        items: [mkItem('m1'), mkItem('m2')],
+        selectedId: 'm1',
+        onSelect: () => {},
+        loading: false,
+      }),
+      { createNodeMock },
+    );
+  });
+  assert.equal(rowStats.get('m1').scrollCalls, 1);
+  assert.equal(rowStats.get('m1').focusCalls, 0, 'must not steal focus from an outside editor on initial selection');
+
+  // Switching selection while focus is on document.body (keyboard navigation) focuses the newly selected row.
+  doc.activeElement = bodyEl;
+  await act(async () => {
+    renderer.update(React.createElement(MailList, {
+      items: [mkItem('m1'), mkItem('m2')],
+      selectedId: 'm2',
+      onSelect: () => {},
+      loading: false,
+    }));
+  });
+  assert.equal(rowStats.get('m2').scrollCalls, 1);
+  assert.equal(rowStats.get('m2').focusCalls, 1);
+
+  // Appending more items (e.g. Load More / Refresh) with unchanged selectedId must NOT re-focus or re-scroll.
+  renderedRows = [...renderedRows, makeRowEl('m3')];
+  await act(async () => {
+    renderer.update(React.createElement(MailList, {
+      items: [mkItem('m1'), mkItem('m2'), mkItem('m3')],
+      selectedId: 'm2',
+      onSelect: () => {},
+      loading: false,
+    }));
+  });
+  assert.equal(rowStats.get('m2').scrollCalls, 1, 'items refresh must not re-scroll unchanged selection');
+  assert.equal(rowStats.get('m2').focusCalls, 1, 'items refresh must not steal focus back to the selected row');
   await act(async () => renderer.unmount());
 });

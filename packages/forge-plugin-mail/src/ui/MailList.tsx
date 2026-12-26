@@ -34,14 +34,24 @@ export function MailList({
   connected = true,
 }: MailListProps) {
   const listRef = React.useRef<HTMLDivElement | null>(null);
+  const prevSelectedIdRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
-    if (!selectedId) return;
+    if (!selectedId) {
+      prevSelectedIdRef.current = null;
+      return;
+    }
+    if (selectedId === prevSelectedIdRef.current) return;
     const rows = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[data-mail-row-id]') ?? []);
     const target = rows.find((row) => row.dataset.mailRowId === selectedId);
     if (!target) return;
+    prevSelectedIdRef.current = selectedId;
     target.scrollIntoView?.({ block: 'nearest' });
-    target.focus({ preventScroll: true });
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    const listOwnsFocus = !active || active === document.body || Boolean(listRef.current?.contains(active));
+    if (listOwnsFocus) {
+      target.focus({ preventScroll: true });
+    }
   }, [selectedId, items]);
 
   if (loading && items.length === 0) {

@@ -179,14 +179,13 @@ export function createMailApiHandler({
           throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: availability.reason } });
         }
         const current = authController.getAuthSnapshot(identity);
-        if (current.state === 'connected') {
-          if (body.revalidate !== true) return writeJson(res, 200, { auth: current });
-          if (typeof authController.reset === 'function') authController.reset('initial');
+        if (current.state === 'connected' && body.revalidate !== true) {
+          return writeJson(res, 200, { auth: current });
         }
         if (current.state === 'unavailable' && current.reason !== 'account-mismatch') {
           throw new MailError('MAIL_NOT_BOUND', { details: { reason: current.reason } });
         }
-        const next = await authController.startLogin(identity);
+        const next = await authController.startLogin(identity, { revalidate: body.revalidate === true });
         if (next.state === 'unavailable') {
           throw new MailError('MAIL_NOT_BOUND', { details: { reason: next.reason } });
         }

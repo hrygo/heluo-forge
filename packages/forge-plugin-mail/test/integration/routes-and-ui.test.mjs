@@ -408,3 +408,67 @@ test('connected account can explicitly revalidate without changing identity', as
     mounted.teardown();
   }
 });
+
+test('cancelling revalidation restores connected state and preserves lastVerifiedAt', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'u_revalidate_cancel' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('alice') });
+  const transport = createFakeTransport();
+  let mode = 'ok';
+  let releasePending = null;
+  transport.startInteractiveAuth = async () => {
+    if (mode === 'ok') return { ok: true, verifiedAt: '2026-12-26T08:00:00.000Z' };
+    if (mode === 'cancelled') return { ok: false, code: 'AUTH_CANCELLED' };
+    return new Promise((resolvePending) => {
+      releasePending = resolvePending;
+    });
+  };
+  transport.abortAuth = async () => ({ ok: true });
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    const initialBoot = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(initialBoot.body.auth.state, 'connected');
+    assert.equal(initialBoot.body.auth.lastVerifiedAt, '2026-12-26T08:00:00.000Z');
+
+    // Case 1: User closes the interactive login window -> transport returns AUTH_CANCELLED.
+    mode = 'cancelled';
+    assert.equal((await invoke(mounted.handler, 'POST', '/auth/start', { revalidate: true })).status, 202);
+    await new Promise((r) => setTimeout(r, 20));
+    const afterWindowCancel = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(afterWindowCancel.body.auth.state, 'connected');
+    assert.equal(afterWindowCancel.body.bound, true);
+    assert.equal(afterWindowCancel.body.auth.lastVerifiedAt, '2026-12-26T08:00:00.000Z');
+
+    // Case 2: User explicitly calls POST /auth/cancel while revalidation is in flight.
+    mode = 'pending';
+    assert.equal((await invoke(mounted.handler, 'POST', '/auth/start', { revalidate: true })).status, 202);
+    const cancelled = await invoke(mounted.handler, 'POST', '/auth/cancel', {});
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.body.auth.state, 'connected');
+    assert.equal(cancelled.body.auth.lastVerifiedAt, '2026-12-26T08:00:00.000Z');
+
+    // Late resolution of the aborted attempt must not overwrite the restored connected state.
+    releasePending?.({ ok: false, code: 'AUTH_NETWORK_UNREACHABLE' });
+    await new Promise((r) => setTimeout(r, 20));
+    const afterLateResolve = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(afterLateResolve.body.auth.state, 'connected');
+    assert.equal(afterLateResolve.body.bound, true);
+    assert.equal(afterLateResolve.body.auth.lastVerifiedAt, '2026-12-26T08:00:00.000Z');
+  } finally {
+    mounted.teardown();
+  }
+});
