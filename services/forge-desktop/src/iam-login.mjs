@@ -349,7 +349,8 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         state: 'error',
         loading: false,
         cancelText: '关闭窗口',
-        errorMessage: `无法加载企业认证页面（${code}）。请检查网络连接或代理设置后点击重试。`,
+        errorMessage: '请检查当前网络连接或代理设置后点击重试。',
+        errorCode: code,
       }).catch(() => {
         finish('failed', `企业认证页面加载失败（${code}）。请检查网络或代理设置后重试，如仍失败请联系管理员。`, {
           stage: 'page-load',

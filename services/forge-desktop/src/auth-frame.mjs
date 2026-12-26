@@ -102,9 +102,12 @@ export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   --toolbar-bg: #FFFFFF;
   --toolbar-bg-inactive: #F8FAFC;
   --surface: #FFFFFF;
+  --skeleton: #E6EFF8;
   --ink: #0E2A52;
   --muted: #48607E;
+  --navy: #003584;
   --border: #D7E3F0;
+  --hairline: 0.5px;
   --frame-border: rgba(14, 42, 82, 0.24);
   --frame-border-inactive: rgba(14, 42, 82, 0.13);
   --top-highlight: rgba(255, 255, 255, 0.85);
@@ -118,16 +121,28 @@ export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   --cyan: #00D2FE;
   --success: #059669;
   --danger: #DC2626;
-  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --shadow-card: 0 16px 40px -12px rgba(14, 42, 82, 0.12), 0 4px 12px rgba(14, 42, 82, 0.05);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font: 13px/20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+@media (max-resolution: 1.5dppx) {
+  :root { --hairline: 1px; }
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0D1424;
+    --bg: ${DARK_BACKGROUND};
     --toolbar-bg: #111827;
     --toolbar-bg-inactive: #0D1424;
     --surface: #111827;
+    --skeleton: rgba(148, 163, 184, 0.14);
     --ink: #F1F5F9;
     --muted: #94A3B8;
+    --navy: #00D2FE;
     --border: rgba(148, 163, 184, 0.18);
     --frame-border: rgba(255, 255, 255, 0.16);
     --frame-border-inactive: rgba(255, 255, 255, 0.08);
@@ -139,19 +154,22 @@ export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(
     --btn-active: rgba(51, 65, 85, 1);
     --accent: #3B82F6;
     --accent-hover: #2563EB;
-    --cyan: #38BDF8;
+    --cyan: #00D2FE;
     --success: #10B981;
     --danger: #F87171;
+    --shadow-card: 0 20px 48px -12px rgba(0, 0, 0, 0.55);
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0D1424;
+  --bg: ${DARK_BACKGROUND};
   --toolbar-bg: #111827;
   --toolbar-bg-inactive: #0D1424;
   --surface: #111827;
+  --skeleton: rgba(148, 163, 184, 0.14);
   --ink: #F1F5F9;
   --muted: #94A3B8;
+  --navy: #00D2FE;
   --border: rgba(148, 163, 184, 0.18);
   --frame-border: rgba(255, 255, 255, 0.16);
   --frame-border-inactive: rgba(255, 255, 255, 0.08);
@@ -163,9 +181,10 @@ export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   --btn-active: rgba(51, 65, 85, 1);
   --accent: #3B82F6;
   --accent-hover: #2563EB;
-  --cyan: #38BDF8;
+  --cyan: #00D2FE;
   --success: #10B981;
   --danger: #F87171;
+  --shadow-card: 0 20px 48px -12px rgba(0, 0, 0, 0.55);
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -183,7 +202,7 @@ body {
   display: flex;
   flex-direction: column;
   user-select: none;
-  transition: border-color 120ms ease;
+  transition: border-color 100ms var(--ease);
 }
 body[data-platform="win32"]:not([data-maximized="true"]) {
   border: ${FRAME_BORDER}px solid var(--frame-border);
@@ -199,7 +218,7 @@ body[data-platform="darwin"]:not([data-maximized="true"])::after {
   border-radius: 10px;
   pointer-events: none;
   z-index: 9999;
-  transition: border-color 120ms ease;
+  transition: border-color 100ms var(--ease);
 }
 body[data-platform="darwin"][data-focused="false"]:not([data-maximized="true"])::after {
   border-color: var(--frame-border-inactive);
@@ -216,9 +235,9 @@ body[data-platform="darwin"][data-focused="false"]:not([data-maximized="true"]):
   height: ${TOOLBAR_HEIGHT}px;
   background: var(--toolbar-bg);
   color: var(--ink);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--hairline) solid var(--border);
   box-shadow: inset 0 1px 0 var(--top-highlight);
-  transition: background-color 120ms ease;
+  transition: background-color 160ms var(--ease);
   -webkit-app-region: drag;
 }
 body[data-platform="win32"]:not([data-maximized="true"]) .toolbar {
@@ -236,7 +255,7 @@ body[data-platform="win32"] .toolbar { padding-right: 144px; }
   align-items: center;
   gap: 8px;
   overflow: hidden;
-  transition: opacity 120ms ease;
+  transition: opacity 160ms var(--ease);
 }
 body[data-focused="false"] .status,
 body[data-focused="false"] .actions {
@@ -292,12 +311,13 @@ body[data-loading="true"] .shimmer-track { display: block; }
 .site {
   min-width: 0;
   font-size: 12px;
-  line-height: 1.3;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
   background: var(--pill-bg);
-  border: 1px solid var(--pill-border);
+  border: var(--hairline) solid var(--pill-border);
   border-radius: 999px;
-  padding: 2px 9px;
+  padding: 1px 9px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -313,20 +333,28 @@ body[data-loading="true"] .shimmer-track { display: block; }
 }
 button {
   flex-shrink: 0;
+  box-sizing: border-box;
+  height: 26px;
   white-space: nowrap;
   font: inherit;
   font-weight: 500;
   color: var(--ink);
   background: var(--btn-bg);
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  padding: 0 10px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color 100ms var(--ease), border-color 100ms var(--ease);
   -webkit-app-region: no-drag;
+}
+.error-actions button {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: var(--radius-md);
 }
 button:hover { background: var(--btn-hover); }
 button:active { background: var(--btn-active); }
@@ -386,14 +414,49 @@ body[data-state="error"] .viewport-frame { display: none; }
   padding: 24px;
 }
 body[data-state="error"] .error-panel { display: flex; }
+.skeleton-panel {
+  display: none;
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  pointer-events: none;
+}
+body[data-state="preparing"] .skeleton-panel { display: flex; }
+.skeleton-card {
+  width: min(100%, 380px);
+  box-sizing: border-box;
+  padding: 28px 24px;
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  border: var(--hairline) solid var(--border);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.skel {
+  border-radius: var(--radius-md);
+  background: var(--skeleton);
+  animation: skelBreath 1200ms var(--ease) infinite;
+}
+.skel-head { width: 42%; height: 18px; margin: 0 auto 4px; }
+.skel-field { width: 100%; height: 34px; }
+.skel-btn { width: 100%; height: 32px; margin-top: 4px; opacity: 0.75; }
+@keyframes skelBreath {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
 .error-card {
   max-width: 420px;
   width: 100%;
   box-sizing: border-box;
-  padding: 24px;
-  border-radius: 12px;
+  padding: 28px 24px 24px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: var(--hairline) solid var(--border);
+  box-shadow: var(--shadow-card);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -402,32 +465,68 @@ body[data-state="error"] .error-panel { display: flex; }
 }
 .error-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
+  line-height: 24px;
   font-weight: 600;
 }
 .error-message {
   margin: 0;
   color: var(--muted);
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 20px;
   user-select: text;
 }
 .error-actions {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 10px;
   margin-top: 4px;
+}
+.error-details {
+  margin-top: 4px;
+  width: 100%;
+  text-align: center;
+}
+.error-details[hidden] { display: none; }
+.error-details summary {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  transition: color 100ms var(--ease);
+}
+.error-details summary::-webkit-details-marker { display: none; }
+.error-details summary:hover { color: var(--ink); }
+.error-details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.error-code {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: var(--hairline) solid var(--pill-border);
+  background: var(--pill-bg);
+  color: var(--navy);
+  font: 12px/18px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  user-select: text;
 }
 @media (forced-colors: active) {
   body[data-platform="win32"]:not([data-maximized="true"]),
   body[data-platform="darwin"]:not([data-maximized="true"])::after {
     border-color: ActiveBorder;
   }
-  .toolbar { box-shadow: none; }
+  .toolbar, .error-card, .skeleton-card { box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pulse-dot, .shimmer-bar { animation: none; }
+  .pulse-dot, .shimmer-bar, .skel { animation: none; }
+  body, body::after, .toolbar, .status, .actions, button, .error-details summary { transition: none; }
 }
 </style>
 <body data-state="preparing" data-loading="true" data-focused="true" data-maximized="false">
@@ -436,15 +535,15 @@ body[data-state="error"] .error-panel { display: flex; }
       <span class="indicator" aria-hidden="true">
         <span class="pulse-dot"></span>
         <svg class="lock-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
-          <path d="M4.5 7V5a3.5 3.5 0 1 1 7 0v2M3.5 7h9a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M4.5 7V5a3.5 3.5 0 1 1 7 0v2M3.5 7h9a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
         </svg>
         <svg class="check-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
-          <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.4"/>
-          <path d="M5.25 8.2 7.1 10.05 10.9 6.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M5.25 8.2 7.1 10.05 10.9 6.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
         <svg class="error-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
-          <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.4"/>
-          <path d="M8 5v3.5M8 10.9h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M8 5v3.5M8 10.9h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
         </svg>
       </span>
       <span class="label" id="label">正在连接企业认证…</span>
@@ -453,7 +552,7 @@ body[data-state="error"] .error-panel { display: flex; }
     <div class="actions">
       <button id="reload" class="btn-reload" type="button" title="刷新认证页" aria-label="刷新认证页">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M13.2 8a5.2 5.2 0 1 1-1.52-3.68L13.2 5.8M13.2 2.6v3.2H10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M13.2 8a5.2 5.2 0 1 1-1.52-3.68L13.2 5.8M13.2 2.6v3.2H10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
         <span>刷新</span>
       </button>
@@ -464,14 +563,26 @@ body[data-state="error"] .error-panel { display: flex; }
   </header>
   <main class="stage">
     <div class="viewport-frame" aria-hidden="true"></div>
-    <section class="error-panel" aria-live="assertive">
+    <section class="skeleton-panel" aria-hidden="true">
+      <div class="skeleton-card">
+        <div class="skel skel-head"></div>
+        <div class="skel skel-field"></div>
+        <div class="skel skel-field"></div>
+        <div class="skel skel-btn"></div>
+      </div>
+    </section>
+    <section class="error-panel" role="alert">
       <div class="error-card">
-        <p class="error-title">企业认证页面加载失败</p>
-        <p class="error-message" id="error-message">请检查网络连接或代理设置后重试。</p>
+        <p class="error-title">无法打开企业认证页面</p>
+        <p class="error-message" id="error-message">请检查当前网络连接或代理设置后重试。</p>
         <div class="error-actions">
           <button id="error-retry" class="btn-primary" type="button">重试</button>
-          <button id="error-cancel" type="button">取消</button>
+          <button id="error-cancel" type="button">关闭窗口</button>
         </div>
+        <details class="error-details" id="error-details" hidden>
+          <summary>查看详细信息</summary>
+          <div><span class="error-code" id="error-code"></span></div>
+        </details>
       </div>
     </section>
   </main>
@@ -480,7 +591,7 @@ body[data-state="error"] .error-panel { display: flex; }
 </html>`);
 
 /** Writes the toolbar's read-only status slots; everything else in that page stays as loaded. */
-function statusScript(label, site, { state, cancelText = null, loading = null, errorMessage = null, platform = null, dark = null, focused = null, maximized = null } = {}) {
+function statusScript(label, site, { state, cancelText = null, loading = null, errorMessage = null, errorCode = null, platform = null, dark = null, focused = null, maximized = null } = {}) {
   const displaySite = formatSiteDisplay(site);
   const fullSite = typeof site === 'string' ? site : '';
   return `(() => {
@@ -500,6 +611,7 @@ function statusScript(label, site, { state, cancelText = null, loading = null, e
   ${dark === null ? '' : `if (document.documentElement) document.documentElement.dataset.theme = ${JSON.stringify(dark ? 'dark' : 'light')};`}
   ${cancelText === null ? '' : `const cancel = document.getElementById('cancel'); if (cancel) cancel.textContent = ${JSON.stringify(cancelText)};`}
   ${errorMessage === null ? '' : `const err = document.getElementById('error-message'); if (err) err.textContent = ${JSON.stringify(errorMessage)};`}
+  ${errorCode === null ? '' : `const codeEl = document.getElementById('error-code'); const detailsEl = document.getElementById('error-details'); if (codeEl) codeEl.textContent = ${JSON.stringify(errorCode ? `诊断参考：${errorCode}` : '')}; if (detailsEl) { detailsEl.hidden = ${JSON.stringify(!errorCode)}; detailsEl.open = false; }`}
   return true;
 })();`;
 }

@@ -1047,3 +1047,34 @@ test('macOS frameless auth window keeps zero WebContentsView inset to preserve n
 
   assert.deepEqual(fx.windows[1].page.bounds, { x: 0, y: 48, width: 1180, height: 792 });
 });
+
+test('auth toolbar conforms to CORP-DSH-DESIGN-036 tokens, metrics, icon stroke, and progressive disclosure', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const html = decodeURIComponent(fx.windows[1].webContents.loads[0].split(',', 2)[1]);
+  // §2.1 dual-mode brand baseline tokens and prefers-color-scheme branch
+  assert.match(html, /--bg: #F4F8FC;/u);
+  assert.match(html, /--bg: #090E1A;/u);
+  assert.match(html, /--surface: #111827;/u);
+  assert.match(html, /--ink: #0E2A52;/u);
+  assert.match(html, /--ink: #F1F5F9;/u);
+  assert.match(html, /@media \(prefers-color-scheme: dark\)/u);
+  // §3.2 button heights (26px compact, 32px standard), 1x DPI hairline fallback, and radii
+  assert.match(html, /height: 26px;/u);
+  assert.match(html, /height: 32px;/u);
+  assert.match(html, /@media \(max-resolution: 1\.5dppx\)/u);
+  // §4.2 SVG stroke width in [1.5, 1.9]
+  assert.doesNotMatch(html, /stroke-width="1\.4"/u);
+  assert.match(html, /stroke-width="1\.6"/u);
+  // §5.1 / §5.2 skeleton breathing (1200ms), progressive disclosure details, and no forbidden technical jargon
+  assert.match(html, /skelBreath 1200ms/u);
+  assert.match(html, /<details class="error-details" id="error-details" hidden>/u);
+  assert.doesNotMatch(html, /OIDC|Refresh Token|ENTERPRISE_STATIC_KEY|persistentToken/u);
+  // §6 accessibility & motion reduction
+  assert.match(html, /role="alert"/u);
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\)/u);
+});
