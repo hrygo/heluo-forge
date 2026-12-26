@@ -101,7 +101,8 @@ test('runtime source stays offline, read-only, free of personal paths, and keeps
     assert.doesNotMatch(text, /~\/\.agents\/skills|~\/\.dsh\/skills/u, `${name} must not read user skill directories`);
   }
   const indexText = readFileSync(join(pkgDir, 'src', 'index.mjs'), 'utf8');
-  assert.doesNotMatch(indexText, /readFileSync|readdirSync|existsSync|forgeEnterpriseBase|registerEgmSkills/u);
+  assert.doesNotMatch(indexText, /readFileSync|readdirSync|existsSync|registerEgmSkills/u);
+  assert.match(indexText, /registerBundledSkills/u);
   assert.match(indexText, /createPptReportSkillProvider/u);
 });
 

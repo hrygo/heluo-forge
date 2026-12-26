@@ -104,12 +104,21 @@ test('apply registers once per context, tears down via ctx.effect, and fails clo
   const cleanups = [];
   let active = true;
 
+  let bundledRegistration;
   const ctx = {
     skills: {
       registerProvider(factory) {
         registered.push(factory());
         return () => {
           active = false;
+        };
+      },
+    },
+    forgeEnterpriseBase: {
+      registerBundledSkills(entry) {
+        bundledRegistration = entry;
+        return () => {
+          bundledRegistration = undefined;
         };
       },
     },
@@ -125,9 +134,15 @@ test('apply registers once per context, tears down via ctx.effect, and fails clo
   assert.equal(registered[0].name, PROVIDER_NAME);
   assert.equal(active, true);
   assert.equal(cleanups.length, 1);
+  assert.deepEqual(bundledRegistration, {
+    plugin: '@heluo/forge-plugin-ppt-report',
+    names: ['sample-report'],
+    source: 'bundle',
+  });
 
   cleanups[0]();
   assert.equal(active, false);
+  assert.equal(bundledRegistration, undefined);
   const third = apply(ctx, { snapshotDir: fixture.snapshotDir });
   assert.notEqual(third, first);
   assert.equal(registered.length, 2);

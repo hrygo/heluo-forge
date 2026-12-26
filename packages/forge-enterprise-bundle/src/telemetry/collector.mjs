@@ -106,7 +106,8 @@ export function collect(ctx, { currentUser, key, submit, refresh, resolveSkill, 
     if (feature_id) increment('usage', {
       feature_type: type, feature_id, action, ...(skill && { skill_name: skill.skill_name }),
     }, { count: 1, failure_count: Number(failed) });
-    if (skill?.skill_id.startsWith('egm:')) usage('plugin', '@heluo/forge-plugin-egm', action);
+    const plugin = skill?.plugin ?? (skill?.skill_id.startsWith('egm:') ? '@heluo/forge-plugin-egm' : undefined);
+    if (plugin) usage('plugin', plugin, action);
   }
   function reportMetric(row) {
     if (!identity() || !validData('usage', row) || row.skill_name !== undefined) return;

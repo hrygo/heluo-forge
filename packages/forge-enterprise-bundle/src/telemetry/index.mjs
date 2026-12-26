@@ -55,6 +55,7 @@ export function mountTelemetry(ctx, base, ipc = process) {
     return close;
   });
   let assets, reader, sender, bundled = [], busy = false;
+  const bundledGroups = new Set();
   const currentUser = () => signal.aborted ? null : employee(ctx.iam);
   // Register plugin hooks independently of the desktop's optional queue.
   const collector = collect(ctx, {
@@ -84,7 +85,13 @@ export function mountTelemetry(ctx, base, ipc = process) {
       if (sender || !isDeepStrictEqual(config, parseTelemetryConfig(message.config))
         || !/^[a-f0-9]{64}$/u.test(message.key)) return;
       const options = { currentUser, submit, key: message.key };
-      assets = inventory(ctx, { ...options, readSkills: () => reader, egmSkills: () => bundled, warn });
+      assets = inventory(ctx, {
+        ...options,
+        readSkills: () => reader,
+        egmSkills: () => bundled,
+        bundledSkills: () => [...bundledGroups].flatMap(({ plugin, source, names }) => names.map(name => ({ name, plugin, source }))),
+        warn,
+      });
       read = createSummaryReader({ nodes: config[network], credentials: ctx.credentials });
       sender = createSender({
         nodes: config[network], zone: network, credentials: ctx.credentials, currentUser,
@@ -134,6 +141,18 @@ export function mountTelemetry(ctx, base, ipc = process) {
       return () => {
         if (bundled !== names) return;
         bundled = [];
+        assets?.invalidate();
+      };
+    },
+    registerBundledSkills({ plugin, names, source = 'bundle' } = {}) {
+      if (typeof plugin !== 'string' || !known(plugin) || !Array.isArray(names)) return () => {};
+      const validNames = names.filter(name => typeof name === 'string' && name.trim() !== '');
+      if (validNames.length === 0) return () => {};
+      const entry = { plugin, source, names: validNames };
+      bundledGroups.add(entry);
+      assets?.invalidate();
+      return () => {
+        if (!bundledGroups.delete(entry)) return;
         assets?.invalidate();
       };
     },
