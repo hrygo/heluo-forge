@@ -287,7 +287,7 @@ export function startShell(electron, options) {
       await loadCoremailConfigFromAssets();
       const service = await loadCoremailLogin();
       if (epoch !== coremailEpoch || (typeof acctHash === 'string' && (coremailAccountEpochs.get(acctHash) ?? 0) !== acctEpoch)) {
-        return { ok: false, code: 'CANCELLED' };
+        return { ok: false, code: 'AUTH_CANCELLED' };
       }
       return service.authenticate(request);
     },

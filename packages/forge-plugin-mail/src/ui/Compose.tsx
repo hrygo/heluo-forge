@@ -46,6 +46,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
   }, [bcc, cc, draftId, revision, store, subject, text, to]);
 
   async function handleSend() {
+    if (submitting || saving || sessionExpired) return;
     if (to.length === 0 && cc.length === 0 && bcc.length === 0) {
       setNotice('请至少填写一个收件人');
       return;
@@ -96,7 +97,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
   }
 
   async function handleConfirmSend() {
-    if (!confirmation) return;
+    if (!confirmation || submitting) return;
     setSubmitting(true);
     try {
       const idempotencyKey = `cnf_idk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;

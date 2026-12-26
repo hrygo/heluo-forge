@@ -332,7 +332,7 @@ export function apply(ctx, rawConfig = {}) {
   function resolveLiveIamAccount() {
     const session = iamRef?.getSession?.();
     if (!session || session.status !== 'ready' || session.signedIn !== true) return null;
-    if (typeof session.accessExpiresAt === 'number' && session.accessExpiresAt <= clock()) return null;
+    if (typeof session.accessExpiresAt === 'number' && (!Number.isFinite(session.accessExpiresAt) || session.accessExpiresAt <= clock())) return null;
     if (!isValidPrincipal(session.principal)) return null;
     if (!mailConfig) return null;
     const profile = iamRef?.getIdentityProfile?.();

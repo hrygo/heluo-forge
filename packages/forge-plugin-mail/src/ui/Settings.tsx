@@ -29,6 +29,14 @@ export function Settings({ store }: SettingsProps) {
   const [newEmail, setNewEmail] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState('');
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
@@ -78,6 +86,7 @@ export function Settings({ store }: SettingsProps) {
           undoDelayMs: Number(settings.undoDelayMs),
         }),
       });
+      if (!mountedRef.current) return;
       if (res.ok) {
         setSettings(res.data);
         setNotice('已保存邮件设置');
@@ -85,7 +94,7 @@ export function Settings({ store }: SettingsProps) {
         setNotice('设置数值超出允许范围');
       }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -97,17 +106,19 @@ export function Settings({ store }: SettingsProps) {
         method: 'PUT',
         body: JSON.stringify({ displayName: newName, email: newEmail }),
       });
+      if (!mountedRef.current) return;
       if (res.ok) {
         setNewName('');
         setNewEmail('');
         const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
+        if (!mountedRef.current) return;
         if (refreshed.ok) setBindings(refreshed.data.bindings);
         setNotice('已保存联系人绑定');
       } else {
         setNotice('请填写有效的姓名与邮箱');
       }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -116,15 +127,17 @@ export function Settings({ store }: SettingsProps) {
     setBusy(true);
     try {
       const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: 'DELETE' });
+      if (!mountedRef.current) return;
       if (!res.ok) {
         setNotice('移除联系人绑定失败，请稍后重试');
         return;
       }
       const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
+      if (!mountedRef.current) return;
       if (refreshed.ok) setBindings(refreshed.data.bindings);
       setNotice('已移除联系人绑定');
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -144,6 +157,7 @@ export function Settings({ store }: SettingsProps) {
         method: 'PUT',
         body: JSON.stringify({ expectedVersion: protectedList.version, recipients }),
       });
+      if (!mountedRef.current) return;
       if (res.ok) {
         setProtectedList((prev) => ({ ...prev, version: res.data.version, status: res.data.status, available: true }));
         setNotice('已保存受保护收件人名单');
@@ -151,7 +165,7 @@ export function Settings({ store }: SettingsProps) {
         setNotice('保存失败，请确认邮箱格式或刷新后重试');
       }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -163,6 +177,7 @@ export function Settings({ store }: SettingsProps) {
         method: 'POST',
         body: JSON.stringify({ confirm: true }),
       });
+      if (!mountedRef.current) return;
       if (res.ok) {
         setProtectedList({ status: res.data.status, version: res.data.version, recipientsText: '', available: true });
         setNotice('已重置受保护收件人名单');
@@ -170,7 +185,7 @@ export function Settings({ store }: SettingsProps) {
         setNotice('重置受保护收件人名单失败，请稍后重试');
       }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 

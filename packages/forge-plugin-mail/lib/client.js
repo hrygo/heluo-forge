@@ -269,6 +269,7 @@ function Compose({ draft: initialDraft, store, sessionExpired = false, onClose, 
     }
   }, [bcc, cc, draftId, revision, store, subject, text, to]);
   async function handleSend() {
+    if (submitting || saving || sessionExpired) return;
     if (to.length === 0 && cc.length === 0 && bcc.length === 0) {
       setNotice("\u8BF7\u81F3\u5C11\u586B\u5199\u4E00\u4E2A\u6536\u4EF6\u4EBA");
       return;
@@ -315,7 +316,7 @@ function Compose({ draft: initialDraft, store, sessionExpired = false, onClose, 
     }
   }
   async function handleConfirmSend() {
-    if (!confirmation) return;
+    if (!confirmation || submitting) return;
     setSubmitting(true);
     try {
       const idempotencyKey = `cnf_idk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
@@ -659,7 +660,7 @@ function SendJobStatus({ jobs, store, onJobUpdated }) {
         for (const job of targets) {
           if (disposed) break;
           const res = await store.apiFetch(`/send-jobs/${encodeURIComponent(job.id)}`);
-          if (!disposed && res.ok && res.data.state !== job.state) {
+          if (!disposed && res.ok && (res.data.state !== job.state || res.data.cancelBefore !== job.cancelBefore || (res.data.errorCode ?? null) !== (job.errorCode ?? null))) {
             onJobUpdatedRef.current({ ...job, ...res.data });
           }
         }
@@ -1056,6 +1057,13 @@ function Settings({ store }) {
   const [newEmail, setNewEmail] = React5.useState("");
   const [busy, setBusy] = React5.useState(false);
   const [notice, setNotice] = React5.useState("");
+  const mountedRef = React5.useRef(true);
+  React5.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   React5.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const auth = snap.bootstrap?.auth ?? null;
   const connected = auth?.state === "connected";
@@ -1098,6 +1106,7 @@ function Settings({ store }) {
           undoDelayMs: Number(settings.undoDelayMs)
         })
       });
+      if (!mountedRef.current) return;
       if (res.ok) {
         setSettings(res.data);
         setNotice("\u5DF2\u4FDD\u5B58\u90AE\u4EF6\u8BBE\u7F6E");
@@ -1105,7 +1114,7 @@ function Settings({ store }) {
         setNotice("\u8BBE\u7F6E\u6570\u503C\u8D85\u51FA\u5141\u8BB8\u8303\u56F4");
       }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
   async function addBinding() {
@@ -1116,17 +1125,19 @@ function Settings({ store }) {
         method: "PUT",
         body: JSON.stringify({ displayName: newName, email: newEmail })
       });
+      if (!mountedRef.current) return;
       if (res.ok) {
         setNewName("");
         setNewEmail("");
         const refreshed = await store.apiFetch("/contact-bindings");
+        if (!mountedRef.current) return;
         if (refreshed.ok) setBindings(refreshed.data.bindings);
         setNotice("\u5DF2\u4FDD\u5B58\u8054\u7CFB\u4EBA\u7ED1\u5B9A");
       } else {
         setNotice("\u8BF7\u586B\u5199\u6709\u6548\u7684\u59D3\u540D\u4E0E\u90AE\u7BB1");
       }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
   async function removeBinding(normalizedName) {
@@ -1134,15 +1145,17 @@ function Settings({ store }) {
     setBusy(true);
     try {
       const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: "DELETE" });
+      if (!mountedRef.current) return;
       if (!res.ok) {
         setNotice("\u79FB\u9664\u8054\u7CFB\u4EBA\u7ED1\u5B9A\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
         return;
       }
       const refreshed = await store.apiFetch("/contact-bindings");
+      if (!mountedRef.current) return;
       if (refreshed.ok) setBindings(refreshed.data.bindings);
       setNotice("\u5DF2\u79FB\u9664\u8054\u7CFB\u4EBA\u7ED1\u5B9A");
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
   async function saveProtected() {
@@ -1158,6 +1171,7 @@ function Settings({ store }) {
         method: "PUT",
         body: JSON.stringify({ expectedVersion: protectedList.version, recipients })
       });
+      if (!mountedRef.current) return;
       if (res.ok) {
         setProtectedList((prev) => ({ ...prev, version: res.data.version, status: res.data.status, available: true }));
         setNotice("\u5DF2\u4FDD\u5B58\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u540D\u5355");
@@ -1165,7 +1179,7 @@ function Settings({ store }) {
         setNotice("\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u786E\u8BA4\u90AE\u7BB1\u683C\u5F0F\u6216\u5237\u65B0\u540E\u91CD\u8BD5");
       }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
   async function resetProtected() {
@@ -1176,6 +1190,7 @@ function Settings({ store }) {
         method: "POST",
         body: JSON.stringify({ confirm: true })
       });
+      if (!mountedRef.current) return;
       if (res.ok) {
         setProtectedList({ status: res.data.status, version: res.data.version, recipientsText: "", available: true });
         setNotice("\u5DF2\u91CD\u7F6E\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u540D\u5355");
@@ -1183,7 +1198,7 @@ function Settings({ store }) {
         setNotice("\u91CD\u7F6E\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u540D\u5355\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
   return /* @__PURE__ */ jsxs("div", { className: "fmail-settings", children: [

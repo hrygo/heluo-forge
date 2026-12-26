@@ -41,7 +41,15 @@ export function SendJobStatus({ jobs, store, onJobUpdated }: SendJobStatusProps)
         for (const job of targets) {
           if (disposed) break;
           const res = await store.apiFetch<SendJobSnapshot>(`/send-jobs/${encodeURIComponent(job.id)}`);
-          if (!disposed && res.ok && res.data.state !== job.state) {
+          if (
+            !disposed
+            && res.ok
+            && (
+              res.data.state !== job.state
+              || res.data.cancelBefore !== job.cancelBefore
+              || (res.data.errorCode ?? null) !== (job.errorCode ?? null)
+            )
+          ) {
             onJobUpdatedRef.current({ ...job, ...res.data });
           }
         }
