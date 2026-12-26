@@ -68,12 +68,20 @@ test('release asset pointer and repository coordinates are strictly validated', 
   assert.notEqual(parsed, valid);
   assert.equal(parsePptReportRepository('corp/private-assets'), 'corp/private-assets');
 
+  for (const version of ['24.1.1-r2', '24.1.1+r2', '24.1.1.r2', '24.1.1.r2.1']) {
+    const revised = { ...valid, version };
+    assert.deepEqual(parsePptReportArchivePointer(revised), revised);
+  }
+
   for (const [bad, field] of [
     [null, 'assetId'], [{}, 'assetId'],
     [{ ...valid, extra: true }, 'assetId'],
     [{ ...valid, assetId: '0' }, 'assetId'],
     [{ ...valid, sha256: 'A'.repeat(64) }, 'sha256'],
     [{ ...valid, version: '24.1' }, 'version'],
+    [{ ...valid, version: '24.1.1.' }, 'version'],
+    [{ ...valid, version: '24.1.1..r2' }, 'version'],
+    [{ ...valid, version: '24.1.1.r2.' }, 'version'],
   ]) {
     assert.throws(
       () => parsePptReportArchivePointer(bad),

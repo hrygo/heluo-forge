@@ -50,7 +50,7 @@ export class PptReportUpstreamError extends Error {
 
 const ASSET_ID_PATTERN = /^[1-9][0-9]{0,19}$/u;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
-const VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/u;
+const VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?(?:\.[0-9A-Za-z-]+)*$/u;
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 function fail(code, message, details = undefined) {
@@ -94,7 +94,7 @@ export function parsePptReportArchivePointer(value) {
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.POINTER_INVALID, 'must be 64 lowercase hexadecimal characters', { field: 'sha256' });
   }
   if (typeof value.version !== 'string' || !VERSION_PATTERN.test(value.version)) {
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.POINTER_INVALID, 'must be a three-part version such as 1.2.3', { field: 'version' });
+    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.POINTER_INVALID, 'must be a three-part version such as 1.2.3, optionally with a prerelease suffix or maintenance revision such as 24.1.1.r2', { field: 'version' });
   }
   return Object.freeze({ assetId: value.assetId, sha256: value.sha256, version: value.version });
 }
