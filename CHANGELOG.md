@@ -8,6 +8,14 @@
 
 ## [Unreleased]
 
+## [0.3.2-alpha-3] - 2026-12-27
+
+本 alpha 测试版在 0.3.2-alpha-2 基础上修复员工包草稿终检对 PPT 汇报上游溯源结构的误判，使发布制品可正常完成发布核验；同时承接 0.3.2-alpha-1 的全部能力（IAM 登录浏览器壳交互优化、自定义马赛克头像、小原邮件原生集成第一阶段底座与 PPT 汇报构建加固、DevOps 启动失败修复）及 0.3.2-alpha-2 的 PPT 汇报维护修订版号构建校验修复。
+
+### Fixed
+
+- 修复员工包草稿终检对 PPT 汇报上游溯源结构的误判，确保近期发布制品可正常完成发布核验（#1349）。
+
 ## [0.3.2-alpha-2] - 2026-12-27
 
 本 alpha 测试版承接 0.3.2-alpha-1 的全部能力（IAM 登录浏览器壳交互优化、自定义马赛克头像、小原邮件原生集成第一阶段底座与 PPT 汇报构建加固、DevOps 启动失败修复），并修复随员工包构建对 PPT 汇报维护修订版号（如 24.1.1.r2）的校验，确保员工包可正常携带该版本完成打包。
@@ -428,7 +436,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-2...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-3...HEAD
+[0.3.2-alpha-3]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-2...v0.3.2-alpha-3
 [0.3.2-alpha-2]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-1...v0.3.2-alpha-2
 [0.3.2-alpha-1]: https://github.com/hrygo/heluo-forge/compare/v0.3.1...v0.3.2-alpha-1
 [0.3.1]: https://github.com/hrygo/heluo-forge/compare/v0.3.0...v0.3.1
