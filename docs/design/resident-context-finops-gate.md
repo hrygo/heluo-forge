@@ -25,7 +25,7 @@
 
 这一机制在全仓库缺乏自动化计量与硬门禁的背景下，已经产生三类实际工程问题：
 
-1. **隐性 Token 税与前缀膨胀失控**：以 Issue #1323 暴露的 `@heluo/forge-plugin-skills-manager` 为例，单个插件 6 个工具在主干（`39680649`）上即占用 10,653 字符，且 33 个参数中仅有 14 个唯一参数（参数唯一率 0.42，冗余率 0.58）。当前仓库内已有 8 个包触碰 `ctx.tools.register(...)`（`forge-plugin-devops-workbench`、`forge-plugin-gitee`、`forge-plugin-devops`、`forge-plugin-skills-manager`、`forge-plugin-market`、`forge-plugin-experts`、`forge-plugin-xiaoyuan`、`forge-core-policy`），注册形态高度异构，缺乏统一的常驻开销基线与增长阻断。
+1. **隐性 Token 税与前缀膨胀失控**：以 Issue #1323 暴露的 `@heluo/forge-plugin-skills-manager` 为例，单个插件 6 个工具在主干（`39680649`）上即占用 10,653 字符，且 33 个参数中仅有 14 个唯一参数（参数唯一率 0.42，冗余率 0.58）。当前仓库内已有 9 个包注册聊天工具（`forge-plugin-devops-workbench`、`forge-plugin-gitee`、`forge-plugin-devops`、`forge-plugin-skills-manager`、`forge-plugin-market`、`forge-plugin-wps`、`forge-plugin-experts`、`forge-plugin-xiaoyuan`、`forge-core-policy`），注册形态高度异构，缺乏统一的常驻开销基线与增长阻断。
 2. **前缀缓存失效与上下文挤出风险**：除了线性 token 长度，工具注册顺序不稳定或描述中混入动态字符串会导致 KV-Cache 前缀失效，带来 4x–10x 的成本放大（按主流模型缓存命中与未命中单价区间估算）；同时，膨胀的少数工具包会挤占模型有效注意力窗口，甚至挤压本就精简的 `SKILL.md` 触发元数据。
 3. **单向压降引发的“盲删”退化风险**：如果只设立单一刚性长度红线而缺乏质量对冲，开发者容易通过删除反面边界约束（如 `Do NOT` / `不要`）、将强类型参数退化为自由 JSON 字符串或掏空 `SKILL.md` 触发描述来“过关”。一旦工具调用参数错误率上升，单次重试消耗的整轮上下文往往远超前缀省下的 token，反而推高单会话总成本。
 
@@ -37,7 +37,7 @@
 
 方案从三个维度解决上述问题：
 
-- **统一采集与双段硬门禁**：全部 8 个注册聊天工具的包统一导出无副作用子路径 `./resident-context`（`apply(ctx)` 消费同一份 spec）。门禁拆分为两段：（1）**PR 静态源码段**由根目录零依赖脚本 `scripts/check-resident-context.mjs` 纯离线执行，直接 `import` 采集 8 个工具包并扫描仓库内静态 `packages/*/skills/*/SKILL.md` frontmatter（`skills.repoStatic` 子桶），接入 `check:static`；（2）**发版 Post-Fetch 制品段**在 `scripts/build-employee-package.mjs` 完成 `forge-plugin-egm` / `forge-plugin-ppt-report` 上游技能落盘（`skills.fetchedUpstream` 子桶）后，按 `deploy/build.json` 真实拓扑与分区执行全量双桶绝对预算校验。
+- **统一采集与双段硬门禁**：全部 9 个注册聊天工具的包统一导出无副作用子路径 `./resident-context`（`apply(ctx)` 消费同一份 spec）。门禁拆分为两段：（1）**PR 静态源码段**由根目录零依赖脚本 `scripts/check-resident-context.mjs` 纯离线执行，直接 `import` 采集 9 个工具包并扫描仓库内静态 `packages/*/skills/*/SKILL.md` frontmatter（`skills.repoStatic` 子桶），接入 `check:static`；（2）**发版 Post-Fetch 制品段**在 `scripts/build-employee-package.mjs` 完成 `forge-plugin-egm` / `forge-plugin-ppt-report` 上游技能落盘（`skills.fetchedUpstream` 子桶）后，按 `deploy/build.json` 真实拓扑与分区执行全量双桶绝对预算校验。
 - **纯离线防盲删质量对冲**：鉴于无法获取线上遥测数据，质量兜底全部收敛在 CI/PR 离线侧——将压降手段从“删字”转为“冷热分层”（常驻热层保留触发条件、反面边界与最小强类型契约，长示例、复杂排错指南与结构化参数错误提示下沉至冷层），在 `.agents/skills/review-forge-pr/SKILL.md` 中挂载 **6 项可证伪的 Pass/Fail 结构化审计条例（5 项 P1 阻塞 + 1 项 P2 建议）**，并配套 `>= 15 条` 离线高频工具调用黄金回归集。
 - **限期收敛与渐进引导**：阶段 1 通过 `mode: "bootstrap"` 与 `pendingMigrationPackages` 同口径差值（Matched-Set Delta）解除循环自举死锁；窗口期内完成全量 8 包基线采集与存量压降；`2027-01-10T23:59:59+08:00` 到期后零豁免，常规发版与热修统一硬阻断，任一已启用制品 Profile 或待打包插件超标时 `build-employee-package.mjs` 整包构建失败。
 
@@ -73,11 +73,11 @@ flowchart LR
     S1 --> S2 --> S3 --> S4
 ```
 
-> 注：仓库当前共 9 个注册聊天工具的包纳入 `./resident-context` 迁移范围（上述 8 包加 `forge-plugin-wps`）；不注册聊天工具的包无需改动代码，仅含 `SKILL.md` 的包由门禁自动扫描 frontmatter。
+> 注：仓库当前共 9 个注册聊天工具的包纳入 `./resident-context` 迁移范围（含 `forge-plugin-wps`）；不注册聊天工具的包无需改动代码，仅含 `SKILL.md` 的包由门禁自动扫描 frontmatter。
 
 ## Goals
 
-1. **全量常驻资产按真实拓扑纳管**：覆盖仓库内全部 8 个注册聊天工具的包、仓库静态 `packages/*/skills/*/SKILL.md`（`repoStatic`），以及 `build-employee-package.mjs` 构建期拉取的上游技能包（`forge-plugin-egm`、`forge-plugin-ppt-report`，`fetchedUpstream`）；仓库研发自用的 `.agents/skills/` 不随员工制品分发，不计入员工制品预算；`forge-plugin-desktop-actions` 经核查含 0 处 `ctx.tools.register(...)` 与 0 个 `SKILL.md`，显式归档为零常驻开销包。
+1. **全量常驻资产按真实拓扑纳管**：覆盖仓库内全部 9 个注册聊天工具的包、仓库静态 `packages/*/skills/*/SKILL.md`（`repoStatic`），以及 `build-employee-package.mjs` 构建期拉取的上游技能包（`forge-plugin-egm`、`forge-plugin-ppt-report`，`fetchedUpstream`）；仓库研发自用的 `.agents/skills/` 不随员工制品分发，不计入员工制品预算；`forge-plugin-desktop-actions` 经核查含 0 处 `ctx.tools.register(...)` 与 0 个 `SKILL.md`，显式归档为零常驻开销包。
 2. **经济性与稳定性双指标受控**：以版本锁定的离线加权 token 估算（`weighted-v1`，码点级迭代）替代纯字符计数，同时校验确定性排序与动态字符串禁令以保护 KV-Cache 前缀命中率；CI 硬门禁直接锚定按 `deploy/build.json` 分区固化的制品双桶绝对上限（`tools` / `skills` 配比容差校验和为 `1.0`，默认 `0.85` / `0.15`，`skills` 桶内进一步拆分 `repoStatic` 与 `fetchedUpstream` 独立子上限）及每包固定绝对上限 `packageBudgets`（弹性公式 `B_base + k * tool_count` 仅作 Day 2 初始定额推导参考，不作为 CI 自动上浮公式）。
 3. **精确归因与本地快速反馈**：CI 与本地命令输出精确到 `pkg -> file -> tool/skill -> field` 的 Top-N 占用及 `Baseline vs PR Delta`，联动检查 TS 包（`forge-plugin-skills-manager`）`scripts/build.mjs` 与 `lib/` 一致性及 Bundle tarball 一致性。
 4. **纯离线防盲删评审闭环**：在 `.agents/skills/review-forge-pr/SKILL.md` 中新增路由条目，挂载 **6 项可证伪的 Pass/Fail 结构化审计条例（5 项 P1 阻塞 + 1 项 P2 建议）**；配套 `>= 15 条` CI 离线高频工具调用黄金回归集（覆盖全部 8 包与 `>= 3` 组易混淆工具对），不依赖任何线上遥测数据。
@@ -98,7 +98,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    subgraph Packages["常驻资产源（8 个工具包 + repoStatic / fetchedUpstream SKILL.md）"]
+    subgraph Packages["常驻资产源（9 个工具包 + repoStatic / fetchedUpstream SKILL.md）"]
         RC["./resident-context 纯导出\ndescribeResidentContext()"]
         APPLY["apply(ctx)\n消费同一份 spec + 挂 handler"]
         SKILL["repoStatic: packages/*/skills/*/SKILL.md\nfetchedUpstream: egm / ppt-report Post-Fetch"]
@@ -131,7 +131,7 @@ flowchart LR
 
 ### 2. Collector 与单包纯导出契约（`./resident-context`）
 
-- **导出方（8 个插件包）**：`forge-plugin-devops-workbench`、`forge-plugin-gitee`、`forge-plugin-devops`、`forge-plugin-skills-manager`、`forge-plugin-market`、`forge-plugin-experts`、`forge-plugin-xiaoyuan`、`forge-core-policy`。
+- **导出方（9 个插件包）**：`forge-plugin-devops-workbench`、`forge-plugin-gitee`、`forge-plugin-devops`、`forge-plugin-skills-manager`、`forge-plugin-market`、`forge-plugin-wps`、`forge-plugin-experts`、`forge-plugin-xiaoyuan`、`forge-core-policy`。
 - **导出契约**：每个包在 `package.json` 的 `"exports"` 中暴露 `"./resident-context"`（ESM 指向 `./src/resident-context.mjs`，TS 包 `forge-plugin-skills-manager` 指向 `./lib/resident-context.js`；其 `scripts/build.mjs` 已通过 `readdir(source)` 自动编译宿主侧 `src/*.ts`，无需改动构建脚本，直接执行重生成 `lib/` 即可），导出无副作用纯函数：
   ```js
   // 返回值纯 JSON 可序列化，禁止依赖 ctx / env / 文件系统 / 网络 / Date / Math.random
@@ -229,6 +229,7 @@ flowchart LR
       "forge-plugin-market",
       "forge-plugin-experts",
       "forge-plugin-xiaoyuan",
+      "forge-plugin-wps",
       "forge-core-policy"
     ],
     "bucketRatios": {
@@ -247,6 +248,7 @@ flowchart LR
       "forge-plugin-market": null,
       "forge-plugin-experts": null,
       "forge-plugin-xiaoyuan": null,
+      "forge-plugin-wps": null,
       "forge-core-policy": null
     },
     "maxSingleToolTokens": null,
@@ -296,8 +298,8 @@ flowchart LR
 - **窗口期状态机、Matched-Set Delta 与到期绝对冻结行为**：
   | 阶段 / 状态 | `mode` & `now` | `pendingMigrationPackages` | 增量棘轮（`merge-base`） | 绝对上限（`packageBudgets` / `profiles`） |
   |---|---|---|---|---|
-  | Phase 1a 骨架落地（Day 1） | `bootstrap`，`now <= deadline` | 列出全部 8 个待迁入包 | 仅 PR-1a 首次落盘 `baseline.json`（含 `skillBundles`）时允许 `--allow-initial-baseline` | 仅校验已填入的非 `null` 上限 |
-  | Phase 1b 全量摸底固化（Day 2） | 切换 `enforced`，`now <= deadline` | 仍列出 8 个待迁入包（按单调收缩规则逐步移除） | 本地一次性只读摸底全量 8 包后，将所有正整数预算写入 `budget.json` 并切换 `enforced`（**禁止**使用 `--allow-initial-baseline`） | 全部预算字段必须为正整数（`null`/`<= 0` exit `2`） |
+  | Phase 1a 骨架落地（Day 1） | `bootstrap`，`now <= deadline` | 列出全部 9 个待迁入包 | 仅 PR-1a 首次落盘 `baseline.json`（含 `skillBundles`）时允许 `--allow-initial-baseline` | 仅校验已填入的非 `null` 上限 |
+  | Phase 1b 全量摸底固化（Day 2） | 切换 `enforced`，`now <= deadline` | 仍列出 9 个待迁入包（按单调收缩规则逐步移除） | 本地一次性只读摸底全量 9 包后，将所有正整数预算写入 `budget.json` 并切换 `enforced`（**禁止**使用 `--allow-initial-baseline`） | 全部预算字段必须为正整数（`null`/`<= 0` exit `2`） |
   | Phase 2–3 迁移压降（Day 3–13） | `enforced`，`now <= deadline` | 逐包单调收缩（`currPending ⊆ prevPending`） | **按 Profile 隔离的 Matched-Set Delta**：对每个既有活跃包与技能包（`prevActive ∩ currActive`）严格要求 `newTokens <= prevTokens`；本 PR 新迁入包满足 `addedPackages === removedFromPending`；对每个分区 Profile `P ∈ {office, dev}` 独立要求 `delta(P.staticTotalTokens) <= sum(observedTokens(pkg) for pkg ∈ addedPackages ∩ enabledPackages(P))`（迁入禁用/独立或仅属 `office` 的包对 `dev` Profile 贡献 `0` 允许增量，且允许同 PR 同步压缩既有活跃包） | 存量高于上限时打印剩余天数与字段级缺口（增量仍硬阻断） |
   | Phase 4 收口（Day 14–15） | `enforced`，`now <= deadline` | 必须为空 `[]` | 全量 8 包 + `skillBundles` 严格单调不增 | 全量 8 包与双分区 Profile 必须达标 |
   | 到期后绝对冻结（`2027-01-11T00:00:00+08:00` 起） | `enforced`，`now > deadline` | 必须为空 `[]`（非空 exit `2`） | 全量严格单调不增（或经 CODEOWNERS 同步在同 Profile 内调低腾出方 `packageBudgets` 实现净零和） | **全量硬阻断（exit `1`），零豁免、无 P0 热修例外通道** |
@@ -326,7 +328,7 @@ flowchart LR
      5. **禁跨字段复读（P2 建议 · Review Skill 核验）**：工具 `description` 与参数 `description` 不得整段复制粘贴；
      6. **附精确增量归因（P1 阻塞 · 自动脚本输出校验）**：PR 检查输出必须附带 `pkg -> file -> tool/skill -> field` 的 `Baseline vs PR Delta` 摘要。
 3. **离线高频工具调用黄金回归集（`tests/resident-context-golden.test.mjs`）**：
-   - 维护 **`>= 15 条`** 脱敏高频用户意图与预期工具/参数契约断言，**必须覆盖全部 8 个工具包及至少 3 组易混淆工具对的反面边界校验**，随 `node --run test:unit` 运行。
+   - 维护 **`>= 15 条`** 脱敏高频用户意图与预期工具/参数契约断言，**必须覆盖全部 9 个工具包及至少 3 组易混淆工具对的反面边界校验**，随 `node --run test:unit` 运行。
 
 ### 6. 向后兼容边界（整改窗口策略）
 
@@ -364,7 +366,7 @@ flowchart LR
 ### 2. 以纯 AST / 正则静态扫描替代 `./resident-context` 导出
 
 - **方案机制**：不改动各插件包代码，仅在根目录脚本中引入第三方 JS/TS AST 解析器或正则扫描源码中的 `ctx.tools.register(...)` 调用参数。
-- **作者否决**：仓库 8 个包存在 TS 编译产物、辅助函数拼装、对象展开与条件分支，纯静态扫描极易漏报/误报且易被动态拼接绕过；同时 Node 24 无内置完整 JS/TS AST 解析器，引入第三方 parser 违反根目录零外部依赖约束。正文仅保留字面量扫描作为低成本辅助 lint，主防线交由运行期 `runtimeSchemaHash === manifestSchemaHash` 与白名单守卫承担。
+- **作者否决**：仓库 9 个包存在 TS 编译产物、辅助函数拼装、对象展开与条件分支，纯静态扫描极易漏报/误报且易被动态拼接绕过；同时 Node 24 无内置完整 JS/TS AST 解析器，引入第三方 parser 违反根目录零外部依赖约束。正文仅保留字面量扫描作为低成本辅助 lint，主防线交由运行期 `runtimeSchemaHash === manifestSchemaHash` 与白名单守卫承担。
 
 ### 3. 双轨采集过渡（5 个构造包导出 `./resident-context`，3 个内联包由单测产出 Manifest）
 
@@ -410,7 +412,7 @@ flowchart LR
    - **变更内容**：根目录零依赖 CLI 入口，执行 `packages/*/src` 辅助 lint 扫描、动态 `import()` 已迁入包的 `describeResidentContext()`、汇总仓库静态 `SKILL.md`；支持 `--pkg`（`CI=true` 时退出码 `2`）、`--profile`、`--json`、`--base-ref`、`--allow-initial-baseline`、`--update-baseline`、`--post-fetch`、`--now` 与退出码 `0`/`1`/`2`；同时导出同步包装器 `assertResidentContextBudgetSync({ root, desktopExtensions, fetchedSkillDirs, now })`（内部经 `execFileSync` 调用 `--post-fetch`）。
    - **变更原因**：作为统一采集器、CI 入口及同步制包脚本的无 Promise 泄露调用入口。
 5. **新增 `config/resident-context-budget.json` 与 `.github/CODEOWNERS`（拆分为 PR-1a / PR-1b）**
-   - **变更内容**：**PR-1a（Day 1）**以 `mode: "bootstrap"`（未固化预算为 `null`）并配合 `--allow-initial-baseline` 落地骨架，同时新建 `.github/CODEOWNERS`（经核查仓库当前尚无该文件）将 `config/resident-context-*.json` 纳入审批保护；**PR-1b（Day 2）**在本地一次性只读摸底全量 8 个工具包与技能基线后，填入全部正整数绝对上限（含 `repoStatic`/`fetchedUpstream` 技能子上限）并切换 `mode: "enforced"`（禁止使用 `--allow-initial-baseline`）。
+   - **变更内容**：**PR-1a（Day 1）**以 `mode: "bootstrap"`（未固化预算为 `null`）并配合 `--allow-initial-baseline` 落地骨架，同时新建 `.github/CODEOWNERS`（经核查仓库当前尚无该文件）将 `config/resident-context-*.json` 纳入审批保护；**PR-1b（Day 2）**在本地一次性只读摸底全量 9 个工具包与技能基线后，填入全部正整数绝对上限（含 `repoStatic`/`fetchedUpstream` 技能子上限）并切换 `mode: "enforced"`（禁止使用 `--allow-initial-baseline`）。
    - **变更原因**：消除 `bootstrap` 标志与 `enforced` 模式冲突，确保预算配置受 CODEOWNERS 保护且杜绝 `0` 占位符绕过。
 6. **新增 `config/resident-context.baseline.json`**
    - **变更内容**：按 §4 Schema（`toolPackages` 与 `skillBundles` 分离）在 PR-1a 落盘初始基线（含 `skillBundles` 静态技能快照与空 `toolPackages`），后续随 Phase 2–3 各包迁入逐步填充 `toolPackages`。
@@ -482,7 +484,7 @@ flowchart LR
     - **变更内容**：完整覆盖下方强制正负向测试矩阵 `AC-POS-01..05` 与 `AC-NEG-01..12`（含码点级 `weighted-v1`、`stableStringify` 边界、`./resident-context` 纯净性、1 个 `TZ=UTC` + 异目录 `cwd` 子进程 smoke check、动态字符串拦截、畸形 frontmatter、Matched-Set Delta、浅克隆 fail-closed、`CI=true` 禁 `--pkg`、以及 `2027-01-10T23:59:59+08:00` 到期后绝对冻结全分支）。
     - **变更原因**：确保门禁脚本自身逻辑在无外部依赖条件下完全可复跑验证。
 25. **新增 `tests/resident-context-golden.test.mjs`**
-    - **变更内容**：维护 `>= 15 条` 覆盖全部 8 个工具包高频意图的离线黄金契约断言，包含至少 3 组易混淆工具对的反面边界、必填参数类型与枚举值校验。
+    - **变更内容**：维护 `>= 15 条` 覆盖全部 9 个工具包高频意图的离线黄金契约断言，包含至少 3 组易混淆工具对的反面边界、必填参数类型与枚举值校验。
     - **变更原因**：在无法获取线上数据的约束下，提供可自动复跑的离线语义退化防线。
 26. **修改 `tests/build-employee-package.test.mjs` 与 `tests/skills-standard.test.mjs`**
     - **变更内容**：在 `build-employee-package.test.mjs` 增加 Post-Fetch 阶段超标（含上游 `egm`/`ppt-report` 技能超标）触发 `RESIDENT_CONTEXT_EXCEEDED` 并返回退出码 `1` 的负例测试；在 `skills-standard.test.mjs` 增加 `check-skills.mjs` 导出辅助函数及 `.agents/skills/review-forge-pr/SKILL.md` 新增路由链接有效性的回归校验；确认 `config/resident-context-budget.json` 中 `pendingMigrationPackages` 为空数组 `[]`。

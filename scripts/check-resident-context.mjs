@@ -262,6 +262,13 @@ async function collectCurrentState({ root, pendingSet, pkgFilter, fetchedSkillDi
         }
       }
     }
+    for (const pkgDir of KNOWN_TOOL_PACKAGES) {
+      if (pkgFilter && pkgDir !== pkgFilter) continue;
+      if (pendingSet.has(pkgDir) || Object.hasOwn(toolPackages, pkgDir)) continue;
+      if (existsSync(join(pkgsRoot, pkgDir, 'package.json'))) {
+        lintViolations.push(`${pkgDir}: known tool package must export ./resident-context`);
+      }
+    }
   }
 
   // Repo-static SKILL.md grouped by package directory

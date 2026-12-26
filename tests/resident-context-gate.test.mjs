@@ -339,3 +339,85 @@ test('CI shallow checkout without origin/main falls back to local baseline when 
     rmSync(shallow, { recursive: true, force: true });
   }
 });
+
+test('evaluatePolicy rejects re-inserting into pendingMigrationPackages even after baseline pending list is empty', () => {
+  const cfg = {
+    schemaVersion: 1,
+    mode: 'enforced',
+    deadline: '2027-01-10T23:59:59+08:00',
+    bucketRatios: { tools: 0.85, skills: 0.15 },
+    profiles: {
+      office: { maxTokens: 13000, repoStaticSkillsMaxTokens: 350, fetchedUpstreamSkillsMaxTokens: 1600 },
+      dev: { maxTokens: 13000, repoStaticSkillsMaxTokens: 350, fetchedUpstreamSkillsMaxTokens: 1600 },
+    },
+    packageBudgets: { 'forge-plugin-gitee': 4500 },
+    maxSingleToolTokens: 1865,
+    maxSingleSkillTokens: 160,
+    pendingMigrationPackages: ['forge-plugin-gitee'],
+  };
+  const baseline = {
+    pendingMigrationPackages: [],
+    toolPackages: {},
+    skillBundles: {},
+    profiles: { office: { staticTotalTokens: 0 }, dev: { staticTotalTokens: 0 } },
+  };
+  const current = {
+    toolPackages: {},
+    skillBundles: {},
+    profiles: {
+      office: { toolsTokens: 0, repoStaticSkillsTokens: 0, staticTotalTokens: 0 },
+      dev: { toolsTokens: 0, repoStaticSkillsTokens: 0, staticTotalTokens: 0 },
+    },
+  };
+  const res = evaluatePolicy({
+    config: cfg,
+    baseline,
+    current,
+    nowMs: Date.parse('2026-12-26T10:00:00+08:00'),
+    enabledPackagesByProfile: { office: new Set(), dev: new Set() },
+  });
+  assert.equal(res.exitCode, 1);
+  assert.ok(res.policyViolations.some((v) => v.includes('pendingMigrationPackages') && v.includes('forge-plugin-gitee')));
+});
+
+test('CLI enforces KNOWN_TOOL_PACKAGES export requirement even when source does not match REGISTER_CALL_RE', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'finops-known-pkg-'));
+  try {
+    mkdirSync(join(tmp, 'config'), { recursive: true });
+    mkdirSync(join(tmp, 'packages', 'forge-plugin-wps', 'src'), { recursive: true });
+    writeFileSync(join(tmp, 'packages', 'forge-plugin-wps', 'package.json'), JSON.stringify({ name: '@heluo/forge-plugin-wps', exports: { '.': './src/index.mjs' } }));
+    writeFileSync(join(tmp, 'packages', 'forge-plugin-wps', 'src', 'index.mjs'), 'export function apply() {}\n');
+    writeFileSync(join(tmp, 'config', 'resident-context-budget.json'), JSON.stringify({
+      schemaVersion: 1,
+      mode: 'enforced',
+      deadline: '2027-01-10T23:59:59+08:00',
+      bucketRatios: { tools: 0.85, skills: 0.15 },
+      profiles: {
+        office: { maxTokens: 13000, repoStaticSkillsMaxTokens: 350, fetchedUpstreamSkillsMaxTokens: 1600 },
+        dev: { maxTokens: 13000, repoStaticSkillsMaxTokens: 350, fetchedUpstreamSkillsMaxTokens: 1600 },
+      },
+      packageBudgets: { 'forge-plugin-wps': 1500 },
+      maxSingleToolTokens: 1865,
+      maxSingleSkillTokens: 160,
+      pendingMigrationPackages: [],
+    }));
+    writeFileSync(join(tmp, 'config', 'resident-context.baseline.json'), JSON.stringify({
+      schemaVersion: 1,
+      pendingMigrationPackages: [],
+      toolPackages: {},
+      skillBundles: {},
+      profiles: { office: { staticTotalTokens: 0 }, dev: { staticTotalTokens: 0 } },
+    }));
+    const payload = JSON.stringify({ root: tmp, desktopExtensions: [], fetchedSkillDirs: [], now: '2026-12-26T10:00:00+08:00' });
+    const run = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts', 'check-resident-context.mjs'), '--post-fetch', '--json'], {
+      cwd: tmp,
+      input: payload,
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 1, `expected exit 1, got ${run.status}: ${run.stderr}\n${run.stdout}`);
+    const report = JSON.parse(run.stdout);
+    assert.ok(report.violations.some((v) => v.includes('forge-plugin-wps') && v.includes('known tool package must export ./resident-context')));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

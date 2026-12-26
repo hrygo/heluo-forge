@@ -111,11 +111,9 @@ export function evaluatePolicy({
     // Monotonic shrink of pendingMigrationPackages during window (now <= deadline)
     const prevPending = new Set(baseline.pendingMigrationPackages ?? []);
     const currPending = new Set(config.pendingMigrationPackages ?? []);
-    if (prevPending.size > 0) {
-      for (const pkg of currPending) {
-        if (!prevPending.has(pkg)) {
-          policyViolations.push(`pendingMigrationPackages: added or re-inserted package "${pkg}" (must shrink monotonically)`);
-        }
+    for (const pkg of currPending) {
+      if (!prevPending.has(pkg)) {
+        policyViolations.push(`pendingMigrationPackages: added or re-inserted package "${pkg}" (must shrink monotonically)`);
       }
     }
 
