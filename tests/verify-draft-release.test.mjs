@@ -483,4 +483,18 @@ test('upstream provenance comparison is symmetric, exact-keyed, and key-order in
   assert.equal(sameUpstreamProvenance({ ...expected, archiveSha256: undefined }, expected), false);
   assert.equal(sameUpstreamProvenance({}, {}), false);
   assert.equal(sameUpstreamProvenance({ repository: expected.repository }, { repository: expected.repository }), false);
+
+  const pptReport = {
+    source: 'github-release-asset', assetId: '939961831', version: '24.1.1.r2', archiveSha256: 'c'.repeat(64),
+  };
+  const pptReportReversed = Object.fromEntries(Object.entries(pptReport).reverse());
+  assert.equal(sameUpstreamProvenance(pptReportReversed, pptReport), true);
+  assert.equal(sameUpstreamProvenance({ ...pptReport, assetId: '939961832' }, pptReport), false);
+  assert.equal(sameUpstreamProvenance({ ...pptReport, source: 'github-source-tarball' }, pptReport), false);
+  assert.equal(sameUpstreamProvenance({ ...pptReport, extra: true }, pptReport), false);
+  assert.equal(sameUpstreamProvenance(expected, pptReport), false);
+  assert.equal(sameUpstreamProvenance(
+    { ...pptReport, commit: 'a'.repeat(40) },
+    { ...pptReport, commit: 'a'.repeat(40) },
+  ), false);
 });

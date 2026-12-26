@@ -194,7 +194,10 @@ function sameEntryList(actual, expected, fields) {
     && fields.every((field) => entry[field] === right[index][field]));
 }
 
-const UPSTREAM_PROVENANCE_FIELDS = ['archiveSha256', 'commit', 'license', 'ref', 'repository', 'version'];
+const UPSTREAM_PROVENANCE_SHAPES = [
+  ['archiveSha256', 'commit', 'license', 'ref', 'repository', 'version'],
+  ['archiveSha256', 'assetId', 'source', 'version'],
+].map((fields) => Object.freeze([...fields].sort()));
 
 /** Both directions, exact key set, and key-order independent: an upstream record is all or nothing. */
 export function sameUpstreamProvenance(actual, expected) {
@@ -203,9 +206,11 @@ export function sameUpstreamProvenance(actual, expected) {
     || Array.isArray(actual) || Array.isArray(expected)) return false;
   const actualKeys = Object.keys(actual).sort();
   const expectedKeys = Object.keys(expected).sort();
-  if (actualKeys.length !== UPSTREAM_PROVENANCE_FIELDS.length || expectedKeys.length !== UPSTREAM_PROVENANCE_FIELDS.length
-    || actualKeys.some((key, index) => key !== expectedKeys[index] || !UPSTREAM_PROVENANCE_FIELDS.includes(key))) return false;
-  return UPSTREAM_PROVENANCE_FIELDS.every((field) => actual[field] === expected[field]);
+  if (actualKeys.length !== expectedKeys.length
+    || actualKeys.some((key, index) => key !== expectedKeys[index])) return false;
+  return UPSTREAM_PROVENANCE_SHAPES.some((fields) => fields.length === actualKeys.length
+    && fields.every((field, index) => field === actualKeys[index]
+      && typeof actual[field] === 'string' && actual[field] === expected[field]));
 }
 
 function verifyReleaseManifest(releaseManifest, { expectedNote, input, source, employeeArchive, employeeManifest }) {
