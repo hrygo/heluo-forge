@@ -117,15 +117,25 @@ test('the package ships plugin display metadata and an icon', async () => {
   }
 });
 
-test('the bottom-left launcher uses the official XiaoYuan Guard icon bytes verbatim', async () => {
+test('embedded assistant avatar stays byte-identical to the official brand asset', async () => {
   const client = await read('client.js');
-  const asset = await readFile(join(here, '../../docs/assets/branding/cyber-long/sub-brands/guard/app-icon-64.png'));
+  const asset = await readFile(join(here, '../../docs/assets/branding/cyber-long/sizes/app-icon-32.png'));
   const expectedBase64 = asset.toString('base64');
-  const match = client.match(/const GUARD_AVATAR = 'data:image\/png;base64,'([\s\S]*?);/);
-  assert.ok(match, 'GUARD_AVATAR data URI must exist in client.js');
+  const match = client.match(/const ASSISTANT_AVATAR = 'data:image\/png;base64,'([\s\S]*?);/);
+  assert.ok(match, 'ASSISTANT_AVATAR data URI must exist in client.js');
   const embeddedBase64 = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]).join('');
   assert.equal(embeddedBase64, expectedBase64);
-  assert.doesNotMatch(client, /SHIELD_PATHS|forge-iam 精炼盘龙护盾/);
-  assert.match(client, /src: GUARD_AVATAR/);
-  assert.match(client, /fiam-guard-icon/);
+  assert.match(client, /src: ASSISTANT_AVATAR/);
+});
+
+test('the bottom-left launcher uses SVG mosaic avatars and omits the menu header avatar', async () => {
+  const client = await read('client.js');
+  assert.match(client, /const MOSAIC_AVATAR_PRESETS = Object\.freeze\(/);
+  assert.match(client, /function UserMosaicAvatar\(/);
+  assert.match(client, /fiam-mosaic-avatar/);
+  assert.match(client, /更换用户头像/);
+  assert.match(client, /上传自定义图片/);
+  assert.match(client, /fiam-custom-avatar/);
+  assert.doesNotMatch(client, /const GUARD_AVATAR\b/);
+  assert.doesNotMatch(client, /fiam-launcher-menu-avatar/);
 });
