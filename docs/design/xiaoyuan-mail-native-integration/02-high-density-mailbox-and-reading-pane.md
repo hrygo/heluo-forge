@@ -13,7 +13,7 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-24 |
+| 最后更新 | 2026-12-26 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 当前无实现包、渲染测试或实机结果；下文行数、宽度与安全要求均为待验目标，不是实测结论。 |
 | 模块状态 | 规划 |
@@ -85,7 +85,7 @@ Stage 1 聚焦高频主线：**扫描列表 → 打开一封邮件 → 安全阅
 
 ## 4. 失败处理、验收映射与待确认表
 
-- 收到 `TRANSPORT_UNAVAILABLE`、`SESSION_EXPIRED` 或 `IAM_DENIED` 时展示通用中文提示并清空内存视图，不写入 `localStorage` / `IndexedDB`。
+- 连接态优先于邮件列表：`GET /bootstrap` 的 `auth.state` 不是 `connected` 时显示[模块 11 §8](11-desktop-auth-and-session-bridge.md#8-原生连接体验与用户旅程) 的连接视图，不显示空列表或通用错误。收到 `SESSION_EXPIRED` 时清空正文内存视图，并在面板顶部显示内联「重新验证」横幅（仅保留可恢复的文件夹/邮件选择 ID）；`IAM_DENIED` 显示「请先登录企业账号」并走 DSH 登录，不提供邮箱登录按钮；连接状态和失败文案见模块 11 §8.4。上述状态均不写入 `localStorage` / `IndexedDB`。
 - 验收映射[模块 8 §10](08-v1-implementation-contract.md#10-stage-1v10验收目标待建包后执行) 的 `V1-M1-01` 与 `V1-M1-02`，覆盖脚本/事件属性/`javascript:`/CSS `url()`/SVG/表单注入、`srcdoc` 白名单 CSP `<meta>` 注入、远程图片阻断、链接不可点击、无 `allow-same-origin`、`spam`/`unknown` 隔离及净化失败回退。
 
 ### 待确认表

@@ -13,7 +13,7 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-25 |
+| 最后更新 | 2026-12-26 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 贯通 Stage 1–4 的统一数据演进蓝图：Stage 1 核心基表唯一以[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict)为准，Stage 2–4 增量表须在对应阶段前置门禁通过且完成 `node:sqlite`/FTS5 运行态核验后随迁移版本逐步引入。 |
 | 模块状态 | 规划 |

@@ -1,11 +1,11 @@
-# 模块 11：小原 Work 桌面壳融合登录、配置交付与会话保活设计（Stage 1 / M0）
+# 模块 11：小原 Work 桌面壳融合登录、原生连接体验与会话保活设计（Stage 1 / M0）
 
 ## 文档信息
 
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040K |
-| 文档名称 | 模块 11：小原 Work 桌面壳融合登录、配置交付与会话保活设计（Stage 1 / M0） |
+| 文档名称 | 模块 11：小原 Work 桌面壳融合登录、原生连接体验与会话保活设计（Stage 1 / M0） |
 | 版本 | V1.0.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
@@ -200,3 +200,53 @@ flowchart TD
 | `040K-Q2` | 目标企业 Coremail 在真实环境下：`mbox:listMessages` 低频 `ping`（默认 `900s`）的实际保活上限，以及 `sid` 过期后仅凭 30 天信任 Cookie 能否由隐藏窗无感换取新 `sid` | 邮件运维团队 / M2 实测 | M2 受控账号实测阶段 |
 | `040K-Q3` | 目标企业 IAM UserInfo 是否配置并返回可用的 `email` 声明（`plugin.iam.profileFields` 的 `email` 映射）；无法提供时本方案不得进入 M0/M2 | 企业 IAM / 邮件运维团队 | M0 改邮箱绑定逻辑前 |
 | `040K-Q4` | 随员工包交付路线与纲领 R2/R4/L3「市场优先、默认不内置」的例外依据与审批记录 | 项目负责人 / 架构组 | M2 登记 `deploy/build.json` 前 |
+
+## 8. 原生连接体验与用户旅程
+
+### 8.1 体验原则
+
+- **连接，不是配置**：用户可见文案统一使用「连接企业邮箱」「邮箱连接」「重新验证」；不出现「绑定」「授权码」「SID」「Cookie」「错误码」等内部术语，也不展示 `emailDomain`、`webmailUrl` 或原始异常。
+- **身份即账号**：连接页只展示由 IAM 映射得到的 `auth.email`，不提供邮箱输入框、域名/服务器配置、授权码或账号切换入口。
+- **无感优先，按需打扰**：已有可用会话直接恢复，不闪登录页；打开官方登录窗只由用户点击主操作触发；连接成功不弹全局模态或系统通知，只在面板内用 `role="status"` 告知并归还焦点。
+- **一处状态、两个入口同源**：主面板与设置页的「邮箱连接」卡片消费同一份 `GET /bootstrap` `auth` 快照（契约见[模块 8 §5.2.1](08-v1-implementation-contract.md#521-auth-状态快照)），并在同一连接状态上更新；不各自发起登录或各自轮询出不同结果。
+- **安全边界不降级**：密码与首登 2FA 只在官方页面输入；Host 验活并为唯一会话所有者；Client 只接触普通状态、`canonicalEmail` 与 `lastVerifiedAt`，永不接触 `sid`/Cookie；不提供账号切换。
+
+### 8.2 状态机与宿主状态
+
+`auth` 是连接的唯一权威状态：`state ∈ needs-login | authorizing | connected | unavailable`。`checking` 只是 Client 首次 `GET /bootstrap` 尚未返回时的本地骨架，不写回 API。`bound` 保留且等价于 `auth.state === 'connected'`。
+
+| 状态 | 触发条件 | 用户可见状态 | 下一步 |
+| --- | --- | --- | --- |
+| `needs-login` | 无有效会话，或一次尝试被取消、超时、网络失败 | 连接引导或非模态提示；`reason` 为 `initial`/`session-expired`/`cancelled`/`timeout`/`network` | 点击唯一主操作 → `POST /auth/start` 进入 `authorizing` |
+| `authorizing` | `POST /auth/start` 已触发桌面壳开窗（按 `accountHash` 单飞） | 「已打开登录窗口，请完成企业邮箱验证」；只保留「取消」/重试线索，不重复开窗 | 成功 → `connected`；取消/超时/网络失败 → `needs-login` 对应 reason |
+| `connected` | Host 探活通过、`canonicalEmail` 归属反核通过并已加密落盘 | 直接显示邮箱主界面；无连接遮罩 | 会话过期且交互续期失败 → `needs-login(session-expired)` |
+| `unavailable` | 配置缺失、IAM 邮箱未映射、归属不一致或桥不可用 | 页面内说明原因与下一步；不显示无法成功的登录按钮；`reason` 为 `email-unmapped`/`config-missing`/`transport-unavailable`/`account-mismatch` | 条件修复后重新 `GET /bootstrap` 回到 `needs-login` 或 `connected` |
+
+`POST /auth/start` 仅从 `needs-login` 发起；重复点击或已有 `authorizing` 时复用同一 attempt，不叠第二个窗口。`POST /auth/cancel` 只取消当前 `authorizing`，成功后回到 `needs-login(cancelled)`。`authorizing` 是进程内状态，桌面壳或 Host 重启后由 `GET /bootstrap` 回到 `needs-login`。原始 HTTP/IPC 错误码只用于 Host 诊断，不直接展示给用户。
+
+### 8.3 用户旅程
+
+1. **首次进入（无会话）**：从侧栏进入「小原邮件」后，`GET /bootstrap` 返回前只显示两行骨架与「正在检查邮箱连接…」；返回 `auth.state=needs-login`、`reason=initial` 时，在同一主面板渲染连接页：标题「连接企业邮箱」，展示 `auth.email`，说明「邮箱账号由当前企业身份自动确定」与「登录只在企业邮箱官方页面进行，小原 Work 不保存邮箱密码」，唯一主按钮为「登录企业邮箱」。不显示空邮件列表、不弹 `MAIL_NOT_BOUND` 错误 toast，也不自动打开登录窗。
+2. **发起连接**：点击主按钮后立即禁用并进入等待态，调用 `POST /auth/start` 进入 `authorizing`。页面提示「已打开登录窗口」，用简短步骤说明输入密码、完成首登 2FA、返回后自动进入邮箱，并只保留「取消」操作。桌面壳沿用 `auth-frame.mjs` 的隔离登录窗、可信 Origin 顶栏和取消按钮，用户名已锁定为 `auth.email`；同一 `accountHash` 重复点击复用单飞 attempt，不叠窗。用户点击窗口取消或「取消」后回到连接页，弱提示「已取消登录」并把焦点还给主按钮，不使用红色错误态。
+3. **连接成功**：桌面壳判定登录完成后自动关闭并交回 Host；Host 完成归属反核、验活与加密落盘后置 `connected`。Client 在 `authorizing` 期间每 `1s` 拉取 `GET /bootstrap`（最多覆盖 300s 窗口，页面隐藏时暂停，回来可见时立即补拉一次）；看到 `connected` 后直接加载文件夹与收件箱，不要求手动刷新。以 `role="status"` 播报「企业邮箱已连接」并把焦点移到主面板标题。可访问的文件夹/选中邮件只有内存中的非敏感 ID 会被保留用于恢复，否则回落到收件箱。
+4. **再次进入（已连接）**：`GET /bootstrap` 返回前只显示「正在恢复邮箱连接…」骨架，不闪登录页；返回 `connected` 后直接呈现上次文件夹或收件箱。不会自动打开登录窗，也不重复展示首次连接页。
+5. **会话过期与静默续期失败**：任一邮件请求返回 `SESSION_EXPIRED`，或保活遇到 `api-rejected` 而隐藏窗返回 `AUTH_INTERACTIVE_REQUIRED`，Host 置 `needs-login(session-expired)` 并清空内存会话句柄。Client 先清空正文内存视图，再在主面板顶部显示非模态横幅「邮箱连接已过期，重新验证后继续。」及主按钮「重新验证」；不弹全局 toast、系统通知或自动登录窗。当前文件夹/邮件只保留内存中的 ID，重验成功后仍可访问则恢复；本地草稿与设置不丢。
+6. **失败与不可用**：按 §8.4 呈现对应文案，并保留回到连接页的路径。`cancelled`、`timeout`、`network` 可重新发起；`account-mismatch`、`email-unmapped`、`config-missing` 不提供会反复失败的登录按钮，只提示联系管理员或稍后重试；`transport-unavailable` 的「重试」只重取状态，不发起登录。`IAM_DENIED` 由 DSH 全局身份登录处理：邮件面板清空正文并显示「请先登录企业账号」，不显示企业邮箱登录按钮；重新完成 IAM 登录后重新读取 `bootstrap`。
+7. **设置页与可发现性**：`settings.section` 的「邮箱连接」卡片与主面板共享同一状态，展示 `auth.email`、当前状态与 `lastVerifiedAt` 的本地时间；可操作状态只给与主面板相同的一个主按钮，`connected` 时为只读账号信息，不提供切换账号或配置密码/域名。连接成功后不新增全局导航入口；仅当宿主支持 `sidebar.panellist.trailing` 时，在需重新验证时显示非交互的「需验证」提示，其余沿用未读计数规则（未知不显示 0）。
+
+### 8.4 文案与动作映射
+
+| 来源 | `auth.state` / `reason` 或错误 | 用户文案 | 主操作 |
+| --- | --- | --- | --- |
+| 首次使用 | `needs-login` / `initial` | 「连接企业邮箱，开始查看企业邮件。」（上方展示 `auth.email`） | 登录企业邮箱 |
+| 会话过期 | `needs-login` / `session-expired` | 「邮箱连接已过期，重新验证后继续。」 | 重新验证 |
+| 取消登录 | `needs-login` / `cancelled` | 「已取消登录，可随时重新连接。」 | 登录企业邮箱 |
+| 登录超时 | `needs-login` / `timeout` | 「登录窗口已超时，请重新尝试。」 | 重新登录 |
+| 网络失败 | `needs-login` / `network` | 「暂时无法连接企业邮箱，请检查办公网络或 VPN 后重试。」 | 重试 |
+| 配置未就绪 | `unavailable` / `config-missing` | 「企业邮箱连接尚未配置完成，请联系管理员。」 | 无 |
+| 邮箱未映射 | `unavailable` / `email-unmapped` | 「当前企业账号尚未关联企业邮箱，请联系管理员。」 | 无 |
+| 归属不一致 | `unavailable` / `account-mismatch` | 「当前账号与邮箱归属不一致，请联系管理员核对。」 | 无 |
+| 传输不可用 | `unavailable` / `transport-unavailable` | 「邮箱连接服务暂不可用，请稍后重试。」 | 重试状态 |
+| IAM 失效 | `IAM_DENIED`（全局 IAM 处理） | 「请先登录企业账号。」 | DSH 登录入口 |
+
+用户可见状态不出现错误码、原始错误文本或内部路径。所有状态变化使用 `role="status"`/`aria-live="polite"` 温和播报；不抢焦点，只有用户主动点击或流程成功收口后才将焦点移至主面板标题或原触发按钮。

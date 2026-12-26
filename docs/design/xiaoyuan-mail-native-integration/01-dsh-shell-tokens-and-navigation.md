@@ -13,7 +13,7 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-24 |
+| 最后更新 | 2026-12-26 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 当前无 `@heluo/forge-plugin-mail` 实现包或实机结果；本文为 Stage 1 待建包设计，不构成验收通过证据。 |
 | 模块状态 | 规划 |
@@ -85,10 +85,18 @@
 - 同一时刻至多打开一个 `activePopoverId`；点击外部、按 `Esc`、切面板或失活时关闭并归还焦点。菜单使用 `role="menu"`，模态使用 `role="dialog"` + `aria-modal="true"`。
 - 邮件列表采用语义 `<ul role="list">`，每行保留可聚焦打开按钮；装饰图标标记 `aria-hidden="true"`。仅保存、发送与可操作错误经 `role="status"` / `aria-live="polite"` 播报。
 
+### 5.4 邮箱连接：主面板与设置页的原生承载
+
+- **入口与顺序**：进入「小原邮件」后按模块 11 §8 的 `auth` 状态优先渲染 `checking` 骨架、连接引导或正常邮箱，不为连接新建页面或全局模态。首次连接/重新验证时自上而下只呈现：`auth.email`、一句说明、一个主按钮。
+- **状态呈现**：`needs-login` 显示连接引导或顶部内联提示；`authorizing` 显示等待说明与「取消」；`connected` 直接进入邮箱；`unavailable` 显示非技术原因与下一步。不得以空列表、`MAIL_NOT_BOUND` toast 或原始错误码作为未连接状态。
+- **原生视觉与无障碍**：连接页沿用 `.fmail-root` 与 `--dsw-*` Token，与邮件空态使用同一密度和按钮层级；状态变化通过 `role="status"` 温和播报；成功后焦点回主面板标题，取消/失败后回原主按钮，不自动抢焦点。文案规范见[模块 11 §8.4](11-desktop-auth-and-session-bridge.md#84-文案与动作映射)。
+- **设置页「邮箱连接」卡片**：挂在既有 `settings.section`（`order: 58`）内，只读展示 `auth.email`、连接状态、`lastVerifiedAt` 本地时间及与主面板相同的唯一主操作；不提供账号切换、邮箱输入框、域名或密码配置。主面板与设置卡片共享同一 Client `auth` 快照，不重复发起 `POST /auth/start`。
+- **可选侧栏提示**：宿主提供 `sidebar.panellist.trailing` 时，仅在 `needs-login(session-expired)` 显示非交互「需验证」；无连接或未知状态不显示 `0`，不新增全局入口。
+
 ## 6. 失败处理、验收映射与待确认表
 
-- **失败处理**：可选槽位缺失平滑降级，必需槽位注册失败显式隔离；收到 401/403 时清空内存邮件内容并引导重新认证。
-- **验收映射**：对应[模块 8 §10](08-v1-implementation-contract.md#10-stage-1v10验收目标待建包后执行) 的 `V1-M1-01`（槽位、TSX+`esbuild` 构建与静态守卫、`.fmail-root` 隔离、`order: 58`）与 `V1-M1-02`（空间布局与键盘/IME/焦点闭环）。
+- **失败处理**：可选槽位缺失平滑降级，必需槽位注册失败显式隔离。连接状态优先于邮件列表；`auth.state` 为 `needs-login`/`authorizing`/`unavailable` 时显示[模块 11 §8](11-desktop-auth-and-session-bridge.md#8-原生连接体验与用户旅程) 的连接视图，不显示空白邮件列表或通用报错。`SESSION_EXPIRED` 清空正文内存视图并展示顶部内联「重新验证」横幅；`IAM_DENIED` 走 DSH 身份登录，不显示邮箱登录按钮；`MAIL_NOT_BOUND` 仅作异常兜底，不面向普通用户展示。
+- **验收映射**：对应[模块 8 §10](08-v1-implementation-contract.md#10-stage-1v10验收目标待建包后执行) 的 `V1-M1-01`（槽位、TSX+`esbuild` 构建与静态守卫、`.fmail-root` 隔离、`order: 58`）与 `V1-M1-02`（空间布局、键盘/IME/焦点与邮箱连接旅程）。
 
 ### 待确认表
 
