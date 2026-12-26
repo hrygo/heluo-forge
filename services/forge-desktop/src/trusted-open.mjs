@@ -19,7 +19,7 @@
  * the checks hold is the address a window goes to, a typo, and the meaning of
  * the audit trail.
  */
-import { createAuthLayout, toolbarStatus, TOOLBAR_URL, WEB_PREFERENCES } from './auth-frame.mjs';
+import { authWindowChrome, createAuthLayout, toolbarChrome, toolbarLoading, toolbarStatus, TOOLBAR_URL, WEB_PREFERENCES } from './auth-frame.mjs';
 import { TRUSTED_OPEN } from './trusted-open-codes.mjs';
 import { clientAreaOf, ownerWorkArea, windowBounds } from './iam-window-size.mjs';
 import { isTrustedNavigation, parseWebTarget } from './navigation.mjs';
@@ -91,9 +91,10 @@ export function judgeTrustedOpen(request, policy, iamOrigin) {
  *   onEvent?: (event: object) => void, platform?: string, windowSize?: {load(): object|null}|null, now?: () => Date}} options
  *   `getKeptSession` is the session kept for the process; `getPolicy` and it are read per ask.
  */
-export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, displayName, onEvent = () => {}, platform = process.platform, windowIcon = undefined, windowSize = null, now = () => new Date() }) {
+export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, displayName, isDarkTheme = null, onEvent = () => {}, platform = process.platform, windowIcon = undefined, windowSize = null, now = () => new Date() }) {
   const openWindows = new Set();
-  const background = () => themeBackgroundColor({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) });
+  const resolveDark = () => (typeof isDarkTheme === 'function' ? Boolean(isDarkTheme()) : Boolean(electron.nativeTheme?.shouldUseDarkColors));
+  const background = () => themeBackgroundColor({ dark: resolveDark() });
   const savedSize = () => {
     try {
       return windowSize?.load?.() ?? null;
@@ -172,11 +173,20 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
       },
       loadOrigins: () => policy.origins,
     };
-    const cancelOnEscape = (event, input) => {
-      if (input.type !== 'keyDown' || input.key !== 'Escape' || input.isAutoRepeat || input.isComposing
-          || input.alt || input.control || input.meta || input.shift) return;
+    const handleKeyInput = (event, input) => {
+      if (input.type !== 'keyDown' || input.isAutoRepeat || input.isComposing) return;
+      if (input.key === 'Escape' && !input.alt && !input.control && !input.meta && !input.shift) {
+        event.preventDefault();
+        end('cancelled');
+        return;
+      }
+      const isF5 = input.key === 'F5' && !input.alt && !input.control && !input.meta && !input.shift;
+      const isAccelR = typeof input.key === 'string' && input.key.toLowerCase() === 'r'
+        && !input.alt && !input.shift
+        && (platform === 'darwin' ? (input.meta && !input.control) : (input.control && !input.meta));
+      if (!isF5 && !isAccelR) return;
       event.preventDefault();
-      end('cancelled');
+      if (result === null && contents && !contents.isDestroyed()) contents.reload?.();
     };
     const guardNavigation = (event) => {
       if (guard.allowNavigation(event.url, event.isMainFrame === true)) return;
@@ -185,11 +195,13 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
     };
 
     const bounds = windowBounds({ workArea: ownerWorkArea(electron, mainWindow, platform) ?? clientAreaOf(mainWindow), saved: savedSize() });
+    const initialDark = resolveDark();
     const modalIcon = (platform === 'win32' || platform === 'linux') && typeof windowIcon === 'string' && windowIcon !== '' ? windowIcon : undefined;
     modal = new electron.BrowserWindow({
       title: TITLE, parent: mainWindow, modal: false, resizable: true, show: false,
       ...(modalIcon === undefined ? {} : { icon: modalIcon }),
-      backgroundColor: background(),
+      backgroundColor: themeBackgroundColor({ dark: initialDark }),
+      ...authWindowChrome({ platform, dark: initialDark }),
       ...(bounds === null ? {} : {
         width: bounds.width,
         height: bounds.height,
@@ -200,8 +212,19 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
       autoHideMenuBar: true, webPreferences: WEB_PREFERENCES,
     });
     openWindows.add(modal);
+    let view = null;
     const onThemeUpdated = () => {
-      if (!modal.isDestroyed() && result === null) modal.setBackgroundColor?.(background());
+      if (!modal.isDestroyed() && result === null) {
+        const nextDark = resolveDark();
+        const nextBg = themeBackgroundColor({ dark: nextDark });
+        modal.setBackgroundColor?.(nextBg);
+        view?.setBackgroundColor?.(nextBg);
+        if (platform === 'win32') {
+          const overlay = authWindowChrome({ platform, dark: nextDark }).titleBarOverlay;
+          if (overlay) modal.setTitleBarOverlay?.(overlay);
+        }
+        void toolbarChrome(modal.webContents, { dark: nextDark }).catch(() => {});
+      }
     };
     electron.nativeTheme?.on?.('updated', onThemeUpdated);
     detachTheme = () => electron.nativeTheme?.removeListener?.('updated', onThemeUpdated);
@@ -210,19 +233,42 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
       openWindows.delete(modal);
       end('cancelled');
     });
-    modal.webContents.on('before-input-event', cancelOnEscape);
+    modal.webContents.on('before-input-event', handleKeyInput);
     modal.webContents.on('will-navigate', (event) => event.preventDefault());
     modal.webContents.on('will-redirect', (event) => event.preventDefault());
     modal.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     modal.webContents.on('did-navigate-in-page', (_event, committed, isMainFrame) => {
-      if (isMainFrame && committed === `${TOOLBAR_URL}#cancel`) end('cancelled');
+      if (!isMainFrame) return;
+      if (committed === `${TOOLBAR_URL}#cancel`) {
+        end('cancelled');
+        return;
+      }
+      if (committed === `${TOOLBAR_URL}#reload` && result === null && contents && !contents.isDestroyed()) {
+        contents.reload?.();
+      }
     });
-    const view = new electron.WebContentsView({ webPreferences: { ...WEB_PREFERENCES, session: kept.session } });
+    view = new electron.WebContentsView({ webPreferences: { ...WEB_PREFERENCES, session: kept.session } });
+    view.setBackgroundColor?.(themeBackgroundColor({ dark: initialDark }));
     contents = view.webContents;
     lease = kept.attach(contents, guard);
-    contents.on('before-input-event', cancelOnEscape);
+    contents.on('before-input-event', handleKeyInput);
     modal.contentView.addChildView(view);
-    const layout = createAuthLayout({ modal, view, contents });
+    const layout = createAuthLayout({ modal, view, contents, platform });
+    const syncFrameState = (patch) => {
+      if (!modal.isDestroyed() && result === null) {
+        void toolbarChrome(modal.webContents, patch).catch(() => {});
+      }
+    };
+    const syncWindowState = () => {
+      syncFrameState({ maximized: Boolean(modal.isMaximized?.() || modal.isFullScreen?.()) });
+      layout();
+    };
+    modal.on('focus', () => syncFrameState({ focused: true }));
+    modal.on('blur', () => syncFrameState({ focused: false }));
+    modal.on('maximize', syncWindowState);
+    modal.on('unmaximize', syncWindowState);
+    modal.on('enter-full-screen', syncWindowState);
+    modal.on('leave-full-screen', syncWindowState);
     modal.on('resize', layout);
     layout();
     contents.on('will-frame-navigate', guardNavigation);
@@ -231,6 +277,16 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
       // A clean exit is a process swap (a redirect can do one), not a failed page.
       if (details?.reason === 'clean-exit') return;
       end('failed', NOTICES.failed(rendererGoneCode(details?.reason)), rendererGoneCode(details?.reason));
+    });
+    contents.on('did-start-loading', () => {
+      if (result === null && !modal.isDestroyed()) {
+        void toolbarLoading(modal.webContents, true).catch(() => {});
+      }
+    });
+    contents.on('did-stop-loading', () => {
+      if (result === null && !modal.isDestroyed()) {
+        void toolbarLoading(modal.webContents, false).catch(() => {});
+      }
     });
     contents.on('did-fail-load', (_event, code, _description, _failedUrl, isMainFrame) => {
       if (isMainFrame && code !== -3) { // ERR_ABORTED can be a superseded load.
@@ -268,7 +324,7 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
     return Promise.resolve(toolbarReady)
       .then(async () => {
         if (result !== null) throw endedCode();
-        await toolbarStatus(modal.webContents, labelFor(origin), origin, { state: secure ? 'https' : 'http', cancelText: '取消授权' });
+        await toolbarStatus(modal.webContents, labelFor(origin), origin, { state: secure ? 'https' : 'http', loading: true, platform, dark: resolveDark(), focused: true, maximized: Boolean(modal.isMaximized?.() || modal.isFullScreen?.()), cancelText: '取消授权' });
         if (result !== null) throw endedCode();
         modal.show();
         modal.focus?.();

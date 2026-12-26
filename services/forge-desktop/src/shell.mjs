@@ -201,6 +201,8 @@ export function startShell(electron, options) {
         onEvent: ({ type, ...detail }) => log.info('iam.login', { event: type, ...detail }),
         getAllowedHttpOrigin: () => context.ui.allowedHttpOrigin,
         getKeptSession: keptSession,
+        isDarkTheme: () => bridge.effectiveDarkTheme(),
+        successDelayMs: options.iamSuccessDelayMs ?? 350,
         onDiagnostic: (entry) => record(iamLoginRecord({ at: now(), ...entry })),
       });
       return iamLogin;
@@ -242,6 +244,7 @@ export function startShell(electron, options) {
         getKeptSession: keptSession,
         owner: () => context.ui.window,
         displayName: () => context.ui.iamDisplayName ?? undefined,
+        isDarkTheme: () => bridge.effectiveDarkTheme(),
         onEvent: ({ type, ...detail }) => log.info('iam.trusted-open', { event: type, ...detail }),
         platform,
         windowIcon: options.windowIcon,

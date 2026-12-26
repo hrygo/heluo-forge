@@ -1,9 +1,9 @@
-import { createAuthLayout, toolbarStatus, TOOLBAR_URL, WEB_PREFERENCES } from './auth-frame.mjs';
+import { authWindowChrome, createAuthLayout, toolbarChrome, toolbarLoading, toolbarStatus, TOOLBAR_URL, WEB_PREFERENCES } from './auth-frame.mjs';
 import { createIsolatedIamSession } from './iam-session.mjs';
 import { clientAreaOf, ownerWorkArea, windowBounds } from './iam-window-size.mjs';
 import { isLegacyIamAuthorization, isLoopbackLiteral, parseWebTarget } from './navigation.mjs';
 import { rendererGoneCode } from './renderer-health.mjs';
-import { DARK_BACKGROUND, LIGHT_BACKGROUND, themeBackgroundColor } from './window-chrome.mjs';
+import { themeBackgroundColor } from './window-chrome.mjs';
 
 const TITLE = '企业账号登录';
 // What the toolbar calls the identity platform when the package names no other.
@@ -169,7 +169,7 @@ async function readSignedInPrincipal(session, origin, timeoutMs) {
  * When the kept session is dropped while the window is open, the attempt ends
  * as cancelled.
  */
-export function createDesktopIamLogin(electron, { allowMockIam = false, allowedHttpOrigin = null, getAllowedHttpOrigin = null, getKeptSession = null, onEvent = () => {}, onDiagnostic = null, platform = process.platform, windowIcon = undefined, windowSize = null } = {}) {
+export function createDesktopIamLogin(electron, { allowMockIam = false, allowedHttpOrigin = null, getAllowedHttpOrigin = null, getKeptSession = null, isDarkTheme = null, onEvent = () => {}, onDiagnostic = null, platform = process.platform, successDelayMs = 350, windowIcon = undefined, windowSize = null } = {}) {
   let active = null;
   let unconfirmedCancellation = null;
 
@@ -201,8 +201,11 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
     let detachTheme = null;
     let signedInPrincipal = null;
     let successSettled = false;
+    let recoverableError = false;
+    let layout = null;
     const platformName = typeof displayName === 'string' && displayName.trim() !== '' ? displayName.trim() : DEFAULT_DISPLAY_NAME;
     const workspaceSession = workspace.session;
+    const resolveDark = () => (typeof isDarkTheme === 'function' ? Boolean(isDarkTheme()) : Boolean(electron.nativeTheme?.shouldUseDarkColors));
 
     function rememberedSize() {
       try {
@@ -277,11 +280,37 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       if (attempt.modal && !attempt.modal.isDestroyed()) attempt.modal.destroy();
     }
 
-    function cancelOnEscape(event, input) {
-      if (input.type !== 'keyDown' || input.key !== 'Escape' || input.isAutoRepeat || input.isComposing
-          || input.alt || input.control || input.meta || input.shift) return;
+    function retryLoad() {
+      if (reason !== undefined || !target || !recoverableError || !contents || contents.isDestroyed()) return;
+      recoverableError = false;
+      layout?.show();
+      const transport = target.authorization.protocol === 'https:' ? 'https' : 'http';
+      void setStatus(platformName, target.authorization.origin, { state: transport, loading: true, cancelText: '取消' }).catch(() => {});
+      void contents.loadURL(target.authorization.href).catch((error) => {
+        if (error?.code === 'ERR_ABORTED') return;
+        const loadCode = typeof error?.code === 'string' && error.code !== '' ? error.code : 'PAGE_LOAD_REJECTED';
+        showRecoverableLoadError(loadCode);
+      });
+    }
+
+    function handleKeyInput(event, input) {
+      if (input.type !== 'keyDown' || input.isAutoRepeat || input.isComposing) return;
+      if (input.key === 'Escape' && !input.alt && !input.control && !input.meta && !input.shift) {
+        event.preventDefault();
+        finish('cancelled');
+        return;
+      }
+      const isF5 = input.key === 'F5' && !input.alt && !input.control && !input.meta && !input.shift;
+      const isAccelR = typeof input.key === 'string' && input.key.toLowerCase() === 'r'
+        && !input.alt && !input.shift
+        && (platform === 'darwin' ? (input.meta && !input.control) : (input.control && !input.meta));
+      if (!isF5 && !isAccelR) return;
       event.preventDefault();
-      finish('cancelled');
+      if (recoverableError) {
+        retryLoad();
+      } else if (reason === undefined && target && contents && !contents.isDestroyed()) {
+        contents.reload?.();
+      }
     }
 
     function allowNavigation(rawUrl, mainFrame, method = 'GET') {
@@ -302,12 +331,59 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
     async function succeedAfterCallback() {
       if (successSettled || reason !== undefined) return;
       successSettled = true;
-      if (keptSession !== null && signedInPrincipal === null) {
-        const subject = await readSignedInPrincipal(workspaceSession, origin, PRINCIPAL_TIMEOUT_MS);
-        if (reason !== undefined) return;
-        if (subject !== null) signedInPrincipal = subject;
-      }
+      clearTimeout(timer);
+      layout?.hide();
+      void setStatus('登录成功，正在进入小原 Work…', '', { state: 'success', loading: false, cancelText: '关闭' }).catch(() => {});
+      const principalPromise = keptSession !== null && signedInPrincipal === null
+        ? readSignedInPrincipal(workspaceSession, origin, PRINCIPAL_TIMEOUT_MS)
+        : Promise.resolve(null);
+      const delayPromise = successDelayMs > 0
+        ? new Promise((resolve) => {
+          const delayTimer = setTimeout(resolve, successDelayMs);
+          delayTimer.unref?.();
+        })
+        : Promise.resolve();
+      const [subject] = await Promise.all([principalPromise, delayPromise]);
+      if (reason !== undefined) return;
+      if (subject !== null) signedInPrincipal = subject;
       finish('success');
+      if (owner && !owner.isDestroyed()) owner.focus?.();
+    }
+
+    function recordDiagnostic(diagnostic) {
+      if (diagnostic !== null && typeof onDiagnostic === 'function') {
+        try {
+          onDiagnostic({ ...diagnostic, durationMs: Date.now() - startedAt });
+        } catch {
+          // Diagnostic logging must never break login flows.
+        }
+      }
+    }
+
+    function showRecoverableLoadError(code) {
+      if (reason !== undefined) return;
+      if (!target || !layout) {
+        finish('failed', `企业认证页面加载失败（${code}）。请检查网络或代理设置后重试，如仍失败请联系管理员。`, {
+          stage: 'page-load',
+          code,
+        });
+        return;
+      }
+      recoverableError = true;
+      recordDiagnostic({ stage: 'page-load', code });
+      layout.hide();
+      void setStatus('认证页面加载失败', target.authorization.origin, {
+        state: 'error',
+        loading: false,
+        cancelText: '关闭窗口',
+        errorMessage: '请检查当前网络连接或代理设置后点击重试。',
+        errorCode: code,
+      }).catch(() => {
+        finish('failed', `企业认证页面加载失败（${code}）。请检查网络或代理设置后重试，如仍失败请联系管理员。`, {
+          stage: 'page-load',
+          code,
+        });
+      });
     }
 
     function createModal() {
@@ -328,12 +404,14 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
 
       const area = ownerWorkArea(electron, owner, platform) ?? clientAreaOf(owner);
       const bounds = windowBounds({ workArea: area, saved: rememberedSize() });
-      const backgroundColor = themeBackgroundColor({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) });
+      const initialDark = resolveDark();
+      const backgroundColor = themeBackgroundColor({ dark: initialDark });
       const modalIcon = (platform === 'win32' || platform === 'linux') && typeof windowIcon === 'string' && windowIcon !== '' ? windowIcon : undefined;
       const modal = new electron.BrowserWindow({
         title: TITLE, parent: owner, modal: false, resizable: true, show: false,
         ...(modalIcon === undefined ? {} : { icon: modalIcon }),
         backgroundColor,
+        ...authWindowChrome({ platform, dark: initialDark }),
         ...(bounds === null ? {} : {
           width: bounds.width,
           height: bounds.height,
@@ -347,31 +425,70 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       attempt.modal = modal;
       const onThemeUpdated = () => {
         if (!modal.isDestroyed() && reason === undefined) {
-          modal.setBackgroundColor?.(themeBackgroundColor({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
+          const nextDark = resolveDark();
+          const nextBg = themeBackgroundColor({ dark: nextDark });
+          modal.setBackgroundColor?.(nextBg);
+          view?.setBackgroundColor?.(nextBg);
+          if (platform === 'win32') {
+            const overlay = authWindowChrome({ platform, dark: nextDark }).titleBarOverlay;
+            if (overlay) modal.setTitleBarOverlay?.(overlay);
+          }
+          void toolbarChrome(modal.webContents, { dark: nextDark }).catch(() => {});
         }
       };
       electron.nativeTheme?.on?.('updated', onThemeUpdated);
       detachTheme = () => electron.nativeTheme?.removeListener?.('updated', onThemeUpdated);
       modal.removeMenu?.();
+      let view = null;
       modal.on('closed', () => finish('cancelled'));
-      modal.webContents.on('before-input-event', cancelOnEscape);
+      modal.webContents.on('before-input-event', handleKeyInput);
       modal.webContents.on('will-navigate', (event) => event.preventDefault());
       modal.webContents.on('will-redirect', (event) => event.preventDefault());
       modal.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       modal.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-        if (isMainFrame && url === `${TOOLBAR_URL}#cancel`) finish('cancelled');
+        if (!isMainFrame) return;
+        if (url === `${TOOLBAR_URL}#cancel`) {
+          finish('cancelled');
+          return;
+        }
+        if (url === `${TOOLBAR_URL}#reload`) {
+          if (reason === undefined && target && !recoverableError && contents && !contents.isDestroyed()) {
+            contents.reload?.();
+          }
+          return;
+        }
+        if (url === `${TOOLBAR_URL}#retry`) {
+          retryLoad();
+        }
       });
-      const view = new electron.WebContentsView({ webPreferences: { ...WEB_PREFERENCES, session: authSession } });
+      view = new electron.WebContentsView({ webPreferences: { ...WEB_PREFERENCES, session: authSession } });
+      view.setBackgroundColor?.(backgroundColor);
       contents = view.webContents;
-      contents.on('before-input-event', cancelOnEscape);
+      contents.on('before-input-event', handleKeyInput);
       modal.contentView.addChildView(view);
       lease ??= keptSession.attach(contents, guard);
-      const layout = createAuthLayout({ modal, view, contents });
+      layout = createAuthLayout({ modal, view, contents, platform });
+      const syncFrameState = (patch) => {
+        if (!modal.isDestroyed() && reason === undefined) {
+          void toolbarChrome(modal.webContents, patch).catch(() => {});
+        }
+      };
+      const syncWindowState = () => {
+        syncFrameState({ maximized: Boolean(modal.isMaximized?.() || modal.isFullScreen?.()) });
+        layout();
+      };
+      modal.on('focus', () => syncFrameState({ focused: true }));
+      modal.on('blur', () => syncFrameState({ focused: false }));
+      modal.on('maximize', syncWindowState);
+      modal.on('unmaximize', syncWindowState);
+      modal.on('enter-full-screen', syncWindowState);
+      modal.on('leave-full-screen', syncWindowState);
       modal.on('resize', () => {
         rememberSize();
         layout();
       });
-      layout();
+      // Keep the empty WebContentsView collapsed during the preparing handshake so the shell skeleton stays visible.
+      layout.hide();
       contents.on('will-frame-navigate', guardNavigation);
       contents.on('will-redirect', guardNavigation);
       contents.on('render-process-gone', (_event, details) => {
@@ -384,13 +501,20 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
           code: goneCode,
         });
       });
+      contents.on('did-start-loading', () => {
+        if (reason === undefined && !recoverableError && !modal.isDestroyed()) {
+          void toolbarLoading(modal.webContents, true).catch(() => {});
+        }
+      });
+      contents.on('did-stop-loading', () => {
+        if (reason === undefined && !modal.isDestroyed()) {
+          void toolbarLoading(modal.webContents, false).catch(() => {});
+        }
+      });
       contents.on('did-fail-load', (_event, code, _description, _failedUrl, isMainFrame) => {
         if (isMainFrame && code !== -3) { // ERR_ABORTED can be a superseded load.
           const netCode = typeof code === 'number' ? `NET_${code}` : 'PAGE_LOAD_FAILED';
-          finish('failed', `企业认证页面加载失败（${netCode}）。请检查网络或代理设置后重试，如仍失败请联系管理员。`, {
-            stage: 'page-load',
-            code: netCode,
-          });
+          showRecoverableLoadError(netCode);
         }
       });
       contents.on('did-navigate', (_event, url, status) => {
@@ -407,7 +531,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
           // The Host page can contain instructions for recovering, such as
           // correcting the device clock. Keep it visible until dismissal.
           clearTimeout(timer);
-          void setStatus('本机回调', '', { state: 'callback', cancelText: '关闭窗口' }).catch(() => {});
+          void setStatus('登录未完成，请按页面提示处理', '', { state: 'callback', loading: false, cancelText: '关闭窗口' }).catch(() => {});
         } else {
           const statusCode = `CALLBACK_HTTP_${status}`;
           finish('failed', `登录回调返回异常状态（${statusCode}），请重试，如仍失败请联系管理员。`, {
@@ -426,8 +550,15 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         layout();
         if (reason === undefined && target) contents.focus?.();
       });
-      toolbarReady = modal.webContents.loadURL(TOOLBAR_URL).then(() => {
+      toolbarReady = modal.webContents.loadURL(TOOLBAR_URL).then(async () => {
         if (reason === undefined) {
+          await toolbarChrome(modal.webContents, {
+            platform,
+            dark: resolveDark(),
+            focused: true,
+            maximized: Boolean(modal.isMaximized?.() || modal.isFullScreen?.()),
+          });
+          if (reason !== undefined || modal.isDestroyed()) return;
           modal.show();
           shown = true;
           modal.focus?.();
@@ -511,7 +642,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         // Show the validated origin and transport before loading the page.
         const transport = target.authorization.protocol === 'https:' ? 'https' : 'http';
         try {
-          await setStatus(platformName, target.authorization.origin, { state: transport });
+          await setStatus(platformName, target.authorization.origin, { state: transport, loading: true });
         } catch {
           finish('failed', '企业登录窗口初始化失败，请重试，如仍失败请联系管理员。', {
             stage: 'toolbar-load',
@@ -521,13 +652,11 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         }
         if (reason !== undefined) return;
         onEvent({ type: 'target-ready', origin: target.authorization.origin });
+        layout?.show();
         void contents.loadURL(target.authorization.href).catch((error) => {
           if (error?.code === 'ERR_ABORTED') return;
           const loadCode = typeof error?.code === 'string' && error.code !== '' ? error.code : 'PAGE_LOAD_REJECTED';
-          finish('failed', `企业认证页面加载失败（${loadCode}）。请检查网络或代理设置后重试，如仍失败请联系管理员。`, {
-            stage: 'page-load',
-            code: loadCode,
-          });
+          showRecoverableLoadError(loadCode);
         });
         await finished.promise;
       } catch (error) {

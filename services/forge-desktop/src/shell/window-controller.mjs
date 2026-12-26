@@ -1197,6 +1197,6 @@ export function createWindowController({ electron, options, context, log, now, r
 
   return {
     openWindow, present, reveal, showStatus, showFailure, updateStatusStep, updateStatusStage, setIamDisplayName,
-    allowHttpOrigin, setTrustedOpenPolicy, deferWorkspaceHandoff, consumeWorkspaceHandoff, enterWorkspace, workspacePageLoaded, workspaceLeft, resumeRendererRecovery,
+    allowHttpOrigin, setTrustedOpenPolicy, deferWorkspaceHandoff, consumeWorkspaceHandoff, enterWorkspace, workspacePageLoaded, workspaceLeft, resumeRendererRecovery, effectiveDarkTheme,
   };
 }

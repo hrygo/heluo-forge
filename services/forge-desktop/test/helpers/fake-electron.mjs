@@ -134,6 +134,7 @@ function fakeElectron({ lock = true, tray = true, notificationsSupported = true,
       this.own = {};
       this.sent = [];
       this.loads = [];
+      this.reloads = 0;
       this.mainFrame = { page: this, get url() { return this.page.getURL(); } };
     }
     /** What the shell asks the page directly, such as step updates on status.html. */
@@ -150,6 +151,9 @@ function fakeElectron({ lock = true, tray = true, notificationsSupported = true,
     }
     getURL() {
       return this.currentUrl ?? '';
+    }
+    reload() {
+      this.reloads += 1;
     }
     send(channel, state) {
       this.sent.push({ channel, state });
@@ -681,7 +685,7 @@ export function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-export function world(t, { electron = {}, installer, executeJavaScript, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, installTimingPath, probeInstallEnvironment, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamSessionMetaPath, windowStatePath, preferencesPath, argv, isPackaged, allowDevTools, userEnv, homeDir, execPath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer, iamChannel, notifyChannel, desktopIam, disableWaitGame, waitGameHandoffCeilingMs, contextActionRetryDelayMs, contextActionMaxAttempts, contextActionCoalesceMs, telemetry } = {}) {
+export function world(t, { electron = {}, installer, executeJavaScript, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, installTimingPath, probeInstallEnvironment, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamSuccessDelayMs = 0, iamWindowSizePath, iamSessionMetaPath, windowStatePath, preferencesPath, argv, isPackaged, allowDevTools, userEnv, homeDir, execPath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer, iamChannel, notifyChannel, desktopIam, disableWaitGame, waitGameHandoffCeilingMs, contextActionRetryDelayMs, contextActionMaxAttempts, contextActionCoalesceMs, telemetry } = {}) {
   const fx = fakeElectron({
     ...electron,
     ...(executeJavaScript === undefined ? {} : { executeJavaScript }),
@@ -787,6 +791,7 @@ export function world(t, { electron = {}, installer, executeJavaScript, bindHost
     ...(powerUpdateDelayMs === undefined ? {} : { powerUpdateDelayMs }),
     ...(powerNow === undefined ? {} : { powerNow }),
     ...(allowedHttpOrigin === undefined ? {} : { allowedHttpOrigin }),
+    iamSuccessDelayMs,
     ...(locateEnterpriseAssetsAsync === undefined ? {} : { locateEnterpriseAssetsAsync }),
     ...(rendererMaxAutoReloads === undefined ? {} : { rendererMaxAutoReloads }),
     ...(rendererWindowMs === undefined ? {} : { rendererWindowMs }),

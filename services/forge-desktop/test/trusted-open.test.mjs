@@ -521,7 +521,8 @@ test('an allowed trusted open shows the page in the kept session, names where it
   assert.deepEqual(modal.webContents.loads, [TOOLBAR_URL]);
   assert.match(modal.webContents.probes[0], /label\.textContent = "企业账号授权";/u);
   assert.doesNotMatch(modal.webContents.probes[0], /集团统一认证/u);
-  assert.match(modal.webContents.probes[0], /site\.textContent = "https:\/\/docs\.corp\.example";/u);
+  assert.match(modal.webContents.probes[0], /site\.textContent = "docs\.corp\.example";/u);
+  assert.match(modal.webContents.probes[0], /site\.title = "https:\/\/docs\.corp\.example";/u);
   assert.match(modal.webContents.probes[0], /cancel\.textContent = "取消授权";/u);
   assert.doesNotMatch(modal.webContents.probes[0], /state-opaque|challenge-opaque/u, 'the toolbar is not told the address');
 
@@ -535,7 +536,8 @@ test('an allowed trusted open shows the page in the kept session, names where it
   page.emit('did-navigate', {}, `${IAM}/#/login`, 200);
   await tick();
   assert.match(modal.webContents.probes.at(-1), /label\.textContent = "集团统一认证";/u);
-  assert.match(modal.webContents.probes.at(-1), /site\.textContent = "https:\/\/iam\.corp\.example";/u);
+  assert.match(modal.webContents.probes.at(-1), /site\.textContent = "iam\.corp\.example";/u);
+  assert.match(modal.webContents.probes.at(-1), /site\.title = "https:\/\/iam\.corp\.example";/u);
   // A frame of its own may be a page of a registered origin, never the callback.
   assert.equal(navigation('will-frame-navigate', 'about:blank', { isMainFrame: false }), false);
   assert.equal(navigation('will-frame-navigate', `${IAM}/frame`, { isMainFrame: false }), false);
