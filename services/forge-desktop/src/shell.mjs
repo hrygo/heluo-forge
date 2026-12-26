@@ -8,7 +8,6 @@ import { closeAction } from './lifecycle.mjs';
 import { silentShellLog } from './log.mjs';
 import { assertBindHost } from './loopback.mjs';
 import { createPowerMonitor } from './power-monitor.mjs';
-import { readEnterpriseConfig } from './enterprise-config-file.mjs';
 import { createAssetVerifier } from './shell/asset-verifier.mjs';
 import { createContextActionController } from './shell/context-action-controller.mjs';
 import { createShellContext } from './shell/context.mjs';
@@ -99,7 +98,11 @@ export function startShell(electron, options) {
     }))
     : null);
   // Independent Host IAM watch so Coremail login windows abort on IAM sign-out / account-switch
-  // even when trustedOpen.sessionReuse is disabled (the default).
+  // even when trustedOpen.sessionReuse is disabled (the default). The stream is opened only
+  // while a Coremail authentication is in flight, so the shell does not read the Host's IAM
+  // state while no Coremail sign-in window exists.
+  let coremailWatchTarget = null;
+  let coremailAuthInFlight = 0;
   let coremailIamWatch = null;
   let coremailIamPrincipal = null;
   function stopCoremailIamWatch() {
@@ -142,12 +145,37 @@ export function startShell(electron, options) {
       // Ignore malformed origin or unsupported mock session.
     }
   }
+  function syncCoremailIamWatch() {
+    if (coremailAuthInFlight > 0 && coremailWatchTarget !== null) {
+      attachCoremailIamWatch(coremailWatchTarget.workspaceSession, coremailWatchTarget.origin);
+    } else {
+      stopCoremailIamWatch();
+    }
+  }
+  function beginCoremailIamWatch() {
+    coremailAuthInFlight += 1;
+    syncCoremailIamWatch();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      coremailAuthInFlight = Math.max(0, coremailAuthInFlight - 1);
+      syncCoremailIamWatch();
+    };
+  }
   const iamSessionLifecycle = {
     attachHostWatch: (workspaceSession, origin) => {
       keptSession()?.attachHostWatch(workspaceSession, origin);
-      attachCoremailIamWatch(workspaceSession, origin);
+      if (typeof workspaceSession?.fetch === 'function' && typeof origin === 'string' && origin !== '') {
+        coremailWatchTarget = { workspaceSession, origin };
+        syncCoremailIamWatch();
+      }
     },
-    stopCoremailWatch: () => stopCoremailIamWatch(),
+    stopCoremailWatch: () => {
+      coremailWatchTarget = null;
+      coremailAuthInFlight = 0;
+      stopCoremailIamWatch();
+    },
     clearIfDisabled: () => {
       if (context.ui.trustedOpen?.sessionReuse !== true) {
         void clearPersistedIamSession(electron, { metaPath: iamSessionMetaPath });
@@ -239,6 +267,7 @@ export function startShell(electron, options) {
     platform,
     windowIcon: options.windowIcon,
     onCoremailConfig: options.onCoremailConfig,
+    beginIamWatch: beginCoremailIamWatch,
     log,
   });
   const abortAllCoremail = () => coremailController.abortAll();

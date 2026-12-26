@@ -15,6 +15,7 @@ export function createCoremailController({
   platform,
   windowIcon,
   onCoremailConfig,
+  beginIamWatch = () => () => {},
   log,
 }) {
   let coremailLogin = null;
@@ -83,7 +84,12 @@ export function createCoremailController({
       ) {
         return { ok: false, code: COREMAIL_AUTH_CODES.CANCELLED };
       }
-      return service.authenticate(request);
+      const releaseIamWatch = beginIamWatch();
+      try {
+        return await service.authenticate(request);
+      } finally {
+        releaseIamWatch();
+      }
     },
     async abort(accountHash) {
       abortAccount(accountHash);
