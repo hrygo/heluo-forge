@@ -28,7 +28,7 @@
 
 Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**随员工包交付**（在满足正式默认启用红线前于 `deploy/build.json` 列入 `disabledExtensions` 默认禁用、按需启用；固定服务器地址与域名后缀经 `HELUO_RELEASE_CONFIG` 下发，融合登录与保活详设见[模块 11](11-desktop-auth-and-session-bridge.md)）：
 
-1. 经当前员工 IAM 受信邮箱（`plugin.iam.profileFields` 的 `email` 映射，`getIdentityProfile()`/`resolveIdentityProfile()` 读取）与 `plugin.mail.emailDomain` 校验并绑定**单个**企业邮箱账号；`principal.subject` 仅作主体标识，不用于拼邮箱（壳内 `auth-frame` 隔离登录窗预填锁 `#uid` + 官方页输密码与首登 2FA，零密码留存，Host 低频只读 `ping` 保活），打开原生邮件面板（运行态为原生 DSH 插件，开发态多文件 React + TSX + CSS，经 `esbuild` 打包为单文件 `lib/client.js`）。
+1. 经当前员工 IAM 受信邮箱（`plugin.iam.profileFields` 的 `email` 映射，`getIdentityProfile()`/`resolveIdentityProfile()` 读取）与 `plugin.mail.emailDomain` 校验并绑定**单个**企业邮箱账号；不提供账号切换入口，邮箱身份与当前 IAM 主体强绑定；`principal.subject` 仅作主体标识，不用于拼邮箱（壳内 `auth-frame` 隔离登录窗预填锁 `#uid` + 官方页输密码与首登 2FA，零密码留存，Host 低频只读 `ping` 保活），打开原生邮件面板（运行态为原生 DSH 插件，开发态多文件 React + TSX + CSS，经 `esbuild` 打包为单文件 `lib/client.js`）。
 2. 收件箱/文件夹列表、显式同步、高密度两栏阅读；正文按不可信 HTML 净化并在无 `allow-same-origin` 的 `srcdoc` 沙箱与 Host 注入 CSP 下渲染，远程图片与可点击链接默认阻断。
 3. 纯文本写信、回复、全部回复、转发（不转附件；回复/转发正文从本账号已读邮件构造纯文本引用），按 Host 草稿模型自动保存；提供基于 14 级确定性多信号排序的收件人智能选择器（整合正常邮件历史衰减、同组共现、零输入推荐、最小字段企业通讯录含组织亲近度与显式姓名绑定，同时保留手工键入完整地址）。
 4. 本地可编辑的**受保护收件人**名单（默认就绪的空名单）与 Host `SendGate`：IAM、草稿修订与摘要、受保护收件人、共享规则引擎 DLP（经 `ctx.policy.scanContent` 公开端口）、附件禁用、唯一发送确认。
@@ -48,11 +48,11 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 | 事实 / 谓词 | 唯一产生者 | 存储与作用域 | 失效 / 重判 |
 | --- | --- | --- | --- |
 | 当前员工与会话 | Host IAM；每次 Host HTTP 入口校验 | 不写插件凭证表；以 Host 注入身份为准 | IAM 失效立即拒绝并清空 Client 上下文与内存缓存 |
-| 邮箱账号绑定与传输会话 | M0 桌面壳隔离登录桥（`auth-frame.mjs` + 内部 IPC `heluo-coremail-auth`）取票，Host 受控层（方案 P2，`session-store.mjs`）经 `ctx.inject(['credentials'])` 加密持会话并发请求；绑定邮箱取自 IAM UserInfo 的 `email` 映射（`plugin.iam.profileFields`）并校验 `@emailDomain`，经实网探活反核一致（详设见[模块 11](11-desktop-auth-and-session-bridge.md)） | 业务库 `account_binding` 只存 `account_id`、作用域、显示邮箱与 `active` 状态；`sid`/Cookie 仅存 `ctx.credentials`（严禁入业务 SQLite）；**零用户邮箱密码留存** | 解绑默认执行软解绑（`active = 0`）并关闭旧句柄、停止 `ping` 与任务；IAM 登出或切号立即关窗并清理内存缓存；仅用户显式清理本地数据时按逆拓扑顺序清除记录 |
+| 邮箱账号绑定与传输会话 | M0 桌面壳隔离登录桥（`auth-frame.mjs` + 内部 IPC `heluo-coremail-auth`）取票，Host 受控层（方案 P2，`session-store.mjs`）经 `ctx.inject(['credentials'])` 加密持会话并发请求；绑定邮箱取自 IAM UserInfo 的 `email` 映射（`plugin.iam.profileFields`）并校验 `@emailDomain`，经实网探活反核一致（详设见[模块 11](11-desktop-auth-and-session-bridge.md)） | 业务库 `account_binding` 只存 `account_id`、作用域、显示邮箱与 `active` 状态；`sid`/Cookie 仅存 `ctx.credentials`（严禁入业务 SQLite）；**零用户邮箱密码留存** | 解绑默认执行软解绑（`active = 0`）并关闭旧句柄、停止 `ping` 与任务；IAM 登出或会话失效立即关窗并清理内存缓存；仅用户显式清理本地数据时按逆拓扑顺序清除记录 |
 | 邮件与服务端文件夹角色 | `TransportPort.syncFolder` / `TransportPort.syncMessages` 归一化服务端数据 | `mail_folder`、`mail_message`；每行带 `account_id` | 显式同步替换/合并对应文件夹；消息移动后角色变化立即重算 `spam_state` 并清除派生摘要与排序缓存 |
 | `spam_state`（`clean` / `spam` / `unknown`） | 只由 `SpamAuthority` 在同一持久化事务内写入；输入是 `mail_folder.role` 或受信任传输显式分类 | `mail_message.spam_state`、`spam_source`、`spam_rule_version` | 服务端文件夹角色=`spam` → `spam`；角色=`inbox`/`sent`/`archive`/`other` 且分类能力已确认 → `clean`；角色缺失/分类能力未确认 → `unknown`。`spam` 禁用回复与转发；`unknown` 允许只读阅读，且仅可在显式“未判级”警示下由用户手动发起回复/转发，**绝不进入任何非垃圾派生视图、收件人历史提取或后续晨报/索引链路** |
-| 本地通讯录与组织路径缓存 | `OabSyncAuthority` 经 M0 `DirectorySyncPort` 分页拉取并落盘 | `mail_oab_contact`（按 `account_id` 隔离；仅保存最小必要结构化字段） | 每账号单在途、低频周期刷新（默认 6h）；M0 未声明能力或同步失败时自动降级为纯本地历史 + 显式绑定排序，不阻断写信；账号切换/登出时立即清空内存排序缓存 |
-| 显式联系人绑定与收件人排序 | `ContactBindingAuthority` + `ContactsRankingEngine` | `mail_contact_binding`（按 `account_id` 隔离）+ 60s 内存指纹缓存 | 仅扫描 `spam_state = 'clean'` 邮件与本账号本地发件历史；按表行数与最大更新时间指纹自动失效，切号/登出立即清空；全量候选先判定歧义再截断 `limit = 20` |
+| 本地通讯录与组织路径缓存 | `OabSyncAuthority` 经 M0 `DirectorySyncPort` 分页拉取并落盘 | `mail_oab_contact`（按 `account_id` 隔离；仅保存最小必要结构化字段） | 每账号单在途、低频周期刷新（默认 6h）；M0 未声明能力或同步失败时自动降级为纯本地历史 + 显式绑定排序，不阻断写信；IAM 登出或失效时立即清空内存排序缓存 |
+| 显式联系人绑定与收件人排序 | `ContactBindingAuthority` + `ContactsRankingEngine` | `mail_contact_binding`（按 `account_id` 隔离）+ 60s 内存指纹缓存 | 仅扫描 `spam_state = 'clean'` 邮件与本账号本地发件历史；按表行数与最大更新时间指纹自动失效，IAM 登出或失效立即清空；全量候选先判定歧义再截断 `limit = 20` |
 | 草稿正文与修订 | `DraftAuthority`；唯一写入口 `createDraft/reviseDraft/softCancelDraft` | `mail_draft` + `mail_draft_revision`，CAS `draft.revision` | 任何发件人/收件人/主题/正文/线程字段改变递增修订并重算 `draftDigest`；**存在有效或已发 `mail_send_job` 时草稿锁定，禁止 `PATCH` 与 `cancel`** |
 | 受保护收件人策略 | `ProtectedRecipientAuthority` | `mail_protected_policy`，与插件同一 SQLite，唯一权威 | 账号首次绑定在同一事务原子创建 `ready, version = 1, recipients = []`；修改携带 `expected_version`；无 `expires_at`、无自动失效。损坏/缺失读失败 → 阻断发送；仅用受 IAM 与显式确认保护的 `reset` 重建空名单并写审计、递增版本 |
 | 内容风险与摘要 | `MailDlp` 经 `ctx.policy.contentScanInfo()`/`ctx.policy.scanContent()` 消费共享内容引擎；`draftDigest` 只由 `digest.mjs` 计算 | `mail_dlp_eval`，以摘要、规则版本、作用域绑定 | 不写第二套规则表/严重度算法；`scanContent` 返回 `invalid`/`unavailable`、`hard`、`skipped`（`binary-skipped`/`truncated`/`redaction-unknown`）、超字节预算或异常一律阻断；`confirm` 触发单一发送确认；`soft` 仅审计分类计数 |
@@ -457,9 +457,9 @@ CREATE INDEX idx_mail_audit_acct_at ON mail_audit_event(account_id, at DESC);
 
 关键约束语义：
 
-- **解除外键级联死锁**：全部业务表对 `account_binding` 统一使用 `ON DELETE RESTRICT`（不再混用 `CASCADE` 与 `RESTRICT`）。日常解绑/换号仅执行**软解绑**（`UPDATE account_binding SET active = 0, unbound_at = ?`），停止同步/发送并清理内存缓存；仅当用户在设置/卸载向导中显式选择“彻底清除该账号本地数据”时，Host 在单个 `BEGIN IMMEDIATE` 事务内按逆拓扑顺序删除子表（`mail_sent_evidence → mail_send_attempt → mail_send_job → mail_send_confirmation → mail_dlp_eval → mail_draft_revision → mail_draft → mail_message → mail_folder → mail_oab_contact → mail_contact_binding → mail_protected_policy → mail_settings → account_binding`），并保留审计记录（或按用户选择整体删库）。
+- **解除外键级联死锁**：全部业务表对 `account_binding` 统一使用 `ON DELETE RESTRICT`（不再混用 `CASCADE` 与 `RESTRICT`）。日常解绑仅执行**软解绑**（`UPDATE account_binding SET active = 0, unbound_at = ?`），停止同步/发送并清理内存缓存；仅当用户在设置/卸载向导中显式选择“彻底清除该账号本地数据”时，Host 在单个 `BEGIN IMMEDIATE` 事务内按逆拓扑顺序删除子表（`mail_sent_evidence → mail_send_attempt → mail_send_job → mail_send_confirmation → mail_dlp_eval → mail_draft_revision → mail_draft → mail_message → mail_folder → mail_oab_contact → mail_contact_binding → mail_protected_policy → mail_settings → account_binding`），并保留审计记录（或按用户选择整体删库）。
 - **全阶段演进锚点**：`mail_folder` 预留 `unread_count`/`sync_cursor`，`mail_message` 预留 `is_read`/`thread_id`/单调递增 `ingest_seq`，使 Stage 2（模块 10 增量晨报游标）与 Stage 3/4（模块 4/5/7 扩展表）无需重建基表。
-- **最小化通讯录落盘**：`mail_oab_contact` 仅持久化 `email`、`name`、`duty`、`dept`（规范化 `/` 组织路径）、`org_order` 与 `oab_id`，不保存明文手机号（`mobile`）与无界 `raw_oab_json`；切号、登出或 IAM 失效时立即清空内存中的 60s 排序缓存。
+- **最小化通讯录落盘**：`mail_oab_contact` 仅持久化 `email`、`name`、`duty`、`dept`（规范化 `/` 组织路径）、`org_order` 与 `oab_id`，不保存明文手机号（`mobile`）与无界 `raw_oab_json`；IAM 登出或失效时立即清空内存中的 60s 排序缓存。
 - **复合 `account_id` 隔离**：所有草稿修订、DLP、确认、作业、投递尝试与发送证据均使用复合 `(account_id, ...)` 外键，在数据库层阻断跨账号引用；所有业务 SQL 必须带 `WHERE account_id = ?`。`mail_audit_event` 为按设计保留的零正文审计表，不设账号外键，账号彻底清理时保留审计记录或按用户选择整体删库。
 
 ## 7. 摘要、共享 DLP 与收件人排序
@@ -520,7 +520,7 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 5. **5 级组织亲近度（有 OAB 时生效）**：按 `/` 切分 `dept` 计算 `orgLcp`、`hasOrg`、`orgDistance = (selfLen - lcp) + (candLen - lcp)` 与 `orgOrder`（第 10 级：优先取 OAB 部门节点顺序 `mail_oab_contact.org_order`，无序值时按规范化 `dept` UTF-16 字典序升序兜底）。
 6. **14 级确定性决胜顺序**：
    `1. matchScore ↓` → `2. boundMatch ↓` → `3. cooccurrenceActive ↓` → `4. activeCooccurrenceScore ↓` → `5. historyActive ↓` → `6. activeHistoryScore ↓` → `7. orgLcp ↓` → `8. hasOrg ↓` → `9. orgDistance ↑` → `10. orgOrder ↑` → `11. cooccurrenceScore ↓` → `12. historyScore ↓` → `13. name.length ↑` → `14. order ↑`（第 14 级兜底：按规范化 `email` ASCII 字典序升序，确保跨运行 100% 确定）。
-7. **性能与重名安全不变量**：`mail_message` `≤ 20,000` 全量扫描，超限仅扫最近 `5,000` 条；60s 内存指纹缓存由 `COUNT(*) + MAX(updated_at)` 失效，且切号/登出/IAM 失效立即清空。重名歧义与绑定命中判定必须在 `limit = 20` 截断**之前**基于全量候选集完成。
+7. **性能与重名安全不变量**：`mail_message` `≤ 20,000` 全量扫描，超限仅扫最近 `5,000` 条；60s 内存指纹缓存由 `COUNT(*) + MAX(updated_at)` 失效，且 IAM 登出或失效立即清空。重名歧义与绑定命中判定必须在 `limit = 20` 截断**之前**基于全量候选集完成。
 
 ## 8. 状态机与崩溃恢复
 
@@ -572,7 +572,7 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 | `V1-M1-03` | M1 | 草稿 CAS 与锁定不变量、`draftDigest` 固定向量、受保护默认 `ready` 空策略与 409/reset、`ctx.policy.scanContent` 的 `invalid`/`unavailable` fail-closed、DLP `hard`/`confirm`/`binary-skipped`/`truncated`/`redaction-unknown`、单一确认入口与 `confirmation_id UNIQUE` |
 | `V1-M1-04` | M1 | `undoDelayMs = 0/4500/10000` 取消竞态、`dispatch_before` 防休眠补发、投递前实时复核失败转 `failed_known`、重启不补发、`sending` 崩溃投影 `sent_unknown`、`claim_token` 写回保护、只读对账强证据转 `sent`、软解绑与逆拓扑清理、零正文审计 |
 | `V1-M1-05` | M1 | 全部 15 个错误码 HTTP 状态码映射、输入校验、错误不泄原文/凭据、无真实网络依赖 |
-| `V1-M1-06` | M1 | 14 级排序确定性（含第 10 级 `orgOrder` 与第 14 级 `order`）、30 天半衰期/共现/零输入/组织亲近度、`pinyin-pro` 与 `highlightRanges`、显式绑定、全量判歧义后截断、最小化 OAB 落盘、切号清缓存与无 OAB 降级 |
+| `V1-M1-06` | M1 | 14 级排序确定性（含第 10 级 `orgOrder` 与第 14 级 `order`）、30 天半衰期/共现/零输入/组织亲近度、`pinyin-pro` 与 `highlightRanges`、显式绑定、全量判歧义后截断、最小化 OAB 落盘、IAM 登出/失效清缓存与无 OAB 降级 |
 | `V1-M1-07` | M1 | M1-P 公开内容扫描端口契约测试通过；邮件插件源码、产物与 `package.json` 无 `@heluo/forge-core-policy` 导入/依赖；`ctx.inject(['policy'])` 缺失或未就绪时拒绝发送且不回退本地规则 |
 | `V1-M2-01` | M2 | 通过[模块 11 §7.2](11-desktop-auth-and-session-bridge.md#72-v1-m0-01-细化验收断言) 的 `M2-A1`–`M2-A2`，方案 P2 `host-coremail.mjs` / `session-store.mjs` / `keepalive.mjs` 通过受控企业账号同步/读取/发送/取消/未知核对/低频 `ping` 保活（及可选 OAB 同步）实测；`deploy/build.json` 随员工包交付（未达正式默认启用红线前处于 `disabledExtensions` 默认禁用）并通过安全审批 |
 

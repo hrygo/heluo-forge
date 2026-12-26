@@ -40,9 +40,9 @@
 
 | 数据类别 | 唯一所有者与存储位置 | 保护、保留与清理策略 |
 | --- | --- | --- |
-| Coremail 会话、Cookie | 桌面壳持久分区 `persist:coremail-auth-<accountHash>`（仅存 30 天设备信任 Cookie）；Host 受控层 `src/transport/session-store.mjs` 经 `ctx.inject(['credentials'])` 加密持久化 `{ sid, cookieString, auth, canonicalEmail }`（**方案 P2**） | **零用户邮箱密码留存**；严禁写入业务 SQLite，Client 渲染层、日志、审计与工具面严格零接触 Cookie/`sid`；IAM 登出或切号立即关窗、清空内存会话句柄与排序缓存 |
+| Coremail 会话、Cookie | 桌面壳持久分区 `persist:coremail-auth-<accountHash>`（仅存 30 天设备信任 Cookie）；Host 受控层 `src/transport/session-store.mjs` 经 `ctx.inject(['credentials'])` 加密持久化 `{ sid, cookieString, auth, canonicalEmail }`（**方案 P2**） | **零用户邮箱密码留存**；严禁写入业务 SQLite，Client 渲染层、日志、审计与工具面严格零接触 Cookie/`sid`；IAM 登出或会话失效立即关窗、清空内存会话句柄与排序缓存 |
 | 已同步邮件摘要与正文缓存 | 插件 SQLite（`mail_message`、`mail_folder`），按 `account_id` 隔离 | 软解绑时停止任务并阻断访问；仅在用户显式清除本地数据时按逆拓扑顺序删除。缓存可由服务端重建 |
-| 企业通讯录最小缓存与显式绑定 | 插件 SQLite（`mail_oab_contact`、`mail_contact_binding`），按 `account_id` 隔离 | **`mail_oab_contact` 落实数据最小化**：仅保留排序与组织亲近度所需结构化字段（`email`、`name`、`duty`、`dept`、`org_order`、`oab_id`），**不落盘明文手机号（`mobile`）与无界 `raw_oab_json`**；切号/登出即清空内存排序缓存 |
+| 企业通讯录最小缓存与显式绑定 | 插件 SQLite（`mail_oab_contact`、`mail_contact_binding`），按 `account_id` 隔离 | **`mail_oab_contact` 落实数据最小化**：仅保留排序与组织亲近度所需结构化字段（`email`、`name`、`duty`、`dept`、`org_order`、`oab_id`），**不落盘明文手机号（`mobile`）与无界 `raw_oab_json`**；IAM 登出或失效即清空内存排序缓存 |
 | 草稿/修订、受保护策略、DLP 评估、确认、作业/尝试、对账证据、设置与审计 | 插件 SQLite（全量 `STRICT`，表结构见模块 8 §6） | 除按设计保留的 `mail_audit_event` 外，全表通过复合 `(account_id, ...)` 外键隔离；审计闭集零正文；卸载时由用户显式选择保留或彻底清理 |
 
 - **持久化边界**：以操作系统账户隔离和当前用户专属目录权限为边界，不自研字段加密，也不宣称 SQLCipher 或不可篡改存储；终端全盘加密作为运维部署建议。

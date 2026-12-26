@@ -30,7 +30,7 @@
    - 垃圾状态列全库统一为 `spam_state`（`'clean' | 'spam' | 'unknown'`），彻底取消旧的 `is_spam` 布尔列。
    - 全部常规业务表声明 `STRICT`，所有 JSON 列强制 `CHECK(json_valid(...) = 1)`，所有时间戳统一采用固定宽度 ISO-8601 UTC `TEXT`（`YYYY-MM-DDTHH:MM:SS.sssZ`）。
    - 所有连接由 Host 唯一创建并显式执行：`PRAGMA journal_mode = WAL;`、`PRAGMA foreign_keys = ON;`、`PRAGMA busy_timeout = 5000;`、`PRAGMA synchronous = NORMAL;`。
-3. **软解绑与逆拓扑清理**：全库外键统一采用 `ON DELETE RESTRICT`（杜绝 `CASCADE` 与 `RESTRICT` 混用导致的删除死锁）。日常换号/解绑执行软解绑（`account_binding.active = 0`）；仅用户显式选择彻底清理该账号本地数据时，由 Host 在单事务内按逆拓扑顺序删除子表记录。
+3. **软解绑与逆拓扑清理**：全库外键统一采用 `ON DELETE RESTRICT`（杜绝 `CASCADE` 与 `RESTRICT` 混用导致的删除死锁）。日常解绑执行软解绑（`account_binding.active = 0`）；仅用户显式选择彻底清理该账号本地数据时，由 Host 在单事务内按逆拓扑顺序删除子表记录。
 4. **顺序迁移与防降级**：`mail_meta` 记录当前 `schema_version`；低于当前代码版本执行前向幂等迁移，高于当前版本直接拒绝启动。
 
 ## 2. 从 Zy-Mail 既有表的收敛与分阶段映射
