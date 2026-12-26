@@ -1469,31 +1469,13 @@ function createMailStore(apiBase = API_PREFIX) {
   };
 }
 function apply(ctx) {
-  injectMailStyles();
-  const store = createMailStore(API_PREFIX);
   const register = ctx?.slots?.register;
   if (typeof register !== "function") return;
-  register("sidebar.panellist", {
-    id: MAIN_PANEL_KEY,
-    panelId: MAIN_PANEL_KEY,
-    label: "\u5C0F\u539F\u90AE\u4EF6",
-    onSelect: () => ctx.layout?.openPanel?.(MAIN_PANEL_KEY)
-  });
-  register("main", {
-    key: MAIN_PANEL_KEY,
-    panelId: MAIN_PANEL_KEY,
-    render: (props) => React6.createElement(App, {
-      store,
-      panelActive: props?.active ?? true,
-      onOpenSettings: () => ctx.layout?.openSettings?.(MAIN_PANEL_KEY)
-    })
-  });
-  register("settings.section", {
-    id: MAIN_PANEL_KEY,
-    order: SETTINGS_SECTION_ORDER,
-    title: "\u5C0F\u539F\u90AE\u4EF6",
-    render: () => React6.createElement(Settings, { store })
-  });
+  const store = createMailStore(API_PREFIX);
+  let mounted = false;
+  let disposed = false;
+  let checking = false;
+  let slotDisposers = [];
   function SidebarExpiredBadge() {
     const [snap, setSnap] = React6.useState(() => store.getSnapshot());
     React6.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
@@ -1503,12 +1485,113 @@ function apply(ctx) {
     }
     return null;
   }
-  try {
-    register("sidebar.panellist.trailing", {
+  function recordDisposer(handle) {
+    if (typeof handle === "function") {
+      slotDisposers.push(handle);
+    }
+  }
+  function mountSlots() {
+    if (mounted || disposed) return;
+    mounted = true;
+    injectMailStyles();
+    recordDisposer(register("sidebar.panellist", {
       id: MAIN_PANEL_KEY,
-      render: () => React6.createElement(SidebarExpiredBadge)
+      panelId: MAIN_PANEL_KEY,
+      label: "\u5C0F\u539F\u90AE\u4EF6",
+      onSelect: () => ctx.layout?.openPanel?.(MAIN_PANEL_KEY)
+    }));
+    recordDisposer(register("main", {
+      key: MAIN_PANEL_KEY,
+      panelId: MAIN_PANEL_KEY,
+      render: (props) => React6.createElement(App, {
+        store,
+        panelActive: props?.active ?? true,
+        onOpenSettings: () => ctx.layout?.openSettings?.(MAIN_PANEL_KEY)
+      })
+    }));
+    recordDisposer(register("settings.section", {
+      id: MAIN_PANEL_KEY,
+      order: SETTINGS_SECTION_ORDER,
+      title: "\u5C0F\u539F\u90AE\u4EF6",
+      render: () => React6.createElement(Settings, { store })
+    }));
+    try {
+      recordDisposer(register("sidebar.panellist.trailing", {
+        id: MAIN_PANEL_KEY,
+        render: () => React6.createElement(SidebarExpiredBadge)
+      }));
+    } catch {
+    }
+  }
+  function unmountSlots() {
+    if (!mounted) return;
+    mounted = false;
+    const toDispose = slotDisposers.splice(0).reverse();
+    for (const dispose of toDispose) {
+      try {
+        dispose();
+      } catch {
+      }
+    }
+  }
+  async function refreshAvailability(force = false) {
+    if (disposed || checking) return;
+    checking = true;
+    try {
+      const res = await store.apiFetch(
+        force ? "/availability?refresh=1" : "/availability"
+      );
+      if (disposed) return;
+      if (res.ok && res.data.visible === true && res.data.reachable === true) {
+        mountSlots();
+      } else {
+        unmountSlots();
+      }
+    } catch {
+      if (!disposed) unmountSlots();
+    } finally {
+      checking = false;
+    }
+  }
+  void refreshAvailability(false);
+  const cleanupListeners = [];
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    const onOnline = () => {
+      void refreshAvailability(true);
+    };
+    const onOffline = () => {
+      unmountSlots();
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    cleanupListeners.push(() => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
     });
-  } catch {
+  }
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    const onVisibility = () => {
+      if (!document.hidden) void refreshAvailability(false);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    cleanupListeners.push(() => {
+      document.removeEventListener("visibilitychange", onVisibility);
+    });
+  }
+  const teardown = () => {
+    disposed = true;
+    for (const cleanup of cleanupListeners.splice(0)) {
+      try {
+        cleanup();
+      } catch {
+      }
+    }
+    unmountSlots();
+  };
+  if (typeof ctx.effect === "function") {
+    ctx.effect(() => teardown);
+  } else if (typeof ctx.on === "function") {
+    ctx.on("dispose", teardown);
   }
 }
 return module.exports;

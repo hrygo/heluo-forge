@@ -159,39 +159,26 @@ interface SlotContext {
     openPanel?: (key: string) => void;
     openSettings?: (sectionId: string) => void;
   };
+  effect?: (callback: () => void | (() => void)) => unknown;
+  on?: (event: string, listener: () => void) => unknown;
+}
+
+interface AvailabilitySnapshot {
+  visible?: boolean;
+  reachable?: boolean;
+  reason?: string;
 }
 
 export function apply(ctx: SlotContext): void {
-  injectMailStyles();
-  const store = createMailStore(API_PREFIX);
   const register = ctx?.slots?.register;
   if (typeof register !== 'function') return;
 
-  register('sidebar.panellist', {
-    id: MAIN_PANEL_KEY,
-    panelId: MAIN_PANEL_KEY,
-    label: '小原邮件',
-    onSelect: () => ctx.layout?.openPanel?.(MAIN_PANEL_KEY),
-  });
+  const store = createMailStore(API_PREFIX);
+  let mounted = false;
+  let disposed = false;
+  let checking = false;
+  let slotDisposers: Array<() => void> = [];
 
-  register('main', {
-    key: MAIN_PANEL_KEY,
-    panelId: MAIN_PANEL_KEY,
-    render: (props?: { active?: boolean }) => React.createElement(App, {
-      store,
-      panelActive: props?.active ?? true,
-      onOpenSettings: () => ctx.layout?.openSettings?.(MAIN_PANEL_KEY),
-    }),
-  });
-
-  register('settings.section', {
-    id: MAIN_PANEL_KEY,
-    order: SETTINGS_SECTION_ORDER,
-    title: '小原邮件',
-    render: () => React.createElement(Settings, { store }),
-  });
-
-  // Optional trailing badge slot — gracefully ignored if host omits it.
   function SidebarExpiredBadge() {
     const [snap, setSnap] = React.useState(() => store.getSnapshot());
     React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
@@ -202,13 +189,124 @@ export function apply(ctx: SlotContext): void {
     return null;
   }
 
-  try {
-    register('sidebar.panellist.trailing', {
+  function recordDisposer(handle: unknown): void {
+    if (typeof handle === 'function') {
+      slotDisposers.push(handle as () => void);
+    }
+  }
+
+  function mountSlots(): void {
+    if (mounted || disposed) return;
+    mounted = true;
+    injectMailStyles();
+
+    recordDisposer(register('sidebar.panellist', {
       id: MAIN_PANEL_KEY,
-      render: () => React.createElement(SidebarExpiredBadge),
+      panelId: MAIN_PANEL_KEY,
+      label: '小原邮件',
+      onSelect: () => ctx.layout?.openPanel?.(MAIN_PANEL_KEY),
+    }));
+
+    recordDisposer(register('main', {
+      key: MAIN_PANEL_KEY,
+      panelId: MAIN_PANEL_KEY,
+      render: (props?: { active?: boolean }) => React.createElement(App, {
+        store,
+        panelActive: props?.active ?? true,
+        onOpenSettings: () => ctx.layout?.openSettings?.(MAIN_PANEL_KEY),
+      }),
+    }));
+
+    recordDisposer(register('settings.section', {
+      id: MAIN_PANEL_KEY,
+      order: SETTINGS_SECTION_ORDER,
+      title: '小原邮件',
+      render: () => React.createElement(Settings, { store }),
+    }));
+
+    try {
+      recordDisposer(register('sidebar.panellist.trailing', {
+        id: MAIN_PANEL_KEY,
+        render: () => React.createElement(SidebarExpiredBadge),
+      }));
+    } catch {
+      // Optional slot unavailable on this host.
+    }
+  }
+
+  function unmountSlots(): void {
+    if (!mounted) return;
+    mounted = false;
+    const toDispose = slotDisposers.splice(0).reverse();
+    for (const dispose of toDispose) {
+      try {
+        dispose();
+      } catch {
+        // Ignore host slot disposal errors.
+      }
+    }
+  }
+
+  async function refreshAvailability(force = false): Promise<void> {
+    if (disposed || checking) return;
+    checking = true;
+    try {
+      const res = await store.apiFetch<AvailabilitySnapshot>(
+        force ? '/availability?refresh=1' : '/availability',
+      );
+      if (disposed) return;
+      if (res.ok && res.data.visible === true && res.data.reachable === true) {
+        mountSlots();
+      } else {
+        unmountSlots();
+      }
+    } catch {
+      if (!disposed) unmountSlots();
+    } finally {
+      checking = false;
+    }
+  }
+
+  // Fail-closed: zero UI slots or styles until webmail reachability is confirmed.
+  void refreshAvailability(false);
+
+  const cleanupListeners: Array<() => void> = [];
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    const onOnline = () => { void refreshAvailability(true); };
+    const onOffline = () => { unmountSlots(); };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    cleanupListeners.push(() => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
     });
-  } catch {
-    // Optional slot unavailable on this host.
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    const onVisibility = () => {
+      if (!document.hidden) void refreshAvailability(false);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    cleanupListeners.push(() => {
+      document.removeEventListener('visibilitychange', onVisibility);
+    });
+  }
+
+  const teardown = () => {
+    disposed = true;
+    for (const cleanup of cleanupListeners.splice(0)) {
+      try {
+        cleanup();
+      } catch {
+        // Ignore.
+      }
+    }
+    unmountSlots();
+  };
+
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => teardown);
+  } else if (typeof ctx.on === 'function') {
+    ctx.on('dispose', teardown);
   }
 }
 

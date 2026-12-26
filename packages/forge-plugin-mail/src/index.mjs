@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { computeAccountHash, isValidPrincipal, normalizeCanonicalEmail, validateEnterpriseConfig } from './config.mjs';
 import { clearAllContactsCaches } from './domain/contacts-ranking.mjs';
 import { createSendCoordinator, recoverOnStartup } from './domain/send-coordinator.mjs';
+import { createReachabilityMonitor, probeWebmailReachability } from './reachability.mjs';
 import { createMailApiHandler, MAIL_API_PREFIX } from './routes.mjs';
 import { closeMailDatabase, ensureAccountBinding, openMailDatabase, toIsoUtc } from './store/sqlite.mjs';
 import { createCoremailIpcClient, createHostCoremailTransport } from './transport/host-coremail.mjs';
@@ -293,6 +294,18 @@ export function apply(ctx, rawConfig = {}) {
     activeTransport = createUnavailableTransport(mailConfig ? 'transport-unavailable' : 'config-missing');
   }
 
+  const probeReachabilityImpl = typeof rawConfig?.probeReachability === 'function'
+    ? rawConfig.probeReachability
+    : (rawConfig?.transport
+      ? async (url) => (url ? { reachable: true, reason: 'ok' } : { reachable: false, reason: 'config-missing' })
+      : (url) => probeWebmailReachability(url, { fetchImpl: rawConfig?.fetchImpl ?? globalThis.fetch }));
+
+  const reachabilityMonitor = createReachabilityMonitor({
+    getWebmailUrl: () => mailConfig?.webmailUrl ?? null,
+    probe: probeReachabilityImpl,
+    clock,
+  });
+
   const startKeepalive = () => {
     try {
       keepaliveRunner?.start();
@@ -455,6 +468,7 @@ export function apply(ctx, rawConfig = {}) {
     getPolicy: () => policyRef,
     getMailConfig: () => mailConfig,
     getTransport: () => activeTransport,
+    reachabilityMonitor,
     authController,
     coordinator,
     connectionAdmit,
@@ -486,6 +500,7 @@ export function apply(ctx, rawConfig = {}) {
   const teardown = () => {
     stopKeepalive();
     keepaliveRunner = null;
+    reachabilityMonitor.reset();
     if (typeof activeTransport?.reset === 'function') {
       try {
         activeTransport.reset();

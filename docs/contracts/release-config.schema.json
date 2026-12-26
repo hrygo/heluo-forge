@@ -687,11 +687,11 @@
     },
     "mail": {
       "type": "object",
-      "description": "小原邮件：企业 Coremail 固定服务地址与邮箱域名后缀（@heluo/forge-plugin-mail）",
+      "description": "小原邮件：企业 Coremail 固定服务地址与邮箱域名后缀（按 webmailUrl 可达性决定整个用户旅程可见性的架构特例）（@heluo/forge-plugin-mail）",
       "properties": {
         "webmailUrl": {
           "type": "string",
-          "description": "企业 Coremail 服务根地址（https://，不含账号、查询串或片段）；唯一 Origin 白名单；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-mail 时必填"
+          "description": "企业 Coremail 服务根地址（https://，不含账号、查询串或片段）；配置在公共 GitHub Actions Secret HELUO_RELEASE_CONFIG 中，既作为唯一 Origin 白名单，也作为邮件插件全用户旅程可见性的直连可达性探测目标（架构特例，不走 dev/office 区域判定，便于公网测试）；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-mail 时必填"
         },
         "emailDomain": {
           "type": "string",

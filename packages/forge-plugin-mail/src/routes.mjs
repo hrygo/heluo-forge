@@ -264,12 +264,24 @@ export function createMailApiHandler({
   getPolicy,
   getMailConfig,
   getTransport,
+  reachabilityMonitor = null,
   authController,
   coordinator,
   connectionAdmit = null,
   onIdentitySeen = () => {},
   clock = () => Date.now(),
 }) {
+  async function checkAvailability({ force = false } = {}) {
+    if (typeof reachabilityMonitor?.check === 'function') {
+      return reachabilityMonitor.check({ force });
+    }
+    const hasConfig = Boolean(getMailConfig?.()?.webmailUrl);
+    return {
+      visible: hasConfig,
+      reachable: hasConfig,
+      reason: hasConfig ? 'ok' : 'config-missing',
+    };
+  }
   const syncInFlightByAccount = new Set();
   function requireBoundAccount(identity) {
     if (!identity.ok) {
@@ -453,6 +465,17 @@ export function createMailApiHandler({
         }
       }
 
+      // 0. GET /availability — lightweight reachability gate (no IAM required, zero URL/PII leak).
+      if (method === 'GET' && pathname === '/availability') {
+        const force = rawUrl.searchParams.get('refresh') === '1';
+        const availability = await checkAvailability({ force });
+        return writeJson(res, 200, {
+          visible: availability.visible === true,
+          reachable: availability.reachable === true,
+          reason: availability.reason,
+        });
+      }
+
       // Live IAM check on EVERY request.
       const identity = await resolveIamIdentity({ getIam, getMailConfig, clock });
       onIdentitySeen(identity);
@@ -465,7 +488,8 @@ export function createMailApiHandler({
 
       // 1. GET /bootstrap
       if (method === 'GET' && pathname === '/bootstrap') {
-        if (typeof authController.ensureRestored === 'function') {
+        const availability = await checkAvailability();
+        if (availability.reachable && typeof authController.ensureRestored === 'function') {
           await authController.ensureRestored(identity);
         }
         const auth = authController.getAuthSnapshot(identity);
@@ -480,6 +504,11 @@ export function createMailApiHandler({
         }
         const settings = identity.ok ? getSettings(db, identity.accountId) : null;
         return writeJson(res, 200, {
+          visible: availability.visible === true,
+          reachability: {
+            reachable: availability.reachable === true,
+            reason: availability.reason,
+          },
           account: bound && identity.ok
             ? { accountId: identity.accountId, email: identity.canonicalEmail }
             : null,
@@ -500,6 +529,10 @@ export function createMailApiHandler({
       if (method === 'POST' && pathname === '/auth/start') {
         const body = await readJsonBody(req);
         assertOnlyKeys(body, new Set());
+        const availability = await checkAvailability();
+        if (!availability.reachable) {
+          throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: availability.reason } });
+        }
         const current = authController.getAuthSnapshot(identity);
         if (current.state === 'connected') {
           return writeJson(res, 200, { auth: current });
