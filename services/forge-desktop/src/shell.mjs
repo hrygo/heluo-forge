@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 
 import { appendDiagnostic, consumeInstallTiming, iamLoginRecord, installEnvironmentEntry, installTimingEntry } from './diagnostic.mjs';
 import { hasContextActionFlag, parseContextAction } from './context-action.mjs';
+import { sessionEndOf, subscribeIamEvents } from './iam-events.mjs';
 import { clearPersistedIamSession, createIamSession } from './iam-session.mjs';
 import { closeAction } from './lifecycle.mjs';
 import { silentShellLog } from './log.mjs';
@@ -92,12 +93,60 @@ export function startShell(electron, options) {
       now: () => now().getTime(),
       onEvent: ({ type, ...detail }) => {
         log.info('iam.session', { event: type, ...detail });
-        if (type === 'released') coremailLogin?.abortAll();
+        if (type === 'released') abortAllCoremail();
       },
     }))
     : null);
+  // Independent Host IAM watch so Coremail login windows abort on IAM sign-out / account-switch
+  // even when trustedOpen.sessionReuse is disabled (the default).
+  let coremailIamWatch = null;
+  let coremailIamPrincipal = null;
+  function stopCoremailIamWatch() {
+    const prev = coremailIamWatch;
+    coremailIamWatch = null;
+    coremailIamPrincipal = null;
+    if (prev !== null) {
+      try {
+        const stopped = prev.stop();
+        if (stopped && typeof stopped.catch === 'function') void stopped.catch(() => {});
+      } catch {}
+    }
+  }
+  function attachCoremailIamWatch(workspaceSession, origin) {
+    if (typeof workspaceSession?.fetch !== 'function' || typeof origin !== 'string' || origin === '') return;
+    if (coremailIamWatch !== null && coremailIamWatch.workspaceSession === workspaceSession && coremailIamWatch.origin === origin) {
+      return;
+    }
+    stopCoremailIamWatch();
+    const entry = { workspaceSession, origin, stop: () => {} };
+    try {
+      const sub = subscribeIamEvents(workspaceSession, origin, {
+        onView: (view) => {
+          if (coremailIamWatch !== entry) return;
+          const ended = sessionEndOf(view, coremailIamPrincipal);
+          if (ended !== null) {
+            coremailIamPrincipal = null;
+            abortAllCoremail();
+            return;
+          }
+          if (typeof view?.principal === 'string' && view.principal !== '') {
+            coremailIamPrincipal = view.principal;
+          }
+        },
+        onError: () => {},
+      });
+      entry.stop = sub.stop;
+      coremailIamWatch = entry;
+    } catch {
+      // Ignore malformed origin or unsupported mock session.
+    }
+  }
   const iamSessionLifecycle = {
-    attachHostWatch: (workspaceSession, origin) => keptSession()?.attachHostWatch(workspaceSession, origin),
+    attachHostWatch: (workspaceSession, origin) => {
+      keptSession()?.attachHostWatch(workspaceSession, origin);
+      attachCoremailIamWatch(workspaceSession, origin);
+    },
+    stopCoremailWatch: () => stopCoremailIamWatch(),
     clearIfDisabled: () => {
       if (context.ui.trustedOpen?.sessionReuse !== true) {
         void clearPersistedIamSession(electron, { metaPath: iamSessionMetaPath });
@@ -148,7 +197,7 @@ export function startShell(electron, options) {
 
   function cancelIamLogin() {
     signInEpoch += 1;
-    coremailLogin?.abortAll();
+    abortAllCoremail();
     return iamLogin?.cancel();
   }
 
@@ -185,6 +234,19 @@ export function startShell(electron, options) {
   let coremailLogin = null;
   let coremailLoginLoading = null;
   let coremailConfig = null;
+  let coremailEpoch = 0;
+  const coremailAccountEpochs = new Map();
+  function abortAllCoremail() {
+    coremailEpoch += 1;
+    coremailAccountEpochs.clear();
+    coremailLogin?.abortAll();
+  }
+  function abortCoremailAccount(accountHash) {
+    if (typeof accountHash === 'string' && accountHash !== '') {
+      coremailAccountEpochs.set(accountHash, (coremailAccountEpochs.get(accountHash) ?? 0) + 1);
+    }
+    coremailLogin?.abort(accountHash);
+  }
   function loadCoremailConfigFromAssets() {
     if (coremailConfig !== null) return Promise.resolve(coremailConfig);
     return verifiedAssets.verify()
@@ -219,14 +281,21 @@ export function startShell(electron, options) {
   }
   options.coremailChannel?.serve({
     async authenticate(request) {
+      const epoch = coremailEpoch;
+      const acctHash = request?.accountHash;
+      const acctEpoch = typeof acctHash === 'string' ? (coremailAccountEpochs.get(acctHash) ?? 0) : 0;
       await loadCoremailConfigFromAssets();
       const service = await loadCoremailLogin();
+      if (epoch !== coremailEpoch || (typeof acctHash === 'string' && (coremailAccountEpochs.get(acctHash) ?? 0) !== acctEpoch)) {
+        return { ok: false, code: 'CANCELLED' };
+      }
       return service.authenticate(request);
     },
     async abort(accountHash) {
-      coremailLogin?.abort(accountHash);
+      abortCoremailAccount(accountHash);
     },
     async clearPartition(accountHash) {
+      abortCoremailAccount(accountHash);
       const service = await loadCoremailLogin();
       return service.clearPartition(accountHash);
     },
@@ -257,7 +326,7 @@ export function startShell(electron, options) {
   const probeIam = options.probeIam ?? (async (url) => (await import('./iam-probe.mjs')).probeIam(url));
   // What one controller may ask of another: the same functions by name, whoever owns them.
   const bridge = {};
-  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, coremailLogin: { abortAll: () => coremailLogin?.abortAll() }, iamSession: iamSessionLifecycle, environment, verifiedAssets, probeIam, timing, bridge };
+  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, coremailLogin: { abortAll: () => abortAllCoremail() }, iamSession: iamSessionLifecycle, environment, verifiedAssets, probeIam, timing, bridge };
   // The controllers, each made with the same shared dependencies; what each one returns is what the others may ask of it.
   Object.assign(bridge,
     createLifecycleController(shared),

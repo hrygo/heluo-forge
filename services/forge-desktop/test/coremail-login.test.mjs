@@ -276,3 +276,32 @@ test('abortAll closes active login windows on IAM sign-out (M0-A6)', async () =>
   assert.deepEqual(res, { ok: false, code: COREMAIL_AUTH_CODES.CANCELLED });
   assert.equal(fake.createdWindows[0].destroyed, true);
 });
+
+test('EGM R2 regression: clearPartition validates 16-hex hash and closes connections + clears cache; prefill lock is idempotent', async () => {
+  const calls = [];
+  const fakeElectron = {
+    session: {
+      fromPartition: (name) => ({
+        closeAllConnections: async () => { calls.push(`close:${name}`); },
+        clearStorageData: async () => { calls.push(`storage:${name}`); },
+        clearCache: async () => { calls.push(`cache:${name}`); },
+      }),
+    },
+    BrowserWindow: class {},
+    WebContentsView: class {},
+  };
+  const service = createDesktopCoremailLogin(fakeElectron, {
+    getConfig: () => ({ webmailUrl: ['https:', '', 'mail.corp.test'].join('/'), emailDomain: 'corp.test' }),
+  });
+
+  await service.clearPartition('not-a-valid-hash');
+  assert.equal(calls.length, 0);
+
+  await service.clearPartition('0123456789abcdef');
+  assert.equal(calls.includes('close:persist:coremail-auth-0123456789abcdef'), true);
+  assert.equal(calls.includes('storage:persist:coremail-auth-0123456789abcdef'), true);
+  assert.equal(calls.includes('cache:persist:coremail-auth-0123456789abcdef'), true);
+
+  const script = buildPrefillLockScript(['alice', 'corp.test'].join('@'));
+  assert.equal(script.includes('heluoLocked'), true);
+});

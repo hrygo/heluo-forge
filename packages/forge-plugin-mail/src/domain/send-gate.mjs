@@ -310,10 +310,10 @@ export function confirmSend(db, {
 
   const outcome = withImmediateTransaction(db, () => {
     const existingByKey = db.prepare(
-      'SELECT job_id, confirmation_id, state, cancel_before FROM mail_send_job WHERE account_id = ? AND idempotency_key = ?',
+      'SELECT job_id, confirmation_id, digest, state, cancel_before FROM mail_send_job WHERE account_id = ? AND idempotency_key = ?',
     ).get(accountId, idempotencyKey);
     if (existingByKey) {
-      if (existingByKey.confirmation_id !== confirmationId) {
+      if (existingByKey.confirmation_id !== confirmationId || existingByKey.digest !== expectedDigest) {
         throw new MailError('CONFIRMATION_STALE');
       }
       return {
@@ -418,7 +418,8 @@ export function cancelConfirmation(db, { accountId, confirmationId, nowIso = toI
         draftId: conf.draft_id,
         digest: conf.digest.slice(0, 23),
       });
+      return { state: 'cancelled' };
     }
-    return { state: 'cancelled' };
+    return { state: conf.state };
   });
 }

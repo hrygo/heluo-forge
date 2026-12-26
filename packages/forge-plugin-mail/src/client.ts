@@ -128,6 +128,8 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
           auth: res.data.auth,
         },
       });
+    } else {
+      await refreshBootstrap();
     }
   }
 

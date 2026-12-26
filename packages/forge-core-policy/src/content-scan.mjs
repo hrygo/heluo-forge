@@ -27,6 +27,9 @@ function canonicalJsonJcs(value) {
   if (value === null || typeof value === 'boolean' || typeof value === 'string') {
     return JSON.stringify(value);
   }
+  if (typeof value === 'bigint') {
+    throw new TypeError('BigInt is not valid in RFC 8785 JCS');
+  }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new TypeError('Non-finite number is not valid in RFC 8785 JCS');
     return JSON.stringify(Object.is(value, -0) ? 0 : value);

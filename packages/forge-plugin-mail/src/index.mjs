@@ -7,7 +7,7 @@
  */
 import { join } from 'node:path';
 
-import { computeAccountHash, validateEnterpriseConfig } from './config.mjs';
+import { computeAccountHash, isValidPrincipal, normalizeCanonicalEmail, validateEnterpriseConfig } from './config.mjs';
 import { clearAllContactsCaches } from './domain/contacts-ranking.mjs';
 import { createSendCoordinator, recoverOnStartup } from './domain/send-coordinator.mjs';
 import { createMailApiHandler, MAIL_API_PREFIX } from './routes.mjs';
@@ -321,6 +321,7 @@ export function apply(ctx, rawConfig = {}) {
       stopKeepalive();
     },
     onReset() {
+      lastIdentityKey = null;
       stopKeepalive();
       if (typeof activeTransport?.reset === 'function') {
         void activeTransport.reset();
@@ -328,35 +329,48 @@ export function apply(ctx, rawConfig = {}) {
     },
   });
 
+  function resolveLiveIamAccount() {
+    const session = iamRef?.getSession?.();
+    if (!session || session.status !== 'ready' || session.signedIn !== true) return null;
+    if (typeof session.accessExpiresAt === 'number' && session.accessExpiresAt <= clock()) return null;
+    if (!isValidPrincipal(session.principal)) return null;
+    if (!mailConfig) return null;
+    const profile = iamRef?.getIdentityProfile?.();
+    const canonicalEmail = normalizeCanonicalEmail(profile?.email, mailConfig.emailDomain);
+    if (!canonicalEmail) return null;
+    const accountHash = computeAccountHash({
+      issuer: session.principal.issuer,
+      subject: session.principal.subject,
+      canonicalEmail,
+    });
+    return {
+      accountHash,
+      accountId: `acc_${accountHash}`,
+      canonicalEmail,
+      identityKey: `${session.principal.issuer}:${session.principal.subject}:${canonicalEmail}`,
+    };
+  }
+
   if (typeof activeTransport?.ping === 'function' && typeof activeTransport?.renewSilent === 'function') {
     keepaliveRunner = createKeepaliveRunner({
       intervalSec: rawConfig?.keepaliveIntervalSec,
-      ping: () => activeTransport.ping(),
-      isActive: () => {
-        const session = iamRef?.getSession?.();
-        return Boolean(session && session.status === 'ready' && session.signedIn === true);
+      ping: () => {
+        const live = resolveLiveIamAccount();
+        if (!live || (lastIdentityKey !== null && live.identityKey !== lastIdentityKey)) {
+          return Promise.resolve({ status: 'api-rejected', code: 'SESSION_EXPIRED' });
+        }
+        return activeTransport.ping({ accountId: live.accountId, accountHash: live.accountHash });
       },
+      isActive: () => Boolean(resolveLiveIamAccount()),
       onAlive: () => {
         authController.markVerified(toIsoUtc(clock()));
       },
       onApiRejected: async () => {
-        const session = iamRef?.getSession?.();
-        if (!session || session.status !== 'ready' || session.signedIn !== true) {
+        const live = resolveLiveIamAccount();
+        if (!live || !lastIdentityKey || live.identityKey !== lastIdentityKey) {
           return { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' };
         }
-        const profile = iamRef?.getIdentityProfile?.();
-        const canonicalEmail = typeof profile?.email === 'string' ? profile.email.trim().toLowerCase() : null;
-        if (!canonicalEmail || !lastIdentityKey) {
-          return { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' };
-        }
-        const parts = lastIdentityKey.split(':');
-        if (parts.length < 2) return { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' };
-        const accountHash = computeAccountHash({
-          issuer: session.principal.issuer,
-          subject: session.principal.subject,
-          canonicalEmail,
-        });
-        return activeTransport.renewSilent(accountHash, canonicalEmail);
+        return activeTransport.renewSilent(live.accountHash, live.canonicalEmail);
       },
       onSessionExpired: () => {
         authController.markSessionExpired();
@@ -369,8 +383,9 @@ export function apply(ctx, rawConfig = {}) {
     deliveryPort: () => activeTransport,
     getPolicy: () => policyRef,
     isIamActive: (accountId) => {
-      const session = iamRef?.getSession?.();
-      return Boolean(session && session.status === 'ready' && session.signedIn === true && accountId);
+      if (!accountId) return false;
+      const live = resolveLiveIamAccount();
+      return Boolean(live && live.accountId === accountId);
     },
     clock,
   });
@@ -412,16 +427,15 @@ export function apply(ctx, rawConfig = {}) {
       authController.reset('initial');
     });
     const u2 = ctx.on('iam/session-changed', () => {
-      const session = iamRef?.getSession?.();
-      if (!session || session.status !== 'ready' || session.signedIn !== true) {
+      const live = resolveLiveIamAccount();
+      if (!live) {
         lastIdentityKey = null;
         authController.reset('initial');
         return;
       }
-      const nextKey = session.principal ? `${session.principal.issuer}:${session.principal.subject}` : null;
-      if (lastIdentityKey !== null && nextKey !== lastIdentityKey) {
-        lastIdentityKey = nextKey;
+      if (lastIdentityKey !== null && live.identityKey !== lastIdentityKey) {
         authController.reset('initial');
+        lastIdentityKey = live.identityKey;
       }
     });
     if (typeof u1 === 'function') eventUnsubscribers.push(u1);
@@ -445,7 +459,7 @@ export function apply(ctx, rawConfig = {}) {
     coordinator,
     connectionAdmit,
     onIdentitySeen(identity) {
-      const key = identity.ok ? `${identity.issuer}:${identity.subject}` : null;
+      const key = identity.ok ? `${identity.issuer}:${identity.subject}:${identity.canonicalEmail}` : null;
       if (lastIdentityKey !== null && key !== lastIdentityKey) {
         authController.reset('initial');
       }
@@ -472,6 +486,13 @@ export function apply(ctx, rawConfig = {}) {
   const teardown = () => {
     stopKeepalive();
     keepaliveRunner = null;
+    if (typeof activeTransport?.reset === 'function') {
+      try {
+        activeTransport.reset();
+      } catch {
+        // Ignore.
+      }
+    }
     for (const unsub of eventUnsubscribers.splice(0)) {
       try {
         unsub();

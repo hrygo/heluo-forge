@@ -99,16 +99,24 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     prevAuthState.current = nextState;
   }, [auth?.reason, auth?.state, store]);
 
+  const activeFolderIdRef = React.useRef(activeFolderId);
+  activeFolderIdRef.current = activeFolderId;
+  const listReqIdRef = React.useRef(0);
+  const detailReqIdRef = React.useRef(0);
+  const creatingDraftRef = React.useRef(false);
+
   const loadFolderMessages = React.useCallback(async (folderId: string) => {
+    const reqId = ++listReqIdRef.current;
     setLoadingList(true);
     try {
       const qs = folderId ? `?folder=${encodeURIComponent(folderId)}&limit=50` : '?limit=50';
       const res = await store.apiFetch<{ items: MailListItem[] }>(`/messages${qs}`);
+      if (reqId !== listReqIdRef.current) return;
       if (res.ok) {
         setMessages(res.data.items);
       }
     } finally {
-      setLoadingList(false);
+      if (reqId === listReqIdRef.current) setLoadingList(false);
     }
   }, [store]);
 
@@ -119,15 +127,17 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     ]);
     if (fRes.ok) {
       setFolders(fRes.data.folders);
-      const preferred = fRes.data.folders.find((f) => f.id === activeFolderId)
+      const currentFolderId = activeFolderIdRef.current;
+      const preferred = fRes.data.folders.find((f) => f.id === currentFolderId)
         ?? fRes.data.folders.find((f) => f.role === 'inbox')
         ?? fRes.data.folders[0];
       const nextId = preferred?.id ?? '';
+      activeFolderIdRef.current = nextId;
       setActiveFolderId(nextId);
       await loadFolderMessages(nextId);
     }
     if (jRes.ok) setJobs(jRes.data.items);
-  }, [activeFolderId, loadFolderMessages, store]);
+  }, [loadFolderMessages, store]);
 
   React.useEffect(() => {
     if (isConnected) {
@@ -136,14 +146,16 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   }, [isConnected, loadMailbox]);
 
   const openMessage = React.useCallback(async (id: string) => {
+    const reqId = ++detailReqIdRef.current;
     setSelectedId(id);
     setMobileView('reader');
     setLoadingDetail(true);
     try {
       const res = await store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(id)}`);
+      if (reqId !== detailReqIdRef.current) return;
       if (res.ok) setDetail(res.data);
     } finally {
-      setLoadingDetail(false);
+      if (reqId === detailReqIdRef.current) setLoadingDetail(false);
     }
   }, [store]);
 
@@ -161,21 +173,27 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   }, [loadMailbox, store]);
 
   const openDraftFor = React.useCallback(async (kind: 'new' | 'reply' | 'reply_all' | 'forward', sourceMessageId?: string) => {
-    const createRes = await store.apiFetch<{ draftId: string; revision: number; draftDigest: string }>('/drafts', {
-      method: 'POST',
-      body: JSON.stringify({
-        kind,
-        ...(sourceMessageId ? { sourceMessageId } : {}),
-        to: [],
-        cc: [],
-        bcc: [],
-        subject: '',
-        text: '',
-      }),
-    });
-    if (!createRes.ok) return;
-    const getRes = await store.apiFetch<DraftSnapshot>(`/drafts/${encodeURIComponent(createRes.data.draftId)}`);
-    if (getRes.ok) setComposeDraft(getRes.data);
+    if (creatingDraftRef.current) return;
+    creatingDraftRef.current = true;
+    try {
+      const createRes = await store.apiFetch<{ draftId: string; revision: number; draftDigest: string }>('/drafts', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind,
+          ...(sourceMessageId ? { sourceMessageId } : {}),
+          to: [],
+          cc: [],
+          bcc: [],
+          subject: '',
+          text: '',
+        }),
+      });
+      if (!createRes.ok) return;
+      const getRes = await store.apiFetch<DraftSnapshot>(`/drafts/${encodeURIComponent(createRes.data.draftId)}`);
+      if (getRes.ok) setComposeDraft(getRes.data);
+    } finally {
+      creatingDraftRef.current = false;
+    }
   }, [store]);
 
   // Panel-scoped keyboard shortcuts (040A §5.2).
@@ -355,6 +373,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           key={composeDraft.draftId}
           draft={composeDraft}
           store={store}
+          sessionExpired={isExpired}
           onClose={() => setComposeDraft(null)}
           onJobCreated={(job) => setJobs((prev) => [job, ...prev])}
         />

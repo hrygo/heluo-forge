@@ -7,9 +7,20 @@ export interface SendJobStatusProps {
   onJobUpdated: (job: SendJobSnapshot) => void;
 }
 
+const NON_TERMINAL_STATES = new Set<SendJobSnapshot['state']>(['pending_undo', 'ready', 'sending']);
+
 export function SendJobStatus({ jobs, store, onJobUpdated }: SendJobStatusProps) {
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [now, setNow] = React.useState(() => Date.now());
+  const jobsRef = React.useRef(jobs);
+  jobsRef.current = jobs;
+  const onJobUpdatedRef = React.useRef(onJobUpdated);
+  onJobUpdatedRef.current = onJobUpdated;
+
+  const nonTerminalIds = jobs
+    .filter((j) => NON_TERMINAL_STATES.has(j.state))
+    .map((j) => j.id)
+    .join(',');
 
   React.useEffect(() => {
     const hasPending = jobs.some((j) => j.state === 'pending_undo');
@@ -18,8 +29,46 @@ export function SendJobStatus({ jobs, store, onJobUpdated }: SendJobStatusProps)
     return () => window.clearInterval(timer);
   }, [jobs]);
 
-  const activeJobs = jobs.slice(0, 3);
+  React.useEffect(() => {
+    if (!nonTerminalIds) return;
+    let disposed = false;
+    let polling = false;
+    const poll = async () => {
+      if (disposed || polling || document.hidden) return;
+      polling = true;
+      try {
+        const targets = jobsRef.current.filter((j) => NON_TERMINAL_STATES.has(j.state)).slice(0, 3);
+        for (const job of targets) {
+          if (disposed) break;
+          const res = await store.apiFetch<SendJobSnapshot>(`/send-jobs/${encodeURIComponent(job.id)}`);
+          if (!disposed && res.ok && res.data.state !== job.state) {
+            onJobUpdatedRef.current({ ...job, ...res.data });
+          }
+        }
+      } finally {
+        polling = false;
+      }
+    };
+    const timer = window.setInterval(() => void poll(), 1500);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [nonTerminalIds, store]);
+
+  const prioritized = [
+    ...jobs.filter((j) => NON_TERMINAL_STATES.has(j.state)),
+    ...jobs.filter((j) => !NON_TERMINAL_STATES.has(j.state)),
+  ];
+  const activeJobs = prioritized.slice(0, 3);
   if (activeJobs.length === 0) return null;
+
+  async function refreshSingleJob(job: SendJobSnapshot) {
+    const refreshed = await store.apiFetch<SendJobSnapshot>(`/send-jobs/${encodeURIComponent(job.id)}`);
+    if (refreshed.ok) {
+      onJobUpdated({ ...job, ...refreshed.data });
+    }
+  }
 
   async function handleCancel(job: SendJobSnapshot) {
     setBusyId(job.id);
@@ -31,6 +80,9 @@ export function SendJobStatus({ jobs, store, onJobUpdated }: SendJobStatusProps)
       if (res.ok) {
         onJobUpdated({ ...job, state: res.data.state });
         store.announce('已取消发送');
+      } else {
+        await refreshSingleJob(job);
+        store.announce('撤销窗口已结束或状态已更新');
       }
     } finally {
       setBusyId(null);
@@ -46,6 +98,10 @@ export function SendJobStatus({ jobs, store, onJobUpdated }: SendJobStatusProps)
       );
       if (res.ok) {
         onJobUpdated({ ...job, state: res.data.state });
+        store.announce('已更新发送结果');
+      } else {
+        await refreshSingleJob(job);
+        store.announce('暂无法核对发送结果，请稍后重试');
       }
     } finally {
       setBusyId(null);

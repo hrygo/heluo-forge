@@ -110,6 +110,7 @@ export function createKeepaliveRunner({
       scheduleNext(Math.max(1, backoffStep));
       return { status: 'inconclusive' };
     } catch {
+      if (stopped) return { status: 'stopped' };
       backoffStep = Math.min(backoffStep + 1, MAX_BACKOFF_MULTIPLIER);
       onInconclusive({ status: 'request-error' });
       scheduleNext(Math.max(1, backoffStep));
@@ -119,10 +120,11 @@ export function createKeepaliveRunner({
     }
   }
 
-  function start() {
+  function resume() {
     if (!stopped) return;
     stopped = false;
-    scheduleNext(1);
+    backoffStep = 0;
+    if (!inFlight) scheduleNext(1);
   }
 
   function stop() {
@@ -136,9 +138,11 @@ export function createKeepaliveRunner({
   return {
     start() {
       stopped = false;
-      scheduleNext(1);
+      backoffStep = 0;
+      if (!inFlight) scheduleNext(1);
     },
-    resume: start,
+    resume,
+
     stop,
     runOnce,
     isStopped: () => stopped,

@@ -235,7 +235,7 @@ function RecipientPicker({
 }
 
 // src/ui/Compose.tsx
-function Compose({ draft: initialDraft, store, onClose, onJobCreated }) {
+function Compose({ draft: initialDraft, store, sessionExpired = false, onClose, onJobCreated }) {
   const [draftId] = React2.useState(initialDraft.draftId);
   const [revision, setRevision] = React2.useState(initialDraft.revision);
   const [to, setTo] = React2.useState(initialDraft.to);
@@ -346,26 +346,45 @@ function Compose({ draft: initialDraft, store, onClose, onJobCreated }) {
     }
   }
   async function handleCancelConfirmation() {
-    if (!confirmation) return;
-    await store.apiFetch(`/confirmations/${encodeURIComponent(confirmation.confirmationId)}/cancel`, {
-      method: "POST",
-      body: JSON.stringify({})
-    });
-    setConfirmation(null);
+    if (!confirmation || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await store.apiFetch(`/confirmations/${encodeURIComponent(confirmation.confirmationId)}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({})
+      });
+      if (!res.ok) {
+        setNotice("\u53D6\u6D88\u786E\u8BA4\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+        return;
+      }
+      setConfirmation(null);
+    } finally {
+      setSubmitting(false);
+    }
   }
   async function handleDiscardDraft() {
-    await store.apiFetch(`/drafts/${encodeURIComponent(draftId)}/cancel`, {
-      method: "POST",
-      body: JSON.stringify({ expectedRevision: revision })
-    });
-    onClose();
+    if (submitting || saving) return;
+    setSubmitting(true);
+    try {
+      const res = await store.apiFetch(`/drafts/${encodeURIComponent(draftId)}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({ expectedRevision: revision })
+      });
+      if (!res.ok) {
+        setNotice("\u820D\u5F03\u8349\u7A3F\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+        return;
+      }
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
   }
   const contextEmails = [...to, ...cc];
   return /* @__PURE__ */ jsxs("section", { className: "fmail-compose-panel", "aria-label": "\u5199\u90AE\u4EF6", children: [
     /* @__PURE__ */ jsxs("div", { className: "fmail-compose-head", children: [
       /* @__PURE__ */ jsx("h2", { className: "fmail-title", children: initialDraft.kind === "forward" ? "\u8F6C\u53D1\u90AE\u4EF6" : initialDraft.kind === "new" ? "\u5199\u90AE\u4EF6" : "\u56DE\u590D\u90AE\u4EF6" }),
       /* @__PURE__ */ jsxs("div", { className: "fmail-topbar-right", children: [
-        /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", disabled: saving, onClick: () => void saveDraft(), children: "\u4FDD\u5B58\u8349\u7A3F" }),
+        /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", disabled: saving || submitting || sessionExpired, onClick: () => void saveDraft(), children: "\u4FDD\u5B58\u8349\u7A3F" }),
         /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", onClick: onClose, children: "\u6536\u8D77" })
       ] })
     ] }),
@@ -401,14 +420,14 @@ function Compose({ draft: initialDraft, store, onClose, onJobCreated }) {
     /* @__PURE__ */ jsxs("div", { className: "fmail-compose-foot", children: [
       /* @__PURE__ */ jsx("span", { role: "status", "aria-live": "polite", style: { fontSize: "12px" }, children: notice || `\u4FEE\u8BA2 ${revision}` }),
       /* @__PURE__ */ jsxs("div", { className: "fmail-topbar-right", children: [
-        /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", onClick: () => void handleDiscardDraft(), children: "\u820D\u5F03\u8349\u7A3F" }),
+        /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", disabled: saving || submitting || sessionExpired, onClick: () => void handleDiscardDraft(), children: "\u820D\u5F03\u8349\u7A3F" }),
         /* @__PURE__ */ jsx(
           "button",
           {
             type: "button",
             className: "fmail-btn",
             "data-variant": "primary",
-            disabled: submitting,
+            disabled: submitting || sessionExpired,
             onClick: () => void handleSend(),
             children: "\u53D1\u9001"
           }
@@ -436,7 +455,7 @@ function Compose({ draft: initialDraft, store, onClose, onJobCreated }) {
         ] }) : null
       ] }) }, `${ch.kind}-${idx}`)),
       /* @__PURE__ */ jsxs("div", { className: "fmail-topbar-right", style: { justifyContent: "flex-end" }, children: [
-        /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", onClick: () => void handleCancelConfirmation(), children: "\u53D6\u6D88\u53D1\u9001" }),
+        /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", disabled: submitting, onClick: () => void handleCancelConfirmation(), children: "\u53D6\u6D88\u53D1\u9001" }),
         /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", "data-variant": "primary", disabled: submitting, onClick: () => void handleConfirmSend(), children: "\u786E\u8BA4\u53D1\u9001" })
       ] })
     ] }) }) : null
@@ -613,17 +632,59 @@ function authCopyFor(auth, iamDenied) {
 }
 
 // src/ui/SendJobStatus.tsx
+var NON_TERMINAL_STATES = /* @__PURE__ */ new Set(["pending_undo", "ready", "sending"]);
 function SendJobStatus({ jobs, store, onJobUpdated }) {
   const [busyId, setBusyId] = React3.useState(null);
   const [now, setNow] = React3.useState(() => Date.now());
+  const jobsRef = React3.useRef(jobs);
+  jobsRef.current = jobs;
+  const onJobUpdatedRef = React3.useRef(onJobUpdated);
+  onJobUpdatedRef.current = onJobUpdated;
+  const nonTerminalIds = jobs.filter((j) => NON_TERMINAL_STATES.has(j.state)).map((j) => j.id).join(",");
   React3.useEffect(() => {
     const hasPending = jobs.some((j) => j.state === "pending_undo");
     if (!hasPending) return;
     const timer = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(timer);
   }, [jobs]);
-  const activeJobs = jobs.slice(0, 3);
+  React3.useEffect(() => {
+    if (!nonTerminalIds) return;
+    let disposed = false;
+    let polling = false;
+    const poll = async () => {
+      if (disposed || polling || document.hidden) return;
+      polling = true;
+      try {
+        const targets = jobsRef.current.filter((j) => NON_TERMINAL_STATES.has(j.state)).slice(0, 3);
+        for (const job of targets) {
+          if (disposed) break;
+          const res = await store.apiFetch(`/send-jobs/${encodeURIComponent(job.id)}`);
+          if (!disposed && res.ok && res.data.state !== job.state) {
+            onJobUpdatedRef.current({ ...job, ...res.data });
+          }
+        }
+      } finally {
+        polling = false;
+      }
+    };
+    const timer = window.setInterval(() => void poll(), 1500);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [nonTerminalIds, store]);
+  const prioritized = [
+    ...jobs.filter((j) => NON_TERMINAL_STATES.has(j.state)),
+    ...jobs.filter((j) => !NON_TERMINAL_STATES.has(j.state))
+  ];
+  const activeJobs = prioritized.slice(0, 3);
   if (activeJobs.length === 0) return null;
+  async function refreshSingleJob(job) {
+    const refreshed = await store.apiFetch(`/send-jobs/${encodeURIComponent(job.id)}`);
+    if (refreshed.ok) {
+      onJobUpdated({ ...job, ...refreshed.data });
+    }
+  }
   async function handleCancel(job) {
     setBusyId(job.id);
     try {
@@ -634,6 +695,9 @@ function SendJobStatus({ jobs, store, onJobUpdated }) {
       if (res.ok) {
         onJobUpdated({ ...job, state: res.data.state });
         store.announce("\u5DF2\u53D6\u6D88\u53D1\u9001");
+      } else {
+        await refreshSingleJob(job);
+        store.announce("\u64A4\u9500\u7A97\u53E3\u5DF2\u7ED3\u675F\u6216\u72B6\u6001\u5DF2\u66F4\u65B0");
       }
     } finally {
       setBusyId(null);
@@ -648,6 +712,10 @@ function SendJobStatus({ jobs, store, onJobUpdated }) {
       );
       if (res.ok) {
         onJobUpdated({ ...job, state: res.data.state });
+        store.announce("\u5DF2\u66F4\u65B0\u53D1\u9001\u7ED3\u679C");
+      } else {
+        await refreshSingleJob(job);
+        store.announce("\u6682\u65E0\u6CD5\u6838\u5BF9\u53D1\u9001\u7ED3\u679C\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       }
     } finally {
       setBusyId(null);
@@ -739,16 +807,23 @@ function App({ store, panelActive = true, onOpenSettings }) {
     }
     prevAuthState.current = nextState;
   }, [auth?.reason, auth?.state, store]);
+  const activeFolderIdRef = React4.useRef(activeFolderId);
+  activeFolderIdRef.current = activeFolderId;
+  const listReqIdRef = React4.useRef(0);
+  const detailReqIdRef = React4.useRef(0);
+  const creatingDraftRef = React4.useRef(false);
   const loadFolderMessages = React4.useCallback(async (folderId) => {
+    const reqId = ++listReqIdRef.current;
     setLoadingList(true);
     try {
       const qs = folderId ? `?folder=${encodeURIComponent(folderId)}&limit=50` : "?limit=50";
       const res = await store.apiFetch(`/messages${qs}`);
+      if (reqId !== listReqIdRef.current) return;
       if (res.ok) {
         setMessages(res.data.items);
       }
     } finally {
-      setLoadingList(false);
+      if (reqId === listReqIdRef.current) setLoadingList(false);
     }
   }, [store]);
   const loadMailbox = React4.useCallback(async () => {
@@ -758,27 +833,31 @@ function App({ store, panelActive = true, onOpenSettings }) {
     ]);
     if (fRes.ok) {
       setFolders(fRes.data.folders);
-      const preferred = fRes.data.folders.find((f) => f.id === activeFolderId) ?? fRes.data.folders.find((f) => f.role === "inbox") ?? fRes.data.folders[0];
+      const currentFolderId = activeFolderIdRef.current;
+      const preferred = fRes.data.folders.find((f) => f.id === currentFolderId) ?? fRes.data.folders.find((f) => f.role === "inbox") ?? fRes.data.folders[0];
       const nextId = preferred?.id ?? "";
+      activeFolderIdRef.current = nextId;
       setActiveFolderId(nextId);
       await loadFolderMessages(nextId);
     }
     if (jRes.ok) setJobs(jRes.data.items);
-  }, [activeFolderId, loadFolderMessages, store]);
+  }, [loadFolderMessages, store]);
   React4.useEffect(() => {
     if (isConnected) {
       void loadMailbox();
     }
   }, [isConnected, loadMailbox]);
   const openMessage = React4.useCallback(async (id) => {
+    const reqId = ++detailReqIdRef.current;
     setSelectedId(id);
     setMobileView("reader");
     setLoadingDetail(true);
     try {
       const res = await store.apiFetch(`/messages/${encodeURIComponent(id)}`);
+      if (reqId !== detailReqIdRef.current) return;
       if (res.ok) setDetail(res.data);
     } finally {
-      setLoadingDetail(false);
+      if (reqId === detailReqIdRef.current) setLoadingDetail(false);
     }
   }, [store]);
   const handleSync = React4.useCallback(async () => {
@@ -794,21 +873,27 @@ function App({ store, panelActive = true, onOpenSettings }) {
     }
   }, [loadMailbox, store]);
   const openDraftFor = React4.useCallback(async (kind, sourceMessageId) => {
-    const createRes = await store.apiFetch("/drafts", {
-      method: "POST",
-      body: JSON.stringify({
-        kind,
-        ...sourceMessageId ? { sourceMessageId } : {},
-        to: [],
-        cc: [],
-        bcc: [],
-        subject: "",
-        text: ""
-      })
-    });
-    if (!createRes.ok) return;
-    const getRes = await store.apiFetch(`/drafts/${encodeURIComponent(createRes.data.draftId)}`);
-    if (getRes.ok) setComposeDraft(getRes.data);
+    if (creatingDraftRef.current) return;
+    creatingDraftRef.current = true;
+    try {
+      const createRes = await store.apiFetch("/drafts", {
+        method: "POST",
+        body: JSON.stringify({
+          kind,
+          ...sourceMessageId ? { sourceMessageId } : {},
+          to: [],
+          cc: [],
+          bcc: [],
+          subject: "",
+          text: ""
+        })
+      });
+      if (!createRes.ok) return;
+      const getRes = await store.apiFetch(`/drafts/${encodeURIComponent(createRes.data.draftId)}`);
+      if (getRes.ok) setComposeDraft(getRes.data);
+    } finally {
+      creatingDraftRef.current = false;
+    }
   }, [store]);
   React4.useEffect(() => {
     if (!panelActive || !isConnected || composeDraft) return;
@@ -941,6 +1026,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       {
         draft: composeDraft,
         store,
+        sessionExpired: isExpired,
         onClose: () => setComposeDraft(null),
         onJobCreated: (job) => setJobs((prev) => [job, ...prev])
       },
@@ -968,6 +1054,7 @@ function Settings({ store }) {
   });
   const [newName, setNewName] = React5.useState("");
   const [newEmail, setNewEmail] = React5.useState("");
+  const [busy, setBusy] = React5.useState(false);
   const [notice, setNotice] = React5.useState("");
   React5.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const auth = snap.bootstrap?.auth ?? null;
@@ -1000,73 +1087,103 @@ function Settings({ store }) {
   const copy = authCopyFor(auth, snap.iamDenied);
   const lastVerifiedLabel = auth?.lastVerifiedAt && !Number.isNaN(Date.parse(auth.lastVerifiedAt)) ? new Date(auth.lastVerifiedAt).toLocaleString("zh-CN") : "\u5C1A\u672A\u9A8C\u8BC1";
   async function saveSettings() {
-    const res = await store.apiFetch("/settings", {
-      method: "PATCH",
-      body: JSON.stringify({
-        syncIntervalSec: Number(settings.syncIntervalSec),
-        oabSyncIntervalSec: Number(settings.oabSyncIntervalSec),
-        undoDelayMs: Number(settings.undoDelayMs)
-      })
-    });
-    if (res.ok) {
-      setSettings(res.data);
-      setNotice("\u5DF2\u4FDD\u5B58\u90AE\u4EF6\u8BBE\u7F6E");
-    } else {
-      setNotice("\u8BBE\u7F6E\u6570\u503C\u8D85\u51FA\u5141\u8BB8\u8303\u56F4");
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await store.apiFetch("/settings", {
+        method: "PATCH",
+        body: JSON.stringify({
+          syncIntervalSec: Number(settings.syncIntervalSec),
+          oabSyncIntervalSec: Number(settings.oabSyncIntervalSec),
+          undoDelayMs: Number(settings.undoDelayMs)
+        })
+      });
+      if (res.ok) {
+        setSettings(res.data);
+        setNotice("\u5DF2\u4FDD\u5B58\u90AE\u4EF6\u8BBE\u7F6E");
+      } else {
+        setNotice("\u8BBE\u7F6E\u6570\u503C\u8D85\u51FA\u5141\u8BB8\u8303\u56F4");
+      }
+    } finally {
+      setBusy(false);
     }
   }
   async function addBinding() {
-    const res = await store.apiFetch("/contact-bindings", {
-      method: "PUT",
-      body: JSON.stringify({ displayName: newName, email: newEmail })
-    });
-    if (res.ok) {
-      setNewName("");
-      setNewEmail("");
-      const refreshed = await store.apiFetch("/contact-bindings");
-      if (refreshed.ok) setBindings(refreshed.data.bindings);
-      setNotice("\u5DF2\u4FDD\u5B58\u8054\u7CFB\u4EBA\u7ED1\u5B9A");
-    } else {
-      setNotice("\u8BF7\u586B\u5199\u6709\u6548\u7684\u59D3\u540D\u4E0E\u90AE\u7BB1");
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await store.apiFetch("/contact-bindings", {
+        method: "PUT",
+        body: JSON.stringify({ displayName: newName, email: newEmail })
+      });
+      if (res.ok) {
+        setNewName("");
+        setNewEmail("");
+        const refreshed = await store.apiFetch("/contact-bindings");
+        if (refreshed.ok) setBindings(refreshed.data.bindings);
+        setNotice("\u5DF2\u4FDD\u5B58\u8054\u7CFB\u4EBA\u7ED1\u5B9A");
+      } else {
+        setNotice("\u8BF7\u586B\u5199\u6709\u6548\u7684\u59D3\u540D\u4E0E\u90AE\u7BB1");
+      }
+    } finally {
+      setBusy(false);
     }
   }
   async function removeBinding(normalizedName) {
-    const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: "DELETE" });
-    if (!res.ok) {
-      setNotice("\u79FB\u9664\u8054\u7CFB\u4EBA\u7ED1\u5B9A\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
-      return;
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: "DELETE" });
+      if (!res.ok) {
+        setNotice("\u79FB\u9664\u8054\u7CFB\u4EBA\u7ED1\u5B9A\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+        return;
+      }
+      const refreshed = await store.apiFetch("/contact-bindings");
+      if (refreshed.ok) setBindings(refreshed.data.bindings);
+      setNotice("\u5DF2\u79FB\u9664\u8054\u7CFB\u4EBA\u7ED1\u5B9A");
+    } finally {
+      setBusy(false);
     }
-    const refreshed = await store.apiFetch("/contact-bindings");
-    if (refreshed.ok) setBindings(refreshed.data.bindings);
-    setNotice("\u5DF2\u79FB\u9664\u8054\u7CFB\u4EBA\u7ED1\u5B9A");
   }
   async function saveProtected() {
+    if (busy) return;
     if (protectedList.version === null) {
       setNotice("\u53D7\u4FDD\u62A4\u540D\u5355\u5F53\u524D\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5148\u91CD\u7F6E\u6216\u5237\u65B0\u540E\u91CD\u8BD5");
       return;
     }
-    const recipients = protectedList.recipientsText.split(/[\n,;]+/u).map((item) => item.trim()).filter(Boolean);
-    const res = await store.apiFetch("/protected-recipients", {
-      method: "PUT",
-      body: JSON.stringify({ expectedVersion: protectedList.version, recipients })
-    });
-    if (res.ok) {
-      setProtectedList((prev) => ({ ...prev, version: res.data.version, status: res.data.status, available: true }));
-      setNotice("\u5DF2\u4FDD\u5B58\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u540D\u5355");
-    } else {
-      setNotice("\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u786E\u8BA4\u90AE\u7BB1\u683C\u5F0F\u6216\u5237\u65B0\u540E\u91CD\u8BD5");
+    setBusy(true);
+    try {
+      const recipients = protectedList.recipientsText.split(/[\n,;]+/u).map((item) => item.trim()).filter(Boolean);
+      const res = await store.apiFetch("/protected-recipients", {
+        method: "PUT",
+        body: JSON.stringify({ expectedVersion: protectedList.version, recipients })
+      });
+      if (res.ok) {
+        setProtectedList((prev) => ({ ...prev, version: res.data.version, status: res.data.status, available: true }));
+        setNotice("\u5DF2\u4FDD\u5B58\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u540D\u5355");
+      } else {
+        setNotice("\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u786E\u8BA4\u90AE\u7BB1\u683C\u5F0F\u6216\u5237\u65B0\u540E\u91CD\u8BD5");
+      }
+    } finally {
+      setBusy(false);
     }
   }
   async function resetProtected() {
-    const res = await store.apiFetch("/protected-recipients/reset", {
-      method: "POST",
-      body: JSON.stringify({ confirm: true })
-    });
-    if (res.ok) {
-      setProtectedList({ status: res.data.status, version: res.data.version, recipientsText: "", available: true });
-      setNotice("\u5DF2\u91CD\u7F6E\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u540D\u5355");
-    } else {
-      setNotice("\u91CD\u7F6E\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u540D\u5355\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await store.apiFetch("/protected-recipients/reset", {
+        method: "POST",
+        body: JSON.stringify({ confirm: true })
+      });
+      if (res.ok) {
+        setProtectedList({ status: res.data.status, version: res.data.version, recipientsText: "", available: true });
+        setNotice("\u5DF2\u91CD\u7F6E\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u540D\u5355");
+      } else {
+        setNotice("\u91CD\u7F6E\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u540D\u5355\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+      }
+    } finally {
+      setBusy(false);
     }
   }
   return /* @__PURE__ */ jsxs("div", { className: "fmail-settings", children: [
@@ -1130,14 +1247,14 @@ function Settings({ store }) {
             }
           )
         ] }),
-        /* @__PURE__ */ jsx("div", { children: /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", "data-variant": "primary", onClick: () => void saveSettings(), children: "\u4FDD\u5B58\u8BBE\u7F6E" }) })
+        /* @__PURE__ */ jsx("div", { children: /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", "data-variant": "primary", disabled: busy, onClick: () => void saveSettings(), children: "\u4FDD\u5B58\u8BBE\u7F6E" }) })
       ] }),
       /* @__PURE__ */ jsxs("section", { className: "fmail-settings-card", "aria-label": "\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA", children: [
         /* @__PURE__ */ jsx("h3", { className: "fmail-title", children: "\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA" }),
         /* @__PURE__ */ jsx("p", { style: { margin: 0, fontSize: "12px" }, children: "\u6BCF\u884C\u4E00\u4E2A\u90AE\u7BB1\u5730\u5740\u3002\u5411\u540D\u5355\u4E2D\u5730\u5740\u53D1\u9001\u90AE\u4EF6\u524D\u4F1A\u8981\u6C42\u518D\u6B21\u786E\u8BA4\u3002" }),
         !protectedList.available ? /* @__PURE__ */ jsxs("div", { className: "fmail-danger-note", children: [
           "\u5F53\u524D\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u7B56\u7565\u4E0D\u53EF\u7528\uFF0C\u53D1\u9001\u5DF2\u88AB\u963B\u6B62\u3002",
-          /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", style: { marginLeft: "8px" }, onClick: () => void resetProtected(), children: "\u91CD\u7F6E\u4E3A\u7A7A\u540D\u5355" })
+          /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", style: { marginLeft: "8px" }, disabled: busy, onClick: () => void resetProtected(), children: "\u91CD\u7F6E\u4E3A\u7A7A\u540D\u5355" })
         ] }) : null,
         /* @__PURE__ */ jsx(
           "textarea",
@@ -1148,7 +1265,7 @@ function Settings({ store }) {
             onChange: (e) => setProtectedList((p) => ({ ...p, recipientsText: e.target.value }))
           }
         ),
-        /* @__PURE__ */ jsx("div", { children: /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", onClick: () => void saveProtected(), children: "\u4FDD\u5B58\u540D\u5355" }) })
+        /* @__PURE__ */ jsx("div", { children: /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", disabled: busy, onClick: () => void saveProtected(), children: "\u4FDD\u5B58\u540D\u5355" }) })
       ] }),
       /* @__PURE__ */ jsxs("section", { className: "fmail-settings-card", "aria-label": "\u8054\u7CFB\u4EBA\u7ED1\u5B9A", children: [
         /* @__PURE__ */ jsx("h3", { className: "fmail-title", children: "\u8054\u7CFB\u4EBA\u7ED1\u5B9A" }),
@@ -1173,7 +1290,7 @@ function Settings({ store }) {
               onChange: (e) => setNewEmail(e.target.value)
             }
           ),
-          /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", onClick: () => void addBinding(), children: "\u6DFB\u52A0" })
+          /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", disabled: busy, onClick: () => void addBinding(), children: "\u6DFB\u52A0" })
         ] }),
         bindings.map((b) => /* @__PURE__ */ jsxs("div", { className: "fmail-list-row-head", children: [
           /* @__PURE__ */ jsxs("span", { children: [
@@ -1181,7 +1298,7 @@ function Settings({ store }) {
             " \u2192 ",
             b.email
           ] }),
-          /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", onClick: () => void removeBinding(b.normalizedName), children: "\u5220\u9664" })
+          /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", disabled: busy, onClick: () => void removeBinding(b.normalizedName), children: "\u5220\u9664" })
         ] }, b.normalizedName))
       ] })
     ] }) : null,
@@ -1315,6 +1432,8 @@ function createMailStore(apiBase = API_PREFIX) {
           auth: res.data.auth
         }
       });
+    } else {
+      await refreshBootstrap();
     }
   }
   return {

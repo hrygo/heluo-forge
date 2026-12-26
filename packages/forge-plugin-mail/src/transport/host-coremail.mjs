@@ -127,8 +127,20 @@ export function createHostCoremailTransport({
   const emailDomain = String(config?.emailDomain ?? '').trim().toLowerCase();
 
   let memorySession = null;
-  let sessionEpoch = 0; // { accountHash, sid, cookieString, auth, canonicalEmail, updatedAt }
-  let silentInFlight = null;
+  let sessionEpoch = 0; // Incremented on reset() to invalidate in-flight auth/reads.
+  let sessionVersion = 0; // Incremented on every memorySession mutation to prevent stale restoreSession overwrites.
+  const silentInFlightByKey = new Map();
+
+  function resolveBoundSession({ accountId, accountHash } = {}) {
+    if (!memorySession) return null;
+    if (typeof accountId === 'string' && accountId !== '' && `acc_${memorySession.accountHash}` !== accountId) {
+      return null;
+    }
+    if (typeof accountHash === 'string' && accountHash !== '' && memorySession.accountHash !== accountHash) {
+      return null;
+    }
+    return memorySession;
+  }
   let activeRequests = 0;
   const waiters = [];
 
@@ -304,32 +316,58 @@ export function createHostCoremailTransport({
     if (!saved.ok) {
       return { ok: false, code: 'AUTH_UNAVAILABLE' };
     }
+    sessionVersion += 1;
     memorySession = { ...candidate };
     return { ok: true, verifiedAt: candidate.updatedAt };
   }
 
   async function renewSilentSingleFlight(accountHash, canonicalEmail) {
-    if (silentInFlight) return silentInFlight;
-    silentInFlight = completeAndPersistAuth({ mode: 'silent', accountHash, canonicalEmail })
+    const epoch = sessionEpoch;
+    const key = `${epoch}:${accountHash}`;
+    const existing = silentInFlightByKey.get(key);
+    if (existing) return existing;
+    const promise = completeAndPersistAuth({ mode: 'silent', accountHash, canonicalEmail })
       .finally(() => {
-        silentInFlight = null;
+        if (silentInFlightByKey.get(key) === promise) {
+          silentInFlightByKey.delete(key);
+        }
       });
-    return silentInFlight;
+    silentInFlightByKey.set(key, promise);
+    return promise;
   }
 
-  async function readIdempotent(func, body) {
-    if (!memorySession) {
+  async function readIdempotent(func, body, scope = {}) {
+    const epoch = sessionEpoch;
+    const session = resolveBoundSession(scope);
+    if (!session) {
       throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
     }
-    const first = await rawCoremailPost(func, body, memorySession);
+    const expectedAccountId = scope.accountId || `acc_${session.accountHash}`;
+    const first = await rawCoremailPost(func, body, session);
+    if (epoch !== sessionEpoch || !resolveBoundSession({ accountId: expectedAccountId })) {
+      throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+    }
     if (first.status === 'alive') return first.data;
     if (first.status === 'api-rejected') {
-      const renewed = await renewSilentSingleFlight(memorySession.accountHash, memorySession.canonicalEmail);
-      if (!renewed.ok) {
-        memorySession = null;
+      const renewed = await renewSilentSingleFlight(session.accountHash, session.canonicalEmail);
+      if (epoch !== sessionEpoch) {
         throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
       }
-      const replay = await rawCoremailPost(func, body, memorySession);
+      if (!renewed.ok) {
+        if (memorySession?.accountHash === session.accountHash) {
+          sessionVersion += 1;
+          memorySession = null;
+        }
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
+      const replaySession = resolveBoundSession({ accountId: expectedAccountId });
+      if (!replaySession) {
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
+      const replay = await rawCoremailPost(func, body, replaySession);
+      if (epoch !== sessionEpoch) {
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
       if (replay.status === 'alive') return replay.data;
       throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
     }
@@ -348,10 +386,15 @@ export function createHostCoremailTransport({
 
     async restoreSession(accountHash) {
       const epoch = sessionEpoch;
+      const version = sessionVersion;
       const loaded = await sessionStore.read(accountHash);
       if (epoch !== sessionEpoch) return { status: 'absent', session: null };
       if (loaded.status !== 'ok' || !loaded.session) return loaded;
-      memorySession = { accountHash, ...loaded.session };
+      // Never overwrite a fresher session persisted by a racing login/renewal.
+      if (version === sessionVersion && memorySession === null) {
+        sessionVersion += 1;
+        memorySession = { accountHash, ...loaded.session };
+      }
       return loaded;
     },
 
@@ -367,19 +410,21 @@ export function createHostCoremailTransport({
       return renewSilentSingleFlight(accountHash, canonicalEmail);
     },
 
-    async ping() {
-      if (!memorySession) return { status: 'api-rejected', code: 'SESSION_EXPIRED' };
-      return rawCoremailPost('mbox:listMessages', PING_PAYLOAD, memorySession);
+    async ping(scope = {}) {
+      const session = resolveBoundSession(scope);
+      if (!session) return { status: 'api-rejected', code: 'SESSION_EXPIRED' };
+      return rawCoremailPost('mbox:listMessages', PING_PAYLOAD, session);
     },
 
     reset() {
       sessionEpoch += 1;
+      sessionVersion += 1;
       memorySession = null;
-      silentInFlight = null;
+      silentInFlightByKey.clear();
     },
 
-    async syncFolders() {
-      const data = await readIdempotent('mbox:getAllFolders', { stats: true });
+    async syncFolders({ accountId } = {}) {
+      const data = await readIdempotent('mbox:getAllFolders', { stats: true }, { accountId });
       const raw = Array.isArray(data?.var) ? data.var : [];
       const folders = raw.map((f) => ({
         id: String(f.id ?? f.fid),
@@ -396,42 +441,51 @@ export function createHostCoremailTransport({
       return { folders };
     },
 
-    async syncMessages({ folderId }) {
+    async syncMessages({ accountId, folderId } = {}) {
+      const normalizedFolderId = folderId === null || folderId === undefined ? '' : String(folderId).trim();
+      if (!normalizedFolderId) {
+        throw Object.assign(new Error('invalid folderId'), { code: 'INVALID_INPUT' });
+      }
       const data = await readIdempotent('mbox:listMessages', {
-        fid: Number.isFinite(Number(folderId)) ? Number(folderId) : folderId,
+        fid: /^\d+$/u.test(normalizedFolderId) ? Number(normalizedFolderId) : normalizedFolderId,
         start: 0,
         limit: 50,
         order: 'receivedDate',
         desc: true,
-      });
+      }, { accountId });
       const raw = Array.isArray(data?.var) ? data.var : [];
-      const items = raw.map((m) => ({
-        serverMid: String(m.id ?? m.mid),
-        folderId: String(folderId),
-        fromName: typeof m.fromName === 'string' ? m.fromName : '',
-        fromAddr: typeof m.from === 'string' ? m.from : '',
-        to: Array.isArray(m.to) ? m.to : [],
-        cc: Array.isArray(m.cc) ? m.cc : [],
-        subject: String(m.subject ?? ''),
-        snippet: String(m.summary ?? ''),
-        receivedAt: m.receivedDate ? new Date(m.receivedDate).toISOString() : new Date(clock()).toISOString(),
-        isRead: Boolean(m.flags?.read),
-        bodyText: typeof m.bodyText === 'string' ? m.bodyText : null,
-        bodyHtml: typeof m.bodyHtml === 'string' ? m.bodyHtml : null,
-      }));
+      const items = raw.map((m) => {
+        const parsedTs = m.receivedDate != null ? Date.parse(String(m.receivedDate)) : Number.NaN;
+        const receivedAt = Number.isFinite(parsedTs) ? new Date(parsedTs).toISOString() : new Date(clock()).toISOString();
+        return {
+          serverMid: String(m.id ?? m.mid),
+          folderId: normalizedFolderId,
+          fromName: typeof m.fromName === 'string' ? m.fromName : '',
+          fromAddr: typeof m.from === 'string' ? m.from : '',
+          to: Array.isArray(m.to) ? m.to : [],
+          cc: Array.isArray(m.cc) ? m.cc : [],
+          subject: String(m.subject ?? ''),
+          snippet: String(m.summary ?? ''),
+          receivedAt,
+          isRead: Boolean(m.flags?.read),
+          bodyText: typeof m.bodyText === 'string' ? m.bodyText : null,
+          bodyHtml: typeof m.bodyHtml === 'string' ? m.bodyHtml : null,
+        };
+      });
       return { items, nextCursor: null };
     },
 
-    async readMessage({ serverMid }) {
-      const data = await readIdempotent('mbox:readMessage', { mid: serverMid, mode: 'text' });
+    async readMessage({ accountId, serverMid } = {}) {
+      const data = await readIdempotent('mbox:readMessage', { mid: serverMid, mode: 'text' }, { accountId });
       return data?.var ?? null;
     },
 
     /**
      * DeliveryPort: strictly single-attempt, NEVER auto-retries!
      */
-    async deliver({ draftSnapshot, attemptCorrelationId }) {
-      if (!memorySession) {
+    async deliver({ accountId, draftSnapshot, attemptCorrelationId }) {
+      const session = resolveBoundSession({ accountId });
+      if (!session) {
         return { outcome: 'rejected_known', errorCode: 'SESSION_EXPIRED' };
       }
       const res = await rawCoremailPost(
@@ -439,7 +493,7 @@ export function createHostCoremailTransport({
         {
           action: 'deliver',
           attrs: {
-            account: memorySession.canonicalEmail,
+            account: session.canonicalEmail,
             to: draftSnapshot.to,
             cc: draftSnapshot.cc,
             bcc: draftSnapshot.bcc,
@@ -449,7 +503,7 @@ export function createHostCoremailTransport({
             clientCorrelationId: attemptCorrelationId,
           },
         },
-        memorySession,
+        session,
       );
       if (res.status === 'alive') {
         const serverMessageId = String(res.data?.var?.mid ?? res.data?.var?.id ?? '');

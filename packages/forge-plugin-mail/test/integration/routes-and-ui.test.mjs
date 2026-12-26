@@ -287,3 +287,39 @@ test('V1-M1-01/07 static guards: zero @heluo/forge-core-policy imports, scoped C
     assert.ok(css.includes('.fmail-root') || css.includes('.fmail-settings'), `unscoped CSS in ${name}`);
   }
 });
+
+test('EGM R2 regression: strict pagination validation, POST /sync folderId type, and exact JSON content-type', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: ['https:', '', 'iam.corp.test'].join('/'), subject: 'u_r2' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('alice', 'corp.test') });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-26T08:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: ['https:', '', 'mail.corp.test'].join('/'), emailDomain: 'corp.test' },
+    transport,
+  });
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal((await invoke(mounted.handler, 'GET', '/messages?limit=0')).status, 400);
+    assert.equal((await invoke(mounted.handler, 'GET', '/messages?limit=10abc')).status, 400);
+    assert.equal((await invoke(mounted.handler, 'GET', '/messages?cursor=xyz')).status, 400);
+    assert.equal((await invoke(mounted.handler, 'GET', '/drafts?limit=0')).status, 400);
+    assert.equal((await invoke(mounted.handler, 'GET', '/send-jobs?cursor=-1')).status, 400);
+    assert.equal((await invoke(mounted.handler, 'GET', '/contacts/suggest?limit=0')).status, 400);
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', { folderId: 123 })).status, 400);
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {}, { 'content-type': 'text/plain; application/json' })).status, 400);
+  } finally {
+    mounted.teardown();
+  }
+});

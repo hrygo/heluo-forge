@@ -89,8 +89,8 @@ export async function syncOabContacts({
           nowIso,
         );
       }
-      if (completedFullSync && collected.length > 0) {
-        const syncedEmails = new Set(collected.map((c) => c.email));
+      const syncedEmails = new Set(collected.map((c) => c.email));
+      if (completedFullSync && syncedEmails.size > 0) {
         const existingRows = db.prepare('SELECT email FROM mail_oab_contact WHERE account_id = ?').all(accountId);
         const removeStmt = db.prepare('DELETE FROM mail_oab_contact WHERE account_id = ? AND email = ?');
         for (const row of existingRows) {
@@ -103,12 +103,14 @@ export async function syncOabContacts({
         actorEvent: 'user',
         action: 'oab.sync',
         outcome: 'ok',
-        count: collected.length,
+        count: syncedEmails.size,
       });
+      return syncedEmails.size;
     });
 
     clearContactsCache(accountId);
-    return { started: true, syncedCount: collected.length, updatedAt: nowIso };
+    const uniqueCount = new Set(collected.map((c) => c.email)).size;
+    return { started: true, syncedCount: uniqueCount, updatedAt: nowIso };
   })();
 
   inFlightByAccount.set(accountId, run);

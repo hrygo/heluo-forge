@@ -221,3 +221,89 @@ test('EGM regression: reset() invalidates stale in-flight auth via sessionEpoch 
   assert.equal(res.code, 'AUTH_CANCELLED');
   assert.equal(creds.size, 0);
 });
+
+test('EGM R2 regression: accountId isolation, restoreSession generation race, and keepalive stop-during-reject', async () => {
+  const emailA = ['alice', 'corp.test'].join('@');
+  const hashA = 'aaaa1111bbbb2222';
+  const hashB = 'cccc3333dddd4444';
+  const webmailUrl = ['https:', '', 'mail.corp.test'].join('/');
+
+  let resolveSlowRead;
+  const slowStore = {
+    read: () => new Promise((r) => { resolveSlowRead = r; }),
+    write: async () => ({ ok: true }),
+    delete: async () => ({ ok: true }),
+  };
+
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl, emailDomain: 'corp.test' },
+    sessionStore: slowStore,
+    ipcClient: {
+      authenticate: async ({ accountHash }) => ({
+        ok: true,
+        sid: `sid_fresh_${accountHash}`,
+        cookieString: 'Coremail.sid=fresh',
+        finalUrl: `${webmailUrl}/XT5/index.jsp?sid=sid_fresh_${accountHash}`,
+      }),
+      abort: async () => ({ ok: true }),
+      clearPartition: async () => ({ ok: true }),
+    },
+    fetchImpl: async (url) => {
+      if (String(url).includes('func=user%3AgetAttrs')) {
+        return new Response(JSON.stringify({ code: 'S_OK', var: { email: emailA } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ code: 'S_OK', var: [{ id: 1, name: 'Inbox', specialType: 1 }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  // Start slow restoreSession, then complete fresher interactive login before restore finishes.
+  const slowRestore = transport.restoreSession(hashA);
+  const authRes = await transport.startInteractiveAuth({ accountHash: hashA, canonicalEmail: emailA });
+  assert.equal(authRes.ok, true);
+  resolveSlowRead({
+    status: 'ok',
+    session: { sid: 'sid_stale_old', cookieString: 'Coremail.sid=old', canonicalEmail: emailA, updatedAt: '2025-01-01T00:00:00.000Z' },
+  });
+  await slowRestore;
+
+  // Cross-account syncFolders / deliver / ping must fail closed with SESSION_EXPIRED.
+  await assert.rejects(() => transport.syncFolders({ accountId: `acc_${hashB}` }), (err) => err?.code === 'SESSION_EXPIRED');
+  const deliverWrong = await transport.deliver({
+    accountId: `acc_${hashB}`,
+    draftSnapshot: { to: [emailA], cc: [], bcc: [], subject: 's', text: 't' },
+    attemptCorrelationId: 'corr-r2',
+  });
+  assert.equal(deliverWrong.outcome, 'rejected_known');
+  assert.equal(deliverWrong.errorCode, 'SESSION_EXPIRED');
+  const pingWrong = await transport.ping({ accountId: `acc_${hashB}` });
+  assert.equal(pingWrong.status, 'api-rejected');
+
+  // Matching account succeeds.
+  const okFolders = await transport.syncFolders({ accountId: `acc_${hashA}` });
+  assert.equal(okFolders.folders.length, 1);
+
+  // Keepalive stop() during rejected ping must not emit onInconclusive or reschedule.
+  let rejectPing;
+  let inconclusiveCalls = 0;
+  let scheduledCount = 0;
+  const runner = createKeepaliveRunner({
+    intervalSec: 300,
+    ping: () => new Promise((_res, rej) => { rejectPing = rej; }),
+    onInconclusive: () => { inconclusiveCalls += 1; },
+    setTimer: () => { scheduledCount += 1; return 1; },
+    clearTimer: () => {},
+  });
+  const pendingRun = runner.runOnce();
+  runner.stop();
+  rejectPing(new Error('network down'));
+  const runOutcome = await pendingRun;
+  assert.equal(runOutcome.status, 'stopped');
+  assert.equal(inconclusiveCalls, 0);
+  assert.equal(scheduledCount, 0);
+});

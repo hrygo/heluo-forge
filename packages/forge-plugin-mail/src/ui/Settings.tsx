@@ -27,6 +27,7 @@ export function Settings({ store }: SettingsProps) {
   });
   const [newName, setNewName] = React.useState('');
   const [newEmail, setNewEmail] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState('');
 
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
@@ -66,80 +67,110 @@ export function Settings({ store }: SettingsProps) {
     : '尚未验证';
 
   async function saveSettings() {
-    const res = await store.apiFetch<MailSettings>('/settings', {
-      method: 'PATCH',
-      body: JSON.stringify({
-        syncIntervalSec: Number(settings.syncIntervalSec),
-        oabSyncIntervalSec: Number(settings.oabSyncIntervalSec),
-        undoDelayMs: Number(settings.undoDelayMs),
-      }),
-    });
-    if (res.ok) {
-      setSettings(res.data);
-      setNotice('已保存邮件设置');
-    } else {
-      setNotice('设置数值超出允许范围');
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await store.apiFetch<MailSettings>('/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          syncIntervalSec: Number(settings.syncIntervalSec),
+          oabSyncIntervalSec: Number(settings.oabSyncIntervalSec),
+          undoDelayMs: Number(settings.undoDelayMs),
+        }),
+      });
+      if (res.ok) {
+        setSettings(res.data);
+        setNotice('已保存邮件设置');
+      } else {
+        setNotice('设置数值超出允许范围');
+      }
+    } finally {
+      setBusy(false);
     }
   }
 
   async function addBinding() {
-    const res = await store.apiFetch('/contact-bindings', {
-      method: 'PUT',
-      body: JSON.stringify({ displayName: newName, email: newEmail }),
-    });
-    if (res.ok) {
-      setNewName('');
-      setNewEmail('');
-      const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
-      if (refreshed.ok) setBindings(refreshed.data.bindings);
-      setNotice('已保存联系人绑定');
-    } else {
-      setNotice('请填写有效的姓名与邮箱');
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await store.apiFetch('/contact-bindings', {
+        method: 'PUT',
+        body: JSON.stringify({ displayName: newName, email: newEmail }),
+      });
+      if (res.ok) {
+        setNewName('');
+        setNewEmail('');
+        const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
+        if (refreshed.ok) setBindings(refreshed.data.bindings);
+        setNotice('已保存联系人绑定');
+      } else {
+        setNotice('请填写有效的姓名与邮箱');
+      }
+    } finally {
+      setBusy(false);
     }
   }
 
   async function removeBinding(normalizedName: string) {
-    const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: 'DELETE' });
-    if (!res.ok) {
-      setNotice('移除联系人绑定失败，请稍后重试');
-      return;
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: 'DELETE' });
+      if (!res.ok) {
+        setNotice('移除联系人绑定失败，请稍后重试');
+        return;
+      }
+      const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
+      if (refreshed.ok) setBindings(refreshed.data.bindings);
+      setNotice('已移除联系人绑定');
+    } finally {
+      setBusy(false);
     }
-    const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
-    if (refreshed.ok) setBindings(refreshed.data.bindings);
-    setNotice('已移除联系人绑定');
   }
 
   async function saveProtected() {
+    if (busy) return;
     if (protectedList.version === null) {
       setNotice('受保护名单当前不可用，请先重置或刷新后重试');
       return;
     }
-    const recipients = protectedList.recipientsText
-      .split(/[\n,;]+/u)
-      .map((item) => item.trim())
-      .filter(Boolean);
-    const res = await store.apiFetch<{ version: number; status: string }>('/protected-recipients', {
-      method: 'PUT',
-      body: JSON.stringify({ expectedVersion: protectedList.version, recipients }),
-    });
-    if (res.ok) {
-      setProtectedList((prev) => ({ ...prev, version: res.data.version, status: res.data.status, available: true }));
-      setNotice('已保存受保护收件人名单');
-    } else {
-      setNotice('保存失败，请确认邮箱格式或刷新后重试');
+    setBusy(true);
+    try {
+      const recipients = protectedList.recipientsText
+        .split(/[\n,;]+/u)
+        .map((item) => item.trim())
+        .filter(Boolean);
+      const res = await store.apiFetch<{ version: number; status: string }>('/protected-recipients', {
+        method: 'PUT',
+        body: JSON.stringify({ expectedVersion: protectedList.version, recipients }),
+      });
+      if (res.ok) {
+        setProtectedList((prev) => ({ ...prev, version: res.data.version, status: res.data.status, available: true }));
+        setNotice('已保存受保护收件人名单');
+      } else {
+        setNotice('保存失败，请确认邮箱格式或刷新后重试');
+      }
+    } finally {
+      setBusy(false);
     }
   }
 
   async function resetProtected() {
-    const res = await store.apiFetch<{ version: number; status: string; recipients: string[] }>('/protected-recipients/reset', {
-      method: 'POST',
-      body: JSON.stringify({ confirm: true }),
-    });
-    if (res.ok) {
-      setProtectedList({ status: res.data.status, version: res.data.version, recipientsText: '', available: true });
-      setNotice('已重置受保护收件人名单');
-    } else {
-      setNotice('重置受保护收件人名单失败，请稍后重试');
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await store.apiFetch<{ version: number; status: string; recipients: string[] }>('/protected-recipients/reset', {
+        method: 'POST',
+        body: JSON.stringify({ confirm: true }),
+      });
+      if (res.ok) {
+        setProtectedList({ status: res.data.status, version: res.data.version, recipientsText: '', available: true });
+        setNotice('已重置受保护收件人名单');
+      } else {
+        setNotice('重置受保护收件人名单失败，请稍后重试');
+      }
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -211,7 +242,7 @@ export function Settings({ store }: SettingsProps) {
               />
             </label>
             <div>
-              <button type="button" className="fmail-btn" data-variant="primary" onClick={() => void saveSettings()}>
+              <button type="button" className="fmail-btn" data-variant="primary" disabled={busy} onClick={() => void saveSettings()}>
                 保存设置
               </button>
             </div>
@@ -223,7 +254,7 @@ export function Settings({ store }: SettingsProps) {
             {!protectedList.available ? (
               <div className="fmail-danger-note">
                 当前受保护收件人策略不可用，发送已被阻止。
-                <button type="button" className="fmail-btn" style={{ marginLeft: '8px' }} onClick={() => void resetProtected()}>
+                <button type="button" className="fmail-btn" style={{ marginLeft: '8px' }} disabled={busy} onClick={() => void resetProtected()}>
                   重置为空名单
                 </button>
               </div>
@@ -235,7 +266,7 @@ export function Settings({ store }: SettingsProps) {
               onChange={(e) => setProtectedList((p) => ({ ...p, recipientsText: e.target.value }))}
             />
             <div>
-              <button type="button" className="fmail-btn" onClick={() => void saveProtected()}>
+              <button type="button" className="fmail-btn" disabled={busy} onClick={() => void saveProtected()}>
                 保存名单
               </button>
             </div>
@@ -258,14 +289,14 @@ export function Settings({ store }: SettingsProps) {
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
               />
-              <button type="button" className="fmail-btn" onClick={() => void addBinding()}>
+              <button type="button" className="fmail-btn" disabled={busy} onClick={() => void addBinding()}>
                 添加
               </button>
             </div>
             {bindings.map((b) => (
               <div key={b.normalizedName} className="fmail-list-row-head">
                 <span>{b.displayName} → {b.email}</span>
-                <button type="button" className="fmail-btn" onClick={() => void removeBinding(b.normalizedName)}>
+                <button type="button" className="fmail-btn" disabled={busy} onClick={() => void removeBinding(b.normalizedName)}>
                   删除
                 </button>
               </div>

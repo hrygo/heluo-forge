@@ -74,9 +74,34 @@ function isSameOriginMutation(req) {
   return true;
 }
 
+function parsePositiveIntParam(raw, { fallback, min = 1, max = 100, field }) {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  if (!/^\d+$/u.test(String(raw))) {
+    throw new MailError('INVALID_INPUT', { details: { field } });
+  }
+  const value = Number.parseInt(String(raw), 10);
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new MailError('INVALID_INPUT', { details: { field } });
+  }
+  return value;
+}
+
+function parseNonNegativeIntParam(raw, { fallback = 0, field }) {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  if (!/^\d+$/u.test(String(raw))) {
+    throw new MailError('INVALID_INPUT', { details: { field } });
+  }
+  const value = Number.parseInt(String(raw), 10);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new MailError('INVALID_INPUT', { details: { field } });
+  }
+  return value;
+}
+
 async function readJsonBody(req) {
   const contentType = readHeader(req, 'content-type').toLowerCase();
-  if (contentType && !contentType.includes('application/json')) {
+  const mediaType = contentType.split(';', 1)[0].trim();
+  if (mediaType && mediaType !== 'application/json') {
     throw new MailError('INVALID_INPUT', { details: { field: 'content-type' } });
   }
   const chunks = [];
@@ -504,9 +529,12 @@ export function createMailApiHandler({
       if (method === 'POST' && pathname === '/sync') {
         const body = await readJsonBody(req);
         assertOnlyKeys(body, new Set(['folderId']));
+        if (body.folderId !== undefined && body.folderId !== null && (typeof body.folderId !== 'string' || body.folderId.trim() === '')) {
+          throw new MailError('INVALID_INPUT', { details: { field: 'folderId' } });
+        }
         const result = await syncAccountMailbox({
           accountId,
-          folderId: body.folderId ? String(body.folderId) : null,
+          folderId: typeof body.folderId === 'string' ? body.folderId.trim() : null,
         });
         return writeJson(res, 200, result);
       }
@@ -532,10 +560,8 @@ export function createMailApiHandler({
       // 6. GET /messages
       if (method === 'GET' && pathname === '/messages') {
         const folder = rawUrl.searchParams.get('folder') ?? '';
-        const limitRaw = rawUrl.searchParams.get('limit');
-        const limit = limitRaw === null ? 50 : Math.max(1, Math.min(100, Number.parseInt(limitRaw, 10) || 50));
-        const cursor = rawUrl.searchParams.get('cursor');
-        const offset = cursor ? Math.max(0, Number.parseInt(cursor, 10) || 0) : 0;
+        const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 50, min: 1, max: 100, field: 'limit' });
+        const offset = parseNonNegativeIntParam(rawUrl.searchParams.get('cursor'), { fallback: 0, field: 'cursor' });
 
         const params = [accountId];
         let where = 'account_id = ?';
@@ -602,8 +628,9 @@ export function createMailApiHandler({
       // 8. GET /drafts
       if (method === 'GET' && pathname === '/drafts') {
         const state = rawUrl.searchParams.get('state');
-        const limit = rawUrl.searchParams.get('limit') ?? 50;
-        const cursor = rawUrl.searchParams.get('cursor');
+        const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 50, min: 1, max: 100, field: 'limit' });
+        const cursorRaw = rawUrl.searchParams.get('cursor');
+        const cursor = cursorRaw === null ? null : String(parseNonNegativeIntParam(cursorRaw, { fallback: 0, field: 'cursor' }));
         return writeJson(res, 200, listDrafts(db, { accountId, state, limit, cursor }));
       }
 
@@ -711,11 +738,14 @@ export function createMailApiHandler({
 
       // 16. GET /send-jobs
       if (method === 'GET' && pathname === '/send-jobs') {
+        const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 50, min: 1, max: 100, field: 'limit' });
+        const cursorRaw = rawUrl.searchParams.get('cursor');
+        const cursor = cursorRaw === null ? null : String(parseNonNegativeIntParam(cursorRaw, { fallback: 0, field: 'cursor' }));
         return writeJson(res, 200, listSendJobs(db, {
           accountId,
           state: rawUrl.searchParams.get('state'),
-          limit: rawUrl.searchParams.get('limit') ?? 50,
-          cursor: rawUrl.searchParams.get('cursor'),
+          limit,
+          cursor,
         }));
       }
 
@@ -755,7 +785,7 @@ export function createMailApiHandler({
       // 20. GET /contacts/suggest
       if (method === 'GET' && pathname === '/contacts/suggest') {
         const query = rawUrl.searchParams.get('query') ?? '';
-        const limit = rawUrl.searchParams.get('limit') ?? 20;
+        const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 20, min: 1, max: 50, field: 'limit' });
         const contextRaw = rawUrl.searchParams.get('context') ?? '';
         const context = contextRaw ? contextRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
         const result = suggestRecipients(db, {

@@ -125,7 +125,7 @@ export function createCoremailChannel({ getEmailDomain = () => null, onEvent = (
         accountHash: message.accountHash,
         canonicalEmail,
       });
-      if (result?.ok === true && typeof result.sid === 'string' && typeof result.cookieString === 'string') {
+      if (result?.ok === true && typeof result.sid === 'string' && result.sid.length > 0 && typeof result.cookieString === 'string' && result.cookieString.length > 0) {
         send(handle, {
           type: replyType,
           id,

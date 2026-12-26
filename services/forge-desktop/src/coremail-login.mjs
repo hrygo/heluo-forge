@@ -49,15 +49,18 @@ export function buildPrefillLockScript(canonicalEmail) {
         uid.value = email;
         uid.setAttribute('readonly', 'readonly');
         uid.setAttribute('aria-readonly', 'true');
-        const restore = () => { uid.value = email; };
-        uid.addEventListener('input', restore, true);
-        uid.addEventListener('change', restore, true);
-        uid.addEventListener('paste', (e) => { e.preventDefault(); restore(); }, true);
-        uid.addEventListener('drop', (e) => { e.preventDefault(); restore(); }, true);
-        uid.addEventListener('keydown', (e) => {
-          if (e.key === 'Tab' || e.key === 'Escape' || e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
-          e.preventDefault();
-        }, true);
+        if (uid.dataset.heluoLocked !== '1') {
+          uid.dataset.heluoLocked = '1';
+          const restore = () => { uid.value = email; };
+          uid.addEventListener('input', restore, true);
+          uid.addEventListener('change', restore, true);
+          uid.addEventListener('paste', (e) => { e.preventDefault(); restore(); }, true);
+          uid.addEventListener('drop', (e) => { e.preventDefault(); restore(); }, true);
+          uid.addEventListener('keydown', (e) => {
+            if (e.key === 'Tab' || e.key === 'Escape' || e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
+            e.preventDefault();
+          }, true);
+        }
       }
       const trust = document.querySelector('input.j-authorize-device');
       if (trust && !trust.checked) {
@@ -137,7 +140,7 @@ export function evaluateCoremailCompletion({ url, allowedOrigin, domState }) {
 }
 
 function isAllowedRequestUrl(rawUrl, allowedOrigin) {
-  if (rawUrl === TOOLBAR_URL || rawUrl === 'about:blank') return true;
+  if (rawUrl === 'about:blank') return true;
   try {
     const parsed = new URL(rawUrl);
     return parsed.origin === allowedOrigin && parsed.protocol === 'https:';
@@ -308,15 +311,23 @@ export function createDesktopCoremailLogin(electron, {
         applyLayout();
         win.on?.('resize', applyLayout);
         cleanups.push(() => win.removeListener?.('resize', applyLayout));
-        barView.webContents?.on?.('did-navigate-in-page', (_event, url) => {
+        const onBarNav = (_event, url) => {
           if (typeof url === 'string' && url.endsWith('#cancel')) {
             finish({ ok: false, code: COREMAIL_AUTH_CODES.CANCELLED });
           }
+        };
+        const onBarFinishLoad = () => {
+          void Promise.resolve(toolbarStatus(barView.webContents, TITLE, allowedOrigin, { state: 'https' })).catch(() => {});
+        };
+        barView.webContents?.on?.('did-navigate-in-page', onBarNav);
+        barView.webContents?.on?.('did-finish-load', onBarFinishLoad);
+        cleanups.push(() => {
+          barView?.webContents?.removeListener?.('did-navigate-in-page', onBarNav);
+          barView?.webContents?.removeListener?.('did-finish-load', onBarFinishLoad);
+          try { win?.contentView?.removeChildView?.(barView); } catch {}
+          try { win?.contentView?.removeChildView?.(pageView); } catch {}
         });
-        void barView.webContents?.loadURL?.(TOOLBAR_URL);
-        barView.webContents?.on?.('did-finish-load', () => {
-          void toolbarStatus(barView.webContents, TITLE, allowedOrigin, { state: 'https' });
-        });
+        void Promise.resolve(barView.webContents?.loadURL?.(TOOLBAR_URL)).catch(() => {});
         pageWc = pageView.webContents;
       }
 
@@ -331,6 +342,11 @@ export function createDesktopCoremailLogin(electron, {
       pageWc?.on?.('will-navigate', rejectExternal);
       pageWc?.on?.('will-frame-navigate', rejectExternal);
       pageWc?.on?.('will-redirect', rejectExternal);
+      cleanups.push(() => {
+        pageWc?.removeListener?.('will-navigate', rejectExternal);
+        pageWc?.removeListener?.('will-frame-navigate', rejectExternal);
+        pageWc?.removeListener?.('will-redirect', rejectExternal);
+      });
       pageWc?.setWindowOpenHandler?.(({ url }) => {
         if (!isAllowedRequestUrl(url, allowedOrigin)) {
           finish({ ok: false, code: COREMAIL_AUTH_CODES.ORIGIN_MISMATCH });
@@ -339,24 +355,27 @@ export function createDesktopCoremailLogin(electron, {
       });
 
       // Interactive prompts immediately fail silent mode and never hang interactive mode.
-      pageWc?.on?.('select-client-certificate', (event, _url, _list, callback) => {
+      const onSelectClientCert = (event, _url, _list, callback) => {
         event?.preventDefault?.();
         if (typeof callback === 'function') callback(undefined);
         if (isSilent) finish({ ok: false, code: COREMAIL_AUTH_CODES.INTERACTIVE_REQUIRED });
-      });
-      pageWc?.on?.('login', (event, _req, _authInfo, callback) => {
+      };
+      const onHttpLogin = (event, _req, _authInfo, callback) => {
         event?.preventDefault?.();
         if (typeof callback === 'function') callback();
         if (isSilent) finish({ ok: false, code: COREMAIL_AUTH_CODES.INTERACTIVE_REQUIRED });
-      });
-      pageWc?.on?.('certificate-error', (event, _url, _err, _cert, callback) => {
+      };
+      const onCertError = (event, _url, _err, _cert, callback) => {
         event?.preventDefault?.();
         if (typeof callback === 'function') callback(false);
         finish({
           ok: false,
           code: isSilent ? COREMAIL_AUTH_CODES.INTERACTIVE_REQUIRED : COREMAIL_AUTH_CODES.NETWORK_UNREACHABLE,
         });
-      });
+      };
+      pageWc?.on?.('select-client-certificate', onSelectClientCert);
+      pageWc?.on?.('login', onHttpLogin);
+      pageWc?.on?.('certificate-error', onCertError);
 
       if (isSilent && pageWc?.debugger?.attach) {
         try {
@@ -364,32 +383,42 @@ export function createDesktopCoremailLogin(electron, {
           cdpAttached = true;
           onDialogHandler = (_event, method) => {
             if (method === 'Page.javascriptDialogOpening') {
-              void pageWc.debugger.sendCommand?.('Page.handleJavaScriptDialog', { accept: false });
+              void Promise.resolve(pageWc.debugger.sendCommand?.('Page.handleJavaScriptDialog', { accept: false })).catch(() => {});
               finish({ ok: false, code: COREMAIL_AUTH_CODES.INTERACTIVE_REQUIRED });
             }
           };
           pageWc.debugger.on?.('message', onDialogHandler);
-          void pageWc.debugger.sendCommand?.('Page.enable');
+          void Promise.resolve(pageWc.debugger.sendCommand?.('Page.enable')).catch(() => {});
         } catch {
           // Best-effort CDP dialog interception.
         }
       }
 
-      win.on?.('closed', () => {
+      const onWinClosed = () => {
         finish({ ok: false, code: COREMAIL_AUTH_CODES.CANCELLED });
-      });
+      };
+      win.on?.('closed', onWinClosed);
 
-      pageWc?.on?.('did-finish-load', () => {
+      const onDidFinishLoad = () => {
         if (settled || isSilent) return;
         const currentUrl = typeof pageWc.getURL === 'function' ? pageWc.getURL() : '';
         if (!isAllowedRequestUrl(currentUrl, allowedOrigin)) return;
-        void pageWc.executeJavaScript?.(buildPrefillLockScript(canonicalEmail), true);
-      });
-
-      pageWc?.on?.('did-fail-load', (_event, errorCode, _desc, _url, isMainFrame) => {
+        void Promise.resolve(pageWc.executeJavaScript?.(buildPrefillLockScript(canonicalEmail), true)).catch(() => {});
+      };
+      const onDidFailLoad = (_event, errorCode, _desc, _url, isMainFrame) => {
         if (isMainFrame !== false && errorCode !== -3) {
           finish({ ok: false, code: COREMAIL_AUTH_CODES.NETWORK_UNREACHABLE });
         }
+      };
+      pageWc?.on?.('did-finish-load', onDidFinishLoad);
+      pageWc?.on?.('did-fail-load', onDidFailLoad);
+      cleanups.push(() => {
+        pageWc?.removeListener?.('select-client-certificate', onSelectClientCert);
+        pageWc?.removeListener?.('login', onHttpLogin);
+        pageWc?.removeListener?.('certificate-error', onCertError);
+        pageWc?.removeListener?.('did-finish-load', onDidFinishLoad);
+        pageWc?.removeListener?.('did-fail-load', onDidFailLoad);
+        win?.removeListener?.('closed', onWinClosed);
       });
 
       let polling = false;
@@ -416,8 +445,13 @@ export function createDesktopCoremailLogin(electron, {
           return;
         }
         if (evaluated.status === 'authenticated') {
-          const cookieString = await formatCookieHeader(partitionSession, allowedOrigin);
-          if (!cookieString) return;
+          let cookieString = '';
+          try {
+            cookieString = await formatCookieHeader(partitionSession, allowedOrigin);
+          } catch {
+            return;
+          }
+          if (settled || !cookieString) return;
           finish({
             ok: true,
             sid: evaluated.sid,
@@ -441,7 +475,7 @@ export function createDesktopCoremailLogin(electron, {
       timeoutTimer.unref?.();
 
       pollTimer = setInterval(() => {
-        void poll();
+        void poll().catch(() => {});
       }, pollIntervalMs);
       pollTimer.unref?.();
 
@@ -449,7 +483,10 @@ export function createDesktopCoremailLogin(electron, {
         win.show?.();
       }
       Promise.resolve()
-        .then(() => pageWc?.loadURL?.(webmailUrl))
+        .then(() => {
+          if (settled) return undefined;
+          return pageWc?.loadURL?.(webmailUrl);
+        })
         .catch(() => {
           finish({ ok: false, code: COREMAIL_AUTH_CODES.NETWORK_UNREACHABLE });
         });
@@ -459,6 +496,7 @@ export function createDesktopCoremailLogin(electron, {
 
     return {
       promise: outcomePromise,
+      isSettled: () => settled,
       abort: () => finish({ ok: false, code: COREMAIL_AUTH_CODES.CANCELLED }),
     };
   }
@@ -483,7 +521,9 @@ export function createDesktopCoremailLogin(electron, {
       }
 
       const handle = runAttempt({ mode, accountHash, canonicalEmail, config });
-      activeByAccount.set(accountHash, { mode, ...handle });
+      if (!handle.isSettled()) {
+        activeByAccount.set(accountHash, { mode, ...handle });
+      }
       try {
         return await handle.promise;
       } finally {
@@ -509,11 +549,20 @@ export function createDesktopCoremailLogin(electron, {
     },
 
     async clearPartition(accountHash) {
+      if (typeof accountHash !== 'string' || !/^[a-f0-9]{16}$/u.test(accountHash)) {
+        return;
+      }
       this.abort(accountHash);
       for (const prefix of ['persist:coremail-auth-', 'coremail-auth-mem-']) {
         const part = electron.session?.fromPartition?.(`${prefix}${accountHash}`);
+        if (part?.closeAllConnections) {
+          await part.closeAllConnections();
+        }
         if (part?.clearStorageData) {
           await part.clearStorageData();
+        }
+        if (part?.clearCache) {
+          await part.clearCache();
         }
       }
     },

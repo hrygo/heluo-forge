@@ -480,9 +480,8 @@ export function createWorkspaceController({ electron, options, context, log, now
       loadWorkspacePage(launch, () => {
         bridge.confirmProfileStart();
         bridge.workspacePageLoaded();
-        if (context.ui.trustedOpen?.sessionReuse === true) {
-          iamSession?.attachHostWatch(context.ui.content.webContents.session, launch.origin);
-        } else {
+        iamSession?.attachHostWatch(context.ui.content.webContents.session, launch.origin);
+        if (context.ui.trustedOpen?.sessionReuse !== true) {
           iamSession?.clearIfDisabled();
         }
         // The tray's first line says what the shell is doing: the workspace is up now.

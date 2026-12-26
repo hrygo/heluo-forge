@@ -5,11 +5,12 @@ import type { DraftSnapshot, MailSharedStore, SendChallenge, SendJobSnapshot } f
 export interface ComposeProps {
   draft: DraftSnapshot;
   store: MailSharedStore;
+  sessionExpired?: boolean;
   onClose: () => void;
   onJobCreated: (job: SendJobSnapshot) => void;
 }
 
-export function Compose({ draft: initialDraft, store, onClose, onJobCreated }: ComposeProps) {
+export function Compose({ draft: initialDraft, store, sessionExpired = false, onClose, onJobCreated }: ComposeProps) {
   const [draftId] = React.useState(initialDraft.draftId);
   const [revision, setRevision] = React.useState(initialDraft.revision);
   const [to, setTo] = React.useState<string[]>(initialDraft.to);
@@ -127,20 +128,39 @@ export function Compose({ draft: initialDraft, store, onClose, onJobCreated }: C
   }
 
   async function handleCancelConfirmation() {
-    if (!confirmation) return;
-    await store.apiFetch(`/confirmations/${encodeURIComponent(confirmation.confirmationId)}/cancel`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
-    setConfirmation(null);
+    if (!confirmation || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await store.apiFetch(`/confirmations/${encodeURIComponent(confirmation.confirmationId)}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) {
+        setNotice('取消确认失败，请稍后重试。');
+        return;
+      }
+      setConfirmation(null);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function handleDiscardDraft() {
-    await store.apiFetch(`/drafts/${encodeURIComponent(draftId)}/cancel`, {
-      method: 'POST',
-      body: JSON.stringify({ expectedRevision: revision }),
-    });
-    onClose();
+    if (submitting || saving) return;
+    setSubmitting(true);
+    try {
+      const res = await store.apiFetch(`/drafts/${encodeURIComponent(draftId)}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ expectedRevision: revision }),
+      });
+      if (!res.ok) {
+        setNotice('舍弃草稿失败，请稍后重试。');
+        return;
+      }
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   const contextEmails = [...to, ...cc];
@@ -152,7 +172,7 @@ export function Compose({ draft: initialDraft, store, onClose, onJobCreated }: C
           {initialDraft.kind === 'forward' ? '转发邮件' : initialDraft.kind === 'new' ? '写邮件' : '回复邮件'}
         </h2>
         <div className="fmail-topbar-right">
-          <button type="button" className="fmail-btn" disabled={saving} onClick={() => void saveDraft()}>
+          <button type="button" className="fmail-btn" disabled={saving || submitting || sessionExpired} onClick={() => void saveDraft()}>
             保存草稿
           </button>
           <button type="button" className="fmail-btn" onClick={onClose}>
@@ -191,14 +211,14 @@ export function Compose({ draft: initialDraft, store, onClose, onJobCreated }: C
           {notice || `修订 ${revision}`}
         </span>
         <div className="fmail-topbar-right">
-          <button type="button" className="fmail-btn" onClick={() => void handleDiscardDraft()}>
+          <button type="button" className="fmail-btn" disabled={saving || submitting || sessionExpired} onClick={() => void handleDiscardDraft()}>
             舍弃草稿
           </button>
           <button
             type="button"
             className="fmail-btn"
             data-variant="primary"
-            disabled={submitting}
+            disabled={submitting || sessionExpired}
             onClick={() => void handleSend()}
           >
             发送
@@ -229,7 +249,7 @@ export function Compose({ draft: initialDraft, store, onClose, onJobCreated }: C
               </div>
             ))}
             <div className="fmail-topbar-right" style={{ justifyContent: 'flex-end' }}>
-              <button type="button" className="fmail-btn" onClick={() => void handleCancelConfirmation()}>
+              <button type="button" className="fmail-btn" disabled={submitting} onClick={() => void handleCancelConfirmation()}>
                 取消发送
               </button>
               <button type="button" className="fmail-btn" data-variant="primary" disabled={submitting} onClick={() => void handleConfirmSend()}>
