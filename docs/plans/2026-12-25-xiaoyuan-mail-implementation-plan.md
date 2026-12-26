@@ -14,7 +14,7 @@
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 适用范围 | `@heluo/forge-plugin-mail` 的 M0 桌面壳融合登录桥、M1-P 策略端口、Stage 1（V1.0）实施与 Stage 2–4 增量演进路线 |
-| 最后更新 | 2026-12-25 |
+| 最后更新 | 2026-12-26 |
 | 门禁 | 当前尚未建立 `@heluo/forge-plugin-mail` 实现包与桌面壳 Coremail 登录桥；Stage 1 准出严格以模块 8（`CORP-DSH-DESIGN-040H`）与模块 11（`CORP-DSH-DESIGN-040K`）的 `V1-M0-01` 至 `V1-M2-01` 为准，Stage 2–4 须通过各自前置门禁后方可升评审稿并实施 |
 
 > 编制依据：[主设计方案（`CORP-DSH-DESIGN-040 V3.0.0`）](../design/xiaoyuan-mail-native-integration.md)、[模块 8 Stage 1 实施合同（`CORP-DSH-DESIGN-040H`）](../design/xiaoyuan-mail-native-integration/08-v1-implementation-contract.md)、[模块 11 桌面壳融合登录与会话保活（`CORP-DSH-DESIGN-040K`）](../design/xiaoyuan-mail-native-integration/11-desktop-auth-and-session-bridge.md)、[模块 9 统一 SQLite 数据架构（`CORP-DSH-DESIGN-040I`）](../design/xiaoyuan-mail-native-integration/09-sqlite-data-model.md)、[模块 10 原生每日晨报（`CORP-DSH-DESIGN-040J`）](../design/xiaoyuan-mail-native-integration/10-native-daily-briefing.md)、[平台化拓展指导纲领（`CORP-DSH-ARCH-011`）](../architecture/platform-extensibility-charter.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范（`CORP-DSH-ENG-004`）](../engineering/sqlite-storage-conventions.md)。
@@ -34,8 +34,8 @@
 
 ### 1.2 宪法准入、随包交付与登录架构
 
-- **随员工包交付、默认禁用按需启用**：Stage 1（V1.0）完成 M0/M1/M2 后登记入 `deploy/build.json` 随员工包交付，以便桌面壳与 Host 读取同一份受信任的 `plugin.mail.webmailUrl` 与 `plugin.mail.emailDomain`（统一存于 GitHub `release-bundle` 环境单一 Secret `HELUO_RELEASE_CONFIG`）；在满足正式默认启用红线（开箱即用与实机验收）前，同时列入 `build.disabledExtensions` 默认禁用、按需启用。
-- **融合登录与方案 P2（[模块 11 `CORP-DSH-DESIGN-040K`](../design/xiaoyuan-mail-native-integration/11-desktop-auth-and-session-bridge.md)）**：权威工号取 `ctx.iam` `principal.subject` 派生 `canonicalEmail = normalize(subject + '@' + emailDomain)`；桌面壳复用 `auth-frame.mjs` 隔离窗预填锁定 `#uid`、官方页输密码与首登 2FA、勾选 30 天设备信任；票据经私有内部 IPC `heluo-coremail-auth` 交接给 Host，由 Host 受控层经独立 `ctx.inject(['credentials'])` 加密持久化（零密码留存、严禁入业务 SQLite），并以低频只读 `ping`（默认 `900s`、三态分诊）维持会话活跃。
+- **随员工包交付、默认禁用按需启用**：Stage 1（V1.0）完成 M0/M1/M2 后登记入 `deploy/build.json` 随员工包交付，以便桌面壳与 Host 读取同一份受信任的 `plugin.mail.webmailUrl` 与 `plugin.mail.emailDomain`（统一存于 GitHub `release-bundle` 环境单一 Secret `HELUO_RELEASE_CONFIG`）；在满足正式默认启用红线（开箱即用与实机验收）前，同时列入 `build.disabledExtensions` 默认禁用、按需启用。该路线与纲领 R2/R4/L3「市场优先、默认不内置」的例外依据按 `040K-Q4` 登记，M2 前完成。
+- **融合登录与方案 P2（[模块 11 `CORP-DSH-DESIGN-040K`](../design/xiaoyuan-mail-native-integration/11-desktop-auth-and-session-bridge.md)）**：`canonicalEmail` 取自 IAM UserInfo 的 `email` 映射（`plugin.iam.profileFields` 的 `email`，经 `ctx.iam.getIdentityProfile()` / `resolveIdentityProfile()` 读取）并校验 `@emailDomain`；`principal.subject` 仅作主体标识，不用于拼邮箱；桌面壳复用 `auth-frame.mjs` 隔离窗预填锁定 `#uid`、官方页输密码与首登 2FA、勾选 30 天设备信任；票据经私有内部 IPC `heluo-coremail-auth` 交接给 Host，由 Host 受控层经独立 `ctx.inject(['credentials'])` 加密持久化（零密码留存、严禁入业务 SQLite），并以低频只读 `ping`（默认 `900s`、三态分诊）维持会话活跃。
 - **依赖边界**：`@heluo/forge-plugin-mail` 通过 `cordis:group`（`heluo-mail-gate`）门禁声明 `forgeEnterpriseBase: true` 与 `forgeEnterpriseBase@0.1.0: true`，仅经 `ctx.inject(['policy'], ...)` 消费底座公开内容扫描服务；**严禁导入 `@heluo/forge-core-policy` 子路径或声明该内件依赖**。
 - **安装与启动主路径零额外阻塞**：插件 `apply` 仅做离线最小注册与本地恢复检查，不同步执行网络拉取、外部 CLI 探测或 OAB 同步。
 
@@ -91,7 +91,7 @@ flowchart LR
 
 | 阶段 | 里程碑 | 锚定设计文档 | Schema 版本 | 准入前置 | 核心交付与准出 |
 | --- | --- | --- | --- | --- | --- |
-| **本仓 M0** | **M0**（[#1312](https://github.com/hrygo/heluo-forge/issues/1312)） | `040F` / `040H` / **`040K`** | — | `040K-Q1` 与 `040H-Q2` 确认 | `services/forge-desktop` 壳内 `auth-frame` 隔离登录窗、`enterprise-config.mjs` `plugin.mail.*` 声明、内部 IPC `heluo-coremail-auth`（`V1-M0-01`） |
+| **本仓 M0** | **M0**（[#1312](https://github.com/hrygo/heluo-forge/issues/1312)） | `040F` / `040H` / **`040K`** | — | `040K-Q1`/`Q3` 与 `040H-Q2` 确认 | `services/forge-desktop` 壳内 `auth-frame` 隔离登录窗、`enterprise-config.mjs` `plugin.mail.*` 声明、`mail` 配置发布链、内部 IPC `heluo-coremail-auth`（`V1-M0-01`） |
 | **本仓前置** | **M1-P**（[#1313](https://github.com/hrygo/heluo-forge/issues/1313)） | `040F` / `040H §7.1` | — | 策略组评审（`040H-Q4`） | `@heluo/forge-core-policy` 在 `ctx.policy` 暴露 `contentScanInfo` / `scanContent` / `redactExcerpt`（`V1-M1-07`） |
 | **Stage 1（V1.0）** | **M1 → M2**（[#1314](https://github.com/hrygo/heluo-forge/issues/1314)–[#1320](https://github.com/hrygo/heluo-forge/issues/1320)） | `040` / `040A`–`040C` / `040F` / **`040H`** / **`040K`** | `v1`（16 表） | M1 仅需 M1-P（与 M0 并行）；M2 需 M0+M1 全绿 | M1 交付完整离线可测包（`V1-M1-01`–`07`）；M2 交付方案 P2 `session-store`/`keepalive`/`host-coremail`、受控实测与随员工包 `disabledExtensions` 交付验收（`V1-M2-01`） |
 | **Stage 2（V1.x）** | **M0-B → Stage 2** | `040J` / `040I` | `v2`（+3 表） | Stage 1 稳定 + **M0-B 探针** + 文档升评审稿 | `briefing-prep`、`daily-view-model`、主对话与 WebUI 晨报抽屉/研判卡双消费面（`M10-01`–`06`） |
@@ -140,7 +140,7 @@ flowchart TD
 ```
 
 - **本仓离线关键路径**：`W0 → W1 → 泳道 A（依赖 M1-P）→ 泳道 B → W2（routes.mjs）→ W3（联调）→ W4（M1 全绿）`。
-- **上线交付关键路径**：由本仓 `M0`（#1312）与 `M1` 全绿共同汇合进入 `W5 / M2`（#1320）决定；`M0` 与 `M1` 并行推进，互不阻塞。
+- **上线交付关键路径**：由本仓 `M0`（#1312）与 `M1` 全绿共同汇合进入 `W5 / M2`（#1320）决定；M0 桌面壳登录窗可与 M1 并行，但 M0 的 `DESKTOP_EXTENSIONS` 登记依赖 M1 W0 的包骨架先落盘。
 
 ### 3.2 Stage 1 WBS 工作包明细
 
@@ -148,7 +148,7 @@ flowchart TD
 
 | 工作包 | 跟踪 Issue | 目标路径（仓库相对路径） | 前置 | 核心交付与 Zy-Mail `v2.0.11` 复用/剥离说明 | 独立验证命令 / 验收映射 |
 | --- | --- | --- | --- | --- | --- |
-| **M0** | [#1312](https://github.com/hrygo/heluo-forge/issues/1312) | `services/forge-desktop/enterprise-config.mjs`、`docs/contracts/release-config.schema.json`、`services/forge-desktop/src/{coremail-login,coremail-channel,main}.mjs`、`test/coremail-{login,channel}.test.mjs` | 确认 `040K-Q1` | 声明 `plugin.mail.{webmailUrl,emailDomain}`（`HELUO_RELEASE_CONFIG`）；复用 `auth-frame.mjs` 隔离登录窗（预填锁 `#uid = <principal.subject>@<emailDomain>`、自动勾选 30 天信任设备、零密码经手、30s 隐藏静默窗）；实现私有 IPC `heluo-coremail-auth` 与 IAM 登出熔断；核验 Coremail 能力清单与 Electron `srcdoc` CSP（`040B-Q1`） | 桌面壳单测 + 受控账号验收 `M0-A1`–`A6`（`V1-M0-01`） |
+| **M0** | [#1312](https://github.com/hrygo/heluo-forge/issues/1312) | `services/forge-desktop/enterprise-config.mjs`、`docs/contracts/release-config.schema.json`、`scripts/lib/release-config.mjs`、`scripts/build-employee-package.mjs`、`tests/env-contract.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/build-employee-package/extensions-and-config.test.mjs`、`services/forge-desktop/src/{coremail-login,coremail-channel,main}.mjs`、`test/coremail-{login,channel}.test.mjs` | W0 包骨架；确认 `040K-Q1`/`Q3` | 声明并打通 `plugin.mail.{webmailUrl,emailDomain}`（`HELUO_RELEASE_CONFIG` → 统一配置 `config.mail` / `forgeEnterpriseBase.mail`）；复用 `auth-frame.mjs` 隔离登录窗（预填锁 `#uid = canonicalEmail`、IAM UserInfo `email` 映射、自动勾选 30 天信任设备、零密码经手、30s 隐藏静默窗）；实现私有 IPC `heluo-coremail-auth` 与 IAM 登出熔断；核验 Coremail 能力清单与 Electron `srcdoc` CSP（`040B-Q1`） | 桌面壳单测 + 配置发布链正反用例 + 受控账号验收 `M0-A1`–`A6`（`V1-M0-01`） |
 | **M1-P** | [#1313](https://github.com/hrygo/heluo-forge/issues/1313) | `packages/forge-core-policy/src/content-scan.mjs`、`src/installer.mjs`、`test/content-scan-service.test.mjs`、`README.md` | 策略组评审（`040H-Q4`） | 在既有 `ctx.policy` 服务挂载只读 `contentScanInfo()` / `scanContent(payloads)` / `redactExcerpt(value)`，按 `040H §7.1` JCS+SHA-256 计算 `ruleSetVersion`；复用现有 `compileContentRules`/`scanPayloads`/`redactExcerpt` 与 `orgPolicy` 状态，不改既有 gate 判定 | `node --test packages/forge-core-policy/test/content-scan-service.test.mjs` 及全量 policy 单测（`V1-M1-07`） |
 | **W0** | [#1314](https://github.com/hrygo/heluo-forge/issues/1314) | `packages/forge-plugin-mail/{package.json,cordis.patch.yml,tsconfig.json,icon.svg,README.md}`、`locale/{zh,en}.json`、`docs/{DETAIL.zh.md,DETAIL.md}`、`scripts/{build,check-generated}.mjs`、`src/client-jsx-runtime.ts`、`lib/{client.js,THIRD-PARTY-NOTICES.txt}` | 无 | 私有包骨架、`heluo-mail-gate` 组门（`forgeEnterpriseBase@0.1.0`）、零 `@heluo/forge-core-policy` 依赖、`files` 排除 `dev/`；复刻 `forge-plugin-skills-manager` 的确定性 `esbuild` 打包与 SHA-256 守卫；双语 P10 `DETAIL` 文档 | `pnpm --filter @heluo/forge-plugin-mail run build && pnpm --filter @heluo/forge-plugin-mail run check`、`node --test tests/plugin-display-metadata.test.mjs`（`V1-M1-01`） |
 | **W1** | [#1314](https://github.com/hrygo/heluo-forge/issues/1314) | `packages/forge-plugin-mail/src/store/{sqlite,migrations}.mjs` | W0（核验 `040I-Q1`） | `node:sqlite` + WAL/`foreign_keys=ON`/`busy_timeout=5000`/`synchronous=NORMAL`；16 张 `STRICT` 表、8 个索引（含 `mail_one_effective_job_per_draft`）、复合 `(account_id, ...)` 外键、统一 `ON DELETE RESTRICT`、软解绑与 14 步逆拓扑清理（保留 `mail_audit_event`） | SQLite 迁移幂等、高版本拒启、外键隔离与清理单测（`M9-01`、`M9-02`） |
@@ -191,8 +191,8 @@ Stage 2–4 当前均为草案状态，**未通过各自前置门禁并升为评
 | **P0** | `040H-Q3` | Host 侧白名单 HTML 净化库选型（`sanitize-html` 或 `DOMPurify` + `linkedom`，零手写正则解析且许可证合规） | DSH 平台组 | **M1 建包前** |
 | **P0** | `040B-Q1`、`040A-Q1` | 宿主 Electron CSP 是否允许 `sandbox=""` `srcdoc` iframe；锁定 `0.3.0-rc.2` 下 `sidebar.panellist.trailing` 与 `shell.overlay` 声明形状 | 小原 Work 宿主安全组 / 平台组 | **M1 建包前** |
 | **P1** | `040I-Q1`、`040C-Q1` | 目标运行态 Electron/Node 对 `node:sqlite` `DatabaseSync` 可用性确认；`undoDelayMs = 4500ms` 与 `dispatch_before = +60s` 体验阈值 | DSH 平台组 / 产品负责人 | **M1 建包 / 集成测试前** |
-| **P0（上线）** | `040K-Q1`、`040H-Q2` | 融合登录与保活架构已由[模块 11](../design/xiaoyuan-mail-native-integration/11-desktop-auth-and-session-bridge.md) 定稿；待确认 `dev`/`office` 是否共用 `plugin.mail.{webmailUrl,emailDomain}`，以及目标企业 Coremail 能力清单（`folderRole`、Sent 关联查询、OAB 只读） | 邮件运维团队 / 项目负责人 | **M0 改 `enterprise-config.mjs` 前** |
-| **P1（灰度）** | `040K-Q2`、`040F-Q2` | 真实 Coremail 低频 `ping` 最大免过期时长与 30 天信任 Cookie 静默换 `sid` 行为；企业签发组织内容策略默认启用规则集清单 | 邮件运维团队 / 策略合规组 | **M2 实测 / 灰度前** |
+| **P0（上线）** | `040K-Q1`、`040K-Q3`、`040H-Q2` | 融合登录与保活架构已由[模块 11](../design/xiaoyuan-mail-native-integration/11-desktop-auth-and-session-bridge.md) 定稿；待确认 `dev`/`office` 是否共用 `plugin.mail.{webmailUrl,emailDomain}`、目标企业 IAM `email` 映射，以及目标企业 Coremail 能力清单（`folderRole`、Sent 关联查询、OAB 只读） | 邮件运维团队 / 项目负责人 | **M0 改 `enterprise-config.mjs` 前** |
+| **P1（灰度）** | `040K-Q2`、`040K-Q4`、`040F-Q2` | 真实 Coremail 低频 `ping` 最大免过期时长与 30 天信任 Cookie 静默换 `sid` 行为；随包交付特例的例外依据与审批记录；企业签发组织内容策略默认启用规则集清单 | 邮件运维团队 / 项目负责人 / 策略合规组 | **M2 实测 / 灰度前** |
 | **P2（后续）** | `040-Q2`、`040J-Q1`、`040J-Q2` | M0-B 宿主能力探针结论与后台 `ctx.llm` 配额归属 | 宿主平台组 / 模型治理组 | **Stage 2 升评审稿 / 建包前** |
 | **P2（后续）** | `040-Q3`、`040D-Q1`、`040D-Q2`、`040E-Q1`、`040E-Q2` | `FTS5`/`trigram` 编译支持、附件配额与 DLP、宿主 `conversation.input` 接缝、`devopsWorkbench`/`gitee.read` 只读配额 | DSH 平台组 / 安全合规组 / 插件组 | **Stage 3 升评审稿 / 联调前** |
 | **P2（后续）** | `040G-Q1`、`040G-Q2` | 5 条 `mail.*` 写动作登记与 `contentGate` 单一化；`ContextEgressGate` 确认返回宿主交互协议 | 策略与审计组 / 宿主平台组 | **Stage 4 升评审稿 / 建包前** |
@@ -210,7 +210,7 @@ Stage 2–4 当前均为草案状态，**未通过各自前置门禁并升为评
 | 编号 | 角色 / 阶段 | 标题 | 前置依赖 | 验收映射 |
 | --- | --- | --- | --- | --- |
 | [#1311](https://github.com/hrygo/heluo-forge/issues/1311) | Epic | 小原邮件（Zy-Mail）DSH 原生集成与四阶段重构实施（CORP-DSH-DESIGN-040） | — | 全量统筹 |
-| [#1312](https://github.com/hrygo/heluo-forge/issues/1312) | M0（桌面壳） | 在 forge-desktop 实现 Coremail 隔离登录窗、企业配置声明与内部 IPC 会话桥 | `040K-Q1` | `V1-M0-01` |
+| [#1312](https://github.com/hrygo/heluo-forge/issues/1312) | M0（桌面壳） | 在 forge-desktop 实现 Coremail 隔离登录窗、企业配置声明与内部 IPC 会话桥 | `040K-Q1`/`Q3`、W0 包骨架 | `V1-M0-01` |
 | [#1313](https://github.com/hrygo/heluo-forge/issues/1313) | M1-P（策略前置） | 在 ctx.policy 服务暴露只读内容扫描公开端口（heluo.policy.content-scan.v1） | 策略组评审 | `V1-M1-07` |
 | [#1314](https://github.com/hrygo/heluo-forge/issues/1314) | M1-W0/W1 | 建立 @heluo/forge-plugin-mail 包骨架、TSX+esbuild 构建链与 16 表 STRICT SQLite 存储层 | 无 | `V1-M1-01`、`M9-01/02` |
 | [#1315](https://github.com/hrygo/heluo-forge/issues/1315) | M1-A | 实现 draftDigest、共享 DLP 适配、HTML 净化沙箱、SpamAuthority 与零正文审计 | #1313、#1314 | `V1-M1-02/03/07` |
