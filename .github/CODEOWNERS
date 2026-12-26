@@ -1,2 +1,4 @@
+# 合并到 main 需要至少一位代码所有者批准。
+* @hrygo @miniceM @flyyang @mason-Wang @wangdonghello
 # Protect resident context FinOps gate budget and baseline files (CORP-DSH-DESIGN-042).
 /config/resident-context-*.json @hrygo
