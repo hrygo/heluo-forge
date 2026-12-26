@@ -1,0 +1,289 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { Readable } from 'node:stream';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { apply } from '../../src/index.mjs';
+import { MAIL_ERROR_CODES, MAIL_ERROR_SPECS, toErrorResponse } from '../../src/transport/error-map.mjs';
+import { createFakeTransport } from '../../src/transport/fake.mjs';
+
+const PKG_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const RULE_VER = `sha256:${createHash('sha256').update('rules-v1').digest('hex')}`;
+const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
+
+function createMockCtx({ iamSession, email = addr('alice'), policyState = 'absent' }) {
+  const routes = [];
+  const listeners = new Map();
+  const policy = {
+    contentScanInfo: () => ({
+      schema: 'heluo.policy.content-scan.v1',
+      state: policyState,
+      ruleSetVersion: policyState === 'absent' || policyState === 'verified' ? RULE_VER : null,
+      maxPayloadBytes: 262144,
+    }),
+    scanContent: () => ({
+      schema: 'heluo.policy.content-scan.v1',
+      state: policyState,
+      ruleSetVersion: policyState === 'absent' || policyState === 'verified' ? RULE_VER : null,
+      maxPayloadBytes: 262144,
+      findings: [],
+      hard: [],
+      confirm: [],
+      soft: [],
+      skipped: [],
+      truncated: false,
+    }),
+    redactExcerpt: (v) => String(v ?? '').slice(0, 4) + '…',
+  };
+  const iam = {
+    getSession: () => iamSession.current,
+    getIdentityProfile: () => ({ email }),
+    resolveIdentityProfile: async () => ({ email }),
+  };
+  const ctx = {
+    get(key) {
+      if (key === 'iam') return iam;
+      if (key === 'policy') return policy;
+      if (key === 'credentials') return null;
+      return undefined;
+    },
+    inject(deps, cb) {
+      const scope = { iam, policy, credentials: null, webServer: { register: (r) => { routes.push(r); return () => {}; } } };
+      if (deps.every((d) => scope[d] !== undefined)) cb(scope);
+    },
+    on(event, fn) {
+      listeners.set(event, fn);
+    },
+    emit(event) {
+      listeners.get(event)?.();
+    },
+    effect() {},
+  };
+  return { ctx, routes };
+}
+
+async function invoke(handler, method, path, body = undefined, headers = {}) {
+  const payload = body === undefined ? '' : JSON.stringify(body);
+  const req = Readable.from(payload ? [Buffer.from(payload)] : []);
+  req.method = method;
+  req.url = `/mail/v1${path}`;
+  req.headers = {
+    host: '127.0.0.1:4199',
+    ...(method !== 'GET' ? { 'content-type': 'application/json', 'x-heluo-mail': '1', origin: 'http://127.0.0.1:4199' } : {}),
+    ...headers,
+  };
+  let status = 200;
+  let resHeaders = {};
+  const chunks = [];
+  const res = {
+    writeHead(s, h) {
+      status = s;
+      resHeaders = h ?? {};
+    },
+    end(buf) {
+      if (buf) chunks.push(Buffer.isBuffer(buf) ? buf : Buffer.from(buf));
+    },
+  };
+  await handler(req, res);
+  const text = Buffer.concat(chunks).toString('utf8');
+  return { status, headers: resHeaders, body: text ? JSON.parse(text) : null };
+}
+
+test('V1-M1-05: covers all 15 stable error codes and all 29 /mail/v1 endpoints with FakeTransport', async () => {
+  assert.equal(MAIL_ERROR_CODES.length, 15);
+  for (const code of MAIL_ERROR_CODES) {
+    const mapped = toErrorResponse({ code, message: 'RAW_SECRET_TEXT' });
+    assert.equal(mapped.status, MAIL_ERROR_SPECS[code].status);
+    assert.equal(mapped.body.error.code, code);
+    assert.ok(!JSON.stringify(mapped.body).includes('RAW_SECRET_TEXT'));
+  }
+
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 60_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-001' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-26T08:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+
+  try {
+    // 1. GET /bootstrap (needs-login)
+    const boot0 = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(boot0.status, 200);
+    assert.equal(boot0.body.bound, false);
+    assert.equal(boot0.body.auth.state, 'needs-login');
+
+    // 2. POST /auth/start -> 202 authorizing -> connected
+    const start = await invoke(mounted.handler, 'POST', '/auth/start', {});
+    assert.equal(start.status, 202);
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 3. POST /auth/cancel (idempotent when already connected)
+    const cancelAuth = await invoke(mounted.handler, 'POST', '/auth/cancel', {});
+    assert.equal(cancelAuth.status, 200);
+    assert.equal(cancelAuth.body.auth.state, 'connected');
+
+    const boot1 = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(boot1.body.bound, true);
+    const accId = boot1.body.account.accountId;
+
+    transport.seedFolders(accId, [{ id: 'inbox', name: '收件箱', role: 'inbox', unreadCount: 1 }]);
+    transport.seedMessages(accId, [{
+      serverMid: 'sm1',
+      folderId: 'inbox',
+      fromName: 'Bob',
+      fromAddr: addr('bob'),
+      to: [addr('alice')],
+      subject: 'Welcome',
+      snippet: 'Hi Alice',
+      bodyHtml: '<p>Hi Alice</p><script>alert(1)</script>',
+      isRead: false,
+      receivedAt: '2026-12-26T08:00:00.000Z',
+    }]);
+    transport.seedOab(accId, [{ email: addr('bob'), name: 'Bob', dept: '研发', duty: '工程师', orgOrder: 1 }]);
+
+    // 4-7: sync, folders, messages, message detail
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {})).status, 200);
+    const folders = await invoke(mounted.handler, 'GET', '/folders');
+    assert.equal(folders.body.folders.length, 1);
+    const msgs = await invoke(mounted.handler, 'GET', '/messages?folder=inbox');
+    assert.equal(msgs.body.items.length, 1);
+    const msgId = msgs.body.items[0].id;
+    const detail = await invoke(mounted.handler, 'GET', `/messages/${msgId}`);
+    assert.equal(detail.status, 200);
+    assert.ok(!detail.body.bodyView.sanitizedHtml.includes('<script'));
+
+    // 8-13: drafts CRUD + send
+    const created = await invoke(mounted.handler, 'POST', '/drafts', {
+      kind: 'new',
+      to: [addr('bob')],
+      subject: 'Re',
+      text: 'Reply text',
+    });
+    assert.equal(created.status, 201);
+    const draftId = created.body.draftId;
+    assert.equal((await invoke(mounted.handler, 'GET', '/drafts')).status, 200);
+    assert.equal((await invoke(mounted.handler, 'GET', `/drafts/${draftId}`)).status, 200);
+    const patched = await invoke(mounted.handler, 'PATCH', `/drafts/${draftId}`, {
+      expectedRevision: 1,
+      patch: { text: 'Edited' },
+    });
+    assert.equal(patched.status, 200);
+
+    const draft2 = await invoke(mounted.handler, 'POST', '/drafts', {
+      kind: 'new',
+      to: [addr('bob')],
+      subject: 'Discard',
+      text: 'Bye',
+    });
+    assert.equal((await invoke(mounted.handler, 'POST', `/drafts/${draft2.body.draftId}/cancel`, { expectedRevision: 1 })).status, 200);
+
+    // 25-27: protected recipients
+    assert.equal((await invoke(mounted.handler, 'GET', '/protected-recipients')).status, 200);
+    assert.equal((await invoke(mounted.handler, 'PUT', '/protected-recipients', { expectedVersion: 1, recipients: [addr('bob')] })).status, 200);
+
+    // Trigger confirmation flow (13, 14, 15)
+    const sentConf = await invoke(mounted.handler, 'POST', `/drafts/${draftId}/send`, {
+      expectedRevision: 2,
+      expectedDigest: patched.body.draftDigest,
+      idempotencyKey: 'k_route_1',
+    });
+    assert.equal(sentConf.status, 200);
+    assert.equal(sentConf.body.kind, 'confirmation');
+    const confId = sentConf.body.confirmationId;
+
+    const confirmed = await invoke(mounted.handler, 'POST', `/confirmations/${confId}/confirm`, {
+      expectedDigest: patched.body.draftDigest,
+      idempotencyKey: 'k_route_1',
+    });
+    assert.equal(confirmed.status, 202);
+    const jobId = confirmed.body.sendJobId;
+
+    assert.equal((await invoke(mounted.handler, 'POST', `/confirmations/${confId}/cancel`, {})).status, 200);
+
+    // 16-19: send-jobs list, detail, cancel, reconcile
+    assert.equal((await invoke(mounted.handler, 'GET', '/send-jobs')).status, 200);
+    assert.equal((await invoke(mounted.handler, 'GET', `/send-jobs/${jobId}`)).status, 200);
+    assert.equal((await invoke(mounted.handler, 'POST', `/send-jobs/${jobId}/cancel`, {})).status, 200);
+    // Reconcile on cancelled returns 409 STALE_REVISION
+    assert.equal((await invoke(mounted.handler, 'POST', `/send-jobs/${jobId}/reconcile`, {})).status, 409);
+
+    assert.equal((await invoke(mounted.handler, 'POST', '/protected-recipients/reset', { confirm: true })).status, 200);
+
+    // 20-24: contacts suggest, bindings CRUD, oab sync
+    assert.equal((await invoke(mounted.handler, 'POST', '/contacts/oab/sync', {})).status, 200);
+    const suggest = await invoke(mounted.handler, 'GET', '/contacts/suggest?query=bob');
+    assert.equal(suggest.status, 200);
+    assert.equal(suggest.headers['cache-control'], 'no-store');
+    assert.equal((await invoke(mounted.handler, 'PUT', '/contact-bindings', { displayName: '鲍勃', email: addr('bob') })).status, 200);
+    assert.equal((await invoke(mounted.handler, 'GET', '/contact-bindings')).status, 200);
+    assert.equal((await invoke(mounted.handler, 'DELETE', `/contact-bindings/${encodeURIComponent('鲍勃')}`)).status, 200);
+
+    // 28-29: settings get/patch (reject DLP toggle!)
+    assert.equal((await invoke(mounted.handler, 'GET', '/settings')).status, 200);
+    assert.equal((await invoke(mounted.handler, 'PATCH', '/settings', { undoDelayMs: 3000 })).status, 200);
+    assert.equal((await invoke(mounted.handler, 'PATCH', '/settings', { dlpEnabled: false })).status, 400);
+
+    // Cross-account isolation / missing object returns 404
+    assert.equal((await invoke(mounted.handler, 'GET', '/drafts/nonexistent')).status, 404);
+
+    // Reject client privilege override keys
+    assert.equal((await invoke(mounted.handler, 'POST', '/drafts', { accountId: 'acc_evil', kind: 'new', to: [] })).status, 400);
+
+    // IAM denied blocks access immediately
+    iamSession.current = { status: 'signed-out', signedIn: false };
+    assert.equal((await invoke(mounted.handler, 'GET', '/bootstrap')).status, 401);
+  } finally {
+    mounted.teardown();
+  }
+});
+
+test('V1-M1-01/07 static guards: zero @heluo/forge-core-policy imports, scoped CSS, zero bare colors, exact base gate', () => {
+  const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.private, true);
+  assert.equal(pkg.dependencies, undefined);
+  assert.ok(!pkg.files.includes('dev'));
+  assert.ok(!JSON.stringify(pkg).includes('@heluo/forge-core-policy'));
+
+  const patch = readFileSync(join(PKG_ROOT, 'cordis.patch.yml'), 'utf8');
+  assert.ok(patch.includes('heluo-mail-gate'));
+  assert.ok(patch.includes("'forgeEnterpriseBase@0.1.0': true"));
+
+  const clientTs = readFileSync(join(PKG_ROOT, 'src/client.ts'), 'utf8');
+  assert.ok(clientTs.includes('SETTINGS_SECTION_ORDER = 58'));
+  assert.ok(!clientTs.includes('ctx.tools.register'));
+
+  // Walk src/ and lib/ ensuring zero @heluo/forge-core-policy references.
+  const walkFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const p = join(dir, entry.name);
+    return entry.isDirectory() ? walkFiles(p) : [p];
+  });
+  for (const file of [...walkFiles(join(PKG_ROOT, 'src')), ...walkFiles(join(PKG_ROOT, 'lib'))]) {
+    const content = readFileSync(file, 'utf8');
+    assert.ok(!content.includes('@heluo/forge-core-policy'), `forbidden policy import in ${file}`);
+  }
+
+  // CSS scoping and zero bare hex/rgb colors.
+  const cssDir = join(PKG_ROOT, 'src/ui/styles');
+  for (const name of readdirSync(cssDir).filter((n) => n.endsWith('.css'))) {
+    const css = readFileSync(join(cssDir, name), 'utf8');
+    assert.ok(!/#[0-9a-fA-F]{3,8}\b/u.test(css), `bare hex color in ${name}`);
+    assert.ok(!/\brgba?\(/iu.test(css), `bare rgb/rgba color in ${name}`);
+    assert.ok(!/\b100v[wh]\b/iu.test(css), `forbidden viewport unit in ${name}`);
+    assert.ok(css.includes('.fmail-root') || css.includes('.fmail-settings'), `unscoped CSS in ${name}`);
+  }
+});

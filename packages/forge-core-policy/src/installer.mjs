@@ -4,6 +4,7 @@ import { createObservationRuntime } from './observe.mjs';
 
 import { compileCatalog, decideAction, PolicyCatalogError } from './catalog.mjs';
 import { compileContentRules } from './content-rules.mjs';
+import { createContentScanService } from './content-scan.mjs';
 import { isExpertEgressAction } from './classify.mjs';
 import { createConfirmationGateway } from './confirm.mjs';
 import { createGate } from './gate.mjs';
@@ -365,6 +366,8 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
     });
   };
 
+  const contentScan = createContentScanService({ org, contentRules });
+
   const service = Object.freeze({
     catalog,
     actions: () => [...catalog.keys()],
@@ -393,6 +396,9 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
     policyVersion: () => (org.state === 'verified' ? org.policyVersion : 'builtin'),
     mode: () => (org.state === 'verified' ? 'managed' : 'personal'),
     contentRuleIds: () => contentRules.map((rule) => rule.id),
+    contentScanInfo: () => contentScan.contentScanInfo(),
+    scanContent: (payloads) => contentScan.scanContent(payloads),
+    redactExcerpt: (value) => contentScan.redactExcerpt(value),
     setAuditSink: (sink) => audit.setSink(sink),
     auditRecords: () => (memorySink === undefined ? [] : memorySink.records()),
     auditGaps: () => audit.gaps(),

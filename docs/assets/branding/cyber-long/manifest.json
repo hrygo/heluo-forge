@@ -799,6 +799,11 @@
       "sha256": "905784a5678b3036688d80d773201559cd46788425ba3c4bf259d8f826e30b6c"
     },
     {
+      "path": "components/forge-mail-symbol.svg",
+      "bytes": 309,
+      "sha256": "391912a53e3da39a43d2f2598429927ca0d29feb01781ca9919e9a872f6ea9fd"
+    },
+    {
       "path": "components/forge-market-app-icon.png",
       "bytes": 34945,
       "sha256": "2e086586d9cbe6832dbafbd04ecb436e4b190b1686e58dcb475ba4fc280d0f01"

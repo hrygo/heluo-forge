@@ -15,8 +15,8 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-26 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 当前仓库尚未建立 `@heluo/forge-plugin-mail` 实现包、无桌面壳 Coremail 融合登录桥、无邮件测试执行结果。本文件为 Stage 1（V1.0）唯一实施合同，不构成实现或验收通过证据。 |
-| 模块状态 | 规划 |
+| 门禁 | 已落地 `@heluo/forge-plugin-mail` Stage 1 实现包、M1-P `ctx.policy` 公开内容扫描端口、`services/forge-desktop` Coremail 融合登录桥与 `plugin.mail.*` 发布配置链；本地离线与模拟契约测试已通过，真实企业 IAM 与 Coremail 实机联调待验。 |
+| 模块状态 | 本地实现与离线验收通过（企业实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、`@heluo/forge-core-policy` 当前内容规则引擎（`content-rules.mjs`、`org-policy.mjs`，作为策略服务实现依据；邮件插件只经公开 `ctx.policy` 服务消费）、`@heluo/forge-plugin-skills-manager` 前端 TSX + `esbuild` 单文件打包工程范式。
 >

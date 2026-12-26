@@ -66,6 +66,9 @@
         "docs": {
           "$ref": "#/$defs/docs"
         },
+        "mail": {
+          "$ref": "#/$defs/mail"
+        },
         "telemetry": {
           "$ref": "#/$defs/telemetry"
         }
@@ -678,6 +681,21 @@
             }
           },
           "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "mail": {
+      "type": "object",
+      "description": "小原邮件：企业 Coremail 固定服务地址与邮箱域名后缀（@heluo/forge-plugin-mail）",
+      "properties": {
+        "webmailUrl": {
+          "type": "string",
+          "description": "企业 Coremail 服务根地址（https://，不含账号、查询串或片段）；唯一 Origin 白名单；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-mail 时必填"
+        },
+        "emailDomain": {
+          "type": "string",
+          "description": "企业邮箱 @ 后域名后缀（小写规范化域名，不含前导 @、空白或路径）；用于校验 IAM UserInfo email；deploy/build.json 的 build.desktopExtensions 列有 forge-plugin-mail 时必填"
         }
       },
       "additionalProperties": false

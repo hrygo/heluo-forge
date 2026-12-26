@@ -1,0 +1,146 @@
+.fmail-root .fmail-compose-panel {
+  position: absolute;
+  inset: 16px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--fmail-border);
+  border-radius: var(--fmail-radius);
+  background: var(--fmail-surface);
+  overflow: hidden;
+}
+
+.fmail-root .fmail-compose-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--fmail-border);
+}
+
+.fmail-root .fmail-compose-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--fmail-border);
+}
+
+.fmail-root .fmail-field-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.fmail-root .fmail-field-label {
+  width: 56px;
+  flex-shrink: 0;
+  padding-top: 6px;
+  font-size: 12px;
+  color: var(--fmail-text-muted);
+}
+
+.fmail-root .fmail-input,
+.fmail-root .fmail-select,
+.fmail-settings .fmail-input {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--fmail-radius-sm);
+  border: 1px solid var(--fmail-border);
+  background: var(--fmail-bg);
+  color: var(--fmail-text);
+  font-size: 13px;
+}
+
+.fmail-root .fmail-compose-textarea {
+  flex: 1;
+  min-height: 160px;
+  padding: 14px;
+  border: none;
+  resize: none;
+  background: var(--fmail-bg);
+  color: var(--fmail-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.fmail-root .fmail-compose-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--fmail-border);
+}
+
+.fmail-root .fmail-picker {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.fmail-root .fmail-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  padding: 4px;
+  border: 1px solid var(--fmail-border);
+  border-radius: var(--fmail-radius-sm);
+  background: var(--fmail-bg);
+}
+
+.fmail-root .fmail-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--fmail-surface-subtle);
+  border: 1px solid var(--fmail-border);
+}
+
+.fmail-root .fmail-chip-input {
+  flex: 1;
+  min-width: 140px;
+  border: none;
+  background: transparent;
+  color: var(--fmail-text);
+  font-size: 13px;
+  padding: 2px 4px;
+}
+
+.fmail-root .fmail-suggest-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  margin-top: 4px;
+  max-height: 240px;
+  overflow: auto;
+  z-index: 30;
+  border: 1px solid var(--fmail-border);
+  border-radius: var(--fmail-radius-sm);
+  background: var(--fmail-surface);
+}
+
+.fmail-root .fmail-suggest-item {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: none;
+  border-bottom: 1px solid var(--fmail-border);
+  background: transparent;
+  color: var(--fmail-text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fmail-root .fmail-suggest-item[data-active="true"],
+.fmail-root .fmail-suggest-item:hover {
+  background: var(--fmail-surface-subtle);
+}

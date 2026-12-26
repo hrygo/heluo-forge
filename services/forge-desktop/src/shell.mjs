@@ -7,6 +7,7 @@ import { closeAction } from './lifecycle.mjs';
 import { silentShellLog } from './log.mjs';
 import { assertBindHost } from './loopback.mjs';
 import { createPowerMonitor } from './power-monitor.mjs';
+import { readEnterpriseConfig } from './enterprise-config-file.mjs';
 import { createAssetVerifier } from './shell/asset-verifier.mjs';
 import { createContextActionController } from './shell/context-action-controller.mjs';
 import { createShellContext } from './shell/context.mjs';
@@ -89,7 +90,10 @@ export function startShell(electron, options) {
     ? (iamSession ??= createIamSession(electron, {
       metaPath: iamSessionMetaPath,
       now: () => now().getTime(),
-      onEvent: ({ type, ...detail }) => log.info('iam.session', { event: type, ...detail }),
+      onEvent: ({ type, ...detail }) => {
+        log.info('iam.session', { event: type, ...detail });
+        if (type === 'released') coremailLogin?.abortAll();
+      },
     }))
     : null);
   const iamSessionLifecycle = {
@@ -176,6 +180,57 @@ export function startShell(electron, options) {
   // Until the shell is assembled every ask is refused as unavailable; after that it is the trusted open's to judge.
   options.iamChannel?.serve((request) => loadTrustedOpen().then((service) => service.open(request)));
 
+  // Coremail fusion login bridge (CORP-DSH-DESIGN-040K §4): loaded lazily on first request.
+  let coremailLogin = null;
+  let coremailLoginLoading = null;
+  let coremailConfig = null;
+  function loadCoremailConfigFromAssets() {
+    if (coremailConfig !== null) return Promise.resolve(coremailConfig);
+    return verifiedAssets.verify()
+      .then((assets) => {
+        const read = readEnterpriseConfig(assets.directory);
+        const mail = read.status === 'ok' ? read.value.config.mail : null;
+        if (mail && typeof mail.webmailUrl === 'string' && typeof mail.emailDomain === 'string') {
+          coremailConfig = { webmailUrl: mail.webmailUrl, emailDomain: mail.emailDomain };
+          options.onCoremailConfig?.(coremailConfig);
+        }
+        return coremailConfig;
+      })
+      .catch(() => null);
+  }
+  function loadCoremailLogin() {
+    if (coremailLoginLoading !== null) return coremailLoginLoading;
+    const loading = import('./coremail-login.mjs').then(({ createDesktopCoremailLogin }) => {
+      coremailLogin = createDesktopCoremailLogin(electron, {
+        getConfig: () => coremailConfig,
+        owner: () => context.ui.window,
+        platform,
+        windowIcon: options.windowIcon,
+        onEvent: ({ type, ...detail }) => log.info('coremail.login', { event: type, ...detail }),
+      });
+      return coremailLogin;
+    });
+    coremailLoginLoading = loading.catch((error) => {
+      coremailLoginLoading = null;
+      throw error;
+    });
+    return coremailLoginLoading;
+  }
+  options.coremailChannel?.serve({
+    async authenticate(request) {
+      await loadCoremailConfigFromAssets();
+      const service = await loadCoremailLogin();
+      return service.authenticate(request);
+    },
+    async abort(accountHash) {
+      coremailLogin?.abort(accountHash);
+    },
+    async clearPartition(accountHash) {
+      const service = await loadCoremailLogin();
+      return service.clearPartition(accountHash);
+    },
+  });
+
   // The shell's state, one group per controller: a controller writes only its own group and asks the owner for any other change.
   const context = createShellContext({
     platform,
@@ -201,7 +256,7 @@ export function startShell(electron, options) {
   const probeIam = options.probeIam ?? (async (url) => (await import('./iam-probe.mjs')).probeIam(url));
   // What one controller may ask of another: the same functions by name, whoever owns them.
   const bridge = {};
-  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, iamSession: iamSessionLifecycle, environment, verifiedAssets, probeIam, timing, bridge };
+  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, coremailLogin: { abortAll: () => coremailLogin?.abortAll() }, iamSession: iamSessionLifecycle, environment, verifiedAssets, probeIam, timing, bridge };
   // The controllers, each made with the same shared dependencies; what each one returns is what the others may ask of it.
   Object.assign(bridge,
     createLifecycleController(shared),

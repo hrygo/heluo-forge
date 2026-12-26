@@ -30,6 +30,7 @@ import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { createRuntimePidStore } from './runtime-pid.mjs';
 import { createIamChannel } from './iam-channel.mjs';
+import { createCoremailChannel } from './coremail-channel.mjs';
 import { createNotifyChannel } from './notify-channel.mjs';
 import { desktopTelemetry } from './telemetry/index.mjs';
 import { startShell } from './shell.mjs';
@@ -153,6 +154,8 @@ function profileDirectory(env) {
 
 let telemetry;
 let iamChannel;
+let coremailChannel;
+let coremailEmailDomain = null;
 let notifyChannel;
 /**
  * The shell's profile process: this app's binary as Node, running the embedded
@@ -171,6 +174,7 @@ function spawnProfile(env) {
     });
     telemetry?.attach(child);
     iamChannel?.attach(child);
+    coremailChannel?.attach(child);
     notifyChannel?.attach(child);
     return {
       pid: child.pid,
@@ -361,11 +365,19 @@ async function main() {
     });
   }
   iamChannel = createIamChannel({ onEvent: ({ code }) => SHELL_LOG.warn('iam.channel', { code }) });
+  coremailChannel = createCoremailChannel({
+    getEmailDomain: () => coremailEmailDomain,
+    onEvent: ({ code }) => SHELL_LOG.warn('coremail.channel', { code }),
+  });
   notifyChannel = createNotifyChannel({ onEvent: ({ code }) => SHELL_LOG.warn('notify.channel', { code }) });
   await startShell(electron, {
     telemetry,
     iamChannel,
+    coremailChannel,
     notifyChannel,
+    onCoremailConfig: (mailConfig) => {
+      coremailEmailDomain = typeof mailConfig?.emailDomain === 'string' ? mailConfig.emailDomain : null;
+    },
     platform: process.platform,
     assetsCandidates,
     markerPath: join(USER_DATA, 'first-run.json'),

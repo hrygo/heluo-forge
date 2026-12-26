@@ -1,0 +1,215 @@
+/**
+ * SQLite store lifecycle for `@heluo/forge-plugin-mail` using Node's built-in `node:sqlite`.
+ */
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+import { ACCOUNT_PURGE_ORDER, SCHEMA_V1_DDL, SCHEMA_VERSION } from './migrations.mjs';
+
+export class MailStoreError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'MailStoreError';
+    this.code = code;
+  }
+}
+
+const txDepthMap = new WeakMap();
+
+/**
+ * Format an epoch millisecond timestamp as fixed-width ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SS.sssZ`).
+ */
+export function toIsoUtc(ms = Date.now()) {
+  return new Date(ms).toISOString();
+}
+
+/**
+ * Open (or create) the plugin SQLite database and apply required PRAGMAs.
+ *
+ * @param {string} dbPath file path or `:memory:`
+ * @returns {DatabaseSync}
+ */
+export function openMailDatabase(dbPath) {
+  if (dbPath !== ':memory:') {
+    mkdirSync(dirname(dbPath), { recursive: true });
+  }
+  const db = new DatabaseSync(dbPath);
+  if (dbPath !== ':memory:') {
+    db.exec('PRAGMA journal_mode = WAL;');
+  }
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA synchronous = NORMAL;');
+  migrateDatabase(db);
+  return db;
+}
+
+/**
+ * Run a synchronous function inside a `BEGIN IMMEDIATE` transaction.
+ * Supports safe nesting via savepoints so domain helpers compose atomically.
+ *
+ * @template T
+ * @param {DatabaseSync} db
+ * @param {() => T} fn
+ * @returns {T}
+ */
+export function withImmediateTransaction(db, fn) {
+  const depth = txDepthMap.get(db) ?? 0;
+  if (depth === 0) {
+    db.exec('BEGIN IMMEDIATE;');
+    txDepthMap.set(db, 1);
+    try {
+      const result = fn();
+      db.exec('COMMIT;');
+      return result;
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK;');
+      } catch {
+        // Preserve original error.
+      }
+      throw error;
+    } finally {
+      txDepthMap.set(db, 0);
+    }
+  }
+  const savepoint = `fmail_sp_${depth}`;
+  db.exec(`SAVEPOINT ${savepoint};`);
+  txDepthMap.set(db, depth + 1);
+  try {
+    const result = fn();
+    db.exec(`RELEASE SAVEPOINT ${savepoint};`);
+    return result;
+  } catch (error) {
+    try {
+      db.exec(`ROLLBACK TO SAVEPOINT ${savepoint};`);
+      db.exec(`RELEASE SAVEPOINT ${savepoint};`);
+    } catch {
+      // Preserve original error.
+    }
+    throw error;
+  } finally {
+    txDepthMap.set(db, depth);
+  }
+}
+
+/**
+ * Read `schema_version` from `mail_meta`, apply forward migrations idempotently,
+ * and reject databases created by a newer schema version.
+ *
+ * @param {DatabaseSync} db
+ * @returns {number}
+ */
+export function migrateDatabase(db) {
+  return withImmediateTransaction(db, () => {
+    const metaExists = db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mail_meta'",
+    ).get();
+
+    let currentVersion = 0;
+    if (metaExists) {
+      const row = db.prepare("SELECT value FROM mail_meta WHERE key = 'schema_version'").get();
+      if (row !== undefined) {
+        const parsed = Number(row.value);
+        if (!Number.isSafeInteger(parsed) || parsed < 0 || String(parsed) !== String(row.value)) {
+          throw new MailStoreError('MAIL_SCHEMA_VERSION_UNSUPPORTED', 'unsupported mail schema version');
+        }
+        currentVersion = parsed;
+      }
+    }
+
+    if (currentVersion > SCHEMA_VERSION) {
+      throw new MailStoreError(
+        'MAIL_SCHEMA_VERSION_UNSUPPORTED',
+        `database schema version ${currentVersion} is newer than supported ${SCHEMA_VERSION}`,
+      );
+    }
+
+    if (currentVersion < 1) {
+      db.exec(SCHEMA_V1_DDL);
+      db.prepare(
+        "INSERT INTO mail_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      ).run(String(SCHEMA_VERSION));
+    } else {
+      // Ensure idempotency even if called on an already migrated v1 DB.
+      db.exec(SCHEMA_V1_DDL);
+    }
+
+    return SCHEMA_VERSION;
+  });
+}
+
+/**
+ * Atomically ensure an `account_binding`, its default `ready` empty protected
+ * recipient policy (`version = 1`), and default `mail_settings` row.
+ */
+export function ensureAccountBinding(db, { accountId, employeeScope, mailboxEmail, nowIso = toIsoUtc() }) {
+  return withImmediateTransaction(db, () => {
+    const normalizedEmail = String(mailboxEmail).trim().toLowerCase();
+    const existing = db.prepare('SELECT account_id, active FROM account_binding WHERE account_id = ?').get(accountId);
+    if (!existing) {
+      db.prepare(
+        `INSERT INTO account_binding (account_id, employee_scope, mailbox_email, bound_at, active, unbound_at)
+         VALUES (?, ?, ?, ?, 1, NULL)`,
+      ).run(accountId, employeeScope, normalizedEmail, nowIso);
+    } else if (existing.active !== 1) {
+      db.prepare(
+        'UPDATE account_binding SET active = 1, unbound_at = NULL, mailbox_email = ?, bound_at = ? WHERE account_id = ?',
+      ).run(normalizedEmail, nowIso, accountId);
+    }
+
+    db.prepare(
+      `INSERT OR IGNORE INTO mail_protected_policy (account_id, status, version, recipients_json, updated_at)
+       VALUES (?, 'ready', 1, '[]', ?)`,
+    ).run(accountId, nowIso);
+
+    db.prepare(
+      `INSERT OR IGNORE INTO mail_settings (account_id, sync_interval_sec, oab_sync_interval_sec, undo_delay_ms, updated_at)
+       VALUES (?, 60, 21600, 4500, ?)`,
+    ).run(accountId, nowIso);
+
+    return db.prepare('SELECT * FROM account_binding WHERE account_id = ?').get(accountId);
+  });
+}
+
+/**
+ * Soft-unbind an account without deleting historical mail/draft/evidence records.
+ */
+export function softUnbindAccount(db, accountId, nowIso = toIsoUtc()) {
+  return withImmediateTransaction(db, () => {
+    const res = db.prepare(
+      'UPDATE account_binding SET active = 0, unbound_at = ? WHERE account_id = ?',
+    ).run(nowIso, accountId);
+    return { updated: Number(res.changes ?? 0) > 0 };
+  });
+}
+
+/**
+ * Permanently purge one account's local rows in strict 14-step reverse-topological
+ * order inside one `BEGIN IMMEDIATE` transaction. Preserves `mail_audit_event`
+ * unless `deleteAudit: true` is explicitly requested.
+ */
+export function purgeAccountData(db, accountId, { deleteAudit = false } = {}) {
+  return withImmediateTransaction(db, () => {
+    const deleted = {};
+    for (const table of ACCOUNT_PURGE_ORDER) {
+      const res = db.prepare(`DELETE FROM ${table} WHERE account_id = ?`).run(accountId);
+      deleted[table] = Number(res.changes ?? 0);
+    }
+    if (deleteAudit) {
+      const res = db.prepare('DELETE FROM mail_audit_event WHERE account_id = ?').run(accountId);
+      deleted.mail_audit_event = Number(res.changes ?? 0);
+    }
+    return deleted;
+  });
+}
+
+/**
+ * Close the database cleanly.
+ */
+export function closeMailDatabase(db) {
+  if (db && typeof db.close === 'function') {
+    db.close();
+  }
+}

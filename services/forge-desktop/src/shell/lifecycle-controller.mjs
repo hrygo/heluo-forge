@@ -15,7 +15,7 @@
 import { failureRecord } from '../diagnostic.mjs';
 import { TITLE, guidanceFor } from './messages.mjs';
 
-export function createLifecycleController({ electron, options, context, log, now, record, iamLogin, environment, timing, bridge }) {
+export function createLifecycleController({ electron, options, context, log, now, record, iamLogin, coremailLogin, environment, timing, bridge }) {
   const { app } = electron;
 
   async function waitBounded(pending) {
@@ -48,6 +48,7 @@ export function createLifecycleController({ electron, options, context, log, now
     context.lifecycle.powerMonitor?.dispose();
     context.lifecycle.powerMonitor = null;
     environment.stopLoginEnvRefresh();
+    coremailLogin?.abortAll();
     await iamLogin.cancel();
     // The service was asked to leave already, or it has left. The user is not
     // kept waiting on it: after `failureStopWaitMs` the failure is shown anyway.
@@ -99,6 +100,7 @@ export function createLifecycleController({ electron, options, context, log, now
     context.lifecycle.powerMonitor?.dispose();
     context.lifecycle.powerMonitor = null;
     environment.stopLoginEnvRefresh();
+    coremailLogin?.abortAll();
     await iamLogin.cancel();
     if (finishing !== null) {
       try {

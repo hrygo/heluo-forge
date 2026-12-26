@@ -1,0 +1,225 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test from 'node:test';
+
+import { appendAuditEvent } from '../../src/domain/audit.mjs';
+import { canonicalizeJcs, computeDraftDigest } from '../../src/domain/digest.mjs';
+import { evaluateDraftDlp } from '../../src/domain/dlp.mjs';
+import { SANDBOX_CSP, sanitizeEmailHtml } from '../../src/domain/html-sanitizer.mjs';
+import { classifySpamState, SPAM_RULE_VERSION } from '../../src/domain/spam-authority.mjs';
+import { closeMailDatabase, openMailDatabase } from '../../src/store/sqlite.mjs';
+
+const FAKE_RULE_VERSION = `sha256:${createHash('sha256').update('v1').digest('hex')}`;
+
+function mockPolicy({ state = 'verified', maxPayloadBytes = 262144, scanResult = null, throwOnScan = false } = {}) {
+  return {
+    contentScanInfo() {
+      return {
+        schema: 'heluo.policy.content-scan.v1',
+        state,
+        ruleSetVersion: state === 'verified' || state === 'absent' ? FAKE_RULE_VERSION : null,
+        maxPayloadBytes,
+      };
+    },
+    scanContent() {
+      if (throwOnScan) throw new Error('internal boom');
+      return scanResult ?? {
+        schema: 'heluo.policy.content-scan.v1',
+        state,
+        ruleSetVersion: state === 'verified' || state === 'absent' ? FAKE_RULE_VERSION : null,
+        maxPayloadBytes,
+        findings: [],
+        hard: [],
+        confirm: [],
+        soft: [],
+        skipped: [],
+        truncated: false,
+      };
+    },
+    redactExcerpt(value) {
+      const s = String(value ?? '');
+      return s.length <= 8 ? '***' : `${s.slice(0, 4)}…${s.slice(-4)}`;
+    },
+  };
+}
+
+const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
+
+test('digest.mjs produces deterministic RFC 8785 JCS SHA-256 vectors with NFC and LF normalization', () => {
+  assert.equal(canonicalizeJcs({ b: 1, a: 2, c: [true, -0, null] }), '{"a":2,"b":1,"c":[true,0,null]}');
+
+  const d1 = computeDraftDigest({
+    employeeScope: 'iss:emp1',
+    accountId: 'acc_1',
+    from: ` ${addr('Alice', 'Corp.Example')} `,
+    to: [addr('Bob', 'Corp.Example')],
+    cc: [],
+    bcc: [],
+    subject: 'cafe\u0301',
+    text: 'line1\r\nline2\rline3',
+    kind: 'new',
+  });
+  const d2 = computeDraftDigest({
+    employeeScope: 'iss:emp1',
+    accountId: 'acc_1',
+    from: addr('alice'),
+    to: [addr('bob')],
+    cc: [],
+    bcc: [],
+    subject: 'caf\u00e9',
+    text: 'line1\nline2\nline3',
+    kind: 'new',
+  });
+  assert.match(d1, /^sha256:[0-9a-f]{64}$/u);
+  assert.equal(d1, d2);
+});
+
+test('dlp.mjs fails closed across missing, invalid, unavailable, skipped, truncated, budget, and exception states', () => {
+  assert.equal(evaluateDraftDlp({ policy: null, subject: 'hi', text: 'ok' }).code, 'SAFETY_UNAVAILABLE');
+  assert.equal(evaluateDraftDlp({ policy: mockPolicy({ state: 'invalid' }), subject: 'hi', text: 'ok' }).code, 'SAFETY_UNAVAILABLE');
+  assert.equal(evaluateDraftDlp({ policy: mockPolicy({ state: 'unavailable' }), subject: 'hi', text: 'ok' }).code, 'SAFETY_UNAVAILABLE');
+  assert.equal(evaluateDraftDlp({ policy: mockPolicy({ throwOnScan: true }), subject: 'hi', text: 'ok' }).code, 'SAFETY_UNAVAILABLE');
+  assert.equal(evaluateDraftDlp({ policy: mockPolicy({ maxPayloadBytes: 10 }), subject: '123456', text: '78901' }).code, 'SAFETY_UNAVAILABLE');
+
+  for (const reason of ['binary-skipped', 'truncated', 'redaction-unknown']) {
+    const res = evaluateDraftDlp({
+      policy: mockPolicy({
+        scanResult: {
+          state: 'verified',
+          ruleSetVersion: FAKE_RULE_VERSION,
+          hard: [],
+          confirm: [],
+          soft: [],
+          skipped: [{ field: 'text', reason }],
+          truncated: reason === 'truncated',
+        },
+      }),
+      subject: 's',
+      text: 't',
+    });
+    assert.equal(res.outcome, 'unavailable');
+    assert.equal(res.code, 'SAFETY_UNAVAILABLE');
+  }
+
+  const hard = evaluateDraftDlp({
+    policy: mockPolicy({
+      scanResult: {
+        state: 'verified',
+        ruleSetVersion: FAKE_RULE_VERSION,
+        hard: [{ rule: 'BUILTIN-PRIVATE-KEY', severity: 'hard', field: 'text', excerpt: '----…----' }],
+        confirm: [],
+        soft: [],
+        skipped: [],
+        truncated: false,
+      },
+    }),
+    subject: 's',
+    text: 't',
+  });
+  assert.equal(hard.outcome, 'block');
+  assert.equal(hard.code, 'DLP_BLOCKED');
+
+  const confirm = evaluateDraftDlp({
+    policy: mockPolicy({
+      scanResult: {
+        state: 'absent',
+        ruleSetVersion: FAKE_RULE_VERSION,
+        hard: [],
+        confirm: [{ rule: 'BUILTIN-TOKEN', severity: 'confirm', field: 'text', excerpt: 'sk-1…WXYZ' }],
+        soft: [{ rule: 'BUILTIN-ENV-FILE', severity: 'soft', field: 'text', excerpt: '***' }],
+        skipped: [],
+        truncated: false,
+      },
+    }),
+    subject: 's',
+    text: 't',
+  });
+  assert.equal(confirm.outcome, 'confirm_required');
+  assert.equal(confirm.code, 'DLP_CONFIRM_REQUIRED');
+  assert.equal(confirm.softCounts['BUILTIN-ENV-FILE'], 1);
+  assert.equal(confirm.confirmFindings[0].excerpt, 'sk-1…WXYZ');
+});
+
+test('html-sanitizer.mjs uses parse5 AST to strip XSS/meta, inject single CSP, disable links, and block remote images', () => {
+  const malicious = `
+    <html><head>
+      <meta http-equiv="Content-Security-Policy" content="default-src *">
+      <meta http-equiv="refresh" content="0;url=https://evil.example">
+      <style>body { background: url(https://evil.example/track.png); }</style>
+    </head><body>
+      <script>alert(1)</script>
+      <svg><script>alert(2)</script></svg>
+      <p onclick="alert(3)" style="color:#111;background-image:url(https://evil.example/x);font-size:14px">Hello</p>
+      <a href="https://evil.example" target="_blank">Click me</a>
+      <img src="https://evil.example/pixel.png" alt="Logo" onerror="alert(4)" />
+    </body></html>
+  `;
+  const clean = sanitizeEmailHtml(malicious);
+  assert.equal((clean.match(/http-equiv="Content-Security-Policy"/giu) ?? []).length, 1);
+  assert.ok(clean.includes(SANDBOX_CSP));
+  assert.ok(!clean.includes('<script'));
+  assert.ok(!clean.includes('<svg'));
+  assert.ok(!clean.includes('onclick'));
+  assert.ok(!clean.includes('onerror'));
+  assert.ok(!clean.includes('href='));
+  assert.ok(!clean.includes('src='));
+  assert.ok(!clean.includes('url('));
+  assert.ok(!clean.includes('refresh'));
+  assert.ok(clean.includes('data-fmail-blocked-link="1"'));
+  assert.ok(clean.includes('data-fmail-blocked-img="1"'));
+  assert.ok(clean.includes('color: #111'));
+  assert.ok(clean.includes('font-size: 14px'));
+});
+
+test('SpamAuthority enforces deterministic role/classifier rules with zero Bayes', () => {
+  assert.deepEqual(classifySpamState({ folderRole: 'spam', supportsFolderRole: true }), {
+    spamState: 'spam',
+    spamSource: 'folder_role',
+    spamRuleVersion: SPAM_RULE_VERSION,
+  });
+  assert.deepEqual(classifySpamState({ folderRole: 'inbox', supportsFolderRole: true }), {
+    spamState: 'clean',
+    spamSource: 'folder_role',
+    spamRuleVersion: SPAM_RULE_VERSION,
+  });
+  assert.deepEqual(classifySpamState({ folderRole: 'inbox', supportsFolderRole: false }), {
+    spamState: 'unknown',
+    spamSource: 'none',
+    spamRuleVersion: SPAM_RULE_VERSION,
+  });
+  assert.deepEqual(classifySpamState({ folderRole: 'inbox', serverSpamState: 'spam', supportsFolderRole: true }), {
+    spamState: 'spam',
+    spamSource: 'server_classifier',
+    spamRuleVersion: SPAM_RULE_VERSION,
+  });
+});
+
+test('audit.mjs rejects disallowed fields and email addresses inside metadata tokens', () => {
+  const db = openMailDatabase(':memory:');
+  try {
+    assert.throws(() => appendAuditEvent(db, {
+      accountId: 'acc_1',
+      actorEvent: 'user',
+      action: 'draft.create',
+      outcome: 'ok',
+      subject: 'secret subject',
+    }));
+    assert.throws(() => appendAuditEvent(db, {
+      accountId: 'acc_1',
+      actorEvent: 'user',
+      action: 'draft.create',
+      outcome: 'ok',
+      code: addr('bob'),
+    }));
+    appendAuditEvent(db, {
+      accountId: 'acc_1',
+      actorEvent: 'user',
+      action: 'draft.create',
+      outcome: 'ok',
+      count: 2,
+    });
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM mail_audit_event').get().c, 1);
+  } finally {
+    closeMailDatabase(db);
+  }
+});

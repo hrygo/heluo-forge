@@ -1,0 +1,133 @@
+/**
+ * Bounded read-only reconciliation for `sent_unknown` jobs (`SentReconciler`).
+ *
+ * Strictly NEVER calls `DeliveryPort`.
+ * Enforces single-in-flight per account, 5-minute cooldown, and 30s timeout.
+ * Only strong unique evidence (`serverMessageId`) transitions `sent_unknown -> sent`.
+ */
+import { MailError } from '../transport/error-map.mjs';
+import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
+import { appendAuditEvent } from './audit.mjs';
+
+const COOLDOWN_MS = 5 * 60 * 1000;
+const RECONCILE_TIMEOUT_MS = 30_000;
+const inFlightByAccount = new Set();
+
+function withTimeout(promise, ms) {
+  let timer;
+  const timeoutPromise = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('RECONCILE_TIMEOUT')), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
+}
+
+export async function reconcileSendJob({
+  db,
+  accountId,
+  jobId,
+  transport,
+  clock = () => Date.now(),
+}) {
+  const nowMs = clock();
+  const checkedAt = toIsoUtc(nowMs);
+
+  const job = db.prepare(
+    'SELECT * FROM mail_send_job WHERE account_id = ? AND job_id = ?',
+  ).get(accountId, jobId);
+  if (!job) throw new MailError('NOT_FOUND');
+
+  if (job.state === 'sent') {
+    const ev = db.prepare(
+      'SELECT kind, observed_at FROM mail_sent_evidence WHERE account_id = ? AND job_id = ?',
+    ).get(accountId, jobId);
+    return { state: 'sent', evidence: ev?.kind ?? 'server_ack', checkedAt: ev?.observed_at ?? checkedAt };
+  }
+  if (job.state !== 'sent_unknown') {
+    throw new MailError('STALE_REVISION');
+  }
+  if (job.reconcile_checked_at && nowMs - Date.parse(job.reconcile_checked_at) < COOLDOWN_MS) {
+    throw new MailError('RATE_LIMITED');
+  }
+  if (inFlightByAccount.has(accountId)) {
+    throw new MailError('RATE_LIMITED');
+  }
+
+  const attempt = db.prepare(
+    'SELECT attempt_correlation_id FROM mail_send_attempt WHERE account_id = ? AND job_id = ?',
+  ).get(accountId, jobId);
+
+  inFlightByAccount.add(accountId);
+  try {
+    let matchedServerMessageId = null;
+    if (
+      attempt?.attempt_correlation_id
+      && transport?.capabilities?.supportsSentLookup === true
+      && typeof transport.lookupSentByCorrelation === 'function'
+    ) {
+      try {
+        const res = await withTimeout(
+          transport.lookupSentByCorrelation({
+            accountId,
+            attemptCorrelationId: attempt.attempt_correlation_id,
+          }),
+          RECONCILE_TIMEOUT_MS,
+        );
+        if (
+          res?.uniqueMatch === true
+          && typeof res.serverMessageId === 'string'
+          && res.serverMessageId.trim() !== ''
+        ) {
+          matchedServerMessageId = res.serverMessageId.trim();
+        }
+      } catch {
+        // Timeout or error keeps `sent_unknown`; never derives "unsent".
+        matchedServerMessageId = null;
+      }
+    }
+
+    return withImmediateTransaction(db, () => {
+      if (matchedServerMessageId !== null) {
+        db.prepare(
+          `INSERT OR IGNORE INTO mail_sent_evidence (account_id, job_id, kind, server_message_id, observed_at)
+           VALUES (?, ?, 'sent_lookup', ?, ?)`,
+        ).run(accountId, jobId, matchedServerMessageId, checkedAt);
+        db.prepare(
+          `UPDATE mail_send_job
+           SET state = 'sent', error_code = NULL, sent_at = ?, reconcile_checked_at = ?, updated_at = ?
+           WHERE account_id = ? AND job_id = ? AND state = 'sent_unknown'`,
+        ).run(checkedAt, checkedAt, checkedAt, accountId, jobId);
+        appendAuditEvent(db, {
+          at: checkedAt,
+          accountId,
+          actorEvent: 'user',
+          action: 'send_job.reconcile',
+          outcome: 'sent',
+          jobId,
+          draftId: job.draft_id,
+          digest: job.digest.slice(0, 23),
+        });
+        return { state: 'sent', evidence: 'sent_lookup', checkedAt };
+      }
+
+      db.prepare(
+        `UPDATE mail_send_job
+         SET reconcile_checked_at = ?, updated_at = ?
+         WHERE account_id = ? AND job_id = ?`,
+      ).run(checkedAt, checkedAt, accountId, jobId);
+      appendAuditEvent(db, {
+        at: checkedAt,
+        accountId,
+        actorEvent: 'user',
+        action: 'send_job.reconcile',
+        outcome: 'still_unknown',
+        code: 'SENT_UNKNOWN',
+        jobId,
+        draftId: job.draft_id,
+        digest: job.digest.slice(0, 23),
+      });
+      return { state: 'sent_unknown', checkedAt };
+    });
+  } finally {
+    inFlightByAccount.delete(accountId);
+  }
+}

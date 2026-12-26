@@ -1,0 +1,70 @@
+{
+  "name": "@heluo/forge-plugin-mail",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "icon": "./icon.svg",
+  "description": "XiaoYuan Mail native DSH plugin for safe enterprise mailbox browsing, reading, composing, and controlled sending.",
+  "engines": {
+    "node": ">=24.22.3",
+    "dsh": ">=0.3.0-rc.2"
+  },
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./client": "./lib/client.js",
+    "./config": "./src/config.mjs",
+    "./package.json": "./package.json",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "lib",
+    "src",
+    "locale",
+    "icon.svg",
+    "cordis.patch.yml",
+    "docs/DETAIL.zh.md",
+    "docs/DETAIL.md",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "check": "node scripts/check-generated.mjs && node --run typecheck",
+    "test": "node --test test/unit/*.test.mjs test/integration/*.test.mjs test/contract/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.4",
+    "@types/react": "19.3.1",
+    "esbuild": "0.25.0",
+    "parse5": "8.1.1",
+    "pinyin-pro": "3.29.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "@heluo/forge-enterprise-bundle": "workspace:*",
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  }
+}
