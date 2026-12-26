@@ -4,7 +4,7 @@
 
 > 关联设计：[PPT 汇报随包技能插件详细设计](../../docs/design/plugins/forge-ppt-report.md) · 关联规范：[DSH 插件高阶规范](../../docs/engineering/dsh-plugin-conventions.md)
 
-`@heluo/forge-plugin-ppt-report` 是小原 Work 的预置插件壳，以通用 provider id `ppt-report` 随员工包交付。原版 `.skill` 归档不在仓库源码中：员工包构建时按发布配置从专用私有 GitHub 仓库的 Release Asset 下载，先确认资产不可公开访问，再核对 SHA-256 与版本并注入插件归档；运行时通过 DSH `skills.registerProvider('ppt-report')` 提供注入的技能及其 `references/`、`scripts/`、`assets/`、`tests/fixtures/` 资源。
+`@heluo/forge-plugin-ppt-report` 是小原 Work 的预置插件壳，以通用 provider id `ppt-report` 随员工包交付。原版 `.skill` 归档不在仓库源码中：员工包构建时按发布配置从专用私有 GitHub 仓库的 Release Asset 下载，先确认资产不可公开访问，再核对 SHA-256 与版本并注入插件归档；运行时通过 DSH `skills.registerProvider('ppt-report')` 提供注入的技能及其随归档附带的全部相对路径资源。
 
 ## 运行边界
 

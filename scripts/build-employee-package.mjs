@@ -703,16 +703,21 @@ function collectEgmUpstreamEntries(snapshotDir) {
 
 function defaultPptReportUpstream({ destination, pointer, repository, token }) {
   const request = JSON.stringify({ pointer, repository, destination });
+  const childEnv = { ...process.env, PPT_REPORT_ASSET_TOKEN: token };
+  delete childEnv.GH_TOKEN;
+  delete childEnv.GITHUB_TOKEN;
   let stdout;
   try {
     stdout = execFileSync(process.execPath, [FETCH_PPT_REPORT_UPSTREAM_SCRIPT], {
       encoding: 'utf8',
       input: request,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, PPT_REPORT_ASSET_TOKEN: token },
+      timeout: 120_000,
+      env: childEnv,
     });
   } catch (error) {
-    const detail = error?.stderr?.toString?.().trim() || error?.message || String(error);
+    const rawDetail = error?.stderr?.toString?.().trim() || error?.message || String(error);
+    const detail = typeof token === 'string' && token !== '' ? rawDetail.replaceAll(token, '[REDACTED]') : rawDetail;
     fail('PPT_REPORT_UPSTREAM_FAILED', `failed to fetch and materialize ppt-report upstream archive: ${detail}`);
   }
   try {
@@ -843,6 +848,11 @@ function buildDesktopExtension({
     const upstreamEntries = collectPptReportEntries(snapshotDir, provenance);
     if (upstreamEntries.length <= 1) {
       fail('PPT_REPORT_UPSTREAM_FAILED', 'PPT report upstream archive produced no files');
+    }
+    const basePaths = new Set(baseEntries.map((entry) => entry.path));
+    const colliding = upstreamEntries.find((entry) => basePaths.has(entry.path));
+    if (colliding !== undefined) {
+      fail('PPT_REPORT_UPSTREAM_FAILED', `PPT report upstream collides with base bundle path: ${colliding.path}`);
     }
     writeFileSync(file, writeBundleTarball([...baseEntries, ...upstreamEntries]), { mode: 0o644 });
     upstream = {
