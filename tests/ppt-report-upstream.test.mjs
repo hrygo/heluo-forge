@@ -293,3 +293,62 @@ test('build-time CLI fails closed without a token and prints no secret', (t) => 
   assert.match(result.stderr, /PPT_REPORT_DOWNLOAD_FAILED: a GitHub token is unavailable/u);
   assert.equal(result.stdout, '');
 });
+
+test('extract rejects case-colliding paths and ignores sibling source.json when archive lacks VERSION', (t) => {
+  const archive = writeSyntheticPptReportArchive(t);
+  const base = entriesFrom(archive.originals);
+  const collidingBytes = writeZip([
+    ...base,
+    { path: 'sample-skill/scripts/Helper.py', content: 'a = 1\n' },
+    { path: 'sample-skill/scripts/helper.py', content: 'a = 2\n' },
+  ]);
+  assert.throws(
+    () => extractAndStagePptReportArchive({
+      archiveBytes: collidingBytes,
+      destination: join(temp(t, 'forge-ppt-report-case-'), 'upstream'),
+      pointer: pointerFor(collidingBytes),
+    }),
+    isUpstreamError(codes.ARCHIVE_INVALID),
+  );
+
+  const noVersionBytes = writeZip(base.filter((entry) => !entry.path.endsWith('/VERSION')));
+  const parent = temp(t, 'forge-ppt-report-no-ver-');
+  writeFileSync(join(parent, 'source.json'), JSON.stringify({ version: '24.1.1' }));
+  assert.throws(
+    () => extractAndStagePptReportArchive({
+      archiveBytes: noVersionBytes,
+      destination: join(parent, 'upstream'),
+      pointer: pointerFor(noVersionBytes),
+    }),
+    isUpstreamError(codes.VALIDATION_FAILED),
+  );
+});
+
+test('download passes AbortSignal and cancels response body on HTTP error', async () => {
+  let cancelled = false;
+  const signals = [];
+  const fetchImpl = async (_url, init) => {
+    signals.push(init.signal);
+    if (!init.headers.authorization) {
+      return { status: 404, ok: false, body: { cancel: async () => {} } };
+    }
+    return {
+      status: 500,
+      ok: false,
+      body: { cancel: async () => { cancelled = true; } },
+    };
+  };
+  await assert.rejects(
+    () => downloadGithubReleaseAsset({
+      assetId: '12345',
+      repository: 'corp/private-assets',
+      token: 'synthetic-bearer-fixture',
+      fetchImpl,
+      timeoutMs: 5000,
+    }),
+    isUpstreamError(codes.DOWNLOAD_FAILED),
+  );
+  assert.equal(signals.length, 2);
+  assert.ok(signals.every((signal) => signal instanceof AbortSignal));
+  assert.equal(cancelled, true);
+});

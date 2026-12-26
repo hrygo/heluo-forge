@@ -95,3 +95,45 @@ test('snapshot admission rejects missing, malformed and symlinked roots or SKILL
   mkdirSync(join(unrelatedDirectories, 'tests', 'fixtures'), { recursive: true });
   assert.equal(validateAndLoadPptReportSnapshot(unrelatedDirectories).skill.name, 'sample-report');
 });
+
+test('parseSkillFrontmatter handles UTF-8 BOM, escaped quotes, trailing delimiter spaces, and when-to-use', () => {
+  const text = [
+    '\uFEFF---  ',
+    'name: sample-report',
+    'description: "Generate \"native\" decks\\charts"',
+    "when-to-use: 'User asks for ''quarterly'' deck'",
+    '---  ',
+    '',
+    '# Body',
+    '',
+  ].join('\n');
+  const parsed = parseSkillFrontmatter(text, 'SKILL.md');
+  assert.equal(parsed.frontmatter.name, 'sample-report');
+  assert.equal(parsed.frontmatter.description, 'Generate "native" decks\\charts');
+  assert.equal(parsed.frontmatter['when-to-use'], "User asks for 'quarterly' deck");
+  assert.equal(parsed.body, '# Body\n');
+});
+
+test('VERSION admission fails closed on malformed or symlinked VERSION even when source.json exists', (t) => {
+  const installed = createSyntheticInstalledSnapshot(t);
+  writeFileSync(join(installed.packageRoot, 'source.json'), JSON.stringify({ version: '24.1.1' }));
+  writeFileSync(join(installed.snapshotDir, 'VERSION'), '   \n');
+  throwsCode(() => validateAndLoadPptReportSnapshot(installed.snapshotDir), PPT_REPORT_ERROR_CODES.SNAPSHOT_INVALID);
+
+  writeFileSync(join(installed.snapshotDir, 'VERSION'), '1.0.0\n2.0.0\n');
+  throwsCode(() => validateAndLoadPptReportSnapshot(installed.snapshotDir), PPT_REPORT_ERROR_CODES.SNAPSHOT_INVALID);
+
+  rmSync(join(installed.snapshotDir, 'VERSION'));
+  assert.equal(validateAndLoadPptReportSnapshot(installed.snapshotDir).version, '24.1.1');
+  throwsCode(
+    () => validateAndLoadPptReportSnapshot(installed.snapshotDir, { allowSourceFallback: false }),
+    PPT_REPORT_ERROR_CODES.SNAPSHOT_INVALID,
+  );
+
+  if (process.platform !== 'win32') {
+    const outside = join(createTempDir(t), 'VERSION');
+    writeFileSync(outside, '24.1.1\n');
+    symlinkSync(outside, join(installed.snapshotDir, 'VERSION'));
+    throwsCode(() => validateAndLoadPptReportSnapshot(installed.snapshotDir), PPT_REPORT_ERROR_CODES.SNAPSHOT_INVALID);
+  }
+});

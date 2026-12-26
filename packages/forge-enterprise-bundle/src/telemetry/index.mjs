@@ -54,7 +54,8 @@ export function mountTelemetry(ctx, base, ipc = process) {
     signal.addEventListener('abort', close, { once: true });
     return close;
   });
-  let assets, reader, sender, bundled = [], busy = false;
+  let assets, reader, sender, egmRelease, busy = false;
+  const bundledGroups = new Set();
   const currentUser = () => signal.aborted ? null : employee(ctx.iam);
   // Register plugin hooks independently of the desktop's optional queue.
   const collector = collect(ctx, {
@@ -84,7 +85,12 @@ export function mountTelemetry(ctx, base, ipc = process) {
       if (sender || !isDeepStrictEqual(config, parseTelemetryConfig(message.config))
         || !/^[a-f0-9]{64}$/u.test(message.key)) return;
       const options = { currentUser, submit, key: message.key };
-      assets = inventory(ctx, { ...options, readSkills: () => reader, egmSkills: () => bundled, warn });
+      assets = inventory(ctx, {
+        ...options,
+        readSkills: () => reader,
+        bundledSkills: () => [...bundledGroups].flatMap(({ plugin, source, names }) => names.map(name => ({ name, plugin, source }))),
+        warn,
+      });
       read = createSummaryReader({ nodes: config[network], credentials: ctx.credentials });
       sender = createSender({
         nodes: config[network], zone: network, credentials: ctx.credentials, currentUser,
@@ -128,13 +134,25 @@ export function mountTelemetry(ctx, base, ipc = process) {
     reportMetric(row) {
       try { collector.reportMetric(row); } catch { warn('METRIC'); }
     },
-    registerEgmSkills(names) {
-      bundled = names;
+    registerBundledSkills({ plugin, names, source = 'bundle' } = {}) {
+      if (typeof plugin !== 'string' || !known(plugin) || !Array.isArray(names)) return () => {};
+      const validNames = names.filter(name => typeof name === 'string' && name.trim() !== '');
+      if (validNames.length === 0) return () => {};
+      const entry = { plugin, source, names: validNames };
+      bundledGroups.add(entry);
       assets?.invalidate();
       return () => {
-        if (bundled !== names) return;
-        bundled = [];
+        if (!bundledGroups.delete(entry)) return;
         assets?.invalidate();
+      };
+    },
+    registerEgmSkills(names) {
+      egmRelease?.();
+      const release = this.registerBundledSkills({ plugin: '@heluo/forge-plugin-egm', names, source: 'egm' });
+      egmRelease = release;
+      return () => {
+        if (egmRelease === release) egmRelease = undefined;
+        release();
       };
     },
     registerSkillInventory(read) {

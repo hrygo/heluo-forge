@@ -37,7 +37,7 @@ export function buildAdapterNotice(version) {
     `> 本技能为随小原 Work 内置交付的原版 PPT 汇报技能（${version || 'unknown'}），正文与资源未改写。`,
     '> - 使用 `load_workspace_dependencies` 返回的 Python 运行 `scripts/` 下的脚本；仅在无结果时尝试 `python3`。不要创建 `.venv` 或执行 `pip install`。',
     '> - `references/`、`scripts/`、`assets/` 相对本技能 Base directory 解析；材料、JSON 与生成的 `.pptx` 写到用户工作目录。',
-    '> - 单选使用 `ask_user_question`（`multi_select: false`）；可选看图/PDF 工具缺失时跳过该项检查并如实告知。',
+    '> - 单选确认使用 `ask_user_question`（`multi_select: false`，先输出可见说明且该轮仅发起该次工具调用）；可选看图/PDF 工具缺失时跳过该项检查并如实告知。',
   ].join('\n');
 }
 

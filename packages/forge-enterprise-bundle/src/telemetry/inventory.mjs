@@ -36,12 +36,14 @@ async function plugins(ctx, manifest, key) {
 function describeSkills(rows, key) {
   const catalog = new Map();
   const ambiguous = new Set();
-  const entries = rows.map(({ name, scope, source, enabled }) => {
+  const entries = rows.map(({ name, scope, source, enabled, plugin }) => {
     const skill = catalogSkill(source, name);
     // Source attribution (not the name) requires one unambiguous enabled origin.
     if (enabled && skill) {
-      if (catalog.has(name) && catalog.get(name).skill_id !== skill.skill_id) ambiguous.add(name);
-      else catalog.set(name, skill);
+      const resolved = plugin ? { ...skill, plugin } : skill;
+      const prev = catalog.get(name);
+      if (prev && (prev.skill_id !== resolved.skill_id || prev.plugin !== resolved.plugin)) ambiguous.add(name);
+      else catalog.set(name, resolved);
     }
     return {
       asset_id: skill?.skill_id ?? privateId(key, 'skill', name), scope, source, enabled,
@@ -54,7 +56,7 @@ function describeSkills(rows, key) {
 
 // Only the skills manager knows the registered roots and the installation ledger.
 // It provides a lazy read port; an absent provider is not an empty inventory.
-export function inventory(ctx, { key, currentUser, submit, readSkills, egmSkills, now = Date.now, warn }) {
+export function inventory(ctx, { key, currentUser, submit, readSkills, egmSkills = () => [], bundledSkills = () => [], now = Date.now, warn }) {
   const file = join(ctx.profileContext.dir, 'package.json');
   let last, busy = false, dirty = true, closed = false;
   let catalog, catalogOwner;
@@ -87,7 +89,10 @@ export function inventory(ctx, { key, currentUser, submit, readSkills, egmSkills
       dirty = false;
       snapshot(owner, day, 'plugin', await plugins(ctx, file, key));
       const reader = readSkills();
-      const bundled = egmSkills().map(name => ({ name, scope: 'profile', source: 'egm', enabled: true }));
+      const bundled = [
+        ...egmSkills().map(name => ({ name, scope: 'profile', source: 'egm', plugin: '@heluo/forge-plugin-egm', enabled: true })),
+        ...bundledSkills().map(({ name, source = 'bundle', plugin }) => ({ name, scope: 'profile', source, plugin, enabled: true })),
+      ];
       const rows = reader && owner === currentUser() && !closed ? await reader() : [];
       if (dirty || closed || owner !== currentUser() || reader !== readSkills()) return;
       const skills = describeSkills([...rows, ...bundled], key);

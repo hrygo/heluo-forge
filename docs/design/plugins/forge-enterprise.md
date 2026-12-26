@@ -461,7 +461,7 @@ flowchart TD
 
 ## 9. 可观测性
 
-[桌面数据采集](../client-data-collection.md)随底座交付。已确定网络区域的受管桌面可在未配置 ES 时注册事件监听和统计接口。`forgeEnterpriseBase.reportMetric` 接受白名单使用计数，`registerSkillInventory` 注册技能元数据读取函数，`registerEgmSkills` 注册装配中的 EGM 随包技能名。桌面壳与底座核对采集配置后才开始盘点、写入队列和发送，此前的事件不补报。显式停用采集时不注册上述接口，不影响底座准入。[使用统计](../client-data-collection.md#31-使用统计)在校验桌面配置后，按需复用上报凭据查询本人汇总。缺少读取权限不影响本机 Token 统计和上报。
+[桌面数据采集](../client-data-collection.md)随底座交付。已确定网络区域的受管桌面可在未配置 ES 时注册事件监听和统计接口。`forgeEnterpriseBase.reportMetric` 接受白名单使用计数，`registerSkillInventory` 注册技能元数据读取函数，`registerEgmSkills` 注册装配中的 EGM 随包技能名，`registerBundledSkills` 注册通用随包技能插件（如 `@heluo/forge-plugin-ppt-report`）的随包技能名并归属至对应插件。桌面壳与底座核对采集配置后才开始盘点、写入队列和发送，此前的事件不补报。显式停用采集时不注册上述接口，不影响底座准入。[使用统计](../client-data-collection.md#31-使用统计)在校验桌面配置后，按需复用上报凭据查询本人汇总。缺少读取权限不影响本机 Token 统计和上报。
 
 | 事件 | 字段 | 去向 | 保留 |
 |---|---|---|---|
