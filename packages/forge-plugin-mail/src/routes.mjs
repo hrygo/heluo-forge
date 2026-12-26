@@ -1,259 +1,42 @@
 /**
- * Authoritative `/mail/v1` Host API implementing all 29 endpoints (`040H §5.2`).
+ * Authoritative `/mail/v1` Host API implementing all 29+ endpoints (`040H §5.2`).
  *
  * Security invariants:
- * - Every request verifies live IAM session (`status === 'ready'`, `signedIn === true`, non-expired).
+ * - Every request (except lightweight `/availability`) verifies live IAM session via `identity.mjs`.
  * - Mutations enforce same-origin + JSON content-type + CSRF custom header (`x-heluo-mail`).
  * - Body size is strictly capped before parsing; unknown / privilege-override fields are rejected.
  * - Cross-account lookups uniformly return `404 NOT_FOUND`.
  * - No route ever returns `sid`, Cookie, tokens, passwords, or raw upstream errors.
  */
-import { randomUUID } from 'node:crypto';
-
-import { computeAccountHash, isValidPrincipal, normalizeCanonicalEmail } from './config.mjs';
-import { appendAuditEvent } from './domain/audit.mjs';
 import { deleteContactBinding, listContactBindings, upsertContactBinding } from './domain/contact-bindings.mjs';
 import { suggestRecipients } from './domain/contacts-ranking.mjs';
 import { createDraft, getDraft, listDrafts, reviseDraft, softCancelDraft } from './domain/drafts.mjs';
-import { sanitizeEmailHtml } from './domain/html-sanitizer.mjs';
 import { syncOabContacts } from './domain/oab-sync.mjs';
 import { getProtectedPolicy, resetProtectedPolicy, updateProtectedPolicy } from './domain/protected-recipients.mjs';
 import { cancelSendJob, getSendJob, listSendJobs } from './domain/send-coordinator.mjs';
 import { cancelConfirmation, confirmSend, submitDraftSend } from './domain/send-gate.mjs';
 import { reconcileSendJob } from './domain/sent-reconciler.mjs';
 import { getSettings, updateSettings } from './domain/settings.mjs';
-import { classifySpamState } from './domain/spam-authority.mjs';
-import { ensureAccountBinding, toIsoUtc, withImmediateTransaction } from './store/sqlite.mjs';
+import {
+  assertOnlyKeys,
+  CSRF_HEADER,
+  isSameOriginMutation,
+  MAIL_API_PREFIX,
+  MAX_REQUEST_BODY_BYTES,
+  parseNonNegativeIntParam,
+  parsePositiveIntParam,
+  readJsonBody,
+  safeDecodeParam,
+  safeJsonArray,
+  safeJsonObject,
+  writeJson,
+} from './http-utils.mjs';
+import { resolveIamIdentity } from './identity.mjs';
+import { ensureAccountBinding, toIsoUtc } from './store/sqlite.mjs';
+import { createSyncRunner } from './sync-runner.mjs';
 import { MailError, toErrorResponse } from './transport/error-map.mjs';
 
-export const MAIL_API_PREFIX = '/mail/v1';
-export const MAX_REQUEST_BODY_BYTES = 512 * 1024;
-export const CSRF_HEADER = 'x-heluo-mail';
-
-const FORBIDDEN_OVERRIDE_KEYS = new Set(['accountId', 'account_id', 'employeeId', 'employee_id', 'employeeScope', 'principal']);
-
-function writeJson(res, status, payload, extraHeaders = {}) {
-  const body = JSON.stringify(payload);
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    ...extraHeaders,
-  });
-  res.end(body);
-}
-
-function safeDecodeParam(raw) {
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    throw new MailError('INVALID_INPUT', { details: { field: 'path' } });
-  }
-}
-
-function readHeader(req, name) {
-  const headers = req?.headers ?? {};
-  const val = headers[name.toLowerCase()] ?? headers[name];
-  if (Array.isArray(val)) return val[0] ?? '';
-  return typeof val === 'string' ? val : '';
-}
-
-function isSameOriginMutation(req) {
-  const origin = readHeader(req, 'origin');
-  const host = readHeader(req, 'host');
-  if (origin) {
-    if (!host) return false;
-    try {
-      const parsed = new URL(origin);
-      if (parsed.host !== host) return false;
-    } catch {
-      return false;
-    }
-  }
-  const csrf = readHeader(req, CSRF_HEADER);
-  if (csrf !== '1') return false;
-  return true;
-}
-
-function parsePositiveIntParam(raw, { fallback, min = 1, max = 100, field }) {
-  if (raw === null || raw === undefined || raw === '') return fallback;
-  if (!/^\d+$/u.test(String(raw))) {
-    throw new MailError('INVALID_INPUT', { details: { field } });
-  }
-  const value = Number.parseInt(String(raw), 10);
-  if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new MailError('INVALID_INPUT', { details: { field } });
-  }
-  return value;
-}
-
-function parseNonNegativeIntParam(raw, { fallback = 0, field }) {
-  if (raw === null || raw === undefined || raw === '') return fallback;
-  if (!/^\d+$/u.test(String(raw))) {
-    throw new MailError('INVALID_INPUT', { details: { field } });
-  }
-  const value = Number.parseInt(String(raw), 10);
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new MailError('INVALID_INPUT', { details: { field } });
-  }
-  return value;
-}
-
-async function readJsonBody(req) {
-  const contentType = readHeader(req, 'content-type').toLowerCase();
-  const mediaType = contentType.split(';', 1)[0].trim();
-  if (mediaType && mediaType !== 'application/json') {
-    throw new MailError('INVALID_INPUT', { details: { field: 'content-type' } });
-  }
-  const chunks = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += buf.length;
-    if (total > MAX_REQUEST_BODY_BYTES) {
-      throw new MailError('INVALID_INPUT', { details: { field: 'body', reason: 'too-large' } });
-    }
-    chunks.push(buf);
-  }
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
-  if (raw === '') return {};
-  if (!contentType.includes('application/json')) {
-    throw new MailError('INVALID_INPUT', { details: { field: 'content-type' } });
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new MailError('INVALID_INPUT', { details: { field: 'body', reason: 'invalid-json' } });
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new MailError('INVALID_INPUT', { details: { field: 'body' } });
-  }
-  for (const key of Object.keys(parsed)) {
-    if (FORBIDDEN_OVERRIDE_KEYS.has(key)) {
-      throw new MailError('INVALID_INPUT', { details: { field: key } });
-    }
-  }
-  return parsed;
-}
-
-function assertOnlyKeys(obj, allowedKeys) {
-  for (const key of Object.keys(obj)) {
-    if (!allowedKeys.has(key)) {
-      throw new MailError('INVALID_INPUT', { details: { field: key } });
-    }
-  }
-}
-
-function parseSessionExpiry(value) {
-  if (typeof value === 'number') return value;
-  if (typeof value === 'string') return Date.parse(value);
-  return Number.NaN;
-}
-
-function safeJsonArray(raw) {
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function safeJsonObject(raw) {
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-/**
- * Resolve live IAM principal + authoritative IAM UserInfo email mapping.
- */
-async function resolveIamIdentity({ getIam, getMailConfig, clock }) {
-  const iam = typeof getIam === 'function' ? getIam() : null;
-  if (!iam || typeof iam.getSession !== 'function') {
-    throw new MailError('IAM_DENIED', { status: 401 });
-  }
-  let session;
-  try {
-    session = iam.getSession();
-  } catch {
-    throw new MailError('IAM_DENIED', { status: 401 });
-  }
-  if (!session || session.status !== 'ready' || session.signedIn !== true) {
-    throw new MailError('IAM_DENIED', { status: 401 });
-  }
-  const expiresAt = parseSessionExpiry(session.accessExpiresAt);
-  if (Number.isFinite(expiresAt) && expiresAt <= clock()) {
-    throw new MailError('IAM_DENIED', { status: 401 });
-  }
-  if (!isValidPrincipal(session.principal)) {
-    throw new MailError('IAM_DENIED', { status: 401 });
-  }
-
-  const mailConfig = typeof getMailConfig === 'function' ? getMailConfig() : null;
-  const { issuer, subject } = session.principal;
-  const employeeScope = `${issuer}:${subject}`;
-
-  if (!mailConfig || !mailConfig.webmailUrl || !mailConfig.emailDomain) {
-    return {
-      ok: false,
-      reason: 'config-missing',
-      issuer,
-      subject,
-      employeeScope,
-      canonicalEmail: null,
-      accountHash: null,
-    };
-  }
-
-  let profile = null;
-  if (typeof iam.getIdentityProfile === 'function') {
-    try {
-      profile = iam.getIdentityProfile();
-    } catch {
-      profile = null;
-    }
-  }
-  if ((!profile || !profile.email) && typeof iam.resolveIdentityProfile === 'function') {
-    try {
-      profile = await iam.resolveIdentityProfile();
-    } catch {
-      profile = null;
-    }
-  }
-
-  const emailCheck = normalizeCanonicalEmail(profile?.email, mailConfig.emailDomain);
-  if (!emailCheck.ok) {
-    return {
-      ok: false,
-      reason: emailCheck.reason === 'config-missing' ? 'config-missing' : 'email-unmapped',
-      issuer,
-      subject,
-      employeeScope,
-      canonicalEmail: null,
-      accountHash: null,
-    };
-  }
-
-  const accountHash = computeAccountHash({
-    issuer,
-    subject,
-    canonicalEmail: emailCheck.email,
-  });
-
-  return {
-    ok: true,
-    issuer,
-    subject,
-    employeeScope,
-    canonicalEmail: emailCheck.email,
-    accountHash,
-    accountId: `acc_${accountHash}`,
-  };
-}
+export { CSRF_HEADER, MAIL_API_PREFIX, MAX_REQUEST_BODY_BYTES };
 
 /**
  * Create the HTTP request handler for `/mail/v1`.
@@ -282,7 +65,8 @@ export function createMailApiHandler({
       reason: hasConfig ? 'ok' : 'config-missing',
     };
   }
-  const syncInFlightByAccount = new Set();
+  const syncRunner = createSyncRunner({ db, getTransport, clock });
+  const { syncAccountMailbox } = syncRunner;
   function requireBoundAccount(identity) {
     if (!identity.ok) {
       throw new MailError('MAIL_NOT_BOUND', { details: { reason: identity.reason } });
@@ -298,148 +82,6 @@ export function createMailApiHandler({
       nowIso: toIsoUtc(clock()),
     });
     return identity.accountId;
-  }
-
-  async function syncAccountMailbox({ accountId, folderId = null }) {
-    const transport = getTransport();
-    if (!transport?.capabilities?.available) {
-      throw new MailError('TRANSPORT_UNAVAILABLE');
-    }
-    if (syncInFlightByAccount.has(accountId)) {
-      throw new MailError('RATE_LIMITED');
-    }
-    syncInFlightByAccount.add(accountId);
-    const nowIso = toIsoUtc(clock());
-    try {
-      const folderRes = await transport.syncFolders({ accountId });
-      const fetchedFolders = Array.isArray(folderRes?.folders) ? folderRes.folders : [];
-
-      const syncedMessages = [];
-      const targetFolders = folderId
-        ? fetchedFolders.filter((f) => f.id === folderId)
-        : fetchedFolders;
-      for (const folder of targetFolders) {
-        const msgRes = await transport.syncMessages({ accountId, folderId: folder.id, cursor: null });
-        const items = Array.isArray(msgRes?.items) ? msgRes.items : [];
-        for (const msg of items) {
-          syncedMessages.push({ folder, msg });
-        }
-      }
-
-      const result = withImmediateTransaction(db, () => {
-        const upsertFolder = db.prepare(
-          `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, sync_cursor, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(account_id, folder_id) DO UPDATE SET
-             display_name = excluded.display_name,
-             role = excluded.role,
-             unread_count = excluded.unread_count,
-             sync_cursor = excluded.sync_cursor,
-             updated_at = excluded.updated_at`,
-        );
-        for (const folder of fetchedFolders) {
-          const validRole = ['inbox', 'sent', 'archive', 'spam', 'other', 'unknown'].includes(folder.role)
-            ? folder.role
-            : 'unknown';
-          upsertFolder.run(
-            accountId,
-            String(folder.id),
-            String(folder.name ?? folder.id),
-            validRole,
-            typeof folder.unreadCount === 'number' && folder.unreadCount >= 0 ? Math.trunc(folder.unreadCount) : null,
-            folder.syncCursor ? String(folder.syncCursor) : null,
-            nowIso,
-          );
-        }
-
-        const maxSeqRow = db.prepare(
-          'SELECT COALESCE(MAX(ingest_seq), 0) AS m FROM mail_message WHERE account_id = ?',
-        ).get(accountId);
-        let nextSeq = Number(maxSeqRow?.m ?? 0);
-
-        const upsertMsg = db.prepare(
-          `INSERT INTO mail_message (
-             account_id, message_id, ingest_seq, server_mid, folder_id, thread_id,
-             direction, is_read, spam_state, spam_source, spam_rule_version,
-             from_name, from_addr, to_json, cc_json, subject, sent_at, received_at,
-             snippet, body_text, body_html_sanitized, raw_headers_whitelist_json, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(account_id, server_mid) DO UPDATE SET
-             folder_id = excluded.folder_id,
-             is_read = excluded.is_read,
-             spam_state = excluded.spam_state,
-             spam_source = excluded.spam_source,
-             spam_rule_version = excluded.spam_rule_version,
-             subject = excluded.subject,
-             snippet = excluded.snippet,
-             body_text = COALESCE(excluded.body_text, mail_message.body_text),
-             body_html_sanitized = COALESCE(excluded.body_html_sanitized, mail_message.body_html_sanitized),
-             updated_at = excluded.updated_at`,
-        );
-
-        for (const { folder, msg } of syncedMessages) {
-          const existing = db.prepare(
-            'SELECT message_id, ingest_seq FROM mail_message WHERE account_id = ? AND server_mid = ?',
-          ).get(accountId, String(msg.serverMid));
-          const messageId = existing?.message_id ?? `msg_${randomUUID()}`;
-          const ingestSeq = existing ? Number(existing.ingest_seq) : (nextSeq += 1);
-          const spam = classifySpamState({
-            folderRole: folder.role ?? 'unknown',
-            serverSpamState: msg.serverSpamState ?? null,
-            supportsFolderRole: transport.capabilities.supportsFolderRole === true,
-          });
-          const sanitizedHtml = typeof msg.bodyHtml === 'string' && msg.bodyHtml !== ''
-            ? sanitizeEmailHtml(msg.bodyHtml)
-            : null;
-          upsertMsg.run(
-            accountId,
-            messageId,
-            ingestSeq,
-            String(msg.serverMid),
-            String(folder.id),
-            msg.threadId ? String(msg.threadId) : null,
-            msg.direction === 'outbound' || folder.role === 'sent' ? 'outbound' : 'inbound',
-            msg.isRead ? 1 : 0,
-            spam.spamState,
-            spam.spamSource,
-            spam.spamRuleVersion,
-            msg.fromName ? String(msg.fromName) : null,
-            msg.fromAddr ? String(msg.fromAddr).trim().toLowerCase() : null,
-            JSON.stringify(Array.isArray(msg.to) ? msg.to : []),
-            JSON.stringify(Array.isArray(msg.cc) ? msg.cc : []),
-            String(msg.subject ?? ''),
-            msg.sentAt ? String(msg.sentAt) : null,
-            String(msg.receivedAt ?? nowIso),
-            String(msg.snippet ?? '').slice(0, 240),
-            typeof msg.bodyText === 'string' ? msg.bodyText : null,
-            sanitizedHtml,
-            JSON.stringify(msg.headersWhitelist && typeof msg.headersWhitelist === 'object' ? msg.headersWhitelist : {}),
-            nowIso,
-          );
-        }
-
-        appendAuditEvent(db, {
-          at: nowIso,
-          accountId,
-          actorEvent: 'user',
-          action: 'sync.complete',
-          outcome: 'ok',
-          count: syncedMessages.length,
-        });
-
-        return {
-          started: true,
-          syncToken: `sync_${randomUUID().slice(0, 8)}`,
-          folderCount: fetchedFolders.length,
-          messageCount: syncedMessages.length,
-          updatedAt: nowIso,
-        };
-      });
-
-      return result;
-    } finally {
-      syncInFlightByAccount.delete(accountId);
-    }
   }
 
   return async function handleMailApi(req, res) {
@@ -521,7 +163,7 @@ export function createMailApiHandler({
             supportsOab: Boolean(transport?.capabilities?.supportsOab),
           },
           settings,
-          sync: { inFlight: identity.ok ? syncInFlightByAccount.has(identity.accountId) : false },
+          sync: { inFlight: identity.ok ? syncRunner.isInFlight(identity.accountId) : false },
         });
       }
 

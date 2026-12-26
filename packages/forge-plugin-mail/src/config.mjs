@@ -14,6 +14,23 @@ function issue(path, message) {
 }
 
 /**
+ * Parse and validate an enterprise `webmailUrl` (`https:` with no credentials).
+ * Returns the parsed `URL` object or `null`.
+ */
+export function parseSecureWebmailUrl(raw) {
+  if (typeof raw !== 'string' || raw.trim() === '') return null;
+  let parsed;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  if (parsed.username !== '' || parsed.password !== '') return null;
+  return parsed;
+}
+
+/**
  * Validate `plugin.mail` enterprise configuration (`{ webmailUrl, emailDomain }`).
  * Matches the `{ value }` / `{ issues }` convention of sibling Forge plugins.
  */

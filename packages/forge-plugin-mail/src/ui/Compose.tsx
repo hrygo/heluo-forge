@@ -10,6 +10,10 @@ export interface ComposeProps {
   onJobCreated: (job: SendJobSnapshot) => void;
 }
 
+function nextIdempotencyKey(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function Compose({ draft: initialDraft, store, sessionExpired = false, onClose, onJobCreated }: ComposeProps) {
   const [draftId] = React.useState(initialDraft.draftId);
   const [revision, setRevision] = React.useState(initialDraft.revision);
@@ -56,7 +60,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
     try {
       const saved = await saveDraft();
       if (!saved.ok) return;
-      const idempotencyKey = `idk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      const idempotencyKey = nextIdempotencyKey('idk');
       const res = await store.apiFetch<
         | { kind: 'job'; sendJobId: string; state: SendJobSnapshot['state']; cancelBefore: string | null }
         | { kind: 'confirmation'; confirmationId: string; challenges: SendChallenge[] }
@@ -100,7 +104,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
     if (!confirmation || submitting) return;
     setSubmitting(true);
     try {
-      const idempotencyKey = `cnf_idk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      const idempotencyKey = nextIdempotencyKey('cnf_idk');
       const res = await store.apiFetch<{ sendJobId: string; state: SendJobSnapshot['state']; cancelBefore: string | null }>(
         `/confirmations/${encodeURIComponent(confirmation.confirmationId)}/confirm`,
         {

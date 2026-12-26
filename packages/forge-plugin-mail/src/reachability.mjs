@@ -9,6 +9,8 @@
  * while keeping the mail plugin completely invisible to unreachable users.
  */
 
+import { parseSecureWebmailUrl } from './config.mjs';
+
 export const DEFAULT_REACHABILITY_TIMEOUT_MS = 4000;
 export const DEFAULT_REACHABLE_TTL_MS = 60_000;
 export const DEFAULT_UNREACHABLE_TTL_MS = 15_000;
@@ -21,16 +23,7 @@ export const DEFAULT_UNREACHABLE_TTL_MS = 15_000;
  * @returns {string | null}
  */
 export function normalizeWebmailProbeOrigin(rawUrl) {
-  if (typeof rawUrl !== 'string' || rawUrl.trim() === '') return null;
-  let parsed;
-  try {
-    parsed = new URL(rawUrl.trim());
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== 'https:') return null;
-  if (parsed.username !== '' || parsed.password !== '') return null;
-  return parsed.origin;
+  return parseSecureWebmailUrl(rawUrl)?.origin ?? null;
 }
 
 /**

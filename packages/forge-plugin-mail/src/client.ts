@@ -97,8 +97,8 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
     return res.data;
   }
 
-  async function startAuth(): Promise<void> {
-    const res = await apiFetch<{ auth: BootstrapSnapshot['auth'] }>('/auth/start', {
+  async function postAuthAction(path: '/auth/start' | '/auth/cancel'): Promise<void> {
+    const res = await apiFetch<{ auth: BootstrapSnapshot['auth'] }>(path, {
       method: 'POST',
       body: JSON.stringify({}),
     });
@@ -115,23 +115,8 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
     }
   }
 
-  async function cancelAuth(): Promise<void> {
-    const res = await apiFetch<{ auth: BootstrapSnapshot['auth'] }>('/auth/cancel', {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
-    if (res.ok && snapshot.bootstrap) {
-      emit({
-        bootstrap: {
-          ...snapshot.bootstrap,
-          bound: res.data.auth.state === 'connected',
-          auth: res.data.auth,
-        },
-      });
-    } else {
-      await refreshBootstrap();
-    }
-  }
+  const startAuth = (): Promise<void> => postAuthAction('/auth/start');
+  const cancelAuth = (): Promise<void> => postAuthAction('/auth/cancel');
 
   return {
     getSnapshot: () => snapshot,

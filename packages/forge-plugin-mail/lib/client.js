@@ -235,6 +235,9 @@ function RecipientPicker({
 }
 
 // src/ui/Compose.tsx
+function nextIdempotencyKey(prefix) {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
 function Compose({ draft: initialDraft, store, sessionExpired = false, onClose, onJobCreated }) {
   const [draftId] = React2.useState(initialDraft.draftId);
   const [revision, setRevision] = React2.useState(initialDraft.revision);
@@ -279,7 +282,7 @@ function Compose({ draft: initialDraft, store, sessionExpired = false, onClose, 
     try {
       const saved = await saveDraft();
       if (!saved.ok) return;
-      const idempotencyKey = `idk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      const idempotencyKey = nextIdempotencyKey("idk");
       const res = await store.apiFetch(`/drafts/${encodeURIComponent(draftId)}/send`, {
         method: "POST",
         body: JSON.stringify({
@@ -319,7 +322,7 @@ function Compose({ draft: initialDraft, store, sessionExpired = false, onClose, 
     if (!confirmation || submitting) return;
     setSubmitting(true);
     try {
-      const idempotencyKey = `cnf_idk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      const idempotencyKey = nextIdempotencyKey("cnf_idk");
       const res = await store.apiFetch(
         `/confirmations/${encodeURIComponent(confirmation.confirmationId)}/confirm`,
         {
@@ -1094,10 +1097,17 @@ function Settings({ store }) {
   }, [connected, store]);
   const copy = authCopyFor(auth, snap.iamDenied);
   const lastVerifiedLabel = auth?.lastVerifiedAt && !Number.isNaN(Date.parse(auth.lastVerifiedAt)) ? new Date(auth.lastVerifiedAt).toLocaleString("zh-CN") : "\u5C1A\u672A\u9A8C\u8BC1";
-  async function saveSettings() {
+  async function runMutation(task) {
     if (busy) return;
     setBusy(true);
     try {
+      await task();
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+  function saveSettings() {
+    return runMutation(async () => {
       const res = await store.apiFetch("/settings", {
         method: "PATCH",
         body: JSON.stringify({
@@ -1113,14 +1123,10 @@ function Settings({ store }) {
       } else {
         setNotice("\u8BBE\u7F6E\u6570\u503C\u8D85\u51FA\u5141\u8BB8\u8303\u56F4");
       }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
+    });
   }
-  async function addBinding() {
-    if (busy) return;
-    setBusy(true);
-    try {
+  function addBinding() {
+    return runMutation(async () => {
       const res = await store.apiFetch("/contact-bindings", {
         method: "PUT",
         body: JSON.stringify({ displayName: newName, email: newEmail })
@@ -1136,14 +1142,10 @@ function Settings({ store }) {
       } else {
         setNotice("\u8BF7\u586B\u5199\u6709\u6548\u7684\u59D3\u540D\u4E0E\u90AE\u7BB1");
       }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
+    });
   }
-  async function removeBinding(normalizedName) {
-    if (busy) return;
-    setBusy(true);
-    try {
+  function removeBinding(normalizedName) {
+    return runMutation(async () => {
       const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: "DELETE" });
       if (!mountedRef.current) return;
       if (!res.ok) {
@@ -1154,18 +1156,14 @@ function Settings({ store }) {
       if (!mountedRef.current) return;
       if (refreshed.ok) setBindings(refreshed.data.bindings);
       setNotice("\u5DF2\u79FB\u9664\u8054\u7CFB\u4EBA\u7ED1\u5B9A");
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
+    });
   }
-  async function saveProtected() {
-    if (busy) return;
+  function saveProtected() {
     if (protectedList.version === null) {
       setNotice("\u53D7\u4FDD\u62A4\u540D\u5355\u5F53\u524D\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5148\u91CD\u7F6E\u6216\u5237\u65B0\u540E\u91CD\u8BD5");
       return;
     }
-    setBusy(true);
-    try {
+    return runMutation(async () => {
       const recipients = protectedList.recipientsText.split(/[\n,;]+/u).map((item) => item.trim()).filter(Boolean);
       const res = await store.apiFetch("/protected-recipients", {
         method: "PUT",
@@ -1178,14 +1176,10 @@ function Settings({ store }) {
       } else {
         setNotice("\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u786E\u8BA4\u90AE\u7BB1\u683C\u5F0F\u6216\u5237\u65B0\u540E\u91CD\u8BD5");
       }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
+    });
   }
-  async function resetProtected() {
-    if (busy) return;
-    setBusy(true);
-    try {
+  function resetProtected() {
+    return runMutation(async () => {
       const res = await store.apiFetch("/protected-recipients/reset", {
         method: "POST",
         body: JSON.stringify({ confirm: true })
@@ -1197,9 +1191,7 @@ function Settings({ store }) {
       } else {
         setNotice("\u91CD\u7F6E\u53D7\u4FDD\u62A4\u6536\u4EF6\u4EBA\u540D\u5355\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
+    });
   }
   return /* @__PURE__ */ jsxs("div", { className: "fmail-settings", children: [
     /* @__PURE__ */ jsxs("section", { className: "fmail-settings-card", "aria-label": "\u90AE\u7BB1\u8FDE\u63A5", children: [
@@ -1417,8 +1409,8 @@ function createMailStore(apiBase = API_PREFIX) {
     emit({ initialized: true, iamDenied: false, bootstrap: res.data });
     return res.data;
   }
-  async function startAuth() {
-    const res = await apiFetch("/auth/start", {
+  async function postAuthAction(path) {
+    const res = await apiFetch(path, {
       method: "POST",
       body: JSON.stringify({})
     });
@@ -1434,23 +1426,8 @@ function createMailStore(apiBase = API_PREFIX) {
       await refreshBootstrap();
     }
   }
-  async function cancelAuth() {
-    const res = await apiFetch("/auth/cancel", {
-      method: "POST",
-      body: JSON.stringify({})
-    });
-    if (res.ok && snapshot.bootstrap) {
-      emit({
-        bootstrap: {
-          ...snapshot.bootstrap,
-          bound: res.data.auth.state === "connected",
-          auth: res.data.auth
-        }
-      });
-    } else {
-      await refreshBootstrap();
-    }
-  }
+  const startAuth = () => postAuthAction("/auth/start");
+  const cancelAuth = () => postAuthAction("/auth/cancel");
   return {
     getSnapshot: () => snapshot,
     subscribe(listener) {

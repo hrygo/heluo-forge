@@ -14,6 +14,7 @@ import { createContextActionController } from './shell/context-action-controller
 import { createShellContext } from './shell/context.mjs';
 import { createEnvironment } from './shell/environment.mjs';
 import { createFirstRunController } from './shell/first-run-controller.mjs';
+import { createCoremailController } from './shell/coremail-controller.mjs';
 import { createLifecycleController } from './shell/lifecycle-controller.mjs';
 import { createNativeUxController } from './shell/native-ux-controller.mjs';
 import { createNotificationController } from './shell/notification-controller.mjs';
@@ -230,76 +231,17 @@ export function startShell(electron, options) {
   // Until the shell is assembled every ask is refused as unavailable; after that it is the trusted open's to judge.
   options.iamChannel?.serve((request) => loadTrustedOpen().then((service) => service.open(request)));
 
-  // Coremail fusion login bridge (CORP-DSH-DESIGN-040K §4): loaded lazily on first request.
-  let coremailLogin = null;
-  let coremailLoginLoading = null;
-  let coremailConfig = null;
-  let coremailEpoch = 0;
-  const coremailAccountEpochs = new Map();
-  function abortAllCoremail() {
-    coremailEpoch += 1;
-    coremailAccountEpochs.clear();
-    coremailLogin?.abortAll();
-  }
-  function abortCoremailAccount(accountHash) {
-    if (typeof accountHash === 'string' && accountHash !== '') {
-      coremailAccountEpochs.set(accountHash, (coremailAccountEpochs.get(accountHash) ?? 0) + 1);
-    }
-    coremailLogin?.abort(accountHash);
-  }
-  function loadCoremailConfigFromAssets() {
-    if (coremailConfig !== null) return Promise.resolve(coremailConfig);
-    return verifiedAssets.verify()
-      .then((assets) => {
-        const read = readEnterpriseConfig(assets.directory);
-        const mail = read.status === 'ok' ? read.value.config.mail : null;
-        if (mail && typeof mail.webmailUrl === 'string' && typeof mail.emailDomain === 'string') {
-          coremailConfig = { webmailUrl: mail.webmailUrl, emailDomain: mail.emailDomain };
-          options.onCoremailConfig?.(coremailConfig);
-        }
-        return coremailConfig;
-      })
-      .catch(() => null);
-  }
-  function loadCoremailLogin() {
-    if (coremailLoginLoading !== null) return coremailLoginLoading;
-    const loading = import('./coremail-login.mjs').then(({ createDesktopCoremailLogin }) => {
-      coremailLogin = createDesktopCoremailLogin(electron, {
-        getConfig: () => coremailConfig,
-        owner: () => context.ui.window,
-        platform,
-        windowIcon: options.windowIcon,
-        onEvent: ({ type, ...detail }) => log.info('coremail.login', { event: type, ...detail }),
-      });
-      return coremailLogin;
-    });
-    coremailLoginLoading = loading.catch((error) => {
-      coremailLoginLoading = null;
-      throw error;
-    });
-    return coremailLoginLoading;
-  }
-  options.coremailChannel?.serve({
-    async authenticate(request) {
-      const epoch = coremailEpoch;
-      const acctHash = request?.accountHash;
-      const acctEpoch = typeof acctHash === 'string' ? (coremailAccountEpochs.get(acctHash) ?? 0) : 0;
-      await loadCoremailConfigFromAssets();
-      const service = await loadCoremailLogin();
-      if (epoch !== coremailEpoch || (typeof acctHash === 'string' && (coremailAccountEpochs.get(acctHash) ?? 0) !== acctEpoch)) {
-        return { ok: false, code: 'AUTH_CANCELLED' };
-      }
-      return service.authenticate(request);
-    },
-    async abort(accountHash) {
-      abortCoremailAccount(accountHash);
-    },
-    async clearPartition(accountHash) {
-      abortCoremailAccount(accountHash);
-      const service = await loadCoremailLogin();
-      return service.clearPartition(accountHash);
-    },
+  const coremailController = createCoremailController({
+    electron,
+    coremailChannel: options.coremailChannel,
+    getVerifiedAssets: () => verifiedAssets,
+    getOwnerWindow: () => context.ui.window,
+    platform,
+    windowIcon: options.windowIcon,
+    onCoremailConfig: options.onCoremailConfig,
+    log,
   });
+  const abortAllCoremail = () => coremailController.abortAll();
 
   // The shell's state, one group per controller: a controller writes only its own group and asks the owner for any other change.
   const context = createShellContext({

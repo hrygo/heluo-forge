@@ -74,10 +74,18 @@ export function Settings({ store }: SettingsProps) {
     ? new Date(auth.lastVerifiedAt).toLocaleString('zh-CN')
     : '尚未验证';
 
-  async function saveSettings() {
+  async function runMutation(task: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
     try {
+      await task();
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  function saveSettings() {
+    return runMutation(async () => {
       const res = await store.apiFetch<MailSettings>('/settings', {
         method: 'PATCH',
         body: JSON.stringify({
@@ -93,15 +101,11 @@ export function Settings({ store }: SettingsProps) {
       } else {
         setNotice('设置数值超出允许范围');
       }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
+    });
   }
 
-  async function addBinding() {
-    if (busy) return;
-    setBusy(true);
-    try {
+  function addBinding() {
+    return runMutation(async () => {
       const res = await store.apiFetch('/contact-bindings', {
         method: 'PUT',
         body: JSON.stringify({ displayName: newName, email: newEmail }),
@@ -117,15 +121,11 @@ export function Settings({ store }: SettingsProps) {
       } else {
         setNotice('请填写有效的姓名与邮箱');
       }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
+    });
   }
 
-  async function removeBinding(normalizedName: string) {
-    if (busy) return;
-    setBusy(true);
-    try {
+  function removeBinding(normalizedName: string) {
+    return runMutation(async () => {
       const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: 'DELETE' });
       if (!mountedRef.current) return;
       if (!res.ok) {
@@ -136,19 +136,15 @@ export function Settings({ store }: SettingsProps) {
       if (!mountedRef.current) return;
       if (refreshed.ok) setBindings(refreshed.data.bindings);
       setNotice('已移除联系人绑定');
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
+    });
   }
 
-  async function saveProtected() {
-    if (busy) return;
+  function saveProtected() {
     if (protectedList.version === null) {
       setNotice('受保护名单当前不可用，请先重置或刷新后重试');
       return;
     }
-    setBusy(true);
-    try {
+    return runMutation(async () => {
       const recipients = protectedList.recipientsText
         .split(/[\n,;]+/u)
         .map((item) => item.trim())
@@ -164,15 +160,11 @@ export function Settings({ store }: SettingsProps) {
       } else {
         setNotice('保存失败，请确认邮箱格式或刷新后重试');
       }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
+    });
   }
 
-  async function resetProtected() {
-    if (busy) return;
-    setBusy(true);
-    try {
+  function resetProtected() {
+    return runMutation(async () => {
       const res = await store.apiFetch<{ version: number; status: string; recipients: string[] }>('/protected-recipients/reset', {
         method: 'POST',
         body: JSON.stringify({ confirm: true }),
@@ -184,9 +176,7 @@ export function Settings({ store }: SettingsProps) {
       } else {
         setNotice('重置受保护收件人名单失败，请稍后重试');
       }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
+    });
   }
 
   return (

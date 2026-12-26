@@ -22,6 +22,10 @@ export const COREMAIL_AUTH_CODES = Object.freeze({
 
 const VALID_ERROR_CODES = new Set(Object.values(COREMAIL_AUTH_CODES));
 const ACCOUNT_HASH_RE = /^[a-f0-9]{16}$/u;
+
+export function isValidAccountHash(value) {
+  return typeof value === 'string' && ACCOUNT_HASH_RE.test(value);
+}
 const MAX_ID_LENGTH = 128;
 const VALID_MODES = new Set(['silent', 'interactive']);
 

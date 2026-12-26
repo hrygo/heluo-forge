@@ -1,0 +1,103 @@
+/**
+ * Desktop shell Coremail fusion login controller (`CORP-DSH-DESIGN-040K §4`).
+ *
+ * Isolates lazy asset config reading, lazy `coremail-login.mjs` loading,
+ * global/per-account abort epochs, and `coremailChannel` IPC wiring from `shell.mjs`.
+ */
+import { COREMAIL_AUTH_CODES } from '../coremail-channel.mjs';
+import { readEnterpriseConfig } from '../enterprise-config-file.mjs';
+
+export function createCoremailController({
+  electron,
+  coremailChannel,
+  getVerifiedAssets,
+  getOwnerWindow,
+  platform,
+  windowIcon,
+  onCoremailConfig,
+  log,
+}) {
+  let coremailLogin = null;
+  let coremailLoginLoading = null;
+  let coremailConfig = null;
+  let coremailEpoch = 0;
+  const coremailAccountEpochs = new Map();
+
+  function abortAll() {
+    coremailEpoch += 1;
+    coremailAccountEpochs.clear();
+    coremailLogin?.abortAll();
+  }
+
+  function abortAccount(accountHash) {
+    if (typeof accountHash === 'string' && accountHash !== '') {
+      coremailAccountEpochs.set(accountHash, (coremailAccountEpochs.get(accountHash) ?? 0) + 1);
+    }
+    coremailLogin?.abort(accountHash);
+  }
+
+  function loadConfigFromAssets() {
+    if (coremailConfig !== null) return Promise.resolve(coremailConfig);
+    return getVerifiedAssets().verify()
+      .then((assets) => {
+        const read = readEnterpriseConfig(assets.directory);
+        const mail = read.status === 'ok' ? read.value.config.mail : null;
+        if (mail && typeof mail.webmailUrl === 'string' && typeof mail.emailDomain === 'string') {
+          coremailConfig = { webmailUrl: mail.webmailUrl, emailDomain: mail.emailDomain };
+          onCoremailConfig?.(coremailConfig);
+        }
+        return coremailConfig;
+      })
+      .catch(() => null);
+  }
+
+  function loadLoginService() {
+    if (coremailLoginLoading !== null) return coremailLoginLoading;
+    const loading = import('../coremail-login.mjs').then(({ createDesktopCoremailLogin }) => {
+      coremailLogin = createDesktopCoremailLogin(electron, {
+        getConfig: () => coremailConfig,
+        owner: getOwnerWindow,
+        platform,
+        windowIcon,
+        onEvent: ({ type, ...detail }) => log.info('coremail.login', { event: type, ...detail }),
+      });
+      return coremailLogin;
+    });
+    coremailLoginLoading = loading.catch((error) => {
+      coremailLoginLoading = null;
+      throw error;
+    });
+    return coremailLoginLoading;
+  }
+
+  coremailChannel?.serve({
+    async authenticate(request) {
+      const epoch = coremailEpoch;
+      const acctHash = request?.accountHash;
+      const acctEpoch = typeof acctHash === 'string' ? (coremailAccountEpochs.get(acctHash) ?? 0) : 0;
+      await loadConfigFromAssets();
+      const service = await loadLoginService();
+      if (
+        epoch !== coremailEpoch
+        || (typeof acctHash === 'string' && (coremailAccountEpochs.get(acctHash) ?? 0) !== acctEpoch)
+      ) {
+        return { ok: false, code: COREMAIL_AUTH_CODES.CANCELLED };
+      }
+      return service.authenticate(request);
+    },
+    async abort(accountHash) {
+      abortAccount(accountHash);
+    },
+    async clearPartition(accountHash) {
+      abortAccount(accountHash);
+      const service = await loadLoginService();
+      return service.clearPartition(accountHash);
+    },
+  });
+
+  return {
+    abortAll,
+    abortAccount,
+    loadConfigFromAssets,
+  };
+}
