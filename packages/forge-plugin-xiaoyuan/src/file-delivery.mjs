@@ -2,11 +2,8 @@ import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { ChannelError } from './errors.mjs';
 import { OUTCOME, populated } from './protocol.mjs';
+import { DELIVER_FILE_TOOL_SPEC } from './resident-context.mjs';
 
-const PARAMETERS = {
-  type: 'object', properties: { path: { type: 'string', description: '工作区内的成品文件路径' } },
-  required: ['path'], additionalProperties: false,
-};
 const OUTPUT = {
   type: 'object', properties: { uploaded: { type: 'boolean' } },
   required: ['uploaded'], additionalProperties: false,
@@ -130,7 +127,7 @@ export function createFileDelivery({ publish, report }) {
     }
     const scope = { active: undefined };
     const unregister = tools.register({
-      name: 'deliver_file', description: '上传成品文件，并在小原AI助手的最终回复中交付。', parameters: PARAMETERS,
+      name: DELIVER_FILE_TOOL_SPEC.name, description: DELIVER_FILE_TOOL_SPEC.description, parameters: DELIVER_FILE_TOOL_SPEC.parameters,
       output: { schema: OUTPUT, render: () => [{ type: 'text', text: '文件已上传。Host 会在最终回复中提供文件卡片。' }] },
       async execute(args, execution) {
         const turn = scope.active;

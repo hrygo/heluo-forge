@@ -204,6 +204,7 @@ packages/forge-plugin-market/
 │   ├── live-check.mjs        真实仓库验收：拉归档并按规则判定
 │   ├── routes.mjs            宿主路由：catalog、detail、缓存回退
 │   ├── registration.mjs      生成 profile 登记行与说明
+│   ├── resident-context.mjs  常驻上下文纯声明：消费 buildMarketTools 的同一份工具定义
 │   ├── config.mjs            Config 的 standard-schema 校验（cordis 的契约）
 │   ├── validate.mjs          包格式与 patch 内容校验
 │   └── policy.mjs            安装策略与 engines 范围判定

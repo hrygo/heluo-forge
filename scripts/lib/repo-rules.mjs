@@ -73,6 +73,7 @@ export const ROOT_DIRS = new Set([
   '.vscode',
   '.worktrees',
   'changelog.d',
+  'config',
   'demos',
   'deploy',
   'docs',

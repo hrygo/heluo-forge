@@ -3,10 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ExpertsError } from './errors.mjs';
 import { EXPERT_TOOL_NAMES } from './tool.mjs';
+import { NATIVE_DELEGATE_PARAMETERS, nativeParameters, nativeToolName, WAIT_RESULT_TOOL_SPEC } from './resident-context.mjs';
 
 export const NATIVE_SELECTION_PREFIX = '<forge-experts-selection';
 const NATIVE_SELECTION_PATTERN = /^<forge-experts-selection token="([a-f0-9]{48})"(?: name="([A-Za-z0-9_.!~*'()%-]+)")?>\n([\s\S]*)$/u;
-const nativeToolName = (name) => name.replaceAll('.', '_');
 
 function service(ctx, name) {
   try {
@@ -38,15 +38,6 @@ function selectionFromMessage(message) {
   return { message, selectionToken: match[1], encodedName: match[2], taskText: match[3], sourceSnapshot: JSON.stringify(message.source) };
 }
 
-function nativeParameters(schema) {
-  const { minLength: _minLength, minimum: _minimum, properties, items, ...supported } = schema;
-  return {
-    ...supported,
-    ...(properties ? { properties: Object.fromEntries(Object.entries(properties)
-      .map(([name, property]) => [name, nativeParameters(property)])) } : {}),
-    ...(items ? { items: nativeParameters(items) } : {}),
-  };
-}
 
 // The host retains the admitted user message. Only the prompt is authored by
 // the model; neither the conversation nor the expert can be chosen here.
@@ -206,15 +197,7 @@ export function createNativeHostAdapter({ ctx, getHost, onRejected } = {}) {
     return Object.freeze({
       name: nativeToolName(definition.name),
       description: definition.description,
-      parameters: definition.name === EXPERT_TOOL_NAMES.DELEGATE ? {
-        type: 'object',
-        additionalProperties: false,
-        required: ['selectionToken', 'taskPrompt'],
-        properties: {
-          selectionToken: { type: 'string', description: 'Single-use selection from this user turn.' },
-          taskPrompt: { type: 'string', description: 'Complete task for the expert, with only necessary context. Sent verbatim.' },
-        },
-      } : nativeParameters(definition.inputSchema),
+      parameters: definition.name === EXPERT_TOOL_NAMES.DELEGATE ? NATIVE_DELEGATE_PARAMETERS : nativeParameters(definition.inputSchema),
       output: Object.freeze({
         schema: Object.freeze({ type: 'object' }),
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
@@ -312,8 +295,8 @@ export function createNativeHostAdapter({ ctx, getHost, onRejected } = {}) {
     try {
       const stopWaiting = tools.register({
         ...tool,
-        name: 'forge_experts_wait_result',
-        description: 'Wait for an accepted task and return its authorized result. Use once instead of polling or sleeping.',
+        name: WAIT_RESULT_TOOL_SPEC.name,
+        description: WAIT_RESULT_TOOL_SPEC.description,
         async execute(args, exec) {
           const deadline = Date.now() + 100_000;
           let generation;

@@ -12,7 +12,8 @@
     ".": "./src/index.mjs",
     "./client": "./client.js",
     "./package.json": "./package.json",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./resident-context": "./src/resident-context.mjs"
   },
   "files": ["src", "locale", "docs", "icon.svg", "client.js", "cordis.patch.yml", "README.md"],
   "peerDependencies": { "@heluo/forge-enterprise-bundle": "workspace:*", "react": ">=18" },

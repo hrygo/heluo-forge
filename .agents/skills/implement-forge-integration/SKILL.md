@@ -14,6 +14,7 @@ description: 实现 Heluo Forge 的 DSH 插件或桌面宿主集成。用于变�
 - 变更 Host 状态时定位唯一写入模块和直接调用方，沿现有端口传递状态。 [宿主结构约定](../../../docs/engineering/development-conventions.md#41-结构约定宿主按轴客户端按段)
 - 验证持久化迁移时，在隔离目录构造受影响的旧版 profile，使用合成数据检查保留、迁移中断后的恢复和重试。按契约验证回退。
 - 凭据和 SQLite 变更沿既有接口与存储所有权处理。 [员工身份与凭据](../../../packages/forge-core-iam/docs/credential-access.md) · [SQLite 验证要求](../../../docs/engineering/sqlite-storage-conventions.md#7-验证要求)
+- 变更 `ctx.tools.register(...)`、工具参数/描述或随包 `packages/*/skills/*/SKILL.md` frontmatter 时，遵守[常驻上下文 FinOps 规范](../../../docs/engineering/resident-context-finops-conventions.md)（`CORP-DSH-ENG-006`）：运行期复用同一份 `./resident-context` 声明，采用冷热分层（热层留触发条件、反面边界与最小强类型契约，长示例下沉正文），严禁 Schema 退化或删除反面边界；本地单包快速检查用 `node scripts/check-resident-context.mjs --pkg <包目录名>`（`CI=true` 禁止 `--pkg`，提交前跑全量 `pnpm run check:context`）。
 
 ## 验证实际依赖
 
@@ -24,3 +25,4 @@ description: 实现 Heluo Forge 的 DSH 插件或桌面宿主集成。用于变�
 - 用户或运维可感知的变更按 [changelog-entry](../changelog-entry/SKILL.md) 在 `changelog.d/` 留碎片；`pnpm check` 的 `check:pr` 会按工作区差异预检，不要等 CI 提醒。
 - 涉及随包运行时、首启或系统交互时，补充对应架构的成品实测。 [回归与交付验收](../verify-app-regressions/SKILL.md)
 - 修改涉及默认启用行为或用户可见 UI 入口时，提交前自检满足[平台化拓展指导纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)的**开箱即用与 UI 零困扰**红线；未达标项不得默认启用或暴露未就绪 UI，否则 Review 阶段按 P1 发 RC 拦截。
+- 涉及工具声明或随包技能 frontmatter 变更时，同步运行对应包 `test/resident-context.test.mjs` 与 `tests/resident-context-golden.test.mjs`，确认 `runtimeSchemaHash === manifestSchemaHash`、无动态字符串且 `Baseline vs PR Delta <= 0`（调整 `config/resident-context-*.json` 须经 `.github/CODEOWNERS` 审批）。

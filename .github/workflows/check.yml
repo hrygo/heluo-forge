@@ -300,6 +300,14 @@ jobs:
       - *checkout
       - *node
       - *install_dev
+      - name: Fetch PR base ref for resident-context baseline comparison
+        if: ${{ github.event_name == 'pull_request' || (github.event_name == 'pull_request_target' && inputs.revalidate_base == true) }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git update-ref refs/remotes/origin/main FETCH_HEAD
       # Keep the static checks with the shorter test shard.
       - name: Check documents, repository and build
         run: node --run check:static

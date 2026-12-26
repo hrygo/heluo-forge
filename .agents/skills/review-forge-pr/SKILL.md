@@ -22,6 +22,7 @@ description: 对 Heluo Forge 同仓 PR 执行只读代码与文档审查，按�
 | 员工身份、凭据、SQLite、安全边界 | [AGENTS.md §4](../../../AGENTS.md#4-工程实现与代码修改约定) · [凭据接入指南](../../../packages/forge-core-iam/docs/credential-access.md) · [SQLite 规范](../../../docs/engineering/sqlite-storage-conventions.md) |
 | 发布配置、工作流、制包、`vX.Y.Z` 正式标签 | [私有配置规范](../../../docs/engineering/env-and-private-config-conventions.md) · [工程检查与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci) · [纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先) |
 | 架构、契约、受控文档、技能 | [宪法分层总览](../../../docs/README.md#211-宪法与治理分层总览) · [AGENTS.md §2.2](../../../AGENTS.md#22-文档终态与事实化表述默认) · [文档编写约定](../../../docs/README.md#6-编写约定) |
+| `ctx.tools.register(...)`、`toolsSvc.register(...)`、`resident-context.*`、`packages/*/skills/*/SKILL.md` frontmatter、`config/resident-context-*.json` | [常驻上下文 FinOps 规范](../../../docs/engineering/resident-context-finops-conventions.md)（6 项 Pass/Fail 条例：5 项 P1 阻塞 + 1 项 P2 建议） |
 | 缺陷修复与回归用例 | [AGENTS.md §4.1](../../../AGENTS.md#41-缺陷修复与防回归)（未修失败/修后通过证据） |
 | 所有 PR（默认） | [changelog-entry](../changelog-entry/SKILL.md)：按 `changelog.d/` 碎片或已有 `no-changelog` 标签核对变更记录，不修改豁免规则 |
 
@@ -30,7 +31,7 @@ description: 对 Heluo Forge 同仓 PR 执行只读代码与文档审查，按�
 | 级别 | 判据 | 审查动作 |
 |---|---|---|
 | **P0** | 凭据/敏感信息泄露、绕过 `forge-iam` 或越权放行、破坏受保护分支/签发链 | 阻塞，提交 `Request Changes` |
-| **P1** | 违背 R1–R12 / P1–P12 铁律、正式 `vX.Y.Z` 默认启用不满足开箱即用或 UI 造成困扰、缺回归/契约破坏 | 阻塞，提交 `Request Changes` |
+| **P1** | 违背 R1–R12 / P1–P12 铁律、正式 `vX.Y.Z` 默认启用不满足开箱即用或 UI 造成困扰、缺回归/契约破坏、触犯常驻上下文 FinOps P1 阻塞条例（Schema 退化/删反面边界/掏空技能触发/缺哈希白名单单测/缺 Delta 归因） | 阻塞，提交 `Request Changes` |
 | **P2** | 违背 DRY/SOLID 造成明显维护债、单源重复漂移、缺失非关键边界测试 | 非阻塞评论，建议本 PR 或后续修正 |
 | **P3** | 命名、可读性或局部表达优化建议 | 非阻塞评论，不阻断合入 |
 

@@ -14,7 +14,8 @@
     "./client": "./lib/client.js",
     "./package.json": "./package.json",
     "./icon": "./assets/icon.svg",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./resident-context": "./lib/resident-context.js"
   },
   "files": [
     "lib",

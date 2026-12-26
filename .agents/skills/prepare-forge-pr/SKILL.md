@@ -12,6 +12,7 @@ description: 准备或更新 Heluo Forge 同仓 PR，核对 Issue 关联、提�
 - PR 正文按模板描述范围、实测结果和未验项。 [PR 模板](../../../.github/PULL_REQUEST_TEMPLATE.md)
 - 正文单独一行关联本仓库已有 Issue：完整解决使用 `Closes #编号`，部分完成使用 `Part of #编号`。若尚无对应 Issue 确需补建，必须先按 [创建 Issue 前审查已有 Issue 与 PR](../plan-forge-change/SKILL.md#创建-issue-前审查已有-issue-与-pr) 核查当前已有 Issue 与 PR，确认无同源 Issue 或在途 PR 后再新建。
 - 提交前核对全量验证结果，推送前对待推送提交单独验签。 [验证流程](../../../AGENTS.md#71-阶梯式验证流程)
+- 涉及聊天工具、随包 `SKILL.md` frontmatter 或 `config/resident-context-*.json` 时，推送前运行 `pnpm run check:context` 核对 `Baseline vs PR Delta` 与预算余量；`config/resident-context-*.json` 受 `.github/CODEOWNERS` 保护，且 PR CI 会拉取 `origin/main` 基线对比，禁止篡改本分支 `baseline.json` 绕过门禁。
 - 出现 `parent-tree does not match`、缺签或确需更新 PR 基线时，核对分支归属与并发修改，按本地重放、钩子重签、复验与 `--force-with-lease` 的既有流程处理。 [PR 分支重签 SOP](../../../scripts/sensitive-scan/README.md#updating-a-pull-request-branch)
 
 ## 检查与审查

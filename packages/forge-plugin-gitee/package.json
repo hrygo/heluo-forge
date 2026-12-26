@@ -30,7 +30,8 @@
     "./adapter": "./src/gitee-adapter.mjs",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./resident-context": "./src/resident-context.mjs"
   },
   "files": [
     "src",
