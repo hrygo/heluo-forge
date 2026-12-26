@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  computeParamUniqueness,
+  computeToolMetrics,
+  estimateWeightedV1Tokens,
+  findDynamicStringViolations,
+  stableStringify,
+} from '../scripts/lib/resident-context-meter.mjs';
+import { evaluatePolicy, parseRfc3339WithTz, validateBudgetConfig } from '../scripts/lib/resident-context-policy.mjs';
+
+const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const GATE_SCRIPT = join(REPO_ROOT, 'scripts', 'check-resident-context.mjs');
+const DEADLINE = '2027-01-10T23:59:59+08:00';
+const DEADLINE_MS = Date.parse(DEADLINE);
+
+function baseEnforcedConfig(overrides = {}) {
+  return {
+    schemaVersion: 1,
+    mode: 'enforced',
+    estimatorVersion: 'weighted-v1',
+    deadline: DEADLINE,
+    pendingMigrationPackages: [],
+    bucketRatios: { tools: 0.85, skills: 0.15 },
+    profiles: {
+      office: { maxTokens: 1000, repoStaticSkillsMaxTokens: 100, fetchedUpstreamSkillsMaxTokens: 50 },
+      dev: { maxTokens: 1000, repoStaticSkillsMaxTokens: 100, fetchedUpstreamSkillsMaxTokens: 50 },
+    },
+    packageBudgets: { 'pkg-a': 400, 'pkg-b': 400 },
+    maxSingleToolTokens: 200,
+    maxSingleSkillTokens: 200,
+    coldSkillBodySoftWarnTokens: 4000,
+    paramUniquenessWarnThreshold: 0.6,
+    ...overrides,
+  };
+}
+
+function runGate(args, { cwd = REPO_ROOT, env = {}, input } = {}) {
+  return spawnSync(process.execPath, [GATE_SCRIPT, ...args], {
+    cwd,
+    env: { ...process.env, ...env },
+    input,
+    encoding: 'utf8',
+  });
+}
+
+test('stableStringify sorts keys deterministically, drops object undefined, normalizes -0, and rejects NaN/Infinity/array undefined', () => {
+  assert.equal(stableStringify({ b: 1, a: undefined, c: -0 }), '{"b":1,"c":0}');
+  assert.throws(() => stableStringify([1, undefined]), /undefined array element/);
+  assert.throws(() => stableStringify({ x: Number.NaN }), /non-finite/);
+  assert.throws(() => stableStringify(Number.POSITIVE_INFINITY), /non-finite/);
+});
+
+test('weighted-v1 counts Unicode code points without doubling surrogate pairs', () => {
+  // ASCII: 7 chars / 3.5 = 2
+  assert.equal(estimateWeightedV1Tokens('abcdefg'), 2);
+  // 1 emoji (surrogate pair in UTF-16) = 1 non-ASCII code point => ceil(1.2) = 2
+  assert.equal(estimateWeightedV1Tokens('😀'), 2);
+  // Mixed: 1 ASCII + 1 CJK => ceil(1/3.5 + 1.2) = ceil(1.4857) = 2
+  assert.equal(estimateWeightedV1Tokens('a中'), 2);
+});
+
+test('computeParamUniqueness handles allowlist-only zero denominator without NaN', () => {
+  const res = computeParamUniqueness([
+    { parameters: { properties: { id: {}, query: {}, limit: {} } } },
+  ]);
+  assert.equal(res.na, true);
+  assert.equal(res.ratio, 1.0);
+  assert.ok(Number.isFinite(res.ratio));
+});
+
+test('computeToolMetrics rejects illegal resident:conditional combination', () => {
+  assert.throws(
+    () => computeToolMetrics({
+      name: 'bad_tool',
+      loadingTier: 'resident',
+      registrationMode: 'conditional',
+      description: 'desc',
+      parameters: { type: 'object', properties: {} },
+    }),
+    (err) => err.exitCode === 1 && /Illegal loadingTier\/registrationMode/.test(err.message),
+  );
+});
+
+test('findDynamicStringViolations flags timestamps, UUIDs, personal paths, and template placeholders', () => {
+  assert.ok(findDynamicStringViolations('at 2026-12-26T15:00:00+08:00', 't').length === 1);
+  assert.ok(findDynamicStringViolations('id 550e8400-e29b-41d4-a716-446655440000', 't').length === 1);
+  assert.ok(findDynamicStringViolations('path ' + '/' + 'Users/alice/file', 't').length === 1);
+  assert.ok(findDynamicStringViolations('val ${TOKEN}', 't').length === 1);
+  assert.equal(findDynamicStringViolations('plain static description', 't').length, 0);
+});
+
+test('parseRfc3339WithTz rejects timestamps without timezone offset', () => {
+  assert.throws(
+    () => parseRfc3339WithTz('2027-01-10T23:59:59', '--now'),
+    (err) => err.exitCode === 2,
+  );
+});
+
+test('validateBudgetConfig enforces bucketRatios in (0, 1), positive ceilings, and post-deadline empty pending list', () => {
+  assert.ok(validateBudgetConfig(baseEnforcedConfig({ bucketRatios: { tools: -0.2, skills: 1.2 } }), DEADLINE_MS).length > 0);
+  assert.ok(validateBudgetConfig(baseEnforcedConfig({ bucketRatios: { tools: 0.8, skills: 0.1 } }), DEADLINE_MS).length > 0);
+  assert.ok(validateBudgetConfig(baseEnforcedConfig({ packageBudgets: { 'pkg-a': null, 'pkg-b': 400 } }), DEADLINE_MS).length > 0);
+  assert.ok(validateBudgetConfig(baseEnforcedConfig({ packageBudgets: { 'pkg-a': 0, 'pkg-b': 400 } }), DEADLINE_MS).length > 0);
+  // During window (now <= deadline), pendingMigrationPackages may be non-empty even in enforced mode
+  assert.equal(
+    validateBudgetConfig(baseEnforcedConfig({ pendingMigrationPackages: ['pkg-c'] }), DEADLINE_MS).length,
+    0,
+  );
+  // After deadline (now > deadline), non-empty pendingMigrationPackages is a config error
+  assert.ok(
+    validateBudgetConfig(baseEnforcedConfig({ pendingMigrationPackages: ['pkg-c'] }), DEADLINE_MS + 1000).length > 0,
+  );
+});
+
+test('evaluatePolicy enforces closed interval now <= deadline, monotonic shrink, and per-profile Matched-Set Delta', () => {
+  const baseline = {
+    pendingMigrationPackages: ['pkg-office-only', 'pkg-other'],
+    toolPackages: { 'pkg-a': { totalTokens: 100, items: [] } },
+    skillBundles: {},
+    profiles: {
+      office: { toolsTokens: 100, repoStaticSkillsTokens: 50, staticTotalTokens: 150 },
+      dev: { toolsTokens: 100, repoStaticSkillsTokens: 50, staticTotalTokens: 150 },
+    },
+  };
+  const enabledPackagesByProfile = {
+    office: new Set(['pkg-a', 'pkg-office-only']),
+    dev: new Set(['pkg-a']),
+  };
+
+  // Valid migration PR: pkg-a compressed 100->90, pkg-office-only migrated (+60 office, +0 dev)
+  const validCurr = {
+    toolPackages: {
+      'pkg-a': { totalTokens: 90, items: [] },
+      'pkg-office-only': { totalTokens: 60, items: [] },
+    },
+    skillBundles: {},
+    profiles: {
+      office: { toolsTokens: 150, repoStaticSkillsTokens: 50, staticTotalTokens: 200 },
+      dev: { toolsTokens: 90, repoStaticSkillsTokens: 50, staticTotalTokens: 140 },
+    },
+  };
+  const ok = evaluatePolicy({
+    config: baseEnforcedConfig({ pendingMigrationPackages: ['pkg-other'] }),
+    baseline,
+    current: validCurr,
+    nowMs: DEADLINE_MS,
+    enabledPackagesByProfile,
+  });
+  assert.equal(ok.frozen, false);
+  assert.equal(ok.exitCode, 0);
+
+  // Cross-profile inflation: office-only package migration inflates dev profile
+  const crossProfileCurr = {
+    ...validCurr,
+    profiles: {
+      ...validCurr.profiles,
+      dev: { toolsTokens: 150, repoStaticSkillsTokens: 50, staticTotalTokens: 200 },
+    },
+  };
+  const badCross = evaluatePolicy({
+    config: baseEnforcedConfig({ pendingMigrationPackages: ['pkg-other'] }),
+    baseline,
+    current: crossProfileCurr,
+    nowMs: DEADLINE_MS,
+    enabledPackagesByProfile,
+  });
+  assert.equal(badCross.exitCode, 1);
+  assert.ok(badCross.policyViolations.some((v) => v.includes('profiles.dev.staticTotalTokens')));
+
+  // Re-inserting a package into pendingMigrationPackages fails with exitCode 1
+  const badPending = evaluatePolicy({
+    config: baseEnforcedConfig({ pendingMigrationPackages: ['pkg-other', 'pkg-new'] }),
+    baseline,
+    current: validCurr,
+    nowMs: DEADLINE_MS,
+    enabledPackagesByProfile,
+  });
+  assert.equal(badPending.exitCode, 1);
+  assert.ok(badPending.policyViolations.some((v) => v.includes('monotonically')));
+
+  // Exact deadline + 1s switches frozen=true and rejects non-empty pending list with exitCode 2
+  const frozenErr = evaluatePolicy({
+    config: baseEnforcedConfig({ pendingMigrationPackages: ['pkg-other'] }),
+    baseline,
+    current: validCurr,
+    nowMs: DEADLINE_MS + 1000,
+    enabledPackagesByProfile,
+  });
+  assert.equal(frozenErr.frozen, true);
+  assert.equal(frozenErr.exitCode, 2);
+});
+
+test('CLI rejects bypass flags, CI=true with --pkg, and missing timezone on --now with exitCode 2', () => {
+  for (const badFlag of ['--waive', '--skip', '--force']) {
+    const res = runGate([badFlag]);
+    assert.equal(res.status, 2, `expected exit 2 for ${badFlag}`);
+  }
+  assert.equal(runGate(['--pkg', 'forge-plugin-gitee'], { env: { CI: 'true' } }).status, 2);
+  assert.equal(runGate(['--allow-initial-baseline', '--now', '2026-12-26T15:00:00']).status, 2);
+});
+
+test('CLI produces deterministic JSON across TZ=UTC and different cwd', () => {
+  const otherCwd = mkdtempSync(join(tmpdir(), 'rc-cwd-'));
+  try {
+    const r1 = runGate(['--allow-initial-baseline', '--json', '--now', '2026-12-26T15:00:00+08:00'], {
+      cwd: REPO_ROOT,
+      env: { TZ: 'Asia/Shanghai' },
+    });
+    const r2 = runGate(['--allow-initial-baseline', '--json', '--now', '2026-12-26T15:00:00+08:00'], {
+      cwd: otherCwd,
+      env: { TZ: 'UTC' },
+    });
+    assert.equal(r1.status, 0, r1.stderr);
+    assert.equal(r2.status, 0, r2.stderr);
+    assert.deepEqual(JSON.parse(r1.stdout), JSON.parse(r2.stdout));
+  } finally {
+    rmSync(otherCwd, { recursive: true, force: true });
+  }
+});
+
+test('CLI --post-fetch fails closed when an upstream bundle matches 0 SKILL.md files and accepts root-skill/skills-subdir layouts', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rc-post-fetch-'));
+  try {
+    mkdirSync(join(root, 'config'), { recursive: true });
+    mkdirSync(join(root, 'deploy'), { recursive: true });
+    mkdirSync(join(root, 'egm', 'skills', 'demo'), { recursive: true });
+    mkdirSync(join(root, 'ppt'), { recursive: true });
+    mkdirSync(join(root, 'empty-ppt'), { recursive: true });
+    writeFileSync(join(root, 'deploy', 'build.json'), JSON.stringify({
+      build: { desktopExtensions: 'forge-plugin-egm, forge-plugin-ppt-report', extensionZones: {}, disabledExtensions: '' },
+    }));
+    writeFileSync(join(root, 'config', 'resident-context-budget.json'), JSON.stringify(baseEnforcedConfig()));
+    writeFileSync(join(root, 'config', 'resident-context.baseline.json'), JSON.stringify({
+      schemaVersion: 1,
+      pendingMigrationPackages: [],
+      toolPackages: {},
+      skillBundles: {},
+      profiles: {
+        office: { toolsTokens: 0, repoStaticSkillsTokens: 0, staticTotalTokens: 0 },
+        dev: { toolsTokens: 0, repoStaticSkillsTokens: 0, staticTotalTokens: 0 },
+      },
+    }));
+    writeFileSync(join(root, 'egm', 'skills', 'demo', 'SKILL.md'), '---\nname: demo\ndescription: Demo upstream skill.\n---\n\n# Demo\n');
+    writeFileSync(join(root, 'ppt', 'SKILL.md'), '---\nname: ppt-demo\ndescription: PPT root skill.\n---\n\n# PPT\n');
+
+    const okPayload = JSON.stringify({
+      root,
+      now: '2026-12-26T15:00:00+08:00',
+      fetchedSkillDirs: [
+        { bundle: 'forge-plugin-egm', dir: join(root, 'egm'), layout: 'skills-subdir' },
+        { bundle: 'forge-plugin-ppt-report', dir: join(root, 'ppt'), layout: 'root-skill' },
+      ],
+    });
+    const okRes = runGate(['--post-fetch', '--json'], { input: okPayload });
+    assert.equal(okRes.status, 0, okRes.stderr || okRes.stdout);
+
+    const emptyPayload = JSON.stringify({
+      root,
+      now: '2026-12-26T15:00:00+08:00',
+      fetchedSkillDirs: [
+        { bundle: 'forge-plugin-ppt-report', dir: join(root, 'empty-ppt'), layout: 'root-skill' },
+      ],
+    });
+    const failRes = runGate(['--post-fetch', '--json'], { input: emptyPayload });
+    assert.equal(failRes.status, 1, failRes.stdout);
+    assert.ok(JSON.parse(failRes.stdout).violations.some((v) => v.includes('matched 0 SKILL.md')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
