@@ -71,7 +71,7 @@
 | | `src/diagnostic.mjs` | 失败诊断汇总：安装器结论提取（含 `IAM_DISCOVERY_FAILED` 原因里的诊断目标）、退出码/信号与标准流尾部截断脱敏、`status.html` 参数拼装 |
 | | `src/iam-probe.mjs` | 对安装器报告的 IAM Discovery 地址依次执行 DNS、端口与 HTTP 连通性诊断；首次运行诊断时加载 |
 | | `src/iam-login.mjs` | 企业账号独立认证窗口与视图的导航边界（响应视口与重定向边界）；每次尝试用独立分区，员工包开启会话保留时改用进程内保留的会话；工作区首次请求登录时加载 |
-| | `src/auth-frame.mjs` | 认证窗口与受信窗口共用的自绘工具栏与沙箱视图布局（显示平台名、当前页面的 origin 与传输是否加密）；随 `iam-login.mjs` 或 `trusted-open.mjs` 加载 |
+| | `src/auth-frame.mjs` | 认证窗口与受信窗口共用的单栏无边框标题栏、工具栏（平台名、站点域名、加载进度条、刷新、内联失败重试）与沙箱视图布局；随 `iam-login.mjs` 或 `trusted-open.mjs` 加载 |
 | | `src/iam-window-size.mjs` | 认证窗口与受信窗口上次用户尺寸的持久化与工作区边距约束；随 `iam-login.mjs` 或 `trusted-open.mjs` 加载 |
 | | `src/iam-session.mjs` | 展示身份页面的 Electron 会话：登录尝试的独立分区，或员工包开启会话保留时进程内固定复用的内存分区；会话级处理器只注册一次并按 web contents 分派到各窗口的守卫，按宿主状态流的报告释放 |
 | | `src/iam-events.mjs` | 宿主员工会话状态推送流（`GET /api/forge-iam/events`）的解析、断开后重开与停止，以及「一次状态变化是否结束保留的会话」的判定 |

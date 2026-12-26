@@ -1,18 +1,20 @@
 /**
- * The window frame the shell shows an identity page in: its own toolbar above a
- * sandboxed view, laid out the same for the sign-in (`iam-login.mjs`) and for a
- * plugin's authorization page opened in the sign-in session (`trusted-open.mjs`).
+ * The window frame the shell shows an identity page in: its own unified top
+ * toolbar above a sandboxed view, laid out the same for the sign-in
+ * (`iam-login.mjs`) and for a plugin's authorization page opened in the
+ * sign-in session (`trusted-open.mjs`).
  *
  * The toolbar is the shell's own page. It names the platform and the verified
- * origin of what the view shows — a lock for HTTPS, "未加密" for HTTP — so the
- * person can tell whose page asks for a password, in a window with no address
- * bar. It has one action, cancel, sent as a same-document history event; the
- * page in the view is never touched.
+ * origin of what the view shows — displaying a consistent trust indicator for
+ * both HTTPS and enterprise-pinned intranet HTTP — so the person can tell
+ * whose page asks for credentials in a window with no address bar. Its actions
+ * (reload, retry, cancel) are sent as same-document history events; the page
+ * in the view is never touched.
  */
 
 import { createHash } from 'node:crypto';
 
-import { DARK_BACKGROUND, LIGHT_BACKGROUND } from './window-chrome.mjs';
+import { DARK_BACKGROUND, LIGHT_BACKGROUND, titleBarOverlayOptions } from './window-chrome.mjs';
 
 export const WEB_PREFERENCES = Object.freeze({
   contextIsolation: true,
@@ -22,7 +24,7 @@ export const WEB_PREFERENCES = Object.freeze({
   devTools: false,
 });
 
-const TOOLBAR_HEIGHT = 52;
+export const TOOLBAR_HEIGHT = 48;
 // The sign-in page keeps its own responsive layout: the viewport follows the
 // window up to this width, is centred beyond it, and only shrinks (with a
 // proportional zoom) below the floor. Both numbers are P0 candidates
@@ -31,17 +33,71 @@ const VIEWPORT_MAX_WIDTH = 1440;
 const VIEWPORT_FLOOR_WIDTH = 1024;
 const MIN_ZOOM = 0.8;
 
-const CANCEL_SCRIPT = "const c=()=>history.pushState(null,'','#cancel');document.getElementById('cancel').onclick=c;";
-const CANCEL_SCRIPT_HASH = createHash('sha256').update(CANCEL_SCRIPT).digest('base64');
+/**
+ * Window chrome options for the authentication shell: frameless single-bar
+ * chrome on macOS and Windows, native system frame on Linux.
+ *
+ * @param {{platform?: string, dark?: boolean}} [options]
+ * @returns {object}
+ */
+export function authWindowChrome({ platform = process.platform, dark = false } = {}) {
+  if (platform === 'darwin') {
+    return {
+      titleBarStyle: 'hidden',
+      trafficLightPosition: { x: 14, y: 16 },
+    };
+  }
+  if (platform === 'win32') {
+    return {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: {
+        ...titleBarOverlayOptions({ dark }),
+        height: TOOLBAR_HEIGHT,
+      },
+    };
+  }
+  return {};
+}
+
+/**
+ * Formats a verified origin for the compact toolbar pill by showing only its
+ * host while keeping the full origin in the tooltip.
+ *
+ * @param {string} site
+ * @returns {string}
+ */
+export function formatSiteDisplay(site) {
+  if (typeof site !== 'string') return '';
+  const trimmed = site.trim();
+  if (trimmed === '') return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.host;
+    }
+  } catch {
+    // Keep non-URL strings verbatim.
+  }
+  return trimmed;
+}
+
+const TOOLBAR_SCRIPT = [
+  "const send=(hash)=>history.pushState(null,'',hash);",
+  "const bind=(id,hash)=>{const el=document.getElementById(id);if(el)el.onclick=()=>send(hash);};",
+  "bind('cancel','#cancel');bind('reload','#reload');bind('retry','#retry');",
+  "bind('error-retry','#retry');bind('error-cancel','#cancel');",
+].join('');
+const TOOLBAR_SCRIPT_HASH = createHash('sha256').update(TOOLBAR_SCRIPT).digest('base64');
 export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${CANCEL_SCRIPT_HASH}'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${TOOLBAR_SCRIPT_HASH}'">
 <title>企业账号</title>
 <style>
 :root {
   color-scheme: light dark;
   --bg: ${LIGHT_BACKGROUND};
+  --surface: #FFFFFF;
   --ink: #0E2A52;
   --muted: #48607E;
   --border: #D7E3F0;
@@ -51,13 +107,16 @@ export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   --btn-hover: #EEF4FA;
   --btn-active: #E2ECF6;
   --accent: #2563EB;
+  --accent-hover: #1D4ED8;
   --cyan: #00D2FE;
-  --warn: #92400E;
+  --success: #059669;
+  --danger: #DC2626;
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: ${DARK_BACKGROUND};
+    --surface: #111827;
     --ink: #F1F5F9;
     --muted: #94A3B8;
     --border: rgba(148, 163, 184, 0.18);
@@ -66,15 +125,50 @@ export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(
     --btn-bg: rgba(30, 41, 59, 0.72);
     --btn-hover: rgba(51, 65, 85, 0.85);
     --btn-active: rgba(51, 65, 85, 1);
-    --accent: #2563EB;
+    --accent: #3B82F6;
+    --accent-hover: #2563EB;
     --cyan: #38BDF8;
-    --warn: #FBBF24;
+    --success: #10B981;
+    --danger: #F87171;
   }
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: ${DARK_BACKGROUND};
+  --surface: #111827;
+  --ink: #F1F5F9;
+  --muted: #94A3B8;
+  --border: rgba(148, 163, 184, 0.18);
+  --pill-bg: rgba(37, 99, 235, 0.14);
+  --pill-border: rgba(56, 189, 248, 0.28);
+  --btn-bg: rgba(30, 41, 59, 0.72);
+  --btn-hover: rgba(51, 65, 85, 0.85);
+  --btn-active: rgba(51, 65, 85, 1);
+  --accent: #3B82F6;
+  --accent-hover: #2563EB;
+  --cyan: #38BDF8;
+  --success: #10B981;
+  --danger: #F87171;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  overflow: hidden;
+}
 body {
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+.toolbar {
   position: relative;
   box-sizing: border-box;
-  margin: 0;
+  flex-shrink: 0;
   padding: 0 16px;
   display: flex;
   align-items: center;
@@ -84,8 +178,10 @@ body {
   background: var(--bg);
   color: var(--ink);
   border-bottom: 1px solid var(--border);
-  user-select: none;
+  -webkit-app-region: drag;
 }
+body[data-platform="darwin"] .toolbar { padding-left: 80px; }
+body[data-platform="win32"] .toolbar { padding-right: 144px; }
 .status {
   flex: 1;
   min-width: 0;
@@ -99,22 +195,30 @@ body {
   display: none;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   color: var(--accent);
 }
 body[data-state="preparing"] .indicator,
-body[data-state="https"] .indicator { display: inline-flex; }
-body:not([data-state="https"]) .lock-icon { display: none; }
-body:not([data-state="preparing"]) .pulse-dot,
-body:not([data-state="preparing"]) .shimmer-track { display: none; }
-.transport {
+body[data-state="https"] .indicator,
+body[data-state="http"] .indicator,
+body[data-state="success"] .indicator,
+body[data-state="error"] .indicator { display: inline-flex; }
+body[data-state="success"] .indicator { color: var(--success); }
+body[data-state="error"] .indicator { color: var(--danger); }
+body:not([data-state="https"]):not([data-state="http"]) .lock-icon { display: none; }
+body:not([data-state="preparing"]) .pulse-dot { display: none; }
+body:not([data-state="success"]) .check-icon { display: none; }
+body:not([data-state="error"]) .error-icon { display: none; }
+.shimmer-track {
   display: none;
-  flex-shrink: 0;
-  color: var(--warn);
-  font-weight: 500;
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  overflow: hidden;
 }
-body[data-state="http"] .transport { display: inline; }
+body[data-state="preparing"] .shimmer-track,
+body[data-loading="true"] .shimmer-track { display: block; }
 .pulse-dot {
   width: 8px;
   height: 8px;
@@ -145,8 +249,16 @@ body[data-state="http"] .transport { display: inline; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  -webkit-app-region: no-drag;
 }
 .site:empty { display: none; }
+.actions {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
 button {
   flex-shrink: 0;
   white-space: nowrap;
@@ -154,21 +266,31 @@ button {
   font-weight: 500;
   color: var(--ink);
   background: var(--btn-bg);
-  padding: 5px 12px;
+  padding: 4px 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 7px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   transition: background-color 120ms ease, border-color 120ms ease;
+  -webkit-app-region: no-drag;
 }
 button:hover { background: var(--btn-hover); }
 button:active { background: var(--btn-active); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.shimmer-track {
-  position: absolute;
-  inset: auto 0 0;
-  height: 2px;
-  overflow: hidden;
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
 }
+.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn-reload { display: none; }
+body[data-state="https"] .btn-reload,
+body[data-state="http"] .btn-reload,
+body[data-state="callback"] .btn-reload { display: inline-flex; }
+.btn-retry { display: none; }
+body[data-state="error"] .btn-retry { display: inline-flex; }
 .shimmer-bar {
   position: absolute;
   inset: 0 auto 0 0;
@@ -181,39 +303,142 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   0% { transform: translateX(-110%); }
   100% { transform: translateX(380%); }
 }
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+}
+.viewport-frame {
+  width: 100%;
+  max-width: ${VIEWPORT_MAX_WIDTH}px;
+  height: 100%;
+  box-sizing: border-box;
+  border-left: 1px solid transparent;
+  border-right: 1px solid transparent;
+}
+@media (min-width: ${VIEWPORT_MAX_WIDTH + 1}px) {
+  .viewport-frame {
+    border-left-color: var(--border);
+    border-right-color: var(--border);
+  }
+}
+body[data-state="error"] .viewport-frame { display: none; }
+.error-panel {
+  display: none;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+body[data-state="error"] .error-panel { display: flex; }
+.error-card {
+  max-width: 420px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 24px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.error-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.error-message {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+  user-select: text;
+}
+.error-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
 @media (prefers-reduced-motion: reduce) {
   .pulse-dot, .shimmer-bar { animation: none; }
 }
 </style>
-<body data-state="preparing">
-  <div class="status" role="status" aria-live="polite">
-    <span class="indicator" aria-hidden="true">
-      <span class="pulse-dot"></span>
-      <svg class="lock-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
-        <path d="M4.5 7V5a3.5 3.5 0 1 1 7 0v2M3.5 7h9a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-      </svg>
-    </span>
-    <span class="transport">未加密</span>
-    <span class="label" id="label">正在准备企业登录</span>
-    <span class="site" id="site"></span>
-  </div>
-  <button id="cancel" type="button" aria-keyshortcuts="Escape">取消登录</button>
-  <div class="shimmer-track" aria-hidden="true"><div class="shimmer-bar"></div></div>
-  <script>${CANCEL_SCRIPT}</script>
+<body data-state="preparing" data-loading="true">
+  <header class="toolbar">
+    <div class="status" role="status" aria-live="polite">
+      <span class="indicator" aria-hidden="true">
+        <span class="pulse-dot"></span>
+        <svg class="lock-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
+          <path d="M4.5 7V5a3.5 3.5 0 1 1 7 0v2M3.5 7h9a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+        <svg class="check-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M5.25 8.2 7.1 10.05 10.9 6.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <svg class="error-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M8 5v3.5M8 10.9h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <span class="label" id="label">正在连接企业认证…</span>
+      <span class="site" id="site"></span>
+    </div>
+    <div class="actions">
+      <button id="reload" class="btn-reload" type="button" title="刷新认证页" aria-label="刷新认证页">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M13.2 8a5.2 5.2 0 1 1-1.52-3.68L13.2 5.8M13.2 2.6v3.2H10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>刷新</span>
+      </button>
+      <button id="retry" class="btn-retry btn-primary" type="button">重试</button>
+      <button id="cancel" type="button" title="取消登录 (Esc)" aria-label="取消登录 (Esc)" aria-keyshortcuts="Escape">取消</button>
+    </div>
+    <div class="shimmer-track" aria-hidden="true"><div class="shimmer-bar"></div></div>
+  </header>
+  <main class="stage">
+    <div class="viewport-frame" aria-hidden="true"></div>
+    <section class="error-panel" aria-live="assertive">
+      <div class="error-card">
+        <p class="error-title">企业认证页面加载失败</p>
+        <p class="error-message" id="error-message">请检查网络连接或代理设置后重试。</p>
+        <div class="error-actions">
+          <button id="error-retry" class="btn-primary" type="button">重试</button>
+          <button id="error-cancel" type="button">取消</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script>${TOOLBAR_SCRIPT}</script>
 </body>
 </html>`);
 
 /** Writes the toolbar's read-only status slots; everything else in that page stays as loaded. */
-function statusScript(label, site, { state, cancelText = null }) {
+function statusScript(label, site, { state, cancelText = null, loading = null, errorMessage = null, platform = null, dark = null } = {}) {
+  const displaySite = formatSiteDisplay(site);
+  const fullSite = typeof site === 'string' ? site : '';
   return `(() => {
   const label = document.getElementById('label');
   const site = document.getElementById('site');
   if (label === null || site === null) return false;
   label.textContent = ${JSON.stringify(label)};
-  site.textContent = ${JSON.stringify(site)};
-  site.title = ${JSON.stringify(site)};
-  if (document.body) document.body.dataset.state = ${JSON.stringify(state)};
+  site.textContent = ${JSON.stringify(displaySite)};
+  site.title = ${JSON.stringify(fullSite)};
+  if (document.body) {
+    document.body.dataset.state = ${JSON.stringify(state)};
+    ${loading === null ? '' : `document.body.dataset.loading = ${JSON.stringify(loading ? 'true' : 'false')};`}
+    ${platform === null ? '' : `document.body.dataset.platform = ${JSON.stringify(platform)};`}
+  }
+  ${dark === null ? '' : `if (document.documentElement) document.documentElement.dataset.theme = ${JSON.stringify(dark ? 'dark' : 'light')};`}
   ${cancelText === null ? '' : `const cancel = document.getElementById('cancel'); if (cancel) cancel.textContent = ${JSON.stringify(cancelText)};`}
+  ${errorMessage === null ? '' : `const err = document.getElementById('error-message'); if (err) err.textContent = ${JSON.stringify(errorMessage)};`}
   return true;
 })();`;
 }
@@ -224,17 +449,39 @@ export async function toolbarStatus(webContents, label, site, options) {
   if (updated === false) throw new Error('TOOLBAR_SLOTS_MISSING');
 }
 
+/** Updates only the toolbar's loading progress indicator. */
+export async function toolbarLoading(webContents, loading) {
+  await webContents.executeJavaScript(
+    `(() => { if (document.body) document.body.dataset.loading = ${JSON.stringify(loading ? 'true' : 'false')}; return true; })();`,
+  );
+}
+
+/** Syncs platform spacing and effective light/dark theme to the toolbar document. */
+export async function toolbarChrome(webContents, { platform = null, dark = null } = {}) {
+  await webContents.executeJavaScript(`(() => {
+  ${platform === null ? '' : `if (document.body) document.body.dataset.platform = ${JSON.stringify(platform)};`}
+  ${dark === null ? '' : `if (document.documentElement) document.documentElement.dataset.theme = ${JSON.stringify(dark ? 'dark' : 'light')};`}
+  return true;
+})();`);
+}
+
 /**
  * Keeps the view below the toolbar and inside the window: its viewport follows
  * the window up to `VIEWPORT_MAX_WIDTH`, is centred beyond it, and shrinks with a
  * proportional zoom (not below `MIN_ZOOM`) under the floor. `reset()` forgets the
  * zoom applied, for a committed page that may have reset the view's zoom.
+ * `hide()` collapses the view so the shell's own error recovery panel is shown.
  */
 export function createAuthLayout({ modal, view, contents }) {
   contents.setZoomMode?.('isolated');
   let lastZoom = null;
+  let hidden = false;
   function layout() {
     if (!modal || modal.isDestroyed()) return;
+    if (hidden) {
+      view.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width: 0, height: 0 });
+      return;
+    }
     const [width, height] = modal.getContentSize();
     if (!(width > 0) || !(height > 0)) return;
     const viewWidth = Math.min(width, VIEWPORT_MAX_WIDTH);
@@ -250,5 +497,16 @@ export function createAuthLayout({ modal, view, contents }) {
     if (needsZoom && !zoomOut) contents.setZoomFactor?.(targetZoom);
     if (needsZoom) lastZoom = targetZoom;
   }
-  return Object.assign(layout, { reset() { lastZoom = null; } });
+  return Object.assign(layout, {
+    reset() { lastZoom = null; },
+    hide() {
+      hidden = true;
+      layout();
+    },
+    show() {
+      hidden = false;
+      lastZoom = null;
+      layout();
+    },
+  });
 }

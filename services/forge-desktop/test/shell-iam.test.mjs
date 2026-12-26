@@ -243,32 +243,32 @@ test('the sign-in view follows the window and is only scaled below the desktop f
   const view = modal.page;
   assert.equal(view.webContents.zoomMode, 'isolated');
   // The window opens at 1180: the page shows its own layout at 100%.
-  assert.deepEqual(view.bounds, { x: 0, y: 52, width: 1180, height: 788 });
+  assert.deepEqual(view.bounds, { x: 0, y: 48, width: 1180, height: 792 });
   assert.equal(view.webContents.zoom, 1);
   assert.equal(modal.webContents.zoomFactors, undefined, 'the shell toolbar keeps 100%');
 
   // A wider work area: the viewport follows up to 1440 and is centred.
   modal.size = [1600, 900];
   modal.own.resize?.();
-  assert.deepEqual(view.bounds, { x: 80, y: 52, width: 1440, height: 848 });
+  assert.deepEqual(view.bounds, { x: 80, y: 48, width: 1440, height: 852 });
   assert.equal(view.webContents.zoom, 1);
 
   // Between the floor and 1024 the page shrinks just enough to keep its layout.
   modal.size = [960, 640];
   modal.own.resize?.();
-  assert.deepEqual(view.bounds, { x: 0, y: 52, width: 960, height: 588 });
+  assert.deepEqual(view.bounds, { x: 0, y: 48, width: 960, height: 592 });
   assert.ok(Math.abs(view.webContents.zoom - 960 / 1024) < 1e-9);
 
   // Narrower than the floor: the page shrinks with the window.
   modal.size = [880, 640];
   modal.own.resize?.();
-  assert.deepEqual(view.bounds, { x: 0, y: 52, width: 880, height: 588 });
+  assert.deepEqual(view.bounds, { x: 0, y: 48, width: 880, height: 592 });
   assert.ok(Math.abs(view.webContents.zoom - 880 / 1024) < 1e-9);
 
   // A very narrow window: the zoom stops at 0.8.
   modal.size = [780, 600];
   modal.own.resize?.();
-  assert.deepEqual(view.bounds, { x: 0, y: 52, width: 780, height: 548 });
+  assert.deepEqual(view.bounds, { x: 0, y: 48, width: 780, height: 552 });
   assert.ok(Math.abs(view.webContents.zoom - 0.8) < 1e-9, 'the floor survives the re-layout');
 });
 
@@ -326,14 +326,15 @@ test('the toolbar shows the verified origin and distinguishes HTTPS from allowed
 
       const authWindow = fx.windows[1];
       const status = authWindow.webContents.probes ?? [];
-      assert.equal(status.length, 1, 'the target is announced once, before the page loads');
+      assert.equal(status.length, 2, 'chrome sync runs on toolbar load, then target is announced once before page loads');
       const slots = { label: {}, site: {} };
       const body = { dataset: {} };
-      assert.equal(runInNewContext(status[0], { document: { body, getElementById: (id) => slots[id] } }), true);
+      assert.equal(runInNewContext(status.at(-1), { document: { body, getElementById: (id) => slots[id] } }), true);
       assert.equal(slots.label.textContent, '统一身份认证平台');
-      assert.equal(slots.site.textContent, origin);
+      assert.equal(slots.site.textContent, new URL(origin).host);
       assert.equal(slots.site.title, origin);
       assert.equal(body.dataset.state, state);
+      assert.equal(body.dataset.loading, 'true');
       assert.equal(authWindow.page.webContents.probes, undefined, 'the sign-in page is not injected into');
       assert.deepEqual(authWindow.page.webContents.loads, [authorizationUrl]);
     });
@@ -376,9 +377,9 @@ test('the package can name the sign-in platform without touching the IAM plugin'
   await tick();
 
   const status = fx.windows[1].webContents.probes ?? [];
-  assert.ok(status[0].includes('集团统一认证'));
-  assert.equal(status[0].includes('统一身份认证平台'), false, 'the package name replaces the default');
-  assert.ok(status[0].includes('iam.corp.example'));
+  assert.ok(status.at(-1).includes('集团统一认证'));
+  assert.equal(status.at(-1).includes('统一身份认证平台'), false, 'the package name replaces the default');
+  assert.ok(status.at(-1).includes('iam.corp.example'));
 });
 
 test('a broken presentation record falls back to the product default', async (t) => {
@@ -389,7 +390,7 @@ test('a broken presentation record falls back to the product default', async (t)
   await tick();
 
   const status = fx.windows[1].webContents.probes ?? [];
-  assert.ok(status[0].includes('统一身份认证平台'));
+  assert.ok(status.at(-1).includes('统一身份认证平台'));
 });
 
 test('the last user-chosen size is remembered and restored on the next sign-in', async (t) => {
@@ -712,7 +713,7 @@ test('desktop IAM allows only the configured intranet HTTP origin and logs struc
       name: 'page load failure',
       iam: iamFetchFixture(),
       trigger: (modal) => modal.page.webContents.emit('did-fail-load', {}, -202, 'ERR_CERT_AUTHORITY_INVALID', 'https://iam.corp.example/oidc/auth?state=secret-state', true),
-      expectDialog: /NET_-202/,
+      expectInWindowError: /NET_-202/,
       expectLog: ['阶段：page-load', '错误码：NET_-202'],
     },
   ];
@@ -725,8 +726,14 @@ test('desktop IAM allows only the configured intranet HTTP origin and logs struc
     await tick();
     scenario.trigger(fx.windows[1]);
     await tick();
-    const lastDialog = fx.messages.at(-1);
-    assert.match(lastDialog.message, scenario.expectDialog, `${scenario.name}: dialog message`);
+    if (scenario.expectInWindowError) {
+      assert.equal(fx.messages.length, 0, `${scenario.name}: keeps failure in-window without modal dialog`);
+      assert.equal(fx.windows[1].destroyed, false, `${scenario.name}: window remains open for retry`);
+      assert.match(fx.windows[1].webContents.probes.at(-1), scenario.expectInWindowError, `${scenario.name}: error panel message`);
+    } else {
+      const lastDialog = fx.messages.at(-1);
+      assert.match(lastDialog.message, scenario.expectDialog, `${scenario.name}: dialog message`);
+    }
     const log = readFileSync(diagnosticLog, 'utf8');
     for (const line of scenario.expectLog) {
       assert.equal(log.includes(line), true, `${scenario.name}: log contains ${line}`);
@@ -887,4 +894,107 @@ test('a sign-in module that could not be loaded is loaded again by the next ask'
   assert.equal(fx.windows.length, 2, 'and opens once the module is there');
   assert.equal(iam.requests.length, 1);
   assert.equal(toldOf(fx, 'iam.login-load-failed').length, 1, 'and nothing more was failed');
+});
+
+test('auth window uses frameless single-bar chrome on macOS and Windows and native frame on Linux', async (t) => {
+  for (const [platform, expectChrome] of [
+    ['darwin', (opts) => {
+      assert.equal(opts.titleBarStyle, 'hidden');
+      assert.deepEqual(opts.trafficLightPosition, { x: 14, y: 16 });
+    }],
+    ['win32', (opts) => {
+      assert.equal(opts.titleBarStyle, 'hidden');
+      assert.equal(opts.titleBarOverlay?.height, 48);
+    }],
+    ['linux', (opts) => {
+      assert.equal(opts.titleBarStyle, undefined);
+      assert.equal(opts.titleBarOverlay, undefined);
+    }],
+  ]) {
+    await t.test(platform, async (t) => {
+      const iam = iamFetchFixture();
+      const fx = world(t, { electron: { iamFetch: iam.fetch, platform } });
+      await fx.shell.outcome;
+      iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+      await tick();
+      expectChrome(fx.windows[1].options);
+    });
+  }
+});
+
+test('toolbar unifies enterprise intranet HTTP and HTTPS trust signals without technical jargon', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const html = decodeURIComponent(fx.windows[1].webContents.loads[0].split(',', 2)[1]);
+  assert.doesNotMatch(html, /未加密/u, 'intranet HTTP is not labeled as unencrypted');
+  assert.doesNotMatch(html, /本机回调/u, 'technical callback jargon is removed');
+  assert.match(html, /正在连接企业认证/u);
+  assert.match(html, /取消登录 \(Esc\)/u);
+  assert.match(html, /body:not\(\[data-state="https"\]\):not\(\[data-state="http"\]\) \.lock-icon/u, 'pinned intranet HTTP shares the lock icon with HTTPS');
+});
+
+test('toolbar tracks page loading lifecycle and supports in-window reload and error retry', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const modal = fx.windows[1];
+  const toolbarUrl = modal.webContents.loads[0];
+  const page = modal.page.webContents;
+
+  // Loading lifecycle updates data-loading independently of data-state.
+  page.emit('did-stop-loading');
+  await tick();
+  assert.match(modal.webContents.probes.at(-1), /dataset\.loading = "false"/u);
+  page.emit('did-start-loading');
+  await tick();
+  assert.match(modal.webContents.probes.at(-1), /dataset\.loading = "true"/u);
+
+  // Toolbar reload action triggers contents.reload().
+  modal.webContents.emit('did-navigate-in-page', {}, `${toolbarUrl}#reload`, true);
+  await tick();
+  assert.equal(page.reloads, 1);
+
+  // A main-frame load failure hides the view and shows an in-window retryable error card.
+  page.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', iamAuthorizationUrl(), true);
+  await tick();
+  assert.equal(modal.destroyed, false);
+  assert.equal(fx.messages.length, 0);
+  assert.equal(modal.page.bounds.height, 0);
+  assert.match(modal.webContents.probes.at(-1), /dataset\.state = "error"/u);
+  assert.match(modal.webContents.probes.at(-1), /NET_-105/u);
+
+  // Clicking retry restores the view and reloads the validated authorization URL in place.
+  modal.webContents.emit('did-navigate-in-page', {}, `${toolbarUrl}#retry`, true);
+  await tick();
+  assert.ok(modal.page.bounds.height > 0);
+  assert.equal(page.loads.length, 2);
+  assert.equal(page.loads[1], iamAuthorizationUrl());
+  assert.match(modal.webContents.probes.at(-1), /dataset\.loading = "true"/u);
+});
+
+test('successful callback shows a brief confirmation transition and focuses the main window', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch }, iamSuccessDelayMs: 20 });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const [owner, modal] = fx.windows;
+  const focusBefore = owner.focuses ?? 0;
+  modal.page.webContents.emit('did-navigate', {}, iamCallbackWithCode, 200);
+  await tick();
+  assert.match(modal.webContents.probes.at(-1), /登录成功，正在进入小原 Work/u);
+  assert.match(modal.webContents.probes.at(-1), /dataset\.state = "success"/u);
+  assert.equal(modal.destroyed, false, 'brief transition stays visible during delay');
+
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(modal.destroyed, true);
+  assert.ok((owner.focuses ?? 0) >= focusBefore, 'returns focus to owner window');
 });
