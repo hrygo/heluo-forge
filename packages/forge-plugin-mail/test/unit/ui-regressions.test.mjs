@@ -624,3 +624,91 @@ test('MailList does not steal focus when items refresh and only focuses on selec
   assert.equal(rowStats.get('m2').focusCalls, 1, 'items refresh must not steal focus back to the selected row');
   await act(async () => renderer.unmount());
 });
+
+test('Reader wraps long subjects, displays To/Cc recipients, and shows loading feedback on switch', async () => {
+  const { Reader } = loadUiClient();
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(Reader, {
+      message: null,
+      loading: true,
+      onBack: () => {},
+      onReply: () => {},
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-reader-skeleton').length, 1);
+
+  const msg = {
+    id: 'm1',
+    folderId: 'inbox',
+    spamState: 'clean',
+    isRead: true,
+    headersWhitelist: {},
+    from: { name: 'Bob', email: addr('bob') },
+    to: [addr('alice')],
+    cc: [addr('carol')],
+    subject: 'Very long subject that must wrap cleanly across multiple lines',
+    receivedAt: '2026-12-26T08:00:00.000Z',
+    bodyView: { kind: 'text', text: 'Hello' },
+    attachments: [],
+  };
+  await act(async () => {
+    renderer.update(React.createElement(Reader, {
+      message: msg,
+      loading: true,
+      onBack: () => {},
+      onReply: () => {},
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-reader-subject').length, 1);
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-reader-loading-bar').length, 1);
+  const recipientText = renderer.root.find((n) => n.props.className === 'fmail-reader-recipients').children
+    .map((child) => (typeof child === 'string' ? child : child.props.children))
+    .flat()
+    .join(' ');
+  assert.ok(recipientText.includes(addr('alice')));
+  assert.ok(recipientText.includes(addr('carol')));
+  await act(async () => renderer.unmount());
+});
+
+test('Compose collapses empty Cc/Bcc until requested and SendJobStatus can dismiss terminal jobs', async () => {
+  const { Compose, SendJobStatus } = loadUiClient();
+  const store = {
+    apiFetch: async () => ({ ok: true, status: 200, data: { revision: 2, draftDigest: 'sha256:new' } }),
+    announce: () => {},
+  };
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(Compose, {
+      draft,
+      store,
+      onClose: () => {},
+      onJobCreated: () => {},
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-cc').length, 0);
+  const toggleBtn = buttonByText(renderer, '添加抄送 / 密送');
+  assert.ok(toggleBtn);
+  await act(async () => {
+    toggleBtn.props.onClick();
+  });
+  assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-cc').length, 1);
+  assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-bcc').length, 1);
+  await act(async () => renderer.unmount());
+
+  const sentJob = { id: 'sj_done', state: 'sent', cancelBefore: null, draftId: 'dr_done', revision: 1, errorCode: null };
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(SendJobStatus, {
+      jobs: [sentJob],
+      store,
+      onJobUpdated: () => {},
+    }));
+  });
+  const dismissBtn = buttonByText(renderer, '关闭');
+  assert.ok(dismissBtn);
+  await act(async () => {
+    dismissBtn.props.onClick();
+  });
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-job-bar').length, 0);
+  await act(async () => renderer.unmount());
+});

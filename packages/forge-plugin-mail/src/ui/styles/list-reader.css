@@ -2,6 +2,8 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--fmail-border-strong) transparent;
 }
 
 .fmail-root .fmail-message-list {
@@ -156,11 +158,59 @@
 }
 
 .fmail-root .fmail-reader-head {
-  padding: 12px 16px;
+  position: relative;
+  padding: 14px 18px 12px;
   border-bottom: var(--fmail-hairline) solid var(--fmail-border);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+
+.fmail-root .fmail-reader-loading-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--fmail-accent);
+  animation: fmail-skeleton-pulse 900ms var(--fmail-ease) infinite;
+}
+
+.fmail-root .fmail-reader-subject {
+  margin: 0;
+  font: var(--fmail-font-title);
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--fmail-text);
+  overflow-wrap: anywhere;
+}
+
+.fmail-root .fmail-reader-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--fmail-text-muted);
+}
+
+.fmail-root .fmail-reader-sender {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--fmail-text);
+  font-weight: 500;
+}
+
+.fmail-root .fmail-reader-recipients {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--fmail-text-muted);
+  overflow-wrap: anywhere;
 }
 
 .fmail-root .fmail-reader-actions {
@@ -171,6 +221,9 @@
 }
 
 @container fmail-detail (max-width: 680px) {
+  .fmail-root .fmail-reader-head {
+    padding: 12px 14px 10px;
+  }
   .fmail-root .fmail-reader-actions .fmail-btn {
     padding: 4px 8px;
     font-size: 12px;
@@ -183,12 +236,21 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
+  scrollbar-width: thin;
+  scrollbar-color: var(--fmail-border-strong) transparent;
+}
+
+.fmail-root .fmail-reader-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
 }
 
 .fmail-root .fmail-security-note {
   flex: 0 0 auto;
   margin: 0;
-  padding: 8px 16px;
+  padding: 8px 18px;
   border-bottom: var(--fmail-hairline) solid var(--fmail-border);
   background: var(--fmail-surface-subtle);
   color: var(--fmail-text-muted);
@@ -206,10 +268,10 @@
 
 .fmail-root .fmail-reader-text {
   margin: 0;
-  padding: 16px;
+  padding: 18px;
   font: var(--fmail-font);
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -220,6 +282,25 @@
   color: var(--fmail-text-muted);
   font-size: 13px;
   text-align: center;
+}
+
+.fmail-root .fmail-empty-reader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--fmail-text-muted);
+}
+
+.fmail-root .fmail-empty-icon {
+  color: var(--fmail-text-tertiary);
+  opacity: 0.7;
+}
+
+.fmail-root .fmail-shortcut-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fmail-text-tertiary);
 }
 
 .fmail-root .fmail-empty-state {

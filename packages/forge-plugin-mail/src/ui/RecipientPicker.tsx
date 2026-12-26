@@ -59,8 +59,15 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   const [error, setError] = React.useState('');
   const queryRef = React.useRef(query);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const menuRef = React.useRef<HTMLDivElement | null>(null);
   const requestSeqRef = React.useRef(0);
   const blurTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const activeEl = menuRef.current?.querySelector<HTMLElement>('[data-active="true"]');
+    activeEl?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeIndex, open]);
 
   React.useEffect(() => () => {
     if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
@@ -154,7 +161,9 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
       } else {
         commitText(queryRef.current, true);
       }
-    } else if (event.key === 'Escape') {
+    } else if (event.key === 'Escape' && open) {
+      event.preventDefault();
+      event.stopPropagation();
       setOpen(false);
     } else if (event.key === 'Backspace' && query === '' && values.length > 0) {
       removeAddress(values[values.length - 1]);
@@ -178,10 +187,15 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
     <div className="fmail-field-row">
       <label className="fmail-field-label" htmlFor={inputId}>{label}</label>
       <div className="fmail-picker">
-        <div className="fmail-chip-list">
+        <div
+          className="fmail-chip-list"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) inputRef.current?.focus();
+          }}
+        >
           {values.map((email) => (
             <span key={email} className="fmail-chip">
-              <span>{email}</span>
+              <span className="fmail-chip-text" title={email}>{email}</span>
               <button
                 type="button"
                 className="fmail-chip-remove"
@@ -243,7 +257,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
         </div>
 
         {activeCandidate ? (
-          <div className="fmail-suggest-menu" id={listboxId} role="listbox" aria-label={`${label}候选`}>
+          <div ref={menuRef} className="fmail-suggest-menu" id={listboxId} role="listbox" aria-label={`${label}候选`}>
             {candidates.map((cand, index) => (
               <div
                 key={cand.email}

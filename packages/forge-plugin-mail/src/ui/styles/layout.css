@@ -20,11 +20,34 @@
   box-sizing: border-box;
 }
 
-.fmail-status-line {
-  flex: 0 0 auto;
+.fmail-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  z-index: 50;
+  transform: translateX(-50%);
+  max-width: min(440px, calc(100% - 32px));
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: var(--fmail-hairline) solid var(--fmail-border-strong);
+  background: var(--fmail-overlay);
+  color: var(--fmail-text);
   font-size: 12px;
   line-height: 18px;
-  color: var(--fmail-text-muted);
+  box-shadow: var(--fmail-shadow);
+  pointer-events: none;
+  animation: fmail-toast-in 160ms var(--fmail-ease);
+}
+
+@keyframes fmail-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 .fmail-topbar {
@@ -43,6 +66,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 .fmail-title {
@@ -62,7 +86,7 @@
   border: var(--fmail-hairline) solid var(--fmail-border);
   border-radius: var(--fmail-radius-lg);
   background: var(--fmail-surface);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
+  box-shadow: var(--fmail-shadow-sm);
 }
 
 .fmail-list-col {
@@ -109,11 +133,50 @@
   }
 }
 
+@container fmail-root (max-width: 720px) {
+  .fmail-root {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .fmail-topbar {
+    gap: 8px;
+    padding-bottom: 6px;
+  }
+  .fmail-topbar-left,
+  .fmail-topbar-right {
+    gap: 6px;
+  }
+  .fmail-topbar .fmail-btn {
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 12px;
+  }
+}
+
+@container fmail-root (max-width: 519px) {
+  .fmail-topbar-left,
+  .fmail-topbar-right {
+    width: 100%;
+  }
+  .fmail-folder-picker {
+    flex: 1;
+  }
+  .fmail-folder-trigger {
+    width: 100%;
+    max-width: none;
+    justify-content: space-between;
+  }
+  .fmail-auth-card {
+    padding: 18px;
+  }
+}
+
 .fmail-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 10px 12px;
   border-radius: var(--fmail-radius-md);
   border: var(--fmail-hairline) solid var(--fmail-warn-border);
@@ -141,7 +204,7 @@
   border: var(--fmail-hairline) solid var(--fmail-card-border);
   border-radius: var(--fmail-radius-xl);
   background: var(--fmail-surface);
-  box-shadow: 0 10px 30px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
+  box-shadow: var(--fmail-shadow);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -154,6 +217,29 @@
   border: var(--fmail-hairline) solid var(--fmail-border);
   font-size: 14px;
   font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.fmail-auth-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fmail-text);
+}
+
+.fmail-auth-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--fmail-text-muted);
+}
+
+.fmail-skeleton-sm {
+  width: 45%;
+}
+
+.fmail-skeleton-md {
+  width: 65%;
 }
 
 .fmail-sr-only {
@@ -179,10 +265,11 @@
   border: var(--fmail-hairline) solid var(--fmail-card-border);
   border-radius: var(--fmail-radius-xl);
   background: var(--dsw-alias-settings-card-fill);
-  padding: 14px 16px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  box-shadow: var(--fmail-shadow-sm);
 }
 
 .fmail-settings-meta {
@@ -194,6 +281,19 @@
   color: var(--fmail-text-muted);
 }
 
+.fmail-settings-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.fmail-settings-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--fmail-text-muted);
+}
+
 .fmail-settings-field {
   display: flex;
   flex-direction: column;
@@ -201,8 +301,14 @@
   font-size: 13px;
 }
 
+.fmail-settings-number {
+  max-width: 240px;
+  font-variant-numeric: tabular-nums;
+}
+
 .fmail-settings-notice {
   font-size: 12px;
+  line-height: 18px;
   color: var(--fmail-text-muted);
 }
 
@@ -213,15 +319,41 @@
   gap: 8px;
 }
 
+.fmail-binding-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: var(--fmail-hairline) solid var(--fmail-border);
+  font-size: 13px;
+}
+
+.fmail-binding-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--fmail-text);
+}
+
+.fmail-inline-action {
+  margin-left: 8px;
+}
+
 @container fmail-settings (max-width: 519px) {
   .fmail-settings-meta {
     flex-direction: column;
+  }
+  .fmail-settings-number {
+    max-width: none;
   }
   .fmail-binding-form {
     grid-template-columns: minmax(0, 1fr);
   }
   .fmail-binding-form .fmail-btn {
     justify-self: start;
+  }
+  .fmail-binding-row {
+    flex-wrap: wrap;
   }
 }
 
@@ -239,12 +371,17 @@
   font: var(--fmail-font);
   font-size: 13px;
   cursor: pointer;
-  transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease), box-shadow 100ms var(--fmail-ease);
+  transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease),
+    box-shadow 100ms var(--fmail-ease), transform 80ms var(--fmail-ease);
 }
 
 .fmail-btn:hover:not(:disabled) {
   background: var(--fmail-hover);
   border-color: var(--fmail-border-strong);
+}
+
+.fmail-btn:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 
 .fmail-btn[data-variant="primary"] {
@@ -262,6 +399,21 @@
   background: var(--fmail-danger-bg);
   color: var(--fmail-danger-text);
   border-color: var(--fmail-danger-border);
+}
+
+.fmail-btn[data-variant="danger"]:hover:not(:disabled) {
+  background: var(--fmail-danger-hover-bg);
+}
+
+.fmail-btn[data-variant="ghost"] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fmail-text-muted);
+}
+
+.fmail-btn[data-variant="ghost"]:hover:not(:disabled) {
+  background: var(--fmail-hover);
+  color: var(--fmail-text);
 }
 
 .fmail-btn:disabled {

@@ -53,6 +53,12 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     void store.refreshBootstrap();
   }, [store]);
 
+  React.useEffect(() => {
+    if (!snap.statusMessage) return undefined;
+    const timer = window.setTimeout(() => store.announce(''), 3500);
+    return () => window.clearTimeout(timer);
+  }, [snap.statusMessage, store]);
+
   composeDraftRef.current = composeDraft;
 
   const auth = snap.bootstrap?.auth ?? null;
@@ -376,9 +382,9 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     return (
       <div className="fmail-root">
         <div className="fmail-auth-card" aria-busy="true">
-          <div className="fmail-skeleton-line" style={{ width: '45%' }} />
-          <div className="fmail-skeleton-line" style={{ width: '65%' }} />
-          <span role="status" aria-live="polite" style={{ fontSize: '13px' }}>
+          <div className="fmail-skeleton-line fmail-skeleton-sm" />
+          <div className="fmail-skeleton-line fmail-skeleton-md" />
+          <span role="status" aria-live="polite" className="fmail-auth-copy">
             正在检查邮箱连接…
           </span>
         </div>
@@ -399,12 +405,12 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           {auth?.email && !snap.iamDenied ? (
             <div className="fmail-auth-email">{auth.email}</div>
           ) : null}
-          <p role="status" aria-live="polite" style={{ margin: 0, fontSize: '13px' }}>{copy.text}</p>
+          <p role="status" aria-live="polite" className="fmail-auth-copy">{copy.text}</p>
           {snap.offline ? (
             <p role="status" className="fmail-offline-note">当前网络不可用，连接恢复后会自动重新检查。</p>
           ) : null}
           {!snap.iamDenied && auth?.state === 'needs-login' ? (
-            <p style={{ margin: 0, fontSize: '12px', color: 'var(--fmail-text-muted)' }}>
+            <p className="fmail-auth-hint">
               邮箱账号由当前企业身份自动确定。登录只在企业邮箱官方页面进行，小原 Work 不保存邮箱密码。
             </p>
           ) : null}
@@ -443,7 +449,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   return (
     <div className="fmail-root">
       {snap.statusMessage ? (
-        <div className="fmail-status-line" role="status" aria-live="polite">{snap.statusMessage}</div>
+        <div className="fmail-toast" role="status" aria-live="polite">{snap.statusMessage}</div>
       ) : null}
 
       <header className="fmail-topbar">

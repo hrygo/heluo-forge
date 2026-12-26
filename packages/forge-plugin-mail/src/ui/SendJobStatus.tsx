@@ -9,9 +9,18 @@ export interface SendJobStatusProps {
 }
 
 const NON_TERMINAL_STATES = new Set<SendJobSnapshot['state']>(['pending_undo', 'ready', 'sending']);
+const DISMISSIBLE_STATES = new Set<SendJobSnapshot['state']>(['sent', 'cancelled', 'failed_known', 'expired_unsent']);
+
+function jobTone(state: SendJobSnapshot['state']): 'success' | 'warn' | 'danger' | 'pending' {
+  if (state === 'sent') return 'success';
+  if (state === 'sent_unknown') return 'warn';
+  if (state === 'failed_known' || state === 'expired_unsent') return 'danger';
+  return 'pending';
+}
 
 export function SendJobStatus({ jobs, store, onJobUpdated, onDraftReopen }: SendJobStatusProps) {
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [dismissedIds, setDismissedIds] = React.useState<string[]>([]);
   const [now, setNow] = React.useState(() => Date.now());
   const jobsRef = React.useRef(jobs);
   jobsRef.current = jobs;
@@ -65,9 +74,10 @@ export function SendJobStatus({ jobs, store, onJobUpdated, onDraftReopen }: Send
     };
   }, [nonTerminalIds, store]);
 
+  const visibleJobs = jobs.filter((j) => !dismissedIds.includes(j.id));
   const prioritized = [
-    ...jobs.filter((j) => NON_TERMINAL_STATES.has(j.state)),
-    ...jobs.filter((j) => !NON_TERMINAL_STATES.has(j.state)),
+    ...visibleJobs.filter((j) => NON_TERMINAL_STATES.has(j.state)),
+    ...visibleJobs.filter((j) => !NON_TERMINAL_STATES.has(j.state)),
   ];
   const activeJobs = prioritized.slice(0, 3);
   if (activeJobs.length === 0) return null;
@@ -134,14 +144,15 @@ export function SendJobStatus({ jobs, store, onJobUpdated, onDraftReopen }: Send
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }} aria-live="polite">
+    <div className="fmail-job-stack" aria-live="polite">
       {activeJobs.map((job) => {
         const canCancel = job.state === 'pending_undo' && job.cancelBefore && now < Date.parse(job.cancelBefore);
         const remainSec = canCancel && job.cancelBefore
           ? Math.max(1, Math.ceil((Date.parse(job.cancelBefore) - now) / 1000))
           : 0;
+        const canDismiss = DISMISSIBLE_STATES.has(job.state);
         return (
-          <div key={job.id} className="fmail-job-bar" role="status">
+          <div key={job.id} className="fmail-job-bar" data-tone={jobTone(job.state)} role="status">
             <span>
               {SEND_JOB_LABELS[job.state] ?? job.state}
               {canCancel ? `（剩余 ${remainSec} 秒）` : ''}
@@ -155,6 +166,17 @@ export function SendJobStatus({ jobs, store, onJobUpdated, onDraftReopen }: Send
               {job.state === 'sent_unknown' ? (
                 <button type="button" className="fmail-btn" disabled={busyId === job.id} onClick={() => void handleReconcile(job)}>
                   核对发送结果
+                </button>
+              ) : null}
+              {canDismiss ? (
+                <button
+                  type="button"
+                  className="fmail-btn"
+                  data-variant="ghost"
+                  aria-label="关闭此条发送状态"
+                  onClick={() => setDismissedIds((prev) => (prev.includes(job.id) ? prev : [...prev, job.id]))}
+                >
+                  关闭
                 </button>
               ) : null}
             </div>

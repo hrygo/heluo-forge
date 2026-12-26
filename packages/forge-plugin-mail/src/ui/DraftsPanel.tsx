@@ -29,7 +29,15 @@ export function DraftsPanel({ items, loading, error, onOpen, onClose, onRetry }:
   useModalFocus(true, dialogRef, closeRef, onClose);
 
   return (
-    <div className="fmail-modal-backdrop" role="dialog" aria-modal="true" aria-label="草稿列表">
+    <div
+      className="fmail-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="草稿列表"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <div className="fmail-modal fmail-drafts-modal" ref={dialogRef} tabIndex={-1}>
         <div className="fmail-drafts-head">
           <h3 className="fmail-title">草稿</h3>
@@ -43,7 +51,7 @@ export function DraftsPanel({ items, loading, error, onOpen, onClose, onRetry }:
         ) : error ? (
           <div role="alert" className="fmail-danger-note">
             {error}
-            <button type="button" className="fmail-btn" style={{ marginLeft: '8px' }} onClick={onRetry}>
+            <button type="button" className="fmail-btn fmail-inline-action" onClick={onRetry}>
               重试
             </button>
           </div>

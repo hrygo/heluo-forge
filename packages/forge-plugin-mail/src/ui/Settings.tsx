@@ -213,7 +213,7 @@ export function Settings({ store }: SettingsProps) {
           <span>企业邮箱：{auth?.email ?? '未关联'}</span>
           <span>最近验证：{lastVerifiedLabel}</span>
         </div>
-        <p role="status" aria-live="polite" style={{ margin: 0, fontSize: '13px' }}>{copy.text}</p>
+        <p role="status" aria-live="polite" className="fmail-settings-copy">{copy.text}</p>
         {auth?.state === 'authorizing' ? (
           <div>
             <button type="button" className="fmail-btn" onClick={() => void store.cancelAuth()}>
@@ -249,7 +249,7 @@ export function Settings({ store }: SettingsProps) {
               后台同步间隔（15–3600 秒）
               <input
                 type="number"
-                className="fmail-input"
+                className="fmail-input fmail-settings-number"
                 min={15}
                 max={3600}
                 value={settings.syncIntervalSec}
@@ -260,7 +260,7 @@ export function Settings({ store }: SettingsProps) {
               通讯录刷新间隔（3600–86400 秒）
               <input
                 type="number"
-                className="fmail-input"
+                className="fmail-input fmail-settings-number"
                 min={3600}
                 max={86400}
                 value={settings.oabSyncIntervalSec}
@@ -271,7 +271,7 @@ export function Settings({ store }: SettingsProps) {
               发送撤销窗口（0–10000 毫秒）
               <input
                 type="number"
-                className="fmail-input"
+                className="fmail-input fmail-settings-number"
                 min={0}
                 max={10000}
                 value={settings.undoDelayMs}
@@ -293,11 +293,11 @@ export function Settings({ store }: SettingsProps) {
 
           <section className="fmail-settings-card" aria-label="受保护收件人">
             <h3 className="fmail-title">受保护收件人</h3>
-            <p style={{ margin: 0, fontSize: '12px' }}>每行一个邮箱地址。向名单中地址发送邮件前会要求再次确认。</p>
+            <p className="fmail-settings-hint">每行一个邮箱地址。向名单中地址发送邮件前会要求再次确认。</p>
             {!protectedList.available ? (
               <div className="fmail-danger-note">
                 当前受保护收件人策略不可用，发送已被阻止。
-                <button type="button" className="fmail-btn" style={{ marginLeft: '8px' }} disabled={busy} onClick={() => void resetProtected()}>
+                <button type="button" className="fmail-btn fmail-inline-action" disabled={busy} onClick={() => void resetProtected()}>
                   重置为空名单
                 </button>
               </div>
@@ -346,8 +346,8 @@ export function Settings({ store }: SettingsProps) {
               </button>
             </div>
             {bindings.map((b) => (
-              <div key={b.normalizedName} className="fmail-list-row-head">
-                <span>{b.displayName} → {b.email}</span>
+              <div key={b.normalizedName} className="fmail-binding-row">
+                <span className="fmail-binding-label">{b.displayName} → {b.email}</span>
                 <button type="button" className="fmail-btn" disabled={busy} onClick={() => void removeBinding(b.normalizedName)}>
                   删除
                 </button>
