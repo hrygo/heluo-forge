@@ -1078,3 +1078,61 @@ test('auth toolbar conforms to CORP-DSH-DESIGN-036 tokens, metrics, icon stroke,
   assert.match(html, /role="alert"/u);
   assert.match(html, /@media \(prefers-reduced-motion: reduce\)/u);
 });
+
+test('second-audit UX refinements: skeleton visibility, success card handoff, single error CTA, and reload shortcuts', async (t) => {
+  // 1. Preparing state collapses WebContentsView so the skeleton card is never occluded before target-ready.
+  const iam = iamFetchFixture();
+  let releaseSignIn;
+  const pendingSignIn = new Promise((resolve) => { releaseSignIn = resolve; });
+  const fx = world(t, {
+    electron: {
+      platform: 'darwin',
+      iamFetch: async (url, init) => {
+        if (url.endsWith('/api/forge-iam/sign-in')) await pendingSignIn;
+        return iam.fetch(url, init);
+      },
+    },
+    iamSuccessDelayMs: 25,
+  });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const modal = fx.windows[1];
+  const html = decodeURIComponent(modal.webContents.loads[0].split(',', 2)[1]);
+  assert.equal(modal.page.bounds.height, 0, 'WebContentsView stays hidden during preparing so skeleton card is visible');
+  assert.doesNotMatch(html, /id="retry"/u, 'toolbar omits duplicate primary retry CTA');
+  assert.match(html, /class="success-panel"/u, 'includes centered success confirmation panel');
+  assert.match(html, /class="status-badge badge-danger"/u, 'error card includes visual status icon badge');
+  assert.match(html, /class="details-chevron"/u, 'progressive disclosure summary includes chevron indicator');
+  assert.match(html, /body\[data-loading="true"\] \.btn-reload svg \{ animation: spin/u, 'reload icon spins while loading');
+
+  // Release sign-in handshake -> view reveals.
+  releaseSignIn();
+  await tick();
+  assert.ok(modal.page.bounds.height > 0, 'WebContentsView reveals once authorization target is ready');
+
+  // 2. Cmd+R reloads active auth page on macOS; F5 also reloads.
+  const page = modal.page.webContents;
+  const prevent = () => {};
+  page.emit('before-input-event', { preventDefault: prevent }, { type: 'keyDown', key: 'r', meta: true, control: false, alt: false, shift: false });
+  page.emit('before-input-event', { preventDefault: prevent }, { type: 'keyDown', key: 'F5', meta: false, control: false, alt: false, shift: false });
+  assert.equal(page.reloads, 2);
+
+  // 3. Error state auto-focuses #error-retry and supports Cmd+R to retry in place.
+  page.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', iamAuthorizationUrl(), true);
+  await tick();
+  assert.match(modal.webContents.probes.at(-1), /getElementById\('error-retry'\)\?\.focus/u);
+  modal.webContents.emit('before-input-event', { preventDefault: prevent }, { type: 'keyDown', key: 'r', meta: true, control: false, alt: false, shift: false });
+  await tick();
+  assert.ok(modal.page.bounds.height > 0, 'Cmd+R retries and restores WebContentsView from error state');
+  assert.equal(page.loads.length, 2);
+
+  // 4. Success callback hides raw callback page so centered success card takes over during transition.
+  page.emit('did-navigate', {}, iamCallbackWithCode, 200);
+  await tick();
+  assert.equal(modal.page.bounds.height, 0, 'WebContentsView hides during success confirmation transition');
+  assert.match(modal.webContents.probes.at(-1), /dataset\.state = "success"/u);
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  assert.equal(modal.destroyed, true);
+});

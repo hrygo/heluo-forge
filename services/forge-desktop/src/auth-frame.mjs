@@ -86,7 +86,7 @@ export function formatSiteDisplay(site) {
 const TOOLBAR_SCRIPT = [
   "const send=(hash)=>history.pushState(null,'',hash);",
   "const bind=(id,hash)=>{const el=document.getElementById(id);if(el)el.onclick=()=>send(hash);};",
-  "bind('cancel','#cancel');bind('reload','#reload');bind('retry','#retry');",
+  "bind('cancel','#cancel');bind('reload','#reload');",
   "bind('error-retry','#retry');bind('error-cancel','#cancel');",
 ].join('');
 const TOOLBAR_SCRIPT_HASH = createHash('sha256').update(TOOLBAR_SCRIPT).digest('base64');
@@ -120,7 +120,9 @@ export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   --accent-hover: #1D4ED8;
   --cyan: #00D2FE;
   --success: #059669;
+  --success-bg: rgba(5, 150, 105, 0.1);
   --danger: #DC2626;
+  --danger-bg: rgba(220, 38, 38, 0.09);
   --shadow-card: 0 16px 40px -12px rgba(14, 42, 82, 0.12), 0 4px 12px rgba(14, 42, 82, 0.05);
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -156,7 +158,9 @@ export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(
     --accent-hover: #2563EB;
     --cyan: #00D2FE;
     --success: #10B981;
+    --success-bg: rgba(16, 185, 129, 0.16);
     --danger: #F87171;
+    --danger-bg: rgba(248, 113, 113, 0.16);
     --shadow-card: 0 20px 48px -12px rgba(0, 0, 0, 0.55);
   }
 }
@@ -183,7 +187,9 @@ export const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   --accent-hover: #2563EB;
   --cyan: #00D2FE;
   --success: #10B981;
+  --success-bg: rgba(16, 185, 129, 0.16);
   --danger: #F87171;
+  --danger-bg: rgba(248, 113, 113, 0.16);
   --shadow-card: 0 20px 48px -12px rgba(0, 0, 0, 0.55);
 }
 :root[data-theme="light"] {
@@ -302,6 +308,7 @@ body[data-loading="true"] .shimmer-track { display: block; }
   50% { opacity: 1; transform: scale(1.1); }
 }
 .label {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -309,6 +316,8 @@ body[data-loading="true"] .shimmer-track { display: block; }
   font-weight: 500;
 }
 .site {
+  flex: 0 1 auto;
+  max-width: 280px;
   min-width: 0;
   font-size: 12px;
   line-height: 18px;
@@ -369,8 +378,11 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 body[data-state="https"] .btn-reload,
 body[data-state="http"] .btn-reload,
 body[data-state="callback"] .btn-reload { display: inline-flex; }
-.btn-retry { display: none; }
-body[data-state="error"] .btn-retry { display: inline-flex; }
+body[data-loading="true"] .btn-reload svg { animation: spin 900ms linear infinite; }
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
 .shimmer-bar {
   position: absolute;
   inset: 0 auto 0 0;
@@ -405,8 +417,10 @@ body[data-state="error"] .btn-retry { display: inline-flex; }
     border-right-color: var(--border);
   }
 }
-body[data-state="error"] .viewport-frame { display: none; }
-.error-panel {
+body[data-state="error"] .viewport-frame,
+body[data-state="success"] .viewport-frame { display: none; }
+.error-panel,
+.success-panel {
   display: none;
   flex: 1;
   align-items: center;
@@ -414,6 +428,7 @@ body[data-state="error"] .viewport-frame { display: none; }
   padding: 24px;
 }
 body[data-state="error"] .error-panel { display: flex; }
+body[data-state="success"] .success-panel { display: flex; }
 .skeleton-panel {
   display: none;
   position: absolute;
@@ -448,7 +463,8 @@ body[data-state="preparing"] .skeleton-panel { display: flex; }
   0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
 }
-.error-card {
+.error-card,
+.success-card {
   max-width: 420px;
   width: 100%;
   box-sizing: border-box;
@@ -462,6 +478,23 @@ body[data-state="preparing"] .skeleton-panel { display: flex; }
   flex-direction: column;
   align-items: center;
   gap: 12px;
+}
+.status-badge {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
+}
+.badge-danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.badge-success {
+  background: var(--success-bg);
+  color: var(--success);
 }
 .error-title {
   margin: 0;
@@ -505,6 +538,8 @@ body[data-state="preparing"] .skeleton-panel { display: flex; }
 .error-details summary::-webkit-details-marker { display: none; }
 .error-details summary:hover { color: var(--ink); }
 .error-details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.details-chevron { transition: transform 160ms var(--ease); }
+.error-details[open] .details-chevron { transform: rotate(90deg); }
 .error-code {
   display: inline-block;
   margin-top: 8px;
@@ -522,11 +557,11 @@ body[data-state="preparing"] .skeleton-panel { display: flex; }
   body[data-platform="darwin"]:not([data-maximized="true"])::after {
     border-color: ActiveBorder;
   }
-  .toolbar, .error-card, .skeleton-card { box-shadow: none; }
+  .toolbar, .error-card, .success-card, .skeleton-card { box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pulse-dot, .shimmer-bar, .skel { animation: none; }
-  body, body::after, .toolbar, .status, .actions, button, .error-details summary { transition: none; }
+  .pulse-dot, .shimmer-bar, .skel, body[data-loading="true"] .btn-reload svg { animation: none; }
+  body, body::after, .toolbar, .status, .actions, button, .error-details summary, .details-chevron { transition: none; }
 }
 </style>
 <body data-state="preparing" data-loading="true" data-focused="true" data-maximized="false">
@@ -550,13 +585,12 @@ body[data-state="preparing"] .skeleton-panel { display: flex; }
       <span class="site" id="site"></span>
     </div>
     <div class="actions">
-      <button id="reload" class="btn-reload" type="button" title="刷新认证页" aria-label="刷新认证页">
+      <button id="reload" class="btn-reload" type="button" title="刷新认证页" aria-label="刷新认证页" aria-keyshortcuts="Meta+R Control+R F5">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M13.2 8a5.2 5.2 0 1 1-1.52-3.68L13.2 5.8M13.2 2.6v3.2H10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
         <span>刷新</span>
       </button>
-      <button id="retry" class="btn-retry btn-primary" type="button">重试</button>
       <button id="cancel" type="button" title="取消登录 (Esc)" aria-label="取消登录 (Esc)" aria-keyshortcuts="Escape">取消</button>
     </div>
     <div class="shimmer-track" aria-hidden="true"><div class="shimmer-bar"></div></div>
@@ -571,8 +605,25 @@ body[data-state="preparing"] .skeleton-panel { display: flex; }
         <div class="skel skel-btn"></div>
       </div>
     </section>
+    <section class="success-panel" role="status" aria-live="polite">
+      <div class="success-card">
+        <span class="status-badge badge-success" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 16 16" fill="none">
+            <path d="M3.5 8.4 6.5 11.4 12.5 5.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <p class="error-title">登录成功</p>
+        <p class="error-message">正在进入小原 Work…</p>
+      </div>
+    </section>
     <section class="error-panel" role="alert">
       <div class="error-card">
+        <span class="status-badge badge-danger" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+            <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M8 5v3.5M8 10.9h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </span>
         <p class="error-title">无法打开企业认证页面</p>
         <p class="error-message" id="error-message">请检查当前网络连接或代理设置后重试。</p>
         <div class="error-actions">
@@ -580,7 +631,12 @@ body[data-state="preparing"] .skeleton-panel { display: flex; }
           <button id="error-cancel" type="button">关闭窗口</button>
         </div>
         <details class="error-details" id="error-details" hidden>
-          <summary>查看详细信息</summary>
+          <summary>
+            <svg class="details-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M6 4.2 10 8l-4 3.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>查看详细信息</span>
+          </summary>
           <div><span class="error-code" id="error-code"></span></div>
         </details>
       </div>
@@ -612,6 +668,8 @@ function statusScript(label, site, { state, cancelText = null, loading = null, e
   ${cancelText === null ? '' : `const cancel = document.getElementById('cancel'); if (cancel) cancel.textContent = ${JSON.stringify(cancelText)};`}
   ${errorMessage === null ? '' : `const err = document.getElementById('error-message'); if (err) err.textContent = ${JSON.stringify(errorMessage)};`}
   ${errorCode === null ? '' : `const codeEl = document.getElementById('error-code'); const detailsEl = document.getElementById('error-details'); if (codeEl) codeEl.textContent = ${JSON.stringify(errorCode ? `诊断参考：${errorCode}` : '')}; if (detailsEl) { detailsEl.hidden = ${JSON.stringify(!errorCode)}; detailsEl.open = false; }`}
+  ${state === 'error' ? "document.getElementById('error-retry')?.focus?.();" : ''}
+  ${platform === null ? '' : `const reloadBtn = document.getElementById('reload'); if (reloadBtn) reloadBtn.title = ${JSON.stringify(platform === 'darwin' ? '刷新认证页 (⌘R)' : '刷新认证页 (Ctrl+R)')};`}
   return true;
 })();`;
 }
@@ -632,7 +690,7 @@ export async function toolbarLoading(webContents, loading) {
 /** Syncs platform spacing, focus, maximize state, and effective light/dark theme to the toolbar document. */
 export async function toolbarChrome(webContents, { platform = null, dark = null, focused = null, maximized = null } = {}) {
   await webContents.executeJavaScript(`(() => {
-  ${platform === null ? '' : `if (document.body) document.body.dataset.platform = ${JSON.stringify(platform)};`}
+  ${platform === null ? '' : `if (document.body) document.body.dataset.platform = ${JSON.stringify(platform)}; const reloadBtn = document.getElementById('reload'); if (reloadBtn) reloadBtn.title = ${JSON.stringify(platform === 'darwin' ? '刷新认证页 (⌘R)' : '刷新认证页 (Ctrl+R)')};`}
   ${focused === null ? '' : `if (document.body) document.body.dataset.focused = ${JSON.stringify(focused ? 'true' : 'false')};`}
   ${maximized === null ? '' : `if (document.body) document.body.dataset.maximized = ${JSON.stringify(maximized ? 'true' : 'false')};`}
   ${dark === null ? '' : `if (document.documentElement) document.documentElement.dataset.theme = ${JSON.stringify(dark ? 'dark' : 'light')};`}

@@ -173,11 +173,20 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
       },
       loadOrigins: () => policy.origins,
     };
-    const cancelOnEscape = (event, input) => {
-      if (input.type !== 'keyDown' || input.key !== 'Escape' || input.isAutoRepeat || input.isComposing
-          || input.alt || input.control || input.meta || input.shift) return;
+    const handleKeyInput = (event, input) => {
+      if (input.type !== 'keyDown' || input.isAutoRepeat || input.isComposing) return;
+      if (input.key === 'Escape' && !input.alt && !input.control && !input.meta && !input.shift) {
+        event.preventDefault();
+        end('cancelled');
+        return;
+      }
+      const isF5 = input.key === 'F5' && !input.alt && !input.control && !input.meta && !input.shift;
+      const isAccelR = typeof input.key === 'string' && input.key.toLowerCase() === 'r'
+        && !input.alt && !input.shift
+        && (platform === 'darwin' ? (input.meta && !input.control) : (input.control && !input.meta));
+      if (!isF5 && !isAccelR) return;
       event.preventDefault();
-      end('cancelled');
+      if (result === null && contents && !contents.isDestroyed()) contents.reload?.();
     };
     const guardNavigation = (event) => {
       if (guard.allowNavigation(event.url, event.isMainFrame === true)) return;
@@ -203,10 +212,13 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
       autoHideMenuBar: true, webPreferences: WEB_PREFERENCES,
     });
     openWindows.add(modal);
+    let view = null;
     const onThemeUpdated = () => {
       if (!modal.isDestroyed() && result === null) {
         const nextDark = resolveDark();
-        modal.setBackgroundColor?.(themeBackgroundColor({ dark: nextDark }));
+        const nextBg = themeBackgroundColor({ dark: nextDark });
+        modal.setBackgroundColor?.(nextBg);
+        view?.setBackgroundColor?.(nextBg);
         if (platform === 'win32') {
           const overlay = authWindowChrome({ platform, dark: nextDark }).titleBarOverlay;
           if (overlay) modal.setTitleBarOverlay?.(overlay);
@@ -221,7 +233,7 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
       openWindows.delete(modal);
       end('cancelled');
     });
-    modal.webContents.on('before-input-event', cancelOnEscape);
+    modal.webContents.on('before-input-event', handleKeyInput);
     modal.webContents.on('will-navigate', (event) => event.preventDefault());
     modal.webContents.on('will-redirect', (event) => event.preventDefault());
     modal.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -235,10 +247,11 @@ export function createTrustedOpen(electron, { getPolicy, getKeptSession, owner, 
         contents.reload?.();
       }
     });
-    const view = new electron.WebContentsView({ webPreferences: { ...WEB_PREFERENCES, session: kept.session } });
+    view = new electron.WebContentsView({ webPreferences: { ...WEB_PREFERENCES, session: kept.session } });
+    view.setBackgroundColor?.(themeBackgroundColor({ dark: initialDark }));
     contents = view.webContents;
     lease = kept.attach(contents, guard);
-    contents.on('before-input-event', cancelOnEscape);
+    contents.on('before-input-event', handleKeyInput);
     modal.contentView.addChildView(view);
     const layout = createAuthLayout({ modal, view, contents, platform });
     const syncFrameState = (patch) => {

@@ -280,11 +280,37 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       if (attempt.modal && !attempt.modal.isDestroyed()) attempt.modal.destroy();
     }
 
-    function cancelOnEscape(event, input) {
-      if (input.type !== 'keyDown' || input.key !== 'Escape' || input.isAutoRepeat || input.isComposing
-          || input.alt || input.control || input.meta || input.shift) return;
+    function retryLoad() {
+      if (reason !== undefined || !target || !recoverableError || !contents || contents.isDestroyed()) return;
+      recoverableError = false;
+      layout?.show();
+      const transport = target.authorization.protocol === 'https:' ? 'https' : 'http';
+      void setStatus(platformName, target.authorization.origin, { state: transport, loading: true, cancelText: '取消' }).catch(() => {});
+      void contents.loadURL(target.authorization.href).catch((error) => {
+        if (error?.code === 'ERR_ABORTED') return;
+        const loadCode = typeof error?.code === 'string' && error.code !== '' ? error.code : 'PAGE_LOAD_REJECTED';
+        showRecoverableLoadError(loadCode);
+      });
+    }
+
+    function handleKeyInput(event, input) {
+      if (input.type !== 'keyDown' || input.isAutoRepeat || input.isComposing) return;
+      if (input.key === 'Escape' && !input.alt && !input.control && !input.meta && !input.shift) {
+        event.preventDefault();
+        finish('cancelled');
+        return;
+      }
+      const isF5 = input.key === 'F5' && !input.alt && !input.control && !input.meta && !input.shift;
+      const isAccelR = typeof input.key === 'string' && input.key.toLowerCase() === 'r'
+        && !input.alt && !input.shift
+        && (platform === 'darwin' ? (input.meta && !input.control) : (input.control && !input.meta));
+      if (!isF5 && !isAccelR) return;
       event.preventDefault();
-      finish('cancelled');
+      if (recoverableError) {
+        retryLoad();
+      } else if (reason === undefined && target && contents && !contents.isDestroyed()) {
+        contents.reload?.();
+      }
     }
 
     function allowNavigation(rawUrl, mainFrame, method = 'GET') {
@@ -306,6 +332,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       if (successSettled || reason !== undefined) return;
       successSettled = true;
       clearTimeout(timer);
+      layout?.hide();
       void setStatus('登录成功，正在进入小原 Work…', '', { state: 'success', loading: false, cancelText: '关闭' }).catch(() => {});
       const principalPromise = keptSession !== null && signedInPrincipal === null
         ? readSignedInPrincipal(workspaceSession, origin, PRINCIPAL_TIMEOUT_MS)
@@ -399,7 +426,9 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       const onThemeUpdated = () => {
         if (!modal.isDestroyed() && reason === undefined) {
           const nextDark = resolveDark();
-          modal.setBackgroundColor?.(themeBackgroundColor({ dark: nextDark }));
+          const nextBg = themeBackgroundColor({ dark: nextDark });
+          modal.setBackgroundColor?.(nextBg);
+          view?.setBackgroundColor?.(nextBg);
           if (platform === 'win32') {
             const overlay = authWindowChrome({ platform, dark: nextDark }).titleBarOverlay;
             if (overlay) modal.setTitleBarOverlay?.(overlay);
@@ -410,8 +439,9 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       electron.nativeTheme?.on?.('updated', onThemeUpdated);
       detachTheme = () => electron.nativeTheme?.removeListener?.('updated', onThemeUpdated);
       modal.removeMenu?.();
+      let view = null;
       modal.on('closed', () => finish('cancelled'));
-      modal.webContents.on('before-input-event', cancelOnEscape);
+      modal.webContents.on('before-input-event', handleKeyInput);
       modal.webContents.on('will-navigate', (event) => event.preventDefault());
       modal.webContents.on('will-redirect', (event) => event.preventDefault());
       modal.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -428,22 +458,13 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
           return;
         }
         if (url === `${TOOLBAR_URL}#retry`) {
-          if (reason === undefined && target && recoverableError && contents && !contents.isDestroyed()) {
-            recoverableError = false;
-            layout?.show();
-            const transport = target.authorization.protocol === 'https:' ? 'https' : 'http';
-            void setStatus(platformName, target.authorization.origin, { state: transport, loading: true, cancelText: '取消' }).catch(() => {});
-            void contents.loadURL(target.authorization.href).catch((error) => {
-              if (error?.code === 'ERR_ABORTED') return;
-              const loadCode = typeof error?.code === 'string' && error.code !== '' ? error.code : 'PAGE_LOAD_REJECTED';
-              showRecoverableLoadError(loadCode);
-            });
-          }
+          retryLoad();
         }
       });
-      const view = new electron.WebContentsView({ webPreferences: { ...WEB_PREFERENCES, session: authSession } });
+      view = new electron.WebContentsView({ webPreferences: { ...WEB_PREFERENCES, session: authSession } });
+      view.setBackgroundColor?.(backgroundColor);
       contents = view.webContents;
-      contents.on('before-input-event', cancelOnEscape);
+      contents.on('before-input-event', handleKeyInput);
       modal.contentView.addChildView(view);
       lease ??= keptSession.attach(contents, guard);
       layout = createAuthLayout({ modal, view, contents, platform });
@@ -466,7 +487,8 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         rememberSize();
         layout();
       });
-      layout();
+      // Keep the empty WebContentsView collapsed during the preparing handshake so the shell skeleton stays visible.
+      layout.hide();
       contents.on('will-frame-navigate', guardNavigation);
       contents.on('will-redirect', guardNavigation);
       contents.on('render-process-gone', (_event, details) => {
@@ -630,6 +652,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         }
         if (reason !== undefined) return;
         onEvent({ type: 'target-ready', origin: target.authorization.origin });
+        layout?.show();
         void contents.loadURL(target.authorization.href).catch((error) => {
           if (error?.code === 'ERR_ABORTED') return;
           const loadCode = typeof error?.code === 'string' && error.code !== '' ? error.code : 'PAGE_LOAD_REJECTED';
