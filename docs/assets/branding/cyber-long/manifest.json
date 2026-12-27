@@ -944,6 +944,11 @@
       "sha256": "c5f7b9747278cec31944c8e878074502c80ce39b1596ae4185e5b83c25f3efe5"
     },
     {
+      "path": "components/forge-ppt-report-symbol.svg",
+      "bytes": 514,
+      "sha256": "c1331dd7572e5764530ee09842a7e55c6e3c710e80330b9d6dc0706c1aafde81"
+    },
+    {
       "path": "components/forge-sdd-app-icon.png",
       "bytes": 41048,
       "sha256": "a7595f4047b4a3747f68159a08358c334b809c223304b0b60bcaba8d0570cfb4"
@@ -1157,11 +1162,6 @@
       "path": "components/forge-xiaoyuan-symbol.svg",
       "bytes": 2555,
       "sha256": "e8ec74a99bfb094540eb2f4ce2d6d3ac82ed48b06f974ea84408a8498caaf63a"
-    },
-    {
-      "path": "components/forge-ppt-report-symbol.svg",
-      "bytes": 514,
-      "sha256": "c1331dd7572e5764530ee09842a7e55c6e3c710e80330b9d6dc0706c1aafde81"
     },
     {
       "path": "components/market-index-app-icon.png",
@@ -1382,6 +1382,11 @@
       "path": "primary/symbol-outline.svg",
       "bytes": 3165,
       "sha256": "2458f49280952225b1f967ba4d5fcc73539c248885dc7f4bbd1d162efa29ad25"
+    },
+    {
+      "path": "primary/tray-template.svg",
+      "bytes": 1829,
+      "sha256": "d1136b73a8fdcd970604b66298b0198bb493bf71f8dc9b241d16bbe23ecd6bbe"
     },
     {
       "path": "primary/wordmark-color.png",
@@ -2169,6 +2174,16 @@
       "sha256": "a555b3a0dbf817559b0c951376e4e99cadd0c32254988208cf41764cd555bd3c"
     },
     {
+      "path": "sizes/tray-template-20.png",
+      "bytes": 404,
+      "sha256": "c31be4992c4fd776d116381cabfe0cb1ae4bc949600f424192b87f456eddb009"
+    },
+    {
+      "path": "sizes/tray-template-40.png",
+      "bytes": 756,
+      "sha256": "06ccf833b8ab21d181e31e5214ea3e4b343b3d9c136b32086d550ad713a29e1d"
+    },
+    {
       "path": "states/xiaoyuan-failed-256.png",
       "bytes": 94685,
       "sha256": "b8b9a19d17a6aab9fe6d512bcfb4f17d31f370d8ddc29a4c62c70c61131dac98"
@@ -2953,5 +2968,5 @@
       "from": "sizes/app-icon-1024.png"
     }
   ],
-  "updated": "2026-12-25"
+  "updated": "2026-12-26"
 }

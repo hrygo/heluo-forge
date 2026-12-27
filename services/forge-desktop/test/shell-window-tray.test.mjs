@@ -83,6 +83,7 @@ test('on darwin with a tray icon, the Chinese application menu is still set and 
   });
   assert.equal((await fx.shell.outcome).started, true);
   assert.equal(fx.trays.length, 1);
+  assert.equal(fx.trays[0].image.isTemplateImage(), true, 'macOS tray icon uses native monochrome template rendering');
   const menu = fx.applicationMenus.at(-1);
   assert.ok(Array.isArray(menu));
   assert.equal(menu[0].label, '小原 Work');
@@ -94,6 +95,15 @@ test('on darwin with a tray icon, the Chinese application menu is still set and 
   await tick();
   assert.equal(fx.messages.at(-1).title, '小原 Work');
   assert.match(fx.messages.at(-1).detail, /桌面端版本：v0\.2\.10/u);
+});
+
+test('on win32 and linux, the tray icon stays full-color rather than a macOS template image', async (t) => {
+  for (const platform of ['win32', 'linux']) {
+    const fx = world(t, { electron: { platform, tray: true } });
+    assert.equal((await fx.shell.outcome).started, true);
+    assert.equal(fx.trays.length, 1);
+    assert.equal(fx.trays[0].image.isTemplateImage(), false, `${platform} must not mark tray icon as template`);
+  }
 });
 
 test('the macOS Dock and the tray bring back a closed or minimized workspace without restarting its task', async (t) => {
