@@ -7,61 +7,54 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const clientSource = readFileSync(join(here, '..', 'client.js'), 'utf8');
 
-test('avatar presets derive colors from host tokens without raw colors', () => {
+test('avatar presets define 12 auspicious zodiacs and avatar UI chrome uses host tokens without raw colors', () => {
   const presetStart = clientSource.indexOf('const MOSAIC_AVATAR_PRESETS = Object.freeze([');
   const presetEnd = clientSource.indexOf(']);', presetStart);
-  assert.ok(presetStart > 0 && presetEnd > presetStart, 'mosaic presets should exist');
+  assert.ok(presetStart > 0 && presetEnd > presetStart, 'zodiac avatar presets should exist');
   const presets = clientSource.slice(presetStart, presetEnd);
 
   const ids = [...presets.matchAll(/id: '([a-z]+)'/gu)].map((match) => match[1]);
-  assert.deepEqual(ids, ['cobalt', 'emerald', 'amber', 'violet', 'coral', 'teal', 'indigo', 'rose']);
-  assert.doesNotMatch(presets, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/u,
-    'avatar presets must not carry raw color literals');
-  assert.doesNotMatch(presets, /\b(?:bg|fg|accent):/u,
-    'avatar presets should reference tone classes instead of storing raw palette fields');
+  assert.deepEqual(ids, ['rat', 'ox', 'tiger', 'rabbit', 'dragon', 'snake', 'horse', 'goat', 'monkey', 'rooster', 'dog', 'pig']);
+  assert.doesNotMatch(presets, /科技蓝|翡翠绿|琥珀金|紫罗兰|珊瑚橙|青碧色|靛青蓝|玫瑰红/u,
+    'avatar presets must use auspicious zodiac names instead of color names');
 
   const avatarBlocks = [];
   for (const match of clientSource.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
     const selector = match[1].trim();
-    if (/fiam-avatar-|fiam-mosaic-avatar|fiam-custom-avatar/u.test(selector)) avatarBlocks.push(match[0]);
+    if (/fiam-avatar-|fiam-mosaic-avatar|fiam-custom-avatar|fiam-launcher-menu|fiam-launcher-header-|fiam-launcher-zodiac-|fiam-launcher-metric/u.test(selector)) {
+      avatarBlocks.push(match[0]);
+    }
   }
-  assert.ok(avatarBlocks.length >= ids.length, 'avatar tone styles should exist');
+  assert.ok(avatarBlocks.length >= 10, 'avatar picker and launcher menu styles should exist');
   const avatarCss = avatarBlocks.join('\n');
 
   assert.doesNotMatch(avatarCss, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/u,
-    'avatar styles must not hardcode hex, rgb, or hsl colors');
+    'avatar and launcher menu styles must not hardcode hex, rgb, or hsl colors');
   assert.doesNotMatch(
     avatarCss,
     /--dsw-static-|--dsw-alias-brand-primary|--dsw-alias-label-primary-inverted|--dsw-alias-state-warning-primary|--dsw-alias-interactive-bg-hover|--dsw-alias-border-subtle/u,
     'avatar styles must not reference deprecated or non-standard tokens',
   );
-  for (const id of ids) {
-    assert.ok(avatarCss.includes(`.fiam-avatar-tone-${id} {`), `tone class for ${id} should exist`);
-  }
   for (const token of [
     '--dsw-alias-state-business-primary',
-    '--dsw-alias-state-success-primary',
-    '--dsw-alias-state-warn-primary',
     '--dsw-alias-state-error-primary',
     '--dsw-alias-bg-layer-1',
     '--dsw-alias-bg-layer-2',
     '--dsw-alias-label-primary',
   ]) {
-    assert.ok(avatarCss.includes(token), `avatar tone styles should consume ${token}`);
+    assert.ok(avatarCss.includes(token), `avatar UI chrome styles should consume ${token}`);
   }
 });
 
-test('avatar renderer only consumes scoped mosaic tone variables', () => {
+test('avatar renderer renders 64x64 zodiac SVG artwork with legacy preset fallback', () => {
   const rendererStart = clientSource.indexOf('function UserMosaicAvatar(');
   const rendererEnd = clientSource.indexOf('\n    function ', rendererStart + 10);
   assert.ok(rendererStart > 0 && rendererEnd > rendererStart, 'UserMosaicAvatar renderer should exist');
   const renderer = clientSource.slice(rendererStart, rendererEnd);
 
-  assert.match(renderer, /fiam-avatar-tone-\$\{toneId\}/u);
-  assert.match(renderer, /fill: 'var\(--fiam-avatar-bg\)'/u);
-  assert.match(renderer, /fill: tone === 2 \? 'var\(--fiam-avatar-accent\)' : 'var\(--fiam-avatar-fg\)'/u);
-  assert.doesNotMatch(renderer, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/u,
-    'avatar renderer must not emit raw colors');
+  assert.match(renderer, /viewBox: '0 0 64 64'/u);
+  assert.match(renderer, /LEGACY_AVATAR_PRESET_MAP/u);
+  assert.match(renderer, /renderZodiacArtwork\(/u);
 });
 
 test('client uses core host design tokens and avoids hard-deprecated tokens', () => {

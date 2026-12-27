@@ -128,12 +128,14 @@ test('embedded assistant avatar stays byte-identical to the official brand asset
   assert.match(client, /src: ASSISTANT_AVATAR/);
 });
 
-test('the bottom-left launcher uses SVG mosaic avatars and omits the menu header avatar', async () => {
+test('the bottom-left launcher uses 12 cute zodiac SVG avatars and 设置头像 copy without mosaic text', async () => {
   const client = await read('client.js');
   assert.match(client, /const MOSAIC_AVATAR_PRESETS = Object\.freeze\(/);
   assert.match(client, /function UserMosaicAvatar\(/);
   assert.match(client, /fiam-mosaic-avatar/);
-  assert.match(client, /更换用户头像/);
+  assert.match(client, /'设置头像'/);
+  assert.doesNotMatch(client, /更换用户头像/);
+  assert.doesNotMatch(client, /随机马赛克|预设马赛克/);
   assert.match(client, /上传自定义图片/);
   assert.match(client, /fiam-custom-avatar/);
   assert.doesNotMatch(client, /const GUARD_AVATAR\b/);
