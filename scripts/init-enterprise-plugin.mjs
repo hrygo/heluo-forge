@@ -5724,7 +5724,7 @@ function settlePackageSources({ stage, zone, group, profileDir, env, home, dryRu
  *   `timings` 让结论带上各步耗时（毫秒）。
  */
 export async function runInit(input = {}) {
-  const { argv = [], env = process.env, home = homedir(), fetchImpl = fetch, cli: cliSettings } = input;
+  const { argv = [], env = process.env, home = homedir(), fetchImpl = fetch, mailFetchImpl, cli: cliSettings } = input;
   let { exec = null, scriptExec, toolExec } = input;
   const lines = [];
   const warnings = [];
@@ -6170,7 +6170,7 @@ export async function runInit(input = {}) {
       const mailOrigin = readMailWebmailOrigin(dirname(release.dir), enterpriseConfig);
       const mailProbe = mailOrigin === null
         ? { reachable: false, verdict: 'config-missing' }
-        : await probeMailReachability(mailOrigin, { fetchImpl });
+        : await probeMailReachability(mailOrigin, { fetchImpl: typeof mailFetchImpl === 'function' ? mailFetchImpl : fetchImpl });
       if (!mailProbe.reachable) {
         incomingExtensions.delete(MAIL_PACKAGE);
       }

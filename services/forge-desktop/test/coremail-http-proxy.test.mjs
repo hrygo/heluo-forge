@@ -1,0 +1,225 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+
+import {
+  COREMAIL_HTTP_CODES,
+  createMailProbeFetch,
+  executeCoremailHttpRequest,
+} from '../src/coremail-http-proxy.mjs';
+
+const BASE = 'https://mail.corp.example';
+
+function createMockNet(onRequest) {
+  const calls = [];
+  const netModule = {
+    request(options) {
+      const req = new EventEmitter();
+      req.headers = {};
+      req.written = [];
+      req.aborted = false;
+      req.ended = false;
+      req.setHeader = (key, value) => {
+        req.headers[key] = value;
+      };
+      req.write = (chunk) => {
+        req.written.push(String(chunk));
+      };
+      req.abort = () => {
+        req.aborted = true;
+      };
+      req.end = () => {
+        req.ended = true;
+        queueMicrotask(() => onRequest(req, options));
+      };
+      calls.push({ req, options });
+      return req;
+    },
+  };
+  return { netModule, calls };
+}
+
+test('coremail-http-proxy: probe handles 302 redirect and 200 without following or downloading body', async () => {
+  const redirectNet = createMockNet((req) => {
+    req.emit('redirect', 302, 'GET', `${BASE}/coremail/index.jsp`, {});
+  });
+  const redirectRes = await executeCoremailHttpRequest(
+    { kind: 'probe', method: 'GET', url: `${BASE}/` },
+    { netModule: redirectNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(redirectRes.ok, true);
+  assert.equal(redirectRes.status, 302);
+  assert.equal(redirectRes.headers.location, `${BASE}/coremail/index.jsp`);
+  assert.equal(redirectRes.bodyText, '');
+  assert.equal(redirectNet.calls[0].options.redirect, 'manual');
+  assert.equal(redirectNet.calls[0].options.useSessionCookies, false);
+  assert.equal(redirectNet.calls[0].req.aborted, true);
+
+  const okNet = createMockNet((req) => {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.headers = { 'content-type': 'text/html; charset=utf-8' };
+    req.emit('response', res);
+  });
+  const okRes = await executeCoremailHttpRequest(
+    { kind: 'probe', method: 'GET', url: `${BASE}/` },
+    { netModule: okNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.bodyText, '');
+  assert.equal(okNet.calls[0].req.aborted, true);
+});
+
+test('coremail-http-proxy: api forwards whitelisted headers and returns 202 JSON body', async () => {
+  const { netModule, calls } = createMockNet((req) => {
+    const res = new EventEmitter();
+    res.statusCode = 202;
+    res.headers = { 'content-type': 'application/json; charset=UTF-8' };
+    req.emit('response', res);
+    res.emit('data', Buffer.from('{"code":"FA_UNAUTHORIZED","messages":[{"summary":"No sid"}]}'));
+    res.emit('end');
+  });
+
+  const result = await executeCoremailHttpRequest(
+    {
+      kind: 'api',
+      method: 'POST',
+      url: `${BASE}/coremail/s/json?sid=abc&func=mbox%3AlistMessages`,
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: 'Coremail=xyz',
+        Referer: `${BASE}/XT5/index.jsp?sid=abc`,
+      },
+      body: '{"fid":1,"limit":1}',
+    },
+    { netModule, allowedOrigin: BASE },
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 202);
+  assert.equal(result.headers['content-type'], 'application/json; charset=UTF-8');
+  assert.match(result.bodyText, /FA_UNAUTHORIZED/u);
+  assert.equal(calls[0].options.redirect, 'manual');
+  assert.equal(calls[0].options.useSessionCookies, false);
+  assert.deepEqual(calls[0].req.headers, {
+    'content-type': 'application/json',
+    cookie: 'Coremail=xyz',
+    referer: `${BASE}/XT5/index.jsp?sid=abc`,
+  });
+  assert.deepEqual(calls[0].req.written, ['{"fid":1,"limit":1}']);
+});
+
+test('coremail-http-proxy: enforces origin lock, path/method/header whitelist, and byte cap', async () => {
+  const { netModule } = createMockNet((req) => {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.headers = { 'content-type': 'application/json' };
+    req.emit('response', res);
+    res.emit('data', Buffer.alloc(2048, 'a'));
+    res.emit('end');
+  });
+
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'probe', method: 'GET', url: 'https://evil.example/' },
+      { netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.ORIGIN_MISMATCH },
+  );
+
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'probe', method: 'GET', url: 'http://mail.corp.example/' },
+      { netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.ORIGIN_MISMATCH },
+  );
+
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'probe', method: 'GET', url: `${BASE}/admin` },
+      { netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST },
+  );
+
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'probe', method: 'GET', url: `${BASE}/`, headers: { cookie: 'a=1' } },
+      { netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST },
+  );
+
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'api', method: 'POST', url: `${BASE}/other` },
+      { netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST },
+  );
+
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'api', method: 'POST', url: `${BASE}/coremail/s/json?sid=1` },
+      { netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST },
+  );
+
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'api', method: 'POST', url: `${BASE}/coremail/s/json?func=x`, headers: { 'x-custom': '1' } },
+      { netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST },
+  );
+
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'api', method: 'POST', url: `${BASE}/coremail/s/json?func=x`, headers: { cookie: 'a=1\r\nX-Injected: 1' } },
+      { netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST },
+  );
+
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'api', method: 'POST', url: `${BASE}/coremail/s/json?func=x`, headers: { referer: 'https://evil.example/' } },
+      { netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.ORIGIN_MISMATCH },
+  );
+
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'api', method: 'POST', url: `${BASE}/coremail/s/json?func=x`, maxResponseBytes: 1024 },
+      { netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.RESPONSE_TOO_LARGE },
+  );
+});
+
+test('coremail-http-proxy: supports AbortSignal cancellation and createMailProbeFetch adapter', async () => {
+  const { netModule, calls } = createMockNet(() => {
+    // Never responds; waits for abort.
+  });
+  const controller = new AbortController();
+  const pending = executeCoremailHttpRequest(
+    { kind: 'probe', method: 'GET', url: `${BASE}/` },
+    { netModule, allowedOrigin: BASE, signal: controller.signal },
+  );
+  await new Promise((r) => setTimeout(r, 5));
+  controller.abort();
+  assert.deepEqual(await pending, { ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
+  assert.equal(calls[0].req.aborted, true);
+
+  const probeNet = createMockNet((req) => {
+    req.emit('redirect', 302, 'GET', `${BASE}/coremail/index.jsp`, {});
+  });
+  const mailProbeFetch = createMailProbeFetch({ netModule: probeNet.netModule });
+  const response = await mailProbeFetch(`${BASE}/`, { redirect: 'manual' });
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get('location'), `${BASE}/coremail/index.jsp`);
+});

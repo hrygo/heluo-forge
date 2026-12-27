@@ -6,9 +6,14 @@
  * - Channel tag: `heluo-coremail-auth`
  * - Never exposed to renderer, browser pages, loopback HTTP, or `postMessage`.
  * - Enforces closed-set error codes and validates `accountHash` / `canonicalEmail` suffix.
+ * - Also proxies controlled Coremail HTTP requests (`http-request` / `http-abort`)
+ *   through the main process Chromium network stack (`electron.net.request`) with
+ *   an isolated concurrency queue so auth popups and API/probe calls never block each other.
  */
+import { COREMAIL_HTTP_CODES } from './coremail-http-proxy.mjs';
 
 export const COREMAIL_CHANNEL = 'heluo-coremail-auth';
+export { COREMAIL_HTTP_CODES };
 
 export const COREMAIL_AUTH_CODES = Object.freeze({
   INTERACTIVE_REQUIRED: 'AUTH_INTERACTIVE_REQUIRED',
@@ -21,7 +26,9 @@ export const COREMAIL_AUTH_CODES = Object.freeze({
 });
 
 const VALID_ERROR_CODES = new Set(Object.values(COREMAIL_AUTH_CODES));
+const VALID_HTTP_ERROR_CODES = new Set(Object.values(COREMAIL_HTTP_CODES));
 const ACCOUNT_HASH_RE = /^[a-f0-9]{16}$/u;
+const MAX_INFLIGHT_HTTP = 8;
 
 export function isValidAccountHash(value) {
   return typeof value === 'string' && ACCOUNT_HASH_RE.test(value);
@@ -44,18 +51,40 @@ function normalizeErrorResult(result) {
   return { ok: false, code };
 }
 
+function normalizeHttpErrorResult(result) {
+  const code = VALID_HTTP_ERROR_CODES.has(result?.code) ? result.code : COREMAIL_HTTP_CODES.UNAVAILABLE;
+  return { ok: false, code };
+}
+
 /**
- * Create the parent-process Coremail auth IPC channel handler.
+ * Create the parent-process Coremail auth & HTTP proxy IPC channel handler.
  *
  * @param {{
  *   getEmailDomain?: () => string | null,
+ *   maxInFlightHttp?: number,
  *   onEvent?: (event: { type: 'channel-error', code: string }) => void,
  * }} [options]
  */
-export function createCoremailChannel({ getEmailDomain = () => null, onEvent = () => {} } = {}) {
+export function createCoremailChannel({
+  getEmailDomain = () => null,
+  maxInFlightHttp = MAX_INFLIGHT_HTTP,
+  onEvent = () => {},
+} = {}) {
   let child = null;
   let binding = null;
   let handler = null;
+  const inFlightHttp = new Map();
+
+  function abortAllInFlightHttp() {
+    for (const controller of inFlightHttp.values()) {
+      try {
+        controller.abort();
+      } catch {
+        // Ignore abort errors during teardown.
+      }
+    }
+    inFlightHttp.clear();
+  }
 
   function send(handle, payload) {
     if (!handle?.connected) return;
@@ -69,10 +98,77 @@ export function createCoremailChannel({ getEmailDomain = () => null, onEvent = (
     }
   }
 
+  async function receiveHttpRequest(message, handle) {
+    const { id } = message;
+    const replyType = 'http-request-result';
+    if (handler === null || typeof handler.httpRequest !== 'function') {
+      send(handle, { type: replyType, id, ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE });
+      return;
+    }
+    if (inFlightHttp.has(id)) {
+      send(handle, { type: replyType, id, ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+      return;
+    }
+    if (inFlightHttp.size >= maxInFlightHttp) {
+      send(handle, { type: replyType, id, ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE });
+      return;
+    }
+    const controller = new AbortController();
+    inFlightHttp.set(id, controller);
+    try {
+      const result = await handler.httpRequest({
+        kind: message.kind,
+        method: message.method,
+        url: message.url,
+        headers: message.headers,
+        body: message.body,
+        timeoutMs: message.timeoutMs,
+        maxResponseBytes: message.maxResponseBytes,
+      }, { signal: controller.signal });
+      if (result?.ok === true && Number.isInteger(result.status)) {
+        send(handle, {
+          type: replyType,
+          id,
+          ok: true,
+          status: result.status,
+          headers: result.headers && typeof result.headers === 'object' ? result.headers : {},
+          bodyText: typeof result.bodyText === 'string' ? result.bodyText : '',
+        });
+      } else {
+        send(handle, { type: replyType, id, ...normalizeHttpErrorResult(result) });
+      }
+    } catch {
+      onEvent({ type: 'channel-error', code: 'HTTP_FAILED' });
+      send(handle, { type: replyType, id, ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE });
+    } finally {
+      if (inFlightHttp.get(id) === controller) {
+        inFlightHttp.delete(id);
+      }
+    }
+  }
+
   async function receive(message, handle) {
     if (message === null || typeof message !== 'object' || message.channel !== COREMAIL_CHANNEL) return;
     if (typeof message.id !== 'string' || message.id === '' || message.id.length > MAX_ID_LENGTH) return;
     const { type, id } = message;
+
+    if (type === 'http-abort') {
+      const controller = inFlightHttp.get(id);
+      if (controller) {
+        inFlightHttp.delete(id);
+        try {
+          controller.abort();
+        } catch {
+          // Ignore abort errors.
+        }
+      }
+      return;
+    }
+
+    if (type === 'http-request') {
+      await receiveHttpRequest(message, handle);
+      return;
+    }
 
     if (type !== 'authenticate' && type !== 'abort' && type !== 'clear-partition') return;
 
@@ -150,12 +246,15 @@ export function createCoremailChannel({ getEmailDomain = () => null, onEvent = (
 
   return {
     serve(service) {
-      handler = service && typeof service.authenticate === 'function' ? service : null;
+      handler = service && (typeof service.authenticate === 'function' || typeof service.httpRequest === 'function')
+        ? service
+        : null;
     },
 
     attach(handle) {
       if (!handle?.connected || child === handle) return;
       if (binding !== null) {
+        abortAllInFlightHttp();
         binding.handle.removeListener?.('message', binding.onMessage);
         binding.handle.removeListener?.('disconnect', binding.onDisconnect);
         binding = null;
@@ -167,6 +266,7 @@ export function createCoremailChannel({ getEmailDomain = () => null, onEvent = (
       const onDisconnect = () => {
         if (child !== handle) return;
         child = null;
+        abortAllInFlightHttp();
         handle.removeListener?.('message', onMessage);
         handle.removeListener?.('disconnect', onDisconnect);
         if (binding?.handle === handle) binding = null;

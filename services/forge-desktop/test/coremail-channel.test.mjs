@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
-import { COREMAIL_AUTH_CODES, COREMAIL_CHANNEL, createCoremailChannel } from '../src/coremail-channel.mjs';
+import { COREMAIL_AUTH_CODES, COREMAIL_CHANNEL, COREMAIL_HTTP_CODES, createCoremailChannel } from '../src/coremail-channel.mjs';
 
 function makeChildHandle() {
   const emitter = new EventEmitter();
@@ -106,4 +106,57 @@ test('EGM regression: coremail-channel rejects control chars and suffix-bypass d
   assert.equal(child.sent.length, 2);
   assert.equal(child.sent[0].code, COREMAIL_AUTH_CODES.INVALID_REQUEST);
   assert.equal(child.sent[1].code, COREMAIL_AUTH_CODES.INVALID_REQUEST);
+});
+
+test('coremail-channel proxies http-request without accountHash, enforces concurrency cap, and aborts on http-abort/disconnect', async () => {
+  const abortedIds = [];
+  const channel = createCoremailChannel({ getEmailDomain: () => 'corp.example', maxInFlightHttp: 2 });
+  channel.serve({
+    async authenticate() {
+      return { ok: true, sid: 'sid-1', cookieString: 'Coremail.sid=sid-1', auth: 'sid-1' };
+    },
+    async httpRequest(req, { signal }) {
+      if (req.kind === 'probe' && req.url === 'https://mail.corp.example/') {
+        return { ok: true, status: 302, headers: { location: 'https://mail.corp.example/coremail/index.jsp' }, bodyText: '' };
+      }
+      if (req.url.includes('raw-unknown-error')) {
+        return { ok: false, code: 'UNMAPPED_INTERNAL_ERROR' };
+      }
+      return new Promise((resolve) => {
+        signal.addEventListener('abort', () => {
+          abortedIds.push(req.url);
+          resolve({ ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
+        }, { once: true });
+      });
+    },
+  });
+
+  const child = makeChildHandle();
+  channel.attach(child);
+
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'http-request', id: 'h-probe', kind: 'probe', method: 'GET', url: 'https://mail.corp.example/' });
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'http-request', id: 'h-err', kind: 'api', method: 'POST', url: 'https://mail.corp.example/coremail/s/json?func=raw-unknown-error' });
+  await new Promise((r) => setTimeout(r, 15));
+  const byId = new Map(child.sent.map((m) => [m.id, m]));
+  assert.equal(byId.get('h-probe').ok, true);
+  assert.equal(byId.get('h-probe').status, 302);
+  assert.equal(byId.get('h-err').ok, false);
+  assert.equal(byId.get('h-err').code, COREMAIL_HTTP_CODES.UNAVAILABLE);
+
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'http-request', id: 'h-slow-1', kind: 'api', method: 'POST', url: 'https://mail.corp.example/coremail/s/json?func=slow1' });
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'http-request', id: 'h-slow-2', kind: 'api', method: 'POST', url: 'https://mail.corp.example/coremail/s/json?func=slow2' });
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'http-request', id: 'h-overflow', kind: 'api', method: 'POST', url: 'https://mail.corp.example/coremail/s/json?func=overflow' });
+  await new Promise((r) => setTimeout(r, 10));
+  const overflowReply = child.sent.find((m) => m.id === 'h-overflow');
+  assert.equal(overflowReply.ok, false);
+  assert.equal(overflowReply.code, COREMAIL_HTTP_CODES.UNAVAILABLE);
+
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'http-abort', id: 'h-slow-1' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(abortedIds.some((u) => u.includes('slow1')));
+
+  child.connected = false;
+  child.emit('disconnect');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(abortedIds.some((u) => u.includes('slow2')));
 });

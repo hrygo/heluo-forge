@@ -1466,7 +1466,7 @@ export async function profileCliRegistrationCurrent({ assets, installer, env, cl
  *   when maintaining the desktop profile.
  * @returns {Promise<{code: number, lines: string[], warnings: string[], result: object}>} the installer's outcome
  */
-export async function initializeProfile({ assets, installer, env, exec, scriptExec, toolExec = null, profile, profileDir, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, networkZone = null, runtimePatch = null, onProgress = null, platform = process.platform }) {
+export async function initializeProfile({ assets, installer, env, exec, scriptExec, toolExec = null, mailFetchImpl = null, profile, profileDir, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, networkZone = null, runtimePatch = null, onProgress = null, platform = process.platform }) {
   if (typeof installer?.runInit !== 'function' || typeof dsh !== 'string' || dsh === '') {
     fail('BAD_ARGUMENT', 'initializing the profile needs the installer and the embedded runtime');
   }
@@ -1525,6 +1525,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
     ...(profile === 'heluo-desktop' && capabilities.has('defer-toolchain') ? { deferToolchain: true } : {}),
     ...(passRuntimePatch ? { runtimePatch } : {}),
     ...(capabilities.has('toolchain-exec') && typeof toolExec === 'function' ? { toolExec } : {}),
+    ...(typeof mailFetchImpl === 'function' ? { mailFetchImpl } : {}),
     ...(capabilities.has('progress') && typeof onProgress === 'function' ? { onProgress } : {}),
     ...(capabilities.has('timings') ? { timings: true } : {}),
     ...(supportsExtensions ? { extensions: assets.extensions ?? [], retireUnmatchedExtensions: true } : {}),
