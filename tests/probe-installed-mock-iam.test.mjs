@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,6 +13,7 @@ import {
   describeMockStartupFailure,
   findAppProcessIds,
   isListeningPort,
+  listRunningAppIdsForCheck,
   loadEffectiveIam,
   mergeIamConfig,
   parseCli,
@@ -208,6 +209,15 @@ test('构造 mock 环境时清除旧开关：内置网关与用户网关两套�
   assert.equal(Object.hasOwn(userEnv, 'MOCK_IAM_CLIENT_SECRET'), false);
   assert.equal(userEnv.MOCK_IAM_ACCESS_TTL_SECONDS, '30');
   assert.throws(() => buildMockEnv({ iam, discovery, gateway: builtin, ttlSeconds: 90, secret: '', env }), /MOCK_IAM_CLIENT_SECRET/);
+  const checkEnv = buildMockEnv({ iam, discovery, gateway: builtin, ttlSeconds: 90, secret: '', env, requireSecret: false });
+  assert.equal(Object.hasOwn(checkEnv, 'MOCK_IAM_CLIENT_SECRET'), false);
+});
+
+test('--check 不因进程列表不可用而失败，正式启动仍拒绝', () => {
+  const failingList = () => { throw new Error('无法查询当前 App 进程；未启动任何服务。'); };
+  assert.deepEqual(listRunningAppIdsForCheck('/fake/app', { check: true, listIds: failingList }), { ids: [], unavailable: true });
+  assert.deepEqual(listRunningAppIdsForCheck('/fake/app', { check: true, listIds: () => ['101'] }), { ids: ['101'], unavailable: false });
+  assert.throws(() => listRunningAppIdsForCheck('/fake/app', { check: false, listIds: failingList }), /无法查询当前 App 进程/);
 });
 
 test('启动 App 时去掉 Node 模式继承并只设置回环 mock 开关，不把合成密钥带进 App', () => {
@@ -385,4 +395,53 @@ test('启动器端到端：按临时 profile 启动真实 mock、清理继承冲
   assert.equal(run.stdout.includes('synthetic-e2e-secret'), false);
   assert.equal(await isListeningPort('127.0.0.1', iamPort), false);
   assert.equal(await isListeningPort('127.0.0.1', gatewayPort), false);
+});
+
+test('--check 在 confidential 缺少密钥时只打印计划，不要求密钥也不启动 App', { skip: process.platform !== 'darwin' }, async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'forge-mock-iam-check-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dshHome = path.join(root, 'dsh');
+  const profileDir = path.join(dshHome, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  const iamPort = await freePort();
+  const gatewayPort = await freePort();
+  writeFileSync(path.join(profileDir, '.heluo-enterprise-config.json'), JSON.stringify({
+    schema: 'heluo-enterprise-config/1',
+    config: { iam: { authMode: 'confidential', clientId: 'DSH', clientSecretRef: 'enterprise-oidc', clientAuthMethod: 'client_secret_post' } },
+  }));
+  const dumpFile = path.join(root, 'dump.yml');
+  writeFileSync(dumpFile, [
+    '- id: heluo-iam',
+    '  config:',
+    '    configFrom: unified-file',
+    '    discoveryUrl: http://127.0.0.1:' + iamPort + '/.well-known/openid-configuration',
+    '    managedModels:',
+    '      baseURL: http://127.0.0.1:' + gatewayPort + '/v1',
+    '- id: heluo-brand',
+    '',
+  ].join('\n'));
+  const fakeDsh = path.join(root, 'fake-dsh');
+  writeFileSync(fakeDsh, '#!/bin/sh\ncat "$FAKE_DUMP_FILE"\n');
+  chmodSync(fakeDsh, 0o755);
+  const marker = path.join(root, 'app-started');
+  const fakeApp = path.join(root, 'fake-app');
+  writeFileSync(fakeApp, '#!/bin/sh\ntouch "$FAKE_APP_MARKER"\n');
+  chmodSync(fakeApp, 0o755);
+  const env = {
+    ...process.env,
+    DSH_HOME: dshHome,
+    DSH_BIN: fakeDsh,
+    FAKE_DUMP_FILE: dumpFile,
+    FAKE_APP_MARKER: marker,
+  };
+  delete env.MOCK_IAM_CLIENT_SECRET;
+  const run = spawnSync(process.execPath, [LAUNCHER, '--app', fakeApp, '--check'], { encoding: 'utf8', env, timeout: 20_000 });
+  assert.equal(run.error, undefined);
+  assert.equal(run.status, 0, (run.stderr || '') + (run.stdout || ''));
+  assert.match(run.stdout, /Discovery：http:\/\/127\.0\.0\.1:/);
+  assert.match(run.stdout, /客户端密钥：未提供/);
+  assert.match(run.stdout, /模拟 IAM 端口：/);
+  assert.equal(existsSync(marker), false);
+  assert.equal(run.stdout.includes('模拟 IAM 已就绪'), false);
+  assert.equal(await isListeningPort('127.0.0.1', iamPort), false);
 });
